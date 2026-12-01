@@ -32,7 +32,7 @@ objc2-web-kit = { version = "0.3", features = ["WKWebView", "objc2-app-kit"] }
 # the exported PDF is finished on macOS and Linux (bookmarks, links, details, smaller photos)
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 # re-encode photos in exported PDFs (WebKit stores every image losslessly)
-lopdf = { version = "0.46", default-features = false }
+lopdf = { version = "0.47", default-features = false }
 jpeg-encoder = "0.7"
 flate2 = "1"
 
