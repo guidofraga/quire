@@ -140,6 +140,10 @@ const messages = {
   "welcome.help": "Help",
 
   // File ▸ New from Template… and Save as Template…
+  "phone.changeValue": "Change {name}",
+  "phone.value": "Value",
+  "phone.apply": "Update",
+  "phone.hint": "Everything below updates with the new value.",
   "templates.new": "New from template",
   "templates.save": "Save as template",
   "templates.blank": "Blank document",

@@ -1,4 +1,6 @@
 import { createEffect, createRoot, on, onCleanup, onMount, Show } from "solid-js";
+import { phone } from "./phone";
+import { ValueSheet } from "./ValueSheet";
 import { unwrap } from "solid-js/store";
 import {
   api,
@@ -1153,7 +1155,10 @@ export function App() {
   });
 
   return (
-    <div class="app" classList={{ tauri: isTauri, printing: state.printing, "with-sidebar": sidebarShown() }}>
+    <div
+      class="app"
+      classList={{ tauri: isTauri, printing: state.printing, "with-sidebar": sidebarShown(), phone: phone() }}
+    >
       {/* with a notebook the sidebar stays mounted, so hiding and showing it can slide */}
       <Show when={nb.book || sidebarShown()}>
         <Sidebar collapsed={!sidebarShown()} />
@@ -1262,7 +1267,7 @@ export function App() {
               {t("toolbar.share")}
             </button>
             <button
-              class="icon-btn"
+              class="icon-btn inspector-btn"
               classList={{ on: state.inspector }}
               onClick={() => runCommand("toggle_inspector")}
               title={`${t("toolbar.inspector")} (⌥⌘I)`}
@@ -1298,7 +1303,7 @@ export function App() {
             {/* the Help menu's place, without a menu bar */}
             <Show when={!isTauri}>
               <button
-                class="icon-btn"
+                class="icon-btn help-btn"
                 onClick={() => runCommand("help")}
                 title={t("toolbar.file.help")}
                 aria-label={t("toolbar.help")}
@@ -1320,6 +1325,7 @@ export function App() {
         </div>
       </div>
       <ContextMenu />
+      <ValueSheet />
       <CompletionPopup />
       <NameTooltip />
       <SettingsDialog />

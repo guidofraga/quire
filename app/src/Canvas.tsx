@@ -15,6 +15,8 @@ import { editPlot } from "./Plot";
 import { focusPlot3d } from "./Plot3D";
 import { Sheet } from "./Sheet";
 import { welcomeOpen } from "./Welcome";
+import { phone } from "./phone";
+import { openValueSheet } from "./ValueSheet";
 import { prefs } from "./settings";
 import { bodySize, docFontStack, mathFontStack, typeset } from "./typography";
 import {
@@ -73,8 +75,8 @@ export function zoomCenter(factor: number | "reset") {
   zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 3, f);
 }
 
-/** Room around the pages in page view. */
-const PAGE_PAD = 32;
+/** Room around the pages in page view: less on a phone, where the screen is all page. */
+const pagePad = () => (phone() ? 8 : 32);
 
 const [viewportSize, setViewportSize] = createSignal({ w: 0, h: 0 });
 
@@ -101,8 +103,8 @@ function clampView(v: { x: number; y: number; zoom: number }) {
   const within = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
   return {
     ...v,
-    x: sw + 2 * PAGE_PAD <= w ? (w - sw) / 2 : within(v.x, w - sw - PAGE_PAD, PAGE_PAD),
-    y: sh + 2 * PAGE_PAD <= h ? PAGE_PAD : within(v.y, h - sh - PAGE_PAD, PAGE_PAD),
+    x: sw + 2 * pagePad() <= w ? (w - sw) / 2 : within(v.x, w - sw - pagePad(), pagePad()),
+    y: sh + 2 * pagePad() <= h ? pagePad() : within(v.y, h - sh - pagePad(), pagePad()),
   };
 }
 
@@ -113,8 +115,8 @@ export function zoomToFit(kind: "width" | "page") {
   const l = layout();
   const { zoom, y } = state.view;
   const width = l.pageView ? l.geom.paperW : l.geom.contentW + 96;
-  let z = (w - 2 * PAGE_PAD) / width;
-  if (kind === "page" && l.pageView) z = Math.min(z, (h - 2 * PAGE_PAD) / l.geom.paperH);
+  let z = (w - 2 * pagePad()) / width;
+  if (kind === "page" && l.pageView) z = Math.min(z, (h - 2 * pagePad()) / l.geom.paperH);
   z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
   // keep the same part of the document at the top of the window
   let top = -y / zoom;
@@ -125,7 +127,7 @@ export function zoomToFit(kind: "width" | "page") {
   setState("view", {
     zoom: z,
     x: l.pageView ? 0 : 48 * z,
-    y: (kind === "page" && l.pageView ? PAGE_PAD : 0) - top * z,
+    y: (kind === "page" && l.pageView ? pagePad() : 0) - top * z,
   });
 }
 
@@ -581,9 +583,9 @@ export function Canvas() {
   const hscroll = () => {
     const { w } = viewportSize();
     if (!layout().pageView || !w) return null;
-    const total = pagesExtent().w * state.view.zoom + 2 * PAGE_PAD;
+    const total = pagesExtent().w * state.view.zoom + 2 * pagePad();
     if (total <= w + 1) return null;
-    return { w, total, pos: PAGE_PAD - state.view.x };
+    return { w, total, pos: pagePad() - state.view.x };
   };
   const barGeom = () => {
     const h = hscroll();
@@ -756,7 +758,86 @@ export function Canvas() {
     }
   }
 
+  // Reading on a phone (#76): touches never reach the editing handlers. One finger scrolls,
+  // two zoom about the point between them, and a tap changes a value or opens a choice.
+  const touches = new Map<number, { x: number; y: number }>();
+  let downAt: { x: number; y: number } | null = null;
+  let tapTarget: Element | null = null;
+  let moved = false;
+  function readerDown(e: PointerEvent) {
+    if (!phone()) return;
+    const target = e.target as Element;
+    // the sideways scrollbar, controls, and lists or menus drawn over the page keep working
+    if (
+      target.closest(
+        ".hscroll, button, input, select, textarea, a[href], .choice-list, [role=listbox], [role=menu], [role=dialog]",
+      )
+    )
+      return;
+    e.stopPropagation();
+    e.preventDefault();
+    if (!touches.size) {
+      tapTarget = target;
+      moved = false;
+      downAt = { x: e.clientX, y: e.clientY };
+      window.addEventListener("pointermove", readerMove);
+      window.addEventListener("pointerup", readerUp);
+      window.addEventListener("pointercancel", readerUp);
+    }
+    if (touches.size >= 1) tapTarget = null;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+  function readerMove(e: PointerEvent) {
+    const was = touches.get(e.pointerId);
+    if (!was) return;
+    const before = [...touches.values()];
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const after = [...touches.values()];
+    // a finger that slides more than a few pixels scrolls; less is a tap
+    if (!moved && downAt) moved = after.length > 1 || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8;
+    if (!moved) return;
+    tapTarget = null;
+    const mid = (ps: { x: number; y: number }[]) => ({
+      x: ps.reduce((a, p) => a + p.x, 0) / ps.length,
+      y: ps.reduce((a, p) => a + p.y, 0) / ps.length,
+    });
+    const m0 = mid(before);
+    const m1 = mid(after);
+    if (after.length > 1) {
+      const span = (ps: { x: number; y: number }[]) => Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y);
+      const s0 = span(before);
+      if (s0 > 0) zoomAt(m1.x, m1.y, span(after) / s0);
+    }
+    setState("view", { x: state.view.x + m1.x - m0.x, y: state.view.y + m1.y - m0.y });
+    flashScrollbar();
+  }
+  function readerUp(e: PointerEvent) {
+    touches.delete(e.pointerId);
+    if (touches.size) return;
+    window.removeEventListener("pointermove", readerMove);
+    window.removeEventListener("pointerup", readerUp);
+    window.removeEventListener("pointercancel", readerUp);
+    downAt = null;
+    const target = tapTarget;
+    tapTarget = null;
+    if (moved || !target || e.type === "pointercancel") return;
+    const id = target.closest<HTMLElement>(".region[data-region]")?.dataset.region;
+    if (!id) return;
+    if (layout().byId.get(id)?.region.kind === "choice") openChoice(id);
+    else openValueSheet(id);
+  }
+
+  // on a phone the page fits the screen's width when a document opens and when the screen turns
+  // (the width it fits: the paper in page view, the printable column on the canvas, as zoomToFit)
+  const fitted = createMemo(() => (layout().pageView ? layout().geom.paperW : layout().geom.contentW));
+  createEffect(
+    on([phone, () => viewportSize().w, fitted], ([on]) => {
+      if (on) untrack(() => zoomToFit("width"));
+    }),
+  );
+
   onMount(() => {
+    viewportEl!.addEventListener("pointerdown", readerDown, { capture: true });
     viewportEl!.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
@@ -880,7 +961,7 @@ export function Canvas() {
     const [x, y] = l.fromScene(margins.left, k * stride + margins.top);
     setState({ caret: [Math.max(0, snap(x)), Math.max(0, snap(y))], selection: [] });
     // the new page's top in view
-    setState("view", { y: PAGE_PAD - (k * stride - 16) * state.view.zoom });
+    setState("view", { y: pagePad() - (k * stride - 16) * state.view.zoom });
     sink.focus({ preventScroll: true });
   }
 

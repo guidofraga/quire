@@ -15,11 +15,17 @@ export default defineConfig({
   // English, whatever the machine: tests find controls by their English names (src/i18n)
   use: { baseURL: `http://localhost:${uiPort}`, trace: "retain-on-failure", locale: "en-US" },
   projects: [
-    { name: "webkit", use: { ...devices["Desktop Safari"] }, testIgnore: "web.spec.ts" },
+    { name: "webkit", use: { ...devices["Desktop Safari"] }, testIgnore: ["web.spec.ts", "phone.spec.ts"] },
     {
       name: "web",
       use: { ...devices["Desktop Safari"], baseURL: `http://localhost:${webPort}` },
       testMatch: "web.spec.ts",
+    },
+    // a shared link opened on a phone (#76): the web version, a phone's screen and touch
+    {
+      name: "phone",
+      use: { ...devices["iPhone 13"], baseURL: `http://localhost:${webPort}` },
+      testMatch: "phone.spec.ts",
     },
   ],
   webServer: [

@@ -45,6 +45,16 @@ export function pickChoice(id: string, key: string) {
 }
 
 /** A table's cell as the list shows it: `52 'kg/'m` → `52 kg/m`, a string without its quotes. */
+/** Drop the next click, if one comes soon: the one a browser sends after a tap already handled. */
+function swallowClick() {
+  const drop = (e: Event) => {
+    e.stopPropagation();
+    e.preventDefault();
+  };
+  window.addEventListener("click", drop, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener("click", drop, { capture: true }), 600);
+}
+
 function cellText(linear: string): string {
   const s = /^"((?:[^"\\]|\\.)*)"$/.exec(linear.trim());
   return s ? s[1].replace(/\\(.)/g, "$1") : prettyValue(linear);
@@ -342,6 +352,13 @@ function ListPanel(props: { id: string }) {
                   aria-selected={selected()}
                   aria-label={spoken(o())}
                   onPointerMove={() => setActive(k())}
+                  onPointerUp={(e) => {
+                    // a finger picks as it lifts; the click the browser may send after it is
+                    // dropped, so it can't land on the page under the closed list
+                    if (e.pointerType !== "touch") return;
+                    swallowClick();
+                    pick(i);
+                  }}
                   onClick={() => pick(i)}
                 >
                   <span class="choice-check" aria-hidden="true">
