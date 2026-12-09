@@ -82,7 +82,7 @@ And:
 - One change per commit: a fix, a feature or a refactor, not all three.
 - The subject line says what the commit does, as a command, in 72 characters or fewer, with no full stop: `Print spreadsheet tables in PDFs`.
 - Add a body when the reason isn't obvious from the diff: what was wrong, why this fixes it, what else it affects.
-- Don't add generated footers or tool trailers.
+- Don't add generated footers or tool trailers. In particular, no `Co-Authored-By` lines for AI assistants or agents (Claude, Copilot, Codex and the like): you are the author of what you send, and GitHub would otherwise list the tool as a contributor. Using these tools is fine; crediting them in the history isn't. Pull requests with such lines are squash-merged without them.
 
 ## Branches and pull requests
 
