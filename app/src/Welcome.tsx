@@ -231,7 +231,7 @@ function Screen(props: Props) {
               />
             </label>
           </Show>
-          <span class="welcome-hint">
+          <span class="welcome-hint welcome-keys">
             {mod}K {tr("welcome.commands")} · {isMac ? "⌘?" : "F1"} {tr("welcome.help")}
           </span>
         </div>

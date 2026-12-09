@@ -6779,3 +6779,127 @@ body.resizing-sidebar {
   padding-top: 0;
   border-top: 0;
 }
+
+/* ------------------------------------------------------------------------------------------
+   Reading on a phone (#76, phone.ts): the page is read, not edited. The toolbar keeps the menu,
+   the title, the checks and Share; the insert tools, zoom, Inspector and Help go, and so do the
+   format bar and the sidebar.
+   ------------------------------------------------------------------------------------------ */
+.app.phone .tools,
+.app.phone .toolbar .zoom,
+.app.phone .toolbar .inspector-btn,
+.app.phone .toolbar .help-btn,
+.app.phone .formatbar,
+.app.phone .inspector {
+  display: none;
+}
+
+.app.phone .toolbar {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  padding-inline: 8px;
+}
+
+.app.phone .toolbar button {
+  min-height: 44px;
+}
+
+.app.phone .toolbar .icon-btn {
+  min-width: 44px;
+}
+
+.app.phone .viewport {
+  touch-action: none;
+}
+
+/* the sheet that changes a value (ValueSheet.tsx), at the foot of the screen above the keyboard */
+.value-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  background: rgb(0 0 0 / 0.28);
+}
+
+.value-sheet {
+  width: 100%;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  border-radius: 14px 14px 0 0;
+  background: var(--chrome);
+  color: var(--chrome-ink);
+  box-shadow: var(--shadow-dialog);
+}
+
+.value-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--math-font, serif);
+  font-size: 20px;
+}
+
+.value-sheet-name {
+  font-style: italic;
+}
+
+.value-sheet-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--chrome-border);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--field-ink);
+  /* 16px or more, so iOS doesn't zoom the page in when the field takes focus */
+  font: 18px/1.3 var(--math-font, serif);
+}
+
+.value-sheet-now {
+  margin: 10px 0 14px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.value-sheet-now.error {
+  color: var(--error-ink);
+}
+
+.value-sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.value-sheet-actions .btn {
+  min-height: 44px;
+  padding-inline: 18px;
+}
+
+/* a phone has no keyboard to show shortcuts for (#76) */
+@media (max-width: 640px) and (pointer: coarse) {
+  .welcome-key,
+  .welcome-foot .welcome-keys {
+    display: none;
+  }
+
+  .welcome-item {
+    min-height: 44px;
+  }
+
+  /* menus: rows a finger can hit, and no keyboard shortcuts to show */
+  .cm-item {
+    min-height: 44px;
+  }
+
+  .cm-shortcut:not([aria-hidden]) {
+    display: none;
+  }
+
+  /* a choice's list: rows a finger can pick */
+  .choice-row:not(.choice-head) {
+    min-height: 44px;
+    align-items: center;
+  }
+}

@@ -1,0 +1,104 @@
+// Change a value on a phone (#76): a tap on a definition opens this sheet at the foot of the
+// screen, with what the line is set to in a field a phone keyboard suits; Enter puts it in and
+// every result below recomputes, as typing it on the page would.
+import { createSignal, For, onMount, Show } from "solid-js";
+import { useModal } from "./a11y";
+import { t } from "./i18n";
+import { editableDefinition } from "./phone";
+import { layout, state, updateRegion } from "./store";
+
+const [sheet, setSheet] = createSignal<string | null>(null);
+
+/** Open the sheet for a math region, if its line is a definition a reader may change. */
+export function openValueSheet(id: string): boolean {
+  const r = layout().byId.get(id)?.region;
+  if (r?.kind !== "math" || r.disabled || r.locked || !editableDefinition(r.expr)) return false;
+  setSheet(id);
+  return true;
+}
+
+export function ValueSheet() {
+  return <Show when={sheet()}>{(id) => <Sheet id={id()} />}</Show>;
+}
+
+/** `L.p` as L with the subscript p, the way the page writes it. */
+function NameOf(props: { name: string }) {
+  const parts = () => props.name.split(".");
+  return (
+    <span class="value-sheet-name">
+      {parts()[0]}
+      <For each={parts().slice(1)}>{(s) => <sub>{s}</sub>}</For>
+    </span>
+  );
+}
+
+function Sheet(props: { id: string }) {
+  const region = () => layout().byId.get(props.id)?.region;
+  const def = () => editableDefinition(region()?.expr);
+  const [value, setValue] = createSignal(def()?.value ?? "");
+  const view = () => state.views[props.id];
+  let el!: HTMLFormElement;
+  let input!: HTMLInputElement;
+  useModal(() => el);
+  onMount(() => {
+    input.focus();
+    input.select();
+  });
+  const close = () => setSheet(null);
+  const apply = () => {
+    const d = def();
+    const v = value().trim();
+    if (d && v && v !== d.value) updateRegion(props.id, { expr: `${d.name} := ${v}` });
+    close();
+  };
+  return (
+    <div class="value-sheet-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+      <form
+        ref={el}
+        class="value-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("phone.changeValue", { name: def()?.name ?? "" })}
+        onSubmit={(e) => {
+          e.preventDefault();
+          apply();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            close();
+          }
+        }}
+      >
+        <label class="value-sheet-row">
+          <Show when={def()}>{(d) => <NameOf name={d().name} />}</Show>
+          <span class="value-sheet-def" aria-hidden="true">
+            ≔
+          </span>
+          <input
+            ref={input}
+            class="value-sheet-input"
+            value={value()}
+            onInput={(e) => setValue(e.currentTarget.value)}
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck={false}
+            enterkeyhint="done"
+            aria-label={t("phone.value")}
+          />
+        </label>
+        <p class="value-sheet-now" classList={{ error: !!view()?.error }}>
+          {view()?.error ?? (view()?.resultText ? `= ${view()!.resultText}` : t("phone.hint"))}
+        </p>
+        <div class="value-sheet-actions">
+          <button type="button" class="btn" onClick={close}>
+            {t("app.cancel")}
+          </button>
+          <button type="submit" class="btn primary">
+            {t("phone.apply")}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

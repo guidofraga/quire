@@ -135,6 +135,10 @@ export default {
     "welcome.commands": "Comandos",
     "welcome.help": "Ajuda",
 
+    "phone.changeValue": "Alterar {name}",
+    "phone.value": "Valor",
+    "phone.apply": "Atualizar",
+    "phone.hint": "Tudo abaixo é atualizado com o novo valor.",
     "templates.new": "Novo a partir de modelo",
     "templates.save": "Salvar como modelo",
     "templates.blank": "Documento em branco",
