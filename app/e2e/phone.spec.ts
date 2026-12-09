@@ -58,7 +58,7 @@ test("a tap on a definition changes its value, and every result below follows", 
   const field = sheet.getByRole("textbox", { name: "Value" });
   await expect(field).toHaveValue("7 m");
   await field.fill("5 m");
-  await field.press("Enter");
+  await sheet.getByRole("button", { name: "Update" }).tap();
   await expect(sheet).toBeHidden();
   // a shorter span: the deflection check that failed now passes
   await expect(page.getByRole("button", { name: "✓ 8 checks", exact: true })).toBeVisible();
