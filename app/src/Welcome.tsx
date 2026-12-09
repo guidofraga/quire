@@ -70,7 +70,8 @@ function Screen(props: Props) {
   // a few, yours first: the rest are one click away in the Templates dialog
   const shown = () => {
     const all = templates() ?? [];
-    return [...all.filter((t) => !t.builtin), ...all.filter((t) => t.builtin)].slice(0, WELCOME_TEMPLATES);
+    // yours first, then one built-in per audience
+    return [...all.filter((t) => !t.builtin), ...all.filter((t) => t.featured)].slice(0, WELCOME_TEMPLATES);
   };
   const close = () => setWelcomeOpen(false);
   // Esc closes it wherever focus is (at launch nothing in it has focus yet)

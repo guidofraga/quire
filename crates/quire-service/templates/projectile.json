@@ -1,0 +1,50 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Projectile motion",
+    "authors": ["A. Student"],
+    "lang": "en"
+  },
+  "settings": {"display": {"decimals": 2, "resultUnits": "working", "exponentialThreshold": 7}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "Physics", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "regions": [
+    {"id": "pmatbe", "kind": "text", "text": "{.title}\n# Projectile motion", "at": [0, 0]},
+    {"id": "pmbkqd", "kind": "text", "text": "Launch speed and angle determine the whole flight of a ball", "at": [0, 48]},
+    {"id": "pmcwre", "kind": "text", "text": "A ball is kicked from level ground. Ignoring air resistance it rises {= h in m} and lands {= R in m} away; [](#ref:pmvkfa) compares that path with one that includes air drag.", "at": [0, 93]},
+    {"id": "pmdhsv", "kind": "text", "text": "# Given", "at": [0, 183]},
+    {"id": "pmehkp", "kind": "text", "text": "Pick another angle and everything below updates.", "at": [0, 235]},
+    {"id": "pmfnyc", "kind": "choice", "name": "θ", "options": ["15 deg", "30 deg", "40 deg", "45 deg", "60 deg"], "value": "40 deg", "note": "launch angle", "at": [0, 277]},
+    {"id": "pmepxa", "kind": "math", "expr": "v.0 := 25 m/s", "note": "launch speed", "at": [330, 277]},
+    {"id": "pmgtkh", "kind": "math", "expr": "g := 9.81 m/s^2", "note": "gravitational acceleration", "at": [0, 322]},
+    {"id": "pmykbn", "kind": "math", "expr": "k.d := 0.005/m", "note": "drag per metre", "at": [330, 322]},
+    {"id": "pmhwqj", "kind": "text", "text": "# Velocity components", "at": [0, 376]},
+    {"id": "pmkmrn", "kind": "math", "expr": "v.x := v.0*cos(θ)", "show": "value", "display": {"unit": "m/s", "decimals": 2}, "note": "horizontal, constant", "at": [0, 428]},
+    {"id": "pmmcxt", "kind": "math", "expr": "v.y := v.0*sin(θ)", "show": "value", "display": {"unit": "m/s", "decimals": 2}, "note": "vertical at launch", "at": [330, 428]},
+    {"id": "pmnfta", "kind": "text", "text": "# Results", "at": [0, 479]},
+    {"id": "pmpqsd", "kind": "math", "expr": "t.f := 2*v.0*sin(θ)/g", "show": "value", "display": {"unit": "s", "decimals": 2}, "note": "time of flight", "at": [0, 531]},
+    {"id": "pmqvgw", "kind": "math", "expr": "h := v.0^2*sin(θ)^2/(2*g)", "show": "value", "display": {"unit": "m", "decimals": 2}, "note": "maximum height", "at": [0, 582]},
+    {"id": "pmrdkx", "kind": "math", "expr": "R := v.0^2*sin(2*θ)/g", "show": "value", "display": {"unit": "m", "decimals": 1}, "note": "range", "at": [0, 635]},
+    {"id": "pmsyhm", "kind": "text", "text": "# Trajectory", "at": [0, 692]},
+    {"id": "pmtbnq", "kind": "text", "text": "Eliminating time gives the height y at distance x, a parabola that returns to the ground at the range R.", "at": [0, 744]},
+    {"id": "pmuxcw", "kind": "math", "expr": "y(x) := x*tan(θ) - g*x^2/(2*v.0^2*cos(θ)^2)", "at": [0, 789]},
+    {"id": "pmzfqt", "kind": "text", "text": "# With air drag", "at": [0, 843]},
+    {"id": "pmwcnh", "kind": "text", "text": "Air drag pulls against the motion with a force that grows with the square of the speed. The state is position and velocity, and rkfixed steps it forward for the drag-free flight time.", "at": [0, 895]},
+    {"id": "pmbdrs", "kind": "math", "expr": "D(t, s) := [s[3]; s[4]; -k.d*sqrt(s[3]^2 + s[4]^2)*s[3]; -g - k.d*sqrt(s[3]^2 + s[4]^2)*s[4]]", "note": "state s = (x, y, v.x, v.y)", "at": [0, 964]},
+    {"id": "pmcgtv", "kind": "math", "expr": "S := rkfixed([0 m; 0 m; v.x; v.y], 0 s, t.f, 100, D)", "note": "columns: time, x, y, v.x, v.y", "at": [0, 1063]},
+    {"id": "pmdnjw", "kind": "text", "text": "A short program reads the landing point from the table, the first row where the ball is back on the ground, and labels the throw.", "at": [0, 1147]},
+    {"id": "pmesup", "kind": "math", "expr": "landing(T) := block(i := 2, while(i < rows(T) and T[i, 3] ≥ 0 m, i := i + 1), T[i, 2])", "at": [0, 1201]},
+    {"id": "pmfxac", "kind": "math", "expr": "R.d := landing(S)", "show": "value", "display": {"unit": "m", "decimals": 1}, "note": "range with drag", "at": [0, 1299]},
+    {"id": "pmgyke", "kind": "math", "expr": "verdict(r) := if(r > 50 m, \"long\", \"short\")", "at": [0, 1347]},
+    {"id": "pmhmqa", "kind": "math", "expr": "verdict(R.d)", "show": "value", "note": "the throw with drag", "at": [330, 1347]},
+    {"id": "pmvkfa", "kind": "plot2d", "size": [480, 250], "series": [{"y": "y(x)", "x": "x", "range": "0 m..R", "label": "No drag"}, {"y": "col(S, 3)", "x": "col(S, 2)", "label": "With drag"}], "axes": {"x": {"unit": "m", "label": "Distance"}, "y": {"unit": "m", "label": "Height", "min": 0}}, "grid": true, "legend": "top-right", "caption": {"text": "Path of the ball without and with air drag"}, "at": [0, 1398]},
+    {"id": "pmwsrz", "kind": "text", "text": "# Notes", "at": [0, 1690]},
+    {"id": "pmxdhe", "kind": "text", "text": "On level ground the range is greatest at 45°, and two angles that add up to 90° give the same range. The first path neglects air resistance. With drag the ball lands shorter and its path is steeper on the way down, so the best angle falls below 45°.", "at": [0, 1742]}
+  ]
+}

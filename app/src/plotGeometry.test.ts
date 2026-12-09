@@ -58,6 +58,13 @@ describe("advance", () => {
 });
 
 describe("ticks", () => {
+  it("gives up on a range it can't divide instead of looping", () => {
+    expect(ticks(0, 0, 5)).toEqual([0]);
+    expect(ticks(NaN, 1, 5)).toEqual([]);
+    expect(ticks(0, Infinity, 5)).toEqual([0]);
+    expect(ticks(3, 1, 5)).toEqual([3]);
+  });
+
   const labels = (lo: number, hi: number, count: number) => {
     const t = ticks(lo, hi, count);
     return t.map((v) => fmt(v, t[1] - t[0]));

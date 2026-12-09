@@ -101,11 +101,19 @@ export const api = {
 
 export type PickKind = "open" | "save" | "pdf" | "docx" | "csv" | "image" | "notebook" | "new_notebook";
 
+/** The Templates dialog's sections, in the order it shows them. */
+export const TEMPLATE_CATEGORIES = ["study", "lab", "electrical", "structural"] as const;
+export type TemplateCategory = (typeof TEMPLATE_CATEGORIES)[number];
+
 export interface TemplateInfo {
   id: string;
   name: string;
   description: string;
   builtin: boolean;
+  /** A built-in's section in the Templates dialog. */
+  category?: TemplateCategory;
+  /** A built-in shown on the Welcome screen. */
+  featured?: boolean;
 }
 
 export interface Paper {

@@ -19,7 +19,7 @@ test("a result's unit says it can be clicked", async ({ page }) => {
 test("pages wider than the window get a scrollbar that drags the clipped edge into view", async ({ page }) => {
   await page.setViewportSize({ width: 1700, height: 700 });
   await page.goto("/");
-  await page.getByRole("button", { name: /Calculation report/ }).click();
+  await page.getByRole("button", { name: /Simply supported beam/ }).click();
   await showView(page, "Pages");
   const sheet = page.locator(".sheet").first();
   const view = page.locator(".viewport");
