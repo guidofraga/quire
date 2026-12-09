@@ -93,3 +93,71 @@ test("a choice opens from a tap and its pick recomputes the page", async ({ page
   await page.getByRole("option", { name: "60 deg" }).tap();
   await expect(intro).toContainText("23.89");
 });
+
+test("nothing on a phone leads to a page it can't write on", async ({ page }) => {
+  await page.goto("/");
+  const welcome = page.getByRole("dialog", { name: "Welcome to Quire" });
+  await expect(welcome.getByText(/On a phone, Quire reads/)).toBeVisible();
+  await expect(welcome.getByRole("button", { name: /Blank document/ })).toHaveCount(0);
+  await welcome.getByRole("button", { name: /Simply supported beam/ }).tap();
+  await expect(page.getByRole("button", { name: "+ New page" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Menu" }).tap();
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem", { name: /Share Link/ })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: /^New/ })).toHaveCount(1); // New from template…
+  await expect(menu.getByRole("menuitem", { name: /Command palette/ })).toHaveCount(0);
+});
+
+test("the checks list reads as the page does, and a check opens zoomed in to read", async ({ page }) => {
+  await openTemplate(page, "Simply supported beam");
+  const scene = page.locator(".scene");
+  const zoom = () => scene.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+  const fit = await zoom();
+  expect(fit).toBeLessThan(0.6);
+  await page.getByRole("button", { name: "✗ 1 of 8 failing", exact: true }).tap();
+  const failing = page.getByRole("menuitem", { name: /total deflection/ });
+  // typeset, not as typed (`δ.tot<=δ.lim.tot`)
+  await expect(failing.locator(".cm-math math")).toBeVisible();
+  await failing.tap();
+  await expect.poll(zoom).toBeGreaterThan(0.9);
+  const check = page.locator(".region.math", { hasText: /total deflection/ }).first();
+  const box = (await check.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("a double tap zooms in to full size and back out to the page's width", async ({ page }) => {
+  await openTemplate(page, "Simply supported beam");
+  const scene = page.locator(".scene");
+  const zoom = () => scene.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+  const fit = await zoom();
+  const heading = page.locator(".region.text", { hasText: "Design basis" }).first();
+  const b = (await heading.boundingBox())!;
+  await page.touchscreen.tap(b.x + 10, b.y + b.height / 2);
+  await page.touchscreen.tap(b.x + 10, b.y + b.height / 2);
+  await expect.poll(zoom).toBeCloseTo(1, 2);
+  await expect(page.locator(".region.selected, .region.editing")).toHaveCount(0);
+  await page.touchscreen.tap(150, 400);
+  await page.touchscreen.tap(150, 400);
+  await expect.poll(zoom).toBeCloseTo(fit, 2);
+});
+
+test("Share hands the link to the phone's own share sheet", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { shared: unknown[] }).shared = [];
+    Object.defineProperty(navigator, "share", {
+      value: (data: unknown) => {
+        (window as unknown as { shared: unknown[] }).shared.push(data);
+        return Promise.resolve();
+      },
+    });
+  });
+  await openTemplate(page, "Simply supported beam");
+  await page.getByRole("button", { name: "Share", exact: true }).tap();
+  const dialog = page.getByRole("dialog", { name: "Share link" });
+  await dialog.getByRole("button", { name: "Share…" }).tap();
+  const shared = await page.evaluate(() => (window as unknown as { shared: { title: string; url: string }[] }).shared);
+  expect(shared).toHaveLength(1);
+  expect(shared[0].title).toBe("Simply supported beam");
+  expect(shared[0].url).toContain("#doc=");
+});

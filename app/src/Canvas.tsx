@@ -109,13 +109,19 @@ function clampView(v: { x: number; y: number; zoom: number }) {
 }
 
 /** View ▸ Zoom to Width / Zoom to Page: the page (or the canvas's printable column) fills the window. */
+/** The zoom at which the page (or the canvas's printable column) fills the window's width. */
+function fitWidthZoom(): number {
+  const l = layout();
+  const width = l.pageView ? l.geom.paperW : l.geom.contentW + 96;
+  return (viewportSize().w - 2 * pagePad()) / width;
+}
+
 export function zoomToFit(kind: "width" | "page") {
   const { w, h } = viewportSize();
   if (!w) return;
   const l = layout();
   const { zoom, y } = state.view;
-  const width = l.pageView ? l.geom.paperW : l.geom.contentW + 96;
-  let z = (w - 2 * pagePad()) / width;
+  let z = fitWidthZoom();
   if (kind === "page" && l.pageView) z = Math.min(z, (h - 2 * pagePad()) / l.geom.paperH);
   z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
   // keep the same part of the document at the top of the window
@@ -151,9 +157,18 @@ export function reveal(id: string) {
   const p = layout().byId.get(id);
   if (!p || !viewportEl) return;
   const rect = viewportEl.getBoundingClientRect();
-  const z = state.view.zoom;
   const [sx, sy] = layout().toScene(p.x, p.y);
-  setState("view", { x: rect.width / 3 - sx * z, y: rect.height / 3 - sy * z });
+  if (phone()) {
+    // a whole page fits a phone's width too small to read: zoom in on the line, as wide as it
+    // fits on the screen up to its full size, with its left edge at the screen's
+    const el = viewportEl.querySelector<HTMLElement>(`.region[data-region="${CSS.escape(id)}"]`);
+    const w = el?.offsetWidth ?? 0;
+    const z = Math.max(state.view.zoom, Math.min(1, (rect.width - 16) / Math.max(w, 1)));
+    setState("view", { zoom: z, x: 8 - sx * z, y: rect.height / 3 - sy * z });
+  } else {
+    const z = state.view.zoom;
+    setState("view", { x: rect.width / 3 - sx * z, y: rect.height / 3 - sy * z });
+  }
   setState({ selection: [id], caret: null });
 }
 
@@ -764,16 +779,19 @@ export function Canvas() {
   let downAt: { x: number; y: number } | null = null;
   let tapTarget: Element | null = null;
   let moved = false;
+  // the sideways scrollbar, controls, and lists or menus drawn over the page keep working
+  const LIVE =
+    ".hscroll, button, input, select, textarea, a[href], .choice-list, [role=listbox], [role=menu], [role=dialog]";
+  /** The clicks a browser sends after a tap: the tap was handled, so they don't select or edit. */
+  function readerClick(e: MouseEvent) {
+    if (!phone() || (e.target as Element).closest(LIVE)) return;
+    e.stopPropagation();
+    e.preventDefault();
+  }
   function readerDown(e: PointerEvent) {
     if (!phone()) return;
     const target = e.target as Element;
-    // the sideways scrollbar, controls, and lists or menus drawn over the page keep working
-    if (
-      target.closest(
-        ".hscroll, button, input, select, textarea, a[href], .choice-list, [role=listbox], [role=menu], [role=dialog]",
-      )
-    )
-      return;
+    if (target.closest(LIVE)) return;
     e.stopPropagation();
     e.preventDefault();
     if (!touches.size) {
@@ -822,10 +840,25 @@ export function Canvas() {
     tapTarget = null;
     if (moved || !target || e.type === "pointercancel") return;
     const id = target.closest<HTMLElement>(".region[data-region]")?.dataset.region;
-    if (!id) return;
-    if (layout().byId.get(id)?.region.kind === "choice") openChoice(id);
-    else openValueSheet(id);
+    if (id && layout().byId.get(id)?.region.kind === "choice") {
+      lastTap = null;
+      return openChoice(id);
+    }
+    if (id && openValueSheet(id)) {
+      lastTap = null;
+      return;
+    }
+    // a double tap anywhere else zooms in there to full size, or back out to the page's width
+    const now = performance.now();
+    if (lastTap && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) {
+      lastTap = null;
+      if (state.view.zoom > fitWidthZoom() * 1.1) zoomToFit("width");
+      else zoomAt(e.clientX, e.clientY, 1 / state.view.zoom);
+      return;
+    }
+    lastTap = { t: now, x: e.clientX, y: e.clientY };
   }
+  let lastTap: { t: number; x: number; y: number } | null = null;
 
   // on a phone the page fits the screen's width when a document opens and when the screen turns
   // (the width it fits: the paper in page view, the printable column on the canvas, as zoomToFit)
@@ -838,6 +871,8 @@ export function Canvas() {
 
   onMount(() => {
     viewportEl!.addEventListener("pointerdown", readerDown, { capture: true });
+    viewportEl!.addEventListener("click", readerClick, { capture: true });
+    viewportEl!.addEventListener("dblclick", readerClick, { capture: true });
     viewportEl!.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
@@ -1068,7 +1103,7 @@ export function Canvas() {
             <Index each={sheets()}>
               {(sheet, k) => <Sheet k={k} regions={sheet().regions} parts={sheet().parts} onDragStart={onRegionDown} />}
             </Index>
-            <Show when={!state.printing}>
+            <Show when={!state.printing && !phone()}>
               <button
                 class="new-page"
                 style={{ width: `${layout().geom.paperW}px` }}

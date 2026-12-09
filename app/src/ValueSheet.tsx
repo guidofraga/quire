@@ -1,7 +1,7 @@
 // Change a value on a phone (#76): a tap on a definition opens this sheet at the foot of the
 // screen, with what the line is set to in a field a phone keyboard suits; Enter puts it in and
 // every result below recomputes, as typing it on the page would.
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { useModal } from "./a11y";
 import { t } from "./i18n";
 import { editableDefinition } from "./phone";
@@ -40,9 +40,22 @@ function Sheet(props: { id: string }) {
   let el!: HTMLFormElement;
   let input!: HTMLInputElement;
   useModal(() => el);
+  // the on-screen keyboard covers the bottom of the screen without resizing the page (iOS):
+  // the sheet rises above it, to the bottom of what is still visible
+  const [lift, setLift] = createSignal(0);
   onMount(() => {
     input.focus();
     input.select();
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const fit = () => setLift(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+    vv.addEventListener("resize", fit);
+    vv.addEventListener("scroll", fit);
+    fit();
+    onCleanup(() => {
+      vv.removeEventListener("resize", fit);
+      vv.removeEventListener("scroll", fit);
+    });
   });
   const close = () => setSheet(null);
   const apply = () => {
@@ -56,6 +69,7 @@ function Sheet(props: { id: string }) {
       <form
         ref={el}
         class="value-sheet"
+        style={lift() ? { "margin-bottom": `${lift()}px` } : undefined}
         role="dialog"
         aria-modal="true"
         aria-label={t("phone.changeValue", { name: def()?.name ?? "" })}

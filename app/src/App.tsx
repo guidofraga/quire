@@ -1,4 +1,5 @@
 import { createEffect, createRoot, on, onCleanup, onMount, Show } from "solid-js";
+import { esc, mathml } from "./math";
 import { phone } from "./phone";
 import { ValueSheet } from "./ValueSheet";
 import { unwrap } from "solid-js/store";
@@ -504,7 +505,8 @@ function openFileMenu(e: MouseEvent) {
     x: box.left,
     y: box.bottom + 4,
     items: [
-      item("toolbar.file.new", "new", `${k}N`),
+      // a phone reads documents: nothing to write a blank one with, no keyboard for the palette
+      ...(phone() ? [] : [item("toolbar.file.new", "new", `${k}N`)]),
       item("toolbar.file.newFromTemplate", "new_from_template"),
       item("toolbar.file.open", "open", `${k}O`),
       item(isWeb ? "toolbar.file.saveDownload" : "toolbar.file.save", "save", `${k}S`),
@@ -515,7 +517,7 @@ function openFileMenu(e: MouseEvent) {
       item("toolbar.file.exportPdf", "export_pdf", `${k}E`),
       item("toolbar.file.print", "print", `${k}P`),
       null,
-      item("toolbar.file.palette", "command_palette", `${k}K`),
+      ...(phone() ? [] : [item("toolbar.file.palette", "command_palette", `${k}K`)]),
       item("toolbar.file.settings", "settings", `${k},`),
       item("toolbar.file.help", "help", `${k}?`),
     ],
@@ -717,8 +719,17 @@ function openChecksMenu(e: MouseEvent) {
         : regionText(c.id);
       // the note says what is checked ("total deflection"), as the page's summary of checks does (#156)
       const note = c.cell ? undefined : layout().byId.get(c.id)?.region.note;
+      // the comparison typeset, as on the page, rather than as it is typed (`δ.tot<=δ.lim`)
+      const v = state.views[c.id];
+      const input = v?.input?.t === "Define" ? v.input.c.rhs : v?.input;
+      const html =
+        !c.cell && input
+          ? mathml(input, null, v!.units, v!.constants) +
+            (note ? `<span class="cm-note">${esc(String(note))}</span>` : "")
+          : undefined;
       return {
         label: note ? `${where} — ${note}` : where,
+        html,
         status: c.pass,
         run: () => (closeMenu(), reveal(c.id)),
       };

@@ -33,7 +33,10 @@ function Row(props: { item: MenuItem; gutter: boolean; open?: boolean; onClick: 
         <Show when={item().status !== undefined}>
           <span class="sr-only">{item().status ? t("menu.passes") : t("menu.fails")}</span>
         </Show>
-        {item().label}
+        <Show when={item().html} fallback={item().label}>
+          <span class="sr-only">{item().label}</span>
+          <span class="cm-math" aria-hidden="true" innerHTML={item().html} />
+        </Show>
       </span>
       <span class="cm-shortcut" aria-hidden={item().submenu ? "true" : undefined}>
         {item().submenu ? <Icon name="chevronRight" size={12} class="cm-sub" /> : (item().shortcut ?? "")}

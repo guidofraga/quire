@@ -122,6 +122,8 @@ const messages = {
   "welcome.title": "Welcome to Quire",
   "welcome.start": "Start",
   "welcome.blank": "Blank document",
+  "welcome.phone":
+    "On a phone, Quire reads: open a document or a template, and tap a value to try another. Write on a computer or a tablet.",
   "welcome.newNotebook": "New notebook…",
   "welcome.open": "Open…",
   "welcome.openNotebook": "Open notebook…",
@@ -186,6 +188,7 @@ const messages = {
   "share.linkLabel": "Link to this document",
   "share.copied": "Copied",
   "share.copy": "Copy link",
+  "share.send": "Share…",
   "share.failed": "Could not make a link: {error}",
   "share.noImages": "Links leave out images. Send the .quirez file to include them.",
   "share.long": "Long link ({k}k characters): some chat apps cut it short.",

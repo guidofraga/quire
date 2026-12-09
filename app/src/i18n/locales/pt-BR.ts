@@ -118,6 +118,8 @@ export default {
     "welcome.title": "Boas-vindas ao Quire",
     "welcome.start": "Começar",
     "welcome.blank": "Documento em branco",
+    "welcome.phone":
+      "No celular, o Quire é para ler: abra um documento ou um modelo e toque num valor para testar outro. Para escrever, use um computador ou um tablet.",
     "welcome.newNotebook": "Novo caderno…",
     "welcome.open": "Abrir…",
     "welcome.openNotebook": "Abrir caderno…",
@@ -180,6 +182,7 @@ export default {
     "share.linkLabel": "Link para este documento",
     "share.copied": "Copiado",
     "share.copy": "Copiar link",
+    "share.send": "Compartilhar…",
     "share.failed": "Não foi possível gerar o link: {error}",
     "share.noImages": "Os links não levam as imagens. Envie o arquivo .quirez para incluí-las.",
     "share.long": "Link longo ({k} mil caracteres): alguns aplicativos de conversa o cortam.",

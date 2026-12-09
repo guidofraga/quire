@@ -5,7 +5,7 @@ import { unwrap } from "solid-js/store";
 import { useModal } from "./a11y";
 import { api, isTauri } from "./api";
 import { hasImages, linkFor, WEB_URL } from "./share";
-import { commitEditing, state } from "./store";
+import { commitEditing, localized, state } from "./store";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 
@@ -56,6 +56,12 @@ function Dialog() {
     if (!document.execCommand("copy")) void navigator.clipboard?.writeText(field.value);
     setCopied(true);
   };
+  // a phone's own share sheet (Messages, mail, chat apps), where the browser has one
+  const canSend = !isTauri && typeof navigator.share === "function";
+  const send = () => {
+    const title = localized(state.doc.meta?.title) || t("app.untitled");
+    navigator.share({ title, url: link()! }).catch(() => {});
+  };
 
   return (
     <div class="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
@@ -77,9 +83,14 @@ function Dialog() {
               aria-label={t("share.linkLabel")}
               onFocus={(e) => e.currentTarget.select()}
             />
-            <button class="btn primary" disabled={!link()} onClick={copy} autofocus>
+            <button class="btn" classList={{ primary: !canSend }} disabled={!link()} onClick={copy} autofocus>
               {copied() ? t("share.copied") : t("share.copy")}
             </button>
+            <Show when={canSend}>
+              <button class="btn primary" disabled={!link()} onClick={send}>
+                {t("share.send")}
+              </button>
+            </Show>
           </div>
           <Show when={made()?.error}>
             <p class="share-note">{t("share.failed", { error: made()?.error ?? "" })}</p>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { noteRuns, type RunItem } from "./noteAlign";
+import { noteRuns, runWidths, type RunItem } from "./noteAlign";
 
 const item = (id: string, top: number, left = 100, member = true, page = 0): RunItem => ({
   id,
@@ -43,5 +43,21 @@ describe("noteRuns", () => {
   });
   it("does not run across pages", () => {
     expect(noteRuns([item("a", 100), item("b", 100, 100, true, 1)])).toEqual([]);
+  });
+});
+
+describe("runWidths", () => {
+  const line = (id: string, width: number, room?: number) => ({ id, left: 0, width, note: 150, room });
+  it("gives every line the widest formula's width", () => {
+    expect(runWidths([line("a", 100), line("b", 300)])).toEqual({ a: 300, b: 300 });
+  });
+  it("leaves a line alone whose note would reach the region beside it", () => {
+    // b's note at 300 would end at 450, past c beside it at 330
+    expect(runWidths([line("a", 100), line("b", 300), line("c", 60, 330)])).toEqual({ a: 300, b: 300 });
+    // with room, it lines up
+    expect(runWidths([line("a", 100), line("b", 300), line("c", 60, 500)])).toEqual({ a: 300, b: 300, c: 300 });
+  });
+  it("lines up nothing when one line is all that is left", () => {
+    expect(runWidths([line("a", 300), line("b", 60, 330)])).toEqual({});
   });
 });

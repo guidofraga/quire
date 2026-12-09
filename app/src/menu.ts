@@ -13,6 +13,8 @@ export interface MenuItem {
    * ←/→ move across the dots. `label` names the group.
    */
   dots?: MenuDot[];
+  /** The label typeset (a check's comparison drawn as math); `label` is what is read aloud. */
+  html?: string;
   /** A check's verdict, drawn in the leading column as a green ✓ or a red ✗ (the checks menu). */
   status?: boolean;
   run?: () => void;
