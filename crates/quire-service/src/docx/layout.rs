@@ -156,6 +156,17 @@ pub(super) fn flow(items: Vec<Item<'_>>) -> Vec<Flow<'_>> {
         let gap = prev_bottom.map_or(0.0, |b| (top - b).max(0.0));
         prev_bottom = Some(prev_bottom.map_or(bottom, |b| b.max(bottom)));
         let cols = columns(&list);
+        if cols.len() <= 1
+            && let Some(Flow::Grid { cols: xs, rows }) = out.last_mut()
+            && let Some(k) = continues_column(xs, rows, &list, gap)
+        {
+            // a formula under one column of the grid, at the grid's rhythm: another row, the
+            // other cells empty, so Word keeps it aligned with the lines above it (#219)
+            let mut cells: Vec<Vec<Item>> = vec![Vec::new(); xs.len()];
+            cells[k] = list;
+            rows.push((gap, cells));
+            continue;
+        }
         if cols.len() <= 1 {
             let mut last: Option<f64> = None;
             for it in list {
@@ -177,6 +188,25 @@ pub(super) fn flow(items: Vec<Item<'_>>) -> Vec<Flow<'_>> {
         out.push(Flow::Grid { cols: xs, rows: vec![(gap, cells)] });
     }
     out
+}
+
+/// Which column of the grid above a one-column band carries on, if it does: math only, every
+/// region starting at that column's left and fitting before the next column, and no more space
+/// above it than between the grid's rows (a bigger gap starts a new block).
+fn continues_column(
+    cols: &[f64],
+    rows: &[(f64, Vec<Vec<Item<'_>>>)],
+    list: &[Item<'_>],
+    gap: f64,
+) -> Option<usize> {
+    let first = list.first()?;
+    let k = cols.iter().position(|x| (x - first.x).abs() < 8.0)?;
+    let right = cols.get(k + 1).copied().unwrap_or(f64::INFINITY);
+    let fits = list
+        .iter()
+        .all(|it| it.region.kind == "math" && (it.x - cols[k]).abs() < 8.0 && it.x + it.w <= right);
+    let rhythm = rows.iter().skip(1).map(|(g, _)| *g).fold(0.0_f64, f64::max).max(12.0);
+    (fits && rows.len() > 1 && gap <= rhythm + 4.0).then_some(k)
 }
 
 /// A band's columns: regions sorted by x, a new column wherever one starts right of everything
@@ -254,6 +284,26 @@ mod tests {
         ]))
         .ok_or("document")?;
         assert_eq!(shape(&flow(items(&d))), ["t", "grid[a|b/c|d]", "e", "z"]);
+        Ok(())
+    }
+
+    #[test]
+    fn lines_left_over_under_one_column_stay_in_the_grid() -> Result<(), String> {
+        // two columns of data, the left one longer (#219): its last lines are rows of the grid,
+        // aligned with the lines above them; text, and a formula after a gap, are not
+        let d = doc(serde_json::json!([
+            { "id": "a", "kind": "math", "at": [0, 0], "expr": "a := 1" },
+            { "id": "b", "kind": "math", "at": [300, 0], "expr": "b := 2" },
+            { "id": "c", "kind": "math", "at": [0, 40], "expr": "c := 3" },
+            { "id": "d", "kind": "math", "at": [300, 40], "expr": "d := 4" },
+            { "id": "e", "kind": "math", "at": [0, 80], "expr": "e := 5" },
+            { "id": "f", "kind": "math", "at": [0, 120], "expr": "f := 6" },
+            { "id": "g", "kind": "math", "at": [300, 160], "expr": "g := 7" },
+            { "id": "t", "kind": "text", "at": [0, 200], "text": "Next" },
+            { "id": "h", "kind": "math", "at": [0, 300], "expr": "h := 8" }
+        ]))
+        .ok_or("document")?;
+        assert_eq!(shape(&flow(items(&d))), ["grid[a|b/c|d/e|/f|/|g]", "t", "h"]);
         Ok(())
     }
 

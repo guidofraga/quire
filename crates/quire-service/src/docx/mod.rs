@@ -1619,11 +1619,12 @@ impl<'a> Writer<'a> {
     fn grid(&mut self, cols: &[f64], rows: &[(f64, Vec<Vec<Item>>)]) -> String {
         let content = self.geom.content_w();
         let left = cols.first().copied().unwrap_or(0.0).max(0.0);
-        let widths: Vec<f64> = cols
+        let mut widths: Vec<f64> = cols
             .iter()
             .enumerate()
             .map(|(i, x)| (cols.get(i + 1).copied().unwrap_or(content) - x).max(30.0))
             .collect();
+        fit_columns(cols, rows, &mut widths);
         let grid: String = widths.iter().map(|w| format!("<w:gridCol w:w=\"{}\"/>", twips(*w))).collect();
         let mut t = format!(
             "<w:tbl><w:tblPr><w:tblW w:w=\"{}\" w:type=\"dxa\"/><w:tblInd w:w=\"{}\" w:type=\"dxa\"/><w:tblBorders>{}</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"0\" w:type=\"dxa\"/></w:tblCellMar><w:tblLook w:val=\"0000\" w:firstRow=\"0\" w:lastRow=\"0\" w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"1\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>{grid}</w:tblGrid>",
@@ -1702,6 +1703,32 @@ impl<'a> Writer<'a> {
             }
         }
         out
+    }
+}
+
+/// Word's math font sets a little wider than the page's, so a formula that only just fits its
+/// column on the page wraps in Word (#219). A column whose widest region, with room to spare,
+/// doesn't fit takes the free space at the right of the column before it.
+fn fit_columns(cols: &[f64], rows: &[(f64, Vec<Vec<Item>>)], widths: &mut [f64]) {
+    const SPARE: f64 = 1.2;
+    // how far into each column its regions reach
+    let reach: Vec<f64> = (0..widths.len())
+        .map(|j| {
+            rows.iter()
+                .filter_map(|(_, cells)| cells.get(j))
+                .flatten()
+                .map(|it| it.x - cols[j] + it.w)
+                .fold(0.0, f64::max)
+        })
+        .collect();
+    for j in (1..widths.len()).rev() {
+        let short = reach[j] * SPARE - widths[j];
+        let free = widths[j - 1] - reach[j - 1] * SPARE;
+        let take = short.min(free);
+        if take > 0.0 {
+            widths[j - 1] -= take;
+            widths[j] += take;
+        }
     }
 }
 
