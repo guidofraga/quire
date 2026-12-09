@@ -17,8 +17,9 @@
 //!   drawn in rows) are left as written;
 //! - each value is shown in the unit its own line shows it in (its result unit, or the units
 //!   the document shows results in), or, where its line shows no result, in the units its
-//!   definition is written in (`A := 20 mm` goes in as 20 mm, also in an SI document); the
-//!   number of decimals is the substituted line's own;
+//!   definition is written in (`A := 20 mm` goes in as 20 mm, also in an SI document); an
+//!   angle, a plain number to the units, goes in in the angle unit its definition is written
+//!   with (`θ := 40 deg` as 40°, not 0.6981); the number of decimals is the substituted line's own;
 //! - a line with an error, a line whose formula is a lone name (`C := A`, which would repeat the
 //!   result), or one with nothing to put in, shows no substituted step.
 
