@@ -662,8 +662,26 @@ impl Worksheet {
                 .iter()
                 .filter_map(|c| {
                     let d = c.definer.as_deref().and_then(|id| index.get(id).copied());
+                    // an angle is a plain number to the units, so it goes in in the angle unit
+                    // its definition is written with (`θ := 40 deg` goes in as 40°, not 0.6981)
+                    let angle = || {
+                        let plain = matches!(&c.value, Value::Num(q) if q.dim.is_dimensionless());
+                        plain
+                            .then(|| d.and_then(|d| use_.own.get(d)))
+                            .flatten()
+                            .and_then(|own| {
+                                own.iter().find(|n| {
+                                    quire_units::unit_info(n)
+                                        .is_some_and(|i| i.quantity == Some("plane angle"))
+                                })
+                            })
+                            .cloned()
+                    };
                     let spec = DisplaySpec {
-                        unit: d.and_then(|d| regions.get(d)).and_then(|r| r.display.unit.clone()),
+                        unit: d
+                            .and_then(|d| regions.get(d))
+                            .and_then(|r| r.display.unit.clone())
+                            .or_else(angle),
                         decimals,
                         substitute: false,
                     };
@@ -2632,6 +2650,16 @@ mod tests {
     fn substituted(lines: &[&str]) -> Vec<Option<String>> {
         let working = DisplaySettings { working_units: true, ..Default::default() };
         substituted_lines(lines, working).iter().map(|o| o.substituted.as_ref().map(print)).collect()
+    }
+
+    #[test]
+    fn substituted_angles_keep_the_unit_they_are_written_in() {
+        let s = substituted(&["θ := 40 deg", "v := 25 m/s", "> t := 2*v*sin(θ)"]);
+        assert_eq!(s[2].as_deref(), Some("2*(25 'm/'s)*sin(40 'deg)"));
+        let s = substituted(&["θ := 0.5 rad", "> y := sin(θ)"]);
+        assert_eq!(s[1].as_deref(), Some("sin(0.5 'rad)"));
+        let s = substituted(&["θ := 0.5", "> y := sin(θ)"]);
+        assert_eq!(s[1].as_deref(), Some("sin(0.5)"));
     }
 
     #[test]

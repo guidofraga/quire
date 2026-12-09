@@ -873,7 +873,7 @@ class Ed {
       this.caret.i--;
     } else if (glyph(this.next()) === "?") this.row.atoms.splice(this.i, 1);
     const prev = this.prev();
-    if (space && endsName(this.row, this.i) && isNameCont(ch)) {
+    if (space && (endsName(this.row, this.i) || endsUnitAfterNumber(this.row, this.i)) && isNameCont(ch)) {
       this.put(gl(" "));
     } else if (space && isDigit(glyph(prev)) && (ch === "e" || ch === "E")) this.put(gl(" "));
     else if (this.timesBefore(prev, ch)) this.put(times());
@@ -2208,6 +2208,19 @@ function endsName(r: Row, i: number): boolean {
   let k = i - 1;
   while (k > 0 && isWordChar(r.atoms[k - 1])) k--;
   return isNameStart(glyph(r.atoms[k]));
+}
+
+/**
+ * A unit written after its number ends just before (`0 m`, held as `0` `m`): a word typed after
+ * a space is a word of its own (`0 m and i`), not more of the unit's letters.
+ */
+function endsUnitAfterNumber(r: Row, i: number): boolean {
+  if (!isNameStart(glyph(r.atoms[i - 1])) && !isWordChar(r.atoms[i - 1])) return false;
+  let k = i - 1;
+  while (k > 0 && isWordChar(r.atoms[k - 1])) k--;
+  if (!isDigit(glyph(r.atoms[k]))) return false;
+  while (k < i && isDigit(glyph(r.atoms[k]))) k++;
+  return k < i && isNameStart(glyph(r.atoms[k]));
 }
 
 /** A value ends just before: a `(` or `[` typed here is a product with it (`2(`, `)(`, `√2(`). */

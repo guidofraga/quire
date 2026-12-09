@@ -375,6 +375,17 @@ describe("trees from text and from the engine's trees", () => {
     expect(toLinear(fromLinear('s := "a \\"b\\""'))).toBe('s := "a \\"b\\""');
   });
 
+  test("a word after a unit and a space is a word of its own (#224)", () => {
+    expect(toLinear(fromLinear("T ≥ 0 m and i < 3"))).toBe("T ≥ 0 m and i < 3");
+    expect(toLinear(fromLinear("x > 2 mm or y"))).toBe("x > 2 mm or y");
+    // a second unit is a product, not more of the first's letters (`ms`)
+    expect(toLinear(fromLinear("2 m s"))).toBe("2 m*s");
+    expect(toLinear(fromLinear("2e5"))).toBe("2e5");
+    let s = empty();
+    for (const ch of "0 m and i") s = key(s, ch);
+    expect(toLinear(s)).toBe("0 m and i");
+  });
+
   test("fromExpr builds the tree the parser's tree describes", () => {
     const pow = { t: "Binary", c: ["Pow", { t: "Ident", c: "L" }, { t: "Num", c: "2" }] } as const;
     const num = { t: "Binary", c: ["Mul", { t: "Ident", c: "q" }, pow] } as const;
