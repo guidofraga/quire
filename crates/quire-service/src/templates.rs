@@ -12,52 +12,102 @@ struct Builtin {
     id: &'static str,
     name: &'static str,
     description: &'static str,
+    /// The Templates dialog's section: `study`, `lab`, `electrical` or `structural`.
+    category: &'static str,
+    /// On the Welcome screen: one per audience, so it doesn't read as one discipline's app.
+    featured: bool,
     json: &'static str,
 }
 
-/// In the order the Welcome screen and the Templates dialog show them.
+/// In the order the Templates dialog shows them within each section.
 const BUILTIN: &[Builtin] = &[
-    Builtin {
-        id: "builtin:report",
-        name: "Calculation report",
-        description: "A worked example to copy and make your own",
-        json: include_str!("../templates/report.json"),
-    },
     Builtin {
         id: "builtin:beam",
         name: "Simply supported beam",
         description: "EN 1993-1-1: bending, shear, deflection",
+        category: "structural",
+        featured: true,
         json: include_str!("../templates/beam.json"),
+    },
+    Builtin {
+        id: "builtin:projectile",
+        name: "Projectile motion",
+        description: "Course note: units, constants and a trajectory plot",
+        category: "study",
+        featured: true,
+        json: include_str!("../templates/projectile.json"),
+    },
+    Builtin {
+        id: "builtin:calculus",
+        name: "Calculus and symbolic maths",
+        description: "Derivatives, roots, integrals, limits and series",
+        category: "study",
+        featured: true,
+        json: include_str!("../templates/calculus.json"),
+    },
+    Builtin {
+        id: "builtin:report",
+        name: "Calculation report",
+        description: "A worked example to copy and make your own",
+        category: "study",
+        featured: false,
+        json: include_str!("../templates/report.json"),
+    },
+    Builtin {
+        id: "builtin:lab-report",
+        name: "Lab report: linear fit",
+        description: "Measured data, regression with units, data and fit plot",
+        category: "lab",
+        featured: true,
+        json: include_str!("../templates/lab-report.json"),
+    },
+    Builtin {
+        id: "builtin:rc-filter",
+        name: "RC filter and divider",
+        description: "Divider, resistor power, cutoff sizing, frequency response",
+        category: "electrical",
+        featured: true,
+        json: include_str!("../templates/rc-filter.json"),
+    },
+    Builtin {
+        id: "builtin:pipe",
+        name: "Pipe flow head loss",
+        description: "Darcy–Weisbach, minor losses, pump duty",
+        category: "electrical",
+        featured: false,
+        json: include_str!("../templates/pipe.json"),
     },
     Builtin {
         id: "builtin:combinations",
         name: "Load combinations",
         description: "EN 1990 (6.10) and (6.10a, b), ULS and SLS",
+        category: "structural",
+        featured: false,
         json: include_str!("../templates/combinations.json"),
     },
     Builtin {
         id: "builtin:rc-section",
         name: "RC section in bending",
         description: "EN 1992-1-1: reinforcement, limits and ductility",
+        category: "structural",
+        featured: false,
         json: include_str!("../templates/rc-section.json"),
     },
     Builtin {
         id: "builtin:bolted",
         name: "Bolted connection",
         description: "EN 1993-1-8: bolt shear, bearing, block tearing",
+        category: "structural",
+        featured: false,
         json: include_str!("../templates/bolted.json"),
     },
     Builtin {
         id: "builtin:footing",
         name: "Pad footing",
         description: "Bearing pressure, sliding and overturning",
+        category: "structural",
+        featured: false,
         json: include_str!("../templates/footing.json"),
-    },
-    Builtin {
-        id: "builtin:pipe",
-        name: "Pipe flow head loss",
-        description: "Darcy–Weisbach, minor losses, pump duty",
-        json: include_str!("../templates/pipe.json"),
     },
 ];
 
@@ -69,6 +119,11 @@ pub struct TemplateInfo {
     pub name: String,
     pub description: String,
     pub builtin: bool,
+    /// A built-in's section in the Templates dialog; none for yours.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// A built-in shown on the Welcome screen.
+    pub featured: bool,
 }
 
 /// What a new document from a template starts with.
@@ -91,6 +146,8 @@ pub fn list(dir: &Path) -> Vec<TemplateInfo> {
             name: b.name.into(),
             description: b.description.into(),
             builtin: true,
+            category: Some(b.category.into()),
+            featured: b.featured,
         })
         .collect();
     let mut mine: Vec<TemplateInfo> = std::fs::read_dir(dir)
@@ -109,6 +166,8 @@ pub fn list(dir: &Path) -> Vec<TemplateInfo> {
                 id: p.to_string_lossy().into_owned(),
                 description,
                 builtin: false,
+                category: None,
+                featured: false,
             }
         })
         .collect();
@@ -191,6 +250,9 @@ mod tests {
         ("builtin:bolted", &["bcmqgz"]), // bolt shear, shear plane through the thread
     ];
 
+    /// Built-in templates that are notes or worked maths rather than pass/fail check sheets.
+    const WITHOUT_CHECKS: &[&str] = &["builtin:projectile", "builtin:calculus"];
+
     #[test]
     fn builtin_templates_load_and_evaluate_cleanly() -> std::result::Result<(), Box<dyn std::error::Error>> {
         for b in BUILTIN {
@@ -226,7 +288,11 @@ mod tests {
             let failing: Vec<&str> = checks.iter().filter(|(_, pass)| !pass).map(|(id, _)| *id).collect();
             let expected = FAILING_ON_PURPOSE.iter().find(|(id, _)| *id == b.id).map_or(&[][..], |(_, f)| *f);
             assert_eq!(failing, expected, "{}: failing checks", b.id);
-            assert!(checks.len() > failing.len(), "{}: no passing checks", b.id);
+            if WITHOUT_CHECKS.contains(&b.id) {
+                assert!(checks.is_empty(), "{}: a note with checks", b.id);
+            } else {
+                assert!(checks.len() > failing.len(), "{}: no passing checks", b.id);
+            }
         }
         Ok(())
     }
@@ -246,6 +312,34 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn builtin_template_cross_references_point_at_regions()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        for b in BUILTIN {
+            let doc: Json = serde_json::from_str(b.json)?;
+            let regions = doc["regions"].as_array().ok_or("no regions")?;
+            let ids: std::collections::HashSet<&str> =
+                regions.iter().filter_map(|r| r["id"].as_str()).collect();
+            for r in regions {
+                let text = r["text"].as_str().unwrap_or_default();
+                for target in text.split("(#ref:").skip(1).filter_map(|t| t.split(')').next()) {
+                    assert!(ids.contains(target), "{}: a reference to {target}, which isn't there", b.id);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_welcome_screen_features_five_templates_across_the_sections() {
+        let featured: Vec<&Builtin> = BUILTIN.iter().filter(|b| b.featured).collect();
+        assert_eq!(featured.len(), 5);
+        for c in ["study", "lab", "electrical", "structural"] {
+            assert!(featured.iter().any(|b| b.category == c), "nothing featured from {c}");
+        }
+        assert!(BUILTIN.iter().all(|b| ["study", "lab", "electrical", "structural"].contains(&b.category)));
     }
 
     #[test]

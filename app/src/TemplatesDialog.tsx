@@ -2,7 +2,7 @@
 import { createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { unwrap } from "solid-js/store";
 import { useModal } from "./a11y";
-import { api, confirmDeleteTemplate, isTauri, isWeb, type TemplateInfo } from "./api";
+import { api, confirmDeleteTemplate, isTauri, isWeb, TEMPLATE_CATEGORIES, type TemplateInfo } from "./api";
 import { flash, localized, state } from "./store";
 import { TemplateThumb } from "./TemplateThumb";
 import type { Doc } from "./types";
@@ -98,31 +98,41 @@ function Chooser(props: Props & { close: () => void }) {
     void refetch();
   };
   const group = (builtin: boolean) => (list() ?? []).filter((t) => t.builtin === builtin);
+  const section = (c: string) => group(true).filter((t) => t.category === c);
   return (
     <div class="settings-body templates-body">
-      <div class="template-grid">
-        <button
-          class="template-card"
-          onClick={() => {
-            props.close();
-            props.onBlank();
-          }}
-        >
-          <span class="template-name">{tr("templates.blank")}</span>
-          <span class="template-desc">{tr("templates.blankDesc")}</span>
-        </button>
-        <For each={group(true)}>
-          {(t) => (
-            <button class="template-card with-thumb" onClick={() => void open(t)} disabled={busy()}>
-              <TemplateThumb t={t} width={56} />
-              <span class="template-text">
-                <span class="template-name">{t.name}</span>
-                <span class="template-desc">{t.description}</span>
-              </span>
-            </button>
-          )}
-        </For>
-      </div>
+      <For each={TEMPLATE_CATEGORIES}>
+        {(c) => (
+          <Show when={c === "study" || section(c).length}>
+            <h3 class="templates-heading">{tr(`templates.category.${c}`)}</h3>
+            <div class="template-grid">
+              <Show when={c === "study"}>
+                <button
+                  class="template-card"
+                  onClick={() => {
+                    props.close();
+                    props.onBlank();
+                  }}
+                >
+                  <span class="template-name">{tr("templates.blank")}</span>
+                  <span class="template-desc">{tr("templates.blankDesc")}</span>
+                </button>
+              </Show>
+              <For each={section(c)}>
+                {(t) => (
+                  <button class="template-card with-thumb" onClick={() => void open(t)} disabled={busy()}>
+                    <TemplateThumb t={t} width={56} />
+                    <span class="template-text">
+                      <span class="template-name">{t.name}</span>
+                      <span class="template-desc">{t.description}</span>
+                    </span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        )}
+      </For>
       <Show when={!isWeb}>
         <h3 class="templates-heading">{tr("templates.yours")}</h3>
         <Show

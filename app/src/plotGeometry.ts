@@ -75,6 +75,8 @@ export function advance(elapsed: number, fps: number, carry: number): { steps: n
  * quarter shorter than the even share, so a 0 to 7 span reads 0, 2, 4, 6 and not 0, 2.5, 5.
  */
 export function ticks(lo: number, hi: number, count: number): number[] {
+  // nothing to divide (no data, or a degenerate or non-finite range): no ticks, rather than a loop
+  if (!(Number.isFinite(lo) && Number.isFinite(hi) && hi > lo)) return Number.isFinite(lo) ? [lo] : [];
   const raw = (hi - lo) / Math.max(1, count);
   const mag = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 5, 10].map((k) => k * mag).find((s) => s >= raw * 0.8) ?? 10 * mag;

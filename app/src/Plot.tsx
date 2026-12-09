@@ -124,7 +124,11 @@ function scale(lo: number, hi: number, log: boolean, count: number) {
     const step = tk[1] - tk[0];
     return { t, inv, ticks: tk, label: (v: number) => fmt(v, step) };
   }
-  // decades: 1, 10, 100…, written 10⁴ from four digits on
+  // decades: 1, 10, 100…, written 10⁴ from four digits on. Before there is data (the first
+  // draw, before results arrive) the range is 0..1: one decade then, never log10(0) = −∞,
+  // whose loop below would never end
+  if (!(lo > 0 && Number.isFinite(lo))) lo = 1;
+  if (!(hi > lo && Number.isFinite(hi))) hi = lo * 10;
   const k0 = Math.ceil(Math.log10(lo) - 1e-9);
   const k1 = Math.floor(Math.log10(hi) + 1e-9);
   const tk: number[] = [];

@@ -1,0 +1,49 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Calculus and symbolic maths",
+    "authors": ["A. Author"],
+    "lang": "en"
+  },
+  "settings": {"display": {"decimals": 4}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "Calculus handout", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "requires": ["plot3d"],
+  "regions": [
+    {"id": "catitl", "kind": "text", "text": "{.title}\n# Stationary points of a cubic", "at": [0, 0]},
+    {"id": "cacdnt", "kind": "text", "width": 680, "text": "Worked the way you would on paper: the slope of a curve, where it flattens, the area beneath it, and a few shortcuts. Every line below is live, so change f and the whole page follows.", "at": [0, 48]},
+    {"id": "cafnhd", "kind": "text", "text": "# The function and its slope", "at": [0, 111]},
+    {"id": "cafnxp", "kind": "text", "width": 680, "text": "We study a cubic. Its derivative gives the slope at every point, written exactly with the arrow →.", "at": [0, 163]},
+    {"id": "cafdef", "kind": "math", "expr": "f(x) := x^3 - 3*x", "note": "the function", "at": [0, 208]},
+    {"id": "caddfx", "kind": "math", "expr": "g(x) := diff(f(x), x)", "show": "symbolic", "note": "its slope", "at": [340, 208]},
+    {"id": "carhdr", "kind": "text", "text": "# Roots and reshaping", "at": [0, 289]},
+    {"id": "cartxt", "kind": "text", "width": 680, "text": "Solving f(x) = 0 finds where the curve crosses the axis; solving for a zero slope finds where it turns. Expand, factor and simplify rewrite the same expression in different shapes.", "at": [0, 341]},
+    {"id": "carrts", "kind": "math", "expr": "solve(f(x) == 0, x)", "show": "symbolic", "note": "roots", "at": [0, 404]},
+    {"id": "carstp", "kind": "math", "expr": "solve(g(x) == 0, x)", "show": "symbolic", "note": "turning points", "at": [340, 404]},
+    {"id": "caexpd", "kind": "math", "expr": "expand((x + 1)^3)", "show": "symbolic", "at": [0, 486]},
+    {"id": "cafact", "kind": "math", "expr": "factor(x^3 + 3*x^2 + 3*x + 1)", "show": "symbolic", "at": [0, 524]},
+    {"id": "casimp", "kind": "math", "expr": "simplify((x^2 - 1)/(x - 1))", "show": "symbolic", "at": [0, 560]},
+    {"id": "canhdr", "kind": "text", "text": "# Newton's method", "at": [0, 632]},
+    {"id": "cantxt", "kind": "text", "width": 680, "text": "Newton's method homes in on a root by repeatedly sliding down the tangent line. Starting from a guess, a short loop does it, and the answer should match the exact root above.", "at": [0, 684]},
+    {"id": "canewt", "kind": "math", "expr": "newton(n) := block(z := n, k := 0, while(k < 8, block(z := z - f(z)/g(z), k := k + 1)), z)", "note": "eight tangent steps", "at": [0, 747]},
+    {"id": "canres", "kind": "math", "expr": "r.N := newton(2)", "show": "value", "note": "numeric", "at": [0, 889]},
+    {"id": "caexct", "kind": "math", "expr": "r.E := sqrt(3)", "show": "value", "note": "exact root, as a number", "at": [340, 889]},
+    {"id": "cansum", "kind": "text", "width": 680, "text": "From a start of 2, eight steps give {= r.N}, against the exact root {= r.E}.", "at": [0, 934]},
+    {"id": "caahdr", "kind": "text", "text": "# Area, limit and series", "at": [0, 979]},
+    {"id": "caatxt", "kind": "text", "width": 680, "text": "A definite integral is the signed area under the curve, a limit says what a value settles toward, and a series builds a function from a polynomial.", "at": [0, 1031]},
+    {"id": "caisym", "kind": "math", "expr": "int(f(x), x, 0, 2)", "show": "symbolic", "note": "exact area", "at": [0, 1085]},
+    {"id": "cainum", "kind": "math", "expr": "int(e^(-x^2), x, 0, 1)", "show": "value", "note": "numeric area", "at": [340, 1085]},
+    {"id": "callim", "kind": "math", "expr": "lim(sin(x)/x, x, 0)", "show": "symbolic", "at": [0, 1157]},
+    {"id": "catser", "kind": "math", "expr": "series(e^x, x, 0, 4)", "show": "symbolic", "note": "eˣ near 0", "at": [340, 1157]},
+    {"id": "caphdr", "kind": "text", "text": "# Pictures", "at": [0, 1238]},
+    {"id": "captxt", "kind": "text", "width": 680, "text": "[](#ref:caplot) shows f beside its slope, which crosses zero where f turns. [](#ref:ca3dpl) lifts the idea to two variables; drag the surface to turn it.", "at": [0, 1290]},
+    {"id": "caplot", "kind": "plot2d", "size": [330, 230], "series": [{"y": "f(x)", "x": "x", "range": "-2..2", "label": "f(x)"}, {"y": "g(x)", "x": "x", "range": "-2..2", "label": "f′(x)"}], "axes": {"x": {"label": "x"}, "y": {"label": "y"}}, "grid": true, "extrema": true, "legend": "top-right", "caption": {"text": "A cubic and its slope"}, "at": [0, 1353]},
+    {"id": "ca3dpl", "kind": "plot3d", "size": [330, 230], "series": [{"surface": "x^2 - y^2", "xrange": "-2..2", "yrange": "-2..2"}], "caption": {"text": "A saddle surface, z = x² − y²"}, "at": [350, 1353]}
+  ]
+}
