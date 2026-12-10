@@ -1067,9 +1067,13 @@ function literalDoc(text: string): PMNode {
   return schema.node("doc", null, [N.paragraph.create(null, text ? schema.text(text) : null)]);
 }
 
-/** Whether Djot can be edited as the literal text it is, since writing it back changes nothing. */
+/**
+ * Whether Djot can be edited as the literal text it is, since writing it back changes nothing.
+ * Only one line: a line break would be kept in the text but drawn as a space, so paragraphs
+ * would show run together.
+ */
 export function isLiteral(src: string): boolean {
-  return toDjot(literalDoc(src)) === src;
+  return !src.includes("\n") && toDjot(literalDoc(src)) === src;
 }
 
 /** `content` is editor HTML, or plain text taken literally (spaces included). */
