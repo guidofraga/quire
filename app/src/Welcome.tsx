@@ -9,6 +9,7 @@ import logoUrl from "./assets/logo-mark.png";
 import { recentList } from "./recent";
 import { openTemplatesFrom } from "./TemplatesDialog";
 import { TemplateThumb } from "./TemplateThumb";
+import { templateDescription, templateName } from "./templateNames";
 import { Select } from "./controls";
 import { prefs, setPref, type Prefs } from "./settings";
 import { flash } from "./store";
@@ -187,8 +188,8 @@ function Screen(props: Props) {
                 <button class="welcome-item template" onClick={() => void openTemplate(t)}>
                   <TemplateThumb t={t} />
                   <span>
-                    <b>{t.name}</b>
-                    <small>{t.description || tr("templates.yourTemplate")}</small>
+                    <b>{templateName(t)}</b>
+                    <small>{templateDescription(t) || tr("templates.yourTemplate")}</small>
                   </span>
                 </button>
               )}
