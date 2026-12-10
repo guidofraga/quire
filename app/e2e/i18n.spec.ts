@@ -107,3 +107,20 @@ test.describe("a Portuguese browser", () => {
     await expect(page.locator("html")).toHaveAttribute("lang", "pt-BR");
   });
 });
+
+test("the engine's errors follow the interface's language", async ({ page }) => {
+  await blank(page);
+  await page.mouse.click(300, 200);
+  await page.keyboard.type("a := 1 m + 2 N");
+  await page.keyboard.press("Escape");
+  const error = page.locator(".err-text").first();
+  await expect(error).toHaveText("cannot add a length (m) and a force (N)");
+
+  await chooseLanguage(page, "Settings", "pt-BR");
+  await page.keyboard.press("Escape");
+  await expect(error).toHaveText("não é possível somar um comprimento (m) e uma força (N)");
+
+  await chooseLanguage(page, "Configurações", "es");
+  await page.keyboard.press("Escape");
+  await expect(error).toHaveText("no se puede sumar una longitud (m) y una fuerza (N)");
+});

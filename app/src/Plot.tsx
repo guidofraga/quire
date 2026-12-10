@@ -25,6 +25,7 @@ import type { PlotMarkView, PlotView, Region } from "./types";
 import type { Placed } from "./store";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { engineText } from "./i18n/engine";
 
 type Style = NonNullable<Series["style"]>;
 
@@ -1076,7 +1077,7 @@ export function SeriesEditor(props: { id: string; i: number; title?: boolean; co
         </Field>
       </Show>
       <Show when={viewOf(props.id)?.series[props.i]?.error}>
-        <div class="err">{viewOf(props.id)!.series[props.i].error}</div>
+        <div class="err">{engineText(viewOf(props.id)!.series[props.i].error)}</div>
       </Show>
     </div>
   );

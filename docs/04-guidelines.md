@@ -69,7 +69,7 @@ The interface's words live in `app/src/i18n/locales/`, one file per language, na
 3. The `native.*` messages are the desktop app's menu bar and file dialogs; keep the platforms' own words where they exist (*Desfazer*, *Recortar*, *Colar* in Portuguese).
 4. `npm --prefix app test` lists any message missing, extra, or with different placeholders (`i18n.test.ts`). A language may land incomplete; the list shows what is left.
 
-Write as the language's software usually does: sentence or title case as its platforms do (Portuguese menus use sentence case: *Exportar como PDF…*), the same tone as the English, and the words an engineer in that country uses (*Verificações*, *Resultado*). A document's own language (Inspector ▸ Document) is separate: it sets the document's numbers and caption words (`labels.ts`). Engine messages (unit errors and the like) come from Rust and are English for now.
+Write as the language's software usually does: sentence or title case as its platforms do (Portuguese menus use sentence case: *Exportar como PDF…*), the same tone as the English, and the words an engineer in that country uses (*Verificações*, *Resultado*). A document's own language (Inspector ▸ Document) is separate: it sets the document's numbers and caption words (`labels.ts`). Engine messages (unit errors and the like) are written in English by the Rust code; `app/src/i18n/engine/en.ts` lists every one as a template (`cannot {verb} {1} and {2}`), and `engine/<tag>.ts` translates them, phrases included (`add`, `a length`), keeping each placeholder. After adding or changing a message in `crates/`, run `engine.test.ts`: it lists what `engine/en.ts` lacks or no longer needs, and each language's missing translations.
 
 ## 4. Accessibility
 

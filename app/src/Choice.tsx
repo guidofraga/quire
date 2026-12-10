@@ -11,6 +11,7 @@ import { esc, nameHtml, prettyValue, valueHtml } from "./math";
 import { contentBottom, layout, LINE, snap, state, setState, updateRegion, insertRegion, commitEditing } from "./store";
 import type { ChoiceOptionView, Expr, Region } from "./types";
 import { t } from "./i18n";
+import { engineText } from "./i18n/engine";
 
 /** The choice whose list is open, by region id. */
 const [openId, setOpenId] = createSignal<string | null>(null);
@@ -145,7 +146,7 @@ export function ChoiceBody(props: { r: Region }) {
       </div>
       <Show when={view()?.error}>
         <div class="err">
-          <span class="err-text">{view()!.error}</span>
+          <span class="err-text">{engineText(view()!.error)}</span>
         </div>
       </Show>
     </>

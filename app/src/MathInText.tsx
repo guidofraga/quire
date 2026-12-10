@@ -30,6 +30,7 @@ import {
   takeStart,
   type TextHost,
 } from "./inlineMath";
+import { engineText } from "./i18n/engine";
 
 const sameSaid = (a: Said, b: Said) =>
   a.result === b.result && a.units.join() === b.units.join() && a.constants.join() === b.constants.join();
@@ -112,7 +113,7 @@ export class MathInText implements NodeView, FormulaView {
         this.shown.innerHTML = inlineHtml(e, v);
         const reads = readsAs(v, e);
         this.dom.classList.toggle("inline-error", !!v?.error && reads);
-        this.dom.title = reads ? (v?.error ?? "") : "";
+        this.dom.title = reads ? (engineText(v?.error) ?? "") : "";
         this.dom.setAttribute("role", "img");
         this.dom.setAttribute(
           "aria-label",

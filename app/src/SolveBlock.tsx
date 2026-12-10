@@ -29,6 +29,7 @@ import {
 } from "./store";
 import type { Region } from "./types";
 import { t } from "./i18n";
+import { engineText } from "./i18n/engine";
 
 export type LineKey = "guesses" | "given" | "find";
 
@@ -291,7 +292,7 @@ function Line(props: { r: Region; at: LineRef; text: string }) {
       </div>
       <Show when={view()?.error}>
         <div class="err">
-          <span class="err-text">{view()!.error}</span>
+          <span class="err-text">{engineText(view()!.error)}</span>
         </div>
       </Show>
     </div>

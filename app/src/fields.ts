@@ -5,6 +5,7 @@ import { esc, nameHtml, valueHtml } from "./math";
 import { type FieldContext, fillFields } from "./pages";
 import { spokenExpr } from "./speech";
 import { layout, localized, sectionOn, state } from "./store";
+import { engineText } from "./i18n/engine";
 
 /** The number the first page carries (Document ▸ Page ▸ Page numbers). */
 export const startNumber = () => (state.doc.page?.pageNumber as { start?: number } | undefined)?.start ?? 1;
@@ -110,7 +111,7 @@ export function resultFieldHtml(id: string, src: string): string {
   // before the first report, nothing; an error is marked in the text, never thrown
   if (!v) return `<span class="qfield" data-field="${esc(id)}" data-src="${esc(src)}"></span>`;
   const name = fieldName(src);
-  const message = v.error ?? "no value";
+  const message = engineText(v.error) ?? "no value";
   // `M_Ed` typed in text is drawn as the subscripted name it stands for, as the math draws it
   const shown = /^[\p{L}][\p{L}\p{N}_.]*$/u.test(name) ? nameHtml(name.replace("_", "."), "variable") : esc(src);
   return `<span class="qfield field-error" data-field="${esc(id)}" data-src="${esc(src)}" title="${esc(message)}" role="img" aria-label="${esc(`${name || src}: ${message}`)}">${shown}</span>`;

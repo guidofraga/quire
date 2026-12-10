@@ -85,6 +85,7 @@ import type { Expr, Fix, Region } from "./types";
 import { bodySize, fontStack, mathSize, typeset } from "./typography";
 import { Icon } from "./icons";
 import { type Key, t } from "./i18n";
+import { engineText } from "./i18n/engine";
 
 export interface RegionProps {
   region: Region;
@@ -110,7 +111,7 @@ function fillInlineMath(el: HTMLElement) {
   for (const span of el.querySelectorAll<HTMLElement>("[data-math]")) {
     const v = state.views[span.dataset.math!];
     span.classList.toggle("inline-error", !!v?.error);
-    span.title = v?.error ?? "";
+    span.title = engineText(v?.error) ?? "";
     // in place, a formula asking for a result it has none for keeps its `= □`, as its editor draws
     // it (MathInText.tsx): starting to edit the text moves nothing
     const show = prefs.mathEditor === "inPlace" ? ((span.dataset.show ?? null) as "value" | "symbolic" | null) : null;
@@ -463,7 +464,7 @@ function MathBody(props: { r: Region; noteWidth: () => number }) {
       </div>
       <Show when={view()?.error}>
         <div class="err" style={{ "max-width": `${props.noteWidth()}px` }}>
-          <span class="err-text">{view()!.error}</span>
+          <span class="err-text">{engineText(view()!.error)}</span>
           <Show when={!editing() && view()?.fix}>{(fix) => <FixButton id={props.r.id} fix={fix()} />}</Show>
         </div>
       </Show>
@@ -537,7 +538,7 @@ function ImageBody(props: { p: Placed }) {
 /** A plot as a figure: captioned like an image, with its error below. */
 function PlotFigure(props: { p: Placed; selected: boolean }) {
   const r = () => props.p.region;
-  const error = () => state.views[r().id]?.error;
+  const error = () => engineText(state.views[r().id]?.error);
   const three = () => r().kind === "plot3d";
   return (
     <figure
@@ -654,7 +655,7 @@ function TableBody(props: { p: Placed; part?: number }) {
         <div class="placeholder-box" style={{ width: `${r().size?.[0] ?? 300}px` }}>
           {t("region.tableOf")} <code>{r().source ?? "—"}</code>
           <Show when={view()?.error}>
-            <div class="err">{view()!.error}</div>
+            <div class="err">{engineText(view()!.error)}</div>
           </Show>
         </div>
       }

@@ -131,6 +131,7 @@ import {
   togglePageView,
   undo,
 } from "./store";
+import { engineText } from "./i18n/engine";
 
 function fileName(path: string | null): string {
   if (!path) return localized(state.doc.meta?.title) || t("app.untitled");
@@ -664,7 +665,7 @@ function errorList(): { region: string; view: string; error: string }[] {
           .sort((a, b) =>
             a.id === p.region.id ? -1 : b.id === p.region.id ? 1 : a.id.localeCompare(b.id, "en", { numeric: true }),
           )
-          .map((v) => ({ region: p.region.id, view: v.id, error: v.error! })),
+          .map((v) => ({ region: p.region.id, view: v.id, error: engineText(v.error!) })),
   );
 }
 
@@ -998,7 +999,7 @@ function speakChanges() {
             const due = resultDue === id;
             resultDue = null;
             const error = state.views[id]?.error;
-            if (error) announce(t("app.errorAnnounce", { error }), true);
+            if (error) announce(t("app.errorAnnounce", { error: engineText(error) }), true);
             else if (due && layout().byId.has(id)) announce(describeRegion(id));
           }),
         );
