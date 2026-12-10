@@ -1709,7 +1709,8 @@ pub const TYPOGRAPHY: u32 = 2;
 pub(crate) fn blank_document() -> Json {
     json!({
         "format": quire_doc::FORMAT_MAJOR,
-        "meta": { "title": "Untitled" },
+        // no title: the app shows "Untitled" in the reader's language until one is given
+        "meta": {},
         "settings": { "display": { "decimals": 4 } },
         "styles": { "typography": TYPOGRAPHY },
         "page": {

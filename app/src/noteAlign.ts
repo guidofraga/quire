@@ -4,7 +4,7 @@
 import { createMemo, createRoot } from "solid-js";
 import { createStore } from "solid-js/store";
 import { noteSide } from "./notePosition";
-import { layout, state } from "./store";
+import { heights, layout, state } from "./store";
 
 export interface RunItem {
   id: string;
@@ -56,11 +56,45 @@ export function noteRuns(items: RunItem[]): string[][] {
   return runs.sort((a, b) => sorted.findIndex((i) => i.id === a[0]) - sorted.findIndex((i) => i.id === b[0]));
 }
 
-/** Natural width of each formula, as rendered (reported by Region.tsx). */
-const [widths, setWidths] = createStore<Record<string, number>>({});
+export interface RunLine {
+  id: string;
+  left: number;
+  /** The formula's own width. */
+  width: number;
+  /** How far its note reaches past the formula (the gap and the note). */
+  note: number;
+  /** Where the nearest region beside it on the right starts, if any. */
+  room?: number;
+}
 
-export function reportFormulaWidth(id: string, w: number) {
+/**
+ * The width each line of a run is given: the widest formula's, so the notes start at one x. A
+ * line whose note would then run into the region beside it keeps its own width, and the others
+ * line up without it (#213: a stack's long formula pushed a short line's note over the next
+ * column).
+ */
+export function runWidths(run: RunLine[]): Record<string, number> {
+  let lines = run;
+  for (;;) {
+    const w = Math.max(...lines.map((l) => l.width));
+    const fits = lines.filter((l) => l.room === undefined || l.left + w + l.note <= l.room);
+    if (fits.length === lines.length) break;
+    lines = fits;
+  }
+  const out: Record<string, number> = {};
+  if (lines.length < 2) return out;
+  const w = Math.max(...lines.map((l) => l.width));
+  for (const l of lines) out[l.id] = w;
+  return out;
+}
+
+/** Natural width of each formula, as rendered, and how far its note reaches past it (reported by Region.tsx). */
+const [widths, setWidths] = createStore<Record<string, number>>({});
+const [noteReach, setNoteReach] = createStore<Record<string, number>>({});
+
+export function reportFormulaWidth(id: string, w: number, note = 0) {
   if (Math.abs((widths[id] ?? 0) - w) > 0.5) setWidths(id, w);
+  if (Math.abs((noteReach[id] ?? 0) - note) > 0.5) setNoteReach(id, note);
 }
 
 const alignedWidths = createRoot(() =>
@@ -80,9 +114,25 @@ const alignedWidths = createRoot(() =>
         state.editing !== p.region.id &&
         widths[p.region.id] !== undefined,
     }));
+    const placed = layout().list.filter((p) => !p.hidden);
+    // where the nearest region on the same rows starts, right of the formula
+    const room = (id: string): number | undefined => {
+      const p = placed.find((q) => q.region.id === id)!;
+      const bottom = p.top + (heights[id] ?? 0);
+      let at: number | undefined;
+      for (const q of placed) {
+        if (q === p || q.page !== p.page || q.left <= p.left + widths[id]!) continue;
+        const qb = q.top + (heights[q.region.id] ?? 0);
+        if (q.top < bottom && p.top < qb) at = at === undefined ? q.left : Math.min(at, q.left);
+      }
+      return at;
+    };
     for (const run of noteRuns(items)) {
-      const w = Math.max(...run.map((id) => widths[id]!));
-      for (const id of run) out[id] = w;
+      const lines = run.map((id) => {
+        const p = placed.find((q) => q.region.id === id)!;
+        return { id, left: p.left, width: widths[id]!, note: noteReach[id] ?? 0, room: room(id) };
+      });
+      Object.assign(out, runWidths(lines));
     }
     return out;
   }),

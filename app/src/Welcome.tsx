@@ -12,6 +12,7 @@ import { TemplateThumb } from "./TemplateThumb";
 import { Select } from "./controls";
 import { prefs, setPref, type Prefs } from "./settings";
 import { flash } from "./store";
+import { phone } from "./phone";
 import { t as tr } from "./i18n";
 import type { Doc } from "./types";
 
@@ -130,13 +131,16 @@ function Screen(props: Props) {
         <div class="welcome-cols" onKeyDown={onArrows}>
           <section>
             <h3>{tr("welcome.start")}</h3>
-            <button class="welcome-item primary" onClick={close} autofocus>
-              {tile("newDoc")}
-              <span>
-                <b>{tr("welcome.blank")}</b>
-              </span>
-              {key(`${mod}N`)}
-            </button>
+            {/* a phone reads: a blank page would be one it can't write on */}
+            <Show when={!phone()} fallback={<p class="welcome-phone">{tr("welcome.phone")}</p>}>
+              <button class="welcome-item primary" onClick={close} autofocus>
+                {tile("newDoc")}
+                <span>
+                  <b>{tr("welcome.blank")}</b>
+                </span>
+                {key(`${mod}N`)}
+              </button>
+            </Show>
             <Show when={!isWeb}>
               <button class="welcome-item" onClick={() => void run(newNotebookDialog)}>
                 {tile("newFolder")}

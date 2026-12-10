@@ -6877,6 +6877,12 @@ body.resizing-sidebar {
   padding-inline: 18px;
 }
 
+.welcome-phone {
+  margin: 4px 0 10px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
 /* a phone has no keyboard to show shortcuts for (#76) */
 @media (max-width: 640px) and (pointer: coarse) {
   .welcome-key,
@@ -6885,6 +6891,20 @@ body.resizing-sidebar {
   }
 
   .welcome-item {
+    min-height: 44px;
+  }
+
+  /* the link on its own line, the buttons under it */
+  .share-row {
+    flex-wrap: wrap;
+  }
+
+  .share-link {
+    flex-basis: 100%;
+  }
+
+  .share-row .btn {
+    flex: 1;
     min-height: 44px;
   }
 
@@ -6901,5 +6921,41 @@ body.resizing-sidebar {
   .choice-row:not(.choice-head) {
     min-height: 44px;
     align-items: center;
+  }
+}
+
+/* a check in the checks menu, typeset as on the page: the row grows to its fractions */
+.cm-item:has(.cm-math) {
+  height: auto;
+  min-height: 24px;
+  padding-block: 3px;
+}
+
+.cm-math math {
+  font-size: 1.05em;
+}
+
+.cm-note {
+  color: var(--muted);
+}
+
+.cm-note::before {
+  content: " — ";
+}
+
+@media (max-width: 640px) and (pointer: coarse) {
+  /* on a phone: the comparison, and what it checks on a line under it */
+  .cm-item:has(.cm-math) {
+    min-height: 44px;
+    padding-block: 6px;
+  }
+
+  .cm-note {
+    display: block;
+    font-size: 12px;
+  }
+
+  .cm-note::before {
+    content: none;
   }
 }

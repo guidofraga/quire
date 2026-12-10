@@ -316,7 +316,10 @@ function watchFormula(el: HTMLElement, id: string) {
     el.style.minWidth = "";
     const w = el.offsetWidth;
     el.style.minWidth = stretch;
-    reportFormulaWidth(id, w);
+    // how far the note beside it reaches past the formula, wherever a run puts it
+    const note = el.parentElement?.querySelector<HTMLElement>(":scope > .note");
+    const reach = note ? note.offsetLeft + note.offsetWidth - (el.offsetLeft + el.offsetWidth) : 0;
+    reportFormulaWidth(id, w, Math.max(0, reach));
   };
   const look = () => {
     read();
