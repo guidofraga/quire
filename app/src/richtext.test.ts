@@ -212,6 +212,8 @@ describe("isLiteral", () => {
     expect(isLiteral("Plain words, numbers 1.5 and don't")).toBe(true);
     expect(isLiteral('Say "hi"')).toBe(false);
     expect(isLiteral("a. first")).toBe(false);
+    // paragraphs go through the parser, or they would open run together
+    expect(isLiteral("One paragraph.\n\nAnother one.")).toBe(false);
   });
 });
 

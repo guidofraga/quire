@@ -6959,3 +6959,33 @@ body.resizing-sidebar {
     content: none;
   }
 }
+
+/* a later part of split text being edited (#206): a copy of the editor, its caret and selection */
+.part-mirror {
+  position: relative;
+}
+
+.part-mirror .mirror-copy {
+  outline: none;
+}
+
+.mirror-caret {
+  position: absolute;
+  width: 1.5px;
+  background: var(--caret, currentColor);
+  pointer-events: none;
+  animation: mirror-blink 1.06s steps(1) infinite;
+}
+
+@keyframes mirror-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.mirror-selection {
+  position: absolute;
+  background: Highlight;
+  opacity: 0.35;
+  pointer-events: none;
+}

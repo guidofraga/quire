@@ -169,6 +169,35 @@ test("a cell of a split table edits in place on its later page", async ({ page }
   await expect(sheet(page, 1).locator('[data-part-of="t"] td.active')).toHaveText(/(^| )183$/);
 });
 
+test("split text edits in place on its later page, the caret moving across the break (#206)", async ({ page }) => {
+  const paragraphs = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1} ends here.`).join("\n\n");
+  await openDoc(page, [{ id: "x", kind: "text", at: [0, 0], text: paragraphs }]);
+  const later = sheet(page, 1).locator('[data-part-of="x"]');
+  const line = later.locator("p").filter({ hasText: /^Paragraph 70 ends here\.$/ });
+  await expect(line).toBeVisible();
+  // a double-click on page 2, at the start of a line, opens the editor with the caret there;
+  // the text stays split
+  const box = (await line.boundingBox())!;
+  await line.dblclick({ position: { x: 1, y: box.height / 2 } });
+  await expect(page.locator('[data-region="x"] .ProseMirror')).toBeFocused();
+  await expect(later.locator(".part-mirror")).toBeVisible();
+  await page.keyboard.type("Typed: ");
+  // drawn there as it is typed, in that paragraph
+  await expect(later.locator("p").filter({ hasText: /^Typed: Paragraph 70 ends here\.$/ })).toBeVisible();
+  // up from the first line of page 2 goes on to the last line of page 1
+  const first = (await later.locator(".part-window").boundingBox())!;
+  await page.mouse.click(first.x + 1, first.y + 6);
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.type("Above: ");
+  const above = page.locator('[data-region="x"] .ProseMirror p').filter({ hasText: /^Above: / });
+  await expect(above).toHaveCount(1);
+  expect((await above.boundingBox())!.y).toBeLessThan((await sheet(page, 1).boundingBox())!.y);
+  // left, the text keeps its paragraphs apart
+  await page.keyboard.press("Escape");
+  await expect(later).toContainText("Typed: Paragraph 70 ends here.");
+  await expect(page.locator('[data-region="x"] p')).toHaveCount(80);
+});
+
 const sentences = Array.from(
   { length: 240 },
   (_, i) => `Sentence ${i + 1} of one long paragraph, written to wrap over many lines.`,
