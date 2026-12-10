@@ -1,4 +1,5 @@
 // File ▸ New from Template… and File ▸ Save as Template….
+import { templateDescription, templateName } from "./templateNames";
 import { createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { unwrap } from "solid-js/store";
 import { useModal } from "./a11y";
@@ -123,8 +124,8 @@ function Chooser(props: Props & { close: () => void }) {
                   <button class="template-card with-thumb" onClick={() => void open(t)} disabled={busy()}>
                     <TemplateThumb t={t} width={56} />
                     <span class="template-text">
-                      <span class="template-name">{t.name}</span>
-                      <span class="template-desc">{t.description}</span>
+                      <span class="template-name">{templateName(t)}</span>
+                      <span class="template-desc">{templateDescription(t)}</span>
                     </span>
                   </button>
                 )}
