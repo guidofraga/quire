@@ -194,7 +194,10 @@ test("split text edits in place on its later page, the caret moving across the b
   expect((await above.boundingBox())!.y).toBeLessThan((await sheet(page, 1).boundingBox())!.y);
   // a drag from page 1 onto page 2 selects across the break, up to where it ends
   const from = (await above.boundingBox())!;
-  const to = (await later.locator("p").filter({ hasText: /^Typed: / }).boundingBox())!;
+  const to = (await later
+    .locator("p")
+    .filter({ hasText: /^Typed: / })
+    .boundingBox())!;
   await page.mouse.move(from.x + 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(to.x + 30, to.y + to.height / 2, { steps: 8 });
