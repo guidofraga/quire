@@ -34,7 +34,6 @@ import {
 } from "solid-js";
 import { produce } from "solid-js/store";
 import { api, isMac } from "./api";
-import { SHEET_GAP } from "./pages";
 import { bracketsOf, highlightPair, mathCaret } from "./brackets";
 import { reportFormulaWidth, runWidth } from "./noteAlign";
 import { noteSide, startNoteDrag } from "./notePosition";
@@ -45,6 +44,7 @@ import { mathWords, nameMarks } from "./describe";
 import { spokenMath } from "./speech";
 import { closeMenu, type MenuItems, openRegionMenu, setMenu } from "./menu";
 import { createEditor, isLiteral, placeCaret, plainText, releaseEditor } from "./richtext";
+import { dragSelect, PartMirror, placeAtStart, registerEditor } from "./splitEdit";
 import {
   AREA_COLLAPSED_HEIGHT,
   availableWidth,
@@ -63,7 +63,6 @@ import {
   layout,
   localized,
   noteRoom,
-  type Part,
   type Placed,
   renameIn,
   revealRegion,
@@ -250,7 +249,11 @@ function RichTextEditor(props: { p: Placed; style: Record<string, string | undef
   let host!: HTMLDivElement;
   let view: EditorView | undefined;
   const id = untrack(() => props.p.region.id);
-  onCleanup(() => view && releaseEditor(view));
+  let forget: (() => void) | undefined;
+  onCleanup(() => {
+    forget?.();
+    if (view) releaseEditor(view);
+  });
   onMount(async () => {
     const src = untrack(() => editText(props.p.region));
     // plain text (e.g. just switched from math) opens instantly; markup goes through the parser
@@ -277,7 +280,9 @@ function RichTextEditor(props: { p: Placed; style: Record<string, string | undef
         return false;
       },
     });
-    if (editClickPoint) placeCaret(view, ...editClickPoint);
+    forget = registerEditor(id, host, view);
+    // a click on a later page of split text lands on its copy (splitEdit.tsx)
+    if (editClickPoint) placeAtStart(id, view, editClickPoint, placeCaret);
   });
   return <div ref={host} class="text-body rich-host" style={props.style} />;
 }
@@ -1098,14 +1103,19 @@ export function RegionPart(props: { id: string; part: number; onDragStart: (id: 
             style={{
               left: `${p().left}px`,
               top: `${part()!.top}px`,
-              // text being edited shows whole on its first page
-              display: r().kind === "text" && editing() ? "none" : undefined,
             }}
-            onPointerDown={(e) => (editing() ? e.stopPropagation() : props.onDragStart(r().id, e))}
+            onPointerDown={(e) => {
+              if (!editing()) return props.onDragStart(r().id, e);
+              e.stopPropagation();
+              // text being edited: the caret goes where the copy was pressed, and a drag selects
+              if (r().kind !== "text" || e.button !== 0) return;
+              e.preventDefault();
+              dragSelect(r().id, e, true);
+            }}
             onDblClick={(e) =>
               r().kind === "table"
                 ? editTableAt(r().id, [e.clientX, e.clientY])
-                : startEditing(r().id, partPoint(e, p(), part()!))
+                : startEditing(r().id, [e.clientX, e.clientY])
             }
             onContextMenu={(e) => {
               e.preventDefault();
@@ -1119,11 +1129,14 @@ export function RegionPart(props: { id: string; part: number; onDragStart: (id: 
               fallback={
                 // the lines that fall on this page: the whole text, shifted up, seen through a window;
                 // its width is the text's own (sized as on the first part), so lines wrap at the same words
-                <div class="part-window" style={{ height: `${height()}px` }}>
-                  <div class="part-shift" style={{ "margin-top": `${-part()!.from}px` }}>
-                    <TextBody p={p()} static />
+                // while it is edited, a live copy of the editor (splitEdit.tsx)
+                <Show when={!editing()} fallback={<PartMirror id={r().id} from={part()!.from} height={height()} />}>
+                  <div class="part-window" style={{ height: `${height()}px` }}>
+                    <div class="part-shift" style={{ "margin-top": `${-part()!.from}px` }}>
+                      <TextBody p={p()} static />
+                    </div>
                   </div>
-                </div>
+                </Show>
               }
             >
               <TableBody p={p()} part={props.part} />
@@ -1133,18 +1146,6 @@ export function RegionPart(props: { id: string; part: number; onDragStart: (id: 
       }}
     </Show>
   );
-}
-
-/**
- * Where a double-click on a later part of split text lands in the text being edited, which shows
- * whole on its first page: the same spot of the text there.
- */
-function partPoint(e: MouseEvent, p: Placed, q: Part): [number, number] {
-  const first = p.parts?.[0];
-  if (!first) return [e.clientX, e.clientY];
-  const z = state.view.zoom;
-  const stride = layout().geom.paperH + SHEET_GAP;
-  return [e.clientX, e.clientY + (first.top - q.top + q.from - (q.page - first.page) * stride) * z];
 }
 
 /** Every region on the page measuring itself (`RegionBox`), for `measureAll`. */
@@ -1200,7 +1201,7 @@ export function RegionBox(props: RegionProps) {
   // stay as they were; one not split yet is drawn whole, so it is measured (a document exported
   // from the canvas is first laid out as pages here)
   const remeasureCuts = (): boolean => {
-    if (!splittable(r()) || (state.printing && !!placed().parts)) return false;
+    if (!splittable(r()) || (state.printing && !!placed().parts) || opening()) return false;
     const next =
       isPageView() && el.offsetHeight > layout().geom.contentH * SPLIT_SHARE ? measureCuts(el, r()) : undefined;
     if (
@@ -1213,12 +1214,15 @@ export function RegionBox(props: RegionProps) {
     setCuts(r().id, next);
     return true;
   };
+  // text being opened for editing is empty until the editor has loaded it: measured then, it
+  // would stop being split and the pages after it close up for a moment (the view jumping back)
+  const opening = () => r().kind === "text" && editing() && !el.querySelector(".ProseMirror");
   // pagination and spacing need real heights; report them whenever the rendering changes size
   // whether anything changed: the export measures every region itself (`measureAll`)
   const measure = (): boolean =>
     untrack(() => {
       // a split region is drawn shorter while printing (`printedHeight`): its pagination stays
-      if (state.printing && !!placed().parts) return false;
+      if ((state.printing && !!placed().parts) || opening()) return false;
       let changed = false;
       const h = el.offsetHeight;
       if (h && Math.abs((heights[r().id] ?? 0) - h) > 0.5) {
@@ -1282,11 +1286,11 @@ export function RegionBox(props: RegionProps) {
       ? { height: `${first.to}px`, overflow: "hidden", "box-sizing": "border-box" as const }
       : {};
   };
-  // split across pages: this element shows the first part; text being edited shows whole
+  // split across pages: this element shows the first part, also while its text is edited
   const clip = () => {
     const parts = placed().parts;
     // printed, the first part is drawn only as tall as it is (`printedHeight`, a table's rows)
-    if (!parts || state.printing || (r().kind === "text" && editing())) return undefined;
+    if (!parts || state.printing) return undefined;
     const below = (heights[r().id] ?? 0) - parts[0].to;
     return `inset(-48px -4000px ${Math.max(0, below)}px -4000px)`;
   };

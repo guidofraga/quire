@@ -6959,3 +6959,49 @@ body.resizing-sidebar {
     content: none;
   }
 }
+
+/* a later part of split text being edited (#206): a copy of the editor, its caret and selection */
+.part-mirror .mirror-layer {
+  position: relative;
+}
+
+.part-mirror .mirror-copy {
+  outline: none;
+}
+
+.mirror-caret {
+  position: absolute;
+  width: 1.5px;
+  background: var(--caret, currentColor);
+  pointer-events: none;
+  animation: mirror-blink 1.06s steps(1) infinite;
+}
+
+@keyframes mirror-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* drawn under the text, as the browser draws a selection */
+.part-mirror .mirror-copy {
+  position: relative;
+  z-index: 1;
+}
+
+.mirror-selection {
+  position: absolute;
+  background: var(--text-selection);
+  pointer-events: none;
+}
+
+/* the same selection colour on every page of the text: the browser's own varies with the
+   window's light or dark scheme, the paper does not */
+.scene {
+  --text-selection: color-mix(in srgb, var(--accent) 24%, var(--paper));
+}
+
+.region.text .ProseMirror::selection,
+.region.text .ProseMirror ::selection {
+  background: var(--text-selection);
+}
