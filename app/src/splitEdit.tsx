@@ -19,12 +19,17 @@ const [editors, setEditors] = createSignal<Record<string, Live>>({});
 /** Make an editor known to the copies of its text; returns how to forget it. */
 export function registerEditor(id: string, host: HTMLElement, view: EditorView): () => void {
   setEditors((m) => ({ ...m, [id]: { host, view } }));
-  return () =>
+  // a drag begun on the first page may go on onto a later one
+  const down = (e: PointerEvent) => dragSelect(id, e, false);
+  host.addEventListener("pointerdown", down);
+  return () => {
+    host.removeEventListener("pointerdown", down);
     setEditors((m) => {
       if (m[id]?.view !== view) return m;
       const { [id]: _gone, ...rest } = m;
       return rest;
     });
+  };
 }
 
 interface Box {
@@ -32,6 +37,26 @@ interface Box {
   top: number;
   width: number;
   height: number;
+}
+
+/**
+ * The selected text's rectangles, line by line, as the browser highlights it on the first page:
+ * only the text's own (a range's rectangles also hold every paragraph it takes in whole).
+ */
+function textRects(range: Range): DOMRect[] {
+  const out: DOMRect[] = [];
+  const root = range.commonAncestorContainer;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const part = document.createRange();
+  for (let n: Node | null = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode(); n; n = walker.nextNode()) {
+    if (!range.intersectsNode(n)) continue;
+    part.selectNodeContents(n);
+    if (n === range.startContainer) part.setStart(n, range.startOffset);
+    if (n === range.endContainer) part.setEnd(n, range.endOffset);
+    for (const r of part.getClientRects()) if (r.width > 0) out.push(r);
+    if (n === root) break;
+  }
+  return out;
 }
 
 /** A client rectangle as a box in the text's own coordinates (from its top left, unzoomed). */
@@ -78,9 +103,7 @@ export function PartMirror(props: { id: string; from: number; height: number }) 
         const dom = document.getSelection();
         const range = dom?.rangeCount ? dom.getRangeAt(0) : null;
         setSelection(
-          range && host.contains(range.commonAncestorContainer)
-            ? [...range.getClientRects()].filter((r) => r.width > 0).map((r) => boxIn(r, h))
-            : [],
+          range && host.contains(range.commonAncestorContainer) ? textRects(range).map((r) => boxIn(r, h)) : [],
         );
       }
     };
@@ -114,23 +137,26 @@ export function PartMirror(props: { id: string; from: number; height: number }) 
   return (
     <div class="part-window" style={{ height: `${props.height}px` }}>
       <div class="part-shift part-mirror" style={{ "margin-top": `${-props.from}px` }}>
-        <div ref={copyBox} />
-        <For each={selection()}>
-          {(b) => (
-            <div
-              class="mirror-selection"
-              style={{ left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` }}
-            />
-          )}
-        </For>
-        <Show when={caret()}>
-          {(b) => (
-            <div
-              class="mirror-caret"
-              style={{ left: `${b().left}px`, top: `${b().top}px`, height: `${b().height}px` }}
-            />
-          )}
-        </Show>
+        {/* the marks are placed from the copy's own corner, inside the part's padding */}
+        <div class="mirror-layer">
+          <div ref={copyBox} />
+          <For each={selection()}>
+            {(b) => (
+              <div
+                class="mirror-selection"
+                style={{ left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` }}
+              />
+            )}
+          </For>
+          <Show when={caret()}>
+            {(b) => (
+              <div
+                class="mirror-caret"
+                style={{ left: `${b().left}px`, top: `${b().top}px`, height: `${b().height}px` }}
+              />
+            )}
+          </Show>
+        </div>
       </div>
     </div>
   );
@@ -162,15 +188,13 @@ function pointAt(x: number, y: number): { node: Node; offset: number } | null {
   return r ? { node: r.startContainer, offset: r.startOffset } : null;
 }
 
-/**
- * A click on a copy of split text being edited (`PartMirror`): the caret goes to the same spot in
- * the editor (with Shift, the selection reaches there). False when the point is not on a copy.
- */
-export function placeInMirror(id: string, x: number, y: number, extend = false): boolean {
+/** The position in the editor of a point on a copy of its text (`PartMirror`), if it is on one. */
+function posInMirror(id: string, x: number, y: number): number | null {
   const live = editors()[id];
   const hit = pointAt(x, y);
-  const copy = (hit?.node instanceof Element ? hit.node : hit?.node.parentElement)?.closest(".mirror-copy");
-  if (!live || !hit || !copy) return false;
+  const el = hit?.node instanceof Element ? hit.node : hit?.node.parentElement;
+  const copy = el?.closest(`[data-part-of="${CSS.escape(id)}"] .mirror-copy`);
+  if (!live || !hit || !copy) return null;
   // the same node in the editor: the copy has the editor's structure, child for child
   const path: number[] = [];
   for (let n: Node = hit.node; n !== copy; n = n.parentNode!)
@@ -178,21 +202,101 @@ export function placeInMirror(id: string, x: number, y: number, extend = false):
   let node: Node = live.host;
   for (const i of path) {
     const next = node.childNodes[i];
-    if (!next) return false;
+    if (!next) return null;
     node = next;
   }
-  const { view } = live;
-  let pos: number;
   try {
-    pos = view.posAtDOM(node, hit.offset);
+    return live.view.posAtDOM(node, hit.offset);
   } catch {
-    return false;
+    return null;
   }
-  const doc = view.state.doc;
-  const anchor = extend ? view.state.selection.anchor : pos;
-  view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, anchor, pos)));
-  view.focus();
+}
+
+/** The position in the editor of a point on the text, on its first page or on a later one. */
+function posAtPoint(id: string, view: EditorView, x: number, y: number): number | null {
+  const onCopy = posInMirror(id, x, y);
+  if (onCopy !== null) return onCopy;
+  const hit = document.elementFromPoint(x, y);
+  if (!hit || !view.dom.contains(hit)) return null;
+  return view.posAtCoords({ left: x, top: y })?.pos ?? null;
+}
+
+function select(view: EditorView, anchor: number, head: number) {
+  const sel = view.state.selection;
+  if (sel.anchor === anchor && sel.head === head) return;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head)));
+}
+
+/**
+ * A click on a copy of split text being edited (`PartMirror`): the caret goes to the same spot in
+ * the editor (with Shift, the selection reaches there). False when the point is not on a copy.
+ */
+export function placeInMirror(id: string, x: number, y: number, extend = false): boolean {
+  const live = editors()[id];
+  const pos = posInMirror(id, x, y);
+  if (!live || pos === null) return false;
+  select(live.view, extend ? live.view.state.selection.anchor : pos, pos);
+  live.view.focus();
   return true;
+}
+
+/** While a press that selects text is held: near the top or bottom of the window, the page scrolls. */
+function scrollNearEdge(y: number) {
+  const vp = document.querySelector(".viewport")?.getBoundingClientRect();
+  if (!vp) return;
+  const edge = 28;
+  if (y < vp.top + edge) setState("view", "y", state.view.y + Math.min(24, vp.top + edge - y));
+  else if (y > vp.bottom - edge) setState("view", "y", state.view.y - Math.min(24, y - (vp.bottom - edge)));
+}
+
+/**
+ * Selecting by dragging, across the page break. Pressed on a copy (`fromCopy`), the selection is
+ * ours from the start; pressed on the first page, the editor selects as usual until the pointer
+ * reaches a copy, then the selection follows it there (and back).
+ */
+export function dragSelect(id: string, e: PointerEvent, fromCopy: boolean) {
+  const live = editors()[id];
+  if (!live || e.button !== 0) return;
+  const { view } = live;
+  let anchor: number | null = null;
+  let head: number | null = null;
+  let onCopy = false;
+  if (fromCopy) {
+    const pos = posInMirror(id, e.clientX, e.clientY);
+    if (pos === null) return;
+    anchor = e.shiftKey ? view.state.selection.anchor : pos;
+    select(view, anchor, pos);
+    view.focus();
+    onCopy = true;
+  }
+  const move = (ev: PointerEvent) => {
+    // the editor's own press has put its anchor down by now
+    anchor ??= view.state.selection.anchor;
+    const over = posInMirror(id, ev.clientX, ev.clientY);
+    onCopy = over !== null;
+    // on the first page, a press that began there is the editor's own
+    if (!onCopy && !fromCopy) return;
+    head = over ?? posAtPoint(id, view, ev.clientX, ev.clientY) ?? head;
+    if (head !== null) select(view, anchor, head);
+    if (fromCopy) scrollNearEdge(ev.clientY);
+  };
+  // pressed on the first page and now on a copy: the browser goes on moving the selection to the
+  // editor's own lines running on, hidden, under the pointer; it is put back where the copy says
+  const kept = () => {
+    if (onCopy && !fromCopy && anchor !== null && head !== null) select(view, anchor, head);
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    // the browser's last move of the selection comes after the release
+    kept();
+    setTimeout(() => document.removeEventListener("selectionchange", kept), 100);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+  document.addEventListener("selectionchange", kept);
 }
 
 /**

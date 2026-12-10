@@ -44,7 +44,7 @@ import { mathWords, nameMarks } from "./describe";
 import { spokenMath } from "./speech";
 import { closeMenu, type MenuItems, openRegionMenu, setMenu } from "./menu";
 import { createEditor, isLiteral, placeCaret, plainText, releaseEditor } from "./richtext";
-import { PartMirror, placeAtStart, placeInMirror, registerEditor } from "./splitEdit";
+import { dragSelect, PartMirror, placeAtStart, registerEditor } from "./splitEdit";
 import {
   AREA_COLLAPSED_HEIGHT,
   availableWidth,
@@ -1107,9 +1107,10 @@ export function RegionPart(props: { id: string; part: number; onDragStart: (id: 
             onPointerDown={(e) => {
               if (!editing()) return props.onDragStart(r().id, e);
               e.stopPropagation();
-              // text being edited: the caret goes where the copy was clicked
-              if (r().kind === "text" && e.button === 0 && placeInMirror(r().id, e.clientX, e.clientY, e.shiftKey))
-                e.preventDefault();
+              // text being edited: the caret goes where the copy was pressed, and a drag selects
+              if (r().kind !== "text" || e.button !== 0) return;
+              e.preventDefault();
+              dragSelect(r().id, e, true);
             }}
             onDblClick={(e) =>
               r().kind === "table"

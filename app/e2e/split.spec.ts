@@ -192,6 +192,17 @@ test("split text edits in place on its later page, the caret moving across the b
   const above = page.locator('[data-region="x"] .ProseMirror p').filter({ hasText: /^Above: / });
   await expect(above).toHaveCount(1);
   expect((await above.boundingBox())!.y).toBeLessThan((await sheet(page, 1).boundingBox())!.y);
+  // a drag from page 1 onto page 2 selects across the break, up to where it ends
+  const from = (await above.boundingBox())!;
+  const to = (await later.locator("p").filter({ hasText: /^Typed: / }).boundingBox())!;
+  await page.mouse.move(from.x + 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 30, to.y + to.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect
+    .poll(() => page.evaluate(() => getSelection()!.toString()))
+    .toMatch(/^Above: [\s\S]*Paragraph 69 ends here\.\s+Ty[\w:]*$/);
+  await expect(later.locator(".mirror-selection").first()).toBeVisible();
   // left, the text keeps its paragraphs apart
   await page.keyboard.press("Escape");
   await expect(later).toContainText("Typed: Paragraph 70 ends here.");
