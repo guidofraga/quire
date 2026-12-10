@@ -1,7 +1,7 @@
 //! SMath's remaining built-ins that only need their arguments' values: the Gamma and error
 //! functions, the real and imaginary parts of a (real) number, strings (`strlen`,
 //! `str2num`, `IsString`), units (`UnitsOf`) and `error`. Also the messages for SMath
-//! names that Quire does not support, or that are not SMath built-ins at all.
+//! names that Quire does not support, or that are not built-in functions at all.
 
 use std::f64::consts::PI;
 
@@ -41,16 +41,14 @@ pub fn unsupported(name: &str) -> Option<String> {
             ));
         }
         "gcd" | "lcm" => {
-            return Some(format!(
-                "{name} is not an SMath built-in (SMath has it only through its Maxima plugin): define it in the worksheet"
-            ));
+            return Some(format!("{name} is not a built-in function: define it in the worksheet"));
         }
-        "last" => "last is not an SMath built-in: write v[length(v)] for the last element",
+        "last" => "last is not a built-in function: write v[length(v)] for the last element",
         "cumsum" => {
-            "cumsum is not an SMath built-in: write sum(v[k], k, 1, i) for the sum of the first i elements"
+            "cumsum is not a built-in function: write sum(v[k], k, 1, i) for the sum of the first i elements"
         }
-        "lookup" => "lookup is not an SMath built-in: findrows(M, x, j) picks the rows whose column j is x",
-        "SetUnits" => "SetUnits is not an SMath built-in: multiply by the unit instead (x*1 m)",
+        "lookup" => "lookup is not a built-in function: findrows(M, x, j) picks the rows whose column j is x",
+        "SetUnits" => "SetUnits is not a built-in function: multiply by the unit instead (x*1 m)",
         _ => return None,
     };
     Some(why.to_string())
@@ -310,7 +308,7 @@ mod tests {
     #[test]
     fn unsupported_names_say_why() {
         assert!(unsupported("random").is_some_and(|m| m.contains("same results")));
-        assert!(unsupported("gcd").is_some_and(|m| m.contains("Maxima")));
+        assert!(unsupported("gcd").is_some_and(|m| m.contains("define it")));
         assert!(unsupported("last").is_some_and(|m| m.contains("v[length(v)]")));
         assert!(unsupported("wfile").is_some_and(|m| m.contains("files")));
         assert!(unsupported("sin").is_none());

@@ -26,6 +26,7 @@ import {
 } from "./store";
 import type { Region } from "./types";
 import { t as tr } from "./i18n";
+import { engineText } from "./i18n/engine";
 
 export interface Column {
   width?: number;
@@ -927,7 +928,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
             })()}
           </span>
           <span class="sheet-raw" classList={{ error: !!view(sel().r, sel().c)?.error }}>
-            {view(sel().r, sel().c)?.error ?? (raw(sel().r, sel().c) || " ")}
+            {engineText(view(sel().r, sel().c)?.error) ?? (raw(sel().r, sel().c) || " ")}
           </span>
         </div>
       </Show>

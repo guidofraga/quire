@@ -39,6 +39,7 @@ import {
   updateRegion,
 } from "./store";
 import type { Plot3SeriesView, Plot3View, Region } from "./types";
+import { engineText } from "./i18n/engine";
 
 export const DEFAULT_SIZE_3D: [number, number] = [420, 340];
 
@@ -706,7 +707,7 @@ export function Plot3DFields(props: { r: Region; compact?: boolean }) {
               </Field>
             </Show>
             <Show when={view()?.series[i]?.error}>
-              <div class="err">{view()!.series[i].error}</div>
+              <div class="err">{engineText(view()!.series[i].error)}</div>
             </Show>
           </div>
         )}
