@@ -1,4 +1,4 @@
-// Quire's product page: the units error in three languages, downloads for
+// Quire's product page: the units error in three languages, a light/dark switch, downloads for
 // the visitor's computer, and a gentle reveal on scroll. Everything works without it too.
 "use strict";
 
@@ -93,6 +93,50 @@ async function downloads() {
   }
 }
 
+// ---------- Light or dark ----------
+
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+
+function themeSwitch() {
+  const root = document.documentElement;
+  const button = $("[data-theme-toggle]");
+  // pictures pick their dark version from the system; a chosen theme overrides it
+  const sources = $$('source[media*="prefers-color-scheme"]');
+  const dark = () =>
+    root.dataset.theme ? root.dataset.theme === "dark" : systemDark.matches;
+
+  function show() {
+    const chosen = root.dataset.theme;
+    for (const s of sources)
+      s.media = chosen
+        ? chosen === "dark"
+          ? "all"
+          : "not all"
+        : "(prefers-color-scheme: dark)";
+    if (!button) return;
+    button.toggleAttribute("data-dark", dark());
+    button.setAttribute("aria-label", dark() ? "Light theme" : "Dark theme");
+    button.title = button.getAttribute("aria-label");
+  }
+
+  button?.addEventListener("click", () => {
+    const next = dark() ? "light" : "dark";
+    // back to following the system when the choice matches it
+    if ((next === "dark") === systemDark.matches) delete root.dataset.theme;
+    else root.dataset.theme = next;
+    try {
+      if (root.dataset.theme)
+        localStorage.setItem("quire-site-theme", root.dataset.theme);
+      else localStorage.removeItem("quire-site-theme");
+    } catch {
+      // private browsing: the choice lasts for this page only
+    }
+    show();
+  });
+  systemDark.addEventListener("change", show);
+  show();
+}
+
 // ---------- Chrome ----------
 
 function nav() {
@@ -131,6 +175,7 @@ function reveal() {
 for (const y of $$("[data-year]"))
   y.textContent = String(new Date().getFullYear());
 unitsDemo();
+themeSwitch();
 downloads();
 nav();
 reveal();
