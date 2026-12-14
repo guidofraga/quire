@@ -77,7 +77,7 @@ If you're on 0.1.11, Quire offers this update by itself: choose **Update and Res
 ## Downloads
 | System | File |
 |---|---|
-| Windows | `Quire_0.1.12_x64-setup.exe` or `Quire_0.1.12_x64_en-US.msi` |
+| Windows | `Quire_0.1.12_x64-setup.exe` (the website's download: installs for the current user, no administrator needed) or `Quire_0.1.12_x64_en-US.msi` (for IT departments) |
 | macOS (Apple Silicon and Intel) | `Quire_0.1.12_universal.dmg` |
 | Linux | `Quire_0.1.12_amd64.AppImage`, `.deb` or `.rpm` |
 
