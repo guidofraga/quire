@@ -152,6 +152,6 @@ Quire is free for personal, educational and other noncommercial use. If it saves
 Quire is **source-available**: the code is public and contributions are welcome, but it isn't free for commercial use.
 
 - **Free for noncommercial use.** Personal projects, study, teaching, research, hobby use, and charities, schools, public research and government bodies may use Quire free under the [PolyForm Noncommercial License 1.0.0](LICENSE).
-- **Companies need a commercial license.** Using Quire in paid work (calculations for clients, projects, products) needs a commercial license. To get one, contact [@guidofraga](https://github.com/guidofraga).
+- **Companies need a commercial license.** Using Quire in paid work (calculations for clients, projects, products) needs a commercial license. To get one, email [guidofragamgc@gmail.com](mailto:guidofragamgc@gmail.com?subject=Quire%20commercial%20license).
 - **Your files stay open.** The file-format spec ([docs/02-file-format.md](docs/02-file-format.md)) and the schema ([schema/](schema/)) are **MIT OR Apache-2.0** ([schema/LICENSE-MIT](schema/LICENSE-MIT), [schema/LICENSE-APACHE](schema/LICENSE-APACHE)), so anyone may read and write `.quire` files.
 - Versions up to 0.4.1 were released under MIT/Apache-2.0 (engine) and GPL-3.0 (app); those releases keep those terms. Later versions are under the terms above.
