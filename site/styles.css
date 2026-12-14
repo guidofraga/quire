@@ -380,12 +380,12 @@ p {
     linear-gradient(90deg, var(--line) 1px, transparent 1px);
   background-size: 28px 28px;
   mask-image: radial-gradient(
-    ellipse 75% 70% at 70% 40%,
+    ellipse 70% 80% at 50% 40%,
     #000 20%,
     transparent 75%
   );
   -webkit-mask-image: radial-gradient(
-    ellipse 75% 70% at 70% 40%,
+    ellipse 70% 80% at 50% 40%,
     #000 20%,
     transparent 75%
   );
@@ -394,10 +394,8 @@ p {
 }
 .hero__inner {
   position: relative;
-  display: grid;
-  grid-template-columns: 1.05fr 0.95fr;
-  gap: clamp(2rem, 4vw, 4.5rem);
-  align-items: center;
+  max-width: 52rem;
+  text-align: center;
 }
 .eyebrow {
   display: inline-flex;
@@ -429,8 +427,8 @@ p {
   color: var(--accent);
 }
 .lede {
-  margin-top: 1.4rem;
-  max-width: 34rem;
+  margin: 1.4rem auto 0;
+  max-width: 36rem;
   font-size: clamp(1.1rem, 1rem + 0.4vw, 1.28rem);
   color: var(--muted);
   line-height: 1.55;
@@ -448,72 +446,6 @@ p {
   margin-top: 1rem;
   color: var(--muted);
   font-size: 0.92rem;
-}
-
-/* The live sheet: a page of Quire, typeset the way the app does it */
-.sheet {
-  margin: 0;
-}
-.sheet__paper {
-  position: relative;
-  background: #fff;
-  color: #1b1f2a;
-  border-radius: 6px;
-  padding: 1.6rem 1.8rem 1.4rem;
-  box-shadow: var(--shadow-lg);
-  border: 1px solid rgba(10, 20, 52, 0.08);
-  transform: rotate(0.6deg);
-}
-.sheet__paper::before {
-  /* the insertion point: a red cross, where the next line goes */
-  content: "";
-  position: absolute;
-  left: 1.8rem;
-  bottom: 1.2rem;
-  width: 11px;
-  height: 11px;
-  background:
-    linear-gradient(var(--cross), var(--cross)) center / 100% 1.5px no-repeat,
-    linear-gradient(var(--cross), var(--cross)) center / 1.5px 100% no-repeat;
-  animation: blink 1.2s steps(1) infinite;
-}
-@keyframes blink {
-  50% {
-    opacity: 0;
-  }
-}
-.sheet__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 0.8rem;
-  margin-bottom: 0.9rem;
-  border-bottom: 1px solid #eceae3;
-}
-.sheet__title {
-  font: 700 1.05rem/1 var(--sans);
-  color: #1b1f2a;
-}
-.sheet__badge {
-  font: 600 0.8rem/1 var(--sans);
-  padding: 0.35rem 0.6rem;
-  border-radius: 999px;
-  background: #e6f4ec;
-  color: #1d6f40;
-  transition:
-    background-color 0.2s ease,
-    color 0.2s ease;
-}
-.sheet__badge[data-fail] {
-  background: #fbe6e3;
-  color: #a6291d;
-}
-.sheet figcaption,
-.sheet > figcaption {
-  margin-top: 1.2rem;
-  text-align: center;
-  color: var(--muted);
-  font-size: 0.9rem;
 }
 
 .m {
@@ -543,153 +475,10 @@ p {
 .m output {
   font: inherit;
 }
-.math-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  min-height: 2.6rem;
-}
-.math-line--big {
-  margin: 0.4rem 0;
-  min-height: 3.8rem;
-}
-.math-line--big .m {
-  font-size: 1.45rem;
-}
-.frac {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  vertical-align: middle;
-  font-size: 0.9em;
-  line-height: 1.15;
-  margin: 0 0.1em;
-}
-.frac > span:first-child {
-  padding: 0 0.2em 0.08em;
-  border-bottom: 1.2px solid currentColor;
-}
-.frac > span:last-child {
-  padding-top: 0.05em;
-}
-.result {
-  display: inline-block;
-  min-width: 3.2ch;
-  border-radius: 4px;
-  transition: background-color 0.4s ease;
-}
-.result[data-flash] {
-  background: rgba(47, 111, 223, 0.16);
-  transition: none;
-}
-.verdict {
-  margin-left: 0.6rem;
-  font: 600 0.82rem/1 var(--sans);
-  color: #1d6f40;
-  vertical-align: middle;
-}
-.verdict[data-fail] {
-  color: #a6291d;
-}
-
-.knob {
-  flex: 0 0 auto;
-  width: 9.5rem;
-}
-.knob input {
-  width: 100%;
-  accent-color: #2f6fdf;
-  cursor: grab;
-}
-.knob input:active {
-  cursor: grabbing;
-}
-
-/* drawn as the app draws a plot (app/src/Plot.tsx and its styles) */
-.sheet__plot {
-  width: 100%;
-  margin-top: 0.8rem;
-  overflow: visible;
-  font:
-    11px -apple-system,
-    system-ui,
-    "Segoe UI",
-    sans-serif;
-}
-.sheet__plot .grid line {
-  stroke: #e6e5e1;
-  stroke-width: 1;
-  shape-rendering: crispEdges;
-}
-.sheet__plot .axis line {
-  stroke: #9b9a95;
-  stroke-width: 1;
-  shape-rendering: crispEdges;
-}
-.sheet__plot .ticks text {
-  fill: #52514e;
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-.sheet__plot .titles text {
-  fill: #3d3d3a;
-  font-size: 10.5px;
-}
-.sheet__plot .series {
-  fill: none;
-  stroke: #2a78d6;
-  stroke-width: 2;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-.sheet__plot .limit {
-  fill: none;
-  stroke: #eb6834;
-  stroke-width: 1.5;
-  stroke-dasharray: 5 4;
-}
-.sheet__plot .marker {
-  fill: #2a78d6;
-}
-.sheet__plot .marker-label {
-  fill: #1b1f2a;
-  font-size: 10.5px;
-  text-anchor: middle;
-}
-.sheet__plot .limit-label {
-  fill: #c4521f;
-  font-size: 10px;
-  text-anchor: end;
-}
-
-@media (max-width: 960px) {
-  .hero__inner {
-    grid-template-columns: 1fr;
-  }
-  .sheet__paper {
-    transform: none;
-  }
-}
-@media (max-width: 480px) {
-  .sheet__paper {
-    padding: 1.2rem 1.1rem 1.2rem;
-  }
-  .math-line {
-    flex-wrap: wrap;
-    gap: 0.2rem 1rem;
-  }
-  .knob {
-    width: 100%;
-  }
-  .m {
-    font-size: 1.2rem;
-  }
-}
-
 /* ---------- Showcase ---------- */
 
 .showcase {
+  margin-top: calc(-1 * clamp(1rem, 2vw, 2rem));
   padding-bottom: clamp(3rem, 2rem + 4vw, 6rem);
 }
 .window {

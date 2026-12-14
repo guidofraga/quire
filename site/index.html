@@ -88,7 +88,7 @@
               result as you type, units included, and lays it out on pages you
               can print, export and share.
             </p>
-            <div class="cta">
+            <div class="cta cta--center">
               <a class="btn btn--primary btn--large" href="app/">
                 Try it in your browser
                 <svg
@@ -111,82 +111,6 @@
               macOS · Windows · Linux · Web. Nothing to sign up for.
             </p>
           </div>
-
-          <figure class="sheet" aria-labelledby="sheet-caption">
-            <div class="sheet__paper">
-              <div class="sheet__head">
-                <span class="sheet__title">Beam check</span>
-                <span class="sheet__badge" data-check>✓ 1 check</span>
-              </div>
-
-              <div class="math-line">
-                <span class="m"
-                  ><i>L</i> <span class="op">≔</span>
-                  <output data-out="L">6</output> <span class="u">m</span></span
-                >
-                <label class="knob">
-                  <span class="sr">Span in metres</span>
-                  <input
-                    type="range"
-                    min="2"
-                    max="12"
-                    step="0.25"
-                    value="6"
-                    data-in="L"
-                  />
-                </label>
-              </div>
-              <div class="math-line">
-                <span class="m"
-                  ><i>q</i><sub>d</sub> <span class="op">≔</span>
-                  <output data-out="q">10.5</output>
-                  <span class="u">kN/m</span></span
-                >
-                <label class="knob">
-                  <span class="sr">Design load in kilonewtons per metre</span>
-                  <input
-                    type="range"
-                    min="2"
-                    max="30"
-                    step="0.5"
-                    value="10.5"
-                    data-in="q"
-                  />
-                </label>
-              </div>
-
-              <div class="math-line math-line--big">
-                <span class="m">
-                  <i>M</i><sub>d</sub> <span class="op">≔</span>
-                  <span class="frac"
-                    ><span><i>q</i><sub>d</sub> · <i>L</i><sup>2</sup></span
-                    ><span>8</span></span
-                  >
-                  <span class="op">=</span>
-                  <output class="result" data-out="M">47.25</output>
-                  <span class="u">kN·m</span>
-                </span>
-              </div>
-              <div class="math-line">
-                <span class="m">
-                  <i>M</i><sub>d</sub> <span class="op">≤</span> 60
-                  <span class="u">kN·m</span>
-                  <span class="verdict" data-verdict>✓ holds</span>
-                </span>
-              </div>
-
-              <svg
-                class="sheet__plot"
-                data-plot
-                viewBox="0 0 320 170"
-                role="img"
-                aria-label="Bending moment diagram along the beam, with its largest value marked and the 60 kN·m limit"
-              ></svg>
-            </div>
-            <figcaption id="sheet-caption">
-              Drag the sliders: every result follows, in its units.
-            </figcaption>
-          </figure>
         </div>
       </section>
 
@@ -209,7 +133,7 @@
                 sizes="(min-width: 1200px) 1120px, 94vw"
                 width="1600"
                 height="1000"
-                alt="Quire showing a calculation report for a simply supported steel beam on an A4 page: the span, modulus and section properties with their units, a table of loads whose design column is worked out by formulas, the design moment as a typeset fraction, and a plot of the bending moment."
+                alt="Quire showing a calculation report for a simply supported steel beam on an A4 page: the project block, a summary of its eight checks with one failing in red, the design basis, and the data with their units."
               />
             </picture>
           </div>
