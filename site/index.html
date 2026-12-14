@@ -177,28 +177,11 @@
 
               <svg
                 class="sheet__plot"
-                viewBox="0 0 320 110"
+                data-plot
+                viewBox="0 0 320 170"
                 role="img"
-                aria-label="Bending moment along the beam"
-              >
-                <line class="axis" x1="10" y1="96" x2="310" y2="96" />
-                <line
-                  class="limit"
-                  data-limit
-                  x1="10"
-                  x2="310"
-                  y1="40"
-                  y2="40"
-                />
-                <text class="limit-label" data-limit-label x="310" y="36">
-                  limit 60 kN·m
-                </text>
-                <path class="curve" data-curve d="" />
-                <circle class="peak" data-peak r="3.5" cx="160" cy="20" />
-                <text class="peak-label" data-peak-label x="160" y="12">
-                  47.25 kN·m
-                </text>
-              </svg>
+                aria-label="Bending moment diagram along the beam, with its largest value marked and the 60 kN·m limit"
+              ></svg>
             </div>
             <figcaption id="sheet-caption">
               Drag the sliders: every result follows, in its units.
@@ -974,19 +957,21 @@
       <section class="final">
         <div class="wrap final__inner">
           <h2>Your next calculation, readable.</h2>
-          <p>
-            Open Quire in your browser and change the span of a beam. It takes
-            ten seconds.
-          </p>
+          <p>Free for personal use, on your computer or in your browser.</p>
           <div class="cta cta--center">
-            <a
-              class="btn btn--light btn--large"
-              href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/beam.json"
-              >Open the beam example</a
+            <a class="btn btn--light btn--large" href="#download" data-os-button
+              >Download Quire</a
             >
-            <a class="btn btn--outline-light btn--large" href="#download"
-              >Download</a
-            >
+            <a class="btn btn--outline-light btn--large" href="app/"
+              >Try it live
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <path d="M3 8h10M9 4l4 4-4 4" /></svg
+            ></a>
           </div>
         </div>
       </section>

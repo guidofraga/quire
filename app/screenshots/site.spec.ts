@@ -33,7 +33,7 @@ async function settled(page: Page) {
   await expect(page.locator(".toolbar .errors")).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
   await page.mouse.move(0, 779);
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(1600); // past the "Page 1 of 3" hint, which fades after 1.2 s
 }
 
 async function both(page: Page, name: string) {

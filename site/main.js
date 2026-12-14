@@ -21,9 +21,7 @@ function sheet() {
   if (!L || !q) return;
   const out = (k) => $(`[data-out="${k}"]`);
   const result = out("M");
-  const curve = $("[data-curve]");
-  const peak = $("[data-peak]");
-  const label = $("[data-peak-label]");
+  const plot = $("[data-plot]");
   const verdict = $("[data-verdict]");
   const badge = $("[data-check]");
   let flash;
@@ -39,31 +37,145 @@ function sheet() {
     clearTimeout(flash);
     flash = setTimeout(() => result.removeAttribute("data-flash"), 60);
 
-    // the moment diagram: a parabola on a scale that keeps the limit in view, and the limit itself
-    const scale = Math.max(80, m * 1.15);
-    const y = (v) => 96 - (80 * v) / scale;
-    const top = y(m);
-    curve.setAttribute("d", `M10 96 Q 160 ${2 * top - 96} 310 96 Z`);
-    peak.setAttribute("cy", String(top));
-    label.setAttribute("y", String(Math.min(90, top + 17)));
-    label.textContent = `${fmt(m, 2)} kN·m`;
-    const limit = $("[data-limit]");
-    const limitLabel = $("[data-limit-label]");
-    limit.setAttribute("y1", String(y(LIMIT)));
-    limit.setAttribute("y2", String(y(LIMIT)));
-    limitLabel.setAttribute("y", String(y(LIMIT) - 4));
+    drawPlot(plot, l, w, m);
 
     const holds = m <= LIMIT;
     verdict.textContent = holds ? "✓ holds" : "✗ does not hold";
     verdict.toggleAttribute("data-fail", !holds);
     badge.textContent = holds ? "✓ 1 check" : "✗ 1 check fails";
     badge.toggleAttribute("data-fail", !holds);
-    curve.toggleAttribute("data-fail", !holds);
-    peak.toggleAttribute("data-fail", !holds);
   }
   L.addEventListener("input", update);
   q.addEventListener("input", update);
   update();
+}
+
+// ---------- The moment diagram, drawn the way the app draws a plot ----------
+
+const SVG = "http://www.w3.org/2000/svg";
+
+/** Round tick values, about `count` of them, as the app's plots choose them. */
+function ticks(lo, hi, count) {
+  const raw = (hi - lo) / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((f) => f * mag).find((s) => s >= raw);
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step)
+    out.push(Number(v.toFixed(6)));
+  return out;
+}
+
+function el(name, attrs, text) {
+  const e = document.createElementNS(SVG, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function drawPlot(svg, L, q, M) {
+  const W = 320;
+  const H = 170;
+  const left = 34;
+  const right = 8;
+  const top = 14;
+  const bottom = 34;
+  const yMax = ticks(0, Math.max(M, LIMIT) * 1.12, 4).at(-1);
+  const xT = ticks(0, L, 5).filter((v) => v <= L);
+  const yT = ticks(0, yMax, 4);
+  const sx = (x) => left + (x / L) * (W - left - right);
+  const sy = (y) => H - bottom - (y / yMax) * (H - top - bottom);
+
+  const grid = el("g", { class: "grid" });
+  for (const t of yT)
+    grid.append(el("line", { x1: left, x2: W - right, y1: sy(t), y2: sy(t) }));
+  for (const t of xT)
+    grid.append(el("line", { y1: top, y2: H - bottom, x1: sx(t), x2: sx(t) }));
+
+  const axis = el("g", { class: "axis" });
+  axis.append(
+    el("line", { x1: left, x2: W - right, y1: H - bottom, y2: H - bottom }),
+  );
+  axis.append(el("line", { x1: left, x2: left, y1: top, y2: H - bottom }));
+
+  const tickText = el("g", { class: "ticks" });
+  for (const t of xT)
+    tickText.append(
+      el(
+        "text",
+        { x: sx(t), y: H - bottom + 13, "text-anchor": "middle" },
+        fmt(t, 2),
+      ),
+    );
+  for (const t of yT)
+    tickText.append(
+      el(
+        "text",
+        { x: left - 5, y: sy(t) + 3.5, "text-anchor": "end" },
+        fmt(t, 1),
+      ),
+    );
+
+  const titles = el("g", { class: "titles" });
+  titles.append(
+    el(
+      "text",
+      { x: (left + W - right) / 2, y: H - 4, "text-anchor": "middle" },
+      "x (m)",
+    ),
+  );
+  titles.append(
+    el(
+      "text",
+      {
+        transform: `translate(9 ${(top + H - bottom) / 2}) rotate(-90)`,
+        "text-anchor": "middle",
+      },
+      "M (kN·m)",
+    ),
+  );
+
+  const n = 60;
+  let d = "";
+  for (let i = 0; i <= n; i++) {
+    const x = (L * i) / n;
+    d += `${i ? "L" : "M"}${sx(x).toFixed(2)} ${sy((q * x * (L - x)) / 2).toFixed(2)}`;
+  }
+  const limit = el("line", {
+    class: "limit",
+    x1: left,
+    x2: W - right,
+    y1: sy(LIMIT),
+    y2: sy(LIMIT),
+  });
+  const limitLabel = el(
+    "text",
+    { class: "limit-label", x: W - right - 2, y: sy(LIMIT) - 4 },
+    "limit",
+  );
+  const series = el("path", { class: "series", d });
+  const marker = el("circle", {
+    class: "marker",
+    cx: sx(L / 2),
+    cy: sy(M),
+    r: 3.5,
+  });
+  const label = el(
+    "text",
+    { class: "marker-label", x: sx(L / 2), y: sy(M) - 7 },
+    `${fmt(M, 2)} kN·m`,
+  );
+
+  svg.replaceChildren(
+    grid,
+    axis,
+    tickText,
+    titles,
+    limit,
+    limitLabel,
+    series,
+    marker,
+    label,
+  );
 }
 
 // ---------- The units error, in the languages the app speaks ----------
@@ -109,7 +221,8 @@ const PICK = {
 
 async function downloads() {
   const mine = platform();
-  const hero = $("[data-os-button]");
+  // the hero's and the closing section's download buttons
+  const buttons = $$("[data-os-button]");
   if (mine) {
     $(`.dl[data-platform="${mine}"]`)?.setAttribute("data-mine", "");
     const h3 = $(`.dl[data-platform="${mine}"] h3`);
@@ -118,9 +231,9 @@ async function downloads() {
         "beforeend",
         '<span class="dl__mine">Your computer</span>',
       );
-    if (hero) hero.textContent = `Download for ${NAMES[mine]}`;
-  } else if (hero && /iphone|ipad|android/i.test(navigator.userAgent)) {
-    hero.textContent = "Download for desktop";
+    for (const b of buttons) b.textContent = `Download for ${NAMES[mine]}`;
+  } else if (/iphone|ipad|android/i.test(navigator.userAgent)) {
+    for (const b of buttons) b.textContent = "Download for desktop";
   }
 
   try {
@@ -142,11 +255,10 @@ async function downloads() {
       const link = $(`[data-asset="${key}"]`);
       if (asset && link) link.href = asset.browser_download_url;
     }
-    // the hero's button downloads too, once the file is known
-    if (mine && hero) {
-      const link = $(`[data-asset="${mine}"]`);
-      if (link && link.href.includes("/download/")) hero.href = link.href;
-    }
+    // they download straight away too, once the file is known
+    const link = mine && $(`[data-asset="${mine}"]`);
+    if (link && link.href.includes("/download/"))
+      for (const b of buttons) b.href = link.href;
   } catch {
     // offline or rate-limited: the buttons keep pointing at the release page
   }
