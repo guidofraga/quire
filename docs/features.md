@@ -51,7 +51,7 @@ Everything Quire does today, by area. The [README](../README.md) has the short v
 - When a result grows (a fraction, a matrix, an error note), what is below it moves down instead of being covered.
 
 ## In the browser
-- **[guidofraga.github.io/quire](https://guidofraga.github.io/quire/)** is Quire in a web page: the same engine, compiled to WebAssembly, running on the visitor's own computer. There is no server and no account.
+- **[guidofraga.github.io/quire/app](https://guidofraga.github.io/quire/app/)** is Quire in a web page: the same engine, compiled to WebAssembly, running on the visitor's own computer. There is no server and no account.
 - **Share** (in the toolbar, and File ▸ Share Link… in the desktop app) makes a link that carries the whole document. Whoever opens it can change the numbers and see every result update; nothing is uploaded, because the document travels inside the link. Images are left out of links: send the `.quirez` file for those.
 - In the browser, Save downloads a `.quirez` and Open reads one; the address bar always holds the document as it is now, so reloading loses nothing. `…/quire/?open=<url>` opens a `.quirez` or `document.json` from any public address (a GitHub repository or Gist, say).
 - Notebooks, your own templates and finished PDF reports need the desktop app.

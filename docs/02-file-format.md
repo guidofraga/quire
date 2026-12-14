@@ -63,7 +63,7 @@ Physics 101/                  ← the notebook: any folder
 
 ### Links
 
-A document can also travel in a link: `https://guidofraga.github.io/quire/#doc=<data>`, where `<data>` is `document.json` compressed with raw DEFLATE (RFC 1951) and encoded as base64url without padding (RFC 4648 §5). Assets are not included. The part after `#` is never sent to a server. Readers must treat a linked document like any other untrusted file.
+A document can also travel in a link: `https://guidofraga.github.io/quire/app/#doc=<data>`, where `<data>` is `document.json` compressed with raw DEFLATE (RFC 1951) and encoded as base64url without padding (RFC 4648 §5). Assets are not included. The part after `#` is never sent to a server. Readers must treat a linked document like any other untrusted file.
 
 ## 3. Top-level structure
 

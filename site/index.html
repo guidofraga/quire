@@ -1,0 +1,1063 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script>
+      // links made before the web app moved to app/ (a document to open, or one in the link)
+      if (
+        /[?&](open|notebook)=/.test(location.search) ||
+        location.hash.startsWith("#doc=")
+      )
+        location.replace("app/" + location.search + location.hash);
+    </script>
+    <title>Quire: calculations you can read</title>
+    <link rel="canonical" href="https://guidofraga.github.io/quire/" />
+    <meta
+      name="description"
+      content="Write maths the way you would on paper, and Quire works out every result as you type, units included. For engineering calculation reports and course notes. macOS, Windows, Linux and the web."
+    />
+    <meta name="theme-color" content="#0a1434" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Quire: calculations you can read" />
+    <meta
+      property="og:description"
+      content="Live maths with units, on paper you can print. Free for personal and educational use."
+    />
+    <meta
+      property="og:image"
+      content="https://guidofraga.github.io/quire/img/hero.webp"
+    />
+    <link rel="icon" type="image/png" href="img/favicon-64.png" />
+    <link rel="apple-touch-icon" href="img/icon-256.png" />
+    <link
+      rel="preload"
+      href="fonts/QuireText-Regular.woff"
+      as="font"
+      type="font/woff"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="fonts/QuireSans-Regular.woff"
+      as="font"
+      type="font/woff"
+      crossorigin
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <script src="main.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="nav" data-nav>
+      <div class="wrap nav__inner">
+        <a class="brand" href="#top" aria-label="Quire, home">
+          <img src="img/icon-256.png" alt="" width="32" height="32" />
+          <span>Quire</span>
+        </a>
+        <nav aria-label="Main">
+          <ul class="nav__links">
+            <li><a href="#features">Features</a></li>
+            <li><a href="#templates">Templates</a></li>
+            <li><a href="#pricing">Pricing</a></li>
+            <li><a href="#download">Download</a></li>
+            <li><a href="https://github.com/guidofraga/quire">GitHub</a></li>
+          </ul>
+        </nav>
+        <a class="btn btn--small btn--primary" href="app/">Open in browser</a>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- Hero: the promise, and a calculation you can change -->
+      <section class="hero" id="top">
+        <div class="hero__grid" aria-hidden="true"></div>
+        <div class="wrap hero__inner">
+          <div class="hero__copy">
+            <p class="eyebrow">
+              <span class="dot"></span
+              ><span
+                >Version <span data-version>0.12</span> · free for personal
+                use</span
+              >
+            </p>
+            <h1>Calculations<br />you can <em>read</em>.</h1>
+            <p class="lede">
+              Write maths the way you would on paper. Quire works out every
+              result as you type, units included, and lays it out on pages you
+              can print, export and share.
+            </p>
+            <div class="cta">
+              <a class="btn btn--primary btn--large" href="app/">
+                Try it in your browser
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 20"
+                  width="18"
+                  height="18"
+                >
+                  <path d="M4 10h11m-4-4 4 4-4 4" />
+                </svg>
+              </a>
+              <a
+                class="btn btn--ghost btn--large"
+                href="#download"
+                data-os-button
+                >Download for your computer</a
+              >
+            </div>
+            <p class="hero__note">
+              macOS · Windows · Linux · Web. Nothing to sign up for.
+            </p>
+          </div>
+
+          <figure class="sheet" aria-labelledby="sheet-caption">
+            <div class="sheet__paper">
+              <div class="sheet__head">
+                <span class="sheet__title">Beam check</span>
+                <span class="sheet__badge" data-check>✓ 1 check</span>
+              </div>
+
+              <div class="math-line">
+                <span class="m"
+                  ><i>L</i> <span class="op">≔</span>
+                  <output data-out="L">6</output> <span class="u">m</span></span
+                >
+                <label class="knob">
+                  <span class="sr">Span in metres</span>
+                  <input
+                    type="range"
+                    min="2"
+                    max="12"
+                    step="0.25"
+                    value="6"
+                    data-in="L"
+                  />
+                </label>
+              </div>
+              <div class="math-line">
+                <span class="m"
+                  ><i>q</i><sub>d</sub> <span class="op">≔</span>
+                  <output data-out="q">10.5</output>
+                  <span class="u">kN/m</span></span
+                >
+                <label class="knob">
+                  <span class="sr">Design load in kilonewtons per metre</span>
+                  <input
+                    type="range"
+                    min="2"
+                    max="30"
+                    step="0.5"
+                    value="10.5"
+                    data-in="q"
+                  />
+                </label>
+              </div>
+
+              <div class="math-line math-line--big">
+                <span class="m">
+                  <i>M</i><sub>d</sub> <span class="op">≔</span>
+                  <span class="frac"
+                    ><span><i>q</i><sub>d</sub> · <i>L</i><sup>2</sup></span
+                    ><span>8</span></span
+                  >
+                  <span class="op">=</span>
+                  <output class="result" data-out="M">47.25</output>
+                  <span class="u">kN·m</span>
+                </span>
+              </div>
+              <div class="math-line">
+                <span class="m">
+                  <i>M</i><sub>d</sub> <span class="op">≤</span> 60
+                  <span class="u">kN·m</span>
+                  <span class="verdict" data-verdict>✓ holds</span>
+                </span>
+              </div>
+
+              <svg
+                class="sheet__plot"
+                viewBox="0 0 320 110"
+                role="img"
+                aria-label="Bending moment along the beam"
+              >
+                <line class="axis" x1="10" y1="96" x2="310" y2="96" />
+                <line
+                  class="limit"
+                  data-limit
+                  x1="10"
+                  x2="310"
+                  y1="40"
+                  y2="40"
+                />
+                <text class="limit-label" data-limit-label x="310" y="36">
+                  limit 60 kN·m
+                </text>
+                <path class="curve" data-curve d="" />
+                <circle class="peak" data-peak r="3.5" cx="160" cy="20" />
+                <text class="peak-label" data-peak-label x="160" y="12">
+                  47.25 kN·m
+                </text>
+              </svg>
+            </div>
+            <figcaption id="sheet-caption">
+              Drag the sliders: every result follows, in its units.
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <!-- The real app -->
+      <section class="showcase" aria-label="The app">
+        <div class="wrap">
+          <div class="window">
+            <div class="window__bar" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <picture>
+              <source
+                media="(prefers-color-scheme: dark)"
+                srcset="img/hero-dark-900.webp 900w, img/hero-dark.webp 1600w"
+                sizes="(min-width: 1200px) 1120px, 94vw"
+              />
+              <img
+                src="img/hero.webp"
+                srcset="img/hero-900.webp 900w, img/hero.webp 1600w"
+                sizes="(min-width: 1200px) 1120px, 94vw"
+                width="1600"
+                height="1000"
+                alt="Quire showing a calculation report for a simply supported steel beam on an A4 page: the span, modulus and section properties with their units, a table of loads whose design column is worked out by formulas, the design moment as a typeset fraction, and a plot of the bending moment."
+              />
+            </picture>
+          </div>
+          <ul class="facts">
+            <li>
+              <strong>&lt; 1 ms</strong
+              ><span>to recalculate a whole document</span>
+            </li>
+            <li>
+              <strong>4 platforms</strong
+              ><span>macOS, Windows, Linux and the browser</span>
+            </li>
+            <li>
+              <strong>3 languages</strong
+              ><span>English, Português and Español</span>
+            </li>
+            <li>
+              <strong>Open format</strong
+              ><span>readable files that diff in Git</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Features -->
+      <section class="section" id="features">
+        <div class="wrap">
+          <header class="section__head">
+            <p class="kicker">Why Quire</p>
+            <h2>The calculation and the report are the same document.</h2>
+            <p class="section__lede">
+              No spreadsheet hidden behind a Word file, no results copied by
+              hand. What you type is what gets checked, and what gets checked is
+              what you print.
+            </p>
+          </header>
+
+          <article class="feature">
+            <div class="feature__copy">
+              <p class="kicker">Units everywhere</p>
+              <h3>A wrong unit is an error, not a wrong answer.</h3>
+              <p>
+                Type <code>12 kN/m</code> and <code>6 m</code> and the moment
+                comes out in kN·m. Mix metres and millimetres freely. Add a
+                length to a force and Quire says so, in plain words, in your
+                language.
+              </p>
+              <div class="units-demo" data-units-demo>
+                <div class="units-demo__lines">
+                  <p class="m">
+                    <span
+                      >2 <span class="u">m</span> + 30
+                      <span class="u">cm</span></span
+                    >
+                    <span class="op">=</span>
+                    <span>2.3 <span class="u">m</span></span>
+                  </p>
+                  <p class="m">
+                    <i>v</i> <span class="op">≔</span> 90
+                    <span class="u">km/h</span> <span class="op">=</span> 25
+                    <span class="u">m/s</span>
+                  </p>
+                  <p class="m m--error">
+                    <span
+                      >1 <span class="u">m</span> + 2
+                      <span class="u">N</span></span
+                    >
+                  </p>
+                  <p class="error" data-units-error aria-live="polite">
+                    cannot add a length (m) and a force (N)
+                  </p>
+                </div>
+                <div
+                  class="seg"
+                  role="group"
+                  aria-label="Language of the message"
+                >
+                  <button type="button" aria-pressed="true" data-lang="en">
+                    EN
+                  </button>
+                  <button type="button" aria-pressed="false" data-lang="pt">
+                    PT
+                  </button>
+                  <button type="button" aria-pressed="false" data-lang="es">
+                    ES
+                  </button>
+                </div>
+              </div>
+            </div>
+            <figure class="feature__media">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="
+                    img/units-dark-700.webp  700w,
+                    img/units-dark.webp     1200w
+                  "
+                  sizes="(max-width: 960px) 92vw, 600px"
+                />
+                <img
+                  src="img/units.webp"
+                  srcset="img/units-700.webp 700w, img/units.webp 1200w"
+                  sizes="(max-width: 960px) 92vw, 600px"
+                  width="1200"
+                  height="900"
+                  loading="lazy"
+                  alt="A physics note on projectile motion: the time of flight, range and highest point worked out from a launch speed in m/s and an angle in degrees, with a plot of the ball's path."
+                />
+              </picture>
+            </figure>
+          </article>
+
+          <article class="feature feature--flip">
+            <div class="feature__copy">
+              <p class="kicker">Symbolic maths</p>
+              <h3>Derivatives, integrals and equations, as on paper.</h3>
+              <p>
+                End a line with <code>→</code> and Quire works it out
+                symbolically: derivatives, integrals by substitution, parts and
+                partial fractions, equations up to degree four, limits and
+                series. Or solve numerically with <code>solve</code>,
+                <code>Given … find</code> blocks and differential equations.
+              </p>
+              <ul class="ticks">
+                <li>Typeset fractions, roots and matrices as you type</li>
+                <li>Statistics, fitting and interpolation with units</li>
+                <li>Built-in physical constants</li>
+              </ul>
+            </div>
+            <figure class="feature__media">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="
+                    img/symbolic-dark-700.webp  700w,
+                    img/symbolic-dark.webp     1200w
+                  "
+                  sizes="(max-width: 960px) 92vw, 600px"
+                />
+                <img
+                  src="img/symbolic.webp"
+                  srcset="img/symbolic-700.webp 700w, img/symbolic.webp 1200w"
+                  sizes="(max-width: 960px) 92vw, 600px"
+                  width="1200"
+                  height="900"
+                  loading="lazy"
+                  alt="A calculus note: the derivative of x³ − 3x worked out symbolically, the stationary points, a definite integral, a limit and a Taylor series, with a plot of the cubic and its derivative."
+                />
+              </picture>
+            </figure>
+          </article>
+
+          <article class="feature">
+            <div class="feature__copy">
+              <p class="kicker">Spreadsheet tables</p>
+              <h3>Tables that compute, and maths that reads them.</h3>
+              <p>
+                Cells hold values with units and formulas like
+                <code>=SUM(B2:B4)</code>. Name a table <code>loads</code> and
+                the maths below reads <code>loads[4, 2]</code>. Import a CSV,
+                and it stays a table.
+              </p>
+            </div>
+            <figure class="feature__media">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="
+                    img/tables-dark-700.webp  700w,
+                    img/tables-dark.webp     1200w
+                  "
+                  sizes="(max-width: 960px) 92vw, 600px"
+                />
+                <img
+                  src="img/tables.webp"
+                  srcset="img/tables-700.webp 700w, img/tables.webp 1200w"
+                  sizes="(max-width: 960px) 92vw, 600px"
+                  width="1200"
+                  height="900"
+                  loading="lazy"
+                  alt="A load combinations report: a table of ULS combinations works out each design effect in kilonewtons, and a second table picks the governing one for a check that passes."
+                />
+              </picture>
+            </figure>
+          </article>
+
+          <article class="feature feature--flip">
+            <div class="feature__copy">
+              <p class="kicker">Notebooks</p>
+              <h3>
+                A whole course of notes, in sections that save themselves.
+              </h3>
+              <p>
+                Keep a term's notes in a notebook of coloured sections, search
+                across all of them, and never press Save. A notebook is an
+                ordinary folder, so it syncs and backs up like everything else
+                you own.
+              </p>
+            </div>
+            <figure class="feature__media">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="
+                    img/notebooks-dark-700.webp  700w,
+                    img/notebooks-dark.webp     1200w
+                  "
+                  sizes="(max-width: 960px) 92vw, 600px"
+                />
+                <img
+                  src="img/notebooks.webp"
+                  srcset="img/notebooks-700.webp 700w, img/notebooks.webp 1200w"
+                  sizes="(max-width: 960px) 92vw, 600px"
+                  width="1200"
+                  height="900"
+                  loading="lazy"
+                  alt="A notebook called Physics 101 in the sidebar, with coloured sections for Mechanics, Statics, Maths review and Lab reports, and the note Projectile motion open."
+                />
+              </picture>
+            </figure>
+          </article>
+        </div>
+      </section>
+
+      <!-- Everything else, at a glance -->
+      <section class="section section--tint" aria-labelledby="glance-title">
+        <div class="wrap">
+          <header class="section__head section__head--center">
+            <p class="kicker">Everything in one place</p>
+            <h2 id="glance-title">
+              From the first number to the printed report.
+            </h2>
+          </header>
+          <ul class="cards">
+            <li class="card">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M6 3h9l3 3v15H6z" />
+                <path d="M9 9h6M9 13h6M9 17h4" />
+              </svg>
+              <h3>Pages that print</h3>
+              <p>
+                A4 or Letter with headers and footers, or a free canvas. Export
+                PDF with bookmarks and links, or an editable Word file.
+              </p>
+            </li>
+            <li class="card">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M4 19V5M4 19h16" />
+                <path d="M7 15c3-8 6-8 9 0" />
+              </svg>
+              <h3>2D and 3D plots</h3>
+              <p>
+                Functions, data and surfaces, with units on the axes and markers
+                where the results are.
+              </p>
+            </li>
+            <li class="card">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M5 5h14v14H5z" />
+                <path d="M5 10h14M10 5v14" />
+              </svg>
+              <h3>Reports that number themselves</h3>
+              <p>
+                Numbered headings, captions and cross-references, contents lists
+                and a summary of every check.
+              </p>
+            </li>
+            <li class="card">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+                <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+              </svg>
+              <h3>Share a link</h3>
+              <p>
+                A whole document travels inside a link that opens, live and
+                editable, in anyone's browser. Nothing is uploaded.
+              </p>
+            </li>
+            <li class="card">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M8 4H5v16h3M16 4h3v16h-3" />
+                <path d="M10 12h4" />
+              </svg>
+              <h3>Paste anywhere</h3>
+              <p>
+                Copy maths into Word and Google Docs as real equations, or as
+                LaTeX. Tables copy as CSV.
+              </p>
+            </li>
+            <li class="card">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="8" />
+                <path d="M12 8v4l3 2" />
+              </svg>
+              <h3>Opens your old worksheets</h3>
+              <p>
+                Bring your existing <code>.sm</code> worksheets: they open as
+                Quire documents and compute the same results.
+              </p>
+            </li>
+            <li class="card">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M3 7h18M3 12h18M3 17h12" />
+              </svg>
+              <h3>Keyboard first</h3>
+              <p>
+                Every command is a keystroke away, and the whole app works with
+                VoiceOver: maths is read out as words.
+              </p>
+            </li>
+            <li class="card">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M4 6h16M4 12h10M4 18h7" />
+                <path d="m16 16 2 2 4-4" />
+              </svg>
+              <h3>Results you can trust</h3>
+              <p>
+                The test suite checks real reports against results worked out
+                independently, on every change.
+              </p>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Audiences -->
+      <section class="section" aria-labelledby="who-title">
+        <div class="wrap">
+          <header class="section__head">
+            <p class="kicker">Made for</p>
+            <h2 id="who-title">People who show their working.</h2>
+          </header>
+          <div class="audiences">
+            <article class="audience">
+              <h3>Engineers</h3>
+              <p>
+                Calculation reports a checker can follow line by line, with the
+                units, the code clauses and a summary of every check on the
+                first page.
+              </p>
+              <p class="audience__eg">
+                Beams, connections, footings, pipe networks, circuits.
+              </p>
+            </article>
+            <article class="audience">
+              <h3>Students</h3>
+              <p>
+                Course notes that compute. Change a number and see what follows,
+                plot it, and hand in pages that look like the textbook.
+              </p>
+              <p class="audience__eg">
+                Mechanics, calculus, lab reports, exam revision.
+              </p>
+            </article>
+            <article class="audience">
+              <h3>Teachers</h3>
+              <p>
+                Worked examples students can open from a link and change for
+                themselves, in the browser, with nothing to install.
+              </p>
+              <p class="audience__eg">
+                Handouts, problem sets, live demos in class.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Templates -->
+      <section
+        class="section section--ink"
+        id="templates"
+        aria-labelledby="templates-title"
+      >
+        <div class="wrap">
+          <header class="section__head">
+            <p class="kicker">Templates</p>
+            <h2 id="templates-title">Start from a worked example.</h2>
+            <p class="section__lede">
+              Each one opens in your browser, ready to change. Make it your own,
+              then save it as your template.
+            </p>
+          </header>
+          <ul class="templates">
+            <li>
+              <a
+                href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/beam.json"
+                ><span class="templates__tag">Structural</span
+                ><strong>Simply supported beam</strong
+                ><span>EN 1993-1-1: bending, shear, deflection</span></a
+              >
+            </li>
+            <li>
+              <a
+                href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/rc-section.json"
+                ><span class="templates__tag">Structural</span
+                ><strong>RC section in bending</strong
+                ><span
+                  >EN 1992-1-1: reinforcement, limits and ductility</span
+                ></a
+              >
+            </li>
+            <li>
+              <a
+                href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/bolted.json"
+                ><span class="templates__tag">Structural</span
+                ><strong>Bolted connection</strong
+                ><span>EN 1993-1-8: bolt shear, bearing, block tearing</span></a
+              >
+            </li>
+            <li>
+              <a
+                href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/combinations.json"
+                ><span class="templates__tag">Structural</span
+                ><strong>Load combinations</strong
+                ><span>EN 1990 (6.10) and (6.10a, b), ULS and SLS</span></a
+              >
+            </li>
+            <li>
+              <a
+                href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/footing.json"
+                ><span class="templates__tag">Geotechnical</span
+                ><strong>Pad footing</strong
+                ><span>Bearing pressure, sliding and overturning</span></a
+              >
+            </li>
+            <li>
+              <a
+                href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/pipe.json"
+                ><span class="templates__tag">Mechanical</span
+                ><strong>Pipe flow head loss</strong
+                ><span>Darcy–Weisbach, minor losses, pump duty</span></a
+              >
+            </li>
+            <li>
+              <a
+                href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/rc-filter.json"
+                ><span class="templates__tag">Electrical</span
+                ><strong>RC filter and divider</strong
+                ><span
+                  >Divider, resistor power, cutoff sizing, frequency
+                  response</span
+                ></a
+              >
+            </li>
+            <li>
+              <a
+                href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/lab-report.json"
+                ><span class="templates__tag">Science</span
+                ><strong>Lab report: linear fit</strong
+                ><span
+                  >Measured data, regression with units, data and fit plot</span
+                ></a
+              >
+            </li>
+            <li>
+              <a
+                href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/projectile.json"
+                ><span class="templates__tag">Course note</span
+                ><strong>Projectile motion</strong
+                ><span>Units, constants and a trajectory plot</span></a
+              >
+            </li>
+            <li>
+              <a
+                href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/calculus.json"
+                ><span class="templates__tag">Course note</span
+                ><strong>Calculus and symbolic maths</strong
+                ><span
+                  >Derivatives, roots, integrals, limits and series</span
+                ></a
+              >
+            </li>
+            <li>
+              <a
+                href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/report.json"
+                ><span class="templates__tag">Report</span
+                ><strong>Calculation report</strong
+                ><span>A worked example to copy and make your own</span></a
+              >
+            </li>
+            <li>
+              <a class="templates__blank" href="app/"
+                ><span class="templates__tag">Or</span
+                ><strong>Start with a blank page</strong
+                ><span
+                  >An A4 page, a red cross, and whatever you type next</span
+                ></a
+              >
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Open files -->
+      <section class="section" aria-labelledby="files-title">
+        <div class="wrap split">
+          <div>
+            <p class="kicker">Your files</p>
+            <h2 id="files-title">Nothing locked in. Ever.</h2>
+            <p class="section__lede">
+              A Quire document is readable JSON that diffs cleanly in Git, and a
+              notebook is an ordinary folder. The file format is published under
+              MIT and Apache-2.0, so anyone can read and write it, and every
+              document opens in every later version.
+            </p>
+            <ul class="ticks">
+              <li>Review calculations in pull requests, line by line</li>
+              <li>Works offline: the engine runs on your computer</li>
+              <li>In the browser, documents never leave your device</li>
+            </ul>
+          </div>
+          <pre
+            class="code"
+            aria-label="An excerpt of a Quire document"
+          ><code><span class="c-k">"regions"</span>: [
+  { <span class="c-k">"kind"</span>: <span class="c-s">"math"</span>,
+    <span class="c-k">"src"</span>: <span class="c-s">"L := 6 'm"</span> },
+  { <span class="c-k">"kind"</span>: <span class="c-s">"math"</span>,
+    <span class="c-k">"src"</span>: <span class="c-s">"q_d := 10.5 'kN/'m"</span> },
+  { <span class="c-k">"kind"</span>: <span class="c-s">"math"</span>,
+<span class="c-del">-   "src": "M_d := q_d*L^2/10 ="</span>
+<span class="c-add">+   "src": "M_d := q_d*L^2/8 ="</span>
+  }
+]</code></pre>
+        </div>
+      </section>
+
+      <!-- Pricing -->
+      <section
+        class="section section--tint"
+        id="pricing"
+        aria-labelledby="pricing-title"
+      >
+        <div class="wrap">
+          <header class="section__head section__head--center">
+            <p class="kicker">Pricing</p>
+            <h2 id="pricing-title">Free to learn with. Licensed for work.</h2>
+            <p class="section__lede">
+              The whole source is public. Paid work pays for code signing and
+              new features.
+            </p>
+          </header>
+          <div class="plans">
+            <article class="plan">
+              <h3>Personal &amp; education</h3>
+              <p class="plan__price">Free</p>
+              <p class="plan__for">
+                Students, teachers, researchers, hobbyists, charities, schools
+                and public bodies.
+              </p>
+              <ul class="ticks">
+                <li>Every feature, on every platform</li>
+                <li>Updates in one click</li>
+                <li>Use it for coursework, teaching and research</li>
+              </ul>
+              <a class="btn btn--primary" href="#download">Download free</a>
+            </article>
+            <article class="plan plan--feature">
+              <h3>Commercial</h3>
+              <p class="plan__price">License</p>
+              <p class="plan__for">
+                Calculations for clients, projects and products: any paid work.
+              </p>
+              <ul class="ticks">
+                <li>Everything in the free version</li>
+                <li>Use in paid engineering work</li>
+                <li>Supports the project directly</li>
+              </ul>
+              <a class="btn btn--light" href="https://github.com/guidofraga"
+                >Contact for a license</a
+              >
+            </article>
+          </div>
+          <p class="fineprint">
+            Noncommercial use is under the
+            <a href="https://github.com/guidofraga/quire/blob/main/LICENSE"
+              >PolyForm Noncommercial License 1.0.0</a
+            >. Enjoying it?
+            <a href="https://buymeacoffee.com/guidofraga">Buy me a coffee</a>.
+          </p>
+        </div>
+      </section>
+
+      <!-- Download -->
+      <section class="section" id="download" aria-labelledby="download-title">
+        <div class="wrap">
+          <header class="section__head section__head--center">
+            <p class="kicker">Download</p>
+            <h2 id="download-title">Get Quire.</h2>
+            <p class="section__lede">
+              Latest version <span data-version>0.12</span>. Quire updates
+              itself after that.
+            </p>
+          </header>
+          <div class="downloads">
+            <article class="dl" data-platform="mac">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path
+                  d="M16.4 12.6c0-2.3 1.9-3.4 2-3.5a4.3 4.3 0 0 0-3.4-1.8c-1.4-.2-2.8.8-3.5.8s-1.8-.8-3-.8a4.5 4.5 0 0 0-3.8 2.3c-1.6 2.8-.4 7 1.2 9.2.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7 2-1.1 2.8-2.2a9 9 0 0 0 1.3-2.6 3.9 3.9 0 0 1-2.5-3.7ZM14.2 5.8A4 4 0 0 0 15.1 3a4 4 0 0 0-2.6 1.4 3.8 3.8 0 0 0-1 2.7 3.4 3.4 0 0 0 2.7-1.3Z"
+                />
+              </svg>
+              <h3>macOS</h3>
+              <p>Apple silicon and Intel</p>
+              <a
+                class="btn btn--primary"
+                data-asset="mac"
+                href="https://github.com/guidofraga/quire/releases/latest"
+                >Download .dmg</a
+              >
+            </article>
+            <article class="dl" data-platform="win">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path
+                  d="M3 5.5 10.5 4.4v7.1H3zM11.5 4.3 21 3v8.5h-9.5zM3 12.5h7.5v7.1L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"
+                />
+              </svg>
+              <h3>Windows</h3>
+              <p>Windows 10 and 11</p>
+              <a
+                class="btn btn--primary"
+                data-asset="win"
+                href="https://github.com/guidofraga/quire/releases/latest"
+                >Download .msi</a
+              >
+            </article>
+            <article class="dl" data-platform="linux">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path
+                  d="M12 3c-2.2 0-3.4 1.9-3.4 4.3 0 1.5.4 2.6-.6 4.1-1.2 1.8-2.6 3.6-2.6 6 0 .9.4 1.6 1.2 1.9.9.4 2.1.4 3 1 .6.4 1.4.7 2.4.7s1.8-.3 2.4-.7c.9-.6 2.1-.6 3-1 .8-.3 1.2-1 1.2-1.9 0-2.4-1.4-4.2-2.6-6-1-1.5-.6-2.6-.6-4.1C15.4 4.9 14.2 3 12 3Z"
+                />
+              </svg>
+              <h3>Linux</h3>
+              <p>AppImage, .deb and .rpm</p>
+              <a
+                class="btn btn--primary"
+                data-asset="linux"
+                href="https://github.com/guidofraga/quire/releases/latest"
+                >Download .AppImage</a
+              >
+            </article>
+            <article class="dl dl--web">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9" />
+                <path
+                  d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z"
+                />
+              </svg>
+              <h3>Browser</h3>
+              <p>Nothing to install</p>
+              <a class="btn btn--ghost" href="app/">Open Quire</a>
+            </article>
+          </div>
+          <details class="note">
+            <summary>The first launch shows a security warning</summary>
+            <p>
+              The installers aren't code-signed yet, so your computer asks
+              before opening them the first time.
+            </p>
+            <ul>
+              <li>
+                <strong>macOS:</strong> open Quire once and dismiss the message,
+                then choose System Settings ▸ Privacy &amp; Security ▸ Open
+                Anyway.
+              </li>
+              <li>
+                <strong>Windows:</strong> in the SmartScreen dialog, choose More
+                info ▸ Run anyway.
+              </li>
+              <li>
+                <strong>Linux:</strong> make the AppImage executable first
+                (<code>chmod +x Quire_*.AppImage</code>), or install the .deb or
+                .rpm.
+              </li>
+            </ul>
+            <p>
+              Every installer is on the
+              <a href="https://github.com/guidofraga/quire/releases/latest"
+                >release page</a
+              >.
+            </p>
+          </details>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section class="section section--tint" aria-labelledby="faq-title">
+        <div class="wrap faq">
+          <h2 id="faq-title">Questions</h2>
+          <div class="faq__list">
+            <details>
+              <summary>Is Quire really free?</summary>
+              <p>
+                Yes, for personal, educational, research and other noncommercial
+                use, with every feature. Using it in paid work needs a
+                commercial license.
+              </p>
+            </details>
+            <details>
+              <summary>Does the browser version upload my documents?</summary>
+              <p>
+                No. The engine runs in your browser, and a shared document
+                travels inside its link. The site stores nothing.
+              </p>
+            </details>
+            <details>
+              <summary>Can I open my existing worksheets?</summary>
+              <p>
+                Yes. <code>.sm</code> worksheets open as new Quire documents,
+                and their results are checked against the originals in Quire's
+                test suite.
+              </p>
+            </details>
+            <details>
+              <summary>
+                Can I give a report to someone who doesn't use Quire?
+              </summary>
+              <p>
+                Export it as a PDF with bookmarks and links, or as an editable
+                Word document, or send a link that opens it in any browser.
+              </p>
+            </details>
+            <details>
+              <summary>Which languages does it speak?</summary>
+              <p>
+                The interface and its error messages are in English, Portuguese
+                and Spanish, and it follows your computer's language. Each
+                document also has its own language for numbers and captions.
+              </p>
+            </details>
+            <details>
+              <summary>Can I contribute?</summary>
+              <p>
+                Gladly. The source is on
+                <a href="https://github.com/guidofraga/quire">GitHub</a>, with a
+                guide to setting up, the checks to run, and how pull requests
+                work.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- Last call -->
+      <section class="final">
+        <div class="wrap final__inner">
+          <h2>Your next calculation, readable.</h2>
+          <p>
+            Open Quire in your browser and change the span of a beam. It takes
+            ten seconds.
+          </p>
+          <div class="cta cta--center">
+            <a
+              class="btn btn--light btn--large"
+              href="app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/beam.json"
+              >Open the beam example</a
+            >
+            <a class="btn btn--outline-light btn--large" href="#download"
+              >Download</a
+            >
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="wrap footer__inner">
+        <div class="footer__brand">
+          <a class="brand" href="#top"
+            ><img src="img/icon-256.png" alt="" width="28" height="28" /><span
+              >Quire</span
+            ></a
+          >
+          <p>Calculations you can read.</p>
+        </div>
+        <nav aria-label="Footer">
+          <ul>
+            <li><h3>Product</h3></li>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#templates">Templates</a></li>
+            <li><a href="#pricing">Pricing</a></li>
+            <li><a href="#download">Download</a></li>
+          </ul>
+          <ul>
+            <li><h3>Project</h3></li>
+            <li>
+              <a href="https://github.com/guidofraga/quire">Source code</a>
+            </li>
+            <li>
+              <a href="https://github.com/guidofraga/quire/releases"
+                >Release notes</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://github.com/guidofraga/quire/blob/main/docs/features.md"
+                >All features</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://github.com/guidofraga/quire/blob/main/CONTRIBUTING.md"
+                >Contributing</a
+              >
+            </li>
+          </ul>
+          <ul>
+            <li><h3>Legal</h3></li>
+            <li>
+              <a href="https://github.com/guidofraga/quire/blob/main/LICENSE"
+                >License</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://github.com/guidofraga/quire/blob/main/docs/02-file-format.md"
+                >File format (MIT/Apache)</a
+              >
+            </li>
+            <li>
+              <a href="https://buymeacoffee.com/guidofraga"
+                >Support the project</a
+              >
+            </li>
+          </ul>
+        </nav>
+      </div>
+      <p class="wrap footer__small">
+        © <span data-year>2026</span> Guido Fraga. Typeset in STIX Two and
+        Source Sans, under the SIL Open Font License.
+      </p>
+    </footer>
+  </body>
+</html>

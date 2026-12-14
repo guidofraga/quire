@@ -1,5 +1,5 @@
-# The web version on GitHub Pages (https://guidofraga.github.io/quire/): the engine as
-# WebAssembly and the UI. It is published once CI has passed on a push to main, from exactly the
+# GitHub Pages: the product page (site/) at https://guidofraga.github.io/quire/, and the web
+# version under app/: the engine as WebAssembly and the UI. It is published once CI has passed on a push to main, from exactly the
 # commit CI checked, so a failing main never reaches visitors. Everything runs in the visitor's
 # browser; documents travel in links, so the site stores nothing.
 name: Pages
@@ -41,9 +41,14 @@ jobs:
       - name: Build the web version
         run: npm ci && npm run build:web
         working-directory: app
+      - name: Put the product page and the web version together
+        run: |
+          mkdir -p public
+          cp -R site/index.html site/styles.css site/main.js site/img site/fonts public/
+          cp -R app/dist-web public/app
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: app/dist-web
+          path: public
 
   deploy:
     needs: build

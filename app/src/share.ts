@@ -8,7 +8,7 @@ import { t } from "./i18n";
 import type { Doc, Region } from "./types";
 
 /** Where the web version lives; links made in the desktop app open there. */
-export const WEB_URL = "https://guidofraga.github.io/quire/";
+export const WEB_URL = "https://guidofraga.github.io/quire/app/";
 
 const PREFIX = "#doc=";
 

@@ -29,11 +29,12 @@
 </p>
 
 <p align="center">
-  <a href="https://guidofraga.github.io/quire/"><img alt="Try Quire in your browser" src="https://img.shields.io/badge/Try%20Quire%20in%20your%20browser-3a5f9f?style=for-the-badge" height="40"></a>
+  <a href="https://guidofraga.github.io/quire/app/"><img alt="Try Quire in your browser" src="https://img.shields.io/badge/Try%20Quire%20in%20your%20browser-3a5f9f?style=for-the-badge" height="40"></a>
   <a href="https://buymeacoffee.com/guidofraga"><img alt="Buy me a coffee" src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" height="40"></a>
 </p>
 
 <p align="center">
+  <a href="https://guidofraga.github.io/quire/">Website</a> ·
   <a href="#a-tour">A tour</a> ·
   <a href="#why-quire">Why Quire</a> ·
   <a href="#what-it-does">What it does</a> ·
@@ -51,7 +52,7 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
     <img src="docs/images/hero.png" alt="Quire showing a calculation report for a simply supported steel beam on an A4 page: the span, modulus and section properties with their units, a table of loads whose design column is worked out by formulas, the design moment M_d = 47.587 kN·m as a typeset fraction, and the top of a plot of the bending moment. The toolbar reads 2 checks." width="100%">
   </picture>
-  <br><sub><b>Simply supported beam</b>, one of Quire's templates. <a href="https://guidofraga.github.io/quire/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/beam.json">Open it in your browser</a> and change the span.</sub>
+  <br><sub><b>Simply supported beam</b>, one of Quire's templates. <a href="https://guidofraga.github.io/quire/app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/beam.json">Open it in your browser</a> and change the span.</sub>
 </p>
 
 ## A tour
@@ -60,11 +61,11 @@ Every picture is a real document, photographed by the app's own test setup (`npm
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/images/units.png" alt="A physics note on projectile motion: the time of flight 3.28 s, range 62.76 m and highest point 13.17 m worked out from a launch speed in m/s and an angle in degrees, the path as a function y(x), and a plot of the ball's path with its highest point marked" width="100%"><p align="center"><sub><b>Units everywhere.</b> Results come out in the units you work in, and adding a length to a force is an error that says so. <a href="https://guidofraga.github.io/quire/?open=https://raw.githubusercontent.com/guidofraga/quire/main/docs/examples/projectile.quire/document.json">Open it</a></sub></p></td>
-<td width="50%" valign="top"><img src="docs/images/symbolic.png" alt="A calculus note: the derivative of x³ − 3x worked out symbolically as 3x² − 3, the stationary points −1 and 1, a definite integral, a limit and a Taylor series, and a plot of the cubic and its derivative" width="100%"><p align="center"><sub><b>Symbolic maths.</b> Derivatives, integrals, equations, limits and series with →, written as on paper. <a href="https://guidofraga.github.io/quire/?open=https://raw.githubusercontent.com/guidofraga/quire/main/docs/examples/calculus.quire/document.json">Open it</a></sub></p></td>
+<td width="50%" valign="top"><img src="docs/images/units.png" alt="A physics note on projectile motion: the time of flight 3.28 s, range 62.76 m and highest point 13.17 m worked out from a launch speed in m/s and an angle in degrees, the path as a function y(x), and a plot of the ball's path with its highest point marked" width="100%"><p align="center"><sub><b>Units everywhere.</b> Results come out in the units you work in, and adding a length to a force is an error that says so. <a href="https://guidofraga.github.io/quire/app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/docs/examples/projectile.quire/document.json">Open it</a></sub></p></td>
+<td width="50%" valign="top"><img src="docs/images/symbolic.png" alt="A calculus note: the derivative of x³ − 3x worked out symbolically as 3x² − 3, the stationary points −1 and 1, a definite integral, a limit and a Taylor series, and a plot of the cubic and its derivative" width="100%"><p align="center"><sub><b>Symbolic maths.</b> Derivatives, integrals, equations, limits and series with →, written as on paper. <a href="https://guidofraga.github.io/quire/app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/docs/examples/calculus.quire/document.json">Open it</a></sub></p></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/images/tables.png" alt="A load combinations sheet: a table of characteristic actions in kN, and a table of partial factors whose design column and governing combination are worked out by spreadsheet formulas, read back into the maths below" width="100%"><p align="center"><sub><b>Spreadsheet tables.</b> Cells hold values with units and formulas like <code>=SUM(B2:B4)</code>, and the maths reads them back. <a href="https://guidofraga.github.io/quire/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/combinations.json">Open it</a></sub></p></td>
+<td width="50%" valign="top"><img src="docs/images/tables.png" alt="A load combinations sheet: a table of characteristic actions in kN, and a table of partial factors whose design column and governing combination are worked out by spreadsheet formulas, read back into the maths below" width="100%"><p align="center"><sub><b>Spreadsheet tables.</b> Cells hold values with units and formulas like <code>=SUM(B2:B4)</code>, and the maths reads them back. <a href="https://guidofraga.github.io/quire/app/?open=https://raw.githubusercontent.com/guidofraga/quire/main/crates/quire-service/templates/combinations.json">Open it</a></sub></p></td>
 <td width="50%" valign="top"><img src="docs/images/notebooks.png" alt="A notebook called Physics 101 in the sidebar, with coloured sections for Mechanics, Statics, Maths review and Lab reports; the note Projectile motion is open, and the title bar reads Mechanics › Projectile motion" width="100%"><p align="center"><sub><b>Notebooks.</b> A course's notes in sections that save themselves, as in OneNote or Obsidian. A notebook is just a folder. (Desktop app)</sub></p></td>
 </tr>
 </table>
@@ -103,7 +104,7 @@ The installers aren't code-signed yet, so the first launch shows a warning:
 - **Windows:** in the SmartScreen dialog, choose **More info ▸ Run anyway**.
 - **Linux:** make the AppImage executable first (`chmod +x Quire_*.AppImage`), or install the `.deb` or `.rpm`.
 
-Or skip the download: [Quire runs in your browser](https://guidofraga.github.io/quire/).
+Or skip the download: [Quire runs in your browser](https://guidofraga.github.io/quire/app/).
 
 ## Build from source
 

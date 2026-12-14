@@ -12,7 +12,7 @@ How a version of Quire reaches users. Only maintainers release.
 - Installed copies ask `https://github.com/guidofraga/quire/releases/latest/download/latest.json` for updates (`tauri.conf.json` ▸ `plugins.updater`). That URL only follows **published** releases, so a draft is invisible to users until you publish it.
 - Update packages are signed with the updater key; the app checks them against the public key in `tauri.conf.json` and refuses anything else.
 
-The web version is separate: `.github/workflows/pages.yml` publishes it to https://guidofraga.github.io/quire/ each time CI passes on a push to `main` (from the commit CI checked), so it is usually a little ahead of the installers. A push whose CI fails is not published. Documents keep the same format, so links work in both.
+The web version is separate: `.github/workflows/pages.yml` publishes it to https://guidofraga.github.io/quire/app/, under the product page (`site/`) at https://guidofraga.github.io/quire/, each time CI passes on a push to `main` (from the commit CI checked), so it is usually a little ahead of the installers. A push whose CI fails is not published. Documents keep the same format, so links work in both.
 
 ## 2. Steps
 
