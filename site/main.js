@@ -44,7 +44,9 @@ function platform() {
 const NAMES = { mac: "macOS", win: "Windows", linux: "Linux" };
 const PICK = {
   mac: (n) => /universal\.dmg$/.test(n) || /\.dmg$/.test(n),
-  win: (n) => /\.msi$/.test(n),
+  // the setup .exe installs for the current user, without asking for an administrator
+  win: (n) => /-setup\.exe$/.test(n),
+  "win-msi": (n) => /\.msi$/.test(n),
   linux: (n) => /\.AppImage$/.test(n),
 };
 

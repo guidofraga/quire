@@ -96,7 +96,7 @@ Every feature in detail: [docs/features.md](docs/features.md).
 
 ## Download
 
-Installers for Windows (`.msi`, `.exe`), macOS (`.dmg`, Apple silicon and Intel) and Linux (`.AppImage`, `.deb`, `.rpm`) are on the [latest release](https://github.com/guidofraga/quire/releases/latest). Quire then updates itself in one click (with the `.deb` or `.rpm`, through your package manager).
+Installers for Windows (`.exe`, or `.msi` for installing on many computers), macOS (`.dmg`, Apple silicon and Intel) and Linux (`.AppImage`, `.deb`, `.rpm`) are on the [latest release](https://github.com/guidofraga/quire/releases/latest). Quire then updates itself in one click (with the `.deb` or `.rpm`, through your package manager).
 
 The installers aren't code-signed yet, so the first launch shows a warning:
 
