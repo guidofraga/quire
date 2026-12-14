@@ -199,9 +199,10 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `tools/build-math-font.py` | Builds `app/src/fonts/QuireMath.woff` from STIX Two Math. |
 | `tools/build-text-font.py` | Builds `app/src/fonts/QuireText-*.woff` (Regular, Italic, Bold, Bold Italic) from STIX Two Text, the text face of typeset documents, and with `--sans` `QuireSans-*.woff` from Source Sans 3, the Sans preset (sources and versions in the script). All the bundled fonts are under the SIL Open Font License (`app/src/fonts/OFL.txt`). |
 | `app/e2e/` | Playwright tests. |
-| `app/screenshots/` | Playwright script (`npm --prefix app run screenshots`) that captures `docs/images/`. |
+| `app/screenshots/` | Playwright scripts (`npm --prefix app run screenshots`) that capture `docs/images/` (the README's tour) and `site/shots/` (the product page's close-ups). |
+| `site/` | The product page at https://guidofraga.github.io/quire/: static HTML, CSS and a little JavaScript, no build step. `site/build-images.sh` turns the screenshots into its pictures. |
 | `.github/workflows/ci.yml` | Tests on every push and pull request. |
 | `.github/workflows/release.yml` | Installers and update packages for a `v*` tag. |
-| `.github/workflows/pages.yml` | The web version on GitHub Pages, on every push to `main`. |
+| `.github/workflows/pages.yml` | GitHub Pages on every push to `main`: the product page (`site/`) at the root and the web version under `app/`. |
 | `.github/workflows/cla.yml` | Contributor License Agreement check on pull requests. |
 | `.github/dependabot.yml` | Monthly GitHub Actions, npm and Cargo dependency update checks. |
