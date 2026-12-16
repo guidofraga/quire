@@ -21,6 +21,7 @@ import {
   showCompletions,
 } from "./Completion";
 import { t } from "./i18n";
+import { quantityName, unitName } from "./i18n/units";
 import { nameHtml, prettyValue } from "./math";
 import { drawLine, type Said } from "./mathDraw";
 import { deletedWords, placeWords } from "./mathPlace";
@@ -848,9 +849,9 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
   const toItem = (c: Completion): Item => {
     const about =
       c.kind === "unit" && c.title
-        ? [c.title, c.quantity].filter(Boolean).join(" · ")
+        ? [unitName(c.title), c.quantity && quantityName(c.quantity)].filter(Boolean).join(" · ")
         : c.kind === "constant" && c.title
-          ? c.title
+          ? unitName(c.title)
           : prettyValue(c.preview);
     return {
       name: c.name,
@@ -982,7 +983,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
         insert: c.unit,
         label: prettyValue(`'${c.unit.replace(/\*/g, "*'").replace(/\//g, "/'")}`),
         note: prettyValue(c.text),
-        detail: c.title,
+        detail: c.title && unitName(c.title),
       }));
       if (!items.length || (items.length === 1 && items[0].name === unit)) return hideCompletions();
       // below the whole formula, so the result stays in view (inline: below its line of text)
@@ -1008,7 +1009,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     };
     if (!typed) return open(choices);
     const known = knownShowIn(viewId, expr, typed);
-    open(known ? known.list : choices.filter((c) => looselyIn(typed, `${c.unit} ${c.title ?? ""}`)));
+    open(known ? known.list : choices.filter((c) => looselyIn(typed, `${c.unit} ${c.title ?? ""} ${c.title ? unitName(c.title) : ""}`)));
     if (known) return;
     showTimer = setTimeout(() => void showInChoices(viewId, expr, typed).then(open), 150);
   };
