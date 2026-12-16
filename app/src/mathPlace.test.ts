@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
+import { setPref } from "./settings";
 import { deletedWords, placeWords } from "./mathPlace";
 import { empty, fromLinear, insertTemplate, key, type EditState } from "./mathTree";
 
@@ -66,5 +67,26 @@ describe("what a key deleted, in words", () => {
     const chain = key(fromLinear("if(a, 1, if(b, 2, 3))"), "End");
     const del = typed(["ArrowLeft", "Backspace", "Backspace"], chain);
     expect(deletedWords(del.effect!.deleted!, names)).toBe("removed the else branch");
+  });
+});
+
+describe("in the interface's language", () => {
+  afterEach(() => setPref("uiLang", "en"));
+
+  test("Spanish and Portuguese", () => {
+    const frac = typed([..."q*L^2/8"]);
+    const chain = insertTemplate(empty(), "if(?, ?, if(?, ?, ?))");
+    const del = typed([..."a/", "Backspace"]).effect!.deleted!;
+    setPref("uiLang", "es");
+    expect(said(frac)).toBe("en el denominador de q por L al cuadrado sobre 8");
+    expect(said(typed([..."x^2"]))).toBe("en el exponente");
+    expect(said(typed(Array(4).fill("Tab"), chain))).toBe("en la rama si no");
+    expect(deletedWords(del, names)).toBe("fracción eliminada");
+    expect(deletedWords({ text: "+" }, names)).toBe("borrado: más");
+    setPref("uiLang", "pt-BR");
+    expect(said(frac)).toBe("no denominador de q vezes L ao quadrado sobre 8");
+    expect(said(typed([..."sqrt(x"]))).toBe("dentro da raiz quadrada");
+    expect(said(typed(Array(4).fill("Tab"), chain))).toBe("no ramo senão");
+    expect(deletedWords(del, names)).toBe("fração removida");
   });
 });

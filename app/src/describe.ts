@@ -59,11 +59,11 @@ export function mathWords(id: string, withError = true): string {
         v.substituted,
       )
     : (r.expr ?? "");
-  const verdict = check === null ? "" : check ? ", check passes" : ", check fails";
+  const judged = check === null ? words : t(check ? "describe.checkPasses" : "describe.checkFails", { words });
   const marks = nameMarks(v);
-  const notes = [marks.defines?.title, ...(marks.units?.values() ?? [])].filter(Boolean).map((t) => `. ${t}`);
-  const error = withError && v?.error ? `. Error: ${v.error}` : "";
-  return `${words}${verdict}${notes.join("")}${error}`;
+  const notes = [marks.defines?.title, ...(marks.units?.values() ?? [])].filter(Boolean).map((n) => `. ${n}`);
+  const text = `${judged}${notes.join("")}`;
+  return withError && v?.error ? t("describe.error", { text, error: v.error }) : text;
 }
 
 /** A solve block in words: how many constraints, then its solution or why there is none. */
@@ -71,9 +71,9 @@ export function solveWords(id: string): string {
   const r = layout().byId.get(id)?.region;
   if (r?.kind !== "solve") return "";
   const n = Array.isArray(r.given) ? r.given.length : 0;
-  const head = `Solve block, ${n} ${n === 1 ? "constraint" : "constraints"}`;
+  const head = t("describe.solve", { count: n });
   const f = state.views[`${id}:f`];
-  if (f?.error) return `${head}. Error: ${f.error}`;
+  if (f?.error) return t("describe.error", { text: head, error: f.error });
   const result = f?.input ? spokenMath(f.input, r.show === "value" ? f.result : null, f.units, f.constants) : "";
   return result ? `${head}. ${result}` : head;
 }
@@ -83,10 +83,13 @@ export function choiceWords(id: string): string {
   const r = layout().byId.get(id)?.region;
   const v = state.views[id];
   const c = v?.choice;
-  const head = `Choice ${String(r?.name ?? "").trim()}`;
-  if (v?.error) return `${head}. Error: ${v.error}`;
+  const name = String(r?.name ?? "").trim();
+  const head = t("describe.choice", { name });
+  if (v?.error) return t("describe.error", { text: head, error: v.error });
   const picked = c && c.selected !== null ? c.options[c.selected] : undefined;
-  return picked && c ? `${head}: ${picked.key}, ${c.selected! + 1} of ${c.options.length}` : head;
+  return picked && c
+    ? t("describe.choicePicked", { name, key: picked.key, n: c.selected! + 1, total: c.options.length })
+    : head;
 }
 
 /** The selected region, as a screen reader should hear it. */
@@ -99,33 +102,43 @@ export function describeRegion(id: string): string {
   const withCaption = (s: string) => (caption ? `${s}, ${caption}` : s);
   switch (r.kind) {
     case "math":
-      return `Math: ${mathWords(id)}`;
-    case "text":
-      return `${p.number ? `Heading ${p.number}: ` : "Text: "}${short(plain(html[id]) || localized(r.text, state.doc.meta?.lang))}`;
+      return t("describe.math", { words: mathWords(id) });
+    case "text": {
+      const text = short(plain(html[id]) || localized(r.text, state.doc.meta?.lang));
+      return p.number ? t("describe.heading", { n: p.number, text }) : t("describe.text", { text });
+    }
     case "table": {
       const rows = (r.rows as unknown[][] | undefined) ?? [];
       const name = r.name as string | undefined;
-      return withCaption(`Table${name ? ` ${name}` : ""}, ${rows.length} rows, ${rows[0]?.length ?? 0} columns`);
+      const size = {
+        rows: t("describe.rows", { count: rows.length }),
+        columns: t("describe.columns", { count: rows[0]?.length ?? 0 }),
+      };
+      return withCaption(name ? t("describe.tableNamed", { name, ...size }) : t("describe.table", size));
     }
     case "plot2d":
-    case "plot3d":
-      return withCaption(
-        `${r.kind === "plot3d" ? "3D plot" : "Plot"}${state.views[id]?.error ? `. Error: ${state.views[id]!.error}` : ""}`,
-      );
+    case "plot3d": {
+      const plot = t(r.kind === "plot3d" ? "describe.plot3d" : "describe.plot");
+      const error = state.views[id]?.error;
+      return withCaption(error ? t("describe.error", { text: plot, error }) : plot);
+    }
     case "image":
-      return withCaption("Image");
-    case "area":
-      return `Area${plain(html[`${id}:title`]) ? ` ${plain(html[`${id}:title`])}` : ""}, ${r.collapsed ? "collapsed" : "expanded"}`;
+      return withCaption(t("describe.image"));
+    case "area": {
+      const title = plain(html[`${id}:title`]);
+      const open = t(r.collapsed ? "describe.collapsed" : "describe.expanded");
+      return title ? t("describe.areaNamed", { title, state: open }) : t("describe.area", { state: open });
+    }
     case "toc":
-      return String(r.title ?? (r.of === "checks" ? "Summary of checks" : "Contents"));
+      return String(r.title ?? t(r.of === "checks" ? "describe.checks" : "describe.contents"));
     case "solve":
       return solveWords(id);
     case "choice":
-      return `${choiceWords(id)}. Press Enter to choose`;
+      return t("describe.choose", { text: choiceWords(id) });
     case "pagebreak":
-      return "Page break";
+      return t("describe.pageBreak");
     case "unreadable":
-      return "A region this version of Quire can't read";
+      return t("describe.unreadable");
     default:
       return r.kind;
   }
