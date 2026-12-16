@@ -4,7 +4,8 @@
 use serde_json::Value as Json;
 
 /// Fixed key order at the document root; unknown keys precede `regions`.
-const TOP_ORDER: &[&str] = &["format", "meta", "settings", "units", "styles", "page", "data", "requires", "regions"];
+const TOP_ORDER: &[&str] =
+    &["format", "meta", "settings", "units", "styles", "page", "data", "requires", "regions"];
 
 /// Fixed key order for regions; unknown keys sort alphabetically before `regions`.
 const REGION_ORDER: &[&str] = &[
