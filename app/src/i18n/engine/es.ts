@@ -705,4 +705,21 @@ export default {
     "{who} necesita el nombre de una función de ({sig}) aquí: define F({sig}) := … arriba y pasa F",
   "± gives two results; this is not supported yet": "± da dos resultados; todavía no se admite",
   "≠ can't be a constraint: write =, <, ≤, > or ≥": "≠ no puede ser una restricción: escribe =, <, ≤, > o ≥",
+  '{name} needs a file name, as in {name}("tables.xlsx", "Sheet1", "A1:C10")':
+    '{name} necesita un nombre de archivo, como en {name}("tablas.xlsx", "Hoja1", "A1:C10")',
+  "{name} takes up to 3 arguments: the file, the sheet and the range":
+    "{name} admite hasta 3 argumentos: el archivo, la hoja y el rango",
+  "{name}: cells {range} of {file} are not all in this document, only the ones the worksheet read when it was opened":
+    "{name}: no todas las celdas {range} de {file} están en este documento, solo las que la hoja leyó al abrirse",
+  "{name}: sheet {sheet} of {file} is empty": "{name}: la hoja {sheet} de {file} está vacía",
+  "{name}: the file name must be text, not {kind}": "{name}: el nombre de archivo debe ser texto, no {kind}",
+  "{name}: the range has too many cells ({rows} × {cols})":
+    "{name}: el rango tiene demasiadas celdas ({rows} × {cols})",
+  "{name}: the range must be text, not {kind}": "{name}: el rango debe ser texto, no {kind}",
+  "{name}: the sheet name must be text, not {kind}": "{name}: el nombre de la hoja debe ser texto, no {kind}",
+  "{name}: {file} has no sheet {want} (it has {list})": "{name}: {file} no tiene la hoja {want} (tiene {list})",
+  "{name}: {file} has no sheets": "{name}: {file} no tiene hojas",
+  "{name}: {file} is not in this document; its tables are read when the worksheet is opened with {file} in the same folder":
+    "{name}: {file} no está en este documento; sus tablas se leen al abrir la hoja de cálculo con {file} en la misma carpeta",
+  "{name}: {range} is not a cell range like A4:G20": "{name}: {range} no es un rango de celdas como A4:G20",
 } satisfies EngineTranslation;

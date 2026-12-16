@@ -76,7 +76,7 @@ Every picture is a real document, photographed by the app's own test setup (`npm
 - **Results you can trust.** Every change re-evaluates the whole document in well under a millisecond, and the test suite checks real reports against results worked out independently.
 - **It reads like paper.** Fractions, roots and matrices are typeset as you type, next to text, tables and plots, on pages that print and export to PDF with bookmarks and links.
 - **Your files.** Documents are readable JSON that diffs well in Git; a notebook is an ordinary folder. Nothing is locked in, and every document opens in later versions.
-- **Opens SMath Studio worksheets.** `.sm` files open as Quire documents and compute the same results.
+- **Opens SMath Studio worksheets.** `.sm` files open as Quire documents and compute the same results, with the spreadsheets they read through `importData` carried inside.
 - **Share a link.** **Share** puts a whole document in a link that opens, live and editable, in anyone's browser. Nothing is uploaded: the document travels inside the link.
 - **Free for personal use, source included.** Students, teachers and hobbyists use Quire free; companies buy a commercial license. The whole source is public.
 

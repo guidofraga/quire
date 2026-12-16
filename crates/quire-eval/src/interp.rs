@@ -130,6 +130,8 @@ pub struct Interp<'u> {
     /// SMath documents (`settings.units.marked`): a bare name is never a unit or a constant,
     /// so only the predefined constants (π, e, ∞) resolve without a definition.
     pub marked_units: bool,
+    /// Spreadsheets carried in the document, for `importData`.
+    pub data: Rc<crate::data::DataFiles>,
 }
 
 /// `2 m`, `9.81 m/s`, `64 kgf*m`: an expression that reads as a number with units.
@@ -212,7 +214,14 @@ impl<'u> Interp<'u> {
             constant_idents: BTreeSet::new(),
             shadowing: BTreeSet::new(),
             marked_units: false,
+            data: Rc::default(),
         }
+    }
+
+    /// The document's spreadsheets, for `importData`.
+    pub fn with_data(mut self, data: Rc<crate::data::DataFiles>) -> Self {
+        self.data = data;
+        self
     }
 
     /// Turn on marked-units mode (see [`Interp::marked_units`]).
@@ -557,6 +566,10 @@ impl<'u> Interp<'u> {
     #[inline(never)]
     fn call_builtin(&mut self, s: &mut Scope, name: &str, args: &[Expr]) -> Result<Value> {
         let vals = args.iter().map(|a| self.eval(s, a)).collect::<Result<Vec<_>>>()?;
+        // importData, importData.XLSX, importData.CSV…: the spreadsheets carried in the document
+        if name == "importData" || name.starts_with("importData.") {
+            return self.data.import(name, &vals);
+        }
         if let Some(r) = crate::symbolic::bridge::call(name, &vals) {
             return r;
         }
