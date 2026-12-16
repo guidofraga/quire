@@ -18,7 +18,7 @@ const SRC = decodeURIComponent(import.meta.url.replace(/^file:\/\//, "")).replac
  * Not translated yet (phase 2 of #11): math read aloud (speech.ts, mathPlace.ts, describe.ts),
  * and the symbol catalogue's names. The rest of the chrome is checked.
  */
-const LATER = new Set(["speech.ts", "mathPlace.ts", "describe.ts", "symbols.ts", "insert.ts"]);
+const LATER = new Set(["speech.ts", "mathPlace.ts", "describe.ts", "insert.ts"]);
 
 /** Attributes whose text a person sees or hears. */
 const ATTRS = new Set([

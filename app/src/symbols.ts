@@ -1,4 +1,8 @@
-// LaTeX-named symbols and equation structures, for `\name` shortcuts and the galleries.
+// LaTeX-named symbols and equation structures, for `\name` shortcuts and the galleries. Their names
+// are written here in English, which the command palette also searches; `symbolLabel`,
+// `categoryTitle` and the lists below give them in the interface's language.
+import { type Key, t } from "./i18n";
+import en from "./i18n/locales/en";
 
 export interface Sym {
   /** LaTeX command without the backslash. */
@@ -20,25 +24,28 @@ export type Where = "math" | "text";
 
 /** `\` commands, listed before symbols where they apply. */
 const COMMANDS: (Sym & { where: Where })[] = [
-  { name: "text", insert: "", label: "¶", note: "\\text  write text instead", command: "to_text", where: "math" },
-  { name: "plot", insert: "", label: "∿", note: "\\plot  plot this function", command: "insert_plot", where: "math" },
-  { name: "table", insert: "", label: "▦", note: "\\table  insert a table", command: "insert_table", where: "math" },
+  { name: "text", insert: "", label: "¶", command: "to_text", where: "math" },
+  { name: "plot", insert: "", label: "∿", command: "insert_plot", where: "math" },
+  { name: "table", insert: "", label: "▦", command: "insert_table", where: "math" },
   {
     name: "math",
     insert: "",
     label: "x²",
-    note: "\\math  live math in the sentence",
     command: "insert_math",
     where: "text",
   },
-  { name: "ref", insert: "", label: "§", note: "\\ref  cross-reference…", command: "insert_ref", where: "text" },
+  { name: "ref", insert: "", label: "§", command: "insert_ref", where: "text" },
 ];
 
-export const commandsFor = (where: Where) => COMMANDS.filter((c) => c.where === where);
+export const commandsFor = (where: Where) =>
+  COMMANDS.filter((c) => c.where === where).map((c) => ({
+    ...c,
+    note: `\\${c.name}  ${t(`symbols.cmd.${c.name}` as Key)}`,
+  }));
 
 export interface Category {
+  /** Its title is `symbols.cat.<id>` in the catalogs. */
   id: string;
-  title: string;
   items: Sym[];
 }
 
@@ -167,148 +174,136 @@ const misc: Sym[] = [
   s("dagger", "†", true),
 ];
 
-const t = (name: string, insert: string, label: string): Sym => ({ name, insert, label });
+const tpl = (name: string, insert: string, label: string): Sym => ({ name, insert, label });
 
 /** Equation structures (Word's "Structures"), as linear-syntax templates. */
 export const STRUCTURES: Category[] = [
   {
     id: "fraction",
-    title: "Fraction",
-    items: [t("frac", "(?)/(?)", "Fraction"), t("dfrac", "?/?", "Linear fraction")],
+    items: [tpl("frac", "(?)/(?)", "Fraction"), tpl("dfrac", "?/?", "Linear fraction")],
   },
   {
     id: "script",
-    title: "Script",
     items: [
-      t("sup", "?^?", "Superscript"),
-      t("sub", "?[?]", "Index"),
-      t("sq", "?^2", "Square"),
-      t("inv", "?^-1", "Inverse"),
+      tpl("sup", "?^?", "Superscript"),
+      tpl("sub", "?[?]", "Index"),
+      tpl("sq", "?^2", "Square"),
+      tpl("inv", "?^-1", "Inverse"),
     ],
   },
   {
     id: "radical",
-    title: "Radical",
     items: [
-      t("sqrt", "sqrt(?)", "Square root"),
-      t("cbrt", "root(?, 3)", "Cube root"),
-      t("root", "root(?, ?)", "n-th root"),
+      tpl("sqrt", "sqrt(?)", "Square root"),
+      tpl("cbrt", "root(?, 3)", "Cube root"),
+      tpl("root", "root(?, ?)", "n-th root"),
     ],
   },
   {
     id: "integral",
-    title: "Integral",
-    items: [t("int", "int(?, x, ?, ?)", "Definite integral")],
+    items: [tpl("int", "int(?, x, ?, ?)", "Definite integral")],
   },
   {
     id: "largeop",
-    title: "Large operator",
-    items: [t("sum", "sum(?, i, 1, n)", "Sum"), t("prod", "prod(?, i, 1, n)", "Product")],
+    items: [tpl("sum", "sum(?, i, 1, n)", "Sum"), tpl("prod", "prod(?, i, 1, n)", "Product")],
   },
   {
     id: "calculus",
-    title: "Calculus",
-    items: [t("diff", "diff(?, x)", "Derivative"), t("ddiff", "diff(?, x, 2)", "Second derivative")],
+    items: [tpl("diff", "diff(?, x)", "Derivative"), tpl("ddiff", "diff(?, x, 2)", "Second derivative")],
   },
   {
     id: "solve",
-    title: "Solve",
     items: [
-      t("solve", "solve(? == ?, x, ?, ?)", "Solve an equation in a range"),
-      t("solvex", "solve(? == ?, x)", "Solve from the current value"),
-      t("rootf", "root(?, x, ?, ?)", "Root of an expression"),
-      t("solvesys", "solve([? == ?; ? == ?], [x; y])", "System of equations from the current x, y"),
-      t("lsolve", "lsolve(?, ?)", "Linear system A·x = b"),
-      t("rkfixed", "rkfixed(?, 0, ?, 100, D)", "ODE y′ = D(t, y), fixed steps"),
-      t("Rkadapt", "Rkadapt(?, 0, ?, 100, D)", "ODE y′ = D(t, y), adaptive steps"),
+      tpl("solve", "solve(? == ?, x, ?, ?)", "Solve an equation in a range"),
+      tpl("solvex", "solve(? == ?, x)", "Solve from the current value"),
+      tpl("rootf", "root(?, x, ?, ?)", "Root of an expression"),
+      tpl("solvesys", "solve([? == ?; ? == ?], [x; y])", "System of equations from the current x, y"),
+      tpl("lsolve", "lsolve(?, ?)", "Linear system A·x = b"),
+      tpl("rkfixed", "rkfixed(?, 0, ?, 100, D)", "ODE y′ = D(t, y), fixed steps"),
+      tpl("Rkadapt", "Rkadapt(?, 0, ?, 100, D)", "ODE y′ = D(t, y), adaptive steps"),
     ],
   },
   {
     id: "data",
-    title: "Data",
     items: [
-      t("linterp", "linterp(?, ?, ?)", "Interpolate in a table"),
-      t("cinterp", "cinterp(?, ?, ?)", "Cubic spline through a table, at a point"),
-      t("cspline", "interp(cspline(?, ?), ?, ?, ?)", "Cubic spline through a table"),
-      t("slope", "slope(?, ?)", "Slope of the best-fit line"),
-      t("intercept", "intercept(?, ?)", "Intercept of the best-fit line"),
-      t("corr", "corr(?, ?)", "Correlation coefficient"),
-      t("polyfit", "polyfit(?, ?, 2)", "Polynomial fit [a0; a1; a2]"),
-      t("linfit", "linfit(?, ?, F)", "Least squares on the functions F(x)"),
-      t("median", "median(?)", "Median"),
-      t("Stdev", "Stdev(?)", "Standard deviation of a sample (n − 1)"),
-      t("stdev", "stdev(?)", "Standard deviation of a population (n)"),
-      t("percentile", "percentile(?, 0.9)", "Percentile (p from 0 to 1)"),
-      t("Ceil", "Ceil(?, ?)", "Round up to a multiple"),
+      tpl("linterp", "linterp(?, ?, ?)", "Interpolate in a table"),
+      tpl("cinterp", "cinterp(?, ?, ?)", "Cubic spline through a table, at a point"),
+      tpl("cspline", "interp(cspline(?, ?), ?, ?, ?)", "Cubic spline through a table"),
+      tpl("slope", "slope(?, ?)", "Slope of the best-fit line"),
+      tpl("intercept", "intercept(?, ?)", "Intercept of the best-fit line"),
+      tpl("corr", "corr(?, ?)", "Correlation coefficient"),
+      tpl("polyfit", "polyfit(?, ?, 2)", "Polynomial fit [a0; a1; a2]"),
+      tpl("linfit", "linfit(?, ?, F)", "Least squares on the functions F(x)"),
+      tpl("median", "median(?)", "Median"),
+      tpl("Stdev", "Stdev(?)", "Standard deviation of a sample (n − 1)"),
+      tpl("stdev", "stdev(?)", "Standard deviation of a population (n)"),
+      tpl("percentile", "percentile(?, 0.9)", "Percentile (p from 0 to 1)"),
+      tpl("Ceil", "Ceil(?, ?)", "Round up to a multiple"),
     ],
   },
   {
     id: "matrix",
-    title: "Matrix",
     items: [
-      t("row", "[?, ?]", "Row vector"),
-      t("col", "[?; ?]", "Column vector"),
-      t("matrix", "[?, ?; ?, ?]", "2 × 2"),
-      t("matrix3", "[?, ?, ?; ?, ?, ?; ?, ?, ?]", "3 × 3"),
-      t("csort", "csort(?, ?)", "Sort rows by a column"),
-      t("rsort", "rsort(?, ?)", "Sort columns by a row"),
-      t("tr", "tr(?)", "Trace"),
-      t("submatrix", "submatrix(?, ?, ?, ?, ?)", "Rows r1 to r2, columns c1 to c2"),
-      t("diag", "diag(?)", "Diagonal matrix from a vector"),
-      t("minor", "minor(?, ?, ?)", "Minor M(i, j)"),
-      t("rank", "rank(?)", "Rank"),
-      t("findrows", "findrows(?, ?, ?)", "Rows whose column j equals x"),
-      t("polyroots", "polyroots(?)", "Roots of a polynomial [a0; a1; a2]"),
+      tpl("row", "[?, ?]", "Row vector"),
+      tpl("col", "[?; ?]", "Column vector"),
+      tpl("matrix", "[?, ?; ?, ?]", "2 × 2"),
+      tpl("matrix3", "[?, ?, ?; ?, ?, ?; ?, ?, ?]", "3 × 3"),
+      tpl("csort", "csort(?, ?)", "Sort rows by a column"),
+      tpl("rsort", "rsort(?, ?)", "Sort columns by a row"),
+      tpl("tr", "tr(?)", "Trace"),
+      tpl("submatrix", "submatrix(?, ?, ?, ?, ?)", "Rows r1 to r2, columns c1 to c2"),
+      tpl("diag", "diag(?)", "Diagonal matrix from a vector"),
+      tpl("minor", "minor(?, ?, ?)", "Minor M(i, j)"),
+      tpl("rank", "rank(?)", "Rank"),
+      tpl("findrows", "findrows(?, ?, ?)", "Rows whose column j equals x"),
+      tpl("polyroots", "polyroots(?)", "Roots of a polynomial [a0; a1; a2]"),
     ],
   },
   {
     id: "vector",
-    title: "Vector",
     items: [
-      t("vsum", "sum(?)", "Sum of elements"),
-      t("mean", "mean(?)", "Mean"),
-      t("sort", "sort(?)", "Sort"),
-      t("norm", "norm(?)", "Length"),
-      t("dotp", "dot(?, ?)", "Dot product"),
-      t("cross", "cross(?, ?)", "Cross product"),
+      tpl("vsum", "sum(?)", "Sum of elements"),
+      tpl("mean", "mean(?)", "Mean"),
+      tpl("sort", "sort(?)", "Sort"),
+      tpl("norm", "norm(?)", "Length"),
+      tpl("dotp", "dot(?, ?)", "Dot product"),
+      tpl("cross", "cross(?, ?)", "Cross product"),
     ],
   },
   {
     id: "function",
-    title: "Function",
     items: [
-      t("sin", "sin(?)", "Sine"),
-      t("cos", "cos(?)", "Cosine"),
-      t("tan", "tan(?)", "Tangent"),
-      t("ln", "ln(?)", "Natural log"),
-      t("log", "log(?, 10)", "Logarithm"),
-      t("exp", "exp(?)", "Exponential"),
-      t("abs", "abs(?)", "Absolute value"),
-      t("max", "max(?, ?)", "Maximum"),
-      t("min", "min(?, ?)", "Minimum"),
+      tpl("sin", "sin(?)", "Sine"),
+      tpl("cos", "cos(?)", "Cosine"),
+      tpl("tan", "tan(?)", "Tangent"),
+      tpl("ln", "ln(?)", "Natural log"),
+      tpl("log", "log(?, 10)", "Logarithm"),
+      tpl("exp", "exp(?)", "Exponential"),
+      tpl("abs", "abs(?)", "Absolute value"),
+      tpl("max", "max(?, ?)", "Maximum"),
+      tpl("min", "min(?, ?)", "Minimum"),
     ],
   },
   {
     // SMath's programs, drawn on rows of their own (docs/07-math-editing.md § Programs)
     id: "programming",
-    title: "Programming",
     items: [
-      t("if", "if(?, ?, ?)", "if / else"),
-      t("elseif", "if(?, ?, if(?, ?, ?))", "if / else if / else"),
-      t("for", "for(?, ?, ?)", "for"),
-      t("while", "while(?, ?)", "while"),
-      t("block", "block(?, ?)", "block"),
+      tpl("if", "if(?, ?, ?)", "if / else"),
+      tpl("elseif", "if(?, ?, if(?, ?, ?))", "if / else if / else"),
+      tpl("for", "for(?, ?, ?)", "for"),
+      tpl("while", "while(?, ?)", "while"),
+      tpl("block", "block(?, ?)", "block"),
     ],
   },
 ];
 
 export const SYMBOLS: Category[] = [
-  { id: "greek", title: "Greek", items: greekLower },
-  { id: "Greek", title: "Greek capitals", items: greekUpper },
-  { id: "operators", title: "Operators", items: operators },
-  { id: "arrows", title: "Arrows", items: arrows },
-  { id: "logic", title: "Logic & sets", items: logic },
-  { id: "misc", title: "Other", items: misc },
+  { id: "greek", items: greekLower },
+  { id: "Greek", items: greekUpper },
+  { id: "operators", items: operators },
+  { id: "arrows", items: arrows },
+  { id: "logic", items: logic },
+  { id: "misc", items: misc },
 ];
 
 const ALL: Sym[] = [...SYMBOLS.flatMap((c) => c.items), ...STRUCTURES.flatMap((c) => c.items)];
@@ -316,8 +311,25 @@ const BY_NAME = new Map(ALL.map((x) => [x.name, x]));
 
 export const isTemplate = (x: Sym) => x.insert.includes("?");
 
+/** What a structure is called (`Square root`), in the interface's language; a symbol has no name. */
+export function symbolLabel(x: Sym): string | undefined {
+  const key = `symbols.${x.name}`;
+  return x.label && hasKey(key) ? t(key) : x.label;
+}
+
+/** A gallery section's title (`Fraction`, `Greek capitals`), in the interface's language. */
+export const categoryTitle = (c: Category): string => t(`symbols.cat.${c.id}` as Key);
+
+/** The title in English, which the command palette also searches. */
+export const categoryEnglish = (c: Category): string => String(en.messages[`symbols.cat.${c.id}` as Key]);
+
+const hasKey = (key: string): key is Key => key in en.messages;
+
+const localized = (x: Sym): Sym => (x.label ? { ...x, label: symbolLabel(x) } : x);
+
 export function exact(name: string, where?: Where): Sym | undefined {
-  return (where && commandsFor(where).find((c) => c.name === name)) || BY_NAME.get(name);
+  const found = (where && commandsFor(where).find((c) => c.name === name)) || BY_NAME.get(name);
+  return found && localized(found);
 }
 
 /** Symbols (and, with `where`, commands) starting with `prefix`; exact match first, then shorter names. */
@@ -329,5 +341,5 @@ export function completions(prefix: string, limit = 8, where?: Where): Sym[] {
   const symbols = [...starts, ...loose].sort(
     (a, b) => Number(b.name === prefix) - Number(a.name === prefix) || a.name.length - b.name.length,
   );
-  return [...commands, ...symbols].slice(0, limit + commands.length);
+  return [...commands, ...symbols.map(localized)].slice(0, limit + commands.length);
 }
