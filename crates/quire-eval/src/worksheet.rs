@@ -282,6 +282,8 @@ pub struct Worksheet {
     definers: std::collections::HashMap<String, String>,
     /// Each named table's cells as it shows them (`6600 'mm^2`), by name: a choice from it lists them so.
     table_cells: HashMap<String, Vec<Vec<Option<String>>>>,
+    /// Spreadsheets carried in the document, read by `importData`.
+    data: Rc<crate::data::DataFiles>,
 }
 
 impl Worksheet {
@@ -295,7 +297,14 @@ impl Worksheet {
             globals: Rc::new(Env::new()),
             definers: Default::default(),
             table_cells: Default::default(),
+            data: Rc::default(),
         }
+    }
+
+    /// The spreadsheets carried in the document, read by `importData`.
+    pub fn with_data(mut self, data: crate::data::DataFiles) -> Self {
+        self.data = Rc::new(data);
+        self
     }
 
     pub fn units(&self) -> &UnitRegistry {
@@ -703,7 +712,9 @@ impl Worksheet {
     /// Evaluate a top-level expression. Assignments it makes (in `while`, `for`, `if`,
     /// `block`) persist into the worksheet's globals, as in SMath, but only when it succeeds.
     fn eval(&mut self, e: &Expr) -> Result<Value> {
-        let mut interp = Interp::new(&self.units).with_marked_units(self.settings.marked_units);
+        let mut interp = Interp::new(&self.units)
+            .with_marked_units(self.settings.marked_units)
+            .with_data(Rc::clone(&self.data));
         let (r, writes) = {
             let mut scope = Scope::new(&self.globals);
             let r = interp.eval(&mut scope, e);
@@ -728,7 +739,9 @@ impl Worksheet {
     fn step_table(&mut self, r: &MathInput, t: &TableInput) -> Outcome {
         let mut out = Outcome::new(&r.id);
         let globals = Rc::clone(&self.globals);
-        let mut interp = Interp::new(&self.units).with_marked_units(self.settings.marked_units);
+        let mut interp = Interp::new(&self.units)
+            .with_marked_units(self.settings.marked_units)
+            .with_data(Rc::clone(&self.data));
         let mut scope = Scope::new(&globals);
         let (cells, value, written) = crate::sheet::evaluate(t, &mut interp, &mut scope, &self.settings);
         // in the order they are written: the first units in a table are its working units
@@ -897,7 +910,9 @@ impl Worksheet {
                 };
                 out = self.step(r, &define);
                 // the names that are units in every option, so the list draws them as units too
-                let mut interp = Interp::new(&self.units).with_marked_units(self.settings.marked_units);
+                let mut interp = Interp::new(&self.units)
+                    .with_marked_units(self.settings.marked_units)
+                    .with_data(Rc::clone(&self.data));
                 for (_, o) in &options {
                     if let Ok(e) = parse(&o.label) {
                         let _ = interp.eval(&mut Scope::new(&self.globals), &e);
@@ -944,7 +959,9 @@ impl Worksheet {
     fn step_plot(&mut self, r: &MathInput, p: &PlotInput) -> Outcome {
         let mut out = Outcome::new(&r.id);
         let globals = Rc::clone(&self.globals);
-        let mut interp = Interp::new(&self.units).with_marked_units(self.settings.marked_units);
+        let mut interp = Interp::new(&self.units)
+            .with_marked_units(self.settings.marked_units)
+            .with_data(Rc::clone(&self.data));
         if let Some(t) = &p.three {
             let mut scope = Scope::new(&globals);
             out.samples3 = t
@@ -1103,7 +1120,9 @@ impl Worksheet {
                     first_bad.get_or_insert(k);
                 }
             }
-            let mut interp = Interp::new(&self.units).with_marked_units(self.settings.marked_units);
+            let mut interp = Interp::new(&self.units)
+                .with_marked_units(self.settings.marked_units)
+                .with_data(Rc::clone(&self.data));
             let _ = interp.eval(&mut Scope::new(&self.globals), e);
             o.units = std::mem::take(&mut interp.unit_idents).into_iter().collect();
             o.constants = std::mem::take(&mut interp.constant_idents).into_iter().collect();
@@ -1208,7 +1227,9 @@ impl Worksheet {
             ));
         }
         let globals = Rc::clone(&self.globals);
-        let mut interp = Interp::new(&self.units).with_marked_units(self.settings.marked_units);
+        let mut interp = Interp::new(&self.units)
+            .with_marked_units(self.settings.marked_units)
+            .with_data(Rc::clone(&self.data));
         let mut scope = Scope::new(&globals);
         // an amount in a message: with an SI prefix, as words read it (`14.8 MPa`, not `1.48*10^7 Pa`)
         let words = DisplaySettings {

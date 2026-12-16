@@ -697,4 +697,20 @@ export default {
     "{who} precisa aqui do nome de uma função de ({sig}): defina F({sig}) := … acima e passe F",
   "± gives two results; this is not supported yet": "± dá dois resultados; isso ainda não é suportado",
   "≠ can't be a constraint: write =, <, ≤, > or ≥": "≠ não pode ser uma restrição: escreva =, <, ≤, > ou ≥",
+  '{name} needs a file name, as in {name}("tables.xlsx", "Sheet1", "A1:C10")':
+    '{name} precisa de um nome de arquivo, como em {name}("tabelas.xlsx", "Planilha1", "A1:C10")',
+  "{name} takes up to 3 arguments: the file, the sheet and the range":
+    "{name} aceita até 3 argumentos: o arquivo, a planilha e o intervalo",
+  "{name}: cells {range} of {file} are not all in this document, only the ones the worksheet read when it was opened":
+    "{name}: nem todas as células {range} de {file} estão neste documento, só as que a planilha de cálculo leu ao ser aberta",
+  "{name}: sheet {sheet} of {file} is empty": "{name}: a planilha {sheet} de {file} está vazia",
+  "{name}: the file name must be text, not {kind}": "{name}: o nome do arquivo deve ser texto, não {kind}",
+  "{name}: the range has too many cells ({rows} × {cols})": "{name}: o intervalo tem células demais ({rows} × {cols})",
+  "{name}: the range must be text, not {kind}": "{name}: o intervalo deve ser texto, não {kind}",
+  "{name}: the sheet name must be text, not {kind}": "{name}: o nome da planilha deve ser texto, não {kind}",
+  "{name}: {file} has no sheet {want} (it has {list})": "{name}: {file} não tem a planilha {want} (tem {list})",
+  "{name}: {file} has no sheets": "{name}: {file} não tem planilhas",
+  "{name}: {file} is not in this document; its tables are read when the worksheet is opened with {file} in the same folder":
+    "{name}: {file} não está neste documento; as tabelas dele são lidas ao abrir a planilha de cálculo com {file} na mesma pasta",
+  "{name}: {range} is not a cell range like A4:G20": "{name}: {range} não é um intervalo de células como A4:G20",
 } satisfies EngineTranslation;

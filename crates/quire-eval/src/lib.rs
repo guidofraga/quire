@@ -9,6 +9,7 @@ mod budget;
 mod builtins;
 mod choice;
 mod constants;
+mod data;
 mod error;
 mod format;
 mod interp;
@@ -31,6 +32,7 @@ mod worksheet;
 
 pub use choice::{ChoiceInput, ChoiceOption, ChoiceOutcome, ChoiceSource};
 pub use constants::{CONSTANTS, Constant, constant};
+pub use data::{Block, Cell, DataFiles, cell_name, file_key, range_ref};
 pub use error::{EvalError, Result};
 pub use format::{
     DisplaySettings, DisplaySpec, Notation, WorkingUnit, format_number, format_shown, format_value,

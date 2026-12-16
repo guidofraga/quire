@@ -23,9 +23,11 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 # the system Trash; the browser build (quire-web) has no file system
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 trash = "5"
+# the .xlsx files importData reads, opened with an .sm worksheet (MIT OR Apache-2.0; quire-smath uses it too)
+roxmltree = "0.21"
 
 [dev-dependencies]
-# reads the exported Word files back in tests (MIT OR Apache-2.0; quire-smath uses it too)
+# reads the exported Word files back in tests
 roxmltree = "0.21"
 
 [lints]

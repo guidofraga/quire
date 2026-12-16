@@ -10,7 +10,10 @@ mod docx;
 mod fields;
 mod names;
 pub mod notebook;
+mod spreadsheets;
 pub mod templates;
+#[cfg(not(target_arch = "wasm32"))]
+pub use spreadsheets::attach as attach_spreadsheets;
 mod text;
 mod unit_search;
 
@@ -548,7 +551,7 @@ fn now_ms() -> f64 {
 pub(crate) fn run(doc: &Document, tables: bool) -> Evaluated {
     let start = now_ms();
     let fresh = || {
-        let mut worksheet = Worksheet::new(settings_of(doc));
+        let mut worksheet = Worksheet::new(settings_of(doc)).with_data(spreadsheets::data_files(doc));
         let unit_errors: Vec<(String, String)> = doc
             .units
             .iter()
@@ -1047,7 +1050,7 @@ impl Here {
         let doc: Document = serde_json::from_value(doc_json.clone())?;
         let settings = settings_of(&doc);
         let marked = settings.marked_units;
-        let mut ws = Worksheet::new(settings);
+        let mut ws = Worksheet::new(settings).with_data(spreadsheets::data_files(&doc));
         for (name, def) in &doc.units {
             let _ = ws.define_unit(name, def);
         }
@@ -1496,7 +1499,12 @@ pub fn open_for_editor(path: &Path) -> Result<Json> {
 /// read are held as placeholders (`quire_doc::hold_unreadable`); saving puts them back.
 pub fn open(path: &Path) -> Result<Json> {
     if is_smath_file(path) {
-        return open_smath(&std::fs::read(path)?, path.file_name().and_then(|n| n.to_str()));
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut imported = import_smath(&std::fs::read(path)?, path.file_name().and_then(|n| n.to_str()))?;
+        // the spreadsheets its importData reads come along, from the worksheet's folder
+        #[cfg(not(target_arch = "wasm32"))]
+        spreadsheets::attach(&mut imported, path.parent().unwrap_or(Path::new(".")));
+        return open_imported(imported);
     }
     let mut doc: Json = if quire_doc::is_single_file(path) {
         quire_doc::load(path)?;
@@ -1675,7 +1683,10 @@ pub fn import_smath(bytes: &[u8], file_name: Option<&str>) -> Result<quire_smath
 /// brings, so they show without a bundle on disk. The caller starts it without a path, so
 /// Save asks for a new file and the `.sm` is never written.
 fn open_smath(bytes: &[u8], file_name: Option<&str>) -> Result<Json> {
-    let imported = import_smath(bytes, file_name)?;
+    open_imported(import_smath(bytes, file_name)?)
+}
+
+fn open_imported(imported: quire_smath::Imported) -> Result<Json> {
     let _: Document = serde_json::from_value(imported.document.clone())?;
     for asset in imported.assets {
         assets::stage_named(&asset.path, asset.data)?;

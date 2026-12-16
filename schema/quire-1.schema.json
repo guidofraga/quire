@@ -69,6 +69,21 @@
         }
       }
     },
+    "data": {
+      "description": "Spreadsheet cells read by importData: file name -> sheet name (workbook order) -> top-left cell (A4) -> rows of cells (number, string or null)",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*$" },
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "array", "items": { "type": ["number", "string", "null"] } }
+          }
+        }
+      }
+    },
     "units": {
       "description": "Custom unit definitions: name -> linear-syntax expression",
       "type": "object",

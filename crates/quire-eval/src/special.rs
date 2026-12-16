@@ -35,7 +35,7 @@ pub fn unsupported(name: &str) -> Option<String> {
     let why = match name {
         "random" => "random is not supported: a worksheet gives the same results every time it is calculated",
         "eigenvals" | "numden" => return Some(format!("{name} is not supported yet")),
-        "wfile" | "rfile" | "dfile" | "importData" | "ImportData" => {
+        "wfile" | "rfile" | "dfile" | "ImportData" => {
             return Some(format!(
                 "{name} reads or writes files, which worksheets in Quire don't do: for data, use Insert ▸ Table from CSV…"
             ));
