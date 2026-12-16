@@ -94,10 +94,7 @@ function single(en: string, c: UnitNames): { text: string; feminine: boolean } |
 /** A unit raised to a power: `square millimetre`, `second squared`, or a plain unit. */
 function part(en: string, c: UnitNames): string | null {
   const g = c.grammar;
-  const powered = (
-    re: RegExp,
-    say: (u: { text: string; feminine: boolean }) => string,
-  ): string | null | undefined => {
+  const powered = (re: RegExp, say: (u: { text: string; feminine: boolean }) => string): string | null | undefined => {
     const m = en.match(re);
     if (!m) return undefined;
     const u = single(m[1], c);

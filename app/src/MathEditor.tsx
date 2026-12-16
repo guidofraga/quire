@@ -506,7 +506,11 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
     if (!typed) return open(choices);
     // what is known answers now (the usual units, narrowed); the engine is asked once typing pauses
     const known = knownShowIn(viewId, expr, typed);
-    open(known ? known.list : choices.filter((c) => looselyIn(typed, `${c.unit} ${c.title ?? ""} ${c.title ? unitName(c.title) : ""}`)));
+    open(
+      known
+        ? known.list
+        : choices.filter((c) => looselyIn(typed, `${c.unit} ${c.title ?? ""} ${c.title ? unitName(c.title) : ""}`)),
+    );
     if (known) return;
     showTimer = setTimeout(() => void showInChoices(viewId, expr, typed).then(open), 150);
   };

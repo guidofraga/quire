@@ -1009,7 +1009,11 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     };
     if (!typed) return open(choices);
     const known = knownShowIn(viewId, expr, typed);
-    open(known ? known.list : choices.filter((c) => looselyIn(typed, `${c.unit} ${c.title ?? ""} ${c.title ? unitName(c.title) : ""}`)));
+    open(
+      known
+        ? known.list
+        : choices.filter((c) => looselyIn(typed, `${c.unit} ${c.title ?? ""} ${c.title ? unitName(c.title) : ""}`)),
+    );
     if (known) return;
     showTimer = setTimeout(() => void showInChoices(viewId, expr, typed).then(open), 150);
   };
