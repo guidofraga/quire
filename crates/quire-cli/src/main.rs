@@ -14,6 +14,12 @@ quire — headless Quire worksheet engine
 
 usage:
   quire eval <doc.quire>          evaluate a worksheet and print a calculation listing
+  quire eval <doc.quire> [--cases <cases.csv>] [--set <name>=<value>]... [--show <names>]...
+             [--out <results.csv>]
+                                  run the worksheet once per row of cases.csv (a header row of
+                                  variable names, then their values: 6 m, 12 kN/m) and write a CSV
+                                  of the inputs, the variables shown (--show \"M, sigma in MPa\"),
+                                  and each design check; exit 1 when a check fails
   quire check <doc.quire>         compare results with the bundle's results.json (exit 1 on mismatch)
   quire fmt --check <path>...     verify every expression round-trips through the parser
   quire calc <expr> [--in <unit>] [--decimals <n>]
@@ -31,6 +37,7 @@ fn main() -> ExitCode {
     let rest = args.get(1..).unwrap_or_default();
     let result = match (args.first().map(String::as_str), rest) {
         (Some("eval"), [file]) => cmd_eval(file),
+        (Some("eval"), [file, opts @ ..]) => cmd_cases(file, opts),
         (Some("check"), [file]) => cmd_check(file),
         (Some("fmt"), [flag, paths @ ..]) if flag == "--check" && !paths.is_empty() => cmd_fmt_check(paths),
         (Some("calc"), [_, ..]) => cmd_calc(rest),
@@ -118,6 +125,103 @@ fn cmd_eval(path: &str) -> CmdResult {
         ev.elapsed_ms
     );
     Ok(true)
+}
+
+/// `quire eval doc --cases cases.csv`: one run per case (#244).
+fn cmd_cases(path: &str, opts: &[String]) -> CmdResult {
+    use quire_cli::csv;
+    use quire_service::cases::{Show, run_cases};
+    let (mut cases_file, mut out, mut set, mut show) = (None, None, Vec::new(), Vec::new());
+    let mut it = opts.iter();
+    while let Some(opt) = it.next() {
+        let mut value = || it.next().ok_or_else(|| format!("{opt} needs a value"));
+        match opt.as_str() {
+            "--cases" => cases_file = Some(value()?.clone()),
+            "--out" => out = Some(value()?.clone()),
+            "--set" => {
+                let v = value()?;
+                let (name, val) =
+                    v.split_once('=').ok_or_else(|| format!("--set {v}: write it as name=value"))?;
+                set.push((name.trim().to_string(), val.trim().to_string()));
+            }
+            "--show" => show.extend(value()?.split(',').filter(|s| !s.trim().is_empty()).map(Show::parse)),
+            _ => return Err(format!("unknown option {opt}\n\n{USAGE}").into()),
+        }
+    }
+    let mut bundle = load(path)?;
+    // the cases, each with the values of --set
+    let (sep, mut names, mut lines, mut rows) = (',', Vec::new(), Vec::new(), Vec::new());
+    let sep = match &cases_file {
+        Some(file) => {
+            let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read {file}: {e}"))?;
+            let (sep, mut read) = csv::read(&text).map_err(|e| format!("{file}: {e}"))?;
+            if read.is_empty() {
+                return Err(format!("{file} is empty: it needs a header row of variable names").into());
+            }
+            let (_, header) = read.remove(0);
+            for (k, h) in header.iter().enumerate() {
+                if h.trim().is_empty() {
+                    return Err(format!("{file}: column {} of the header has no name", k + 1).into());
+                }
+            }
+            names = header.iter().map(|h| h.trim().to_string()).collect();
+            for (line, mut row) in read {
+                if row.len() > names.len() {
+                    return Err(format!("{file} line {line}: more values than the header has names").into());
+                }
+                row.resize(names.len(), String::new());
+                lines.push(line);
+                rows.push(row);
+            }
+            if rows.is_empty() {
+                return Err(format!("{file} has a header but no cases").into());
+            }
+            sep
+        }
+        None => {
+            lines.push(0);
+            rows.push(Vec::new());
+            sep
+        }
+    };
+    for (name, val) in &set {
+        names.push(name.clone());
+        for row in &mut rows {
+            row.push(val.clone());
+        }
+    }
+    let report = run_cases(&mut bundle.document, &names, &rows, &show).map_err(|e| {
+        let column = &e.name;
+        match e.case {
+            _ if set.iter().any(|(n, _)| n == column) => format!("--set {column}: {}", e.message),
+            Some(k) => match &cases_file {
+                Some(file) => format!("{file} line {}, column {column}: {}", lines[k], e.message),
+                None => format!("{column}: {}", e.message),
+            },
+            None => e.message,
+        }
+    })?;
+    let mut table = vec![report.header.clone()];
+    table.extend(report.rows.iter().cloned());
+    let text = csv::write(&csv::Csv { sep, rows: table });
+    let n = report.rows.len();
+    let summary = format!(
+        "{n} case{} · {} with a failing check · {} with errors",
+        if n == 1 { "" } else { "s" },
+        report.failing,
+        report.with_errors
+    );
+    match &out {
+        Some(file) => {
+            std::fs::write(file, text).map_err(|e| format!("cannot write {file}: {e}"))?;
+            println!("{summary} → {file}");
+        }
+        None => {
+            print!("{text}");
+            eprintln!("{summary}");
+        }
+    }
+    Ok(report.failing == 0 && report.with_errors == 0)
 }
 
 fn cmd_check(path: &str) -> CmdResult {

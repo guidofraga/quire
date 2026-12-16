@@ -70,6 +70,7 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 | | `symbolic/` | `→`: `mod.rs` (the expression tree and rewriting), `simplify.rs`, `poly.rs` (factoring), `solve.rs`, `integrate.rs`, `limit.rs` (limits and series), `work.rs` (the work budget and depth limits), `tests.rs`. `bridge.rs`: formulas as values (`Value::Sym`) in SMath documents, where a name with no value is a symbol. |
 | `quire-doc` | `lib.rs`, `lenient.rs`, `single.rs` | The document model; unknown keys are kept in `extra` maps. `lenient.rs` reads what it can of values it doesn't expect, keeps them as written, and turns regions it can't read into placeholders (held for the editor on open, put back on save). `.quirez` (one ZIP file) in `single.rs`. |
 | `quire-service` | `lib.rs` | `report`, `open`, `save`, `export_docx`, `new_document`, `library` (units and constants for the galleries), `complete` (what a name can mean where it is typed), `complete_units` / `show_in`, `open_bytes` / `save_bytes`, `open_json` and `store_json` (a document in a link, read and kept as a file is), `result_display` (how a formula shows its result, #188; the Word export draws by it). |
+| | `cases.rs` | Batch runs (#244): `run_cases` evaluates a document once per case, each case's values replacing the first definition of each named variable, and returns a table of the values asked for and every check's verdict and utilisation. |
 | | `spreadsheets.rs` | The document's `data` for `importData`, and, when an `.sm` is opened from disk, reading the `.xlsx` and `.csv` files it names into it (native builds only). |
 | | `unit_search.rs` | Fuzzy unit completion while typing after a number or `=`, and what each unit measures. |
 | | `names.rs` | Applies `quire-eval`'s `names.rs` to every stored expression of a document, in the order the worksheet runs them: on open (`2 'T`) and on save (`2*T`). |
@@ -85,7 +86,7 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 | | `convert.rs` | The importer proper: settings, metadata, page model, and every region kind. |
 | | `math.rs` | SMath's RPN math tokens → AST → Quire's linear syntax. |
 | | `text.rs` | SMath's XHTML-like paragraphs → Djot. |
-| `quire-cli` | `main.rs`, `lib.rs` | `quire calc`, `quire eval`, `quire fmt --check`, `quire check` (compare with `results.json`), `quire import <file.sm> [out.quire]`, `quire export <doc> <out.docx>`. |
+| `quire-cli` | `main.rs`, `lib.rs`, `csv.rs` | `quire calc`, `quire eval` (with `--cases`/`--set`/`--show`, a batch run: `csv.rs` reads and writes its CSV), `quire fmt --check`, `quire check` (compare with `results.json`), `quire import <file.sm> [out.quire]`, `quire export <doc> <out.docx>`. |
 | | `serve.rs` | `quire serve`: the service over `127.0.0.1` for UI work. Development only; it checks the Host header and a custom request header. |
 | | `tests/` | Fixtures with independently known results; see [05-testing.md](05-testing.md). |
 

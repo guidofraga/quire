@@ -6,6 +6,7 @@
 
 pub mod assets;
 pub mod canonical;
+pub mod cases;
 mod docx;
 mod fields;
 mod names;
