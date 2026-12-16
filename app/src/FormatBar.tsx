@@ -46,7 +46,7 @@ import {
   startEditing,
   state,
 } from "./store";
-import { STRUCTURES, SYMBOLS, type Sym } from "./symbols";
+import { categoryTitle, STRUCTURES, symbolLabel, SYMBOLS, type Sym } from "./symbols";
 import { Chevron, Icon } from "./icons";
 import { fontStack, PRESETS, presetOf, SERIF_FONT } from "./typography";
 import { type Key, t } from "./i18n";
@@ -754,14 +754,14 @@ function StructuresGallery(props: { close: () => void }) {
     <div class="gallery">
       <For each={STRUCTURES}>
         {(cat) => (
-          <section class="gallery-section" aria-label={cat.title}>
-            <h4 aria-hidden="true">{cat.title}</h4>
+          <section class="gallery-section" aria-label={categoryTitle(cat)}>
+            <h4 aria-hidden="true">{categoryTitle(cat)}</h4>
             <div class="gallery-grid structures">
               <For each={cat.items}>
                 {(item) => (
                   <button
                     class="gallery-tile"
-                    title={`${item.label}  \\${item.name}`}
+                    title={`${symbolLabel(item)}  \\${item.name}`}
                     onClick={() => {
                       props.close();
                       void applyMath(item.insert, true);
@@ -783,7 +783,7 @@ function StructuresGallery(props: { close: () => void }) {
 
 /** The symbol sets' tabs: the catalogue's sets, then constants and units. */
 const symbolTabs = (): [string, string][] => [
-  ...SYMBOLS.map((c): [string, string] => [c.id, c.title]),
+  ...SYMBOLS.map((c): [string, string] => [c.id, categoryTitle(c)]),
   ["constants", t("format.constants")],
   ["units", t("format.units")],
 ];

@@ -10,7 +10,7 @@ import { insertSnippet } from "./insert";
 import { activeView } from "./richtext";
 import { NEXT_DISPLAY, RESULT_DISPLAYS } from "./resultDisplay";
 import { layout, revealRegion, state } from "./store";
-import { isTemplate, STRUCTURES, SYMBOLS } from "./symbols";
+import { categoryEnglish, categoryTitle, isTemplate, STRUCTURES, symbolLabel, SYMBOLS } from "./symbols";
 import { baseName } from "./trace";
 import { nb, notes, openNote, trail } from "./notebook";
 
@@ -156,9 +156,7 @@ const ARRANGE_COMMANDS: Command[] = area("Format", [
 
 const DISPLAY_IDS = new Set(RESULT_DISPLAYS.map((c) => c.command));
 
-const SNIPPETS = [...SYMBOLS, ...STRUCTURES].flatMap((c) =>
-  c.items.filter((x) => !x.textOnly).map((x) => ({ x, category: c.title })),
-);
+const SNIPPETS = [...SYMBOLS, ...STRUCTURES].flatMap((c) => c.items.filter((x) => !x.textOnly).map((x) => ({ x, c })));
 
 function items(runCommand: (id: string) => void): Item[] {
   const book = !!nb.book;
@@ -212,11 +210,12 @@ function items(runCommand: (id: string) => void): Item[] {
       run: () => revealRegion(id),
     });
   }
-  for (const { x, category } of SNIPPETS) {
-    const shown = x.label ?? x.insert.replace(/\?/g, "□");
+  for (const { x, c } of SNIPPETS) {
+    const shown = (label: string | undefined) => label ?? x.insert.replace(/\?/g, "□");
     out.push({
-      label: `${shown}  ${x.name}`,
-      hint: category,
+      label: `${shown(symbolLabel(x))}  ${x.name}`,
+      english: `${shown(x.label)}  ${x.name} ${categoryEnglish(c)}`,
+      hint: categoryTitle(c),
       group: "Symbols",
       icon: "math",
       run: () => insertSnippet(x.insert, { template: isTemplate(x) }),
