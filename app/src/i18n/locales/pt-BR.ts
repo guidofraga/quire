@@ -826,6 +826,15 @@ export default {
     "settings.mathEditorNote":
       "No lugar, digita-se na própria fórmula diagramada. O editor clássico, uma linha de texto sob a fórmula, continua disponível para quem preferir.",
     "settings.nameNotes": "Sinalizar nomes ambíguos",
+    "settings.showChanges": "Destacar os resultados que uma edição muda",
+    "changes.named": {
+      one: "{name} mudou, {count} resultado atualizado",
+      other: "{name} mudou, {count} resultados atualizados",
+    },
+    "changes.count": { one: "{count} resultado atualizado", other: "{count} resultados atualizados" },
+    "changes.offScreen": { one: "{count} fora da tela", other: "{count} fora da tela" },
+    "changes.nowFail": { one: "{count} verificação agora falha", other: "{count} verificações agora falham" },
+    "changes.nowPass": { one: "{count} verificação agora passa", other: "{count} verificações agora passam" },
     "settings.tooltips": "Dicas de unidades e constantes",
     "settings.shiftContent": "Return e Delete empurram o conteúdo para baixo",
     "settings.pdfExport": "Exportação em PDF",

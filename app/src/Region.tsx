@@ -8,6 +8,7 @@ import { hitIds } from "./find";
 import { trace } from "./trace";
 import { fillRefs } from "./xref";
 import { fillResultFields, fillTextFields } from "./fields";
+import { changed } from "./changes";
 import {
   type Check,
   checks,
@@ -1322,6 +1323,10 @@ export function RegionBox(props: RegionProps) {
         error: !!state.views[r().id]?.error,
         found: hitIds().has(r().id),
         "trace-def": !!trace()?.defs.has(r().id),
+        changed: changed().results.has(r().id),
+        "changed-cause": changed().causes.has(r().id),
+        "changed-fail": changed().nowFail.has(r().id),
+        "changed-pass": changed().nowPass.has(r().id),
         "trace-use": !!trace()?.uses.has(r().id) && !trace()?.defs.has(r().id),
       }}
       data-region={r().id}

@@ -4,6 +4,7 @@ import { createEffect, createMemo, createRoot, createSignal } from "solid-js";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import { pageGeom, type PageGeom, SHEET_GAP } from "./pages";
 import type { Doc, Localized, Region, Report, RegionView } from "./types";
+import { forgetChanges, noteReport } from "./changes";
 import { t } from "./i18n";
 
 /** SMath's grid: imported coordinates are multiples of 9 px. */
@@ -241,6 +242,7 @@ export function loadDoc(doc: Doc, path: string | null, origin: string | null = n
   settled.clear();
   // nothing held back from the last document may show in this one
   forgetReport();
+  forgetChanges();
   undoStack.length = 0;
   redoStack.length = 0;
   undoChars = 0;
@@ -1531,8 +1533,17 @@ function keepColours(v: RegionView): RegionView {
   return { ...v, units: merge(v.units, before.units), constants: merge(v.constants, before.constants) };
 }
 
-/** Show an engine report, holding back the errors the edit in progress would cause. */
-export function showReport(report: Report) {
+/** Whether a report of the document as it is now is still on its way (App's live evaluation). */
+let evaluating: () => boolean = () => false;
+export function trackReports(pending: () => boolean) {
+  evaluating = pending;
+}
+
+/**
+ * Show an engine report, holding back the errors the edit in progress would cause. `fresh`: it is
+ * the report of the document as it is now (not one shown again once an edit ends).
+ */
+export function showReport(report: Report, fresh = false) {
   // the first report of a document just opened: say once what this version couldn't read
   if (!state.report && report.warnings?.length) {
     const n = report.warnings.length;
@@ -1560,6 +1571,24 @@ export function showReport(report: Report) {
   });
   setState("report", { ...report, errorCount: Math.max(0, report.errorCount - hidden) });
   setState("views", reconcile(Object.fromEntries(views.map((v) => [v.id, v]))));
+  // once an edit settles, say which results it changed (#238); a report shown again as an edit
+  // ends may be a keystroke behind the document, and the one on its way is compared instead
+  if (!typing && (fresh || !evaluating())) {
+    const said = noteReport(
+      views,
+      layout().list.map((p) => p.region),
+      inView,
+    );
+    if (said) flash(said);
+  }
+}
+
+/** Whether a region is on screen, at least in part. */
+function inView(id: string): boolean {
+  const view = document.querySelector(".viewport")?.getBoundingClientRect();
+  const el = document.querySelector(`.region[data-region="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+  if (!view || !el || !el.height) return !view;
+  return el.bottom > view.top && el.top < view.bottom && el.right > view.left && el.left < view.right;
 }
 
 function forgetReport() {

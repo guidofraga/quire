@@ -847,6 +847,12 @@ const messages = {
   "settings.mathEditorNote":
     "In place types into the typeset formula itself. The classic editor, a line of text under the formula, is still here if you prefer it.",
   "settings.nameNotes": "Flag ambiguous names",
+  "settings.showChanges": "Flash the results an edit changes",
+  "changes.named": { one: "{name} changed, {count} result updated", other: "{name} changed, {count} results updated" },
+  "changes.count": { one: "{count} result updated", other: "{count} results updated" },
+  "changes.offScreen": { one: "{count} off screen", other: "{count} off screen" },
+  "changes.nowFail": { one: "{count} check now fails", other: "{count} checks now fail" },
+  "changes.nowPass": { one: "{count} check now passes", other: "{count} checks now pass" },
   "settings.tooltips": "Unit and constant tooltips",
   "settings.shiftContent": "Return and Delete push content down",
   "settings.pdfExport": "PDF export",

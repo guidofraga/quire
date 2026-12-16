@@ -150,6 +150,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `mathPlace.ts` | Where the caret is in a formula edited in place, in words, and what a key deleted, for the screen reader's live region ("in the denominator of a over b", "in the else branch"). |
 | `typography.ts` | The document's built-in typography (`styles.typography`): whether it is typeset, and the text and math sizes where its styles say nothing; the font presets (Serif, Sans, Custom…) and the font stacks `Canvas.tsx` sets on the scene (`--doc-font`, `--math-font`, `--plot-font`). `FontPicker` (Inspector.tsx) picks one in Document Settings and Settings ▸ New documents. `Canvas.tsx` marks the scene `.typeset`, and the `typeset documents` block of `styles.css` does the rest. |
 | `trace.ts`, `xref.ts`, `checks.ts`, `labels.ts` | Where a variable comes from; cross-references; pass/fail checks; caption words in the document's language (not the interface's: `i18n/`). |
+| `changes.ts` | Which results an edit changed (#238): `showReport` passes each settled report (not one while a line is typed, nor one a keystroke behind the document), and the results that moved flash once with the definition that moved them, with a message that counts them. |
 | `nav.ts`, `find.ts` | Keyboard movement between regions; find and replace. |
 
 **Chrome around the page**

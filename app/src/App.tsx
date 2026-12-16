@@ -49,6 +49,7 @@ import { insertPlot3d } from "./Plot3D";
 import { findStep, openFind } from "./find";
 import { FormatBar } from "./FormatBar";
 import { Inspector } from "./Inspector";
+import { takeChangeMessage } from "./changes";
 import { DocumentDialog, openDocumentSettings, openPageSetup, PageSetupDialog } from "./DocumentDialog";
 import { pageAssets, paperPoints } from "./pages";
 import { NameTooltip } from "./Tooltip";
@@ -123,6 +124,7 @@ import {
   markSaved,
   redo,
   releaseErrors,
+  trackReports,
   selectAll,
   showReport,
   setState,
@@ -159,7 +161,7 @@ function releaseWaiting() {
 const liveReport = latestOnly(
   () => api.report(unwrap(state.doc)),
   (report) => {
-    showReport(report);
+    showReport(report, true);
     // only the newest request's answer arrives here: the results are now current
     releaseWaiting();
   },
@@ -172,6 +174,7 @@ const liveReport = latestOnly(
 );
 
 trackEvaluation(liveReport.pending);
+trackReports(liveReport.pending);
 
 /** Run `fn` once the results on screen are those of the document as it is now. */
 function afterEvaluation(fn: () => void) {
@@ -1000,7 +1003,9 @@ function speakChanges() {
             resultDue = null;
             const error = state.views[id]?.error;
             if (error) announce(t("app.errorAnnounce", { error: engineText(error) }), true);
-            else if (due && layout().byId.has(id)) announce(describeRegion(id));
+            else if (due && layout().byId.has(id))
+              // with what the edit changed, said after it rather than in its place (#238)
+              announce([describeRegion(id), takeChangeMessage()].filter(Boolean).join(". "));
           }),
         );
       },
