@@ -577,7 +577,17 @@ impl<'u> Interp<'u> {
             Some(r) => r,
             None => match crate::special::unsupported(name) {
                 Some(why) => Err(EvalError::new(why)),
-                None => bail!("{name} is not a known function"),
+                None => {
+                    // one of the document's functions, called with another number of arguments
+                    if let Some(k) = (0..=16).find(|&k| {
+                        k != args.len() && matches!(s.get(&func_key(name, k)), Some(Binding::Func(_)))
+                    }) {
+                        let expected =
+                            if k == 1 { "1 argument".to_string() } else { format!("{k} arguments") };
+                        bail!("{name} takes {expected}, but got {}", args.len());
+                    }
+                    bail!("{name} is not a known function")
+                }
             },
         }
     }

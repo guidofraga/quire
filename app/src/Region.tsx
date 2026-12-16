@@ -9,6 +9,7 @@ import { trace } from "./trace";
 import { fillRefs } from "./xref";
 import { fillResultFields, fillTextFields } from "./fields";
 import { changed } from "./changes";
+import { relatedKey, relatedMarked, relatedName, relatedTo } from "./related";
 import {
   type Check,
   checks,
@@ -481,6 +482,23 @@ function MathBody(props: { r: Region; noteWidth: () => number }) {
         <div class="err" style={{ "max-width": `${props.noteWidth()}px` }}>
           <span class="err-text">{engineText(view()!.error)}</span>
           <Show when={!editing() && view()?.fix}>{(fix) => <FixButton id={props.r.id} fix={fix()} />}</Show>
+          <Show when={!editing() && view()?.fix?.kind !== "definedBelow"}>
+            <For each={relatedTo(props.r.id)}>
+              {(id) => (
+                <button
+                  class="err-fix err-related"
+                  title={t("region.goToKey", { key: relatedKey() })}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    revealRegion(id);
+                  }}
+                >
+                  {t("region.goToName", { name: relatedName(id) })}
+                </button>
+              )}
+            </For>
+          </Show>
         </div>
       </Show>
     </>
@@ -1327,6 +1345,7 @@ export function RegionBox(props: RegionProps) {
         "changed-cause": changed().causes.has(r().id),
         "changed-fail": changed().nowFail.has(r().id),
         "changed-pass": changed().nowPass.has(r().id),
+        related: relatedMarked().has(r().id),
         "trace-use": !!trace()?.uses.has(r().id) && !trace()?.defs.has(r().id),
       }}
       data-region={r().id}

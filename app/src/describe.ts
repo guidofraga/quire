@@ -1,5 +1,6 @@
 // What a region says, in a sentence, for screen readers: spoken when the keyboard selects
 // it, and read in place of the typeset math.
+import { relatedKey, relatedName, relatedTo } from "./related";
 import { isComparison, mathCheck, shownUtilisation, utilisationText } from "./checks";
 import { t } from "./i18n";
 import { unitName } from "./i18n/units";
@@ -65,7 +66,12 @@ export function mathWords(id: string, withError = true): string {
   const marks = nameMarks(v);
   const notes = [marks.defines?.title, ...(marks.units?.values() ?? [])].filter(Boolean).map((n) => `. ${n}`);
   const text = `${used}${notes.join("")}`;
-  return withError && v?.error ? t("describe.error", { text, error: v.error }) : text;
+  if (!withError || !v?.error) return text;
+  const error = t("describe.error", { text, error: v.error });
+  // the lines it is about, and the key that goes there (#239)
+  const related = relatedTo(id);
+  if (!related.length) return error;
+  return t("describe.related", { text: error, names: related.map(relatedName).join(", "), key: relatedKey() });
 }
 
 /** A solve block in words: how many constraints, then its solution or why there is none. */

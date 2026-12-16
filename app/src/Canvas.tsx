@@ -1,3 +1,4 @@
+import { goToRelated } from "./related";
 import { openChoice } from "./Choice";
 import { t } from "./i18n";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from "solid-js";
@@ -693,6 +694,11 @@ export function Canvas() {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.altKey) {
       e.preventDefault();
       insertPageBreak();
+      return;
+    }
+    // ⌥↩ on a line whose error is about another one: go there (#239)
+    if (e.key === "Enter" && e.altKey && !e.metaKey && !e.ctrlKey && sel.length === 1 && goToRelated(sel[0])) {
+      e.preventDefault();
       return;
     }
     if (e.key === "Enter" && sel.length === 1) {

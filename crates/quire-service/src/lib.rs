@@ -627,6 +627,10 @@ pub struct RegionView {
     /// A one-click repair for `error`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<FixView>,
+    /// Other regions `error` is about (#239): the definition further down, the function called,
+    /// the other definitions of a loop.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<String>,
     /// A 2D plot's series, in its axis units.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plot: Option<PlotView>,
@@ -782,6 +786,17 @@ fn plot_view(p: &PlotOutcome) -> PlotView {
             series: t.series.iter().map(series3_view).collect(),
         }),
     }
+}
+
+/// Regions by index, as ids: a solve block's line (`b:c0`) or a result field (`t:v0`) is its region.
+fn related_ids(related: &[usize], inputs: &[MathInput]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for id in related.iter().filter_map(|&i| inputs.get(i)).map(|m| m.id.split(':').next().unwrap_or(&m.id)) {
+        if !ids.iter().any(|x| x == id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
 }
 
 fn fix_view(f: &Fix, inputs: &[MathInput]) -> FixView {
@@ -1286,6 +1301,7 @@ pub fn report(doc_json: &Json) -> Result<Report> {
                 cells: None,
                 unit_choices: Vec::new(),
                 fix: o.fix.as_ref().map(|f| fix_view(f, &ev.inputs)),
+                related: related_ids(&o.related, &ev.inputs),
                 plot: Some(plot_view(p)),
                 symbolic: false,
                 substituted: None,
@@ -1322,6 +1338,7 @@ pub fn report(doc_json: &Json) -> Result<Report> {
                 cells: None,
                 unit_choices: Vec::new(),
                 fix: None,
+                related: Vec::new(),
                 plot: None,
                 symbolic: false,
                 substituted: None,
@@ -1384,6 +1401,7 @@ pub fn report(doc_json: &Json) -> Result<Report> {
                 cells: Some(cells),
                 unit_choices: Vec::new(),
                 fix: None,
+                related: Vec::new(),
                 plot: None,
                 symbolic: false,
                 substituted: None,
@@ -1428,6 +1446,7 @@ pub fn report(doc_json: &Json) -> Result<Report> {
                 Vec::new()
             },
             fix: o.fix.as_ref().map(|f| fix_view(f, &ev.inputs)),
+            related: related_ids(&o.related, &ev.inputs),
             plot: None,
             symbolic: input.symbolic,
             substituted: o.substituted.clone(),
@@ -1899,6 +1918,33 @@ mod tests {
         assert_eq!(sub("f"), None, "a symbolic line keeps its names");
         assert_eq!(sub("t:m0"), None, "inline math is drawn as typed");
         assert_eq!(sub("s:f"), None, "a solve block's find line names its unknowns");
+        Ok(())
+    }
+
+    #[test]
+    fn an_error_names_the_regions_it_is_about() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let doc = serde_json::json!({
+            "format": "quire/1",
+            "regions": [
+                { "id": "y", "kind": "math", "at": [0, 0], "expr": "y := x + 1" },
+                { "id": "x", "kind": "math", "at": [0, 30], "expr": "x := 2" },
+                { "id": "f", "kind": "math", "at": [0, 60], "expr": "f(t) := t^2" },
+                { "id": "call", "kind": "math", "at": [0, 90], "expr": "f(1, 2)", "show": "value" },
+                { "id": "a", "kind": "math", "at": [0, 120], "expr": "a ≡ b + 1" },
+                { "id": "b", "kind": "math", "at": [0, 150], "expr": "b ≡ a * 2" }
+            ]
+        });
+        let r = report(&doc)?;
+        let related =
+            |id: &str| r.regions.iter().find(|v| v.id == id).map(|v| v.related.clone()).unwrap_or_default();
+        assert_eq!(related("y"), ["x"]);
+        assert_eq!(related("call"), ["f"]);
+        assert_eq!((related("a"), related("b")), (vec!["b".to_string()], vec!["a".to_string()]));
+        assert!(related("x").is_empty());
+        // in the JSON only where there are some
+        let json = serde_json::to_value(&r)?;
+        let views = json["regions"].as_array().ok_or("regions")?;
+        assert!(views.iter().filter(|v| v["id"] == "x").all(|v| v.get("related").is_none()));
         Ok(())
     }
 

@@ -60,7 +60,7 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 | | `names.rs` | Names in stored text: the products written `2*T` on save and the old rule's units quoted (`2 'T`) on open, worked out from the text alone. |
 | | `choice.rs` | Choice regions: the options of a written list or of a matrix's rows, the key a pick is kept by, the row as the variable's value. `worksheet.rs` (`step_choice`) defines the variable where the choice sits, listing a named table's cells as the table shows them. |
 | | `solveblock.rs` | Solve blocks: the find line and constraints taken apart, Levenberg–Marquardt with penalties and deflation for inequalities, `find` and `minerr`. The service turns a `solve` region into lines `<id>:g<n>`, `<id>:c<n>` and `<id>:f` (`solve_inputs`); `worksheet.rs` (`step_find`) runs them in reading order. |
-| | `worksheet.rs` | Worksheet semantics: definitions in reading order, global `≡`, "defined further down", working units. |
+| | `worksheet.rs` | Worksheet semantics: definitions in reading order, global `≡`, "defined further down", loops of `≡` definitions, the other regions an error is about (`Outcome::related`), working units. |
 | | `unit_names.rs` | Which bare names read as units sit where a variable is more usual (`M/W`), for the "define it above" note. |
 | | `format.rs` | Result display: rounding, notation, which unit a result is shown in. |
 | | `substitute.rs` | Show All with Values (#188): the formula again with each variable's value put in, brackets where needed; `worksheet.rs` (`substitute_values`) picks the unit each value is shown in. |
@@ -151,6 +151,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `typography.ts` | The document's built-in typography (`styles.typography`): whether it is typeset, and the text and math sizes where its styles say nothing; the font presets (Serif, Sans, Custom…) and the font stacks `Canvas.tsx` sets on the scene (`--doc-font`, `--math-font`, `--plot-font`). `FontPicker` (Inspector.tsx) picks one in Document Settings and Settings ▸ New documents. `Canvas.tsx` marks the scene `.typeset`, and the `typeset documents` block of `styles.css` does the rest. |
 | `trace.ts`, `xref.ts`, `checks.ts`, `labels.ts` | Where a variable comes from; cross-references; pass/fail checks; caption words in the document's language (not the interface's: `i18n/`). |
 | `changes.ts` | Which results an edit changed (#238): `showReport` passes each settled report (not one while a line is typed, nor one a keystroke behind the document), and the results that moved flash once with the definition that moved them, with a message that counts them. |
+| `related.ts` | Errors about another line (#239): the regions the engine names in a view's `related` (the definition further down, the function called, the rest of a `≡` loop), the error note's links to them, their faint mark while the error is selected, and ⌥↩. |
 | `nav.ts`, `find.ts` | Keyboard movement between regions; find and replace. |
 
 **Chrome around the page**

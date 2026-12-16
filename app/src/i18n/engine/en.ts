@@ -1,6 +1,7 @@
 // The engine's messages and the phrases that go into them, in English as crates/ writes them (see
 // engine.ts). Keep in step with the Rust source: `engine.test.ts` lists what is missing or gone.
 export default [
+  ", but got ",
   " is not defined",
   '"{s}" is not true or false',
   '"{s}" is text, not a number',
@@ -427,6 +428,7 @@ export default [
   "the {noun} number",
   "there is no table named {table} above this one",
   "there is no {x} to solve for",
+  "these global definitions depend on each other in a loop: {text}",
   "these values are {1}, but the axis is in {axis}",
   "this assignment sets {total} elements, and at most {MAX_ELEMENTS} can be set at once",
   "this difference",
