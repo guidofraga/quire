@@ -51,6 +51,7 @@ export function DocumentTab() {
   const meta = () => state.doc.meta ?? {};
   const display = () => (state.doc.settings as { display?: Record<string, unknown> } | undefined)?.display ?? {};
   const units = () => (state.doc.settings as { units?: Record<string, unknown> } | undefined)?.units ?? {};
+  const checks = () => (state.doc.settings as { checks?: Record<string, unknown> } | undefined)?.checks ?? {};
   const numbering = () => state.doc.styles?.numbering ?? {};
   return (
     <>
@@ -158,6 +159,11 @@ export function DocumentTab() {
           checked={!!display().groupDigits}
           label={t("inspector.groupDigits")}
           onChange={(on) => set(["settings", "display", "groupDigits"])(on || undefined)}
+        />
+        <Check
+          checked={!!checks().utilisation}
+          label={t("inspector.showUtilisation")}
+          onChange={(on) => set(["settings", "checks", "utilisation"])(on || undefined)}
         />
         {/* documents imported from SMath write every unit quoted; a bare name is a variable */}
         <Show when={units().marked !== undefined}>

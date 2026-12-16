@@ -66,6 +66,15 @@
               "description": "Units are always written with an apostrophe ('m): a bare name is never a unit or a constant, only a variable (π, pi, e and ∞ excepted). Set by the SMath importer."
             }
           }
+        },
+        "checks": {
+          "type": "object",
+          "properties": {
+            "utilisation": {
+              "type": "boolean",
+              "description": "Design checks show how much of their limit they use (87%), in the document, the summary of checks and exports."
+            }
+          }
         }
       }
     },

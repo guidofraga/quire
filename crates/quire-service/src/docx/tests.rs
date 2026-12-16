@@ -753,3 +753,35 @@ fn result_fields_are_their_values_as_equations() -> TestResult {
     assert!(!body.contains("{="), "no field is left as typed: {body}");
     Ok(())
 }
+
+#[test]
+fn checks_show_their_utilisation_when_the_document_asks() -> TestResult {
+    let doc = |on: bool| {
+        serde_json::json!({
+            "format": "quire/1",
+            "settings": { "checks": { "utilisation": on } },
+            "regions": [
+                {"id": "m", "kind": "math", "expr": "M := 54 kN*m", "at": [0, 0]},
+                {"id": "a", "kind": "math", "expr": "M <= 60 kN*m", "at": [0, 30]},
+                {"id": "b", "kind": "math", "expr": "M <= 40 kN*m", "at": [0, 60]},
+                {"id": "s", "kind": "toc", "of": "checks", "at": [0, 90]}
+            ]
+        })
+    };
+    let paras = |on: bool| -> std::result::Result<Vec<String>, Box<dyn std::error::Error>> {
+        let files = unpack(&crate::export_docx(&doc(on), &DocxOptions::default(), None)?)?;
+        let body = text(&files, "word/document.xml")?;
+        let xml = Xml::parse(body)?;
+        Ok(xml.descendants().filter(|n| is(n, W, "p")).map(|p| words(&p)).collect())
+    };
+    let on = paras(true)?;
+    assert!(on.iter().any(|p| p.ends_with("M≤60\u{2009}kN·m\u{2003}✓\u{2002}90%")), "{on:#?}");
+    assert!(on.iter().any(|p| p.ends_with("M≤40\u{2009}kN·m\u{2003}✗ fails\u{2002}135%")), "{on:#?}");
+    assert!(
+        on.iter().any(|p| p.contains("✓\u{2002}M≤60\u{2009}kN·m\u{2002}90%")),
+        "the summary too: {on:#?}"
+    );
+    let off = paras(false)?;
+    assert!(!off.iter().any(|p| p.contains('%')), "{off:#?}");
+    Ok(())
+}

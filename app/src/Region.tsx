@@ -8,7 +8,18 @@ import { hitIds } from "./find";
 import { trace } from "./trace";
 import { fillRefs } from "./xref";
 import { fillResultFields, fillTextFields } from "./fields";
-import { type Check, checks, failing, isComparison, mathCheck, regionOf, tableName } from "./checks";
+import {
+  type Check,
+  checks,
+  failing,
+  isComparison,
+  mathCheck,
+  regionOf,
+  shownUtilisation,
+  tableName,
+  utilisationLevel,
+  utilisationText,
+} from "./checks";
 import { captionLabel, continuedLabel, defaultLabel, labelKey, labelPattern } from "./labels";
 import { openPopover } from "./Popover";
 import { Field } from "./controls";
@@ -444,6 +455,9 @@ function MathBody(props: { r: Region; noteWidth: () => number }) {
           >
             {/* printed: the document's words, not the interface's (#11, phase 2) */}
             {check() ? "✓" : "✗ fails" /* i18n-ignore */}
+            <Show when={shownUtilisation(props.r.id)}>
+              {(u) => <span class={`utilisation ${utilisationLevel(u())}`}>{utilisationText(u())}</span>}
+            </Show>
           </span>
         </Show>
         <Show when={props.r.note && !editing()}>
@@ -777,6 +791,9 @@ function CheckRow(props: { c: Check; start: number }) {
       </span>
       <span class="contents-label" innerHTML={label()} />
       <span class="contents-dots" />
+      <Show when={!props.c.cell && shownUtilisation(props.c.id)}>
+        {(u) => <span class={`checks-utilisation ${utilisationLevel(u())}`}>{utilisationText(u())}</span>}
+      </Show>
       <Show when={layout().pageView}>
         <span class="contents-page">{props.c.page + props.start}</span>
       </Show>

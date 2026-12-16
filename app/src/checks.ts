@@ -31,6 +31,27 @@ export function mathCheck(r: Region, v: RegionView | undefined): boolean | null 
   return v.result?.t === "Str" ? verdictOf(v.result.c) : null;
 }
 
+/** Whether the document shows how much of its limit each check uses (Inspector ▸ Document, #243). */
+export const showsUtilisation = () =>
+  !!(state.doc.settings as { checks?: { utilisation?: boolean } } | undefined)?.checks?.utilisation;
+
+/**
+ * A utilisation as a whole percentage: `0.87` → `87%`. A check that passes never reads 100%, and
+ * one over its limit never reads 100% or less, so the number agrees with the ✓ or ✗ beside it.
+ */
+export function utilisationText(u: number): string {
+  const p = Math.round(u * 100);
+  return `${u < 1 ? Math.min(p, 99) : u > 1 ? Math.max(p, 101) : 100}%`;
+}
+
+/** How close to its limit: under 90% ok, then near, then over. */
+export const utilisationLevel = (u: number) => (u > 1 ? "over" : u >= 0.9 ? "near" : "ok");
+
+/** A check's utilisation, when the document shows it. */
+export function shownUtilisation(id: string): number | undefined {
+  return showsUtilisation() ? state.views[id]?.utilisation : undefined;
+}
+
 export interface Check {
   id: string;
   pass: boolean;
