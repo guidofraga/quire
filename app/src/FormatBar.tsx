@@ -50,6 +50,7 @@ import { STRUCTURES, SYMBOLS, type Sym } from "./symbols";
 import { Chevron, Icon } from "./icons";
 import { fontStack, PRESETS, presetOf, SERIF_FONT } from "./typography";
 import { type Key, t } from "./i18n";
+import { unitName } from "./i18n/units";
 
 // never steal focus from the editor, except to type into a field (the link address)
 const keep = (e: MouseEvent) => {
@@ -824,7 +825,7 @@ function SymbolsGallery(props: { close: () => void }) {
             {(c) => (
               <button class="gallery-row" onClick={() => pickName(c.name)}>
                 <span class="row-name math-font">{c.name.replace(".", "")}</span>
-                <span class="row-title">{c.title}</span>
+                <span class="row-title">{unitName(c.title)}</span>
                 <span class="row-value">{valueText(c.value)}</span>
               </button>
             )}
@@ -837,7 +838,7 @@ function SymbolsGallery(props: { close: () => void }) {
             {(u) => (
               <button class="gallery-row" onClick={() => pickName(u.name)}>
                 <span class="row-name unit-color">{u.name}</span>
-                <span class="row-title">{u.title}</span>
+                <span class="row-title">{unitName(u.title)}</span>
                 <span class="row-value">{valueText(u.value)}</span>
               </button>
             )}

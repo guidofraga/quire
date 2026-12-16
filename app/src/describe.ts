@@ -1,6 +1,8 @@
 // What a region says, in a sentence, for screen readers: spoken when the keyboard selects
 // it, and read in place of the typeset math.
 import { isComparison, mathCheck } from "./checks";
+import { t } from "./i18n";
+import { unitName } from "./i18n/units";
 import type { NameMarks } from "./math";
 import { prefs } from "./settings";
 import { regionDisplay } from "./resultDisplay";
@@ -14,12 +16,17 @@ const plain = (html: string | undefined) =>
 const short = (s: string, n = 400) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** `Redefines tesla (unit)`: the hover title on a definition that hides a built-in. */
-export const redefinesText = (r: Redefines) => `Redefines ${r.title} (${r.kind})`;
+export const redefinesText = (r: Redefines) =>
+  t("math.redefines", {
+    title: unitName(r.title),
+    kind: t(r.kind === "unit" ? "math.kindUnit" : "math.kindConstant"),
+  });
 
 /** `W is the unit watt; if you meant a variable, define it above`. */
 export function unitNoteText(n: { name: string; unit?: string }) {
-  const what = n.unit ? `the unit ${n.unit}` : "a unit";
-  return `${n.name} is ${what}; if you meant a variable, define it above`;
+  return n.unit
+    ? t("math.readAsUnit", { name: n.name, unit: unitName(n.unit) })
+    : t("math.readAsAUnit", { name: n.name });
 }
 
 /** The faint marks on a math region's names (Settings ▸ Flag ambiguous names). */

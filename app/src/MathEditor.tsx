@@ -10,6 +10,7 @@ import { selectInView } from "./Canvas";
 import { editTableAt } from "./TableEditor";
 import { prefs } from "./settings";
 import { isMac } from "./api";
+import { quantityName, unitName } from "./i18n/units";
 import { createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
 import {
   announceFirst,
@@ -359,9 +360,9 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
     // its name, your variable by its value
     const about =
       c.kind === "unit" && c.title
-        ? [c.title, c.quantity].filter(Boolean).join(" · ")
+        ? [unitName(c.title), c.quantity && quantityName(c.quantity)].filter(Boolean).join(" · ")
         : c.kind === "constant" && c.title
-          ? c.title
+          ? unitName(c.title)
           : prettyValue(c.preview);
     return {
       name: c.name,
@@ -480,7 +481,7 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
         insert: c.unit,
         label: prettyValue(`'${c.unit.replace(/\*/g, "*'").replace(/\//g, "/'")}`),
         note: prettyValue(c.text),
-        detail: c.title,
+        detail: c.title && unitName(c.title),
       }));
       if (!items.length || (items.length === 1 && items[0].name === unit)) return hideCompletions();
       // below the whole box, so the live result stays in view
@@ -505,7 +506,11 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
     if (!typed) return open(choices);
     // what is known answers now (the usual units, narrowed); the engine is asked once typing pauses
     const known = knownShowIn(viewId, expr, typed);
-    open(known ? known.list : choices.filter((c) => looselyIn(typed, `${c.unit} ${c.title ?? ""}`)));
+    open(
+      known
+        ? known.list
+        : choices.filter((c) => looselyIn(typed, `${c.unit} ${c.title ?? ""} ${c.title ? unitName(c.title) : ""}`)),
+    );
     if (known) return;
     showTimer = setTimeout(() => void showInChoices(viewId, expr, typed).then(open), 150);
   };

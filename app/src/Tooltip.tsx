@@ -1,5 +1,6 @@
 // Hover explanations for names in typeset math: what `g` or `kN` means here, and why a name is marked.
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { unitName } from "./i18n/units";
 import { valueText } from "./insert";
 import { prefs } from "./settings";
 import { state } from "./store";
@@ -27,7 +28,7 @@ export function NameTooltip() {
     const rect = el.getBoundingClientRect();
     const name = key.split(":").slice(1).join(":");
     timer = setTimeout(
-      () => setTip({ x: rect.left, y: rect.bottom + 6, name, title: g.title, value: valueText(g.value) }),
+      () => setTip({ x: rect.left, y: rect.bottom + 6, name, title: unitName(g.title), value: valueText(g.value) }),
       350,
     );
   };

@@ -1126,6 +1126,10 @@ const messages = {
   "math.kindFunction": "function",
   "math.kindUnit": "unit",
   "math.kindConstant": "constant",
+  // the marks on a name that hides a built-in or is read as a unit (describe.ts)
+  "math.redefines": "Redefines {title} ({kind})",
+  "math.readAsUnit": "{name} is the unit {unit}; if you meant a variable, define it above",
+  "math.readAsAUnit": "{name} is a unit; if you meant a variable, define it above",
   "math.firstOf": "{item}, 1 of {total}",
   "math.textOnly": "text",
   "math.completions": "Completions",
