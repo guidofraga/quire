@@ -106,6 +106,7 @@ function Dialog() {
             </Field>
             <p class="settings-note">{t("settings.mathEditorNote")}</p>
             <Check checked={prefs.nameNotes} label={t("settings.nameNotes")} onChange={toggle("nameNotes")} />
+            <Check checked={prefs.showChanges} label={t("settings.showChanges")} onChange={toggle("showChanges")} />
             <Check checked={prefs.tooltips} label={t("settings.tooltips")} onChange={toggle("tooltips")} />
             <Check checked={prefs.shiftContent} label={t("settings.shiftContent")} onChange={toggle("shiftContent")} />
           </Section>

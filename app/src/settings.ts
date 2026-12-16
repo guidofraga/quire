@@ -14,6 +14,8 @@ export interface Prefs {
   latex: boolean;
   /** The faint mark on a name that may not mean what was meant (a redefinition, a name read as a unit). */
   nameNotes: boolean;
+  /** After an edit, flash the results it changed and say how many (#238). */
+  showChanges: boolean;
   /** Unit fractions on one line (`80 km/h`), in math and results. */
   flatUnits: boolean;
   /** The free canvas's background. */
@@ -50,6 +52,7 @@ const DEFAULTS: Prefs = {
   theme: "system",
   latex: true,
   nameNotes: true,
+  showChanges: true,
   flatUnits: true,
   canvasPattern: "dots",
   pageBreaks: true,

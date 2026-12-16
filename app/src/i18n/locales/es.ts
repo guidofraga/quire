@@ -851,6 +851,18 @@ export default {
     "settings.mathEditorNote":
       "En su sitio escribe directamente en la fórmula con formato. El editor clásico, una línea de texto bajo la fórmula, sigue disponible si lo prefieres.",
     "settings.nameNotes": "Señalar nombres ambiguos",
+    "settings.showChanges": "Resaltar los resultados que cambia una edición",
+    "changes.named": {
+      one: "{name} cambió, {count} resultado actualizado",
+      other: "{name} cambió, {count} resultados actualizados",
+    },
+    "changes.count": { one: "{count} resultado actualizado", other: "{count} resultados actualizados" },
+    "changes.offScreen": { one: "{count} fuera de la pantalla", other: "{count} fuera de la pantalla" },
+    "changes.nowFail": { one: "{count} comprobación ahora falla", other: "{count} comprobaciones ahora fallan" },
+    "changes.nowPass": {
+      one: "{count} comprobación ahora se cumple",
+      other: "{count} comprobaciones ahora se cumplen",
+    },
     "settings.tooltips": "Descripciones de unidades y constantes",
     "settings.shiftContent": "Intro y Suprimir desplazan el contenido hacia abajo",
     "settings.pdfExport": "Exportación a PDF",

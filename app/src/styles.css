@@ -7033,3 +7033,48 @@ body.resizing-sidebar {
 .region.text .ProseMirror ::selection {
   background: var(--text-selection);
 }
+
+/* the results an edit changed, and the definition that changed them (#238): a tint that fades */
+@keyframes changed-flash {
+  from {
+    background-color: var(--changed, rgb(255 214 102 / 45%));
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+.region.changed,
+.region.changed-cause {
+  animation: changed-flash 1.6s ease-out;
+  border-radius: 3px;
+}
+
+.region.changed-cause {
+  --changed: rgb(120 170 255 / 35%);
+}
+
+/* a check that flipped: the colour of its new verdict */
+.region.changed-fail {
+  --changed: rgb(198 40 40 / 30%);
+}
+
+.region.changed-pass {
+  --changed: rgb(26 127 55 / 28%);
+}
+
+/* reduced motion: the tint is held, without fading, while the change is marked */
+@media (prefers-reduced-motion: reduce) {
+  .region.changed,
+  .region.changed-cause {
+    background-color: var(--changed, rgb(255 214 102 / 45%));
+  }
+}
+
+@media print {
+  .region.changed,
+  .region.changed-cause {
+    animation: none;
+    background-color: transparent;
+  }
+}
