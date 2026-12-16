@@ -26,10 +26,10 @@ test("an error about another line links to it, marks it, and ⌥↩ goes there",
   await call.getByRole("button", { name: "Go to f(t)" }).click();
   await expect(math.nth(0)).toHaveClass(/\bselected\b/);
 
-  // from the keyboard: Tab back to the line, hear where it points, ⌥↩ goes there
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
+  // from the keyboard: Tab to the line from the start, hear where it points, ⌥↩ goes there
+  await page.mouse.click(1000, 600);
+  await expect(page.locator(".region.selected")).toHaveCount(0);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
   await expect(call).toHaveClass(/\bselected\b/);
   await expect(page.getByRole("status")).toContainText(/About f\(t\): (⌥↩|Alt\+Enter) goes there/);
   await page.keyboard.press("Alt+Enter");
