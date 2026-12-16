@@ -1127,6 +1127,9 @@ export default {
     "region.collapseArea": "Contraer área",
     "region.tableOf": "Tabla de",
     "region.goTo": "Ir a",
+    "region.goToName": "Ir a {name}",
+    "region.goToKey": "Ir a la línea de la que habla este error ({key})",
+    "region.otherLine": "la otra línea",
     "region.resize": "Arrastra para cambiar el tamaño",
     "region.resizeKeys": "Arrastra para cambiar el tamaño ({mod}Flechas)",
     "region.unitAutomatic": "Automática",
@@ -1660,6 +1663,7 @@ export default {
     "describe.utilisation": "{text}, {percent} del límite",
     "describe.checkFails": "{words}, la comprobación no se cumple",
     "describe.error": "{text}. Error: {error}",
+    "describe.related": "{text}. Sobre {names}: {key} lleva allí",
     "describe.solve": {
       one: "Bloque de resolución, {count} restricción",
       other: "Bloque de resolución, {count} restricciones",

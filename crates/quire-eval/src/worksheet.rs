@@ -74,6 +74,9 @@ pub struct Outcome {
     pub cells: Vec<Vec<CellOutcome>>,
     /// What would fix `error`, when the engine can tell.
     pub fix: Option<Fix>,
+    /// Other regions `error` is about, by index: the definition further down, the function
+    /// called, the other definitions of a loop (#239).
+    pub related: Vec<usize>,
     /// A plot's series, in its axis units.
     pub plot: Option<PlotOutcome>,
     /// A plot's samples in SI, one frame per step of an animation, kept until its axis units are chosen.
@@ -114,6 +117,7 @@ impl Outcome {
             names_read_as_units: Vec::new(),
             cells: Vec::new(),
             fix: None,
+            related: Vec::new(),
             plot: None,
             samples: Vec::new(),
             samples3: Vec::new(),
@@ -191,6 +195,114 @@ fn unit_in_other_case(name: &str, units: &UnitRegistry) -> Option<String> {
         }
     }
     best.map(|(_, v)| v)
+}
+
+/// The variable a definition defines: `a` in `a := …` or `a[i] := …`; none for a function.
+fn defined_variable(lhs: &Expr) -> Option<&str> {
+    match lhs {
+        Expr::Ident(n) => Some(n),
+        Expr::Index(b, _) => match b.as_ref() {
+            Expr::Ident(n) => Some(n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `≡` definitions that depend on each other in a loop (`a ≡ b + 1`, `b ≡ a * 2`) can't be
+/// worked out in any order: each one's error says so, names the loop from itself round, and is
+/// related to the others in it. Returns the regions it explained.
+fn explain_loops(
+    parsed: &[std::result::Result<Expr, quire_ast::ParseError>],
+    out: &mut [Outcome],
+) -> HashSet<usize> {
+    // (region, the variable it defines, the names it reads)
+    let mut globals: Vec<(usize, &str, Vec<String>)> = Vec::new();
+    for (i, e) in parsed.iter().enumerate() {
+        if let Ok(Expr::Define { lhs, rhs, global: true }) = e
+            && let Some(name) = defined_variable(lhs)
+        {
+            let mut reads = Vec::new();
+            names(rhs, &mut reads);
+            globals.push((i, name, reads));
+        }
+    }
+    let next: Vec<Vec<usize>> = globals
+        .iter()
+        .map(|(_, _, reads)| {
+            (0..globals.len()).filter(|&l| reads.iter().any(|r| r == globals[l].1)).collect()
+        })
+        .collect();
+    let mut explained = HashSet::new();
+    for (k, &(i, ..)) in globals.iter().enumerate() {
+        if out.get(i).is_none_or(|o| o.error.is_none()) {
+            continue;
+        }
+        let Some(path) = shortest_cycle(&next, k) else { continue };
+        let text = path
+            .windows(2)
+            .map(|w| format!("{} ≡ … {}", globals[w[0]].1, globals[w[1]].1))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut related: Vec<usize> = path.iter().filter(|&&l| l != k).map(|&l| globals[l].0).collect();
+        related.dedup();
+        let o = &mut out[i];
+        o.error = Some(format!("these global definitions depend on each other in a loop: {text}"));
+        o.fix = None;
+        o.related = related;
+        explained.insert(i);
+    }
+    explained
+}
+
+/// The shortest path from `start` back to itself (`[start, …, start]`), if there is one.
+fn shortest_cycle(next: &[Vec<usize>], start: usize) -> Option<Vec<usize>> {
+    let mut from: HashMap<usize, usize> = HashMap::new();
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(k) = queue.pop_front() {
+        for &l in &next[k] {
+            if l == start {
+                let mut path = vec![start, k];
+                let mut at = k;
+                while at != start {
+                    at = from[&at];
+                    path.push(at);
+                }
+                path.reverse();
+                return Some(path);
+            }
+            if let std::collections::hash_map::Entry::Vacant(e) = from.entry(l) {
+                e.insert(k);
+                queue.push_back(l);
+            }
+        }
+    }
+    None
+}
+
+/// "f takes 1 argument, but got 2" for one of the document's functions: related to the
+/// definition of `f` that the line sees (the last one above it, or a `≡` one).
+fn relate_calls(parsed: &[std::result::Result<Expr, quire_ast::ParseError>], out: &mut [Outcome]) {
+    for (i, o) in out.iter_mut().enumerate() {
+        let Some(name) = o
+            .error
+            .as_deref()
+            .filter(|m| m.contains(", but got "))
+            .and_then(|m| m.split_once(" takes "))
+            .map(|p| p.0)
+        else {
+            continue;
+        };
+        let defines = |j: usize| matches!(parsed.get(j), Some(Ok(Expr::Define { lhs, .. })) if matches!(lhs.as_ref(), Expr::Call(n, _) if n == name));
+        let global = |j: usize| matches!(parsed.get(j), Some(Ok(Expr::Define { global: true, .. })));
+        let j = (0..i)
+            .rev()
+            .find(|&j| defines(j))
+            .or_else(|| (0..parsed.len()).find(|&j| defines(j) && global(j)));
+        if let Some(j) = j {
+            o.related = vec![j];
+        }
+    }
 }
 
 pub(crate) fn names(e: &Expr, out: &mut Vec<String>) {
@@ -426,6 +538,8 @@ impl Worksheet {
         parsed: &[std::result::Result<Expr, quire_ast::ParseError>],
         out: &mut [Outcome],
     ) {
+        let looped = explain_loops(parsed, out);
+        relate_calls(parsed, out);
         let mut defined: Vec<(&str, usize, bool)> = Vec::new();
         for (i, e) in parsed.iter().enumerate() {
             let Ok(Expr::Define { lhs, global, .. }) = e else { continue };
@@ -440,13 +554,26 @@ impl Worksheet {
             defined.push((name, i, *global));
         }
         for (i, o) in out.iter_mut().enumerate() {
+            if looped.contains(&i) {
+                continue;
+            }
             let Some(name) = o.error.as_deref().and_then(|m| m.strip_suffix(" is not defined")) else {
                 continue;
             };
             let rename = |to: &str| Fix::Rename { from: name.to_string(), to: to.to_string() };
+            // a `≡` definition reads the others wherever they are: one with no value has an error
+            // of its own, which is where to look
+            let is_global = matches!(parsed.get(i), Some(Ok(Expr::Define { global: true, .. })));
+            if let Some(&(_, j, _)) =
+                defined.iter().find(|&&(n, j, global)| is_global && global && n == name && j != i)
+            {
+                o.related = vec![j];
+                continue;
+            }
             let (hint, fix) = if let Some(&(_, j, _)) =
                 defined.iter().find(|&&(n, j, global)| n == name && j > i && !global)
             {
+                o.related = vec![j];
                 (
                     format!(
                         "{name} is defined further down; move that definition above this one, or make it global with ~ (≡)"
@@ -1711,6 +1838,45 @@ mod tests {
             [None, Some(0.87), Some(0.87), Some(1.044), None, None, None, None, Some(0.87), None],
             "a chain, ==, a zero limit and sides of opposite sign have none"
         );
+    }
+
+    #[test]
+    fn an_error_about_another_line_names_it() {
+        let outs = run_checks(
+            &[
+                "y := x + 1",
+                "x := 2",
+                "f(x) := x^2",
+                "f(1, 2)=",
+                "a ≡ b + 1",
+                "b ≡ c + 1",
+                "c ≡ a * 2",
+                "d := 1",
+                "e := 2",
+                "g(x, y) := x*y",
+                "g(3)=",
+                "max(1, 2)=",
+            ],
+            DisplaySettings::default(),
+        );
+        let related: Vec<_> = outs.iter().map(|o| o.related.clone()).collect();
+        // defined further down; the function called; the rest of the loop; a global below
+        assert_eq!(related[0], [1]);
+        assert_eq!(outs[3].error.as_deref(), Some("f takes 1 argument, but got 2"));
+        assert_eq!(related[3], [2]);
+        assert_eq!(
+            outs[4].error.as_deref(),
+            Some("these global definitions depend on each other in a loop: a ≡ … b, b ≡ … c, c ≡ … a")
+        );
+        assert_eq!(
+            (related[4].clone(), related[5].clone(), related[6].clone()),
+            (vec![5, 6], vec![6, 4], vec![4, 5])
+        );
+        assert_eq!(outs[10].error.as_deref(), Some("g takes 2 arguments, but got 1"));
+        assert_eq!(related[10], [9]);
+        // a built-in of the same name as nothing of yours is untouched
+        assert_eq!(outs[11].error, None);
+        assert!(related[1].is_empty() && related[2].is_empty());
     }
 
     #[test]

@@ -722,4 +722,7 @@ export default {
   "{name}: {file} is not in this document; its tables are read when the worksheet is opened with {file} in the same folder":
     "{name}: {file} no está en este documento; sus tablas se leen al abrir la hoja de cálculo con {file} en la misma carpeta",
   "{name}: {range} is not a cell range like A4:G20": "{name}: {range} no es un rango de celdas como A4:G20",
+  ", but got ": ", pero obtuvo ",
+  "these global definitions depend on each other in a loop: {text}":
+    "estas definiciones globales dependen unas de otras en un ciclo: {text}",
 } satisfies EngineTranslation;
