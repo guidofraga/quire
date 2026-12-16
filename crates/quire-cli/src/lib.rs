@@ -6,6 +6,8 @@ use quire_doc::Results;
 use quire_eval::{Env, Interp, MathInput, Outcome, Quantity, Scope, Value, Worksheet};
 pub use quire_service::{Evaluated, evaluate};
 
+pub mod csv;
+
 /// A bundle as `quire eval` and `quire check` open it: like the editor, a document stored with
 /// the earlier rule (`2T` was the unit under a variable T) computes as it did.
 pub fn load(path: impl AsRef<std::path::Path>) -> Result<quire_doc::Bundle, quire_doc::DocError> {
