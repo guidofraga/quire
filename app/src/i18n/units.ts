@@ -30,6 +30,16 @@ export interface UnitNames {
     cubed: string;
     fourth: string;
   };
+  /**
+   * How a unit's name is made plural when it is read aloud (`54 kilonewtons metro`): its first word
+   * (before a space or a hyphen) takes the first ending in `endings` that fits, and the words in
+   * `agree` that follow it agree with it. A name in `same` stays as it is.
+   */
+  plural: {
+    endings: [ending: string, plural: string][];
+    agree: string[];
+    same: string[];
+  };
 }
 
 /** The SI prefixes' English words, longest first so `deca` is not read as `deci`… (db.rs `PREFIXES`). */
@@ -163,3 +173,15 @@ export function quantityIn(en: string, loc: string): string {
 
 /** What a unit measures, in the interface's language. */
 export const quantityName = (en: string): string => quantityIn(en, locale());
+
+/** A unit's name, as `unitNameWith` says it, made plural with `c`'s rules (`metro cuadrado` → `metros cuadrados`). */
+export function pluralWith(name: string, c: UnitNames): string {
+  const { endings, agree, same } = c.plural;
+  if (same.some((w) => name === w || name.endsWith(w))) return name;
+  const word = (w: string) => {
+    const [ending, plural] = endings.find(([e]) => w.endsWith(e)) ?? ["", ""];
+    return w.slice(0, w.length - ending.length) + plural;
+  };
+  const [first, ...rest] = name.split(/(?=[ -])/);
+  return [word(first), ...rest.map((w) => (agree.includes(w.slice(1)) ? w[0] + word(w.slice(1)) : w))].join("");
+}

@@ -259,4 +259,19 @@ export default {
     cubed: "{0} ao cubo",
     fourth: "{0} à quarta potência",
   },
+  plural: {
+    endings: [
+      ["ão", "ões"],
+      ["mês", "meses"],
+      ["mol", "mols"],
+      ["al", "ais"],
+      ["r", "res"],
+      ["s", "s"],
+      ["x", "x"],
+      ["z", "z"],
+      ["", "s"],
+    ],
+    agree: ["quadrado", "quadrada", "cúbico", "cúbica", "náutica", "curta"],
+    same: ["por cento", "por mil", "psi", "ksi"],
+  },
 } satisfies UnitNames;

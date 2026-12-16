@@ -1,6 +1,12 @@
 // Math in words, for screen readers: `M := q*L^2/8 =` reads "M is defined as q times
 // L squared over 8, equals 54 kilonewton metres". The rendered MathML is hidden from
 // assistive technology and this is read instead, so every engine reads it the same way.
+//
+// The words are the interface's language (#11): each phrase is a message (`speech.*` in
+// i18n/locales) with the parts put in, so a language orders them its own way ("x al cuadrado",
+// "integral de f d x desde 0 hasta 1"). Unit names come from i18n/units.ts.
+import { type Key, locale, t } from "./i18n";
+import { pluralWith, unitCatalogs, unitNameWith } from "./i18n/units";
 import type { BinaryOp, CmpOp, Expr } from "./types";
 
 const GREEK: Record<string, string> = {
@@ -34,15 +40,17 @@ const GREEK: Record<string, string> = {
   ω: "omega",
 };
 
+const greek = (ch: string) => t(`speech.greek.${GREEK[ch]}` as Key);
+
 /** `σ.max` → "sigma max", `Δ` → "capital delta", `ħ` → "h bar". */
 export function spokenName(name: string): string {
   const word = (s: string) =>
     [...s]
       .map((ch) => {
-        if (GREEK[ch]) return ` ${GREEK[ch]} `;
+        if (GREEK[ch]) return ` ${greek(ch)} `;
         const lower = ch.toLowerCase();
-        if (lower !== ch && GREEK[lower]) return ` capital ${GREEK[lower]} `;
-        if (ch === "ħ") return " h bar ";
+        if (lower !== ch && GREEK[lower]) return ` ${t("speech.capital", { letter: greek(lower) })} `;
+        if (ch === "ħ") return ` ${t("speech.hBar")} `;
         if (ch === "_" || ch === ".") return " ";
         return ch;
       })
@@ -56,7 +64,7 @@ export function spokenName(name: string): string {
 // Units
 // ---------------------------------------------------------------------------
 
-/** Whole unit names: symbol → [singular, plural]. */
+/** Whole unit names in English: symbol → [singular, plural]. */
 const UNIT_WORDS: Record<string, [string, string]> = {
   in: ["inch", "inches"],
   ft: ["foot", "feet"],
@@ -126,8 +134,8 @@ const PREFIX: Record<string, string> = {
   T: "tera",
 };
 
-/** `kN` → "kilonewton(s)"; an unknown symbol is read as it is. */
-export function unitWord(symbol: string, plural = false): string {
+/** `kN` → "kilonewton(s)" in English; an unknown symbol is read as it is. */
+function englishWord(symbol: string, plural = false): string {
   const pick = (w: [string, string]) => w[plural ? 1 : 0];
   if (UNIT_WORDS[symbol]) return pick(UNIT_WORDS[symbol]);
   if (SI_BASE[symbol]) return pick(SI_BASE[symbol]);
@@ -139,27 +147,59 @@ export function unitWord(symbol: string, plural = false): string {
   return symbol;
 }
 
+/** The engine's names (i18n/units.ts reads those) where they differ from the words above. */
+const ENGINE_NAME: Record<string, string> = {
+  "Δ°C": "degree Celsius (difference)",
+  atm: "standard atmosphere",
+};
+
+/**
+ * `kN` → "kilonewton(s)" in the interface's language; an unknown symbol is read as it is. Another
+ * language says the engine's English name with its own grammar and makes it plural by its own
+ * rules: "kilonewtons", "pulgadas cuadradas".
+ */
+export function unitWord(symbol: string, plural = false): string {
+  const c = unitCatalogs()[locale()];
+  if (!c) return englishWord(symbol, plural);
+  const en = ENGINE_NAME[symbol] ?? englishWord(symbol);
+  const name = unitNameWith(en, c);
+  if (name === null) return symbol;
+  return plural ? pluralWith(name, c) : name;
+}
+
+/**
+ * Which unit of `kN·m` is plural: English says the last (54 kilonewton metres), Spanish and
+ * Portuguese the first, the head of the name (54 kilonewtons metro).
+ */
+const pluralFirst = () => !!unitCatalogs()[locale()];
+
 // ---------------------------------------------------------------------------
 // Expressions
 // ---------------------------------------------------------------------------
 
-const CMP: Record<CmpOp, string> = {
-  Eq: "is equal to",
-  Ne: "is not equal to",
-  Lt: "is less than",
-  Le: "is less than or equal to",
-  Gt: "is greater than",
-  Ge: "is greater than or equal to",
+const CMP: Record<CmpOp, Key> = {
+  Eq: "speech.eq",
+  Ne: "speech.ne",
+  Lt: "speech.lt",
+  Le: "speech.le",
+  Gt: "speech.gt",
+  Ge: "speech.ge",
 };
 
-const BIN: Partial<Record<BinaryOp, string>> = {
-  Add: "plus",
-  Sub: "minus",
-  PlusMinus: "plus or minus",
-  Mod: "mod",
-  And: "and",
-  Or: "or",
-  Mul: "times",
+const BIN: Partial<Record<BinaryOp, Key>> = {
+  Add: "speech.plus",
+  Sub: "speech.minus",
+  PlusMinus: "speech.plusMinus",
+  Mod: "speech.mod",
+  And: "speech.and",
+  Or: "speech.or",
+};
+
+const UNARY: Record<string, Key> = {
+  Neg: "speech.minus",
+  Pos: "speech.plus",
+  PlusMinus: "speech.plusMinus",
+  Not: "speech.not",
 };
 
 interface Ctx {
@@ -189,14 +229,15 @@ function quantity(e: Expr, cx: Ctx): boolean {
   return e.t === "Binary" && (e.c[0] === "Mul" || e.c[0] === "Juxt") && e.c[1].t === "Num" && unitsOnly(e.c[2], cx);
 }
 
-function power(b: Expr, cx: Ctx): string {
+/** `x` raised to `b`: "x squared", "x to the power n". */
+function power(x: string, b: Expr, cx: Ctx): string {
   const n = unparen(b);
-  if (n.t === "Num" && n.c === "2") return "squared";
-  if (n.t === "Num" && n.c === "3") return "cubed";
-  return `to the power ${say(n, cx)}`;
+  if (n.t === "Num" && n.c === "2") return t("speech.squared", { x });
+  if (n.t === "Num" && n.c === "3") return t("speech.cubed", { x });
+  return t("speech.power", { x, n: say(n, cx) });
 }
 
-/** Units in words; `plural` makes the last unit of the numerator plural (54 kilonewton metres). */
+/** Units in words; `plural` makes a unit of the numerator plural (54 kilonewton metres). */
 function sayUnits(e: Expr, cx: Ctx, plural: boolean): string {
   switch (e.t) {
     case "Unit":
@@ -208,12 +249,17 @@ function sayUnits(e: Expr, cx: Ctx, plural: boolean): string {
       const [op, a, b] = e.c;
       if (op === "Pow") {
         const n = unparen(b);
-        if (n.t === "Unary" && n.c[0] === "Neg")
-          return `per ${sayUnits(a, cx, false)}${n.c[1].t === "Num" && n.c[1].c === "1" ? "" : ` ${power(n.c[1], cx)}`}`;
-        return `${sayUnits(a, cx, plural)} ${power(b, cx)}`;
+        if (n.t === "Unary" && n.c[0] === "Neg") {
+          const unit = sayUnits(a, cx, false);
+          return t("speech.perUnit", {
+            unit: n.c[1].t === "Num" && n.c[1].c === "1" ? unit : power(unit, n.c[1], cx),
+          });
+        }
+        return power(sayUnits(a, cx, plural), b, cx);
       }
-      if (op === "Div") return `${sayUnits(a, cx, plural)} per ${sayUnits(b, cx, false)}`;
-      return `${sayUnits(a, cx, false)} ${sayUnits(b, cx, plural)}`;
+      if (op === "Div") return t("speech.per", { a: sayUnits(a, cx, plural), b: sayUnits(b, cx, false) });
+      const first = pluralFirst();
+      return `${sayUnits(a, cx, first && plural)} ${sayUnits(b, cx, !first && plural)}`;
     }
     default:
       return say(e, cx);
@@ -224,7 +270,10 @@ const isOne = (s: string) => /^[+-]?1(\.0*)?$/.test(s);
 
 function sayNum(n: string): string {
   // 1.5*10^3 and 1.5e3 read as numbers, not letters
-  return n.replace(/^-/, "minus ").replace(/e([+-]?\d+)$/i, (_, x: string) => ` times 10 to the ${x}`);
+  const abs = n.replace(/^-/, "");
+  const m = abs.match(/^(.*)e([+-]?\d+)$/i);
+  const said = m ? t("speech.scientific", { x: m[1], n: m[2] }) : abs;
+  return abs === n ? said : `${t("speech.minus")} ${said}`;
 }
 
 function binary(op: BinaryOp, a: Expr, b: Expr, cx: Ctx): string {
@@ -243,61 +292,71 @@ function binary(op: BinaryOp, a: Expr, b: Expr, cx: Ctx): string {
       if (unitsOnly(b, cx) && !unitsOnly(a, cx))
         return `${say(a, cx)} ${sayUnits(b, cx, !(a.t === "Num" && isOne(a.c)))}`;
       if (op === "Juxt") return `${say(a, cx)} ${say(b, cx)}`;
-      return `${say(a, cx)} times ${say(b, cx)}`;
+      return t("speech.times", { a: say(a, cx), b: say(b, cx) });
     case "Div":
       if (unitsOnly(a, cx) && unitsOnly(b, cx)) return sayUnits({ t: "Binary", c: [op, a, b] }, cx, true);
       // 12 kN/m, 9.81 m/s^2: "per", not a fraction
-      if (unitsOnly(b, cx) && quantity(a, cx)) return `${say(a, cx)} per ${sayUnits(b, cx, false)}`;
-      return `${say(a, cx)} over ${say(b, cx)}`;
+      if (unitsOnly(b, cx) && quantity(a, cx)) return t("speech.per", { a: say(a, cx), b: sayUnits(b, cx, false) });
+      return t("speech.over", { a: say(a, cx), b: say(b, cx) });
     case "Pow":
-      return `${say(a, cx)} ${power(b, cx)}`;
+      return power(say(a, cx), b, cx);
     default:
-      return `${say(a, cx)} ${BIN[op] ?? op} ${say(b, cx)}`;
+      return `${say(a, cx)} ${BIN[op] ? t(BIN[op]) : op} ${say(b, cx)}`;
   }
 }
 
 function call(name: string, args: Expr[], cx: Ctx): string {
   // SMath's program constructs, read as the steps they are
-  if (name === "block") return `block: ${args.map((e, i) => (i === 0 ? "first " : "") + say(e, cx)).join("; then ")}`;
+  if (name === "block")
+    return t("speech.block", {
+      steps: args.map((e, i) => t(i === 0 ? "speech.first" : "speech.then", { x: say(e, cx) })).join("; "),
+    });
   if (name === "if" && (args.length === 2 || args.length === 3)) {
-    return `if ${say(args[0], cx)}, then ${say(args[1], cx)}${args.length === 3 ? `, otherwise ${say(args[2], cx)}` : ""}`;
+    const [cond, then] = [say(args[0], cx), say(args[1], cx)];
+    return args.length === 3
+      ? t("speech.ifElse", { cond, then, else: say(args[2], cx) })
+      : t("speech.if", { cond, then });
   }
   if (name === "for" && args.length === 3)
-    return `for each ${say(args[0], cx)} in ${say(args[1], cx)}, do ${say(args[2], cx)}`;
+    return t("speech.forEach", { var: say(args[0], cx), range: say(args[1], cx), body: say(args[2], cx) });
   if (name === "for" && args.length === 4) {
-    return `for ${say(args[0], cx)}, while ${say(args[1], cx)}, step ${say(args[2], cx)}, do ${say(args[3], cx)}`;
+    const [start, cond, step, body] = args.map((e) => say(e, cx));
+    return t("speech.for", { start, cond, step, body });
   }
-  if (name === "while" && args.length === 2) return `while ${say(args[0], cx)}, do ${say(args[1], cx)}`;
+  if (name === "while" && args.length === 2)
+    return t("speech.while", { cond: say(args[0], cx), body: say(args[1], cx) });
   if (name === "sys" && args.length >= 3)
-    return `system of ${args
-      .slice(0, -2)
-      .map((e) => say(e, cx))
-      .join(", ")}`;
+    return t("speech.system", {
+      equations: args
+        .slice(0, -2)
+        .map((e) => say(e, cx))
+        .join(", "),
+    });
   const [x, y, z, w] = args.map((e) => say(unparen(e), cx));
   switch (`${name}/${args.length}`) {
     case "sqrt/1":
-      return `square root of ${x}`;
+      return t("speech.sqrt", { x });
     case "root/2":
-      return `root ${y} of ${x}`;
+      return t("speech.root", { x, n: y });
     case "abs/1":
-      return `absolute value of ${x}`;
+      return t("speech.abs", { x });
     case "sum/4":
-      return `sum over ${y} from ${z} to ${w} of ${x}`;
+      return t("speech.sum", { x, i: y, from: z, to: w });
     case "prod/4":
     case "product/4":
-      return `product over ${y} from ${z} to ${w} of ${x}`;
+      return t("speech.product", { x, i: y, from: z, to: w });
     case "int/4":
-      return `integral from ${z} to ${w} of ${x} d ${y}`;
+      return t("speech.integral", { x, v: y, from: z, to: w });
     case "int/2":
-      return `integral of ${x} d ${y}`;
+      return t("speech.antiderivative", { x, v: y });
     case "diff/2":
-      return `derivative of ${x} with respect to ${y}`;
+      return t("speech.derivative", { x, v: y });
     case "diff/3":
-      return `derivative number ${z} of ${x} with respect to ${y}`;
+      return t("speech.derivativeN", { x, v: y, n: z });
     case "lim/3":
-      return `limit as ${y} approaches ${z} of ${x}`;
+      return t("speech.limit", { x, v: y, to: z });
   }
-  return `${spokenName(name)} of (${args.map((e) => say(e, cx)).join(", ")})`;
+  return t("speech.call", { f: spokenName(name), args: args.map((e) => say(e, cx)).join(", ") });
 }
 
 function say(e: Expr, cx: Ctx): string {
@@ -313,33 +372,36 @@ function say(e: Expr, cx: Ctx): string {
     case "Str":
       return `"${e.c}"`;
     case "Placeholder":
-      return "blank";
+      return t("speech.blank");
     case "Paren":
       return `(${say(e.c, cx)})`;
     case "Unary": {
       const [op, x] = e.c;
-      return `${{ Neg: "minus", Pos: "plus", PlusMinus: "plus or minus", Not: "not" }[op]} ${say(x, cx)}`;
+      return `${t(UNARY[op])} ${say(x, cx)}`;
     }
     case "Factorial":
-      return `${say(e.c, cx)} factorial`;
+      return t("speech.factorial", { x: say(e.c, cx) });
     case "Binary":
       return binary(e.c[0], e.c[1], e.c[2], cx);
     case "Compare":
-      return [say(e.c[0], cx), ...e.c[1].map(([op, x]) => `${CMP[op]} ${say(x, cx)}`)].join(" ");
+      return [say(e.c[0], cx), ...e.c[1].map(([op, x]) => `${t(CMP[op])} ${say(x, cx)}`)].join(" ");
     case "Call":
       return call(e.c[0], e.c[1], cx);
     case "Index":
-      return `${say(e.c[0], cx)} sub ${e.c[1].map((x) => say(x, cx)).join(", ")}`;
+      return t("speech.sub", { x: say(e.c[0], cx), i: e.c[1].map((x) => say(x, cx)).join(", ") });
     case "Matrix": {
       const rows = e.c;
       const cols = rows[0]?.length ?? 0;
       const body = rows.map((r) => r.map((x) => say(x, cx)).join(", ")).join("; ");
-      return `matrix, ${rows.length} by ${cols}: ${body}`;
+      return t("speech.matrix", { rows: String(rows.length), cols: String(cols), body });
     }
     case "Range":
-      return `${say(e.c[0], cx)} to ${say(e.c[1], cx)}`;
+      return t("speech.range", { from: say(e.c[0], cx), to: say(e.c[1], cx) });
     case "Define":
-      return `${say(e.c.lhs, cx)} ${e.c.global ? "is defined everywhere as" : "is defined as"} ${say(e.c.rhs, cx)}`;
+      return t(e.c.global ? "speech.defineGlobal" : "speech.define", {
+        name: say(e.c.lhs, cx),
+        value: say(e.c.rhs, cx),
+      });
   }
 }
 
@@ -361,7 +423,7 @@ export function spokenMath(
   if (!result) return text;
   // the result's own unit names are units even where the input had none
   const rcx: Ctx = { units: new Set([...units, ...unitNames(result)]), constants: cx.constants };
-  return `${text}, ${symbolic ? "gives" : "equals"} ${say(result, rcx)}`;
+  return t(symbolic ? "speech.gives" : "speech.equals", { text, result: say(result, rcx) });
 }
 
 /**
@@ -383,9 +445,13 @@ export function spokenLine(
   if (mode === "formula") return say(input, cx);
   if (result && mode === "result") return said(result);
   if (result && mode === "name-result")
-    return input.t === "Define" ? `${say(input.c.lhs, cx)} equals ${said(result)}` : said(result);
-  if (result && substituted && mode === "substituted" && !symbolic)
-    return `${say(input, cx)}, equals ${said(substituted)}, equals ${said(result)}`;
+    return input.t === "Define"
+      ? t("speech.nameEquals", { name: say(input.c.lhs, cx), result: said(result) })
+      : said(result);
+  if (result && substituted && mode === "substituted" && !symbolic) {
+    const text = t("speech.equals", { text: say(input, cx), result: said(substituted) });
+    return t("speech.equals", { text, result: said(result) });
+  }
   return spokenMath(input, result, units, constants, symbolic);
 }
 

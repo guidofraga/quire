@@ -184,7 +184,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | File | What lives there |
 |---|---|
 | `a11y.ts` | `useModal` (focus traps), `arrowFocus`, F6 between panes, `announce` for the live region. |
-| `speech.ts`, `describe.ts` | Math in words; a region in a sentence. |
+| `speech.ts`, `describe.ts` | Math in words; a region in a sentence. Both in the interface's language (`speech.*`, `describe.*` in `i18n/locales`). |
 
 **Styling.** Everything is in `styles.css`: design tokens on `:root` with dark values under `prefers-color-scheme: dark` (blocks add their own dark overrides where needed), then one block per part of the window (toolbar, canvas, regions, format bar, inspector, sidebar…), the accessibility block (high contrast) and the motion block at the end. Section headers (`/* ==== notebook sidebar */`) make it searchable.
 
