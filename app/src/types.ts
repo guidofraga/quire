@@ -32,6 +32,8 @@ export interface RegionView {
   resultText: string | null;
   /** Pass or fail of a line that is only a comparison, with or without `=`. */
   check?: boolean;
+  /** For a check, how much of its limit it uses (`0.87`); shown when the document asks for it. */
+  utilisation?: number;
   error: string | null;
   syntaxError: boolean;
   /** Plain names that mean units in this region (`2 m`). */

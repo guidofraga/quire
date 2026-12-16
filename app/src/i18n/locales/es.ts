@@ -766,6 +766,7 @@ export default {
     "inspector.off": "desactivado",
     "inspector.trailingZeros": "Conservar ceros finales (2.50)",
     "inspector.groupDigits": "Agrupar dígitos (12 500)",
+    "inspector.showUtilisation": "Mostrar cuánto de su límite usa cada comprobación (87%)",
     "inspector.smathNames": "Unidades escritas con comilla ('m es una unidad, m una variable)",
     "inspector.numbering": "Numeración",
     "inspector.numberHeadings": "Numerar títulos (1, 1.1, 1.1.1)",
@@ -1644,6 +1645,7 @@ export default {
     // a region described for screen readers (describe.ts)
     "describe.math": "Fórmula: {words}",
     "describe.checkPasses": "{words}, la comprobación se cumple",
+    "describe.utilisation": "{text}, {percent} del límite",
     "describe.checkFails": "{words}, la comprobación no se cumple",
     "describe.error": "{text}. Error: {error}",
     "describe.solve": {

@@ -57,6 +57,9 @@ pub struct Outcome {
     /// Whether a line that is only a comparison holds, with or without `=` (a design check).
     /// SMath shows nothing for such a line, so documents in its marked mode never have one.
     pub check: Option<bool>,
+    /// For a check `a ≤ b` (or `<`), `a/b`; for `a ≥ b`, `b/a`: how much of the limit is used,
+    /// 1 at the limit. None when the sides aren't two numbers of one kind or the limit is 0.
+    pub utilisation: Option<f64>,
     pub error: Option<String>,
     /// Plain names in this region that mean units (`2 m`), for display.
     pub units: Vec<String>,
@@ -103,6 +106,7 @@ impl Outcome {
             value: None,
             shown: None,
             check: None,
+            utilisation: None,
             error: None,
             units: Vec::new(),
             constants: Vec::new(),
@@ -1261,6 +1265,22 @@ impl Worksheet {
         })
     }
 
+    /// How much of its limit a check `l op r` uses (see [`Outcome::utilisation`]).
+    fn utilisation(&mut self, l: &Expr, op: quire_ast::CmpOp, r: &Expr) -> Option<f64> {
+        use quire_ast::CmpOp;
+        let (Ok(Value::Num(a)), Ok(Value::Num(b))) = (self.eval(l), self.eval(r)) else { return None };
+        if a.dim != b.dim {
+            return None;
+        }
+        let (used, limit) = match op {
+            CmpOp::Lt | CmpOp::Le => (a.v, b.v),
+            CmpOp::Gt | CmpOp::Ge => (b.v, a.v),
+            CmpOp::Eq | CmpOp::Ne => return None,
+        };
+        let ratio = used / limit;
+        (limit != 0.0 && ratio.is_finite() && ratio >= 0.0).then_some(ratio)
+    }
+
     fn bind(&mut self, key: String, b: Binding) {
         Rc::make_mut(&mut self.globals).insert(key, b);
     }
@@ -1313,6 +1333,12 @@ impl Worksheet {
                     && let Value::Num(q) = &v
                 {
                     out.check = Some(q.v != 0.0);
+                }
+                if let Expr::Compare(l, rest) = e
+                    && out.error.is_none()
+                    && let [(op, r)] = rest.as_slice()
+                {
+                    out.utilisation = self.utilisation(l, *op, r);
                 }
                 out.value = Some(v);
                 if let (Some(name), Expr::Define { lhs, .. }) = (&out.defines, e)
@@ -1659,6 +1685,32 @@ mod tests {
         let checks: Vec<_> = outs.iter().map(|o| o.check).collect();
         assert_eq!(checks, [None, Some(true), Some(false), Some(false), Some(true), None, None]);
         assert_eq!(shown_at(&outs, 1), None, "only the badge, no value");
+    }
+
+    #[test]
+    fn a_check_says_how_much_of_its_limit_it_uses() {
+        let outs = run_checks(
+            &[
+                "M := 52.2 kN*m",
+                "M <= 60 kN*m",
+                "60 kN*m >= M",
+                "M < 50000 N*m",
+                "0 < 5 < 1",
+                "M == 60 kN*m",
+                "M <= 0 kN*m",
+                "-M <= 60 kN*m",
+                "M <= 60 kN*m =",
+                "ok := M <= 60 kN*m",
+            ],
+            DisplaySettings::default(),
+        );
+        let used: Vec<_> =
+            outs.iter().map(|o| o.utilisation.map(|u| (u * 1000.0).round() / 1000.0)).collect();
+        assert_eq!(
+            used,
+            [None, Some(0.87), Some(0.87), Some(1.044), None, None, None, None, Some(0.87), None],
+            "a chain, ==, a zero limit and sides of opposite sign have none"
+        );
     }
 
     #[test]

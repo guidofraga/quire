@@ -15,6 +15,8 @@ const UNIT_COLOR: &str = "1D5FA8";
 const CONSTANT_COLOR: &str = "7C3AED";
 pub const PASS_COLOR: &str = "1A7F37";
 pub const FAIL_COLOR: &str = "C62828";
+/// A check at 90% of its limit or more (`.utilisation.near` in styles.css).
+pub const NEAR_COLOR: &str = "9A6700";
 const MATH_FONT: &str = "Cambria Math";
 
 /// What the math of one region needs besides its tree: how its names resolved, and the reader's

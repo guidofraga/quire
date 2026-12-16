@@ -597,6 +597,9 @@ pub struct RegionView {
     /// Pass or fail of a line that is only a comparison, shown with or without `=`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<bool>,
+    /// For a check, how much of its limit it uses (`0.87`); shown when the document asks for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utilisation: Option<f64>,
     pub error: Option<String>,
     pub syntax_error: bool,
     /// Plain names that mean units here (`2 m`), drawn as units.
@@ -1270,6 +1273,7 @@ pub fn report(doc_json: &Json) -> Result<Report> {
                 result: None,
                 result_text: None,
                 check: None,
+                utilisation: None,
                 error: o.error.clone(),
                 syntax_error: false,
                 units: o.units.clone(),
@@ -1305,6 +1309,7 @@ pub fn report(doc_json: &Json) -> Result<Report> {
                 result: None,
                 result_text: None,
                 check: None,
+                utilisation: None,
                 error: o.error.clone(),
                 syntax_error: false,
                 units: o.units.clone(),
@@ -1366,6 +1371,7 @@ pub fn report(doc_json: &Json) -> Result<Report> {
                 result: None,
                 result_text: None,
                 check: None,
+                utilisation: None,
                 error: o.error.clone(),
                 syntax_error: false,
                 units: o.units.clone(),
@@ -1397,6 +1403,7 @@ pub fn report(doc_json: &Json) -> Result<Report> {
             result: o.shown.as_deref().and_then(|s| parse(s).ok()),
             result_text: o.shown.clone(),
             check: o.check,
+            utilisation: o.utilisation,
             error: o.error.clone(),
             syntax_error,
             units: o.units.clone(),

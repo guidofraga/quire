@@ -1,6 +1,6 @@
 // What a region says, in a sentence, for screen readers: spoken when the keyboard selects
 // it, and read in place of the typeset math.
-import { isComparison, mathCheck } from "./checks";
+import { isComparison, mathCheck, shownUtilisation, utilisationText } from "./checks";
 import { t } from "./i18n";
 import { unitName } from "./i18n/units";
 import type { NameMarks } from "./math";
@@ -60,9 +60,11 @@ export function mathWords(id: string, withError = true): string {
       )
     : (r.expr ?? "");
   const judged = check === null ? words : t(check ? "describe.checkPasses" : "describe.checkFails", { words });
+  const u = check === null ? undefined : shownUtilisation(id);
+  const used = u === undefined ? judged : t("describe.utilisation", { text: judged, percent: utilisationText(u) });
   const marks = nameMarks(v);
   const notes = [marks.defines?.title, ...(marks.units?.values() ?? [])].filter(Boolean).map((n) => `. ${n}`);
-  const text = `${judged}${notes.join("")}`;
+  const text = `${used}${notes.join("")}`;
   return withError && v?.error ? t("describe.error", { text, error: v.error }) : text;
 }
 

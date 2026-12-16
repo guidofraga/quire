@@ -742,6 +742,7 @@ export default {
     "inspector.off": "desligado",
     "inspector.trailingZeros": "Manter zeros à direita (2.50)",
     "inspector.groupDigits": "Agrupar dígitos (12 500)",
+    "inspector.showUtilisation": "Mostrar quanto do limite cada verificação usa (87%)",
     "inspector.smathNames": "Unidades escritas com aspa ('m é uma unidade, m uma variável)",
     "inspector.numbering": "Numeração",
     "inspector.numberHeadings": "Numerar títulos (1, 1.1, 1.1.1)",
@@ -1594,6 +1595,7 @@ export default {
     // a region described for screen readers (describe.ts)
     "describe.math": "Fórmula: {words}",
     "describe.checkPasses": "{words}, a verificação passa",
+    "describe.utilisation": "{text}, {percent} do limite",
     "describe.checkFails": "{words}, a verificação falha",
     "describe.error": "{text}. Erro: {error}",
     "describe.solve": { one: "Bloco de solução, {count} restrição", other: "Bloco de solução, {count} restrições" },

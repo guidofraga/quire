@@ -4925,6 +4925,34 @@ a.xref-missing {
   color: #c62828;
 }
 
+/* how much of its limit a check uses (#243): ok, near (90% and up), over */
+.check-badge .utilisation,
+.checks-utilisation {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.checks-utilisation {
+  flex: none;
+  margin: 0 8px 0 4px;
+  font-weight: 600;
+}
+
+.utilisation.ok,
+.checks-utilisation.ok {
+  color: #1a7f37;
+}
+
+.utilisation.near,
+.checks-utilisation.near {
+  color: #9a6700;
+}
+
+.utilisation.over,
+.checks-utilisation.over {
+  color: #c62828;
+}
+
 .math-line.check-pass .res ms,
 .math-line.check-pass .res .str {
   color: #1a7f37;

@@ -89,7 +89,8 @@ A document can also travel in a link: `https://guidofraga.github.io/quire/app/#d
     "units":   { "system": "SI",
                  "prefer": { "force": "kN", "stress": "MPa", "moment": "kN*m" },
                  "marked": false,       // true: units are always written quoted, a bare name is never a unit (§4.3)
-                 "quietNames": ["W"] }  // names whose "read as a unit" note is dismissed (§4.3)
+                 "quietNames": ["W"] }, // names whose "read as a unit" note is dismissed (§4.3)
+    "checks":  { "utilisation": true }  // design checks show how much of their limit they use (§6)
   },
   "units":  { "tf": "1000 'kgf", "crane_load": "1.4 'tonnef" },   // custom unit definitions
   "styles": {
@@ -423,6 +424,8 @@ Reserved in the schema for defining a matrix variable `loads` from a CSV/TSV/JSO
 { "id": "…", "kind": "toc", "at": [0, 54], "of": "headings", "title": "Contents" }
 ```
 `of` is `headings` (table of contents), `figures`, `tables` or `checks` (summary of checks). The entries, numbers and page numbers are computed when the document is drawn and never stored. A heading styled **Title** (`{.title}` before `#`) is neither numbered nor listed.
+
+**Utilisation.** With `settings.checks.utilisation` true, a design check (a math line that is only a comparison) shows how much of its limit it uses after its ✓ or ✗: `a/b` for `a ≤ b` or `a < b`, `b/a` for `a ≥ b` or `a > b`, so 100% is the limit. It is a whole percentage, never 100% for a check under or over its limit, coloured green below 90%, amber from 90% and red over 100%, and the summary of checks shows it too. Checks whose sides aren't two numbers of one kind (a chain like `0 < x < 1`, `==`, a limit of 0, sides of opposite sign) and verdicts in table cells show none. The engine computes it (`utilisation` in a region's result); it is never stored. Readers that don't know the setting ignore it.
 
 ### 4.10 `solve` (solve blocks: Given … find)
 

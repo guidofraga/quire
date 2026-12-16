@@ -37,7 +37,7 @@ use serde_json::Value as Json;
 use crate::{RegionView, Report, Result, ResultDisplay, ServiceError, localized, verdict_of};
 use djot::TextCtx;
 use layout::{Flow, Item};
-use omml::{FAIL_COLOR, MathStyle, PASS_COLOR, Shown};
+use omml::{FAIL_COLOR, MathStyle, NEAR_COLOR, PASS_COLOR, Shown};
 use xml::{NUM, REF, TITLE, TOC, bookmark, emu, esc, half_points, hex_color, length_px, twips};
 
 /// Numbering instances in `numbering.xml`: headings, bullets; ordered lists follow.
@@ -883,6 +883,9 @@ impl<'a> Writer<'a> {
                     content.push_str(&eq);
                     if comparison {
                         content.push_str(&badge(check == Some(true), true));
+                        if let Some(u) = self.utilisation(v) {
+                            content.push_str(&utilisation_run(u));
+                        }
                     }
                 }
                 None => {
@@ -1477,6 +1480,13 @@ impl<'a> Writer<'a> {
         out
     }
 
+    /// A check's utilisation, when the document shows it (`settings.checks.utilisation`, #243).
+    fn utilisation(&self, v: &RegionView) -> Option<f64> {
+        let on =
+            self.doc.settings.extra.get("checks").and_then(|c| c.get("utilisation")).and_then(Json::as_bool);
+        if on == Some(true) { v.utilisation } else { None }
+    }
+
     /// Insert ▸ Summary of Checks: every check with ✓ or ✗, as written now.
     fn checks_list(&mut self, ind: i64, tab: i64) -> Vec<Block> {
         let mut rows: Vec<(String, bool, String)> = Vec::new();
@@ -1497,6 +1507,9 @@ impl<'a> Writer<'a> {
                         &RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() }
                             .text(&format!("  {}", djot::plain(note))),
                     );
+                }
+                if let Some(u) = self.utilisation(v) {
+                    label.push_str(&utilisation_run(u));
                 }
                 rows.push((id.clone(), pass, label));
             }
@@ -1760,6 +1773,33 @@ fn badge(pass: bool, words: bool) -> String {
         (false, false) => "\u{2003}✗",
     };
     rpr.text(text)
+}
+
+/// How much of its limit a check uses, as the page shows it (`utilisationText` in `checks.ts`):
+/// a whole percentage that never reads 100% for a check under its limit, nor for one over it.
+fn utilisation_text(u: f64) -> String {
+    let p = (u * 100.0).round();
+    let p = if u < 1.0 {
+        p.min(99.0)
+    } else if u > 1.0 {
+        p.max(101.0)
+    } else {
+        100.0
+    };
+    format!("{p}%")
+}
+
+/// The utilisation after a check's badge, coloured by how close it is: under 90%, near, over.
+fn utilisation_run(u: f64) -> String {
+    let color = if u > 1.0 {
+        FAIL_COLOR
+    } else if u >= 0.9 {
+        NEAR_COLOR
+    } else {
+        PASS_COLOR
+    };
+    RPr { bold: true, size: Some(17), color: Some(color.into()), ..RPr::default() }
+        .text(&format!("\u{2002}{}", utilisation_text(u)))
 }
 
 fn error_para(e: &str, ind: i64) -> Block {
