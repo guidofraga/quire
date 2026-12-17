@@ -1,7 +1,7 @@
 // File ▸ Export as Word…, against `quire serve`: a browser downloads the file the engine wrote,
 // with the page's plots drawn into it as pictures.
 import { expect, type Page, test } from "@playwright/test";
-import { exportWord, pngSize } from "./docx";
+import { exportWord, pngSize, unzip } from "./docx";
 
 async function beam(page: Page) {
   await page.goto("/");
@@ -47,4 +47,37 @@ test("a 3D plot goes into the Word file as the picture the page draws", async ({
   const [w, h] = pngSize(files.get(pictures[0])!);
   expect(w).toBeGreaterThan(400);
   expect(h).toBeGreaterThan(300);
+});
+
+test("two exports started together each get the print layout to themselves", async ({ page }) => {
+  await beam(page);
+  // how many times the page is laid out for print
+  await page.evaluate(() => {
+    const app = document.querySelector(".app")!;
+    const w = window as unknown as { printLayouts: number };
+    w.printLayouts = 0;
+    let was = false;
+    new MutationObserver(() => {
+      const now = app.classList.contains("printing");
+      if (now && !was) w.printLayouts++;
+      was = now;
+    }).observe(app, { attributes: true, attributeFilter: ["class"] });
+  });
+  const downloads: Promise<import("@playwright/test").Download>[] = [];
+  page.on("download", (d) => downloads.push(Promise.resolve(d)));
+  await page.evaluate(() => {
+    const q = (window as unknown as { __quire: { runCommand: (id: string) => void } }).__quire;
+    q.runCommand("export_docx");
+    q.runCommand("export_docx");
+  });
+  await expect.poll(() => downloads.length, { timeout: 30_000 }).toBe(2);
+  expect(await page.evaluate(() => (window as unknown as { printLayouts: number }).printLayouts)).toBe(2);
+  await expect(page.locator(".app.printing")).toHaveCount(0);
+  const { readFileSync } = await import("node:fs");
+  for (const d of downloads) {
+    const files = unzip(readFileSync((await (await d).path())!));
+    const pictures = [...files.keys()].filter((k) => k.startsWith("word/media/"));
+    expect(pictures).toHaveLength(2);
+    for (const p of pictures) expect(pngSize(files.get(p)!)[0]).toBeGreaterThanOrEqual(900);
+  }
 });

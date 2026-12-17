@@ -2,7 +2,7 @@
 // closing `find(x, y)` or `minerr(x, y)`, as one framed region. Each line is edited like a
 // math region; the engine reports each as `<id>:g<n>`, `<id>:c<n>` and `<id>:f`.
 import { bracketsOf, highlightPair, mathCaret } from "./brackets";
-import { createEffect, createMemo, createSignal, Index, on, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createRoot, createSignal, Index, on, Show, untrack } from "solid-js";
 import { type MathLine, MathEditor } from "./MathEditor";
 import { MathInPlace } from "./MathInPlace";
 import { prefs } from "./settings";
@@ -51,6 +51,20 @@ const findText = (r: Region) =>
 
 /** The line of a block being edited (while the block is `state.editing`). */
 const [active, setActive] = createSignal<({ id: string } & LineRef) | null>(null);
+
+// an edit that ends without being committed (undo, another document) leaves no line behind:
+// the next edit of the block opens on the line clicked, not on the one edited before
+createRoot(() =>
+  createEffect(
+    on(
+      () => state.editing,
+      (id, was) => {
+        if (was && id !== was && active()?.id === was) setActive(null);
+      },
+      { defer: true },
+    ),
+  ),
+);
 
 const isActive = (id: string, l: LineRef) => {
   const a = active();

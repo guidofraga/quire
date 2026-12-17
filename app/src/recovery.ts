@@ -14,14 +14,25 @@ export const RECOVERY_DELAY = 3000;
  */
 export function keepRecovery() {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // one at a time, in order: a copy still being written when the document is saved must not
+  // land after the copy is dropped, and so outlive the save
+  let last: Promise<unknown> = Promise.resolve();
+  let queued = 0;
+  const inTurn = (write: () => Promise<unknown>) => {
+    const go = () =>
+      write()
+        .catch(() => {})
+        .finally(() => queued--);
+    last = queued++ ? last.then(go) : go();
+  };
   // started after the awaits in onMount, so it needs its own reactive root
   createRoot(() =>
     createEffect(
       // edits change the document in place, so `rev` is what says it changed
       on([() => state.rev, () => state.dirty], ([, dirty]) => {
         clearTimeout(timer);
-        if (!dirty) return void api.clearRecovery().catch(() => {});
-        timer = setTimeout(() => void api.saveRecovery(unwrap(state.doc), state.path).catch(() => {}), RECOVERY_DELAY);
+        if (!dirty) return void inTurn(() => api.clearRecovery());
+        timer = setTimeout(() => inTurn(() => api.saveRecovery(unwrap(state.doc), state.path)), RECOVERY_DELAY);
       }),
     ),
   );

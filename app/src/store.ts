@@ -195,7 +195,13 @@ function restore(json: string) {
   if (view) setState("doc", "page", (p) => ({ ...(p ?? {}), view }));
   // a table stays open across undo (its cells are plain data); text editors don't
   const editing = state.editing ? layout().byId.get(state.editing)?.region : undefined;
-  if (editing?.kind !== "table") setState({ editing: null });
+  if (editing?.kind !== "table") {
+    // the edit is over without being committed: nothing of it may join a later one
+    editSnapshot = null;
+    editShift = null;
+    typedUnit = null;
+    setState({ editing: null });
+  }
   touch();
 }
 
@@ -231,15 +237,39 @@ export function redo() {
   }
 }
 
-/** `origin`: where images come from until the first save (a template's file). */
 /** Documents loaded so far: an undo session ends quietly in a document other than its own. */
 let loads = 0;
 
+/**
+ * Which document is open: it changes when another one is loaded, not when this one is edited.
+ * Work that waits (a save, a paste settling) checks it before it touches the document.
+ */
+export const loadCount = () => loads;
+
+let opens = 0;
+
+/**
+ * Opening a document is starting: what this returns says whether it may still be shown, once
+ * read, which it may not when another was asked for or loaded meanwhile. The last one asked
+ * for is shown, whichever is read first.
+ */
+export function startOpen(): () => boolean {
+  const mine = ++opens;
+  const loaded = loads;
+  return () => mine === opens && loaded === loads;
+}
+
+/** `origin`: where images come from until the first save (a template's file). */
 export function loadDoc(doc: Doc, path: string | null, origin: string | null = null) {
   importSettle = null;
   loads++;
   edited = false;
   settled.clear();
+  // nothing of the last document's edit carries over
+  editSnapshot = null;
+  typedUnit = null;
+  leftBox = null;
+  displayQuiet = null;
   // nothing held back from the last document may show in this one
   forgetReport();
   forgetChanges();
@@ -1025,7 +1055,11 @@ export function settleImportedOnOpen() {
   setSettleTick((t) => t + 1);
 }
 
-/** One undo step; the document stays unedited, as it was when opened. */
+/**
+ * Not an undo step: the worksheet is laid out as it was meant to look, which ⌘Z would only
+ * undo into overlapping lines (an area expanded joins the step that expanded it). The document
+ * stays unedited, as it was when opened.
+ */
 function applySettling(changes: Settling) {
   if (!changes.size) return;
   const wasDirty = state.dirty;
@@ -1036,7 +1070,7 @@ function applySettling(changes: Settling) {
       if (c.at) r.at = c.at;
       if (c.height !== undefined) r.height = c.height;
     }
-  });
+  }, false);
   if (!wasDirty) {
     setState({ dirty: false });
     edited = false;

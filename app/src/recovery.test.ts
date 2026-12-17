@@ -21,12 +21,12 @@ describe("crash recovery", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("keeps the latest edits, not only the first", () => {
+  it("keeps the latest edits, not only the first", async () => {
     updateRegion("a", { expr: "x := 2" });
-    vi.advanceTimersByTime(RECOVERY_DELAY);
+    await vi.advanceTimersByTimeAsync(RECOVERY_DELAY);
     expect(kept()).toBe("x := 2");
     updateRegion("a", { expr: "x := 3" });
-    vi.advanceTimersByTime(RECOVERY_DELAY);
+    await vi.advanceTimersByTimeAsync(RECOVERY_DELAY);
     expect(saveRecovery).toHaveBeenCalledTimes(2);
     expect(kept()).toBe("x := 3");
   });
@@ -41,5 +41,20 @@ describe("crash recovery", () => {
     vi.advanceTimersByTime(RECOVERY_DELAY);
     expect(saveRecovery).not.toHaveBeenCalled();
     expect(clearRecovery).toHaveBeenCalled();
+  });
+
+  it("drops the copy only after a copy still being written has landed", async () => {
+    let landed!: () => void;
+    saveRecovery.mockImplementationOnce(() => new Promise((r) => (landed = () => r(null))));
+    updateRegion("a", { expr: "x := 6" });
+    vi.advanceTimersByTime(RECOVERY_DELAY);
+    expect(saveRecovery).toHaveBeenCalledTimes(1);
+    // saved while the copy is on its way
+    markSaved(state.rev);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clearRecovery).not.toHaveBeenCalled();
+    landed();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clearRecovery).toHaveBeenCalledTimes(1);
   });
 });

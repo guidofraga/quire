@@ -94,6 +94,32 @@ test("a copy right after typing has what was typed, before the results catch up"
   for (const release of held) release();
 });
 
+test("a Copy Result that fails leaves the next copy alone", async ({ page }) => {
+  await classicMath(page);
+  await blank(page);
+  await typeLines(page, "M:=2*3=");
+  await expect(regions(page).first()).toContainText(/=6$/);
+  await regions(page).first().click({ button: "right" });
+  // the system refuses the copy
+  await page.evaluate(() => {
+    const d = document as unknown as { execCommand: unknown; realExecCommand: unknown };
+    d.realExecCommand = d.execCommand;
+    d.execCommand = () => {
+      throw new Error("not allowed");
+    };
+  });
+  await page.getByRole("menuitem", { name: "Copy Result" }).click();
+  await expect(page.locator(".toast")).toHaveText("Could not copy");
+  await page.evaluate(() => {
+    const d = document as unknown as { execCommand: unknown; realExecCommand: unknown };
+    d.execCommand = d.realExecCommand;
+  });
+  await page.keyboard.press("ControlOrMeta+a");
+  const data = await copied(page);
+  expect(data["text/plain"]).toBe("M:=2*3 =");
+  expect(JSON.parse(data["application/x-quire-regions"]).regions).toHaveLength(1);
+});
+
 test("pastes regions with their images from another document", async ({ page }) => {
   await blank(page);
   // as another Quire window writes it: only the HTML survived, the image is not in this document

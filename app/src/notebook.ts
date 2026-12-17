@@ -5,7 +5,7 @@ import { batch, createEffect, createRoot, createSignal, on } from "solid-js";
 import { createStore, reconcile, unwrap } from "solid-js/store";
 import { announce } from "./a11y";
 import { api, DOC_EXT } from "./api";
-import { commitEditing, flash, loadDoc, markSaved, revealRegion, setState, state } from "./store";
+import { commitEditing, flash, loadDoc, markSaved, revealRegion, setState, startOpen, state } from "./store";
 import type { Doc } from "./types";
 import { type Key, t } from "./i18n";
 
@@ -236,8 +236,12 @@ function expandTo(rel: string) {
 // ---------------------------------------------------------------------------
 
 const SAVE_DELAY = 600;
+/** A save that failed is tried again by itself, a few times, waiting longer each time. */
+const RETRY_DELAY = 2000;
+const RETRIES = 4;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saving: Promise<void> = Promise.resolve();
+let retries = 0;
 /** The note or section being moved to the Trash right now; nothing may write it back meanwhile. */
 let leaving: string[] = [];
 const isLeaving = (rel: string | null) => !!rel && leaving.some((l) => within(rel, l));
@@ -255,10 +259,31 @@ export function flushSave(): Promise<void> {
   saving = saving
     .then(() => api.save(path, doc, path))
     .then(() => {
+      retries = 0;
       if (state.path === path) markSaved(rev);
     })
-    .catch((e) => flash(t("notebook.couldNotSave", { name: titleOf(rel), error: (e as Error).message })));
+    .catch((e) => {
+      flash(t("notebook.couldNotSave", { name: titleOf(rel), error: (e as Error).message }));
+      // a drive that was busy or away for a moment: the note is still Edited, so try again
+      // rather than wait for the next edit
+      if (retries < RETRIES && state.path === path) {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => void flushSave(), RETRY_DELAY * 2 ** retries++);
+      }
+    });
   return saving;
+}
+
+/**
+ * Save the note before another document takes its place, with what was typed while that one
+ * was being read too: save again until nothing new was typed during the save.
+ */
+export async function flushBeforeLeaving() {
+  let rev = -1;
+  while (nb.current && state.dirty && state.rev !== rev) {
+    rev = state.rev;
+    await flushSave();
+  }
 }
 
 /** Changes to a note in a notebook are saved shortly after you stop. */
@@ -269,6 +294,8 @@ export function installAutosave() {
         () => state.rev,
         () => {
           if (!nb.current || !state.dirty || isLeaving(nb.current)) return;
+          // an edit's own save may be tried again as often as the first
+          retries = 0;
           clearTimeout(saveTimer);
           saveTimer = setTimeout(() => void flushSave(), SAVE_DELAY);
         },
@@ -290,10 +317,14 @@ function call<T>(op: string, args: Record<string, unknown> = {}) {
 }
 
 /** Reread the folder: after a change, or when the window comes back (files changed in Finder). */
+let listing = 0;
 export async function refresh() {
   if (!nb.book) return;
+  // only the listing asked for last is shown: an older one can come back after a newer one
+  const mine = ++listing;
   try {
     const book = await call<Notebook>("list");
+    if (mine !== listing) return;
     setNb("book", reconcile(book, { key: "rel" }));
     // the open note was moved or deleted outside Quire
     if (nb.current && !find(nb.current)) setNb("current", null);
@@ -344,6 +375,7 @@ export async function closeNotebook() {
 /** Open a note of the notebook; `region` scrolls to and selects that region. */
 export async function openNote(rel: string, region?: string | null) {
   if (rel !== nb.current) {
+    const current = startOpen();
     // a table cell being typed is not in the document until the edit ends
     commitEditing();
     await flushSave();
@@ -352,9 +384,15 @@ export async function openNote(rel: string, region?: string | null) {
     try {
       doc = await api.open(path);
     } catch (e) {
+      if (!current()) return;
       flash(t("notebook.couldNotOpen", { name: titleOf(rel), error: (e as Error).message }));
       return void refresh();
     }
+    // another note or document was asked for meanwhile: that one shows
+    if (!current()) return;
+    commitEditing();
+    await flushBeforeLeaving();
+    if (!current()) return;
     loadDoc(doc, path);
     fadeInPage();
     // show the file's name as its title in headers, without counting it as an edit
@@ -425,8 +463,15 @@ function follow(from: string, to: string) {
 }
 
 /** Do a change on disk, then reread the folder. `apply` runs in between, so the open note
- *  already follows a rename or move when the new listing arrives. */
-async function run<T>(what: Key, fn: () => Promise<T>, apply?: (v: T) => void): Promise<T | undefined> {
+ *  already follows a rename or move when the new listing arrives. Changes run one at a time,
+ *  in the order asked for: a name typed and a new section clicked straight after it don't
+ *  cross on disk. */
+function run<T>(what: Key, fn: () => Promise<T>, apply?: (v: T) => void): Promise<T | undefined> {
+  return inTurn(() => runNow(what, fn, apply));
+}
+
+/** `run`, from inside a change that already has its turn (a move, the Trash). */
+async function runNow<T>(what: Key, fn: () => Promise<T>, apply?: (v: T) => void): Promise<T | undefined> {
   try {
     const v = await fn();
     apply?.(v);
@@ -448,17 +493,30 @@ function besideCurrent(): { dir: string; index?: number } {
   return { dir, index: at < 0 ? undefined : at + 1 };
 }
 
+/** Where a new section goes by default: right after the section the open note is in (or after
+ *  the note, at the top level). */
+function besideOpenSection(): { dir: string; index?: number } {
+  const cur = nb.current && find(nb.current) ? nb.current : null;
+  const beside = cur && parentOf(cur) ? parentOf(cur) : cur;
+  const dir = beside ? parentOf(beside) : "";
+  const at = beside ? childrenOf(dir).findIndex((n) => n.rel === beside) : -1;
+  return { dir, index: at < 0 ? undefined : at + 1 };
+}
+
 /** A new note, opened with its name ready to type: in section `dir` at `index` there, or by
  *  default right after the open note. */
 export async function newNote(dir?: string, index?: number) {
   if (!nb.book) return;
-  if (dir === undefined) ({ dir, index } = besideCurrent());
-  const at = dir;
-  const rel = await run("notebook.couldNot.makeNote", () =>
-    call<string>("create_note", { dir: at, ext: DOC_EXT, index }),
-  );
+  // "beside the open note" is worked out when this change has its turn, from the listing as the
+  // changes before it left it (a rename just typed)
+  let at = dir ?? "";
+  const rel = await run("notebook.couldNot.makeNote", () => {
+    const place = dir === undefined ? besideCurrent() : { dir, index };
+    at = place.dir;
+    return call<string>("create_note", { dir: place.dir, ext: DOC_EXT, index: place.index });
+  });
   if (!rel) return;
-  if (dir) setExpanded(dir, true);
+  if (at) setExpanded(at, true);
   await openNote(rel);
   setNb("renaming", rel);
 }
@@ -467,17 +525,15 @@ export async function newNote(dir?: string, index?: number) {
  *  right after the section the open note is in (or after the note, at the top level). */
 export async function newSection(dir?: string, index?: number) {
   if (!nb.book) return;
-  if (dir === undefined) {
-    const cur = nb.current && find(nb.current) ? nb.current : null;
-    const beside = cur && parentOf(cur) ? parentOf(cur) : cur;
-    dir = beside ? parentOf(beside) : "";
-    const at = beside ? childrenOf(dir).findIndex((n) => n.rel === beside) : -1;
-    index = at < 0 ? undefined : at + 1;
-  }
-  const at = dir;
-  const rel = await run("notebook.couldNot.makeSection", () => call<string>("create_section", { dir: at, index }));
+  // where it goes is worked out when this change has its turn, as for a new note
+  let at = dir ?? "";
+  const rel = await run("notebook.couldNot.makeSection", () => {
+    const place = dir === undefined ? besideOpenSection() : { dir, index };
+    at = place.dir;
+    return call<string>("create_section", { dir: place.dir, index: place.index });
+  });
   if (!rel) return;
-  if (dir) setExpanded(dir, true);
+  if (at) setExpanded(at, true);
   setExpanded(rel, true);
   select([rel]);
   setNb("renaming", rel);
@@ -506,12 +562,16 @@ export async function rename(rel: string, name: string) {
   setNb("renaming", null);
   const current = find(rel);
   if (!current || name.trim() === current.name) return;
-  if (nb.current && within(nb.current, rel)) await flushSave();
-  await run(
-    "notebook.couldNot.rename",
-    () => call<string>("rename", { rel, name }),
-    (to) => follow(rel, to),
-  );
+  // its turn is taken now, before the open note is saved: a section asked for while that save
+  // is written comes after the rename, as it was asked for after it
+  await inTurn(async () => {
+    if (nb.current && within(nb.current, rel)) await flushSave();
+    await runNow(
+      "notebook.couldNot.rename",
+      () => call<string>("rename", { rel, name }),
+      (to) => follow(rel, to),
+    );
+  });
 }
 
 /** How to put a move back: each item, where it came from and its place there. */
@@ -534,7 +594,27 @@ const sectionName = (to: string) =>
  * `index` among the items that stay there (the end by default), keeping their order in the
  * sidebar. A section takes everything in it along. The move can be undone (⌘Z in the sidebar).
  */
-export async function moveItems(
+export function moveItems(
+  rels: string[],
+  to: string,
+  index?: number,
+  opts: { undo?: boolean; quiet?: boolean } = {},
+): Promise<string[] | undefined> {
+  return inTurn(() => moveNow(rels, to, index, opts));
+}
+
+/**
+ * Moves, their undoing and trashing one at a time: each works out places from the sidebar as
+ * the one before left it, not as it was when it was asked for (⌘Z twice, a drag during Undo).
+ */
+let busy: Promise<unknown> = Promise.resolve();
+function inTurn<T>(fn: () => Promise<T>): Promise<T> {
+  const done = busy.then(fn);
+  busy = done.catch(() => {});
+  return done;
+}
+
+async function moveNow(
   rels: string[],
   to: string,
   index?: number,
@@ -550,7 +630,7 @@ export async function moveItems(
     index: childrenOf(parentOf(r)).findIndex((n) => n.rel === r),
   }));
   const what = labelOf(items);
-  const moved = await run(
+  const moved = await runNow(
     items.length > 1 ? "notebook.couldNot.moveMany" : "notebook.couldNot.move",
     () => call<string[]>("move_many", { rels: items, to, index }),
     (now) => {
@@ -575,7 +655,9 @@ export async function moveItems(
 }
 
 /** Put the last move back (⌘Z in the sidebar, or Undo on its message). */
-export async function undoMove() {
+export const undoMove = () => inTurn(undoNow);
+
+async function undoNow() {
   const last = undoMoves.pop();
   setLastMove(null);
   if (!last) return false;
@@ -587,7 +669,7 @@ export async function undoMove() {
     for (const it of list) {
       const rel = it.now;
       if (!find(rel)) continue;
-      await moveItems([rel], dir, Math.max(0, it.index), { undo: false, quiet: true });
+      await moveNow([rel], dir, Math.max(0, it.index), { undo: false, quiet: true });
     }
   }
   select(last.items.map((it) => (it.dir ? `${it.dir}/${baseOf(it.now)}` : baseOf(it.now))).filter((r) => find(r)));
@@ -618,6 +700,12 @@ export const trashItem = (rel: string) => trashItems([rel]);
 /** Move several items to the system's Trash. If the open note goes, the note after them opens
  *  (or the one before; a new note when none is left). */
 export async function trashItems(rels: string[]) {
+  // the note to open after is opened once the Trash has finished its turn
+  const then = await inTurn(() => trashNow(rels));
+  if (then) await then();
+}
+
+async function trashNow(rels: string[]): Promise<(() => Promise<unknown>) | undefined> {
   const items = topmost(rels);
   if (!items.length) return;
   const holdsCurrent = !!nb.current && items.some((r) => within(nb.current!, r));
@@ -642,7 +730,7 @@ export async function trashItems(rels: string[]) {
     setState({ dirty: false });
   }
   let trashed = 0;
-  const ok = await run("notebook.couldNot.trash", async () => {
+  const ok = await runNow("notebook.couldNot.trash", async () => {
     for (const rel of items) {
       await call("trash", { rel });
       trashed++;
@@ -666,8 +754,7 @@ export async function trashItems(rels: string[]) {
   flash(ok ? t("notebook.trashed", { names }) : t("notebook.trashedSome", { trashed, count: items.length }));
   if (holdsCurrent && (ok || currentGone)) {
     setNb("current", null);
-    if (next) await openNote(next);
-    else await newNote("");
+    return next ? () => openNote(next) : () => newNote("");
   }
 }
 

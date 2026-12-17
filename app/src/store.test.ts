@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { continuedLabel } from "./labels";
 import { pageGeom, SHEET_GAP } from "./pages";
 import {
@@ -42,7 +42,9 @@ import {
   pushBelow,
   scheduleGrowth,
   setHeights,
+  startOpen,
   setWidths,
+  settleImportedOnOpen,
   settleRegions,
   startEditing,
   state,
@@ -281,6 +283,68 @@ describe("opening another document", () => {
     // and the new document's own errors are not held back as if still typing
     showReport(report(view("b", "z is wrong")));
     expect(state.views.b.error).toBe("z is wrong");
+  });
+});
+
+describe("an edit that ends without being committed", () => {
+  const shown = (id: string, y: number, expr: string): Region => ({ ...math(id, y, expr), show: "value" });
+
+  it("leaves nothing of itself for the next document", () => {
+    loadDoc(doc([shown("a", 0, "x")]), null);
+    startEditing("a");
+    setLive("a", "x = m");
+    // another document opens while the line is being typed
+    loadDoc(doc([shown("a", 0, "y")]), null);
+    startEditing("a");
+    commitEditing();
+    expect(state.doc.regions[0].display).toBeUndefined();
+    expect(state.dirty).toBe(false);
+  });
+
+  it("leaves nothing of itself after undo", () => {
+    loadDoc(doc([shown("a", 0, "x")]), null);
+    updateRegion("a", { note: "check" });
+    startEditing("a");
+    setLive("a", "x = m");
+    undo();
+    expect(state.editing).toBe(null);
+    startEditing("a");
+    commitEditing();
+    expect(state.doc.regions[0].display).toBeUndefined();
+  });
+});
+
+describe("opening documents one after another", () => {
+  it("shows the last one asked for", () => {
+    loadDoc(doc([]), null);
+    const first = startOpen();
+    const second = startOpen();
+    expect(first()).toBe(false);
+    expect(second()).toBe(true);
+  });
+
+  it("drops an open once another document was loaded meanwhile", () => {
+    loadDoc(doc([]), null);
+    const open = startOpen();
+    loadDoc(doc([math("n", 0, "n := 1")]), null);
+    expect(open()).toBe(false);
+  });
+});
+
+describe("laying out an imported worksheet", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("is not an undo step, and leaves the document unedited", async () => {
+    loadDoc(doc([text("r", 0, "r"), text("q", 20, "q")]), null);
+    setWidths({ r: 100, q: 100 });
+    setHeights({ r: 40, q: 30 });
+    settleImportedOnOpen();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(state.doc.regions[1].at).toEqual([0, 54]);
+    expect(state.dirty).toBe(false);
+    undo();
+    expect(state.doc.regions[1].at).toEqual([0, 54]);
   });
 });
 
