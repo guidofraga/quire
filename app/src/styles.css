@@ -7080,10 +7080,12 @@ body.resizing-sidebar {
 }
 
 /* the regions a selected line's error is about (#239): a faint outline, as a trace marks them */
+/* a line its error comes from: seen at a glance at 100 %, in both themes (3:1 against the page) */
 .region.related {
-  outline: 1.5px dashed color-mix(in srgb, var(--error, #c62828) 55%, transparent);
+  outline: 2px dashed var(--error-ink, #c62828);
   outline-offset: 2px;
   border-radius: 3px;
+  background-color: color-mix(in srgb, var(--error-ink, #c62828) 7%, transparent);
 }
 
 @media print {
