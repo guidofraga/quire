@@ -1,8 +1,18 @@
 // The welcome screen at launch: a blank document, recent documents and templates, each
 // template with a miniature of its first page.
 import { guardUnsaved, newNotebookDialog, openNotebookDialog } from "./Sidebar";
-import { createResource, createSignal, For, type JSX, onCleanup, onMount, Show } from "solid-js";
-import { arrowFocus, useModal } from "./a11y";
+import {
+  createEffect,
+  createResource,
+  createRoot,
+  createSignal,
+  For,
+  type JSX,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
+import { arrowFocus, modalsOpen, useModal } from "./a11y";
 import { api, isMac, isWeb, type TemplateInfo } from "./api";
 import { Icon, type IconName } from "./icons";
 import logoUrl from "./assets/logo-mark.png";
@@ -17,7 +27,21 @@ import { phone } from "./phone";
 import { t as tr } from "./i18n";
 import type { Doc } from "./types";
 
-export const [welcomeOpen, setWelcomeOpen] = createSignal(false);
+const [wanted, setWanted] = createSignal(false);
+const [showing, setShowing] = createSignal(false);
+/** Whether the Welcome screen is showing. */
+export const welcomeOpen = showing;
+/**
+ * Show the Welcome screen, or take it away. It shows at launch, so it never covers a dialog
+ * opened before it (⌘, pressed as Quire starts): it waits until that one is closed.
+ */
+export const setWelcomeOpen = (open: boolean) => setWanted(open);
+createRoot(() =>
+  createEffect(() => {
+    if (!wanted()) setShowing(false);
+    else if (!showing() && modalsOpen() === 0) setShowing(true);
+  }),
+);
 
 /** How many templates the Welcome screen lists before "All templates…". */
 const WELCOME_TEMPLATES = 5;

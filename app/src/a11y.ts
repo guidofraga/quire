@@ -55,7 +55,12 @@ export function focusables(root: ParentNode): HTMLElement[] {
  * A modal dialog: focus moves into it, Tab and ⇧Tab stay inside, and when it closes
  * focus goes back to where it was. Call while the dialog's component is set up.
  */
+/** How many modal dialogs are open: one that opens by itself (the Welcome screen) waits for them. */
+export const [modalsOpen, setModalsOpen] = createSignal(0);
+
 export function useModal(root: () => HTMLElement | undefined) {
+  setModalsOpen((n) => n + 1);
+  onCleanup(() => setModalsOpen((n) => n - 1));
   const previous = document.activeElement as HTMLElement | null;
   const onKey = (e: KeyboardEvent) => {
     const el = root();
