@@ -285,6 +285,10 @@ Everything the linear editor does keeps working, by the same keys.
 | `x:=5=kN/m` | `x≔5 = \frac{kN}{m‸}` | `x := 5 = kN/m` |  |
 | `x:=5={⌫}` | `x≔5‸` | `x := 5` |  |
 | `a==b` | `a=b‸` | `a == b` | A second `=` right after the first makes the comparison `==` where the first was typed. |
+| `a={⌫}=` | `a = ‸` | `a =` | Only right after: a key between them, and `=` shows the result again. |
+| `a=m=` | `a = m‸` | `a = m` |  |
+| `x:{⌫}=` | `x = ‸` | `x =` | An `=` after `:` is swallowed only right after it, too. |
+| `x:{←}{→}=` | `x≔ = ‸` | `x := ? =` |  |
 | `a=b` | `a = b‸` | `a = b` | As in the linear box, what follows `=` is the unit to show the result in. |
 | `a<=b` | `a≤b‸` | `a ≤ b` | `<=` `>=` `!=` become `≤ ≥ ≠`. |
 | `a>=b` | `a≥b‸` | `a ≥ b` |  |

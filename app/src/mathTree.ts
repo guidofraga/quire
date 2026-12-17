@@ -657,6 +657,13 @@ class Ed {
     forEachRow(this.line, (r) => delete r.born);
   }
 
+  /** Any key but a typed character ends what the last character began (a space, `:`, `=`). */
+  endModes() {
+    this.space = false;
+    this.assign = false;
+    this.beforeShow = undefined;
+  }
+
   /**
    * An `if` whose else holds only another `if` is one chain (`else if`), as reopening its text
    * would build it: the inner `if`'s slots join the outer's. The caret stays where it was drawn.
@@ -694,6 +701,8 @@ class Ed {
     ch = ({ "·": "*", "⋅": "*", "×": "*", "−": "-", "÷": "/", "≔": ":" } as Record<string, string>)[ch] ?? ch;
     const assign = this.assign;
     this.assign = false;
+    const beforeShow = this.beforeShow;
+    this.beforeShow = undefined;
     this.effect = undefined;
 
     const sel = selection(this.state());
@@ -769,7 +778,7 @@ class Ed {
       case "~":
         return this.put(gl("≡"));
       case "=":
-        return this.equals(assign, literal);
+        return this.equals(assign, literal, beforeShow);
       case "<":
       case ">":
         if (
@@ -1308,7 +1317,7 @@ class Ed {
    * an `=` right after `:` (typed as `:=`) is swallowed; a second `=` makes the comparison `==`
    * where the first was typed; in a constraint, `=` is the equation sign.
    */
-  equals(assign: boolean, literal: boolean) {
+  equals(assign: boolean, literal: boolean, beforeShow?: { line: Line; caret: Pos }) {
     const p = glyph(this.prev());
     const swap = { "<": "≤", ">": "≥", "!": "≠" }[p ?? ""];
     if (swap) {
@@ -1317,10 +1326,9 @@ class Ed {
     }
     if (assign) return;
     if (p === "==") return;
-    if (this.beforeShow) {
-      this.line = this.beforeShow.line;
-      this.caret = { ...this.beforeShow.caret };
-      this.beforeShow = undefined;
+    if (beforeShow) {
+      this.line = beforeShow.line;
+      this.caret = { ...beforeShow.caret };
       this.re();
       return this.put(gl("=="));
     }
@@ -2301,13 +2309,12 @@ export interface KeyOptions {
 export function key(s: EditState, k: string, opts: KeyOptions = {}): EditState {
   const e = new Ed(s);
   e.effect = undefined;
+  if ([...k].length !== 1) e.endModes();
   switch (k) {
     case "Backspace":
-      e.space = false;
       e.backspace();
       break;
     case "Delete":
-      e.space = false;
       e.del();
       break;
     case "ArrowLeft":
@@ -2328,7 +2335,6 @@ export function key(s: EditState, k: string, opts: KeyOptions = {}): EditState {
     case "Home":
     case "End": {
       e.clearBorn();
-      e.space = false;
       const to = k === "Home" ? { row: e.line.main.id, i: 0 } : endOf(e.line);
       if (opts.shift) e.anchor ??= { ...e.caret };
       else e.anchor = null;
@@ -2374,6 +2380,7 @@ export function paste(s: EditState, text: string): EditState {
 /** Inserts a gallery template (`sqrt(?)`, `[?, ?; ?, ?]`) and puts the caret in its first slot. */
 export function insertTemplate(s: EditState, template: string): EditState {
   const e = new Ed(s);
+  e.endModes();
   const sel = selection(s);
   if (sel) e.cut(sel);
   e.insertTemplate(template);
@@ -2385,6 +2392,7 @@ export function wrapIn(s: EditState, how: "sqrt" | "abs" | "root" | "(" | "[" | 
   const sel = selection(s);
   if (!sel && how.length === 1) return key(s, how);
   const e = new Ed(s);
+  e.endModes();
   e.wrap(sel ?? { row: s.caret.row, from: s.caret.i, to: s.caret.i }, how);
   return e.done(s);
 }
@@ -2392,6 +2400,7 @@ export function wrapIn(s: EditState, how: "sqrt" | "abs" | "root" | "(" | "[" | 
 /** Ctrl+.: show the result symbolically (`→`). */
 export function symbolic(s: EditState): EditState {
   const e = new Ed(s);
+  e.endModes();
   e.symbolic();
   return e.done(s);
 }
@@ -2416,7 +2425,7 @@ export function greek(s: EditState): EditState {
 export function setCaret(s: EditState, pos: Pos, shift = false): EditState {
   const e = new Ed(s);
   e.clearBorn();
-  e.space = false;
+  e.endModes();
   if (shift) e.anchor ??= { ...e.caret };
   else e.anchor = null;
   if (e.w.has(pos.row)) e.caret = { ...pos };

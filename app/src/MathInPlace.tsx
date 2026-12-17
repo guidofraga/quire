@@ -17,6 +17,7 @@ import {
   hideCompletions,
   type Item,
   kindWord,
+  type ListOwner,
   openList,
   showCompletions,
 } from "./Completion";
@@ -52,7 +53,8 @@ import {
   type Pos,
   type Row,
 } from "./mathTree";
-import { editNext, looksLikeProse, type MathLine, setInPlace } from "./MathEditor";
+import { editNext, endInPlace, type InPlace, looksLikeProse, type MathLine, setInPlace } from "./MathEditor";
+import { stepRegion } from "./nav";
 import { edgeKey, type Exit, exitOf, type Start } from "./inlineMath";
 import {
   cycleOrder,
@@ -85,8 +87,11 @@ import {
   state,
 } from "./store";
 
-/** Where the caret goes in the next formula opened by leaving this one with an arrow. */
-let entry: "start" | "end" | null = null;
+/**
+ * Where the caret goes in the next formula opened by leaving this one with an arrow, and which
+ * formula that is (`to`): any other that opens next starts as a click or a Tab starts it.
+ */
+let entry: { at: "start" | "end"; to: string } | null = null;
 
 const POPULAR = ["alpha", "beta", "gamma", "delta", "Delta", "theta", "lambda", "mu", "sigma", "omega", "phi", "sqrt"]
   .map((n) => exact(n))
@@ -294,8 +299,12 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
   /** Off the formula's edge: the next line of the block or the next region, with the caret where it came in. */
   const leave = (dir: "left" | "right" | "up" | "down") => {
     const by = dir === "right" || dir === "down" ? 1 : -1;
-    entry = by > 0 ? "start" : "end";
+    const at = by > 0 ? "start" : "end";
+    // another line of the same block, or the next region
+    entry = inline ? null : { at, to: owner };
     if (props.line?.onTab(by)) return;
+    const next = stepRegion(owner, by);
+    entry = next ? { at, to: next } : null;
     editNext(owner, by);
     if (state.editing === owner) entry = null;
   };
@@ -791,8 +800,11 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
   const replaceName = (here: NameHere, insert: string) => {
     s = paste(selectRange(s, here.row, here.from, here.to), insert);
     rewriting = true;
-    changed();
-    rewriting = false;
+    try {
+      changed();
+    } finally {
+      rewriting = false;
+    }
   };
   let rewriting = false;
 
@@ -843,6 +855,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
       false,
       "symbols",
       top,
+      lists,
     );
   };
 
@@ -866,6 +879,15 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
   let nameTimer: ReturnType<typeof setTimeout> | undefined;
   let nameGen = 0;
   onCleanup(() => clearTimeout(nameTimer));
+  /** The lists this editor opens: closed with Escape or by leaving, the ones still being looked up stay closed. */
+  const lists: ListOwner = {
+    cancel: () => {
+      nameGen++;
+      showGen++;
+      clearTimeout(nameTimer);
+      clearTimeout(showTimer);
+    },
+  };
 
   /** The meanings of the name at the caret: asked for (Ctrl+Space), or by themselves after two letters. */
   const nameList = (typing: boolean, ask = false) => {
@@ -920,7 +942,8 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
         return;
       }
       const [x, y, top] = listPoint();
-      showCompletions(x, y, items, (item) => replaceName(nameHere() ?? here, item.insert), !asked, "names", top);
+      const pick = (item: Item) => replaceName(nameHere() ?? here, item.insert);
+      showCompletions(x, y, items, pick, !asked, "names", top, lists);
       if (toSay) announceFirst();
       toSay = false;
     };
@@ -1005,6 +1028,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
         true,
         "units",
         top,
+        lists,
       );
     };
     if (!typed) return open(choices);
@@ -1035,6 +1059,13 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
   // ---- keys ----
 
   let composing = false;
+  /** A composition ends: at its end, or cut short by the focus leaving. */
+  const endComposing = () => {
+    composing = false;
+    sink.classList.remove("composing");
+    sink.style.width = "";
+    caretEl.style.visibility = "";
+  };
 
   const onKeyDown = (e: KeyboardEvent) => {
     e.stopPropagation();
@@ -1165,6 +1196,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     s = setCaret(s, p, true);
     changed({ record: true });
   };
+  // a drag ends when the button comes up, or the system takes the pointer away
   const onPointerUp = () => {
     dragging = false;
   };
@@ -1204,18 +1236,22 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     host.addEventListener("pointerdown", onPointerDown);
     host.addEventListener("pointermove", onPointerMove);
     host.addEventListener("pointerup", onPointerUp);
+    host.addEventListener("pointercancel", onPointerUp);
+    host.addEventListener("lostpointercapture", onPointerUp);
     host.addEventListener("dblclick", onDblClick);
     onCleanup(() => {
       host.removeEventListener("pointerdown", onPointerDown);
       host.removeEventListener("pointermove", onPointerMove);
       host.removeEventListener("pointerup", onPointerUp);
+      host.removeEventListener("pointercancel", onPointerUp);
+      host.removeEventListener("lostpointercapture", onPointerUp);
       host.removeEventListener("dblclick", onDblClick);
     });
     draw();
     // where the click that opened it landed, or where the arrow came in, or the first □
     const click = inline ? (Array.isArray(inline.start) ? inline.start : null) : editClickPoint;
     const at = click ? hit(click[0], click[1]) : null;
-    const from = inline ? (inline.start === "hole" ? null : inline.start) : entry;
+    const from = inline ? (inline.start === "hole" ? null : inline.start) : entry?.to === owner ? entry.at : null;
     if (!inline) entry = null;
     if (at) s = setCaret(s, at);
     else if (from === "start") s = key(s, "Home");
@@ -1225,17 +1261,19 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     draw();
     lastPlace = placeWords(s, { units: [], constants: [] })?.key ?? "";
     sink.focus({ preventScroll: true });
-    setInPlace({ type, insert, undo: travel });
+    setInPlace(me);
     forgetMeanings(viewId);
     traceName();
     inline?.bind({ reload, focus: () => sink.focus({ preventScroll: true }) });
     // Backspace into the formula from the text after it: its last character goes
     if (inline?.then) press(inline.then);
   });
+  const me: InPlace = { type, insert: (template) => insert(template), undo: travel };
   onCleanup(() => {
-    setInPlace(null);
+    endInPlace(me);
     setCaretName(null);
-    hideCompletions();
+    lists.cancel();
+    hideCompletions(lists);
   });
 
   // a new result, or what the names mean, from the engine: drawn as it comes
@@ -1278,9 +1316,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
           caretEl.style.visibility = "hidden";
         }}
         onCompositionEnd={() => {
-          composing = false;
-          sink.classList.remove("composing");
-          caretEl.style.visibility = "";
+          endComposing();
           takeText();
         }}
         onInput={(e) => {
@@ -1325,6 +1361,12 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
           changed();
         }}
         onBlur={(e) => {
+          if (composing) {
+            // what was being composed is dropped, as the field it was typed in empties
+            endComposing();
+            sink.value = "";
+          }
+          lists.cancel();
           hideCompletions();
           setCaretName(null);
           caretEl.style.display = "none";

@@ -19,6 +19,11 @@ export type Item = Sym & {
 /** `symbols`: `\name`; `units`: the units after `=`; `names`: what a name can mean. */
 export type ListKind = "symbols" | "units" | "names";
 
+/** The editor that opened the list: Escape tells it to drop the lists it is still looking up. */
+export interface ListOwner {
+  cancel(): void;
+}
+
 interface Popup {
   x: number;
   y: number;
@@ -31,6 +36,7 @@ interface Popup {
   /** A suggestion the user didn't ask for: Enter keeps finishing the line unless they moved through the list. */
   soft?: boolean;
   touched?: boolean;
+  by?: ListOwner;
 }
 
 const [popup, setPopup] = createSignal<Popup | null>(null);
@@ -49,24 +55,31 @@ export function showCompletions(
   soft = false,
   list: ListKind = soft ? "units" : "symbols",
   top?: number,
+  by?: ListOwner,
 ) {
   if (!items.length) return hideCompletions();
   const prev = popup();
+  // the same list again keeps the row chosen with the arrows, if that row is still in it
   const same = prev && prev.soft === soft && prev.list === list;
+  const was = same && prev.touched ? prev.items[prev.index] : undefined;
+  const at = was ? items.findIndex((it) => it.insert === was.insert && it.name === was.name) : -1;
   setPopup({
     x,
     y,
     top,
     items,
-    index: same ? Math.min(prev.index, items.length - 1) : 0,
+    index: Math.max(0, at),
     pick,
     list,
     soft,
-    touched: same ? prev.touched : false,
+    touched: at >= 0,
+    by,
   });
 }
 
-export function hideCompletions() {
+/** Closes the list; with `by`, only if that editor opened it. */
+export function hideCompletions(by?: ListOwner) {
+  if (by && popup()?.by !== by) return;
   setPopup(null);
 }
 
@@ -120,6 +133,7 @@ export function completionKey(e: KeyboardEvent): boolean {
     return true;
   }
   if (e.key === "Escape") {
+    p.by?.cancel();
     hideCompletions();
     return true;
   }
