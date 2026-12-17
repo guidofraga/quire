@@ -12,5 +12,6 @@ For people working on Quire. Start with [CONTRIBUTING.md](../CONTRIBUTING.md) to
 | [05 — Testing](05-testing.md) | You are adding or fixing tests, or one is flaky |
 | [06 — Releasing](06-releasing.md) | You are shipping a version (maintainers) |
 | [07 — Editing math in 2D](07-math-editing.md) | You change what a key does in a formula: the structural editor's rules, one table per key |
+| [08 — Linear math syntax](08-math-syntax.md) | You read or write the math in `expr` fields: the grammar, precedence, name resolution, built-in functions and canonical form |
 
 Keep these pages true: a change that moves code, adds a convention or changes a process updates the page that describes it in the same commit.

@@ -234,7 +234,9 @@ Only math regions take a display. Inline math in text is drawn as typed: its wor
 
 **Earlier versions** keep `display.mode` and `settings.display.mode` as unknown keys and draw formula and result, as every version has; a file never shows less to an older reader. They ignore `hideInput` too.
 
-### 4.3 Quire linear math syntax (summary; full grammar in P1)
+### 4.3 Quire linear math syntax (summary)
+
+This table is a quick summary. The normative definition, with the full grammar, precedence, name resolution, built-in functions and canonical form, is [08 — Linear math syntax](08-math-syntax.md).
 
 Designed so that **(1)** a human can read and edit it in a diff, **(2)** it round-trips losslessly with the 2D editor AST, and **(3)** every SMath construct maps onto it (verified on 1,335 regions, §8).
 

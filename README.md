@@ -149,7 +149,7 @@ How it all fits together: [docs/03-code-map.md](docs/03-code-map.md).
 
 ## Contributing
 
-Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the checks to run and how pull requests work, and [docs/](docs/README.md) has the architecture, file format, guidelines, testing and releasing.
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the checks to run and how pull requests work, and [docs/](docs/README.md) has the architecture, file format, math syntax, guidelines, testing and releasing.
 
 ## Support
 

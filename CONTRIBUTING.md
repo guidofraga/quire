@@ -22,7 +22,7 @@ If something here is unclear or out of date, fixing it is a welcome first contri
 | `crates/quire-web` | The engine compiled to WebAssembly, for the web version |
 | `crates/quire-cli` | The `quire` command, and `quire serve` for UI work in a browser |
 | `app/` | The desktop app: SolidJS front end in `app/src`, Tauri shell in `app/src-tauri`, Playwright tests in `app/e2e` |
-| `docs/` | Architecture, file format, code map, guidelines, testing, releasing |
+| `docs/` | Architecture, file format, math syntax, code map, guidelines, testing, releasing |
 | `schema/` | JSON Schema for `document.json` |
 | `tools/` | Build scripts for the bundled `QuireMath` and `QuireText` fonts |
 
