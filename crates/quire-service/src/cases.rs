@@ -299,8 +299,39 @@ fn number(s: &str) -> String {
 }
 
 /// Linear syntax without unit marks: `54 'kN*'m` → `54 kN*m`.
+/// An expression as the user types it, for a column header: units without their quote, and a
+/// literal subscript with `_` as it is typed (`M_Ed <= 60 kN*m`), not the dot the math stores.
+/// A dot in a number (`2.5`), a range (`a..b`) or a string stays.
 fn plain(s: &str) -> String {
-    s.replace('\'', "")
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    let (mut in_name, mut in_string) = (false, false);
+    while let Some(c) = chars.next() {
+        if in_string {
+            in_string = c != '"';
+            out.push(c);
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                in_name = false;
+                out.push(c);
+            }
+            '\'' => in_name = false,
+            '.' if in_name && chars.peek().is_some_and(|n| n.is_alphanumeric()) => out.push('_'),
+            _ => {
+                // a name starts with a letter and goes on with letters, digits, `_` and primes
+                in_name = if in_name {
+                    c.is_alphanumeric() || matches!(c, '_' | '′' | '″' | '‴')
+                } else {
+                    c.is_alphabetic()
+                };
+                out.push(c);
+            }
+        }
+    }
+    out
 }
 
 fn find_mut<'a>(regions: &'a mut [Region], id: &str) -> Option<&'a mut Region> {
@@ -317,6 +348,16 @@ fn find_mut<'a>(regions: &'a mut [Region], id: &str) -> Option<&'a mut Region> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn headers_read_as_typed() {
+        use super::plain;
+        assert_eq!(plain("M.Ed <= 60 'kN*'m"), "M_Ed <= 60 kN*m");
+        assert_eq!(plain("σ.Ed.max/f.yd <= 1"), "σ_Ed_max/f_yd <= 1");
+        assert_eq!(plain("x2.a + 2.5 + b..c"), "x2_a + 2.5 + b..c");
+        assert_eq!(plain("check(a.b, \"n.a\")"), "check(a_b, \"n.a\")");
+        assert_eq!(plain("τ′.xy < 1.2 'MPa"), "τ′_xy < 1.2 MPa");
+    }
+
     use super::*;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -356,7 +397,7 @@ mod tests {
         let show = [Show::parse("M_Ed"), Show::parse("M_Ed in kN*m")];
         let r = run_cases(&mut doc, &strings(&["q", "L"]), &cases, &show)?;
         assert_eq!(r.header[..4], strings(&["q", "L", "M_Ed", "M_Ed (kN*m)"]));
-        assert_eq!(r.header[4], "M.Ed <= 60 kN*m");
+        assert_eq!(r.header[4], "M_Ed <= 60 kN*m");
         assert_eq!(r.rows[0][2..5], strings(&["54 kN*m", "54", "pass"]));
         assert_eq!(r.rows[1][2..5], strings(&["80 kN*m", "80", "fail"]));
         // an empty value keeps the document's: q stays 12 kN/m
