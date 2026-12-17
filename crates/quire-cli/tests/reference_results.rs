@@ -10,7 +10,7 @@ use quire_cli::{Verdict, compare, evaluate};
 
 fn mismatches(bundle: &quire_doc::Bundle) -> Result<(usize, Vec<String>), String> {
     let ev = evaluate(&bundle.document);
-    let results = bundle.results.as_ref().ok_or("bundle has no results.json")?;
+    let results = bundle.expected().ok_or("bundle has no reference.json or results.json")?;
     let rows = compare(results, &ev);
     let wrong = rows
         .iter()

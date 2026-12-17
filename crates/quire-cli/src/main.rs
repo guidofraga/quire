@@ -20,7 +20,8 @@ usage:
                                   variable names, then their values: 6 m, 12 kN/m) and write a CSV
                                   of the inputs, the variables shown (--show \"M, sigma in MPa\"),
                                   and each design check; exit 1 when a check fails
-  quire check <doc.quire>         compare results with the bundle's results.json (exit 1 on mismatch)
+  quire check <doc.quire>         compare results with the bundle's reference.json, or else its
+                                  results.json (exit 1 on mismatch)
   quire fmt --check <path>...     verify every expression round-trips through the parser
   quire calc <expr> [--in <unit>] [--decimals <n>]
                                   evaluate one expression, e.g. quire calc \"2 'm + 30 'cm\" --in mm
@@ -226,8 +227,12 @@ fn cmd_cases(path: &str, opts: &[String]) -> CmdResult {
 
 fn cmd_check(path: &str) -> CmdResult {
     let bundle = load(path)?;
-    let Some(results) = &bundle.results else {
-        return Err(format!("{} has no results.json to check against", bundle.path.display()).into());
+    let Some(results) = bundle.expected() else {
+        return Err(format!(
+            "{} has no reference.json or results.json to check against",
+            bundle.path.display()
+        )
+        .into());
     };
     let ev = evaluate(&bundle.document);
     let rows = compare(results, &ev);
@@ -362,7 +367,7 @@ fn cmd_calc(args: &[String]) -> CmdResult {
 }
 
 /// `quire import <file.sm> [out.quire]`: convert an SMath worksheet into a bundle, with the
-/// results SMath cached in `results.json` for `quire check`.
+/// results SMath cached in `reference.json` for `quire check`.
 fn cmd_import(args: &[String]) -> CmdResult {
     let src = PathBuf::from(args.first().ok_or("usage: quire import <file.sm> [out.quire]")?);
     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or("the file has no name")?;
@@ -415,7 +420,7 @@ fn cmd_export(input: &str, output: &str) -> CmdResult {
     Ok(true)
 }
 
-/// Writes `document.json`, `results.json` (only when SMath cached results) and the assets.
+/// Writes `document.json`, `reference.json` (only when SMath cached results) and the assets.
 /// An asset whose path is not a bundle asset name is skipped; the returned warnings say so.
 fn write_import(imported: &Imported, out: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     std::fs::create_dir_all(out)?;
@@ -427,7 +432,7 @@ fn write_import(imported: &Imported, out: &Path) -> Result<Vec<String>, Box<dyn 
             "producer": "SMath Studio (imported)",
             "results": imported.results,
         });
-        std::fs::write(out.join("results.json"), quire_service::canonical::to_string(&results))?;
+        std::fs::write(out.join("reference.json"), quire_service::canonical::to_string(&results))?;
     }
     let mut skipped = Vec::new();
     for asset in &imported.assets {

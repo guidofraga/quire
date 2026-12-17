@@ -1,7 +1,7 @@
 //! SMath Studio worksheet (`.sm`, XML) importer.
 //!
 //! [`convert`] turns the XML text of a `.sm` file into a Quire document
-//! (`document.json`), the results SMath cached in it (`results.json`, the regression
+//! (`document.json`), the results SMath cached in it (`reference.json`, the regression
 //! oracle) and the binaries it embeds. Imported documents set `settings.units.marked`:
 //! as in SMath, a bare name is always a variable, never a unit or a constant.
 //!
@@ -42,7 +42,7 @@ pub struct Asset {
 pub struct Imported {
     /// The `document.json` value.
     pub document: Json,
-    /// Results SMath cached, keyed by region id: the `results` member of `results.json`
+    /// Results SMath cached, keyed by region id: the `results` member of `reference.json`
     /// (the writer wraps it as `{"format": "quire-results/1", "producer": "SMath Studio
     /// (imported)", "results": …}`, and writes no file when it is empty). An empty object
     /// when none.

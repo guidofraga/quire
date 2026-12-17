@@ -86,7 +86,7 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 | | `convert.rs` | The importer proper: settings, metadata, page model, and every region kind. |
 | | `math.rs` | SMath's RPN math tokens → AST → Quire's linear syntax. |
 | | `text.rs` | SMath's XHTML-like paragraphs → Djot. |
-| `quire-cli` | `main.rs`, `lib.rs`, `csv.rs` | `quire calc`, `quire eval` (with `--cases`/`--set`/`--show`, a batch run: `csv.rs` reads and writes its CSV), `quire fmt --check`, `quire check` (compare with `results.json`), `quire import <file.sm> [out.quire]`, `quire export <doc> <out.docx>`. |
+| `quire-cli` | `main.rs`, `lib.rs`, `csv.rs` | `quire calc`, `quire eval` (with `--cases`/`--set`/`--show`, a batch run: `csv.rs` reads and writes its CSV), `quire fmt --check`, `quire check` (compare with `reference.json`), `quire import <file.sm> [out.quire]`, `quire export <doc> <out.docx>`. |
 | | `serve.rs` | `quire serve`: the service over `127.0.0.1` for UI work. Development only; it checks the Host header and a custom request header. |
 | | `tests/` | Fixtures with independently known results; see [05-testing.md](05-testing.md). |
 

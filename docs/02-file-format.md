@@ -21,7 +21,8 @@
 ```
 Report.quire/                 ← a directory; on macOS registered as a document *package*
 ├── document.json             ← the source of truth (canonical JSON, §5)
-├── results.json              ← OPTIONAL cached results (§6)
+├── results.json              ← the results it showed when saved (§6)
+├── reference.json            ← OPTIONAL results worked out elsewhere, to check against (§6)
 └── assets/
     ├── 3a41c07be2d95f18.png  ← name = first 16 hex chars of SHA-256 of the bytes
     └── e027afbe9d4229fa.png
@@ -522,7 +523,7 @@ Every writer (the app, the CLI, the importer) **must** produce byte-identical ou
 
 The importer already obeys these rules. Converting the same `.sm` twice gives byte-identical output (verified).
 
-## 6. `results.json` (optional)
+## 6. `results.json` and `reference.json`
 
 ```json
 {
@@ -534,10 +535,11 @@ The importer already obeys these rules. Converting the same `.sm` twice gives by
   }
 }
 ```
-- Keyed by region `id`. Values are in linear syntax, in the region's display unit.
-- **Commit it when you want calculation review in pull requests.** A diff that shows `"FU.diag": "0.83"` → `"0.91"` is exactly what a checking engineer wants to see. Add it to `.gitignore` for quieter history.
-- Lets a viewer (web, Quick Look) display a document without running the engine.
-- The importer fills it from SMath's own cached results, which makes imported reports a regression oracle: the Quire engine must reproduce them.
+- **`results.json`** holds every result the document shows, keyed by region `id`. Values are in linear syntax, in the region's display unit, exactly as shown. The app writes it on every save, from the document being saved, so it never describes an older version: a document that shows no result has no `results.json`. The `producer` is `quire` and the version that wrote it.
+- So the file says what it computes on its own: a reader without Quire, a viewer (web, Quick Look) or a script can show the answers without running the engine.
+- **Commit it when you want calculation review in pull requests.** A diff that shows `"FU.diag": "0.83"` → `"0.91"` is exactly what a checking engineer wants to see. Add `*.quire/results.json` to `.gitignore` for quieter history; nothing reads it back when the document opens.
+- **`reference.json`** has the same shape, with results worked out elsewhere: SMath's cached results from `quire import`, a hand calculation, another program. Quire never writes over it, and keeps it when a document is saved, or saved as another file. `quire check` compares the engine against it, which makes imported reports a regression oracle: the Quire engine must reproduce them.
+- Bundles written before 0.13.2 may keep such results in `results.json`. A `results.json` whose `producer` isn't `quire` is read as the reference, and the first save moves it to `reference.json`.
 
 ## 7. Versioning & compatibility
 

@@ -1567,8 +1567,8 @@ impl Drop for TempDir {
     }
 }
 
-/// Write `document.json` canonically (regions sorted, fixed key order).
-/// Other bundle files (assets, results.json) are left untouched.
+/// Write `document.json` canonically (regions sorted, fixed key order), and beside it
+/// `results.json` with the results as they are now (see [`write_results`]).
 ///
 /// `from` is the bundle the document was opened from: on Save As its images are
 /// copied along. Images inserted since opening are written from the staging area.
@@ -1591,9 +1591,6 @@ pub fn save(path: &Path, doc: &Json, from: Option<&Path>) -> Result<()> {
     let from = unpacked.as_ref().map(|t| t.0.as_path()).or(from);
     if quire_doc::is_single_file(path) {
         let work = TempDir::new("save")?;
-        if let Some(results) = from.map(|f| bundle_dir(f).join("results.json")).filter(|p| p.is_file()) {
-            std::fs::copy(results, work.0.join("results.json"))?;
-        }
         write_bundle(&work.0, doc, from)?;
         quire_doc::pack(&work.0, path)?;
         return Ok(());
@@ -1608,6 +1605,77 @@ fn write_bundle(dir: &Path, doc: &Json, from: Option<&Path>) -> Result<()> {
     let tmp = dir.join(".document.json.tmp");
     std::fs::write(&tmp, canonical_text(doc))?;
     std::fs::rename(&tmp, dir.join("document.json"))?;
+    write_results(&dir, doc, from.map(bundle_dir).as_deref())
+}
+
+/// What `results.json` says made it when Quire wrote it: `quire 0.13.1`.
+fn results_producer() -> String {
+    format!("quire {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Whether results were worked out by something other than Quire (SMath, by hand, another
+/// program): those are a reference to check Quire against, never replaced by Quire's own.
+fn is_reference(results: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(results) else { return false };
+    let producer = serde_json::from_str::<Json>(&text)
+        .ok()
+        .and_then(|j| j.get("producer").and_then(Json::as_str).map(str::to_lowercase));
+    !producer.is_some_and(|p| p == "quire" || p.starts_with("quire "))
+}
+
+/// The reference results in bundle `dir`: `reference.json`, or a `results.json` that Quire
+/// didn't write (bundles from before references had their own file).
+fn reference_in(dir: &Path) -> Option<PathBuf> {
+    let reference = dir.join("reference.json");
+    if reference.is_file() {
+        return Some(reference);
+    }
+    Some(dir.join("results.json")).filter(|r| r.is_file() && is_reference(r))
+}
+
+/// `results.json` for `doc`: every result the document shows, keyed by region id, in linear
+/// syntax (docs/02-file-format.md §6). `None` when it shows none.
+pub fn results_text(doc: &Json) -> Option<String> {
+    let doc: Document = serde_json::from_value(doc.clone()).ok()?;
+    let ev = evaluate(&doc);
+    let results: BTreeMap<String, String> = ev
+        .inputs
+        .iter()
+        .zip(&ev.outcomes)
+        .filter_map(|(input, o)| Some((input.id.clone(), o.shown.clone()?)))
+        .collect();
+    if results.is_empty() {
+        return None;
+    }
+    Some(canonical::to_string(&json!({
+        "format": "quire-results/1",
+        "producer": results_producer(),
+        "results": results,
+    })))
+}
+
+/// Write the results beside `document.json` in bundle `dir`, so the file says what it
+/// computes without Quire to run it. Results from elsewhere (SMath's, from an import, or
+/// worked out by hand) are kept as `reference.json`, from this bundle or the one it was saved
+/// from, so `quire check` still compares against them.
+fn write_results(dir: &Path, doc: &Json, from: Option<&Path>) -> Result<()> {
+    let reference = dir.join("reference.json");
+    if !reference.is_file()
+        && let Some(found) = reference_in(dir).or_else(|| from.and_then(reference_in))
+    {
+        std::fs::copy(found, &reference)?;
+    }
+    let path = dir.join("results.json");
+    match results_text(doc) {
+        Some(text) => {
+            let tmp = dir.join(".results.json.tmp");
+            std::fs::write(&tmp, text)?;
+            std::fs::rename(&tmp, &path)?;
+        }
+        // results from an earlier save of a document that no longer shows any
+        None if path.is_file() => std::fs::remove_file(&path)?,
+        None => {}
+    }
     Ok(())
 }
 
@@ -1725,6 +1793,9 @@ fn open_imported(imported: quire_smath::Imported) -> Result<Json> {
 pub fn save_bytes(doc: &Json) -> Result<Vec<u8>> {
     let _: Document = serde_json::from_value(doc.clone())?;
     let mut entries = vec![("document.json".to_string(), canonical_text(doc).into_bytes())];
+    if let Some(results) = results_text(doc) {
+        entries.push(("results.json".to_string(), results.into_bytes()));
+    }
     for src in assets::referenced(doc) {
         if let Some(bytes) = assets::staged(&src) {
             entries.push((src, bytes));
@@ -2323,6 +2394,81 @@ mod tests {
         std::fs::remove_dir_all(&dir)?;
         std::fs::remove_dir_all(&first)?;
         assert_eq!(written, original);
+        Ok(())
+    }
+
+    /// `a := 2`, then `b := a·k`, showing its value unless `shown` is false.
+    fn two_lines(k: u32, shown: bool) -> Json {
+        let mut b = json!({ "id": "bbbbbb", "kind": "math", "at": [0, 30], "expr": format!("b := a*{k}") });
+        if shown {
+            b["show"] = json!("value");
+        }
+        json!({ "format": "quire/1", "regions": [
+            { "id": "aaaaaa", "kind": "math", "at": [0, 0], "expr": "a := 2" },
+            b,
+        ] })
+    }
+
+    fn read(path: &Path) -> std::result::Result<Json, Box<dyn std::error::Error>> {
+        Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+    }
+
+    #[test]
+    fn a_save_writes_the_results_beside_the_document() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        let _guard = assets::test_guard();
+        let dir = std::env::temp_dir().join(format!("quire-results-{}.quire", std::process::id()));
+        save(&dir, &two_lines(3, true), None)?;
+        let results = read(&dir.join("results.json"))?;
+        assert_eq!(results["format"], "quire-results/1");
+        assert_eq!(results["producer"], format!("quire {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(results["results"], json!({ "bbbbbb": "6" }));
+        // edited and saved again: the results follow, never left behind from the save before
+        save(&dir, &two_lines(4, true), Some(&dir))?;
+        assert_eq!(read(&dir.join("results.json"))?["results"], json!({ "bbbbbb": "8" }));
+        // a document that shows no result any more keeps no results
+        save(&dir, &two_lines(4, false), Some(&dir))?;
+        assert!(!dir.join("results.json").exists());
+        assert!(!dir.join("reference.json").exists());
+        std::fs::remove_dir_all(&dir)?;
+        // a single file holds them too, and so does the download in the browser
+        let file = std::env::temp_dir().join(format!("quire-results-{}.quirez", std::process::id()));
+        save(&file, &two_lines(3, true), None)?;
+        let inside = quire_doc::read_bytes(&std::fs::read(&file)?)?;
+        std::fs::remove_file(&file)?;
+        let bytes = quire_doc::read_bytes(&save_bytes(&two_lines(3, true))?)?;
+        for entries in [inside, bytes] {
+            let results = entries.iter().find(|(name, _)| name == "results.json").map(|(_, b)| b.clone());
+            let results: Json = serde_json::from_slice(&results.ok_or("no results.json")?)?;
+            assert_eq!(results["results"], json!({ "bbbbbb": "6" }));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn results_from_smath_are_kept_as_the_reference() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let _guard = assets::test_guard();
+        let dir = std::env::temp_dir().join(format!("quire-reference-{}.quire", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        // as `quire import` wrote them before references had their own file
+        let smath = r#"{"format": "quire-results/1", "producer": "SMath Studio (imported)", "results": {"bbbbbb": "6"}}"#;
+        std::fs::write(dir.join("results.json"), smath)?;
+        save(&dir, &two_lines(5, true), Some(&dir))?;
+        assert_eq!(std::fs::read_to_string(dir.join("reference.json"))?, smath);
+        assert_eq!(read(&dir.join("results.json"))?["results"], json!({ "bbbbbb": "10" }));
+        // saved again, and saved as another file: the reference stays, unchanged
+        save(&dir, &two_lines(5, true), Some(&dir))?;
+        assert_eq!(std::fs::read_to_string(dir.join("reference.json"))?, smath);
+        let copy = std::env::temp_dir().join(format!("quire-reference-copy-{}.quirez", std::process::id()));
+        save(&copy, &two_lines(5, true), Some(&dir))?;
+        let inside = quire_doc::read_bytes(&std::fs::read(&copy)?)?;
+        let reference = inside.iter().find(|(name, _)| name == "reference.json").map(|(_, b)| b.clone());
+        assert_eq!(reference.as_deref(), Some(smath.as_bytes()));
+        // and `quire check` compares against it, not against what Quire saved
+        let bundle = quire_doc::load(&copy)?;
+        assert_eq!(bundle.expected().and_then(|r| r.producer.as_deref()), Some("SMath Studio (imported)"));
+        std::fs::remove_file(&copy)?;
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 

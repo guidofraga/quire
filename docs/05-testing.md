@@ -7,7 +7,7 @@ What is tested where, how to run it, and what a good test looks like. CI (`.gith
 | Layer | Where | Run | Tests what |
 |---|---|---|---|
 | Engine unit tests | `#[cfg(test)] mod tests` next to the code; `quire-eval/src/symbolic/tests.rs` | `cargo test --workspace --exclude quire-app` | Parsing, units, evaluation, tables, symbolic math, notebooks, file I/O |
-| Worksheet fixtures | `crates/quire-cli/tests/fixtures/*.quire` with `results.json`, checked by `tests/check.rs` | the same `cargo test` | Whole documents against results worked out independently |
+| Worksheet fixtures | `crates/quire-cli/tests/fixtures/*.quire` with `reference.json`, checked by `tests/check.rs` | the same `cargo test` | Whole documents against results worked out independently |
 | UI logic | `app/src/*.test.ts` (Vitest, jsdom) | `npm --prefix app test` (`run test:watch` while you work) | Store and undo, clipboard, CSV, LaTeX, speech, pages, notebook paths and drops; the 2D editor's keys (`mathTree.test.ts` runs the tables of [07](07-math-editing.md)) |
 | UI against the engine | `app/src/mathTree.engine.test.ts` | `npm --prefix app run wasm` once, then `npm --prefix app test`; `QUIRE_ROUNDTRIP_CORPUS=<folder>` adds a folder of `.quire`/`.sm` files | The 2D editor's trees against the engine's parser (WebAssembly): every formula in the repository round-trips (programs included: `docs/examples/programs.quire`), random typing reads alike, in programs too. Skipped without the engine, except on CI |
 | End to end | `app/e2e/*.spec.ts` (Playwright, WebKit) | `npm --prefix app run e2e` | The UI against `quire serve`, typed as a user would; `web.spec.ts` runs the web version with its WebAssembly engine (project `web`) |
@@ -61,7 +61,7 @@ A test that fails sometimes is a bug, in the test or in the app. Reproduce it wi
 
 ## 5. Results that must not change
 
-`crates/quire-cli/tests/check.rs` evaluates each bundle in `tests/fixtures` and compares every result with its `results.json`, whose values were worked out by hand or in another program. When a change alters what an existing worksheet shows, the test fails; if the new result is right, say so and why in the commit, and update `results.json`.
+`crates/quire-cli/tests/check.rs` evaluates each bundle in `tests/fixtures` and compares every result with its `reference.json`, whose values were worked out by hand or in another program. When a change alters what an existing worksheet shows, the test fails; if the new result is right, say so and why in the commit, and update `reference.json`.
 
 Documents you can't share (client reports, SMath files) can be checked locally:
 
@@ -69,7 +69,7 @@ Documents you can't share (client reports, SMath files) can be checked locally:
 QUIRE_CORPUS="../private/reports:../private/one.quire" cargo test -p quire-cli --test check
 ```
 
-`QUIRE_CORPUS` takes `.quire` bundles or folders of them, separated by `:`, each with a `results.json`. `quire check <doc>` compares a single document and prints the differences. An SMath file imported with `quire import` carries SMath's own cached results, so it can be checked the same way (`QUIRE_SMATH_REFERENCE`, see `tests/reference_results.rs`).
+`QUIRE_CORPUS` takes `.quire` bundles or folders of them, separated by `:`, each with a `reference.json` (or, from before 0.13.2, a `results.json`). `quire check <doc>` compares a single document and prints the differences. An SMath file imported with `quire import` carries SMath's own cached results, so it can be checked the same way (`QUIRE_SMATH_REFERENCE`, see `tests/reference_results.rs`).
 
 ### The SMath corpus
 
