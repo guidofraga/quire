@@ -49,7 +49,7 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 
 | Crate | Files | What lives there |
 |---|---|---|
-| `quire-ast` | `lexer.rs`, `parser.rs`, `printer.rs`, `ast.rs` | The linear syntax ([02-file-format.md §4.3](02-file-format.md)). `print(parse(s))` is canonical; parentheses the user typed survive as `Expr::Paren`. Precedence is listed at the top of `parser.rs`. Trees deeper than `MAX_DEPTH` (200, as the SMath importer) are refused, so every recursive walk over a parsed tree fits a small stack. |
+| `quire-ast` | `lexer.rs`, `parser.rs`, `printer.rs`, `ast.rs` | The linear syntax ([08-math-syntax.md](08-math-syntax.md); a summary in [02-file-format.md §4.3](02-file-format.md)). `print(parse(s))` is canonical; parentheses the user typed survive as `Expr::Paren`. Precedence is listed at the top of `parser.rs`. Trees deeper than `MAX_DEPTH` (200, as the SMath importer) are refused, so every recursive walk over a parsed tree fits a small stack. |
 | `quire-units` | `db.rs`, `dim.rs`, `rational.rs` | `Dim` (seven SI exponents, rational) and the built-in unit table with factors from NIST SP 811, plus SMath Studio's units and constants (quoted only; `lookup_bare` leaves them out for bare names). `quire-eval/tests/smath_units.rs` checks every SMath unit name. |
 | `quire-eval` | `value.rs`, `ops.rs` | Values (SI magnitude + dimension, matrices, strings) and arithmetic with dimension checks. |
 | | `interp.rs` | Evaluating one expression in a scope; the lazy constructs (`if`, `for`, `sum`, `int`, `diff`, …) and user functions. |

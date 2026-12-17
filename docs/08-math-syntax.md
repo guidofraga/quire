@@ -2,6 +2,7 @@
 
 > The normative definition of the text stored in a document's `expr` fields ([02 — File format](02-file-format.md) §4.2). §4.3 there is the quick summary; this page is the full definition.
 > Code: [`crates/quire-ast`](../crates/quire-ast) (`lexer.rs`, `parser.rs`, `printer.rs`, `ast.rs`) reads and writes the syntax; [`crates/quire-eval`](../crates/quire-eval) gives it meaning. Where this page and the code disagree, the code is wrong or this page is out of date: both are fixed together.
+> This page is MIT OR Apache-2.0 ([schema/LICENSE-MIT](../schema/LICENSE-MIT), [schema/LICENSE-APACHE](../schema/LICENSE-APACHE)), like the file-format spec and the schema and unlike the rest of Quire, so any program may read and write the math in `.quire` files.
 > Every example in a `quire-expr` block below is checked by `crates/quire-ast/tests/spec_examples.rs`: it must parse, and printing it and parsing the result again must give the same tree. Every line of a `quire-expr-invalid` block must fail to parse.
 
 ## 1. Scope
