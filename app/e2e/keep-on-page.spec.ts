@@ -15,6 +15,11 @@ async function openDoc(page: Page, view: "pages" | "canvas", regions: unknown[] 
   await page.setViewportSize({ width: 1500, height: 2600 });
   writeFileSync(join(doc, "document.json"), JSON.stringify({ format: "quire/1", page: { view }, regions }));
   await page.goto(`/?open=${encodeURIComponent(doc)}`);
+  // the document is open (a click before then lands in the blank one it replaces)
+  await page.waitForFunction(
+    (doc) => (window as unknown as { __quire?: { state: { path: string | null } } }).__quire?.state.path === doc,
+    doc,
+  );
   return dir;
 }
 
@@ -49,9 +54,12 @@ test("a click right of the sheet puts typing inside the content area", async ({ 
     await page.mouse.click(c.sheet.x + c.sheet.width + 40, c.sheet.y + 200);
     await page.keyboard.type("a:=1");
     await page.keyboard.press("Escape");
+    // measured against the sheet where it is now: the view may still have been centring the
+    // pages when the click was made
+    const now = await content(page);
     const box = (await sheet(page, 0).locator(".region").boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(c.left - 1);
-    expect(box.x + box.width).toBeLessThanOrEqual(c.right + 1);
+    expect(box.x).toBeGreaterThanOrEqual(now.left - 1);
+    expect(box.x + box.width).toBeLessThanOrEqual(now.right + 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
