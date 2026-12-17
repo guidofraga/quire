@@ -1,10 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   absPath,
   baseOf,
   changesNothing,
   dropPlace,
+  flushSave,
+  moveItems,
   nb,
+  openNote,
   parentOf,
   rangeTo,
   relOf,
@@ -20,6 +23,7 @@ import { unwrap } from "solid-js/store";
 import { loadDoc, state, updateRegion } from "./store";
 
 const api = vi.hoisted(() => ({
+  open: vi.fn((_path: string): Promise<unknown> => Promise.resolve(null)),
   save: vi.fn((_path: string, _doc: unknown, _from: string | null) => Promise.resolve(null)),
   notebook: vi.fn((_op: string, _args: Record<string, unknown>): Promise<unknown> => Promise.resolve(null)),
 }));
@@ -142,5 +146,124 @@ describe("trashing a note", () => {
     await vi.waitFor(() =>
       expect(api.save).toHaveBeenCalledWith("/nb/Syllabus.quire", expect.anything(), "/nb/Syllabus.quire"),
     );
+  });
+});
+
+/** Answers that arrive when the test says so. */
+function held<T>() {
+  const waiting: ((v: T) => void)[] = [];
+  const fails: ((e: Error) => void)[] = [];
+  const ask = () =>
+    new Promise<T>((resolve, reject) => {
+      waiting.push(resolve);
+      fails.push(reject);
+    });
+  return { ask, answer: (i: number, v: T) => waiting[i](v), fail: (i: number, e: Error) => fails[i](e) };
+}
+
+const note = (expr: string) => ({
+  format: "quire/1",
+  meta: {},
+  regions: [{ id: "a", kind: "math", at: [0, 0], expr }],
+});
+
+describe("opening notes", () => {
+  // no page to fade in here
+  beforeAll(() => vi.stubGlobal("matchMedia", () => ({ matches: true })));
+  afterAll(() => vi.unstubAllGlobals());
+
+  it("shows the note clicked last, whichever is read first", async () => {
+    book("/nb");
+    setNb("current", null);
+    loadDoc(note("start") as never, null);
+    const reads = held<unknown>();
+    api.open.mockImplementation(reads.ask);
+    const first = openNote("Syllabus.quire");
+    const second = openNote("Mechanics/Kinematics.quirez");
+    await vi.waitFor(() => expect(api.open).toHaveBeenCalledTimes(2));
+    reads.answer(1, note("kinematics"));
+    await second;
+    reads.answer(0, note("syllabus"));
+    await first;
+    expect(nb.current).toBe("Mechanics/Kinematics.quirez");
+    expect(state.path).toBe("/nb/Mechanics/Kinematics.quirez");
+    expect(state.doc.regions[0].expr).toBe("kinematics");
+    api.open.mockReset();
+  });
+
+  it("saves what was typed in the note while the next one was being read", async () => {
+    book("/nb");
+    setNb("current", null);
+    api.open.mockResolvedValueOnce(note("x := 1"));
+    await openNote("Syllabus.quire");
+    api.save.mockClear();
+    const reads = held<unknown>();
+    api.open.mockImplementation(reads.ask);
+    const opening = openNote("Mechanics/Kinematics.quirez");
+    await vi.waitFor(() => expect(api.open).toHaveBeenCalled());
+    updateRegion("a", { expr: "x := 2" });
+    reads.answer(0, note("kinematics"));
+    await opening;
+    expect(state.doc.regions[0].expr).toBe("kinematics");
+    const written = api.save.mock.calls.find(([path]) => path === "/nb/Syllabus.quire")?.[1] as {
+      regions: { expr: string }[];
+    };
+    expect(written.regions[0].expr).toBe("x := 2");
+    api.open.mockReset();
+  });
+});
+
+describe("a note that could not be saved", () => {
+  it("is saved again by itself, a few times", async () => {
+    vi.useFakeTimers();
+    try {
+      book("/nb");
+      setNb("current", "Syllabus.quire");
+      loadDoc(note("x := 1") as never, "/nb/Syllabus.quire");
+      updateRegion("a", { expr: "x := 2" });
+      api.save.mockReset();
+      api.save.mockRejectedValue(new Error("the drive is busy"));
+      await flushSave();
+      expect(api.save).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(api.save).toHaveBeenCalledTimes(2);
+      api.save.mockResolvedValue(null);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(api.save).toHaveBeenCalledTimes(3);
+      expect(state.dirty).toBe(false);
+      // bounded: a drive that stays away isn't asked forever
+      updateRegion("a", { expr: "x := 3" });
+      api.save.mockReset();
+      api.save.mockRejectedValue(new Error("gone"));
+      await flushSave();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(api.save).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+      api.save.mockReset();
+      api.save.mockResolvedValue(null);
+      setNb("current", null);
+    }
+  });
+});
+
+describe("moves asked for one after another", () => {
+  it("run one at a time", async () => {
+    book("/nb");
+    setNb("current", null);
+    const moves = held<unknown>();
+    const listing = structuredClone(unwrap(nb.book));
+    api.notebook.mockImplementation((op) => (op === "move_many" ? moves.ask() : Promise.resolve(listing)));
+    const first = moveItems(["Syllabus.quire"], "Mechanics");
+    const second = moveItems(["Mechanics/Kinematics.quirez"], "");
+    await vi.waitFor(() => expect(api.notebook.mock.calls.filter(([op]) => op === "move_many")).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 20));
+    // the second waits for the first to be done
+    expect(api.notebook.mock.calls.filter(([op]) => op === "move_many")).toHaveLength(1);
+    moves.answer(0, ["Mechanics/Syllabus.quire"]);
+    await first;
+    await vi.waitFor(() => expect(api.notebook.mock.calls.filter(([op]) => op === "move_many")).toHaveLength(2));
+    moves.answer(1, ["Kinematics.quirez"]);
+    await second;
   });
 });

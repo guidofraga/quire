@@ -60,4 +60,29 @@ describe("latestOnly", () => {
     expect(fail).toHaveBeenCalledTimes(1);
     expect(fail).toHaveBeenCalledWith(new Error("new"));
   });
+
+  it("doesn't report a mistake in using the answer as the request failing", async () => {
+    const fail = vi.fn();
+    const thrown: unknown[] = [];
+    const live = latestOnly(
+      async () => "x",
+      () => {
+        throw new Error("drawing");
+      },
+      fail,
+      30,
+    );
+    const onError = (e: unknown) => thrown.push(e);
+    // Node's, where the test runs: the mistake surfaces as itself
+    type Events = { on(e: string, f: (x: unknown) => void): void; off(e: string, f: (x: unknown) => void): void };
+    const process = (globalThis as unknown as { process: Events }).process;
+    process.on("unhandledRejection", onError);
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(30);
+    await vi.advanceTimersByTimeAsync(0);
+    process.off("unhandledRejection", onError);
+    expect(fail).not.toHaveBeenCalled();
+    expect(thrown).toEqual([new Error("drawing")]);
+    expect(live.pending()).toBe(false);
+  });
 });

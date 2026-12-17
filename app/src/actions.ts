@@ -56,6 +56,7 @@ import {
   heights,
   LINE,
   layout,
+  loadCount,
   maxContentX,
   localized,
   mutate,
@@ -248,8 +249,15 @@ let pendingText: string | null = null;
 
 function copyText(text: string, done: string) {
   pendingText = text;
-  const ok = document.execCommand("copy");
-  pendingText = null;
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    // refused (no clipboard here): said below, as a copy that did nothing is
+  } finally {
+    // a copy that failed must not leave its text for the next one
+    pendingText = null;
+  }
   flash(ok ? done : t("actions.copyFailed"));
 }
 
@@ -382,19 +390,31 @@ function pasteLines(text: string) {
  * grew into it (a fraction, a matrix). Part of the paste's undo step.
  */
 function stackPasted(ids: string[]) {
+  const loaded = loadCount();
   let frames = 0;
   let settled = 0;
   const step = () => {
+    // another document opened meanwhile: the lines are not in it
+    if (loadCount() !== loaded) return;
     const ready = ids.every((id) => heights[id] && (layout().byId.get(id)?.region.kind !== "math" || state.views[id]));
     // results arrive with the next evaluation; give their rendering a few frames
     if (++frames < 120 && (!ready || settled++ < 3)) return void requestAnimationFrame(step);
+    const moves = new Map<string, [number, number]>();
+    let bottom = -Infinity;
+    for (const id of ids) {
+      const r = findDraft(unwrap(state.doc), id);
+      if (!r) continue;
+      const at =
+        r.at[1] < bottom + GRID ? ([r.at[0], Math.ceil((bottom + GRID) / GRID) * GRID] as [number, number]) : r.at;
+      if (at !== r.at) moves.set(id, at);
+      bottom = at[1] + (heights[id] ?? LINE);
+    }
+    // nothing grew into the line below: the document stays as it is (not Edited again)
+    if (!moves.size) return;
     mutate((d) => {
-      let bottom = -Infinity;
-      for (const id of ids) {
+      for (const [id, at] of moves) {
         const r = findDraft(d, id);
-        if (!r) continue;
-        if (r.at[1] < bottom + GRID) r.at = [r.at[0], Math.ceil((bottom + GRID) / GRID) * GRID];
-        bottom = r.at[1] + (heights[id] ?? LINE);
+        if (r) r.at = at;
       }
     }, false);
   };

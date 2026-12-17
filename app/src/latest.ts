@@ -25,14 +25,20 @@ export function latestOnly<T>(
       // call comes (an edit, another document opened) is already out of date
       const mine = ++seq;
       timer = setTimeout(async () => {
+        let answer: T;
         try {
-          const answer = await request();
-          if (mine === seq) use(answer);
+          answer = await request();
         } catch (e) {
-          if (mine === seq) fail(e);
-        } finally {
-          if (mine === seq) waiting = false;
+          if (mine === seq) {
+            waiting = false;
+            fail(e);
+          }
+          return;
         }
+        if (mine !== seq) return;
+        waiting = false;
+        // outside the try: a mistake in using the answer is not the request failing
+        use(answer);
       }, delay);
     },
     pending: () => waiting,

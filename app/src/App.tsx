@@ -70,6 +70,7 @@ import { checkForUpdates, UpdateBanner } from "./Updates";
 import { setWelcomeOpen, Welcome } from "./Welcome";
 import {
   adoptPath,
+  flushBeforeLeaving,
   flushSave,
   installAutosave,
   refresh as refreshNotebook,
@@ -119,6 +120,7 @@ import {
   insertAtCaret,
   insertContents,
   layout,
+  loadCount,
   loadDoc,
   localized,
   markSaved,
@@ -129,6 +131,7 @@ import {
   showReport,
   setState,
   settleImportedOnOpen,
+  startOpen,
   state,
   togglePageView,
   undo,
@@ -161,9 +164,12 @@ function releaseWaiting() {
 const liveReport = latestOnly(
   () => api.report(unwrap(state.doc)),
   (report) => {
-    showReport(report, true);
-    // only the newest request's answer arrives here: the results are now current
-    releaseWaiting();
+    try {
+      showReport(report, true);
+    } finally {
+      // only the newest request's answer arrives here: the results are now current
+      releaseWaiting();
+    }
   },
   (e) => {
     flash(String(e));
@@ -224,14 +230,22 @@ function openImported(doc: Doc, file: string) {
 }
 
 export async function openPath(path: string) {
+  const current = startOpen();
   try {
     await flushSave();
     const doc = await api.open(path);
+    // another document was asked for meanwhile: that one shows
+    if (!current()) return;
+    // a note typed in while this one was being read keeps what was typed
+    commitEditing();
+    await flushBeforeLeaving();
+    if (!current()) return;
     if (isSmathPath(path)) return openImported(doc, path);
     loadDoc(doc, path);
     adoptPath(path);
     if (!nb.current) addRecent(path);
   } catch (e) {
+    if (!current()) return;
     flash(t("errors.open", { name: fileName(path), error: (e as Error).message }));
     // a moved or deleted file shouldn't stay in Open Recent
     forgetRecent(path);
@@ -258,15 +272,20 @@ async function save(as = false) {
   // Save As from a note: the note itself keeps what was typed up to now
   if (nb.current) await flushSave();
   const rev = state.rev;
+  const loaded = loadCount();
   try {
     await api.save(path, unwrap(state.doc), state.path ?? state.origin);
-    setState({ path, origin: null });
-    markSaved(rev);
+    // another document or note opened while this one was being written keeps its own file
+    const same = () => loadCount() === loaded;
+    if (same()) {
+      setState({ path, origin: null });
+      markSaved(rev);
+    }
     // the copy is the document now: autosave stops writing to the note, and the sidebar
     // shows the copy when it is a note of the notebook
     if (nb.book) {
       await refreshNotebook();
-      adoptPath(path);
+      if (same()) adoptPath(path);
     }
     addRecent(path);
     flash(t("app.saved", { name: fileName(path) }));
@@ -402,7 +421,16 @@ async function settle() {
   }
 }
 
-async function withPrintLayout(run: () => Promise<unknown>) {
+/** Prints and exports, one at a time: each lays the pages out for print, and puts them back. */
+let printQueue: Promise<unknown> = Promise.resolve();
+
+function withPrintLayout(run: () => Promise<unknown>): Promise<void> {
+  const turn = printQueue.then(() => printLayout(run));
+  printQueue = turn.catch(() => {});
+  return turn;
+}
+
+async function printLayout(run: () => Promise<unknown>) {
   commitEditing();
   const g = layout().geom;
   const pageRule = document.createElement("style");
@@ -1121,9 +1149,22 @@ export function App() {
     });
     // a quiet look for a new version once the window has settled
     setTimeout(() => void checkForUpdates(), 4000);
-    await onOpenFile(async (path) => {
+    // a file opened from Finder while the first document is still being chosen (the recovery
+    // prompt is up) opens once that is done, rather than be replaced by it
+    let starting: string[] | null = [];
+    const openRequested = async (path: string) => {
       if (await guardUnsaved()) await openPath(path);
-    });
+    };
+    await onOpenFile((path) => void (starting ? starting.push(path) : openRequested(path)));
+    await firstDocument();
+    const late = starting.at(-1);
+    starting = null;
+    keepRecovery();
+    if (isWeb) keepLinkCurrent();
+    if (late) await openRequested(late);
+  });
+  /** What shows at launch: a recovered document, a file asked for, the last notebook or document. */
+  async function firstDocument() {
     const requested = await api.takeOpenRequests().catch(() => [] as string[]);
     const recovered = await api.takeRecovery().catch(() => null);
     if (recovered?.doc && (await confirmRestore(fileName(recovered.path)))) {
@@ -1151,7 +1192,7 @@ export function App() {
       const book = params.get("notebook") ?? (open || params.has("open") ? null : lastNotebook());
       if (book && !open) {
         await openNotebookAt(book);
-        if (nb.book) return keepRecovery();
+        if (nb.book) return;
       }
       const last = prefs.onLaunch === "last" ? recentList()[0] : undefined;
       if (open) await openPath(open);
@@ -1167,9 +1208,7 @@ export function App() {
         if (prefs.onLaunch === "welcome") setWelcomeOpen(true);
       }
     }
-    keepRecovery();
-    if (isWeb) keepLinkCurrent();
-  });
+  }
 
   return (
     <div

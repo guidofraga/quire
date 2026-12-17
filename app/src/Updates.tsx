@@ -13,6 +13,9 @@ interface Available {
 const [available, setAvailable] = createSignal<Available | null>(null);
 const [dismissed, setDismissed] = createSignal(false);
 
+/** The question on its way to GitHub: a check asked for meanwhile waits for its answer. */
+let asking: ReturnType<typeof import("@tauri-apps/plugin-updater").check> | null = null;
+
 /** Ask GitHub for the latest release; `manual` reports "up to date" and errors too. */
 export async function checkForUpdates(manual = false) {
   if (!isTauri) {
@@ -21,7 +24,7 @@ export async function checkForUpdates(manual = false) {
   }
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
-    const update = await check();
+    const update = await (asking ??= check().finally(() => (asking = null)));
     if (!update) {
       if (manual) {
         const { getVersion } = await import("@tauri-apps/api/app");
@@ -29,7 +32,9 @@ export async function checkForUpdates(manual = false) {
       }
       return;
     }
-    setDismissed(false);
+    // only asking again brings back a banner put off with Later, not the quiet check at launch
+    // answering after it
+    if (manual) setDismissed(false);
     setAvailable({
       version: update.version,
       install: async (progress) => {

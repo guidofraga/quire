@@ -5,7 +5,7 @@ import { batch, createEffect, createRoot, createSignal, on } from "solid-js";
 import { createStore, reconcile, unwrap } from "solid-js/store";
 import { announce } from "./a11y";
 import { api, DOC_EXT } from "./api";
-import { commitEditing, flash, loadDoc, markSaved, revealRegion, setState, state } from "./store";
+import { commitEditing, flash, loadDoc, markSaved, revealRegion, setState, startOpen, state } from "./store";
 import type { Doc } from "./types";
 import { type Key, t } from "./i18n";
 
@@ -236,8 +236,12 @@ function expandTo(rel: string) {
 // ---------------------------------------------------------------------------
 
 const SAVE_DELAY = 600;
+/** A save that failed is tried again by itself, a few times, waiting longer each time. */
+const RETRY_DELAY = 2000;
+const RETRIES = 4;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saving: Promise<void> = Promise.resolve();
+let retries = 0;
 /** The note or section being moved to the Trash right now; nothing may write it back meanwhile. */
 let leaving: string[] = [];
 const isLeaving = (rel: string | null) => !!rel && leaving.some((l) => within(rel, l));
@@ -255,10 +259,31 @@ export function flushSave(): Promise<void> {
   saving = saving
     .then(() => api.save(path, doc, path))
     .then(() => {
+      retries = 0;
       if (state.path === path) markSaved(rev);
     })
-    .catch((e) => flash(t("notebook.couldNotSave", { name: titleOf(rel), error: (e as Error).message })));
+    .catch((e) => {
+      flash(t("notebook.couldNotSave", { name: titleOf(rel), error: (e as Error).message }));
+      // a drive that was busy or away for a moment: the note is still Edited, so try again
+      // rather than wait for the next edit
+      if (retries < RETRIES && state.path === path) {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => void flushSave(), RETRY_DELAY * 2 ** retries++);
+      }
+    });
   return saving;
+}
+
+/**
+ * Save the note before another document takes its place, with what was typed while that one
+ * was being read too: save again until nothing new was typed during the save.
+ */
+export async function flushBeforeLeaving() {
+  let rev = -1;
+  while (nb.current && state.dirty && state.rev !== rev) {
+    rev = state.rev;
+    await flushSave();
+  }
 }
 
 /** Changes to a note in a notebook are saved shortly after you stop. */
@@ -269,6 +294,8 @@ export function installAutosave() {
         () => state.rev,
         () => {
           if (!nb.current || !state.dirty || isLeaving(nb.current)) return;
+          // an edit's own save may be tried again as often as the first
+          retries = 0;
           clearTimeout(saveTimer);
           saveTimer = setTimeout(() => void flushSave(), SAVE_DELAY);
         },
@@ -344,6 +371,7 @@ export async function closeNotebook() {
 /** Open a note of the notebook; `region` scrolls to and selects that region. */
 export async function openNote(rel: string, region?: string | null) {
   if (rel !== nb.current) {
+    const current = startOpen();
     // a table cell being typed is not in the document until the edit ends
     commitEditing();
     await flushSave();
@@ -352,9 +380,15 @@ export async function openNote(rel: string, region?: string | null) {
     try {
       doc = await api.open(path);
     } catch (e) {
+      if (!current()) return;
       flash(t("notebook.couldNotOpen", { name: titleOf(rel), error: (e as Error).message }));
       return void refresh();
     }
+    // another note or document was asked for meanwhile: that one shows
+    if (!current()) return;
+    commitEditing();
+    await flushBeforeLeaving();
+    if (!current()) return;
     loadDoc(doc, path);
     fadeInPage();
     // show the file's name as its title in headers, without counting it as an edit
@@ -534,7 +568,27 @@ const sectionName = (to: string) =>
  * `index` among the items that stay there (the end by default), keeping their order in the
  * sidebar. A section takes everything in it along. The move can be undone (⌘Z in the sidebar).
  */
-export async function moveItems(
+export function moveItems(
+  rels: string[],
+  to: string,
+  index?: number,
+  opts: { undo?: boolean; quiet?: boolean } = {},
+): Promise<string[] | undefined> {
+  return inTurn(() => moveNow(rels, to, index, opts));
+}
+
+/**
+ * Moves, their undoing and trashing one at a time: each works out places from the sidebar as
+ * the one before left it, not as it was when it was asked for (⌘Z twice, a drag during Undo).
+ */
+let busy: Promise<unknown> = Promise.resolve();
+function inTurn<T>(fn: () => Promise<T>): Promise<T> {
+  const done = busy.then(fn);
+  busy = done.catch(() => {});
+  return done;
+}
+
+async function moveNow(
   rels: string[],
   to: string,
   index?: number,
@@ -575,7 +629,9 @@ export async function moveItems(
 }
 
 /** Put the last move back (⌘Z in the sidebar, or Undo on its message). */
-export async function undoMove() {
+export const undoMove = () => inTurn(undoNow);
+
+async function undoNow() {
   const last = undoMoves.pop();
   setLastMove(null);
   if (!last) return false;
@@ -587,7 +643,7 @@ export async function undoMove() {
     for (const it of list) {
       const rel = it.now;
       if (!find(rel)) continue;
-      await moveItems([rel], dir, Math.max(0, it.index), { undo: false, quiet: true });
+      await moveNow([rel], dir, Math.max(0, it.index), { undo: false, quiet: true });
     }
   }
   select(last.items.map((it) => (it.dir ? `${it.dir}/${baseOf(it.now)}` : baseOf(it.now))).filter((r) => find(r)));
@@ -617,7 +673,9 @@ export const trashItem = (rel: string) => trashItems([rel]);
 
 /** Move several items to the system's Trash. If the open note goes, the note after them opens
  *  (or the one before; a new note when none is left). */
-export async function trashItems(rels: string[]) {
+export const trashItems = (rels: string[]) => inTurn(() => trashNow(rels));
+
+async function trashNow(rels: string[]) {
   const items = topmost(rels);
   if (!items.length) return;
   const holdsCurrent = !!nb.current && items.some((r) => within(nb.current!, r));

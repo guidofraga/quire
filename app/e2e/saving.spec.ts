@@ -1,6 +1,6 @@
 // Edits are never lost on the way to disk: a table cell half typed, a save that is slow,
 // Save As from a note. Each test works in a fresh folder and checks what lands there.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
@@ -124,4 +124,92 @@ test("after Save As from a note, edits go to the copy, not the note", async ({ p
   await expect(page.locator(".edited")).toHaveCount(0);
   expect(saved(copy)).toMatch(/G ?:= ?3/);
   expect(saved(join(book, "Forces.quire"))).not.toMatch(/G ?:=/);
+});
+
+/** A notebook folder holding empty notes with these names. */
+function notebookWith(...names: string[]) {
+  const book = join(dir, "Notebook");
+  for (const n of names) {
+    mkdirSync(join(book, `${n}.quire`), { recursive: true });
+    writeFileSync(
+      join(book, `${n}.quire`, "document.json"),
+      JSON.stringify({ format: "quire/1", meta: {}, regions: [] }),
+    );
+  }
+  return book;
+}
+
+test("a note opened while Save As is writing keeps its own file", async ({ page }) => {
+  const book = notebookWith("One", "Two");
+  await page.goto(`/?notebook=${encodeURIComponent(book)}`);
+  const one = page.getByRole("treeitem", { name: "One" });
+  const two = page.getByRole("treeitem", { name: "Two" });
+  await one.click();
+  await expect(one).toHaveAttribute("aria-selected", "true");
+  await page.mouse.click(900, 300);
+  await page.keyboard.type("a:=1");
+  await page.keyboard.press("Escape");
+
+  // hold the copy on its way to disk until the other note is open
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/api/save_document", async (route) => {
+    if (route.request().postData()?.includes("Copy.quire")) await held;
+    await route.continue();
+  });
+  const copy = join(dir, "Copy.quire");
+  saveTo(page, copy);
+  const started = page.waitForRequest(
+    (r) => r.url().includes("/api/save_document") && !!r.postData()?.includes("Copy"),
+  );
+  await menuShortcut(page, "s", true);
+  await started;
+  await two.click();
+  await expect(page.locator(".note-title")).toContainText("Two");
+  release();
+  await expect(page.locator(".toast")).toHaveText("Saved Copy");
+  expect(saved(copy)).toMatch(/a ?:= ?1/);
+
+  // Two is still the open note, and what is typed in it goes to its own file
+  await expect(two).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".note-title")).toContainText("Two");
+  await page.mouse.click(900, 300);
+  await page.keyboard.type("b:=2");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => saved(join(book, "Two.quire")), { timeout: 5000 }).toMatch(/b ?:= ?2/);
+  expect(saved(copy)).not.toMatch(/b ?:=/);
+});
+
+test("lines pasted just before another note opens don't edit that note", async ({ page }) => {
+  const book = notebookWith("One", "Two");
+  await page.goto(`/?notebook=${encodeURIComponent(book)}`);
+  const one = page.getByRole("treeitem", { name: "One" });
+  await one.click();
+  await expect(one).toHaveAttribute("aria-selected", "true");
+  await page.mouse.click(900, 300);
+  // the results of the paste are held, so its lines are still settling when Two opens
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/api/report", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/api/save_document")) writes.push(r.postData() ?? "");
+  });
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", "q:=12\nL:=6\nM:=q*L^2/8=\n");
+    const e = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
+    (document.activeElement ?? document.body).dispatchEvent(e);
+  });
+  await expect(page.locator(".region.math")).toHaveCount(3);
+  await page.getByRole("treeitem", { name: "Two" }).click();
+  await expect(page.locator(".note-title")).toContainText("Two");
+  release();
+  // the paste settles within 120 frames; give it that, and the autosave after it
+  await page.waitForTimeout(3000);
+  expect(writes.filter((w) => w.includes("Two.quire"))).toEqual([]);
+  expect(saved(join(book, "One.quire"))).toMatch(/M ?:=/);
 });
