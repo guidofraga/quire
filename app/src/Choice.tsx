@@ -46,13 +46,16 @@ export function pickChoice(id: string, key: string) {
 }
 
 /** A table's cell as the list shows it: `52 'kg/'m` → `52 kg/m`, a string without its quotes. */
-/** Drop the next click, if one comes soon: the one a browser sends after a tap already handled. */
-function swallowClick() {
-  const drop = (e: Event) => {
+/** Drop the next click, if one comes soon and lands where the tap did: the one a browser sends after a tap already handled. */
+function swallowClick(x: number, y: number) {
+  const drop = (e: MouseEvent) => {
+    // a click somewhere else is the user's own
+    if (Math.hypot(e.clientX - x, e.clientY - y) > 30) return;
+    window.removeEventListener("click", drop, { capture: true });
     e.stopPropagation();
     e.preventDefault();
   };
-  window.addEventListener("click", drop, { capture: true, once: true });
+  window.addEventListener("click", drop, { capture: true });
   setTimeout(() => window.removeEventListener("click", drop, { capture: true }), 600);
 }
 
@@ -357,7 +360,7 @@ function ListPanel(props: { id: string }) {
                     // a finger picks as it lifts; the click the browser may send after it is
                     // dropped, so it can't land on the page under the closed list
                     if (e.pointerType !== "touch") return;
-                    swallowClick();
+                    swallowClick(e.clientX, e.clientY);
                     pick(i);
                   }}
                   onClick={() => pick(i)}

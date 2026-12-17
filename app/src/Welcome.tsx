@@ -96,12 +96,18 @@ function Screen(props: Props) {
     if (!(await guardUnsaved())) return;
     await run(() => props.openPath(path));
   };
+  // a second click while a template is opening would open it twice
+  let opening = false;
   const openTemplate = async (t: TemplateInfo) => {
+    if (opening) return;
+    opening = true;
     try {
       const { doc, origin } = await api.openTemplate(t.id);
       if (await props.openTemplate(doc, origin)) close();
     } catch (e) {
       flash(tr("errors.openTemplate", { error: (e as Error).message }));
+    } finally {
+      opening = false;
     }
   };
   // ↑/↓ within a column, ←/→ to the row beside it in the other one

@@ -1,6 +1,6 @@
 // File ▸ New from Template… and File ▸ Save as Template….
 import { templateDescription, templateName } from "./templateNames";
-import { createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createResource, createRoot, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { unwrap } from "solid-js/store";
 import { useModal } from "./a11y";
 import { api, confirmDeleteTemplate, isTauri, isWeb, TEMPLATE_CATEGORIES, type TemplateInfo } from "./api";
@@ -14,6 +14,8 @@ export const [templates, setTemplates] = createSignal<"new" | "save" | null>(nul
 
 /** Where to go back to when the dialog closes without a choice (the Welcome screen it came from). */
 let onDismiss: (() => void) | null = null;
+// however the dialog closes (the app can open and close it directly too), the way back is forgotten
+createRoot(() => createEffect(on(templates, (mode) => mode === null && (onDismiss = null))));
 
 /** Open the chooser from somewhere it should return to when dismissed. */
 export function openTemplatesFrom(back: () => void) {

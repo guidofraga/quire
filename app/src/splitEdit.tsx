@@ -270,6 +270,8 @@ export function dragSelect(id: string, e: PointerEvent, fromCopy: boolean) {
     onCopy = true;
   }
   const move = (ev: PointerEvent) => {
+    // the text was closed mid-drag
+    if (view.isDestroyed) return up();
     // the editor's own press has put its anchor down by now
     anchor ??= view.state.selection.anchor;
     const over = posInMirror(id, ev.clientX, ev.clientY);
@@ -283,6 +285,7 @@ export function dragSelect(id: string, e: PointerEvent, fromCopy: boolean) {
   // pressed on the first page and now on a copy: the browser goes on moving the selection to the
   // editor's own lines running on, hidden, under the pointer; it is put back where the copy says
   const kept = () => {
+    if (view.isDestroyed) return document.removeEventListener("selectionchange", kept);
     if (onCopy && !fromCopy && anchor !== null && head !== null) select(view, anchor, head);
   };
   const up = () => {
