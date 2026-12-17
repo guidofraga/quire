@@ -83,8 +83,10 @@ enum Pick {
     NewNotebook,
 }
 
-/// `.quire` packages on macOS, `.quirez` single files elsewhere (see `DOC_EXT` in api.ts).
-const DOC_EXT: &str = if cfg!(target_os = "macos") { "quire" } else { "quirez" };
+/// What a document is saved as unless the user picks otherwise, on every system: a `.quirez`,
+/// one file that travels by mail, chat or a shared drive and opens with a double-click
+/// anywhere. The `.quire` folder stays a choice in Save As, for Git (see `DOC_EXT` in api.ts).
+const DOC_EXT: &str = "quirez";
 
 /// Run a native dialog and add what the user picked to the scope. `suggested` is the file name a
 /// save dialog starts with; only its last part is used.
@@ -104,14 +106,18 @@ async fn pick(window: WebviewWindow, kind: Pick, suggested: Option<String>) -> C
     let picked = match kind {
         Pick::Open => dialog
             .set_title(w("dialog_open"))
-            .add_filter(w("filter_quire"), if mac { &["quire", "quirez"] } else { &["quirez", "json"] })
+            // `zip`: a .quire folder zipped on its way here; `json`: the document.json inside a
+            // .quire folder, which is how one is picked where folders can't be
+            .add_filter(
+                w("filter_quire"),
+                if mac { &["quirez", "quire", "zip"] } else { &["quirez", "zip", "json"] },
+            )
             .add_filter(w("filter_smath"), &["sm"])
             .blocking_pick_file(),
-        Pick::Save if mac => dialog
-            .add_filter(w("filter_quire"), &["quire"])
-            .add_filter(w("filter_quirez"), &["quirez"])
+        Pick::Save => dialog
+            .add_filter(w("filter_quire"), &["quirez"])
+            .add_filter(w("filter_quire_folder"), &["quire"])
             .blocking_save_file(),
-        Pick::Save => dialog.add_filter(w("filter_quire"), &["quirez"]).blocking_save_file(),
         Pick::Pdf => dialog.add_filter("PDF", &["pdf"]).blocking_save_file(),
         Pick::Docx => dialog.add_filter(w("filter_word"), &["docx"]).blocking_save_file(),
         Pick::Csv => dialog.add_filter("CSV", &["csv"]).blocking_save_file(),

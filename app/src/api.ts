@@ -145,11 +145,11 @@ export const isMac = /Mac/.test(navigator.userAgent);
 export const isLinux = /Linux/.test(navigator.userAgent);
 
 /**
- * Documents are `.quire` folders (a single file in the Finder, where they are packages)
- * or `.quirez` single files. Windows and Linux save single files: a folder that should
- * open like a file is not something those systems do.
+ * What a document is saved as, on every system: a `.quirez`, one file that travels by mail,
+ * chat or a shared drive and opens with a double-click anywhere. A `.quire` folder (a single
+ * file in the Finder, a plain folder elsewhere) stays a choice in Save As, for Git.
  */
-export const DOC_EXT = isMac ? "quire" : "quirez";
+export const DOC_EXT = "quirez";
 
 /** `…/x.quire/document.json` (picked in a file dialog) means the `x.quire` bundle. */
 export function documentPath(p: string): string {
@@ -158,6 +158,10 @@ export function documentPath(p: string): string {
 
 /** An SMath Studio worksheet (`.sm`, XML). It opens as an untitled document, never over the file. */
 export const isSmathPath = (p: string) => /\.sm$/i.test(p);
+
+/** A document in a ZIP: a `.quire` folder zipped on its way here (Mail zips one it attaches).
+ *  It opens as a copy, and Save writes a `.quirez`, never back into the ZIP. */
+export const isZipPath = (p: string) => /\.zip$/i.test(p);
 
 export async function pickOpenPath(): Promise<string | null> {
   if (isTauri) return api.pick("open");

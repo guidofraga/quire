@@ -1435,7 +1435,7 @@ export default {
     "native.dialog_open_notebook": "Abrir caderno",
     "native.dialog_new_notebook": "Novo caderno",
     "native.filter_quire": "Documento do Quire",
-    "native.filter_quirez": "Arquivo único do Quire (para e-mail e outros sistemas)",
+    "native.filter_quire_folder": "Pasta do Quire (para Git)",
     "native.filter_smath": "Planilha do SMath Studio",
     "native.filter_word": "Documento do Word",
     "native.filter_images": "Imagens",

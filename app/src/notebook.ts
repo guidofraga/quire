@@ -503,6 +503,13 @@ function besideOpenSection(): { dir: string; index?: number } {
   return { dir, index: at < 0 ? undefined : at + 1 };
 }
 
+/** What a new note is saved as: a `.quirez`, unless every note in the notebook is a `.quire`
+ *  folder (a notebook kept in Git), whose new notes are folders as well. */
+export function noteExt(): "quire" | "quirez" {
+  const all = notes();
+  return all.length > 0 && all.every((n) => /\.quire$/i.test(n.rel)) ? "quire" : DOC_EXT;
+}
+
 /** A new note, opened with its name ready to type: in section `dir` at `index` there, or by
  *  default right after the open note. */
 export async function newNote(dir?: string, index?: number) {
@@ -513,7 +520,7 @@ export async function newNote(dir?: string, index?: number) {
   const rel = await run("notebook.couldNot.makeNote", () => {
     const place = dir === undefined ? besideCurrent() : { dir, index };
     at = place.dir;
-    return call<string>("create_note", { dir: place.dir, ext: DOC_EXT, index: place.index });
+    return call<string>("create_note", { dir: place.dir, ext: noteExt(), index: place.index });
   });
   if (!rel) return;
   if (at) setExpanded(at, true);

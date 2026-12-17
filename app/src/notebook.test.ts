@@ -7,6 +7,7 @@ import {
   flushSave,
   moveItems,
   newSection,
+  noteExt,
   nb,
   openNote,
   parentOf,
@@ -29,7 +30,7 @@ const api = vi.hoisted(() => ({
   save: vi.fn((_path: string, _doc: unknown, _from: string | null) => Promise.resolve(null)),
   notebook: vi.fn((_op: string, _args: Record<string, unknown>): Promise<unknown> => Promise.resolve(null)),
 }));
-vi.mock("./api", () => ({ api, DOC_EXT: "quire" }));
+vi.mock("./api", () => ({ api, DOC_EXT: "quirez" }));
 
 const book = (path: string) =>
   setNb("book", {
@@ -307,5 +308,26 @@ describe("a name typed, then New section straight after", () => {
     expect(calls.indexOf("create_section")).toBeGreaterThan(calls.indexOf("rename"));
     // beside the note as it is called now: right after it, not sorted before it
     expect(api.notebook).toHaveBeenCalledWith("create_section", expect.objectContaining({ dir: "", index: 1 }));
+  });
+});
+
+describe("the format of a new note", () => {
+  const withNotes = (...rels: string[]) => {
+    // replaced, not merged into the notebook before
+    setNb("book", null);
+    setNb("book", {
+      name: "Physics",
+      path: "/nb",
+      children: rels.map((rel) => ({ kind: "note", name: rel.split(".")[0], rel })),
+    } as never);
+  };
+
+  it("is a single file, unless the notebook only has folders (kept in Git)", () => {
+    withNotes();
+    expect(noteExt()).toBe("quirez");
+    withNotes("Intro.quirez", "Forces.quire");
+    expect(noteExt()).toBe("quirez");
+    withNotes("Intro.quire", "Forces.quire");
+    expect(noteExt()).toBe("quire");
   });
 });

@@ -1,6 +1,6 @@
 // Organising a notebook in the sidebar: dragging, selecting several items, moving, deleting
 // and the keyboard. Each test works in a fresh folder and checks what lands on disk.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
@@ -116,9 +116,9 @@ test("a note dropped on a new, empty section goes into it, not out of its own se
   await expect(row(page, "Add a note to Optics")).toBeVisible();
 
   await row(page, "Newton").dragTo(row(page, "Add a note to Optics"));
-  await expect.poll(() => on("Optics", "Newton.quire")).toBe(true);
-  expect(on("Newton.quire"), "never to the notebook's top level").toBe(false);
-  expect(on("Mechanics", "Euler.quire")).toBe(true);
+  await expect.poll(() => on("Optics", "Newton.quirez")).toBe(true);
+  expect(on("Newton.quirez"), "never to the notebook's top level").toBe(false);
+  expect(on("Mechanics", "Euler.quirez")).toBe(true);
 });
 
 test("dragging between rows reorders, at the line drawn where the note will land", async ({ page }) => {
@@ -139,7 +139,7 @@ test("dragging between rows reorders, at the line drawn where the note will land
   // the order is the notebook's, not the screen's: it is there after reopening
   await page.reload();
   await expect.poll(() => shown(page)).toEqual(["Intro", "Mechanics", "  Newton", "  Euler", "  Hooke"]);
-  expect(on("Mechanics", "Newton.quire")).toBe(true);
+  expect(on("Mechanics", "Newton.quirez")).toBe(true);
 });
 
 test("a section dragged into another takes its notes; it can't go into itself", async ({ page }) => {
@@ -147,7 +147,7 @@ test("a section dragged into another takes its notes; it can't go into itself", 
   await page.getByRole("button", { name: "New section" }).click();
   await name(page, "Physics");
   await drag(page, row(page, "Mechanics, section"), row(page, "Physics, section"));
-  await expect.poll(() => on("Physics", "Mechanics", "Hooke.quire")).toBe(true);
+  await expect.poll(() => on("Physics", "Mechanics", "Hooke.quirez")).toBe(true);
   expect(on("Mechanics")).toBe(false);
   await expect(row(page, "Mechanics, section")).toHaveAttribute("aria-level", "2");
   await expect(row(page, "Newton")).toHaveAttribute("aria-level", "3");
@@ -156,7 +156,7 @@ test("a section dragged into another takes its notes; it can't go into itself", 
   await drag(page, row(page, "Physics, section"), row(page, "Euler"), 0.2);
   await drag(page, row(page, "Physics, section"), row(page, "Mechanics, section"));
   await page.waitForTimeout(300);
-  expect(on("Physics", "Mechanics", "Euler.quire")).toBe(true);
+  expect(on("Physics", "Mechanics", "Euler.quirez")).toBe(true);
   await expect(row(page, "Physics, section")).toHaveAttribute("aria-level", "1");
 });
 
@@ -175,12 +175,12 @@ test("several notes picked with ⌘/Ctrl and Shift move together, keeping their 
   await drag(page, row(page, "Newton"), row(page, "Optics, section"));
   await expect(page.locator(".nb-undo")).toContainText("Moved 3 items to Optics");
   await expect.poll(() => shown(page)).toEqual(["Mechanics", "  Hooke", "Optics", "  Intro", "  Euler", "  Newton"]);
-  expect(on("Optics", "Intro.quire") && on("Optics", "Euler.quire") && on("Optics", "Newton.quire")).toBe(true);
+  expect(on("Optics", "Intro.quirez") && on("Optics", "Euler.quirez") && on("Optics", "Newton.quirez")).toBe(true);
 
   // and back where they were, with Undo
   await page.locator(".nb-undo").getByRole("button", { name: "Undo" }).click();
   await expect.poll(() => shown(page)).toEqual(["Intro", "Mechanics", "  Euler", "  Hooke", "  Newton", "Optics"]);
-  expect(on("Intro.quire") && on("Mechanics", "Euler.quire") && on("Mechanics", "Newton.quire")).toBe(true);
+  expect(on("Intro.quirez") && on("Mechanics", "Euler.quirez") && on("Mechanics", "Newton.quirez")).toBe(true);
 });
 
 test("Esc cancels a drag, and a section held under the pointer opens", async ({ page }) => {
@@ -198,7 +198,7 @@ test("Esc cancels a drag, and a section held under the pointer opens", async ({ 
   await expect(page.locator(".nb-ghost")).toHaveCount(0);
   await page.mouse.up();
   await page.waitForTimeout(300);
-  expect(on("Intro.quire")).toBe(true);
+  expect(on("Intro.quirez")).toBe(true);
 });
 
 test("Delete asks first, names what goes, and the open note moves on to its neighbour", async ({ page }) => {
@@ -211,13 +211,13 @@ test("Delete asks first, names what goes, and the open note moves on to its neig
   await expect(ask).toContainText("Hooke");
   await expect(ask).toContainText("Newton");
   await ask.getByRole("button", { name: "Cancel" }).click();
-  expect(on("Mechanics", "Hooke.quire")).toBe(true);
+  expect(on("Mechanics", "Hooke.quirez")).toBe(true);
 
   await row(page, "Newton").click();
   await row(page, "Hooke").click({ modifiers: [await cmd(page)] });
   await page.keyboard.press("Backspace");
   await page.getByRole("alertdialog").getByRole("button", { name: "Move to Trash" }).click();
-  await expect.poll(() => on("Mechanics", "Newton.quire") || on("Mechanics", "Hooke.quire")).toBe(false);
+  await expect.poll(() => on("Mechanics", "Newton.quirez") || on("Mechanics", "Hooke.quirez")).toBe(false);
   await expect(row(page, "Euler")).toHaveAttribute("aria-current", "page");
   await expect(page.locator(".note-title")).toContainText("Euler");
 
@@ -256,7 +256,7 @@ test("the keyboard moves through the tree, picks a range, renames and reorders",
   await expect.poll(() => shown(page)).toEqual(["Intro", "Mechanics", "  Hooke", "  Euler", "  Newton"]);
   await page.keyboard.press("F2");
   await name(page, "Hooke's law");
-  await expect.poll(() => on("Mechanics", "Hooke's law.quire")).toBe(true);
+  await expect.poll(() => on("Mechanics", "Hooke's law.quirez")).toBe(true);
   await expect.poll(() => shown(page)).toEqual(["Intro", "Mechanics", "  Hooke's law", "  Euler", "  Newton"]);
 });
 
@@ -270,7 +270,7 @@ test("Move to… picks a section from a list, and New Section with N Items gathe
   await expect(picker.getByRole("option", { name: /Mechanics/ })).toContainText("Here now");
   await page.keyboard.type("opt");
   await page.keyboard.press("Enter");
-  await expect.poll(() => on("Optics", "Newton.quire")).toBe(true);
+  await expect.poll(() => on("Optics", "Newton.quirez")).toBe(true);
   // a section isn't offered as a place inside itself
   await row(page, "Mechanics, section").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Move to…" }).click();
@@ -283,7 +283,7 @@ test("Move to… picks a section from a list, and New Section with N Items gathe
   await page.getByRole("menuitem", { name: "New Section with 2 Items" }).click();
   await name(page, "Classical");
   await expect
-    .poll(() => on("Mechanics", "Classical", "Euler.quire") && on("Mechanics", "Classical", "Hooke.quire"))
+    .poll(() => on("Mechanics", "Classical", "Euler.quirez") && on("Mechanics", "Classical", "Hooke.quirez"))
     .toBe(true);
   await expect
     .poll(() => shown(page))
