@@ -144,7 +144,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("dialog_open_notebook", "Open Notebook"),
     ("dialog_new_notebook", "New Notebook"),
     ("filter_quire", "Quire document"),
-    ("filter_quirez", "Quire single file (for email and other systems)"),
+    ("filter_quire_folder", "Quire folder (for Git)"),
     ("filter_smath", "SMath Studio worksheet"),
     ("filter_word", "Word document"),
     ("filter_images", "Images"),

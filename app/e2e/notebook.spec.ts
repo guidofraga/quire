@@ -1,9 +1,10 @@
 // Notebooks: a folder of sections and notes in the sidebar, saved as you write.
 // Each test works in a fresh folder and checks what lands on disk, not only the screen.
-import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { documentJson } from "./bundle";
 
 let dir: string;
 
@@ -14,7 +15,7 @@ test.beforeEach(() => {
 // the app may still be saving into it as the page closes: removing it waits for that
 test.afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
-const doc = (rel: string) => readFileSync(join(dir, rel, "document.json"), "utf8");
+const doc = (rel: string) => documentJson(join(dir, rel));
 const row = (page: Page, name: string | RegExp) => page.getByRole("treeitem", { name });
 
 async function openBook(page: Page) {
@@ -35,8 +36,8 @@ test("an empty folder becomes a notebook with a first note, named as you type", 
   await name(page, "Kinematics");
   await expect(row(page, "Kinematics")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".note-title")).toContainText("Kinematics");
-  await expect.poll(() => existsSync(join(dir, "Kinematics.quire"))).toBe(true);
-  expect(existsSync(join(dir, "Untitled.quire"))).toBe(false);
+  await expect.poll(() => existsSync(join(dir, "Kinematics.quirez"))).toBe(true);
+  expect(existsSync(join(dir, "Untitled.quirez"))).toBe(false);
 });
 
 test("what you write is saved by itself, without Edited", async ({ page }) => {
@@ -47,9 +48,9 @@ test("what you write is saved by itself, without Edited", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.locator(".region.math")).toHaveCount(1);
   await expect(page.locator(".edited")).toHaveCount(0);
-  await expect.poll(() => doc("Forces.quire"), { timeout: 5000 }).toMatch(/F ?:= ?12 ?'?kN/);
+  await expect.poll(() => doc("Forces.quirez"), { timeout: 5000 }).toMatch(/F ?:= ?12 ?'?kN/);
   // the file name is the document's title, for headers and PDFs
-  expect(JSON.parse(doc("Forces.quire")).meta.title).toBe("Forces");
+  expect(JSON.parse(doc("Forces.quirez")).meta.title).toBe("Forces");
 });
 
 test("sections hold notes; dragging a note into one moves its file", async ({ page }) => {
@@ -61,8 +62,8 @@ test("sections hold notes; dragging a note into one moves its file", async ({ pa
   await expect.poll(() => existsSync(join(dir, "Mechanics"))).toBe(true);
 
   await row(page, "Newton").dragTo(row(page, "Mechanics, section"));
-  await expect.poll(() => existsSync(join(dir, "Mechanics", "Newton.quire"))).toBe(true);
-  expect(existsSync(join(dir, "Newton.quire"))).toBe(false);
+  await expect.poll(() => existsSync(join(dir, "Mechanics", "Newton.quirez"))).toBe(true);
+  expect(existsSync(join(dir, "Newton.quirez"))).toBe(false);
   // the open note follows its file
   await expect(page.locator(".note-title")).toContainText("Mechanics");
   await expect(page.locator(".note-title")).toContainText("Newton");
@@ -79,7 +80,7 @@ test("a note made in a section goes into it, and switching notes switches the pa
   await name(page, "Thermo");
   await page.getByRole("button", { name: "New note in Thermo" }).click({ force: true });
   await name(page, "Ideal gas");
-  await expect.poll(() => existsSync(join(dir, "Thermo", "Ideal gas.quire"))).toBe(true);
+  await expect.poll(() => existsSync(join(dir, "Thermo", "Ideal gas.quirez"))).toBe(true);
   await expect(page.locator(".region")).toHaveCount(0);
   await row(page, "Syllabus").click();
   await expect(page.locator(".region").first()).toContainText("Problem sets are due on Fridays");
@@ -113,8 +114,8 @@ test("clicking the title renames the note and its file", async ({ page }) => {
   await page.locator(".crumb-note").click();
   await name(page, "Lab 1 — Pendulum");
   await expect(row(page, "Lab 1 — Pendulum")).toBeVisible();
-  await expect.poll(() => existsSync(join(dir, "Lab 1 — Pendulum.quire"))).toBe(true);
-  expect(existsSync(join(dir, "Draft.quire"))).toBe(false);
+  await expect.poll(() => existsSync(join(dir, "Lab 1 — Pendulum.quirez"))).toBe(true);
+  expect(existsSync(join(dir, "Draft.quirez"))).toBe(false);
 });
 
 test("the tree works from the keyboard", async ({ page }) => {
@@ -129,7 +130,7 @@ test("the tree works from the keyboard", async ({ page }) => {
   await expect(row(page, "A")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("F2");
   await name(page, "Alpha");
-  await expect.poll(() => existsSync(join(dir, "Alpha.quire"))).toBe(true);
+  await expect.poll(() => existsSync(join(dir, "Alpha.quirez"))).toBe(true);
 });
 
 test("F2 right after Enter keeps the rename field, however long the note takes to open", async ({ page }) => {
@@ -152,7 +153,7 @@ test("F2 right after Enter keeps the rename field, however long the note takes t
   await expect(field).toBeFocused();
   await field.fill("Alpha");
   await field.press("Enter");
-  await expect.poll(() => existsSync(join(dir, "Alpha.quire"))).toBe(true);
+  await expect.poll(() => existsSync(join(dir, "Alpha.quirez"))).toBe(true);
 });
 
 test("keys on a focused note stay in the tree and leave the page alone", async ({ page }) => {
@@ -232,7 +233,7 @@ test("typing while a note goes to the Trash does not write it back", async ({ pa
   await page.mouse.click(900, 300);
   await page.keyboard.type("Not needed ");
   await page.keyboard.press("Escape");
-  await expect.poll(() => doc("Scrap.quire"), { timeout: 5000 }).toMatch(/Not needed/);
+  await expect.poll(() => doc("Scrap.quirez"), { timeout: 5000 }).toMatch(/Not needed/);
   // the system's Trash is stubbed (the real call hangs in this environment): the folder goes
   // away at once, and the answer comes back late, as on a slow disk
   await page.route("**/api/notebook", async (route) => {
@@ -251,7 +252,7 @@ test("typing while a note goes to the Trash does not write it back", async ({ pa
   // nothing to wait for: the bug is a write that should never come, so give the autosave
   // (600 ms after the last key) time to do it if it were going to
   await page.waitForTimeout(1500);
-  expect(existsSync(join(dir, "Scrap.quire"))).toBe(false);
+  expect(existsSync(join(dir, "Scrap.quirez"))).toBe(false);
 });
 
 test("Select All in the search field selects its text, not the page's regions", async ({ page }) => {

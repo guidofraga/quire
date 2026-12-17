@@ -11,6 +11,7 @@ import {
   guardClose,
   isTauri,
   isSmathPath,
+  isZipPath,
   isWeb,
   onMenu,
   onOpenFile,
@@ -222,6 +223,13 @@ export async function newDocument() {
  * An SMath worksheet opens as an untitled document, titled after the file. Save then asks for
  * a new .quire or .quirez file, so the .sm is never written over.
  */
+/** A document that came zipped opens as an untitled copy, titled as it was or after the file. */
+function openCopy(doc: Doc, file: string) {
+  const name = (file.split(/[\\/]/).pop() ?? "").replace(/(\.quirez?)?\.zip$/i, "");
+  loadDoc({ ...doc, meta: { ...doc.meta, title: doc.meta?.title || name } }, null);
+  adoptPath(null);
+}
+
 function openImported(doc: Doc, file: string) {
   const name = file.split(/[\\/]/).pop() ?? "";
   loadDoc({ ...doc, meta: { ...doc.meta, title: name.replace(/\.sm$/i, "") } }, null);
@@ -241,6 +249,7 @@ export async function openPath(path: string) {
     await flushBeforeLeaving();
     if (!current()) return;
     if (isSmathPath(path)) return openImported(doc, path);
+    if (isZipPath(path)) return openCopy(doc, path);
     loadDoc(doc, path);
     adoptPath(path);
     if (!nb.current) addRecent(path);
@@ -298,12 +307,13 @@ async function save(as = false) {
 // The web version: no files, only what the visitor picks, downloads or opens from a link
 // ---------------------------------------------------------------------------
 
-/** A document the visitor picked: a .quirez, a document.json from a .quire folder, or an SMath .sm. */
+/** A document the visitor picked: a .quirez, a zipped .quire folder, a document.json from a .quire
+ *  folder, or an SMath .sm. */
 async function openFile() {
   const file = await new Promise<File | null>((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".quirez,.json,.sm";
+    input.accept = ".quirez,.zip,.json,.sm";
     input.onchange = () => resolve(input.files?.[0] ?? null);
     input.click();
   });
@@ -312,6 +322,7 @@ async function openFile() {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const doc = await api.openBytes(base64(bytes));
     if (isSmathPath(file.name)) openImported(doc, file.name);
+    else if (isZipPath(file.name)) openCopy(doc, file.name);
     else loadDoc(doc, null);
   } catch (e) {
     flash(t("errors.open", { name: file.name, error: (e as Error).message }));
@@ -327,6 +338,7 @@ async function openUrl(url: string) {
     // an SMath worksheet opens as an import: titled after the file, its regions settled
     const file = new URL(url, location.href).pathname.split("/").pop() ?? url;
     if (isSmathPath(file)) openImported(doc, file);
+    else if (isZipPath(file)) openCopy(doc, file);
     else loadDoc(doc, null);
   } catch (e) {
     flash(t("errors.open", { name: url, error: (e as Error).message }));

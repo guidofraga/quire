@@ -1471,7 +1471,7 @@ const messages = {
   "native.dialog_open_notebook": "Open Notebook",
   "native.dialog_new_notebook": "New Notebook",
   "native.filter_quire": "Quire document",
-  "native.filter_quirez": "Quire single file (for email and other systems)",
+  "native.filter_quire_folder": "Quire folder (for Git)",
   "native.filter_smath": "SMath Studio worksheet",
   "native.filter_word": "Word document",
   "native.filter_images": "Images",

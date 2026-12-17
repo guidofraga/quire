@@ -28,8 +28,10 @@ Report.quire/                 ← a directory; on macOS registered as a document
     └── e027afbe9d4229fa.png
 ```
 
-- **`.quire/` directory** is the default for disk and Git. On macOS, `Info.plist` declares the UTI as conforming to `com.apple.package`, so Finder, Quick Look, double-click and AirDrop treat it as **one file**. Git sees ordinary text files.
-- **`.quirez`** is the same tree in a ZIP (stored, not deflated, for images), for email and web upload. The app opens and saves both; *Export as single file* converts.
+- **`.quirez`** is the same tree in a ZIP (stored, not deflated, for images), like an `.xlsx`. It is what the app saves by default **on every system**: one file that travels by mail, chat or a shared drive and opens with a double-click anywhere.
+- **`.quire/` directory** is the choice for Git (**File ▸ Save As…**, *Quire folder (for Git)*): Git sees ordinary text files, so a change shows as a one-line diff. On macOS, `Info.plist` declares the UTI as conforming to `com.apple.package`, so the Finder, Quick Look and double-click treat it as **one file**; on Windows and Linux it is a plain folder, opened by picking its `document.json`.
+- The app opens and saves both; Save As converts either way, and saving keeps the form a document has. A new note in a notebook is a `.quirez`, unless every note there is a `.quire` folder (a notebook kept in Git), when it is a folder too.
+- **A zipped `.quire` folder** (`Report.quire.zip`, which is what Mail makes when a `.quire` is attached on a Mac) opens as an untitled copy on any system; Save writes it as a `.quirez`, never back into the ZIP. Readers look for `document.json` at the top of a ZIP, or else in its one top folder, and ignore `__MACOSX/`.
 - Assets are **content-addressed**: no duplicates, renaming never breaks references, and a changed image is a new file instead of a rewritten blob. A suggested `.gitattributes` line, `*.quire/assets/** filter=lfs diff=lfs merge=lfs -text`, puts them in Git LFS.
 
 **Why JSON and not YAML?** YAML reads nicer, but it has implicit typing (`no` → `false`, `1.10` → `1.1`, `NO` the country code becomes a boolean), and the Rust YAML ecosystem is in flux (`serde_yaml` is archived). We get the readability back through (a) math stored as linear text, (b) text stored as Djot, and (c) a canonical formatter that keeps short values on one line (§5). JSON then gives us `serde_json`, JSON Schema validation, and `jq`/`git diff` tooling for free.

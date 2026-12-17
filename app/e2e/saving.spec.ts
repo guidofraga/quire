@@ -1,9 +1,10 @@
 // Edits are never lost on the way to disk: a table cell half typed, a save that is slow,
 // Save As from a note. Each test works in a fresh folder and checks what lands there.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { documentJson, entries, entry, zip } from "./bundle";
 
 let dir: string;
 
@@ -13,7 +14,7 @@ test.beforeEach(() => {
 
 test.afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const saved = (bundle: string) => readFileSync(join(bundle, "document.json"), "utf8");
+const saved = (bundle: string) => documentJson(bundle);
 
 /**
  * A menu shortcut as the native menu sends it: to the window, whatever has focus. (A cell
@@ -112,7 +113,7 @@ test("after Save As from a note, edits go to the copy, not the note", async ({ p
   await menuShortcut(page, "s", true);
   await expect(page.locator(".toast")).toHaveText("Saved Copy");
   // the note has what was typed before Save As, and is no longer the open document
-  expect(saved(join(book, "Forces.quire"))).toMatch(/F ?:= ?12/);
+  expect(saved(join(book, "Forces.quirez"))).toMatch(/F ?:= ?12/);
   await expect(note).toHaveAttribute("aria-selected", "false");
   await expect(page.locator(".toolbar .title")).toHaveText("Copy");
 
@@ -123,7 +124,7 @@ test("after Save As from a note, edits go to the copy, not the note", async ({ p
   await menuShortcut(page, "s");
   await expect(page.locator(".edited")).toHaveCount(0);
   expect(saved(copy)).toMatch(/G ?:= ?3/);
-  expect(saved(join(book, "Forces.quire"))).not.toMatch(/G ?:=/);
+  expect(saved(join(book, "Forces.quirez"))).not.toMatch(/G ?:=/);
 });
 
 /** A notebook folder holding empty notes with these names. */
@@ -212,4 +213,53 @@ test("lines pasted just before another note opens don't edit that note", async (
   await page.waitForTimeout(3000);
   expect(writes.filter((w) => w.includes("Two.quire"))).toEqual([]);
   expect(saved(join(book, "One.quire"))).toMatch(/M ?:=/);
+});
+
+test("a .quire folder zipped by mail opens as a copy, and Save makes one .quirez", async ({ page }) => {
+  // what a colleague on a Mac sends: Mail zips the Report.quire folder it attaches
+  const mailed = join(dir, "Report.quire.zip");
+  const doc = {
+    format: "quire/1",
+    meta: { title: "Report" },
+    regions: [{ id: "aaaaaa", kind: "math", at: [0, 0], expr: "q:=12 kN/m", show: "value" }],
+  };
+  writeFileSync(
+    mailed,
+    zip([
+      ["__MACOSX/Report.quire/._document.json", "junk"],
+      ["Report.quire/document.json", JSON.stringify(doc)],
+    ]),
+  );
+  await page.goto(`/?open=${encodeURIComponent(mailed)}`);
+  await expect(page.locator(".region.math")).toHaveCount(1);
+  await expect(page.locator(".toolbar .title")).toHaveText("Report");
+
+  // Save asks where, offering one file, and never writes back into the ZIP
+  const copy = join(dir, "Report.quirez");
+  const offered = new Promise<string>((done) =>
+    page.once("dialog", (d) => {
+      done(d.defaultValue());
+      void d.accept(copy);
+    }),
+  );
+  await menuShortcut(page, "s");
+  expect(await offered).toBe("Report.quirez");
+  await expect(page.locator(".toast")).toHaveText("Saved Report");
+  expect(entries(copy)).toEqual(expect.arrayContaining(["document.json", "results.json"]));
+  expect(entry(copy, "document.json")).toMatch(/q ?:= ?12/);
+});
+
+test("a new note in a notebook of .quire folders (kept in Git) is a folder too", async ({ page }) => {
+  const book = notebookWith("One");
+  await page.goto(`/?notebook=${encodeURIComponent(book)}`);
+  await page
+    .locator(".sb-icon", { hasText: "" })
+    .and(page.getByRole("button", { name: "New note", exact: true }))
+    .click();
+  const field = page.getByRole("textbox", { name: "Name" });
+  await expect(field).toBeFocused();
+  await field.fill("Two");
+  await field.press("Enter");
+  await expect.poll(() => existsSync(join(book, "Two.quire", "document.json"))).toBe(true);
+  expect(existsSync(join(book, "Two.quirez"))).toBe(false);
 });

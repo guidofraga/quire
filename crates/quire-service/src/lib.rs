@@ -1533,6 +1533,10 @@ pub fn open(path: &Path) -> Result<Json> {
         spreadsheets::attach(&mut imported, path.parent().unwrap_or(Path::new(".")));
         return open_imported(imported);
     }
+    // a .quire folder zipped on its way here (Mail zips one it attaches): read as a .quirez
+    if is_zip_file(path) {
+        return load_bytes(&std::fs::read(path)?);
+    }
     let mut doc: Json = if quire_doc::is_single_file(path) {
         quire_doc::load(path)?;
         let bytes = quire_doc::read_entry(path, "document.json")?.unwrap_or_default();
@@ -1573,10 +1577,8 @@ impl Drop for TempDir {
 /// `from` is the bundle the document was opened from: on Save As its images are
 /// copied along. Images inserted since opening are written from the staging area.
 pub fn save(path: &Path, doc: &Json, from: Option<&Path>) -> Result<()> {
-    if is_smath_file(path) {
-        return Err(ServiceError(
-            "an SMath worksheet is not saved over: save to a .quire or .quirez file".into(),
-        ));
+    if is_smath_file(path) || is_zip_file(path) {
+        return Err(ServiceError("this file is not saved over: save to a .quirez or .quire file".into()));
     }
     let _: Document = serde_json::from_value(doc.clone())?;
     // images to carry over may sit inside a single file: unpack it first
@@ -1727,13 +1729,26 @@ fn load_bytes(bytes: &[u8]) -> Result<Json> {
     let mut doc: Json = if bytes.first() == Some(&b'{') {
         serde_json::from_slice(bytes)?
     } else {
+        let entries = quire_doc::read_bytes(bytes)?;
+        // a .quirez has document.json at the top; a zipped .quire folder has it one folder down
+        // (`Report.quire/document.json`), next to what the Mac adds (`__MACOSX/…`)
+        let prefix = entries
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .filter(|name| !name.starts_with("__MACOSX/"))
+            .filter_map(|name| name.strip_suffix("document.json"))
+            .filter(|p| p.is_empty() || (p.ends_with('/') && p.matches('/').count() == 1))
+            .min_by_key(|p| p.len())
+            .unwrap_or("")
+            .to_string();
         let mut doc = None;
-        for (name, data) in quire_doc::read_bytes(bytes)? {
+        for (name, data) in entries {
+            let Some(name) = name.strip_prefix(&prefix) else { continue };
             if name == "document.json" {
                 doc = Some(serde_json::from_slice(&data)?);
             } else if name.starts_with("assets/") {
                 // a file that isn't a well-formed asset name is ignored, as on disk
-                let _ = assets::stage_named(&name, data);
+                let _ = assets::stage_named(name, data);
             }
         }
         doc.ok_or_else(|| ServiceError("not a Quire document: there is no document.json in it".into()))?
@@ -1749,6 +1764,12 @@ const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 /// An SMath Studio worksheet is named `.sm` (any case); its contents decide the rest.
 fn is_smath_file(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sm"))
+}
+
+/// A ZIP that holds a document (`Report.quire.zip`, as a Mac sends a `.quire` folder by mail).
+/// It opens as a copy: saving writes a `.quirez`, never back into the ZIP.
+fn is_zip_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))
 }
 
 /// SMath worksheets are XML: after an optional byte-order mark and whitespace, a `<` and
@@ -2394,6 +2415,43 @@ mod tests {
         std::fs::remove_dir_all(&dir)?;
         std::fs::remove_dir_all(&first)?;
         assert_eq!(written, original);
+        Ok(())
+    }
+
+    #[test]
+    fn a_quire_folder_zipped_by_mail_opens_as_a_copy() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        let _guard = assets::test_guard();
+        // as the Finder or Mail zips `Report.quire`: the folder inside, the Mac's extras beside it
+        let image = assets::stage(b"\x89PNG picture".to_vec(), "png")?;
+        assets::release_unreferenced(&std::collections::BTreeSet::new());
+        let doc = json!({ "format": "quire/1", "meta": { "title": "Report" }, "regions": [
+            { "id": "aaaaaa", "kind": "math", "at": [0, 0], "expr": "a := 2" },
+            { "id": "bbbbbb", "kind": "image", "at": [0, 30], "src": image },
+        ] });
+        let zip = quire_doc::write_bytes(vec![
+            ("__MACOSX/Report.quire/._document.json".into(), b"junk".to_vec()),
+            ("Report.quire/document.json".into(), serde_json::to_vec(&doc)?),
+            (format!("Report.quire/{image}"), b"\x89PNG picture".to_vec()),
+            ("Report.quire/results.json".into(), b"{}".to_vec()),
+        ])?;
+        let path = std::env::temp_dir().join(format!("quire-mailed-{}.quire.zip", std::process::id()));
+        std::fs::write(&path, &zip)?;
+        let opened = open_for_editor(&path)?;
+        assert_eq!(opened["meta"]["title"], "Report");
+        assert_eq!(opened["regions"][1]["src"], image.as_str());
+        assert!(assets::is_staged(&image), "its image comes along");
+        // the same in the browser, where the file arrives as bytes
+        assert_eq!(open_bytes(&zip)?["regions"][0]["expr"], "a := 2");
+        // it is never written back into: Save goes to a new file
+        assert!(save(&path, &opened, Some(&path)).is_err());
+        std::fs::remove_file(&path)?;
+        // a .quirez still opens from the top, whatever folders it also holds
+        let quirez = quire_doc::write_bytes(vec![
+            ("document.json".into(), serde_json::to_vec(&doc)?),
+            ("Other.quire/document.json".into(), b"not this one".to_vec()),
+        ])?;
+        assert_eq!(open_bytes(&quirez)?["meta"]["title"], "Report");
         Ok(())
     }
 
