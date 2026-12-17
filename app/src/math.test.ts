@@ -1,6 +1,6 @@
 // SMath programs (block, if, for, while, sys) drawn as rows, and the same programs read aloud.
 import { describe, expect, it } from "vitest";
-import { mathml } from "./math";
+import { cellHtml, mathml, valueHtml } from "./math";
 import { spokenMath } from "./speech";
 import type { Expr } from "./types";
 
@@ -129,5 +129,15 @@ describe("programs in words", () => {
     );
     expect(spokenMath(call("while", id("go"), define("x", num("1"))))).toBe("while go, do x is defined as 1");
     expect(spokenMath(call("sys", id("A"), id("B"), num("3"), num("1")))).toBe("system of A, B");
+  });
+});
+
+describe("drawing one formula leaves nothing for the next", () => {
+  it("a formula that fails to draw doesn't draw the next one's names as units", () => {
+    const plain = cellHtml(id("m"));
+    expect(() => mathml(call("sqrt", null as unknown as Expr), null, ["m"])).toThrow();
+    expect(cellHtml(id("m"))).toBe(plain);
+    expect(() => valueHtml(call("sqrt", null as unknown as Expr), ["m"])).toThrow();
+    expect(cellHtml(id("m"))).toBe(plain);
   });
 });

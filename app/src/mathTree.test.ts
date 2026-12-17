@@ -461,6 +461,21 @@ describe("clipboard and templates", () => {
   });
 });
 
+describe("what one key begins, the next ends", () => {
+  test("a click, a template or Ctrl+. between `=` and `=` keeps the result shown", () => {
+    const a = run("a=");
+    expect(sketch(key(setCaret(a, a.caret), "="))).toBe("a = ‸");
+    expect(sketch(key(symbolic(a), "="))).toBe("a →‸");
+    expect(sketch(key(insertTemplate(a, "sqrt(?)"), "="))).not.toContain("a=");
+  });
+  test("a click after `:` lets the `=` through, and ends a space", () => {
+    const x = run("x:");
+    expect(key(setCaret(x, x.caret), "=").line.show).toBe("value");
+    expect(run("a␣").space).toBe(true);
+    expect(setCaret(run("a␣"), { row: run("a␣").caret.row, i: 0 }).space).toBeUndefined();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Undo
 // ---------------------------------------------------------------------------

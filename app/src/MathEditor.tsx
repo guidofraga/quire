@@ -18,6 +18,7 @@ import {
   hideCompletions,
   type Item,
   kindWord,
+  type ListOwner,
   openList,
   showCompletions,
 } from "./Completion";
@@ -100,6 +101,11 @@ let inPlace: InPlace | null = null;
 export function setInPlace(editor: InPlace | null) {
   inPlace = editor;
   setMathActive(!!editor);
+}
+
+/** The in-place editor `editor` goes: nothing changes if another has come since. */
+export function endInPlace(editor: InPlace) {
+  if (inPlace === editor) setInPlace(null);
 }
 
 /** After ":" became ":=", an "=" typed out of habit is swallowed. */
@@ -286,7 +292,8 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
       setMathActive(false);
     }
     setCaretName(null);
-    hideCompletions();
+    lists.cancel();
+    hideCompletions(lists);
   });
   const fit = () => {
     input.style.width = `${Math.max(6, input.value.length + 2)}ch`;
@@ -332,7 +339,8 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
     const caret = input.selectionStart ?? 0;
     const items = m[1] ? completions(m[1], 8, "math") : [...commandsFor("math"), ...POPULAR];
     const [x, y, top] = caretPoint(input);
-    showCompletions(x, y, items, (sym) => applySymbol(input, sym, caret - m[0].length, caret), false, "symbols", top);
+    const pick = (sym: Item) => applySymbol(input, sym, caret - m[0].length, caret);
+    showCompletions(x, y, items, pick, false, "symbols", top, lists);
   };
   /** The caret is after the `=` that shows the result, where the unit to show it in goes. */
   const inShownUnit = () =>
@@ -345,10 +353,13 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
   /** Replace `[from, to)` with `text` as one edit (one undo step). */
   const rewrite = (from: number, to: number, text: string) => {
     rewriting = true;
-    input.focus();
-    input.setSelectionRange(from, to);
-    document.execCommand("insertText", false, text);
-    rewriting = false;
+    try {
+      input.focus();
+      input.setSelectionRange(from, to);
+      document.execCommand("insertText", false, text);
+    } finally {
+      rewriting = false;
+    }
   };
   const replaceName = (insert: string) => {
     const caret = input.selectionStart ?? 0;
@@ -377,6 +388,15 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
 
   let nameTimer: ReturnType<typeof setTimeout> | undefined;
   let nameGen = 0;
+  /** The lists this editor opens: closed with Escape or by leaving, the ones still being looked up stay closed. */
+  const lists: ListOwner = {
+    cancel: () => {
+      nameGen++;
+      showGen++;
+      clearTimeout(nameTimer);
+      clearTimeout(showTimer);
+    },
+  };
   /**
    * The meanings of the name at the caret. Asked for (Ctrl+Space), the list lists them all and
    * Enter takes one; by itself it opens only after two letters that start a name, quietly:
@@ -425,7 +445,7 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
         return;
       }
       const [x, y, top] = caretPoint(input);
-      showCompletions(x, y, items, (item) => replaceName(item.insert), !asked, "names", top);
+      showCompletions(x, y, items, (item) => replaceName(item.insert), !asked, "names", top, lists);
       if (toSay) announceFirst();
       toSay = false;
     };
@@ -501,6 +521,7 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
         true,
         "units",
         top,
+        lists,
       );
     };
     if (!typed) return open(choices);
@@ -569,6 +590,8 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    // keys that compose a character (an IME, a dead key) are the input method's
+    if (e.isComposing || e.keyCode === 229) return;
     // only the key right after `:` may be the `=` of `:=`; any other key ends that
     const typedAssign = assignJustTyped;
     assignJustTyped = false;
@@ -735,6 +758,7 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
         if (openList()) updateCompletion();
       }}
       onBlur={(e) => {
+        lists.cancel();
         hideCompletions();
         setCaretName(null);
         setMathCaret(null);

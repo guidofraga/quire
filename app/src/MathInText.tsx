@@ -239,7 +239,8 @@ export class MathInText implements NodeView, FormulaView {
 
   private close() {
     if (!this.disposeEditor) {
-      this.closing = true;
+      // still opening: it closes once it is open
+      if (this.isOpen()) this.closing = true;
       return;
     }
     const dispose = this.disposeEditor;
@@ -313,8 +314,11 @@ export class MathInText implements NodeView, FormulaView {
     if (this.disposeEditor) {
       const dispose = this.disposeEditor;
       this.disposeEditor = null;
+      this.api = null;
       setOpenFormula(this, false);
       dispose();
+      this.setOpened(false);
+      this.dom.classList.remove("open");
     }
     this.disposeDrawing();
   }

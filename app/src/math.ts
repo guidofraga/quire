@@ -483,20 +483,24 @@ export function mathml(
   // (written with quoted units) and the `= □` of a missing one without
   let head: string[];
   let tail: "result" | "pending" | null = null;
-  if (mode === "formula") head = [m(input)];
-  else if (mode === "result" && result) head = [];
-  else if (mode === "name-result" && result) head = input.t === "Define" ? [definedName(input.c.lhs)] : [];
-  else if (mode === "substituted" && result && shape?.substituted && !symbolic)
-    head = [m(input), eq, `<mrow class="subst">${m(shape.substituted)}</mrow>`];
-  else {
-    head = [m(input)];
-    tail = result ? "result" : pending ? "pending" : null;
+  try {
+    if (mode === "formula") head = [m(input)];
+    else if (mode === "result" && result) head = [];
+    else if (mode === "name-result" && result) head = input.t === "Define" ? [definedName(input.c.lhs)] : [];
+    else if (mode === "substituted" && result && shape?.substituted && !symbolic)
+      head = [m(input), eq, `<mrow class="subst">${m(shape.substituted)}</mrow>`];
+    else {
+      head = [m(input)];
+      tail = result ? "result" : pending ? "pending" : null;
+    }
+  } finally {
+    // a formula that fails to draw leaves nothing for the next one drawn
+    parenMarks = new Map();
+    unitNames = new Set();
+    constantNames = new Set();
+    marks = {};
   }
   if (mode !== "formula" && result) tail = "result";
-  parenMarks = new Map();
-  unitNames = new Set();
-  constantNames = new Set();
-  marks = {};
   const res = (html: string) => `<mrow class="res${symbolic ? " sym" : ""}">${html}</mrow>`;
   const parts = [...head];
   if (tail && head.length) parts.push(eq);
@@ -612,9 +616,11 @@ export function cellHtml(e: Expr): string {
 export function valueHtml(e: Expr, units: readonly string[] = []): string {
   if (e.t === "Str") return `<span class="choice-text">${esc(e.c)}</span>`;
   unitNames = new Set(units);
-  const html = `<math>${m(e)}</math>`;
-  unitNames = new Set();
-  return html;
+  try {
+    return `<math>${m(e)}</math>`;
+  } finally {
+    unitNames = new Set();
+  }
 }
 
 export { esc };

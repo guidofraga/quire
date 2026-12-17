@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { placeList } from "./Completion";
+import { completionKey, hideCompletions, openList, placeList, showCompletions, type Item } from "./Completion";
 import { cycleOrder, currentMeaning, looselyIn, nameSpan, unitPosition } from "./names";
 import type { Completion } from "./types";
 
@@ -79,5 +79,41 @@ describe("placing the list", () => {
   });
   it("stays inside the window sideways", () => {
     expect(placeList({ x: 900, y: 200 }, { width: 300, height: 100 }, view).left).toBe(692);
+  });
+});
+
+describe("the list under the caret", () => {
+  const items = (...names: string[]): Item[] => names.map((name) => ({ name, insert: name }));
+  const down = () => completionKey(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+  const pick = () => {
+    let got = "";
+    const at = (s: Item[]) => showCompletions(0, 0, s, (item) => (got = item.name), false, "names");
+    return { at, enter: () => (completionKey(new KeyboardEvent("keydown", { key: "Enter" })), got) };
+  };
+
+  it("keeps the row chosen with the arrows while it stays in the list, else starts over", () => {
+    const p = pick();
+    p.at(items("a", "b", "c"));
+    down();
+    p.at(items("x", "b", "c"));
+    expect(p.enter()).toBe("b");
+    p.at(items("a", "b", "c"));
+    down();
+    p.at(items("a", "c"));
+    expect(p.enter()).toBe("a");
+  });
+  it("Escape tells the editor that opened it, and only its own editor closes it", () => {
+    let cancelled = 0;
+    const mine = { cancel: () => cancelled++ };
+    const other = { cancel: () => {} };
+    showCompletions(0, 0, items("a"), () => {}, false, "names", undefined, mine);
+    hideCompletions(other);
+    expect(openList()).not.toBeNull();
+    completionKey(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(cancelled).toBe(1);
+    expect(openList()).toBeNull();
+    showCompletions(0, 0, items("a"), () => {}, false, "names", undefined, mine);
+    hideCompletions(mine);
+    expect(openList()).toBeNull();
   });
 });
