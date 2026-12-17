@@ -149,7 +149,7 @@ How it all fits together: [docs/03-code-map.md](docs/03-code-map.md).
 
 ## Contributing
 
-Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the checks to run and how pull requests work, and [docs/](docs/README.md) has the architecture, file format, guidelines, testing and releasing.
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the checks to run and how pull requests work, and [docs/](docs/README.md) has the architecture, file format, math syntax, guidelines, testing and releasing.
 
 ## Support
 
@@ -161,5 +161,5 @@ Quire is **source-available**: the code is public and contributions are welcome,
 
 - **Free for noncommercial use.** Personal projects, study, teaching, research, hobby use, and charities, schools, public research and government bodies may use Quire free under the [PolyForm Noncommercial License 1.0.0](LICENSE).
 - **Companies need a commercial license.** Using Quire in paid work (calculations for clients, projects, products) needs a commercial license. To get one, email [guidofragamgc@gmail.com](mailto:guidofragamgc@gmail.com?subject=Quire%20commercial%20license).
-- **Your files stay open.** The file-format spec ([docs/02-file-format.md](docs/02-file-format.md)) and the schema ([schema/](schema/)) are **MIT OR Apache-2.0** ([schema/LICENSE-MIT](schema/LICENSE-MIT), [schema/LICENSE-APACHE](schema/LICENSE-APACHE)), so anyone may read and write `.quire` files.
+- **Your files stay open.** The file-format spec ([docs/02-file-format.md](docs/02-file-format.md)), the math syntax ([docs/08-math-syntax.md](docs/08-math-syntax.md)) and the schema ([schema/](schema/)) are **MIT OR Apache-2.0** ([schema/LICENSE-MIT](schema/LICENSE-MIT), [schema/LICENSE-APACHE](schema/LICENSE-APACHE)), so anyone may read and write `.quire` files.
 - Versions up to 0.4.1 were released under MIT/Apache-2.0 (engine) and GPL-3.0 (app); those releases keep those terms. Later versions are under the terms above.
