@@ -1,10 +1,16 @@
-//! Worksheets whose results are known independently (`results.json`) must keep
+//! Worksheets whose results are known independently (`reference.json`, or `results.json` in
+//! bundles imported before references had their own file) must keep
 //! reproducing them: the bundles in `tests/fixtures`, and any listed in
 //! `QUIRE_CORPUS` (paths separated by `:`, e.g. a private SMath corpus).
 
 use std::path::{Path, PathBuf};
 
 use quire_cli::{Verdict, compare, evaluate};
+
+/// Whether `dir` is a bundle with results to check against.
+fn checkable(dir: &Path) -> bool {
+    dir.join("reference.json").is_file() || dir.join("results.json").is_file()
+}
 
 fn bundles() -> Vec<PathBuf> {
     let mut roots = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")];
@@ -13,13 +19,11 @@ fn bundles() -> Vec<PathBuf> {
     }
     let mut out = Vec::new();
     for root in roots {
-        if root.join("results.json").is_file() {
+        if checkable(&root) {
             out.push(root);
         } else if let Ok(entries) = std::fs::read_dir(&root) {
-            let mut found: Vec<_> = entries
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.join("results.json").is_file())
-                .collect();
+            let mut found: Vec<_> =
+                entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| checkable(p)).collect();
             found.sort();
             out.extend(found);
         }
@@ -34,8 +38,7 @@ fn reference_results_are_reproduced() -> Result<(), Box<dyn std::error::Error>> 
     let mut failures = Vec::new();
     for path in &bundles {
         let bundle = quire_cli::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let results =
-            bundle.results.as_ref().ok_or_else(|| format!("{}: no results.json", path.display()))?;
+        let results = bundle.expected().ok_or_else(|| format!("{}: no reference.json", path.display()))?;
         let rows = compare(results, &evaluate(&bundle.document));
         assert_eq!(rows.len(), results.results.len(), "{}: a reference result has no region", path.display());
         for r in rows {

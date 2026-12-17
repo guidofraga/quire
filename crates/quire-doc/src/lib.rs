@@ -142,7 +142,19 @@ impl Document {
 pub struct Bundle {
     pub path: PathBuf,
     pub document: Document,
+    /// `results.json`: what the document showed when it was last saved.
     pub results: Option<Results>,
+    /// `reference.json`: results worked out elsewhere (SMath, by hand) to check Quire against.
+    pub reference: Option<Results>,
+}
+
+impl Bundle {
+    /// What `quire check` compares against: the reference results, or else `results.json`
+    /// (Quire's own from the last save, or another program's in bundles from before
+    /// references had their own file).
+    pub fn expected(&self) -> Option<&Results> {
+        self.reference.as_ref().or(self.results.as_ref())
+    }
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, DocError> {
@@ -176,7 +188,8 @@ pub fn load(path: impl AsRef<Path>) -> Result<Bundle, DocError> {
         let document: Document = parse_json(path, &doc)?;
         check_format(&document, path)?;
         let results = read_entry(path, "results.json")?.map(|r| parse_json(path, &r)).transpose()?;
-        return Ok(Bundle { path: path.to_path_buf(), document, results });
+        let reference = read_entry(path, "reference.json")?.map(|r| parse_json(path, &r)).transpose()?;
+        return Ok(Bundle { path: path.to_path_buf(), document, results, reference });
     }
     let (dir, doc_path) = if path.is_dir() {
         (path.to_path_buf(), path.join("document.json"))
@@ -187,7 +200,9 @@ pub fn load(path: impl AsRef<Path>) -> Result<Bundle, DocError> {
     check_format(&document, &doc_path)?;
     let results_path = dir.join("results.json");
     let results = if results_path.is_file() { Some(read_json(&results_path)?) } else { None };
-    Ok(Bundle { path: dir, document, results })
+    let reference_path = dir.join("reference.json");
+    let reference = if reference_path.is_file() { Some(read_json(&reference_path)?) } else { None };
+    Ok(Bundle { path: dir, document, results, reference })
 }
 
 #[cfg(test)]
