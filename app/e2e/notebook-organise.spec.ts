@@ -12,7 +12,8 @@ test.beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "quire-nb-org-"));
 });
 
-test.afterEach(() => rmSync(dir, { recursive: true, force: true }));
+// the app may still be saving into it as the page closes: removing it waits for that
+test.afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 const row = (page: Page, name: string) => page.getByRole("treeitem", { name, exact: true });
 const on = (...parts: string[]) => existsSync(join(dir, ...parts));

@@ -6,10 +6,12 @@ import {
   dropPlace,
   flushSave,
   moveItems,
+  newSection,
   nb,
   openNote,
   parentOf,
   rangeTo,
+  rename,
   relOf,
   select,
   setNb,
@@ -265,5 +267,45 @@ describe("moves asked for one after another", () => {
     await vi.waitFor(() => expect(api.notebook.mock.calls.filter(([op]) => op === "move_many")).toHaveLength(2));
     moves.answer(1, ["Kinematics.quirez"]);
     await second;
+  });
+});
+
+describe("a name typed, then New section straight after", () => {
+  it("renames first, and puts the section after the renamed note", async () => {
+    const untitled = {
+      name: "Physics",
+      path: "/nb",
+      children: [{ kind: "note", name: "Untitled", rel: "Untitled.quire" }],
+    };
+    const intro = { ...untitled, children: [{ kind: "note", name: "Intro", rel: "Intro.quire" }] };
+    setNb("book", structuredClone(untitled) as never);
+    setNb("current", "Untitled.quire");
+    loadDoc({ format: "quire/1", meta: {}, regions: [] }, "/nb/Untitled.quire");
+    const calls: string[] = [];
+    let renamed = false;
+    let finishRename: (rel: string) => void = () => {};
+    api.notebook.mockImplementation((op, args) => {
+      calls.push(op);
+      if (op === "rename")
+        return new Promise((done) => {
+          finishRename = (rel) => {
+            renamed = true;
+            done(rel);
+          };
+        });
+      if (op === "create_section") return Promise.resolve("New section");
+      if (op === "list") return Promise.resolve(structuredClone(renamed ? intro : untitled));
+      return Promise.resolve(args);
+    });
+    const naming = rename("Untitled.quire", "Intro");
+    const making = newSection();
+    // the section waits for the rename, which is still being written
+    await vi.waitFor(() => expect(calls).toContain("rename"));
+    expect(calls).not.toContain("create_section");
+    finishRename("Intro.quire");
+    await Promise.all([naming, making]);
+    expect(calls.indexOf("create_section")).toBeGreaterThan(calls.indexOf("rename"));
+    // beside the note as it is called now: right after it, not sorted before it
+    expect(api.notebook).toHaveBeenCalledWith("create_section", expect.objectContaining({ dir: "", index: 1 }));
   });
 });
