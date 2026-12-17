@@ -15,12 +15,17 @@ export const [moveAsk, setMoveAsk] = createSignal<string[] | null>(null);
 /** Ask before moving the items to the Trash (one question for any number of them). */
 export const askTrash = (rels: string[]) => {
   const items = topmost(rels);
-  if (items.length) setTrashAsk(items);
+  if (!items.length) return;
+  // one question at a time
+  setMoveAsk(null);
+  setTrashAsk(items);
 };
 
 export const askMove = (rels: string[]) => {
   const items = topmost(rels);
-  if (items.length) setMoveAsk(items);
+  if (!items.length) return;
+  setTrashAsk(null);
+  setMoveAsk(items);
 };
 
 const countNotes = (n: NbNode): number =>

@@ -402,10 +402,10 @@ export function Plot3DBody(props: { r: Region; selected: boolean }) {
   };
   onCleanup(() => {
     from = null;
-    if (zooming !== undefined) {
-      clearTimeout(zooming);
-      save();
-    }
+    clearTimeout(zooming);
+    // a turn or zoom still in progress is kept, not lost with the plot (unless the plot itself is
+    // gone: deleted, or another document opened in its place)
+    if (live() && layout().byId.has(props.r.id)) save();
   });
 
   // the keyboard, once the plot has focus (Enter on the selected plot, or a click on it): each

@@ -163,6 +163,13 @@ export function installTrace() {
     const name = el.getAttribute("data-v");
     hoverTimer = setTimeout(() => setHoverName(name), 150);
   });
+  // the pointer left the window, or the window lost focus: no name is hovered any more
+  const noHover = () => {
+    clearTimeout(hoverTimer);
+    setHoverName(null);
+  };
+  document.documentElement.addEventListener("mouseleave", noHover);
+  window.addEventListener("blur", noHover);
   // ⌘-click / Ctrl-click a name: go to its definition (a ⌘-drag still moves the region)
   let down: [number, number] | null = null;
   document.addEventListener("pointerdown", (e) => (down = [e.clientX, e.clientY]), true);

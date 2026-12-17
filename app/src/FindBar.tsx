@@ -1,5 +1,5 @@
 // The find bar over the top-right of the canvas.
-import { Show } from "solid-js";
+import { createEffect, on, Show } from "solid-js";
 import {
   currentHit,
   findOpen,
@@ -20,11 +20,28 @@ import {
   wholeWord,
 } from "./find";
 import { flash, revealRegion } from "./store";
+import { focusCanvas } from "./Canvas";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 
 export function FindBar() {
   const close = () => setFindOpen(false);
+  // closing the bar, by any means, gives the keyboard back to where it was before it opened
+  let before: Element | null = null;
+  createEffect(
+    on(findOpen, (open) => {
+      if (open) {
+        before = document.activeElement;
+        return;
+      }
+      const at = document.activeElement;
+      // focus that has already moved somewhere real (a click elsewhere) stays there
+      if (at && at !== document.body && !at.closest(".findbar") && at.isConnected) return;
+      if (before instanceof HTMLElement && before.isConnected && before !== document.body) before.focus();
+      else focusCanvas();
+      before = null;
+    }),
+  );
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       e.preventDefault();

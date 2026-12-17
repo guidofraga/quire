@@ -88,6 +88,8 @@ export function Select<T extends string>(props: {
   const show = () => {
     if (!props.options.length) return;
     setActive(index());
+    // one list open at a time: Esc must find the one that is showing
+    if (openClose && openClose !== close) openClose();
     setOpen(true);
     openClose = close;
   };

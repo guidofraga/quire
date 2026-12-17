@@ -686,6 +686,26 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     trackDrag((ci, cj) => select(ci, cj, true));
   };
 
+  // pointer gestures (selecting by dragging, resizing a column): each ends in one place, whether
+  // it is released, cancelled by the system, or the table goes away mid-drag
+  const gestures = new Set<() => void>();
+  onCleanup(() => [...gestures].forEach((g) => g()));
+  const trackPointer = (move: (ev: PointerEvent) => void, finish: (released: boolean) => void) => {
+    const end = (released: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      gestures.delete(cancel);
+      finish(released);
+    };
+    const up = () => end(true);
+    const cancel = () => end(false);
+    gestures.add(cancel);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+  };
+
   const trackDrag = (onCell: (i: number, j: number) => void) => {
     let last = "";
     const move = (ev: PointerEvent) => {
@@ -698,13 +718,9 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       last = key;
       onCell(Number(td.dataset.r), Number(td.dataset.c));
     };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
+    trackPointer(move, () => {
       refInsert = null;
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    });
   };
 
   const onGridKey = (e: KeyboardEvent) => {
@@ -804,53 +820,35 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       if (w === undefined) delete list[j].width;
       reg.columns = list;
     });
-  const dragEdge = (e: PointerEvent, j: number) => {
+  /** Drag to a column's width: it shows as you drag, is kept on release, and a cancelled drag restores it. */
+  const dragWidth = (e: PointerEvent, j: number, startW: number, show: (w: number) => void) => {
     e.preventDefault();
     e.stopPropagation();
-    const col = tableEl.querySelectorAll("col")[j] as HTMLTableColElement | undefined;
-    const cell = tableEl.rows[0]?.cells[j];
-    if (!col || !cell) return;
-    const startW = cell.getBoundingClientRect().width / state.view.zoom;
     const x0 = e.clientX;
     let w = startW;
     const move = (ev: PointerEvent) => {
       w = Math.max(28, Math.round(startW + (ev.clientX - x0) / state.view.zoom));
+      show(w);
+    };
+    trackPointer(move, (released) => {
+      if (released) setColumnWidth(j, w);
+      else show(startW);
+    });
+  };
+  const dragEdge = (e: PointerEvent, j: number) => {
+    const col = tableEl.querySelectorAll("col")[j] as HTMLTableColElement | undefined;
+    const cell = tableEl.rows[0]?.cells[j];
+    if (!col || !cell) return;
+    dragWidth(e, j, cell.getBoundingClientRect().width / state.view.zoom, (w) => {
       col.style.width = `${w}px`;
       measureEdges();
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setColumnWidth(j, w);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    });
   };
 
   // column widths: drag the edge of a column letter
   const startResize = (e: PointerEvent, j: number) => {
-    e.preventDefault();
-    e.stopPropagation();
     const th = (e.currentTarget as HTMLElement).parentElement!;
-    const startW = th.getBoundingClientRect().width / state.view.zoom;
-    const x0 = e.clientX;
-    let w = startW;
-    const move = (ev: PointerEvent) => {
-      w = Math.max(28, Math.round(startW + (ev.clientX - x0) / state.view.zoom));
-      th.style.width = `${w}px`;
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      updateRegion(r().id, (reg) => {
-        const list = [...((reg.columns as Column[] | undefined) ?? [])];
-        while (list.length <= j) list.push({});
-        list[j] = { ...list[j], width: w };
-        reg.columns = list;
-      });
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    dragWidth(e, j, th.getBoundingClientRect().width / state.view.zoom, (w) => (th.style.width = `${w}px`));
   };
 
   const align = (i: number, j: number) => cols()[j]?.align ?? (isNumeric(view(i, j)?.result) ? "right" : "left");
@@ -877,6 +875,8 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
   if (!later) {
     onCleanup(() => setDraft(null));
     createEffect(() => trackDraft(draft()));
+    // a finished draft takes its way of typing with it
+    createEffect(() => draft() === null && (typedOver = false));
   }
   const ghost = (i: number) => props.ghostFrom !== undefined && i >= props.ghostFrom;
   const shownRows = createMemo(() => {
@@ -1120,4 +1120,6 @@ export function cellAtPoint(x: number, y: number): [number, number] | null {
 export function editTableAt(id: string, at?: [number, number]) {
   pendingCell = at ? cellAtPoint(at[0], at[1]) : null;
   startEditing(id, at);
+  // an edit already under way takes no new cell: nothing is left waiting for the next one
+  pendingCell = null;
 }

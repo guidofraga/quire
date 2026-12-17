@@ -442,18 +442,36 @@ export function Canvas() {
   const columnHeight = () =>
     Math.max(contentBottom(), pageBreaks().at(-1) ?? 0) + Math.max(layout().geom.contentH / 3, 160);
 
+  // the pan or marquee being dragged: it ends in one place, however it ends (release, the system
+  // cancelling the touch, the window losing focus, the canvas going away)
+  let endDrag: (() => void) | null = null;
+
   function startPan(e: PointerEvent) {
+    endDrag?.();
     const start = { x: e.clientX, y: e.clientY, vx: state.view.x, vy: state.view.y };
     setPanning(true);
     const move = (ev: PointerEvent) =>
       setState("view", { x: start.vx + ev.clientX - start.x, y: start.vy + ev.clientY - start.y });
-    const up = () => {
-      setPanning(false);
+    const end = () => {
+      // the hand stays while Space is held
+      setPanning(spaceDown);
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (endDrag === end) endDrag = null;
     };
+    endDrag = end;
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
+
+  /** The window lost focus: keys released elsewhere never reach us, and no pointerup will come. */
+  function onBlur() {
+    spaceDown = false;
+    endDrag?.();
+    setPanning(false);
+    readerReset();
   }
 
   // where Tab goes on from when nothing is selected: the region last selected or edited, so
@@ -474,13 +492,24 @@ export function Canvas() {
     commitEditing();
     const start = { x: e.clientX, y: e.clientY };
     let dragging = false;
+    endDrag?.();
     const move = (ev: PointerEvent) => {
       if (!dragging && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 3) dragging = true;
       if (dragging) setMarquee({ x0: start.x, y0: start.y, x1: ev.clientX, y1: ev.clientY });
     };
+    // cancelled: the box goes away and nothing is selected or placed
+    const cancel = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      if (endDrag === cancel) endDrag = null;
+      setMarquee(null);
+    };
     const up = (ev: PointerEvent) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      if (endDrag === cancel) endDrag = null;
       const box = marquee();
       setMarquee(null);
       if (!dragging || !box) {
@@ -499,8 +528,10 @@ export function Canvas() {
       const ids = hit.filter((id) => layout().byId.get(id)?.region.kind !== "area");
       setState({ selection: e.shiftKey ? [...new Set([...state.selection, ...ids])] : ids, caret: null });
     };
+    endDrag = cancel;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
   }
 
   /** How far these regions can move right before one passes the content area (page view). */
@@ -835,6 +866,16 @@ export function Canvas() {
     setState("view", { x: state.view.x + m1.x - m0.x, y: state.view.y + m1.y - m0.y });
     flashScrollbar();
   }
+  /** Forget the fingers down, when their release will never arrive. */
+  function readerReset() {
+    if (!touches.size) return;
+    touches.clear();
+    downAt = null;
+    tapTarget = null;
+    window.removeEventListener("pointermove", readerMove);
+    window.removeEventListener("pointerup", readerUp);
+    window.removeEventListener("pointercancel", readerUp);
+  }
   function readerUp(e: PointerEvent) {
     touches.delete(e.pointerId);
     if (touches.size) return;
@@ -882,10 +923,14 @@ export function Canvas() {
     viewportEl!.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
   });
   onCleanup(() => {
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", onBlur);
+    endDrag?.();
+    readerReset();
   });
 
   const sheets = createMemo(() => {

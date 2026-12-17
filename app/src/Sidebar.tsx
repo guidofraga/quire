@@ -307,6 +307,8 @@ function placeLine(t: Target | null) {
 }
 
 let press: { x: number; y: number; rel: string; additive: boolean } | null = null;
+/** Removes the listeners of the press in progress: every way a press ends goes through it. */
+let release: (() => void) | null = null;
 let justDragged = false;
 let holdTimer: ReturnType<typeof setTimeout> | undefined;
 let held: string | null = null;
@@ -320,10 +322,14 @@ function beginDrag(rel: string, additive: boolean) {
   closeMenu();
   document.body.classList.add("nb-dragging");
   window.addEventListener("keydown", dragKeys, true);
+  window.addEventListener("blur", cancelDrag);
   scrollFrame = requestAnimationFrame(autoScroll);
 }
 
 function endDrag() {
+  // the whole gesture ends here, so a later pointermove can't start the drag again
+  release?.();
+  press = null;
   setDragged(null);
   setTarget(null);
   setLine(null);
@@ -332,18 +338,24 @@ function endDrag() {
   cancelAnimationFrame(scrollFrame);
   document.body.classList.remove("nb-dragging");
   window.removeEventListener("keydown", dragKeys, true);
+  window.removeEventListener("blur", cancelDrag);
   // the click that ends a drag isn't a click on the row
   justDragged = true;
   setTimeout(() => (justDragged = false));
 }
 
-/** Esc cancels a drag, leaving everything where it was. */
+/** A drag that is cancelled (Esc, the system, losing the window) leaves everything where it was. */
+function cancelDrag() {
+  if (!dragged()) return;
+  endDrag();
+  announce(t("sidebar.moveCancelled"));
+}
+
 function dragKeys(e: KeyboardEvent) {
   if (e.key !== "Escape") return;
   e.preventDefault();
   e.stopImmediatePropagation();
-  endDrag();
-  announce(t("sidebar.moveCancelled"));
+  cancelDrag();
 }
 
 function track(x: number, y: number) {
@@ -406,17 +418,24 @@ function onPointerDown(e: PointerEvent, rel: string) {
       track(m.clientX, m.clientY);
     }
   };
-  const up = () => {
+  const detach = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", cancel);
+    if (release === detach) release = null;
+  };
+  const up = () => {
+    detach();
     press = null;
     if (dragged()) void drop();
   };
   const cancel = () => {
-    up();
-    if (dragged()) endDrag();
+    detach();
+    press = null;
+    cancelDrag();
   };
+  release?.();
+  release = detach;
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
   window.addEventListener("pointercancel", cancel);

@@ -1,7 +1,7 @@
 // 2D plots (docs/02-file-format.md §4.7): drawn as SVG so they print as vectors.
 // The engine samples each series where the plot sits in reading order and returns the
 // values in the axis units; this file only lays them out.
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show } from "solid-js";
 import { prettyValue } from "./math";
 import { advance, equalSpans, fmt, markerDiameter, markerPath, ticks } from "./plotGeometry";
 import { Check, Field, Select } from "./controls";
@@ -171,6 +171,19 @@ export function PlotBody(props: { r: Region }) {
 
   // a temporary zoomed or panned view (⌥ + scroll, ⌥ + drag, the + − buttons); not saved
   const [zoomed, setZoomed] = createSignal<{ x: [number, number]; y: [number, number] } | null>(null);
+
+  // new limits for the axes (from the plot's popover, or an undo) replace a temporary zoom
+  createEffect(
+    on(
+      () => JSON.stringify(axes()),
+      () => setZoomed(null),
+      { defer: true },
+    ),
+  );
+
+  // a ⌥ + drag pan in progress: ends in one place (release, cancel, or the plot going away)
+  let endPan: (() => void) | null = null;
+  onCleanup(() => endPan?.());
 
   // playback: advance the frame at the document's rate while playing (a loop that ends with the effect)
   createEffect(() => {
@@ -482,12 +495,17 @@ export function PlotBody(props: { r: Region }) {
           const k = start.w / box.width;
           const [x0, y0] = [e.clientX, e.clientY];
           const move = (ev: PointerEvent) => panBy((ev.clientX - x0) * k, (ev.clientY - y0) * k, start);
+          endPan?.();
           const up = () => {
             window.removeEventListener("pointermove", move);
             window.removeEventListener("pointerup", up);
+            window.removeEventListener("pointercancel", up);
+            if (endPan === up) endPan = null;
           };
+          endPan = up;
           window.addEventListener("pointermove", move);
           window.addEventListener("pointerup", up);
+          window.addEventListener("pointercancel", up);
         }}
         onDblClick={(e) => {
           // empty space: the nearest curve if one is close, else the plot's popover
