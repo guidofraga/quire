@@ -120,6 +120,11 @@ fn export(input: &Path, name: &str) -> TestResult<Document> {
         Some(_) => {}
     }
     let doc = Document::load(&out)?;
+    // TEMPORARY (diagnosing CI): keep the PDF where CI uploads it
+    if let Ok(keep) = std::env::var("QUIRE_KEEP_PDFS") {
+        std::fs::create_dir_all(&keep).ok();
+        std::fs::copy(&out, std::path::Path::new(&keep).join(format!("{name}.pdf"))).ok();
+    }
     std::fs::remove_file(&out).ok();
     Ok(doc)
 }

@@ -270,7 +270,14 @@ jobs:
         id: export-macos
         if: runner.os == 'macOS'
         continue-on-error: true
+        env:
+          QUIRE_KEEP_PDFS: ${{ runner.temp }}/pdfs
         run: cargo test -p quire-app --features tauri/custom-protocol --locked -- --ignored --test-threads=1 --nocapture
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'macOS'
+        with:
+          name: macos-pdfs
+          path: ${{ runner.temp }}/pdfs
       - name: Report a failed PDF export (macOS)
         if: steps.export-macos.outcome == 'failure'
         run: |
