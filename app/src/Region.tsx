@@ -426,15 +426,26 @@ function MathBody(props: { r: Region; noteWidth: () => number }) {
   };
   // Settings ▸ Editing ▸ Math editor (in place): the formula itself is the editor (MathInPlace.tsx)
   const inPlace = createMemo(() => editing() && untrack(() => prefs.mathEditor === "inPlace"));
-  const said = () => {
-    const v = view();
-    return {
-      result: props.r.show && !comparison() ? (v?.result ?? null) : null,
-      units: v?.units ?? [],
-      constants: v?.constants ?? [],
-      marks: v ? nameMarks(v) : {},
-    };
-  };
+  // what the engine says about the line, for the in-place editor to draw. A report is merged into
+  // the store in place (a `units` list that gains "kN" stays the same list, a result that goes
+  // from 12 to 13 the same object), so it is keyed by everything in it, read through, and the
+  // editor redraws whenever any of it changes, however deep
+  const saidNow = createMemo(
+    () => {
+      const v = view();
+      const value = {
+        result: props.r.show && !comparison() ? (v?.result ?? null) : null,
+        units: v?.units ?? [],
+        constants: v?.constants ?? [],
+        marks: v ? nameMarks(v) : {},
+      };
+      const key = JSON.stringify(value, (_, x: unknown) => (x instanceof Map ? [...x] : x));
+      return { key, value };
+    },
+    undefined,
+    { equals: (a, b) => a.key === b.key },
+  );
+  const said = () => saidNow().value;
   return (
     <>
       <Show when={editing() && !inPlace()}>
