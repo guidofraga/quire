@@ -229,6 +229,7 @@ export function pdfInfo(fallbackTitle: string): PdfInfo {
     region: top("div.sheet .region"),
     math: top("div.sheet .region math"),
     sheetH: document.querySelector("div.sheet")?.getBoundingClientRect().height,
+    scroll: (window as unknown as { __printScroll?: string }).__printScroll,
     before: [...(document.querySelector(".main")?.children ?? [])].map(
       (e) => `${e.className}:${Math.round(e.getBoundingClientRect().height)}`,
     ),

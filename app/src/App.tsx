@@ -486,6 +486,16 @@ async function printLayout(run: () => Promise<unknown>) {
   let restoreImages = () => {};
   try {
     await settle();
+    // the print engine starts where the page is scrolled to: an element that clips its overflow
+    // can still be scrolled (a focused field brought into view), which moved every printed page
+    const scrolled: [Element, number, number][] = [];
+    for (let e: Element | null = document.querySelector(".pages"); e; e = e.parentElement)
+      if (e.scrollTop || e.scrollLeft) scrolled.push([e, e.scrollLeft, e.scrollTop]);
+    (window as unknown as { __printScroll?: string }).__printScroll = scrolled
+      .map(([e, x, y]) => `${e.className || e.tagName}:${x},${y}`)
+      .join(" ");
+    for (const [e] of scrolled) e.scrollTo(0, 0);
+    window.scrollTo(0, 0);
     restoreImages = await shrinkImages(prefs.exportDpi);
     await run();
   } finally {
