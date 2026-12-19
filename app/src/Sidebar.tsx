@@ -516,7 +516,15 @@ function Glyph(props: { node: NbNode }) {
           <span class="nb-dot" style={{ background: props.node.color ?? "var(--nb-section)" }} />
         </Match>
         <Match when={true}>
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.15">
+          <svg
+            aria-hidden="true"
+            width="14"
+            height="14"
+            viewBox="0 0 14 14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.15"
+          >
             <path d="M3.5 1.75h4.8l2.7 2.7v7.8H3.5z" stroke-linejoin="round" />
             <path d="M8.2 1.9v2.7h2.7" stroke-linejoin="round" />
           </svg>
@@ -597,7 +605,7 @@ function Row(props: { node: NbNode; depth: number }) {
             setExpanded(n().rel, !open());
           }}
         >
-          <svg width="10" height="10" viewBox="0 0 10 10">
+          <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
             <path
               d="M3.5 2l3 3-3 3"
               fill="none"
@@ -1014,7 +1022,15 @@ export function Sidebar(props: { collapsed?: boolean }) {
           <>
             <button class="nb-switcher" onClick={openSwitcher} aria-haspopup="menu" title={book().path}>
               <span class="nb-book" aria-hidden="true">
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2">
+                <svg
+                  aria-hidden="true"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.2"
+                >
                   <path d="M2.5 2.2h7.2a1.3 1.3 0 0 1 1.3 1.3v8.3H3.8a1.3 1.3 0 0 1-1.3-1.3z" stroke-linejoin="round" />
                   <path d="M2.5 10.5a1.3 1.3 0 0 1 1.3-1.3H11" />
                 </svg>

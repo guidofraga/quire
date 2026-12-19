@@ -105,7 +105,15 @@ function ConfirmTrash(props: { items: string[] }) {
         >
           <div class="nb-dialog-body">
             <div class="nb-dialog-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
+              <svg
+                aria-hidden="true"
+                width="22"
+                height="22"
+                viewBox="0 0 22 22"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+              >
                 <path d="M4 6h14M9 6V4.2h4V6M5.6 6l.9 12h9l.9-12" stroke-linejoin="round" stroke-linecap="round" />
                 <path d="M9.2 9.5v5.5M12.8 9.5v5.5" stroke-linecap="round" />
               </svg>

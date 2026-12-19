@@ -720,7 +720,7 @@ export default {
     "inspector.columnNumber": "Columna {n}",
     "inspector.theVariable": "La variable",
     "inspector.choiceTableHint":
-      "{name} contiene la fila elegida: [1] es su primera columna, [2] la siguiente. Da nombre a una tabla en su Inspector para listarla aquí.",
+      "{name} contiene la fila elegida: [1] es su primera columna, [2] la siguiente. Da nombre a una tabla en el Inspector para listarla aquí.",
     "inspector.options": "Opciones",
     "inspector.choiceListHint": 'Una por línea, con unidades si las tienen (12 mm). Palabras entre comillas: "S355".',
     "inspector.optionNumberAs": "Número de la opción como",
@@ -1220,9 +1220,9 @@ export default {
     "choice.noMatch": "Ninguna opción coincide",
     "choice.noOptions": "Sin opciones",
     "choice.filterOptions": "Escribe para filtrar {count} opciones",
-    "choice.inserted": "Lista de opciones insertada. Define su nombre y opciones en el Inspector",
+    "choice.inserted": "Lista de opciones insertada. Define el nombre y las opciones en el Inspector",
     "choice.insertedFromTable":
-      "Lista de opciones insertada, con las opciones de {table}. Define su nombre y origen en el Inspector",
+      "Lista de opciones insertada, con las opciones de {table}. Define el nombre y el origen en el Inspector",
 
     // solve blocks (SolveBlock.tsx)
     "solve.block": "Bloque de resolución",

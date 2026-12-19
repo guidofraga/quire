@@ -143,14 +143,14 @@ export function completionKey(e: KeyboardEvent): boolean {
 /** The kind of a name, as a small glyph: ≔ yours, ƒ a function, a ruler a unit, ◆ a constant. */
 const KIND_GLYPH: Record<Completion["kind"], () => JSX.Element> = {
   variable: () => (
-    <svg viewBox="0 0 12 12" fill="currentColor">
+    <svg aria-hidden="true" viewBox="0 0 12 12" fill="currentColor">
       <circle cx="2.2" cy="4" r="0.9" />
       <circle cx="2.2" cy="8" r="0.9" />
       <path d="M5 4h6M5 8h6" fill="none" stroke="currentColor" stroke-width="1.2" />
     </svg>
   ),
   function: () => (
-    <svg viewBox="0 0 12 12" fill="currentColor">
+    <svg aria-hidden="true" viewBox="0 0 12 12" fill="currentColor">
       <path
         d="M9 2.2C7.4 1.6 6.2 2.2 5.9 3.8L4.6 9.6C4.3 10.9 3.3 11.2 2.2 10.7M3.6 5.2h5"
         fill="none"
@@ -161,13 +161,13 @@ const KIND_GLYPH: Record<Completion["kind"], () => JSX.Element> = {
     </svg>
   ),
   unit: () => (
-    <svg viewBox="0 0 12 12" fill="currentColor">
+    <svg aria-hidden="true" viewBox="0 0 12 12" fill="currentColor">
       <rect x="0.8" y="3.6" width="10.4" height="4.8" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.1" />
       <path d="M3.4 3.6v2M6 3.6v2.6M8.6 3.6v2" fill="none" stroke="currentColor" stroke-width="1.1" />
     </svg>
   ),
   constant: () => (
-    <svg viewBox="0 0 12 12" fill="currentColor">
+    <svg aria-hidden="true" viewBox="0 0 12 12" fill="currentColor">
       <path d="M6 1.4 10.6 6 6 10.6 1.4 6z" />
     </svg>
   ),

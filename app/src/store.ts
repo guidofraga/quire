@@ -68,10 +68,21 @@ export const [state, setState] = createStore<State>({
   hfEditing: null,
 });
 
+let toastHeld = false;
+/** Keeps the notice up while the pointer or the keyboard is on it (then it goes after its time). */
+export function holdToast(held: boolean) {
+  toastHeld = held;
+}
+
 /** A short notice at the bottom of the window that goes away by itself. */
 export function flash(message: string) {
   setState({ message });
-  setTimeout(() => state.message === message && setState({ message: null }), 4000);
+  const later = () => {
+    if (state.message !== message) return;
+    if (toastHeld) setTimeout(later, 1500);
+    else setState({ message: null });
+  };
+  setTimeout(later, 4000);
 }
 
 /** Measured region heights (layout px), reported by the rendered regions. */
