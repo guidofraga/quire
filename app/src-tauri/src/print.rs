@@ -81,6 +81,83 @@ pub struct PdfInfo {
     /// Region id → where it starts.
     pub targets: HashMap<String, Spot>,
     pub links: Vec<LinkBox>,
+    /// How many sheets the page view printed: pages past them that draw nothing are dropped.
+    pub pages: Option<usize>,
+}
+
+/// PrintCore, for a paper with no margins (AppKit has no API for one).
+#[cfg(target_os = "macos")]
+mod pm {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    pub struct Margins {
+        pub top: f64,
+        pub left: f64,
+        pub bottom: f64,
+        pub right: f64,
+    }
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        pub fn PMSessionGetCurrentPrinter(session: *mut c_void, printer: *mut *mut c_void) -> i32;
+        pub fn PMPaperCreateCustom(
+            printer: *mut c_void,
+            id: *const c_void,
+            name: *const c_void,
+            width: f64,
+            height: f64,
+            margins: *const Margins,
+            paper: *mut *mut c_void,
+        ) -> i32;
+        pub fn PMCreatePageFormatWithPMPaper(format: *mut *mut c_void, paper: *mut c_void) -> i32;
+        pub fn PMCopyPageFormat(from: *mut c_void, to: *mut c_void) -> i32;
+        pub fn PMRelease(object: *const c_void) -> i32;
+    }
+}
+
+/// Gives the print info a paper of exactly `paper`'s size with no margins at all, in place of
+/// the printer's (whose margins it would lay the pages out within).
+#[cfg(target_os = "macos")]
+unsafe fn borderless(info: &objc2_app_kit::NSPrintInfo, paper: Paper) -> Result<(), String> {
+    use objc2_foundation::NSString;
+
+    let check = |what: &str, status: i32| if status == 0 { Ok(()) } else { Err(format!("{what}: {status}")) };
+    let session = info.PMPrintSession().as_ptr();
+    let mut printer = std::ptr::null_mut();
+    // SAFETY: a live session; the printer it returns is not ours to release.
+    check("current printer", unsafe { pm::PMSessionGetCurrentPrinter(session, &mut printer) })?;
+    let id = NSString::from_str("quire-page");
+    let name = NSString::from_str("Quire page");
+    let none = pm::Margins { top: 0.0, left: 0.0, bottom: 0.0, right: 0.0 };
+    let mut custom = std::ptr::null_mut();
+    // SAFETY: NSString is toll-free bridged with CFString; the paper is released below.
+    check("custom paper", unsafe {
+        pm::PMPaperCreateCustom(
+            printer,
+            (&*id as *const NSString).cast(),
+            (&*name as *const NSString).cast(),
+            paper.width_pt,
+            paper.height_pt,
+            &none,
+            &mut custom,
+        )
+    })?;
+    let mut format = std::ptr::null_mut();
+    // SAFETY: `custom` is a valid paper; each object made here is released once.
+    let made = check("page format", unsafe { pm::PMCreatePageFormatWithPMPaper(&mut format, custom) });
+    let copied = made.and_then(|()| {
+        check("copy page format", unsafe { pm::PMCopyPageFormat(format, info.PMPageFormat().as_ptr()) })
+    });
+    unsafe {
+        if !format.is_null() {
+            pm::PMRelease(format);
+        }
+        pm::PMRelease(custom);
+    }
+    copied?;
+    info.updateFromPMPageFormat();
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -96,7 +173,7 @@ unsafe fn start(
         NSPrintInfo, NSPrintJobDisposition, NSPrintJobSavingURL, NSPrintSaveJob, NSPrintingPaginationMode,
         NSWindow,
     };
-    use objc2_foundation::{NSCopying, NSSize, NSString, NSURL};
+    use objc2_foundation::{NSCopying, NSPoint, NSRect, NSSize, NSString, NSURL};
     use objc2_web_kit::WKWebView;
 
     // SAFETY: Tauri hands us the live WKWebView and its NSWindow on the main thread.
@@ -113,6 +190,14 @@ unsafe fn start(
     info.setHorizontalPagination(NSPrintingPaginationMode::Clip);
     info.setVerticalPagination(NSPrintingPaginationMode::Automatic);
 
+    if save_to.is_some() {
+        // a PDF has no hardware margins: export on a paper with none, whatever printer is set up
+        // (a Mac with none uses a generic one with 18 pt margins)
+        // SAFETY: the print info's own session and page format, on the main thread.
+        if let Err(e) = unsafe { borderless(&info, paper) } {
+            eprintln!("quire: print kept the printer's paper: {e}");
+        }
+    }
     if let Some(path) = save_to {
         let path = path.to_str().ok_or("the PDF path is not valid UTF-8")?;
         let url = NSURL::fileURLWithPath(&NSString::from_str(path));
@@ -131,9 +216,19 @@ unsafe fn start(
     op.setShowsPrintPanel(save_to.is_none());
     op.setShowsProgressPanel(save_to.is_none());
     op.setJobTitle(Some(&NSString::from_str(title)));
-    // WebKit prints blank pages unless the print view has a real frame.
+    // WebKit prints blank pages unless the print view has a real frame: the web view's size, at
+    // the origin (the print view draws from its own top-left, not from where the web view sits)
     if let Some(view) = op.view() {
-        view.setFrame(webview.frame());
+        let frame = webview.frame();
+        view.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
+    }
+    if save_to.is_some() {
+        // the operation prints with its own copy of the print info: no margins on that one too
+        let own = op.printInfo();
+        // SAFETY: as above, the operation's print info on the main thread.
+        if let Err(e) = unsafe { borderless(&own, paper) } {
+            eprintln!("quire: print kept the printer's paper: {e}");
+        }
     }
     // SAFETY: no delegate and no context pointer.
     unsafe {

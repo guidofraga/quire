@@ -51,6 +51,28 @@ fn bookmarks(
 }
 
 /// Export `input` with `quire-app --export-pdf` (`name` keeps the tests' files apart) and read it back.
+/// Each page's size and text, for a failed page count to say what the extra page is.
+fn describe(doc: &Document) -> String {
+    let mut out = String::new();
+    for (n, id) in doc.get_pages() {
+        let size = doc
+            .get_dictionary(id)
+            .ok()
+            .and_then(|d| d.get(b"MediaBox").ok())
+            .and_then(|b| b.as_array().ok())
+            .map(|b| {
+                b.iter()
+                    .filter_map(|v| v.as_float().ok().or_else(|| v.as_i64().ok().map(|i| i as f32)))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let text = doc.extract_text(&[n]).unwrap_or_default();
+        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        out.push_str(&format!("\n  page {n} {size:?}: {:?}", text.chars().take(160).collect::<String>()));
+    }
+    out
+}
+
 fn export(input: &Path, name: &str) -> TestResult<Document> {
     let out = std::env::temp_dir().join(format!("quire-export-{name}-{}.pdf", std::process::id()));
     let mut child = Command::new(env!("CARGO_BIN_EXE_quire-app"))
@@ -215,7 +237,7 @@ fn split_table(page: &str, caption: &str, name: &str) -> TestResult {
     let expected: Vec<String> = (1..=N).map(|i| format!("row{i}")).collect();
     assert_eq!(seen, expected);
     // with the print scale right (#136), nothing spills onto a fourth page
-    assert_eq!(doc.get_pages().len(), 3, "pages in the export");
+    assert_eq!(doc.get_pages().len(), 3, "pages in the export:{}", describe(&doc));
     Ok(())
 }
 
@@ -330,9 +352,9 @@ fn the_pdf_is_printed_at_the_page_views_size() -> TestResult {
     let (one, two) = (exported.0?, exported.1?);
 
     // a page of content prints as one page, two as two: no foot of a page spills over
-    assert_eq!(one.get_pages().len(), 1, "a one-page document");
+    assert_eq!(one.get_pages().len(), 1, "a one-page document:{}", describe(&one));
     let pages = two.get_pages();
-    assert_eq!(pages.len(), 2, "a two-page document");
+    assert_eq!(pages.len(), 2, "a two-page document:{}", describe(&two));
 
     // the line at the foot of page 1 sits inside the content area, above the 20 mm margin
     let margin = 20.0 * 72.0 / 25.4;
@@ -344,7 +366,7 @@ fn the_pdf_is_printed_at_the_page_views_size() -> TestResult {
     assert!(heights.len() >= 2, "text found on page 1: {heights:?}");
     assert!(
         lowest > margin,
-        "the lowest text on page 1 is {lowest:.1} pt from the foot, in the {margin:.1} pt margin"
+        "the lowest text on page 1 is {lowest:.1} pt from the foot, in the {margin:.1} pt margin: {heights:?}"
     );
     // and no lower than the page view puts it: its line ends 20 mm + (971 - 936 - line) px up
     assert!(lowest < margin + 40.0, "the lowest text on page 1 is {lowest:.1} pt from the foot");
