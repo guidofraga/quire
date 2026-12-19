@@ -34,5 +34,8 @@ jobs:
       - name: Install cargo-audit
         if: steps.tool.outputs.cache-hit != 'true'
         run: cargo install cargo-audit --version '^0.23' --locked
+      # a pull request isn't blocked by an advisory it didn't cause (they appear with time); the
+      # weekly run and main fail until it is dealt with
       - name: Audit Cargo.lock
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: cargo audit
