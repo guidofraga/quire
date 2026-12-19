@@ -51,6 +51,7 @@ import {
   togglePageView,
   undo,
   undoDepth,
+  touch,
   updateRegion,
   withLocalized,
 } from "./store";
@@ -1369,5 +1370,72 @@ describe("a split table's continuation line (#10)", () => {
     loadDoc(doc([table()]), null);
     expect(continuedLabel(table(), undefined)).toBeUndefined();
     expect(continuedLabel(table(), "3")).toBeUndefined();
+  });
+});
+
+describe("history and selection (U2, U3)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("drops from the selection what an undo removed, and leaves Redo alone on Delete", () => {
+    loadDoc(doc([math("a", 0, "x := 1")]), null);
+    mutate((d) => d.regions.push(math("p", 40, "y := 2")));
+    setState({ selection: ["p"] });
+    undo();
+    expect(state.selection).toEqual([]);
+    // a selection left over from before is no step and does not clear Redo
+    setState({ selection: ["p"] });
+    deleteRegions(["p"]);
+    expect(state.dirty).toBe(true);
+    redo();
+    expect(state.doc.regions.map((r) => r.id)).toEqual(["a", "p"]);
+  });
+
+  it("makes no undo step and no edit when deleting what is not there", () => {
+    loadDoc(doc([math("a", 0, "x := 1")]), null);
+    const before = undoDepth().steps;
+    deleteRegions(["ghost"]);
+    nudge(["ghost"], 18, 0);
+    expect(undoDepth().steps).toBe(before);
+    expect(state.dirty).toBe(false);
+  });
+
+  it("touch() marks the document edited without an undo step", () => {
+    loadDoc(doc([math("a", 0, "x := 1")]), null);
+    const steps = undoDepth().steps;
+    const rev = state.rev;
+    touch();
+    expect(state.dirty).toBe(true);
+    expect(state.rev).toBe(rev + 1);
+    expect(undoDepth().steps).toBe(steps);
+  });
+
+  it("joins arrow-key nudges of one selection into one undo step", () => {
+    vi.useFakeTimers();
+    loadDoc(doc([math("a", 0, "x := 1"), math("b", 100, "y := 1")]), null);
+    const start = undoDepth().steps;
+    for (let i = 0; i < 20; i++) {
+      nudge(["a"], 18, 0);
+      vi.advanceTimersByTime(50);
+    }
+    expect(undoDepth().steps).toBe(start + 1);
+    expect(state.doc.regions[0].at[0]).toBe(360);
+    // a pause, or another selection, starts a new step
+    vi.advanceTimersByTime(700);
+    nudge(["a"], 18, 0);
+    nudge(["b"], 18, 0);
+    expect(undoDepth().steps).toBe(start + 3);
+    undo();
+    undo();
+    undo();
+    expect(state.doc.regions[0].at[0]).toBe(0);
+  });
+
+  it("starts a new step after any other change", () => {
+    vi.useFakeTimers();
+    loadDoc(doc([math("a", 0, "x := 1")]), null);
+    nudge(["a"], 18, 0);
+    updateRegion("a", { expr: "x := 2" });
+    nudge(["a"], 18, 0);
+    expect(undoDepth().steps).toBe(3);
   });
 });

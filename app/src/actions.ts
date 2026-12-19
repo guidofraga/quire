@@ -9,6 +9,8 @@ import { latex } from "./latex";
 import { cellText, columnsOf, exportCsv, insertTable, isSheet, parseTsv, rowsOf, tableMenuItems } from "./TableEditor";
 import { mathml, prettyValue } from "./math";
 import { looksLikeProse } from "./MathEditor";
+import { setPasteBelowHandler } from "./pasteBelow";
+import { selectInView, viewportTopLeft } from "./Canvas";
 import { captionLabel } from "./labels";
 import { type Key, t } from "./i18n";
 import { fillRefs } from "./xref";
@@ -296,12 +298,26 @@ function isTextField(t: EventTarget | null): boolean {
   return !!el?.closest?.("input:not(.key-sink), textarea:not(.key-sink), [contenteditable=true], .inspector");
 }
 
-export function pasteRegions(regions: Region[]) {
+export function pasteRegions(regions: Region[], nearOriginal = false) {
   if (!regions.length) return;
   commitEditing();
   const minX = Math.min(...regions.map((r) => r.at[0]));
   const minY = Math.min(...regions.map((r) => r.at[1]));
-  const [tx, ty] = state.caret ?? [minX + GRID * 2, minY + GRID * 2];
+  const hadCaret = !!state.caret;
+  // without an insertion point: the top left of what is in view, each paste of the same
+  // regions a step further, so copies never lie exactly on one another (nor off screen)
+  let [tx, ty] = state.caret ?? [0, 0];
+  if (!state.caret && nearOriginal) {
+    // a duplicate sits just beside what it copies
+    tx = minX + GRID * 2;
+    ty = minY + GRID * 2;
+  } else if (!state.caret) {
+    const key = `${loadCount()}:${minX},${minY},${regions.length}`;
+    cascade = cascade?.key === key ? { key, n: (cascade.n + 1) % 8 } : { key, n: 0 };
+    const [vx, vy] = viewportTopLeft() ?? [minX, minY];
+    tx = vx + GRID * 2 + cascade.n * GRID * 2;
+    ty = vy + GRID * 2 + cascade.n * GRID * 2;
+  }
   // page view: the group moves left as a whole until it starts on the paper
   const shift = Math.min(0, maxContentX() - Math.max(...regions.map((r) => r.at[0] - minX + tx)));
   const pasted = regions.map((r) => {
@@ -316,7 +332,15 @@ export function pasteRegions(regions: Region[]) {
   });
   regroup(pasted.map((r) => r.id));
   setState({ selection: pasted.map((r) => r.id), caret: null });
+  if (!hadCaret && !nearOriginal) {
+    // scroll to the first one if it landed out of view, keeping them all selected
+    selectInView(pasted[0].id);
+    setState({ selection: pasted.map((r) => r.id), caret: null });
+  }
 }
+
+/** Repeated pastes of the same regions without an insertion point: how many came before. */
+let cascade: { key: string; n: number } | null = null;
 
 const IMAGE_TYPES: Record<string, string> = {
   "image/png": "png",
@@ -328,6 +352,7 @@ const IMAGE_TYPES: Record<string, string> = {
 
 /** Regions from another window or document: their images are added to this one first. */
 async function pasteClip(clip: Clip) {
+  const loaded = loadCount();
   const renamed = new Map<string, string>();
   for (const [src, url] of Object.entries(clip.assets)) {
     if (state.assets[src]) continue;
@@ -342,6 +367,8 @@ async function pasteClip(clip: Clip) {
       flash(t("actions.pasteImageFailed", { error: err instanceof Error ? err.message : String(err) }));
     }
   }
+  // another document opened while the images were staged: the paste belongs to the one closed
+  if (loadCount() !== loaded) return;
   const relink = (r: Region) => {
     if (r.src && renamed.has(r.src)) r.src = renamed.get(r.src);
     r.regions?.forEach(relink);
@@ -358,19 +385,19 @@ function escapeDjot(t: string) {
 /** Cells as a new table; a header row when marked so, or when labels sit over numbers. */
 function pasteTable(rows: string[][], header: boolean) {
   commitEditing();
-  const id = insertTable(rows);
   const numeric = (s: string) => /^[-+]?[\d.,]+/.test(s.trim());
-  if (header || (rows.length > 1 && rows[0].every((c) => !numeric(c)) && rows.slice(1).some((r) => r.some(numeric))))
-    updateRegion(id, { header: { row: true } });
-  else updateRegion(id, { header: undefined });
+  const withHeader =
+    header || (rows.length > 1 && rows[0].every((c) => !numeric(c)) && rows.slice(1).some((r) => r.some(numeric)));
+  // the header is part of the table as it is made: one undo step
+  insertTable(rows, undefined, withHeader);
 }
 
 /** Lines of text: one region each, math or text as if typed; LaTeX becomes linear math. */
-function pasteLines(text: string) {
+function pasteLines(text: string, below?: [number, number], history = true) {
   const pieces = piecesFromText(text, (s) => looksLikeProse(s, ""));
   if (!pieces.length) return;
   commitEditing();
-  const [x, y] = state.caret ?? [36, snap(contentBottom() + LINE)];
+  const [x, y] = below ?? state.caret ?? [36, snap(contentBottom() + LINE)];
   const made: Region[] = pieces.map((p, i): Region => {
     const at: [number, number] = [x, y + i * 3 * GRID];
     if (p.kind === "text") return { id: newId(), kind: "text", at, text: escapeDjot(p.text) };
@@ -379,11 +406,29 @@ function pasteLines(text: string) {
   });
   mutate((d) => {
     d.regions.push(...made);
-  });
+  }, history);
   regroup(made.map((r) => r.id));
   setState({ selection: made.map((r) => r.id), caret: null });
   if (made.length > 1) stackPasted(made.map((r) => r.id));
 }
+
+/**
+ * The lines after the first of a paste into the math line `id`: they become new math lines
+ * below it, and `done` (an `undoSession` begun before the first line went in) makes the whole
+ * paste one undo step. Says so, as the editor can't hold more than one line.
+ */
+function pasteLinesBelowHere(id: string, rest: string, done: () => void) {
+  commitEditing();
+  const p = layout().byId.get(id);
+  const at: [number, number] | undefined = p ? [p.region.at[0], snap(p.y + (heights[id] ?? LINE) + GRID)] : undefined;
+  const before = state.doc.regions.length;
+  pasteLines(rest, at, false);
+  done();
+  const n = state.doc.regions.length - before;
+  if (n > 0) flash(t("actions.pasteLinesBelow", { count: n }));
+}
+
+setPasteBelowHandler(pasteLinesBelowHere);
 
 /**
  * Once pasted lines are drawn with their results, move each below the one before it if it
@@ -502,7 +547,7 @@ export function duplicateSelection() {
   if (!state.selection.length) return;
   const regions = selectedRegions();
   setState({ caret: null });
-  pasteRegions(regions);
+  pasteRegions(regions, true);
 }
 
 // ---------------------------------------------------------------------------

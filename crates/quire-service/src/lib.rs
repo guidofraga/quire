@@ -1525,30 +1525,38 @@ pub fn open_for_editor(path: &Path) -> Result<Json> {
 /// Studio worksheet (`.sm`) is converted; see [`open_smath`]. Regions this version can't
 /// read are held as placeholders (`quire_doc::hold_unreadable`); saving puts them back.
 pub fn open(path: &Path) -> Result<Json> {
+    open_reporting(path).map(|(doc, _)| doc)
+}
+
+/// [`open`], and what was left out or ignored on the way, in words: a damaged `results.json`
+/// (the document opens, the next save writes it again) or a part of an imported worksheet that
+/// could not be converted. For the editor to show; the document is complete without them.
+pub fn open_reporting(path: &Path) -> Result<(Json, Vec<String>)> {
     if is_smath_file(path) {
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut imported = import_smath(&std::fs::read(path)?, path.file_name().and_then(|n| n.to_str()))?;
         // the spreadsheets its importData reads come along, from the worksheet's folder
         #[cfg(not(target_arch = "wasm32"))]
         spreadsheets::attach(&mut imported, path.parent().unwrap_or(Path::new(".")));
-        return open_imported(imported);
+        let warnings = imported.warnings.clone();
+        return Ok((open_imported(imported)?, warnings));
     }
     // a .quire folder zipped on its way here (Mail zips one it attaches): read as a .quirez
     if is_zip_file(path) {
-        return load_bytes(&std::fs::read(path)?);
+        return Ok((load_bytes(&std::fs::read(path)?)?, Vec::new()));
     }
-    let mut doc: Json = if quire_doc::is_single_file(path) {
-        quire_doc::load(path)?;
+    let (mut doc, warnings): (Json, Vec<String>) = if quire_doc::is_single_file(path) {
+        let bundle = quire_doc::load(path)?;
         let bytes = quire_doc::read_entry(path, "document.json")?.unwrap_or_default();
-        serde_json::from_slice(&bytes)?
+        (serde_json::from_slice(&bytes)?, bundle.warnings)
     } else {
         let dir = bundle_dir(path);
-        quire_doc::load(&dir)?;
-        serde_json::from_str(&std::fs::read_to_string(dir.join("document.json"))?)?
+        let bundle = quire_doc::load(&dir)?;
+        (serde_json::from_str(&std::fs::read_to_string(dir.join("document.json"))?)?, bundle.warnings)
     };
     quire_doc::hold_unreadable(&mut doc);
     names::upgrade_names(&mut doc);
-    Ok(doc)
+    Ok((doc, warnings))
 }
 
 /// A scratch folder that removes itself.
@@ -1575,12 +1583,24 @@ impl Drop for TempDir {
 /// `results.json` with the results as they are now (see [`write_results`]).
 ///
 /// `from` is the bundle the document was opened from: on Save As its images are
-/// copied along. Images inserted since opening are written from the staging area.
+/// copied along, and so is anything else in it that Quire doesn't write (a newer version's
+/// files are never dropped, docs/02-file-format.md §7). Images inserted since opening are
+/// written from the staging area. See [`save_reporting`] for what was left out.
 pub fn save(path: &Path, doc: &Json, from: Option<&Path>) -> Result<()> {
+    save_reporting(path, doc, from).map(|_| ())
+}
+
+/// [`save`], and what it could not carry over, in words (a link in the bundle was left out).
+/// The document is saved either way; these are for the editor to show.
+pub fn save_reporting(path: &Path, doc: &Json, from: Option<&Path>) -> Result<Vec<String>> {
     if is_smath_file(path) || is_zip_file(path) {
         return Err(ServiceError("this file is not saved over: save to a .quirez or .quire file".into()));
     }
     let _: Document = serde_json::from_value(doc.clone())?;
+    let mut warnings = Vec::new();
+    // saving the document over itself keeps what only it has (its reference results);
+    // saving over another document replaces everything of that one
+    let same_doc = from.is_some_and(|f| same_place(&bundle_dir(f), &bundle_dir(path)));
     // images to carry over may sit inside a single file: unpack it first
     let unpacked = match from {
         Some(f) if quire_doc::is_single_file(f) && f.is_file() => {
@@ -1593,21 +1613,81 @@ pub fn save(path: &Path, doc: &Json, from: Option<&Path>) -> Result<()> {
     let from = unpacked.as_ref().map(|t| t.0.as_path()).or(from);
     if quire_doc::is_single_file(path) {
         let work = TempDir::new("save")?;
-        write_bundle(&work.0, doc, from)?;
-        quire_doc::pack(&work.0, path)?;
-        return Ok(());
+        write_bundle(&work.0, doc, from, same_doc, &mut warnings)?;
+        warnings.extend(quire_doc::pack_reporting(&work.0, path)?);
+        return Ok(warnings);
     }
-    write_bundle(&bundle_dir(path), doc, from)
+    write_bundle(&bundle_dir(path), doc, from, same_doc, &mut warnings)?;
+    Ok(warnings)
 }
 
-fn write_bundle(dir: &Path, doc: &Json, from: Option<&Path>) -> Result<()> {
+/// Whether two paths are the same file or folder (as far as the file system can tell).
+pub(crate) fn same_place(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+fn write_bundle(
+    dir: &Path,
+    doc: &Json,
+    from: Option<&Path>,
+    same_doc: bool,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
     let dir = dir.to_path_buf();
     std::fs::create_dir_all(&dir)?;
-    assets::write_into(&dir, doc, from.map(bundle_dir).as_deref())?;
-    let tmp = dir.join(".document.json.tmp");
-    std::fs::write(&tmp, canonical_text(doc))?;
-    std::fs::rename(&tmp, dir.join("document.json"))?;
-    write_results(&dir, doc, from.map(bundle_dir).as_deref())
+    let from = from.map(bundle_dir);
+    assets::write_into(&dir, doc, from.as_deref(), warnings)?;
+    if let Some(f) = from.as_deref().filter(|f| !same_place(f, &dir)) {
+        carry_over(f, &dir, warnings);
+    }
+    if !same_doc {
+        // another document's images left in a folder this one is saved over
+        assets::remove_stale(&dir, doc);
+    }
+    quire_doc::write_atomic(&dir.join("document.json"), canonical_text(doc).as_bytes())?;
+    write_results(&dir, doc, from.as_deref(), same_doc, warnings)
+}
+
+/// Files Quire writes itself: everything else in a bundle belongs to someone else (a newer
+/// version, a tool, the user) and travels with the document.
+const OWN_FILES: [&str; 3] = ["document.json", "results.json", "reference.json"];
+
+/// Copy what is in bundle folder `from` and that Quire doesn't write into `dir`: unknown files
+/// and folders anywhere except `assets/` (images are kept only when a region still uses them,
+/// see [`assets::write_into`]). A file already in `dir` stays. Links are left out, with a
+/// warning: a bundle from elsewhere must not pull files from the rest of the disk.
+fn carry_over(from: &Path, dir: &Path, warnings: &mut Vec<String>) {
+    fn walk(from: &Path, to: &Path, top: bool, warnings: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(from) else { return };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            if name.starts_with('.') || (top && (name == "assets" || OWN_FILES.contains(&name.as_str()))) {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+            if meta.file_type().is_symlink() {
+                warnings.push(format!("{name} is a link and was not copied"));
+            } else if meta.is_dir() {
+                walk(&path, &to.join(&name), false, warnings);
+            } else if meta.is_file() {
+                let target = to.join(&name);
+                if std::fs::symlink_metadata(&target).is_ok() {
+                    continue;
+                }
+                let copied = std::fs::create_dir_all(to)
+                    .and_then(|()| std::fs::read(&path))
+                    .and_then(|bytes| quire_doc::write_atomic(&target, &bytes));
+                if let Err(e) = copied {
+                    warnings.push(format!("{name} could not be copied: {e}"));
+                }
+            }
+        }
+    }
+    walk(from, dir, true, warnings);
 }
 
 /// What `results.json` says made it when Quire wrote it: `quire 0.13.1`.
@@ -1617,11 +1697,18 @@ fn results_producer() -> String {
 
 /// Whether results were worked out by something other than Quire (SMath, by hand, another
 /// program): those are a reference to check Quire against, never replaced by Quire's own.
+/// A file that doesn't read as results (truncated, a merge conflict, no `results` table) is
+/// no reference: it is simply rewritten by the next save, never promoted to `reference.json`.
 fn is_reference(results: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(results) else { return false };
-    let producer = serde_json::from_str::<Json>(&text)
-        .ok()
-        .and_then(|j| j.get("producer").and_then(Json::as_str).map(str::to_lowercase));
+    if !assets::is_regular(results) {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(results) else { return false };
+    let Ok(json) = serde_json::from_slice::<Json>(&bytes) else { return false };
+    if !json.get("results").is_some_and(Json::is_object) || quire_doc::Results::from_slice(&bytes).is_err() {
+        return false;
+    }
+    let producer = json.get("producer").and_then(Json::as_str).map(str::to_lowercase);
     !producer.is_some_and(|p| p == "quire" || p.starts_with("quire "))
 }
 
@@ -1629,10 +1716,10 @@ fn is_reference(results: &Path) -> bool {
 /// didn't write (bundles from before references had their own file).
 fn reference_in(dir: &Path) -> Option<PathBuf> {
     let reference = dir.join("reference.json");
-    if reference.is_file() {
+    if assets::is_regular(&reference) {
         return Some(reference);
     }
-    Some(dir.join("results.json")).filter(|r| r.is_file() && is_reference(r))
+    Some(dir.join("results.json")).filter(|r| is_reference(r))
 }
 
 /// `results.json` for `doc`: every result the document shows, keyed by region id, in linear
@@ -1659,23 +1746,37 @@ pub fn results_text(doc: &Json) -> Option<String> {
 /// Write the results beside `document.json` in bundle `dir`, so the file says what it
 /// computes without Quire to run it. Results from elsewhere (SMath's, from an import, or
 /// worked out by hand) are kept as `reference.json`, from this bundle or the one it was saved
-/// from, so `quire check` still compares against them.
-fn write_results(dir: &Path, doc: &Json, from: Option<&Path>) -> Result<()> {
+/// from, so `quire check` still compares against them. When the document is saved over
+/// *another* one (`same_doc` false), that one's reference results are not this document's:
+/// they are replaced by this document's own, or removed.
+fn write_results(
+    dir: &Path,
+    doc: &Json,
+    from: Option<&Path>,
+    same_doc: bool,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
     let reference = dir.join("reference.json");
-    if !reference.is_file()
-        && let Some(found) = reference_in(dir).or_else(|| from.and_then(reference_in))
-    {
-        std::fs::copy(found, &reference)?;
+    let own = if same_doc {
+        (!assets::is_regular(&reference)).then(|| reference_in(dir).or_else(|| from.and_then(reference_in)))
+    } else {
+        // what the folder had belongs to the document it replaces
+        if std::fs::symlink_metadata(&reference).is_ok() {
+            std::fs::remove_file(&reference)?;
+        }
+        Some(from.filter(|f| !same_place(f, dir)).and_then(reference_in))
+    };
+    if let Some(found) = own.flatten() {
+        match std::fs::read(&found) {
+            Ok(bytes) => quire_doc::write_atomic(&reference, &bytes)?,
+            Err(e) => warnings.push(format!("the reference results could not be copied: {e}")),
+        }
     }
     let path = dir.join("results.json");
     match results_text(doc) {
-        Some(text) => {
-            let tmp = dir.join(".results.json.tmp");
-            std::fs::write(&tmp, text)?;
-            std::fs::rename(&tmp, &path)?;
-        }
+        Some(text) => quire_doc::write_atomic(&path, text.as_bytes())?,
         // results from an earlier save of a document that no longer shows any
-        None if path.is_file() => std::fs::remove_file(&path)?,
+        None if std::fs::symlink_metadata(&path).is_ok() => std::fs::remove_file(&path)?,
         None => {}
     }
     Ok(())
@@ -1695,7 +1796,7 @@ fn canonical_text(doc: &Json) -> String {
 /// A document kept outside a file, in a link (`#doc=`), read as [`open`] reads a file: one
 /// stored by an earlier version computes as it did (`2T` under a variable T opens as `2 'T`).
 pub fn open_json(doc: &Json) -> Result<Json> {
-    let _: Document = serde_json::from_value(doc.clone())?;
+    read_document(doc)?;
     let mut doc = doc.clone();
     quire_doc::hold_unreadable(&mut doc);
     names::upgrade_names(&mut doc);
@@ -1753,10 +1854,19 @@ fn load_bytes(bytes: &[u8]) -> Result<Json> {
         }
         doc.ok_or_else(|| ServiceError("not a Quire document: there is no document.json in it".into()))?
     };
-    let _: Document = serde_json::from_value(doc.clone())?;
+    read_document(&doc)?;
     quire_doc::hold_unreadable(&mut doc);
     names::upgrade_names(&mut doc);
     Ok(doc)
+}
+
+/// A document read from outside a file (a link, the browser, a ZIP): checked as [`open`]
+/// checks a file, including its format version, so a `quire/2` document is refused instead of
+/// opening wrongly and being saved back as version 1.
+fn read_document(doc: &Json) -> Result<()> {
+    let document: Document = serde_json::from_value(doc.clone())?;
+    document.check_format()?;
+    Ok(())
 }
 
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
@@ -1805,7 +1915,9 @@ fn open_smath(bytes: &[u8], file_name: Option<&str>) -> Result<Json> {
 fn open_imported(imported: quire_smath::Imported) -> Result<Json> {
     let _: Document = serde_json::from_value(imported.document.clone())?;
     for asset in imported.assets {
-        assets::stage_named(&asset.path, asset.data)?;
+        // an image that can't be kept costs that image, never the whole import (the importer
+        // has already said so in its warnings)
+        let _ = assets::stage_named(&asset.path, asset.data);
     }
     Ok(imported.document)
 }
@@ -1880,9 +1992,7 @@ pub fn export_docx(doc: &Json, opts: &DocxOptions, bundle: Option<&Path>) -> Res
 /// [`export_docx`] written to `path` (replaced whole: a reader never sees half a file).
 pub fn export_docx_file(path: &Path, doc: &Json, opts: &DocxOptions, bundle: Option<&Path>) -> Result<()> {
     let bytes = export_docx(doc, opts, bundle)?;
-    let tmp = path.with_extension("docx.tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)?;
+    quire_doc::write_atomic(path, &bytes)?;
     Ok(())
 }
 

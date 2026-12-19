@@ -345,6 +345,9 @@ fn normal_equations(jac: &[f64], r: &[f64], n: usize) -> Result<(Vec<f64>, Vec<f
     Ok((a, g))
 }
 
+/// Directions to try, in units of the guess' size, when the guess is a stationary point.
+const NUDGES: [f64; 4] = [1.0, -1.0, 0.6, -0.6];
+
 /// Whether nothing changes the residuals at `x`: the gradient of `|r|²` is zero there.
 fn flat(jac: &[f64], r: &[f64], typical: &[f64]) -> Result<bool> {
     let n = typical.len();
@@ -487,7 +490,34 @@ pub(crate) fn solve(
     let r0 = residuals(&mut p, &start, 1.0, &active).map_err(fail)?;
     let j0 = jacobian(&mut |x| residuals(&mut p, x, 1.0, &active), &start, &r0, &typical).map_err(fail)?;
     let mut x = start.clone();
-    if flat(&j0, &r0, &typical).map_err(fail)? {
+    let mut stuck = flat(&j0, &r0, &typical).map_err(fail)?;
+    if stuck && mode == Mode::Find {
+        // the residuals have no slope at a guess such as w = 0 for w^2 == 2: look a little to
+        // either side, nearest first, for a point they do change at
+        'nudge: for scale in [1e-2, 1e-1, 1.0] {
+            for pass in 0..NUDGES.len() {
+                let trial: Vec<f64> = start
+                    .iter()
+                    .zip(&typical)
+                    .enumerate()
+                    .map(|(j, (v, t))| {
+                        v + t * scale * NUDGES.get((j + pass) % NUDGES.len()).copied().unwrap_or(1.0)
+                    })
+                    .collect();
+                let Ok(r) = residuals(&mut p, &trial, 1.0, &active) else { continue };
+                let Ok(jt) = jacobian(&mut |x| residuals(&mut p, x, 1.0, &active), &trial, &r, &typical)
+                else {
+                    continue;
+                };
+                if !flat(&jt, &r, &typical).unwrap_or(true) {
+                    x = trial;
+                    stuck = false;
+                    break 'nudge;
+                }
+            }
+        }
+    }
+    if stuck {
         if mode == Mode::Find {
             return Err(Failure {
                 line: None,
@@ -586,10 +616,16 @@ pub(crate) fn solve(
                 off(a).total_cmp(&off(b)).then(b.cmp(&a))
             })
             .unwrap_or(0);
-        let amount = fmt(Quantity::new(
+        let off = Quantity::new(
             d.get(worst).copied().unwrap_or(0.0).abs(),
             pairs.get(worst).map_or(Dim::default(), |q| q.dim),
-        ));
+        );
+        // a plain number has no unit to take a prefix: "0.8", not "800·10^-3"
+        let amount = if off.dim.is_dimensionless() {
+            crate::format::format_number(off.v, 4, &crate::format::DisplaySettings::default())
+        } else {
+            fmt(off)
+        };
         let what = if equal.get(worst).copied().unwrap_or(true) { "is off by" } else { "is not met by" };
         Some(format!(
             "No solution near the guess values: constraint {} {what} {amount}. Try other guess values, or minerr for the closest fit",

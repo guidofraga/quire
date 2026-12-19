@@ -332,7 +332,7 @@ Also as today, outside the model: ⌥Enter cycles a name's meaning, Ctrl+Space (
 
 ## Selection
 
-The selection is always a contiguous slice of one row: ⇧← ⇧→ grow it by one thing on that row, and at the edge of a slot to the whole structure around it, never to half of one. Typing replaces it; `/`, `^`, `(`, `[` wrap it, and `wrapIn()` wraps it in `sqrt`, `abs` or `root` (the galleries). Copy and Cut give the selection as linear text (`selectedText`, `cutSelection`); Paste types the text in (`paste`), so `a/b + c` pasted is (a/b) + c, as typed. LaTeX is turned into linear text first, as today (`latexToLinear`).
+The selection is always a contiguous slice of one row: ⇧← ⇧→ grow it by one thing on that row, and at the edge of a slot to the whole structure around it, never to half of one. Typing replaces it; `/`, `^`, `(`, `[` wrap it, and `wrapIn()` wraps it in `sqrt`, `abs` or `root` (the galleries). Copy and Cut give the selection as linear text (`selectedText`, `cutSelection`); Paste types the text in (`paste`), so `a/b + c` pasted is (a/b) + c, as typed. Of several lines, the first goes in at the caret and the rest become new math lines below the region (`pasteLinesBelow` in `pasteBelow.ts`, placed by `actions.ts`), together one undo step (`undoSession`) with a message; a formula in text or a line of a block keeps the first line only and says so. LaTeX is turned into linear text first, as today (`latexToLinear`).
 
 | Keys | Tree | Text | Why |
 |---|---|---|---|

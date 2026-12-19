@@ -11,6 +11,31 @@ export interface Keys {
   metaKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
+  /** A key event's own `getModifierState`: "AltGraph" is true while AltGr is held. */
+  getModifierState?: (key: string) => boolean;
+}
+
+/** The key a physical position stands for on a US keyboard, or "" when it is none we use. */
+function positionKey(code: string): string {
+  return code.startsWith("Key")
+    ? code.slice(3).toLowerCase()
+    : code.startsWith("Digit")
+      ? code.slice(5)
+      : (CODES[code] ?? "");
+}
+
+/**
+ * AltGr: Windows and Linux send it as Ctrl+Alt, so on a keyboard that types `}`, `\`, `@` or ń
+ * with it, the press looked like a shortcut for the key's position (Ctrl+Alt+0 is Zoom reset)
+ * and the character was never typed. It is AltGr when the browser says so, or when the key
+ * typed something other than what the shortcut's key would (a real Ctrl+Alt+T types t).
+ */
+function isAltGr(e: Keys): boolean {
+  if (!e.ctrlKey || !e.altKey || e.metaKey) return false;
+  if (e.getModifierState?.("AltGraph")) return true;
+  if (e.key === "Dead") return true;
+  const typed = [...e.key].length === 1 && !/^[a-z]$/i.test(e.key);
+  return typed && positionKey(e.code) !== e.key.toLowerCase();
 }
 
 /**
@@ -22,6 +47,7 @@ export interface Keys {
 export function shortcutCommand(e: Keys, mac: boolean, either = false): string {
   if (e.key === "F1") return "help";
   if (e.key === "F3") return e.shiftKey ? "find_prev" : "find_next";
+  if (isAltGr(e)) return "";
   if (!(either ? e.metaKey || e.ctrlKey : mac ? e.metaKey : e.ctrlKey)) return "";
   // the letter the key types, so shortcuts follow the keyboard's layout (Ctrl+S is the S key
   // on AZERTY and Dvorak too); only when ⌥ or Shift changes what it types (⌥⌘F gives ƒ,
@@ -67,11 +93,11 @@ export function shortcutCommand(e: Keys, mac: boolean, either = false): string {
     case "f":
       return alt ? "find_replace" : shift ? "search_notebook" : "find";
     case "=":
-      return "zoom_in";
+      return alt ? "" : "zoom_in";
     case "-":
-      return "zoom_out";
+      return alt ? "" : "zoom_out";
     case "0":
-      return "zoom_reset";
+      return alt ? "" : "zoom_reset";
     case "'":
       return "next_error";
     case "/":
