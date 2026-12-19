@@ -12,6 +12,9 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["github"], ["list"]] : "list",
+  // a shared CI machine is several times slower than a laptop: opening the beam template takes ~4 s
+  // here, and its result showed up at ~6 s on a slow runner (the intermittent Word export failure)
+  expect: { timeout: process.env.CI ? 20_000 : 5_000 },
   // English, whatever the machine: tests find controls by their English names (src/i18n)
   use: { baseURL: `http://localhost:${uiPort}`, trace: "retain-on-failure", locale: "en-US" },
   projects: [

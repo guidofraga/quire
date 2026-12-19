@@ -3,6 +3,7 @@
 // closed, and the caret's place for the next formula is that formula's only.
 import { expect, type Page, test } from "@playwright/test";
 import { classicMath } from "./prefs";
+import { idle } from "./idle";
 
 async function blank(page: Page) {
   await page.goto("/");
@@ -74,7 +75,8 @@ for (const editor of ["in place", "classic"] as const)
     await typeKeys(page, "d");
     await page.keyboard.press("Escape");
     await expect(names(page)).toHaveCount(0);
-    await page.waitForTimeout(400);
+    // the engine's answer to the last key has come back, and the list is still closed
+    await idle(page);
     await expect(names(page)).toHaveCount(0);
     await page.keyboard.press("Escape");
   });

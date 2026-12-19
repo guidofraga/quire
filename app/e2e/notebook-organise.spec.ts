@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { audit } from "./axe";
+import { idle } from "./idle";
 
 let dir: string;
 
@@ -51,6 +52,17 @@ async function drag(page: Page, from: Locator, to: Locator, fy = 0.5, dx = 0) {
   const b = (await to.boundingBox())!;
   await page.mouse.move(b.x + 40 + dx, b.y + b.height * fy, { steps: 6 });
   await page.mouse.up();
+}
+
+/** The moves the page asks the notebook for from now on (a drop that goes nowhere asks for none). */
+function recordMoves(page: Page): string[] {
+  const moves: string[] = [];
+  page.on("request", (r) => {
+    if (!r.url().endsWith("/api/notebook")) return;
+    const op = JSON.parse(r.postData() ?? "{}").op as string | undefined;
+    if (op?.startsWith("move")) moves.push(op);
+  });
+  return moves;
 }
 
 /** The names in the tree as shown, indented by level: ["Mechanics", "  Newton"]. */
@@ -152,10 +164,13 @@ test("a section dragged into another takes its notes; it can't go into itself", 
   await expect(row(page, "Mechanics, section")).toHaveAttribute("aria-level", "2");
   await expect(row(page, "Newton")).toHaveAttribute("aria-level", "3");
 
-  // into itself or what is inside it: nothing moves
+  // into itself or what is inside it: nothing moves, and no move is even asked for
+  const moves = recordMoves(page);
   await drag(page, row(page, "Physics, section"), row(page, "Euler"), 0.2);
   await drag(page, row(page, "Physics, section"), row(page, "Mechanics, section"));
-  await page.waitForTimeout(300);
+  await expect(page.locator(".nb-ghost")).toHaveCount(0);
+  await idle(page);
+  expect(moves).toEqual([]);
   expect(on("Physics", "Mechanics", "Euler.quirez")).toBe(true);
   await expect(row(page, "Physics, section")).toHaveAttribute("aria-level", "1");
 });
@@ -197,7 +212,8 @@ test("Esc cancels a drag, and a section held under the pointer opens", async ({ 
   await page.keyboard.press("Escape");
   await expect(page.locator(".nb-ghost")).toHaveCount(0);
   await page.mouse.up();
-  await page.waitForTimeout(300);
+  await expect(page.locator(".nb-ghost")).toHaveCount(0);
+  await idle(page);
   expect(on("Intro.quirez")).toBe(true);
 });
 

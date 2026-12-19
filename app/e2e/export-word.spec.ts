@@ -6,7 +6,8 @@ import { exportWord, pngSize, unzip } from "./docx";
 async function beam(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: /Simply supported beam/ }).click();
-  await expect(page.locator('[data-region="bmdnwh"]')).toContainText(/123\.11\s*kN/);
+  // opening the template lays out two plots and a table: seconds on a slow machine (not a lost report)
+  await expect(page.locator('[data-region="bmdnwh"]')).toContainText(/123\.11\s*kN/, { timeout: 30_000 });
 }
 
 test("Export as Word downloads the report with its math as equations and its plots as pictures", async ({ page }) => {

@@ -36,7 +36,6 @@ test("notes beside stacked formulas start at the same x; a formula elsewhere kee
   const b = await add(300, 250, "Bwide:=(1234+5678)*3=", "longer formula");
   const c = await add(300, 350, "C:=10=", "third");
   const far = await add(600, 550, "F:=7=", "alone");
-  await page.waitForTimeout(800);
   const noteX = async (r: Locator) => (await box(r.locator(".note"))).x;
   await expect
     .poll(async () =>
