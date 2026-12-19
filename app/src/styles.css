@@ -1609,6 +1609,11 @@ ms.str {
     break-inside: avoid;
   }
 
+  /* none after the last sheet: older WebKit (macOS 15) prints a blank page for it */
+  div.sheet:last-of-type {
+    break-after: auto;
+  }
+
   div.sheet:last-child {
     break-after: auto;
   }
