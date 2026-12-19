@@ -63,6 +63,8 @@ export default {
     "warn.fontSize": "O tamanho de fonte {size} não é um número; foi usado 10",
     "warn.paper": "Papel da página: {reason}",
     "warn.margins": "Margens da página: {reason}",
+    "warn.rpmChanged":
+      "Este documento foi salvo antes do Quire 0.14 e usa rpm, que agora é uma rotação por minuto (2π/60 rad/s) em vez de 1/60 Hz: confira as linhas que o usam",
     "warn.dataMissing": "importData: {file} não está ao lado da planilha, então suas tabelas ficaram vazias",
     "warn.dataUnreadable": "importData: {file} não pôde ser lido: {error}",
     "warn.dataSheetLeftOut": "importData: {file} é maior do que um documento comporta; a aba {sheet} ficou de fora",

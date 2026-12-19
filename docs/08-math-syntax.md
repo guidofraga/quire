@@ -452,7 +452,7 @@ A document may add units in its top-level `units` object: each key is a unit nam
 
 Some names deserve care:
 
-- **`rpm`** is 2π radians a minute, as in other calculation tools: `3000 rpm` is 314.16 rad/s. An angle has no dimension, so in hertz the same value reads 314.16 Hz, not 50 Hz; divide by 2π (`3000 rpm/(2*π)`) for cycles per second. Before Quire 0.14 `rpm` was 1/60 Hz.
+- **`rpm`** is 2π radians a minute, as in other calculation tools: `3000 rpm` is 314.16 rad/s. An angle has no dimension, so in hertz the same value reads 314.16 Hz, not 50 Hz; divide by 2π (`3000 rpm/(2*π)`) for cycles per second. Before Quire 0.14 `rpm` was 1/60 Hz; opening a document an older Quire saved that uses it says so once, until it is saved again.
 - **`t`** and **`tonne`** are 1000 kg. `'ton` is the US short ton (2000 lb, 907.18 kg) and is written quoted only; **`tonUK`** is the long ton (2240 lb, 1016.05 kg). **`tonf`** is a force, the short ton-force.
 - **`gal`** (or `galUS`) is the US gallon, **`galUK`** the imperial one (4.54609 L). **`therm`** is 10⁵ BTU (EC), **`thermUS`** the US therm; **`quad`** is 10¹⁵ BTU; **`tonref`** is a ton of refrigeration, 12 000 BTU/h; **`ftlbf`** (or `lbfft`) is a foot pound-force. `BTU`, `Btu` and `btu` are the same unit.
 - **`mmH2O`**, **`cmH2O`** and **`inH2O`** are columns of water at 4 °C (NIST SP 811); **`gr`** (or `grain`) is the grain, 64.79891 mg; **`St`** (stokes) takes prefixes, so `cSt` works; **`turn`** is another name for `rev`.
