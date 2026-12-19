@@ -115,7 +115,8 @@ pub(crate) fn evaluation_key(doc: &Json) -> u64 {
 
 /// The last report and the last save's results, for any thread: the editor's calls come from a
 /// pool, and the answers are plain data.
-static LAST: Mutex<(Option<(u64, Report)>, Option<(u64, Option<String>)>)> = Mutex::new((None, None));
+type Last = (Option<(u64, Report)>, Option<(u64, Option<String>)>);
+static LAST: Mutex<Last> = Mutex::new((None, None));
 
 thread_local! {
     /// The names above the last region autocomplete asked about. They hold the evaluator's own
@@ -123,7 +124,7 @@ thread_local! {
     static HERE: RefCell<Option<(u64, String, Rc<Here>)>> = const { RefCell::new(None) };
 }
 
-fn last() -> std::sync::MutexGuard<'static, (Option<(u64, Report)>, Option<(u64, Option<String>)>)> {
+fn last() -> std::sync::MutexGuard<'static, Last> {
     LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 

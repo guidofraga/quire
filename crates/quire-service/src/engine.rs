@@ -63,12 +63,12 @@ mod native {
             let _ = tx.send(catch_unwind(AssertUnwindSafe(f)));
         });
         if sender().send(job).is_err() {
-            panic!("the engine thread has stopped");
+            resume_unwind(Box::new("the engine thread has stopped"));
         }
         match rx.recv() {
             Ok(Ok(r)) => r,
             Ok(Err(panic)) => resume_unwind(panic),
-            Err(_) => panic!("the engine thread has stopped"),
+            Err(_) => resume_unwind(Box::new("the engine thread has stopped")),
         }
     }
 }
