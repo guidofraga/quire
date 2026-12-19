@@ -389,7 +389,7 @@ fn the_pdf_is_printed_at_the_page_views_size() -> TestResult {
     assert!(heights.len() >= 2, "text found on page 1: {heights:?}");
     assert!(
         lowest > margin,
-        "the lowest text on page 1 is {lowest:.1} pt from the foot, in the {margin:.1} pt margin"
+        "the lowest text on page 1 is {lowest:.1} pt from the foot, in the {margin:.1} pt margin: {heights:?}"
     );
     // and no lower than the page view puts it: its line ends 20 mm + (971 - 936 - line) px up
     assert!(lowest < margin + 40.0, "the lowest text on page 1 is {lowest:.1} pt from the foot");
