@@ -83,6 +83,7 @@ pub struct PdfInfo {
     pub links: Vec<LinkBox>,
     /// How many sheets the page view printed: pages past them that draw nothing are dropped.
     pub pages: Option<usize>,
+    pub probe: Option<String>,
 }
 
 /// PrintCore, for a paper with no margins (AppKit has no API for one).
@@ -429,6 +430,7 @@ pub fn export_pdf(
             let _ = std::fs::remove_file(&temp);
             return Err(e);
         }
+        eprintln!("quire: print probe {}", info.probe.as_deref().unwrap_or("-"));
         // bookmarks, links and smaller images are a bonus; the PDF is already complete without them
         if let Err(e) = crate::pdf::finish(&temp, &info, compress) {
             eprintln!("quire: could not finish {}: {e}", path.display());
