@@ -132,7 +132,7 @@ cargo run -q -p quire-cli -- calc "2 m + 30 cm" --in mm
 quire eval beam.quire --cases cases.csv --show "M_Ed in kN*m" --out results.csv
 ```
 
-`cases.csv` has a header row of variable names (`L,q`) and one row per case (`6 m,12 kN/m`). In each case, the first line that defines each variable takes the case's value instead of its own, and the whole document is worked out again. The results have the inputs, the variables asked for with `--show`, every design check's pass or fail with its utilisation, and any errors. `--set L=8m` sets one value for every case, or runs a single case without a file. The documents themselves need no changes. Files with semicolons use decimal commas (`6,5 m`), as spreadsheets write them, and the results are written the same way. The command exits with 1 when a check fails, so it can guard a set of design cases in CI.
+`cases.csv` has a header row of variable names (`L,q`) and one row per case (`6 m,12 kN/m`). In each case, the first line that defines each variable takes the case's value instead of its own, and the whole document is worked out again. The results have the inputs, the variables asked for with `--show`, every design check's pass or fail with its utilisation, and any errors. `--set L=8m` sets one value for every case, or runs a single case without a file. The documents themselves need no changes. Files with semicolons use decimal commas (`6,5 m`), as spreadsheets write them, and the results are written the same way. The command exits with 1 when a check fails or a case has an error, so it can guard a set of design cases in CI.
 
 | Crate | What it does |
 |---|---|

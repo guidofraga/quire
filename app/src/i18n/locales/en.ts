@@ -373,6 +373,8 @@ const messages = {
   "help.keys.grid": "in a table: row start or end, a page up or down, to the edge of the data (with Shift: extend)",
   "help.keys.inspector": "inspector",
   "help.keys.pdf": "export as PDF",
+  "help.keys.image": "insert an image",
+  "help.keys.print": "print",
   "help.keys.move.keys": "Arrows, ⇧Arrows",
   "help.keys.move": "move the selection or the red cross",
   "help.keys.resize.keys": "{mod}Arrows, {shift}{mod}Arrows",
