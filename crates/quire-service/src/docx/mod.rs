@@ -422,6 +422,51 @@ fn geometry(page: Option<&Json>) -> Geom {
     }
 }
 
+/// The words a document prints for itself (generated lists, the check badge), by language, as
+/// `docWord` in `labels.ts` has them; English where the language has none.
+fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
+    let lang = lang.unwrap_or("en");
+    let base = lang.split('-').next().unwrap_or("en");
+    let pick = |l: &str| -> Option<&'static str> {
+        Some(match (l, key) {
+            ("en", "contentsTitle") => "Contents",
+            ("en", "noChecks") => "No checks yet: write a comparison, like σ ≤ f.y.",
+            ("en", "nothingToList") => "Nothing to list yet.",
+            ("en", "fails") => "fails",
+            ("en", "oneCheckPassing") => "1 check, passing",
+            ("en", "allPass") => "All {n} checks pass",
+            ("en", "someFailing") => "{f} of {n} failing",
+            ("en", "table") => "Table",
+            ("en", "row") => "row {n}",
+            ("pt", "contentsTitle") => "Sumário",
+            ("pt", "noChecks") => "Nenhuma verificação ainda: escreva uma comparação, como σ ≤ f.y.",
+            ("pt", "nothingToList") => "Nada para listar ainda.",
+            ("pt", "fails") => "não passa",
+            ("pt", "oneCheckPassing") => "1 verificação, atendida",
+            ("pt", "allPass") => "Todas as {n} verificações passam",
+            ("pt", "someFailing") => "{f} de {n} não passam",
+            ("pt", "table") => "Tabela",
+            ("pt", "row") => "linha {n}",
+            ("es", "contentsTitle") => "Contenido",
+            ("es", "noChecks") => "Aún no hay comprobaciones: escribe una comparación, como σ ≤ f.y.",
+            ("es", "nothingToList") => "Aún no hay nada que listar.",
+            ("es", "fails") => "no cumple",
+            ("es", "oneCheckPassing") => "1 comprobación, cumple",
+            ("es", "allPass") => "Las {n} comprobaciones cumplen",
+            ("es", "someFailing") => "{f} de {n} no cumplen",
+            ("es", "table") => "Tabla",
+            ("es", "row") => "fila {n}",
+            _ => return None,
+        })
+    };
+    pick(lang).or_else(|| pick(base)).or_else(|| pick("en")).unwrap_or("")
+}
+
+/// [`doc_word`] with its `{n}` and `{f}` filled in.
+fn doc_word_n(lang: Option<&str>, key: &str, n: usize, f: usize) -> String {
+    doc_word(lang, key).replace("{n}", &n.to_string()).replace("{f}", &f.to_string())
+}
+
 /// "Figure {n} –" and friends, per language, as `labels.ts` has them.
 fn default_label(lang: &str, kind: &str) -> &'static str {
     let base = lang.split('-').next().unwrap_or("en");
@@ -882,7 +927,7 @@ impl<'a> Writer<'a> {
                     };
                     content.push_str(&eq);
                     if comparison {
-                        content.push_str(&badge(check == Some(true), true));
+                        content.push_str(&badge(check == Some(true), true, self.lang.as_deref()));
                         if let Some(u) = self.utilisation(v) {
                             content.push_str(&utilisation_run(u));
                         }
@@ -1329,7 +1374,7 @@ impl<'a> Writer<'a> {
                     && v.error.is_none()
                     && let Some(holds) = v.check
                 {
-                    content.push_str(&badge(holds, false));
+                    content.push_str(&badge(holds, false, w.lang.as_deref()));
                 }
             }
             let mut p = PPr { after: Some(40), ..PPr::default() };
@@ -1381,7 +1426,12 @@ impl<'a> Writer<'a> {
 
     fn contents(&mut self, r: &Region, ind: i64, room: f64) -> Vec<Block> {
         let of = r.extra.get("of").and_then(Json::as_str).unwrap_or("headings").to_string();
-        let title = r.extra.get("title").and_then(Json::as_str).unwrap_or("Contents").to_string();
+        let title = r
+            .extra
+            .get("title")
+            .and_then(Json::as_str)
+            .unwrap_or(doc_word(self.lang.as_deref(), "contentsTitle"))
+            .to_string();
         let width = room.min(640.0);
         let tab = twips(width) + ind;
         let mut out = vec![Block::Para(
@@ -1441,7 +1491,8 @@ impl<'a> Writer<'a> {
                 PPr { ind_left: ind, ..PPr::default() },
                 format!(
                     "{begin}{}{end}",
-                    RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() }.text("Nothing to list yet.")
+                    RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() }
+                        .text(doc_word(self.lang.as_deref(), "nothingToList"))
                 ),
             ));
             return out;
@@ -1522,7 +1573,7 @@ impl<'a> Writer<'a> {
                     .and_then(|t| localized(t, self.lang.as_deref()))
                     .map(str::to_string)
                     .or_else(|| r.extra.get("name").and_then(Json::as_str).map(str::to_string))
-                    .unwrap_or_else(|| "Table".into());
+                    .unwrap_or_else(|| doc_word(self.lang.as_deref(), "table").into());
                 for (i, row) in cells.iter().enumerate() {
                     for c in row {
                         if let Some(pass) = c.verdict {
@@ -1531,7 +1582,10 @@ impl<'a> Writer<'a> {
                                 .and_then(|r| r.get(0))
                                 .and_then(Json::as_str)
                                 .filter(|s| !s.is_empty())
-                                .map_or(format!("row {}", i + 1), str::to_string);
+                                .map_or_else(
+                                    || doc_word_n(self.lang.as_deref(), "row", i + 1, 0),
+                                    str::to_string,
+                                );
                             rows.push((id.clone(), pass, RPr::default().text(&format!("{name} · {first}"))));
                         }
                     }
@@ -1539,14 +1593,15 @@ impl<'a> Writer<'a> {
             }
         }
         let failing = rows.iter().filter(|r| !r.1).count();
+        let lang = self.lang.as_deref();
         let total = if rows.is_empty() {
-            "No checks yet.".to_string()
+            doc_word(lang, "noChecks").to_string()
         } else if failing > 0 {
-            format!("{failing} of {} failing", rows.len())
+            doc_word_n(lang, "someFailing", rows.len(), failing)
         } else if rows.len() == 1 {
-            "1 check, passing".into()
+            doc_word(lang, "oneCheckPassing").to_string()
         } else {
-            format!("All {} checks pass", rows.len())
+            doc_word_n(lang, "allPass", rows.len(), 0)
         };
         let total_rpr = RPr {
             bold: true,
@@ -1760,7 +1815,7 @@ fn all_borders(style: &str, size: u32, color: &str) -> String {
 }
 
 /// ✓ / ✗ after a check, coloured as on the page.
-fn badge(pass: bool, words: bool) -> String {
+fn badge(pass: bool, words: bool, lang: Option<&str>) -> String {
     let rpr = RPr {
         bold: true,
         size: Some(if words { 17 } else { 15 }),
@@ -1768,11 +1823,11 @@ fn badge(pass: bool, words: bool) -> String {
         ..RPr::default()
     };
     let text = match (pass, words) {
-        (true, _) => "\u{2003}✓",
-        (false, true) => "\u{2003}✗ fails",
-        (false, false) => "\u{2003}✗",
+        (true, _) => "\u{2003}✓".to_string(),
+        (false, true) => format!("\u{2003}✗ {}", doc_word(lang, "fails")),
+        (false, false) => "\u{2003}✗".to_string(),
     };
-    rpr.text(text)
+    rpr.text(&text)
 }
 
 /// How much of its limit a check uses, as the page shows it (`utilisationText` in `checks.ts`):
