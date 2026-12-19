@@ -322,6 +322,8 @@ const messages = {
   "help.keys.view": "pages ⇄ canvas",
   "help.keys.inspector": "inspector",
   "help.keys.pdf": "export as PDF",
+  "help.keys.image": "insert an image",
+  "help.keys.print": "print",
   "help.keys.move.keys": "Arrows, ⇧Arrows",
   "help.keys.move": "move the selection or the red cross",
   "help.keys.resize.keys": "{mod}Arrows, {shift}{mod}Arrows",
