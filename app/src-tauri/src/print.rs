@@ -174,7 +174,7 @@ unsafe fn start(
         NSPrintInfo, NSPrintJobDisposition, NSPrintJobSavingURL, NSPrintSaveJob, NSPrintingPaginationMode,
         NSWindow,
     };
-    use objc2_foundation::{NSCopying, NSSize, NSString, NSURL};
+    use objc2_foundation::{NSCopying, NSPoint, NSRect, NSSize, NSString, NSURL};
     use objc2_web_kit::WKWebView;
 
     // SAFETY: Tauri hands us the live WKWebView and its NSWindow on the main thread.
@@ -231,9 +231,16 @@ unsafe fn start(
     op.setShowsPrintPanel(save_to.is_none());
     op.setShowsProgressPanel(save_to.is_none());
     op.setJobTitle(Some(&NSString::from_str(title)));
-    // WebKit prints blank pages unless the print view has a real frame.
+    // WebKit prints blank pages unless the print view has a real frame. Its size only: where the
+    // web view sits in its window (moved when the window is larger than the screen) would move
+    // every printed page by as much
     if let Some(view) = op.view() {
-        view.setFrame(webview.frame());
+        let frame = webview.frame();
+        eprintln!(
+            "quire: print view frame {},{} {}x{}",
+            frame.origin.x, frame.origin.y, frame.size.width, frame.size.height
+        );
+        view.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
     }
     // SAFETY: no delegate and no context pointer.
     unsafe {
