@@ -2391,7 +2391,8 @@ mod tests {
         let shown = |i: usize| out[i].shown.clone().or(out[i].error.clone()).unwrap_or_default();
         // the nearest definition above: 10 × 25 kg, written `10 m` or `10*m`
         assert_eq!(shown(1), "250 'kg");
-        assert_eq!(shown(2), "245.1662 'N");
+        // 245.16625 exactly: halves round away from zero
+        assert_eq!(shown(2), "245.1663 'N");
         assert_eq!(shown(3), "250 'kg");
         // a function's own parameter is never a unit: t here is not tonnes
         assert_eq!(shown(5), "6");

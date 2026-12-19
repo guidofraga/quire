@@ -49,6 +49,65 @@ fn real(name: &str, f: fn(f64) -> f64, args: &[Value]) -> Result<Value> {
     Ok(Value::num(v))
 }
 
+/// How many quarter turns `x` radians is, when it is one: the double nearest to k·π/2, as `90 'deg`,
+/// `180 'deg` and `π` are. A few ulps of room cover the rounding in turning degrees into radians;
+/// anything farther from a multiple (a genuinely tiny sine) is left alone.
+fn quarter_turns(x: f64) -> Option<i64> {
+    let k = (x / std::f64::consts::FRAC_PI_2).round();
+    if k == 0.0 || k.abs() > 1e9 {
+        return None;
+    }
+    ((x - k * std::f64::consts::FRAC_PI_2).abs() <= 4.0 * f64::EPSILON * x.abs()).then_some(k as i64)
+}
+
+/// `sin(x)`, exactly 0 or ±1 at the multiples of 90° (see [`quarter_turns`]).
+pub(crate) fn sin_exact(x: f64) -> f64 {
+    match quarter_turns(x) {
+        Some(k) => [0.0, 1.0, 0.0, -1.0].get(k.rem_euclid(4) as usize).copied().unwrap_or(0.0),
+        None => x.sin(),
+    }
+}
+
+/// `sin`, `cos`, `tan` and their reciprocals, exact at multiples of 90°: `cos(90 'deg)` is 0, not
+/// 6.1·10⁻¹⁷, and `tan(90 'deg)` is an error, not 1.6·10¹⁶.
+fn trig(name: &str, args: &[Value]) -> Result<Value> {
+    arity(name, args, |n| n == 1, "1 argument")?;
+    let x = arg(args, 0)?.as_scalar(&format!("the argument of {name}"))?;
+    if let Some(k) = quarter_turns(x) {
+        let q = k.rem_euclid(4) as usize;
+        // sine and cosine at 0°, 90°, 180°, 270°
+        let sin = [0.0, 1.0, 0.0, -1.0].get(q).copied().unwrap_or(0.0);
+        let cos = [1.0, 0.0, -1.0, 0.0].get(q).copied().unwrap_or(0.0);
+        let degrees = k * 90;
+        let (num, den) = match name {
+            "sin" => (sin, 1.0),
+            "cos" => (cos, 1.0),
+            "tan" => (sin, cos),
+            "cot" => (cos, sin),
+            "sec" => (1.0, cos),
+            _ => (1.0, sin),
+        };
+        if den == 0.0 {
+            match name {
+                "tan" => bail!("tan is infinite at {degrees}°"),
+                "cot" => bail!("cot is infinite at {degrees}°"),
+                "sec" => bail!("sec is infinite at {degrees}°"),
+                _ => bail!("csc is infinite at {degrees}°"),
+            }
+        }
+        return Ok(Value::num(num / den));
+    }
+    let f: fn(f64) -> f64 = match name {
+        "sin" => f64::sin,
+        "cos" => f64::cos,
+        "tan" => f64::tan,
+        "cot" => |x| 1.0 / x.tan(),
+        "sec" => |x| 1.0 / x.cos(),
+        _ => |x| 1.0 / x.sin(),
+    };
+    real(name, f, args)
+}
+
 fn matrix_arg<'a>(name: &str, v: &'a Value) -> Result<&'a Matrix> {
     match v {
         Value::Matrix(m) => Ok(m),
@@ -70,13 +129,22 @@ pub(crate) fn flatten(args: &[Value]) -> Vec<&Value> {
 
 fn extremum(name: &str, args: &[Value], pick_max: bool) -> Result<Value> {
     let items = flatten(args);
-    let Some(first) = items.first() else { bail!("{name} needs at least one value") };
-    let mut best = first.as_num(&format!("an argument of {name}"))?;
-    for v in items.iter().skip(1) {
-        let q = v.as_num(&format!("an argument of {name}"))?;
+    if items.is_empty() {
+        bail!("{name} needs at least one value");
+    }
+    let nums = items
+        .iter()
+        .map(|v| v.as_num(&format!("an argument of {name}")))
+        .collect::<Result<Vec<Quantity>>>()?;
+    // a plain 0 takes the dimension of the other values: max(0, -F) for a force F
+    let dim = nums.iter().find(|q| !ops::is_plain_zero(q)).map_or(Dim::NONE, |q| q.dim);
+    let nums: Vec<Quantity> =
+        nums.into_iter().map(|q| if ops::is_plain_zero(&q) { Quantity::new(0.0, dim) } else { q }).collect();
+    let Some(mut best) = nums.first().copied() else { bail!("{name} needs at least one value") };
+    for q in nums.iter().skip(1) {
         same_dim(best.dim, q.dim, &format!("take {name} of"))?;
         if (pick_max && q.v > best.v) || (!pick_max && q.v < best.v) {
-            best = q;
+            best = *q;
         }
     }
     Ok(Value::Num(best))
@@ -177,12 +245,12 @@ pub fn call(name: &str, args: &[Value]) -> Option<Result<Value>> {
         "ln" => real(name, f64::ln, args),
         "log10" | "lg" => real(name, f64::log10, args),
         "log" => log(args),
-        "sin" => real(name, f64::sin, args),
-        "cos" => real(name, f64::cos, args),
-        "tan" => real(name, f64::tan, args),
-        "cot" => real(name, |x| 1.0 / x.tan(), args),
-        "sec" => real(name, |x| 1.0 / x.cos(), args),
-        "csc" => real(name, |x| 1.0 / x.sin(), args),
+        "sin" => trig(name, args),
+        "cos" => trig(name, args),
+        "tan" => trig(name, args),
+        "cot" => trig(name, args),
+        "sec" => trig(name, args),
+        "csc" => trig(name, args),
         "asin" => real(name, f64::asin, args),
         "acos" => real(name, f64::acos, args),
         "atan" => real(name, f64::atan, args),
@@ -233,7 +301,8 @@ pub fn call(name: &str, args: &[Value]) -> Option<Result<Value>> {
         _ => {
             return crate::linalg::call(name, args)
                 .or_else(|| crate::stats::call(name, args))
-                .or_else(|| crate::special::call(name, args));
+                .or_else(|| crate::special::call(name, args))
+                .or_else(|| crate::extras::call(name, args));
         }
     };
     Some(r)
@@ -268,7 +337,7 @@ fn abs(args: &[Value]) -> Result<Value> {
         Value::Num(q) => Ok(Value::Num(Quantity::new(q.v.abs(), q.dim))),
         Value::Matrix(m) if m.is_vector() => {
             let (vals, dim) = uniform(m, "a vector element")?;
-            Ok(Value::Num(Quantity::new(vals.iter().map(|v| v * v).sum::<f64>().sqrt(), dim)))
+            Ok(Value::Num(Quantity::new(euclid("abs", &vals)?, dim)))
         }
         Value::Matrix(m) => ops::det(m),
         Value::Str(_) => bail!("abs needs a number"),
@@ -311,15 +380,7 @@ fn round(args: &[Value]) -> Result<Value> {
             "round: the number of decimals must be between -{MAX_DECIMALS} and {MAX_DECIMALS}, not {digits}"
         );
     }
-    let rounded = if digits >= 0 {
-        let scale = 10f64.powi(digits as i32);
-        let scaled = q.v * scale;
-        // a number too large to scale has no digits that far right: it is already round
-        if scaled.is_finite() { scaled.round() / scale } else { q.v }
-    } else {
-        let scale = 10f64.powi(-digits as i32);
-        (q.v / scale).round() * scale
-    };
+    let rounded = crate::format::round_decimal(q.v, digits);
     if rounded.is_infinite() && q.v.is_finite() {
         bail!("round: rounding {} to {digits} decimals is too large", q.v);
     }
@@ -353,11 +414,38 @@ fn sum_all(args: &[Value]) -> Result<Value> {
 }
 
 fn mean(args: &[Value]) -> Result<Value> {
-    let n = flatten(args).len();
+    let items = flatten(args);
+    let n = items.len();
     if n == 0 {
         bail!("mean needs at least one value");
     }
+    // a sum that overflows though the mean fits: average as a running mean instead
+    let plain_sum: f64 =
+        items.iter().filter_map(|v| if let Value::Num(q) = v { Some(q.v) } else { None }).sum();
+    if !plain_sum.is_finite()
+        && items.iter().all(|v| matches!(v, Value::Num(q) if q.v.is_finite()))
+        && let Some(mean) = running_mean(&items)
+    {
+        return Ok(mean);
+    }
     arith(BinaryOp::Div, &sum_all(args)?, &Value::num(n as f64))
+}
+
+/// The mean of numbers with one dimension, without ever summing them all: each value adds its own
+/// share, so `mean([1e308; 1e308])` is 1e308.
+fn running_mean(items: &[&Value]) -> Option<Value> {
+    let mut dim = None;
+    let mut mean = 0.0_f64;
+    for (k, v) in items.iter().enumerate() {
+        let Value::Num(q) = v else { return None };
+        if *dim.get_or_insert(q.dim) != q.dim {
+            return None;
+        }
+        let w = (k + 1) as f64;
+        mean = mean / w * (w - 1.0) + q.v / w;
+    }
+    let dim = dim?;
+    mean.is_finite().then(|| Value::Num(Quantity::new(mean, dim)))
 }
 
 /// A vector's numbers and their common units.
@@ -397,7 +485,28 @@ fn sort(args: &[Value]) -> Result<Value> {
 fn norm(args: &[Value]) -> Result<Value> {
     arity("norm", args, |n| n == 1, "1 argument")?;
     let (v, dim) = vector("norm", arg(args, 0)?)?;
-    Ok(Value::Num(Quantity::new(v.iter().map(|x| x * x).sum::<f64>().sqrt(), dim)))
+    Ok(Value::Num(Quantity::new(euclid("norm", &v)?, dim)))
+}
+
+/// √(Σx²) without squares that overflow or vanish: the values are scaled by the largest first, so
+/// `norm([3e200; 4e200])` is 5e200 and `norm([1e-200; 1e-200])` is √2·1e-200. A length too large to
+/// hold is an error, as any overflow is.
+pub(crate) fn euclid(name: &str, v: &[f64]) -> Result<f64> {
+    let big = v.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    if big == 0.0 || !big.is_finite() {
+        return Ok(if v.iter().any(|x| x.is_nan()) { f64::NAN } else { big });
+    }
+    let sum: f64 = v.iter().map(|x| (x / big) * (x / big)).sum();
+    finite_result(name, big * sum.sqrt(), &[big])
+}
+
+/// `v` when it is a number; an overflow (∞ from finite inputs) is the same "too large" error the
+/// operators give.
+pub(crate) fn finite_result(name: &str, v: f64, inputs: &[f64]) -> Result<f64> {
+    if !v.is_finite() && !v.is_nan() && inputs.iter().all(|x| x.is_finite()) {
+        bail!("{name} is too large: results go up to about 1.8e308");
+    }
+    Ok(v)
 }
 
 fn two_vectors(name: &str, args: &[Value]) -> Result<(Vector, Vector)> {
@@ -412,7 +521,9 @@ fn two_vectors(name: &str, args: &[Value]) -> Result<(Vector, Vector)> {
 
 fn dot(args: &[Value]) -> Result<Value> {
     let ((a, da), (b, db)) = two_vectors("dot", args)?;
-    Ok(Value::Num(Quantity::new(a.iter().zip(&b).map(|(x, y)| x * y).sum(), dim_mul(da, db)?)))
+    let sum: f64 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
+    let given: Vec<f64> = a.iter().chain(&b).copied().collect();
+    Ok(Value::Num(Quantity::new(finite_result("dot", sum, &given)?, dim_mul(da, db)?)))
 }
 
 fn cross(args: &[Value]) -> Result<Value> {

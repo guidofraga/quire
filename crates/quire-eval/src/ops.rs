@@ -7,6 +7,23 @@ use crate::error::{EvalError, Result, bail};
 use crate::format::describe_dim;
 use crate::value::{Matrix, Quantity, Value};
 
+/// A plain zero (exactly 0, no unit) fits any dimension in sums, comparisons, `max` and `min`:
+/// `if(F > 0, …)` and `max(0, -F)` work for a force F. Any other plain number still has to match.
+pub(crate) fn is_plain_zero(q: &Quantity) -> bool {
+    q.v == 0.0 && q.dim.is_dimensionless()
+}
+
+/// `x` and `y` with a plain zero given the other's dimension.
+pub(crate) fn match_plain_zero(x: Quantity, y: Quantity) -> (Quantity, Quantity) {
+    if x.dim != y.dim && is_plain_zero(&x) {
+        (Quantity::new(0.0, y.dim), y)
+    } else if x.dim != y.dim && is_plain_zero(&y) {
+        (x, Quantity::new(0.0, x.dim))
+    } else {
+        (x, y)
+    }
+}
+
 pub fn same_dim(a: Dim, b: Dim, verb: &str) -> Result<()> {
     if a != b {
         bail!("cannot {verb} {} and {}", describe_dim(a), describe_dim(b));
@@ -53,11 +70,33 @@ pub fn pow(x: Quantity, y: Quantity) -> Result<Quantity> {
     if x.v == 0.0 && y.v < 0.0 {
         bail!("division by zero (0 to a negative power)");
     }
-    let v = if y.v.fract() == 0.0 && y.v.abs() < 1e9 { x.v.powi(y.v as i32) } else { x.v.powf(y.v) };
+    let v = if y.v.fract() == 0.0 && y.v.abs() < 1e9 {
+        x.v.powi(y.v as i32)
+    } else if x.v < 0.0 {
+        odd_root_power(x.v, y.v)
+    } else {
+        x.v.powf(y.v)
+    };
     Ok(Quantity::new(finite(check(v, "this power")?, [x.v, y.v], "this power")?, dim))
 }
 
+/// `x^y` for a negative `x` and a fractional `y`: when `y` is a ratio p/q with q odd (`1/3`, `2/5`)
+/// there is a real answer, the one `root(x, q)` gives; otherwise the power is not real (NaN).
+fn odd_root_power(x: f64, y: f64) -> f64 {
+    let Some(r) = Rational::approx(y) else { return f64::NAN };
+    let (p, q) = (r.numer(), r.denom());
+    if q % 2 == 0 {
+        return f64::NAN;
+    }
+    let a = -x;
+    let root = if q == 3 { a.cbrt() } else { a.powf(1.0 / f64::from(q)) };
+    let v = root.powi(p.abs());
+    let v = if p < 0 { 1.0 / v } else { v };
+    if p % 2 == 0 { v } else { -v }
+}
+
 fn num_op(op: BinaryOp, x: Quantity, y: Quantity) -> Result<Quantity> {
+    let (x, y) = if matches!(op, BinaryOp::Add | BinaryOp::Sub) { match_plain_zero(x, y) } else { (x, y) };
     let inputs = [x.v, y.v];
     Ok(match op {
         BinaryOp::Add => {
@@ -212,6 +251,7 @@ pub fn negate(v: &Value) -> Result<Value> {
 pub fn compare(op: CmpOp, a: &Value, b: &Value) -> Result<bool> {
     match (a, b) {
         (Value::Num(x), Value::Num(y)) => {
+            let (x, y) = match_plain_zero(*x, *y);
             same_dim(x.dim, y.dim, "compare")?;
             // the tolerance is relative, so it must not make every number equal to ∞
             let close =
@@ -350,6 +390,7 @@ fn lu(m: &Matrix, want_inverse: bool) -> Result<(f64, Option<Vec<f64>>, Dim)> {
     let mut scale: Vec<f64> =
         a.chunks(n.max(1)).map(|row| row.iter().fold(0.0_f64, |s, x| s.max(x.abs()))).collect();
     let mut inv: Vec<f64> = (0..n * n).map(|k| if k / n == k % n { 1.0 } else { 0.0 }).collect();
+    let original = want_inverse.then(|| a.clone());
     let mut det = 1.0;
     for c in 0..n {
         let p =
@@ -390,7 +431,49 @@ fn lu(m: &Matrix, want_inverse: bool) -> Result<(f64, Option<Vec<f64>>, Dim)> {
             }
         }
     }
+    if let Some(original) = original {
+        check_conditioning(&original, &inv, n)?;
+    }
     Ok((det, want_inverse.then_some(inv), dim))
+}
+
+/// A matrix whose condition number is beyond this has lost most of its digits in an inverse.
+const MAX_CONDITION: f64 = 1e12;
+
+/// Refuses an inverse of a nearly singular matrix. The condition number is the 1-norm of the
+/// matrix times that of its inverse, worked out after scaling rows and columns to a largest entry
+/// of 1: a structure whose entries differ by units alone (N/m next to N·m) is not ill-conditioned.
+fn check_conditioning(a: &[f64], inv: &[f64], n: usize) -> Result<()> {
+    let row_scale: Vec<f64> = a
+        .chunks(n.max(1))
+        .map(|row| row.iter().fold(0.0_f64, |m, x| m.max(x.abs())))
+        .map(|m| if m > 0.0 { 1.0 / m } else { 1.0 })
+        .collect();
+    let col_scale: Vec<f64> = (0..n)
+        .map(|j| {
+            let m = (0..n).fold(0.0_f64, |m, i| m.max(at(a, i * n + j).abs() * at(&row_scale, i)));
+            if m > 0.0 { 1.0 / m } else { 1.0 }
+        })
+        .collect();
+    // 1-norm of R·A·C and of its inverse C⁻¹·A⁻¹·R⁻¹
+    let norm_a = (0..n)
+        .map(|j| (0..n).map(|i| at(a, i * n + j).abs() * at(&row_scale, i) * at(&col_scale, j)).sum::<f64>())
+        .fold(0.0_f64, f64::max);
+    let norm_inv = (0..n)
+        .map(|j| {
+            (0..n).map(|i| at(inv, i * n + j).abs() / (at(&col_scale, i) * at(&row_scale, j))).sum::<f64>()
+        })
+        .fold(0.0_f64, f64::max);
+    let cond = norm_a * norm_inv;
+    if !cond.is_finite() || cond > MAX_CONDITION {
+        let shown = if cond.is_finite() {
+            crate::format::format_number(cond, 1, &crate::format::DisplaySettings::default())
+        } else {
+            "∞".to_string()
+        };
+        bail!("the matrix is nearly singular (condition number ≈ {shown}); results would not be reliable");
+    }
+    Ok(())
 }
 
 pub fn det(m: &Matrix) -> Result<Value> {
@@ -399,6 +482,9 @@ pub fn det(m: &Matrix) -> Result<Value> {
     }
     let (d, _, dim) = lu(m, false)?;
     let rows = i32::try_from(m.rows).map_err(|_| EvalError::new("the matrix is too large"))?;
+    if !d.is_finite() {
+        bail!("this determinant is too large: results go up to {LIMIT}");
+    }
     Ok(Value::Num(Quantity::new(d, crate::builtins::dim_pow(dim, rows)?)))
 }
 
