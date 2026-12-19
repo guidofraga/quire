@@ -191,9 +191,8 @@ unsafe fn start(
     info.setVerticalPagination(NSPrintingPaginationMode::Automatic);
 
     if save_to.is_some() {
-        // a PDF has no hardware margins: without this, a Mac with no printer set up lays every
-        // page out inside the generic printer's (18 pt from the top), and the content lands that
-        // much lower on the page, with a blank page at the end
+        // a PDF has no hardware margins: export on a paper with none, whatever printer is set up
+        // (a Mac with none uses a generic one with 18 pt margins)
         // SAFETY: the print info's own session and page format, on the main thread.
         if let Err(e) = unsafe { borderless(&info, paper) } {
             eprintln!("quire: print kept the printer's paper: {e}");
@@ -217,15 +216,10 @@ unsafe fn start(
     op.setShowsPrintPanel(save_to.is_none());
     op.setShowsProgressPanel(save_to.is_none());
     op.setJobTitle(Some(&NSString::from_str(title)));
-    // WebKit prints blank pages unless the print view has a real frame. Its size only: where the
-    // web view sits in its window (moved when the window is larger than the screen) would move
-    // every printed page by as much
+    // WebKit prints blank pages unless the print view has a real frame: the web view's size, at
+    // the origin (the print view draws from its own top-left, not from where the web view sits)
     if let Some(view) = op.view() {
         let frame = webview.frame();
-        eprintln!(
-            "quire: print view frame {},{} {}x{}",
-            frame.origin.x, frame.origin.y, frame.size.width, frame.size.height
-        );
         view.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
     }
     if save_to.is_some() {
