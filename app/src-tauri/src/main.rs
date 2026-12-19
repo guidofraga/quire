@@ -186,26 +186,38 @@ fn report(doc: Json) -> CmdResult<quire_service::Report> {
     quire_service::report(&doc).map_err(err)
 }
 
+/// The document, the stamp of the file as read and what was left out or ignored on the way
+/// (crates/quire-service). Async: reading a document from a slow drive must not hold the UI.
 #[tauri::command]
-fn open_document(chosen: State<'_, Chosen>, path: PathBuf) -> CmdResult<Json> {
-    allowed(&chosen, &path)?;
-    quire_service::open_for_editor(&path).map_err(err)
+async fn open_document(app: AppHandle, path: PathBuf) -> CmdResult<quire_service::Opened> {
+    allowed(&app.state::<Chosen>(), &path)?;
+    quire_service::open_for_editor_reporting(&path).map_err(err)
 }
 
 /// `from` is the document's previous home, whose images a Save As copies: it is read, so it
-/// is checked as well.
+/// is checked as well. `expect` is the stamp the editor last saw of the file: when someone else
+/// has changed it since, nothing is written and the answer says `conflict`.
 #[tauri::command]
-fn save_document(
-    chosen: State<'_, Chosen>,
+async fn save_document(
+    app: AppHandle,
     path: PathBuf,
     doc: Json,
     from: Option<PathBuf>,
-) -> CmdResult<()> {
+    expect: Option<String>,
+) -> CmdResult<quire_service::Saved> {
+    let chosen = app.state::<Chosen>();
     allowed(&chosen, &path)?;
     if let Some(from) = &from {
         allowed(&chosen, from)?;
     }
-    quire_service::save(&path, &doc, from.as_deref()).map_err(err)
+    quire_service::save_checked(&path, &doc, from.as_deref(), expect.as_deref()).map_err(err)
+}
+
+/// How the file looks now, to tell whether it changed outside Quire (`None`: there is none).
+#[tauri::command]
+async fn file_stamp(app: AppHandle, path: PathBuf) -> CmdResult<Option<String>> {
+    allowed(&app.state::<Chosen>(), &path)?;
+    Ok(quire_service::file_stamp(&path))
 }
 
 /// Unsaved work, kept in the app's data folder so a crash or power cut loses little.
@@ -232,17 +244,50 @@ fn save_recovery(
     std::fs::rename(&tmp, &file).map_err(|e| e.to_string())
 }
 
-/// The unsaved work left by the last session, if it ended without saving or discarding.
+/// Put a recovery file that can't be used aside as `recovery.damaged-<seconds>.json`, so what is
+/// in it is never deleted, and say where it went.
+fn set_aside(file: &Path) -> CmdResult<String> {
+    let seconds =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let name = format!("recovery.damaged-{seconds}.json");
+    std::fs::rename(file, file.with_file_name(&name)).map_err(|e| e.to_string())?;
+    Ok(name)
+}
+
+/// What `take_recovery` found in a recovery file: unsaved work to offer back (`Some`, with its
+/// path only if that is one the user chose), or nothing usable (`Err`, with the reason).
+fn read_recovery(text: &str, chosen: &Chosen) -> Result<Json, String> {
+    let recovered: Json = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let doc = recovered.get("doc").ok_or("no document in it")?;
+    quire_service::store_json(doc).map_err(err)?;
+    // the path was kept only if it was in scope then; the scope is checked again now, as it is
+    // for any path, before it is granted: a file that says otherwise recovers as untitled
+    let path = recovered["path"].as_str().filter(|p| {
+        let mut scope = lock(chosen);
+        scope.check(Path::new(p)).is_ok() && {
+            scope.grant_file(Path::new(p));
+            true
+        }
+    });
+    Ok(json!({ "doc": doc, "path": path }))
+}
+
+/// The unsaved work left by the last session, if it ended without saving or discarding. The
+/// file stays where it is until the app drops it (`clear_recovery`, after the user answered); a
+/// file that can't be read as a document is moved aside as `recovery.damaged-<time>.json` and
+/// reported as `{ "damaged": name }`, never deleted.
 #[tauri::command]
 fn take_recovery(app: AppHandle, chosen: State<'_, Chosen>) -> CmdResult<Option<Json>> {
     let file = recovery_file(&app)?;
-    let Ok(text) = std::fs::read_to_string(&file) else { return Ok(None) };
-    let recovered: Option<Json> = serde_json::from_str(&text).ok();
-    // `save_recovery` kept the path only if it was in scope then
-    if let Some(path) = recovered.as_ref().and_then(|r| r["path"].as_str()) {
-        lock(&chosen).grant_file(Path::new(path));
+    let text = match std::fs::read(&file) {
+        Ok(bytes) => String::from_utf8(bytes).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => Err(e.to_string()),
+    };
+    match text.and_then(|t| read_recovery(&t, &chosen)) {
+        Ok(found) => Ok(Some(found)),
+        Err(_) => Ok(Some(json!({ "damaged": set_aside(&file)? }))),
     }
-    Ok(recovered)
 }
 
 #[tauri::command]
@@ -974,6 +1019,7 @@ fn main() {
             report,
             open_document,
             save_document,
+            file_stamp,
             read_asset,
             new_document,
             list_templates,
@@ -1028,4 +1074,60 @@ fn main() {
         #[cfg(not(target_os = "macos"))]
         let _ = (handle, event, request_open);
     });
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    type Res = Result<(), Box<dyn std::error::Error>>;
+
+    fn scope_with(file: Option<&Path>) -> Chosen {
+        let mut scope = Scope::default();
+        if let Some(f) = file {
+            scope.grant_file(f);
+        }
+        Mutex::new(scope)
+    }
+
+    fn saved(path: Option<&str>) -> String {
+        let doc = json!({ "format": "quire/1", "meta": {}, "regions": [] });
+        json!({ "path": path, "doc": doc }).to_string()
+    }
+
+    #[test]
+    fn a_recovery_copy_that_is_not_a_document_is_an_error_not_a_document() {
+        let chosen = scope_with(None);
+        assert!(read_recovery("{ not json", &chosen).is_err());
+        assert!(read_recovery("{}", &chosen).is_err());
+        assert!(read_recovery(r#"{"doc": 7}"#, &chosen).is_err());
+        assert!(read_recovery(&saved(None), &chosen).is_ok());
+    }
+
+    #[test]
+    fn its_path_comes_back_only_when_the_user_chose_it() -> Res {
+        let file = std::env::temp_dir().join("quire-recovery-chosen.quirez");
+        let outside = std::env::temp_dir().join("quire-recovery-other.quirez");
+        let chosen = scope_with(Some(&file));
+        let kept = read_recovery(&saved(file.to_str()), &chosen)?;
+        assert_eq!(kept["path"].as_str(), file.to_str());
+        let other = read_recovery(&saved(outside.to_str()), &chosen)?;
+        assert!(other["path"].is_null(), "a path nobody chose recovers as an untitled document");
+        assert!(lock(&chosen).check(&outside).is_err(), "and is not granted by being named");
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_copy_is_put_aside_never_deleted() -> Res {
+        let dir = std::env::temp_dir().join(format!("quire-recovery-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("recovery.json");
+        std::fs::write(&file, "{ half a file")?;
+        let name = set_aside(&file)?;
+        assert!(name.starts_with("recovery.damaged-") && name.ends_with(".json"), "{name}");
+        assert!(!file.exists());
+        assert_eq!(std::fs::read_to_string(dir.join(&name))?, "{ half a file");
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
 }

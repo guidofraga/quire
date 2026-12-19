@@ -7093,3 +7093,64 @@ body.resizing-sidebar {
     outline: none;
   }
 }
+
+/* a file changed on disk, and what an open or save left out (DiskDialogs.tsx) */
+.disk-notices {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transform: translateX(-50%);
+}
+
+.disk-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--chrome-border);
+  border-radius: 8px;
+  background: var(--chrome);
+  color: var(--chrome-ink);
+  box-shadow: var(--shadow-dialog);
+  font:
+    13px -apple-system,
+    system-ui,
+    sans-serif;
+}
+
+.disk-x {
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.disk-notes {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.disk-notes-list {
+  max-height: 260px;
+}
+
+.disk-notes-list li {
+  display: list-item;
+  padding: 3px 0;
+}
+
+.disk-conflict-foot {
+  flex-wrap: wrap;
+}
+
+@media print {
+  .disk-notices {
+    display: none;
+  }
+}

@@ -1559,6 +1559,70 @@ pub fn open_reporting(path: &Path) -> Result<(Json, Vec<String>)> {
     Ok((doc, warnings))
 }
 
+/// What opening a document tells the editor: the document, a stamp of the file as read (see
+/// [`file_stamp`]) and what was left out or ignored on the way.
+#[derive(Debug, Serialize)]
+pub struct Opened {
+    pub doc: Json,
+    pub stamp: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+/// What saving tells the editor. With `conflict` set nothing was written: the file had been
+/// changed by someone else since the editor last saw it (`stamp` is how it is now).
+#[derive(Debug, Serialize)]
+pub struct Saved {
+    pub stamp: Option<String>,
+    pub warnings: Vec<String>,
+    pub conflict: bool,
+}
+
+/// [`open_for_editor`], with the file's stamp and the warnings of [`open_reporting`]. The stamp
+/// is taken before the file is read, so a change made in between is seen by the next check.
+pub fn open_for_editor_reporting(path: &Path) -> Result<Opened> {
+    let stamp = file_stamp(path);
+    let (doc, warnings) = open_reporting(path)?;
+    assets::release_unreferenced(&assets::referenced(&doc));
+    Ok(Opened { doc, stamp, warnings })
+}
+
+/// [`save_reporting`] for the editor: when `expect` is the stamp the editor last saw and the file
+/// has a different one now (Dropbox, iCloud or Git changed it), nothing is written and the
+/// answer says so. `expect` of `None` writes without asking (a new file, or the user's choice).
+pub fn save_checked(path: &Path, doc: &Json, from: Option<&Path>, expect: Option<&str>) -> Result<Saved> {
+    if let (Some(expect), Some(now)) = (expect, file_stamp(path))
+        && now != expect
+    {
+        return Ok(Saved { stamp: Some(now), warnings: Vec::new(), conflict: true });
+    }
+    let warnings = save_reporting(path, doc, from)?;
+    Ok(Saved { stamp: file_stamp(path), warnings, conflict: false })
+}
+
+/// A short text that changes when the document at `path` is changed by anyone: for a single file
+/// its modification time and length, for a folder a hash of `document.json` (a checkout that only
+/// touches the time changes nothing). `None` when there is no such document (or it is not one that
+/// is saved over). Two stamps are only for comparing with each other.
+pub fn file_stamp(path: &Path) -> Option<String> {
+    if is_smath_file(path) || is_zip_file(path) {
+        return None;
+    }
+    if quire_doc::is_single_file(path) {
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let ns = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+        return Some(format!("f{ns}-{}", meta.len()));
+    }
+    let bytes = std::fs::read(bundle_dir(path).join("document.json")).ok()?;
+    // FNV-1a: a stamp is not a security measure, only a cheap way to tell contents apart
+    let hash = bytes
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    Some(format!("d{hash:016x}-{}", bytes.len()))
+}
+
 /// A scratch folder that removes itself.
 struct TempDir(PathBuf);
 
