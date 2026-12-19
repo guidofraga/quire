@@ -84,6 +84,7 @@ import {
   setHeights,
   setLive,
   setState,
+  touch,
   setWidths,
   SPLIT_SHARE,
   startEditing,
@@ -934,7 +935,7 @@ export function resizeBy(id: string, dw: number, dh: number): [number, number] |
     const w = Math.max(24, w0 + (dw || dh));
     size = [w, Math.max(16, Math.round((w * h0) / w0))];
   } else size = [Math.max(160, w0 + dw), Math.max(120, h0 + dh)];
-  if (size[0] !== w0 || size[1] !== h0) updateRegion(id, { size });
+  if (size[0] !== w0 || size[1] !== h0) updateRegion(id, { size }, `resize:${Math.sign(dw)},${Math.sign(dh)}`);
   return size;
 }
 
@@ -978,7 +979,7 @@ function ResizeHandle(props: { p: Placed }) {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
-      if (moved) setState({ dirty: true, rev: state.rev + 1 });
+      if (moved) touch();
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);

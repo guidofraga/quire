@@ -47,6 +47,7 @@ import {
   setRevealHandler,
   widths,
   setState,
+  touch,
   placeAt,
   snap,
   startEditing,
@@ -145,6 +146,13 @@ export function clientToDoc(cx: number, cy: number): [number, number] {
   const sx = (cx - rect.left - state.view.x) / state.view.zoom;
   const sy = (cy - rect.top - state.view.y) / state.view.zoom;
   return placeAt(sx, sy);
+}
+
+/** The document point at the top left of what is in view, or null before the page is shown. */
+export function viewportTopLeft(): [number, number] | null {
+  if (!viewportEl) return null;
+  const rect = viewportEl.getBoundingClientRect();
+  return clientToDoc(rect.left, rect.top);
 }
 
 /** Scroll so a region is in view and select it. */
@@ -593,7 +601,7 @@ export function Canvas() {
       window.removeEventListener("pointercancel", end);
       if (moved) {
         regroup([...origins.keys()]);
-        setState({ dirty: true, rev: state.rev + 1 });
+        touch();
       }
     };
     const up = (ev: PointerEvent) => {

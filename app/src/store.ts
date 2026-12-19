@@ -97,7 +97,7 @@ const MIN_STEPS = 20;
 const MAX_CHARS = 20_000_000;
 let undoChars = 0;
 
-function touch() {
+export function touch() {
   edited = true;
   setState({ dirty: true, rev: state.rev + 1 });
 }
@@ -141,6 +141,19 @@ function record(before: string) {
   }
   redoStack.length = 0;
   undone.clear();
+  lastNudge = null;
+}
+
+/** The last keyboard nudge or resize: key presses of one hold or burst make one undo step. */
+let lastNudge: { key: string; at: number } | null = null;
+const NUDGE_JOIN_MS = 600;
+
+/** `checkpoint`, except when the same kind of step on the same regions was taken a moment ago. */
+export function checkpointJoining(kind: string, ids: string[]) {
+  const key = kind + ":" + [...ids].sort().join(",");
+  const now = Date.now();
+  if (!(lastNudge && lastNudge.key === key && now - lastNudge.at < NUDGE_JOIN_MS)) checkpoint();
+  lastNudge = { key, at: now };
 }
 
 export function checkpoint() {
@@ -192,6 +205,7 @@ function restore(json: string) {
   // undo and redo leave the view as it is (see togglePageView)
   const view = state.doc.page?.view;
   setState("doc", reconcile(JSON.parse(json) as Doc, { key: "id" }));
+  lastNudge = null;
   if (view) setState("doc", "page", (p) => ({ ...(p ?? {}), view }));
   // a table stays open across undo (its cells are plain data); text editors don't
   const editing = state.editing ? layout().byId.get(state.editing)?.region : undefined;
@@ -202,6 +216,10 @@ function restore(json: string) {
     typedUnit = null;
     setState({ editing: null });
   }
+  // regions the step made or removed: the selection holds only those that exist
+  const l = layout();
+  if (state.selection.some((id) => !l.byId.has(id)))
+    setState({ selection: state.selection.filter((id) => l.byId.has(id)) });
   touch();
 }
 
@@ -1230,7 +1248,13 @@ function closeGaps(d: Doc, gone: [number, number][]) {
 }
 
 export function deleteRegions(ids: string[]) {
-  if (!ids.length) return;
+  // nothing there (a selection left over from an undone paste): no step, Redo stays
+  const l = layout();
+  ids = ids.filter((id) => l.byId.has(id));
+  if (!ids.length) {
+    if (state.selection.length) setState({ selection: [] });
+    return;
+  }
   mutate((d) => {
     // the bands deleted regions leave at the top level: closed below when nothing is beside them
     const gone: [number, number][] = [];
@@ -1300,7 +1324,7 @@ export function originsOf(ids: string[]): Map<string, [number, number]> {
 export function nudge(ids: string[], dx: number, dy: number) {
   const origins = originsOf(ids);
   if (!origins.size) return;
-  checkpoint();
+  checkpointJoining("nudge", ids);
   moveTo(origins, dx, dy);
   regroup(ids);
   touch();
@@ -2022,7 +2046,9 @@ export function insertRegion(region: Omit<Region, "id">) {
   return id;
 }
 
-export function updateRegion(id: string, patch: Partial<Region> | ((r: Region) => void)) {
+export function updateRegion(id: string, patch: Partial<Region> | ((r: Region) => void), joinKind?: string) {
+  // a burst of the same keyboard change (`joinKind`) is one undo step
+  if (joinKind) checkpointJoining(joinKind, [id]);
   mutate((d) => {
     const r = findDraft(d, id);
     if (!r) return;
@@ -2032,7 +2058,7 @@ export function updateRegion(id: string, patch: Partial<Region> | ((r: Region) =
         if (v === undefined || v === null || v === "") delete (r as Record<string, unknown>)[k];
         else (r as Record<string, unknown>)[k] = v;
       }
-  });
+  }, !joinKind);
 }
 
 export function updateDoc(fn: (d: Doc) => void) {
