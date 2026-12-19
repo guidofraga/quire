@@ -87,7 +87,7 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 | | `math.rs` | SMath's RPN math tokens → AST → Quire's linear syntax. |
 | | `text.rs` | SMath's XHTML-like paragraphs → Djot. |
 | `quire-cli` | `main.rs`, `lib.rs`, `csv.rs` | `quire calc`, `quire eval` (with `--cases`/`--set`/`--show`, a batch run: `csv.rs` reads and writes its CSV), `quire fmt --check`, `quire check` (compare with `reference.json`, else `results.json`), `quire --version`, `quire import <file.sm> [out.quire]`, `quire export <doc> <out.docx>`. |
-| | `serve.rs` | `quire serve`: the service over `127.0.0.1` for UI work. Development only; it checks the Host header and a custom request header. |
+| | `serve.rs` | `quire serve`: the service over `127.0.0.1` for UI work. Development only; it checks the Host header and a custom request header, and requires the random token it makes at each start (kept in a file only its user can read; the Vite proxy adds it), caps header sizes and open connections. |
 | | `tests/` | Fixtures with independently known results; see [05-testing.md](05-testing.md). |
 
 **Opening a file.** `quire_service::open` reads a `.quire`, `.quirez` or `.sm`. An `.sm` goes through `quire-smath` and comes back as an unsaved document: `open_smath` stages its images, and Save asks for a new file, so the `.sm` is never written. The double-click path is the same: `is_document` in `app/src-tauri/src/main.rs` admits `.sm` from the command line, and `request_open` hands it to the UI, where `openPath` in `App.tsx` calls `openImported`. The Open dialog (`pickOpenPath` in `api.ts`) lists `.sm` too.
