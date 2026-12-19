@@ -83,7 +83,6 @@ pub struct PdfInfo {
     pub links: Vec<LinkBox>,
     /// How many sheets the page view printed: pages past them that draw nothing are dropped.
     pub pages: Option<usize>,
-    pub probe: Option<String>,
 }
 
 /// PrintCore, for a paper with no margins (AppKit has no API for one).
@@ -199,19 +198,6 @@ unsafe fn start(
         if let Err(e) = unsafe { borderless(&info, paper) } {
             eprintln!("quire: print kept the printer's paper: {e}");
         }
-        // what the print engine is told, for the export tests to show (CI has no printer)
-        let b = info.imageablePageBounds();
-        eprintln!(
-            "quire: print printer={} paper={}x{} imageable={},{} {}x{} scale={}",
-            info.printer().name(),
-            info.paperSize().width,
-            info.paperSize().height,
-            b.origin.x,
-            b.origin.y,
-            b.size.width,
-            b.size.height,
-            info.scalingFactor()
-        );
     }
     if let Some(path) = save_to {
         let path = path.to_str().ok_or("the PDF path is not valid UTF-8")?;
@@ -249,18 +235,6 @@ unsafe fn start(
         if let Err(e) = unsafe { borderless(&own, paper) } {
             eprintln!("quire: print kept the printer's paper: {e}");
         }
-        let b = own.imageablePageBounds();
-        eprintln!(
-            "quire: print operation imageable={},{} {}x{} margins={},{},{},{}",
-            b.origin.x,
-            b.origin.y,
-            b.size.width,
-            b.size.height,
-            own.topMargin(),
-            own.leftMargin(),
-            own.bottomMargin(),
-            own.rightMargin()
-        );
     }
     // SAFETY: no delegate and no context pointer.
     unsafe {
@@ -457,7 +431,6 @@ pub fn export_pdf(
             let _ = std::fs::remove_file(&temp);
             return Err(e);
         }
-        eprintln!("quire: print probe {}", info.probe.as_deref().unwrap_or("-"));
         // bookmarks, links and smaller images are a bonus; the PDF is already complete without them
         if let Err(e) = crate::pdf::finish(&temp, &info, compress) {
             eprintln!("quire: could not finish {}: {e}", path.display());

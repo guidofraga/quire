@@ -103,10 +103,6 @@ fn export(input: &Path, name: &str) -> TestResult<Document> {
         std::thread::sleep(Duration::from_millis(100));
     };
     let said = said.join().unwrap_or_default();
-    // the print settings the app reports, with --nocapture (CI prints them)
-    for line in said.lines().filter(|l| l.starts_with("quire: print ")) {
-        eprintln!("{name}: {line}");
-    }
     match status {
         None => {
             return Err(format!(
@@ -120,11 +116,6 @@ fn export(input: &Path, name: &str) -> TestResult<Document> {
         Some(_) => {}
     }
     let doc = Document::load(&out)?;
-    // TEMPORARY (diagnosing CI): keep the PDF where CI uploads it
-    if let Ok(keep) = std::env::var("QUIRE_KEEP_PDFS") {
-        std::fs::create_dir_all(&keep).ok();
-        std::fs::copy(&out, std::path::Path::new(&keep).join(format!("{name}.pdf"))).ok();
-    }
     std::fs::remove_file(&out).ok();
     Ok(doc)
 }
@@ -359,25 +350,6 @@ fn the_pdf_is_printed_at_the_page_views_size() -> TestResult {
     let exported = (export(&one, "scale-one"), export(&two, "scale-two"));
     std::fs::remove_dir_all(&dir).ok();
     let (one, two) = (exported.0?, exported.1?);
-    // how Quartz placed the page: the first transforms and clips on page 1, with --nocapture
-    if let Some(&p1) = two.get_pages().get(&1) {
-        let ops = lopdf::content::Content::decode(&two.get_page_content(p1))
-            .map(|c| c.operations)
-            .unwrap_or_default();
-        let placing: Vec<String> = ops
-            .iter()
-            .filter(|o| matches!(o.operator.as_str(), "cm" | "re" | "W" | "q" | "Q"))
-            .take(14)
-            .map(|o| {
-                format!(
-                    "{} {:?}",
-                    o.operator,
-                    o.operands.iter().map(|x| x.as_float().unwrap_or(0.0)).collect::<Vec<_>>()
-                )
-            })
-            .collect();
-        eprintln!("placing: {placing:?}");
-    }
 
     // a page of content prints as one page, two as two: no foot of a page spills over
     assert_eq!(one.get_pages().len(), 1, "a one-page document:{}", describe(&one));

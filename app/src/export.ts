@@ -114,7 +114,6 @@ export interface PdfInfo {
   links: PdfLink[];
   /** How many sheets the page view prints. */
   pages: number;
-  probe?: string;
 }
 
 const joined = (v: unknown) => (Array.isArray(v) ? v.map(String).join(", ") : typeof v === "string" ? v : "");
@@ -209,30 +208,5 @@ export function pdfInfo(fallbackTitle: string): PdfInfo {
   }
   const numbered = state.doc.styles?.numbering?.headings !== "";
   const outline = pdfOutline(l.list, state.report?.html ?? {}, numbered, state.doc.meta?.lang);
-  // TEMPORARY (diagnosing CI): where things sit while printing
-  const top = (s: string) => {
-    const e = document.querySelector(s);
-    return e ? Math.round(e.getBoundingClientRect().top * 10) / 10 : null;
-  };
-  const probe = JSON.stringify({
-    win: [innerWidth, innerHeight, devicePixelRatio, screen.width, screen.height],
-    html: top("html"),
-    body: top("body"),
-    app: top(".app"),
-    main: top(".main"),
-    ws: top(".workspace"),
-    pane: top(".canvas-pane"),
-    vp: top(".viewport"),
-    scene: top(".scene"),
-    pages: top(".pages"),
-    sheet: top("div.sheet"),
-    region: top("div.sheet .region"),
-    math: top("div.sheet .region math"),
-    sheetH: document.querySelector("div.sheet")?.getBoundingClientRect().height,
-    scroll: (window as unknown as { __printScroll?: string }).__printScroll,
-    before: [...(document.querySelector(".main")?.children ?? [])].map(
-      (e) => `${e.className}:${Math.round(e.getBoundingClientRect().height)}`,
-    ),
-  });
-  return { ...pdfMeta(state.doc, fallbackTitle), outline, targets, links, pages: l.pages, probe };
+  return { ...pdfMeta(state.doc, fallbackTitle), outline, targets, links, pages: l.pages };
 }
