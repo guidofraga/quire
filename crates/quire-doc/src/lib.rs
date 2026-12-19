@@ -16,7 +16,10 @@ mod lenient;
 mod single;
 
 pub use lenient::{UNREADABLE, hold_unreadable, restore_unreadable};
-pub use single::{SINGLE_FILE_EXT, is_single_file, pack, read_bytes, read_entry, unpack, write_bytes};
+pub use single::{
+    Limits, SINGLE_FILE_EXT, is_single_file, pack, pack_reporting, read_bytes, read_bytes_with, read_entry,
+    temp_beside, unpack, unpack_with, write_atomic, write_bytes,
+};
 
 pub const FORMAT_MAJOR: &str = "quire/1";
 
@@ -101,11 +104,36 @@ impl<'de> Deserialize<'de> for Document {
 }
 
 /// `results.json`: displayed results keyed by region id, in linear syntax.
-#[derive(Debug, Deserialize)]
+///
+/// Read leniently ([`Results::from_slice`]): nothing in it is needed to open a document.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct Results {
     pub format: String,
     pub producer: Option<String>,
     pub results: BTreeMap<String, String>,
+}
+
+impl Results {
+    /// Read a results file leniently: unknown keys and format versions are ignored, a missing
+    /// `format` or `results` is empty, and a result that isn't text is left out. Only bytes
+    /// that aren't a JSON object, or a `results` that isn't a table, are an error (in words).
+    pub fn from_slice(bytes: &[u8]) -> Result<Results, String> {
+        let json: Json = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let Json::Object(map) = json else { return Err("not a JSON object".into()) };
+        let results = match map.get("results") {
+            None | Some(Json::Null) => BTreeMap::new(),
+            Some(Json::Object(m)) => {
+                m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()
+            }
+            Some(_) => return Err("\"results\" is not a table".into()),
+        };
+        Ok(Results {
+            format: map.get("format").and_then(Json::as_str).unwrap_or_default().to_string(),
+            producer: map.get("producer").and_then(Json::as_str).map(str::to_string),
+            results,
+        })
+    }
 }
 
 /// A region with its absolute position on the canvas.
@@ -146,6 +174,9 @@ pub struct Bundle {
     pub results: Option<Results>,
     /// `reference.json`: results worked out elsewhere (SMath, by hand) to check Quire against.
     pub reference: Option<Results>,
+    /// What could not be read and was left out (a damaged `results.json`): the document
+    /// opens anyway, and the next save writes the file again.
+    pub warnings: Vec<String>,
 }
 
 impl Bundle {
@@ -167,29 +198,72 @@ fn parse_json<T: for<'de> Deserialize<'de>>(path: &Path, bytes: &[u8]) -> Result
     serde_json::from_slice(bytes).map_err(|e| DocError(format!("{}: {e}", path.display())))
 }
 
-fn check_format(document: &Document, path: &Path) -> Result<(), DocError> {
-    if document.format != FORMAT_MAJOR && !document.format.starts_with(&format!("{FORMAT_MAJOR}.")) {
-        return Err(DocError(format!(
-            "{}: unsupported format \"{}\" (this build reads {FORMAT_MAJOR})",
-            path.display(),
-            document.format
-        )));
+impl Document {
+    /// Refuse a document of another major format version: opening it would show it wrongly
+    /// and saving it would write it back as this version's. Every path that reads a document
+    /// (file, link, browser) applies this.
+    pub fn check_format(&self) -> Result<(), DocError> {
+        if self.format != FORMAT_MAJOR && !self.format.starts_with(&format!("{FORMAT_MAJOR}.")) {
+            return Err(DocError(format!(
+                "unsupported format \"{}\" (this build reads {FORMAT_MAJOR})",
+                self.format
+            )));
+        }
+        Ok(())
     }
-    Ok(())
+}
+
+fn check_format(document: &Document, path: &Path) -> Result<(), DocError> {
+    document.check_format().map_err(|e| DocError(format!("{}: {e}", path.display())))
+}
+
+/// An optional results file from its bytes (or the reason there are none): damage is a
+/// warning, never a failure to open.
+fn optional_results(
+    name: &str,
+    bytes: std::io::Result<Vec<u8>>,
+    warnings: &mut Vec<String>,
+) -> Option<Results> {
+    let bytes = match bytes {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            warnings.push(format!("{name} could not be read and was ignored: {e}"));
+            return None;
+        }
+    };
+    match Results::from_slice(&bytes) {
+        Ok(r) => Some(r),
+        Err(e) => {
+            warnings.push(format!("{name} is damaged and was ignored: {e}"));
+            None
+        }
+    }
 }
 
 /// Load a `.quire` directory bundle, a single-file `.quirez`, or a bare `document.json`.
+/// `results.json` and `reference.json` are optional and read leniently: a damaged one is a
+/// warning in [`Bundle::warnings`], and the document opens.
 pub fn load(path: impl AsRef<Path>) -> Result<Bundle, DocError> {
     let path = path.as_ref();
+    let mut warnings = Vec::new();
     if is_single_file(path) {
         let Some(doc) = read_entry(path, "document.json")? else {
             return Err(DocError(format!("{}: no document.json inside", path.display())));
         };
         let document: Document = parse_json(path, &doc)?;
         check_format(&document, path)?;
-        let results = read_entry(path, "results.json")?.map(|r| parse_json(path, &r)).transpose()?;
-        let reference = read_entry(path, "reference.json")?.map(|r| parse_json(path, &r)).transpose()?;
-        return Ok(Bundle { path: path.to_path_buf(), document, results, reference });
+        let mut optional = |name: &str| {
+            let bytes = match read_entry(path, name) {
+                Ok(Some(b)) => Ok(b),
+                Ok(None) => Err(std::io::ErrorKind::NotFound.into()),
+                Err(e) => Err(std::io::Error::other(e.0)),
+            };
+            optional_results(name, bytes, &mut warnings)
+        };
+        let results = optional("results.json");
+        let reference = optional("reference.json");
+        return Ok(Bundle { path: path.to_path_buf(), document, results, reference, warnings });
     }
     let (dir, doc_path) = if path.is_dir() {
         (path.to_path_buf(), path.join("document.json"))
@@ -198,11 +272,10 @@ pub fn load(path: impl AsRef<Path>) -> Result<Bundle, DocError> {
     };
     let document: Document = read_json(&doc_path)?;
     check_format(&document, &doc_path)?;
-    let results_path = dir.join("results.json");
-    let results = if results_path.is_file() { Some(read_json(&results_path)?) } else { None };
-    let reference_path = dir.join("reference.json");
-    let reference = if reference_path.is_file() { Some(read_json(&reference_path)?) } else { None };
-    Ok(Bundle { path: dir, document, results, reference })
+    let results = optional_results("results.json", std::fs::read(dir.join("results.json")), &mut warnings);
+    let reference =
+        optional_results("reference.json", std::fs::read(dir.join("reference.json")), &mut warnings);
+    Ok(Bundle { path: dir, document, results, reference, warnings })
 }
 
 #[cfg(test)]

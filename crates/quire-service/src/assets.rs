@@ -107,21 +107,17 @@ pub fn is_image(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| mime(&format!("x.{e}")).is_some())
 }
 
-/// Every asset path the document references (images, page backgrounds, legacy blobs).
+/// Every asset path the document references (images, page backgrounds, legacy blobs): any
+/// string value that starts with `assets/`, whatever its key, so an asset a newer version
+/// refers to under another name is still kept.
 pub(crate) fn referenced(doc: &Json) -> BTreeSet<String> {
     fn walk(v: &Json, out: &mut BTreeSet<String>) {
         match v {
-            Json::Object(m) => {
-                for (k, x) in m {
-                    match (k.as_str(), x) {
-                        ("src", Json::String(s)) if s.starts_with("assets/") => {
-                            out.insert(s.clone());
-                        }
-                        _ => walk(x, out),
-                    }
-                }
-            }
+            Json::Object(m) => m.values().for_each(|x| walk(x, out)),
             Json::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            Json::String(s) if s.starts_with("assets/") => {
+                out.insert(s.clone());
+            }
             _ => {}
         }
     }
@@ -130,23 +126,112 @@ pub(crate) fn referenced(doc: &Json) -> BTreeSet<String> {
     out
 }
 
-/// Make sure every referenced asset exists in `dir`: write staged ones and copy
-/// the rest from the bundle the document was opened from (Save As).
-pub(crate) fn write_into(dir: &Path, doc: &Json, from: Option<&Path>) -> Result<()> {
-    for src in referenced(doc) {
-        let target = dir.join(&src);
-        if target.exists() || crate::checked_asset(&src).is_err() {
-            continue;
-        }
-        let parent = target.parent().ok_or_else(|| ServiceError(format!("not a bundle asset: {src}")))?;
-        std::fs::create_dir_all(parent)?;
-        if let Some(bytes) = staged(&src) {
-            std::fs::write(&target, bytes)?;
-        } else if let Some(old) = from.map(|f| f.join(&src)).filter(|p| p.exists()) {
-            std::fs::copy(old, &target)?;
+/// `assets/<name>` with nothing that climbs out of the folder: safe to join to a bundle path.
+fn is_plain_path(src: &str) -> bool {
+    src.split('/').all(|c| !c.is_empty() && c != "." && c != ".." && !c.contains(['\\', ':']))
+        && !src.is_empty()
+}
+
+/// A regular file (not a link to one, not a folder).
+pub(crate) fn is_regular(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
+}
+
+/// The bytes of `src` inside the bundle folder `from`, when it is a regular file that is
+/// not reached through a link. A link is refused with a warning (it could name any file on
+/// the disk), the same as when reading an asset for display.
+fn read_from(from: &Path, src: &str, warnings: &mut Vec<String>) -> Option<Vec<u8>> {
+    let path = from.join(src);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    let linked_dir = std::fs::symlink_metadata(from.join("assets")).is_ok_and(|m| m.file_type().is_symlink());
+    if meta.file_type().is_symlink() || linked_dir {
+        warnings.push(format!("{src} is a link and was not copied"));
+        return None;
+    }
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    if meta.len() > MAX_IMAGE_BYTES as u64 * 2 {
+        warnings.push(format!("{src} is too large and was not copied"));
+        return None;
+    }
+    match std::fs::read(&path) {
+        Ok(b) => Some(b),
+        Err(e) => {
+            warnings.push(format!("{src} could not be read and was not copied: {e}"));
+            None
         }
     }
+}
+
+/// Whether the file at `target` already holds `bytes`: same length first, then the content.
+fn holds(target: &Path, bytes: &[u8]) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(target) else { return false };
+    meta.file_type().is_file()
+        && meta.len() == bytes.len() as u64
+        && std::fs::read(target).is_ok_and(|have| have == bytes)
+}
+
+/// Make sure every referenced asset exists in `dir` with the right content: write staged ones
+/// and copy the rest from the bundle folder the document was opened from (Save As).
+///
+/// Each file is written to a temporary name and renamed into place, so a crash leaves the old
+/// file or the new one, never half an image under its final name; and a file that is already
+/// there is compared with the bytes it should hold and rewritten when it differs (a half-written
+/// image from an earlier crash is repaired by the next save). Links are never followed: what
+/// can't be copied is reported in `warnings` and the save carries on.
+pub(crate) fn write_into(
+    dir: &Path,
+    doc: &Json,
+    from: Option<&Path>,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    // saving in place: the source files are the targets, there is nothing to copy
+    let from = from.filter(|f| !crate::same_place(f, dir));
+    for src in referenced(doc) {
+        if !is_plain_path(&src) {
+            continue;
+        }
+        let target = dir.join(&src);
+        let bytes = match staged(&src) {
+            Some(b) => Some(b),
+            None => from.and_then(|f| read_from(f, &src, warnings)),
+        };
+        let Some(bytes) = bytes else {
+            // nothing to write from: a file already in place stays as it is
+            if std::fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+                warnings.push(format!("{src} is a link and cannot be used"));
+            }
+            continue;
+        };
+        if holds(&target, &bytes) {
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if std::fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+            std::fs::remove_file(&target)?; // replaced by a real file, never written through
+        }
+        quire_doc::write_atomic(&target, &bytes)?;
+    }
     Ok(())
+}
+
+/// Remove files in `dir/assets` the document no longer references: what an older document
+/// saved over this folder left behind. Links are removed as links, never followed.
+pub(crate) fn remove_stale(dir: &Path, doc: &Json) {
+    let keep = referenced(doc);
+    let Ok(entries) = std::fs::read_dir(dir.join("assets")) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || keep.contains(&format!("assets/{name}")) {
+            continue;
+        }
+        if std::fs::symlink_metadata(entry.path()).is_ok_and(|m| !m.file_type().is_dir()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Tests share the staging area, and releasing clears it, so each test that stages images or

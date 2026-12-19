@@ -5,12 +5,14 @@
 //! - [`Worksheet`]: SMath/Mathcad document semantics — regions run in reading order,
 //!   a definition is visible below it, `≡` global definitions are visible everywhere.
 
+mod bessel;
 mod budget;
 mod builtins;
 mod choice;
 mod constants;
 mod data;
 mod error;
+mod extras;
 mod format;
 mod interp;
 mod linalg;

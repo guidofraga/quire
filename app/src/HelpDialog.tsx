@@ -1,7 +1,7 @@
 // Help ▸ Quire Help: a one-page quick reference.
 import { createSignal, For, type JSX, onCleanup, onMount, Show } from "solid-js";
 import { useModal } from "./a11y";
-import { isMac } from "./api";
+import { isMac, isWeb } from "./api";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 
@@ -77,8 +77,14 @@ const functions = (): Row[] => [
   ["matrix(r, c), diag(v), submatrix(M, r1, r2, c1, c2)", t("help.functions.building")],
   ["minor, alg, rank, norm1, normi, norme, reverse", t("help.functions.moreMatrix")],
   ["findrows(M, x, j), strlen, str2num, UnitsOf", t("help.functions.finding")],
-  ["Gamma, erf, sech, csch, acoth, IsDefined(x)", t("help.functions.special")],
-  ["mean, sort, norm, dot, cross, length, stack, augment", t("help.functions.vectors")],
+  [
+    "Gamma, lgamma, erf, erfc, besselJ/Y/I/K(n, x), sinc, hypot, cbrt, log2, nCr, nPr, gcd, lcm, IsDefined(x)",
+    t("help.functions.special"),
+  ],
+  [
+    "mean, mode, prod, cumsum, linspace, clamp, sort, norm, dot, cross, length, stack, augment",
+    t("help.functions.vectors"),
+  ],
 ];
 
 const tables = (): Row[] => [
@@ -106,9 +112,12 @@ const keys = (): Row[] => [
   [`${alt}${mod}P`, t("help.keys.plot")],
   [t("help.keys.ref.keys", { keys: `${shift}${mod}R` }), t("help.keys.ref")],
   ["Enter / F2, Esc", t("help.keys.cell")],
-  [`${shift}${mod}N`, t("help.keys.template")],
-  [`${shift}${mod}M / ${shift}${mod}T`, t("help.keys.insert")],
-  [`${shift}${mod}P`, t("help.keys.view")],
+  // a browser keeps ⇧⌘N, ⇧⌘T and ⇧⌘P for itself: on the web only what reaches the page is listed
+  ...(isWeb ? [] : ([[`${shift}${mod}N`, t("help.keys.template")]] as Row[])),
+  [isWeb ? `${shift}${mod}M` : `${shift}${mod}M / ${shift}${mod}T`, t("help.keys.insert")],
+  ...(isWeb ? [] : ([[`${shift}${mod}P`, t("help.keys.view")]] as Row[])),
+  [t("help.keys.text.keys", { mod, shift, alt }), t("help.keys.text")],
+  [t("help.keys.grid.keys", { mod }), t("help.keys.grid")],
   [`${alt}${mod}I`, t("help.keys.inspector")],
   [`${mod}E`, t("help.keys.pdf")],
   [`${shift}${mod}I`, t("help.keys.image")],

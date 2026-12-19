@@ -114,6 +114,9 @@ const COMMANDS: Command[] = [
 const [NEW_NOTE] = area("Notebook", [["new", "native.new", `${mod}N`, "note"]]);
 const [NEW_DOC] = area("File", [["new", "command.new_document", `${mod}N`, "newDoc"]]);
 
+/** Shortcuts a browser keeps for itself (new window, private window, print, reopen tab): they never reach the page. */
+const WEB_RESERVED = new Set(["new", "new_from_template", "page_view", "insert_text"]);
+
 /** Commands that need files on disk: notebooks and templates of your own. */
 const WEB_HIDDEN = new Set([
   "new_section",
@@ -128,9 +131,16 @@ const TEXT_COMMANDS: Command[] = area("Format", [
   ["fmt_bold", "native.fmt_bold", `${mod}B`, "format"],
   ["fmt_italic", "native.fmt_italic", `${mod}I`, "format"],
   ["fmt_underline", "native.fmt_underline", `${mod}U`, "format"],
-  ["fmt_strike", "native.fmt_strike", "", "format"],
-  ["fmt_bullets", "native.fmt_bullets", "", "list"],
-  ["fmt_numbers", "native.fmt_numbers", "", "list"],
+  ["fmt_strike", "native.fmt_strike", `${shift}${mod}X`, "format"],
+  ["fmt_sup", "format.superscript", `${mod}.`, "format"],
+  ["fmt_sub", "format.subscript", `${alt}${mod}.`, "format"],
+  ["fmt_link", "format.link", `${shift}${mod}K`, "format"],
+  ["fmt_h1", "format.style.h1", `${alt}${mod}1`, "format"],
+  ["fmt_h2", "format.style.h2", `${alt}${mod}2`, "format"],
+  ["fmt_h3", "format.style.h3", `${alt}${mod}3`, "format"],
+  ["fmt_body", "format.style.body", `${alt}${mod}0`, "format"],
+  ["fmt_bullets", "native.fmt_bullets", `${shift}${mod}8`, "list"],
+  ["fmt_numbers", "native.fmt_numbers", `${shift}${mod}7`, "list"],
   ["fmt_align_left", "command.fmt_align_left", "", "align"],
   ["fmt_align_center", "command.fmt_align_center", "", "align"],
   ["fmt_align_right", "command.fmt_align_right", "", "align"],
@@ -173,7 +183,7 @@ function items(runCommand: (id: string) => void): Item[] {
     english: DISPLAY_IDS.has(c.id)
       ? render(en.messages["palette.resultDisplay"], { display: render(en.messages[c.label], undefined, "en") }, "en")
       : render(en.messages[c.label], undefined, "en"),
-    hint: c.keys,
+    hint: isWeb && WEB_RESERVED.has(c.id) ? "" : c.keys,
     group: c.area,
     icon: c.icon,
     command: c.id,

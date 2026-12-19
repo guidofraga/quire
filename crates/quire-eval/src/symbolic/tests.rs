@@ -190,7 +190,86 @@ fn definite_integrals_use_limits_at_the_ends() {
     assert_eq!(sym_eval("int(exp(-x), x, 0, ∞)"), "1");
     assert_eq!(sym_eval("int(1/x^2, x, 1, ∞)"), "1");
     assert_eq!(sym_eval("int(q*x/24*(L^3 - 2*L*x^2 + x^3), x, 0, L)"), "L^5*q/120");
-    assert_eq!(sym_eval("int(1/x, x, 0, 1)"), "∞");
+    assert_eq!(sym_eval("int(1/x, x, 0, 1)"), "error: the integral diverges: 1/x has a pole at x = 0");
+}
+
+#[test]
+fn a_definite_integral_across_a_pole_diverges() {
+    let diverges = |src: &str, at: &str| {
+        assert_eq!(sym_eval(src), format!("error: the integral diverges: {at}"), "{src}");
+    };
+    diverges("int(1/x^2, x, -1, 1)", "1/x^2 has a pole at x = 0");
+    diverges("int(1/(x-1)^2, x, 0, 2)", "1/(x - 1)^2 has a pole at x = 1");
+    diverges("int(1/x, x, -1, 1)", "1/x has a pole at x = 0");
+    diverges("int(tan(x), x, 0, pi)", "tan(x) has a pole at x = π/2");
+    diverges("int(1/x^2, x, 0, 1)", "1/x^2 has a pole at x = 0");
+    diverges("int(1/x, x, 0, ∞)", "1/x has a pole at x = 0");
+    diverges("int(1/(x^2 - 2*x + 1), x, 0, 3)", "1/(x^2 - 2*x + 1) has a pole at x = 1");
+}
+
+#[test]
+fn a_definite_integral_is_never_not_real() {
+    assert!(sym_eval("int(sqrt(x), x, -1, 1)").starts_with("error: the integrand is not real"));
+    // no pole, but the antiderivative has ln(-1) at the ends: the number instead
+    let v: f64 = sym_eval("int(1/x, x, -2, -1)").parse().unwrap_or(f64::NAN);
+    assert!((v + 2f64.ln()).abs() < 1e-9, "{v}");
+    for src in
+        ["int(1/x, x, -2, -1)", "int(tan(x), x, 0, 1)", "int(sqrt(x), x, 0, 4)", "int(1/(x^2+1), x, -3, 3)"]
+    {
+        let r = sym_eval(src);
+        assert!(!r.contains("ln(-") && !r.contains("(-1)^") && !r.starts_with("error"), "{src}: {r}");
+    }
+    assert_eq!(sym_eval("int(sqrt(x), x, 0, 4)"), "16/3");
+    // integrable singularities keep their exact value
+    assert_eq!(sym_eval("int(1/sqrt(x), x, 0, 1)"), "2");
+    assert_eq!(sym_eval("int(1/sqrt(1 - x^2), x, -1, 1)"), "π");
+    // no pole inside
+    assert_eq!(sym_eval("int(1/x^2, x, 1, 2)"), "1/2");
+    assert_eq!(sym_eval("int(1/x^2, x, 2, 1)"), "-1/2");
+    assert_eq!(sym_eval("int(1/(x^2+1), x, -∞, ∞)"), "π");
+    // with names for limits there is nothing to check: the usual result
+    assert_eq!(sym_eval("int(1/x, x, 1, a)"), "ln(a)");
+}
+
+#[test]
+fn limits_from_the_two_sides_must_agree() {
+    let differs = "error: the limit from the left differs from the limit from the right";
+    assert_eq!(sym_eval("lim(abs(x)/x, x, 0)"), differs);
+    assert_eq!(sym_eval("lim(x/abs(x), x, 0)"), differs);
+    assert_eq!(sym_eval("lim(sign(x), x, 0)"), differs);
+    assert_eq!(
+        sym_eval("lim(1/x, x, 0)"),
+        "error: the limit from the left differs from the limit from the right (±∞)"
+    );
+    assert_eq!(sym_eval("lim(abs(x), x, 0)"), "0");
+    assert_eq!(sym_eval("lim(sign(x), x, 2)"), "1");
+    assert_eq!(sym_eval("lim(1/x^2, x, 0)"), "∞");
+}
+
+#[test]
+fn symbolic_division_by_zero_is_an_error() {
+    assert_eq!(sym_eval("1/0"), "error: division by zero");
+    assert_eq!(sym_eval("0/0"), "error: division by zero");
+    assert_eq!(sym_eval("x/(a - a)"), "error: division by zero");
+    assert_eq!(sym_eval("0^(-1)"), "error: division by zero");
+    assert_eq!(sym_eval("0/5"), "0");
+}
+
+#[test]
+fn inf_is_infinity() {
+    assert_eq!(sym_eval("inf"), "∞");
+    assert_eq!(sym_eval("-infinity"), "-∞");
+    assert_eq!(sym_eval("int(1/x^2, x, 1, inf)"), "1");
+    assert_eq!(sym_eval("lim((1 + 1/x)^x, x, inf)"), "e");
+    assert_eq!(sym_eval("lim(exp(x), x, -inf)"), "0");
+}
+
+#[test]
+fn names_are_positive_and_solve_returns_every_real_solution() {
+    // simplifying takes names as positive; solving is not simplifying
+    assert_eq!(sym_eval("sqrt(x^2)"), "x");
+    assert_eq!(sym_eval("solve(x^2 == 4, x)"), "[-2; 2]");
+    assert_eq!(sym_eval("solve(x^2 == a^2, x)"), "[-a; a]");
 }
 
 #[test]
