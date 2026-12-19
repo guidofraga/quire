@@ -468,7 +468,7 @@ Built-in constants are listed in `crates/quire-eval/src/constants.rs`, with SI v
 |---|---|
 | `π`, `pi` | pi |
 | `e` | Euler's number |
-| `∞` | infinity |
+| `∞`, `inf`, `infinity` | infinity (the ASCII spellings are only the constant when no variable of that name is defined; in `→` they are ∞ unless a function's parameter has that name) |
 | `g` | standard gravity, 9.80665 m/s² |
 | `c` | speed of light in vacuum |
 | `G` | gravitational constant |
@@ -579,7 +579,7 @@ Sums, calculus and solving:
 |---|---|---|
 | `sum` † | 4: `(e, i, a, b)` | sum of e for whole i from a to b |
 | `prod`, `product` † | 4: `(e, i, a, b)` | product |
-| `int` † | 4: `(f, x, a, b)` | definite integral. With 2 arguments, symbolic only |
+| `int` † | 4: `(f, x, a, b)` | definite integral, by adaptive Gauss–Kronrod quadrature (§10.1). With 2 arguments, symbolic only |
 | `diff` † | 2 or 3: `(f, x[, n])` | n-th derivative with respect to x, at x's value |
 | `lim`, `limit` † | 3: `(f, x, a)` | limit; symbolic only |
 | `root`, `solve` † | 4: `(f, x, a, b)` | a root of f (or an equation) with x between a and b |
@@ -612,6 +612,16 @@ Strings, units and data:
 | `importData`, `importData.`*anything* | 1 to 3: `(file[, sheet[, range]])` | cells of a spreadsheet carried in the document |
 
 Symbolic only, on a line that shows `→` (`symbolic/mod.rs`): `expand(e)`, `simplify(e)`, `factor(e)`, `subs(e, x, v)` and `substitute(e, x, v)`, `series(f, x, x0, n)` and `taylor(f, x, x0, n)`, `lim(f, x, a)` and `limit(f, x, a)`, `int(f, x)` and `int(f, x, a, b)`, `diff(f, x[, n])`, and `solve(equation, x)` or `solve([equations], [unknowns])`. A function of the document is expanded into the formula; any other call stays as written.
+
+### 10.1 Integrals and the symbolic rules
+
+**Numeric `int(f, x, a, b)`** (`=`) splits the range into 64 equal panels, applies a 15-point Gauss–Kronrod rule to each and halves the panel with the largest error estimate until the total error is within the larger of 10⁻¹⁰ of the result and 10⁻¹² of ∫|f|. The end points are never sampled, so an integrable singularity there (`int(1/sqrt(x), x, 0, 1)` = 2, `int(ln(x), x, 0, 1)` = −1) is fine. Either limit may be `∞`/`inf` (or `-∞`): the range is mapped onto a finite one, and an infinite limit takes the units of the other. Reversed limits give the negative; a plain `0` limit takes the other limit's units. An integral that does not converge (`int(1/x, x, 0, 1)`, or one that oscillates faster than the panels can follow) is an error, "the integral did not converge; it may diverge or oscillate too fast". A singularity at an end that is not 0 (`int(1/sqrt(1-x), x, 0, 1)`) can only be approached to within rounding of `x`, so those results are good to about 10⁻⁶, not 10⁻¹⁰. A peak narrower than a 64th of the range can be missed.
+
+**Symbolic definite integrals** (`→`) put the limits into the antiderivative only where that is valid. For limits that are numbers, the integrand is checked on the range first: a pole inside it or at an end (a zero of a denominator, `tan` at π/2) where the integral does not converge is an error that names it ("the integral diverges: 1/x^2 has a pole at x = 0"); an even root or logarithm of a negative number is an error ("the integrand is not real…"); an integrable singularity inside the range, or an antiderivative that would show the logarithm of a negative number (`int(1/x, x, -2, -1)`), gives the number from the numeric rule instead of a formula. A result that is a logarithm of a negative number or a non-real power is never shown. With names for limits (`int(1/x, x, 1, a)`) there is nothing to check and the usual formula is given.
+
+**Names in `→` are taken as positive, and `solve` returns every real solution.** In symbolic mode a name is a symbol that stands for a positive real number, as a length or a stiffness is, so simplification may use that: `sqrt(x^2) →` and `(x^2)^(1/2) →` are `x`. This is a rule about simplifying only: `solve` is solving, not simplifying, and gives all the real solutions of the equation whatever the sign of the unknown (`solve(x^2 == 4, x) →` is `[-2; 2]`, `solve(x^2 == a^2, x) →` is `[-a; a]`).
+
+**Limits** are two-sided. When the limit from the left differs from the limit from the right (`lim(abs(x)/x, x, 0)`, `lim(1/x, x, 0)`) there is no limit and the result is an error saying so; `sign(0)` is never left in a result. **Division by zero** in `→` (`1/0`, `0^-1`, a denominator that simplifies to 0) is an error, as it is for `=`, never `NaN`. `inf` and `infinity` mean ∞ in `→` as they do for `=` (§9.3).
 
 Recognised and refused, each with a message that says what to write instead (`special::unsupported`): `random`, `eigenvals`, `numden`, `wfile`, `rfile`, `dfile`, `ImportData`, `gcd`, `lcm`, `last`, `cumsum`, `lookup`, `SetUnits`.
 

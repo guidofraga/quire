@@ -17,6 +17,307 @@ pub(crate) fn integrate(e: &S, x: &str) -> Res<S> {
     int(e, x, 0).ok_or_else(|| format!("cannot integrate {} symbolically", show(e)))
 }
 
+/// `∫ f dx` from `a` to `b`: the antiderivative at the ends where that is valid, and
+/// otherwise (a pole in the range, a result that is not real) an error or the number.
+pub(crate) fn definite(f: &S, x: &str, a: &S, b: &S) -> Res<S> {
+    let big_f = integrate(f, x)?;
+    let none = |_: &str| None;
+    let range = match (approx(a, &none), approx(b, &none)) {
+        (Some(p), Some(q)) if p != q => Some((p.min(q), p.max(q), if p < q { 1.0 } else { -1.0 })),
+        _ => None,
+    };
+    let mut numeric = false;
+    if let Some((lo, hi, _)) = range {
+        numeric = check_range(f, x, lo, hi)?;
+    }
+    if !numeric {
+        let at =
+            |p: &S| limit::limit(&big_f, x, p).map_err(|e| format!("the integral at {x} = {}: {e}", show(p)));
+        match (at(b), at(a)) {
+            (Ok(fb), Ok(fa)) => {
+                let r = add(vec![fb, neg(fa)]);
+                let text = r.key();
+                if text.contains('∞') || text.contains("NaN") {
+                    return Err(format!(
+                        "the integral diverges: {} is not integrable on this range",
+                        show(f)
+                    ));
+                }
+                if !not_real(&r) {
+                    return Ok(r);
+                }
+            }
+            (Err(e), _) | (_, Err(e)) if range.is_none() => return Err(e),
+            _ => {}
+        }
+    }
+    // the antiderivative cannot be put in as it stands: the number, from the integrand
+    let Some((lo, hi, sign)) = range else {
+        return Err(format!("cannot work out the definite integral of {} symbolically", show(f)));
+    };
+    let v = numeric_integral(f, x, lo, hi)?;
+    Ok(S::N(Num::Float(sign * v)))
+}
+
+/// Looks along `[lo, hi]` for where the integrand stops being a real, finite function.
+/// An error for a pole the integral diverges at, or a range where it is not real; true
+/// when the antiderivative cannot be trusted across an integrable singularity.
+fn check_range(f: &S, x: &str, lo: f64, hi: f64) -> Res<bool> {
+    const SCAN: f64 = 1e6;
+    let (slo, shi) = match (lo.is_finite(), hi.is_finite()) {
+        (true, true) => (lo, hi),
+        (true, false) => (lo, lo + SCAN),
+        (false, true) => (hi - SCAN, hi),
+        (false, false) => (-SCAN, SCAN),
+    };
+    let mut cands = Vec::new();
+    candidates(f, x, &mut cands);
+    let mut numeric = false;
+    for c in &cands {
+        let g = |v: f64| approx(&c.g, &|n: &str| (n == x).then_some(v));
+        // a name with no value: the range cannot be looked at
+        if g(0.5 * (slo + shi)).is_none() && g(slo).is_none() && g(shi).is_none() {
+            continue;
+        }
+        if c.pole {
+            for r in roots(&g, slo, shi) {
+                match grows(f, x, r, slo, shi) {
+                    Some(true) => {
+                        return Err(format!(
+                            "the integral diverges: {} has a pole at {x} = {}",
+                            show(f),
+                            nice(r)
+                        ));
+                    }
+                    Some(false) if r > slo && r < shi => numeric = true,
+                    _ => {}
+                }
+            }
+        } else {
+            const N: usize = 400;
+            for k in 0..=N {
+                let v = slo + (shi - slo) * k as f64 / N as f64;
+                if g(v).is_some_and(|y| y < 0.0) {
+                    return Err(format!(
+                        "the integrand is not real for part of this range: {} is negative at {x} = {}",
+                        show(&c.g),
+                        nice(v)
+                    ));
+                }
+            }
+        }
+    }
+    Ok(numeric)
+}
+
+struct Cand {
+    g: S,
+    /// Where `g` is 0 the integrand has a pole; otherwise `g` has to stay positive.
+    pole: bool,
+}
+
+/// What the integrand's real values depend on: denominators, tan, roots, logarithms.
+fn candidates(e: &S, x: &str, out: &mut Vec<Cand>) {
+    if !e.depends(x) {
+        return;
+    }
+    match e {
+        S::Add(ts) | S::Mul(ts) | S::Vec(ts) => ts.iter().for_each(|t| candidates(t, x, out)),
+        S::Pow(b, p) => {
+            if let Some(k) = num_of(p) {
+                if k.f() < 0.0 {
+                    out.push(Cand { g: (**b).clone(), pole: true });
+                }
+                let even_root = match k {
+                    Num::Rat(_, q) => q % 2 == 0,
+                    Num::Float(v) => v.fract() != 0.0,
+                };
+                if even_root {
+                    out.push(Cand { g: (**b).clone(), pole: false });
+                }
+            }
+            candidates(b, x, out);
+            candidates(p, x, out);
+        }
+        S::Fn(name, args) => {
+            if let [u] = args.as_slice() {
+                match name.as_str() {
+                    "tan" => out.push(Cand { g: func("cos", vec![u.clone()]), pole: true }),
+                    "ln" | "log" => out.push(Cand { g: u.clone(), pole: false }),
+                    _ => {}
+                }
+            }
+            args.iter().for_each(|t| candidates(t, x, out));
+        }
+        _ => {}
+    }
+}
+
+/// The real zeros of `g` in `[lo, hi]`, with sign changes, touching zeros and zeros at the ends.
+fn roots(g: &dyn Fn(f64) -> Option<f64>, lo: f64, hi: f64) -> Vec<f64> {
+    const N: usize = 2000;
+    let xs: Vec<f64> =
+        (0..=N).map(|k| if k == N { hi } else { lo + (hi - lo) * k as f64 / N as f64 }).collect();
+    let ys: Vec<Option<f64>> = xs.iter().map(|v| g(*v)).collect();
+    let scale = ys.iter().flatten().fold(0.0_f64, |m, y| m.max(y.abs()));
+    let mut out: Vec<f64> = Vec::new();
+    let mut push = |r: f64| {
+        if out.iter().all(|o| (o - r).abs() > 1e-9 * (hi - lo)) {
+            out.push(r);
+        }
+    };
+    for k in 0..=N {
+        let Some(y) = ys[k] else { continue };
+        if y == 0.0 || (y.abs() <= 1e-12 * scale && (k == 0 || k == N)) {
+            push(xs[k]);
+            continue;
+        }
+        if k < N
+            && let Some(y2) = ys[k + 1]
+            && y * y2 < 0.0
+        {
+            let (mut a, mut b) = (xs[k], xs[k + 1]);
+            for _ in 0..200 {
+                let m = 0.5 * (a + b);
+                match g(m) {
+                    Some(v) if v * y > 0.0 => a = m,
+                    Some(_) => b = m,
+                    None => break,
+                }
+            }
+            push(0.5 * (a + b));
+        } else if k > 0
+            && k < N
+            && let (Some(l), Some(r)) = (ys[k - 1], ys[k + 1])
+            && y.abs() <= l.abs()
+            && y.abs() <= r.abs()
+            && y * l > 0.0
+            && y * r > 0.0
+        {
+            // a double root touches zero without crossing: narrow down on |g|
+            let (mut a, mut b) = (xs[k - 1], xs[k + 1]);
+            for _ in 0..200 {
+                let (m1, m2) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+                match (g(m1), g(m2)) {
+                    (Some(u), Some(w)) if u.abs() < w.abs() => b = m2,
+                    (Some(_), Some(_)) => a = m1,
+                    _ => break,
+                }
+            }
+            let m = 0.5 * (a + b);
+            if g(m).is_some_and(|v| v.abs() <= 1e-8 * l.abs().min(r.abs())) {
+                push(m);
+            }
+        }
+    }
+    out
+}
+
+/// Whether `|f|` grows fast enough toward `r` for the integral to diverge (like 1/x, not
+/// like 1/sqrt(x)); None when it cannot be seen.
+fn grows(f: &S, x: &str, r: f64, lo: f64, hi: f64) -> Option<bool> {
+    let at = |v: f64| approx(f, &|n: &str| (n == x).then_some(v));
+    let reach = |d: f64| {
+        let ys: Vec<f64> = [r - d, r + d]
+            .into_iter()
+            .filter(|v| *v >= lo && *v <= hi)
+            .filter_map(|v| at(v).map(f64::abs))
+            .collect();
+        (!ys.is_empty()).then(|| ys.into_iter().fold(0.0, f64::max))
+    };
+    let span = (hi - lo).min(1e3);
+    let (far, near) = (reach(1e-3 * span)?, reach(1e-7 * span)?);
+    Some(near > 10.0 && near >= 200.0 * far.max(1e-300) || !near.is_finite())
+}
+
+/// The number as an engineer would write it: 0, 3/2, π/2, else a few digits.
+fn nice(v: f64) -> String {
+    if v.abs() < 1e-12 {
+        return "0".into();
+    }
+    for d in 1..=12 {
+        let k = v * d as f64;
+        if (k - k.round()).abs() < 1e-9 * (1.0 + k.abs()) {
+            let k = k.round() as i64;
+            return if d == 1 { k.to_string() } else { format!("{k}/{d}") };
+        }
+        let k = v / std::f64::consts::PI * d as f64;
+        if (k - k.round()).abs() < 1e-9 * (1.0 + k.abs()) {
+            let k = k.round() as i64;
+            let top = match k {
+                1 => "π".to_string(),
+                -1 => "-π".to_string(),
+                k => format!("{k}*π"),
+            };
+            return if d == 1 { top } else { format!("{top}/{d}") };
+        }
+    }
+    format!("{v:.6}").trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// A logarithm of a negative number or a root of one, which a real result cannot hold.
+fn not_real(e: &S) -> bool {
+    let none = |_: &str| None;
+    match e {
+        S::Fn(f, args) => {
+            (matches!(f.as_str(), "ln" | "log")
+                && args.first().and_then(|a| approx(a, &none)).is_some_and(|v| v < 0.0))
+                || args.iter().any(not_real)
+        }
+        S::Pow(b, p) => {
+            let fractional = match num_of(p) {
+                Some(Num::Rat(_, q)) => q != 1,
+                Some(Num::Float(v)) => v.fract() != 0.0,
+                None => false,
+            };
+            (fractional && approx(b, &none).is_some_and(|v| v < 0.0)) || not_real(b) || not_real(p)
+        }
+        S::Add(ts) | S::Mul(ts) | S::Vec(ts) => ts.iter().any(not_real),
+        _ => false,
+    }
+}
+
+/// The number for `∫ f dx` over `[lo, hi]` (an end may be infinite).
+fn numeric_integral(f: &S, x: &str, lo: f64, hi: f64) -> Res<f64> {
+    use super::quad::{Fail, integrate as gk};
+    let value = |v: f64| {
+        approx(f, &|n: &str| (n == x).then_some(v))
+            .ok_or_else(|| format!("cannot evaluate {} as a number", show(f)))
+    };
+    let mut step = || -> Res<()> { if work::exhausted() { Err(work::TOO_MUCH_WORK.into()) } else { Ok(()) } };
+    let mut run = |lo: f64, hi: f64| -> Res<f64> {
+        let r = if hi.is_infinite() {
+            gk(
+                &mut |t: f64| value(lo + t / (1.0 - t)).map(|y| y / ((1.0 - t) * (1.0 - t))),
+                0.0,
+                1.0,
+                &mut step,
+            )
+        } else if lo.is_infinite() {
+            gk(
+                &mut |t: f64| value(hi - t / (1.0 - t)).map(|y| y / ((1.0 - t) * (1.0 - t))),
+                0.0,
+                1.0,
+                &mut step,
+            )
+        } else {
+            gk(&mut |v: f64| value(v), lo, hi, &mut step)
+        };
+        match r {
+            Ok(v) => Ok(v),
+            Err(Fail::Eval(e)) => Err(e),
+            Err(Fail::NoConverge) => {
+                Err("the integral did not converge; it may diverge or oscillate too fast".into())
+            }
+        }
+    };
+    if lo.is_infinite() && hi.is_infinite() {
+        Ok(run(f64::NEG_INFINITY, 0.0)? + run(0.0, f64::INFINITY)?)
+    } else {
+        run(lo, hi)
+    }
+}
+
 fn int(e: &S, x: &str, depth: usize) -> Option<S> {
     if depth > 12 {
         return None;

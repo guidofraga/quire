@@ -768,66 +768,98 @@ impl<'u> Interp<'u> {
         Ok(y.v)
     }
 
-    /// Adaptive Simpson quadrature of `int(f, x, a, b)`.
+    /// Adaptive Gauss–Kronrod quadrature of `int(f, x, a, b)`; an infinite limit is mapped
+    /// onto a finite interval first.
     #[inline(never)]
     fn integrate(&mut self, s: &mut Scope, args: &[Expr]) -> Result<Value> {
         let var = ident(arg(args, 1)?, "the integration variable")?;
         let mut a = self.eval(s, arg(args, 2)?)?.as_num("the lower limit")?;
         let mut b = self.eval(s, arg(args, 3)?)?.as_num("the upper limit")?;
-        // a plain 0 limit takes the other limit's units: `int(q(x), x, 0, L)`
-        if a.v == 0.0 {
+        if a.v.is_nan() || b.v.is_nan() {
+            bail!("the limits of the integral are not numbers");
+        }
+        // ∞ takes the other limit's units; a plain 0 limit does too: `int(q(x), x, 0, L)`
+        if a.v.is_infinite() && !b.v.is_infinite() {
+            a.dim = b.dim;
+        } else if b.v.is_infinite() && !a.v.is_infinite() {
+            b.dim = a.dim;
+        } else if a.v == 0.0 {
             a.dim = b.dim;
         } else if b.v == 0.0 {
             b.dim = a.dim;
         }
         same_dim(a.dim, b.dim, "integrate between")?;
-        if !a.v.is_finite() || !b.v.is_finite() {
-            bail!("integrals with infinite limits are not supported yet");
-        }
+        let xdim = a.dim;
         let prev = s.get(var).cloned();
         let mut fdim = None;
         let r: Result<f64> = (|| {
-            let at = |t: f64| Quantity::new(t, a.dim);
-            let m = 0.5 * (a.v + b.v);
-            let fa = self.sample(s, arg(args, 0)?, var, at(a.v), &mut fdim)?;
-            let fm = self.sample(s, arg(args, 0)?, var, at(m), &mut fdim)?;
-            let fb = self.sample(s, arg(args, 0)?, var, at(b.v), &mut fdim)?;
-            let whole = (b.v - a.v) / 6.0 * (fa + 4.0 * fm + fb);
-            let eps = 1e-10 * whole.abs().max(1e-300);
-            self.simpson(s, arg(args, 0)?, var, a.dim, (a.v, b.v), (fa, fm, fb), whole, eps, 48, &mut fdim)
+            let f = arg(args, 0)?;
+            if a.v == b.v {
+                // still evaluated once, so the integrand's units and errors show
+                if a.v.is_finite() {
+                    self.sample(s, f, var, Quantity::new(a.v, xdim), &mut fdim)?;
+                }
+                return Ok(0.0);
+            }
+            let (lo, hi, sign) = if a.v < b.v { (a.v, b.v, 1.0) } else { (b.v, a.v, -1.0) };
+            let piece = |this: &mut Self, s: &mut Scope, lo: f64, hi: f64, fdim: &mut Option<Dim>| {
+                this.quadrature(s, f, var, xdim, lo, hi, fdim)
+            };
+            let v = if lo.is_infinite() && hi.is_infinite() {
+                piece(self, s, f64::NEG_INFINITY, 0.0, &mut fdim)?
+                    + piece(self, s, 0.0, f64::INFINITY, &mut fdim)?
+            } else {
+                piece(self, s, lo, hi, &mut fdim)?
+            };
+            Ok(sign * v)
         })();
         s.restore(var, prev);
         let v = r?;
-        Ok(Value::Num(Quantity::new(v, builtins::dim_mul(fdim.unwrap_or(Dim::NONE), a.dim)?)))
+        Ok(Value::Num(Quantity::new(v, builtins::dim_mul(fdim.unwrap_or(Dim::NONE), xdim)?)))
     }
 
+    /// The integral of `f` over `[lo, hi]`, either end possibly infinite (not both).
     #[allow(clippy::too_many_arguments)]
-    fn simpson(
+    fn quadrature(
         &mut self,
         s: &mut Scope,
         f: &Expr,
         var: &str,
         xdim: Dim,
-        (a, b): (f64, f64),
-        (fa, fm, fb): (f64, f64, f64),
-        whole: f64,
-        eps: f64,
-        depth: u32,
+        lo: f64,
+        hi: f64,
         fdim: &mut Option<Dim>,
     ) -> Result<f64> {
-        self.tick()?;
-        let m = 0.5 * (a + b);
-        let (lm, rm) = (0.5 * (a + m), 0.5 * (m + b));
-        let flm = self.sample(s, f, var, Quantity::new(lm, xdim), fdim)?;
-        let frm = self.sample(s, f, var, Quantity::new(rm, xdim), fdim)?;
-        let left = (m - a) / 6.0 * (fa + 4.0 * flm + fm);
-        let right = (b - m) / 6.0 * (fm + 4.0 * frm + fb);
-        let delta = left + right - whole;
-        if depth == 0 || delta.abs() <= 15.0 * eps {
-            return Ok(left + right + delta / 15.0);
+        use crate::symbolic::quad::{Fail, integrate};
+        let limit = self.limit;
+        let mut step = || budget::tick(1, limit);
+        let at = |this: &mut Self, s: &mut Scope, x: f64, fdim: &mut Option<Dim>| {
+            this.sample(s, f, var, Quantity::new(x, xdim), fdim)
+        };
+        // t in (0, 1) onto the infinite side: x = end ± t/(1 - t), dx = dt/(1 - t)^2
+        let r = if hi.is_infinite() {
+            let mut g = |t: f64| {
+                let u = 1.0 - t;
+                at(self, s, lo + t / u, fdim).map(|y| y / (u * u))
+            };
+            integrate(&mut g, 0.0, 1.0, &mut step)
+        } else if lo.is_infinite() {
+            let mut g = |t: f64| {
+                let u = 1.0 - t;
+                at(self, s, hi - t / u, fdim).map(|y| y / (u * u))
+            };
+            integrate(&mut g, 0.0, 1.0, &mut step)
+        } else {
+            let mut g = |x: f64| at(self, s, x, fdim);
+            integrate(&mut g, lo, hi, &mut step)
+        };
+        match r {
+            Ok(v) => Ok(v),
+            Err(Fail::Eval(e)) => Err(e),
+            Err(Fail::NoConverge) => {
+                bail!("the integral did not converge; it may diverge or oscillate too fast")
+            }
         }
-        Ok(self.simpson(s, f, var, xdim, (a, m), (fa, flm, fm), left, eps / 2.0, depth - 1, fdim)?
-            + self.simpson(s, f, var, xdim, (m, b), (fm, frm, fb), right, eps / 2.0, depth - 1, fdim)?)
     }
 
     /// `f(x)` as written, or `lhs - rhs` for an equation `lhs == rhs`.
@@ -1120,6 +1152,8 @@ impl Interp<'_> {
             Some(Binding::Failed(_)) => bail!("{name} has no value (its definition has an error)"),
             Some(Binding::Func(_)) => bail!("{name} is a function; give it its arguments"),
             None => {
+                // `inf` and `infinity` are ∞ unless a variable of that name is defined
+                let name = if matches!(name, "inf" | "infinity") { "∞" } else { name };
                 let predefined = matches!(name, "π" | "pi" | "e" | "∞");
                 // SMath: a name with no value is a symbol, worked out with later
                 if self.marked_units && !predefined {
