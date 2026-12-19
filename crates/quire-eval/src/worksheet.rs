@@ -1101,8 +1101,7 @@ impl Worksheet {
     /// A plot, within what is left of the worksheet's plot budget: every plot has its own limit
     /// of [`budget::MAX_STEPS`] too, but together they may take [`budget::MAX_PLOT_STEPS`].
     fn step_plot(&mut self, r: &MathInput, p: &PlotInput) -> Outcome {
-        const SHARED: &str = "the plots in this document have used up their share of the calculation time: \
-                              plot fewer points, or fewer or simpler plots";
+        const SHARED: &str = "the plots in this document have used up their share of the calculation time: plot fewer points, or fewer or simpler plots";
         if self.plot_steps == 0 {
             let mut out = Outcome::new(&r.id);
             out.error = Some(SHARED.to_string());
@@ -1116,7 +1115,7 @@ impl Worksheet {
         // the plot stopped at the shared limit, not at its own: say which
         if allowed < budget::MAX_STEPS && used >= allowed {
             let shared = |e: &mut String| {
-                if e.contains("evaluation stopped after") {
+                if budget::is_stop(e) {
                     *e = SHARED.to_string();
                 }
             };

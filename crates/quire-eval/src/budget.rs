@@ -82,6 +82,11 @@ fn stopped() -> EvalError {
     ))
 }
 
+/// Whether `message` is (or holds) the error of a calculation that ran out of steps.
+pub(crate) fn is_stop(message: &str) -> bool {
+    message.contains(&stopped().message)
+}
+
 /// Multiply-adds of a least-squares fit of `rows` points to `cols` functions.
 pub(crate) fn least_squares_work(rows: usize, cols: usize) -> u64 {
     (rows as u64).saturating_mul(cols as u64).saturating_mul(cols as u64)

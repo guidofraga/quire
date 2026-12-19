@@ -7,6 +7,7 @@ import {
   api,
   confirmRestore,
   documentPath,
+  directPdf,
   exportJob,
   guardClose,
   isTauri,
@@ -35,7 +36,7 @@ import {
 import { announce, cyclePanes, fromKeyboard, spoken, spokenNow, toolbarKeys } from "./a11y";
 import { Canvas, clientToDoc, focusCanvas, reveal, zoomCenter, zoomToFit } from "./Canvas";
 import { describeRegion } from "./describe";
-import { type DocxOptions, docxOptions, downloadDocx } from "./docx";
+import type { DocxOptions } from "./docx";
 import { measureAll } from "./Region";
 import { docFontStack, mathFontStack } from "./typography";
 import { CompletionPopup } from "./Completion";
@@ -101,7 +102,6 @@ import { installRefs } from "./xref";
 import { setTemplates, TemplatesDialog } from "./TemplatesDialog";
 import { setShareOpen, ShareDialog } from "./ShareDialog";
 import { decodeDoc, docInHash, linkFor } from "./share";
-import { directPdf, pdfInfo, shrinkImages } from "./export";
 import { addRecent, clearRecent, forgetRecent, recentList, syncRecent } from "./recent";
 import { applyTheme, prefs, setPref, setSettingsOpen, withDefaults } from "./settings";
 import { EDITOR_KEYS, shortcutCommand } from "./shortcuts";
@@ -457,7 +457,7 @@ async function printLayout(run: () => Promise<unknown>) {
   let restoreImages = () => {};
   try {
     await settle();
-    restoreImages = await shrinkImages(prefs.exportDpi);
+    restoreImages = await (await import("./export")).shrinkImages(prefs.exportDpi);
     await run();
   } finally {
     restoreImages();
@@ -473,6 +473,7 @@ async function exportPdf(target?: string) {
   if (isTauri && !directPdf && !target) return printDocument();
   const path = target ?? (await pickPdfPath(`${docTitle()}.pdf`));
   if (!path) return;
+  const { pdfInfo } = await import("./export");
   await withPrintLayout(async () => {
     if (isTauri)
       await api.exportPdf(path, paperPoints(layout().geom), docTitle(), prefs.compressPhotos, pdfInfo(docTitle()));
@@ -490,6 +491,7 @@ async function exportWord() {
   const name = `${docTitle().replace(/[\\/:*?"<>|]/g, "-")}.docx`;
   const path = isTauri ? await api.pick("docx", name) : null;
   if (isTauri && !path) return;
+  const { docxOptions, downloadDocx } = await import("./docx");
   const taken: { options?: DocxOptions } = {};
   await withPrintLayout(async () => {
     taken.options = await docxOptions(docTitle());

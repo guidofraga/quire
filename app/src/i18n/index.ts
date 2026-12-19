@@ -7,29 +7,59 @@
 // formats and caption words (labels.ts) and travels with the document.
 import { createEffect, createMemo, createRoot, createSignal } from "solid-js";
 import { prefs } from "../settings";
+import { loadEngineCatalog } from "./engine";
 import en from "./locales/en";
+import { catalogsArrived, catalogsVersion } from "./loaded";
+import { loadUnitCatalog } from "./units";
 import type { Key, Message, Params, Translation } from "./types";
 
 export type { Key, Params } from "./types";
 
-const files = import.meta.glob<{ default: Translation }>("./locales/*.ts", { eager: true });
+const files = import.meta.glob<{ default: Translation }>(["./locales/*.ts", "!./locales/en.ts"]);
+const tagOf = (path: string) => path.replace(/^.*\/(.+)\.ts$/, "$1");
 
-/** Every language, by tag: `en`, `pt-BR`… */
-export const catalogs: Record<string, Translation> = Object.fromEntries(
-  Object.entries(files).map(([path, mod]) => [path.replace(/^.*\/(.+)\.ts$/, "$1"), mod.default]),
-);
+/** Every language there is, by tag: `en`, `pt-BR`… (found by file name, before any is fetched). */
+const TAGS = ["en", ...Object.keys(files).map(tagOf)];
 
-/** The languages Settings offers, by their own names, English first. */
-export const LANGUAGES: { id: string; name: string }[] = Object.entries(catalogs)
-  .map(([id, c]) => ({ id, name: c.name }))
-  .sort((a, b) => (a.id === "en" ? -1 : b.id === "en" ? 1 : a.name.localeCompare(b.name)));
+/** The catalogs that have arrived, by tag: English from the start, the others when fetched (`loadLanguage`). */
+export const catalogs: Record<string, Translation> = { en };
+
+/** The languages Settings offers, by their own names, English first: those that have arrived (`loadAllLanguages`). */
+export function languages(): { id: string; name: string }[] {
+  catalogsVersion();
+  return Object.entries(catalogs)
+    .map(([id, c]) => ({ id, name: c.name }))
+    .sort((a, b) => (a.id === "en" ? -1 : b.id === "en" ? 1 : a.name.localeCompare(b.name)));
+}
+
+/**
+ * Fetches a language's words (the interface's, the engine's messages and the unit names), so
+ * `t()` and the engine's errors can speak it. Resolves once they are there; one that is missing or
+ * can't be fetched leaves the interface in English.
+ */
+export async function loadLanguage(tag: string): Promise<void> {
+  const load = files[`./locales/${tag}.ts`];
+  if (!load || catalogs[tag]) return; // English is already there
+  try {
+    const [own] = await Promise.all([load(), loadEngineCatalog(tag), loadUnitCatalog(tag)]);
+    catalogs[tag] = own.default;
+  } catch {
+    return;
+  }
+  catalogsArrived();
+}
+
+/** Fetches every language, for the list in Settings. */
+export async function loadAllLanguages(): Promise<void> {
+  await Promise.all(TAGS.map(loadLanguage));
+}
 
 /**
  * The catalog for the languages a person prefers, in order: the exact tag (`pt-BR`), else the same
  * language anywhere (`pt-PT` → `pt-BR`, `es-MX` → `es`), else English.
  */
 export function matchLocale(wanted: readonly string[]): string {
-  const ids = Object.keys(catalogs);
+  const ids = TAGS;
   for (const tag of wanted) {
     const exact = ids.find((id) => id.toLowerCase() === tag.toLowerCase());
     if (exact) return exact;
@@ -71,7 +101,7 @@ export function locale(): string {
     chosen = createRoot(() =>
       createMemo(() => {
         const pick = prefs.uiLang;
-        return pick && pick !== "system" && catalogs[pick] ? pick : matchLocale(system());
+        return pick && pick !== "system" && TAGS.includes(pick) ? pick : matchLocale(system());
       }),
     );
     // the page's own language, for screen readers and hyphenation in the chrome (a document's
@@ -81,6 +111,8 @@ export function locale(): string {
         if (typeof document !== "undefined") document.documentElement.lang = locale();
       }),
     );
+    // a language other than English is fetched when it is chosen (and before the first paint: main.tsx)
+    createRoot(() => createEffect(() => void loadLanguage(locale())));
   }
   return chosen();
 }
@@ -133,6 +165,7 @@ export function render(message: Message, params: Params | undefined, loc: string
  */
 export function t(key: Key, params?: Params): string {
   const loc = locale();
+  catalogsVersion();
   const own = loc === "en" ? undefined : (catalogs[loc]?.messages as Partial<Record<Key, Message>>)[key];
   return render(own ?? en.messages[key], params, loc);
 }

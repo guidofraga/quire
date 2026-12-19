@@ -1,7 +1,7 @@
 // Quire ▸ Settings… (⌘,): app-wide preferences and the defaults for new documents.
 import { onCleanup, onMount, Show } from "solid-js";
 import { useModal } from "./a11y";
-import { directPdf } from "./export";
+import { directPdf } from "./api";
 import { Check, Field, Select } from "./controls";
 import { FontPicker, LANGS, Num, Section } from "./Inspector";
 import { presetOf } from "./typography";
@@ -17,7 +17,7 @@ import {
   type Theme,
 } from "./settings";
 import { Icon } from "./icons";
-import { catalogs, LANGUAGES, systemLocale, t } from "./i18n";
+import { languages, loadAllLanguages, systemLocale, t } from "./i18n";
 
 const PAPERS: [string, string][] = ["A4", "A3", "A5", "Letter", "Legal"].map((p) => [p, p]);
 
@@ -38,7 +38,11 @@ function Dialog() {
       close();
     }
   };
-  onMount(() => window.addEventListener("keydown", onKey, true));
+  onMount(() => {
+    window.addEventListener("keydown", onKey, true);
+    // the list offers every language: fetch the ones not in use
+    void loadAllLanguages();
+  });
   onCleanup(() => window.removeEventListener("keydown", onKey, true));
   const toggle = (key: keyof Prefs) => (on: boolean) => setPref(key, on as never);
   let el!: HTMLDivElement;
@@ -56,10 +60,15 @@ function Dialog() {
           <Section title={t("settings.general")}>
             <Field label={t("settings.language")}>
               <Select
-                value={catalogs[prefs.uiLang] ? prefs.uiLang : "system"}
+                value={languages().some((l) => l.id === prefs.uiLang) ? prefs.uiLang : "system"}
                 options={[
-                  ["system", t("settings.languageSystem", { language: catalogs[systemLocale()].name })],
-                  ...LANGUAGES.map((l): [string, string] => [l.id, l.name]),
+                  [
+                    "system",
+                    t("settings.languageSystem", {
+                      language: languages().find((l) => l.id === systemLocale())?.name ?? systemLocale(),
+                    }),
+                  ],
+                  ...languages().map((l): [string, string] => [l.id, l.name]),
                 ]}
                 onChange={(v) => setPref("uiLang", v)}
               />

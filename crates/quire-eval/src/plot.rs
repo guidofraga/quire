@@ -204,7 +204,7 @@ fn sample_range(
                 ys.push(q);
             }
             // out of steps: every later point would fail the same way, so say so (not gaps)
-            Err(e) if e.message.starts_with("evaluation stopped after") => return Err(e),
+            Err(e) if crate::budget::is_stop(&e.message) => return Err(e),
             Err(e) => {
                 first_error.get_or_insert(e);
                 xs.push(x);

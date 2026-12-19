@@ -3,7 +3,7 @@
 // `t()` follows the language chosen in Settings, falling back to English.
 import { describe, expect, test } from "vitest";
 import { prefs, setPref } from "../settings";
-import { catalogs, formatNumber, LANGUAGES, locale, matchLocale, nativeLabels, render, setSystemLanguages, t } from ".";
+import { catalogs, formatNumber, languages, locale, matchLocale, nativeLabels, render, setSystemLanguages, t } from ".";
 import en from "./locales/en";
 import type { Message } from "./types";
 
@@ -26,8 +26,8 @@ const placeholders = (m: Message) =>
 
 describe("catalogs", () => {
   test("English and Portuguese (Brasil) are offered, English first", () => {
-    expect(LANGUAGES[0]).toEqual({ id: "en", name: "English" });
-    expect(LANGUAGES.map((l) => l.id)).toContain("pt-BR");
+    expect(languages()[0]).toEqual({ id: "en", name: "English" });
+    expect(languages().map((l) => l.id)).toContain("pt-BR");
   });
 
   test.each(others)("%s translates every English message", (_, c) => {
