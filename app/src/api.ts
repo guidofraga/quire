@@ -1,6 +1,6 @@
 // Bridge to the Rust backend: Tauri commands in the app, the engine compiled to WebAssembly
 // in the web version, `quire serve` over /api in a browser while developing.
-import { callEngine } from "./engine";
+import { callEngine, warmEngine } from "./engine";
 import { t } from "./i18n";
 import type { DocxOptions } from "./docx";
 import type { PdfInfo } from "./export";
@@ -10,6 +10,9 @@ export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 
 /** The web version (`npm run build:web`): everything runs in the page, there are no files. */
 export const isWeb = !isTauri && import.meta.env.VITE_QUIRE_WEB === "1";
+
+// the engine's download starts with the page, beside the app's own code
+if (isWeb) warmEngine();
 
 async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   if (isWeb) return callEngine<T>(cmd, args);
@@ -33,8 +36,22 @@ async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise
   return body as T;
 }
 
+/**
+ * The engine leaves out what is empty (names read as units, constants, hidden constants), as
+ * most lines have none and a long document's report is large: put them back, so every reader
+ * of a region's view finds its lists.
+ */
+export function completeReport(report: Report): Report {
+  for (const r of report.regions) {
+    r.units ??= [];
+    r.constants ??= [];
+    r.shadowing ??= [];
+  }
+  return report;
+}
+
 export const api = {
-  report: (doc: Doc) => call<Report>("report", { doc }),
+  report: (doc: Doc) => call<Report>("report", { doc }).then(completeReport),
   openReleaseNotes: (version: string) => call<null>("open_release_notes", { version }),
   /** A document, the stamp of its file as read and what was left out on the way (disk.ts). */
   open: (path: string) => call<Opened>("open_document", { path }),
@@ -168,6 +185,12 @@ export async function pickPdfPath(suggested: string): Promise<string | null> {
 
 export const isMac = /Mac/.test(navigator.userAgent);
 export const isLinux = /Linux/.test(navigator.userAgent);
+
+/**
+ * The desktop app writes the PDF itself on macOS and Linux. Windows (and the browser)
+ * save it from the system print dialog ("Save as PDF").
+ */
+export const directPdf = isTauri && (isMac || isLinux);
 
 /**
  * What a document is saved as, on every system: a `.quirez`, one file that travels by mail,

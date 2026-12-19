@@ -17,10 +17,19 @@ export interface Target {
   page: number;
 }
 
+// every refresh asks again for every heading and caption: parse an HTML text only when it is new
+const read = new Map<string, string>();
+
 const textOf = (html: string | undefined, selector?: string) => {
+  const key = `${selector ?? ""}\0${html ?? ""}`;
+  const known = read.get(key);
+  if (known !== undefined) return known;
   const doc = new DOMParser().parseFromString(html ?? "", "text/html");
   const el = (selector ? doc.querySelector(selector) : null) ?? doc.body;
-  return el.textContent?.replace(/\s+/g, " ").trim() ?? "";
+  const text = el.textContent?.replace(/\s+/g, " ").trim() ?? "";
+  if (read.size > 2000) read.clear();
+  read.set(key, text);
+  return text;
 };
 
 function target(p: Placed): Target | null {

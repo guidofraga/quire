@@ -6,6 +6,7 @@
 // back into those parts and said again with the language's own grammar ("milímetro cuadrado",
 // "polegada quadrada"); a name it cannot read stays as the engine wrote it.
 import { locale } from ".";
+import { catalogsVersion } from "./loaded";
 
 export interface UnitNames {
   /** Unit and constant names by their English name (`inch` → `pulgada`). */
@@ -70,13 +71,19 @@ export const PREFIX_WORDS = [
   "exa",
 ];
 
-const files = import.meta.glob<{ default: UnitNames }>("./units/*.ts", { eager: true });
-let loaded: Record<string, UnitNames> | undefined;
-/** The unit-name catalogs by language tag (English is the engine's own and has none). */
+const files = import.meta.glob<{ default: UnitNames }>("./units/*.ts");
+const loaded: Record<string, UnitNames> = {};
+/** The unit-name catalogs by language tag, of the languages that have arrived (English is the engine's own and has none). */
 export function unitCatalogs(): Record<string, UnitNames> {
-  return (loaded ??= Object.fromEntries(
-    Object.entries(files).map(([path, mod]) => [path.replace(/^.*\/|\.ts$/g, ""), mod.default] as const),
-  ));
+  catalogsVersion();
+  return loaded;
+}
+
+/** Fetches a language's unit names (a language with none has nothing to fetch). */
+export async function loadUnitCatalog(tag: string): Promise<void> {
+  const load = files[`./units/${tag}.ts`];
+  if (!load || loaded[tag]) return;
+  loaded[tag] = (await load()).default;
 }
 
 const fill = (pattern: string, unit: string) => pattern.replace("{0}", unit);

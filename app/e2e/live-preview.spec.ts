@@ -1,6 +1,7 @@
 // End to end: the formula being typed stays typeset at every keystroke, with □ for what is still
 // missing, units keep their colour, and opening a formula doesn't move it on the page (#164).
 import { expect, type Page, test } from "@playwright/test";
+import { idle } from "./idle";
 import { classicMath } from "./prefs";
 
 async function blank(page: Page) {
@@ -32,6 +33,18 @@ test("a unit keeps its colour while the line after it is unfinished", async ({ p
   await expect(line.locator(".u", { hasText: "kN" })).toHaveCount(1);
   await page.keyboard.type("/");
   await expect(line.locator(".ph")).toHaveCount(1);
+  await expect(line.locator(".u", { hasText: "kN" })).toHaveCount(1);
+});
+
+test("a unit typed after the line was first worked out is coloured as one", async ({ page }) => {
+  // the in-place editor (the default). The first report, of "q" alone, lists no units; the next
+  // lists kN. Reports are merged into what is shown in place, so the list of units stays the same
+  // list as it gains kN: the editor must still draw it again
+  await blank(page);
+  await page.keyboard.type("q");
+  await idle(page);
+  await page.keyboard.type(":=12 kN");
+  const line = editing(page).locator(".math-line");
   await expect(line.locator(".u", { hasText: "kN" })).toHaveCount(1);
 });
 

@@ -261,6 +261,8 @@ const messages = {
   "share.failed": "Could not make a link: {error}",
   "share.noImages": "Links leave out images. Send the .quirez file to include them.",
   "share.long": "Long link ({k}k characters): some chat apps cut it short.",
+  "share.addressStopped":
+    "The address bar no longer follows this document: it grew too long for a link. Save it as a file to keep your work.",
   "share.damaged": "the link is incomplete or damaged: ask for it again, or for the .quirez file",
 
   // Help ▸ Quire Help

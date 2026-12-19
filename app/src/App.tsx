@@ -7,6 +7,7 @@ import {
   api,
   confirmRestore,
   documentPath,
+  directPdf,
   exportJob,
   guardClose,
   isTauri,
@@ -35,7 +36,7 @@ import {
 import { announce, cyclePanes, fromKeyboard, spoken, spokenNow, toolbarKeys } from "./a11y";
 import { Canvas, clientToDoc, focusCanvas, reveal, zoomCenter, zoomToFit } from "./Canvas";
 import { describeRegion } from "./describe";
-import { type DocxOptions, docxOptions, downloadDocx } from "./docx";
+import type { DocxOptions } from "./docx";
 import { measureAll } from "./Region";
 import { docFontStack, mathFontStack } from "./typography";
 import { CompletionPopup } from "./Completion";
@@ -60,7 +61,8 @@ import { Palette, setPaletteOpen } from "./Palette";
 import { RefPicker, setRefPickerOpen } from "./RefPicker";
 import { openResultPicker, ResultPicker } from "./ResultPicker";
 import { Chevron, Icon } from "./icons";
-import type { Doc, RegionView } from "./types";
+import type { Doc, RegionView, Report } from "./types";
+import { evaluationKey } from "./evalKey";
 import { closeMenu, setMenu } from "./menu";
 import { checks, failing, tableName } from "./checks";
 import { PagePopover } from "./Popover";
@@ -105,8 +107,7 @@ import { installTrace } from "./trace";
 import { installRefs } from "./xref";
 import { setTemplates, TemplatesDialog } from "./TemplatesDialog";
 import { setShareOpen, ShareDialog } from "./ShareDialog";
-import { decodeDoc, docInHash, linkFor } from "./share";
-import { directPdf, pdfInfo, shrinkImages } from "./export";
+import { ADDRESS_LINK_LIMIT, addressLinkStopped, decodeDoc, docInHash, linkFor, setAddressLinkStopped } from "./share";
 import { addRecent, clearRecent, forgetRecent, recentList, syncRecent } from "./recent";
 import { applyTheme, prefs, setPref, setSettingsOpen, withDefaults } from "./settings";
 import { EDITOR_KEYS, shortcutCommand } from "./shortcuts";
@@ -168,11 +169,22 @@ function releaseWaiting() {
   for (const fn of run) fn();
 }
 
+/** The report on screen and the key of the document it is of (evalKey.ts). */
+let shownReport: { key: string; report: Report } | null = null;
+
 const liveReport = latestOnly(
-  () => api.report(unwrap(state.doc)),
-  (report) => {
+  async () => {
+    const doc = unwrap(state.doc);
+    const key = evaluationKey(doc);
+    // an edit that only moved or restyled things leaves the calculation as it was
+    if (shownReport?.key === key && state.report) return shownReport.report;
+    return { key, report: await api.report(doc) };
+  },
+  (answer) => {
     try {
-      showReport(report, true);
+      if (!("key" in answer)) return; // the report already on screen
+      shownReport = answer;
+      showReport(answer.report, true);
     } finally {
       // only the newest request's answer arrives here: the results are now current
       releaseWaiting();
@@ -418,10 +430,20 @@ function keepLinkCurrent() {
         () => state.rev,
         () => {
           clearTimeout(timer);
+          // not on every pause: building the link works the whole document through the engine and a deflate
           timer = setTimeout(async () => {
+            if (addressLinkStopped()) return;
             const link = await linkFor(unwrap(state.doc), location.href, api.storeJson).catch(() => null);
-            if (link) history.replaceState(history.state, "", link);
-          }, 800);
+            if (!link) return;
+            if (link.length > ADDRESS_LINK_LIMIT) {
+              // too long for the address bar: stop following the document, once, and leave the stale
+              // copy out so a reload can't bring back an old version (the Share dialog says why)
+              setAddressLinkStopped(true);
+              history.replaceState(history.state, "", link.replace(/#.*$/, ""));
+              return;
+            }
+            history.replaceState(history.state, "", link);
+          }, 2500);
         },
         { defer: true },
       ),
@@ -486,7 +508,7 @@ async function printLayout(run: () => Promise<unknown>) {
   let restoreImages = () => {};
   try {
     await settle();
-    restoreImages = await shrinkImages(prefs.exportDpi);
+    restoreImages = await (await import("./export")).shrinkImages(prefs.exportDpi);
     await run();
   } finally {
     restoreImages();
@@ -502,6 +524,7 @@ async function exportPdf(target?: string) {
   if (isTauri && !directPdf && !target) return printDocument();
   const path = target ?? (await pickPdfPath(`${docTitle()}.pdf`));
   if (!path) return;
+  const { pdfInfo } = await import("./export");
   await withPrintLayout(async () => {
     if (isTauri)
       await api.exportPdf(path, paperPoints(layout().geom), docTitle(), prefs.compressPhotos, pdfInfo(docTitle()));
@@ -519,6 +542,7 @@ async function exportWord() {
   const name = `${docTitle().replace(/[\\/:*?"<>|]/g, "-")}.docx`;
   const path = isTauri ? await api.pick("docx", name) : null;
   if (isTauri && !path) return;
+  const { docxOptions, downloadDocx } = await import("./docx");
   const taken: { options?: DocxOptions } = {};
   await withPrintLayout(async () => {
     taken.options = await docxOptions(docTitle());

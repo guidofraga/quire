@@ -423,8 +423,8 @@ export default {
   "the argument of {name}": "el argumento de {name}",
   "the base of log": "la base de log",
   "the block has no find line": "el bloque no tiene línea find",
-  "the calculation nests too deeply (more than {MAX_NESTING} levels of calls and operators)":
-    "el cálculo se anida demasiado (más de {MAX_NESTING} niveles de llamadas y operadores)",
+  "the calculation nests too deeply (more than {limit} levels of calls and operators)":
+    "el cálculo se anida demasiado (más de {limit} niveles de llamadas y operadores)",
   "the column": "la columna",
   "the column number": "el número de columna",
   "the columns of sys": "las columnas de sys",
@@ -490,6 +490,8 @@ export default {
   "the plotted expression": "la expresión graficada",
   "the plotted values": "los valores graficados",
   "the plotted values change units across the range": "los valores graficados cambian de unidades a lo largo del rango",
+  "the plots in this document have used up their share of the calculation time: plot fewer points, or fewer or simpler plots":
+    "los gráficos de este documento han agotado su parte del tiempo de cálculo: trace menos puntos, o menos gráficos o más sencillos",
   "the point to interpolate at": "el punto donde interpolar",
   "the powers of the units in this result are too large to keep exactly":
     "las potencias de las unidades de este resultado son demasiado grandes para conservarse con exactitud",

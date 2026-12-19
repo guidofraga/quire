@@ -111,7 +111,7 @@ fn judge(reference: &str, input: &MathInput, outcome: &Outcome, ws: &Worksheet) 
                 Expr::Matrix(rows) => rows.iter().flatten().map(Some).collect(),
                 _ => Vec::new(),
             };
-            for (k, (x, y)) in a.data.iter().zip(&b.data).enumerate() {
+            for (k, (x, y)) in a.data.iter().zip(b.data.iter()).enumerate() {
                 let same = match (x, y) {
                     (Value::Num(p), Value::Num(q)) => {
                         let wider = shown.get(k).copied().flatten().and_then(|e| literal_tolerance(e, q.v));
@@ -174,7 +174,7 @@ fn same_numbers(a: &Value, b: &Value) -> bool {
         (Value::Matrix(p), Value::Matrix(q)) => {
             p.rows == q.rows
                 && p.cols == q.cols
-                && p.data.iter().zip(&q.data).all(|(x, y)| same_numbers(x, y))
+                && p.data.iter().zip(q.data.iter()).all(|(x, y)| same_numbers(x, y))
         }
         (x, y) => x == y,
     }

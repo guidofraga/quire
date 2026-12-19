@@ -195,7 +195,7 @@ fn concat_blocks(name: &str, args: &[Value], vertical: bool) -> Result<Value> {
             bail!("{name}: all blocks need the same number of columns");
         }
         let rows = blocks.iter().map(|b| b.rows).sum();
-        let data = blocks.into_iter().flat_map(|b| b.data).collect();
+        let data = blocks.into_iter().flat_map(|b| b.data.iter().cloned().collect::<Vec<_>>()).collect();
         return Ok(Value::Matrix(Matrix::new(rows, cols, data)));
     }
     if blocks.iter().any(|b| b.rows != first.rows) {
@@ -459,7 +459,7 @@ pub(crate) fn vector(name: &str, v: &Value) -> Result<Vector> {
     }
     let mut dim = None;
     let mut out = Vec::with_capacity(m.data.len());
-    for x in &m.data {
+    for x in m.data.iter() {
         let q = x.as_num(&format!("an element of the {name} vector"))?;
         match dim {
             None => dim = Some(q.dim),

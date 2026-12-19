@@ -125,7 +125,7 @@ fn rank(args: &[Value]) -> Result<Value> {
     let work = (rows as u64).saturating_mul(cols as u64).saturating_mul(rows.min(cols) as u64);
     crate::budget::charge(work, 64)?;
     let mut a = Vec::with_capacity(m.data.len());
-    for v in &m.data {
+    for v in m.data.iter() {
         a.push(v.as_num("an element of rank's matrix")?.v);
     }
     for row in a.chunks_mut(cols.max(1)) {

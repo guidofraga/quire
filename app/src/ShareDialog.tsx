@@ -4,7 +4,7 @@ import { createResource, createSignal, onCleanup, onMount, Show } from "solid-js
 import { unwrap } from "solid-js/store";
 import { useModal } from "./a11y";
 import { api, isTauri } from "./api";
-import { hasImages, linkFor, WEB_URL } from "./share";
+import { addressLinkStopped, hasImages, linkFor, WEB_URL } from "./share";
 import { commitEditing, localized, state } from "./store";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -97,6 +97,9 @@ function Dialog() {
           </Show>
           <Show when={hasImages(doc)}>
             <p class="share-note">{t("share.noImages")}</p>
+          </Show>
+          <Show when={addressLinkStopped()}>
+            <p class="share-note">{t("share.addressStopped")}</p>
           </Show>
           <Show when={(link()?.length ?? 0) > LONG_LINK}>
             <p class="share-note">{t("share.long", { k: Math.round((link()?.length ?? 0) / 1000) })}</p>

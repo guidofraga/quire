@@ -2,15 +2,11 @@
 // at whatever resolution they were pasted in, and the PDF learns the document's details,
 // headings and link targets from the page view.
 
-import { isLinux, isMac, isTauri } from "./api";
+import { directPdf, isMac } from "./api";
 import { layout, localized, type Placed, state } from "./store";
 import type { Doc, Localized } from "./types";
 
-/**
- * The desktop app writes the PDF itself on macOS and Linux. Windows (and the browser)
- * save it from the system print dialog ("Save as PDF").
- */
-export const directPdf = isTauri && (isMac || isLinux);
+export { directPdf };
 
 async function encode(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob | null> {
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));

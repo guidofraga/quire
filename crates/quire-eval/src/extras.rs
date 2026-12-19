@@ -208,7 +208,7 @@ fn cumsum(args: &[Value]) -> Result<Value> {
     }
     let mut out = Vec::with_capacity(m.data.len());
     let mut acc: Option<Value> = None;
-    for v in &m.data {
+    for v in m.data.iter() {
         let next = match &acc {
             None => v.clone(),
             Some(a) => arith(BinaryOp::Add, a, v)?,

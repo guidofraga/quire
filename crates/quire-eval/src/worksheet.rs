@@ -4,6 +4,7 @@ use std::rc::Rc;
 use quire_ast::{Expr, parse, print};
 use quire_units::{Unit, UnitRegistry};
 
+use crate::budget;
 use crate::choice::{ChoiceInput, ChoiceOutcome, ChoiceSource};
 use crate::error::{EvalError, Result, bail};
 use crate::format::{DisplaySettings, DisplaySpec, WorkingUnit, format_value_in};
@@ -400,6 +401,8 @@ pub struct Worksheet {
     table_cells: HashMap<String, Vec<Vec<Option<String>>>>,
     /// Spreadsheets carried in the document, read by `importData`.
     data: Rc<crate::data::DataFiles>,
+    /// Steps the plots of this worksheet may still take, all together (see [`budget::MAX_PLOT_STEPS`]).
+    plot_steps: u64,
 }
 
 impl Worksheet {
@@ -414,7 +417,15 @@ impl Worksheet {
             definers: Default::default(),
             table_cells: Default::default(),
             data: Rc::default(),
+            plot_steps: budget::MAX_PLOT_STEPS,
         }
+    }
+
+    /// Lets the plots take `steps` steps together instead of [`budget::MAX_PLOT_STEPS`].
+    #[cfg(test)]
+    pub(crate) fn with_plot_budget(mut self, steps: u64) -> Self {
+        self.plot_steps = steps;
+        self
     }
 
     /// The spreadsheets carried in the document, read by `importData`.
@@ -1087,10 +1098,45 @@ impl Worksheet {
         out
     }
 
+    /// A plot, within what is left of the worksheet's plot budget: every plot has its own limit
+    /// of [`budget::MAX_STEPS`] too, but together they may take [`budget::MAX_PLOT_STEPS`].
     fn step_plot(&mut self, r: &MathInput, p: &PlotInput) -> Outcome {
+        const SHARED: &str = "the plots in this document have used up their share of the calculation time: plot fewer points, or fewer or simpler plots";
+        if self.plot_steps == 0 {
+            let mut out = Outcome::new(&r.id);
+            out.error = Some(SHARED.to_string());
+            return out;
+        }
+        let allowed = self.plot_steps.min(budget::MAX_STEPS);
+        let before = budget::spent();
+        let mut out = self.step_plot_within(r, p, allowed);
+        let used = budget::spent().saturating_sub(before);
+        self.plot_steps = self.plot_steps.saturating_sub(used);
+        // the plot stopped at the shared limit, not at its own: say which
+        if allowed < budget::MAX_STEPS && used >= allowed {
+            let shared = |e: &mut String| {
+                if budget::is_stop(e) {
+                    *e = SHARED.to_string();
+                }
+            };
+            out.error.iter_mut().for_each(shared);
+            for series in
+                out.plot.iter_mut().flat_map(|p| p.series.iter_mut().chain(p.frames.iter_mut().flatten()))
+            {
+                series.error.iter_mut().for_each(shared);
+            }
+            if let Some(three) = out.plot.as_mut().and_then(|p| p.three.as_mut()) {
+                three.series.iter_mut().for_each(|s| s.error.iter_mut().for_each(shared));
+            }
+        }
+        out
+    }
+
+    fn step_plot_within(&mut self, r: &MathInput, p: &PlotInput, allowed: u64) -> Outcome {
         let mut out = Outcome::new(&r.id);
         let globals = Rc::clone(&self.globals);
         let mut interp = Interp::new(&self.units)
+            .with_step_limit(allowed)
             .with_marked_units(self.settings.marked_units)
             .with_data(Rc::clone(&self.data));
         if let Some(t) = &p.three {
@@ -1279,7 +1325,7 @@ impl Worksheet {
                     Target::Each(ns) => {
                         out.defines = Some(ns.join(", "));
                         let parts: Vec<Value> = match &v {
-                            Value::Matrix(m) => m.data.clone(),
+                            Value::Matrix(m) => m.data.to_vec(),
                             one => vec![one.clone()],
                         };
                         for (n, part) in ns.iter().zip(parts) {
@@ -1658,7 +1704,7 @@ impl Worksheet {
         for (i, (e, v)) in idx.iter().zip(values).enumerate() {
             match (e, v) {
                 (Expr::Ident(n), Value::Matrix(m)) => {
-                    lists.push(m.data.clone());
+                    lists.push(m.data.to_vec());
                     vector_names.push((i, n.clone()));
                 }
                 (_, Value::Matrix(_)) => bail!("a vector index must be a name, like k"),
