@@ -354,6 +354,25 @@ fn the_pdf_is_printed_at_the_page_views_size() -> TestResult {
     let exported = (export(&one, "scale-one"), export(&two, "scale-two"));
     std::fs::remove_dir_all(&dir).ok();
     let (one, two) = (exported.0?, exported.1?);
+    // how Quartz placed the page: the first transforms and clips on page 1, with --nocapture
+    if let Some(&p1) = two.get_pages().get(&1) {
+        let ops = lopdf::content::Content::decode(&two.get_page_content(p1))
+            .map(|c| c.operations)
+            .unwrap_or_default();
+        let placing: Vec<String> = ops
+            .iter()
+            .filter(|o| matches!(o.operator.as_str(), "cm" | "re" | "W" | "q" | "Q"))
+            .take(14)
+            .map(|o| {
+                format!(
+                    "{} {:?}",
+                    o.operator,
+                    o.operands.iter().map(|x| x.as_float().unwrap_or(0.0)).collect::<Vec<_>>()
+                )
+            })
+            .collect();
+        eprintln!("placing: {placing:?}");
+    }
 
     // a page of content prints as one page, two as two: no foot of a page spills over
     assert_eq!(one.get_pages().len(), 1, "a one-page document:{}", describe(&one));
