@@ -110,7 +110,7 @@ function Panel(props: { id: string }) {
         <div
           ref={el}
           class="plot-popover insp-body"
-          role="dialog"
+          role="group"
           aria-label={is3d() ? t("inspector.kind.plot3d") : t("plot.plot")}
           style={{ visibility: "hidden" }}
         >

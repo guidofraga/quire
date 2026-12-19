@@ -60,11 +60,16 @@ export async function checkForUpdates(manual = false) {
 /** The banner: what is new, Update (download, install, restart) or Later. */
 export function UpdateBanner(props: { beforeRestart: () => Promise<boolean> }) {
   const [busy, setBusy] = createSignal<string | null>(null);
+  // what a screen reader hears: the start, 25 / 50 / 75 %, and the end, not every percent
+  const [spoken, setSpoken] = createSignal("");
+  let lastQuarter = 0;
   const update = async () => {
     const a = available();
     if (!a || busy()) return;
     // busy from the first click, so a second click can't start a second install while the user is asked
     setBusy(t("updates.preparing"));
+    setSpoken(t("updates.preparing"));
+    lastQuarter = 0;
     try {
       // installing restarts Quire: unsaved work is saved or deliberately discarded first
       if (!(await props.beforeRestart())) {
@@ -72,14 +77,18 @@ export function UpdateBanner(props: { beforeRestart: () => Promise<boolean> }) {
         return;
       }
       setBusy(t("updates.downloading"));
-      await a.install((done, total) =>
-        setBusy(
-          total
-            ? t("updates.downloadingPercent", { percent: Math.round((done / total) * 100) })
-            : t("updates.downloading"),
-        ),
-      );
+      setSpoken(t("updates.downloading"));
+      await a.install((done, total) => {
+        const percent = total ? Math.round((done / total) * 100) : 0;
+        setBusy(total ? t("updates.downloadingPercent", { percent }) : t("updates.downloading"));
+        const quarter = Math.floor(percent / 25);
+        if (total && quarter > lastQuarter && quarter < 4) {
+          lastQuarter = quarter;
+          setSpoken(t("updates.downloadingPercent", { percent: quarter * 25 }));
+        }
+      });
       setBusy(t("updates.restarting"));
+      setSpoken(t("updates.restarting"));
       const { relaunch } = await import("@tauri-apps/plugin-process");
       await relaunch();
     } catch (e) {
@@ -89,7 +98,10 @@ export function UpdateBanner(props: { beforeRestart: () => Promise<boolean> }) {
   };
   return (
     <Show when={available() && !dismissed()}>
-      <div class="update-banner" role="status">
+      <div class="update-banner">
+        <div class="sr-only" role="status">
+          {spoken()}
+        </div>
         <div class="update-row">
           <span class="update-text">
             <strong>{`Quire ${available()!.version}`}</strong> {t("updates.isAvailable")}
@@ -105,7 +117,13 @@ export function UpdateBanner(props: { beforeRestart: () => Promise<boolean> }) {
           >
             {t("updates.whatsNew")}
           </button>
-          <button class="btn primary" disabled={!!busy()} onClick={() => void update()}>
+          <button
+            class="btn primary"
+            disabled={!!busy()}
+            // the percent changes often: a reader hears the milestones from the status above
+            aria-label={busy() ? t("updates.install") : undefined}
+            onClick={() => void update()}
+          >
             {busy() ?? t("updates.install")}
           </button>
           <Show when={!busy()}>

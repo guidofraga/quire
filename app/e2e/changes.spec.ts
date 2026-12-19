@@ -53,3 +53,18 @@ test("the flash can be turned off in Settings", async ({ page }) => {
   await expect(page.locator(".region.changed")).toHaveCount(0);
   await expect(page.locator(".toast")).toHaveCount(0);
 });
+
+test("a notice has a Close button the keyboard reaches, and stays while it has focus", async ({ page }) => {
+  await lines(page, "L := 6 m", "M := L*9 kN =");
+  await expect(page.locator(".region.math")).toHaveCount(2);
+  await edit(page, 0, "L := 8 m");
+  const toast = page.locator(".toast");
+  await expect(toast).toHaveText("L changed, 1 result updated");
+  const close = toast.getByRole("button", { name: "Close" });
+  await close.focus();
+  // past its 4 s: still there, because focus is on it
+  await page.waitForTimeout(4500);
+  await expect(toast).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(toast).toBeHidden();
+});
