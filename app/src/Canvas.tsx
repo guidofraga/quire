@@ -250,7 +250,9 @@ const zoomKeepsCoordinates = (() => {
 
 function sceneStyle(): Record<string, string> {
   const { x, y, zoom } = state.view;
-  if (state.printing) return { transform: `translate(${x}px, ${y}px) scale(${zoom})` };
+  // printed where the page is, not where the view was panned to: some WebKit builds (macOS 26) keep
+  // an inline transform in print despite the print stylesheet's `transform: none`
+  if (state.printing) return {};
   if (zoomKeepsCoordinates && zoom >= 1)
     return { transform: `translate(${x / zoom}px, ${y / zoom}px)`, zoom: String(zoom), "will-change": "transform" };
   return { transform: `translate(${x}px, ${y}px) scale(${zoom})`, "will-change": "transform" };
