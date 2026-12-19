@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { documentJson, entries, entry, zip } from "./bundle";
+import { idle } from "./idle";
 
 let dir: string;
 
@@ -209,8 +210,8 @@ test("lines pasted just before another note opens don't edit that note", async (
   await page.getByRole("treeitem", { name: "Two" }).click();
   await expect(page.locator(".note-title")).toContainText("Two");
   release();
-  // the paste settles within 120 frames; give it that, and the autosave after it
-  await page.waitForTimeout(3000);
+  // the paste has settled (its results are in) and the autosave after it has run
+  await idle(page);
   expect(writes.filter((w) => w.includes("Two.quire"))).toEqual([]);
   expect(saved(join(book, "One.quire"))).toMatch(/M ?:=/);
 });

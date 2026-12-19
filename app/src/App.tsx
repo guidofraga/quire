@@ -94,6 +94,8 @@ import {
   Sidebar,
   SidebarToggle,
 } from "./Sidebar";
+import { busyWhile, idle } from "./idle";
+import { downloadBlob } from "./downloadBlob";
 import { latestOnly } from "./latest";
 import { focusedTextField, keepBackspaceFromHistory, selectInField } from "./fieldKeys";
 import { keepRecovery } from "./recovery";
@@ -186,6 +188,7 @@ const liveReport = latestOnly(
 
 trackEvaluation(liveReport.pending);
 trackReports(liveReport.pending);
+busyWhile(liveReport.pending);
 
 /** Run `fn` once the results on screen are those of the document as it is now. */
 function afterEvaluation(fn: () => void) {
@@ -388,13 +391,10 @@ async function download() {
   const rev = state.rev;
   try {
     const bytes = Uint8Array.from(atob(await api.saveBytes(unwrap(state.doc))), (c) => c.charCodeAt(0));
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
-    a.download = `${fileName(null).replace(/[\\/:*?"<>|]/g, "-")}.quirez`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    const name = `${fileName(null).replace(/[\\/:*?"<>|]/g, "-")}.quirez`;
+    downloadBlob(new Blob([bytes], { type: "application/zip" }), name);
     markSaved(rev);
-    flash(t("app.downloaded", { name: a.download }));
+    flash(t("app.downloaded", { name }));
   } catch (e) {
     flash(t("errors.save", { error: (e as Error).message }));
   }
@@ -1048,7 +1048,7 @@ function browserShortcuts(e: KeyboardEvent) {
   runCommand(id);
 }
 
-if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__quire = { state, layout, runCommand };
+if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__quire = { state, layout, runCommand, idle };
 
 /** What a screen reader hears without asking: messages, new errors, regions selected from the keyboard. */
 function speakChanges() {

@@ -242,6 +242,23 @@ const RETRY_DELAY = 2000;
 const RETRIES = 4;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saving: Promise<void> = Promise.resolve();
+let writes = 0;
+
+function clearSave() {
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+}
+
+function armSave(delay: number) {
+  clearSave();
+  saveTimer = setTimeout(() => {
+    saveTimer = undefined;
+    void flushSave();
+  }, delay);
+}
+
+/** Whether a save is waiting for its moment or being written (for tests: see idle.ts). */
+export const autosaveBusy = () => saveTimer !== undefined || writes > 0;
 let retries = 0;
 /** The note or section being moved to the Trash right now; nothing may write it back meanwhile. */
 let leaving: string[] = [];
@@ -280,7 +297,7 @@ async function holding<T>(rels: string[], change: () => Promise<T>): Promise<T> 
 /** Save the current note now if it has changes; resolves once it is on disk. `explicit`: asked for
  *  (⌘S), so a question left unanswered is asked again. */
 export function flushSave(explicit = false): Promise<void> {
-  clearTimeout(saveTimer);
+  clearSave();
   const rel = nb.current;
   const path = state.path;
   if (!rel || !path || !state.dirty || isHeld(rel)) return saving;
@@ -290,6 +307,7 @@ export function flushSave(explicit = false): Promise<void> {
   // the title lives in the file name; the document carries it for headers and PDFs
   const doc: Doc = { ...structuredClone(unwrap(state.doc)) };
   doc.meta = { ...doc.meta, title: titleOf(rel) };
+  writes++;
   saving = saving
     .then(async () => {
       // this may have waited behind a slow save, or a rename: if the note is not where it was, or
@@ -314,9 +332,12 @@ export function flushSave(explicit = false): Promise<void> {
       // a drive that was busy or away for a moment: the note is still Edited, so try again
       // rather than wait for the next edit
       if (retries < RETRIES && state.path === path) {
-        clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => void flushSave(), RETRY_DELAY * 2 ** retries++);
+        clearSave();
+        armSave(RETRY_DELAY * 2 ** retries++);
       }
+    })
+    .finally(() => {
+      writes--;
     });
   return saving;
 }
@@ -343,8 +364,8 @@ export function installAutosave() {
           if (!nb.current || !state.dirty || isHeld(nb.current)) return;
           // an edit's own save may be tried again as often as the first
           retries = 0;
-          clearTimeout(saveTimer);
-          saveTimer = setTimeout(() => void flushSave(), SAVE_DELAY);
+          clearSave();
+          armSave(SAVE_DELAY);
         },
       ),
     ),
@@ -806,7 +827,7 @@ async function trashNow(rels: string[]): Promise<(() => Promise<unknown>) | unde
   leaving = items;
   let unsaved = false;
   if (holdsCurrent) {
-    clearTimeout(saveTimer);
+    clearSave();
     await saving;
     unsaved = state.dirty;
     setState({ dirty: false });

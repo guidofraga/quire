@@ -1673,6 +1673,9 @@ export function releaseErrors() {
   if (latest) showReport(latest);
 }
 
+/** Whether errors are still held back for a pause in typing (for tests: see idle.ts). */
+export const isTyping = () => typing;
+
 /** Typing in progress (an editor that writes the document itself, as a solve block's lines do). */
 export function noteTyping() {
   typed();

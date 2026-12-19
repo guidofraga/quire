@@ -43,3 +43,26 @@ test("the toolbar's checks menu names each check by its note, failing ones first
   await expect(rows.filter({ hasText: "total deflection" })).toHaveCount(1);
   await expect(rows.filter({ hasText: "bending, 6.2.5(1)" })).toHaveCount(1);
 });
+
+test("Document Settings can show how much of its limit each check uses, next to its badge", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /Blank document/ }).click();
+  await page.mouse.click(700, 250);
+  await typeLines(page, "M := 50 kN*m", "M <= 60 kN*m", "M <= 40 kN*m");
+  await expect(regions(page)).toHaveCount(3);
+  const utilisation = page.locator(".check-badge .utilisation");
+  await expect(utilisation).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Alt+,");
+  const box = page.getByRole("checkbox", { name: /Show how much of its limit each check uses/ });
+  await box.check();
+  await page.keyboard.press("Escape");
+  // 50/60 passes at 83%, 50/40 fails at 125%
+  await expect(regions(page).nth(1).locator(".check-badge")).toContainText("83%");
+  await expect(regions(page).nth(2).locator(".check-badge")).toContainText("125%");
+  await expect(utilisation).toHaveCount(2);
+  // and it is the document's setting: turned off again, the percentages go
+  await page.keyboard.press("ControlOrMeta+Alt+,");
+  await box.uncheck();
+  await page.keyboard.press("Escape");
+  await expect(utilisation).toHaveCount(0);
+});
