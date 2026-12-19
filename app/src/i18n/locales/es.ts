@@ -331,6 +331,8 @@ export default {
       "en una tabla: inicio o fin de la fila, una página arriba o abajo, al borde de los datos (con Mayús: ampliar)",
     "help.keys.inspector": "inspector",
     "help.keys.pdf": "exportar como PDF",
+    "help.keys.image": "insertar una imagen",
+    "help.keys.print": "imprimir",
     "help.keys.move.keys": "Flechas, ⇧Flechas",
     "help.keys.move": "mover la selección o la cruz roja",
     "help.keys.resize.keys": "{mod}Flechas, {shift}{mod}Flechas",

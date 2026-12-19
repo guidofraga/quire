@@ -104,7 +104,7 @@ const COMMANDS: Command[] = [
     ["toggle_sidebar", "command.toggle_sidebar", `${mod}\\`, "sidebar"],
   ]),
   ...area("Help", [
-    ["help", "native.help", isMac ? "⌘?" : "F1", "help"],
+    ["help", "native.help", isMac ? "⇧⌘/" : "F1", "help"],
     ["welcome", "command.welcome", "", "home"],
     ["check_updates", "native.check_updates", "", "update"],
   ]),

@@ -321,6 +321,8 @@ export default {
       "em uma tabela: início ou fim da linha, uma página acima ou abaixo, até a borda dos dados (com Shift: estender)",
     "help.keys.inspector": "inspetor",
     "help.keys.pdf": "exportar como PDF",
+    "help.keys.image": "inserir uma imagem",
+    "help.keys.print": "imprimir",
     "help.keys.move.keys": "Setas, ⇧Setas",
     "help.keys.move": "move a seleção ou a cruz vermelha",
     "help.keys.resize.keys": "{mod}Setas, {shift}{mod}Setas",
