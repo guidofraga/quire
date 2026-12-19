@@ -23,11 +23,14 @@ import {
   walk,
 } from "./notebook";
 import { unwrap } from "solid-js/store";
+import { conflict, setConflict } from "./disk";
 import { loadDoc, state, updateRegion } from "./store";
 
 const api = vi.hoisted(() => ({
   open: vi.fn((_path: string): Promise<unknown> => Promise.resolve(null)),
-  save: vi.fn((_path: string, _doc: unknown, _from: string | null) => Promise.resolve(null)),
+  save: vi.fn((_path: string, _doc: unknown, _from: string | null, _expect?: string | null) =>
+    Promise.resolve({ stamp: null as string | null, warnings: [] as string[], conflict: false }),
+  ),
   notebook: vi.fn((_op: string, _args: Record<string, unknown>): Promise<unknown> => Promise.resolve(null)),
 }));
 vi.mock("./api", () => ({ api, DOC_EXT: "quirez" }));
@@ -144,11 +147,17 @@ describe("trashing a note", () => {
     api.notebook.mockImplementation((op) =>
       op === "trash" ? Promise.reject(new Error("no Trash on this drive")) : Promise.resolve(listing),
     );
+    // the write stays out until the test lets it land, so "still marked" is not a race
+    const write = held<typeof saved>();
+    api.save.mockImplementationOnce(write.ask);
     await trashItem(rel);
     expect(state.dirty).toBe(true);
     await vi.waitFor(() =>
-      expect(api.save).toHaveBeenCalledWith("/nb/Syllabus.quire", expect.anything(), "/nb/Syllabus.quire"),
+      expect(api.save).toHaveBeenCalledWith("/nb/Syllabus.quire", expect.anything(), "/nb/Syllabus.quire", null),
     );
+    expect(state.dirty).toBe(true);
+    write.answer(0, saved);
+    await vi.waitFor(() => expect(state.dirty).toBe(false));
   });
 });
 
@@ -163,6 +172,9 @@ function held<T>() {
     });
   return { ask, answer: (i: number, v: T) => waiting[i](v), fail: (i: number, e: Error) => fails[i](e) };
 }
+
+const saved = { stamp: null as string | null, warnings: [] as string[], conflict: false };
+const opened = (doc: unknown) => ({ doc, stamp: null as string | null, warnings: [] as string[] });
 
 const note = (expr: string) => ({
   format: "quire/1",
@@ -184,9 +196,9 @@ describe("opening notes", () => {
     const first = openNote("Syllabus.quire");
     const second = openNote("Mechanics/Kinematics.quirez");
     await vi.waitFor(() => expect(api.open).toHaveBeenCalledTimes(2));
-    reads.answer(1, note("kinematics"));
+    reads.answer(1, opened(note("kinematics")));
     await second;
-    reads.answer(0, note("syllabus"));
+    reads.answer(0, opened(note("syllabus")));
     await first;
     expect(nb.current).toBe("Mechanics/Kinematics.quirez");
     expect(state.path).toBe("/nb/Mechanics/Kinematics.quirez");
@@ -197,7 +209,7 @@ describe("opening notes", () => {
   it("saves what was typed in the note while the next one was being read", async () => {
     book("/nb");
     setNb("current", null);
-    api.open.mockResolvedValueOnce(note("x := 1"));
+    api.open.mockResolvedValueOnce(opened(note("x := 1")));
     await openNote("Syllabus.quire");
     api.save.mockClear();
     const reads = held<unknown>();
@@ -205,7 +217,7 @@ describe("opening notes", () => {
     const opening = openNote("Mechanics/Kinematics.quirez");
     await vi.waitFor(() => expect(api.open).toHaveBeenCalled());
     updateRegion("a", { expr: "x := 2" });
-    reads.answer(0, note("kinematics"));
+    reads.answer(0, opened(note("kinematics")));
     await opening;
     expect(state.doc.regions[0].expr).toBe("kinematics");
     const written = api.save.mock.calls.find(([path]) => path === "/nb/Syllabus.quire")?.[1] as {
@@ -230,7 +242,7 @@ describe("a note that could not be saved", () => {
       expect(api.save).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(2000);
       expect(api.save).toHaveBeenCalledTimes(2);
-      api.save.mockResolvedValue(null);
+      api.save.mockResolvedValue(saved);
       await vi.advanceTimersByTimeAsync(4000);
       expect(api.save).toHaveBeenCalledTimes(3);
       expect(state.dirty).toBe(false);
@@ -244,7 +256,7 @@ describe("a note that could not be saved", () => {
     } finally {
       vi.useRealTimers();
       api.save.mockReset();
-      api.save.mockResolvedValue(null);
+      api.save.mockResolvedValue(saved);
       setNb("current", null);
     }
   });
@@ -329,5 +341,122 @@ describe("the format of a new note", () => {
     expect(noteExt()).toBe("quirez");
     withNotes("Intro.quire", "Forces.quire");
     expect(noteExt()).toBe("quire");
+  });
+});
+
+describe("edits made while the open note is being renamed", () => {
+  /** The open note "Syllabus" with an edit not yet saved, and a rename the test lets finish. */
+  async function renaming() {
+    book("/nb");
+    const listing = structuredClone(unwrap(nb.book)) as { children: { rel: string; name: string }[] };
+    listing.children[1] = { ...listing.children[1], rel: "Renamed.quire", name: "Renamed" };
+    const rename_ = held<string>();
+    api.notebook.mockReset();
+    api.notebook.mockImplementation((op) => (op === "rename" ? rename_.ask() : Promise.resolve(listing)));
+    api.save.mockReset();
+    api.save.mockResolvedValue(saved);
+    setNb("current", "Syllabus.quire");
+    loadDoc(note("x := 1") as never, "/nb/Syllabus.quire");
+    const done = rename("Syllabus.quire", "Renamed");
+    await vi.waitFor(() => expect(api.notebook.mock.calls.some(([op]) => op === "rename")).toBe(true));
+    return { done, rename_ };
+  }
+
+  it("are not written to the old path, which would make a second copy, but to the new one", async () => {
+    const { done, rename_ } = await renaming();
+    updateRegion("a", { expr: "x := 2" });
+    // autosave, a blur, a search: every way a save can be asked for while the disk is renaming
+    await flushSave();
+    await flushSave();
+    expect(api.save).not.toHaveBeenCalled();
+    rename_.answer(0, "Renamed.quire");
+    await done;
+    await flushSave();
+    expect(api.save.mock.calls.map(([path]) => path)).toEqual(["/nb/Renamed.quire"]);
+    expect((api.save.mock.calls[0][1] as { regions: { expr: string }[] }).regions[0].expr).toBe("x := 2");
+    expect(state.dirty).toBe(false);
+  });
+
+  it("what was typed before the rename, behind a slow save, goes to the old file first, then nothing writes it again", async () => {
+    book("/nb");
+    const listing = structuredClone(unwrap(nb.book)) as { children: { rel: string; name: string }[] };
+    listing.children[1] = { ...listing.children[1], rel: "Renamed.quire", name: "Renamed" };
+    const rename_ = held<string>();
+    const slow = held<typeof saved>();
+    api.notebook.mockReset();
+    api.notebook.mockImplementation((op) => (op === "rename" ? rename_.ask() : Promise.resolve(listing)));
+    api.save.mockReset();
+    api.save.mockImplementationOnce(slow.ask);
+    api.save.mockResolvedValue(saved);
+    setNb("current", "Syllabus.quire");
+    loadDoc(note("x := 1") as never, "/nb/Syllabus.quire");
+    updateRegion("a", { expr: "x := 2" });
+    const first = flushSave();
+    await vi.waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    // typed while that save is slow; its own save waits behind it, and so does the rename
+    updateRegion("a", { expr: "x := 3" });
+    void flushSave();
+    const done = rename("Syllabus.quire", "Renamed");
+    slow.answer(0, saved);
+    await first;
+    await vi.waitFor(() => expect(api.notebook.mock.calls.some(([op]) => op === "rename")).toBe(true));
+    // the rename is under way: the note's newest text is already in the old file
+    const before = api.save.mock.calls.length;
+    expect((api.save.mock.calls.at(-1)![1] as { regions: { expr: string }[] }).regions[0].expr).toBe("x := 3");
+    updateRegion("a", { expr: "x := 4" });
+    await flushSave();
+    expect(api.save).toHaveBeenCalledTimes(before);
+    rename_.answer(0, "Renamed.quire");
+    await done;
+    await flushSave();
+    const paths = api.save.mock.calls.map(([path]) => path);
+    expect(paths.slice(0, before).every((p) => p === "/nb/Syllabus.quire")).toBe(true);
+    expect(paths.slice(before)).toEqual(["/nb/Renamed.quire"]);
+    expect(state.dirty).toBe(false);
+  });
+});
+
+describe("a note whose file changed on disk", () => {
+  const changed = { stamp: "new", warnings: [] as string[], conflict: true };
+
+  async function dirtyNote() {
+    book("/nb");
+    api.save.mockReset();
+    api.save.mockResolvedValueOnce(changed);
+    api.save.mockResolvedValue(saved);
+    setNb("current", "Syllabus.quire");
+    loadDoc(note("x := 1") as never, "/nb/Syllabus.quire");
+    updateRegion("a", { expr: "x := 2" });
+  }
+
+  it("is not written over: the person is asked, and 'keep mine' writes it", async () => {
+    await dirtyNote();
+    const saving = flushSave();
+    await vi.waitFor(() => expect(conflict()).not.toBeNull());
+    expect(api.save).toHaveBeenCalledTimes(1);
+    expect(state.dirty).toBe(true);
+    conflict()!.answer("keep");
+    await saving;
+    expect(api.save).toHaveBeenCalledTimes(2);
+    // the second asks for no check: the person chose
+    expect(api.save.mock.calls[1][3]).toBeNull();
+    expect(state.dirty).toBe(false);
+  });
+
+  it("stays unsaved and is left alone by autosave when the question is walked away from", async () => {
+    await dirtyNote();
+    const saving = flushSave();
+    await vi.waitFor(() => expect(conflict()).not.toBeNull());
+    conflict()!.answer("cancel");
+    await saving;
+    expect(state.dirty).toBe(true);
+    await flushSave();
+    expect(api.save).toHaveBeenCalledTimes(1);
+    // Save asks again
+    const again = flushSave(true);
+    await vi.waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
+    await again;
+    expect(state.dirty).toBe(false);
+    setConflict(null);
   });
 });

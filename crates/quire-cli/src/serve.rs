@@ -28,12 +28,21 @@ fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
             let doc = body.get("doc").ok_or("missing \"doc\"")?;
             serde_json::to_value(quire_service::report(doc).map_err(err)?).map_err(|e| e.to_string())
         }
-        "open_document" => quire_service::open_for_editor(Path::new(arg(body, "path")?)).map_err(err),
+        "open_document" => {
+            let opened =
+                quire_service::open_for_editor_reporting(Path::new(arg(body, "path")?)).map_err(err)?;
+            serde_json::to_value(opened).map_err(|e| e.to_string())
+        }
         "save_document" => {
             let doc = body.get("doc").ok_or("missing \"doc\"")?;
             let from = body.get("from").and_then(Json::as_str).map(Path::new);
-            quire_service::save(Path::new(arg(body, "path")?), doc, from).map_err(err)?;
-            Ok(Json::Null)
+            let expect = body.get("expect").and_then(Json::as_str);
+            let saved =
+                quire_service::save_checked(Path::new(arg(body, "path")?), doc, from, expect).map_err(err)?;
+            serde_json::to_value(saved).map_err(|e| e.to_string())
+        }
+        "file_stamp" => {
+            Ok(quire_service::file_stamp(Path::new(arg(body, "path")?)).map_or(Json::Null, Json::String))
         }
         "read_asset" => quire_service::read_asset(Path::new(arg(body, "bundle")?), arg(body, "src")?)
             .map(Json::String)

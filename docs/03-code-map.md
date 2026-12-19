@@ -43,7 +43,7 @@ Three rules hold the layers apart:
 
 A whole document re-evaluates in well under a millisecond, so there is no incremental evaluation and no cache to keep in sync.
 
-Saving is the same path in reverse: `api.save` → `quire_service::save`, which writes canonical JSON (`canonical.rs`) and moves staged images into the bundle (`assets.rs`). In a notebook, `notebook.ts` saves by itself (`flushSave`, `installAutosave`).
+Saving is the same path in reverse: `api.save` → `quire_service::save`, which writes canonical JSON (`canonical.rs`) and moves staged images into the bundle (`assets.rs`). In a notebook, `notebook.ts` saves by itself (`flushSave`, `installAutosave`); renames, moves and copies of the open note hold autosave while the disk works (`holding`) and the edits made meanwhile are saved to the new path afterwards. `open_document` returns `{ doc, stamp, warnings }` and `save_document` `{ stamp, warnings, conflict }` (`quire_service::open_for_editor_reporting`, `save_checked`); a save that finds the file changed on disk writes nothing (`disk.ts`, `DiskDialogs.tsx`).
 
 ## 3. Engine crates
 
@@ -122,7 +122,8 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `types.ts` | TypeScript mirrors of the document JSON and of `quire-service`'s report. |
 | `settings.ts`, `recent.ts` | App preferences and Open Recent, in `localStorage`. |
 | `i18n/` | The interface's language (#11): `index.ts` (`t()`, plurals and values, the current `locale()` from Settings ▸ General ▸ Language or the system, `formatNumber`/`formatDate`), `locales/en.ts` (every message, by key) and one file per other language (`pt-BR.ts`), `types.ts` (the catalog's shape: a key English lacks is a type error). `i18n.test.ts` checks every language against English and the native menu's ids against `labels.rs`; `strings.test.ts` lists words written into the chrome's code instead of a catalog. Separate from a document's language (`labels.ts`). |
-| `recovery.ts` | Crash recovery: a copy of unsaved changes, kept by the backend a few seconds after the last edit. |
+| `recovery.ts` | Crash recovery: a copy of unsaved changes, kept by the backend a few seconds after the last edit. A copy that can't be read at launch is moved aside as `recovery.damaged-<time>.json`, never deleted. |
+| `disk.ts`, `DiskDialogs.tsx`, `warnings.ts` | The file as last seen (stamps), the question when a save finds it changed (keep mine, load theirs, save a copy), the banner for a file changed outside, and the warnings an open or save came with, translated (`warnings.ts` maps the backend's English sentences to `warn.*` messages). |
 | `notebook.ts` | Notebook state and logic (open, autosave, rename, move, search), the sidebar's selection, where a drop lands (`dropPlace`), undo for moves, path helpers. |
 
 **The page**
