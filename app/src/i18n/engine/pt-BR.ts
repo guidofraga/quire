@@ -2,6 +2,9 @@
 import type { EngineTranslation } from "../engine";
 
 export default {
+  "cannot evaluate {1} as a number": "não é possível calcular {1} como número",
+  "cannot work out the definite integral of {1} symbolically":
+    "não é possível calcular simbolicamente a integral definida de {1}",
   "diff's order should be a whole number": "a ordem de diff deve ser um número inteiro",
   "each unknown of solve": "cada incógnita de solve",
   "fill in the empty slot (?) first": "preencha primeiro o espaço vazio (?)",
@@ -10,6 +13,14 @@ export default {
   "missing argument": "falta um argumento",
   "solve needs an equation with ==, like solve(a*x == b, x)":
     "solve precisa de uma equação com ==, como solve(a*x == b, x)",
+  "the integral did not converge; it may diverge or oscillate too fast":
+    "a integral não convergiu; ela pode divergir ou oscilar rápido demais",
+  "the integral diverges: {1} has a pole at {x} = {2}": "a integral diverge: {1} tem um polo em {x} = {2}",
+  "the integral diverges: {1} is not integrable on this range":
+    "a integral diverge: {1} não é integrável neste intervalo",
+  "the integrand is not real for part of this range: {1} is negative at {x} = {2}":
+    "o integrando não é real em parte deste intervalo: {1} é negativo em {x} = {2}",
+  "the limits of the integral are not numbers": "os limites da integral não são números",
   "the second argument of {name}": "o segundo argumento de {name}",
   "the unknown of solve": "a incógnita de solve",
   "the variable of diff": "a variável de diff",
@@ -257,7 +268,6 @@ export default {
     "o índice ({r}, {c}) está fora do intervalo (os índices começam em 1)",
   "index ({r}, {c}) is outside the {1}×{2} matrix (indices start at 1)":
     "o índice ({r}, {c}) está fora da matriz {1}×{2} (os índices começam em 1)",
-  "integrals with infinite limits are not supported yet": "integrais com limites infinitos ainda não são suportadas",
   "integrate a function that mixes": "integrar uma função que mistura",
   "integrate between": "integrar entre",
   "internal error: a cell outside the sheet": "erro interno: uma célula fora da planilha",
