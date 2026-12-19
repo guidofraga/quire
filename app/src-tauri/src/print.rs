@@ -81,6 +81,8 @@ pub struct PdfInfo {
     /// Region id → where it starts.
     pub targets: HashMap<String, Spot>,
     pub links: Vec<LinkBox>,
+    /// How many sheets the page view printed: pages past them that draw nothing are dropped.
+    pub pages: Option<usize>,
 }
 
 #[cfg(target_os = "macos")]

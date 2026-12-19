@@ -104,6 +104,9 @@ pub fn temp_path(path: &Path) -> PathBuf {
 /// was: the caller can still use the complete PDF WebKit wrote.
 pub fn finish(path: &Path, info: &PdfInfo, compress: bool) -> Result<(), String> {
     let mut doc = Document::load(path).map_err(|e| e.to_string())?;
+    if let Some(sheets) = info.pages {
+        drop_blank_tail(&mut doc, sheets);
+    }
     if compress {
         compress_images(&mut doc);
     }
@@ -117,6 +120,33 @@ pub fn finish(path: &Path, info: &PdfInfo, compress: bool) -> Result<(), String>
         let _ = std::fs::remove_file(&saved);
         e.to_string()
     })
+}
+
+/// Drops the pages past the `sheets` the page view printed that draw no text and no image. Some
+/// WebKit builds (macOS 26 on CI) end every print with one such blank page; a page past the sheets
+/// that does show something is kept, so nothing printed is ever lost.
+fn drop_blank_tail(doc: &mut Document, sheets: usize) {
+    let pages: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
+    let blank: Vec<u32> = pages
+        .iter()
+        .skip(sheets.max(1))
+        .rev()
+        .take_while(|(_, id)| draws_nothing(doc, *id))
+        .map(|(n, _)| *n)
+        .collect();
+    if !blank.is_empty() {
+        doc.delete_pages(&blank);
+    }
+}
+
+/// No text shown and no image or form drawn on the page.
+fn draws_nothing(doc: &Document, page: ObjectId) -> bool {
+    let bytes = doc.get_page_content(page);
+    let Ok(content) = lopdf::content::Content::decode(&bytes) else { return false };
+    !content
+        .operations
+        .iter()
+        .any(|op| matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"" | "Do" | "BI" | "sh"))
 }
 
 /// Everything but the images.
@@ -383,6 +413,50 @@ mod tests {
     use crate::print::LinkBox;
 
     type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    /// A page with these painting operators, for the blank-tail tests.
+    fn page_drawing(doc: &mut Document, parent: ObjectId, ops: &str) -> Object {
+        let contents = doc.add_object(Stream::new(Dictionary::new(), ops.as_bytes().to_vec()));
+        doc.add_object(dictionary! { "Type" => "Page", "Parent" => parent, "Contents" => contents }).into()
+    }
+
+    fn with_pages(ops: &[&str]) -> Document {
+        let mut doc = Document::with_version("1.4");
+        let pages = doc.new_object_id();
+        let kids: Vec<Object> = ops.iter().map(|o| page_drawing(&mut doc, pages, o)).collect();
+        let count = kids.len() as i64;
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()] }
+            .into(),
+        );
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", catalog);
+        doc
+    }
+
+    const TEXT: &str = "BT /F1 12 Tf 72 700 Td (row1) Tj ET";
+    // what a blank page past the sheets holds: the white background, nothing on it
+    const BLANK: &str = "q 1 1 1 rg 0 0 595 842 re f Q";
+
+    #[test]
+    fn blank_pages_past_the_sheets_are_dropped() {
+        let mut doc = with_pages(&[TEXT, TEXT, BLANK, ""]);
+        drop_blank_tail(&mut doc, 2);
+        assert_eq!(doc.get_pages().len(), 2);
+    }
+
+    #[test]
+    fn a_page_past_the_sheets_that_shows_something_is_kept() {
+        let mut doc = with_pages(&[TEXT, TEXT, "q /Im1 Do Q", BLANK]);
+        drop_blank_tail(&mut doc, 2);
+        // the image page stays, and so does nothing before it
+        assert_eq!(doc.get_pages().len(), 3);
+        let mut doc = with_pages(&[TEXT, BLANK]);
+        drop_blank_tail(&mut doc, 2);
+        assert_eq!(doc.get_pages().len(), 2, "a blank sheet the document has is not past the sheets");
+    }
 
     const HEIGHT: f32 = 800.0;
 

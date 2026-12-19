@@ -112,12 +112,14 @@ export interface PdfInfo {
   /** Region id → where it starts. */
   targets: Record<string, PdfSpot>;
   links: PdfLink[];
+  /** How many sheets the page view prints. */
+  pages: number;
 }
 
 const joined = (v: unknown) => (Array.isArray(v) ? v.map(String).join(", ") : typeof v === "string" ? v : "");
 
 /** The document's details, as the PDF's properties show them. */
-export function pdfMeta(doc: Doc, fallbackTitle: string): Omit<PdfInfo, "outline" | "targets" | "links"> {
+export function pdfMeta(doc: Doc, fallbackTitle: string): Omit<PdfInfo, "outline" | "targets" | "links" | "pages"> {
   const meta = doc.meta ?? {};
   const start = (doc.page?.pageNumber as { start?: number } | undefined)?.start;
   return {
@@ -206,5 +208,5 @@ export function pdfInfo(fallbackTitle: string): PdfInfo {
   }
   const numbered = state.doc.styles?.numbering?.headings !== "";
   const outline = pdfOutline(l.list, state.report?.html ?? {}, numbered, state.doc.meta?.lang);
-  return { ...pdfMeta(state.doc, fallbackTitle), outline, targets, links };
+  return { ...pdfMeta(state.doc, fallbackTitle), outline, targets, links, pages: l.pages };
 }
