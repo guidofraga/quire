@@ -165,18 +165,24 @@ impl<'e> Scope<'e> {
     }
 }
 
-/// Deepest chain of user-function calls (`g(n) := … g(n - 1)`).
+/// Deepest chain of user-function calls (`g(n) := … g(n - 1)`) when the stack is not known to
+/// be large (see [`budget::assume_large_stack`]).
 const MAX_DEPTH: usize = 256;
 /// Deepest nesting of [`Interp::eval`]: a parsed expression is at most
 /// [`quire_ast::MAX_DEPTH`] deep, but function bodies stack up when functions call each other.
-/// This keeps evaluation within a 1 MB stack (the web version's).
+/// This keeps evaluation within a 1 MB stack.
 const MAX_NESTING: usize = 1000;
+/// The same limits on a thread that has a large stack: a recursion of 1000 calls of a function
+/// like `g(n) := if(n <= 0, 0, 1 + g(n - 1))` takes three levels of nesting per call and
+/// about 3 MB; unoptimised builds take several times that, within the 64 MB the engine's threads have.
+const LARGE_DEPTH: usize = 1000;
+const LARGE_NESTING: usize = 4000;
 
 #[cold]
 #[inline(never)]
-fn too_deep() -> EvalError {
+fn too_deep(limit: usize) -> EvalError {
     EvalError::new(format!(
-        "the calculation nests too deeply (more than {MAX_NESTING} levels of calls and operators)"
+        "the calculation nests too deeply (more than {limit} levels of calls and operators)"
     ))
 }
 
@@ -190,6 +196,9 @@ pub struct Interp<'u> {
     nesting: usize,
     /// The step limit of this interpreter, on the thread's count (see [`budget`]).
     limit: u64,
+    /// How deep calls and nesting may go: more on a thread that has a large stack.
+    max_depth: usize,
+    max_nesting: usize,
     /// Plain names that resolved to units (`2 m`): the editor colours them as units.
     pub unit_idents: BTreeSet<String>,
     /// Plain names that resolved to built-in constants (`g`, `c`, `R`).
@@ -279,6 +288,8 @@ impl<'u> Interp<'u> {
             depth: 0,
             nesting: 0,
             limit: budget::limit_from_now(),
+            max_depth: if budget::large_stack() { LARGE_DEPTH } else { MAX_DEPTH },
+            max_nesting: if budget::large_stack() { LARGE_NESTING } else { MAX_NESTING },
             unit_idents: BTreeSet::new(),
             constant_idents: BTreeSet::new(),
             shadowing: BTreeSet::new(),
@@ -328,8 +339,8 @@ impl<'u> Interp<'u> {
         // evaluation can use. The arms call out to keep this frame small, as it is on the
         // stack once per level; the helpers on that path are `#[inline(never)]` so the
         // optimiser doesn't fold their locals back into it.
-        if self.nesting >= MAX_NESTING {
-            return Err(too_deep());
+        if self.nesting >= self.max_nesting {
+            return Err(too_deep(self.max_nesting));
         }
         if self.nesting == 0 {
             // the matrix code charges its work against this interpreter's limit
@@ -674,7 +685,7 @@ impl<'u> Interp<'u> {
 
     /// Calls `f` with the names of `base` visible besides its parameters.
     fn apply_in(&mut self, f: &Rc<Func>, vals: Vec<Value>, base: &Env) -> Result<Value> {
-        if self.depth >= MAX_DEPTH {
+        if self.depth >= self.max_depth {
             bail!("{} calls itself too deeply", f.name);
         }
         let frame = call_frame(f, vals);

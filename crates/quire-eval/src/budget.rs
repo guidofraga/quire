@@ -21,6 +21,19 @@ thread_local! {
     static SPENT: Cell<u64> = const { Cell::new(0) };
     /// The limit of the evaluation in progress (none outside one).
     static LIMIT: Cell<u64> = const { Cell::new(u64::MAX) };
+    /// See [`assume_large_stack`].
+    static LARGE_STACK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Says that this thread has a large stack (at least 64 MB; in the browser, an engine built with
+/// one), so evaluation on it may recurse about four times as deep (1000 calls of a recursive
+/// function instead of 256). A thread that never says so keeps the limits that fit in 1 MB.
+pub fn assume_large_stack() {
+    LARGE_STACK.with(|l| l.set(true));
+}
+
+pub(crate) fn large_stack() -> bool {
+    LARGE_STACK.with(Cell::get)
 }
 
 /// The limit for an evaluation starting now.

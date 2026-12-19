@@ -201,7 +201,12 @@ pub(crate) fn compound_title(spec: &str) -> Option<String> {
 /// (`°C`, or `'°C` where a plain name would mean something else). Units only ever written
 /// quoted (SMath's `'c`, `'%`) are listed only when `query` starts with `'`.
 pub fn complete_units(doc_json: &Json, region_id: &str, query: &str) -> Result<Vec<Completion>> {
-    let here = Here::new(doc_json, region_id)?;
+    let (region_id, query) = (region_id.to_string(), query.to_string());
+    crate::engine::run_on(doc_json, move |doc| complete_units_on(doc, &region_id, &query))
+}
+
+fn complete_units_on(doc_json: &Json, region_id: &str, query: &str) -> Result<Vec<Completion>> {
+    let here = Here::at(doc_json, region_id)?;
     // a unit SMath writes only quoted (`'c`, `'Ci`) is listed only when the `'` is typed: next
     // to the constant c and the units people mean, it is a second "c" that confuses
     let (quoted, query) = match query.strip_prefix('\'') {
@@ -287,6 +292,11 @@ pub fn complete_units(doc_json: &Json, region_id: &str, query: &str) -> Result<V
 /// first, each with the result in it: the usual ones for its kind, then every unit of that
 /// kind. Nothing typed lists the usual ones.
 pub fn show_in(doc_json: &Json, region_id: &str, query: &str) -> Result<Vec<UnitChoice>> {
+    let (region_id, query) = (region_id.to_string(), query.to_string());
+    crate::engine::run_on(doc_json, move |doc| show_in_on(doc, &region_id, &query))
+}
+
+fn show_in_on(doc_json: &Json, region_id: &str, query: &str) -> Result<Vec<UnitChoice>> {
     let doc: Document = serde_json::from_value(doc_json.clone())?;
     let ev = run(&doc, true);
     let Some((input, o)) = ev.inputs.iter().zip(&ev.outcomes).find(|(i, _)| i.id == region_id) else {

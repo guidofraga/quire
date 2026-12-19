@@ -33,8 +33,22 @@ async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise
   return body as T;
 }
 
+/**
+ * The engine leaves out what is empty (names read as units, constants, hidden constants), as
+ * most lines have none and a long document's report is large: put them back, so every reader
+ * of a region's view finds its lists.
+ */
+export function completeReport(report: Report): Report {
+  for (const r of report.regions) {
+    r.units ??= [];
+    r.constants ??= [];
+    r.shadowing ??= [];
+  }
+  return report;
+}
+
 export const api = {
-  report: (doc: Doc) => call<Report>("report", { doc }),
+  report: (doc: Doc) => call<Report>("report", { doc }).then(completeReport),
   openReleaseNotes: (version: string) => call<null>("open_release_notes", { version }),
   open: (path: string) => call<Doc>("open_document", { path }),
   save: (path: string, doc: Doc, from: string | null) => call<null>("save_document", { path, doc, from }),
