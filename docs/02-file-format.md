@@ -274,7 +274,7 @@ A bare name with no variable that is read as a unit where a variable is the more
 
 The report tells the editor how each name was resolved, and which variables hide a constant. The editor colours units blue and constants purple, explains a name on hover, and offers a one-click "use the unit" fix while you type.
 
-SMath unit names that mean something else in Quire are rewritten by the importer: `'h` (SMath's Planck constant) as `'ℎ`, `'cal`/`'kcal` (International Table) as `'cal.IT`/`'kcal.IT`, `'yr` (Gregorian) as `'yr.Gregorian`, `'rpm` (2π rad a minute; Quire's `'rpm` counts cycles) as `'rev/'min`, and SMath's `'`/`"` of arc as `'arcmin`/`'arcsec`. Not supported, so an "unknown unit" error: the information units (`'bit`, `'B` and multiples), `'dB`, `'¤`, `'hildebrand` (a fractional dimension), and `'R` (SMath's value, 0.01 C/kg, is not the roentgen's).
+SMath unit names that mean something else in Quire are rewritten by the importer: `'h` (SMath's Planck constant) as `'ℎ`, `'cal`/`'kcal` (International Table) as `'cal.IT`/`'kcal.IT`, `'yr` (Gregorian) as `'yr.Gregorian`, `'rpm` (2π rad a minute) as `'rev/'min` (Quire's `'rpm` is the same value since 0.14; it counted cycles, 1/60 Hz, before), and SMath's `'`/`"` of arc as `'arcmin`/`'arcsec`. Not supported, so an "unknown unit" error: the information units (`'bit`, `'B` and multiples), `'dB`, `'¤`, `'hildebrand` (a fractional dimension), and `'R` (SMath's value, 0.01 C/kg, is not the roentgen's).
 
 Canonical function names are English (`tan`, `sinh`, `atan`, `log10`). The importer maps SMath's `tg`, `sh`, `arctg`, `arsh`, `arcth`, `cosech`, `nthroot` and so on.
 

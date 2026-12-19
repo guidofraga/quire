@@ -90,6 +90,9 @@ const G0: f64 = 9.80665; // standard gravity, exact
 const LB: f64 = 0.45359237; // exact
 const LBF: f64 = LB * G0;
 const INCH: f64 = 0.0254; // exact
+const BTU_IT: f64 = 1055.05585262; // British thermal unit (International Table), exact
+const WATER_4C: f64 = 999.972; // density of water at 4 °C in kg/m³ (NIST SP 811's columns of water)
+const KINEMATIC_VISCOSITY: [i8; 7] = [2, 0, -1, 0, 0, 0, 0];
 
 static DEFS: &[Def] = &[
     // SI base and coherent derived
@@ -125,11 +128,15 @@ static DEFS: &[Def] = &[
     u(&["ha"], "hectare", 1e4, AREA, false),
     u(&["acre"], "acre", 4046.8564224, AREA, false),
     u(&["L", "l"], "litre", 1e-3, VOLUME, true),
-    u(&["gal"], "gallon (US)", 3.785411784e-3, VOLUME, false),
+    u(&["gal", "galUS"], "gallon (US)", 3.785411784e-3, VOLUME, false),
+    u(&["galUK"], "gallon (UK)", 4.54609e-3, VOLUME, false),
     // mass
     u(&["t", "tonne"], "tonne", 1e3, MASS, false),
     u(&["lb", "lbm"], "pound", LB, MASS, false),
     u(&["oz"], "ounce", LB / 16.0, MASS, false),
+    u(&["gr", "grain"], "grain", 6.479891e-5, MASS, false),
+    // ton is the US short ton (2000 lb, quoted only: 'ton); tonne is 1000 kg; tonUK is 2240 lb
+    u(&["tonUK"], "ton (long)", 2240.0 * LB, MASS, false),
     u(&["slug"], "slug", LBF / 0.3048, MASS, false),
     // time
     u(&["min"], "minute", 60.0, TIME, false),
@@ -140,7 +147,9 @@ static DEFS: &[Def] = &[
     // velocity, frequency
     u(&["mph"], "mile per hour", 63360.0 * INCH / 3600.0, VELOCITY, false),
     u(&["knot"], "knot", 1852.0 / 3600.0, VELOCITY, false),
-    u(&["rpm"], "revolution per minute", 1.0 / 60.0, FREQUENCY, false).measures("rotational speed"),
+    // 2π rad a minute, as in other calculation tools: 3000 rpm is 314.16 rad/s (and, since an
+    // angle has no dimension, 314.16 Hz); divide by 2π for cycles per second
+    u(&["rpm"], "revolution per minute", 2.0 * PI / 60.0, FREQUENCY, false).measures("rotational speed"),
     // force (gravitational units are first-class: kgf = k + gf)
     u(&["gf"], "gram-force", G0 * 1e-3, FORCE, true),
     u(&["tonnef", "tf"], "tonne-force", G0 * 1e3, FORCE, false),
@@ -154,18 +163,26 @@ static DEFS: &[Def] = &[
     u(&["ksi"], "kip per square inch", LBF * 1e3 / (INCH * INCH), PRESSURE, false).measures("stress"),
     u(&["psf"], "pound-force per square foot", LBF / (144.0 * INCH * INCH), PRESSURE, false),
     u(&["mmHg"], "millimetre of mercury", 133.322387415, PRESSURE, false),
+    u(&["mmH2O"], "millimetre of water (4 °C)", WATER_4C * G0 * 1e-3, PRESSURE, false),
+    u(&["cmH2O"], "centimetre of water (4 °C)", WATER_4C * G0 * 1e-2, PRESSURE, false),
+    u(&["inH2O"], "inch of water (4 °C)", WATER_4C * G0 * INCH, PRESSURE, false),
     u(&["torr"], "torr", 101325.0 / 760.0, PRESSURE, false),
     // energy, power
     u(&["Wh"], "watt hour", 3600.0, ENERGY, true),
     u(&["cal"], "calorie (thermochemical)", 4.184, ENERGY, true),
     u(&["eV"], "electronvolt", 1.602176634e-19, ENERGY, true),
-    u(&["BTU"], "British thermal unit", 1055.05585262, ENERGY, false),
+    u(&["BTU", "Btu", "btu"], "British thermal unit", BTU_IT, ENERGY, false),
+    u(&["therm"], "therm (EC)", 1e5 * BTU_IT, ENERGY, false),
+    u(&["thermUS"], "therm (US)", 1.054804e8, ENERGY, false),
+    u(&["quad"], "quad", 1e15 * BTU_IT, ENERGY, false),
+    u(&["ftlbf", "lbfft"], "foot pound-force", 12.0 * INCH * LBF, ENERGY, false),
     u(&["erg"], "erg", 1e-7, ENERGY, false),
     u(&["hp"], "horsepower", 745.699_871_582_270_2, POWER, false),
+    u(&["tonref"], "ton of refrigeration", 12000.0 * BTU_IT / 3600.0, POWER, false),
     // angle (dimensionless)
     u(&["rad"], "radian", 1.0, NONE, true).measures("plane angle"),
     u(&["deg", "°"], "degree", PI / 180.0, NONE, false).measures("plane angle"),
-    u(&["rev"], "revolution", 2.0 * PI, NONE, false).measures("plane angle"),
+    u(&["rev", "turn"], "revolution", 2.0 * PI, NONE, false).measures("plane angle"),
     // temperature
     Def { offset: 273.15, ..u(&["°C", "degC"], "degree Celsius", 1.0, TEMP, false) },
     Def { offset: 459.67 * 5.0 / 9.0, ..u(&["°F", "degF"], "degree Fahrenheit", 5.0 / 9.0, TEMP, false) },
@@ -233,7 +250,8 @@ static DEFS: &[Def] = &[
     sm(&["kph"], "kilometre per hour", 0.2777777777777778, VELOCITY),
     sm(&["kn"], "knot", 0.514444, VELOCITY),
     sm(&["P", "poise"], "poise", 0.1, [-1, 1, -1, 0, 0, 0, 0]),
-    sm(&["St", "stokes"], "stokes", 0.0001, [2, 0, -1, 0, 0, 0, 0]),
+    // St takes prefixes (cSt, the centistokes of oil grades)
+    u(&["St", "stokes"], "stokes", 0.0001, KINEMATIC_VISCOSITY, true),
     sm(&["Bq"], "becquerel", 1.0, FREQUENCY).measures("activity"),
     sm(&["kBq"], "kilobecquerel", 1000.0, FREQUENCY).measures("activity"),
     sm(&["MBq"], "megabecquerel", 1000000.0, FREQUENCY).measures("activity"),

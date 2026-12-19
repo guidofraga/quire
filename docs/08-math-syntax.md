@@ -390,11 +390,11 @@ Anything else on the left is an error when the line is worked out. Inside a prog
 
 ### 6.2 Arithmetic
 
-`+` `-` `*` `/` `^` work on numbers with units; an exponent must be a plain number. Matrix operands follow `arith` in `ops.rs`. `%` is the remainder with the sign of the left operand (`-7 % 3` is −1); both operands must have the same dimension, and its result keeps the left operand's unit. `!` is the factorial of a whole number from 0 to 170. Unary `+` returns its operand. `±`, unary or binary, parses but is an error when worked out ("gives two results; this is not supported yet").
+`+` `-` `*` `/` `^` work on numbers with units; an exponent must be a plain number. Matrix operands follow `arith` in `ops.rs`. A plain zero (exactly 0, no unit) fits any units in a sum or difference: `1 m + 0` is 1 m and `0 - 1 m` is −1 m. Any other plain number added to a quantity is still an error. A negative base with a fractional exponent is real when the exponent is a ratio p/q with q odd and at most 12 (`(-8)^(1/3)` is −2, `(-8)^(2/3)` is 4, as `root(-8, 3)` is −2); `(-8)^(1/2)` and `sqrt(-4)` stay errors, since Quire has no complex numbers. A sum, product or power too large for a number (about 1.8·10³⁰⁸) is an error, never ∞; this holds for `det`, `norm`, `dot` and the like as well. `%` is the remainder with the sign of the left operand (`-7 % 3` is −1); both operands must have the same dimension, and its result keeps the left operand's unit. `!` is the factorial of a whole number from 0 to 170. Unary `+` returns its operand. `±`, unary or binary, parses but is an error when worked out ("gives two results; this is not supported yet").
 
 ### 6.3 Comparisons and logic
 
-A comparison is 1 when it holds and 0 when it doesn't. Numbers must have the same dimension. Two numbers are equal when they differ by at most 10⁻¹² of the larger magnitude, and `<`, `>` hold only when the operands are not equal by that rule. Strings compare with `==` and `≠` only; matrices with `==` and `≠` element by element. `and` and `or` treat any non-zero number as true, give 1 or 0, and work out their right operand only when needed. `not` gives 1 for 0 and 0 otherwise.
+A comparison is 1 when it holds and 0 when it doesn't. Numbers must have the same dimension, except that a plain zero (exactly 0, no unit) compares with a number of any dimension: `if(F > 0, …)` works for a force F. Another plain number against a quantity is an error. Two numbers are equal when they differ by at most 10⁻¹² of the larger magnitude, and `<`, `>` hold only when the operands are not equal by that rule. Strings compare with `==` and `≠` only; matrices with `==` and `≠` element by element. `and` and `or` treat any non-zero number as true, give 1 or 0, and work out their right operand only when needed. `not` gives 1 for 0 and 0 otherwise.
 
 ### 6.4 Ranges
 
@@ -450,6 +450,13 @@ A document may add units in its top-level `units` object: each key is a unit nam
 
 `crates/quire-eval/tests/smath_units.rs` lists every unit name that SMath writes and how Quire reads it.
 
+Some names deserve care:
+
+- **`rpm`** is 2π radians a minute, as in other calculation tools: `3000 rpm` is 314.16 rad/s. An angle has no dimension, so in hertz the same value reads 314.16 Hz, not 50 Hz; divide by 2π (`3000 rpm/(2*π)`) for cycles per second. Before Quire 0.14 `rpm` was 1/60 Hz.
+- **`t`** and **`tonne`** are 1000 kg. `'ton` is the US short ton (2000 lb, 907.18 kg) and is written quoted only; **`tonUK`** is the long ton (2240 lb, 1016.05 kg). **`tonf`** is a force, the short ton-force.
+- **`gal`** (or `galUS`) is the US gallon, **`galUK`** the imperial one (4.54609 L). **`therm`** is 10⁵ BTU (EC), **`thermUS`** the US therm; **`quad`** is 10¹⁵ BTU; **`tonref`** is a ton of refrigeration, 12 000 BTU/h; **`ftlbf`** (or `lbfft`) is a foot pound-force. `BTU`, `Btu` and `btu` are the same unit.
+- **`mmH2O`**, **`cmH2O`** and **`inH2O`** are columns of water at 4 °C (NIST SP 811); **`gr`** (or `grain`) is the grain, 64.79891 mg; **`St`** (stokes) takes prefixes, so `cSt` works; **`turn`** is another name for `rev`.
+
 ### 9.2 Resolving a unit name
 
 A unit name, from a quoted unit or from a plain name that §8 reads as a unit, is looked up in this order (`UnitRegistry::lookup`); the first match wins:
@@ -504,12 +511,22 @@ Elementary and trigonometric (a dimensionless number; angles in radians):
 | `exp`, `ln` | 1 | exponential, natural logarithm |
 | `log10`, `lg` | 1 | base-10 logarithm |
 | `log` | 1 or 2: `log(x[, base])` | logarithm, base 10 by default |
-| `sin` `cos` `tan` `cot` `sec` `csc` | 1 | trigonometric functions |
+| `sin` `cos` `tan` `cot` `sec` `csc` | 1 | trigonometric functions. At multiples of 90° (π/2, π, 3π/2, `90 'deg`…) the result is exact: `cos(90 'deg)` is 0, not 6.1·10⁻¹⁷; `tan` there (and `cot`, `sec`, `csc` where they divide by zero) is an error that names the angle, "tan is infinite at 90°" |
 | `asin` `acos` `atan` `acot` `asec` `acsc` | 1 | their inverses |
 | `sinh` `cosh` `tanh` `coth` `sech` `csch` | 1 | hyperbolic functions |
 | `asinh` `acosh` `atanh` `acoth` | 1 | their inverses |
 | `atan2` | 2: `atan2(y, x)` | angle of the point (x, y); y and x in the same dimension |
-| `Gamma`, `erf` | 1 | gamma function, error function |
+| `Gamma`, `erf`, `erfc` | 1 | gamma function, error function, complementary error function (1 − erf, accurate where that is tiny) |
+| `lgamma`, `gammaln` | 1 | ln\|Γ(x)\|, which stays finite long after `Gamma` overflows |
+| `cbrt` | 1 | real cube root, of a negative number too; keeps units (`cbrt(8 m^3)` is 2 m) |
+| `hypot` | n ≥ 2 | √(a² + b² + …) without overflow; units must agree |
+| `log2` | 1 | base-2 logarithm |
+| `sinc` | 1 | sin(x)/x, 1 at 0 |
+| `besselJ`, `besselY` | 2: `(n, x)` | Bessel functions of the first and second kind, whole order n; `besselY` needs x > 0; \|x\| up to 10⁶ |
+| `besselI`, `besselK` | 2: `(n, x)` | modified Bessel functions, whole order n; `besselK` needs x > 0; `besselI` up to x = 713 |
+| `nCr`, `combin` | 2: `(n, k)` | the ways to choose k of n |
+| `nPr`, `permut` | 2: `(n, k)` | the ways to line up k of n |
+| `gcd`, `lcm` | n ≥ 2 | greatest common divisor, least common multiple of whole numbers |
 | `Re`, `Im`, `arg` | 1 | real part, imaginary part (0), argument (π for a negative number, else 0); numbers are real |
 
 Rounding, sign, extremes:
@@ -517,22 +534,27 @@ Rounding, sign, extremes:
 | Name | Arguments | Meaning |
 |---|---|---|
 | `floor`, `ceil`, `trunc` | 1 | round down, up, toward zero (dimensionless) |
-| `round` | 1 or 2: `round(x[, decimals])` | round to a number of decimals (−308 to 308); keeps units |
+| `round` | 1 or 2: `round(x[, decimals])` | round to a number of decimals (−308 to 308); keeps units. Halves go away from zero, judged on the number as written, so `round(0.125, 2)` is 0.13, `round(1.005, 2)` is 1.01 and `round(2.675, 2)` is 2.68. A result shown to a number of decimals is rounded by the same rule |
 | `Ceil`, `Floor`, `Round`, `Trunc` | 2: `(x, step)` | round x up, down, to the nearest, toward zero, to a multiple of step |
 | `sign` | 1 | −1, 0 or 1 |
-| `mod` | 2 | remainder, as `%` |
-| `max`, `min` | n ≥ 1 | largest, smallest; units must agree |
+| `mod` | 2 | remainder, as `%`: it takes the sign of the first argument, so `mod(-30, 360)` is −30. For a result between 0 and 360, write `mod(mod(x, 360) + 360, 360)` |
+| `max`, `min` | n ≥ 1 | largest, smallest; units must agree, except that a plain 0 takes the units of the others (`max(0, -F)`) |
+| `clamp` | 3: `(x, lo, hi)` | x kept between lo and hi; a plain 0 limit fits any units |
 
 Vectors and matrices:
 
 | Name | Arguments | Meaning |
 |---|---|---|
 | `sum` | 1 | sum of all elements. With 4 arguments, see Sums |
-| `mean` | n ≥ 1 | arithmetic mean |
+| `mean` | n ≥ 1 | arithmetic mean (a running mean takes over when the sum would overflow) |
+| `mode` | n ≥ 1 | the value that occurs most often (the first, when several tie); an error when none repeats |
+| `prod` | 1 | product of all elements. With 4 arguments, see below |
+| `cumsum` | 1 | running sums of a vector, in its shape |
+| `linspace` | 3: `(a, b, n)` | n evenly spaced values from a to b, as a column |
 | `sort` | 1 | a vector sorted ascending, as a column |
 | `reverse` | 1 | rows in reverse order (a row vector's elements) |
 | `csort`, `rsort` | 2: `(M, k)` | rows sorted by column k; columns sorted by row k |
-| `norm` | 1 | Euclidean norm of a vector |
+| `norm` | 1 | Euclidean norm of a vector (scaled, so `norm([3e200; 4e200])` is 5·10²⁰⁰) |
 | `norm1`, `normi`, `norme` | 1 | column-sum, row-sum and Euclidean norm of a matrix |
 | `dot`, `cross` | 2 | dot product; cross product of 3-vectors |
 | `rows`, `cols`, `length` | 1 | number of rows, columns, elements |
@@ -540,8 +562,8 @@ Vectors and matrices:
 | `col`, `row` | 2: `(M, k)` | column k, row k |
 | `submatrix` | 5: `(M, r1, r2, c1, c2)` | rows r1 to r2 and columns c1 to c2 |
 | `transpose` | 1 | transpose |
-| `det`, `tr`, `rank` | 1 | determinant, trace, rank |
-| `inverse` | 1 | inverse of a square matrix |
+| `det`, `tr`, `rank` | 1 | determinant, trace, rank (a pivot counts as zero below 16·n·ε times the largest entry) |
+| `inverse` | 1 | inverse of a square matrix; an error when its condition number (rows and columns scaled to a largest entry of 1) is beyond 10¹², since the digits would be lost: "the matrix is nearly singular (condition number ≈ 3.6*10^15)". `lsolve` and `A^-1` give the same error |
 | `invert` | 1 | inverse of a matrix, or 1/x of a number |
 | `minor`, `vminor` | 3: `(M, i, j)` | minor |
 | `alg`, `cofactor` | 3: `(M, i, j)` | cofactor, (−1)^(i+j) times the minor |
@@ -552,7 +574,7 @@ Vectors and matrices:
 | `stack`, `augment` | n ≥ 1 | join blocks top to bottom, side by side |
 | `findrows` | 3: `(M, x, k)` | the rows whose column k is x |
 | `lsolve` | 2: `(A, b)` | solution of the linear system A·x = b |
-| `polyroots` | 1 | roots of the polynomial with coefficients v[1] + v[2]·x + … |
+| `polyroots` | 1 | the **real** roots of the polynomial with coefficients v[1] + v[2]·x + …, a repeated root as many times as it repeats (`(x−1)³` gives 1, 1, 1). Complex roots are left out without a note, since Quire has no complex numbers: `polyroots([-1; 0; 0; 0; 0; 0; 1])` (x⁶ − 1) gives −1 and 1. A polynomial with no real root is an error |
 | `range` | 2 or 3: `(start, end[, step])` | as `start..end`, with a step |
 | `sys` | n ≥ 3: `(cells…, rows, cols)` | SMath's system of equations: its cells as a matrix |
 

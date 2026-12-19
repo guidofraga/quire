@@ -156,6 +156,101 @@ fn trim_zeros(s: String) -> String {
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
 }
 
+/// A positive finite number as its shortest decimal digits (the ones that read back as the same
+/// double, so `1.005` is `1005` and not the binary neighbour 1.00499999999999989…). Rounding works
+/// on these digits, so what is shown, what `round` returns and what the author typed agree.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Decimal {
+    /// Significant digits 0–9, without leading zeros.
+    digits: Vec<u8>,
+    /// How many of them are before the decimal point (zero or negative: `0.00d…`).
+    point: i32,
+}
+
+impl Decimal {
+    pub(crate) fn of(x: f64) -> Decimal {
+        let text = format!("{:e}", x.abs());
+        let (mantissa, exp) = text.split_once('e').unwrap_or((&text, "0"));
+        let digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).map(|b| b - b'0').collect();
+        Decimal { digits, point: exp.parse::<i32>().unwrap_or(0) + 1 }
+    }
+
+    /// Rounded to `places` decimals (negative: to tens, hundreds…), halves away from zero.
+    pub(crate) fn round_at(&self, places: i64) -> Decimal {
+        let keep = i64::from(self.point) + places;
+        let zero = Decimal { digits: vec![0], point: 1 };
+        if keep >= self.digits.len() as i64 {
+            return self.clone();
+        }
+        if keep < 0 {
+            return zero;
+        }
+        let keep = keep as usize;
+        let up = self.digits.get(keep).is_some_and(|&d| d >= 5);
+        let mut digits: Vec<u8> = self.digits.iter().take(keep).copied().collect();
+        let mut point = self.point;
+        if up {
+            let mut carry = true;
+            for d in digits.iter_mut().rev() {
+                if *d == 9 {
+                    *d = 0;
+                } else {
+                    *d += 1;
+                    carry = false;
+                    break;
+                }
+            }
+            if carry {
+                digits.insert(0, 1);
+                point += 1;
+            }
+        }
+        if digits.iter().all(|&d| d == 0) {
+            return zero;
+        }
+        Decimal { digits, point }
+    }
+
+    pub(crate) fn is_zero(&self) -> bool {
+        self.digits.iter().all(|&d| d == 0)
+    }
+
+    /// Fixed notation with exactly `places` decimals (the digits are already rounded to them).
+    fn fixed(&self, places: usize) -> String {
+        let digit = |i: i64| -> char {
+            let d = usize::try_from(i).ok().and_then(|i| self.digits.get(i)).copied().unwrap_or(0);
+            char::from(b'0' + d)
+        };
+        let mut s = String::new();
+        if self.point <= 0 {
+            s.push('0');
+        } else {
+            s.extend((0..i64::from(self.point)).map(digit));
+        }
+        if places > 0 {
+            s.push('.');
+            s.extend((0..places as i64).map(|k| digit(i64::from(self.point) + k)));
+        }
+        s
+    }
+
+    pub(crate) fn to_f64(&self) -> f64 {
+        let digits: String = self.digits.iter().map(|d| char::from(b'0' + d)).collect();
+        format!("0.{digits}e{}", self.point).parse().unwrap_or(0.0)
+    }
+}
+
+/// `x` rounded to `places` decimals (negative: to tens, hundreds…) by the decimal rule used
+/// everywhere in Quire: halves go away from zero, judged on the number as written, so
+/// `round(1.005, 2)` is 1.01 and `round(2.675, 2)` is 2.68. Both `round` and the display use it.
+pub(crate) fn round_decimal(x: f64, places: i64) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    let r = Decimal::of(x).round_at(places).to_f64();
+    if x < 0.0 { -r } else { r }
+}
+
 pub fn format_number(x: f64, decimals: u32, settings: &DisplaySettings) -> String {
     if x.is_nan() {
         return "NaN".into();
@@ -166,59 +261,61 @@ pub fn format_number(x: f64, decimals: u32, settings: &DisplaySettings) -> Strin
     if x == 0.0 {
         return "0".into();
     }
+    let neg = if x < 0.0 { "-" } else { "" };
+    let ax = x.abs();
+    let dec = Decimal::of(ax);
+    // decimal exponent: ax = d.ddd × 10^exp10
+    let exp10 = dec.point - 1;
     // significant figures: as many decimals as the magnitude leaves room for
-    let decimals_for = |v: f64| match settings.sig_figs {
-        Some(n) => (n.max(1) as i32 - 1 - v.abs().log10().floor() as i32).clamp(0, 15) as u32,
+    let decimals_for = |exp10: i32| match settings.sig_figs {
+        Some(n) => (n.max(1) as i32 - 1 - exp10).clamp(0, 15) as u32,
         None => decimals,
+    };
+    let text = |d: &Decimal, places: usize| {
+        let s = d.fixed(places);
+        if settings.trailing_zeros { s } else { trim_zeros(s) }
     };
     if settings.notation != Notation::Auto {
         // powers of ten in steps of three; 1 ≤ |mantissa| < 1000
-        let mut e = (x.abs().log10() / 3.0).floor() as i32 * 3;
-        let mut m = x / 10f64.powi(e);
-        let d = decimals_for(m);
-        let scale = 10f64.powi(d as i32);
-        if ((m.abs() * scale).round() / scale) >= 1000.0 {
+        let mut e = exp10.div_euclid(3) * 3;
+        let mut m = Decimal { digits: dec.digits.clone(), point: dec.point - e };
+        let mut d = decimals_for(m.point - 1);
+        let mut r = m.round_at(i64::from(d));
+        if r.point > 3 {
             e += 3;
-            m = x / 10f64.powi(e);
+            m = Decimal { digits: dec.digits.clone(), point: dec.point - e };
+            d = decimals_for(m.point - 1);
+            r = m.round_at(i64::from(d));
         }
-        let plain =
-            DisplaySettings { notation: Notation::Auto, exponential_threshold: 16, ..settings.clone() };
-        let text = format_number(m, decimals_for(m), &DisplaySettings { sig_figs: None, ..plain });
-        return if e == 0 { text } else { format!("{text}*10^{e}") };
+        let t = text(&r, d as usize);
+        return if e == 0 { format!("{neg}{t}") } else { format!("{neg}{t}*10^{e}") };
     }
-    let d = decimals_for(x).min(15) as usize;
-    let fixed = |v: f64| {
-        let s = format!("{v:.d$}");
-        if settings.trailing_zeros { s } else { trim_zeros(s) }
-    };
-    let ax = x.abs();
-    let scale = 10f64.powi(d as i32);
-    let rounded = (ax * scale).round() / scale;
+    let d = decimals_for(exp10).min(15) as usize;
+    let rounded = dec.round_at(d as i64);
     // a whole number kept to 0 decimals is shown whole: as a mantissa it would round to a single
     // digit (152180 as "2*10^5"), which says less than the number does
-    let whole = settings.sig_figs.is_none() && d == 0 && rounded >= 1.0 && ax < 1e15;
-    if (rounded >= 10f64.powi(settings.exponential_threshold) && !whole)
-        || rounded == 0.0
-        || ax < 10f64.powi(-settings.exponential_threshold)
+    let whole =
+        settings.sig_figs.is_none() && d == 0 && !rounded.is_zero() && rounded.point >= 1 && ax < 1e15;
+    // rounded ≥ 10^threshold, i.e. it has more than `threshold` whole digits
+    if (rounded.point > settings.exponential_threshold && !rounded.is_zero() && !whole)
+        || rounded.is_zero()
+        || exp10 < -settings.exponential_threshold
     {
-        let mut e = ax.log10().floor() as i32;
         // significant figures apply to the mantissa, not to the whole number
-        let fixed = |v: f64| match settings.sig_figs {
-            Some(n) => {
-                let s = format!("{v:.p$}", p = (n.max(1) as usize - 1).min(15));
-                if settings.trailing_zeros { s } else { trim_zeros(s) }
-            }
-            None => fixed(v),
+        let p = match settings.sig_figs {
+            Some(n) => (n.max(1) as usize - 1).min(15),
+            None => d,
         };
-        let mut m = fixed(x / 10f64.powi(e));
-        if m.trim_start_matches('-').starts_with("10") {
+        let one = Decimal { digits: dec.digits.clone(), point: 1 };
+        let mut r = one.round_at(p as i64);
+        let mut e = exp10;
+        if r.point > 1 {
             e += 1;
-            m = fixed(x / 10f64.powi(e));
+            r = Decimal { digits: r.digits, point: 1 };
         }
-        return format!("{m}*10^{e}");
+        return format!("{neg}{}*10^{e}", text(&r, p));
     }
-    let s = fixed(x);
-    if s == "-0" { "0".into() } else { s }
+    format!("{neg}{}", text(&rounded, d))
 }
 
 fn join(num: String, unit: &str) -> String {

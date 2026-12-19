@@ -210,8 +210,15 @@ fn no_solution_is_an_error_in_plain_words() -> TestResult {
 
 #[test]
 fn a_poor_guess_says_so() -> TestResult {
-    // x² = 4 from 0: the constraint doesn't change there, so there is no way to go
+    // x² = 4 from 0 has no slope at the guess, so the search looks a little to either side
+    // first, and finds 2 (the guess' nearest root on the side tried first)
     let doc = document(&[], &["x := 0"], &["x^2 == 4"], "x := find(x)", &[]);
+    assert_values(&report(&doc)?, "solve1:f", &[2.0], "");
+    // w² = 2 with w > 0, from 0: √2
+    let doc = document(&[], &["w := 0"], &["w^2 == 2", "w > 0"], "w := find(w)", &[]);
+    assert_values(&report(&doc)?, "solve1:f", &[std::f64::consts::SQRT_2], "");
+    // a constraint that never changes gives no direction anywhere
+    let doc = document(&[], &["x := 0"], &["x*0 == 1"], "x := find(x)", &[]);
     let e = error(&report(&doc)?, "solve1:f").unwrap_or_default();
     assert!(e.contains("don't change near the guess values"), "{e}");
     assert!(e.contains("other guess values"), "{e}");
@@ -304,5 +311,19 @@ fn a_solve_block_saves_canonically_and_reads_back() -> TestResult {
     let text = saved(&doc)?;
     assert!(text.contains(r#""given": ["2*T == 700"]"#), "{text}");
     assert_values(&report(&quire_service::open_bytes(text.as_bytes())?)?, "m00200", &[350.0], "");
+    Ok(())
+}
+
+#[test]
+fn an_unmet_plain_constraint_is_off_by_a_plain_number() -> TestResult {
+    // x = 1 and x = 1.8 cannot both hold: the amount is a number like 0.6113, not "611.3·10^-3"
+    let doc = document(&[], &["x := 0"], &["x == 1", "x == 1.8"], "x := find(x)", &[]);
+    let e = error(&report(&doc)?, "solve1:f").unwrap_or_default();
+    assert!(e.contains("is off by 0."), "{e}");
+    assert!(!e.contains("10^"), "{e}");
+    // with units the SI prefix still reads naturally
+    let doc = document(&[], &["x := 0 m"], &["x == 1 m", "x == 1.8 m"], "x := find(x)", &[]);
+    let e = error(&report(&doc)?, "solve1:f").unwrap_or_default();
+    assert!(e.contains("is off by ") && e.contains(" cm"), "{e}");
     Ok(())
 }

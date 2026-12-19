@@ -894,7 +894,13 @@ impl<'u> Interp<'u> {
                 if mid == lo || mid == hi {
                     break;
                 }
-                let fm = self.sample(s, &f, var, at(mid), &mut fdim)?;
+                // a pole the bracket closes in on may be an error to evaluate (tan at exactly 90°)
+                let Ok(fm) = self.sample(s, &f, var, at(mid), &mut fdim) else {
+                    let at_x = self.show_quantity(at(mid));
+                    bail!(
+                        "no root between the limits: the expression changes sign at {var} = {at_x} by going through infinity (a pole), not through zero"
+                    );
+                };
                 if fm == 0.0 {
                     return Ok(mid);
                 }
@@ -965,7 +971,7 @@ impl<'u> Interp<'u> {
                         let at_x = self.show_quantity(at(b));
                         bail!(
                             "no root found near {var} = {}: the search stopped at {var} = {at_x}, where the expression is not zero; try a range: solve(…, {var}, a, b)",
-                            x0.v
+                            self.show_quantity(x0)
                         );
                     }
                     return Ok(b);
@@ -981,7 +987,7 @@ impl<'u> Interp<'u> {
                 b = c;
                 fb = self.sample(s, &f, var, at(b), &mut fdim)?;
             }
-            bail!("no root found near {var} = {}; try a range: solve(…, {var}, a, b)", x0.v)
+            bail!("no root found near {var} = {}; try a range: solve(…, {var}, a, b)", self.show_quantity(x0))
         })();
         s.restore(var, prev);
         Ok(Value::Num(Quantity::new(r?, x0.dim)))

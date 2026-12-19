@@ -219,8 +219,6 @@ export default {
   "corr is undefined when all the x or all the y values are equal":
     "corr no está definida cuando todos los valores de x o todos los de y son iguales",
   "cross needs two vectors of 3 elements": "cross necesita dos vectores de 3 elementos",
-  "cumsum is not a built-in function: write sum(v[k], k, 1, i) for the sum of the first i elements":
-    "cumsum no es una función integrada: escribe sum(v[k], k, 1, i) para la suma de los primeros i elementos",
   "diag needs a vector, not a {1}×{2} matrix": "diag necesita un vector, no una matriz de {1}×{2}",
   "diag takes 1 argument: diag(v)": "diag recibe 1 argumento: diag(v)",
   "division by zero": "división por cero",
@@ -347,8 +345,6 @@ export default {
   "polyfit needs at least {1} different x values for degree {k}":
     "polyfit necesita al menos {1} valores de x distintos para el grado {k}",
   "polyfit needs x values other than zero": "polyfit necesita valores de x distintos de cero",
-  "polyroots did not converge; the polynomial may have repeated roots":
-    "polyroots no convergió; el polinomio puede tener raíces repetidas",
   "polyroots handles polynomials up to degree {MAX_DEGREE}, not {degree}":
     "polyroots admite polinomios de hasta grado {MAX_DEGREE}, no {degree}",
   "polyroots needs a polynomial of degree 1 or more": "polyroots necesita un polinomio de grado 1 o mayor",
@@ -358,7 +354,6 @@ export default {
   "polyroots needs coefficients whose units fit one polynomial in x":
     "polyroots necesita coeficientes cuyas unidades encajen en un polinomio en x",
   "polyroots takes 1 argument: polyroots(v)": "polyroots recibe 1 argumento: polyroots(v)",
-  "polyroots: complex roots are not supported yet": "polyroots: las raíces complejas todavía no se admiten",
   "random is not supported: a worksheet gives the same results every time it is calculated":
     "random no se admite: un documento da los mismos resultados cada vez que se calcula",
   "rank takes 1 argument: rank(M)": "rank recibe 1 argumento: rank(M)",
@@ -587,8 +582,6 @@ export default {
     "{name} está definido más abajo; mueve esa definición encima de esta, o hazla global con ~ (≡)",
   "{name} is not a known function": "{name} no es una función conocida",
   "{name} is not a name": "{name} no es un nombre",
-  "{name} is not a built-in function: define it in the worksheet":
-    "{name} no es una función integrada: defínela en el documento",
   "{name} is not defined": "{name} no está definido",
   "{name} is not defined; did you mean the unit {unit}?": "{name} no está definido; ¿querías decir la unidad {unit}?",
   "{name} is not defined; did you mean {near}?": "{name} no está definido; ¿querías decir {near}?",
@@ -725,4 +718,57 @@ export default {
   ", but got ": ", pero obtuvo ",
   "these global definitions depend on each other in a loop: {text}":
     "estas definiciones globales dependen unas de otras en un ciclo: {text}",
+  "2 arguments: (n, k)": "2 argumentos: (n, k)",
+  "2 arguments: (n, x), with a whole order n": "2 argumentos: (n, x), con orden n entero",
+  "3 arguments: clamp(x, lo, hi)": "3 argumentos: clamp(x, lo, hi)",
+  "3 arguments: linspace(a, b, n)": "3 argumentos: linspace(a, b, n)",
+  "a value for gcd and lcm": "un valor de gcd y lcm",
+  "besselI({n}, {x}) is too large: results go up to about 1.8e308":
+    "besselI({n}, {x}) es demasiado grande: los resultados llegan hasta 1.8e308 aproximadamente",
+  "besselK is only defined for x > 0 (it is infinite at 0 and not real below)":
+    "besselK solo está definida para x > 0 (es infinita en 0 y no es real por debajo)",
+  "besselK({n}, {x}) is too large: results go up to about 1.8e308":
+    "besselK({n}, {x}) es demasiado grande: los resultados llegan hasta 1.8e308 aproximadamente",
+  "besselY is only defined for x > 0 (it is infinite at 0 and not real below)":
+    "besselY solo está definida para x > 0 (es infinita en 0 y no es real por debajo)",
+  "besselY({n}, {x}) is too large: results go up to about 1.8e308":
+    "besselY({n}, {x}) es demasiado grande: los resultados llegan hasta 1.8e308 aproximadamente",
+  "clamp needs the lower limit to be at most the upper limit":
+    "clamp necesita que el límite inferior no sea mayor que el superior",
+  "cot is infinite at {degrees}°": "cot es infinita en {degrees}°",
+  "csc is infinite at {degrees}°": "csc es infinita en {degrees}°",
+  "cumsum needs a vector, not a {1}×{2} matrix": "cumsum necesita un vector, no una matriz de {1}×{2}",
+  "cumsum needs a vector, not {1}": "cumsum necesita un vector, no {1}",
+  "hypot needs at least 2 values": "hypot necesita al menos 2 valores",
+  "lgamma({x}) is infinite: Gamma has poles at 0, −1, −2, …":
+    "lgamma({x}) es infinito: Gamma tiene polos en 0, −1, −2, …",
+  "linspace needs between 1 and {MAX_ELEMENTS} points, not {n}":
+    "linspace necesita entre 1 y {MAX_ELEMENTS} puntos, no {n}",
+  "log2 is only defined for positive x": "log2 solo está definido para x positivo",
+  "make a linspace between": "hacer un linspace entre",
+  "mode needs at least one value": "mode necesita al menos un valor",
+  "mode: no value occurs more than once": "mode: ningún valor aparece más de una vez",
+  "polyroots did not converge": "polyroots no convergió",
+  "polyroots: the polynomial has no real roots (complex roots are not supported yet)":
+    "polyroots: el polinomio no tiene raíces reales (las raíces complejas todavía no se admiten)",
+  "prod needs at least one value": "prod necesita al menos un valor",
+  "sec is infinite at {degrees}°": "sec es infinita en {degrees}°",
+  "tan is infinite at {degrees}°": "tan es infinita en {degrees}°",
+  "the matrix is nearly singular (condition number ≈ {shown}); results would not be reliable":
+    "la matriz es casi singular (número de condición ≈ {shown}); los resultados no serían fiables",
+  "the number of points": "el número de puntos",
+  "the order": "el orden",
+  "this determinant is too large: results go up to about 1.8e308":
+    "este determinante es demasiado grande: los resultados llegan hasta 1.8e308 aproximadamente",
+  "use {name} on values that mix": "usar {name} con valores que mezclan",
+  "{name} handles |x| up to 1e6, not {x}": "{name} admite |x| hasta 1e6, no {x}",
+  "{name} is too large: it must stay below 9·10^15": "{name} es demasiado grande: debe quedar por debajo de 9·10^15",
+  "{name} is too large: results go up to about 1.8e308":
+    "{name} es demasiado grande: los resultados llegan hasta 1.8e308 aproximadamente",
+  "{name} needs a finite x": "{name} necesita una x finita",
+  "{name} needs at least 2 whole numbers": "{name} necesita al menos 2 números enteros",
+  "{name} needs whole numbers with 0 ≤ k ≤ n, not n = {n} and k = {k}":
+    "{name} necesita números enteros con 0 ≤ k ≤ n, no n = {n} y k = {k}",
+  "{name}: the order must be between -{MAX_ORDER} and {MAX_ORDER}, not {n}":
+    "{name}: el orden debe estar entre -{MAX_ORDER} y {MAX_ORDER}, no {n}",
 } satisfies EngineTranslation;

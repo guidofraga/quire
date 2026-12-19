@@ -77,8 +77,14 @@ const functions = (): Row[] => [
   ["matrix(r, c), diag(v), submatrix(M, r1, r2, c1, c2)", t("help.functions.building")],
   ["minor, alg, rank, norm1, normi, norme, reverse", t("help.functions.moreMatrix")],
   ["findrows(M, x, j), strlen, str2num, UnitsOf", t("help.functions.finding")],
-  ["Gamma, erf, sech, csch, acoth, IsDefined(x)", t("help.functions.special")],
-  ["mean, sort, norm, dot, cross, length, stack, augment", t("help.functions.vectors")],
+  [
+    "Gamma, lgamma, erf, erfc, besselJ/Y/I/K(n, x), sinc, hypot, cbrt, log2, nCr, nPr, gcd, lcm, IsDefined(x)",
+    t("help.functions.special"),
+  ],
+  [
+    "mean, mode, prod, cumsum, linspace, clamp, sort, norm, dot, cross, length, stack, augment",
+    t("help.functions.vectors"),
+  ],
 ];
 
 const tables = (): Row[] => [
