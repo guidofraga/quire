@@ -18,7 +18,6 @@ import {
   mathCheck,
   regionOf,
   shownUtilisation,
-  tableName,
   utilisationLevel,
   utilisationText,
 } from "./checks";
@@ -787,7 +786,14 @@ function CheckRow(props: { c: Check; start: number }) {
     const c = props.c;
     const v = state.views[c.id];
     const r = region();
-    if (c.cell && r) return esc(`${tableName(r)} · ${c.row || `row ${c.cell[0] + 1}`}`);
+    if (c.cell && r) {
+      // printed with the document: its own name, or "Table" and "row 3" in the document's language
+      const name =
+        (r.caption ? localized(r.caption.text, state.doc.meta?.lang) : "") ||
+        (r.name as string | undefined) ||
+        docWord("table");
+      return esc(`${name} · ${c.row || docWord("row", { n: c.cell[0] + 1 })}`);
+    }
     // the comparison itself, typeset, and its note if it has one
     const input = v?.input?.t === "Define" ? v.input.c.rhs : v?.input;
     const math = input ? mathml(input, null, v!.units, v!.constants) : esc(r?.expr ?? "");

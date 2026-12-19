@@ -75,6 +75,8 @@ interface DocWords {
   oneCheckPassing: string;
   allPass: string; // {n}
   someFailing: string; // {f}, {n}
+  table: string;
+  row: string; // {n}
 }
 
 const DOC_WORDS: Record<string, DocWords> = {
@@ -87,6 +89,8 @@ const DOC_WORDS: Record<string, DocWords> = {
     oneCheckPassing: "1 check, passing",
     allPass: "All {n} checks pass",
     someFailing: "{f} of {n} failing",
+    table: "Table",
+    row: "row {n}",
   },
   pt: {
     checksTitle: "Resumo das verificações",
@@ -97,6 +101,8 @@ const DOC_WORDS: Record<string, DocWords> = {
     oneCheckPassing: "1 verificação, atendida",
     allPass: "Todas as {n} verificações passam",
     someFailing: "{f} de {n} não passam",
+    table: "Tabela",
+    row: "linha {n}",
   },
   es: {
     checksTitle: "Resumen de comprobaciones",
@@ -107,6 +113,8 @@ const DOC_WORDS: Record<string, DocWords> = {
     oneCheckPassing: "1 comprobación, cumple",
     allPass: "Las {n} comprobaciones cumplen",
     someFailing: "{f} de {n} no cumplen",
+    table: "Tabla",
+    row: "fila {n}",
   },
 };
 
