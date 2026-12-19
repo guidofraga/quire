@@ -14,6 +14,13 @@ describe("warnings from the backend", () => {
     );
   });
 
+  it("say what changed about rpm, in the backend's words", () => {
+    // the exact text crates/quire-service pushes (RPM_CHANGED)
+    const said =
+      "this document was saved before Quire 0.14 and uses rpm, which is now one revolution a minute (2π/60 rad/s) instead of 1/60 Hz: check the lines that use it";
+    expect(describeWarning(said)).toMatch(/^This document was saved before Quire 0\.14 and uses rpm/);
+  });
+
   it("that nothing here fits are shown as they came", () => {
     expect(describeWarning("something new")).toBe("something new");
   });

@@ -137,9 +137,78 @@ pub(crate) fn map(m: &Matrix, f: impl Fn(&Value) -> Result<Value>) -> Result<Val
     Ok(Value::Matrix(Matrix::new(m.rows, m.cols, data)))
 }
 
+/// The elements of `m` as plain floats and their one shared dimension, when every element is a
+/// finite number of that dimension: the case the fast paths below handle. Anything else
+/// (mixed units, text, formulas, ∞) takes the element-by-element route and its exact errors.
+fn plain(m: &Matrix) -> Option<(Vec<f64>, Dim)> {
+    let mut dim = None;
+    let mut vals = Vec::with_capacity(m.data.len());
+    for e in m.data.iter() {
+        let Value::Num(q) = e else { return None };
+        if !q.v.is_finite() || *dim.get_or_insert(q.dim) != q.dim {
+            return None;
+        }
+        vals.push(q.v);
+    }
+    (vals.len() == m.rows * m.cols).then_some((vals, dim.unwrap_or(Dim::NONE)))
+}
+
+fn wrap(rows: usize, cols: usize, vals: Vec<f64>, dim: Dim) -> Option<Value> {
+    if !vals.iter().all(|v| v.is_finite()) {
+        return None; // an overflow: the slow route reports it
+    }
+    let data = vals.into_iter().map(|v| Value::Num(Quantity::new(v, dim))).collect();
+    Some(Value::Matrix(Matrix::new(rows, cols, data)))
+}
+
+/// `m op n` and `m op y` / `y op m` on plain float matrices, or `None` when the general route is
+/// needed. The results are the same numbers: the same operations in the same order.
+fn fast_elementwise(op: BinaryOp, a: &Value, b: &Value) -> Option<Value> {
+    use Value::{Matrix as M, Num};
+    match (a, b) {
+        (M(m), M(n))
+            if matches!(op, BinaryOp::Add | BinaryOp::Sub) && (m.rows, m.cols) == (n.rows, n.cols) =>
+        {
+            let ((x, dx), (y, dy)) = (plain(m)?, plain(n)?);
+            if dx != dy {
+                return None;
+            }
+            let v = x.iter().zip(&y).map(|(p, q)| if op == BinaryOp::Add { p + q } else { p - q }).collect();
+            wrap(m.rows, m.cols, v, dx)
+        }
+        (M(m), Num(y)) if y.v.is_finite() => {
+            let (x, dx) = plain(m)?;
+            let (v, dim): (Vec<f64>, Dim) = match op {
+                BinaryOp::Add | BinaryOp::Sub if dx == y.dim => {
+                    (x.iter().map(|p| if op == BinaryOp::Add { p + y.v } else { p - y.v }).collect(), dx)
+                }
+                BinaryOp::Mul => {
+                    (x.iter().map(|p| p * y.v).collect(), crate::builtins::dim_mul(dx, y.dim).ok()?)
+                }
+                BinaryOp::Div if y.v != 0.0 => {
+                    (x.iter().map(|p| p / y.v).collect(), crate::builtins::dim_div(dx, y.dim).ok()?)
+                }
+                _ => return None,
+            };
+            wrap(m.rows, m.cols, v, dim)
+        }
+        (Num(x), M(m)) if x.v.is_finite() && op == BinaryOp::Mul => {
+            let (y, dy) = plain(m)?;
+            let dim = crate::builtins::dim_mul(x.dim, dy).ok()?;
+            wrap(m.rows, m.cols, y.iter().map(|q| x.v * q).collect(), dim)
+        }
+        _ => None,
+    }
+}
+
 pub fn arith(op: BinaryOp, a: &Value, b: &Value) -> Result<Value> {
     use Value::{Matrix as M, Num};
     let op = if op == BinaryOp::Juxt { BinaryOp::Mul } else { op };
+    if matches!((a, b), (M(_), M(_) | Num(_)) | (Num(_), M(_)))
+        && let Some(v) = fast_elementwise(op, a, b)
+    {
+        return Ok(v);
+    }
     match (a, b) {
         (Num(x), Num(y)) => Ok(Num(num_op(op, *x, *y)?)),
         (M(m), M(n)) => match op {
@@ -147,7 +216,8 @@ pub fn arith(op: BinaryOp, a: &Value, b: &Value) -> Result<Value> {
                 if (m.rows, m.cols) != (n.rows, n.cols) {
                     bail!("cannot add a {}×{} matrix and a {}×{} matrix", m.rows, m.cols, n.rows, n.cols);
                 }
-                let data = m.data.iter().zip(&n.data).map(|(x, y)| arith(op, x, y)).collect::<Result<_>>()?;
+                let data =
+                    m.data.iter().zip(n.data.iter()).map(|(x, y)| arith(op, x, y)).collect::<Result<_>>()?;
                 Ok(M(Matrix::new(m.rows, m.cols, data)))
             }
             BinaryOp::Mul => matmul(m, n),
@@ -204,7 +274,7 @@ pub fn compare(op: CmpOp, a: &Value, b: &Value) -> Result<bool> {
         (Value::Matrix(m), Value::Matrix(n)) if matches!(op, CmpOp::Eq | CmpOp::Ne) => {
             let mut eq = (m.rows, m.cols) == (n.rows, n.cols);
             if eq {
-                for (x, y) in m.data.iter().zip(&n.data) {
+                for (x, y) in m.data.iter().zip(n.data.iter()) {
                     eq &= compare(CmpOp::Eq, x, y)?;
                 }
             }
@@ -233,6 +303,9 @@ fn mat_mul(m: &Matrix, n: &Matrix) -> Result<Matrix> {
     // element arithmetic is slow next to plain floats: a step per few multiply-adds
     let work = (m.rows as u64).saturating_mul(n.cols as u64).saturating_mul(m.cols as u64);
     crate::budget::charge(work, 8)?;
+    if let Some(product) = fast_mat_mul(m, n) {
+        return Ok(product);
+    }
     let mut data = Vec::with_capacity(m.rows * n.cols);
     for i in 0..m.rows {
         for j in 0..n.cols {
@@ -246,11 +319,40 @@ fn mat_mul(m: &Matrix, n: &Matrix) -> Result<Matrix> {
     Ok(Matrix::new(m.rows, n.cols, data))
 }
 
+/// The product of two plain float matrices with the sums taken in the same order as the general
+/// route (so the numbers are identical), or `None` for anything else, an overflow included.
+fn fast_mat_mul(m: &Matrix, n: &Matrix) -> Option<Matrix> {
+    let ((a, da), (b, db)) = (plain(m)?, plain(n)?);
+    let dim = crate::builtins::dim_mul(da, db).ok()?;
+    let (rows, inner, cols) = (m.rows, m.cols, n.cols);
+    if rows == 0 || inner == 0 || cols == 0 {
+        return None;
+    }
+    let mut out = vec![0.0_f64; rows * cols];
+    for (i, row) in out.chunks_mut(cols.max(1)).enumerate() {
+        let arow = a.get(i * inner..(i + 1) * inner)?;
+        // the first term starts the sum, as in the general route
+        let first = b.get(..cols)?;
+        for (o, y) in row.iter_mut().zip(first) {
+            *o = arow.first()? * y;
+        }
+        for (k, x) in arow.iter().enumerate().skip(1) {
+            for (o, y) in row.iter_mut().zip(b.get(k * cols..(k + 1) * cols)?) {
+                *o += x * y;
+            }
+        }
+    }
+    match wrap(rows, cols, out, dim)? {
+        Value::Matrix(p) => Some(p),
+        _ => None,
+    }
+}
+
 /// All elements numeric with one common dimension → (values, dim).
 pub fn uniform(m: &Matrix, what: &str) -> Result<(Vec<f64>, Dim)> {
     let mut dim = None;
     let mut vals = Vec::with_capacity(m.data.len());
-    for e in &m.data {
+    for e in m.data.iter() {
         let q = e.as_num(what)?;
         match dim {
             None => dim = Some(q.dim),
@@ -496,6 +598,55 @@ mod tests {
         matrix_pow(m, Quantity::new(k, Dim::NONE))
     }
 
+    /// The element-by-element route, as it was before the fast paths.
+    fn slow_mul(m: &Matrix, n: &Matrix) -> Result<Vec<Value>> {
+        let mut data = Vec::new();
+        for i in 0..m.rows {
+            for j in 0..n.cols {
+                let mut acc = arith(BinaryOp::Mul, m.at(i, 0)?, n.at(0, j)?)?;
+                for k in 1..m.cols {
+                    acc = arith(BinaryOp::Add, &acc, &arith(BinaryOp::Mul, m.at(i, k)?, n.at(k, j)?)?)?;
+                }
+                data.push(acc);
+            }
+        }
+        Ok(data)
+    }
+
+    #[test]
+    fn the_float_fast_path_gives_the_same_matrix_product() -> TestResult {
+        let force = Dim::from_ints([1, 1, -2, 0, 0, 0, 0]);
+        let vals_a: Vec<f64> = (0..12).map(|k| f64::from(k) * 0.37 - 1.1).collect();
+        let vals_b: Vec<f64> = (0..8).map(|k| 3.0 / (f64::from(k) + 1.3)).collect();
+        for (da, db) in [(Dim::NONE, Dim::NONE), (force, Dim::NONE), (force, force)] {
+            let (a, b) = (mat(3, 4, &vals_a, da), mat(4, 2, &vals_b, db));
+            let fast = mat_mul(&a, &b)?;
+            assert_eq!(*fast.data, slow_mul(&a, &b)?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_fast_paths_still_report_overflow_and_mixed_units() -> TestResult {
+        let big = mat(1, 2, &[1e200, 1e200], Dim::NONE);
+        let col = mat(2, 1, &[1e200, 1e200], Dim::NONE);
+        let err = mat_mul(&big, &col).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(err.contains("too large"), "{err}");
+        let force = Dim::from_ints([1, 1, -2, 0, 0, 0, 0]);
+        let mixed = Matrix::new(
+            1,
+            2,
+            vec![Value::Num(Quantity::new(1.0, Dim::NONE)), Value::Num(Quantity::new(1.0, force))],
+        );
+        let err =
+            arith(BinaryOp::Add, &Value::Matrix(mixed), &Value::Matrix(mat(1, 2, &[1.0, 1.0], Dim::NONE)))
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+        assert!(err.contains("cannot add"), "{err}");
+        Ok(())
+    }
+
     #[test]
     fn inverse_of_a_dimensionless_matrix() -> TestResult {
         // [2 1; 1 3]^-1 = [3 -1; -1 2] / 5
@@ -576,7 +727,7 @@ mod tests {
         let length = Dim::from_ints([1, 0, 0, 0, 0, 0, 0]);
         let a = mat(2, 2, &[2.0, 0.0, 0.0, 4.0], length);
         let Value::Matrix(inv) = power(&a, -1.0)? else { return Err("not a matrix".into()) };
-        for e in &inv.data {
+        for e in inv.data.iter() {
             let Value::Num(q) = e else { return Err("not a number".into()) };
             assert_eq!(Some(q.dim), Dim::NONE.checked_div(length));
         }

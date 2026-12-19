@@ -62,6 +62,8 @@ const messages = {
   "warn.fontSize": "Font size {size} is not a number; 10 is used",
   "warn.paper": "Page paper: {reason}",
   "warn.margins": "Page margins: {reason}",
+  "warn.rpmChanged":
+    "This document was saved before Quire 0.14 and uses rpm, which is now one revolution a minute (2π/60 rad/s) instead of 1/60 Hz: check the lines that use it",
   "warn.dataMissing": "importData: {file} is not next to the worksheet, so its tables are empty",
   "warn.dataUnreadable": "importData: {file} cannot be read: {error}",
   "warn.dataSheetLeftOut": "importData: {file} is larger than a document carries; sheet {sheet} is left out",
@@ -261,6 +263,8 @@ const messages = {
   "share.failed": "Could not make a link: {error}",
   "share.noImages": "Links leave out images. Send the .quirez file to include them.",
   "share.long": "Long link ({k}k characters): some chat apps cut it short.",
+  "share.addressStopped":
+    "The address bar no longer follows this document: it grew too long for a link. Save it as a file to keep your work.",
   "share.damaged": "the link is incomplete or damaged: ask for it again, or for the .quirez file",
 
   // Help ▸ Quire Help

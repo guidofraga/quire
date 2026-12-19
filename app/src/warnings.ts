@@ -44,6 +44,7 @@ const RULES: Rule[] = [
   rule(/^region at top=(.+): (.+): (.+)$/s, "warn.regionKept", "top", "element", "reason"),
   rule(/^region dropped: (.+)$/s, "warn.regionDropped", "reason"),
   rule(/^font size (.+) is not a number; using 10$/s, "warn.fontSize", "size"),
+  rule(/^this document was saved before Quire 0\.14 and uses rpm, /s, "warn.rpmChanged"),
   rule(/^page paper: (.+)$/s, "warn.paper", "reason"),
   rule(/^page margins: (.+)$/s, "warn.margins", "reason"),
   rule(/^importData: (.+) is not next to the worksheet, so its tables are empty$/s, "warn.dataMissing", "file"),

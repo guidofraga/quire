@@ -5,22 +5,26 @@
 // the same way when they are themselves phrases ("add", "a length (m)") or messages ("constraint 2:
 // …" wraps one); names, numbers and units stay as they are. A message no template fits stays English.
 import { locale } from ".";
+import { catalogsVersion } from "./loaded";
 import english from "./engine/en";
 
 export type EngineKey = (typeof english)[number];
 /** A language's engine messages, by English template: a template left out stays English. */
 export type EngineTranslation = Partial<Record<EngineKey, string>>;
 
-const files = import.meta.glob<{ default: EngineTranslation }>("./engine/*.ts", { eager: true });
-let loaded: Record<string, EngineTranslation> | undefined;
-/** The engine catalogs by language tag (English, the templates themselves, is not among them). */
+const files = import.meta.glob<{ default: EngineTranslation }>(["./engine/*.ts", "!./engine/en.ts"]);
+const loaded: Record<string, EngineTranslation> = {};
+/** The engine catalogs by language tag, of the languages that have arrived (English, the templates themselves, is not among them). */
 export function engineCatalogs(): Record<string, EngineTranslation> {
-  // read on first use: the interface's modules import this one from within the i18n module's own imports
-  return (loaded ??= Object.fromEntries(
-    Object.entries(files)
-      .map(([path, mod]) => [path.replace(/^.*\/|\.ts$/g, ""), mod.default] as const)
-      .filter(([id]) => id !== "en"),
-  ));
+  catalogsVersion();
+  return loaded;
+}
+
+/** Fetches a language's engine messages (a language with none has nothing to fetch). */
+export async function loadEngineCatalog(tag: string): Promise<void> {
+  const load = files[`./engine/${tag}.ts`];
+  if (tag === "en" || !load || loaded[tag]) return;
+  loaded[tag] = (await load()).default;
 }
 
 interface Template {

@@ -21,12 +21,34 @@ thread_local! {
     static SPENT: Cell<u64> = const { Cell::new(0) };
     /// The limit of the evaluation in progress (none outside one).
     static LIMIT: Cell<u64> = const { Cell::new(u64::MAX) };
+    /// See [`assume_large_stack`].
+    static LARGE_STACK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Says that this thread has a large stack (at least 64 MB; in the browser, an engine built with
+/// one), so evaluation on it may recurse about four times as deep (1000 calls of a recursive
+/// function instead of 256). A thread that never says so keeps the limits that fit in 1 MB.
+pub fn assume_large_stack() {
+    LARGE_STACK.with(|l| l.set(true));
+}
+
+pub(crate) fn large_stack() -> bool {
+    LARGE_STACK.with(Cell::get)
 }
 
 /// The limit for an evaluation starting now.
 pub(crate) fn limit_from_now() -> u64 {
     SPENT.with(Cell::get).saturating_add(MAX_STEPS)
 }
+
+/// Steps taken on this thread so far.
+pub(crate) fn spent() -> u64 {
+    SPENT.with(Cell::get)
+}
+
+/// All the plots of one worksheet may take this many steps together, so that a document of many
+/// heavy plots cannot multiply [`MAX_STEPS`] by their number.
+pub(crate) const MAX_PLOT_STEPS: u64 = 3 * MAX_STEPS;
 
 /// Runs `f` with `limit` as the step limit of anything it charges.
 pub(crate) fn within<T>(limit: u64, f: impl FnOnce() -> T) -> T {
@@ -58,6 +80,11 @@ fn stopped() -> EvalError {
     EvalError::new(format!(
         "evaluation stopped after {MAX_STEPS} steps: this takes too long (an endless loop, or a matrix too large?)"
     ))
+}
+
+/// Whether `message` is (or holds) the error of a calculation that ran out of steps.
+pub(crate) fn is_stop(message: &str) -> bool {
+    message.contains(&stopped().message)
 }
 
 /// Multiply-adds of a least-squares fit of `rows` points to `cols` functions.

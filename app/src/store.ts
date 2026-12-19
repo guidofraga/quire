@@ -840,6 +840,21 @@ export function noteRoom(
 // Imported SMath worksheets: settle the positions once
 // ---------------------------------------------------------------------------
 
+/**
+ * A copy of the regions with what settling reads and changes: where each is, an area's height and
+ * whether it is collapsed, and the areas' children. Not the text, tables and plots, which a deep
+ * copy of the whole document would copy at every edit.
+ */
+function placement(regions: Region[]): Region[] {
+  return regions.map((r) => {
+    const copy = { id: r.id, kind: r.kind, at: [r.at[0], r.at[1]] } as Region;
+    if (r.height !== undefined) copy.height = r.height;
+    if (r.collapsed !== undefined) copy.collapsed = r.collapsed;
+    if (r.regions) copy.regions = placement(r.regions);
+    return copy;
+  });
+}
+
 /** Changed positions and heights, by region id. */
 export type Settling = Map<string, { at?: [number, number]; height?: number }>;
 
@@ -858,7 +873,7 @@ export function settleRegions(
   widths: Record<string, number>,
   pushers?: Set<string>,
 ): Settling {
-  const work = structuredClone(regions);
+  const work = placement(regions);
   const extent = (r: Region): number | undefined => (r.kind === "area" ? r.height : heights[r.id]);
   const width = (r: Region) => widths[r.id] ?? 40;
 
@@ -960,7 +975,7 @@ export function pushBelow(
   grown: Map<string, number>,
   caret?: [number, number] | null,
 ): Settling {
-  const work = structuredClone(regions);
+  const work = placement(regions);
   const point: Region | null = caret ? { id: CARET_ID, kind: "math", at: [caret[0], caret[1]] } : null;
   if (point) work.push(point);
   const width = (r: Region) => (r === point ? 1 : (widths[r.id] ?? 40));
@@ -1638,7 +1653,19 @@ export function showReport(report: Report, fresh = false) {
     hidden++;
     return structuredClone(unwrap(before));
   });
-  setState("report", { ...report, errorCount: Math.max(0, report.errorCount - hidden) });
+  // the rendered text and the glossary are reconciled by key, so a text region whose HTML did not
+  // change is not redrawn (every report would otherwise rewrite them all)
+  const had = state.report;
+  setState("report", {
+    ...report,
+    html: had?.html ?? report.html,
+    glossary: had?.glossary ?? report.glossary,
+    errorCount: Math.max(0, report.errorCount - hidden),
+  });
+  if (had) {
+    setState("report", "html", reconcile(report.html));
+    setState("report", "glossary", reconcile(report.glossary));
+  }
   setState("views", reconcile(Object.fromEntries(views.map((v) => [v.id, v]))));
   // once an edit settles, say which results it changed (#238); a report shown again as an edit
   // ends may be a keystroke behind the document, and the one on its way is compared instead
@@ -1809,6 +1836,12 @@ function settleGrowth() {
   const editing = state.editing;
   const now: Record<string, number> = { ...unwrap(heights) };
   const grown = new Map<string, number>();
+  // one pass over the page's regions, not a search of the whole page for each of them
+  const onScreen = new Map<string, HTMLElement>();
+  for (const el of document.querySelectorAll<HTMLElement>("[data-region]")) {
+    const key = el.dataset.region;
+    if (key !== undefined && !onScreen.has(key)) onScreen.set(key, el);
+  }
   for (const p of layout().list) {
     const id = p.region.id;
     if (p.hidden) continue;
@@ -1816,7 +1849,7 @@ function settleGrowth() {
     // A region drawn but not measured yet counts too: on a slow machine its first measurement
     // can come after its result has made it taller, and that would then be taken for its
     // starting height, so the growth would never push the line placed under it.
-    const el = document.querySelector<HTMLElement>(`[data-region="${CSS.escape(id)}"]`);
+    const el = onScreen.get(id);
     if (el?.offsetHeight) now[id] = el.offsetHeight;
     if (now[id] === undefined) continue;
     const was = settled.get(id);

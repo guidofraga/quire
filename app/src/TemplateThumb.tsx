@@ -5,17 +5,62 @@ import { type Shape, thumbnail, type Thumbnail } from "./thumbnail";
 
 /** First pages of the templates, drawn once per session (a template rarely changes meanwhile). */
 const thumbs = new Map<string, Promise<Thumbnail | null>>();
+
+/**
+ * The miniatures are drawn one at a time, with a pause between, not all at once: each one opens its
+ * template and works its first page out, and doing them together held the page's thread for
+ * seconds, so a template opened meanwhile waited for its first report. `cancelThumbs` drops the
+ * ones not yet started (when a document opens, or the Welcome screen goes), which draw again if
+ * the screen is shown again.
+ */
+const queue: { key: string; start: () => void; drop: () => void }[] = [];
+let drawing = false;
+const PAUSE_MS = 60;
+
+function pump() {
+  if (drawing) return;
+  const next = queue.shift();
+  if (!next) return;
+  drawing = true;
+  setTimeout(() => {
+    next.start();
+  }, PAUSE_MS);
+}
+
+/** Forget the miniatures still waiting; the one being drawn finishes. */
+export function cancelThumbs() {
+  for (const job of queue.splice(0)) job.drop();
+}
+
 const thumbOf = (t: TemplateInfo) => {
   const key = `${t.id}\n${t.name}`;
-  if (!thumbs.has(key))
-    thumbs.set(
+  const known = thumbs.get(key);
+  if (known) return known;
+  const made = new Promise<Thumbnail | null>((resolve) => {
+    const done = () => {
+      drawing = false;
+      pump();
+    };
+    queue.push({
       key,
-      api.openTemplate(t.id).then(
-        ({ doc }) => thumbnail(doc),
-        () => null,
-      ),
-    );
-  return thumbs.get(key)!;
+      start: () =>
+        void api
+          .openTemplate(t.id)
+          .then(
+            ({ doc }) => thumbnail(doc),
+            () => null,
+          )
+          .then(resolve)
+          .finally(done),
+      drop: () => {
+        thumbs.delete(key);
+        resolve(null);
+      },
+    });
+    pump();
+  });
+  thumbs.set(key, made);
+  return made;
 };
 
 /** One shape of a miniature page; the page is paper-white in either theme, as on the canvas. */

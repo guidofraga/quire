@@ -8,7 +8,9 @@ pub mod assets;
 pub mod canonical;
 pub mod cases;
 mod docx;
+pub mod engine;
 mod fields;
+mod memo;
 mod names;
 pub mod notebook;
 mod spreadsheets;
@@ -582,7 +584,7 @@ pub fn evaluate(doc: &Document) -> Evaluated {
     run(doc, false)
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegionView {
     pub id: String,
@@ -604,10 +606,13 @@ pub struct RegionView {
     pub error: Option<String>,
     pub syntax_error: bool,
     /// Plain names that mean units here (`2 m`), drawn as units.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub units: Vec<String>,
     /// Plain names that mean built-in constants here (`g`, `c`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub constants: Vec<String>,
     /// Your variables here that hide a built-in constant.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shadowing: Vec<String>,
     /// Plain names read as units where a variable is more usual (`W` in `M/W` with no `W`
     /// defined), except those the document dismissed (`settings.units.quietNames`).
@@ -647,7 +652,7 @@ pub struct RegionView {
 }
 
 /// A choice region's list, for the page's dropdown (docs/02-file-format.md §4.12).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceView {
     pub options: Vec<ChoiceOptionView>,
@@ -659,7 +664,7 @@ pub struct ChoiceView {
     pub column: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceOptionView {
     /// What the file keeps (`"value"`) when this option is picked.
@@ -670,7 +675,7 @@ pub struct ChoiceOptionView {
     pub cells: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlotView {
     /// Axis units (`kN*m`), empty for plain numbers.
@@ -693,7 +698,7 @@ pub struct PlotView {
     pub three: Option<Plot3View>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plot3View {
     /// The x, y and z axis units, empty for plain numbers.
@@ -701,7 +706,7 @@ pub struct Plot3View {
     pub series: Vec<Series3View>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Series3View {
     /// `"surface"`: a grid of points row by row, `cols` to a row; `"curve"`: points in order.
@@ -728,7 +733,7 @@ fn series3_view(s: &Series3Outcome) -> Series3View {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SeriesView {
     /// `null` where a point could not be computed (a gap in the line).
@@ -742,7 +747,7 @@ pub struct SeriesView {
     pub marks: Vec<Option<MarkView>>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarkView {
     /// `.`, `o`, `+`, `x`, `*`, or `text` for a label.
@@ -809,7 +814,7 @@ fn fix_view(f: &Fix, inputs: &[MathInput]) -> FixView {
 }
 
 /// quire_eval::Fix, with regions named by id.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FixView {
     /// Write `to` in place of the name `from`.
@@ -818,7 +823,7 @@ pub enum FixView {
     DefinedBelow { id: String },
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnitChoice {
     /// What to type after `=` (`kN*m`).
@@ -871,7 +876,7 @@ pub(crate) fn unit_choices(
         .collect()
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CellView {
     /// The value, for 2D rendering; `None` for text and blank cells.
@@ -934,7 +939,7 @@ pub fn verdict_of(text: &str) -> Option<bool> {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub regions: Vec<RegionView>,
@@ -1065,7 +1070,19 @@ pub(crate) struct Here {
 }
 
 impl Here {
-    pub(crate) fn new(doc_json: &Json, region_id: &str) -> Result<Here> {
+    /// The names a region sees, kept from the last call when the document's calculation has not
+    /// changed since (autocomplete asks again at every keystroke).
+    pub(crate) fn at(doc_json: &Json, region_id: &str) -> Result<std::rc::Rc<Here>> {
+        let key = memo::evaluation_key(doc_json);
+        if let Some(here) = memo::here(key, region_id) {
+            return Ok(here);
+        }
+        let here = std::rc::Rc::new(Here::build(doc_json, region_id)?);
+        memo::keep_here(key, region_id, &here);
+        Ok(here)
+    }
+
+    fn build(doc_json: &Json, region_id: &str) -> Result<Here> {
         let doc: Document = serde_json::from_value(doc_json.clone())?;
         let settings = settings_of(&doc);
         let marked = settings.marked_units;
@@ -1186,7 +1203,12 @@ impl Here {
 /// and functions defined above it (and the global ones), then constants, then units. A
 /// region that is not in the document (a new one) sees everything.
 pub fn complete(doc_json: &Json, region_id: &str, prefix: &str) -> Result<Vec<Completion>> {
-    let here = Here::new(doc_json, region_id)?;
+    let (region_id, prefix) = (region_id.to_string(), prefix.to_string());
+    engine::run_on(doc_json, move |doc| complete_on(doc, &region_id, &prefix))
+}
+
+fn complete_on(doc_json: &Json, region_id: &str, prefix: &str) -> Result<Vec<Completion>> {
+    let here = Here::at(doc_json, region_id)?;
     let mut out = here.yours(|n| n.starts_with(prefix));
     let mut constants: Vec<Completion> = quire_eval::CONSTANTS
         .iter()
@@ -1266,6 +1288,17 @@ fn localized<'a>(v: &'a Json, lang: Option<&str>) -> Option<&'a str> {
 
 /// Everything the editor needs to draw a document: evaluation results plus rendered text.
 pub fn report(doc_json: &Json) -> Result<Report> {
+    // a change that only moved things or restyled them has the same report
+    let key = memo::evaluation_key(doc_json);
+    if let Some(report) = memo::report(key) {
+        return Ok(report);
+    }
+    let report = engine::run_on(doc_json, report_of)?;
+    memo::keep_report(key, &report);
+    Ok(report)
+}
+
+fn report_of(doc_json: &Json) -> Result<Report> {
     let doc: Document = serde_json::from_value(doc_json.clone())?;
     let ev = run(&doc, true);
     let units = ev.worksheet.units();
@@ -1545,18 +1578,72 @@ pub fn open_reporting(path: &Path) -> Result<(Json, Vec<String>)> {
     if is_zip_file(path) {
         return Ok((load_bytes(&std::fs::read(path)?)?, Vec::new()));
     }
-    let (mut doc, warnings): (Json, Vec<String>) = if quire_doc::is_single_file(path) {
-        let bundle = quire_doc::load(path)?;
-        let bytes = quire_doc::read_entry(path, "document.json")?.unwrap_or_default();
-        (serde_json::from_slice(&bytes)?, bundle.warnings)
-    } else {
-        let dir = bundle_dir(path);
-        let bundle = quire_doc::load(&dir)?;
-        (serde_json::from_str(&std::fs::read_to_string(dir.join("document.json"))?)?, bundle.warnings)
-    };
+    let (mut doc, mut warnings, producer): (Json, Vec<String>, Option<String>) =
+        if quire_doc::is_single_file(path) {
+            let bundle = quire_doc::load(path)?;
+            let bytes = quire_doc::read_entry(path, "document.json")?.unwrap_or_default();
+            let producer = bundle.results.and_then(|r| r.producer);
+            (serde_json::from_slice(&bytes)?, bundle.warnings, producer)
+        } else {
+            let dir = bundle_dir(path);
+            let bundle = quire_doc::load(&dir)?;
+            let producer = bundle.results.and_then(|r| r.producer);
+            (
+                serde_json::from_str(&std::fs::read_to_string(dir.join("document.json"))?)?,
+                bundle.warnings,
+                producer,
+            )
+        };
+    if saved_before_0_14(producer.as_deref()) && uses_rpm(&doc) {
+        warnings.push(RPM_CHANGED.to_string());
+    }
     quire_doc::hold_unreadable(&mut doc);
     names::upgrade_names(&mut doc);
     Ok((doc, warnings))
+}
+
+/// Said once, on opening a document saved before 0.14 that uses `rpm`: its value changed then.
+const RPM_CHANGED: &str = "this document was saved before Quire 0.14 and uses rpm, which is now one revolution a minute (2π/60 rad/s) instead of 1/60 Hz: check the lines that use it";
+
+/// Whether `results.json` says an older Quire saved the document. A document with no results
+/// was saved before 0.13.2, which first wrote them; one with another program's is not Quire's.
+fn saved_before_0_14(producer: Option<&str>) -> bool {
+    let Some(version) = producer.and_then(|p| p.strip_prefix("quire ")) else { return producer.is_none() };
+    // this build already reads rpm as it is now, whatever its version number says
+    if version == env!("CARGO_PKG_VERSION") {
+        return false;
+    }
+    let mut parts = version.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
+    let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    (major, minor) < (0, 14)
+}
+
+/// Whether a formula or a table cell of the document names the unit `rpm`.
+fn uses_rpm(v: &Json) -> bool {
+    fn names_rpm(s: &str) -> bool {
+        let word = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+        s.match_indices("rpm").any(|(i, _)| {
+            !s[..i].chars().next_back().is_some_and(word) && !s[i + 3..].chars().next().is_some_and(word)
+        })
+    }
+    fn in_cells(v: &Json) -> bool {
+        match v {
+            Json::String(s) => names_rpm(s),
+            Json::Array(a) => a.iter().any(in_cells),
+            Json::Object(o) => o.values().any(in_cells),
+            _ => false,
+        }
+    }
+    match v {
+        Json::Object(o) => o.iter().any(|(k, x)| match k.as_str() {
+            "expr" => x.as_str().is_some_and(names_rpm),
+            "rows" | "cells" => in_cells(x),
+            "text" | "caption" | "meta" => false,
+            _ => uses_rpm(x),
+        }),
+        Json::Array(a) => a.iter().any(uses_rpm),
+        _ => false,
+    }
 }
 
 /// What opening a document tells the editor: the document, a stamp of the file as read (see
@@ -1789,6 +1876,17 @@ fn reference_in(dir: &Path) -> Option<PathBuf> {
 /// `results.json` for `doc`: every result the document shows, keyed by region id, in linear
 /// syntax (docs/02-file-format.md §6). `None` when it shows none.
 pub fn results_text(doc: &Json) -> Option<String> {
+    // the same calculation as the last save (or the last edit) gives the same results
+    let key = memo::evaluation_key(doc);
+    if let Some(text) = memo::results(key) {
+        return text;
+    }
+    let text = engine::run_on(doc, results_text_of);
+    memo::keep_results(key, &text);
+    text
+}
+
+fn results_text_of(doc: &Json) -> Option<String> {
     let doc: Document = serde_json::from_value(doc.clone()).ok()?;
     let ev = evaluate(&doc);
     let results: BTreeMap<String, String> = ev
@@ -2102,6 +2200,56 @@ pub fn read_asset(bundle: &Path, src: &str) -> Result<String> {
         None => read_bundle_asset(bundle, src)?,
     };
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+#[cfg(test)]
+mod rpm_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn documents_from_before_0_14_are_told_rpm_changed() {
+        assert!(saved_before_0_14(None));
+        assert!(saved_before_0_14(Some("quire 0.13.1")));
+        assert!(!saved_before_0_14(Some("quire 0.14.0")));
+        assert!(!saved_before_0_14(Some("quire 1.0.0")));
+        assert!(!saved_before_0_14(Some("SMath Studio (imported)")));
+    }
+
+    #[test]
+    fn rpm_counts_in_formulas_and_cells_not_in_text_or_longer_names() {
+        let doc = |r: Json| json!({"format": "quire/1", "regions": [r]});
+        assert!(uses_rpm(&doc(json!({"kind": "math", "expr": "n := 3000 rpm"}))));
+        assert!(uses_rpm(&doc(json!({"kind": "math", "expr": "w := n/'rpm"}))));
+        assert!(uses_rpm(&doc(json!({"kind": "table", "rows": [["n", "1500 rpm"]]}))));
+        assert!(!uses_rpm(&doc(json!({"kind": "math", "expr": "rpm2 := 3"}))));
+        assert!(!uses_rpm(&doc(json!({"kind": "math", "expr": "n.rpm := 3"}))));
+        assert!(!uses_rpm(&doc(json!({"kind": "text", "text": "the motor turns at 3000 rpm"}))));
+        // areas hold regions of their own
+        assert!(uses_rpm(&doc(json!({"kind": "area", "regions": [{"kind": "math", "expr": "1 rpm"}]}))));
+    }
+
+    #[test]
+    fn opening_an_old_document_that_uses_rpm_says_so_once()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("quire-rpm-{}", std::process::id()));
+        let old = dir.join("old.quire");
+        std::fs::create_dir_all(&old)?;
+        std::fs::write(
+            old.join("document.json"),
+            r#"{"format":"quire/1","regions":[{"id":"a","kind":"math","at":[0,0],"expr":"n := 3000 rpm","show":"value"}]}"#,
+        )?;
+        let (_, warnings) = open_reporting(&old)?;
+        assert_eq!(warnings.iter().filter(|w| w.contains("uses rpm")).count(), 1, "{warnings:?}");
+        // saved again by this version: results.json says so, and nothing more is said
+        let (doc, _) = open_reporting(&old)?;
+        save(&old, &doc, Some(&old))?;
+        let (_, warnings) = open_reporting(&old)?;
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(!warnings.iter().any(|w| w.contains("uses rpm")), "{warnings:?}");
+        Ok(())
+    }
 }
 
 #[cfg(test)]

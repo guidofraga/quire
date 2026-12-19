@@ -181,7 +181,7 @@ fn open_release_notes(version: String) -> CmdResult<()> {
     cmd.arg(&url).spawn().map(|_| ()).map_err(|e| format!("could not open {url}: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn report(doc: Json) -> CmdResult<quire_service::Report> {
     quire_service::report(&doc).map_err(err)
 }
@@ -334,42 +334,42 @@ fn delete_template(app: AppHandle, id: String) -> CmdResult<()> {
     quire_service::templates::delete(&templates_dir(&app)?, &id).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn library() -> quire_service::Library {
     quire_service::library()
 }
 
 /// A document from a link (`#doc=`), read as a file is.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_json(doc: Json) -> CmdResult<Json> {
     quire_service::open_json(&doc).map_err(err)
 }
 
 /// A document's math as a file stores it, for a link.
-#[tauri::command]
+#[tauri::command(async)]
 fn store_json(doc: Json) -> CmdResult<Json> {
     quire_service::store_json(&doc).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn complete(doc: Json, region_id: String, prefix: String) -> CmdResult<Vec<quire_service::Completion>> {
     quire_service::complete(&doc, &region_id, &prefix).map_err(err)
 }
 
 /// What can go where a unit is being typed (`20 C|`), best first.
-#[tauri::command]
+#[tauri::command(async)]
 fn complete_units(doc: Json, region_id: String, query: String) -> CmdResult<Vec<quire_service::Completion>> {
     quire_service::complete_units(&doc, &region_id, &query).map_err(err)
 }
 
 /// The units a result can be shown in that match what is typed after `=`.
-#[tauri::command]
+#[tauri::command(async)]
 fn show_in(doc: Json, region_id: String, query: String) -> CmdResult<Vec<quire_service::UnitChoice>> {
     quire_service::show_in(&doc, &region_id, &query).map_err(err)
 }
 
 /// A table's Export as CSV…: only ever writes a `.csv` file the user picked.
-#[tauri::command]
+#[tauri::command(async)]
 fn export_csv(chosen: State<'_, Chosen>, path: PathBuf, contents: String) -> CmdResult<()> {
     allowed(&chosen, &path)?;
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv")) {
@@ -380,7 +380,7 @@ fn export_csv(chosen: State<'_, Chosen>, path: PathBuf, contents: String) -> Cmd
 
 /// File ▸ Export as Word…: only ever writes a `.docx` file the user picked. Images come from
 /// the document's bundle when the app may read it, else from those added since it was opened.
-#[tauri::command]
+#[tauri::command(async)]
 fn export_docx(
     chosen: State<'_, Chosen>,
     path: PathBuf,
@@ -399,7 +399,7 @@ fn export_docx(
 
 /// Notebooks: list, create, rename, move, trash and search notes in a folder, which must be a
 /// notebook the user chose. Opening one (`list`) moves it to the front of the recent notebooks.
-#[tauri::command]
+#[tauri::command(async)]
 fn notebook(app: AppHandle, chosen: State<'_, Chosen>, op: String, args: Json) -> CmdResult<Json> {
     let folder = quire_service::notebook::folder(&op, &args).map_err(err)?;
     let remembered = {
@@ -419,24 +419,24 @@ fn notebook(app: AppHandle, chosen: State<'_, Chosen>, op: String, args: Json) -
     quire_service::notebook::call(&op, &args).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn djot_html(src: String) -> String {
     quire_service::render_djot_editable(&src)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn import_image(chosen: State<'_, Chosen>, path: PathBuf) -> CmdResult<String> {
     allowed(&chosen, &path)?;
     quire_service::assets::stage_file(&path).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn stage_image(data: String, ext: String) -> CmdResult<String> {
     quire_service::assets::stage_base64(&data, &ext).map_err(err)
 }
 
 /// An untitled document (`bundle` empty) has only the images added since it was opened.
-#[tauri::command]
+#[tauri::command(async)]
 fn read_asset(chosen: State<'_, Chosen>, bundle: PathBuf, src: String) -> CmdResult<String> {
     if bundle.as_os_str().is_empty() {
         if !quire_service::assets::is_staged(&src) {
@@ -448,7 +448,7 @@ fn read_asset(chosen: State<'_, Chosen>, bundle: PathBuf, src: String) -> CmdRes
     quire_service::read_asset(&bundle, &src).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn new_document() -> Json {
     quire_service::new_document()
 }

@@ -34,6 +34,23 @@ usage:
 ";
 
 fn main() -> ExitCode {
+    // evaluation may recurse deep (1000 calls of a recursive function): run on a thread whose
+    // stack is large and known, not the platform's default one
+    let run = std::thread::Builder::new().stack_size(quire_service::engine::STACK).spawn(|| {
+        quire_eval::assume_large_stack();
+        run()
+    });
+    match run.map(std::thread::JoinHandle::join) {
+        Ok(Ok(code)) => code,
+        Ok(Err(panic)) => std::panic::resume_unwind(panic),
+        Err(e) => {
+            eprintln!("error: cannot start: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or_default();
     let result = match (args.first().map(String::as_str), rest) {

@@ -327,21 +327,9 @@ function FixButton(props: { id: string; fix: Fix }) {
  */
 function watchFormula(el: HTMLElement, id: string) {
   // after the frame, not inside the observer: the stretch it causes must not loop back into it
-  const ro = new ResizeObserver(() => requestAnimationFrame(read));
-  const read = () => {
-    if (!el.firstElementChild) return;
-    // the box as the formula alone makes it, without the width a run gives it
-    const stretch = el.style.minWidth;
-    el.style.minWidth = "";
-    const w = el.offsetWidth;
-    el.style.minWidth = stretch;
-    // how far the note beside it reaches past the formula, wherever a run puts it
-    const note = el.parentElement?.querySelector<HTMLElement>(":scope > .note");
-    const reach = note ? note.offsetLeft + note.offsetWidth - (el.offsetLeft + el.offsetWidth) : 0;
-    reportFormulaWidth(id, w, Math.max(0, reach));
-  };
+  const ro = new ResizeObserver(() => queueFormula(el, id));
   const look = () => {
-    read();
+    queueFormula(el, id);
     if (el.firstElementChild) ro.observe(el.firstElementChild);
   };
   // the formula is replaced as it changes, so look again at what is inside
@@ -349,9 +337,45 @@ function watchFormula(el: HTMLElement, id: string) {
   mo.observe(el, { childList: true });
   queueMicrotask(look);
   onCleanup(() => {
+    waitingFormulas.delete(el);
     ro.disconnect();
     mo.disconnect();
   });
+}
+
+/** Formulas whose width is to be read in the next frame, with their region ids. */
+const waitingFormulas = new Map<HTMLElement, string>();
+let formulaFrame = 0;
+
+function queueFormula(el: HTMLElement, id: string) {
+  waitingFormulas.set(el, id);
+  if (!formulaFrame) formulaFrame = requestAnimationFrame(readFormulas);
+}
+
+/**
+ * Reads every waiting formula in one go: all the stretches are lifted, then all the boxes read,
+ * then all the stretches put back. Doing each formula in turn (write, read) made the browser lay
+ * the whole page out once per formula.
+ */
+function readFormulas() {
+  formulaFrame = 0;
+  const batch = [...waitingFormulas].filter(([el]) => el.isConnected && el.firstElementChild);
+  waitingFormulas.clear();
+  // the box as the formula alone makes it, without the width a run gives it
+  const stretches = batch.map(([el]) => {
+    const stretch = el.style.minWidth;
+    el.style.minWidth = "";
+    return stretch;
+  });
+  const widths = batch.map(([el]) => {
+    const w = el.offsetWidth;
+    // how far the note beside it reaches past the formula, wherever a run puts it
+    const note = el.parentElement?.querySelector<HTMLElement>(":scope > .note");
+    const reach = note ? note.offsetLeft + note.offsetWidth - (el.offsetLeft + el.offsetWidth) : 0;
+    return [w, Math.max(0, reach)] as const;
+  });
+  batch.forEach(([el], i) => (el.style.minWidth = stretches[i]));
+  batch.forEach(([, id], i) => reportFormulaWidth(id, widths[i][0], widths[i][1]));
 }
 
 /** `noteWidth`: the room for the error note (see noteRoom). */
@@ -402,15 +426,26 @@ function MathBody(props: { r: Region; noteWidth: () => number }) {
   };
   // Settings ▸ Editing ▸ Math editor (in place): the formula itself is the editor (MathInPlace.tsx)
   const inPlace = createMemo(() => editing() && untrack(() => prefs.mathEditor === "inPlace"));
-  const said = () => {
-    const v = view();
-    return {
-      result: props.r.show && !comparison() ? (v?.result ?? null) : null,
-      units: v?.units ?? [],
-      constants: v?.constants ?? [],
-      marks: v ? nameMarks(v) : {},
-    };
-  };
+  // what the engine says about the line, for the in-place editor to draw. A report is merged into
+  // the store in place (a `units` list that gains "kN" stays the same list, a result that goes
+  // from 12 to 13 the same object), so it is keyed by everything in it, read through, and the
+  // editor redraws whenever any of it changes, however deep
+  const saidNow = createMemo(
+    () => {
+      const v = view();
+      const value = {
+        result: props.r.show && !comparison() ? (v?.result ?? null) : null,
+        units: v?.units ?? [],
+        constants: v?.constants ?? [],
+        marks: v ? nameMarks(v) : {},
+      };
+      const key = JSON.stringify(value, (_, x: unknown) => (x instanceof Map ? [...x] : x));
+      return { key, value };
+    },
+    undefined,
+    { equals: (a, b) => a.key === b.key },
+  );
+  const said = () => saidNow().value;
   return (
     <>
       <Show when={editing() && !inPlace()}>
