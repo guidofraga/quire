@@ -339,7 +339,13 @@ function ListPanel(props: { id: string }) {
             <For each={columns()}>{(c) => <span class="choice-cell">{header()[c] ?? ""}</span>}</For>
           </div>
         </Show>
-        <div ref={list} class="choice-options" id={`choice-list-${props.id}`} role="listbox" aria-label={name()}>
+        <div
+          ref={list}
+          class="choice-options"
+          id={`choice-list-${props.id}`}
+          role="listbox"
+          aria-label={name() || t("choice.choice")}
+        >
           <For
             each={shown()}
             fallback={<div class="choice-none">{options().length ? t("choice.noMatch") : t("choice.noOptions")}</div>}

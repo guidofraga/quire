@@ -39,7 +39,7 @@ What every key does when a formula is edited in place, typeset (#165): the rules
 | `-a/` | `\frac{-a}{‸}` | `-a/?` | Linear `-a/b` is (−a)/b, and the view draws −a on top: the sign goes with it. |
 | `x*-a/` | `\frac{x·-a}{‸}` | `x*-a/?` | A sign after `*` is part of the product. |
 | `2␣m/` | `\frac{2m}{‸}` | `2 m/?` | A quantity is one value (`2 m/s` is (2 m)/s). |
-| `12␣kN/m` | `\frac{12kN}{m‸}` | `12 kN/m` | `/` after a unit is still a fraction of the quantity; Settings ▸ flat units may draw it `12 kN/m` on one line, a drawing choice, not a structure. |
+| `12␣kN/m` | `\frac{12kN}{m‸}` | `12 kN/m` | `/` after a unit is still a fraction of the quantity; Settings ▸ Appearance ▸ Inline units (km/h) may draw it `12 kN/m` on one line, a drawing choice, not a structure. |
 | `sin(x)/` | `\frac{sin(x)}{‸}` | `sin(x)/?` | A call is one value. |
 | `x!/` | `\frac{x!}{‸}` | `x!/?` | So is a factorial. |
 | `(a+b)/` | `\frac{a+b}{‸}` | `(a + b)/?` | After `)`, the group (and anything multiplied before it) goes on top; brackets around the whole numerator are the fraction bar's, so they are not drawn. |

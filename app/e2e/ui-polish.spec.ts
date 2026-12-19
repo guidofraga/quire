@@ -23,7 +23,7 @@ test("pages wider than the window get a scrollbar that drags the clipped edge in
   await showView(page, "Pages");
   const sheet = page.locator(".sheet").first();
   const view = page.locator(".viewport");
-  const bar = page.getByRole("scrollbar", { name: "Scroll the page sideways" });
+  const bar = page.locator(".hscroll-thumb"); /* decorative: the arrow keys scroll */
   // wide enough: no bar
   await expect(sheet).toBeVisible();
   await expect(bar).toHaveCount(0);

@@ -78,6 +78,7 @@ import {
   lastNotebook,
   nb,
   newNote,
+  reloadNote,
   newSection,
   recentNotebooks,
   sidebarShown,
@@ -98,6 +99,8 @@ import { downloadBlob } from "./downloadBlob";
 import { latestOnly } from "./latest";
 import { focusedTextField, keepBackspaceFromHistory, selectInField } from "./fieldKeys";
 import { keepRecovery } from "./recovery";
+import { checkOutside, reportOpened, saveChecked, setDiskHandlers } from "./disk";
+import { DiskNotices } from "./DiskDialogs";
 import { installTrace } from "./trace";
 import { installRefs } from "./xref";
 import { setTemplates, TemplatesDialog } from "./TemplatesDialog";
@@ -126,6 +129,7 @@ import {
   loadCount,
   loadDoc,
   localized,
+  holdToast,
   markSaved,
   redo,
   releaseErrors,
@@ -244,13 +248,15 @@ export async function openPath(path: string) {
   const current = startOpen();
   try {
     await flushSave();
-    const doc = await api.open(path);
+    const opened = await api.open(path);
+    const doc = opened.doc;
     // another document was asked for meanwhile: that one shows
     if (!current()) return;
     // a note typed in while this one was being read keeps what was typed
     commitEditing();
     await flushBeforeLeaving();
     if (!current()) return;
+    reportOpened(path, opened);
     if (isSmathPath(path)) return openImported(doc, path);
     if (isZipPath(path)) return openCopy(doc, path);
     loadDoc(doc, path);
@@ -264,6 +270,25 @@ export async function openPath(path: string) {
   }
 }
 
+/** Read the open document again from disk, dropping what was changed here: the file changed
+ *  outside Quire and the person chose its version. */
+async function reloadDocument() {
+  if (nb.current) return reloadNote();
+  const path = state.path;
+  if (!path) return;
+  const current = startOpen();
+  try {
+    const opened = await api.open(path);
+    if (!current()) return;
+    loadDoc(opened.doc, path);
+    reportOpened(path, opened);
+    adoptPath(path);
+    flash(t("disk.reloaded", { name: fileName(path) }));
+  } catch (e) {
+    flash(t("errors.open", { name: fileName(path), error: (e as Error).message }));
+  }
+}
+
 async function openDocument() {
   if (!(await guardUnsaved())) return;
   if (isWeb) return openFile();
@@ -273,7 +298,7 @@ async function openDocument() {
 
 async function save(as = false) {
   // ⌘S in a notebook just makes sure the note is on disk now
-  if (nb.current && !as) return void flushSave();
+  if (nb.current && !as) return void flushSave(true);
   commitEditing();
   if (isWeb) return download();
   let path = state.path;
@@ -286,7 +311,11 @@ async function save(as = false) {
   const rev = state.rev;
   const loaded = loadCount();
   try {
-    await api.save(path, unwrap(state.doc), state.path ?? state.origin);
+    // a file changed outside Quire since it was opened or saved here is not written over without asking
+    const outcome = await saveChecked(path, unwrap(state.doc), state.path ?? state.origin, !as && path === state.path);
+    if (outcome === "cancelled") return;
+    if (outcome === "theirs") return void (await reloadDocument());
+    if (outcome === "copy") return void (await save(true));
     // another document or note opened while this one was being written keeps its own file
     const same = () => loadCount() === loaded;
     if (same()) {
@@ -521,7 +550,7 @@ async function runExportJob(job: { open: string; pdf: string }) {
   const step = (name: string) => api.exportStep(name).catch(() => {});
   try {
     await step("opening the document");
-    const doc = await api.open(job.open);
+    const { doc } = await api.open(job.open);
     loadDoc(doc, job.open);
     await step("waiting for results and pagination");
     await settle();
@@ -1158,6 +1187,9 @@ export function App() {
     if (isTauri) createRoot(() => createEffect(() => void api.setMenuLabels(nativeLabels()).catch(() => {})));
     await guardClose(() => state.dirty && !nb.current, api.clearRecovery, flushSave);
     installAutosave();
+    setDiskHandlers({ reload: reloadDocument, saveCopy: () => save(true) });
+    // a file that Dropbox, iCloud or Git changed while the window was away
+    window.addEventListener("focus", () => void checkOutside());
     if (isTauri) window.addEventListener("keydown", desktopShortcuts, { capture: true });
     else window.addEventListener("keydown", browserShortcuts);
     window.addEventListener("keydown", keepBackspaceFromHistory);
@@ -1178,15 +1210,25 @@ export function App() {
     await firstDocument();
     const late = starting.at(-1);
     starting = null;
-    keepRecovery();
+    // a recovery copy that could not be looked at stays until it can be
+    keepRecovery({ keepExisting: recoveryUnread });
     if (isWeb) keepLinkCurrent();
     if (late) await openRequested(late);
   });
+  let recoveryUnread = false;
   /** What shows at launch: a recovered document, a file asked for, the last notebook or document. */
   async function firstDocument() {
     const requested = await api.takeOpenRequests().catch(() => [] as string[]);
-    const recovered = await api.takeRecovery().catch(() => null);
-    if (recovered?.doc && (await confirmRestore(fileName(recovered.path)))) {
+    // the copy stays on disk until the question below is answered (recovery.ts drops it then); one
+    // that can't be read is put aside by the backend, never deleted
+    const found = await api.takeRecovery().catch((e: Error) => {
+      recoveryUnread = true;
+      flash(t("app.recoveryFailed", { error: e.message }));
+      return null;
+    });
+    if (found?.damaged) flash(t("app.recoveryDamaged", { name: found.damaged }));
+    const recovered = found?.doc ? { doc: found.doc, path: found.path ?? null } : null;
+    if (recovered && (await confirmRestore(fileName(recovered.path)))) {
       loadDoc(recovered.doc, recovered.path);
       setState({ dirty: true });
     } else if (docInHash(location.hash)) {
@@ -1433,9 +1475,41 @@ export function App() {
         }}
         onBlank={newDocument}
       />
+      <DiskNotices />
       <Show when={state.message}>
-        <div class="toast" ref={liftPillsAbove} aria-hidden="true" onClick={() => setState({ message: null })}>
-          {state.message}
+        <div
+          class="toast"
+          ref={liftPillsAbove}
+          onClick={() => setState({ message: null })}
+          onPointerEnter={() => holdToast(true)}
+          onPointerLeave={() => holdToast(false)}
+          onFocusIn={() => holdToast(true)}
+          onFocusOut={() => holdToast(false)}
+        >
+          {/* the live region below is what a screen reader hears */}
+          <span aria-hidden="true">{state.message}</span>
+          <button
+            type="button"
+            class="toast-close"
+            aria-label={t("app.close")}
+            onClick={(e) => {
+              e.stopPropagation();
+              holdToast(false);
+              setState({ message: null });
+            }}
+          >
+            <svg
+              aria-hidden="true"
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            >
+              <path d="M2 2l6 6M8 2l-6 6" />
+            </svg>
+          </button>
         </div>
       </Show>
       {/* what a screen reader says on its own: messages, errors, the region the keyboard selected */}
