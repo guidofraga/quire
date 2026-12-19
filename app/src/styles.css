@@ -88,6 +88,8 @@
   --button-hover: rgba(0, 0, 0, 0.09);
   /* text fields in the chrome (the page itself stays paper-white in either theme) */
   --field: #ffffff;
+  /* a field's boundary must reach 3:1 against the chrome (WCAG 1.4.11); --chrome-border is for dividers */
+  --field-border: #8a8d94;
   --field-ink: var(--ink);
   /* status colours on the chrome: errors, failing and passing checks */
   --error-ink: #c62828;
@@ -113,6 +115,7 @@
     --button: rgba(255, 255, 255, 0.07);
     --button-hover: rgba(255, 255, 255, 0.13);
     --field: #1f2023;
+    --field-border: #72757c;
     --field-ink: #e6e7ea;
     --error-ink: #ff7a70;
     --ok-ink: #5fd17a;
@@ -1068,6 +1071,23 @@ ms.str {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2);
 }
 
+.toast-close {
+  margin-left: 10px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+.toast-close:hover {
+  opacity: 1;
+}
+
 /* ---------------------------------------------------------------- page view */
 
 .viewport.page-view {
@@ -1817,7 +1837,7 @@ ms.str {
   width: 160px;
   height: 24px;
   padding: 0 7px;
-  border: 1px solid var(--chrome-border);
+  border: 1px solid var(--field-border);
   border-radius: 5px;
   background: var(--field);
   color: var(--field-ink);
@@ -1898,7 +1918,7 @@ ms.str {
   width: 240px;
   height: 24px;
   padding: 0 7px;
-  border: 1px solid var(--chrome-border);
+  border: 1px solid var(--field-border);
   border-radius: 5px;
   background: var(--field);
   color: var(--field-ink);
@@ -2319,7 +2339,7 @@ ms.str {
   width: 100%;
   height: 24px;
   padding: 0 7px;
-  border: 1px solid var(--chrome-border);
+  border: 1px solid var(--field-border);
   border-radius: 5px;
   background: var(--field);
   color: var(--field-ink);
@@ -3475,6 +3495,11 @@ input[type="checkbox"]:disabled {
   background: transparent;
   color: var(--ink);
   font: 12px var(--mono);
+}
+
+.sheet .cell-input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .sheet-bar {
@@ -5110,6 +5135,10 @@ a.xref-missing {
   color: var(--chrome-ink);
   font: inherit;
   font-size: 13px;
+}
+
+.choice-search:focus-within {
+  box-shadow: inset 0 -2px 0 var(--focus-ring);
 }
 
 .choice-search input::placeholder {
@@ -7091,5 +7120,66 @@ body.resizing-sidebar {
 @media print {
   .region.related {
     outline: none;
+  }
+}
+
+/* a file changed on disk, and what an open or save left out (DiskDialogs.tsx) */
+.disk-notices {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transform: translateX(-50%);
+}
+
+.disk-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--chrome-border);
+  border-radius: 8px;
+  background: var(--chrome);
+  color: var(--chrome-ink);
+  box-shadow: var(--shadow-dialog);
+  font:
+    13px -apple-system,
+    system-ui,
+    sans-serif;
+}
+
+.disk-x {
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.disk-notes {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.disk-notes-list {
+  max-height: 260px;
+}
+
+.disk-notes-list li {
+  display: list-item;
+  padding: 3px 0;
+}
+
+.disk-conflict-foot {
+  flex-wrap: wrap;
+}
+
+@media print {
+  .disk-notices {
+    display: none;
   }
 }

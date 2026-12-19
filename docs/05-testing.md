@@ -40,7 +40,7 @@ CI runs the PDF test on Linux (`ubuntu-24.04` for headless WebKitGTK, while `.gi
 
 - `quire serve` needs a token at every request, which it writes to a file at start and the Vite proxy reads (`QUIRE_DEV_TOKEN_FILE` moves it); `npm run e2e` and `npm run dev` need nothing more. CI runs the end-to-end tests with a JSON report, and a test that passed only on a retry shows as a warning and in the job summary (the Playwright cache is keyed by its version).
 - `QUIRE_UI_PORT` and `QUIRE_API_PORT` move both servers, so several checkouts can run side by side. The web version runs on `QUIRE_WEB_PORT` (the UI port + 1), and needs the WebAssembly target once: `rustup target add wasm32-unknown-unknown`.
-- `--project web` runs only the web version's tests; `--project webkit` only the desktop UI's.
+- `--project web` runs only the web version's tests; `--project webkit` only the desktop UI's; `--project phone` only the phone-sized one (`phone.spec.ts`, a shared link on an iPhone screen).
 - `npx playwright test e2e/notebook.spec.ts -g "keyboard"` runs one test; `--headed` or `--debug` shows the browser.
 - On failure, traces are kept in `app/test-results/` (CI runs the end-to-end tests in three parts at once, `e2e (1)` to `e2e (3)`, and uploads each part's as `playwright-traces-1` … `-3`); open one with `npx playwright show-trace <zip>`.
 - Find elements the way a user would: by role and name (`getByRole("button", { name: "New section" })`), not by CSS class. A selector that can't be written by role is often an accessibility bug.

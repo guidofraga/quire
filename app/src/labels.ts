@@ -64,3 +64,55 @@ export function continuedLabel(r: Region, n: string | undefined): string | undef
   const lang = (state.doc.meta?.lang as string | undefined) ?? "en";
   return `${refLabel("table", n)} ${CONTINUED[lang] ?? CONTINUED[lang.split("-")[0]] ?? CONTINUED.en}`;
 }
+
+/** Words a document prints for itself (the generated lists and the check badge), by language. */
+interface DocWords {
+  checksTitle: string;
+  contentsTitle: string;
+  noChecks: string;
+  nothingToList: string;
+  fails: string;
+  oneCheckPassing: string;
+  allPass: string; // {n}
+  someFailing: string; // {f}, {n}
+}
+
+const DOC_WORDS: Record<string, DocWords> = {
+  en: {
+    checksTitle: "Summary of Checks",
+    contentsTitle: "Contents",
+    noChecks: "No checks yet: write a comparison, like σ ≤ f.y.",
+    nothingToList: "Nothing to list yet.",
+    fails: "fails",
+    oneCheckPassing: "1 check, passing",
+    allPass: "All {n} checks pass",
+    someFailing: "{f} of {n} failing",
+  },
+  pt: {
+    checksTitle: "Resumo das verificações",
+    contentsTitle: "Sumário",
+    noChecks: "Nenhuma verificação ainda: escreva uma comparação, como σ ≤ f.y.",
+    nothingToList: "Nada para listar ainda.",
+    fails: "não passa",
+    oneCheckPassing: "1 verificação, atendida",
+    allPass: "Todas as {n} verificações passam",
+    someFailing: "{f} de {n} não passam",
+  },
+  es: {
+    checksTitle: "Resumen de comprobaciones",
+    contentsTitle: "Contenido",
+    noChecks: "Aún no hay comprobaciones: escribe una comparación, como σ ≤ f.y.",
+    nothingToList: "Aún no hay nada que listar.",
+    fails: "no cumple",
+    oneCheckPassing: "1 comprobación, cumple",
+    allPass: "Las {n} comprobaciones cumplen",
+    someFailing: "{f} de {n} no cumplen",
+  },
+};
+
+/** A printed word or phrase in the document's language (English where it has none). */
+export function docWord(key: keyof DocWords, params?: { n?: number; f?: number }): string {
+  const lang = (state.doc.meta?.lang as string | undefined) ?? "en";
+  const words = DOC_WORDS[lang] ?? DOC_WORDS[lang.split("-")[0]] ?? DOC_WORDS.en;
+  return words[key].replace(/\{(n|f)\}/g, (_, k: "n" | "f") => String(params?.[k] ?? ""));
+}

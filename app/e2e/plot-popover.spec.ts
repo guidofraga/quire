@@ -22,7 +22,7 @@ test("inserting a plot opens its popover, not the sidebar; a double-click opens 
   await page.getByRole("button", { name: "Insert" }).click();
   await page.getByRole("menuitem", { name: /^Plot/ }).click();
   const plot = page.locator(".region.plot2d");
-  const popover = page.getByRole("dialog", { name: "Plot" });
+  const popover = page.getByRole("group", { name: "Plot" });
   await expect(popover).toBeVisible();
   await expect(inspector(page)).toHaveClass(/collapsed/);
   // the formula field has the keyboard, and the panel sits under the plot
@@ -70,7 +70,7 @@ test("More options… opens the Inspector at the plot", async ({ page }) => {
   await blank(page);
   await page.getByRole("button", { name: "Insert" }).click();
   await page.getByRole("menuitem", { name: /^Plot/ }).click();
-  const popover = page.getByRole("dialog", { name: "Plot" });
+  const popover = page.getByRole("group", { name: "Plot" });
   await popover.getByRole("button", { name: "More options…" }).click();
   await expect(popover).toHaveCount(0);
   await expect(inspector(page)).not.toHaveClass(/collapsed/);
@@ -85,7 +85,7 @@ test("a 3D plot has the same popover", async ({ page }) => {
   await blank(page);
   await page.getByRole("button", { name: "Insert" }).click();
   await page.getByRole("menuitem", { name: "3D Plot" }).click();
-  const popover = page.getByRole("dialog", { name: "3D Plot" });
+  const popover = page.getByRole("group", { name: "3D Plot" });
   await expect(popover).toBeVisible();
   await expect(inspector(page)).toHaveClass(/collapsed/);
   const z = popover.getByRole("textbox", { name: "z(x, y)" });

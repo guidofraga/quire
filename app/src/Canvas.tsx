@@ -1222,12 +1222,8 @@ export function Canvas() {
           <div class="hscroll" classList={{ active: barActive() }} onPointerDown={(e) => e.stopPropagation()}>
             <div
               class="hscroll-thumb"
-              role="scrollbar"
-              aria-orientation="horizontal"
-              aria-label={t("canvas.scrollSideways")}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round((hscroll()!.pos / g().max) * 100)}
+              aria-hidden="true" /* decorative: the arrow keys scroll the canvas */
+              title={t("canvas.scrollSideways")}
               style={{ left: `${g().left}px`, width: `${g().thumb}px` }}
               onPointerDown={dragBar}
             />

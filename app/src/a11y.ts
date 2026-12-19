@@ -108,10 +108,15 @@ export function useModal(root: () => HTMLElement | undefined) {
       sib.inert = false;
       sib.removeAttribute("aria-hidden");
     }
-    // only if focus is now nowhere in particular (a command run from the dialog may have moved it on)
+    // back to the opener, unless focus has moved on into another open dialog (or a command run
+    // from this one put it somewhere deliberate, outside the page's body)
     queueMicrotask(() => {
       const now = document.activeElement;
-      if (previous?.isConnected && (!now || now === document.body)) previous.focus({ preventScroll: true });
+      const elsewhere = now && now !== document.body && !!now.closest('[role="dialog"], [aria-modal="true"]');
+      const nowhere = !now || now === document.body;
+      if (previous?.isConnected && (nowhere || (!elsewhere && !now?.isConnected))) {
+        previous.focus({ preventScroll: true });
+      }
     });
   });
 }

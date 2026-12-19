@@ -55,6 +55,15 @@ pub fn temp_beside(target: &Path) -> PathBuf {
     target.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()))
 }
 
+/// Renaming a new file over an old one replaces the file itself: the old one's permissions
+/// (read-only, a shared group's write bit) are put on the new one first. Extended attributes
+/// (Finder tags, quarantine marks) are not carried over; docs/02-file-format.md says so.
+fn keep_permissions(old: &Path, new: &Path) {
+    if let Ok(meta) = std::fs::metadata(old) {
+        let _ = std::fs::set_permissions(new, meta.permissions());
+    }
+}
+
 /// Write `bytes` to `path` so a reader sees the old file or the new one, never half of one:
 /// to a unique temporary name beside it, flushed to disk, then renamed over it. The temporary
 /// file is removed when anything fails.
@@ -67,6 +76,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             f.write_all(bytes)?;
             f.sync_all()?;
         }
+        keep_permissions(path, &tmp);
         std::fs::rename(&tmp, path)
     })();
     if result.is_err() {
@@ -180,6 +190,7 @@ pub fn pack_reporting(dir: &Path, path: &Path) -> Result<Vec<String>, DocError> 
             write_zip(&file, entries).map_err(|e| err(path, e))?;
             file.sync_all().map_err(|e| err(&tmp, e))?;
         }
+        keep_permissions(path, &tmp);
         std::fs::rename(&tmp, path).map_err(|e| err(path, e))
     })();
     if written.is_err() {
