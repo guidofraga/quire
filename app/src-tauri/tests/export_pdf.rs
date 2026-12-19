@@ -103,6 +103,10 @@ fn export(input: &Path, name: &str) -> TestResult<Document> {
         std::thread::sleep(Duration::from_millis(100));
     };
     let said = said.join().unwrap_or_default();
+    // the print settings the app reports, with --nocapture (CI prints them)
+    for line in said.lines().filter(|l| l.starts_with("quire: print ")) {
+        eprintln!("{name}: {line}");
+    }
     match status {
         None => {
             return Err(format!(

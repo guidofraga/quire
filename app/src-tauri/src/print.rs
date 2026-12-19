@@ -115,6 +115,21 @@ unsafe fn start(
     info.setHorizontalPagination(NSPrintingPaginationMode::Clip);
     info.setVerticalPagination(NSPrintingPaginationMode::Automatic);
 
+    if save_to.is_some() {
+        // what the print engine is told, for the export tests to show (CI has no printer)
+        let b = info.imageablePageBounds();
+        eprintln!(
+            "quire: print printer={} paper={}x{} imageable={},{} {}x{} scale={}",
+            info.printer().name(),
+            info.paperSize().width,
+            info.paperSize().height,
+            b.origin.x,
+            b.origin.y,
+            b.size.width,
+            b.size.height,
+            info.scalingFactor()
+        );
+    }
     if let Some(path) = save_to {
         let path = path.to_str().ok_or("the PDF path is not valid UTF-8")?;
         let url = NSURL::fileURLWithPath(&NSString::from_str(path));
