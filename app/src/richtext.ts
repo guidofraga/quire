@@ -726,6 +726,28 @@ function toggleList(type: NodeType): Command {
   };
 }
 
+/**
+ * Text formatting shortcuts beyond bold, italic and underline. None may be a command of the
+ * page or the menu (⌘, is Settings and ⌘K the palette: shortcuts.test.ts checks).
+ */
+export const TEXT_SHORTCUTS: Record<string, Command> = {
+  "Shift-Mod-8": toggleList(N.bullet_list),
+  "Shift-Mod-7": toggleList(N.ordered_list),
+  "Shift-Mod-x": toggleMark(M.strike),
+  "Mod-.": toggleMark(M.sup),
+  "Mod-Alt-.": toggleMark(M.sub),
+  "Mod-Alt-1": setStyle("h1"),
+  "Mod-Alt-2": setStyle("h2"),
+  "Mod-Alt-3": setStyle("h3"),
+  "Mod-Alt-0": setStyle("body"),
+  // opens the format bar's link field (FormatBar.tsx listens)
+  "Shift-Mod-k": () => {
+    window.dispatchEvent(new Event(LINK_EVENT));
+    return true;
+  },
+};
+export const LINK_EVENT = "quire-format-link";
+
 export const commands = {
   bold: toggleMark(M.strong),
   italic: toggleMark(M.em),
@@ -1093,10 +1115,12 @@ export function createEditor(host: HTMLElement, content: string | { text: string
       keymap({
         "Mod-z": undo,
         "Shift-Mod-z": redo,
-        "Mod-y": redo,
+        // Ctrl+Y is Redo on Windows and Linux; on a Mac ⌘Y is not (shortcuts.ts)
+        ...(/Mac/.test(navigator.userAgent) ? {} : { "Mod-y": redo }),
         "Mod-b": toggleMark(M.strong),
         "Mod-i": toggleMark(M.em),
         "Mod-u": toggleMark(M.underline),
+        ...TEXT_SHORTCUTS,
         "Shift-Enter": (s, d) => {
           d?.(s.tr.replaceSelectionWith(N.hard_break.create()).scrollIntoView());
           return true;

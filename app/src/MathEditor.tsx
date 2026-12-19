@@ -23,6 +23,7 @@ import {
   showCompletions,
 } from "./Completion";
 import { t } from "./i18n";
+import { pastedLines, pasteLinesBelow } from "./pasteBelow";
 import { nameHtml, prettyValue } from "./math";
 import { announce } from "./a11y";
 import {
@@ -57,6 +58,8 @@ import {
   splitShow,
   startEditing,
   state,
+  flash,
+  undoSession,
 } from "./store";
 import type { Region } from "./types";
 
@@ -734,10 +737,21 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
       onSelect={traceCaret}
       onPaste={(e) => {
         // LaTeX from a paper or Overleaf goes in as linear math (`\frac{a}{b}` → `a/b`)
-        const linear = latexToLinear(e.clipboardData?.getData("text/plain").trim() ?? "");
-        if (linear === null) return;
+        const raw = e.clipboardData?.getData("text/plain").trim() ?? "";
+        const linear = latexToLinear(raw);
+        const lines = pastedLines(linear ?? raw);
+        if (lines.length < 2 && linear === null) return;
         e.preventDefault();
-        document.execCommand("insertText", false, linear.split("\n")[0]);
+        if (!lines.length) return;
+        if (lines.length === 1) return void document.execCommand("insertText", false, lines[0]);
+        if (props.line) {
+          document.execCommand("insertText", false, lines[0]);
+          return flash(t("actions.pasteFirstLineOnly"));
+        }
+        // the first line goes in here, the rest below as new lines: one undo step
+        const done = undoSession();
+        document.execCommand("insertText", false, lines[0]);
+        pasteLinesBelow(props.r.id, lines.slice(1).join("\n"), done);
       }}
       onBeforeInput={(e) => {
         // the edit menu and the context menu undo through here

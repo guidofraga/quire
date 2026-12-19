@@ -5,7 +5,7 @@ import { api, isTauri } from "./api";
 import { esc, prettyValue } from "./math";
 import { cellWithFields, fieldNumbers, fieldSpans, fillOnPage } from "./fields";
 import { decimalComma, parseCsv, tableNameFrom, toCsv, withDecimalComma } from "./csv";
-import { tableFromHtml } from "./clipboard";
+import { escapeHtml, tableFromHtml } from "./clipboard";
 import {
   commitEditing,
   contentBottom,
@@ -195,6 +195,30 @@ function select(r: number, c: number, extend = false) {
   r = Math.max(0, Math.min(h - 1, r));
   c = Math.max(0, Math.min(w - 1, c));
   setSel((s) => (extend ? { ...s, r2: r, c2: c } : { r, c, r2: r, c2: c }));
+}
+
+/** Ctrl+Arrow, as in a spreadsheet: to the end of the run of filled cells, else to the next filled one, else the edge. */
+export function edgeJump(rows: string[][], r: number, c: number, dr: number, dc: number): [number, number] {
+  const h = rows.length;
+  const w = Math.max(1, ...rows.map((x) => x.length));
+  const filled = (a: number, b: number) => (rows[a]?.[b] ?? "") !== "";
+  const inside = (a: number, b: number) => a >= 0 && b >= 0 && a < h && b < w;
+  let [a, b] = [r + dr, c + dc];
+  if (!inside(a, b)) return [r, c];
+  if (filled(r, c) && filled(a, b)) {
+    while (inside(a + dr, b + dc) && filled(a + dr, b + dc)) [a, b] = [a + dr, b + dc];
+    return [a, b];
+  }
+  while (inside(a, b) && !filled(a, b)) [a, b] = [a + dr, b + dc];
+  return inside(a, b) ? [a, b] : [Math.max(0, Math.min(h - 1, a - dr)), Math.max(0, Math.min(w - 1, b - dc))];
+}
+
+/** How many rows fit the grid's view: Page Up and Down move by that. */
+function pageRows(): number {
+  const wrap = document.querySelector<HTMLElement>(".region.editing .sheet-wrap");
+  const row = wrap?.querySelector<HTMLElement>("tbody tr, tr");
+  const view = wrap ? Math.min(wrap.clientHeight, window.innerHeight) : 0;
+  return row?.offsetHeight && view ? Math.max(1, Math.floor(view / row.offsetHeight) - 1) : 10;
 }
 
 function beginEdit(text: string | null, typed: boolean) {
@@ -422,15 +446,31 @@ export function parseTsv(text: string): string[][] {
 
 const tsvCell = (s: string) => (/[\t\n"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 
+/** Cells copied in Quire: where the block came from, so formulas pasted elsewhere keep their meaning. */
+export const CELLS_TYPE = "application/x-quire-cells";
+interface CellsClip {
+  r: number;
+  c: number;
+  text: string;
+  /** A cut moves its cells: their references stay as they are. */
+  cut: boolean;
+}
+
+const htmlTable = (block: string[][]) =>
+  `<table>${block.map((row) => `<tr>${row.map((v) => `<td>${escapeHtml(v)}</td>`).join("")}</tr>`).join("")}</table>`;
+
 function copyCells(e: ClipboardEvent, cut: boolean) {
   const t = editingTable();
   if (!t || draft() !== null) return;
   const { r0, r1, c0, c1 } = range(sel());
   const rows = rowsOf(t);
-  const block = [];
-  for (let r = r0; r <= r1; r++)
-    block.push(Array.from({ length: c1 - c0 + 1 }, (_, j) => tsvCell(rows[r]?.[c0 + j] ?? "")).join("\t"));
-  e.clipboardData?.setData("text/plain", block.join("\n"));
+  const raw: string[][] = [];
+  for (let r = r0; r <= r1; r++) raw.push(Array.from({ length: c1 - c0 + 1 }, (_, j) => rows[r]?.[c0 + j] ?? ""));
+  const text = raw.map((line) => line.map(tsvCell).join("\t")).join("\n");
+  e.clipboardData?.setData("text/plain", text);
+  // a table for Word and Excel, and the origin for pasting into Quire
+  e.clipboardData?.setData("text/html", htmlTable(raw));
+  e.clipboardData?.setData(CELLS_TYPE, JSON.stringify({ r: r0, c: c0, text, cut } satisfies CellsClip));
   e.preventDefault();
   e.stopPropagation();
   if (cut) clearSelection();
@@ -445,8 +485,23 @@ function pasteCells(e: ClipboardEvent) {
   e.preventDefault();
   e.stopPropagation();
   if (!text && !html) return;
-  const block = html?.rows ?? parseTsv(text!);
+  const block = (html?.rows ?? parseTsv(text!)).map((row) => [...row]);
   const { r, c } = sel();
+  // copied in Quire: relative references move by the distance the block moved, as a fill does
+  let clip: CellsClip | null = null;
+  try {
+    clip = JSON.parse(e.clipboardData?.getData(CELLS_TYPE) || "null");
+  } catch {
+    clip = null;
+  }
+  if (clip && clip.text === text && !clip.cut) {
+    const [dr, dc] = [r - clip.r, c - clip.c];
+    if (dr || dc)
+      for (const row of block)
+        row.forEach((v, j) => {
+          if (v.startsWith("=")) row[j] = `=${moveRefs(v.slice(1), dr, dc)}`;
+        });
+  }
   setCells(t.id, [r, c], block);
   setSel({ r, c, r2: r + block.length - 1, c2: c + Math.max(...block.map((b) => b.length)) - 1 });
 }
@@ -491,7 +546,7 @@ export function tableMenuItems(run: (fn: () => void) => () => void) {
 }
 
 /** Insert ▸ Table: a small table with a header row, ready to type into. */
-export function insertTable(rows?: string[][], name?: string) {
+export function insertTable(rows?: string[][], name?: string, header = true) {
   commitEditing();
   // without an insertion point, below everything
   const at = state.caret ?? [36, snap(contentBottom() + LINE)];
@@ -501,7 +556,13 @@ export function insertTable(rows?: string[][], name?: string) {
     ["", "", ""],
     ["", "", ""],
   ];
-  const id = insertRegion({ kind: "table", at, rows: data, header: { row: true }, ...(name ? { name } : {}) });
+  const id = insertRegion({
+    kind: "table",
+    at,
+    rows: data,
+    ...(header ? { header: { row: true } } : {}),
+    ...(name ? { name } : {}),
+  });
   setState({ caret: null });
   startEditing(id);
   setSel({ r: 0, c: 0, r2: 0, c2: 0 });
@@ -733,11 +794,27 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       ArrowLeft: [0, -1],
       ArrowRight: [0, 1],
     };
-    if (arrows[e.key] && !mod) {
+    const [h, w] = sizeOf(editingTable()!);
+    // where the key goes from (Shift moves the far corner of the selection) and where it lands
+    const [fr, fc] = e.shiftKey ? [r2, c2] : [i, j];
+    const nav = (r: number, c: number) => {
       e.preventDefault();
+      if (e.shiftKey) select(r, c, true);
+      else select(r, c);
+    };
+    if (arrows[e.key] && mod && !e.altKey) {
       const [dr, dc] = arrows[e.key];
-      if (e.shiftKey) select(r2 + dr, c2 + dc, true);
-      else select(i + dr, j + dc);
+      const [r, c] = edgeJump(rowsOf(editingTable()!), fr, fc, dr, dc);
+      nav(r, c);
+    } else if (arrows[e.key] && !mod) {
+      const [dr, dc] = arrows[e.key];
+      nav(fr + dr, fc + dc);
+    } else if (e.key === "Home") {
+      nav(mod ? 0 : fr, 0);
+    } else if (e.key === "End") {
+      nav(mod ? h - 1 : fr, w - 1);
+    } else if (e.key === "PageUp" || e.key === "PageDown") {
+      nav(fr + (e.key === "PageUp" ? -1 : 1) * pageRows(), fc);
     } else if (e.key === "Tab") {
       e.preventDefault();
       select(i, j + (e.shiftKey ? -1 : 1));
