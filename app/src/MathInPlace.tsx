@@ -22,6 +22,7 @@ import {
   showCompletions,
 } from "./Completion";
 import { t } from "./i18n";
+import { pastedLines, pasteLinesBelow } from "./pasteBelow";
 import { quantityName, unitName } from "./i18n/units";
 import { nameHtml, prettyValue } from "./math";
 import { drawLine, type Said } from "./mathDraw";
@@ -85,6 +86,8 @@ import {
   setState,
   splitShow,
   state,
+  flash,
+  undoSession,
 } from "./store";
 
 /**
@@ -1355,10 +1358,23 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
           const raw = e.clipboardData?.getData("text/plain").trim() ?? "";
           // LaTeX from a paper or Overleaf goes in as linear math (`\frac{a}{b}` → `a/b`)
           const linear = latexToLinear(raw) ?? raw;
-          const first = linear.split("\n")[0];
-          if (!first) return;
-          s = paste(s, first);
-          changed();
+          const lines = pastedLines(linear);
+          if (!lines.length) return;
+          if (lines.length === 1) {
+            s = paste(s, lines[0]);
+            changed();
+          } else if (inline || props.line) {
+            // an inline formula or a line of a block holds one line
+            s = paste(s, lines[0]);
+            changed();
+            flash(t("actions.pasteFirstLineOnly"));
+          } else {
+            // the first line goes in here, the rest below as new lines: one undo step
+            const done = undoSession();
+            s = paste(s, lines[0]);
+            changed();
+            pasteLinesBelow(props.r.id, lines.slice(1).join("\n"), done);
+          }
         }}
         onBlur={(e) => {
           if (composing) {

@@ -19,6 +19,7 @@ pub(crate) mod bridge;
 mod integrate;
 mod limit;
 mod poly;
+pub(crate) mod quad;
 mod simplify;
 mod solve;
 #[cfg(test)]
@@ -26,6 +27,7 @@ mod tests;
 mod work;
 
 use integrate::integrate;
+use poly::is_zero;
 use simplify::{simplify, tidy};
 
 // ---------------------------------------------------------------------------
@@ -705,6 +707,8 @@ fn build(e: &Expr, cx: &mut Ctx) -> Res<S> {
         Expr::Ident(name) => match cx.bound.get(name) {
             Some(v) => v.clone(),
             None if name == "pi" => sym("π"),
+            // ASCII for ∞, as the numeric side reads it; a bound name of that spelling wins
+            None if name == "inf" || name == "infinity" => sym("∞"),
             None => sym(name),
         },
         Expr::Unit(u) => S::Unit(u.clone()),
@@ -723,8 +727,18 @@ fn build(e: &Expr, cx: &mut Ctx) -> Res<S> {
                 BinaryOp::Add => add(vec![a, b]),
                 BinaryOp::Sub => add(vec![a, neg(b)]),
                 BinaryOp::Mul | BinaryOp::Juxt => mul(vec![a, b]),
-                BinaryOp::Div => div(a, b),
-                BinaryOp::Pow => pow(a, b),
+                BinaryOp::Div => {
+                    if is_zero(&simplify(&b)) {
+                        return Err("division by zero".into());
+                    }
+                    div(a, b)
+                }
+                BinaryOp::Pow => {
+                    if is_zero(&a) && num_of(&b).is_some_and(|k| k.f() < 0.0) {
+                        return Err("division by zero".into());
+                    }
+                    pow(a, b)
+                }
                 _ => return Err(format!("→ does not handle the operator {}", op.symbol().trim())),
             }
         }
@@ -801,13 +815,9 @@ fn call(name: &str, args: &[Expr], cx: &mut Ctx) -> Res<S> {
         }
         ("int", 4) => {
             let x = var_name(ex(args, 1)?, "the variable of int")?;
-            let f = integrate(&arg(0, cx)?, &x)?;
+            let f = arg(0, cx)?;
             let (a, b) = (arg(2, cx)?, arg(3, cx)?);
-            // the antiderivative at the limits; a limit where it cannot simply be put in
-            let at = |p: &S| {
-                limit::limit(&f, &x, p).map_err(|e| format!("the integral at {x} = {}: {e}", show(p)))
-            };
-            Ok(add(vec![at(&b)?, neg(at(&a)?)]))
+            integrate::definite(&f, &x, &a, &b)
         }
         ("expand", 1) => Ok(expand(&arg(0, cx)?)),
         ("simplify", 1) => Ok(simplify(&arg(0, cx)?)),

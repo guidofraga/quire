@@ -116,7 +116,7 @@ fn smath_unit(name: &str) -> Node {
         "kcal" => unit("kcal.IT"),
         // the Gregorian year, 365.2425 days; 'yr is the Julian one, 365.25
         "yr" => unit("yr.Gregorian"),
-        // revolutions (2π rad) per minute; Quire's 'rpm counts cycles (1/60 Hz)
+        // revolutions (2π rad) per minute, which is what Quire's 'rpm is too since 0.14
         "rpm" => node(Kind::Binary, "/", vec![unit("rev"), unit("min")]),
         // minutes and seconds of arc, written as SMath's ' and " (escaped in its files)
         "'" | r"\0027\" => unit("arcmin"),

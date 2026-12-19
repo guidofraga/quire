@@ -25,6 +25,7 @@ import {
   type Align,
   type BlockStyle,
   commands,
+  LINK_EVENT,
   currentAlign,
   currentFont,
   currentLink,
@@ -35,6 +36,7 @@ import {
   normalizeHref,
   run,
 } from "./richtext";
+import { isMac } from "./api";
 import {
   type AlignMode,
   alignRegions,
@@ -102,6 +104,8 @@ export function Dropdown(props: {
   disabled?: boolean;
   class?: string;
   onOpen?: () => void;
+  /** A window event that opens it (a keyboard shortcut of the text editor). */
+  openOn?: string;
   children: (close: () => void) => JSX.Element;
 }) {
   const [open, setOpen] = createSignal(false);
@@ -186,11 +190,14 @@ export function Dropdown(props: {
     e.stopImmediatePropagation();
     setOpen(false);
   };
+  const onOpenEvent = () => !props.disabled && show();
   onMount(() => {
+    if (props.openOn) window.addEventListener(props.openOn, onOpenEvent);
     document.addEventListener("mousedown", onDoc);
     window.addEventListener("keydown", onEsc, true);
   });
   onCleanup(() => {
+    if (props.openOn) window.removeEventListener(props.openOn, onOpenEvent);
     document.removeEventListener("mousedown", onDoc);
     window.removeEventListener("keydown", onEsc, true);
   });
@@ -406,24 +413,28 @@ function TextGroup() {
           </For>
         )}
       </Dropdown>
-      <Btn title={`${t("format.bold")}  ⌘B`} active={markActive("strong")} onClick={() => applyText(commands.bold)}>
+      <Btn title={hint(t("format.bold"), "⌘B")} active={markActive("strong")} onClick={() => applyText(commands.bold)}>
         <b>B</b>
       </Btn>
-      <Btn title={`${t("format.italic")}  ⌘I`} active={markActive("em")} onClick={() => applyText(commands.italic)}>
+      <Btn title={hint(t("format.italic"), "⌘I")} active={markActive("em")} onClick={() => applyText(commands.italic)}>
         <i class="serif">I</i>
       </Btn>
       <Btn
-        title={`${t("format.underline")}  ⌘U`}
+        title={hint(t("format.underline"), "⌘U")}
         active={markActive("underline")}
         onClick={() => applyText(commands.underline)}
       >
         <u>U</u>
       </Btn>
-      <Btn title={t("format.strikethrough")} active={markActive("strike")} onClick={() => applyText(commands.strike)}>
+      <Btn
+        title={hint(t("format.strikethrough"), "⇧⌘X")}
+        active={markActive("strike")}
+        onClick={() => applyText(commands.strike)}
+      >
         <s>S</s>
       </Btn>
       <Btn
-        title={t("format.superscript")}
+        title={hint(t("format.superscript"), "⌘.")}
         hiddenLabel
         active={markActive("sup")}
         onClick={() => applyText(commands.sup)}
@@ -432,7 +443,12 @@ function TextGroup() {
           x<sup>2</sup>
         </span>
       </Btn>
-      <Btn title={t("format.subscript")} hiddenLabel active={markActive("sub")} onClick={() => applyText(commands.sub)}>
+      <Btn
+        title={hint(t("format.subscript"), "⌥⌘.")}
+        hiddenLabel
+        active={markActive("sub")}
+        onClick={() => applyText(commands.sub)}
+      >
         <span aria-hidden="true">
           x<sub>2</sub>
         </span>
@@ -443,7 +459,7 @@ function TextGroup() {
       <LinkButton />
       {/* the two features that make a report's prose live, otherwise only a shortcut away (#154) */}
       <Btn
-        title={`${t("format.inlineMath")}  ⇧⌘M`}
+        title={hint(t("format.inlineMath"), "⇧⌘M")}
         disabled={!editing()}
         hiddenLabel
         onClick={() => runAppCommand("insert_math")}
@@ -453,7 +469,7 @@ function TextGroup() {
         </span>
       </Btn>
       <Btn
-        title={`${t("format.crossReference")}  ⇧⌘R`}
+        title={hint(t("format.crossReference"), "⇧⌘R")}
         disabled={!editing()}
         onClick={() => runAppCommand("insert_ref")}
       >
@@ -647,14 +663,28 @@ function FontMenu() {
   );
 }
 
+/** Modifier symbols as written for Windows and Linux, in the order they are pressed. */
+const KEY_WORDS: [string, string][] = [
+  ["⌘", "Ctrl+"], // i18n-ignore
+  ["⌥", "Alt+"], // i18n-ignore
+  ["⇧", "Shift+"], // i18n-ignore
+];
+
+/** A tooltip with its shortcut, written for the keyboard in use (⇧⌘ on a Mac, Ctrl+Shift+ elsewhere). */
+function hint(name: string, keys: string): string {
+  const words = KEY_WORDS.map(([sym, word]) => (keys.includes(sym) ? word : "")).join("");
+  return `${name}  ${isMac ? keys : words + keys.replace(/[⌘⌥⇧]/g, "")}`;
+}
+
 /** Add, change or remove the link at the selection. */
 function LinkButton() {
   const [href, setHref] = createSignal("");
   return (
     <Dropdown
-      title={t("format.link")}
+      title={hint(t("format.link"), "⇧⌘K")}
       name={currentLink() ? t("format.editLink") : t("format.link")}
       class="fb-link-pop"
+      openOn={LINK_EVENT}
       disabled={!activeView()}
       label={icon(
         "M6.5 9.5l3-3M7 4.5l1.2-1.2a2.6 2.6 0 013.7 3.7L10.7 8.2M9 11.5l-1.2 1.2a2.6 2.6 0 01-3.7-3.7L5.3 7.8",
@@ -728,14 +758,14 @@ function ParagraphGroup() {
         )}
       </For>
       <Btn
-        title={t("format.bulletedList")}
+        title={hint(t("format.bulletedList"), "⇧⌘8")}
         active={listActive("bullet")}
         onClick={() => applyText(commands.bulletList)}
       >
         {icon("M5.5 4h8.5M5.5 8h8.5M5.5 12h8.5M2.5 4h.1M2.5 8h.1M2.5 12h.1")}
       </Btn>
       <Btn
-        title={t("format.numberedList")}
+        title={hint(t("format.numberedList"), "⇧⌘7")}
         active={listActive("ordered")}
         onClick={() => applyText(commands.orderedList)}
       >

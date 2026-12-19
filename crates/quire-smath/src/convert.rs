@@ -589,6 +589,51 @@ fn low30(h: &[u8; 20]) -> u32 {
     u32::from_be_bytes([a, b, c, d]) & 0x3FFF_FFFF
 }
 
+/// The kind of image these bytes are, from their first bytes (never from a declared format,
+/// which may be anything: `x-png`, `image/jpeg`): `png`, `jpg`, `gif`, `webp`, `svg` or `bmp`.
+fn sniff_image(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if data.len() >= 12 && data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP".as_slice()) {
+        Some("webp")
+    } else if data.starts_with(b"BM") && data.len() > 14 {
+        Some("bmp")
+    } else {
+        let head = String::from_utf8_lossy(data.get(..data.len().min(2048)).unwrap_or_default());
+        let head = head.trim_start_matches('\u{feff}').trim_start();
+        (head.starts_with('<') && head.contains("<svg")).then_some("svg")
+    }
+}
+
+/// The extension for a picture's bytes, or why it can't be kept as an image. An image Quire
+/// can't show (BMP) or bytes that aren't one at all are an error: the region then stays as a
+/// placeholder with its original data and a warning, not an asset the document can't use.
+fn picture_extension(data: &[u8], declared: Option<&str>) -> Res<&'static str> {
+    if data.is_empty() {
+        return Err("the picture holds no data".into());
+    }
+    match sniff_image(data) {
+        Some("bmp") => Err("a BMP picture can't be shown; convert it to PNG".into()),
+        Some(ext) => Ok(ext),
+        None => {
+            let declared = declared.unwrap_or_default().to_ascii_lowercase();
+            let declared = declared.trim_start_matches("image/").trim_start_matches("x-");
+            match declared {
+                "png" => Ok("png"),
+                "jpg" | "jpeg" => Ok("jpg"),
+                "gif" => Ok("gif"),
+                "webp" => Ok("webp"),
+                "svg" | "svg+xml" => Ok("svg"),
+                _ => Err(format!("the picture's format (\"{declared}\") is not an image Quire can show")),
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Converter
 // ---------------------------------------------------------------------------
@@ -707,7 +752,8 @@ impl Converter {
         let sha: String = digest.iter().map(|b| format!("{b:02x}")).collect();
         let prefix: String = sha.chars().take(16).collect();
         let path = format!("assets/{prefix}.{ext}");
-        if self.asset_shas.insert(sha) {
+        // one asset per content *and* name: the same bytes under two extensions are two files
+        if self.asset_shas.insert(format!("{sha}.{ext}")) {
             self.assets.push(Asset { path: path.clone(), data: data.to_vec() });
         }
         path
@@ -975,7 +1021,13 @@ impl Converter {
             _ => None,
         };
         match attempt {
-            None => self.legacy(r, &t, origin),
+            None => {
+                let top = r.attribute("top").unwrap_or("None");
+                self.warn(format!(
+                    "region at top={top}: <{t}> is not supported and is kept as a placeholder"
+                ));
+                self.legacy(r, &t, origin)
+            }
             Some(Ok(v)) => v,
             Some(Err(msg)) => {
                 let top = r.attribute("top").unwrap_or("None");
@@ -1268,7 +1320,8 @@ impl Converter {
         let mut reg = self.base(r, origin, "image")?;
         let raw = child(p, "raw").ok_or_else(|| "'NoneType' has no attribute 'text'".to_string())?;
         let data = decode_b64(&text_of(raw).unwrap_or_default());
-        let src = self.asset(&data, raw.attribute("format").unwrap_or("png"));
+        let ext = picture_extension(&data, raw.attribute("format"))?;
+        let src = self.asset(&data, ext);
         reg.insert("src".into(), json!(src));
         let size = [req_int(r, "width")?, req_int(r, "height")?];
         reg.insert("size".into(), json!(size));
@@ -1974,6 +2027,68 @@ mod tests {
         assert_eq!(note(&format!("{ru}{en}{pt}"))?.as_deref(), Some("por"));
         assert_eq!(note(&format!("{ru}{off}"))?.as_deref(), Some("rus"));
         assert_eq!(note(off)?, None);
+        Ok(())
+    }
+
+    fn pictures(body: &str) -> crate::Result<crate::Imported> {
+        crate::convert(&format!(
+            r#"<?xml version="1.0"?><regions xmlns="http://smath.info/schemas/worksheet/1.0">{body}</regions>"#
+        ))
+    }
+
+    #[test]
+    fn a_pictures_kind_comes_from_its_bytes_not_its_label() -> TestResult {
+        // `x-png` and `jpeg` are labels, not file extensions: the bytes say what they are
+        let out = pictures(&format!(
+            "{}{}",
+            r#"<region left="9" top="9" width="40" height="30"><picture><raw format="x-png">iVBORw0KGgp4eHh4eHh4eA==</raw></picture></region>"#,
+            r#"<region left="9" top="60" width="40" height="30"><picture><raw format="jpeg">/9j/4AAAAAAAAAAAAAA=</raw></picture></region>"#
+        ))?;
+        let mut paths: Vec<_> = out.assets.iter().map(|a| a.path.clone()).collect();
+        paths.sort();
+        assert!(
+            paths.iter().any(|p| p.ends_with(".png")) && paths.iter().any(|p| p.ends_with(".jpg")),
+            "{paths:?}"
+        );
+        assert!(out.assets.iter().all(|a| {
+            a.path.rsplit('.').next().is_some_and(|e| e.chars().all(|c| c.is_ascii_alphanumeric()))
+        }));
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        Ok(())
+    }
+
+    #[test]
+    fn identical_bytes_under_two_labels_never_leave_a_dangling_reference() -> TestResult {
+        let out = pictures(&format!(
+            "{}{}",
+            r#"<region left="9" top="9" width="40" height="30"><picture><raw format="png">iVBORw0KGgp4eHh4eHh4eA==</raw></picture></region>"#,
+            r#"<region left="9" top="60" width="40" height="30"><picture><raw format="x-png">iVBORw0KGgp4eHh4eHh4eA==</raw></picture></region>"#
+        ))?;
+        let regions = out.document.get("regions").and_then(Json::as_array).ok_or("no regions")?;
+        for r in regions {
+            let src = r.get("src").and_then(Json::as_str).ok_or("no src")?;
+            assert!(out.assets.iter().any(|a| a.path == src), "{src} has no asset");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_picture_that_cant_be_kept_is_a_placeholder_with_a_warning() -> TestResult {
+        let out = pictures(&format!(
+            "{}{}",
+            r#"<region left="9" top="9" width="40" height="30"><picture><raw format="bmp">Qk0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</raw></picture></region>"#,
+            r#"<region left="9" top="60" width="40" height="30"><picture><raw format="weird">bm90IGFuIGltYWdl</raw></picture></region>"#
+        ))?;
+        let regions = out.document.get("regions").and_then(Json::as_array).ok_or("no regions")?;
+        assert!(regions.iter().all(|r| kind_of(r) == "legacy"));
+        assert_eq!(out.warnings.iter().filter(|w| w.contains("picture")).count(), 2, "{:?}", out.warnings);
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_element_is_reported_by_name() -> TestResult {
+        let out = pictures(r#"<region left="9" top="9" width="40" height="30"><sparkline/></region>"#)?;
+        assert!(out.warnings.iter().any(|w| w.contains("sparkline")), "{:?}", out.warnings);
         Ok(())
     }
 }
