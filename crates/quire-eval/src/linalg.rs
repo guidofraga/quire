@@ -112,8 +112,8 @@ fn reverse(args: &[Value]) -> Result<Value> {
     Ok(Value::Matrix(Matrix::new(m.rows, m.cols, data)))
 }
 
-/// Entries this small next to the largest of their row (after elimination) count as zero.
-const RANK_TOLERANCE: f64 = 1e-10;
+/// How many times the rounding error of the matrix's size a pivot must exceed to count.
+const RANK_TOLERANCE: f64 = 16.0;
 
 /// `rank(M)`: the number of linearly independent rows, by elimination with full pivoting.
 /// Each row is first scaled to its largest entry, so rows in different units (a row of
@@ -136,6 +136,7 @@ fn rank(args: &[Value]) -> Result<Value> {
     }
     let at = |a: &[f64], r: usize, c: usize| a.get(r * cols + c).copied().unwrap_or(0.0);
     let mut rank = 0;
+    let mut first_pivot: Option<f64> = None;
     let mut live_cols: Vec<usize> = (0..cols).collect();
     for r in 0..rows {
         // the largest remaining entry in rows r.. and the columns not yet used
@@ -148,7 +149,11 @@ fn rank(args: &[Value]) -> Result<Value> {
                 }
             }
         }
-        if best.0 <= RANK_TOLERANCE {
+        // what elimination can tell from zero: rounding scales with the size of the matrix and of
+        // its largest entry (the first pivot), not with a fixed number
+        let tolerance = RANK_TOLERANCE * rows.max(cols) as f64 * f64::EPSILON * first_pivot.unwrap_or(best.0);
+        first_pivot.get_or_insert(best.0);
+        if best.0 <= tolerance {
             break;
         }
         let (_, p, k) = best;
@@ -351,11 +356,11 @@ fn trace(args: &[Value]) -> Result<Value> {
     Ok(acc)
 }
 
-/// Degrees above this are refused: Durand–Kerner costs about n² per sweep.
+/// Degrees above this are refused: Aberth–Ehrlich costs about n² per sweep.
 const MAX_DEGREE: usize = 50;
 /// Imaginary parts this small (relative to the root) count as zero, which absorbs the
 /// error a double root leaves behind.
-const REAL_TOLERANCE: f64 = 1e-7;
+const REAL_TOLERANCE: f64 = 1e-9;
 
 /// `polyroots(v)`: the roots of v[1] + v[2]·x + v[3]·x² + …, lowest power first, as a
 /// column vector ordered by size, a negative root before its positive twin, which matches
@@ -390,7 +395,11 @@ fn polyroots(args: &[Value]) -> Result<Value> {
             }
         }
     }
-    roots.extend(solve_real(p)?);
+    let others = solve_real(p)?;
+    roots.extend(others.real);
+    if roots.is_empty() {
+        bail!("polyroots: the polynomial has no real roots (complex roots are not supported yet)");
+    }
     roots.sort_by(|a, b| by_size(*a, *b));
     Ok(column(roots, unit))
 }
@@ -402,27 +411,168 @@ fn by_size(a: f64, b: f64) -> std::cmp::Ordering {
     if (a.abs() - b.abs()).abs() <= 1e-9 * scale { a.total_cmp(&b) } else { a.abs().total_cmp(&b.abs()) }
 }
 
-/// The real roots of the nonzero polynomial with coefficients `p` (lowest power first).
-fn solve_real(p: &[Quantity]) -> Result<Vec<f64>> {
+/// What `polyroots` found: the real roots, a repeated root as many times as it repeats.
+struct Roots {
+    real: Vec<f64>,
+}
+
+/// The real roots of the nonzero polynomial with coefficients `p` (lowest power first). Complex
+/// roots are left out (Quire has no complex numbers yet); the caller says so when nothing else is left.
+fn solve_real(p: &[Quantity]) -> Result<Roots> {
     let degree = p.len().saturating_sub(1);
     if degree > MAX_DEGREE {
         bail!("polyroots handles polynomials up to degree {MAX_DEGREE}, not {degree}");
     }
-    let Some(lead) = p.last().map(|q| q.v) else { return Ok(Vec::new()) };
+    let Some(lead) = p.last().map(|q| q.v) else { return Ok(Roots { real: Vec::new() }) };
     if degree == 0 {
-        return Ok(Vec::new());
+        return Ok(Roots { real: Vec::new() });
     }
-    // Monic: x^n + low[n-1]·x^(n-1) + … + low[0]
-    let low: Vec<f64> = p.iter().take(degree).map(|q| q.v / lead).collect();
-    let z = durand_kerner(&low)?;
-    let mut out = Vec::with_capacity(degree);
-    for r in z {
-        if r.im.abs() > REAL_TOLERANCE * r.re.abs().max(1.0) {
-            bail!("polyroots: complex roots are not supported yet");
+    // Monic: x^n + c[n-1]·x^(n-1) + … + c[0]; c[n] = 1
+    let monic: Vec<f64> = p.iter().map(|q| q.v / lead).collect();
+    let z = aberth(&monic)?;
+    let mut real = Vec::with_capacity(degree);
+    for (root, multiplicity) in group_roots(&monic, &z) {
+        if root.im.abs() <= REAL_TOLERANCE * root.re.abs().max(root.im.abs()).max(f64::MIN_POSITIVE) {
+            let r = polish(&monic, root.re);
+            real.extend(std::iter::repeat_n(r, multiplicity));
         }
-        out.push(r.re);
     }
-    Ok(out)
+    Ok(Roots { real })
+}
+
+/// A real root improved by Newton steps on the real polynomial, while they help.
+fn polish(c: &[f64], mut x: f64) -> f64 {
+    let eval = |x: f64| {
+        let mut p = 0.0;
+        let mut d = 0.0;
+        for &k in c.iter().rev() {
+            d = d * x + p;
+            p = p * x + k;
+        }
+        (p, d)
+    };
+    let (mut p, _) = eval(x);
+    for _ in 0..3 {
+        let (_, d) = eval(x);
+        if d == 0.0 || p == 0.0 {
+            break;
+        }
+        let next = x - p / d;
+        let (pn, _) = eval(next);
+        if !next.is_finite() || pn.abs() >= p.abs() {
+            break;
+        }
+        (x, p) = (next, pn);
+    }
+    x
+}
+
+/// Merges the approximations that belong to one repeated root. Near an m-fold root the iteration
+/// only gets to within about ε^(1/m) of it, in m scattered points, but their mean is accurate to
+/// ε. A set of nearby approximations is taken for one root of multiplicity m when the polynomial and
+/// its first m − 1 derivatives all vanish at the mean (to rounding): then `(x − 1)³` gives 1 three
+/// times, while three roots that are merely close (1, 1.0001, 1.0002) stay apart.
+fn group_roots(c: &[f64], z: &[Complex]) -> Vec<(Complex, usize)> {
+    let all: Vec<usize> = (0..z.len()).collect();
+    let mut out = Vec::new();
+    split(c, z, &all, 1e-2, &mut out);
+    out
+}
+
+fn split(c: &[f64], z: &[Complex], idx: &[usize], link: f64, out: &mut Vec<(Complex, usize)>) {
+    let at = |i: usize| z.get(i).copied().unwrap_or(Complex::real(0.0));
+    // single-linkage components at the distance `link`, relative to the roots' size
+    let mut seen = vec![false; z.len()];
+    for &start in idx {
+        if seen.get(start).copied().unwrap_or(true) {
+            continue;
+        }
+        let mut component = vec![start];
+        let mut k = 0;
+        if let Some(s) = seen.get_mut(start) {
+            *s = true;
+        }
+        while let Some(&i) = component.get(k) {
+            k += 1;
+            for &j in idx {
+                if !seen.get(j).copied().unwrap_or(true)
+                    && (at(i) - at(j)).abs() <= link * at(i).abs().max(at(j).abs())
+                {
+                    if let Some(s) = seen.get_mut(j) {
+                        *s = true;
+                    }
+                    component.push(j);
+                }
+            }
+        }
+        if let [only] = component[..] {
+            out.push((at(only), 1));
+            continue;
+        }
+        let mean = component.iter().fold(Complex::real(0.0), |a, &i| a + at(i));
+        let mean = Complex { re: mean.re / component.len() as f64, im: mean.im / component.len() as f64 };
+        let root = refine_multiple(c, mean, component.len());
+        if vanishes_to_order(c, root, component.len()) {
+            out.push((root, component.len()));
+        } else if link > 1e-10 {
+            split(c, z, &component, link / 8.0, out);
+        } else {
+            out.extend(component.iter().map(|&i| (at(i), 1)));
+        }
+    }
+}
+
+/// The Taylor coefficients of the polynomial at `x`, p^(j)(x)/j! for j = 0..=n, and the sum of the
+/// absolute values of the terms that make each one up (their rounding-error scale), by repeated
+/// synthetic division.
+fn taylor(c: &[f64], x: Complex) -> (Vec<Complex>, Vec<f64>) {
+    let n = c.len().saturating_sub(1);
+    let mut t: Vec<Complex> = c.iter().map(|&k| Complex::real(k)).collect();
+    let mut bound: Vec<f64> = c.iter().map(|k| k.abs()).collect();
+    let ax = x.abs();
+    for j in 0..=n {
+        for k in (j..n).rev() {
+            let (Some(&hi), Some(&hb)) = (t.get(k + 1), bound.get(k + 1)) else { continue };
+            if let (Some(lo), Some(lb)) = (t.get_mut(k), bound.get_mut(k)) {
+                *lo = *lo + hi * x;
+                *lb += hb * ax;
+            }
+        }
+    }
+    (t, bound)
+}
+
+/// The m-fold root near `x`: a simple root of the (m − 1)th derivative, found by Newton's method,
+/// which is as accurate as any simple root (the points the iteration left only are to ε^(1/m)).
+fn refine_multiple(c: &[f64], mut x: Complex, m: usize) -> Complex {
+    for _ in 0..30 {
+        let (t, _) = taylor(c, x);
+        let (Some(&num), Some(&den)) = (t.get(m - 1), t.get(m)) else { break };
+        if den.abs() == 0.0 {
+            break;
+        }
+        let step = num / (den * Complex::real(m as f64));
+        if !step.is_finite() {
+            break;
+        }
+        x = x - step;
+        if step.abs() <= 1e-16 * x.abs() {
+            break;
+        }
+    }
+    x
+}
+
+/// Whether the polynomial and its derivatives below order `m` are zero at `x`, to rounding error:
+/// each Taylor coefficient against the sum of the sizes of its terms.
+fn vanishes_to_order(c: &[f64], x: Complex, m: usize) -> bool {
+    let n = c.len().saturating_sub(1);
+    let tol = 64.0 * (n as f64) * f64::EPSILON;
+    let (t, bound) = taylor(c, x);
+    (0..m).all(|j| match (t.get(j), bound.get(j)) {
+        (Some(v), Some(b)) => v.abs() <= tol * b,
+        _ => false,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -476,46 +626,66 @@ impl Div for Complex {
     }
 }
 
-/// All roots of the monic polynomial whose lower coefficients are `low` (length n, for
-/// x^n + low[n-1]·x^(n-1) + … + low[0]), by simultaneous Durand–Kerner iteration.
-fn durand_kerner(low: &[f64]) -> Result<Vec<Complex>> {
-    let n = low.len();
-    let not_converged =
-        || EvalError::new("polyroots did not converge; the polynomial may have repeated roots");
-    // Starting points on a spiral: distinct powers of a point off the axes.
-    let seed = Complex { re: 0.4, im: 0.9 };
-    let mut z = Vec::with_capacity(n);
-    let mut power = Complex::ONE;
-    for _ in 0..n {
-        z.push(power);
-        power = power * seed;
-    }
-    let scale_of = |z: &[Complex]| z.iter().fold(1.0f64, |m, r| m.max(r.abs()));
-    for _ in 0..1000 {
-        let next: Vec<Complex> = z
-            .iter()
-            .enumerate()
-            .map(|(k, &zk)| {
-                // p(zk), by Horner from the leading 1 down to low[0]
-                let value = low.iter().rev().fold(Complex::ONE, |acc, &c| acc * zk + Complex::real(c));
-                let denom = z
-                    .iter()
-                    .enumerate()
-                    .filter(|&(j, _)| j != k)
-                    .fold(Complex::ONE, |acc, (_, &zj)| acc * (zk - zj));
-                if denom.abs() == 0.0 { zk } else { zk - value / denom }
-            })
-            .collect();
-        if next.iter().any(|r| !r.is_finite()) {
-            return Err(not_converged());
+/// All roots of the monic polynomial with coefficients `c` (x^n + … + c[0], with c[n] = 1), by
+/// Aberth–Ehrlich iteration: Newton's method for every root at once, each pushed away from the
+/// others. Roots stay accurate to rounding, whatever the polynomial's scale. A repeated root only
+/// converges to a ring of nearby points (see `group_roots`), which stops the iteration when the
+/// polynomial is zero to rounding at each of them.
+fn aberth(c: &[f64]) -> Result<Vec<Complex>> {
+    let n = c.len().saturating_sub(1);
+    let not_converged = || EvalError::new("polyroots did not converge");
+    // starting points on a circle of the roots' typical size (the geometric mean of their moduli)
+    let radius = c.first().map_or(1.0, |c0| c0.abs().powf(1.0 / n.max(1) as f64)).max(f64::MIN_POSITIVE);
+    let mut z: Vec<Complex> = (0..n)
+        .map(|k| {
+            let angle = std::f64::consts::TAU * k as f64 / n as f64 + 0.4;
+            Complex { re: radius * angle.cos(), im: radius * angle.sin() }
+        })
+        .collect();
+    // p, p′ and the size of p's terms at a point, by Horner
+    let eval = |x: Complex| {
+        let (mut p, mut d, mut b) = (Complex::real(0.0), Complex::real(0.0), 0.0_f64);
+        let ax = x.abs();
+        for &k in c.iter().rev() {
+            d = d * x + p;
+            p = p * x + Complex::real(k);
+            b = b * ax + k.abs();
         }
-        let change = z.iter().zip(&next).fold(0.0f64, |m, (&a, &b)| m.max((b - a).abs()));
-        z = next;
-        if change <= 1e-13 * scale_of(&z) {
+        (p, d, b)
+    };
+    for _ in 0..500 {
+        let mut done = true;
+        for k in 0..n {
+            let zk = z.get(k).copied().unwrap_or(Complex::real(0.0));
+            let (p, d, b) = eval(zk);
+            if p.abs() <= 8.0 * f64::EPSILON * b {
+                continue;
+            }
+            done = false;
+            let w = p / d;
+            let repel = z
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != k)
+                .fold(Complex::real(0.0), |acc, (_, &zj)| acc + Complex::ONE / (zk - zj));
+            let next = zk - w / (Complex::ONE - w * repel);
+            if !next.is_finite() {
+                return Err(not_converged());
+            }
+            if let Some(slot) = z.get_mut(k) {
+                *slot = next;
+            }
+        }
+        if done {
             return Ok(z);
         }
     }
-    Err(not_converged())
+    // not every point reached rounding level: acceptable only if each is at least close to a root
+    let close = z.iter().all(|&zk| {
+        let (p, _, b) = eval(zk);
+        p.abs() <= 1e-9 * b
+    });
+    if close { Ok(z) } else { Err(not_converged()) }
 }
 
 #[cfg(test)]
@@ -665,12 +835,42 @@ mod tests {
     }
 
     #[test]
-    fn complex_roots_are_refused() {
+    fn a_polynomial_with_only_complex_roots_is_refused() {
         // x² + 1
-        assert!(
-            error("polyroots", &[mat(3, 1, &[1.0, 0.0, 1.0])])
-                .contains("complex roots are not supported yet")
-        );
+        assert!(error("polyroots", &[mat(3, 1, &[1.0, 0.0, 1.0])]).contains("no real roots"));
+    }
+
+    #[test]
+    fn repeated_roots_come_out_repeated() {
+        // (x − 1)³ = −x³ + 3x² − 3x + 1, lowest power first
+        let r = numbers(&run("polyroots", &[mat(4, 1, &[1.0, -3.0, 3.0, -1.0])]));
+        assert_close(&r, &[1.0, 1.0, 1.0]);
+        // (x − 1)⁴
+        let r = numbers(&run("polyroots", &[mat(5, 1, &[1.0, -4.0, 6.0, -4.0, 1.0])]));
+        assert_close(&r, &[1.0, 1.0, 1.0, 1.0]);
+        // x²(x − 1)³
+        let r = numbers(&run("polyroots", &[mat(6, 1, &[0.0, 0.0, 1.0, -3.0, 3.0, -1.0])]));
+        assert_close(&r, &[0.0, 0.0, 1.0, 1.0, 1.0]);
+        // (x − 2)²(x + 3) = x³ − x² − 8x + 12: a double and a simple root
+        let r = numbers(&run("polyroots", &[mat(4, 1, &[12.0, -8.0, -1.0, 1.0])]));
+        assert_close(&r, &[2.0, 2.0, -3.0]);
+    }
+
+    #[test]
+    fn real_roots_are_returned_when_complex_ones_are_skipped() {
+        // x³ + 2 has one real root, −2^(1/3)
+        let r = numbers(&run("polyroots", &[mat(4, 1, &[2.0, 0.0, 0.0, 1.0])]));
+        assert_close(&r, &[-(2f64.powf(1.0 / 3.0))]);
+        // x⁶ − 1: ±1 and four complex roots
+        let r = numbers(&run("polyroots", &[mat(7, 1, &[-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])]));
+        assert_close(&r, &[-1.0, 1.0]);
+        // close but distinct roots stay apart: (x − 1)(x − 1.001)(x − 1.002)
+        let c = [-(1.001 * 1.002), 1.001 + 1.002 + 1.001 * 1.002, -(1.0 + 1.001 + 1.002), 1.0];
+        let r = numbers(&run("polyroots", &[mat(4, 1, &c)]));
+        assert_eq!(r.len(), 3);
+        for (got, want) in r.iter().zip([1.0, 1.001, 1.002]) {
+            assert!((got - want).abs() < 1e-9, "{r:?}");
+        }
     }
 
     #[test]
@@ -776,6 +976,12 @@ mod tests {
             vec![q(1000.0, newton), q(2000.0, newton), q(0.003, metre), q(0.006, metre)],
         ));
         assert_eq!(r(mixed), vec![1.0]);
+        // the tolerance follows the matrix: a 1e-15 difference is rounding next to 1, but 1e-12 is not,
+        // and a matrix of tiny entries has the same rank as the same matrix of ordinary ones
+        assert_eq!(r(mat(2, 2, &[1.0, 1.0, 1.0, 1.0 + 1e-15])), vec![1.0]);
+        assert_eq!(r(mat(2, 2, &[1.0, 1.0, 1.0, 1.0 + 1e-12])), vec![2.0]);
+        assert_eq!(r(mat(2, 2, &[1e-30, 0.0, 0.0, 1e-30])), vec![2.0]);
+        assert_eq!(r(mat(2, 2, &[1e30, 2e30, 2e30, 4e30])), vec![1.0]);
     }
 
     #[test]
