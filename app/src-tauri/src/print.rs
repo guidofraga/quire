@@ -242,6 +242,26 @@ unsafe fn start(
         );
         view.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
     }
+    if save_to.is_some() {
+        // the operation prints with its own copy of the print info: no margins on that one too
+        let own = op.printInfo();
+        // SAFETY: as above, the operation's print info on the main thread.
+        if let Err(e) = unsafe { borderless(&own, paper) } {
+            eprintln!("quire: print kept the printer's paper: {e}");
+        }
+        let b = own.imageablePageBounds();
+        eprintln!(
+            "quire: print operation imageable={},{} {}x{} margins={},{},{},{}",
+            b.origin.x,
+            b.origin.y,
+            b.size.width,
+            b.size.height,
+            own.topMargin(),
+            own.leftMargin(),
+            own.bottomMargin(),
+            own.rightMargin()
+        );
+    }
     // SAFETY: no delegate and no context pointer.
     unsafe {
         op.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
