@@ -58,6 +58,12 @@ mod native {
 
     /// The most cells a document carries, over all its spreadsheets (a few megabytes of JSON).
     pub const MAX_CELLS: usize = 100_000;
+    /// The most one workbook part (or CSV file) may hold, uncompressed: a damaged or hostile file
+    /// is refused by what it actually holds, never by the size it declares.
+    pub const MAX_PART_BYTES: u64 = 64 << 20;
+    /// The most parts a workbook may have.
+    pub const MAX_PARTS: usize = 10_000;
+    const TOO_LARGE: &str = "this file is too large or damaged";
 
     /// A sheet's cells by (row, column), zero-based.
     type Grid = BTreeMap<(usize, usize), Json>;
@@ -351,10 +357,13 @@ mod native {
     }
 
     fn entry(z: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Result<Option<String>, String> {
-        let Ok(mut f) = z.by_name(name) else { return Ok(None) };
-        let mut s = String::new();
-        f.read_to_string(&mut s).map_err(|e| e.to_string())?;
-        Ok(Some(s))
+        let Ok(f) = z.by_name(name) else { return Ok(None) };
+        let mut bytes = Vec::new();
+        f.take(MAX_PART_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_PART_BYTES {
+            return Err(TOO_LARGE.to_string());
+        }
+        String::from_utf8(bytes).map(Some).map_err(|e| e.to_string())
     }
 
     /// The `<t>` texts below a node, joined (shared strings with runs, inline strings).
@@ -366,6 +375,9 @@ mod native {
     pub(super) fn read_xlsx(path: &Path) -> Result<Vec<(String, Grid)>, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut z = zip::ZipArchive::new(file).map_err(|_| "not an .xlsx workbook".to_string())?;
+        if z.len() > MAX_PARTS {
+            return Err(TOO_LARGE.to_string());
+        }
         let mut shared = Vec::new();
         if let Some(xml) = entry(&mut z, "xl/sharedStrings.xml")? {
             let doc = roxmltree::Document::parse(&xml).map_err(|e| e.to_string())?;
@@ -431,7 +443,13 @@ mod native {
     /// A CSV file (comma, semicolon or tab) as one sheet named after the file: numbers with a
     /// decimal point or comma, text otherwise.
     pub(super) fn read_csv(path: &Path) -> Result<Vec<(String, Grid)>, String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|f| f.take(MAX_PART_BYTES + 1).read_to_end(&mut bytes))
+            .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_PART_BYTES {
+            return Err(TOO_LARGE.to_string());
+        }
         let text = String::from_utf8_lossy(&bytes);
         let text = text.trim_start_matches('\u{feff}');
         let first = text.lines().next().unwrap_or("");
@@ -674,6 +692,25 @@ mod tests {
             doc.warnings
         );
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn a_workbook_that_inflates_past_the_limit_is_refused() -> R {
+        let dir = folder("bomb")?;
+        let path = dir.join("bomb.xlsx");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&path)?);
+        let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        z.start_file("xl/sharedStrings.xml", o)?;
+        let zeros = vec![b' '; 1 << 20];
+        for _ in 0..65 {
+            z.write_all(&zeros)?; // 65 MiB: over the 64 MiB a part may hold, a few dozen KiB on disk
+        }
+        z.finish()?;
+        assert!(std::fs::metadata(&path)?.len() < 200_000);
+        let err = read_xlsx(&path).err().ok_or("the bomb was read")?;
+        assert!(err.contains("too large or damaged"), "{err}");
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

@@ -309,9 +309,7 @@ fn write_meta(root: &Path, meta: &Meta) -> Result<()> {
         }
         return Ok(());
     }
-    let tmp = root.join(".quire-notebook.json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(meta)? + "\n")?;
-    std::fs::rename(tmp, path)?;
+    quire_doc::write_atomic(&path, (serde_json::to_string_pretty(meta)? + "\n").as_bytes())?;
     Ok(())
 }
 

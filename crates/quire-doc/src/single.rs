@@ -12,6 +12,67 @@ use crate::DocError;
 
 pub const SINGLE_FILE_EXT: &str = "quirez";
 
+/// How much a `.quirez` may hold, so a damaged or hostile file (a ZIP bomb: a few kilobytes
+/// that inflate to gigabytes) fails with a message instead of exhausting memory or disk.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Entries in the archive.
+    pub entries: usize,
+    /// Uncompressed bytes of any one entry.
+    pub entry_bytes: u64,
+    /// Uncompressed bytes of all entries together.
+    pub total_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { entries: 10_000, entry_bytes: 256 << 20, total_bytes: 1 << 30 }
+    }
+}
+
+const TOO_LARGE: &str = "this file is too large or damaged";
+
+/// Read an entry whole, never more than `limit` bytes. The size the entry declares is not
+/// trusted, for allocating or for stopping: the bytes actually inflated are counted.
+fn read_limited(entry: &mut impl Read, limit: u64) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    entry.take(limit.saturating_add(1)).read_to_end(&mut data).map_err(|e| e.to_string())?;
+    if data.len() as u64 > limit {
+        return Err(TOO_LARGE.to_string());
+    }
+    Ok(data)
+}
+
+fn check_count(zip_len: usize, limits: &Limits) -> Result<(), String> {
+    if zip_len > limits.entries { Err(TOO_LARGE.to_string()) } else { Ok(()) }
+}
+
+/// A unique temporary name beside `target`, so two saves (or a crash) never share one.
+pub fn temp_beside(target: &Path) -> PathBuf {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    target.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()))
+}
+
+/// Write `bytes` to `path` so a reader sees the old file or the new one, never half of one:
+/// to a unique temporary name beside it, flushed to disk, then renamed over it. The temporary
+/// file is removed when anything fails.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = temp_beside(path);
+    let result = (|| {
+        let mut f = File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Whether `path` names a single-file document (by extension; it may not exist yet).
 pub fn is_single_file(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case(SINGLE_FILE_EXT))
@@ -23,22 +84,30 @@ fn err(path: &Path, e: impl std::fmt::Display) -> DocError {
 
 /// One file from inside a `.quirez`, or `None` when it isn't there.
 pub fn read_entry(path: &Path, name: &str) -> Result<Option<Vec<u8>>, DocError> {
+    let limits = Limits::default();
     let file = File::open(path).map_err(|e| err(path, e))?;
     let mut zip = ZipArchive::new(file).map_err(|e| err(path, e))?;
+    check_count(zip.len(), &limits).map_err(|e| err(path, e))?;
     let mut entry = match zip.by_name(name) {
         Ok(e) => e,
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
         Err(e) => return Err(err(path, e)),
     };
-    let mut bytes = Vec::with_capacity(entry.size() as usize);
-    entry.read_to_end(&mut bytes).map_err(|e| err(path, e))?;
+    let bytes = read_limited(&mut entry, limits.entry_bytes).map_err(|e| err(path, e))?;
     Ok(Some(bytes))
 }
 
 /// Extract a `.quirez` into `dir` (entries that would land outside it are refused).
 pub fn unpack(path: &Path, dir: &Path) -> Result<(), DocError> {
+    unpack_with(path, dir, &Limits::default())
+}
+
+/// [`unpack`] with other [`Limits`].
+pub fn unpack_with(path: &Path, dir: &Path, limits: &Limits) -> Result<(), DocError> {
     let file = File::open(path).map_err(|e| err(path, e))?;
     let mut zip = ZipArchive::new(file).map_err(|e| err(path, e))?;
+    check_count(zip.len(), limits).map_err(|e| err(path, e))?;
+    let mut total = 0u64;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| err(path, e))?;
         let Some(rel) = entry.enclosed_name() else {
@@ -52,21 +121,32 @@ pub fn unpack(path: &Path, dir: &Path) -> Result<(), DocError> {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| err(parent, e))?;
         }
-        let mut out = File::create(&target).map_err(|e| err(&target, e))?;
-        std::io::copy(&mut entry, &mut out).map_err(|e| err(&target, e))?;
+        let data = read_limited(
+            &mut entry,
+            limits.entry_bytes.min(limits.total_bytes - total.min(limits.total_bytes)),
+        )
+        .map_err(|e| err(path, e))?;
+        total += data.len() as u64;
+        std::fs::write(&target, data).map_err(|e| err(&target, e))?;
     }
     Ok(())
 }
 
-fn files(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+fn files(dir: &Path, base: &Path, out: &mut Vec<PathBuf>, skipped: &mut Vec<String>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if name.starts_with('.') {
             continue; // .DS_Store, temporary files
         }
-        if path.is_dir() {
-            files(&path, base, out)?;
+        let kind = std::fs::symlink_metadata(&path)?.file_type();
+        if kind.is_symlink() {
+            // a link could pull a file from elsewhere on the disk into a document that is mailed
+            skipped.push(format!("{} is a link and was left out of the file", name));
+            continue;
+        }
+        if kind.is_dir() {
+            files(&path, base, out, skipped)?;
         } else {
             let rel = path.strip_prefix(base).map_err(std::io::Error::other)?;
             out.push(rel.to_path_buf());
@@ -77,27 +157,47 @@ fn files(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()>
 
 /// Write the bundle directory `dir` as the single file `path` (replaced atomically).
 pub fn pack(dir: &Path, path: &Path) -> Result<(), DocError> {
+    pack_reporting(dir, path).map(|_| ())
+}
+
+/// [`pack`], and what it left out, in words: symbolic links are never put into the file.
+pub fn pack_reporting(dir: &Path, path: &Path) -> Result<Vec<String>, DocError> {
     let mut names = Vec::new();
-    files(dir, dir, &mut names).map_err(|e| err(dir, e))?;
+    let mut skipped = Vec::new();
+    files(dir, dir, &mut names, &mut skipped).map_err(|e| err(dir, e))?;
     let mut entries = Vec::with_capacity(names.len());
     for rel in names {
         let name = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
         let bytes = std::fs::read(dir.join(&rel)).map_err(|e| err(&dir.join(&rel), e))?;
         entries.push((name, bytes));
     }
-    let tmp = path.with_extension(format!("{SINGLE_FILE_EXT}.tmp"));
-    {
+    let tmp = temp_beside(path);
+    let written = (|| -> Result<(), DocError> {
         let file = File::create(&tmp).map_err(|e| err(&tmp, e))?;
-        write_zip(file, entries).map_err(|e| err(path, e))?;
+        write_zip(&file, entries).map_err(|e| err(path, e))?;
+        file.sync_all().map_err(|e| err(&tmp, e))?;
+        drop(file);
+        std::fs::rename(&tmp, path).map_err(|e| err(path, e))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::rename(&tmp, path).map_err(|e| err(path, e))
+    written?;
+    Ok(skipped)
 }
 
 /// Every file of a `.quirez` held in memory, as `(name, bytes)`: the browser has no files.
 pub fn read_bytes(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, DocError> {
+    read_bytes_with(bytes, &Limits::default())
+}
+
+/// [`read_bytes`] with other [`Limits`].
+pub fn read_bytes_with(bytes: &[u8], limits: &Limits) -> Result<Vec<(String, Vec<u8>)>, DocError> {
     let fail = |e: &dyn std::fmt::Display| DocError(format!("not a Quire document: {e}"));
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| fail(&e))?;
-    let mut out = Vec::with_capacity(zip.len());
+    check_count(zip.len(), limits).map_err(|e| fail(&e))?;
+    let mut out = Vec::new();
+    let mut total = 0u64;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| fail(&e))?;
         if entry.is_dir() {
@@ -106,8 +206,9 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, DocError> {
         let Some(name) = entry.enclosed_name().map(|p| p.to_string_lossy().replace('\\', "/")) else {
             return Err(fail(&format!("unsafe entry name in entry {i}")));
         };
-        let mut data = Vec::with_capacity(entry.size() as usize);
-        entry.read_to_end(&mut data).map_err(|e| fail(&e))?;
+        let room = limits.total_bytes.saturating_sub(total);
+        let data = read_limited(&mut entry, limits.entry_bytes.min(room)).map_err(|e| fail(&e))?;
+        total += data.len() as u64;
         out.push((name, data));
     }
     Ok(out)
