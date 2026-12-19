@@ -43,7 +43,7 @@ Three rules hold the layers apart:
 
 A typical document re-evaluates in a millisecond or two and a 2000-line one in about 15 ms; there is no incremental evaluation. What an edit that changes nothing the engine reads does not cost is kept simple instead: `evalKey.ts` (and `memo.rs` in `quire-service`, which must list the same layout keys) fingerprints a document without how it is laid out and drawn (positions are taken as the order regions are evaluated in, sizes, styles, page settings left out), so a move, a resize or a font change gets no new report from the app and the same report from the service, and a save reuses the results of the last identical calculation. Autocomplete reuses the scope above the region while the calculation is unchanged.
 
-Saving is the same path in reverse: `api.save` → `quire_service::save`, which writes canonical JSON (`canonical.rs`) and moves staged images into the bundle (`assets.rs`). In a notebook, `notebook.ts` saves by itself (`flushSave`, `installAutosave`).
+Saving is the same path in reverse: `api.save` → `quire_service::save`, which writes canonical JSON (`canonical.rs`) and moves staged images into the bundle (`assets.rs`). In a notebook, `notebook.ts` saves by itself (`flushSave`, `installAutosave`); renames, moves and copies of the open note hold autosave while the disk works (`holding`) and the edits made meanwhile are saved to the new path afterwards. `open_document` returns `{ doc, stamp, warnings }` and `save_document` `{ stamp, warnings, conflict }` (`quire_service::open_for_editor_reporting`, `save_checked`); a save that finds the file changed on disk writes nothing (`disk.ts`, `DiskDialogs.tsx`).
 
 ## 3. Engine crates
 
@@ -87,8 +87,8 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 | | `convert.rs` | The importer proper: settings, metadata, page model, and every region kind. |
 | | `math.rs` | SMath's RPN math tokens → AST → Quire's linear syntax. |
 | | `text.rs` | SMath's XHTML-like paragraphs → Djot. |
-| `quire-cli` | `main.rs`, `lib.rs`, `csv.rs` | `quire calc`, `quire eval` (with `--cases`/`--set`/`--show`, a batch run: `csv.rs` reads and writes its CSV), `quire fmt --check`, `quire check` (compare with `reference.json`), `quire import <file.sm> [out.quire]`, `quire export <doc> <out.docx>`. |
-| | `serve.rs` | `quire serve`: the service over `127.0.0.1` for UI work. Development only; it checks the Host header and a custom request header. |
+| `quire-cli` | `main.rs`, `lib.rs`, `csv.rs` | `quire calc`, `quire eval` (with `--cases`/`--set`/`--show`, a batch run: `csv.rs` reads and writes its CSV), `quire fmt --check`, `quire check` (compare with `reference.json`, else `results.json`), `quire --version`, `quire import <file.sm> [out.quire]`, `quire export <doc> <out.docx>`. |
+| | `serve.rs` | `quire serve`: the service over `127.0.0.1` for UI work. Development only; it checks the Host header and a custom request header, and requires the random token it makes at each start (kept in a file only its user can read; the Vite proxy adds it), caps header sizes and open connections. |
 | | `tests/` | Fixtures with independently known results; see [05-testing.md](05-testing.md). |
 
 **Opening a file.** `quire_service::open` reads a `.quire`, `.quirez` or `.sm`. An `.sm` goes through `quire-smath` and comes back as an unsaved document: `open_smath` stages its images, and Save asks for a new file, so the `.sm` is never written. The double-click path is the same: `is_document` in `app/src-tauri/src/main.rs` admits `.sm` from the command line, and `request_open` hands it to the UI, where `openPath` in `App.tsx` calls `openImported`. The Open dialog (`pickOpenPath` in `api.ts`) lists `.sm` too.
@@ -123,7 +123,8 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `types.ts` | TypeScript mirrors of the document JSON and of `quire-service`'s report. |
 | `settings.ts`, `recent.ts` | App preferences and Open Recent, in `localStorage`. |
 | `i18n/` | The interface's language (#11): `index.ts` (`t()`, plurals and values, the current `locale()` from Settings ▸ General ▸ Language or the system, `formatNumber`/`formatDate`), `locales/en.ts` (every message, by key) and one file per other language (`pt-BR.ts`), `types.ts` (the catalog's shape: a key English lacks is a type error). `i18n.test.ts` checks every language against English and the native menu's ids against `labels.rs`; `strings.test.ts` lists words written into the chrome's code instead of a catalog. Separate from a document's language (`labels.ts`). |
-| `recovery.ts` | Crash recovery: a copy of unsaved changes, kept by the backend a few seconds after the last edit. |
+| `recovery.ts` | Crash recovery: a copy of unsaved changes, kept by the backend a few seconds after the last edit. A copy that can't be read at launch is moved aside as `recovery.damaged-<time>.json`, never deleted. |
+| `disk.ts`, `DiskDialogs.tsx`, `warnings.ts` | The file as last seen (stamps), the question when a save finds it changed (keep mine, load theirs, save a copy), the banner for a file changed outside, and the warnings an open or save came with, translated (`warnings.ts` maps the backend's English sentences to `warn.*` messages). |
 | `notebook.ts` | Notebook state and logic (open, autosave, rename, move, search), the sidebar's selection, where a drop lands (`dropPlace`), undo for moves, path helpers. |
 
 **The page**

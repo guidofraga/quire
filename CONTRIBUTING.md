@@ -39,7 +39,7 @@ Day to day:
 | To | Run |
 |---|---|
 | Run the desktop app while developing | `npm --prefix app run tauri dev` |
-| Work on the UI in a browser | `cargo run -p quire-cli -- serve` in one terminal, `npm --prefix app run dev` in another, then open http://localhost:5173 (add `?open=<path to a .quire>` or `?notebook=<folder>`) |
+| Work on the UI in a browser | `cargo run -p quire-cli -- serve` in one terminal, `npm --prefix app run dev` in another, then open http://localhost:5173 (the server makes a token at each start in a temporary file, `quire-dev-token-<port>`, which the dev server's proxy reads: nothing to configure, but both must use the same `QUIRE_API_PORT` and temporary folder) (add `?open=<path to a .quire>` or `?notebook=<folder>`) |
 | Work on the web version | `npm --prefix app run dev:web` (builds the WebAssembly engine, then serves the UI on its own) |
 | Build the web version | `npm --prefix app run build:web` (into `app/dist-web`) |
 | Test the engine | `cargo test --workspace --exclude quire-app` |

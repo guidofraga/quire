@@ -1,15 +1,65 @@
 //! `quire serve`: the editor backend over localhost HTTP, so the UI can be developed
 //! and tested in a plain browser (`npm run dev` proxies `/api` here). Development only:
 //! it binds 127.0.0.1, checks the Host header (DNS rebinding) and requires a custom
-//! header that cross-site pages cannot send without a CORS preflight it never grants.
+//! header that cross-site pages cannot send without a CORS preflight it never grants. Each start
+//! makes a random token, kept in a file only its user can read (`token_path`); every request
+//! must carry it in `x-quire-token`. The Vite dev server's proxy reads that file and adds the
+//! header, so a browser tab never holds it, and another process that cannot read the file cannot
+//! read or write documents through this server. Header lines and the number of open
+//! connections are capped.
 
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value as Json, json};
 
 const MAX_BODY: usize = 64 << 20;
+/// A request line or header longer than this, or more headers than `MAX_HEADERS`, is refused.
+const MAX_LINE: u64 = 8 << 10;
+const MAX_HEADERS: usize = 64;
+/// Connections handled at once; more wait in the listener's queue.
+const MAX_CONNECTIONS: usize = 64;
+
+/// Where this server's token is kept for `port`: `$QUIRE_DEV_TOKEN_FILE`, or a file in the
+/// temporary folder. The Vite proxy (app/vite.config.ts) reads the same place.
+pub fn token_path(port: u16) -> PathBuf {
+    std::env::var_os("QUIRE_DEV_TOKEN_FILE")
+        .map_or_else(|| std::env::temp_dir().join(format!("quire-dev-token-{port}")), Into::into)
+}
+
+/// 128 random bits as hex, from the operating system's randomness (std's hash seeds).
+fn new_token() -> String {
+    (0..2).map(|_| format!("{:016x}", RandomState::new().build_hasher().finish())).collect()
+}
+
+fn write_token(path: &Path, token: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::remove_file(path);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
+        f.write_all(token.as_bytes())
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, token)
+}
+
+/// One line, at most `MAX_LINE` bytes: a longer one ends the request.
+fn read_capped_line(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
+    let mut line = String::new();
+    let n = reader.by_ref().take(MAX_LINE).read_line(&mut line)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if !line.ends_with('\n') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "header line too long"));
+    }
+    Ok(Some(line))
+}
 
 fn arg<'a>(body: &'a Json, key: &str) -> Result<&'a str, String> {
     body.get(key).and_then(Json::as_str).ok_or_else(|| format!("missing \"{key}\""))
@@ -28,12 +78,21 @@ fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
             let doc = body.get("doc").ok_or("missing \"doc\"")?;
             serde_json::to_value(quire_service::report(doc).map_err(err)?).map_err(|e| e.to_string())
         }
-        "open_document" => quire_service::open_for_editor(Path::new(arg(body, "path")?)).map_err(err),
+        "open_document" => {
+            let opened =
+                quire_service::open_for_editor_reporting(Path::new(arg(body, "path")?)).map_err(err)?;
+            serde_json::to_value(opened).map_err(|e| e.to_string())
+        }
         "save_document" => {
             let doc = body.get("doc").ok_or("missing \"doc\"")?;
             let from = body.get("from").and_then(Json::as_str).map(Path::new);
-            quire_service::save(Path::new(arg(body, "path")?), doc, from).map_err(err)?;
-            Ok(Json::Null)
+            let expect = body.get("expect").and_then(Json::as_str);
+            let saved =
+                quire_service::save_checked(Path::new(arg(body, "path")?), doc, from, expect).map_err(err)?;
+            serde_json::to_value(saved).map_err(|e| e.to_string())
+        }
+        "file_stamp" => {
+            Ok(quire_service::file_stamp(Path::new(arg(body, "path")?)).map_or(Json::Null, Json::String))
         }
         "read_asset" => quire_service::read_asset(Path::new(arg(body, "bundle")?), arg(body, "src")?)
             .map(Json::String)
@@ -109,14 +168,19 @@ fn respond(stream: &mut TcpStream, status: &str, body: &Json) -> std::io::Result
     )
 }
 
-fn handle(mut stream: TcpStream, port: u16) -> std::io::Result<()> {
+/// Whether `a` and `b` are equal, taking as long whatever the first difference.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+fn handle(mut stream: TcpStream, port: u16, token: &str) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
-    let mut request_line = String::new();
-    reader.read_line(&mut request_line)?;
-    let (mut length, mut host, mut dev_header) = (0usize, String::new(), false);
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 || line == "\r\n" {
+    let Some(request_line) = read_capped_line(&mut reader)? else { return Ok(()) };
+    let (mut length, mut host, mut dev_header, mut sent_token) =
+        (0usize, String::new(), false, String::new());
+    for _ in 0..=MAX_HEADERS {
+        let Some(line) = read_capped_line(&mut reader)? else { break };
+        if line == "\r\n" {
             break;
         }
         if let Some((k, v)) = line.split_once(':') {
@@ -125,12 +189,13 @@ fn handle(mut stream: TcpStream, port: u16) -> std::io::Result<()> {
                 "content-length" => length = v.parse().unwrap_or(0),
                 "host" => host = v.to_string(),
                 "x-quire-dev" => dev_header = v == "1",
+                "x-quire-token" => sent_token = v.to_string(),
                 _ => {}
             }
         }
     }
     let allowed_hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-    if !allowed_hosts.contains(&host) || !dev_header {
+    if !allowed_hosts.contains(&host) || !dev_header || !same(&sent_token, token) {
         return respond(&mut stream, "403 Forbidden", &json!({ "error": "forbidden" }));
     }
     let mut parts = request_line.split_whitespace();
@@ -155,15 +220,27 @@ pub fn serve(port: u16) -> std::io::Result<()> {
     // every browser tab is an editor of its own: one opening a document must not drop the
     // images another has added but not saved yet
     quire_service::assets::serve_many_editors();
+    let token: &'static str = Box::leak(new_token().into_boxed_str());
+    let file = token_path(port);
+    write_token(&file, token)?;
     println!("quire dev server on http://127.0.0.1:{port}/api/ (Ctrl-C to stop)");
+    println!("requests need the header x-quire-token from {} (the dev proxy reads it)", file.display());
+    let open = std::sync::Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
+        // a flood of connections waits its turn instead of making a thread each
+        while open.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        open.fetch_add(1, Ordering::SeqCst);
+        let open = open.clone();
         // one thread per connection: an idle keep-alive socket must not block the others
         std::thread::spawn(move || {
             let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
-            if let Err(e) = handle(stream, port) {
+            if let Err(e) = handle(stream, port, token) {
                 eprintln!("request failed: {e}");
             }
+            open.fetch_sub(1, Ordering::SeqCst);
         });
     }
     Ok(())

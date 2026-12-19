@@ -27,6 +27,7 @@ import {
 import type { Region } from "./types";
 import { t as tr } from "./i18n";
 import { engineText } from "./i18n/engine";
+import { downloadBlob } from "./downloadBlob";
 
 export interface Column {
   width?: number;
@@ -637,11 +638,7 @@ export async function exportCsv(id: string) {
   const csv = toCsv(rows, comma ? ";" : ",");
   const suggested = `${(t.name as string | undefined) ?? "table"}.csv`;
   if (!isTauri) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    a.download = suggested;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    downloadBlob(new Blob([csv], { type: "text/csv" }), suggested);
     return;
   }
   const path = await api.pick("csv", suggested);

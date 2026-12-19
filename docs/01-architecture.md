@@ -140,7 +140,7 @@ Keeps SMath/Mathcad semantics users know, with a modern implementation:
 
 ### 3.3 The math editor
 A **structural (template) editor**, like SMath/Mathcad. The AST *is* the editing model, not a text box that's reparsed:
-- Typing `/` wraps the left operand into a fraction, `^` opens a superscript, `.` after an identifier starts a literal subscript (SMath's `A.net`), `[` an index, `Ctrl+M` a matrix template, `Ctrl+=`/`:` gives `:=`, `'` starts a unit.
+- Typing `/` wraps the left operand into a fraction, `^` opens a superscript, `.` after an identifier starts a literal subscript (SMath's `A.net`), `[` an index, `'` starts a unit. (The plan also had `Ctrl+M` for a matrix template and `Ctrl+=` for `:=`; neither was built. `Ctrl+=` is Zoom In, and `:=` is typed as written or inserted from the Structures and Symbols galleries.)
 - Each AST node has a stable ID. The layout output maps glyph boxes to node IDs and child slots. That's how caret movement, selection, and red-squiggle error placement work.
 - Paste accepts linear text (`(a+b)/2 'm`), LaTeX, MathML, and SMath/Mathcad clipboard XML where feasible.
 

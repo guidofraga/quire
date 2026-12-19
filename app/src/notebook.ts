@@ -4,7 +4,8 @@
 import { batch, createEffect, createRoot, createSignal, on } from "solid-js";
 import { createStore, reconcile, unwrap } from "solid-js/store";
 import { announce } from "./a11y";
-import { api, DOC_EXT } from "./api";
+import { api, DOC_EXT, type Opened } from "./api";
+import { moveStamp, reloadFromDisk, reportOpened, saveAsCopy, saveChecked } from "./disk";
 import { commitEditing, flash, loadDoc, markSaved, revealRegion, setState, startOpen, state } from "./store";
 import type { Doc } from "./types";
 import { type Key, t } from "./i18n";
@@ -241,35 +242,102 @@ const RETRY_DELAY = 2000;
 const RETRIES = 4;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saving: Promise<void> = Promise.resolve();
+let writes = 0;
+
+function clearSave() {
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+}
+
+function armSave(delay: number) {
+  clearSave();
+  saveTimer = setTimeout(() => {
+    saveTimer = undefined;
+    void flushSave();
+  }, delay);
+}
+
+/** Whether a save is waiting for its moment or being written (for tests: see idle.ts). */
+export const autosaveBusy = () => saveTimer !== undefined || writes > 0;
 let retries = 0;
 /** The note or section being moved to the Trash right now; nothing may write it back meanwhile. */
 let leaving: string[] = [];
 const isLeaving = (rel: string | null) => !!rel && leaving.some((l) => within(rel, l));
+/**
+ * What is being renamed, moved or duplicated right now. The open note's path changes only once the
+ * disk has done it, which may take long on a synced folder: a save made meanwhile would write the
+ * old path again and make a second copy of the note. Edits made meanwhile wait, and are saved to
+ * the new path when it is done (`holding`).
+ */
+let moving: string[] = [];
+const isHeld = (rel: string | null) => isLeaving(rel) || (!!rel && moving.some((m) => within(rel, m)));
+/** Notes whose newest edits are not saved because the file changed on disk and the person walked
+ *  away from the question: autosave leaves them alone until Save is asked for. */
+const suspended = new Set<string>();
 
-/** Save the current note now if it has changes; resolves once it is on disk. */
-export function flushSave(): Promise<void> {
-  clearTimeout(saveTimer);
+/**
+ * Do `change` (a rename, a move, a copy of `rels`) with autosave held for the open note when it is
+ * among them: what was typed so far is saved first, to where the note is now; edits made during
+ * the change are saved to where it is afterwards.
+ */
+async function holding<T>(rels: string[], change: () => Promise<T>): Promise<T> {
+  if (nb.current && rels.some((r) => within(nb.current!, r))) {
+    // typed up to the moment the hold starts; nothing awaits between this and the hold
+    await flushBeforeLeaving();
+    moving = rels;
+  }
+  try {
+    return await change();
+  } finally {
+    moving = [];
+    if (nb.current && state.dirty) void flushSave();
+  }
+}
+
+/** Save the current note now if it has changes; resolves once it is on disk. `explicit`: asked for
+ *  (⌘S), so a question left unanswered is asked again. */
+export function flushSave(explicit = false): Promise<void> {
+  clearSave();
   const rel = nb.current;
   const path = state.path;
-  if (!rel || !path || !state.dirty || isLeaving(rel)) return saving;
+  if (!rel || !path || !state.dirty || isHeld(rel)) return saving;
+  if (explicit) suspended.delete(path);
+  else if (suspended.has(path)) return saving;
   const rev = state.rev;
   // the title lives in the file name; the document carries it for headers and PDFs
   const doc: Doc = { ...structuredClone(unwrap(state.doc)) };
   doc.meta = { ...doc.meta, title: titleOf(rel) };
+  writes++;
   saving = saving
-    .then(() => api.save(path, doc, path))
-    .then(() => {
-      retries = 0;
-      if (state.path === path) markSaved(rev);
+    .then(async () => {
+      // this may have waited behind a slow save, or a rename: if the note is not where it was, or
+      // is being moved now, leave it; whoever moved it saves it to its new place when done
+      if (state.path !== path || nb.current !== rel || isHeld(rel)) return;
+      const outcome = await saveChecked(path, doc, path);
+      if (outcome === "saved") {
+        retries = 0;
+        suspended.delete(path);
+        if (state.path === path) markSaved(rev);
+      } else if (outcome === "cancelled") {
+        suspended.add(path);
+      } else {
+        // Save As writes the copy; the note itself must not be written meanwhile (it is theirs)
+        if (outcome === "copy") suspended.add(path);
+        // after this save is out of the way: both of these save, or read, the note themselves
+        setTimeout(() => void (outcome === "theirs" ? reloadFromDisk() : saveAsCopy()));
+      }
     })
     .catch((e) => {
       flash(t("notebook.couldNotSave", { name: titleOf(rel), error: (e as Error).message }));
       // a drive that was busy or away for a moment: the note is still Edited, so try again
       // rather than wait for the next edit
       if (retries < RETRIES && state.path === path) {
-        clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => void flushSave(), RETRY_DELAY * 2 ** retries++);
+        clearSave();
+        armSave(RETRY_DELAY * 2 ** retries++);
       }
+    })
+    .finally(() => {
+      writes--;
     });
   return saving;
 }
@@ -293,11 +361,11 @@ export function installAutosave() {
       on(
         () => state.rev,
         () => {
-          if (!nb.current || !state.dirty || isLeaving(nb.current)) return;
+          if (!nb.current || !state.dirty || isHeld(nb.current)) return;
           // an edit's own save may be tried again as often as the first
           retries = 0;
-          clearTimeout(saveTimer);
-          saveTimer = setTimeout(() => void flushSave(), SAVE_DELAY);
+          clearSave();
+          armSave(SAVE_DELAY);
         },
       ),
     ),
@@ -380,9 +448,9 @@ export async function openNote(rel: string, region?: string | null) {
     commitEditing();
     await flushSave();
     const path = absPath(rel);
-    let doc: Doc;
+    let opened: Opened;
     try {
-      doc = await api.open(path);
+      opened = await api.open(path);
     } catch (e) {
       if (!current()) return;
       flash(t("notebook.couldNotOpen", { name: titleOf(rel), error: (e as Error).message }));
@@ -393,7 +461,14 @@ export async function openNote(rel: string, region?: string | null) {
     commitEditing();
     await flushBeforeLeaving();
     if (!current()) return;
-    loadDoc(doc, path);
+    // a note whose newest edits could not be saved (the file changed on disk and the question
+    // was left) stays until that is settled, rather than lose them
+    if (state.dirty && state.path && suspended.has(state.path)) {
+      flash(t("disk.stillUnsaved", { name: titleOf(nb.current ?? rel) }));
+      return;
+    }
+    loadDoc(opened.doc, path);
+    reportOpened(path, opened);
     fadeInPage();
     // show the file's name as its title in headers, without counting it as an edit
     setState("doc", "meta", "title", titleOf(rel));
@@ -403,6 +478,25 @@ export async function openNote(rel: string, region?: string | null) {
     expandTo(rel);
   }
   if (region) setTimeout(() => revealRegion(region), 60);
+}
+
+/** Read the open note again from disk, dropping what was changed here (it changed outside Quire). */
+export async function reloadNote() {
+  const rel = nb.current;
+  const path = state.path;
+  if (!rel || !path) return;
+  const current = startOpen();
+  try {
+    const opened = await api.open(path);
+    if (!current() || nb.current !== rel) return;
+    loadDoc(opened.doc, path);
+    reportOpened(path, opened);
+    setState("doc", "meta", "title", titleOf(rel));
+    suspended.delete(path);
+    flash(t("disk.reloaded", { name: titleOf(rel) }));
+  } catch (e) {
+    flash(t("notebook.couldNotOpen", { name: titleOf(rel), error: (e as Error).message }));
+  }
 }
 
 /** Switching notes cross-fades the page instead of cutting to it. */
@@ -457,6 +551,7 @@ function follow(from: string, to: string) {
   const cur = nb.current;
   if (!cur || !within(cur, from)) return;
   setNb("current", moved(cur));
+  if (state.path) moveStamp(state.path, absPath(moved(cur)));
   setState("path", absPath(moved(cur)));
   setState("doc", "meta", "title", titleOf(moved(cur)));
   write(lastNoteKey(), moved(cur));
@@ -571,14 +666,15 @@ export async function rename(rel: string, name: string) {
   if (!current || name.trim() === current.name) return;
   // its turn is taken now, before the open note is saved: a section asked for while that save
   // is written comes after the rename, as it was asked for after it
-  await inTurn(async () => {
-    if (nb.current && within(nb.current, rel)) await flushSave();
-    await runNow(
-      "notebook.couldNot.rename",
-      () => call<string>("rename", { rel, name }),
-      (to) => follow(rel, to),
-    );
-  });
+  await inTurn(() =>
+    holding([rel], () =>
+      runNow(
+        "notebook.couldNot.rename",
+        () => call<string>("rename", { rel, name }),
+        (to) => follow(rel, to),
+      ),
+    ),
+  );
 }
 
 /** How to put a move back: each item, where it came from and its place there. */
@@ -630,22 +726,23 @@ async function moveNow(
   const items = topmost(rels);
   if (!items.length) return;
   if (index !== undefined && changesNothing(items, to, index)) return items;
-  if (nb.current && items.some((r) => within(nb.current!, r))) await flushSave();
   // where each one is now, to put it back
   const back = items.map((r) => ({
     dir: parentOf(r),
     index: childrenOf(parentOf(r)).findIndex((n) => n.rel === r),
   }));
   const what = labelOf(items);
-  const moved = await runNow(
-    items.length > 1 ? "notebook.couldNot.moveMany" : "notebook.couldNot.move",
-    () => call<string[]>("move_many", { rels: items, to, index }),
-    (now) => {
-      batch(() => {
-        items.forEach((r, i) => now[i] !== r && follow(r, now[i]));
-        select(now);
-      });
-    },
+  const moved = await holding(items, () =>
+    runNow(
+      items.length > 1 ? "notebook.couldNot.moveMany" : "notebook.couldNot.move",
+      () => call<string[]>("move_many", { rels: items, to, index }),
+      (now) => {
+        batch(() => {
+          items.forEach((r, i) => now[i] !== r && follow(r, now[i]));
+          select(now);
+        });
+      },
+    ),
   );
   if (!moved) return;
   if (to) setExpanded(to, true);
@@ -685,8 +782,7 @@ async function undoNow() {
 }
 
 export async function duplicate(rel: string) {
-  if (nb.current === rel) await flushSave();
-  const copy = await run("notebook.couldNot.duplicate", () => call<string>("duplicate", { rel }));
+  const copy = await holding([rel], () => run("notebook.couldNot.duplicate", () => call<string>("duplicate", { rel })));
   if (copy) await openNote(copy);
 }
 
@@ -731,7 +827,7 @@ async function trashNow(rels: string[]): Promise<(() => Promise<unknown>) | unde
   leaving = items;
   let unsaved = false;
   if (holdsCurrent) {
-    clearTimeout(saveTimer);
+    clearSave();
     await saving;
     unsaved = state.dirty;
     setState({ dirty: false });

@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { choose } from "./select";
 import { classicMath } from "./prefs";
 import { showView, viewButton } from "./view";
+import { idle } from "./idle";
 
 async function blank(page: Page) {
   await page.goto("/");
@@ -48,8 +49,8 @@ test("an empty math line shows no error, however long you wait", async ({ page }
   await blank(page);
   await page.getByRole("toolbar", { name: "Insert" }).getByRole("button", { name: "Math" }).click();
   await expect(page.locator(".region.math.editing")).toHaveCount(1);
-  // longer than the pause after which errors show (1.5 s)
-  await page.waitForTimeout(2200);
+  // the engine has answered and the pause after which errors show (1.5 s) is over
+  await idle(page);
   await expect(page.locator(".region.math .err")).toHaveCount(0);
   await expect(page.getByRole("toolbar", { name: "Document" }).locator("button.errors")).toHaveCount(0);
 });

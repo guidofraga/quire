@@ -5,6 +5,7 @@
 // for the contents list.
 import { localized, pagedLayout, state, heights, widths } from "./store";
 import { prefs } from "./settings";
+import { downloadBlob } from "./downloadBlob";
 
 /** What `DocxOptions::from_json` reads. */
 export interface DocxOptions {
@@ -153,11 +154,8 @@ export async function docxOptions(file: string): Promise<DocxOptions> {
 /** A Word file's bytes (base64) as a download, in a browser. */
 export function downloadDocx(base64: string, name: string) {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(
+  downloadBlob(
     new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }),
+    name,
   );
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

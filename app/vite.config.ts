@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig } from "vitest/config";
 import solid from "vite-plugin-solid";
 
@@ -6,6 +9,18 @@ import solid from "vite-plugin-solid";
 // QUIRE_UI_PORT / QUIRE_API_PORT move both, so several checkouts can run side by side.
 const uiPort = Number(process.env.QUIRE_UI_PORT ?? 5173);
 const apiPort = Number(process.env.QUIRE_API_PORT ?? 7878);
+
+// `quire serve` makes a random token at every start and keeps it in a file only its user can read
+// (crates/quire-cli/src/serve.rs `token_path`); the proxy adds it to each request, read afresh so a
+// restarted server needs no restart here. A browser tab never holds it.
+const tokenFile = process.env.QUIRE_DEV_TOKEN_FILE ?? join(tmpdir(), `quire-dev-token-${apiPort}`);
+const apiToken = () => {
+  try {
+    return readFileSync(tokenFile, "utf8").trim();
+  } catch {
+    return "";
+  }
+};
 
 // `--mode web` (`npm run dev:web`, `npm run build:web`) is the web version: the engine as
 // WebAssembly from web-public/ (`npm run wasm` builds it), and paths relative to the page so
@@ -20,7 +35,13 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: uiPort,
     strictPort: true,
-    proxy: { "/api": { target: `http://127.0.0.1:${apiPort}`, changeOrigin: true } },
+    proxy: {
+      "/api": {
+        target: `http://127.0.0.1:${apiPort}`,
+        changeOrigin: true,
+        configure: (proxy) => proxy.on("proxyReq", (req) => req.setHeader("x-quire-token", apiToken())),
+      },
+    },
   },
   build: { target: "safari15", outDir: mode === "web" ? "dist-web" : "dist" },
   // `npm test`: unit tests next to the modules they cover, in a simulated DOM

@@ -3,7 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use quire_service::{assets, open, open_bytes, open_json, open_reporting, save, save_reporting};
+use quire_service::{
+    assets, file_stamp, open, open_bytes, open_for_editor_reporting, open_json, open_reporting, save,
+    save_checked, save_reporting,
+};
 use serde_json::{Value as Json, json};
 
 type Res = Result<(), Box<dyn std::error::Error>>;
@@ -277,5 +280,79 @@ fn saving_over_another_document_replaces_its_reference_and_stale_images() -> Res
     // and the same document saved in place keeps its reference
     save(&mine, &opened, Some(&mine))?;
     assert_eq!(std::fs::read_to_string(mine.join("reference.json"))?, mine_ref);
+    Ok(())
+}
+
+#[test]
+fn a_file_stamp_changes_when_someone_else_writes_the_document() -> Res {
+    let _g = guard();
+    for name in ["s.quirez", "s.quire"] {
+        let path = scratch("stamp")?.join(name);
+        assert_eq!(file_stamp(&path), None, "no document, no stamp");
+        let first = save_checked(&path, &doc(), None, None)?;
+        assert!(!first.conflict);
+        let stamp = first.stamp.clone().ok_or("a saved document has a stamp")?;
+        assert_eq!(file_stamp(&path), first.stamp);
+        // a save that expects what is there goes through, and the next one expects its stamp
+        let mut edited = doc();
+        edited["regions"][0]["expr"] = json!("a := 3");
+        let second = save_checked(&path, &edited, Some(&path), Some(&stamp))?;
+        assert!(!second.conflict);
+        let stamp = second.stamp.ok_or("stamp after save")?;
+        // someone else writes it (a sync client, a checkout, another Quire)
+        let mut theirs = doc();
+        theirs["regions"][0]["expr"] = json!("a := 99, a longer expression than before");
+        save(&path, &theirs, Some(&path))?;
+        assert_ne!(file_stamp(&path), Some(stamp.clone()));
+        // our save is refused and writes nothing
+        let refused = save_checked(&path, &edited, Some(&path), Some(&stamp))?;
+        assert!(refused.conflict);
+        assert_eq!(refused.stamp, file_stamp(&path));
+        assert!(open(&path)?["regions"][0]["expr"].as_str().is_some_and(|e| e.contains("a := 99")));
+        // the user chose to overwrite: no stamp expected
+        assert!(!save_checked(&path, &edited, Some(&path), None)?.conflict);
+        assert_eq!(open(&path)?["regions"][0]["expr"], "a := 3");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_folder_stamp_ignores_a_touch_that_changes_nothing() -> Res {
+    let _g = guard();
+    let path = scratch("touch")?.join("t.quire");
+    save(&path, &doc(), None)?;
+    let before = file_stamp(&path);
+    let text = std::fs::read(path.join("document.json"))?;
+    std::fs::write(path.join("document.json"), &text)?;
+    assert_eq!(file_stamp(&path), before);
+    Ok(())
+}
+
+#[test]
+fn opening_for_the_editor_returns_the_stamp_and_the_warnings() -> Res {
+    let _g = guard();
+    let path = scratch("opened")?.join("o.quire");
+    save(&path, &doc(), None)?;
+    std::fs::write(path.join("results.json"), "{")?;
+    let opened = open_for_editor_reporting(&path)?;
+    assert_eq!(opened.stamp, file_stamp(&path));
+    assert!(!opened.warnings.is_empty(), "a damaged results.json is reported");
+    assert_eq!(opened.doc["regions"].as_array().map(Vec::len), Some(2));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_keeps_the_permissions_of_the_file_it_replaces() -> Res {
+    use std::os::unix::fs::PermissionsExt;
+    let _g = guard();
+    for name in ["p.quirez", "p.quire"] {
+        let path = scratch("mode")?.join(name);
+        save(&path, &doc(), None)?;
+        let file = if name.ends_with('z') { path.clone() } else { path.join("document.json") };
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640))?;
+        save(&path, &doc(), Some(&path))?;
+        assert_eq!(std::fs::metadata(&file)?.permissions().mode() & 0o777, 0o640, "{name}");
+    }
     Ok(())
 }

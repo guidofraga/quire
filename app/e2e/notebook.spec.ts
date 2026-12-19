@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { documentJson } from "./bundle";
+import { idle } from "./idle";
 
 let dir: string;
 
@@ -144,12 +145,14 @@ test("F2 right after Enter keeps the rename field, however long the note takes t
     await route.continue();
   });
   await row(page, "A").focus();
+  const opened = page.waitForResponse("**/api/open_document");
   await page.keyboard.press("Enter");
   await page.keyboard.press("F2");
   const field = page.getByRole("textbox", { name: "Name" });
   await expect(field).toBeFocused();
   // the note has opened by now, and the field still has the keyboard
-  await page.waitForTimeout(900);
+  await opened;
+  await idle(page);
   await expect(field).toBeFocused();
   await field.fill("Alpha");
   await field.press("Enter");
@@ -249,9 +252,9 @@ test("typing while a note goes to the Trash does not write it back", async ({ pa
   await page.mouse.click(900, 300);
   await page.keyboard.type(" and more");
   await expect(row(page, "Scrap")).toHaveCount(0);
-  // nothing to wait for: the bug is a write that should never come, so give the autosave
-  // (600 ms after the last key) time to do it if it were going to
-  await page.waitForTimeout(1500);
+  // the bug is a write that should never come: wait until the autosave (600 ms after the last
+  // key) has had its turn, and any write it made has finished
+  await idle(page);
   expect(existsSync(join(dir, "Scrap.quirez"))).toBe(false);
 });
 

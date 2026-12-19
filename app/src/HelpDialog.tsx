@@ -120,6 +120,8 @@ const keys = (): Row[] => [
   [t("help.keys.grid.keys", { mod }), t("help.keys.grid")],
   [`${alt}${mod}I`, t("help.keys.inspector")],
   [`${mod}E`, t("help.keys.pdf")],
+  [`${shift}${mod}I`, t("help.keys.image")],
+  [`${mod}P`, t("help.keys.print")],
   [t("help.keys.move.keys"), t("help.keys.move")],
   [t("help.keys.resize.keys", { mod, shift }), t("help.keys.resize")],
   [t("help.keys.plot3d.keys"), t("help.keys.plot3d")],

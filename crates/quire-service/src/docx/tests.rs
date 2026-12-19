@@ -785,3 +785,26 @@ fn checks_show_their_utilisation_when_the_document_asks() -> TestResult {
     assert!(!off.iter().any(|p| p.contains('%')), "{off:#?}");
     Ok(())
 }
+
+#[test]
+fn the_words_a_document_prints_for_itself_are_in_its_language() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "meta": {"lang": "pt-BR"},
+        "regions": [
+            {"id": "toc", "kind": "toc", "of": "headings", "at": [0, 0]},
+            {"id": "chk", "kind": "toc", "of": "checks", "at": [0, 80]},
+            {"id": "bad", "kind": "math", "expr": "1 > 2", "show": "value", "at": [0, 160]}
+        ]
+    });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let body = text(&files, "word/document.xml")?;
+    // the contents title and its empty list, then the summary of the one failing check
+    assert!(body.contains(">Sumário<"), "{body}");
+    assert!(body.contains("Nada para listar ainda."), "{body}");
+    assert!(body.contains("1 de 1 não passam"), "{body}");
+    for english in ["Contents", "Nothing to list yet", "failing", "fails"] {
+        assert!(!body.contains(english), "{english} in a Portuguese document: {body}");
+    }
+    Ok(())
+}

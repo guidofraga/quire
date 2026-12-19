@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { choose } from "./select";
+import { idle } from "./idle";
 
 let dir = "";
 test.beforeEach(() => {
@@ -244,7 +245,8 @@ test("a display changes how lines are drawn, never where regions are or the orde
     await choose(page, docSelect, mode);
     // the lines take their new room (the substituted ones once the engine has put the values in)
     if (mode === "substituted") await expect(page.locator('[data-region="bmdnwh"] .subst')).toBeVisible();
-    await page.waitForTimeout(300); // a settled layout: the growth after measuring has been handled
+    // a settled layout: the engine has answered and the growth after measuring has been handled
+    await idle(page);
     expect(await places()).toBe(before);
     await expect(errors).toHaveCount(0);
   }

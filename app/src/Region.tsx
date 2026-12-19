@@ -18,11 +18,10 @@ import {
   mathCheck,
   regionOf,
   shownUtilisation,
-  tableName,
   utilisationLevel,
   utilisationText,
 } from "./checks";
-import { captionLabel, continuedLabel, defaultLabel, labelKey, labelPattern } from "./labels";
+import { captionLabel, continuedLabel, defaultLabel, docWord, labelKey, labelPattern } from "./labels";
 import { openPopover } from "./Popover";
 import { Field } from "./controls";
 import { Text as InspText } from "./Inspector";
@@ -481,7 +480,7 @@ function MathBody(props: { r: Region; noteWidth: () => number }) {
             title={check() ? t("region.checkPasses") : t("region.checkFails")}
           >
             {/* printed: the document's words, not the interface's (#11, phase 2) */}
-            {check() ? "✓" : "✗ fails" /* i18n-ignore */}
+            {check() ? "✓" : `✗ ${docWord("fails")}`}
             <Show when={shownUtilisation(props.r.id)}>
               {(u) => <span class={`utilisation ${utilisationLevel(u())}`}>{utilisationText(u())}</span>}
             </Show>
@@ -788,17 +787,13 @@ function ChecksBody(props: { p: Placed }) {
     const f = failing().length;
     const n = checks().length;
     // printed: the document's words, not the interface's (#11, phase 2)
-    return f ? `${f} of ${n} failing` : n === 1 ? "1 check, passing" : `All ${n} checks pass`;
+    return f ? docWord("someFailing", { f, n }) : n === 1 ? docWord("oneCheckPassing") : docWord("allPass", { n });
   };
   // rows stay in place as the layout changes; each one updates only what changed in it
   return (
     <div class="contents checks-summary" style={{ width: `${Math.min(availableWidth(props.p.x), 640)}px` }}>
-      <div class="contents-title">{String(r().title ?? "Summary of Checks")}</div>
-      <Show
-        when={checks().length}
-        // i18n-ignore-next: printed with the document (#11, phase 2)
-        fallback={<div class="contents-empty">No checks yet: write a comparison, like σ ≤ f.y.</div>}
-      >
+      <div class="contents-title">{String(r().title ?? docWord("checksTitle"))}</div>
+      <Show when={checks().length} fallback={<div class="contents-empty">{docWord("noChecks")}</div>}>
         <div class="checks-total" classList={{ failing: failing().length > 0 }}>
           {summary()}
         </div>
@@ -815,7 +810,14 @@ function CheckRow(props: { c: Check; start: number }) {
     const c = props.c;
     const v = state.views[c.id];
     const r = region();
-    if (c.cell && r) return esc(`${tableName(r)} · ${c.row || `row ${c.cell[0] + 1}`}`);
+    if (c.cell && r) {
+      // printed with the document: its own name, or "Table" and "row 3" in the document's language
+      const name =
+        (r.caption ? localized(r.caption.text, state.doc.meta?.lang) : "") ||
+        (r.name as string | undefined) ||
+        docWord("table");
+      return esc(`${name} · ${c.row || docWord("row", { n: c.cell[0] + 1 })}`);
+    }
     // the comparison itself, typeset, and its note if it has one
     const input = v?.input?.t === "Define" ? v.input.c.rhs : v?.input;
     const math = input ? mathml(input, null, v!.units, v!.constants) : esc(r?.expr ?? "");
@@ -909,9 +911,9 @@ function ContentsBody(props: { p: Placed }) {
   // rows stay in place as the layout changes; each one updates only what changed in it
   return (
     <div class="contents" style={{ width: `${Math.min(availableWidth(props.p.x), 640)}px` }}>
-      <div class="contents-title">{String(r().title ?? "Contents")}</div>
+      <div class="contents-title">{String(r().title ?? docWord("contentsTitle"))}</div>
       {/* printed with the document: its words, not the interface's (#11, phase 2) */}
-      <Show when={entries().length} fallback={<div class="contents-empty">Nothing to list yet.</div> /* i18n-ignore */}>
+      <Show when={entries().length} fallback={<div class="contents-empty">{docWord("nothingToList")}</div>}>
         <Index each={entries()}>
           {(e) => (
             <div

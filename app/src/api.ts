@@ -53,8 +53,16 @@ export function completeReport(report: Report): Report {
 export const api = {
   report: (doc: Doc) => call<Report>("report", { doc }).then(completeReport),
   openReleaseNotes: (version: string) => call<null>("open_release_notes", { version }),
-  open: (path: string) => call<Doc>("open_document", { path }),
-  save: (path: string, doc: Doc, from: string | null) => call<null>("save_document", { path, doc, from }),
+  /** A document, the stamp of its file as read and what was left out on the way (disk.ts). */
+  open: (path: string) => call<Opened>("open_document", { path }),
+  /**
+   * Save. `expect` is the stamp last seen of the file: if it is different now, someone else
+   * changed it, nothing is written and the answer says `conflict`. `null` writes without asking.
+   */
+  save: (path: string, doc: Doc, from: string | null, expect: string | null = null) =>
+    call<Saved>("save_document", { path, doc, from, expect }),
+  /** How the file is now (to tell whether it changed outside Quire); the web has no files. */
+  fileStamp: (path: string) => (isWeb ? Promise.resolve(null) : call<string | null>("file_stamp", { path })),
   djotHtml: (src: string) => call<string>("djot_html", { src }),
   library: () => call<Library>("library"),
   /** What a name starting with `prefix` can mean in region `regionId`. */
@@ -97,8 +105,12 @@ export const api = {
   /** Documents the system asked to open before the UI was ready (Finder, Explorer, command line). */
   saveRecovery: (doc: Doc, path: string | null) =>
     isTauri ? call<null>("save_recovery", { doc, path }) : Promise.resolve(null),
+  /** What the last session left unsaved: a document, or `damaged` when the copy could not be read
+   *  (it is kept aside under that name, not deleted). */
   takeRecovery: () =>
-    isTauri ? call<{ doc: Doc; path: string | null } | null>("take_recovery") : Promise.resolve(null),
+    isTauri
+      ? call<{ doc?: Doc; path?: string | null; damaged?: string } | null>("take_recovery")
+      : Promise.resolve(null),
   clearRecovery: () => (isTauri ? call<null>("clear_recovery") : Promise.resolve(null)),
   /** File ▸ Open Recent; the desktop app keeps only documents the user chose, and returns them. */
   /** The native menu's and file dialogs' words in the interface's language (`native.*`). */
@@ -115,6 +127,19 @@ export const api = {
   pick: (kind: PickKind, suggested?: string) => call<string | null>("pick", { kind, suggested: suggested ?? null }),
   takeOpenRequests: () => (isTauri ? call<string[]>("take_open_requests") : Promise.resolve([] as string[])),
 };
+
+export interface Opened {
+  doc: Doc;
+  stamp: string | null;
+  warnings: string[];
+}
+
+export interface Saved {
+  stamp: string | null;
+  warnings: string[];
+  /** Nothing was written: the file was changed by someone else since it was last seen. */
+  conflict: boolean;
+}
 
 export type PickKind = "open" | "save" | "pdf" | "docx" | "csv" | "image" | "notebook" | "new_notebook";
 
