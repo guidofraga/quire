@@ -668,7 +668,7 @@ mod tests {
             "solve([x + y == 1 'm], [x; y])",
             "solve([p + q == 1; p - q == 0], [p; q])",
             "solve([u^2 + 1 == 0; w == 1], [u; w], [1; 0])",
-            "solve([x + y == 1 'm; x - y == 0], [x; y])",
+            "solve([x + y == 1 'm; x - y == 1], [x; y])",
             "solve([2*x + y == 4 'm; x - y == -1 'm], [x; x])",
         ]);
         // (x + y)² = 6 and (x − y)² = 2

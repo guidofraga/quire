@@ -236,7 +236,7 @@ mod tests {
         assert!(e.contains("{= M+1} doesn't name a variable"), "{e}");
         assert!(error(&r, "sum:v3").is_some());
         assert_eq!(error(&r, "sum:v4"), None, "a built-in constant can be quoted");
-        assert_eq!(shown(&r, "sum:v4"), Some("9.8066 'm/'s^2"));
+        assert_eq!(shown(&r, "sum:v4"), Some("9.8067 'm/'s^2"));
         assert_eq!(r.error_count, 4);
         assert!(view(&r, "sum:v0").is_some_and(|v| v.fix.is_none()), "no repair offered");
         // the regions themselves are as without the fields

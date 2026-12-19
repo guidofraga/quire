@@ -88,6 +88,13 @@ describe("shortcutCommand", () => {
     expect(shortcutCommand(y, true)).toBe("");
   });
 
+  it("makes Ctrl+Y Redo only off a Mac, and not with Shift or Alt", () => {
+    const y: Keys = { key: "y", code: "KeyY", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
+    expect(shortcutCommand(y, false)).toBe("redo");
+    expect(shortcutCommand({ ...y, shiftKey: true }, false)).toBe("");
+    expect(shortcutCommand({ ...y, ctrlKey: false, metaKey: true }, true)).toBe("");
+  });
+
   it("ignores plain typing and the other modifier", () => {
     const m: Keys = { key: "M", code: "KeyM", ctrlKey: false, metaKey: false, shiftKey: true, altKey: false };
     expect(shortcutCommand(m, false)).toBe("");
@@ -110,5 +117,86 @@ describe("shortcutCommand", () => {
     expect(shortcutCommand(save, true)).toBe("");
     // Ctrl+G stays Greek in math even in a browser on a Mac
     expect(shortcutCommand({ ...save, key: "g", code: "KeyG" }, true, true)).toBe("");
+  });
+
+  describe("AltGr (U1)", () => {
+    const altGr = (key: string, code: string, state = false): Keys => ({
+      key,
+      code,
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
+      altKey: true,
+      getModifierState: (k) => state && k === "AltGraph",
+    });
+    const cases: [string, string, string, string][] = [
+      ["German }", "}", "Digit0", ""],
+      ["German \\", "\\", "Minus", ""],
+      ["German {", "{", "Digit7", ""],
+      ["German @", "@", "KeyQ", ""],
+      ["Spanish \\", "\\", "Backquote", ""],
+      ["French AZERTY \\", "\\", "Digit8", ""],
+      ["French AZERTY @", "@", "Digit0", ""],
+      ["Polish ń", "ń", "KeyN", ""],
+      ["Polish ą", "ą", "KeyA", ""],
+    ];
+    for (const [name, key, code] of cases) {
+      it(`types ${name} (identified by what the key typed)`, () => {
+        expect(shortcutCommand(altGr(key, code), false)).toBe("");
+        expect(shortcutCommand(altGr(key, code), false, true)).toBe("");
+      });
+      it(`types ${name} (identified by AltGraph)`, () => {
+        expect(shortcutCommand(altGr(key, code, true), false)).toBe("");
+      });
+    }
+    it("lets AltGraph alone decide even when the key is a letter", () => {
+      expect(shortcutCommand(altGr("n", "KeyN", true), false)).toBe("");
+    });
+    it("treats a dead key with Ctrl+Alt as typing", () => {
+      expect(shortcutCommand(altGr("Dead", "Quote"), false)).toBe("");
+    });
+    it("keeps the real Ctrl+Alt shortcuts on a US keyboard", () => {
+      expect(shortcutCommand(altGr("t", "KeyT"), false)).toBe("insert_table");
+      expect(shortcutCommand(altGr("T", "KeyT"), false)).toBe("insert_table");
+      expect(shortcutCommand(altGr("i", "KeyI"), false)).toBe("toggle_inspector");
+      expect(shortcutCommand(altGr(",", "Comma"), false)).toBe("document_settings");
+    });
+    it("keeps Ctrl+Alt+letter on a German keyboard (letters are not AltGr there)", () => {
+      expect(shortcutCommand(altGr("t", "KeyT"), false)).toBe("insert_table");
+    });
+    it("leaves plain Ctrl shortcuts on those layouts alone", () => {
+      const ctrl = (key: string, code: string): Keys => ({ ...altGr(key, code), altKey: false });
+      expect(shortcutCommand(ctrl("0", "Digit0"), false)).toBe("zoom_reset");
+      expect(shortcutCommand(ctrl("ß", "Minus"), false)).toBe("zoom_out");
+      expect(shortcutCommand(ctrl("n", "KeyN"), false)).toBe("new");
+    });
+  });
+});
+
+describe("text formatting keys (U8, U9)", () => {
+  it("never collide with a page or menu shortcut", () => {
+    const k = (key: string, code: string, shift: boolean, alt: boolean): Keys => ({
+      key,
+      code,
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: shift,
+      altKey: alt,
+    });
+    const text: Keys[] = [
+      k("*", "Digit8", true, false),
+      k("&", "Digit7", true, false),
+      k("X", "KeyX", true, false),
+      k("K", "KeyK", true, false),
+      k(".", "Period", false, false),
+      k("≥", "Period", false, true),
+      k("1", "Digit1", false, true),
+      k("2", "Digit2", false, true),
+      k("3", "Digit3", false, true),
+      k("0", "Digit0", false, true),
+    ];
+    // Ctrl+Alt+digit and Ctrl+Alt+. with an AltGr-typed character are typing, the rest are not commands
+    expect(text.map((e) => shortcutCommand(e, false))).toEqual(text.map(() => ""));
+    expect(text.map((e) => shortcutCommand({ ...e, ctrlKey: false, metaKey: true }, true))).toEqual(text.map(() => ""));
   });
 });

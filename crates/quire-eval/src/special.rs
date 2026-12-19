@@ -15,6 +15,7 @@ pub fn call(name: &str, args: &[Value]) -> Option<Result<Value>> {
     let r = match name {
         "Gamma" => one_scalar(name, args).and_then(gamma),
         "erf" => one_scalar(name, args).map(|x| Value::num(erf(x))),
+        "erfc" => one_scalar(name, args).map(|x| Value::num(erfc(x))),
         "Re" => one(name, args).and_then(|v| map_parts(v, |q| q)),
         "Im" => one(name, args).and_then(|v| map_parts(v, |q| Quantity::new(0.0, q.dim))),
         "arg" => {
@@ -40,13 +41,7 @@ pub fn unsupported(name: &str) -> Option<String> {
                 "{name} reads or writes files, which worksheets in Quire don't do: for data, use Insert ▸ Table from CSV…"
             ));
         }
-        "gcd" | "lcm" => {
-            return Some(format!("{name} is not a built-in function: define it in the worksheet"));
-        }
         "last" => "last is not a built-in function: write v[length(v)] for the last element",
-        "cumsum" => {
-            "cumsum is not a built-in function: write sum(v[k], k, 1, i) for the sum of the first i elements"
-        }
         "lookup" => "lookup is not a built-in function: findrows(M, x, j) picks the rows whose column j is x",
         "SetUnits" => "SetUnits is not a built-in function: multiply by the unit instead (x*1 m)",
         _ => return None,
@@ -81,7 +76,7 @@ fn map_parts(v: &Value, f: fn(Quantity) -> Quantity) -> Result<Value> {
 }
 
 /// Lanczos coefficients for g = 7, n = 9: about 15 significant digits for x ≥ 0.5.
-const LANCZOS: [f64; 9] = [
+pub(crate) const LANCZOS: [f64; 9] = [
     0.999_999_999_999_809_9,
     676.520_368_121_885_1,
     -1_259.139_216_722_402_8,
@@ -156,6 +151,29 @@ pub(crate) fn erf(x: f64) -> f64 {
         }
     }
     2.0 / PI.sqrt() * (-x2).exp() * sum
+}
+
+/// `erfc(x)` = 1 − erf(x), without the cancellation: from x = 1 up by the continued fraction
+/// (relative to a result that is already small), below by 1 − erf, and 2 − erfc(−x) for negative x.
+pub(crate) fn erfc(x: f64) -> f64 {
+    if x.is_nan() {
+        return x;
+    }
+    if x < 0.0 {
+        return 2.0 - erfc(-x);
+    }
+    if x < 1.0 {
+        return 1.0 - erf(x);
+    }
+    // e^(−x²) underflows past 27
+    if x > 27.3 {
+        return 0.0;
+    }
+    let mut f = x;
+    for n in (1..=600).rev() {
+        f = x + (n as f64 / 2.0) / f;
+    }
+    (-x * x).exp() / PI.sqrt() / f
 }
 
 /// `str2num("12.5")`: the number written in a string (a decimal comma works too).
@@ -308,7 +326,7 @@ mod tests {
     #[test]
     fn unsupported_names_say_why() {
         assert!(unsupported("random").is_some_and(|m| m.contains("same results")));
-        assert!(unsupported("gcd").is_some_and(|m| m.contains("define it")));
+        assert!(unsupported("gcd").is_none(), "gcd is a built-in function now");
         assert!(unsupported("last").is_some_and(|m| m.contains("v[length(v)]")));
         assert!(unsupported("wfile").is_some_and(|m| m.contains("files")));
         assert!(unsupported("sin").is_none());

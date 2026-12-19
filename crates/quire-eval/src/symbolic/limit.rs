@@ -20,6 +20,8 @@ enum L {
     No(&'static str),
 }
 
+const DIFFERS: &str = "the limit from the left differs from the limit from the right";
+
 #[derive(Clone)]
 enum Point {
     At(S),
@@ -235,7 +237,7 @@ fn at(e: &S, x: &str, p: &Point) -> L {
                     } else if s < 0 {
                         L::Fin(ZERO)
                     } else {
-                        L::No("the limit from the left differs from the limit from the right")
+                        L::No(DIFFERS)
                     }
                 }
                 L::Inf(s) if base > 0.0 && base < 1.0 => {
@@ -244,7 +246,7 @@ fn at(e: &S, x: &str, p: &Point) -> L {
                     } else if s > 0 {
                         L::Fin(ZERO)
                     } else {
-                        L::No("the limit from the left differs from the limit from the right")
+                        L::No(DIFFERS)
                     }
                 }
                 L::Inf(_) => L::Indet,
@@ -256,6 +258,12 @@ fn at(e: &S, x: &str, p: &Point) -> L {
             at(&func("exp", vec![mul(vec![(**g).clone(), func("ln", vec![(**b).clone()])])]), x, p)
         }
         S::Fn(f, args) if args.len() == 1 => match (f.as_str(), at(args.first().unwrap_or(&ZERO), x, p)) {
+            // sign jumps at 0: a limit only when both sides agree
+            ("sign", L::Fin(v)) if is_zero(&v) => match side_sign(args.first().unwrap_or(&ZERO), x, p) {
+                0 => L::No(DIFFERS),
+                s => L::Fin(n(s as i128)),
+            },
+            ("sign", L::Fin(v)) if sign_of(&v) != 0 => L::Fin(n(sign_of(&v) as i128)),
             ("ln" | "log", L::Fin(v)) if is_zero(&v) => L::Inf(-1),
             (_, L::Fin(v)) => L::Fin(func(f, vec![v])),
             ("exp" | "cosh", L::Inf(1)) => L::Inf(1),

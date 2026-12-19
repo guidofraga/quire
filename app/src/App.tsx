@@ -106,7 +106,7 @@ import { directPdf, pdfInfo, shrinkImages } from "./export";
 import { addRecent, clearRecent, forgetRecent, recentList, syncRecent } from "./recent";
 import { applyTheme, prefs, setPref, setSettingsOpen, withDefaults } from "./settings";
 import { EDITOR_KEYS, shortcutCommand } from "./shortcuts";
-import { type Align, activeView, commands, run as runText } from "./richtext";
+import { type Align, activeView, commands, LINK_EVENT, run as runText, setStyle } from "./richtext";
 import {
   type AlignMode,
   alignRegions,
@@ -798,6 +798,13 @@ const TEXT_FORMAT: Record<string, () => void> = {
   fmt_strike: () => runText(commands.strike),
   fmt_bullets: () => runText(commands.bulletList),
   fmt_numbers: () => runText(commands.orderedList),
+  fmt_sup: () => runText(commands.sup),
+  fmt_sub: () => runText(commands.sub),
+  fmt_link: () => void window.dispatchEvent(new Event(LINK_EVENT)),
+  fmt_h1: () => runText(setStyle("h1")),
+  fmt_h2: () => runText(setStyle("h2")),
+  fmt_h3: () => runText(setStyle("h3")),
+  fmt_body: () => runText(setStyle("body")),
 };
 
 function showInspector() {
