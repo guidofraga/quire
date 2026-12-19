@@ -93,6 +93,7 @@ import {
   Sidebar,
   SidebarToggle,
 } from "./Sidebar";
+import { busyWhile, idle } from "./idle";
 import { latestOnly } from "./latest";
 import { focusedTextField, keepBackspaceFromHistory, selectInField } from "./fieldKeys";
 import { keepRecovery } from "./recovery";
@@ -182,6 +183,7 @@ const liveReport = latestOnly(
 
 trackEvaluation(liveReport.pending);
 trackReports(liveReport.pending);
+busyWhile(liveReport.pending);
 
 /** Run `fn` once the results on screen are those of the document as it is now. */
 function afterEvaluation(fn: () => void) {
@@ -1012,7 +1014,7 @@ function browserShortcuts(e: KeyboardEvent) {
   runCommand(id);
 }
 
-if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__quire = { state, layout, runCommand };
+if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__quire = { state, layout, runCommand, idle };
 
 /** What a screen reader hears without asking: messages, new errors, regions selected from the keyboard. */
 function speakChanges() {

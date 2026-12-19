@@ -1,6 +1,7 @@
 // axe for the end-to-end tests: serious and critical problems, measured on a settled page.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { idle } from "./idle";
 
 /** Fail on serious and critical problems; list them all so one run shows everything. */
 export async function audit(page: Page, state: string, include?: string) {
@@ -14,7 +15,8 @@ export async function audit(page: Page, state: string, include?: string) {
   // its own screenshots show correctly
   let bad: Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"] = [];
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt) await page.waitForTimeout(300);
+    // the page has settled (two frames with nothing in flight), not a sleep
+    if (attempt) await idle(page);
     const axe = new AxeBuilder({ page });
     const { violations } = await (include ? axe.include(include) : axe).analyze();
     bad = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
