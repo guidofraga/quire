@@ -1,0 +1,41 @@
+# Known vulnerabilities in the Rust dependencies (RustSec advisories): every Monday, and whenever a
+# pull request or a push to main changes Cargo.lock. npm's own `npm audit` is clean and Dependabot
+# watches the JavaScript side; this covers the crates, which Dependabot only follows by version.
+name: Audit
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  push:
+    branches: [main]
+    paths: [Cargo.lock, .github/workflows/audit.yml]
+  pull_request:
+    paths: [Cargo.lock, .github/workflows/audit.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+      # the tool is built once and kept; the key changes when its version below does
+      - name: Cache cargo-audit
+        id: tool
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ runner.os }}-0.23
+      - name: Install cargo-audit
+        if: steps.tool.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version '^0.23' --locked
+      # a pull request isn't blocked by an advisory it didn't cause (they appear with time); the
+      # weekly run and main fail until it is dealt with
+      - name: Audit Cargo.lock
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        run: cargo audit
