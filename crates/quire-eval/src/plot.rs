@@ -9,6 +9,7 @@
 //! column 5 its colour. An animated plot (`Animate`) is drawn once per value of a list, and
 //! the variables the plotted function changes keep their new values for the next frame.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use quire_ast::{Expr, parse};
@@ -202,6 +203,8 @@ fn sample_range(
                 xs.push(x);
                 ys.push(q);
             }
+            // out of steps: every later point would fail the same way, so say so (not gaps)
+            Err(e) if e.message.starts_with("evaluation stopped after") => return Err(e),
             Err(e) => {
                 first_error.get_or_insert(e);
                 xs.push(x);
@@ -256,7 +259,7 @@ fn from_value(s: &SeriesInput, v: Value, interp: &mut Interp, scope: &mut Scope)
             bail!("a list of lines has its own x values; leave out x");
         }
         let mut lines = Vec::with_capacity(m.data.len());
-        for e in &m.data {
+        for e in m.data.iter() {
             let Value::Matrix(line) = e else {
                 bail!("a list plotted as lines should hold only matrices, not numbers or text");
             };
@@ -465,7 +468,11 @@ fn plotted_call<'a>(y: &'a Expr, scope: &Scope) -> Option<(Rc<Func>, &'a [Expr])
 
 /// Calls a worksheet function and also returns its frame: the final values of its parameters
 /// (and of anything else it assigned in that frame).
-fn call_keeping_params(interp: &mut Interp, f: &Rc<Func>, vals: Vec<Value>) -> Result<(Value, Env)> {
+fn call_keeping_params(
+    interp: &mut Interp,
+    f: &Rc<Func>,
+    vals: Vec<Value>,
+) -> Result<(Value, HashMap<String, Binding>)> {
     let mut inner = Scope::new(&f.env);
     for (p, v) in f.params.iter().zip(vals) {
         inner.bind(p, v);
@@ -618,6 +625,35 @@ mod tests {
     ) -> std::result::Result<(&PlotOutcome, Option<&str>), Box<dyn std::error::Error>> {
         let o = out.get(k).ok_or("no outcome")?;
         Ok((o.plot.as_ref().ok_or("no plot")?, o.error.as_deref()))
+    }
+
+    #[test]
+    fn heavy_plots_share_one_budget() -> TestResult {
+        let heavy = |id: &str| {
+            plot(
+                id,
+                vec![SeriesInput { y: "total(x)".into(), range: Some("1..50".into()), ..Default::default() }],
+            )
+        };
+        let regions = [
+            math("f", "total(n) := block(s := 0, for(i, 1..n * 50, s := s + sin(i)), s)"),
+            plot(
+                "light",
+                vec![SeriesInput { y: "x".into(), range: Some("0..1".into()), ..Default::default() }],
+            ),
+            heavy("h1"),
+            heavy("h2"),
+        ];
+        let out = Worksheet::new(DisplaySettings::default()).with_plot_budget(30_000).run(&regions);
+        assert_eq!(out[1].error, None, "a light plot fits the shared budget");
+        for k in [2, 3] {
+            let msg = out[k].error.clone().unwrap_or_default();
+            assert!(msg.contains("used up their share"), "plot {k}: {msg:?}");
+        }
+        // the same plots on their own are fine
+        let alone = run(&regions[..3]);
+        assert_eq!(alone[2].error, None);
+        Ok(())
     }
 
     #[test]

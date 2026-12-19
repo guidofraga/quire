@@ -28,6 +28,15 @@ pub(crate) fn limit_from_now() -> u64 {
     SPENT.with(Cell::get).saturating_add(MAX_STEPS)
 }
 
+/// Steps taken on this thread so far.
+pub(crate) fn spent() -> u64 {
+    SPENT.with(Cell::get)
+}
+
+/// All the plots of one worksheet may take this many steps together, so that a document of many
+/// heavy plots cannot multiply [`MAX_STEPS`] by their number.
+pub(crate) const MAX_PLOT_STEPS: u64 = 3 * MAX_STEPS;
+
 /// Runs `f` with `limit` as the step limit of anything it charges.
 pub(crate) fn within<T>(limit: u64, f: impl FnOnce() -> T) -> T {
     let outer = LIMIT.with(|l| l.replace(limit));

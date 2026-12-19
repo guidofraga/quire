@@ -110,7 +110,7 @@ fn data(name: &str, what: &str, v: &Value) -> Result<(Vec<f64>, Dim)> {
     };
     let mut dim = None;
     let mut out = Vec::with_capacity(m.data.len());
-    for x in &m.data {
+    for x in m.data.iter() {
         let q = x.as_num(&format!("an element of {what}"))?;
         match dim {
             None => dim = Some(q.dim),

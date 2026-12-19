@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use quire_units::Dim;
 
 use crate::error::{Result, bail};
@@ -34,17 +36,19 @@ pub enum Value {
 pub struct Matrix {
     pub rows: usize,
     pub cols: usize,
-    pub data: Vec<Value>,
+    /// Shared, so cloning a matrix (binding it, handing it to a function's scope) copies no
+    /// elements; a change goes through `Rc::make_mut`.
+    pub data: Arc<Vec<Value>>,
 }
 
 impl Matrix {
     pub fn new(rows: usize, cols: usize, data: Vec<Value>) -> Self {
         debug_assert_eq!(rows * cols, data.len());
-        Matrix { rows, cols, data }
+        Matrix { rows, cols, data: Arc::new(data) }
     }
 
     pub fn column(data: Vec<Value>) -> Self {
-        Matrix { rows: data.len(), cols: 1, data }
+        Matrix { rows: data.len(), cols: 1, data: Arc::new(data) }
     }
 
     /// 0-based; `None` outside the matrix.

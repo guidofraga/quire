@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use quire_ast::{BinaryOp, Expr, UnaryOp};
 use quire_units::{Dim, Unit, UnitRegistry};
@@ -28,7 +29,75 @@ pub struct Func {
     pub env: Rc<Env>,
 }
 
-pub type Env = HashMap<String, Binding>;
+/// The worksheet's names. Cloning is cheap and a change copies a small part, because a function
+/// keeps the names as they stood where it was defined (see [`Func::env`]): with one flat map,
+/// every function definition copied every variable and matrix above it. The names are spread
+/// over [`SHARDS`] maps that are shared until one of them changes.
+#[derive(Debug, Clone, Default)]
+pub struct Env {
+    shards: Vec<Rc<HashMap<String, Binding>>>,
+}
+
+const SHARDS: usize = 128;
+
+fn shard_of(name: &str) -> usize {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in name.bytes() {
+        h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+    }
+    (h >> 7) as usize % SHARDS
+}
+
+impl Env {
+    pub fn new() -> Self {
+        Env::default()
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Binding> {
+        self.shards.get(shard_of(name))?.get(name)
+    }
+
+    pub fn contains_key(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    pub fn insert(&mut self, name: String, b: Binding) -> Option<Binding> {
+        if self.shards.is_empty() {
+            self.shards = vec![Rc::default(); SHARDS];
+        }
+        Rc::make_mut(&mut self.shards[shard_of(&name)]).insert(name, b)
+    }
+
+    pub fn remove(&mut self, name: &str) -> Option<Binding> {
+        let shard = self.shards.get_mut(shard_of(name))?;
+        if !shard.contains_key(name) {
+            return None;
+        }
+        Rc::make_mut(shard).remove(name)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Binding)> {
+        self.shards.iter().flat_map(|s| s.iter())
+    }
+
+    pub fn len(&self) -> usize {
+        self.shards.iter().map(|s| s.len()).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shards.iter().all(|s| s.is_empty())
+    }
+}
+
+impl FromIterator<(String, Binding)> for Env {
+    fn from_iter<I: IntoIterator<Item = (String, Binding)>>(it: I) -> Self {
+        let mut env = Env::new();
+        for (k, v) in it {
+            env.insert(k, v);
+        }
+        env
+    }
+}
 
 /// The parameters of a call to `f`, and `f` itself (so it can call itself). Out of line: this
 /// is on the stack once per call of a recursion, and the map's code would make that frame big.
@@ -186,7 +255,7 @@ fn on_scale(v: Value, u: Unit) -> Result<Value> {
             Ok(Value::Num(Quantity::new(q.v * u.factor + u.offset, u.dim)))
         }
         Value::Matrix(m) if m.data.iter().all(plain) => {
-            let data = m.data.into_iter().map(|e| on_scale(e, u)).collect::<Result<Vec<_>>>()?;
+            let data = m.data.iter().cloned().map(|e| on_scale(e, u)).collect::<Result<Vec<_>>>()?;
             Ok(Value::Matrix(Matrix::new(m.rows, m.cols, data)))
         }
         Value::Sym(_) => {
@@ -216,6 +285,12 @@ impl<'u> Interp<'u> {
             marked_units: false,
             data: Rc::default(),
         }
+    }
+
+    /// Allows at most `steps` more steps (fewer than [`budget::MAX_STEPS`]).
+    pub(crate) fn with_step_limit(mut self, steps: u64) -> Self {
+        self.limit = budget::spent().saturating_add(steps.min(budget::MAX_STEPS));
+        self
     }
 
     /// The document's spreadsheets, for `importData`.
@@ -686,7 +761,7 @@ impl<'u> Interp<'u> {
     fn for_in(&mut self, s: &mut Scope, args: &[Expr]) -> Result<Value> {
         let var = ident(arg(args, 0)?, "the loop variable")?;
         let items = match self.eval(s, arg(args, 1)?)? {
-            Value::Matrix(m) => m.data,
+            Value::Matrix(m) => m.data.to_vec(),
             v => vec![v],
         };
         let mut last = Value::num(0.0);
@@ -1199,7 +1274,8 @@ pub fn set_element(current: Option<Value>, idx: &[i64], v: Value) -> Result<Valu
         budget::check_size(rows, cols)?;
         if cols == m.cols || m.rows == 0 {
             // new rows only: append (amortized, so filling a column in a loop stays linear)
-            let mut data = std::mem::take(&mut m.data);
+            let mut data =
+                Arc::try_unwrap(std::mem::take(&mut m.data)).unwrap_or_else(|shared| (*shared).clone());
             data.resize(rows * cols, Value::num(0.0));
             m = Matrix::new(rows, cols, data);
         } else {
@@ -1214,6 +1290,8 @@ pub fn set_element(current: Option<Value>, idx: &[i64], v: Value) -> Result<Valu
         }
     }
     let cols = m.cols;
-    *m.data.get_mut((r - 1) * cols + (c - 1)).ok_or_else(|| internal("a matrix element"))? = v;
+    *Arc::make_mut(&mut m.data)
+        .get_mut((r - 1) * cols + (c - 1))
+        .ok_or_else(|| internal("a matrix element"))? = v;
     Ok(Value::Matrix(m))
 }
