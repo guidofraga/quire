@@ -246,9 +246,9 @@ test.describe("keyboard", () => {
     const plot = page.locator(".region.plot2d");
     await expect(plot).toHaveClass(/\bselected\b/);
     // its popover has the keyboard until Escape
-    await expect(page.getByRole("dialog", { name: "Plot" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Plot" })).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Plot" })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Plot" })).toHaveCount(0);
     const width = async () => (await plot.boundingBox())!.width;
     const before = await width();
     await page.keyboard.press("Meta+ArrowRight");

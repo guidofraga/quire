@@ -298,7 +298,7 @@ export default {
     "help.math.matrix": "matriz (; inicia uma linha); v[2], M[1, 2] acessam elementos",
     "help.math.ranges": "intervalos",
     "help.math.comparisons": "comparações (1 é verdadeiro, 0 é falso)",
-    "help.math.choice": "uma condição",
+    "help.math.choice": "uma lista de opções",
     "help.units.noMarker": "unidades dispensam marcador; um nome é a sua variável se ela foi definida acima",
     "help.units.variable.keys": "m := 25 kg, depois 10 m",
     "help.units.variable": "250 kg, a sua variável m; escreva 10 'm para metros",

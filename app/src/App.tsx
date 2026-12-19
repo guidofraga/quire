@@ -127,6 +127,7 @@ import {
   loadCount,
   loadDoc,
   localized,
+  holdToast,
   markSaved,
   redo,
   releaseErrors,
@@ -1476,8 +1477,39 @@ export function App() {
       />
       <DiskNotices />
       <Show when={state.message}>
-        <div class="toast" ref={liftPillsAbove} aria-hidden="true" onClick={() => setState({ message: null })}>
-          {state.message}
+        <div
+          class="toast"
+          ref={liftPillsAbove}
+          onClick={() => setState({ message: null })}
+          onPointerEnter={() => holdToast(true)}
+          onPointerLeave={() => holdToast(false)}
+          onFocusIn={() => holdToast(true)}
+          onFocusOut={() => holdToast(false)}
+        >
+          {/* the live region below is what a screen reader hears */}
+          <span aria-hidden="true">{state.message}</span>
+          <button
+            type="button"
+            class="toast-close"
+            aria-label={t("app.close")}
+            onClick={(e) => {
+              e.stopPropagation();
+              holdToast(false);
+              setState({ message: null });
+            }}
+          >
+            <svg
+              aria-hidden="true"
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            >
+              <path d="M2 2l6 6M8 2l-6 6" />
+            </svg>
+          </button>
         </div>
       </Show>
       {/* what a screen reader says on its own: messages, errors, the region the keyboard selected */}

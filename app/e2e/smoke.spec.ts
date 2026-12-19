@@ -149,9 +149,9 @@ test("clicking a resize handle without dragging changes nothing, and keeps Redo"
   await page.keyboard.press("ControlOrMeta+Alt+p");
   const plot = page.locator(".region.plot2d");
   await expect(plot).toHaveClass(/\bselected\b/);
-  await expect(page.getByRole("dialog", { name: "Plot" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Plot" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "Plot" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Plot" })).toHaveCount(0);
   const left = async () => (await plot.boundingBox())!.x;
   const at = await left();
   // a step to undo and redo
@@ -311,7 +311,7 @@ test("Insert ▸ 3D Plot draws a surface the engine sampled, and its popover edi
   // a height that cannot be computed anywhere is an error under the plot
   await page.keyboard.press("Escape");
   await plot.dblclick();
-  const z = page.getByRole("dialog", { name: "3D Plot" }).getByRole("textbox", { name: "z(x, y)" });
+  const z = page.getByRole("group", { name: "3D Plot" }).getByRole("textbox", { name: "z(x, y)" });
   await z.fill("x^2 - q");
   await z.press("Enter");
   await expect(plot.locator(".err")).toContainText("q is not defined");
