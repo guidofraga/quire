@@ -217,6 +217,8 @@ export default {
     "share.failed": "No se pudo crear el enlace: {error}",
     "share.noImages": "Los enlaces no incluyen imágenes. Envía el archivo .quirez para incluirlas.",
     "share.long": "Enlace largo ({k}k caracteres): algunas apps de chat lo cortan.",
+    "share.addressStopped":
+      "La barra de direcciones ya no sigue este documento: es demasiado largo para un enlace. Guárdalo como archivo para conservar tu trabajo.",
     "share.damaged": "el enlace está incompleto o dañado: pídelo de nuevo, o pide el archivo .quirez",
 
     // Help ▸ Quire Help

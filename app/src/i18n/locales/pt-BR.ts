@@ -208,6 +208,8 @@ export default {
     "share.failed": "Não foi possível gerar o link: {error}",
     "share.noImages": "Os links não levam as imagens. Envie o arquivo .quirez para incluí-las.",
     "share.long": "Link longo ({k} mil caracteres): alguns aplicativos de conversa o cortam.",
+    "share.addressStopped":
+      "A barra de endereços não acompanha mais este documento: ele ficou grande demais para um link. Salve-o como arquivo para guardar seu trabalho.",
     "share.damaged": "o link está incompleto ou danificado: peça-o de novo, ou peça o arquivo .quirez",
 
     "help.title": "Ajuda do Quire",

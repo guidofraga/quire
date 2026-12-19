@@ -18,7 +18,7 @@ import { Icon, type IconName } from "./icons";
 import logoUrl from "./assets/logo-mark.png";
 import { recentList } from "./recent";
 import { openTemplatesFrom } from "./TemplatesDialog";
-import { TemplateThumb } from "./TemplateThumb";
+import { cancelThumbs, TemplateThumb } from "./TemplateThumb";
 import { templateDescription, templateName } from "./templateNames";
 import { Select } from "./controls";
 import { prefs, setPref, type Prefs } from "./settings";
@@ -108,7 +108,11 @@ function Screen(props: Props) {
     close();
   };
   onMount(() => window.addEventListener("keydown", onKey, true));
-  onCleanup(() => window.removeEventListener("keydown", onKey, true));
+  // the miniatures still waiting are not drawn once the screen is gone
+  onCleanup(() => {
+    window.removeEventListener("keydown", onKey, true);
+    cancelThumbs();
+  });
   let el!: HTMLDivElement;
   useModal(() => el);
   const run = async (fn: () => Promise<unknown> | unknown) => {
@@ -125,6 +129,8 @@ function Screen(props: Props) {
   const openTemplate = async (t: TemplateInfo) => {
     if (opening) return;
     opening = true;
+    // the document being opened comes first: the miniatures wait
+    cancelThumbs();
     try {
       const { doc, origin } = await api.openTemplate(t.id);
       if (await props.openTemplate(doc, origin)) close();

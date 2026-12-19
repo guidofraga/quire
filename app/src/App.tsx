@@ -61,7 +61,8 @@ import { Palette, setPaletteOpen } from "./Palette";
 import { RefPicker, setRefPickerOpen } from "./RefPicker";
 import { openResultPicker, ResultPicker } from "./ResultPicker";
 import { Chevron, Icon } from "./icons";
-import type { Doc, RegionView } from "./types";
+import type { Doc, RegionView, Report } from "./types";
+import { evaluationKey } from "./evalKey";
 import { closeMenu, setMenu } from "./menu";
 import { checks, failing, tableName } from "./checks";
 import { PagePopover } from "./Popover";
@@ -101,7 +102,7 @@ import { installTrace } from "./trace";
 import { installRefs } from "./xref";
 import { setTemplates, TemplatesDialog } from "./TemplatesDialog";
 import { setShareOpen, ShareDialog } from "./ShareDialog";
-import { decodeDoc, docInHash, linkFor } from "./share";
+import { ADDRESS_LINK_LIMIT, addressLinkStopped, decodeDoc, docInHash, linkFor, setAddressLinkStopped } from "./share";
 import { addRecent, clearRecent, forgetRecent, recentList, syncRecent } from "./recent";
 import { applyTheme, prefs, setPref, setSettingsOpen, withDefaults } from "./settings";
 import { EDITOR_KEYS, shortcutCommand } from "./shortcuts";
@@ -162,11 +163,22 @@ function releaseWaiting() {
   for (const fn of run) fn();
 }
 
+/** The report on screen and the key of the document it is of (evalKey.ts). */
+let shownReport: { key: string; report: Report } | null = null;
+
 const liveReport = latestOnly(
-  () => api.report(unwrap(state.doc)),
-  (report) => {
+  async () => {
+    const doc = unwrap(state.doc);
+    const key = evaluationKey(doc);
+    // an edit that only moved or restyled things leaves the calculation as it was
+    if (shownReport?.key === key && state.report) return shownReport.report;
+    return { key, report: await api.report(doc) };
+  },
+  (answer) => {
     try {
-      showReport(report, true);
+      if (!("key" in answer)) return; // the report already on screen
+      shownReport = answer;
+      showReport(answer.report, true);
     } finally {
       // only the newest request's answer arrives here: the results are now current
       releaseWaiting();
@@ -389,10 +401,20 @@ function keepLinkCurrent() {
         () => state.rev,
         () => {
           clearTimeout(timer);
+          // not on every pause: building the link works the whole document through the engine and a deflate
           timer = setTimeout(async () => {
+            if (addressLinkStopped()) return;
             const link = await linkFor(unwrap(state.doc), location.href, api.storeJson).catch(() => null);
-            if (link) history.replaceState(history.state, "", link);
-          }, 800);
+            if (!link) return;
+            if (link.length > ADDRESS_LINK_LIMIT) {
+              // too long for the address bar: stop following the document, once, and leave the stale
+              // copy out so a reload can't bring back an old version (the Share dialog says why)
+              setAddressLinkStopped(true);
+              history.replaceState(history.state, "", link.replace(/#.*$/, ""));
+              return;
+            }
+            history.replaceState(history.state, "", link);
+          }, 2500);
         },
         { defer: true },
       ),

@@ -166,7 +166,7 @@ export function render(message: Message, params: Params | undefined, loc: string
 export function t(key: Key, params?: Params): string {
   const loc = locale();
   catalogsVersion();
-  const own = loc === "en" ? undefined : (catalogs[loc]?.messages as Partial<Record<Key, Message>>)[key];
+  const own = loc === "en" ? undefined : (catalogs[loc]?.messages as Partial<Record<Key, Message>> | undefined)?.[key];
   return render(own ?? en.messages[key], params, loc);
 }
 

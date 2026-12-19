@@ -3,6 +3,7 @@
 // GitHub's included. Images stay out (they would make links too long to send); a document
 // with images travels as a .quirez file instead.
 
+import { createSignal } from "solid-js";
 import { pageAssets } from "./pages";
 import { t } from "./i18n";
 import type { Doc, Region } from "./types";
@@ -76,3 +77,8 @@ const hasImageRegion = (regions: Region[]): boolean =>
 export function hasImages(doc: Doc): boolean {
   return hasImageRegion(doc.regions) || pageAssets(doc).length > 0;
 }
+
+/** The address bar holds the document until its link passes this many characters (browsers handle about 64k). */
+export const ADDRESS_LINK_LIMIT = 64_000;
+/** The address bar stopped following the document because its link got too long (the Share dialog says so). */
+export const [addressLinkStopped, setAddressLinkStopped] = createSignal(false);
