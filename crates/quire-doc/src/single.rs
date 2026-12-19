@@ -61,10 +61,12 @@ pub fn temp_beside(target: &Path) -> PathBuf {
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = temp_beside(path);
     let result = (|| {
-        let mut f = File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        drop(f);
+        // closed before the rename (Windows can't rename an open file)
+        {
+            let mut f = File::create(&tmp)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+        }
         std::fs::rename(&tmp, path)
     })();
     if result.is_err() {
@@ -173,10 +175,11 @@ pub fn pack_reporting(dir: &Path, path: &Path) -> Result<Vec<String>, DocError> 
     }
     let tmp = temp_beside(path);
     let written = (|| -> Result<(), DocError> {
-        let file = File::create(&tmp).map_err(|e| err(&tmp, e))?;
-        write_zip(&file, entries).map_err(|e| err(path, e))?;
-        file.sync_all().map_err(|e| err(&tmp, e))?;
-        drop(file);
+        {
+            let file = File::create(&tmp).map_err(|e| err(&tmp, e))?;
+            write_zip(&file, entries).map_err(|e| err(path, e))?;
+            file.sync_all().map_err(|e| err(&tmp, e))?;
+        }
         std::fs::rename(&tmp, path).map_err(|e| err(path, e))
     })();
     if written.is_err() {
