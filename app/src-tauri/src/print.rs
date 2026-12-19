@@ -85,6 +85,81 @@ pub struct PdfInfo {
     pub pages: Option<usize>,
 }
 
+/// PrintCore, for a paper with no margins (AppKit has no API for one).
+#[cfg(target_os = "macos")]
+mod pm {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    pub struct Margins {
+        pub top: f64,
+        pub left: f64,
+        pub bottom: f64,
+        pub right: f64,
+    }
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        pub fn PMSessionGetCurrentPrinter(session: *mut c_void, printer: *mut *mut c_void) -> i32;
+        pub fn PMPaperCreateCustom(
+            printer: *mut c_void,
+            id: *const c_void,
+            name: *const c_void,
+            width: f64,
+            height: f64,
+            margins: *const Margins,
+            paper: *mut *mut c_void,
+        ) -> i32;
+        pub fn PMCreatePageFormatWithPMPaper(format: *mut *mut c_void, paper: *mut c_void) -> i32;
+        pub fn PMCopyPageFormat(from: *mut c_void, to: *mut c_void) -> i32;
+        pub fn PMRelease(object: *const c_void) -> i32;
+    }
+}
+
+/// Gives the print info a paper of exactly `paper`'s size with no margins at all, in place of
+/// the printer's (whose margins it would lay the pages out within).
+#[cfg(target_os = "macos")]
+unsafe fn borderless(info: &objc2_app_kit::NSPrintInfo, paper: Paper) -> Result<(), String> {
+    use objc2_foundation::NSString;
+
+    let check = |what: &str, status: i32| if status == 0 { Ok(()) } else { Err(format!("{what}: {status}")) };
+    let session = info.PMPrintSession().as_ptr();
+    let mut printer = std::ptr::null_mut();
+    // SAFETY: a live session; the printer it returns is not ours to release.
+    check("current printer", unsafe { pm::PMSessionGetCurrentPrinter(session, &mut printer) })?;
+    let id = NSString::from_str("quire-page");
+    let name = NSString::from_str("Quire page");
+    let none = pm::Margins { top: 0.0, left: 0.0, bottom: 0.0, right: 0.0 };
+    let mut custom = std::ptr::null_mut();
+    // SAFETY: NSString is toll-free bridged with CFString; the paper is released below.
+    check("custom paper", unsafe {
+        pm::PMPaperCreateCustom(
+            printer,
+            (&*id as *const NSString).cast(),
+            (&*name as *const NSString).cast(),
+            paper.width_pt,
+            paper.height_pt,
+            &none,
+            &mut custom,
+        )
+    })?;
+    let mut format = std::ptr::null_mut();
+    // SAFETY: `custom` is a valid paper; each object made here is released once.
+    let made = check("page format", unsafe { pm::PMCreatePageFormatWithPMPaper(&mut format, custom) });
+    let copied = made.and_then(|()| {
+        check("copy page format", unsafe { pm::PMCopyPageFormat(format, info.PMPageFormat().as_ptr()) })
+    });
+    unsafe {
+        if !format.is_null() {
+            pm::PMRelease(format);
+        }
+        pm::PMRelease(custom);
+    }
+    copied?;
+    info.updateFromPMPageFormat();
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 unsafe fn start(
     webview: *mut std::ffi::c_void,
@@ -116,6 +191,13 @@ unsafe fn start(
     info.setVerticalPagination(NSPrintingPaginationMode::Automatic);
 
     if save_to.is_some() {
+        // a PDF has no hardware margins: without this, a Mac with no printer set up lays every
+        // page out inside the generic printer's (18 pt from the top), and the content lands that
+        // much lower on the page, with a blank page at the end
+        // SAFETY: the print info's own session and page format, on the main thread.
+        if let Err(e) = unsafe { borderless(&info, paper) } {
+            eprintln!("quire: print kept the printer's paper: {e}");
+        }
         // what the print engine is told, for the export tests to show (CI has no printer)
         let b = info.imageablePageBounds();
         eprintln!(
