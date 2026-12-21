@@ -161,7 +161,9 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | File | What lives there |
 |---|---|
 | `FormatBar.tsx` | The format bar, floating over the top of the page area (in `.canvas-pane`, so it takes no room and the page never moves): Text and Paragraph for text, Equation (the Structures and Symbols galleries) for math, Arrange for several regions; only what applies to the region being edited or selected (`context`), hidden with nothing selected. When the caret would be under it, it sits at the foot of the page area instead (`place`). |
-| `Inspector.tsx` | Region, document and page properties. |
+| `Inspector.tsx` | The selected region's properties; with nothing selected, the document's summary. |
+| `BlankHint.tsx` | How to start, beside the insertion point of an empty document. |
+| `pageFit.ts` | Page view: the zoom when a panel opens or the window narrows, so a page seen whole stays whole. |
 | `Sidebar.tsx` | The notebook sidebar: switcher, tree, search, the note title in the toolbar. Dragging is done with pointer events (not HTML drag and drop, which the desktop webview hands to the system on some platforms): a drop line between rows, a filled section to drop into, sections that open when held over, scrolling near the edges. |
 | `Outline.tsx`, `outline.css` | The sidebar outside a notebook (#160): the document's outline (headings, figures and tables, checks) from `layout()` and `checks()`, the part in view from the canvas position, a flat `tree` with roving focus. |
 | `SidebarDialogs.tsx` | The sidebar's confirmation before items go to the Trash, and the Move to… picker of sections. |
@@ -191,7 +193,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `a11y.ts` | `useModal` (focus traps), `arrowFocus`, F6 between panes, `announce` for the live region. |
 | `speech.ts`, `describe.ts` | Math in words; a region in a sentence. Both in the interface's language (`speech.*`, `describe.*` in `i18n/locales`). |
 
-**Styling.** Everything is in `styles.css`: design tokens on `:root` with dark values under `prefers-color-scheme: dark` (blocks add their own dark overrides where needed), then one block per part of the window (toolbar, canvas, regions, format bar, inspector, sidebar…), the accessibility block (high contrast) and the motion block at the end. Section headers (`/* ==== notebook sidebar */`) make it searchable.
+**Styling.** Everything is in `styles.css`, except the outline (`outline.css`) and the dark page (`dark-page.css`, a setting: a colour on the page that isn't a token needs its dark value there): design tokens on `:root` with dark values under `prefers-color-scheme: dark` (blocks add their own dark overrides where needed), then one block per part of the window (toolbar, canvas, regions, format bar, inspector, sidebar…), the accessibility block (high contrast) and the motion block at the end. Section headers (`/* ==== notebook sidebar */`) make it searchable.
 
 ## 6. The web version
 

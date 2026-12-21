@@ -2,7 +2,8 @@
 import { NOTE_SIDES, type NoteSide, noteSide, setNotePosition } from "./notePosition";
 import { activeCell, colName, type Column, columnsOf, isSheet } from "./TableEditor";
 import { createComputed, createSignal, type JSX, Match, on, Show, Switch, onCleanup } from "solid-js";
-import { openDocumentSettings, openPageSetup } from "./DocumentDialog";
+import { DecimalsField, openDocumentSettings, openPageSetup, UnitsField } from "./DocumentDialog";
+import { checks, failing } from "./checks";
 import { setResultDisplay } from "./actions";
 import { displayLabel, documentDisplay, ownDisplay, RESULT_DISPLAYS, type ResultDisplay } from "./resultDisplay";
 import { commitEditing, layout, localized, state, updateRegion, withLocalized } from "./store";
@@ -508,29 +509,73 @@ function PositionFields(props: { r: Region }) {
   );
 }
 
-function RegionTab() {
+type OpenMenu = (e: MouseEvent) => void;
+
+/** With nothing selected: how the document stands, and what is set for all of it. */
+function DocumentSummary(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
+  const errors = () => state.report?.errorCount ?? 0;
+  const paper = () => {
+    const p = state.doc.page?.paper;
+    return typeof p === "string" ? p : p ? "" : "A4";
+  };
+  return (
+    <>
+      <Section title={t("status.document")}>
+        <Show when={checks().length}>
+          <button class="insp-stat" classList={{ bad: failing().length > 0 }} onClick={props.onChecks}>
+            <span>{t("inspector.checks")}</span>
+            <span>
+              {failing().length
+                ? t("status.failing", { failing: failing().length, total: checks().length })
+                : t("inspector.allPass", { count: checks().length })}
+            </span>
+          </button>
+        </Show>
+        <Show
+          when={errors()}
+          fallback={
+            <p class="insp-stat">
+              <span>{t("inspector.errors")}</span>
+              <span>{t("inspector.noErrors")}</span>
+            </p>
+          }
+        >
+          <button class="insp-stat bad" onClick={props.onErrors}>
+            <span>{t("inspector.errors")}</span>
+            <span>{errors()}</span>
+          </button>
+        </Show>
+        <p class="insp-stat">
+          <span>{t("inspector.pages")}</span>
+          <span>{[layout().pages, paper()].filter(Boolean).join(" · ")}</span>
+        </p>
+      </Section>
+      <Section title={t("inspector.results")}>
+        <UnitsField />
+        <DecimalsField />
+      </Section>
+      <div class="insp-setup">
+        <button class="insp-link" onClick={openDocumentSettings}>
+          {t("setup.documentTitle")}…
+        </button>
+        <button class="insp-link" onClick={openPageSetup}>
+          {t("setup.pageTitle")}…
+        </button>
+      </div>
+      <p class="insp-empty">{t("inspector.selectRegion")}</p>
+    </>
+  );
+}
+
+function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
   const selected = () => (state.selection.length === 1 ? layout().byId.get(state.selection[0])?.region : undefined);
   return (
     <Show
       when={selected()}
       fallback={
-        <>
-          <p class="insp-empty">
-            {state.selection.length > 1
-              ? t("inspector.manySelected", { count: state.selection.length })
-              : t("inspector.selectRegion")}
-          </p>
-          <Show when={state.selection.length === 0}>
-            <div class="insp-setup">
-              <button class="insp-link" onClick={openDocumentSettings}>
-                {t("setup.documentTitle")}…
-              </button>
-              <button class="insp-link" onClick={openPageSetup}>
-                {t("setup.pageTitle")}…
-              </button>
-            </div>
-          </Show>
-        </>
+        <Show when={state.selection.length > 1} fallback={<DocumentSummary {...props} />}>
+          <p class="insp-empty">{t("inspector.manySelected", { count: state.selection.length })}</p>
+        </Show>
       }
     >
       {(r) => (
@@ -703,7 +748,7 @@ export const LANGS: [string, string][] = [
   ["it", "Italiano"], // i18n-ignore
 ];
 
-export function Inspector(props: { collapsed?: boolean }) {
+export function Inspector(props: { collapsed?: boolean; onErrors: OpenMenu; onChecks: OpenMenu }) {
   // the shell stays for the slide; what is inside is built only while open or sliding shut,
   // so a closed inspector doesn't follow every keystroke and selection
   const [rendered, setRendered] = createSignal(!props.collapsed);
@@ -733,7 +778,7 @@ export function Inspector(props: { collapsed?: boolean }) {
     >
       <Show when={rendered()}>
         <div class="insp-body" id="insp-panel">
-          <RegionTab />
+          <RegionTab onErrors={props.onErrors} onChecks={props.onChecks} />
         </div>
       </Show>
     </aside>

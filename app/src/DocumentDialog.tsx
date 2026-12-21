@@ -47,9 +47,39 @@ function setStyles(d: Doc, styles: Doc["styles"]) {
   else delete d.styles;
 }
 
+const docDisplay = () => (state.doc.settings as { display?: Record<string, unknown> } | undefined)?.display ?? {};
+
+/** The document's units and decimals: here, and in the Inspector with nothing selected. */
+export function UnitsField() {
+  return (
+    <Field label={t("inspector.units")}>
+      <Select
+        value={docDisplay().resultUnits === "working" ? "working" : "si"}
+        options={[
+          ["working", t("inspector.unitsWorking")],
+          ["si", t("inspector.unitsSI")],
+        ]}
+        onChange={(v) => set(["settings", "display", "resultUnits"])(v === "working" ? "working" : undefined)}
+      />
+    </Field>
+  );
+}
+
+export function DecimalsField() {
+  return (
+    <Field label={t("inspector.decimals")}>
+      <Num
+        value={docDisplay().decimals as number | undefined}
+        placeholder="4"
+        onCommit={set(["settings", "display", "decimals"])}
+      />
+    </Field>
+  );
+}
+
 export function DocumentTab() {
   const meta = () => state.doc.meta ?? {};
-  const display = () => (state.doc.settings as { display?: Record<string, unknown> } | undefined)?.display ?? {};
+  const display = docDisplay;
   const units = () => (state.doc.settings as { units?: Record<string, unknown> } | undefined)?.units ?? {};
   const checks = () => (state.doc.settings as { checks?: Record<string, unknown> } | undefined)?.checks ?? {};
   const numbering = () => state.doc.styles?.numbering ?? {};
@@ -106,24 +136,9 @@ export function DocumentTab() {
             onChange={setDocumentDisplay}
           />
         </Field>
-        <Field label={t("inspector.units")}>
-          <Select
-            value={display().resultUnits === "working" ? "working" : "si"}
-            options={[
-              ["working", t("inspector.unitsWorking")],
-              ["si", t("inspector.unitsSI")],
-            ]}
-            onChange={(v) => set(["settings", "display", "resultUnits"])(v === "working" ? "working" : undefined)}
-          />
-        </Field>
+        <UnitsField />
         <div class="insp-row">
-          <Field label={t("inspector.decimals")}>
-            <Num
-              value={display().decimals as number | undefined}
-              placeholder="4"
-              onCommit={set(["settings", "display", "decimals"])}
-            />
-          </Field>
+          <DecimalsField />
           <Field label={t("inspector.scientificFrom")}>
             <Num
               value={display().exponentialThreshold as number | undefined}

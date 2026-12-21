@@ -86,6 +86,8 @@ function Dialog() {
                 onChange={(v) => setPref("theme", v)}
               />
             </Field>
+            <Check checked={prefs.darkPage} label={t("settings.darkPage")} onChange={toggle("darkPage")} />
+            <p class="settings-note">{t("settings.darkPageNote")}</p>
             <Check checked={prefs.flatUnits} label={t("settings.inlineUnits")} onChange={toggle("flatUnits")} />
             <Field label={t("settings.canvasBackground")}>
               <Select<CanvasPattern>

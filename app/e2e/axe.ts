@@ -4,7 +4,7 @@ import { expect, type Page } from "@playwright/test";
 import { idle } from "./idle";
 
 /** Fail on serious and critical problems; list them all so one run shows everything. */
-export async function audit(page: Page, state: string, include?: string) {
+export async function audit(page: Page, state: string, include?: string, exclude?: string) {
   // measure a settled page: fonts in and two frames painted (CI's Linux WebKit is slower)
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -18,7 +18,9 @@ export async function audit(page: Page, state: string, include?: string) {
     // the page has settled (two frames with nothing in flight), not a sleep
     if (attempt) await idle(page);
     const axe = new AxeBuilder({ page });
-    const { violations } = await (include ? axe.include(include) : axe).analyze();
+    if (include) axe.include(include);
+    if (exclude) axe.exclude(exclude);
+    const { violations } = await axe.analyze();
     bad = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     if (!bad.length) break;
   }

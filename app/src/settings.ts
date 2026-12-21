@@ -10,6 +10,8 @@ export type CanvasPattern = "dots" | "grid" | "lines" | "plain";
 
 export interface Prefs {
   theme: Theme;
+  /** In the dark theme, the page on screen is dark too; what is printed or exported stays white. */
+  darkPage: boolean;
   /** `\Delta` → Δ while typing, with the completion list. */
   latex: boolean;
   /** The faint mark on a name that may not mean what was meant (a redefinition, a name read as a unit). */
@@ -50,6 +52,7 @@ export interface Prefs {
 
 const DEFAULTS: Prefs = {
   theme: "system",
+  darkPage: false,
   latex: true,
   nameNotes: true,
   showChanges: true,
