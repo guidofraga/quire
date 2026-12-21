@@ -1,7 +1,7 @@
 // End to end: a formula's note on any side of it, from the right-click menu, the Inspector or a
 // drag that snaps to the nearest side, with the formula staying put (#167); and Ctrl+Y as
 // Redo on Windows (#168).
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "./test";
 import { choose } from "./select";
 
 /** A blank document with one formula, selected, carrying the note "Final check". */

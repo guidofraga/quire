@@ -1,6 +1,6 @@
 // End to end: Insert ▸ Solve Block, edit a constraint, the values it finds used below it, an
 // error in plain words, and undo.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { classicMath } from "./prefs";
 
 async function insertBlock(page: Page) {

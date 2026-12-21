@@ -1,7 +1,7 @@
 // A plot's series and domain are edited in a popover under the plot, not in the sidebar (#159);
 // the Region tab of the Inspector leads with the fields people open it for, and keeps the raw
 // coordinates in a Position section that starts closed.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 
 async function blank(page: Page) {
   await page.goto("/");

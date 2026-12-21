@@ -1,7 +1,7 @@
 // End to end: the small gaps of a finished report (#113): a note below its formula, the labels of
 // a 3D plot, a marker in a 2D plot and its legend, even ticks, whole numbers at 0 decimals, and
 // the header fields in text and table cells.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { closeDoc, openDoc } from "./polish-doc";
 
 test.afterEach(closeDoc);

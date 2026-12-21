@@ -1,6 +1,6 @@
 // End to end: zooming the page view out draws a scaled-down picture of the page at 100% (#116):
 // every region shrinks by the zoom, and text keeps its line breaks.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 
 type Box = { w: number; h: number; breaks: number[] };
 

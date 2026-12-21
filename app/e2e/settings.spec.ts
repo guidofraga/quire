@@ -1,6 +1,6 @@
 // End to end: what each setting changes on screen. Settings ▸ Appearance and Editing take effect
 // at once, and are kept for the next visit.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { idle } from "./idle";
 import { classicMath } from "./prefs";
 import { choose } from "./select";

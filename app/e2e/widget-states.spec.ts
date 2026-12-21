@@ -1,5 +1,5 @@
 // End to end: the states of the table, find bar and 3D plot that a mouse or Enter can leave wrong.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 
 const regions = (page: Page) => page.locator(".region");
 

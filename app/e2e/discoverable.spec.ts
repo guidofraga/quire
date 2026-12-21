@@ -1,7 +1,7 @@
 // End to end: commands reachable without knowing their shortcuts. In a browser there is no menu
 // bar, so the toolbar has a menu and a Help button (#153); and the text format bar offers inline
 // math and cross-references (#154).
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 
 async function blank(page: Page) {
   await page.goto("/");

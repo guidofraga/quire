@@ -1,5 +1,5 @@
 // End to end: a comparison is a check by itself, no `=` needed.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 
 const regions = (page: Page) => page.locator(".region");
 

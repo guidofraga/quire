@@ -1,6 +1,6 @@
 // End to end: the toolbar's Text button while typing math (#152), the errors menu listing every
 // error it counts and no error on an empty line (#151), and Settings ▸ Theme in a browser (#150).
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { choose } from "./select";
 import { classicMath } from "./prefs";
 import { showView, viewButton } from "./view";

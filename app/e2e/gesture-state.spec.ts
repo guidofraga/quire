@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "./test";
 
 const cancelPointer = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("pointercancel")));
 const blur = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("blur")));

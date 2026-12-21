@@ -1,5 +1,5 @@
 // End to end: notes beside stacked formulas start at the same x (#210).
-import { expect, type Locator, test } from "@playwright/test";
+import { expect, type Locator, test } from "./test";
 
 const box = async (l: Locator) => (await l.boundingBox())!;
 

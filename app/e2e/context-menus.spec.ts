@@ -4,7 +4,8 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
+import { idle } from "./idle";
 import { audit } from "./axe";
 
 async function blank(page: Page) {
@@ -133,6 +134,7 @@ test.describe("section menu", () => {
     // a mouse click picks, and the menu shows it next time
     await group.getByRole("menuitemradio", { name: "Red" }).click();
     await expect(menus(page)).toHaveCount(0);
+    await idle(page);
     await page.getByRole("treeitem", { name: "Mechanics, section", exact: true }).click({ button: "right" });
     await expect(page.getByRole("menuitemradio", { name: "Red" })).toHaveAttribute("aria-checked", "true");
     await expect(page.getByRole("menuitemradio", { name: "No Colour" })).toHaveAttribute("aria-checked", "false");
@@ -160,6 +162,7 @@ test.describe("section menu", () => {
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("Enter");
     await expect(menus(page)).toHaveCount(0);
+    await idle(page);
     await page.getByRole("treeitem", { name: "Mechanics, section", exact: true }).click({ button: "right" });
     await expect(dot("Pink")).toHaveAttribute("aria-checked", "true");
   });

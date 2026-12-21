@@ -1,7 +1,7 @@
 // End to end: what the math editors keep between keys ends when it should. A composition cut
 // short by the focus leaving doesn't leave the editor deaf, a list closed with Escape stays
 // closed, and the caret's place for the next formula is that formula's only.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { classicMath } from "./prefs";
 import { idle } from "./idle";
 

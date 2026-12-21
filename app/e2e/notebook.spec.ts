@@ -3,7 +3,7 @@
 import { mkdtempSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { documentJson } from "./bundle";
 import { idle } from "./idle";
 
@@ -16,7 +16,8 @@ test.beforeEach(() => {
 // the app may still be saving into it as the page closes: removing it waits for that
 test.afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
-const doc = (rel: string) => documentJson(join(dir, rel));
+// not there yet reads as empty: a poll goes on after that, but not after an error
+const doc = (rel: string) => (existsSync(join(dir, rel)) ? documentJson(join(dir, rel)) : "");
 const row = (page: Page, name: string | RegExp) => page.getByRole("treeitem", { name });
 
 async function openBook(page: Page) {
@@ -128,10 +129,32 @@ test("the tree works from the keyboard", async ({ page }) => {
   await page.keyboard.press("ArrowUp");
   await expect(row(page, "A")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(row(page, "A")).toHaveAttribute("aria-selected", "true");
+  await expect(row(page, "A")).toHaveAttribute("aria-current", "page");
+  await expect(row(page, "A")).toBeFocused();
   await page.keyboard.press("F2");
   await name(page, "Alpha");
   await expect.poll(() => existsSync(join(dir, "Alpha.quirez"))).toBe(true);
+});
+
+test("a second name being typed while the first is written keeps its field, and is the one kept", async ({ page }) => {
+  await openBook(page);
+  await page.route("**/api/notebook", async (route) => {
+    if (route.request().postData()?.includes('"rename"')) await new Promise((r) => setTimeout(r, 500));
+    await route.continue();
+  });
+  await name(page, "Draft");
+  await page.locator(".nb-row.note, [role=treeitem]").filter({ hasText: "Untitled" }).first().focus();
+  await page.keyboard.press("F2");
+  const field = page.getByRole("textbox", { name: "Name" });
+  await expect(field).toBeFocused();
+  await page.keyboard.type("Rep");
+  await expect.poll(() => existsSync(join(dir, "Draft.quirez"))).toBe(true);
+  await idle(page);
+  await expect(field).toBeFocused();
+  await page.keyboard.type("ort");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => existsSync(join(dir, "Report.quirez"))).toBe(true);
+  expect(existsSync(join(dir, "Rep.quirez"))).toBe(false);
 });
 
 test("F2 right after Enter keeps the rename field, however long the note takes to open", async ({ page }) => {

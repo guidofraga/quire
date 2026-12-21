@@ -106,7 +106,7 @@ export function untranslated(file: string, source: string): string[] {
 
 const sources = fs
   .readdirSync(SRC)
-  .filter((f) => /\.tsx?$/.test(f) && !/\.test\.ts$/.test(f) && !LATER.has(f) && !f.endsWith(".d.ts"));
+  .filter((f) => /\.tsx?$/.test(f) && !/\.test(ing)?\.ts$/.test(f) && !LATER.has(f) && !f.endsWith(".d.ts"));
 
 describe("the interface's words go through t()", () => {
   test("the check finds text, attributes, entries and toasts", () => {

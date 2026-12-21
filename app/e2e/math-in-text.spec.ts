@@ -3,7 +3,7 @@
 // a click goes where it lands, Esc and Enter return to the text, one undo history serves both,
 // and nothing in the paragraph moves while the caret goes in and out. The keys:
 // docs/07-math-editing.md § Inline math in text.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { classicMath } from "./prefs";
 
 /** A blank document with a text region holding this Djot, pasted as another Quire window would. */

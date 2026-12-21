@@ -1,6 +1,6 @@
 // Accessibility: axe on the main states of the app, in light and dark, and the keyboard
 // flows a person without a mouse depends on.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { audit } from "./axe";
 import { classicMath } from "./prefs";
 import { showView } from "./view";

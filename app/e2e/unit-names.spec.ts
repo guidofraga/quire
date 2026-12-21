@@ -1,6 +1,6 @@
 // End to end: a name no variable defines, read as a unit where a variable is usual (M/W),
 // carries the same faint mark as a redefinition, with the explanation on hover.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { audit } from "./axe";
 import { classicMath } from "./prefs";
 

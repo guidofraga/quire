@@ -2,7 +2,7 @@
 // the units that match best, by symbol, name or quantity (`C` offers coulomb and °C); ↓ and
 // Enter put one in and keep editing, Enter alone still finishes the line; `°C` typed directly
 // is a unit; and the units after `=` are searched the same way.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { audit } from "./axe";
 import { classicMath } from "./prefs";
 

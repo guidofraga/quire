@@ -1,6 +1,7 @@
 // End to end: copy and paste between documents, to other apps and from them.
 import { readFileSync } from "node:fs";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
+import { idle } from "./idle";
 import { classicMath } from "./prefs";
 
 const regions = (page: Page) => page.locator(".region");
@@ -157,6 +158,8 @@ test("pastes LaTeX as linear math", async ({ page }) => {
   await page.mouse.click(700, 400);
   await paste(page, { "text/plain": "$M = \\frac{q L^{2}}{8}$" });
   await expect(regions(page)).toHaveCount(3);
+  // drawn again with its result between the two clicks, it would get no double click
+  await idle(page);
   await regions(page).nth(2).dblclick();
   await expect(page.locator("input.math-input")).toHaveValue("M := q*L^2/8");
   // into the math being edited, too

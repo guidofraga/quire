@@ -2,7 +2,7 @@
 // links and files the visitor picks, and leave as links and downloads.
 import { readFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { audit } from "./axe";
 import { exportWord, pngSize } from "./docx";
 import { classicMath } from "./prefs";

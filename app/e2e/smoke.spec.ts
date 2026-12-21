@@ -3,7 +3,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "./test";
+import { idle } from "./idle";
 import { classicMath } from "./prefs";
 import { showView } from "./view";
 
@@ -241,6 +242,7 @@ test("contents and checks lists keep their rows through an edit elsewhere", asyn
   const lists = page.locator(".region.toc");
   await expect(lists).toHaveCount(3);
   for (const list of await lists.all()) await expect(list.locator(".contents-row").first()).toBeVisible();
+  await idle(page);
   const count = await rows.count();
   // count every row the lists take out of the page from here on
   await page.evaluate(() => {

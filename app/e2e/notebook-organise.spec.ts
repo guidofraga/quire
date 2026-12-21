@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "./test";
 import { audit } from "./axe";
 import { idle } from "./idle";
 
@@ -196,6 +196,20 @@ test("several notes picked with ⌘/Ctrl and Shift move together, keeping their 
   await page.locator(".nb-undo").getByRole("button", { name: "Undo" }).click();
   await expect.poll(() => shown(page)).toEqual(["Intro", "Mechanics", "  Euler", "  Hooke", "  Newton", "Optics"]);
   expect(on("Intro.quirez") && on("Mechanics", "Euler.quirez") && on("Mechanics", "Newton.quirez")).toBe(true);
+});
+
+test("arrow keys pressed while a note is being read stay in the tree", async ({ page }) => {
+  await physics(page);
+  await page.route("**/api/open_document", async (route) => {
+    await new Promise((r) => setTimeout(r, 400));
+    await route.continue();
+  });
+  await row(page, "Euler").click();
+  await page.keyboard.press("ArrowDown");
+  await expect(row(page, "Euler")).toHaveAttribute("aria-current", "page");
+  await idle(page);
+  await expect(row(page, "Hooke")).toBeFocused();
+  await expect(row(page, "Hooke")).toHaveAttribute("aria-selected", "true");
 });
 
 test("Esc cancels a drag, and a section held under the pointer opens", async ({ page }) => {

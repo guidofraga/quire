@@ -1,5 +1,5 @@
 // End to end: an error about another line links to it (#239).
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { classicMath } from "./prefs";
 
 test.beforeEach(async ({ page }) => classicMath(page));

@@ -1,5 +1,5 @@
 // End to end: the editor's keyboard states, typed as a user would (WebKit, `quire serve`).
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { classicMath } from "./prefs";
 
 const regions = (page: Page) => page.locator(".region");

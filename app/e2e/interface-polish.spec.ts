@@ -1,6 +1,6 @@
 // The chrome in context: the format bar shows what applies, the palette groups its commands
 // with recent ones first, and the Welcome screen previews each template.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { audit } from "./axe";
 import { classicMath } from "./prefs";
 import { showView } from "./view";

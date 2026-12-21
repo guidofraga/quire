@@ -1,5 +1,5 @@
 // End to end: editing text regions writes back exactly what wasn't changed.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 
 /** A blank document with a text region holding this Djot, pasted as another Quire window would. */
 async function withText(page: Page, text: string) {
