@@ -1,5 +1,5 @@
 // Vertical rhythm: lines are spaced by their real height, and a line that grows pushes what is below.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { classicMath } from "./prefs";
 
 const regions = (page: Page) => page.locator(".region");

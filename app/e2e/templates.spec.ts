@@ -1,5 +1,5 @@
 // End to end: the built-in templates, from the Welcome screen and the Templates dialog.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 
 /** Each built-in template, and what its status bar says about its checks (none for a note). */
 const BUILTIN: [string, string | null][] = [

@@ -1,7 +1,7 @@
 // End to end: what a name means, shown in the math and chosen from the keyboard (#129).
 // Ctrl+Space lists the meanings of the name at the caret, ⌥Enter cycles them in place, a soft
 // list opens after two letters, and a definition that hides a unit or constant is marked.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { audit } from "./axe";
 import { classicMath } from "./prefs";
 

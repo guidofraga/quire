@@ -2,7 +2,7 @@
 // everyone; programs are typed in place (Enter
 // adds a line, `else if ` adds a branch), ⌥← ⌥→ jump by words, and a screen reader hears where
 // the caret goes. The keys: docs/07-math-editing.md § Programs.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { classicMath } from "./prefs";
 
 async function blank(page: Page) {

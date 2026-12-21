@@ -1,6 +1,6 @@
 // End to end: Insert ▸ Cross-Reference (⇧⌘R) in a text region puts a reference to a heading in the
 // sentence, and the reference reads as the heading's number.
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 test("⇧⌘R in text picks a heading and inserts a reference that reads as its number", async ({ page }) => {
   await page.goto("/");

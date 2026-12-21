@@ -1,6 +1,6 @@
 // File ▸ Export as Word…, against `quire serve`: a browser downloads the file the engine wrote,
 // with the page's plots drawn into it as pictures.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { exportWord, pngSize, unzip } from "./docx";
 
 async function beam(page: Page) {

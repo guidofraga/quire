@@ -1,6 +1,6 @@
 // Document settings and Page setup are dialogs (#159): opened from the palette, the right-click
 // menu and the empty Inspector; edits apply as they are made.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { choose } from "./select";
 
 async function blank(page: Page) {

@@ -2,7 +2,7 @@
 // as you work (there is no Save in a notebook); the folder layout is in
 // crates/quire-service/src/notebook.rs.
 import { batch, createEffect, createRoot, createSignal, on } from "solid-js";
-import { createStore, reconcile, unwrap } from "solid-js/store";
+import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import { announce } from "./a11y";
 import { api, DOC_EXT, type Opened } from "./api";
 import { moveStamp, reloadFromDisk, reportOpened, saveAsCopy, saveChecked } from "./disk";
@@ -257,8 +257,11 @@ function armSave(delay: number) {
   }, delay);
 }
 
-/** Whether a save is waiting for its moment or being written (for tests: see idle.ts). */
-export const autosaveBusy = () => saveTimer !== undefined || writes > 0;
+/** Notes being read, to open. */
+let reading = 0;
+/** Whether a save is waiting for its moment or being written, a change to the notebook is under
+ *  way or a note is being opened (for tests: see idle.ts). */
+export const notebookBusy = () => saveTimer !== undefined || writes > 0 || turns > 0 || reading > 0;
 let retries = 0;
 /** The note or section being moved to the Trash right now; nothing may write it back meanwhile. */
 let leaving: string[] = [];
@@ -460,12 +463,15 @@ export async function openNote(rel: string, region?: string | null) {
     await flushSave();
     const path = absPath(rel);
     let opened: Opened;
+    reading++;
     try {
       opened = await api.open(path);
     } catch (e) {
       if (!current()) return;
       flash(t("notebook.couldNotOpen", { name: titleOf(rel), error: (e as Error).message }));
       return void refresh();
+    } finally {
+      reading--;
     }
     // another note or document was asked for meanwhile: that one shows
     if (!current()) return;
@@ -478,6 +484,10 @@ export async function openNote(rel: string, region?: string | null) {
       flash(t("disk.stillUnsaved", { name: titleOf(nb.current ?? rel) }));
       return;
     }
+    // an opened note takes the keyboard to its page, but not from someone who has gone on in the
+    // tree meanwhile (an arrow key, ⇧-click then Delete)
+    const inTree = document.activeElement;
+    const wentOn = unwrap(nb.selected) !== picked && !!inTree?.closest('[role="tree"]');
     loadDoc(opened.doc, path);
     reportOpened(path, opened);
     fadeInPage();
@@ -488,6 +498,7 @@ export async function openNote(rel: string, region?: string | null) {
     if (unwrap(nb.selected) === picked) select([rel]);
     write(lastNoteKey(), rel);
     expandTo(rel);
+    if (wentOn && document.contains(inTree)) (inTree as HTMLElement).focus({ preventScroll: true });
   }
   if (region) setTimeout(() => revealRegion(region), 60);
 }
@@ -541,9 +552,35 @@ export function adoptPath(path: string | null) {
 // Changes
 // ---------------------------------------------------------------------------
 
+/** Every rename and move so far, oldest first. */
+const moves: { from: string; to: string }[] = [];
+
+/**
+ * Where items named now are by the time their change gets its turn. A change asked for while a
+ * rename is still being written names its note as it was called then; without this it would look
+ * for a file that is gone, and the second of two quick renames would be lost.
+ */
+function whereabouts(): (rel: string) => string {
+  const asked = moves.length;
+  return (rel) =>
+    moves.slice(asked).reduce((r, { from, to }) => (within(r, from) ? to + r.slice(from.length) : r), rel);
+}
+
 /** After `from` became `to`, what followed it follows: the open note, open sections, the selection. */
 function follow(from: string, to: string) {
+  moves.push({ from, to });
   const moved = (r: string) => (within(r, from) ? to + r.slice(from.length) : r);
+  batch(() => {
+    // renamed where it is: its row stays the same row when the new listing arrives, so a name
+    // already being typed there again keeps its field
+    if (parentOf(from) === parentOf(to))
+      setNb(
+        produce((s) => {
+          for (const n of walk(s.book?.children)) n.rel = moved(n.rel);
+        }),
+      );
+    if (nb.renaming) setNb("renaming", moved(nb.renaming));
+  });
   // open sections stay open under their new name
   const exp = { ...unwrap(nb.expanded) };
   for (const k of Object.keys(exp))
@@ -674,19 +711,21 @@ export async function newSectionWith(rels: string[]) {
 
 export async function rename(rel: string, name: string) {
   setNb("renaming", null);
-  const current = find(rel);
-  if (!current || name.trim() === current.name) return;
+  const now = whereabouts();
   // its turn is taken now, before the open note is saved: a section asked for while that save
   // is written comes after the rename, as it was asked for after it
-  await inTurn(() =>
-    holding([rel], () =>
+  await inTurn(async () => {
+    const at = now(rel);
+    const current = find(at);
+    if (!current || name.trim() === current.name) return;
+    await holding([at], () =>
       runNow(
         "notebook.couldNot.rename",
-        () => call<string>("rename", { rel, name }),
-        (to) => follow(rel, to),
+        () => call<string>("rename", { rel: at, name }),
+        (to) => follow(at, to),
       ),
-    ),
-  );
+    );
+  });
 }
 
 /** How to put a move back: each item, where it came from and its place there. */
@@ -715,7 +754,8 @@ export function moveItems(
   index?: number,
   opts: { undo?: boolean; quiet?: boolean } = {},
 ): Promise<string[] | undefined> {
-  return inTurn(() => moveNow(rels, to, index, opts));
+  const now = whereabouts();
+  return inTurn(() => moveNow(rels.map(now), now(to), index, opts));
 }
 
 /**
@@ -723,8 +763,10 @@ export function moveItems(
  * the one before left it, not as it was when it was asked for (⌘Z twice, a drag during Undo).
  */
 let busy: Promise<unknown> = Promise.resolve();
+let turns = 0;
 function inTurn<T>(fn: () => Promise<T>): Promise<T> {
-  const done = busy.then(fn);
+  turns++;
+  const done = busy.then(fn).finally(() => turns--);
   busy = done.catch(() => {});
   return done;
 }
@@ -799,14 +841,17 @@ export async function duplicate(rel: string) {
 }
 
 export async function setStyle(rel: string, style: { color?: string | null; icon?: string | null }) {
-  const node = find(rel);
-  await run("notebook.couldNot.change", () =>
-    call("set_style", {
-      rel,
+  const now = whereabouts();
+  await run("notebook.couldNot.change", () => {
+    // as the change before this one left it: a colour, then an icon, keeps both
+    const at = now(rel);
+    const node = find(at);
+    return call("set_style", {
+      rel: at,
       color: style.color === undefined ? node?.color : style.color,
       icon: style.icon === undefined ? node?.icon : style.icon,
-    }),
-  );
+    });
+  });
 }
 
 /** Move to the system's Trash; the open note moves on to its neighbour. */
@@ -816,7 +861,8 @@ export const trashItem = (rel: string) => trashItems([rel]);
  *  (or the one before; a new note when none is left). */
 export async function trashItems(rels: string[]) {
   // the note to open after is opened once the Trash has finished its turn
-  const then = await inTurn(() => trashNow(rels));
+  const now = whereabouts();
+  const then = await inTurn(() => trashNow(rels.map(now)));
   if (then) await then();
 }
 

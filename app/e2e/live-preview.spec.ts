@@ -1,6 +1,6 @@
 // End to end: the formula being typed stays typeset at every keystroke, with □ for what is still
 // missing, units keep their colour, and opening a formula doesn't move it on the page (#164).
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { idle } from "./idle";
 import { classicMath } from "./prefs";
 

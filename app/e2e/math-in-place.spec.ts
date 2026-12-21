@@ -2,7 +2,7 @@
 // ▸ Edit math in place on. The formula on the page is the editor: it is drawn as it will be
 // stored at every key, the caret goes where a click lands, arrows walk the structure, and the
 // formula never moves when the edit starts, goes on, or ends. The keys: docs/07-math-editing.md.
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "./test";
 import { choose } from "./select";
 import { audit } from "./axe";
 

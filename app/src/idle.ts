@@ -1,11 +1,12 @@
 // Test support: "the app has nothing in flight". End-to-end tests that check something did NOT
 // happen (no write, no error) wait on this instead of a fixed sleep: it resolves once the live
-// evaluation has answered, the typing pause has ended and any autosave has been written. Only
+// evaluation has answered, the typing pause has ended, any autosave or change to the notebook has
+// been written, and the first document is open. Only
 // development builds expose it (`window.__quire.idle`).
-import { autosaveBusy } from "./notebook";
+import { notebookBusy } from "./notebook";
 import { isTyping } from "./store";
 
-const sources: (() => boolean)[] = [() => isTyping(), () => autosaveBusy()];
+const sources: (() => boolean)[] = [() => isTyping(), () => notebookBusy()];
 
 /** Register something that may be in flight; `busy` says whether it is. */
 export function busyWhile(busy: () => boolean) {

@@ -6,7 +6,7 @@
 // Playwright's own typing is slower than that handoff in WebKit, so `atOnce` does what the
 // browser does: it inserts and then puts the keys into the hidden field in the same task,
 // before anything can have moved focus. Two tests also use real key presses.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { classicMath } from "./prefs";
 
 /** A blank document with the insertion point on the page. */
@@ -90,7 +90,9 @@ test("typing right after Insert ▸ Table from CSV reaches the new table", async
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("menuitem", { name: /Table from CSV/ }).click();
   await (await chooser).setFiles({ name: "loads.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
-  // the file is read after the menu closes, so the table appears later than the click
+  // the file is read after the menu closes, so the table appears later than the click; typed the
+  // moment it is there, before its first cell has the keyboard
+  await page.waitForFunction(() => document.querySelector(".region.table"));
   await page.keyboard.type("Load");
   await expect(cellA1(page)).toHaveValue("Load");
   await focusIsOffTheSink(page);

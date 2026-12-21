@@ -599,7 +599,7 @@ Each is a test.
 
 ## Tests
 
-- `app/src/mathTree.test.ts`: the tables of this page, row by row, and invariants 1–4, undo, clipboard, templates, hints.
+- `app/src/mathTree.test.ts`: the tables of this page, row by row, undo, clipboard, templates, hints. `mathTree.random.test.ts`, `mathTree.programs.test.ts` and `mathTree.typed.test.ts`: invariants 1–4 over random keys, in formulas and in programs, and programs typed as written (what they share is in `mathTree.testing.ts`).
 - `app/src/mathTree.engine.test.ts`: invariants 5–8 against the engine itself, `crates/quire-web` as WebAssembly, through a `parse` command that returns the strict tree, its canonical text and the forgiving preview. It needs `app/web-public/quire_web.wasm` (`npm run wasm`); without it the file is skipped, except on CI, where it fails. CI builds the web version before the unit tests for this.
 - A new row for these tables: list its keys in a file, one per line, and run `MATHTREE_DUMP=<file> npx vitest run src/mathTree.test.ts -t dump`; `<file>.out` has the rows as the model gives them, to check by eye before they go here with their reason.
 - `app/src/inlineMath.test.ts`: the table of § Inline math in text, row by row, and invariant 10 without the engine; `mathTree.engine.test.ts` checks the Djot against the engine and inline math drawn in place. `app/e2e/math-in-text.spec.ts` does what needs a screen: clicks, the caret's place, the paragraph not moving.

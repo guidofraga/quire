@@ -1,5 +1,5 @@
 // UI polish (#156): the unit's hover cue, pages wider than the window, the console staying quiet.
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { showView } from "./view";
 
 test("a result's unit says it can be clicked", async ({ page }) => {

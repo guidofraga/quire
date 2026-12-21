@@ -1,5 +1,5 @@
 // End to end: symbolic results (→) typed as a user would, shown on the page.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 
 const regions = (page: Page) => page.locator(".region");
 

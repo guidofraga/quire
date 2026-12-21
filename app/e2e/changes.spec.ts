@@ -1,5 +1,6 @@
 // End to end: after an edit, the results it changed flash and a message counts them (#238).
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
+import { idle } from "./idle";
 import { classicMath } from "./prefs";
 
 async function lines(page: Page, ...text: string[]) {
@@ -11,6 +12,7 @@ async function lines(page: Page, ...text: string[]) {
     await page.keyboard.press("Enter");
   }
   await page.keyboard.press("Escape");
+  await idle(page);
 }
 
 async function edit(page: Page, n: number, text: string) {

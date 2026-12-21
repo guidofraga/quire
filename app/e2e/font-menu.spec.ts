@@ -1,6 +1,6 @@
 // End to end: the format bar's Font menu sets the selected words, or the paragraph at the caret, in
 // another family, and Document font takes it off again.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 
 /** A blank document with a text region holding this Djot, pasted as another Quire window would. */
 async function withText(page: Page, text: string) {

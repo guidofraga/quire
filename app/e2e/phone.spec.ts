@@ -1,6 +1,6 @@
 // A document opened on a phone (#76): read, not edited. The page fits the screen, a swipe
 // scrolls it, and a tap on a definition changes its value so the results below recompute.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 
 /** Nothing on the page is wider than the screen (the page itself is drawn inside the canvas). */
 async function noSidewaysScroll(page: Page) {

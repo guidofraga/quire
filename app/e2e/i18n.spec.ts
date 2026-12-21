@@ -1,7 +1,7 @@
 // The interface's language (#11): Settings ▸ General ▸ Language switches the chrome without a
 // reload (toolbar, context menus, the command palette, the Inspector), and back. The test browser
 // is pinned to en-US (playwright.config.ts), so "System" is English here.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test";
 import { choose } from "./select";
 
 async function blank(page: Page) {
