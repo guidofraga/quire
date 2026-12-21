@@ -1,6 +1,6 @@
 // The notebook sidebar: switch notebooks, search every note, and arrange sections and
 // notes by dragging, as in OneNote, Notion and Obsidian.
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
 import { announce } from "./a11y";
 import { api, confirmDiscard, DOC_EXT, isMac, pickNewNotebookPath, pickNotebookFolder } from "./api";
@@ -476,6 +476,9 @@ const visibleRows = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement
 function NameInput(props: { value: string; onDone: (name: string | null) => void; class?: string }) {
   let input!: HTMLInputElement;
   let done = false;
+  // the name it opens with: the item's changing meanwhile (an earlier rename, now written) must
+  // not replace what is being typed
+  const opened = untrack(() => props.value);
   const finish = (v: string | null) => {
     if (done) return;
     done = true;
@@ -492,7 +495,7 @@ function NameInput(props: { value: string; onDone: (name: string | null) => void
         });
       }}
       class={`nb-rename ${props.class ?? ""}`}
-      value={props.value}
+      value={opened}
       aria-label={t("sidebar.name")}
       spellcheck={false}
       onKeyDown={(e) => {

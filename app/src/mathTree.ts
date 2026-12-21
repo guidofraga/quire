@@ -273,7 +273,33 @@ function stops(line: Line): (Pos & { skip?: boolean })[] {
 }
 
 /** The line as the formula it is, without which slots are open for typing: a change is a change of this. */
-const content = (line: Line) => JSON.stringify(line, (k, v) => (k === "born" ? undefined : v));
+const sameContent = (a: Line, b: Line) => a.show === b.show && sameRow(a.main, b.main) && sameRow(a.unit, b.unit);
+const sameRow = (a: Row, b: Row): boolean =>
+  a === b ||
+  (a.id === b.id &&
+    a.kept === b.kept &&
+    a.atoms.length === b.atoms.length &&
+    a.atoms.every((x, i) => sameAtom(x, b.atoms[i])));
+const sameAtom = (a: Atom, b: Atom): boolean => {
+  if (a.id !== b.id) return false;
+  if (a.k === "g") return b.k === "g" && a.s === b.s && a.auto === b.auto;
+  return (
+    b.k !== "g" &&
+    a.k === b.k &&
+    a.name === b.name &&
+    a.cols === b.cols &&
+    a.ghost === b.ghost &&
+    a.slots.length === b.slots.length &&
+    a.slots.every((r, i) => sameRow(r, b.slots[i]))
+  );
+};
+
+/** A copy to change. Every key makes one, and `structuredClone` took most of the time a key takes. */
+const copyLine = (line: Line): Line => ({ ...line, main: copyRow(line.main), unit: copyRow(line.unit) });
+const copyRow = (r: Row): Row => ({
+  ...r,
+  atoms: r.atoms.map((a) => (a.k === "g" ? { ...a } : { ...a, slots: a.slots.map(copyRow) })),
+});
 
 const forEachRow = (line: Line, f: (r: Row) => void) => {
   const walk = (r: Row) => {
@@ -462,11 +488,11 @@ const endOf = (line: Line): Pos =>
 
 /** No slot left open for typing: what is typed next goes where the caret is. */
 function settle(s: EditState): EditState {
-  const line = structuredClone(s.line);
+  const line = copyLine(s.line);
   forEachRow(line, (r) => delete r.born);
   return { ...s, line, space: false, assign: false, beforeShow: undefined };
 }
-const clean = (s: EditState): EditState => ({ ...s, line: structuredClone(s.line) });
+const clean = (s: EditState): EditState => ({ ...s, line: copyLine(s.line) });
 
 // ---------------------------------------------------------------------------
 // Back to text
@@ -570,17 +596,17 @@ class Ed {
   equation: boolean;
   effect?: Effect;
   w!: Map<string, Where>;
-  private before: string;
+  private before: Line;
 
   constructor(s: EditState) {
-    this.line = structuredClone(s.line);
+    this.line = copyLine(s.line);
     this.caret = { ...s.caret };
     this.anchor = s.anchor ? { ...s.anchor } : null;
     this.space = !!s.space;
     this.assign = !!s.assign;
     this.beforeShow = s.beforeShow;
     this.equation = !!s.equation;
-    this.before = content(s.line);
+    this.before = s.line;
     this.re();
   }
 
@@ -595,7 +621,7 @@ class Ed {
 
   done(s: EditState): EditState {
     this.chains();
-    const changed = content(this.line) !== this.before;
+    const changed = !sameContent(this.line, this.before);
     return {
       line: this.line,
       caret: this.caret,
@@ -1335,7 +1361,7 @@ class Ed {
     if (this.equation || literal) return this.put(gl("=="));
     const here = this.here;
     if (here.row === this.line.unit && this.line.show) return;
-    this.beforeShow = { line: structuredClone(this.line), caret: { ...this.caret } };
+    this.beforeShow = { line: copyLine(this.line), caret: { ...this.caret } };
     this.line.show = "value";
     this.re();
     this.set(this.line.unit, this.line.unit.atoms.length);
@@ -2493,7 +2519,7 @@ export class History {
   }
   /** After each key: a new step if the formula changed, else the caret moves within this one. */
   record(s: EditState) {
-    if (s.version === this.current.version || content(s.line) === content(this.current.line)) {
+    if (s.version === this.current.version || sameContent(s.line, this.current.line)) {
       this.steps[this.at] = s;
       return;
     }

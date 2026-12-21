@@ -323,6 +323,30 @@ describe("a name typed, then New section straight after", () => {
   });
 });
 
+describe("two renames of a note, the second asked for before the first is written", () => {
+  it("both happen, the second under the name the first gave", async () => {
+    const at = (name: string) => ({ name: "P", path: "/nb", children: [{ kind: "note", name, rel: `${name}.quire` }] });
+    let name = "Untitled";
+    setNb("book", null);
+    setNb("book", at(name) as never);
+    setNb("current", null);
+    api.notebook.mockReset();
+    api.notebook.mockImplementation(async (op, args) => {
+      await new Promise((r) => setTimeout(r, 5));
+      if (op !== "rename") return at(name);
+      if (args.rel !== `${name}.quire`) throw new Error("not found");
+      name = args.name as string;
+      return `${name}.quire`;
+    });
+    await Promise.all([rename("Untitled.quire", "Draft"), rename("Untitled.quire", "Report")]);
+    expect(name).toBe("Report");
+    expect(nb.book!.children[0].rel).toBe("Report.quire");
+    // and back to a name it had when that was asked for
+    await Promise.all([rename("Report.quire", "Other"), rename("Report.quire", "Report")]);
+    expect(name).toBe("Report");
+  });
+});
+
 describe("the format of a new note", () => {
   const withNotes = (...rels: string[]) => {
     // replaced, not merged into the notebook before

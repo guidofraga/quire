@@ -30,6 +30,7 @@ import { DEFAULT_SIZE_3D, editPlot3d, Plot3DBody } from "./Plot3D";
 import { editTableAt, isSheet, SheetGrid } from "./TableEditor";
 import { SolveBody } from "./SolveBlock";
 import {
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -1228,8 +1229,59 @@ export function RegionPart(props: { id: string; part: number; onDragStart: (id: 
   );
 }
 
-/** Every region on the page measuring itself (`RegionBox`), for `measureAll`. */
-const measurers = new Set<() => boolean>();
+/** How a region on the page (`RegionBox`) is measured: `read` only looks, the others store. */
+interface Measurer {
+  read(): { h: number; w: number } | null;
+  store(size: { h: number; w: number }): boolean;
+  cuts(): boolean;
+}
+
+/** Every region on the page, by its element. */
+const measurers = new Map<Element, Measurer>();
+
+/**
+ * Measure these regions together: every size is read first, then all are stored at once, so the
+ * document is laid out once and not once for each region (a report of 40 formulas froze the
+ * window for most of a second as it opened). Whether anything changed.
+ */
+function measureTogether(list: Measurer[]): boolean {
+  return untrack(() => {
+    const sizes = list.map((m) => m.read());
+    let changed = false;
+    batch(() => {
+      list.forEach((m, i) => {
+        const size = sizes[i];
+        if (size) changed = m.store(size) || changed;
+      });
+    });
+    // where they may be split depends on their new sizes
+    batch(() => {
+      for (const m of list) changed = m.cuts() || changed;
+    });
+    return changed;
+  });
+}
+
+// One observer for every region. Measured inside its callback, before the frame is painted, so
+// what a growing region pushes down moves in the same frame (deferring it showed a frame of overlap)
+const sizeObserver =
+  typeof ResizeObserver === "undefined"
+    ? null
+    : new ResizeObserver((entries) =>
+        measureTogether(entries.map((e) => measurers.get(e.target)).filter((m) => m !== undefined)),
+      );
+
+/** Regions whose lines may break elsewhere now, looked at together once the page has its new contents. */
+let cutsDue = new Set<Measurer>();
+function queueCuts(m: Measurer) {
+  if (!cutsDue.size)
+    queueMicrotask(() => {
+      const due = cutsDue;
+      cutsDue = new Set();
+      batch(() => due.forEach((d) => d.cuts()));
+    });
+  cutsDue.add(m);
+}
 
 /**
  * How many elements of each region are on the page. A region that moves to another page goes
@@ -1246,9 +1298,7 @@ const mounted = new Map<string, number>();
  * anything changed; the layout follows at once, so call again until nothing does.
  */
 export function measureAll(): boolean {
-  let changed = false;
-  for (const m of [...measurers]) changed = m() || changed;
-  return changed;
+  return measureTogether([...measurers.values()]);
 }
 
 // a face loaded for the first time (a document switched to Quire Sans) draws the regions at
@@ -1298,38 +1348,33 @@ export function RegionBox(props: RegionProps) {
   // would stop being split and the pages after it close up for a moment (the view jumping back)
   const opening = () => r().kind === "text" && editing() && !el.querySelector(".ProseMirror");
   // pagination and spacing need real heights; report them whenever the rendering changes size
-  // whether anything changed: the export measures every region itself (`measureAll`)
-  const measure = (): boolean =>
-    untrack(() => {
-      // a split region is drawn shorter while printing (`printedHeight`): its pagination stays
-      if ((state.printing && !!placed().parts) || opening()) return false;
+  const measurer: Measurer = {
+    // a split region is drawn shorter while printing (`printedHeight`): its pagination stays
+    read: () => ((state.printing && !!placed().parts) || opening() ? null : { h: el.offsetHeight, w: el.offsetWidth }),
+    store({ h, w }) {
       let changed = false;
-      const h = el.offsetHeight;
       if (h && Math.abs((heights[r().id] ?? 0) - h) > 0.5) {
         setHeights(r().id, h);
         scheduleGrowth();
         changed = true;
       }
-      const w = el.offsetWidth;
       if (w && Math.abs((widths[r().id] ?? 0) - w) > 0.5) {
         setWidths(r().id, w);
         changed = true;
       }
-      return remeasureCuts() || changed;
-    });
+      return changed;
+    },
+    cuts: remeasureCuts,
+  };
   onMount(() => {
-    // measured inside the observer's callback, before the frame is painted, so what a growing
-    // region pushes down moves in the same frame (deferring it showed a frame of overlap)
-    const ro = new ResizeObserver(() => {
-      measure();
-    });
-    ro.observe(el);
-    measurers.add(measure);
+    measurers.set(el, measurer);
+    sizeObserver?.observe(el);
     const id = r().id;
     mounted.set(id, (mounted.get(id) ?? 0) + 1);
     onCleanup(() => {
-      measurers.delete(measure);
-      ro.disconnect();
+      measurers.delete(el);
+      cutsDue.delete(measurer);
+      sizeObserver?.unobserve(el);
       const left = (mounted.get(id) ?? 1) - 1;
       if (left > 0) mounted.set(id, left);
       else mounted.delete(id);
@@ -1354,7 +1399,7 @@ export function RegionBox(props: RegionProps) {
         state.doc.styles?.math?.font,
         state.doc.styles?.math?.size,
       ],
-      () => queueMicrotask(remeasureCuts),
+      () => queueCuts(measurer),
       { defer: true },
     ),
   );

@@ -201,6 +201,9 @@ const liveReport = latestOnly(
 trackEvaluation(liveReport.pending);
 trackReports(liveReport.pending);
 busyWhile(liveReport.pending);
+/** The document shown at launch is still being chosen and read. */
+let launching = true;
+busyWhile(() => launching);
 
 /** Run `fn` once the results on screen are those of the document as it is now. */
 function afterEvaluation(fn: () => void) {
@@ -1242,7 +1245,7 @@ export function App() {
       if (await guardUnsaved()) await openPath(path);
     };
     await onOpenFile((path) => void (starting ? starting.push(path) : openRequested(path)));
-    await firstDocument();
+    await firstDocument().finally(() => (launching = false));
     const late = starting.at(-1);
     starting = null;
     // a recovery copy that could not be looked at stays until it can be
