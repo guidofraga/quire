@@ -22,11 +22,22 @@ const MAX_X: f64 = 1e6;
 const MAX_ORDER: i64 = 100_000;
 
 /// J₀(x)…J_m(x) for x > 0, by Miller's backward recurrence.
-fn j_all(x: f64, m: usize) -> Vec<f64> {
+fn j_all(x: f64, m: usize) -> Result<Vec<f64>> {
+    // for a tiny x the ratio 2k/x overflows; the first term of the series, (x/2)ᵏ/k!, is exact
+    if x < 1e-10 {
+        let mut term = 1.0;
+        return Ok((0..=m)
+            .map(|k| {
+                term = if k == 0 { 1.0 } else { term * (x / 2.0) / k as f64 };
+                term
+            })
+            .collect());
+    }
     let top = (m as f64).max(x);
     // start far enough above both the order wanted and x that the error left from the arbitrary start
     // has shrunk to nothing by the time the recurrence comes down to them
     let start = ((top + 40.0 + 4.0 * top.sqrt()) as usize + 1) & !1;
+    crate::budget::charge(start as u64, 16)?;
     let mut j = vec![0.0_f64; start + 2];
     // j[start + 1] = 0, j[start] = tiny
     if let Some(v) = j.get_mut(start) {
@@ -48,7 +59,7 @@ fn j_all(x: f64, m: usize) -> Vec<f64> {
     // 1 = J₀ + 2(J₂ + J₄ + …)
     let norm =
         j.first().copied().unwrap_or(1.0) + 2.0 * j.iter().skip(2).step_by(2).take(start / 2).sum::<f64>();
-    j.iter().take(m.max(start) + 1).map(|v| v / norm).collect()
+    Ok(j.iter().take(m.max(start) + 1).map(|v| v / norm).collect())
 }
 
 /// `besselJ(n, x)`.
@@ -58,7 +69,7 @@ pub fn bessel_j(n: i64, x: f64) -> Result<f64> {
         return Ok(if n == 0 { 1.0 } else { 0.0 });
     }
     let order = n.unsigned_abs() as usize;
-    let j = j_all(x.abs(), order);
+    let j = j_all(x.abs(), order)?;
     let v = j.get(order).copied().unwrap_or(0.0);
     // J₋ₙ = (−1)ⁿ Jₙ and Jₙ(−x) = (−1)ⁿ Jₙ(x)
     let flip = (n < 0) as i64 + (x < 0.0) as i64;
@@ -72,7 +83,7 @@ pub fn bessel_y(n: i64, x: f64) -> Result<f64> {
         bail!("besselY is only defined for x > 0 (it is infinite at 0 and not real below)");
     }
     let order = n.unsigned_abs() as usize;
-    let j = j_all(x, 1);
+    let j = j_all(x, 1)?;
     let at = |k: usize| j.get(k).copied().unwrap_or(0.0);
     let log = (x / 2.0).ln() + EULER_GAMMA;
     // Neumann: Y₀ = (2/π)(ln(x/2) + γ)J₀ + (4/π) Σ (−1)^(k+1) J₂ₖ / k, and Y₁ = −Y₀′
@@ -94,6 +105,9 @@ pub fn bessel_y(n: i64, x: f64) -> Result<f64> {
             bail!("besselY({n}, {x}) is too large: results go up to about 1.8e308");
         }
     }
+    if !cur.is_finite() {
+        bail!("besselY({n}, {x}) is too large: results go up to about 1.8e308");
+    }
     Ok(if n < 0 && order % 2 == 1 { -cur } else { cur })
 }
 
@@ -105,21 +119,38 @@ pub fn bessel_i(n: i64, x: f64) -> Result<f64> {
         return Ok(if order == 0 { 1.0 } else { 0.0 });
     }
     let ax = x.abs();
-    if ax > 713.0 {
+    // past this even I of the highest order allowed here overflows or takes too long to add up
+    if ax > MAX_X {
         bail!("besselI({n}, {x}) is too large: results go up to about 1.8e308");
     }
     // Σ (x/2)^(2k+n) / (k! (k+n)!)
     let half = ax / 2.0;
     let ln_first = order as f64 * half.ln() - ln_factorial(order);
-    let mut term = ln_first.exp();
+    // the terms rise to a peak where k(k + n) = (x/2)² and then fall: start with 1 for the first
+    // one and keep the size apart, so neither a tiny first term nor a large sum is lost
+    let mut ln_size = ln_first;
+    let mut term = 1.0_f64;
     let mut sum = term;
-    for k in 1..5000 {
-        term *= half * half / (k as f64 * (k as f64 + order as f64));
+    let mut k = 0.0_f64;
+    loop {
+        k += 1.0;
+        let ratio = half * half / (k * (k + order as f64));
+        term *= ratio;
         sum += term;
-        if term <= 1e-17 * sum {
+        if ratio < 1.0 && term <= 1e-17 * sum {
             break;
         }
+        if sum > 1e250 {
+            (term, sum) = (term * 1e-250, sum * 1e-250);
+            ln_size += 250.0 * std::f64::consts::LN_10;
+            if ln_size > 1500.0 {
+                break; // far past the largest number, whatever is still to come
+            }
+        }
     }
+    crate::budget::charge(k as u64, 16)?;
+    let ln_sum = ln_size + sum.ln();
+    let sum = if ln_size.abs() < 700.0 && ln_sum < 709.0 { ln_size.exp() * sum } else { ln_sum.exp() };
     if !sum.is_finite() {
         bail!("besselI({n}, {x}) is too large: results go up to about 1.8e308");
     }
@@ -138,12 +169,19 @@ fn ln_factorial(n: u64) -> f64 {
 
 /// Kₙ(x) for n = 0 or 1, scaled by eˣ, from the trapezoid rule on the integral.
 fn k_scaled(n: u32, x: f64) -> f64 {
+    // for tiny x the integrand reaches out to ln(2/x), past where cosh fits a number; the first
+    // terms of the series (the next ones are x² smaller) are exact there
+    if x < 1e-10 {
+        return if n == 0 { std::f64::consts::LN_2 - x.ln() - EULER_GAMMA } else { 1.0 / x };
+    }
     // the integrand e^(−x(cosh t − 1)) cosh(nt) is about 1/√x wide: the step follows it
     let h = 0.05 / x.sqrt().max(1.0);
     let mut sum = 0.5; // t = 0
     for k in 1.. {
         let t = k as f64 * h;
-        let f = (-x * (t.cosh() - 1.0)).exp() * (n as f64 * t).cosh();
+        // cosh t − 1 as 2 sinh²(t/2): for a large x the steps are so small that cosh t is 1
+        let half = (0.5 * t).sinh();
+        let f = (-2.0 * x * half * half).exp() * (n as f64 * t).cosh();
         sum += f;
         if f < 1e-18 * sum || t > 700.0 {
             break;

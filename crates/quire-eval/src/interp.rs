@@ -210,6 +210,9 @@ pub struct Interp<'u> {
     pub marked_units: bool,
     /// Spreadsheets carried in the document, for `importData`.
     pub data: Rc<crate::data::DataFiles>,
+    /// The two numbers of the last `a op b` worked out; after a whole expression that is a
+    /// comparison, its own two sides.
+    pub compared: Option<(Quantity, Quantity)>,
 }
 
 /// `2 m`, `9.81 m/s`, `64 kgf*m`: an expression that reads as a number with units.
@@ -295,6 +298,7 @@ impl<'u> Interp<'u> {
             shadowing: BTreeSet::new(),
             marked_units: false,
             data: Rc::default(),
+            compared: None,
         }
     }
 
@@ -420,11 +424,17 @@ impl<'u> Interp<'u> {
     ) -> Result<Value> {
         let mut left = self.eval(s, first)?;
         let mut holds = true;
+        let mut sides = None;
         for (op, x) in rest {
             let right = self.eval(s, x)?;
             holds &= compare(*op, &left, &right)?;
+            sides = match (&left, &right) {
+                (Value::Num(a), Value::Num(b)) if rest.len() == 1 => Some((*a, *b)),
+                _ => None,
+            };
             left = right;
         }
+        self.compared = sides;
         Ok(Value::bool(holds))
     }
 
@@ -848,6 +858,8 @@ impl<'u> Interp<'u> {
         s.bind(var, Value::Num(x));
         let y = self.eval(s, f)?.as_num("the integrand")?;
         match fdim {
+            // a plain 0 (`if(x < a, 0, q)`) fits the units of the rest, as in a sum
+            _ if ops::is_plain_zero(&y) => {}
             None => *fdim = Some(y.dim),
             Some(d) => same_dim(*d, y.dim, "integrate a function that mixes")?,
         }

@@ -153,6 +153,28 @@ struct Parser<'a> {
     units: &'a UnitRegistry,
     /// Quote the units written after numbers (see [`parse_formula`]).
     quote: bool,
+    /// Brackets, signs and exponents open around the token being read.
+    nest: usize,
+}
+
+/// The operators and brackets a formula may nest: as deep as the worksheet's own expressions.
+const MAX_DEPTH: usize = quire_ast::MAX_DEPTH;
+
+fn too_deep() -> EvalError {
+    EvalError::new(format!(
+        "this formula is too long or too deeply nested (more than {MAX_DEPTH} levels of operators and brackets); split it over several cells"
+    ))
+}
+
+/// A formula and how deep its tree is, a leaf being 1.
+type Tree = (F, usize);
+
+fn grow(f: F, below: usize) -> Result<Tree> {
+    if below >= MAX_DEPTH { Err(too_deep()) } else { Ok((f, below + 1)) }
+}
+
+fn join(op: Op, a: Tree, b: Tree) -> Result<Tree> {
+    grow(F::Bin(op, Box::new(a.0), Box::new(b.0)), a.1.max(b.1))
 }
 
 impl Parser<'_> {
@@ -179,7 +201,18 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn compare(&mut self) -> Result<F> {
+    /// Reads one level further in; an error rather than a stack overflow when that is too deep.
+    fn nested(&mut self, read: fn(&mut Self) -> Result<Tree>) -> Result<Tree> {
+        if self.nest >= MAX_DEPTH {
+            return Err(too_deep());
+        }
+        self.nest += 1;
+        let r = read(self);
+        self.nest -= 1;
+        r
+    }
+
+    fn compare(&mut self) -> Result<Tree> {
         let mut a = self.concat()?;
         loop {
             let op = match self.peek() {
@@ -192,19 +225,19 @@ impl Parser<'_> {
                 _ => return Ok(a),
             };
             self.i += 1;
-            a = F::Bin(Op::Cmp(op), Box::new(a), Box::new(self.concat()?));
+            a = join(Op::Cmp(op), a, self.concat()?)?;
         }
     }
 
-    fn concat(&mut self) -> Result<F> {
+    fn concat(&mut self) -> Result<Tree> {
         let mut a = self.additive()?;
         while self.eat("&") {
-            a = F::Bin(Op::Concat, Box::new(a), Box::new(self.additive()?));
+            a = join(Op::Concat, a, self.additive()?)?;
         }
         Ok(a)
     }
 
-    fn additive(&mut self) -> Result<F> {
+    fn additive(&mut self) -> Result<Tree> {
         let mut a = self.term()?;
         loop {
             let op = if self.eat("+") {
@@ -214,11 +247,11 @@ impl Parser<'_> {
             } else {
                 return Ok(a);
             };
-            a = F::Bin(Op::Arith(op), Box::new(a), Box::new(self.term()?));
+            a = join(Op::Arith(op), a, self.term()?)?;
         }
     }
 
-    fn term(&mut self) -> Result<F> {
+    fn term(&mut self) -> Result<Tree> {
         let mut a = self.unary()?;
         loop {
             let op = if self.eat("*") {
@@ -228,33 +261,34 @@ impl Parser<'_> {
             } else {
                 return Ok(a);
             };
-            a = F::Bin(Op::Arith(op), Box::new(a), Box::new(self.unary()?));
+            a = join(Op::Arith(op), a, self.unary()?)?;
         }
     }
 
-    fn unary(&mut self) -> Result<F> {
+    fn unary(&mut self) -> Result<Tree> {
         if self.eat("-") {
-            return Ok(F::Neg(Box::new(self.unary()?)));
+            let (x, depth) = self.nested(Self::unary)?;
+            return grow(F::Neg(Box::new(x)), depth);
         }
         if self.eat("+") {
-            return self.unary();
+            return self.nested(Self::unary);
         }
         self.power()
     }
 
-    fn power(&mut self) -> Result<F> {
+    fn power(&mut self) -> Result<Tree> {
         let base = self.postfix()?;
         if self.eat("^") {
-            let exp = self.unary()?;
-            return Ok(F::Bin(Op::Arith(BinaryOp::Pow), Box::new(base), Box::new(exp)));
+            let exp = self.nested(Self::unary)?;
+            return join(Op::Arith(BinaryOp::Pow), base, exp);
         }
         Ok(base)
     }
 
-    fn postfix(&mut self) -> Result<F> {
+    fn postfix(&mut self) -> Result<Tree> {
         let mut a = self.primary()?;
         while self.eat("%") {
-            a = F::Percent(Box::new(a));
+            a = grow(F::Percent(Box::new(a.0)), a.1)?;
         }
         Ok(a)
     }
@@ -263,9 +297,47 @@ impl Parser<'_> {
         parse_ref(name)
     }
 
-    fn primary(&mut self) -> Result<F> {
+    fn primary(&mut self) -> Result<Tree> {
         let Some(tok) = self.peek().cloned() else { bail!("the formula ends too early") };
         self.i += 1;
+        if tok == Tok::Sym("(") {
+            let e = self.nested(Self::compare)?;
+            self.expect(")")?;
+            return Ok(e);
+        }
+        if let Tok::Name(name) = &tok
+            && self.eat("(")
+        {
+            return self.arguments(name.clone());
+        }
+        self.leaf(tok).map(|f| (f, 1))
+    }
+
+    /// The arguments of `name(`, up to its closing bracket.
+    fn arguments(&mut self, name: String) -> Result<Tree> {
+        let mut args = Vec::new();
+        let mut depth = 0;
+        if !self.eat(")") {
+            loop {
+                // an empty argument (`IF(A1, , 2)`) counts as blank
+                if self.sym(",") || self.sym(")") {
+                    args.push(F::Str(String::new()));
+                } else {
+                    let (a, d) = self.nested(Self::compare)?;
+                    args.push(a);
+                    depth = depth.max(d);
+                }
+                if self.eat(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
+        grow(F::Call(name, args), depth)
+    }
+
+    /// A number (with its unit), a text, a cell, a range or a name.
+    fn leaf(&mut self, tok: Tok) -> Result<F> {
         match tok {
             Tok::Num(t) => {
                 let v: f64 = t.parse().map_err(|_| EvalError::new(format!("'{t}' is not a valid number")))?;
@@ -293,30 +365,7 @@ impl Parser<'_> {
                 Ok(F::Num(v))
             }
             Tok::Str(s) => Ok(F::Str(s)),
-            Tok::Sym("(") => {
-                let e = self.compare()?;
-                self.expect(")")?;
-                Ok(e)
-            }
             Tok::Name(name) => {
-                if self.eat("(") {
-                    let mut args = Vec::new();
-                    if !self.eat(")") {
-                        loop {
-                            // an empty argument (`IF(A1, , 2)`) counts as blank
-                            if self.sym(",") || self.sym(")") {
-                                args.push(F::Str(String::new()));
-                            } else {
-                                args.push(self.compare()?);
-                            }
-                            if self.eat(")") {
-                                break;
-                            }
-                            self.expect(",")?;
-                        }
-                    }
-                    return Ok(F::Call(name, args));
-                }
                 if self.eat("!") {
                     let Some(Tok::Name(r)) = self.peek().cloned() else {
                         bail!("expected a cell after {name}!")
@@ -363,8 +412,8 @@ pub(super) fn parse_formula(src: &str, size: (usize, usize), units: &UnitRegistr
     if toks.is_empty() {
         bail!("the formula is empty");
     }
-    let mut p = Parser { toks, i: 0, size, units, quote };
-    let f = p.compare()?;
+    let mut p = Parser { toks, i: 0, size, units, quote, nest: 0 };
+    let (f, _) = p.compare()?;
     if p.i < p.toks.len() {
         bail!("unexpected text after the formula");
     }

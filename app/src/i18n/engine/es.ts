@@ -745,6 +745,23 @@ export default {
     "besselY solo está definida para x > 0 (es infinita en 0 y no es real por debajo)",
   "besselY({n}, {x}) is too large: results go up to about 1.8e308":
     "besselY({n}, {x}) es demasiado grande: los resultados llegan hasta 1.8e308 aproximadamente",
+  "a unit must be a positive amount, but {name} is defined as {definition}":
+    "una unidad debe ser una cantidad positiva, pero {name} está definida como {definition}",
+  "clamp needs numbers, but one of its arguments is undefined":
+    "clamp necesita números, pero uno de sus argumentos es indefinido",
+  "linspace needs a finite start and end": "linspace necesita un inicio y un fin finitos",
+  "median is undefined between −∞ and ∞": "median es indefinida entre −∞ y ∞",
+  "mode: one of the values is undefined": "mode: uno de los valores es indefinido",
+  "percentile is undefined between −∞ and ∞": "percentile es indefinido entre −∞ y ∞",
+  "the definite integral of {1} could not be confirmed on this range: it may diverge at a point inside it (try = instead of →, or split the range)":
+    "no se pudo confirmar la integral definida de {1} en este intervalo: puede divergir en un punto dentro de él (prueba = en vez de →, o divide el intervalo)",
+  "this cell reads a chain of more than {most} cells below or beside it":
+    "esta celda lee una cadena de más de {most} celdas debajo o al lado de ella",
+  "this formula is too long or too deeply nested (more than {MAX_DEPTH} levels of operators and brackets); split it over several cells":
+    "esta fórmula es demasiado larga o anidada (más de {MAX_DEPTH} niveles de operadores y paréntesis); divídela en varias celdas",
+  "{name} is undefined for these values (one of them is infinite)":
+    "{name} es indefinida para estos valores (uno de ellos es infinito)",
+  "{name}: one of the values is undefined": "{name}: uno de los valores es indefinido",
   "clamp needs the lower limit to be at most the upper limit":
     "clamp necesita que el límite inferior no sea mayor que el superior",
   "cot is infinite at {degrees}°": "cot es infinita en {degrees}°",

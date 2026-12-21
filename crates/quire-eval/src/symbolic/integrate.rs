@@ -26,16 +26,16 @@ pub(crate) fn definite(f: &S, x: &str, a: &S, b: &S) -> Res<S> {
         (Some(p), Some(q)) if p != q => Some((p.min(q), p.max(q), if p < q { 1.0 } else { -1.0 })),
         _ => None,
     };
-    let mut numeric = false;
-    if let Some((lo, hi, _)) = range {
-        numeric = check_range(f, x, lo, hi)?;
-    }
-    if !numeric {
+    let looked = match range {
+        Some((lo, hi, _)) => check_range(f, x, lo, hi)?,
+        None => Looked::default(),
+    };
+    if looked.inside.is_empty() {
         let at =
             |p: &S| limit::limit(&big_f, x, p).map_err(|e| format!("the integral at {x} = {}: {e}", show(p)));
         match (at(b), at(a)) {
             (Ok(fb), Ok(fa)) => {
-                let r = add(vec![fb, neg(fa)]);
+                let r = add(vec![fb.clone(), neg(fa.clone())]);
                 let text = r.key();
                 if text.contains('∞') || text.contains("NaN") {
                     return Err(format!(
@@ -44,6 +44,11 @@ pub(crate) fn definite(f: &S, x: &str, a: &S, b: &S) -> Res<S> {
                     ));
                 }
                 if !not_real(&r) {
+                    if let Some(range) = range {
+                        let size = approx(&fa, &none).map_or(0.0, f64::abs)
+                            + approx(&fb, &none).map_or(0.0, f64::abs);
+                        confirm(f, x, range, approx(&r, &none), size, looked.sampled)?;
+                    }
                     return Ok(r);
                 }
             }
@@ -51,37 +56,100 @@ pub(crate) fn definite(f: &S, x: &str, a: &S, b: &S) -> Res<S> {
             _ => {}
         }
     }
-    // the antiderivative cannot be put in as it stands: the number, from the integrand
+    // the antiderivative cannot be put in as it stands: the number, from the integrand,
+    // piece by piece between its singular points
     let Some((lo, hi, sign)) = range else {
         return Err(format!("cannot work out the definite integral of {} symbolically", show(f)));
     };
-    let v = numeric_integral(f, x, lo, hi)?;
+    let mut ends = vec![lo];
+    ends.extend(looked.inside);
+    ends.push(hi);
+    ends.sort_by(f64::total_cmp);
+    let mut v = 0.0;
+    for piece in ends.windows(2) {
+        if let [p, q] = piece {
+            v += numeric_integral(f, x, *p, *q)?;
+        }
+    }
     Ok(S::N(Num::Float(sign * v)))
 }
 
-/// Looks along `[lo, hi]` for where the integrand stops being a real, finite function.
-/// An error for a pole the integral diverges at, or a range where it is not real; true
-/// when the antiderivative cannot be trusted across an integrable singularity.
-fn check_range(f: &S, x: &str, lo: f64, hi: f64) -> Res<bool> {
-    const SCAN: f64 = 1e6;
-    let (slo, shi) = match (lo.is_finite(), hi.is_finite()) {
-        (true, true) => (lo, hi),
-        (true, false) => (lo, lo + SCAN),
-        (false, true) => (hi - SCAN, hi),
-        (false, false) => (-SCAN, SCAN),
+/// Checks `v`, the antiderivative at the ends, against the integrand itself: an integrand that
+/// is never negative has no negative integral, and where poles could only be looked for at
+/// sample points (`sampled`) the number from the integrand must agree. An error otherwise: a
+/// wrong number would look like any other result. `size` is that of the antiderivative.
+fn confirm(
+    f: &S,
+    x: &str,
+    (lo, hi, sign): (f64, f64, f64),
+    v: Option<f64>,
+    size: f64,
+    sampled: bool,
+) -> Res<()> {
+    let Some(v) = v.map(|v| sign * v).filter(|v| v.is_finite()) else { return Ok(()) };
+    let unsure = || {
+        Err(format!(
+            "the definite integral of {} could not be confirmed on this range: it may diverge at a point inside it (try = instead of →, or split the range)",
+            show(f)
+        ))
     };
+    if v.abs() > 1e-9 * size {
+        let ys: Vec<f64> =
+            grid(lo, hi).iter().filter_map(|t| approx(f, &|n: &str| (n == x).then_some(*t))).collect();
+        let one_sided = ys.iter().all(|y| *y * v <= 0.0) && ys.iter().any(|y| *y != 0.0);
+        if one_sided {
+            return unsure();
+        }
+    }
+    if sampled
+        && let Ok(q) = numeric_integral(f, x, lo, hi)
+        && (q - v).abs() > 1e-5 * q.abs().max(v.abs()).max(1e-9 * size)
+    {
+        return unsure();
+    }
+    Ok(())
+}
+
+/// What looking along a range found.
+#[derive(Default)]
+struct Looked {
+    /// Integrable singularities inside the range, where the antiderivative cannot be trusted.
+    inside: Vec<f64>,
+    /// Some possible poles were only looked for at sample points, not worked out.
+    sampled: bool,
+}
+
+/// Looks along `[lo, hi]` for where the integrand stops being a real, finite function.
+/// An error for a pole the integral diverges at, or a range where it is not real.
+fn check_range(f: &S, x: &str, lo: f64, hi: f64) -> Res<Looked> {
+    let xs = grid(lo, hi);
+    let (first, mid, last) = (xs.first().copied(), xs.get(xs.len() / 2).copied(), xs.last().copied());
     let mut cands = Vec::new();
     candidates(f, x, &mut cands);
-    let mut numeric = false;
+    let mut looked = Looked::default();
     for c in &cands {
         let g = |v: f64| approx(&c.g, &|n: &str| (n == x).then_some(v));
         // a name with no value: the range cannot be looked at
-        if g(0.5 * (slo + shi)).is_none() && g(slo).is_none() && g(shi).is_none() {
+        if [first, mid, last].into_iter().flatten().all(|v| g(v).is_none()) {
             continue;
         }
         if c.pole {
-            for r in roots(&g, slo, shi) {
-                match grows(f, x, r, slo, shi) {
+            let found = match numeric_coeffs(&c.g, x) {
+                Some(p) => {
+                    let near = |end: f64| 1e-12 * end.abs().max(1.0);
+                    real_roots(&p)
+                        .into_iter()
+                        .filter(|r| *r >= lo - near(lo) && *r <= hi + near(hi))
+                        .map(|r| r.clamp(lo, hi))
+                        .collect()
+                }
+                None => {
+                    looked.sampled = true;
+                    roots(&g, &xs, lo, hi)
+                }
+            };
+            for r in found {
+                match diverges_at(f, x, r, lo, hi) {
                     Some(true) => {
                         return Err(format!(
                             "the integral diverges: {} has a pole at {x} = {}",
@@ -89,25 +157,95 @@ fn check_range(f: &S, x: &str, lo: f64, hi: f64) -> Res<bool> {
                             nice(r)
                         ));
                     }
-                    Some(false) if r > slo && r < shi => numeric = true,
+                    Some(false) if r > lo && r < hi => looked.inside.push(r),
                     _ => {}
                 }
             }
-        } else {
-            const N: usize = 400;
-            for k in 0..=N {
-                let v = slo + (shi - slo) * k as f64 / N as f64;
-                if g(v).is_some_and(|y| y < 0.0) {
-                    return Err(format!(
-                        "the integrand is not real for part of this range: {} is negative at {x} = {}",
-                        show(&c.g),
-                        nice(v)
-                    ));
-                }
-            }
+        } else if let Some(v) = xs.iter().find(|v| g(**v).is_some_and(|y| y < 0.0)) {
+            return Err(format!(
+                "the integrand is not real for part of this range: {} is negative at {x} = {}",
+                show(&c.g),
+                nice(*v)
+            ));
         }
     }
-    Ok(numeric)
+    looked.inside.sort_by(f64::total_cmp);
+    looked.inside.dedup_by(|a, b| (*a - *b).abs() <= 1e-9 * a.abs().max(1.0));
+    Ok(looked)
+}
+
+/// Points to look at a function on, in order: evenly spaced on a finite range; on an infinite
+/// one evenly spaced near its end (or 0), then ever further apart, out to 10^15.
+fn grid(lo: f64, hi: f64) -> Vec<f64> {
+    const N: usize = 2000;
+    let even = |lo: f64, hi: f64| {
+        (0..=N).map(move |k| if k == N { hi } else { lo + (hi - lo) * k as f64 / N as f64 })
+    };
+    if lo.is_finite() && hi.is_finite() {
+        return even(lo, hi).collect();
+    }
+    let out: Vec<f64> = even(0.0, 1e3)
+        .chain(even(0.0, 1e6))
+        .chain((0..=540).map(|k| 10f64.powf(-3.0 + k as f64 / 30.0)))
+        .collect();
+    let mut xs: Vec<f64> = match (lo.is_finite(), hi.is_finite()) {
+        (true, _) => out.iter().map(|d| lo + d).collect(),
+        (_, true) => out.iter().map(|d| hi - d).collect(),
+        _ => out.iter().flat_map(|d| [-d, *d]).collect(),
+    };
+    xs.sort_by(f64::total_cmp);
+    xs.dedup();
+    xs
+}
+
+/// The coefficients of `g` as a polynomial in `x` with numbers for coefficients, lowest first.
+fn numeric_coeffs(g: &S, x: &str) -> Option<Vec<f64>> {
+    /// Past this the roots of the derivatives lose too much accuracy to go by.
+    const MAX_DEGREE: usize = 30;
+    let c = coeffs(g, x)?;
+    if c.len() > MAX_DEGREE + 1 {
+        return None;
+    }
+    c.iter().map(|a| approx(a, &|_: &str| None).filter(|v| v.is_finite())).collect()
+}
+
+/// Every real root of a polynomial (lowest coefficient first), however far apart or close
+/// together: between two neighbouring roots of its derivative it is monotonic, so it crosses
+/// zero once or not at all; a root it only touches is a root of the derivative too.
+fn real_roots(c: &[f64]) -> Vec<f64> {
+    let Some(top) = c.iter().rposition(|a| *a != 0.0) else { return Vec::new() };
+    let c = c.get(..=top).unwrap_or_default();
+    let lead = c.last().copied().unwrap_or(1.0);
+    match c {
+        [] | [_] => return Vec::new(),
+        [c0, c1] => return vec![-c0 / c1],
+        _ => {}
+    }
+    let p = |x: f64| c.iter().rev().fold(0.0, |acc, a| acc * x + a);
+    // how large rounding can make p(x) where it is zero
+    let noise = |x: f64| 1e-13 * c.iter().rev().fold(0.0, |acc, a| acc * x.abs() + a.abs());
+    let slope: Vec<f64> = c.iter().enumerate().skip(1).map(|(k, a)| k as f64 * a).collect();
+    let turns = real_roots(&slope);
+    let bound = 1.0 + c.iter().take(top).fold(0.0_f64, |m, a| m.max((a / lead).abs()));
+    let mut out: Vec<f64> = turns.iter().copied().filter(|t| p(*t).abs() <= noise(*t)).collect();
+    let mut ends = vec![-bound];
+    ends.extend(turns.iter().copied().filter(|t| t.abs() < bound));
+    ends.push(bound);
+    for pair in ends.windows(2) {
+        let [mut a, mut b] = *pair else { continue };
+        let ya = p(a);
+        if ya == 0.0 || ya * p(b) >= 0.0 {
+            continue;
+        }
+        for _ in 0..200 {
+            let m = 0.5 * (a + b);
+            if p(m) * ya > 0.0 { a = m } else { b = m }
+        }
+        out.push(0.5 * (a + b));
+    }
+    out.sort_by(f64::total_cmp);
+    out.dedup_by(|a, b| (*a - *b).abs() <= 1e-9 * a.abs().max(b.abs()));
+    out
 }
 
 struct Cand {
@@ -153,26 +291,35 @@ fn candidates(e: &S, x: &str, out: &mut Vec<Cand>) {
     }
 }
 
-/// The real zeros of `g` in `[lo, hi]`, with sign changes, touching zeros and zeros at the ends.
-fn roots(g: &dyn Fn(f64) -> Option<f64>, lo: f64, hi: f64) -> Vec<f64> {
-    const N: usize = 2000;
-    let xs: Vec<f64> =
-        (0..=N).map(|k| if k == N { hi } else { lo + (hi - lo) * k as f64 / N as f64 }).collect();
+/// The real zeros of `g` among the points `xs` of `[lo, hi]`, with sign changes, touching zeros
+/// and zeros at the (finite) ends.
+fn roots(g: &dyn Fn(f64) -> Option<f64>, xs: &[f64], lo: f64, hi: f64) -> Vec<f64> {
+    let last = xs.len().saturating_sub(1);
     let ys: Vec<Option<f64>> = xs.iter().map(|v| g(*v)).collect();
-    let scale = ys.iter().flatten().fold(0.0_f64, |m, y| m.max(y.abs()));
+    // how large g is near the ends: far out on an infinite range it may be anything
+    let near =
+        |v: f64| !(v - lo > 1e3 && lo.is_finite() && hi.is_infinite() || hi - v > 1e3 && lo.is_infinite());
+    let scale = xs
+        .iter()
+        .zip(&ys)
+        .filter(|(v, _)| near(**v))
+        .filter_map(|(_, y)| *y)
+        .fold(0.0_f64, |m, y| m.max(y.abs()));
     let mut out: Vec<f64> = Vec::new();
     let mut push = |r: f64| {
-        if out.iter().all(|o| (o - r).abs() > 1e-9 * (hi - lo)) {
+        let apart = if (hi - lo).is_finite() { 1e-9 * (hi - lo) } else { 1e-9 * r.abs().max(1.0) };
+        if out.iter().all(|o| (o - r).abs() > apart) {
             out.push(r);
         }
     };
-    for k in 0..=N {
+    for k in 0..=last {
         let Some(y) = ys[k] else { continue };
-        if y == 0.0 || (y.abs() <= 1e-12 * scale && (k == 0 || k == N)) {
+        let at_end = k == 0 && lo.is_finite() || k == last && hi.is_finite();
+        if y == 0.0 || (y.abs() <= 1e-12 * scale && at_end) {
             push(xs[k]);
             continue;
         }
-        if k < N
+        if k < last
             && let Some(y2) = ys[k + 1]
             && y * y2 < 0.0
         {
@@ -187,7 +334,7 @@ fn roots(g: &dyn Fn(f64) -> Option<f64>, lo: f64, hi: f64) -> Vec<f64> {
             }
             push(0.5 * (a + b));
         } else if k > 0
-            && k < N
+            && k < last
             && let (Some(l), Some(r)) = (ys[k - 1], ys[k + 1])
             && y.abs() <= l.abs()
             && y.abs() <= r.abs()
@@ -213,21 +360,29 @@ fn roots(g: &dyn Fn(f64) -> Option<f64>, lo: f64, hi: f64) -> Vec<f64> {
     out
 }
 
-/// Whether `|f|` grows fast enough toward `r` for the integral to diverge (like 1/x, not
-/// like 1/sqrt(x)); None when it cannot be seen.
-fn grows(f: &S, x: &str, r: f64, lo: f64, hi: f64) -> Option<bool> {
+/// Whether the integral of `f` diverges at the pole `r`: near it `|f|` goes as `d^-p` for the
+/// distance `d`, and that is integrable only for p < 1 (`1/sqrt(x)` and `x^(-3/4)`, not `1/x`).
+/// p is the slope of ln|f| against ln d, taken as close to `r` as rounding leaves `d` exact.
+/// None when `f` has no value there to go by.
+fn diverges_at(f: &S, x: &str, r: f64, lo: f64, hi: f64) -> Option<bool> {
     let at = |v: f64| approx(f, &|n: &str| (n == x).then_some(v));
-    let reach = |d: f64| {
-        let ys: Vec<f64> = [r - d, r + d]
-            .into_iter()
-            .filter(|v| *v >= lo && *v <= hi)
-            .filter_map(|v| at(v).map(f64::abs))
-            .collect();
-        (!ys.is_empty()).then(|| ys.into_iter().fold(0.0, f64::max))
+    let side = |s: f64, d: f64| {
+        let v = r + s * d;
+        (v >= lo && v <= hi).then(|| at(v).map(f64::abs)).flatten()
     };
-    let span = (hi - lo).min(1e3);
-    let (far, near) = (reach(1e-3 * span)?, reach(1e-7 * span)?);
-    Some(near > 10.0 && near >= 200.0 * far.max(1e-300) || !near.is_finite())
+    let span = (hi - lo).min(1.0);
+    let near = (1e-9 * span).max(1e6 * f64::EPSILON * r.abs());
+    let far = 100.0 * near;
+    let mut seen = None;
+    for s in [-1.0, 1.0] {
+        let (Some(y_near), Some(y_far)) = (side(s, near), side(s, far)) else { continue };
+        if !y_near.is_finite() {
+            return Some(true);
+        }
+        let p = if y_near > 0.0 && y_far > 0.0 { (y_near / y_far).ln() / (far / near).ln() } else { 0.0 };
+        seen = Some(seen.unwrap_or(false) || p > 1.0 - 1e-3);
+    }
+    seen
 }
 
 /// The number as an engineer would write it: 0, 3/2, π/2, else a few digits.

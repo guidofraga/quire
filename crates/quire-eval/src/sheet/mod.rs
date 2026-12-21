@@ -223,6 +223,8 @@ pub(crate) struct Sheet<'a, 'u, 's> {
     interp: &'a mut Interp<'u>,
     scope: &'a mut Scope<'s>,
     settings: &'a DisplaySettings,
+    /// Cells being worked out, each waiting for the next (`A1` reads `A2` reads `A3` …).
+    chain: usize,
 }
 
 /// Evaluate a table: per-cell outcomes, the matrix it defines and the units it is written in
@@ -261,7 +263,8 @@ pub(crate) fn evaluate(
                 .collect()
         })
         .collect();
-    let mut sheet = Sheet { cells, state: vec![vec![State::Todo; ncols]; nrows], interp, scope, settings };
+    let mut sheet =
+        Sheet { cells, state: vec![vec![State::Todo; ncols]; nrows], interp, scope, settings, chain: 0 };
     let mut outcomes = Vec::with_capacity(nrows);
     let mut data = Vec::with_capacity(nrows * ncols);
     let vocab: Vec<WorkingUnit> = {
@@ -428,6 +431,9 @@ fn clip(
     (r0 <= r1 && c0 <= c1).then_some((r0..=r1, c0..=c1))
 }
 
+/// Cells that may wait for each other on a stack of 1 MB; eight times as many on a large one.
+const MAX_CHAIN: usize = 250;
+
 impl Sheet<'_, '_, '_> {
     fn cell(&mut self, r: usize, c: usize) -> std::result::Result<CV, String> {
         if r >= self.cells.len() || c >= self.cells.first().map_or(0, Vec::len) {
@@ -439,7 +445,14 @@ impl Sheet<'_, '_, '_> {
             Some(State::Todo) => {}
             None => return Err("internal error: a cell outside the sheet".into()),
         }
+        // cells usually read cells already worked out; a long chain of ones that are not would
+        // take the stack with it
+        let most = if crate::budget::large_stack() { MAX_CHAIN * 8 } else { MAX_CHAIN };
+        if self.chain >= most {
+            return Err(format!("this cell reads a chain of more than {most} cells below or beside it"));
+        }
         *self.state_mut(r, c)? = State::Busy;
+        self.chain += 1;
         let v = match self.cells.get(r).and_then(|row| row.get(c)) {
             None | Some(Cell::Blank) => Ok(CV::Blank),
             Some(Cell::Text(t)) => Ok(CV::V(Value::Str(t.clone()))),
@@ -453,6 +466,7 @@ impl Sheet<'_, '_, '_> {
                 self.eval(&f).map_err(|e| e.message)
             }
         };
+        self.chain -= 1;
         *self.state_mut(r, c)? = State::Done(v.clone());
         v
     }

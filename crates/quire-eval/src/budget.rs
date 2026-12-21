@@ -273,6 +273,94 @@ mod tests {
         assert!(start.elapsed() < HANG);
     }
 
+    /// One table on the web version's stack: what each cell shows, or `!` and its error.
+    fn table(rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
+        let input = MathInput {
+            id: "t".into(),
+            expr: String::new(),
+            show: true,
+            display: DisplaySpec::default(),
+            table: Some(TableInput { rows, ..Default::default() }),
+            plot: None,
+            symbolic: false,
+            solve: None,
+            choice: None,
+        };
+        let size = if cfg!(debug_assertions) { 8 << 20 } else { 1 << 20 };
+        let start = Instant::now();
+        let run = std::thread::Builder::new().stack_size(size).spawn(move || {
+            let cells = Worksheet::new(DisplaySettings::default()).run(&[input]).remove(0).cells;
+            cells
+                .into_iter()
+                .map(|r| {
+                    r.into_iter()
+                        .map(|c| c.error.map_or(c.shown.unwrap_or_default(), |e| format!("!{e}")))
+                        .collect()
+                })
+                .collect()
+        });
+        let Ok(Ok(out)) = run.map(|h| h.join()) else { std::process::abort() };
+        assert!(start.elapsed() < HANG);
+        out
+    }
+
+    #[test]
+    fn spreadsheet_formulas_nest_to_the_limit_and_no_deeper() {
+        let n = quire_ast::MAX_DEPTH - 1;
+        let bomb = 100_000;
+        let nest = |open: &str, close: &str, n: usize| format!("={}1{}", open.repeat(n), close.repeat(n));
+        let out = table(vec![
+            vec![nest("(", ")", n), nest("ABS(", ")", n), nest("-", "", n - 1), nest("1+", "", n)],
+            vec![nest("(", ")", bomb), nest("ABS(", ")", bomb), nest("-", "", bomb), nest("1+", "", bomb)],
+            vec![nest("2^", "", bomb), nest("", "%", bomb), format!("={}", "(".repeat(bomb)), "=1".into()],
+        ]);
+        assert_eq!(out[0], ["1", "1", "1", "200"]);
+        for cell in out[1].iter().chain(&out[2][..3]) {
+            assert!(cell.starts_with('!') && cell.contains("too deeply nested"), "{cell}");
+        }
+        assert_eq!(out[2][3], "1");
+    }
+
+    #[test]
+    fn a_long_chain_of_cells_is_an_error_not_a_crash() {
+        // reading upwards (a running total) never waits, however many rows there are
+        let mut down: Vec<Vec<String>> = vec![vec!["1".into()]];
+        down.extend((1..3000).map(|r| vec![format!("=A{r}+1")]));
+        assert_eq!(table(down)[2999][0], "3000");
+        let up = |n: usize| {
+            let mut rows: Vec<Vec<String>> = (2..=n).map(|r| vec![format!("=A{r}+1")]).collect();
+            rows.push(vec!["1".into()]);
+            table(rows)[0][0].clone()
+        };
+        assert_eq!(up(200), "200");
+        assert!(up(20_000).starts_with('!'), "{}", up(20_000));
+    }
+
+    #[test]
+    fn steps_and_points_that_wrap_around_are_refused() {
+        // n·(1 + 1) is 2^64 + 8384 here: it used to wrap to a small number and pass
+        let out = run(&[
+            "D(t, y) := y",
+            "rkfixed(1, 0, 1, 9223372036854780000, D)",
+            "Rkadapt(1, 0, 1, 9223372036854770000, D)",
+            "linspace(0, 1, 1e18)",
+        ]);
+        assert!(out[1..].iter().all(|s| s.starts_with('!')), "{out:?}");
+    }
+
+    #[test]
+    fn built_ins_charge_for_long_lists_and_large_arguments() {
+        let out = run(&[
+            "v := 1..200000",
+            "mode(stack(v, [7]))",
+            "for(i, 1..100000, y := besselJ(0, 1e6))",
+            "besselI(100000, 1e6)",
+        ]);
+        assert_eq!(out[1], "7");
+        assert!(fails_with(&out, 2, "stopped after"), "{out:?}");
+        assert!(fails_with(&out, 3, "too large"), "{out:?}");
+    }
+
     #[test]
     fn symbolic_work_that_explodes_stops_with_an_error() {
         let out = run(&["diff(x^x^x^x^x^x, x, 6) →", "diff(x, x, 1000000000) →", "expand((a + b)^12) →"]);

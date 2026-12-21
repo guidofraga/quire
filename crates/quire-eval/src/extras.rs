@@ -10,7 +10,7 @@ use crate::bessel;
 use crate::budget::MAX_ELEMENTS;
 use crate::builtins::{arg, arity, euclid, flatten};
 use crate::error::{Result, bail};
-use crate::ops::{arith, match_plain_zero, same_dim};
+use crate::ops::{arith, common_dim, match_plain_zero, same_dim};
 use crate::special::LANCZOS;
 use crate::value::{Matrix, Quantity, Value};
 
@@ -153,17 +153,10 @@ fn hypot(args: &[Value]) -> Result<Value> {
 
 /// The numbers of `items`, all with one dimension.
 fn numbers(name: &str, items: &[&Value]) -> Result<(Vec<f64>, quire_units::Dim)> {
-    let mut dim = None;
-    let mut out = Vec::with_capacity(items.len());
-    for v in items {
-        let q = v.as_num(&format!("a value for {name}"))?;
-        match dim {
-            None => dim = Some(q.dim),
-            Some(d) => same_dim(d, q.dim, &format!("use {name} on values that mix"))?,
-        }
-        out.push(q.v);
-    }
-    Ok((out, dim.unwrap_or(quire_units::Dim::NONE)))
+    let what = format!("a value for {name}");
+    let q = items.iter().map(|v| v.as_num(&what)).collect::<Result<Vec<_>>>()?;
+    let dim = common_dim(&q, &format!("use {name} on values that mix"))?;
+    Ok((q.iter().map(|q| q.v).collect(), dim))
 }
 
 /// `clamp(x, lo, hi)`: x kept between lo and hi.
@@ -178,6 +171,9 @@ fn clamp(args: &[Value]) -> Result<Value> {
     let (lo, hi) = match_plain_zero(lo, hi);
     same_dim(x.dim, lo.dim, "clamp")?;
     same_dim(x.dim, hi.dim, "clamp")?;
+    if x.v.is_nan() || lo.v.is_nan() || hi.v.is_nan() {
+        bail!("clamp needs numbers, but one of its arguments is undefined");
+    }
     if lo.v > hi.v {
         bail!("clamp needs the lower limit to be at most the upper limit");
     }
@@ -227,12 +223,29 @@ fn mode(args: &[Value]) -> Result<Value> {
     if v.is_empty() {
         bail!("mode needs at least one value");
     }
-    // a value counts the numbers equal to it, by the same tolerance as `==`
-    let same = |a: f64, b: f64| a == b || (a - b).abs() <= 1e-12 * a.abs().max(b.abs());
+    if v.iter().any(|x| x.is_nan()) {
+        bail!("mode: one of the values is undefined");
+    }
+    // a value counts the numbers equal to it, by the same tolerance as `==`: sorted, they are
+    // its neighbours, so both ends of that run only ever move forward
+    let same = |a: f64, b: f64| {
+        a == b || a.is_finite() && b.is_finite() && (a - b).abs() <= 1e-12 * a.abs().max(b.abs())
+    };
+    let mut order: Vec<(f64, usize)> = v.iter().copied().zip(0..).collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let at = |k: usize| order.get(k).map(|o| o.0);
+    let (mut from, mut to) = (0, 0);
     let mut best = (0, 0);
-    for (i, &a) in v.iter().enumerate() {
-        let n = v.iter().filter(|&&b| same(a, b)).count();
-        if n > best.0 {
+    for &(a, i) in &order {
+        while at(from).is_some_and(|b| b < a && !same(a, b)) {
+            from += 1;
+        }
+        while at(to).is_some_and(|b| b <= a || same(a, b)) {
+            to += 1;
+        }
+        let n = to - from;
+        // the first in the list of several that tie
+        if n > best.0 || (n == best.0 && i < best.1) {
             best = (n, i);
         }
     }
@@ -254,6 +267,9 @@ fn linspace(args: &[Value]) -> Result<Value> {
     if n < 1 || n as usize > MAX_ELEMENTS {
         bail!("linspace needs between 1 and {MAX_ELEMENTS} points, not {n}");
     }
+    if !a.v.is_finite() || !b.v.is_finite() {
+        bail!("linspace needs a finite start and end");
+    }
     let n = n as usize;
     let data = (0..n)
         .map(|k| {
@@ -263,7 +279,10 @@ fn linspace(args: &[Value]) -> Result<Value> {
             } else if k == n - 1 {
                 b.v
             } else {
-                a.v + (b.v - a.v) * k as f64 / (n - 1) as f64
+                // each end's share apart: b - a may be too large for a number
+                let t = k as f64 / (n - 1) as f64;
+                let d = b.v - a.v;
+                if d.is_finite() { a.v + d * k as f64 / (n - 1) as f64 } else { a.v * (1.0 - t) + b.v * t }
             };
             Value::Num(Quantity::new(v, a.dim))
         })

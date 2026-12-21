@@ -97,7 +97,8 @@ impl Interp<'_> {
             bail!("{who} needs a start t0 and a different, finite end t1");
         }
         let n = self.eval(s, arg(args, 3)?)?.as_int("the number of steps")?;
-        if n < 1 || n as usize * (y0.len() + 1) > MAX_ODE_POINTS {
+        let points = usize::try_from(n).ok().and_then(|n| n.checked_mul(y0.len() + 1));
+        if n < 1 || points.is_none_or(|p| p > MAX_ODE_POINTS) {
             bail!(
                 "{who} needs from 1 to {} steps for this many equations, not {n}",
                 MAX_ODE_POINTS / (y0.len() + 1)

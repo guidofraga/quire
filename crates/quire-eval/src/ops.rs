@@ -24,6 +24,19 @@ pub(crate) fn match_plain_zero(x: Quantity, y: Quantity) -> (Quantity, Quantity)
     }
 }
 
+/// The dimension a list of numbers has in common, by the same rule: a plain zero fits the
+/// others, and a list of nothing but plain numbers has none. `verb` words the error.
+pub(crate) fn common_dim(items: &[Quantity], verb: &str) -> Result<Dim> {
+    let mut dim = None;
+    for q in items.iter().filter(|q| !is_plain_zero(q)) {
+        match dim {
+            None => dim = Some(q.dim),
+            Some(d) => same_dim(d, q.dim, verb)?,
+        }
+    }
+    Ok(dim.unwrap_or(Dim::NONE))
+}
+
 pub fn same_dim(a: Dim, b: Dim, verb: &str) -> Result<()> {
     if a != b {
         bail!("cannot {verb} {} and {}", describe_dim(a), describe_dim(b));
@@ -350,17 +363,9 @@ fn fast_mat_mul(m: &Matrix, n: &Matrix) -> Option<Matrix> {
 
 /// All elements numeric with one common dimension → (values, dim).
 pub fn uniform(m: &Matrix, what: &str) -> Result<(Vec<f64>, Dim)> {
-    let mut dim = None;
-    let mut vals = Vec::with_capacity(m.data.len());
-    for e in m.data.iter() {
-        let q = e.as_num(what)?;
-        match dim {
-            None => dim = Some(q.dim),
-            Some(d) => same_dim(d, q.dim, "mix")?,
-        }
-        vals.push(q.v);
-    }
-    Ok((vals, dim.unwrap_or(Dim::NONE)))
+    let q = m.data.iter().map(|e| e.as_num(what)).collect::<Result<Vec<_>>>()?;
+    let dim = common_dim(&q, "mix")?;
+    Ok((q.iter().map(|q| q.v).collect(), dim))
 }
 
 pub fn identity(n: usize) -> Matrix {
