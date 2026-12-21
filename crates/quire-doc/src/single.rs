@@ -43,6 +43,47 @@ fn read_limited(entry: &mut impl Read, limit: u64) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
+/// A file of a document that may come from anyone, whole: [`Limits::entry_bytes`] at most, and
+/// only a file (a link in a shared folder may lead to a device that never ends).
+pub fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    read_file_with(path, Limits::default().entry_bytes)
+}
+
+/// [`read_file`] with another limit, in bytes.
+pub fn read_file_with(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("this is not a file"));
+    }
+    read_limited(&mut File::open(path)?, limit).map_err(|e| {
+        if e == TOO_LARGE {
+            std::io::Error::other(format!("{TOO_LARGE} (more than {} MB)", limit >> 20))
+        } else {
+            std::io::Error::other(e)
+        }
+    })
+}
+
+/// What a `.quirez` holds, as a short number: its entries' names, sizes and checksums, from the
+/// directory at the end of the ZIP, so nothing is unpacked. `None` when it isn't one.
+pub fn fingerprint(path: &Path) -> Option<u64> {
+    let mut zip = ZipArchive::new(File::open(path).ok()?).ok()?;
+    check_count(zip.len(), &Limits::default()).ok()?;
+    // FNV-1a: only to tell contents apart
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut add = |bytes: &[u8]| {
+        for b in bytes {
+            hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for i in 0..zip.len() {
+        let entry = zip.by_index_raw(i).ok()?;
+        add(entry.name_raw());
+        add(&entry.size().to_le_bytes());
+        add(&entry.crc32().to_le_bytes());
+    }
+    Some(hash)
+}
+
 fn check_count(zip_len: usize, limits: &Limits) -> Result<(), String> {
     if zip_len > limits.entries { Err(TOO_LARGE.to_string()) } else { Ok(()) }
 }
@@ -53,6 +94,19 @@ pub fn temp_beside(target: &Path) -> PathBuf {
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     target.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()))
+}
+
+/// A new temporary file beside `target`. It is always made here, never one that was there: a link
+/// waiting under that name would send what is written to wherever it leads.
+fn create_temp(target: &Path) -> std::io::Result<(PathBuf, File)> {
+    let mut tries = 0;
+    loop {
+        let tmp = temp_beside(target);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 1000 => tries += 1,
+            r => return r.map(|f| (tmp, f)),
+        }
+    }
 }
 
 /// Renaming a new file over an old one replaces the file itself: the old one's permissions
@@ -68,11 +122,11 @@ fn keep_permissions(old: &Path, new: &Path) {
 /// to a unique temporary name beside it, flushed to disk, then renamed over it. The temporary
 /// file is removed when anything fails.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = temp_beside(path);
+    let (tmp, f) = create_temp(path)?;
     let result = (|| {
         // closed before the rename (Windows can't rename an open file)
         {
-            let mut f = File::create(&tmp)?;
+            let mut f = f;
             f.write_all(bytes)?;
             f.sync_all()?;
         }
@@ -183,10 +237,10 @@ pub fn pack_reporting(dir: &Path, path: &Path) -> Result<Vec<String>, DocError> 
         let bytes = std::fs::read(dir.join(&rel)).map_err(|e| err(&dir.join(&rel), e))?;
         entries.push((name, bytes));
     }
-    let tmp = temp_beside(path);
+    let (tmp, file) = create_temp(path).map_err(|e| err(path, e))?;
     let written = (|| -> Result<(), DocError> {
         {
-            let file = File::create(&tmp).map_err(|e| err(&tmp, e))?;
+            let file = file;
             write_zip(&file, entries).map_err(|e| err(path, e))?;
             file.sync_all().map_err(|e| err(&tmp, e))?;
         }

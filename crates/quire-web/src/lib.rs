@@ -81,7 +81,8 @@ pub fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
         "open_bytes" => {
             let bytes =
                 BASE64.decode(arg(body, "data")?).map_err(|e| format!("not a Quire document: {e}"))?;
-            quire_service::open_bytes(&bytes).map_err(err)
+            serde_json::to_value(quire_service::open_bytes_reporting(&bytes).map_err(err)?)
+                .map_err(|e| e.to_string())
         }
         "save_bytes" => {
             quire_service::save_bytes(doc()?).map(|b| Json::String(BASE64.encode(b))).map_err(err)
@@ -222,7 +223,7 @@ mod tests {
     fn a_document_survives_the_trip_through_bytes() -> Result<(), Box<dyn std::error::Error>> {
         let doc = dispatch("open_template", &json!({ "id": "builtin:beam" }))?["doc"].clone();
         let data = dispatch("save_bytes", &json!({ "doc": doc }))?;
-        let back = dispatch("open_bytes", &json!({ "data": data }))?;
+        let back = dispatch("open_bytes", &json!({ "data": data }))?["doc"].clone();
         let count = |d: &Json| d.get("regions").and_then(Json::as_array).map(Vec::len);
         assert!(count(&doc).is_some_and(|n| n > 0));
         assert_eq!(count(&back), count(&doc));

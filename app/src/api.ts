@@ -94,7 +94,7 @@ export const api = {
   /** Export as Word, in a browser: the file's bytes as base64, to download. */
   docxBytes: (doc: Doc, bundle: string, options: DocxOptions) => call<string>("docx_bytes", { doc, bundle, options }),
   /** The web version's files, which travel as base64: a `.quirez` (or `document.json`) in, a `.quirez` out. */
-  openBytes: (data: string) => call<Doc>("open_bytes", { data }),
+  openBytes: (data: string) => call<Opened>("open_bytes", { data }),
   saveBytes: (doc: Doc) => call<string>("save_bytes", { doc }),
   /** A document from a link (`#doc=`), read as a file is: one made by an earlier version keeps its numbers. */
   openJson: (doc: Doc) => call<Doc>("open_json", { doc }),

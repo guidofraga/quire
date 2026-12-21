@@ -269,7 +269,7 @@ fn meta_on_disk(root: &Path) -> OnDisk {
     if !path.exists() {
         return OnDisk::Missing;
     }
-    match std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()) {
+    match quire_doc::read_file(&path).ok().and_then(|s| serde_json::from_slice(&s).ok()) {
         Some(meta) => OnDisk::Good(meta),
         None => OnDisk::Damaged,
     }
@@ -591,9 +591,11 @@ pub fn move_items(root: &Path, rels: &[String], to: &str, index: Option<usize>) 
         }
         names.push(name);
     }
-    // the settings follow each item that moved, even when a later one fails to
+    // all of them or none: when one can't go (open in another program, a full disk), those that
+    // went go back, so nobody is left looking for a note where it no longer is
     let mut meta = read_meta(root);
     let mut failed = None;
+    let mut gone: Vec<&str> = Vec::new();
     for rel in &tops {
         if parent_rel(rel) == to {
             continue;
@@ -603,6 +605,17 @@ pub fn move_items(root: &Path, rels: &[String], to: &str, index: Option<usize>) 
             failed = Some(e);
             break;
         }
+        gone.push(rel);
+    }
+    if failed.is_some() {
+        // one that can't even go back stays where it went, and its settings follow it
+        gone.retain(|rel| match inside(root, rel) {
+            Ok(old) => std::fs::rename(dest.join(file_name(rel)), old).is_err(),
+            Err(_) => true,
+        });
+    }
+    for rel in &gone {
+        let name = file_name(rel);
         if let Some(list) = meta.order.get_mut(parent_rel(rel)) {
             list.retain(|n| n != name);
         }
@@ -1262,6 +1275,38 @@ mod tests {
         assert_eq!(orders(&b)?[1..3], ["Mech: Hooke", "Optics: Waves, Euler, Newton, Intro"]);
         move_items(&b.0, &["Optics/Intro.quire".into(), "Optics/Euler.quire".into()], "Optics", Some(1))?;
         assert_eq!(orders(&b)?[2], "Optics: Waves, Intro, Euler, Newton");
+        Ok(())
+    }
+
+    /// The second of two can't go (its folder doesn't let anything out): the first goes back.
+    #[cfg(unix)]
+    #[test]
+    fn a_move_that_fails_half_way_moves_nothing() -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        let b = Book::new("half")?;
+        let root = &b.0;
+        for section in ["Stuck", "To"] {
+            create_section(root, "", section, None)?;
+        }
+        create_note(root, "", "First", "quire", None)?;
+        create_note(root, "Stuck", "Second", "quire", None)?;
+        let list = |dir: &Path| -> std::result::Result<Vec<String>, std::io::Error> {
+            let mut names: Vec<String> =
+                std::fs::read_dir(dir)?.flatten().map(|e| e.file_name().to_string_lossy().into()).collect();
+            names.sort();
+            Ok(names)
+        };
+        let first = list(root)?.into_iter().find(|n| n.starts_with("First")).ok_or("no First")?;
+        let second = list(&root.join("Stuck"))?.first().cloned().ok_or("no Second")?;
+        std::fs::set_permissions(root.join("Stuck"), std::fs::Permissions::from_mode(0o555))?;
+        let moved = move_items(root, &[first.clone(), format!("Stuck/{second}")], "To", None);
+        std::fs::set_permissions(root.join("Stuck"), std::fs::Permissions::from_mode(0o755))?;
+        // (root can move it anyway: nothing to see then)
+        if moved.is_err() {
+            assert!(root.join(&first).exists(), "the first note went back");
+            assert_eq!(list(&root.join("To"))?, Vec::<String>::new());
+            assert_eq!(list(&root.join("Stuck"))?, [second]);
+        }
         Ok(())
     }
 

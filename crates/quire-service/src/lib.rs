@@ -89,7 +89,10 @@ pub fn settings_of(doc: &Document) -> DisplaySettings {
     let base = DisplaySettings::default();
     DisplaySettings {
         decimals: d.decimals.unwrap_or(base.decimals),
-        exponential_threshold: d.exponential_threshold.unwrap_or(base.exponential_threshold),
+        // a file may say anything; numbers have at most 308 digits before the point
+        exponential_threshold: d
+            .exponential_threshold
+            .map_or(base.exponential_threshold, |n| n.clamp(0, 308)),
         trailing_zeros: d.trailing_zeros.unwrap_or(base.trailing_zeros),
         working_units: d.result_units.as_deref() == Some("working"),
         notation: match d.notation.as_deref() {
@@ -1555,7 +1558,7 @@ pub fn open_for_editor(path: &Path) -> Result<Json> {
 }
 
 /// Load a bundle's document as JSON (validated against the model first). An SMath
-/// Studio worksheet (`.sm`) is converted; see [`open_smath`]. Regions this version can't
+/// Studio worksheet (`.sm`) is converted; see [`import_smath`]. Regions this version can't
 /// read are held as placeholders (`quire_doc::hold_unreadable`); saving puts them back.
 pub fn open(path: &Path) -> Result<Json> {
     open_reporting(path).map(|(doc, _)| doc)
@@ -1567,7 +1570,8 @@ pub fn open(path: &Path) -> Result<Json> {
 pub fn open_reporting(path: &Path) -> Result<(Json, Vec<String>)> {
     if is_smath_file(path) {
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut imported = import_smath(&std::fs::read(path)?, path.file_name().and_then(|n| n.to_str()))?;
+        let mut imported =
+            import_smath(&quire_doc::read_file(path)?, path.file_name().and_then(|n| n.to_str()))?;
         // the spreadsheets its importData reads come along, from the worksheet's folder
         #[cfg(not(target_arch = "wasm32"))]
         spreadsheets::attach(&mut imported, path.parent().unwrap_or(Path::new(".")));
@@ -1576,7 +1580,8 @@ pub fn open_reporting(path: &Path) -> Result<(Json, Vec<String>)> {
     }
     // a .quire folder zipped on its way here (Mail zips one it attaches): read as a .quirez
     if is_zip_file(path) {
-        return Ok((load_bytes(&std::fs::read(path)?)?, Vec::new()));
+        let total = quire_doc::Limits::default().total_bytes;
+        return load_bytes(&quire_doc::read_file_with(path, total)?);
     }
     let (mut doc, mut warnings, producer): (Json, Vec<String>, Option<String>) =
         if quire_doc::is_single_file(path) {
@@ -1589,7 +1594,7 @@ pub fn open_reporting(path: &Path) -> Result<(Json, Vec<String>)> {
             let bundle = quire_doc::load(&dir)?;
             let producer = bundle.results.and_then(|r| r.producer);
             (
-                serde_json::from_str(&std::fs::read_to_string(dir.join("document.json"))?)?,
+                serde_json::from_slice(&quire_doc::read_file(&dir.join("document.json"))?)?,
                 bundle.warnings,
                 producer,
             )
@@ -1636,7 +1641,8 @@ fn uses_rpm(v: &Json) -> bool {
     }
     match v {
         Json::Object(o) => o.iter().any(|(k, x)| match k.as_str() {
-            "expr" => x.as_str().is_some_and(names_rpm),
+            // `unit` is the one a result is shown in
+            "expr" | "unit" => x.as_str().is_some_and(names_rpm),
             "rows" | "cells" => in_cells(x),
             "text" | "caption" | "meta" => false,
             _ => uses_rpm(x),
@@ -1687,8 +1693,9 @@ pub fn save_checked(path: &Path, doc: &Json, from: Option<&Path>, expect: Option
 }
 
 /// A short text that changes when the document at `path` is changed by anyone: for a single file
-/// its modification time and length, for a folder a hash of `document.json` (a checkout that only
-/// touches the time changes nothing). `None` when there is no such document (or it is not one that
+/// a hash of what its directory says it holds, for a folder a hash of `document.json`. Contents,
+/// not times: a sync that only touches the time changes nothing, and one that keeps the time and
+/// the length of a changed file is still seen. `None` when there is no such document (or it is not one that
 /// is saved over). Two stamps are only for comparing with each other.
 pub fn file_stamp(path: &Path) -> Option<String> {
     if is_smath_file(path) || is_zip_file(path) {
@@ -1699,10 +1706,14 @@ pub fn file_stamp(path: &Path) -> Option<String> {
         if !meta.is_file() {
             return None;
         }
+        if let Some(hash) = quire_doc::fingerprint(path) {
+            return Some(format!("z{hash:016x}-{}", meta.len()));
+        }
+        // half written by a sync, or damaged: what can be said of any file
         let ns = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
         return Some(format!("f{ns}-{}", meta.len()));
     }
-    let bytes = std::fs::read(bundle_dir(path).join("document.json")).ok()?;
+    let bytes = quire_doc::read_file(&bundle_dir(path).join("document.json")).ok()?;
     // FNV-1a: a stamp is not a security measure, only a cheap way to tell contents apart
     let hash = bytes
         .iter()
@@ -1716,11 +1727,18 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(tag: &str) -> Result<Self> {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("quire-{tag}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
-        Ok(TempDir(dir))
+        let mut tries = 0;
+        loop {
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("quire-{tag}-{}-{n}", std::process::id()));
+            // always a new folder: the temporary folder may be shared, and what is there already
+            // (one left by a crash, a link someone put there) is not ours to write in
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Ok(TempDir(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 1000 => tries += 1,
+                Err(e) => return Err(e.into()),
+            }
+        }
     }
 }
 
@@ -1794,12 +1812,14 @@ fn write_bundle(
     if let Some(f) = from.as_deref().filter(|f| !same_place(f, &dir)) {
         carry_over(f, &dir, warnings);
     }
+    quire_doc::write_atomic(&dir.join("document.json"), canonical_text(doc).as_bytes())?;
+    write_results(&dir, doc, from.as_deref(), same_doc, warnings)?;
     if !same_doc {
-        // another document's images left in a folder this one is saved over
+        // another document's images left in a folder this one is saved over: last of all, so a
+        // save that fails on the way leaves that document whole
         assets::remove_stale(&dir, doc);
     }
-    quire_doc::write_atomic(&dir.join("document.json"), canonical_text(doc).as_bytes())?;
-    write_results(&dir, doc, from.as_deref(), same_doc, warnings)
+    Ok(())
 }
 
 /// Files Quire writes itself: everything else in a bundle belongs to someone else (a newer
@@ -1830,7 +1850,7 @@ fn carry_over(from: &Path, dir: &Path, warnings: &mut Vec<String>) {
                     continue;
                 }
                 let copied = std::fs::create_dir_all(to)
-                    .and_then(|()| std::fs::read(&path))
+                    .and_then(|()| quire_doc::read_file(&path))
                     .and_then(|bytes| quire_doc::write_atomic(&target, &bytes));
                 if let Err(e) = copied {
                     warnings.push(format!("{name} could not be copied: {e}"));
@@ -1854,7 +1874,7 @@ fn is_reference(results: &Path) -> bool {
     if !assets::is_regular(results) {
         return false;
     }
-    let Ok(bytes) = std::fs::read(results) else { return false };
+    let Ok(bytes) = quire_doc::read_file(results) else { return false };
     let Ok(json) = serde_json::from_slice::<Json>(&bytes) else { return false };
     if !json.get("results").is_some_and(Json::is_object) || quire_doc::Results::from_slice(&bytes).is_err() {
         return false;
@@ -1922,17 +1942,21 @@ fn write_results(
     let own = if same_doc {
         (!assets::is_regular(&reference)).then(|| reference_in(dir).or_else(|| from.and_then(reference_in)))
     } else {
-        // what the folder had belongs to the document it replaces
-        if std::fs::symlink_metadata(&reference).is_ok() {
-            std::fs::remove_file(&reference)?;
-        }
         Some(from.filter(|f| !same_place(f, dir)).and_then(reference_in))
     };
+    let mut written = false;
     if let Some(found) = own.flatten() {
-        match std::fs::read(&found) {
-            Ok(bytes) => quire_doc::write_atomic(&reference, &bytes)?,
+        match quire_doc::read_file(&found) {
+            Ok(bytes) => {
+                quire_doc::write_atomic(&reference, &bytes)?;
+                written = true;
+            }
             Err(e) => warnings.push(format!("the reference results could not be copied: {e}")),
         }
+    }
+    // what the folder had belongs to the document it replaces
+    if !same_doc && !written && std::fs::symlink_metadata(&reference).is_ok() {
+        std::fs::remove_file(&reference)?;
     }
     let path = dir.join("results.json");
     match results_text(doc) {
@@ -1980,15 +2004,23 @@ pub fn store_json(doc: &Json) -> Result<Json> {
 /// `read_asset` finds them) or a bare `document.json`. The editor now shows it, so images
 /// staged for the document it replaces are released unless this one uses them.
 pub fn open_bytes(bytes: &[u8]) -> Result<Json> {
-    let doc = load_bytes(bytes)?;
-    assets::release_unreferenced(&assets::referenced(&doc));
-    Ok(doc)
+    open_bytes_reporting(bytes).map(|o| o.doc)
 }
 
-fn load_bytes(bytes: &[u8]) -> Result<Json> {
+/// [`open_bytes`], with what was left out or changed on the way, as [`open_reporting`] says it.
+pub fn open_bytes_reporting(bytes: &[u8]) -> Result<Opened> {
+    let (doc, warnings) = load_bytes(bytes)?;
+    assets::release_unreferenced(&assets::referenced(&doc));
+    Ok(Opened { doc, stamp: None, warnings })
+}
+
+fn load_bytes(bytes: &[u8]) -> Result<(Json, Vec<String>)> {
     if is_smath(bytes) {
-        return open_smath(bytes, None);
+        let imported = import_smath(bytes, None)?;
+        let warnings = imported.warnings.clone();
+        return Ok((open_imported(imported)?, warnings));
     }
+    let mut warnings = Vec::new();
     let mut doc: Json = if bytes.first() == Some(&b'{') {
         serde_json::from_slice(bytes)?
     } else {
@@ -2005,21 +2037,32 @@ fn load_bytes(bytes: &[u8]) -> Result<Json> {
             .unwrap_or("")
             .to_string();
         let mut doc = None;
+        let mut producer = None;
         for (name, data) in entries {
             let Some(name) = name.strip_prefix(&prefix) else { continue };
             if name == "document.json" {
                 doc = Some(serde_json::from_slice(&data)?);
+            } else if name == "results.json" {
+                match quire_doc::Results::from_slice(&data) {
+                    Ok(r) => producer = r.producer,
+                    Err(e) => warnings.push(format!("{name} is damaged and was ignored: {e}")),
+                }
             } else if name.starts_with("assets/") {
                 // a file that isn't a well-formed asset name is ignored, as on disk
                 let _ = assets::stage_named(name, data);
             }
         }
-        doc.ok_or_else(|| ServiceError("not a Quire document: there is no document.json in it".into()))?
+        let doc: Json =
+            doc.ok_or_else(|| ServiceError("not a Quire document: there is no document.json in it".into()))?;
+        if saved_before_0_14(producer.as_deref()) && uses_rpm(&doc) {
+            warnings.push(RPM_CHANGED.to_string());
+        }
+        doc
     };
     read_document(&doc)?;
     quire_doc::hold_unreadable(&mut doc);
     names::upgrade_names(&mut doc);
-    Ok(doc)
+    Ok((doc, warnings))
 }
 
 /// A document read from outside a file (a link, the browser, a ZIP): checked as [`open`]
@@ -2070,10 +2113,6 @@ pub fn import_smath(bytes: &[u8], file_name: Option<&str>) -> Result<quire_smath
 /// An SMath worksheet as an unsaved document. Its images are staged like the ones a `.quirez`
 /// brings, so they show without a bundle on disk. The caller starts it without a path, so
 /// Save asks for a new file and the `.sm` is never written.
-fn open_smath(bytes: &[u8], file_name: Option<&str>) -> Result<Json> {
-    open_imported(import_smath(bytes, file_name)?)
-}
-
 fn open_imported(imported: quire_smath::Imported) -> Result<Json> {
     let _: Document = serde_json::from_value(imported.document.clone())?;
     for asset in imported.assets {
@@ -2175,7 +2214,7 @@ fn read_bundle_asset(bundle: &Path, src: &str) -> Result<Vec<u8>> {
     if std::fs::symlink_metadata(&path)?.file_type().is_symlink() {
         return Err(ServiceError("bundle assets cannot be symbolic links".into()));
     }
-    Ok(std::fs::read(&path)?)
+    Ok(quire_doc::read_file(&path)?)
 }
 
 /// Asset references are content-addressed names inside the bundle: `assets/<16 hex>.<ext>`.
