@@ -266,6 +266,7 @@ const messages = {
   "share.addressStopped":
     "The address bar no longer follows this document: it grew too long for a link. Save it as a file to keep your work.",
   "share.damaged": "the link is incomplete or damaged: ask for it again, or for the .quirez file",
+  "share.tooLarge": "this link holds more than a document should: ask for the .quirez file instead",
 
   // Help ▸ Quire Help
   "help.title": "Quire Help",

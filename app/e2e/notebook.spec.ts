@@ -283,6 +283,21 @@ test("Select All in the search field selects its text, not the page's regions", 
   await expect(page.locator(".region.selected")).toHaveCount(0);
 });
 
+test("the app's shortcuts work while a note is being named, and leave the notes alone", async ({ page }) => {
+  await openBook(page);
+  await name(page, "Kept");
+  await page.getByRole("button", { name: "New note" }).first().click();
+  const field = page.getByRole("textbox", { name: "Name" });
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Alt+ControlOrMeta+i");
+  await expect(page.getByRole("complementary", { name: "Inspector" })).toBeVisible();
+  // in the field these are about its text, not about the rows
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+Backspace");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page.getByRole("treeitem")).toHaveCount(2);
+});
+
 test("Backspace on a toolbar button is kept from the browser, and still deletes in a field", async ({ page }) => {
   await openBook(page);
   await name(page, "Keys");

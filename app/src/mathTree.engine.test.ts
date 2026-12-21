@@ -135,7 +135,7 @@ function openDoc(path: string): unknown {
   const bytes = fs.readFileSync(path) as unknown as Uint8Array;
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
-  return call("open_bytes", { data: btoa(bin) });
+  return call<{ doc: unknown }>("open_bytes", { data: btoa(bin) }).doc;
 }
 
 function docsIn(dir: string, keep: (name: string) => boolean): string[] {

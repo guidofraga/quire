@@ -4919,6 +4919,11 @@ a.xref-missing {
   font-size: 12px;
 }
 
+.welcome-foot label {
+  display: inline-flex;
+  align-items: center;
+}
+
 .welcome-foot .select-btn {
   width: auto;
   min-width: 0;

@@ -217,14 +217,18 @@ function loadAssets() {
   // images inserted into an unsaved document are served from the staging area
   const bundle = state.path ?? state.origin ?? "";
   const sources = [...layout().list.map((p) => p.region.src), ...pageAssets(state.doc)];
+  // an image asked for by a document that has been closed since is not this one's
+  const loaded = loadCount();
+  const here = () => loadCount() === loaded;
   for (const src of sources) {
-    if (!src || state.assets[src] || loadingAssets.has(src)) continue;
-    loadingAssets.add(src);
+    const key = `${loaded} ${src}`;
+    if (!src || state.assets[src] || loadingAssets.has(key)) continue;
+    loadingAssets.add(key);
     api
       .readAsset(bundle, src)
-      .then((url) => setState("assets", src, url))
-      .catch((e) => flash(t("errors.image", { src, error: e.message ?? e })))
-      .finally(() => loadingAssets.delete(src));
+      .then((url) => here() && setState("assets", src, url))
+      .catch((e) => here() && flash(t("errors.image", { src, error: e.message ?? e })))
+      .finally(() => loadingAssets.delete(key));
   }
 }
 
@@ -319,7 +323,7 @@ async function save(as = false) {
     if (!path) return;
   }
   // Save As from a note: the note itself keeps what was typed up to now
-  if (nb.current) await flushSave();
+  if (nb.current) await flushBeforeLeaving();
   const rev = state.rev;
   const loaded = loadCount();
   try {
@@ -364,7 +368,9 @@ async function openFile() {
   if (!file) return;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const doc = await api.openBytes(base64(bytes));
+    const opened = await api.openBytes(base64(bytes));
+    const doc = opened.doc;
+    reportOpened(file.name, opened);
     if (isSmathPath(file.name)) openImported(doc, file.name);
     else if (isZipPath(file.name)) openCopy(doc, file.name);
     else loadDoc(doc, null);
@@ -378,9 +384,11 @@ async function openUrl(url: string) {
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(t("errors.serverAnswered", { status: String(res.status) }));
-    const doc = await api.openBytes(base64(new Uint8Array(await res.arrayBuffer())));
+    const opened = await api.openBytes(base64(new Uint8Array(await res.arrayBuffer())));
+    const doc = opened.doc;
     // an SMath worksheet opens as an import: titled after the file, its regions settled
     const file = new URL(url, location.href).pathname.split("/").pop() ?? url;
+    reportOpened(file, opened);
     if (isSmathPath(file)) openImported(doc, file);
     else if (isZipPath(file)) openCopy(doc, file);
     else loadDoc(doc, null);
@@ -433,8 +441,11 @@ function keepLinkCurrent() {
           // not on every pause: building the link works the whole document through the engine and a deflate
           timer = setTimeout(async () => {
             if (addressLinkStopped()) return;
+            const { rev } = state;
+            const loaded = loadCount();
             const link = await linkFor(unwrap(state.doc), location.href, api.storeJson).catch(() => null);
-            if (!link) return;
+            // edited, or another document opened, while the link was being made: a newer one follows
+            if (!link || state.rev !== rev || loadCount() !== loaded) return;
             if (link.length > ADDRESS_LINK_LIMIT) {
               // too long for the address bar: stop following the document, once, and leave the stale
               // copy out so a reload can't bring back an old version (the Share dialog says why)

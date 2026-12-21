@@ -578,6 +578,7 @@ export function Canvas() {
     let moved = false;
     const dxMax = rightRoom(origins.keys());
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 3) return;
       if (!moved) {
         moved = true;
@@ -593,18 +594,22 @@ export function Canvas() {
       if (ev.metaKey) setGuides({});
       moveTo(origins, Math.round(s.dx ?? snap(raw[0])), Math.round(s.dy ?? snap(raw[1])));
     };
-    // a cancelled pointer (the system took it over) keeps the position reached so far, like a release
-    const end = () => {
+    // a cancelled pointer (the system took it over) keeps the position reached so far, like a
+    // release; so does leaving the window, where the release would never be heard
+    const end = (ev?: Event) => {
+      if (ev instanceof PointerEvent && ev.pointerId !== e.pointerId) return;
       setGuides({});
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", end);
+      window.removeEventListener("blur", end);
       if (moved) {
         regroup([...origins.keys()]);
         touch();
       }
     };
     const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       end();
       // a second click on a selected box edits it, with the caret where it was clicked
       if (!moved && wasOnlySelection && ["text", "math"].includes(layout().byId.get(id)?.region.kind ?? "")) {
@@ -614,6 +619,7 @@ export function Canvas() {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", end);
+    window.addEventListener("blur", end);
   }
 
   function onWheel(e: WheelEvent) {

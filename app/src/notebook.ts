@@ -270,6 +270,8 @@ const isLeaving = (rel: string | null) => !!rel && leaving.some((l) => within(re
  * the new path when it is done (`holding`).
  */
 let moving: string[] = [];
+/** Settles when the change that holds the open note is done (at once when there is none). */
+let held: Promise<void> = Promise.resolve();
 const isHeld = (rel: string | null) => isLeaving(rel) || (!!rel && moving.some((m) => within(rel, m)));
 /** Notes whose newest edits are not saved because the file changed on disk and the person walked
  *  away from the question: autosave leaves them alone until Save is asked for. */
@@ -281,15 +283,20 @@ const suspended = new Set<string>();
  * the change are saved to where it is afterwards.
  */
 async function holding<T>(rels: string[], change: () => Promise<T>): Promise<T> {
+  let release = () => {};
   if (nb.current && rels.some((r) => within(nb.current!, r))) {
     // typed up to the moment the hold starts; nothing awaits between this and the hold
-    await flushBeforeLeaving();
+    do await flushBeforeLeaving();
+    while (moving.length);
     moving = rels;
+    held = new Promise((r) => (release = r));
   }
   try {
     return await change();
   } finally {
-    moving = [];
+    // only its own hold: a change to other notes may end while this one's is under way
+    if (moving === rels) moving = [];
+    release();
     if (nb.current && state.dirty) void flushSave();
   }
 }
@@ -311,8 +318,9 @@ export function flushSave(explicit = false): Promise<void> {
   saving = saving
     .then(async () => {
       // this may have waited behind a slow save, or a rename: if the note is not where it was, or
-      // is being moved now, leave it; whoever moved it saves it to its new place when done
-      if (state.path !== path || nb.current !== rel || isHeld(rel)) return;
+      // is being moved now, leave it; whoever moved it saves it to its new place when done. The
+      // save before this one may have written these same edits already
+      if (state.path !== path || nb.current !== rel || isHeld(rel) || !state.dirty) return;
       const outcome = await saveChecked(path, doc, path);
       if (outcome === "saved") {
         retries = 0;
@@ -344,10 +352,12 @@ export function flushSave(explicit = false): Promise<void> {
 
 /**
  * Save the note before another document takes its place, with what was typed while that one
- * was being read too: save again until nothing new was typed during the save.
+ * was being read too: save again until nothing new was typed during the save. A note that is
+ * being renamed or moved can only be saved once that is done, so this waits for it.
  */
 export async function flushBeforeLeaving() {
   let rev = -1;
+  while (moving.length) await held;
   while (nb.current && state.dirty && state.rev !== rev) {
     rev = state.rev;
     await flushSave();
@@ -407,7 +417,7 @@ export async function refresh() {
 }
 
 export async function openNotebook(path: string, note?: string | null) {
-  await flushSave();
+  await flushBeforeLeaving();
   const book = await api.notebook<Notebook>("list", { root: path });
   batch(() => {
     setNb({
@@ -432,7 +442,7 @@ export async function openNotebook(path: string, note?: string | null) {
 }
 
 export async function closeNotebook() {
-  await flushSave();
+  await flushBeforeLeaving();
   setNb({ book: null, current: null, renaming: null, selected: [], anchor: null, query: "", hits: null, expanded: {} });
   undoMoves.length = 0;
   write("quire.notebook.last", null);
@@ -444,6 +454,7 @@ export async function closeNotebook() {
 export async function openNote(rel: string, region?: string | null) {
   if (rel !== nb.current) {
     const current = startOpen();
+    const picked = unwrap(nb.selected);
     // a table cell being typed is not in the document until the edit ends
     commitEditing();
     await flushSave();
@@ -462,8 +473,8 @@ export async function openNote(rel: string, region?: string | null) {
     await flushBeforeLeaving();
     if (!current()) return;
     // a note whose newest edits could not be saved (the file changed on disk and the question
-    // was left) stays until that is settled, rather than lose them
-    if (state.dirty && state.path && suspended.has(state.path)) {
+    // was left, or the disk is full or away) stays until that is settled, rather than lose them
+    if (state.dirty && state.path && (nb.current || suspended.has(state.path))) {
       flash(t("disk.stillUnsaved", { name: titleOf(nb.current ?? rel) }));
       return;
     }
@@ -473,7 +484,8 @@ export async function openNote(rel: string, region?: string | null) {
     // show the file's name as its title in headers, without counting it as an edit
     setState("doc", "meta", "title", titleOf(rel));
     setNb("current", rel);
-    select([rel]);
+    // rows picked while the note was being read (⇧-click right after a click) stay picked
+    if (unwrap(nb.selected) === picked) select([rel]);
     write(lastNoteKey(), rel);
     expandTo(rel);
   }

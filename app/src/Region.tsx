@@ -993,6 +993,7 @@ function ResizeHandle(props: { p: Placed }) {
     // doesn't drag changes nothing, so it mustn't mark the document edited or clear Redo
     let moved = false;
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return;
       if (!moved) {
         moved = true;
@@ -1011,16 +1012,20 @@ function ResizeHandle(props: { p: Placed }) {
         }),
       );
     };
-    // a cancelled pointer (the system took it over) keeps the size reached so far, like a release
-    const end = () => {
+    // a cancelled pointer (the system took it over) keeps the size reached so far, like a release,
+    // and so does leaving the window
+    const end = (ev: Event) => {
+      if (ev instanceof PointerEvent && ev.pointerId !== e.pointerId) return;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
+      window.removeEventListener("blur", end);
       if (moved) touch();
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
+    window.addEventListener("blur", end);
   };
   return (
     <div

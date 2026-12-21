@@ -53,6 +53,7 @@ import {
   displayChange,
   editText,
   findDraft,
+  locate,
   flash,
   GRID,
   heights,
@@ -393,11 +394,11 @@ function pasteTable(rows: string[][], header: boolean) {
 }
 
 /** Lines of text: one region each, math or text as if typed; LaTeX becomes linear math. */
-function pasteLines(text: string, below?: [number, number], history = true) {
+function pasteLines(text: string, below?: { at: [number, number]; area?: string }, history = true) {
   const pieces = piecesFromText(text, (s) => looksLikeProse(s, ""));
   if (!pieces.length) return;
   commitEditing();
-  const [x, y] = below ?? state.caret ?? [36, snap(contentBottom() + LINE)];
+  const [x, y] = below?.at ?? state.caret ?? [36, snap(contentBottom() + LINE)];
   const made: Region[] = pieces.map((p, i): Region => {
     const at: [number, number] = [x, y + i * 3 * GRID];
     if (p.kind === "text") return { id: newId(), kind: "text", at, text: escapeDjot(p.text) };
@@ -405,9 +406,18 @@ function pasteLines(text: string, below?: [number, number], history = true) {
     return { id: newId(), kind: "math", at, expr, ...(show ? { show } : {}), ...(unit ? { display: { unit } } : {}) };
   });
   mutate((d) => {
-    d.regions.push(...made);
+    const area = below?.area ? findDraft(d, below.area) : undefined;
+    if (!area) return void d.regions.push(...made);
+    (area.regions ??= []).push(...made);
+    // the area grows to hold them, and what follows it makes room
+    const grown = y + made.length * 3 * GRID + GRID - (area.height ?? 0);
+    if (!area.height || grown <= 0) return;
+    const end = area.at[1] + area.height;
+    area.height += grown;
+    const beside = locate(d.regions, area.id)?.list ?? [];
+    for (const r of beside) if (r.id !== area.id && r.at[1] >= end) r.at = [r.at[0], r.at[1] + grown];
   }, history);
-  regroup(made.map((r) => r.id));
+  if (!below?.area) regroup(made.map((r) => r.id));
   setState({ selection: made.map((r) => r.id), caret: null });
   if (made.length > 1) stackPasted(made.map((r) => r.id));
 }
@@ -420,11 +430,12 @@ function pasteLines(text: string, below?: [number, number], history = true) {
 function pasteLinesBelowHere(id: string, rest: string, done: () => void) {
   commitEditing();
   const p = layout().byId.get(id);
-  const at: [number, number] | undefined = p ? [p.region.at[0], snap(p.y + (heights[id] ?? LINE) + GRID)] : undefined;
-  const before = state.doc.regions.length;
-  pasteLines(rest, at, false);
+  // in the line's own area, where its place is counted from the area's corner
+  const at = p && ([p.region.at[0], snap(p.region.at[1] + (heights[id] ?? LINE) + GRID)] as [number, number]);
+  const before = layout().list.length;
+  pasteLines(rest, at && { at, area: p?.parent?.id }, false);
   done();
-  const n = state.doc.regions.length - before;
+  const n = layout().list.length - before;
   if (n > 0) flash(t("actions.pasteLinesBelow", { count: n }));
 }
 

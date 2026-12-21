@@ -58,7 +58,8 @@ test("the Inspector slides, then can't be reached, and gives the page its room b
   const pane = page.locator(".canvas-pane");
   const width = (l: Locator) => l.evaluate((n) => n.getBoundingClientRect().width);
   // opened, once the slide is over
-  await expect.poll(() => insp.evaluate((n) => getComputedStyle(n).marginRight)).toBe("0px");
+  // (where it is, not its margin: that reads 0 for a moment before the slide starts too)
+  await expect.poll(() => insp.evaluate((n) => innerWidth - n.getBoundingClientRect().right)).toBe(0);
   const open290 = await width(pane);
 
   await page.keyboard.press("Alt+Meta+i");

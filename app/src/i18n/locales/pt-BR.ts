@@ -262,6 +262,7 @@ export default {
     "share.addressStopped":
       "A barra de endereços não acompanha mais este documento: ele ficou grande demais para um link. Salve-o como arquivo para guardar seu trabalho.",
     "share.damaged": "o link está incompleto ou danificado: peça-o de novo, ou peça o arquivo .quirez",
+    "share.tooLarge": "este link contém mais do que um documento deveria: peça o arquivo .quirez",
 
     "help.title": "Ajuda do Quire",
     "help.heading": "Referência rápida",

@@ -95,7 +95,7 @@ async function openCanvas(page: Page) {
     JSON.stringify({
       format: "quire/1",
       page: { view: "canvas" },
-      regions: [{ id: "a", kind: "math", at: [40, 40], text: "x := 1" }],
+      regions: [{ id: "a", kind: "math", at: [40, 40], expr: "x := 1" }],
     }),
   );
   await page.goto(`/?open=${encodeURIComponent(doc)}`);
@@ -119,6 +119,23 @@ test.describe("canvas gestures", () => {
     await expect(page.locator(".marquee")).toHaveCount(0);
     await page.mouse.up();
     expect(await page.evaluate(() => (window as unknown as Q).__quire.state.selection)).toEqual([]);
+  });
+
+  test("a region being dragged when the window loses focus stays where it was, and stops following", async ({
+    page,
+  }) => {
+    dir = await openCanvas(page);
+    const region = page.locator('[data-region="a"]');
+    const start = (await region.boundingBox())!;
+    await page.mouse.move(start.x + 8, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 108, start.y + start.height / 2 + 60, { steps: 5 });
+    await expect.poll(async () => (await region.boundingBox())!.x).toBeGreaterThan(start.x + 60);
+    await blur(page);
+    const left = (await region.boundingBox())!;
+    await page.mouse.move(start.x + 300, start.y + 200, { steps: 4 });
+    expect((await region.boundingBox())!.x).toBeCloseTo(left.x, 0);
+    await page.mouse.up();
   });
 
   test("Space held while the window loses focus does not leave every drag panning", async ({ page }) => {

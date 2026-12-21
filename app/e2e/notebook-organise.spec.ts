@@ -251,7 +251,9 @@ test("Delete asks first, names what goes, and the open note moves on to its neig
 test("the keyboard moves through the tree, picks a range, renames and reorders", async ({ page }) => {
   await physics(page);
   await row(page, "Intro").click();
-  // a click opens the note; the tree keeps the place for the keyboard
+  // a click opens the note, and the keyboard goes to its page once it is read; then back to the tree
+  await expect(row(page, "Intro")).toHaveAttribute("aria-current", "page");
+  await idle(page);
   await row(page, "Intro").focus();
   await page.keyboard.press("ArrowDown");
   await expect(row(page, "Mechanics, section")).toBeFocused();
