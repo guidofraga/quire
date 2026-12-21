@@ -496,7 +496,7 @@ function NameInput(props: { value: string; onDone: (name: string | null) => void
       aria-label={t("sidebar.name")}
       spellcheck={false}
       onKeyDown={(e) => {
-        e.stopPropagation();
+        ownKeys(e);
         if (e.key === "Enter") finish(input.value);
         else if (e.key === "Escape") finish(null);
       }}
@@ -532,6 +532,12 @@ function Glyph(props: { node: NbNode }) {
       </Switch>
     </span>
   );
+}
+
+/** Keys typed in one of the sidebar's fields are the field's; ⌘S, ⌥⌘I and the app's other shortcuts still
+ *  reach the window (a new note's name is selected as it is made, so they are often pressed there). */
+function ownKeys(e: KeyboardEvent) {
+  if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
 }
 
 /** A click on a row: ⌘/Ctrl adds or removes it, Shift picks the range from the last one,
@@ -692,6 +698,8 @@ function Row(props: { node: NbNode; depth: number }) {
 function treeKeys(e: KeyboardEvent, root: HTMLElement) {
   const rows = visibleRows(root);
   const el = document.activeElement as HTMLElement | null;
+  // a name being typed: its keys are not about the rows
+  if (el instanceof HTMLInputElement) return;
   const at = el ? rows.indexOf(el) : -1;
   const rel = el?.dataset.rel;
   const node = rel ? find(rel) : undefined;
@@ -1060,7 +1068,7 @@ export function Sidebar(props: { collapsed?: boolean }) {
                 spellcheck={false}
                 onInput={(e) => setQuery(e.currentTarget.value)}
                 onKeyDown={(e) => {
-                  e.stopPropagation();
+                  ownKeys(e);
                   if (e.key === "Escape") {
                     if (nb.query) setQuery("");
                     else e.currentTarget.blur();

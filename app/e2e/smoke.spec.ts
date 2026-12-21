@@ -237,7 +237,10 @@ test("contents and checks lists keep their rows through an edit elsewhere", asyn
   }
   const rows = page.locator(".region.toc .contents-row");
   await expect(rows.filter({ hasText: "Internal forces" })).toHaveCount(1);
-  await expect(rows.filter({ hasText: /[✓✗]/ }).first()).toBeVisible();
+  // every list is filled: the template's own summary and the two inserted
+  const lists = page.locator(".region.toc");
+  await expect(lists).toHaveCount(3);
+  for (const list of await lists.all()) await expect(list.locator(".contents-row").first()).toBeVisible();
   const count = await rows.count();
   // count every row the lists take out of the page from here on
   await page.evaluate(() => {
@@ -399,13 +402,25 @@ test("a region drag the system cancels keeps where it got to and stops following
   const box = (await region.boundingBox())!;
   const [x, y] = [box.x + 8, box.y + box.height / 2];
   await page.mouse.move(x, y);
+  const pressed = page.evaluate(
+    () =>
+      new Promise<number>((done) =>
+        window.addEventListener("pointerdown", (e) => done(e.pointerId), { once: true, capture: true }),
+      ),
+  );
   await page.mouse.down();
+  const pointer = await pressed;
   await page.mouse.move(x + 90, y, { steps: 5 });
   const reached = await left();
   expect(reached).toBeGreaterThan(box.x);
-  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointercancel")));
+  // the mouse's own pointer: another finger or pen going away ends nothing
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 99 })));
+  await page.mouse.move(x + 120, y, { steps: 2 });
+  expect(await left()).toBeGreaterThan(reached);
+  const further = await left();
+  await page.evaluate((id) => window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: id })), pointer);
   await page.mouse.move(x + 300, y, { steps: 5 });
-  expect(await left()).toBe(reached);
+  expect(await left()).toBe(further);
   await page.mouse.up();
   await expect(page.locator(".edited")).toBeVisible();
 });

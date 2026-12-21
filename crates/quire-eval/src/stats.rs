@@ -5,11 +5,11 @@
 
 use quire_units::Dim;
 
-use crate::builtins::{arg, arity, column, dim_div, dim_pow, flatten, nth_value, slot};
+use crate::builtins::{arg, arity, column, dim_div, dim_pow, finite_result, flatten, nth_value, slot};
 use crate::error::{Result, bail, internal};
 use crate::format::describe_dim;
 use crate::numeric;
-use crate::ops::same_dim;
+use crate::ops::{common_dim, same_dim};
 use crate::value::{Matrix, Quantity, Value};
 
 /// `None` when `name` is not one of these.
@@ -42,20 +42,16 @@ pub fn call(name: &str, args: &[Value]) -> Option<Result<Value>> {
 
 /// Every number in the arguments (matrices flattened), all in the same units.
 fn samples(name: &str, args: &[Value]) -> Result<(Vec<f64>, Dim)> {
-    let mut dim = None;
-    let mut out = Vec::new();
-    for v in flatten(args) {
-        let q = v.as_num(&format!("a value for {name}"))?;
-        match dim {
-            None => dim = Some(q.dim),
-            Some(d) => same_dim(d, q.dim, &format!("take {name} of values that mix"))?,
-        }
-        out.push(q.v);
-    }
-    if out.is_empty() {
+    let what = format!("a value for {name}");
+    let q = flatten(args).into_iter().map(|v| v.as_num(&what)).collect::<Result<Vec<_>>>()?;
+    if q.is_empty() {
         bail!("{name} needs at least one value");
     }
-    Ok((out, dim.unwrap_or(Dim::NONE)))
+    if q.iter().any(|q| q.v.is_nan()) {
+        bail!("{name}: one of the values is undefined");
+    }
+    let dim = common_dim(&q, &format!("take {name} of values that mix"))?;
+    Ok((q.iter().map(|q| q.v).collect(), dim))
 }
 
 fn median(args: &[Value]) -> Result<Value> {
@@ -66,8 +62,12 @@ fn median(args: &[Value]) -> Result<Value> {
     let m = if n % 2 == 1 {
         nth_value(&v, mid)?
     } else {
-        0.5 * (nth_value(&v, mid.saturating_sub(1))? + nth_value(&v, mid)?)
+        // halved apart: the sum may be too large for a number
+        0.5 * nth_value(&v, mid.saturating_sub(1))? + 0.5 * nth_value(&v, mid)?
     };
+    if m.is_nan() {
+        bail!("median is undefined between −∞ and ∞");
+    }
     Ok(Value::Num(Quantity::new(m, dim)))
 }
 
@@ -78,9 +78,12 @@ fn spread(name: &str, args: &[Value], sample: bool, root: bool) -> Result<Value>
     if sample && v.len() < 2 {
         bail!("{name} (of a sample) needs at least 2 values");
     }
-    let mean = v.iter().sum::<f64>() / n;
+    let mean = finite_result(name, v.iter().sum::<f64>(), &v)? / n;
     let ss: f64 = v.iter().map(|x| (x - mean).powi(2)).sum();
-    let var = ss / if sample { n - 1.0 } else { n };
+    let var = finite_result(name, ss / if sample { n - 1.0 } else { n }, &v)?;
+    if var.is_nan() {
+        bail!("{name} is undefined for these values (one of them is infinite)");
+    }
     Ok(Value::Num(if root { Quantity::new(var.sqrt(), dim) } else { Quantity::new(var, dim_pow(dim, 2)?) }))
 }
 
@@ -98,7 +101,19 @@ fn percentile(args: &[Value]) -> Result<Value> {
     let i = (rank.floor() as usize).min(last);
     let j = (i + 1).min(last);
     let (vi, vj) = (nth_value(&v, i)?, nth_value(&v, j)?);
-    Ok(Value::Num(Quantity::new(vi + (rank - i as f64) * (vj - vi), dim)))
+    let t = rank - i as f64;
+    // equal neighbours (∞ twice, too) need no interpolation, and vj - vi may be too large
+    let r = if vi == vj || t == 0.0 {
+        vi
+    } else if (vj - vi).is_finite() {
+        vi + t * (vj - vi)
+    } else {
+        vi * (1.0 - t) + vj * t
+    };
+    if r.is_nan() {
+        bail!("percentile is undefined between −∞ and ∞");
+    }
+    Ok(Value::Num(Quantity::new(r, dim)))
 }
 
 /// A data vector (row or column) for regression: its numbers and their common units.
@@ -190,8 +205,8 @@ fn polyfit(args: &[Value]) -> Result<Value> {
     if s == 0.0 {
         bail!("polyfit needs x values other than zero");
     }
-    let a: Vec<f64> = x.iter().flat_map(|v| (0..=k).map(move |j| (v / s).powi(j as i32))).collect();
     crate::budget::charge(crate::budget::least_squares_work(x.len(), k + 1), 64)?;
+    let a: Vec<f64> = x.iter().flat_map(|v| (0..=k).map(move |j| (v / s).powi(j as i32))).collect();
     let Some(c) = numeric::least_squares(a, y, k + 1) else {
         bail!("polyfit needs at least {} different x values for degree {k}", k + 1)
     };

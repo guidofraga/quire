@@ -1200,7 +1200,7 @@ export function newId(): string {
 }
 
 /** The array holding a region, inside a draft document. */
-function locate(regions: Region[], id: string): { list: Region[]; index: number } | null {
+export function locate(regions: Region[], id: string): { list: Region[]; index: number } | null {
   for (let i = 0; i < regions.length; i++) {
     if (regions[i].id === id) return { list: regions, index: i };
     const inner = regions[i].regions;

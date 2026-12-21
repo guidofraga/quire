@@ -356,3 +356,118 @@ fn saving_keeps_the_permissions_of_the_file_it_replaces() -> Res {
     }
     Ok(())
 }
+
+/// A changed file with the length and the time of the old one (a sync that restores times).
+#[test]
+fn a_change_that_keeps_the_time_and_the_length_is_seen() -> Res {
+    let _g = guard();
+    let path = scratch("same-size")?.join("s.quirez");
+    let write = |expr: &str| -> Res {
+        let text = format!(
+            r#"{{"format":"quire/1","regions":[{{"id":"a","kind":"math","at":[0,0],"expr":"{expr}"}}]}}"#
+        );
+        std::fs::write(&path, quire_doc::write_bytes(vec![("document.json".into(), text.into_bytes())])?)?;
+        std::fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))?;
+        Ok(())
+    };
+    write("a := 1")?;
+    let (before, size) = (file_stamp(&path), std::fs::metadata(&path)?.len());
+    write("a := 2")?;
+    assert_eq!(std::fs::metadata(&path)?.len(), size);
+    assert_ne!(file_stamp(&path), before);
+    write("a := 1")?;
+    assert_eq!(file_stamp(&path), before, "the same contents again");
+    Ok(())
+}
+
+/// A shared folder may hold anything under the names Quire reads.
+#[cfg(unix)]
+#[test]
+fn a_document_that_never_ends_is_an_error() -> Res {
+    let _g = guard();
+    for (name, blocks) in [("document.json", true), ("results.json", false), ("reference.json", false)] {
+        let path = scratch("endless")?.join("e.quire");
+        save(&path, &doc(), None)?;
+        let _ = std::fs::remove_file(path.join(name));
+        std::os::unix::fs::symlink("/dev/zero", path.join(name))?;
+        match open_reporting(&path) {
+            Ok((_, warnings)) => {
+                assert!(!blocks, "{name} was read");
+                assert!(warnings.iter().any(|w| w.starts_with(name)), "{warnings:?}");
+            }
+            Err(e) => assert!(blocks, "{name}: {e}"),
+        }
+    }
+    let sm = scratch("endless")?.join("w.sm");
+    std::os::unix::fs::symlink("/dev/zero", &sm)?;
+    assert!(open(&sm).is_err());
+    assert!(open(&sm.with_file_name("nothing.zip")).is_err());
+    Ok(())
+}
+
+#[test]
+fn files_past_the_limit_are_refused_with_the_limit() -> Res {
+    let path = scratch("limit")?.join("big");
+    std::fs::write(&path, vec![b'x'; (2 << 20) + 1])?;
+    let e = quire_doc::read_file_with(&path, 2 << 20).err().ok_or("read")?;
+    assert!(e.to_string().contains("more than 2 MB"), "{e}");
+    assert_eq!(quire_doc::read_file_with(&path, (2 << 20) + 1)?.len(), (2 << 20) + 1);
+    Ok(())
+}
+
+/// Saving over another document fails half way (a folder is where a file must go): that
+/// document keeps its images and its reference results.
+#[test]
+fn a_failed_save_over_another_document_leaves_it_whole() -> Res {
+    let _g = guard();
+    let theirs = scratch("over")?.join("theirs.quire");
+    let src = assets::stage(b"their picture".to_vec(), "png")?;
+    save(&theirs, &with_image(doc(), &src, "src"), None)?;
+    let reference = r#"{"format":"quire-results/1","producer":"SMath","results":{"bbbbbb":"10"}}"#;
+    std::fs::write(theirs.join("reference.json"), reference)?;
+    // results.json can't be replaced
+    std::fs::remove_file(theirs.join("results.json"))?;
+    std::fs::create_dir(theirs.join("results.json"))?;
+    std::fs::write(theirs.join("results.json/keep"), "x")?;
+    assert!(save(&theirs, &doc(), None).is_err());
+    assert_eq!(std::fs::read(theirs.join(&src))?, b"their picture");
+    Ok(())
+}
+
+#[test]
+fn an_older_document_with_rpm_warns_whichever_way_it_opens() -> Res {
+    let _g = guard();
+    let with = |key: &str, producer: &str| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let mut d = doc();
+        if key == "unit" {
+            d["regions"][1]["display"] = json!({ "unit": "rpm" });
+        } else {
+            d["regions"][0]["expr"] = json!("a := 3000 rpm");
+        }
+        let results = json!({ "format": "quire-results/1", "producer": producer, "results": {} });
+        Ok(quire_doc::write_bytes(vec![
+            ("document.json".into(), serde_json::to_vec(&d)?),
+            ("results.json".into(), serde_json::to_vec(&results)?),
+        ])?)
+    };
+    for key in ["expr", "unit"] {
+        for (producer, warns) in [("quire 0.13.2", true), ("quire 0.14.0", false)] {
+            let bytes = with(key, producer)?;
+            let dir = scratch("rpm")?;
+            let said = |w: Vec<String>| w.iter().any(|w| w.contains("uses rpm"));
+            for name in ["d.quirez", "d.quire.zip"] {
+                std::fs::write(dir.join(name), &bytes)?;
+                assert_eq!(said(open_reporting(&dir.join(name))?.1), warns, "{key} {producer} {name}");
+            }
+            assert_eq!(
+                said(quire_service::open_bytes_reporting(&bytes)?.warnings),
+                warns,
+                "{key} {producer}"
+            );
+        }
+    }
+    Ok(())
+}

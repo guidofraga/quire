@@ -17,8 +17,8 @@ mod single;
 
 pub use lenient::{UNREADABLE, hold_unreadable, restore_unreadable};
 pub use single::{
-    Limits, SINGLE_FILE_EXT, is_single_file, pack, pack_reporting, read_bytes, read_bytes_with, read_entry,
-    temp_beside, unpack, unpack_with, write_atomic, write_bytes,
+    Limits, SINGLE_FILE_EXT, fingerprint, is_single_file, pack, pack_reporting, read_bytes, read_bytes_with,
+    read_entry, read_file, read_file_with, temp_beside, unpack, unpack_with, write_atomic, write_bytes,
 };
 
 pub const FORMAT_MAJOR: &str = "quire/1";
@@ -189,9 +189,8 @@ impl Bundle {
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, DocError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| DocError(format!("cannot read {}: {e}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| DocError(format!("{}: {e}", path.display())))
+    let bytes = read_file(path).map_err(|e| DocError(format!("cannot read {}: {e}", path.display())))?;
+    parse_json(path, &bytes)
 }
 
 fn parse_json<T: for<'de> Deserialize<'de>>(path: &Path, bytes: &[u8]) -> Result<T, DocError> {
@@ -272,9 +271,8 @@ pub fn load(path: impl AsRef<Path>) -> Result<Bundle, DocError> {
     };
     let document: Document = read_json(&doc_path)?;
     check_format(&document, &doc_path)?;
-    let results = optional_results("results.json", std::fs::read(dir.join("results.json")), &mut warnings);
-    let reference =
-        optional_results("reference.json", std::fs::read(dir.join("reference.json")), &mut warnings);
+    let results = optional_results("results.json", read_file(&dir.join("results.json")), &mut warnings);
+    let reference = optional_results("reference.json", read_file(&dir.join("reference.json")), &mut warnings);
     Ok(Bundle { path: dir, document, results, reference, warnings })
 }
 

@@ -63,6 +63,11 @@ mod native {
     pub const MAX_PART_BYTES: u64 = 64 << 20;
     /// The most parts a workbook may have.
     pub const MAX_PARTS: usize = 10_000;
+    /// The most a whole workbook may hold: its parts uncompressed, and its cells (a text many cells
+    /// share counts for each of them, as each gets its own copy).
+    pub const MAX_BOOK_BYTES: u64 = 256 << 20;
+    /// What a cell takes besides its text.
+    const CELL_BYTES: u64 = 64;
     const TOO_LARGE: &str = "this file is too large or damaged";
 
     /// A sheet's cells by (row, column), zero-based.
@@ -298,9 +303,10 @@ mod native {
                 ranges.dedup();
                 let mut blocks = Map::new();
                 for (from, mut to) in ranges {
-                    let width = to.1 - from.1 + 1;
-                    let rows = to.0 - from.0 + 1;
-                    if rows * width > budget {
+                    // a range may name any cell at all: `A1:A18446744073709551615`
+                    let width = (to.1 - from.1).saturating_add(1);
+                    let rows = (to.0 - from.0).saturating_add(1);
+                    if rows.saturating_mul(width) > budget {
                         let keep = budget / width;
                         if keep == 0 {
                             warnings.push(format!(
@@ -356,13 +362,24 @@ mod native {
         }
     }
 
-    fn entry(z: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Result<Option<String>, String> {
+    /// Takes `n` bytes of what a workbook may still hold.
+    fn take(room: &mut u64, n: u64) -> Result<(), String> {
+        *room = room.checked_sub(n).ok_or(TOO_LARGE)?;
+        Ok(())
+    }
+
+    fn entry(
+        z: &mut zip::ZipArchive<std::fs::File>,
+        name: &str,
+        room: &mut u64,
+    ) -> Result<Option<String>, String> {
         let Ok(f) = z.by_name(name) else { return Ok(None) };
         let mut bytes = Vec::new();
         f.take(MAX_PART_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
         if bytes.len() as u64 > MAX_PART_BYTES {
             return Err(TOO_LARGE.to_string());
         }
+        take(room, bytes.len() as u64)?;
         String::from_utf8(bytes).map(Some).map_err(|e| e.to_string())
     }
 
@@ -378,13 +395,15 @@ mod native {
         if z.len() > MAX_PARTS {
             return Err(TOO_LARGE.to_string());
         }
+        let mut room = MAX_BOOK_BYTES;
         let mut shared = Vec::new();
-        if let Some(xml) = entry(&mut z, "xl/sharedStrings.xml")? {
+        if let Some(xml) = entry(&mut z, "xl/sharedStrings.xml", &mut room)? {
             let doc = roxmltree::Document::parse(&xml).map_err(|e| e.to_string())?;
             shared =
                 doc.root_element().children().filter(|n| n.tag_name().name() == "si").map(texts).collect();
         }
-        let rels_xml = entry(&mut z, "xl/_rels/workbook.xml.rels")?.ok_or("no workbook relationships")?;
+        let rels_xml =
+            entry(&mut z, "xl/_rels/workbook.xml.rels", &mut room)?.ok_or("no workbook relationships")?;
         let rels_doc = roxmltree::Document::parse(&rels_xml).map_err(|e| e.to_string())?;
         let rels: BTreeMap<String, String> = rels_doc
             .root_element()
@@ -399,7 +418,7 @@ mod native {
                 Some((r.attribute("Id")?.to_string(), full))
             })
             .collect();
-        let wb_xml = entry(&mut z, "xl/workbook.xml")?.ok_or("no workbook")?;
+        let wb_xml = entry(&mut z, "xl/workbook.xml", &mut room)?.ok_or("no workbook")?;
         let wb = roxmltree::Document::parse(&wb_xml).map_err(|e| e.to_string())?;
         const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         let mut sheets = Vec::new();
@@ -409,7 +428,7 @@ mod native {
                 .attribute((REL, "id"))
                 .and_then(|id| rels.get(id))
                 .ok_or(format!("sheet {name} has no part"))?;
-            let xml = entry(&mut z, target)?.ok_or(format!("sheet {name} is missing"))?;
+            let xml = entry(&mut z, target, &mut room)?.ok_or(format!("sheet {name} is missing"))?;
             let doc = roxmltree::Document::parse(&xml).map_err(|e| e.to_string())?;
             let mut grid = Grid::new();
             for c in doc.descendants().filter(|n| n.tag_name().name() == "c") {
@@ -430,6 +449,7 @@ mod native {
                 match value {
                     Some(Json::String(s)) if s.is_empty() => {}
                     Some(v) => {
+                        take(&mut room, CELL_BYTES + v.as_str().map_or(0, |s| s.len() as u64))?;
                         grid.insert(at, v);
                     }
                     None => {}
@@ -681,6 +701,13 @@ mod tests {
         let dir = folder("big")?;
         let rows: Vec<String> = (0..MAX_CELLS / 2 + 10).map(|i| format!("{i},{i}")).collect();
         std::fs::write(dir.join("big.csv"), rows.join("\n"))?;
+        // a range past every cell there could be is cut like any other
+        let mut doc = imported(&[r#"a := importData("big.csv", "big", "A1:B18446744073709551615")"#]);
+        attach(&mut doc, &dir);
+        assert_eq!(
+            doc.document["data"]["big.csv"]["big"]["A1"].as_array().map_or(0, Vec::len),
+            MAX_CELLS / 2
+        );
         let mut doc =
             imported(&[r#"a := importData("big.csv")"#, r#"b := importData("big.csv", "big", "A1:B3")"#]);
         attach(&mut doc, &dir);
@@ -692,6 +719,36 @@ mod tests {
             doc.warnings
         );
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// Each part is within its own limit, and the workbook as a whole is not.
+    #[test]
+    fn a_workbook_too_large_as_a_whole_is_refused() -> R {
+        let dir = folder("many")?;
+        let path = dir.join("many.xlsx");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&path)?);
+        let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        // one text of 1 MB that 1000 cells share: a gigabyte once each has its own
+        z.start_file("xl/sharedStrings.xml", o)?;
+        write!(z, "<sst><si><t>{}</t></si></sst>", "x".repeat(1 << 20))?;
+        z.start_file("xl/_rels/workbook.xml.rels", o)?;
+        write!(z, r#"<Relationships><Relationship Id="r1" Target="s.xml"/></Relationships>"#)?;
+        z.start_file("xl/workbook.xml", o)?;
+        write!(
+            z,
+            r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" r:id="r1"/></sheets></workbook>"#
+        )?;
+        z.start_file("xl/s.xml", o)?;
+        write!(z, "<sheetData>")?;
+        for r in 1..=1000 {
+            write!(z, r#"<c r="A{r}" t="s"><v>0</v></c>"#)?;
+        }
+        write!(z, "</sheetData>")?;
+        z.finish()?;
+        let err = read_xlsx(&path).err().ok_or("the workbook was read")?;
+        assert!(err.contains("too large or damaged"), "{err}");
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 

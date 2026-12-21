@@ -33,8 +33,8 @@ test("a 2D plot has even ticks, takes a one-row marker matrix, and its legend sh
   await openDoc(page);
   const plot = region(page, "plot");
   await expect(plot.locator(".plot-ticks text[text-anchor=middle]").first()).toBeVisible();
-  const ticks = await plot.locator(".plot-ticks text[text-anchor=middle]").allTextContents();
-  expect(ticks).toEqual(["0", "2", "4", "6"]);
+  // before its first results a plot shows an empty frame, with ticks from 0 to 1
+  await expect(plot.locator(".plot-ticks text[text-anchor=middle]")).toHaveText(["0", "2", "4", "6"]);
   await expect(plot.locator(".err")).toHaveCount(0);
   const legend = plot.locator(".plot-legend");
   await expect(legend.locator("line")).toHaveCount(1);

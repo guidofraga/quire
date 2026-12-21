@@ -377,6 +377,27 @@ describe("edits made while the open note is being renamed", () => {
     expect(state.dirty).toBe(false);
   });
 
+  it("are saved to the new place before another note opens", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const { done, rename_ } = await renaming();
+    updateRegion("a", { expr: "x := 2" });
+    api.open.mockReset();
+    api.open.mockResolvedValue({ doc: note("other := 1"), stamp: "s", warnings: [] });
+    const other = nb.book!.children[0].rel;
+    const opening = openNote(other);
+    await vi.waitFor(() => expect(api.open).toHaveBeenCalled());
+    // the other note has been read, and the rename is still going: nothing takes the place of this one
+    await new Promise((r) => setTimeout(r, 20));
+    expect(nb.current).toBe("Syllabus.quire");
+    rename_.answer(0, "Renamed.quire");
+    await done;
+    await opening;
+    expect(nb.current).toBe(other);
+    expect(api.save.mock.calls.map(([path]) => path)).toEqual(["/nb/Renamed.quire"]);
+    expect((api.save.mock.calls[0][1] as { regions: { expr: string }[] }).regions[0].expr).toBe("x := 2");
+    vi.unstubAllGlobals();
+  });
+
   it("what was typed before the rename, behind a slow save, goes to the old file first, then nothing writes it again", async () => {
     book("/nb");
     const listing = structuredClone(unwrap(nb.book)) as { children: { rel: string; name: string }[] };

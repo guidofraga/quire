@@ -217,9 +217,9 @@ fn matrix_norm(name: &str, args: &[Value], kind: Norm) -> Result<Value> {
     let v = match kind {
         Norm::Columns => (0..m.cols).map(|c| (0..m.rows).map(|r| at(r, c)).sum()).fold(0.0, f64::max),
         Norm::Rows => (0..m.rows).map(|r| (0..m.cols).map(|c| at(r, c)).sum()).fold(0.0, f64::max),
-        Norm::Euclidean => a.iter().map(|x| x * x).sum::<f64>().sqrt(),
+        Norm::Euclidean => crate::builtins::euclid(name, &a)?,
     };
-    Ok(Value::Num(Quantity::new(v, dim)))
+    Ok(Value::Num(Quantity::new(crate::builtins::finite_result(name, v, &a)?, dim)))
 }
 
 /// `invert(x)`: the inverse of a square matrix, or 1/x of a number.

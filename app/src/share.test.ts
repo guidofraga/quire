@@ -38,6 +38,23 @@ describe("documents in links", () => {
     await expect(decodeDoc(encoded.slice(0, encoded.length / 2))).rejects.toThrow(/incomplete or damaged/);
   });
 
+  it("say so when what they hold is not a document", async () => {
+    const link = async (text: string) => {
+      const out = new Response(text).body!.pipeThrough(new CompressionStream("deflate-raw"));
+      return toBase64Url(new Uint8Array(await new Response(out).arrayBuffer()));
+    };
+    for (const text of ["not JSON", "null", "[]", "3", "{}", '{"format":1}', '{"format":"quire/1","regions":{}}'])
+      await expect(decodeDoc(await link(text)), text).rejects.toThrow(/incomplete or damaged/);
+    await expect(decodeDoc("%%%")).rejects.toThrow(/incomplete or damaged/);
+  });
+
+  it("stop unpacking past the limit", async () => {
+    const encoded = await encodeDoc({ ...doc, meta: { title: "x".repeat(2_000_000) } });
+    expect(encoded.length).toBeLessThan(10_000);
+    await expect(decodeDoc(encoded, 1_000_000)).rejects.toThrow(/more than a document should/);
+    expect((await decodeDoc(encoded, 3_000_000)).meta?.title).toHaveLength(2_000_000);
+  });
+
   it("leave images out, and know when a document has any", () => {
     expect(hasImages(doc)).toBe(false);
     expect(

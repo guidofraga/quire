@@ -13,15 +13,43 @@ export const WEB_URL = "https://guidofraga.github.io/quire/app/";
 
 const PREFIX = "#doc=";
 
-async function pipe(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
+class TooLarge extends Error {}
+
+/** The most a link's document may hold once unpacked. Links are made by anyone, and a few kilobytes
+ *  can inflate to gigabytes; documents without their images are far smaller than this. */
+export const MAX_LINK_BYTES = 64 * 1024 * 1024;
+
+async function pipe(
+  bytes: Uint8Array,
+  stream: CompressionStream | DecompressionStream,
+  limit = Infinity,
+): Promise<Uint8Array> {
   const input = new ReadableStream<Uint8Array>({
     start(c) {
       c.enqueue(bytes);
       c.close();
     },
   });
-  const out = input.pipeThrough(stream as TransformStream<Uint8Array, Uint8Array>);
-  return new Uint8Array(await new Response(out).arrayBuffer());
+  const reader = input.pipeThrough(stream as TransformStream<Uint8Array, Uint8Array>).getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      void reader.cancel().catch(() => {});
+      throw new TooLarge();
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
 }
 
 export function toBase64Url(bytes: Uint8Array): string {
@@ -42,14 +70,19 @@ export async function encodeDoc(doc: Doc): Promise<string> {
   return toBase64Url(await pipe(json, new CompressionStream("deflate-raw")));
 }
 
-export async function decodeDoc(text: string): Promise<Doc> {
-  let json: string;
+export async function decodeDoc(text: string, limit = MAX_LINK_BYTES): Promise<Doc> {
+  let doc: unknown;
   try {
-    json = new TextDecoder().decode(await pipe(fromBase64Url(text), new DecompressionStream("deflate-raw")));
-  } catch {
-    throw new Error(t("share.damaged"));
+    const bytes = await pipe(fromBase64Url(text), new DecompressionStream("deflate-raw"), limit);
+    doc = JSON.parse(new TextDecoder().decode(bytes));
+  } catch (e) {
+    throw new Error(t(e instanceof TooLarge ? "share.tooLarge" : "share.damaged"));
   }
-  return JSON.parse(json) as Doc;
+  // the engine reads the rest leniently; this much every document has
+  const { format, regions } = (doc ?? {}) as Partial<Doc>;
+  if (typeof format !== "string" || (regions !== undefined && !Array.isArray(regions)))
+    throw new Error(t("share.damaged"));
+  return doc as Doc;
 }
 
 /** The document a URL's hash carries, if any (`#doc=…`). */

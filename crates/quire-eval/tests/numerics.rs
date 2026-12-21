@@ -296,3 +296,108 @@ fn e15_mod_keeps_the_sign_of_the_dividend() {
         ["-30", "30", "330"]
     );
 }
+
+fn try_value(e: &str) -> Result<f64, String> {
+    let region = MathInput {
+        id: "r".into(),
+        expr: e.into(),
+        show: true,
+        display: DisplaySpec::default(),
+        table: None,
+        plot: None,
+        symbolic: false,
+        solve: None,
+        choice: None,
+    };
+    let out = Worksheet::new(DisplaySettings::default()).run(&[region]).remove(0);
+    match (out.error, out.value) {
+        (None, Some(Value::Num(q))) => Ok(q.v),
+        (e, _) => Err(e.unwrap_or_default()),
+    }
+}
+
+/// What the functions make of ∞, undefined and enormous values: a number or an error in words,
+/// never a panic and never ∞ from finite numbers.
+#[test]
+fn extreme_arguments_never_panic_or_overflow_in_silence() {
+    let odd = ["0", "-1", "1e308", "-1e308", "1e-320", "inf", "-inf", "stdev([1e200;-1e200])", "2.5"];
+    let two = [
+        "hypot", "mode", "median", "stdev", "Var", "mean", "min", "max", "nCr", "nPr", "gcd", "lcm",
+        "besselJ", "besselY", "besselI", "besselK", "mod", "atan2",
+    ];
+    for a in odd {
+        for b in odd {
+            for f in two {
+                let src = format!("{f}({a}, {b})");
+                let finite = !src.contains("inf");
+                if let Ok(v) = try_value(&src) {
+                    assert!(!v.is_nan(), "{src} is NaN");
+                    assert!(!finite || v.is_finite(), "{src} = {v}");
+                }
+            }
+            for c in odd {
+                for src in [
+                    format!("clamp({a}, {b}, {c})"),
+                    format!("mean(linspace({a}, {b}, 3))"),
+                    format!("norme([{a}; {b}; {c}])"),
+                    format!("percentile([{a}; {b}; {c}], 0.3)"),
+                    format!("median({a}, {b}, {c}, {a})"),
+                ] {
+                    if let Ok(v) = try_value(&src) {
+                        assert!(!v.is_nan(), "{src} is NaN");
+                        assert!(src.contains("inf") || v.is_finite(), "{src} = {v}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn large_values_that_fit_come_out() -> Result<(), String> {
+    for (src, want) in [
+        ("linspace(-1e308, 1e308, 3)[2]", 0.0),
+        ("linspace(-1e308, 1e308, 5)[4]", 5e307),
+        ("norme([3e200; 4e200])", 5e200),
+        ("median(1.5e308, 1.7e308)", 1.6e308),
+        ("percentile([-1.5e308; 1.7e308], 0.5)", 1e307),
+        // I and K at the edges (mpmath 1.3)
+        ("besselK(0, 1e-320)", 736.9431724066324),
+        ("besselK(1, 1e-300)", 1e300),
+        ("besselI(0, 713)", 6.705128263670996e+307),
+        ("besselI(1000, 800)", 1.7850006513554681e+99),
+    ] {
+        let got = try_value(src)?;
+        assert!((got - want).abs() <= 1e-9 * want.abs().max(1e-300), "{src} = {got}, want {want}");
+    }
+    Ok(())
+}
+
+/// A plain 0 fits any units, in every function that wants its values alike.
+#[test]
+fn a_plain_zero_fits_everywhere() -> Result<(), String> {
+    for (src, want) in [
+        ("hypot(0, 3 'm)/(1 'm)", 3.0),
+        ("hypot(3 'm, 0)/(1 'm)", 3.0),
+        ("norm([0; 3 'm; 4 'm])/(1 'm)", 5.0),
+        ("norme([0; 3 'm; 4 'm])/(1 'm)", 5.0),
+        ("mean([0; 3 'm])/(1 'm)", 1.5),
+        ("median(0, 3 'm, 4 'm)/(1 'm)", 3.0),
+        ("stdev(0, 2 'm)/(1 'm)", 1.0),
+        ("mode(0, 0, 2 'm)/(1 'm)", 0.0),
+        ("dot([0; 2 'm], [1 'N; 3 'N])/(1 'N*'m)", 6.0),
+        ("det([2 'm, 0; 0, 3 'm])/(1 'm^2)", 6.0),
+        ("int(if(x < 1, 0, 2 'm), x, 0, 2)/(1 'm)", 2.0),
+        ("int(if(x < 1, 2 'm, 0), x, 0, 2)/(1 'm)", 2.0),
+        ("clamp(3 'm, 0, 5 'm)/(1 'm)", 3.0),
+        ("max(0, 3 'm)/(1 'm)", 3.0),
+    ] {
+        let got = try_value(src).map_err(|e| format!("{src}: {e}"))?;
+        assert!((got - want).abs() < 1e-6, "{src} = {got}, want {want}");
+    }
+    // any other plain number still has to match
+    for src in ["hypot(1, 3 'm)", "norm([1; 3 'm])", "median(1, 3 'm)", "int(if(x<1, 1, 1 'm), x, 0, 2)"] {
+        assert!(try_value(src).is_err(), "{src}");
+    }
+    Ok(())
+}

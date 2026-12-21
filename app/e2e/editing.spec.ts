@@ -1,4 +1,7 @@
 // Editing that keeps up: undo with the selection, arrow-key nudges, paste, tables.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { classicMath } from "./prefs";
 
@@ -80,6 +83,55 @@ test("U4: several lines pasted into a math line: the first stays, the rest go be
   await expect(regions(page)).toHaveCount(1);
   await expect(regions(page).first()).toContainText("x:=");
   await expect(regions(page).first()).not.toContainText("x:=1");
+});
+
+test("several lines pasted into a line of an area stay in the area, and it grows to hold them", async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), "quire-area-paste-"));
+  try {
+    const bundle = join(dir, "a.quire");
+    mkdirSync(bundle);
+    const doc = {
+      format: "quire/1",
+      regions: [
+        {
+          id: "ar",
+          kind: "area",
+          at: [0, 0],
+          height: 72,
+          title: "Loads",
+          regions: [{ id: "in", kind: "math", at: [18, 27], expr: "p := 1" }],
+        },
+        { id: "after", kind: "math", at: [0, 90], expr: "last := 9" },
+      ],
+    };
+    writeFileSync(join(bundle, "document.json"), JSON.stringify(doc));
+    await classicMath(page);
+    await page.goto(`/?open=${encodeURIComponent(bundle)}`);
+    const after = page.locator('[data-region="after"]');
+    const y0 = (await after.boundingBox())!.y;
+    await page.locator('[data-region="in"]').dblclick();
+    await page.keyboard.press("ControlOrMeta+a");
+    await paste(page, { "text/plain": "p := 1\nq := 2\nr := 3\ns := 4" });
+    await expect(page.locator("body")).toContainText("Pasted 3 more lines");
+    type R = { id: string; at: [number, number]; height?: number; expr?: string; regions?: R[] };
+    const top = () =>
+      page.evaluate(() => {
+        const q = (window as unknown as { __quire: { state: { doc: { regions: unknown[] } } } }).__quire;
+        return JSON.parse(JSON.stringify(q.state.doc.regions));
+      }) as Promise<R[]>;
+    const now = await top();
+    expect(now.map((r) => r.id)).toEqual(["ar", "after"]);
+    expect(now[0].regions!.map((r) => r.expr?.replaceAll(" ", ""))).toEqual(["p:=1", "q:=2", "r:=3", "s:=4"]);
+    expect(now[0].height!).toBeGreaterThan(Math.max(...now[0].regions!.map((r) => r.at[1])));
+    expect((await after.boundingBox())!.y).toBeGreaterThan(y0);
+    // one undo step takes back the lines, the area's size and the place of what follows
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(async () => (await top())[0]).toMatchObject({ height: 72 });
+    expect((await top())[1].at).toEqual([0, 90]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("U5: repeated pastes cascade and land in view", async ({ page }) => {

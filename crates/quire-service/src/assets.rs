@@ -73,7 +73,7 @@ pub(crate) fn stage_named(name: &str, bytes: Vec<u8>) -> Result<()> {
 
 pub fn stage_file(path: &Path) -> Result<String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_string();
-    stage(std::fs::read(path)?, &ext)
+    stage(quire_doc::read_file_with(path, MAX_IMAGE_BYTES as u64)?, &ext)
 }
 
 pub fn stage_base64(data: &str, ext: &str) -> Result<String> {

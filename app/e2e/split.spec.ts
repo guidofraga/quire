@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { idle } from "./idle";
 
 // page sheets only: a spreadsheet table is a <table class="sheet"> too
 const sheet = (page: Page, k: number) => page.locator("div.sheet").nth(k);
@@ -316,21 +317,27 @@ test("text shorter than a page splits at a page's foot with two lines or more on
       const lines = new Set([...range.getClientRects()].filter((r) => r.height).map((r) => Math.round(r.top))).size;
       return { h: el.offsetHeight, lines, H: document.querySelector<HTMLElement>(".content-box")!.offsetHeight };
     });
+  await idle(page);
+  await page.evaluate(() => document.fonts.load("16px 'Quire Text'"));
   // the same twice in a row: settled
   let m = await measure();
   await expect
-    .poll(async () => {
-      const [before, now] = [m, await measure()];
-      m = now;
-      return now.h === before.h && now.lines === before.lines;
-    })
+    .poll(
+      async () => {
+        const [before, now] = [m, await measure()];
+        m = now;
+        return now.h === before.h && now.lines === before.lines;
+      },
+      { intervals: [400] },
+    )
     .toBe(true);
   rmSync(dir, { recursive: true, force: true });
   const y = Math.floor((m.H - m.h + (m.h / m.lines) * 0.6) / 9) * 9;
   await openDoc(page, [{ id: "x", kind: "text", at: [0, y], text }]);
   await expect(sheet(page, 1).locator('[data-part-of="x"]')).toBeVisible();
+  // the second part is drawn a moment after the first, once the text is measured with its fonts
+  await expect.poll(async () => (await page.evaluate(linesPerPart, "x")).parts.length).toBe(2);
   const { parts, total } = await page.evaluate(linesPerPart, "x");
-  expect(parts.length).toBe(2);
   // every line once; the next page gets two (or a few more, if the measurement above was a
   // little off), never the lone last one
   expect(parts[0] + parts[1]).toBe(total);

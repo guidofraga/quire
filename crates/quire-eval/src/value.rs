@@ -53,7 +53,10 @@ impl Matrix {
 
     /// 0-based; `None` outside the matrix.
     pub fn get(&self, r: usize, c: usize) -> Option<&Value> {
-        self.data.get(r * self.cols + c)
+        if c >= self.cols {
+            return None;
+        }
+        self.data.get(r.checked_mul(self.cols)?.checked_add(c)?)
     }
 
     /// 0-based; an error (an internal one) outside the matrix.

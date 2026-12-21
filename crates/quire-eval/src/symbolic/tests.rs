@@ -208,6 +208,58 @@ fn a_definite_integral_across_a_pole_diverges() {
 }
 
 #[test]
+fn an_integrable_singularity_is_not_a_pole_that_diverges() {
+    let near = |src: &str, want: f64| {
+        let r = sym_eval(src);
+        let v: f64 = r.parse().unwrap_or(f64::NAN);
+        assert!((v - want).abs() <= 1e-9 * want.abs(), "{src}: {r}, want {want}");
+    };
+    near("int(x^(-3/4), x, 0, 1)", 4.0);
+    near("int(x^(-9/10), x, 0, 1)", 10.0);
+    near("int(x^(-2/3), x, 0, 8)", 6.0);
+    near("int((x-2)^(-3/4), x, 2, 3)", 4.0);
+    near("int(1/sqrt(x), x, 0, 1)", 2.0);
+    for src in ["int(x^(-1), x, 0, 1)", "int(x^(-5/4), x, 0, 1)", "int((x-2)^(-1), x, 2, 3)"] {
+        assert!(sym_eval(src).starts_with("error: the integral diverges"), "{src}: {}", sym_eval(src));
+    }
+}
+
+/// A pole anywhere in the range is found, however far out or close to another one: its
+/// integral used to come out as a (negative) number.
+#[test]
+fn poles_far_out_or_close_together_are_found() {
+    for (src, at) in [
+        ("int(1/(x-2000000)^2, x, 0, ∞)", "2000000"),
+        ("int(1/(x+3000000)^2, x, -∞, 0)", "-3000000"),
+        ("int(1/(x-2000000)^2, x, -∞, ∞)", "2000000"),
+        ("int(1/(x^2 - 4000000*x + 4000000000000), x, 0, ∞)", "2000000"),
+        ("int(1/(x-1/3)^2, x, 0, 10000000)", "1/3"),
+        ("int(1/((x-3)*(x-5)), x, 0, 100000000)", "3"),
+        ("int(1/(x^2 - 8*x + 15), x, 0, 100000000)", "3"),
+    ] {
+        let r = sym_eval(src);
+        assert!(
+            r.starts_with("error: the integral diverges") && r.ends_with(&format!("x = {at}")),
+            "{src}: {r}"
+        );
+    }
+    // the same shapes with the pole outside keep their exact value
+    assert_eq!(sym_eval("int(1/(x+2000000)^2, x, 0, ∞)"), "1/2000000");
+    assert_eq!(sym_eval("int(1/(x-2)^2, x, 3, ∞)"), "1");
+}
+
+#[test]
+fn a_positive_integrand_never_gives_a_negative_integral() {
+    for g in ["x^2", "(x-7)^2", "(x+1/7)^2", "(x-12345)^2", "x^4", "(x^2-9)^2", "sin(x)^2", "cos(x)^2"] {
+        for (a, b) in [("0", "1"), ("-1", "1"), ("0", "∞"), ("-∞", "∞"), ("1", "20000"), ("-10", "4")] {
+            let src = format!("int(1/{g}, x, {a}, {b})");
+            let r = sym_eval(&src);
+            assert!(r.starts_with("error") || !r.starts_with('-'), "{src}: {r}");
+        }
+    }
+}
+
+#[test]
 fn a_definite_integral_is_never_not_real() {
     assert!(sym_eval("int(sqrt(x), x, -1, 1)").starts_with("error: the integrand is not real"));
     // no pole, but the antiderivative has ln(-1) at the ends: the number instead

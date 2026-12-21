@@ -397,6 +397,8 @@ pub struct Worksheet {
     globals: Rc<Env>,
     /// The region that last defined each variable, by id: the unit a substituted value is shown in.
     definers: std::collections::HashMap<String, String>,
+    /// The two sides of the last line that was a comparison (see [`Interp::compared`]).
+    compared: Option<(crate::value::Quantity, crate::value::Quantity)>,
     /// Each named table's cells as it shows them (`6600 'mm^2`), by name: a choice from it lists them so.
     table_cells: HashMap<String, Vec<Vec<Option<String>>>>,
     /// Spreadsheets carried in the document, read by `importData`.
@@ -415,6 +417,7 @@ impl Worksheet {
             settings,
             globals: Rc::new(Env::new()),
             definers: Default::default(),
+            compared: None,
             table_cells: Default::default(),
             data: Rc::default(),
             plot_steps: budget::MAX_PLOT_STEPS,
@@ -450,6 +453,11 @@ impl Worksheet {
             .with_marked_units(self.settings.marked_units)
             .eval(&mut Scope::new(&env), &expr)?
             .as_num("a unit definition")?;
+        if !q.v.is_finite() || q.v <= 0.0 {
+            return Err(EvalError::new(format!(
+                "a unit must be a positive amount, but {name} is defined as {definition}"
+            )));
+        }
         self.units.define(name, Unit { factor: q.v, dim: q.dim, offset: 0.0 });
         Ok(())
     }
@@ -865,6 +873,7 @@ impl Worksheet {
         let units = std::mem::take(&mut interp.unit_idents);
         let constants = std::mem::take(&mut interp.constant_idents);
         let shadowing = std::mem::take(&mut interp.shadowing);
+        self.compared = interp.compared;
         self.used_units.extend(units);
         self.used_constants.extend(constants);
         self.used_shadowing.extend(shadowing);
@@ -1439,9 +1448,10 @@ impl Worksheet {
     }
 
     /// How much of its limit a check `l op r` uses (see [`Outcome::utilisation`]).
-    fn utilisation(&mut self, l: &Expr, op: quire_ast::CmpOp, r: &Expr) -> Option<f64> {
+    /// Goes by the numbers the check itself compared: its sides are not worked out again.
+    fn utilisation(&self, op: quire_ast::CmpOp) -> Option<f64> {
         use quire_ast::CmpOp;
-        let (Ok(Value::Num(a)), Ok(Value::Num(b))) = (self.eval(l), self.eval(r)) else { return None };
+        let (a, b) = self.compared?;
         if a.dim != b.dim {
             return None;
         }
@@ -1507,11 +1517,11 @@ impl Worksheet {
                 {
                     out.check = Some(q.v != 0.0);
                 }
-                if let Expr::Compare(l, rest) = e
+                if let Expr::Compare(_, rest) = e
                     && out.error.is_none()
-                    && let [(op, r)] = rest.as_slice()
+                    && let [(op, _)] = rest.as_slice()
                 {
-                    out.utilisation = self.utilisation(l, *op, r);
+                    out.utilisation = self.utilisation(*op);
                 }
                 out.value = Some(v);
                 if let (Some(name), Expr::Define { lhs, .. }) = (&out.defines, e)
@@ -2597,6 +2607,40 @@ mod tests {
         assert_eq!(r[2], "1");
         assert_eq!(r[3], "0");
         assert!(r[4].starts_with("cannot compare"));
+    }
+
+    #[test]
+    fn a_unit_is_a_positive_amount() {
+        let mut ws = Worksheet::new(DisplaySettings::default());
+        for bad in ["0 'm", "-2 'kN", "1e300 * 1e300 'm", "inf 'm"] {
+            assert!(ws.define_unit("u", bad).is_err(), "{bad}");
+        }
+        assert!(ws.define_unit("u", "3 'm").is_ok());
+    }
+
+    #[test]
+    fn a_check_works_its_sides_out_once() {
+        // the left side counts how often it runs
+        let line = |id: &str, expr: &str| MathInput {
+            id: id.into(),
+            expr: expr.into(),
+            show: true,
+            display: DisplaySpec::default(),
+            table: None,
+            plot: None,
+            symbolic: false,
+            solve: None,
+            choice: None,
+        };
+        let regions = [
+            line("a", "n := 0"),
+            line("b", "block(n := n + 1, n) <= 4"),
+            line("c", "n"),
+            line("d", "0 < 2 'm"),
+        ];
+        let out = Worksheet::new(DisplaySettings::default()).run(&regions);
+        assert_eq!(out.get(1).and_then(|o| o.utilisation), Some(0.25));
+        assert_eq!(out.get(2).and_then(|o| o.shown.as_deref()), Some("1"));
     }
 
     #[test]

@@ -7,7 +7,7 @@ use quire_units::{Dim, Rational};
 use crate::budget::MAX_ELEMENTS;
 use crate::error::{EvalError, Result, bail, internal};
 use crate::format::{DisplaySettings, describe_dim, format_number};
-use crate::ops::{self, arith, same_dim, uniform};
+use crate::ops::{self, arith, common_dim, same_dim, uniform};
 use crate::value::{Matrix, Quantity, Value};
 
 pub(crate) fn arity(name: &str, args: &[Value], ok: impl Fn(usize) -> bool, expected: &str) -> Result<()> {
@@ -457,17 +457,10 @@ pub(crate) fn vector(name: &str, v: &Value) -> Result<Vector> {
     if m.rows != 1 && m.cols != 1 {
         bail!("{name} needs a vector, not a {}×{} matrix", m.rows, m.cols);
     }
-    let mut dim = None;
-    let mut out = Vec::with_capacity(m.data.len());
-    for x in m.data.iter() {
-        let q = x.as_num(&format!("an element of the {name} vector"))?;
-        match dim {
-            None => dim = Some(q.dim),
-            Some(d) => same_dim(d, q.dim, &format!("{name} a vector that mixes"))?,
-        }
-        out.push(q.v);
-    }
-    Ok((out, dim.unwrap_or(Dim::NONE)))
+    let what = format!("an element of the {name} vector");
+    let q = m.data.iter().map(|x| x.as_num(&what)).collect::<Result<Vec<_>>>()?;
+    let dim = common_dim(&q, &format!("{name} a vector that mixes"))?;
+    Ok((q.iter().map(|q| q.v).collect(), dim))
 }
 
 pub(crate) fn column(values: Vec<f64>, dim: Dim) -> Value {
