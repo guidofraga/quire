@@ -107,6 +107,8 @@ import { installTrace } from "./trace";
 import { installRefs } from "./xref";
 import { setTemplates, TemplatesDialog } from "./TemplatesDialog";
 import { VersionHistory } from "./VersionHistory";
+import { ReviewDialog } from "./ReviewDialog";
+import { markPending, outdated, setReviewOpen } from "./review";
 import { ensureDocId, setHistoryOpen } from "./history";
 import { setShareOpen, ShareDialog } from "./ShareDialog";
 import { ADDRESS_LINK_LIMIT, addressLinkStopped, decodeDoc, docInHash, linkFor, setAddressLinkStopped } from "./share";
@@ -496,7 +498,7 @@ async function settle() {
     ),
   );
   await document.fonts.ready;
-  for (let i = 0; i < 100 && (liveReport.pending() || loadingAssets.size > 0); i++) await sleep(50);
+  for (let i = 0; i < 100 && (liveReport.pending() || loadingAssets.size > 0 || markPending()); i++) await sleep(50);
   // pagination reacts to measured heights and to where tall regions may be split: measure every
   // region here rather than wait for its ResizeObserver (a hidden window's may report late, after
   // the print has begun), until a round of measuring changes nothing
@@ -638,6 +640,7 @@ function openFileMenu(e: MouseEvent) {
       ...(isWeb
         ? []
         : [item("toolbar.file.saveTemplate", "save_template"), item("toolbar.file.versionHistory", "version_history")]),
+      item("toolbar.file.review", "review"),
       null,
       item("toolbar.file.shareLink", "share_link"),
       item("toolbar.file.exportWord", "export_docx"),
@@ -677,6 +680,7 @@ function openInsertMenu(e: MouseEvent) {
       item("toolbar.insert.figures", "insert_figures"),
       item("toolbar.insert.tables", "insert_tables"),
       item("toolbar.insert.checks", "insert_checks"),
+      item("toolbar.insert.revisions", "insert_revisions"),
       null,
       item("toolbar.insert.resultField", "insert_result_field"),
     ],
@@ -931,6 +935,8 @@ function runCommand(id: string) {
       return setTemplates("save");
     case "version_history":
       return isWeb ? undefined : void setHistoryOpen(true);
+    case "review":
+      return void setReviewOpen(true);
     case "recent_clear":
       return clearRecent();
     case "distribute_x":
@@ -967,6 +973,8 @@ function runCommand(id: string) {
       return insertContents("tables");
     case "insert_checks":
       return insertContents("checks");
+    case "insert_revisions":
+      return insertContents("revisions");
     case "toggle_inspector":
       return setState({ inspector: !state.inspector });
     case "region_properties":
@@ -1423,6 +1431,13 @@ export function App() {
                 {t("status.errors", { count: state.report!.errorCount })}
               </button>
             </Show>
+            <Show when={outdated()}>
+              {(role) => (
+                <button class="checks-pill outdated" onClick={() => setReviewOpen(true)} title={t("review.title")}>
+                  {t(`status.outdated.${role()}`)}
+                </button>
+              )}
+            </Show>
             <Show when={checks().length}>
               <button
                 class="checks-pill"
@@ -1524,6 +1539,7 @@ export function App() {
         }}
       />
       <VersionHistory onCopy={openVersionCopy} />
+      <ReviewDialog />
       <TemplatesDialog
         onOpen={async (doc, origin) => {
           if (!(await guardUnsaved())) return false;

@@ -16,6 +16,7 @@ mod memo;
 mod names;
 pub mod notebook;
 mod rename;
+pub mod review;
 mod spreadsheets;
 pub mod templates;
 #[cfg(not(target_arch = "wasm32"))]

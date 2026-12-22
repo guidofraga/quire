@@ -77,6 +77,17 @@ interface DocWords {
   someFailing: string; // {f}, {n}
   table: string;
   row: string; // {n}
+  revisionsTitle: string;
+  rev: string;
+  date: string;
+  description: string;
+  by: string;
+  noRevisions: string;
+  prepared: string;
+  checked: string;
+  approved: string;
+  unsigned: string;
+  changedSince: string;
 }
 
 const DOC_WORDS: Record<string, DocWords> = {
@@ -91,6 +102,17 @@ const DOC_WORDS: Record<string, DocWords> = {
     someFailing: "{f} of {n} failing",
     table: "Table",
     row: "row {n}",
+    revisionsTitle: "Revisions and Signatures",
+    rev: "Rev.",
+    date: "Date",
+    description: "Description", // i18n-ignore
+    by: "By",
+    noRevisions: "No revisions yet.",
+    prepared: "Prepared",
+    checked: "Checked",
+    approved: "Approved",
+    unsigned: "Not signed",
+    changedSince: "Changed since signed",
   },
   pt: {
     checksTitle: "Resumo das verificações",
@@ -103,6 +125,17 @@ const DOC_WORDS: Record<string, DocWords> = {
     someFailing: "{f} de {n} não passam",
     table: "Tabela",
     row: "linha {n}",
+    revisionsTitle: "Revisões e assinaturas",
+    rev: "Rev.",
+    date: "Data",
+    description: "Descrição", // i18n-ignore
+    by: "Por",
+    noRevisions: "Nenhuma revisão ainda.",
+    prepared: "Elaborado",
+    checked: "Verificado",
+    approved: "Aprovado",
+    unsigned: "Não assinado",
+    changedSince: "Alterado desde a assinatura",
   },
   es: {
     checksTitle: "Resumen de comprobaciones",
@@ -115,6 +148,17 @@ const DOC_WORDS: Record<string, DocWords> = {
     someFailing: "{f} de {n} no cumplen",
     table: "Tabla",
     row: "fila {n}",
+    revisionsTitle: "Revisiones y firmas",
+    rev: "Rev.",
+    date: "Fecha",
+    description: "Descripción", // i18n-ignore
+    by: "Por",
+    noRevisions: "Aún no hay revisiones.",
+    prepared: "Elaborado",
+    checked: "Revisado",
+    approved: "Aprobado",
+    unsigned: "Sin firmar",
+    changedSince: "Modificado desde la firma",
   },
 };
 
@@ -123,4 +167,11 @@ export function docWord(key: keyof DocWords, params?: { n?: number; f?: number }
   const lang = (state.doc.meta?.lang as string | undefined) ?? "en";
   const words = DOC_WORDS[lang] ?? DOC_WORDS[lang.split("-")[0]] ?? DOC_WORDS.en;
   return words[key].replace(/\{(n|f)\}/g, (_, k: "n" | "f") => String(params?.[k] ?? ""));
+}
+
+/** `2026-12-22` as the document's language writes it: 22/12/2026 in Portuguese and Spanish. */
+export function writtenDate(iso: string | undefined): string {
+  const lang = ((state.doc.meta?.lang as string | undefined) ?? "en").split("-")[0];
+  const [y, m, d, more] = (iso ?? "").split("-");
+  return d && more === undefined && (lang === "pt" || lang === "es") ? `${d}/${m}/${y}` : (iso ?? "");
 }

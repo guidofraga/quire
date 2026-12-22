@@ -25,12 +25,13 @@ const when = (v: Version) => formatDate(v.time, { dateStyle: "medium", timeStyle
 
 function Dialog(props: { onCopy: (doc: Doc) => Promise<boolean> }) {
   commitEditing();
+  const asked = historyOpen();
   const path = state.path;
   const id = state.doc.meta?.id;
   const now = structuredClone(unwrap(state.doc));
   const close = () => setHistoryOpen(false);
   const [versions, { refetch }] = createResource(async () => (path && id ? api.listVersions(path, id) : []));
-  const [picked, setPicked] = createSignal<string | null>(null);
+  const [picked, setPicked] = createSignal<string | null>(asked === true ? null : asked || null);
   const [naming, setNaming] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const kept = () => (versions.error ? [] : (versions.latest ?? [])) as Version[];

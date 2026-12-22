@@ -138,7 +138,10 @@ export function describeRegion(id: string): string {
       return title ? t("describe.areaNamed", { title, state: open }) : t("describe.area", { state: open });
     }
     case "toc":
-      return String(r.title ?? t(r.of === "checks" ? "describe.checks" : "describe.contents"));
+      return String(
+        r.title ??
+          t(r.of === "checks" ? "describe.checks" : r.of === "revisions" ? "describe.revisions" : "describe.contents"),
+      );
     case "solve":
       return solveWords(id);
     case "choice":

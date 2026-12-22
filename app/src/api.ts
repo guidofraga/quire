@@ -69,7 +69,7 @@ export const api = {
   nameVersion: (path: string, id: string, key: string, name: string) =>
     call<null>("name_version", { path, id, key, name }),
   /** Keep the document as it is now, before something that changes a lot of it. */
-  keepVersion: (path: string, doc: Doc, reason: "restore" | "delete") =>
+  keepVersion: (path: string, doc: Doc, reason: "restore" | "delete" | "revision") =>
     call<null>("keep_version", { path, doc, reason }),
   /** How the file is now (to tell whether it changed outside Quire); the web has no files. */
   fileStamp: (path: string) => (isWeb ? Promise.resolve(null) : call<string | null>("file_stamp", { path })),
@@ -79,6 +79,8 @@ export const api = {
   complete: (doc: Doc, regionId: string, prefix: string) => call<Completion[]>("complete", { doc, regionId, prefix }),
   /** What changes when `from`, defined by region `regionId`, is called `to` everywhere it is used. */
   rename: (doc: Doc, regionId: string, from: string, to: string) => call<Rename>("rename", { doc, regionId, from, to }),
+  /** A mark of what the document says, the same until it says something else (review.ts). */
+  contentMark: (doc: Doc) => call<string>("content_mark", { doc }),
   /** What can go where a unit is being typed (`20 C|`), best first: a fuzzy search of the units. */
   completeUnits: (doc: Doc, regionId: string, query: string) =>
     call<Completion[]>("complete_units", { doc, regionId, query }),
@@ -150,7 +152,7 @@ export interface Version {
   key: string;
   /** Milliseconds since 1970. */
   time: number;
-  reason: "save" | "autosave" | "restore" | "delete";
+  reason: "save" | "autosave" | "restore" | "delete" | "revision";
   name: string | null;
 }
 

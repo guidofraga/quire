@@ -406,6 +406,12 @@ fn rename(doc: Json, region_id: String, from: String, to: String) -> CmdResult<q
     quire_service::rename(&doc, &region_id, &from, &to).map_err(err)
 }
 
+/// A mark of what the document says, which a signature keeps to tell whether it changed since.
+#[tauri::command(async)]
+fn content_mark(doc: Json) -> CmdResult<String> {
+    quire_service::review::content_mark(&doc).map_err(err)
+}
+
 /// What can go where a unit is being typed (`20 C|`), best first.
 #[tauri::command(async)]
 fn complete_units(doc: Json, region_id: String, query: String) -> CmdResult<Vec<quire_service::Completion>> {
@@ -691,6 +697,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &item(app, &l, "save_as", Some("CmdOrCtrl+Shift+S"))?,
             &item(app, &l, "save_template", None)?,
             &item(app, &l, "version_history", None)?,
+            &item(app, &l, "review", None)?,
             &sep()?,
             &item(app, &l, "export_pdf", Some("CmdOrCtrl+E"))?,
             &item(app, &l, "export_docx", None)?,
@@ -757,6 +764,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &item(app, &l, "insert_figures", None)?,
             &item(app, &l, "insert_tables", None)?,
             &item(app, &l, "insert_checks", None)?,
+            &item(app, &l, "insert_revisions", None)?,
             &sep()?,
             &item(app, &l, "insert_ref", Some("CmdOrCtrl+Shift+R"))?,
             &item(app, &l, "insert_result_field", None)?,
@@ -1086,6 +1094,7 @@ fn main() {
             complete,
             complete_units,
             rename,
+            content_mark,
             show_in,
             open_json,
             store_json,

@@ -5,7 +5,8 @@ import { unwrap } from "solid-js/store";
 import { api, isWeb } from "./api";
 import { onBeforeDelete, setState, state } from "./store";
 
-export const [historyOpen, setHistoryOpen] = createSignal(false);
+/** Whether the dialog is open; the key of a version opens it on that one. */
+export const [historyOpen, setHistoryOpen] = createSignal<boolean | string>(false);
 
 /**
  * The document's id (`meta.id`), which its versions are kept by: given at its first save, and
