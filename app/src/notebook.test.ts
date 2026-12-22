@@ -33,7 +33,7 @@ const api = vi.hoisted(() => ({
   ),
   notebook: vi.fn((_op: string, _args: Record<string, unknown>): Promise<unknown> => Promise.resolve(null)),
 }));
-vi.mock("./api", () => ({ api, DOC_EXT: "quirez" }));
+vi.mock("./api", () => ({ api, DOC_EXT: "quirez", isWeb: false }));
 
 const book = (path: string) =>
   setNb("book", {
@@ -153,7 +153,7 @@ describe("trashing a note", () => {
     await trashItem(rel);
     expect(state.dirty).toBe(true);
     await vi.waitFor(() =>
-      expect(api.save).toHaveBeenCalledWith("/nb/Syllabus.quire", expect.anything(), "/nb/Syllabus.quire", null),
+      expect(api.save).toHaveBeenCalledWith("/nb/Syllabus.quire", expect.anything(), "/nb/Syllabus.quire", null, true),
     );
     expect(state.dirty).toBe(true);
     write.answer(0, saved);

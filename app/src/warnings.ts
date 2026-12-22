@@ -28,6 +28,7 @@ const RULES: Rule[] = [
   rule(/^(.+) could not be read and was not copied: (.+)$/s, "warn.notCopiedUnreadable", "name", "error"),
   rule(/^(.+) could not be copied: (.+)$/s, "warn.notCopied", "name", "error"),
   rule(/^the reference results could not be copied: (.+)$/s, "warn.referenceNotCopied", "error"),
+  rule(/^the version history could not be kept: (.+)$/s, "warn.historyNotKept", "error"),
   rule(
     /^region at top=(.+): <(.+)> is not supported and is kept as a placeholder$/s,
     "warn.placeholder",

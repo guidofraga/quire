@@ -84,8 +84,8 @@ test("the dark page is dark on screen only, and passes axe", async ({ page }) =>
   await audit(page, "dark page", ".viewport", ".page-hf");
   // a browser's own Print
   await page.emulateMedia({ media: "print" });
-  expect(await paper()).toBe("rgb(255, 255, 255)");
+  await expect.poll(paper).toBe("rgb(255, 255, 255)");
   // the light theme keeps paper white whatever the setting
   await page.emulateMedia({ colorScheme: "light" });
-  expect(await paper()).toBe("rgb(255, 255, 255)");
+  await expect.poll(paper).toBe("rgb(255, 255, 255)");
 });

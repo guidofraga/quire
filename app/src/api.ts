@@ -59,8 +59,18 @@ export const api = {
    * Save. `expect` is the stamp last seen of the file: if it is different now, someone else
    * changed it, nothing is written and the answer says `conflict`. `null` writes without asking.
    */
-  save: (path: string, doc: Doc, from: string | null, expect: string | null = null) =>
-    call<Saved>("save_document", { path, doc, from, expect }),
+  save: (path: string, doc: Doc, from: string | null, expect: string | null = null, autosave = false) =>
+    call<Saved>("save_document", { path, doc, from, expect, autosave }),
+  /** Version history (history.ts): the versions of the document `id` saved at `path`, newest first. */
+  listVersions: (path: string, id: string) => call<Version[]>("list_versions", { path, id }),
+  /** A version's document, and the results it showed then by region. */
+  openVersion: (path: string, id: string, key: string) =>
+    call<{ doc: Doc; results: Record<string, string> }>("open_version", { path, id, key }),
+  nameVersion: (path: string, id: string, key: string, name: string) =>
+    call<null>("name_version", { path, id, key, name }),
+  /** Keep the document as it is now, before something that changes a lot of it. */
+  keepVersion: (path: string, doc: Doc, reason: "restore" | "delete") =>
+    call<null>("keep_version", { path, doc, reason }),
   /** How the file is now (to tell whether it changed outside Quire); the web has no files. */
   fileStamp: (path: string) => (isWeb ? Promise.resolve(null) : call<string | null>("file_stamp", { path })),
   djotHtml: (src: string) => call<string>("djot_html", { src }),
@@ -134,6 +144,14 @@ export interface Opened {
   doc: Doc;
   stamp: string | null;
   warnings: string[];
+}
+
+export interface Version {
+  key: string;
+  /** Milliseconds since 1970. */
+  time: number;
+  reason: "save" | "autosave" | "restore" | "delete";
+  name: string | null;
 }
 
 export interface Saved {

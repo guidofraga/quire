@@ -106,6 +106,8 @@ import { DiskNotices } from "./DiskDialogs";
 import { installTrace } from "./trace";
 import { installRefs } from "./xref";
 import { setTemplates, TemplatesDialog } from "./TemplatesDialog";
+import { VersionHistory } from "./VersionHistory";
+import { ensureDocId, setHistoryOpen } from "./history";
 import { setShareOpen, ShareDialog } from "./ShareDialog";
 import { ADDRESS_LINK_LIMIT, addressLinkStopped, decodeDoc, docInHash, linkFor, setAddressLinkStopped } from "./share";
 import { addRecent, clearRecent, forgetRecent, recentList, syncRecent } from "./recent";
@@ -256,6 +258,17 @@ function openCopy(doc: Doc, file: string) {
   adoptPath(null);
 }
 
+/** An older version, beside the document it is of: untitled, with no history of its own yet. */
+async function openVersionCopy(doc: Doc): Promise<boolean> {
+  if (!(await guardUnsaved())) return false;
+  // its images come from the file until it is saved
+  const origin = state.path;
+  delete doc.meta?.id;
+  loadDoc(doc, null, origin);
+  adoptPath(null);
+  return true;
+}
+
 function openImported(doc: Doc, file: string) {
   const name = file.split(/[\\/]/).pop() ?? "";
   loadDoc({ ...doc, meta: { ...doc.meta, title: name.replace(/\.sm$/i, "") } }, null);
@@ -327,6 +340,7 @@ async function save(as = false) {
   }
   // Save As from a note: the note itself keeps what was typed up to now
   if (nb.current) await flushBeforeLeaving();
+  ensureDocId();
   const rev = state.rev;
   const loaded = loadCount();
   try {
@@ -621,7 +635,9 @@ function openFileMenu(e: MouseEvent) {
       item("toolbar.file.newFromTemplate", "new_from_template"),
       item("toolbar.file.open", "open", `${k}O`),
       item(isWeb ? "toolbar.file.saveDownload" : "toolbar.file.save", "save", `${k}S`),
-      ...(isWeb ? [] : [item("toolbar.file.saveTemplate", "save_template")]),
+      ...(isWeb
+        ? []
+        : [item("toolbar.file.saveTemplate", "save_template"), item("toolbar.file.versionHistory", "version_history")]),
       null,
       item("toolbar.file.shareLink", "share_link"),
       item("toolbar.file.exportWord", "export_docx"),
@@ -913,6 +929,8 @@ function runCommand(id: string) {
     case "save_template":
       commitEditing();
       return setTemplates("save");
+    case "version_history":
+      return isWeb ? undefined : void setHistoryOpen(true);
     case "recent_clear":
       return clearRecent();
     case "distribute_x":
@@ -1505,6 +1523,7 @@ export function App() {
           return true;
         }}
       />
+      <VersionHistory onCopy={openVersionCopy} />
       <TemplatesDialog
         onOpen={async (doc, origin) => {
           if (!(await guardUnsaved())) return false;

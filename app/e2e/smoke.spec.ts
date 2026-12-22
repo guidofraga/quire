@@ -286,7 +286,9 @@ test("a region this version can't read shows as a placeholder and is saved back 
     await expect(regions(page).last()).toContainText(/=6$/);
     await page.keyboard.press("ControlOrMeta+s");
     await expect(page.locator(".toast")).toHaveText("Saved Odd");
-    expect(readFileSync(join(bundle, "document.json"), "utf8")).toBe(original);
+    const saved = readFileSync(join(bundle, "document.json"), "utf8");
+    // the first save gives the document the id its versions are kept by; nothing else is new
+    expect(saved.replace(/,\s*"id": "[0-9a-f-]{36}"|"id": "[0-9a-f-]{36}",\s*/, "")).toBe(original);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

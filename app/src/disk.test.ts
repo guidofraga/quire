@@ -19,7 +19,7 @@ describe("saving a file that may have changed on disk", () => {
     rememberStamp("/a.quirez", "s1");
     api.save.mockResolvedValueOnce(ok("s2"));
     expect(await saveChecked("/a.quirez", doc, "/a.quirez")).toBe("saved");
-    expect(api.save).toHaveBeenCalledWith("/a.quirez", doc, "/a.quirez", "s1");
+    expect(api.save).toHaveBeenCalledWith("/a.quirez", doc, "/a.quirez", "s1", false);
     expect(seenStamp("/a.quirez")).toBe("s2");
   });
 

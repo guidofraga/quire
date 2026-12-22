@@ -54,6 +54,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("save", "Save"),
     ("save_as", "Save As…"),
     ("save_template", "Save as Template…"),
+    ("version_history", "Version History…"),
     ("export_pdf", "Export as PDF…"),
     ("export_docx", "Export as Word…"),
     ("share_link", "Share Link…"),

@@ -77,7 +77,7 @@ A document can also travel in a link: `https://guidofraga.github.io/quire/app/#d
     "title": "Calculation Report",     // or { "pt": "...", "en": "..." }
     "authors": ["A. Engineer"],
     "company": "Example Engineering", // feeds {company} in headers/footers
-    "id": "6f1c2b0e-3d4a-4b8e-9a51-2c7d8e0f4a13",
+    "id": "6f1c2b0e-3d4a-4b8e-9a51-2c7d8e0f4a13",   // random, given at the first save; the app keeps the version history by it
     "lang": "pt-BR"                    // BCP-47; drives decimal separator, caption words
   },
   "settings": {

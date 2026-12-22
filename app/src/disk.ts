@@ -117,14 +117,15 @@ export async function saveChecked(
   doc: Parameters<typeof api.save>[1],
   from: string | null,
   check = true,
+  autosave = false,
 ): Promise<SaveOutcome> {
-  let res = await api.save(path, doc, from, check ? seenStamp(path) : null);
+  let res = await api.save(path, doc, from, check ? seenStamp(path) : null, autosave);
   if (res.conflict) {
     const choice = await askConflict(baseName(path));
     if (choice === "theirs") return "theirs";
     if (choice === "copy") return "copy";
     if (choice === "cancel") return "cancelled";
-    res = await api.save(path, doc, from, null);
+    res = await api.save(path, doc, from, null, autosave);
   }
   rememberStamp(path, res.stamp);
   reportNotes("saved", baseName(path), res.warnings);

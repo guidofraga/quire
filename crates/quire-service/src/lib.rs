@@ -10,6 +10,8 @@ pub mod cases;
 mod docx;
 pub mod engine;
 mod fields;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod history;
 mod memo;
 mod names;
 pub mod notebook;
@@ -2230,16 +2232,21 @@ pub fn checked_asset(src: &str) -> Result<&str> {
     if ok { Ok(src) } else { Err(ServiceError(format!("not a bundle asset: {src}"))) }
 }
 
+/// The bytes of image `src` (a [`checked_asset`]): staged, or in the document at `bundle`.
+fn asset_bytes(bundle: &Path, src: &str) -> Result<Vec<u8>> {
+    match assets::staged(src) {
+        Some(b) => Ok(b),
+        None if quire_doc::is_single_file(bundle) => quire_doc::read_entry(bundle, src)?
+            .ok_or_else(|| ServiceError(format!("{src} is missing from {}", bundle.display()))),
+        None => read_bundle_asset(bundle, src),
+    }
+}
+
 /// An image asset as a `data:` URL (images are few; this avoids exposing the filesystem).
 pub fn read_asset(bundle: &Path, src: &str) -> Result<String> {
     let src = checked_asset(src)?;
     let mime = assets::mime(src).ok_or_else(|| ServiceError(format!("{src} is not an image")))?;
-    let bytes = match assets::staged(src) {
-        Some(b) => b,
-        None if quire_doc::is_single_file(bundle) => quire_doc::read_entry(bundle, src)?
-            .ok_or_else(|| ServiceError(format!("{src} is missing from {}", bundle.display())))?,
-        None => read_bundle_asset(bundle, src)?,
-    };
+    let bytes = asset_bytes(bundle, src)?;
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 

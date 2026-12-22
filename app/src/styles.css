@@ -3359,6 +3359,190 @@ button.insp-stat:hover {
   }
 }
 
+/* File ▸ Version History… */
+.settings.history {
+  width: min(860px, calc(100vw - 32px));
+  height: min(600px, calc(100vh - 120px));
+}
+
+.history-empty {
+  margin: auto;
+  padding: 24px;
+  max-width: 340px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.history-panes {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(170px, 230px) 1fr;
+}
+
+.history-list {
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+  list-style: none;
+  border-right: 1px solid var(--chrome-border);
+}
+
+.history-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.history-item:hover {
+  background: var(--button-hover);
+}
+
+.history-item[aria-current] {
+  background: var(--accent);
+  color: #fff;
+}
+
+.history-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.history-why {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.history-item[aria-current] .history-why {
+  color: inherit;
+}
+
+.history-changes {
+  overflow-y: auto;
+  padding: 12px 16px;
+}
+
+.history-changes[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.history-changes h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.history-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--chrome-border);
+}
+
+.history-gap {
+  flex: 1;
+}
+
+.history-name-input {
+  width: 220px;
+}
+
+/* what differs between two states of a document (Differences.tsx) */
+.diff-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diff-list li + li {
+  border-top: 1px solid var(--chrome-border);
+}
+
+.diff-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+button.diff-row:hover {
+  background: var(--button-hover);
+}
+
+.diff-kind {
+  flex: 0 0 66px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.diff-body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.diff-math {
+  font-size: 15px;
+}
+
+.diff-before {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.diff-before .diff-math {
+  font-size: 13px;
+}
+
+.diff-values {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 6px;
+  max-width: 45%;
+}
+
+.diff-old {
+  color: var(--muted);
+}
+
+.diff-new {
+  font-weight: 600;
+}
+
+.diff-new.fail {
+  color: var(--error-ink);
+}
+
+/* the dialog is dark in the dark theme, unlike the paper the units' colour is for */
+@media (prefers-color-scheme: dark) {
+  .diff-math {
+    --unit: var(--unit-chrome);
+  }
+}
+
+.diff-note {
+  margin: 10px 6px;
+  color: var(--muted);
+}
+
 /* File ▸ Share Link… */
 .share {
   width: min(520px, calc(100vw - 32px));

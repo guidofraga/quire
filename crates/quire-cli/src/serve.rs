@@ -15,6 +15,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use quire_service::history;
 use serde_json::{Value as Json, json};
 
 const MAX_BODY: usize = 64 << 20;
@@ -71,6 +72,12 @@ fn templates_dir() -> std::path::PathBuf {
         .map_or_else(|| std::env::temp_dir().join("quire-dev-templates"), Into::into)
 }
 
+/// Version history while developing in a browser: `$QUIRE_HISTORY`, or a scratch folder.
+fn history_dir() -> std::path::PathBuf {
+    std::env::var_os("QUIRE_HISTORY")
+        .map_or_else(|| std::env::temp_dir().join("quire-dev-history"), Into::into)
+}
+
 fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
     let err = |e: quire_service::ServiceError| e.0;
     match command {
@@ -87,9 +94,33 @@ fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
             let doc = body.get("doc").ok_or("missing \"doc\"")?;
             let from = body.get("from").and_then(Json::as_str).map(Path::new);
             let expect = body.get("expect").and_then(Json::as_str);
-            let saved =
-                quire_service::save_checked(Path::new(arg(body, "path")?), doc, from, expect).map_err(err)?;
+            let path = Path::new(arg(body, "path")?);
+            let mut saved = quire_service::save_checked(path, doc, from, expect).map_err(err)?;
+            if !saved.conflict {
+                let auto = body.get("autosave").and_then(Json::as_bool).unwrap_or_default();
+                saved.warnings.extend(history::record_saved(&history_dir(), path, doc, auto));
+            }
             serde_json::to_value(saved).map_err(|e| e.to_string())
+        }
+        "list_versions" => {
+            let found = history::list(&history_dir(), arg(body, "id")?, Path::new(arg(body, "path")?));
+            serde_json::to_value(found).map_err(|e| e.to_string())
+        }
+        "open_version" => serde_json::to_value(
+            history::open(&history_dir(), arg(body, "id")?, arg(body, "key")?).map_err(err)?,
+        )
+        .map_err(|e| e.to_string()),
+        "name_version" => {
+            history::name(&history_dir(), arg(body, "id")?, arg(body, "key")?, arg(body, "name")?)
+                .map_err(err)?;
+            Ok(Json::Null)
+        }
+        "keep_version" => {
+            let doc = body.get("doc").ok_or("missing \"doc\"")?;
+            let reason = body.get("reason").cloned().ok_or("missing \"reason\"")?;
+            let reason = serde_json::from_value(reason).map_err(|e| e.to_string())?;
+            history::record(&history_dir(), Path::new(arg(body, "path")?), doc, reason).map_err(err)?;
+            Ok(Json::Null)
         }
         "file_stamp" => {
             Ok(quire_service::file_stamp(Path::new(arg(body, "path")?)).map_or(Json::Null, Json::String))
