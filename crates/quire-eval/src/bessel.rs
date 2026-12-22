@@ -38,28 +38,34 @@ fn j_all(x: f64, m: usize) -> Result<Vec<f64>> {
     // has shrunk to nothing by the time the recurrence comes down to them
     let start = ((top + 40.0 + 4.0 * top.sqrt()) as usize + 1) & !1;
     crate::budget::charge(start as u64, 16)?;
-    let mut j = vec![0.0_f64; start + 2];
-    // j[start + 1] = 0, j[start] = tiny
-    if let Some(v) = j.get_mut(start) {
-        *v = 1e-300;
+    let mut j = vec![0.0_f64; start + 1];
+    // J_{start+1} = 0, J_start = tiny, and down from there: J_{k-1} = 2k/x J_k - J_{k+1}
+    let (mut above, mut here) = (0.0_f64, 1e-300_f64);
+    if let Some(v) = j.last_mut() {
+        *v = here;
     }
-    let mut k = start;
-    while k > 0 {
-        let next =
-            2.0 * k as f64 / x * j.get(k).copied().unwrap_or(0.0) - j.get(k + 1).copied().unwrap_or(0.0);
+    for k in (1..=start).rev() {
+        let next = 2.0 * k as f64 / x * here - above;
+        (above, here) = (here, next);
         if let Some(slot) = j.get_mut(k - 1) {
             *slot = next;
         }
         // the values grow as the recurrence comes down: scale before they overflow
         if next.abs() > 1e250 {
             j.iter_mut().for_each(|v| *v *= 1e-250);
+            (above, here) = (above * 1e-250, here * 1e-250);
         }
-        k -= 1;
     }
     // 1 = J₀ + 2(J₂ + J₄ + …)
-    let norm =
-        j.first().copied().unwrap_or(1.0) + 2.0 * j.iter().skip(2).step_by(2).take(start / 2).sum::<f64>();
-    Ok(j.iter().take(m.max(start) + 1).map(|v| v / norm).collect())
+    let mut even = 0.0;
+    for v in j.iter().skip(2).step_by(2) {
+        even += v;
+    }
+    let norm = here + 2.0 * even;
+    for v in &mut j {
+        *v /= norm;
+    }
+    Ok(j)
 }
 
 /// `besselJ(n, x)`.
