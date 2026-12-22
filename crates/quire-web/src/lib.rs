@@ -39,6 +39,11 @@ pub fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
             quire_service::complete(doc()?, arg(body, "regionId")?, arg(body, "prefix")?).map_err(err)?,
         )
         .map_err(|e| e.to_string()),
+        "rename" => serde_json::to_value(
+            quire_service::rename(doc()?, arg(body, "regionId")?, arg(body, "from")?, arg(body, "to")?)
+                .map_err(err)?,
+        )
+        .map_err(|e| e.to_string()),
         "complete_units" => serde_json::to_value(
             quire_service::complete_units(doc()?, arg(body, "regionId")?, arg(body, "query")?)
                 .map_err(err)?,

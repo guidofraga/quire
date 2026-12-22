@@ -7,6 +7,7 @@ import { checks, failing } from "./checks";
 import { setResultDisplay } from "./actions";
 import { displayLabel, documentDisplay, ownDisplay, RESULT_DISPLAYS, type ResultDisplay } from "./resultDisplay";
 import { commitEditing, layout, localized, state, updateRegion, withLocalized } from "./store";
+import { renamed } from "./rename";
 import { DEFAULT_SIZE, PlotFields } from "./Plot";
 import { DEFAULT_SIZE_3D, Plot3DFields } from "./Plot3D";
 import { type Key, t } from "./i18n";
@@ -41,6 +42,13 @@ export function Text(props: {
       onChange={(e) => props.onCommit(e.currentTarget.value.trim())}
     />
   );
+}
+
+/** Give a table or a choice another name, and offer it to what reads it by the old one. */
+function rename(id: string, name: string) {
+  const before = layout().byId.get(id)?.region.name as string | undefined;
+  updateRegion(id, { name: name || undefined });
+  void renamed(id, before?.trim(), name);
 }
 
 export function Num(props: {
@@ -167,7 +175,7 @@ function ChoiceFields(props: { r: Region }) {
   return (
     <>
       <Field label={t("inspector.name")}>
-        <Text value={props.r.name as string | undefined} mono onCommit={(v) => updateRegion(id(), { name: v })} />
+        <Text value={props.r.name as string | undefined} mono onCommit={(v) => rename(id(), v)} />
       </Field>
       <Field label={t("inspector.optionsFrom")}>
         <Select<"table" | "list">
@@ -643,7 +651,7 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
                     value={r().name as string | undefined}
                     mono
                     placeholder={t("inspector.none")}
-                    onCommit={(v) => updateRegion(r().id, { name: v.trim() || undefined })}
+                    onCommit={(v) => rename(r().id, v)}
                   />
                 </Field>
                 <Check

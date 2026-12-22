@@ -10,7 +10,8 @@ enum Tok {
     Sym(&'static str),
 }
 
-fn tokenize(src: &str) -> Result<Vec<Tok>> {
+/// The tokens of `src`, each with the character it starts at.
+fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>> {
     let chars: Vec<char> = src.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -18,6 +19,7 @@ fn tokenize(src: &str) -> Result<Vec<Tok>> {
         ["<>", "<=", ">=", "!=", "==", "+", "-", "*", "/", "^", "&", "%", "=", "<", ">", "(", ")", ":"];
     'outer: while i < chars.len() {
         let Some(&c) = chars.get(i) else { break };
+        let at = i;
         if c.is_whitespace() {
             i += 1;
             continue;
@@ -39,7 +41,7 @@ fn tokenize(src: &str) -> Result<Vec<Tok>> {
                     }
                 }
             }
-            out.push(Tok::Num(chars.get(start..i).unwrap_or(&[]).iter().collect()));
+            out.push((Tok::Num(chars.get(start..i).unwrap_or(&[]).iter().collect()), at));
             continue;
         }
         if c.is_alphabetic() || c == '_' || c == '$' || c == '°' {
@@ -54,7 +56,7 @@ fn tokenize(src: &str) -> Result<Vec<Tok>> {
                     break;
                 }
             }
-            out.push(Tok::Name(chars.get(start..i).unwrap_or(&[]).iter().collect()));
+            out.push((Tok::Name(chars.get(start..i).unwrap_or(&[]).iter().collect()), at));
             continue;
         }
         if c == '"' {
@@ -77,16 +79,16 @@ fn tokenize(src: &str) -> Result<Vec<Tok>> {
                     }
                 }
             }
-            out.push(Tok::Str(s));
+            out.push((Tok::Str(s), at));
             continue;
         }
         if c == ',' || c == ';' {
-            out.push(Tok::Sym(","));
+            out.push((Tok::Sym(","), at));
             i += 1;
             continue;
         }
         if c == '!' && !matches!(chars.get(i + 1), Some('=')) {
-            out.push(Tok::Sym("!"));
+            out.push((Tok::Sym("!"), at));
             i += 1;
             continue;
         }
@@ -99,7 +101,7 @@ fn tokenize(src: &str) -> Result<Vec<Tok>> {
                     "==" => "=",
                     other => other,
                 };
-                out.push(Tok::Sym(canon));
+                out.push((Tok::Sym(canon), at));
                 i += s.chars().count();
                 continue 'outer;
             }
@@ -113,7 +115,7 @@ fn tokenize(src: &str) -> Result<Vec<Tok>> {
             '−' => "-",
             _ => bail!("unexpected character '{c}' in the formula"),
         };
-        out.push(Tok::Sym(canon));
+        out.push((Tok::Sym(canon), at));
         i += 1;
     }
     Ok(out)
@@ -155,6 +157,9 @@ struct Parser<'a> {
     quote: bool,
     /// Brackets, signs and exponents open around the token being read.
     nest: usize,
+    /// The tokens read as names of the worksheet: a variable, another table, or a function
+    /// with its number of arguments.
+    names: Vec<(usize, Option<usize>)>,
 }
 
 /// The operators and brackets a formula may nest: as deep as the worksheet's own expressions.
@@ -308,7 +313,12 @@ impl Parser<'_> {
         if let Tok::Name(name) = &tok
             && self.eat("(")
         {
-            return self.arguments(name.clone());
+            let at = self.i - 2;
+            let call = self.arguments(name.clone())?;
+            if let F::Call(_, args) = &call.0 {
+                self.names.push((at, Some(args.len())));
+            }
+            return Ok(call);
         }
         self.leaf(tok).map(|f| (f, 1))
     }
@@ -366,7 +376,9 @@ impl Parser<'_> {
             }
             Tok::Str(s) => Ok(F::Str(s)),
             Tok::Name(name) => {
+                let at = self.i - 1;
                 if self.eat("!") {
+                    self.names.push((at, None));
                     let Some(Tok::Name(r)) = self.peek().cloned() else {
                         bail!("expected a cell after {name}!")
                     };
@@ -388,6 +400,7 @@ impl Parser<'_> {
                         return Ok(F::Cell(at.0, at.1));
                     }
                 }
+                self.names.push((at, None));
                 Ok(F::Quire(Expr::Ident(name)))
             }
             Tok::Sym(s) => bail!("unexpected '{s}' in the formula"),
@@ -408,16 +421,55 @@ impl Parser<'_> {
 /// `quote`: a unit name after a number is the unit whatever variables are defined (`10 m` is
 /// `10 'm`), as in every document but an SMath one, where a bare name is never a unit.
 pub(super) fn parse_formula(src: &str, size: (usize, usize), units: &UnitRegistry, quote: bool) -> Result<F> {
-    let toks = tokenize(src)?;
+    let toks = tokenize(src)?.into_iter().map(|(t, _)| t).collect();
+    read(toks, size, units, quote).map(|(f, _)| f)
+}
+
+/// A name of the worksheet in a formula.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormulaName {
+    pub name: String,
+    /// Where it is written, in bytes of the formula.
+    pub at: std::ops::Range<usize>,
+    /// The number of arguments, for a function.
+    pub arity: Option<usize>,
+}
+
+/// The names of the worksheet that a table's formula (without its `=`) reads: variables, other
+/// tables and functions, but not the table's own cells, units after numbers, or the
+/// spreadsheet's words. `size` is the table's rows and columns. `None` when it can't be read.
+pub fn formula_names(src: &str, size: (usize, usize), units: &UnitRegistry) -> Option<Vec<FormulaName>> {
+    let tokens = tokenize(src).ok()?;
+    let toks: Vec<Tok> = tokens.iter().map(|(t, _)| t.clone()).collect();
+    let (_, mut names) = read(toks, size, units, false).ok()?;
+    names.sort_unstable();
+    let starts: Vec<usize> = src.char_indices().map(|(at, _)| at).collect();
+    let mut out = Vec::new();
+    for (i, arity) in names {
+        let (Tok::Name(name), pos) = tokens.get(i)? else { continue };
+        let start = *starts.get(*pos)?;
+        out.push(FormulaName { name: name.clone(), at: start..start + name.len(), arity });
+    }
+    Some(out)
+}
+
+/// The formula `toks` spell, and which of them are names of the worksheet.
+#[allow(clippy::type_complexity)]
+fn read(
+    toks: Vec<Tok>,
+    size: (usize, usize),
+    units: &UnitRegistry,
+    quote: bool,
+) -> Result<(F, Vec<(usize, Option<usize>)>)> {
     if toks.is_empty() {
         bail!("the formula is empty");
     }
-    let mut p = Parser { toks, i: 0, size, units, quote, nest: 0 };
+    let mut p = Parser { toks, i: 0, size, units, quote, nest: 0, names: Vec::new() };
     let (f, _) = p.compare()?;
     if p.i < p.toks.len() {
         bail!("unexpected text after the formula");
     }
-    Ok(f)
+    Ok((f, p.names))
 }
 
 /// Units written in a formula, for showing its result in them.

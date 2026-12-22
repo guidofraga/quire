@@ -17,6 +17,7 @@ import { focusPlot3d } from "./Plot3D";
 import { Sheet } from "./Sheet";
 import { welcomeOpen } from "./Welcome";
 import { BlankHint } from "./BlankHint";
+import { RenameHint } from "./RenameHint";
 import { type Fitted, refit } from "./pageFit";
 import { phone } from "./phone";
 import { openValueSheet } from "./ValueSheet";
@@ -1224,6 +1225,7 @@ export function Canvas() {
           />
           <BlankHint at={caretScene()!} />
         </Show>
+        <RenameHint />
         <textarea
           ref={(el) => (sink = sinkEl = el)}
           class="key-sink"

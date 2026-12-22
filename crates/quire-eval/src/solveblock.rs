@@ -155,6 +155,11 @@ pub(crate) fn relations(line: usize, e: &Expr) -> Result<Vec<Relation>> {
 /// A constraint's text, written in the lines of a solve block: a lone `=` is the equation
 /// sign there (`x + y = 2` reads as `x + y == 2`).
 pub fn constraint_text(text: &str) -> String {
+    with_equation_sign(text, "==")
+}
+
+/// `text` with each lone `=` written as `sign`.
+pub(crate) fn with_equation_sign(text: &str, sign: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len() + 2);
     for (i, &c) in chars.iter().enumerate() {
@@ -165,9 +170,10 @@ pub fn constraint_text(text: &str) -> String {
             && after != Some('=')
             // `::=` and `≡` never appear in a constraint; `=` at the end shows a value elsewhere
             && i + 1 < chars.len();
-        out.push(c);
         if lone {
-            out.push('=');
+            out.push_str(sign);
+        } else {
+            out.push(c);
         }
     }
     out

@@ -13,6 +13,7 @@ mod fields;
 mod memo;
 mod names;
 pub mod notebook;
+mod rename;
 mod spreadsheets;
 pub mod templates;
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,6 +38,7 @@ use serde_json::{Value as Json, json};
 
 pub use docx::DocxOptions;
 pub use names::{upgrade_document, upgrade_names};
+pub use rename::{Rename, RenameEdit, Taken, rename};
 pub use text::{inline_math, render_djot, render_djot_editable, render_djot_with_math};
 pub use unit_search::{complete_units, show_in};
 

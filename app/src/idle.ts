@@ -4,9 +4,10 @@
 // been written, and the first document is open. Only
 // development builds expose it (`window.__quire.idle`).
 import { notebookBusy } from "./notebook";
+import { renamePending } from "./rename";
 import { isTyping } from "./store";
 
-const sources: (() => boolean)[] = [() => isTyping(), () => notebookBusy()];
+const sources: (() => boolean)[] = [() => isTyping(), () => notebookBusy(), renamePending];
 
 /** Register something that may be in flight; `busy` says whether it is. */
 export function busyWhile(busy: () => boolean) {

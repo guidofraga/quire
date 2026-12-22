@@ -107,6 +107,12 @@ fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
                 quire_service::complete(doc, arg(body, "regionId")?, arg(body, "prefix")?).map_err(err)?;
             serde_json::to_value(found).map_err(|e| e.to_string())
         }
+        "rename" => {
+            let doc = body.get("doc").ok_or("missing \"doc\"")?;
+            let (id, from, to) = (arg(body, "regionId")?, arg(body, "from")?, arg(body, "to")?);
+            let found = quire_service::rename(doc, id, from, to).map_err(err)?;
+            serde_json::to_value(found).map_err(|e| e.to_string())
+        }
         "complete_units" => {
             let doc = body.get("doc").ok_or("missing \"doc\"")?;
             let found = quire_service::complete_units(doc, arg(body, "regionId")?, arg(body, "query")?)

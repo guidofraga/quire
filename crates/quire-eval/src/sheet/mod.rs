@@ -83,6 +83,7 @@ pub fn cell_label(r: usize, c: usize) -> String {
 }
 
 use formula::*;
+pub use formula::{FormulaName, formula_names};
 
 // ---------------------------------------------------------------------------
 // Values

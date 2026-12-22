@@ -10,5 +10,6 @@ mod parser;
 mod printer;
 
 pub use ast::{BinaryOp, CmpOp, Expr, UnaryOp};
+pub use lexer::identifiers;
 pub use parser::{MAX_DEPTH, ParseError, parse, parse_lenient};
 pub use printer::{print, quote_str};
