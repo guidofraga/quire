@@ -265,3 +265,21 @@ pub(crate) fn tokenize_with(src: &str, lenient: bool) -> Result<Vec<Token>, Pars
     out.push(Token { tok: Tok::Eof, pos: len });
     Ok(out)
 }
+
+/// Every plain name in `src` and where it is written, as byte ranges, in the order of the
+/// text: `L` and `q` in `L*q + 2 'm`. A quoted unit and a marked constant are not names, and
+/// neither is anything inside a string. `None` when `src` can't be read.
+pub fn identifiers(src: &str) -> Option<Vec<(String, std::ops::Range<usize>)>> {
+    let tokens = tokenize(src).ok()?;
+    // the lexer counts characters
+    let starts: Vec<usize> = src.char_indices().map(|(at, _)| at).collect();
+    let mut out = Vec::new();
+    for t in tokens {
+        if let Tok::Ident(name) = t.tok {
+            let start = *starts.get(t.pos)?;
+            let end = start + name.len();
+            out.push((name, start..end));
+        }
+    }
+    Some(out)
+}

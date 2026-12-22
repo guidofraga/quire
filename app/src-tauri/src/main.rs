@@ -356,6 +356,12 @@ fn complete(doc: Json, region_id: String, prefix: String) -> CmdResult<Vec<quire
     quire_service::complete(&doc, &region_id, &prefix).map_err(err)
 }
 
+/// What renaming a variable changes (`quire_service::rename`).
+#[tauri::command(async)]
+fn rename(doc: Json, region_id: String, from: String, to: String) -> CmdResult<quire_service::Rename> {
+    quire_service::rename(&doc, &region_id, &from, &to).map_err(err)
+}
+
 /// What can go where a unit is being typed (`20 C|`), best first.
 #[tauri::command(async)]
 fn complete_units(doc: Json, region_id: String, query: String) -> CmdResult<Vec<quire_service::Completion>> {
@@ -1030,6 +1036,7 @@ fn main() {
             library,
             complete,
             complete_units,
+            rename,
             show_in,
             open_json,
             store_json,

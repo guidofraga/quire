@@ -184,6 +184,9 @@ export function undoSession(): () => void {
   };
 }
 
+/** The document before the last undoable change: the same string until there is another. */
+export const lastUndoStep = () => undoStack[undoStack.length - 1];
+
 /** For tests: how much undo history is kept. */
 export const undoDepth = () => ({ steps: undoStack.length, chars: undoChars });
 
@@ -1555,6 +1558,14 @@ export function toggleArea(id: string) {
 // ---------------------------------------------------------------------------
 
 let editSnapshot: string | null = null;
+/** The formula being edited as it was before the edit. */
+let editedExpr: string | undefined;
+const ended = new Set<(id: string, before: string | undefined) => void>();
+
+/** Run `fn` whenever the edit of a region ends, with the formula it had before (rename.ts). */
+export function onEditEnded(fn: (id: string, before: string | undefined) => void) {
+  ended.add(fn);
+}
 
 /** Where the click that started editing landed, so the caret can go there. */
 export let editClickPoint: [number, number] | null = null;
@@ -1568,6 +1579,7 @@ export function startEditing(id: string, at?: [number, number]) {
   if (state.editing === id) return;
   // a table records each change to its cells as its own undo step
   editSnapshot = table ? null : snapshot();
+  editedExpr = p.region.expr;
   setState({ editing: id, selection: [id], caret: null, editingFresh: false });
 }
 
@@ -1803,6 +1815,7 @@ export function commitEditing() {
   setState({ editing: null });
   // its rendering may now be taller than the editor was
   scheduleGrowth();
+  for (const fn of ended) fn(id, editedExpr);
 }
 
 // ---------------------------------------------------------------------------
@@ -1922,6 +1935,7 @@ export function insertAtCaret(kind: "math" | "text", initial = "") {
   const [x, y] = state.caret ?? [36, snap(contentBottom() + GRID)];
   const id = newId();
   editSnapshot = snapshot();
+  editedExpr = undefined;
   let region: Region;
   if (kind === "math") {
     const { expr, show } = splitShow(initial);

@@ -108,6 +108,15 @@ export interface Completion {
   quotedOnly?: boolean;
 }
 
+/** quire_service::Rename */
+export interface Rename {
+  /** How many times the name is used, its definition not counted. */
+  uses: number;
+  edits: { regionId: string; /** JSON pointer in the region. */ pointer: string; was: string; text: string }[];
+  /** Why it can't be done: another region defines the name, or it means something else where it would go. */
+  taken?: { kind: "defined" | "local"; regionId: string };
+}
+
 /** quire_service::PlotView */
 export interface PlotView {
   /** Axis units (`kN*m`); empty for plain numbers. */

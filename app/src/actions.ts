@@ -11,6 +11,7 @@ import { mathml, prettyValue } from "./math";
 import { looksLikeProse } from "./MathEditor";
 import { setPasteBelowHandler } from "./pasteBelow";
 import { selectInView, viewportTopLeft } from "./Canvas";
+import { askRename, renamable } from "./rename";
 import { captionLabel } from "./labels";
 import { type Key, t } from "./i18n";
 import { fillRefs } from "./xref";
@@ -921,6 +922,7 @@ export function installContextMenus(run: (command: string) => void) {
         null,
       );
     }
+    if (!many && renamable(r)) items.push({ label: t("menu.rename"), run: () => (closeMenu(), askRename(id)) });
     items.push({ label: t("menu.properties"), run: go("region_properties") });
     return items;
   });

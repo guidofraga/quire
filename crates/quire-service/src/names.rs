@@ -34,7 +34,7 @@ enum Kind {
 }
 
 /// The expression part of inline math, without a trailing `=` or `→`.
-fn inline_core(m: &str) -> &str {
+pub(crate) fn inline_core(m: &str) -> &str {
     let t = m.trim_end();
     let core = t
         .strip_suffix('→')
@@ -44,7 +44,7 @@ fn inline_core(m: &str) -> &str {
 }
 
 /// The text of a localized value the worksheet reads, and its key (`None` for a plain string).
-fn localized_key<'a>(v: &'a Json, lang: Option<&str>) -> Option<(Option<&'a str>, &'a str)> {
+pub(crate) fn localized_key<'a>(v: &'a Json, lang: Option<&str>) -> Option<(Option<&'a str>, &'a str)> {
     match v {
         Json::String(s) => Some((None, s)),
         Json::Object(m) => lang

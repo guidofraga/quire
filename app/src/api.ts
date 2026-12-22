@@ -4,7 +4,7 @@ import { callEngine, warmEngine } from "./engine";
 import { t } from "./i18n";
 import type { DocxOptions } from "./docx";
 import type { PdfInfo } from "./export";
-import type { Completion, Doc, Library, Report, UnitChoice } from "./types";
+import type { Completion, Doc, Library, Rename, Report, UnitChoice } from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -67,6 +67,8 @@ export const api = {
   library: () => call<Library>("library"),
   /** What a name starting with `prefix` can mean in region `regionId`. */
   complete: (doc: Doc, regionId: string, prefix: string) => call<Completion[]>("complete", { doc, regionId, prefix }),
+  /** What changes when `from`, defined by region `regionId`, is called `to` everywhere it is used. */
+  rename: (doc: Doc, regionId: string, from: string, to: string) => call<Rename>("rename", { doc, regionId, from, to }),
   /** What can go where a unit is being typed (`20 C|`), best first: a fuzzy search of the units. */
   completeUnits: (doc: Doc, regionId: string, query: string) =>
     call<Completion[]>("complete_units", { doc, regionId, query }),

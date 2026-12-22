@@ -29,6 +29,7 @@ mod stats;
 mod substitute;
 mod symbolic;
 mod unit_names;
+pub mod uses;
 mod value;
 mod worksheet;
 
@@ -46,7 +47,7 @@ pub use plot::{
     Animate, Axis, DEFAULT_FPS, Marker, PlotInput, PlotOutcome, SAMPLES, SeriesInput, SeriesOutcome,
 };
 pub use plot3d::{Plot3Input, Plot3Outcome, Series3Input, Series3Outcome, Shape};
-pub use sheet::{CellOutcome, TableInput, cell_label, column_name, parse_ref};
+pub use sheet::{CellOutcome, FormulaName, TableInput, cell_label, column_name, formula_names, parse_ref};
 pub use solveblock::constraint_text;
 pub use value::{Matrix, Quantity, Value};
 pub use worksheet::{Fix, MathInput, Outcome, SolvePart, Worksheet};

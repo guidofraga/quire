@@ -62,6 +62,7 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 | | `solveblock.rs` | Solve blocks: the find line and constraints taken apart, Levenberg–Marquardt with penalties and deflation for inequalities, `find` and `minerr`. The service turns a `solve` region into lines `<id>:g<n>`, `<id>:c<n>` and `<id>:f` (`solve_inputs`); `worksheet.rs` (`step_find`) runs them in reading order. |
 | | `worksheet.rs` | Worksheet semantics: definitions in reading order, global `≡`, "defined further down", loops of `≡` definitions, the other regions an error is about (`Outcome::related`), working units. |
 | | `unit_names.rs` | Which bare names read as units sit where a variable is more usual (`M/W`), for the "define it above" note. |
+| | `uses.rs` | Which places in an expression are the variable (or function) of a name, as opposed to a parameter, the index of a sum or a program's own variable: what renaming changes. |
 | | `format.rs` | Result display: rounding, notation, which unit a result is shown in. |
 | | `substitute.rs` | Show All with Values (#188): the formula again with each variable's value put in, brackets where needed; `worksheet.rs` (`substitute_values`) picks the unit each value is shown in. |
 | | `sheet/` | Spreadsheet tables: `formula.rs` (A1 syntax), `functions.rs` (SUM, IF, VLOOKUP…), `mod.rs` (evaluating a table, named tables as matrices). |
@@ -75,6 +76,7 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 | | `spreadsheets.rs` | The document's `data` for `importData`, and, when an `.sm` is opened from disk, reading the `.xlsx` and `.csv` files it names into it (native builds only). |
 | | `unit_search.rs` | Fuzzy unit completion while typing after a number or `=`, and what each unit measures. |
 | | `names.rs` | Applies `quire-eval`'s `names.rs` to every stored expression of a document, in the order the worksheet runs them: on open (`2 'T`) and on save (`2*T`). |
+| | `rename.rs` | Renaming a variable everywhere it is used (`rename`): follows which definition each use belongs to, in the order the worksheet runs, and returns the new text of each value. A test renames every variable of the templates and examples and checks that no result changes. |
 | | `canonical.rs` | Canonical `document.json` output (`TOP_ORDER` / `REGION_ORDER`): key order and line breaks are fixed, so diffs stay small. |
 | | `assets.rs` | Images, content-addressed (`assets/<sha256:16>.<ext>`), staged in memory until the first save. |
 | | `text.rs` | Djot → HTML for text regions; documents are untrusted, so raw HTML is dropped. Result fields (`{= M}`) are found before Djot reads the text and kept whole (`field_spans`, `prepare`). |
@@ -154,6 +156,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `trace.ts`, `xref.ts`, `checks.ts`, `labels.ts` | Where a variable comes from; cross-references; pass/fail checks; caption words in the document's language (not the interface's: `i18n/`). |
 | `changes.ts` | Which results an edit changed (#238): `showReport` passes each settled report (not one while a line is typed, nor one a keystroke behind the document), and the results that moved flash once with the definition that moved them, with a message that counts them. |
 | `related.ts` | Errors about another line (#239): the regions the engine names in a view's `related` (the definition further down, the function called, the rest of a `≡` loop), the error note's links to them, their faint mark while the error is selected, and ⌥↩. |
+| `rename.ts`, `RenameHint.tsx` | A definition left with another name (or Rename Variable…): the offer beside the line to change its uses, Tab or a click to take it, joined to the definition's undo step. |
 | `nav.ts`, `find.ts` | Keyboard movement between regions; find and replace. |
 
 **Chrome around the page**

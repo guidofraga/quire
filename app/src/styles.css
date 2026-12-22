@@ -466,6 +466,82 @@ body {
   color: var(--accent);
 }
 
+/* renaming a variable where it is used: offered under the line that defines it. The scene's
+   zoom is undone, so it reads the same at any size of the page */
+.rename-hint {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--chrome-border);
+  border-radius: var(--radius-menu);
+  background: var(--chrome);
+  box-shadow: var(--shadow-menu);
+  color: var(--chrome-ink);
+  font:
+    12px/20px -apple-system,
+    system-ui,
+    sans-serif;
+  white-space: nowrap;
+  transform: scale(var(--undo-zoom));
+  transform-origin: 0 0;
+}
+
+.rename-hint.beside {
+  transform: translateY(-50%) scale(var(--undo-zoom));
+  transform-origin: 0 50%;
+}
+
+.rename-hint button {
+  padding: 1px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rename-hint button:hover:not(:disabled) {
+  background: var(--button-hover);
+}
+
+.rename-hint button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.rename-hint kbd {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--chrome-border);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 11px;
+}
+
+.rename-input {
+  width: 12ch;
+  padding: 1px 6px;
+  border: 1px solid var(--field-border);
+  border-radius: 5px;
+  background: var(--field);
+  color: var(--field-ink);
+  font: 13px/18px var(--mono);
+}
+
+.rename-warning {
+  padding: 1px 7px;
+}
+
+@media print {
+  .rename-hint {
+    display: none;
+  }
+}
+
 @keyframes caret-in {
   from {
     transform: scale(0.4);

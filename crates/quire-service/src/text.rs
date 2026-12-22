@@ -92,7 +92,7 @@ pub fn field_spans(s: &str) -> Vec<(usize, usize)> {
 }
 
 /// [`field_spans`] in Djot: those outside code, math and raw content.
-fn fields_in_djot(src: &str) -> Vec<(usize, usize)> {
+pub(crate) fn fields_in_djot(src: &str) -> Vec<(usize, usize)> {
     let spans = field_spans(src);
     if spans.is_empty() {
         return spans;
@@ -284,21 +284,21 @@ pub fn inline_math(src: &str) -> Vec<String> {
     out
 }
 
-/// `src` with the inline math that `f` rewrites replaced: `f` gets each one's index and text
-/// (as [`inline_math`] gives them) and returns its new text, or `None` to keep it as written.
-/// Everything else is kept byte for byte.
-pub fn rewrite_inline_math(src: &str, mut f: impl FnMut(usize, &str) -> Option<String>) -> String {
+/// Where each inline math of `src` is written, as byte ranges with its text as [`inline_math`]
+/// gives it, in the same order; `None` for one whose source doesn't hold it exactly as it reads.
+pub(crate) fn inline_math_spans(src: &str) -> Vec<Option<(std::ops::Range<usize>, String)>> {
     let mut added = Vec::new();
     let prepared = prepare(src, &mut added);
     let original = |at: usize| at - added.partition_point(|&q| q < at);
-    let mut spans: Vec<(usize, usize, String)> = Vec::new();
+    let mut out = Vec::new();
     let mut open: Option<(usize, String)> = None;
     for (e, range) in jotdown::Parser::new(&prepared).into_offset_iter() {
         match e {
             Event::Start(Container::Math { .. }, _) => open = Some((range.end, String::new())),
             Event::End(Container::Math { .. }) => {
                 if let Some((from, text)) = open.take() {
-                    spans.push((original(from), original(range.start), text));
+                    let at = original(from)..original(range.start);
+                    out.push((src.get(at.clone()) == Some(text.as_str())).then_some((at, text)));
                 }
             }
             Event::Str(s) => {
@@ -309,18 +309,21 @@ pub fn rewrite_inline_math(src: &str, mut f: impl FnMut(usize, &str) -> Option<S
             _ => {}
         }
     }
+    out
+}
+
+/// `src` with the inline math that `f` rewrites replaced: `f` gets each one's index and text
+/// (as [`inline_math`] gives them) and returns its new text, or `None` to keep it as written.
+/// Everything else is kept byte for byte.
+pub fn rewrite_inline_math(src: &str, mut f: impl FnMut(usize, &str) -> Option<String>) -> String {
     let mut out = String::with_capacity(src.len());
     let mut at = 0;
-    for (i, (from, to, text)) in spans.into_iter().enumerate() {
-        // only where the source holds the math exactly as it reads
-        let (Some(head), Some(written)) = (src.get(at..from), src.get(from..to)) else { continue };
-        if written != text {
-            continue;
-        }
+    for (i, span) in inline_math_spans(src).into_iter().enumerate() {
+        let Some((written, text)) = span else { continue };
         if let Some(new) = f(i, &text) {
-            out.push_str(head);
+            out.push_str(src.get(at..written.start).unwrap_or_default());
             out.push_str(&new);
-            at = to;
+            at = written.end;
         }
     }
     out.push_str(src.get(at..).unwrap_or_default());
