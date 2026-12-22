@@ -39,7 +39,8 @@ async function save(page: Page, path: string, has: string) {
 }
 
 async function command(page: Page, name: string) {
-  await page.keyboard.press("ControlOrMeta+k");
+  // the app takes the test browser for a Mac: ⌘K is Meta, wherever the test runs
+  await page.keyboard.press("Meta+k");
   await page.keyboard.type(name);
   await page.keyboard.press("Enter");
 }
