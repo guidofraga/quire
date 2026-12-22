@@ -1476,7 +1476,7 @@ export function App() {
             <FindBar />
           </div>
           {/* stays mounted so hiding and showing it can slide, like the notebook sidebar */}
-          <Inspector collapsed={!state.inspector} />
+          <Inspector collapsed={!state.inspector} onErrors={openErrorsMenu} onChecks={openChecksMenu} />
         </div>
       </div>
       <ContextMenu />

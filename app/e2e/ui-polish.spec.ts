@@ -27,9 +27,13 @@ test("pages wider than the window get a scrollbar that drags the clipped edge in
   // wide enough: no bar
   await expect(sheet).toBeVisible();
   await expect(bar).toHaveCount(0);
-  // narrow, with the Inspector taking room: the sheet no longer fits, so the bar shows
+  // narrow, with the Inspector taking room: the sheet is made to fit (interface.spec.ts); back at
+  // full size it no longer does, so the bar shows
   await page.setViewportSize({ width: 900, height: 700 });
   await page.keyboard.press("Meta+Alt+i");
+  await expect(page.locator(".zoom-value")).not.toHaveText("100%");
+  await page.keyboard.press("Meta+0");
+  await expect(page.locator(".zoom-value")).toHaveText("100%");
   await expect(bar).toHaveCount(1);
   const edge = async () => {
     const s = (await sheet.boundingBox())!;

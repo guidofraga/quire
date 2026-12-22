@@ -4,6 +4,7 @@ import { App } from "./App";
 import { locale, loadLanguage } from "./i18n";
 import { applyTheme } from "./settings";
 import "./styles.css";
+import "./dark-page.css";
 
 if (import.meta.env.DEV) {
   const errors: string[] = [];

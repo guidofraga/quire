@@ -16,6 +16,8 @@ import { editPlot } from "./Plot";
 import { focusPlot3d } from "./Plot3D";
 import { Sheet } from "./Sheet";
 import { welcomeOpen } from "./Welcome";
+import { BlankHint } from "./BlankHint";
+import { type Fitted, refit } from "./pageFit";
 import { phone } from "./phone";
 import { openValueSheet } from "./ValueSheet";
 import { prefs } from "./settings";
@@ -930,6 +932,29 @@ export function Canvas() {
     }),
   );
 
+  // elsewhere, a page seen whole stays whole when a panel opens beside it or the window narrows,
+  // and goes back to its zoom when there is room again (pageFit.ts)
+  let auto: Fitted | null = null;
+  let seen: { doc: unknown; fit: number } | null = null;
+  createEffect(
+    on(
+      [() => viewportSize().w, () => layout().geom.paperW, () => layout().pageView, () => state.doc],
+      ([w, , pageView, doc]) => {
+        if (!w || !pageView || phone() || state.printing) return;
+        const now = untrack(fitWidthZoom);
+        // a document just opened is shown whole too
+        const was = seen?.doc === doc ? seen.fit : Infinity;
+        const { x, y, zoom } = untrack(() => ({ ...state.view }));
+        const next = refit(zoom, was, now, auto);
+        auto = next.auto;
+        const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next.zoom));
+        // the same part of the page stays at the top
+        if (z !== zoom) setState("view", { zoom: z, x, y: pagePad() - ((pagePad() - y) * z) / zoom });
+        seen = { doc, fit: now };
+      },
+    ),
+  );
+
   onMount(() => {
     viewportEl!.addEventListener("pointerdown", readerDown, { capture: true });
     viewportEl!.addEventListener("click", readerClick, { capture: true });
@@ -1099,6 +1124,7 @@ export function Canvas() {
       classList={{
         panning: panning(),
         "page-view": layout().pageView,
+        "dark-page": prefs.darkPage && !state.printing,
         [`pattern-${prefs.canvasPattern}`]: !layout().pageView,
       }}
       style={gridStyle()}
@@ -1196,6 +1222,7 @@ export function Canvas() {
             aria-hidden="true"
             style={{ left: `${caretScene()![0]}px`, top: `${caretScene()![1]}px` }}
           />
+          <BlankHint at={caretScene()!} />
         </Show>
         <textarea
           ref={(el) => (sink = sinkEl = el)}

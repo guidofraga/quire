@@ -1,0 +1,190 @@
+/* The page on screen, dark (Settings ▸ Appearance, off by default). The rest of the stylesheet
+   draws on white paper in either theme; this is the one place that says otherwise. Only in the
+   dark theme and only on screen: `.dark-page` goes while the page is laid out to print or export
+   (Canvas.tsx), and `screen` keeps a browser's own Print white. The outer rule is the one
+   settings.ts switches for Light and Dark, so it stays at the top level. */
+@media (prefers-color-scheme: dark) {
+  @media screen {
+    .viewport.dark-page {
+      --paper: #1f1f22;
+      --ink: #e4e5e9;
+      --muted: #a9afb9;
+      --unit: #82b4ff;
+      --constant: #c4a5ff;
+      --error: #ff7a70;
+      --error-ink: #ff7a70;
+      --grid: #3a3c42;
+      --name-mark: rgba(200, 206, 216, 0.7);
+      --line: #4b4e56;
+      --fill: #2a2b30;
+      --soft: #a9afb9;
+    }
+
+    .viewport.dark-page.page-view {
+      background: #131416;
+    }
+
+    .dark-page .sheet[data-page] {
+      box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+    }
+
+    /* what is edited */
+    .dark-page :is(.region.editing, .region.math.editing .math-input, .caption-input, .plot-this > span) {
+      background: var(--paper);
+    }
+
+    .dark-page .plot-this:hover > span {
+      background: var(--accent);
+    }
+
+    .dark-page .sheet td.active {
+      background: var(--paper) !important;
+    }
+
+    /* text set quieter than the rest */
+    .dark-page
+      :is(
+        .ph,
+        .raw,
+        .note,
+        .typeset .note,
+        .placeholder-box,
+        .area-header,
+        .disclosure,
+        .contents-empty,
+        .choice-field.empty .choice-value,
+        .checks-note,
+        .hf-hint,
+        .hf-blank,
+        .blank-hint,
+        .plot-empty,
+        .solve-given,
+        .plot3d-reset
+      ) {
+      color: var(--soft);
+    }
+
+    .dark-page .hf-slot:empty::before {
+      color: var(--soft);
+    }
+
+    .dark-page .sheet.hf-active::after {
+      background: rgba(31, 31, 34, 0.6);
+    }
+
+    /* a slot with a picture in it can't be turned over below without the picture */
+    .dark-page :is(.page-hf:has(img), .hf-editor) {
+      color: var(--soft) !important;
+    }
+
+    .dark-page .choice-caret {
+      stroke: var(--soft);
+    }
+
+    /* lines and fills */
+    .dark-page :is(.table td, .sheet td, .sheet th, .sheet-bar, .choice-field, .solve-block, .placeholder-box, .area) {
+      border-color: var(--line);
+    }
+
+    .dark-page .solve-block {
+      border-left-color: #5f7fb3;
+    }
+
+    .dark-page .solve-line.find {
+      border-top-color: var(--line);
+    }
+
+    .dark-page .contents-dots {
+      border-bottom-color: #6b6f79;
+    }
+
+    .dark-page
+      :is(
+        .table.head-row tr:first-child td,
+        .table.head-col td:first-child,
+        .sheet.head-row tbody tr:first-of-type td,
+        .sheet.head-col tbody td:first-of-type,
+        .sheet th,
+        .sheet-bar,
+        .choice-field,
+        .solve-block,
+        .placeholder-box,
+        .img-missing,
+        .area.collapsed
+      ) {
+      background: var(--fill);
+    }
+
+    .dark-page .area {
+      background: rgba(120, 140, 175, 0.1);
+    }
+
+    .dark-page :is(.sheet th, .sheet-bar, .sheet-ref) {
+      color: var(--soft);
+    }
+
+    .dark-page .sheet-bar {
+      color: var(--ink);
+    }
+
+    /* checks */
+    .dark-page
+      :is(
+        .check-badge.pass,
+        .checks-utilisation.ok,
+        .math-line.check-pass .res .str,
+        .sheet td.check-pass,
+        .table td.check-pass,
+        .checks-total,
+        .checks-mark.pass
+      ) {
+      color: #6ed78a;
+    }
+
+    .dark-page
+      :is(
+        .check-badge.fail,
+        .checks-utilisation.over,
+        .math-line.check-fail .res .str,
+        .sheet td.check-fail,
+        .table td.check-fail,
+        .checks-total.failing,
+        .checks-mark.fail
+      ) {
+      color: #ff8a80;
+    }
+
+    .dark-page .checks-utilisation.near {
+      color: #e5b454;
+    }
+
+    .dark-page .check-badge.pass {
+      background: #1f3a28;
+    }
+
+    .dark-page .check-badge.fail {
+      background: #47211f;
+    }
+
+    /* Colours chosen for white paper, by the document or by a plot: turned over, their hue kept.
+       0.88 turns white into the page's own dark. A letterhead behind the page turns with it;
+       pictures are left as they are, on white where they are transparent. */
+    .dark-page :is(.region.text [style*="color:"], .plot > svg, .plot3d canvas, .page-hf:not(:has(img)), .page-bg) {
+      filter: invert(0.88) hue-rotate(180deg);
+    }
+
+    .dark-page :is(.region.image img, .page-hf img) {
+      background: #fff;
+    }
+
+    .dark-page :is(.plot-tools button, .plot-anim, .plot-anim button, .plot-tip) {
+      border-color: var(--line);
+      background: var(--fill);
+      color: var(--ink);
+    }
+
+    .dark-page .plot-tip-x {
+      color: var(--soft);
+    }
+  }
+}

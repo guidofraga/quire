@@ -217,14 +217,26 @@ body {
   padding: 0 10px;
   border: 0;
   border-radius: 6px;
-  background: var(--button);
+  background: none;
   color: inherit;
   font: inherit;
   cursor: default;
 }
 
-.toolbar button:hover {
+.toolbar button:hover,
+.toolbar button[aria-expanded="true"] {
   background: var(--button-hover);
+}
+
+/* the one button with a colour of its own: what is done with a finished document */
+.toolbar button.share-btn {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.toolbar button.share-btn:hover {
+  background: color-mix(in srgb, var(--accent) 88%, #000);
 }
 
 /* the toolbar's icons (icons.tsx), a touch lighter than the label beside them */
@@ -239,13 +251,8 @@ body {
   margin: 1px -2px 0 -1px;
 }
 
-/* one family: every control in the toolbar is 26 px high with 6 px corners (.toolbar button);
-   in dark, a hairline of light along the top lifts them off the bar as macOS's own buttons are */
-@media (prefers-color-scheme: dark) {
-  .toolbar button {
-    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.07);
-  }
-}
+/* one family: every control in the toolbar is 26 px high with 6 px corners (.toolbar button),
+   and plain until the pointer is over it; only news (errors, failing checks) and Share are filled */
 
 .status {
   display: flex;
@@ -416,6 +423,47 @@ body {
     linear-gradient(var(--error), var(--error)) center / 1.5px 100% no-repeat,
     linear-gradient(var(--error), var(--error)) center / 100% 1.5px no-repeat;
   animation: caret-in 120ms ease-out;
+}
+
+/* an empty document says how to start, beside the insertion point */
+.blank-hint {
+  position: absolute;
+  transform: translateY(-0.8em);
+  color: #6b7280;
+  font:
+    15px/1.6 -apple-system,
+    system-ui,
+    sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.blank-hint p {
+  margin: 0;
+}
+
+.blank-example {
+  font: italic 16px var(--math-font);
+}
+
+.blank-more {
+  font-size: 13px;
+}
+
+.blank-hint button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.blank-hint button:hover {
+  color: var(--accent);
 }
 
 @keyframes caret-in {
@@ -2529,6 +2577,36 @@ input[type="checkbox"]:disabled {
   align-items: flex-start;
   gap: 6px;
   margin-top: 12px;
+}
+
+/* one line of the document's summary: what, and how it stands; a button when it leads somewhere */
+.insp-stat {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.insp-stat > :last-child {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.insp-stat.bad > :last-child {
+  color: var(--error-ink);
+  font-weight: 600;
+}
+
+button.insp-stat:hover {
+  background: var(--button-hover);
 }
 
 .insp-empty {
