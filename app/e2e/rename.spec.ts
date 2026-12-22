@@ -1,6 +1,7 @@
 // End to end: a variable renamed where it is defined is offered its new name where it is used.
 import { audit } from "./axe";
 import { idle } from "./idle";
+import { classicMath } from "./prefs";
 import { expect, type Page, test } from "./test";
 
 const math = (page: Page) => page.locator(".region.math");
@@ -79,7 +80,7 @@ test("a click takes it; Esc and going on working leave the uses as they are", as
   await expect(math(page).nth(1)).toContainText("total");
 });
 
-test("leaving with Tab opens the next line, and a second Tab still takes the offer", async ({ page }) => {
+test("leaving with Esc makes the offer too", async ({ page }) => {
   await lines(page, ["L:=2 m", "A:=L*3 m"]);
   await toTotal(page, "Escape");
   await expect(hint(page)).toBeVisible();
@@ -156,3 +157,62 @@ test("a table given another name in the Inspector is offered to the formulas tha
   await idle(page);
   await expect(errors(page)).toHaveCount(0);
 });
+
+for (const editor of ["in place", "classic"]) {
+  test.describe(`${editor} editor`, () => {
+    test.beforeEach(async ({ page }) => {
+      if (editor === "classic") await classicMath(page);
+    });
+
+    /** Type `text` after the first letter of the first line, which stays open. */
+    async function afterFirstLetter(page: Page, text: string) {
+      await math(page).first().dblclick();
+      const field = page.locator("input.math-input");
+      if (editor === "classic") await field.evaluate((el: HTMLInputElement) => el.setSelectionRange(1, 1));
+      else {
+        await page.keyboard.press("Home");
+        await page.keyboard.press("ArrowRight");
+      }
+      await page.keyboard.type(text);
+    }
+
+    test("Tab out of the line, Tab to take the offer; undo and redo move all of it", async ({ page }) => {
+      await lines(page, ["z:=2 m", "A:=z*3 m", "B:=z"]);
+      await afterFirstLetter(page, ".total");
+      // Tab may first step through the formula
+      for (let i = 0; i < 4 && !(await hint(page).count()); i++) {
+        await page.keyboard.press("Tab");
+        await idle(page);
+      }
+      await expect(hint(page)).toContainText("Change z to z.total in 2 places");
+      await page.keyboard.press("Tab");
+      for (const i of [0, 1, 2]) await expect(math(page).nth(i)).toContainText("total");
+      await idle(page);
+      await page.keyboard.press("ControlOrMeta+z");
+      for (const i of [0, 1, 2]) await expect(math(page).nth(i)).not.toContainText("total");
+      await page.keyboard.press("ControlOrMeta+Shift+z");
+      for (const i of [0, 1, 2]) await expect(math(page).nth(i)).toContainText("total");
+    });
+
+    test("a click elsewhere leaves the line and makes the offer", async ({ page }) => {
+      await lines(page, ["z:=2 m", "A:=z*3 m"]);
+      await afterFirstLetter(page, ".total");
+      await page.mouse.click(500, 600);
+      await expect(hint(page)).toContainText("in 1 place");
+      await page.keyboard.press("Tab");
+      await expect(math(page).nth(1)).toContainText("total");
+    });
+
+    test("a function is offered to its calls, in the other view too", async ({ page }) => {
+      await lines(page, ["f(x):=x^2", "f(3)="]);
+      await page.keyboard.press("ControlOrMeta+Shift+p");
+      await idle(page);
+      await afterFirstLetter(page, "q");
+      await page.keyboard.press("Enter");
+      await expect(hint(page)).toContainText("Change f to fq in 1 place");
+      await page.keyboard.press("Tab");
+      await expect(math(page).nth(1)).toContainText("fq");
+      await expect(errors(page)).toHaveCount(0);
+    });
+  });
+}
