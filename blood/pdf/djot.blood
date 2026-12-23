@@ -157,6 +157,9 @@ pub fn blocks(c: TextCtx, bs: Vec<quire.doc.djot.Block>, st: Style, x: f64, widt
                 let above = if c.legacy || (is_title && level == 1) { 0.0 } else if level == 1 { 0.6 } else if level == 2 { 0.55 } else if level == 3 { 0.5 } else { 0.4 }
                 let below = if c.legacy { 0.0 } else if is_title && level == 1 { 0.2 } else if level == 1 { 0.3 } else if level == 2 { 0.25 } else if level == 3 { 0.2 } else { 0.15 }
                 fl.y += s.size * above
+                // the title face sits a pixel high in its line box, as the screen sets it
+                let lift: f64 = if is_title && level == 1 && !c.legacy { 1.0 } else { 0.0 }
+                fl.y -= lift
                 let pieces: Vec<Piece> = []
                 if !is_title && !n.is_empty() {
                     words(c.fonts, s, "$n. ", mut pieces)
@@ -164,6 +167,7 @@ pub fn blocks(c: TextCtx, bs: Vec<quire.doc.djot.Block>, st: Style, x: f64, widt
                 }
                 inlines(c, xs, s, mut pieces)
                 flow(mut fl, pieces, x, width, align_of(attrs, align), s.size * (if c.legacy { 1.36 } else if is_title && level == 1 { 1.12 } else { 1.2 }))
+                fl.y += lift
                 if i + 1 < bs.len() { fl.y += s.size * below }
             },
             .Items(list) => {

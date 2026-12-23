@@ -495,14 +495,14 @@ priv fn toc_block(s: Sheet, r: quire.doc.Region, headings: Vec<Heading>, caption
     let head = st
     head.bold = true
     head.size = size * 1.2
-    let _ = shape(s.text.fonts, face(head), head.size, 0.0, head.size * 1.02, title, INK, mut block.ops)
+    let _ = shape(s.text.fonts, face(head), head.size, 0.0, head.size * 1.02 - (if s.typeset { 2.0 } else { 0.0 }), title, INK, mut block.ops)
     let y = head.size * 1.3 + 4.0
     let bold = st
     bold.bold = true
     if checks && !entries.is_empty() {
         let n = entries.len()
         let total: str = if failing > 0 { "$failing of $n failing" } else if n == 1 { "1 check, passing" } else { "All $n checks pass" }
-        let _ = shape(s.text.fonts, face(bold), size, 0.0, y + size, total, if failing > 0 { RED } else { GREEN }, mut block.ops)
+        let _ = shape(s.text.fonts, face(bold), size, 0.0, y + size - (if s.typeset { 1.5 } else { 0.0 }), total, if failing > 0 { RED } else { GREEN }, mut block.ops)
         y += 24.0
     } else {
         y += 4.0
