@@ -1,0 +1,229 @@
+/// A document's file on disk as the editor sees it: a stamp to notice that someone else (a sync
+/// client, a checkout, another Quire) changed it, saving that refuses to overwrite such a change,
+/// the pictures waiting for the next save, and the copy kept for crash recovery.
+namespace quire.service.files
+
+/// Pictures inserted since opening, by asset name; the editor holds one and every save gets it.
+pub struct Staged { files: Vec<quire.doc.single.File> }
+
+pub fn Staged.new() -> Staged { Staged { files: [] } }
+
+const MAX_IMAGE_BYTES: u64 = 52_428_800
+
+priv fn new_bytes() -> Vec<u8> {
+    let v: Vec<u8> = []
+    v
+}
+
+priv fn text_of(v: Vec<u8>) -> str { std.text.from_utf8(v) ?? "" }
+
+priv fn lower(s: str) -> str {
+    let out = new_bytes()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    text_of(out)
+}
+
+priv fn extension(path: str) -> str {
+    let i = path.len()
+    while i > 0 {
+        i -= 1
+        if path.byte(i) == '/' { break }
+        if path.byte(i) == '.' { return lower(path[i + 1..path.len()]) }
+    }
+    ""
+}
+
+priv fn image_extension(ext: str) -> bool {
+    ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "svg" || ext == "webp"
+}
+
+/// Whether the file is a picture a document can hold, by its extension.
+pub fn is_image(path: str) -> bool { image_extension(extension(path)) }
+
+priv fn asset_name(bytes: [u8], ext: str) -> str {
+    let digest: [u8; 32] = std.crypto.sha256(bytes)
+    let hex = "0123456789abcdef"
+    let name = new_bytes()
+    for c in std.bytes.of_str("assets/") { name.push(c) }
+    for i in 0..8u64 {
+        name.push(hex.byte((digest[i] >> 4u8).to_u64()))
+        name.push(hex.byte((digest[i] & 15u8).to_u64()))
+    }
+    name.push('.')
+    for c in std.bytes.of_str(ext) { name.push(c) }
+    text_of(name)
+}
+
+/// Keep a picture for the next save; answers the `src` the region is to hold.
+pub fn Staged.stage(mut s: Staged, bytes: [u8], ext: str) -> str fails { quire.doc.DocError } {
+    let e = lower(if ext.starts_with(".") { ext[1..ext.len()] } else { ext })
+    if e == "jpeg" { e = "jpg".clone() }
+    if !image_extension(e) {
+        fail quire.doc.DocError { message: "unsupported image type .$e (use PNG, JPEG, GIF, SVG or WebP)" }
+    }
+    if bytes.len() == 0 || bytes.len() > MAX_IMAGE_BYTES {
+        fail quire.doc.DocError { message: "the image is empty or larger than 50 MB" }
+    }
+    let name = asset_name(bytes, e)
+    if !s.has(name) {
+        let copy: Vec<u8> = []
+        for b in bytes { copy.push(b) }
+        s.files.push(quire.doc.single.File { name: name.clone(), bytes: copy })
+    }
+    name
+}
+
+pub fn Staged.stage_file(mut s: Staged, path: str) -> str needs { std.sys.Fs } fails { quire.doc.DocError } {
+    let data = quire.doc.single.read_file(path)?
+    s.stage(data, extension(path))?
+}
+
+pub fn Staged.has(s: Staged, src: str) -> bool {
+    for f in s.files { if f.name == src { return true } }
+    false
+}
+
+pub fn Staged.bytes(s: Staged, src: str) -> Option<Vec<u8>> {
+    for f in s.files { if f.name == src { return .Some(f.bytes.clone()) } }
+    .None
+}
+
+/// Drop the pictures the document no longer names (on opening another one).
+pub fn Staged.release_unreferenced(mut s: Staged, d: quire.doc.Document) {
+    let keep = quire.doc.bundle.referenced_assets(d.to_json())
+    let kept: Vec<quire.doc.single.File> = []
+    for f in s.files {
+        for k in keep { if k == f.name { kept.push(f.clone()) } }
+    }
+    s.files = kept
+}
+
+/// What opening tells the editor: the document with its warnings, and the file's stamp.
+pub struct Opened { bundle: quire.doc.Bundle, stamp: Option<str> }
+
+/// With `conflict` set nothing was written: the file had been changed by someone else since the
+/// editor last saw it (`stamp` is how it is now).
+pub struct Saved { stamp: Option<str>, warnings: Vec<str>, conflict: bool }
+
+priv fn not_saved_over(path: str) -> bool {
+    let e = extension(path)
+    e == "sm" || e == "zip"
+}
+
+priv fn fnv(seed: u64, bytes: [u8]) -> u64 {
+    let hash = seed
+    for b in bytes { hash = (hash ^ b.to_u64()).wrapping_mul(0x0100_0000_01b3u64) }
+    hash
+}
+
+priv fn stamp_text(kind: str, hash: u64, len: u64) -> str {
+    let hex = "0123456789abcdef"
+    let out = new_bytes()
+    for c in std.bytes.of_str(kind) { out.push(c) }
+    for i in 0..16u64 { out.push(hex.byte((hash >> (60u64 - 4u64 * i)) & 15u64)) }
+    "${text_of(out)}-$len"
+}
+
+/// A short text that changes when the document at `path` is changed by anyone: contents, not
+/// times. `None` when there is no such document (or it is not one that is saved over). Stamps are
+/// only for comparing with each other.
+pub fn file_stamp(path: str) -> Option<str> needs { std.sys.Fs } {
+    if not_saved_over(path) { return .None }
+    let single = quire.doc.single.is_single_file(path)
+    let file = if quire.doc.single.is_dir(path) { "$path/document.json" } else { path.clone() }
+    try {
+        let bytes = quire.doc.single.read_file(file)?
+        let seed = 0xcbf2_9ce4_8422_2325u64
+        if !single { return .Some(stamp_text("d", fnv(seed, bytes), bytes.len())) }
+        // what the archive says it holds; a damaged one is told by its bytes
+        let hash = try {
+            let h = seed
+            for f in quire.doc.single.unzip(bytes)? {
+                h = fnv(h, std.bytes.of_str(f.name))
+                h = fnv(h, std.bytes.of_str("\n${f.bytes.len()}\n"))
+                h = fnv(h, f.bytes)
+            }
+            h
+        } catch {
+            quire.doc.DocError { .. } => fnv(seed, bytes),
+        }
+        .Some(stamp_text("z", hash, bytes.len()))
+    } catch {
+        quire.doc.DocError { .. } => .None,
+    }
+}
+
+/// Open a document for the editor. The stamp is taken before the file is read, so a change made
+/// in between is seen by the next check.
+pub fn open(path: str) -> Opened needs { std.sys.Fs } fails { quire.doc.DocError } {
+    let stamp = file_stamp(path)
+    let bundle = quire.doc.load(path)?
+    Opened { bundle, stamp }
+}
+
+/// Save, unless `expect` is the stamp the editor last saw and the file has another one now:
+/// then nothing is written and the answer says so. `.None` writes without asking (a new file,
+/// Save As, or the person chose to keep their own).
+pub fn save_checked(b: quire.doc.Bundle, path: str, expect: Option<str>, staged: Staged) -> Saved needs { std.sys.Fs } fails { quire.doc.DocError } {
+    if not_saved_over(path) {
+        fail quire.doc.DocError { message: "this file is not saved over: save to a .quirez or .quire file" }
+    }
+    if expect is .Some(want) {
+        if file_stamp(path) is .Some(now) {
+            if now != want { return Saved { stamp: .Some(now.clone()), warnings: [], conflict: true } }
+        }
+    }
+    let warnings = quire.doc.save_with(b, path, staged.files.clone())?
+    Saved { stamp: file_stamp(path), warnings, conflict: false }
+}
+
+/// Keep a copy of unsaved work in `file` (the app's own, `recovery.json` in its data folder);
+/// `path` is where the document lives, if anywhere.
+pub fn save_recovery(file: str, d: quire.doc.Document, path: Option<str>) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    let v: std.json.Value = .Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() }
+    if path is .Some(p) { v = quire.doc.jsonx.with(v, "path", quire.doc.jsonx.string(p)) }
+    v = quire.doc.jsonx.with(v, "doc", d.to_value())
+    quire.doc.single.write_file(file, std.bytes.of_str(quire.doc.canonical.to_string(v)))?
+}
+
+/// What a recovery file held.
+pub enum Recovery {
+    Nothing,
+    Found { document: quire.doc.Document, path: Option<str> },
+    /// It can't be used: it is put aside under this name, never deleted.
+    Damaged { name: str },
+}
+
+priv fn read_recovery(file: str) -> Recovery needs { std.sys.Fs } fails { quire.doc.DocError } {
+    let v = quire.doc.jsonx.parse(quire.doc.single.read_file(file)?)?
+    let path: Option<str> = .None
+    if v.get_view("path") is .Some(p) {
+        if p.as_str() is .Some(text) { path = .Some(text.clone()) }
+    }
+    let .Some(d) = v.get_view("doc") else { fail quire.doc.DocError { message: "no document" } }
+    let document = quire.doc.Document.from_json(quire.doc.canonical.to_string(d.to_owned()))?
+    .Found { document, path }
+}
+
+pub fn take_recovery(file: str) -> Recovery needs { std.sys.Fs, std.sys.Clock } fails { quire.doc.DocError } {
+    if !quire.doc.single.exists(file) { return .Nothing }
+    try { read_recovery(file)? } catch {
+        quire.doc.DocError { .. } => {
+            let at = std.time.format_rfc3339(std.sys.Clock.wall())
+            let dir_end = file.len()
+            while dir_end > 0 && file.byte(dir_end - 1) != '/' { dir_end -= 1 }
+            let name = "recovery.damaged-$at.json"
+            try { std.sys.Fs.rename(file, "${file[0..dir_end]}$name")? } catch {
+                e => fail quire.doc.single.fail_at(file, quire.doc.single.reason(e)),
+            }
+            .Damaged { name }
+        },
+    }
+}
+
+pub fn clear_recovery(file: str) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    if quire.doc.single.exists(file) { quire.doc.single.remove_file(file)? }
+}
