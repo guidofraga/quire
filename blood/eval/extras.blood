@@ -1,4 +1,295 @@
+/// Counting, `cbrt`, `hypot`, `log2`, `sinc`, `lgamma`, `clamp`, list functions and the Bessel calls.
 namespace quire.eval.extras
 
-/// The built-ins of this file with their arguments already evaluated; `.None` when `name` is not one of them.
-pub fn call(_name: str, _args: Vec<quire.eval.Value>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } { .None }
+fn scalar_arg(name: str, args: Vec<quire.eval.Value>) -> f64 fails { quire.eval.EvalError } {
+    quire.eval.builtins.arity(name, args, { n => n == 1 }, "1 argument")?
+    quire.eval.ops.as_scalar(quire.eval.builtins.arg(args, 0)?, "the argument of $name")?
+}
+
+fn num_arg(args: Vec<quire.eval.Value>, i: u64, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
+    quire.eval.ops.as_num(quire.eval.builtins.arg(args, i)?, what)?
+}
+
+fn int_arg(args: Vec<quire.eval.Value>, i: u64, what: str) -> i64 fails { quire.eval.EvalError } {
+    quire.eval.ops.as_int(quire.eval.builtins.arg(args, i)?, what)?
+}
+
+/// `cbrt(x)`: the real cube root, of a negative number too, with units.
+fn cbrt(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    quire.eval.builtins.arity("cbrt", args, { n => n == 1 }, "1 argument")?
+    let cube: Vec<quire.eval.Value> = []
+    cube.push(quire.eval.builtins.arg(args, 0)?)
+    cube.push(quire.eval.Value.num(3.0))
+    let r = quire.eval.builtins.call("root", cube)?
+    let .Some(v) = r else { fail quire.eval.builtins.bad("internal error: root") }
+    v.clone()
+}
+
+/// `nCr(n, k)` or, with `ordered`, `nPr(n, k)`.
+fn count(name: str, args: Vec<quire.eval.Value>, ordered: bool) -> quire.eval.Value fails { quire.eval.EvalError } {
+    quire.eval.builtins.arity(name, args, { n => n == 2 }, "2 arguments: (n, k)")?
+    let n = int_arg(args, 0, "n")?
+    let k = int_arg(args, 1, "k")?
+    if n < 0 || k < 0 || k > n {
+        fail quire.eval.builtins.bad("$name needs whole numbers with 0 ≤ k ≤ n, not n = $n and k = $k")
+    }
+    let nf = n.to_f64()
+    let kf = if ordered || k < n - k { k.to_f64() } else { (n - k).to_f64() }
+    let acc: f64 = 1.0
+    let i: f64 = 1.0
+    while i <= kf {
+        acc = if ordered { acc * (nf - i + 1.0) } else { acc * (nf - kf + i) / i }
+        if !std.f64.is_finite(acc) { fail quire.eval.builtins.bad("$name is too large: results go up to about 1.8e308") }
+        i += 1.0
+    }
+    quire.eval.Value.num(std.f64.round(acc))
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+    loop (x: u64 = a, y: u64 = b) {
+        if y == 0 { break x }
+        continue(y, x % y)
+    }
+}
+
+/// `gcd(a, b, …)` and `lcm(a, b, …)` of whole numbers (a vector counts as its elements).
+fn gcd_lcm(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let items = quire.eval.builtins.flatten(args)
+    if items.len() < 2 { fail quire.eval.builtins.bad("$name needs at least 2 whole numbers") }
+    let acc: u64 = if name == "gcd" { 0 } else { 1 }
+    let limit: u64 = 1u64 << 53
+    for v in items {
+        let i = quire.eval.ops.as_int(v, "a value for gcd and lcm")?
+        let n = if i < 0 { (-i).to_u64() } else { i.to_u64() }
+        if name == "gcd" {
+            acc = gcd(acc, n)
+        } else if n == 0 || acc == 0 {
+            acc = 0
+        } else {
+            let q = acc / gcd(acc, n)
+            if q > limit / n { fail quire.eval.builtins.bad("$name is too large: it must stay below 9·10^15") }
+            acc = q * n
+        }
+    }
+    quire.eval.Value.num(acc.to_f64())
+}
+
+/// ln |Γ(x)|, which stays finite long after Γ overflows.
+fn ln_gamma(x: f64) -> f64 {
+    if x == 1.0 || x == 2.0 { return 0.0 }
+    if x < 0.5 {
+        // Γ(x)Γ(1 − x) = π / sin(πx)
+        return std.f64.ln(std.f64.PI / std.f64.abs(std.f64.sin(std.f64.PI * x))) - ln_gamma(1.0 - x)
+    }
+    let y = x - 1.0
+    let sum: f64 = quire.eval.special.LANCZOS[0]
+    for k in 1..9u64 { sum += quire.eval.special.LANCZOS[k] / (y + k.to_f64()) }
+    let t = y + 7.5
+    0.5 * std.f64.ln(2.0 * std.f64.PI) + (y + 0.5) * std.f64.ln(t) - t + std.f64.ln(sum)
+}
+
+struct Numbers { v: Vec<f64>, dim: quire.units.Dim }
+
+/// The numbers of `items`, all with one dimension.
+fn numbers(name: str, items: Vec<quire.eval.Value>) -> Numbers fails { quire.eval.EvalError } {
+    let what = "a value for $name"
+    let q: Vec<quire.eval.Quantity> = []
+    for x in items { q.push(quire.eval.ops.as_num(x, what)?) }
+    let dim = quire.eval.ops.common_dim(q, "use $name on values that mix")?
+    let v: Vec<f64> = []
+    for x in q { v.push(x.v) }
+    Numbers { v, dim }
+}
+
+/// `hypot(a, b, …)`.
+fn hypot(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let items = quire.eval.builtins.flatten(args)
+    if items.len() < 2 { fail quire.eval.builtins.bad("hypot needs at least 2 values") }
+    let x = numbers("hypot", items)?
+    quire.eval.Value.quantity(quire.eval.builtins.euclid("hypot", x.v)?, x.dim)
+}
+
+/// A plain zero takes the other's dimension.
+fn match_zero(mut x: quire.eval.Quantity, mut y: quire.eval.Quantity) {
+    if x.dim != y.dim && quire.eval.ops.is_plain_zero(x) {
+        x = quire.eval.Quantity { v: 0.0, dim: y.dim }
+    } else if x.dim != y.dim && quire.eval.ops.is_plain_zero(y) {
+        y = quire.eval.Quantity { v: 0.0, dim: x.dim }
+    }
+}
+
+/// `clamp(x, lo, hi)`.
+fn clamp(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    quire.eval.builtins.arity("clamp", args, { n => n == 3 }, "3 arguments: clamp(x, lo, hi)")?
+    let x = num_arg(args, 0, "x")?
+    let lo = num_arg(args, 1, "the lower limit")?
+    let hi = num_arg(args, 2, "the upper limit")?
+    match_zero(mut x, mut lo)
+    match_zero(mut x, mut hi)
+    match_zero(mut lo, mut hi)
+    quire.eval.ops.same_dim(x.dim, lo.dim, "clamp")?
+    quire.eval.ops.same_dim(x.dim, hi.dim, "clamp")?
+    if std.f64.is_nan(x.v) || std.f64.is_nan(lo.v) || std.f64.is_nan(hi.v) {
+        fail quire.eval.builtins.bad("clamp needs numbers, but one of its arguments is undefined")
+    }
+    if lo.v > hi.v { fail quire.eval.builtins.bad("clamp needs the lower limit to be at most the upper limit") }
+    let v = if x.v < lo.v { lo.v } else if x.v > hi.v { hi.v } else { x.v }
+    quire.eval.Value.quantity(v, x.dim)
+}
+
+/// `prod(v)`.
+fn prod(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let items = quire.eval.builtins.flatten(args)
+    if items.is_empty() { fail quire.eval.builtins.bad("prod needs at least one value") }
+    let acc = items[0].clone()
+    for i in 1..items.len() { acc = quire.eval.ops.arith(.Mul, acc, items[i])? }
+    acc
+}
+
+/// `cumsum(v)`: running sums, in the same shape.
+fn cumsum(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    quire.eval.builtins.arity("cumsum", args, { n => n == 1 }, "1 argument")?
+    let a = quire.eval.builtins.arg(args, 0)?
+    let .Matrix(m) = a else { fail quire.eval.builtins.bad("cumsum needs a vector, not ${quire.eval.ops.kind(a)}") }
+    if m.rows != 1 && m.cols != 1 { fail quire.eval.builtins.bad("cumsum needs a vector, not a ${m.rows}×${m.cols} matrix") }
+    let out: Vec<quire.eval.Value> = []
+    for i in 0..m.data.len() {
+        if i == 0 {
+            out.push(m.data[0].clone())
+        } else {
+            let next = quire.eval.ops.arith(.Add, out[i - 1], m.data[i])?
+            out.push(move next)
+        }
+    }
+    quire.eval.Value.Matrix(quire.eval.Matrix { rows: m.rows, cols: m.cols, data: out })
+}
+
+@derive(Copy)
+struct Item { x: f64, at: u64 }
+
+fn close_to(a: f64, b: f64) -> bool {
+    a == b || std.f64.is_finite(a) && std.f64.is_finite(b) && std.f64.abs(a - b) <= 1.0e-12f64 * std.f64.max(std.f64.abs(a), std.f64.abs(b))
+}
+
+/// `mode(v)`: the most frequent value, the first of them on a tie.
+fn mode(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let x = numbers("mode", quire.eval.builtins.flatten(args))?
+    let count = x.v.len()
+    if count == 0 { fail quire.eval.builtins.bad("mode needs at least one value") }
+    for v in x.v { if std.f64.is_nan(v) { fail quire.eval.builtins.bad("mode: one of the values is undefined") } }
+    let order: Vec<Item> = []
+    for i in 0..count { order.push(Item { x: x.v[i], at: i }) }
+    order.sort_by { a, b =>
+        if a.x < b.x { Ordering.Less } else if a.x > b.x { Ordering.Greater } else if a.at < b.at { Ordering.Less } else if a.at > b.at { Ordering.Greater } else { Ordering.Equal }
+    }
+    let from: u64 = 0
+    let to: u64 = 0
+    let best_n: u64 = 0
+    let best_i: u64 = 0
+    for item in order {
+        let a = item.x
+        while from < count && order[from].x < a && !close_to(a, order[from].x) { from += 1 }
+        while to < count && (order[to].x <= a || close_to(a, order[to].x)) { to += 1 }
+        let n = to - from
+        // the first in the list of several that tie
+        if n > best_n || (n == best_n && item.at < best_i) {
+            best_n = n
+            best_i = item.at
+        }
+    }
+    if best_n < 2 { fail quire.eval.builtins.bad("mode: no value occurs more than once") }
+    quire.eval.Value.quantity(x.v[best_i], x.dim)
+}
+
+/// `linspace(a, b, n)`: n evenly spaced values from a to b, as a column.
+fn linspace(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    quire.eval.builtins.arity("linspace", args, { n => n == 3 }, "3 arguments: linspace(a, b, n)")?
+    let a = num_arg(args, 0, "the start")?
+    let b = num_arg(args, 1, "the end")?
+    match_zero(mut a, mut b)
+    quire.eval.ops.same_dim(a.dim, b.dim, "make a linspace between")?
+    let count = int_arg(args, 2, "the number of points")?
+    if count < 1 || count.to_u64() > quire.eval.ops.MAX_ELEMENTS {
+        fail quire.eval.builtins.bad("linspace needs between 1 and ${quire.eval.ops.MAX_ELEMENTS} points, not $count")
+    }
+    if !std.f64.is_finite(a.v) || !std.f64.is_finite(b.v) { fail quire.eval.builtins.bad("linspace needs a finite start and end") }
+    let n = count.to_u64()
+    let data: Vec<quire.eval.Value> = []
+    for k in 0..n {
+        let v: f64 = a.v
+        if k == 0 {
+            v = a.v
+        } else if k == n - 1 {
+            v = b.v
+        } else {
+            let t = k.to_f64() / (n - 1).to_f64()
+            let d = b.v - a.v
+            v = if std.f64.is_finite(d) { a.v + d * k.to_f64() / (n - 1).to_f64() } else { a.v * (1.0 - t) + b.v * t }
+        }
+        data.push(quire.eval.Value.quantity(v, a.dim))
+    }
+    quire.eval.Value.Matrix(quire.eval.Matrix.column(move data))
+}
+
+@derive(Copy)
+struct OrderX { n: i64, x: f64 }
+
+fn order_x(name: str, args: Vec<quire.eval.Value>) -> OrderX fails { quire.eval.EvalError } {
+    quire.eval.builtins.arity(name, args, { n => n == 2 }, "2 arguments: (n, x), with a whole order n")?
+    let n = int_arg(args, 0, "the order")?
+    let x = quire.eval.ops.as_scalar(quire.eval.builtins.arg(args, 1)?, "the argument of $name")?
+    OrderX { n, x }
+}
+
+/// `.None` when `name` is not one of these.
+pub fn call(name: str, args: Vec<quire.eval.Value>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } {
+    let v: quire.eval.Value = match name {
+        "nCr" | "combin" => count(name, args, false)?,
+        "nPr" | "permut" => count(name, args, true)?,
+        "gcd" | "lcm" => gcd_lcm(name, args)?,
+        "cbrt" => cbrt(args)?,
+        "hypot" => hypot(args)?,
+        "log2" => {
+            let x = scalar_arg(name, args)?
+            if x <= 0.0 { fail quire.eval.builtins.bad("log2 is only defined for positive x") }
+            quire.eval.Value.num(std.f64.log2(x))
+        },
+        "sinc" => {
+            let x = scalar_arg(name, args)?
+            quire.eval.Value.num(if x == 0.0 { 1.0 } else { quire.eval.builtins.sin_exact(x) / x })
+        },
+        "lgamma" | "gammaln" => {
+            let x = scalar_arg(name, args)?
+            if x <= 0.0 && std.f64.trunc(x) == x {
+                fail quire.eval.builtins.bad("lgamma(${quire.eval.builtins.num_text(x)}) is infinite: Gamma has poles at 0, −1, −2, …")
+            }
+            quire.eval.Value.num(ln_gamma(x))
+        },
+        "clamp" => clamp(args)?,
+        "prod" => {
+            if args.len() != 1 { return .None }
+            prod(args)?
+        },
+        "cumsum" => cumsum(args)?,
+        "mode" => mode(args)?,
+        "linspace" => linspace(args)?,
+        "besselJ" => {
+            let p = order_x(name, args)?
+            quire.eval.Value.num(quire.eval.bessel.bessel_j(p.n, p.x)?)
+        },
+        "besselY" => {
+            let p = order_x(name, args)?
+            quire.eval.Value.num(quire.eval.bessel.bessel_y(p.n, p.x)?)
+        },
+        "besselI" => {
+            let p = order_x(name, args)?
+            quire.eval.Value.num(quire.eval.bessel.bessel_i(p.n, p.x)?)
+        },
+        "besselK" => {
+            let p = order_x(name, args)?
+            quire.eval.Value.num(quire.eval.bessel.bessel_k(p.n, p.x)?)
+        },
+        _ => return .None,
+    }
+    .Some(move v)
+}

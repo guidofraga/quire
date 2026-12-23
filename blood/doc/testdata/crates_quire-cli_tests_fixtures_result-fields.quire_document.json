@@ -1,0 +1,84 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Result fields (regression)"
+  },
+  "settings": {
+    "display": { "resultUnits": "working" }
+  },
+  "regions": [
+    {
+      "id": "head",
+      "kind": "text",
+      "at": [0, 0],
+      "width": 600,
+      "text": "# Summary\n\nThe governing moment is {= M_Ed}, or {= M_Ed in N*m}, against a resistance of {= M.Rd}: a utilisation of {= η}.\n"
+    },
+    {
+      "id": "tbl",
+      "kind": "table",
+      "at": [0, 120],
+      "header": { "row": true },
+      "rows": [["Check", "Value"], ["Moment", "{= M_Ed}"], ["Shear", "{= V.Ed}"]]
+    },
+    {
+      "id": "brk",
+      "kind": "pagebreak",
+      "at": [0, 240]
+    },
+    {
+      "id": "loads",
+      "kind": "text",
+      "at": [0, 270],
+      "width": 600,
+      "text": "# Loads and effects"
+    },
+    {
+      "id": "q",
+      "kind": "math",
+      "at": [0, 324],
+      "expr": "q := 12 'kN/'m"
+    },
+    {
+      "id": "L",
+      "kind": "math",
+      "at": [0, 360],
+      "expr": "L := 6 'm"
+    },
+    {
+      "id": "M",
+      "kind": "math",
+      "at": [0, 396],
+      "expr": "M.Ed := q*L^2/8",
+      "show": "value"
+    },
+    {
+      "id": "V",
+      "kind": "math",
+      "at": [0, 450],
+      "expr": "V.Ed := q*L/2",
+      "show": "value"
+    },
+    {
+      "id": "Mf",
+      "kind": "math",
+      "at": [0, 504],
+      "expr": "M.Ed := 1.35*M.Ed",
+      "show": "value"
+    },
+    {
+      "id": "MR",
+      "kind": "math",
+      "at": [0, 540],
+      "expr": "M.Rd := 150 'kN*'m"
+    },
+    {
+      "id": "eta",
+      "kind": "math",
+      "at": [0, 576],
+      "expr": "η := M.Ed/M.Rd",
+      "show": "value",
+      "display": { "decimals": 2 }
+    }
+  ]
+}

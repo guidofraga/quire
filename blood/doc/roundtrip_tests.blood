@@ -1,0 +1,50 @@
+/// Opening a document and saving it unchanged gives the bytes the original writes: `testdata/`
+/// holds what the Rust `canonical.rs` (with its reading-order sort) makes of each document.
+namespace quire.doc
+
+priv fn same(path: str, expected: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let text = std.sys.Fs.read_text(expected)?
+        let b = load(path)?
+        let out = quire.doc.bundle.document_text(b.document)
+        if out != text {
+            let at = 0u64
+            while at < out.len() && at < text.len() && out.byte(at) == text.byte(at) { at += 1 }
+            std.sys.Stdio.eprintln("$path differs at byte $at")
+        }
+        out == text
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("$path: cannot read")
+            false
+        },
+    }
+}
+
+test "fixtures, examples and templates keep their bytes" {
+    provide { std.sys.Host } {
+        let ok = true
+        if !same("../crates/quire-cli/tests/fixtures/beam-check.quire/document.json", "doc/testdata/crates_quire-cli_tests_fixtures_beam-check.quire_document.json") { ok = false }
+        if !same("../crates/quire-cli/tests/fixtures/lenient-at.quire/document.json", "doc/testdata/crates_quire-cli_tests_fixtures_lenient-at.quire_document.json") { ok = false }
+        if !same("../crates/quire-cli/tests/fixtures/lenient-decimals.quire/document.json", "doc/testdata/crates_quire-cli_tests_fixtures_lenient-decimals.quire_document.json") { ok = false }
+        if !same("../crates/quire-cli/tests/fixtures/lenient-unreadable.quire/document.json", "doc/testdata/crates_quire-cli_tests_fixtures_lenient-unreadable.quire_document.json") { ok = false }
+        if !same("../crates/quire-cli/tests/fixtures/numeric-tools.quire/document.json", "doc/testdata/crates_quire-cli_tests_fixtures_numeric-tools.quire_document.json") { ok = false }
+        if !same("../crates/quire-cli/tests/fixtures/result-fields.quire/document.json", "doc/testdata/crates_quire-cli_tests_fixtures_result-fields.quire_document.json") { ok = false }
+        if !same("../crates/quire-service/templates/beam.json", "doc/testdata/crates_quire-service_templates_beam.json") { ok = false }
+        if !same("../crates/quire-service/templates/bolted.json", "doc/testdata/crates_quire-service_templates_bolted.json") { ok = false }
+        if !same("../crates/quire-service/templates/calculus.json", "doc/testdata/crates_quire-service_templates_calculus.json") { ok = false }
+        if !same("../crates/quire-service/templates/combinations.json", "doc/testdata/crates_quire-service_templates_combinations.json") { ok = false }
+        if !same("../crates/quire-service/templates/footing.json", "doc/testdata/crates_quire-service_templates_footing.json") { ok = false }
+        if !same("../crates/quire-service/templates/lab-report.json", "doc/testdata/crates_quire-service_templates_lab-report.json") { ok = false }
+        if !same("../crates/quire-service/templates/pipe.json", "doc/testdata/crates_quire-service_templates_pipe.json") { ok = false }
+        if !same("../crates/quire-service/templates/projectile.json", "doc/testdata/crates_quire-service_templates_projectile.json") { ok = false }
+        if !same("../crates/quire-service/templates/rc-filter.json", "doc/testdata/crates_quire-service_templates_rc-filter.json") { ok = false }
+        if !same("../crates/quire-service/templates/rc-section.json", "doc/testdata/crates_quire-service_templates_rc-section.json") { ok = false }
+        if !same("../crates/quire-service/templates/report.json", "doc/testdata/crates_quire-service_templates_report.json") { ok = false }
+        if !same("../docs/examples/calculus.quire/document.json", "doc/testdata/docs_examples_calculus.quire_document.json") { ok = false }
+        if !same("../docs/examples/programs.quire/document.json", "doc/testdata/docs_examples_programs.quire_document.json") { ok = false }
+        if !same("../docs/examples/projectile.quire/document.json", "doc/testdata/docs_examples_projectile.quire_document.json") { ok = false }
+        if !same("../app/src-tauri/tests/fixtures/report.quire/document.json", "doc/testdata/app_src-tauri_tests_fixtures_report.quire_document.json") { ok = false }
+        assert ok
+    }
+}

@@ -1,0 +1,103 @@
+namespace quire.eval.builtins
+
+priv fn bt_nums(v: Vec<f64>) -> Vec<quire.eval.Value> {
+    let out: Vec<quire.eval.Value> = []
+    for x in v { out.push(quire.eval.Value.num(x)) }
+    out
+}
+
+priv fn bt_two(a: quire.eval.Value, b: quire.eval.Value) -> Vec<quire.eval.Value> {
+    let out: Vec<quire.eval.Value> = []
+    out.push(a.clone())
+    out.push(b.clone())
+    out
+}
+
+/// A value in linear syntax with 6 decimals, as the worksheet shows it.
+priv fn bt_text(v: quire.eval.Value) -> str {
+    let out: str = ""
+    try {
+        out = quire.eval.format_value(v, quire.eval.DisplaySpec { decimals: .Some(6) }, quire.eval.DisplaySettings {}, quire.units.Registry {}, [])?
+    } catch { quire.eval.EvalError { message } => { out = message.clone() } }
+    out
+}
+
+/// What a built-in gives, or its error message.
+priv fn bt_run(name: str, args: Vec<quire.eval.Value>) -> str {
+    let out: str = "none"
+    try {
+        if call(name, args)? is .Some(v) { out = bt_text(v) }
+    } catch { quire.eval.EvalError { message } => { out = message.clone() } }
+    out
+}
+
+test "number text is Rust's" {
+    assert num_text(1.0) == "1"
+    assert num_text(-2.5) == "-2.5"
+    assert num_text(1.0e21f64) == "1000000000000000000000"
+    assert num_text(1.0e-7f64) == "0.0000001"
+    assert num_text(0.0) == "0"
+    assert num_text(100.0) == "100"
+}
+
+test "quarter turns are exact" {
+    assert bt_run("sin", bt_nums([std.f64.PI])) == "0"
+    assert bt_run("cos", bt_nums([std.f64.HALF_PI])) == "0"
+    assert bt_run("sin", bt_nums([std.f64.HALF_PI])) == "1"
+    assert bt_run("tan", bt_nums([std.f64.HALF_PI])) == "tan is infinite at 90°"
+    assert bt_run("cot", bt_nums([std.f64.PI])) == "cot is infinite at 180°"
+}
+
+test "domain and overflow errors" {
+    assert bt_run("acoth", bt_nums([0.5])) == "acoth(0.5) has no real result"
+    assert bt_run("ln", bt_nums([0.0])) == "ln(0) is infinite"
+    assert bt_run("exp", bt_nums([1000.0])) == "exp(1000) is too large: results go up to about 1.8e308"
+    assert bt_run("sech", bt_nums([0.0])) == "1"
+    assert bt_run("csch", bt_nums([1.0])) == "0.850918"
+    assert bt_run("acoth", bt_nums([2.0])) == "0.549306"
+    assert bt_run("sqrt", bt_nums([-1.0])) == "sqrt of a negative number (complex numbers are not supported yet)"
+    assert bt_run("sqrt", bt_nums([1.0, 2.0])) == "sqrt takes 1 argument, but got 2"
+    assert bt_run("nothing", bt_nums([1.0])) == "none"
+}
+
+test "units through built-ins" {
+    let area = quire.eval.Value.quantity(4.0, quire.units.Dim.ints([2, 0, 0, 0, 0, 0, 0]))
+    let length = quire.eval.Value.quantity(3.0, quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0]))
+    let time = quire.eval.Value.quantity(1.0, quire.units.Dim.ints([0, 0, 1, 0, 0, 0, 0]))
+    let args: Vec<quire.eval.Value> = []
+    args.push(area.clone())
+    assert bt_run("sqrt", args) == "2 'm"
+    assert bt_run("max", bt_two(quire.eval.Value.num(0.0), length.clone())) == "3 'm"
+    assert bt_run("max", bt_two(length.clone(), time.clone())) == "cannot take max of a length (m) and a time (s)"
+    assert bt_run("sin", bt_two(length.clone(), length.clone())) == "sin takes 1 argument, but got 2"
+    let one: Vec<quire.eval.Value> = []
+    one.push(length.clone())
+    assert bt_run("sin", one) == "the argument of sin must be a plain number, but it is a length (m)"
+}
+
+test "rounding, lists and vectors" {
+    assert bt_run("round", bt_nums([1.005, 2.0])) == "1.01"
+    assert bt_run("round", bt_nums([2.675, 2.0])) == "2.68"
+    assert bt_run("sum", bt_nums([1.0])) == "1"
+    assert bt_run("mean", bt_nums([1.0e308f64, 1.0e308f64])) == quire.eval.format_number(1.0e308f64, 6, quire.eval.DisplaySettings {})
+    assert bt_run("sort", bt_two(column([3.0, -1.0, 2.0], quire.units.Dim {}), quire.eval.Value.num(1.0))) == "sort takes 1 argument, but got 2"
+    let v: Vec<quire.eval.Value> = []
+    v.push(column([3.0, -1.0, 2.0], quire.units.Dim {}))
+    assert bt_run("sort", v) == "[-1; 2; 3]"
+    assert std.f64.abs(euclid("norm", [3.0e200f64, 4.0e200f64])? / 5.0e200f64 - 1.0) < 1.0e-15f64
+    let t: Vec<quire.eval.Value> = []
+    t.push(column([1.0, 2.0, 3.0], quire.units.Dim {}))
+    t.push(column([10.0, 20.0, 40.0], quire.units.Dim {}))
+    t.push(quire.eval.Value.num(2.5))
+    assert bt_run("linterp", t) == "30"
+}
+
+test "ranges and indexing" {
+    let r = range(quire.eval.Quantity { v: 1.0 }, quire.eval.Quantity { v: 3.0 }, .None)?
+    assert bt_text(r) == "[1; 2; 3]"
+    let one: Vec<quire.eval.Value> = []
+    one.push(quire.eval.Value.num(2.0))
+    assert bt_text(index(r, one)?) == "2"
+    assert bt_run("el", bt_two(r.clone(), quire.eval.Value.num(4.0))) == "index (4, 1) is outside the 3×1 matrix (indices start at 1)"
+    assert bt_run("range", bt_nums([3.0, 1.0])) == "[3; 2; 1]"
+}

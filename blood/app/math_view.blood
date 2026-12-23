@@ -1,15 +1,93 @@
-/// Draws a `quire.ast.Expr` as typeset mathematics.
+/// Draws a `quire.ast.Expr` as typeset mathematics. The glyphs are those of the bundled
+/// `math_fonts`: run the program with `quire.app.math_view.run` (or register `fonts()`), else
+/// text falls back to the system sans and spacing is only approximate.
 namespace quire.app.math_view
+
+/// Face slots of the bundled fonts.
+pub const MATH_FACE: u8 = 200u8
+pub const ITALIC_FACE: u8 = 201u8
 
 /// Draws `e` at `size` points in `ink`, as a box of `measure`'s size.
 pub fn draw<Msg>(mut v: ui.View<Msg>, key: str, e: quire.ast.Expr, size: f32, ink: ui.Color) {
-    let text = quire.ast.print(e)
-    let style = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, 0u8) })
-    v.text(key, text, style)
+    draw_named(mut v, key, e, size, ink, Names {})
 }
 
 /// `(width, height, baseline)` of what `draw` draws; the baseline is measured from the top.
-pub fn measure<Msg>(mut v: ui.View<Msg>, e: quire.ast.Expr, size: f32) -> (f32, f32, f32) {
-    let text = quire.ast.print(e)
-    (v.measure_text(text, ui.Font.sized(size, 0u8)), size * 1.3, size)
+pub fn measure(e: quire.ast.Expr, size: f32) -> (f32, f32, f32) {
+    measure_named(e, size, Names {})
+}
+
+/// `measure` for a drawing that knows which names are units and constants.
+pub fn measure_named(e: quire.ast.Expr, size: f32, names: Names) -> (f32, f32, f32) {
+    let b = layout(e, size, names)
+    let (asc, desc) = extent(b, size)
+    (b.w, asc + desc, asc)
+}
+
+/// How far the box reaches above and below the baseline: its ink, a line's least height, and
+/// every text box, which would clip its glyphs if it were cut.
+fn extent(b: Mbox, size: f32) -> (f32, f32) {
+    let asc = std.f32.max(b.asc, 0.762 * size)
+    let desc = std.f32.max(b.desc, 0.238 * size)
+    for r in b.runs {
+        // Both fonts have ascender 0.762 and descender 0.238, so a box one em high puts the
+        // baseline 0.762 em below its top.
+        asc = std.f32.max(asc, 0.762 * r.size - r.y)
+        desc = std.f32.max(desc, 0.238 * r.size + r.y)
+    }
+    (asc, desc)
+}
+
+/// `draw` with the unit and constant names resolved in the region, and the display settings.
+pub fn draw_named<Msg>(mut v: ui.View<Msg>, key: str, e: quire.ast.Expr, size: f32, ink: ui.Color, names: Names) {
+    let b = layout(e, size, names)
+    let (asc, desc) = extent(b, size)
+    let g = v.open_stack(key, ui.Box.fixed(b.w, asc + desc))
+    paint_segments(mut v, b, asc, desc, ink)
+    for i in 0..b.runs.len() {
+        let r = b.runs[i]
+        let face = if r.face == ITALIC { ITALIC_FACE } else { MATH_FACE }
+        let style = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(r.size, face) })
+        let x = std.f32.max(r.x, 0.0)
+        let y = std.f32.max(asc + r.y - 0.762 * r.size, 0.0)
+        place_text(mut v, i, r.text, x, y, r.w, r.size, style)
+    }
+    v.end(move g)
+}
+
+/// A line of text of width `w` with its top left corner `(x, y)` points from the corner of the
+/// enclosing stack (neither negative); its baseline is `0.762 * size` below `y`. `i` must differ
+/// between the siblings.
+pub fn place_text<Msg>(mut v: ui.View<Msg>, i: u64, s: str, x: f32, y: f32, w: f32, size: f32, style: ui.StyleId) {
+    let left = std.f32.max(x, 0.0)
+    let top = std.f32.max(y, 0.0)
+    // the slack keeps a fallback font's wider glyphs from being cut to an ellipsis
+    let wide = w + 4.0
+    let hold = v.open_col_ix(i, ui.Box { w: ui.Sizing.Fixed { pt: left + wide }, h: ui.Sizing.Fixed { pt: top + size }, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } })
+    v.text_box("t", s, ui.Sizing.Fixed { pt: wide }, ui.Sizing.Fixed { pt: size }, style)
+    v.end(move hold)
+}
+
+/// The strokes of `b`, as many canvases as they need.
+fn paint_segments<Msg>(mut v: ui.View<Msg>, b: Mbox, asc: f32, desc: f32, ink: ui.Color) {
+    let n = b.segs.len()
+    if n == 0 { return }
+    let size = ui.Size { w: b.w, h: asc + desc }
+    let page: u64 = 0
+    while page * 200 < n {
+        let from = page * 200
+        let to = std.num.min<u64>(from + 200, n)
+        v.canvas_static("s$page", size) { c => paint_range(mut c, b.segs, from, to, asc, ink) }
+        page += 1
+    }
+}
+
+fn paint_range(mut c: ui.canvas.Ctx, segs: Vec<Seg>, from: u64, to: u64, asc: f32, ink: ui.Color) {
+    for i in from..to {
+        let s = segs[i]
+        let st = ui.canvas.StrokeStyle { ink, width: s.width }
+        let a = ui.canvas.Pt.new(s.x0, s.y0 + asc)
+        let z = ui.canvas.Pt.new(s.x1, s.y1 + asc)
+        if s.curve { c.quad_bezier(a, ui.canvas.Pt.new(s.cx, s.cy + asc), z, st) } else { c.line(a, z, st) }
+    }
 }

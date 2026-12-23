@@ -1,0 +1,153 @@
+namespace quire.eval.plot
+
+/// `name := src`, evaluated by the engine.
+priv fn define(mut env: quire.eval.Env, name: str, src: str) {
+    let it = quire.eval.Interp.new(env)
+    try {
+        let e = quire.ast.parse(src)?
+        let v = quire.eval.eval(env, mut it, e)?
+        env.bind(name, .Val(v.clone()))
+    } catch {
+        quire.ast.ParseError { .. } => assert false
+        quire.eval.EvalError { .. } => env.bind(name, .Failed("definition failed"))
+    }
+}
+
+priv fn run(env: quire.eval.Env, p: PlotInput) -> PlotOutcome {
+    let vocab: Vec<quire.eval.WorkingUnit> = []
+    sample(env, p, quire.eval.DisplaySettings {}, vocab)
+}
+
+priv fn close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-9 }
+
+priv fn error_of(s: SeriesOutcome) -> str { (s.error ?? "").clone() }
+
+priv fn series_of(move s: SeriesInput) -> PlotInput {
+    let series: Vec<SeriesInput> = [move s]
+    PlotInput { series }
+}
+
+test "a function over a range is sampled at 241 points" {
+    let env = quire.eval.Env.new()
+    let out = run(env, series_of(SeriesInput { y: "x^2", range: .Some("0..2") }))
+    assert out.series.len() == 1
+    assert out.series[0].error.is_none()
+    assert out.series[0].xs.len() == 241 && out.series[0].ys.len() == 241
+    assert close(out.series[0].xs[240], 2.0) && close(out.series[0].ys[240], 4.0)
+    assert out.series[0].connect && out.x_unit == "" && out.y_unit == ""
+}
+
+test "a matrix of points is one line" {
+    let env = quire.eval.Env.new()
+    define(mut env, "P", "[0, 0; 1, 2; 2, 4]")
+    let out = run(env, series_of(SeriesInput { y: "P" }))
+    assert out.series.len() == 1 && out.series[0].error.is_none()
+    assert out.series[0].xs.len() == 3 && out.series[0].xs[2] == 2.0
+    assert out.series[0].ys[1] == 2.0 && out.series[0].ys[2] == 4.0
+}
+
+test "a list of matrices draws one line each" {
+    let env = quire.eval.Env.new()
+    define(mut env, "S", "sys([0, 0; 1, 1], [5, 5; 6, 7], 2, 1)")
+    let out = run(env, series_of(SeriesInput { y: "S" }))
+    assert out.series.len() == 2 && out.series[1].error.is_none()
+    assert out.series[1].xs[0] == 5.0 && out.series[1].xs[1] == 6.0
+    assert out.series[1].ys[0] == 5.0 && out.series[1].ys[1] == 7.0
+}
+
+test "a row without numbers is a gap and columns must match" {
+    let env = quire.eval.Env.new()
+    define(mut env, "P", "[0, 0; \"RA\", 1; 2, 4]")
+    let out = run(env, series_of(SeriesInput { y: "P" }))
+    assert std.f64.is_nan(out.series[0].xs[1])
+    assert out.series[0].ys[2] == 4.0
+    let bad = run(env, series_of(SeriesInput { y: "[1; 2]", x: .Some("x") }))
+    assert bad.series[0].error.is_some()
+}
+
+test "marker rows alone are not joined" {
+    let env = quire.eval.Env.new()
+    define(mut env, "D", "[0, 0, \"+\", 5; 1, 1, \"x\", 5]")
+    define(mut env, "L", "[0, 0, \".\"; 1, 2, \"\"; 2, 4, \"o\"]")
+    define(mut env, "one", "[3, 4, \".\"]")
+    assert !run(env, series_of(SeriesInput { y: "D" })).series[0].connect
+    assert run(env, series_of(SeriesInput { y: "L" })).series[0].connect
+    let out = run(env, series_of(SeriesInput { y: "one" }))
+    assert out.series[0].error.is_none() && out.series[0].xs.len() == 1 && !out.series[0].connect
+}
+
+test "vectors, axis units and errors" {
+    let env = quire.eval.Env.new()
+    define(mut env, "L", "6 m")
+    let out = run(env, series_of(SeriesInput { y: "x*2", range: .Some("0 m..L") }))
+    assert out.x_unit == "m" && out.y_unit == "m"
+    let mm = run(env, PlotInput { series: [SeriesInput { y: "x", range: .Some("0 m..L") }], x_unit: .Some("mm") })
+    assert close(mm.series[0].xs[240], 6000.0)
+    let kn = run(env, PlotInput { series: [SeriesInput { y: "x", range: .Some("0 m..L") }], y_unit: .Some("kN") })
+    assert error_of(kn.series[0]).starts_with("these values are a length")
+    assert error_of(run(env, series_of(SeriesInput { y: "x", range: .Some("3") })).series[0]) == "write the range as start..end, like 0 m..L"
+    assert error_of(run(env, series_of(SeriesInput { y: "" })).series[0]) == "the plotted expression is empty"
+    let short = run(env, series_of(SeriesInput { y: "[1; 2]", x: .Some("[1; 2; 3]") }))
+    assert error_of(short.series[0]) == "3 x values for 2 y values"
+}
+
+priv fn solid(move series: Vec<SeriesInput>) -> PlotInput { PlotInput { series, three: true } }
+
+test "surfaces, curves and matrices" {
+    let env = quire.eval.Env.new()
+    define(mut env, "M", "[1, 2, 3; 4, 5, 6]")
+    let out = run(env, solid([
+        SeriesInput { y: "x^2 + y", range: .Some("-1..1"), y_range: .Some("0..2") },
+        SeriesInput { x: .Some("cos(t)"), y: "sin(t)", z: .Some("t/(2*π)"), range: .Some("0..2*π") },
+        SeriesInput { y: "M" },
+        SeriesInput { x: .Some("cos(u)*cos(v)"), y: "sin(u)*cos(v)", z: .Some("sin(v)"), range: .Some("0..2*π"), y_range: .Some("-π/2..π/2") },
+    ]))
+    assert out.three && out.series.len() == 4
+    let n: u64 = 41 * 41
+    assert out.series[0].cols == 41 && out.series[0].xs.len() == n && out.series[0].zs.len() == n
+    assert close(out.series[0].zs[0], 1.0) && close(out.series[0].zs[n - 1], 3.0)
+    assert close(out.series[0].ys[41], 2.0 / 40.0)
+    assert out.series[1].cols == 0 && out.series[1].zs.len() == 241 && close(out.series[1].zs[240], 1.0)
+    assert out.series[2].cols == 3 && out.series[2].xs.len() == 6
+    assert out.series[2].xs[2] == 3.0 && out.series[2].ys[3] == 2.0 && out.series[2].zs[5] == 6.0
+    assert out.series[3].cols == 41 && out.series[3].zs.len() == n && close(out.series[3].zs[0], -1.0)
+}
+
+test "surface units, gaps and errors" {
+    let env = quire.eval.Env.new()
+    let flat = run(env, PlotInput { series: [SeriesInput { y: "x*y", range: .Some("0 m..2 m"), y_range: .Some("0 m..1 m") }], three: true, x_unit: .Some("mm") })
+    assert flat.x_unit == "mm" && flat.y_unit == "m" && flat.z_unit == "m^2"
+    assert close(flat.series[0].xs[41 * 41 - 1], 2000.0)
+    let out = run(env, solid([
+        SeriesInput { y: "sqrt(x)", range: .Some("-1..1"), y_range: .Some("-1..1") },
+        SeriesInput { y: "[1, 2]" },
+        SeriesInput { x: .Some("t"), y: "", z: .Some("t") },
+        SeriesInput { x: .Some("u"), y: "v", z: .Some("u*v"), y_range: .Some("0..1") },
+    ]))
+    assert out.series[0].error.is_none() && std.f64.is_nan(out.series[0].zs[0])
+    assert error_of(out.series[1]).contains("matrix of heights")
+    assert error_of(out.series[2]).contains("y is empty")
+    assert error_of(out.series[3]) == "a parametric surface needs both a u range and a v range"
+}
+
+test "sampling stops at the step budget" {
+    let env = quire.eval.Env.new()
+    let out = run(env, solid([SeriesInput { y: "for(i, 1..20000, i) + x", range: .Some("0..1"), y_range: .Some("0..1") }]))
+    assert error_of(out.series[0]).contains("stopped after")
+}
+
+test "axes take the units the document works in" {
+    let env = quire.eval.Env.new()
+    define(mut env, "q", "10 kN/m")
+    define(mut env, "L", "6 m")
+    let input = solid([SeriesInput { y: "q*x*y", range: .Some("0 m..L"), y_range: .Some("0..1") }])
+    let si = run(env, input)
+    assert si.x_unit == "m" && si.y_unit == "" && si.z_unit == "N"
+    let units = quire.units.Registry.new()
+    let .Some(m) = units.lookup("m") else { assert false }
+    let .Some(kn) = units.lookup("kN") else { assert false }
+    let vocab: Vec<quire.eval.WorkingUnit> = [quire.eval.WorkingUnit { name: "kN", unit: kn }, quire.eval.WorkingUnit { name: "m", unit: m }]
+    let out = sample(env, input, quire.eval.DisplaySettings { working_units: true }, vocab)
+    assert out.x_unit == "m" && out.y_unit == "" && out.z_unit == "kN"
+    assert close(out.series[0].zs[41 * 41 - 1], 60.0)
+}

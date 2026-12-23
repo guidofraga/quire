@@ -1,0 +1,394 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "RC filter and divider",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {
+    "display": { "decimals": 2, "resultUnits": "working", "exponentialThreshold": 7 }
+  },
+  "styles": {
+    "typography": 2,
+    "numbering": { "headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –" }
+  },
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": { "top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm" },
+    "header": { "left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {} },
+    "footer": { "left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {} }
+  },
+  "regions": [
+    {
+      "id": "rfr6u6",
+      "kind": "text",
+      "at": [0, 0],
+      "text": "{.title}\n# RC filter and divider"
+    },
+    {
+      "id": "rf83rr",
+      "kind": "text",
+      "at": [0, 48],
+      "text": "A resistive divider feeding a first-order RC low-pass filter, sized for a target cutoff"
+    },
+    {
+      "id": "rft6vg",
+      "kind": "table",
+      "at": [0, 86],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Circuit", "Sensor input stage, board A1"],
+        ["Prepared by", "A. Engineer"]
+      ]
+    },
+    {
+      "id": "rff4ts",
+      "kind": "table",
+      "at": [328, 86],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Document no.", "CALC-ELE-003"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ]
+    },
+    {
+      "id": "rfxw4f",
+      "kind": "toc",
+      "at": [0, 207],
+      "of": "checks",
+      "title": "Summary of checks"
+    },
+    {
+      "id": "rfdrke",
+      "kind": "text",
+      "at": [0, 371],
+      "text": "The divider gives {= V.o} to the ADC and the filter cuts off at {= f.c}. The divider is in [](#ref:rfxjqu), the sizing in [](#ref:rfcvxg), the filter in [](#ref:rfpqga)."
+    },
+    {
+      "id": "rfcu47",
+      "kind": "text",
+      "at": [0, 425],
+      "text": "# Design basis"
+    },
+    {
+      "id": "rfzxbw",
+      "kind": "text",
+      "at": [0, 477],
+      "text": "A supply is divided by R1 and R2 to bring a signal into the range of an ADC input, then smoothed by a series resistor and a capacitor to ground. The ADC input is taken as unloaded, so the divider acts as a source with a voltage and a resistance (R1 and R2 in parallel) that adds to the filter resistor. Resistor tolerances are ignored."
+    },
+    {
+      "id": "rfp9rx",
+      "kind": "text",
+      "at": [0, 575],
+      "text": "# Data"
+    },
+    {
+      "id": "rf2wxf",
+      "kind": "math",
+      "at": [0, 627],
+      "expr": "V.s := 12 V",
+      "note": "supply"
+    },
+    {
+      "id": "rfwa5t",
+      "kind": "math",
+      "at": [220, 627],
+      "expr": "R.1 := 10 kΩ",
+      "note": "divider, upper"
+    },
+    {
+      "id": "rfcbbg",
+      "kind": "math",
+      "at": [440, 627],
+      "expr": "R.2 := 3.3 kΩ",
+      "note": "divider, lower"
+    },
+    {
+      "id": "rf7hwa",
+      "kind": "math",
+      "at": [0, 666],
+      "expr": "R.f := 1 kΩ",
+      "note": "filter resistor"
+    },
+    {
+      "id": "rf3rmr",
+      "kind": "math",
+      "at": [330, 666],
+      "expr": "f.t := 1 kHz",
+      "note": "target cutoff"
+    },
+    {
+      "id": "rfv5gt",
+      "kind": "math",
+      "at": [0, 705],
+      "expr": "P.r := 125 mW",
+      "note": "resistor rating"
+    },
+    {
+      "id": "rfhxks",
+      "kind": "math",
+      "at": [330, 705],
+      "expr": "V.adc := 3.3 V",
+      "note": "ADC full scale"
+    },
+    {
+      "id": "rfaycr",
+      "kind": "math",
+      "at": [0, 744],
+      "expr": "tol := 0.05",
+      "note": "cutoff tolerance, 5%"
+    },
+    {
+      "id": "rfxjqu",
+      "kind": "text",
+      "at": [0, 792],
+      "text": "# Divider"
+    },
+    {
+      "id": "rf85cz",
+      "kind": "text",
+      "at": [0, 844],
+      "text": "The divider output and the current it draws from the supply."
+    },
+    {
+      "id": "rfjm3h",
+      "kind": "math",
+      "at": [0, 889],
+      "expr": "V.o := V.s*R.2/(R.1 + R.2)",
+      "show": "all",
+      "display": { "unit": "V", "decimals": 3, "mode": "substituted" },
+      "note": "output voltage"
+    },
+    {
+      "id": "rftkac",
+      "kind": "math",
+      "at": [0, 961],
+      "expr": "I.d := V.s/(R.1 + R.2)",
+      "show": "value",
+      "display": { "unit": "mA", "decimals": 3 },
+      "note": "divider current"
+    },
+    {
+      "id": "rfv3dp",
+      "kind": "math",
+      "at": [0, 1009],
+      "expr": "P.1 := I.d^2*R.1",
+      "show": "value",
+      "display": { "unit": "mW", "decimals": 2 },
+      "note": "dissipation in R1"
+    },
+    {
+      "id": "rfd6kp",
+      "kind": "math",
+      "at": [330, 1009],
+      "expr": "P.2 := I.d^2*R.2",
+      "show": "value",
+      "display": { "unit": "mW", "decimals": 2 },
+      "note": "dissipation in R2"
+    },
+    {
+      "id": "rfc9a6",
+      "kind": "math",
+      "at": [0, 1051],
+      "expr": "R.th := R.1*R.2/(R.1 + R.2)",
+      "show": "value",
+      "display": { "unit": "kΩ", "decimals": 3 },
+      "note": "resistance seen by the filter"
+    },
+    {
+      "id": "rfyagg",
+      "kind": "math",
+      "at": [0, 1099],
+      "expr": "P.1 ≤ P.r",
+      "note": "R1 power within rating"
+    },
+    {
+      "id": "rf88bs",
+      "kind": "math",
+      "at": [0, 1135],
+      "expr": "P.2 ≤ P.r",
+      "note": "R2 power within rating"
+    },
+    {
+      "id": "rfpzpq",
+      "kind": "math",
+      "at": [0, 1171],
+      "expr": "V.o ≤ V.adc",
+      "note": "output within ADC range"
+    },
+    {
+      "id": "rfcvxg",
+      "kind": "text",
+      "at": [0, 1219],
+      "text": "# Capacitor sizing"
+    },
+    {
+      "id": "rf3yjm",
+      "kind": "math",
+      "at": [0, 1271],
+      "expr": "R.tot := R.th + R.f",
+      "show": "value",
+      "display": { "unit": "kΩ", "decimals": 3 },
+      "note": "total filter resistance"
+    },
+    {
+      "id": "rfckma",
+      "kind": "text",
+      "at": [0, 1313],
+      "text": "The cutoff is where the gain falls by 3 dB. Given the target and the resistance, solve for the capacitance:"
+    },
+    {
+      "id": "rf9q38",
+      "kind": "solve",
+      "at": [0, 1358],
+      "guesses": ["C.n := 50 nF"],
+      "given": ["1/(2*π*R.tot*C.n) == f.t"],
+      "find": "C.req := find(C.n)",
+      "show": "value",
+      "display": { "unit": "nF", "decimals": 2 }
+    },
+    {
+      "id": "rfdehz",
+      "kind": "text",
+      "at": [0, 1498],
+      "text": "Pick the capacitor from the list below. The suggestion is the first standard value at or above the requirement."
+    },
+    {
+      "id": "rfdabr",
+      "kind": "table",
+      "at": [0, 1546],
+      "name": "E12",
+      "header": { "row": true },
+      "columns": [{ "width": 90 }, { "width": 90 }, { "width": 200 }],
+      "rows": [
+        ["Value", "Tolerance", "Note"],
+        ["33 nF", "10%", "Cutoff too high"],
+        ["39 nF", "10%", "Cutoff slightly high"],
+        ["47 nF", "10%", "Close to the target"],
+        ["56 nF", "10%", "Cutoff too low"],
+        ["68 nF", "10%", "Cutoff much too low"]
+      ],
+      "caption": { "text": "Standard capacitor values", "position": "above" }
+    },
+    {
+      "id": "rf4sfy",
+      "kind": "math",
+      "at": [0, 1748],
+      "expr": "C.up(x) := block(r := E12[6, 1], for(i, 0..4, if(E12[6 - i, 1] ≥ x, r := E12[6 - i, 1], r)), r)",
+      "note": "next standard value up"
+    },
+    {
+      "id": "rfugrt",
+      "kind": "math",
+      "at": [0, 1900],
+      "expr": "C.sug := C.up(C.req)",
+      "show": "value",
+      "display": { "unit": "nF", "decimals": 0 },
+      "note": "suggested capacitor"
+    },
+    {
+      "id": "rfg23e",
+      "kind": "choice",
+      "at": [0, 1942],
+      "name": "C.pick",
+      "note": "chosen capacitor",
+      "source": "E12",
+      "value": "47 nF"
+    },
+    {
+      "id": "rfqxpd",
+      "kind": "math",
+      "at": [0, 1984],
+      "expr": "C := C.pick[1]",
+      "show": "value",
+      "display": { "unit": "nF", "decimals": 0 },
+      "note": "capacitance used below"
+    },
+    {
+      "id": "rfpqga",
+      "kind": "text",
+      "at": [0, 2032],
+      "text": "# Filter"
+    },
+    {
+      "id": "rfj64v",
+      "kind": "math",
+      "at": [0, 2084],
+      "expr": "f.c := 1/(2*π*R.tot*C)",
+      "show": "all",
+      "display": { "unit": "Hz", "decimals": 1, "mode": "substituted" },
+      "note": "cutoff frequency"
+    },
+    {
+      "id": "rfk7ag",
+      "kind": "math",
+      "at": [0, 2156],
+      "expr": "τ := R.tot*C",
+      "show": "value",
+      "display": { "unit": "ms", "decimals": 3 },
+      "note": "time constant"
+    },
+    {
+      "id": "rffp6w",
+      "kind": "math",
+      "at": [0, 2198],
+      "expr": "G(f) := 20*log10(1/sqrt(1 + (f/f.c)^2))",
+      "note": "gain in dB at frequency f"
+    },
+    {
+      "id": "rfxvdb",
+      "kind": "math",
+      "at": [0, 2304],
+      "expr": "abs(f.c - f.t)/f.t ≤ tol",
+      "note": "cutoff within tolerance of target"
+    },
+    {
+      "id": "rfegrj",
+      "kind": "text",
+      "at": [0, 2355],
+      "text": "# Frequency response"
+    },
+    {
+      "id": "rf5kpc",
+      "kind": "text",
+      "at": [0, 2407],
+      "text": "The gain falls 20 dB per decade above the cutoff; the circle in [](#ref:rfa3wm) marks the –3 dB point."
+    },
+    {
+      "id": "rfa3wm",
+      "kind": "plot2d",
+      "at": [0, 2459],
+      "size": [480, 260],
+      "series": [
+        { "y": "G(f)", "x": "f", "range": "10 Hz..100 kHz", "label": "Gain" },
+        { "y": "[f.c, G(f.c), \"o\"; f.c, G(f.c), \"Cutoff\"]", "label": "Cutoff" }
+      ],
+      "grid": true,
+      "axes": {
+        "x": { "unit": "Hz", "label": "f", "log": true },
+        "y": { "unit": "1", "label": "G, dB", "min": -50, "max": 5 }
+      },
+      "caption": { "text": "Gain of the RC low-pass versus frequency" }
+    },
+    {
+      "id": "rfccgv",
+      "kind": "text",
+      "at": [0, 2761],
+      "text": "# Conclusion"
+    },
+    {
+      "id": "rfxhaw",
+      "kind": "text",
+      "at": [0, 2813],
+      "text": "With the chosen capacitor of {= C} the circuit puts {= V.o} on the ADC input, within its {= V.adc} full scale, and cuts off at {= f.c} against a target of {= f.t}. The resistors dissipate far less than their rating."
+    }
+  ]
+}

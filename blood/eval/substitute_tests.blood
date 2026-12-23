@@ -1,0 +1,27 @@
+namespace quire.eval
+
+priv fn expect_sub(line: str, names: Vec<str>, texts: Vec<str>, want: str) {
+    let values: Vec<NamedText> = []
+    for i in 0..names.len() { values.push(NamedText { name: names[i].clone(), text: texts[i].clone() }) }
+    let got: str = ""
+    try {
+        let e = quire.ast.parse(line)?
+        match substituted(e, values) { .Some(x) => got = quire.ast.print(x), .None => got = "" }
+    } catch { quire.ast.ParseError { message, .. } => got = message.clone() }
+    assert got == want
+}
+
+test "values are bracketed only where they would read wrongly" {
+    expect_sub("C := A*B", ["A", "B"], ["20 'mm", "20 'mm"], "(20 'mm)*(20 'mm)")
+    expect_sub("A + B", ["A", "B"], ["20 'mm", "-5 'mm"], "20 'mm + (-5 'mm)")
+    expect_sub("A^2", ["A"], ["3"], "3^2")
+    expect_sub("A^2", ["A"], ["-3"], "(-3)^2")
+    expect_sub("2 x", ["x"], ["5 'mm"], "2*(5 'mm)")
+    expect_sub("sqrt(A)", ["A"], ["4 'm^2"], "sqrt(4 'm^2)")
+}
+
+test "bound names and programs stay as written" {
+    expect_sub("sum(i*a, i, 1, n)", ["i", "a", "n"], ["2", "3", "4"], "sum(i*3, i, 1, 4)")
+    expect_sub("block(x := a, x)", ["a"], ["3"], "")
+    expect_sub("v[k]", ["v", "k"], ["[1; 2]", "2"], "v[2]")
+}

@@ -1,4 +1,4 @@
-/// Pure-Blood bounded ZIP container codec (`caps: []`), vendored from Blood's `pkg/zip`.
+/// Vendored from Blood `pkg/zip`: the bounded ZIP codec `.quirez` files are.
 Package {
     name: "zip"
     src: "."

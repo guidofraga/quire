@@ -1,0 +1,317 @@
+namespace quire.eval.linalg
+
+priv fn run(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Value {
+    try {
+        match call(name, args)? {
+            .Some(v) => v.clone(),
+            .None => quire.eval.Value.Str("$name is unknown"),
+        }
+    } catch {
+        quire.eval.EvalError { message } => quire.eval.Value.Str("$name failed: $message"),
+    }
+}
+
+/// The message of a built-in's error, or "no error".
+priv fn error(name: str, args: Vec<quire.eval.Value>) -> str {
+    try {
+        let _ = call(name, args)?
+        "no error"
+    } catch {
+        quire.eval.EvalError { message } => message.clone(),
+    }
+}
+
+priv fn num(v: f64) -> quire.eval.Value { quire.eval.Value.num(v) }
+priv fn text(s: str) -> quire.eval.Value { quire.eval.Value.Str(s.clone()) }
+
+priv fn mat(rows: u64, cols: u64, v: Vec<f64>) -> quire.eval.Value {
+    let data: Vec<quire.eval.Value> = []
+    for x in v { data.push(num(x)) }
+    matrix_value(rows, cols, move data)
+}
+
+priv fn ones(n: u64) -> Vec<f64> {
+    let v: Vec<f64> = []
+    for _ in 0..n { v.push(1.0) }
+    move v
+}
+
+/// The SI magnitudes of a number or a matrix's elements, in order.
+priv fn numbers(v: quire.eval.Value) -> Vec<f64> {
+    let out: Vec<f64> = []
+    match v {
+        .Num(q) => out.push(q.v),
+        .Matrix(m) => {
+            for x in m.data {
+                if x is .Num(q) { out.push(q.v) } else { out.push(std.f64.NAN) }
+            }
+        },
+        _ => (),
+    }
+    move out
+}
+
+priv fn same(got: Vec<f64>, want: Vec<f64>) -> bool {
+    if got.len() != want.len() { return false }
+    for i in 0..got.len() {
+        if !((got[i] - want[i]).abs() < 1e-9) { return false }
+    }
+    true
+}
+
+priv fn shape(v: quire.eval.Value, rows: u64, cols: u64) -> bool {
+    match v {
+        .Matrix(m) => m.rows == rows && m.cols == cols,
+        _ => false,
+    }
+}
+
+priv fn length() -> quire.units.Dim { quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0]) }
+priv fn mass() -> quire.units.Dim { quire.units.Dim.ints([0, 1, 0, 0, 0, 0, 0]) }
+priv fn newton() -> quire.units.Dim { quire.units.Dim.ints([1, 1, -2, 0, 0, 0, 0]) }
+priv fn q(v: f64, d: quire.units.Dim) -> quire.eval.Value { quire.eval.Value.quantity(v, d) }
+
+test "col and row pick lines one-based" {
+    let m = mat(2, 3, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    assert same(numbers(run("col", [m.clone(), num(2.0)])), [2.0, 5.0])
+    assert same(numbers(run("row", [m.clone(), num(2.0)])), [4.0, 5.0, 6.0])
+    assert shape(run("row", [m.clone(), num(1.0)]), 1, 3)
+    assert shape(run("col", [m.clone(), num(1.0)]), 2, 1)
+    assert error("col", [m.clone(), num(0.0)]).contains("column 0 is outside the 2×3 matrix")
+    assert error("col", [m.clone(), num(4.0)]).contains("column 4 is outside")
+    assert error("row", [m.clone(), num(3.0)]).contains("row 3 is outside")
+    assert error("row", [m.clone(), num(1.5)]).contains("whole number")
+    assert error("col", [num(1.0), num(1.0)]).contains("needs a matrix")
+}
+
+test "col and row keep units" {
+    let m = matrix_value(1, 2, [q(2.0, length()), q(3.0, length())])
+    assert numbers(run("row", [m.clone(), num(1.0)])) == [2.0, 3.0]
+    assert run("row", [m.clone(), num(1.0)]) == m
+}
+
+test "csort and rsort order by a line" {
+    let m = mat(3, 2, [3.0, 30.0, 1.0, 10.0, 2.0, 20.0])
+    assert same(numbers(run("csort", [m.clone(), num(1.0)])), [1.0, 10.0, 2.0, 20.0, 3.0, 30.0])
+    assert same(numbers(run("csort", [m.clone(), num(2.0)])), [1.0, 10.0, 2.0, 20.0, 3.0, 30.0])
+    assert error("csort", [m.clone(), num(3.0)]).contains("column 3 is outside")
+    assert error("csort", [m.clone(), num(0.0)]).contains("column 0")
+    let r = mat(2, 3, [2.0, 1.0, 3.0, 5.0, 4.0, 6.0])
+    assert same(numbers(run("rsort", [r.clone(), num(1.0)])), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    assert same(numbers(run("rsort", [r.clone(), num(2.0)])), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    assert error("rsort", [r.clone(), num(3.0)]).contains("row 3 is outside")
+    let mixed = matrix_value(2, 1, [q(1.0, mass()), num(2.0)])
+    assert error("csort", [mixed.clone(), num(1.0)]).contains("mixes")
+}
+
+test "trace sums the diagonal" {
+    assert run("tr", [mat(3, 3, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0])]) == num(15.0)
+    assert run("tr", [mat(1, 1, [7.0])]) == num(7.0)
+    assert error("tr", [mat(2, 3, ones(6))]).contains("square")
+    assert error("tr", [num(1.0)]).contains("needs a matrix")
+}
+
+test "roots of a quadratic and a cubic" {
+    assert same(numbers(run("polyroots", [mat(3, 1, [6.0, -5.0, 1.0])])), [2.0, 3.0])
+    assert same(numbers(run("polyroots", [mat(4, 1, [8.0, 2.0, -5.0, 1.0])])), [-1.0, 2.0, 4.0])
+}
+
+test "zero roots are exact and come out in order" {
+    assert numbers(run("polyroots", [mat(4, 1, [0.0, -4.0, 0.0, 1.0])])) == [0.0, -2.0, 2.0]
+    assert numbers(run("polyroots", [mat(4, 1, [0.0, 0.0, -1.0, 1.0])])) == [0.0, 0.0, 1.0]
+}
+
+test "roots of a Hermite polynomial" {
+    let outer = std.f64.sqrt(5.0 + std.f64.sqrt(10.0))
+    let inner = std.f64.sqrt(5.0 - std.f64.sqrt(10.0))
+    let r = run("polyroots", [mat(6, 1, [0.0, 15.0, 0.0, -10.0, 0.0, 1.0])])
+    assert same(numbers(r), [0.0, 0.0 - inner, inner, 0.0 - outer, outer])
+}
+
+test "only complex roots are refused" {
+    assert error("polyroots", [mat(3, 1, [1.0, 0.0, 1.0])]).contains("no real roots")
+}
+
+test "repeated roots come out repeated" {
+    assert same(numbers(run("polyroots", [mat(4, 1, [1.0, -3.0, 3.0, -1.0])])), [1.0, 1.0, 1.0])
+    assert same(numbers(run("polyroots", [mat(5, 1, [1.0, -4.0, 6.0, -4.0, 1.0])])), [1.0, 1.0, 1.0, 1.0])
+    assert same(numbers(run("polyroots", [mat(6, 1, [0.0, 0.0, 1.0, -3.0, 3.0, -1.0])])), [0.0, 0.0, 1.0, 1.0, 1.0])
+    assert same(numbers(run("polyroots", [mat(4, 1, [12.0, -8.0, -1.0, 1.0])])), [2.0, 2.0, -3.0])
+}
+
+test "real roots are returned when complex ones are skipped" {
+    assert same(numbers(run("polyroots", [mat(4, 1, [2.0, 0.0, 0.0, 1.0])])), [0.0 - std.f64.pow(2.0, 1.0 / 3.0)])
+    assert same(numbers(run("polyroots", [mat(7, 1, [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])])), [-1.0, 1.0])
+    // close but distinct roots stay apart: (x − 1)(x − 1.001)(x − 1.002)
+    let c: Vec<f64> = [0.0 - (1.001 * 1.002), 1.001 + 1.002 + 1.001 * 1.002, 0.0 - (1.0 + 1.001 + 1.002), 1.0]
+    assert same(numbers(run("polyroots", [mat(4, 1, c)])), [1.0, 1.001, 1.002])
+}
+
+test "polyroots refuses bad input" {
+    assert error("polyroots", [mat(2, 1, [0.0, 0.0])]).contains("nonzero coefficient")
+    assert error("polyroots", [mat(1, 1, [3.0])]).contains("degree 1 or more")
+    assert error("polyroots", [mat(2, 2, ones(4))]).contains("vector of coefficients")
+    assert error("polyroots", [num(1.0)]).contains("needs a matrix")
+    assert error("polyroots", [mat(61, 1, ones(61))]).contains("up to degree 50")
+}
+
+test "polyroots gives units of the variable" {
+    // 2 kN − 4 kN/m · x = 0 at x = 0.5 m
+    let per_metre = quire.units.Dim.ints([0, 1, -2, 0, 0, 0, 0])
+    let c = matrix_value(2, 1, [q(2000.0, newton()), q(-4000.0, per_metre)])
+    let r = run("polyroots", [c.clone()])
+    assert numbers(r) == [0.5]
+    assert r == matrix_value(1, 1, [q(0.5, length())])
+}
+
+test "matrix makes zeros" {
+    let z = run("matrix", [num(2.0), num(3.0)])
+    assert shape(z, 2, 3)
+    assert same(numbers(z), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    assert error("matrix", [num(0.0), num(3.0)]).contains("at least 1")
+    assert error("matrix", [num(2000.0), num(2000.0)]).contains("too large")
+    assert error("matrix", [num(2.0)]).contains("2 arguments")
+}
+
+test "submatrix cuts a block, ends included" {
+    let m = mat(3, 3, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0])
+    let b = run("submatrix", [m.clone(), num(2.0), num(3.0), num(1.0), num(2.0)])
+    assert shape(b, 2, 2)
+    assert same(numbers(b), [4.0, 5.0, 7.0, 8.0])
+    assert same(numbers(run("submatrix", [m.clone(), num(1.0), num(1.0), num(3.0), num(3.0)])), [3.0])
+    assert error("submatrix", [m.clone(), num(3.0), num(2.0), num(1.0), num(1.0)]).contains("must not come before")
+    assert error("submatrix", [m.clone(), num(1.0), num(4.0), num(1.0), num(1.0)]).contains("row 4 is outside")
+    assert error("submatrix", [m.clone(), num(1.0), num(1.0)]).contains("5 arguments")
+}
+
+test "diag puts a vector on the diagonal with its units" {
+    let v = matrix_value(2, 1, [q(1.0, length()), q(2.0, length())])
+    let d = run("diag", [v.clone()])
+    let want = matrix_value(2, 2, [q(1.0, length()), q(0.0, length()), q(0.0, length()), q(2.0, length())])
+    assert d == want
+    assert numbers(run("diag", [mat(1, 3, [1.0, 2.0, 3.0])])).len() == 9
+    assert error("diag", [mat(2, 2, ones(4))]).contains("needs a vector")
+}
+
+test "reverse flips rows or a row vector" {
+    assert same(numbers(run("reverse", [mat(3, 1, [1.0, 2.0, 3.0])])), [3.0, 2.0, 1.0])
+    assert same(numbers(run("reverse", [mat(1, 3, [1.0, 2.0, 3.0])])), [3.0, 2.0, 1.0])
+    assert same(numbers(run("reverse", [mat(2, 2, [1.0, 2.0, 3.0, 4.0])])), [3.0, 4.0, 1.0, 2.0])
+    assert error("reverse", [num(1.0)]).contains("needs a matrix")
+}
+
+test "rank counts independent rows" {
+    assert run("rank", [mat(2, 2, [1.0, 2.0, 2.0, 4.0])]) == num(1.0)
+    assert run("rank", [mat(3, 3, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0])]) == num(2.0)
+    assert run("rank", [mat(3, 3, [2.0, -1.0, 0.0, -1.0, 2.0, -1.0, 0.0, -1.0, 2.0])]) == num(3.0)
+    assert run("rank", [mat(2, 3, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])]) == num(0.0)
+    assert run("rank", [mat(3, 2, [1.0, 0.0, 0.0, 1.0, 1.0, 1.0])]) == num(2.0)
+    let mixed = matrix_value(2, 2, [q(1000.0, newton()), q(2000.0, newton()), q(0.003, length()), q(0.006, length())])
+    assert run("rank", [mixed.clone()]) == num(1.0)
+    assert run("rank", [mat(2, 2, [1.0, 1.0, 1.0, 1.0 + 1e-15])]) == num(1.0)
+    assert run("rank", [mat(2, 2, [1.0, 1.0, 1.0, 1.0 + 1e-12])]) == num(2.0)
+    assert run("rank", [mat(2, 2, [1e-30, 0.0, 0.0, 1e-30])]) == num(2.0)
+    assert run("rank", [mat(2, 2, [1e30, 2e30, 2e30, 4e30])]) == num(1.0)
+}
+
+test "minors and cofactors" {
+    let m = mat(3, 3, [2.0, -1.0, 0.0, -1.0, 2.0, -1.0, 0.0, -1.0, 2.0])
+    assert run("minor", [m.clone(), num(1.0), num(1.0)]) == num(3.0)
+    assert run("minor", [m.clone(), num(1.0), num(2.0)]) == num(-2.0)
+    assert run("alg", [m.clone(), num(1.0), num(2.0)]) == num(2.0)
+    assert run("alg", [m.clone(), num(2.0), num(2.0)]) == num(4.0)
+    assert run("cofactor", [m.clone(), num(3.0), num(2.0)]) == num(2.0)
+    assert run("vminor", [m.clone(), num(1.0), num(1.0)]) == num(3.0)
+    assert error("minor", [m.clone(), num(4.0), num(1.0)]).contains("row 4 is outside")
+    assert error("minor", [mat(2, 3, ones(6)), num(1.0), num(1.0)]).contains("square")
+}
+
+test "matrix norms" {
+    let a = mat(2, 2, [1.0, -2.0, 3.0, 4.0])
+    assert run("norm1", [a.clone()]) == num(6.0)
+    assert run("normi", [a.clone()]) == num(7.0)
+    assert run("norme", [a.clone()]) == num(std.f64.sqrt(30.0))
+    let v = mat(3, 1, [3.0, -4.0, 0.0])
+    assert run("norm1", [v.clone()]) == num(7.0)
+    assert run("normi", [v.clone()]) == num(4.0)
+    assert run("norme", [v.clone()]) == num(5.0)
+    let mixed = matrix_value(2, 1, [q(1.0, mass()), num(2.0)])
+    assert error("norme", [mixed.clone()]).contains("mix")
+}
+
+test "invert a matrix or a number" {
+    assert same(numbers(run("invert", [mat(2, 2, [2.0, 0.0, 0.0, 4.0])])), [0.5, 0.0, 0.0, 0.25])
+    assert run("invert", [num(4.0)]) == num(0.25)
+    assert error("invert", [mat(2, 2, [1.0, 2.0, 2.0, 4.0])]).contains("singular")
+}
+
+test "findrows picks matching rows or gives zero" {
+    let m = matrix_value(3, 2, [num(1.0), text("a"), num(2.0), text("b"), num(1.0), text("c")])
+    let got = run("findrows", [m.clone(), num(1.0), num(1.0)])
+    assert got == matrix_value(2, 2, [num(1.0), text("a"), num(1.0), text("c")])
+    let b = run("findrows", [m.clone(), text("b"), num(2.0)])
+    assert b == matrix_value(1, 2, [num(2.0), text("b")])
+    assert run("findrows", [m.clone(), num(5.0), num(1.0)]) == num(0.0)
+    assert run("findrows", [m.clone(), text("1"), num(1.0)]) == num(0.0)
+    assert error("findrows", [m.clone(), num(1.0), num(3.0)]).contains("column 3 is outside")
+}
+
+/// One worksheet line: "" for a definition, else the shown result at 6 decimals or the message.
+priv fn run_line(mut env: quire.eval.Env, src: str) -> str {
+    try {
+        let e = quire.ast.parse(src)?
+        if e is .Define { lhs, rhs, .. } && lhs is .Ident(n) {
+            let it = quire.eval.Interp.new(env)
+            let v = quire.eval.eval(env, mut it, rhs)?
+            env.bind(n, quire.eval.Binding.Val(v.clone()))
+            return ""
+        }
+        let it = quire.eval.Interp.new(env)
+        let v = quire.eval.eval(env, mut it, e)?
+        quire.eval.format_shown(v, quire.eval.DisplaySpec {}, quire.eval.DisplaySettings { decimals: 6 }, env.units)?
+    } catch {
+        quire.eval.EvalError { message } => message.clone(),
+        quire.ast.ParseError { message, .. } => "parse: $message",
+    }
+}
+
+priv fn shown(lines: Vec<str>) -> Vec<str> {
+    let env = quire.eval.Env.new()
+    let out: Vec<str> = []
+    for l in lines { out.push(run_line(mut env, l)) }
+    move out
+}
+
+test "new functions on a worksheet" {
+    let r = shown([
+        "M := [1 m, 2 m; 3 m, 4 m]",
+        "minor(M, 1, 1)",
+        "alg(M, 1, 2)",
+        "norme([3 kN; 4 kN])",
+        "submatrix(M, 1, 2, 2, 2)",
+        "det(diag([2; 3]))",
+        "rank(M)",
+    ])
+    assert r[1] == "4 'm"
+    assert r[2] == "-3 'm"
+    assert r[3] == "5000 'N"
+    assert r[4] == "[2 'm; 4 'm]"
+    assert r[5] == "6"
+    assert r[6] == "2"
+}
+
+test "worksheet lines use the functions" {
+    let r = shown([
+        "M := [1, 2, 3; 4, 5, 6]",
+        "col(M, 2)",
+        "row(M, 2)",
+        "tr([1, 2; 3, 4])",
+        "csort([3, 30; 1, 10], 1)",
+        "col(M, 9)",
+    ])
+    assert r[1] == "[2; 5]"
+    assert r[2] == "[4, 5, 6]"
+    assert r[3] == "5"
+    assert r[4] == "[1, 10; 3, 30]"
+    assert r[5].contains("column 9 is outside")
+}

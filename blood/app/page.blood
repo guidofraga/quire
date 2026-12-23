@@ -1,0 +1,167 @@
+/// The sheets and the regions on them.
+namespace quire.app
+
+@inline
+fn px(s: State, v: f64) -> f32 { (v * s.zoom).to_f32() }
+
+fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0.0, bottom: 0.0, specified: true } }
+
+pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let scroll = v.style(ui.Style { bg: .Some(p.canvas) })
+    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: scroll, pad: ui.Insets.xy(0.0, 20.0) }) { mut v =>
+        v.col("center", ui.Box { align: .Center }) { mut v =>
+        v.stack("sheet", ui.Box { w: .Fixed(px(s, PAPER_W)) }) { mut v =>
+            let white = v.style(ui.Style { bg: .Some(paper()), border: .Some(p.border), border_w: 1.0 })
+            for page in 0..s.pages {
+                v.col_ix(page, ui.Box { pad: inset(0.0, px(s, page.to_f64() * (PAPER_H + SHEET_GAP))) }) { mut v =>
+                    v.rect("sheet", ui.Box { w: .Fixed(px(s, PAPER_W)), h: .Fixed(px(s, PAPER_H)), style: white })
+                    v.on_click(.Deselect)
+                }
+            }
+            for item in s.items { region_view(s, mut v, item, p) }
+        }
+        }
+    }
+}
+
+fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
+    let editing = s.editing is .Some(ed) && ed.id == item.id
+    let selected = s.selected == item.id
+    let pad = inset(px(s, MARGIN_X + item.x), px(s, item.page_y))
+    v.col("at-${item.id}", ui.Box { pad }) { mut v =>
+        let frame = v.style(ui.Style {
+            radius: 3.0
+            border: .Some(if selected { accent() } else { ui.Color.clear() })
+            border_w: 1.0
+            bg: .Some(if editing { paper() } else { ui.Color.clear() })
+        })
+        let width = if editing && item.w < 340.0 { 340.0 } else { item.w }
+        v.col("box", ui.Box { w: .Fixed(px(s, width)), style: frame }) { mut v =>
+            if !editing && item.kind != "table" {
+                v.on_click(.Select(item.id.clone()))
+            }
+            if editing { editor_view(s, mut v, item, p) }
+            else { content_view(s, mut v, item, p) }
+        }
+    }
+}
+
+fn line_text(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: ui.Color) {
+    text_in(mut v, key, text, size, face, ink)
+}
+
+/// A math line: the expression, its result when shown, and the error under it.
+fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
+    let size = px(s, 15.0)
+    v.row("line", ui.Box { w: .Hug, gap: px(s, 6.0), align: .Center }) { mut v =>
+        if item.input is .Some(e) {
+            quire.app.math_view.draw(mut v, "expr", e, size, page_ink())
+        } else {
+            line_text(mut v, "expr", if item.source == "" { "?" } else { item.source }, size, 0, page_ink())
+        }
+        if item.show && item.shown != "" {
+            line_text(mut v, "result", "= ${item.shown}", size, 0, result_ink())
+        }
+        if item.checked {
+            let (mark, ink) = if item.failed { ("✗ fails", error_ink()) } else { ("✓", ok_ink()) }
+            line_text(mut v, "check", mark, px(s, 13.0), 2, ink)
+        }
+        if item.note != "" { line_text(mut v, "note", item.note, px(s, 12.0), 0, page_muted()) }
+    }
+    if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
+}
+
+fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {
+    let i: u64 = 0
+    for line in source.split("\n") {
+        i += 1
+        let text = line.trim()
+        if text == "" || text.starts_with("{") { continue }
+        let (size, face, body): (f64, u8, str) = if text.starts_with("# ") { (26.0, 3u8, plain(text[2..].clone())) }
+            else if text.starts_with("## ") { (20.0, 2u8, plain(text[3..].clone())) }
+            else if text.starts_with("### ") { (16.0, 2u8, plain(text[4..].clone())) }
+            else if text.starts_with("- ") { (13.5, 0u8, "• ${plain(text[2..].clone())}") }
+            else { (13.5, 0u8, plain(text)) }
+        let shown = if number != "" && text.starts_with("#") { "${number} ${body}" } else { body.clone() }
+        line_text(mut v, "l${i}", shown, px(s, size), face, page_ink())
+    }
+}
+
+fn table_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
+    let columns = if item.rows.len() == 0 { 1.0 } else { item.rows[0].len().to_f64() }
+    let cell_w = item.w / columns
+    let editing_at: Option<(u64, u64)> = if s.editing is .Some(ed) && ed.id == item.id { .Some((ed.row, ed.col)) } else { .None }
+    for r in 0..item.rows.len() {
+        v.row_ix(r, ui.Box { w: .Hug }) { mut v =>
+            for c in 0..item.rows[r].len() {
+                let style = v.style(ui.Style {
+                    border: .Some(rgb(0x9aa0aa)), border_w: 0.5, clip_children: true
+                    bg: .Some(if (item.head_row && r == 0) || (item.head_col && c == 0) { rgb(0xf4f5f7) } else { paper() })
+                })
+                v.col_ix(c, ui.Box { w: .Fixed(px(s, cell_w)), h: .Fixed(px(s, 27.0)), style, pad: ui.Insets.xy(px(s, 6.0), px(s, 4.0)) }) { mut v =>
+                    if editing_at is .Some(at) && at.0 == r && at.1 == c {
+                        if s.editing is .Some(ed) {
+                            let field = field_style(mut v, p, px(s, 12.0))
+                            v.field("ed", "Table cell", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 20.0)) }) { move t => Msg.Type { line: 0, text: move t } }
+                        }
+                    } else {
+                        v.on_click(.Cell { id: item.id.clone(), row: r, col: c })
+                        line_text(mut v, "t", item.rows[r][c], px(s, 12.5), if (item.head_row && r == 0) || (item.head_col && c == 0) { 2u8 } else { 0u8 }, page_ink())
+                    }
+                }
+            }
+        }
+    }
+    if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
+}
+
+fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
+    if item.kind == "math" { math_line(s, mut v, item) }
+    else if item.kind == "text" { djot_view(s, mut v, item.source, item.number) }
+    else if item.kind == "toc" { contents_view(s, mut v, item) }
+    else if item.kind == "table" { table_view(s, mut v, item, p) }
+    else {
+        let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })
+        v.col("placeholder", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)), style: frame, align: .Center, justify: .Center }) { mut v =>
+            line_text(mut v, "kind", "${item.kind} (not drawn yet)", px(s, 12.0), 0, page_muted())
+        }
+    }
+}
+
+fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
+    let .Some(ed) = s.editing else { return }
+    if ed.kind is .Cell {
+        table_view(s, mut v, item, p)
+    } else if ed.kind is .Text {
+        for i in 0..ed.lines.len() {
+            let field = field_style(mut v, p, px(s, 13.5))
+            v.field("l${i}", "Text line", ed.lines[i], ui.FieldSpec { style: field, h: .Fixed(px(s, 24.0)) }) { move t => Msg.Type { line: i, text: move t } }
+        }
+        line_text(mut v, "hint", "Djot source · Enter: new line · Esc: done", px(s, 10.0), 0, page_muted())
+    } else {
+        let field = field_style(mut v, p, px(s, 15.0))
+        v.field("ed", "Math line", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 28.0)) }) { move t => Msg.Type { line: 0, text: move t } }
+        let typed = quire.ast.parse_lenient(ed.lines[0])
+        v.row("preview", ui.Box { w: .Hug, gap: px(s, 8.0), align: .Center }) { mut v =>
+            if typed is .Some(e) { quire.app.math_view.draw(mut v, "expr", e, px(s, 15.0), page_ink()) }
+            if ed.preview != "" { line_text(mut v, "result", "= ${ed.preview}", px(s, 15.0), 0, result_ink()) }
+        }
+        if ed.preview_error != "" { line_text(mut v, "error", ed.preview_error, px(s, 11.0), 0, error_ink()) }
+    }
+}
+
+fn contents_view(s: State, mut v: ui.View<Msg>, item: Item) {
+    for r in 0..item.rows.len() {
+        let mark = item.rows[r][0]
+        let text = item.rows[r][1]
+        v.row_ix(r, ui.Box { h: .Fixed(px(s, 22.0)), gap: px(s, 8.0), align: .Center }) { mut v =>
+            if mark == "title" { line_text(mut v, "t", text, px(s, 17.0), 2, page_ink()) }
+            else if mark == "bad" { line_text(mut v, "t", text, px(s, 13.0), 2, error_ink()) }
+            else if mark == "good" { line_text(mut v, "t", text, px(s, 13.0), 2, ok_ink()) }
+            else {
+                if mark != "" { line_text(mut v, "m", mark, px(s, 13.0), 2, if mark == "✗" { error_ink() } else { ok_ink() }) }
+                line_text(mut v, "t", text, px(s, 13.0), 0, page_ink())
+            }
+        }
+    }
+}

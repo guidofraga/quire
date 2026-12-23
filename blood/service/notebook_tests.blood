@@ -1,0 +1,357 @@
+/// The notebook tests of `notebook.rs`, on an in-memory file system.
+namespace quire.service.notebook
+
+priv const R: str = "/book"
+
+priv fn start() needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(R)? } catch { std.sys.IoError { .. } => () }
+}
+priv fn note(dir: str, title: str) -> str needs { std.sys.Fs } fails { BookError } {
+    create_note(R, dir, title, "quire", .None)?
+}
+priv fn sec(dir: str, name: str) -> str needs { std.sys.Fs } fails { BookError } {
+    create_section(R, dir, name, .None)?
+}
+priv fn names(nodes: Vec<Node>) -> str {
+    let out: Vec<str> = []
+    for n in nodes { out.push(n.name.clone()) }
+    std.text.join(out, ", ")
+}
+priv fn top() -> str needs { std.sys.Fs } fails { BookError } { names(list(R)?.children) }
+priv fn put(path: str, text: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => () }
+}
+priv fn text_at(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => "<missing>" }
+}
+priv fn walk_orders(dir: str, nodes: Vec<Node>, mut out: Vec<str>) {
+    let label = if dir.is_empty() { "/" } else { dir.clone() }
+    out.push("$label: ${names(nodes)}")
+    for n in nodes { if n.kind == Kind.Section { walk_orders(n.rel, n.children, mut out) } }
+}
+priv fn orders() -> str needs { std.sys.Fs } fails { BookError } {
+    let out: Vec<str> = []
+    walk_orders("", list(R)?.children, mut out)
+    std.text.join(out, " | ")
+}
+priv fn refused_move(rels: Vec<str>, to: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = move_items(R, rels, to, .Some(0))?
+        false
+    } catch { BookError { .. } => true }
+}
+/// The order of the user's own: not sections first, not by name.
+priv fn arranged() needs { std.sys.Fs } fails { BookError } {
+    start()
+    let _ = sec("", "Mech")?
+    let _ = note("Mech", "Newton")?
+    let _ = note("Mech", "Euler")?
+    let _ = note("Mech", "Hooke")?
+    let _ = sec("Mech", "Waves")?
+    let _ = note("Mech/Waves", "Sound")?
+    let _ = note("Mech/Waves", "Light")?
+    let _ = sec("", "Optics")?
+    let _ = note("", "Intro")?
+    let _ = move_item(R, "Intro.quire", "", .Some(0))?
+    let _ = move_item(R, "Mech/Hooke.quire", "Mech", .Some(0))?
+    let _ = move_item(R, "Mech/Waves", "Mech", .Some(1))?
+    assert orders()? == "/: Intro, Mech, Optics | Mech: Hooke, Waves, Euler, Newton | Mech/Waves: Light, Sound | Optics: "
+}
+
+test "lists sections first then notes in natural order" {
+    provide { std.sys.MemFs } {
+        start()
+        let _ = note("", "Note 10")?
+        let _ = note("", "note 2")?
+        let _ = note("", "Ábaco")?
+        let _ = sec("", "Mechanics")?
+        put("/book/readme.txt", "not a note")
+        let _ = sec("", "x")?
+        try { std.sys.Fs.rename("/book/x", "/book/.git")? } catch { std.sys.IoError { .. } => () }
+        assert top()? == "Mechanics, Ábaco, note 2, Note 10"
+        let book = list(R)?
+        assert book.children[1].rel == "Ábaco.quire"
+        assert book.children[1].kind == Kind.Note
+        assert book.children[1].modified.is_some()
+        assert !exists("/book/.quire-notebook.json")
+    }
+}
+
+test "a new note is a document titled after its file" {
+    provide { std.sys.MemFs } {
+        start()
+        assert create_note(R, "", "Untitled", "quire", .None)? == "Untitled.quire"
+        assert create_note(R, "", "Untitled", "quirez", .None)? == "Untitled 2.quirez"
+        let title: str = ""
+        try {
+            let v = quire.doc.load("/book/Untitled 2.quirez")?.document.to_value()
+            if v.get_view("meta") is .Some(m) {
+                if m.get_view("title") is .Some(t) { title.push(t.as_str() ?? "") }
+            }
+        } catch { quire.doc.DocError { .. } => () }
+        assert title == "Untitled 2"
+        assert (try create_note(R, "", "a/b", "quire", .None)).is_err()
+        assert (try create_note(R, "", "  ", "quire", .None)).is_err()
+        assert (try create_note(R, "nowhere", "x", "quire", .None)).is_err()
+    }
+}
+
+test "notebooks start with a note and refuse full folders" {
+    provide { std.sys.MemFs } {
+        start()
+        assert create_notebook("/book/Physics 101", "quire")? == "Untitled.quire"
+        assert (try create_notebook("/book/Physics 101", "quire")).is_err()
+        assert (try list("/book/Physics 101/Untitled.quire")).is_err()
+    }
+}
+
+test "a damaged settings file is kept aside before a change" {
+    provide { std.sys.MemFs } {
+        start()
+        let _ = note("", "A")?
+        let _ = note("", "B")?
+        let garbage = "{ \"order\": [ not json"
+        put("/book/.quire-notebook.json", garbage)
+        assert top()? == "A, B"
+        set_style(R, "A.quire", Style { color: .Some("#3b82f6") })?
+        assert text_at("/book/.quire-notebook.json.damaged") == garbage
+        assert text_at("/book/.quire-notebook.json").contains("3b82f6")
+        let again = "{ \"style\": 7"
+        put("/book/.quire-notebook.json", again)
+        let _ = create_section(R, "", "Sec", .Some(0))?
+        assert text_at("/book/.quire-notebook.json.damaged") == garbage
+        assert text_at("/book/.quire-notebook.json.damaged-1") == again
+    }
+}
+
+test "a damaged settings file is not touched by a read" {
+    provide { std.sys.MemFs } {
+        start()
+        let _ = note("", "A")?
+        put("/book/.quire-notebook.json", "not json at all")
+        assert top()? == "A"
+        assert !exists("/book/.quire-notebook.json.damaged")
+        assert text_at("/book/.quire-notebook.json") == "not json at all"
+    }
+}
+
+test "keeps a manual order and new items go where asked" {
+    provide { std.sys.MemFs } {
+        start()
+        let _ = note("", "A")?
+        let _ = note("", "B")?
+        let _ = note("", "C")?
+        let _ = move_item(R, "C.quire", "", .Some(0))?
+        assert top()? == "C, A, B"
+        let _ = create_note(R, "", "D", "quire", .Some(1))?
+        assert top()? == "C, D, A, B"
+        let _ = note("", "0 first by name")?
+        assert top()? == "C, D, A, B, 0 first by name"
+        put("/book/Z.quirez", "")
+        assert top()? == "C, D, A, B, 0 first by name, Z"
+    }
+}
+
+test "rename keeps the format order and style" {
+    provide { std.sys.MemFs } {
+        start()
+        let _ = sec("", "Mech")?
+        let k = create_note(R, "Mech", "Kin", "quirez", .None)?
+        let _ = create_note(R, "Mech", "Dyn", "quire", .Some(0))?
+        set_style(R, "Mech", Style { color: .Some("#3b82f6"), icon: .Some("⚙️") })?
+        assert rename(R, k, "Kinematics")? == "Mech/Kinematics.quirez"
+        assert rename(R, "Mech", "Mechanics")? == "Mechanics"
+        let book = list(R)?
+        assert (book.children[0].color ?? "") == "#3b82f6"
+        assert names(book.children[0].children) == "Dyn, Kinematics"
+        assert (try rename(R, "Mechanics/Dyn.quire", "Kinematics")).is_err()
+        assert rename(R, "Mechanics/Dyn.quire", "dyn")? == "Mechanics/dyn.quire"
+        assert (try rename(R, "../x", "y")).is_err()
+    }
+}
+
+test "moves between sections but not into themselves" {
+    provide { std.sys.MemFs } {
+        start()
+        let _ = sec("", "A")?
+        let _ = sec("A", "Inner")?
+        let _ = sec("", "B")?
+        let n = note("A", "Note")?
+        set_style(R, "A/Inner", Style { color: .Some("#f00") })?
+        assert move_item(R, n, "B", .None)? == "B/Note.quire"
+        assert move_item(R, "A/Inner", "B", .Some(0))? == "B/Inner"
+        let book = list(R)?
+        assert names(book.children) == "A, B"
+        assert names(book.children[1].children) == "Inner, Note"
+        assert (book.children[1].children[0].color ?? "") == "#f00"
+        assert (try move_item(R, "B", "B/Inner", .None)).is_err()
+        let _ = note("", "Note")?
+        assert (try move_item(R, "Note.quire", "B", .None)).is_err()
+    }
+}
+
+test "a new section leaves every note where it was" {
+    provide { std.sys.MemFs } {
+        arranged()?
+        let _ = sec("", "Thermo")?
+        let _ = create_section(R, "", "Labs", .Some(1))?
+        let _ = create_section(R, "Mech", "Statics", .Some(2))?
+        let _ = sec("Mech", "Fluids")?
+        let _ = sec("Optics", "Lenses")?
+        assert orders()? == "/: Intro, Labs, Mech, Optics, Thermo | Labs:  | Mech: Hooke, Waves, Statics, Euler, Newton, Fluids | Mech/Waves: Light, Sound | Mech/Statics:  | Mech/Fluids:  | Optics: Lenses | Optics/Lenses:  | Thermo: "
+        assert exists("/book/Mech/Waves/Sound.quire") && exists("/book/Mech/Hooke.quire")
+    }
+}
+
+test "the order survives every operation" {
+    provide { std.sys.MemFs } {
+        arranged()?
+        let _ = create_note(R, "Mech", "Kepler", "quire", .Some(1))?
+        assert orders()?.contains("Mech: Hooke, Kepler, Waves, Euler, Newton |")
+        let _ = rename(R, "Mech/Euler.quire", "Bernoulli")?
+        assert orders()?.contains("Mech: Hooke, Kepler, Waves, Bernoulli, Newton |")
+        let _ = rename(R, "Mech", "Mechanics")?
+        assert orders()?.starts_with("/: Intro, Mechanics, Optics | Mechanics: Hooke, Kepler, Waves, Bernoulli, Newton | Mechanics/Waves: Light, Sound")
+        let _ = duplicate(R, "Mechanics/Kepler.quire")?
+        assert orders()?.contains("Mechanics: Hooke, Kepler, Kepler copy, Waves, Bernoulli, Newton |")
+        assert trash(R, "Mechanics/Kepler copy.quire")? == ".trash/Kepler copy.quire"
+        assert exists("/book/.trash/Kepler copy.quire/document.json")
+        assert orders()?.contains("Mechanics: Hooke, Kepler, Waves, Bernoulli, Newton |")
+        let _ = move_item(R, "Mechanics/Waves", "Optics", .None)?
+        assert orders()? == "/: Intro, Mechanics, Optics | Mechanics: Hooke, Kepler, Bernoulli, Newton | Optics: Waves | Optics/Waves: Light, Sound"
+        let _ = move_item(R, "Optics/Waves", "Mechanics", .Some(1))?
+        assert orders()?.contains("Mechanics: Hooke, Waves, Kepler, Bernoulli, Newton | Mechanics/Waves: Light, Sound")
+        let _ = trash(R, "Mechanics/Waves")?
+        let _ = sec("Mechanics", "Waves")?
+        assert orders()?.contains("Mechanics/Waves:  |")
+        assert exists("/book/.trash/Waves/Sound.quire/document.json")
+    }
+}
+
+test "trashing two of one name keeps both" {
+    provide { std.sys.MemFs } {
+        start()
+        let _ = note("", "A")?
+        assert trash(R, "A.quire")? == ".trash/A.quire"
+        let _ = note("", "A")?
+        assert trash(R, "A.quire")? == ".trash/A 2.quire"
+        assert (try trash(R, "A.quire")).is_err()
+        assert (try trash(R, "")).is_err()
+        assert (try trash(R, "../book")).is_err()
+        assert top()? == ""
+    }
+}
+
+test "moves several items side by side in the order given" {
+    provide { std.sys.MemFs } {
+        arranged()?
+        let rels: Vec<str> = ["Mech/Newton.quire", "Intro.quire", "Mech/Waves", "Mech/Waves/Sound.quire"]
+        let moved = move_items(R, rels, "Optics", .None)?
+        assert std.text.join(moved, ", ") == "Optics/Newton.quire, Optics/Intro.quire, Optics/Waves, Optics/Waves/Sound.quire"
+        assert orders()? == "/: Mech, Optics | Mech: Hooke, Euler | Optics: Newton, Intro, Waves | Optics/Waves: Light, Sound"
+        let again: Vec<str> = ["Optics/Waves", "Mech/Euler.quire", "Optics/Newton.quire"]
+        let _ = move_items(R, again, "Optics", .Some(0))?
+        assert orders()?.contains("Mech: Hooke | Optics: Waves, Euler, Newton, Intro |")
+        let last: Vec<str> = ["Optics/Intro.quire", "Optics/Euler.quire"]
+        let _ = move_items(R, last, "Optics", .Some(1))?
+        assert orders()?.contains("Optics: Waves, Intro, Euler, Newton |")
+    }
+}
+
+test "a move of several checks everything before moving anything" {
+    provide { std.sys.MemFs } {
+        arranged()?
+        let _ = create_note(R, "Optics", "Euler", "quirez", .None)?
+        let before = orders()?
+        let a: Vec<str> = ["Mech/Hooke.quire", "Mech/Euler.quire"]
+        assert refused_move(a, "Optics")
+        let b: Vec<str> = ["Intro.quire", "Mech"]
+        assert refused_move(b, "Mech/Waves")
+        let c: Vec<str> = ["Intro.quire", "Mech/Waves"]
+        assert refused_move(c, "Mech/Waves")
+        let d: Vec<str> = ["Intro.quire", "Nowhere.quire"]
+        assert refused_move(d, "Optics")
+        let e: Vec<str> = ["Intro.quire"]
+        assert refused_move(e, "Mech/Hooke.quire")
+        assert orders()? == before
+        let _ = sec("Optics", "Inner")?
+        let _ = note("Optics/Inner", "Hooke")?
+        let two: Vec<str> = ["Mech/Hooke.quire", "Optics/Inner/Hooke.quire"]
+        assert refused_move(two, "")
+        assert exists("/book/Mech/Hooke.quire") && exists("/book/Optics/Inner/Hooke.quire")
+    }
+}
+
+test "duplicates beside the original" {
+    provide { std.sys.MemFs } {
+        start()
+        let _ = note("", "A")?
+        let _ = note("", "B")?
+        let _ = move_item(R, "B.quire", "", .Some(0))?
+        assert duplicate(R, "B.quire")? == "B copy.quire"
+        assert top()? == "B, B copy, A"
+        assert text_at("/book/B copy.quire/document.json").contains("B copy")
+    }
+}
+
+test "styles are checked" {
+    provide { std.sys.MemFs } {
+        start()
+        let _ = note("", "A")?
+        assert (try set_style(R, "A.quire", Style { color: .Some("red") })).is_err()
+        set_style(R, "A.quire", Style { icon: .Some("📐") })?
+        assert (list(R)?.children[0].icon ?? "") == "📐"
+        set_style(R, "A.quire", Style {})?
+        assert !exists("/book/.quire-notebook.json")
+    }
+}
+
+test "searches titles and content ignoring case and accents" {
+    provide { std.sys.MemFs } {
+        start()
+        let _ = sec("", "Mecânica")?
+        let n = note("Mecânica", "Cálculo da viga")?
+        let path = "/book/$n/document.json"
+        put(path, "{\"format\":\"quire/1\",\"meta\":{\"title\":\"Cálculo da viga\"},\"regions\":[{\"id\":\"t1\",\"kind\":\"text\",\"at\":[0,0],\"text\":\"The *bending moment* of a simply supported beam.\"},{\"id\":\"m1\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"M := q*L^2/8\"}]}")
+        let _ = note("", "Beam notes")?
+        let hits = search(R, "calculo", 10)?
+        assert hits.len() == 1
+        assert hits[0].title_match
+        assert hits[0].section == "Mecânica"
+        let hits2 = search(R, "BENDING moment", 10)?
+        assert hits2.len() == 1
+        assert hits2[0].snippet == "The bending moment of a simply supported beam."
+        let mark = hits2[0].mark ?? (0, 0)
+        assert mark.0 == 4 && mark.1 == 11
+        assert (hits2[0].r#region ?? "") == "t1"
+        let hits3 = search(R, "beam", 10)?
+        assert hits3.len() == 2
+        assert hits3[0].title == "Beam notes" && hits3[1].title == "Cálculo da viga"
+        assert (search(R, "q*L^2", 10)?[0].r#region ?? "") == "m1"
+        assert search(R, "nothing like this", 10)?.is_empty()
+        assert search(R, "   ", 10)?.is_empty()
+    }
+}
+
+test "plain djot drops markup" {
+    assert plain_djot("{.center}\n# *Title* [u]{.underline} \\* x") == "Title u * x\n"
+}
+
+test "paths never leave the notebook" {
+    provide { std.sys.MemFs } {
+        start()
+        let _ = note("", "A")?
+        assert (try create_note(R, "..", "x", "quire", .None)).is_err()
+        assert (try create_section(R, "../Elsewhere", "x", .None)).is_err()
+        assert (try rename(R, "../Elsewhere", "x")).is_err()
+        assert (try move_item(R, "A.quire", "..", .None)).is_err()
+        assert (try move_item(R, "../Elsewhere", "", .None)).is_err()
+        assert (try trash(R, "../Elsewhere")).is_err()
+    }
+}
+
+test "natural order" {
+    let v: Vec<str> = ["b10", "B2", "a", "Á", "b1"]
+    v.sort_by { a, b => natural_cmp(a, b) }
+    assert std.text.join(v, " ") == "a Á b1 B2 b10"
+}

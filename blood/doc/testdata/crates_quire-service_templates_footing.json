@@ -1,0 +1,372 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Pad footing",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {
+    "display": { "decimals": 2, "resultUnits": "working" }
+  },
+  "styles": {
+    "typography": 2,
+    "numbering": { "headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –" }
+  },
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": { "top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm" },
+    "header": { "left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {} },
+    "footer": { "left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {} }
+  },
+  "regions": [
+    {
+      "id": "pfisic",
+      "kind": "text",
+      "at": [0, 0],
+      "text": "{.title}\n# Pad footing"
+    },
+    {
+      "id": "pfaymx",
+      "kind": "text",
+      "at": [0, 36],
+      "text": "Bearing pressure, sliding and overturning under service loads · allowable stress method"
+    },
+    {
+      "id": "pfsigv",
+      "kind": "table",
+      "at": [0, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Footing F1, column C1"],
+        ["Prepared by", "A. Engineer"]
+      ]
+    },
+    {
+      "id": "pfrhwb",
+      "kind": "table",
+      "at": [328, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Document no.", "CALC-GEO-006"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ]
+    },
+    {
+      "id": "pfyivt",
+      "kind": "toc",
+      "at": [0, 195],
+      "of": "checks",
+      "title": "Summary of checks"
+    },
+    {
+      "id": "pfuuib",
+      "kind": "text",
+      "at": [0, 353],
+      "text": "# Design basis"
+    },
+    {
+      "id": "pfgext",
+      "kind": "text",
+      "at": [0, 401],
+      "text": "Rectangular pad footing under a column, with characteristic (service) loads applied at ground level. The base pressure is linear, with no tension. The allowable bearing pressure and the base friction angle come from the site investigation; the factors of safety are the project's values, stated in [](#ref:pfqbxw). No code is used."
+    },
+    {
+      "id": "pfqbxw",
+      "kind": "text",
+      "at": [0, 475],
+      "text": "# Data"
+    },
+    {
+      "id": "pfumjm",
+      "kind": "math",
+      "at": [0, 523],
+      "expr": "B:=2.0 m",
+      "note": "width"
+    },
+    {
+      "id": "pfusus",
+      "kind": "math",
+      "at": [220, 523],
+      "expr": "L.f:=2.6 m",
+      "note": "length, along M"
+    },
+    {
+      "id": "pfjxwk",
+      "kind": "math",
+      "at": [440, 523],
+      "expr": "h.f:=0.5 m",
+      "note": "thickness"
+    },
+    {
+      "id": "pfabuk",
+      "kind": "math",
+      "at": [0, 560],
+      "expr": "D.f:=1.0 m",
+      "note": "depth of the base"
+    },
+    {
+      "id": "pfrwgu",
+      "kind": "math",
+      "at": [220, 560],
+      "expr": "γ.c:=25 kN/m^3",
+      "note": "concrete"
+    },
+    {
+      "id": "pfqsqp",
+      "kind": "math",
+      "at": [440, 560],
+      "expr": "γ.s:=18 kN/m^3",
+      "note": "backfill"
+    },
+    {
+      "id": "pfrxyt",
+      "kind": "math",
+      "at": [0, 600],
+      "expr": "N.k:=600 kN",
+      "note": "vertical"
+    },
+    {
+      "id": "pfwxdt",
+      "kind": "math",
+      "at": [220, 600],
+      "expr": "H.k:=40 kN",
+      "note": "horizontal"
+    },
+    {
+      "id": "pfyfvv",
+      "kind": "math",
+      "at": [440, 600],
+      "expr": "M.k:=80 kN*m",
+      "note": "moment"
+    },
+    {
+      "id": "pfhwgh",
+      "kind": "math",
+      "at": [0, 637],
+      "expr": "q.a:=200 kPa",
+      "note": "gross allowable pressure"
+    },
+    {
+      "id": "pffjng",
+      "kind": "math",
+      "at": [330, 637],
+      "expr": "δ.b:=20 deg",
+      "note": "base friction angle"
+    },
+    {
+      "id": "pfgsyx",
+      "kind": "math",
+      "at": [0, 676],
+      "expr": "FS.s:=1.5",
+      "note": "sliding"
+    },
+    {
+      "id": "pfkprw",
+      "kind": "math",
+      "at": [330, 676],
+      "expr": "FS.o:=2.0",
+      "note": "overturning"
+    },
+    {
+      "id": "pfuigp",
+      "kind": "text",
+      "at": [0, 712],
+      "text": "The column is at the centre of the footing; $`H.k` and $`M.k` act along $`L.f`."
+    },
+    {
+      "id": "pftkft",
+      "kind": "text",
+      "at": [0, 749],
+      "text": "# Loads at the base"
+    },
+    {
+      "id": "pfmydn",
+      "kind": "math",
+      "at": [0, 797],
+      "expr": "W.f:=γ.c*B*L.f*h.f",
+      "show": "value",
+      "display": { "unit": "kN", "decimals": 1 },
+      "note": "footing"
+    },
+    {
+      "id": "pfhajs",
+      "kind": "math",
+      "at": [0, 834],
+      "expr": "W.s:=γ.s*B*L.f*(D.f-h.f)",
+      "show": "value",
+      "display": { "unit": "kN", "decimals": 1 },
+      "note": "soil on the footing"
+    },
+    {
+      "id": "pfnasd",
+      "kind": "math",
+      "at": [0, 870],
+      "expr": "N.b:=N.k+W.f+W.s",
+      "show": "value",
+      "display": { "unit": "kN", "decimals": 1 }
+    },
+    {
+      "id": "pfpktc",
+      "kind": "math",
+      "at": [0, 906],
+      "expr": "M.b:=M.k+H.k*D.f",
+      "show": "value",
+      "display": { "unit": "kN*m", "decimals": 1 },
+      "note": "moment about the base"
+    },
+    {
+      "id": "pfdhzx",
+      "kind": "math",
+      "at": [0, 942],
+      "expr": "e.b:=M.b/N.b",
+      "show": "value",
+      "display": { "unit": "m", "decimals": 3 },
+      "note": "eccentricity"
+    },
+    {
+      "id": "pfyjyz",
+      "kind": "text",
+      "at": [0, 991],
+      "text": "# Bearing pressure"
+    },
+    {
+      "id": "pfrdke",
+      "kind": "math",
+      "at": [0, 1039],
+      "expr": "q.avg:=N.b/(B*L.f)",
+      "show": "value",
+      "display": { "unit": "kPa", "decimals": 1 }
+    },
+    {
+      "id": "pfxezh",
+      "kind": "math",
+      "at": [330, 1039],
+      "expr": "e.b<=L.f/6",
+      "note": "middle third: full contact"
+    },
+    {
+      "id": "pfykxe",
+      "kind": "math",
+      "at": [0, 1088],
+      "expr": "q.tri:=if(e.b<L.f/2, 2*N.b/(3*B*(L.f/2-e.b)), error(\"the resultant is outside the base\"))"
+    },
+    {
+      "id": "pfekpz",
+      "kind": "math",
+      "at": [0, 1164],
+      "expr": "q.max:=if(e.b<=L.f/6, q.avg*(1+6*e.b/L.f), q.tri)",
+      "show": "value",
+      "display": { "unit": "kPa", "decimals": 1 }
+    },
+    {
+      "id": "pfvpek",
+      "kind": "math",
+      "at": [0, 1215],
+      "expr": "q.min:=if(e.b<=L.f/6, q.avg*(1-6*e.b/L.f), 0 kPa)",
+      "show": "value",
+      "display": { "unit": "kPa", "decimals": 1 }
+    },
+    {
+      "id": "pfxiqf",
+      "kind": "math",
+      "at": [0, 1266],
+      "expr": "q.max<=q.a",
+      "note": "bearing pressure"
+    },
+    {
+      "id": "pfcqai",
+      "kind": "text",
+      "at": [0, 1303],
+      "text": "Outside the middle third the pressure is triangular, peaking at $`q.tri`; see [](#ref:pfyzcz) and [](#ref:pfvcma)."
+    },
+    {
+      "id": "pfmrxe",
+      "kind": "math",
+      "at": [0, 1339],
+      "expr": "q(x):=if(e.b<=L.f/6, q.avg*(1+12*e.b*x/L.f^2), max(q.max*(1-(L.f/2-x)/(3*(L.f/2-e.b))), 0 kPa))"
+    },
+    {
+      "id": "pfyzcz",
+      "kind": "plot2d",
+      "at": [0, 1415],
+      "size": [310, 180],
+      "series": [{ "y": "q(x)", "x": "x", "range": "-L.f/2..L.f/2", "label": "q" }],
+      "grid": true,
+      "axes": { "x": { "unit": "m", "label": "x" }, "y": { "unit": "kPa", "label": "q", "min": 0 } },
+      "extrema": true,
+      "caption": { "text": "Bearing pressure along the footing" }
+    },
+    {
+      "id": "pfvcma",
+      "kind": "plot3d",
+      "at": [332, 1415],
+      "size": [310, 250],
+      "series": [{ "surface": "q(x)", "xrange": "-L.f/2..L.f/2", "yrange": "-B/2..B/2", "label": "q" }],
+      "axes": { "x": { "unit": "m" }, "y": { "unit": "m" }, "z": { "unit": "kPa", "label": "q" } },
+      "camera": { "azimuth": -55, "elevation": 25, "distance": 3.4 },
+      "caption": { "text": "Bearing pressure under the base" }
+    },
+    {
+      "id": "pfwpwz",
+      "kind": "text",
+      "at": [0, 1708],
+      "text": "# Sliding and overturning"
+    },
+    {
+      "id": "pfkgwf",
+      "kind": "math",
+      "at": [0, 1756],
+      "expr": "R.s:=N.b*tan(δ.b)",
+      "show": "value",
+      "display": { "unit": "kN", "decimals": 1 },
+      "note": "base friction"
+    },
+    {
+      "id": "pftgfv",
+      "kind": "math",
+      "at": [330, 1756],
+      "expr": "M.r:=N.b*L.f/2",
+      "show": "value",
+      "display": { "unit": "kN*m", "decimals": 1 },
+      "note": "about the toe"
+    },
+    {
+      "id": "pfvpbx",
+      "kind": "math",
+      "at": [0, 1805],
+      "expr": "F.s:=R.s/H.k",
+      "show": "value",
+      "display": { "decimals": 2 }
+    },
+    {
+      "id": "pfcbqt",
+      "kind": "math",
+      "at": [330, 1805],
+      "expr": "F.o:=M.r/M.b",
+      "show": "value",
+      "display": { "decimals": 2 }
+    },
+    {
+      "id": "pftsus",
+      "kind": "math",
+      "at": [0, 1853],
+      "expr": "F.s>=FS.s",
+      "note": "sliding"
+    },
+    {
+      "id": "pfdpbc",
+      "kind": "math",
+      "at": [330, 1853],
+      "expr": "F.o>=FS.o",
+      "note": "overturning"
+    }
+  ]
+}

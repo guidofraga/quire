@@ -1,3 +1,426 @@
+/// `quire`: the headless worksheet engine.
 namespace quire.cli
 
-pub fn main() -> u8 { 0 }
+const VERSION: str = "0.14.0-blood"
+
+const USAGE: str = """
+    quire — headless Quire worksheet engine
+
+    usage:
+      quire eval <doc.quire>          evaluate a worksheet and print a calculation listing
+      quire check <doc.quire>         compare results with the bundle's reference.json, or else its
+                                      results.json (exit 1 on mismatch)
+      quire fmt --check <path>...     verify every expression round-trips through the parser
+      quire calc <expr> [--in <unit>] [--decimals <n>]
+                                      evaluate one expression, e.g. quire calc "2 'm + 30 'cm" --in mm
+      quire import <file.sm> [out.quire]
+                                      convert an SMath Studio worksheet into a .quire bundle
+      quire export <doc.quire> <out.docx>
+                                      write the report as an editable Word document
+    """
+
+pub struct CliError { message: str }
+
+priv fn cli_error(message: str) -> CliError { CliError { message: message.clone() } }
+
+priv fn out(line: str) needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.new()
+    b.push_str(line)
+    b.push_byte('\n')
+    try { std.sys.Stdio.write_out(b.view_of())? } catch { std.sys.IoError { .. } => () }
+}
+
+priv fn width(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        if (s.byte(i) & 0xc0) != 0x80 { n += 1 }
+    }
+    n
+}
+
+/// One line, at most `max` characters.
+priv fn clip(s: str, max: u64) -> str {
+    let line = std.bytes.Bytes.new()
+    let gap = false
+    for c in s.chars() {
+        if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+            gap = !line.is_empty()
+        } else {
+            if gap { line.push_byte(' ') }
+            gap = false
+            let one = ""
+            std.text.push_scalar(mut one, c)
+            line.push_str(one)
+        }
+    }
+    let one_line = line.to_str() ?? s.clone()
+    if width(one_line) <= max { return one_line }
+    let t = ""
+    let n: u64 = 0
+    for c in one_line.chars() {
+        if n >= max - 1 { break }
+        std.text.push_scalar(mut t, c)
+        n += 1
+    }
+    t.push("…")
+    t
+}
+
+priv fn pad(s: str, w: u64) -> str {
+    let t = s.clone()
+    for _ in width(s)..std.num.max<u64>(w, width(s)) { t.push(" ") }
+    t
+}
+
+/// A bundle as `quire eval` and `quire check` open it.
+priv fn open(path: str) -> quire.doc.Bundle needs { std.sys.Fs } fails { CliError } {
+    let bundle = try { quire.doc.load(path)? } catch {
+        e => fail CliError { message: e.message.clone() },
+    }
+    // a document stored with the earlier rule computes as it did
+    quire.service.upgrade_document(mut bundle.document)
+    bundle
+}
+
+/// How `quire eval` names a line.
+priv fn label(input: quire.eval.MathInput) -> str {
+    match input.source {
+        .Table(t) => {
+            let cols: u64 = 0
+            for row in t.rows { cols = std.num.max<u64>(cols, row.len()) }
+            let size = "${t.rows.len()}×$cols"
+            if t.name is .Some(n) { "table $n ($size)" } else { "table $size" }
+        },
+        .Plot(p) => {
+            let ys: Vec<str> = []
+            for s in p.series { ys.push(s.y.clone()) }
+            clip("plot ${std.text.join(ys, ", ")}", 64)
+        },
+        .Math | .Choice(_) => clip(input.expr, 64),
+    }
+}
+
+priv fn hundredths(ns: i64) -> str {
+    let h: i64 = (ns + 5_000) / 10_000
+    let whole = h / 100
+    let f = h % 100
+    let pad0 = if f < 10 { "0" } else { "" }
+    "$whole.$pad0$f"
+}
+
+priv fn cmd_eval(path: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { CliError } {
+    let bundle = open(path)?
+    let start = std.sys.Clock.now()
+    let ev = quire.service.evaluate(bundle.document, false)
+    let elapsed = std.sys.Clock.now() - start
+    for e in ev.unit_errors { out("✗ unit $e") }
+    let exprs: Vec<str> = []
+    for i in ev.inputs { exprs.push(label(i)) }
+    let w: u64 = 0
+    for e in exprs { w = std.num.max<u64>(w, width(e)) }
+    let errors: u64 = 0
+    for i in 0..std.num.min<u64>(exprs.len(), ev.outcomes.len()) {
+        let expr = exprs[i].clone()
+        if ev.outcomes[i].error is .Some(err) {
+            errors += 1
+            out("✗ ${pad(expr, w)}  ⟶ $err")
+        } else if ev.outcomes[i].shown is .Some(shown) {
+            out("  ${pad(expr, w)}  = $shown")
+        } else {
+            out("  $expr")
+        }
+    }
+    let n = ev.outcomes.len()
+    out("\n$n math regions · ${n - errors} ok · $errors with errors · evaluated in ${hundredths(elapsed.to_i64())} ms")
+    true
+}
+
+priv fn cmd_check(path: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let bundle = open(path)?
+    let from_reference = bundle.has_reference
+    let expected = if from_reference { bundle.reference.clone() } else { bundle.results.clone() }
+    let results_path = if quire.doc.single.is_single_file(bundle.path) { "" } else { "${bundle.path}/results.json" }
+    if !from_reference && expected.is_empty() && !(!results_path.is_empty() && quire.doc.single.exists(results_path)) {
+        fail CliError { message: "${bundle.path} has no reference.json or results.json to check against" }
+    }
+    let ev = quire.service.evaluate(bundle.document, false)
+    let rows = compare(expected, ev)
+    let producer = producer_of(bundle.path, if from_reference { "reference.json" } else { "results.json" })
+    let exprs: Vec<str> = []
+    for r in rows { exprs.push(clip(r.expr, 48)) }
+    let we: u64 = 0
+    for e in exprs { we = std.num.max<u64>(we, width(e)) }
+    let wr: u64 = 9
+    for r in rows { wr = std.num.max<u64>(wr, width(r.reference)) }
+    out("  ${pad("expression", we)}  ${pad("reference", wr)}  Quire")
+    let exact: u64 = 0
+    let near: u64 = 0
+    let bad: u64 = 0
+    for i in 0..rows.len() {
+        let ours = rows[i].ours.clone() ?? "—"
+        let mark = "✗"
+        let note = ""
+        match rows[i].verdict {
+            .Exact => {
+                exact += 1
+                mark = "✓"
+            },
+            .WithinRounding => {
+                near += 1
+                mark = "≈"
+                note = "  (equal within displayed precision)"
+            },
+            .Mismatch(m) => {
+                bad += 1
+                note = "  ⟶ $m"
+            },
+            .Failed(m) => {
+                bad += 1
+                note = "  ⟶ $m"
+            },
+        }
+        out("$mark ${pad(exprs[i], we)}  ${pad(rows[i].reference, wr)}  $ours$note")
+    }
+    out("\n${exact + near}/${rows.len()} results match $producer ($exact exact, $near within display rounding, $bad mismatched)")
+    bad == 0
+}
+
+priv fn producer_of(path: str, name: str) -> str needs { std.sys.Fs } {
+    try {
+        let bytes = if quire.doc.single.is_single_file(path) {
+            let found: Vec<u8> = []
+            for f in quire.doc.single.files_of(path)? {
+                if f.name == name { found = f.bytes.clone() }
+            }
+            found
+        } else {
+            quire.doc.single.read_file("$path/$name")?
+        }
+        let v = quire.doc.jsonx.parse(bytes)?
+        if v.get_view("producer") is .Some(p) { p.as_str() ?? "reference" } else { "reference" }
+    } catch {
+        quire.doc.DocError { .. } => "reference",
+    }
+}
+
+/// The documents under `path`: a file, a bundle, or folders of them.
+priv fn find_documents(path: str, mut found: Vec<str>) needs { std.sys.Fs } {
+    if quire.doc.single.is_dir(path) {
+        let doc = "$path/document.json"
+        if quire.doc.single.exists(doc) {
+            found.push(doc)
+            return
+        }
+        let dirs: Vec<str> = []
+        try {
+            for e in std.sys.Fs.list(path)? {
+                if e.kind == std.sys.FileKind.Dir { dirs.push("$path/${e.name}") }
+            }
+        } catch {
+            std.sys.IoError { .. } => (),
+        }
+        dirs.sort()
+        for d in dirs { find_documents(d, mut found) }
+    } else if quire.doc.single.exists(path) {
+        found.push(path.clone())
+    }
+}
+
+priv fn folder_of(path: str) -> str {
+    std.path.parent(path) ?? path.clone()
+}
+
+priv fn cmd_fmt_check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let docs: Vec<str> = []
+    for p in paths { find_documents(p, mut docs) }
+    let total: u64 = 0
+    let failures: Vec<str> = []
+    for doc_path in docs {
+        let bundle = try { quire.doc.load(doc_path)? } catch {
+            e => fail cli_error(e.message),
+        }
+        for p in bundle.document.flatten() {
+            let .Some(r) = bundle.document.at(p.path) else { continue }
+            let .Some(expr) = r.text("expr") else { continue }
+            total += 1
+            let name = "${folder_of(doc_path)} #${r.id}"
+            try {
+                let ast = quire.ast.parse(expr)?
+                let printed = quire.ast.print(ast)
+                if printed != expr {
+                    failures.push("$name: not canonical\n    have ${clip(expr, 100)}\n    want ${clip(printed, 100)}")
+                } else {
+                    let again = try { quire.ast.parse(printed)? == ast } catch { quire.ast.ParseError { .. } => false }
+                    if !again { failures.push("$name: re-parsing the printed text gives a different tree") }
+                }
+            } catch {
+                e => failures.push("$name: ${quire.ast.error_text(expr, e.message, e.at)}\n    ${clip(expr, 100)}"),
+            }
+        }
+    }
+    for i in 0..std.num.min<u64>(failures.len(), 40) { out("✗ ${failures[i]}") }
+    if failures.len() > 40 { out("… and ${failures.len() - 40} more") }
+    out("$total expressions in ${docs.len()} documents: ${total - failures.len()} round-trip, ${failures.len()} failed")
+    failures.is_empty()
+}
+
+priv fn cmd_calc(args: Vec<str>) -> bool needs { std.sys.Stdio } fails { CliError } {
+    let expr: Option<str> = .None
+    let display = quire.eval.DisplaySpec {}
+    loop (i: u64 = 1) {
+        if i >= args.len() { break }
+        let a = args[i].clone()
+        if a == "--in" {
+            if i + 1 >= args.len() { fail cli_error("--in needs a unit") }
+            display.unit = .Some(args[i + 1].clone())
+            continue(i + 2)
+        } else if a == "--decimals" {
+            if i + 1 >= args.len() { fail cli_error("--decimals needs a number") }
+            let n: u64 = try { std.num.parse_u64(args[i + 1])? } catch {
+                std.Malformed { .. } => fail cli_error("invalid digit found in string"),
+                std.Overflow { .. } => fail cli_error("number too large to fit in target type"),
+            }
+            display.decimals = .Some(n.to_u32())
+            continue(i + 2)
+        } else if expr.is_none() {
+            expr = .Some(a.clone())
+            continue(i + 1)
+        } else {
+            fail cli_error("unexpected argument $a")
+        }
+    }
+    let .Some(text) = expr else { fail cli_error("missing expression") }
+    let w = quire.eval.Worksheet.new(quire.eval.DisplaySettings {})
+    let inputs: Vec<quire.eval.MathInput> = [quire.eval.MathInput { id: "calc", expr: text.clone(), show: true, display: move display }]
+    let outcomes = w.run(inputs)
+    if outcomes[0].error is .Some(e) {
+        std.sys.Stdio.eprintln("✗ $e")
+        return false
+    }
+    if outcomes[0].shown is .Some(s) { out(s) }
+    true
+}
+
+priv fn base_name(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
+    path[i..].clone()
+}
+
+/// The `results.json` / `reference.json` text of an import.
+priv fn reference_text(results: Vec<quire.doc.Entry>) -> str {
+    let keys: buf<str> = std.buf.new<str>()
+    let values: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for r in results {
+        keys.push(r.id.clone())
+        values.push(quire.doc.jsonx.string(r.text))
+    }
+    let table: std.json.Value = .Object { keys: move keys, values: move values }
+    let v: std.json.Value = .Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() }
+    v = quire.doc.jsonx.with(v, "format", quire.doc.jsonx.string("quire-results/1"))
+    v = quire.doc.jsonx.with(v, "producer", quire.doc.jsonx.string("SMath Studio (imported)"))
+    v = quire.doc.jsonx.with(v, "results", move table)
+    quire.doc.canonical.to_string(v)
+}
+
+priv fn cmd_import(source: str, target: Option<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let name = base_name(source)
+    let stem = name.clone()
+    if name.contains(".sm") {
+        let parts = name.split(".sm")
+        stem = parts[0].clone()
+    }
+    let dest = if target is .Some(t) { t.clone() } else { "${source[..source.len() - name.len()]}$stem.quire" }
+    let data = try { quire.doc.single.read_file(source)? } catch {
+        e => fail cli_error(e.message),
+    }
+    let text = try { std.text.from_utf8_slice(data)? } catch {
+        std.Malformed { .. } => fail cli_error("$source: not a readable SMath worksheet: invalid utf-8"),
+    }
+    let body: view str = if text.starts_with("\u{feff}") { text[3..] } else { text[0..] }
+    let imported = try { quire.smath.convert(body, name)? } catch {
+        e => fail cli_error("$source: ${e.message}"),
+    }
+    let count = 0u64
+    try {
+        let document = quire.doc.Document.from_json(imported.document_json)?
+        count = document.flatten().len()
+        quire.doc.single.make_dir(dest)?
+        quire.doc.single.write_file("$dest/document.json", std.bytes.of_str(document.to_json()))?
+        if !imported.results.is_empty() {
+            quire.doc.single.write_file("$dest/reference.json", std.bytes.of_str(reference_text(imported.results)))?
+        }
+        if !imported.assets.is_empty() { quire.doc.single.make_dir("$dest/assets")? }
+        for a in imported.assets {
+            // the path comes from the worksheet's XML: only a plain name inside assets/
+            if !a.path.starts_with("assets/") || a.path.contains("..") || base_name(a.path) != a.path[7..] { continue }
+            quire.doc.single.write_file("$dest/${a.path}", a.bytes)?
+        }
+    } catch {
+        e => fail cli_error(e.message),
+    }
+    out("$name -> $dest  [regions=$count] assets=${imported.assets.len()} results=${imported.results.len()}")
+    for w in imported.warnings { out("  warning: $w") }
+    true
+}
+
+priv fn cmd_export(input: str, output: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let n = output.len()
+    if !(n > 5 && (output.ends_with(".docx") || output.ends_with(".DOCX"))) {
+        fail cli_error("quire export writes Word documents: name the output file .docx")
+    }
+    let bundle = try { quire.doc.load(input)? } catch {
+        e => fail cli_error("$input: ${e.message}"),
+    }
+    quire.service.upgrade_document(mut bundle.document)
+    let report = quire.service.report(bundle.document)
+    let bytes = try { quire.docx.export(bundle.document, report)? } catch {
+        e => fail cli_error("$output: ${e.message}"),
+    }
+    try { quire.doc.single.write_file(output, bytes)? } catch {
+        e => fail cli_error(e.message),
+    }
+    out("$input -> $output")
+    true
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { CliError } {
+    let cmd = if args.is_empty() { "" } else { args[0].clone() }
+    let n = args.len()
+    let ok = if cmd == "eval" && n == 2 {
+        cmd_eval(args[1])?
+    } else if cmd == "eval" && n > 2 {
+        fail cli_error("running cases is not ported yet")
+    } else if cmd == "check" && n == 2 {
+        cmd_check(args[1])?
+    } else if cmd == "fmt" && n > 2 && args[1] == "--check" {
+        let paths: Vec<str> = []
+        for i in 2..n { paths.push(args[i].clone()) }
+        cmd_fmt_check(paths)?
+    } else if cmd == "calc" && n > 1 {
+        cmd_calc(args)?
+    } else if cmd == "import" && (n == 2 || n == 3) {
+        let target: Option<str> = if n == 3 { .Some(args[2].clone()) } else { .None }
+        cmd_import(args[1], target)?
+    } else if cmd == "export" && n == 3 {
+        cmd_export(args[1], args[2])?
+    } else if cmd == "serve" {
+        fail cli_error("serve is not ported yet")
+    } else if cmd == "--version" || cmd == "-V" {
+        out("quire $VERSION")
+        true
+    } else {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    if ok { 0 } else { 1 }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env } {
+    try { run(std.os.args())? } catch {
+        e => {
+            std.sys.Stdio.eprintln("error: ${e.message}")
+            2
+        },
+    }
+}

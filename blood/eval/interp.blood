@@ -1,7 +1,15 @@
 /// Evaluating one expression. The signatures here are FROZEN; `Interp` may gain fields.
+/// The top-level writes of an expression (`while`, `for`, `if`, `block` assignments) are left
+/// in `Interp.frames[0]`.
 namespace quire.eval
 
 pub const MAX_STEPS: u64 = 20_000_000
+
+/// Deepest chain of user-function calls, and of `eval`. These fit an 8 MB stack in an
+/// unoptimised build (a call takes some 18 KB); a caller with a larger stack may raise the
+/// fields of `Interp`.
+pub const MAX_CALLS: u64 = 256
+pub const MAX_NESTING: u64 = 1000
 
 pub struct Frame { names: Vec<str> = [], vals: Vec<Binding> = [] }
 
@@ -12,27 +20,1527 @@ pub struct Interp {
     at: u64 = 0
     steps: u64 = 0
     limit: u64 = MAX_STEPS
+    /// Calls in progress.
     depth: u64 = 0
+    /// Levels of `eval` in progress.
+    nest: u64 = 0
+    max_depth: u64 = MAX_CALLS
+    max_nest: u64 = MAX_NESTING
     unit_idents: Vec<str> = []
     constant_idents: Vec<str> = []
     shadowing: Vec<str> = []
+    /// The function whose body is running (`f#1`) and where it was defined, so it can call itself.
+    self_key: str = ""
+    self_at: u64 = 0
+    /// The two numbers of the last `a op b` worked out; after a whole expression that is a
+    /// comparison, its own two sides.
+    compared: Option<(Quantity, Quantity)> = Option.None
 }
 
 pub fn Interp.new(env: Env) -> Interp { Interp { at: env.log.len() } }
 
-pub fn eval(_env: Env, mut it: Interp, _e: quire.ast.Expr) -> Value fails { EvalError } {
-    it.steps += 1
-    fail EvalError { message: "not ported yet" }
-}
-
-/// Calls a user function.
-pub fn apply(_env: Env, mut it: Interp, f: Func, move _args: Vec<Value>) -> Value fails { EvalError } {
-    it.steps += 1
-    fail EvalError { message: "${f.name}: not ported yet" }
-}
+priv fn ierr(message: str) -> EvalError { EvalError { message: message.clone() } }
 
 /// Counts `n` steps; fails when the budget is spent.
 pub fn Interp.tick(mut it: Interp, n: u64) fails { EvalError } {
     it.steps += n
-    if it.steps > it.limit { fail EvalError { message: "this takes too long to work out" } }
+    if it.steps > it.limit { fail quire.eval.ops.stopped() }
+}
+
+// ---- local names: only the innermost frame is visible ----
+
+priv fn local_at(it: Interp, name: str) -> Option<u64> {
+    if it.frames.len() == 0 { return .None }
+    let t = it.frames.len() - 1
+    let n = it.frames[t].names.len()
+    for i in 0..n {
+        if it.frames[t].names[i] == name { return .Some(i) }
+    }
+    .None
+}
+
+/// Binds `name` in the innermost frame.
+pub fn set_local(mut it: Interp, name: str, move b: Binding) {
+    if it.frames.len() == 0 { it.frames.push(Frame {}) }
+    let t = it.frames.len() - 1
+    if local_at(it, name) is .Some(i) {
+        it.frames[t].vals[i] = move b
+    } else {
+        it.frames[t].names.push(name.clone())
+        it.frames[t].vals.push(move b)
+    }
+}
+
+/// What the innermost frame itself holds for `name`, to put back with `restore_local`.
+pub fn save_local(it: Interp, name: str) -> Option<Binding> {
+    let .Some(i) = local_at(it, name) else { return .None }
+    .Some(it.frames[it.frames.len() - 1].vals[i].clone())
+}
+
+pub fn restore_local(mut it: Interp, name: str, move prev: Option<Binding>) {
+    match move prev {
+        .Some(b) => set_local(mut it, name, move b),
+        .None => {
+            if local_at(it, name) is .Some(i) {
+                let t = it.frames.len() - 1
+                // keep the order of the others; a removed slot is matched by no name
+                it.frames[t].names[i] = ""
+                it.frames[t].vals[i] = Binding.Removed
+            }
+        },
+    }
+}
+
+/// The number a name holds here, if it holds one.
+priv fn number_of(env: Env, it: Interp, name: str) -> Option<Quantity> {
+    if local_at(it, name) is .Some(i) {
+        return match it.frames[it.frames.len() - 1].vals[i] {
+            .Val(v) => match v { .Num(q) => .Some(q), _ => .None },
+            _ => .None,
+        }
+    }
+    match env.get_at(name, it.at) {
+        .Some(b) => match b {
+            .Val(v) => match v { .Num(q) => .Some(q), _ => .None },
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+/// Whether `name` has any binding here.
+pub fn is_bound(env: Env, it: Interp, name: str) -> bool {
+    local_at(it, name).is_some() || env.get_at(name, it.at).is_some()
+}
+
+/// Whether `name` holds a matrix here.
+pub fn holds_matrix(env: Env, it: Interp, name: str) -> bool {
+    if local_at(it, name) is .Some(i) {
+        return match it.frames[it.frames.len() - 1].vals[i] {
+            .Val(v) => v is .Matrix(_),
+            _ => false,
+        }
+    }
+    match env.get_at(name, it.at) {
+        .Some(b) => match b { .Val(v) => v is .Matrix(_), _ => false },
+        .None => false,
+    }
+}
+
+// ---- constants and units ----
+
+/// The built-in constant of this name.
+priv fn constant_of(name: str) -> Option<Quantity> {
+    let .Some(c) = quire.eval.constants.lookup(name) else { return .None }
+    .Some(Quantity { v: c.value, dim: c.dim_of() })
+}
+
+priv fn predefined(name: str) -> bool {
+    name == "π" || name == "pi" || name == "e" || name == "∞"
+}
+
+/// The unit a bare name stands for. Marked documents never read a bare name as a unit.
+priv fn unit_named(env: Env, name: str) -> Option<quire.units.Unit> {
+    if env.marked_units { return .None }
+    env.units.lookup_bare(name)
+}
+
+priv fn unit_value(env: Env, name: str) -> Value fails { EvalError } {
+    let .Some(u) = env.units.lookup(name) else { fail ierr("unknown unit '$name") }
+    Value.quantity(u.factor, u.dim)
+}
+
+priv fn note(mut list: Vec<str>, name: str) {
+    for x in list {
+        if x == name { return }
+    }
+    list.push(name.clone())
+}
+
+/// A number as typed.
+priv fn number(t: str) -> Value fails { EvalError } {
+    let v: f64 = 0.0
+    try { v = std.num.parse_f64(t)? } catch { std.Malformed { .. } => fail ierr("'$t' is not a valid number") }
+    if std.f64.is_infinite(v) { fail ierr("$t is too large: numbers go up to about 1.8e308") }
+    Value.num(v)
+}
+
+/// Variables first, then constants, then units: a plain `m` means metres unless a variable
+/// `m` is defined at this point.
+priv fn lookup(env: Env, mut it: Interp, name: str) -> Value fails { EvalError } {
+    if local_at(it, name) is .Some(i) {
+        let v = read_binding(it.frames[it.frames.len() - 1].vals[i], name)?
+        note_shadow(mut it, name)
+        return v
+    }
+    if env.get_at(name, it.at) is .Some(b) {
+        let v = read_binding(b, name)?
+        note_shadow(mut it, name)
+        return v
+    }
+    // `inf` and `infinity` are ∞ unless a variable of that name is defined
+    let n: str = if name == "inf" || name == "infinity" { "∞" } else { name.clone() }
+    // SMath: a name with no value is a symbol, worked out with later
+    if env.marked_units && !predefined(n) { return .Sym(quire.ast.Expr.Ident(n.clone())) }
+    if constant_of(n) is .Some(q) {
+        if !predefined(n) { note(mut it.constant_idents, n) }
+        return .Num(q)
+    }
+    if unit_named(env, n) is .Some(u) {
+        note(mut it.unit_idents, n)
+        return Value.quantity(u.factor, u.dim)
+    }
+    fail ierr("$n is not defined")
+}
+
+priv fn note_shadow(mut it: Interp, name: str) {
+    // naming a variable like a unit (m, s) is normal; hiding a constant is worth a note
+    if constant_of(name).is_some() && !predefined(name) { note(mut it.shadowing, name) }
+}
+
+priv fn read_binding(b: Binding, name: str) -> Value fails { EvalError } {
+    match b {
+        .Val(v) => v.clone(),
+        .Failed(_) => fail ierr("$name has no value (its definition has an error)"),
+        .Func(_) => fail ierr("$name is a function; give it its arguments"),
+        .Removed => fail ierr("$name is not defined"),
+    }
+}
+
+// ---- evaluation ----
+
+pub fn eval(env: Env, mut it: Interp, e: quire.ast.Expr) -> Value fails { EvalError } {
+    // every walk down the tree and every call passes here, so this bounds the stack
+    if it.nest >= it.max_nest {
+        fail ierr("the calculation nests too deeply (more than ${it.max_nest} levels of calls and operators)")
+    }
+    if it.frames.len() == 0 { it.frames.push(Frame {}) }
+    it.nest += 1
+    let r = try eval_node(env, mut it, e)
+    it.nest -= 1
+    match move r {
+        .Ok(v) => v,
+        .Err(x) => fail x,
+    }
+}
+
+priv fn eval_node(env: Env, mut it: Interp, e: quire.ast.Expr) -> Value fails { EvalError } {
+    match e {
+        .Num(t) => number(t)?,
+        .Ident(name) => lookup(env, mut it, name)?,
+        .Unit(name) => unit_value(env, name)?,
+        .Const(name) => constant_value(name)?,
+        .Str(t) => .Str(t.clone()),
+        .Placeholder => fail ierr("the expression is incomplete: fill in the empty placeholder (?)"),
+        .Paren(x) => eval(env, mut it, x)?,
+        .Unary { op, x } => unary(env, mut it, op, x)?,
+        .Factorial(x) => factorial(env, mut it, x)?,
+        .Binary { op, a, b } => binary(env, mut it, op, a, b)?,
+        .Compare { first, rest } => compare_chain(env, mut it, first, rest)?,
+        .Call { name, args } => call(env, mut it, name, args)?,
+        .Index { base, at } => element(env, mut it, base, at)?,
+        .Matrix(rows) => matrix(env, mut it, rows)?,
+        .Range { from, to } => range(env, mut it, from, to)?,
+        .Define { lhs, rhs, .. } => define_local(env, mut it, lhs, rhs)?,
+    }
+}
+
+/// `#G`: the built-in constant, whatever variables are defined.
+priv fn constant_value(name: str) -> Value fails { EvalError } {
+    let .Some(q) = constant_of(name) else { fail ierr("#$name is not a built-in constant") }
+    .Num(q)
+}
+
+priv fn num_of(env: Env, mut it: Interp, e: quire.ast.Expr, what: str) -> Quantity fails { EvalError } {
+    let v = eval(env, mut it, e)?
+    quire.eval.ops.as_num(v, what)?
+}
+
+priv fn int_of(env: Env, mut it: Interp, e: quire.ast.Expr, what: str) -> i64 fails { EvalError } {
+    let v = eval(env, mut it, e)?
+    quire.eval.ops.as_int(v, what)?
+}
+
+priv fn truth_of(env: Env, mut it: Interp, e: quire.ast.Expr) -> bool fails { EvalError } {
+    let v = eval(env, mut it, e)?
+    quire.eval.ops.truthy(v)?
+}
+
+priv fn eval_all(env: Env, mut it: Interp, args: [quire.ast.Expr]) -> Vec<Value> fails { EvalError } {
+    let out: Vec<Value> = Vec.with_capacity(args.len())
+    for a in args { out.push(eval(env, mut it, a)?) }
+    out
+}
+
+/// A plain number `v` read on the temperature scale `u`: `-5 '°C` is 268.15 K.
+priv fn on_scale(v: Value, u: quire.units.Unit) -> Value fails { EvalError } {
+    match v {
+        .Num(q) if q.dim.is_none() => Value.quantity(q.v * u.factor + u.offset, u.dim),
+        .Matrix(m) if all_plain(m) => {
+            let data: Vec<Value> = Vec.with_capacity(m.data.len())
+            for x in m.data { data.push(on_scale(x, u)?) }
+            .Matrix(Matrix { rows: m.rows, cols: m.cols, data })
+        },
+        .Sym(_) => fail ierr("a temperature in °C or °F needs a number in front of the unit, not a formula"),
+        _ => quire.eval.ops.arith(.Mul, v, Value.quantity(u.factor, u.dim))?,
+    }
+}
+
+priv fn all_plain(m: Matrix) -> bool {
+    for x in m.data {
+        match x {
+            .Num(q) => if !q.dim.is_none() { return false },
+            _ => return false,
+        }
+    }
+    true
+}
+
+priv fn unary(env: Env, mut it: Interp, op: quire.ast.UnaryOp, x: quire.ast.Expr) -> Value fails { EvalError } {
+    // `-5 '°C` is five degrees below zero on the scale, not minus 278.15 K
+    if op == .Neg && x is .Binary { op: times, a, b } {
+        if offset_unit(env, mut it, times, b)? is .Some(u) {
+            let inner = eval(env, mut it, a)?
+            let v = quire.eval.ops.negate(inner)?
+            return on_scale(v, u)?
+        }
+    }
+    let v = eval(env, mut it, x)?
+    match op {
+        .Neg => quire.eval.ops.negate(v)?,
+        .Pos => v,
+        .Not => Value.bool(!quire.eval.ops.truthy(v)?),
+        .PlusMinus => fail ierr("± gives two results; this is not supported yet"),
+    }
+}
+
+priv fn factorial(env: Env, mut it: Interp, x: quire.ast.Expr) -> Value fails { EvalError } {
+    let n = int_of(env, mut it, x, "the argument of !")?
+    if n < 0 || n > 170 { fail ierr("$n! is out of range") }
+    let p: f64 = 1.0
+    for k in 1..n + 1 { p = p * k.to_f64() }
+    Value.num(p)
+}
+
+priv fn compare_chain(env: Env, mut it: Interp, first: quire.ast.Expr, rest: Vec<quire.ast.CmpLink>) -> Value fails { EvalError } {
+    let left = eval(env, mut it, first)?
+    let holds = true
+    let sides: Option<(Quantity, Quantity)> = .None
+    let n = rest.len()
+    for i in 0..n {
+        let right = eval(env, mut it, rest[i].x)?
+        let ok = quire.eval.ops.compare(rest[i].op, left, right)?
+        holds = holds && ok
+        sides = .None
+        if n == 1 {
+            if left is .Num(a) && right is .Num(b) { sides = .Some((a, b)) }
+        }
+        left = right
+    }
+    it.compared = sides
+    Value.bool(holds)
+}
+
+priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    // `M[i, j]` reads the matrix where it is, without copying it
+    if base is .Ident(name) && holds_matrix(env, it, name) {
+        note_shadow(mut it, name)
+        let ix = eval_all(env, mut it, at)?
+        if local_at(it, name) is .Some(i) {
+            return match it.frames[it.frames.len() - 1].vals[i] {
+                .Val(v) => quire.eval.builtins.index(v, ix)?,
+                _ => fail ierr("$name has changed"),
+            }
+        }
+        return match env.get_at(name, it.at) {
+            .Some(b) => match b {
+                .Val(v) => quire.eval.builtins.index(v, ix)?,
+                _ => fail ierr("$name has changed"),
+            },
+            .None => fail ierr("$name has changed"),
+        }
+    }
+    let b = eval(env, mut it, base)?
+    let ix = eval_all(env, mut it, at)?
+    // a formula with an index is a formula: x[2] for x with no value
+    if b is .Sym(e) { return quire.eval.symbolic.element(e, ix)? }
+    quire.eval.builtins.index(b, ix)?
+}
+
+priv fn matrix(env: Env, mut it: Interp, rows: Vec<Vec<quire.ast.Expr>>) -> Value fails { EvalError } {
+    let cols = if rows.len() == 0 { 0 } else { rows[0].len() }
+    let data: Vec<Value> = Vec.with_capacity(rows.len() * cols)
+    for row in rows {
+        for cell in row { data.push(eval(env, mut it, cell)?) }
+    }
+    .Matrix(Matrix { rows: rows.len(), cols, data })
+}
+
+/// `a..b` steps by ±1, or by one of the unit written on its ends.
+priv fn range(env: Env, mut it: Interp, from: quire.ast.Expr, to: quire.ast.Expr) -> Value fails { EvalError } {
+    let a = num_of(env, mut it, from, "the range start")?
+    let b = num_of(env, mut it, to, "the range end")?
+    let step = range_step(env, mut it, from, to, a, b)?
+    quire.eval.builtins.range(a, b, step)?
+}
+
+priv fn range_step(env: Env, mut it: Interp, from: quire.ast.Expr, to: quire.ast.Expr, a: Quantity, b: Quantity) -> Option<Quantity> fails { EvalError } {
+    if a.dim.is_none() && b.dim.is_none() { return .None }
+    quire.eval.ops.same_dim(a.dim, b.dim, "make a range from")?
+    let x = written_unit(env, mut it, from)?
+    let y = written_unit(env, mut it, to)?
+    let unit: Option<Quantity> = x
+    if x is .Some(p) {
+        if y is .Some(q) && !(p == q) {
+            fail ierr("the ends of this range are written in different units, so its step is unclear: give it with range(start, end, step)")
+        }
+    } else {
+        unit = y
+    }
+    let .Some(u) = unit else { return .None }
+    let sign = if b.v >= a.v { 1.0 } else { -1.0 }
+    .Some(Quantity { v: sign * u.v, dim: u.dim })
+}
+
+/// `2 m`, `9.81 m/s`, `64 kgf*m`: an expression that reads as a number with units.
+pub fn quantity_like(e: quire.ast.Expr) -> bool {
+    match e {
+        .Unit(_) => true,
+        .Binary { op, a, .. } => {
+            if op == .Juxt { return true }
+            (op == .Mul || op == .Div) && quantity_like(a)
+        },
+        _ => false,
+    }
+}
+
+/// The unit written after the number of a range end: `'mm` in `0 'mm`, `km/h` in `100 km/h`.
+priv fn written_unit(env: Env, mut it: Interp, e: quire.ast.Expr) -> Option<Quantity> fails { EvalError } {
+    match e {
+        .Paren(x) => written_unit(env, mut it, x)?,
+        .Unary { op, x } => {
+            if op == .Neg || op == .Pos { return written_unit(env, mut it, x)? }
+            .None
+        },
+        .Binary { op, a, b } => {
+            if op == .Juxt && a is .Num(_) && is_unit_term(env, it, b, true) {
+                let v = eval_unit_position(env, mut it, b)?
+                return .Some(quire.eval.ops.as_num(v, "a unit")?)
+            }
+            if (op == .Mul || op == .Div) && quantity_like(a) && is_unit_term(env, it, b, op == .Div) {
+                let .Some(left) = written_unit(env, mut it, a)? else { return .None }
+                let right = if op == .Div { eval_unit_position(env, mut it, b)? } else { eval(env, mut it, b)? }
+                let v = quire.eval.ops.arith(op, .Num(left), right)?
+                return .Some(quire.eval.ops.as_num(v, "a unit")?)
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+/// `e` is a unit as written (`'mm`, `kN`, `m^2`).
+priv fn is_unit_term(env: Env, it: Interp, e: quire.ast.Expr, unit_position: bool) -> bool {
+    match e {
+        .Unit(_) => true,
+        .Ident(n) => !is_bound(env, it, n) && unit_named(env, n).is_some() && (unit_position || constant_of(n).is_none()),
+        .Binary { op, a, .. } => op == .Pow && is_unit_term(env, it, a, unit_position),
+        .Paren(x) => is_unit_term(env, it, x, unit_position),
+        _ => false,
+    }
+}
+
+/// The temperature scale (a unit with an offset) that `b` names when a value is multiplied by it.
+priv fn offset_unit(env: Env, mut it: Interp, op: quire.ast.BinaryOp, b: quire.ast.Expr) -> Option<quire.units.Unit> fails { EvalError } {
+    if op != .Juxt && op != .Mul { return .None }
+    match b {
+        .Unit(name) => {
+            let .Some(u) = env.units.lookup(name) else { fail ierr("unknown unit '$name") }
+            if u.offset == 0.0 { return .None }
+            .Some(u)
+        },
+        .Ident(name) => {
+            if is_bound(env, it, name) { return .None }
+            let .Some(u) = unit_named(env, name) else { return .None }
+            if u.offset == 0.0 { return .None }
+            note(mut it.unit_idents, name)
+            .Some(u)
+        },
+        _ => .None,
+    }
+}
+
+/// A name right after a number or unit: your variable when one is defined here, else a unit
+/// before a constant.
+priv fn eval_unit_position(env: Env, mut it: Interp, e: quire.ast.Expr) -> Value fails { EvalError } {
+    match e {
+        .Ident(name) => {
+            if !is_bound(env, it, name) && unit_named(env, name) is .Some(u) {
+                note(mut it.unit_idents, name)
+                return Value.quantity(u.factor, u.dim)
+            }
+            eval(env, mut it, e)?
+        },
+        .Binary { op, a, b } => {
+            if op == .Pow && a is .Ident(_) {
+                let x = eval_unit_position(env, mut it, a)?
+                let y = eval(env, mut it, b)?
+                return quire.eval.ops.arith(.Pow, x, y)?
+            }
+            eval(env, mut it, e)?
+        },
+        .Paren(x) => eval_unit_position(env, mut it, x)?,
+        _ => eval(env, mut it, e)?,
+    }
+}
+
+priv fn binary(env: Env, mut it: Interp, op: quire.ast.BinaryOp, a: quire.ast.Expr, b: quire.ast.Expr) -> Value fails { EvalError } {
+    if op == .And {
+        if !truth_of(env, mut it, a)? { return Value.bool(false) }
+        return Value.bool(truth_of(env, mut it, b)?)
+    }
+    if op == .Or {
+        if truth_of(env, mut it, a)? { return Value.bool(true) }
+        return Value.bool(truth_of(env, mut it, b)?)
+    }
+    // `20 '°C`, `T '°C`, `[10; 20] degC`: absolute temperatures, with the scale's offset
+    if offset_unit(env, mut it, op, b)? is .Some(u) {
+        let x = eval(env, mut it, a)?
+        return on_scale(x, u)?
+    }
+    let x = eval(env, mut it, a)?
+    // right after a number or unit, a plain name that is not a variable here is a unit before
+    // a constant: `2 g` grams; a variable m makes `10 m` ten m's
+    let y = if op == .Juxt || (op == .Div && quantity_like(a)) {
+        eval_unit_position(env, mut it, b)?
+    } else {
+        eval(env, mut it, b)?
+    }
+    if (op == .Mul || op == .Juxt) && x is .Matrix(m) && y is .Matrix(n) && m.cols == n.rows {
+        it.tick(m.rows * n.cols * m.cols / 8)?
+    }
+    quire.eval.ops.arith(op, x, y)?
+}
+
+priv fn define_local(env: Env, mut it: Interp, lhs: quire.ast.Expr, rhs: quire.ast.Expr) -> Value fails { EvalError } {
+    let v = eval(env, mut it, rhs)?
+    let out = v.clone()
+    assign_local(env, mut it, lhs, move v)?
+    out
+}
+
+/// Assignment inside an expression (program blocks, loops): writes the innermost frame.
+priv fn assign_local(env: Env, mut it: Interp, lhs: quire.ast.Expr, move v: Value) fails { EvalError } {
+    match lhs {
+        .Ident(name) => set_local(mut it, name, Binding.Val(move v)),
+        .Index { base, at } => {
+            let .Ident(name) = base else { fail ierr("the indexed target must be a variable name") }
+            let idx: Vec<i64> = []
+            for i in at { idx.push(int_of(env, mut it, i, "an index")?) }
+            // refuse a bad target before the matrix is taken out, so a failure leaves it as it was
+            let _ = target_of(idx)?
+            // a matrix of this frame is changed where it is; one from outside is copied once
+            let current: Option<Value> = .None
+            if local_at(it, name) is .Some(i) {
+                let t = it.frames.len() - 1
+                check_growth(it.frames[t].vals[i], target_of(idx)?)?
+                match move std.mem.replace(mut it.frames[t].vals[i], Binding.Removed) {
+                    .Val(old) => { current = .Some(move old) },
+                    other => { it.frames[t].vals[i] = move other },
+                }
+            } else if env.get_at(name, it.at) is .Some(b) {
+                match b {
+                    .Val(old) => { current = .Some(old.clone()) },
+                    _ => {},
+                }
+            }
+            set_local(mut it, name, Binding.Val(set_element(move current, idx, move v)?))
+        },
+        _ => fail ierr("cannot assign to this expression"),
+    }
+}
+
+priv struct Target { r: u64, c: u64 }
+
+priv fn check_growth(b: Binding, t: Target) fails { EvalError } {
+    let rows: u64 = 1
+    let cols: u64 = 1
+    if b is .Val(v) && v is .Matrix(m) {
+        rows = m.rows
+        cols = m.cols
+    }
+    if t.r <= rows && t.c <= cols { return }
+    quire.eval.ops.check_size(if t.r > rows { t.r } else { rows }, if t.c > cols { t.c } else { cols })?
+}
+
+priv fn target_of(idx: [i64]) -> Target fails { EvalError } {
+    let r: i64 = 0
+    let c: i64 = 1
+    if idx.len() == 1 {
+        r = idx[0]
+    } else if idx.len() == 2 {
+        r = idx[0]
+        c = idx[1]
+    } else {
+        fail ierr("assignment needs one or two indices")
+    }
+    if r < 1 || c < 1 || r > 100_000 || c > 100_000 { fail ierr("index ($r, $c) is out of range (indices start at 1)") }
+    Target { r: r.to_u64(), c: c.to_u64() }
+}
+
+/// `v[i] := x` / `M[i, j] := x`, growing the matrix (filled with 0) as needed.
+pub fn set_element(move current: Option<Value>, idx: [i64], move v: Value) -> Value fails { EvalError } {
+    let t = target_of(idx)?
+    let ru = t.r
+    let cu = t.c
+    let m = match move current {
+        .Some(old) => match move old {
+            .Matrix(x) => x,
+            other => {
+                let data: Vec<Value> = []
+                data.push(move other)
+                Matrix { rows: 1, cols: 1, data }
+            },
+        },
+        .None => Matrix { rows: 0, cols: 0, data: [] },
+    }
+    if ru > m.rows || cu > m.cols {
+        let rows = if ru > m.rows { ru } else { m.rows }
+        let cols = if cu > m.cols { cu } else { m.cols }
+        quire.eval.ops.check_size(rows, cols)?
+        if cols == m.cols || m.rows == 0 {
+            // new rows only: append, so filling a column in a loop stays linear
+            while m.data.len() < rows * cols { m.data.push(Value.num(0.0)) }
+            m.rows = rows
+            m.cols = cols
+        } else {
+            let data: Vec<Value> = Vec.with_capacity(rows * cols)
+            for i in 0..rows {
+                for j in 0..cols {
+                    data.push(if i < m.rows && j < m.cols { m.data[i * m.cols + j].clone() } else { Value.num(0.0) })
+                }
+            }
+            m = Matrix { rows, cols, data }
+        }
+    }
+    let at = (ru - 1) * m.cols + (cu - 1)
+    m.data[at] = move v
+    .Matrix(move m)
+}
+
+// ---- calls ----
+
+priv fn call(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    it.tick(1)?
+    let key = func_key(name, args.len())
+    let at = if key == it.self_key { it.self_at + 1 } else { it.at }
+    if env.get_at(key, at) is .Some(b) {
+        match b {
+            .Func(f) => {
+                let vals = eval_all(env, mut it, args)?
+                // SMath mode: the body sees the worksheet as it is now, not as it was when the
+                // function was defined
+                let base = if env.marked_units { it.at } else { f.at }
+                return apply_in(env, mut it, f, move vals, base)?
+            },
+            .Failed(_) => fail ierr("$name(…) has no value (its definition has an error)"),
+            _ => {},
+        }
+    }
+    let n = args.len()
+    match name {
+        "if" if n == 2 || n == 3 => return if_(env, mut it, args)?,
+        "block" => return block(env, mut it, args)?,
+        "for" if n == 3 => return for_in(env, mut it, args)?,
+        "for" if n == 4 => return for_c(env, mut it, args)?,
+        "while" if n == 2 => return while_(env, mut it, args)?,
+        "sum" if n == 4 => return fold(env, mut it, args, .Add)?,
+        "prod" | "product" if n == 4 => return fold(env, mut it, args, .Mul)?,
+        "int" if n == 4 => return integrate(env, mut it, args)?,
+        "int" if n == 2 => fail ierr("an indefinite integral is symbolic: end the line with → instead of ="),
+        "diff" if n == 2 || n == 3 => return differentiate(env, mut it, args)?,
+        "root" | "solve" if n == 4 => return solve_in(env, mut it, args)?,
+        "solve" if n == 2 || n == 3 => {
+            if is_system(env, it, args) { return from_solvers(env, mut it, name, args)? }
+            return solve_from(env, mut it, args)?
+        },
+        "find" | "Find" | "minerr" | "Minerr" => fail ierr("$name works only as the last line of a solve block: Insert ▸ Solve Block"),
+        "rkfixed" | "Rkadapt" => {
+            if n != 5 { fail ierr("$name takes 5 arguments: $name(y0, t0, t1, n, D)") }
+            return from_solvers(env, mut it, name, args)?
+        },
+        "linfit" => {
+            if n != 3 { fail ierr("linfit takes 3 arguments: linfit(vx, vy, F)") }
+            return from_solvers(env, mut it, name, args)?
+        },
+        "lim" => fail ierr("a limit is symbolic: end the line with → instead of ="),
+        "IsDefined" => {
+            if n != 1 { fail ierr("IsDefined takes 1 argument: IsDefined(x)") }
+            return is_defined(env, it, args)?
+        },
+        _ => {},
+    }
+    call_builtin(env, mut it, name, args)?
+}
+
+priv fn from_solvers(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let r = quire.eval.solvers.call(env, mut it, name, args)?
+    let .Some(v) = move r else { fail ierr("$name is not ported yet") }
+    v
+}
+
+/// `solve` with a vector of unknowns: `[x; y]`, or a variable whose value is a vector.
+priv fn is_system(env: Env, it: Interp, args: Vec<quire.ast.Expr>) -> bool {
+    match args[1] {
+        .Matrix(_) => true,
+        .Ident(n) => holds_matrix(env, it, n) || (args.len() == 3 && args[2] is .Matrix(_)),
+        _ => false,
+    }
+}
+
+priv fn call_builtin(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let vals = eval_all(env, mut it, args)?
+    // elementary functions of a formula stay formulas
+    let formula = quire.eval.symbolic.elementary_call(name, vals)?
+    if formula.is_some() { return took(move formula)? }
+    // importData, importData.XLSX..: the spreadsheets carried in the document
+    if name == "importData" || name.starts_with("importData.") {
+        return import_data(env, name, vals)?
+    }
+    let r1 = quire.eval.builtins.call(name, vals)?
+    if r1.is_some() { return took(move r1)? }
+    let r2 = quire.eval.stats.call(name, vals)?
+    if r2.is_some() { return took(move r2)? }
+    let r3 = quire.eval.linalg.call(name, vals)?
+    if r3.is_some() { return took(move r3)? }
+    let r4 = quire.eval.special.call(name, vals)?
+    if r4.is_some() { return took(move r4)? }
+    let r5 = quire.eval.extras.call(name, vals)?
+    if r5.is_some() { return took(move r5)? }
+    if quire.eval.special.unsupported(name) is .Some(why) { fail ierr(why) }
+    // one of the document's functions, called with another number of arguments
+    for k in 0..17u64 {
+        if k == args.len() { continue }
+        if env.get_at(func_key(name, k), it.at) is .Some(b) && b is .Func(_) {
+            let expected: str = if k == 1 { "1 argument" } else { "$k arguments" }
+            fail ierr("$name takes $expected, but got ${args.len()}")
+        }
+    }
+    fail ierr("$name is not a known function")
+}
+
+priv fn took(move r: Option<Value>) -> Value fails { EvalError } {
+    let .Some(v) = move r else { fail ierr("no result") }
+    v
+}
+
+/// Calls a user function: its body sees the names bound where it was defined.
+pub fn apply(env: Env, mut it: Interp, f: Func, move args: Vec<Value>) -> Value fails { EvalError } {
+    apply_in(env, mut it, f, move args, f.at)?
+}
+
+priv fn apply_in(env: Env, mut it: Interp, f: Func, move args: Vec<Value>, base: u64) -> Value fails { EvalError } {
+    if it.depth >= it.max_depth { fail ierr("${f.name} calls itself too deeply") }
+    // the outermost frame holds the caller's writes: it must exist below the call's own
+    if it.frames.len() == 0 { it.frames.push(Frame {}) }
+    let frame = Frame {}
+    let n = f.params.len()
+    for i in 0..n {
+        frame.names.push(f.params[i].clone())
+    }
+    for v in move args { frame.vals.push(Binding.Val(move v)) }
+    let old_at = it.at
+    let old_self = it.self_key.clone()
+    let old_self_at = it.self_at
+    let frames = it.frames.len()
+    it.frames.push(move frame)
+    it.at = base
+    it.self_key = func_key(f.name, n)
+    it.self_at = f.at
+    it.depth += 1
+    let r = try eval(env, mut it, f.body)
+    it.depth -= 1
+    while it.frames.len() > frames {
+        let _ = it.frames.pop() ?? Frame {}
+    }
+    it.at = old_at
+    it.self_key = old_self
+    it.self_at = old_self_at
+    match move r {
+        .Ok(v) => v,
+        .Err(x) => fail x,
+    }
+}
+
+// ---- lazy forms ----
+
+priv fn ident_of(e: quire.ast.Expr, what: str) -> str fails { EvalError } {
+    match e {
+        .Ident(n) => n.clone(),
+        _ => fail ierr("$what must be a variable name"),
+    }
+}
+
+/// `IsDefined(x)`: 1 when the name has a value here. The name itself is not evaluated.
+priv fn is_defined(env: Env, it: Interp, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let name = ident_of(args[0], "the argument of IsDefined")?
+    if local_at(it, name) is .Some(i) {
+        return Value.bool(it.frames[it.frames.len() - 1].vals[i] is .Val(_))
+    }
+    if env.get_at(name, it.at) is .Some(b) { return Value.bool(b is .Val(_)) }
+    // in SMath mode a name with no value is a symbol, also when it names a constant
+    Value.bool(predefined(name) || (!env.marked_units && constant_of(name).is_some()))
+}
+
+priv fn if_(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let c = truth_of(env, mut it, args[0])?
+    // an `if` with no else, as a program's statement: nothing done, 0
+    if !c && args.len() == 2 { return Value.num(0.0) }
+    eval(env, mut it, args[if c { 1u64 } else { 2u64 }])?
+}
+
+priv fn block(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let last = Value.num(0.0)
+    for a in args { last = eval(env, mut it, a)? }
+    last
+}
+
+priv fn for_in(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let var = ident_of(args[0], "the loop variable")?
+    let v = eval(env, mut it, args[1])?
+    let items: Vec<Value> = []
+    match move v {
+        .Matrix(m) => { items = m.data.clone() },
+        other => { items.push(move other) },
+    }
+    let last = Value.num(0.0)
+    for item in move items {
+        it.tick(1)?
+        set_local(mut it, var, Binding.Val(move item))
+        last = eval(env, mut it, args[2])?
+    }
+    last
+}
+
+priv fn for_c(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let _ = eval(env, mut it, args[0])?
+    let last = Value.num(0.0)
+    while truth_of(env, mut it, args[1])? {
+        it.tick(1)?
+        last = eval(env, mut it, args[3])?
+        let _ = eval(env, mut it, args[2])?
+    }
+    last
+}
+
+priv fn while_(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let last = Value.num(0.0)
+    while truth_of(env, mut it, args[0])? {
+        it.tick(1)?
+        last = eval(env, mut it, args[1])?
+    }
+    last
+}
+
+/// `sum(expr, i, a, b)` / `prod(expr, i, a, b)` over whole numbers a..b.
+priv fn fold(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>, op: quire.ast.BinaryOp) -> Value fails { EvalError } {
+    let var = ident_of(args[1], "the summation variable")?
+    let a = int_of(env, mut it, args[2], "the lower limit")?
+    let b = int_of(env, mut it, args[3], "the upper limit")?
+    let prev = save_local(it, var)
+    let r = try fold_run(env, mut it, args[0], var, a, b, op)
+    restore_local(mut it, var, move prev)
+    match move r {
+        .Ok(v) => v,
+        .Err(x) => fail x,
+    }
+}
+
+priv fn fold_run(env: Env, mut it: Interp, body: quire.ast.Expr, var: str, a: i64, b: i64, op: quire.ast.BinaryOp) -> Value fails { EvalError } {
+    let acc = Value.num(if op == .Mul { 1.0 } else { 0.0 })
+    let k = a
+    while k <= b {
+        it.tick(1)?
+        set_local(mut it, var, Binding.Val(Value.num(k.to_f64())))
+        let v = eval(env, mut it, body)?
+        if k == a {
+            acc = v
+        } else {
+            acc = quire.eval.ops.arith(op, acc, v)?
+        }
+        k += 1
+    }
+    acc
+}
+
+// ---- numeric calculus and roots ----
+
+/// What is being sampled: `f` at values of `var`, which have the dimension `xdim`.
+pub struct Sampler {
+    var: str
+    xdim: quire.units.Dim
+    /// The dimension of the results, once a result that is not a plain 0 has been seen.
+    fdim: Option<quire.units.Dim> = Option.None
+}
+
+priv fn sample(env: Env, mut it: Interp, mut sm: Sampler, f: quire.ast.Expr, x: f64) -> f64 fails { EvalError } {
+    set_local(mut it, sm.var, Binding.Val(Value.quantity(x, sm.xdim)))
+    let v = eval(env, mut it, f)?
+    let y = quire.eval.ops.as_num(v, "the integrand")?
+    // a plain 0 (`if(x < a, 0, q)`) fits the units of the rest, as in a sum
+    if !quire.eval.ops.is_plain_zero(y) {
+        match sm.fdim {
+            .None => { sm.fdim = .Some(y.dim) },
+            .Some(d) => quire.eval.ops.same_dim(d, y.dim, "integrate a function that mixes")?,
+        }
+    }
+    y.v
+}
+
+priv fn integrate(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let var = ident_of(args[1], "the integration variable")?
+    let a = num_of(env, mut it, args[2], "the lower limit")?
+    let b = num_of(env, mut it, args[3], "the upper limit")?
+    if a.v != a.v || b.v != b.v { fail ierr("the limits of the integral are not numbers") }
+    let ainf = std.f64.is_infinite(a.v)
+    let binf = std.f64.is_infinite(b.v)
+    // ∞ takes the other limit's units; a plain 0 limit does too: `int(q(x), x, 0, L)`
+    if ainf && !binf {
+        a = Quantity { v: a.v, dim: b.dim }
+    } else if binf && !ainf {
+        b = Quantity { v: b.v, dim: a.dim }
+    } else if a.v == 0.0 {
+        a = Quantity { v: a.v, dim: b.dim }
+    } else if b.v == 0.0 {
+        b = Quantity { v: b.v, dim: a.dim }
+    }
+    quire.eval.ops.same_dim(a.dim, b.dim, "integrate between")?
+    let prev = save_local(it, var)
+    let sm = Sampler { var: var.clone(), xdim: a.dim }
+    let r = try integrate_run(env, mut it, mut sm, args[0], a.v, b.v)
+    restore_local(mut it, var, move prev)
+    let v: f64 = 0.0
+    match move r {
+        .Ok(x) => { v = x },
+        .Err(x) => fail x,
+    }
+    let fdim = sm.fdim ?? quire.units.Dim {}
+    Value.quantity(v, quire.eval.ops.dim_mul(fdim, a.dim)?)
+}
+
+priv fn integrate_run(env: Env, mut it: Interp, mut sm: Sampler, f: quire.ast.Expr, a: f64, b: f64) -> f64 fails { EvalError } {
+    if a == b {
+        // still evaluated once, so the integrand's units and errors show
+        if std.f64.is_finite(a) { let _ = sample(env, mut it, mut sm, f, a)? }
+        return 0.0
+    }
+    let lo = if a < b { a } else { b }
+    let hi = if a < b { b } else { a }
+    let sign = if a < b { 1.0 } else { -1.0 }
+    let v = if std.f64.is_infinite(lo) && std.f64.is_infinite(hi) {
+        let left = quadrature(env, mut it, mut sm, f, std.f64.NEG_INFINITY, 0.0)?
+        left + quadrature(env, mut it, mut sm, f, 0.0, std.f64.INFINITY)?
+    } else {
+        quadrature(env, mut it, mut sm, f, lo, hi)?
+    }
+    sign * v
+}
+
+// Adaptive Gauss-Kronrod quadrature (G7 K15). The interval is first cut into equal panels, then
+// the panel with the largest error estimate is halved until the total error is small enough.
+// The end points are never sampled, so an integrable singularity there is fine.
+
+const XGK: [f64; 8] = [
+    0.9914553711208126,
+    0.9491079123427585,
+    0.8648644233597691,
+    0.7415311855993944,
+    0.5860872354676911,
+    0.4058451513773972,
+    0.20778495500789847,
+    0.0,
+]
+const WGK: [f64; 8] = [
+    0.022935322010529225,
+    0.06309209262997855,
+    0.10479001032225018,
+    0.14065325971552592,
+    0.1690047266392679,
+    0.1903505780647854,
+    0.2044329400752989,
+    0.20948214108472783,
+]
+const WG: [f64; 4] = [0.1294849661688697, 0.2797053914892767, 0.3818300505051189, 0.4179591836734694]
+
+const INITIAL_PANELS: u64 = 64
+const MAX_PANELS: u64 = 2000
+const REL_TOL: f64 = 1.0e-10
+/// Relative to the integral of |f|, so a result that cancels to nothing still stops.
+const ABS_TOL: f64 = 1.0e-12
+/// What a tail too narrow to split may leave, relative to the integral.
+const STUCK_TOL: f64 = 1.0e-6
+/// A result this small next to the integral of |f| is rounding noise: it is 0.
+const NOISE: f64 = 4.0e-15
+
+/// The integrand on a finite interval: an infinite side is mapped from t in (0, 1) by
+/// x = end ± t/(1 - t), dx = dt/(1 - t)^2.
+@derive(Copy)
+priv struct Map1 { side: i64 = 0, end: f64 = 0.0 }
+
+priv fn mapped(env: Env, mut it: Interp, mut sm: Sampler, f: quire.ast.Expr, m: Map1, t: f64) -> f64 fails { EvalError } {
+    if m.side == 0 { return sample(env, mut it, mut sm, f, t)? }
+    let u = 1.0 - t
+    let x = if m.side > 0 { m.end + t / u } else { m.end - t / u }
+    sample(env, mut it, mut sm, f, x)? / (u * u)
+}
+
+priv fn did_not_converge() -> EvalError {
+    ierr("the integral did not converge; it may diverge or oscillate too fast")
+}
+
+priv fn finite_at(env: Env, mut it: Interp, mut sm: Sampler, f: quire.ast.Expr, m: Map1, t: f64) -> f64 fails { EvalError } {
+    let y = mapped(env, mut it, mut sm, f, m, t)?
+    if !std.f64.is_finite(y) { fail did_not_converge() }
+    y
+}
+
+@derive(Copy)
+priv struct Panel { a: f64, b: f64, i: f64, err: f64, abs: f64 }
+
+priv fn mag(x: f64) -> f64 { std.f64.copysign(x, 1.0) }
+
+/// K15 on `[a, b]`: the integral, its error estimate, and the integral of |f|.
+priv fn panel(env: Env, mut it: Interp, mut sm: Sampler, f: quire.ast.Expr, m: Map1, a: f64, b: f64) -> Panel fails { EvalError } {
+    it.tick(1)?
+    let c = 0.5 * (a + b)
+    let h = 0.5 * (b - a)
+    let fc = finite_at(env, mut it, mut sm, f, m, c)?
+    let resg = fc * WG[3]
+    let resk = fc * WGK[7]
+    let resabs = mag(resk)
+    let fv1: [f64; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let fv2: [f64; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for j in 0..7u64 {
+        let d = h * XGK[j]
+        let f1 = finite_at(env, mut it, mut sm, f, m, c - d)?
+        let f2 = finite_at(env, mut it, mut sm, f, m, c + d)?
+        fv1[j] = f1
+        fv2[j] = f2
+        resk += WGK[j] * (f1 + f2)
+        resabs += WGK[j] * (mag(f1) + mag(f2))
+        if j % 2 == 1 { resg += WG[j / 2] * (f1 + f2) }
+    }
+    let reskh = 0.5 * resk
+    let resasc = WGK[7] * mag(fc - reskh)
+    for j in 0..7u64 { resasc += WGK[j] * (mag(fv1[j] - reskh) + mag(fv2[j] - reskh)) }
+    let result = resk * h
+    let rabs = resabs * mag(h)
+    let rasc = resasc * mag(h)
+    let err = mag((resk - resg) * h)
+    if rasc != 0.0 && err != 0.0 { err = rasc * std.f64.min(std.f64.pow(200.0 * err / rasc, 1.5), 1.0) }
+    if rabs > std.f64.MIN_POSITIVE / (50.0 * std.f64.EPSILON) { err = std.f64.max(err, 50.0 * std.f64.EPSILON * rabs) }
+    Panel { a, b, i: result, err, abs: rabs }
+}
+
+/// A panel whose halves would have nodes too close to tell apart is not split.
+priv fn stuck(p: Panel) -> bool {
+    p.b - p.a <= 256.0 * std.f64.EPSILON * std.f64.max(mag(p.a), mag(p.b))
+}
+
+/// The integral of `f` over `[lo, hi]`, either end possibly infinite (not both).
+priv fn quadrature(env: Env, mut it: Interp, mut sm: Sampler, f: quire.ast.Expr, lo: f64, hi: f64) -> f64 fails { EvalError } {
+    let m = Map1 {}
+    let a = lo
+    let b = hi
+    if std.f64.is_infinite(hi) {
+        m = Map1 { side: 1, end: lo }
+        a = 0.0
+        b = 1.0
+    } else if std.f64.is_infinite(lo) {
+        m = Map1 { side: -1, end: hi }
+        a = 0.0
+        b = 1.0
+    }
+    let span = b - a
+    let panels: Vec<Panel> = Vec.with_capacity(INITIAL_PANELS * 2)
+    for k in 0..INITIAL_PANELS {
+        let from = a + span * k.to_f64() / INITIAL_PANELS.to_f64()
+        let to = if k + 1 == INITIAL_PANELS { b } else { a + span * (k + 1).to_f64() / INITIAL_PANELS.to_f64() }
+        panels.push(panel(env, mut it, mut sm, f, m, from, to)?)
+    }
+    let narrowest = span * 1.0e-150
+    loop {
+        let total: f64 = 0.0
+        let l1: f64 = 0.0
+        let err: f64 = 0.0
+        let stuck_err: f64 = 0.0
+        let worst: Option<u64> = .None
+        let worst_err: f64 = 0.0
+        for k in 0..panels.len() {
+            let p = panels[k]
+            total += p.i
+            l1 += p.abs
+            if stuck(p) {
+                stuck_err += p.err
+            } else {
+                err += p.err
+                if worst is .None || !(p.err < worst_err) {
+                    worst = .Some(k)
+                    worst_err = p.err
+                }
+            }
+        }
+        let tol = std.f64.max(REL_TOL * mag(total), ABS_TOL * l1)
+        if err <= tol && stuck_err <= std.f64.max(tol, STUCK_TOL * mag(total)) {
+            if mag(total) <= NOISE * l1 { return 0.0 }
+            return total
+        }
+        let .Some(w) = worst else { fail did_not_converge() }
+        let from = panels[w].a
+        let to = panels[w].b
+        if panels.len() >= MAX_PANELS || to - from <= narrowest { fail did_not_converge() }
+        let mid = 0.5 * (from + to)
+        let left = panel(env, mut it, mut sm, f, m, from, mid)?
+        let right = panel(env, mut it, mut sm, f, m, mid, to)?
+        panels[w] = left
+        panels.push(right)
+    }
+}
+
+/// `f(x)` as written, or `lhs - rhs` for an equation `lhs == rhs`.
+pub fn residual(e: quire.ast.Expr) -> quire.ast.Expr {
+    if e is .Compare { first, rest } && rest.len() == 1 && rest[0].op == .Eq {
+        return .Binary { op: quire.ast.BinaryOp.Sub, a: first.clone(), b: rest[0].x.clone() }
+    }
+    e.clone()
+}
+
+/// A quantity as a message shows it.
+priv fn show_quantity(env: Env, q: Quantity) -> str {
+    let out: str = ""
+    try {
+        out = format_value(.Num(q), DisplaySpec {}, DisplaySettings {}, env.units, [])?
+    } catch {
+        EvalError { .. } => { out = quire.eval.builtins.num_text(q.v) },
+    }
+    out
+}
+
+/// `root(f(x), x, a, b)` / `solve(x^2 == 2, x, a, b)`: a root between a and b.
+priv fn solve_in(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let var = ident_of(args[1], "the unknown")?
+    let a = num_of(env, mut it, args[2], "the lower limit")?
+    let b = num_of(env, mut it, args[3], "the upper limit")?
+    let dim = if a.v == 0.0 { b.dim } else { a.dim }
+    quire.eval.ops.same_dim(dim, if b.v == 0.0 { dim } else { b.dim }, "search between")?
+    let f = residual(args[0])
+    let prev = save_local(it, var)
+    let sm = Sampler { var: var.clone(), xdim: dim }
+    let r = try solve_in_run(env, mut it, mut sm, f, a.v, b.v)
+    restore_local(mut it, var, move prev)
+    match move r {
+        .Ok(x) => Value.quantity(x, dim),
+        .Err(x) => fail x,
+    }
+}
+
+priv fn sign_of(x: f64) -> f64 { std.f64.signum(x) }
+
+priv fn pole_message(at_x: str, var: str) -> EvalError {
+    ierr("no root between the limits: the expression changes sign at $var = $at_x by going through infinity (a pole), not through zero")
+}
+
+priv fn solve_in_run(env: Env, mut it: Interp, mut sm: Sampler, f: quire.ast.Expr, av: f64, bv: f64) -> f64 fails { EvalError } {
+    let lo = std.f64.min(av, bv)
+    let hi = std.f64.max(av, bv)
+    let flo = sample(env, mut it, mut sm, f, lo)?
+    let fhi = sample(env, mut it, mut sm, f, hi)?
+    if flo == 0.0 { return lo }
+    if fhi == 0.0 { return hi }
+    if sign_of(flo) == sign_of(fhi) {
+        // look for the first sign change from the lower end
+        let step = (hi - lo) / 200.0
+        let found = false
+        let x0 = lo
+        for k in 1..201u64 {
+            let x1 = lo + step * k.to_f64()
+            let f1 = sample(env, mut it, mut sm, f, x1)?
+            if f1 == 0.0 { return x1 }
+            if sign_of(f1) != sign_of(flo) {
+                lo = x0
+                hi = x1
+                fhi = f1
+                found = true
+                break
+            }
+            x0 = x1
+            flo = f1
+        }
+        if !found { fail ierr("no root between the limits: the expression doesn't change sign there") }
+    }
+    let width = hi - lo
+    let scale = std.f64.max(mag(flo), mag(fhi))
+    for _ in 0..200u64 {
+        it.tick(1)?
+        let mid = 0.5 * (lo + hi)
+        if mid == lo || mid == hi { break }
+        // a pole the bracket closes in on may be an error to evaluate
+        let got = try sample(env, mut it, mut sm, f, mid)
+        let fm: f64 = 0.0
+        match move got {
+            .Ok(y) => { fm = y },
+            .Err(_) => fail pole_message(show_quantity(env, Quantity { v: mid, dim: sm.xdim }), sm.var),
+        }
+        if fm == 0.0 { return mid }
+        if sign_of(fm) == sign_of(flo) {
+            lo = mid
+            flo = fm
+        } else {
+            hi = mid
+            fhi = fm
+        }
+    }
+    // a sign change is not a root when the expression jumps across zero or through a pole
+    let res = std.f64.min(mag(flo), mag(fhi))
+    if res > scale * (1.0e-6 + 64.0 * (hi - lo) / width) {
+        let at_x = show_quantity(env, Quantity { v: if mag(flo) <= mag(fhi) { lo } else { hi }, dim: sm.xdim })
+        if res > scale { fail pole_message(at_x, sm.var) }
+        fail ierr("no root between the limits: the expression jumps across zero at ${sm.var} = $at_x without reaching it")
+    }
+    0.5 * (lo + hi)
+}
+
+/// `solve(f(x), x)`: a root near the current value of x (secant steps), or near a starting
+/// value given as `solve(f(x), x, x0)`.
+priv fn solve_from(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let var = ident_of(args[1], "the unknown")?
+    let x0 = Quantity { v: 0.0 }
+    if args.len() == 3 {
+        x0 = num_of(env, mut it, args[2], "the starting value")?
+    } else if number_of(env, it, var) is .Some(q) {
+        x0 = q
+    } else {
+        fail ierr("give $var a starting value first (or search a range: solve(…, $var, a, b))")
+    }
+    let f = residual(args[0])
+    let prev = save_local(it, var)
+    let sm = Sampler { var: var.clone(), xdim: x0.dim }
+    let r = try secant(env, mut it, mut sm, f, x0)
+    restore_local(mut it, var, move prev)
+    match move r {
+        .Ok(x) => Value.quantity(x, x0.dim),
+        .Err(x) => fail x,
+    }
+}
+
+priv fn secant(env: Env, mut it: Interp, mut sm: Sampler, f: quire.ast.Expr, x0: Quantity) -> f64 fails { EvalError } {
+    let a = x0.v
+    let b = if a == 0.0 { 1.0e-4 } else { a * (1.0 + 1.0e-4) }
+    let fa = sample(env, mut it, mut sm, f, a)?
+    let fb = sample(env, mut it, mut sm, f, b)?
+    let scale = std.f64.max(mag(fa), mag(fb))
+    let var: str = sm.var.clone()
+    for _ in 0..100u64 {
+        it.tick(1)?
+        if fb == 0.0 || mag(b - a) <= 1.0e-14 * std.f64.max(mag(b), 1.0e-300) {
+            // steps that stop shrinking are not a root when the expression stays away from zero
+            if mag(fb) > scale * 1.0e-6 {
+                let at_x = show_quantity(env, Quantity { v: b, dim: sm.xdim })
+                fail ierr("no root found near $var = ${show_quantity(env, x0)}: the search stopped at $var = $at_x, where the expression is not zero; try a range: solve(…, $var, a, b)")
+            }
+            return b
+        }
+        if fb == fa { break }
+        let c = b - fb * (b - a) / (fb - fa)
+        if !std.f64.is_finite(c) { break }
+        a = b
+        fa = fb
+        b = c
+        fb = sample(env, mut it, mut sm, f, b)?
+    }
+    fail ierr("no root found near $var = ${show_quantity(env, x0)}; try a range: solve(…, $var, a, b)")
+}
+
+/// `diff(f, x[, n])`: a numeric derivative at the current value of x.
+priv fn differentiate(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    let order: i64 = 1
+    if args.len() == 3 { order = int_of(env, mut it, args[2], "the derivative order")? }
+    if order < 0 { fail ierr("a derivative order cannot be negative, but this one is $order") }
+    // the 0th derivative is the expression itself
+    if order == 0 { return eval(env, mut it, args[0])? }
+    if args[1] is .Ident(var) && number_of(env, it, var) is .Some(x0) {
+        if order <= 2 { return numeric_derivative(env, mut it, args[0], var, order, x0)? }
+        if !x0.dim.is_none() { fail ierr("a derivative above the second order is not supported yet for a value with units") }
+        let d = symbolic_derivative(env, mut it, args, order)?
+        return quire.eval.symbolic.at_point(d.value, d.var, x0.v)?
+    }
+    if !env.marked_units {
+        let var = ident_of(args[1], "the differentiation variable")?
+        fail ierr("$var has no value here; give it one for a numeric derivative, or end the line with → for the derivative as a formula")
+    }
+    let d = symbolic_derivative(env, mut it, args, order)?
+    d.value.clone()
+}
+
+priv struct Derivative { var: str, value: Value }
+
+/// `diff` worked out as a formula. The variable is a symbol while the expression is
+/// evaluated; a numbered element `x[k]` is a symbol of its own name.
+priv fn symbolic_derivative(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>, order: i64) -> Derivative fails { EvalError } {
+    if order < 1 || order > 12 {
+        fail ierr("a derivative of order $order is not supported; the order must be from 1 to 12")
+    }
+    let var: str = ""
+    let bound = false
+    match args[1] {
+        .Ident(name) => {
+            var = name.clone()
+            bound = true
+        },
+        .Index { base, at } => {
+            let .Ident(name) = base else { fail ierr("the differentiation variable must be a name, like x") }
+            let ix: Vec<quire.ast.Expr> = []
+            for i in at {
+                let v = eval(env, mut it, i)?
+                ix.push(quire.eval.symbolic.index_expr(v)?)
+            }
+            var = quire.eval.symbolic.element_name(name, ix)
+        },
+        _ => fail ierr("the differentiation variable must be a name, like x"),
+    }
+    let prev = save_local(it, var)
+    if bound { set_local(mut it, var, Binding.Val(.Sym(quire.ast.Expr.Ident(var.clone())))) }
+    let r = try eval(env, mut it, args[0])
+    if bound { restore_local(mut it, var, move prev) }
+    let v = Value.num(0.0)
+    match move r {
+        .Ok(x) => { v = x },
+        .Err(x) => fail x,
+    }
+    let value = quire.eval.symbolic.diff_value(v, var, order.to_u64())?
+    Derivative { var, value }
+}
+
+/// First or second numeric derivative of `f` at `x0`, by central differences.
+priv fn numeric_derivative(env: Env, mut it: Interp, f: quire.ast.Expr, var: str, order: i64, x0: Quantity) -> Value fails { EvalError } {
+    let prev = save_local(it, var)
+    let sm = Sampler { var: var.clone(), xdim: x0.dim }
+    let r = try differences(env, mut it, mut sm, f, order, x0.v)
+    restore_local(mut it, var, move prev)
+    let v: f64 = 0.0
+    match move r {
+        .Ok(x) => { v = x },
+        .Err(x) => fail x,
+    }
+    let fdim = sm.fdim ?? quire.units.Dim {}
+    let xpow = quire.eval.ops.dim_pow(x0.dim, if order == 1 { 1i32 } else { 2i32 })?
+    Value.quantity(v, quire.eval.ops.dim_div(fdim, xpow)?)
+}
+
+priv fn differences(env: Env, mut it: Interp, mut sm: Sampler, f: quire.ast.Expr, order: i64, x: f64) -> f64 fails { EvalError } {
+    let scale = std.f64.max(mag(x), 1.0)
+    if order == 1 {
+        let h = 6.0e-6 * scale
+        let fp = sample(env, mut it, mut sm, f, x + h)?
+        let fm = sample(env, mut it, mut sm, f, x - h)?
+        return (fp - fm) / (2.0 * h)
+    }
+    let h = 1.0e-4 * scale
+    let fp = sample(env, mut it, mut sm, f, x + h)?
+    let f0 = sample(env, mut it, mut sm, f, x)?
+    let fm = sample(env, mut it, mut sm, f, x - h)?
+    (fp - 2.0 * f0 + fm) / (h * h)
+}
+
+// ---- importData: the spreadsheets carried in the document ----
+
+priv fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    let t: str = ""
+    try { t = out.to_str()? } catch { std.Malformed { .. } => { t = s.clone() } }
+    t
+}
+
+/// `C:\work\Tables.XLSX` → `Tables.XLSX`.
+priv fn base_name(name: str) -> str {
+    let from: u64 = 0
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == '/' || c == '\\' { from = i + 1 }
+    }
+    let out: str = name[from..name.len()].clone()
+    out
+}
+
+@derive(Copy)
+priv struct CellPos { row: u64, col: u64 }
+
+/// `AB12` or `$AB$12`, zero-based.
+priv fn cell_ref(s: str) -> Option<CellPos> {
+    let t = s.trim().replace("$$", "")
+    let col: u64 = 0
+    let letters: u64 = 0
+    let row: u64 = 0
+    let digits: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        let up = if c >= 'a' && c <= 'z' { c - 32 } else { c }
+        if up >= 'A' && up <= 'Z' && digits == 0 {
+            letters += 1
+            if letters > 3 { return .None }
+            col = col * 26 + (up - 'A').to_u64() + 1
+        } else if c >= '0' && c <= '9' && letters > 0 {
+            digits += 1
+            if digits > 12 { return .None }
+            row = row * 10 + (c - '0').to_u64()
+        } else {
+            return .None
+        }
+    }
+    if letters == 0 || digits == 0 || row < 1 { return .None }
+    .Some(CellPos { row: row - 1, col: col - 1 })
+}
+
+priv fn cell_name(r: u64, c: u64) -> str {
+    let letters: str = ""
+    let n = c + 1
+    while n > 0 {
+        let rem = (n - 1) % 26
+        let alphabet: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        let one: str = alphabet[rem..rem + 1]
+        letters = "$one$letters"
+        n = (n - 1) / 26
+    }
+    "$letters${r + 1}"
+}
+
+@derive(Copy)
+priv struct CellRange { r0: u64, c0: u64, r1: u64, c1: u64 }
+
+priv fn range_ref(s: str) -> Option<CellRange> {
+    let ends = s.split(":")
+    if ends.len() < 1 || ends.len() > 2 { return .None }
+    let .Some(a) = cell_ref(ends[0]) else { return .None }
+    let .Some(b) = cell_ref(ends[ends.len() - 1]) else { return .None }
+    .Some(CellRange {
+        r0: if a.row < b.row { a.row } else { b.row },
+        c0: if a.col < b.col { a.col } else { b.col },
+        r1: if a.row < b.row { b.row } else { a.row },
+        c1: if a.col < b.col { b.col } else { a.col },
+    })
+}
+
+priv fn text_arg(name: str, args: Vec<Value>, i: u64, what: str) -> Option<str> fails { EvalError } {
+    if i >= args.len() { return .None }
+    match args[i] {
+        .Str(s) => .Some(s.clone()),
+        _ => fail ierr("$name: the $what must be text, not ${quire.eval.ops.kind(args[i])}"),
+    }
+}
+
+priv fn block_width(d: DataFile) -> u64 {
+    let w: u64 = 0
+    for row in d.rows {
+        if row.len() > w { w = row.len() }
+    }
+    w
+}
+
+/// `importData(file[, sheet[, range]])`: the cells as a matrix of numbers and text, an empty
+/// cell as 0. Without a sheet, the first; without a range, the filled cells from A1.
+priv fn import_data(env: Env, name: str, args: Vec<Value>) -> Value fails { EvalError } {
+    if args.len() > 3 { fail ierr("$name takes up to 3 arguments: the file, the sheet and the range") }
+    let .Some(path) = text_arg(name, args, 0, "file name")? else {
+        fail ierr("$name needs a file name, as in $name(\"tables.xlsx\", \"Sheet1\", \"A1:C10\")")
+    }
+    let file: str = base_name(path)
+    let key = lower(file)
+    let sheets: Vec<str> = []
+    for d in env.data {
+        if lower(base_name(d.file)) != key { continue }
+        if !sheets.contains(d.sheet) { sheets.push(d.sheet.clone()) }
+    }
+    if sheets.len() == 0 {
+        fail ierr("$name: $file is not in this document; its tables are read when the worksheet is opened with $file in the same folder")
+    }
+    let sheet: str = sheets[0].clone()
+    if text_arg(name, args, 1, "sheet name")? is .Some(want) {
+        let w = lower(want)
+        let found = false
+        for s in sheets {
+            if lower(s) == w {
+                sheet = s.clone()
+                found = true
+                break
+            }
+        }
+        if !found { fail ierr("$name: $file has no sheet $want (it has ${std.text.join(sheets, ", ")})") }
+    }
+    let from_row: u64 = 0
+    let from_col: u64 = 0
+    let to_row: u64 = 0
+    let to_col: u64 = 0
+    if text_arg(name, args, 2, "range")? is .Some(rg) {
+        let .Some(cells) = range_ref(rg) else { fail ierr("$name: $rg is not a cell range like A4:G20") }
+        from_row = cells.r0
+        from_col = cells.c0
+        to_row = cells.r1
+        to_col = cells.c1
+    } else {
+        // the filled cells, from A1
+        let filled = false
+        for d in env.data {
+            if lower(base_name(d.file)) != key || d.sheet != sheet { continue }
+            for i in 0..d.rows.len() {
+                for j in 0..d.rows[i].len() {
+                    if d.rows[i][j] is .Empty { continue }
+                    filled = true
+                    if d.top_row + i > to_row { to_row = d.top_row + i }
+                    if d.top_col + j > to_col { to_col = d.top_col + j }
+                }
+            }
+        }
+        if !filled { fail ierr("$name: sheet $sheet of $file is empty") }
+    }
+    let rows = to_row - from_row + 1
+    let cols = to_col - from_col + 1
+    if rows > 1_000_000 || cols > 1_000_000 || rows * cols > 1_000_000 {
+        fail ierr("$name: the range has too many cells ($rows × $cols)")
+    }
+    let data: Vec<Value> = Vec.with_capacity(rows * cols)
+    for r in from_row..to_row + 1 {
+        for c in from_col..to_col + 1 {
+            // a later block is newer: it wins where two overlap
+            let found = false
+            let k = env.data.len()
+            while k > 0 {
+                k -= 1
+                if lower(base_name(env.data[k].file)) != key || env.data[k].sheet != sheet { continue }
+                let top = env.data[k].top_row
+                let left = env.data[k].top_col
+                if r < top || r >= top + env.data[k].rows.len() || c < left || c >= left + block_width(env.data[k]) { continue }
+                let i = r - top
+                let j = c - left
+                if j < env.data[k].rows[i].len() {
+                    data.push(match env.data[k].rows[i][j] {
+                        .Num(v) => Value.num(v),
+                        .Text(t) => .Str(t.clone()),
+                        .Empty => Value.num(0.0),
+                    })
+                } else {
+                    data.push(Value.num(0.0))
+                }
+                found = true
+                break
+            }
+            if !found {
+                fail ierr("$name: cells ${cell_name(from_row, from_col)}:${cell_name(to_row, to_col)} of $file are not all in this document, only the ones the worksheet read when it was opened")
+            }
+        }
+    }
+    .Matrix(Matrix { rows, cols, data })
 }
