@@ -72,11 +72,15 @@ fn errors_pill(s: State, mut v: ui.View<Msg>, p: Palette) {
     v.on_click(.Menu("checks"))
 }
 
+fn checks_label(s: State) -> str {
+    if s.failing > 0 { "✗ ${s.failing} of ${s.checks} failing" }
+    else if s.checks == 1 { "✓ 1 check" }
+    else { "✓ ${s.checks} checks" }
+}
+
 fn checks_pill(s: State, mut v: ui.View<Msg>, p: Palette) {
     let failing = s.failing > 0
-    let label = if failing { "✗ ${s.failing} of ${s.checks} failing" }
-        else if s.checks == 1 { "✓ 1 check" }
-        else { "✓ ${s.checks} checks" }
+    let label = checks_label(s)
     let style = button_style(mut v, p, if !failing { ui.Color.clear() } else if s.dark { rgba(0xd1302a, 0.12) } else { rgb(0xeedcdd) })
     let ink = if failing { if s.dark { p.error_ink } else { rgb(0xa61f1f) } } else { p.ink }
     v.row("checks", ui.Box { w: .Hug, h: .Fixed(26.0), style, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>

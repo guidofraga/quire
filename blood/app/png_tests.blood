@@ -46,3 +46,26 @@ test "a png is decoded, and a damaged one is refused without harm" {
     huge[16] = 127u8
     assert decode_png(huge.view_of()) is .None
 }
+
+test "a picture inserted through the menu is kept for saving and shown at its size" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-insert")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let raw: Vec<u8> = [0u8, 10, 20, 30, 1, 1, 1, 2, 5, 5, 5, 5, 5, 5]
+        let file = "$dir/two.png"
+        let png = small_png(2u8, 2u8, raw.view_of())
+        std.sys.Fs.write_atomic(file, png.view_of())?
+        let s = State.new()
+        s.private_run = true
+        s.show_document(quire.doc.Document.from_json("{\"format\":\"quire/1\",\"regions\":[]}")?, "")
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        update(mut s, .MenuPick("insert_image"), mut cmds)
+        s.act.answer = file.clone()
+        update(mut s, .MenuPick("ask-ok"), mut cmds)
+        let text = quire.doc.bundle.document_text(s.doc)
+        let used = quire.doc.bundle.referenced_assets(text)
+        assert used.len() == 1u64 && s.staged.has(used[0])
+        assert text.contains("\"size\"")
+    }
+}
