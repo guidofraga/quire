@@ -1,0 +1,409 @@
+/// docs/07-math-editing.md § Inline math in text: every row of its table, key by key, as
+/// app/src/inlineMath.test.ts runs it.
+namespace quire.app
+
+priv fn im_key(mut s: State, k: str) {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    if s.editing is .None { return }
+    let op: TextOp = if k == "{←}" { im_nav(.Left, false) } else if k == "{→}" { im_nav(.Right, false) }
+        else if k == "{↑}" { im_nav(.Up, false) } else if k == "{↓}" { im_nav(.Down, false) }
+        else if k == "{Home}" { im_nav(.Home, false) } else if k == "{End}" { im_nav(.End, false) }
+        else if k == "{Tab}" { im_nav(.Tab, false) } else if k == "{Esc}" { im_nav(.Escape, false) }
+        else if k == "{⌘Enter}" { im_nav(.Enter, true) } else if k == "{Enter}" { .Enter }
+        else if k == "{⌫}" { .Back } else if k == "{⌦}" { .Del }
+        else if k == "{⌘Z}" { .Undo } else if k == "{⌘⇧Z}" { .Redo }
+        else if k == "{Inline math}" { .Math } else if k == "␣" { .Typed(" ") } else { .Typed(k.clone()) }
+    tx_update(mut s, op, mut cmds)
+}
+
+priv fn im_nav(key: ui.KeyIn, cmd: bool) -> TextOp { .Nav { key, shift: false, cmd, at: TM_NONE } }
+
+/// The paragraph as the table writes it: formulas `$$text$$`, the open one as its tree.
+priv fn im_shown(s: State, source: str) -> str {
+    let ended = s.editing is .None
+    // after ⌘Enter from a formula the edit has ended with that formula as it was
+    let open: Option<TextMath> = if ended { s.tm.clone() } else { tm_open_formula(s, source) }
+    let caret = if open is .Some(_) { TM_NONE } else { s.tx_at }
+    let out = ""
+    let spans = tm_spans(source)
+    let skip: u64 = 0
+    for i in 0..source.len() + 1 {
+        if i < skip { continue }
+        if open is .Some(m) && m.from == i {
+            out.push("⟨${m.editor.sketch()}⟩")
+            if m.written != "" { skip = i + m.written.len() + 3; continue }
+        }
+        if i == caret { out.push("‸") }
+        if i == source.len() { break }
+        let taken = false
+        for f in spans {
+            if f.from == i { out.push("$$${f.expr}$$"); skip = f.to; taken = true }
+        }
+        if taken || source.byte(i) == '\\' || (source.byte(i) & 0xc0u8) == 0x80u8 { continue }
+        let end = i + 1
+        while end < source.len() && (source.byte(end) & 0xc0u8) == 0x80u8 { end += 1 }
+        out.push("${source[i..end]}")
+    }
+    let done: str = out.replace("\n\n", " ¶ ")
+    if ended { "$done ⟶ end" } else { done }
+}
+
+priv fn im_run(before: str, caret: u64, keys: Vec<str>) -> (str, str) {
+    let s = pt_doc(before, "")
+    s.selected = "t"
+    s.begin_edit()
+    s.tx_id = "t"
+    s.tx_from = caret
+    s.tx_at = caret
+    for k in keys { im_key(mut s, k) }
+    let source: str = if s.editing is .Some(ed) { std.text.join(ed.lines, "\n") } else { pt_stored(s) }
+    (im_shown(s, source), move source)
+}
+
+test "inline math row 1" {
+    let (shown, source) = im_run("x $$`a/b` y", 2, ["{→}"])
+    assert shown == "x ⟨‸\\frac{a}{b}⟩ y"
+    assert source == "x $$`a/b` y"
+}
+
+test "inline math row 2" {
+    let (shown, source) = im_run("x $$`a/b` y", 8, ["{←}"])
+    assert shown == "x ⟨\\frac{a}{b}‸⟩ y"
+    assert source == "x $$`a/b` y"
+}
+
+test "inline math row 3" {
+    let (shown, source) = im_run("x $$`a/b` y", 2, ["{→}", "{→}", "{→}", "{→}", "{→}", "{→}"])
+    assert shown == "x ⟨\\frac{a}{b}‸⟩ y"
+    assert source == "x $$`a/b` y"
+}
+
+test "inline math row 4" {
+    let (shown, source) = im_run("x $$`a` y", 2, ["{→}", "{→}", "{→}", "z"])
+    assert shown == "x $$a$$z‸ y"
+    assert source == "x $$`a`z y"
+}
+
+test "inline math row 5" {
+    let (shown, source) = im_run("x $$`a` y", 6, ["{←}", "{←}", "{←}", "z"])
+    assert shown == "x z‸$$a$$ y"
+    assert source == "x z$$`a` y"
+}
+
+test "inline math row 6" {
+    let (shown, source) = im_run("$$`a`$$`b`", 8, ["{←}", "{←}", "{←}", "{←}"])
+    assert shown == "⟨a‸⟩$$b$$"
+    assert source == "$$`a`$$`b`"
+}
+
+test "inline math row 7" {
+    let (shown, source) = im_run("x $$`a/b` y", 2, ["{→}", "{Esc}"])
+    assert shown == "x $$a/b$$‸ y"
+    assert source == "x $$`a/b` y"
+}
+
+test "inline math row 8" {
+    let (shown, source) = im_run("x $$`a/b` y", 8, ["{←}", "{Esc}", "{Esc}"])
+    assert shown == "x $$a/b$$‸ y ⟶ end"
+    assert source == "x $$`a/b` y"
+}
+
+test "inline math row 9" {
+    let (shown, source) = im_run("x $$`a/b` y", 2, ["{→}", "{Enter}"])
+    assert shown == "x $$a/b$$‸ y"
+    assert source == "x $$`a/b` y"
+}
+
+test "inline math row 10" {
+    let (shown, source) = im_run("x $$`a` y", 6, ["{←}", "{⌘Enter}"])
+    assert shown == "x ⟨a‸⟩ y ⟶ end"
+    assert source == "x $$`a` y"
+}
+
+test "inline math row 11" {
+    let (shown, source) = im_run("x $$`a/b` y", 2, ["{→}", "{Tab}"])
+    assert shown == "x $$a/b$$‸ y"
+    assert source == "x $$`a/b` y"
+}
+
+test "inline math row 12" {
+    let (shown, source) = im_run("x $$`a/b` y", 2, ["{→}", "{End}", "{→}", "!"])
+    assert shown == "x $$a/b$$!‸ y"
+    assert source == "x $$`a/b`! y"
+}
+
+test "inline math row 13" {
+    let (shown, source) = im_run("x $$`a/b` y", 8, ["{⌫}"])
+    assert shown == "x ⟨\\frac{a}{‸}⟩ y"
+    assert source == "x $$`a/?` y"
+}
+
+test "inline math row 14" {
+    let (shown, source) = im_run("x $$`a/b` y", 8, ["{⌫}", "{⌫}"])
+    assert shown == "x ⟨a‸⟩ y"
+    assert source == "x $$`a` y"
+}
+
+test "inline math row 15" {
+    let (shown, source) = im_run("x $$`a/b` y", 8, ["{⌫}", "{⌫}", "{⌫}"])
+    assert shown == "x ⟨‸⟩ y"
+    assert source == "x  y"
+}
+
+test "inline math row 16" {
+    let (shown, source) = im_run("x $$`a/b` y", 8, ["{⌫}", "{⌫}", "{⌫}", "{⌫}"])
+    assert shown == "x ‸ y"
+    assert source == "x  y"
+}
+
+test "inline math row 17" {
+    let (shown, source) = im_run("x $$`a/b` y", 2, ["{⌦}"])
+    assert shown == "x ⟨\\frac{‸}{b}⟩ y"
+    assert source == "x $$`?/b` y"
+}
+
+test "inline math row 18" {
+    let (shown, source) = im_run("x $$`a` y", 2, ["{→}", "{⌫}"])
+    assert shown == "x‸$$a$$ y"
+    assert source == "x$$`a` y"
+}
+
+test "inline math row 19" {
+    let (shown, source) = im_run("x $$`a` y", 6, ["{←}", "{⌦}"])
+    assert shown == "x $$a$$‸y"
+    assert source == "x $$`a`y"
+}
+
+test "inline math row 20" {
+    let (shown, source) = im_run("x $$`a`$$`b` y", 6, ["{→}", "{⌫}"])
+    assert shown == "x ⟨‸⟩$$b$$ y"
+    assert source == "x $$`b` y"
+}
+
+test "inline math row 21" {
+    let (shown, source) = im_run("x $$`sqrt(a)` y", 12, ["{⌫}"])
+    assert shown == "x ⟨\\sqrt{‸}⟩ y"
+    assert source == "x $$`sqrt(?)` y"
+}
+
+test "inline math row 22" {
+    let (shown, source) = im_run("x $$`(a + b)` y", 12, ["{⌫}"])
+    assert shown == "x ⟨(a+b‸⦆⟩ y"
+    assert source == "x $$`(a + b)` y"
+}
+
+test "inline math row 23" {
+    let (shown, source) = im_run("x  y", 2, ["{Inline math}"])
+    assert shown == "x ⟨‸⟩ y"
+    assert source == "x  y"
+}
+
+test "inline math row 24" {
+    let (shown, source) = im_run("x  y", 2, ["{Inline math}", "q", "*", "L", "^", "2", "/", "8"])
+    assert shown == "x ⟨\\frac{q·L^{2}}{8‸}⟩ y"
+    assert source == "x $$`q*L^2/8` y"
+}
+
+test "inline math row 25" {
+    let (shown, source) = im_run("x  y", 2, ["{Inline math}", "q", "*", "L", "^", "2", "/", "8", "{→}", "{→}", "␣", "k", "N", "·", "m"])
+    assert shown == "x $$q*L^2/8$$ kN·m‸ y"
+    assert source == "x $$`q*L^2/8` kN·m y"
+}
+
+test "inline math row 26" {
+    let (shown, source) = im_run("x  y", 2, ["{Inline math}", "{Esc}"])
+    assert shown == "x ‸ y"
+    assert source == "x  y"
+}
+
+test "inline math row 27" {
+    let (shown, source) = im_run("x  y", 2, ["{Inline math}", "{⌫}"])
+    assert shown == "x ‸ y"
+    assert source == "x  y"
+}
+
+test "inline math row 28" {
+    let (shown, source) = im_run("x  y", 2, ["{Inline math}", "2", "*", "3", "="])
+    assert shown == "x ⟨2·3 = ‸⟩ y"
+    assert source == "x $$`2*3 =` y"
+}
+
+test "inline math row 29" {
+    let (shown, source) = im_run("x  y", 2, ["$$", "$$"])
+    assert shown == "x ⟨‸⟩ y"
+    assert source == "x  y"
+}
+
+test "inline math row 30" {
+    let (shown, source) = im_run("x ", 2, ["$$", "$$", "a", "{→}", "!"])
+    assert shown == "x $$a$$!‸"
+    assert source == "x $$`a`!"
+}
+
+test "inline math row 31" {
+    let (shown, source) = im_run("costs ", 6, ["$$", "5", "␣", "o", "r", "␣", "$$", "6"])
+    assert shown == "costs $$5 or $$6‸"
+    assert source == "costs \\$$5 or \\$$6"
+}
+
+test "inline math row 32" {
+    let (shown, source) = im_run("x $$`q * L^2 / 8` y", 16, ["{←}", "{←}", "{→}", "{→}"])
+    assert shown == "x $$q * L^2 / 8$$‸ y"
+    assert source == "x $$`q * L^2 / 8` y"
+}
+
+test "inline math row 33" {
+    let (shown, source) = im_run("x $$`q * L^2 / 8` y", 16, ["{←}", "{⌫}", "2"])
+    assert shown == "x ⟨\\frac{q·L^{2}}{2‸}⟩ y"
+    assert source == "x $$`q*L^2/2` y"
+}
+
+test "inline math row 34" {
+    let (shown, source) = im_run("x $$`a` y", 2, ["{→}", "{→}", "+", "c", "{→}", "z"])
+    assert shown == "x $$a + c$$z‸ y"
+    assert source == "x $$`a + c`z y"
+}
+
+test "inline math row 35" {
+    let (shown, source) = im_run("x $$`a` y", 2, ["{→}", "{→}", "+", "c", "{→}", "z", "{⌘Z}"])
+    assert shown == "x $$a + c$$‸ y"
+    assert source == "x $$`a + c` y"
+}
+
+test "inline math row 36" {
+    let (shown, source) = im_run("x $$`a` y", 2, ["{→}", "{→}", "+", "c", "{→}", "z", "{⌘Z}", "{⌘Z}"])
+    assert shown == "x ⟨a+?‸⟩ y"
+    assert source == "x $$`a + ?` y"
+}
+
+test "inline math row 37" {
+    let (shown, source) = im_run("x $$`a` y", 2, ["{→}", "{→}", "+", "c", "{→}", "z", "{⌘Z}", "{⌘Z}", "{⌘Z}"])
+    assert shown == "x ⟨a‸⟩ y"
+    assert source == "x $$`a` y"
+}
+
+test "inline math row 38" {
+    let (shown, source) = im_run("x $$`a` y", 2, ["{→}", "{→}", "+", "c", "{→}", "z", "{⌘Z}", "{⌘Z}", "{⌘Z}", "{⌘⇧Z}", "{⌘⇧Z}", "{⌘⇧Z}"])
+    assert shown == "x $$a + c$$z‸ y"
+    assert source == "x $$`a + c`z y"
+}
+
+test "inline math row 39" {
+    let (shown, source) = im_run("x  y", 2, ["{Inline math}", "{⌘Z}"])
+    assert shown == "x ‸ y"
+    assert source == "x  y"
+}
+
+test "inline math row 40" {
+    let (shown, source) = im_run("x $$`a` y", 6, ["{←}", "{↑}"])
+    assert shown == "‸x $$a$$ y"
+    assert source == "x $$`a` y"
+}
+
+test "inline math row 41" {
+    let (shown, source) = im_run("x $$`a` y", 6, ["{←}", "{↓}"])
+    assert shown == "x $$a$$ y‸"
+    assert source == "x $$`a` y"
+}
+
+test "inline math row 42" {
+    let (shown, source) = im_run("x $$`a/b` y", 2, ["{→}", "{→}", "{↑}"])
+    assert shown == "‸x $$a/b$$ y"
+    assert source == "x $$`a/b` y"
+}
+
+test "inline math row 43" {
+    let (shown, source) = im_run("x $$`a/b` y", 2, ["{→}", "{↓}", "{↓}"])
+    assert shown == "x $$a/b$$ y‸"
+    assert source == "x $$`a/b` y"
+}
+
+/// Keys as they fall: nothing traps the caret, and the source holds the open formula's words.
+test "formulas in a text: random keys, and the arrows still reach both ends" {
+    let keys = ["{←}", "{→}", "{↑}", "{↓}", "{⌫}", "{⌦}", "{Home}", "{End}", "{Tab}", "{Enter}", "{⌘Z}", "{⌘⇧Z}", "{Inline math}", "$$", "$$", "a", "2", "/", "^", "(", ")", "+", "␣"]
+    let starts = ["x $$`a/b` y", "$$`q*L^2/8` and $$`sqrt(2)`", "costs \\$$5 ", "a $$`x` b"]
+    let seed: u64 = 165
+    let opened: u64 = 0
+    for run in 0..60 {
+        let s = pt_doc(starts[run % starts.len()], "")
+        s.selected = "t"
+        s.begin_edit()
+        s.tx_id = "t"
+        for _ in 0..40 {
+            seed = (seed * 1103515245u64 + 12345u64) % 2147483648u64
+            im_key(mut s, keys[(seed / 65536u64) % keys.len()])
+            if s.editing is .None { break }
+            if s.tm is .Some(_) {
+                opened += 1
+                assert tm_open_formula(s, tx_now(s)) is .Some(_)
+            }
+        }
+        for _ in 0..400 { im_key(mut s, "{→}") }
+        assert s.tm is .None
+        assert s.tx_at >= pt_last_place(tx_now(s))
+        for _ in 0..400 { im_key(mut s, "{←}") }
+        assert s.tm is .None
+        assert s.tx_at <= pt_first_place(tx_now(s))
+    }
+    assert opened > 60
+}
+
+priv fn pt_last_place(source: str) -> u64 {
+    let at: u64 = 0
+    for (_, place) in caret_places(source) { at = place }
+    at
+}
+
+priv fn pt_first_place(source: str) -> u64 {
+    for (_, place) in caret_places(source) { return place }
+    0
+}
+
+priv fn im_opens(source: str, caret: u64, k: str) -> str { let (shown, _) = im_run(source, caret, [k.clone()]); shown }
+
+test "only the arrows, Backspace and Delete beside a formula go into it" {
+    assert im_opens("x $$`a`", 2, "{→}") == "x ⟨‸a⟩"
+    assert im_opens("x $$`a`", 6, "{←}") == "x ⟨a‸⟩"
+    assert im_opens("x $$`a`", 6, "{⌫}") == "x ⟨‸⟩"
+    assert im_opens("$$`a`", 0, "{⌦}") == "⟨‸⟩"
+    assert im_opens("x $$`a`", 1, "{→}") == "x ‸$$a$$"
+    assert im_opens("x $$`a`", 6, "{→}") == "x $$a$$‸"
+    // with a selection the arrows stay in the text
+    let s = pt_doc("x $$`a` y", "")
+    s.selected = "t"
+    s.begin_edit()
+    s.tx_id = "t"
+    s.tx_from = 0
+    s.tx_at = 2
+    im_key(mut s, "{→}")
+    assert s.tm is .None
+}
+
+test "a formula's first and last places: Backspace and Delete there are the text's" {
+    // Delete at the end leaves it and takes the next letter
+    let (a, _) = im_run("$$`a/b` y", 0, ["{→}", "{End}", "{⌦}"])
+    assert a == "$$a/b$$‸y"
+    // Backspace at the start leaves it and takes the letter before
+    let (b, _) = im_run("x $$`a/b`", 2, ["{→}", "{Home}", "{⌫}"])
+    assert b == "x‸$$a/b$$"
+    // after `=` the last place is in the unit
+    let (c, _) = im_run("$$`x =` y", 0, ["{→}", "{End}", "{⌦}"])
+    assert c.ends_with("‸y")
+}
+
+test "two dollars open a formula; a dollar alone, a price, stays text" {
+    let (a, _) = im_run("costs ", 6, ["$$"])
+    assert a == "costs $$‸"
+    let (b, _) = im_run("costs ", 6, ["$$", "$$"])
+    assert b == "costs ⟨‸⟩"
+    let (c, kept) = im_run("costs \\$$5 or ", 13, ["$$"])
+    assert c == "costs $$5 or $$‸" && kept == "costs \\$$5 or \\$$"
+    let (d, _) = im_run("US", 2, ["$$", "$$"])
+    assert d == "US$$$$‸"
+}
+
+test "an empty formula is not written while it is typed" {
+    let (shown, source) = im_run("x  y", 2, ["{Inline math}"])
+    assert shown == "x ⟨‸⟩ y"
+    assert source == "x  y"
+}

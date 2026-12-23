@@ -9,13 +9,13 @@ recovery	waits for a pause in typing, and drops the copy once saved	ok	e2e:recov
 recovery	drops the copy only after a copy still being written has landed	na		copies are written synchronously: there is never one still on its way when the document is saved
 recoveryKept	is not cleared by a clean document, only replaced once there is work to keep	ok	e2e:recovery-old-copy-kept ;; the recovery copy is offered back, and a damaged one is put aside	each run writes its own file; an earlier one goes only on Restore or Discard
 notebook	splits relative paths	ok	parity notebook: relative paths split	
-notebook	joins and recognises paths on macOS and Linux	fixed	parity notebook: paths join and are recognised ;; parity notebook: organising moves sections whole, finds drops and picks ranges	a notebook folder given with a trailing slash is now recognised
+notebook	joins and recognises paths on macOS and Linux	fixed	parity notebook: paths join and are recognised ;; parity notebook: opening another note keeps what was typed, and the last asked for shows	a notebook folder given with a trailing slash is recognised; a section's path is no note
 notebook	joins and recognises paths on Windows	differs		backslash paths are not handled: there is no Windows build of the rewrite
-notebook	walks the tree in sidebar order and finds the sections above a note	differs	parity notebook: organising moves sections whole, finds drops and picks ranges	the tree order is the same; no breadcrumb of the sections above the open note at the top of the window, nor the section beside a note in the palette
-notebook	moves a section without what is inside it, in sidebar order	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	
-notebook	finds where a drop lands among the items that stay	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	
-notebook	knows a drop that changes nothing	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	
-notebook	picks a Shift range over the rows on screen	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	
+notebook	walks the tree in sidebar order and finds the sections above a note	fixed	parity notebook: organising moves sections whole, finds drops and picks ranges ;; parity notebook: the sections above the open note head the window ;; e2e:note-breadcrumb	breadcrumb added; a click on the name renames in the tree's box, not in place at the top; the palette still lists no notes with their section
+notebook	moves a section without what is inside it, in sidebar order	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	the test's Kinematics is a .quire folder, not the original's .quirez
+notebook	finds where a drop lands among the items that stay	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	the test's Kinematics is a .quire folder, not the original's .quirez
+notebook	knows a drop that changes nothing	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	the test's Kinematics is a .quire folder, not the original's .quirez
+notebook	picks a Shift range over the rows on screen	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	the test's Kinematics is a .quire folder, not the original's .quirez
 notebook	keeps unsaved edits marked, and saves them, when the Trash refuses	ok	parity notebook: a Trash that refuses leaves the note, with its edits saved	the note is saved before the Trash is asked
 notebook	shows the note clicked last, whichever is read first	ok	parity notebook: opening another note keeps what was typed, and the last asked for shows	a note is read to completion before the next can be asked for
 notebook	saves what was typed in the note while the next one was being read	ok	parity notebook: opening another note keeps what was typed, and the last asked for shows	reading is synchronous: all typing precedes it and is saved
@@ -41,7 +41,7 @@ commands	lists areas in the menus' order, a notebook's commands last outside one
 commands	puts a notebook's commands first in a notebook	ok	puts a notebook's commands first in a notebook	
 commands	shows recent commands first, newest first, moved out of their area	ok	shows recent commands first, newest first, moved out of their area	
 commands	ranks the best-matching group first and a notebook's commands lower outside one	ok	ranks the best-matching group first and a notebook's commands lower outside one	
-commands	keeps recent commands, and survives storage that refuses	ok	keeps recent commands	kept in prefs.json; unreadable preferences give an empty list and a write that fails is ignored (not asserted)
+commands	keeps recent commands, and survives storage that refuses	ok	keeps recent commands ;; parity commands: unreadable preferences give no recent commands	kept in prefs.json
 recent	keeps the list the desktop app kept, so the menu's items match it	na		no separate web storage and backend: there is one list file, which the app writes itself
 recent	hands an older version's lists to the desktop app before filling the menu	differs		recent documents and notebooks of the original app are not carried over: Open Recent starts empty
 latest	drops an answer that arrives after the next call was scheduled	na		evaluation runs inside update: no answer can arrive late
@@ -68,9 +68,9 @@ shortcuts	never collide with a page or menu shortcut	ok	parity shortcuts: typing
 Updates	a quiet check answering late doesn't bring back a banner put off with Later	differs		this version does not update itself: Check for Updates says so; no banner
 api	resolves document.json inside a .quire bundle to the bundle folder	fixed	parity api: a document.json inside a .quire folder is the folder	opening it kept the file's path, so Save and the title went to document.json
 api	keeps standalone document.json paths untouched	ok	parity api: a document.json inside a .quire folder is the folder	
-e2e-paths	are found	na		checks the original's own browser test files
-e2e-paths	write nothing to a computer's own folders	na		checks the original's own browser test files
-phone	splits a definition into its name and value	na		the phone layout of the web build: there is no web or phone build
-phone	leaves formulas worked out from other values alone	na		the phone layout of the web build: there is no web or phone build
-phone	leaves functions, checks and plain expressions alone	na		the phone layout of the web build: there is no web or phone build
-welcomeWaits	waits for a dialog opened before it, then shows	na		no modal opens before the Welcome screen: it is a screen of its own, decided at launch before any dialog
+e2e-paths	are found	na		checks the original's browser test files; of ours, only portal.py matches the pattern, building a path under its own temporary folder's home/
+e2e-paths	write nothing to a computer's own folders	na		checks the original's browser test files; of ours, only portal.py matches the pattern, building a path under its own temporary folder's home/
+phone	splits a definition into its name and value	na		the phone layout needs a touch pointer and a window of at most 640 px: there is no phone build
+phone	leaves formulas worked out from other values alone	na		the phone layout needs a touch pointer and a window of at most 640 px: there is no phone build
+phone	leaves functions, checks and plain expressions alone	na		the phone layout needs a touch pointer and a window of at most 640 px: there is no phone build
+welcomeWaits	waits for a dialog opened before it, then shows	fixed	parity welcome: the Welcome screen waits for the question about recovered work ;; parity welcome: a dialog opened over the Welcome screen leaves it there	the recovery offer was hidden behind Welcome at launch; Welcome now comes after Discard
