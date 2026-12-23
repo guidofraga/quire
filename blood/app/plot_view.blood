@@ -547,3 +547,106 @@ pub fn shown_window(p: quire.eval.plot.PlotOutcome) -> (f64, f64, f64, f64) {
     let y = y_scale(values(p, 1u8), spec.y_min, spec.y_max, spec.y_log, 5)
     (x.lo, x.hi, y.lo, y.hi)
 }
+
+/// Where a 2D plot's axes are in its drawing, in points.
+pub struct Margins { left: f32, top: f32, right: f32, bottom: f32, x: Scale, y: Scale }
+
+pub fn plot_frame(p: quire.eval.plot.PlotOutcome, width: f32, height: f32) -> Margins {
+    let spec = p.view.clone()
+    let ycount = count_for(height, 50.0)
+    let x = x_scale(values(p, 0u8), spec.x_min, spec.x_max, spec.x_log)
+    let y = y_scale(values(p, 1u8), spec.y_min, spec.y_max, spec.y_log, ycount)
+    let t = axis_ticks(y, ycount)
+    let longest: u64 = 0
+    for v in t {
+        let n: u64 = 0
+        for _: u32 in tick_text(y, t, v, false).chars() { n += 1 }
+        longest = std.num.max<u64>(longest, n)
+    }
+    let left: f32 = if p.axes { 18.0 + longest.to_f64().to_f32() * 6.6 + 8.0 } else { 6.0 }
+    Margins { left, top: 10.0, right: if p.axes { 14.0 } else { 6.0 }, bottom: if p.axes { 40.0 } else { 6.0 }, x, y }
+}
+
+/// The value `q` of the way from the low end of a scale.
+pub fn value_at(s: Scale, q: f64) -> f64 {
+    if s.log && s.lo > 0.0 { s.lo * std.f64.pow(s.hi / s.lo, q) } else { s.lo + (s.hi - s.lo) * q }
+}
+
+fn part_of(s: Scale, v: f64) -> f64 {
+    if s.log && s.lo > 0.0 && v > 0.0 { std.f64.ln(v / s.lo) / std.f64.ln(s.hi / s.lo) } else { (v - s.lo) / (s.hi - s.lo) }
+}
+
+/// The crosshair at the sample nearest `at` points across, with every series' value there.
+pub fn draw_hover<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32, height: f32, at: f32, labels: Labels) {
+    let f = plot_frame(p, width, height)
+    if at < f.left || at > width - f.right { return }
+    let across = width - f.left - f.right
+    let high = height - f.top - f.bottom
+    let xv = value_at(f.x, ((at - f.left) / across).to_f64())
+    let cross: f32 = 0.0
+    let shown_x: f64 = 0.0
+    let found: Vec<(u64, f64)> = []
+    let dots: Vec<(f32, f32, u64)> = []
+    for k in 0..p.series.len() {
+        if p.series[k].error is .Some(_) { continue }
+        let n = std.num.min<u64>(p.series[k].xs.len(), p.series[k].ys.len())
+        let best: Option<u64> = .None
+        let near: f64 = 0.0
+        for i in 0..n {
+            let x = p.series[k].xs[i]
+            let y = p.series[k].ys[i]
+            if !std.f64.is_finite(x) || !std.f64.is_finite(y) { continue }
+            let d = std.f64.abs(x - xv)
+            if best.is_none() || d < near {
+                best = .Some(i)
+                near = d
+            }
+        }
+        if best is .Some(i) {
+            let sx = f.left + part_of(f.x, p.series[k].xs[i]).to_f32() * across
+            let sy = f.top + (1.0 - part_of(f.y, p.series[k].ys[i])).to_f32() * high
+            if found.len() == 0 {
+                cross = sx
+                shown_x = p.series[k].xs[i]
+            }
+            found.push((k, p.series[k].ys[i]))
+            dots.push((sx, sy, k))
+        }
+    }
+    if found.len() == 0 { return }
+    let line = ui.Color.from_rgb(0x9b9a95, 1.0)
+    v.canvas_static("hover-line", ui.Size { w: width, h: height }) { c =>
+        c.line(ui.canvas.Pt.new(cross, f.top), ui.canvas.Pt.new(cross, height - f.bottom), ui.canvas.StrokeStyle { width: 1.0, ink: line })
+        for d in dots {
+            c.line(ui.canvas.Pt.new(d.0, d.1), ui.canvas.Pt.new(d.0 + 0.01, d.1), ui.canvas.StrokeStyle { width: 10.0, ink: ui.Color.from_rgb(0xffffff, 1.0), caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(d.0, d.1), ui.canvas.Pt.new(d.0 + 0.01, d.1), ui.canvas.StrokeStyle { width: 6.0, ink: series_color(p, d.2), caps: ui.CAP_ROUND })
+        }
+    }
+    let name_x = named(p.view.x_label, if labels.x.len() > 0 { labels.x } else { "x" })
+    let head = "$name_x = ${sig4(shown_x)} ${pretty_unit(p.x_unit)}"
+    let rows: Vec<str> = []
+    let widest = sans_width(head, 12.0)
+    for r in found {
+        let name: str = if r.0 < labels.series.len() { labels.series[r.0].clone() } else { "y" }
+        let text = "$name   ${sig4(r.1)} ${pretty_unit(p.y_unit)}"
+        widest = std.f32.max(widest, sans_width(text, 12.0) + 16.0)
+        rows.push(text)
+    }
+    let wide = std.f32.max(widest + 18.0, 120.0)
+    let left = if cross > width * 0.6 { std.f32.max(cross - 10.0 - wide, 0.0) } else { cross + 10.0 }
+    let box = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), border: .Some(ui.Color.from_rgb(0xdddcd7, 1.0)), border_w: 1.0, radius: 6.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.12 })
+    let dim = text_style(mut v, ui.Color.from_rgb(0x52514e, 1.0), 12.0)
+    let ink = text_style(mut v, ui.Color.from_rgb(0x0b0b0b, 1.0), 12.0)
+    v.col("tip-at", ui.Box { w: .Hug, pad: ui.Insets { left, top: f.top + 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("tip", ui.Box { w: .Fixed(wide), style: box, gap: 3.0, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0, specified: true } }) { mut v =>
+            v.text("x", head, dim)
+            for i in 0..rows.len() {
+                let swatch = v.style(ui.Style { bg: .Some(series_color(p, found[i].0)), radius: 2.0 })
+                v.row_ix(i, ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.rect("swatch", ui.Box { w: .Fixed(12.0), h: .Fixed(3.0), style: swatch })
+                    v.text("v", rows[i], ink)
+                }
+            }
+        }
+    }
+}

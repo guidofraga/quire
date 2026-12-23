@@ -228,7 +228,8 @@ static int send_request(Dialog *d, uint64_t mode, const char *title, const char 
 uint64_t blood_ui_file_dialog_start(uint64_t mode, const uint8_t *title, size_t title_len,
                                     const uint8_t *name, size_t name_len, const uint8_t *folder,
                                     size_t folder_len, const uint8_t *filters, size_t filters_len) {
-    if (mode > PORTAL_FOLDER || !load_dbus() || !has_session_bus()) return 0;
+    // UI_NO_PORTAL is for scripted runs, which must never put a dialog on the user's screen
+    if (getenv("UI_NO_PORTAL") || mode > PORTAL_FOLDER || !load_dbus() || !has_session_bus()) return 0;
     Dialog *d = NULL;
     for (size_t i = 0; i < sizeof dialogs / sizeof dialogs[0] && !d; i++)
         if (!dialogs[i].id) d = &dialogs[i];
