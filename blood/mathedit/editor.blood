@@ -47,14 +47,37 @@ pub fn Editor.from_text(text: str) -> Editor {
 
 /// The tree of a parsed expression, the caret at its end.
 pub fn Editor.from_expr(e: quire.ast.Expr) -> Editor {
+    Editor.from_region(e, .Plain, "", false)
+}
+
+/// The tree of a region's parsed expression with its `= unit` (`show`, `unit`), the caret at
+/// the end of the expression; `equation` for a solve block's constraint.
+pub fn Editor.from_region(e: quire.ast.Expr, show: Mode, unit: str, equation: bool) -> Editor {
     let s = State.new()
+    s.equation = equation
     if !(e is .Placeholder) {
         let atoms = atoms_of(mut s.d, e)
         s.d.rows[s.d.main].atoms = atoms
     }
+    s.d.show = show
     s.re()
+    if show == .Value && unit.len() > 0 {
+        s.set_pos(s.d.unit, 0)
+        s.type_text(unit, false)
+    }
+    s.settle()
     s.to_end(s.d.main)
+    s.anchor = .None
+    s.effect = .Nothing
     Editor.from_state(move s)
+}
+
+/// `from_text` for a solve block's constraint.
+pub fn Editor.from_text_equation(text: str) -> Editor {
+    let e = Editor.from_text(text)
+    e.s.equation = true
+    e.steps[e.at].equation = true
+    e
 }
 
 /// The formula in linear syntax.
@@ -87,8 +110,8 @@ pub fn Editor.key(mut e: Editor, k: Key, shift: bool) {
         .Delete => s.del(),
         .Left => s.horizontal(false, shift),
         .Right => s.horizontal(true, shift),
-        .Up => s.vertical(false),
-        .Down => s.vertical(true),
+        .Up => s.vertical_by_share(false),
+        .Down => s.vertical_by_share(true),
         .WordLeft => s.word(false, shift),
         .WordRight => s.word(true, shift),
         .Enter => s.enter(),
@@ -188,6 +211,16 @@ priv fn State.absorbed(mut s: State, everywhere: bool) {
     s.absorb_all()
     if everywhere { s.caret = caret }
     s.re()
+}
+
+/// ↑ or ↓ with the caret's place on screen taken into account: `pick(row, atoms)` is the index
+/// to land on in the row reached, `choose(rows)` the row among a loop's header slots.
+pub fn Editor.vertical(mut e: Editor, down: bool, pick: (u64, u64) -> u64, choose: (Vec<u64>) -> u64) {
+    let s = e.s.clone()
+    s.effect = .Nothing
+    s.end_modes()
+    s.vertical(down, pick, choose)
+    e.done(move s)
 }
 
 /// Types each character of `text`: one undo step.
@@ -367,4 +400,11 @@ pub fn Editor.plain_words(e: Editor) -> Option<str> {
     let words = squeeze(out)
     if e.s.space { words.push(" ") }
     .Some(words)
+}
+
+/// ↑ ↓ keeping the caret's share of the way along the row.
+priv fn State.vertical_by_share(mut s: State, down: bool) {
+    let len = std.num.max(1, s.len_here())
+    let num = s.caret.i
+    s.vertical(down, { _, atoms => (2 * num * atoms + len) / (2 * len) }, { rows => rows[0] })
 }
