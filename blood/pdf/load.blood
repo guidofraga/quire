@@ -41,6 +41,12 @@ priv fn unpacked(packed: Vec<u8>) -> Vec<u8> fails { FontError } {
     data
 }
 
+/// The name of built-in face `i` and its packed bytes, for a program that sets text on screen.
+pub fn bundled_face_packed(i: u64) -> (str, Vec<u8>) { (FACES[i].clone(), packed_face(i)) }
+
+/// The `.ttf` bytes of what `bundled_face_packed` gave.
+pub fn unpack_face(packed: Vec<u8>) -> Vec<u8> fails { FontError } { unpacked(packed)? }
+
 /// The faces in the program, in the order of `load_fonts`; then the system sans's four.
 pub fn bundled_fonts() -> Vec<Font> fails { FontError } {
     let out: Vec<Font> = []

@@ -28,7 +28,7 @@ fn text_fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     for dir in tries {
         if std.sys.Fs.exists("$dir/QuireText-Regular.woff") ?? false { return dir.clone() }
     }
-    "app/fonts"
+    ""
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
@@ -74,14 +74,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         r.font(quire.app.math_view.ITALIC_FACE, italic)
         for f in quire.app.text_view.font_files() { r.font(f.0, f.1, f.2) }
         let fonts = text_fonts_dir()
-        r.font(TEXT_FACE, "$fonts/QuireText-Regular.woff")
-        r.font(TEXT_BOLD_FACE, "$fonts/QuireText-Bold.woff")
-        r.font(TEXT_ITALIC_FACE, "$fonts/QuireText-Italic.woff")
-        r.font(TEXT_BOLD_ITALIC_FACE, "$fonts/QuireText-BoldItalic.woff")
-        r.font(SANS_FACE, "$fonts/QuireSans-Regular.woff")
-        r.font(SANS_BOLD_FACE, "$fonts/QuireSans-Bold.woff")
-        r.font(SANS_ITALIC_FACE, "$fonts/QuireSans-Italic.woff")
-        r.font(SANS_BOLD_ITALIC_FACE, "$fonts/QuireSans-BoldItalic.woff")
+        let carried = if fonts == "" { quire.app.carried_text_fonts() } else { [] }
+        let faces = [(TEXT_FACE, "QuireText-Regular"), (TEXT_BOLD_FACE, "QuireText-Bold"), (TEXT_ITALIC_FACE, "QuireText-Italic"), (TEXT_BOLD_ITALIC_FACE, "QuireText-BoldItalic"),
+            (SANS_FACE, "QuireSans-Regular"), (SANS_BOLD_FACE, "QuireSans-Bold"), (SANS_ITALIC_FACE, "QuireSans-Italic"), (SANS_BOLD_ITALIC_FACE, "QuireSans-BoldItalic")]
+        for (face, name) in faces {
+            if fonts != "" {
+                r.font(face, "$fonts/$name.woff")
+                continue
+            }
+            for (written, path) in carried {
+                if written == name { r.font(face, path) }
+            }
+        }
         if benching {
             if document_argument(args) is .Some(path) { bench(mut r, mut s, path) }
             return 0u8
