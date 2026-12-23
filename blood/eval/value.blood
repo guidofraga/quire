@@ -64,6 +64,19 @@ pub fn Env.bind(mut env: Env, name: str, move b: Binding) {
     env.index.push_entry(name.clone(), at)
 }
 /// The binding of `name` among the first `at` log entries.
+/// Where in `log` the binding `name` has at `at` is, if it has one.
+pub fn Env.place_at(env: Env, name: str, at: u64) -> Option<u64> {
+    let .Some(places) = env.index.get_view(name) else { return .None }
+    let i = places.len()
+    while i > 0 {
+        i -= 1
+        if places[i] < at {
+            if env.log[places[i]] is .Removed { return .None }
+            return .Some(places[i])
+        }
+    }
+    .None
+}
 pub fn Env.get_at(env: Env, name: str, at: u64) -> Option<view Binding> from { env } {
     let .Some(places) = env.index.get_view(name) else { return .None }
     let i = places.len()

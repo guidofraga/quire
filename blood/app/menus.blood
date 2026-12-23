@@ -340,7 +340,7 @@ priv fn menu_panel(mut v: ui.View<Msg>, key: str, items: [MenuItem], x: f32, y: 
     v.col(key, ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
         let card = v.style(ui.Style {
             bg: .Some(if dark { ui.Color.srgb(44, 45, 50, 0.97) } else { ui.Color.srgb(246, 246, 248, 0.97) })
-            border: .Some(if dark { ui.Color.srgb(255, 255, 255, 0.1) } else { ui.Color.srgb(0, 0, 0, 0.12) })
+            border: .Some(if dark { ui.Color.srgb(255, 255, 255, 0.1) } else { ui.Color.srgb(0, 0, 0, 0.24) })
             border_w: 1.0, radius: 8.0, pad: ui.Insets.all(6.0), blocks_input: true
             shadow_blur: 14.0, shadow_dy: 8.0, shadow_alpha: p.shadow_menu
         })
@@ -351,7 +351,7 @@ priv fn menu_panel(mut v: ui.View<Msg>, key: str, items: [MenuItem], x: f32, y: 
             for n in 0..items.len() {
                 let it = items[n]
                 if it.sep {
-                    let hair = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, 0.1)) })
+                    let hair = v.style(ui.Style { bg: .Some((if dark { ui.Color.srgb(255, 255, 255, 0.04) } else { ui.Color.srgb(0, 0, 0, 0.21) })) })
                     v.col_ix(n, ui.Box { h: .Fixed(9.0), pad: menu_inset(8.0, 4.0, 8.0, 4.0) }) { mut v =>
                         v.rect("sep", ui.Box { w: .Fill, h: .Fixed(1.0), style: hair })
                     }
@@ -362,9 +362,8 @@ priv fn menu_panel(mut v: ui.View<Msg>, key: str, items: [MenuItem], x: f32, y: 
                     radius: 5.0
                     bg: .Some(if lit { accent() } else { ui.Color.clear() })
                     hover_bg: .Some(if it.disabled { ui.Color.clear() } else { accent() })
-                    opacity: if it.disabled { 0.4 } else { 1.0 }
                 })
-                let ink = if lit { white } else { p.ink }
+                let ink = if lit { white } else if it.disabled { rgb(if dark { 0x76777c } else { 0xa0a1a3 }) } else { p.ink }
                 let text = v.style(ui.Style {
                     color: .Some(ink), hover_color: .Some(if it.disabled { ink } else { white })
                     inherit_hover: true, font: menu_font()
@@ -407,10 +406,10 @@ pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let open = if parts.len() > 1 { parts[1].clone() } else { "" }
     let vw = v.width()
     let vh = v.height()
-    let (ax, ay) = if name == "file-menu" { (50.0f32, 36.5f32) }
-        else if name == "view-menu" { (vw - 230.0, 36.5f32) }
-        else if name == "insert-menu" { (vw * 0.5 - 134.5, 36.5f32) }
-        else if name == "checks" { (vw - 340.0, 36.5f32) }
+    let (ax, ay) = if name == "file-menu" { (50.0f32, 37.0f32) }
+        else if name == "view-menu" { (vw - 230.0, 37.0f32) }
+        else if name == "insert-menu" { (vw * 0.5 - 134.5, 37.0f32) }
+        else if name == "checks" { (vw - 340.0, 37.0f32) }
         else { (s.menu_x, s.menu_y) }
     let items = if name == "file-menu" { file_menu() }
         else if name == "view-menu" { zoom_menu(true, true, (s.zoom * 100.0 + 0.5).to_u64()) }
