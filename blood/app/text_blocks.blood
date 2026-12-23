@@ -457,3 +457,76 @@ pub fn draw_band<Msg>(mut v: ui.View<Msg>, left: str, center: str, right: str, w
     s.height = lb.1
     paint(mut v, "band", s, width, zoom)
 }
+
+/// Where the lines of a text region may part, as the original's `measureCuts`: half-way between
+/// one line and the next that starts below everything before it.
+pub fn line_cuts(id: str, column: f64, c: Context) -> Vec<f64> {
+    let s = layout(c, id, column)
+    let spans: Vec<(f64, f64)> = []
+    for r in s.runs {
+        let lb = line_box(r.look)
+        spans.push((r.base - lb.0, r.base - lb.0 + lb.1))
+    }
+    for f in s.math {
+        let m = quire.app.math_view.measure(f.e, f.size.to_f32())
+        spans.push((f.base - m.2.to_f64(), f.base - m.2.to_f64() + m.1.to_f64()))
+    }
+    for b in s.bars { if b.h > 1.5 { spans.push((b.y, b.y + b.h)) } }
+    spans.sort_by({ a, b => if a.0 < b.0 { Ordering.Less } else if b.0 < a.0 { Ordering.Greater } else { Ordering.Equal } })
+    let at: Vec<f64> = []
+    let bottom: f64 = -1.0
+    for (top, low) in spans {
+        if bottom > 0.0 && top >= bottom - 2.5 { at.push(std.f64.round((bottom + top) / 2.0)) }
+        bottom = std.f64.max(bottom, low)
+    }
+    at
+}
+
+/// `draw_linked` for the lines of one piece of a split region, `from..to` px of the whole.
+pub fn draw_slice<Msg>(mut v: ui.View<Msg>, id: str, column: f64, zoom: f64, c: Context, from: f64, to: f64, msg: |str| -> Msg) {
+    let whole = layout(c, id, column)
+    let s = Sheet { width: whole.width, height: to - from }
+    for r in whole.runs.clone() {
+        if r.base >= from && r.base < to {
+            let q = r.clone()
+            q.base -= from
+            s.runs.push(move q)
+        }
+    }
+    for m in whole.math.clone() {
+        if m.base >= from && m.base < to {
+            let q = m.clone()
+            q.base -= from
+            s.math.push(move q)
+        }
+    }
+    for b in whole.bars.clone() {
+        let top = std.f64.max(b.y, from)
+        let low = std.f64.min(b.y + b.h, to)
+        if low > top {
+            let q = b.clone()
+            q.y = top - from
+            q.h = low - top
+            s.bars.push(move q)
+        }
+    }
+    for d in whole.discs.clone() {
+        if d.y >= from && d.y < to {
+            let q = d.clone()
+            q.y -= from
+            s.discs.push(move q)
+        }
+    }
+    for h in whole.hits.clone() {
+        if h.y >= from && h.y < to {
+            let q = h.clone()
+            q.y -= from
+            s.hits.push(move q)
+        }
+    }
+    let g = v.open_stack("linked", ui.Box.fixed((column * zoom).to_f32(), (s.height * zoom).to_f32()))
+    let hits = s.hits.clone()
+    paint(mut v, "text", s, column, zoom)
+    clicks(mut v, hits, zoom, msg)
+    v.end(move g)
+}
