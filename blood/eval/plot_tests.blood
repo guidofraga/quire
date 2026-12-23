@@ -230,3 +230,19 @@ test "heavy plots share one budget" {
     }
     assert sample_full(env, light, settings, vocab).plot.series[0].error.is_none()
 }
+
+// Expected values: `quire eval` of `plot3d` series with only `urange` or only `vrange`.
+test "a parametric surface needs both of its ranges" {
+    let env = quire.eval.Env.new()
+    let out = run(env, solid([
+        SeriesInput { x: .Some("u"), y: "v", z: .Some("u*v"), u_range: .Some("0..1") },
+        SeriesInput { x: .Some("u"), y: "v", z: .Some("u*v"), y_range: .Some("0..1") },
+        SeriesInput { x: .Some("t"), y: "t", z: .Some("t"), u_range: .Some("0..1") },
+        SeriesInput { x: .Some("cos(t)"), y: "sin(t)", z: .Some("t"), range: .Some("0..1") },
+        SeriesInput { x: .Some("u"), y: "v", z: .Some("u*v"), u_range: .Some("0..1"), y_range: .Some("0..2") },
+    ]))
+    let both = "a parametric surface needs both a u range and a v range"
+    for i in 0..3u64 { assert error_of(out.series[i]) == both }
+    assert out.series[3].error.is_none() && out.series[3].zs.len() == 241
+    assert out.series[4].cols == 41 && close(out.series[4].zs[41 * 41 - 1], 2.0)
+}
