@@ -18,6 +18,8 @@ pub struct Editing {
     col: u64 = 0
     /// A line just started at an insertion point: left empty, it was never there.
     fresh: bool = false
+    /// Whether the document had unsaved changes before that line.
+    was_dirty: bool = false
     /// The result of the text as typed, refreshed after typing stops.
     preview: str = ""
     preview_error: str = ""
@@ -605,10 +607,11 @@ pub fn State.drag_region(mut s: State, id: str, dx: f64, dy: f64, done: bool) {
 /// Starts an empty math line at document position (x, y) and edits it.
 pub fn State.start_line(mut s: State, x: f64, y: f64) {
     s.commit()
+    let was_dirty = s.dirty
     s.checkpoint()
     let id = s.fresh_id()
     s.insert(new_region(id, "math", "\"expr\":\"\""), x, y)
-    s.editing = .Some(Editing { id: id.clone(), kind: .Line, lines: [""], fresh: true })
+    s.editing = .Some(Editing { id: id.clone(), kind: .Line, lines: [""], fresh: true, was_dirty: was_dirty })
     s.refresh()
 }
 
@@ -767,6 +770,8 @@ pub fn State.commit(mut s: State) {
             for i in 0..last { kept.push(s.undo[i].clone()) }
             s.undo = move kept
         }
+        // a click on empty paper is no change to save
+        s.dirty = ed.was_dirty
         s.selected = ""
         s.refresh()
         return

@@ -505,6 +505,18 @@ def unsaved_close(s):
 
 
 @scenario
+def look_and_close(s):
+    """Clicking on empty paper and typing nothing is no change: the window closes without asking."""
+    s.start(s.write_doc("l.quire", THREE))
+    s.click(300, 500)
+    s.click(400, 600)
+    s.close_window()
+    s.shot("closed")
+    check(not s.alive(), "asked about changes nobody made")
+    check(not recovery_copies(s), "a recovery copy of nothing was left")
+
+
+@scenario
 def open_over_unsaved(s):
     """unsaved-work: leaving an edited document by the palette does not drop it silently."""
     blank_document(s)

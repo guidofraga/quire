@@ -167,6 +167,18 @@ test "open, edit one region, save, reopen: everything else is as it was" {
     }
 }
 
+test "a line started and left empty is no unsaved change, and hides none" {
+    let s = open_state()
+    s.start_line(30.0, 400.0)
+    s.commit()
+    assert !s.dirty
+    s.selected = "a"
+    s.delete_selected()
+    s.start_line(30.0, 400.0)
+    s.commit()
+    assert s.dirty
+}
+
 test "unsaved changes are dropped only by the answer to the question" {
     provide { std.sys.Host } {
         let s = open_state()
