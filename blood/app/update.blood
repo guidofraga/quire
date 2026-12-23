@@ -201,7 +201,7 @@ pub fn State.read_from(mut s: State, path: str) -> bool needs { std.sys.Fs } {
             s.bundle = bundle.clone()
             s.bundle.path = path.clone()
             s.stamp = opened.stamp.clone()
-            s.message = describe_warnings(s.dlg.lang, bundle.warnings.clone())
+            report_notes(mut s, "opened", path, bundle.warnings.clone())
             true
         }
         .Err(e) => {
@@ -252,7 +252,8 @@ pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
             s.armed = ""
             s.note_held = ""
             s.dirty = false
-            s.message = if done.warnings.len() == 0 { "Saved ${path}" } else { describe_warnings(s.dlg.lang, done.warnings.clone()) }
+            s.message = "Saved ${path}"
+            report_notes(mut s, "saved", path, done.warnings.clone())
             return true
         }
         .Err(e) => {
@@ -655,7 +656,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Disk(what) => {
             if what == "ask-no" { s.asking = "" }
             else if what == "ask-yes" { discard_and_go(mut s, mut cmds) }
-            else { s.disk_answer(what) }
+            else if !notes_answer(mut s, what) { s.disk_answer(what) }
         }
         .Pick { id, key } => {
             s.menu = ""
