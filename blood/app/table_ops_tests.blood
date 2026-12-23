@@ -11,3 +11,10 @@ test "references follow inserted and deleted rows" {
     let delete: RefMove = .Shift { rows: true, at: 1, delta: -1 }
     assert move_formula("=A2+A3&\"A2\"+loads!A2+M.A2+LOG10(2)", delete) == "=#REF!+A2&\"A2\"+loads!A2+M.A2+LOG10(2)"
 }
+
+test "pasted text splits on tabs, else on a separator every line has as often" {
+    assert parse_cells("a\tb\n\"c\td\"\te\n") == [["a", "b"], ["c\td", "e"]]
+    assert parse_cells("7;8\r\n9;6") == [["7", "8"], ["9", "6"]]
+    assert parse_cells("Footing F1, column C1") == [["Footing F1, column C1"]]
+    assert parse_cells("\"say \"\"hi\"\"\",2\n3,4") == [["say \"hi\"", "2"], ["3", "4"]]
+}

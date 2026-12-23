@@ -219,21 +219,28 @@ fn tv_draw_cell(s: State, mut v: ui.View<Msg>, item: Item, r: u64, c: u64, align
     v.col_ix(r, ui.Box { w: .Fill, h: .Fixed(h), style, align: if cell.right { .End } else { .Start }, pad: tv_inset(px(s, 8.0), top, px(s, 8.0)) }) { mut v =>
         if active {
             if s.editing is .Some(ed) {
+let as_was = if r < item.rows.len() && c < item.rows[r].len() { item.rows[r][c] == ed.lines[0] } else { ed.lines[0] == "" }
                 let field = v.style(ui.Style { color: .Some(page_ink()), bg: .Some(paper()), font: ui.Font.sized(size, face), caret_ink: .Some(page_ink()), pad: ui.Insets.xy(0.0, 0.0) })
                 v.field("ed", "Table cell", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 18.0)) }) { move t => Msg.Type { line: 0, text: move t } }
                 tv_cell_keys(mut v, item, r, c)
-                tv_range_keys(mut v, ed)
+                tv_range_keys(mut v, ed, as_was)
             }
         } else {
             let takes_ref = s.editing is .Some(ed) && ed.id == item.id && tv_waits(ed.lines[0])
             let click: Msg = if takes_ref { .TableOp("ref $r $c") } else { .Cell { id: item.id.clone(), row: r, col: c } }
             v.on_click(click)
             region_keys(mut v)
+            tv_drag(s, mut v, item, r, c, doc_font, takes_ref)
             v.row("t", ui.Box { w: .Hug, gap: px(s, 3.0) }) { mut v =>
                 text_in(mut v, "n", cell.text, size, face, ink)
                 if cell.unit != "" { text_in(mut v, "u", cell.unit, size, face, result_ink()) }
             }
         }
+    }
+    if !active && editing is .Some(from) {
+        v.on_input({ move e =>
+            if e.kind is .Down { .. } && e.mods.shift { .Send(Msg.TableOp("sel ${from.0} ${from.1} $r $c")) } else { .Pass }
+        })
     }
 }
 
@@ -297,12 +304,18 @@ fn tv_in_range(s: State, id: str, r: u64, c: u64) -> bool {
 
 /// Shift and the arrows stretch the selection; Delete clears a selected range; Ctrl+D fills down
 /// and Ctrl+Shift+R fills right.
-fn tv_range_keys(mut v: ui.View<Msg>, ed: Editing) {
+fn tv_range_keys(mut v: ui.View<Msg>, ed: Editing, untouched: bool) {
     let shift = ui.Mods { shift: true }
     v.on_key(ui.KeyIn.Up, shift, .TableOp("extend 0"))
     v.on_key(ui.KeyIn.Down, shift, .TableOp("extend 1"))
     v.on_key(ui.KeyIn.Left, shift, .TableOp("extend 2"))
     v.on_key(ui.KeyIn.Right, shift, .TableOp("extend 3"))
+    // while the cell is as it was these act on cells; once typed in, on the field's own text
+    if ed.anchor is .Some(_) || untouched {
+        v.on_key(ui.KeyIn.Char { ch: 'c' }, ui.Mods { cmd: true }, .TableOp("copy"))
+        v.on_key(ui.KeyIn.Char { ch: 'x' }, ui.Mods { cmd: true }, .TableOp("cut"))
+        v.on_key(ui.KeyIn.Char { ch: 'v' }, ui.Mods { cmd: true }, .TableOp("paste"))
+    }
     if ed.anchor is .Some(_) {
         v.on_key(ui.KeyIn.Delete, ui.Mods {}, .TableOp("clear"))
         v.on_key(ui.KeyIn.Backspace, ui.Mods {}, .TableOp("clear"))
@@ -311,12 +324,69 @@ fn tv_range_keys(mut v: ui.View<Msg>, ed: Editing) {
     v.on_key(ui.KeyIn.Char { ch: 'r' }, ui.Mods { cmd: true, shift: true }, .TableOp("fill_right"))
 }
 
-/// The column letter; a click selects the column.
+/// The column letter: a click selects the column, dragging its right edge sets the width.
 fn tv_col_head(s: State, mut v: ui.View<Msg>, c: u64, rows: u64, on: bool) {
     v.col("col", ui.Box { w: .Fill }) { mut v =>
         v.on_click(.TableOp("sel 0 $c ${rows - 1} $c"))
+        let grip = px(s, 8.0)
+        let zoom = s.zoom.to_f32()
+        v.on_drag({ ev =>
+            if !(ev.kind is .End) { return Option.None }
+            if ev.start_x > ev.rect.x + ev.rect.w - grip {
+                Option.Some(Msg.TableOp("widen $c ${std.f64.round((ev.dx / zoom).to_f64() + 100_000.0).to_u64()}"))
+            } else { Option.Some(Msg.TableOp("sel 0 $c ${rows - 1} $c")) }
+        })
         tv_head(s, mut v, "name", quire.eval.sheet.column_name(c), 0.0, on)
     }
+}
+
+/// The pointer on a cell other than the one being edited, whose field keeps it (Shift+press extends
+/// from there instead). A drag handler takes the pointer, so a press released on the same cell
+/// is the click; dragged further it selects a rectangle, or writes a range into a formula.
+fn tv_drag(s: State, mut v: ui.View<Msg>, item: Item, r: u64, c: u64, doc_font: bool, takes_ref: bool) {
+    let id = item.id.clone()
+    let step = px(s, if doc_font { 23.0 } else { 24.0 })
+    let (widths, _, _) = tv_columns(s, item.id)
+    let spans: Vec<f32> = []
+    for w in widths { spans.push(px(s, if w > 0.0 { w } else { 60.0 })) }
+    let rows = item.rows.len()
+    let cols: u64 = 1
+    for line in item.rows { if line.len() > cols { cols = line.len() } }
+    v.on_drag({ ev =>
+        let down = ((ev.y - ev.rect.y) / step).to_f64()
+        let to_row: u64 = if down >= 0.0 { r + std.f64.floor(down).to_u64() } else {
+            let up = std.f64.ceil(-down).to_u64()
+            if up > r { 0 } else { r - up }
+        }
+        if rows > 0 && to_row >= rows { to_row = rows - 1 }
+        let along = ev.x - ev.rect.x
+        let to_col = c
+        let edge: f32 = 0.0
+        if along >= ev.rect.w {
+            edge = ev.rect.w
+            while to_col + 1 < cols {
+                to_col += 1
+                edge += if to_col < spans.len() { spans[to_col] } else { ev.rect.w }
+                if along < edge { break }
+            }
+        } else {
+            while to_col > 0 && along < edge {
+                to_col -= 1
+                edge -= if to_col < spans.len() { spans[to_col] } else { ev.rect.w }
+            }
+        }
+        let same = to_row == r && to_col == c
+        if takes_ref {
+            if !(ev.kind is .End) { return Option.None }
+            return Option.Some(Msg.TableOp(if same { "ref $r $c" } else { "ref $r $c $to_row $to_col" }))
+        }
+        // on release: the first cell becomes the edited one then, which ends this drag
+        if !same {
+            if ev.kind is .End { Option.Some(Msg.TableOp("sel $r $c $to_row $to_col")) } else { Option.None }
+        }
+        else if ev.kind is .End { Option.Some(Msg.Cell { id: id.clone(), row: r, col: c }) }
+        else { Option.None }
+    })
 }
 
 /// The bar over a table being edited: the selection and the cell as written.

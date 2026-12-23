@@ -17,6 +17,8 @@ pub struct Act {
     clip_text: str = ""
     /// The window loop has `clip_text` to write.
     clip_out: bool = false
+    /// Where copied table cells came from, so that pasted formulas move with them.
+    cells_from: Option<(u64, u64)> = Option.None
     /// The window loop is to read the system clipboard and send it back.
     paste_wanted: bool = false
     /// The command waiting for an answer in the question box; "" when none.
@@ -123,6 +125,10 @@ priv fn act_paste_lines(mut s: State, text: str) {
 /// Pastes what came from the system clipboard: the copied regions when it is still their text,
 /// else its lines as math or text (or into the line being typed).
 pub fn paste_text(mut s: State, text: str) {
+    if s.editing is .Some(ed) && ed.kind is .Cell {
+        table_paste(mut s, text)
+        return
+    }
     if s.editing is .Some(ed) && ed.kind is .Line {
         math_paste(mut s, text.replace("\n", " "))
         return
@@ -721,9 +727,12 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         // history and clipboard
         "undo" => cmds.send(.Undo)
         "redo" => cmds.send(.Redo)
-        "copy" => { let _ = act_copy(mut s) }
+        "copy" => {
+            if s.editing is .Some(ed) && ed.kind is .Cell { cmds.send(.TableOp("copy")) } else { let _ = act_copy(mut s) }
+        }
         "cut" => {
-            if act_copy(mut s) { s.delete_selection() }
+            if s.editing is .Some(ed) && ed.kind is .Cell { cmds.send(.TableOp("cut")) }
+            else if act_copy(mut s) { s.delete_selection() }
         }
         "paste" => { s.act.paste_wanted = true }
         "duplicate" => cmds.send(.Duplicate)
@@ -830,7 +839,12 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
                 act_store(mut s, r, json)
             }
         }
-        "row_above" | "row_below" | "col_left" | "col_right" | "delete_rows" | "delete_cols" | "sort_asc" | "sort_desc" | "fill_down" | "fill_right" | "clear_cells" => act_table(mut s, cmd)
+        "row_above" | "row_below" | "col_left" | "col_right" | "delete_rows" | "delete_cols" | "sort_asc" | "sort_desc" | "fill_down" | "fill_right" | "clear_cells" => {
+            // in a cell these work on the selection and the references follow
+            if s.editing is .Some(ed) && ed.kind is .Cell && !cmd.starts_with("sort") {
+                cmds.send(.TableOp(if cmd == "clear_cells" { "clear" } else { cmd.clone() }))
+            } else { act_table(mut s, cmd) }
+        }
         "export_csv" => act_ask(mut s, cmd, act_file(s, "csv"))
         // view
         "view_canvas" => act_page(mut s, "view", "canvas")
