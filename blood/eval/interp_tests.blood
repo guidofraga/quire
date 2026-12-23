@@ -1,0 +1,142 @@
+namespace quire.eval
+
+fn run(env: Env, src: str) -> Value fails { EvalError } {
+    let e = quire.ast.Expr.Placeholder
+    try { e = quire.ast.parse(src)? } catch { quire.ast.ParseError { message, .. } => fail EvalError { message: "syntax: $message" } }
+    let it = Interp.new(env)
+    eval(env, mut it, e)?
+}
+
+/// The number `src` gives, or NaN with the error printed.
+fn num(env: Env, src: str) -> f64 {
+    let out = std.f64.NAN
+    try {
+        match run(env, src)? {
+            .Num(q) => { out = q.v },
+            _ => { let _ = dbg("not a number: $src") },
+        }
+    } catch {
+        EvalError { message } => { let _ = dbg("$src: $message") },
+    }
+    out
+}
+
+fn error(env: Env, src: str) -> str {
+    let out: str = ""
+    try {
+        let _ = run(env, src)?
+    } catch {
+        EvalError { message } => { out = message.clone() },
+    }
+    out
+}
+
+fn close(a: f64, b: f64) -> bool { std.f64.copysign(a - b, 1.0) <= 1.0e-9 * std.f64.max(std.f64.copysign(b, 1.0), 1.0) }
+
+/// Binds `name` to the value of `src`.
+fn let_(mut env: Env, name: str, src: str) {
+    let v = Value.num(0.0)
+    try { v = run(env, src)? } catch { EvalError { message } => { let _ = dbg("$src: $message") } }
+    env.bind(name, Binding.Val(move v))
+}
+
+/// Defines a function as the worksheet does.
+fn def(mut env: Env, name: str, params: [str], body: str) {
+    let e = quire.ast.Expr.Placeholder
+    try { e = quire.ast.parse(body)? } catch { quire.ast.ParseError { message, .. } => { let _ = dbg("$body: $message") } }
+    let names: Vec<str> = []
+    for p in params { names.push(p.clone()) }
+    let at = env.log.len()
+    env.bind(func_key(name, names.len()), Binding.Func(Func { name: name.clone(), params: names, body: move e, at }))
+}
+
+test "arithmetic, comparisons and lazy logic" {
+    let env = Env.new()
+    assert num(env, "1 + 2*3 - 4/8") == 6.5
+    assert num(env, "2^10") == 1024.0
+    assert close(num(env, "(-8)^(1/3)"), -2.0)
+    assert num(env, "7 - 2 < 6") == 1.0
+    assert num(env, "1 < 2 < 1") == 0.0
+    assert num(env, "5!") == 120.0
+    assert error(env, "1/0") == "division by zero"
+    assert error(env, "1e308*10") == "this product is too large: results go up to about 1.8e308"
+    assert error(env, "nope + 1") == "nope is not defined"
+    assert num(env, "if(1 > 0, 5, 1/0)") == 5.0
+    assert error(env, "171!") == "171! is out of range"
+}
+
+test "names, user functions, what a function sees and recursion" {
+    let env = Env.new()
+    let_(mut env, "a", "2")
+    def(mut env, "f", ["x"], "x + a")
+    let_(mut env, "a", "100")
+    assert num(env, "f(1)") == 3.0
+    assert num(env, "a") == 100.0
+    def(mut env, "g", ["n"], "if(n < 1, 0, 1 + g(n - 1))")
+    assert num(env, "g(250)") == 250.0
+    assert error(env, "g(300)") == "g calls itself too deeply"
+    assert error(env, "g(5000)").contains("too deeply")
+    assert error(env, "g(1, 2)") == "g takes 1 argument, but got 2"
+    assert error(env, "f") == "f is not defined"
+    assert error(env, "h(1)") == "h is not a known function"
+    assert error(env, "random(1)").contains("same results")
+}
+
+test "a function calling functions stays within the nesting limit" {
+    let env = Env.new()
+    def(mut env, "h", ["n"], "if(n < 1, 0, ((((((((((((((((((((h(n - 1))))))))))))))))))))))")
+    assert num(env, "h(20)") == 0.0
+    assert error(env, "h(100)").contains("nests too deeply")
+}
+
+test "sums, products and matrices" {
+    let env = Env.new()
+    assert num(env, "sum(i, i, 1, 100)") == 5050.0
+    assert num(env, "prod(i, i, 1, 5)") == 120.0
+    assert num(env, "sum(i, i, 3, 2)") == 0.0
+    assert error(env, "sum(1, i, 1, 1e9)").starts_with("evaluation stopped after 20000000 steps")
+    let_(mut env, "M", "[1, 2; 3, 4]")
+    assert num(env, "M[2, 1]") == 3.0
+    assert error(env, "M[3, 1]") == "index (3, 1) is outside the 2×2 matrix (indices start at 1)"
+    assert error(env, "M[1]") == "a 2×2 matrix needs two indices"
+    let_(mut env, "v", "1..5")
+    assert num(env, "v[5]") == 5.0
+    assert num(env, "(M*M)[2, 2]") == 22.0
+    assert close(num(env, "(M^-1)[1, 1]"), -2.0)
+    assert num(env, "(M^0)[2, 2]") == 1.0
+    assert error(env, "[1, 2; 2, 4]^-1") == "the matrix is singular"
+    assert error(env, "[1, 2; 3, 4] + [1, 2]") == "cannot add a 2×2 matrix and a 1×2 matrix"
+}
+
+test "programs assign in their own frame" {
+    let env = Env.new()
+    assert num(env, "block(s := 0, for(i, 1..10, s := s + i), s)") == 55.0
+    assert num(env, "block(k := 0, while(k < 5, k := k + 1), k)") == 5.0
+    assert num(env, "block(for(i, 1..3, w[i] := i^2), w[3] + w[1])") == 10.0
+    assert num(env, "block(m[2, 2] := 1, m[1, 1] := 4, m[1, 1] + m[2, 2] + m[1, 2])") == 5.0
+}
+
+test "integrals match known values" {
+    let env = Env.new()
+    assert close(num(env, "int(x^2, x, 0, 3)"), 9.0)
+    assert close(num(env, "int(exp(-x^2), x, -inf, inf)"), 1.7724538509055159)
+    assert close(num(env, "int(1/sqrt(x), x, 0, 1)"), 2.0)
+    assert close(num(env, "int(sin(x), x, 0, 2*pi)"), 0.0)
+    assert num(env, "int(x, x, 2, 2)") == 0.0
+    assert close(num(env, "int(x, x, 1, 0)"), -0.5)
+    assert error(env, "int(1/x, x, 0, 1)").starts_with("the integral did not converge")
+}
+
+test "roots and derivatives" {
+    let env = Env.new()
+    assert close(num(env, "solve(x^2 == 2, x, 0, 2)"), 1.4142135623730951)
+    assert close(num(env, "root(x^3 - 8, x, -10, 10)"), 2.0)
+    assert error(env, "solve(x^2 + 1, x, -1, 1)") == "no root between the limits: the expression doesn't change sign there"
+    assert error(env, "solve(tan(x), x, 1, 2)").contains("pole")
+    let_(mut env, "x", "1")
+    assert close(num(env, "solve(x^2 == 2, x)"), 1.4142135623730951)
+    assert close(num(env, "diff(x^3, x)"), 3.0)
+    let second = num(env, "diff(x^3, x, 2)")
+    assert std.f64.copysign(second - 6.0, 1.0) < 1.0e-6
+    assert num(env, "x") == 1.0
+}
