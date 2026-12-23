@@ -52,7 +52,18 @@ fn gallery_list(which: str) -> quire.app.completion.CompletionList {
 fn gallery_draw(which: str, mut v: ui.View<GalleryMsg>) {
     let paper = v.style(ui.Style { bg: .Some(quire.app.paper()) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: paper }) { mut v =>
-        quire.app.completion.draw_completion(mut v, "list", gallery_list(which), .En, false, 1280.0, 820.0, { i => GalleryMsg { n: i } })
+        if which == "picker" {
+            let st = quire.app.completion.result_picker(footing(false))
+            quire.app.completion.draw_result_picker(mut v, "list", st, .En, false, 1280.0, 820.0, { move t => GalleryMsg {} }, { move t => GalleryMsg {} }, { i => GalleryMsg { n: i } }, GalleryMsg {})
+        } else if which == "rename" {
+            let shown = footing(false)
+            quire.service.rename.set_text(mut shown, "pfabuk", "/expr", "xD.f:=1.0 m")
+            if quire.app.completion.offer_after(shown, "pfabuk", "D.f", "xD.f") is .Some(o) {
+                quire.app.completion.draw_rename(mut v, "list", o, .En, false, 319.23, 740.7, false, { move t => GalleryMsg {} }, GalleryMsg {}, GalleryMsg {})
+            }
+        } else {
+            quire.app.completion.draw_completion(mut v, "list", gallery_list(which), .En, false, 1280.0, 820.0, { i => GalleryMsg { n: i } })
+        }
     }
 }
 
@@ -66,3 +77,5 @@ pub fn main() -> u8 needs { ui.WindowHost } { show_one("units") }
 pub fn show() -> u8 needs { ui.WindowHost } { show_one("show") }
 pub fn symbols() -> u8 needs { ui.WindowHost } { show_one("symbols") }
 pub fn values() -> u8 needs { ui.WindowHost } { show_one("values") }
+pub fn picker() -> u8 needs { ui.WindowHost } { show_one("picker") }
+pub fn rename() -> u8 needs { ui.WindowHost } { show_one("rename") }
