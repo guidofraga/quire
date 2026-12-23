@@ -75,7 +75,7 @@ fn cv_list(s: State, mut v: ui.View<Msg>, item: Item, value: str, p: Palette) {
     let options = cv_options(s, item.id)
     let list = v.style(ui.Style {
         bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: px(s, RADIUS_MENU.to_f64())
-        shadow_blur: px(s, 24.0), shadow_dy: px(s, 8.0), shadow_alpha: p.shadow_menu
+        shadow_blur: px(s, 24.0), shadow_dy: px(s, 8.0), shadow_alpha: p.shadow_menu, overlay: true, blocks_input: true
     })
     v.col("list", ui.Box { w: .Fixed(px(s, 180.0)), style: list, pad: ui.Insets.xy(px(s, 4.0), px(s, 4.0)) }) { mut v =>
         if options.len() == 0 { text_in(mut v, "none", "No options", px(s, 12.5), 0, p.muted) }
