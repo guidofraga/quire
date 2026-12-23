@@ -52,6 +52,8 @@ namespace quire.app
     Disk(str)
     /// Time to keep a recovery copy, unless something happened since.
     Autosave(u64)
+    /// The pause after a change to a note of a notebook is over.
+    NoteSave
     /// The window changed: whether it has the keyboard now.
     Window(bool)
     /// A link in a text region: "#<region id>" or a web or mail address.
@@ -248,6 +250,7 @@ pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
             s.bundle.path = path.clone()
             s.saving_as = false
             s.armed = ""
+            s.note_held = ""
             s.dirty = false
             s.message = if done.warnings.len() == 0 { "Saved ${path}" } else { describe_warnings(s.dlg.lang, done.warnings.clone()) }
             return true
@@ -349,7 +352,17 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         if generation == 0 || generation == s.edits { s.keep_recovery() }
         return
     }
+    if msg is .NoteSave {
+        note_timer(mut s, mut cmds)
+        if !s.dirty && s.kept { s.keep_recovery() }
+        return
+    }
     if msg is .Window(focused) {
+        // leaving the window shouldn't wait for the pause
+        if !focused && s.focused {
+            note_save_now(mut s)
+            if !s.dirty && s.kept { s.keep_recovery() }
+        }
         // As the original: files changed by others are looked for when the window is back.
         if focused && !s.focused {
             disk_check(mut s)
@@ -359,6 +372,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         return
     }
     math_elsewhere(mut s, msg is .Math(_) | .Tick(_) | .Refocus)
+    let gesture = note_gesture(s)
     if msg is .MenuPick(cmd) && portal_message(mut s, cmd, mut cmds) {
         // fall through: what was chosen may have changed the document
     } else {
@@ -377,6 +391,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         cmds.after(std.time.millis(1600), .Dlg(.Unflash(s.dlg.flash_round)))
         cmds.after(std.time.millis(4000), .Dlg(.Unsay(s.dlg.flash_round)))
     }
+    // what was moved or sized is a change, whatever was written half way
+    if gesture && !note_gesture(s) { s.dirty = true }
+    note_schedule(mut s, mut cmds)
     // a save or a reload answers the banner at once
     if s.dlg.outside != "" { disk_check(mut s) }
     if s.dirty {
@@ -401,11 +418,20 @@ fn discard_and_go(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std
     else if what.starts_with("open ") { apply(mut s, .Open(what[5..].clone()), mut cmds) }
     else if what.starts_with("mine ") { s.open_template(what[5..].clone()) }
     else if what.starts_with("new ") { apply(mut s, .New(what[4..].parse_u64() ?? 0), mut cmds) }
+    // a link pasted over unsaved work
+    else if what.starts_with("paste-text:") { paste_text(mut s, what[11..]) }
     s.armed = ""
 }
 
 fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_) | .Dlg(.Unflash(_)) | .Dlg(.Unsay(_))) { s.message = "" }
+    // a note is written before another document takes its place or the window closes
+    if (msg is .Quit | .Open(_) | .New(_)) && s.path != "" && open_rel(s) != "" {
+        s.commit()
+        note_save_now(mut s)
+        // the changed-file question comes first
+        if s.conflict != "" { return }
+    }
     match msg {
         .SelectAlso(id) => {
             s.select_also(id)
@@ -612,6 +638,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             refocus(mut cmds)
         }
         .PageClick { x, y } => {
+            // the line waiting to be typed does not count as content of its page
+            s.commit()
             s.group = []
             // an added page goes when the insertion point leaves it
             if s.pages_wanted > 0 && s.kept_pages(.Some(s.from_flow(y))) != s.pages_wanted {
@@ -621,7 +649,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.start_line(x, s.from_flow(y))
             refocus(mut cmds)
         }
-        .Autosave(_) | .Window(_) => {}
+        .Autosave(_) | .Window(_) | .NoteSave => {}
         .ToggleArea(id) => s.toggle_area(id)
         .ResizeBox { id, dx, dy, done } => s.resize_box(id, dx, dy, done)
         .Disk(what) => {
