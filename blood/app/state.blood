@@ -1586,6 +1586,17 @@ pub fn State.show(mut s: State, name: str) {
         s.begin_edit()
     }
     if name == "text-selected" { s.selected = text.clone() }
+    if name == "choice-open" || name == "table-editing" {
+        // the first choice control with its list open; the first table with B1 being edited
+        let want = if name == "choice-open" { "choice" } else { "table" }
+        let id = ""
+        for it in s.items { if it.kind == want && id == "" { id = it.id.clone() } }
+        if want == "table" { s.edit_cell(id, 0, 1) }
+        else {
+            s.selected = id.clone()
+            s.menu = "choice:$id"
+        }
+    }
     if name == "inspector" { s.inspector = true }
     if name == "file-menu" || name == "view-menu" || name == "insert-menu" || name == "context-menu" || name == "checks" {
         s.menu = name.clone()
