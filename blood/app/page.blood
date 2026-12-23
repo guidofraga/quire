@@ -260,7 +260,7 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
             let (mark, ink, ground) = if item.failed { ("✗ fails", page_error(), rgb(0xfbe9e9)) } else { ("✓", rgb(0x1a7f37), rgb(0xe3f4e8)) }
             let pill = v.style(ui.Style { bg: .Some(ground), radius: 9.0 })
             let label = if item.used == "" { mark.clone() } else { "${mark} ${item.used}" }
-            v.col("check", ui.Box { w: .Hug, pad: inset(0.0, std.f32.max(asc - px(s, 10.0), 0.0)) }) { mut v =>
+            v.col("check", ui.Box { w: .Hug, pad: inset(0.0, std.f32.max(asc - px(s, 11.0), 0.0)) }) { mut v =>
                 v.row("badge", ui.Box { w: .Hug, h: .Fixed(px(s, 15.0)), style: pill, pad: ui.Insets.xy(px(s, 6.0), 0.0), align: .Center }) { mut v =>
                     text_in(mut v, "t", label, px(s, 11.0), 2, ink)
                 }
@@ -297,7 +297,7 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     else if item.kind == "solve" { solve_region(s, mut v, item, p) }
     else if item.plot is .Some(plot) {
         let labels = quire.app.plot_view.Labels { series: item.series_labels.clone(), x: item.x_label.clone(), y: item.y_label.clone(), z: item.z_label.clone() }
-        quire.app.plot_view.draw_labelled(mut v, "plot", plot, px(s, item.w), px(s, item.h), quire.app.plot_view.Theme.light(), labels)
+        plot_body(s, mut v, item, plot, labels, px(s, item.w), px(s, item.h))
     }
     else {
         let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })

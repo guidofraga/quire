@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""The side panels clicked and typed in: the inspector, the outline, find and replace, a notebook.
+
+    python3 -I blood/e2e/panels.py --app PATH [--out DIR] [SCENARIO...]
+
+Also registers its scenarios into drive.py's table when imported.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import drive
+from drive import check, math, read_doc, scenario
+
+# The inspector of a math line, in the 1280x820 window.
+NOTE = (1135, 107)
+UNIT = (1070, 207)
+DECIMALS = (1200, 207)
+EXCLUDE = (1013, 285)
+PAGE = (300, 700)
+
+
+def fill(s, at, text):
+    s.click(*at)
+    s.key("a", ctrl=True)
+    s.type(text)
+    s.key("Return")
+
+
+def saved(s, p):
+    s.key("s", ctrl=True)
+    return read_doc(p)
+
+
+@scenario
+def panel_inspector(s):
+    """A math line's note, unit, decimals and exclusion, saved, and each undone in one step."""
+    p = s.write_doc("i.quire", [math(0, "a := 2 m =", 40, 60)])
+    s.start(p, "--show", "inspector-math")
+    s.shot("open")
+    fill(s, NOTE, "span")
+    s.shot("noted")
+    fill(s, UNIT, "mm")
+    fill(s, DECIMALS, "3")
+    s.click(*EXCLUDE)
+    s.shot("filled")
+    r = saved(s, p)["regions"][0]
+    check(r.get("note") == "span", "note: %r" % r)
+    check(r.get("display", {}).get("unit") == "mm", "unit: %r" % r)
+    check(r.get("display", {}).get("decimals") == 3, "decimals: %r" % r)
+    check(r.get("disabled") is True, "disabled: %r" % r)
+    s.click(*PAGE)
+    seen = 0
+    for gone in ("disabled", "decimals", "unit", "note"):
+        s.key("z", ctrl=True)
+        r = saved(s, p)["regions"][0]
+        have = dict(r, **r.get("display", {}))
+        seen += 1
+        check(gone not in have, "undo %d should remove %s: %r" % (seen, gone, r))
+
+
+@scenario
+def panel_document(s):
+    """The document's units and decimals."""
+    p = s.write_doc("doc.quire", [math(0, "a := 2 m =", 40, 60)])
+    s.start(p, "--show", "inspector-document")
+    s.shot("open")
+    s.click(1135, 203)
+    s.shot("list")
+    s.click(1100, 253)
+    fill(s, (1135, 253), "4")
+    s.shot("set")
+    d = saved(s, p).get("settings", {}).get("display", {})
+    check(d.get("decimals") == 4, "decimals: %r" % d)
+    check(d.get("resultUnits") != "working", "units still %r" % d)
+
+
+@scenario
+def panel_select_closes(s):
+    """A list closes on a click elsewhere."""
+    p = s.write_doc("sel.quire", [math(0, "a := 2", 40, 60)])
+    s.start(p, "--show", "inspector-document")
+    s.move(5, 5)
+    s.settle()
+    before = s.pixels()
+    s.click(1135, 203)
+    check(s.pixels() != before, "the list did not open")
+    s.click(1135, 600)
+    s.move(5, 5)
+    s.settle()
+    s.shot("closed")
+    check(s.pixels() == before, "the list stayed open after a click elsewhere")
+
+
+def text(i, t, y):
+    return {"id": "t%d" % i, "kind": "text", "at": [0, y], "text": t}
+
+
+@scenario
+def panel_outline(s):
+    """A click on a heading of the outline goes to it."""
+    p = s.write_doc("o.quire", [text(0, "## Alpha", 40), text(1, "## Omega", 1500)])
+    s.start(p, "--show", "sidebar-outline")
+    s.shot("open")
+    before = s.pixels()
+    s.click(100, 120)
+    s.shot("jumped")
+    check(s.pixels() != before, "nothing moved")
+
+
+@scenario
+def panel_find(s):
+    """Ctrl+F, typing, Enter; replace all, and one undo takes it back."""
+    p = s.write_doc("f.quire", [math(0, "qa := 2", 40, 60), math(1, "b := qa*3", 40, 140)])
+    s.start(p)
+    s.key("f", ctrl=True)
+    s.type("qa")
+    s.shot("typed")
+    s.key("Return")
+    s.shot("next")
+    s.key("Escape")
+    s.key("Delete")
+    got = drive.exprs(saved(s, p))
+    check(len(got) == 1, "Enter selects a hit, and Delete after closing removes it: %r" % got)
+    s.key("z", ctrl=True)
+    s.key("f", ctrl=True)
+    s.shot("again")
+    s.click(806, 74)
+    s.shot("replace")
+    s.click(950, 100)
+    s.type("w")
+    s.click(1120, 100)
+    s.shot("replaced")
+    s.key("Escape")
+    got = drive.exprs(saved(s, p))
+    check(got == ["w:=2", "b:=w*3"], "replace all: %r" % got)
+    s.key("z", ctrl=True)
+    got = drive.exprs(saved(s, p))
+    check(got == ["qa:=2", "b:=qa*3"], "one undo: %r" % got)
+
+
+def notebook(s):
+    book = s.path("Book")
+    os.makedirs(book)
+    for name, expr in (("Alpha", "a := 1"), ("Beta", "zebra := 2")):
+        s.write_doc("Book/%s.quire" % name, [math(0, expr, 40, 60)], title=name)
+    return book
+
+
+@scenario
+def panel_notebook(s):
+    """A notebook folder: opened, a note chosen, a new note, and searched."""
+    book = notebook(s)
+    s.start(book)
+    s.shot("open")
+    s.click(100, 162)
+    s.shot("second")
+    s.click(60, 799)
+    s.shot("new")
+    made = [n for n in os.listdir(book) if n.endswith(".quire")]
+    check(len(made) == 3, "no new note: %r" % made)
+    s.click(100, 90)
+    s.type("zebra")
+    s.shot("search")
+
+
+if __name__ == "__main__":
+    for name in list(drive.SCENARIOS):
+        if not name.startswith("panel-"):
+            del drive.SCENARIOS[name]
+    sys.exit(drive.main())
