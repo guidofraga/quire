@@ -50,23 +50,49 @@ fn line_text(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink:
     text_in(mut v, key, text, size, face, ink)
 }
 
+/// A box that puts its content `top` points down, so parts of a line share one baseline.
+fn lowered(mut v: ui.View<Msg>, key: str, top: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Hug, pad: inset(0.0, std.f32.max(top, 0.0)) }) { mut v => body(mut v) }
+}
+
+fn math_part(mut v: ui.View<Msg>, key: str, e: quire.ast.Expr, size: f32, asc: f32, ink: ui.Color, item: Item) {
+    let m = quire.app.math_view.measure_named(e, size, names_of(item))
+    lowered(mut v, key, asc - m.2) { mut v => quire.app.math_view.draw_named(mut v, "m", e, size, ink, names_of(item)) }
+}
+
+fn word(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: ui.Color, asc: f32, ascender: f32) {
+    lowered(mut v, key, asc - size * ascender) { mut v => text_in(mut v, "t", text, size, face, ink) }
+}
+
+fn result_color(result: Option<quire.ast.Expr>) -> ui.Color {
+    let .Some(e) = result else { return result_ink() }
+    let .Str(word) = e else { return result_ink() }
+    if word.starts_with("OK") { ok_ink() } else if word.contains("FAIL") || word.contains("NOT") { error_ink() } else { result_ink() }
+}
+
 /// A math line: the expression, its result when shown, and the error under it.
 fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
-    let size = px(s, 15.0)
-    v.row("line", ui.Box { w: .Hug, gap: px(s, 6.0), align: .Center }) { mut v =>
+    let size = px(s, MATH_SIZE.to_f64())
+    let (asc, _) = baseline_of(item, size)
+    v.row("line", ui.Box { w: .Hug, gap: px(s, 6.0) }) { mut v =>
         if item.input is .Some(e) {
-            quire.app.math_view.draw(mut v, "expr", e, size, page_ink())
+            math_part(mut v, "expr", e, size, asc, page_ink(), item)
         } else {
-            line_text(mut v, "expr", if item.source == "" { "?" } else { item.source }, size, 0, page_ink())
+            word(mut v, "expr", if item.source == "" { "?" } else { item.source }, size, 0, page_ink(), asc, 1.07)
         }
-        if item.show && item.shown != "" {
-            line_text(mut v, "result", "= ${item.shown}", size, 0, result_ink())
+        if item.show && !item.comparison && item.error == "" {
+            if item.result is .Some(e) {
+                word(mut v, "eq", "=", size, quire.app.math_view.MATH_FACE, page_ink(), asc, 0.762)
+                math_part(mut v, "result", e, size, asc, result_color(item.result), item)
+            } else if item.shown != "" {
+                word(mut v, "result", "= ${item.shown}", size, 0, result_ink(), asc, 1.07)
+            }
         }
         if item.checked {
             let (mark, ink) = if item.failed { ("✗ fails", error_ink()) } else { ("✓", ok_ink()) }
-            line_text(mut v, "check", mark, px(s, 13.0), 2, ink)
+            word(mut v, "check", if item.used == "" { mark.clone() } else { "${mark} ${item.used}" }, px(s, 12.0), 2, ink, asc, 1.07)
         }
-        if item.note != "" { line_text(mut v, "note", item.note, px(s, 12.0), 0, page_muted()) }
+        if item.note != "" { word(mut v, "note", item.note, px(s, 11.5), 0, page_muted(), asc, 1.07) }
     }
     if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
 }
@@ -120,6 +146,9 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     else if item.kind == "text" { djot_view(s, mut v, item.source, item.number) }
     else if item.kind == "toc" { contents_view(s, mut v, item) }
     else if item.kind == "table" { table_view(s, mut v, item, p) }
+    else if item.plot is .Some(plot) {
+        quire.app.plot_view.draw(mut v, "plot", plot, px(s, item.w), px(s, item.h), quire.app.plot_view.Theme.light())
+    }
     else {
         let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })
         v.col("placeholder", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)), style: frame, align: .Center, justify: .Center }) { mut v =>
@@ -144,7 +173,10 @@ fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         let typed = quire.ast.parse_lenient(ed.lines[0])
         v.row("preview", ui.Box { w: .Hug, gap: px(s, 8.0), align: .Center }) { mut v =>
             if typed is .Some(e) { quire.app.math_view.draw(mut v, "expr", e, px(s, 15.0), page_ink()) }
-            if ed.preview != "" { line_text(mut v, "result", "= ${ed.preview}", px(s, 15.0), 0, result_ink()) }
+            if ed.preview_result is .Some(e) {
+                line_text(mut v, "eq", "=", px(s, 15.0), quire.app.math_view.MATH_FACE, page_ink())
+                quire.app.math_view.draw(mut v, "result", e, px(s, 15.0), result_ink())
+            } else if ed.preview != "" { line_text(mut v, "answer", "= ${ed.preview.replace("'", "")}", px(s, 15.0), 0, result_ink()) }
         }
         if ed.preview_error != "" { line_text(mut v, "error", ed.preview_error, px(s, 11.0), 0, error_ink()) }
     }

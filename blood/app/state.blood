@@ -22,6 +22,7 @@ pub struct Editing {
     /// The result of the text as typed, refreshed after typing stops.
     preview: str = ""
     preview_error: str = ""
+    preview_result: Option<quire.ast.Expr> = .None
 }
 
 /// One region as the page draws it, computed after every change.
@@ -50,6 +51,14 @@ pub struct Item {
     /// The math line shows its result.
     show: bool = false
     input: Option<quire.ast.Expr> = .None
+    result: Option<quire.ast.Expr> = .None
+    units: Vec<str> = []
+    constants: Vec<str> = []
+    /// A check written as a comparison: ✓ or ✗ stands where `= 1` would.
+    comparison: bool = false
+    /// `87%` of the limit, when the document shows it.
+    used: str = ""
+    plot: Option<quire.eval.plot.PlotOutcome> = .None
 }
 
 pub struct State {
@@ -463,9 +472,11 @@ pub fn State.preview(mut s: State) {
     let report = quire.service.report(doc)
     ed.preview = ""
     ed.preview_error = ""
+    ed.preview_result = .None
     for view in report.regions {
         if view.outcome.id == ed.id {
             ed.preview = view.outcome.shown.clone() ?? ""
+            if !is_comparison(view.input) { ed.preview_result = view.result.clone() }
             ed.preview_error = view.outcome.error.clone() ?? ""
         }
     }
@@ -533,11 +544,7 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.source = member_str(r.json, "expr")
         it.show = member_str(r.json, "show") != ""
         it.w = room
-        it.h = 22.0
-        if quire.ast.parse_lenient(it.source) is .Some(e) {
-            let size = quire.app.math_view.measure(e, 15.0)
-            it.h = size.1.to_f64() + 4.0
-        }
+        it.h = 20.0
     } else if r.kind == "text" {
         it.source = member_str(r.json, "text")
         it.w = member_num(r.json, "width") ?? room
@@ -594,7 +601,7 @@ fn paginate(mut items: Vec<Item>) -> u64 {
         for j in 0..i {
             let across = items[j].x < items[i].x + 40.0 && items[i].x < items[j].x + 200.0
             let bottom = flow[j] + items[j].h
-            if across && bottom > y { y = bottom }
+            if across && bottom > y + 4.0 { y = bottom + 4.0 }
         }
         let page = (y / room).to_u64()
         let inside = y - page.to_f64() * room
@@ -628,6 +635,12 @@ pub fn State.refresh(mut s: State) {
                 items[i].shown = o.shown.clone() ?? ""
                 items[i].error = o.error.clone() ?? ""
                 items[i].input = view.input.clone()
+                items[i].result = view.result.clone()
+                items[i].plot = o.plot.clone()
+                items[i].units = o.units.clone()
+                items[i].constants = o.constants.clone()
+                items[i].comparison = items[i].checked && is_comparison(view.input)
+                if utilisation_shown(s.doc) && o.utilisation is .Some(u) { items[i].used = percent(u) }
                 if o.check is .Some(ok) {
                     items[i].checked = true
                     items[i].failed = !ok
@@ -637,12 +650,15 @@ pub fn State.refresh(mut s: State) {
                 for r in 0..o.cells.len() {
                     for c in 0..o.cells[r].len() {
                         if r < items[i].rows.len() && c < items[i].rows[r].len() {
-                            if o.cells[r][c].shown is .Some(text) { items[i].rows[r][c] = text.clone() }
+                            if o.cells[r][c].shown is .Some(text) { items[i].rows[r][c] = text.replace("'", "") }
                         }
                     }
                 }
             }
         }
+    }
+    for i in 0..items.len() {
+        if items[i].kind == "math" { items[i].h = math_height(items[i]) }
     }
     number_headings(s.doc, mut items)
     fill_contents(s.doc, mut items, s.checks, s.failing)
@@ -778,4 +794,55 @@ fn fill_contents(d: quire.doc.Document, mut items: Vec<Item>, checks: u64, faili
         items[i].h = 8.0 + 22.0 * rows.len().to_f64()
         items[i].rows = move rows
     }
+}
+
+pub const MATH_SIZE: f32 = 14.0
+
+pub fn is_comparison(e: Option<quire.ast.Expr>) -> bool {
+    let .Some(x) = e else { return false }
+    match x {
+        .Compare { .. } => true
+        .Define { rhs, .. } => rhs is .Compare { .. }
+        _ => false
+    }
+}
+
+fn utilisation_shown(d: quire.doc.Document) -> bool {
+    let .Some(settings) = d.json.get_view("settings") else { return false }
+    let .Some(checks) = settings.get_view("checks") else { return false }
+    let .Some(flag) = checks.get_view("utilisation") else { return false }
+    flag.as_bool() ?? false
+}
+
+/// A utilisation as a whole percentage that never contradicts the ✓ or ✗ beside it.
+pub fn percent(u: f64) -> str {
+    let n = std.f64.round(u * 100.0)
+    let shown = if u < 1.0 && n > 99.0 { 99.0 } else if u > 1.0 && n < 101.0 { 101.0 } else if u == 1.0 { 100.0 } else { n }
+    "${shown.to_u64()}%"
+}
+
+pub fn names_of(item: Item) -> quire.app.math_view.Names {
+    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone() }
+}
+
+/// How far the formula and its result reach above and below the shared baseline, at `size`.
+pub fn baseline_of(item: Item, size: f32) -> (f32, f32) {
+    let asc: f32 = 0.762 * size
+    let desc: f32 = 0.238 * size
+    if item.input is .Some(e) {
+        let m = quire.app.math_view.measure_named(e, size, names_of(item))
+        asc = std.f32.max(asc, m.2)
+        desc = std.f32.max(desc, m.1 - m.2)
+    }
+    if item.show && !item.comparison && item.result is .Some(e) {
+        let m = quire.app.math_view.measure_named(e, size, names_of(item))
+        asc = std.f32.max(asc, m.2)
+        desc = std.f32.max(desc, m.1 - m.2)
+    }
+    (asc, desc)
+}
+
+fn math_height(item: Item) -> f64 {
+    let (asc, desc) = baseline_of(item, MATH_SIZE)
+    (asc + desc).to_f64() + 1.0
 }
