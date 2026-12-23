@@ -1,0 +1,472 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Simply supported beam",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {
+    "display": { "decimals": 2, "resultUnits": "working" }
+  },
+  "styles": {
+    "typography": 2,
+    "numbering": { "headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –" }
+  },
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": { "top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm" },
+    "header": { "left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {} },
+    "footer": { "left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {} }
+  },
+  "regions": [
+    {
+      "id": "bmfnru",
+      "kind": "text",
+      "at": [0, 0],
+      "text": "{.title}\n# Simply supported steel beam"
+    },
+    {
+      "id": "bmawah",
+      "kind": "text",
+      "at": [0, 36],
+      "text": "IPE section in S355 under a uniform load · EN 1993-1-1"
+    },
+    {
+      "id": "bmhfkd",
+      "kind": "table",
+      "at": [0, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Floor beam B1"],
+        ["Prepared by", "A. Engineer"]
+      ]
+    },
+    {
+      "id": "bmabaa",
+      "kind": "table",
+      "at": [328, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Document no.", "CALC-STR-002"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ]
+    },
+    {
+      "id": "bmbnvk",
+      "kind": "toc",
+      "at": [0, 195],
+      "of": "checks",
+      "title": "Summary of checks"
+    },
+    {
+      "id": "bmnddm",
+      "kind": "text",
+      "at": [0, 457],
+      "text": "The total deflection check fails on purpose, to show a failing check. An IPE 330 (I~y~ = 11 770 cm⁴, W~pl,y~ = 804.3 cm³) passes them all."
+    },
+    {
+      "id": "bmgkvr",
+      "kind": "text",
+      "at": [0, 516],
+      "text": "# Design basis"
+    },
+    {
+      "id": "bmykug",
+      "kind": "text",
+      "at": [0, 564],
+      "text": "Steel beam, simply supported, with its compression flange restrained by the floor, so lateral-torsional buckling (6.3.2) does not govern. ULS to EN 1990 (6.10), SLS characteristic. Clauses refer to EN 1993-1-1. National annex values are taken as the recommended values."
+    },
+    {
+      "id": "bmgusd",
+      "kind": "text",
+      "at": [0, 638],
+      "text": "# Data"
+    },
+    {
+      "id": "bmxman",
+      "kind": "math",
+      "at": [0, 686],
+      "expr": "L:=7 m",
+      "note": "span"
+    },
+    {
+      "id": "bmehaz",
+      "kind": "math",
+      "at": [220, 686],
+      "expr": "f.y:=355 MPa"
+    },
+    {
+      "id": "bmzewn",
+      "kind": "math",
+      "at": [440, 686],
+      "expr": "E:=210 GPa"
+    },
+    {
+      "id": "bmuxim",
+      "kind": "math",
+      "at": [0, 728],
+      "expr": "h:=300 mm",
+      "note": "IPE 300"
+    },
+    {
+      "id": "bmnash",
+      "kind": "math",
+      "at": [220, 728],
+      "expr": "b:=150 mm"
+    },
+    {
+      "id": "bmrncc",
+      "kind": "math",
+      "at": [440, 728],
+      "expr": "t.w:=7.1 mm"
+    },
+    {
+      "id": "bmutjn",
+      "kind": "math",
+      "at": [0, 765],
+      "expr": "t.f:=10.7 mm"
+    },
+    {
+      "id": "bmhhim",
+      "kind": "math",
+      "at": [220, 765],
+      "expr": "r:=15 mm"
+    },
+    {
+      "id": "bmqiuy",
+      "kind": "math",
+      "at": [440, 765],
+      "expr": "A:=53.81 cm^2"
+    },
+    {
+      "id": "bmburh",
+      "kind": "math",
+      "at": [0, 802],
+      "expr": "I.y:=8356 cm^4"
+    },
+    {
+      "id": "bmzfah",
+      "kind": "math",
+      "at": [220, 802],
+      "expr": "W.pl.y:=628.4 cm^3"
+    },
+    {
+      "id": "bmqeab",
+      "kind": "math",
+      "at": [440, 802],
+      "expr": "γ.M0:=1.0"
+    },
+    {
+      "id": "bmyvup",
+      "kind": "table",
+      "at": [0, 839],
+      "name": "loads",
+      "display": { "decimals": 2 },
+      "header": { "row": true },
+      "columns": [
+        { "width": 130 },
+        { "width": 120, "align": "right" },
+        { "width": 70, "align": "right" },
+        { "width": 120, "align": "right" }
+      ],
+      "rows": [
+        ["Load", "Characteristic", "γ", "Design"],
+        ["Permanent", "6 kN/m", "1.35", "=B2*C2"],
+        ["Variable", "8 kN/m", "1.5", "=B3*C3"],
+        ["Total", "=SUM(B2:B3)", "", "=SUM(D2:D3)"]
+      ],
+      "caption": { "text": "Loads per metre, including self-weight", "position": "above" }
+    },
+    {
+      "id": "bmdcah",
+      "kind": "math",
+      "at": [0, 974],
+      "expr": "g.k:=loads[2, 2]",
+      "show": "value"
+    },
+    {
+      "id": "bmwryc",
+      "kind": "math",
+      "at": [220, 974],
+      "expr": "q.k:=loads[3, 2]",
+      "show": "value"
+    },
+    {
+      "id": "bmdfif",
+      "kind": "math",
+      "at": [440, 974],
+      "expr": "q.d:=loads[4, 4]",
+      "show": "value"
+    },
+    {
+      "id": "bmjyem",
+      "kind": "text",
+      "at": [0, 1012],
+      "text": "# Internal forces"
+    },
+    {
+      "id": "bmydwi",
+      "kind": "text",
+      "at": [0, 1060],
+      "text": "Design bending moment and shear force along the span, drawn in [](#ref:bmmjdd) and [](#ref:bmxprt)."
+    },
+    {
+      "id": "bmckfv",
+      "kind": "math",
+      "at": [0, 1096],
+      "expr": "M(x):=q.d*x*(L-x)/2"
+    },
+    {
+      "id": "bmidth",
+      "kind": "math",
+      "at": [330, 1096],
+      "expr": "V(x):=q.d*(L/2-x)"
+    },
+    {
+      "id": "bmmjdd",
+      "kind": "plot2d",
+      "at": [0, 1146],
+      "size": [310, 190],
+      "series": [{ "y": "M(x)", "x": "x", "range": "0 m..L", "label": "M.Ed" }],
+      "grid": true,
+      "axes": { "x": { "unit": "m", "label": "x" }, "y": { "unit": "kN*m", "label": "M" } },
+      "extrema": true,
+      "caption": { "text": "Design bending moment" }
+    },
+    {
+      "id": "bmxprt",
+      "kind": "plot2d",
+      "at": [332, 1146],
+      "size": [310, 190],
+      "series": [{ "y": "V(x)", "x": "x", "range": "0 m..L", "label": "V.Ed" }],
+      "grid": true,
+      "axes": { "x": { "unit": "m", "label": "x" }, "y": { "unit": "kN", "label": "V" } },
+      "extrema": true,
+      "caption": { "text": "Design shear force" }
+    },
+    {
+      "id": "bmqyeu",
+      "kind": "text",
+      "at": [0, 1379],
+      "text": "# Cross-section class"
+    },
+    {
+      "id": "bmerbk",
+      "kind": "math",
+      "at": [0, 1427],
+      "expr": "ε:=sqrt(235 MPa/f.y)",
+      "show": "value",
+      "display": { "decimals": 3 },
+      "note": "Table 5.2"
+    },
+    {
+      "id": "bmrizf",
+      "kind": "math",
+      "at": [0, 1488],
+      "expr": "c.f:=(b-t.w-2*r)/2",
+      "show": "value",
+      "display": { "decimals": 1 },
+      "note": "flange outstand"
+    },
+    {
+      "id": "bmzsyj",
+      "kind": "math",
+      "at": [360, 1488],
+      "expr": "c.f/t.f<=9*ε",
+      "note": "flange, Class 1"
+    },
+    {
+      "id": "bmaiab",
+      "kind": "math",
+      "at": [0, 1534],
+      "expr": "c.w:=h-2*t.f-2*r",
+      "show": "value",
+      "display": { "decimals": 1 },
+      "note": "web"
+    },
+    {
+      "id": "bmewuz",
+      "kind": "math",
+      "at": [360, 1534],
+      "expr": "c.w/t.w<=72*ε",
+      "note": "web in bending, Class 1"
+    },
+    {
+      "id": "bmkdfg",
+      "kind": "text",
+      "at": [0, 1587],
+      "text": "# Ultimate limit state"
+    },
+    {
+      "id": "bmyyyq",
+      "kind": "text",
+      "at": [0, 1630],
+      "text": "## Bending"
+    },
+    {
+      "id": "bmdnwh",
+      "kind": "math",
+      "at": [0, 1670],
+      "expr": "M.Ed:=M(L/2)",
+      "show": "value",
+      "display": { "unit": "kN*m" },
+      "note": "midspan"
+    },
+    {
+      "id": "bmqyvy",
+      "kind": "math",
+      "at": [0, 1719],
+      "expr": "M.c.Rd:=W.pl.y*f.y/γ.M0",
+      "show": "value",
+      "display": { "unit": "kN*m" },
+      "note": "6.2.5 (6.13)"
+    },
+    {
+      "id": "bmcsxq",
+      "kind": "math",
+      "at": [0, 1775],
+      "expr": "M.Ed<=M.c.Rd",
+      "note": "bending, 6.2.5(1)"
+    },
+    {
+      "id": "bmxnya",
+      "kind": "text",
+      "at": [0, 1806],
+      "text": "## Shear"
+    },
+    {
+      "id": "bmucqw",
+      "kind": "math",
+      "at": [0, 1846],
+      "expr": "V.Ed:=V(0 m)",
+      "show": "value",
+      "display": { "unit": "kN" },
+      "note": "support"
+    },
+    {
+      "id": "bmujee",
+      "kind": "math",
+      "at": [330, 1846],
+      "expr": "h.w:=h-2*t.f",
+      "show": "value",
+      "display": { "decimals": 1 }
+    },
+    {
+      "id": "bmxzen",
+      "kind": "math",
+      "at": [0, 1883],
+      "expr": "η:=1.0",
+      "note": "6.2.6(3), conservative"
+    },
+    {
+      "id": "bmcxke",
+      "kind": "math",
+      "at": [0, 1919],
+      "expr": "A.v:=max(A-2*b*t.f+(t.w+2*r)*t.f, η*h.w*t.w)",
+      "show": "value",
+      "display": { "unit": "cm^2" },
+      "note": "rolled I section, 6.2.6(3)a"
+    },
+    {
+      "id": "bmkkvj",
+      "kind": "math",
+      "at": [0, 1955],
+      "expr": "V.pl.Rd:=A.v*f.y/(sqrt(3)*γ.M0)",
+      "show": "value",
+      "display": { "unit": "kN" },
+      "note": "6.2.6 (6.18)"
+    },
+    {
+      "id": "bmpdpj",
+      "kind": "math",
+      "at": [0, 2014],
+      "expr": "V.Ed<=V.pl.Rd",
+      "note": "shear, 6.2.6(1)"
+    },
+    {
+      "id": "bmrfui",
+      "kind": "math",
+      "at": [0, 2057],
+      "expr": "η.w:=1.2",
+      "note": "EN 1993-1-5 5.1(2), steel up to S460"
+    },
+    {
+      "id": "bmdnmu",
+      "kind": "math",
+      "at": [330, 2057],
+      "expr": "h.w/t.w<=72*ε/η.w",
+      "note": "no shear buckling, 6.2.6(6)"
+    },
+    {
+      "id": "bmkimr",
+      "kind": "math",
+      "at": [0, 2113],
+      "expr": "V.Ed<=0.5*V.pl.Rd",
+      "note": "no reduction for shear, 6.2.8(2)"
+    },
+    {
+      "id": "bmqwpy",
+      "kind": "text",
+      "at": [0, 2150],
+      "text": "# Serviceability limit state"
+    },
+    {
+      "id": "bmenej",
+      "kind": "text",
+      "at": [0, 2198],
+      "text": "Deflection under characteristic loads; the limits are project values (EN 1990, A1.4.3)."
+    },
+    {
+      "id": "bmuchz",
+      "kind": "math",
+      "at": [0, 2234],
+      "expr": "δ.lim.tot:=L/300",
+      "note": "total"
+    },
+    {
+      "id": "bmhagm",
+      "kind": "math",
+      "at": [330, 2234],
+      "expr": "δ.lim.q:=L/360",
+      "note": "variable action"
+    },
+    {
+      "id": "bmvcgf",
+      "kind": "math",
+      "at": [0, 2280],
+      "expr": "δ.tot:=5*(g.k+q.k)*L^4/(384*E*I.y)",
+      "show": "value",
+      "display": { "unit": "mm", "decimals": 1 }
+    },
+    {
+      "id": "bmfqhh",
+      "kind": "math",
+      "at": [0, 2339],
+      "expr": "δ.q:=5*q.k*L^4/(384*E*I.y)",
+      "show": "value",
+      "display": { "unit": "mm", "decimals": 1 }
+    },
+    {
+      "id": "bmtfxx",
+      "kind": "math",
+      "at": [0, 2407],
+      "expr": "δ.tot<=δ.lim.tot",
+      "note": "total deflection"
+    },
+    {
+      "id": "bmdphp",
+      "kind": "math",
+      "at": [330, 2407],
+      "expr": "δ.q<=δ.lim.q",
+      "note": "deflection from variable action"
+    }
+  ]
+}

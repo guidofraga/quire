@@ -1,0 +1,347 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Load combinations",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {
+    "display": { "decimals": 2, "resultUnits": "working" }
+  },
+  "styles": {
+    "typography": 2,
+    "numbering": { "headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –" }
+  },
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": { "top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm" },
+    "header": { "left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {} },
+    "footer": { "left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {} }
+  },
+  "regions": [
+    {
+      "id": "lchgmh",
+      "kind": "text",
+      "at": [0, 0],
+      "text": "{.title}\n# Load combinations"
+    },
+    {
+      "id": "lcpjis",
+      "kind": "text",
+      "at": [0, 36],
+      "text": "Ultimate and serviceability combinations · EN 1990, 6.4.3.2 and 6.5.3"
+    },
+    {
+      "id": "lcyhip",
+      "kind": "table",
+      "at": [0, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Column C1, axial force"],
+        ["Prepared by", "A. Engineer"]
+      ]
+    },
+    {
+      "id": "lcgwtq",
+      "kind": "table",
+      "at": [328, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Document no.", "CALC-STR-003"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ]
+    },
+    {
+      "id": "lcnabf",
+      "kind": "text",
+      "at": [0, 195],
+      "text": "The governing design values are in [](#ref:lcrfvs): the highest combination of each set is picked automatically, and _set_ chooses between expression (6.10) and expressions (6.10a) and (6.10b) as the national annex requires. Change the actions or the factors in [](#ref:lcwhfn) and every value follows."
+    },
+    {
+      "id": "lcgfvh",
+      "kind": "text",
+      "at": [0, 269],
+      "text": "# Design basis"
+    },
+    {
+      "id": "lcsbjr",
+      "kind": "text",
+      "at": [0, 317],
+      "text": "Effects of one permanent and two independent variable actions on one member, all of the same sign, so the permanent action is always unfavourable. Each variable action is taken as leading in turn. National annex values are taken as the recommended values (EN 1990, Tables A1.1 and A1.2(B))."
+    },
+    {
+      "id": "lcxwtf",
+      "kind": "text",
+      "at": [0, 391],
+      "text": "# Actions"
+    },
+    {
+      "id": "lcwhfn",
+      "kind": "table",
+      "at": [0, 439],
+      "name": "actions",
+      "header": { "row": true, "column": true },
+      "columns": [
+        { "width": 170 },
+        { "width": 150, "align": "right" },
+        { "width": 150, "align": "right" },
+        { "width": 150, "align": "right" }
+      ],
+      "rows": [
+        ["", "G", "Q1", "Q2"],
+        ["Action", "Permanent", "Imposed, cat. B", "Snow ¹"],
+        ["Characteristic effect", "120 kN", "80 kN", "30 kN"],
+        ["γ, unfavourable", "1.35", "1.5", "1.5"],
+        ["ψ0", "", "0.7", "0.5"],
+        ["ψ1", "", "0.5", "0.2"],
+        ["ψ2", "", "0.3", "0"]
+      ],
+      "caption": { "text": "Characteristic actions and factors", "position": "above" }
+    },
+    {
+      "id": "lcsrmd",
+      "kind": "text",
+      "at": [0, 643],
+      "text": "¹ Snow on sites at H ≤ 1000 m a.s.l., remainder of CEN member states (EN 1990, Table A1.1)."
+    },
+    {
+      "id": "lcavyb",
+      "kind": "math",
+      "at": [0, 673],
+      "expr": "ξ:=0.85",
+      "note": "reduction factor for permanent actions in (6.10b)"
+    },
+    {
+      "id": "lcihbk",
+      "kind": "text",
+      "at": [0, 710],
+      "text": "# Ultimate limit state"
+    },
+    {
+      "id": "lcdpqp",
+      "kind": "table",
+      "at": [0, 758],
+      "name": "uls",
+      "header": { "row": true },
+      "columns": [
+        { "width": 130 },
+        { "width": 80 },
+        { "width": 70, "align": "right", "decimals": 4 },
+        { "width": 70, "align": "right", "decimals": 4 },
+        { "width": 70, "align": "right", "decimals": 4 },
+        { "width": 120, "align": "right", "decimals": 1 }
+      ],
+      "rows": [
+        ["Combination", "Expression", "G", "Q1", "Q2", "Design effect"],
+        [
+          "Q1 leading",
+          "(6.10)",
+          "=actions!B4",
+          "=actions!C4",
+          "=actions!D4*actions!D5",
+          "=SUMPRODUCT(C2:E2, actions!B3:D3)"
+        ],
+        [
+          "Q2 leading",
+          "(6.10)",
+          "=actions!B4",
+          "=actions!C4*actions!C5",
+          "=actions!D4",
+          "=SUMPRODUCT(C3:E3, actions!B3:D3)"
+        ],
+        [
+          "All accompanying",
+          "(6.10a)",
+          "=actions!B4",
+          "=actions!C4*actions!C5",
+          "=actions!D4*actions!D5",
+          "=SUMPRODUCT(C4:E4, actions!B3:D3)"
+        ],
+        [
+          "Q1 leading",
+          "(6.10b)",
+          "=ξ*actions!B4",
+          "=actions!C4",
+          "=actions!D4*actions!D5",
+          "=SUMPRODUCT(C5:E5, actions!B3:D3)"
+        ],
+        [
+          "Q2 leading",
+          "(6.10b)",
+          "=ξ*actions!B4",
+          "=actions!C4*actions!C5",
+          "=actions!D4",
+          "=SUMPRODUCT(C6:E6, actions!B3:D3)"
+        ]
+      ],
+      "caption": { "text": "ULS combinations, persistent and transient (6.4.3.2)", "position": "above" }
+    },
+    {
+      "id": "lcsgms",
+      "kind": "text",
+      "at": [0, 940],
+      "text": "# Governing design values"
+    },
+    {
+      "id": "lcrfvs",
+      "kind": "table",
+      "at": [0, 988],
+      "name": "gov",
+      "header": { "row": true },
+      "columns": [{ "width": 170 }, { "width": 120, "align": "right", "decimals": 1 }, { "width": 250 }],
+      "rows": [
+        ["Set", "Design effect", "Governing combination"],
+        [
+          "(6.10)",
+          "=MAX(uls!F2:F3)",
+          "=INDEX(uls!A2:A3, MATCH(B2, uls!F2:F3, 0))&\" \"&INDEX(uls!B2:B3, MATCH(B2, uls!F2:F3, 0))"
+        ],
+        [
+          "(6.10a) and (6.10b)",
+          "=MAX(uls!F4:F6)",
+          "=INDEX(uls!A4:A6, MATCH(B3, uls!F4:F6, 0))&\" \"&INDEX(uls!B4:B6, MATCH(B3, uls!F4:F6, 0))"
+        ]
+      ],
+      "caption": { "text": "Governing ULS design effect of each set", "position": "above" }
+    },
+    {
+      "id": "lchvef",
+      "kind": "math",
+      "at": [0, 1100],
+      "expr": "E.d.610:=gov[2, 2]",
+      "show": "value",
+      "display": { "decimals": 1 }
+    },
+    {
+      "id": "lcnxsi",
+      "kind": "math",
+      "at": [330, 1100],
+      "expr": "E.d.610ab:=gov[3, 2]",
+      "show": "value",
+      "display": { "decimals": 1 }
+    },
+    {
+      "id": "lcyrew",
+      "kind": "math",
+      "at": [0, 1137],
+      "expr": "E.d.610ab<=E.d.610",
+      "note": "(6.10a) and (6.10b) are never more onerous than (6.10)"
+    },
+    {
+      "id": "lcevqf",
+      "kind": "math",
+      "at": [0, 1173],
+      "expr": "set:=1",
+      "note": "1: expression (6.10); 2: expressions (6.10a) and (6.10b)"
+    },
+    {
+      "id": "lczvch",
+      "kind": "math",
+      "at": [0, 1209],
+      "expr": "E.d:=if(set==1, E.d.610, E.d.610ab)",
+      "show": "value",
+      "display": { "decimals": 1 },
+      "note": "design effect carried forward"
+    },
+    {
+      "id": "lcdhyd",
+      "kind": "text",
+      "at": [0, 1246],
+      "text": "# Serviceability limit state"
+    },
+    {
+      "id": "lcbigp",
+      "kind": "table",
+      "at": [0, 1294],
+      "name": "sls",
+      "header": { "row": true },
+      "columns": [
+        { "width": 180 },
+        { "width": 80 },
+        { "width": 60, "align": "right", "decimals": 2 },
+        { "width": 60, "align": "right", "decimals": 2 },
+        { "width": 60, "align": "right", "decimals": 2 },
+        { "width": 110, "align": "right", "decimals": 1 }
+      ],
+      "rows": [
+        ["Combination", "Expression", "G", "Q1", "Q2", "Design effect"],
+        [
+          "Characteristic, Q1 leading",
+          "(6.14b)",
+          "1",
+          "1",
+          "=actions!D5",
+          "=SUMPRODUCT(C2:E2, actions!B3:D3)"
+        ],
+        [
+          "Characteristic, Q2 leading",
+          "(6.14b)",
+          "1",
+          "=actions!C5",
+          "1",
+          "=SUMPRODUCT(C3:E3, actions!B3:D3)"
+        ],
+        [
+          "Frequent, Q1 leading",
+          "(6.15b)",
+          "1",
+          "=actions!C6",
+          "=actions!D7",
+          "=SUMPRODUCT(C4:E4, actions!B3:D3)"
+        ],
+        [
+          "Frequent, Q2 leading",
+          "(6.15b)",
+          "1",
+          "=actions!C7",
+          "=actions!D6",
+          "=SUMPRODUCT(C5:E5, actions!B3:D3)"
+        ],
+        [
+          "Quasi-permanent",
+          "(6.16b)",
+          "1",
+          "=actions!C7",
+          "=actions!D7",
+          "=SUMPRODUCT(C6:E6, actions!B3:D3)"
+        ]
+      ],
+      "caption": { "text": "SLS combinations (6.5.3)", "position": "above" }
+    },
+    {
+      "id": "lcufue",
+      "kind": "math",
+      "at": [0, 1475],
+      "expr": "E.d.char:=max(sls[2, 6], sls[3, 6])",
+      "show": "value",
+      "display": { "decimals": 1 },
+      "note": "characteristic"
+    },
+    {
+      "id": "lckqbs",
+      "kind": "math",
+      "at": [0, 1511],
+      "expr": "E.d.freq:=max(sls[4, 6], sls[5, 6])",
+      "show": "value",
+      "display": { "decimals": 1 },
+      "note": "frequent"
+    },
+    {
+      "id": "lcvwrp",
+      "kind": "math",
+      "at": [0, 1548],
+      "expr": "E.d.qp:=sls[6, 6]",
+      "show": "value",
+      "display": { "decimals": 1 },
+      "note": "quasi-permanent"
+    }
+  ]
+}

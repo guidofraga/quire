@@ -1,0 +1,103 @@
+/// Small helpers over `std.json.Value`, and reading JSON as `serde_json` with `preserve_order` does.
+namespace quire.doc.jsonx
+
+/// An object with `key` set to `val` (in place when it is there, else last).
+pub fn with(v: std.json.Value, key: str, move val: std.json.Value) -> std.json.Value {
+    let keys: buf<str> = std.buf.new<str>()
+    let values: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    let found = false
+    match v {
+        .Object { keys: ks, values: vs } => {
+            for i in 0..ks.len() {
+                keys.push(ks.get(i).clone())
+                if ks.get(i) == key {
+                    values.push(val.clone())
+                    found = true
+                } else {
+                    values.push(vs.get(i).clone())
+                }
+            }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => (),
+    }
+    if !found {
+        keys.push(key.clone())
+        values.push(move val)
+    }
+    .Object { keys: move keys, values: move values }
+}
+
+/// An object without `key`.
+pub fn without(v: std.json.Value, key: str) -> std.json.Value {
+    let keys: buf<str> = std.buf.new<str>()
+    let values: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    match v {
+        .Object { keys: ks, values: vs } => {
+            for i in 0..ks.len() {
+                if ks.get(i) != key {
+                    keys.push(ks.get(i).clone())
+                    values.push(vs.get(i).clone())
+                }
+            }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => return v.clone(),
+    }
+    .Object { keys: move keys, values: move values }
+}
+
+pub fn list(move items: Vec<std.json.Value>) -> std.json.Value {
+    let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for x in items { out.push(x.clone()) }
+    .List { items: move out }
+}
+
+pub fn string(s: str) -> std.json.Value { .Str { value: s.clone() } }
+
+pub fn number(x: f64) -> std.json.Value {
+    let text = if x == x.floor() && x > -9.0e15 && x < 9.0e15 { "${x.to_i64()}" } else { quire.doc.canonical.f64_text(x) }
+    .Number { value: std.json.Number { text } }
+}
+
+/// Repeated keys keep their first place and their last value; numbers are written as
+/// `serde_json` writes what it read.
+pub fn normalize(v: std.json.Value) -> std.json.Value {
+    match v {
+        .Null => .Null,
+        .Bool { value } => .Bool { value },
+        .Number { value } => .Number { value: std.json.Number { text: quire.doc.canonical.number_text(value.text) } },
+        .Str { value } => .Str { value: value.clone() },
+        .List { items } => {
+            let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+            for i in 0..items.len() { out.push(normalize(items.get(i))) }
+            .List { items: move out }
+        },
+        .Object { keys, values } => {
+            let at: Map<str, u64> = Map.new()
+            let order: Vec<u64> = []
+            for i in 0..keys.len() {
+                let k: str = keys.get(i).clone()
+                if at.lookup(k) is .Some(n) {
+                    order[n] = i
+                } else {
+                    at.insert(k.clone(), order.len())
+                    order.push(i)
+                }
+            }
+            let ks: buf<str> = std.buf.new<str>()
+            let vs: buf<std.json.Value> = std.buf.new<std.json.Value>()
+            for i in order {
+                ks.push(keys.get(i).clone())
+                vs.push(normalize(values.get(i)))
+            }
+            .Object { keys: move ks, values: move vs }
+        },
+    }
+}
+
+/// Parse and normalize; the failure is the reason in words.
+pub fn parse(bytes: [u8]) -> std.json.Value fails { quire.doc.DocError } {
+    let v = try { std.json.Value.parse_bytes(bytes)? } catch {
+        b => fail quire.doc.DocError { message: b.format_in(bytes) },
+    }
+    normalize(v)
+}
