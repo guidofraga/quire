@@ -148,39 +148,21 @@ fn dlg_select(s: State, mut v: ui.View<Msg>, key: str, label: str, options: Vec<
     }
 }
 
+fn dlg_share_h(s: State) -> f32 { if share_has_images(s.doc) { 177.0 } else { 158.0 } }
+
 fn dlg_share(s: State, mut v: ui.View<Msg>) {
     let k = control_ink(s.dark)
-    let g8 = dlg_frame_open(s, mut v, 520.0, 158.0, dlg_t(s, "share.title"))
+    let g8 = dlg_frame_open(s, mut v, 520.0, dlg_share_h(s), dlg_t(s, "share.title"))
     let x = ((v.vp().w - 520.0) / 2.0).round()
-        let g9 = dlg_body_open(mut v, x, 520.0, 158.0, 18.0)
+        let g9 = dlg_body_open(mut v, x, 520.0, dlg_share_h(s), 18.0)
             let lines = dlg_wrap(mut v, dlg_t(s, "share.intro"), ui.Font.sized(13.0, 0), 480.0)
             v.col("intro", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 for j in 0..lines.len() { chrome_line(mut v, "l$j", lines[j], 13.0, 0, k.ink, 19.0) }
             }
             dlg_share_row(s, mut v)
+            if share_has_images(s.doc) { chrome_line(mut v, "noimg", dlg_t(s, "share.noImages"), 12.0, 0, k.ink, 19.0) }
         dlg_body_close(mut v, move g9)
     v.end(move g8)
-}
-
-/// A link that opens the document in the web version (share.ts). What follows `#` never leaves the
-/// browser. The deflate stream is stored blocks: valid to every reader, longer than compressed.
-pub fn share_link(s: State) -> str {
-    let json = s.doc.json.encode()
-    let n = json.len()
-    let out = std.bytes.Bytes.new()
-    let at: u64 = 0
-    loop {
-        let len: u64 = if n - at > 65535 { 65535 } else { n - at }
-        out.push_byte(if at + len == n { 1u8 } else { 0u8 })
-        out.push_byte((len % 256).to_u8())
-        out.push_byte((len / 256).to_u8())
-        out.push_byte(((65535 - len) % 256).to_u8())
-        out.push_byte(((65535 - len) / 256).to_u8())
-        for i in at..at + len { out.push_byte(json.byte(i)) }
-        at += len
-        if at >= n { break }
-    }
-    "https://guidofraga.github.io/quire/app/#doc=${std.enc.base64_str(out.view_of(), std.enc.Base64.UrlNoPad)}"
 }
 
 fn dlg_share_row(s: State, mut v: ui.View<Msg>) {

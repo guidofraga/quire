@@ -1,0 +1,387 @@
+/// Cases of app/src/{rename,latex,names,math,mathTree.engine}.test.ts not asserted elsewhere.
+namespace quire.app
+
+fn pm_id(c: str) -> quire.ast.Expr { .Ident(c.clone()) }
+fn pm_num(c: str) -> quire.ast.Expr { .Num(c.clone()) }
+fn pm_bin(op: quire.ast.BinaryOp, move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr { .Binary { op: op, a: a, b: b } }
+fn pm_call(name: str, move args: Vec<quire.ast.Expr>) -> quire.ast.Expr { .Call { name: name.clone(), args: args } }
+fn pm_def(lhs: str, move rhs: quire.ast.Expr) -> quire.ast.Expr { .Define { lhs: pm_id(lhs), rhs: rhs, global: false } }
+
+// ---------------------------------------------------------------- latex.test.ts
+
+test "parity maths: latex writes a definition with a fraction and a power" {
+    let e = pm_def("M", pm_bin(.Div, pm_bin(.Mul, pm_id("q"), pm_bin(.Pow, pm_id("L"), pm_num("2"))), pm_num("8")))
+    assert latex(e, .None, []) == "M := \\frac{q \\cdot {L}^{2}}{8}"
+}
+
+test "parity maths: latex subscripts dotted names and spells out Greek letters" {
+    assert latex(pm_id("f.y"), .None, []) == "f_{y}"
+    assert latex(pm_id("A.net"), .None, []) == "A_{\\mathrm{net}}"
+    assert latex(pm_id("σ"), .None, []) == "\\sigma"
+    assert latex(pm_id("span"), .None, []) == "\\mathit{span}"
+}
+
+test "parity maths: latex sets units upright with a thin space" {
+    let value = pm_bin(.Mul, pm_num("54"), pm_bin(.Mul, .Unit("kN"), .Unit("m")))
+    assert latex(pm_id("M"), .Some(move value), []) == "M = 54 \\cdot \\mathrm{kN}\\,\\mathrm{m}"
+    assert latex(pm_bin(.Mul, pm_num("2"), pm_id("m")), .None, ["m"]) == "2\\,\\mathrm{m}"
+}
+
+test "parity maths: latex knows calculus and named functions" {
+    assert latex(pm_call("int", [pm_id("f"), pm_id("x"), pm_num("0"), pm_num("1")]), .None, []) == "\\int_{0}^{1} f\\,\\mathrm{d}x"
+    assert latex(pm_call("sqrt", [pm_id("x")]), .None, []) == "\\sqrt{x}"
+    assert latex(pm_call("sin", [pm_id("x")]), .None, []) == "\\sin\\left(x\\right)"
+    assert latex(pm_call("lsolve", [pm_id("A"), pm_id("b")]), .None, []) == "\\operatorname{lsolve}\\left(A, b\\right)"
+    assert latex(pm_call("stdev.s", [pm_id("v")]), .None, []) == "\\operatorname{stdev}_{\\mathrm{s}}\\left(v\\right)"
+    assert latex(pm_call("Stdev", [pm_id("v")]), .None, []) == "\\operatorname{Stdev}\\left(v\\right)"
+}
+
+test "parity maths: latex writes symbolic series, substitutions and limits" {
+    let series = pm_call("series", [pm_call("exp", [pm_id("x")]), pm_id("x"), pm_num("0"), pm_num("4")])
+    assert latex(series, .None, []) == "\\operatorname{series}\\left(\\exp\\left(x\\right);\\; x = 0,\\; 4\\right)"
+    let subs = pm_call("subs", [pm_bin(.Pow, pm_id("x"), pm_num("2")), pm_id("x"), pm_id("a")])
+    assert latex(subs, .None, []) == "\\left.{x}^{2}\\right|_{x = a}"
+    let minus: quire.ast.Expr = .Unary { op: .Neg, x: pm_id("∞") }
+    let lim = pm_call("lim", [pm_call("exp", [pm_id("x")]), pm_id("x"), move minus])
+    assert latex(lim, .Some(pm_id("∞")), []) == "\\lim_{x\\to -\\infty} \\exp\\left(x\\right) = \\infty"
+}
+
+test "parity maths: latex writes comparisons and matrices" {
+    let cmp: quire.ast.Expr = .Compare { first: pm_id("σ"), rest: [quire.ast.CmpLink { op: .Le, x: pm_id("f.y") }] }
+    assert latex(cmp, .None, []) == "\\sigma \\le f_{y}"
+    let m: quire.ast.Expr = .Matrix([[pm_num("1"), pm_num("2")], [pm_num("3"), pm_num("4")]])
+    assert latex(m, .None, []) == "\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}"
+}
+
+test "parity maths: latex does not leak units into the next call" {
+    let _ = latex(pm_id("m"), .None, ["m"])
+    assert latex(pm_id("m"), .None, []) == "m"
+}
+
+// ---------------------------------------------------------------- latex.test.ts, symbols
+
+test "parity maths: symbols are found by their LaTeX name" {
+    let a = quire.mathedit.completions("alpha", 8)
+    assert a.len() > 0 && a[0].name == "alpha" && a[0].insert == "α"
+    let d = quire.mathedit.completions("Delta", 8)
+    assert d.len() > 0 && d[0].name == "Delta" && d[0].insert == "Δ"
+    assert quire.mathedit.completions("nosuchthing", 8).len() == 0
+}
+
+test "parity maths: symbols put the exact match first, then shorter names" {
+    let eps = quire.mathedit.completions("eps", 8)
+    assert eps.len() == 1 && eps[0].name == "epsilon"
+    let vars = quire.mathedit.completions("var", 8)
+    assert vars.len() > 1
+    let found = false
+    for k in 0..vars.len() {
+        if vars[k].name == "varepsilon" { found = true }
+        if k > 0 { assert vars[k - 1].name.len() <= vars[k].name.len() }
+    }
+    assert found
+    assert quire.mathedit.completions("alpha", 8)[0].name == "alpha"
+}
+
+test "parity maths: symbols match any case after the same case" {
+    let c = quire.mathedit.completions("delta", 8)
+    assert c.len() > 1 && c[0].name == "delta" && c[1].name == "Delta"
+}
+
+test "parity maths: symbols respect the limit" {
+    assert quire.mathedit.completions("", 5).len() == 8
+    let found = 0u64
+    for s in quire.mathedit.completions("", 5) { if s.category != "command" { found += 1 } }
+    assert found == 5
+}
+
+// ---------------------------------------------------------------- names.test.ts
+
+test "parity maths: the list is placed below, above or inside the window" {
+    let (x, y) = quire.app.completion.place_list(100.0, 200.0, .Some(170.0), 300.0, 250.0, 1000.0, 800.0)
+    assert x == 100.0 && y == 200.0
+    let (x2, y2) = quire.app.completion.place_list(100.0, 700.0, .Some(670.0), 300.0, 250.0, 1000.0, 800.0)
+    assert x2 == 100.0 && y2 == 420.0
+    let (x3, _y) = quire.app.completion.place_list(900.0, 200.0, .None, 300.0, 100.0, 1000.0, 800.0)
+    assert x3 == 692.0
+}
+
+fn pm_rows(names: Vec<str>) -> Vec<quire.app.completion.CompletionRow> {
+    let out: Vec<quire.app.completion.CompletionRow> = []
+    for n in names {
+        out.push(quire.app.completion.CompletionRow { name: n.clone(), insert: n.clone(), glyph: "", note: "", detail: "", kind: "", quoted_only: false, text_only: false })
+    }
+    out
+}
+
+fn pm_entered(mut l: Option<quire.app.completion.CompletionList>) -> str {
+    let .Some(now) = l else { return "closed" }
+    let rows = now.rows.clone()
+    match quire.app.completion.completion_key(mut l, .Enter) {
+        .Pick(n) => rows[n].name.clone(),
+        _ => "not picked",
+    }
+}
+
+fn pm_down(mut l: Option<quire.app.completion.CompletionList>) {
+    let _ = quire.app.completion.completion_key(mut l, .Down)
+}
+
+fn pm_show(mut l: Option<quire.app.completion.CompletionList>, names: Vec<str>) {
+    quire.app.completion.show_list(mut l, pm_rows(names), .Names, false, 0.0, 0.0, .None)
+}
+
+test "parity maths: the row chosen with the arrows stays while it is in the list" {
+    let l: Option<quire.app.completion.CompletionList> = .None
+    pm_show(mut l, ["a", "b", "c"])
+    pm_down(mut l)
+    pm_show(mut l, ["x", "b", "c"])
+    assert pm_entered(mut l) == "b"
+    pm_show(mut l, ["a", "b", "c"])
+    pm_down(mut l)
+    pm_show(mut l, ["a", "c"])
+    assert pm_entered(mut l) == "a"
+}
+
+// ---------------------------------------------------------------- math.test.ts
+
+fn pm_box(move e: quire.ast.Expr) -> quire.app.math_view.Mbox {
+    quire.app.math_view.line_layout(e, .None, false, 20.0, quire.app.math_view.Names {})
+}
+
+/// How many runs say `word`, and the x of the first.
+fn pm_count(b: quire.app.math_view.Mbox, word: str) -> u64 {
+    let n = 0u64
+    for r in b.runs { if r.text == word { n += 1 } }
+    n
+}
+
+fn pm_at(b: quire.app.math_view.Mbox, word: str) -> (f32, f32) {
+    for r in b.runs { if r.text == word { return (r.x, r.y) } }
+    (-1.0, -1.0)
+}
+
+/// The rules down programs: upright strokes that are not a surd or a bracket.
+fn pm_rules(b: quire.app.math_view.Mbox) -> u64 {
+    let n = 0u64
+    for s in b.segs { if !s.curve && s.x0 == s.x1 { n += 1 } }
+    n
+}
+
+test "parity maths: a block is a left-aligned column with a rule" {
+    let b = pm_box(pm_call("block", [pm_def("x", pm_num("1")), pm_def("y", pm_num("2"))]))
+    assert pm_rules(b) == 1
+    assert pm_at(b, "𝑥").0 == pm_at(b, "𝑦").0 && pm_at(b, "𝑥").1 < pm_at(b, "𝑦").1
+    assert pm_count(b, "block") == 0
+}
+
+test "parity maths: an if with assignments is drawn on rows" {
+    let cond: quire.ast.Expr = .Compare { first: pm_id("path"), rest: [quire.ast.CmpLink { op: .Eq, x: pm_num("0") }] }
+    let b = pm_box(pm_call("if", [move cond, pm_def("p", pm_num("1")), pm_def("p", pm_num("2"))]))
+    assert pm_rules(b) == 1
+    let head = pm_at(b, "if")
+    let other = pm_at(b, "else")
+    assert pm_count(b, "if") == 1 && head.0 == other.0 && head.1 < other.1
+    assert pm_count(b, "𝑝") == 2 && pm_at(b, "𝑝").0 > head.0 && pm_at(b, "𝑝").1 > head.1 && pm_at(b, "𝑝").1 < other.1
+}
+
+test "parity maths: a two-argument if has no else" {
+    let b = pm_box(pm_call("if", [pm_id("c"), pm_def("p", pm_num("1"))]))
+    assert pm_rules(b) == 1 && pm_count(b, "else") == 0 && pm_at(b, "𝑝").1 > pm_at(b, "if").1
+}
+
+test "parity maths: a plain if inside arithmetic stays on one line" {
+    let b = pm_box(pm_bin(.Add, pm_num("1"), pm_call("if", [pm_id("c"), pm_num("1"), pm_num("2")])))
+    assert pm_rules(b) == 0 && pm_count(b, "+") == 1 && pm_count(b, "else") == 0
+}
+
+test "parity maths: a plain if that is a statement of a block is drawn on rows" {
+    let b = pm_box(pm_call("block", [pm_def("x", pm_num("0")), pm_call("if", [pm_id("c"), pm_num("1"), pm_num("2")])]))
+    assert pm_rules(b) == 2 && pm_count(b, "else") == 1
+}
+
+test "parity maths: a for loop has its body indented" {
+    let range: quire.ast.Expr = .Range { from: pm_num("1"), to: pm_id("n") }
+    let b = pm_box(pm_call("for", [pm_id("i"), move range, pm_def("s", pm_id("i"))]))
+    assert pm_rules(b) == 1 && pm_count(b, "∈") == 1
+    assert pm_at(b, "𝑠").0 > pm_at(b, "for").0 && pm_at(b, "𝑠").1 > pm_at(b, "for").1
+}
+
+test "parity maths: a C-style for and a while loop" {
+    let cond: quire.ast.Expr = .Compare { first: pm_id("i"), rest: [quire.ast.CmpLink { op: .Lt, x: pm_num("5") }] }
+    let c = pm_box(pm_call("for", [pm_def("i", pm_num("0")), move cond, pm_def("i", pm_num("1")), pm_def("s", pm_id("i"))]))
+    assert pm_count(c, "for") == 1 && pm_count(c, "∈") == 0
+    let w = pm_box(pm_call("while", [pm_id("go"), pm_def("x", pm_num("1"))]))
+    // the keyword is set a letter a run
+    let said = ""
+    for r in w.runs { said.push(r.text) }
+    assert said.starts_with("whilego") && pm_at(w, "𝑥").1 > pm_at(w, "go").1
+}
+
+test "parity maths: a block body inside a loop is a nested column" {
+    let b = pm_box(pm_call("while", [pm_id("go"), pm_call("block", [pm_def("x", pm_num("1"))])]))
+    // the loop's rule and the block's
+    assert pm_rules(b) == 2
+}
+
+test "parity maths: a sys is its elements under a brace, without rows and cols" {
+    let b = pm_box(pm_call("sys", [pm_id("A"), pm_id("B"), pm_num("3"), pm_num("1")]))
+    assert pm_count(b, "𝐴") == 1 && pm_at(b, "𝐴").1 < pm_at(b, "𝐵").1
+    assert pm_count(b, "3") == 0 && pm_count(b, "1") == 0
+}
+
+test "parity maths: the header stands beside a program, centred on it" {
+    let block = pm_box(pm_def("f", pm_call("block", [pm_def("x", pm_num("1")), pm_def("y", pm_num("2"))])))
+    assert pm_at(block, "𝑓").0 < pm_at(block, "𝑥").0
+    assert pm_at(block, "𝑓").1 > pm_at(block, "𝑥").1 && pm_at(block, "𝑓").1 < pm_at(block, "𝑦").1
+    let chain = pm_box(pm_def("g", pm_call("if", [pm_id("c"), pm_num("1"), pm_call("if", [pm_id("d"), pm_num("2"), pm_num("3")])])))
+    assert pm_at(chain, "𝑔").0 < pm_at(chain, "if").0 && pm_at(chain, "𝑔").1 > pm_at(chain, "if").1
+}
+
+test "parity maths: a rule runs down every program's lines" {
+    let chain = pm_box(pm_call("if", [pm_id("c"), pm_num("1"), pm_call("if", [pm_id("d"), pm_num("2"), pm_num("3")])]))
+    assert pm_rules(chain) == 1
+    for s in chain.segs {
+        if !s.curve && s.x0 == s.x1 {
+            for r in chain.runs { assert r.y > s.y0 && r.y < s.y1 }
+        }
+    }
+    let loop_box = pm_box(pm_call("while", [pm_id("c"), pm_def("x", pm_num("1"))]))
+    assert pm_rules(loop_box) == 1
+    assert pm_rules(pm_box(pm_call("if", [pm_id("c"), pm_num("1"), pm_num("2")]))) == 0
+}
+
+test "parity maths: blocks nest" {
+    let b = pm_box(pm_call("block", [pm_def("x", pm_num("1")), pm_call("block", [pm_def("y", pm_num("2"))])]))
+    assert pm_rules(b) == 2
+}
+
+// ---------------------------------------------------------------- mathTree.engine.test.ts
+
+fn pm_parsed(src: str) -> Option<quire.ast.Expr> {
+    try {
+        .Some(quire.ast.parse(src)?)
+    } catch {
+        quire.ast.ParseError { .. } => .None
+    }
+}
+
+test "parity maths: a formula edited in place is drawn as the view draws it" {
+    let bad: Vec<str> = []
+    for src in ["M := q*L^2/8", "(1 - cos(α))/2", "sqrt((a + b)/2)!", "x^(2*n)/(2*n)!", "[1, 2; 3, 4]", "f(x, y) := x*y",
+        "abs(x - r) + root(8, 3)", "sum(k^2, k, 1, n)", "int(f(x), x, 0, 1)", "diff(x^2, x, 2)", "lim(exp(x), x, 0)",
+        "grade(x) := if(x ≥ 90, \"A\", if(x ≥ 80, \"B\", \"C\"))", "total(n) := block(s := 0, for(i, 1..n, s := s + i), s)",
+        "while(k ≤ n, k := k + 1)", "if(a, p := 1, p := 2)", "v[i] + q.max", "-10^2 'm", "a and not b or c", "f.y ≤ 2.5 'MPa"] {
+        let parsed = pm_parsed(src)
+        let .Some(e) = parsed else { bad.push("not read: $src"); continue }
+        let tree = quire.mathedit.Editor.from_expr(e).tree()
+        let ours = quire.app.math_view.measure_editor(tree, 20.0, quire.app.math_view.Names {}, quire.app.math_view.EditState {})
+        let view = quire.app.math_view.measure(e, 20.0)
+        // the editor's box keeps 2 px for the caret
+        if std.f32.abs(ours.0 - 2.0 - view.0) > 0.5 || std.f32.abs(ours.1 - view.1) > 0.5 { bad.push("$src: ${ours.0 - 2.0}x${ours.1} view ${view.0}x${view.1}") }
+    }
+    for b in bad { let _ = dbg(b.clone()) }
+    assert bad.len() == 0
+}
+
+// ---------------------------------------------------------------- rename.test.ts
+
+fn pm_region(id: str, y: i64, expr: str) -> str {
+    "{\"id\":\"$id\",\"kind\":\"math\",\"at\":[0,$y],\"expr\":\"$expr\"}"
+}
+
+fn pm_doc(extra: str) -> State {
+    let s = State.new()
+    let d = doc_of("${pm_region("a", 0, "L := 2 'm")},${pm_region("b", 40, "L*3")},{\"id\":\"t\",\"kind\":\"table\",\"at\":[0,80],\"rows\":[[\"=L\"]],\"name\":\"T\"}$extra")
+    s.show_document(move d, "")
+    s
+}
+
+test "parity maths: rename reads what a line defines" {
+    assert quire.app.completion.defined_name("L.total := 2 m") is .Some(a) && a.0 == "L.total" && a.1.is_none()
+    assert quire.app.completion.defined_name("  σ_1 ≡ 3") is .Some(b) && b.0 == "σ_1" && b.1.is_none()
+    assert quire.app.completion.defined_name("f(x, y) := x*y") is .Some(c) && c.0 == "f" && c.1 == Option.Some(2u64)
+    for none in ["L*3", "v[1] := 2", "[x; y] := z", "a == b", ""] { assert quire.app.completion.defined_name(none).is_none() }
+}
+
+test "parity maths: rename asks nothing when the name stays or the kind changes" {
+    for to in ["L := 3 'm", "L(x) := 3 'm", "2 'm", "W(x) := 2 'm"] {
+        let s = pm_doc("")
+        s.math.id = "a"
+        s.math.editor = .Some(quire.mathedit.Editor.new())
+        s.math.stored = "L := 2 'm"
+        s.math.written = to.clone()
+        math_settle(mut s)
+        assert s.math.rename.is_none()
+    }
+}
+
+test "parity maths: rename writes over what the document says now" {
+    let s = pm_doc("")
+    quire.service.rename.set_text(mut s.doc, "a", "/expr", "W := 2 'm")
+    let found = quire.app.completion.offer_after(s.doc, "a", "L", "W")
+    assert found is .Some(o) && o.uses == 2
+    quire.service.rename.set_text(mut s.doc, "b", "/expr", "L*4")
+    let .Some(o) = found else { return }
+    let next = quire.app.completion.accept_rename(s.doc, o)
+    assert next is .Some(d) && d.to_json().contains("\"W*4\"") && !d.to_json().contains("\"W*3\"")
+}
+
+test "parity maths: rename does nothing with a name that is taken" {
+    let s = pm_doc(",${pm_region("w", 120, "W := 1")}")
+    let o = quire.app.completion.ask_rename(s.doc, "a", "L", .En)
+    quire.app.completion.type_name(s.doc, mut o, "W", .En)
+    assert o.taken.is_some() && !quire.app.completion.can_rename(o.clone())
+    assert quire.app.completion.accept_rename(s.doc, o.clone()).is_none()
+    assert s.doc.to_json().contains("\"L*3\"")
+}
+
+test "parity maths: rename offers the new name to the uses, and the whole change is one undo step" {
+    provide { std.sys.Host } {
+        let run = Run { s: pm_doc(""), queue: [] }
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        run.s.selected = "a"
+        turn(mut w, mut run, .BeginEdit)
+        key(mut w, mut run, .Home)
+        key(mut w, mut run, .Delete)
+        for c in ["W"] { step(mut w, mut run, .Commit { text: c.clone() }) }
+        key(mut w, mut run, .Escape)
+        assert run.s.math.rename is .Some(o) && o.from == "L" && o.to == "W" && o.uses == 2 && !o.asking
+        key(mut w, mut run, .Tab)
+        assert run.s.math.rename.is_none()
+        let after = run.s.doc.to_json()
+        assert after.contains("\"W*3\"") && after.contains("\"=W\"")
+        key(mut w, mut run, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        let back = run.s.doc.to_json()
+        assert back.contains("\"L*3\"") && back.contains("\"=L\"") && back.contains("\"L := 2 'm\"")
+    }
+}
+
+fn pm_renamed(mut s: State, id: str, to: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    s.selected = id.clone()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut s, .MenuPick("rename"), mut cmds)
+    s.act.answer = to.clone()
+    update(mut s, .MenuPick("ask-ok"), mut cmds)
+}
+
+test "parity maths: Rename Variable from the menu rewrites the definition however it is written" {
+    provide { std.sys.Host } {
+    let s = State.new()
+    let d = doc_of("${pm_region("a", 0, "  L ≔ 2 'm")},${pm_region("b", 40, "L*3")}")
+    s.show_document(move d, "")
+    pm_renamed(mut s, "a", "W")
+    let after = s.doc.to_json()
+    assert after.contains("\"W*3\"") && after.contains("\"  W ≔ 2 'm\"")
+    }
+}
+
+test "parity maths: a named table is renamed from the menu" {
+    provide { std.sys.Host } {
+    let s = pm_doc(",${pm_region("u", 120, "T[1,1]+1")}")
+    pm_renamed(mut s, "t", "U")
+    let after = s.doc.to_json()
+    assert after.contains("\"name\": \"U\"") && after.contains("\"U[1,1]+1\"")
+    }
+}

@@ -52,7 +52,7 @@ pub fn table_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.servic
             let text = cell_text(s, rows[i], view, i, j)
             if !text.is_empty() {
                 let pieces: Vec<Piece> = []
-                words(s.text.fonts, cs, text, mut pieces)
+                words(s.text.fonts, cs, filled(s.text, text), mut pieces)
                 // the unit of a computed quantity is set in the unit colour
                 if view is .Some(v) && i < v.outcome.cells.len() && j < v.outcome.cells[i].len() && v.outcome.cells[i][j].value.is_some() && (text.starts_with("-") || text.starts_with("−") || (text.len() > 0 && "0123456789".contains(text[0..1]))) {
                     for k in 1..pieces.len() {

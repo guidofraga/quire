@@ -1,0 +1,45 @@
+/// Result fields (`{= M}`) in a table's text cells, shown as their values (`cellWithFields`,
+/// `fieldNumbers` in fields.ts).
+namespace quire.app
+
+/// The number of each cell's first result field, row by row; `=` formulas have none.
+pub fn field_numbers(rows: Vec<Vec<str>>) -> Vec<Vec<u64>> {
+    let n: u64 = 0
+    let out: Vec<Vec<u64>> = []
+    for row in rows {
+        let firsts: Vec<u64> = []
+        for cell in row {
+            firsts.push(n)
+            if !cell.starts_with("=") { n += quire.doc.djot.field_spans(cell).len() }
+        }
+        out.push(move firsts)
+    }
+    out
+}
+
+/// The text of cell `(r, c)` with its fields' values; a field with none stays as typed.
+pub fn State.cell_words(s: State, item: Item, r: u64, c: u64, text: str) -> str {
+    if !text.contains("{=") { return text.clone() }
+    let spans = quire.doc.djot.field_spans(text)
+    let numbers = field_numbers(item.rows.clone())
+    if r >= numbers.len() || c >= numbers[r].len() { return text.clone() }
+    let out: str = ""
+    let at: u64 = 0
+    for k in 0..spans.len() {
+        let from = spans[k].from
+        let to = spans[k].to
+        out.push(text[at..from])
+        let shown: str = text[from..to].clone()
+        let id = "${item.id}:v${numbers[r][c] + k}"
+        for v in s.text.values {
+            if v.id == id {
+                if !v.failed { shown = tv_pretty(v.shown) }
+                break
+            }
+        }
+        out.push(shown)
+        at = to
+    }
+    out.push(text[at..])
+    out
+}

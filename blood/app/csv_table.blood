@@ -1,0 +1,79 @@
+/// Insert ▸ Table from CSV… and Export as CSV… (`TableEditor.tsx`).
+namespace quire.app
+
+fn act_import_csv(mut s: State, path: str) needs { std.sys.Fs } {
+    let read: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = read else {
+        s.message = act_say(s, "Cannot read $path", "Não foi possível ler $path", "No se puede leer $path")
+        return
+    }
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { from = i + 1 } }
+    let file = quire.i18n.Arg.of_str("file", "${path[from..]}")
+    let rows = csv_parse(text, csv_delimiter(text))
+    if rows.len() == 0 {
+        s.message = quire.i18n.tv(s.dlg.lang, "table.noCells", [file])
+        return
+    }
+    let base = csv_table_name(path)
+    let name = base.clone()
+    let n: u64 = 2
+    while name != "" && csv_taken(s, name) {
+        name = "${base}_$n"
+        n += 1
+    }
+    let cols: Vec<str> = []
+    for _ in 0..rows[0].len() { cols.push("{\"width\":120}") }
+    let named = if name == "" { "" } else { ",\"name\":${json_str(name).encode()}" }
+    let count = rows.len().to_i64()
+    act_add(mut s, "table", "\"columns\":[${std.text.join(cols, ",")}],\"rows\":${act_rows_json(rows).encode()},\"header\":{\"row\":true}$named")
+    s.message = if name == "" {
+        quire.i18n.plural(s.dlg.lang, "table.imported", count, [file])
+    } else {
+        quire.i18n.plural(s.dlg.lang, "table.importedAs", count, [file, quire.i18n.Arg.of_str("name", name)])
+    }
+}
+
+fn csv_taken(s: State, name: str) -> bool {
+    for r in s.doc.regions { if member_str(r.json, "name") == name { return true } }
+    false
+}
+
+/// The values as shown, in the document language's number format.
+fn act_export_csv(mut s: State, path: str) needs { std.sys.Fs } {
+    s.commit()
+    let .Some(r) = act_region(s) else { let _ = act_select_first(mut s); return }
+    if r.kind != "table" { return }
+    let meta: str = if s.doc.json.get_view("meta") is .Some(m) { member_str(m.to_owned(), "lang") } else { "" }
+    let lang: str = if meta != "" { meta.clone() } else { quire.i18n.Lang.tag(s.dlg.lang) }
+    let comma = csv_decimal_comma(lang)
+    let raw = table_rows(r.json)
+    let rows: Vec<Vec<str>> = raw.clone()
+    let id: str = r.id.clone()
+    if s.item_index(id) is .Some(at) {
+        for i in 0..rows.len() {
+            for j in 0..rows[i].len() {
+                let out: Option<quire.eval.sheet.CellOutcome> = if i < s.items[at].cells.len() && j < s.items[at].cells[i].len() { .Some(s.items[at].cells[i][j].clone()) } else { .None }
+                let .Some(o) = out else { continue }
+                if o.error is .Some(_) { rows[i][j] = "#ERROR"; continue }
+                if o.shown is .Some(shown) {
+                    let text = shown.replace("'", "")
+                    if text.len() >= 2 && text.starts_with("\"") && text.ends_with("\"") { rows[i][j] = text[1..text.len() - 1].clone() }
+                    else if comma { rows[i][j] = csv_with_comma(text) }
+                    else { rows[i][j] = text.clone() }
+                } else if raw[i][j].starts_with("=") {
+                    rows[i][j] = ""
+                }
+            }
+        }
+    }
+    let count = rows.len().to_i64()
+    try {
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(csv_write(rows, if comma { ';' } else { ',' })))?
+        s.message = quire.i18n.plural(s.dlg.lang, "table.exported", count, [])
+    } catch {
+        std.sys.IoError { .. } => {
+            s.message = quire.i18n.tv(s.dlg.lang, "table.exportFailed", [quire.i18n.Arg.of_str("error", path)])
+        }
+    }
+}

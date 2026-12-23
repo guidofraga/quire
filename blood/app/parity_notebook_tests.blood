@@ -1,0 +1,213 @@
+/// The cases of app/src/notebook.test.ts, with its own tree of notes in a folder of the test's own.
+namespace quire.app
+
+fn nb_note(dir: str, rel: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = std.path.join(dir, rel)
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text(std.path.join(folder, "document.json"), FIXTURE)?
+}
+
+/// Mechanics (Forces (Friction), Kinematics) and Syllabus.
+fn nb_book(dir: str) -> State needs { std.sys.Fs } fails { std.sys.IoError } {
+    nb_note(dir, "Mechanics/Forces/Friction.quire")?
+    nb_note(dir, "Mechanics/Kinematics.quire")?
+    nb_note(dir, "Syllabus.quire")?
+    let s = State.new()
+    s.private_run = true
+    open_book(mut s, "${dir}/")
+    s
+}
+
+fn nb_edit(mut s: State, line: str) {
+    s.selected = "a"
+    s.begin_edit()
+    s.type_line(0, line)
+    s.commit()
+}
+
+fn nb_said(list: Vec<str>) -> str {
+    let out = ""
+    for l in list { out.push("$l;") }
+    out
+}
+
+fn nb_one(rel: str) -> Vec<str> {
+    let v: Vec<str> = []
+    v.push(rel.clone())
+    v
+}
+
+fn nb_two(a: str, b: str) -> Vec<str> {
+    let v = nb_one(a)
+    v.push(b.clone())
+    v
+}
+
+fn nb_drop(s: State, rel: str, onto: str, place: DropAt) -> str {
+    match drop_place(s, nb_one(rel), onto, place) {
+        .Some(p) => "${p.0}:${p.1}",
+        .None => "none",
+    }
+}
+
+test "parity notebook: relative paths split" {
+    assert quire.service.notebook.parent_rel("Mechanics/Forces/Friction.quire") == "Mechanics/Forces"
+    assert quire.service.notebook.parent_rel("Syllabus.quire") == ""
+    assert quire.service.notebook.file_name("Mechanics/Kinematics.quirez") == "Kinematics.quirez"
+    assert last_name("Mechanics/Kinematics.quirez") == "Kinematics"
+    assert last_name("Lab 1 — Pendulum.quire") == "Lab 1 — Pendulum"
+}
+
+test "parity notebook: paths join and are recognised" {
+    let s = State.new()
+    s.panel.book = "/Users/ana/Physics"
+    assert note_path(s, "Mechanics/Kinematics.quirez") == "/Users/ana/Physics/Mechanics/Kinematics.quirez"
+    s.path = "/Users/ana/Physics/Mechanics/Kinematics.quirez"
+    assert open_rel(s) == "Mechanics/Kinematics.quirez"
+    s.path = "/Users/ana/Physics2/Note.quire"
+    assert open_rel(s) == ""
+    s.path = ""
+    assert open_rel(s) == ""
+}
+
+test "parity notebook: organising moves sections whole, finds drops and picks ranges" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-nb")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = nb_book(dir)?
+        let mech = "Mechanics"
+        let forces = "Mechanics/Forces"
+        let kin = "Mechanics/Kinematics.quire"
+        let syl = "Syllabus.quire"
+        let fric = "Mechanics/Forces/Friction.quire"
+        let order: Vec<str> = []
+        for r in s.panel.notes { order.push(r.rel.clone()) }
+        assert nb_said(order) == "$mech;$forces;$fric;$kin;$syl;"
+        let asked = nb_two(syl, fric)
+        asked.push(mech.clone())
+        asked.push("Gone.quire")
+        assert nb_said(top_rows(s, asked)) == "$mech;$syl;"
+        assert nb_said(top_rows(s, nb_two(kin, fric))) == "$fric;$kin;"
+        assert nb_drop(s, syl, kin, DropAt.Before) == "Mechanics:1"
+        assert nb_drop(s, syl, kin, DropAt.After) == "Mechanics:2"
+        assert nb_drop(s, syl, forces, DropAt.Inside) == "Mechanics/Forces:1"
+        assert nb_drop(s, syl, "", DropAt.After) == ":1"
+        assert nb_drop(s, forces, kin, DropAt.After) == "Mechanics:1"
+        assert nb_drop(s, mech, forces, DropAt.Inside) == "none"
+        assert nb_drop(s, mech, fric, DropAt.Before) == "none"
+        assert nb_drop(s, kin, kin, DropAt.After) == "none"
+        assert changes_nothing(s, nb_one(kin), mech, 1)
+        assert !changes_nothing(s, nb_one(kin), mech, 0)
+        assert !changes_nothing(s, nb_one(syl), mech, 2)
+        s.panel.closed = nb_one(forces)
+        s.panel.pick.from = forces.clone()
+        range_pick(mut s, syl)
+        assert nb_said(s.panel.pick.picked) == "$forces;$kin;$syl;"
+        range_pick(mut s, mech)
+        assert nb_said(s.panel.pick.picked) == "$mech;$forces;"
+    }
+}
+
+test "parity notebook: new notes are single files unless the notebook only has folders" {
+    let s = State.new()
+    assert note_ext(s) == "quirez"
+    s.panel.notes.push(BookRow { name: "Intro", rel: "Intro.quirez", section: false, depth: 0 })
+    s.panel.notes.push(BookRow { name: "Forces", rel: "Forces.quire", section: false, depth: 0 })
+    assert note_ext(s) == "quirez"
+    s.panel.notes = Vec.new()
+    s.panel.notes.push(BookRow { name: "Intro", rel: "Intro.quire", section: false, depth: 0 })
+    s.panel.notes.push(BookRow { name: "Forces", rel: "Forces.quire", section: false, depth: 0 })
+    assert note_ext(s) == "quire"
+}
+
+test "parity notebook: opening another note keeps what was typed, and the last asked for shows" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-open")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = nb_book(dir)?
+        open_note(mut s, "Syllabus.quire")
+        nb_edit(mut s, "L := 2 'm")
+        open_note(mut s, "Mechanics/Kinematics.quire")
+        assert open_rel(s) == "Mechanics/Kinematics.quire" && !s.dirty
+        let written = std.sys.Fs.read_text(std.path.join(dir, "Syllabus.quire/document.json"))?
+        assert written.contains("2 'm")
+    }
+}
+
+test "parity notebook: a name typed then New section renames first and places it after the note" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-name")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        nb_note(dir, "Untitled.quire")?
+        let s = State.new()
+        s.private_run = true
+        open_book(mut s, dir)
+        open_note(mut s, "Untitled.quire")
+        rename_note(mut s, "ren|Untitled.quire|s", "Intro")
+        new_in_book(mut s, true)
+        assert s.panel.notes.len() == 2
+        assert s.panel.notes[0].rel == "Intro.quire" && s.panel.notes[1].section
+    }
+}
+
+test "parity notebook: edits around a rename land in the new file and never the old one" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-rename")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = nb_book(dir)?
+        open_note(mut s, "Syllabus.quire")
+        nb_edit(mut s, "L := 2 'm")
+        rename_note(mut s, "ren|Syllabus.quire|s", "Renamed")
+        nb_edit(mut s, "L := 4 'm")
+        open_note(mut s, "Mechanics/Kinematics.quire")
+        assert !(std.sys.Fs.exists(std.path.join(dir, "Syllabus.quire"))?)
+        let written = std.sys.Fs.read_text(std.path.join(dir, "Renamed.quire/document.json"))?
+        assert written.contains("4 'm") && open_rel(s) == "Mechanics/Kinematics.quire"
+    }
+}
+
+test "parity notebook: a changed note is not written over, and walking away asks again" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-changed")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = nb_book(dir)?
+        open_note(mut s, "Syllabus.quire")
+        let file = std.path.join(dir, "Syllabus.quire/document.json")
+        let theirs = FIXTURE.replace("\"expr\"", "\"note\":\"theirs\",\"expr\"")
+        std.sys.write_text(file, theirs)?
+        nb_edit(mut s, "L := 2 'm")
+        open_note(mut s, "Mechanics/Kinematics.quire")
+        assert s.conflict != "" && s.dirty && open_rel(s) == "Syllabus.quire"
+        assert std.sys.Fs.read_text(file)? == theirs
+        s.disk_answer("cancel")
+        assert s.dirty && std.sys.Fs.read_text(file)? == theirs
+        open_note(mut s, "Mechanics/Kinematics.quire")
+        assert s.conflict != ""
+        s.disk_answer("keep")
+        assert !s.dirty && std.sys.Fs.read_text(file)?.contains("2 'm")
+    }
+}
+
+test "parity notebook: a Trash that refuses leaves the note, with its edits saved" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-trash")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = nb_book(dir)?
+        open_note(mut s, "Syllabus.quire")
+        nb_edit(mut s, "L := 2 'm")
+        // a data home that is a file: no Trash can be made in it
+        let blocked = std.path.join(dir, "blocked")
+        std.sys.write_text(blocked, "x")?
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("XDG_DATA_HOME", blocked)])?) } {
+            trash_item(mut s, "Syllabus.quire")
+        }
+        let file = std.path.join(dir, "Syllabus.quire/document.json")
+        assert std.sys.Fs.read_text(file)?.contains("2 'm") && !s.dirty && s.message != ""
+    }
+}

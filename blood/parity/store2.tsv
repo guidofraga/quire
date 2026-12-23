@@ -1,0 +1,56 @@
+store	keeps a grid step below what is above	fixed	a deletion stops what follows a grid step under what is above	heights are the app's own (~20px), not the test's numbers
+store	leaves the band alone while something beside still covers it	ok	a band stays while something beside covers it	
+store	closes only the part of the band nothing beside covers	fixed	only the part of a band nothing covers closes	original numbers on empty_bands; on the document heights are the app's own (~20px), not the test's numbers
+store	closes the band of several regions deleted together, in page view too	fixed	the bands of regions deleted together close, and one undo brings them back	heights are the app's own (~20px), not the test's numbers
+store	doesn't move regions inside an area when one of them goes	ok	deleting inside an area moves nothing else	
+store	stops at the nearest region to the right on the same rows	differs		error messages under a region are not wrapped to the room left beside the neighbour; a long one runs into it
+store	has the printable width when nothing is beside it	differs		error messages under a region are not wrapped to the room left beside the neighbour; a long one runs into it
+store	never shrinks below a readable width	differs		error messages under a region are not wrapped to the room left beside the neighbour; a long one runs into it
+store	pushes an overlapping region below to the next grid line under the one above	fixed	settling pushes what overlaps and cascades	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
+store	leaves regions alone that do not share a column	fixed	settling pushes what overlaps and cascades	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
+store	cascades: a pushed region pushes what it now overlaps	fixed	settling pushes what overlaps and cascades	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
+store	moves an area's height to hold its children, and what is below it	fixed	settling grows areas, nested ones first	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
+store	settles a nested area first, then the area that holds it	fixed	settling grows areas, nested ones first	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
+store	leaves a collapsed area's children and its height alone	fixed	settling grows areas, nested ones first	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
+store	does not move regions it has no measurement for, and moves what is below a pushed region with it	fixed	settling moves only what is measured, from the pushers asked, on a copy	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
+store	pushes only from the regions it is asked about	fixed	settling moves only what is measured, from the pushers asked, on a copy	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
+store	does not change its input	fixed	settling moves only what is measured, from the pushers asked, on a copy	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
+store	pulls a point outside the content area of a page into it	fixed	a click off the printable area of a sheet is pulled into it	
+store	puts a point in the grey between sheets on the nearer sheet	fixed	a click off the printable area of a sheet is pulled into it	
+store	leaves canvas view alone	fixed	a canvas click lands where it is, on the grid	
+store	pushes the line below to a grid step under the new bottom, and what follows keeps its spacing	fixed	a grown region pushes its column down and never pulls up	only after a line typed/committed; a region grown by an inspector change does not push
+store	leaves what already has room, and never pulls up	fixed	a grown region pushes its column down and never pulls up	only after a line typed/committed; a region grown by an inspector change does not push
+store	leaves another column alone, beside the line that grew or beside the one pushed	fixed	growth stays in its column and below what grew, on a copy	only after a line typed/committed; a region grown by an inspector change does not push
+store	leaves a region that starts beside the one that grew rather than below it	fixed	growth stays in its column and below what grew, on a copy	only after a line typed/committed; a region grown by an inspector change does not push
+store	grows an expanded area for a child that grew, and pushes what is below the area	fixed	an area grows for a child that grew and pushes what is under it	only after a line typed/committed; a region grown by an inspector change does not push
+store	moves the insertion point under a line that grew	differs		there is no standing insertion point: a click starts a line at once, so none is moved down
+store	does not change its input	fixed	growth stays in its column and below what grew, on a copy	
+store	doesn't move a document that was only opened	ok	an edit that makes a line taller pushes the line below, in its own undo step	
+store	pushes the line below as part of the edit's undo step	fixed	an edit that makes a line taller pushes the line below, in its own undo step	
+store	wraps text at the column's width from wherever the box starts	fixed	text wraps at the column's width, to its edge on the paper	
+store	puts the insertion point above and left of the start; the page keeps it on the paper	differs		the free canvas stops at its start (0,0): nothing can be put above or left of it, so there is no shift of document and view
+store	shifts by the grid steps that bring the topmost and leftmost regions back to the start	differs		the free canvas stops at its start (0,0): nothing can be put above or left of it, so there is no shift of document and view
+store	moves regions above and left of the start, then shifts the document and the view back as one step	differs		the free canvas stops at its start (0,0): nothing can be put above or left of it, so there is no shift of document and view
+store	joins the shift to the step of a line typed above the start	differs		the free canvas stops at its start (0,0): nothing can be put above or left of it, so there is no shift of document and view
+store	keeps a region in an area within the area's left edge, but lets it leave upwards	fixed	a region moved over an area's edge joins or leaves it, never past its left edge	
+store	does nothing to a document that starts at the origin	ok	a document at the origin opens as it is	
+store	leaves what fits on the paper where it is, margin overhang included	fixed	what runs off the paper is drawn with its right edge on the column's	
+store	draws what runs off the paper, or starts past the column, with its right edge on the column's	fixed	what runs off the paper is drawn with its right edge on the column's	
+store	draws it pulled in without changing the document, and moves it from where it is seen	fixed	the page view draws it pulled in without changing the document, and moves it from there	
+store	knows where each page starts, as the canvas's page guides draw it	fixed	the canvas's page guides start each page where its content does	asserted on the canvas guides, which now start a page after a page break; canvas has guides, page view draws sheets
+store	fills a page with whole rows, and goes on under the header on the next	ok	a tall table fills pages with whole rows under its heading	
+store	moves a split region on when not even its first rows fit	ok	a split table moves on when its first rows do not fit	
+store	keeps a region shorter than half a page whole, and one without cuts as before	ok	a short or kept table, or one without cuts, stays whole	
+store	places what sits beside a split region on the page of the part it is beside	ok	what is beside a split table goes to the page of its part	
+store	maps document points inside a split region onto its parts	differs		a click inside a continued table/text now lands where it should (test: a click on a continuation sheet is mapped back into the split region); the other direction (document point to sheet point) has no function here
+store	allows only cuts that leave at least two lines on each side	ok	split text keeps two lines on each side	
+store	moves the break earlier so the next page doesn't start with a lone last line	ok	split text keeps two lines on each side	
+store	moves the whole region on when only one line would fit at the foot of the page	ok	split text keeps two lines on each side	
+store	keeps every part of text split over several pages at two lines or more	ok	split text keeps two lines on each side	
+store	reads 'Table 3 (continued)' for a captioned table, in the document's language	fixed	a captioned table's continuation reads in the document's language	the table's number word was English in pt/es/fr/de/it documents
+store	is not there without a caption	ok	a captioned table's continuation reads in the document's language	
+store	drops from the selection what an undo removed, and leaves Redo alone on Delete	fixed	undo drops from the selection what it removed, and Delete then leaves Redo alone	
+store	makes no undo step and no edit when deleting what is not there	ok	deleting or moving what is not there is no step and no edit	
+store	touch() marks the document edited without an undo step	na		internal store function; there is no revision counter here
+store	joins arrow-key nudges of one selection into one undo step	fixed	arrow keys on one selection are one undo step until a rest	
+store	starts a new step after any other change	ok	a nudge after another change is a new step	

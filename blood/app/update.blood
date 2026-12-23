@@ -67,6 +67,7 @@ namespace quire.app
     /// The page view scrolled to page `n`: say so for a moment.
     PageHint(u64)
     PageHintOff(u64)
+    NudgeRest(u64)
     /// A choice control picked its option.
     Pick { id: str, key: str }
     /// Replace one region's whole JSON: one undo step.
@@ -185,6 +186,7 @@ pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
 /// Loads `path` as the open document; false, with the reason in `message`, when it cannot.
 pub fn State.read_from(mut s: State, path: str) -> bool needs { std.sys.Fs } {
     s.message = ""
+    if path.ends_with(".sm") { return s.read_smath(path) }
     let loaded = try quire.service.files.open(path)
     match loaded {
         .Ok(opened) => {
@@ -342,7 +344,8 @@ fn command_msg(id: u64) -> Msg {
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if msg is .Autosave(generation) {
-        if generation == s.edits { s.keep_recovery() }
+        if generation == 0 { s.rescue_due = false }
+        if generation == 0 || generation == s.edits { s.keep_recovery() }
         return
     }
     if msg is .Window(focused) {
@@ -371,12 +374,17 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     if s.dlg.flash_new {
         s.dlg.flash_new = false
         cmds.after(std.time.millis(1600), .Dlg(.Unflash(s.dlg.flash_round)))
+        cmds.after(std.time.millis(4000), .Dlg(.Unsay(s.dlg.flash_round)))
     }
     // a save or a reload answers the banner at once
     if s.dlg.outside != "" { disk_check(mut s) }
     if s.dirty {
         s.edits += 1
         cmds.after(std.time.millis(RECOVERY_MS), .Autosave(s.edits))
+        if !s.rescue_due {
+            s.rescue_due = true
+            cmds.after(std.time.millis(RECOVERY_CAP_MS), .Autosave(0))
+        }
     } else if s.kept {
         s.keep_recovery()
     }
@@ -396,7 +404,7 @@ fn discard_and_go(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std
 }
 
 fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_)) { s.message = "" }
+    if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_) | .Dlg(.Unflash(_)) | .Dlg(.Unsay(_))) { s.message = "" }
     match msg {
         .SelectAlso(id) => {
             s.select_also(id)
@@ -422,7 +430,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.group = []
             s.selected = ""
         }
-        .Move { dx, dy } => s.move_selection(dx, dy)
+        .Move { dx, dy } => {
+            let round = s.nudge_selection(dx, dy)
+            cmds.after(std.time.millis(600), .NudgeRest(round))
+        }
+        .NudgeRest(round) => s.nudge_rested(round)
         .Next(forward) => {
             let n = s.items.len()
             if n > 0 {
@@ -595,17 +607,17 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             let k = s.pages
             s.pages_wanted = k + 1
             s.refresh()
-            s.start_line(0.0, k.to_f64() * (s.geom.h - s.geom.top - s.geom.bottom))
+            s.start_line(0.0, s.from_flow(k.to_f64() * (s.geom.h - s.geom.top - s.geom.bottom)))
             refocus(mut cmds)
         }
         .PageClick { x, y } => {
             s.group = []
             // an added page goes when the insertion point leaves it
-            if s.pages_wanted > 0 && y < (s.pages_wanted - 1).to_f64() * (s.geom.h - s.geom.top - s.geom.bottom) {
-                s.pages_wanted = 0
+            if s.pages_wanted > 0 && s.kept_pages(.Some(s.from_flow(y))) != s.pages_wanted {
+                s.pages_wanted = s.kept_pages(.Some(s.from_flow(y)))
                 s.refresh()
             }
-            s.start_line(x, y)
+            s.start_line(x, s.from_flow(y))
             refocus(mut cmds)
         }
         .Autosave(_) | .Window(_) => {}
