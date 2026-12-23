@@ -139,54 +139,12 @@ priv fn ws_eval(mut w: Worksheet, mut st: WsState, e: quire.ast.Expr) -> Value f
 
 priv fn ws_bind_value(mut w: Worksheet, name: str, v: Value) { w.env.bind(name, Binding.Val(v.clone())) }
 
-priv fn ws_has_sym(v: Value) -> bool {
-    match v {
-        .Sym(_) => true,
-        .Matrix(m) => {
-            for x in m.data { if ws_has_sym(x) { return true } }
-            false
-        }
-        _ => false,
-    }
-}
-
-/// The first name left in a formula.
-priv fn ws_free_name(v: Value) -> Option<str> {
-    match v {
-        .Sym(e) => {
-            let names: Vec<str> = []
-            ws_names(e, mut names)
-            if names.len() > 0 { .Some(names[0].clone()) } else { .None }
-        }
-        .Matrix(m) => {
-            for x in m.data { if ws_free_name(x) is .Some(n) { return .Some(n.clone()) } }
-            .None
-        }
-        _ => .None,
-    }
-}
-
 priv fn ws_target(lhs: quire.ast.Expr) -> Option<str> {
     match lhs {
         .Ident(n) => .Some(n.clone()),
         .Index { base, .. } => match base { .Ident(n) => .Some(n.clone()), _ => .None },
         _ => .None,
     }
-}
-
-/// SMath mode: a function body that names a global formula gets the formula written into it.
-priv fn ws_inline(w: Worksheet, body: quire.ast.Expr, params: Vec<str>) -> quire.ast.Expr {
-    if !w.settings.marked_units { return body.clone() }
-    let names: Vec<str> = []
-    ws_names(body, mut names)
-    let values: Vec<NamedText> = []
-    for n in ws_once(names) {
-        if ws_has(params, n) { continue }
-        let .Some(b) = w.env.get(n) else { continue }
-        if b is .Val(v) && v is .Sym(e) { values.push(NamedText { name: n.clone(), text: quire.ast.print(e) }) }
-    }
-    if values.len() == 0 { return body.clone() }
-    substituted(body, values) ?? body.clone()
 }
 
 /// `.None` for function definitions, which have no value of their own.
@@ -221,7 +179,7 @@ priv fn ws_define(mut w: Worksheet, mut st: WsState, mut out: Outcome, lhs: quir
                     ws_add(mut st.used_units, n)
                 }
             }
-            let body = ws_inline(w, rhs, params)
+            let body = if w.settings.marked_units { quire.eval.symbolic.inline_formulas(w.env, rhs, params) } else { rhs.clone() }
             let at = w.env.log.len()
             w.env.bind(key, Binding.Func(Func { name: name.clone(), params, body, at }))
             .None
@@ -443,7 +401,7 @@ priv fn ws_step(mut w: Worksheet, mut st: WsState, r: MathInput, e: quire.ast.Ex
 priv fn ws_finish(mut w: Worksheet, mut st: WsState, mut out: Outcome, r: MathInput, e: quire.ast.Expr, v: Value) {
     // SMath mode keeps names with no value as symbols, but `=` asks for a number
     let undefined: Option<str> = .None
-    if r.show && !ws_statement(e) && w.settings.marked_units && ws_has_sym(v) { undefined = ws_free_name(v) }
+    if r.show && !ws_statement(e) && w.settings.marked_units && quire.eval.symbolic.has_sym(v) { undefined = quire.eval.symbolic.free_name(v) }
     match undefined {
         .Some(name) => {
             out.error = .Some(if w.env.units.lookup_bare(name).is_some() {
@@ -488,7 +446,7 @@ priv fn ws_step_symbolic(mut w: Worksheet, mut st: WsState, r: MathInput, e: qui
     if w.settings.marked_units && !(e is .Define { .. }) {
         let v: Option<Value> = .None
         try { v = .Some(ws_eval(mut w, mut st, shown_of)?) } catch { EvalError { .. } => {} }
-        if v is .Some(x) && ws_has_sym(x) {
+        if v is .Some(x) && quire.eval.symbolic.has_sym(x) {
             let none: Vec<WorkingUnit> = []
             try { out.shown = .Some(format_value(x, r.display, w.settings, w.env.units, none)?) } catch {
                 EvalError { message } => out.error = .Some(message.clone())
@@ -804,15 +762,115 @@ priv fn ws_step_plot(mut w: Worksheet, inputs: Vec<MathInput>, parsed: Vec<WsLin
     out
 }
 
-/// Solve blocks.
-priv fn ws_step_solve(mut w: Worksheet, r: MathInput, line: WsLine) -> Outcome {
-    let out = Outcome { id: r.id.clone(), error: .Some("solve blocks are not ported yet") }
-    if line is .Good(e) && e is .Define { lhs, .. } {
-        let names: Vec<str> = []
-        ws_names(lhs, mut names)
-        for n in names { w.env.bind(n, Binding.Failed("solve blocks are not ported yet")) }
+/// A solve block's find line (at `index`): solve the constraints of `block` above it, define what
+/// the line assigns, and set the outcomes of the find line and its constraints.
+priv fn ws_step_find(mut w: Worksheet, inputs: Vec<MathInput>, parsed: Vec<WsLine>, index: u64, block: str, mut out: Vec<Outcome>) {
+    let result = Outcome { id: inputs[index].id.clone() }
+    let lines: Vec<u64> = []
+    for j in 0..index {
+        if inputs[j].solve is .Some(part) && part is .Given(b) && b == block { lines.push(j) }
     }
-    out
+    // the constraints' relations, and the units and constants they name (to draw them)
+    let relations: Vec<quire.eval.solveblock.Relation> = []
+    let first_bad: Option<u64> = .None
+    for k in 0..lines.len() {
+        let j = lines[k]
+        let o = Outcome { id: inputs[j].id.clone() }
+        match parsed[j] {
+            .Bad(message) => {
+                o.error = .Some(message.clone())
+                if first_bad.is_none() { first_bad = .Some(k) }
+            }
+            .Good(e) => {
+                try {
+                    for r in quire.eval.solveblock.relations(k, e)? {
+                        relations.push(quire.eval.solveblock.Relation { line: r.line, equal: r.equal, lo: r.lo.clone(), hi: r.hi.clone() })
+                    }
+                } catch {
+                    EvalError { message } => {
+                        o.error = .Some(message.clone())
+                        if first_bad.is_none() { first_bad = .Some(k) }
+                    }
+                }
+                let it = Interp.new(w.env)
+                try { let _ = eval(w.env, mut it, e)? } catch { EvalError { .. } => {} }
+                o.units = ws_sorted(it.unit_idents)
+                o.constants = ws_sorted(it.constant_idents)
+                o.shadowing = ws_sorted(it.shadowing)
+                o.names_read_as_units = read_as_units(e, o.units)
+            }
+        }
+        out[j] = o
+    }
+    let line: Option<quire.eval.solveblock.FindLine> = .None
+    match parsed[index] {
+        .Bad(message) => result.error = .Some(message.clone()),
+        .Good(e) => try { line = .Some(quire.eval.solveblock.find_line(e)?) } catch {
+            EvalError { message } => result.error = .Some(message.clone())
+        },
+    }
+    let .Some(find) = line else {
+        out[index] = result
+        return
+    }
+    let value: Option<Value> = .None
+    let failure: str = ""
+    if first_bad is .Some(k) {
+        failure = "constraint ${k + 1} has an error"
+    } else {
+        let it = Interp.new(w.env)
+        try {
+            let solved = quire.eval.solveblock.solve(w.env, mut it, find, relations, lines.len(), w.settings)?
+            for k in 0..lines.len() {
+                if k < solved.holds.len() { out[lines[k]].check = .Some(solved.holds[k]) }
+            }
+            if solved.error is .Some(message) { failure = message.clone() } else { value = .Some(solved.value()) }
+        } catch {
+            quire.eval.solveblock.Failure { line: at, message } => {
+                failure = message.clone()
+                if at is .Some(k) && k < lines.len() {
+                    out[lines[k]].error = .Some(message.clone())
+                    failure = "constraint ${k + 1}: $message"
+                }
+            }
+        }
+    }
+    let names: Vec<str> = []
+    match find.target {
+        .Nothing => {}
+        .Name(n) => names.push(n.clone()),
+        .Each(ns) => for n in ns { names.push(n.clone()) },
+    }
+    match value {
+        .Some(v) => {
+            match find.target {
+                .Nothing => {}
+                .Name(n) => {
+                    result.defines = .Some(n.clone())
+                    ws_bind_value(mut w, n, v)
+                }
+                .Each(_) => {
+                    let list: str = ""
+                    for i in 0..names.len() {
+                        if i > 0 { list = "$list, " }
+                        list = "$list${names[i]}"
+                        match v {
+                            .Matrix(m) => if i < m.data.len() { ws_bind_value(mut w, names[i], m.data[i]) },
+                            _ => if i == 0 { ws_bind_value(mut w, names[i], v) },
+                        }
+                    }
+                    result.defines = .Some(list)
+                }
+            }
+            if inputs[index].show { ws_show(w, v, inputs[index].display, mut result) }
+            result.value = .Some(v.clone())
+        }
+        .None => {
+            for n in names { w.env.bind(n, Binding.Failed(failure.clone())) }
+            result.error = .Some(failure.clone())
+        }
+    }
+    out[index] = result
 }
 
 /// A line of the document, parsed.
@@ -838,7 +896,12 @@ pub fn Worksheet.run(mut w: Worksheet, inputs: Vec<MathInput>) -> Vec<Outcome> {
     let out: Vec<Outcome> = []
     let done: Vec<bool> = []
     for r in inputs {
-        parsed.push(ws_parse(r.expr))
+        // a constraint writes `=` for equality
+        if r.solve is .Some(part) && part is .Given(_) {
+            parsed.push(ws_parse(quire.eval.solveblock.constraint_text(r.expr)))
+        } else {
+            parsed.push(ws_parse(r.expr))
+        }
         out.push(Outcome { id: r.id.clone() })
         done.push(false)
     }
@@ -853,11 +916,7 @@ pub fn Worksheet.run(mut w: Worksheet, inputs: Vec<MathInput>) -> Vec<Outcome> {
     for i in 0..inputs.len() {
         if inputs[i].solve is .Some(part) {
             // a constraint: its find line, further on, works it out
-            if part is .Find(_) {
-                out[i] = ws_step_solve(mut w, inputs[i], parsed[i])
-            } else {
-                out[i] = Outcome { id: inputs[i].id.clone(), error: .Some("solve blocks are not ported yet") }
-            }
+            if part is .Find(block) { ws_step_find(mut w, inputs, parsed, i, block, mut out) }
             continue
         }
         match inputs[i].source {
