@@ -351,8 +351,8 @@ priv fn tidy(e: Sx, mut w: Work) -> Sx {
 
 /// The greatest common numerator and least common denominator, when all are exact.
 priv fn shared_coef(ts: Vec<Sx>, any_common: bool) -> Option<Num> {
-    let g: i64 = 0
-    let l: i64 = 1
+    let g = iw(0)
+    let l = iw(1)
     for t in ts {
         let c = coef_num(t)
         let .Rat(p, q) = c else { return .None }
@@ -360,8 +360,8 @@ priv fn shared_coef(ts: Vec<Sx>, any_common: bool) -> Option<Num> {
         let .Some(next) = lcm(l, q) else { return .None }
         l = next
     }
-    if l > 1 { return .Some(num_rat(g, l)) }
-    if g > 1 && any_common { return .Some(num_int(g)) }
+    if !i_le(l, iw(1)) { return .Some(num_rat(g, l)) }
+    if !i_le(g, iw(1)) && any_common { return .Some(num_whole(g)) }
     .None
 }
 

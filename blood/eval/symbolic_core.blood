@@ -15,10 +15,10 @@ pub enum Sx {
     Vector(Vec<Sx>)
 }
 
-priv fn zero() -> Sx { Sx.N(Num.Rat(0, 1)) }
-priv fn one() -> Sx { Sx.N(Num.Rat(1, 1)) }
-priv fn int_s(k: i64) -> Sx { Sx.N(Num.Rat(k, 1)) }
-priv fn rat_s(n: i64, d: i64) -> Sx { Sx.N(num_rat(n, d)) }
+priv fn zero() -> Sx { Sx.N(num_int(0)) }
+priv fn one() -> Sx { Sx.N(num_int(1)) }
+priv fn int_s(k: i64) -> Sx { Sx.N(num_int(k)) }
+priv fn rat_s(n: i64, d: i64) -> Sx { Sx.N(num_rat(iw(n), iw(d))) }
 priv fn sym(name: str) -> Sx { Sx.Sym(name.clone()) }
 
 priv fn num_of(s: Sx) -> Option<Num> {
@@ -28,7 +28,7 @@ priv fn num_of(s: Sx) -> Option<Num> {
     }
 }
 
-priv fn is_int_s(s: Sx, k: i64) -> bool { s is .N(x) && x is .Rat(a, 1) && a == k }
+priv fn is_int_s(s: Sx, k: i64) -> bool { s is .N(x) && num_is(x, k) }
 
 priv fn one_of(move a: Sx) -> Vec<Sx> {
     let v: Vec<Sx> = []
@@ -61,8 +61,14 @@ priv fn key_of(e: Sx, mut w: Work) -> str {
     if !spend(mut w, 1) { return "" }
     match e {
         .N(x) => match x {
-            .Rat(a, 1) => "$a",
-            .Rat(a, b) => "$a/$b",
+            .Rat(a, b) => {
+                let out = i_text(a)
+                if !i_eq(b, 1) {
+                    out.push("/")
+                    out.push(i_text(b))
+                }
+                out
+            },
             .Float(v) => debug_float(v),
         },
         .Sym(s) => s.clone(),
@@ -444,8 +450,8 @@ priv fn mul(move factors: Vec<Sx>, mut w: Work) -> Sx {
     Sx.Mul(move sorted)
 }
 
-priv fn surd(r: i64, s: i64, q: i64) -> Sx {
-    if r == 1 { one() } else { Sx.Pow(int_s(r), rat_s(s, q)) }
+priv fn surd(r: I128, s: i64, q: i64) -> Sx {
+    if i_eq(r, 1) { one() } else { Sx.Pow(Sx.N(num_whole(r)), rat_s(s, q)) }
 }
 
 priv fn pow(move base: Sx, move e: Sx, mut w: Work) -> Sx {
@@ -457,10 +463,12 @@ priv fn pow(move base: Sx, move e: Sx, mut w: Work) -> Sx {
             if num_is_zero(b) && num_f(k) > 0.0 { return zero() }
             if num_pow(b, k) is .Some(v) { return Sx.N(v) }
             // roots pulled out where they can be: sqrt(12) = 2*sqrt(3), sqrt(1/2) = 1/sqrt(2)
-            if b is .Rat(bn, bd) && k is .Rat(p, q) && (p == 1 || p == -1) && q >= 2 && q <= 4 && bn > 0 {
+            if b is .Rat(bn, bd) && k is .Rat(pw, qw) && (i_eq(pw, 1) || i_eq(pw, -1)) && i_le(iw(2), qw) && i_le(qw, iw(4)) && !i_negative(bn) && !i_is_zero(bn) {
+                let p = i_small(pw) ?? 1
+                let q = i_small(qw) ?? 2
                 let (an, rn) = perfect_part(bn, q.to_u64())
                 let (ad, rd) = perfect_part(bd, q.to_u64())
-                if an > 1 || ad > 1 || rd > 1 {
+                if !i_eq(an, 1) || !i_eq(ad, 1) || !i_eq(rd, 1) {
                     let lead = num_pow(num_rat(an, ad), num_int(p)) ?? num_int(1)
                     return mul3(Sx.N(lead), surd(rn, p, q), surd(rd, 0 - p, q), mut w)
                 }
@@ -468,7 +476,7 @@ priv fn pow(move base: Sx, move e: Sx, mut w: Work) -> Sx {
         }
     }
     if is_int_s(base, 1) { return one() }
-    let int_exp = e is .N(k2) && k2 is .Rat(_, 1)
+    let int_exp = e is .N(k2) && k2 is .Rat(_, den) && i_eq(den, 1)
     if int_exp {
         match base {
             // (x^a)^b = x^(a*b) when b is a whole number
@@ -510,7 +518,7 @@ priv fn func(name: str, move args: Vec<Sx>, mut w: Work) -> Sx {
     // |n| for a number
     if name == "abs" && a is .N(v) {
         return match v {
-            .Rat(p, q) => Sx.N(num_rat(iabs(p), q)),
+            .Rat(p, q) => Sx.N(num_rat(i_abs(p), q)),
             .Float(x) => Sx.N(Num.Float(std.f64.abs(x))),
         }
     }
@@ -568,10 +576,10 @@ priv fn sin_twelfth(k: i64, mut w: Work) -> Option<Sx> {
 
 /// Values a table gives exactly: sin(π/6) = 1/2, cos(π) = -1, atan(1) = π/4.
 priv fn exact_value(name: str, a: Sx, mut w: Work) -> Option<Sx> {
-    if name == "asin" && is_int_s(a, 1) { return .Some(pi_times(num_rat(1, 2), mut w)) }
+    if name == "asin" && is_int_s(a, 1) { return .Some(pi_times(rat_n(1, 2), mut w)) }
     if name == "acos" && is_int_s(a, 1) { return .Some(zero()) }
-    if name == "acos" && is_int_s(a, 0) { return .Some(pi_times(num_rat(1, 2), mut w)) }
-    if name == "atan" && is_int_s(a, 1) { return .Some(pi_times(num_rat(1, 4), mut w)) }
+    if name == "acos" && is_int_s(a, 0) { return .Some(pi_times(rat_n(1, 2), mut w)) }
+    if name == "atan" && is_int_s(a, 1) { return .Some(pi_times(rat_n(1, 4), mut w)) }
     if !(name == "sin" || name == "cos" || name == "tan") { return .None }
     // a rational multiple of π, in twelfths of a turn
     let (c, rest) = coef(a)
@@ -579,9 +587,11 @@ priv fn exact_value(name: str, a: Sx, mut w: Work) -> Option<Sx> {
     let rest_pi = rest is .Sym(r) && r == "π"
     if !rest_pi && !is_pi { return .None }
     let c2 = if is_pi { num_int(1) } else { c }
-    let .Rat(p, q) = c2 else { return .None }
+    let .Rat(pw, qw) = c2 else { return .None }
+    let .Some(q) = i_small(qw) else { return .None }
     if q == 0 || 12 % q != 0 { return .None }
-    let k = ((p % 24) * (12 / q)) % 24
+    let .Some(p) = i_small(i_rem(pw, iw(24))) else { return .None }
+    let k = (p * (12 / q)) % 24
     if k < 0 { k += 24 }
     if name == "sin" { return sin_twelfth(k, mut w) }
     if name == "cos" { return sin_twelfth((k + 6) % 24, mut w) }

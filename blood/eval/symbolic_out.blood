@@ -9,21 +9,16 @@ priv fn bin(op: quire.ast.BinaryOp, move a: quire.ast.Expr, move b: quire.ast.Ex
     quire.ast.Expr.Binary { op, a: move a, b: move b }
 }
 
-/// The digits of `a` without its sign.
-priv fn int_text(a: i64) -> str {
-    if a >= 0 { return "$a" }
-    let t = "$a"
-    "${t[1..]}"
-}
-
 priv fn num_expr(x: Num) -> quire.ast.Expr {
     match x {
-        .Rat(a, 1) => if a < 0 { minus(num_text(int_text(a))) } else { num_text(int_text(a)) },
         .Rat(a, b) => {
             // -1/2 rather than -(1/2)
-            let top = num_text(int_text(a))
-            if a < 0 { top = minus(move top) }
-            bin(.Div, move top, num_text("$b"))
+            let digits = i_text(i_abs(a))
+            let top = num_text(digits)
+            if i_negative(a) { top = minus(move top) }
+            if i_eq(b, 1) { return top }
+            let below = i_text(b)
+            bin(.Div, move top, num_text(below))
         },
         .Float(f) => if f < 0.0 { minus(num_text(format_float(0.0 - f))) } else { num_text(format_float(f)) },
     }
@@ -136,7 +131,7 @@ priv fn to_expr(e: Sx, mut w: Work) -> quire.ast.Expr {
         .Mul(_) => mul_expr(e, mut w),
         .Pow(b, p) => {
             if num_of(p) is .Some(k) {
-                if k is .Rat(1, 2) {
+                if k is .Rat(one_n, two_d) && i_eq(one_n, 1) && i_eq(two_d, 2) {
                     let args: Vec<quire.ast.Expr> = []
                     args.push(to_expr(b, mut w))
                     return quire.ast.Expr.Call { name: "sqrt", args: move args }
@@ -175,8 +170,14 @@ priv fn mul_expr(e: Sx, mut w: Work) -> quire.ast.Expr {
     let top: Vec<quire.ast.Expr> = []
     let bottom: Vec<quire.ast.Expr> = []
     if c is .Rat(a, b) {
-        if a != 1 { top.push(num_text("$a")) }
-        if b != 1 { bottom.push(num_text("$b")) }
+        if !i_eq(a, 1) {
+            let above_text = i_text(a)
+            top.push(num_text(above_text))
+        }
+        if !i_eq(b, 1) {
+            let below_text = i_text(b)
+            bottom.push(num_text(below_text))
+        }
     } else {
         top.push(num_expr(c))
     }

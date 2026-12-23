@@ -260,3 +260,156 @@ pub fn faces(xs: [f64], ys: [f64], zs: [f64], cols: u64, step: u64) -> Vec<Face>
     }
     out
 }
+
+// ------------------------------------------------------------------------------------------------
+// Axes of a 2D plot
+// ------------------------------------------------------------------------------------------------
+
+/// One axis: the data values at its ends, linear or logarithmic.
+@derive(Copy)
+pub struct Scale { lo: f64, hi: f64, log: bool = false }
+
+/// Where `v` lies on the axis, 0 at `lo` and 1 at `hi`; NaN for what a log axis can't show.
+pub fn Scale.at(s: Scale, v: f64) -> f64 {
+    if !s.log { return (v - s.lo) / (s.hi - s.lo) }
+    if !(v > 0.0) { return std.f64.NAN }
+    (std.f64.log10(v) - std.f64.log10(s.lo)) / (std.f64.log10(s.hi) - std.f64.log10(s.lo))
+}
+
+/// The finite values a log axis (or any) can show, then the author's limits over their extent.
+fn data_span(values: [f64], min: Option<f64>, max: Option<f64>, log: bool) -> Span {
+    let used: Vec<f64> = []
+    for i in 0..values.len() {
+        if std.f64.is_finite(values[i]) && (!log || values[i] > 0.0) { used.push(values[i]) }
+    }
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    if used.len() > 0 {
+        lo = used[0]
+        hi = used[0]
+        for v in used {
+            if v < lo { lo = v }
+            if v > hi { hi = v }
+        }
+    }
+    if min is .Some(m) { lo = m }
+    if max is .Some(m) { hi = m }
+    if lo == hi {
+        if lo == 0.0 { return Span { lo: -1.0, hi: 1.0 } }
+        return Span { lo: lo - std.f64.abs(lo) / 2.0, hi: hi + std.f64.abs(hi) / 2.0 }
+    }
+    Span { lo, hi }
+}
+
+/// A log axis widens to whole decades, except at a limit the author gave.
+fn decades(d: Span, min: Option<f64>, max: Option<f64>) -> Scale {
+    let lo = if min is .Some(m) { m } else { std.f64.pow(10.0, std.f64.floor(std.f64.log10(d.lo))) }
+    let hi = if max is .Some(m) { m } else { std.f64.pow(10.0, std.f64.ceil(std.f64.log10(d.hi))) }
+    if !(lo > 0.0 && std.f64.is_finite(lo)) { lo = 1.0 }
+    if !(hi > lo && std.f64.is_finite(hi)) { hi = lo * 10.0 }
+    Scale { lo, hi, log: true }
+}
+
+pub fn x_scale(values: [f64], min: Option<f64>, max: Option<f64>, log: bool) -> Scale {
+    let d = data_span(values, min, max, log)
+    if log { return decades(d, min, max) }
+    if d.hi > d.lo { Scale { lo: d.lo, hi: d.hi } } else { Scale { lo: d.lo, hi: d.lo + 1.0 } }
+}
+
+/// A linear y axis has a little air around the data, out to whole ticks, unless limits fix it.
+pub fn y_scale(values: [f64], min: Option<f64>, max: Option<f64>, log: bool, count: u64) -> Scale {
+    let d = data_span(values, min, max, log)
+    if log { return decades(d, min, max) }
+    let pad = (d.hi - d.lo) * 0.06
+    let lo = if min is .Some(m) { m } else if d.lo == 0.0 { 0.0 } else { d.lo - pad }
+    let hi = if max is .Some(m) { m } else { d.hi + pad }
+    if !(hi > lo) { return Scale { lo, hi: lo + 1.0 } }
+    let at = ticks(lo, hi, count)
+    if at.len() >= 2 {
+        let step = at[1] - at[0]
+        if min.is_none() && at[0] > lo { lo = at[0] - step }
+        let last = at[at.len() - 1]
+        if max.is_none() && last < hi { hi = last + step }
+    }
+    Scale { lo, hi }
+}
+
+/// The powers of ten on a log axis.
+pub fn log_ticks(s: Scale) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if !(s.lo > 0.0 && s.hi > s.lo && std.f64.is_finite(s.hi)) { return out }
+    let k = std.f64.ceil(std.f64.log10(s.lo) - 1e-9)
+    let last = std.f64.floor(std.f64.log10(s.hi) + 1e-9)
+    let skip = std.f64.max(1.0, std.f64.ceil((last - k + 1.0) / 12.0))
+    while k <= last && out.len() < 40 {
+        out.push(std.f64.pow(10.0, k))
+        k += skip
+    }
+    out
+}
+
+/// A decade as written: `100`, or `10⁴` from four digits on.
+pub fn log_label(v: f64) -> str {
+    let k = std.f64.floor(std.f64.log10(v) + 0.5)
+    if std.f64.abs(k) < 4.0 { return fmt(v, std.f64.pow(10.0, k)) }
+    let digits = "${std.f64.abs(k).to_u64()}"
+    let out: str = "10"
+    if k < 0.0 { out.push("⁻") }
+    let super: [str; 10] = ["⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"]
+    let zero: u8 = '0'
+    for i in 0..digits.len() { out.push(super[(digits.byte(i) - zero).to_u64()]) }
+    out
+}
+
+/// `v` to four significant digits.
+pub fn sig4(v: f64) -> str {
+    if v == 0.0 || !std.f64.is_finite(v) { return fmt(v, 1.0) }
+    let step = std.f64.pow(10.0, std.f64.floor(std.f64.log10(std.f64.abs(v))) - 3.0)
+    fmt(std.f64.floor(v / step + 0.5) * step, step)
+}
+
+/// The indices worth labelling: the maximum and the minimum, but not a zero at either end (a
+/// support).
+pub fn extrema_of(ys: [f64]) -> Vec<u64> {
+    let lo: Option<u64> = .None
+    let hi: Option<u64> = .None
+    for k in 0..ys.len() {
+        if !std.f64.is_finite(ys[k]) { continue }
+        let lower = if lo is .Some(i) { ys[k] < ys[i] } else { true }
+        let higher = if hi is .Some(i) { ys[k] > ys[i] } else { true }
+        if lower { lo = .Some(k) }
+        if higher { hi = .Some(k) }
+    }
+    let out: Vec<u64> = []
+    for c in [hi, lo] {
+        if c is .Some(k) {
+            if (k == 0 || k + 1 == ys.len()) && ys[k] == 0.0 { continue }
+            if !out.contains(k) { out.push(k) }
+        }
+    }
+    out
+}
+
+/// The part of the segment inside the rectangle, or nothing.
+pub fn clip(x0: f32, y0: f32, x1: f32, y1: f32, left: f32, top: f32, right: f32, bottom: f32) -> Option<(f32, f32, f32, f32)> {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let t0: f32 = 0.0
+    let t1: f32 = 1.0
+    for edge in 0..4u64 {
+        let (p, q) = match edge {
+            0 => (0.0 - dx, x0 - left),
+            1 => (dx, right - x0),
+            2 => (0.0 - dy, y0 - top),
+            _ => (dy, bottom - y0),
+        }
+        if p == 0.0 {
+            if q < 0.0 { return .None }
+            continue
+        }
+        let t = q / p
+        if p < 0.0 { t0 = std.f32.max(t0, t) } else { t1 = std.f32.min(t1, t) }
+        if t0 > t1 { return .None }
+    }
+    .Some((x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy))
+}

@@ -282,7 +282,7 @@ priv fn vertical_slots(d: Doc, n: u64, slot: u64, down: bool, rows: bool) -> Vec
 }
 
 /// ↑ ↓: between a fraction's parts, a script and its base, limits, matrix rows.
-pub fn State.vertical(mut s: State, down: bool) {
+pub fn State.vertical(mut s: State, down: bool, pick: (u64, u64) -> u64, choose: (Vec<u64>) -> u64) {
     s.space = false
     s.anchor = .None
     s.clear_born()
@@ -300,8 +300,6 @@ pub fn State.vertical(mut s: State, down: bool) {
         }
     }
     let id = row
-    let len = std.num.max(1, s.len_here())
-    let num = s.caret.i
     loop {
         let w = s.at_row(id)
         let n = w.owner
@@ -313,7 +311,13 @@ pub fn State.vertical(mut s: State, down: bool) {
         let rows: bool = is_program(k) && s.in_rows(n)
         let target = vertical_slots(s.d, n, w.slot, down, rows)
         if target.len() > 0 {
-            let t = s.d.nodes[n].slots[target[0]]
+            let slots: Vec<u64> = []
+            for k in target { slots.push(s.d.nodes[n].slots[k]) }
+            let t = slots[0]
+            if slots.len() > 1 {
+                let chosen = choose(slots)
+                if slots.contains(chosen) { t = chosen }
+            }
             // into a program drawn on the line reached: its first line going down, its last up
             loop {
                 if s.d.rows[t].atoms.len() != 1 { break }
@@ -322,7 +326,7 @@ pub fn State.vertical(mut s: State, down: bool) {
                 t = s.d.nodes[m].slots[if down { 0 } else { s.d.nodes[m].slots.len() - 1 }]
             }
             let m = s.d.rows[t].atoms.len()
-            let i = (2 * num * m + len) / (2 * len)
+            let i = pick(t, m)
             s.set_pos(t, std.num.min(m, i))
             return
         }
