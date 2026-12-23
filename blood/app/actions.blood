@@ -8,6 +8,8 @@ pub struct Act {
     /// The copied regions, as their JSON.
     /// Your templates, by name; read when the templates window opens.
     templates: Vec<str> = []
+    /// The first page of each, as shapes.
+    template_thumbs: Vec<str> = []
     /// Where a Word export waits for the window's loop to draw its plots.
     word_path: str = ""
     clip: Vec<str> = []

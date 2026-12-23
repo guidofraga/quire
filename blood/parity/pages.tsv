@@ -58,9 +58,9 @@ pageFit	is made to fit, and goes back to its zoom when the room returns	fixed	pa
 pageFit	is left alone while it still fits	fixed	parity fit: a page that still fits is left alone	
 pageFit	is left alone when zoomed in past the width on purpose	fixed	parity fit: zoomed in past the width on purpose it is left alone	
 pageFit	keeps the zoom chosen after it was made to fit	fixed	parity fit: the zoom chosen after it was made to fit is kept	
-thumbnail	draws the first page on paper of the document's size	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none
-thumbnail	keeps every shape inside the printable column	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none
-thumbnail	draws solve blocks and uncollapsed areas	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none
+thumbnail	draws the first page on paper of the document's size	fixed	parity thumbnail: the first page on paper of the document's size	your own templates now show their first page
+thumbnail	keeps every shape inside the printable column	fixed	parity thumbnail: every shape stays inside the printable column	your own templates now show their first page
+thumbnail	draws solve blocks and uncollapsed areas	fixed	parity thumbnail: solve blocks and uncollapsed areas	your own templates now show their first page
 warnings	are said in English as the backend words them	fixed	parity warnings: said in English as the backend words them	warnings were shown raw, always in English
 warnings	say what changed about rpm, in the backend's words	fixed	parity warnings: what changed about rpm	
 warnings	that nothing here fits are shown as they came	ok	parity warnings: one nothing fits is shown as it came	
