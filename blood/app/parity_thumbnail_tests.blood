@@ -18,7 +18,8 @@ test "parity thumbnail: the first page on paper of the document's size" {
     let g = page_geom(d)
     assert std.f64.round(g.w) == 794.0 && std.f64.round(g.h) == 1123.0
     let shapes = thumbnail(d)
-    for kind in ['t', 'm', 'n', 'b'] { assert part_count(shapes.clone(), kind) > 0 }
+    let wanted: Vec<u8> = ['t', 'm', 'n', 'b']
+    for kind in wanted { assert part_count(shapes.clone(), kind) > 0 }
     assert part_count(shapes.clone(), 'c') == 0
 }
 
