@@ -1090,7 +1090,8 @@ pub fn results_of(d: quire.doc.Document) -> Vec<quire.doc.Entry> {
 pub fn State.bundle_to_save(s: State, path: str) -> quire.doc.Bundle {
     let b = s.bundle.clone()
     if b.path == "" { b.path = path.clone() }
-    b.document = s.doc.clone()
+    // A product with a variable is written out (`2*T`), as the original saves it.
+    b.document = quire.service.names.explicit_names(s.doc)
     b.results = results_of(s.doc)
     b
 }
@@ -1103,7 +1104,17 @@ pub fn State.show(mut s: State, name: str) {
         if it.kind == "math" && math == "" { math = it.id.clone() }
         if it.kind == "text" && text == "" { text = it.id.clone() }
     }
-    if name == "region-selected" || name == "context-menu" || name == "inspector" { s.selected = math.clone() }
+    if name == "region-selected" || name == "context-menu" || name == "inspector" {
+        // The original's picture selects the second line at the left margin.
+        let seen = 0u64
+        s.selected = math.clone()
+        for it in s.items {
+            if it.kind == "math" && it.x < 1.0 {
+                seen += 1
+                if seen == 2 { s.selected = it.id.clone() }
+            }
+        }
+    }
     if name == "math-editing" {
         s.selected = math.clone()
         s.begin_edit()
