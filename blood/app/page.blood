@@ -219,9 +219,6 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         v.col("box", ui.Box { w: width, style: frame, pad: inner }) { mut v =>
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))
-                v.on_input({ move e =>
-                    if e.kind is .Down { .. } && e.mods.shift { .Send(Msg.SelectAlso(item.id.clone())) } else { .Pass }
-                })
                 v.on_drag({ ev =>
                     // a drag handler takes the pointer, so `on_click` only hears Enter and
                     // assistive tools: a press released where it began is the click
@@ -239,6 +236,12 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             else if editing {
                 v.rect("room", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)) })
             } else { content_view(s, mut v, item, p) }
+        }
+        // Shift+press on the box, before the drag under it takes the pointer
+        if !editing && item.kind != "table" {
+            v.on_input({ move e =>
+                if e.kind is .Down { .. } && e.mods.shift { .Send(Msg.SelectAlso(item.id.clone())) } else { .Pass }
+            })
         }
     }
 }

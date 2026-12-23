@@ -91,8 +91,35 @@ priv fn act_copy(mut s: State) -> bool {
     true
 }
 
+/// Lines of text: one region each, math or text as if typed (`pasteLines`). One undo step.
+priv fn act_paste_lines(mut s: State, text: str) {
+    s.commit()
+    let (x, y) = s.next_spot()
+    s.checkpoint()
+    let at = y
+    let made: Vec<str> = []
+    for raw in text.split("\n") {
+        let line = raw.trim().clone()
+        if line == "" { continue }
+        let prose = line.starts_with("#") || line.starts_with("- ") || mip_prose(s, line)
+        let id = s.fresh_id()
+        let kind: str = if prose { "text" } else { "math" }
+        let body: str = if prose { "\"text\":${json_str(line).encode()}" } else { "\"expr\":\"\"" }
+        let r = quire.doc.Region { id: id.clone(), kind: kind.clone(), json: json_of("{\"id\":\"$id\",\"kind\":\"$kind\",$body}") }
+        if !prose { set_line_expr(mut r, line) }
+        s.insert(r, x, at)
+        at += 3.0 * STEP
+        made.push(id.clone())
+    }
+    s.refresh()
+    if made.len() > 0 {
+        s.selected = made[0].clone()
+        s.group = made
+    }
+}
+
 /// Pastes what came from the system clipboard: the copied regions when it is still their text,
-/// else its lines as a text region (or into the line being typed).
+/// else its lines as math or text (or into the line being typed).
 pub fn paste_text(mut s: State, text: str) {
     if s.editing is .Some(ed) && ed.line < ed.lines.len() {
         let line = ed.line
@@ -110,7 +137,7 @@ pub fn paste_text(mut s: State, text: str) {
         s.message = act_say(s, "There is nothing to paste", "Não há nada para colar", "No hay nada que pegar")
         return
     }
-    act_add(mut s, "text", "\"text\":${json_str(text.trim()).encode()}")
+    act_paste_lines(mut s, text)
 }
 
 // Text formatting
