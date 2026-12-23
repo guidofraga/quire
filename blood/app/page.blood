@@ -187,13 +187,19 @@ fn contents_view(s: State, mut v: ui.View<Msg>, item: Item) {
     for r in 0..item.rows.len() {
         let mark = item.rows[r][0]
         let text = item.rows[r][1]
-        v.row_ix(r, ui.Box { h: .Fixed(px(s, 22.0)), gap: px(s, 8.0), align: .Center }) { mut v =>
+        let height = contents_row_height(s.items, item.rows[r])
+        v.row_ix(r, ui.Box { h: .Fixed(px(s, height)), gap: px(s, 8.0), align: .Center }) { mut v =>
             if mark == "title" { line_text(mut v, "t", text, px(s, 17.0), 2, page_ink()) }
             else if mark == "bad" { line_text(mut v, "t", text, px(s, 13.0), 2, error_ink()) }
             else if mark == "good" { line_text(mut v, "t", text, px(s, 13.0), 2, ok_ink()) }
             else {
                 if mark != "" { line_text(mut v, "m", mark, px(s, 13.0), 2, if mark == "✗" { error_ink() } else { ok_ink() }) }
-                line_text(mut v, "t", text, px(s, 13.0), 0, page_ink())
+                if item.rows[r].len() > 2 && s.item_index(item.rows[r][2]) is .Some(at) {
+                    let line = s.items[at]
+                    if line.input is .Some(e) { quire.app.math_view.draw_named(mut v, "f", e, px(s, MATH_SIZE.to_f64()), page_ink(), names_of(line)) }
+                    else { line_text(mut v, "f", line.source, px(s, 13.0), 0, page_ink()) }
+                }
+                line_text(mut v, "t", text, px(s, 12.0), 0, page_muted())
             }
         }
     }

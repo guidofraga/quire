@@ -69,10 +69,9 @@ pub struct State {
     screen: Screen = Screen.Welcome
     doc: quire.doc.Document
     path: str = ""
-    /// Where the open document was read from: saving copies its pictures and other files from here.
-    origin: str = ""
-    reference: Vec<quire.doc.Entry> = []
-    has_reference: bool = false
+    /// The bundle the document was read from, kept whole: saving writes it back with the document
+    /// and its results replaced. Its `path` is where its pictures and other files are.
+    bundle: quire.doc.Bundle
     /// The action that would lose unsaved changes and was asked for once.
     armed: str = ""
     dirty: bool = false
@@ -104,7 +103,11 @@ pub fn empty_document() -> quire.doc.Document {
     quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Untitled\"}}"), regions: [] }
 }
 
-pub fn State.new() -> State { State { doc: empty_document() } }
+pub fn bundle_of(d: quire.doc.Document) -> quire.doc.Bundle {
+    quire.doc.Bundle { path: "", document: d.clone() }
+}
+
+pub fn State.new() -> State { State { doc: empty_document(), bundle: bundle_of(empty_document()) } }
 
 // JSON helpers: a region keeps its whole JSON, so edits rewrite one member of it.
 
@@ -699,6 +702,7 @@ pub fn State.refresh(mut s: State) {
                 items[i].result = view.result.clone()
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
+                for name in o.names_read_as_units { items[i].units.push(name.clone()) }
                 items[i].constants = o.constants.clone()
                 items[i].comparison = o.check.is_some() && is_comparison(view.input)
                 if utilisation_shown(s.doc) && o.utilisation is .Some(u) { items[i].used = percent(u) }
@@ -732,11 +736,10 @@ pub fn State.refresh(mut s: State) {
 
 /// Shows `d` as the open document.
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
+    s.bundle = bundle_of(d)
+    s.bundle.path = path.clone()
     s.doc = move d
     s.path = path.clone()
-    s.origin = path.clone()
-    s.reference = []
-    s.has_reference = false
     s.armed = ""
     s.screen = .Editor
     s.selected = ""
@@ -845,8 +848,7 @@ fn fill_contents(d: quire.doc.Document, mut items: Vec<Item>, checks: u64, faili
             rows.push([if failing > 0 { "bad" } else { "good" }, if failing > 0 { "${failing} of ${checks} failing" } else { "All ${checks} passing" }])
             for it in items {
                 if !it.checked { continue }
-                let line = if it.note == "" { it.source.clone() } else { "${it.source}   ${it.note}" }
-                rows.push([if it.failed { "✗" } else { "✓" }, move line])
+                rows.push([if it.failed { "✗" } else { "✓" }, it.note.clone(), it.id.clone()])
             }
         } else {
             rows.push(["title", if title == "" { "Contents" } else { title.clone() }])
@@ -856,7 +858,9 @@ fn fill_contents(d: quire.doc.Document, mut items: Vec<Item>, checks: u64, faili
                 rows.push(["", "${it.number} ${head.1}"])
             }
         }
-        items[i].h = 8.0 + 22.0 * rows.len().to_f64()
+        let total = 8.0
+        for row in rows { total += contents_row_height(items, row) }
+        items[i].h = total
         items[i].rows = move rows
     }
 }
@@ -918,4 +922,37 @@ pub fn State.may_discard(mut s: State, what: str) -> bool {
     s.armed = what.clone()
     s.message = "There are unsaved changes. Do that again to discard them, or save with Ctrl+S."
     false
+}
+
+/// The height of one row of a contents or summary list; a check is as tall as its formula.
+pub fn contents_row_height(items: Vec<Item>, row: Vec<str>) -> f64 {
+    if row.len() > 2 {
+        for it in items {
+            if it.id == row[2] {
+                let (asc, desc) = baseline_of(it, MATH_SIZE)
+                return std.f64.max((asc + desc).to_f64() + 4.0, 22.0)
+            }
+        }
+    }
+    22.0
+}
+
+/// Every result the document shows, by region id: what `results.json` holds.
+pub fn results_of(d: quire.doc.Document) -> Vec<quire.doc.Entry> {
+    let out: Vec<quire.doc.Entry> = []
+    for view in quire.service.report(d).regions {
+        if view.outcome.shown is .Some(text) {
+            out.push(quire.doc.Entry { id: view.outcome.id.clone(), text: text.clone() })
+        }
+    }
+    out
+}
+
+/// The bundle as it is to be saved: the one that was opened, with the document and its results.
+pub fn State.bundle_to_save(s: State, path: str) -> quire.doc.Bundle {
+    let b = s.bundle.clone()
+    if b.path == "" { b.path = path.clone() }
+    b.document = s.doc.clone()
+    b.results = results_of(s.doc)
+    b
 }

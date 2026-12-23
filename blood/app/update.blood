@@ -93,39 +93,31 @@ fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
     }
 }
 
-fn read_plain(path: str) -> Option<quire.doc.Document> needs { std.sys.Fs } {
-    let file = if path.ends_with(".json") { path.clone() } else { std.path.join(path, "document.json") }
-    let text = std.sys.Fs.read_text(file) catch {
-        std.sys.IoError { .. } => ""
-        std.Malformed { .. } => ""
-    }
-    parse_document(text)
-}
-
 /// Opens a `.quire` folder, a `.quirez` file or a `document.json`.
 pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
+    if s.read_from(path) { remember(mut s, path) }
+}
+
+/// Loads `path` as the open document; false, with the reason in `message`, when it cannot.
+pub fn State.read_from(mut s: State, path: str) -> bool needs { std.sys.Fs } {
     s.message = ""
-    let why = ""
     let loaded = try quire.doc.load(path)
     match loaded {
         .Ok(bundle) => {
-            s.show_document(bundle.document.clone(), path)
-            s.reference = bundle.reference.clone()
-            s.has_reference = bundle.has_reference
+            let d = bundle.document.clone()
+            // Old documents name things the current engine reads differently.
+            quire.service.upgrade_document(mut d)
+            s.show_document(move d, path)
+            s.bundle = bundle.clone()
+            s.bundle.path = path.clone()
             s.message = std.text.join(bundle.warnings, "; ")
-            remember(mut s, path)
-            return
+            true
         }
-        .Err(e) => why = e.message.clone()
-    }
-    if why == "not ported yet" {
-        if read_plain(path) is .Some(d) {
-            s.show_document(d.clone(), path)
-            remember(mut s, path)
-            return
+        .Err(e) => {
+            s.message = "Cannot open ${path}: ${e.message}"
+            false
         }
     }
-    s.message = "Cannot open ${path}: ${why}"
 }
 
 fn State.save_to(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
@@ -142,17 +134,13 @@ pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
         s.message = "${path} already exists. Save again to overwrite it."
         return false
     }
-    let bundle = quire.doc.Bundle {
-        path: if s.origin == "" { path.clone() } else { s.origin.clone() }
-        document: s.doc.clone()
-        reference: s.reference.clone()
-        has_reference: s.has_reference
-    }
+    let bundle = s.bundle_to_save(path)
     let saved = try quire.doc.save(bundle, path)
     match saved {
         .Ok(_) => {
             s.path = path.clone()
-            s.origin = path.clone()
+            s.bundle = bundle.clone()
+            s.bundle.path = path.clone()
             s.saving_as = false
             s.armed = ""
             s.dirty = false

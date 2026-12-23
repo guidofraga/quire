@@ -122,21 +122,48 @@ test "the document is the first argument that no flag takes" {
     assert document_argument(["--frames", "5"]).is_none()
 }
 
-test "save as writes the edit, and never silently overwrites another file" {
-    provide { std.sys.MemFs } {
-        let s = open_state()
-        assert s.write_to("/one.json") && !s.dirty
+const FIXTURE: str = r#"{"format":"quire/1","meta":{"title":"Keep","x-mine":{"a":1}},"settings":{"display":{"decimals":2}},"x-top":[1,2],"regions":[{"id":"a","kind":"math","at":[0,0],"expr":"L := 6 'm","x-flag":true},{"id":"b","kind":"math","at":[0,27],"expr":"L*2","show":"value"},{"id":"c","kind":"mystery","at":[0,54],"payload":{"deep":[1,2,3]}},{"id":"t","kind":"table","at":[0,81],"rows":[["1",{"v":"2","x-note":"n"}]]}]}"#
+
+fn others(d: quire.doc.Document) -> str {
+    let out = ""
+    for r in d.regions {
+        if r.id != "a" { out.push(r.json.encode()) }
+    }
+    for key in ["meta", "settings", "x-top"] {
+        if d.json.get_view(key) is .Some(v) { out.push(v.encode()) }
+    }
+    out
+}
+
+test "open, edit one region, save, reopen: everything else is as it was" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-app")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let folder = std.path.join(dir, "doc.quire")
+        std.sys.Fs.make_dir_all(std.path.join(folder, "assets"))?
+        std.sys.write_text(std.path.join(folder, "document.json"), FIXTURE)?
+        std.sys.write_text(std.path.join(folder, "assets/pic.bin"), "picture")?
+        let s = State.new()
+        assert s.read_from(folder)
+        let before = others(s.doc)
         s.selected = "a"
         s.begin_edit()
         s.type_line(0, "L := 8 'm")
         s.commit()
-        assert s.write_to("/two.json") && s.path == "/two.json"
-        assert !s.write_to("/one.json")
-        assert s.path == "/two.json" && s.message.contains("already exists")
-        let written = try quire.doc.load("/two.json")
-        let .Ok(b) = written else { assert false; return }
-        let text = b.document.to_json()
-        assert text.contains("L := 8 'm") && text.contains("extra")
+        let second = std.path.join(dir, "copy.quire")
+        for target in [folder.clone(), second.clone()] {
+            assert s.write_to(target) && !s.dirty
+            let again = State.new()
+            assert again.read_from(target)
+            assert expr_of(again, "a") == "L := 8 'm"
+            assert others(again.doc) == before
+            assert std.sys.Fs.read_text(std.path.join(target, "assets/pic.bin"))? == "picture"
+            assert std.sys.Fs.read_text(std.path.join(target, "results.json"))?.contains("16")
+        }
+        let third = std.path.join(dir, "other.quire")
+        std.sys.Fs.make_dir_all(third)?
+        assert !s.write_to(third) && s.message.contains("already exists")
     }
 }
 
