@@ -39,9 +39,9 @@ test "parity find: math, solve blocks and tables are searched and replaced as on
 }
 
 test "parity find: shown results are found, and only what was typed is replaced" {
-    let s = find_doc("{\"id\":\"m1\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"M := 123.11 'kN*'m\",\"show\":\"value\",\"display\":{\"unit\":\"kN*m\"}},{\"id\":\"m2\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"V := 330 'kN\"},{\"id\":\"t1\",\"kind\":\"table\",\"at\":[0,80],\"rows\":[[\"120\",\"=SUM(A1:A2)\"],[\"210\",\"x\"]]}")
+    let s = find_doc("{\"id\":\"m1\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"M := 123 'kN*'m + 0.11 'kN*'m\",\"show\":\"value\",\"display\":{\"unit\":\"kN*m\"}},{\"id\":\"m2\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"V := 330 'kN\"},{\"id\":\"t1\",\"kind\":\"table\",\"at\":[0,80],\"rows\":[[\"120\",\"=SUM(A1:A2)\"],[\"210\",\"x\"]]}")
     s.panel.find = "123.11"
-    assert found_ids(hits(s)) == "m1 "
+    assert found_ids(hits(s)) == "m1 " && hits(s).count == 1
     s.panel.find = "kN·m"
     assert found_ids(hits(s)) == "m1 "
     s.panel.find = "330"
