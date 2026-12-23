@@ -83,13 +83,17 @@ pub fn mine_view(s: State, mut v: ui.View<Msg>) {
             let name: str = s.act.templates[i].clone()
             let shapes: str = if i < s.act.template_thumbs.len() { s.act.template_thumbs[i].clone() } else { "" }
             let style = v.style(ui.Style {
+                color: .Some(k.ink)
                 bg: .Some(dlg_tint(s.dark, false))
                 border: .Some(k.border), hover_border: .Some(accent()), border_w: 1.0, radius: 9.0, pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 8.0 }
             })
-            v.row_ix(i, ui.Box { h: .Fixed(58.0), gap: 8.0, align: .Center }) { mut v =>
+            v.row_ix(i, ui.Box { h: .Fixed(81.0), gap: 8.0, align: .Center }) { mut v =>
                 let sheet = v.style(ui.Style { bg: .Some(paper()), border: .Some(k.border), border_w: 0.5, radius: 2.5 })
-                v.stack("sheet", ui.Box { w: .Fixed(40.0), h: .Fixed(57.0), style: sheet }) { mut v =>
-                    v.canvas("c", ui.Size { w: 40.0, h: 57.0 }) { mut c, _ => dlg_paint_thumb(mut c, shapes, 40.0 / 793.7) }
+                v.stack("sheet", ui.Box { w: .Fixed(56.0), h: .Fixed(79.0), style: sheet }) { mut v =>
+                    v.canvas("c", ui.Size { w: 56.0, h: 79.0 }) { mut c, _ =>
+                        c.set_overlay(true)
+                        dlg_paint_thumb(mut c, shapes, 56.0 / 793.7)
+                    }
                 }
                 v.button_box("m-$name", name.clone(), .Fill, .Fixed(34.0), style, .MenuPick("template:$name"))
             }

@@ -1,0 +1,43 @@
+namespace quire.app
+
+const LK_SOURCE: str = "# Loads\n\nSee the list.\n\n| a |\n|---|\n\n```\ncode\n\nmore\n```\n\nA note[^1].\n\n![p](p.png)\n\nThe end.\n\n[^1]: Said."
+
+test "tables, code, footnotes and pictures are locked, the rest is edited" {
+    let spans = locked_spans(LK_SOURCE)
+    let held: Vec<str> = []
+    for l in spans { held.push("${LK_SOURCE[l.from..l.to]}") }
+    assert held == ["| a |\n|---|", "```\ncode\n\nmore\n```", "A note[^1].", "![p](p.png)", "[^1]: Said."].to_vec()
+    assert edits_in_place(LK_SOURCE)
+    for (_, at) in caret_places(LK_SOURCE) {
+        assert !lk_inside(spans, at)
+        if type_at(LK_SOURCE, at, "z") is .Some(next) { assert lk_keeps(LK_SOURCE, next) }
+    }
+    // a text that is nothing but a table is edited as source
+    assert !edits_in_place("| a |\n|---|")
+    // an escaped one is only words
+    assert locked_spans("a \\[^ b").len() == 0
+}
+
+test "typing beside a locked block stores it byte for byte" {
+    let s = State.new()
+    let source = "Before.\n\n| a  |\n|----|"
+    s.show_document(parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"t\",\"kind\":\"text\",\"at\":[40,60],\"text\":\"Before.\\n\\n| a  |\\n|----|\"}]}") ?? empty_document(), "")
+    s.editing = .Some(Editing { id: "t", kind: .Text, lines: ["Before.", "", "| a  |", "|----|"].to_vec(), line: 0 })
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    // at the end of the table: a paragraph of its own
+    tx_update(mut s, .Typed("x"), mut cmds)
+    assert tx_source_of(s) == "${source}\n\nx"
+    // joining it to the table is refused
+    tx_update(mut s, .Back, mut cmds)
+    tx_update(mut s, .Back, mut cmds)
+    assert tx_source_of(s).starts_with("${source}")
+    // so is taking everything
+    tx_update(mut s, .All, mut cmds)
+    tx_update(mut s, .Back, mut cmds)
+    assert tx_source_of(s).contains("| a  |\n|----|")
+}
+
+fn tx_source_of(s: State) -> str {
+    let .Some(ed) = s.editing else { return "" }
+    std.text.join(ed.lines, "\n")
+}

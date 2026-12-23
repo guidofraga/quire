@@ -187,7 +187,9 @@ test "parity maths: a block is a left-aligned column with a rule" {
     let b = pm_box(pm_call("block", [pm_def("x", pm_num("1")), pm_def("y", pm_num("2"))]))
     assert pm_rules(b) == 1
     assert pm_at(b, "𝑥").0 == pm_at(b, "𝑦").0 && pm_at(b, "𝑥").1 < pm_at(b, "𝑦").1
-    assert pm_count(b, "block") == 0
+    let said = ""
+    for r in b.runs { said.push(r.text) }
+    assert !said.contains("block")
 }
 
 test "parity maths: an if with assignments is drawn on rows" {

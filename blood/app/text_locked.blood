@@ -1,0 +1,94 @@
+/// The blocks of a text that are shown but not edited (richtext.ts `data-keep`): a table, a code
+/// block, and a block holding a picture or a footnote. The text around them is edited as shown;
+/// an edit that would change one of them in any byte is not made.
+namespace quire.app
+
+@derive(Copy)
+pub struct Locked { from: u64, to: u64 }
+
+/// The fence a line opens or closes (three or more backticks or tildes), else "".
+fn lk_fence(line: str) -> str {
+    let t: str = "${line.trim()}"
+    if !t.starts_with("```") && !t.starts_with("~~~") { return "" }
+    let n: u64 = 3
+    while n < t.len() && t.byte(n) == t.byte(0) { n += 1 }
+    "${t[..n]}"
+}
+
+/// The locked blocks, as source ranges: runs of lines between blank ones, a fenced block whole.
+pub fn locked_spans(source: str) -> Vec<Locked> {
+    let out: Vec<Locked> = []
+    let at: u64 = 0
+    let from: u64 = 0
+    let to: u64 = 0
+    let open = false
+    let lock = false
+    let fence = ""
+    for line in source.split("\n") {
+        let blank = fence == "" && "${line.trim()}" == ""
+        if blank {
+            if open && lock { out.push(Locked { from, to }) }
+            open = false
+            lock = false
+        } else {
+            if !open { from = at; open = true }
+            to = at + line.len()
+            let mark = lk_fence(line)
+            if fence != "" {
+                if mark.starts_with(fence) { fence = "" }
+            } else if mark != "" {
+                fence = mark.clone()
+                lock = true
+            }
+            let bare = tc_bare(line)
+            if "${line.trim()}".starts_with("|") || bare.contains("![") || bare.contains("[^") { lock = true }
+        }
+        at += line.len() + 1
+    }
+    if open && lock { out.push(Locked { from, to }) }
+    out
+}
+
+/// The source without its locked blocks: what has to be editable for the text to open as shown.
+pub fn lk_rest(source: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    for l in locked_spans(source) {
+        out.push(source[at..l.from])
+        at = l.to
+    }
+    out.push(source[at..])
+    out
+}
+
+/// Whether the caret may not stand at `at`.
+pub fn lk_inside(spans: Vec<Locked>, at: u64) -> bool {
+    for l in spans { if at >= l.from && at <= l.to { return true } }
+    false
+}
+
+/// Whether a locked block ends at `at`: what is typed there starts a paragraph of its own.
+pub fn lk_ends(source: str, at: u64) -> bool {
+    for l in locked_spans(source) { if at == l.to { return true } }
+    false
+}
+
+/// Whether every locked block of `old` is in `next`, byte for byte, with no other.
+pub fn lk_keeps(old: str, next: str) -> bool {
+    let a = locked_spans(old)
+    let b = locked_spans(next)
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if "${old[a[i].from..a[i].to]}" != "${next[b[i].from..b[i].to]}" { return false }
+    }
+    true
+}
+
+/// Where the locked blocks lie in the text as a reader sees it (`shown`), for placing the caret.
+pub fn lk_seen(source: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for l in locked_spans(source) {
+        out.push((shown("${source[..l.from]}").seen.len(), shown("${source[..l.to]}").seen.len()))
+    }
+    out
+}
