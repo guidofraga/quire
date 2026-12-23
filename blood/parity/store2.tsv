@@ -42,7 +42,7 @@ store	fills a page with whole rows, and goes on under the header on the next	ok	
 store	moves a split region on when not even its first rows fit	ok	a split table moves on when its first rows do not fit	
 store	keeps a region shorter than half a page whole, and one without cuts as before	ok	a short or kept table, or one without cuts, stays whole	
 store	places what sits beside a split region on the page of the part it is beside	ok	what is beside a split table goes to the page of its part	
-store	maps document points inside a split region onto its parts	differs		a click on a later page is not mapped back through the pagination shift: on a continuation sheet a new line can land lower or higher than clicked
+store	maps document points inside a split region onto its parts	differs		a click inside a continued table/text now lands where it should (test: a click on a continuation sheet is mapped back into the split region); the other direction (document point to sheet point) has no function here
 store	allows only cuts that leave at least two lines on each side	ok	split text keeps two lines on each side	
 store	moves the break earlier so the next page doesn't start with a lone last line	ok	split text keeps two lines on each side	
 store	moves the whole region on when only one line would fit at the foot of the page	ok	split text keeps two lines on each side	

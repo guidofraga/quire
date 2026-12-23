@@ -446,3 +446,20 @@ test "the page view draws it pulled in without changing the document, and moves 
     let .Some(r) = find_region(s.doc, "far") else { assert false; return }
     assert r.x == drawn - 9.0
 }
+
+test "a click on a continuation sheet is mapped back into the split region" {
+    let g = PageGeom {}
+    let room = p2_room()
+    let items: Vec<Item> = [p2_table(100.0, 80)]
+    let _ = paginate(mut items, g, true)
+    let q = items[0].parts[1]
+    let s = State.new()
+    s.geom = g
+    s.canvas = false
+    s.items = items.clone()
+    // 10 px under the second piece's repeated heading
+    let at = room + (q.page_y - (g.h + SHEET_GAP) - g.top) + 30.0 + 10.0
+    assert std.f64.abs(s.from_flow(at) - (100.0 + q.from + 10.0)) < 0.01
+    s.canvas = true
+    assert s.from_flow(at) == at
+}

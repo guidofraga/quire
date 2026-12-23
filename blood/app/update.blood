@@ -617,7 +617,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
                 s.pages_wanted = 0
                 s.refresh()
             }
-            s.start_line(x, y)
+            s.start_line(x, s.from_flow(y))
             refocus(mut cmds)
         }
         .Autosave(_) | .Window(_) => {}
