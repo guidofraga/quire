@@ -89,7 +89,45 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
 }
 
 /// Where the pages of a document fall: how many, and for each region the pages it starts and ends on.
-pub struct Layout { pages: u64 = 0, regions: Vec<Placement> = [] }
+pub struct Layout { pages: u64 = 0, regions: Vec<Placement> = [], outline: Vec<Mark> = [], links: Vec<Jump> = [] }
+
+/// A bookmark: a heading (numbered when the document numbers them), its sheet (from 0) and how far
+/// down the sheet it lands, in points.
+pub struct Mark { title: str, level: u64, page: u64, top: f64 }
+
+/// A box on a sheet, in points from its top-left corner, that jumps to the region `to`.
+pub struct Jump { page: u64, left: f64, top: f64, width: f64, height: f64, to: str }
+
+/// The document's details, as the PDF's properties show them.
+pub struct Meta { title: str = "", author: str = "", subject: str = "", keywords: str = "", company: str = "", lang: str = "", first_page: u64 = 1 }
+
+pub fn pdf_meta(d: quire.doc.Document, fallback: str) -> Meta {
+    let meta = member(d.json, "meta")
+    let lang = text_of(meta, "lang")
+    let title: str = (quire.service.localized(member(meta, "title"), lang) ?? "").trim().clone()
+    if title.is_empty() { title = fallback.clone() }
+    Meta {
+        title,
+        author: joined(member(meta, "authors")),
+        subject: quire.service.localized(member(meta, "subject"), lang) ?? "",
+        keywords: joined(member(meta, "keywords")),
+        company: text_of(meta, "company"),
+        lang,
+        first_page: start_number(member(d.json, "page")),
+    }
+}
+
+priv fn joined(v: std.json.Value) -> str {
+    if v.as_str() is .Some(one) { return one.clone() }
+    let out: str = ""
+    for i in 0..v.len() {
+        if v.at_view(i) is .Some(x) {
+            if i > 0 { out.push(", ") }
+            out.push(x.as_str() ?? "")
+        }
+    }
+    out
+}
 
 pub struct Placement { id: str, first: u64, last: u64 }
 
@@ -359,7 +397,26 @@ priv fn build(document: quire.doc.Document, report: quire.service.Report, move f
             if part.page < pages { place(it, part, g, mut out[part.page].ops) }
         }
     }
-    write_pdf(out, g.paper_w, g.paper_h, sheet.text.fonts, pictures, fields.title)
+    // bookmarks and link targets land a little above what they point at
+    let targets: Map<str, (u64, f64)> = Map.new()
+    for it in list {
+        if it.parts.is_empty() || it.id.is_empty() { continue }
+        targets.insert(it.id.clone(), (it.parts[0].page, std.f64.max(0.0, g.top + it.parts[0].top - 6.0) * 0.75))
+    }
+    for h in headings {
+        if targets.lookup(h.id) is .Some(at) {
+            // as it reads, without its marks
+            let words: str = plain_words(quire.doc.djot.inlines(h.title))
+            let title: str = if h.number.is_empty() { words } else { "${h.number} $words" }
+            layout.outline.push(Mark { title, level: h.level, page: at.0, top: at.1 })
+        }
+    }
+    for k in 0..out.len() {
+        for op in out[k].ops {
+            if op is .Link { x, y, w, h, to } { layout.links.push(Jump { page: k, left: x * 0.75, top: y * 0.75, width: w * 0.75, height: h * 0.75, to: to.clone() }) }
+        }
+    }
+    write_pdf(out, g.paper_w, g.paper_h, sheet.text.fonts, pictures, pdf_meta(document, file), layout.outline, layout.links, targets)
 }
 
 /// The pictures behind page `k`: over the whole paper, or inside its margins.
@@ -538,7 +595,7 @@ priv fn padded(b: Block) -> Block {
 
 /// One line of a list of contents: mark, label, a dotted leader and the page.
 priv struct Entry {
-    level: u64 = 1, mark: str, color: u32, label: MBox, page: u64, indent: f64 = 0.0 }
+    level: u64 = 1, mark: str, color: u32, label: MBox, page: u64, indent: f64 = 0.0, to: str = "" }
 
 /// Whether a math line is a check, and whether it passes (`mathCheck` in checks.ts).
 priv fn math_check(found: quire.doc.Region, v: quire.service.RegionView) -> Option<bool> {
@@ -571,7 +628,7 @@ priv fn check_cells(s: Sheet, found: quire.doc.Region, v: quire.service.RegionVi
             let row: str = ""
             if i < rows.len() && rows[i].at_view(0) is .Some(x) && x.as_str() is .Some(t) { row = t.clone() }
             if row.is_empty() { row = "row ${i + 1}" }
-            entries.push(Entry { mark: if ok { "✓" } else { "✗" }, color: if ok { GREEN } else { RED }, label: plain(s.text, "$name · $row", size, INK), page })
+            entries.push(Entry { mark: if ok { "✓" } else { "✗" }, color: if ok { GREEN } else { RED }, label: plain(s.text, "$name · $row", size, INK), page, to: found.id.clone() })
         }
     }
 }
@@ -628,13 +685,13 @@ priv fn toc_block(s: Sheet, r: quire.doc.Region, headings: Vec<Heading>, caption
                     let gap = if label.w > 0.0 { 9.0 } else { 0.0 }
                     hcat(mut label, plain(s.text, note, size * 0.92, MUTED), gap)
                 }
-                entries.push(Entry { mark: if ok { "✓" } else { "✗" }, color: if ok { GREEN } else { RED }, label: move label, page })
+                entries.push(Entry { mark: if ok { "✓" } else { "✗" }, color: if ok { GREEN } else { RED }, label: move label, page, to: found.id.clone() })
             }
         }
     } else if of.is_empty() || of == "headings" {
         for h in headings {
-            if h.number.is_empty() && !s.typeset { entries.push(Entry { mark: "", color: INK, label: plain(s.text, h.title, size, INK), page: h.at, indent: (h.level - 1).to_f64() * size * 1.4, level: h.level }) } else {
-                entries.push(Entry { mark: h.number.clone(), color: INK, label: plain(s.text, h.title, size, INK), page: h.at, indent: (h.level - 1).to_f64() * size * 1.4, level: h.level })
+            if h.number.is_empty() && !s.typeset { entries.push(Entry { mark: "", color: INK, label: plain(s.text, h.title, size, INK), page: h.at, indent: (h.level - 1).to_f64() * size * 1.4, level: h.level, to: h.id.clone() }) } else {
+                entries.push(Entry { mark: h.number.clone(), color: INK, label: plain(s.text, h.title, size, INK), page: h.at, indent: (h.level - 1).to_f64() * size * 1.4, level: h.level, to: h.id.clone() })
             }
         }
     } else {
@@ -646,7 +703,7 @@ priv fn toc_block(s: Sheet, r: quire.doc.Region, headings: Vec<Heading>, caption
             let label: str = captions.get(found.id) ?? ""
             let text = caption_of(found, s)
             let all = if label.is_empty() { text } else { "$label $text" }
-            entries.push(Entry { mark: "", color: INK, label: plain(s.text, all, size, INK), page: page_of(list, found.id), level: 1 })
+            entries.push(Entry { mark: "", color: INK, label: plain(s.text, all, size, INK), page: page_of(list, found.id), level: 1, to: found.id.clone() })
         }
     }
     let failing: u64 = 0
@@ -695,6 +752,7 @@ priv fn toc_block(s: Sheet, r: quire.doc.Region, headings: Vec<Heading>, caption
             block.ops.push(Op.Rect { x: dot, y: base - 1.0, w: 1.0, h: 1.0, color: GRID })
             dot += 3.0
         }
+        if !e.to.is_empty() { block.ops.push(Op.Link { x: e.indent, y, w: w - e.indent, h, to: e.to.clone() }) }
         y += h
         block.cuts.push(y)
     }
@@ -704,4 +762,20 @@ priv fn toc_block(s: Sheet, r: quire.doc.Region, headings: Vec<Heading>, caption
     }
     block.h = y
     block
+}
+
+/// The words of inline Djot.
+priv fn plain_words(xs: Vec<quire.doc.djot.Inline>) -> str {
+    let out: str = ""
+    for x in xs {
+        match x {
+            .Text(s) | .Smart(s) | .Code(s) | .Field(s) => out.push(s),
+            .Softbreak | .Hardbreak => out.push(" "),
+            .Emph(k) | .Strong(k) | .Sup(k) | .Sub(k) | .Delete(k) | .Insert(k) | .Mark(k) => out.push(plain_words(k)),
+            .Link { children, .. } | .Span { children, .. } => out.push(plain_words(children)),
+            .Math { tex, .. } => out.push(tex),
+            _ => (),
+        }
+    }
+    out
 }

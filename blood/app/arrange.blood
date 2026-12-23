@@ -408,7 +408,7 @@ pub fn State.apply_changes(mut s: State, changes: Vec<Change>) {
 /// How wide the region is drawn: a formula's own width, not the column left for it.
 fn Item.drawn_width(it: Item) -> f64 {
     if it.kind == "math" && it.input is .Some(e) {
-        let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it), it.substituted.clone())
+        let m = quire.app.math_view.measure_line(line_parts(it, e).0, line_parts(it, e).1, it.symbolic, it.size, names_of(it), line_parts(it, e).2)
         return m.0.to_f64()
     }
     if it.kind == "math" { return 8.0 * it.source.len().to_f64() }

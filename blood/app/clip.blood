@@ -228,6 +228,12 @@ fn clip_into_line(mut s: State, text: str) {
     math_paste(mut s, first.replace("\n", " "))
     if lines.len() == 1 { return }
     let id: str = if s.editing is .Some(ed) { ed.id.clone() } else { s.selected.clone() }
+    // the paste is its own step: the line that was being typed stays when it is undone
+    let taken = std.mem.replace(mut s.editing, .None)
+    if move taken is .Some(ed) {
+        ed.fresh = false
+        s.editing = .Some(move ed)
+    }
     s.commit()
     let steps = s.undo.len()
     let below: Option<(f64, f64)> = .None
@@ -247,5 +253,49 @@ fn clip_new_ids(mut s: State, mut list: Vec<quire.doc.Region>, of: str) {
         list[i].id = id.clone()
         list[i].json = with_member(list[i].json, "id", json_str(id))
         clip_new_ids(mut s, mut list[i].regions, id)
+    }
+}
+
+/// What a region says to other programs, as plain text (`exportRegion`).
+fn act_plain(r: quire.doc.Region) -> str {
+    if r.kind == "math" { return line_source(r) }
+    if r.kind == "text" {
+        let text = member_str(r.json, "text")
+        let seen = tc_piece(text, 0, text.len()).0.trim_end().clone()
+        return if seen == "" { move text } else { move seen }
+    }
+    if r.kind == "table" {
+        let lines: Vec<str> = []
+        for row in table_rows(r.json) {
+            let cells: Vec<str> = []
+            for c in row { cells.push(to_tsv(c)) }
+            lines.push(std.text.join(cells, "\t"))
+        }
+        return std.text.join(lines, "\n")
+    }
+    if r.kind == "choice" {
+        let picked = member_str(r.json, "value")
+        return "${member_str(r.json, "name")} := ${if picked == "" { "?" } else { picked }}"
+    }
+    if r.kind == "solve" {
+        let lines: Vec<str> = []
+        clip_strings(r.json, "guesses", mut lines)
+        lines.push("Given")
+        clip_strings(r.json, "given", mut lines)
+        let find = member_str(r.json, "find")
+        if member_str(r.json, "show") == "value" {
+            let unit = if r.json.get_view("display") is .Some(d) { member_str(d.to_owned(), "unit") } else { "" }
+            find.push(if unit == "" { " =" } else { " = $unit" })
+        }
+        lines.push(move find)
+        return std.text.join(lines, "\n")
+    }
+    member_str(r.json, "title")
+}
+
+fn clip_strings(j: std.json.Value, key: str, mut out: Vec<str>) {
+    let .Some(list) = j.get_view(key) else { return }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(v) { out.push(v.as_str() ?? "") }
     }
 }

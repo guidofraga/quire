@@ -26,3 +26,26 @@ share	say so when what they hold is not a document	fixed	share: a link cut short
 share	stop unpacking past the limit	fixed	share: unpacking stops past the limit	
 share	leave images out, and know when a document has any	fixed	share: images are left out, and a document with any says so	the window now says links leave out images
 share	round-trips every byte value	ok	share: base64url round-trips every byte value	
+TableEditor	keeps non-empty lines, trimmed	fixed	paste: lines pasted into a math line go below it, in one undo step	the lines went into the one line, joined by spaces, before
+pasteClip	drops the paste when another document opens while the images are staged	na		pictures are staged inside the paste itself; no other document can open in between
+clipboard	round-trips regions and their images through JSON and HTML	differs	clipboard: regions and their pictures round-trip through JSON	JSON as the original; the window's clipboard takes no HTML, so another window of the app finds the regions in a session file, and the original web app and this one cannot paste each other's regions
+clipboard	finds the images regions show, in areas too	fixed	clipboard: the pictures regions show are found, in areas too ;; clipboard: a copied area keeps what is in it, pictures go to the document pasted into	a copied or duplicated area lost its contents before; pictures did not follow to another document
+clipboard	reads the bare list earlier versions copied, and ignores anything else	differs	clipboard: the bare list earlier versions copied is read, anything else ignored	the decoder reads it, but regions JSON pasted as plain text from another program is not turned back into regions
+clipboard	turns Djot attributes into styles and drops the app's markup	differs		other programs get plain text only: no formatting
+clipboard	gives math its MathML namespace and the linear text	differs		no HTML on the clipboard: other programs get the linear text, not MathML
+clipboard	writes tables with header cells and alignment	differs		no HTML: cells are copied as tab separated text, quoted as the original
+clipboard	reads rendered text as lines	differs		no HTML: copied text is the visible text of the Djot, formulas as written rather than their results
+clipboard	reads a table copied from a spreadsheet	differs		the HTML flavour is not read; a spreadsheet's tab separated text still makes a table
+clipboard	spreads merged rows and keeps line breaks in cells	differs		the HTML flavour is not read: merged cells come as the text has them
+clipboard	leaves a document with a table in it to the text	differs		the HTML flavour is not read, so there is never a table to tell apart
+clipboard	makes one region per line, math or text by the typing rules	fixed	paste: one region per line, math or text by the typing rules	
+clipboard	keeps plain definitions and evaluations as math	fixed	paste: plain definitions and evaluations stay math	
+clipboard	converts LaTeX lines and display blocks	fixed	paste: LaTeX lines and display blocks are converted ;; paste: cells from a spreadsheet make a table with a header, lines make regions	LaTeX was pasted as is before
+clipboard	leaves linear math alone	fixed	latex: leaves linear math alone	
+clipboard	converts fractions, roots and powers	fixed	latex: converts fractions, roots and powers	
+clipboard	knows Greek letters, subscripts and units	fixed	latex: knows Greek letters, subscripts and units	
+clipboard	reads products, functions and brackets	fixed	latex: reads products, functions and brackets	
+clipboard	converts sums, integrals and derivatives	fixed	latex: converts sums, integrals and derivatives	
+clipboard	converts matrices and strings	fixed	latex: converts matrices and strings	
+clipboard	reads back what Copy as LaTeX writes	fixed	latex: reads back what Copy as LaTeX writes	
+clipboard	exports solve blocks with Given and find lines	differs	clipboard: a solve block is copied with its Given and find lines	the text is the same (it was empty before); no HTML with MathML

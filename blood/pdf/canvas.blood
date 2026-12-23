@@ -16,6 +16,8 @@ pub enum Op {
     /// Cut everything until `Unclip` to a rectangle.
     Clip { x: f64, y: f64, w: f64, h: f64 }
     Unclip
+    /// A box that jumps to the region `to`; it draws nothing.
+    Link { x: f64, y: f64, w: f64, h: f64, to: str }
 }
 
 pub fn moved(o: Op, dx: f64, dy: f64) -> Op {
@@ -30,6 +32,7 @@ pub fn moved(o: Op, dx: f64, dy: f64) -> Op {
         .Image { image, x, y, w, h } => Op.Image { image, x: x + dx, y: y + dy, w, h },
         .Clip { x, y, w, h } => Op.Clip { x: x + dx, y: y + dy, w, h },
         .Unclip => Op.Unclip,
+        .Link { x, y, w, h, to } => Op.Link { x: x + dx, y: y + dy, w, h, to: to.clone() },
     }
 }
 
@@ -64,6 +67,7 @@ pub fn anchor(o: Op) -> f64 {
     match o {
         .Run { y, size, .. } => y - size * 0.3,
         .Rect { y, h, .. } => y + h / 2.0,
+        .Link { y, h, .. } => y + h / 2.0,
         .Path { pts, .. } => {
             if pts.len() < 2 { return 0.0 }
             let lo = pts[1]

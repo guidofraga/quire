@@ -1,0 +1,59 @@
+/// The cases of export.test.ts: what the PDF gets besides its pages.
+namespace quire.app
+
+fn parx_doc(rest: str) -> quire.doc.Document {
+    parse_document("{\"format\":\"quire/1\",$rest}") ?? empty_document()
+}
+
+test "parity export: the details come from the document" {
+    let d = parx_doc("\"meta\":{\"title\":{\"en\":\"Deck check\",\"pt\":\"Verificação\"},\"lang\":\"pt-BR\",\"authors\":[\"A. Engineer\",\"B. Checker\"],\"company\":\"Acme\",\"keywords\":[\"steel\",\"bridge\"]},\"page\":{\"pageNumber\":{\"start\":3}},\"regions\":[]")
+    let m = quire.pdf.pdf_meta(d, "file")
+    assert m.title == "Verificação" && m.author == "A. Engineer, B. Checker" && m.subject == ""
+    assert m.keywords == "steel, bridge" && m.company == "Acme" && m.lang == "pt-BR" && m.first_page == 3
+}
+
+test "parity export: without them, the file's name and page 1" {
+    let m = quire.pdf.pdf_meta(parx_doc("\"regions\":[]"), "beam")
+    assert m.title == "beam" && m.author == "" && m.first_page == 1
+}
+
+fn parx_text(id: str, y: u64, t: str) -> str { "{\"id\":\"$id\",\"kind\":\"text\",\"at\":[0,$y],\"text\":\"$t\"}" }
+
+fn parx_outline(d: quire.doc.Document) -> str fails { quire.pdf.FontError } {
+    let out: str = ""
+    for m in quire.pdf.layout_of(d)?.outline { out.push("${m.title}/${m.level}/${m.page};") }
+    out
+}
+
+fn parx_report(numbering: str) -> quire.doc.Document {
+    let regions = "${parx_text("t", 0, "{.title}\\n# Report")},${parx_text("h1", 36, "# Loads")},${parx_text("p", 72, "Plain text, not a heading.")},${parx_text("h11", 108, "## Dead *load*")},${parx_text("h2", 2000, "# Checks")}"
+    parx_doc("\"styles\":{\"numbering\":{\"headings\":\"$numbering\"}},\"page\":{\"paper\":\"A4\"},\"regions\":[$regions]")
+}
+
+test "parity export: headings with number, level, page and place" {
+    let d = parx_report("1.1")
+    assert parx_outline(d.clone())? == "1 Loads/1/0;1.1 Dead load/2/0;2 Checks/1/2;"
+    let first = quire.pdf.layout_of(d)?.outline[0].top
+    let g = page_geom(parx_report("1.1"))
+    assert std.f64.abs(first - (g.top + 36.0 - 6.0) * 0.75) < 0.01
+}
+
+test "parity export: no numbers when headings are not numbered" {
+    assert parx_outline(parx_report(""))? == "Loads/1/0;Dead load/2/0;Checks/1/2;"
+}
+
+test "parity export: a heading inside a folded area is left out" {
+    let d = parx_doc("\"regions\":[${parx_text("h1", 0, "# Shown")},{\"id\":\"a\",\"kind\":\"area\",\"at\":[0,300],\"height\":200,\"collapsed\":true,\"regions\":[${parx_text("hid", 20, "# Hidden")}]}]")
+    assert parx_outline(d)? == "1 Shown/1/0;"
+}
+
+test "parity export: contents rows and cross-references are links on their sheets" {
+    let d = parx_doc("\"regions\":[{\"id\":\"toc\",\"kind\":\"toc\",\"at\":[0,0],\"of\":\"headings\"},${parx_text("x", 200, "See [](#ref:h1).")},${parx_text("h1", 2000, "# Loads")}]")
+    let l = quire.pdf.layout_of(d)?
+    let rows: u64 = 0
+    for j in l.links {
+        assert j.to == "h1" && j.page == 0 && j.width > 0.0 && j.height > 0.0 && j.left >= 0.0 && j.top > 0.0
+        rows += 1
+    }
+    assert rows >= 2
+}
