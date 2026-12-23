@@ -18,7 +18,7 @@ fn dlg_keys(s: State, mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }
     if s.dlg.open != "" {
         v.key(ui.KeyIn.Escape, none, .Dlg(.Close))
-        if s.dlg.open == "save" || s.dlg.open == "open" { v.key(ui.KeyIn.Enter, none, .Dlg(.Accept)) }
+        if s.dlg.open == "save" || s.dlg.open == "open" || s.dlg.open == "image" { v.key(ui.KeyIn.Enter, none, .Dlg(.Accept)) }
     } else if s.palette {
         v.key(ui.KeyIn.Escape, none, .Dlg(.Close))
         v.key(ui.KeyIn.Up, none, .Dlg(.Up))
@@ -62,7 +62,9 @@ fn dlg_list(mut s: State, dir: str) needs { std.sys.Fs } {
     try {
         for e in std.sys.Fs.list(dir)? {
             if e.name.starts_with(".") { continue }
-            if dlg_is_document(e.name) { files.push((e.name.clone(), false)) }
+            if e.kind == .File && s.dlg.open == "image" {
+                if quire.service.files.is_image(e.name) { files.push((e.name.clone(), false)) }
+            } else if dlg_is_document(e.name) && s.dlg.open != "image" { files.push((e.name.clone(), false)) }
             else if e.kind != .File { folders.push((e.name.clone(), true)) }
         }
     } catch { std.sys.IoError { .. } => { s.dlg.error = "unread" } }
@@ -87,6 +89,37 @@ fn dlg_browse_here(mut s: State, save: bool) needs { std.sys.Env, std.sys.Fs } {
     dlg_list(mut s, dir)
 }
 
+/// The in-app browser over pictures.
+fn dlg_browse_image(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    let dir: str = if s.path != "" { dlg_folder(s.path) } else { std.sys.Env.var("HOME") ?? "/" }
+    s.dlg.open = "image"
+    s.dlg.name = ""
+    dlg_list(mut s, dir)
+}
+
+/// The chosen picture joins the document's assets and goes where it was wanted
+/// (actions.ts `pickAsset`, `addBackground`), then the dialog it was asked from returns.
+fn dlg_take_image(mut s: State, path: str) needs { std.sys.Fs } {
+    s.dlg.open = s.dlg.back.clone()
+    let at: str = s.dlg.image_for.clone()
+    try {
+        let src = s.staged.stage_file(path)?
+        let quoted = json_str(src).encode()
+        if at == "page.backgrounds" {
+            let old = dlg_doc(s, at)
+            let list = "["
+            for i in 0..old.len() {
+                let .Some(b) = old.at_view(i) else { continue }
+                list.push("${b.to_owned().encode()},")
+            }
+            list.push("{\"pages\":\"1\",\"src\":$quoted,\"fit\":\"margins\"}]")
+            put_field(mut s, "|$at|j", list)
+        } else {
+            put_field(mut s, "|$at|j", "{\"src\":$quoted}")
+        }
+    } catch { quire.doc.DocError { message } => { s.message = message.clone() } }
+}
+
 fn dlg_folder(path: str) -> str { std.path.parent(path) catch { std.NotFound { .. } => "." } }
 
 fn dlg_save_to(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) {
@@ -106,6 +139,10 @@ fn dlg_accept(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
             s.dlg.open = ""
             cmds.send(.Open(path))
         } else { dlg_list(mut s, path) }
+        return
+    }
+    if s.dlg.open == "image" {
+        if quire.service.files.is_image(path) { dlg_take_image(mut s, path) } else { dlg_list(mut s, path) }
         return
     }
     if !path.ends_with(".quire") && !path.ends_with(".quirez") && !path.ends_with(".json") { path.push(".quire") }
@@ -158,6 +195,7 @@ pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>)
     match msg {
         .Close => {
             if s.dlg.confirm != "" { s.dlg.confirm = "" }
+            else if s.dlg.open == "image" { s.dlg.open = s.dlg.back.clone() }
             else {
                 // a field still being typed into keeps what was typed
                 dlg_commit_draft(mut s)
@@ -199,8 +237,17 @@ pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>)
             if i == 0 { cmds.send(.Dlg(.Defaults)) }
         }
         .Open(path) => {
-            s.dlg.open = ""
-            cmds.send(.Open(path.clone()))
+            if s.dlg.open == "image" { dlg_take_image(mut s, path.clone()) }
+            else {
+                s.dlg.open = ""
+                cmds.send(.Open(path.clone()))
+            }
+        }
+        .Image(target) => {
+            s.dlg.image_for = target.clone()
+            s.dlg.back = s.dlg.open.clone()
+            s.dlg.select = ""
+            if !portal_request(mut s, "doc_image") { dlg_browse_image(mut s) }
         }
         .Dir(name) => dlg_list(mut s, dlg_join(s.dlg.dir, name))
         .Parent => dlg_list(mut s, dlg_folder(s.dlg.dir))

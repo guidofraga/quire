@@ -240,6 +240,8 @@ fn mip_lists(mut s: State, typing: bool, asked: bool) {
     let .Some(e) = s.math.editor else { return }
     let lang = s.dlg.lang
     if mip_command(e.clone()) is .Some(row) {
+        // the setting "LaTeX shortcuts" (MathInPlace.tsx)
+        if !dlg_on(s, "latex") { s.math.list = .None; return }
         let typed = e.tree().row_text(row)
         let rows = if typed.is_empty() { quire.app.completion.popular_rows(lang) }
             else { quire.app.completion.symbol_rows(lang, quire.mathedit.completions(typed, 8)) }

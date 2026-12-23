@@ -1,0 +1,80 @@
+/// Your own templates (quire-service templates.rs): `.quirez` files in the data folder.
+namespace quire.app
+
+fn mine_dir() -> str needs { std.sys.Env } {
+    let base: str = std.sys.Env.var("XDG_DATA_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.local/share"
+    "$base/quire/templates"
+}
+
+/// Yours by name, as the templates window lists them.
+pub fn State.list_templates(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    let dir = mine_dir()
+    let names: Vec<str> = []
+    try {
+        for e in std.sys.Fs.list(dir)? {
+            if e.name.ends_with(".quirez") { names.push(e.name[..e.name.len() - 7].clone()) }
+        }
+    } catch {
+        // no folder yet: no templates of your own
+        std.sys.IoError { .. } => {}
+    }
+    names.sort()
+    s.act.templates = names
+}
+
+fn mine_name(name: str) -> str {
+    let clean = name.trim().clone()
+    for bad in ["/", "\\", ":", "*", "?", "\"", "<", ">", "|", "\n", "\t"] { clean = clean.replace(bad, "-") }
+    let a = 0u64
+    let b = clean.len()
+    while a < b && (clean.byte(a) == '.' || clean.byte(a) == ' ') { a += 1 }
+    while b > a && (clean.byte(b - 1) == '.' || clean.byte(b - 1) == ' ') { b -= 1 }
+    clean[a..b].clone()
+}
+
+/// Saves the document as your template `name`, replacing one of the same name.
+pub fn State.save_template(mut s: State, name: str) needs { std.sys.Env, std.sys.Fs } {
+    let clean = mine_name(name)
+    if clean == "" { s.message = "a template needs a name"; return }
+    let dir = mine_dir()
+    let path = "$dir/$clean.quirez"
+    let bundle = s.bundle_to_save(path)
+    if bundle.document.json.get_view("meta") is .Some(view) {
+        let meta = view.to_owned()
+        bundle.document.json = with_member(bundle.document.json, "meta", without_member(meta, "id")) }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        let _ = quire.service.files.save_checked(bundle, path, .None, s.staged)?
+        s.message = act_say(s, "Saved the template $clean", "Modelo salvo: $clean", "Plantilla guardada: $clean")
+        s.list_templates()
+    } catch {
+        quire.doc.DocError { message } => { s.message = message.clone() }
+        std.sys.IoError { .. } => { s.message = act_say(s, "Cannot write $path", "Não foi possível gravar $path", "No se puede escribir $path") }
+    }
+}
+
+/// A new document from your template: its pictures come along, its file does not.
+pub fn State.open_template(mut s: State, name: str) needs { std.sys.Env, std.sys.Fs } {
+    let path = "${mine_dir()}/${mine_name(name)}.quirez"
+    if s.read_from(path) {
+        s.path = ""
+        s.stamp = .None
+        s.message = ""
+    }
+}
+
+/// The "yours" row of the templates window.
+pub fn mine_view(s: State, mut v: ui.View<Msg>) {
+    if s.act.templates.len() == 0 { return }
+    let k = control_ink(s.dark)
+    v.col("mine", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 8.0 }, gap: 6.0 }) { mut v =>
+        chrome_line(mut v, "t", act_say(s, "YOURS", "SEUS", "SUYAS"), 11.0, ui.FACE_SEMIBOLD, k.muted, 15.0)
+        for name in s.act.templates {
+            let style = v.style(ui.Style {
+                bg: .Some(dlg_tint(s.dark, false))
+                border: .Some(k.border), hover_border: .Some(accent()), border_w: 1.0, radius: 9.0, pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 8.0 }
+            })
+            v.button_box("m-$name", name.clone(), .Fill, .Fixed(34.0), style, .MenuPick("template:$name"))
+        }
+    }
+}
