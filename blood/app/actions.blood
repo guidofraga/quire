@@ -336,6 +336,48 @@ priv fn act_next_error(mut s: State) {
     s.message = act_say(s, "No errors", "Nenhum erro", "No hay errores")
 }
 
+// How a result shows
+
+priv fn act_display(s: State) -> std.json.Value {
+    let d: std.json.Value = json_of("{}")
+    if act_region(s) is .Some(r) { if r.json.get_view("display") is .Some(v) { d = v.to_owned() } }
+    d
+}
+
+priv fn act_decimals(mut s: State, more: bool) {
+    if act_region(s) is .None { let _ = act_select_first(mut s); return }
+    let now = if act_display(s).get_view("decimals") is .Some(v) { std.num.parse_u64(v.to_owned().encode()) ?? 4u64 } else { 4u64 }
+    let next = if more { std.num.min<u64>(now + 1, 17) } else if now > 0 { now - 1 } else { 0 }
+    s.set_display("decimals", "$next", true)
+}
+
+priv const ACT_MODES: [str; 5] = ["formula-result", "formula", "result", "name-result", "substituted"]
+
+priv fn act_mode(mut s: State, mode: str) {
+    if act_region(s) is .None { let _ = act_select_first(mut s); return }
+    if mode == "next" {
+        let now = member_str(act_display(s), "mode")
+        let at: u64 = 0
+        for i in 0..5u64 { if ACT_MODES[i] == now { at = i } }
+        act_mode(mut s, ACT_MODES[(at + 1) % 5])
+        return
+    }
+    s.set_display("mode", if mode == "formula-result" { "" } else { mode }, false)
+}
+
+/// A reference to the region that is selected, or a result field for the name it defines.
+priv fn act_insert_ref(mut s: State, result: bool) {
+    s.commit()
+    let .Some(r) = act_region(s) else { let _ = act_select_first(mut s); return }
+    let name = act_defined(s)
+    if result {
+        if name == "" { s.message = act_say(s, "Select a definition first", "Selecione uma definição primeiro", "Seleccione una definición primero"); return }
+        act_add(mut s, "text", "\"text\":${json_str("$name = {= $name}").encode()}")
+    } else {
+        act_add(mut s, "text", "\"text\":${json_str("[](#ref:${r.id})").encode()}")
+    }
+}
+
 // Questions
 
 /// Opens the question box for `cmd` with `answer` filled in.
@@ -569,7 +611,10 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "region_properties" | "edit_plot" => { s.inspector = true }
         "toggle_inspector" => cmds.send(.ToggleInspector)
         "toggle_sidebar" => cmds.send(.ToggleOutline)
-        "find" | "find_replace" => { s.outline = true }
+        "find" => cmds.send(.Panel(.FindOpen(false)))
+        "find_replace" => cmds.send(.Panel(.FindOpen(true)))
+        "search_notebook" => cmds.send(.Panel(.SearchNotes))
+        "new_section" => cmds.send(.Panel(.NewSection))
         // inserting
         "insert_math" => cmds.send(.Insert(.Math))
         "insert_text" => cmds.send(.Insert(.Text))
@@ -628,7 +673,39 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "zoom_reset" => act_zoom(mut s, 1.0)
         // the page is A4 wide (794 px) or tall (1123 px) in an 1280 × 820 window
         "fit_page" | "zoom_fit_page" => act_zoom(mut s, (820.0 - 85.0) / 1123.0)
-        "zoom_fit_width" => act_zoom(mut s, (1280.0 - 48.0) / 794.0)
+        "more_decimals" => act_decimals(mut s, true)
+        "fewer_decimals" => act_decimals(mut s, false)
+        "display_formula_result" => act_mode(mut s, "formula-result")
+        "display_formula" => act_mode(mut s, "formula")
+        "display_result" => act_mode(mut s, "result")
+        "display_name_result" => act_mode(mut s, "name-result")
+        "display_substituted" => act_mode(mut s, "substituted")
+        "display_next" => act_mode(mut s, "next")
+        "note_right" => { if act_region(s) is .Some(r) { act_store(mut s, r, without_member(r.json, "notePosition")) } }
+        "note_left" => act_set(mut s, "notePosition", json_str("left"))
+        "note_above" => act_set(mut s, "notePosition", json_str("above"))
+        "note_below" => act_set(mut s, "notePosition", json_str("below"))
+        "copy_result" => {
+            let shown = if s.item_index(s.selected) is .Some(i) { s.items[i].shown.clone() } else { "" }
+            if shown == "" { s.message = act_say(s, "There is no result to copy", "Não há resultado para copiar", "No hay resultado que copiar") }
+            else {
+                s.act.clip_text = shown.clone()
+                s.act.clip_out = true
+            }
+        }
+        "insert_ref" => act_insert_ref(mut s, false)
+        "insert_result_field" => act_insert_ref(mut s, true)
+        "copy_image" => {
+            s.message = act_say(s, "The clipboard here holds text only. Export the document to get the picture.",
+                "A área de transferência aqui só aceita texto. Exporte o documento para obter a imagem.",
+                "El portapapeles aquí solo admite texto. Exporte el documento para obtener la imagen.")
+        }
+        "arrange_left" | "arrange_hcenter" | "arrange_top" | "distribute_x" | "distribute_y" => {
+            s.message = act_say(s, "Arranging needs several regions selected, and this version selects one at a time",
+                "Organizar precisa de várias regiões selecionadas, e esta versão seleciona uma por vez",
+                "Organizar necesita varias regiones seleccionadas, y esta versión selecciona una a la vez")
+        }
+        "fit_width" | "zoom_fit_width" => act_zoom(mut s, (1280.0 - 48.0) / 794.0)
         "next_error" => act_next_error(mut s)
         _ => {
             if cmd.starts_with("zoom_") { act_zoom(mut s, (std.num.parse_f64(cmd[5..]) catch { std.Malformed { .. } => 100.0 }) / 100.0) }
@@ -650,7 +727,6 @@ pub fn action_keys(s: State, mut v: ui.View<Msg>) {
     let alt = ui.Mods { cmd: true, opt: true }
     v.key(ui.KeyIn.Char { ch: 'e' }, cmd, .MenuPick("export_pdf"))
     v.key(ui.KeyIn.Char { ch: 'p' }, cmd, .MenuPick("print"))
-    v.key(ui.KeyIn.Char { ch: 'f' }, cmd, .MenuPick("find"))
     v.key(ui.KeyIn.Char { ch: '\'' }, cmd, .MenuPick("next_error"))
     v.key(ui.KeyIn.Char { ch: '0' }, cmd, .MenuPick("zoom_reset"))
     v.key(ui.KeyIn.Char { ch: 'i' }, shift, .MenuPick("insert_image"))
@@ -665,6 +741,8 @@ pub fn action_keys(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 'v' }, cmd, .MenuPick("paste"))
     }
 }
+
+pub fn ask_field_id() -> ui.Id { ui.key("app").child("ask").child("at").child("card").child("answer") }
 
 /// The box that asks for a file name or a value.
 pub fn ask_view(s: State, mut v: ui.View<Msg>, p: Palette) {

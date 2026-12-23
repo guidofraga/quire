@@ -240,7 +240,11 @@ fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env
     s.menu = ""
     if cmd.starts_with("snippet:") { insert_snippet(mut s, cmd[8..], mut cmds) }
     else if cmd.starts_with("reveal:") { s.selected = cmd[7..].clone() }
-    else { run_action(mut s, cmd, mut cmds) }
+    else {
+        run_action(mut s, cmd, mut cmds)
+        // the question box takes the keys as soon as it is there
+        if s.act.ask != "" && !cmd.starts_with("ask-") { refocus(mut cmds) }
+    }
 }
 
 /// A gallery pick: at the end of the line of math being typed, or of the selected math.
@@ -454,6 +458,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         .Dlg(m) => {
             let before = s.dlg.lang
             update_dialogs(mut s, m.clone(), mut cmds)
+            s.panel.lang = s.dlg.lang
             if quire.i18n.Lang.tag(s.dlg.lang) != quire.i18n.Lang.tag(before) && !s.private_run { save_language(s.dlg.lang) }
         }
         .Panel(m) => panel_update(mut s, m.clone(), mut cmds)
@@ -467,7 +472,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             s.selected = id.clone()
             s.menu = "context-menu"
         }
-        .Refocus => cmds.focus(if s.saving_as { path_field_id(s) } else { editor_id(s) ?? region_id(s) })
+        .Refocus => cmds.focus(if s.act.ask != "" { ask_field_id() } else if s.saving_as { path_field_id(s) } else { editor_id(s) ?? region_id(s) })
         .Quit => {
             s.commit()
             if s.may_discard("quit") { cmds.quit() }

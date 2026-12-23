@@ -53,7 +53,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
             if a == "--dark" { s.dark = true }
         }
         // the pictures are in English; a person gets their own language
-        if !s.private_run { s.dlg.lang = load_language() }
+        if !s.private_run {
+            s.dlg.lang = load_language()
+            s.panel.lang = s.dlg.lang
+        }
         if document_argument(args) is .Some(path) { s.open(path) }
         for i in 0..args.len() {
             if args[i] == "--show" && i + 1 < args.len() { s.show(args[i + 1]) }
