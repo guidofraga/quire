@@ -179,7 +179,8 @@ fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// Opens a `.quire` folder, a `.quirez` file or a `document.json`.
-pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
+pub fn State.open(mut s: State, asked: str) needs { std.sys.Env, std.sys.Fs } {
+    let path = document_path(asked)
     if open_folder(mut s, path) || s.read_from(path) { remember(mut s, path) }
 }
 
@@ -400,6 +401,8 @@ fn discard_and_go(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std
     else if what.starts_with("open ") { apply(mut s, .Open(what[5..].clone()), mut cmds) }
     else if what.starts_with("mine ") { s.open_template(what[5..].clone()) }
     else if what.starts_with("new ") { apply(mut s, .New(what[4..].parse_u64() ?? 0), mut cmds) }
+    // a link pasted over unsaved work
+    else if what.starts_with("paste-text:") { paste_text(mut s, what[11..]) }
     s.armed = ""
 }
 
@@ -611,6 +614,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             refocus(mut cmds)
         }
         .PageClick { x, y } => {
+            // the line waiting to be typed does not count as content of its page
+            s.commit()
             s.group = []
             // an added page goes when the insertion point leaves it
             if s.pages_wanted > 0 && s.kept_pages(.Some(s.from_flow(y))) != s.pages_wanted {

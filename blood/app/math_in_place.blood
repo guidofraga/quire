@@ -19,6 +19,9 @@ pub struct MathSession {
     x: f32 = 0.0
     y: f32 = 0.0
     dragging: bool = false
+    /// What a screen reader is told (math_place.blood), and the slot it was last said for.
+    said: str = ""
+    said_key: str = ""
 }
 
 @derive(Eq) pub enum MathMsg {
@@ -576,7 +579,12 @@ fn mip_press_key(mut s: State, k: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
     match k {
         .Enter => {
             s.math.list = .None
-            if command { s.next_line(); math_settle(mut s) } else { mip_key(mut s, .Enter, false, false, mut cmds) }
+            if command && s.on_empty_line() {
+                // at the insertion point Ctrl+Enter is a page break, not another line
+                s.insert_page_break()
+                math_settle(mut s)
+                refocus(mut cmds)
+            } else if command { s.next_line(); math_settle(mut s) } else { mip_key(mut s, .Enter, false, false, mut cmds) }
         }
         .Escape => {
             let id = s.math.id.clone()
@@ -660,6 +668,7 @@ fn mip_result(mut s: State, n: u64) {
 
 pub fn math_update(mut s: State, move msg: MathMsg, mut cmds: ui.Cmds<Msg>) {
     let typed = s.typed
+    let keyed = msg is .Key { .. } || msg is .Text { .. }
     match msg {
         .Key { key, mods, x, y } => {
             if mip_offering(s) && key is .Tab {
@@ -747,6 +756,7 @@ pub fn math_update(mut s: State, move msg: MathMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .RenameDismiss => s.math.rename = .None
     }
+    mip_say(mut s, keyed)
     // the result follows once typing pauses
     if s.typed != typed { cmds.after(std.time.millis(DEBOUNCE_MS), .Tick(s.typed)) }
 }
@@ -766,6 +776,26 @@ pub fn math_editor_inset(s: State, item: Item) -> ui.Insets {
     let x = ((s.geom.left + item.x) * s.zoom).to_f32() - MIP_RING
     let y = (item.page_y * s.zoom).to_f32() - MIP_RING - 1.0
     inset(std.f32.max(x, 0.0), std.f32.max(y, 0.0))
+}
+
+/// The words for where the caret went, or for what the key just pressed deleted.
+fn mip_say(mut s: State, keyed: bool) {
+    if mip_line(s).is_none() {
+        s.math.said = ""
+        s.math.said_key = ""
+        return
+    }
+    let .Some(e) = s.math.editor else { return }
+    let lang = s.dlg.lang
+    let names = mip_names(s)
+    let place = place_words(lang, e.clone(), names.clone())
+    let key = if place is .Some(p) { "${s.math.id}:${p.key}" } else { "" }
+    if keyed && e.effect() is .Deleted(gone) {
+        s.math.said = deleted_words(lang, gone.clone(), names)
+    } else if key != s.math.said_key {
+        s.math.said = if place is .Some(p) { p.words.clone() } else { "" }
+    }
+    s.math.said_key = key
 }
 
 /// The formula's own ⌘ shortcuts; the rest (save, palette) stay the window's.
@@ -792,6 +822,7 @@ pub fn math_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
             if ed.preview_error != "" { text_in(mut v, "error", ed.preview_error.clone(), (11.0 * s.zoom).to_f32(), 0, page_muted()) }
         }
     }
+    v.describe(0u8, s.math.said)
     let dragging = s.math.dragging
     v.on_input { move ev =>
         let x = ev.rect.x

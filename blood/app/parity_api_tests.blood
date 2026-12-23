@@ -1,0 +1,9 @@
+/// The cases of app/src/api.test.ts.
+namespace quire.app
+
+test "parity api: a document.json inside a .quire folder is the folder" {
+    assert document_path("/Users/a/Beam.quire/document.json") == "/Users/a/Beam.quire"
+    assert document_path("C:\\Calc\\Beam.quire\\document.json") == "C:\\Calc\\Beam.quire"
+    assert document_path("/Users/a/Downloads/document.json") == "/Users/a/Downloads/document.json"
+    assert document_path("/Users/a/Beam.quirez") == "/Users/a/Beam.quirez"
+}

@@ -31,3 +31,11 @@ fn beside_open(s: State, section: bool) -> (str, Option<u64>) {
     }
     (dir.clone(), .None)
 }
+
+/// `document.json` inside a `.quire` folder is that folder (app/src/api.ts `documentPath`).
+fn document_path(path: str) -> str {
+    for tail in [".quire/document.json", ".quire\\document.json"] {
+        if path.ends_with(tail) { return path[0..path.len() - 14].clone() }
+    }
+    path.clone()
+}

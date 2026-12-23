@@ -782,7 +782,17 @@ fn hits(s: State) -> Hits {
                 here += occurrences(seen, s.panel.find, s.panel.match_case, s.panel.whole_word).len()
             }
             // a result shown on the page is found, though never replaced
-            if item.show { here += occurrences(item.shown, s.panel.find, s.panel.match_case, s.panel.whole_word).len() }
+            if item.show || item.kind == "solve" { here += occurrences(quire.app.completion.pretty_value(item.shown), s.panel.find, s.panel.match_case, s.panel.whole_word).len() }
+            // and what a table's formulas work out
+            for y in 0..item.cells.len() {
+                for x in 0..item.cells[y].len() {
+                    let cell = "rows.$y.$x"
+                    let typed: str = member_at(r.json, if value_at(r.json, cell).is_object() { "$cell.v" } else { cell.clone() })
+                    if typed.starts_with("=") && item.cells[y][x].shown is .Some(t) {
+                        here += occurrences(quire.app.completion.pretty_value(t), s.panel.find, s.panel.match_case, s.panel.whole_word).len()
+                    }
+                }
+            }
             if here > 0 {
                 ids.push(item.id.clone())
                 count += here

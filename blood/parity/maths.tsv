@@ -27,19 +27,19 @@ mathTree.engine	typing a formula with brackets around random parts of it builds 
 mathTree.engine	a formula edited in place is drawn exactly as the view draws it, when the edit starts and ends	fixed	parity maths: a formula edited in place is drawn as the view draws it	a prefix sign had 0.4 px extra each side; box size compared for 19 formulas, not the repository corpus
 mathTree.engine	inline math is drawn in place exactly as the text draws it, with its result or without, opened and left	differs		a formula inside a line of text is not edited in place (its source is edited in the text), so there is no drawing to compare
 mathTree.engine	inline math in the documents' text survives the editor	ok	inline math in the documents' text survives the editor	
-mathTree.engine	text typed at a line's start that Djot would read as block syntax comes back as typed	differs		typing '- ', '1. ' or '# ' at a line's start in a text makes a list or heading; the original keeps the characters
+mathTree.engine	text typed at a line's start that Djot would read as block syntax comes back as typed	differs		typed at a line's start, these do not stay as typed: - x, -, +, * x, 1. x, 12., - - -, # x, ## x, > x, | x |, - [ ] x, -- x (become block syntax or typography); ***, |---|, [^1]: x, ```, ``` js, 1.x, +x (a character is refused)
 mathTree.engine	random keys across text and inline formulas always leave Djot the engine reads as the paragraphs say	differs		formulas in text are edited as source, not in place; no equivalent random test
 mathTree.engine	every prefix of a line typed previews as the engine previews that text	ok	every prefix of a line typed previews as the engine previews that text	
 mathTree.engine	random typing never breaks, and the engine reads what the editor drew	ok	random typing never breaks, and the engine reads what the editor drew	
 mathTree.engine	every program in the repository typed as written (keywords and Enter) is stored as its text	ok	every program in the repository typed as written is stored as its text	
 mathTree.engine	random typing in programs never breaks, and the engine reads what the editor drew	ok	random typing in programs never breaks, and the engine reads what the editor drew	
-mathPlace	a fraction's slots, with the fraction read out	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
-mathPlace	scripts, roots and the main line	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
-mathPlace	a long structure is not read out: where the caret is comes first	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
-mathPlace	the branches of an if, a block's lines, a loop's parts	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
-mathPlace	the key changes only when the caret goes to another slot, not as it is typed into	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
-mathPlace	characters, structures, lines and branches	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
-mathPlace	Spanish and Portuguese	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
+mathPlace	a fraction's slots, with the fraction read out	fixed	parity maths: place words for a fraction's slots, with the fraction read out ;; parity maths: the formula being edited says where the caret is	the words are the original's, set as the edited formula's value text; vendor/ui has no live announcement for the app, and no screen reader was tried
+mathPlace	scripts, roots and the main line	fixed	parity maths: place words for scripts, roots and the main line	the words are the original's, set as the edited formula's value text; vendor/ui has no live announcement for the app, and no screen reader was tried
+mathPlace	a long structure is not read out: where the caret is comes first	fixed	parity maths: a long structure is not read out	the words are the original's, set as the edited formula's value text; vendor/ui has no live announcement for the app, and no screen reader was tried
+mathPlace	the branches of an if, a block's lines, a loop's parts	fixed	parity maths: place words for the branches of an if, a block's lines, a loop's parts	the words are the original's, set as the edited formula's value text; vendor/ui has no live announcement for the app, and no screen reader was tried
+mathPlace	the key changes only when the caret goes to another slot, not as it is typed into	fixed	parity maths: the place key changes only when the caret goes to another slot	the words are the original's, set as the edited formula's value text; vendor/ui has no live announcement for the app, and no screen reader was tried
+mathPlace	characters, structures, lines and branches	fixed	parity maths: what a key deleted, in words	the words are the original's, set as the edited formula's value text; vendor/ui has no live announcement for the app, and no screen reader was tried
+mathPlace	Spanish and Portuguese	fixed	parity maths: place words in Spanish and Portuguese	the words are the original's, set as the edited formula's value text; vendor/ui has no live announcement for the app, and no screen reader was tried
 math	draws a block as a left-aligned column with a rule	ok	parity maths: a block is a left-aligned column with a rule	
 math	draws an if with assignments as if, indented body, else, indented body	fixed	parity maths: an if with assignments is drawn on rows	an if whose branches assign was drawn on one line
 math	draws a two-argument if without else	fixed	parity maths: a two-argument if has no else	an if whose branches assign was drawn on one line
@@ -52,9 +52,9 @@ math	draws a sys as its elements under a brace, without rows and cols	ok	parity 
 math	puts the header beside a program, centred on it, for every kind	ok	parity maths: the header stands beside a program, centred on it	
 math	draws the rule down every program's lines: blocks, ifs on rows, loops	ok	parity maths: a rule runs down every program's lines	
 math	nests blocks	ok	parity maths: blocks nest	
-math	reads a block as first, then	differs		formulas are not read aloud to a screen reader (speech.ts is not ported to the math views)
-math	reads an if with its else	differs		formulas are not read aloud to a screen reader (speech.ts is not ported to the math views)
-math	reads loops and systems	differs		formulas are not read aloud to a screen reader (speech.ts is not ported to the math views)
+math	reads a block as first, then	ok	parity maths: a block is read as first, then	
+math	reads an if with its else	ok	parity maths: an if is read with its else	
+math	reads loops and systems	ok	parity maths: loops and systems are read	
 math	a formula that fails to draw doesn't draw the next one's names as units	na		drawing takes the names as arguments and cannot throw: there is no shared state to leave behind
 brackets	tells grouping brackets from a call's and an index's	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed
 brackets	finds the pair next to the caret, else the innermost one around it	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed
@@ -83,12 +83,12 @@ latex	does not leak units into the next call	ok	parity maths: latex does not lea
 latex	finds a symbol by its LaTeX name	ok	parity maths: symbols are found by their LaTeX name	
 latex	puts the exact match first, then shorter names	ok	parity maths: symbols put the exact match first, then shorter names	
 latex	matches case-insensitively after case-sensitive matches	ok	parity maths: symbols match any case after the same case	
-latex	respects the limit	ok	parity maths: symbols respect the limit	the limit does not count the commands, which come first
+latex	respects the limit	fixed	parity maths: symbols respect the limit	without a place the commands were still listed
 latex	lists commands only where they apply	differs		typing \ in a text shows no list, so \math and \ref are not there; in a formula \te offers to_text as in the original
-latex	tells templates from plain symbols	ok	the list under a backslash: the exact name first ;; parity maths: symbols are found by their LaTeX name	
+latex	tells templates from plain symbols	ok	parity maths: a structure goes in as a template, a plain symbol as its character	
 rename	reads what a line defines	fixed	parity maths: rename reads what a line defines ;; parity maths: a named table is renamed from the menu ;; parity maths: Rename Variable from the menu rewrites the definition however it is written	Rename Variable… was missing for named tables and choices and, with ≔, ≡ or leading spaces, refused or renamed only the uses
 rename	offers the new name to the uses, and the whole change is one undo step	fixed	parity maths: rename offers the new name to the uses, and the whole change is one undo step	one undo used to leave the new definition with the old uses
 rename	asks nothing when the name stays, or it is another kind of definition	ok	parity maths: rename asks nothing when the name stays or the kind changes	
-rename	drops an answer that comes after more typing	na		the engine answers at once: no answer can arrive after more typing
+rename	drops an answer that comes after more typing	ok	parity maths: going on working drops the offer and leaves the uses	
 rename	writes only over what the engine read	ok	parity maths: rename writes over what the document says now	the edits are computed from the current document when accepted, so none is stale
-rename	does nothing with a name that is taken	ok	parity maths: rename does nothing with a name that is taken	
+rename	does nothing with a name that is taken	ok	parity maths: rename does nothing with a name that is taken	from the menu a message says the name is in use (not the original's field with Show)

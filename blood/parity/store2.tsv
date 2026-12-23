@@ -3,9 +3,9 @@ store	leaves the band alone while something beside still covers it	ok	a band sta
 store	closes only the part of the band nothing beside covers	fixed	only the part of a band nothing covers closes	original numbers on empty_bands; on the document heights are the app's own (~20px), not the test's numbers
 store	closes the band of several regions deleted together, in page view too	fixed	the bands of regions deleted together close, and one undo brings them back	heights are the app's own (~20px), not the test's numbers
 store	doesn't move regions inside an area when one of them goes	ok	deleting inside an area moves nothing else	
-store	stops at the nearest region to the right on the same rows	differs		error messages under a region are not wrapped to the room left beside the neighbour; a long one runs into it
-store	has the printable width when nothing is beside it	differs		error messages under a region are not wrapped to the room left beside the neighbour; a long one runs into it
-store	never shrinks below a readable width	differs		error messages under a region are not wrapped to the room left beside the neighbour; a long one runs into it
+store	stops at the nearest region to the right on the same rows	fixed	a note stops at the nearest region to the right on the same rows ;; a long error wraps to the room beside its neighbour and the line grows with it	
+store	has the printable width when nothing is beside it	fixed	a note stops at the nearest region to the right on the same rows	
+store	never shrinks below a readable width	fixed	a note stops at the nearest region to the right on the same rows	
 store	pushes an overlapping region below to the next grid line under the one above	fixed	settling pushes what overlaps and cascades	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
 store	leaves regions alone that do not share a column	fixed	settling pushes what overlaps and cascades	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
 store	cascades: a pushed region pushes what it now overlaps	fixed	settling pushes what overlaps and cascades	ported to settle_regions, run once when a .sm is opened; the original also re-settles as heights arrive and when a folded area is expanded, which this does not
@@ -28,10 +28,10 @@ store	does not change its input	fixed	growth stays in its column and below what 
 store	doesn't move a document that was only opened	ok	an edit that makes a line taller pushes the line below, in its own undo step	
 store	pushes the line below as part of the edit's undo step	fixed	an edit that makes a line taller pushes the line below, in its own undo step	
 store	wraps text at the column's width from wherever the box starts	fixed	text wraps at the column's width, to its edge on the paper	
-store	puts the insertion point above and left of the start; the page keeps it on the paper	differs		the free canvas stops at its start (0,0): nothing can be put above or left of it, so there is no shift of document and view
-store	shifts by the grid steps that bring the topmost and leftmost regions back to the start	differs		the free canvas stops at its start (0,0): nothing can be put above or left of it, so there is no shift of document and view
-store	moves regions above and left of the start, then shifts the document and the view back as one step	differs		the free canvas stops at its start (0,0): nothing can be put above or left of it, so there is no shift of document and view
-store	joins the shift to the step of a line typed above the start	differs		the free canvas stops at its start (0,0): nothing can be put above or left of it, so there is no shift of document and view
+store	puts the insertion point above and left of the start; the page keeps it on the paper	fixed	a click above and left of the start: there on the canvas, kept on the paper in page view	
+store	shifts by the grid steps that bring the topmost and leftmost regions back to the start	fixed	the grid steps that bring regions back to the start	
+store	moves regions above and left of the start, then shifts the document and the view back as one step	fixed	regions moved above and left of the start shift the document and the view back in one step	
+store	joins the shift to the step of a line typed above the start	fixed	a line typed above the start joins the shift to its step	
 store	keeps a region in an area within the area's left edge, but lets it leave upwards	fixed	a region moved over an area's edge joins or leaves it, never past its left edge	
 store	does nothing to a document that starts at the origin	ok	a document at the origin opens as it is	
 store	leaves what fits on the paper where it is, margin overhang included	fixed	what runs off the paper is drawn with its right edge on the column's	

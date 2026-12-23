@@ -1,0 +1,166 @@
+/// app/src/mathPlace.test.ts
+namespace quire.app
+
+fn pp_names() -> quire.app.math_view.Names { quire.app.math_view.Names { units: ["kN", "m"] } }
+
+fn pp_key(mut e: quire.mathedit.Editor, name: str, shift: bool) {
+    let k: quire.mathedit.Key = if name == "↑" { .Up } else if name == "←" { .Left } else if name == "→" { .Right }
+        else if name == "⌫" { .Backspace } else if name == "Tab" { .Tab } else if name == "Enter" { .Enter }
+        else if name == "End" { .End } else { .Char(name.clone()) }
+    e.key(k, shift)
+}
+
+fn pp_typed(keys: str) -> quire.mathedit.Editor {
+    let e = quire.mathedit.Editor.new()
+    for c in quire.mathedit.chars_of(keys) { pp_key(mut e, c, false) }
+    e
+}
+
+fn pp_said(lang: quire.i18n.Lang, e: quire.mathedit.Editor) -> str {
+    if place_words(lang, e.clone(), pp_names()) is .Some(p) { p.words.clone() } else { "nothing" }
+}
+
+fn pp_tabbed(n: u64) -> quire.mathedit.Editor {
+    let e = quire.mathedit.Editor.new()
+    e.insert_template("if(?, ?, if(?, ?, ?))")
+    for _ in 0..n { pp_key(mut e, "Tab", false) }
+    e
+}
+
+fn pp_block() -> quire.mathedit.Editor {
+    let e = quire.mathedit.Editor.from_text("block(a, b)")
+    pp_key(mut e, "End", false)
+    pp_key(mut e, "←", false)
+    e
+}
+
+fn pp_loop(n: u64) -> quire.mathedit.Editor {
+    let e = quire.mathedit.Editor.new()
+    e.insert_template("for(?, ?, ?)")
+    for _ in 0..n { pp_key(mut e, "Tab", false) }
+    e
+}
+
+fn pp_gone(lang: quire.i18n.Lang, e: quire.mathedit.Editor) -> str {
+    if e.effect() is .Deleted(gone) { deleted_words(lang, gone.clone(), pp_names()) } else { "nothing deleted" }
+}
+
+fn pp_backspaced(move e: quire.mathedit.Editor) -> str {
+    pp_key(mut e, "⌫", false)
+    pp_gone(.En, e)
+}
+
+test "parity maths: place words for a fraction's slots, with the fraction read out" {
+    let s = pp_typed("q*L^2/8")
+    assert pp_said(.En, s.clone()) == "in the denominator of q times L squared over 8"
+    pp_key(mut s, "↑", false)
+    assert pp_said(.En, s) == "in the numerator of q times L squared over 8"
+}
+
+test "parity maths: place words for scripts, roots and the main line" {
+    assert pp_said(.En, pp_typed("x^2")) == "in the exponent"
+    assert pp_said(.En, pp_typed("A.net")) == "in the subscript"
+    assert pp_said(.En, pp_typed("sqrt(x")) == "under the square root"
+    assert pp_said(.En, pp_typed("x^2+1")) == "on the main line"
+    assert pp_said(.En, pp_typed("x=")) == "in the unit of the result"
+}
+
+test "parity maths: a long structure is not read out" {
+    assert pp_said(.En, pp_typed("a*b*c*d*e*f*g*h/")) == "in the denominator"
+}
+
+test "parity maths: place words for the branches of an if, a block's lines, a loop's parts" {
+    assert pp_said(.En, pp_tabbed(0)) == "in the if condition"
+    assert pp_said(.En, pp_tabbed(1)) == "in the if branch"
+    assert pp_said(.En, pp_tabbed(2)) == "in the else if condition"
+    assert pp_said(.En, pp_tabbed(3)) == "in the else if branch"
+    assert pp_said(.En, pp_tabbed(4)) == "in the else branch"
+    assert pp_said(.En, pp_block()) == "on line 2 of 2 of the block"
+    let e = pp_block()
+    pp_key(mut e, "Enter", false)
+    assert pp_said(.En, e) == "on line 3 of 3 of the block"
+    assert pp_said(.En, pp_loop(0)) == "in the loop variable"
+    assert pp_said(.En, pp_loop(1)) == "in the range"
+    assert pp_said(.En, pp_loop(2)) == "in the loop body"
+}
+
+test "parity maths: the place key changes only when the caret goes to another slot" {
+    let s = pp_typed("a/b")
+    let .Some(first) = place_words(.En, s.clone(), pp_names()) else { assert false; return }
+    let k = first.key.clone()
+    pp_key(mut s, "c", false)
+    assert place_words(.En, s.clone(), pp_names()) is .Some(p) && p.key == k
+    pp_key(mut s, "↑", false)
+    assert place_words(.En, s.clone(), pp_names()) is .Some(q) && q.key != k
+}
+
+test "parity maths: what a key deleted, in words" {
+    assert pp_backspaced(pp_typed("ab")) == "deleted b"
+    assert pp_backspaced(pp_typed("a+")) == "deleted plus"
+    assert pp_backspaced(pp_typed("a/")) == "removed the fraction"
+    let sel = pp_typed("2*x")
+    for _ in 0..3u64 { pp_key(mut sel, "←", false) }
+    for _ in 0..3u64 { pp_key(mut sel, "→", true) }
+    assert pp_backspaced(move sel) == "deleted 2 times x"
+    let block = pp_block()
+    pp_key(mut block, "Enter", false)
+    assert pp_backspaced(move block) == "removed line 3"
+    let chain = quire.mathedit.Editor.from_text("if(a, 1, if(b, 2, 3))")
+    pp_key(mut chain, "End", false)
+    pp_key(mut chain, "←", false)
+    pp_key(mut chain, "⌫", false)
+    assert pp_backspaced(move chain) == "removed the else branch"
+}
+
+test "parity maths: place words in Spanish and Portuguese" {
+    let frac = pp_typed("q*L^2/8")
+    let gone = pp_typed("a/")
+    pp_key(mut gone, "⌫", false)
+    assert pp_said(.Es, frac.clone()) == "en el denominador de q por L al cuadrado sobre 8"
+    assert pp_said(.Es, pp_typed("x^2")) == "en el exponente"
+    assert pp_said(.Es, pp_tabbed(4)) == "en la rama si no"
+    assert pp_gone(.Es, gone.clone()) == "fracción eliminada"
+    assert deleted_words(.Es, .Text("+"), pp_names()) == "borrado: más"
+    assert pp_said(.PtBr, frac) == "no denominador de q vezes L ao quadrado sobre 8"
+    assert pp_said(.PtBr, pp_typed("sqrt(x")) == "dentro da raiz quadrada"
+    assert pp_said(.PtBr, pp_tabbed(4)) == "no ramo senão"
+    assert pp_gone(.PtBr, gone) == "fração removida"
+}
+
+test "parity maths: the formula being edited says where the caret is" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.show_document(empty_document(), "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        turn(mut w, mut run, .PageClick { x: 100.0, y: 40.0 })
+        for c in ["a", "/", "b"] { step(mut w, mut run, .Commit { text: c.clone() }) }
+        assert run.s.math.said == "in the denominator of a over b" || run.s.math.said == "in the denominator of a over blank"
+        key(mut w, mut run, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        key(mut w, mut run, .Backspace)
+        key(mut w, mut run, .Backspace)
+        assert run.s.math.said.starts_with("removed the ") || run.s.math.said.starts_with("deleted ")
+    }
+}
+
+// ---------------------------------------------------------------- math.test.ts, programs in words
+
+fn pp_spoken(src: str) -> str {
+    let .Some(e) = quire.ast.parse_lenient(src) else { return "not read" }
+    spoken_math(.En, e, .None, [], [], false)
+}
+
+test "parity maths: a block is read as first, then" {
+    assert pp_spoken("block(x := 1, y := 2)") == "block: first x is defined as 1; then y is defined as 2"
+}
+
+test "parity maths: an if is read with its else" {
+    assert pp_spoken("if(c, x := 1, x := 2)") == "if c, then x is defined as 1, otherwise x is defined as 2"
+}
+
+test "parity maths: loops and systems are read" {
+    assert pp_spoken("for(i, 1..n, s := i)") == "for each i in 1 to n, do s is defined as i"
+    assert pp_spoken("while(go, x := 1)") == "while go, do x is defined as 1"
+    assert pp_spoken("sys(A, B, 3, 1)") == "system of A, B"
+}

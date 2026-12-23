@@ -78,18 +78,6 @@ priv fn act_contents(mut s: State, of: str, title: str) {
 
 // Clipboard
 
-/// What a region says, as plain text.
-priv fn act_plain(r: quire.doc.Region) -> str {
-    if r.kind == "math" { return line_source(r) }
-    if r.kind == "text" { return member_str(r.json, "text") }
-    if r.kind == "table" {
-        let lines: Vec<str> = []
-        for row in table_rows(r.json) { lines.push(std.text.join(row, "\t")) }
-        return std.text.join(lines, "\n")
-    }
-    member_str(r.json, "title")
-}
-
 fn act_copy(mut s: State) -> bool needs { std.sys.Fs } {
     s.commit()
     let (json, at) = s.selected_clip()
@@ -522,7 +510,7 @@ priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Fs } {
     }
     try {
         let fonts = quire.pdf.bundled_fonts()?
-        let bytes = quire.pdf.export_with(s.doc, report, move fonts, assets, s.title(), "${s.today} ${s.clock}")
+        let bytes = quire.pdf.export_with(s.doc, report, move fonts, assets, file_label(s.path), "${s.today} ${s.clock}")
         std.sys.Fs.write_atomic(path, bytes)?
         s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
     } catch {
@@ -933,6 +921,7 @@ pub fn action_keys(s: State, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Char { ch: 'o' }, shift, .MenuPick("open_notebook"))
     v.key(ui.KeyIn.Char { ch: 'O' }, shift, .MenuPick("open_notebook"))
     v.key(ui.KeyIn.Char { ch: 't' }, alt, .MenuPick("insert_table"))
+    v.key(ui.KeyIn.Char { ch: 'T' }, alt, .MenuPick("insert_table"))
     v.key(ui.KeyIn.Char { ch: 'p' }, alt, .MenuPick("insert_plot"))
     v.key(ui.KeyIn.Char { ch: 'i' }, alt, .MenuPick("toggle_inspector"))
     v.key(ui.KeyIn.Char { ch: 'n' }, alt, .MenuPick("new_section"))

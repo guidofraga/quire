@@ -1,0 +1,110 @@
+/// The cases of app/src/shortcuts.test.ts: keys pressed on the window, and what they ask for.
+namespace quire.app
+
+fn sc_name(msg: Msg) -> str {
+    match msg {
+        .MenuPick(c) => c.clone(),
+        .Save => "save",
+        .SaveAs => "save_as",
+        .Undo => "undo",
+        .Redo => "redo",
+        .Duplicate => "duplicate",
+        .Palette => "command_palette",
+        .Zoom(f) => if f > 1.0 { "zoom_in" } else { "zoom_out" },
+        .Panel(.FindOpen(replace)) => if replace { "find_replace" } else { "find" },
+        .Panel(.SearchNotes) => "search_notebook",
+        .Dlg(.Show(name)) => name.clone(),
+        _ => "other",
+    }
+}
+
+fn sc_press(mut w: ui.Scene<Msg>, mut run: Run, k: ui.KeyIn, mods: ui.Mods) -> str {
+    run.queue = []
+    send(mut w, mut run, .Key { key: k, mods })
+    let out = ""
+    for m in run.queue { out.push(sc_name(m.clone())) }
+    out
+}
+
+fn sc_char(mut w: ui.Scene<Msg>, mut run: Run, c: u32, mods: ui.Mods) -> str {
+    sc_press(mut w, mut run, .Char { ch: c }, mods)
+}
+
+fn sc_run() -> Run {
+    let run = Run { s: State.new(), queue: [] }
+    run.s.private_run = true
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\"}]}") ?? empty_document()
+    run.s.show_document(move d, "")
+    run
+}
+
+test "parity shortcuts: every menu shortcut runs its command" {
+    let run = sc_run()
+    let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+    frame(mut w, run)
+    let c = ui.Mods { cmd: true }
+    let cs = ui.Mods { cmd: true, shift: true }
+    let ca = ui.Mods { cmd: true, opt: true }
+    let none = ui.Mods {}
+    assert sc_char(mut w, mut run, ',', c) == "settings"
+    assert sc_char(mut w, mut run, 'n', c) == "new"
+    assert sc_char(mut w, mut run, 'n', ca) == "new_section"
+    assert sc_char(mut w, mut run, 'N', cs) == "new_from_template"
+    assert sc_char(mut w, mut run, 'O', cs) == "open_notebook"
+    assert sc_char(mut w, mut run, 'o', c) == "open"
+    assert sc_char(mut w, mut run, 's', c) == "save"
+    assert sc_char(mut w, mut run, 'S', cs) == "save_as"
+    assert sc_char(mut w, mut run, 'e', c) == "export_pdf"
+    assert sc_char(mut w, mut run, 'p', c) == "print"
+    assert sc_char(mut w, mut run, ',', ca) == "document_settings"
+    assert sc_char(mut w, mut run, 'z', c) == "undo"
+    assert sc_char(mut w, mut run, 'Z', cs) == "redo"
+    assert sc_char(mut w, mut run, 'd', c) == "duplicate"
+    assert sc_char(mut w, mut run, 'a', c) == "select_all"
+    assert sc_char(mut w, mut run, 'f', c) == "find"
+    assert sc_char(mut w, mut run, 'f', ca) == "find_replace"
+    assert sc_press(mut w, mut run, .F { n: 3 }, none) == "find_next"
+    assert sc_press(mut w, mut run, .F { n: 3 }, ui.Mods { shift: true }) == "find_prev"
+    assert sc_char(mut w, mut run, 'M', cs) == "insert_math"
+    assert sc_char(mut w, mut run, 'T', cs) == "insert_text"
+    assert sc_char(mut w, mut run, 'I', cs) == "insert_image"
+    assert sc_char(mut w, mut run, 't', ca) == "insert_table"
+    assert sc_char(mut w, mut run, 'T', ca) == "insert_table"
+    assert sc_char(mut w, mut run, 'p', ca) == "insert_plot"
+    assert sc_char(mut w, mut run, 'R', cs) == "insert_ref"
+    assert sc_char(mut w, mut run, 'r', ca) == "display_next"
+    assert sc_char(mut w, mut run, 'f', cs) == "search_notebook"
+    assert sc_char(mut w, mut run, '\\', c) == "toggle_sidebar"
+    assert sc_char(mut w, mut run, 'P', cs) == "page_view"
+    assert sc_char(mut w, mut run, 'i', ca) == "toggle_inspector"
+    assert sc_char(mut w, mut run, '=', c) == "zoom_in"
+    assert sc_char(mut w, mut run, '-', c) == "zoom_out"
+    assert sc_char(mut w, mut run, '0', c) == "zoom_reset"
+    assert sc_char(mut w, mut run, '\'', c) == "next_error"
+    assert sc_press(mut w, mut run, .F { n: 1 }, none) == "help"
+    assert sc_char(mut w, mut run, 'y', c) == "redo"
+}
+
+test "parity shortcuts: typing, other modifiers and AltGr characters are no commands" {
+    let run = sc_run()
+    let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+    frame(mut w, run)
+    let c = ui.Mods { cmd: true }
+    let cs = ui.Mods { cmd: true, shift: true }
+    let ca = ui.Mods { cmd: true, opt: true }
+    assert sc_char(mut w, mut run, 'g', c) == ""
+    assert sc_char(mut w, mut run, 'Y', cs) == ""
+    assert sc_char(mut w, mut run, 'M', ui.Mods { shift: true }) == ""
+    // what AltGr types: } \ { @ ń ą
+    for ch in [125u32, 92, 123, 64, 324, 261] {
+        assert sc_char(mut w, mut run, ch, ca) == ""
+    }
+    // the text formatting keys: * & X K . then ≥ 1 2 3 0
+    for ch in [42u32, 38, 88, 75] {
+        assert sc_char(mut w, mut run, ch, cs) == ""
+    }
+    assert sc_char(mut w, mut run, 46u32, c) == ""
+    for ch in [8805u32, 49, 50, 51, 48] {
+        assert sc_char(mut w, mut run, ch, ca) == ""
+    }
+}

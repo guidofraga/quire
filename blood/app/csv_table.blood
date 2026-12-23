@@ -57,7 +57,7 @@ fn act_export_csv(mut s: State, path: str) needs { std.sys.Fs } {
                 let .Some(o) = out else { continue }
                 if o.error is .Some(_) { rows[i][j] = "#ERROR"; continue }
                 if o.shown is .Some(shown) {
-                    let text = shown.replace("'", "")
+                    let text = tv_pretty(shown)
                     if text.len() >= 2 && text.starts_with("\"") && text.ends_with("\"") { rows[i][j] = text[1..text.len() - 1].clone() }
                     else if comma { rows[i][j] = csv_with_comma(text) }
                     else { rows[i][j] = text.clone() }

@@ -15,7 +15,12 @@ pub fn dlg_pref(s: State, key: str) -> std.json.Value {
     if base.get_view(key) is .Some(v) { v.to_owned() } else { json_of("null") }
 }
 
-fn dlg_pref_text(s: State, key: str) -> str { shown_value(dlg_pref(s, key)) }
+fn dlg_pref_text(s: State, key: str) -> str {
+    let value = shown_value(dlg_pref(s, key))
+    // a value the editor doesn't know is the default
+    if key == "mathEditor" && value != "linear" { return "inPlace" }
+    value
+}
 
 /// A switch of the settings.
 pub fn dlg_on(s: State, key: str) -> bool { is_on(dlg_pref(s, key)) }

@@ -57,6 +57,8 @@ pub struct Item {
     note: str = ""
     shown: str = ""
     error: str = ""
+    /// A math line's error, wrapped to the room beside it.
+    error_lines: Vec<str> = []
     failed: bool = false
     checked: bool = false
     /// The check passes at 90 % of its limit or more.
@@ -201,6 +203,8 @@ pub struct State {
     /// The regions the last arrow keys moved, while their undo step still takes more.
     nudge: str = ""
     nudge_round: u64 = 0
+    /// Shifts of the free canvas's origin, by the undo step that made them.
+    shifts: Vec<(u64, f64, f64)> = []
     band: Option<(f64, f64, f64, f64)> = .None
     panel: PanelState = PanelState {}
     dirty: bool = false
@@ -418,8 +422,17 @@ pub fn State.checkpoint(mut s: State) {
     // an earlier step that changed nothing is not kept twice
     if !(s.undo.len() > 0 && s1_same(s.undo[s.undo.len() - 1], s.doc)) {
         s.undo.push(s.doc.clone())
+        // the steps that could have been redone are gone, and their shifts
+        let kept: Vec<(u64, f64, f64)> = []
+        for e in s.shifts { if e.0 < s.undo.len() { kept.push(e) } }
+        s.shifts = kept
         let cap = s1_depth(s.doc)
-        while s.undo.len() > cap { drop_oldest(mut s.undo) }
+        while s.undo.len() > cap {
+            drop_oldest(mut s.undo)
+            let older: Vec<(u64, f64, f64)> = []
+            for e in s.shifts { if e.0 > 1 { older.push((e.0 - 1, e.1, e.2)) } }
+            s.shifts = older
+        }
         s.redo = []
     }
     s.dirty = true
@@ -436,6 +449,7 @@ pub fn State.undo_step(mut s: State) {
         let .Ok(d) = move last else { return }
         // a step that changed nothing is passed over
         if s1_same(d, s.doc) { continue }
+        s.shift_view(s.undo.len() + 1, -1.0)
         s1_keep_view(mut d, s.doc)
         s.redo.push(std.mem.replace(mut s.doc, move d))
         break
@@ -453,6 +467,7 @@ pub fn State.redo_step(mut s: State) {
     if move last is .Ok(d) {
         s1_keep_view(mut d, s.doc)
         s.undo.push(std.mem.replace(mut s.doc, move d))
+        s.shift_view(s.undo.len(), 1.0)
         s.dirty = true
         s.editing = .None
         s.refresh()
@@ -474,8 +489,8 @@ pub fn State.item_index(s: State, id: str) -> Option<u64> {
 pub fn State.move_selected(mut s: State, dx: f64, dy: f64) {
     let .Some(r) = find_region(s.doc, s.selected) else { return }
     s.checkpoint()
-    let top = s.top_room(r)
-    place(mut r, std.f64.max(s.seen_x(r) + dx, 0.0), std.f64.max(r.y + dy, 0.0 - top))
+    let floor = s.floor_of(r)
+    place(mut r, std.f64.max(s.seen_x(r) + dx, floor.0), std.f64.max(r.y + dy, floor.1))
     let _ = replace_in(mut s.doc.regions, r)
     s.refresh()
     s.regroup([s.selected.clone()])
@@ -628,8 +643,9 @@ pub fn State.drag_region(mut s: State, id: str, dx: f64, dy: f64, done: bool) {
         s.selected = id.clone()
     }
     let .Some(r) = find_region(s.doc, id) else { return }
-    let x = std.f64.max(origin.0 + std.f64.round(dx / STEP) * STEP, 0.0)
-    let y = std.f64.max(origin.1 + std.f64.round(dy / STEP) * STEP, 0.0 - s.top_room(r))
+    let floor = s.floor_of(r)
+    let x = std.f64.max(origin.0 + std.f64.round(dx / STEP) * STEP, floor.0)
+    let y = std.f64.max(origin.1 + std.f64.round(dy / STEP) * STEP, floor.1)
     if (x != r.x || y != r.y) && !(x == origin.0 && y == origin.1 && r.x > x) {
         place(mut r, x, y)
         let _ = replace_in(mut s.doc.regions, r)
@@ -819,6 +835,7 @@ pub fn State.commit(mut s: State) {
         let _ = replace_in(mut s.doc.regions, r)
         s.refresh()
         s.push_grown(before)
+        if ed.fresh && ed.lines[0].trim() != "" { s.normalize_origin() }
     }
     // A math line left empty is no region.
     if ed.kind is .Line && ed.lines[0].trim() == "" {
@@ -937,8 +954,9 @@ pub fn length_px(v: std.json.Value, key: str, fallback: f64) -> f64 {
 }
 
 pub fn page_geom(d: quire.doc.Document) -> PageGeom {
-    let .Some(page) = d.json.get_view("page") else { return PageGeom {} }
-    let g = quire.pdf.geometry(page.to_owned())
+    let page = std.json.Value.Null
+    if d.json.get_view("page") is .Some(v) { page = v.to_owned() }
+    let g = quire.pdf.geometry(page)
     PageGeom { w: g.paper_w, h: g.paper_h, top: g.top, right: g.right, bottom: g.bottom, left: g.left }
 }
 
@@ -1336,6 +1354,14 @@ pub fn State.refresh(mut s: State) {
         } else if items[i].kind == "toc" {
             items[i].h = quire.app.summary_view.measure(items[i].id, items[i].w, s.text)
         }
+    }
+    // a long message wraps before it runs into what is beside it
+    let room = s.geom.w - s.geom.left - s.geom.right
+    for i in 0..items.len() {
+        if items[i].kind != "math" || items[i].error == "" { continue }
+        let lines = note_lines(items[i].error, note_room(items, i, available_width(items[i].x, room, s.canvas)))
+        items[i].h += 15.0 * (lines.len().to_f64() - 1.0)
+        items[i].error_lines = lines
     }
     if !s.canvas {
         for i in 0..items.len() {
