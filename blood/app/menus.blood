@@ -1,0 +1,496 @@
+/// The File, Insert, view (zoom), checks and context menus (App.tsx, actions.ts) and the panel
+/// that draws them (ContextMenu.tsx). Rows carry the original's command ids, sent as
+/// `Msg.MenuPick`.
+namespace quire.app
+
+/// One row. `sep` draws a line.
+pub struct MenuItem {
+    label: str = ""
+    cmd: str = ""
+    shortcut: str = ""
+    disabled: bool = false
+    /// Shows in the check column; `checked` puts the mark.
+    checkable: bool = false
+    checked: bool = false
+    /// A check's verdict: a green tick or a red cross in the leading column.
+    status: Option<bool> = .None
+    sep: bool = false
+    /// The rows of a submenu, opened by the row (`cmd` is "submenu:NAME").
+    sub: Vec<MenuItem> = []
+}
+
+priv fn menu_word(key: str) -> str { quire.i18n.t(quire.i18n.Lang.En, key) }
+
+priv fn menu_item(key: str, cmd: str, shortcut: str) -> MenuItem {
+    MenuItem { label: menu_word(key), cmd: cmd.clone(), shortcut: shortcut.clone() }
+}
+
+priv fn menu_line() -> MenuItem { MenuItem { sep: true } }
+
+priv fn menu_checked(key: str, cmd: str, shortcut: str, checked: bool) -> MenuItem {
+    MenuItem { label: menu_word(key), cmd: cmd.clone(), shortcut: shortcut.clone(), checkable: true, checked }
+}
+
+/// The menu at the start of the toolbar.
+pub fn file_menu() -> Vec<MenuItem> {
+    [
+        menu_item("toolbar.file.new", "new", "Ctrl+N")
+        menu_item("toolbar.file.newFromTemplate", "new_from_template", "")
+        menu_item("toolbar.file.open", "open", "Ctrl+O")
+        menu_item("toolbar.file.save", "save", "Ctrl+S")
+        menu_item("toolbar.file.saveTemplate", "save_template", "")
+        menu_line()
+        menu_item("toolbar.file.shareLink", "share_link", "")
+        menu_item("toolbar.file.exportWord", "export_docx", "")
+        menu_item("toolbar.file.exportPdf", "export_pdf", "Ctrl+E")
+        menu_item("toolbar.file.print", "print", "Ctrl+P")
+        menu_line()
+        menu_item("toolbar.file.palette", "command_palette", "Ctrl+K")
+        menu_item("toolbar.file.settings", "settings", "Ctrl+,")
+        menu_item("toolbar.file.help", "help", "Ctrl+?")
+    ]
+}
+
+/// Insert: everything but math and text, which have their own buttons.
+pub fn insert_menu() -> Vec<MenuItem> {
+    [
+        menu_item("toolbar.insert.image", "insert_image", "")
+        menu_item("toolbar.insert.table", "insert_table", "⌥⌘T")
+        menu_item("toolbar.insert.csv", "import_csv", "")
+        menu_item("toolbar.insert.plot", "insert_plot", "⌥⌘P")
+        menu_item("toolbar.insert.plot3d", "insert_plot3d", "")
+        menu_item("toolbar.insert.area", "insert_area", "")
+        menu_item("toolbar.insert.solve", "insert_solve", "")
+        menu_item("toolbar.insert.choice", "insert_choice", "")
+        menu_item("toolbar.insert.pagebreak", "insert_pagebreak", "⌘↩")
+        menu_line()
+        menu_item("toolbar.insert.toc", "insert_toc", "")
+        menu_item("toolbar.insert.figures", "insert_figures", "")
+        menu_item("toolbar.insert.tables", "insert_tables", "")
+        menu_item("toolbar.insert.checks", "insert_checks", "")
+        menu_line()
+        menu_item("toolbar.insert.resultField", "insert_result_field", "")
+    ]
+}
+
+/// The view menu under the zoom percentage (`percent` is the zoom now).
+pub fn zoom_menu(pages: bool, guides: bool, percent: u64) -> Vec<MenuItem> {
+    let out: Vec<MenuItem> = [
+        menu_checked("zoom.canvas", "view_canvas", "", !pages)
+        menu_checked("zoom.pages", "view_pages", "Ctrl+Shift+P", pages)
+    ]
+    if !pages { out.push(menu_checked("zoom.pageGuides", "toggle_page_guides", "", guides)) }
+    out.push(menu_line())
+    let sizes: [u64; 6] = [50, 75, 100, 125, 150, 200]
+    for p in sizes {
+        out.push(MenuItem { label: "$p%", cmd: "zoom_$p", checkable: true, checked: percent == p })
+    }
+    out.push(menu_line())
+    out.push(menu_item(if pages { "zoom.fitPageWidth" } else { "zoom.fitPrintableWidth" }, "fit_width", ""))
+    if pages { out.push(menu_item("zoom.fitWholePage", "fit_page", "")) }
+    out.push(menu_line())
+    out.push(menu_item("zoom.in", "zoom_in", "⌘="))
+    out.push(menu_item("zoom.out", "zoom_out", "⌘-"))
+    out
+}
+
+/// The toolbar's checks: failing ones first.
+pub fn checks_menu(s: State) -> Vec<MenuItem> {
+    let out: Vec<MenuItem> = []
+    for pass in [false, true] {
+        for it in s.items {
+            if !it.checked || it.failed == pass { continue }
+            let text = if it.source.len() > 34 { "${it.source[..it.source.floor_char_boundary(33)]}…" } else { it.source.clone() }
+            out.push(MenuItem { label: text, cmd: "reveal:${it.id}", status: .Some(pass) })
+        }
+    }
+    out
+}
+
+/// What the context menu needs to know of what was clicked. `kind` is the region's kind
+/// ("math", "text", "table", "image", "plot2d", "plot3d"…), "" for the empty page.
+pub struct MenuTarget {
+    kind: str = ""
+    editing: bool = false
+    selected: u64 = 1
+    has_result: bool = false
+    has_input: bool = false
+    /// Math: the region's `show` ("" when it shows no result).
+    show: str = ""
+    excluded: bool = false
+    has_note: bool = false
+    /// "right", "left", "above" or "below"; "" reads as right.
+    note_side: str = ""
+    has_caption: bool = false
+    renamable: bool = false
+    display: str = ""
+    decimals: u64 = 4
+    /// A table with rows of its own.
+    sheet: bool = false
+    pages: bool = false
+    guides: bool = true
+}
+
+priv fn page_items(t: MenuTarget) -> Vec<MenuItem> {
+    let insert: Vec<MenuItem> = [
+        menu_item("menu.insertTable", "insert_table", "")
+        menu_item("menu.insertCsv", "import_csv", "")
+        menu_item("menu.insertImage", "insert_image", "")
+        menu_item("menu.insertPlot", "insert_plot", "")
+        menu_item("menu.insertPlot3d", "insert_plot3d", "")
+        menu_item("menu.insertSolve", "insert_solve", "")
+        menu_item("menu.insertChoice", "insert_choice", "")
+        menu_item("menu.insertArea", "insert_area", "")
+        menu_item("menu.insertPageBreak", "insert_pagebreak", "⌘↩")
+        menu_line()
+        menu_item("menu.insertToc", "insert_toc", "")
+        menu_item("menu.insertFigures", "insert_figures", "")
+        menu_item("menu.insertTables", "insert_tables", "")
+        menu_item("menu.insertChecks", "insert_checks", "")
+    ]
+    let out: Vec<MenuItem> = [
+        menu_item("menu.paste", "paste", "⌘V")
+        menu_line()
+        menu_item("menu.insertMath", "insert_math", "")
+        menu_item("menu.insertText", "insert_text", "")
+        MenuItem { label: menu_word("menu.insert"), cmd: "submenu:insert", sub: insert }
+        menu_line()
+        menu_checked("menu.pageView", "page_view", "", t.pages)
+    ]
+    if t.pages {
+        out.push(menu_item("menu.editHeader", "edit_header", ""))
+        out.push(menu_item("menu.editFooter", "edit_footer", ""))
+    } else {
+        out.push(menu_checked("menu.pageGuides", "toggle_page_guides", "", t.guides))
+    }
+    out.push(menu_line())
+    out.push(menu_item("menu.documentSettings", "document_settings", ""))
+    out.push(menu_item("menu.pageSetup", "page_setup", ""))
+    out
+}
+
+priv fn display_item(current: str) -> MenuItem {
+    let modes: [str; 5] = ["formula-result", "formula", "result", "name-result", "substituted"]
+    let cmds: [str; 5] = ["display_formula_result", "display_formula", "display_result", "display_name_result", "display_substituted"]
+    let sub: Vec<MenuItem> = []
+    for i in 0..5u64 {
+        sub.push(menu_checked("native.${cmds[i]}", cmds[i], "", modes[i] == current))
+    }
+    MenuItem { label: menu_word("menu.display"), cmd: "submenu:display", sub }
+}
+
+priv fn table_items(mut out: Vec<MenuItem>) {
+    out.push(menu_item("table.menu.rowAbove", "row_above", ""))
+    out.push(menu_item("table.menu.rowBelow", "row_below", ""))
+    out.push(menu_item("table.menu.colLeft", "col_left", ""))
+    out.push(menu_item("table.menu.colRight", "col_right", ""))
+    out.push(menu_line())
+    out.push(menu_item("table.menu.deleteRows", "delete_rows", ""))
+    out.push(menu_item("table.menu.deleteCols", "delete_cols", ""))
+    out.push(menu_line())
+    out.push(menu_item("table.menu.sortAsc", "sort_asc", ""))
+    out.push(menu_item("table.menu.sortDesc", "sort_desc", ""))
+    out.push(menu_line())
+    out.push(menu_item("table.menu.fillDown", "fill_down", "⌘D"))
+    out.push(menu_item("table.menu.fillRight", "fill_right", ""))
+    out.push(menu_item("table.menu.clearCells", "clear_cells", "⌫"))
+    out.push(menu_line())
+}
+
+/// "More Decimals (5)".
+priv fn menu_counted(key: str, n: u64) -> str {
+    quire.i18n.plural(quire.i18n.Lang.En, key, n.to_i64(), [])
+}
+
+/// The context menu of a region, or of the empty page when `t.kind` is "".
+pub fn context_menu(t: MenuTarget) -> Vec<MenuItem> {
+    if t.kind == "" { return page_items(t) }
+    let many = t.selected > 1
+    let out: Vec<MenuItem> = []
+    if !many && t.kind == "text" && t.editing {
+        out.push(menu_item("menu.insertMath", "insert_math", "⇧⌘M"))
+        out.push(menu_item("menu.insertRef", "insert_ref", "⇧⌘R"))
+        out.push(menu_item("menu.insertResultField", "insert_result_field", ""))
+        out.push(menu_line())
+    }
+    if !many && t.sheet && t.editing {
+        table_items(mut out)
+    } else if !many && (t.kind == "plot2d" || t.kind == "plot3d") {
+        out.push(menu_item("menu.editPlot", "edit_plot", if t.kind == "plot2d" { "↩" } else { "" }))
+    } else if !many && !t.editing && (t.kind == "math" || t.kind == "text" || t.sheet) {
+        out.push(menu_item(if t.sheet { "menu.editTable" } else { "menu.edit" }, "edit", "↩"))
+    }
+    if !many && t.sheet {
+        out.push(menu_item("menu.exportCsv", "export_csv", ""))
+        out.push(menu_line())
+    }
+    out.push(menu_item("menu.cut", "cut", "⌘X"))
+    out.push(menu_item("menu.copy", "copy", "⌘C"))
+    out.push(menu_item("menu.paste", "paste", "⌘V"))
+    out.push(menu_item("menu.duplicate", "duplicate", "⌘D"))
+    out.push(menu_item("menu.delete", "delete", "⌫"))
+    out.push(menu_line())
+    if many {
+        out.push(menu_item("menu.alignLeft", "arrange_left", ""))
+        out.push(menu_item("menu.alignCentres", "arrange_hcenter", ""))
+        out.push(menu_item("menu.alignTops", "arrange_top", ""))
+        let few = t.selected < 3
+        out.push(MenuItem { label: menu_word("menu.distributeX"), cmd: "distribute_x", disabled: few })
+        out.push(MenuItem { label: menu_word("menu.distributeY"), cmd: "distribute_y", disabled: few })
+        out.push(menu_line())
+        if t.kind == "math" {
+            out.push(display_item(t.display))
+            out.push(menu_line())
+        }
+    } else if t.kind == "math" {
+        out.push(MenuItem { label: menu_word("menu.copyResult"), cmd: "copy_result", disabled: !t.has_result })
+        out.push(MenuItem { label: menu_word("menu.copyLatex"), cmd: "copy_latex", disabled: !t.has_input })
+        out.push(menu_line())
+        out.push(menu_checked("menu.showResult", "show_result", "", t.show != ""))
+        if t.show != "" { out.push(display_item(t.display)) }
+        if t.show == "value" {
+            out.push(MenuItem { label: menu_counted("menu.moreDecimals", t.decimals + 1), cmd: "more_decimals", disabled: t.decimals >= 15 })
+            let less = if t.decimals > 0 { t.decimals - 1 } else { 0 }
+            out.push(MenuItem { label: menu_counted("menu.fewerDecimals", less), cmd: "fewer_decimals", disabled: t.decimals == 0 })
+        }
+        out.push(menu_checked("menu.exclude", "exclude", "", t.excluded))
+        out.push(menu_item("menu.toText", "to_text", ""))
+        out.push(menu_line())
+        if !t.has_note {
+            out.push(menu_item("menu.addNote", "add_note", ""))
+        } else {
+            let side = if t.note_side == "" { "right" } else { t.note_side.clone() }
+            out.push(menu_checked("menu.noteRight", "note_right", "", side == "right"))
+            out.push(menu_checked("menu.noteLeft", "note_left", "", side == "left"))
+            out.push(menu_checked("menu.noteAbove", "note_above", "", side == "above"))
+            out.push(menu_checked("menu.noteBelow", "note_below", "", side == "below"))
+        }
+        out.push(menu_line())
+    } else if t.kind == "text" && !t.editing {
+        out.push(menu_item("menu.toMath", "to_math", ""))
+        out.push(menu_line())
+    } else if t.kind == "image" || t.kind == "table" || t.kind == "plot2d" || t.kind == "plot3d" {
+        if t.kind == "plot2d" || t.kind == "plot3d" { out.push(menu_item("menu.copyImage", "copy_image", "")) }
+        out.push(menu_item(if t.has_caption { "menu.removeCaption" } else { "menu.addCaption" }, "toggle_caption", ""))
+        out.push(menu_line())
+    }
+    if !many && t.renamable { out.push(menu_item("menu.rename", "rename", "")) }
+    out.push(menu_item("menu.properties", "region_properties", ""))
+    out
+}
+
+/// The clicked region, as the state has it.
+priv fn target_of(s: State) -> MenuTarget {
+    let t = MenuTarget {}
+    let .Some(i) = s.item_index(s.selected) else { return t }
+    let .Some(r) = find_region(s.doc, s.selected) else { return t }
+    t.kind = s.items[i].kind.clone()
+    t.editing = s.editing is .Some(ed) && ed.id == s.selected
+    t.has_result = s.items[i].result.is_some() && s.items[i].error == ""
+    t.has_input = s.items[i].input.is_some()
+    t.show = member_str(r.json, "show")
+    t.excluded = r.json.get_view("disabled") is .Some(_)
+    t.has_note = member_str(r.json, "note") != ""
+    t.note_side = member_str(r.json, "notePosition")
+    t.has_caption = r.json.get_view("caption") is .Some(_)
+    t.renamable = t.kind == "math" && s.items[i].source.contains(":=")
+    t.display = "formula-result"
+    t.sheet = t.kind == "table" && r.json.get_view("rows") is .Some(_)
+    t
+}
+
+// The panel (styles.css .context-menu / .cm-item).
+
+priv const MENU_MIN_W: f32 = 220.0
+priv const ROW_H: f32 = 24.0
+
+priv fn menu_font() -> ui.Font { ui.Font.sized(13.0, 0) }
+priv fn key_font() -> ui.Font { ui.Font.sized(12.0, 0) }
+
+priv fn has_gutter(items: [MenuItem]) -> bool {
+    for i in items {
+        if i.checkable || i.status.is_some() { return true }
+    }
+    false
+}
+
+priv fn menu_width(mut v: ui.View<Msg>, items: [MenuItem]) -> f32 {
+    let w = MENU_MIN_W
+    let lead: f32 = if has_gutter(items) { 22.0 } else { 10.0 }
+    for i in items {
+        if i.sep { continue }
+        let row = lead + v.measure_text(i.label, menu_font()) + v.measure_text(i.shortcut, key_font()) + 8.0 + 24.0 + 12.0
+        w = std.f32.max(w, std.f32.ceil(row))
+    }
+    w
+}
+
+priv fn menu_height(items: [MenuItem]) -> f32 {
+    let h: f32 = 12.0
+    for i in items { h += if i.sep { 9.0 } else { ROW_H } }
+    h
+}
+
+priv fn menu_inset(left: f32, top: f32, right: f32, bottom: f32) -> ui.Insets { ui.Insets { left, top, right, bottom, specified: true } }
+
+/// One level of a menu with its top left corner at (`x`, `y`).
+priv fn menu_panel(mut v: ui.View<Msg>, key: str, items: [MenuItem], x: f32, y: f32, w: f32, vh: f32, p: Palette, dark: bool, open: str) {
+    let white = rgb(0xffffff)
+    let place = v.style(ui.Style { pad: menu_inset(x, y, 0.0, 0.0) })
+    v.col(key, ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+        let card = v.style(ui.Style {
+            bg: .Some(if dark { ui.Color.srgb(44, 45, 50, 0.97) } else { ui.Color.srgb(246, 246, 248, 0.97) })
+            border: .Some(if dark { ui.Color.srgb(255, 255, 255, 0.1) } else { ui.Color.srgb(0, 0, 0, 0.24) })
+            border_w: 1.0, radius: 8.0, pad: ui.Insets.all(6.0), blocks_input: true
+            shadow_blur: 14.0, shadow_dy: 8.0, shadow_alpha: p.shadow_menu
+        })
+        let tall = menu_height(items) > vh - 8.0
+        let size = ui.Box { w: .Fixed(w), h: if tall { .Fixed(vh - 8.0) } else { .Hug }, style: card }
+        v.col("card", size) { mut v =>
+            let gutter = has_gutter(items)
+            for n in 0..items.len() {
+                let it = items[n]
+                if it.sep {
+                    let hair = v.style(ui.Style { bg: .Some((if dark { ui.Color.srgb(255, 255, 255, 0.04) } else { ui.Color.srgb(0, 0, 0, 0.21) })) })
+                    v.col_ix(n, ui.Box { h: .Fixed(9.0), pad: menu_inset(8.0, 4.0, 8.0, 4.0) }) { mut v =>
+                        v.rect("sep", ui.Box { w: .Fill, h: .Fixed(1.0), style: hair })
+                    }
+                    continue
+                }
+                let lit = open != "" && it.cmd == open
+                let row = v.style(ui.Style {
+                    radius: 5.0
+                    bg: .Some(if lit { accent() } else { ui.Color.clear() })
+                    hover_bg: .Some(if it.disabled { ui.Color.clear() } else { accent() })
+                })
+                let ink = if lit { white } else if it.disabled { rgb(if dark { 0x76777c } else { 0xa0a1a3 }) } else { p.ink }
+                let text = v.style(ui.Style {
+                    color: .Some(ink), hover_color: .Some(if it.disabled { ink } else { white })
+                    inherit_hover: true, font: menu_font()
+                })
+                let dim = if lit { white } else { p.muted }
+                let keys = v.style(ui.Style {
+                    color: .Some(dim), hover_color: .Some(if it.disabled { dim } else { white })
+                    inherit_hover: true, font: key_font()
+                })
+                v.row_ix(n, ui.Box { h: .Fixed(ROW_H), align: .Center, style: row, pad: menu_inset(if gutter { 4.0 } else { 10.0 }, 0.0, 8.0, 0.0) }) { mut v =>
+                    if gutter {
+                        let mark = if it.status is .Some(pass) { if pass { "✓" } else { "✗" } } else if it.checked { "✓" } else { "" }
+                        let mark_style = if it.status is .Some(pass) {
+                            v.style(ui.Style { color: .Some(if pass { p.ok_ink } else { p.error_ink }), hover_color: .Some(white), inherit_hover: true, font: menu_font() })
+                        } else { text }
+                        v.col("check", ui.Box { w: .Fixed(18.0), align: .Center }) { mut v =>
+                            v.text("mark", mark, mark_style)
+                        }
+                    }
+                    v.text("label", it.label, text)
+                    v.space()
+                    if it.sub.len() > 0 {
+                        icon(mut v, "more", "chevronRight", 12.0, dim)
+                    } else if it.shortcut != "" {
+                        v.text("keys", it.shortcut, keys)
+                    }
+                }
+                if !it.disabled { v.on_click(Msg.MenuPick(it.cmd.clone())) }
+            }
+        }
+    }
+}
+
+/// The open menu (`State.menu`; "submenu:NAME" after a space opens that submenu) over the whole
+/// window: a click outside or Escape closes it.
+pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {
+    if s.menu == "" { return }
+    let parts = s.menu.split(" ")
+    let name = parts[0]
+    let open = if parts.len() > 1 { parts[1].clone() } else { "" }
+    let vw = v.width()
+    let vh = v.height()
+    let (ax, ay) = if name == "file-menu" { (50.0f32, 37.0f32) }
+        else if name == "view-menu" { (vw - 230.0, 37.0f32) }
+        else if name == "insert-menu" { (vw * 0.5 - 134.5, 37.0f32) }
+        else if name == "checks" { (vw - 340.0, 37.0f32) }
+        else { (s.menu_x, s.menu_y) }
+    let items = if name == "file-menu" { file_menu() }
+        else if name == "view-menu" { zoom_menu(true, true, (s.zoom * 100.0 + 0.5).to_u64()) }
+        else if name == "insert-menu" { insert_menu() }
+        else if name == "checks" { checks_menu(s) }
+        else if name == "context-menu" { context_menu(target_of(s)) }
+        else { return }
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Menu(name.clone()))
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("outside", ui.Box { w: .Fill, h: .Fill, style: clear })
+        v.on_click(.Menu(name.clone()))
+        let w = menu_width(mut v, items)
+        let h = menu_height(items)
+        let x = std.f32.max(4.0, std.f32.min(ax, vw - w - 4.0))
+        let y = std.f32.max(4.0, std.f32.min(ay, vh - h - 4.0))
+        menu_panel(mut v, "level", items, x, y, w, vh, p, s.dark, open)
+        if open == "" { return }
+        let above: f32 = 0.0
+        for n in 0..items.len() {
+            if items[n].cmd == open && items[n].sub.len() > 0 {
+                let sw = menu_width(mut v, items[n].sub)
+                let sh = menu_height(items[n].sub)
+                // beside its row, on the side that has room
+                let right = x + w - 6.0
+                let sx = if right + sw < vw { right - 2.0 } else { x + 6.0 - sw + 2.0 }
+                let sy = std.f32.max(4.0, std.f32.min(y + above, vh - sh - 4.0))
+                menu_panel(mut v, "sub", items[n].sub, std.f32.max(4.0, sx), sy, sw, vh, p, s.dark, "")
+            }
+            above += if items[n].sep { 9.0 } else { ROW_H }
+        }
+    }
+}
+
+/// The hover explanation of a name in typeset math (Tooltip.tsx): what it means here and its
+/// value, under the name at (`x`, `y`). Declare it over the page.
+pub fn name_tooltip(mut v: ui.View<Msg>, name: str, title: str, value: str, x: f32, y: f32) {
+    let place = v.style(ui.Style { pad: menu_inset(std.f32.max(4.0, std.f32.min(x, v.width() - 328.0)), y, 0.0, 0.0), overlay: true, blocks_input: false })
+    v.col("tooltip", ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+        let card = v.style(ui.Style { bg: .Some(ui.Color.srgb(30, 32, 38, 0.94)), radius: 6.0, pad: ui.Insets.xy(9.0, 5.0) })
+        v.row("card", ui.Box { w: .Hug, max_w: 320.0, gap: 4.0, align: .Center, style: card }) { mut v =>
+            let b = v.style(ui.Style { color: .Some(rgb(0xffffff)), font: ui.Font.sized(14.0, quire.app.math_view.ITALIC_FACE) })
+            let t = v.style(ui.Style { color: .Some(rgb(0xffffff)), font: ui.Font.sized(12.0, 0) })
+            v.text("name", name.replace(".", ""), b)
+            v.text("title", title, t)
+            if value != "" {
+                let dim = v.style(ui.Style { color: .Some(ui.Color.srgb(255, 255, 255, 0.8)), font: ui.Font.sized(11.5, 0) })
+                v.text("value", "= $value", dim)
+            }
+        }
+    }
+}
+
+/// The style of the generic popover's card (.page-popover, 290 wide): put it in a box placed at
+/// the pointer, with `popover_head` first and `popover_foot` last.
+pub fn popover_style(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 10.0
+        pad: menu_inset(13.0, 9.0, 13.0, 11.0), overlay: true, blocks_input: true
+        shadow_blur: 24.0, shadow_dy: 18.0, shadow_alpha: p.shadow_dialog
+    })
+}
+
+/// A popover's title and its close button.
+pub fn popover_head(mut v: ui.View<Msg>, title: str, p: Palette, move close: Msg) {
+    v.row("head", ui.Box { align: .Center, pad: menu_inset(0.0, 0.0, 0.0, 4.0) }) { mut v =>
+        text_in(mut v, "title", title, 12.0, 2, p.ink)
+        v.space()
+        let x = v.style(ui.Style { radius: 5.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(p.button_hover) })
+        v.col("close", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: x }) { mut v =>
+            icon(mut v, "i", "close", 16.0, p.ink)
+        }
+        v.on_click(close)
+    }
+}
+
+/// A popover's Done button.
+pub fn popover_foot(mut v: ui.View<Msg>, p: Palette, move close: Msg) {
+    v.row("foot", ui.Box { pad: menu_inset(0.0, 8.0, 0.0, 0.0) }) { mut v =>
+        v.space()
+        flat_button(mut v, "done", menu_word("page.done"), p, close)
+    }
+}

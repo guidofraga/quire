@@ -26,3 +26,21 @@ test "the units a result can be shown in are searched the same way" {
 test "compound units in the usual list name themselves" {
     assert quire.service.unit_search.compound_title("kN*m") == .Some("kilonewton metre")
 }
+
+priv fn wk_doc() -> quire.doc.Document {
+    let text = "{\"format\":\"quire/1\",\"units\":{\"wk\":\"2 'kN\"},\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"F := 3 wk\"},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"F\",\"show\":\"value\"}]}"
+    try { quire.doc.Document.from_json(text)? } catch {
+        e => quire.doc.Document { json: .Null, regions: [], warnings: [e.message.clone()] },
+    }
+}
+
+test "a result is shown in the document's own units (oracle: F = 6000 'N)" {
+    let choices = show_in(wk_doc(), "b", "")
+    let found = "none"
+    for c in choices {
+        if c.unit == "N" {
+            found = c.text.clone()
+        }
+    }
+    assert found == "6000 'N"
+}

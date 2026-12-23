@@ -12,22 +12,8 @@ pub fn dialog_keys(s: State, mut v: ui.View<Msg>) -> bool { false }
 pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>) {}
 pub fn show_dialog(mut s: State, name: str) {}
 
-// Panels (inspector.blood, sidebar.blood).
-pub struct PanelState {}
-pub fn panel_update(mut s: State, msg: str, mut cmds: ui.Cmds<Msg>) {}
-pub fn inspector_view(s: State, mut v: ui.View<Msg>, p: Palette) { inspector_panel(s, mut v, p) }
-pub fn sidebar_view(s: State, mut v: ui.View<Msg>, p: Palette) { outline_panel(s, mut v, p) }
-pub fn find_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
-
-// Menus and the format bar (menus.blood, format_bar.blood).
-pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
-pub fn format_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
 
 // Tables and controls (table_view.blood, controls_view.blood).
-pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) { table_view(s, mut v, item, p) }
-pub fn choice_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) { content_placeholder(mut v, item) }
-pub fn solve_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) { content_placeholder(mut v, item) }
-pub fn values_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) { content_placeholder(mut v, item) }
 pub fn content_placeholder(mut v: ui.View<Msg>, item: Item) {
     text_in(mut v, "todo", "${item.kind} is not ported yet", 11.0, 0, page_muted())
 }

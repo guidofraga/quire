@@ -592,8 +592,10 @@ pub fn parse_xlsx(bytes: [u8]) -> Vec<Sheet> fails { SheetError } {
     sheets
 }
 
-priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
-    try { std.sys.Fs.stat(path)?.kind == std.sys.FileKind.File } catch { std.sys.IoError { .. } => false }
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } fails { SheetError } {
+    try { std.sys.Fs.stat(path)?.kind == std.sys.FileKind.File } catch {
+        e => if e.kind is .NotFound { false } else { fail err("${e}") },
+    }
 }
 
 priv fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { SheetError } {
@@ -605,15 +607,16 @@ priv fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { SheetError
 }
 
 /// The file named `name` in `dir`, whatever its case.
-priv fn find_file(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
+priv fn find_file(dir: str, name: str) -> Option<str> needs { std.sys.Fs } fails { SheetError } {
     let exact = "$dir/$name"
-    if is_file(exact) { return .Some(exact) }
-    try {
-        for e in std.sys.Fs.list(dir)? {
-            let path = "$dir/${e.name}"
-            if same(e.name, name) && is_file(path) { return .Some(path) }
-        }
-    } catch { std.sys.IoError { .. } => () }
+    if is_file(exact)? { return .Some(exact) }
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        e => fail err("$dir: ${e}"),
+    }
+    for e in entries {
+        let path = "$dir/${e.name}"
+        if same(e.name, name) && is_file(path)? { return .Some(path) }
+    }
     .None
 }
 
@@ -719,7 +722,16 @@ pub fn attach(document: std.json.Value, dir: str) -> Attached needs { std.sys.Fs
     let data_keys: Vec<str> = []
     let data_values: Vec<std.json.Value> = []
     for file in files {
-        let .Some(path) = find_file(dir, file) else {
+        let found: Option<str> = .None
+        let unreadable: Option<str> = .None
+        try { found = find_file(dir, file)? } catch {
+            e => unreadable = .Some(e.message.clone()),
+        }
+        if unreadable is .Some(why) {
+            warn_once(mut warnings, "importData: cannot read $file: $why")
+            continue
+        }
+        let .Some(path) = found else {
             warn_once(mut warnings, "importData: $file is not next to the worksheet, so its tables are empty")
             continue
         }

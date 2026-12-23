@@ -1,0 +1,166 @@
+/// The Trash, links and half-failed changes. `XDG_DATA_HOME` is a folder of the in-memory file
+/// system: the user's Trash is never touched.
+namespace quire.service.notebook
+
+/// A file system on which moving anything named in `stuck` is refused.
+layer std.sys.Fs.QuireStuck(move stuck: Vec<str>): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if stuck.contains(from) { fail std.sys.io_of(std.os.EACCES, from) }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+priv fn xdg() -> std.sys.EnvMap fails { std.Malformed } { std.sys.EnvMap.from([("XDG_DATA_HOME", "/xdg")])? }
+priv fn folder() needs { std.sys.Fs } fails { BookError } { make_dirs("/nb")? }
+priv fn add(dir: str, title: str) -> str needs { std.sys.Fs } fails { BookError } {
+    create_note("/nb", dir, title, "quire", .None)?
+}
+priv fn shown() -> str needs { std.sys.Fs } fails { BookError } {
+    let out: Vec<str> = []
+    for n in list("/nb")?.children { out.push(n.rel.clone()) }
+    std.text.join(out, ", ")
+}
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => "<missing>" }
+}
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+}
+priv fn link(target: str, at: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.symlink(target, at)?
+}
+
+test "a move that fails half way moves nothing" {
+    provide { std.sys.MemFs } {
+        folder()?
+        let _ = create_section("/nb", "", "Stuck", .None)?
+        let _ = create_section("/nb", "", "To", .None)?
+        let first = add("", "First")?
+        let second = add("Stuck", "Second")?
+        set_style("/nb", first, Style { color: .Some("#f00") })?
+        let stuck: Vec<str> = ["/nb/Stuck/Second.quire"]
+        provide { std.sys.Fs.QuireStuck(move stuck) } {
+            let rels: Vec<str> = [first.clone(), second.clone()]
+            assert (try move_items("/nb", rels, "To", .None)).is_err()
+            assert exists("/nb/First.quire/document.json")?
+            assert exists("/nb/Stuck/Second.quire/document.json")?
+            assert !exists("/nb/To/First.quire")?
+            assert shown()? == "Stuck, To, First.quire"
+            assert read("/nb/.quire-notebook.json").contains("\"First.quire\"")
+        }
+    }
+}
+
+test "one that can't go back keeps its settings where it went" {
+    provide { std.sys.MemFs } {
+        folder()?
+        let _ = create_section("/nb", "", "To", .None)?
+        let first = add("", "First")?
+        let second = add("", "Second")?
+        set_style("/nb", first, Style { color: .Some("#f00") })?
+        let stuck: Vec<str> = ["/nb/Second.quire", "/nb/To/First.quire"]
+        provide { std.sys.Fs.QuireStuck(move stuck) } {
+            let rels: Vec<str> = [first.clone(), second.clone()]
+            assert (try move_items("/nb", rels, "To", .None)).is_err()
+            assert exists("/nb/To/First.quire/document.json")?
+            assert exists("/nb/Second.quire/document.json")?
+            assert read("/nb/.quire-notebook.json").contains("\"To/First.quire\"")
+        }
+    }
+}
+
+test "a change of case that fails leaves the note under its name" {
+    provide { std.sys.MemFs } {
+        folder()?
+        let _ = add("", "beam")?
+        write("/nb/Beam.quire", "")?
+        let stuck: Vec<str> = ["/nb/.Beam.quire.renaming"]
+        provide { std.sys.Fs.QuireStuck(move stuck) } {
+            assert (try rename("/nb", "beam.quire", "Beam")).is_err()
+        }
+    }
+}
+
+test "a deleted note is in the Trash with where it was" {
+    provide { std.sys.Env.Fixed(xdg()?), std.sys.Clock.Fixed, std.sys.MemFs } {
+        folder()?
+        let _ = create_section("/nb", "", "Mecânica", .None)?
+        let n = add("Mecânica", "Viga 1")?
+        assert trash("/nb", n)? == "/xdg/Trash/files/Viga 1.quire"
+        assert exists("/xdg/Trash/files/Viga 1.quire/document.json")?
+        let info = read("/xdg/Trash/info/Viga 1.quire.trashinfo")
+        assert info.starts_with("[Trash Info]\nPath=/nb/Mec%C3%A2nica/Viga%201.quire\nDeletionDate=")
+        let _ = add("Mecânica", "Viga 1")?
+        assert trash("/nb", n)? == "/xdg/Trash/files/Viga 1 2.quire"
+        assert exists("/xdg/Trash/info/Viga 1 2.quire.trashinfo")?
+        assert read("/xdg/Trash/info/Viga 1.quire.trashinfo") == info
+    }
+}
+
+test "the Trash is never written over" {
+    provide { std.sys.Env.Fixed(xdg()?), std.sys.Clock.Fixed, std.sys.MemFs } {
+        folder()?
+        make_dirs("/xdg/Trash/files")?
+        make_dirs("/xdg/Trash/info")?
+        write("/xdg/Trash/files/A.quire", "another deletion, its info lost")?
+        write("/xdg/Trash/info/A 2.quire.trashinfo", "another, its file lost")?
+        let n = add("", "A")?
+        assert trash("/nb", n)? == "/xdg/Trash/files/A 3.quire"
+        assert read("/xdg/Trash/files/A.quire") == "another deletion, its info lost"
+        assert read("/xdg/Trash/info/A 2.quire.trashinfo") == "another, its file lost"
+    }
+}
+
+test "what can't be moved to the Trash stays where it is" {
+    provide { std.sys.Env.Fixed(xdg()?), std.sys.Clock.Fixed, std.sys.MemFs } {
+        folder()?
+        let n = add("", "A")?
+        let stuck: Vec<str> = ["/nb/A.quire"]
+        provide { std.sys.Fs.QuireStuck(move stuck) } {
+            assert (try trash("/nb", n)).is_err()
+            assert exists("/nb/A.quire/document.json")?
+            assert !exists("/xdg/Trash/info/A.quire.trashinfo")?
+            assert !exists("/xdg/Trash/files/A.quire")?
+            assert shown()? == "A.quire"
+        }
+    }
+}
+
+test "without a home there is no Trash and nothing is deleted" {
+    let none: Vec<(str, str)> = []
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from(none)?), std.sys.Clock.Fixed, std.sys.MemFs } {
+        folder()?
+        let n = add("", "A")?
+        assert (try trash("/nb", n)).is_err()
+        assert exists("/nb/A.quire/document.json")?
+    }
+}
+
+// on the real disk, in a temporary folder: links are followed there as the app sees them
+test "deleting a link trashes the link and never its target" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-trash")?
+        let base: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let nb = "$base/nb"
+        let other = "$base/elsewhere"
+        make_dirs(nb)?
+        make_dirs(other)?
+        write("$other/keep.txt", "keep me")?
+        link(other, "$nb/Linked")?
+        link("$base/nowhere", "$nb/Gone.quire")?
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("XDG_DATA_HOME", "$base/xdg")])?) } {
+            assert list(nb)?.children.any({ n => n.rel == "Linked" && n.kind == Kind.Section })
+            assert trash(nb, "Linked")? == "$base/xdg/Trash/files/Linked"
+            assert read("$other/keep.txt") == "keep me"
+            assert !exists("$nb/Linked")?
+            assert exists("$base/xdg/Trash/files/Linked")?
+            // a dangling link is something: it is neither written over nor lost
+            assert create_note(nb, "", "Gone", "quire", .None)? == "Gone 2.quire"
+            assert trash(nb, "Gone.quire")? == "$base/xdg/Trash/files/Gone.quire"
+            assert !exists("$base/nowhere")?
+            assert read("$base/xdg/Trash/info/Linked.trashinfo").contains("Path=$nb/Linked\n")
+        }
+    }
+}
