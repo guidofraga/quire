@@ -966,7 +966,7 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         if r.json.get_view("caption") is .Some(_) { it.below = 23.6 }
     } else {
         it.w = room
-        it.h = 24.0
+        it.h = if r.kind == "pagebreak" { 18.0 } else { 24.0 }
     }
     it
 }
