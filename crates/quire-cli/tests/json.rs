@@ -212,7 +212,7 @@ fn new_makes_the_document_in_the_docs() {
     let page =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/10-plain-text.md"));
     let page = page.unwrap();
-    let text = page.split("````markdown\n").nth(1).unwrap().split("````").next().unwrap();
+    let text = page.split("````markdown").nth(1).unwrap().split("````").next().unwrap().trim_start();
     let doc = Doc::new("new", &json!({}));
     let source = doc.0.join("beam.md");
     std::fs::write(&source, text).unwrap();

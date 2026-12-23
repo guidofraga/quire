@@ -790,6 +790,12 @@ mod tests {
     }
 
     #[test]
+    fn windows_line_endings_make_the_same_document() {
+        let text = "---\ndecimals: 2\n---\n# T\n\nOne\ntwo\n- a\n\n```math\na := [1,\n2]\n```\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n";
+        assert_eq!(read(&text.replace('\n', "\r\n")).unwrap().doc, read(text).unwrap().doc);
+    }
+
+    #[test]
     fn ids_follow_the_content() {
         let ids = |t: &str| -> Vec<String> { read(t).unwrap().lines.into_iter().map(|l| l.0).collect() };
         let a = ids("```math\na := 1\nb := 2\nb := 2\nc := 3\n```");
