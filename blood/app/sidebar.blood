@@ -60,6 +60,17 @@ pub fn panel_typing(s: State) -> bool {
     s.inspector && (f.starts_with("|") || f.starts_with("${s.selected}|"))
 }
 
+/// Under an open list of the inspector: a click anywhere else closes it.
+pub fn panel_cover(s: State, mut v: ui.View<Msg>) {
+    let open = s.panel.open
+    if open == "" || !s.inspector || !open.contains("|") || open.starts_with("nb|") { return }
+    let cover = v.style(ui.Style { bg: .Some(ui.Color.clear()), overlay: true, blocks_input: true })
+    v.stack("select-cover", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+        v.rect("in", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.Panel(.Choose(open.clone())))
+    }
+}
+
 fn search_notes_id() -> ui.Id {
     ui.key("app").child("root").child("sidebar").child("in").child("search").child("box").child("c").child("q")
 }
