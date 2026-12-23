@@ -316,7 +316,7 @@ pub fn captioned(s: Sheet, r: quire.doc.Region, label: str, move inner: Block) -
         out.head_ops = inner.head_ops
         out.h = inner.h + 4.0 + fl.y
     } else {
-        let dy = fl.y + 4.0
+        let dy = fl.y + (if s.typeset { 8.0 } else { 6.0 })
         for i in 0..inner.head_ops { out.ops.push(moved(inner.ops[i], 0.0, dy)) }
         out.head_ops = inner.head_ops
         for i in inner.head_ops..inner.ops.len() { out.ops.push(moved(inner.ops[i], 0.0, dy)) }
