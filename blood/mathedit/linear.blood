@@ -1,0 +1,855 @@
+/// The tree as linear syntax: each row read as the engine's parser reads text, giving a
+/// `quire.ast.Expr`, printed by the engine's printer (port of app/src/mathLinear.ts).
+namespace quire.mathedit
+
+pub struct Unreadable {}
+
+/// The glyph of an atom, or "" for a structure.
+pub fn glyph(a: Atom) -> str {
+    match a { .G { s, .. } => s.clone(), .N(_) => "" }
+}
+
+/// The glyph at `i` of a row, or "" (past the end, or a structure).
+pub fn Doc.glyph_at(d: Doc, row: u64, i: u64) -> str {
+    if i < d.rows[row].atoms.len() { glyph(d.rows[row].atoms[i]) } else { "" }
+}
+
+/// The node of an atom at `i`, if it is one of kind `k`.
+pub fn Doc.node_at(d: Doc, row: u64, i: u64) -> Option<u64> {
+    if i >= d.rows[row].atoms.len() { return .None }
+    match d.rows[row].atoms[i] { .N(n) => .Some(n), _ => .None }
+}
+
+pub fn Doc.kind_at(d: Doc, row: u64, i: u64) -> Option<Kind> {
+    if d.node_at(row, i) is .Some(n) { .Some(d.nodes[n].kind) } else { .None }
+}
+
+/// The text of a slot made of characters only (a subscript, a quoted unit, a string).
+pub fn Doc.row_text(d: Doc, row: u64) -> str {
+    let out: str = ""
+    for a in d.rows[row].atoms {
+        match a {
+            .G { s, .. } => out.push(s),
+            .N(n) => {
+                if d.nodes[n].kind == .Sub {
+                    out.push(".")
+                    out.push(d.row_text(d.nodes[n].slots[0]))
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A name's literal subscript; a dot that nothing follows yet is left out.
+pub fn Doc.sub_text(d: Doc, row: u64) -> str {
+    let cs = chars_of(d.row_text(row))
+    let n = cs.len()
+    while n > 0 && cs[n - 1] == "." { n -= 1 }
+    let out: str = ""
+    for i in 0..n { out.push(cs[i]) }
+    out
+}
+
+/// The name in a `#` constant's slot, `k.B`; empty unless it starts as a name must.
+pub fn Doc.const_name(d: Doc, row: u64) -> str {
+    let name: str = ""
+    for a in d.rows[row].atoms {
+        match a {
+            .G { s, .. } => {
+                if is_name_cont(s) || is_name_start(s) { name.push(s) }
+            }
+            .N(n) => {
+                if d.nodes[n].kind == .Sub {
+                    let t = d.sub_text(d.nodes[n].slots[0])
+                    if t.len() > 0 {
+                        name.push(".")
+                        name.push(t)
+                    }
+                }
+            }
+        }
+    }
+    let cs = chars_of(name)
+    if cs.len() > 0 && is_name_start(cs[0]) { name } else { "" }
+}
+
+/// A quoted unit's name, `g.e`: its dots only between characters.
+pub fn Doc.unit_name(d: Doc, row: u64) -> str {
+    let out: str = ""
+    let dot = false
+    for c in chars_of(d.row_text(row)) {
+        if c == "." {
+            dot = out.len() > 0
+        } else if is_unit_char_s(c) {
+            if dot { out.push(".") }
+            dot = false
+            out.push(c)
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Rows as tokens
+// ---------------------------------------------------------------------------
+
+enum Tok {
+    Num(str)
+    Name { s: str, has_sub: bool }
+    Kw(str)
+    Op(str)
+    /// A structure that is a value.
+    Value(u64)
+    /// A superscript or an index: they apply to what comes before them.
+    Sup(u64)
+    Index(u64)
+    Hole
+    Eof
+}
+
+/// Atoms `[from, to)` of a row as the lexer would read the same characters.
+priv fn lex(d: Doc, row: u64, from: u64, to: u64) -> Vec<Tok> {
+    let out: Vec<Tok> = []
+    let i = from
+    while i < to {
+        if d.node_at(row, i) is .Some(n) {
+            match d.nodes[n].kind {
+                .Sup => out.push(Tok.Sup(n)),
+                .Index => out.push(Tok.Index(n)),
+                // a subscript with no name before it, a `\command` not finished, a `'` or `#`
+                // with no name yet: nothing yet, as the forgiving lexer reads them
+                .Sub => {}
+                .Cmd => {}
+                .Unit => {
+                    if d.unit_name(d.nodes[n].slots[0]).len() > 0 { out.push(Tok.Value(n)) }
+                }
+                .Const => {
+                    if d.const_name(d.nodes[n].slots[0]).len() > 0 { out.push(Tok.Value(n)) }
+                }
+                _ => out.push(Tok.Value(n)),
+            }
+            i += 1
+            continue
+        }
+        let s = glyph_in(d, row, i, to)
+        if s == " " {
+            i += 1
+            continue
+        }
+        if s == "?" {
+            out.push(Tok.Hole)
+            i += 1
+            continue
+        }
+        if is_digit_s(s) || (s == "." && is_digit_s(glyph_in(d, row, i + 1, to))) {
+            let j = i
+            let text: str = ""
+            while is_digit_s(glyph_in(d, row, j, to)) {
+                text.push(glyph_in(d, row, j, to))
+                j += 1
+            }
+            if glyph_in(d, row, j, to) == "." {
+                text.push(".")
+                j += 1
+                while is_digit_s(glyph_in(d, row, j, to)) {
+                    text.push(glyph_in(d, row, j, to))
+                    j += 1
+                }
+            }
+            let e = glyph_in(d, row, j, to)
+            if e == "e" || e == "E" {
+                let k = j + 1
+                let sign: str = ""
+                let g = glyph_in(d, row, k, to)
+                if g == "+" || g == "-" {
+                    sign = g
+                    k += 1
+                }
+                if is_digit_s(glyph_in(d, row, k, to)) {
+                    text.push(e)
+                    text.push(sign)
+                    j = k
+                    while is_digit_s(glyph_in(d, row, j, to)) {
+                        text.push(glyph_in(d, row, j, to))
+                        j += 1
+                    }
+                }
+            }
+            out.push(Tok.Num(text))
+            i = j
+            continue
+        }
+        if is_name_start(s) {
+            let j = i + 1
+            let text = s.clone()
+            while is_name_cont(glyph_in(d, row, j, to)) {
+                text.push(glyph_in(d, row, j, to))
+                j += 1
+            }
+            let sub: str = ""
+            let has = false
+            if j < to && d.node_at(row, j) is .Some(n) && d.nodes[n].kind == .Sub {
+                sub = d.sub_text(d.nodes[n].slots[0])
+                has = true
+                j += 1
+            }
+            if sub.len() == 0 && is_keyword(text) {
+                out.push(Tok.Kw(text))
+            } else {
+                let full = if sub.len() > 0 { "$text.$sub" } else { text }
+                out.push(Tok.Name { s: full, has_sub: has })
+            }
+            i = j
+            continue
+        }
+        if is_keyword(s) {
+            out.push(Tok.Kw(s))
+        } else if s != "." {
+            // a lone `.` is a subscript or decimal not finished yet: left out
+            out.push(Tok.Op(s))
+        }
+        i += 1
+    }
+    out.push(Tok.Eof)
+    out
+}
+
+priv fn glyph_in(d: Doc, row: u64, i: u64, to: u64) -> str {
+    if i < to { d.glyph_at(row, i) } else { "" }
+}
+
+// ---------------------------------------------------------------------------
+// Rows as expressions: the parser's precedence climbing, over tokens
+// ---------------------------------------------------------------------------
+
+const R_DEFINE: u64 = 1
+const R_OR: u64 = 2
+const R_AND: u64 = 3
+const R_NOT: u64 = 4
+const R_COMPARE: u64 = 5
+const R_RANGE: u64 = 6
+const R_ADD: u64 = 7
+const R_MUL: u64 = 8
+const R_UNARY: u64 = 9
+const R_ATOM: u64 = 10
+
+struct Reader {
+    toks: Vec<Tok>
+    i: u64 = 0
+    exponent: bool = false
+    level: u64 = 0
+}
+
+priv fn tok_at(p: Reader, k: u64) -> u64 {
+    std.num.min(p.i + k, p.toks.len() - 1)
+}
+
+priv fn bump(mut p: Reader) {
+    if p.i + 1 < p.toks.len() { p.i += 1 }
+}
+
+priv fn is_paren_tok(d: Doc, p: Reader, k: u64) -> bool {
+    match p.toks[tok_at(p, k)] { .Value(n) => d.nodes[n].kind == .Paren, _ => false }
+}
+
+priv fn is_index_tok(p: Reader, k: u64) -> bool {
+    match p.toks[tok_at(p, k)] { .Index(_) => true, _ => false }
+}
+
+priv fn bin(op: quire.ast.BinaryOp, move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr {
+    .Binary { op: op, a: a, b: b }
+}
+
+priv fn hole() -> quire.ast.Expr { .Placeholder }
+
+priv fn cmp_op(s: str) -> Option<quire.ast.CmpOp> {
+    if s == "==" { .Some(.Eq) } else if s == "≠" { .Some(.Ne) } else if s == "<" { .Some(.Lt) }
+    else if s == "≤" { .Some(.Le) } else if s == ">" { .Some(.Gt) } else if s == "≥" { .Some(.Ge) }
+    else { .None }
+}
+
+priv fn binary_op(s: str) -> quire.ast.BinaryOp {
+    if s == "+" { .Add } else if s == "-" { .Sub } else if s == "±" { .PlusMinus } else if s == "*" { .Mul }
+    else if s == "%" { .Mod } else if s == "or" { .Or } else { .And }
+}
+
+priv fn level_of(t: Tok) -> u64 {
+    match t {
+        .Op(s) => {
+            if cmp_op(s).is_some() { R_COMPARE }
+            else if s == ":=" || s == "≡" { R_DEFINE }
+            else if s == ".." { R_RANGE }
+            else if s == "+" || s == "-" || s == "±" { R_ADD }
+            else if s == "*" || s == "%" { R_MUL }
+            else { 0 }
+        }
+        .Kw(s) => if s == "or" { R_OR } else if s == "and" { R_AND } else { 0 },
+        _ => 0,
+    }
+}
+
+/// Two values side by side that the text has no way to write: a product.
+priv fn is_value_tok(t: Tok) -> bool {
+    match t { .Num(_) => true, .Name { .. } => true, .Value(_) => true, .Hole => true, _ => false }
+}
+
+priv fn op_text(t: Tok) -> str {
+    match t { .Op(s) => s.clone(), .Kw(s) => s.clone(), _ => "" }
+}
+
+priv fn read_all(d: Doc, mut p: Reader) -> quire.ast.Expr fails { Unreadable } {
+    let e = read_expr(d, mut p, R_DEFINE)?
+    if !(p.toks[p.i] is .Eof) { fail Unreadable {} }
+    e
+}
+
+priv fn read_expr(d: Doc, mut p: Reader, min: u64) -> quire.ast.Expr fails { Unreadable } {
+    let lhs = read_prefix(d, mut p, min)?
+    let level = p.level
+    loop {
+        let at = level_of(p.toks[p.i])
+        let implicit = false
+        if at == 0 {
+            if !is_value_tok(p.toks[p.i]) { break }
+            at = R_MUL
+            implicit = true
+        }
+        let takes = if at == R_COMPARE || at == R_RANGE { level > at } else { level >= at }
+        if min > at || !takes { break }
+        if implicit {
+            let rhs = read_expr(d, mut p, at + 1)?
+            lhs = bin(.Mul, move lhs, move rhs)
+        } else if at == R_DEFINE {
+            let global = op_text(p.toks[p.i]) == "≡"
+            bump(mut p)
+            let rhs = read_expr(d, mut p, R_DEFINE)?
+            lhs = .Define { lhs: lhs, rhs: rhs, global: global }
+        } else if at == R_COMPARE {
+            let rest: Vec<quire.ast.CmpLink> = []
+            loop {
+                let found = cmp_op(op_text(p.toks[p.i]))
+                if found is .Some(op) {
+                    bump(mut p)
+                    let x = read_expr(d, mut p, R_RANGE)?
+                    rest.push(quire.ast.CmpLink { op: op, x: x })
+                } else {
+                    break
+                }
+            }
+            lhs = .Compare { first: lhs, rest: rest }
+        } else if at == R_RANGE {
+            bump(mut p)
+            let hi = read_expr(d, mut p, R_ADD)?
+            lhs = .Range { from: lhs, to: hi }
+        } else {
+            let op = binary_op(op_text(p.toks[p.i]))
+            bump(mut p)
+            let rhs = read_expr(d, mut p, at + 1)?
+            lhs = bin(op, move lhs, move rhs)
+        }
+        level = at
+    }
+    p.level = level
+    lhs
+}
+
+priv fn read_prefix(d: Doc, mut p: Reader, min: u64) -> quire.ast.Expr fails { Unreadable } {
+    let s = op_text(p.toks[p.i])
+    if s == "not" && min <= R_NOT {
+        bump(mut p)
+        let x = read_expr(d, mut p, R_NOT)?
+        p.level = R_NOT
+        return .Unary { op: .Not, x: x }
+    }
+    let is_op = p.toks[p.i] is .Op(_)
+    if is_op && (s == "-" || s == "+" || s == "±") {
+        let op: quire.ast.UnaryOp = if s == "-" { .Neg } else if s == "+" { .Pos } else { .PlusMinus }
+        bump(mut p)
+        let x = read_expr(d, mut p, R_UNARY)?
+        p.level = R_UNARY
+        return .Unary { op: op, x: x }
+    }
+    let e = read_power(d, mut p)?
+    p.level = R_ATOM
+    e
+}
+
+priv fn read_power(d: Doc, mut p: Reader) -> quire.ast.Expr fails { Unreadable } {
+    let e = read_postfix(d, mut p)?
+    loop {
+        let found: Option<u64> = match p.toks[p.i] { .Sup(n) => .Some(n), _ => .None }
+        if found is .Some(n) {
+            bump(mut p)
+            let row = d.nodes[n].slots[0]
+            let exp = read_exponent(d, row)?
+            // `10^-4 m^3`: a unit after the power multiplies the whole power
+            let held = if p.exponent { 0 } else { holds_unit(d, row, exp) }
+            e = bin(.Pow, move e, move exp)
+            let takes = if held == 1 {
+                unit_next(d, p)
+            } else if held == 2 {
+                match p.toks[p.i] {
+                    .Name { .. } => !is_paren_tok(d, p, 1) && !is_index_tok(p, 1),
+                    .Value(u) => d.nodes[u].kind == .Unit,
+                    _ => false,
+                }
+            } else {
+                false
+            }
+            if takes {
+                let unit = read_unit_term(d, mut p)?
+                return bin(.Juxt, move e, move unit)
+            }
+        } else {
+            break
+        }
+    }
+    e
+}
+
+/// 1 when a unit after a number would be the power's, 2 after brackets, 0 otherwise.
+priv fn holds_unit(d: Doc, row: u64, exp: quire.ast.Expr) -> u64 {
+    if d.rows[row].kept || needs_exponent(exp) { return 2 }
+    let toks = lex(d, row, 0, d.rows[row].atoms.len())
+    if toks.len() < 2 { return 0 }
+    match toks[toks.len() - 2] {
+        .Num(_) => 1,
+        .Sup(n) => {
+            let inner = d.nodes[n].slots[0]
+            match d.row_expr_in(inner, true) {
+                .Some(x) => holds_unit(d, inner, x),
+                .None => 0,
+            }
+        }
+        .Value(n) => if d.nodes[n].kind == .Paren { 2 } else { 0 },
+        _ => 0,
+    }
+}
+
+priv fn is_program_kind(k: Kind) -> bool {
+    k == .If || k == .Block || k == .For || k == .While
+}
+
+/// A unit the value before it takes: a name, a quoted unit or a `#` constant.
+priv fn unit_next(d: Doc, p: Reader) -> bool {
+    match p.toks[p.i] {
+        .Name { .. } => true,
+        .Value(n) => {
+            let k = d.nodes[n].kind
+            k == .Unit || k == .Const || is_program_kind(k)
+        }
+        _ => false,
+    }
+}
+
+priv fn read_unit_term(d: Doc, mut p: Reader) -> quire.ast.Expr fails { Unreadable } {
+    let called = match p.toks[p.i] {
+        .Name { .. } => is_paren_tok(d, p, 1) || is_index_tok(p, 1),
+        .Value(n) => is_program_kind(d.nodes[n].kind),
+        _ => false,
+    }
+    let unit: quire.ast.Expr = .Placeholder
+    if called {
+        // `2 sin(x)`, `3 v[i]`, and a program, which the text writes as a call
+        unit = read_postfix(d, mut p)?
+    } else {
+        let at = p.i
+        bump(mut p)
+        match p.toks[at] {
+            .Name { s, .. } => unit = .Ident(s.clone()),
+            .Value(n) => {
+                let k = d.nodes[n].kind
+                if k != .Unit && k != .Const { fail Unreadable {} }
+                unit = read_node(d, mut p, n)?
+            }
+            _ => fail Unreadable {},
+        }
+    }
+    let sup: Option<u64> = match p.toks[p.i] { .Sup(n) => .Some(n), _ => .None }
+    if sup is .Some(n) {
+        bump(mut p)
+        let exp = read_exponent(d, d.nodes[n].slots[0])?
+        unit = bin(.Pow, move unit, move exp)
+    }
+    unit
+}
+
+priv fn read_postfix(d: Doc, mut p: Reader) -> quire.ast.Expr fails { Unreadable } {
+    let e = read_primary(d, mut p)?
+    loop {
+        if op_text(p.toks[p.i]) == "!" {
+            bump(mut p)
+            e = .Factorial(e)
+            continue
+        }
+        let found: Option<u64> = match p.toks[p.i] { .Index(n) => .Some(n), _ => .None }
+        if found is .Some(n) {
+            bump(mut p)
+            let at = read_args(d, d.nodes[n].slots[0], true)?
+            e = .Index { base: e, at: at }
+        } else {
+            break
+        }
+    }
+    e
+}
+
+priv fn read_primary(d: Doc, mut p: Reader) -> quire.ast.Expr fails { Unreadable } {
+    let at = p.i
+    match p.toks[at] {
+        .Num(s) => {
+            bump(mut p)
+            let num: quire.ast.Expr = .Num(s.clone())
+            if unit_next(d, p) && !p.exponent {
+                let unit = read_unit_term(d, mut p)?
+                bin(.Juxt, move num, move unit)
+            } else {
+                num
+            }
+        }
+        .Name { s, .. } => {
+            bump(mut p)
+            if is_paren_tok(d, p, 0) {
+                let n: u64 = match p.toks[p.i] { .Value(x) => x, _ => 0 }
+                bump(mut p)
+                let args = read_args(d, d.nodes[n].slots[0], d.nodes[n].ghost)?
+                .Call { name: s.clone(), args: args }
+            } else {
+                quoted_unit_after(d, mut p, .Ident(s.clone()))?
+            }
+        }
+        .Hole => {
+            bump(mut p)
+            hole()
+        }
+        .Value(n) => {
+            bump(mut p)
+            read_node(d, mut p, n)?
+        }
+        // a value not typed yet, at the end or before an operator: an empty slot
+        _ => hole(),
+    }
+}
+
+/// `x '°C`, `(-20) '°C`: a quoted unit after a name or brackets applies to it.
+priv fn quoted_unit_after(d: Doc, mut p: Reader, move e: quire.ast.Expr) -> quire.ast.Expr fails { Unreadable } {
+    let unit = match p.toks[p.i] { .Value(n) => d.nodes[n].kind == .Unit, _ => false }
+    if unit && !p.exponent {
+        let u = read_unit_term(d, mut p)?
+        return bin(.Juxt, move e, move u)
+    }
+    e
+}
+
+priv fn read_node(d: Doc, mut p: Reader, n: u64) -> quire.ast.Expr fails { Unreadable } {
+    let kind = d.nodes[n].kind
+    let s0 = d.nodes[n].slots[0]
+    match kind {
+        .Paren => {
+            let inner = parse_row(d, s0, false)?
+            let paren: quire.ast.Expr = .Paren(inner)
+            // `10^(-4) m^3`: in an exponent, the unit after brackets is the power's
+            if p.exponent { paren } else { quoted_unit_after(d, mut p, move paren)? }
+        }
+        .Matrix => {
+            let cols = d.nodes[n].cols
+            let total = d.nodes[n].slots.len()
+            let rows: Vec<Vec<quire.ast.Expr>> = []
+            let r: u64 = 0
+            while r * cols < total {
+                let line: Vec<quire.ast.Expr> = []
+                for c in r * cols..std.num.min(r * cols + cols, total) {
+                    line.push(read_slot(d, d.nodes[n].slots[c], false)?)
+                }
+                rows.push(line)
+                r += 1
+            }
+            let m: quire.ast.Expr = .Matrix(rows)
+            let unit = match p.toks[p.i] {
+                .Name { .. } => !is_paren_tok(d, p, 1) && !is_index_tok(p, 1),
+                .Value(u) => d.nodes[u].kind == .Unit,
+                _ => false,
+            }
+            if unit && !p.exponent {
+                let u = read_unit_term(d, mut p)?
+                bin(.Juxt, move m, move u)
+            } else {
+                m
+            }
+        }
+        .Frac => {
+            let a = read_slot(d, s0, false)?
+            let b = read_slot(d, d.nodes[n].slots[1], false)?
+            bin(.Div, move a, move b)
+        }
+        .Sqrt => call_of("sqrt", read_slots(d, n)?),
+        .Abs => call_of("abs", read_slots(d, n)?),
+        .Root => call_of("root", read_slots(d, n)?),
+        .Big => call_of(d.nodes[n].name, read_slots(d, n)?),
+        // a chain is stored as `if`s nested in the else
+        .If => if_call(d, n, 0)?,
+        .Block => call_of("block", read_slots(d, n)?),
+        .For => call_of("for", read_slots(d, n)?),
+        .While => call_of("while", read_slots(d, n)?),
+        .Str => .Str(d.row_text(s0)),
+        .Unit => .Unit(d.unit_name(s0)),
+        .Const => quoted_unit_after(d, mut p, .Const(d.const_name(s0)))?,
+        _ => fail Unreadable {},
+    }
+}
+
+priv fn call_of(name: str, move args: Vec<quire.ast.Expr>) -> quire.ast.Expr {
+    .Call { name: name.clone(), args: args }
+}
+
+priv fn read_slots(d: Doc, n: u64) -> Vec<quire.ast.Expr> fails { Unreadable } {
+    let out: Vec<quire.ast.Expr> = []
+    for r in d.nodes[n].slots { out.push(read_slot(d, r, false)?) }
+    out
+}
+
+/// An exponent: read as an exponent, where a value takes no unit; but when its text is in
+/// brackets, what is inside them is read as anywhere else.
+priv fn read_exponent(d: Doc, row: u64) -> quire.ast.Expr fails { Unreadable } {
+    let e = read_slot(d, row, true)?
+    let again = d.rows[row].kept || match e {
+        .Paren(inner) => needs_exponent(e) || (d.rows[row].kept && needs_exponent(inner)),
+        _ => needs_exponent(e),
+    }
+    if again { read_slot(d, row, false)? } else { e }
+}
+
+/// An `if` node's slots from `k` on as the nested calls the text stores.
+priv fn if_call(d: Doc, n: u64, k: u64) -> quire.ast.Expr fails { Unreadable } {
+    let len = d.nodes[n].slots.len()
+    let args: Vec<quire.ast.Expr> = [read_slot(d, d.nodes[n].slots[k], false)?]
+    if k + 1 < len { args.push(read_slot(d, d.nodes[n].slots[k + 1], false)?) } else { args.push(hole()) }
+    if k + 2 < len {
+        if len % 2 == 1 && k + 2 == len - 1 {
+            args.push(read_slot(d, d.nodes[n].slots[len - 1], false)?)
+        } else {
+            args.push(if_call(d, n, k + 2)?)
+        }
+    }
+    call_of("if", move args)
+}
+
+/// A row read as one expression; an empty row is an empty slot.
+priv fn parse_row(d: Doc, row: u64, exponent: bool) -> quire.ast.Expr fails { Unreadable } {
+    let p = Reader { toks: lex(d, row, 0, d.rows[row].atoms.len()), exponent: exponent }
+    read_all(d, mut p)?
+}
+
+/// A structure's slot: its brackets, when it keeps the ones typed around it, are put back.
+priv fn read_slot(d: Doc, row: u64, exponent: bool) -> quire.ast.Expr fails { Unreadable } {
+    let e = parse_row(d, row, exponent)?
+    if d.rows[row].kept { .Paren(e) } else { e }
+}
+
+/// A call's or an index's arguments: the row split at its commas. Empty brackets are a call
+/// with no arguments once closed, and an empty slot while their `)` is still to come.
+priv fn read_args(d: Doc, row: u64, open: bool) -> Vec<quire.ast.Expr> fails { Unreadable } {
+    let len = d.rows[row].atoms.len()
+    let out: Vec<quire.ast.Expr> = []
+    if len == 0 {
+        if open { out.push(hole()) }
+        return out
+    }
+    let from: u64 = 0
+    for k in 0..=len {
+        if k == len || d.glyph_at(row, k) == "," {
+            let p = Reader { toks: lex(d, row, from, k) }
+            out.push(read_all(d, mut p)?)
+            from = k + 1
+        }
+    }
+    out
+}
+
+pub fn Doc.row_expr_in(d: Doc, row: u64, exponent: bool) -> Option<quire.ast.Expr> {
+    try {
+        .Some(read_slot(d, row, exponent)?)
+    } catch {
+        Unreadable { .. } => .None
+    }
+}
+
+/// What a row says, as the engine would parse it; None when it doesn't read as an expression.
+pub fn Doc.row_expr(d: Doc, row: u64) -> Option<quire.ast.Expr> {
+    d.row_expr_in(row, false)
+}
+
+// ---------------------------------------------------------------------------
+// Precedence
+// ---------------------------------------------------------------------------
+
+pub fn prec_of(e: quire.ast.Expr) -> u64 {
+    match e {
+        .Define { .. } => 0,
+        .Unary { op, .. } => if op == .Not { 3 } else { 8 },
+        .Compare { .. } => 4,
+        .Range { .. } => 5,
+        .Binary { op, .. } => match op {
+            .Juxt => 9,
+            .Or => 1,
+            .And => 2,
+            .Add => 6,
+            .Sub => 6,
+            .PlusMinus => 6,
+            .Mul => 7,
+            .Div => 7,
+            .Mod => 7,
+            .Pow => 10,
+        },
+        .Factorial(_) => 11,
+        .Index { .. } => 11,
+        _ => 12,
+    }
+}
+
+priv fn ends_in_unit(e: quire.ast.Expr) -> bool {
+    match e {
+        .Unary { op, x } => if op != .Not { ends_in_unit(x) } else { e.is_quantity() },
+        _ => e.is_quantity(),
+    }
+}
+
+pub fn needs_numerator(e: quire.ast.Expr) -> bool { prec_of(e) < 7 }
+
+pub fn needs_denominator(e: quire.ast.Expr) -> bool { prec_of(e) < 8 }
+
+pub fn needs_exponent(e: quire.ast.Expr) -> bool { prec_of(e) < 8 || ends_in_unit(e) }
+
+// ---------------------------------------------------------------------------
+// A row that doesn't read as an expression, written as it stands
+// ---------------------------------------------------------------------------
+
+priv fn raw_list(d: Doc, slots: Vec<u64>, from: u64, to: u64) -> str {
+    let out: str = ""
+    for k in from..to {
+        if k > from { out.push(", ") }
+        out.push(d.raw_text(slots[k]))
+    }
+    out
+}
+
+priv fn raw_chain(d: Doc, n: u64, k: u64) -> str {
+    let len = d.nodes[n].slots.len()
+    let out: str = "if("
+    out.push(d.raw_text(d.nodes[n].slots[k]))
+    out.push(", ")
+    if k + 1 < len { out.push(d.raw_text(d.nodes[n].slots[k + 1])) }
+    if k + 2 < len {
+        out.push(", ")
+        if len % 2 == 1 && k + 2 == len - 1 {
+            out.push(d.raw_text(d.nodes[n].slots[len - 1]))
+        } else {
+            out.push(raw_chain(d, n, k + 2))
+        }
+    }
+    out.push(")")
+    out
+}
+
+priv fn raw_node(d: Doc, n: u64) -> str {
+    let kind = d.nodes[n].kind
+    let s0 = d.nodes[n].slots[0]
+    let len = d.nodes[n].slots.len()
+    match kind {
+        .Frac => {
+            let a = d.raw_text(s0)
+            let b = d.raw_text(d.nodes[n].slots[1])
+            "($a)/($b)"
+        }
+        .Sup => "^(${d.raw_text(s0)})",
+        .Sub => ".${d.raw_text(s0)}",
+        .Paren => "(${d.raw_text(s0)})",
+        .Index => "[${d.raw_text(s0)}]",
+        .Matrix => {
+            let cols = d.nodes[n].cols
+            let out: str = "["
+            let k: u64 = 0
+            while k < len {
+                if k > 0 { out.push("; ") }
+                out.push(raw_list(d, d.nodes[n].slots, k, std.num.min(k + cols, len)))
+                k += cols
+            }
+            out.push("]")
+            out
+        }
+        .Sqrt => "sqrt(${d.raw_text(s0)})",
+        .Abs => "abs(${d.raw_text(s0)})",
+        .Root => "root(${raw_list(d, d.nodes[n].slots, 0, len)})",
+        .Big => "${d.nodes[n].name}(${raw_list(d, d.nodes[n].slots, 0, len)})",
+        .If => raw_chain(d, n, 0),
+        .Block => "block(${raw_list(d, d.nodes[n].slots, 0, len)})",
+        .For => "for(${raw_list(d, d.nodes[n].slots, 0, len)})",
+        .While => "while(${raw_list(d, d.nodes[n].slots, 0, len)})",
+        .Str => quire.ast.quote_str(d.row_text(s0)),
+        .Unit => " '${d.unit_name(s0)}",
+        .Const => "#${d.const_name(s0)}",
+        .Cmd => "\\${d.row_text(s0)}",
+    }
+}
+
+/// The characters of a row that doesn't parse, so the engine can say what is wrong.
+pub fn Doc.raw_text(d: Doc, row: u64) -> str {
+    let out: str = ""
+    for a in d.rows[row].atoms {
+        match a {
+            .G { s, .. } => {
+                if s == " " {
+                    out.push(" ")
+                } else if is_op_text(s) && s != "!" {
+                    if s == "*" { out.push("*") }
+                    else if s == "," { out.push(", ") }
+                    else { out.push(" $s ") }
+                } else {
+                    out.push(s)
+                }
+            }
+            .N(n) => out.push(raw_node(d, n)),
+        }
+    }
+    squeeze(out)
+}
+
+/// Runs of spaces made one, and the ends trimmed.
+pub fn squeeze(s: str) -> str {
+    let out: str = ""
+    let space = false
+    for c in chars_of(s) {
+        if c == " " {
+            space = out.len() > 0
+        } else {
+            if space { out.push(" ") }
+            space = false
+            out.push(c)
+        }
+    }
+    out
+}
+
+/// A row in linear syntax: canonical when it reads as an expression, as it stands when not.
+pub fn Doc.row_linear(d: Doc, row: u64) -> str {
+    match d.row_expr(row) {
+        .Some(e) => quire.ast.print(e),
+        .None => d.raw_text(row),
+    }
+}
+
+/// The line in linear syntax: the expression, then ` =` and the unit, or ` →`.
+pub fn Doc.to_linear(d: Doc) -> str {
+    let out: str = if d.rows[d.main].atoms.len() > 0 { d.row_linear(d.main) } else { "" }
+    if d.show == .Symbolic {
+        out.push(" →")
+    } else if d.show == .Value {
+        out.push(" =")
+        if d.rows[d.unit].atoms.len() > 0 {
+            out.push(" ")
+            out.push(d.row_linear(d.unit))
+        }
+    }
+    out
+}

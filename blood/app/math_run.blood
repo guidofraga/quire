@@ -1,6 +1,42 @@
 /// Running a UI with the bundled mathematics fonts.
 namespace quire.app.math_view
 
+/// The bundled fonts as files: `(math, italic)` paths to hand to `ui.app.Runner.font` with
+/// `MATH_FACE` and `ITALIC_FACE`. The program carries the fonts and writes them to the user's
+/// cache once, so it typesets wherever it is started from. Empty paths when nothing can be
+/// written; the views then draw in the system sans.
+pub fn font_files() -> (str, str) needs { std.sys.Env, std.sys.Fs } {
+    let bases: Vec<str> = []
+    if std.sys.Env.var("XDG_CACHE_HOME") is .Some(d) { if d.starts_with("/") { bases.push(d.clone()) } }
+    if std.sys.Env.var("HOME") is .Some(d) { if d.starts_with("/") { bases.push(std.path.join(d, ".cache")) } }
+    bases.push("/tmp")
+    for base in bases {
+        let dir = std.path.join(base, "quire/fonts")
+        let math = std.path.join(dir, "QuireMath-${MATH_FONT_BYTES}.woff")
+        let italic = std.path.join(dir, "QuireText-Italic-${ITALIC_FONT_BYTES}.woff")
+        let written = try {
+            std.sys.Fs.make_dir_all(dir)?
+            install(math, MATH_FONT[0..MATH_FONT.len()], MATH_FONT_BYTES)?
+            install(italic, ITALIC_FONT[0..ITALIC_FONT.len()], ITALIC_FONT_BYTES)?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        if written { return (math, italic) }
+    }
+    ("", "")
+}
+
+/// Writes `len` bytes of `words` to `path` unless a file of that length is already there.
+fn install(path: str, words: [u64], len: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let have = try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+    if have == len { return }
+    let bytes: Vec<u8> = Vec.with_capacity(len)
+    for i in 0..len { bytes.push(((words[i / 8] >> (8 * (i % 8))) & 0xff).to_u8()) }
+    // renamed into place, so a second program starting never reads half a font
+    let part = "$path.part"
+    std.sys.Fs.write(part, bytes)?
+    std.sys.Fs.rename(part, path)?
+}
+
 /// Where the bundled fonts are looked for, relative to the working directory.
 pub const FONT_DIRS: [str; 4] = ["app/math_fonts", "blood/app/math_fonts", "math_fonts", "/usr/share/quire/fonts"]
 

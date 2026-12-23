@@ -1,16 +1,319 @@
+/// The formula and the caret: what one key changes, and one undo step holds.
 namespace quire.mathedit
 
-/// The formula and the caret: what one key changes, and one undo step holds.
+pub const NONE: u64 = 18446744073709551615
+
+/// Where a row is: the structure it is a slot of (`NONE` for the line's rows), and that
+/// structure's place.
+@derive(Copy, Eq)
+pub struct Where {
+    owner: u64
+    slot: u64
+    parent: u64
+    at: u64
+}
+
+pub struct Before { d: Doc, caret: Pos }
+
 pub struct State {
     d: Doc
     caret: Pos
-    anchor: Option<Pos> = .None
+    /// The other end of the selection.
+    anchor: Option<Pos>
+    /// A space was typed: a name typed next is a new word.
+    space: bool = false
+    /// `:` just typed `:=`.
+    assign: bool = false
+    /// The line before an `=` showed the result.
+    before_show: Option<Before>
+    /// A solve block's constraint: `=` types `==`.
+    equation: bool = false
+    effect: Effect
+    w: Map<u64, Where>
 }
 
 pub fn State.new() -> State {
-    State { d: Doc.new(), caret: Pos { row: 0, i: 0 } }
+    let s = State { d: Doc.new(), caret: Pos { row: 0, i: 0 }, anchor: .None, before_show: .None, effect: .Nothing, w: [] }
+    s.re()
+    s
 }
 
-pub fn State.dup(s: State) -> State {
-    State { d: s.d.dup(), caret: s.caret, anchor: s.anchor }
+// ---------------------------------------------------------------------------
+// The arena
+// ---------------------------------------------------------------------------
+
+/// Takes atoms `[from, to)` out of a row.
+pub fn Doc.take_atoms(mut d: Doc, row: u64, from: u64, to: u64) -> Vec<Atom> {
+    let keep: Vec<Atom> = []
+    let out: Vec<Atom> = []
+    for k in 0..d.rows[row].atoms.len() {
+        if k >= from && k < to { out.push(d.rows[row].atoms[k].clone()) } else { keep.push(d.rows[row].atoms[k].clone()) }
+    }
+    d.rows[row].atoms = keep
+    out
+}
+
+pub fn Doc.remove_atom(mut d: Doc, row: u64, at: u64) {
+    let _ = d.take_atoms(row, at, at + 1)
+}
+
+pub fn Doc.insert_atoms(mut d: Doc, row: u64, at: u64, move atoms: Vec<Atom>) {
+    let out: Vec<Atom> = []
+    let n = d.rows[row].atoms.len()
+    for k in 0..at { out.push(d.rows[row].atoms[k].clone()) }
+    for a in atoms { out.push(a.clone()) }
+    for k in at..n { out.push(d.rows[row].atoms[k].clone()) }
+    d.rows[row].atoms = out
+}
+
+pub fn Doc.set_atom(mut d: Doc, row: u64, at: u64, move a: Atom) {
+    d.rows[row].atoms[at] = a
+}
+
+/// Replaces `count` slots of node `n` from `at` with `ids`.
+pub fn Doc.splice_slots(mut d: Doc, n: u64, at: u64, count: u64, ids: Vec<u64>) {
+    let out: Vec<u64> = []
+    let len = d.nodes[n].slots.len()
+    for k in 0..at { out.push(d.nodes[n].slots[k]) }
+    for x in ids { out.push(x) }
+    for k in std.num.min(at + count, len)..len { out.push(d.nodes[n].slots[k]) }
+    d.nodes[n].slots = out
+}
+
+/// The rows of the line, each structure's slots after the row it sits on.
+pub fn Doc.rows_of(d: Doc) -> Vec<u64> {
+    let out: Vec<u64> = []
+    walk_rows(d, d.main, mut out)
+    walk_rows(d, d.unit, mut out)
+    out
+}
+
+priv fn walk_rows(d: Doc, row: u64, mut out: Vec<u64>) {
+    out.push(row)
+    for a in d.rows[row].atoms {
+        if a is .N(n) {
+            for s in d.nodes[n].slots { walk_rows(d, s, mut out) }
+        }
+    }
+}
+
+/// A deep copy of an atom of another tree into this one.
+pub fn Doc.import_atom(mut d: Doc, src: Doc, a: Atom) -> Atom {
+    match a {
+        .G { s, made } => .G { s: s.clone(), made: made },
+        .N(n) => {
+            let slots: Vec<u64> = []
+            for r in src.nodes[n].slots {
+                let atoms: Vec<Atom> = []
+                for x in src.rows[r].atoms { atoms.push(d.import_atom(src, x)) }
+                slots.push(d.mk_row(move atoms, src.rows[r].born, src.rows[r].kept))
+            }
+            .N(d.mk_node(Node { kind: src.nodes[n].kind, slots: slots, ghost: src.nodes[n].ghost,
+                cols: src.nodes[n].cols, name: src.nodes[n].name.clone() }))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Where everything is
+// ---------------------------------------------------------------------------
+
+pub fn Doc.locate(d: Doc) -> Map<u64, Where> {
+    let map: Map<u64, Where> = []
+    walk_where(d, d.main, Where { owner: NONE, slot: 0, parent: NONE, at: 0 }, mut map)
+    walk_where(d, d.unit, Where { owner: NONE, slot: 1, parent: NONE, at: 0 }, mut map)
+    map
+}
+
+priv fn walk_where(d: Doc, row: u64, here: Where, mut map: Map<u64, Where>) {
+    map.insert(row, here)
+    for k in 0..d.rows[row].atoms.len() {
+        if d.node_at(row, k) is .Some(n) {
+            for j in 0..d.nodes[n].slots.len() {
+                walk_where(d, d.nodes[n].slots[j], Where { owner: n, slot: j, parent: row, at: k }, mut map)
+            }
+        }
+    }
+}
+
+pub fn State.end_of(s: State) -> Pos {
+    let row = if s.d.show != .Plain { s.d.unit } else { s.d.main }
+    Pos { row: row, i: s.d.rows[row].atoms.len() }
+}
+
+/// Rebuilds the places; a caret left in a row that has gone is put back at the end of the line.
+pub fn State.re(mut s: State) {
+    s.w = s.d.locate()
+    if s.w.contains(s.caret.row) {
+        s.caret.i = std.num.min(s.caret.i, s.d.rows[s.caret.row].atoms.len())
+    } else {
+        let end = s.end_of()
+        s.caret = end
+    }
+    if s.anchor is .Some(a) && !s.w.contains(a.row) { s.anchor = .None }
+}
+
+pub fn State.at_row(s: State, row: u64) -> Where {
+    s.w.lookup(row) ?? Where { owner: NONE, slot: 0, parent: NONE, at: 0 }
+}
+
+pub fn State.here(s: State) -> Where { s.at_row(s.caret.row) }
+
+/// The kind of the structure the caret's row is a slot of.
+pub fn State.owner_kind(s: State) -> Option<Kind> {
+    let o = s.here().owner
+    if o == NONE { .None } else { .Some(s.d.nodes[o].kind) }
+}
+
+pub fn State.len_here(s: State) -> u64 { s.d.rows[s.caret.row].atoms.len() }
+
+pub fn State.set_pos(mut s: State, row: u64, i: u64) {
+    s.caret = Pos { row: row, i: i }
+}
+
+pub fn State.to_end(mut s: State, row: u64) {
+    let n = s.d.rows[row].atoms.len()
+    s.set_pos(row, n)
+}
+
+pub fn State.prev(s: State) -> Option<Atom> {
+    if s.caret.i == 0 { .None } else { .Some(s.d.rows[s.caret.row].atoms[s.caret.i - 1].clone()) }
+}
+
+pub fn State.next(s: State) -> Option<Atom> {
+    if s.caret.i >= s.len_here() { .None } else { .Some(s.d.rows[s.caret.row].atoms[s.caret.i].clone()) }
+}
+
+pub fn State.prev_glyph(s: State) -> str {
+    if s.caret.i == 0 { "" } else { s.d.glyph_at(s.caret.row, s.caret.i - 1) }
+}
+
+/// Puts `atoms` at the caret, which ends up after them.
+pub fn State.put(mut s: State, move atoms: Vec<Atom>) {
+    let n = atoms.len()
+    s.d.insert_atoms(s.caret.row, s.caret.i, move atoms)
+    s.caret.i += n
+    s.re()
+}
+
+pub fn State.put_glyph(mut s: State, g: str) {
+    s.put([gl(g)])
+}
+
+/// The row a structure sits on, and its index there.
+pub fn State.place_of(s: State, n: u64) -> Option<Pos> {
+    for row in s.d.rows_of() {
+        for k in 0..s.d.rows[row].atoms.len() {
+            if s.d.node_at(row, k) is .Some(m) && m == n { return .Some(Pos { row: row, i: k }) }
+        }
+    }
+    .None
+}
+
+/// The caret goes just after structure `n`, on the row it sits on.
+pub fn State.after(mut s: State, n: u64) {
+    if s.place_of(n) is .Some(p) { s.set_pos(p.row, p.i + 1) }
+}
+
+pub fn State.clear_born(mut s: State) {
+    for r in s.d.rows_of() { s.d.rows[r].born = false }
+}
+
+/// Any key but a typed character ends what the last character began.
+pub fn State.end_modes(mut s: State) {
+    s.space = false
+    s.assign = false
+    s.before_show = .None
+}
+
+// ---------------------------------------------------------------------------
+// Sameness
+// ---------------------------------------------------------------------------
+
+/// Whether two trees hold the same formula (what is open for typing aside).
+pub fn same_content(a: Doc, b: Doc) -> bool {
+    a.show == b.show && same_row(a, a.main, b, b.main) && same_row(a, a.unit, b, b.unit)
+}
+
+priv fn same_row(a: Doc, ra: u64, b: Doc, rb: u64) -> bool {
+    if ra != rb || a.rows[ra].kept != b.rows[rb].kept || a.rows[ra].atoms.len() != b.rows[rb].atoms.len() {
+        return false
+    }
+    for k in 0..a.rows[ra].atoms.len() {
+        match a.rows[ra].atoms[k] {
+            .G { s, made } => {
+                match b.rows[rb].atoms[k] {
+                    .G { s: t, made: m } => { if s != t || made != m { return false } }
+                    .N(_) => return false,
+                }
+            }
+            .N(n) => {
+                let other: Option<u64> = b.node_at(rb, k)
+                let .Some(m) = other else { return false }
+                if !same_node(a, n, b, m) { return false }
+            }
+        }
+    }
+    true
+}
+
+priv fn same_node(a: Doc, n: u64, b: Doc, m: u64) -> bool {
+    if n != m || a.nodes[n].kind != b.nodes[m].kind || a.nodes[n].name != b.nodes[m].name
+        || a.nodes[n].cols != b.nodes[m].cols || a.nodes[n].ghost != b.nodes[m].ghost
+        || a.nodes[n].slots.len() != b.nodes[m].slots.len() {
+        return false
+    }
+    for k in 0..a.nodes[n].slots.len() {
+        if !same_row(a, a.nodes[n].slots[k], b, b.nodes[m].slots[k]) { return false }
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// The selection
+// ---------------------------------------------------------------------------
+
+/// The rows from `row` up to the line, each with the index, in that row, of the structure
+/// below it (`NONE` for the first).
+pub fn State.ancestry(s: State, row: u64) -> Vec<Pos> {
+    let out: Vec<Pos> = []
+    let cur = row
+    let at = NONE
+    while cur != NONE && s.w.contains(cur) {
+        out.push(Pos { row: cur, i: at })
+        let w = s.at_row(cur)
+        at = w.at
+        cur = w.parent
+    }
+    out
+}
+
+priv fn span_of(chain: Vec<Pos>, common: u64, p: Pos) -> Sel {
+    for k in 0..chain.len() {
+        if chain[k].row == common {
+            if k == 0 { return Sel { row: common, from: p.i, to: p.i } }
+            return Sel { row: common, from: chain[k].i, to: chain[k].i + 1 }
+        }
+    }
+    Sel { row: common, from: p.i, to: p.i }
+}
+
+/// The selection as a slice of one row: anchor and caret lifted to the row holding both.
+pub fn State.selection(s: State) -> Option<Sel> {
+    let .Some(anchor) = s.anchor else { return .None }
+    let a = s.ancestry(anchor.row)
+    let c = s.ancestry(s.caret.row)
+    for x in a {
+        for y in c {
+            if x.row == y.row {
+                let p = span_of(a, x.row, anchor)
+                let q = span_of(c, x.row, s.caret)
+                let from = std.num.min(p.from, q.from)
+                let to = std.num.max(p.to, q.to)
+                if from == to { return .None }
+                return .Some(Sel { row: x.row, from: from, to: to })
+            }
+        }
+    }
+    .None
 }

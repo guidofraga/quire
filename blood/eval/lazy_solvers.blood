@@ -11,6 +11,13 @@ const NO_SOLUTION: str = "no solution found near the starting values; try other 
 priv fn bad(message: str) -> quire.eval.EvalError { quire.eval.EvalError { message: message.clone() } }
 
 pub fn call(env: quire.eval.Env, mut it: quire.eval.Interp, name: str, args: Vec<quire.ast.Expr>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } {
+    let n = args.len()
+    match name {
+        "rkfixed" | "Rkadapt" if n != 5 => fail bad("$name takes 5 arguments: $name(y0, t0, t1, n, D)"),
+        "linfit" if n != 3 => fail bad("linfit takes 3 arguments: linfit(vx, vy, F)"),
+        "solve" if n != 2 && n != 3 => fail bad("solve takes the equations, the unknowns and optionally their starting values"),
+        _ => {},
+    }
     let v: quire.eval.Value = match name {
         "rkfixed" => rkfixed(env, mut it, args)?,
         "Rkadapt" => rkadapt(env, mut it, args)?,

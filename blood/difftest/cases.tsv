@@ -1,0 +1,2371 @@
+sqrt(0.5)		8	ok	0.70710678
+sqrt(2)			ok	1.4142
+sqrt(-1.5)		8	err	sqrt of a negative number (complex numbers are not supported yet)
+sqrt(0)		12	ok	0
+sqrt(100)			ok	10
+sqrt(1e-7)			ok	0.0003
+sqrt(-3)		12	err	sqrt of a negative number (complex numbers are not supported yet)
+sqrt()			err	sqrt takes 1 argument, but got 0
+sqrt(1, 2, 3)			err	sqrt takes 1 argument, but got 3
+sqrt(2 m)			ok	1.4142 'm^(1/2)
+abs(0.5)			ok	0.5
+abs(2)		8	ok	2
+abs(-1.5)		12	ok	1.5
+abs(0)			ok	0
+abs(100)		12	ok	100
+abs(1e-7)			ok	1*10^-7
+abs(-3)			ok	3
+abs()			err	abs takes 1 argument, but got 0
+abs(1, 2, 3)			err	abs takes 1 argument, but got 3
+abs(2 m)			ok	2 'm
+exp(0.5)			ok	1.6487
+exp(2)		8	ok	7.3890561
+exp(-1.5)		8	ok	0.22313016
+exp(0)			ok	1
+exp(100)			ok	2.6881*10^43
+exp(1e-7)			ok	1
+exp(-3)		12	ok	0.049787068368
+exp()			err	exp takes 1 argument, but got 0
+exp(1, 2, 3)			err	exp takes 1 argument, but got 3
+exp(2 m)			err	the argument of exp must be a plain number, but it is a length (m)
+ln(0.5)		8	ok	-0.69314718
+ln(2)			ok	0.6931
+ln(-1.5)		12	err	ln(-1.5) has no real result
+ln(0)			err	ln(0) is infinite
+ln(100)			ok	4.6052
+ln(1e-7)		12	ok	-16.118095650958
+ln(-3)		12	err	ln(-3) has no real result
+ln()			err	ln takes 1 argument, but got 0
+ln(1, 2, 3)			err	ln takes 1 argument, but got 3
+ln(2 m)			err	the argument of ln must be a plain number, but it is a length (m)
+log10(0.5)		12	ok	-0.301029995664
+log10(2)			ok	0.301
+log10(-1.5)		12	err	log10(-1.5) has no real result
+log10(0)		12	err	log10(0) is infinite
+log10(100)		8	ok	2
+log10(1e-7)			ok	-7
+log10(-3)			err	log10(-3) has no real result
+log10()			err	log10 takes 1 argument, but got 0
+log10(1, 2, 3)			err	log10 takes 1 argument, but got 3
+log10(2 m)			err	the argument of log10 must be a plain number, but it is a length (m)
+lg(0.5)			ok	-0.301
+lg(2)		12	ok	0.301029995664
+lg(-1.5)			err	lg(-1.5) has no real result
+lg(0)		8	err	lg(0) is infinite
+lg(100)		8	ok	2
+lg(1e-7)			ok	-7
+lg(-3)		12	err	lg(-3) has no real result
+lg()			err	lg takes 1 argument, but got 0
+lg(1, 2, 3)			err	lg takes 1 argument, but got 3
+lg(2 m)			err	the argument of lg must be a plain number, but it is a length (m)
+log(0.5)			ok	-0.301
+log(2)		12	ok	0.301029995664
+log(-1.5)		8	err	log is only defined for positive x and a positive base ≠ 1
+log(0)		12	err	log is only defined for positive x and a positive base ≠ 1
+log(100)		12	ok	2
+log(1e-7)			ok	-7
+log(-3)			err	log is only defined for positive x and a positive base ≠ 1
+log()			err	log takes 1 or 2 arguments: log(x) or log(x, base), but got 0
+log(1, 2, 3)			err	log takes 1 or 2 arguments: log(x) or log(x, base), but got 3
+log(2 m)			err	the argument of log must be a plain number, but it is a length (m)
+sin(0.5)		12	ok	0.479425538604
+sin(2)		12	ok	0.909297426826
+sin(-1.5)		12	ok	-0.997494986604
+sin(0)			ok	0
+sin(100)		8	ok	-0.50636564
+sin(1e-7)			ok	1*10^-7
+sin(-3)		12	ok	-0.14112000806
+sin()			err	sin takes 1 argument, but got 0
+sin(1, 2, 3)			err	sin takes 1 argument, but got 3
+sin(2 m)			err	the argument of sin must be a plain number, but it is a length (m)
+cos(0.5)		12	ok	0.87758256189
+cos(2)			ok	-0.4161
+cos(-1.5)		12	ok	0.070737201668
+cos(0)			ok	1
+cos(100)		12	ok	0.862318872288
+cos(1e-7)			ok	1
+cos(-3)		8	ok	-0.9899925
+cos()			err	cos takes 1 argument, but got 0
+cos(1, 2, 3)			err	cos takes 1 argument, but got 3
+cos(2 m)			err	the argument of cos must be a plain number, but it is a length (m)
+tan(0.5)		12	ok	0.546302489844
+tan(2)		12	ok	-2.185039863262
+tan(-1.5)		8	ok	-14.10141995
+tan(0)		8	ok	0
+tan(100)		8	ok	-0.58721392
+tan(1e-7)		12	ok	1*10^-7
+tan(-3)		8	ok	0.14254654
+tan()			err	tan takes 1 argument, but got 0
+tan(1, 2, 3)			err	tan takes 1 argument, but got 3
+tan(2 m)			err	the argument of tan must be a plain number, but it is a length (m)
+cot(0.5)		8	ok	1.83048772
+cot(2)		8	ok	-0.45765755
+cot(-1.5)			ok	-0.0709
+cot(0)			err	cot(0) is infinite
+cot(100)		12	ok	-1.702956919426
+cot(1e-7)			ok	1*10^7
+cot(-3)			ok	7.0153
+cot()			err	cot takes 1 argument, but got 0
+cot(1, 2, 3)			err	cot takes 1 argument, but got 3
+cot(2 m)			err	the argument of cot must be a plain number, but it is a length (m)
+sec(0.5)		12	ok	1.139493927325
+sec(2)		8	ok	-2.40299796
+sec(-1.5)		12	ok	14.13683290297
+sec(0)		8	ok	1
+sec(100)		8	ok	1.15966382
+sec(1e-7)		12	ok	1
+sec(-3)		8	ok	-1.01010867
+sec()			err	sec takes 1 argument, but got 0
+sec(1, 2, 3)			err	sec takes 1 argument, but got 3
+sec(2 m)			err	the argument of sec must be a plain number, but it is a length (m)
+csc(0.5)		8	ok	2.08582964
+csc(2)		12	ok	1.099750170295
+csc(-1.5)			ok	-1.0025
+csc(0)			err	csc(0) is infinite
+csc(100)		12	ok	-1.974857531424
+csc(1e-7)		8	ok	1*10^7
+csc(-3)			ok	-7.0862
+csc()			err	csc takes 1 argument, but got 0
+csc(1, 2, 3)			err	csc takes 1 argument, but got 3
+csc(2 m)			err	the argument of csc must be a plain number, but it is a length (m)
+asin(0.5)		8	ok	0.52359878
+asin(2)			err	asin(2) has no real result
+asin(-1.5)		8	err	asin(-1.5) has no real result
+asin(0)		8	ok	0
+asin(100)			err	asin(100) has no real result
+asin(1e-7)		12	ok	1*10^-7
+asin(-3)			err	asin(-3) has no real result
+asin()			err	asin takes 1 argument, but got 0
+asin(1, 2, 3)			err	asin takes 1 argument, but got 3
+asin(2 m)			err	the argument of asin must be a plain number, but it is a length (m)
+acos(0.5)		12	ok	1.047197551197
+acos(2)		12	err	acos(2) has no real result
+acos(-1.5)		8	err	acos(-1.5) has no real result
+acos(0)		8	ok	1.57079633
+acos(100)		12	err	acos(100) has no real result
+acos(1e-7)		8	ok	1.57079623
+acos(-3)		12	err	acos(-3) has no real result
+acos()			err	acos takes 1 argument, but got 0
+acos(1, 2, 3)			err	acos takes 1 argument, but got 3
+acos(2 m)			err	the argument of acos must be a plain number, but it is a length (m)
+atan(0.5)		8	ok	0.46364761
+atan(2)		12	ok	1.107148717794
+atan(-1.5)		8	ok	-0.98279372
+atan(0)			ok	0
+atan(100)			ok	1.5608
+atan(1e-7)		8	ok	1*10^-7
+atan(-3)		8	ok	-1.24904577
+atan()			err	atan takes 1 argument, but got 0
+atan(1, 2, 3)			err	atan takes 1 argument, but got 3
+atan(2 m)			err	the argument of atan must be a plain number, but it is a length (m)
+acot(0.5)		12	ok	1.107148717794
+acot(2)		12	ok	0.463647609001
+acot(-1.5)			ok	-0.588
+acot(0)			ok	1.5708
+acot(100)		12	ok	0.009999666687
+acot(1e-7)		12	ok	1.570796226795
+acot(-3)		8	ok	-0.32175055
+acot()			err	acot takes 1 argument, but got 0
+acot(1, 2, 3)			err	acot takes 1 argument, but got 3
+acot(2 m)			err	the argument of acot must be a plain number, but it is a length (m)
+asec(0.5)		12	err	asec(0.5) has no real result
+asec(2)		12	ok	1.047197551197
+asec(-1.5)		12	ok	2.300523983022
+asec(0)		8	err	asec(0) has no real result
+asec(100)		8	ok	1.56079616
+asec(1e-7)		12	err	asec(0.0000001) has no real result
+asec(-3)		8	ok	1.91063324
+asec()			err	asec takes 1 argument, but got 0
+asec(1, 2, 3)			err	asec takes 1 argument, but got 3
+asec(2 m)			err	the argument of asec must be a plain number, but it is a length (m)
+acsc(0.5)		12	err	acsc(0.5) has no real result
+acsc(2)		8	ok	0.52359878
+acsc(-1.5)			ok	-0.7297
+acsc(0)		8	err	acsc(0) has no real result
+acsc(100)		8	ok	0.01000017
+acsc(1e-7)			err	acsc(0.0000001) has no real result
+acsc(-3)		12	ok	-0.339836909454
+acsc()			err	acsc takes 1 argument, but got 0
+acsc(1, 2, 3)			err	acsc takes 1 argument, but got 3
+acsc(2 m)			err	the argument of acsc must be a plain number, but it is a length (m)
+sinh(0.5)			ok	0.5211
+sinh(2)		8	ok	3.62686041
+sinh(-1.5)			ok	-2.1293
+sinh(0)			ok	0
+sinh(100)		8	ok	1.34405857*10^43
+sinh(1e-7)			ok	1*10^-7
+sinh(-3)		12	ok	-10.01787492741
+sinh()			err	sinh takes 1 argument, but got 0
+sinh(1, 2, 3)			err	sinh takes 1 argument, but got 3
+sinh(2 m)			err	the argument of sinh must be a plain number, but it is a length (m)
+cosh(0.5)			ok	1.1276
+cosh(2)		8	ok	3.76219569
+cosh(-1.5)		8	ok	2.35240962
+cosh(0)		8	ok	1
+cosh(100)			ok	1.3441*10^43
+cosh(1e-7)			ok	1
+cosh(-3)		8	ok	10.067662
+cosh()			err	cosh takes 1 argument, but got 0
+cosh(1, 2, 3)			err	cosh takes 1 argument, but got 3
+cosh(2 m)			err	the argument of cosh must be a plain number, but it is a length (m)
+tanh(0.5)		8	ok	0.46211716
+tanh(2)		12	ok	0.964027580076
+tanh(-1.5)		8	ok	-0.90514825
+tanh(0)			ok	0
+tanh(100)		8	ok	1
+tanh(1e-7)		12	ok	1*10^-7
+tanh(-3)		8	ok	-0.99505475
+tanh()			err	tanh takes 1 argument, but got 0
+tanh(1, 2, 3)			err	tanh takes 1 argument, but got 3
+tanh(2 m)			err	the argument of tanh must be a plain number, but it is a length (m)
+coth(0.5)		12	ok	2.163953413739
+coth(2)		8	ok	1.03731472
+coth(-1.5)		8	ok	-1.10479139
+coth(0)		12	err	coth(0) is infinite
+coth(100)		8	ok	1
+coth(1e-7)			ok	1*10^7
+coth(-3)			ok	-1.005
+coth()			err	coth takes 1 argument, but got 0
+coth(1, 2, 3)			err	coth takes 1 argument, but got 3
+coth(2 m)			err	the argument of coth must be a plain number, but it is a length (m)
+sech(0.5)			ok	0.8868
+sech(2)			ok	0.2658
+sech(-1.5)			ok	0.4251
+sech(0)			ok	1
+sech(100)		12	ok	7.440151952042*10^-44
+sech(1e-7)			ok	1
+sech(-3)			ok	0.0993
+sech()			err	sech takes 1 argument, but got 0
+sech(1, 2, 3)			err	sech takes 1 argument, but got 3
+sech(2 m)			err	the argument of sech must be a plain number, but it is a length (m)
+csch(0.5)		8	ok	1.91903475
+csch(2)		12	ok	0.275720564772
+csch(-1.5)			ok	-0.4696
+csch(0)		8	err	csch(0) is infinite
+csch(100)		8	ok	7.44015195*10^-44
+csch(1e-7)			ok	1*10^7
+csch(-3)			ok	-0.0998
+csch()			err	csch takes 1 argument, but got 0
+csch(1, 2, 3)			err	csch takes 1 argument, but got 3
+csch(2 m)			err	the argument of csch must be a plain number, but it is a length (m)
+asinh(0.5)		8	ok	0.48121183
+asinh(2)		12	ok	1.443635475179
+asinh(-1.5)		8	ok	-1.19476322
+asinh(0)		12	ok	0
+asinh(100)		12	ok	5.298342365611
+asinh(1e-7)		8	ok	1*10^-7
+asinh(-3)			ok	-1.8184
+asinh()			err	asinh takes 1 argument, but got 0
+asinh(1, 2, 3)			err	asinh takes 1 argument, but got 3
+asinh(2 m)			err	the argument of asinh must be a plain number, but it is a length (m)
+acosh(0.5)		12	err	acosh(0.5) has no real result
+acosh(2)		12	ok	1.316957896925
+acosh(-1.5)		12	err	acosh(-1.5) has no real result
+acosh(0)		12	err	acosh(0) has no real result
+acosh(100)		12	ok	5.29829236561
+acosh(1e-7)		12	err	acosh(0.0000001) has no real result
+acosh(-3)			err	acosh(-3) has no real result
+acosh()			err	acosh takes 1 argument, but got 0
+acosh(1, 2, 3)			err	acosh takes 1 argument, but got 3
+acosh(2 m)			err	the argument of acosh must be a plain number, but it is a length (m)
+atanh(0.5)		8	ok	0.54930614
+atanh(2)		12	err	atanh(2) has no real result
+atanh(-1.5)		12	err	atanh(-1.5) has no real result
+atanh(0)		8	ok	0
+atanh(100)		8	err	atanh(100) has no real result
+atanh(1e-7)		8	ok	1*10^-7
+atanh(-3)		8	err	atanh(-3) has no real result
+atanh()			err	atanh takes 1 argument, but got 0
+atanh(1, 2, 3)			err	atanh takes 1 argument, but got 3
+atanh(2 m)			err	the argument of atanh must be a plain number, but it is a length (m)
+acoth(0.5)			err	acoth(0.5) has no real result
+acoth(2)		8	ok	0.54930614
+acoth(-1.5)		12	ok	-0.804718956217
+acoth(0)		8	err	acoth(0) has no real result
+acoth(100)			ok	0.01
+acoth(1e-7)			err	acoth(0.0000001) has no real result
+acoth(-3)			ok	-0.3466
+acoth()			err	acoth takes 1 argument, but got 0
+acoth(1, 2, 3)			err	acoth takes 1 argument, but got 3
+acoth(2 m)			err	the argument of acoth must be a plain number, but it is a length (m)
+floor(0.5)			ok	0
+floor(2)		8	ok	2
+floor(-1.5)			ok	-2
+floor(0)			ok	0
+floor(100)		8	ok	100
+floor(1e-7)		12	ok	0
+floor(-3)			ok	-3
+floor()			err	floor takes 1 argument, but got 0
+floor(1, 2, 3)			err	floor takes 1 argument, but got 3
+floor(2 m)			err	the argument of floor must be a plain number, but it is a length (m)
+ceil(0.5)			ok	1
+ceil(2)			ok	2
+ceil(-1.5)		12	ok	-1
+ceil(0)			ok	0
+ceil(100)		12	ok	100
+ceil(1e-7)			ok	1
+ceil(-3)		8	ok	-3
+ceil()			err	ceil takes 1 argument, but got 0
+ceil(1, 2, 3)			err	ceil takes 1 argument, but got 3
+ceil(2 m)			err	the argument of ceil must be a plain number, but it is a length (m)
+trunc(0.5)		12	ok	0
+trunc(2)			ok	2
+trunc(-1.5)			ok	-1
+trunc(0)			ok	0
+trunc(100)		12	ok	100
+trunc(1e-7)		8	ok	0
+trunc(-3)			ok	-3
+trunc()			err	trunc takes 1 argument, but got 0
+trunc(1, 2, 3)			err	trunc takes 1 argument, but got 3
+trunc(2 m)			err	the argument of trunc must be a plain number, but it is a length (m)
+round(0.5)		12	ok	1
+round(2)		8	ok	2
+round(-1.5)		8	ok	-2
+round(0)		12	ok	0
+round(100)		8	ok	100
+round(1e-7)		8	ok	0
+round(-3)			ok	-3
+round()			err	round takes 1 or 2 arguments, but got 0
+round(1, 2, 3)			err	round takes 1 or 2 arguments, but got 3
+round(2 m)			ok	2 'm
+sign(0.5)			ok	1
+sign(2)		8	ok	1
+sign(-1.5)		8	ok	-1
+sign(0)		8	ok	0
+sign(100)		8	ok	1
+sign(1e-7)		8	ok	1
+sign(-3)			ok	-1
+sign()			err	sign takes 1 argument, but got 0
+sign(1, 2, 3)			err	sign takes 1 argument, but got 3
+sign(2 m)			ok	1
+Gamma(0.5)			ok	1.7725
+Gamma(2)			ok	1
+Gamma(-1.5)		12	ok	2.363271801207
+Gamma(0)		8	err	Gamma(0) is infinite: Gamma has poles at 0, −1, −2, …
+Gamma(100)		12	ok	9.332621544394*10^155
+Gamma(1e-7)		8	ok	9.99999942*10^6
+Gamma(-3)		8	err	Gamma(-3) is infinite: Gamma has poles at 0, −1, −2, …
+Gamma()			err	Gamma takes 1 argument, but got 0
+Gamma(1, 2, 3)			err	Gamma takes 1 argument, but got 3
+Gamma(2 m)			err	the argument of Gamma must be a plain number, but it is a length (m)
+erf(0.5)		12	ok	0.520499877813
+erf(2)			ok	0.9953
+erf(-1.5)		12	ok	-0.966105146475
+erf(0)			ok	0
+erf(100)			ok	1
+erf(1e-7)		12	ok	1.128379167096*10^-7
+erf(-3)		8	ok	-0.99997791
+erf()			err	erf takes 1 argument, but got 0
+erf(1, 2, 3)			err	erf takes 1 argument, but got 3
+erf(2 m)			err	the argument of erf must be a plain number, but it is a length (m)
+erfc(0.5)			ok	0.4795
+erfc(2)		12	ok	0.004677734981
+erfc(-1.5)		12	ok	1.966105146475
+erfc(0)			ok	1
+erfc(100)		12	ok	0
+erfc(1e-7)		8	ok	0.99999989
+erfc(-3)		12	ok	1.999977909503
+erfc()			err	erfc takes 1 argument, but got 0
+erfc(1, 2, 3)			err	erfc takes 1 argument, but got 3
+erfc(2 m)			err	the argument of erfc must be a plain number, but it is a length (m)
+lgamma(0.5)			ok	0.5724
+lgamma(2)		12	ok	0
+lgamma(-1.5)		8	ok	0.86004702
+lgamma(0)		12	err	lgamma(0) is infinite: Gamma has poles at 0, −1, −2, …
+lgamma(100)		8	ok	359.13420537
+lgamma(1e-7)			ok	16.1181
+lgamma(-3)		8	err	lgamma(-3) is infinite: Gamma has poles at 0, −1, −2, …
+lgamma()			err	lgamma takes 1 argument, but got 0
+lgamma(1, 2, 3)			err	lgamma takes 1 argument, but got 3
+lgamma(2 m)			err	the argument of lgamma must be a plain number, but it is a length (m)
+cbrt(0.5)			ok	0.7937
+cbrt(2)		12	ok	1.259921049895
+cbrt(-1.5)		12	ok	-1.144714242553
+cbrt(0)		12	ok	0
+cbrt(100)		8	ok	4.64158883
+cbrt(1e-7)		12	ok	0.004641588834
+cbrt(-3)			ok	-1.4422
+cbrt()			err	cbrt takes 1 argument, but got 0
+cbrt(1, 2, 3)			err	cbrt takes 1 argument, but got 3
+cbrt(2 m)			ok	1.2599 'm^(1/3)
+log2(0.5)		12	ok	-1
+log2(2)			ok	1
+log2(-1.5)			err	log2 is only defined for positive x
+log2(0)		8	err	log2 is only defined for positive x
+log2(100)		12	ok	6.643856189775
+log2(1e-7)			ok	-23.2535
+log2(-3)			err	log2 is only defined for positive x
+log2()			err	log2 takes 1 argument, but got 0
+log2(1, 2, 3)			err	log2 takes 1 argument, but got 3
+log2(2 m)			err	the argument of log2 must be a plain number, but it is a length (m)
+sinc(0.5)		12	ok	0.958851077208
+sinc(2)		8	ok	0.45464871
+sinc(-1.5)		8	ok	0.66499666
+sinc(0)		12	ok	1
+sinc(100)			ok	-0.0051
+sinc(1e-7)			ok	1
+sinc(-3)		8	ok	0.04704
+sinc()			err	sinc takes 1 argument, but got 0
+sinc(1, 2, 3)			err	sinc takes 1 argument, but got 3
+sinc(2 m)			err	the argument of sinc must be a plain number, but it is a length (m)
+num2str(0.5)		8	ok	"0.5"
+num2str(2)		8	ok	"2"
+num2str(-1.5)			ok	"-1.5"
+num2str(0)		12	ok	"0"
+num2str(100)		12	ok	"100"
+num2str(1e-7)		8	ok	"1*10^-7"
+num2str(-3)		8	ok	"-3"
+num2str()			err	num2str takes 1 argument, but got 0
+num2str(1, 2, 3)			err	num2str takes 1 argument, but got 3
+num2str(2 m)			err	the argument of num2str must be a plain number, but it is a length (m)
+Re(0.5)		12	ok	0.5
+Re(2)		8	ok	2
+Re(-1.5)		8	ok	-1.5
+Re(0)			ok	0
+Re(100)			ok	100
+Re(1e-7)			ok	1*10^-7
+Re(-3)			ok	-3
+Re()			err	Re takes 1 argument, but got 0
+Re(1, 2, 3)			err	Re takes 1 argument, but got 3
+Re(2 m)			ok	2 'm
+Im(0.5)		8	ok	0
+Im(2)			ok	0
+Im(-1.5)		8	ok	0
+Im(0)			ok	0
+Im(100)		8	ok	0
+Im(1e-7)		12	ok	0
+Im(-3)		12	ok	0
+Im()			err	Im takes 1 argument, but got 0
+Im(1, 2, 3)			err	Im takes 1 argument, but got 3
+Im(2 m)			ok	0 'm
+arg(0.5)			ok	0
+arg(2)		8	ok	0
+arg(-1.5)		12	ok	3.14159265359
+arg(0)		8	ok	0
+arg(100)		12	ok	0
+arg(1e-7)			ok	0
+arg(-3)		12	ok	3.14159265359
+arg()			err	arg takes 1 argument, but got 0
+arg(1, 2, 3)			err	arg takes 1 argument, but got 3
+arg(2 m)			ok	0
+UnitsOf(0.5)			ok	1
+UnitsOf(2)		8	ok	1
+UnitsOf(-1.5)		12	ok	1
+UnitsOf(0)			ok	1
+UnitsOf(100)		8	ok	1
+UnitsOf(1e-7)			ok	1
+UnitsOf(-3)		8	ok	1
+UnitsOf()			err	UnitsOf takes 1 argument, but got 0
+UnitsOf(1, 2, 3)			err	UnitsOf takes 1 argument, but got 3
+UnitsOf(2 m)			ok	1 'm
+IsString(0.5)		12	ok	0
+IsString(2)		8	ok	0
+IsString(-1.5)			ok	0
+IsString(0)		12	ok	0
+IsString(100)		8	ok	0
+IsString(1e-7)		8	ok	0
+IsString(-3)		8	ok	0
+IsString()			err	IsString takes 1 argument, but got 0
+IsString(1, 2, 3)			err	IsString takes 1 argument, but got 3
+IsString(2 m)			ok	0
+eval(0.5)		12	ok	0.5
+eval(2)			ok	2
+eval(-1.5)		12	ok	-1.5
+eval(0)			ok	0
+eval(100)			ok	100
+eval(1e-7)			ok	1*10^-7
+eval(-3)			ok	-3
+eval()			err	eval takes 1 argument, but got 0
+eval(1, 2, 3)			err	eval takes 1 argument, but got 3
+eval(2 m)			ok	2 'm
+sin(90 'deg)			ok	1
+cos(90 'deg)			ok	0
+tan(90 'deg)			err	tan is infinite at 90°
+cot(180 'deg)			err	cot is infinite at 180°
+sec(270 'deg)			err	sec is infinite at 270°
+csc(360 'deg)			err	csc is infinite at 360°
+sin(30 'deg)			ok	0.5
+cos(pi/3)			ok	0.5
+sin(pi)			ok	0
+tan(pi/4)			ok	1
+asin(1)			ok	1.5708
+atan(1)*4			ok	3.1416
+exp(1000)			err	exp(1000) is too large: results go up to about 1.8e308
+exp(-1000)			ok	0
+cosh(1000)			err	cosh(1000) is too large: results go up to about 1.8e308
+sinh(-1000)			err	sinh(-1000) is too large: results go up to about 1.8e308
+ln(-1)			err	ln(-1) has no real result
+Gamma(171)			ok	7.2574*10^306
+Gamma(172)			err	Gamma(172) is too large: results go up to about 1.8e308
+Gamma(-2.5)			ok	-0.9453
+erf(3)			ok	1
+erfc(10)			ok	2.0885*10^-45
+sqrt(4 m^2)			ok	2 'm
+sqrt(-4)			err	sqrt of a negative number (complex numbers are not supported yet)
+cbrt(-8 m^3)			ok	-2 'm
+abs(-3 kN)			ok	3000 'N
+abs([3; 4])			ok	5
+abs([1, 2; 3, 4])			ok	-2
+abs("a")			err	abs needs a number
+root(8, 3)			ok	2
+root(-8, 3)			ok	-2
+root(-8, 2)			err	this power has no real result (complex numbers are not supported yet)
+root(16 m^4, 4)			ok	2 'm
+root(2, 0)			err	the root degree cannot be zero
+root(32, -5)			ok	0.5
+log(8, 2)			ok	3
+log(100)			ok	2
+log(-1)			err	log is only defined for positive x and a positive base ≠ 1
+log(5, 1)			err	log is only defined for positive x and a positive base ≠ 1
+atan2(1, -1)			ok	2.3562
+atan2(1 m, 100 cm)			ok	0.7854
+atan2(1 m, 1 s)			err	cannot take atan2 of a length (m) and a time (s)
+floor(-2.5)			ok	-3
+ceil(-2.5)			ok	-2
+trunc(-2.5)			ok	-2
+floor(1 m)			err	the argument of floor must be a plain number, but it is a length (m)
+round(2.5)			ok	3
+round(-2.5)			ok	-3
+round(0.125, 2)			ok	0.13
+round(1.005, 2)			ok	1.01
+round(2.675, 2)			ok	2.68
+round(1234.5678, -2)			ok	1200
+round(1.5 m, 0)			ok	2 'm
+round(1, 400)			err	round: the number of decimals must be between -308 and 308, not 400
+round(1.7976931348623157e308, -308)			err	round: rounding 179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 to -308 decimals is too large
+Ceil(1.23 m, 5 cm)			ok	1.25 'm
+Floor(1.23 m, 5 cm)			ok	1.2 'm
+Round(1.225 m, 5 cm)			ok	1.25 'm
+Trunc(-7.7, 2)			ok	-6
+Ceil(1 kN, 1 m)			err	cannot take Ceil of a force (N) and a length (m)
+Ceil(1, 0)			err	Ceil needs a multiple other than zero
+Floor(0.3, 0.1)			ok	0.3
+sign(-3 m)			ok	-1
+mod(-30, 360)			ok	-30
+mod(7 m, 3 m)			ok	1 'm
+mod(7 m, 3 s)			err	cannot take the remainder of a length (m) and a time (s)
+mod(1, 0)			err	remainder by zero
+max(1, 5, 3)			ok	5
+max(0, -5 kN)			ok	0 'N
+min(0, -5 kN)			ok	-5000 'N
+max(1 m, 200 cm, 3 ft)			ok	2 'm
+max([1; 2], [3, 9])			ok	9
+max(1 m, 2 s)			err	cannot take max of a length (m) and a time (s)
+max()			err	max needs at least one value
+min("a")			err	an argument of min must be a number, not a string
+clamp(5, 0, 3)			ok	3
+clamp(-3 kN, 0, 5 kN)			ok	0 'N
+clamp(1, 3, 0)			err	clamp needs the lower limit to be at most the upper limit
+clamp(1 m, 0, 1 s)			err	cannot clamp a length (m) and a time (s)
+sum([1; 2; 3])			ok	6
+sum([1 m; 20 cm])			ok	1.2 'm
+sum([1 m; 2 s])			err	cannot add a length (m) and a time (s)
+sum(1, 2)			err	sum is not a known function
+mean(1, 2, 4)			ok	2.3333
+mean(1 kN, 3 kN)			ok	2000 'N
+mean([1e308; 1e308])			ok	1*10^308
+mean()			err	mean needs at least one value
+mode([1; 2; 2; 3; 3])			ok	2
+mode([1; 2; 3])			err	mode: no value occurs more than once
+mode([2 m; 200 cm; 1 m])			ok	2 'm
+prod([1; 2; 3; 4])			ok	24
+prod([2 m; 3 m])			ok	6 'm^2
+cumsum([1; 2; 3])			ok	[1; 3; 6]
+cumsum([1 m, 2 m])			ok	[1 'm, 3 'm]
+cumsum(3)			err	cumsum needs a vector, not a number
+linspace(0, 1, 5)			ok	[0; 0.25; 0.5; 0.75; 1]
+linspace(1 m, 2 m, 3)			ok	[1 'm; 1.5 'm; 2 'm]
+linspace(0, 1, 1)			ok	[0]
+linspace(0, 1, 0)			err	linspace needs between 1 and 1000000 points, not 0
+linspace(1 m, 2 s, 3)			err	cannot make a linspace between a length (m) and a time (s)
+sort([3; -1; 2])			ok	[-1; 2; 3]
+sort([3 m; 20 cm])			ok	[0.2 'm; 3 'm]
+sort([1, 2; 3, 4])			err	sort needs a vector, not a 2×2 matrix
+norm([3; 4])			ok	5
+norm([3e200; 4e200])			ok	5*10^200
+norm([1 m; 2 m; 2 m])			ok	3 'm
+hypot(3, 4)			ok	5
+hypot(3 m, 4 m, 12 m)			ok	13 'm
+hypot(3)			err	hypot needs at least 2 values
+dot([1; 2; 3], [4; 5; 6])			ok	32
+dot([1 m; 2 m], [3 N; 4 N])			ok	11 'J
+dot([1; 2], [1; 2; 3])			err	dot needs two vectors of the same length, not 2 and 3
+cross([1; 0; 0], [0; 1; 0])			ok	[0; 0; 1]
+cross([1 m; 2 m; 3 m], [4 N; 5 N; 6 N])			ok	[-3 'J; 6 'J; -3 'J]
+cross([1; 2], [3; 4])			err	cross needs two vectors of 3 elements
+lsolve([2, 1; 1, 3], [3; 5])			ok	[0.8; 1.4]
+lsolve([1, 2; 2, 4], [1; 2])			err	lsolve: the matrix is singular
+lsolve([1, 2, 3; 4, 5, 6; 7, 8, 9.0000000001], [1; 2; 3])			err	the matrix is nearly singular (condition number ≈ 1.3*10^12); results would not be reliable
+lsolve([2 kN/m, 0; 0, 4 kN/m], [2 kN; 8 kN])			ok	[1 'm; 2 'm]
+linterp([1; 2; 3], [10; 20; 40], 2.5)			ok	30
+linterp([1; 2; 3], [10 m; 20 m; 40 m], 5)			ok	80 'm
+linterp([1; 1], [1; 2], 1)			err	linterp needs the x values in increasing order
+rows([1, 2; 3, 4; 5, 6])			ok	3
+cols([1, 2; 3, 4; 5, 6])			ok	2
+length([1, 2; 3, 4; 5, 6])			ok	6
+length(5)			ok	1
+el([1, 2; 3, 4], 2, 1)			ok	3
+el([1; 2; 3], 2)			ok	2
+el([1; 2; 3], 4)			err	index (4, 1) is outside the 3×1 matrix (indices start at 1)
+el([1, 2; 3, 4], 1)			err	a 2×2 matrix needs two indices
+transpose([1, 2, 3])			ok	[1; 2; 3]
+det([1, 2; 3, 4])			ok	-2
+det([2 m, 0; 0, 3 m])			ok	6 'm^2
+det([1, 2, 3])			err	the matrix must be square, but is 1×3
+inverse([2, 0; 0, 4])			ok	[0.5, 0; 0, 0.25]
+inverse([1, 2; 2, 4])			err	the matrix is singular
+inverse([2 m, 1 m; 1 m, 1 m])			ok	[1/'m, -1/'m; -1/'m, 2/'m]
+inverse([1, 1; 1, 1 + 1e-15])			err	the matrix is nearly singular (condition number ≈ 3.6*10^15); results would not be reliable
+identity(3)			ok	[1, 0, 0; 0, 1, 0; 0, 0, 1]
+identity(0)			err	identity size must be between 1 and 1000
+identity(1001)			err	identity size must be between 1 and 1000
+stack([1, 2], [3, 4])			ok	[1, 2; 3, 4]
+stack([1; 2], 3)			ok	[1; 2; 3]
+augment([1; 2], [3; 4])			ok	[1, 3; 2, 4]
+augment([1, 2], [3; 4])			err	augment: all blocks need the same number of rows
+mat(1, 2, 3, 4, 2, 2)			ok	[1, 2; 3, 4]
+mat(1, 2, 3, 2, 2)			err	mat: 2×2 needs 4 elements, got 3
+sys(1, 2, 3, 4, 2, 2)			ok	[1, 2; 3, 4]
+matrix(2, 3)			ok	[0, 0, 0; 0, 0, 0]
+diag([1; 2])			ok	[1, 0; 0, 2]
+col([1, 2; 3, 4], 2)			ok	[2; 4]
+row([1, 2; 3, 4], 2)			ok	[3, 4]
+csort([3, 1; 1, 2], 1)			ok	[1, 2; 3, 1]
+rsort([3, 1; 1, 2], 1)			ok	[1, 3; 2, 1]
+reverse([1; 2; 3])			ok	[3; 2; 1]
+submatrix([1, 2, 3; 4, 5, 6; 7, 8, 9], 1, 2, 2, 3)			ok	[2, 3; 5, 6]
+tr([1, 2; 3, 4])			ok	5
+rank([1, 2; 2, 4])			ok	1
+minor([1, 2; 3, 4], 1, 1)			ok	4
+cofactor([1, 2; 3, 4], 1, 2)			ok	-3
+norm1([1, -2; 3, 4])			ok	6
+normi([1, -2; 3, 4])			ok	7
+norme([1, -2; 3, 4])			ok	5.4772
+invert(4)			ok	0.25
+invert(0)			err	division by zero
+findrows([1, 2; 3, 4; 1, 6], 1, 1)			ok	[1, 2; 1, 6]
+polyroots([2; -3; 1])			ok	[1; 2]
+polyroots([1; 0; 1])			err	polyroots: the polynomial has no real roots (complex roots are not supported yet)
+polyroots([-1; 0; 0; 0; 0; 0; 1])			ok	[-1; 1]
+range(1, 5)			ok	[1; 2; 3; 4; 5]
+range(0, 1, 0.25)			ok	[0; 0.25; 0.5; 0.75; 1]
+range(0 mm, 10 mm, 5 mm)			ok	[0 'm; 0.005 'm; 0.01 'm]
+range(1, 5, -1)			err	the range step never reaches the end value
+range(1, 2, 3, 4)			err	range takes 2 or 3 arguments: range(start, end[, step]), but got 4
+num2str(1234567.891)			ok	"1.2346*10^6"
+num2str(-0.000012345)			ok	"-1.2345*10^-5"
+concat("a", "b", "c")			ok	"abc"
+concat("a", 1)			err	concat joins strings, not a number
+strlen("Ação")			ok	4
+str2num("1,5")			ok	1.5
+str2num("abc")			err	str2num: "abc" is not a number
+IsString("a")			ok	1
+error("boom")			err	boom
+error(3.5)			err	3.5
+besselJ(0, 1)			ok	0.7652
+besselJ(2.5, 1)			err	the order must be a whole number, got 2.5
+besselY(1, 10)			ok	0.249
+besselY(0, 0)			err	besselY is only defined for x > 0 (it is infinite at 0 and not real below)
+besselI(2, 3)			ok	2.2452
+besselI(0, 800)			err	besselI(0, 800) is too large: results go up to about 1.8e308
+besselK(0, 1)			ok	0.421
+besselK(-2, 3)			ok	0.0615
+besselJ(50, 10)			ok	1.7845*10^-30
+nCr(5, 2)			ok	10
+combin(52, 5)			ok	2.599*10^6
+nPr(5, 2)			ok	20
+permut(10, 10)			ok	3.6288*10^6
+nCr(3, 5)			err	nCr needs whole numbers with 0 ≤ k ≤ n, not n = 3 and k = 5
+nCr(2.5, 1)			err	n must be a whole number, got 2.5
+gcd(12, 18, 27)			ok	3
+lcm(4, 6, 10)			ok	60
+gcd([0; 0])			ok	0
+lcm(1e15, 999999999999999)			err	lcm is too large: it must stay below 9·10^15
+lgamma(1000)			ok	5905.2204
+log2(8)			ok	3
+median([3; 1; 2; 4])			ok	2.5
+var([2; 4; 4; 4; 5; 5; 7; 9])			ok	4
+Var([2; 4; 4; 4; 5; 5; 7; 9])			ok	4.5714
+stdev([1 m, 2 m, 3 m])			ok	0.8165 'm
+Stdev(1, 2, 3, 4)			ok	1.291
+var.s(3)			err	var.s (of a sample) needs at least 2 values
+percentile([10, 20, 30, 40, 50], 0.9)			ok	46
+percentile([1; 2], 2)			err	percentile needs p from 0 to 1 (0.9 for the 90th percentile), not 2
+slope([1; 2; 3], [2; 4; 7])			ok	2.5
+intercept([1; 2; 3], [2; 4; 7])			ok	-0.6667
+line([1; 2; 3] m, [2; 4; 7] kN)			ok	[-666.6667 'N; 2500 'N/'m]
+corr([1; 2; 3], [2; 4; 7])			ok	0.9934
+polyfit([0; 1; 2; 3], [1; 2; 9; 28], 3)			ok	[1; -9.5329*10^-15; 8.8818*10^-15; 1]
+polyfit([1; 2; 3; 4], [2; 3; 5; 7], 1)			ok	[8.8818*10^-16; 1.7]
+linfit([1; 2; 3], [2; 4; 6], x)			err	x(x) is not defined; linfit calls it with (x), so define x(x) := … above
+cspline([0; 1; 2], [0; 1; 0])			ok	[-2; -2; -2]
+lspline([0; 1; 2], [0; 1; 8])			ok	[0; 9; 0]
+pspline([0; 1; 2; 3], [0; 1; 4; 9])			ok	[2; 2; 2; 2]
+interp(cspline([0; 1; 2; 3], [0; 1; 8; 27]), [0; 1; 2; 3], [0; 1; 8; 27], 2.5)			ok	15.625
+cinterp([0; 1; 2; 3; 4], [0; 1; 8; 27; 64], 2.5)			ok	15.625
+random(1)			err	random is not supported: a worksheet gives the same results every time it is calculated
+eigenvals([1, 0; 0, 1])			err	eigenvals is not supported yet
+last([1; 2])			err	last is not a built-in function: write v[length(v)] for the last element
+lookup(1, 2, 3)			err	lookup is not a built-in function: findrows(M, x, j) picks the rows whose column j is x
+SetUnits(1)			err	SetUnits is not a built-in function: multiply by the unit instead (x*1 m)
+wfile(1)			err	wfile reads or writes files, which worksheets in Quire don't do: for data, use Insert ▸ Table from CSV…
+ImportData("a")			err	ImportData reads or writes files, which worksheets in Quire don't do: for data, use Insert ▸ Table from CSV…
+importData("t.xlsx")			err	importData: t.xlsx is not in this document; its tables are read when the worksheet is opened with t.xlsx in the same folder
+nothing(1)			err	nothing is not a known function
+Sin(1)			err	Sin is not a known function
+2 + 3*4			ok	14
+(2 + 3)*4			ok	20
+2^3^2			ok	512
+-2^2			ok	-4
+(-2)^2			ok	4
+2^-1			ok	0.5
+-a			err	a is not defined; did you mean the unit A?
+10 - 4 - 3			ok	3
+100/10/2			ok	5
+2*-3			ok	-6
+7 % 3			ok	1
+-7 % 3			ok	-1
+3!			ok	6
+3!^2			ok	36
+-3!			ok	-6
+171!			err	171! is out of range
+2.5!			err	the argument of ! must be a whole number, got 2.5
+(-1)!			err	-1! is out of range
+1 < 2			ok	1
+1 < 2 < 3			ok	1
+3 > 2 > 2			ok	0
+1 == 1.0000000000001			ok	1
+1 ≠ 2			ok	1
+2 ≤ 2			ok	1
+not 1 < 2			ok	0
+1 and 0 or 1			ok	1
+0 and 1/0			ok	0
+1 or 1/0			ok	1
+1/0			err	division by zero
+0^-1			err	division by zero (0 to a negative power)
+1 ± 2			err	± gives two results; this is not supported yet
+±1			err	± gives two results; this is not supported yet
+[1, 2; 3, 4][2, 1]			ok	3
+[1; 2; 3][0]			err	index (0, 1) is outside the 3×1 matrix (indices start at 1)
+[1; 2; 3][4]			err	index (4, 1) is outside the 3×1 matrix (indices start at 1)
+[1; 2; 3][1.5]			err	an index must be a whole number, got 1.5
+1..5			ok	[1; 2; 3; 4; 5]
+5..1			ok	[5; 4; 3; 2; 1]
+0 mm..5 mm			ok	[0 'm; 0.001 'm; 0.002 'm; 0.003 'm; 0.004 'm; 0.005 'm]
+1 m..2 m			ok	[1 'm; 2 'm]
+0 mm..1 m			err	the ends of this range are written in different units, so its step is unclear: give it with range(start, end, step)
+(1..5)^2			err	only square matrices can be raised to a power
+2x			err	x is not defined
+x + 1			err	x is not defined
+a b			err	syntax error: unexpected name b (at character 3)
+2(3)			err	syntax error: unexpected '(' (at character 2)
+2 +			err	syntax error: expected a value but found end of expression (at character 4)
+?			err	the expression is incomplete: fill in the empty placeholder (?)
+[]			err	syntax error: empty matrix (at character 1)
+[1, 2; 3]			err	syntax error: matrix rows have different lengths (at character 1)
+x = 1			err	syntax error: use := to define or == to compare (at character 3)
+√(2)			err	syntax error: unexpected character '√' (at character 1)
+"ab" == "ab"			ok	1
+"a" < "b"			err	strings can only be compared with == and ≠
+[1, 2] == [1, 2]			ok	1
+[1, 2] == 1			ok	0
+1 m == 100 cm			ok	1
+1 m == 1 s			err	cannot compare a length (m) and a time (s)
+[1; 2] + [3; 4]			ok	[4; 6]
+[1; 2] + [1; 2; 3]			err	cannot add a 2×1 matrix and a 3×1 matrix
+[1; 2]*[3; 4]			err	cannot multiply a 2×1 matrix by a 2×1 matrix
+[1, 2]*[3; 4]			ok	[11]
+[1; 2]*[3, 4]			ok	[3, 4; 6, 8]
+[1; 2]*3 kN			ok	[3000 'N; 6000 'N]
+[1; 2]/2			ok	[0.5; 1]
+2/[1; 2]			err	'/' is not defined for a number and a matrix
+2 + [1; 2]			ok	[3; 4]
+[1; 2] - 1 m			err	cannot subtract a plain number and a length (m)
+[1, 2; 3, 4]^2			ok	[7, 10; 15, 22]
+[1, 2; 3, 4]^-1			ok	[-2, 1; 1.5, -0.5]
+[1, 2; 3, 4]^0			ok	[1, 0; 0, 1]
+[1, 2; 3, 4]^0.5			err	a matrix exponent must be a whole number, got 0.5
+-[1, 2; 3, 4]			ok	[-1, -2; -3, -4]
+if(1 > 0, "yes", "no")			ok	"yes"
+if(0, 1)			ok	0
+if(2 m, 1, 2)			ok	1
+block()			ok	0
+block(a := 2, b := a^2, a + b)			ok	6
+block(v := [1; 2], v[3] := 5, v)			ok	[1; 2; 5]
+block(M[2, 3] := 1 m, M)			ok	[0, 0, 0; 0, 0, 1 'm]
+block(s := 0, for(i, 1..10, s := s + i), s)			ok	55
+block(s := 0, for(i := 0, i < 5, i := i + 1, s := s + i^2), s)			ok	30
+block(n := 0, while(n < 7, n := n + 2), n)			ok	8
+block(f(x) := x^2, f(3))			err	x is not defined
+while(1, 1)			err	evaluation stopped after 20000000 steps: this takes too long (an endless loop, or a matrix too large?)
+for(i, 1..3, i)			ok	3
+IsDefined(x)			ok	0
+IsDefined(pi)			ok	1
+x := 3 m			ok	3 'm
+f(x) := x^2			none	
+y ≡ 2			ok	2
+v[3] := 2			ok	2
+M[2, 2] := 5			ok	5
+a + b := 3			err	the left side of := must be a name, a function f(x) or an element v[i]
+pi := 3			ok	3
+g			ok	9.8067 'm/'s^2
+c			ok	2.9979*10^8*'m/'s
+e			ok	2.7183
+π			ok	3.1416
+2 g			ok	0.002 'kg
+m*g			ok	9.8067 'm^2/'s^2
+2 m			ok	2 'm
+2 #g			ok	19.6133 'm/'s^2
+#G			ok	6.6743*10^-11*'m^3/('kg*'s^2)
+#k.B			ok	1.3806*10^-23*'m^2*'kg/('s^2*'K)
+#nope			err	#nope is not a built-in constant
+ρ.w			ok	999.97 'kg/'m^3
+p.atm			ok	1.0133*10^5*'Pa
+inf			ok	∞
+-inf			ok	-∞
+inf - inf			err	this difference is undefined (as ∞ − ∞, 0·∞ and ∞/∞ are)
+0*inf			err	this product is undefined (as ∞ − ∞, 0·∞ and ∞/∞ are)
+exp(inf)			ok	∞
+1/inf			ok	0
+1e400			err	1e400 is too large: numbers go up to about 1.8e308
+1e308*10			err	this product is too large: results go up to about 1.8e308
+1e308 + 1e308			err	this sum is too large: results go up to about 1.8e308
+10^-4 m^3			ok	0.0001 'm^3
+2^3^2 m			ok	512 'm
+1/2 m			ok	0.5/'m
+10/5 m			ok	2/'m
+-5 m			ok	-5 'm
+100 km/h			ok	27.7778 'm/'s
+(100 km)/h			ok	1.5092*10^38*'s/('m*'kg)
+2 sin(1)^2			ok	1.4161
+m := 2			ok	2
+2 nope			err	nope is not defined
+2 'nope			err	unknown unit 'nope
+x			err	x is not defined
+kn			err	kn is not defined; did you mean the unit kN?
+KN			err	KN is not defined; did you mean the unit kN?
+2 Kg			err	Kg is not defined; did you mean the unit kg?
+2 m + 30 cm			ok	2.3 'm
+1 m + 1 s			err	cannot add a length (m) and a time (s)
+1 m + 1			err	cannot add a length (m) and a plain number
+1 m + 0			ok	1 'm
+0 - 1 kN			ok	-1000 'N
+3 kN * 2 m			ok	6000 'J
+10 kN / 2 m^2			ok	5000 'Pa
+1 kg * 9.81 m/s^2			ok	9.81 'N
+1 N*m			ok	1 'J
+1 J/s			ok	1 'W
+1 W*s			ok	1 'J
+1 V/A			ok	1 'Ω
+1 kN/m			ok	1000 'N/'m
+5 MPa			ok	5*10^6*'Pa
+1 GPa*1 mm^4			ok	0.001 'N*'m^2
+200 GPa * 8356 cm^4			ok	1.6712*10^7*'N*'m^2
+(4 m)^0.5			ok	2 'm^(1/2)
+(8 m^3)^(1/3)			ok	2 'm
+(-8 m^3)^(1/3)			ok	-2 'm
+(2 m)^1.5			ok	2.8284 'm^(3/2)
+(2 m)^0.3			ok	1.2311 'm^(3/10)
+(2 m)^pi			err	cannot raise a length (m) to the power 3.141592653589793
+2^(1 m)			err	an exponent must be a plain number, but this one is a length (m)
+(1 m)^1000000			ok	1 'm^1000000
+((2 m)^0.5)^4			ok	4 'm^2
+sqrt(sqrt(16 m))			ok	2 'm^(1/4)
+1 m^2 * 1 m^-2			ok	1
+5 m/5 cm			ok	100
+20 °C			ok	293.15 'K
+20 '°C + 5 'K			ok	298.15 'K
+20 '°C - 10 '°C			ok	10 'K
+-5 '°C			ok	268.15 'K
+68 '°F			ok	293.15 'K
+32 '°F			ok	273.15 'K
+[10; 20] '°C			ok	[283.15 'K; 293.15 'K]
+2 'W/('m*'°C)			ok	2 'm*'kg/('s^3*'K)
+(20 + 5) '°C			ok	298.15 'K
+3 'Δ°C			ok	3 'K
+300 'K			ok	300 'K
+1 'rpm			ok	0.1047/'s
+3000 'rpm			ok	314.1593/'s
+1 'deg			ok	0.0175
+180 'deg			ok	3.1416
+1 'rad			ok	1
+1 ft			ok	0.3048 'm
+1 in			ok	0.0254 'm
+1 lbf			ok	4.4482 'N
+1 psi			ok	6894.7573 'Pa
+1 ksi			ok	6.8948*10^6*'Pa
+1 kip			ok	4448.2216 'N
+1 tonf			err	tonf is not defined
+1 t			ok	1000 'kg
+1 'ton			ok	907.1847 'kg
+1 tonUK			ok	1016.0469 'kg
+1 gal			ok	0.0038 'm^3
+1 galUK			ok	0.0045 'm^3
+1 L			ok	0.001 'm^3
+1 mL			ok	1*10^-6*'m^3
+1 ha			ok	10000 'm^2
+1 acre			ok	4046.8564 'm^2
+1 mi			ok	1609.344 'm
+1 nmi			ok	1852 'm
+1 kWh			ok	3.6*10^6*'J
+1 eV			ok	1.6022*10^-19*'J
+1 BTU			ok	1055.0559 'J
+1 cal			ok	4.184 'J
+1 kcal			ok	4184 'J
+1 hp			ok	745.6999 'W
+1 bar			ok	1*10^5*'Pa
+1 atm			ok	1.0133*10^5*'Pa
+1 mmHg			ok	133.3224 'Pa
+1 mmH2O			ok	9.8064 'Pa
+1 kgf			ok	9.8067 'N
+1 dyn			ok	1*10^-5*'N
+1 Hz			ok	1/'s
+1 kHz			ok	1000/'s
+1 min			ok	60 's
+1 h			ok	3600 's
+1 day			ok	86400 's
+1 year			err	year is not defined
+1 mol			ok	1 'mol
+1 cd			ok	1 'cd
+1 A*s			ok	1 'C
+1 C			ok	1 'C
+1 F			ok	1 'F
+1 H			ok	1 'H
+1 T			ok	1 'T
+1 Wb			ok	1 'Wb
+1 S			ok	1 'S
+1 Ω			ok	1 'Ω
+1 lx			err	lx is not defined
+1 lm			err	lm is not defined
+1 Bq			err	Bq is not defined
+1 Gy			err	Gy is not defined
+1 Sv			err	Sv is not defined
+1 kat			err	kat is not defined
+1 μm			ok	1*10^-6*'m
+1 um			ok	1*10^-6*'m
+15 '%			ok	0.15
+3 '‰			ok	0.003
+1 'kN*'m			ok	1000 'J
+1 m*m*m			ok	1 'm^3
+1 kg/m^3			ok	1 'kg/'m^3
+1 m/s			ok	1 'm/'s
+1 s^-1			ok	1/'s
+2 m^-1			ok	2/'m
+1 kg*m/s^2			ok	1 'N
+1 kg/s^2			ok	1 'N/'m
+1 m^2/s^2			ok	1 'm^2/'s^2
+1 kg*m^2/s^2			ok	1 'J
+1 Pa*s			ok	1 'kg/('m*'s)
+1 m^0.5			ok	1 'm^(1/2)
+(1 MPa)^0.5*1 m^0.5			ok	1000 'kg^(1/2)/'s
+5 kN*m/(2 m)			ok	2500 'N
+7 m % 2 m			ok	1 'm
+int(x^2, x, 0, 1)			ok	0.3333
+int(x, x, 0 m, 2 m)			ok	2 'm^2
+int(x^2, x, 1, 0)			ok	-0.3333
+int(1/sqrt(x), x, 0, 1)			ok	2
+int(ln(x), x, 0, 1)			ok	-1
+int(sin(x)/x, x, 0, pi)			ok	1.8519
+int(exp(-x^2), x, -inf, inf)			ok	1.7725
+int(exp(-x), x, 0, inf)			ok	1
+int(1/x, x, 0, 1)			err	the integral did not converge; it may diverge or oscillate too fast
+int(1/x^2, x, 1, inf)			ok	1
+int(sin(1/x), x, 0, 1)			err	the integral did not converge; it may diverge or oscillate too fast
+int(3 kN/m * x, x, 0, 4 m)			ok	24000 'J
+int(x, x, 0, 1 m)			ok	0.5 'm^2
+int(x, x, 1 m, 1 s)			err	cannot integrate between a length (m) and a time (s)
+int(abs(x), x, -1, 2)			ok	2.5
+int(x^3 - 2*x, x, -2, 2)			ok	0
+int(x)			err	x is not defined
+int(x^2, x)			err	an indefinite integral is symbolic: end the line with → instead of =
+int(x^2, 1, 0, 1)			err	the integration variable must be a variable name
+diff(x^3, x)			err	x has no value here; give it one for a numeric derivative, or end the line with → for the derivative as a formula
+diff(sin(x), x)			err	x has no value here; give it one for a numeric derivative, or end the line with → for the derivative as a formula
+block(x := 2, diff(x^3, x))			ok	12
+block(x := 2, diff(x^4, x, 2))			ok	48
+block(x := 1, diff(exp(x), x, 3))			ok	2.7183
+block(x := 3 m, diff(x^2, x))			ok	6 'm
+block(x := 3 m, diff(x^3, x, 2))			ok	18 'm
+block(x := 0, diff(abs(x), x))			ok	0
+block(x := 2, diff(ln(x), x, 5))			ok	0.75
+block(x := 2, diff(x, x, 0))			ok	2
+block(x := 2, diff(x, x, -1))			err	a derivative order cannot be negative, but this one is -1
+sum(i, i, 1, 100)			ok	5050
+sum(1/i^2, i, 1, 1000)			ok	1.6439
+sum(i m, i, 1, 3)			err	syntax error: expected ')' but found name m (at character 7)
+sum(i, i, 5, 1)			ok	0
+sum(i, i, 1.5, 3)			err	the lower limit must be a whole number, got 1.5
+prod(i, i, 1, 10)			ok	3.6288*10^6
+product(i, i, 1, 5)			ok	120
+prod(i, i, 1, 200)			err	this product is too large: results go up to about 1.8e308
+sum(i, i, 1, 1e9)			err	evaluation stopped after 20000000 steps: this takes too long (an endless loop, or a matrix too large?)
+root(x^2 - 2, x, 0, 2)			ok	1.4142
+root(cos(x) - x, x, 0, 1)			ok	0.7391
+root(x^2 + 1, x, 0, 1)			err	no root between the limits: the expression doesn't change sign there
+root(x - 2 m, x, 0 m, 5 m)			ok	2 'm
+solve(x^2 == 2, x, 0, 2)			ok	1.4142
+solve(x^2 - 4, x, 1)			ok	2
+solve(x^3 == 27, x, 1)			ok	3
+block(x := 1, solve(exp(x) == 3, x))			ok	1.0986
+solve([x + y == 3, x - y == 1], [x, y])			err	give x a starting value first, or pass them all: solve(…, [x; y], [guesses])
+rkfixed(1, 0, 1, 4, y)			err	y(t, y) is not defined; rkfixed calls it with (t, y), so define y(t, y) := … above
+rkfixed(1, 0, 1, 4, -y)			err	rkfixed needs the name of a function of (t, y) here: define F(t, y) := … above and pass F
+Rkadapt(1, 0, 1, 4, -y)			err	Rkadapt needs the name of a function of (t, y) here: define F(t, y) := … above and pass F
+rkfixed([0; 1], 0, 1, 4, [y[2]; -y[1]])			err	rkfixed needs the name of a function of (t, y) here: define F(t, y) := … above and pass F
+lim(sin(x)/x, x, 0)			err	a limit is symbolic: end the line with → instead of =
+find(x)			err	find works only as the last line of a solve block: Insert ▸ Solve Block
+minerr(x)			err	minerr works only as the last line of a solve block: Insert ▸ Solve Block
+diff(x^2, x, 1, 2)			err	x is not defined
+1500 mm	m		ok	1.5 'm
+1500 mm	m	2	ok	1.5 'm
+2 kN	N		ok	2000 'N
+2 kN	N	2	ok	2000 'N
+2 kN	kgf		ok	203.9432 'kgf
+2 kN	kgf	2	ok	203.94 'kgf
+100 km/h	m/s		ok	27.7778 'm/'s
+100 km/h	m/s	2	ok	27.78 'm/'s
+1 m	ft		ok	3.2808 'ft
+1 m	ft	2	ok	3.28 'ft
+1 m	mm		ok	1000 'mm
+1 m	mm	2	ok	1000 'mm
+293.15 K	°C		ok	20 '°C
+293.15 K	°C	2	ok	20 '°C
+100 °C	°F		ok	212 '°F
+100 °C	°F	2	ok	212 '°F
+0 K	°F		ok	-459.67 '°F
+0 K	°F	2	ok	-459.67 '°F
+1 MPa	psi		ok	145.0377 'psi
+1 MPa	psi	2	ok	145.04 'psi
+1 kN*m	kgf*m		ok	101.9716 'kgf*'m
+1 kN*m	kgf*m	2	ok	101.97 'kgf*'m
+5 m	s		ok	5 's*'m/'s
+5 m	s	2	ok	5 's*'m/'s
+3 kN	mm		ok	3*10^6*'mm*'N/'m
+3 kN	mm	2	ok	3*10^6*'mm*'N/'m
+12 kN/m	m		ok	12000 'm*'Pa
+12 kN/m	m	2	ok	12000 'm*'Pa
+1 m^2	cm^2		ok	10000 'cm^2
+1 m^2	cm^2	2	ok	10000 'cm^2
+1 kg	t		ok	0.001 't
+1 kg	t	2	ok	1*10^-3*'t
+180 deg	rad		ok	3.1416 'rad
+180 deg	rad	2	ok	3.14 'rad
+pi	deg		ok	180 'deg
+pi	deg	2	ok	180 'deg
+1	deg		ok	57.2958 'deg
+1	deg	2	ok	57.3 'deg
+5 m	nope		err	unknown unit 'nope
+5 m	nope	2	err	unknown unit 'nope
+5 m	m +		err	syntax error: expected a value but found end of expression (at character 4)
+5 m	m +	2	err	syntax error: expected a value but found end of expression (at character 4)
+2 m	1		err	the display unit 1 doesn't fit this result, which is a length (m)
+2 m	1	2	err	the display unit 1 doesn't fit this result, which is a length (m)
+2	1		ok	2
+2	1	2	ok	2
+1 m/s	km/h		ok	3.6 'km/'h
+1 m/s	km/h	2	ok	3.6 'km/'h
+1 J	kN*m		ok	0.001 'kN*'m
+1 J	kN*m	2	ok	1*10^-3*'kN*'m
+500	%		ok	50000 '%
+500	%	2	ok	50000 '%
+[1 m; 2 m]	cm		ok	[100 'cm; 200 'cm]
+[1 m; 2 m]	cm	2	ok	[100 'cm; 200 'cm]
+[1; 2]	m		err	the display unit m doesn't fit this result, which is a plain number
+[1; 2]	m	2	err	the display unit m doesn't fit this result, which is a plain number
+"a"	m		ok	"a"
+"a"	m	2	ok	"a"
+1 kN/m	kN		ok	1 'kN/'m
+1 kN/m	kN	2	ok	1 'kN/'m
+1 m	2 m		ok	0.5 2 'm
+1 m	2 m	2	ok	0.5 2 'm
+0			ok	0
+0		0	ok	0
+0		2	ok	0
+0		10	ok	0
+0		15	ok	0
+1			ok	1
+1		0	ok	1
+1		2	ok	1
+1		10	ok	1
+1		15	ok	1
+-1			ok	-1
+-1		0	ok	-1
+-1		2	ok	-1
+-1		10	ok	-1
+-1		15	ok	-1
+0.5			ok	0.5
+0.5		0	ok	1
+0.5		2	ok	0.5
+0.5		10	ok	0.5
+0.5		15	ok	0.5
+1.5			ok	1.5
+1.5		0	ok	2
+1.5		2	ok	1.5
+1.5		10	ok	1.5
+1.5		15	ok	1.5
+2.5			ok	2.5
+2.5		0	ok	3
+2.5		2	ok	2.5
+2.5		10	ok	2.5
+2.5		15	ok	2.5
+0.125			ok	0.125
+0.125		0	ok	1*10^-1
+0.125		2	ok	0.13
+0.125		10	ok	0.125
+0.125		15	ok	0.125
+0.375			ok	0.375
+0.375		0	ok	4*10^-1
+0.375		2	ok	0.38
+0.375		10	ok	0.375
+0.375		15	ok	0.375
+1.00005			ok	1.0001
+1.00005		0	ok	1
+1.00005		2	ok	1
+1.00005		10	ok	1.00005
+1.00005		15	ok	1.00005
+1.00015			ok	1.0002
+1.00015		0	ok	1
+1.00015		2	ok	1
+1.00015		10	ok	1.00015
+1.00015		15	ok	1.00015
+2.675			ok	2.675
+2.675		0	ok	3
+2.675		2	ok	2.68
+2.675		10	ok	2.675
+2.675		15	ok	2.675
+1.005			ok	1.005
+1.005		0	ok	1
+1.005		2	ok	1.01
+1.005		10	ok	1.005
+1.005		15	ok	1.005
+-1.005			ok	-1.005
+-1.005		0	ok	-1
+-1.005		2	ok	-1.01
+-1.005		10	ok	-1.005
+-1.005		15	ok	-1.005
+99999.99995			ok	1*10^5
+99999.99995		0	ok	100000
+99999.99995		2	ok	1*10^5
+99999.99995		10	ok	99999.99995
+99999.99995		15	ok	99999.99995
+100000			ok	1*10^5
+100000		0	ok	100000
+100000		2	ok	1*10^5
+100000		10	ok	1*10^5
+100000		15	ok	1*10^5
+99999			ok	99999
+99999		0	ok	99999
+99999		2	ok	99999
+99999		10	ok	99999
+99999		15	ok	99999
+123456			ok	1.2346*10^5
+123456		0	ok	123456
+123456		2	ok	1.23*10^5
+123456		10	ok	1.23456*10^5
+123456		15	ok	1.23456*10^5
+1234567.891			ok	1.2346*10^6
+1234567.891		0	ok	1234568
+1234567.891		2	ok	1.23*10^6
+1234567.891		10	ok	1.234567891*10^6
+1234567.891		15	ok	1.234567891*10^6
+-123456789			ok	-1.2346*10^8
+-123456789		0	ok	-123456789
+-123456789		2	ok	-1.23*10^8
+-123456789		10	ok	-1.23456789*10^8
+-123456789		15	ok	-1.23456789*10^8
+1e5			ok	1*10^5
+1e5		0	ok	100000
+1e5		2	ok	1*10^5
+1e5		10	ok	1*10^5
+1e5		15	ok	1*10^5
+1e-5			ok	1*10^-5
+1e-5		0	ok	1*10^-5
+1e-5		2	ok	1*10^-5
+1e-5		10	ok	0.00001
+1e-5		15	ok	0.00001
+0.0001			ok	0.0001
+0.0001		0	ok	1*10^-4
+0.0001		2	ok	1*10^-4
+0.0001		10	ok	0.0001
+0.0001		15	ok	0.0001
+0.00001			ok	1*10^-5
+0.00001		0	ok	1*10^-5
+0.00001		2	ok	1*10^-5
+0.00001		10	ok	0.00001
+0.00001		15	ok	0.00001
+0.000012345			ok	1.2345*10^-5
+0.000012345		0	ok	1*10^-5
+0.000012345		2	ok	1.23*10^-5
+0.000012345		10	ok	0.000012345
+0.000012345		15	ok	0.000012345
+1.23456e-12			ok	1.2346*10^-12
+1.23456e-12		0	ok	1*10^-12
+1.23456e-12		2	ok	1.23*10^-12
+1.23456e-12		10	ok	1.23456*10^-12
+1.23456e-12		15	ok	1.23456*10^-12
+6.022e23			ok	6.022*10^23
+6.022e23		0	ok	6*10^23
+6.022e23		2	ok	6.02*10^23
+6.022e23		10	ok	6.022*10^23
+6.022e23		15	ok	6.022*10^23
+1e21			ok	1*10^21
+1e21		0	ok	1*10^21
+1e21		2	ok	1*10^21
+1e21		10	ok	1*10^21
+1e21		15	ok	1*10^21
+1e22			ok	1*10^22
+1e22		0	ok	1*10^22
+1e22		2	ok	1*10^22
+1e22		10	ok	1*10^22
+1e22		15	ok	1*10^22
+1e100			ok	1*10^100
+1e100		0	ok	1*10^100
+1e100		2	ok	1*10^100
+1e100		10	ok	1*10^100
+1e100		15	ok	1*10^100
+1e-100			ok	1*10^-100
+1e-100		0	ok	1*10^-100
+1e-100		2	ok	1*10^-100
+1e-100		10	ok	1*10^-100
+1e-100		15	ok	1*10^-100
+1e-300			ok	1*10^-300
+1e-300		0	ok	1*10^-300
+1e-300		2	ok	1*10^-300
+1e-300		10	ok	1*10^-300
+1e-300		15	ok	1*10^-300
+5e-324			ok	5*10^-324
+5e-324		0	ok	5*10^-324
+5e-324		2	ok	5*10^-324
+5e-324		10	ok	5*10^-324
+5e-324		15	ok	5*10^-324
+1.7976931348623157e308			ok	1.7977*10^308
+1.7976931348623157e308		0	ok	2*10^308
+1.7976931348623157e308		2	ok	1.8*10^308
+1.7976931348623157e308		10	ok	1.7976931349*10^308
+1.7976931348623157e308		15	ok	1.797693134862316*10^308
+0.1+0.2			ok	0.3
+0.1+0.2		0	ok	3*10^-1
+0.1+0.2		2	ok	0.3
+0.1+0.2		10	ok	0.3
+0.1+0.2		15	ok	0.3
+1/3			ok	0.3333
+1/3		0	ok	3*10^-1
+1/3		2	ok	0.33
+1/3		10	ok	0.3333333333
+1/3		15	ok	0.333333333333333
+2/3			ok	0.6667
+2/3		0	ok	1
+2/3		2	ok	0.67
+2/3		10	ok	0.6666666667
+2/3		15	ok	0.666666666666667
+-2/3			ok	-0.6667
+-2/3		0	ok	-1
+-2/3		2	ok	-0.67
+-2/3		10	ok	-0.6666666667
+-2/3		15	ok	-0.666666666666667
+100/3			ok	33.3333
+100/3		0	ok	33
+100/3		2	ok	33.33
+100/3		10	ok	33.3333333333
+100/3		15	ok	33.333333333333336
+1e15+1			ok	1*10^15
+1e15+1		0	ok	1*10^15
+1e15+1		2	ok	1*10^15
+1e15+1		10	ok	1*10^15
+1e15+1		15	ok	1.000000000000001*10^15
+9007199254740993			ok	9.0072*10^15
+9007199254740993		0	ok	9*10^15
+9007199254740993		2	ok	9.01*10^15
+9007199254740993		10	ok	9.0071992547*10^15
+9007199254740993		15	ok	9.007199254740992*10^15
+123.456 m			ok	123.456 'm
+123.456 m		0	ok	123 'm
+123.456 m		2	ok	123.46 'm
+123.456 m		10	ok	123.456 'm
+123.456 m		15	ok	123.456 'm
+0.00000123 m			ok	1.23*10^-6*'m
+0.00000123 m		0	ok	1*10^-6*'m
+0.00000123 m		2	ok	1.23*10^-6*'m
+0.00000123 m		10	ok	1.23*10^-6*'m
+0.00000123 m		15	ok	1.23*10^-6*'m
+1234567 N			ok	1.2346*10^6*'N
+1234567 N		0	ok	1234567 'N
+1234567 N		2	ok	1.23*10^6*'N
+1234567 N		10	ok	1.234567*10^6*'N
+1234567 N		15	ok	1.234567*10^6*'N
+0.001 m			ok	0.001 'm
+0.001 m		0	ok	1*10^-3*'m
+0.001 m		2	ok	1*10^-3*'m
+0.001 m		10	ok	0.001 'm
+0.001 m		15	ok	0.001 'm
+1500 N			ok	1500 'N
+1500 N		0	ok	1500 'N
+1500 N		2	ok	1500 'N
+1500 N		10	ok	1500 'N
+1500 N		15	ok	1500 'N
+1500000 Pa			ok	1.5*10^6*'Pa
+1500000 Pa		0	ok	1500000 'Pa
+1500000 Pa		2	ok	1.5*10^6*'Pa
+1500000 Pa		10	ok	1.5*10^6*'Pa
+1500000 Pa		15	ok	1.5*10^6*'Pa
+1e-9 F			ok	1*10^-9*'F
+1e-9 F		0	ok	1*10^-9*'F
+1e-9 F		2	ok	1*10^-9*'F
+1e-9 F		10	ok	1*10^-9*'F
+1e-9 F		15	ok	1*10^-9*'F
+1e12 Hz			ok	1*10^12/'s
+1e12 Hz		0	ok	1000000000000/'s
+1e12 Hz		2	ok	1*10^12/'s
+1e12 Hz		10	ok	1*10^12/'s
+1e12 Hz		15	ok	1*10^12/'s
+-0			ok	0
+-0		0	ok	0
+-0		2	ok	0
+-0		10	ok	0
+-0		15	ok	0
+0*-1			ok	0
+0*-1		0	ok	0
+0*-1		2	ok	0
+0*-1		10	ok	0
+0*-1		15	ok	0
+1 - 1e-17			ok	1
+1 - 1e-17		0	ok	1
+1 - 1e-17		2	ok	1
+1 - 1e-17		10	ok	1
+1 - 1e-17		15	ok	1
+4.99999999999999999			ok	5
+4.99999999999999999		0	ok	5
+4.99999999999999999		2	ok	5
+4.99999999999999999		10	ok	5
+4.99999999999999999		15	ok	5
+10000.00001			ok	10000
+10000.00001		0	ok	10000
+10000.00001		2	ok	10000
+10000.00001		10	ok	10000.00001
+10000.00001		15	ok	10000.00001
+1/7		20	ok	0.142857142857143
+1/7		30	ok	0.142857142857143
+1e-20		25	ok	1*10^-20
+1.25			ok	1.25
+exp(2 + 100) - ln(7)		6	ok	1.986265*10^44
+-0.001 / 100 / exp(100)			ok	-3.7201*10^-49
+0.1 - 3.5 ^ 100		15	ok	-2.551552067298686*10^54
+-100			ok	-100
+1e3			ok	1000
+-100 ^ 100 - 7 ^ 1e3 ^ 1.25 - 12			err	this power is too large: results go up to about 1.8e308
+1e3 + 0.001 - 1e3 - 1.25 - 7 - atan(0.001)		12	ok	-8.249999999667
+0.001			ok	0.001
+0.001 ^ 3.5 + 7 + 1e3			ok	1007
+-(1e3) / 100		15	ok	-10
+0.1 / 3.5 * 7			ok	0.2
+3.5		12	ok	3.5
+100		12	ok	100
+100 - sqrt(7)		6	ok	97.354249
+1.25 ^ sin(2) + 7 ^ 1.25			ok	12.611
+-12 ^ 7 * 7 - 0.1 + 1e3		12	ok	-2.508216561*10^8
+(7)		6	ok	7
+0.1			ok	0.1
+2		6	ok	2
+1e3 - 12 + 1.25 * 1e3 + 0.1 / 1e3 * 7			ok	2238.0007
+(atan(0.001)) / 0.1			ok	0.01
+(100 ^ 2 ^ (7))			ok	1*10^256
+0.1		6	ok	0.1
+100 - 3.5 ^ 100 + 3.5 * 7 - 1.25		12	ok	-2.551552067299*10^54
+7 + 1e3 ^ 0.1 + 7 / 1e3 ^ 1.25		12	ok	8.996507110556
+ln(3.5 ^ 1.25 * ln(3.5))		15	ok	1.791305197445172
+100		6	ok	100
+(7) / 2 - 2 / 12 * 3.5 * 0.001		12	ok	3.499416666667
+7			ok	7
+0.001 / 1e3 + 2 * 0.001 - 0.001 / -12		15	ok	0.002084333333333
+(12)		12	ok	12
+0.1 / 12 * 1e3 * (3.5) - 100 / 100			ok	28.1667
+0.1 * 100 + 7 + 12 / 2 / 1e3 ^ 100 ^ 7			err	this power is too large: results go up to about 1.8e308
+7		12	ok	7
+-2 / 1.25 ^ log10(1.25) - 0.1 ^ 3.5		12	ok	-1.957530820051
+2			ok	2
+1e3 ^ 12 + 1e3 ^ 2 + sqrt(0.001)			ok	1*10^36
+12 * 7		12	ok	84
+7 / 0.001 / 2 * 100			ok	3.5*10^5
+7		6	ok	7
+1.25 ^ 0.1 - sin(0.1) / 2		15	ok	0.972648474240159
+1.25		6	ok	1.25
+exp((2) * 0.001 * 1.25)			ok	1.0025
+3.5		6	ok	3.5
+12			ok	12
+---3.5			ok	-3.5
+(1.25) + 12 + 12 + -7			ok	18.25
+2 * (3.5 + 7)			ok	21
+atan(log10(1.25))			ok	0.0966
+7 / 0.1 - 1.25 ^ 100 * 12			ok	-5.8909*10^10
+3.5 / (12 / 7)		15	ok	2.041666666666667
+(1e3)		6	ok	1000
+1e3		6	ok	1000
+1e3 ^ 3.5		12	ok	3.162277660168*10^10
+7		15	ok	7
+1.25 + 1.25			ok	2.5
+sin(7 + log10(1e3))			ok	-0.544
+(2)		6	ok	2
+1.25 ^ 12 ^ 0.1 ^ 0.1		12	ok	4.98399980719
+1e3 / 12 + 0.001 - 2 / 0.1		12	ok	63.334333333333
+0.1 / 0.001 ^ 0.001		6	ok	0.100693
+-1.25		6	ok	-1.25
+12 ^ 7 / 7 + 7 - 2 ^ (0.001)			ok	5.1188*10^6
+-7 / 12 * 1.25 / 1.25			ok	-0.5833
+0.001 / -(2)			ok	-0.0005
+0.001		15	ok	0.001
+-3.5		15	ok	-3.5
+exp((0.001))		15	ok	1.001000500166708
+100 / 7 ^ 100 - 0.1 * exp(1e3)			err	exp(1000) is too large: results go up to about 1.8e308
+log10(3.5 * 100) / 0.1 * 0.001 + 2 * 100		6	ok	200.025441
+tanh((1e3))		15	ok	1
+2 + 2 + 100 * 100 - 0.001 ^ 2 - 0.1		12	ok	10003.899999
+100 * 1.25 - 0.1 + 100			ok	224.9
+3.5 + (12)			ok	15.5
+3.5 * 2 / 12 / 3.5 / 3.5		6	ok	0.047619
+(-100 / 100)		6	ok	-1
+7 - (tanh(7))		12	ok	6.000001663056
+(100 + 2) / -12 ^ 0.1 - 2			ok	-81.5577
+(0.1)			ok	0.1
+(0.001)			ok	0.001
+-atan(3.5) - 3.5			ok	-4.7925
+0.001 / 0.001 * log10(1e3) ^ -2		12	ok	0.111111111111
+(3.5) ^ 2 ^ 7 * sin(0.1 / 0.001)		15	ok	-2.213981085365467*10^69
+ln(100 + 0.001 * 12)			ok	4.6053
+0.1 / 7 / 2 * 100 * 0.1 / -7			ok	-0.0102
+0.1 - (100) * 0.001			ok	0
+3.5			ok	3.5
+sqrt(7 + 3.5) * 12		12	ok	38.884444190447
+12		12	ok	12
+12 + atan(12) - (7 - 3.5)		12	ok	9.987655094906
+ln((0.1)) * 12 ^ exp(0.001)			ok	-27.6998
+7 ^ 0.001 + 7 / 100 + -1.25 - 0.1		12	ok	-0.278052195339
+tanh(3.5 / 12 * 1e3 / 100)			ok	0.9942
+log10(0.1)			ok	-1
+0.1 * -12 / --1.25		6	ok	-0.96
+((1.25)) + -(0.001)		12	ok	1.249
+0.001 - sin(0.001)			ok	1.6667*10^-10
+(3.5) * 3.5		15	ok	12.25
+12 ^ 3.5		15	ok	5985.96759095804
+-7		15	ok	-7
+0.1 / 1.25 - 1.25 - sin(0.1)		6	ok	-1.269833
+-3.5 - 0.001 + 2		6	ok	-1.501
+-7 / 1.25 ^ 100 - 0.001		12	ok	-0.001000001426
+1.25		12	ok	1.25
+tanh((0.001 * 0.1))		15	ok	0.000099999999667
+2 / 1e3 + 7 / (atan(0.1))		15	ok	70.23471434938597
+1.25 - 0.1			ok	1.15
+1e3 ^ 1e3 * 2 * 2		12	err	this power is too large: results go up to about 1.8e308
+12 ^ 12 ^ exp(1.25)		12	err	this power is too large: results go up to about 1.8e308
+sin(3.5 + 7) + 2		6	ok	1.120304
+0.1 + 100 / sqrt(2 + 2)			ok	50.1
+(1.25 ^ 2 * 1.25 / 0.1)			ok	19.5313
+1.25 * 0.001 * 0.001 ^ 1e3 ^ atan(12)		12	ok	0
+log10(2)		6	ok	0.30103
+--0.1 * -100		12	ok	-10
+-7 * (1e3 ^ 2)		12	ok	-7*10^6
+-100 * 7 - 7 + 1e3		6	ok	293
+ln(1.25) * 0.001 ^ 2 * 2			ok	4.4629*10^-7
+1.25		15	ok	1.25
+-0.1 * 0.1 / 3.5 + 100		6	ok	99.997143
+cos(3.5 + 1e3) * (12) - 7 - 0.1			ok	-9.9391
+sin(sin(100))		12	ok	-0.485002163048
+sqrt(0.001 * 12 + 1.25 - 0.1)			ok	1.078
+sin(7)			ok	0.657
+exp(atan(1.25 * 0.001))			ok	1.0013
+7 + 1.25		15	ok	8.25
+12 / 2		6	ok	6
+1.25 / 100 + -1e3 + 1e3			ok	0.0125
+7 - 1e3		12	ok	-993
+100 * 100 - -100 * 12			ok	11200
+7 - 3.5 + (0.1 ^ 7)		15	ok	3.5000001
+tanh(0.001) * log10(3.5) + -1e3			ok	-999.9995
+7 * 12 ^ 3.5 / 1.25 ^ 100			ok	8.5355*10^-6
+7 * 2 ^ 7 / 3.5 * (3.5)		12	ok	896
+3.5 + exp(1.25) / 2		12	ok	5.245171478731
+0.001 * 12 - (0.001) / tanh(7) / 3.5 ^ 0.1			ok	0.0111
+1.25 + 2 + 1e3 ^ 2 ^ 3.5		15	ok	8.732236651198188*10^33
+sqrt(100) - sqrt(1e3) - (1e3)		12	ok	-1021.622776601684
+100 * 1.25 / 0.001 - 7 ^ atan(0.001)			ok	1.25*10^5
+7 * 2 - (100) / 3.5 ^ 7			ok	13.9845
+(7)		15	ok	7
+log10(1e3) - 12 ^ 3.5 / exp(-3.5)		12	ok	-1.982250221847*10^5
+(0.001)		6	ok	0.001
+1.25 / 1e3 - 12 ^ 7 * 7 / sin(2)		6	ok	-2.758423*10^8
+-atan(12) / cos(100) - 0.001		15	ok	-1.726179794522865
+atan(0.001 ^ 3.5) - 1e3 ^ 1e3		6	err	this power is too large: results go up to about 1.8e308
+atan(7 / 0.1 + 0.001 ^ 2)		12	ok	1.556511584412
+2 + 1.25 ^ exp(3.5 - 0.1)		15	ok	803.3483100114202
+0.1 ^ -2 ^ (0.001)		6	ok	10.015979
+cos(12 ^ 2 / 7)			ok	-0.1505
+0.1		15	ok	0.1
+-1.25 + 7 / 1.25 + 7 + 0.001		12	ok	11.351
+1e3		12	ok	1000
+3.5 / 0.001 ^ 7 / 7		12	ok	5*10^20
+7 * -7 - 0.001		6	ok	-49.001
+1.25 ^ 1.25			ok	1.3217
+log10(100 - 3.5)		15	ok	1.984527313343793
+3.5 + 3.5 * 3.5 - 12		6	ok	3.75
+-sqrt(0.1) + -0.001		12	ok	-0.317227766017
+1e3 ^ (2) / 0.1		12	ok	1*10^7
+7 ^ 12 ^ 0.001 + 1e3			ok	1007.034
+cos(0.001) - 12 ^ 7 * 12 / 0.001		15	ok	-4.29981695999*10^11
+-7 / -0.1		12	ok	70
+-100 - 2 - 0.001 * 1e3 - 0.1		12	ok	-103.1
+100 / 0.001		6	ok	1*10^5
+0.1 ^ 1.25 / 1e3 + 0.001 / 2		6	ok	0.000556
+exp(0.001 * 0.1) ^ 2		12	ok	1.000200020001
+-0.001		15	ok	-0.001
+-1e3 ^ (1e3)			err	this power is too large: results go up to about 1.8e308
+-0.1		15	ok	-0.1
+exp(1e3)		15	err	exp(1000) is too large: results go up to about 1.8e308
+0.001 * 7 + 12 + 1e3 ^ 3.5 - 1.25 / 3.5			ok	3.1623*10^10
+0.001 + 100		12	ok	100.001
+-0.1 / 1.25 ^ 100 / 12 ^ atan(3.5)			ok	-8.2065*10^-13
+0.1 * 0.001 ^ 7 - 1.25 + 0.001		15	ok	-1.249
+0.1 - 100 + 1e3 + 1e3		12	ok	1900.1
+(cos((1.25)))			ok	0.3153
+-100 + (ln(1.25))			ok	-99.7769
+2		12	ok	2
+0.1		12	ok	0.1
+0.001 - -2 * 0.001		15	ok	0.003
+log10(0.001)			ok	-3
+0.001 - 1.25 + 3.5 + 1.25 + 1e3			ok	1003.501
+1e3 / 0.001			ok	1*10^6
+2 + 12		12	ok	14
+(0.001 * 100 - 2 - 0.1)		6	ok	-2
+tanh(1.25) * 7		12	ok	5.937985479703
+(12) * 1e3		6	ok	12000
+sin(cos(7)) / 7 - 3.5 * 0.001 ^ 7		6	ok	0.097784
+((log10(100)))		6	ok	2
+-1.25 / 1e3 - 3.5			ok	-3.5013
+7 ^ 3.5 ^ 0.001 / -cos(1.25)		6	ok	-22.253721
+2 - 2 / sqrt(100)			ok	1.8
+tanh(1e3 ^ 2) * (1.25) / -0.1			ok	-12.5
+-0.001		12	ok	-0.001
+sin(0.001 + 12) ^ -2			ok	3.4843
+100			ok	100
+(0.001 - 1e3) / --1.25		15	ok	-799.9992
+100		15	ok	100
+1.25 + -ln(12)			ok	-1.2349
+100 ^ 0.1		6	ok	1.584893
+0.1 - 1.25 - 0.001 / 2 + 2			ok	0.8495
+2 kN*m - 7.5 kN/m			err	cannot subtract an energy or moment (J) and a force per length (N/m)
+3.25 kN*m - 4 ft			err	cannot subtract an energy or moment (J) and a length (m)
+1500 kg / 4 m			ok	375 'kg/'m
+0.5 s * 0.125 kN/m			ok	62.5 'kg/'s
+3.25 kg - 7.5 m^2			err	cannot subtract a mass (kg) and an area (m^2)
+1500 MPa - 0.125 K			err	cannot subtract a pressure or stress (Pa) and a temperature (K)
+1500 m^2 + 0.125 cm			err	cannot add an area (m^2) and a length (m)
+1500 s / 4 MPa			ok	0.0004 'm*'s^3/'kg
+1500 mm + 0.125 kPa			err	cannot add a length (m) and a pressure or stress (Pa)
+0.5 MPa * 7.5 ft			ok	1.143*10^6*'N/'m
+0.5 m + 4 kN			err	cannot add a length (m) and a force (N)
+1500 m^2 + 4 N			err	cannot add an area (m^2) and a force (N)
+2 in / 0.125 kN*m			ok	0.0004 'm*'s^2/'kg
+2 kN*m - 4 m^3			err	cannot subtract an energy or moment (J) and a volume (m^3)
+0.5 m - 7.5 mm			ok	0.4925 'm
+2 ft + 0.125 kN			err	cannot add a length (m) and a force (N)
+2 cm / 4 kN			ok	5*10^-6*'s^2/'kg
+0.5 ft - 7.5 m			ok	-7.3476 'm
+1500 N / 4 kN			ok	0.375
+0.5 kN/m + 0.125 kPa			err	cannot add a force per length (N/m) and a pressure or stress (Pa)
+1500 MPa * 4 m			ok	6*10^9*'N/'m
+2 mm / 7.5 kPa			ok	2.6667*10^-7*'m^2*'s^2/'kg
+2 kN/m * 7.5 kg			ok	15000 'kg^2/'s^2
+1500 mm * 7.5 in			ok	0.2858 'm^2
+3.25 ft / 0.125 kg			ok	7.9248 'm/'kg
+0.5 ft / 0.125 kN*m			ok	0.0012 'm*'s^2/'kg
+2 ft - 7.5 N			err	cannot subtract a length (m) and a force (N)
+0.5 kg - 7.5 kN*m			err	cannot subtract a mass (kg) and an energy or moment (J)
+2 kN + 0.125 cm			err	cannot add a force (N) and a length (m)
+1500 m^3 / 7.5 in			ok	7874.0157 'm^2
+3.25 m * 7.5 K			ok	24.375 'm*'K
+3.25 kN*m * 7.5 s			ok	24375 'm^2*'kg/'s
+1500 cm * 4 kN*m			ok	60000 'N*'m^2
+1500 s / 7.5 kg			ok	200 's/'kg
+0.5 kN/m - 4 K			err	cannot subtract a force per length (N/m) and a temperature (K)
+0.5 kN/m * 4 kPa			ok	2*10^6*'kg^2/('m*'s^4)
+3.25 MPa - 7.5 N			err	cannot subtract a pressure or stress (Pa) and a force (N)
+3.25 mm * 0.125 m^3			ok	0.0004 'm^4
+0.5 kN * 0.125 ft			ok	19.05 'J
+1500 kN * 0.125 kN/m			ok	1.875*10^8*'m*'kg^2/'s^4
+3.25 cm * 0.125 kg			ok	0.0041 'm*'kg
+3.25 kN - 7.5 in			err	cannot subtract a force (N) and a length (m)
+0.5 N * 0.125 m			ok	0.0625 'J
+1500 s / 0.125 kN/m			ok	12 's^3/('m^2*'kg)
+2 m * 4 kPa			ok	8000 'N/'m
+1500 MPa * 0.125 m^2			ok	1.875*10^8*'N
+3.25 s + 7.5 kg			err	cannot add a time (s) and a mass (kg)
+0.5 K - 0.125 cm			err	cannot subtract a temperature (K) and a length (m)
+2 m^2 / 0.125 kN/m			ok	0.016 's^2/'kg
+1500 kN/m / 0.125 mm			ok	1.2*10^10*'Pa
+0.5 kg / 7.5 kN/m			ok	0.0001 's^2/'m^2
+1500 N + 7.5 kPa			err	cannot add a force (N) and a pressure or stress (Pa)
+2 kPa + 0.125 m^3			err	cannot add a pressure or stress (Pa) and a volume (m^3)
+3.25 kN*m / 7.5 kN*m			ok	0.4333 'm^2
+3.25 m / 7.5 kN			ok	0.0004 's^2/'kg
+3.25 ft - 4 ft			ok	-0.2286 'm
+3.25 in - 7.5 kN*m			err	cannot subtract a length (m) and an energy or moment (J)
+0.5 m / 7.5 s			ok	0.0667 'm/'s
+1500 mm / 0.125 m^2			ok	12/'m
+0.5 kN + 7.5 cm			err	cannot add a force (N) and a length (m)
+3.25 m + 4 kN			err	cannot add a length (m) and a force (N)
+0.5 in * 0.125 mm			ok	1.5875*10^-6*'m^2
+0.5 mm / 4 ft			ok	0.0004
+1500 N - 7.5 m^3			err	cannot subtract a force (N) and a volume (m^3)
+1500 m * 4 MPa			ok	6*10^9*'N/'m
+1500 m^3 * 7.5 kN*m			ok	1.125*10^7*'J*'m^3
+2 kN*m * 0.125 ft			ok	76.2 'N*'m^2
+3.25 s * 0.125 kN*m			ok	406.25 'm^2*'kg/'s
+2 kPa - 7.5 N			err	cannot subtract a pressure or stress (Pa) and a force (N)
+3.25 kN/m - 0.125 in			err	cannot subtract a force per length (N/m) and a length (m)
+3.25 m^3 + 7.5 kPa			err	cannot add a volume (m^3) and a pressure or stress (Pa)
+2 m^3 / 7.5 m			ok	0.2667 'm^2
+1500 m^3 - 0.125 mm			err	cannot subtract a volume (m^3) and a length (m)
+0.5 m^2 / 0.125 kPa			ok	0.004 'm^3*'s^2/'kg
+0.5 in + 4 kPa			err	cannot add a length (m) and a pressure or stress (Pa)
+2 ft - 4 kN			err	cannot subtract a length (m) and a force (N)
+2 K - 0.125 MPa			err	cannot subtract a temperature (K) and a pressure or stress (Pa)
+0.5 s - 4 m^2			err	cannot subtract a time (s) and an area (m^2)
+3.25 kPa + 4 kN			err	cannot add a pressure or stress (Pa) and a force (N)
+3.25 cm - 7.5 mm			ok	0.025 'm
+3.25 kg - 4 in			err	cannot subtract a mass (kg) and a length (m)
+0.5 N / 0.125 mm			ok	4000 'N/'m
+0.5 s * 0.125 m^3			ok	0.0625 'm^3*'s
+0.5 m^3 - 0.125 kPa			err	cannot subtract a volume (m^3) and a pressure or stress (Pa)
+3.25 mm - 7.5 m^3			err	cannot subtract a length (m) and a volume (m^3)
+2 m^2 - 0.125 s			err	cannot subtract an area (m^2) and a time (s)
+3.25 N * 7.5 MPa			ok	2.4375*10^7*'kg^2/'s^4
+2 kN*m * 4 kN			ok	8*10^6*'m^3*'kg^2/'s^4
+1500 kPa / 0.125 cm			ok	1.2*10^9*'N/'m^3
+2 m - 0.125 K			err	cannot subtract a length (m) and a temperature (K)
+2 kg - 4 m^2			err	cannot subtract a mass (kg) and an area (m^2)
+0.5 K * 4 kg			ok	2 'kg*'K
+1500 kN - 4 m			err	cannot subtract a force (N) and a length (m)
+0.5 m^2 * 0.125 mm			ok	0.0001 'm^3
+0.5 in * 7.5 K			ok	0.0953 'm*'K
+2 kN/m * 4 MPa			ok	8*10^9*'kg^2/('m*'s^4)
+2 in - 7.5 kN			err	cannot subtract a length (m) and a force (N)
+2 kN*m + 4 in			err	cannot add an energy or moment (J) and a length (m)
+0.5 kN / 7.5 ft			ok	218.7227 'N/'m
+1500 kN/m - 0.125 cm			err	cannot subtract a force per length (N/m) and a length (m)
+1500 MPa + 7.5 cm			err	cannot add a pressure or stress (Pa) and a length (m)
+0.5 K * 4 m^2			ok	2 'm^2*'K
+2 kN - 0.125 s			err	cannot subtract a force (N) and a time (s)
+1500 kg / 4 kN			ok	0.375 's^2/'m
+1500 MPa * 4 mm			ok	6*10^6*'N/'m
+0.5 m^2 - 4 kN*m			err	cannot subtract an area (m^2) and an energy or moment (J)
+2 s + 4 kN			err	cannot add a time (s) and a force (N)
+0.5 K + 4 kPa			err	cannot add a temperature (K) and a pressure or stress (Pa)
+2 N / 0.125 kg			ok	16 'm/'s^2
+2 kN + 7.5 m^2			err	cannot add a force (N) and an area (m^2)
+0.5 kPa + 4 s			err	cannot add a pressure or stress (Pa) and a time (s)
+2 cm + 4 m^3			err	cannot add a length (m) and a volume (m^3)
+1500 MPa + 0.125 m^2			err	cannot add a pressure or stress (Pa) and an area (m^2)
+1500 MPa / 0.125 m			ok	1.2*10^10*'N/'m^3
+0.5 mm - 7.5 cm			ok	-0.0745 'm
+1500 MPa - 4 N			err	cannot subtract a pressure or stress (Pa) and a force (N)
+1500 kPa + 4 s			err	cannot add a pressure or stress (Pa) and a time (s)
+3.25 K * 4 mm			ok	0.013 'm*'K
+2 cm * 0.125 kPa			ok	2.5 'N/'m
+0.5 cm / 7.5 kN/m			ok	6.6667*10^-7*'s^2/('m*'kg)
+1500 K * 4 N			ok	6000 'm*'kg*'K/'s^2
+3.25 in / 7.5 MPa			ok	1.1007*10^-8*'m^2*'s^2/'kg
+2 m^2 * 4 kN			ok	8000 'N*'m^2
+3.25 s - 0.125 kPa			err	cannot subtract a time (s) and a pressure or stress (Pa)
+3.25 mm * 0.125 kN*m			ok	0.4063 'N*'m^2
+0.5 kN*m * 7.5 cm			ok	37.5 'N*'m^2
+2 ft * 0.125 m^2			ok	0.0762 'm^3
+3.25 m / 0.125 kN			ok	0.026 's^2/'kg
+0.5 m^2 * 7.5 in			ok	0.0953 'm^3
+1500 mm + 0.125 m^2			err	cannot add a length (m) and an area (m^2)
+3.25 MPa - 4 in			err	cannot subtract a pressure or stress (Pa) and a length (m)
+3.25 kPa - 0.125 mm			err	cannot subtract a pressure or stress (Pa) and a length (m)
+0.5 kg * 4 m^3			ok	2 'm^3*'kg
+3.25 s * 0.125 kN/m			ok	406.25 'kg/'s
+0.5 m^3 / 7.5 kPa			ok	0.0001 'm^4*'s^2/'kg
+0.5 m + 4 m			ok	4.5 'm
+1500 in + 7.5 kg			err	cannot add a length (m) and a mass (kg)
+1500 kN*m / 4 N			ok	3.75*10^5*'m
+1500 m^3 * 0.125 in			ok	4.7625 'm^4
+2 m^2 / 0.125 kN*m			ok	0.016 'm^2*'s^2/'kg
+2 kN/m + 7.5 m			err	cannot add a force per length (N/m) and a length (m)
+1500 kN*m - 7.5 in			err	cannot subtract an energy or moment (J) and a length (m)
+1500 in / 4 mm			ok	9525
+0.5 m - 7.5 kg			err	cannot subtract a length (m) and a mass (kg)
+0.5 mm * 7.5 kN*m			ok	3.75 'N*'m^2
+2 s / 7.5 m^2			ok	0.2667 's/'m^2
+3.25 ft / 7.5 cm			ok	13.208
+1500 kN/m - 7.5 kg			err	cannot subtract a force per length (N/m) and a mass (kg)
+1500 K - 4 mm			err	cannot subtract a temperature (K) and a length (m)
+sin(22.643627849957234)		15	ok	-0.607158254257243
+sin(587.2733391644973)		15	ok	0.2030649304662
+sin(-18.77124297364824)		15	ok	0.07823292462116
+sin(403.0769549938139)		15	ok	0.815212108842315
+sin(-6.8689737648050055)		15	ok	-0.552856557272017
+sin(7.364020250844312)		15	ok	0.882351032050884
+sin(12978.84049400741)		15	ok	-0.796353451764342
+sin(1.6726287321308323e-07)		15	ok	1.672628732130825*10^-7
+sin(-0.27451719764916294)		15	ok	-0.271082244177707
+sin(41.330140323913135)		15	ok	-0.470128025140656
+sin(-0.29269132610938087)		15	ok	-0.288530133143705
+sin(0.7512002520046361)		15	ok	0.68251647985811
+cos(0.8600691155634426)		15	ok	0.652385087890024
+cos(940.3538986276477)		15	ok	-0.525328494337081
+cos(-0.0113212440613637)		15	ok	0.999935915400936
+cos(1.271624750035926)		15	ok	0.294728682395722
+cos(-0.5738939443420015)		15	ok	0.839793300528537
+cos(577.8231802027934)		15	ok	0.973696466402423
+cos(10.772442425104963)		15	ok	-0.221284924411557
+cos(0.3431003220330917)		15	ok	0.941716218931423
+cos(19.2587537751737)		15	ok	0.917440270750296
+cos(0.29490933871433045)		15	ok	0.956828497237383
+cos(6.290917317977403)		15	ok	0.999970108153433
+cos(-0.3814959512078757)		15	ok	0.928108717744046
+tan(72.18042851864071)		15	ok	-0.076350355503426
+tan(-0.5632153301920091)		15	ok	-0.631437764383097
+tan(3.282794528724291e-08)		15	ok	3.282794528724292*10^-8
+tan(629.4492180367706)		15	ok	2.123531330145011
+tan(556.6014557590203)		15	ok	0.598826347490596
+tan(18.52369423696492)		15	ok	-0.33790754992263
+tan(423.91199152475554)		15	ok	-0.205852637370565
+tan(1.5609343648133829)		15	ok	101.39641404345907
+tan(995.6931475901963)		15	ok	-0.194107780337666
+tan(16.20517151290934)		15	ok	0.542683056283458
+tan(708.4117428785551)		15	ok	57.463793027112644
+tan(0.23136970683803826)		15	ok	0.235588625194648
+exp(0.9725542440400226)		15	ok	2.644691025787946
+exp(755.5454500110993)		15	err	exp(755.5454500110993) is too large: results go up to about 1.8e308
+exp(0.4953033892235885)		15	ok	1.640996024051573
+exp(13.013547923138692)		15	ok	4.484479602713145*10^5
+exp(565.3766068237143)		15	ok	3.466893819447128*10^245
+exp(-0.3885049059203234)		15	ok	0.678069895314843
+exp(-2.6966282251256573)		15	ok	0.067432497053981
+exp(486.0203339947088)		15	ok	1.191102528779952*10^211
+exp(0.5894996571321065)		15	ok	1.803086028430717
+exp(0.05660259073102458)		15	ok	1.058235174351662
+exp(109522.25572361024)		15	err	exp(109522.25572361024) is too large: results go up to about 1.8e308
+exp(2197683.662218614)		15	err	exp(2197683.662218614) is too large: results go up to about 1.8e308
+ln(23.203159440726065)		15	ok	3.144288452190147
+ln(-0.9447935520242983)		15	err	ln(-0.9447935520242983) has no real result
+ln(913.8787692113254)		15	ok	6.817697925032632
+ln(23.118821141912008)		15	ok	3.140647053832584
+ln(-0.9853266441313533)		15	err	ln(-0.9853266441313533) has no real result
+ln(0.20068536106008988)		15	ok	-1.606016965251663
+ln(4.209614272927126)		15	ok	1.43737102186426
+ln(6.864781749379783e-05)		15	ok	-9.586521218043023
+ln(3502890.9697143654)		15	ok	15.069099176863482
+ln(4.5656864526829924e-05)		15	ok	-9.994356589241765
+ln(0.13216018360932535)		15	ok	-2.023740579914692
+ln(1.0354464974505399e-08)		15	ok	-18.385848011757677
+log10(-0.9026383399667928)		15	err	log10(-0.9026383399667928) has no real result
+log10(8.318364580598448)		15	ok	0.920037950877709
+log10(-0.06416954072978909)		15	err	log10(-0.06416954072978909) has no real result
+log10(-0.6261249908320146)		15	err	log10(-0.6261249908320146) has no real result
+log10(0.019618880554329365)		15	ok	-1.707325776922818
+log10(0.7028287206547272)		15	ok	-0.153150499642585
+log10(0.4118613608812922)		15	ok	-0.385248949833255
+log10(1.2946043345492086)		15	ok	0.112137056774026
+log10(-0.5824836176312922)		15	err	log10(-0.5824836176312922) has no real result
+log10(0.22536058688842653)		15	ok	-0.647122035022668
+log10(848.3236579869731)		15	ok	2.928561578742706
+log10(295.71954271065437)		15	ok	2.470880025949688
+log2(-29.58336662701327)		15	err	log2 is only defined for positive x
+log2(-2.6626002861275175)		15	err	log2 is only defined for positive x
+log2(0.8328078353196702)		15	ok	-0.263944452854672
+log2(397781.45423791016)		15	ok	18.60161648941514
+log2(618.7202181126648)		15	ok	9.273143367890324
+log2(300.5356330148389)		15	ok	8.231392244026026
+log2(14026386.21298025)		15	ok	23.74164002212338
+log2(994.265241551866)		15	ok	9.957486962714443
+log2(537.8390999207319)		15	ok	9.071030830093848
+log2(770.4173532948175)		15	ok	9.589496389361104
+log2(104.85404011147514)		15	ok	6.712238640493895
+log2(8.906799783582157e-07)		15	ok	-20.09858950021854
+sinh(4.116296326607266)		15	ok	30.657681917880282
+sinh(1.129719476310644)		15	ok	1.38583216466019
+sinh(2683.638919063449)		15	err	sinh(2683.638919063449) is too large: results go up to about 1.8e308
+sinh(29.382154471128395)		15	ok	2.880564191072303*10^12
+sinh(753.1327112832419)		15	err	sinh(753.1327112832419) is too large: results go up to about 1.8e308
+sinh(-24.494230140232744)		15	ok	-2.171095827528206*10^10
+sinh(0.31223179503393417)		15	ok	0.317329759699426
+sinh(0.4591964791254941)		15	ok	0.475505280388978
+sinh(1108353.6683652576)		15	err	sinh(1108353.6683652576) is too large: results go up to about 1.8e308
+sinh(-23.99466890620949)		15	ok	-1.317414094259049*10^10
+sinh(94.84426573893145)		15	ok	7.750170465019008*10^40
+sinh(-0.3546161676602626)		15	ok	-0.362095358579417
+cosh(0.7100252689253026)		15	ok	1.262837215183366
+cosh(89.48563157048517)		15	ok	3.648261877210115*10^38
+cosh(0.32244056855213254)		15	ok	1.052435912576179
+cosh(-0.23397643485754838)		15	ok	1.027497589632702
+cosh(930.7354474817946)		15	err	cosh(930.7354474817946) is too large: results go up to about 1.8e308
+cosh(138.3598623378368)		15	ok	6.136132579304119*10^59
+cosh(-20.0261684404092)		15	ok	2.490143939656688*10^8
+cosh(-7.153624475484342)		15	ok	639.3665409844624
+cosh(7.144991520829881e-05)		15	ok	1.000000002552545
+cosh(99.6060644361061)		15	ok	9.064297540386762*10^42
+cosh(7.1368325203004e-07)		15	ok	1.000000000000255
+cosh(-0.470588165342658)		15	ok	1.112785151424345
+tanh(60.71431277923634)		15	ok	1
+tanh(-0.277717211188109)		15	ok	-0.270790994060113
+tanh(60.01718110202911)		15	ok	1
+tanh(26.621619357997638)		15	ok	1
+tanh(0.43410613503522905)		15	ok	0.408747144952105
+tanh(1.5522475400545505e-07)		15	ok	1.552247540054538*10^-7
+tanh(0.26199369606106404)		15	ok	0.25615935649772
+tanh(-0.760585059173797)		15	ok	-0.641421443689217
+tanh(0.25509590883510613)		15	ok	0.249702879862981
+tanh(498.9953910146023)		15	ok	1
+tanh(945.5782199055476)		15	ok	1
+tanh(1.78015115862131e-08)		15	ok	1.78015115862131*10^-8
+asin(3.7543617720798207e-08)		15	ok	3.754361772079821*10^-8
+asin(20.35592534759528)		15	err	asin(20.35592534759528) has no real result
+asin(1.5913643814553576e-08)		15	ok	1.591364381455358*10^-8
+asin(14893666.205910528)		15	err	asin(14893666.205910528) has no real result
+asin(1.1979777517668811e-05)		15	ok	0.000011979777518
+asin(456.5783982796958)		15	err	asin(456.5783982796958) has no real result
+asin(413.056058203193)		15	err	asin(413.056058203193) has no real result
+asin(836.9579836737952)		15	err	asin(836.9579836737952) has no real result
+asin(547.8627064208204)		15	err	asin(547.8627064208204) has no real result
+asin(-22.767848846067018)		15	err	asin(-22.767848846067018) has no real result
+asin(-21.884268709385577)		15	err	asin(-21.884268709385577) has no real result
+asin(0.1732599636958593)		15	ok	0.174138736091182
+acos(222.96242311761273)		15	err	acos(222.96242311761273) has no real result
+acos(0.9355128994884525)		15	ok	0.361088271639648
+acos(24.237883369463304)		15	err	acos(24.237883369463304) has no real result
+acos(0.7409030666704752)		15	ok	0.736382338227651
+acos(530.4165749720653)		15	err	acos(530.4165749720653) has no real result
+acos(192.68498894566955)		15	err	acos(192.68498894566955) has no real result
+acos(-19.10847238028969)		15	err	acos(-19.10847238028969) has no real result
+acos(-0.1759175305624583)		15	ok	1.747634083703072
+acos(0.248501296078951)		15	ok	1.319663617844322
+acos(-9.598168874708598)		15	err	acos(-9.598168874708598) has no real result
+acos(-0.06899055900441753)		15	ok	1.63984173238341
+acos(-17.570910062249325)		15	err	acos(-17.570910062249325) has no real result
+atan(380.0881405423306)		15	ok	1.568165364168042
+atan(-0.7448721081365401)		15	ok	-0.64021117203007
+atan(219.728268604879)		15	ok	1.566245282442078
+atan(0.004907900141186628)		15	ok	0.004907860735434
+atan(18.68211261110195)		15	ok	1.517320223326128
+atan(-22.971456365668057)		15	ok	-1.527291508696281
+atan(966.322077579472)		15	ok	1.5697614755106
+atan(0.29744695508130303)		15	ok	0.289112908737443
+atan(534.8512263019189)		15	ok	1.568926650171579
+atan(17.903808208443095)		15	ok	1.515000261550266
+atan(-16.201805692373725)		15	ok	-1.509153009677855
+atan(-23.146337680903248)		15	ok	-1.527619797863267
+asinh(0.00046591992999668147)		15	ok	0.00046591991314
+asinh(927.2221631104311)		15	ok	7.525340666353318
+asinh(696.6271621999158)		15	ok	7.239398045422829
+asinh(-0.31660286334515275)		15	ok	-0.311538873838973
+asinh(0.5025434814977847)		15	ok	0.483485626025861
+asinh(17.829101564953618)		15	ok	3.574764764093485
+asinh(12.465752565337553)		15	ok	3.217737204942935
+asinh(0.24489645798984894)		15	ok	0.24251234248917
+asinh(4.949673510695341)		15	ok	2.30252043959799
+asinh(0.5016836860557321)		15	ok	0.482717252317637
+asinh(0.000449669395026729)		15	ok	0.000449669379873
+asinh(204.63763912206988)		15	ok	6.014393951459501
+acosh(462.929411018817)		15	ok	6.830720596449294
+acosh(306.3822616313139)		15	ok	6.417978060636558
+acosh(-27.055475715534214)		15	err	acosh(-27.055475715534214) has no real result
+acosh(119.58488661806443)		15	ok	5.477156165712391
+acosh(0.3715399610448218)		15	err	acosh(0.3715399610448218) has no real result
+acosh(-3.761913709255616)		15	err	acosh(-3.761913709255616) has no real result
+acosh(938.0599611426585)		15	ok	7.536960767877136
+acosh(0.06996167371935669)		15	err	acosh(0.06996167371935669) has no real result
+acosh(-0.7901022170610994)		15	err	acosh(-0.7901022170610994) has no real result
+acosh(0.7164098021560219)		15	err	acosh(0.7164098021560219) has no real result
+acosh(21488.173154188928)		15	ok	10.668405156929865
+acosh(0.039611489857742654)		15	err	acosh(0.039611489857742654) has no real result
+atanh(-0.9362249331469834)		15	ok	-1.706566566636683
+atanh(19.112071185643437)		15	err	atanh(19.112071185643437) has no real result
+atanh(-0.6526336463261655)		15	ok	-0.779872723202735
+atanh(2.9307253699699606e-07)		15	ok	2.930725369970044*10^-7
+atanh(0.0004161989044902787)		15	ok	0.000416198928522
+atanh(9637.713303312263)		15	err	atanh(9637.713303312263) has no real result
+atanh(338.85085435332206)		15	err	atanh(338.85085435332206) has no real result
+atanh(695.3206147888542)		15	err	atanh(695.3206147888542) has no real result
+atanh(835.3690103333136)		15	err	atanh(835.3690103333136) has no real result
+atanh(231.7149309433405)		15	err	atanh(231.7149309433405) has no real result
+atanh(952.0201384842009)		15	err	atanh(952.0201384842009) has no real result
+atanh(365.83861933327023)		15	err	atanh(365.83861933327023) has no real result
+cbrt(1.5902210195753384e-08)		15	ok	0.00251469796239
+cbrt(0.5125806873412624)		15	ok	0.80030232705712
+cbrt(754.839853573847)		15	ok	9.105104625364374
+cbrt(-10.445395686922602)		15	ok	-2.185957087733605
+cbrt(-9.815467147138783)		15	ok	-2.141100196147876
+cbrt(0.6957527297691928)		15	ok	0.886104563041083
+cbrt(13761067.549870418)		15	ok	239.63525352780212
+cbrt(869.8476838868934)		15	ok	9.545845561536003
+cbrt(-0.2781958095826986)		15	ok	-0.652805083979056
+cbrt(-25.76077865881069)		15	ok	-2.953382260992714
+cbrt(0.4230321794112894)		15	ok	0.750685109922727
+cbrt(894.7340143972692)		15	ok	9.636026432321474
+Gamma(0.4674717610908379)		15	ok	1.894484018417509
+Gamma(1.2447734819424702e-07)		15	ok	8.03358958602845*10^6
+Gamma(665.5360998741639)		15	err	Gamma(665.5360998741639) is too large: results go up to about 1.8e308
+Gamma(0.08553556149124897)		15	ok	11.19235421998515
+Gamma(-0.07693677260173848)		15	ok	-13.656852290373656
+Gamma(-0.6323803436207738)		15	ok	-3.826263083208942
+Gamma(3.1924796838729557e-05)		15	ok	31323.036402288013
+Gamma(76.9980842602881)		15	ok	1.869892827831475*10^111
+Gamma(-0.3964724094923362)		15	ok	-3.735832037606944
+Gamma(-21.40471967837363)		15	ok	1.851979988359207*10^-20
+Gamma(551.3889259022181)		15	err	Gamma(551.3889259022181) is too large: results go up to about 1.8e308
+Gamma(-26.674529668363615)		15	ok	-9.922860758485725*10^-28
+lgamma(1.9901993011200795e-06)		15	ok	13.127274624155103
+lgamma(602.1122387615529)		15	ok	3249.3922045069385
+lgamma(-0.5324387487728766)		15	ok	1.269043021663355
+lgamma(165.4291134205238)		15	ok	678.0377613130898
+lgamma(19.31488670801751)		15	ok	37.31691485527245
+lgamma(13.292016113158276)		15	ok	20.728228648663855
+lgamma(-0.4549236173027731)		15	ok	1.276254977636812
+lgamma(56211.05411109815)		15	ok	5.585573151970045*10^5
+lgamma(638.7093232307412)		15	ok	3484.690612590016
+lgamma(4.3937348830468284e-05)		15	ok	10.032720469219353
+lgamma(144.51525220399617)		15	ok	572.6475657657365
+lgamma(-18.412655626357314)		15	ok	-36.421237432054895
+erf(29.704353288653603)		15	ok	1
+erf(-1.7143586940271263)		15	ok	-0.98466922118108
+erf(0.00034722937927123)		15	ok	0.000391806382027
+erf(0.0042839591394375764)		15	ok	0.004833900674537
+erf(0.29099449742326744)		15	ok	0.319314853206543
+erf(120.01954343037465)		15	ok	1
+erf(0.9041397337997734)		15	ok	0.798978493895459
+erf(365.84821848460814)		15	ok	1
+erf(13102802.25594406)		15	ok	1
+erf(0.3017892715694386)		15	ok	0.330470973199883
+erf(0.23277161006946967)		15	ok	0.257986987817751
+erf(168.54274921096103)		15	ok	1
+erfc(609.7168818797786)		15	ok	0
+erfc(-0.9664848391639465)		15	ok	1.828317003385602
+erfc(3.660873127564581e-06)		15	ok	0.99999586914703
+erfc(-18.41112827821007)		15	ok	2
+erfc(-0.3777512575985915)		15	ok	1.406811324906829
+erfc(3.0536464829014633)		15	ok	0.000015708733636
+erfc(546661.8772820514)		15	ok	0
+erfc(7.7740032402846495)		15	ok	4.079592956300661*10^-28
+erfc(0.9535823807373025)		15	ok	0.177475399857178
+erfc(-0.344376106436743)		15	ok	1.373756806203955
+erfc(672.4862898974922)		15	ok	0
+erfc(0.035016035133809645)		15	ok	0.960504778096293
+sqrt(28.476563405008427)		15	ok	5.336343636330819
+sqrt(-0.6688763323441307)		15	err	sqrt of a negative number (complex numbers are not supported yet)
+sqrt(-0.10893923744242762)		15	err	sqrt of a negative number (complex numbers are not supported yet)
+sqrt(0.002464308648990407)		15	ok	0.049641803442164
+sqrt(-21.152045640611284)		15	err	sqrt of a negative number (complex numbers are not supported yet)
+sqrt(-0.00648265816203164)		15	err	sqrt of a negative number (complex numbers are not supported yet)
+sqrt(1.0588576090211165e-05)		15	ok	0.003254009233271
+sqrt(-5.472881495762522)		15	err	sqrt of a negative number (complex numbers are not supported yet)
+sqrt(-0.36730939306263477)		15	err	sqrt of a negative number (complex numbers are not supported yet)
+sqrt(318.27337773507844)		15	ok	17.84021798451685
+sqrt(573.6105431442815)		15	ok	23.950167914740838
+sqrt(0.716916023535966)		15	ok	0.846708936728535
+sinc(3276446.3978530043)		15	ok	-2.351599505929828*10^-7
+sinc(1.3728688287708828e-06)		15	ok	0.999999999999686
+sinc(871.2667333734557)		15	ok	-0.00099304795027
+sinc(368.35294289571806)		15	ok	-0.001921955081245
+sinc(0.008476307563322339)		15	ok	0.999988025411366
+sinc(647.4750098476562)		15	ok	0.000466623514998
+sinc(27.000072910205404)		15	ok	0.035420446053703
+sinc(-12.290004169854328)		15	ok	-0.022201927671155
+sinc(-0.29675318841845)		15	ok	0.985387413824987
+sinc(-0.11035450580847384)		15	ok	0.997971549370774
+sinc(876.0741928122682)		15	ok	0.000476003058292
+sinc(-0.3135483288781762)		15	ok	0.983694930616411
+coth(20.300342515176318)		15	ok	1
+coth(17.151640008614805)		15	ok	1.000000000000003
+coth(-0.6778527512187262)		15	ok	-1.694565755668619
+coth(0.2616333124507988)		15	ok	3.908958949374856
+coth(9.272537104938083e-08)		15	ok	1.078453489787012*10^7
+coth(822.9180315883626)		15	ok	1
+coth(11.032373213649969)		15	ok	1.000000000522917
+coth(469.56741432220394)		15	ok	1
+coth(974.1114794416736)		15	ok	1
+coth(-7.939321079982086)		15	ok	-1.000000254110951
+coth(-13.043250754408966)		15	ok	-1.000000000009371
+coth(204.57303865478448)		15	ok	1
+acot(777.9735769944592)		15	ok	0.001285389991162
+acot(25.77345488996184)		15	ok	0.038780157871146
+acot(6.288852180728561)		15	ok	0.157691315918606
+acot(0.4185880865586853)		15	ok	1.174369138437799
+acot(-0.5884632689518197)		15	ok	-1.038902906931814
+acot(0.36847179065192637)		15	ok	1.217761265495133
+acot(-0.4668671779447686)		15	ok	-1.134004526211755
+acot(-8.998364253701403)		15	ok	-0.110677172881478
+acot(-0.9738627139763405)		15	ok	-0.798639083518501
+acot(585.4731863773169)		15	ok	0.001708018489702
+acot(2.6928292140430286e-08)		15	ok	1.570796299866605
+acot(270.40394778849964)		15	ok	0.003698154000314
+besselJ(0, 167.8417876418132)		15	ok	-0.052464661126015
+besselY(0, 167.8417876418132)		15	ok	-0.032255509733807
+besselI(0, 167.8417876418132)		15	ok	2.407391003129258*10^71
+besselK(0, 167.8417876418132)		15	ok	1.237442996101251*10^-74
+besselJ(0, 0.0013565994495252308)		15	ok	0.999999539909536
+besselY(0, 0.0013565994495252308)		15	ok	-4.277258588509892
+besselI(0, 0.0013565994495252308)		15	ok	1.000000460090569
+besselK(0, 0.0013565994495252308)		15	ok	6.718709182189789
+besselJ(0, 0.001457147689726703)		15	ok	0.999999469180223
+besselY(0, 0.001457147689726703)		15	ok	-4.231740127128443
+besselI(0, 0.001457147689726703)		15	ok	1.000000530819918
+besselK(0, 0.001457147689726703)		15	ok	6.647209966221273
+besselJ(0, 0.0021217391248567904)		15	ok	0.999998874556088
+besselY(0, 0.0021217391248567904)		15	ok	-3.992524307416901
+besselI(0, 0.0021217391248567904)		15	ok	1.000001125444545
+besselK(0, 0.0021217391248567904)		15	ok	6.271458883954251
+besselJ(0, 0.36750935229786647)		15	ok	0.966518183869102
+besselY(0, 0.36750935229786647)		15	ok	-0.666032067634045
+besselI(0, 0.36750935229786647)		15	ok	1.03405188462791
+besselK(0, 0.36750935229786647)		15	ok	1.189167166957838
+besselJ(0, 1.541974197273352)		15	ok	0.488290500210591
+besselY(0, 1.541974197273352)		15	ok	0.399178741887012
+besselI(0, 1.541974197273352)		15	ok	1.6888113910889
+besselK(0, 1.541974197273352)		15	ok	0.202505638683787
+besselJ(0, 0.20474493069895927)		15	ok	0.989547304622752
+besselY(0, 0.20474493069895927)		15	ok	-1.065506163225461
+besselI(0, 0.20474493069895927)		15	ok	1.010507611894157
+besselK(0, 0.20474493069895927)		15	ok	1.730326332456731
+besselJ(0, 0.17013165788750964)		15	ok	0.992776884856158
+besselY(0, 0.17013165788750964)		15	ok	-1.188102331019482
+besselI(0, 0.17013165788750964)		15	ok	1.007249296414239
+besselK(0, 0.17013165788750964)		15	ok	1.908050299869294
+besselJ(3, 0.15589928288143928)		15	ok	0.000078819069885
+besselY(3, 0.15589928288143928)		15	ok	-1348.2151989978968
+besselI(3, 0.15589928288143928)		15	ok	0.000079058892124
+besselK(3, 0.15589928288143928)		15	ok	2104.9422304868335
+besselJ(3, 0.006315168023947037)		15	ok	5.24701626310538*10^-9
+besselY(3, 0.006315168023947037)		15	ok	-2.022169449209608*10^7
+besselI(3, 0.006315168023947037)		15	ok	5.247042420430221*10^-9
+besselK(3, 0.006315168023947037)		15	ok	3.176384673192449*10^7
+besselJ(3, 327.097587708856)		15	ok	0.017183031618938
+besselY(3, 327.097587708856)		15	ok	0.040633626930361
+besselI(3, 200)		15	ok	1.994194722173741*10^85
+besselK(3, 200)		15	ok	1.253501761543211*10^-88
+besselJ(3, 0.1661112906852261)		15	ok	0.000095325068195
+besselY(3, 0.1661112906852261)		15	ok	-1114.995780497106
+besselI(3, 0.1661112906852261)		15	ok	0.000095654423493
+besselK(3, 0.1661112906852261)		15	ok	1739.3906156012845
+besselJ(3, 1.8244862355846538)		15	ok	0.10229510621715
+besselY(3, 1.8244862355846538)		15	ok	-1.351603612452417
+besselI(3, 1.8244862355846538)		15	ok	0.155144555931586
+besselK(3, 1.8244862355846538)		15	ok	0.911581091779433
+besselJ(3, 0.009450023311634106)		15	ok	1.758146166942845*10^-8
+besselY(3, 0.009450023311634106)		15	ok	-6.034986715327972*10^6
+besselI(3, 0.009450023311634106)		15	ok	1.758165793005221*10^-8
+besselK(3, 0.009450023311634106)		15	ok	9.479523325003413*10^6
+besselJ(3, 0.008128483154617974)		15	ok	1.118885122829337*10^-8
+besselY(3, 0.008128483154617974)		15	ok	-9.482987251253588*10^6
+besselI(3, 0.008128483154617974)		15	ok	1.118894363773067*10^-8
+besselK(3, 0.008128483154617974)		15	ok	1.489559549294562*10^7
+besselJ(3, 0.004596036125685682)		15	ok	2.022592955267909*10^-9
+besselY(3, 0.004596036125685682)		15	ok	-5.245911452354745*10^7
+besselI(3, 0.004596036125685682)		15	ok	2.022598295817398*10^-9
+besselK(3, 0.004596036125685682)		15	ok	8.2402149242912*10^7
+besselJ(6, 60.410494923267706)		15	ok	0.100176922078691
+besselY(6, 60.410494923267706)		15	ok	0.023554037006491
+besselI(6, 60.410494923267706)		15	ok	6.558770633881876*10^24
+besselK(6, 60.410494923267706)		15	ok	1.25579133005059*10^-27
+besselJ(6, 0.005607273078379717)		15	ok	6.745238099273913*10^-19
+besselY(6, 0.005607273078379717)		15	ok	-7.865055428056837*10^16
+besselI(6, 0.005607273078379717)		15	ok	6.745253247896694*10^-19
+besselK(6, 0.005607273078379717)		15	ok	1.235436133238965*10^17
+besselJ(6, 0.07173125969032866)		15	ok	2.955687175269416*10^-12
+besselY(6, 0.07173125969032866)		15	ok	-1.795032579591861*10^10
+besselI(6, 0.07173125969032866)		15	ok	2.956773668830285*10^-12
+besselK(6, 0.07173125969032866)		15	ok	2.81818015039666*10^10
+besselJ(6, 2.5272761943508892)		15	ok	0.004486150302031
+besselY(6, 2.5272761943508892)		15	ok	-13.111049731129906
+besselI(6, 2.5272761943508892)		15	ok	0.007081164980207
+besselK(6, 2.5272761943508892)		15	ok	10.829938685283508
+besselJ(6, 0.0037706053429989207)		15	ok	6.236684586277918*10^-20
+besselY(6, 0.0037706053429989207)		15	ok	-8.50638792751668*10^17
+besselI(6, 0.0037706053429989207)		15	ok	6.236690919841315*10^-20
+besselK(6, 0.0037706053429989207)		15	ok	1.336178391375311*10^18
+besselJ(6, 0.9538192851137471)		15	ok	0.000015817735436
+besselY(6, 0.9538192851137471)		15	ok	-3398.4813184286268
+besselI(6, 0.9538192851137471)		15	ok	0.000016879774008
+besselK(6, 0.9538192851137471)		15	ok	4874.042857573503
+besselJ(6, 0.6025192247492795)		15	ok	1.024890896874809*10^-6
+besselY(6, 0.6025192247492795)		15	ok	-52033.975977694856
+besselI(6, 0.6025192247492795)		15	ok	1.051814615519505*10^-6
+besselK(6, 0.6025192247492795)		15	ok	78820.72644281236
+besselJ(6, 31.639091890979607)		15	ok	-0.14314176712383
+besselY(6, 31.639091890979607)		15	ok	-0.000592123213001
+besselI(6, 31.639091890979607)		15	ok	2.202469932528907*10^12
+besselK(6, 31.639091890979607)		15	ok	7.050269143347116*10^-15
+besselJ(9, 23.158356002839238)		15	ok	-0.144875104786133
+besselY(9, 23.158356002839238)		15	ok	-0.093958809985782
+besselI(9, 23.158356002839238)		15	ok	1.630033842060635*10^8
+besselK(9, 23.158356002839238)		15	ok	1.234661871559865*10^-10
+besselJ(9, 0.026125679294523668)		15	ok	3.051883264911617*10^-23
+besselY(9, 0.026125679294523668)		15	ok	-1.158888231935125*10^21
+besselI(9, 0.026125679294523668)		15	ok	3.051987420005694*10^-23
+besselK(9, 0.026125679294523668)		15	ok	1.820299723257417*10^21
+besselJ(9, 0.006963985579824237)		15	ok	2.073419831345431*10^-28
+besselY(9, 0.006963985579824237)		15	ok	-1.705770115490749*10^26
+besselI(9, 0.006963985579824237)		15	ok	2.07342485909346*10^-28
+besselK(9, 0.006963985579824237)		15	ok	2.679409310284048*10^26
+besselJ(9, 358.38767216721067)		15	ok	-0.017443100345213
+besselY(9, 358.38767216721067)		15	ok	-0.038375002795327
+besselI(9, 200)		15	ok	1.664994975391173*10^85
+besselK(9, 200)		15	ok	1.499992684441985*10^-88
+besselJ(9, 0.0010826104332100506)		15	ok	1.099554768710097*10^-35
+besselY(9, 0.0010826104332100506)		15	ok	-3.216553317494282*10^33
+besselI(9, 0.0010826104332100506)		15	ok	1.099554833146494*10^-35
+besselK(9, 0.0010826104332100506)		15	ok	5.052549765946354*10^33
+besselJ(9, 235.57271751491513)		15	ok	0.031914004067809
+besselY(9, 235.57271751491513)		15	ok	0.041059698133453
+besselJ(9, 0.13946876205606745)		15	ok	1.074108921118905*10^-16
+besselY(9, 0.13946876205606745)		15	ok	-3.293154444979147*10^14
+besselI(9, 0.13946876205606745)		15	ok	1.075154082683*10^-16
+besselK(9, 0.13946876205606745)		15	ok	5.166589954331829*10^14
+besselJ(9, 43.81259317722974)		15	ok	-0.003721233387013
+besselY(9, 43.81259317722974)		15	ok	-0.121786786970737
+besselI(9, 43.81259317722974)		15	ok	2.536698397184335*10^17
+besselK(9, 43.81259317722974)		15	ok	4.407049831713505*10^-20
+reverse([8.9; -7.06; -2.36; -45.84; 47.55])			ok	[47.55; -45.84; -2.36; -7.06; 8.9]
+stdev([48.78; -26.12; -46.24; 42.51; -30.18])			ok	39.7303
+mean([25.45; -16.12; -42.12; 25.45])		10	ok	-1.835
+length([18.61; -32.79; -6.8])			ok	3
+reverse([1.35; 42.84; 8.71; -0.22; 48.98; 23.49; 24.22])			ok	[24.22; 23.49; 48.98; -0.22; 8.71; 42.84; 1.35]
+max([0.69; -16.47; -39.75; 24.25])			ok	24.25
+sort([-9.56; -27.11; -29.05; -24.1; -4.61; -25.98])			ok	[-29.05; -27.11; -25.98; -24.1; -9.56; -4.61]
+stdev([-27.73; -10.16; -30.16; -41.22; 18.74; 49.39; -16.5])		10	ok	29.4450528744
+mean([-46.21; -8.34; 34.46])			ok	-6.6967
+stdev([-42.95; 4.3])			ok	23.625
+min([0.23; -1.16; -30.6; 16.98; -0.44])		10	ok	-30.6
+mean([-43.65; 8.93; 39.19; -37.31])		10	ok	-8.21
+median([-37.29; 18.57; 19.75; 7.81; 47.63])			ok	18.57
+Var([30.18; -26.0])		10	ok	1578.0962
+var([-32.95; 32.99; -9.34; 32.75])		10	ok	799.09126875
+length([-32.03; -36.8; 4.39; -6.93; -26.48])			ok	5
+Stdev([37.21; 21.68; -38.48; -11.94; 17.15; -49.64; -45.77])			ok	35.6726
+reverse([49.64; -18.17; 40.89; 28.61])		10	ok	[28.61; 40.89; -18.17; 49.64]
+Stdev([28.5; 33.94; 3.32; -18.88; -29.58; 22.74; -37.36])			ok	29.2075
+cumsum([-22.26; 0.29; 0.39; -8.12; 16.42; -31.46])		10	ok	[-22.26; -21.97; -21.58; -29.7; -13.28; -44.74]
+sort([-38.11; 12.84; -5.41; -12.5])			ok	[-38.11; -12.5; -5.41; 12.84]
+sort([42.56; 1.08; -12.48; -20.96; -9.8; 20.87; 31.86])		10	ok	[-20.96; -12.48; -9.8; 1.08; 20.87; 31.86; 42.56]
+prod([18.17; 22.93; 36.21; 20.93; -4.5; -41.38; -13.96])			ok	-8.2081*10^8
+stdev([48.33; -6.78; 23.51])		10	ok	22.5354747503
+reverse([-48.32; 4.84; -15.82; -9.04; -6.25; 10.83; 39.0])		10	ok	[39; 10.83; -6.25; -9.04; -15.82; 4.84; -48.32]
+max([-15.96; -2.78; 21.96])			ok	21.96
+Stdev([-39.79; -30.3; 39.63; -45.68; -36.89])		10	ok	35.2287145664
+Stdev([-21.14; -34.46; -34.61; 14.14; 21.28])		10	ok	26.854387351
+Stdev([42.21; 35.27])			ok	4.9073
+min([39.07; -7.28; -30.77])		10	ok	-30.77
+median([-38.07; 40.28; -6.05; -10.25; 9.53; -24.47])		10	ok	-8.15
+var([-31.42; 28.21; 23.57; -38.59; -17.89])			ok	777.3749
+max([21.65; -29.31; 7.94; 7.27; -26.83; -40.17])			ok	21.65
+mean([-2.87; 27.23; 38.21])			ok	20.8567
+stdev([-17.47; 14.44; 10.2; 1.0; -37.77; -28.72])		10	ok	19.5929213408
+prod([-48.46; -27.18; -16.81; -10.06])		10	ok	2.2274017491*10^5
+cumsum([-16.65; -25.94; 13.37])		10	ok	[-16.65; -42.59; -29.22]
+prod([-3.06; 21.4; -3.22; -48.64])		10	ok	-10256.1564672
+norm([-27.22; 12.49; 27.79; 34.22; 4.84])			ok	53.5131
+max([47.89; 25.88])		10	ok	47.89
+max([-18.93; 37.12])			ok	37.12
+Stdev([-40.65; -40.9])			ok	0.1768
+max([-8.97; -4.44; 41.91; -15.22; -13.16])			ok	41.91
+Stdev([1.06; -0.63])		10	ok	1.1950104602
+stdev([-29.05; 37.76; -14.22; -16.45; 11.48; 6.34])			ok	22.029
+Stdev([45.52; -13.06; -38.56; 15.65; 3.2; -17.24])			ok	29.2524
+median([-33.86; -47.73; 39.82; -27.77])			ok	-30.815
+length([-30.23; 3.15; -13.93; -24.16; -32.77; 20.45; -33.54])		10	ok	7
+min([-44.18; -12.34; 38.74; -17.93; -9.85; -45.78; 4.58])			ok	-45.78
+sum([-32.7; 14.52; 19.38; -24.13; 14.46; -36.38])			ok	-44.85
+stdev([0.95; -18.6; 5.06; -36.6; -1.66; 11.66; -36.52])		10	ok	18.383183198
+Stdev([-29.89; 47.35; 28.75; 44.03; 33.35; 17.19; 24.3])			ok	25.8386
+length([-0.64; 4.98; -33.59; -44.06])			ok	4
+length([11.19; -46.68])			ok	2
+median([30.64; -42.98; 40.57; 44.95])			ok	35.605
+Var([39.03; -6.0; 33.02; 18.85; 3.27; 36.24])		10	ok	349.87459
+var([-16.12; -47.4; -16.34; -43.39; -42.79; 12.42; -37.92])		10	ok	405.4839061224
+stdev([-22.13; 42.01; 40.54; 37.01; 48.98; -5.98; 29.58])			ok	25.2092
+mean([23.22; -27.23])		10	ok	-2.005
+reverse([10.07; 38.34; -11.81; 4.28; -12.33; 30.64])			ok	[30.64; -12.33; 4.28; -11.81; 38.34; 10.07]
+rank([-1, -1; 7, -2])		8	ok	2
+lsolve([-1, -1; 7, -2], [3; -8])			ok	[-1.5556; -1.4444]
+norme([-6, -3; 5, 2])		8	ok	8.60232527
+lsolve([-6, -3; 5, 2], [7; 6])			ok	[10.6667; -23.6667]
+norm1([2, 3; -3, -4])		8	ok	7
+lsolve([2, 3; -3, -4], [3; -4])			ok	[0; 1]
+transpose([-5, 4, -4, 6; 7, -3, -3, -2; 2, 9, -6, -1; -1, 2, -6, 6])		8	ok	[-5, 7, 2, -1; 4, -3, 9, 2; -4, -3, -6, -6; 6, -2, -1, 6]
+lsolve([-5, 4, -4, 6; 7, -3, -3, -2; 2, 9, -6, -1; -1, 2, -6, 6], [9; 9; -3; 1])			ok	[-18.7273; -12.4091; -21.0455; -19.8636]
+transpose([-9, 0, -1; -5, 8, 8; 9, -5, -4])			ok	[-9, -5, 9; 0, 8, -5; -1, 8, -4]
+lsolve([-9, 0, -1; -5, 8, 8; 9, -5, -4], [4; 5; 4])			ok	[-3.56; -29.64; 28.04]
+tr([4, -3, -6, -5; 4, -4, 7, -5; 1, -2, 4, 3; -1, -5, -6, -4])			ok	0
+lsolve([4, -3, -6, -5; 4, -4, 7, -5; 1, -2, 4, 3; -1, -5, -6, -4], [6; 9; 8; -3])			ok	[2.375; -0.9107; 0.1607; 1.0536]
+normi([7, 6, -6; -9, -3, 5; -8, 9, -6])			ok	23
+lsolve([7, 6, -6; -9, -3, 5; -8, 9, -6], [0; -2; 9])			ok	[-1.1707; -2.8537; -4.2195]
+inverse([2, 2; -6, 6])			ok	[0.25, -0.0833; 0.25, 0.0833]
+lsolve([2, 2; -6, 6], [0; -5])			ok	[0.4167; -0.4167]
+transpose([8, -6, -8; 9, -8, -3; -2, -3, -7])		8	ok	[8, 9, -2; -6, -8, -3; -8, -3, -7]
+lsolve([8, -6, -8; 9, -8, -3; -2, -3, -7], [-7; -1; 6])			ok	[-1.9183; -2.2843; 0.6699]
+tr([-1, -9; 0, 5])		8	ok	4
+lsolve([-1, -9; 0, 5], [-2; 4])			ok	[-5.2; 0.8]
+inverse([-2, -9; -6, 1])		8	ok	[-0.01785714, -0.16071429; -0.10714286, 0.03571429]
+lsolve([-2, -9; -6, 1], [6; -9])			ok	[1.3393; -0.9643]
+normi([-3, 2; -8, 1])		8	ok	9
+lsolve([-3, 2; -8, 1], [8; 3])			ok	[0.1538; 4.2308]
+norme([0, 4; -7, 7])		8	ok	10.67707825
+lsolve([0, 4; -7, 7], [9; 7])			ok	[1.25; 2.25]
+tr([-1, -4, 4; 4, -3, -8; 8, -3, 5])			ok	1
+lsolve([-1, -4, 4; 4, -3, -8; 8, -3, 5], [-7; 2; 4])			ok	[1.0993; 1.2908; -0.1844]
+tr([-9, -1; 6, -4])		8	ok	-13
+lsolve([-9, -1; 6, -4], [-5; 0])			ok	[0.4762; 0.7143]
+tr([-3, -5, 3; -9, 0, -9; 3, 5, 1])		8	ok	-2
+lsolve([-3, -5, 3; -9, 0, -9; 3, 5, 1], [-7; -5; -8])			ok	[4.3056; -3.4333; -3.75]
+normi([-7, 0, -8, 0; 0, 8, -4, -6; -7, -7, 0, -9; 2, -4, 3, 7])			ok	23
+lsolve([-7, 0, -8, 0; 0, 8, -4, -6; -7, -7, 0, -9; 2, -4, 3, 7], [-6; 7; 5; 0])			ok	[334.8889; -215.3889; -292.2778; -93.5]
+normi([5, 3, -6; 4, -2, 3; -3, 1, 6])		8	ok	14
+lsolve([5, 3, -6; 4, -2, 3; -3, 1, 6], [7; 8; -1])			ok	[1.8148; 0.5926; 0.642]
+tr([9, -8; 5, -1])			ok	8
+lsolve([9, -8; 5, -1], [5; 3])			ok	[0.6129; 0.0645]
+transpose([-1, 2, -5, 7; -4, 4, -5, -1; -2, -6, 8, -9; 4, -7, -8, 5])		8	ok	[-1, -4, -2, 4; 2, 4, -6, -7; -5, -5, 8, -8; 7, -1, -9, 5]
+lsolve([-1, 2, -5, 7; -4, 4, -5, -1; -2, -6, 8, -9; 4, -7, -8, 5], [-7; -6; -6; 3])			ok	[3.2807; 1.0702; -0.3509; -1.0877]
+rank([7, -9, 3; 2, -5, 6; -7, -9, -9])			ok	3
+lsolve([7, -9, 3; 2, -5, 6; -7, -9, -9], [-7; -7; 8])			ok	[-0.332; 0.232; -0.8627]
+normi([7, -7; -5, 0])		8	ok	14
+lsolve([7, -7; -5, 0], [-1; 9])			ok	[-1.8; -1.6571]
+normi([1, -8; 9, -6])		8	ok	15
+lsolve([1, -8; 9, -6], [-8; -6])			ok	[1.1102*10^-16; 1]
+transpose([4, -7; 9, -3])		8	ok	[4, 9; -7, -3]
+lsolve([4, -7; 9, -3], [0; -4])			ok	[-0.549; -0.3137]
+norm1([4, -9, 0, 5; 9, 1, 0, 8; -1, 7, -7, -6; 7, 6, 1, -2])			ok	23
+lsolve([4, -9, 0, 5; 9, 1, 0, 8; -1, 7, -7, -6; 7, 6, 1, -2], [1; 7; 7; 0])			ok	[0.1042; 0.3331; -1.2957; 0.7161]
+inverse([0, 2, -2, 4; 7, -1, -2, 4; 5, -1, -3, -5; 8, -5, 8, -9])		8	ok	[0.23638614, 0.01237624, 0.0519802, 0.08168317; 0.88490099, -0.30445545, 0.12128713, 0.19059406; 0.2289604, -0.07178218, -0.10148515, 0.12623762; -0.0779703, 0.11633663, -0.11138614, -0.03217822]
+lsolve([0, 2, -2, 4; 7, -1, -2, 4; 5, -1, -3, -5; 8, -5, 8, -9], [-4; 2; -1; -3])			ok	[-1.2178; -4.8416; -1.3366; 0.7525]
+det([5, -4, -6; 0, -6, -4; 6, 7, 4])			ok	-100
+lsolve([5, -4, -6; 0, -6, -4; 6, 7, 4], [3; 3; 4])			ok	[1.46; -1.76; 1.89]
+normi([2, 8; 0, 3])		8	ok	10
+lsolve([2, 8; 0, 3], [-3; 3])			ok	[-5.5; 1]
+det([7, 1; 8, 5])			ok	27
+lsolve([7, 1; 8, 5], [-2; -7])			ok	[-0.1111; -1.2222]
+tr([8, -4, 2, -1; 5, 6, 1, 0; 2, -4, 8, -4; -4, -7, -5, 9])		8	ok	31
+lsolve([8, -4, 2, -1; 5, 6, 1, 0; 2, -4, 8, -4; -4, -7, -5, 9], [1; -6; 7; -5])			ok	[-0.3748; -0.687; -0.0042; -1.2588]
+transpose([8, -2; 1, 0])			ok	[8, 1; -2, 0]
+lsolve([8, -2; 1, 0], [-1; -3])			ok	[-3; -11.5]
+inverse([-9, 4, -2; 3, 5, -9; 5, 3, -9])			ok	[-0.1475, 0.2459, -0.2131; -0.1475, 0.7459, -0.7131; -0.1311, 0.3852, -0.4672]
+lsolve([-9, 4, -2; 3, 5, -9; 5, 3, -9], [3; -1; -2])			ok	[-0.2623; 0.2377; 0.1557]
+inverse([9, -6; 5, 4])			ok	[0.0606, 0.0909; -0.0758, 0.1364]
+lsolve([9, -6; 5, 4], [5; 0])			ok	[0.303; -0.3788]
+inverse([-8, 2; 9, -8])			ok	[-0.1739, -0.0435; -0.1957, -0.1739]
+lsolve([-8, 2; 9, -8], [9; 6])			ok	[-1.8261; -2.8043]
+norm1([-5, 3, -5, 8; 5, -1, 2, 3; -4, -3, -7, 9; 1, 4, -3, 0])			ok	20
+lsolve([-5, 3, -5, 8; 5, -1, 2, 3; -4, -3, -7, 9; 1, 4, -3, 0], [7; 2; 7; -6])			ok	[-0.8932; -0.3554; 1.2285; 1.2178]
+normi([1, -1; -1, -1])		8	ok	2
+lsolve([1, -1; -1, -1], [5; 5])			ok	[0; -5]
+tr([9, 1, -6; -4, -6, -2; -5, -3, -5])		8	ok	-2
+lsolve([9, 1, -6; -4, -6, -2; -5, -3, -5], [1; -3; 1])			ok	[-0.2643; 0.8185; -0.4268]
+normi([5, 6, -8, -4; -8, -4, 5, -7; -7, 5, -9, -9; 6, 4, 7, -7])			ok	30
+lsolve([5, 6, -8, -4; -8, -4, 5, -7; -7, 5, -9, -9; 6, 4, 7, -7], [-5; -8; 9; 4])			ok	[-2.8803; 6.0174; 2.0925; 2.4908]
+normi([1, 0; 6, 4])			ok	10
+lsolve([1, 0; 6, 4], [7; -9])			ok	[7; -12.75]
+normi([-8, 4, -3; -2, 1, -9; -9, -6, -8])		8	ok	23
+lsolve([-8, 4, -3; -2, 1, -9; -9, -6, -8], [6; 2; -6])			ok	[-0.1068; 1.241; -0.0606]
+block(k := 2 kN/m, L := 3 m, k*L^2/8)			ok	2250 'J
+block(f(x) := x^2 + 1, g(x) := f(x)*2, g(3))			err	x is not defined
+block(f(n) := if(n ≤ 1, 1, n*f(n - 1)), f(10))			err	n is not defined; did you mean the unit N?
+block(f(n) := f(n + 1), f(1))			err	n is not defined; did you mean the unit N?
+block(f(x, y) := x*y, f(2 m, 3 kN))			err	x is not defined
+block(f(x) := x, f(1, 2))			err	x is not defined
+block(F(t, y) := -y, rkfixed(1, 0, 1, 4, F))			err	y is not defined
+block(F(t, y) := -y, Rkadapt(1, 0, 1, 4, F))			err	y is not defined
+block(F(x) := x^2, int(F(t), t, 0, 3))			err	x is not defined
+block(a := 3 m, int(a*x, x, 0, 2))			ok	6 'm
+block(h(x) := x^3, diff(h(t), t, 1))			err	x is not defined
+block(t := 2, h(x) := x^3, diff(h(t), t, 1))			err	x is not defined
+block(x := 1 m, y := 2 s, x/y)			ok	0.5 'm/'s
+block(x := 2, x := x + 1, x)			ok	3
+block(v := [1; 2; 3], v[2])			ok	2
+block(v := [1; 2; 3], v[k])			err	k is not defined; did you mean the unit K?
+block(i := [1; 2; 3], i)			ok	[1; 2; 3]
+block(q := 5 kN/m, L := 4 m, M := q*L^2/8, M)			ok	10000 'J
+block(x := 0, while(x < 1000000000, x := x + 1), x)			err	evaluation stopped after 20000000 steps: this takes too long (an endless loop, or a matrix too large?)
+for(i, [1 m; 2 m], i*2)			ok	4 'm
+block(s := "", for(i, ["a", "b"], s := concat(s, i)), s)			ok	"ab"
+if(1 m > 0, 2 kN, 3 m)			ok	2000 'N
+if(1, 2, 3, 4)			err	if is not a known function
+if(1)			err	if is not a known function
+for(1, 2)			err	for is not a known function
+while(1)			err	while is not a known function
+sum(1, i, 1)			err	i is not defined
+int(x, x, 0)			err	x is not defined
+int(x, x, 0, 1, 2)			err	x is not defined
+diff(x)			err	x is not defined
+root(x, x)			err	x is not defined
+solve(x^2 == 2)			err	x is not defined
+IsDefined(1)			err	the argument of IsDefined must be a variable name
+UnitsOf([1 m; 2 m])			ok	1 'm
+UnitsOf("a")			err	UnitsOf needs a number, not a string
+"a" + "b"			err	'+' cannot combine a string and a string
+"a" + 1			err	'+' cannot combine a string and a number
+-"a"			err	cannot negate a string
+[1, "a"; 2 m, 3]			ok	[1, "a"; 2 'm, 3]
+[1; 2] > 1			err	cannot compare a matrix with a number
+min([1 m, 2 cm; 3 ft, 4 in])			ok	0.02 'm
+el([1, 2; 3, 4], 1, 2)			ok	2
+[1, 2; 3, 4][3, 1]			err	index (3, 1) is outside the 2×2 matrix (indices start at 1)
+[1, 2; 3, 4][1]			err	a 2×2 matrix needs two indices
+5[1]			err	indexing needs a matrix, not a number
+(2 m)!			err	the argument of ! must be a plain number, but it is a length (m)
+sin("a")			err	the argument of sin must be a number, not a string
+sqrt([4; 9])			err	the argument of sqrt must be a number, not a matrix
+[4; 9]^0.5			err	a matrix exponent must be a whole number, got 0.5
+exp([1; 2])			err	the argument of exp must be a number, not a matrix
+x[1]			err	x is not defined
+int(1/(x-1), x, 0, 2)			err	the integral did not converge; it may diverge or oscillate too fast
+int(x, x, -1 m, 1 m)			ok	0 'm^2
+int(1 m, x, 0 s, 2 s)			ok	2 'm*'s
+sum(x^2 m, x, 1, 3)			ok	14 'm
+9.81 m/s^2 * 2 s			ok	19.62 'm/'s
+100 'km/'h			ok	27.7778 'm/'s
+3 'm'			err	syntax error: expected a unit name after ' (at character 5)
+1 kN + 1000 N			ok	2000 'N
+1 kgf + 1 N			ok	10.8067 'N
+20 '°C * 2			ok	586.3 'K
+2 * 20 '°C			ok	586.3 'K
+20 '°C / 2			ok	146.575 'K
+(20 '°C)^2			ok	85936.9225 'K^2
+100 '°F + 0 'K			ok	310.9278 'K
+T := 20 °C			ok	293.15 'K
+1 mm + 1 in			ok	0.0264 'm
+1 lb			ok	0.4536 'kg
+1 lbm			ok	0.4536 'kg
+1 slug			ok	14.5939 'kg
+1 oz			ok	0.0283 'kg
+1 yd			ok	0.9144 'm
+1 pt			err	pt is not defined; did you mean the unit pT?
+1 knot			ok	0.5144 'm/'s
+1 mph			ok	0.447 'm/'s
+1 kph			err	kph is not defined
+1 mbar			ok	100 'Pa
+1 torr			ok	133.3224 'Pa
+1 erg			ok	1*10^-7*'J
+1 W/m^2			ok	1 'W/'m^2
+1 N/mm^2			ok	1*10^6*'Pa
+1 kN/cm^2			ok	1*10^7*'Pa
+1 t/m^3			ok	1000 'kg/'m^3
+1 kgf/cm^2			ok	98066.5 'Pa
+2 m * 3 m * 4 m			ok	24 'm^3
+2 s / 4 s			ok	0.5
+1 Hz * 1 s			ok	1
+block(F(t, y) := -2*y, rkfixed(1, 0, 1, 10, F))			err	y is not defined
+block(F(t, y) := t*y, Rkadapt(1, 0, 2, 8, F))			err	y is not defined
+block(F(t, y) := [y[2]; -y[1]], rkfixed([0; 1], 0, 3, 12, F))			err	y is not defined
+block(F(t, y) := -y/(2 s), rkfixed(1 m, 0 s, 4 s, 8, F))			err	y is not defined
+block(F(t, y) := y^2, rkfixed(1, 0, 2, 20, F))			err	y is not defined
+block(f(x) := 1, g(x) := x, linfit([1; 2; 3], [2; 4; 7], [1; x]))			err	cannot assign to this expression
+block(F(x) := [1; x; x^2], linfit([1; 2; 3; 4], [2; 5; 10; 17], F))			err	x is not defined
+block(f(x) := sin(x), linfit([1; 2; 3], [2; 1; 0.3], f))			err	x is not defined
+solve([x + y == 3, x - y == 1], [x, y], [1; 1])			ok	[2; 1]
+block(x := 1, y := 1, solve([x^2 + y^2 == 25, x - y == 1], [x, y]))			ok	[4; 3]
+block(x := 1 m, solve(x^2 == 4 m^2, x))			ok	2 'm
+block(x := 1, solve(x^2 + 1, x))			err	no root found near x = 1; try a range: solve(…, x, a, b)
+solve(x == 2*pi, x, 0)			ok	6.2832
+solve(cos(x), x, 1)			ok	1.5708
+solve(1/x, x, 1)			err	no root found near x = 1; try a range: solve(…, x, a, b)
+solve(x^2, x, 3)			err	no root found near x = 3; try a range: solve(…, x, a, b)
+root(tan(x), x, 1, 2)			err	no root between the limits: the expression changes sign at x = 1.5708 by going through infinity (a pole), not through zero
+root(x - 1, x, 2, 3)			err	no root between the limits: the expression doesn't change sign there

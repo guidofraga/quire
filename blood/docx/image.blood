@@ -1,0 +1,52 @@
+/// The kind and size of a picture, from its bytes.
+namespace quire.docx
+
+fn starts(bytes: Vec<u8>, sig: str) -> bool {
+    if bytes.len() < sig.len() { return false }
+    for i in 0..sig.len() {
+        if bytes[i] != sig.byte(i) { return false }
+    }
+    true
+}
+
+/// `png`, `jpeg`, `gif`; "" for anything Word can't show.
+pub fn picture_kind(b: Vec<u8>) -> str {
+    if b.len() >= 8 && b[0] == 137 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' && b[4] == 13 && b[5] == 10 && b[6] == 26 && b[7] == 10 {
+        "png"
+    } else if b.len() >= 3 && b[0] == 255 && b[1] == 216 && b[2] == 255 {
+        "jpeg"
+    } else if starts(b, "GIF87a") || starts(b, "GIF89a") {
+        "gif"
+    } else {
+        ""
+    }
+}
+
+fn byte_at(b: Vec<u8>, at: u64) -> u64 { if at < b.len() { b[at].to_u64() } else { 0 } }
+fn be16(b: Vec<u8>, at: u64) -> u64 { byte_at(b, at) * 256 + byte_at(b, at + 1) }
+
+@derive(Copy)
+pub struct PixelSize { w: u64, h: u64 }
+
+pub fn dimensions(b: Vec<u8>) -> Option<PixelSize> {
+    let kind = picture_kind(b)
+    if kind == "png" {
+        if b.len() < 24 { return .None }
+        return .Some(PixelSize { w: be16(b, 16) * 65536 + be16(b, 18), h: be16(b, 20) * 65536 + be16(b, 22) })
+    }
+    if kind == "gif" {
+        if b.len() < 10 { return .None }
+        return .Some(PixelSize { w: byte_at(b, 6) + byte_at(b, 7) * 256, h: byte_at(b, 8) + byte_at(b, 9) * 256 })
+    }
+    if kind != "jpeg" { return .None }
+    let at: u64 = 2
+    while at + 9 < b.len() {
+        if b[at] != 255 { return .None }
+        let marker = b[at + 1]
+        if marker >= 192 && marker <= 207 && marker != 196 && marker != 200 && marker != 204 {
+            return .Some(PixelSize { w: be16(b, at + 7), h: be16(b, at + 5) })
+        }
+        at += 2 + be16(b, at + 2)
+    }
+    .None
+}

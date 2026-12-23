@@ -1,0 +1,275 @@
+namespace quire.i18n
+
+// Unit, constant and quantity names in the interface's language (app/src/i18n/units.ts). The engine
+// names them in English; the tables (data_units_*.blood, data_prefixes.blood) hold the words. A name
+// is read back into its parts (a prefix, a unit, `square`/`cubed`, products, `per`) and said again
+// with the language's grammar; a name it cannot read stays as the engine wrote it.
+
+/// A unit read from its name: its translated text, and whether its name is feminine.
+struct Single { text: str, feminine: bool }
+
+fn has_key(table: [str], key: str) -> bool { find_in(table, key).is_some() }
+
+fn gram(t: [str], key: str) -> str {
+    match find_in(t, "grammar/${key}") {
+        .Some(v) => v,
+        .None => "",
+    }
+}
+
+/// `pattern` with its first `{0}` replaced by `unit`.
+fn fill(pattern: str, unit: str) -> str {
+    let i: u64 = 0
+    while i + 3 <= pattern.len() {
+        if pattern.byte(i) == 123 && pattern.byte(i + 1) == 48 && pattern.byte(i + 2) == 125 {
+            return "${pattern[0..i]}${unit}${pattern[i + 3..pattern.len()]}"
+        }
+        i += 1
+    }
+    pattern.clone()
+}
+
+fn starts_or_ends(en: str, word: str, at_start: bool) -> bool {
+    if en.len() <= word.len() { return false }
+    if at_start { en.starts_with(word) } else { en.ends_with(word) }
+}
+
+/// One unit's name, maybe prefixed (`kilonewton`), with whether it is feminine.
+fn single(t: [str], en: str) -> Option<Single> {
+    if find_in(t, "names/${en}") is .Some(own) {
+        return .Some(Single { text: own, feminine: has_key(t, "feminine/${en}") })
+    }
+    let k: u64 = 0
+    while k < PREFIX_WORDS.len() {
+        let p = PREFIX_WORDS[k]
+        if en.starts_with(p) {
+            let base = en[p.len()..en.len()]
+            let name = find_in(t, "names/${base}")
+            let prefix = find_in(t, "prefixes/${p}")
+            if name.is_some() && prefix.is_some() {
+                let nm = name.unwrap_or("")
+                let head = prefix.unwrap_or("")
+                if has_key(t, "accented/${nm}") {
+                    let cut = head.floor_char_boundary(head.len() - 1)
+                    let last = head[cut..head.len()]
+                    let acc = match find_in(t, "accents/${last}") {
+                        .Some(v) => v,
+                        .None => last,
+                    }
+                    head = "${head[0..cut]}${acc}"
+                }
+                return .Some(Single { text: "${head}${nm}", feminine: has_key(t, "feminine/${base}") })
+            }
+        }
+        k += 1
+    }
+    .None
+}
+
+/// A unit raised to a power (`square millimetre`, `second squared`), else a plain unit.
+fn part(t: [str], en: str) -> Option<str> {
+    if starts_or_ends(en, "square ", true) {
+        if single(t, en[7..en.len()]) is .Some(u) {
+            return .Some(fill(gram(t, if u.feminine { "square/1" } else { "square/0" }), u.text))
+        }
+    }
+    if starts_or_ends(en, "cubic ", true) {
+        if single(t, en[6..en.len()]) is .Some(u) {
+            return .Some(fill(gram(t, if u.feminine { "cubic/1" } else { "cubic/0" }), u.text))
+        }
+    }
+    if starts_or_ends(en, " squared", false) {
+        if single(t, en[0..en.len() - 8]) is .Some(u) {
+            return .Some(fill(gram(t, "squared"), u.text))
+        }
+    }
+    if starts_or_ends(en, " cubed", false) {
+        if single(t, en[0..en.len() - 6]) is .Some(u) {
+            return .Some(fill(gram(t, "cubed"), u.text))
+        }
+    }
+    let fourth = " to the fourth power"
+    if starts_or_ends(en, fourth, false) {
+        if single(t, en[0..en.len() - fourth.len()]) is .Some(u) {
+            return .Some(fill(gram(t, "fourth"), u.text))
+        }
+    }
+    match single(t, en) {
+        .Some(u) => .Some(u.text),
+        .None => .None,
+    }
+}
+
+/// The words `words[from..to]` joined by single spaces.
+fn join_range(words: [str], from: u64, to: u64, sep: str) -> str {
+    let out = ""
+    let k = from
+    while k < to {
+        out = if k == from { words[k].clone() } else { "${out}${sep}${words[k]}" }
+        k += 1
+    }
+    out
+}
+
+/// Units multiplied (`kilonewton metre`), read as the fewest parts that are each a unit.
+fn product(t: [str], en: str) -> Option<str> {
+    let words = en.split(" ")
+    let n = words.len()
+    // best[i]: the parts that say words[0..i), when they can
+    let ok: Vec<bool> = Vec.new()
+    let parts: Vec<Vec<str>> = Vec.new()
+    let i: u64 = 0
+    while i <= n {
+        ok.push(i == 0)
+        parts.push(Vec.new())
+        i += 1
+    }
+    let i: u64 = 1
+    while i <= n {
+        let j: u64 = 0
+        while j < i {
+            if ok[j] {
+                if part(t, join_range(words.view_of(), j, i, " ")) is .Some(p) {
+                    if !ok[i] || parts[j].len() + 1 < parts[i].len() {
+                        let next = parts[j].clone()
+                        next.push(p)
+                        parts[i] = next
+                        ok[i] = true
+                    }
+                }
+            }
+            j += 1
+        }
+        i += 1
+    }
+    if !ok[n] { return .None }
+    .Some(join_range(parts[n].view_of(), 0, parts[n].len(), gram(t, "product")))
+}
+
+/// A unit's or constant's English name said in `t`'s words, or `.None` when it cannot be read.
+fn name_with(t: [str], en: str) -> Option<str> {
+    if product(t, en) is .Some(whole) { return .Some(whole) }
+    // a compound: the first " per " that splits it into two readable sides
+    let pieces = en.split(" per ")
+    let i: u64 = 1
+    while i < pieces.len() {
+        if product(t, join_range(pieces.view_of(), 0, i, " per ")) is .Some(num) {
+            if product(t, join_range(pieces.view_of(), i, pieces.len(), " per ")) is .Some(den) {
+                return .Some("${num}${gram(t, "per")}${den}")
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// A unit's name: `inch` is `polegada` in Portuguese, `pulgada` in Spanish; a compound such as
+/// `newton per square millimetre` is read by its parts. Unreadable names stay as the engine wrote them.
+pub fn unit_name(lang: Lang, english: str) -> str {
+    let r: Option<str> = match lang {
+        .En => Option.None,
+        .PtBr => name_with(UNITS_PT_BR, english),
+        .Es => name_with(UNITS_ES, english),
+    }
+    match r {
+        .Some(v) => v,
+        .None => english.clone(),
+    }
+}
+
+fn quantities_in(t: [str], english: str) -> str {
+    let parts = english.split(", ")
+    let out = ""
+    let k: u64 = 0
+    while k < parts.len() {
+        let word = match find_in(t, "quantities/${parts[k]}") {
+            .Some(v) => v,
+            .None => parts[k].clone(),
+        }
+        out = if k == 0 { word } else { "${out}, ${word}" }
+        k += 1
+    }
+    out
+}
+
+/// What a unit measures: `energy, moment` is `energía, momento` in Spanish.
+pub fn quantity_name(lang: Lang, english: str) -> str {
+    match lang {
+        .En => english.clone(),
+        .PtBr => quantities_in(UNITS_PT_BR, english),
+        .Es => quantities_in(UNITS_ES, english),
+    }
+}
+
+fn pad3(i: u64) -> str {
+    if i < 10 { "00${i}" } else if i < 100 { "0${i}" } else { "${i}" }
+}
+
+/// A plural rule's words: the names the rules leave alone (`plural/same/...`).
+fn kept_as_is(t: [str], name: str) -> bool {
+    let i: u64 = 0
+    while i < t.len() {
+        let key = t[i]
+        if key.starts_with("plural/same/") {
+            let w = key[12..key.len()]
+            if name == w || name.ends_with(w) { return true }
+        }
+        i += 2
+    }
+    false
+}
+
+/// One word made plural: its first ending that fits takes the plural ending.
+fn plural_word(t: [str], w: str) -> str {
+    let i: u64 = 0
+    while find_in(t, "plural/endings/${pad3(i)}/0").is_some() {
+        let ending = find_in(t, "plural/endings/${pad3(i)}/0").unwrap_or("")
+        if w.ends_with(ending) {
+            let plural = find_in(t, "plural/endings/${pad3(i)}/1").unwrap_or("")
+            return "${w[0..w.len() - ending.len()]}${plural}"
+        }
+        i += 1
+    }
+    w.clone()
+}
+
+fn plural_in(t: [str], name: str) -> str {
+    if kept_as_is(t, name) { return name.clone() }
+    let cuts = Vec.new()
+    let i: u64 = 1
+    while i < name.len() {
+        if name.byte(i) == 32 || name.byte(i) == 45 { cuts.push(i) }
+        i += 1
+    }
+    cuts.push(name.len())
+    let out = ""
+    let start: u64 = 0
+    let p: u64 = 0
+    while p < cuts.len() {
+        let w = name[start..cuts[p]].clone()
+        if p == 0 {
+            out = plural_word(t, w)
+        } else {
+            let stem = w[1..w.len()].clone()
+            let piece = if has_key(t, "plural/agree/${stem}") {
+                "${w[0..1]}${plural_word(t, stem)}"
+            } else {
+                w.clone()
+            }
+            out = "${out}${piece}"
+        }
+        start = cuts[p]
+        p += 1
+    }
+    out
+}
+
+/// A unit's name made plural by the language's rules (`metro cuadrado` → `metros cuadrados`).
+/// The name is cut before each space or hyphen; the words after the first that agree take the plural too.
+pub fn unit_plural(lang: Lang, name: str) -> str {
+    match lang {
+        .En => name.clone(),
+        .PtBr => plural_in(UNITS_PT_BR, name),
+        .Es => plural_in(UNITS_ES, name),
+    }
+}

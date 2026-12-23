@@ -138,11 +138,13 @@ pub fn evaluate_full(env: quire.eval.Env, t: TableInput, settings: quire.eval.Di
     for _i in 0..cells.len() { state.push(.Todo) }
     let sh = Sheet { rows: nrows, cols: ncols, settings, state, it: quire.eval.Interp.new(env) }
 
-    // the document's units come first, then the table's own
-    let vocab = document.clone()
+    // the table's own units come first, then the document's
+    let vocab: Vec<quire.eval.WorkingUnit> = []
     for name in once(written) {
-        if has_unit(vocab, name) { continue }
-        if usable(name, env.units) is .Some(w) { vocab.push(w.clone()) }
+        if usable(name, env.units) is .Some(u) { vocab.push(u.clone()) }
+    }
+    for u in document {
+        if !has_unit(vocab, u.name) { vocab.push(u.clone()) }
     }
 
     let outcomes: Vec<Vec<CellOutcome>> = []
@@ -178,6 +180,7 @@ pub fn evaluate_full(env: quire.eval.Env, t: TableInput, settings: quire.eval.Di
                     out.error = .Some(message.clone())
                 }
             }
+            if out.error.is_none() && out.shown is .Some(shown) { out.verdict = verdict_of(shown) }
             row.push(out)
         }
         outcomes.push(row)
@@ -243,4 +246,16 @@ pub fn reads(t: TableInput, units: quire.units.Registry) -> Vec<str> {
         }
     }
     out
+}
+
+priv const PASS_WORDS: str = "|ok|pass|passes|passed|yes|safe|satisfied|sim|atende|ok!|conforme|cumple|si|sí|erfüllt|ja|"
+priv const FAIL_WORDS: str = "|fail|fails|failed|no|not ok|unsafe|ng|falha|não|nao|não atende|nao atende|no cumple|nicht erfüllt|nein|"
+
+/// "OK" → pass, "FAIL" → fail, anything else → `.None`. The words are the ones the editor reads
+/// as a check (English, Portuguese, Spanish, German), without regard to case or quotes.
+pub fn verdict_of(text: str) -> Option<bool> {
+    let t = std.text.lower(text.trim().replace("\"", "").trim())
+    if t.is_empty() || t.contains("|") { return .None }
+    let key = "|$t|"
+    if PASS_WORDS.contains(key) { .Some(true) } else if FAIL_WORDS.contains(key) { .Some(false) } else { .None }
 }

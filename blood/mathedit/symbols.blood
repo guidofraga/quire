@@ -1,0 +1,229 @@
+/// Generated from app/src/symbols.ts: LaTeX-named symbols and equation structures.
+namespace quire.mathedit
+
+pub struct Sym {
+    category: str
+    name: str
+    /// A character, or a template where `?` marks the slots.
+    insert: str
+    /// A structure's English name; empty for a symbol.
+    label: str
+    /// Not understood by the calculator: fine in text, an error in math.
+    text_only: bool
+}
+
+priv fn sym(mut v: Vec<Sym>, category: str, name: str, insert: str, label: str, text_only: bool) {
+    v.push(Sym { category: category.clone(), name: name.clone(), insert: insert.clone(), label: label.clone(), text_only: text_only })
+}
+
+priv fn symbols_0(mut v: Vec<Sym>) {
+    sym(mut v, "greek", "alpha", "α", "", false)
+    sym(mut v, "greek", "beta", "β", "", false)
+    sym(mut v, "greek", "gamma", "γ", "", false)
+    sym(mut v, "greek", "delta", "δ", "", false)
+    sym(mut v, "greek", "epsilon", "ϵ", "", false)
+    sym(mut v, "greek", "varepsilon", "ε", "", false)
+    sym(mut v, "greek", "zeta", "ζ", "", false)
+    sym(mut v, "greek", "eta", "η", "", false)
+    sym(mut v, "greek", "theta", "θ", "", false)
+    sym(mut v, "greek", "vartheta", "ϑ", "", false)
+    sym(mut v, "greek", "iota", "ι", "", false)
+    sym(mut v, "greek", "kappa", "κ", "", false)
+    sym(mut v, "greek", "lambda", "λ", "", false)
+    sym(mut v, "greek", "mu", "μ", "", false)
+    sym(mut v, "greek", "nu", "ν", "", false)
+    sym(mut v, "greek", "xi", "ξ", "", false)
+    sym(mut v, "greek", "omicron", "ο", "", false)
+    sym(mut v, "greek", "pi", "π", "", false)
+    sym(mut v, "greek", "varpi", "ϖ", "", false)
+    sym(mut v, "greek", "rho", "ρ", "", false)
+    sym(mut v, "greek", "varrho", "ϱ", "", false)
+    sym(mut v, "greek", "sigma", "σ", "", false)
+    sym(mut v, "greek", "varsigma", "ς", "", false)
+    sym(mut v, "greek", "tau", "τ", "", false)
+    sym(mut v, "greek", "upsilon", "υ", "", false)
+    sym(mut v, "greek", "phi", "ϕ", "", false)
+    sym(mut v, "greek", "varphi", "φ", "", false)
+    sym(mut v, "greek", "chi", "χ", "", false)
+    sym(mut v, "greek", "psi", "ψ", "", false)
+    sym(mut v, "greek", "omega", "ω", "", false)
+    sym(mut v, "Greek", "Gamma", "Γ", "", false)
+    sym(mut v, "Greek", "Delta", "Δ", "", false)
+    sym(mut v, "Greek", "Theta", "Θ", "", false)
+    sym(mut v, "Greek", "Lambda", "Λ", "", false)
+    sym(mut v, "Greek", "Xi", "Ξ", "", false)
+    sym(mut v, "Greek", "Pi", "Π", "", false)
+    sym(mut v, "Greek", "Sigma", "Σ", "", false)
+    sym(mut v, "Greek", "Upsilon", "Υ", "", false)
+    sym(mut v, "Greek", "Phi", "Φ", "", false)
+    sym(mut v, "Greek", "Psi", "Ψ", "", false)
+}
+
+priv fn symbols_1(mut v: Vec<Sym>) {
+    sym(mut v, "Greek", "Omega", "Ω", "", false)
+    sym(mut v, "operators", "pm", "±", "", false)
+    sym(mut v, "operators", "times", "×", "", false)
+    sym(mut v, "operators", "cdot", "·", "", false)
+    sym(mut v, "operators", "div", "÷", "", false)
+    sym(mut v, "operators", "coloneq", "≔", "", false)
+    sym(mut v, "operators", "equiv", "≡", "", false)
+    sym(mut v, "operators", "le", "≤", "", false)
+    sym(mut v, "operators", "leq", "≤", "", false)
+    sym(mut v, "operators", "ge", "≥", "", false)
+    sym(mut v, "operators", "geq", "≥", "", false)
+    sym(mut v, "operators", "ne", "≠", "", false)
+    sym(mut v, "operators", "neq", "≠", "", false)
+    sym(mut v, "operators", "infty", "∞", "", false)
+    sym(mut v, "operators", "hbar", "ħ", "", false)
+    sym(mut v, "operators", "approx", "≈", "", true)
+    sym(mut v, "operators", "sim", "∼", "", true)
+    sym(mut v, "operators", "propto", "∝", "", true)
+    sym(mut v, "operators", "mp", "∓", "", true)
+    sym(mut v, "operators", "partial", "∂", "", true)
+    sym(mut v, "operators", "nabla", "∇", "", true)
+    sym(mut v, "operators", "ll", "≪", "", true)
+    sym(mut v, "operators", "gg", "≫", "", true)
+    sym(mut v, "arrows", "to", "→", "", true)
+    sym(mut v, "arrows", "rightarrow", "→", "", true)
+    sym(mut v, "arrows", "leftarrow", "←", "", true)
+    sym(mut v, "arrows", "leftrightarrow", "↔", "", true)
+    sym(mut v, "arrows", "Rightarrow", "⇒", "", true)
+    sym(mut v, "arrows", "Leftarrow", "⇐", "", true)
+    sym(mut v, "arrows", "Leftrightarrow", "⇔", "", true)
+    sym(mut v, "arrows", "uparrow", "↑", "", true)
+    sym(mut v, "arrows", "downarrow", "↓", "", true)
+    sym(mut v, "arrows", "mapsto", "↦", "", true)
+    sym(mut v, "arrows", "implies", "⇒", "", true)
+    sym(mut v, "arrows", "iff", "⇔", "", true)
+    sym(mut v, "logic", "therefore", "∴", "", true)
+    sym(mut v, "logic", "because", "∵", "", true)
+    sym(mut v, "logic", "forall", "∀", "", true)
+    sym(mut v, "logic", "exists", "∃", "", true)
+    sym(mut v, "logic", "in", "∈", "", true)
+}
+
+priv fn symbols_2(mut v: Vec<Sym>) {
+    sym(mut v, "logic", "notin", "∉", "", true)
+    sym(mut v, "logic", "subset", "⊂", "", true)
+    sym(mut v, "logic", "subseteq", "⊆", "", true)
+    sym(mut v, "logic", "cup", "∪", "", true)
+    sym(mut v, "logic", "cap", "∩", "", true)
+    sym(mut v, "logic", "emptyset", "∅", "", true)
+    sym(mut v, "logic", "neg", "¬", "", true)
+    sym(mut v, "logic", "land", "∧", "", true)
+    sym(mut v, "logic", "lor", "∨", "", true)
+    sym(mut v, "misc", "degree", "°", "", true)
+    sym(mut v, "misc", "prime", "′", "", true)
+    sym(mut v, "misc", "dprime", "″", "", true)
+    sym(mut v, "misc", "ell", "ℓ", "", false)
+    sym(mut v, "misc", "angle", "∠", "", true)
+    sym(mut v, "misc", "perp", "⊥", "", true)
+    sym(mut v, "misc", "parallel", "∥", "", true)
+    sym(mut v, "misc", "triangle", "△", "", true)
+    sym(mut v, "misc", "square", "□", "", true)
+    sym(mut v, "misc", "dots", "…", "", true)
+    sym(mut v, "misc", "cdots", "⋯", "", true)
+    sym(mut v, "misc", "circ", "∘", "", true)
+    sym(mut v, "misc", "bullet", "•", "", true)
+    sym(mut v, "misc", "permil", "‰", "", true)
+    sym(mut v, "misc", "checkmark", "✓", "", true)
+    sym(mut v, "misc", "dagger", "†", "", true)
+    sym(mut v, "fraction", "frac", "(?)/(?)", "Fraction", false)
+    sym(mut v, "fraction", "dfrac", "?/?", "Linear fraction", false)
+    sym(mut v, "script", "sup", "?^?", "Superscript", false)
+    sym(mut v, "script", "sub", "?[?]", "Index", false)
+    sym(mut v, "script", "sq", "?^2", "Square", false)
+    sym(mut v, "script", "inv", "?^-1", "Inverse", false)
+    sym(mut v, "radical", "sqrt", "sqrt(?)", "Square root", false)
+    sym(mut v, "radical", "cbrt", "root(?, 3)", "Cube root", false)
+    sym(mut v, "radical", "root", "root(?, ?)", "n-th root", false)
+    sym(mut v, "integral", "int", "int(?, x, ?, ?)", "Definite integral", false)
+    sym(mut v, "largeop", "sum", "sum(?, i, 1, n)", "Sum", false)
+    sym(mut v, "largeop", "prod", "prod(?, i, 1, n)", "Product", false)
+    sym(mut v, "calculus", "diff", "diff(?, x)", "Derivative", false)
+    sym(mut v, "calculus", "ddiff", "diff(?, x, 2)", "Second derivative", false)
+    sym(mut v, "solve", "solve", "solve(? == ?, x, ?, ?)", "Solve an equation in a range", false)
+}
+
+priv fn symbols_3(mut v: Vec<Sym>) {
+    sym(mut v, "solve", "solvex", "solve(? == ?, x)", "Solve from the current value", false)
+    sym(mut v, "solve", "rootf", "root(?, x, ?, ?)", "Root of an expression", false)
+    sym(mut v, "solve", "solvesys", "solve([? == ?; ? == ?], [x; y])", "System of equations from the current x, y", false)
+    sym(mut v, "solve", "lsolve", "lsolve(?, ?)", "Linear system A·x = b", false)
+    sym(mut v, "solve", "rkfixed", "rkfixed(?, 0, ?, 100, D)", "ODE y′ = D(t, y), fixed steps", false)
+    sym(mut v, "solve", "Rkadapt", "Rkadapt(?, 0, ?, 100, D)", "ODE y′ = D(t, y), adaptive steps", false)
+    sym(mut v, "data", "linterp", "linterp(?, ?, ?)", "Interpolate in a table", false)
+    sym(mut v, "data", "cinterp", "cinterp(?, ?, ?)", "Cubic spline through a table, at a point", false)
+    sym(mut v, "data", "cspline", "interp(cspline(?, ?), ?, ?, ?)", "Cubic spline through a table", false)
+    sym(mut v, "data", "slope", "slope(?, ?)", "Slope of the best-fit line", false)
+    sym(mut v, "data", "intercept", "intercept(?, ?)", "Intercept of the best-fit line", false)
+    sym(mut v, "data", "corr", "corr(?, ?)", "Correlation coefficient", false)
+    sym(mut v, "data", "polyfit", "polyfit(?, ?, 2)", "Polynomial fit [a0; a1; a2]", false)
+    sym(mut v, "data", "linfit", "linfit(?, ?, F)", "Least squares on the functions F(x)", false)
+    sym(mut v, "data", "median", "median(?)", "Median", false)
+    sym(mut v, "data", "Stdev", "Stdev(?)", "Standard deviation of a sample (n − 1)", false)
+    sym(mut v, "data", "stdev", "stdev(?)", "Standard deviation of a population (n)", false)
+    sym(mut v, "data", "percentile", "percentile(?, 0.9)", "Percentile (p from 0 to 1)", false)
+    sym(mut v, "data", "Ceil", "Ceil(?, ?)", "Round up to a multiple", false)
+    sym(mut v, "matrix", "row", "[?, ?]", "Row vector", false)
+    sym(mut v, "matrix", "col", "[?; ?]", "Column vector", false)
+    sym(mut v, "matrix", "matrix", "[?, ?; ?, ?]", "2 × 2", false)
+    sym(mut v, "matrix", "matrix3", "[?, ?, ?; ?, ?, ?; ?, ?, ?]", "3 × 3", false)
+    sym(mut v, "matrix", "csort", "csort(?, ?)", "Sort rows by a column", false)
+    sym(mut v, "matrix", "rsort", "rsort(?, ?)", "Sort columns by a row", false)
+    sym(mut v, "matrix", "tr", "tr(?)", "Trace", false)
+    sym(mut v, "matrix", "submatrix", "submatrix(?, ?, ?, ?, ?)", "Rows r1 to r2, columns c1 to c2", false)
+    sym(mut v, "matrix", "diag", "diag(?)", "Diagonal matrix from a vector", false)
+    sym(mut v, "matrix", "minor", "minor(?, ?, ?)", "Minor M(i, j)", false)
+    sym(mut v, "matrix", "rank", "rank(?)", "Rank", false)
+    sym(mut v, "matrix", "findrows", "findrows(?, ?, ?)", "Rows whose column j equals x", false)
+    sym(mut v, "matrix", "polyroots", "polyroots(?)", "Roots of a polynomial [a0; a1; a2]", false)
+    sym(mut v, "vector", "vsum", "sum(?)", "Sum of elements", false)
+    sym(mut v, "vector", "mean", "mean(?)", "Mean", false)
+    sym(mut v, "vector", "sort", "sort(?)", "Sort", false)
+    sym(mut v, "vector", "norm", "norm(?)", "Length", false)
+    sym(mut v, "vector", "dotp", "dot(?, ?)", "Dot product", false)
+    sym(mut v, "vector", "cross", "cross(?, ?)", "Cross product", false)
+    sym(mut v, "function", "sin", "sin(?)", "Sine", false)
+    sym(mut v, "function", "cos", "cos(?)", "Cosine", false)
+}
+
+priv fn symbols_4(mut v: Vec<Sym>) {
+    sym(mut v, "function", "tan", "tan(?)", "Tangent", false)
+    sym(mut v, "function", "ln", "ln(?)", "Natural log", false)
+    sym(mut v, "function", "log", "log(?, 10)", "Logarithm", false)
+    sym(mut v, "function", "exp", "exp(?)", "Exponential", false)
+    sym(mut v, "function", "abs", "abs(?)", "Absolute value", false)
+    sym(mut v, "function", "max", "max(?, ?)", "Maximum", false)
+    sym(mut v, "function", "min", "min(?, ?)", "Minimum", false)
+    sym(mut v, "programming", "if", "if(?, ?, ?)", "if / else", false)
+    sym(mut v, "programming", "elseif", "if(?, ?, if(?, ?, ?))", "if / else if / else", false)
+    sym(mut v, "programming", "for", "for(?, ?, ?)", "for", false)
+    sym(mut v, "programming", "while", "while(?, ?)", "while", false)
+    sym(mut v, "programming", "block", "block(?, ?)", "block", false)
+}
+
+/// Every symbol and structure, in gallery order.
+pub fn symbol_table() -> Vec<Sym> {
+    let v: Vec<Sym> = []
+    symbols_0(mut v)
+    symbols_1(mut v)
+    symbols_2(mut v)
+    symbols_3(mut v)
+    symbols_4(mut v)
+    v
+}
+
+/// The app command a `\name` typed in math runs, or "".
+pub fn math_command(name: str) -> str {
+    if name == "text" { "to_text" } else if name == "plot" { "insert_plot" } else if name == "table" { "insert_table" } else { "" }
+}
+
+/// What `\name` inserts, the last entry of a repeated name winning.
+pub fn symbol_insert(name: str) -> Option<str> {
+    let found: Option<str> = .None
+    for s in symbol_table() {
+        if s.name == name { found = .Some(s.insert.clone()) }
+    }
+    found
+}

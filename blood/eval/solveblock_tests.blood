@@ -62,21 +62,56 @@ test "a lone equals sign is an equation" {
     assert constraint_text("x ≤ L = 2") == "x ≤ L == 2"
 }
 
-priv fn line_ok(src: str) -> bool {
+priv fn parses(src: str) -> bool { !(parsed(src) is .Placeholder) }
+
+/// "ok" or the refusal of a find line; a parse failure is neither.
+priv fn line_error(src: str) -> str {
+    if !parses(src) { return "does not parse" }
     try {
         let _ = find_line(parsed(src))?
-        true
+        "ok"
+    } catch {
+        quire.eval.EvalError { message } => message.clone(),
+    }
+}
+
+priv fn relation_error(src: str) -> str {
+    if !parses(src) { return "does not parse" }
+    try {
+        let _ = relations(2, parsed(src))?
+        "ok"
+    } catch {
+        quire.eval.EvalError { message } => message.clone(),
+    }
+}
+
+/// The relations of line 2: each as (equal, line).
+priv fn shape_of(src: str) -> Vec<(bool, u64)> {
+    let out: Vec<(bool, u64)> = []
+    try {
+        let r = relations(2, parsed(src))?
+        for x in r { out.push((x.equal, x.line)) }
+    } catch {
+        quire.eval.EvalError { .. } => out.clear(),
+    }
+    move out
+}
+
+priv fn greater_is_swapped() -> bool {
+    try {
+        let r = relations(0, parsed("x > 1"))?
+        r.len() == 1 && r[0].lo == quire.ast.Expr.Num("1") && r[0].hi == quire.ast.Expr.Ident("x")
     } catch {
         quire.eval.EvalError { .. } => false,
     }
 }
 
-priv fn relation_count(src: str) -> u64 {
+priv fn bare_find_target() -> bool {
     try {
-        let r = relations(2, parsed(src))?
-        r.len()
+        let f = find_line(parsed("find(x)"))?
+        f.target == Target.Nothing
     } catch {
-        quire.eval.EvalError { .. } => 0,
+        quire.eval.EvalError { .. } => false,
     }
 }
 
@@ -88,13 +123,14 @@ test "find lines and constraints take apart" {
         quire.eval.EvalError { .. } => false,
     }
     assert shape
-    assert line_ok("find(x)")
-    assert !line_ok("[a; b] := find(x)")
-    assert !line_ok("x := solve(x)")
-    assert relation_count("0 < x ≤ L") == 2
-    assert relation_count("x > 1") == 1
-    assert relation_count("x ≠ 1") == 0
-    assert relation_count("x + 1") == 0
+    assert bare_find_target()
+    assert line_error("[a; b] := find(x)").contains("2 names on the left for 1 unknowns")
+    assert line_error("x := solve(x)").contains("a solve block ends with find(x, y)")
+    let chain = shape_of("0 < x ≤ L")
+    assert chain.len() == 2 && !chain[0].0 && !chain[1].0 && chain[0].1 == 2 && chain[1].1 == 2
+    assert greater_is_swapped()
+    assert relation_error("x ≠ 1").contains("≠ can't be a constraint")
+    assert relation_error("x + 1").contains("a constraint is an equation")
 }
 
 test "a nonlinear system of two equations" {
@@ -166,4 +202,16 @@ test "an unmet plain constraint is off by a plain number" {
     assert r.error.contains("is off by 0.") && !r.error.contains("10^")
     let s = attempt([], ["x := 0 m"], ["x == 1 m", "x == 1.8 m"], "x := find(x)")
     assert s.error.contains("is off by ") && s.error.contains(" cm")
+}
+
+test "find outside a block says so" {
+    let env = quire.eval.Env.new()
+    let it = quire.eval.Interp.new(env)
+    let message = try {
+        let _ = quire.eval.eval(env, mut it, parsed("find(x)"))?
+        "no error"
+    } catch {
+        quire.eval.EvalError { message } => message.clone(),
+    }
+    assert message.contains("solve block")
 }

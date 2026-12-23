@@ -1,0 +1,282 @@
+/// Every region kind drawn as a block.
+namespace quire.pdf
+
+/// What regions need from the document.
+pub struct Sheet {
+    text: TextCtx
+    lang: str
+    body: f64
+    math_size: f64
+    table_size: f64
+    family: u64
+    content_w: f64
+    mode: str = "formula-result"
+}
+
+pub fn Sheet.style(s: Sheet) -> Style { Style { size: s.body, family: s.family } }
+
+/// The text of a note, in a box, for what cannot be drawn: never silently nothing.
+pub fn note_block(s: Sheet, message: str, width: f64) -> Block {
+    let st = s.style()
+    st.color = RED
+    st.size = s.body * 0.9
+    let fl = Flow { y: 4.0 }
+    let pieces: Vec<Piece> = []
+    words(s.text.fonts, st, message, mut pieces)
+    flow(mut fl, pieces, 6.0, std.f64.max(width - 12.0, 120.0), "", st.size * 1.3)
+    let h = fl.y + 4.0
+    let w = fl.used + 6.0
+    let ops: Vec<Op> = [box_path(0.0, 0.0, w, h, RED)]
+    put(mut ops, fl.block.ops, 0.0, 0.0)
+    Block { ops, w, h }
+}
+
+/// A result as written in cells and choices: `9.8 'm/'s^2` reads `9.8 m/s²`.
+pub fn pretty(v: str) -> str {
+    let out: str = ""
+    let sup = false
+    let at_start = false
+    let t = v.replace("*10^", "·10^")
+    for c in t.chars() {
+        if c == '\'' { continue }
+        if c == '^' {
+            sup = true
+            at_start = true
+            continue
+        }
+        if sup && at_start && (c == '(' ) { continue }
+        if sup && (c >= '0' && c <= '9') {
+            std.text.push_scalar(mut out, if c == '1' { 0xB9 } else if c == '2' { 0xB2 } else if c == '3' { 0xB3 } else { 0x2070 + (c - '0') })
+            at_start = false
+            continue
+        }
+        if sup && at_start && c == '-' {
+            std.text.push_scalar(mut out, 0x207B)
+            continue
+        }
+        if sup && c == ')' {
+            sup = false
+            continue
+        }
+        sup = false
+        std.text.push_scalar(mut out, if c == '*' { 0xB7u32 } else { c })
+    }
+    out
+}
+
+priv fn mbox_block(m: MBox) -> Block {
+    let ops: Vec<Op> = []
+    put(mut ops, m.ops, 0.0, m.asc)
+    Block { ops, w: m.w, h: m.asc + m.desc }
+}
+
+/// The line `input = result` with its note, check badge and error.
+pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.RegionView>, expr: str, show: str) -> Block {
+    let units: Vec<str> = []
+    let input: Option<quire.ast.Expr> = .None
+    let result: Option<quire.ast.Expr> = .None
+    let substituted: Option<quire.ast.Expr> = .None
+    let shown: Option<str> = .None
+    let error: Option<str> = .None
+    let check: Option<bool> = .None
+    let utilisation: Option<f64> = .None
+    if view is .Some(v) {
+        units = v.outcome.units.clone()
+        input = v.input.clone()
+        result = v.result.clone()
+        substituted = v.outcome.substituted.clone()
+        shown = v.outcome.shown.clone()
+        error = v.outcome.error.clone()
+        check = v.outcome.check
+        utilisation = v.outcome.utilisation
+    }
+    if input is .None {
+        let parsed = try quire.ast.parse(expr)
+        if move parsed is .Ok(e) { input = .Some(move e) }
+    }
+    let size = s.math_size
+    let display = member(r.json, "display")
+    let mode = text_of(display, "mode")
+    if mode.is_empty() { mode = if flag_of(r.json, "hideInput", false) { "result" } else { s.mode.clone() } }
+    let line = MBox {}
+    let symbolic = show == "symbolic"
+    let shows = !show.is_empty()
+    if input is .Some(e) {
+        let head = true
+        if shows && mode == "result" && (result.is_some() || shown.is_some()) { head = false }
+        if shows && mode == "name-result" && (result.is_some() || shown.is_some()) {
+            head = false
+            if e is .Define { lhs, .. } {
+                hcat(mut line, expr_box(s.text, lhs, units, size, INK), 0.0)
+                hcat(mut line, expr_box_text(s, "=", INK), size * 0.3)
+            }
+        }
+        if head { hcat(mut line, expr_box(s.text, e, units, size, INK), 0.0) }
+        if shows && mode != "formula" {
+            let eq: str = if symbolic { "→" } else { "=" }
+            if head && mode == "substituted" && substituted is .Some(sub) && result.is_some() {
+                hcat(mut line, expr_box_text(s, "=", INK), size * 0.3)
+                hcat(mut line, expr_box(s.text, sub, units, size, MUTED), size * 0.3)
+            }
+            if head { hcat(mut line, expr_box_text(s, eq, INK), size * 0.3) }
+            if result is .Some(res) {
+                hcat(mut line, expr_box(s.text, res, units, size, INK), size * 0.3)
+            } else if shown is .Some(t) {
+                hcat(mut line, plain(s.text, pretty(t), size, INK), size * 0.3)
+            } else {
+                hcat(mut line, plain(s.text, "□", size, RED), size * 0.3)
+                if error is .None { error = .Some("no result") }
+            }
+        }
+    } else {
+        hcat(mut line, plain(s.text, expr, size, RED), 0.0)
+        if error is .None && !expr.is_empty() { error = .Some("cannot read this expression") }
+    }
+    if check is .Some(ok) {
+        let badge: str = if ok { "✓" } else { "✗" }
+        if utilisation is .Some(u) { badge.push(" ${std.f64.round(u * 100.0).to_i64()}%") }
+        hcat(mut line, plain(s.text, badge, size, if ok { GREEN } else { RED }), size * 0.8)
+    }
+    let block = mbox_block(line)
+    let note = localized(member(r.json, "note"), s.lang)
+    if !note.is_empty() { attach_note(s, mut block, note, text_of(r.json, "notePosition"), r.x, line.asc) }
+    if error is .Some(message) {
+        let st = s.style()
+        st.color = RED
+        st.size = s.body * 0.85
+        let fl = Flow { y: block.h + 2.0 }
+        let pieces: Vec<Piece> = []
+        words(s.text.fonts, st, message, mut pieces)
+        flow(mut fl, pieces, 0.0, std.f64.max(s.content_w - r.x, 160.0), "", st.size * 1.3)
+        put(mut block.ops, fl.block.ops, 0.0, 0.0)
+        block.h = fl.y
+        block.w = std.f64.max(block.w, fl.used)
+    }
+    block
+}
+
+priv fn expr_box_text(s: Sheet, t: str, color: u32) -> MBox {
+    if tex_box(s.text, t, s.math_size, color, true) is .Some(m) { return MBox { ops: m.ops.clone(), w: m.w, asc: m.asc, desc: m.desc } }
+    plain(s.text, t, s.math_size, color)
+}
+
+priv fn attach_note(s: Sheet, mut block: Block, note: str, position: str, x: f64, asc: f64) {
+    let st = s.style()
+    st.color = MUTED
+    st.size = s.body * 0.92
+    if position == "above" || position == "below" {
+        let fl = rich(s.text, note, st, std.f64.max(s.content_w - x, 160.0), "", "")
+        let dy = if position == "below" { block.h + 2.0 } else { 0.0 }
+        if position == "above" {
+            let moved_ops: Vec<Op> = []
+            put(mut moved_ops, block.ops, 0.0, fl.y + 2.0)
+            block.ops = moved_ops
+        }
+        put(mut block.ops, fl.block.ops, 0.0, dy)
+        block.h += fl.y + 2.0
+        block.w = std.f64.max(block.w, fl.used)
+        return
+    }
+    let room = std.f64.max(s.content_w - x - block.w - 14.0, 100.0)
+    let fl = rich(s.text, note, st, room, "", "")
+    let base = asc - st.size * 1.0
+    if position == "left" {
+        let all: Vec<Op> = []
+        put(mut all, fl.block.ops, 0.0, base)
+        put(mut all, block.ops, fl.used + 14.0, 0.0)
+        block.ops = all
+    } else {
+        put(mut block.ops, fl.block.ops, block.w + 14.0, base)
+    }
+    block.w += fl.used + 14.0
+    block.h = std.f64.max(block.h, base + fl.y)
+}
+
+/// A solve block: the constraints under "Given", then what was found.
+pub fn solve_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.RegionView>) -> Block {
+    let block = Block {}
+    let st = s.style()
+    st.bold = true
+    let y = 0.0
+    let section = fn_section(s, st, "Given", mut block, y)
+    y = section
+    for key in ["guesses", "given"] {
+        for g in items(member(r.json, key)) {
+            let t = g.as_str() ?? ""
+            let parsed = try quire.ast.parse(t)
+            let m = if move parsed is .Ok(e) { expr_box(s.text, e, [], s.math_size, INK) } else { plain(s.text, t, s.math_size, RED) }
+            put(mut block.ops, m.ops, 16.0, y + m.asc)
+            y += m.asc + m.desc + 4.0
+            block.w = std.f64.max(block.w, m.w + 16.0)
+        }
+    }
+    let found = math_line(s, r, view, text_of(r.json, "find"), text_of(r.json, "show"))
+    put(mut block.ops, found.ops, 0.0, y + 4.0)
+    block.w = std.f64.max(block.w, found.w)
+    block.h = y + 4.0 + found.h
+    block
+}
+
+priv fn fn_section(s: Sheet, st: Style, title: str, mut block: Block, y: f64) -> f64 {
+    let w = shape(s.text.fonts, face(st), st.size, 0.0, y + st.size, title, INK, mut block.ops)
+    block.w = std.f64.max(block.w, w)
+    y + st.size * 1.5
+}
+
+pub fn choice_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.RegionView>) -> Block {
+    let name = text_of(r.json, "name")
+    let value = text_of(r.json, "value")
+    if view is .Some(v) {
+        if v.outcome.picked is .Some(k) && k < v.outcome.options.len() { value = v.outcome.options[k].label.clone() }
+    }
+    let line = MBox {}
+    hcat(mut line, expr_box_text(s, to_tex(quire.ast.Expr.Ident(name), []), INK), 0.0)
+    hcat(mut line, expr_box_text(s, "=", INK), s.math_size * 0.3)
+    let boxed = plain(s.text, "${pretty(value)} ▾", s.math_size, INK)
+    boxed.ops.push(box_path(-4.0, -s.math_size, boxed.w + 8.0, s.math_size * 1.4, GRID))
+    hcat(mut line, boxed, s.math_size * 0.6)
+    let block = mbox_block(line)
+    block.h += 4.0
+    let note = localized(member(r.json, "note"), s.lang)
+    if !note.is_empty() { attach_note(s, mut block, note, text_of(r.json, "notePosition"), r.x, line.asc) }
+    if view is .Some(v) && v.outcome.error is .Some(message) {
+        let e = note_block(s, message, s.content_w - r.x)
+        put(mut block.ops, e.ops, 0.0, block.h)
+        block.h += e.h
+    }
+    block
+}
+
+pub fn caption_of(r: quire.doc.Region, s: Sheet) -> str {
+    localized(member(member(r.json, "caption"), "text"), s.lang)
+}
+
+/// Put the caption (with its number) above or below what was drawn.
+pub fn captioned(s: Sheet, r: quire.doc.Region, label: str, move inner: Block) -> Block {
+    let text = caption_of(r, s)
+    if member(r.json, "caption").is_null() { return inner }
+    let st = s.style()
+    st.size = s.body * 0.8571
+    let width = std.f64.max(inner.w, 240.0)
+    let all = if label.is_empty() { text } else { "$label $text" }
+    let fl = rich(s.text, all, st, width, "center", "")
+    let below = text_of(member(r.json, "caption"), "position") != "above"
+    let out = Block { w: width, head: inner.head, head_ops: 0 }
+    if below {
+        out.ops = inner.ops.clone()
+        put(mut out.ops, fl.block.ops, 0.0, inner.h + 4.0)
+        out.cuts = inner.cuts.clone()
+        out.head_ops = inner.head_ops
+        out.h = inner.h + 4.0 + fl.y
+    } else {
+        let dy = fl.y + 4.0
+        for i in 0..inner.head_ops { out.ops.push(moved(inner.ops[i], 0.0, dy)) }
+        out.head_ops = inner.head_ops
+        for i in inner.head_ops..inner.ops.len() { out.ops.push(moved(inner.ops[i], 0.0, dy)) }
+        put(mut out.ops, fl.block.ops, 0.0, 0.0)
+        for c in inner.cuts { out.cuts.push(c + dy) }
+        if inner.head > 0.0 { out.head = inner.head + dy }
+        out.h = inner.h + dy
+    }
+    out
+}

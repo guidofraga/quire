@@ -1,0 +1,249 @@
+namespace quire.i18n
+
+// The interface's language (see app/src/i18n/index.ts). Every message is in the generated tables
+// (data_*.blood); English holds every key and a key another language leaves out falls back to it.
+// Tables are sorted (key, value) pairs, so a lookup is a binary search. A plural message has the
+// forms `key#one` and `key#other`; a language's own categories are `one` and `other` only.
+
+/// The interface's languages. Each has a table of its own; English is the fallback for all.
+@derive(Copy)
+pub enum Lang { En, PtBr, Es }
+
+/// A value put into a message's `{name}` placeholder. A number is written in the language's style
+/// (`1,234` in English, `1.234` in Portuguese and Spanish), so it is kept as a number until rendering.
+pub struct Arg { name: str, text: str, n: i64, x: f64, is_num: bool, is_float: bool }
+
+pub fn Arg.of_str(name: str, text: str) -> Arg {
+    Arg { name: name.clone(), text: text.clone(), n: 0, x: 0.0, is_num: false, is_float: false }
+}
+
+pub fn Arg.of_int(name: str, n: i64) -> Arg {
+    Arg { name: name.clone(), text: "", n: n, x: 0.0, is_num: true, is_float: false }
+}
+
+pub fn Arg.of_f64(name: str, x: f64) -> Arg {
+    Arg { name: name.clone(), text: "", n: 0, x: x, is_num: true, is_float: true }
+}
+
+fn is_sep(c: u8) -> bool { c == 45 || c == 95 || c == 46 || c == 64 }
+
+fn lower(c: u8) -> u8 {
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+/// ASCII case-insensitive equality.
+fn eq_ci(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0
+    while i < a.len() {
+        if lower(a.byte(i)) != lower(b.byte(i)) { return false }
+        i += 1
+    }
+    true
+}
+
+/// The language part of a locale: `pt` in `pt_BR.UTF-8`, and where it stops.
+fn base_end(tag: str) -> u64 {
+    let i: u64 = 0
+    while i < tag.len() && !is_sep(tag.byte(i)) && tag.byte(i) != 46 { i += 1 }
+    i
+}
+
+/// The language for a locale value, such as the LANG variable's (`pt_BR.UTF-8`, `en_US`, `C`).
+/// A language is matched by its base (`pt-PT` gives `pt-BR`, `es-MX` gives `es`), else English.
+pub fn Lang.from_locale(tag: str) -> Lang {
+    let end = base_end(tag)
+    let base = tag[0..end]
+    if eq_ci(base, "pt") { return .PtBr }
+    if eq_ci(base, "es") { return .Es }
+    .En
+}
+
+/// The language's own name, as Settings lists it.
+pub fn Lang.name(lang: Lang) -> str {
+    match lang {
+        .En => "English",
+        .PtBr => "Português (Brasil)",
+        .Es => "Español",
+    }
+}
+
+/// The locale tag a language is written as (`en`, `pt-BR`, `es`).
+pub fn Lang.tag(lang: Lang) -> str {
+    match lang {
+        .En => "en",
+        .PtBr => "pt-BR",
+        .Es => "es",
+    }
+}
+
+/// Binary search in a sorted table of (key, value) pairs.
+pub fn find_in(table: [str], key: str) -> Option<str> {
+    let lo: u64 = 0
+    let hi: u64 = table.len() / 2
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2
+        let k = table[mid * 2]
+        if k == key { return .Some(table[mid * 2 + 1].clone()) }
+        if k < key { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+/// A plural's form for `count`: `one` for 1 (and 0 in Portuguese), else `other`. Counts are
+/// whole numbers, so the rule is the CLDR one for integers.
+pub fn plural_category(lang: Lang, count: i64) -> str {
+    let n: i64 = if count < 0 { 0 - count } else { count }
+    match lang {
+        .PtBr => if n <= 1 { "one" } else { "other" },
+        .En => if n == 1 { "one" } else { "other" },
+        .Es => if n == 1 { "one" } else { "other" },
+    }
+}
+
+/// The message `key` in one language's table, its plural form picked by `cat`.
+fn entry(table: [str], key: str, cat: str) -> Option<str> {
+    if find_in(table, key) is .Some(v) { return .Some(v) }
+    if find_in(table, "${key}#${cat}") is .Some(v) { return .Some(v) }
+    if find_in(table, "${key}#other") is .Some(v) { return .Some(v) }
+    .None
+}
+
+fn in_lang(lang: Lang, key: str, cat: str) -> Option<str> {
+    match lang {
+        .En => entry(EN_MESSAGES, key, cat),
+        .PtBr => entry(PT_BR_MESSAGES, key, cat),
+        .Es => entry(ES_MESSAGES, key, cat),
+    }
+}
+
+/// A number with the language's group separator (`1,234` or `1.234`; Spanish groups from 10000).
+pub fn format_int(lang: Lang, n: i64) -> str {
+    let neg = n < 0
+    let digits = "${if neg { 0 - n } else { n }}"
+    let len = digits.len()
+    let sep = match lang {
+        .En => ",",
+        .PtBr => ".",
+        .Es => ".",
+    }
+    let min_group: u64 = match lang {
+        .En => 4,
+        .PtBr => 4,
+        .Es => 5,
+    }
+    let out = ""
+    if len < min_group { out = digits } else {
+        let i: u64 = 0
+        while i < len {
+            if i > 0 && (len - i) % 3 == 0 { out = "${out}${sep}" }
+            out = "${out}${digits[i..i + 1]}"
+            i += 1
+        }
+    }
+    if neg { "-${out}" } else { out }
+}
+
+/// A number with up to 3 fraction digits, rounded half away from zero, as the interface writes it
+/// (`1.234,5` in Portuguese): Intl's default for formatNumber.
+pub fn format_f64(lang: Lang, x: f64) -> str {
+    let neg = x < 0.0
+    let a = if neg { 0.0 - x } else { x }
+    let m: u64 = (a * 1000.0 + 0.5).to_u64()
+    let whole = format_int(lang, (m / 1000).to_i64())
+    let frac = m % 1000
+    let dec = match lang {
+        .En => ".",
+        .PtBr => ",",
+        .Es => ",",
+    }
+    let body = if frac == 0 { whole } else {
+        let digits = if frac < 10 { "00${frac}" } else if frac < 100 { "0${frac}" } else { "${frac}" }
+        let end: u64 = 3
+        while end > 1 && digits.byte(end - 1) == 48 { end -= 1 }
+        "${whole}${dec}${digits[0..end]}"
+    }
+    if neg && m != 0 { "-${body}" } else { body }
+}
+
+/// Puts the values into a template: `{name}` takes the value named `name`; a name with no value
+/// stays as it is (`{b}`), so a missing value shows.
+fn render(lang: Lang, template: str, values: [Arg]) -> str {
+    let out = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < template.len() {
+        if template.byte(i) == 123 {
+            let j: u64 = i + 1
+            while j < template.len() && template.byte(j) != 125 { j += 1 }
+            if j < template.len() {
+                let name = template[i + 1..j]
+                let found = false
+                let v = ""
+                let k: u64 = 0
+                while k < values.len() && !found {
+                    if values[k].name == name {
+                        found = true
+                        v = if values[k].is_float {
+                            format_f64(lang, values[k].x)
+                        } else if values[k].is_num {
+                            format_int(lang, values[k].n)
+                        } else {
+                            values[k].text.clone()
+                        }
+                    }
+                    k += 1
+                }
+                out = "${out}${template[start..i]}"
+                out = if found { "${out}${v}" } else { "${out}${template[i..j + 1]}" }
+                start = j + 1
+                i = j + 1
+            } else {
+                i += 1
+            }
+        } else {
+            i += 1
+        }
+    }
+    "${out}${template[start..template.len()]}"
+}
+
+/// The count of a message: the `count` value, or 0 when there is none (as in the interface).
+fn count_of(values: [Arg]) -> i64 {
+    let k: u64 = 0
+    while k < values.len() {
+        if values[k].name == "count" && values[k].is_num { return values[k].n }
+        k += 1
+    }
+    0
+}
+
+/// A message with values, in `lang`. Unknown keys fall back to English, then to the key itself.
+pub fn tv(lang: Lang, key: str, values: Vec<Arg>) -> str {
+    let cat = plural_category(lang, count_of(values))
+    let text = match in_lang(lang, key, cat) {
+        .Some(v) => v,
+        .None => match in_lang(.En, key, cat) {
+            .Some(v) => v,
+            .None => return key.clone(),
+        },
+    }
+    render(lang, text, values)
+}
+
+/// A message with no values: `t(.En, "app.close")`.
+pub fn t(lang: Lang, key: str) -> str {
+    tv(lang, key, Vec.new())
+}
+
+/// A plural message: its form is picked by `count`, and `{count}` is the count.
+pub fn plural(lang: Lang, key: str, count: i64, values: Vec<Arg>) -> str {
+    let all = Vec.new()
+    all.push(Arg.of_int("count", count))
+    let k: u64 = 0
+    while k < values.len() {
+        all.push(values[k].clone())
+        k += 1
+    }
+    tv(lang, key, all)
+}

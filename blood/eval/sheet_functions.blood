@@ -96,6 +96,14 @@ priv fn number(x: f64) -> CV { .V(quire.eval.Value.num(x)) }
 priv fn with_dim(x: f64, q: quire.eval.Quantity) -> CV { .V(quire.eval.Value.quantity(x, q.dim)) }
 priv fn text_value(s: str) -> CV { .V(.Str(s.clone())) }
 
+/// `10^d` for a whole `d`, by repeated multiplication as the Rust engine's `powi`.
+priv fn power_of_ten(d: f64) -> f64 {
+    let p: f64 = 1.0
+    let steps = std.num.min(std.f64.abs(d).to_u64(), 400u64)
+    for _i in 0..steps { p *= 10.0 }
+    if d < 0.0 { 1.0 / p } else { p }
+}
+
 priv fn call(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, name: str, args: Vec<F>) -> CV fails { quire.eval.EvalError } {
     let up = std.text.upper(name)
     let n = args.len()
@@ -169,7 +177,7 @@ priv fn call(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, name: str, ar
             arity(up, n, 1, 2, "a number and the decimals to keep")?
             let q = one(env, cells, mut sh, up, args, 0)?
             let d: f64 = if n == 2 { std.f64.trunc(scalar(env, cells, mut sh, up, args, 1)?) } else { 0.0 }
-            let scale = std.f64.pow(10.0, d)
+            let scale = power_of_ten(d)
             let x = q.v * scale
             let r = if up == "ROUND" {
                 std.f64.round(x)
@@ -487,11 +495,11 @@ priv fn aggregate(name: str, vals: Vec<quire.eval.Value>) -> quire.eval.Value fa
     if name == "MIN" || name == "MAX" {
         let op: quire.ast.CmpOp = if name == "MIN" { .Lt } else { .Gt }
         let best: u64 = 0
-        for i in 1..k { if compare_values(op, vals[i], vals[best])? { best = i } }
+        for i in 1..k { if quire.eval.ops.compare(op, vals[i], vals[best])? { best = i } }
         return vals[best].clone()
     }
     if name == "MEDIAN" {
-        for i in 1..k { let _ = compare_values(.Lt, vals[i], vals[0])? }
+        for i in 1..k { let _ = quire.eval.ops.compare(.Lt, vals[i], vals[0])? }
         let sorted = vals.clone()
         sorted.sort_by { a, b => if magnitude(a) < magnitude(b) { Ordering.Less } else if magnitude(a) > magnitude(b) { Ordering.Greater } else { Ordering.Equal } }
         if k % 2 == 1 { return sorted[k / 2].clone() }
@@ -516,6 +524,7 @@ priv fn call_named(env: quire.eval.Env, mut sh: Sheet, name: str, vals: Vec<quir
         names.push(move local)
         binds.push(.Val(vals[i].clone()))
     }
+    let depth = sh.it.frames.len()
     sh.it.frames.push(quire.eval.Frame { names, vals: binds })
     let call: quire.ast.Expr = .Call { name: name.clone(), args }
     let out: Result<quire.eval.Value, str> = try {
@@ -523,7 +532,7 @@ priv fn call_named(env: quire.eval.Env, mut sh: Sheet, name: str, vals: Vec<quir
     } catch {
         quire.eval.EvalError { message } => Result<quire.eval.Value, str>.Err(message.clone())
     }
-    let _ = try sh.it.frames.pop()
+    sh.it.frames.truncate(depth)
     match out {
         .Ok(v) => v.clone(),
         .Err(e) => fail err(e),
