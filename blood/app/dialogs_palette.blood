@@ -143,6 +143,8 @@ pub fn palette_view(s: State, mut v: ui.View<Msg>) {
     let h = 48.0 + list_h + 1.0
     // the app focuses palette/card/query
     let g1 = dlg_veil_open(mut v, 0.16, "palette")
+        // keys bound outside a modal veil are not delivered
+        let _ = dialog_keys(s, mut v)
         dlg_card(mut v, k, s.dark, x, 98.4, 560.0, h, 10.0)
         dlg_fill(mut v, 1, x + 1.0, 145.4, 558.0, 1.0, k.border)
         dlg_fill(mut v, 2, x + 1.0, 143.4, 558.0, 2.0, rgb(0x1d5fd0))

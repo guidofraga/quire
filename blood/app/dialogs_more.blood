@@ -6,6 +6,8 @@ fn dlg_frame_open(s: State, mut v: ui.View<Msg>, w: f32, h: f32, title: str) -> 
     let k = control_ink(s.dark)
     let x = ((v.vp().w - w) / 2.0).round()
     let veil = dlg_veil_open(mut v, 0.28)
+    // keys bound outside a modal veil are not delivered
+    let _ = dialog_keys(s, mut v)
     dlg_card(mut v, k, s.dark, x, 72.0, w, h, 12.0)
     dlg_text(mut v, 1, x + 19.0, 87.5, w - 80.0, 19.0, title, 14.0, ui.FACE_SEMIBOLD, k.ink, .Left)
     dlg_hit(mut v, 1, x + w - 39.0, 85.0, 24.0, 24.0, k.hover, 6.0, .Dlg(.Close))
