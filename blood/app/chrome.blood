@@ -187,7 +187,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     disk_bar(s, mut v, p)
                     v.row("body", ui.Box { h: .Fill }) { mut v =>
                         v.stack("canvas", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                            page_view(s, mut v, p)
+                            // the page is declared as if light, then turned over colour by colour
+                            let dark_sheet = s.dark && dlg_on(s, "darkPage")
+                            if dark_sheet { v.set_recolor(dark_page()) }
+                            page_view(s, mut v, if dark_sheet { palette(false) } else { p })
+                            if dark_sheet { v.set_recolor(ui.canvas.Recolor.off()) }
+                            page_hint(s, mut v, p)
                             find_bar_view(s, mut v, p)
                         }
                         if s.inspector { inspector_view(s, mut v, p) }

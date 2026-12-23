@@ -1,0 +1,62 @@
+/// The pictures of plots in a Word export. The engine cannot draw a plot and the window cannot be
+/// read back, so this program is started once per plot to draw it alone into a PNG
+/// (`--headless-render`), with no display and a home of its own.
+namespace quire.app
+
+/// The plots that have something to draw, with their size on the page.
+pub fn State.plots_to_draw(s: State) -> Vec<(str, f64, f64)> {
+    let out: Vec<(str, f64, f64)> = []
+    for it in s.items {
+        if it.plot.is_some() && it.error == "" { out.push((it.id.clone(), it.w, it.h)) }
+    }
+    out
+}
+
+/// One plot alone on white paper, filling the window.
+pub fn lone_plot(s: State, mut v: ui.View<Msg>, id: str, p: Palette) {
+    let .Some(i) = s.item_index(id) else { return }
+    let white = v.style(ui.Style { bg: .Some(paper()) })
+    v.col("plot-paper", ui.Box { w: .Fill, h: .Fill, style: white }) { mut v =>
+        content_view(s, mut v, s.items[i], p)
+    }
+}
+
+/// Every plot of the open document as a PNG under its region's id, and how many there should be.
+/// A plot that cannot be drawn (no graphics card, say) is left out.
+pub fn draw_plot_pictures(s: State) -> (Vec<quire.docx.Asset>, u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let out: Vec<quire.docx.Asset> = []
+    let plots = s.plots_to_draw()
+    if plots.len() == 0 { return (out, 0) }
+    let exe: Option<str> = try std.sys.Fs.resolve("/proc/self/exe")
+    let .Some(program) = exe else { return (out, plots.len()) }
+    try {
+        let tmp = std.r#test.TempDir.with_prefix("quire-plots")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        // the child reads a copy: what is on screen, saved or not
+        let copy = "$dir/plots.json"
+        std.sys.Fs.write_atomic(copy, std.bytes.of_str(quire.doc.bundle.document_text(s.doc)))?
+        for i in 0..plots.len() {
+            let png = "$dir/$i.png"
+            let cmd = std.sys.command(program)
+            for a in ["--headless-render", png.clone(), "--frames", "2", "--plot", plots[i].0.clone(), copy.clone()] { std.sys.arg(mut cmd, a) }
+            // nothing of the person's: no display, no settings, no data
+            cmd.env = .Some(["HOME=$dir", "XDG_CONFIG_HOME=$dir", "XDG_DATA_HOME=$dir", "XDG_STATE_HOME=$dir", "XDG_CACHE_HOME=$dir", "XDG_RUNTIME_DIR=$dir", "UI_NO_PORTAL=1"])
+            cmd.timeout_ns = 20000000000
+            // one that fails (no graphics card) means the others would too
+            let drawn = false
+            try {
+                let _ = std.sys.Process.run(cmd)?
+                drawn = true
+            } catch {
+                std.sys.IoError { .. } => {}
+                std.sys.Nonzero { .. } => {}
+            }
+            if !drawn { break }
+            if (std.sys.Fs.exists(png) ?? false) { out.push(quire.docx.Asset { name: plots[i].0.clone(), bytes: std.sys.Fs.read(png)? }) }
+        }
+    } catch {
+        std.sys.IoError { .. } => {}
+    }
+    (out, plots.len())
+}

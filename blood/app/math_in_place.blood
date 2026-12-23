@@ -19,9 +19,6 @@ pub struct MathSession {
     x: f32 = 0.0
     y: f32 = 0.0
     dragging: bool = false
-    /// Where typing in the text field last ended (the field keeps its caret to itself).
-    typed_line: u64 = 0
-    typed_at: u64 = 0
 }
 
 @derive(Eq) pub enum MathMsg {
@@ -108,8 +105,9 @@ fn mip_units(s: State, mut names: quire.app.math_view.Names) {
     let i: u64 = 0
     while i < cs.len() {
         if !quire.mathedit.is_name_start(cs[i]) { i += 1; continue }
-        let j = i
-        let word = ""
+        // `°` starts a name but doesn't continue one
+        let j = i + 1
+        let word = cs[i].clone()
         while j < cs.len() && quire.mathedit.is_name_cont(cs[j]) { word = "$word${cs[j]}"; j += 1 }
         if quire.units.Registry.lookup(registry, word).is_some() && quire.mathedit.unit_position(text, i) && !mip_defined(s, word) && !names.units.contains(word) {
             names.units.push(word)
@@ -599,19 +597,6 @@ pub fn math_paste(mut s: State, text: str) {
     s.preview()
 }
 
-/// Notes where the change from `old` to `new` ends: the field's caret after typing.
-pub fn math_typed(mut s: State, line: u64, old: str, new: str) {
-    let head: u64 = 0
-    while head < old.len() && head < new.len() && old.byte(head) == new.byte(head) { head += 1 }
-    let tail: u64 = 0
-    while tail < old.len() - head && tail < new.len() - head && old.byte(old.len() - 1 - tail) == new.byte(new.len() - 1 - tail) { tail += 1 }
-    let at = new.len() - tail
-    // never inside a character
-    while at < new.len() && new.byte(at) >= 128u8 && new.byte(at) < 192u8 { at += 1 }
-    s.math.typed_line = line
-    s.math.typed_at = at
-}
-
 /// A gallery pick or an actions command: the template goes in at the caret.
 pub fn math_insert(mut s: State, template: str) {
     if s.editing.is_none() { s.begin_edit() }
@@ -638,9 +623,14 @@ fn mip_result(mut s: State, n: u64) {
     if move taken is .Some(ed) {
         if ed.line < ed.lines.len() {
             let line = ed.lines[ed.line].clone()
-            let at = if s.math.typed_line == ed.line && s.math.typed_at <= line.len() { s.math.typed_at } else { line.len() }
-            ed.lines[ed.line] = "${line[..at]}$text${line[at..]}"
-            s.math.typed_at = at + text.len()
+            let from = line.len()
+            let to = line.len()
+            if s.text_sel is .Some(sel) && sel.0 == ed.line && sel.1 <= sel.2 && sel.2 <= line.len() {
+                from = sel.1
+                to = sel.2
+            }
+            ed.lines[ed.line] = "${line[..from]}$text${line[to..]}"
+            s.text_sel = .Some((ed.line, from + text.len(), from + text.len()))
         }
         s.editing = .Some(move ed)
         s.typed += 1
@@ -788,8 +778,8 @@ pub fn math_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 else { ui.Reply.Send(Msg.Math(.Key { key, mods: ev.mods, x, y })) }
             }
             .Text { text } => ui.Reply.Send(Msg.Math(.Text { text: text.clone(), x, y }))
-            .Down { button: _, clicks: _ } => ui.Reply.Send(Msg.Math(.Press { px: ev.x - x, py: ev.y - y, shift: ev.mods.shift, x, y }))
-            .Move => if dragging { ui.Reply.Send(Msg.Math(.Drag { px: ev.x - x, py: ev.y - y })) } else { ui.Reply.Pass }
+            .Down { button: _, clicks: _ } => ui.Reply.Send(Msg.Math(.Press { px: ev.x, py: ev.y, shift: ev.mods.shift, x, y }))
+            .Move => if dragging { ui.Reply.Send(Msg.Math(.Drag { px: ev.x, py: ev.y })) } else { ui.Reply.Pass }
             .Up { button: _ } => ui.Reply.Send(Msg.Math(.Release))
             _ => ui.Reply.Pass
         }

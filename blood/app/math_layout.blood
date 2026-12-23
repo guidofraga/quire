@@ -258,7 +258,7 @@ fn fence_side(kind: str, open: bool, inner: Mbox, env: Env) -> Mbox {
     }
     let w = std.f32.round(match kind { "(" => 0.604 * s, "[" => 0.553 * s, "{" => 0.6 * s, _ => 0.31 * s })
     let target = 2.0 * std.f32.max(inner.asc - axis, inner.desc + axis)
-    if target <= 1.02 * s {
+    if target <= 1.1 * s {
         let glyph_box = upright(ch, env)
         let b = Mbox {}
         place(mut b, glyph_box, std.f32.round((w - glyph_box.w) / 2.0), 0.0)

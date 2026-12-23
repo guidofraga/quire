@@ -273,9 +273,13 @@ UI_LINUX_INTERNAL void drain_wake(LinuxShell *s) {
 }
 
 // Keyboard focus reaching or leaving the window, sent once per change as the Mac's key-window events.
+// One composing sequence at a time: the keyboard is in one window.
+static struct xkb_compose_state *compose;
+
 UI_LINUX_INTERNAL void set_focus(LinuxShell *s, bool on) {
     if (s->focused == on) return;
     s->focused = on;
+    if (!on && compose) xkb_compose_state_reset(compose);
     push(s, (HostEvent){ .kind = on ? EV_FOCUS : EV_BLUR, .t_ns = mono_ns() });
 }
 
@@ -489,12 +493,45 @@ static inline uint32_t linux_key_event_mods(uint32_t mods, bool is_repeat) {
     return is_repeat ? (mods | MOD_REPEAT) : mods;
 }
 
+static bool compose_loaded;
+
+static struct xkb_compose_state *compose_state(void) {
+    if (!compose_loaded) {
+        compose_loaded = true;
+        struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+        if (ctx) {
+            compose = ui_compose_new(ctx, ui_compose_locale(getenv("LC_ALL"), getenv("LC_CTYPE"), getenv("LANG")));
+            xkb_context_unref(ctx);
+        }
+    }
+    return compose;
+}
+
+// The composed characters, typed.
+static void push_composed(LinuxShell *s, const char *text, uint32_t mods, uint64_t ts) {
+    const uint8_t *p = (const uint8_t *)text;
+    while (*p) {
+        uint32_t ch = *p;
+        int extra = ch >= 0xF0u ? 3 : ch >= 0xE0u ? 2 : ch >= 0xC0u ? 1 : 0;
+        if (extra) ch &= 0x3Fu >> extra;
+        p++;
+        for (; extra > 0 && (*p & 0xC0u) == 0x80u; extra--) ch = (ch << 6) | (*p++ & 0x3Fu);
+        if (ch >= 32u && ch != 127u) push(s, (HostEvent){ .kind = EV_TEXT, .mods = mods, .b = (int32_t)ch, .t_ns = ts });
+    }
+}
+
 // One resolved keysym (with its Unicode scalar for plain text, or 0) as a HostEvent.
 UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint32_t text_ch, bool is_repeat) {
     if (!s->xkb_st) return;
     uint32_t mods = xkb_mods(s->xkb_st);
     uint32_t ev_mods = linux_key_event_mods(mods, is_repeat);
     uint64_t ts = mono_ns();
+    char typed[64];
+    switch (ui_compose_key(compose_state(), sym, (mods & (MOD_PRIMARY | MOD_ALT | MOD_SUPER)) != 0, typed, sizeof typed)) {
+        case UI_COMPOSE_EATEN: return;
+        case UI_COMPOSE_TEXT: push_composed(s, typed, ev_mods, ts); return;
+        case UI_COMPOSE_PASS: break;
+    }
     int32_t named = named_key_code(sym);
     // The chords the shell owns, as the Mac's menu bar owns Quit and Enter Full Screen, run here
     // and nowhere else.

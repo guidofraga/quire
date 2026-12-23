@@ -39,11 +39,15 @@ pub struct Item {
     h: f64 = 0.0
     /// What the page view sets under it (a figure's caption), for pagination.
     below: f64 = 0.0
-    /// A table that may break between rows: what stands above its first one, and `keep`.
+    /// A table or text that may break: where it may (`cuts`, from its top), what is repeated
+    /// above each later piece, what stands above a table's first row, and `keep`.
+    cuts: Vec<f64> = []
+    repeat: f64 = 0.0
     lead: f64 = 0.0
+    row_h: f64 = 23.0
     keep: bool = false
     /// The pieces of a table split across sheets, top to bottom; empty when it is whole.
-    parts: Vec<TablePart> = []
+    parts: Vec<Part> = []
     source: str = ""
     note: str = ""
     shown: str = ""
@@ -70,6 +74,8 @@ pub struct Item {
     show: bool = false
     input: Option<quire.ast.Expr> = .None
     result: Option<quire.ast.Expr> = .None
+    /// The formula with its values put in, on a line shown "substituted".
+    substituted: Option<quire.ast.Expr> = .None
     units: Vec<str> = []
     constants: Vec<str> = []
     /// Unit fractions are stacked (the setting "units on one line" is off).
@@ -101,6 +107,9 @@ pub struct State {
     /// An external link waiting for the window to open it, and the request made for it.
     open_link: str = ""
     link_id: u64 = 0
+    /// Regions that read what the selected one defines, and what that was worked out for.
+    traced: Set<str> = Set.new()
+    traced_for: str = ""
     /// The window has the keyboard.
     focused: bool = false
     /// Use the system's file dialogs (never in a scripted or picture run).
@@ -117,6 +126,7 @@ pub struct State {
     stamp: Option<str> = Option.None
     /// Pictures put in the document and not saved yet.
     staged: quire.service.files.Staged = quire.service.files.Staged.new()
+    pictures: Pictures = Pictures {}
     /// The path a save found changed by someone else; the disk bar asks what to do.
     conflict: str = ""
     confirm_load: bool = false
@@ -173,6 +183,10 @@ pub struct State {
     pages: u64 = 1
     /// Pages asked for with + New page, beyond what the content needs.
     pages_wanted: u64 = 0
+    /// "Page 2 of 5" shown while scrolling (0: none), the showing's number and the offset seen.
+    hint_page: u64 = 0
+    hint_seq: u64 = 0
+    hint_at: f64 = 0.0
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
     zoom: f64 = 1.0
@@ -617,17 +631,65 @@ fn set_line(mut e: Option<Editing>, line: u64, text: str) {
     }
 }
 
-/// A new source line under the one being typed (text regions only).
+/// The list marker `line` starts with and the one its next item takes: ("", "") for none.
+pub fn list_marker(line: str) -> (str, str) {
+    let indent: u64 = 0
+    while indent < line.len() && line.byte(indent) == ' ' { indent += 1 }
+    let pad: str = "${line[..indent]}"
+    let rest: str = "${line[indent..]}"
+    if rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ") {
+        let mark: str = "$pad${rest[..2]}"
+        return (mark.clone(), mark)
+    }
+    let digits: u64 = 0
+    while digits < rest.len() && rest.byte(digits) >= '0' && rest.byte(digits) <= '9' { digits += 1 }
+    if digits == 0 || !rest[digits..].starts_with(". ") { return ("", "") }
+    let n = std.num.parse_u64("${rest[..digits]}") catch { std.Malformed { .. } => 0u64, std.Overflow { .. } => 0u64 }
+    ("$pad${rest[..digits + 2]}", "$pad${n + 1}. ")
+}
+
+/// Enter in a text region, at the selection (else the end of the line): a list item starts the
+/// next item, and an empty item ends the list; any other line is split in two.
 pub fn State.break_line(mut s: State) {
+    let sel = s.text_sel
     let taken = std.mem.replace(mut s.editing, .None)
     let .Some(ed) = move taken else { return }
+    if ed.line >= ed.lines.len() {
+        s.editing = .Some(move ed)
+        return
+    }
+    let line: str = ed.lines[ed.line].clone()
+    let from = line.len()
+    let to = line.len()
+    if sel is .Some(picked) && picked.0 == ed.line && picked.2 <= line.len() {
+        from = picked.1
+        to = picked.2
+    }
+    let (mark, next) = list_marker(line)
+    let head: str = "${line[..from]}"
+    let tail: str = "${line[to..]}"
     let lines: Vec<str> = []
+    let at = ed.line
     for i in 0..ed.lines.len() {
-        lines.push(ed.lines[i].clone())
-        if i == ed.line { lines.push("") }
+        if i != ed.line {
+            lines.push(ed.lines[i].clone())
+        } else if mark != "" && line == mark {
+            lines.push("")
+            lines.push("")
+            at = i + 1
+        } else if mark != "" && from >= mark.len() {
+            lines.push(head.clone())
+            lines.push("$next$tail")
+            at = i + 1
+        } else {
+            lines.push(head.clone())
+            lines.push(tail.clone())
+            at = i + 1
+        }
     }
     ed.lines = move lines
-    ed.line += 1
+    ed.line = at
+    s.text_sel = .None
     s.editing = .Some(move ed)
 }
 
@@ -874,11 +936,8 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
             }
         }
         it.w = if total > 0.0 { total + 1.0 } else { room }
-        it.h = TABLE_ROW * it.rows.len().to_f64() + 1.0
-        if r.json.get_view("caption") is .Some(_) {
-            it.h += 23.6
-            it.lead = 23.6
-        }
+        if r.json.get_view("caption") is .Some(_) { it.lead = 23.6 }
+        set_table_rows(mut it, 23.0)
         if r.json.get_view("keep") is .Some(k) { it.keep = k.as_bool() ?? false }
     } else if r.kind == "plot2d" || r.kind == "plot3d" || r.kind == "image" {
         if r.json.get_view("series") is .Some(series) {
@@ -917,17 +976,41 @@ fn reading_order(a: Item, b: Item) -> Ordering {
     else { .Equal }
 }
 
-/// A table row's height on the page.
-const TABLE_ROW: f64 = 23.0
+/// The height of a table of rows `row` px tall (the cell and the rule under it), and where it may
+/// break.
+fn set_table_rows(mut it: Item, row: f64) {
+    it.row_h = row
+    it.h = row * it.rows.len().to_f64() + 1.0 + it.lead
+    let header = if it.head_row { row } else { 0.0 }
+    it.repeat = header + if it.lead > 0.0 { CONTINUED_H } else { 0.0 }
+    it.cuts.clear()
+    let first: u64 = if it.head_row { 2 } else { 1 }
+    for k in first..it.rows.len() { it.cuts.push(it.lead + row * k.to_f64()) }
+}
 
-/// Rows `from..to` of a split table, drawn with their top at `page_y`.
+/// The height `from..to` of a split region, drawn with its top at `page_y`.
 @derive(Copy)
-pub struct TablePart { page_y: f64, from: u64, to: u64 }
+pub struct Part { page_y: f64, from: f64, to: f64 }
+
+/// "Table 3 (continued)", above the rest of a captioned table.
+pub const CONTINUED_H: f64 = 16.0
+
+/// The cuts allowed after `from` (the original's `cutsAfter`): `min` lines stay on each side.
+fn cuts_after(cuts: Vec<f64>, from: f64, min: u64) -> Vec<f64> {
+    let n = cuts.len()
+    let start: u64 = 0
+    for i in 0..n { if cuts[i] == from { start = i + 1 } }
+    let out: Vec<f64> = []
+    for i in 0..n {
+        if cuts[i] > from && i + 1 >= start + min && n - i >= min { out.push(cuts[i]) }
+    }
+    out
+}
 
 /// Places items on sheets, as `quire.pdf.paginate` and the original's `computeLayout` do. One
 /// that would cross a sheet's end starts on the next with all after it, a heading goes with what
-/// follows it, and a table taller than half a sheet is split between rows, its heading row
-/// repeated. Returns the number of sheets.
+/// follows it, and a table or text taller than half a sheet is split between rows or lines, a
+/// table's heading row repeated. Returns the number of sheets.
 fn paginate(mut items: Vec<Item>, g: PageGeom, breaks: bool) -> u64 {
     let room = std.f64.max(g.h - g.top - g.bottom, 100.0)
     let stride = g.h + SHEET_GAP
@@ -970,11 +1053,10 @@ fn paginate(mut items: Vec<Item>, g: PageGeom, breaks: bool) -> u64 {
         }
         let inside = y - page.to_f64() * room
         let brk = breaks && items[i].kind == "pagebreak"
-        let rows = items[i].rows.len()
-        let first: u64 = if items[i].head_row { 2 } else { 1 }
-        let splits = items[i].kind == "table" && !items[i].keep && rows > first && h > room * 0.5
-        let lead = items[i].lead
-        let need = if splits { lead + TABLE_ROW * first.to_f64() } else { h }
+        let min: u64 = if items[i].kind == "text" { 2 } else { 1 }
+        let allowed = cuts_after(items[i].cuts, 0.0, min)
+        let splits = !brk && !items[i].keep && !allowed.is_empty() && h > room * 0.5
+        let need = if splits { allowed[0] } else { h }
         if !brk && inside > 0.0 && inside + h > room && (if splits { need > room - inside } else { h <= room }) {
             shift += room - inside
             y += room - inside
@@ -1000,28 +1082,26 @@ fn paginate(mut items: Vec<Item>, g: PageGeom, breaks: bool) -> u64 {
         }
         let last = ((y + h) / room).to_u64() + 1
         if splits && inside + h > room {
-            let head = if items[i].head_row { TABLE_ROW } else { 0.0 }
+            let head = items[i].repeat
             span_lo = base
             span_hi = base + h
             span_from.clear()
             span_shift.clear()
             span_from.push(0.0)
             span_shift.push(shift)
-            let row: u64 = 0
             let done: f64 = 0.0
             let sheet = page
             let top = inside
             let left = room - inside
             while done + left < h && items[i].parts.len() < 1000 {
-                let to: u64 = 0
-                for k in std.num.max<u64>(first, row + 1)..rows {
-                    if to == 0 || lead + TABLE_ROW * k.to_f64() - done <= left { to = k }
-                    if lead + TABLE_ROW * k.to_f64() - done > left { break }
+                let to: f64 = 0.0
+                for cut in cuts_after(items[i].cuts, done, min) {
+                    if to == 0.0 || cut - done <= left { to = cut }
+                    if cut - done > left { break }
                 }
-                if to == 0 { break }
-                items[i].parts.push(TablePart { page_y: sheet.to_f64() * stride + g.top + top, from: row, to })
-                row = to
-                done = lead + TABLE_ROW * to.to_f64()
+                if to == 0.0 { break }
+                items[i].parts.push(Part { page_y: sheet.to_f64() * stride + g.top + top, from: done, to })
+                done = to
                 sheet += 1
                 top = 0.0
                 left = room - head
@@ -1030,7 +1110,7 @@ fn paginate(mut items: Vec<Item>, g: PageGeom, breaks: bool) -> u64 {
                 span_shift.push(shift)
             }
             if !items[i].parts.is_empty() {
-                items[i].parts.push(TablePart { page_y: sheet.to_f64() * stride + g.top + top, from: row, to: rows })
+                items[i].parts.push(Part { page_y: sheet.to_f64() * stride + g.top + top, from: done, to: h })
                 last = sheet + 1
             }
         }
@@ -1077,6 +1157,7 @@ pub fn State.refresh(mut s: State) {
     }
     collect(s.doc.regions, 0.0, 0.0, s.geom.w - s.geom.left - s.geom.right, mut items)
     for i in 0..items.len() {
+        if items[i].kind == "table" && typography < 2.0 { set_table_rows(mut items[i], 24.0) }
         items[i].size = s.math_size
         if find_region(s.doc, items[i].id) is .Some(r) && r.json.get_view("style") is .Some(style) && style.get_view("size") is .Some(v) && v.as_f64() is .Some(pt) {
             items[i].size = (pt * css).to_f32()
@@ -1106,6 +1187,7 @@ pub fn State.refresh(mut s: State) {
                 items[i].error = o.error.clone() ?? ""
                 items[i].input = view.input.clone()
                 items[i].result = view.result.clone()
+                items[i].substituted = o.substituted.clone()
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
                 items[i].cells = o.cells.clone()
@@ -1160,6 +1242,7 @@ pub fn State.refresh(mut s: State) {
         if items[i].kind == "text" {
             let size = quire.app.text_view.measure(items[i].id, items[i].w, s.text)
             items[i].h = size.1
+            items[i].cuts = quire.app.text_view.line_cuts(items[i].id, items[i].w, s.text)
         } else if items[i].kind == "toc" {
             items[i].h = quire.app.summary_view.measure(items[i].id, items[i].w, s.text)
         }
@@ -1400,7 +1483,7 @@ fn align_notes(mut items: Vec<Item>) {
     for it in items {
         let w = 0.0
         if it.kind == "math" && it.note != "" && it.input is .Some(e) {
-            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it))
+            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it), it.substituted.clone())
             w = m.0.to_f64()
         }
         widths.push(w)
@@ -1537,7 +1620,9 @@ pub fn State.show(mut s: State, name: str) {
         s.start_line(380.76, 110.4)
         s.type_line(0, "M := q*L^2/8 =")
     }
+    show_keys(mut s, name)
     show_panel(mut s, name)
+    s.update_trace()
 }
 
 /// Choice region `id` picked the option whose key is `key`: the file keeps it as `value`.

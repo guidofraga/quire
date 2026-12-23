@@ -49,6 +49,37 @@ fn tall_table(rows: u64, at: u64) -> str {
     "{\"format\":\"quire/1\",\"meta\":{\"title\":\"T\"},\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"h\",\"kind\":\"text\",\"at\":[0,$at],\"text\":\"# Loads\"},{\"id\":\"t\",\"kind\":\"table\",\"at\":[0,${at + 40}],\"header\":{\"row\":true},\"rows\":[$cells]},{\"id\":\"after\",\"kind\":\"text\",\"at\":[0,${at + 60 + rows * 23}],\"text\":\"# After\"}]}"
 }
 
+/// A table with a caption and a text of many paragraphs, each taller than half a sheet.
+fn tall_both() -> str {
+    let cells = ""
+    for i in 0u64..60u64 {
+        if i > 0 { cells.push(",") }
+        cells.push("[\"r$i\",\"$i\"]")
+    }
+    let lines = ""
+    for i in 0u64..80u64 { lines.push("Line $i of a long text.\\n\\n") }
+    "{\"format\":\"quire/1\",\"meta\":{\"title\":\"T\"},\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"t\",\"kind\":\"table\",\"at\":[0,400],\"header\":{\"row\":true},\"caption\":{\"text\":\"Loads\"},\"rows\":[$cells]},{\"id\":\"x\",\"kind\":\"text\",\"at\":[0,2000],\"text\":\"$lines\"},{\"id\":\"h\",\"kind\":\"text\",\"at\":[0,4500],\"text\":\"# After\"}]}"
+}
+
+test "a tall table and a tall text are split on the same sheets as printed" {
+    let d = parse_document(tall_both()) ?? empty_document()
+    let printed = quire.pdf.layout_of(d)?
+    let s = State.new()
+    s.show_document(move d, "")
+    let said = ""
+    for it in s.items {
+        let page = (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1
+        let parts = if it.parts.is_empty() { 1 } else { it.parts.len() }
+        for p in printed.regions {
+            if p.id == it.id && (p.first != page || parts != p.last - p.first + 1) { said.push("${it.id}: sheet $page in $parts, printed ${p.first}-${p.last}; ") }
+        }
+    }
+    assert said == ""
+    assert s.pages == printed.pages
+    assert s.items[0].parts.len() > 1
+    assert s.items[1].parts.len() > 1
+}
+
 test "a table taller than half a sheet is split between rows, as it prints" {
     let said = ""
     let split: u64 = 0

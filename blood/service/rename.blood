@@ -227,6 +227,7 @@ priv fn push_expr(mut s: Sites, pointer: str, value: str, start: u64, shape: str
             for n in found { names.push(n.from) }
             push_site(mut s, pointer, value, start, .Expr { expr: move expr, names: move names, bound: bound.clone(), defines })
         }
+    // Ignored like the original: text that does not parse holds no names to rename
     } catch { quire.ast.ParseError { .. } => () }
 }
 
@@ -253,6 +254,7 @@ priv fn field_site(mut s: Sites, pointer: str, value: str, at: u64, source: str)
     try {
         let offset = source.find(name)?
         push_site(mut s, pointer, value, at + offset, .Field { name: name.clone() })
+    // Ignored like the original: no name in the source, nothing to rename
     } catch { NotFound => () }
 }
 
@@ -651,6 +653,7 @@ pub fn rename(d: quire.doc.Document, region_id: str, from: str, to: str) -> Rena
 
     let sheet = quire.eval.Worksheet.new(quire.service.settings_of(d))
     for u in quire.service.names.custom_units(d) {
+        // Ignored like the original: a bad custom unit is reported by evaluation, not by rename
         try { sheet.define_unit(u.0, u.1)? } catch { quire.eval.EvalError { .. } => () }
     }
     let units = sheet.env.units.clone()

@@ -58,6 +58,9 @@ namespace quire.app
     PageClick { x: f64, y: f64 }
     /// + New page: a blank page after the last one, with the insertion point at its top.
     NewPage
+    /// The page view scrolled to page `n`: say so for a moment.
+    PageHint(u64)
+    PageHintOff(u64)
     /// A choice control picked its option.
     Pick { id: str, key: str }
     /// Replace one region's whole JSON: one undo step.
@@ -85,8 +88,9 @@ pub const DEBOUNCE_MS: i64 = 150
 /// The id of the field being typed in, as the views nest it.
 pub fn editor_id(s: State) -> Option<ui.Id> {
     let .Some(ed) = s.editing else { return .None }
-    let box = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("at-${ed.id}").child("box")
-    if ed.kind is .Cell { return .Some(quire.app.table_cell_id(box, ed.row, ed.col)) }
+    if ed.kind is .Cell {
+        let box = region_box(s, ed.id, ed.row)
+ return .Some(quire.app.table_cell_id(box, ed.row, ed.col)) }
     // The line editor is one node wherever it is, so it keeps the focus from line to line.
     let at = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("editor")
     .Some(if ed.kind is .Text { at.child("l${ed.line}") } else { at.child("ed") })
@@ -104,7 +108,20 @@ fn focus_editor(s: State, mut cmds: ui.Cmds<Msg>) {
 /// The id of the selected region's box, as the page nests it.
 pub fn region_id(s: State) -> ui.Id {
     if s.selected == "" { return ui.Id.none() }
-    ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("at-${s.selected}").child("box")
+    region_box(s, s.selected, 0)
+}
+
+/// The box of region `id`; of a split one, the piece that shows table row `row`.
+fn region_box(s: State, id: str, row: u64) -> ui.Id {
+    let name: str = "at-$id"
+    if s.item_index(id) is .Some(i) && !s.items[i].parts.is_empty() {
+        let at = s.items[i].lead + s.items[i].row_h * row.to_f64() + 1.0
+        let part: u64 = 0
+        for k in 0..s.items[i].parts.len() { if s.items[i].parts[k].from <= at { part = k } }
+        if row == 0 { part = 0 }
+        name = "at-$id-$part"
+    }
+    ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child(name).child("box")
 }
 
 pub fn path_field_id(s: State) -> ui.Id {
@@ -124,6 +141,7 @@ pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<str> = []
     let .Some(file) = recent_file() else { return out }
     let text = std.sys.Fs.read_text(file) catch {
+        // Harmless: an unreadable list is an empty one
         std.sys.IoError { .. } => ""
         std.Malformed { .. } => ""
     }
@@ -335,6 +353,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     let before = s.selected.clone()
     apply(mut s, move msg, mut cmds)
     s.reveal(how, before, again, mut cmds)
+    s.update_trace()
     }
     portal_wait(mut s, mut cmds)
     math_settle(mut s)
@@ -393,7 +412,6 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             focus_editor(s, mut cmds)
         }
         .Type { line, text } => {
-            if s.editing is .Some(ed) && line < ed.lines.len() { math_typed(mut s, line, ed.lines[line].clone(), text.clone()) }
             s.type_line(line, text)
             cmds.after(std.time.millis(DEBOUNCE_MS), .Tick(s.typed))
         }
@@ -535,6 +553,12 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
                 if opens_outside(href) { s.open_link = href.clone() }
             }
         }
+        .PageHint(n) => {
+            s.hint_page = n
+            s.hint_seq += 1
+            cmds.after(std.time.millis(1200), .PageHintOff(s.hint_seq))
+        }
+        .PageHintOff(seq) => if seq == s.hint_seq { s.hint_page = 0 }
         .NewPage => {
             let k = s.pages
             s.pages_wanted = k + 1
@@ -563,11 +587,9 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Plot(m) => update_plot(mut s, m, mut cmds)
         .SetMeta { json } => s.set_meta(json)
         .Dlg(m) => {
-            let before = s.dlg.lang
             update_dialogs(mut s, m.clone(), mut cmds)
             if s.dlg.open == "templates" && s.act.templates.len() == 0 { s.list_templates() }
             s.panel.lang = s.dlg.lang
-            if quire.i18n.Lang.tag(s.dlg.lang) != quire.i18n.Lang.tag(before) && !s.private_run && !save_language(s.dlg.lang) { s.message = "Could not save the language choice" }
         }
         .Panel(m) => panel_update(mut s, m.clone(), mut cmds)
         .Menu(name) => {

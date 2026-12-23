@@ -134,7 +134,7 @@ fn tv_label(s: State, id: str) -> str {
 
 /// A table, or with `part` one piece of a split one: its rows `from..to`, under the heading row
 /// again after the first piece.
-pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, part: Option<TablePart> = .None) {
+pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, part: Option<Part> = .None) {
     let (widths, aligns, caption) = tv_columns(s, item.id)
     let doc_font = tv_document_font(s)
     let columns: u64 = 0
@@ -145,11 +145,19 @@ pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, part:
     let shown: Vec<u64> = []
     let later = false
     if part is .Some(q) {
-        later = q.from > 0
+        later = q.from > 0.0
         if later && item.head_row { shown.push(0) }
-        for r in q.from..q.to { shown.push(r) }
+        // the row a cut height stands at
+        let from_row = tv_row_at(q.from - item.lead, item.row_h, rows)
+        let to = if q.to + 1.0 >= item.h + item.below { rows } else { tv_row_at(q.to - item.lead, item.row_h, rows) }
+        for r in from_row..to { shown.push(r) }
     } else {
         for r in 0..rows { shown.push(r) }
+    }
+    if caption != "" && later {
+        v.col("continued", ui.Box { w: .Fixed(px(s, item.w + 1.0)), h: .Fixed(px(s, CONTINUED_H)), align: .Center }) { mut v =>
+            text_in(mut v, "t", "${tv_label(s, item.id).replace(" –", "")} ${tv_continued(s)}", px(s, 11.0), if doc_font { TEXT_FACE } else { SANS_FACE }, page_ink())
+        }
     }
     if caption != "" && !later {
         let size = px(s, if doc_font { 12.0 } else { 11.6 })
@@ -410,3 +418,14 @@ fn tv_bar(s: State, mut v: ui.View<Msg>, item: Item) {
 
 /// Keeps a press on the table from reaching the canvas.
 fn tv_hold(ev: ui.DragEvent) -> Option<Msg> { .None }
+
+/// "(continued)" in the document's language.
+fn tv_continued(s: State) -> str {
+    let lang = quire.service.language(s.doc)
+    if lang.starts_with("pt") { "(continuação)" } else if lang.starts_with("es") { "(continuación)" }
+    else if lang.starts_with("fr") { "(suite)" } else if lang.starts_with("de") { "(Fortsetzung)" }
+    else if lang.starts_with("it") { "(continua)" } else { "(continued)" }
+}
+
+/// The row that starts `h` px below the first one.
+fn tv_row_at(h: f64, row: f64, rows: u64) -> u64 { std.num.min<u64>(std.f64.round(std.f64.max(h, 0.0) / row).to_u64(), rows) }
