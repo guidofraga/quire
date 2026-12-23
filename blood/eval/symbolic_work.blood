@@ -1,0 +1,88 @@
+/// Limits on symbolic work, so that a formula that explodes gives an error quickly. The
+/// constructors charge a budget as they go; once it is spent they return `0` at once and the
+/// entry point reports the error.
+namespace quire.eval.symbolic
+
+/// Units of work one evaluation may use: roughly a node built or looked at.
+const MAX_WORK: u64 = 500_000
+/// Most terms in one sum, or factors in one product.
+const MAX_TERMS: u64 = 1000
+/// Deepest symbolic tree kept.
+const MAX_DEPTH: u64 = 400
+/// Deepest expression shown as a result.
+const MAX_SHOWN_DEPTH: u64 = 1000
+/// Deepest nesting of `from_expr`.
+const MAX_NESTING: u64 = 300
+
+const TOO_MUCH_WORK: str = "this is too much to work out symbolically: the expression grows too large"
+const TOO_DEEP: str = "this expression nests too deeply to work out symbolically"
+
+/// Work left; `std.u64.MAX` means unlimited (unit tests of the parts).
+pub struct Work { left: u64 = std.u64.MAX }
+
+priv fn fresh_work() -> Work { Work { left: MAX_WORK } }
+
+/// Spends `n` units; `false` once the budget is used up (and from then on).
+priv fn spend(mut w: Work, n: u64) -> bool {
+    if w.left == std.u64.MAX { return true }
+    if w.left <= n {
+        w.left = 0
+        return false
+    }
+    w.left -= n
+    true
+}
+
+/// Whether a sum or product of `n` parts is past `MAX_TERMS`; it then spends the whole budget.
+priv fn too_many(mut w: Work, n: u64) -> bool {
+    let over = n > MAX_TERMS && w.left != std.u64.MAX
+    if over { w.left = 0 }
+    over
+}
+
+priv fn exhausted(w: Work) -> bool { w.left == 0 }
+
+/// Levels of nesting of `e` (a leaf is 1).
+priv fn tree_depth(e: Sx) -> u64 {
+    match e {
+        .Add(xs) => 1 + deepest_of(xs),
+        .Mul(xs) => 1 + deepest_of(xs),
+        .Fn(_, xs) => 1 + deepest_of(xs),
+        .Vector(xs) => 1 + deepest_of(xs),
+        .Pow(b, p) => 1 + umax(tree_depth(b), tree_depth(p)),
+        _ => 1,
+    }
+}
+
+priv fn deepest_of(xs: Vec<Sx>) -> u64 {
+    let d: u64 = 0
+    for x in xs { d = umax(d, tree_depth(x)) }
+    d
+}
+
+priv fn check_depth(e: Sx) fails { quire.eval.EvalError } {
+    if tree_depth(e) > MAX_DEPTH { fail oops(TOO_DEEP) }
+}
+
+/// An upper bound on the depth of `to_expr(e)`: a sum or product of n parts becomes a chain
+/// n deep, and a few nodes may wrap each part.
+priv fn shown_depth(e: Sx) -> u64 {
+    match e {
+        .Add(xs) => xs.len() + 3 + shown_of(xs),
+        .Mul(xs) => xs.len() + 3 + shown_of(xs),
+        .Fn(_, xs) => 3 + shown_of(xs),
+        .Vector(xs) => 3 + shown_of(xs),
+        .Pow(b, p) => 3 + umax(shown_depth(b), shown_depth(p)),
+        _ => 3,
+    }
+}
+
+priv fn shown_of(xs: Vec<Sx>) -> u64 {
+    let d: u64 = 0
+    for x in xs { d = umax(d, shown_depth(x)) }
+    d
+}
+
+priv fn oops(message: str) -> quire.eval.EvalError { quire.eval.EvalError { message: message.clone() } }
+
+priv fn umax(a: u64, b: u64) -> u64 { if a > b { a } else { b } }

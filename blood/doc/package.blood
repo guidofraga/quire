@@ -1,5 +1,6 @@
 Package {
     name: "quire.doc"
     deps: [
+        Dep { name: "zip" }
     ]
 }

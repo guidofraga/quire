@@ -1,0 +1,154 @@
+/// The examples of docs/08-math-syntax.md, and every expression of the shipped documents,
+/// checked against the parser and printer.
+namespace quire.ast
+
+/// The lines of every fenced block tagged exactly `tag`.
+fn blocks(text: str, tag: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let current: Vec<str> = []
+    let inside = false
+    for line in text.lines() {
+        let t = line.trim()
+        if inside {
+            if t.starts_with("```") {
+                let done = std.mem.replace(mut current, [])
+                out.push(done)
+                inside = false
+            } else {
+                current.push(line.clone())
+            }
+        } else if t.starts_with("```") && t[3..].trim() == tag {
+            inside = true
+        }
+    }
+    out
+}
+
+/// How many brackets `line` leaves open (negative: closes), strings left out.
+fn bracket_balance(line: str) -> i64 {
+    let depth: i64 = 0
+    let in_string = false
+    let escaped = false
+    for c in line.chars() {
+        if in_string {
+            if escaped { escaped = false }
+            else if c == '\\' { escaped = true }
+            else if c == '"' { in_string = false }
+            continue
+        }
+        if c == '"' { in_string = true }
+        else if c == '(' || c == '[' { depth += 1 }
+        else if c == ')' || c == ']' { depth -= 1 }
+    }
+    depth
+}
+
+/// One example per line, except that it continues while a bracket it opened is open.
+fn examples(lines: Vec<str>, mut out: Vec<str>) {
+    let pending: str = ""
+    let depth: i64 = 0
+    for line in lines {
+        if pending.is_empty() && line.trim().is_empty() { continue }
+        if !pending.is_empty() { pending.push("\n") }
+        pending.push(line)
+        depth += bracket_balance(line)
+        if depth <= 0 {
+            out.push(pending.clone())
+            pending = ""
+            depth = 0
+        }
+    }
+    if !pending.is_empty() { out.push(pending.clone()) }
+}
+
+/// "" when `src` parses and its printed form reads back as the same tree.
+fn trouble(src: str) -> str {
+    try {
+        let tree = parse(src)?
+        let shown = print(tree)
+        if parse(shown)? != tree { return "$src: printed as $shown reads differently" }
+        let .Some(seen) = parse_lenient(src) else { return "$src: no preview" }
+        if seen != tree { return "$src: preview differs" }
+        ""
+    } catch {
+        ParseError { message, .. } => "$src: $message"
+    }
+}
+
+test "every example of the spec parses and round-trips" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("../docs/08-math-syntax.md")?
+        let all: Vec<str> = []
+        for b in blocks(text, "quire-expr") { examples(b, mut all) }
+        assert all.len() >= 60
+        for src in all { assert trouble(src) == "" }
+    }
+}
+
+test "every invalid example of the spec fails to parse" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("../docs/08-math-syntax.md")?
+        let count: u64 = 0
+        for b in blocks(text, "quire-expr-invalid") {
+            for src in b {
+                if src.trim().is_empty() { continue }
+                count += 1
+                let read = try { parse(src)?; true } catch { ParseError { .. } => false }
+                assert !read
+            }
+        }
+        assert count >= 20
+    }
+}
+
+/// Every string under an `"expr"` key.
+fn exprs(v: std.json.Value, mut out: Vec<str>) {
+    match v {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if keys[i] == "expr" {
+                    if values[i].as_str() is .Some(s) { out.push(s.clone()) }
+                }
+                exprs(values[i], mut out)
+            }
+        }
+        .List { items } => {
+            for i in 0..items.len() { exprs(items[i], mut out) }
+        }
+        _ => {}
+    }
+}
+
+test "every expression of the shipped documents round-trips" {
+    provide { std.sys.Host } {
+        let files: Vec<str> = []
+        let templates = "../crates/quire-service/templates"
+        for entry in std.sys.Fs.list(templates)? {
+            if entry.name.ends_with(".json") {
+                let name = entry.name
+                files.push("$templates/$name")
+            }
+        }
+        let fixtures = "../crates/quire-cli/tests/fixtures"
+        for entry in std.sys.Fs.list(fixtures)? {
+            let name = entry.name
+            let path = "$fixtures/$name/document.json"
+            if std.sys.Fs.exists(path)? { files.push(path.clone()) }
+        }
+        let all: Vec<str> = []
+        for f in files {
+            let text = std.sys.Fs.read_text(f)?
+            exprs(std.json.Value.parse(text)?, mut all)
+        }
+        assert all.len() > 200
+        let bad: u64 = 0
+        for src in all {
+            let why = trouble(src)
+            if why != "" {
+                bad += 1
+                std.sys.Stdio.eprintln(why)
+            }
+        }
+        assert bad == 0
+    }
+}

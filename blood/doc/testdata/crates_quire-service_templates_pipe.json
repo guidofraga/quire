@@ -1,0 +1,366 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Pipe flow head loss",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {
+    "display": { "decimals": 2, "resultUnits": "working", "exponentialThreshold": 7 }
+  },
+  "styles": {
+    "typography": 2,
+    "numbering": { "headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –" }
+  },
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": { "top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm" },
+    "header": { "left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {} },
+    "footer": { "left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {} }
+  },
+  "regions": [
+    {
+      "id": "pppubt",
+      "kind": "text",
+      "at": [0, 0],
+      "text": "{.title}\n# Pipe flow head loss"
+    },
+    {
+      "id": "pphvui",
+      "kind": "text",
+      "at": [0, 36],
+      "text": "Darcy–Weisbach with the Swamee–Jain friction factor, minor losses and pump duty"
+    },
+    {
+      "id": "ppivyb",
+      "kind": "table",
+      "at": [0, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Cooling water line CW-01"],
+        ["Prepared by", "A. Engineer"]
+      ]
+    },
+    {
+      "id": "ppqrva",
+      "kind": "table",
+      "at": [328, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Document no.", "CALC-MEC-007"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ]
+    },
+    {
+      "id": "ppjnug",
+      "kind": "toc",
+      "at": [0, 195],
+      "of": "checks",
+      "title": "Summary of checks"
+    },
+    {
+      "id": "pppwsi",
+      "kind": "text",
+      "at": [0, 330],
+      "text": "The pump duty, head and power, is in [](#ref:ppcyxk); [](#ref:ppsgkw) shows the system curve."
+    },
+    {
+      "id": "pprfug",
+      "kind": "text",
+      "at": [0, 367],
+      "text": "# Design basis"
+    },
+    {
+      "id": "pprgxv",
+      "kind": "text",
+      "at": [0, 415],
+      "text": "Steady, incompressible flow of water at 20 °C in a full circular pipe. Friction losses by Darcy–Weisbach, with the Swamee–Jain explicit approximation of the Colebrook equation for turbulent flow and 64/Re for laminar flow. Minor losses are velocity heads times the loss coefficients of [](#ref:ppeqsb), typical values to be replaced with the manufacturer's."
+    },
+    {
+      "id": "pphqmp",
+      "kind": "text",
+      "at": [0, 507],
+      "text": "# Data"
+    },
+    {
+      "id": "ppkcyt",
+      "kind": "math",
+      "at": [0, 555],
+      "expr": "Q:=12 L/s",
+      "note": "flow"
+    },
+    {
+      "id": "ppqggt",
+      "kind": "math",
+      "at": [220, 555],
+      "expr": "D:=100 mm",
+      "note": "internal diameter"
+    },
+    {
+      "id": "ppqvvs",
+      "kind": "math",
+      "at": [440, 555],
+      "expr": "L.p:=250 m",
+      "note": "length"
+    },
+    {
+      "id": "ppxbag",
+      "kind": "math",
+      "at": [0, 594],
+      "expr": "ε.r:=0.045 mm",
+      "note": "roughness, commercial steel"
+    },
+    {
+      "id": "ppzrit",
+      "kind": "math",
+      "at": [330, 594],
+      "expr": "Δz:=12 m",
+      "note": "static lift"
+    },
+    {
+      "id": "ppsins",
+      "kind": "math",
+      "at": [0, 631],
+      "expr": "ρ:=998.2 kg/m^3",
+      "note": "water, 20 °C"
+    },
+    {
+      "id": "ppmnmd",
+      "kind": "math",
+      "at": [330, 631],
+      "expr": "ν:=1.004 mm^2/s",
+      "note": "kinematic viscosity, 20 °C"
+    },
+    {
+      "id": "ppjbaz",
+      "kind": "math",
+      "at": [0, 668],
+      "expr": "η.p:=0.70",
+      "note": "pump efficiency"
+    },
+    {
+      "id": "ppetvf",
+      "kind": "math",
+      "at": [330, 668],
+      "expr": "V.max:=2.5 m/s",
+      "note": "velocity limit, project"
+    },
+    {
+      "id": "ppeqsb",
+      "kind": "table",
+      "at": [0, 710],
+      "name": "fittings",
+      "header": { "row": true },
+      "columns": [
+        { "width": 200 },
+        { "width": 80, "align": "right" },
+        { "width": 80, "align": "right" },
+        { "width": 110, "align": "right" }
+      ],
+      "rows": [
+        ["Fitting", "K", "Number", "K × number"],
+        ["Entrance, sharp-edged", "0.5", "1", "=B2*C2"],
+        ["90° bend, flanged", "0.3", "6", "=B3*C3"],
+        ["Gate valve, fully open", "0.2", "2", "=B4*C4"],
+        ["Swing check valve", "2", "1", "=B5*C5"],
+        ["Exit", "1", "1", "=B6*C6"],
+        ["Total", "", "", "=SUM(D2:D6)"]
+      ],
+      "caption": { "text": "Minor loss coefficients", "position": "above" }
+    },
+    {
+      "id": "ppaudw",
+      "kind": "math",
+      "at": [0, 914],
+      "expr": "K.tot:=fittings[7, 4]",
+      "show": "value"
+    },
+    {
+      "id": "ppzaqc",
+      "kind": "text",
+      "at": [0, 952],
+      "text": "# Flow"
+    },
+    {
+      "id": "pphvip",
+      "kind": "math",
+      "at": [0, 1000],
+      "expr": "A:=π*D^2/4",
+      "show": "value",
+      "display": { "unit": "cm^2", "decimals": 1 }
+    },
+    {
+      "id": "pptcrq",
+      "kind": "math",
+      "at": [0, 1050],
+      "expr": "V:=Q/A",
+      "show": "value",
+      "display": { "unit": "m/s", "decimals": 3 }
+    },
+    {
+      "id": "ppurcs",
+      "kind": "math",
+      "at": [330, 1050],
+      "expr": "V<=V.max",
+      "note": "velocity"
+    },
+    {
+      "id": "ppsguc",
+      "kind": "math",
+      "at": [0, 1096],
+      "expr": "Re:=V*D/ν",
+      "show": "value",
+      "display": { "decimals": 0 },
+      "note": "Reynolds number"
+    },
+    {
+      "id": "ppxxxt",
+      "kind": "math",
+      "at": [0, 1142],
+      "expr": "f.SJ(r):=0.25/log10(ε.r/(3.7*D)+5.74/r^0.9)^2",
+      "note": "Swamee–Jain"
+    },
+    {
+      "id": "ppujmh",
+      "kind": "math",
+      "at": [0, 1224],
+      "expr": "f.D:=if(Re<2300, 64/Re, f.SJ(Re))",
+      "show": "value",
+      "display": { "decimals": 4 },
+      "note": "Darcy friction factor"
+    },
+    {
+      "id": "ppzame",
+      "kind": "math",
+      "at": [0, 1273],
+      "expr": "5000<=Re<=10^8",
+      "note": "Swamee–Jain range, Reynolds number"
+    },
+    {
+      "id": "ppxpqb",
+      "kind": "math",
+      "at": [0, 1309],
+      "expr": "10^-6<=ε.r/D<=10^-2",
+      "note": "Swamee–Jain range, relative roughness"
+    },
+    {
+      "id": "ppdccz",
+      "kind": "text",
+      "at": [0, 1354],
+      "text": "# Head loss"
+    },
+    {
+      "id": "ppvbnu",
+      "kind": "math",
+      "at": [0, 1402],
+      "expr": "h.v:=V^2/(2*g)",
+      "show": "value",
+      "display": { "unit": "m", "decimals": 3 },
+      "note": "velocity head"
+    },
+    {
+      "id": "ppcuku",
+      "kind": "math",
+      "at": [0, 1454],
+      "expr": "h.f:=f.D*L.p/D*h.v",
+      "show": "value",
+      "display": { "unit": "m", "decimals": 2 },
+      "note": "friction, Darcy–Weisbach"
+    },
+    {
+      "id": "ppxhqa",
+      "kind": "math",
+      "at": [0, 1502],
+      "expr": "h.m:=K.tot*h.v",
+      "show": "value",
+      "display": { "unit": "m", "decimals": 2 },
+      "note": "minor losses"
+    },
+    {
+      "id": "ppcviw",
+      "kind": "math",
+      "at": [0, 1538],
+      "expr": "h.L:=h.f+h.m",
+      "show": "value",
+      "display": { "unit": "m", "decimals": 2 }
+    },
+    {
+      "id": "ppyqfc",
+      "kind": "math",
+      "at": [330, 1538],
+      "expr": "Δp:=ρ*g*h.L",
+      "show": "value",
+      "display": { "unit": "kPa", "decimals": 1 },
+      "note": "pressure drop"
+    },
+    {
+      "id": "ppcyxk",
+      "kind": "text",
+      "at": [0, 1576],
+      "text": "# Pump duty"
+    },
+    {
+      "id": "ppjbpt",
+      "kind": "math",
+      "at": [0, 1624],
+      "expr": "H.p:=Δz+h.L",
+      "show": "value",
+      "display": { "unit": "m", "decimals": 2 },
+      "note": "pump head"
+    },
+    {
+      "id": "ppyzun",
+      "kind": "math",
+      "at": [0, 1660],
+      "expr": "P.p:=ρ*g*Q*H.p/η.p",
+      "show": "value",
+      "display": { "unit": "kW", "decimals": 2 },
+      "note": "shaft power"
+    },
+    {
+      "id": "ppmeuu",
+      "kind": "pagebreak",
+      "at": [0, 1716]
+    },
+    {
+      "id": "ppjfnf",
+      "kind": "text",
+      "at": [0, 1742],
+      "text": "# System curve"
+    },
+    {
+      "id": "ppmrcw",
+      "kind": "text",
+      "at": [0, 1790],
+      "text": "The head the pump must deliver at any flow, with the same pipe and fittings, is drawn in [](#ref:ppsgkw); the circle marks the duty point."
+    },
+    {
+      "id": "ppmhqa",
+      "kind": "math",
+      "at": [0, 1844],
+      "expr": "H.sys(q):=Δz+(f.SJ(q*D/(A*ν))*L.p/D+K.tot)*(q/A)^2/(2*g)",
+      "note": "system curve"
+    },
+    {
+      "id": "ppsgkw",
+      "kind": "plot2d",
+      "at": [0, 1924],
+      "size": [480, 260],
+      "series": [
+        { "y": "H.sys(q)", "x": "q", "range": "2 L/s..20 L/s", "label": "System curve" },
+        { "y": "[Q, H.p, \"o\"; Q, H.p, \"Duty point\"]", "label": "Duty point" }
+      ],
+      "grid": true,
+      "axes": { "x": { "unit": "L/s", "label": "Q" }, "y": { "unit": "m", "label": "H", "min": 0 } },
+      "caption": { "text": "System curve and duty point" }
+    }
+  ]
+}
