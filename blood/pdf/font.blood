@@ -18,6 +18,8 @@ pub struct Font {
     advances: Vec<u16>
     segments: Vec<Segment>
     bbox: Vec<f64>
+    /// Hinted advances in pixels, by size in hundredths (high half) and code point.
+    hinted: Map<u64, f64> = Map.new()
 }
 
 priv fn be16(d: [u8], at: u64) -> u32 {
@@ -83,6 +85,27 @@ pub fn Font.load(name: str, move data: Vec<u8>) -> Font fails { FontError } {
         }
     }
     Font { name: name.clone(), data: move data, units, ascender, descender, advances, segments, bbox }
+}
+
+/// Read a `.hint` file (see `assets/fonts/make_hints.py`).
+pub fn Font.hint(mut f: Font, data: [u8]) {
+    let at: u64 = 0
+    while at + 8 <= data.len() {
+        let size = be32(data, at).to_u64()
+        let n = be32(data, at + 4).to_u64()
+        at += 8
+        if n > (data.len() - at) / 4 { return }
+        for _ in 0..n {
+            f.hinted.insert((size << 32) | be16(data, at).to_u64(), be16(data, at + 2).to_f64() / 64.0)
+            at += 4
+        }
+    }
+}
+
+/// How far the pen moves for `c`: hinted as on the original's screen where that is known.
+pub fn Font.width(f: Font, c: u32, g: u32, size: f64) -> f64 {
+    let key = (std.f64.round(size * 100.0).to_u64() << 32) | c.to_u64()
+    f.hinted.lookup(key) ?? (f.advance1000(g) * size / 1000.0)
 }
 
 /// The glyph of a code point; 0 when the face lacks it.
