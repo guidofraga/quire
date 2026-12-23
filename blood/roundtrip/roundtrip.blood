@@ -1,0 +1,2 @@
+/// Data-loss tests of the `.quire` / `.quirez` load and save path (`quire.doc`).
+namespace quire.roundtrip
