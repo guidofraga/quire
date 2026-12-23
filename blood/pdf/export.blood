@@ -245,7 +245,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
     if !report.document_errors.is_empty() {
         let y = 0.0
         for it in list { y = std.f64.max(y, it.y + it.block.h) }
-        let message = std.text.join(report.document_errors.clone(), "; ")
+        let message = std.text.join(report.document_errors, "; ")
         list.push(Item { x: 0.0, y: y + 12.0, block: note_block(sheet, message, g.content_w) })
     }
 
