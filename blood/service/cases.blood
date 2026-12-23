@@ -226,8 +226,8 @@ priv fn index_of_input(ev: quire.service.Evaluated, id: str) -> Option<u64> {
 
 /// Run `d` once per case: `names` are the variables, each case gives each one a value in linear
 /// syntax (`6 m`, an empty value keeps the document's). `d` itself is not changed.
-pub fn run_cases(d: quire.doc.Document, names: Vec<str>, cases: Vec<Vec<str>>, show: Vec<Show>) -> CaseReport fails { CaseError } {
-    let base = quire.service.evaluate(d, false)
+pub fn run_cases(d: quire.doc.Document, names: Vec<str>, cases: Vec<Vec<str>>, show: Vec<Show>, large_stack: bool = false) -> CaseReport fails { CaseError } {
+    let base = quire.service.evaluate(d, false, large_stack)
     let inputs: Vec<Input> = []
     for n in names { inputs.push(input(d, base, n)?) }
     // each variable asked for: a last line that shows it, as the page shows the line that
@@ -284,7 +284,7 @@ pub fn run_cases(d: quire.doc.Document, names: Vec<str>, cases: Vec<Vec<str>>, s
             }
             set_expr(mut work, inputs[j].id, expr)
         }
-        let ev = quire.service.evaluate(work, false)
+        let ev = quire.service.evaluate(work, false, large_stack)
         for j in 0..inputs.len() {
             let .Some(i) = index_of_input(ev, inputs[j].id) else { continue }
             if ev.outcomes[i].error is .Some(err) { fail case_error(k, names[j], err) }

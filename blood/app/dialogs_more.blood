@@ -1,0 +1,228 @@
+/// Templates, settings, document properties, share and the file browser.
+namespace quire.app
+
+/// Opens a dialog: the veil, the card, its title bar and ✕. Close with `v.end()`.
+fn dlg_frame_open(s: State, mut v: ui.View<Msg>, w: f32, h: f32, title: str) -> ui.Group {
+    let k = control_ink(s.dark)
+    let x = ((v.vp().w - w) / 2.0).round()
+    let veil = dlg_veil_open(mut v, 0.28)
+    dlg_card(mut v, k, s.dark, x, 72.0, w, h, 12.0)
+    dlg_text(mut v, 1, x + 19.0, 87.5, w - 80.0, 19.0, title, 14.0, ui.FACE_SEMIBOLD, k.ink, .Left)
+    dlg_hit(mut v, 1, x + w - 39.0, 85.0, 24.0, 24.0, k.hover, 6.0, .Dlg(.Close))
+    dlg_icon(mut v, 1, x + w - 35.0, 89.0, 16.0, "close", k.muted)
+    dlg_fill(mut v, 1, x + 1.0, 117.0, w - 2.0, 1.0, k.border)
+    veil
+}
+
+/// Opens the scrolled box under the title bar. Close with `dlg_body_close`.
+fn dlg_body_open(mut v: ui.View<Msg>, x: f32, w: f32, h: f32, pad: f32) -> DlgBox {
+    let at = ui.Insets { left: x + 1.0, top: 118.0, right: 0.0, bottom: 0.0, specified: true }
+    let a = v.open_col("body-at", ui.Box { w: .Fixed(x + w - 1.0), h: .Fixed(72.0 + h - 1.0), pad: at })
+    let b = v.open_scroll("body", ui.Box { w: .Fixed(w - 2.0), h: .Fixed(h - 47.0) })
+    let c = v.open_col("in", ui.Box { w: .Fixed(w - 2.0), h: .Hug, pad: ui.Insets { left: pad, top: 4.0, right: pad, bottom: 18.0 } })
+    DlgBox { a: move a, b: move b, c: move c }
+}
+
+fn dlg_body_close(mut v: ui.View<Msg>, move g: DlgBox) { dlg_close(mut v, move g) }
+
+pub fn dialog_view(s: State, mut v: ui.View<Msg>) {
+    let open: view str = s.dlg.open
+    if open == "help" { dlg_help(s, mut v) }
+    else if open == "templates" { dlg_templates(s, mut v) }
+    else if open == "settings" { dlg_settings(s, mut v) }
+    else if open == "docprops" { dlg_docprops(s, mut v) }
+    else if open == "share" { dlg_share(s, mut v) }
+    else if open == "open" || open == "save" { dlg_files(s, mut v) }
+}
+
+fn dlg_templates(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let h = 700.0f32
+    let g2 = dlg_frame_open(s, mut v, 720.0, h, dlg_t(s, "templates.new"))
+    let x = ((v.vp().w - 720.0) / 2.0).round()
+        let g3 = dlg_body_open(mut v, x, 720.0, h, 18.0)
+            for c in ["study", "lab", "electrical", "structural"] {
+                v.col("h$c", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+                    chrome_line(mut v, "t", upper(dlg_t(s, "templates.category.$c")), 11.0, ui.FACE_SEMIBOLD, k.muted, 15.0)
+                }
+                // index 11 stands for the blank document
+                let cards: Vec<u64> = []
+                if c == "study" { cards.push(11) }
+                for i in 0..DLG_BUILTINS.len() { if DLG_BUILTINS[i].2 == c { cards.push(i) } }
+                for line in 0..(cards.len() + 2) / 3 {
+                    v.row("$c$line", ui.Box { h: .Fixed(116.0), gap: 10.0 }) { mut v =>
+                        for j in line * 3..std.num.min<u64>(line * 3 + 3, cards.len()) { dlg_card_of(s, mut v, cards[j]) }
+                    }
+                }
+            }
+        dlg_body_close(mut v, move g3)
+    v.end(move g2)
+}
+
+fn dlg_card_of(s: State, mut v: ui.View<Msg>, b: u64) {
+    let k = control_ink(s.dark)
+    let blank = b >= DLG_BUILTINS.len()
+    let name = if blank { dlg_t(s, "templates.blank") } else { dlg_t(s, "templates.builtin.${DLG_BUILTINS[b].0}") }
+    let about = if blank { dlg_t(s, "templates.blankDesc") } else { dlg_t(s, "templates.builtin.${DLG_BUILTINS[b].0}Desc") }
+    let template = if blank { 0u64 } else { DLG_BUILTINS[b].1 }
+    v.stack("c$b", ui.Box { w: .Fixed(220.0), h: .Fixed(106.0) }) { mut v =>
+        let style = v.style(ui.Style {
+            bg: .Some(dlg_tint(s.dark, false))
+            border: .Some(k.border), hover_border: .Some(accent()), border_w: 1.0, radius: 9.0, pad: ui.Insets.zero()
+        })
+        v.button_box("b", "", .Fixed(220.0), .Fixed(106.0), style, .Dlg(.New(template)))
+        v.row("over", ui.Box { w: .Fixed(220.0), h: .Fixed(106.0), gap: 10.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.decorative()
+            let tw = if blank { 0.0f32 } else { 56.0 }
+            if !blank {
+                v.stack("th", ui.Box { w: .Fixed(56.0), h: .Fixed(79.0) }) { mut v =>
+                    let white = v.style(ui.Style { bg: .Some(paper()), border: .Some(ui.Color.from_rgb(0, 0.22)), border_w: 0.5, radius: 2.0 })
+                    v.rect("p", ui.Box { w: .Fixed(56.0), h: .Fixed(79.0), style: white })
+                    v.canvas("c", ui.Size { w: 56.0, h: 79.0 }) { mut c, _ =>
+                        c.set_overlay(true)
+                        dlg_paint_thumb(mut c, dlg_thumb_shapes(b), 56.0 / 793.7)
+                    }
+                }
+            }
+            let w = 196.0 - tw - (if blank { 0.0f32 } else { 10.0 })
+            v.col("text", ui.Box { w: .Fixed(w), h: .Hug, gap: 4.0 }) { mut v =>
+                let bold = v.style(ui.Style { color: .Some(k.ink), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+                let lines = dlg_wrap(mut v, name, ui.Font.sized(13.0, ui.FACE_SEMIBOLD), w)
+                for i in 0..lines.len() { v.text_box("n$i", lines[i], .Fixed(w), .Fixed(17.0), bold) }
+                let soft = v.style(ui.Style { color: .Some(k.muted), font: ui.Font.sized(12.0, 0) })
+                let more = dlg_wrap(mut v, about, ui.Font.sized(12.0, 0), w)
+                for i in 0..more.len() { v.text_box("d$i", more[i], .Fixed(w), .Fixed(16.0), soft) }
+            }
+        }
+    }
+}
+
+/// `text` broken into lines no wider than `w`, at spaces.
+fn dlg_wrap(mut v: ui.View<Msg>, text: str, font: ui.Font, w: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        let next = if line == "" { word.clone() } else { "$line $word" }
+        if line != "" && v.measure_text(next, font) > w {
+            out.push(move line)
+            line = word.clone()
+        } else { line = move next }
+    }
+    out.push(move line)
+    out
+}
+
+fn dlg_select(s: State, mut v: ui.View<Msg>, key: str, label: str, options: Vec<str>, selected: u64, pick: |u64| -> Msg) {
+    labelled(mut v, "f-$key", label, s.dark) { mut v =>
+        select_box(mut v, key, options.clone(), selected, s.dlg.select == key, s.dark, .Dlg(.Select(key.clone()))) { i => pick(i) }
+    }
+}
+
+fn dlg_settings(s: State, mut v: ui.View<Msg>) {
+    let g4 = dlg_frame_open(s, mut v, 460.0, 420.0, dlg_t(s, "settings.title"))
+    let x = ((v.vp().w - 460.0) / 2.0).round()
+        let g5 = dlg_body_open(mut v, x, 460.0, 420.0, 16.0)
+            section(mut v, "general", dlg_t(s, "settings.general"), s.dark) { mut v =>
+                let lang: u64 = match s.dlg.lang { .En => 0, .PtBr => 1, .Es => 2 }
+                dlg_select(s, mut v, "lang", dlg_t(s, "settings.language"), ["English", "Português (Brasil)", "Español"], lang) { i => .Dlg(.Language(i)) }
+            }
+            section(mut v, "appearance", dlg_t(s, "settings.appearance"), s.dark) { mut v =>
+                let themes: Vec<str> = [dlg_t(s, "settings.themeSystem"), dlg_t(s, "settings.themeLight"), dlg_t(s, "settings.themeDark")]
+                dlg_select(s, mut v, "theme", dlg_t(s, "settings.theme"), themes, if s.dark { 2 } else { 1 }) { i => .Dlg(.Theme(i)) }
+            }
+            chrome_line(mut v, "rest", "The other settings are not ported yet", 11.0, 0, control_ink(s.dark).muted, 30.0)
+        dlg_body_close(mut v, move g5)
+    v.end(move g4)
+}
+
+fn dlg_docprops(s: State, mut v: ui.View<Msg>) {
+    let g6 = dlg_frame_open(s, mut v, 460.0, 400.0, dlg_t(s, "inspector.properties"))
+    let x = ((v.vp().w - 460.0) / 2.0).round()
+        let g7 = dlg_body_open(mut v, x, 460.0, 400.0, 16.0)
+            let keys = ["inspector.title", "inspector.authors", "inspector.company", "inspector.language"]
+            for i in 0..s.dlg.fields.len() {
+                v.col("p$i", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    labelled(mut v, "f", dlg_t(s, keys[i]), s.dark) { mut v =>
+                        text_input(mut v, "in", dlg_t(s, keys[i]), s.dlg.fields[i], "", false, s.dark,
+                            { move t => .Dlg(.Field { at: i, text: move t }) }, .Dlg(.Nothing), .Dlg(.ApplyFields))
+                    }
+                }
+            }
+            chrome_line(mut v, "rest", "Typography, results and numbering are not ported yet", 11.0, 0, control_ink(s.dark).muted, 30.0)
+        dlg_body_close(mut v, move g7)
+    v.end(move g6)
+}
+
+fn dlg_share(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let g8 = dlg_frame_open(s, mut v, 520.0, 220.0, dlg_t(s, "share.title"))
+    let x = ((v.vp().w - 520.0) / 2.0).round()
+        let g9 = dlg_body_open(mut v, x, 520.0, 220.0, 18.0)
+            for (i, text) in [(0u64, dlg_t(s, "share.intro")), (1, dlg_t1(s, "share.failed", "error", "making links is not ported yet"))] {
+                let lines = dlg_wrap(mut v, text, ui.Font.sized(13.0, 0), 480.0)
+                v.col("p$i", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    for j in 0..lines.len() { chrome_line(mut v, "l$j", lines[j], 13.0, 0, if i == 0 { k.ink } else { k.muted }, 19.0) }
+                }
+            }
+        dlg_body_close(mut v, move g9)
+    v.end(move g8)
+}
+
+fn dlg_button(mut v: ui.View<Msg>, key: str, label: str, primary: bool, dark: bool, move msg: Msg) {
+    let k = control_ink(dark)
+    let style = v.style(ui.Style {
+        color: .Some(if primary { rgb(0xffffff) } else { k.ink }), bg: .Some(if primary { accent() } else { k.field })
+        border: .Some(if primary { accent() } else { k.border }), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(12.0, 0.0), font: ui.Font.sized(13.0, 0)
+    })
+    v.button_box(key, label, .Hug, .Fixed(28.0), style, move msg)
+}
+
+/// The stand-in for the system's file dialog, which Blood's ui doesn't have on Linux.
+fn dlg_files(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let save = s.dlg.open == "save"
+    let g10 = dlg_frame_open(s, mut v, 640.0, 560.0, dlg_t(s, if save { "native.save_as" } else { "native.open" }))
+    let x = ((v.vp().w - 640.0) / 2.0).round()
+        let at = ui.Insets { left: x + 19.0, top: 128.0, right: 0.0, bottom: 0.0, specified: true }
+        v.col("files", ui.Box { w: .Fixed(x + 621.0), h: .Fixed(620.0), gap: 8.0, pad: at }) { mut v =>
+            v.row("path", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
+                dlg_button(mut v, "up", "↑", false, s.dark, .Dlg(.Parent))
+                chrome_line(mut v, "dir", s.dlg.dir, 13.0, 0, k.muted, 28.0)
+            }
+            let list = v.style(ui.Style { bg: .Some(k.field), border: .Some(k.border), border_w: 1.0, radius: 6.0 })
+            v.scroll("list", ui.Box { w: .Fixed(602.0), h: .Fixed(378.0), style: list, pad: ui.Insets.all(4.0) }) { mut v =>
+                for i in 0..s.dlg.entries.len() {
+                    let (name, folder) = (s.dlg.entries[i].0.clone(), s.dlg.entries[i].1)
+                    let row = v.style(ui.Style {
+                        color: .Some(k.ink), bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), radius: 5.0
+                        pad: ui.Insets.xy(8.0, 0.0), font: ui.Font.sized(13.0, 0), text_align: .Some(.Left)
+                    })
+                    let label: str = if folder { "${name}/" } else { name.clone() }
+                    let msg: Msg = if folder { .Dlg(.Dir(move name)) } else if save { .Dlg(.Name(move name)) }
+                        else { .Dlg(.Open(dlg_join(s.dlg.dir, name))) }
+                    v.stack("e$i", ui.Box { w: .Fixed(592.0), h: .Fixed(26.0) }) { mut v =>
+                        v.button_box("b", label, .Fixed(592.0), .Fixed(26.0), row, msg.clone())
+                    }
+                }
+            }
+            let field = v.style(ui.Style {
+                color: .Some(k.field_ink), bg: .Some(k.field), border: .Some(k.field_border), border_w: 1.0, radius: 5.0
+                pad: ui.Insets.xy(8.0, 3.0), font: ui.Font.sized(12.5, 0), caret_ink: .Some(k.field_ink)
+            })
+            v.row("name", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
+                v.field("in", if save { "File name" } else { "Path" }, s.dlg.name, ui.FieldSpec { style: field, w: .Fixed(500.0), h: .Fixed(28.0) }) { move t => Msg.Dlg(.Name(move t)) }
+                dlg_button(mut v, "ok", if save { "Save" } else { "Open" }, true, s.dark, .Dlg(.Accept))
+            }
+            if s.dlg.confirm != "" {
+                v.row("ask", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
+                    chrome_line(mut v, "q", "“${dlg_base(s.dlg.confirm)}” already exists. Replace it?", 13.0, ui.FACE_SEMIBOLD, k.error, 28.0)
+                    dlg_button(mut v, "yes", "Replace", false, s.dark, .Dlg(.Overwrite))
+                    dlg_button(mut v, "no", dlg_t(s, "app.cancel"), false, s.dark, .Dlg(.Keep))
+                }
+            } else {
+                let note: str = if s.dlg.error != "" { s.dlg.error.clone() } else { "Folders, .quire and .quirez documents" }
+                chrome_line(mut v, "filter", note, 11.0, 0, if s.dlg.error != "" { k.error } else { k.muted }, 28.0)
+            }
+        }
+    v.end(move g10)
+}
