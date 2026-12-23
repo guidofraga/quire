@@ -1,0 +1,408 @@
+/// Ports of the Rust importer's unit and robustness tests; document expectations match the
+/// original `quire import`.
+namespace quire.smath
+
+priv fn tk(typ: str, text: str, style: str, args: u64) -> MToken {
+    MToken { typ: typ.clone(), text: text.clone(), style: style.clone(), has_style: !style.is_empty(), args }
+}
+priv fn od(text: str) -> MToken { tk("operand", text, "", 0) }
+priv fn un(text: str) -> MToken { tk("operand", text, "unit", 0) }
+priv fn opr(text: str, args: u64) -> MToken { tk("operator", text, "", args) }
+priv fn func(text: str, args: u64) -> MToken { tk("function", text, "", args) }
+
+priv fn render(move tokens: Vec<MToken>) -> str fails { SmathError } {
+    to_linear(rpn_to_ast(tokens)?, false)?
+}
+
+priv fn refused(move tokens: Vec<MToken>) -> bool {
+    try { rpn_to_ast(tokens)? } catch { SmathError { .. } => return true }
+    false
+}
+
+test "definitions, units and names print as linear syntax" {
+    assert render([od("L"), od("3"), un("m"), opr("*", 2), opr(":", 2)])? == "L := 3 'm"
+    assert to_linear(rpn_to_ast([od("L"), od("3"), un("m"), opr("*", 2), opr(":", 2)])?, true)? == "L := 3 m"
+    assert render([od("σ'"), od("τ'.xy"), od("x"), func("f''", 1), opr("+", 2), opr(":", 2)])? == "σ′ := τ′.xy + f′′(x)"
+    assert render([od("2"), un("h"), opr("*", 2)])? == "2 'ℎ"
+    assert render([od("2"), un("cal"), opr("*", 2)])? == "2 'cal.IT"
+    assert render([od("2"), un("yr"), opr("*", 2)])? == "2 'yr.Gregorian"
+    assert render([od("2"), un("rpm"), opr("*", 2)])? == "2 'rev/'min"
+    assert render([od("w"), un("rpm"), od("2"), opr("^", 2), opr(":", 2)])? == "w := ('rev/'min)^2"
+    assert render([od("2"), un(r"\0027\"), opr("*", 2)])? == "2 'arcmin"
+    assert render([od("2"), un("\""), opr("*", 2)])? == "2 'arcsec"
+    assert render([od("2"), un("lb.m"), opr("*", 2)])? == "2 'lb.m"
+}
+
+test "precedence, unary minus, powers, functions, matrices" {
+    assert render([od("a"), od("b"), opr("+", 2), tk("bracket", "", "", 0), od("c"), opr("*", 2)])? == "(a + b)*c"
+    assert render([od("a"), od("b"), od("c"), opr("+", 2), opr("*", 2)])? == "a*(b + c)"
+    assert render([od("x"), opr("-", 1)])? == "-x"
+    assert render([od("x"), od("y"), opr("+", 2), opr("-", 1), od("z"), opr("*", 2)])? == "-(x + y)*z"
+    assert render([od("a"), od("b"), od("c"), opr("^", 2), opr("^", 2)])? == "a^b^c"
+    assert render([od("a"), od("b"), opr("^", 2), od("c"), opr("^", 2)])? == "(a^b)^c"
+    assert render([od("x"), func("tg", 1)])? == "tan(x)"
+    assert render([od("x"), func("lg", 1)])? == "log10(x)"
+    assert render([od("x"), func("arsh", 1)])? == "asinh(x)"
+    assert render([od("x"), func("arcth", 1)])? == "acoth(x)"
+    assert render([od("x"), func("cosech", 1)])? == "csch(x)"
+    assert render([od("1"), od("2"), od("3"), od("4"), od("2"), od("2"), func("mat", 6)])? == "[1, 2; 3, 4]"
+    assert render([od("v"), od("2"), func("el", 2)])? == "v[2]"
+    assert render([tk("operand", "a\"b\n", "string", 0)])? == r#""a\"b\n""#
+}
+
+test "range takes SMath's second element" {
+    assert render([od("1"), od("10"), od("3"), func("range", 3)])? == "range(1, 10, 2)"
+    assert render([od("n"), od("1"), opr("-", 2), od("1"), od("n"), od("2"), opr("-", 2), func("range", 3)])? == "range(n - 1, 1, n - 2 - (n - 1))"
+    assert render([od("2"), od("n"), od("k"), func("range", 3)])? == "range(2, n, k - 2)"
+    assert render([od("2"), od("n"), od("k"), od("1"), opr("+", 2), func("range", 3)])? == "range(2, n, k + 1 - 2)"
+}
+
+test "numbers and malformed token streams" {
+    assert is_number("3")
+    assert is_number("3.")
+    assert is_number("1.5e-3")
+    assert is_number("2E+10")
+    assert !is_number("")
+    assert !is_number(".")
+    assert !is_number("1e")
+    assert !is_number("1.2.3")
+    assert !is_number("L.A")
+    assert refused([od("a"), opr("+", 2)])
+    assert refused([opr("-", 1)])
+    assert refused([])
+    assert refused([tk("bracket", "", "", 0)])
+    assert refused([od("a"), od("b")])
+    assert refused([tk("weird", "a", "", 0)])
+}
+
+test "trees deeper than 200 are refused" {
+    let ok: Vec<MToken> = [od("x")]
+    for _ in 0..199 { ok.push(opr("-", 1)) }
+    assert render(ok)?.len() == 200
+    let deep: Vec<MToken> = [od("x")]
+    for _ in 0..200 { deep.push(opr("-", 1)) }
+    assert refused(deep)
+    let sum: Vec<MToken> = [od("a")]
+    for _ in 0..100000 {
+        sum.push(od("a"))
+        sum.push(opr("+", 2))
+    }
+    assert refused(sum)
+}
+
+priv fn styled(key: str, value: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    out.insert(key.clone(), value.clone())
+    out
+}
+
+test "escaping, css and inline styles" {
+    assert esc(r"a*b_c[d]{e}`f~g^h$i<j\k") == r"a\*b\_c\[d\]\{e\}\`f\~g\^h\$i\<j\\k"
+    assert esc("plain text, 1+2=3") == "plain text, 1+2=3"
+    let st = css(" Font-Weight : bold ;COLOR:Red; ; junk ;font-weight:normal")
+    assert st.len() == 2
+    assert style_of(st, "color") == "Red"
+    assert style_of(st, "font-weight") == "normal"
+    assert style_of(css("font-family: 'Cambria Math', serif"), "font-family") == "'Cambria Math', serif"
+    assert wrap_inline("hi", styled("font-weight", "bold")) == "*hi*"
+    assert wrap_inline("hi", styled("font-style", "italic")) == "_hi_"
+    assert wrap_inline("hi", styled("text-decoration", "underline")) == "[hi]{.underline}"
+    assert wrap_inline("hi", styled("text-decoration", "line-through")) == "[hi]{.strike}"
+    assert wrap_inline("hi", styled("color", "#FF0000")) == "[hi]{color=#ff0000}"
+    assert wrap_inline("hi", styled("color", "Black")) == "hi"
+    assert wrap_inline("  hi there  ", styled("font-weight", "bold")) == "  *hi there*  "
+    assert wrap_inline("   ", styled("font-weight", "bold")) == "   "
+    let all = styled("font-weight", "bold")
+    all.insert("font-style", "italic")
+    all.insert("text-decoration", "underline")
+    assert wrap_inline(" a ", all) == " [*_a_*]{.underline} "
+}
+
+test "pretty-print whitespace is not content" {
+    assert ws("") == ""
+    assert ws("\n    \n\t") == ""
+    assert ws("   ") == "   "
+    assert ws("a\n   b") == "a b"
+    assert ws("a  \n\n  b") == "a b"
+    assert ws("  x \n") == "  x "
+    assert ws("a\u{1c}\nb") == "a b"
+}
+
+test "region markers become inline math" {
+    let im = InlineMath {}
+    im.map.insert("r1", "$$`x^2`")
+    assert esc_text(r"a*b \[REGION[r1]]\ c \[REGION[zz]]\ d", mut im) == r"a\*b $`x^2` c  d"
+    assert im.order.len() == 1
+    assert esc_text(r"\[REGION[r1]]\\[REGION[r1]]\", mut im) == "$$`x^2`$$`x^2`"
+    assert im.order.len() == 3
+}
+
+priv fn first_named(d: Dom, name: str) -> u64 {
+    for i in 0..d.nodes.len() {
+        if d.nodes[i].name == name { return i }
+    }
+    0
+}
+
+test "inline djot: text, tails, breaks, spans and comments" {
+    let d = dom_parse("<w><p>Hello <span style=\"font-weight:bold\">big</span> world<br/>next *x*\n  <span style=\"font-style: italic\">it</span>tail</p></w>")?
+    let im = InlineMath {}
+    assert inline_djot(d, first_named(d, "p"), mut im) == "Hello *big* world\\\nnext \\*x\\* _it_tail"
+    let joined = dom_parse("<w><p>a<!-- note -->b<br/>c<!--x-->d</p></w>")?
+    assert inline_djot(joined, first_named(joined, "p"), mut im) == "ab\\\ncd"
+}
+
+test "paragraphs: bold attribute, alignment and breaks" {
+    let d = dom_parse("<w><text><content><p style=\"text-align: center\">  Title  </p><p bold=\"true\">Heavy</p><p style=\"font-weight:bold\">*Already*</p><p>line one<br/><br/></p><p><br/>lead<br/></p></content></text></w>")?
+    let im = InlineMath {}
+    let got = paragraphs(d, first_named(d, "text"), mut im)
+    assert got.len() == 5
+    assert got[0].body == "Title"
+    assert got[1].body == "*Heavy*"
+    assert got[2].body == "*\\*Already\\**"
+    assert got[3].body == "line one"
+    assert got[4].body == "lead"
+    assert style_of(got[0].css, "text-align") == "center"
+    assert style_of(got[1].css, "font-weight") == "bold"
+}
+
+test "paragraph attributes compare with the region font" {
+    let body_font = RegionFont { family: "Cambria Math", size: "10" }
+    let st = styled("text-align", "justify")
+    st.insert("font-size", "12.50px")
+    st.insert("font-family", "Arial")
+    assert para_block("body", st, body_font) == "{.justify size=12.5 font=\"Arial\"}\nbody"
+    assert para_block("b", styled("font-size", "14"), body_font) == "{size=14}\nb"
+    assert para_block("b", styled("font-size", "10.0"), body_font) == "b"
+    assert para_block("b", styled("font-size", "9"), RegionFont { family: "", size: "" }) == "b"
+    assert para_block("b", styled("font-size", "big"), body_font) == "{size=big}\nb"
+}
+
+priv fn head_is(plain_text: str, number: str, title: str) -> bool {
+    let found = heading(plain_text)
+    if found is .Some(h) { h.number == number && h.title == title } else { false }
+}
+
+priv fn cap_is(plain_text: str, label: str, text: str) -> bool {
+    let found = caption(plain_text)
+    if found is .Some(c) { c.label == label && c.text == text } else { false }
+}
+
+test "plain text, headings and captions" {
+    assert plain("*2.1* Bending {.center}") == "2.1 Bending"
+    assert plain(r"a\*b\_c \[x\]") == "abc x"
+    assert plain("  _Figure_ 1 - x  ") == "Figure 1 - x"
+    assert plain("[*bold*]{color=red}") == "bold"
+    assert head_is("2.1 Bending", "2.1", "Bending")
+    assert head_is("3. Loads", "3", "Loads")
+    assert head_is("*4.2.1*  Deep", "4.2.1", "Deep")
+    assert head_is("1.2.3 x\n", "1.2.3", "x")
+    assert heading("Bending").is_none()
+    assert heading("2.1").is_none()
+    assert heading("2.1Bending").is_none()
+    assert heading(" 2.1 Bending").is_none()
+    assert heading("2. ").is_none()
+    assert cap_is("Figure 2 - Moments", "Figure", "Moments")
+    assert cap_is("tabela 3 — Cargas", "tabela", "Cargas")
+    assert cap_is("GRÁFICO 10 – x", "GRÁFICO", "x")
+    assert cap_is("Fig. 1-  a b", "Fig.", "a b")
+    assert cap_is("Chart 4 - z", "Chart", "z")
+    assert cap_is("Figure 2 - ", "Figure", " ")
+    assert caption("Figure 2").is_none()
+    assert caption("Figure two - x").is_none()
+    assert caption("Figura2 -").is_none()
+    assert caption("Picture 2 - x").is_none()
+    assert caption("Figure 2 -").is_none()
+    assert caption("xFigure 2 - y").is_none()
+}
+
+test "ids match the original importer" {
+    let ids: Set<str> = Set.new()
+    assert new_id(mut ids, 1, "") == "az3hst"
+    assert new_id(mut ids, 2, "1,2") == "zue3jq"
+    assert new_id(mut ids, 3, "a1b2") == "gat2zu"
+    assert new_id(mut ids, 4, "1,2") == "2shca9"
+    let taken: Set<str> = Set.new()
+    taken.insert("az3hst")
+    assert new_id(mut taken, 1, "") == "e4nvwm"
+}
+
+test "assets are content addressed" {
+    let assets: Vec<Asset> = []
+    let seen: Set<str> = Set.new()
+    let a = add_asset(mut assets, mut seen, [104, 101, 108, 108, 111], "png")
+    let b = add_asset(mut assets, mut seen, [104, 101, 108, 108, 111], "png")
+    assert a == "assets/2cf24dba5fb0a30e.png"
+    assert a == b
+    assert assets.len() == 1
+}
+
+test "small string helpers" {
+    assert strip_attr_line("{.center}\nHi") == "Hi"
+    assert strip_attr_line("{.center} Hi") == "{.center} Hi"
+    assert strip_attr_line("{a\nb}\nHi") == "{a\nb}\nHi"
+    assert decode_b64("aGVs\n bG8=").len() == 5
+    let parts = split_runs("a   b  c", 3)
+    assert parts.len() == 2 && parts[0] == "a" && parts[1] == "b  c"
+    assert expand_fields("x &[PAGENUM] &[NOPE] y") == "x {page} &[NOPE] y"
+    assert margin_mm(100) == "19mm"
+    assert paper_mm(827) == "210.1mm"
+}
+
+const NS_OPEN: str = "<regions xmlns=\"http://smath.info/schemas/worksheet/1.0\">"
+
+priv fn imported(body: str) -> Imported fails { SmathError } {
+    convert("$NS_OPEN$body</regions>", "")?
+}
+
+priv fn regions_of(out: Imported) -> std.json.Value fails { std.json.Bad, std.NotFound } {
+    let doc = std.json.Value.parse(out.document_json)?
+    doc.get("regions")?
+}
+
+priv fn member(list: std.json.Value, i: u64, key: str) -> str {
+    let found = list.at_view(i)
+    let .Some(r) = found else { return "<none>" }
+    let value = r.get_view(key)
+    let .Some(v) = value else { return "<none>" }
+    v.as_str() ?? std.json.Value.encode(v)
+}
+
+priv fn math_el(tokens: str) -> str {
+    "<region left=\"9\" top=\"9\" width=\"100\" height=\"20\"><math><input>$tokens</input></math></region>"
+}
+
+priv fn operand_el(text: str) -> str { "<e type=\"operand\">$text</e>" }
+
+test "an option list defines its variable" {
+    let out = imported("<region id=\"a\" left=\"9\" top=\"9\" width=\"100\" height=\"60\"><radiobuttonlist input=\"Categoria\" selected=\"2\" output=\"Default\" outputColumn=\"2\"><ul><li>\"1770\"</li><li>\"1960\"</li><li>\"Classe\\0020\\6x19\"</li></ul><input><e type=\"operand\">Categoria</e></input></radiobuttonlist></region><region id=\"b\" left=\"9\" top=\"99\" width=\"100\" height=\"60\"><radiobuttonlist input=\"Tabela\" selected=\"3\" output=\"Element\" outputColumn=\"2\"><ul><li>\"a\"</li></ul><input><e type=\"operand\">valor</e></input></radiobuttonlist></region>")?
+    let list = regions_of(out)?
+    assert member(list, 0, "kind") == "math"
+    assert member(list, 0, "expr") == "Categoria := 2"
+    assert member(list, 0, "note") == "- 1 = 1770\n- *2 = 1960* ✓\n- 3 = Classe 6x19"
+    assert member(list, 1, "expr") == "valor := Tabela[3, 2]"
+    assert out.warnings.is_empty()
+}
+
+test "a math region that cannot be read becomes legacy with a warning" {
+    let out = imported(math_el("<e type=\"operand\">a</e><e type=\"operator\" args=\"2\">+</e>"))?
+    let list = regions_of(out)?
+    assert list.len() == 1
+    assert member(list, 0, "kind") == "legacy"
+    assert out.warnings.len() == 1
+    assert out.assets.len() == 1
+}
+
+test "line blocks keep their last statement, ≈ is an equality test" {
+    let out = imported(math_el("<e type=\"operand\">a</e><e type=\"operand\">1</e><e type=\"operator\" args=\"2\">≡</e><e type=\"operand\">a</e><e type=\"operand\">2</e><e type=\"operand\">1</e><e type=\"function\" args=\"4\">line</e>"))?
+    assert member(regions_of(out)?, 0, "expr") == "block(a == 1, a)"
+}
+
+test "an animated plot, and a plot sweeping the free x" {
+    let out = imported("<region id=\"p\" left=\"9\" top=\"9\" width=\"227\" height=\"219\"><plot type=\"2d\" render=\"lines\" grid=\"false\" axes=\"false\" scale_x=\"2.5\" scale_y=\"2.5\" animate=\"step\" frameRate=\"20\"><input><e type=\"operand\">path</e><e type=\"operand\">t</e><e type=\"function\" args=\"2\">f</e></input></plot></region>")?
+    let list = regions_of(out)?
+    assert member(list, 0, "aspect") == "equal"
+    assert member(list, 0, "animate").contains("\"var\":\"t\",\"over\":\"step\"")
+    assert member(list, 0, "axes").contains("\"visible\":false")
+    let swept = imported("<region id=\"p\" left=\"9\" top=\"9\" width=\"350\" height=\"200\"><plot type=\"2d\" render=\"lines\" scale_x=\"1\" scale_y=\"2\" transpose_x=\"60\" transpose_y=\"0\"><input><e type=\"operand\">x</e><e type=\"operand\">0</e><e type=\"function\" args=\"2\">H</e></input></plot></region>")?
+    let plots = regions_of(swept)?
+    assert member(plots, 0, "series").contains("\"range\":\"-19.583..9.583\"")
+    assert member(plots, 0, "axes").contains("-16.667")
+    let surface = imported("<region left=\"9\" top=\"9\" width=\"300\" height=\"300\"><plot type=\"3d\"><input><e type=\"operand\">M</e></input></plot></region>")?
+    assert member(regions_of(surface)?, 0, "series") == "[{\"surface\":\"M\"}]"
+}
+
+test "hidden input data is result only" {
+    let body = "<region left=\"9\" top=\"9\" width=\"100\" height=\"20\" showInputData=\"false\"><math decimalPlaces=\"2\"><input><e type=\"operand\">a</e></input><result action=\"numeric\"><e type=\"operand\">2</e></result></math></region>"
+    let out = imported(body)?
+    assert member(regions_of(out)?, 0, "display") == "{\"decimals\":2,\"mode\":\"result\"}"
+    assert out.results.len() == 1 && out.results[0].text == "2"
+}
+
+test "a picture's kind comes from its bytes" {
+    let out = imported("<region left=\"9\" top=\"9\" width=\"40\" height=\"30\"><picture><raw format=\"x-png\">iVBORw0KGgp4eHh4eHh4eA==</raw></picture></region><region left=\"9\" top=\"60\" width=\"40\" height=\"30\"><picture><raw format=\"jpeg\">/9j/4AAAAAAAAAAAAAA=</raw></picture></region>")?
+    assert out.warnings.is_empty()
+    assert out.assets.len() == 2
+    assert out.assets[0].path.ends_with(".png")
+    assert out.assets[1].path.ends_with(".jpg")
+    let bad = imported("<region left=\"9\" top=\"9\" width=\"40\" height=\"30\"><picture><raw format=\"bmp\">Qk0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</raw></picture></region><region left=\"9\" top=\"60\" width=\"40\" height=\"30\"><picture><raw format=\"weird\">bm90IGFuIGltYWdl</raw></picture></region>")?
+    let list = regions_of(bad)?
+    assert member(list, 0, "kind") == "legacy" && member(list, 1, "kind") == "legacy"
+    assert bad.warnings.len() == 2
+}
+
+test "nested areas stop at the region depth limit" {
+    let body: str = ""
+    for _ in 0..30 { body.push("<region left=\"0\" top=\"0\"><area/>") }
+    for _ in 0..30 { body.push("</region>") }
+    let out = imported(body)?
+    assert out.warnings.len() == 1
+    assert out.warnings[0].contains("nested too deeply")
+}
+
+test "extreme attribute values saturate" {
+    let min = "-9223372036854775808"
+    let max = "9223372036854775807"
+    let out = imported("<region left=\"$min\" top=\"$min\"><area><title>t</title></area><region left=\"0\" top=\"$max\"><area terminator=\"true\"/></region></region><region left=\"$max\" top=\"$min\"><text><regions><region left=\"$min\" top=\"$max\"><math><input><e type=\"operand\">1</e></input></math></region></regions></text></region>")?
+    assert out.document_json.contains("\"height\":$max")
+}
+
+priv fn failure_of(xml: str) -> str {
+    try {
+        let _ = convert(xml, "x.sm")?
+    } catch {
+        SmathError { message } => return message
+    }
+    ""
+}
+
+test "malformed worksheets are refused" {
+    assert failure_of("").starts_with("not a readable SMath worksheet")
+    assert failure_of("not xml").starts_with("not a readable SMath worksheet")
+    assert failure_of("\u{feff}").starts_with("not a readable SMath worksheet")
+    assert failure_of("</regions>").starts_with("not a readable SMath worksheet")
+    assert failure_of("<regions><a></b></regions>").starts_with("not a readable SMath worksheet")
+    assert failure_of("<regions>&nbsp;</regions>").starts_with("not a readable SMath worksheet")
+    assert failure_of("<!DOCTYPE a><regions/>").starts_with("not a readable SMath worksheet")
+    let deep: str = ""
+    for _ in 0..100000 { deep.push("<a>") }
+    assert failure_of(deep).contains("nested more than 64")
+    assert failure_of("\u{feff}<regions/>") == ""
+}
+
+test "the file name is recorded" {
+    let out = convert("<regions/>", "Beam.sm")?
+    assert out.document_json.contains("\"file\":\"Beam.sm\"")
+}
+
+const SAMPLE: str = "<?xml version=\"1.0\"?><worksheet xmlns=\"http://smath.info/schemas/worksheet/1.0\"><settings><metadata lang=\"por\"><title>Viga &amp; é</title></metadata><pageModel><paper id=\"1\"/><header>a    &amp;[DATE]</header></pageModel></settings><regions><region left=\"9\" top=\"9\" width=\"300\" height=\"40\"><text lang=\"eng\"><content><p style=\"font-weight:bold\">1. Loads</p><regions><region id=\"7\" left=\"5\" top=\"5\"><math><input><e type=\"operand\">x</e></input><result><e type=\"operand\">9</e></result></math></region></regions></content></text></region><region left=\"9\" top=\"60\" width=\"100\" height=\"30\"><area><title><p>T</p></title></area><region left=\"0\" top=\"70\"><math><input><e type=\"operand\">v</e><e type=\"operand\">2</e><e type=\"function\" args=\"2\">el</e></input></math></region></region><region left=\"9\" top=\"200\" width=\"300\" height=\"100\"><plot><input><e type=\"operand\">x</e></input></plot></region></regions></worksheet>"
+
+priv fn xorshift(x: u64) -> u64 {
+    let a = x ^ (x << 13)
+    let b = a ^ (a >> 7)
+    b ^ (b << 17)
+}
+
+test "prefixes and mutations of a worksheet never trap" {
+    let n = SAMPLE.len()
+    for i in 0..=64u64 {
+        let cut = SAMPLE.floor_char_boundary(n * i / 64)
+        let head: view str = SAMPLE[0..cut]
+        let _ = failure_of(head.to_owned())
+    }
+    let swaps: Vec<str> = ["<", ">", "\"", "&", "=", "/", "0", " ", "-", "9"]
+    let seed: u64 = 0xcbf29ce484222325
+    for _ in 0..600 {
+        seed = xorshift(seed)
+        let at = SAMPLE.floor_char_boundary((seed >> 8) % n)
+        let span = 1 + (seed >> 40) % 32
+        let end = SAMPLE.floor_char_boundary(if at + span < n { at + span } else { n })
+        let head: view str = SAMPLE[0..at]
+        let input: str = head.to_owned()
+        if seed % 2 == 0 { input.push(swaps[(seed >> 20) % 10].clone()) }
+        let tail_from = if seed % 2 == 0 { SAMPLE.floor_char_boundary(if at + 4 < n { at + 1 } else { n }) } else { end }
+        let tail: view str = SAMPLE[tail_from..n]
+        input.push(tail)
+        let _ = failure_of(input)
+    }
+}

@@ -68,7 +68,7 @@ pub fn as_scalar(v: quire.eval.Value, what: str) -> f64 fails { quire.eval.EvalE
 pub fn as_int(v: quire.eval.Value, what: str) -> i64 fails { quire.eval.EvalError } {
     let x = as_scalar(v, what)?
     if x != x || std.f64.fract(x) != 0.0 || x > 1.0e15 || x < -1.0e15 {
-        fail err("$what must be a whole number, got $x")
+        fail err("$what must be a whole number, got ${quire.eval.builtins.num_text(x)}")
     }
     x.to_i64()
 }
@@ -168,7 +168,7 @@ pub fn pow(x: quire.eval.Quantity, y: quire.eval.Quantity) -> quire.eval.Quantit
     let dim = quire.units.Dim {}
     if !x.dim.is_none() {
         let .Some(r) = quire.units.Rational.approx(y.v) else {
-            fail err("cannot raise ${describe_dim(x.dim)} to the power ${y.v}")
+            fail err("cannot raise ${describe_dim(x.dim)} to the power ${quire.eval.builtins.num_text(y.v)}")
         }
         dim = dim_pow_r(x.dim, r)?
     }
@@ -224,8 +224,6 @@ priv fn num_op(op: quire.ast.BinaryOp, a: quire.eval.Quantity, b: quire.eval.Qua
     }
 }
 
-priv fn symbolic_missing() -> quire.eval.EvalError { err("formulas with symbols are not ported yet") }
-
 /// Every element of `m` with `y`, on the left of the operator when `left`.
 priv fn map_with(op: quire.ast.BinaryOp, m: quire.eval.Matrix, y: quire.eval.Value, left: bool) -> quire.eval.Value fails { quire.eval.EvalError } {
     let data: Vec<quire.eval.Value> = Vec.with_capacity(m.data.len())
@@ -244,7 +242,7 @@ pub fn arith(op0: quire.ast.BinaryOp, a: quire.eval.Value, b: quire.eval.Value) 
                 if op == .Mul || op == .Add || op == .Sub { return map_with(op, m, a, false)? }
                 fail err("'${symbol(op)}' is not defined for a number and a matrix")
             },
-            .Sym(_) => fail symbolic_missing(),
+            .Sym(_) => quire.eval.symbolic.arith_sym(op, a, b)?,
             .Str(_) => fail err("'${symbol(op)}' cannot combine ${kind(a)} and ${kind(b)}"),
         },
         .Matrix(m) => match b {
@@ -277,7 +275,7 @@ pub fn arith(op0: quire.ast.BinaryOp, a: quire.eval.Value, b: quire.eval.Value) 
                 if op != .Pow { return map_with(op, m, a, false)? }
                 fail err("'${symbol(op)}' cannot combine ${kind(a)} and ${kind(b)}")
             },
-            .Num(_) | .Sym(_) => fail symbolic_missing(),
+            .Num(_) | .Sym(_) => quire.eval.symbolic.arith_sym(op, a, b)?,
             .Str(_) => fail err("'${symbol(op)}' cannot combine ${kind(a)} and ${kind(b)}"),
         },
         .Str(_) => fail err("'${symbol(op)}' cannot combine ${kind(a)} and ${kind(b)}"),
@@ -292,7 +290,7 @@ pub fn negate(v: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalEr
             for e in m.data { data.push(negate(e)?) }
             .Matrix(quire.eval.Matrix { rows: m.rows, cols: m.cols, data })
         },
-        .Sym(_) => fail symbolic_missing(),
+        .Sym(_) => quire.eval.symbolic.arith_sym(.Mul, quire.eval.Value.num(-1.0), v)?,
         .Str(_) => fail err("cannot negate a string"),
     }
 }
@@ -512,12 +510,35 @@ priv fn check_conditioning(a: [f64], inv: [f64], n: u64) fails { quire.eval.Eval
 
 pub fn det(m: quire.eval.Matrix) -> quire.eval.Value fails { quire.eval.EvalError } {
     for v in m.data {
-        if v is .Sym(_) { fail symbolic_missing() }
+        if v is .Sym(_) { return det_by_cofactors(m)? }
     }
     let r = lu(m, false)?
     if m.rows > 2_000_000_000 { fail err("the matrix is too large") }
     if !std.f64.is_finite(r.det) { fail err("this determinant is too large: results go up to $LIMIT") }
     .Num(quire.eval.Quantity { v: r.det, dim: dim_pow(r.dim, m.rows.to_i64().to_i32())? })
+}
+
+/// The determinant of a matrix holding formulas, by expansion along the first row.
+priv fn det_by_cofactors(m: quire.eval.Matrix) -> quire.eval.Value fails { quire.eval.EvalError } {
+    if m.rows != m.cols { fail err("the matrix must be square, but is ${m.rows}×${m.cols}") }
+    let n = m.rows
+    if n > 6 { fail err("a determinant of a $n×$n matrix with formulas is too large") }
+    if n == 0 { return quire.eval.Value.num(1.0) }
+    if n == 1 { return m.data[0].clone() }
+    let acc = quire.eval.Value.num(0.0)
+    for j in 0..n {
+        let rest: Vec<quire.eval.Value> = []
+        for r in 1..n {
+            for c in 0..n {
+                if c != j { rest.push(m.data[r * n + c].clone()) }
+            }
+        }
+        let minor = quire.eval.Matrix { rows: n - 1, cols: n - 1, data: rest }
+        let sub = det_by_cofactors(minor)?
+        let term = arith(.Mul, m.data[j], sub)?
+        acc = arith(if j % 2 == 0 { quire.ast.BinaryOp.Add } else { quire.ast.BinaryOp.Sub }, acc, term)?
+    }
+    acc
 }
 
 pub fn inverse(m: quire.eval.Matrix) -> quire.eval.Value fails { quire.eval.EvalError } {

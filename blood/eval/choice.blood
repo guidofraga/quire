@@ -1,0 +1,58 @@
+/// Choice regions (docs/02-file-format.md §4.12): a variable the reader picks from a list, either
+/// written out or the rows of a matrix defined above it.
+namespace quire.eval
+
+pub struct ChoiceRow { row: u64, key: str, label: str, cells: Vec<str> = [] }
+
+pub struct ChoiceTable { rows: Vec<ChoiceRow>, titles: Vec<str> }
+
+priv fn ch_shown(v: Value, settings: DisplaySettings, units: quire.units.Registry) -> str {
+    let none: Vec<WorkingUnit> = []
+    format_value(v, DisplaySpec {}, settings, units, none) catch { EvalError { .. } => "" }
+}
+
+/// Linear syntax as a reader would write it: `12 'mm` -> `12 mm`, `"S235"` -> `S235`.
+pub fn plain_text(text: str) -> str {
+    try {
+        let e = quire.ast.parse(text)?
+        if e is .Str(s) { return s.clone() }
+    } catch { quire.ast.ParseError { .. } => {} }
+    std.text.trim(std.text.replace(text, "'", ""))
+}
+
+/// The text a value is kept by: a string as it is, anything else as shown, units unquoted.
+priv fn ch_key(v: Value, settings: DisplaySettings, units: quire.units.Registry) -> str {
+    match v {
+        .Str(s) => s.clone(),
+        other => plain_text(ch_shown(other, settings, units)),
+    }
+}
+
+/// The options of a matrix: one per row (after the header), the key from `column` (0-based).
+pub fn table_options(m: Matrix, column: u64, header: bool, settings: DisplaySettings, units: quire.units.Registry) -> ChoiceTable {
+    let first: u64 = if header && m.rows > 1 { 1 } else { 0 }
+    let titles: Vec<str> = []
+    if first == 1 {
+        for c in 0..m.cols { titles.push(plain_text(ch_shown(m.data[c], settings, units))) }
+    }
+    let rows: Vec<ChoiceRow> = []
+    for r in first..m.rows {
+        let cell = r * m.cols + column
+        let key = ch_key(m.data[cell], settings, units)
+        // a blank row ends many tables
+        if std.text.trim(key) == "" { continue }
+        let cells: Vec<str> = []
+        for c in 0..m.cols { cells.push(ch_shown(m.data[r * m.cols + c], settings, units)) }
+        rows.push(ChoiceRow { row: r, key, label: ch_shown(m.data[cell], settings, units), cells })
+    }
+    ChoiceTable { rows, titles }
+}
+
+/// Row `r` of a matrix as the choice's value: a column vector, or the element itself when the
+/// matrix has one column.
+pub fn row_value(m: Matrix, r: u64) -> Value {
+    if m.cols == 1 { return m.data[r].clone() }
+    let row: Vec<Value> = []
+    for c in 0..m.cols { row.push(m.data[r * m.cols + c].clone()) }
+    .Matrix(Matrix.column(row))
+}
