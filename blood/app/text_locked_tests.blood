@@ -12,29 +12,77 @@ test "tables, code, footnotes and pictures are locked, the rest is edited" {
         assert !lk_inside(spans, at)
         if type_at(LK_SOURCE, at, "z") is .Some(next) { assert lk_keeps(LK_SOURCE, next) }
     }
-    // a text that is nothing but a table is edited as source
-    assert !edits_in_place("| a |\n|---|")
+    // a text that is nothing but a table opens as shown too
+    assert edits_in_place("| a |\n|---|")
     // an escaped one is only words
     assert locked_spans("a \\[^ b").len() == 0
 }
 
-test "typing beside a locked block stores it byte for byte" {
+const LK_TABLE: str = "| a  |\n|----|"
+
+/// A text being edited: a paragraph, a table and a paragraph, the caret at its end.
+fn lk_editing() -> State {
     let s = State.new()
-    let source = "Before.\n\n| a  |\n|----|"
-    s.show_document(parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"t\",\"kind\":\"text\",\"at\":[40,60],\"text\":\"Before.\\n\\n| a  |\\n|----|\"}]}") ?? empty_document(), "")
-    s.editing = .Some(Editing { id: "t", kind: .Text, lines: ["Before.", "", "| a  |", "|----|"].to_vec(), line: 0 })
+    s.show_document(parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"t\",\"kind\":\"text\",\"at\":[40,60],\"text\":\"x\"}]}") ?? empty_document(), "")
+    s.editing = .Some(Editing { id: "t", kind: .Text, lines: ["Before.", "", "| a  |", "|----|", "", "After."].to_vec(), line: 0 })
+    s
+}
+
+fn lk_send(mut s: State, op: TextOp) {
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
-    // at the end of the table: a paragraph of its own
-    tx_update(mut s, .Typed("x"), mut cmds)
-    assert tx_source_of(s) == "${source}\n\nx"
-    // joining it to the table is refused
-    tx_update(mut s, .Back, mut cmds)
-    tx_update(mut s, .Back, mut cmds)
-    assert tx_source_of(s).starts_with("${source}")
-    // so is taking everything
-    tx_update(mut s, .All, mut cmds)
-    tx_update(mut s, .Back, mut cmds)
-    assert tx_source_of(s).contains("| a  |\n|----|")
+    tx_update(mut s, op, mut cmds)
+}
+
+test "a locked block is selected, removed with Backspace and Delete, and undone byte for byte" {
+    let whole: str = "Before.\n\n${LK_TABLE}\n\nAfter."
+    let s = lk_editing()
+    lk_send(mut s, .Block { from: 9, to: 9 + LK_TABLE.len() })
+    lk_send(mut s, .Back)
+    assert tx_source_of(s) == "Before.\n\nAfter."
+    lk_send(mut s, .Undo)
+    assert tx_source_of(s) == whole
+    // right before the paragraph after it, and right after the one before it
+    lk_send(mut s, .Put { at: whole.len() - 6, keep: false })
+    lk_send(mut s, .Back)
+    assert tx_source_of(s) == "Before.\n\nAfter."
+    lk_send(mut s, .Undo)
+    lk_send(mut s, .Put { at: 7, keep: false })
+    lk_send(mut s, .Del)
+    assert tx_source_of(s) == "Before.\n\nAfter."
+    lk_send(mut s, .Undo)
+    assert tx_source_of(s) == whole
+    // everything, then Delete
+    lk_send(mut s, .All)
+    lk_send(mut s, .Del)
+    assert tx_source_of(s) == ""
+    lk_send(mut s, .Undo)
+    assert tx_source_of(s) == whole
+}
+
+test "typing over a selection holding a locked block replaces it" {
+    let s = lk_editing()
+    lk_send(mut s, .Block { from: 9, to: 9 + LK_TABLE.len() })
+    lk_send(mut s, .Typed("n"))
+    assert tx_source_of(s) == "Before.\n\nn\n\nAfter."
+}
+
+test "a locked block is cut and pasted byte for byte" {
+    let s = lk_editing()
+    lk_send(mut s, .Block { from: 9, to: 9 + LK_TABLE.len() })
+    lk_send(mut s, .Cut)
+    assert tx_source_of(s) == "Before.\n\nAfter."
+    let text = s.act.rich_plain.clone()
+    lk_send(mut s, .Put { at: tx_source_of(s).len(), keep: false })
+    tc_paste(mut s, text)
+    assert tx_source_of(s) == "Before.\n\nAfter.\n\n${LK_TABLE}"
+}
+
+test "a format over everything leaves the locked block and changes the rest" {
+    let s = lk_editing()
+    lk_send(mut s, .All)
+    let _ = lk_format(mut s) { line, a, b => toggle_format(line, a, b, "bold").0.clone() }
+    assert tx_source_of(s) == "*Before.*\n\n${LK_TABLE}\n\n*After.*"
+    assert lk_aligned("Before.\n\n${LK_TABLE}", 0, 9 + LK_TABLE.len(), "center") == "{.center}\nBefore.\n\n${LK_TABLE}"
 }
 
 fn tx_source_of(s: State) -> str {

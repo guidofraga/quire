@@ -93,3 +93,182 @@ pub fn lk_seen(source: str) -> Vec<(u64, u64)> {
     }
     out
 }
+
+// A locked block is one thing that can be selected, removed, copied and put back, never changed
+// (`atom: true, selectable: true`): a selection is around it or away from it.
+
+/// The locked blocks wholly inside `lo..hi`.
+pub fn lk_covered(source: str, lo: u64, hi: u64) -> Vec<Locked> {
+    let out: Vec<Locked> = []
+    for l in locked_spans(source) { if hi > lo && l.from >= lo && l.to <= hi { out.push(l) } }
+    out
+}
+
+fn lk_head(s: str) -> str {
+    let n = s.len()
+    while n > 0 && s.byte(n - 1) == '\n' { n -= 1 }
+    "${s[..n]}"
+}
+
+fn lk_tail(s: str) -> str {
+    let n: u64 = 0
+    while n < s.len() && s.byte(n) == '\n' { n += 1 }
+    "${s[n..]}"
+}
+
+/// `source` without `lo..hi`, locked blocks in it whole, and where the caret goes.
+pub fn lk_cut(source: str, lo: u64, hi: u64) -> (str, u64) {
+    let gone = lk_covered(source, lo, hi)
+    if gone.len() == 0 { return tx_cut(source, lo, hi) }
+    let a = gone[0].from
+    let b = gone[gone.len() - 1].to
+    let head = lk_head("${source[..a]}")
+    let tail = lk_tail("${source[b..]}")
+    let next_at = source.len() - tail.len()
+    if lo < head.len() { head = lk_head(tx_cut(head, lo, head.len()).0) }
+    if hi > next_at { tail = lk_tail(tx_cut(tail, 0, hi - next_at).0) }
+    // text taken on both sides: what is left of the two paragraphs is one
+    let glue: str = if head == "" || tail == "" || (lo < a && hi > b) { "" } else { "\n\n" }
+    let caret = head.len() + glue.len()
+    ("$head$glue$tail", caret)
+}
+
+/// `source` with `piece` as a paragraph of its own at `at`, or after the line `at` stands in.
+pub fn lk_own(source: str, at: u64, piece: str) -> (str, u64) {
+    let here = at
+    if here > 0 && source.byte(here - 1) != '\n' { while here < source.len() && source.byte(here) != '\n' { here += 1 } }
+    let head = lk_head("${source[..here]}")
+    let tail = lk_tail("${source[here..]}")
+    let before: str = if head == "" { "" } else { "\n\n" }
+    let after: str = if tail == "" { "" } else { "\n\n" }
+    let caret = head.len() + before.len() + piece.len()
+    ("$head$before$piece$after$tail", caret)
+}
+
+/// Whether `next` holds exactly the locked blocks of `old` but the `gone` ones.
+pub fn lk_after(old: str, next: str, gone: Vec<Locked>) -> bool {
+    let left: Vec<str> = []
+    for l in locked_spans(old) {
+        let went = false
+        for g in gone { if g.from == l.from { went = true } }
+        if !went { left.push("${old[l.from..l.to]}") }
+    }
+    let now: Vec<str> = []
+    for l in locked_spans(next) { now.push("${next[l.from..l.to]}") }
+    left == now
+}
+
+fn lk_newlines(s: str, from: u64, to: u64) -> bool {
+    for i in from..to { if s.byte(i) != '\n' { return false } }
+    true
+}
+
+/// The locked block just before the caret (Backspace) or after it (Delete).
+pub fn lk_beside(source: str, at: u64, before: bool) -> Option<Locked> {
+    for l in locked_spans(source) {
+        if before && l.to <= at && lk_newlines(source, l.to, at) && (at == l.to || source.byte(at - 1) == '\n') { return .Some(l) }
+        if !before && l.from >= at && lk_newlines(source, at, l.from) && (at == l.from || source.byte(at) == '\n') { return .Some(l) }
+    }
+    .None
+}
+
+/// Backspace or Delete beside a locked block, as ProseMirror does: from an empty line, the line
+/// goes and the block is selected; from a line with words, the block goes. `(source, from, at)`.
+pub fn lk_key(source: str, at: u64, before: bool) -> Option<(str, u64, u64)> {
+    let .Some(l) = lk_beside(source, at, before) else { return .None }
+    if (before && at == l.to) || (!before && at == l.from) { return .Some(("${source[..]}", l.from, l.to)) }
+    let empty = (at == 0 || source.byte(at - 1) == '\n') && (at == source.len() || source.byte(at) == '\n')
+    if !empty {
+        let (next, caret) = lk_cut(source, l.from, l.to)
+        return .Some((move next, caret, caret))
+    }
+    if before {
+        let rest = lk_tail("${source[at..]}")
+        let glue: str = if rest == "" { "" } else { "\n\n" }
+        return .Some(("${source[..l.to]}$glue$rest", l.from, l.to))
+    }
+    let head = lk_head("${source[..at]}")
+    let glue: str = if head == "" { "" } else { "\n\n" }
+    let from = head.len() + glue.len()
+    .Some(("$head$glue${source[l.from..]}", from, from + l.to - l.from))
+}
+
+/// The parts of the lines a format change reaches, in a text with locked blocks: what is
+/// selected of each line that is not locked, or the caret's line. `(line start, from, to)`.
+pub fn lk_lines(source: str, lo: u64, hi: u64) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    let spans = locked_spans(source)
+    let start: u64 = 0
+    for line in source.split("\n") {
+        let end = start + line.len()
+        let held = false
+        for l in spans { if start >= l.from && start < l.to { held = true } }
+        let a = start + list_marker("${line[..]}").0.len()
+        let b = end
+        if hi > lo { a = std.num.max<u64>(a, lo); b = std.num.min<u64>(b, hi) }
+        let here = if hi > lo { b > a } else { lo >= start && lo <= end }
+        if here && !held && "${line.trim()}" != "" && !wa_attr_line("${line[..]}") { out.push((start, a - start, b - start)) }
+        start = end + 1
+    }
+    out
+}
+
+/// A format or style change in a text being edited that has locked blocks: it is made to the
+/// rest, line by line. `false` for a text without them.
+pub fn lk_format(mut s: State, change: |str, u64, u64| -> str) -> bool {
+    let .Some(ed) = s.editing else { return false }
+    if !(ed.kind is .Text) { return false }
+    let source = tx_source(ed.lines)
+    if locked_spans(source).len() == 0 || !edits_in_place(source) { return false }
+    let (from, at) = tx_carets(s, ed.id, source)
+    let lines = lk_lines(source, std.num.min<u64>(from, at), std.num.max<u64>(from, at))
+    let next: str = "${source[..]}"
+    for i in 0..lines.len() {
+        let (start, a, b) = lines[lines.len() - 1 - i]
+        let end = start
+        while end < next.len() && next.byte(end) != '\n' { end += 1 }
+        let made = change("${next[start..end]}", a, b)
+        next = "${next[..start]}$made${next[end..]}"
+    }
+    tx_replace(mut s, source, next)
+    true
+}
+
+/// The alignment line before each block the selection reaches, the locked ones apart.
+pub fn lk_aligned(source: str, lo: u64, hi: u64, how: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    let spans = locked_spans(source)
+    let parts = source.split("\n\n")
+    for i in 0..parts.len() {
+        let part: str = "${parts[i]}"
+        let end = at + part.len()
+        let held = false
+        for l in spans { if at < l.to && end > l.from { held = true } }
+        let reached = if hi > lo { at < hi && end > lo } else { lo >= at && lo <= end }
+        if reached && !held && "${part.trim()}" != "" {
+            if part.starts_with("{.") {
+                let cut = part.find("\n") ?? part.len()
+                part = if cut < part.len() { "${part[cut + 1..]}" } else { "" }
+            }
+            if how != "left" { part = "{.$how}\n$part" }
+        }
+        if i > 0 { out.push("\n\n") }
+        out.push(part)
+        at = end + 2
+    }
+    out
+}
+
+/// How tall the text's first `upto` bytes are drawn.
+fn lk_tall(c: quire.app.text_view.Context, id: str, column: f64, source: str, upto: u64) -> f64 {
+    let c2 = c.clone()
+    for i in 0..c2.sources.len() { if c2.sources[i].id == id { c2.sources[i].text = "${source[..upto]}" } }
+    quire.app.text_view.layout(c2, id, column).height
+}
+
+/// Where a block of the text stands in the drawn sheet: its top and bottom.
+pub fn lk_rect(c: quire.app.text_view.Context, id: str, column: f64, source: str, l: Locked) -> (f64, f64) {
+    let top = if l.from == 0 { 0.0 } else { lk_tall(c, id, column, source, l.from) }
+    (top, lk_tall(c, id, column, source, l.to))
+}

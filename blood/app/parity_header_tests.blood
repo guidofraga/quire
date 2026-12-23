@@ -178,3 +178,15 @@ test "header: the toolbar's picture is stored in the band, and removed from it" 
     assert s.doc.json.encode().contains("\"header\":{\"image\":{\"src\":\"logo.png\"}}")
     assert hf_tool(s.doc.json, true, .RemoveImage).encode().contains("\"page\":{}")
 }
+
+test "header: undo never leaves the caret inside a character or a field" {
+    assert hf_snap("ç", 1) == 0
+    assert hf_snap("a{page}", 3) == 1
+    let s = part_open("ç")
+    s.hf_message(.Key { key: .Char { ch: 'a' }, command: true }, 5000)
+    s.hf_message(.Text("ab"), 5000)
+    s.hf_message(.Key { key: .Left, command: false }, 5000)
+    s.hf_message(.Undo, 5000)
+    s.hf_message(.Text("!"), 9000)
+    assert part_header(s) == "!ç"
+}
