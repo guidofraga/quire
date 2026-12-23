@@ -1,0 +1,139 @@
+/// The structural math editor's model: a formula as a tree of rows and structures, kept in an
+/// arena. Ids are indices into `Doc.rows` and `Doc.nodes`; they stay the same across keys.
+namespace quire.mathedit
+
+@derive(Copy, Eq)
+pub enum Kind {
+    /// slots: numerator, denominator
+    Frac
+    /// a superscript; its base is what comes before it on the row
+    Sup
+    /// a name's literal subscript, `A.net`
+    Sub
+    /// brackets; `ghost` while the `)` hasn't been typed
+    Paren
+    /// `M[i, j]`
+    Index
+    /// cells row by row, `cols` wide
+    Matrix
+    Sqrt
+    /// slots: radicand, index
+    Root
+    Abs
+    /// sums, products, integrals, derivatives, limits: `name` and its arguments
+    Big
+    Str
+    Unit
+    Const
+    /// a `\name` shortcut being typed
+    Cmd
+    /// condition, value, ..., and the else's value last when the count is odd
+    If
+    Block
+    For
+    While
+}
+
+/// One visible thing on a row: a glyph (a letter, digit, operator, `?` or " "), or a structure.
+pub enum Atom {
+    /// `made`: put in by the editor, not typed (the `·` between two values).
+    G { s: str, made: bool }
+    /// Index into `Doc.nodes`.
+    N(u64)
+}
+
+pub struct Row {
+    atoms: Vec<Atom>
+    /// Opened by typing: an operator it can't hold, typed at its end, leaves it.
+    born: bool = false
+    /// Brackets typed around the whole slot that it doesn't draw.
+    kept: bool = false
+}
+
+pub struct Node {
+    kind: Kind
+    /// Row ids.
+    slots: Vec<u64>
+    ghost: bool = false
+    cols: u64 = 1
+    name: str = ""
+}
+
+/// What the line shows after its expression.
+@derive(Copy, Eq)
+pub enum Mode { Plain, Value, Symbolic }
+
+pub struct Doc {
+    rows: Vec<Row>
+    nodes: Vec<Node>
+    main: u64
+    /// After `=`: the unit to show the result in.
+    unit: u64
+    show: Mode
+}
+
+@derive(Copy, Eq)
+pub struct Pos { row: u64, i: u64 }
+
+/// A slice `[from, to)` of one row.
+@derive(Copy, Eq)
+pub struct Sel { row: u64, from: u64, to: u64 }
+
+@derive(Copy, Eq)
+pub enum Dir { Left, Right, Up, Down }
+
+/// What a key took away.
+pub enum Deleted {
+    Text(str)
+    Structure(Kind)
+    Line(u64)
+    /// "else" or "else if"
+    Branch(str)
+}
+
+/// What a key asks of the editor around the model.
+pub enum Effect {
+    Nothing
+    /// The caret would leave the formula that way.
+    Leave(Dir)
+    /// Run an app command (`\text`).
+    Command(str)
+    /// End the edit.
+    Finish
+    Deleted(Deleted)
+}
+
+pub enum Key {
+    /// A typed character (a whole `str` of one character; " " is Space).
+    Char(str)
+    Backspace
+    Delete
+    Left
+    Right
+    Up
+    Down
+    Home
+    End
+    Tab
+    Enter
+    WordLeft
+    WordRight
+}
+
+pub fn Doc.new() -> Doc {
+    Doc { rows: [Row { atoms: [] }, Row { atoms: [] }], nodes: [], main: 0, unit: 1, show: .Plain }
+}
+
+pub fn Doc.mk_row(mut d: Doc, move atoms: Vec<Atom>, born: bool, kept: bool) -> u64 {
+    d.rows.push(Row { atoms: atoms, born: born, kept: kept })
+    d.rows.len() - 1
+}
+
+pub fn Doc.mk_node(mut d: Doc, move n: Node) -> u64 {
+    d.nodes.push(n)
+    d.nodes.len() - 1
+}
+
+pub fn Doc.dup(d: Doc) -> Doc {
+    Doc { rows: d.rows.clone(), nodes: d.nodes.clone(), main: d.main, unit: d.unit, show: d.show }
+}

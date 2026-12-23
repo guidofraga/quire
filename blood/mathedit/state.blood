@@ -1,0 +1,16 @@
+namespace quire.mathedit
+
+/// The formula and the caret: what one key changes, and one undo step holds.
+pub struct State {
+    d: Doc
+    caret: Pos
+    anchor: Option<Pos> = .None
+}
+
+pub fn State.new() -> State {
+    State { d: Doc.new(), caret: Pos { row: 0, i: 0 } }
+}
+
+pub fn State.dup(s: State) -> State {
+    State { d: s.d.dup(), caret: s.caret, anchor: s.anchor }
+}
