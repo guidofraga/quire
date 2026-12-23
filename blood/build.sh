@@ -88,5 +88,8 @@ if [[ $what != app ]]; then
 fi
 if [[ $what != cli ]]; then
     blood build quire.app.main --release -o build/quire-app
+    # the text fonts travel with the program: build/ can be copied anywhere as it is
+    mkdir -p build/fonts
+    cp -- app/fonts/*.woff app/fonts/OFL.txt build/fonts/
     echo "built $build/quire-app"
 fi

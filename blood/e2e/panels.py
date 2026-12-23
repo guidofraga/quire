@@ -18,6 +18,7 @@ UNIT = (1070, 207)
 DECIMALS = (1200, 207)
 EXCLUDE = (1013, 285)
 PAGE = (300, 700)
+SWATCH = (1200, 237)
 MORE = (100, 184)
 RENAME = (123, 220)
 MORE_AFTER = (100, 184)
@@ -211,12 +212,34 @@ def panel_page_setup(s):
     """Page setup: the paper and a header text, saved."""
     p = s.write_doc("page.quire", [math(0, "a := 2", 40, 60)])
     s.start(p, "--show", "inspector-document")
-    s.click(1030, 353)
+    s.click(1040, 326)
     s.shot("open")
-    s.click(640, 169)
+    s.click(640, 157)
     s.shot("list")
-    s.click(640, 275)
+    s.click(640, 260)
     s.shot("letter")
+    fill(s, (456, 257), "15")
+    fill(s, (476, 307), "Acme")
+    s.shot("filled")
+    s.click(416, 389)
+    page = saved(s, p).get("page", {})
+    check(page.get("paper") == "Letter", "paper: %r" % page)
+    check(page.get("margins", {}).get("top") == "15mm", "margin: %r" % page)
+    check(page.get("header", {}).get("left") == "Acme", "header: %r" % page)
+
+
+@scenario
+def panel_colour(s):
+    """A series takes a colour picked from the swatch."""
+    p = s.write_doc("c.quire", [{"id": "p", "kind": "plot2d", "at": [40, 60], "series": [{"y": "x", "x": "x", "range": "0..1"}]}])
+    s.start(p, "--show", "inspector-plot2d")
+    s.shot("open")
+    s.click(*SWATCH)
+    s.shot("colours")
+    s.click(1176, 266)
+    s.shot("orange")
+    series = saved(s, p)["regions"][0]["series"][0]
+    check(series.get("style", {}).get("color") == "#d9622b", "colour: %r" % series)
 
 
 if __name__ == "__main__":
