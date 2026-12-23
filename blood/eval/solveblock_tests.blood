@@ -155,10 +155,10 @@ test "a poor guess says so" {
 
 test "minerr returns the best fit" {
     let given: Vec<str> = ["x + y == 3", "x - y == 1", "2*x + y == 7"]
-    let r = attempt([], ["x := 0", "y := 0"], given.clone(), "[x; y] := minerr(x, y)")
+    let r = attempt([], ["x := 0", "y := 0"], given, "[x; y] := minerr(x, y)")
     assert found(r, [18.0 / 7.0, 9.0 / 7.0])
     assert r.holds == [false, false, false]
-    assert attempt([], ["x := 0", "y := 0"], given.clone(), "[x; y] := find(x, y)").error.contains("minerr")
+    assert attempt([], ["x := 0", "y := 0"], given, "[x; y] := find(x, y)").error.contains("minerr")
 }
 
 test "an unmet plain constraint is off by a plain number" {

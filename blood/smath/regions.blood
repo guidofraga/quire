@@ -59,14 +59,8 @@ priv fn reading_order(a: Reg, b: Reg) -> Ordering {
 priv fn region_list(mut c: Converter, d: Dom, parent: u64, ox: i64, oy: i64) -> Vec<Reg> {
     let found: Vec<Reg> = []
     for r in xchildren(d, parent, "region") { region_el(mut c, d, r, ox, oy, mut found) }
-    let out: Vec<Reg> = []
-    while !found.is_empty() {
-        let next = found.pop() catch { std.NotFound { .. } => break }
-        let at: u64 = 0
-        while at < out.len() && reading_order(out[at], next) == .Less { at += 1 }
-        let _ = try out.insert(at, move next)
-    }
-    out
+    found.sort_by { a, b => reading_order(a, b) }
+    found
 }
 
 /// The output regions for one `<region>` element. Any failure inside becomes a warning and
@@ -778,7 +772,7 @@ priv fn attach_captions(mut c: Converter, mut regions: Vec<Reg>) {
         if strip_attr_line(source).contains("\n") { continue }
         let found = caption(plain(source))
         let .Some(cap) = found else { continue }
-        let want_table = cap.label.starts_with("tab")
+        let want_table = lower(cap.label).starts_with("tab")
         let ty = regions[at].y
         let best_gap: i64 = 61
         let best: Option<u64> = .None
