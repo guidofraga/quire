@@ -499,7 +499,7 @@ pub fn State.write_word(mut s: State, path: str, move pictures: Vec<quire.docx.A
     for name in quire.pdf.asset_names(s.doc) {
         if found.contains(name) {
             let bytes: Vec<u8> = (found.get(name) catch { std.NotFound { .. } => [] }).clone()
-            if svg_png(bytes.view_of()) is .Some(drawn) { bytes = drawn.clone() }
+            if picture_png(bytes.view_of()) is .Some(drawn) { bytes = drawn.clone() }
             assets.push(quire.docx.Asset { name: name.clone(), bytes: move bytes })
         }
     }
@@ -523,7 +523,7 @@ priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Fs } {
     let report = quire.service.report(s.doc)
     let assets = quire.pdf.read_assets(s.path, s.doc)
     for name in quire.pdf.asset_names(s.doc) {
-        if assets.lookup(name) is .Some(data) && svg_png(data.view_of()) is .Some(drawn) { assets.insert(name.clone(), drawn.clone()) }
+        if assets.lookup(name) is .Some(data) && pdf_picture_png(data.view_of()) is .Some(drawn) { assets.insert(name.clone(), drawn.clone()) }
     }
     try {
         let fonts = quire.pdf.bundled_fonts()?
