@@ -142,7 +142,7 @@ fn result_color(result: Option<quire.ast.Expr>) -> ui.Color {
 fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
     let size = px(s, MATH_SIZE.to_f64())
     let (asc, _) = baseline_of(item, size)
-    v.row("line", ui.Box { w: .Hug, gap: px(s, 6.0) }) { mut v =>
+    v.row("line", ui.Box { w: .Hug, gap: px(s, 14.0) }) { mut v =>
         if item.input is .Some(e) {
             math_part(mut v, "expr", e, size, asc, page_ink(), item)
         } else {
@@ -160,7 +160,7 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
             let (mark, ink) = if item.failed { ("✗ fails", error_ink()) } else { ("✓", ok_ink()) }
             word(mut v, "check", if item.used == "" { mark.clone() } else { "${mark} ${item.used}" }, px(s, 12.0), 2, ink, asc, 1.07)
         }
-        if item.note != "" { word(mut v, "note", item.note, px(s, 11.5), 0, page_muted(), asc, 1.07) }
+        if item.note != "" { word(mut v, "note", item.note, px(s, 13.3), 0, page_muted(), asc, 1.07) }
     }
     if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
 }
