@@ -188,6 +188,9 @@ pub struct State {
     no_guides: bool = false
     group: Vec<str> = []
     group_origin: Vec<(str, f64, f64)> = []
+    /// The regions the last arrow keys moved, while their undo step still takes more.
+    nudge: str = ""
+    nudge_round: u64 = 0
     band: Option<(f64, f64, f64, f64)> = .None
     panel: PanelState = PanelState {}
     dirty: bool = false
@@ -399,6 +402,7 @@ fn place(mut r: quire.doc.Region, x: f64, y: f64) {
 // History.
 
 pub fn State.checkpoint(mut s: State) {
+    s.nudge = ""
     s.undo.push(s.doc.clone())
     if s.undo.len() > UNDO_DEPTH { drop_oldest(mut s.undo) }
     s.redo = []
@@ -419,6 +423,9 @@ pub fn State.undo_step(mut s: State) {
         s.dirty = true
         s.editing = .None
         s.refresh()
+        s.nudge = ""
+        // nothing that is gone stays selected
+        if s.item_index(s.selected).is_none() { s.selected = "" }
     }
 }
 
@@ -429,6 +436,9 @@ pub fn State.redo_step(mut s: State) {
         s.dirty = true
         s.editing = .None
         s.refresh()
+        s.nudge = ""
+        // nothing that is gone stays selected
+        if s.item_index(s.selected).is_none() { s.selected = "" }
     }
 }
 
@@ -444,17 +454,17 @@ pub fn State.item_index(s: State, id: str) -> Option<u64> {
 pub fn State.move_selected(mut s: State, dx: f64, dy: f64) {
     let .Some(r) = find_region(s.doc, s.selected) else { return }
     s.checkpoint()
-    let x = r.x + dx
-    let y = r.y + dy
-    place(mut r, if x < 0.0 { 0.0 } else { x }, if y < 0.0 { 0.0 } else { y })
+    let top = s.top_room(r)
+    place(mut r, std.f64.max(r.x + dx, 0.0), std.f64.max(r.y + dy, 0.0 - top))
     let _ = replace_in(mut s.doc.regions, r)
     s.refresh()
+    s.regroup([s.selected.clone()])
 }
 
 pub fn State.delete_selected(mut s: State) {
     let .Some(at) = s.item_index(s.selected) else { return }
     s.checkpoint()
-    let _ = remove_in(mut s.doc.regions, s.selected)
+    s.remove_regions([s.selected.clone()])
     s.editing = .None
     s.refresh()
     s.selected = if s.items.len() == 0 { "" }
@@ -595,13 +605,13 @@ pub fn State.drag_region(mut s: State, id: str, dx: f64, dy: f64, done: bool) {
     }
     let .Some(r) = find_region(s.doc, id) else { return }
     let x = std.f64.max(origin.0 + std.f64.round(dx / STEP) * STEP, 0.0)
-    let y = std.f64.max(origin.1 + std.f64.round(dy / STEP) * STEP, 0.0)
+    let y = std.f64.max(origin.1 + std.f64.round(dy / STEP) * STEP, 0.0 - s.top_room(r))
     if x != r.x || y != r.y {
         place(mut r, x, y)
         let _ = replace_in(mut s.doc.regions, r)
         s.refresh()
     }
-    if done { s.drag = .None }
+    if done { s.drag = .None; s.regroup([id.clone()]) }
 }
 
 /// Starts an empty math line at document position (x, y) and edits it.
@@ -777,9 +787,12 @@ pub fn State.commit(mut s: State) {
         return
     }
     if edited_region(s.doc, ed) is .Some(r) {
-        s.checkpoint()
+        // a line just typed is one step with starting it
+        if !ed.fresh { s.checkpoint() }
+        let before = s.heights()
         let _ = replace_in(mut s.doc.regions, r)
         s.refresh()
+        s.push_grown(before)
     }
     // A math line left empty is no region.
     if ed.kind is .Line && ed.lines[0].trim() == "" {
@@ -1200,6 +1213,16 @@ pub fn State.refresh(mut s: State) {
         items[i].size = s.math_size
         if find_region(s.doc, items[i].id) is .Some(r) && r.json.get_view("style") is .Some(style) && style.get_view("size") is .Some(v) && v.as_f64() is .Some(pt) {
             items[i].size = (pt * css).to_f32()
+        }
+    }
+    // text wraps at what is left of the column; on the paper, what would run off is drawn pulled in
+    let column = s.geom.w - s.geom.left - s.geom.right
+    for i in 0..items.len() {
+        if items[i].kind == "text" && find_region(s.doc, items[i].id) is .Some(r) && member_num(r.json, "width").is_none() {
+            items[i].w = available_width(items[i].x, column, s.canvas)
+        }
+        if !s.canvas && items[i].kind != "area" && items[i].kind != "math" {
+            items[i].x = pull_on_paper(items[i].x, items[i].w, column, s.geom.right)
         }
     }
     items.sort_by({ a, b => reading_order(a, b) })

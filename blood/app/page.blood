@@ -34,7 +34,8 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                     v.on_drag({ ev =>
                         let x = (ev.start_x - ev.rect.x).to_f64() / s.zoom - g.left
                         let y = (ev.start_y - ev.rect.y).to_f64() / s.zoom - g.top + page.to_f64() * (g.h - g.top - g.bottom)
-                        paper_drag(ev, s.zoom, top, Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
+                        let at = place_at(g, false, 1, x + g.left, std.f64.max(0.0, y - page.to_f64() * (g.h - g.top - g.bottom)) + g.top)
+                        paper_drag(ev, s.zoom, top, Msg.PageClick { x: at.0, y: at.1 + page.to_f64() * (g.h - g.top - g.bottom) })
                     })
                 }
                 sheet_backgrounds(s, mut v, page)

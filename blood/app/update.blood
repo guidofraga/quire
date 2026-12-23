@@ -67,6 +67,7 @@ namespace quire.app
     /// The page view scrolled to page `n`: say so for a moment.
     PageHint(u64)
     PageHintOff(u64)
+    NudgeRest(u64)
     /// A choice control picked its option.
     Pick { id: str, key: str }
     /// Replace one region's whole JSON: one undo step.
@@ -422,7 +423,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.group = []
             s.selected = ""
         }
-        .Move { dx, dy } => s.move_selection(dx, dy)
+        .Move { dx, dy } => {
+            let round = s.nudge_selection(dx, dy)
+            cmds.after(std.time.millis(600), .NudgeRest(round))
+        }
+        .NudgeRest(round) => s.nudge_rested(round)
         .Next(forward) => {
             let n = s.items.len()
             if n > 0 {
