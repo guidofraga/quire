@@ -98,13 +98,16 @@ test "placeholders match across languages" {
 
 test "English plurals have one and other" {
     let i: u64 = 0
+    let plurals: u64 = 0
     while i < EN_MESSAGES.len() {
         let k = EN_MESSAGES[i]
         if k.ends_with("#one") {
             assert find_in(EN_MESSAGES, "${k[0..k.len() - 4]}#other").is_some()
+            plurals += 1
         }
         i += 2
     }
+    assert plurals == 32
 }
 
 test "plural categories are the language's" {
@@ -176,4 +179,17 @@ test "unit names are translated, else kept" {
     assert unit_name(.En, "inch") == "inch"
     assert unit_name(.PtBr, "no such unit") == "no such unit"
     assert quantity_name(.PtBr, "force") == "força"
+}
+
+test "engine messages match the TypeScript engine on the real catalogs" {
+    let i: u64 = 0
+    while i < ENGINE_EXPECT_ES.len() {
+        assert engine_message(.Es, ENGINE_EXPECT_ES[i]) == ENGINE_EXPECT_ES[i + 1]
+        i += 2
+    }
+    let j: u64 = 0
+    while j < ENGINE_EXPECT_PT_BR.len() {
+        assert engine_message(.PtBr, ENGINE_EXPECT_PT_BR[j]) == ENGINE_EXPECT_PT_BR[j + 1]
+        j += 2
+    }
 }

@@ -6,6 +6,7 @@ namespace quire.i18n
 // forms `key#one` and `key#other`; a language's own categories are `one` and `other` only.
 
 /// The interface's languages. Each has a table of its own; English is the fallback for all.
+@derive(Copy)
 pub enum Lang { En, PtBr, Es }
 
 /// A value put into a message's `{name}` placeholder. A number is written in the language's style
