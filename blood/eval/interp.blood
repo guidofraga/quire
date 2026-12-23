@@ -577,10 +577,13 @@ priv fn assign_local(env: Env, mut it: Interp, lhs: quire.ast.Expr, move v: Valu
             let .Ident(name) = base else { fail ierr("the indexed target must be a variable name") }
             let idx: Vec<i64> = []
             for i in at { idx.push(int_of(env, mut it, i, "an index")?) }
+            // refuse a bad target before the matrix is taken out, so a failure leaves it as it was
+            let _ = target_of(idx)?
             // a matrix of this frame is changed where it is; one from outside is copied once
             let current: Option<Value> = .None
             if local_at(it, name) is .Some(i) {
                 let t = it.frames.len() - 1
+                check_growth(it.frames[t].vals[i], target_of(idx)?)?
                 match move std.mem.replace(mut it.frames[t].vals[i], Binding.Removed) {
                     .Val(old) => { current = .Some(move old) },
                     other => { it.frames[t].vals[i] = move other },
@@ -597,8 +600,20 @@ priv fn assign_local(env: Env, mut it: Interp, lhs: quire.ast.Expr, move v: Valu
     }
 }
 
-/// `v[i] := x` / `M[i, j] := x`, growing the matrix (filled with 0) as needed.
-pub fn set_element(move current: Option<Value>, idx: [i64], move v: Value) -> Value fails { EvalError } {
+priv struct Target { r: u64, c: u64 }
+
+priv fn check_growth(b: Binding, t: Target) fails { EvalError } {
+    let rows: u64 = 1
+    let cols: u64 = 1
+    if b is .Val(v) && v is .Matrix(m) {
+        rows = m.rows
+        cols = m.cols
+    }
+    if t.r <= rows && t.c <= cols { return }
+    quire.eval.ops.check_size(if t.r > rows { t.r } else { rows }, if t.c > cols { t.c } else { cols })?
+}
+
+priv fn target_of(idx: [i64]) -> Target fails { EvalError } {
     let r: i64 = 0
     let c: i64 = 1
     if idx.len() == 1 {
@@ -610,8 +625,14 @@ pub fn set_element(move current: Option<Value>, idx: [i64], move v: Value) -> Va
         fail ierr("assignment needs one or two indices")
     }
     if r < 1 || c < 1 || r > 100_000 || c > 100_000 { fail ierr("index ($r, $c) is out of range (indices start at 1)") }
-    let ru = r.to_u64()
-    let cu = c.to_u64()
+    Target { r: r.to_u64(), c: c.to_u64() }
+}
+
+/// `v[i] := x` / `M[i, j] := x`, growing the matrix (filled with 0) as needed.
+pub fn set_element(move current: Option<Value>, idx: [i64], move v: Value) -> Value fails { EvalError } {
+    let t = target_of(idx)?
+    let ru = t.r
+    let cu = t.c
     let m = match move current {
         .Some(old) => match move old {
             .Matrix(x) => x,
@@ -1408,6 +1429,7 @@ priv fn base_name(name: str) -> str {
     out
 }
 
+@derive(Copy)
 priv struct CellPos { row: u64, col: u64 }
 
 /// `AB12` or `$AB$12`, zero-based.
@@ -1449,6 +1471,7 @@ priv fn cell_name(r: u64, c: u64) -> str {
     "$letters${r + 1}"
 }
 
+@derive(Copy)
 priv struct CellRange { r0: u64, c0: u64, r1: u64, c1: u64 }
 
 priv fn range_ref(s: str) -> Option<CellRange> {

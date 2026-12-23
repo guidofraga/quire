@@ -1,0 +1,272 @@
+/// "Show all with values" (docs/02-file-format.md §4.2): the formula written again with each
+/// variable's value put in (`C := A*B = (20 mm)*(20 mm) = 400 mm^2`). Constants, units and
+/// function names stay; names bound inside the line and programs are left as written; matrices go
+/// in only up to 4 elements.
+namespace quire.eval
+
+pub const MAX_SUBSTITUTED_ELEMENTS: u64 = 4
+
+/// A variable of a line, with the value it had when the line was worked out.
+pub struct Captured {
+    name: str
+    value: Value
+    /// The region that last defined it, when the worksheet knows (for the unit it is shown in).
+    definer: Option<str> = Option.None
+}
+
+pub struct NamedText { name: str, text: str }
+
+/// Every plain name in an expression, in order, repeats included.
+pub fn ws_names(e: quire.ast.Expr, mut out: Vec<str>) {
+    match e {
+        .Ident(n) => out.push(n.clone()),
+        .Paren(x) => ws_names(x, mut out),
+        .Unary { x, .. } => ws_names(x, mut out),
+        .Factorial(x) => ws_names(x, mut out),
+        .Binary { a, b, .. } => {
+            ws_names(a, mut out)
+            ws_names(b, mut out)
+        }
+        .Range { from, to } => {
+            ws_names(from, mut out)
+            ws_names(to, mut out)
+        }
+        .Compare { first, rest } => {
+            ws_names(first, mut out)
+            for l in rest { ws_names(l.x, mut out) }
+        }
+        .Call { args, .. } => for a in args { ws_names(a, mut out) },
+        .Index { base, at } => {
+            ws_names(base, mut out)
+            for a in at { ws_names(a, mut out) }
+        }
+        .Matrix(rows) => for r in rows { for x in r { ws_names(x, mut out) } },
+        .Define { lhs, rhs, .. } => {
+            ws_names(lhs, mut out)
+            ws_names(rhs, mut out)
+        }
+        _ => {}
+    }
+}
+
+priv fn sb_has(xs: Vec<str>, n: str) -> bool {
+    for x in xs { if x == n { return true } }
+    false
+}
+
+priv fn sb_is_program(n: str) -> bool { n == "if" || n == "block" || n == "for" || n == "while" }
+
+/// Calls whose arguments are kept as written: programs, and functions that take names.
+priv fn sb_kept_call(name: str, args: Vec<quire.ast.Expr>) -> bool {
+    match name {
+        "block" | "for" | "while" | "IsDefined" | "rkfixed" | "Rkadapt" | "linfit" | "sys" => true,
+        "if" => {
+            for a in args {
+                if a is .Call { name, .. } && sb_is_program(name) { return true }
+            }
+            false
+        }
+        "find" | "Find" | "minerr" | "Minerr" => true,
+        _ => false,
+    }
+}
+
+/// Calls that bind their second argument: `sum(e, i, 1, n)`, `int(f, x, a, b)`.
+priv fn sb_binds_second(name: str) -> bool {
+    match name {
+        "sum" | "prod" | "product" | "int" | "diff" | "root" | "solve" | "lim" | "limit" | "series" | "taylor" | "subs" | "substitute" => true,
+        _ => false,
+    }
+}
+
+/// Names a line binds itself, which keep their names wherever they appear in it.
+priv fn sb_bound(e: quire.ast.Expr, mut out: Vec<str>) {
+    match e {
+        .Call { name, args } => {
+            if sb_binds_second(name) && args.len() > 1 { ws_names(args[1], mut out) }
+            for a in args { sb_bound(a, mut out) }
+        }
+        .Define { lhs, rhs, .. } => {
+            ws_names(lhs, mut out)
+            sb_bound(rhs, mut out)
+        }
+        .Paren(x) => sb_bound(x, mut out),
+        .Unary { x, .. } => sb_bound(x, mut out),
+        .Factorial(x) => sb_bound(x, mut out),
+        .Binary { a, b, .. } => {
+            sb_bound(a, mut out)
+            sb_bound(b, mut out)
+        }
+        .Range { from, to } => {
+            sb_bound(from, mut out)
+            sb_bound(to, mut out)
+        }
+        .Compare { first, rest } => {
+            sb_bound(first, mut out)
+            for l in rest { sb_bound(l.x, mut out) }
+        }
+        .Index { base, at } => {
+            sb_bound(base, mut out)
+            for a in at { sb_bound(a, mut out) }
+        }
+        .Matrix(rows) => for r in rows { for x in r { sb_bound(x, mut out) } },
+        _ => {}
+    }
+}
+
+/// The names that may be put in: every plain name outside a kept call and an index's base.
+priv fn sb_candidates(e: quire.ast.Expr, mut out: Vec<str>) {
+    match e {
+        .Ident(n) => if !sb_has(out, n) { out.push(n.clone()) },
+        .Call { name, args } => if !sb_kept_call(name, args) {
+            for a in args { sb_candidates(a, mut out) }
+        },
+        .Index { at, .. } => for a in at { sb_candidates(a, mut out) },
+        .Paren(x) => sb_candidates(x, mut out),
+        .Unary { x, .. } => sb_candidates(x, mut out),
+        .Factorial(x) => sb_candidates(x, mut out),
+        .Binary { a, b, .. } => {
+            sb_candidates(a, mut out)
+            sb_candidates(b, mut out)
+        }
+        .Range { from, to } => {
+            sb_candidates(from, mut out)
+            sb_candidates(to, mut out)
+        }
+        .Compare { first, rest } => {
+            sb_candidates(first, mut out)
+            for l in rest { sb_candidates(l.x, mut out) }
+        }
+        .Matrix(rows) => for r in rows { for x in r { sb_candidates(x, mut out) } },
+        _ => {}
+    }
+}
+
+/// A value that can be written into a formula: a number with its unit, or a small matrix of them.
+priv fn sb_fits(v: Value) -> bool {
+    match v {
+        .Num(_) => true,
+        .Matrix(m) => {
+            if m.data.len() > MAX_SUBSTITUTED_ELEMENTS { return false }
+            for x in m.data { if !(x is .Num(_)) { return false } }
+            true
+        }
+        _ => false,
+    }
+}
+
+priv fn sb_lone_name(e: quire.ast.Expr) -> bool {
+    match e {
+        .Ident(_) => true,
+        .Paren(x) => sb_lone_name(x),
+        _ => false,
+    }
+}
+
+/// The variables of a line's formula and their values now, before the line runs.
+pub fn capture(line: quire.ast.Expr, env: Env, definers: Map<str, str>) -> Vec<Captured> {
+    match line {
+        .Define { rhs, .. } => sb_capture(rhs, env, definers),
+        _ => sb_capture(line, env, definers),
+    }
+}
+
+priv fn sb_capture(e: quire.ast.Expr, env: Env, definers: Map<str, str>) -> Vec<Captured> {
+    let out: Vec<Captured> = []
+    if sb_lone_name(e) { return out }
+    let bound: Vec<str> = []
+    sb_bound(e, mut bound)
+    let names: Vec<str> = []
+    sb_candidates(e, mut names)
+    for name in names {
+        if sb_has(bound, name) { continue }
+        let .Some(b) = env.get(name) else { continue }
+        if b is .Val(v) && sb_fits(v) {
+            let definer: Option<str> = match definers.get_view(name) { .Some(d) => .Some(d.to_owned()), .None => .None }
+            out.push(Captured { name: name.clone(), value: v.clone(), definer })
+        }
+    }
+    out
+}
+
+/// Where a value goes, for its brackets: alone, after `+`/`-`, or a factor or base.
+@derive(Copy, Eq)
+enum SbPlace { Free, AfterSign, Tight }
+
+priv fn sb_wrap(v: quire.ast.Expr, at: SbPlace) -> quire.ast.Expr {
+    let negative = v is .Unary { op, .. } && op == quire.ast.UnaryOp.Neg
+    let plain = v is .Num(_) | .Matrix(_)
+    let bracket = match at { .Free => false, .AfterSign => negative, .Tight => !plain }
+    if bracket { quire.ast.Expr.Paren(v.clone()) } else { v.clone() }
+}
+
+priv fn sb_all(xs: Vec<quire.ast.Expr>, vals: Map<str, quire.ast.Expr>) -> Vec<quire.ast.Expr> {
+    let out: Vec<quire.ast.Expr> = []
+    for x in xs { out.push(sb_put(x, vals, SbPlace.Free)) }
+    out
+}
+
+priv fn sb_put(e: quire.ast.Expr, vals: Map<str, quire.ast.Expr>, at: SbPlace) -> quire.ast.Expr {
+    match e {
+        .Ident(n) => match vals.get_view(n) { .Some(v) => sb_wrap(v, at), .None => e.clone() },
+        .Paren(x) => quire.ast.Expr.Paren(sb_put(x, vals, SbPlace.Free)),
+        .Unary { op, x } => quire.ast.Expr.Unary { op, x: sb_put(x, vals, SbPlace.Tight) },
+        .Factorial(x) => quire.ast.Expr.Factorial(sb_put(x, vals, SbPlace.Tight)),
+        .Binary { op, a, b } => match op {
+            .Add | .Sub | .PlusMinus => quire.ast.Expr.Binary { op, a: sb_put(a, vals, SbPlace.Free), b: sb_put(b, vals, SbPlace.AfterSign) },
+            .Or | .And => quire.ast.Expr.Binary { op, a: sb_put(a, vals, SbPlace.Free), b: sb_put(b, vals, SbPlace.Free) },
+            // the exponent is set apart as a superscript
+            .Pow => quire.ast.Expr.Binary { op, a: sb_put(a, vals, SbPlace.Tight), b: sb_put(b, vals, SbPlace.Free) },
+            // `2 x` with x put in reads `2*(5 mm)`
+            .Juxt => {
+                let na = sb_put(a, vals, SbPlace.Tight)
+                let nb = sb_put(b, vals, SbPlace.Tight)
+                let times = (na != a || nb != b) && !(b is .Unit(_))
+                let used = if times { quire.ast.BinaryOp.Mul } else { op }
+                quire.ast.Expr.Binary { op: used, a: na, b: nb }
+            }
+            .Mul | .Div | .Mod => quire.ast.Expr.Binary { op, a: sb_put(a, vals, SbPlace.Tight), b: sb_put(b, vals, SbPlace.Tight) },
+        },
+        .Compare { first, rest } => {
+            let links: Vec<quire.ast.CmpLink> = []
+            for l in rest { links.push(quire.ast.CmpLink { op: l.op, x: sb_put(l.x, vals, SbPlace.Free) }) }
+            quire.ast.Expr.Compare { first: sb_put(first, vals, SbPlace.Free), rest: links }
+        }
+        .Range { from, to } => quire.ast.Expr.Range { from: sb_put(from, vals, SbPlace.Free), to: sb_put(to, vals, SbPlace.Free) },
+        .Call { name, args } => if sb_kept_call(name, args) { e.clone() } else {
+            quire.ast.Expr.Call { name: name.clone(), args: sb_all(args, vals) }
+        },
+        .Index { base, at } => quire.ast.Expr.Index { base: base.clone(), at: sb_all(at, vals) },
+        .Matrix(rows) => {
+            let out: Vec<Vec<quire.ast.Expr>> = []
+            for r in rows { out.push(sb_all(r, vals)) }
+            quire.ast.Expr.Matrix(out)
+        }
+        _ => e.clone(),
+    }
+}
+
+/// The line's formula with the values put in, each given as linear text (`20 'mm`), or `None`
+/// when nothing goes in.
+pub fn substituted(line: quire.ast.Expr, values: Vec<NamedText>) -> Option<quire.ast.Expr> {
+    match line {
+        .Define { rhs, .. } => sb_formula(rhs, values),
+        _ => sb_formula(line, values),
+    }
+}
+
+priv fn sb_formula(e: quire.ast.Expr, values: Vec<NamedText>) -> Option<quire.ast.Expr> {
+    let bound: Vec<str> = []
+    sb_bound(e, mut bound)
+    let vals: Map<str, quire.ast.Expr> = Map.new()
+    for v in values {
+        if sb_has(bound, v.name) { continue }
+        try {
+            let parsed = quire.ast.parse(v.text)?
+            let _ = vals.insert(v.name.clone(), parsed)
+        } catch { quire.ast.ParseError { .. } => {} }
+    }
+    if vals.len() == 0 { return .None }
+    let out = sb_put(e, vals, SbPlace.Free)
+    if out != e { .Some(out) } else { .None }
+}
