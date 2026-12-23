@@ -341,36 +341,39 @@ fn cmp_symbol(o: quire.ast.CmpOp) -> str {
     }
 }
 
-/// The matrix cells written out in `e`, nested ones included.
-pub fn matrix_cells(e: quire.ast.Expr) -> u64 {
-    match e {
+/// The numbers, units and operators inside matrices in `e`: what a Word equation of them costs.
+pub fn matrix_parts(e: quire.ast.Expr) -> u64 { parts(e, false) }
+
+priv fn parts(e: quire.ast.Expr, inside: bool) -> u64 {
+    let own = if inside { 1u64 } else { 0u64 }
+    own + match e {
         .Num(_) | .Ident(_) | .Unit(_) | .Const(_) | .Str(_) | .Placeholder => 0u64,
-        .Paren(x) => matrix_cells(x),
-        .Unary { x, .. } => matrix_cells(x),
-        .Factorial(x) => matrix_cells(x),
-        .Binary { a, b, .. } => matrix_cells(a) + matrix_cells(b),
+        .Paren(x) => parts(x, inside),
+        .Unary { x, .. } => parts(x, inside),
+        .Factorial(x) => parts(x, inside),
+        .Binary { a, b, .. } => parts(a, inside) + parts(b, inside),
         .Compare { first, rest } => {
-            let n = matrix_cells(first)
-            for link in rest { n += matrix_cells(link.x) }
+            let n = parts(first, inside)
+            for link in rest { n += parts(link.x, inside) }
             n
         },
         .Call { args, .. } => {
             let n = 0u64
-            for x in args { n += matrix_cells(x) }
+            for x in args { n += parts(x, inside) }
             n
         },
         .Index { base, at } => {
-            let n = matrix_cells(base)
-            for x in at { n += matrix_cells(x) }
+            let n = parts(base, inside)
+            for x in at { n += parts(x, inside) }
             n
         },
         .Matrix(rows) => {
             let n = 0u64
-            for r in rows { for c in r { n += 1 + matrix_cells(c) } }
+            for r in rows { for c in r { n += parts(c, true) } }
             n
         },
-        .Range { from, to } => matrix_cells(from) + matrix_cells(to),
-        .Define { lhs, rhs, .. } => matrix_cells(lhs) + matrix_cells(rhs),
+        .Range { from, to } => parts(from, inside) + parts(to, inside),
+        .Define { lhs, rhs, .. } => parts(lhs, inside) + parts(rhs, inside),
     }
 }
 

@@ -58,6 +58,8 @@ namespace quire.app
     Pick { id: str, key: str }
     /// Replace one region's whole JSON: one undo step.
     SetRegion { id: str, json: str }
+    /// A plot dragged, zoomed or played.
+    Plot(PlotMsg)
     /// Replace the document's "meta": one undo step.
     SetMeta { json: str }
     Dlg(DialogMsg)
@@ -304,6 +306,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         return
     }
     apply(mut s, move msg, mut cmds)
+    math_settle(mut s)
     if s.dirty {
         s.edits += 1
         cmds.after(std.time.millis(RECOVERY_MS), .Autosave(s.edits))
@@ -497,6 +500,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.pick(id, key)
         }
         .SetRegion { id, json } => s.set_region(id, json)
+        .Plot(m) => update_plot(mut s, m, mut cmds)
         .SetMeta { json } => s.set_meta(json)
         .Dlg(m) => {
             let before = s.dlg.lang

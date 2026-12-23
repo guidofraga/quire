@@ -262,9 +262,14 @@ priv fn save_as(b: quire.doc.Bundle, path: str, staged: Vec<quire.doc.single.Fil
         return warnings
     }
     let refs = referenced_assets(text)
-    // the images and other files of a .quirez live only inside it: if it has gone, a save
+    // a folder of the person's own, not a Quire document: saving would replace what it has
+    if !quire.doc.single.is_single_file(path) && quire.doc.single.is_dir(path)
+        && !quire.doc.single.exists("$path/document.json") && occupied(path) {
+        fail quire.doc.DocError { message: "$path is a folder that is not a Quire document; nothing was saved" }
+    }
+    // the images and other files live only in the document: if it has gone, a save
     // would silently leave them behind (the original does; Blood refuses).
-    if quire.doc.single.is_single_file(b.path) && !quire.doc.single.exists(b.path) {
+    if !b.path.is_empty() && !b.path.ends_with(".json") && !quire.doc.single.exists(b.path) {
         let held = path == b.path
         for r in refs { if file_named(staged, r) is .None { held = false } }
         if !held {
@@ -278,6 +283,17 @@ priv fn save_as(b: quire.doc.Bundle, path: str, staged: Vec<quire.doc.single.Fil
         save_folder(b, path, text, refs, staged, prune)?
     }
     warnings
+}
+
+/// Whether the folder holds anything but hidden files.
+priv fn occupied(dir: str) -> bool needs { std.sys.Fs } {
+    try {
+        let found = std.sys.Fs.list(dir)?
+        for e in found { if !e.name.starts_with(".") { return true } }
+        false
+    } catch {
+        std.sys.IoError { .. } => true,
+    }
 }
 
 /// A warning for each link in the bundle at `dir`: it is not copied.

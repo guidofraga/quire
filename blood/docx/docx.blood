@@ -1652,18 +1652,32 @@ fn copy_assets(xs: Vec<Asset>) -> Vec<Asset> {
     out
 }
 
-const MAX_SHOWN_CELLS: u64 = 1_000_000
+const MAX_SHOWN_PARTS: u64 = 1_500_000
+
+/// The math regions whose result the file does not hold: not asked for, or only the formula.
+priv fn unshown_results(d: quire.doc.Document, regions: Vec<quire.doc.Region>, mut out: Vec<str>) {
+    for r in regions {
+        if r.kind == "math" && (r.json.get_view("show").is_none() || result_display(d, r) == "formula") {
+            out.push(r.id.clone())
+        }
+        unshown_results(d, r.regions, mut out)
+    }
+}
 
 /// [`export`] with what the app (or a bundle) adds.
 pub fn export_with(d: quire.doc.Document, rep: quire.service.Report, opts: DocxOptions) -> Vec<u8> fails { DocxError } {
-    // each cell is a small equation of its own: past this the file cannot be built in memory
-    // (one 1000 by 1000 matrix, the largest there is, still goes)
-    let cells = 0u64
+    // each part of a shown matrix is a few elements in memory: past this the file cannot be
+    // built (one 1000 by 1000 matrix of numbers, the largest there is, still goes)
+    let unshown: Vec<str> = []
+    unshown_results(d, d.regions, mut unshown)
+    let total = 0u64
     for i in 0..rep.regions.len() {
-        if rep.regions[i].result is .Some(e) { cells += matrix_cells(e) }
+        let hidden = false
+        for id in unshown { if rep.regions[i].outcome.id == id { hidden = true } }
+        if !hidden && rep.regions[i].result is .Some(e) { total += matrix_parts(e) }
     }
-    if cells > MAX_SHOWN_CELLS {
-        fail DocxError { message: "the matrices shown have $cells cells, more than the $MAX_SHOWN_CELLS a Word document can be written with: show a smaller part of them" }
+    if total > MAX_SHOWN_PARTS {
+        fail DocxError { message: "the matrices shown are too large for a Word document ($total numbers, units and operators, more than $MAX_SHOWN_PARTS): show a smaller part of them" }
     }
     let meta = j(d.json, "meta")
     let lang = jstr(meta, "lang")

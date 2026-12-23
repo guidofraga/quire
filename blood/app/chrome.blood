@@ -161,6 +161,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.screen is .Welcome {
             welcome_view(s, mut v)
         } else {
+            panel_cover(s, mut v)
             v.row("root", ui.Box { h: .Fill }) { mut v =>
                 if s.outline { sidebar_view(s, mut v, p) }
                 v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>

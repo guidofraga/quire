@@ -347,7 +347,7 @@ pub fn paint<Msg>(mut v: ui.View<Msg>, key: str, s: Sheet, width: f64, z: f64) {
         // a little over the face's own height, centred, so descenders are never cut
         let tall: f64 = (m.0 + m.1) * l.size * factor + 12.0
         // where the renderer's baseline falls against the original's
-        let nudge = if l.face == SERIF { 0.6 } else if l.face == ARIAL { -0.8 } else if l.face == SANS { -1.2 } else { 0.0 }
+        let nudge = if l.face == SERIF { 0.7 - 0.079 * l.size - (if l.size > 20.0 { 0.8 } else { 0.0 }) } else if l.face == ARIAL { -0.8 } else if l.face == SANS { -1.2 } else { 0.0 }
         let y: f64 = r.base + l.shift - m.0 * l.size * factor - 6.0 + nudge
         let y_wanted = y
         // a box cannot start above the sheet: shrink it about its centre instead, moving the
