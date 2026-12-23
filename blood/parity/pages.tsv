@@ -1,0 +1,36 @@
+pages	converts lengths with units	ok	parity pages: lengths with units	
+pages	falls back on anything it cannot read	ok	parity pages: a length it cannot read is the fallback	
+pages	defaults to A4 portrait with 20 mm margins	ok	parity pages: A4 portrait with 20 mm margins	
+pages	swaps sides in landscape	ok	parity pages: landscape swaps sides	
+pages	reads custom sizes and margins	fixed	parity pages: custom sizes and margins, on screen as in print	the screen ignored a custom paper size the PDF used
+pages	never leaves less than 100 px of content	ok	parity pages: never less than 100 px of content	
+pages	gives the paper in points for the print engine	ok	parity pages: the paper in points	
+pages	%j on page %i → %s	fixed	parity pages: which pages a spec names	all 12 rows
+pages	fills every field	fixed	parity pages: every field is filled	{time} was empty; all authors, localized title
+pages	fills {section} with the page's heading, and with nothing when there is none	ok	parity pages: the section field	
+pages	leaves unknown fields as typed	ok	parity pages: unknown fields stay as typed	
+pages	tells even pages by their printed number	fixed	parity pages: even pages by their printed number	the screen ignored the first page number
+pages	shows the even-page content on even pages, and nothing on a first page set apart	fixed	parity pages: what a band shows on a page	
+pages	starts even pages as a mirror of the odd ones, image included	ok	parity pages: even pages start as a mirror	
+pages	centres the row in the margin by default, as before these settings	ok	parity pages: a band is centred in its margin	
+pages	puts the row its distance from the paper's edge, but keeps it inside the margin	fixed	parity pages: the row's distance from the edge stays inside the margin	
+pages	sizes an image to half the band by default and never taller than the band	fixed	parity pages: a band's image	
+pages	draws the rule 0.5 pt by default, or as wide as set	ok	parity pages: the rule's width and the text size	
+pages	follows the band's text size	ok	parity pages: the rule's width and the text size	PDF only: the on-screen band draws at one text size
+pages	names which pages an edit reaches	differs		no editing of header/footer on the page, so nothing says which pages an edit reaches
+pages	lists the images headers and footers use with the backgrounds	fixed	parity pages: the pictures of backgrounds, headers and footers are all carried	page backgrounds were not in the PDF at all
+pages	clears WCAG AA (4.5:1) on white paper with room to spare	ok	parity pages: the default header colour is readable on white	
+noteAlign	groups stacked members at the same left edge	ok	parity notes: stacked formulas at one left edge	
+noteAlign	leaves a single formula alone	ok	parity notes: stacked formulas at one left edge	
+noteAlign	tolerates a pixel or two of difference in x, not more	ok	parity notes: a pixel or two of difference, not more	
+noteAlign	ends a run at a region that is not a member	fixed	parity notes: a region that is not a member ends a run	
+noteAlign	ends a run at a region of unknown width that starts left of the column	fixed	parity notes: a region that is not a member ends a run	
+noteAlign	keeps a formula in another column out of the run, without breaking it	fixed	parity notes: columns and pages	
+noteAlign	lines up two columns side by side, each on its own	fixed	parity notes: columns and pages	
+noteAlign	does not run across pages	fixed	parity notes: columns and pages	
+noteAlign	gives every line the widest formula's width	ok	parity notes: every line takes the widest formula's width	
+noteAlign	leaves a line alone whose note would reach the region beside it	fixed	parity notes: a line whose note would reach the region beside it keeps its own width	
+noteAlign	lines up nothing when one line is all that is left	fixed	parity notes: a line whose note would reach the region beside it keeps its own width	
+checks	is a whole percentage	ok	parity checks: a utilisation is a whole percentage that agrees with its mark	
+checks	agrees with the ✓ or ✗ beside it at the limit	ok	parity checks: a utilisation is a whole percentage that agrees with its mark	
+checks	is coloured by how close it is	fixed	parity checks: coloured by how close it is	amber from 90 % was missing

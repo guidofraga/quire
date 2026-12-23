@@ -8,7 +8,7 @@ fn object_at(j: std.json.Value, key: str) -> std.json.Value {
 }
 
 /// The text of one slot with its fields written out.
-fn band_words(s: State, template: str, page: u64) -> str {
+pub fn band_words(s: State, template: str, page: u64) -> str {
     if template == "" { return "" }
     let meta = object_at(s.doc.json, "meta")
     let section = ""
@@ -25,18 +25,26 @@ fn band_words(s: State, template: str, page: u64) -> str {
     }
     let author = ""
     if meta.get_view("authors") is .Some(a) {
-        if a.at_view(0) is .Some(x) { author = x.as_str() ?? "" }
+        for i in 0..a.len() {
+            if a.at_view(i) is .Some(x) {
+                if i > 0 { author.push(", ") }
+                author.push(x.as_str() ?? "")
+            }
+        }
     }
-    let lang = member_str(meta, "lang")
-    template
-        .replace("{company}", member_str(meta, "company"))
-        .replace("{title}", member_str(meta, "title"))
-        .replace("{author}", author)
-        .replace("{section}", section)
-        .replace("{file}", s.title())
-        .replace("{date}", quire.pdf.local_date(s.today, if lang == "" { "en" } else { lang }))
-        .replace("{pages}", "${s.pages}")
-        .replace("{page}", "${page + 1}")
+    let lang: str = member_str(meta, "lang").clone()
+    if lang == "" { lang = "en" }
+    quire.pdf.fill_fields(template, quire.pdf.FieldContext {
+        page: quire.pdf.page_label(object_at(s.doc.json, "page"), page),
+        pages: s.pages,
+        date: quire.pdf.local_date(s.today, lang),
+        time: quire.pdf.local_time(s.clock, lang),
+        file: s.title(),
+        title: quire.pdf.localized(object_at(meta, "title"), lang),
+        author,
+        company: member_str(meta, "company").clone(),
+        section,
+    })
 }
 
 pub fn sheet_bands(s: State, mut v: ui.View<Msg>, page: u64) {
@@ -48,15 +56,10 @@ pub fn sheet_bands(s: State, mut v: ui.View<Msg>, page: u64) {
 fn one_band(s: State, mut v: ui.View<Msg>, page: u64, settings: std.json.Value, which: str) {
     let band = object_at(settings, which)
     if !band.is_object() { return }
-    if page == 0 {
-        let first = object_at(settings, "firstPage")
-        if first.get_view(which) is .Some(shown) && !(shown.as_bool() ?? true) { return }
-    }
     let rule = object_at(band, "rule")
-    if page % 2 == 1 {
-        let even = object_at(band, "even")
-        if even.is_object() { band = even }
-    }
+    let first_blank = !quire.pdf.flag_of(object_at(settings, "firstPage"), which, true)
+    band = quire.pdf.content_on(band, page, quire.pdf.start_number(settings), first_blank)
+    if band.is_null() { return }
     let g = s.geom
     let header = which == "header"
     let top = page.to_f64() * (g.h + SHEET_GAP)
@@ -127,32 +130,6 @@ priv fn band_row(s: State, mut v: ui.View<Msg>, key: u64, x: f64, y: f64, move l
     }
 }
 
-/// Whether `spec` ("all", "odd", "even", "2", "1-3,5") names page `n`, counted from 1.
-pub fn page_matches(spec: str, n: u64) -> bool {
-    let t = spec.trim()
-    if t == "" || t == "all" { return true }
-    if t == "odd" { return n % 2 == 1 }
-    if t == "even" { return n % 2 == 0 }
-    for part in t.split(",") {
-        let first: Option<u64> = .None
-        let last: Option<u64> = .None
-        let k = 0u64
-        for end in part.split("-") {
-            let value: Option<u64> = try { .Some(std.num.parse_u64(end.trim())?) } catch { _ => .None }
-            if k == 0 { first = value } else if k == 1 { last = value }
-            k += 1
-        }
-        if first is .Some(a) {
-            if last is .Some(b) {
-                if n >= a && n <= b { return true }
-            } else if n == a {
-                return true
-            }
-        }
-    }
-    false
-}
-
 /// The pictures behind a sheet: over the whole paper, or inside its margins.
 pub fn sheet_backgrounds(s: State, mut v: ui.View<Msg>, page: u64) {
     let settings = object_at(s.doc.json, "page")
@@ -162,7 +139,7 @@ pub fn sheet_backgrounds(s: State, mut v: ui.View<Msg>, page: u64) {
     for i in 0..list.len() {
         let .Some(one) = list.at_view(i) else { continue }
         let b = one.to_owned()
-        if !page_matches(member_str(b, "pages"), page + 1) { continue }
+        if !quire.pdf.page_matches(member_str(b, "pages"), page + 1) { continue }
         let id = s.picture(member_str(b, "src"))
         if id.is_none() { continue }
         let whole = member_str(b, "fit") == "page"

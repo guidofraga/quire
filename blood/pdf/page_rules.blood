@@ -1,0 +1,245 @@
+/// The rules of `pages.ts` and `noteAlign.ts` that the screen and the PDF both follow.
+namespace quire.pdf
+
+/// "all" | "1" | "2-4" | "1,3" | "odd" | "even" — `n` counts from 1.
+pub fn page_matches(spec: str, n: u64) -> bool {
+    let t = spec.trim().replace("O", "o").replace("D", "d").replace("E", "e").replace("V", "v").replace("N", "n").replace("A", "a").replace("L", "l")
+    if t == "" || t == "all" { return true }
+    if t == "odd" { return n % 2 == 1 }
+    if t == "even" { return n % 2 == 0 }
+    for part in t.split(",") {
+        let first: Option<u64> = .None
+        let last: Option<u64> = .None
+        let k = 0u64
+        for end in part.split("-") {
+            let value: Option<u64> = try { .Some(std.num.parse_u64(end.trim())?) } catch { _ => .None }
+            if k == 0 { first = value } else if k == 1 { last = value }
+            k += 1
+        }
+        if first is .Some(a) {
+            if last is .Some(b) {
+                if n >= a && n <= b { return true }
+            } else if n == a {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// What the `{fields}` of a header or footer read on one page.
+pub struct FieldContext {
+    page: str = ""
+    pages: u64 = 1
+    date: str = ""
+    time: str = ""
+    file: str = ""
+    title: str = ""
+    author: str = ""
+    company: str = ""
+    section: str = ""
+}
+
+/// `{page} {pages} {date} {time} {file} {title} {author} {company} {section}`; any other braces
+/// stay as typed, and what a field brings in is not read again.
+pub fn fill_fields(text: str, c: FieldContext) -> str {
+    let out: str = ""
+    let first = true
+    for piece in text.split("{") {
+        if first {
+            out.push(piece)
+            first = false
+            continue
+        }
+        let name: str = ""
+        for head in piece.split("}") {
+            name = head.clone()
+            break
+        }
+        let value: Option<str> = if name.len() >= piece.len() { .None }
+            else if name == "page" { .Some(c.page.clone()) }
+            else if name == "pages" { .Some("${c.pages}") }
+            else if name == "date" { .Some(c.date.clone()) }
+            else if name == "time" { .Some(c.time.clone()) }
+            else if name == "file" { .Some(c.file.clone()) }
+            else if name == "title" { .Some(c.title.clone()) }
+            else if name == "author" { .Some(c.author.clone()) }
+            else if name == "company" { .Some(c.company.clone()) }
+            else if name == "section" { .Some(c.section.clone()) }
+            else { .None }
+        if value is .Some(v) {
+            out.push(v)
+            out.push(piece[name.len() + 1..])
+        } else {
+            out.push("{")
+            out.push(piece)
+        }
+    }
+    out
+}
+
+/// Whether page `k` (from 0) is an even one: by its printed number.
+pub fn even_page(k: u64, start: u64) -> bool { (start + k) % 2 == 0 }
+
+/// The number the first page carries.
+pub fn start_number(page: std.json.Value) -> u64 {
+    std.f64.max(number_of(member(page, "pageNumber"), "start") ?? 1.0, 0.0).to_u64()
+}
+
+/// A page number as `page.pageNumber.style` writes it.
+pub fn page_label(page: std.json.Value, k: u64) -> str {
+    let number = start_number(page) + k
+    let style = text_of(member(page, "pageNumber"), "style")
+    if style == "roman" { roman(number, false) } else if style == "ROMAN" { roman(number, true) } else { "$number" }
+}
+
+/// What a band shows on page `k`: nothing (null) on a first page set apart, the even-page content
+/// on even pages when the band has its own, else the band's slots.
+pub fn content_on(hf: std.json.Value, k: u64, start: u64, first_blank: bool) -> std.json.Value {
+    if hf.is_null() || (k == 0 && first_blank) { return std.json.Value.Null }
+    let even = member(hf, "even")
+    if !even.is_null() && even_page(k, start) { return even }
+    hf.clone()
+}
+
+/// Where a band's row sits in its margin; `offset` is from the paper's edge to the near side.
+@derive(Copy)
+pub struct BandLayout { font_px: f64, row_h: f64, image_h: f64, rule_w: f64, offset: f64 }
+
+pub fn band_layout(hf: std.json.Value, content: std.json.Value, room: f64) -> BandLayout {
+    let size = number_of(hf, "size") ?? 0.0
+    let font_px = (if size > 0.0 { size } else { 8.0 }) * 96.0 / 72.0
+    let line_h = std.f64.round(font_px * 1.25)
+    let rule = member(hf, "rule")
+    let rule_w = if rule.is_null() { 0.0 } else { std.f64.max(0.5, length(member(rule, "width"), 2.0 / 3.0)) }
+    let rule_space = if rule.is_null() { 0.0 } else { 3.0 + rule_w }
+    let distance: Option<f64> = .None
+    if !member(hf, "distance").is_null() { distance = .Some(std.f64.max(0.0, length(member(hf, "distance"), 0.0))) }
+    let image = member(content, "image")
+    let image_h = 0.0
+    if !image.is_null() {
+        let most = std.f64.max(line_h, room - (distance ?? 2.0) - rule_space - 2.0)
+        let asked = length(member(image, "height"), room / 2.0)
+        image_h = std.f64.round(std.f64.min(std.f64.max(asked, 4.0), most))
+    }
+    let row_h = std.f64.max(line_h, image_h)
+    let offset = (room - row_h) / 2.0
+    if distance is .Some(d) { offset = std.f64.max(0.0, std.f64.min(d, room - row_h - rule_space)) }
+    BandLayout { font_px, row_h, image_h, rule_w, offset }
+}
+
+/// A region as the alignment of notes sees it. `right` below 0 is unknown: it may reach any column.
+pub struct RunItem {
+    id: str
+    page: u64 = 0
+    left: f64
+    top: f64
+    right: f64 = -1.0
+    /// A formula with a note on its right.
+    member: bool = true
+}
+
+priv struct Column { left: f64, ids: Vec<u64> }
+
+/// The runs of two or more members at one left edge, each top to bottom, as positions in `items`.
+pub fn note_runs(items: Vec<RunItem>) -> Vec<Vec<u64>> {
+    let order: Vec<u64> = []
+    for i in 0..items.len() {
+        order.push(i)
+        let k = i
+        while k > 0 {
+            let a = order[k - 1]
+            let later = items[a].page > items[i].page || (items[a].page == items[i].page && (items[a].top > items[i].top || (items[a].top == items[i].top && items[a].left > items[i].left)))
+            if !later { break }
+            order[k] = a
+            order[k - 1] = i
+            k -= 1
+        }
+    }
+    let runs: Vec<Vec<u64>> = []
+    let open: Vec<Column> = []
+    let page: u64 = 0
+    for n in 0..order.len() {
+        let i = order[n]
+        if n == 0 || items[i].page != page {
+            for c in open { if c.ids.len() > 1 { runs.push(c.ids.clone()) } }
+            open.clear()
+            page = items[i].page
+        }
+        let same: Option<u64> = .None
+        for c in 0..open.len() {
+            if std.f64.abs(open[c].left - items[i].left) <= 2.0 { same = .Some(c); break }
+        }
+        if items[i].member && same is .Some(c) {
+            open[c].ids.push(i)
+            continue
+        }
+        // anything else that starts at or left of a column and reaches it ends that column's run
+        let kept: Vec<Column> = []
+        for c in open {
+            let crosses = items[i].left <= c.left + 2.0 && (items[i].right < 0.0 || items[i].right > c.left)
+            if !crosses { kept.push(Column { left: c.left, ids: c.ids.clone() }) }
+            else if c.ids.len() > 1 { runs.push(c.ids.clone()) }
+        }
+        open = move kept
+        if items[i].member {
+            let ids: Vec<u64> = [i]
+            open.push(Column { left: items[i].left, ids: move ids })
+        }
+    }
+    for c in open { if c.ids.len() > 1 { runs.push(c.ids.clone()) } }
+    runs
+}
+
+/// A formula of a run: its own width, how far its note reaches past it, and where the region
+/// beside it starts (below 0: nothing there).
+pub struct RunLine { left: f64, width: f64, note: f64, room: f64 = -1.0 }
+
+/// The widest formula's width, for the lines that can take it without running into what is
+/// beside them; 0 for the others.
+pub fn run_widths(lines: Vec<RunLine>) -> Vec<f64> {
+    let keep: Vec<bool> = []
+    for _ in lines { keep.push(true) }
+    let wide: f64 = 0.0
+    loop {
+        wide = 0.0
+        for i in 0..lines.len() { if keep[i] { wide = std.f64.max(wide, lines[i].width) } }
+        let dropped = false
+        for i in 0..lines.len() {
+            if keep[i] && lines[i].room >= 0.0 && lines[i].left + wide + lines[i].note > lines[i].room {
+                keep[i] = false
+                dropped = true
+            }
+        }
+        if !dropped { break }
+    }
+    let n = 0u64
+    for k in keep { if k { n += 1 } }
+    let out: Vec<f64> = []
+    for k in keep { out.push(if k && n > 1 { wide } else { 0.0 }) }
+    out
+}
+
+/// `HH:MM` as `toLocaleTimeString` writes it with two-digit hour and minute.
+pub fn local_time(clock: str, lang: str) -> str {
+    if clock.len() != 5 || !lang.starts_with("en") { return clock.clone() }
+    let h: u64 = try { std.num.parse_u64(clock[0..2])? } catch { _ => 0 }
+    let half: str = if h < 12 { "AM" } else { "PM" }
+    let twelve = if h % 12 == 0 { 12u64 } else { h % 12 }
+    let tens: str = if twelve < 10 { "0" } else { "" }
+    "$tens$twelve:${clock[3..]} $half"
+}
+
+/// The time of day where the machine is, `HH:MM`.
+pub fn clock_now() -> str needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.time.wall_ns() / 1_000_000_000
+    let zone = try std.sys.Fs.read("/etc/localtime")
+    let offset: i64 = 0
+    if move zone is .Ok(data) { offset = zone_offset(data.view_of(), now) }
+    let day = (now + offset) % 86_400
+    let h = day / 3600
+    let m = day / 60 % 60
+    let a: str = if h < 10 { "0" } else { "" }
+    let b: str = if m < 10 { "0" } else { "" }
+    "$a$h:$b$m"
+}
