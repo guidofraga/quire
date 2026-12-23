@@ -88,7 +88,7 @@ fn atoms_of(c: Context, mut w: Walk, xs: Vec<quire.doc.djot.Inline>, l: Look, mu
             .Sub(k) => { let n = l; n.size = l.size * 0.8333; n.shift = l.shift + l.size * 0.3; atoms_of(c, mut w, k, n, mut out) },
             .Delete(k) => { let n = l; n.strike = true; atoms_of(c, mut w, k, n, mut out) },
             .Insert(k) => { let n = l; n.under = true; atoms_of(c, mut w, k, n, mut out) },
-            .Mark(k) => { let n = l; n.mark = true; n.color = 0u32; atoms_of(c, mut w, k, n, mut out) },
+            .Mark(k) => { let n = l; n.mark = true; n.color = 1u32; atoms_of(c, mut w, k, n, mut out) },
             .Code(s) => {
                 let n = l
                 n.face = MONO

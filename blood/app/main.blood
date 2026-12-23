@@ -58,6 +58,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 if z >= 0.3 && z <= 3.0 { s.zoom = z }
             }
             if a == "--dark" || (a == "--theme" && i + 1 < args.len() && args[i + 1] == "dark") { s.dark = true }
+            // the dark theme with "Dark page in the dark theme" ticked, for a picture
+            if a == "--theme" && i + 1 < args.len() && args[i + 1] == "dark-page" {
+                s.dark = true
+                s.dlg.prefs = "{\"darkPage\":true}"
+            }
         }
         let benching = false
         for a in args { if a == "--bench" { benching = true } }
@@ -114,6 +119,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             }
         }
         let revealed = false
+        let still = false
+        for a in args { if a.contains("-scroll") { still = true } }
         let headless = args.contains("--headless-render")
         // tests name a file here: addresses are written to it and nothing is opened
         let opened: str = std.sys.Env.var("QUIRE_OPENED") ?? ""
@@ -130,6 +137,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             { _, state, mut v => if lone == "" { draw(state, mut v) } else { lone_plot(state, mut v, lone, palette(false)) } },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
             if dump != "" { write_texts(dump, r.texts(ui.app.MAIN)) }
+            if s.load_pictures(r.window_handle(ui.app.MAIN)) { r.invalidate(ui.app.MAIN) }
+            // the original's pictures of the inspector have the region in view
             if reveal >= 0.0 && !revealed {
                 revealed = true
                 if s.item_index(s.selected) is .Some(i) {
@@ -144,6 +153,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 let _ = r.send(mut s, ui.app.MAIN, .MenuPick(answer), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
             }
             link_pump(mut s, opened)
+            // (a scrolled picture is taken after the hint has gone)
+            if !still && s.page_in_view(r.scroll_of(ui.app.MAIN, paper_id()).to_f64()) is .Some(n) {
+                let _ = r.send(mut s, ui.app.MAIN, .PageHint(n), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
+                r.wake_now()
+            }
             if s.follow_scroll(r.scroll_of(ui.app.MAIN, paper_id()).to_f64()) {
                 r.invalidate(ui.app.MAIN)
                 r.wake_now()
@@ -156,8 +170,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 r.invalidate(ui.app.MAIN)
                 r.wake_now()
             }
-            // the typed line's selection, for the format commands and Enter
-            if s.editing is .Some(ed) && ed.kind is .Text {
+            // the typed line's or cell's selection, for the format commands, Enter and the result picker
+            if s.editing is .Some(ed) && !(ed.kind is .Line) {
                 if editor_id(s) is .Some(field) {
                     if r.selection_of(ui.app.MAIN, field) is .Some(sel) {
                         let from = std.num.min<u32>(sel.0, sel.1).to_u64()

@@ -15,6 +15,7 @@ from drive import check, exprs, math, saved_in, scenario
 
 HERE_NAMES = set(drive.SCENARIOS)
 FIRST_ROW = (150, 131)
+RESULT_ITEM = (585, 385)
 
 
 def empty(s):
@@ -229,6 +230,29 @@ def math_rename_everywhere(s):
     s.shot("renamed")
     got = exprs(saved_in(s, p))
     check(got == ["z.t:=2", "A:=z.t*3"], "saved %r" % got)
+
+
+@scenario
+def math_result_at_click(s):
+    """Insert Result of a Variable goes where the text was clicked."""
+    words = "aaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbb"
+    text = {"id": "t", "kind": "text", "at": [0, 0], "width": 640, "text": words}
+    p = s.write_doc("t.quire", [text, math(1, "q := 2", 0, 140)])
+    s.start(p)
+    s.click(51 + 200, 74)
+    s.key("Return")
+    s.click(51 + 60, 74)
+    s.shot("clicked")
+    s.click(*drive.MENUS["insert"])
+    s.shot("menu")
+    s.click(*RESULT_ITEM)
+    s.shot("picker")
+    s.key("Return")
+    s.shot("inserted")
+    s.key("Escape")
+    got = saved_in(s, p)["regions"][0]["text"]
+    at = got.find("{= q}")
+    check(0 < at < 20 and got.replace("{= q}", "") == words, "saved %r" % got)
 
 
 MINE = [n for n in drive.SCENARIOS if n not in HERE_NAMES]
