@@ -186,3 +186,92 @@ test "random typing in programs never breaks, and the engine reads what the edit
     assert programs > 200
     assert_none(bad)
 }
+
+/// `e` with some of its parts put in brackets, at any depth (`p` in a thousand).
+priv fn vary(e: quire.ast.Expr, p: u64, mut seed: u64) -> quire.ast.Expr {
+    let inner: quire.ast.Expr = match e {
+        .Paren(x) => .Paren(vary(x, p, mut seed)),
+        .Unary { op, x } => .Unary { op: op, x: vary(x, p, mut seed) },
+        .Factorial(x) => .Factorial(vary(x, p, mut seed)),
+        .Binary { op, a, b } => {
+            let l = vary(a, p, mut seed)
+            let r = vary(b, p, mut seed)
+            .Binary { op: op, a: l, b: r }
+        }
+        .Compare { first, rest } => {
+            let head = vary(first, p, mut seed)
+            let out: Vec<quire.ast.CmpLink> = []
+            for l in rest { out.push(quire.ast.CmpLink { op: l.op, x: vary(l.x, p, mut seed) }) }
+            .Compare { first: head, rest: out }
+        }
+        .Call { name, args } => .Call { name: name.clone(), args: vary_all(args, p, mut seed) },
+        .Index { base, at } => {
+            let b = vary(base, p, mut seed)
+            .Index { base: b, at: vary_all(at, p, mut seed) }
+        }
+        .Matrix(rows) => {
+            let out: Vec<Vec<quire.ast.Expr>> = []
+            for r in rows { out.push(vary_all(r, p, mut seed)) }
+            .Matrix(out)
+        }
+        .Range { from, to } => {
+            let a = vary(from, p, mut seed)
+            .Range { from: a, to: vary(to, p, mut seed) }
+        }
+        .Define { lhs, rhs, global } => {
+            let a = vary(lhs, p, mut seed)
+            .Define { lhs: a, rhs: vary(rhs, p, mut seed), global: global }
+        }
+        _ => e.clone(),
+    }
+    let r = random(mut seed, 1000)
+    // sometimes twice: `((a + b))/2`
+    if r < p / 4 { .Paren(.Paren(inner)) } else if r < p { .Paren(inner) } else { inner }
+}
+
+priv fn vary_all(xs: Vec<quire.ast.Expr>, p: u64, mut seed: u64) -> Vec<quire.ast.Expr> {
+    let out: Vec<quire.ast.Expr> = []
+    for x in xs { out.push(vary(x, p, mut seed)) }
+    out
+}
+
+priv fn root_kept(e: quire.ast.Expr, p: u64, mut seed: u64) -> quire.ast.Expr {
+    // the formula itself is not put in brackets: only its parts
+    let v = vary(e, 0, mut seed)
+    match v {
+        .Define { lhs, rhs, global } => .Define { lhs: lhs.clone(), rhs: vary(rhs, p, mut seed), global: global },
+        .Binary { op, a, b } => {
+            let l = vary(a, p, mut seed)
+            .Binary { op: op, a: l, b: vary(b, p, mut seed) }
+        }
+        .Call { name, args } => .Call { name: name.clone(), args: vary_all(args, p, mut seed) },
+        _ => vary(v, p, mut seed),
+    }
+}
+
+test "typing a formula with brackets around random parts of it builds that formula" {
+    let sources: Vec<str> = ["(1 - cos(α))/2", "ln(abs((x - r)/(x + r)))", "sqrt((1 - cos(α))/2)", "(2*n - 1)!",
+        "x^(2*n)/(2*n)!", "(x ≠ 0) and (y ≠ 0)", "not (a < b) or c", "2 and b", "f(g(h(x)))^2",
+        "e^(-(x - μ)^2/(2*σ^2))", "abs(sqrt((a + b)))!", "M := q*L^2/8 - (w*L)/(2*(a + b))", "[f(a), (b + c)/2; -(d), e!]"]
+    for s in corpus() { sources.push(s.clone()) }
+    let seed: u64 = 173
+    let checked: u64 = 0
+    let bad: Vec<str> = []
+    for _ in 0u64..4 {
+        for s in sources {
+            let .Some(e) = parsed(s) else { continue }
+            let p = 150 + random(mut seed, 300)
+            let varied = root_kept(e, p, mut seed)
+            let text = quire.ast.print(varied)
+            // brackets where the text can't have them (`2 ('m)`): not a formula
+            let .Some(want) = parsed(text) else { continue }
+            if want != varied { continue }
+            checked += 1
+            let typed = Editor.from_text(text).text()
+            if !same_as(typed, want) { bad.push("$text -> $typed") }
+            if bad.len() > 8 { break }
+        }
+    }
+    assert_none(bad)
+    assert checked > 500
+}

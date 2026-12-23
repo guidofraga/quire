@@ -36,10 +36,98 @@ fn unit_insert(name: str, variable: bool) -> str {
     if bare { name.clone() } else { "'${name}" }
 }
 
+/// The names a region sees: the document's own units, its settings, and the variables and
+/// functions defined above the region (`env`). Port of `Here` in crates/quire-service/src/lib.rs.
+pub struct Here { env: quire.eval.Env, units: quire.units.Registry, settings: quire.eval.DisplaySettings, custom: Vec<str> }
+
+/// What the region `region_id` of document `d` sees. A region that is not in the document sees
+/// everything.
+pub fn here_at(d: quire.doc.Document, region_id: str) -> Here {
+    let settings = quire.service.settings_of(d.clone())
+    let custom: Vec<str> = Vec.new()
+    let w = quire.eval.Worksheet.new(settings.clone())
+    for (name, def) in quire.service.names.custom_units(d.clone()) {
+        custom.push(name.clone())
+        let _defined = try quire.eval.Worksheet.define_unit(mut w, name, def)
+    }
+    let inputs = quire.service.math_inputs(d, false)
+    let k: u64 = inputs.len()
+    let i: u64 = 0
+    while i < inputs.len() {
+        if inputs[i].id == region_id && k == inputs.len() {
+            k = i
+        }
+        i += 1
+    }
+    let units = quire.eval.Worksheet.units(w.clone())
+    let env = quire.eval.Worksheet.scope_at(w, inputs, k)
+    Here { env, units, settings, custom }
+}
+
+/// The variables and functions a region sees, by name, in the order Env lists them.
+fn here_names(h: Here) -> Vec<str> {
+    let out = Vec.new()
+    for n in quire.eval.Env.names(h.env.clone()) {
+        if h.env.get(n.clone()) is .Some(b) {
+            if b is quire.eval.Binding.Val(_) || b is quire.eval.Binding.Func(_) {
+                out.push(n.clone())
+            }
+        }
+    }
+    out
+}
+
+/// `variable` (kind) or `function`, for a name the region sees.
+fn kind_of(h: Here, n: str) -> str {
+    if h.env.get(n) is .Some(b) {
+        if b is quire.eval.Binding.Func(_) {
+            return "function"
+        }
+    }
+    "variable"
+}
+
+/// The short look at a name the region sees: its value at four decimals (cut to 40 characters),
+/// or the function's signature.
+fn preview_of(h: Here, n: str) -> str {
+    if h.env.get(n) is .Some(b) {
+        if b is quire.eval.Binding.Func(f) {
+            return "${f.name}(${std.text.join(f.params.clone(), ", ")})"
+        }
+        if b is quire.eval.Binding.Val(v) {
+            let ps = h.settings.clone()
+            ps.decimals = 4
+            let spec = quire.eval.DisplaySpec {}
+            let text = quire.eval.format_value(v.clone(), spec, ps, h.units.clone(), Vec.new()) catch { quire.eval.EvalError { .. } => "" }
+            if char_count(text.clone()) > 40 {
+                return "${first_chars(text, 39)}…"
+            }
+            return text
+        }
+    }
+    ""
+}
+
+fn first_chars(s: str, n: u64) -> str {
+    let out = ""
+    let k: u64 = 0
+    for c in std.text.chars(s) {
+        if k < n {
+            std.text.push_char(mut out, c)
+        }
+        k += 1
+    }
+    out
+}
+
+fn char_count(s: str) -> u64 { quire.service.unit_search.char_count(s) }
+
 /// Completions for a unit typed in a slot, best first: the units `query` matches, the document's
 /// own units (`custom`), its variables (`yours`, kind "variable") and the constants. A query
 /// starting with `'` also lists the units that are written only quoted.
-pub fn complete_units(query: str, yours: Vec<str>, custom: Vec<str>) -> Vec<Completion> {
+pub fn complete_units(query: str, h: Here) -> Vec<Completion> {
+    let yours = here_names(h.clone())
+    let custom = h.custom.clone()
     let quoted = query.starts_with("'")
     let q = if quoted { query[1..query.len()].clone() } else { query.clone() }
     let rows: Vec<Completion> = Vec.new()
@@ -75,7 +163,7 @@ pub fn complete_units(query: str, yours: Vec<str>, custom: Vec<str>) -> Vec<Comp
         let cand = quire.service.unit_search.Candidate { symbol: y.clone(), aliases: Vec.new(), title: "", quantity: .None, class: 0, quoted: false, prefix: "", order: yo }
         if quire.service.unit_search.rank(q, cand) is .Some(r) {
             keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
-            rows.push(Completion { name: y.clone(), kind: "variable", insert: y.clone(), preview: "", title: .None, quantity: .None, quoted_only: false })
+            rows.push(Completion { name: y.clone(), kind: kind_of(h.clone(), y.clone()), insert: y.clone(), preview: preview_of(h.clone(), y.clone()), title: .None, quantity: .None, quoted_only: false })
         }
         yo += 1
     }
@@ -247,11 +335,13 @@ fn builtin_names() -> Vec<str> {
 /// "variable"; their previews need the document's values and are empty here), then the
 /// constants, then the units (built-in names and the document's `custom` units), sorted and
 /// without repeats. A prefix that is a unit in full (`kN`) is listed too.
-pub fn complete(prefix: str, yours: Vec<str>, custom: Vec<str>) -> Vec<Completion> {
+pub fn complete(prefix: str, h: Here) -> Vec<Completion> {
     let out = Vec.new()
+    let yours = here_names(h.clone())
+    let custom = h.custom.clone()
     for y in yours.clone() {
         if y.starts_with(prefix) {
-            out.push(Completion { name: y.clone(), kind: "variable", insert: y.clone(), preview: "", title: .None, quantity: .None, quoted_only: false })
+            out.push(Completion { name: y.clone(), kind: kind_of(h.clone(), y.clone()), insert: y.clone(), preview: preview_of(h.clone(), y.clone()), title: .None, quantity: .None, quoted_only: false })
         }
     }
     let consts = Vec.new()

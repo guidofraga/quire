@@ -53,17 +53,17 @@ pub fn read_assets(path: str, d: quire.doc.Document) -> Map<str, Vec<u8>> needs 
     out
 }
 
-priv fn run(input: str, output: str) needs { std.sys.Env, std.sys.Fs } fails { FontError, quire.doc.DocError, std.sys.IoError } {
+priv fn run(input: str, output: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { FontError, quire.doc.DocError, std.sys.IoError } {
     let fonts = load_fonts(fonts_dir())?
     let bundle = quire.doc.load(input)?
     let report = quire.service.report(bundle.document.clone())
     let assets = read_assets(input, bundle.document)
-    let date: str = std.sys.Env.var("QUIRE_DATE") ?? ""
+    let date: str = std.sys.Env.var("QUIRE_DATE") ?? std.time.format_date(std.time.civil_from_days(std.time.wall_ns() / 86_400_000_000_000))
     let bytes = export_with(bundle.document.clone(), report, move fonts, assets, base_of(input), date)
     std.sys.Fs.write(output, bytes)?
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let args = std.os.args()
     if args.len() != 2 {
         std.sys.Stdio.eprintln("usage: quire-pdf DOC OUT.pdf")

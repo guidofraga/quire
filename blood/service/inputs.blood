@@ -193,8 +193,9 @@ priv fn series3(s: std.json.Value) -> quire.eval.plot.SeriesInput {
             y: element(s, "parametric", 1),
             x: .Some(element(s, "parametric", 0)),
             z: .Some(z),
-            // a curve's parameter runs over `range`, a surface's first one over `urange`
-            range: if given(s, "range") is .Some(t) { .Some(t) } else { given(s, "urange") },
+            // a curve's parameter runs over `range`, a surface's two over `urange` and `vrange`
+            range: given(s, "range"),
+            u_range: given(s, "urange"),
             y_range: given(s, "vrange"),
             style: series_style(s),
         }

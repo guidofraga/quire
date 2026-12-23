@@ -1,0 +1,15 @@
+namespace quire.app
+
+test "every icon of icons.tsx has a path and paints strokes" {
+    let names = ["doc", "newDoc", "note", "folder", "settings", "link", "find", "more", "help", "command", "solve", "pageBreak"]
+    for name in names {
+        let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 16.0, 16.0), 0u64)
+        paint_icon(mut c, name, ui.canvas.Pt.new(0.0, 0.0), 16.0, ui.Color.from_rgb(0, 1.0))
+        assert c.len() > 0
+        assert c.len() < 256
+    }
+}
+
+test "the logo is 80 px of RGBA" {
+    assert logo_rgba().len() == 25600
+}
