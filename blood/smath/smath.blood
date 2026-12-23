@@ -1,6 +1,20 @@
-/// SMath Studio `.sm` worksheets into Quire documents. FROZEN signature.
+/// SMath Studio `.sm` worksheets into Quire documents.
+///
+/// Turns the XML text of a `.sm` file into `document.json`, the results SMath cached in it
+/// (the regression oracle) and the binaries it embeds. Imported documents set
+/// `settings.units.marked`: as in SMath, a bare name is always a variable, never a unit or
+/// a constant. Malformed input is a `SmathError` or, for a single region, a warning plus a
+/// `legacy` region.
 namespace quire.smath
 
 pub struct SmathError { message: str }
-pub struct Imported { document_json: str, results: Vec<quire.doc.Entry> = [], warnings: Vec<str> = [] }
-pub fn convert(_xml: str, _file_name: str) -> Imported fails { SmathError } { fail SmathError { message: "not ported yet" } }
+/// A binary embedded in the worksheet; `path` is `assets/<first 16 hex of sha256>.<ext>`.
+pub struct Asset { path: str, bytes: Vec<u8> }
+pub struct Imported { document_json: str, results: Vec<quire.doc.Entry> = [], warnings: Vec<str> = [], assets: Vec<Asset> = [] }
+
+/// Convert the XML text of a `.sm` worksheet; a non-empty `file_name` is recorded in
+/// `meta.source.file`. FROZEN signature.
+pub fn convert(xml: str, file_name: str) -> Imported fails { SmathError } {
+    let d = dom_parse(xml)?
+    convert_dom(d, file_name)?
+}

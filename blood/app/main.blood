@@ -1,12 +1,24 @@
 namespace quire.app
 
-@derive(Copy, Eq) pub enum Msg { Quit }
-pub struct State { title: str = "Quire" }
-fn draw(s: State, mut v: ui.View<Msg>) {
-    v.col("root", ui.Box { h: .Fill, gap: 12.0 }) { mut v => v.label(s.title) }
+/// The document to open: the first argument that is neither a UI flag nor the value of one.
+pub fn document_argument(args: Vec<str>) -> Option<str> {
+    let skip = false
+    for a in args {
+        if skip { skip = false }
+        else if a == "--headless-render" || a == "--frames" { skip = true }
+        else if a == "--dark" { continue }
+        else if !a.starts_with("--") { return .Some(a.clone()) }
+    }
+    .None
 }
-fn on(mut _s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match msg { .Quit => cmds.quit() }
-    move cmds
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
+    provide { ui.WindowHost } {
+    let args = std.os.args()
+    let s = State.new()
+    s.recent = load_recent()
+    for a in args { if a == "--dark" { s.dark = true } }
+    if document_argument(args) is .Some(path) { s.open(path) }
+    ui.app.run("Quire", 1280.0, 820.0, move s, draw, { state, move msg, cmds => update(mut state, move msg, mut cmds) })
+    }
 }
-pub fn main() -> u8 { provide { ui.WindowHost } { ui.run("Quire", 1100.0, 760.0, State {}, draw, on) } }

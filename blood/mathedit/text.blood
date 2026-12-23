@@ -2,9 +2,9 @@
 namespace quire.mathedit
 
 /// The only character of `s`, or 0.
-pub fn one_char(s: str) -> u32 {
+pub fn one_char(s: str) -> std.text.Char {
     let n: u64 = 0
-    let c0: u32 = 0
+    let c0: std.text.Char = 0
     for c in s.chars() {
         n += 1
         c0 = c
@@ -12,7 +12,7 @@ pub fn one_char(s: str) -> u32 {
     if n == 1 { c0 } else { 0 }
 }
 
-pub fn char_str(c: u32) -> str {
+pub fn char_str(c: std.text.Char) -> str {
     let out: str = ""
     std.text.push_scalar(mut out, c)
     out

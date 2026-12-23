@@ -5,10 +5,11 @@ namespace quire.eval
 
 pub const MAX_STEPS: u64 = 20_000_000
 
-/// Deepest chain of user-function calls.
-pub const MAX_CALLS: u64 = 1000
-/// Deepest nesting of `eval`.
-pub const MAX_NESTING: u64 = 4000
+/// Deepest chain of user-function calls, and of `eval`. These fit an 8 MB stack in an
+/// unoptimised build (a call takes some 18 KB); a caller with a larger stack may raise the
+/// fields of `Interp`.
+pub const MAX_CALLS: u64 = 256
+pub const MAX_NESTING: u64 = 1000
 
 pub struct Frame { names: Vec<str> = [], vals: Vec<Binding> = [] }
 
@@ -23,6 +24,8 @@ pub struct Interp {
     depth: u64 = 0
     /// Levels of `eval` in progress.
     nest: u64 = 0
+    max_depth: u64 = MAX_CALLS
+    max_nest: u64 = MAX_NESTING
     unit_idents: Vec<str> = []
     constant_idents: Vec<str> = []
     shadowing: Vec<str> = []
@@ -126,36 +129,10 @@ pub fn holds_matrix(env: Env, it: Interp, name: str) -> bool {
 
 // ---- constants and units ----
 
-priv fn si(m: i32, kg: i32, s: i32, a: i32, k: i32, mol: i32) -> quire.units.Dim {
-    quire.units.Dim.ints([m, kg, s, a, k, mol, 0])
-}
-
-priv fn plain(v: f64) -> Option<Quantity> { .Some(Quantity { v }) }
-
-/// The built-in constant of this name (CODATA 2018 / SI exact values).
+/// The built-in constant of this name.
 priv fn constant_of(name: str) -> Option<Quantity> {
-    match name {
-        "π" | "pi" => plain(std.f64.PI),
-        "e" => plain(std.f64.E),
-        "∞" => plain(std.f64.INFINITY),
-        "g" => .Some(Quantity { v: 9.80665, dim: si(1, 0, -2, 0, 0, 0) }),
-        "c" => .Some(Quantity { v: 299792458.0, dim: si(1, 0, -1, 0, 0, 0) }),
-        "G" => .Some(Quantity { v: 6.67430e-11, dim: si(3, -1, -2, 0, 0, 0) }),
-        "h" => .Some(Quantity { v: 6.62607015e-34, dim: si(2, 1, -1, 0, 0, 0) }),
-        "ħ" => .Some(Quantity { v: 1.054571817e-34, dim: si(2, 1, -1, 0, 0, 0) }),
-        "k.B" => .Some(Quantity { v: 1.380649e-23, dim: si(2, 1, -2, 0, -1, 0) }),
-        "N.A" => .Some(Quantity { v: 6.02214076e23, dim: si(0, 0, 0, 0, 0, -1) }),
-        "R" => .Some(Quantity { v: 8.314462618, dim: si(2, 1, -2, 0, -1, -1) }),
-        "q.e" => .Some(Quantity { v: 1.602176634e-19, dim: si(0, 0, 1, 1, 0, 0) }),
-        "m.e" => .Some(Quantity { v: 9.1093837015e-31, dim: si(0, 1, 0, 0, 0, 0) }),
-        "m.p" => .Some(Quantity { v: 1.67262192369e-27, dim: si(0, 1, 0, 0, 0, 0) }),
-        "ε.0" => .Some(Quantity { v: 8.8541878128e-12, dim: si(-3, -1, 4, 2, 0, 0) }),
-        "μ.0" => .Some(Quantity { v: 1.25663706212e-6, dim: si(1, 1, -2, -2, 0, 0) }),
-        "σ.SB" => .Some(Quantity { v: 5.670374419e-8, dim: si(0, 1, -3, 0, -4, 0) }),
-        "ρ.w" => .Some(Quantity { v: 999.97, dim: si(-3, 1, 0, 0, 0, 0) }),
-        "p.atm" => .Some(Quantity { v: 101325.0, dim: si(-1, 1, -2, 0, 0, 0) }),
-        _ => .None,
-    }
+    let .Some(c) = quire.eval.constants.lookup(name) else { return .None }
+    .Some(Quantity { v: c.value, dim: c.dim_of() })
 }
 
 priv fn predefined(name: str) -> bool {
@@ -234,8 +211,8 @@ priv fn read_binding(b: Binding, name: str) -> Value fails { EvalError } {
 
 pub fn eval(env: Env, mut it: Interp, e: quire.ast.Expr) -> Value fails { EvalError } {
     // every walk down the tree and every call passes here, so this bounds the stack
-    if it.nest >= MAX_NESTING {
-        fail ierr("the calculation nests too deeply (more than $MAX_NESTING levels of calls and operators)")
+    if it.nest >= it.max_nest {
+        fail ierr("the calculation nests too deeply (more than ${it.max_nest} levels of calls and operators)")
     }
     if it.frames.len() == 0 { it.frames.push(Frame {}) }
     it.nest += 1
@@ -400,7 +377,7 @@ priv fn element_value(base: Value, ix: Vec<Value>) -> Value fails { EvalError } 
     match base {
         .Matrix(m) => element_of(m, indices(ix)?)?,
         // a formula with an index is a formula: x[2] for x with no value
-        .Sym(_) => fail ierr("formulas with symbols are not ported yet"),
+        .Sym(e) => quire.eval.symbolic.element(e, ix)?,
         _ => fail ierr("indexing needs a matrix, not ${quire.eval.ops.kind(base)}"),
     }
 }
@@ -444,21 +421,7 @@ priv fn range(env: Env, mut it: Interp, from: quire.ast.Expr, to: quire.ast.Expr
     let a = num_of(env, mut it, from, "the range start")?
     let b = num_of(env, mut it, to, "the range end")?
     let step = range_step(env, mut it, from, to, a, b)?
-    quire.eval.ops.same_dim(a.dim, b.dim, "make a range from")?
-    if step is .None && !a.dim.is_none() {
-        fail ierr("a range of ${quire.eval.ops.describe_dim(a.dim)} needs a step: write the unit on its ends (0 'mm..10 'mm steps by 1 mm) or give the step with range(start, end, step)")
-    }
-    let s = step ?? Quantity { v: if b.v >= a.v { 1.0 } else { -1.0 }, dim: a.dim }
-    quire.eval.ops.same_dim(a.dim, s.dim, "use a step for")?
-    if s.v == 0.0 || (b.v - a.v) * s.v < 0.0 { fail ierr("the range step never reaches the end value") }
-    let count = std.f64.floor((b.v - a.v) / s.v + 1.0e-9) + 1.0
-    if !std.f64.is_finite(count) || count > quire.eval.ops.MAX_ELEMENTS.to_f64() {
-        fail ierr("the range has too many elements ($count; at most ${quire.eval.ops.MAX_ELEMENTS})")
-    }
-    let n = count.to_u64()
-    let data: Vec<Value> = Vec.with_capacity(n)
-    for k in 0..n { data.push(Value.quantity(a.v + k.to_f64() * s.v, a.dim)) }
-    .Matrix(Matrix.column(move data))
+    quire.eval.builtins.range(a, b, step)?
 }
 
 priv fn range_step(env: Env, mut it: Interp, from: quire.ast.Expr, to: quire.ast.Expr, a: Quantity, b: Quantity) -> Option<Quantity> fails { EvalError } {
@@ -756,6 +719,9 @@ priv fn is_system(env: Env, it: Interp, args: Vec<quire.ast.Expr>) -> bool {
 
 priv fn call_builtin(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
     let vals = eval_all(env, mut it, args)?
+    // elementary functions of a formula stay formulas
+    let formula = quire.eval.symbolic.elementary_call(name, vals)?
+    if formula.is_some() { return took(move formula)? }
     // importData, importData.XLSX..: the spreadsheets carried in the document
     if name == "importData" || name.starts_with("importData.") {
         return import_data(env, name, vals)?
@@ -806,7 +772,7 @@ pub fn apply(env: Env, mut it: Interp, f: Func, move args: Vec<Value>) -> Value 
 }
 
 priv fn apply_in(env: Env, mut it: Interp, f: Func, move args: Vec<Value>, base: u64) -> Value fails { EvalError } {
-    if it.depth >= MAX_CALLS { fail ierr("${f.name} calls itself too deeply") }
+    if it.depth >= it.max_depth { fail ierr("${f.name} calls itself too deeply") }
     // the outermost frame holds the caller's writes: it must exist below the call's own
     if it.frames.len() == 0 { it.frames.push(Frame {}) }
     let frame = Frame {}
@@ -1337,13 +1303,54 @@ priv fn differentiate(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Va
     if args[1] is .Ident(var) && number_of(env, it, var) is .Some(x0) {
         if order <= 2 { return numeric_derivative(env, mut it, args[0], var, order, x0)? }
         if !x0.dim.is_none() { fail ierr("a derivative above the second order is not supported yet for a value with units") }
-        fail ierr("derivatives above the second order are not ported yet")
+        let d = symbolic_derivative(env, mut it, args, order)?
+        return quire.eval.symbolic.at_point(d.value, d.var, x0.v)?
     }
     if !env.marked_units {
         let var = ident_of(args[1], "the differentiation variable")?
         fail ierr("$var has no value here; give it one for a numeric derivative, or end the line with → for the derivative as a formula")
     }
-    fail ierr("a derivative as a formula is not ported yet")
+    let d = symbolic_derivative(env, mut it, args, order)?
+    d.value.clone()
+}
+
+priv struct Derivative { var: str, value: Value }
+
+/// `diff` worked out as a formula. The variable is a symbol while the expression is
+/// evaluated; a numbered element `x[k]` is a symbol of its own name.
+priv fn symbolic_derivative(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>, order: i64) -> Derivative fails { EvalError } {
+    if order < 1 || order > 12 {
+        fail ierr("a derivative of order $order is not supported; the order must be from 1 to 12")
+    }
+    let var: str = ""
+    let bound = false
+    match args[1] {
+        .Ident(name) => {
+            var = name.clone()
+            bound = true
+        },
+        .Index { base, at } => {
+            let .Ident(name) = base else { fail ierr("the differentiation variable must be a name, like x") }
+            let ix: Vec<quire.ast.Expr> = []
+            for i in at {
+                let v = eval(env, mut it, i)?
+                ix.push(quire.eval.symbolic.index_expr(v)?)
+            }
+            var = quire.eval.symbolic.element_name(name, ix)
+        },
+        _ => fail ierr("the differentiation variable must be a name, like x"),
+    }
+    let prev = save_local(it, var)
+    if bound { set_local(mut it, var, Binding.Val(.Sym(quire.ast.Expr.Ident(var.clone())))) }
+    let r = try eval(env, mut it, args[0])
+    if bound { restore_local(mut it, var, move prev) }
+    let v = Value.num(0.0)
+    match move r {
+        .Ok(x) => { v = x },
+        .Err(x) => fail x,
+    }
+    let value = quire.eval.symbolic.diff_value(v, var, order.to_u64())?
+    Derivative { var, value }
 }
 
 /// First or second numeric derivative of `f` at `x0`, by central differences.
