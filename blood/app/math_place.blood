@@ -1,0 +1,127 @@
+/// Where the caret is in a formula edited in place, and what a key deleted, in words for a
+/// screen reader (app/src/mathPlace.ts). Pure: the words are the interface's language.
+namespace quire.app
+
+/// Longer than this, the structure's own words are left out: where the caret is comes first.
+const PLACE_MAX_WORDS: u64 = 10
+
+pub struct Place { key: str, words: str }
+
+fn place_read(lang: quire.i18n.Lang, e: quire.ast.Expr, names: quire.app.math_view.Names) -> str {
+    spoken_math(lang, e, .None, names.units, names.constants, false)
+}
+
+fn place_parsed(text: str) -> Option<quire.ast.Expr> { quire.ast.parse_lenient(text) }
+
+/// The structure at `(row, at)` read out ("a over b"), or "" when that would be long.
+fn place_of(lang: quire.i18n.Lang, mut e: quire.mathedit.Editor, row: u64, at: u64, names: quire.app.math_view.Names) -> str {
+    e.select_range(row, at, at + 1)
+    let .Some(x) = place_parsed(e.selected_text()) else { return "" }
+    let words = place_read(lang, x, names)
+    let n = 0u64
+    for part in words.split(" ") { if part.len() > 0 { n += 1 } }
+    if n <= PLACE_MAX_WORDS { words } else { "" }
+}
+
+fn place_big_slot(name: str, slot: u64) -> str {
+    let keys: Vec<str> = if name == "sum" { ["place.sumBody", "place.index", "place.lowerLimit", "place.upperLimit"] }
+        else if name == "prod" || name == "product" { ["place.productBody", "place.index", "place.lowerLimit", "place.upperLimit"] }
+        else if name == "int" { ["place.integrand", "place.integrationVariable", "place.lowerLimit", "place.upperLimit"] }
+        else if name == "diff" { ["place.differentiated", "place.variable", "place.order"] }
+        else if name == "lim" || name == "limit" { ["place.expression", "place.variable", "place.approached"] }
+        else { [] }
+    if slot < keys.len() { keys[slot].clone() } else { "" }
+}
+
+/// Where the caret is: `key` changes when it moves to another slot (or a block's line), and only
+/// then are the words said. None inside a `\name` being typed (its list speaks for itself).
+pub fn place_words(lang: quire.i18n.Lang, e: quire.mathedit.Editor, names: quire.app.math_view.Names) -> Option<Place> {
+    let at = e.caret()
+    let d = e.tree()
+    let map = quire.mathedit.Doc.locate(d)
+    let w = map.get(at.row) ?? quire.mathedit.Where { owner: d.nodes.len(), slot: 0, parent: d.rows.len(), at: 0 }
+    if w.owner >= d.nodes.len() {
+        let unit = at.row == d.unit
+        return .Some(Place { key: if unit { "unit" } else { "line" }, words: quire.i18n.t(lang, if unit { "place.resultUnit" } else { "place.mainLine" }) })
+    }
+    let n = d.nodes[w.owner]
+    let slots = n.slots.len()
+    let kind = n.kind
+    let cols = std.num.max<u64>(n.cols, 1)
+    let name = n.name.clone()
+    let words = ""
+    let key = ""
+    match kind {
+        .Frac => {
+            let own = e.clone()
+            let expr = place_of(lang, mut own, w.parent, w.at, names)
+            let part = if w.slot != 0 { "place.denominator" } else { "place.numerator" }
+            words = if expr == "" { quire.i18n.t(lang, part) }
+                else { quire.i18n.tv(lang, "${part}Of", [quire.i18n.Arg.of_str("expr", expr)].to_vec()) }
+        }
+        .Sup => key = "place.exponent",
+        .Sub => key = "place.subscript",
+        .Index => key = "place.index",
+        .Paren => key = "place.brackets",
+        .Sqrt => key = "place.sqrt",
+        .Root => key = if w.slot != 0 { "place.rootIndex" } else { "place.root" },
+        .Abs => key = "place.abs",
+        .Matrix => words = quire.i18n.tv(lang, "place.matrix", [quire.i18n.Arg.of_int("row", (w.slot / cols + 1).to_i64()), quire.i18n.Arg.of_int("col", (w.slot % cols + 1).to_i64())].to_vec()),
+        .Big => {
+            let named = place_big_slot(name, w.slot)
+            words = if named != "" { quire.i18n.t(lang, named) }
+                else { quire.i18n.tv(lang, "place.argument", [quire.i18n.Arg.of_int("n", (w.slot + 1).to_i64()), quire.i18n.Arg.of_str("name", name)].to_vec()) }
+        }
+        .Str => key = "place.text",
+        .Unit => key = "place.unit",
+        .Const => key = "place.constant",
+        .Cmd => return .None,
+        .If => key = if slots % 2 == 1 && w.slot == slots - 1 { "place.elseBranch" }
+            else if w.slot % 2 == 0 { if w.slot != 0 { "place.elseIfCondition" } else { "place.ifCondition" } }
+            else if w.slot == 1 { "place.ifBranch" } else { "place.elseIfBranch" },
+        .Block => words = quire.i18n.tv(lang, "place.blockLine", [quire.i18n.Arg.of_int("line", (w.slot + 1).to_i64()), quire.i18n.Arg.of_int("lines", slots.to_i64())].to_vec()),
+        .For => {
+            let keys: Vec<str> = if slots == 4 { ["place.start", "place.condition", "place.step", "place.loopBody"] }
+                else { ["place.loopVariable", "place.range", "place.loopBody"] }
+            if w.slot < keys.len() { key = keys[w.slot].clone() }
+        }
+        .While => key = if w.slot != 0 { "place.loopBody" } else { "place.condition" },
+    }
+    if key != "" { words = quire.i18n.t(lang, key) }
+    let size = if kind == .Block || kind == .If || kind == .Matrix { ":$slots" } else { "" }
+    .Some(Place { key: "${w.owner}:${w.slot}$size", words: words })
+}
+
+fn place_op(text: str) -> str {
+    for p in [("+", "plus"), ("-", "minus"), ("*", "times"), ("/", "over"), ("^", "power"), (",", "comma"), (";", "semicolon"), (":=", "define"),
+        ("≡", "defineGlobal"), ("==", "equals"), ("<", "lt"), (">", "gt"), ("≤", "le"), ("≥", "ge"), ("≠", "ne"), ("!", "factorial"),
+        (".", "point"), ("..", "range"), (" ", "space"), ("?", "blank"), ("(", "open"), (")", "close")] {
+        if p.0 == text { return "place.key.${p.1}" }
+    }
+    ""
+}
+
+fn place_kind(k: quire.mathedit.Kind) -> str {
+    match k {
+        .Frac => "frac", .Sup => "sup", .Sub => "sub", .Paren => "paren", .Index => "index", .Matrix => "matrix",
+        .Sqrt => "sqrt", .Root => "root", .Abs => "abs", .Big => "big", .Str => "str", .Unit => "unit",
+        .Const => "const", .Cmd => "cmd", .If => "if", .Block => "block", .For => "for", .While => "while",
+    }
+}
+
+/// What a key deleted: "deleted 8", "removed the fraction", "removed line 2".
+pub fn deleted_words(lang: quire.i18n.Lang, gone: quire.mathedit.Deleted, names: quire.app.math_view.Names) -> str {
+    match gone {
+        .Line(n) => quire.i18n.tv(lang, "place.removedLine", [quire.i18n.Arg.of_int("line", n.to_i64())].to_vec()),
+        .Branch(b) => quire.i18n.t(lang, if b == "else" { "place.removedElse" } else { "place.removedElseIf" }),
+        .Structure(k) => quire.i18n.t(lang, "place.removed.${place_kind(k)}"),
+        .Text(text) => {
+            let op = place_op(text)
+            let what = if op != "" { quire.i18n.t(lang, op) } else { text.clone() }
+            if op == "" && quire.mathedit.chars_of(text).len() > 1 {
+                if quire.mathedit.Editor.from_text(text).expr() is .Some(x) { what = place_read(lang, x, names) }
+            }
+            quire.i18n.tv(lang, "place.deleted", [quire.i18n.Arg.of_str("what", what)].to_vec())
+        }
+    }
+}
