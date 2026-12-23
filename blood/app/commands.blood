@@ -1,0 +1,162 @@
+/// What the command palette offers and in what order (commands.ts): the commands by area, the
+/// ones used lately first, a notebook's commands first in a notebook and last outside one.
+namespace quire.app.commands
+
+/// One entry. `group` is "File", "Edit", "Insert", "View", "Format", "Notebook", "Help",
+/// "Go to" or "Symbols"; `command` is "" for what is not remembered as recent.
+pub struct Item {
+    label: str
+    /// The label in English too, so English words find a command in any language.
+    english: str = ""
+    /// Shortcut or what kind of item this is, shown on the right.
+    hint: str = ""
+    group: str
+    /// A name of `icon`.
+    icon: str = "command"
+    command: str = ""
+}
+
+/// A group's heading and the positions of its items in the list given to `arrange`.
+pub struct Section {
+    group: str
+    items: Vec<u64>
+}
+
+/// How many recent commands are kept, and how many the palette shows.
+pub const RECENT_KEPT: u64 = 8
+pub const RECENT_SHOWN: u64 = 5
+
+/// The recent list after running `id`, newest first.
+pub fn remember(recent: Vec<str>, id: str) -> Vec<str> {
+    let out: Vec<str> = [id.clone()]
+    for x in recent {
+        if x != id && out.len() < RECENT_KEPT { out.push(x.clone()) }
+    }
+    out
+}
+
+/// The order groups are listed in.
+pub fn group_order(in_notebook: bool) -> Vec<str> {
+    let out: Vec<str> = ["Recent"]
+    if in_notebook { out.push("Notebook") }
+    let areas: [str; 6] = ["File", "Edit", "Insert", "View", "Format", "Help"]
+    for a in areas { out.push(a.clone()) }
+    if !in_notebook { out.push("Notebook") }
+    out.push("Go to")
+    out.push("Symbols")
+    out
+}
+
+/// Lower case of ASCII and Latin-1 letters.
+priv fn fold(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let lead = false
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let d: u8 = if c >= 'A' && c <= 'Z' { c + 32 } else if lead && c >= 0x80 && c <= 0x9E && c != 0x97 { c + 32 } else { c }
+        lead = c == 0xC3
+        out.push_byte(d)
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+/// Lower is better; `None` when it doesn't match: prefix, word start, anywhere, then letters in
+/// order. `query` is already lower case.
+pub fn score(label: str, query: str) -> Option<u64> {
+    let l = fold(label)
+    if l.starts_with(query) { return .Some(0) }
+    let n = l.len()
+    let m = query.len()
+    if m <= n {
+        for at in 1..n - m + 1 {
+            if !l.is_char_boundary(at) || !l[at..].starts_with(query) { continue }
+            let c = l.byte(at - 1)
+            let dash = at >= 3 && l.byte(at - 3) == 0xE2 && l.byte(at - 2) == 0x80 && c == 0x94
+            if c == ' ' || c == '\t' || c == '\n' || c == '(' || c == '-' || dash { return .Some(1) }
+        }
+    }
+    if l.contains(query) { return .Some(2) }
+    let i: u64 = 0
+    for k in 0..n {
+        if i < m && l.byte(k) == query.byte(i) { i += 1 }
+    }
+    if i == m { .Some(3) } else { .None }
+}
+
+priv fn match_item(it: Item, query: str) -> Option<u64> {
+    let a = score(it.label, query)
+    if it.english == "" || it.english == it.label { return a }
+    let b = score(it.english, query)
+    let .Some(x) = a else { return b }
+    let .Some(y) = b else { return a }
+    .Some(std.num.min<u64>(x, y))
+}
+
+priv fn position(list: Vec<str>, id: str) -> u64 {
+    for i in 0..list.len() {
+        if list[i] == id { return i }
+    }
+    list.len()
+}
+
+@derive(Copy) priv struct Found { at: u64, group: u64, score: u64, recent: u64 }
+
+/// The items to show for `query`, in sections: recent commands first (moved out of their area),
+/// then each group in `group_order`; with a query the best-matching group leads.
+pub fn arrange(all: Vec<Item>, query: str, recent: Vec<str>, in_notebook: bool, limit: u64 = 150) -> Vec<Section> {
+    let order = group_order(in_notebook)
+    let q = fold(query.trim())
+    // the few most recent commands that are on offer now
+    let offered: Vec<str> = []
+    for id in recent {
+        if offered.len() >= RECENT_SHOWN { break }
+        for it in all {
+            if it.command == id && (q == "" || match_item(it, q).is_some()) {
+                offered.push(id.clone())
+                break
+            }
+        }
+    }
+    let found: Vec<Found> = []
+    let best: Vec<u64> = []
+    for _ in order { best.push(9) }
+    for at in 0..all.len() {
+        let it = all[at]
+        let s: u64 = 0
+        if q == "" {
+            if it.group == "Symbols" { continue }
+        } else {
+            let .Some(x) = match_item(it, q) else { continue }
+            s = x
+        }
+        let is_recent = it.command != "" && offered.contains(it.command)
+        let group = if is_recent { 0u64 } else { position(order, it.group) }
+        if group >= order.len() { continue }
+        found.push(Found { at, group, score: s, recent: position(recent, it.command) })
+        if s < best[group] { best[group] = s }
+    }
+    // outside a notebook its commands rank a step lower than they match
+    let notebook = position(order, "Notebook")
+    let rank: Vec<u64> = []
+    for g in 0..order.len() { rank.push((best[g] + (if g == notebook && !in_notebook { 1u64 } else { 0u64 })) * 100 + g) }
+    let keys: Vec<(u64, u64, u64)> = []
+    for f in found {
+        keys.push((rank[f.group], if f.group == 0 { f.recent } else { f.score }, f.at))
+    }
+    keys.sort_by({ a, b => cmp_key(a, b) })
+    let out: Vec<Section> = []
+    for k in 0..std.num.min<u64>(keys.len(), limit) {
+        let at = keys[k].2
+        let group: str = order[keys[k].0 % 100].clone()
+        if out.len() == 0 || out[out.len() - 1].group != group {
+            out.push(Section { group, items: [] })
+        }
+        out[out.len() - 1].items.push(at)
+    }
+    out
+}
+
+priv fn cmp_key(a: (u64, u64, u64), b: (u64, u64, u64)) -> Ordering {
+    let x = if a.0 != b.0 { (a.0, b.0) } else if a.1 != b.1 { (a.1, b.1) } else { (a.2, b.2) }
+    if x.0 < x.1 { .Less } else if x.0 > x.1 { .Greater } else { .Equal }
+}

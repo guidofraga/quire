@@ -12,8 +12,6 @@ pub fn dialog_keys(s: State, mut v: ui.View<Msg>) -> bool { false }
 pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>) {}
 pub fn show_dialog(mut s: State, name: str) {}
 
-// Menus and the format bar (menus.blood, format_bar.blood).
-pub fn format_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
 
 // Tables and controls (table_view.blood, controls_view.blood).
 pub fn content_placeholder(mut v: ui.View<Msg>, item: Item) {
