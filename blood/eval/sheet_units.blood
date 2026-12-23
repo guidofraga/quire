@@ -1,0 +1,123 @@
+/// Units written in cells: which names are units, and reading a plain cell as a value.
+namespace quire.eval.sheet
+
+/// Unit places under `e` quoted, so that a variable of the same name does not take them.
+priv fn quote_unit_places(e: quire.ast.Expr, units: quire.units.Registry) -> quire.ast.Expr {
+    quoted(e, units, false)
+}
+
+priv fn quoted(e: quire.ast.Expr, units: quire.units.Registry, place: bool) -> quire.ast.Expr {
+    match e {
+        .Ident(x) => if place && units.lookup_bare(x).is_some() { .Unit(x.clone()) } else { e.clone() },
+        .Paren(x) => .Paren(quoted(x, units, place)),
+        .Unary { op, x } => .Unary { op, x: quoted(x, units, false) },
+        .Binary { op, a, b } => {
+            let second = match op {
+                .Juxt => true,
+                .Div => quantity_like(a),
+                _ => false,
+            }
+            let base_name = place && op == quire.ast.BinaryOp.Pow && a is .Ident(_)
+            .Binary { op, a: quoted(a, units, base_name), b: quoted(b, units, second) }
+        }
+        _ => e.clone(),
+    }
+}
+
+priv fn quantity_like(e: quire.ast.Expr) -> bool {
+    match e {
+        .Num(_) => true,
+        .Binary { op, a, .. } => {
+            op == quire.ast.BinaryOp.Juxt || ((op == quire.ast.BinaryOp.Mul || op == quire.ast.BinaryOp.Div) && quantity_like(a))
+        }
+        .Unary { x, .. } => quantity_like(x),
+        _ => false,
+    }
+}
+
+/// Every unit name in a value (`12 kN`, `9.81 m/s^2`).
+priv fn unit_names(e: quire.ast.Expr, mut out: Vec<str>) {
+    match e {
+        .Unit(n) => out.push(n.clone()),
+        .Ident(n) => out.push(n.clone()),
+        .Paren(x) => unit_names(x, mut out),
+        .Unary { x, .. } => unit_names(x, mut out),
+        .Binary { a, b, .. } => {
+            unit_names(a, mut out)
+            unit_names(b, mut out)
+        }
+        _ => {}
+    }
+}
+
+priv fn plain_number(e: quire.ast.Expr) -> bool {
+    match e {
+        .Num(_) => true,
+        .Unary { x, .. } => plain_number(x),
+        _ => false,
+    }
+}
+
+priv fn unit_part(e: quire.ast.Expr, units: quire.units.Registry) -> bool {
+    match e {
+        .Unit(_) => true,
+        .Ident(n) => units.lookup(n).is_some(),
+        .Paren(x) => unit_part(x, units),
+        .Binary { op, a, b } => match op {
+            .Mul | .Div | .Juxt => unit_part(a, units) && unit_part(b, units),
+            .Pow => unit_part(a, units) && plain_number(b),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+priv fn quantity_literal(e: quire.ast.Expr, units: quire.units.Registry) -> bool {
+    match e {
+        .Num(_) => true,
+        .Unary { x, .. } => quantity_literal(x, units),
+        .Binary { op, a, b } => match op {
+            .Mul | .Div | .Juxt => quantity_literal(a, units) && unit_part(b, units),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Decimal comma (`12,5 kN`), as typed where it is the norm.
+priv fn decimal_point(t: str) -> str {
+    let n = t.len()
+    let commas: u64 = 0
+    let at: u64 = 0
+    for i in 0..n {
+        if t.byte(i) == ',' {
+            commas += 1
+            at = i
+        }
+    }
+    if commas == 1 && at > 0 && std.text.is_ascii_digit(t.byte(at - 1)) && at + 1 < n && std.text.is_ascii_digit(t.byte(at + 1)) {
+        return "${t[0..at]}.${t[at + 1..n]}"
+    }
+    t.clone()
+}
+
+/// A plain cell that reads as a value: `12`, `-1,5`, `1.35`, `12 kN`, `9.81 m/s^2`, `15%`.
+priv fn literal(text: str, units: quire.units.Registry, quote: bool) -> Option<quire.ast.Expr> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return .None }
+    let c = trimmed.byte(0)
+    if !(std.text.is_ascii_digit(c) || c == '-' || c == '+' || c == '.') { return .None }
+    let t = decimal_point(trimmed)
+    try {
+        if t.ends_with("%") {
+            let e = quire.ast.parse(t[0..t.len() - 1].trim())?
+            if !plain_number(e) { return .None }
+            return Option<quire.ast.Expr>.Some(quire.ast.Expr.Binary { op: .Div, a: e, b: .Num("100") })
+        }
+        let e = quire.ast.parse(t)?
+        if !quantity_literal(e, units) { return .None }
+        Option<quire.ast.Expr>.Some(if quote { quote_unit_places(e, units) } else { e })
+    } catch {
+        quire.ast.ParseError { .. } => Option<quire.ast.Expr>.None
+    }
+}
