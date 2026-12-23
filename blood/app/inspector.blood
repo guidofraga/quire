@@ -884,7 +884,6 @@ fn stat(s: State, mut v: ui.View<Msg>, key: str, label: str, value: str, bad: bo
 }
 
 fn document_summary(s: State, mut v: ui.View<Msg>) {
-    let k = control_ink(s.dark)
     section(mut v, "doc", tr(s, "status.document"), s.dark) { mut v =>
         if s.checks > 0 {
             let value = if s.failing > 0 {
