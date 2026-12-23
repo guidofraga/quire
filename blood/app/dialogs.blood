@@ -9,6 +9,8 @@ pub struct Dialogs {
     lang: quire.i18n.Lang = quire.i18n.Lang.En
     /// Highlighted palette row.
     sel: u64 = 0
+    /// Commands run lately, newest first.
+    recent: Vec<str> = []
     /// File browser: the folder listed, its rows (name, is a folder), the name typed.
     dir: str = ""
     entries: Vec<(str, bool)> = []
@@ -122,11 +124,11 @@ fn dlg_hit(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, h: f32, hover: u
 }
 
 /// Opens the veil that blocks what is behind a dialog. Close with `v.end()`.
-fn dlg_veil_open(mut v: ui.View<Msg>, alpha: f32) -> ui.Group {
+fn dlg_veil_open(mut v: ui.View<Msg>, alpha: f32, key: str = "veil") -> ui.Group {
     // Blood blends in linear light and the original in sRGB: the same darkening needs more alpha.
     let linear = 1.0f32 - std.f32.pow(1.0 - alpha, 2.2)
     let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, linear)), overlay: true })
-    v.open_stack("veil", ui.Box { w: .Fill, h: .Fill, style: veil })
+    v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style: veil })
 }
 
 fn dlg_card(mut v: ui.View<Msg>, k: Ink, dark: bool, x: f32, y: f32, w: f32, h: f32, radius: f32) {
@@ -341,7 +343,7 @@ pub fn welcome_view(s: State, mut v: ui.View<Msg>) {
         dlg_logo(mut v, left, y0 + 139.5)
         dlg_text(mut v, 1, x0 + 81.0, y0 + 143.0, 120.0, 33.0, "Quire", 24.0, ui.FACE_BOLD, k.ink, .Left)
         dlg_heading(mut v, 2, left, y0 + 207.5, dlg_t(s, "welcome.start"), k.muted)
-        dlg_start_row(s, mut v, 10, left, y0 + 228.5, "newDoc", dlg_t(s, "welcome.blank"), "Ctrl+N", true, .New(0))
+        dlg_start_row(s, mut v, 10, left, y0 + 228.5, "newDoc", dlg_t(s, "welcome.blank"), "Ctrl+N", true, .Back)
         dlg_start_row(s, mut v, 20, left, y0 + 280.5, "newFolder", dlg_t(s, "welcome.newNotebook"), "", false, .Dlg(.Run("new_notebook")))
         dlg_start_row(s, mut v, 30, left, y0 + 332.5, "folder", dlg_t(s, "welcome.open"), "Ctrl+O", false, .Dlg(.Show("open")))
         dlg_start_row(s, mut v, 40, left, y0 + 384.5, "notebook", dlg_t(s, "welcome.openNotebook"), "Shift+Ctrl+O", false, .Dlg(.Run("open_notebook")))
