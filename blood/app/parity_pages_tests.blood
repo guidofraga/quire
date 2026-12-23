@@ -278,7 +278,7 @@ fn par_drawn(s: State, id: str) -> str {
 test "parity fields: rendered text is filled, code is not" {
     let s = par_loaded("[{\"id\":\"t\",\"kind\":\"text\",\"at\":[0,0],\"text\":\"Issued {date} for _{title}_ `{title}`\"}]")
     s.today = "2026-01-31"
-    s.recompute()
+    s.refresh()
     assert par_drawn(s, "t") == "Issued 1/31/2026 for Beam report {title}"
 }
 
@@ -296,7 +296,7 @@ test "parity fields: the fields of a text are filled and follow their variable" 
     let s = par_loaded("[{\"id\":\"m\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"M := 81\"},$text]")
     assert par_values(s) == "81|error"
     s.doc.regions[0].json = with_member(s.doc.regions[0].json, "expr", json_str("M := 2"))
-    s.recompute()
+    s.refresh()
     assert par_values(s) == "2|error"
 }
 
@@ -317,10 +317,10 @@ test "parity fields: written to Djot as typed, everything else escaped" {
 }
 
 test "parity fields: the field a picked variable writes" {
-    let all: Vec<ResultVariable> = [ResultVariable { name: "M_Ed", value: "81" }]
-    let picker = ResultPickerState { query: "", unit: "", active: 0, all }
-    assert picked_field(picker.clone(), 0) is .Some(a) && a == "{= M_Ed}"
+    let all: Vec<quire.app.completion.ResultVariable> = [quire.app.completion.ResultVariable { name: "M_Ed", value: "81" }]
+    let picker = quire.app.completion.ResultPickerState { query: "", unit: "", active: 0, all }
+    assert quire.app.completion.picked_field(picker.clone(), 0) is .Some(a) && a == "{= M_Ed}"
     picker.unit = " kN*m "
-    assert picked_field(picker, 0) is .Some(b) && b == "{= M_Ed in kN*m}"
+    assert quire.app.completion.picked_field(picker, 0) is .Some(b) && b == "{= M_Ed in kN*m}"
     assert par_spans("M = {= M_Ed} or {=M in kN*m}.") == "{= M_Ed}|{=M in kN*m}"
 }
