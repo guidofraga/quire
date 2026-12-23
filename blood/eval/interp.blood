@@ -1,0 +1,38 @@
+/// Evaluating one expression. The signatures here are FROZEN; `Interp` may gain fields.
+namespace quire.eval
+
+pub const MAX_STEPS: u64 = 20_000_000
+
+pub struct Frame { names: Vec<str> = [], vals: Vec<Binding> = [] }
+
+/// The changing state of one evaluation: local names, the step budget and the notes for display.
+pub struct Interp {
+    frames: Vec<Frame> = []
+    /// How much of `Env.log` is visible (a function body sees `Func.at`).
+    at: u64 = 0
+    steps: u64 = 0
+    limit: u64 = MAX_STEPS
+    depth: u64 = 0
+    unit_idents: Vec<str> = []
+    constant_idents: Vec<str> = []
+    shadowing: Vec<str> = []
+}
+
+pub fn Interp.new(env: Env) -> Interp { Interp { at: env.log.len() } }
+
+pub fn eval(_env: Env, mut it: Interp, _e: quire.ast.Expr) -> Value fails { EvalError } {
+    it.steps += 1
+    fail EvalError { message: "not ported yet" }
+}
+
+/// Calls a user function.
+pub fn apply(_env: Env, mut it: Interp, f: Func, move _args: Vec<Value>) -> Value fails { EvalError } {
+    it.steps += 1
+    fail EvalError { message: "${f.name}: not ported yet" }
+}
+
+/// Counts `n` steps; fails when the budget is spent.
+pub fn Interp.tick(mut it: Interp, n: u64) fails { EvalError } {
+    it.steps += n
+    if it.steps > it.limit { fail EvalError { message: "this takes too long to work out" } }
+}

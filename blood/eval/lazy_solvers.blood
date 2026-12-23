@@ -1,0 +1,4 @@
+/// Built-ins that take expressions (`rkfixed`, `Rkadapt`, `linfit`, `solve` of a system).
+namespace quire.eval.solvers
+
+pub fn call(_env: quire.eval.Env, mut _it: quire.eval.Interp, _name: str, _args: Vec<quire.ast.Expr>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } { .None }

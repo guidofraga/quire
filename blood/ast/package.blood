@@ -1,0 +1,5 @@
+Package {
+    name: "quire.ast"
+    deps: [
+    ]
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "quire.eval"
+    deps: [
+        Dep { name: "quire.ast" }
+        Dep { name: "quire.units" }
+    ]
+}

@@ -1,0 +1,5 @@
+/// Symbolic math (`→`). FROZEN signature.
+namespace quire.eval.symbolic
+
+/// `e` worked out symbolically, in linear syntax. User functions are inlined from `env`.
+pub fn evaluate(_env: quire.eval.Env, _e: quire.ast.Expr) -> str fails { quire.eval.EvalError } { fail quire.eval.EvalError { message: "symbolic math is not ported yet" } }

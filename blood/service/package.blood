@@ -1,0 +1,9 @@
+Package {
+    name: "quire.service"
+    deps: [
+        Dep { name: "quire.ast" }
+        Dep { name: "quire.units" }
+        Dep { name: "quire.eval" }
+        Dep { name: "quire.doc" }
+    ]
+}

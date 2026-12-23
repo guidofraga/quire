@@ -1,0 +1,47 @@
+/// The one expression tree shared by the parser, printer, evaluator and app. FROZEN: do not change.
+namespace quire.ast
+
+@derive(Eq)
+pub enum Expr {
+    /// A number exactly as typed (`5.0` stays `5.0`).
+    Num(str)
+    /// A variable or constant; `.` starts a literal subscript (`A.net`).
+    Ident(str)
+    /// A unit, written `'m`.
+    Unit(str)
+    /// A built-in constant, written `#G`.
+    Const(str)
+    Str(str)
+    /// An empty slot, written `?`.
+    Placeholder
+    Paren(Expr)
+    Unary { op: UnaryOp, x: Expr }
+    Factorial(Expr)
+    Binary { op: BinaryOp, a: Expr, b: Expr }
+    /// `first op rest[0].x op ..`: holds when every adjacent pair holds.
+    Compare { first: Expr, rest: Vec<CmpLink> }
+    Call { name: str, args: Vec<Expr> }
+    /// 1-based element access.
+    Index { base: Expr, at: Vec<Expr> }
+    /// Row-major; every row has the same length.
+    Matrix(Vec<Vec<Expr>>)
+    Range { from: Expr, to: Expr }
+    /// `lhs := rhs`, or `lhs ≡ rhs` when `global`.
+    Define { lhs: Expr, rhs: Expr, global: bool }
+}
+
+@derive(Eq)
+pub struct CmpLink { op: CmpOp, x: Expr }
+
+@derive(Copy, Eq)
+pub enum UnaryOp { Neg, Pos, PlusMinus, Not }
+
+@derive(Copy, Eq)
+pub enum BinaryOp { Or, And, Add, Sub, PlusMinus, Mul, Div, Mod, Pow, Juxt }
+
+@derive(Copy, Eq)
+pub enum CmpOp { Eq, Ne, Lt, Le, Gt, Ge }
+
+/// `at` is a byte offset in the source.
+@derive(Eq)
+pub struct ParseError { message: str, at: u64 }

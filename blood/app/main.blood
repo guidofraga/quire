@@ -1,0 +1,12 @@
+namespace quire.app
+
+@derive(Copy, Eq) pub enum Msg { Quit }
+pub struct State { title: str = "Quire" }
+fn draw(s: State, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill, gap: 12.0 }) { mut v => v.label(s.title) }
+}
+fn on(mut _s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .Quit => cmds.quit() }
+    move cmds
+}
+pub fn main() -> u8 { provide { ui.WindowHost } { ui.run("Quire", 1100.0, 760.0, State {}, draw, on) } }

@@ -1,0 +1,26 @@
+/// How results are shown. FROZEN types and signatures.
+namespace quire.eval
+
+@derive(Copy, Eq)
+pub enum Notation { Auto, Engineering, Prefix }
+
+@derive(Copy, Eq)
+pub struct DisplaySettings {
+    decimals: u32 = 4
+    exponential_threshold: i32 = 5
+    trailing_zeros: bool = false
+    working_units: bool = false
+    notation: Notation = Notation.Auto
+    sig_figs: Option<u32> = Option.None
+    marked_units: bool = false
+}
+
+@derive(Eq)
+pub struct DisplaySpec { unit: Option<str> = Option.None, decimals: Option<u32> = Option.None, substitute: bool = false }
+
+/// A unit the document itself writes, for results in working units.
+pub struct WorkingUnit { name: str, unit: quire.units.Unit }
+
+pub fn format_number(x: f64, _decimals: u32, _s: DisplaySettings) -> str { "$x" }
+/// The value in linear syntax (`12.5 'kN`), so it parses back.
+pub fn format_value(_v: Value, _spec: DisplaySpec, _s: DisplaySettings, _units: quire.units.Registry, _vocab: Vec<WorkingUnit>) -> str fails { EvalError } { fail EvalError { message: "not ported yet" } }

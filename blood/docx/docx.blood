@@ -1,0 +1,6 @@
+/// Export as Word. FROZEN signature.
+namespace quire.docx
+
+pub struct DocxError { message: str }
+/// The bytes of a `.docx` file.
+pub fn export(_d: quire.doc.Document, _r: quire.service.Report) -> Vec<u8> fails { DocxError } { fail DocxError { message: "not ported yet" } }

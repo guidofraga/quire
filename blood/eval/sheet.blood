@@ -1,0 +1,20 @@
+/// Spreadsheet tables. FROZEN types and signatures.
+namespace quire.eval.sheet
+
+pub struct TableInput {
+    name: Option<str> = Option.None
+    /// Raw cell text, row-major; short rows count as blank cells.
+    rows: Vec<Vec<str>> = []
+    columns: Vec<quire.eval.DisplaySpec> = []
+    display: quire.eval.DisplaySpec = quire.eval.DisplaySpec {}
+}
+
+pub struct CellOutcome {
+    shown: Option<str> = Option.None
+    error: Option<str> = Option.None
+    formula: bool = false
+    value: Option<quire.eval.Value> = Option.None
+}
+
+/// Every cell, row-major.
+pub fn evaluate(_env: quire.eval.Env, _t: TableInput, _s: quire.eval.DisplaySettings, _vocab: Vec<quire.eval.WorkingUnit>) -> Vec<Vec<CellOutcome>> { [] }

@@ -1,0 +1,12 @@
+/// What the app and the command line ask of the engine. FROZEN types and signatures.
+namespace quire.service
+
+pub struct RegionView {
+    outcome: quire.eval.Outcome
+    /// The parsed line; `.None` on a syntax error.
+    input: Option<quire.ast.Expr> = Option.None
+    result: Option<quire.ast.Expr> = Option.None
+}
+pub struct Report { regions: Vec<RegionView> = [], error_count: u64 = 0, document_errors: Vec<str> = [] }
+
+pub fn report(_d: quire.doc.Document) -> Report { Report {} }

@@ -1,0 +1,4 @@
+/// Arithmetic on values. FROZEN signatures.
+namespace quire.eval.ops
+
+pub fn arith(_op: quire.ast.BinaryOp, _a: quire.eval.Value, _b: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalError } { fail quire.eval.EvalError { message: "not ported yet" } }

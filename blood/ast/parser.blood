@@ -1,0 +1,13 @@
+namespace quire.ast
+
+pub const MAX_DEPTH: u64 = 200
+
+pub fn parse(src: str) -> Expr fails { ParseError } {
+    fail ParseError { message: "not ported yet", at: src.len() }
+}
+
+/// The line as far as it makes sense, missing parts as `Placeholder`.
+pub fn parse_lenient(src: str) -> Option<Expr> {
+    try { parse(src)? } catch { ParseError { .. } => return .None }
+    .None
+}

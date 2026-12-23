@@ -1,0 +1,4 @@
+namespace quire.eval.builtins
+
+/// The built-ins of this file with their arguments already evaluated; `.None` when `name` is not one of them.
+pub fn call(_name: str, _args: Vec<quire.eval.Value>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } { .None }

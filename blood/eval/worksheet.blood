@@ -1,0 +1,62 @@
+/// A document's math in reading order. FROZEN types and signatures.
+namespace quire.eval
+
+pub enum SolvePart { Given(str), Find(str) }
+
+pub enum Source {
+    Math
+    Table(quire.eval.sheet.TableInput)
+    Plot(quire.eval.plot.PlotInput)
+    Choice(ChoiceInput)
+}
+
+/// One line, already in reading order. `expr` is used when `source` is `.Math`.
+pub struct MathInput {
+    id: str
+    expr: str = ""
+    show: bool = false
+    symbolic: bool = false
+    display: DisplaySpec = DisplaySpec {}
+    source: Source = Source.Math
+    solve: Option<SolvePart> = Option.None
+}
+
+pub enum ChoiceSource { List(Vec<str>), Table { name: str, column: u64, header: bool } }
+pub struct ChoiceInput { name: str, index: Option<str> = Option.None, source: ChoiceSource, value: Option<str> = Option.None }
+pub struct ChoiceOption { key: str, label: str }
+
+pub enum Fix { Rename { from: str, to: str }, DefinedBelow(u64) }
+
+pub struct Outcome {
+    id: str
+    defines: Option<str> = Option.None
+    value: Option<Value> = Option.None
+    shown: Option<str> = Option.None
+    check: Option<bool> = Option.None
+    utilisation: Option<f64> = Option.None
+    error: Option<str> = Option.None
+    syntax_error: bool = false
+    units: Vec<str> = []
+    constants: Vec<str> = []
+    shadowing: Vec<str> = []
+    names_read_as_units: Vec<str> = []
+    cells: Vec<Vec<quire.eval.sheet.CellOutcome>> = []
+    fix: Option<Fix> = Option.None
+    related: Vec<u64> = []
+    plot: Option<quire.eval.plot.PlotOutcome> = Option.None
+    substituted: Option<quire.ast.Expr> = Option.None
+    options: Vec<ChoiceOption> = []
+    picked: Option<u64> = Option.None
+}
+
+pub struct Worksheet { env: Env = Env {}, settings: DisplaySettings = DisplaySettings {} }
+
+pub fn Worksheet.new(settings: DisplaySettings) -> Worksheet { Worksheet { settings, env: Env { marked_units: settings.marked_units } } }
+/// A unit of the document's own: `define_unit("tf", "1000 'kgf")`.
+pub fn Worksheet.define_unit(mut _w: Worksheet, _name: str, _definition: str) fails { EvalError } {}
+/// `≡` definitions first, then everything top to bottom. One outcome per input.
+pub fn Worksheet.run(mut _w: Worksheet, inputs: Vec<MathInput>) -> Vec<Outcome> {
+    let out: Vec<Outcome> = []
+    for i in inputs { out.push(Outcome { id: i.id.clone(), error: .Some("not ported yet") }) }
+    out
+}

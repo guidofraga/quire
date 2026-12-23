@@ -1,0 +1,33 @@
+/// The `.quire` document. FROZEN types and signatures. Every region keeps its whole JSON, so
+/// nothing this version does not understand is lost on save.
+namespace quire.doc
+
+pub struct DocError { message: str }
+
+pub struct Region {
+    id: str
+    kind: str
+    x: f64 = 0.0
+    y: f64 = 0.0
+    /// The region as in the file, every key included.
+    json: std.json.Value
+    /// Children of an `area`, relative to it.
+    regions: Vec<Region> = []
+}
+/// `settings`, `units`, `meta` and the rest stay in `json` (without `regions`).
+pub struct Document { json: std.json.Value, regions: Vec<Region>, warnings: Vec<str> = [] }
+/// A region at its absolute position; `path` leads to it through nested areas.
+pub struct Placed { path: Vec<u64>, x: f64, y: f64 }
+pub struct Entry { id: str, text: str }
+pub struct Bundle { path: str, document: Document, results: Vec<Entry> = [], reference: Vec<Entry> = [], has_reference: bool = false, warnings: Vec<str> = [] }
+
+pub fn Region.text(_r: Region, _key: str) -> Option<str> { .None }
+pub fn Document.from_json(_text: str) -> Document fails { DocError } { fail DocError { message: "not ported yet" } }
+/// Canonical `document.json`, byte for byte what the Rust `canonical.rs` writes.
+pub fn Document.to_json(_d: Document) -> str { "" }
+/// Areas expanded, in reading order (y, then x).
+pub fn Document.flatten(_d: Document) -> Vec<Placed> { [] }
+pub fn Document.at(d: Document, path: Vec<u64>) -> Option<view Region> from { d } { d.regions.get_view(path[0]) }
+/// A `.quire` folder, a `.quirez` file or a bare `document.json`.
+pub fn load(_path: str) -> Bundle needs { std.sys.Fs } fails { DocError } { fail DocError { message: "not ported yet" } }
+pub fn save(_b: Bundle, _path: str) needs { std.sys.Fs } fails { DocError } { fail DocError { message: "not ported yet" } }

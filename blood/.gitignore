@@ -1,0 +1,3 @@
+.blood/
+build/
+vendor/ui/linux/lib/*.so

@@ -1,0 +1,6 @@
+/// SMath Studio `.sm` worksheets into Quire documents. FROZEN signature.
+namespace quire.smath
+
+pub struct SmathError { message: str }
+pub struct Imported { document_json: str, results: Vec<quire.doc.Entry> = [], warnings: Vec<str> = [] }
+pub fn convert(_xml: str, _file_name: str) -> Imported fails { SmathError } { fail SmathError { message: "not ported yet" } }

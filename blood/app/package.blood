@@ -1,0 +1,16 @@
+Package {
+    name: "quire.app"
+    entry: "quire.app.main"
+    deps: [
+        Dep { name: "quire.ast" }
+        Dep { name: "quire.units" }
+        Dep { name: "quire.eval" }
+        Dep { name: "quire.doc" }
+        Dep { name: "quire.service" }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+        Dep { name: "math" }
+        Dep { name: "math.tex" }
+    ]
+}

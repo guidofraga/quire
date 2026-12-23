@@ -1,0 +1,9 @@
+namespace quire.ast
+
+/// Canonical text: `print(parse(s))` reproduces it.
+pub fn print(e: Expr) -> str {
+    match e { .Num(s) => s.clone(), _ => "" }
+}
+
+/// `s` as a string literal, with its quotes.
+pub fn quote_str(s: str) -> str { "\"$s\"" }

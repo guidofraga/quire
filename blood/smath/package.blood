@@ -1,0 +1,7 @@
+Package {
+    name: "quire.smath"
+    deps: [
+        Dep { name: "quire.ast" }
+        Dep { name: "quire.doc" }
+    ]
+}

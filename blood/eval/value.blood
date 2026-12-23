@@ -1,0 +1,90 @@
+/// Values, environment and errors of the evaluator. The types and signatures here are FROZEN.
+namespace quire.eval
+
+pub struct EvalError { message: str }
+
+/// A magnitude in coherent SI units and its dimension.
+@derive(Copy, Eq)
+pub struct Quantity { v: f64, dim: quire.units.Dim = quire.units.Dim {} }
+
+@derive(Eq)
+pub enum Value {
+    Num(Quantity)
+    Str(str)
+    Matrix(Matrix)
+    /// A formula in names that have no value (SMath's symbols).
+    Sym(quire.ast.Expr)
+}
+
+/// Row-major; elements may mix numbers and strings.
+@derive(Eq)
+pub struct Matrix { rows: u64, cols: u64, data: Vec<Value> }
+
+/// A user function. `at` is the length of `Env.log` where it was defined: its body sees only
+/// the names bound before that, which is SMath's and Mathcad's rule.
+pub struct Func { name: str, params: Vec<str>, body: quire.ast.Expr, at: u64 }
+
+pub enum Binding {
+    Val(Value)
+    Func(Func)
+    /// The definition exists but failed; uses report this message.
+    Failed(str)
+    /// Taken back: the name is undefined from here on.
+    Removed
+}
+
+/// The worksheet's names as an append-only log, so a function keeps the names as they stood where
+/// it was defined by remembering a length instead of a copy. Read-only while an expression runs.
+pub struct Env {
+    units: quire.units.Registry = quire.units.Registry {}
+    /// SMath documents: a bare name is never a unit.
+    marked_units: bool = false
+    log: Vec<Binding> = []
+    /// For each name (functions as `f#2`), its places in `log`, oldest first.
+    index: Map<str, Vec<u64>> = Map.new()
+    /// What `importData` reads.
+    data: Vec<DataFile> = []
+}
+
+pub struct DataFile { file: str, sheet: str, top_row: u64 = 0, top_col: u64 = 0, rows: Vec<Vec<DataCell>> }
+pub enum DataCell { Empty, Num(f64), Text(str) }
+
+pub fn fail_with(message: str) -> EvalError { EvalError { message: message.clone() } }
+pub fn Value.num(v: f64) -> Value { Value.Num(Quantity { v }) }
+pub fn Value.quantity(v: f64, dim: quire.units.Dim) -> Value { Value.Num(Quantity { v, dim }) }
+pub fn Value.bool(b: bool) -> Value { Value.num(if b { 1.0 } else { 0.0 }) }
+pub fn Matrix.column(move data: Vec<Value>) -> Matrix { Matrix { rows: data.len(), cols: 1, data } }
+
+pub fn func_key(name: str, arity: u64) -> str { "$name#$arity" }
+
+pub fn Env.new() -> Env { Env {} }
+pub fn Env.bind(mut env: Env, name: str, move b: Binding) {
+    let at = env.log.len()
+    env.log.push(move b)
+    env.index.push_entry(name.clone(), at)
+}
+/// The binding of `name` among the first `at` log entries.
+pub fn Env.get_at(env: Env, name: str, at: u64) -> Option<view Binding> from { env } {
+    let .Some(places) = env.index.get_view(name) else { return .None }
+    let i = places.len()
+    while i > 0 {
+        i -= 1
+        if places[i] < at {
+            if env.log[places[i]] is .Removed { return .None }
+            return env.log.get_view(places[i])
+        }
+    }
+    .None
+}
+pub fn Env.get(env: Env, name: str) -> Option<view Binding> from { env } { env.get_at(name, env.log.len()) }
+
+test "a function sees the names as they stood where it was defined" {
+    let env = Env.new()
+    env.bind("a", .Val(Value.num(1.0)))
+    let at = env.log.len()
+    env.bind("a", .Val(Value.num(2.0)))
+    assert env.get_at("a", at) is .Some(.Val(.Num(q))) && q.v == 1.0
+    assert env.get("a") is .Some(.Val(.Num(q))) && q.v == 2.0
+    env.bind("a", .Removed)
+    assert env.get("a").is_none()
+}

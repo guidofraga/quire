@@ -1,0 +1,21 @@
+/// Plots: the engine samples, the app draws. FROZEN types and signatures.
+namespace quire.eval.plot
+
+pub const SAMPLES: u64 = 240
+
+pub struct SeriesInput { y: str, x: Option<str> = Option.None, z: Option<str> = Option.None, range: Option<str> = Option.None, y_range: Option<str> = Option.None }
+pub struct PlotInput {
+    series: Vec<SeriesInput> = []
+    x_unit: Option<str> = Option.None
+    y_unit: Option<str> = Option.None
+    z_unit: Option<str> = Option.None
+    axes: bool = true
+    grid: bool = true
+    equal: bool = false
+    three: bool = false
+}
+/// Values in the axis units; NaN is a gap. For a surface `cols` is the grid's width, else 0.
+pub struct SeriesOutcome { xs: Vec<f64> = [], ys: Vec<f64> = [], zs: Vec<f64> = [], cols: u64 = 0, connect: bool = true, error: Option<str> = Option.None }
+pub struct PlotOutcome { x_unit: str = "", y_unit: str = "", z_unit: str = "", series: Vec<SeriesOutcome> = [], axes: bool = true, grid: bool = true, equal: bool = false, three: bool = false }
+
+pub fn sample(_env: quire.eval.Env, _p: PlotInput, _s: quire.eval.DisplaySettings, _vocab: Vec<quire.eval.WorkingUnit>) -> PlotOutcome { PlotOutcome {} }

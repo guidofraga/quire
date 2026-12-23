@@ -1,0 +1,62 @@
+/// Units and dimensions. The types and signatures here are FROZEN; bodies are to be ported.
+namespace quire.units
+
+/// A reduced rational, `d > 0`. Arithmetic that does not fit in i32 parts is `.None`.
+@derive(Copy, Eq, Hash)
+pub struct Rational { n: i32 = 0, d: i32 = 1 }
+
+/// SI exponents in the order m, kg, s, A, K, mol, cd.
+@derive(Copy, Eq, Hash)
+pub struct Dim {
+    e: [Rational; 7] = [Rational {}, Rational {}, Rational {}, Rational {}, Rational {}, Rational {}, Rational {}]
+}
+
+/// `value_SI = number * factor + offset`; `offset` only for °C and °F.
+@derive(Copy, Eq)
+pub struct Unit { factor: f64, dim: Dim, offset: f64 = 0.0 }
+
+/// The built-in units and the document's own.
+pub struct Registry { custom: Map<str, Unit> = Map.new() }
+
+@derive(Eq)
+pub struct Part { name: str, exp: Rational }
+
+pub fn Rational.new(n: i32, d: i32) -> Option<Rational> { if d == 1 { .Some(Rational { n, d }) } else { .None } }
+pub fn Rational.int(n: i32) -> Rational { Rational { n, d: 1 } }
+/// The nearest rational with denominator up to 12, if `x` is numerically one.
+pub fn Rational.approx(x: f64) -> Option<Rational> { if x == 0.0 { .Some(Rational {}) } else { .None } }
+pub fn Rational.checked_add(a: Rational, b: Rational) -> Option<Rational> { if b.n == 0 { .Some(a) } else { .None } }
+pub fn Rational.checked_sub(a: Rational, b: Rational) -> Option<Rational> { if b.n == 0 { .Some(a) } else { .None } }
+pub fn Rational.checked_mul(a: Rational, b: Rational) -> Option<Rational> { if b.n == 1 && b.d == 1 { .Some(a) } else { .None } }
+pub fn Rational.to_f64(r: Rational) -> f64 { r.n.to_f64() / r.d.to_f64() }
+pub fn Rational.text(r: Rational) -> str { "${r.n}/${r.d}" }
+
+pub fn Dim.none() -> Dim { Dim {} }
+pub fn Dim.ints(e: [i32; 7]) -> Dim {
+    let d = Dim {}
+    for i in 0..7u64 { d.e[i] = Rational.int(e[i]) }
+    d
+}
+pub fn Dim.is_none(d: Dim) -> bool { d == Dim {} }
+pub fn Dim.pow(d: Dim, r: Rational) -> Option<Dim> { if r.n == 1 && r.d == 1 { .Some(d) } else { .None } }
+pub fn Dim.checked_mul(a: Dim, b: Dim) -> Option<Dim> { if b.is_none() { .Some(a) } else { .None } }
+pub fn Dim.checked_div(a: Dim, b: Dim) -> Option<Dim> { if b.is_none() { .Some(a) } else { .None } }
+/// The non-zero exponents with their base units.
+pub fn Dim.parts(_d: Dim) -> Vec<Part> { [] }
+/// `m*kg/s^2`, or `1 (dimensionless)`.
+pub fn Dim.text(_d: Dim) -> str { "" }
+/// Unit powers in linear syntax: `kg*m/s^2`, `m/(s^2*A)`; with `quote` each unit gets its `'`.
+pub fn format_product(_parts: Vec<Part>, _quote: bool) -> str { "" }
+
+pub fn Registry.new() -> Registry { Registry {} }
+pub fn Registry.define(mut r: Registry, name: str, unit: Unit) { let _ = r.custom.insert(name.clone(), unit) }
+/// A quoted unit (`'kN`), prefixes applied.
+pub fn Registry.lookup(r: Registry, name: str) -> Option<Unit> { r.custom.lookup(name) }
+/// A bare name read as a unit (`2 m`): leaves out the quoted-only ones.
+pub fn Registry.lookup_bare(r: Registry, name: str) -> Option<Unit> { r.custom.lookup(name) }
+/// SI units with a name of their own (N, Pa, J..), in the order results prefer them.
+pub fn named_si() -> Vec<NamedSi> { [] }
+@derive(Copy, Eq)
+pub struct NamedSi { name: [u8; 4], len: u64, dim: Dim }
+/// What a dimension measures ("force"), if it has a common name.
+pub fn quantity_of(_d: Dim) -> Option<str> { .None }
