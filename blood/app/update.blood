@@ -38,6 +38,8 @@ namespace quire.app
     ToggleShow
     Quit
     Refocus
+    /// A link in a text region: "#<region id>" or a web or mail address.
+    Follow(str)
     /// A region dragged this far, in document px, from where it was picked up.
     Drag { id: str, dx: f64, dy: f64, done: bool }
     /// A click on empty paper, at document coordinates.
@@ -454,6 +456,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         }
         .ToggleShow => s.toggle_show()
         .Drag { id, dx, dy, done } => s.drag_region(id, dx, dy, done)
+        .Follow(href) => {
+            if href.starts_with("#") {
+                s.commit()
+                s.selected = href[1..].clone()
+            } else {
+                s.message = "Open in a browser: ${href}"
+            }
+        }
         .PageClick { x, y } => {
             s.start_line(x, y)
             refocus(mut cmds)

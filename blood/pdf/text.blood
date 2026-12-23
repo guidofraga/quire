@@ -5,7 +5,7 @@ pub const INK: u32 = 0x1B1D22
 pub const MUTED: u32 = 0x5B616D
 pub const RED: u32 = 0xC62828
 pub const GREEN: u32 = 0x1A7F37
-pub const LINK: u32 = 0x1D5FA8
+pub const LINK: u32 = 0x0000EE
 pub const GRID: u32 = 0x9AA3AF
 pub const UNIT: u32 = 0x1D5FA8
 
@@ -111,7 +111,7 @@ pub fn word(fonts: Vec<Font>, st: Style, text: str) -> Piece {
     if st.under { ops.push(Op.Rect { x: 0.0, y: -st.rise + st.size * 0.12, w, h: st.size * 0.06, color: st.color }) }
     if st.strike { ops.push(Op.Rect { x: 0.0, y: -st.rise - st.size * 0.28, w, h: st.size * 0.06, color: st.color }) }
     if st.mark {
-        let back: Vec<Op> = [Op.Rect { x: 0.0, y: -st.size * 0.85, w, h: st.size * 1.1, color: 0xFFF1A8 }]
+        let back: Vec<Op> = [Op.Rect { x: 0.0, y: -st.size * 0.85, w, h: st.size * 1.1, color: 0xFFFF00 }]
         put(mut back, ops, 0.0, 0.0)
         ops = back
     }
