@@ -316,3 +316,20 @@ test "what is missing is an empty slot" {
     assert preview("a b c )") == "none"
     assert preview("2 @ 3") == "none"
 }
+
+test "unicode names and spaces read as the Rust lexer reads them" {
+    assert printed("x₁ := 2") == "x₁ := 2"
+    assert printed("m² := 3") == "m² := 3"
+    assert printed("x½ := 1") == "x½ := 1"
+    assert printed("Ⅻ := µ + Ω + é") == "Ⅻ := µ + Ω + é"
+    assert printed("a :=\u{a0}1\u{2009}+ 1") == "a := 1 + 1"
+    assert !parses("a := 1\u{200b}+ 1")
+    assert !parses("x\u{304} := 2")
+}
+
+test "depth stops counting past the limit" {
+    let e: Expr = .Num("1")
+    for _ in 0..1000 { e = .Paren(move e) }
+    assert e.depth() == MAX_DEPTH + 1
+    assert parse("a + b*c")?.depth() == 3
+}

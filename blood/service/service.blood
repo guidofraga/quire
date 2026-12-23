@@ -9,4 +9,111 @@ pub struct RegionView {
 }
 pub struct Report { regions: Vec<RegionView> = [], error_count: u64 = 0, document_errors: Vec<str> = [] }
 
-pub fn report(_d: quire.doc.Document) -> Report { Report {} }
+/// A run of a document: the lines, what each gave, and the custom units that failed
+/// (`name: message`).
+pub struct Evaluated {
+    inputs: Vec<quire.eval.MathInput>
+    outcomes: Vec<quire.eval.Outcome>
+    settings: quire.eval.DisplaySettings
+    /// The built-in and the document's own units.
+    units: quire.units.Registry
+    unit_errors: Vec<str> = []
+}
+
+priv struct UnitDef { name: str, definition: str }
+
+priv fn custom_units(d: quire.doc.Document) -> Vec<UnitDef> {
+    let out: Vec<UnitDef> = []
+    let .Some(u) = d.json.get_view("units") else { return out }
+    match u {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if values.get(i).as_str() is .Some(def) { out.push(UnitDef { name: keys.get(i).clone(), definition: def }) }
+            }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => (),
+    }
+    out.sort_by { a, b => a.name.cmp(b.name) }
+    out
+}
+
+priv fn fresh(d: quire.doc.Document, mut errors: Vec<str>) -> quire.eval.Worksheet {
+    let w = quire.eval.Worksheet.new(settings_of(d))
+    errors.clear()
+    for u in custom_units(d) {
+        try { w.define_unit(u.name, u.definition)? } catch {
+            e => errors.push("${u.name}: ${e.message}"),
+        }
+    }
+    w
+}
+
+pub fn evaluate(d: quire.doc.Document, tables: bool) -> Evaluated {
+    let unit_errors: Vec<str> = []
+    let w = fresh(d, mut unit_errors)
+    let inputs = math_inputs(d, tables)
+    let outcomes = w.run(inputs)
+    let units = w.env.units.clone()
+    let fields = result_fields(d)
+    if !fields.is_empty() {
+        // the fields read the document's last values: run again with them at the end (which
+        // changes nothing above them, as they define nothing)
+        let first = inputs.len()
+        let lines: Vec<quire.eval.MathInput> = []
+        for i in 0..fields.len() { lines.push(field_input(mut fields[i], inputs, outcomes)) }
+        for line in move lines { inputs.push(move line) }
+        let again = fresh(d, mut unit_errors)
+        outcomes = again.run(inputs)
+        for i in 0..fields.len() {
+            if first + i < outcomes.len() { settle(fields[i], mut outcomes[first + i]) }
+        }
+    }
+    Evaluated { inputs, outcomes, settings: settings_of(d), units, unit_errors }
+}
+
+priv fn parsed(text: str) -> Option<quire.ast.Expr> {
+    try { .Some(quire.ast.parse(text)?) } catch { quire.ast.ParseError { .. } => .None }
+}
+
+pub fn report(d: quire.doc.Document) -> Report {
+    let ev = evaluate(d, true)
+    let regions: Vec<RegionView> = []
+    let error_count: u64 = 0
+    let n = std.num.min<u64>(ev.inputs.len(), ev.outcomes.len())
+    let i: u64 = 0
+    for o in move ev.outcomes {
+        if i >= n { break }
+        if o.error.is_some() { error_count += 1 }
+        let input: Option<quire.ast.Expr> = .None
+        let result: Option<quire.ast.Expr> = .None
+        match ev.inputs[i].source {
+            .Math => {
+                input = parsed(ev.inputs[i].expr)
+                if o.shown is .Some(s) { result = parsed(s) }
+            },
+            .Choice(c) => {
+                // drawn as `name := picked`
+                let picked: quire.ast.Expr = quire.ast.Expr.Placeholder
+                if o.picked is .Some(k) && k < o.options.len() && parsed(o.options[k].label) is .Some(e) { picked = e.clone() }
+                let name: str = c.name.trim()
+                input = .Some(quire.ast.Expr.Define { lhs: quire.ast.Expr.Ident(name), rhs: move picked, global: false })
+            },
+            .Table(_) | .Plot(_) => (),
+        }
+        regions.push(RegionView { outcome: move o, input: move input, result: move result })
+        i += 1
+    }
+    Report { regions, error_count, document_errors: ev.unit_errors.clone() }
+}
+
+/// The built-in typography new documents get (`styles.typography`).
+pub const TYPOGRAPHY: u32 = 2
+
+const BLANK: str = r#"{ "format": "quire/1", "meta": {}, "settings": { "display": { "decimals": 4 } }, "styles": { "typography": 2 }, "page": { "view": "pages", "paper": "A4", "margins": { "top": "20mm", "right": "20mm", "bottom": "20mm", "left": "20mm" }, "footer": { "right": "{page} / {pages}" } }, "regions": [] }"#
+
+/// A blank document.
+pub fn new_document() -> quire.doc.Document {
+    try { quire.doc.Document.from_json(BLANK)? } catch {
+        e => quire.doc.Document { json: .Null, regions: [], warnings: [e.message.clone()] },
+    }
+}

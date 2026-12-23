@@ -3,15 +3,15 @@ namespace quire.eval.extras
 
 fn scalar_arg(name: str, args: Vec<quire.eval.Value>) -> f64 fails { quire.eval.EvalError } {
     quire.eval.builtins.arity(name, args, { n => n == 1 }, "1 argument")?
-    quire.eval.builtins.as_scalar(quire.eval.builtins.arg(args, 0)?, "the argument of $name")?
+    quire.eval.ops.as_scalar(quire.eval.builtins.arg(args, 0)?, "the argument of $name")?
 }
 
 fn num_arg(args: Vec<quire.eval.Value>, i: u64, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
-    quire.eval.builtins.as_num(quire.eval.builtins.arg(args, i)?, what)?
+    quire.eval.ops.as_num(quire.eval.builtins.arg(args, i)?, what)?
 }
 
 fn int_arg(args: Vec<quire.eval.Value>, i: u64, what: str) -> i64 fails { quire.eval.EvalError } {
-    quire.eval.builtins.as_int(quire.eval.builtins.arg(args, i)?, what)?
+    quire.eval.ops.as_int(quire.eval.builtins.arg(args, i)?, what)?
 }
 
 /// `cbrt(x)`: the real cube root, of a negative number too, with units.
@@ -59,7 +59,7 @@ fn gcd_lcm(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Value fails { q
     let acc: u64 = if name == "gcd" { 0 } else { 1 }
     let limit: u64 = 1u64 << 53
     for v in items {
-        let i = quire.eval.builtins.as_int(v, "a value for gcd and lcm")?
+        let i = quire.eval.ops.as_int(v, "a value for gcd and lcm")?
         let n = if i < 0 { (-i).to_u64() } else { i.to_u64() }
         if name == "gcd" {
             acc = gcd(acc, n)
@@ -94,8 +94,8 @@ struct Numbers { v: Vec<f64>, dim: quire.units.Dim }
 fn numbers(name: str, items: Vec<quire.eval.Value>) -> Numbers fails { quire.eval.EvalError } {
     let what = "a value for $name"
     let q: Vec<quire.eval.Quantity> = []
-    for x in items { q.push(quire.eval.builtins.as_num(x, what)?) }
-    let dim = quire.eval.builtins.common_dim(q, "use $name on values that mix")?
+    for x in items { q.push(quire.eval.ops.as_num(x, what)?) }
+    let dim = quire.eval.ops.common_dim(q, "use $name on values that mix")?
     let v: Vec<f64> = []
     for x in q { v.push(x.v) }
     Numbers { v, dim }
@@ -111,9 +111,9 @@ fn hypot(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.Eva
 
 /// A plain zero takes the other's dimension.
 fn match_zero(mut x: quire.eval.Quantity, mut y: quire.eval.Quantity) {
-    if x.dim != y.dim && quire.eval.builtins.is_plain_zero(x) {
+    if x.dim != y.dim && quire.eval.ops.is_plain_zero(x) {
         x = quire.eval.Quantity { v: 0.0, dim: y.dim }
-    } else if x.dim != y.dim && quire.eval.builtins.is_plain_zero(y) {
+    } else if x.dim != y.dim && quire.eval.ops.is_plain_zero(y) {
         y = quire.eval.Quantity { v: 0.0, dim: x.dim }
     }
 }
@@ -127,8 +127,8 @@ fn clamp(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.Eva
     match_zero(mut x, mut lo)
     match_zero(mut x, mut hi)
     match_zero(mut lo, mut hi)
-    quire.eval.builtins.same_dim(x.dim, lo.dim, "clamp")?
-    quire.eval.builtins.same_dim(x.dim, hi.dim, "clamp")?
+    quire.eval.ops.same_dim(x.dim, lo.dim, "clamp")?
+    quire.eval.ops.same_dim(x.dim, hi.dim, "clamp")?
     if std.f64.is_nan(x.v) || std.f64.is_nan(lo.v) || std.f64.is_nan(hi.v) {
         fail quire.eval.builtins.bad("clamp needs numbers, but one of its arguments is undefined")
     }
@@ -150,7 +150,7 @@ fn prod(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.Eval
 fn cumsum(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
     quire.eval.builtins.arity("cumsum", args, { n => n == 1 }, "1 argument")?
     let a = quire.eval.builtins.arg(args, 0)?
-    let .Matrix(m) = a else { fail quire.eval.builtins.bad("cumsum needs a vector, not ${quire.eval.builtins.kind(a)}") }
+    let .Matrix(m) = a else { fail quire.eval.builtins.bad("cumsum needs a vector, not ${quire.eval.ops.kind(a)}") }
     if m.rows != 1 && m.cols != 1 { fail quire.eval.builtins.bad("cumsum needs a vector, not a ${m.rows}×${m.cols} matrix") }
     let out: Vec<quire.eval.Value> = []
     for i in 0..m.data.len() {
@@ -207,10 +207,10 @@ fn linspace(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.
     let a = num_arg(args, 0, "the start")?
     let b = num_arg(args, 1, "the end")?
     match_zero(mut a, mut b)
-    quire.eval.builtins.same_dim(a.dim, b.dim, "make a linspace between")?
+    quire.eval.ops.same_dim(a.dim, b.dim, "make a linspace between")?
     let count = int_arg(args, 2, "the number of points")?
-    if count < 1 || count.to_u64() > quire.eval.builtins.MAX_ELEMENTS {
-        fail quire.eval.builtins.bad("linspace needs between 1 and ${quire.eval.builtins.MAX_ELEMENTS} points, not $count")
+    if count < 1 || count.to_u64() > quire.eval.ops.MAX_ELEMENTS {
+        fail quire.eval.builtins.bad("linspace needs between 1 and ${quire.eval.ops.MAX_ELEMENTS} points, not $count")
     }
     if !std.f64.is_finite(a.v) || !std.f64.is_finite(b.v) { fail quire.eval.builtins.bad("linspace needs a finite start and end") }
     let n = count.to_u64()
@@ -231,12 +231,13 @@ fn linspace(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.
     quire.eval.Value.Matrix(quire.eval.Matrix.column(move data))
 }
 
+@derive(Copy)
 struct OrderX { n: i64, x: f64 }
 
 fn order_x(name: str, args: Vec<quire.eval.Value>) -> OrderX fails { quire.eval.EvalError } {
     quire.eval.builtins.arity(name, args, { n => n == 2 }, "2 arguments: (n, x), with a whole order n")?
     let n = int_arg(args, 0, "the order")?
-    let x = quire.eval.builtins.as_scalar(quire.eval.builtins.arg(args, 1)?, "the argument of $name")?
+    let x = quire.eval.ops.as_scalar(quire.eval.builtins.arg(args, 1)?, "the argument of $name")?
     OrderX { n, x }
 }
 

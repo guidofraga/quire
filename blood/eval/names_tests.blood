@@ -61,3 +61,21 @@ test "marked constants are listed once" {
     let got = marked_constants(quire.ast.parse("#G*m + #g + #G")?)
     assert std.text.join(got, ",") == "G,g"
 }
+
+fn cell(src: str) -> str {
+    try {
+        quire.ast.print(quote_unit_places(quire.ast.parse(src)?, quire.units.Registry.new()))
+    } catch {
+        quire.ast.ParseError { message, .. } => message
+    }
+}
+
+test "a table cell's unit places are quoted" {
+    assert cell("10 m") == "10 'm"
+    assert cell("9.81 m/s^2") == "9.81 'm/'s^2"
+    assert cell("1/s") == "1/s"
+    assert cell("-2 m") == "-2 'm"
+    assert cell("max(10 m, 2 m)") == "max(10 'm, 2 'm)"
+    assert cell("[1 m, 2 s]") == "[1 'm, 2 's]"
+    assert cell("m/s") == "m/s"
+}

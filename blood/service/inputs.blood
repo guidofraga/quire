@@ -1,0 +1,364 @@
+/// What the evaluator runs: a document's math in reading order.
+namespace quire.service
+
+priv fn member(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_str()
+}
+
+priv fn flag(v: std.json.Value, key: str) -> Option<bool> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_bool()
+}
+
+/// A whole number, also one written with a point (`2.0`).
+priv fn whole(v: std.json.Value, key: str) -> Option<i64> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    if x.as_i64() is .Some(n) { return .Some(n) }
+    let .Some(f) = x.as_f64() else { return .None }
+    if f == f.floor() && f.abs() < 9.0e15 { .Some(f.to_i64()) } else { .None }
+}
+
+/// A trimmed, non-empty string field.
+priv fn given(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(s) = member(v, key) else { return .None }
+    let t: str = s.trim()
+    if t.is_empty() { .None } else { .Some(t) }
+}
+
+/// A value as a table cell or an option writes it.
+priv fn cell_text(v: std.json.Value) -> str {
+    match v {
+        .Str { value } => value.clone(),
+        .Null => "",
+        .Number { value } => value.text.clone(),
+        .Bool { value } => if value { "true" } else { "false" },
+        .List { .. } | .Object { .. } => v.encode(),
+    }
+}
+
+priv fn count_of(n: i64) -> Option<u32> {
+    if n >= 0 && n <= 4_294_967_295 { .Some(n.to_u64().to_u32()) } else { .None }
+}
+
+priv fn display_settings(d: quire.doc.Document) -> std.json.Value {
+    if d.json.get_view("settings") is .Some(s) && s.get_view("display") is .Some(x) { return x.to_owned() }
+    .Null
+}
+
+/// `"settings": {"units": {"marked": true}}`: SMath documents, where every unit is quoted.
+priv fn marked_units(d: quire.doc.Document) -> bool {
+    if d.json.get_view("settings") is .Some(s) && s.get_view("units") is .Some(u) { return flag(u, "marked") ?? false }
+    false
+}
+
+pub fn settings_of(d: quire.doc.Document) -> quire.eval.DisplaySettings {
+    let x = display_settings(d)
+    let out = quire.eval.DisplaySettings { marked_units: marked_units(d) }
+    if whole(x, "decimals") is .Some(n) && count_of(n) is .Some(c) { out.decimals = c }
+    if whole(x, "exponentialThreshold") is .Some(n) && n >= -2_147_483_648 && n <= 2_147_483_647 {
+        // a file may say anything; numbers have at most 308 digits before the point
+        let t: i64 = if n < 0 { 0 } else if n > 308 { 308 } else { n }
+        out.exponential_threshold = t.to_i32()
+    }
+    if flag(x, "trailingZeros") is .Some(b) { out.trailing_zeros = b }
+    if member(x, "resultUnits") is .Some(u) { out.working_units = u == "working" }
+    if member(x, "notation") is .Some(n) {
+        out.notation = if n == "engineering" { quire.eval.Notation.Engineering } else if n == "prefix" { quire.eval.Notation.Prefix } else { quire.eval.Notation.Auto }
+    }
+    if whole(x, "sigFigs") is .Some(n) && count_of(n) is .Some(c) && c > 0 { out.sig_figs = .Some(c) }
+    out
+}
+
+/// The text of a key that may be written per language (`{"en": .., "de": ..}`).
+pub fn localized(v: std.json.Value, lang: str) -> Option<str> {
+    match v {
+        .Str { value } => .Some(value.clone()),
+        .Object { keys, values } => {
+            if !lang.is_empty() {
+                for i in 0..keys.len() {
+                    if lang.starts_with(keys.get(i)) { return values.get(i).as_str() }
+                }
+            }
+            for i in 0..keys.len() {
+                if keys.get(i) == "en" { return values.get(i).as_str() }
+            }
+            if keys.len() > 0 { values.get(0).as_str() } else { .None }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .List { .. } => .None,
+    }
+}
+
+pub fn language(d: quire.doc.Document) -> str {
+    if d.json.get_view("meta") is .Some(m) { return member(m, "lang") ?? "" }
+    ""
+}
+
+priv fn region_display(r: quire.doc.Region) -> quire.eval.DisplaySpec {
+    let spec = quire.eval.DisplaySpec {}
+    if r.json.get_view("display") is .Some(x) {
+        spec.unit = member(x, "unit")
+        if whole(x, "decimals") is .Some(n) { spec.decimals = count_of(n) }
+    }
+    spec
+}
+
+priv fn mode_name(s: str) -> bool {
+    s == "formula-result" || s == "formula" || s == "result" || s == "name-result" || s == "substituted"
+}
+
+/// How a math line shows its result (§4.2, `display.mode`).
+pub fn result_display(d: quire.doc.Document, r: quire.doc.Region) -> str {
+    if r.kind != "math" { return "formula-result" }
+    if r.json.get_view("display") is .Some(x) && member(x, "mode") is .Some(m) && mode_name(m) { return m }
+    if flag(r.json, "hideInput") is .Some(h) && h { return "result" }
+    if member(display_settings(d), "mode") is .Some(m) && mode_name(m) { return m }
+    "formula-result"
+}
+
+/// Trailing `→` (or `->`) inside text asks for the expression worked out symbolically.
+priv fn split_symbolic(expr: str) -> Option<str> {
+    let t: str = expr.trim()
+    if t.ends_with("→") {
+        let rest: view str = t[..t.len() - "→".len()]
+        return .Some(rest.trim())
+    }
+    if t.ends_with("->") {
+        let rest: view str = t[..t.len() - 2]
+        return .Some(rest.trim())
+    }
+    .None
+}
+
+/// Trailing `=` asks for the result.
+priv fn split_show(expr: str) -> (str, bool) {
+    let t: str = expr.trim()
+    if t.ends_with("=") {
+        let rest: view str = t[..t.len() - 1]
+        if !(rest.ends_with("=") || rest.ends_with(":") || rest.ends_with("<") || rest.ends_with(">") || rest.ends_with("!") || rest.ends_with("≠")) {
+            return (rest.trim(), true)
+        }
+    }
+    (expr.clone(), false)
+}
+
+priv fn strings(r: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(a) = r.get_view(key) else { return out }
+    for i in 0..a.len() {
+        if a.at_view(i) is .Some(x) { out.push(x.as_str() ?? "") }
+    }
+    out
+}
+
+/// A literal table (`"rows"`): cells are text, values or `=` formulas.
+priv fn table_input(r: quire.doc.Region) -> quire.eval.sheet.TableInput {
+    let rows: Vec<Vec<str>> = []
+    if r.json.get_view("rows") is .Some(a) {
+        for i in 0..a.len() {
+            let row: Vec<str> = []
+            if a.at_view(i) is .Some(cells) && cells.is_array() {
+                for k in 0..cells.len() {
+                    if cells.at_view(k) is .Some(c) { row.push(cell_text(c)) }
+                }
+            }
+            rows.push(move row)
+        }
+    }
+    let columns: Vec<quire.eval.DisplaySpec> = []
+    if r.json.get_view("columns") is .Some(a) && a.is_array() {
+        for i in 0..a.len() {
+            let spec = quire.eval.DisplaySpec {}
+            if a.at_view(i) is .Some(c) {
+                if member(c, "unit") is .Some(u) && !u.trim().is_empty() { spec.unit = .Some(u) }
+                if whole(c, "decimals") is .Some(n) { spec.decimals = count_of(n) }
+            }
+            columns.push(move spec)
+        }
+    }
+    quire.eval.sheet.TableInput { name: member(r.json, "name"), rows, columns, display: region_display(r) }
+}
+
+priv fn element(v: std.json.Value, key: str, i: u64) -> str {
+    let .Some(a) = v.get_view(key) else { return "" }
+    let .Some(x) = a.at_view(i) else { return "" }
+    x.as_str() ?? ""
+}
+
+/// One `plot3d` series: a surface `z = f(x, y)` or a parametric one.
+priv fn series3(s: std.json.Value) -> quire.eval.plot.SeriesInput {
+    if s.get_view("parametric") is .Some(p) && p.is_array() {
+        let z: str = element(s, "parametric", 2)
+        return quire.eval.plot.SeriesInput {
+            y: element(s, "parametric", 1),
+            x: .Some(element(s, "parametric", 0)),
+            z: .Some(z),
+            range: given(s, "urange"),
+            y_range: given(s, "vrange"),
+        }
+    }
+    // Quire 0.2.0 imported an SMath 3D graph's input as `y`: that is the height
+    let legacy = s.get_view("surface").is_none()
+    quire.eval.plot.SeriesInput {
+        y: "",
+        z: given(s, if legacy { "y" } else { "surface" }),
+        range: given(s, "xrange"),
+        y_range: given(s, "yrange"),
+    }
+}
+
+priv fn axis_unit(r: quire.doc.Region, axis: str) -> Option<str> {
+    if r.json.get_view("axes") is .Some(a) && a.get_view(axis) is .Some(x) { return given(x, "unit") }
+    .None
+}
+
+/// A plot region's series and axis units (§4.7).
+priv fn plot_input(r: quire.doc.Region) -> quire.eval.plot.PlotInput {
+    let three = r.kind == "plot3d"
+    let series: Vec<quire.eval.plot.SeriesInput> = []
+    if r.json.get_view("series") is .Some(a) && a.is_array() {
+        for i in 0..a.len() {
+            if a.at_view(i) is .Some(s) {
+                if three {
+                    if s.is_object() { series.push(series3(s)) }
+                } else {
+                    series.push(quire.eval.plot.SeriesInput { y: given(s, "y") ?? "", x: given(s, "x"), range: given(s, "range") })
+                }
+            }
+        }
+    }
+    if three {
+        if series.is_empty() && (r.json.get_view("surface").is_some() || r.json.get_view("parametric").is_some()) {
+            series.push(series3(r.json))
+        }
+        return quire.eval.plot.PlotInput { series, x_unit: axis_unit(r, "x"), y_unit: axis_unit(r, "y"), z_unit: axis_unit(r, "z"), three: true }
+    }
+    // `"axes": false`, or a window with `"visible": false`
+    let axes = true
+    if r.json.get_view("axes") is .Some(a) {
+        axes = if a.as_bool() is .Some(b) { b } else { flag(a, "visible") ?? true }
+    }
+    let grid = flag(r.json, "grid") ?? true
+    let equal = (given(r.json, "aspect") ?? "") == "equal"
+    quire.eval.plot.PlotInput { series, x_unit: axis_unit(r, "x"), y_unit: axis_unit(r, "y"), axes, grid, equal }
+}
+
+priv struct TableInfo { name: str, header: bool }
+
+priv fn tables_of(regions: Vec<quire.doc.Region>, mut out: Vec<TableInfo>) {
+    for r in regions {
+        if r.kind == "table" {
+            let header = if r.json.get_view("header") is .Some(h) { flag(h, "row") ?? false } else { false }
+            let name: str = member(r.json, "name") ?? ""
+            out.push(TableInfo { name: name.trim(), header })
+        }
+        tables_of(r.regions, mut out)
+    }
+}
+
+/// A choice region (§4.12): `options` written out, or the rows of the table or matrix `source`.
+priv fn choice_input(tables: Vec<TableInfo>, r: quire.doc.Region) -> quire.eval.ChoiceInput {
+    let source = if r.json.get_view("options") is .Some(a) && a.is_array() {
+        let items: Vec<str> = []
+        for i in 0..a.len() {
+            if a.at_view(i) is .Some(x) { items.push(cell_text(x)) }
+        }
+        quire.eval.ChoiceSource.List(move items)
+    } else {
+        let name: str = member(r.json, "source") ?? ""
+        let header = false
+        let wanted: str = name.trim()
+        for t in tables {
+            if t.name == wanted && t.header { header = true }
+        }
+        let n: i64 = whole(r.json, "column") ?? 1
+        let column: u64 = if n < 1 { 1 } else { n.to_u64() }
+        quire.eval.ChoiceSource.Table { name, column, header }
+    }
+    let value: Option<str> = .None
+    if r.json.get_view("value") is .Some(v) { value = .Some(cell_text(v)) }
+    quire.eval.ChoiceInput { name: member(r.json, "name") ?? "", index: member(r.json, "index"), source: move source, value }
+}
+
+/// A solve block's lines (§4.10): guesses `<id>:g<n>`, constraints `<id>:c<n>`, find `<id>:f`.
+priv fn solve_inputs(r: quire.doc.Region, mut out: Vec<quire.eval.MathInput>) {
+    let block = r.id.clone()
+    let guesses = strings(r.json, "guesses")
+    for n in 0..guesses.len() {
+        out.push(quire.eval.MathInput { id: "$block:g$n", expr: guesses[n].clone() })
+    }
+    let constraints = strings(r.json, "given")
+    for n in 0..constraints.len() {
+        out.push(quire.eval.MathInput { id: "$block:c$n", expr: equations(constraints[n]), solve: .Some(.Given(block.clone())) })
+    }
+    out.push(quire.eval.MathInput {
+        id: "$block:f",
+        expr: member(r.json, "find") ?? "",
+        show: (member(r.json, "show") ?? "") == "value",
+        display: region_display(r),
+        solve: .Some(.Find(block.clone())),
+    })
+}
+
+/// A constraint's text: a lone `=` is the equation sign (`x + y = 2` reads as `x + y == 2`).
+priv fn equations(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = text.len()
+    for i in 0..n {
+        let c = text.byte(i)
+        let lone = c == '=' && i + 1 < n && text.byte(i + 1) != '='
+        if lone && i > 0 {
+            let p = text.byte(i - 1)
+            if p == '=' || p == ':' || p == '<' || p == '>' || p == '!' { lone = false }
+        }
+        if lone { out.push_str("==") } else { out.push_byte(c) }
+    }
+    out.to_str() ?? text.clone()
+}
+
+/// Math in evaluation order: math regions, inline math inside text (`<id>:m<n>`) and, with
+/// `tables`, bound tables (`"source"`), so the editor can show their matrix.
+pub fn math_inputs(d: quire.doc.Document, tables: bool) -> Vec<quire.eval.MathInput> {
+    let lang = language(d)
+    let infos: Vec<TableInfo> = []
+    tables_of(d.regions, mut infos)
+    let out: Vec<quire.eval.MathInput> = []
+    for p in d.flatten() {
+        let .Some(r) = d.at(p.path) else { continue }
+        if flag(r.json, "disabled") ?? false { continue }
+        if r.kind == "math" {
+            if member(r.json, "expr") is .Some(expr) {
+                let show_as = member(r.json, "show")
+                let symbolic = (show_as.clone() ?? "") == "symbolic"
+                let show = show_as.is_some() && !symbolic
+                let display = region_display(r)
+                display.substitute = show && result_display(d, r) == "substituted"
+                out.push(quire.eval.MathInput { id: r.id.clone(), expr, show, symbolic, display: move display })
+            }
+        } else if r.kind == "text" {
+            if r.json.get_view("text") is .Some(t) && localized(t, lang) is .Some(text) {
+                let found = quire.doc.djot.inline_math(text)
+                for n in 0..found.len() {
+                    let symbolic = split_symbolic(found[n])
+                    let is_symbolic = symbolic.is_some()
+                    let (expr, show): (str, bool) = if symbolic is .Some(e) { (e.clone(), false) } else { split_show(found[n]) }
+                    out.push(quire.eval.MathInput { id: "${r.id}:m$n", expr, show, symbolic: is_symbolic })
+                }
+            }
+        } else if r.kind == "table" && r.json.get_view("rows") is .Some(rows) && rows.is_array() {
+            // a spreadsheet table always runs: it may define a variable for the math below
+            out.push(quire.eval.MathInput { id: r.id.clone(), display: region_display(r), source: .Table(table_input(r)) })
+        } else if r.kind == "table" {
+            if tables && member(r.json, "source") is .Some(src) {
+                out.push(quire.eval.MathInput { id: r.id.clone(), expr: src, show: true, display: region_display(r) })
+            }
+        } else if r.kind == "plot2d" || r.kind == "plot3d" {
+            out.push(quire.eval.MathInput { id: r.id.clone(), source: .Plot(plot_input(r)) })
+        } else if r.kind == "solve" {
+            solve_inputs(r, mut out)
+        } else if r.kind == "choice" {
+            out.push(quire.eval.MathInput { id: r.id.clone(), source: .Choice(choice_input(infos, r)) })
+        }
+    }
+    out
+}

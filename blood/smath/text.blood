@@ -1,0 +1,388 @@
+/// SMath's XHTML-like paragraphs -> Djot.
+namespace quire.smath
+
+/// Math regions embedded in a text region, by SMath region id, as Djot inline math, and the
+/// ids in the order the text referenced them.
+struct InlineMath { map: Map<str, str> = Map.new(), order: Vec<str> = [] }
+/// The region's base font, `size` as written in the XML.
+struct RegionFont { family: str, size: str }
+/// One paragraph as Djot, with its CSS.
+struct Para { body: str, css: Map<str, str> }
+
+/// Unicode White_Space plus U+001C..=U+001F.
+priv fn is_py_space(c: u32) -> bool {
+    if c >= 0x1C && c <= 0x1F { return true }
+    let ch = std.text.Char.check(c)
+    if ch is .Some(v) { std.text.is_whitespace(v) } else { false }
+}
+
+/// The byte length of the leading whitespace of `s`.
+priv fn lead_len(s: str) -> u64 {
+    let n = s.len()
+    let at: u64 = 0
+    while at < n {
+        let next = std.text.decode_char(s, at)
+        if !is_py_space(next.c) { break }
+        at += next.len
+    }
+    at
+}
+
+/// The byte length of `s` without its trailing whitespace.
+priv fn trimmed_end(s: str) -> u64 {
+    let n = s.len()
+    let at: u64 = 0
+    let end: u64 = 0
+    while at < n {
+        let next = std.text.decode_char(s, at)
+        at += next.len
+        if !is_py_space(next.c) { end = at }
+    }
+    end
+}
+
+priv fn sub(s: str, from: u64, to: u64) -> str {
+    let part: view str = s[from..to]
+    part.clone()
+}
+
+/// Python `str.strip()`.
+priv fn py_strip(s: str) -> str {
+    let from = lead_len(s)
+    let to = trimmed_end(s)
+    if from >= to { "" } else { sub(s, from, to) }
+}
+
+priv fn lower(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        let ch = std.text.Char.check(c)
+        if ch is .Some(v) { out.push_scalar(std.text.lower_char(v)) } else { out.push_scalar(c) }
+    }
+    out
+}
+
+priv fn char_count(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// Escapes Djot's markup characters.
+priv fn esc(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        if c == '\\' || c == '*' || c == '_' || c == '[' || c == ']' || c == '{' || c == '}' || c == '`' || c == '~' || c == '^' || c == '$' || c == '<' {
+            out.push("\\")
+        }
+        out.push_scalar(c)
+    }
+    out
+}
+
+/// A parsed `style="k: v; …"` (keys lower-cased, values trimmed).
+priv fn css(style: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for part in style.split(";") {
+        let at = part.find(":") catch { std.NotFound { .. } => continue }
+        out.insert(lower(py_strip(sub(part, 0, at))), py_strip(sub(part, at + 1, part.len())))
+    }
+    out
+}
+
+priv fn style_of(st: Map<str, str>, key: str) -> str {
+    st.lookup(key.clone()) ?? ""
+}
+
+priv fn wrap_inline(text: str, st: Map<str, str>) -> str {
+    let core = py_strip(text)
+    if core.is_empty() { return text.clone() }
+    let lead = sub(text, 0, lead_len(text))
+    let trail = sub(text, trimmed_end(text), text.len())
+    let attrs: Vec<str> = []
+    if style_of(st, "text-decoration") == "underline" { attrs.push(".underline") }
+    if style_of(st, "text-decoration") == "line-through" { attrs.push(".strike") }
+    let color = lower(style_of(st, "color"))
+    if !color.is_empty() && color != "#000000" && color != "black" { attrs.push("color=$color") }
+    if style_of(st, "font-style") == "italic" { core = "_${core}_" }
+    if style_of(st, "font-weight") == "bold" { core = "*$core*" }
+    if !attrs.is_empty() {
+        let joined = std.text.join(attrs, " ")
+        core = "[$core]{$joined}"
+    }
+    "$lead$core$trail"
+}
+
+/// XML pretty-print whitespace (a run containing a newline) is not content.
+priv fn ws(s: str) -> str {
+    if py_strip(s).is_empty() && s.contains("\n") { return "" }
+    let out: str = ""
+    let run: str = ""
+    for c in s.chars() {
+        if is_py_space(c) {
+            run.push_scalar(c)
+        } else {
+            flush_run(mut out, run)
+            run = ""
+            out.push_scalar(c)
+        }
+    }
+    flush_run(mut out, run)
+    out
+}
+
+priv fn flush_run(mut out: str, run: str) {
+    if run.contains("\n") { out.push(" ") } else { out.push(run) }
+}
+
+priv fn is_alnum_ascii(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+/// Escapes `s` as Djot text, replacing each `\[REGION[<id>]]\` marker with its inline math
+/// (and recording the id) when the region is known.
+priv fn esc_text(s: str, mut im: InlineMath) -> str {
+    let open = "\\[REGION["
+    let out: str = ""
+    let n = s.len()
+    let pos: u64 = 0
+    let from: u64 = 0
+    while from < n {
+        let hit = s.find_from(open, from) catch { std.NotFound { .. } => break }
+        let id_start = hit + open.len()
+        let id_end: u64 = loop (i: u64 = id_start) {
+            if i >= n || !is_alnum_ascii(s.byte(i)) { break i }
+            continue(i + 1)
+        }
+        if id_end > id_start && id_end + 3 <= n && s.byte(id_end) == ']' && s.byte(id_end + 1) == ']' && s.byte(id_end + 2) == '\\' {
+            out.push(esc(sub(s, pos, hit)))
+            let id = sub(s, id_start, id_end)
+            let math = im.map.lookup(id.clone())
+            if math is .Some(m) {
+                out.push(m)
+                im.order.push(id)
+            }
+            pos = id_end + 3
+            from = pos
+        } else {
+            from = hit + 1
+        }
+    }
+    out.push(esc(sub(s, pos, n)))
+    out
+}
+
+/// Whether `n` is an element `name` in the root's namespace.
+priv fn is_named(d: Dom, n: u64, name: str) -> bool {
+    d.nodes[n].name == name && d.nodes[n].ns == d.nodes[0].ns
+}
+
+/// All text of `n`'s subtree, in document order.
+priv fn flat_text(d: Dom, n: u64) -> str {
+    let out = d.nodes[n].text.clone()
+    for k in d.nodes[n].kids {
+        out.push(flat_text(d, k))
+        out.push(d.nodes[k].tail)
+    }
+    out
+}
+
+/// The children of `<p>`/`<span>` as Djot inline text. The XML depth limit bounds this.
+priv fn inline_djot(d: Dom, el: u64, mut im: InlineMath) -> str {
+    let out = esc_text(ws(d.nodes[el].text), mut im)
+    for c in d.nodes[el].kids {
+        if is_named(d, c, "br") {
+            out.push("\\\n")
+        } else if is_named(d, c, "span") {
+            let inner = inline_djot(d, c, mut im)
+            out.push(wrap_inline(inner, css(xattr_or(d, c, "style", ""))))
+        } else {
+            out.push(inline_djot(d, c, mut im))
+        }
+        out.push(esc_text(ws(d.nodes[c].tail), mut im))
+    }
+    out
+}
+
+/// Removes trailing hard breaks (also before a final newline).
+priv fn strip_trailing_breaks(s: str) -> str {
+    let t = s.clone()
+    if !t.ends_with("\\\n") {
+        if t.ends_with("\\\n\n") { t = sub(t, 0, t.len() - 1) } else { return t }
+    }
+    while t.ends_with("\\\n") { t = sub(t, 0, t.len() - 2) }
+    t
+}
+
+/// Drops the spaces that follow each newline.
+priv fn unindent(s: str) -> str {
+    let out: str = ""
+    let after_newline = false
+    for c in s.chars() {
+        if after_newline && c == ' ' { continue }
+        after_newline = c == '\n'
+        out.push_scalar(c)
+    }
+    out
+}
+
+/// `s` without leading and trailing spaces (U+0020 only).
+priv fn trim_spaces(s: str) -> str {
+    let from: u64 = 0
+    let to = s.len()
+    while from < to && s.byte(from) == ' ' { from += 1 }
+    while to > from && s.byte(to - 1) == ' ' { to -= 1 }
+    sub(s, from, to)
+}
+
+/// Djot paragraphs of one `<text>` language variant.
+priv fn paragraphs(d: Dom, text_el: u64, mut im: InlineMath) -> Vec<Para> {
+    let holder = text_el
+    for c in d.nodes[text_el].kids {
+        if is_named(d, c, "content") {
+            holder = c
+            break
+        }
+    }
+    let out: Vec<Para> = []
+    for p in d.nodes[holder].kids {
+        if !is_named(d, p, "p") { continue }
+        let st = css(xattr_or(d, p, "style", ""))
+        // 0.55-era attribute
+        if xattr_is(d, p, "bold", "true") { st.insert("font-weight", "bold") }
+        let body = trim_spaces(inline_djot(d, p, mut im))
+        while body.starts_with("\\\n") { body = sub(body, 2, body.len()) }
+        body = unindent(py_strip(strip_trailing_breaks(body)))
+        if style_of(st, "font-weight") == "bold" && !body.is_empty() && !body.starts_with("*") {
+            body = "*$body*"
+        }
+        out.push(Para { body, css: move st })
+    }
+    out
+}
+
+priv fn parsed_size(s: str) -> Option<f64> {
+    .Some(std.num.parse_f64(py_strip(s)) catch { std.Malformed { .. } => return .None })
+}
+
+priv fn sizes_differ(a: str, b: str) -> bool {
+    let x = parsed_size(a)
+    let y = parsed_size(b)
+    if x is .Some(u) && y is .Some(v) { return u != v }
+    py_strip(a) != py_strip(b)
+}
+
+priv fn para_block(body: str, st: Map<str, str>, font: RegionFont) -> str {
+    let attrs: Vec<str> = []
+    let align = style_of(st, "text-align")
+    if align == "center" || align == "right" || align == "justify" { attrs.push(".$align") }
+    let size = style_of(st, "font-size").replace("px", "").replace("pt", "")
+    if !size.is_empty() && !font.size.is_empty() && sizes_differ(size, font.size) {
+        let shown = size.clone()
+        if size.contains(".") {
+            while shown.ends_with("0") { shown = sub(shown, 0, shown.len() - 1) }
+            while shown.ends_with(".") { shown = sub(shown, 0, shown.len() - 1) }
+        }
+        attrs.push("size=$shown")
+    }
+    let fam = style_of(st, "font-family")
+    if !fam.is_empty() && fam != font.family { attrs.push("font=\"$fam\"") }
+    if attrs.is_empty() { return body.clone() }
+    let joined = std.text.join(attrs, " ")
+    "{$joined}\n$body"
+}
+
+/// Strips Djot markup for pattern matching: `{...}`, backslash escapes, emphasis marks.
+priv fn plain(djot: str) -> str {
+    let unbraced: str = ""
+    let n = djot.len()
+    let from: u64 = 0
+    while from < n {
+        let open = djot.find_from("{", from) catch { std.NotFound { .. } => break }
+        let close = djot.find_from("}", open) catch { std.NotFound { .. } => break }
+        unbraced.push(sub(djot, from, open))
+        from = close + 1
+    }
+    unbraced.push(sub(djot, from, n))
+    let out: str = ""
+    let escaped = false
+    for c in unbraced.chars() {
+        if !escaped && c == '\\' {
+            escaped = true
+            continue
+        }
+        // a backslash before a newline is a hard break, not an escape
+        if escaped && c == '\n' { out.push("\\\n") }
+        let mark = c == '*' || c == '_' || c == '[' || c == ']'
+        if !mark && !(escaped && c == '\n') { out.push_scalar(c) }
+        escaped = false
+    }
+    if escaped { out.push("\\") }
+    py_strip(out)
+}
+
+priv fn digits_end(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() && s.byte(at) >= '0' && s.byte(at) <= '9' { at += 1 }
+    at
+}
+
+/// The rest of a line after its whitespace at `from`, as `\s+(.+)\n?` (`need_space`) or
+/// `\s*(.+)\n?` match it: `.None` when nothing is left or the text spans lines.
+priv fn tail_text(s: str, from: u64, need_space: bool) -> Option<str> {
+    let rest = sub(s, from, s.len())
+    let spaces = lead_len(rest)
+    if need_space && spaces == 0 { return .None }
+    let body = sub(rest, spaces, rest.len())
+    if body.is_empty() {
+        // the whitespace run gives its last character back to the text
+        let min: u64 = if need_space { 2 } else { 1 }
+        if char_count(rest) < min || rest.ends_with("\n") { return .None }
+        let last = rest.floor_char_boundary(rest.len() - 1)
+        return .Some(sub(rest, last, rest.len()))
+    }
+    if body.ends_with("\n") { body = sub(body, 0, body.len() - 1) }
+    if body.is_empty() || body.contains("\n") { return .None }
+    .Some(body)
+}
+
+struct Heading { number: str, title: str }
+
+/// `(number, title)` of a plain heading, e.g. ("2.1", "Bending").
+priv fn heading(plain: str) -> Option<Heading> {
+    let n = plain.len()
+    let start: u64 = if plain.starts_with("*") { 1 } else { 0 }
+    let end = digits_end(plain, start)
+    if end == start { return .None }
+    while end + 1 < n && plain.byte(end) == '.' && digits_end(plain, end + 1) > end + 1 {
+        end = digits_end(plain, end + 1)
+    }
+    let at = end
+    if at < n && plain.byte(at) == '.' { at += 1 }
+    if at < n && plain.byte(at) == '*' { at += 1 }
+    let .Some(title) = tail_text(plain, at, true) else { return .None }
+    .Some(Heading { number: sub(plain, start, end), title })
+}
+
+struct Caption { label: str, text: str }
+
+/// `(label, caption)` of a plain caption, e.g. ("Figure", "Moments").
+priv fn caption(plain: str) -> Option<Caption> {
+    let labels: Vec<str> = ["figura", "figure", "fig.", "tabela", "table", "gráfico", "chart"]
+    for label in labels {
+        let bytes: u64 = label.len()
+        if bytes > plain.len() || !plain.is_char_boundary(bytes) { continue }
+        let head = sub(plain, 0, bytes)
+        if lower(head) != label { continue }
+        let at = bytes + lead_len(sub(plain, bytes, plain.len()))
+        let num_end = digits_end(plain, at)
+        if num_end == at { return .None }
+        at = num_end + lead_len(sub(plain, num_end, plain.len()))
+        if at >= plain.len() { return .None }
+        let dash = std.text.decode_char(plain, at)
+        if dash.c != 0x2013 && dash.c != 0x2014 && dash.c != '-' { return .None }
+        let .Some(text) = tail_text(plain, at + dash.len, false) else { return .None }
+        return .Some(Caption { label: head, text })
+    }
+    .None
+}
