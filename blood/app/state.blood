@@ -197,7 +197,7 @@ pub struct State {
 }
 
 pub fn empty_document() -> quire.doc.Document {
-    quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Untitled\"},\"settings\":{\"display\":{\"decimals\":4,\"resultUnits\":\"working\"}},\"page\":{\"paper\":\"A4\",\"view\":\"pages\"}}"), regions: [] }
+    quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Untitled\"},\"settings\":{\"display\":{\"decimals\":4,\"resultUnits\":\"working\"}},\"styles\":{\"typography\":2},\"page\":{\"paper\":\"A4\",\"view\":\"pages\",\"footer\":{\"right\":\"{page} / {pages}\"}}}"), regions: [] }
 }
 
 pub fn bundle_of(d: quire.doc.Document) -> quire.doc.Bundle {
@@ -1512,6 +1512,22 @@ pub fn State.show(mut s: State, name: str) {
         s.menu = name.clone()
     }
     if name == "palette" { s.palette = true }
+    if name == "palette-goto" {
+        s.palette = true
+        s.query = "q"
+    }
+    if name == "page-setup" { show_dialog(mut s, "page") }
+    if name == "result-picker" {
+        s.selected = text.clone()
+        s.begin_edit()
+        math_result_picker(mut s)
+    }
+    // the file changed on disk under unsaved work: the banner, and the question saving asks
+    if name == "disk-banner" || name == "disk-conflict" {
+        s.dirty = true
+        s.dlg.outside = "changed"
+        if name == "disk-conflict" { s.conflict = s.path.clone() }
+    }
     if name == "help" || name == "templates" || name == "settings" || name == "docprops" || name == "page" || name == "share" || name == "browse" {
         show_dialog(mut s, name)
     }
