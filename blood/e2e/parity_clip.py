@@ -14,7 +14,7 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drive
-from drive import X, check
+from drive import X, check, protocol
 from clipboard import Other
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
@@ -123,9 +123,127 @@ def share_link(s):
     return "opened from the command line and by pasting"
 
 
+class Rich(Other):
+    """The other client with the text/html flavour too."""
+
+    def read_as(self, target):
+        """What the clipboard's owner gives for `target`, in pieces (INCR) or at once."""
+        atom = self.d.intern_atom(target)
+        self.win.change_attributes(event_mask=X.PropertyChangeMask)
+        self.win.delete_property(self.prop)
+        self.win.convert_selection(self.clip, atom, self.prop, X.CurrentTime)
+        self.d.flush()
+        deadline = time.time() + 8
+        parts, incr = [], False
+        while time.time() < deadline:
+            if not self.d.pending_events():
+                time.sleep(0.01)
+                continue
+            e = self.d.next_event()
+            if e.type == X.SelectionNotify and not incr:
+                if e.property == X.NONE:
+                    return None
+                got = self.win.get_full_property(self.prop, X.AnyPropertyType, 1 << 22)
+                incr = got.property_type == self.d.intern_atom("INCR")
+                self.win.delete_property(self.prop)
+                self.d.flush()
+                if not incr:
+                    return bytes(got.value).decode()
+            elif e.type == X.PropertyNotify and incr and e.atom == self.prop and e.state == X.PropertyNewValue:
+                got = self.win.get_full_property(self.prop, X.AnyPropertyType, 1 << 22)
+                if got is None:
+                    continue
+                self.win.delete_property(self.prop)
+                self.d.flush()
+                if not len(got.value):
+                    return b"".join(parts).decode()
+                parts.append(bytes(got.value))
+        return None
+
+    def serve_both(self, text, html, seconds=4.0):
+        given = set()
+        deadline = time.time() + seconds
+        page = self.d.intern_atom("text/html")
+        while time.time() < deadline and len(given) < 2:
+            if not self.d.pending_events():
+                time.sleep(0.02)
+                continue
+            e = self.d.next_event()
+            if e.type != X.SelectionRequest:
+                continue
+            prop = e.property or e.target
+            if e.target == self.targets:
+                e.requestor.change_property(prop, self.d.intern_atom("ATOM"), 32, [self.targets, self.utf8, page])
+            elif e.target in (self.utf8, page):
+                e.requestor.change_property(prop, e.target, 8, (html if e.target == page else text).encode())
+                given.add(e.target)
+            else:
+                prop = X.NONE
+            e.requestor.send_event(protocol.event.SelectionNotify(
+                time=e.time, requestor=e.requestor, selection=e.selection, target=e.target, property=prop))
+            self.d.flush()
+        return page in given
+
+
+def paste_html(s, other, text, html):
+    other.own()
+    s._tap(s._code(ord("v"))[0], [s.d.keysym_to_keycode(drive.XK.XK_Control_L)])
+    check(other.serve_both(text, html), "the app never asked for the HTML")
+    s.settle(1.0)
+
+
+def html_flavour(s):
+    """Copies carry HTML with the regions; HTML from other programs and the original pastes."""
+    line = drive.math(0, "alpha := 12")
+    picture = {"id": "pic", "kind": "image", "at": [40, 120], "src": "assets/0123456789abcdef.png", "size": [80, 80]}
+    one = s.write_doc("rich.quire", [line, picture])
+    os.makedirs(os.path.join(one, "assets"))
+    with open(os.path.join(one, "assets", "0123456789abcdef.png"), "wb") as f:
+        f.write(PNG + bytes(600_000))
+    s.start(one)
+    s.key("a", ctrl=True)
+    s.key("c", ctrl=True)
+    s.settle(1.0)
+    other = Rich(s.display)
+    page = other.read_as("text/html")
+    check(page and "data-quire-clip" in page and "<math" in page and "<img src=\"data:image/png" in page,
+          "text/html was %r" % (page and page[:300]))
+    check(len(page) > 700_000, "the big picture did not come whole: %d" % len(page))
+    plain = other.read()
+    check(plain == "alpha := 12\n", "plain text was %r" % plain)
+    other.d.close()
+
+    path = s.write_doc("sheet.quire", [])
+    s.start(path)
+    other = Rich(s.display)
+    paste_html(s, other, "Loads\nDead load", "<html><body><!--x--><table><tr><th colspan=2>Loads</th></tr>"
+               "<tr><td>Dead<br>load</td><td>4&nbsp;kN</td></tr></table><script>bad()</script></body></html>")
+    got = saved(s, path)
+    s.shot("html-table")
+    check(len(got) == 1 and got[0]["kind"] == "table" and got[0]["rows"] == [["Loads", ""], ["Dead\nload", "4 kN"]],
+          "the HTML table gave %r" % got)
+    other.d.close()
+
+    path = s.write_doc("original.quire", [])
+    s.start(path)
+    other = Rich(s.display)
+    clip = {"quire": 1, "regions": [dict(drive.math(0, "carried := 5"), note="kept")], "assets": {}}
+    body = base64.b64encode(json.dumps(clip).encode()).decode()
+    paste_html(s, other, "carried", '<meta charset="utf-8"><div data-quire-clip="%s"><p>carried</p></div>' % body)
+    got = saved(s, path)
+    check(len(got) == 1 and got[0].get("note") == "kept", "the original's copy gave %r" % got)
+    other.d.close()
+    other = Rich(s.display)
+    paste_html(s, other, "plain words", '<table><tr><td rowspan="999999999"' + "<div " * 2000 + "<!-- data-quire-clip=\"!!\"")
+    s.must_live("damaged HTML")
+    other.d.close()
+    return "copy offers %d bytes of HTML; table and original regions pasted" % len(page)
+
+
 if __name__ == "__main__":
     drive.SCENARIOS.clear()
     drive.scenario(two_windows)
     drive.scenario(cells_and_lines)
     drive.scenario(share_link)
+    drive.scenario(html_flavour)
     sys.exit(drive.main())
