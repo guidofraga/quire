@@ -132,6 +132,8 @@ pub struct State {
     failing: u64 = 0
     errors: u64 = 0
     pages: u64 = 1
+    /// Pages asked for with + New page, beyond what the content needs.
+    pages_wanted: u64 = 0
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
     zoom: f64 = 1.0
@@ -1004,6 +1006,7 @@ pub fn State.refresh(mut s: State) {
         }
     }
     s.pages = paginate(mut items, s.geom)
+    if s.pages_wanted > s.pages { s.pages = s.pages_wanted }
     for it in items { s.text.set_page(it.id, (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
     align_notes(mut items)
     s.items = move items
@@ -1019,6 +1022,9 @@ pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) 
     s.confirm_load = false
     s.doc = move d
     s.path = path.clone()
+    s.pages_wanted = 0
+    s.cam_x = 2000.0
+    s.cam_y = 2000.0
     s.armed = ""
     s.screen = .Editor
     s.selected = ""
