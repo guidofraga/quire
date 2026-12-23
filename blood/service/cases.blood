@@ -1,0 +1,360 @@
+/// Batch runs (#244): one document over many sets of inputs, as `quire eval --cases`.
+///
+/// A case gives some of the document's variables a value of its own: the first math line that
+/// defines each one takes the case's value instead of its own, and the whole document is
+/// evaluated again. The result is a table, one row per case.
+namespace quire.service.cases
+
+/// Ids of the lines a run adds to show the variables asked for.
+const SHOW_ID: str = "quire-cases:show:"
+
+/// A variable asked for in the output: `M`, or `M in kN*m` for bare numbers in that unit.
+pub struct Show { name: str, unit: Option<str> = .None }
+
+/// `M` or `M in kN*m`.
+pub fn Show.parse(spec: str) -> Show {
+    try {
+        let at = spec.find(" in ")?
+        let name: str = spec[0..at].clone()
+        let unit: str = spec[at + 4..].clone()
+        Show { name: name.trim(), unit: .Some(unit.trim()) }
+    } catch { NotFound => Show { name: spec.trim() } }
+}
+
+/// Something wrong with one case's value (`case_index` counts from 0), or with the run itself
+/// (`.None`: a name the document doesn't define, a unit that doesn't fit).
+pub struct CaseError { case_index: Option<u64>, name: str, message: str }
+
+/// The message as it is shown.
+pub fn describe(e: CaseError) -> str {
+    match e.case_index {
+        .Some(k) => "case ${k + 1}, ${e.name}: ${e.message}",
+        .None => e.message.clone(),
+    }
+}
+
+/// The table of a batch run.
+pub struct CaseReport {
+    header: Vec<str> = []
+    rows: Vec<Vec<str>> = []
+    /// Cases where some check fails.
+    failing: u64 = 0
+    /// Cases where some line has an error.
+    with_errors: u64 = 0
+}
+
+/// A variable a case sets: the line that defines it first, and that line as written.
+priv struct Input {
+    id: str
+    lhs: quire.ast.Expr
+    global: bool
+    original: str
+    /// Its value in the document as written, to check a case's value against.
+    sample: Option<quire.eval.Value>
+    sample_text: str
+}
+
+priv fn run_error(name: str, message: str) -> CaseError { CaseError { case_index: .None, name: name.clone(), message: message.clone() } }
+priv fn case_error(k: u64, name: str, message: str) -> CaseError { CaseError { case_index: .Some(k), name: name.clone(), message: message.clone() } }
+priv fn not_defined(name: str) -> str { "$name isn't defined by a math line in the document" }
+
+priv fn defines(o: quire.eval.Outcome, name: str) -> bool {
+    if o.defines is .Some(n) { return n == name }
+    false
+}
+
+priv fn any_defines(ev: quire.service.Evaluated, name: str) -> bool {
+    for o in ev.outcomes { if defines(o, name) { return true } }
+    false
+}
+
+/// `M_Ed` as typed is the subscripted `M.Ed` the math stores, unless the document has a name
+/// with an underscore of its own.
+priv fn resolve(ev: quire.service.Evaluated, name: str) -> str {
+    if !any_defines(ev, name) && name.contains("_") {
+        let sub = name.replace("_", ".")
+        if any_defines(ev, sub) { return sub }
+    }
+    name.clone()
+}
+
+priv fn definer(ev: quire.service.Evaluated, name: str, last: bool) -> Option<u64> {
+    let want = resolve(ev, name)
+    let found: Option<u64> = .None
+    for i in 0..ev.outcomes.len() {
+        if defines(ev.outcomes[i], want) {
+            found = .Some(i)
+            if !last { break }
+        }
+    }
+    found
+}
+
+priv fn parsed(text: str) -> Option<quire.ast.Expr> {
+    try { Option<quire.ast.Expr>.Some(quire.ast.parse(text)?) } catch { quire.ast.ParseError { .. } => Option<quire.ast.Expr>.None }
+}
+
+/// The value of line `i` as the page would show it, for messages.
+priv fn value_text(ev: quire.service.Evaluated, i: u64) -> str {
+    if i >= ev.inputs.len() { return "" }
+    let .Some(v) = ev.outcomes[i].value else { return "" }
+    let shown: str = ""
+    if ev.outcomes[i].shown is .Some(s) {
+        shown = s.clone()
+    } else {
+        try { shown = quire.eval.format_shown(v, ev.inputs[i].display, ev.settings, ev.units)? } catch { quire.eval.EvalError { .. } => () }
+    }
+    shown.replace("'", "")
+}
+
+/// The display object of math region `id`.
+priv fn display_of(d: quire.doc.Document, id: str) -> std.json.Value {
+    for p in d.flatten() {
+        let .Some(r) = d.at(p.path) else { continue }
+        if r.id == id {
+            if r.json.get_view("display") is .Some(x) && x.is_object() { return x.to_owned() }
+            break
+        }
+    }
+    let keys: buf<str> = std.buf.new<str>()
+    let values: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    .Object { keys: move keys, values: move values }
+}
+
+priv fn input(d: quire.doc.Document, base: quire.service.Evaluated, name: str) -> Input fails { CaseError } {
+    let .Some(i) = definer(base, name, false) else { fail run_error(name, not_defined(name)) }
+    let id: str = base.inputs[i].id.clone()
+    let is_math = false
+    for p in d.flatten() {
+        let .Some(r) = d.at(p.path) else { continue }
+        if r.id == id && r.kind == "math" { is_math = true }
+    }
+    if !is_math { fail run_error(name, not_defined(name)) }
+    let .Some(e) = parsed(base.inputs[i].expr) else { fail run_error(name, not_defined(name)) }
+    match e {
+        .Define { lhs, global, .. } => Input {
+            id: move id,
+            lhs: lhs.clone(),
+            global,
+            original: base.inputs[i].expr.clone(),
+            sample: base.outcomes[i].value.clone(),
+            sample_text: value_text(base, i),
+        },
+        _ => fail run_error(name, not_defined(name)),
+    }
+}
+
+/// A number as spreadsheets read it: `5.4*10^7` → `5.4E7`.
+priv fn number(s: str) -> str {
+    try {
+        let at = s.find("*10^")?
+        let head: str = s[0..at].clone()
+        let tail: str = s[at + 4..].clone()
+        let e = tail.replace("+", "")
+        let f = e.replace("(", "")
+        let g = f.replace(")", "")
+        "${head}E$g"
+    } catch { NotFound => s.clone() }
+}
+
+/// An expression as the user types it, for a column header: units without their quote, and a
+/// literal subscript with `_`. A dot in a number (`2.5`), a range (`a..b`) or a string stays.
+pub fn plain(s: str) -> str {
+    let cs: Vec<u32> = []
+    for c in s.chars() {
+        let u: u32 = c
+        cs.push(u)
+    }
+    let out: str = ""
+    let in_name = false
+    let in_string = false
+    for i in 0..cs.len() {
+        let c = cs[i]
+        if in_string {
+            in_string = c != '"'
+            std.text.push_scalar(mut out, c)
+        } else if c == '"' {
+            in_string = true
+            in_name = false
+            out.push("\"")
+        } else if c == '\'' {
+            in_name = false
+        } else if c == '.' && in_name && i + 1 < cs.len() && is_alnum(cs[i + 1]) {
+            out.push("_")
+        } else {
+            // a name starts with a letter and goes on with letters, digits, `_` and primes
+            in_name = if in_name { is_alnum(c) || c == '_' || (c >= 8242 && c <= 8244) } else { is_alpha(c) }
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
+}
+
+priv fn is_alpha(c: u32) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= 170 && c != 215 && c != 247 && c < 768) || (c >= 880 && c < 8192 && c != 894 && c != 903)
+}
+priv fn is_alnum(c: u32) -> bool { is_alpha(c) || (c >= '0' && c <= '9') }
+
+/// `{u:.3}`.
+priv fn three_decimals(u: f64) -> str {
+    let scaled = u * 1000.0
+    if !(scaled > -9.0e15 && scaled < 9.0e15) { return "$u" }
+    let low = scaled.floor()
+    let rest = scaled - low
+    let n = low.to_i64()
+    if rest > 0.5 || (rest == 0.5 && n % 2 != 0) { n += 1 }
+    let sign: str = ""
+    if n < 0 {
+        sign.push("-")
+        n = -n
+    }
+    let frac = n % 1000
+    let pad = if frac < 10 { "00" } else if frac < 100 { "0" } else { "" }
+    "$sign${n / 1000}.$pad$frac"
+}
+
+priv fn set_expr(mut d: quire.doc.Document, id: str, expr: str) {
+    quire.service.rename.set_text(mut d, id, "/expr", expr)
+}
+
+priv fn index_of_input(ev: quire.service.Evaluated, id: str) -> Option<u64> {
+    for i in 0..ev.inputs.len() {
+        if ev.inputs[i].id == id && i < ev.outcomes.len() { return .Some(i) }
+    }
+    .None
+}
+
+/// Run `d` once per case: `names` are the variables, each case gives each one a value in linear
+/// syntax (`6 m`, an empty value keeps the document's). `d` itself is not changed.
+pub fn run_cases(d: quire.doc.Document, names: Vec<str>, cases: Vec<Vec<str>>, show: Vec<Show>) -> CaseReport fails { CaseError } {
+    let base = quire.service.evaluate(d, false)
+    let inputs: Vec<Input> = []
+    for n in names { inputs.push(input(d, base, n)?) }
+    // each variable asked for: a last line that shows it, as the page shows the line that
+    // defines it last (its unit and decimals)
+    let work = d.clone()
+    for k in 0..show.len() {
+        let .Some(i) = definer(base, show[k].name, true) else { fail run_error(show[k].name, not_defined(show[k].name)) }
+        if show[k].unit is .Some(unit) && base.outcomes[i].value is .Some(v) {
+            // the unit has to fit the value (`M in kN*m`, not `M in m`)
+            let spec = quire.eval.DisplaySpec { unit: .Some(unit.clone()) }
+            let none: Vec<quire.eval.WorkingUnit> = []
+            try { let _ = quire.eval.format_value(v, spec, base.settings, base.units, none)? } catch {
+                e => fail run_error(show[k].name, e.message),
+            }
+        }
+        let display = display_of(d, base.inputs[i].id)
+        if show[k].unit is .Some(unit) { display = quire.doc.jsonx.with(display, "unit", quire.doc.jsonx.string(unit)) }
+        let id = "$SHOW_ID$k"
+        let empty_keys: buf<str> = std.buf.new<str>()
+        let empty_values: buf<std.json.Value> = std.buf.new<std.json.Value>()
+        let json: std.json.Value = .Object { keys: move empty_keys, values: move empty_values }
+        json = quire.doc.jsonx.with(json, "id", quire.doc.jsonx.string(id))
+        json = quire.doc.jsonx.with(json, "kind", quire.doc.jsonx.string("math"))
+        json = quire.doc.jsonx.with(json, "expr", quire.doc.jsonx.string(base.outcomes[i].defines ?? ""))
+        json = quire.doc.jsonx.with(json, "show", quire.doc.jsonx.string("result"))
+        json = quire.doc.jsonx.with(json, "display", move display)
+        work.regions.push(quire.doc.Region { id: move id, kind: "math", y: 1.0e300, json: move json })
+    }
+    let checks: Vec<u64> = []
+    for i in 0..base.outcomes.len() { if base.outcomes[i].check is .Some(_) { checks.push(i) } }
+
+    let report = CaseReport {}
+    for n in names { report.header.push(n.clone()) }
+    for s in show {
+        report.header.push(if s.unit is .Some(u) { "${s.name} (${plain(u)})" } else { s.name.clone() })
+    }
+    for i in checks {
+        report.header.push(plain(base.inputs[i].expr))
+        if base.outcomes[i].utilisation is .Some(_) { report.header.push("${plain(base.inputs[i].expr)} utilisation") }
+    }
+    report.header.push("errors")
+
+    for k in 0..cases.len() {
+        for j in 0..std.num.min<u64>(inputs.len(), cases[k].len()) {
+            let value: str = cases[k][j].trim()
+            let expr: str = ""
+            if value.is_empty() {
+                expr = inputs[j].original.clone()
+            } else {
+                let rhs = try { quire.ast.parse(value)? } catch {
+                    e => fail case_error(k, names[j], quire.ast.error_text(value, e.message, e.at)),
+                }
+                expr = quire.ast.print(quire.ast.Expr.Define { lhs: inputs[j].lhs.clone(), rhs: move rhs, global: inputs[j].global })
+            }
+            set_expr(mut work, inputs[j].id, expr)
+        }
+        let ev = quire.service.evaluate(work, false)
+        for j in 0..inputs.len() {
+            let .Some(i) = index_of_input(ev, inputs[j].id) else { continue }
+            if ev.outcomes[i].error is .Some(err) { fail case_error(k, names[j], err) }
+            if inputs[j].sample is .Some(want_value) && ev.outcomes[i].value is .Some(got_value) {
+                let differs = match want_value {
+                    .Num(want) => match got_value {
+                        .Num(got) => want.dim != got.dim,
+                        _ => false,
+                    },
+                    _ => false,
+                }
+                if differs {
+                    let typed: str = if j < cases[k].len() { cases[k][j].trim() } else { "" }
+                    fail case_error(k, names[j], "$typed isn't the same kind of quantity as ${names[j]} in the document (${inputs[j].sample_text})")
+                }
+            }
+        }
+        let row: Vec<str> = []
+        for j in 0..names.len() {
+            let v: str = if j < cases[k].len() { cases[k][j].trim() } else { "" }
+            row.push(move v)
+        }
+        for s in 0..show.len() {
+            let cell: str = ""
+            if index_of_input(ev, "$SHOW_ID$s") is .Some(i) {
+                if ev.outcomes[i].error is .Some(e) {
+                    cell = "error: $e"
+                } else if ev.outcomes[i].shown is .Some(t) {
+                    if show[s].unit is .Some(_) {
+                        // `5.4*10^7 kN*m` → `5.4E7` in the unit asked for
+                        let parts = t.trim().split(" ")
+                        cell = number(if parts.is_empty() { "" } else { parts[0] })
+                    } else {
+                        cell = plain(t)
+                    }
+                }
+            }
+            row.push(move cell)
+        }
+        let fails_check = false
+        for c in checks {
+            let verdict: Option<bool> = .None
+            let ratio: Option<f64> = .None
+            if index_of_input(ev, base.inputs[c].id) is .Some(i) {
+                verdict = ev.outcomes[i].check
+                ratio = ev.outcomes[i].utilisation
+            }
+            match verdict {
+                .Some(ok) => {
+                    if !ok { fails_check = true }
+                    row.push(if ok { "pass" } else { "fail" })
+                },
+                .None => row.push(""),
+            }
+            if base.outcomes[c].utilisation is .Some(_) {
+                row.push(if ratio is .Some(u) { three_decimals(u) } else { "" })
+            }
+        }
+        let errors: u64 = 0
+        let first: str = ""
+        for o in ev.outcomes {
+            if o.error is .Some(e) {
+                if errors == 0 { first = e.clone() }
+                errors += 1
+            }
+        }
+        row.push(if errors <= 1 { first.clone() } else { "$errors errors, first: $first" })
+        if fails_check { report.failing += 1 }
+        if errors > 0 { report.with_errors += 1 }
+        report.rows.push(move row)
+    }
+    report
+}
