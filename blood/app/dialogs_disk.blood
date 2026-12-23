@@ -3,9 +3,9 @@
 namespace quire.app
 
 /// A button at a place of its own, as wide as its words.
-fn dlg_push(s: State, mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, label: str, primary: bool, move msg: Msg) {
+fn dlg_push(s: State, mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, label: str, primary: bool, move msg: Msg, ring: bool = true) {
     let k = control_ink(s.dark)
-    if primary {
+    if primary && ring {
         let ring = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(rgb(0x1d5fd0)), border_w: 2.0, radius: 9.0 })
         let g = dlg_at_open(mut v, "push-ring", i, x - 3.0, y - 3.0, w + 6.0, 34.0)
             v.decorative()
@@ -25,7 +25,8 @@ fn dlg_conflict(s: State, mut v: ui.View<Msg>) {
     let body = if sure { dlg_t(s, "disk.confirmText") } else { dlg_t1(s, "disk.conflictText", "name", dlg_name_of(s.conflict)) }
     let veil = dlg_veil_open(mut v, 0.28)
         v.key(ui.KeyIn.Escape, ui.Mods {}, .Disk(if sure { "back" } else { "cancel" }))
-        v.key(ui.KeyIn.Enter, ui.Mods {}, .Disk(if sure { "load" } else { "keep" }))
+        // no Enter binding: it opens by itself while a person types, and no key meant for the
+        // document may choose which version survives. A click, or Tab to a button and Enter.
         let lines = dlg_wrap(mut v, body, ui.Font.sized(13.0, 0), 364.0)
         let top = 128.0 + 19.0 * dlg_f(lines.len()) + 13.0
         let answers: Vec<(str, str)> = []
@@ -56,7 +57,7 @@ fn dlg_conflict(s: State, mut v: ui.View<Msg>) {
         for i in 0..answers.len() {
             let after = 0.0f32
             for j in i + 1..answers.len() { if rows[j] == rows[i] { after += widths[j] + 8.0 } }
-            dlg_push(s, mut v, i, right - after - widths[i], top + dlg_f(rows[i]) * 36.0, widths[i], dlg_t(s, answers[i].1), i + 1 == answers.len(), .Disk(answers[i].0.clone()))
+            dlg_push(s, mut v, i, right - after - widths[i], top + dlg_f(rows[i]) * 36.0, widths[i], dlg_t(s, answers[i].1), i + 1 == answers.len(), .Disk(answers[i].0.clone()), false)
         }
     v.end(move veil)
 }

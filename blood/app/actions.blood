@@ -114,6 +114,7 @@ fn act_copy(mut s: State) -> bool needs { std.sys.Fs } {
 /// Pastes what came from the system clipboard: the copied regions when it is still their text,
 /// else its lines as math or text (or into the line being typed).
 pub fn paste_text(mut s: State, text: str) {
+    if s.hf.is_some() { s.hf_message(.Text(text.clone()), 0); return }
     let beside = std.mem.replace(mut s.act.html_in, "")
     if s.editing is .Some(ed) && ed.kind is .Cell {
         // a table from Word or a web page may come without tabs in its text
@@ -494,7 +495,8 @@ priv fn act_file(s: State, ext: str) -> str needs { std.sys.Env } {
     "$name.$ext"
 }
 
-priv fn act_export_docx(mut s: State, path: str) needs { std.sys.Fs } {
+priv fn act_export_docx(mut s: State, path: str) needs { std.sys.Fs, std.sys.Clock } {
+    s.stamp_clock(quire.pdf.today(), quire.pdf.clock_now())
     // plots are drawn by a child process, which `update` cannot start: the window's loop does
     if !s.private_run && s.plots_to_draw().len() > 0 {
         s.act.word_path = path.clone()
@@ -533,15 +535,27 @@ pub fn State.write_word(mut s: State, path: str, move pictures: Vec<quire.docx.A
 
 /// What `quire.pdf.print_document` does, with today's date from the state: that function wants the
 /// clock, which `update` does not hold.
-priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Fs } {
+/// {date} and {time} are those of the moment given: the export's or the print's.
+pub fn State.stamp_clock(mut s: State, today: str, clock: str) {
+    s.today = today.clone()
+    s.clock = clock.clone()
+}
+
+/// The document as the PDF file written for it.
+pub fn State.pdf_bytes(s: State) -> Vec<u8> needs { std.sys.Fs } fails { quire.pdf.FontError } {
     let report = quire.service.report(s.doc)
     let assets = quire.pdf.read_assets(s.path, s.doc)
     for name in quire.pdf.asset_names(s.doc) {
         if assets.lookup(name) is .Some(data) && pdf_picture_png(data.view_of()) is .Some(drawn) { assets.insert(name.clone(), drawn.clone()) }
     }
+    let fonts = quire.pdf.bundled_fonts()?
+    quire.pdf.export_with(s.doc, report, move fonts, assets, file_label(s.path), "${s.today} ${s.clock}")
+}
+
+priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Fs, std.sys.Clock } {
+    s.stamp_clock(quire.pdf.today(), quire.pdf.clock_now())
     try {
-        let fonts = quire.pdf.bundled_fonts()?
-        let bytes = quire.pdf.export_with(s.doc, report, move fonts, assets, file_label(s.path), "${s.today} ${s.clock}")
+        let bytes = s.pdf_bytes()?
         std.sys.Fs.write_atomic(path, bytes)?
         s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
     } catch {
@@ -628,7 +642,7 @@ pub fn State.place_picture(mut s: State, src: str) {
     }
 }
 
-priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let cmd: str = s.act.ask.clone()
     let text: str = s.act.answer.trim().clone()
     s.act.ask = ""
@@ -712,7 +726,7 @@ pub fn save_language(lang: quire.i18n.Lang) -> bool needs { std.sys.Env, std.sys
 // Dispatch
 
 /// Runs the command `cmd`.
-pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     // in a text being edited, a formula goes into the sentence
     if (cmd == "fmt:inline_math" || cmd == "insert_math") && tm_template(mut s, "", mut cmds) { return }
     if tm_around(mut s, cmd, mut cmds) { return }
