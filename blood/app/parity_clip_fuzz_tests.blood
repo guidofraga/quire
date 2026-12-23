@@ -1,0 +1,86 @@
+/// The HTML reader on 2,000 damaged and hostile samples: it answers, within bounds.
+namespace quire.app
+
+fn fuzz_seeds() -> Vec<str> {
+    let deep_in = "<div>".repeat(400)
+    let deep_out = "</div>".repeat(400)
+    let long = "x".repeat(4000)
+    [
+        "<table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table>",
+        "<table><thead><tr><td>h</td></tr></thead><tbody><tr><td>v</td></tr></tbody></table>",
+        "<table><tr><td rowspan=2>A</td><td>1<br>2</td></tr><tr><td>3</td></tr></table>",
+        "<table><tr><td colspan=999999999 rowspan=999999999>a</td></tr></table>",
+        "<p>a &amp; b &#955; &#x3c3; &#99999999999; &#xD800; &bogus; &</p>",
+        "<meta charset=\"utf-8\"><div data-quire-clip=\"eyJxdWlyZSI6MSwicmVnaW9ucyI6W119\">x</div>",
+        "<div data-quire-clip=\"W3sia2luZCI6Im1hdGgiLCJhdCI6WzAsMF19XQ==\">y</div>",
+        "<p><span color=\"#c00\" size=\"14\" font='A\"B' class=x>red</span> <a href=\"#r\">f</a></p>",
+        "<math alttext=\"a+b\"><mrow><mi data-v=a>a</mi></mrow></math>",
+        "<!DOCTYPE html><!-- c --><style>td{}</style><script>if (a<b) {}</script><p>t</p>",
+        "<h1>Loads</h1><ul><li>one<li>two</ul><blockquote><pre>x</pre></blockquote>",
+        "${deep_in}deep${deep_out}",
+        "<table><tr><td><table><tr><td>inner</td></tr></table></td></tr></table>",
+        "<a b=1 c='2' d=\"3\" e f= g =h>z</a>",
+        "<p title='${long}'>long</p>",
+        "<table><tr><td>ação σ ≤ 𝑓</td></tr></table>",
+        "<?xml version=1?><o:p></o:p><table x:str><col width=64><tr><td x:num=1>1</td></tr></table>",
+        "<google-sheets-html-origin><table><tbody><tr><td data-sheets-value='{\"1\":2}'>q</td></tr></tbody></table></google-sheets-html-origin>",
+        "</table></tr></td><tr><td></a></span></math></script>",
+        "<<<>>><< p>>><table<tr<td>>>",
+    ]
+}
+
+/// A seed cut, spliced, repeated or with bytes changed, some not UTF-8 any more.
+fn fuzz_mutate(seeds: Vec<str>, seed: u64, n: u64) -> str {
+    let state = seed
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(seeds[n % seeds.len()]) { out.push(b) }
+    let marks: Vec<u8> = ['<', '>', '"', '\'', '=', '/', '&', '#', ';', '-', '!', 0u8, 0xC3u8, 0xFFu8, 0x80u8, ' ']
+    for step in 0..(1 + n % 7) {
+        state = (state * 1103515245 + 12345 + step) % 2147483648
+        let at = (state / 7) % (out.len() + 1)
+        let kind = (state / 65536) % 5
+        let next: Vec<u8> = []
+        for i in 0..at { next.push(out[i]) }
+        if kind == 0 { next.push(marks[(state / 13) % marks.len()]) }
+        if kind == 1 { for b in std.bytes.of_str(seeds[(state / 17) % seeds.len()]) { next.push(b) } }
+        if kind == 2 { for i in (at / 2)..at { next.push(out[i]) } }
+        // 3 cuts the rest off; 4 drops a few bytes; the others keep the tail
+        if kind != 3 {
+            let from = if kind == 4 { at + 1 + state % 9 } else { at }
+            if from < out.len() { for i in from..out.len() { next.push(out[i]) } }
+        }
+        out = move next
+        if out.len() > 40000 { break }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn fuzz_read(html: str) {
+    let text = html_text(html)
+    assert text.len() <= 4 * html.len() + 16
+    let p = portable_html(html)
+    assert p.len() <= 12 * html.len() + 64
+    let _ = html_clip(html)
+    if html_table(html) is .Some(t) {
+        assert t.rows.len() <= 5000 && t.rows.len() > 0 && t.rows[0].len() <= 200
+    }
+}
+
+test "html: two thousand damaged samples are read within bounds" {
+    let seeds = fuzz_seeds()
+    assert seeds.len() == 20
+    for n in 0..2000u64 { fuzz_read(fuzz_mutate(seeds, n * 2654435761 % 2147483648, n)) }
+}
+
+test "html: megabytes in one attribute, one text and one tag run" {
+    let big = "a&amp;\"<".repeat(600000)
+    fuzz_read("<p title=\"${big}\">x</p>")
+    fuzz_read("<table><tr><td>${big}</td></tr></table>")
+    fuzz_read("<div data-quire-clip=\"${big}\">")
+    let tags = "<i ".repeat(900000)
+    fuzz_read(tags)
+    let amps = "&#".repeat(1500000)
+    fuzz_read(amps)
+    let open = "<table>".repeat(500000)
+    fuzz_read(open)
+}

@@ -91,7 +91,10 @@ fn act_copy(mut s: State) -> bool needs { std.sys.Fs } {
     if json.len() == 0 { return act_select_first(mut s) }
     let words: Vec<str> = []
     for id in s.selected_ids() {
-        if find_region(s.doc, id) is .Some(r) { words.push(act_plain(r)) }
+        if find_region(s.doc, id) is .Some(r) {
+            let w = act_plain(r)
+            if w != "" { words.push(move w) }
+        }
     }
     s.act.clip = move json
     s.act.clip_at = move at

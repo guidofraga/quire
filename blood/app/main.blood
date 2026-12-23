@@ -261,7 +261,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             }
             if s.act.paste_wanted {
                 s.act.paste_wanted = false
-                let text = ui.engine.host_clipboard_read(r.window_handle(ui.app.MAIN)) ?? ""
+                let text = clipboard_text(r.window_handle(ui.app.MAIN))
                 let html = clipboard_html(r.window_handle(ui.app.MAIN))
                 s.clip_arrive(text, html)
                 if text == "" && !html_pastes(html) && s.editing.is_none() && clipboard_picture(r.window_handle(ui.app.MAIN)) is .Some(picture) {

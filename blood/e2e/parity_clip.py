@@ -244,7 +244,7 @@ def html_flavour(s):
           "text/html was %r" % (page and page[:300]))
     check(len(page) > 700_000, "the big picture did not come whole: %d" % len(page))
     plain = other.read()
-    check(plain == "alpha := 12\n", "plain text was %r" % plain)
+    check(plain == "alpha := 12", "plain text was %r" % plain)
     other.d.close()
 
     path = s.write_doc("sheet.quire", [])
