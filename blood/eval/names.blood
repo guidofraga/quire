@@ -1,0 +1,339 @@
+/// Names in stored text (docs/02-file-format.md §4.3, Units and §5).
+///
+/// A plain name means the nearest definition above it, right after a number too. Before that
+/// rule a unit name right after a number or another unit (`2 T`, `100 km/h`) was always the
+/// unit. So that stored text means one thing whichever version wrote it: `explicit` (on save)
+/// writes a product with your variable as `2*T`, and `upgrade` (on open) quotes a unit name in
+/// a unit's place that names a variable defined above (`2 'T`).
+namespace quire.eval.names
+
+/// What a plain name in one stored expression can mean.
+pub struct Names {
+    /// Your variables defined above the expression (and the global ones).
+    pub variables: Set<str>
+    /// Names the expression binds itself. They are always variables there.
+    pub locals: Set<str>
+}
+
+/// For `e`, a region's expression, with `variables` defined above it. `extra` are names the
+/// region binds around it (a plot's variable).
+pub fn Names.new(variables: Set<str>, e: quire.ast.Expr, extra: Vec<str>) -> Names {
+    let locals: Set<str> = Set.new()
+    for x in extra { let _ = locals.insert(x.clone()) }
+    if e is .Define { lhs, rhs, .. } {
+        if lhs is .Call { args, .. } {
+            for p in args { collect_idents(p, mut locals) }
+        }
+        bound(rhs, mut locals)
+    } else {
+        bound(e, mut locals)
+    }
+    Names { variables: variables.clone(), locals: locals }
+}
+
+/// One of your variables (not bound in the expression) that is also a unit name.
+priv fn variable_unit(n: Names, name: str, units: quire.units.Registry) -> bool {
+    !n.locals.contains(name) && n.variables.contains(name) && units.lookup_bare(name).is_some()
+}
+
+/// A unit name that is not a variable here.
+priv fn plain_unit(n: Names, name: str, units: quire.units.Registry) -> bool {
+    !n.locals.contains(name) && !n.variables.contains(name) && units.lookup_bare(name).is_some()
+}
+
+/// `e` in a unit's place is your variable: `T`, `T^2`, `(T)`.
+priv fn variable_in_place(e: quire.ast.Expr, n: Names, units: quire.units.Registry) -> bool {
+    match e {
+        .Ident(x) => variable_unit(n, x, units),
+        .Binary { op, a, .. } => op == .Pow && a is .Ident(_) && variable_in_place(a, n, units),
+        .Paren(x) => variable_in_place(x, n, units),
+        _ => false,
+    }
+}
+
+/// The names a region's expression defines for the regions below it, sorted: the name on the
+/// left of `:=` or `≡` (a function defines none), and those assigned inside it.
+pub fn defined_names(e: quire.ast.Expr) -> Vec<str> {
+    let out: Set<str> = Set.new()
+    if e is .Define { lhs, rhs, .. } {
+        // a function's body runs when it is called, in a scope of its own
+        if lhs is .Call { .. } { return [] }
+        assigned(lhs, mut out)
+        persisted(rhs, mut out)
+    } else {
+        persisted(e, mut out)
+    }
+    let names: Vec<str> = []
+    for x in out.items_view() { names.push(x.clone()) }
+    names.sort()
+    names
+}
+
+/// The constants `e` names with the marker, `G` in `#G`, each once.
+pub fn marked_constants(e: quire.ast.Expr) -> Vec<str> {
+    let out: Vec<str> = []
+    marked(e, mut out)
+    out
+}
+
+priv fn marked(e: quire.ast.Expr, mut out: Vec<str>) {
+    if e is .Const(c) {
+        if !out.contains(c) { out.push(c.clone()) }
+        return
+    }
+    for x in children(e) { marked(x, mut out) }
+}
+
+/// The old rule's `quantity_like`: a value written with a unit, so what divides it is one too.
+priv fn quantity_like(e: quire.ast.Expr) -> bool {
+    match e {
+        .Binary { op, a, .. } => op == .Juxt || ((op == .Mul || op == .Div) && quantity_like(a)),
+        .Unit(_) => true,
+        _ => false,
+    }
+}
+
+/// `e` as the old rule read it, written so the current rule reads it the same.
+pub fn upgrade(e: quire.ast.Expr, n: Names, units: quire.units.Registry) -> quire.ast.Expr {
+    upgrade_at(e, n, units, false)
+}
+
+priv fn upgrade_at(e: quire.ast.Expr, n: Names, units: quire.units.Registry, place: bool) -> quire.ast.Expr {
+    match e {
+        .Ident(x) => if place && variable_unit(n, x, units) { .Unit(x.clone()) } else { e.clone() },
+        .Binary { op, a, b } => {
+            if op == .Juxt {
+                .Binary { op: .Juxt, a: upgrade_at(a, n, units, false), b: upgrade_at(b, n, units, true) }
+            } else if op == .Div {
+                .Binary { op: .Div, a: upgrade_at(a, n, units, false), b: upgrade_at(b, n, units, quantity_like(a)) }
+            } else if op == .Pow && place && a is .Ident(_) {
+                .Binary { op: .Pow, a: upgrade_at(a, n, units, true), b: upgrade_at(b, n, units, false) }
+            } else {
+                .Binary { op: op, a: upgrade_at(a, n, units, false), b: upgrade_at(b, n, units, false) }
+            }
+        }
+        .Paren(x) => .Paren(upgrade_at(x, n, units, place)),
+        _ => map_children(e, n, units, false),
+    }
+}
+
+/// `e` written so that no variable stands in a unit's place: `2 T` with your variable T is
+/// `2*T`. A unit that would lose its place by that is quoted, so the meaning never changes.
+pub fn explicit(e: quire.ast.Expr, n: Names, units: quire.units.Registry) -> quire.ast.Expr {
+    explicit_at(e, n, units, false)
+}
+
+priv fn explicit_at(e: quire.ast.Expr, n: Names, units: quire.units.Registry, place: bool) -> quire.ast.Expr {
+    match e {
+        .Binary { op, a, b } => {
+            if op == .Juxt {
+                let left = explicit_at(a, n, units, false)
+                if variable_in_place(b, n, units) {
+                    .Binary { op: .Mul, a: left, b: explicit_at(b, n, units, false) }
+                } else {
+                    .Binary { op: .Juxt, a: left, b: explicit_at(b, n, units, true) }
+                }
+            } else if op == .Div {
+                let was_place = quantity_like(a)
+                let left = explicit_at(a, n, units, false)
+                if was_place && variable_in_place(b, n, units) {
+                    if quantity_like(left) { left = .Paren(left.clone()) }
+                    return .Binary { op: .Div, a: left, b: explicit_at(b, n, units, false) }
+                }
+                let right = explicit_at(b, n, units, was_place)
+                if was_place && !quantity_like(left) { right = quote_units(right, n, units) }
+                .Binary { op: .Div, a: left, b: right }
+            } else if op == .Pow && place && a is .Ident(_) {
+                .Binary { op: .Pow, a: a.clone(), b: explicit_at(b, n, units, false) }
+            } else {
+                .Binary { op: op, a: explicit_at(a, n, units, false), b: explicit_at(b, n, units, false) }
+            }
+        }
+        .Paren(x) => .Paren(explicit_at(x, n, units, place)),
+        .Unary { op, x } => {
+            let inner = explicit_at(x, n, units, false)
+            // `-2 T` is `-2*T`, not `-(2*T)`
+            if (op == .Neg || op == .Pos) && is_binary(x, .Juxt) {
+                if inner is .Binary { op: o, a, b } {
+                    if o == .Mul {
+                        return .Binary { op: .Mul, a: .Unary { op: op, x: a.clone() }, b: b.clone() }
+                    }
+                }
+            }
+            .Unary { op: op, x: inner }
+        }
+        _ => map_children(e, n, units, true),
+    }
+}
+
+priv fn is_binary(e: quire.ast.Expr, want: quire.ast.BinaryOp) -> bool {
+    match e { .Binary { op, .. } => op == want, _ => false }
+}
+
+/// The units in a unit's place in `e` quoted: `s` in `s^2` becomes `'s`.
+priv fn quote_units(e: quire.ast.Expr, n: Names, units: quire.units.Registry) -> quire.ast.Expr {
+    match e {
+        .Ident(x) => if plain_unit(n, x, units) { .Unit(x.clone()) } else { e.clone() },
+        .Binary { op, a, b } => {
+            if op == .Pow && a is .Ident(_) {
+                .Binary { op: .Pow, a: quote_units(a, n, units), b: b.clone() }
+            } else {
+                e.clone()
+            }
+        }
+        .Paren(x) => .Paren(quote_units(x, n, units)),
+        _ => e.clone(),
+    }
+}
+
+/// One child, rewritten where no unit's place is inherited.
+priv fn child_at(e: quire.ast.Expr, n: Names, units: quire.units.Registry, saving: bool) -> quire.ast.Expr {
+    if saving { explicit_at(e, n, units, false) } else { upgrade_at(e, n, units, false) }
+}
+
+priv fn all_at(xs: Vec<quire.ast.Expr>, n: Names, units: quire.units.Registry, saving: bool) -> Vec<quire.ast.Expr> {
+    let out: Vec<quire.ast.Expr> = []
+    for x in xs { out.push(child_at(x, n, units, saving)) }
+    out
+}
+
+/// `e` with each child rewritten.
+priv fn map_children(e: quire.ast.Expr, n: Names, units: quire.units.Registry, saving: bool) -> quire.ast.Expr {
+    match e {
+        .Paren(x) => .Paren(child_at(x, n, units, saving)),
+        .Unary { op, x } => .Unary { op: op, x: child_at(x, n, units, saving) },
+        .Factorial(x) => .Factorial(child_at(x, n, units, saving)),
+        .Binary { op, a, b } => .Binary { op: op, a: child_at(a, n, units, saving), b: child_at(b, n, units, saving) },
+        .Range { from, to } => .Range { from: child_at(from, n, units, saving), to: child_at(to, n, units, saving) },
+        .Compare { first, rest } => {
+            let links: Vec<quire.ast.CmpLink> = []
+            for l in rest { links.push(quire.ast.CmpLink { op: l.op, x: child_at(l.x, n, units, saving) }) }
+            .Compare { first: child_at(first, n, units, saving), rest: links }
+        }
+        .Call { name, args } => .Call { name: name.clone(), args: all_at(args, n, units, saving) },
+        .Index { base, at } => .Index { base: child_at(base, n, units, saving), at: all_at(at, n, units, saving) },
+        .Matrix(rows) => {
+            let out: Vec<Vec<quire.ast.Expr>> = []
+            for r in rows { out.push(all_at(r, n, units, saving)) }
+            .Matrix(out)
+        }
+        .Define { lhs, rhs, global } => .Define { lhs: child_at(lhs, n, units, saving), rhs: child_at(rhs, n, units, saving), global: global },
+        _ => e.clone(),
+    }
+}
+
+/// Every child of `e`.
+priv fn children(e: quire.ast.Expr) -> Vec<quire.ast.Expr> {
+    let out: Vec<quire.ast.Expr> = []
+    match e {
+        .Paren(x) => out.push(x.clone()),
+        .Unary { x, .. } => out.push(x.clone()),
+        .Factorial(x) => out.push(x.clone()),
+        .Binary { a, b, .. } => {
+            out.push(a.clone())
+            out.push(b.clone())
+        }
+        .Range { from, to } => {
+            out.push(from.clone())
+            out.push(to.clone())
+        }
+        .Define { lhs, rhs, .. } => {
+            out.push(lhs.clone())
+            out.push(rhs.clone())
+        }
+        .Compare { first, rest } => {
+            out.push(first.clone())
+            for l in rest { out.push(l.x.clone()) }
+        }
+        .Call { args, .. } => {
+            for a in args { out.push(a.clone()) }
+        }
+        .Index { base, at } => {
+            out.push(base.clone())
+            for a in at { out.push(a.clone()) }
+        }
+        .Matrix(rows) => {
+            for r in rows {
+                for c in r { out.push(c.clone()) }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+priv fn collect_idents(e: quire.ast.Expr, mut out: Set<str>) {
+    if e is .Ident(n) {
+        let _ = out.insert(n.clone())
+        return
+    }
+    for x in children(e) { collect_idents(x, mut out) }
+}
+
+/// The name an assignment target writes: `x`, `v` in `v[i]`.
+priv fn assigned(target: quire.ast.Expr, mut out: Set<str>) {
+    match target {
+        .Ident(n) => {
+            let _ = out.insert(n.clone())
+        }
+        .Index { base, .. } => assigned(base, mut out),
+        // a solve block's `[x; y] := find(x, y)` defines each name
+        .Matrix(rows) => {
+            for r in rows {
+                for c in r { assigned(c, mut out) }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Which argument a construct binds: `i` in `for(i, …)` and `sum(e, i, a, b)`.
+priv fn bound_argument(name: str, n: u64) -> Option<u64> {
+    if name == "for" && n == 3 { return .Some(0) }
+    if name == "sum" || name == "prod" || name == "product" || name == "int" || name == "root" || name == "solve" || name == "diff" || name == "lim" || name == "series" {
+        return .Some(1)
+    }
+    .None
+}
+
+/// Every name `e` binds while it is worked out.
+priv fn bound(e: quire.ast.Expr, mut out: Set<str>) {
+    match e {
+        .Define { lhs, rhs, .. } => {
+            if lhs is .Call { args, .. } {
+                for p in args { collect_idents(p, mut out) }
+            } else {
+                assigned(lhs, mut out)
+            }
+            bound(rhs, mut out)
+        }
+        .Call { name, args } => {
+            if bound_argument(name, args.len()) is .Some(i) {
+                if i < args.len() { collect_idents(args[i], mut out) }
+            }
+            for a in args { bound(a, mut out) }
+        }
+        _ => {
+            for x in children(e) { bound(x, mut out) }
+        }
+    }
+}
+
+/// The names `e` leaves defined after it is worked out at the top of a document: its
+/// assignments and `for` loop variables, outside function bodies.
+priv fn persisted(e: quire.ast.Expr, mut out: Set<str>) {
+    match e {
+        .Define { lhs, rhs, .. } => {
+            if lhs is .Call { .. } { return }
+            assigned(lhs, mut out)
+            persisted(rhs, mut out)
+        }
+        .Call { name, args } => {
+            if name == "for" && args.len() == 3 { assigned(args[0], mut out) }
+            for a in args { persisted(a, mut out) }
+        }
+        _ => {
+            for x in children(e) { persisted(x, mut out) }
+        }
+    }
+}

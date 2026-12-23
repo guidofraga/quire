@@ -1,0 +1,67 @@
+namespace quire.eval.uses
+
+/// `src` with each place of `L` marked, then whether the value above is read and replaced.
+fn marked_up(src: str) -> str {
+    try {
+        let l = line(quire.ast.parse(src)?, .Variable("L"), [])
+        let .Some(names) = quire.ast.identifiers(src) else { return "no names" }
+        let out: str = ""
+        let done: u64 = 0
+        for p in l.body.places {
+            if p >= names.len() { return "no such place" }
+            let from = names[p].from
+            let to = names[p].to
+            if src[from..to] != "L" { return "not L" }
+            out.push(src[done..from])
+            out.push("‹")
+            done = from
+        }
+        out.push(src[done..])
+        let outside = l.body.outside
+        let replaced = l.body.replaced
+        "$out|$outside|$replaced"
+    } catch {
+        quire.ast.ParseError { message, .. } => message
+    }
+}
+
+test "a name is the variable unless the expression binds it" {
+    assert marked_up("L^2 + L.vao*L") == "‹L^2 + L.vao*‹L|true|false"
+    assert marked_up("\"L\" + 2 'L") == "\"L\" + 2 'L|false|false"
+    assert marked_up("M := q*L^2/8") == "M := q*‹L^2/8|true|false"
+    assert marked_up("L := L + 1") == "L := ‹L + 1|true|false"
+    assert marked_up("f(x) := x*L") == "f(x) := x*‹L|true|false"
+    assert marked_up("f(L) := 2 L") == "f(L) := 2 L|false|false"
+    assert marked_up("L(L)") == "L(‹L)|true|false"
+    assert marked_up("sum(L^2, L, 1, 3)") == "sum(L^2, L, 1, 3)|false|false"
+    assert marked_up("int(x*L, x, 0, L)") == "int(x*‹L, x, 0, ‹L)|true|false"
+    assert marked_up("solve(L - 2, L, 0, 9)") == "solve(L - 2, L, 0, 9)|false|false"
+    assert marked_up("solve(L^2 - 2, L)") == "solve(‹L^2 - 2, ‹L)|true|false"
+    assert marked_up("diff(L^2, L)") == "diff(‹L^2, ‹L)|true|false"
+    assert marked_up("block(L := 2, L + 1)") == "block(‹L := 2, ‹L + 1)|false|true"
+    assert marked_up("for(i, 1..3, L := L + i)") == "for(i, 1..3, ‹L := ‹L + i)|true|false"
+    assert marked_up("block(if(a, L := 2, 0), L)") == "block(if(a, ‹L := 2, 0), ‹L)|true|false"
+    assert marked_up("block(if(a, L := 2, L := 3), L)") == "block(if(a, ‹L := 2, ‹L := 3), ‹L)|false|true"
+    assert marked_up("L[2] := 4") == "‹L[2] := 4|true|false"
+    assert marked_up("[L; m] := find(L, m)") == "[‹L; m] := find(‹L, m)|true|true"
+}
+
+fn places_of_f(src: str) -> Vec<u64> fails { quire.ast.ParseError } {
+    let l = line(quire.ast.parse(src)?, .Function { name: "f", arity: 1 }, [])
+    l.body.places.clone()
+}
+
+test "a function is known by its arguments" {
+    let a = places_of_f("f(1) + f(1, 2) + f")?
+    assert a.len() == 1 && a[0] == 0
+    // the function's own name and its parameter are the places 0 and 1
+    let b = places_of_f("f(x) := f(x - 1)")?
+    assert b.len() == 1 && b[0] == 2
+    let c = places_of_f("linfit(f, y, f)")?
+    assert c.len() == 1 && c[0] == 3
+}
+
+test "a constraint keeps its length" {
+    assert constraint_shape("x + y = 3") == "x + y < 3"
+    assert constraint_shape("a == b := c <= d =") == "a == b := c <= d ="
+}

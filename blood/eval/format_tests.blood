@@ -1,0 +1,93 @@
+namespace quire.eval
+
+priv fn expect_number(x: f64, decimals: u32, s: DisplaySettings, want: str) {
+    let got = format_number(x, decimals, s)
+    assert got == want
+}
+
+test "numbers" {
+    let s = DisplaySettings {}
+    expect_number(25.5, 2, s, "25.5")
+    expect_number(2.0, 4, s, "2")
+    expect_number(2.5612496949731396, 2, s, "2.56")
+    expect_number(856.9, 0, s, "857")
+    expect_number(-0.0001, 2, s, "-1*10^-4")
+    expect_number(123456.0, 2, s, "1.23*10^5")
+    expect_number(99999.996, 2, s, "1*10^5")
+    // 0 decimals: a large whole number is not rounded down to one digit
+    expect_number(152180.0, 0, s, "152180")
+    expect_number(-152180.4, 0, s, "-152180")
+    let sig = DisplaySettings { sig_figs: .Some(3) }
+    expect_number(123456.0, 0, sig, "1.23*10^5")
+    expect_number(2.0, 2, DisplaySettings { trailing_zeros: true }, "2.00")
+    expect_number(12345.0, 2, sig, "12345")
+    expect_number(0.0123456, 2, sig, "0.0123")
+    expect_number(146.875, 2, sig, "147")
+    let eng = DisplaySettings { notation: Notation.Engineering }
+    expect_number(12500.0, 2, eng, "12.5*10^3")
+    expect_number(0.00042, 2, eng, "420*10^-6")
+    expect_number(47.587, 2, eng, "47.59")
+    expect_number(999999.0, 2, eng, "1*10^6")
+}
+
+test "rounding is judged on the number as written" {
+    assert round_decimal(1.005, 2) == 1.01
+    assert round_decimal(2.675, 2) == 2.68
+    assert round_decimal(-2.5, 0) == -3.0
+    assert round_decimal(12345.0, -2) == 12300.0
+    assert round_decimal(0.0004, 2) == 0.0
+}
+
+priv fn expect_shown(v: f64, d: [i32; 7], spec: DisplaySpec, s: DisplaySettings, want: str) fails { EvalError } {
+    let none: Vec<WorkingUnit> = []
+    let got = format_value(Value.quantity(v, quire.units.Dim.ints(d)), spec, s, quire.units.Registry.new(), none)?
+    assert got == want
+}
+
+priv fn expect_other(v: f64, d: [i32; 7], unit: str, want: str) fails { EvalError } {
+    let spec = DisplaySpec { unit: .Some(unit.clone()), decimals: .Some(2) }
+    let got = format_shown(Value.quantity(v, quire.units.Dim.ints(d)), spec, DisplaySettings {}, quire.units.Registry.new())?
+    assert got == want
+}
+
+test "si prefixes" {
+    let s = DisplaySettings { notation: Notation.Prefix }
+    let d = DisplaySpec {}
+    try {
+        expect_shown(12500.0, [1i32, 1, -2, 0, 0, 0, 0], d, s, "12.5 'kN")?
+        expect_shown(0.004, [1i32, 0, 0, 0, 0, 0, 0], d, s, "4 'mm")?
+        expect_shown(0.3, [1i32, 0, 0, 0, 0, 0, 0], d, s, "30 'cm")?
+        expect_shown(1.469e8, [-1i32, 1, -2, 0, 0, 0, 0], d, s, "146.9 'MPa")?
+        expect_shown(2500.0, [0i32, 1, 0, 0, 0, 0, 0], d, s, "2500 'kg")?
+        expect_shown(5000.0, [0i32, 1, -2, 0, 0, 0, 0], d, s, "5*10^3*'N/'m")?
+        expect_shown(12500.0, [0i32, 0, 0, 0, 0, 0, 0], d, s, "12.5*10^3")?
+        expect_shown(500.0, [1i32, 1, -2, 0, 0, 0, 0], DisplaySpec { unit: .Some("kN") }, s, "0.5 'kN")?
+    } catch { EvalError { message } => assert message == "" }
+}
+
+test "units" {
+    let s = DisplaySettings {}
+    let kgf = DisplaySpec { unit: .Some("kgf"), decimals: .Some(2) }
+    let force = 9.80665 * 1800.0
+    try {
+        expect_shown(force, [1i32, 1, -2, 0, 0, 0, 0], kgf, s, "1800 'kgf")?
+        expect_shown(force, [1i32, 1, -2, 0, 0, 0, 0], DisplaySpec {}, s, "17651.97 'N")?
+        expect_shown(10.0, [2i32, 1, -2, 0, 0, 0, 0], DisplaySpec { unit: .Some("kgf*m"), decimals: .Some(2) }, s, "1.02 'kgf*'m")?
+        expect_shown(5.0, [0i32, 1, -2, 0, 0, 0, 0], DisplaySpec {}, s, "5 'N/'m")?
+        expect_shown(5.0, [0i32, 0, -1, 0, 0, 0, 0], DisplaySpec {}, s, "5/'s")?
+        expect_shown(293.15, [0i32, 0, 0, 0, 1, 0, 0], DisplaySpec { unit: .Some("°C"), decimals: .Some(2) }, s, "20 '°C")?
+        // shown in a unit of another kind, the rest stays in SI (SMath)
+        expect_other(force, [1i32, 1, -2, 0, 0, 0, 0], "kg", "17651.97 'kg*'m/'s^2")?
+        expect_other(10.0, [2i32, 1, -2, 0, 0, 0, 0], "kN", "0.01 'kN*'m")?
+        expect_other(5.0, [0i32, 1, -2, 0, 0, 0, 0], "kN", "0.01 'kN/'m")?
+    } catch { EvalError { message } => assert message == "" }
+}
+
+test "a unit that does not fit is refused" {
+    let failed = false
+    try { expect_shown(293.15, [0i32, 0, 0, 0, 1, 0, 0], DisplaySpec { unit: .Some("m") }, DisplaySettings {}, "")? } catch { EvalError { .. } => failed = true }
+    assert failed
+    let offset_failed = false
+    try { expect_other(1.0, [1i32, 1, -2, 0, 0, 0, 0], "°C", "")? } catch { EvalError { .. } => offset_failed = true }
+    assert offset_failed
+}

@@ -21,6 +21,605 @@ pub struct DisplaySpec { unit: Option<str> = Option.None, decimals: Option<u32> 
 /// A unit the document itself writes, for results in working units.
 pub struct WorkingUnit { name: str, unit: quire.units.Unit }
 
-pub fn format_number(x: f64, _decimals: u32, _s: DisplaySettings) -> str { "$x" }
+/// A positive finite number as its shortest decimal digits (the ones that read back as the same
+/// double, so `1.005` is `1005`). Rounding works on these digits.
+struct FmtDec {
+    /// Significant digits 0-9, without leading zeros.
+    digits: Vec<u8>,
+    /// How many of them are before the decimal point (zero or negative: `0.00d..`).
+    point: i64,
+}
+
+priv fn FmtDec.of(x: f64) -> FmtDec {
+    let text: str = ""
+    std.text.push_f64_shortest(mut text, x.abs())
+    let digits: Vec<u8> = []
+    let point: i64 = 0
+    let seen_dot = false
+    let i: u64 = 0
+    while i < text.len() && std.text.byte(text, i) != 'e' && std.text.byte(text, i) != 'E' {
+        let c = std.text.byte(text, i)
+        if c == '.' {
+            seen_dot = true
+        } else if c >= '0' && c <= '9' {
+            if c == '0' && digits.len() == 0 {
+                if seen_dot { point -= 1 }
+            } else {
+                digits.push(c - '0')
+                if !seen_dot { point += 1 }
+            }
+        }
+        i += 1
+    }
+    if i < text.len() {
+        let neg = false
+        let e: i64 = 0
+        for j in (i + 1)..text.len() {
+            let c = std.text.byte(text, j)
+            if c == '-' { neg = true }
+            else if c >= '0' && c <= '9' { e = e * 10 + (c - '0').to_i64() }
+        }
+        point += if neg { -e } else { e }
+    }
+    while digits.len() > 0 && digits[digits.len() - 1] == 0 { digits.truncate(digits.len() - 1) }
+    if digits.len() == 0 { return FmtDec.zero() }
+    FmtDec { digits, point }
+}
+
+priv fn FmtDec.zero() -> FmtDec { FmtDec { digits: [0u8], point: 1 } }
+
+priv fn fmt_dec_at(d: FmtDec, point: i64) -> FmtDec { FmtDec { digits: d.digits.clone(), point } }
+
+/// Rounded to `places` decimals (negative: to tens, hundreds..), halves away from zero.
+priv fn fmt_round_at(d: FmtDec, places: i64) -> FmtDec {
+    let keep_s = d.point + places
+    if keep_s >= d.digits.len().to_i64() { return fmt_dec_at(d, d.point) }
+    if keep_s < 0 { return FmtDec.zero() }
+    let keep = keep_s.to_u64()
+    let up = keep < d.digits.len() && d.digits[keep] >= 5
+    let digits: Vec<u8> = []
+    for i in 0u64..keep { digits.push(d.digits[i]) }
+    let point = d.point
+    if up {
+        let carry = true
+        let i = digits.len()
+        while i > 0 && carry {
+            i -= 1
+            if digits[i] == 9 {
+                digits[i] = 0
+            } else {
+                digits[i] += 1
+                carry = false
+            }
+        }
+        if carry {
+            let longer: Vec<u8> = [1u8]
+            for x in digits { longer.push(x) }
+            digits = longer
+            point += 1
+        }
+    }
+    if fmt_all_zero(digits) { return FmtDec.zero() }
+    FmtDec { digits, point }
+}
+
+priv fn fmt_all_zero(digits: Vec<u8>) -> bool {
+    for d in digits { if d != 0 { return false } }
+    true
+}
+
+/// Fixed notation with exactly `places` decimals (the digits are already rounded to them).
+priv fn fmt_fixed(d: FmtDec, places: i64) -> str {
+    let s: str = ""
+    if d.point <= 0 {
+        std.text.push_byte(mut s, '0')
+    } else {
+        for i in 0i64..d.point { fmt_push_digit(mut s, d, i) }
+    }
+    if places > 0 {
+        std.text.push_byte(mut s, '.')
+        for k in 0i64..places { fmt_push_digit(mut s, d, d.point + k) }
+    }
+    s
+}
+
+priv fn fmt_push_digit(mut s: str, d: FmtDec, i: i64) {
+    let v: u8 = if i >= 0 && i < d.digits.len().to_i64() { d.digits[i.to_u64()] } else { 0 }
+    std.text.push_byte(mut s, '0' + v)
+}
+
+priv fn fmt_dec_value(d: FmtDec) -> f64 {
+    let s: str = "0."
+    for x in d.digits { std.text.push_byte(mut s, '0' + x) }
+    std.text.push_byte(mut s, 'e')
+    std.text.push_i64(mut s, d.point)
+    std.num.parse_f64(s) catch { _ => 0.0 }
+}
+
+/// `x` rounded to `places` decimals (negative: to tens, hundreds..) by the decimal rule used
+/// everywhere in Quire: halves go away from zero, judged on the number as written.
+pub fn round_decimal(x: f64, places: i64) -> f64 {
+    if x == 0.0 || !std.f64.is_finite(x) { return x }
+    let r = fmt_dec_value(fmt_round_at(FmtDec.of(x), fmt_clamp(places, -400, 400)))
+    if x < 0.0 { -r } else { r }
+}
+
+priv fn fmt_text(d: FmtDec, places: i64, s: DisplaySettings) -> str {
+    let t = fmt_fixed(d, places)
+    if s.trailing_zeros || !std.text.contains(t, ".") { return t }
+    let n = t.len()
+    while n > 0 && std.text.byte(t, n - 1) == '0' { n -= 1 }
+    if n > 0 && std.text.byte(t, n - 1) == '.' { n -= 1 }
+    "${t[0..n]}"
+}
+
+priv fn fmt_decimals_for(exp10: i64, decimals: u32, s: DisplaySettings) -> i64 {
+    match s.sig_figs {
+        .Some(n) => fmt_clamp(n.to_i64() - (if n == 0 { 0 } else { 1 }) - exp10, 0, 15),
+        .None => decimals.to_i64(),
+    }
+}
+
+pub fn format_number(x: f64, decimals: u32, s: DisplaySettings) -> str {
+    if std.f64.is_nan(x) { return "NaN" }
+    if std.f64.is_infinite(x) { return if x > 0.0 { "∞" } else { "-∞" } }
+    if x == 0.0 { return "0" }
+    let neg = if x < 0.0 { "-" } else { "" }
+    let ax = x.abs()
+    let dec = FmtDec.of(ax)
+    // decimal exponent: ax = d.ddd x 10^exp10
+    let exp10 = dec.point - 1
+    if s.notation != Notation.Auto {
+        // powers of ten in steps of three; 1 <= |mantissa| < 1000
+        let e = (if exp10 >= 0 { exp10 / 3 } else { -((-exp10 + 2) / 3) }) * 3
+        let m = fmt_dec_at(dec, dec.point - e)
+        let d = fmt_decimals_for(m.point - 1, decimals, s)
+        let r = fmt_round_at(m, d)
+        if r.point > 3 {
+            e += 3
+            m = fmt_dec_at(dec, dec.point - e)
+            d = fmt_decimals_for(m.point - 1, decimals, s)
+            r = fmt_round_at(m, d)
+        }
+        let t = fmt_text(r, d, s)
+        return if e == 0 { "$neg$t" } else { "$neg$t*10^$e" }
+    }
+    let d = fmt_clamp(fmt_decimals_for(exp10, decimals, s), 0, 15)
+    let rounded = fmt_round_at(dec, d)
+    let zero = fmt_all_zero(rounded.digits)
+    // a whole number kept to 0 decimals is shown whole, not as a one-digit mantissa
+    let whole = s.sig_figs.is_none() && d == 0 && !zero && rounded.point >= 1 && ax < 1e15
+    let threshold = s.exponential_threshold.to_i64()
+    if (rounded.point > threshold && !zero && !whole) || zero || exp10 < -threshold {
+        // significant figures apply to the mantissa, not to the whole number
+        let p = match s.sig_figs {
+            .Some(n) => fmt_clamp(n.to_i64() - 1, 0, 15),
+            .None => d,
+        }
+        let r = fmt_round_at(fmt_dec_at(dec, 1), p)
+        let e = exp10
+        if r.point > 1 {
+            e += 1
+            r = fmt_dec_at(r, 1)
+        }
+        let t = fmt_text(r, p, s)
+        return "$neg$t*10^$e"
+    }
+    let t = fmt_text(rounded, d, s)
+    "$neg$t"
+}
+
+/// `a^k` by squaring, as Rust's `powi` does it.
+priv fn fmt_powi(a: f64, k: i32) -> f64 {
+    let base = a
+    let n = k.to_i64()
+    let r = 1.0
+    let m = if n < 0 { -n } else { n }
+    while m > 0 {
+        if m % 2 == 1 { r *= base }
+        m /= 2
+        if m > 0 { base *= base }
+    }
+    if n < 0 { 1.0 / r } else { r }
+}
+
+priv fn fmt_pow_is(u: WorkingUnit, k: i32, dim: quire.units.Dim) -> bool {
+    match u.unit.dim.pow(quire.units.Rational.int(k)) {
+        .Some(d) => d == dim,
+        .None => false,
+    }
+}
+
+priv fn fmt_is_length(u: WorkingUnit) -> bool { u.unit.dim == quire.units.Dim.ints([1i32, 0, 0, 0, 0, 0, 0]) }
+
+struct FmtCandidate { complexity: i32, rank: u64, i: u64, ki: i32, j: Option<u64> = Option.None, kj: i32 = 0 }
+
+priv fn fmt_offer(mut best: Option<FmtCandidate>, move c: FmtCandidate) {
+    let better = match best {
+        .Some(b) => c.complexity < b.complexity || (c.complexity == b.complexity && c.rank < b.rank),
+        .None => true,
+    }
+    if better { best = .Some(c) }
+}
+
+pub struct WorkingText { factor: f64, text: str }
+
+/// The simplest way to write `dim` with the author's units: one unit (`MPa`), one unit to a
+/// power (`m^2`) or two units (`kN*m`, `kN/m`).
+pub fn working_unit(dim: quire.units.Dim, vocab: Vec<WorkingUnit>) -> Option<WorkingText> {
+    let powers: [i32; 8] = [1, 2, 3, 4, -1, -2, -3, -4]
+    let best: Option<FmtCandidate> = .None
+    for i in 0u64..vocab.len() {
+        for pa in 0u64..8 {
+            let ka = powers[pa]
+            if fmt_pow_is(vocab[i], ka, dim) {
+                fmt_offer(mut best, FmtCandidate { complexity: ka.abs(), rank: i, i, ki: ka })
+            }
+        }
+        for j in (i + 1)..vocab.len() {
+            // `kN/N` is not a way to write anything
+            if vocab[i].unit.dim == vocab[j].unit.dim { continue }
+            for pa in 0u64..8 {
+                for pb in 0u64..8 {
+                    let ka = powers[pa]
+                    let kb = powers[pb]
+                    let .Some(x) = vocab[i].unit.dim.pow(quire.units.Rational.int(ka)) else { continue }
+                    let .Some(y) = vocab[j].unit.dim.pow(quire.units.Rational.int(kb)) else { continue }
+                    let .Some(z) = x.checked_mul(y) else { continue }
+                    if z == dim {
+                        fmt_offer(mut best, FmtCandidate { complexity: ka.abs() + kb.abs(), rank: i + j, i, ki: ka, j: .Some(j), kj: kb })
+                    }
+                }
+            }
+        }
+    }
+    let .Some(c) = best else { return .None }
+    let factor = fmt_powi(vocab[c.i].unit.factor, c.ki)
+    let parts: Vec<quire.units.Part> = []
+    let first = quire.units.Part { name: vocab[c.i].name.clone(), exp: quire.units.Rational.int(c.ki) }
+    match c.j {
+        .Some(j) => {
+            factor *= fmt_powi(vocab[j].unit.factor, c.kj)
+            let second = quire.units.Part { name: vocab[j].name.clone(), exp: quire.units.Rational.int(c.kj) }
+            // `kN*m`, `kN/m`: lengths go after forces, stresses and the rest
+            if fmt_is_length(vocab[c.i]) && !fmt_is_length(vocab[j]) {
+                parts.push(second)
+                parts.push(first)
+            } else {
+                parts.push(first)
+                parts.push(second)
+            }
+        }
+        .None => parts.push(first),
+    }
+    .Some(WorkingText { factor, text: quire.units.format_product(parts, true) })
+}
+
+pub struct UnitSpec { factor: f64, dim: quire.units.Dim, offset: f64 = 0.0, text: str }
+
+priv fn fmt_as_units(e: quire.ast.Expr) -> quire.ast.Expr {
+    match e {
+        .Ident(n) => quire.ast.Expr.Unit(n.clone()),
+        .Paren(x) => quire.ast.Expr.Paren(fmt_as_units(x)),
+        .Unary { op, x } => quire.ast.Expr.Unary { op, x: fmt_as_units(x) },
+        .Binary { op, a, b } => if op == quire.ast.BinaryOp.Pow {
+            quire.ast.Expr.Binary { op, a: fmt_as_units(a), b: b.clone() }
+        } else {
+            quire.ast.Expr.Binary { op, a: fmt_as_units(a), b: fmt_as_units(b) }
+        },
+        other => other.clone(),
+    }
+}
+
+/// A syntax error as the Rust engine words it.
+pub fn ws_syntax_message(src: str, e: quire.ast.ParseError) -> str {
+    let chars: u64 = 1
+    for i in 0u64..(if e.at < src.len() { e.at } else { src.len() }) {
+        if std.text.byte(src, i) < 128 || std.text.byte(src, i) >= 192 { chars += 1 }
+    }
+    "syntax error: ${e.message} (at character $chars)"
+}
+
+priv fn fmt_fail(message: str) -> EvalError { EvalError { message: message.clone() } }
+
+priv fn fmt_finite(v: f64, what: str) -> f64 fails { EvalError } {
+    if std.f64.is_nan(v) { fail fmt_fail("$what is undefined (as ∞ − ∞, 0·∞ and ∞/∞ are)") }
+    if std.f64.is_infinite(v) { fail fmt_fail("$what is too large: results go up to about 1.8e308") }
+    v
+}
+
+priv fn fmt_too_large() -> EvalError { fmt_fail("the powers of the units in this result are too large to keep exactly") }
+
+/// Numbers, units, products and powers: all a unit spec is made of.
+priv fn fmt_unit_value(e: quire.ast.Expr, units: quire.units.Registry) -> Quantity fails { EvalError } {
+    match e {
+        .Num(t) => {
+            let v: f64 = std.num.parse_f64(t) catch { _ => { fail fmt_fail("'$t' is not a valid number") } }
+            Quantity { v }
+        }
+        .Unit(n) => {
+            let .Some(u) = units.lookup(n) else { fail fmt_fail("unknown unit '$n") }
+            Quantity { v: u.factor, dim: u.dim }
+        }
+        .Paren(x) => fmt_unit_value(x, units)?,
+        .Unary { op, x } => {
+            let q = fmt_unit_value(x, units)?
+            match op {
+                .Neg => Quantity { v: -q.v, dim: q.dim },
+                .Pos => q,
+                _ => { fail fmt_fail("a display unit can only multiply, divide and raise units to powers") }
+            }
+        }
+        .Binary { op, a, b } => {
+            let x = fmt_unit_value(a, units)?
+            let y = fmt_unit_value(b, units)?
+            match op {
+                .Mul | .Juxt => {
+                    let .Some(dim) = x.dim.checked_mul(y.dim) else { fail fmt_too_large() }
+                    Quantity { v: fmt_finite(x.v * y.v, "this product")?, dim }
+                }
+                .Div => {
+                    if y.v == 0.0 { fail fmt_fail("division by zero") }
+                    let .Some(dim) = x.dim.checked_div(y.dim) else { fail fmt_too_large() }
+                    Quantity { v: fmt_finite(x.v / y.v, "this quotient")?, dim }
+                }
+                .Pow => {
+                    if !y.dim.is_none() { fail fmt_fail("an exponent must be a plain number, but this one is ${describe_dim(y.dim)}") }
+                    let dim = quire.units.Dim {}
+                    if !x.dim.is_none() {
+                        let .Some(r) = quire.units.Rational.approx(y.v) else {
+                            fail fmt_fail("cannot raise ${describe_dim(x.dim)} to the power ${y.v}")
+                        }
+                        let .Some(d) = x.dim.pow(r) else { fail fmt_too_large() }
+                        dim = d
+                    }
+                    let v = if std.f64.trunc(y.v) == y.v && y.v.abs() < 1e9 {
+                        fmt_powi(x.v, y.v.to_i32_sat())
+                    } else {
+                        std.f64.pow(x.v, y.v)
+                    }
+                    if std.f64.is_nan(v) { fail fmt_fail("this power has no real result (complex numbers are not supported yet)") }
+                    Quantity { v: fmt_finite(v, "this power")?, dim }
+                }
+                _ => { fail fmt_fail("a display unit can only multiply, divide and raise units to powers") }
+            }
+        }
+        _ => { fail fmt_fail("a display unit can only multiply, divide and raise units to powers") }
+    }
+}
+
+/// Parse a display unit written without markers: `kgf`, `kgf/m^2`, `cm^2`, `°C`.
+pub fn parse_unit_spec(spec: str, units: quire.units.Registry) -> UnitSpec fails { EvalError } {
+    let name: str = std.text.trim(spec)
+    if name == "" || name == "1" { return UnitSpec { factor: 1.0, dim: quire.units.Dim {}, text: "" } }
+    let expr = match units.lookup(name) {
+        .Some(_) => quire.ast.Expr.Unit(name.clone()),
+        .None => fmt_as_units(quire.ast.parse(name) catch { e => { fail fmt_fail(ws_syntax_message(name, e)) } }),
+    }
+    let q = fmt_unit_value(expr, units)?
+    let offset = match expr {
+        .Unit(n) => match units.lookup(n) { .Some(u) => u.offset, .None => 0.0 },
+        _ => 0.0,
+    }
+    UnitSpec { factor: q.v, dim: q.dim, offset, text: quire.ast.print(expr) }
+}
+
+priv fn fmt_join(num: str, unit: str) -> str {
+    if unit == "" {
+        "$num"
+    } else if std.text.starts_with(unit, "1/") {
+        "$num/${unit[2..]}"
+    } else if std.text.contains(num, "*10^") {
+        "$num*$unit" // `1.2*10^5 'm` would parse as 10^(5 m)
+    } else {
+        "$num $unit"
+    }
+}
+
+priv fn fmt_named(n: quire.units.NamedSi) -> str {
+    let bytes: Vec<u8> = []
+    for i in 0u64..n.len { bytes.push(n.name[i]) }
+    std.bytes.to_str(bytes.view_of()) catch { _ => "" }
+}
+
+/// Coherent SI spelling for a dimension: a named unit (N, Pa, J..), a named unit times a power
+/// of metres (N*m, N/m), or base units.
+pub fn si_unit(dim: quire.units.Dim) -> str {
+    let named = quire.units.named_si()
+    for n in named {
+        if n.dim == dim { return "'${fmt_named(n)}" }
+    }
+    // mechanics (mass and time involved): prefer N/m, N*m, Pa*m.. over kg/s^2
+    if dim.e[1].n != 0 && dim.e[2].n != 0 {
+        let ks: [i32; 6] = [1, -1, 2, -2, 3, -3]
+        let metre = quire.units.Dim.ints([1i32, 0, 0, 0, 0, 0, 0])
+        for n in named {
+            for p in 0u64..6 {
+                let k = ks[p]
+                let .Some(m) = metre.pow(quire.units.Rational.int(k)) else { continue }
+                let .Some(both) = n.dim.checked_mul(m) else { continue }
+                if both == dim {
+                    let parts: Vec<quire.units.Part> = [
+                        quire.units.Part { name: fmt_named(n), exp: quire.units.Rational.int(1) },
+                        quire.units.Part { name: "m", exp: quire.units.Rational.int(k) },
+                    ]
+                    return quire.units.format_product(parts, true)
+                }
+            }
+        }
+    }
+    quire.units.format_product(dim.parts(), true)
+}
+
+priv fn fmt_dim_name(dim: quire.units.Dim) -> Option<str> {
+    let is = [dim]
+    let d = is[0]
+    if d == quire.units.Dim.ints([1i32, 0, 0, 0, 0, 0, 0]) { return .Some("a length") }
+    if d == quire.units.Dim.ints([2i32, 0, 0, 0, 0, 0, 0]) { return .Some("an area") }
+    if d == quire.units.Dim.ints([3i32, 0, 0, 0, 0, 0, 0]) { return .Some("a volume") }
+    if d == quire.units.Dim.ints([4i32, 0, 0, 0, 0, 0, 0]) { return .Some("a second moment of area") }
+    if d == quire.units.Dim.ints([0i32, 1, 0, 0, 0, 0, 0]) { return .Some("a mass") }
+    if d == quire.units.Dim.ints([0i32, 0, 1, 0, 0, 0, 0]) { return .Some("a time") }
+    if d == quire.units.Dim.ints([0i32, 0, -1, 0, 0, 0, 0]) { return .Some("a frequency") }
+    if d == quire.units.Dim.ints([1i32, 0, -1, 0, 0, 0, 0]) { return .Some("a speed") }
+    if d == quire.units.Dim.ints([1i32, 0, -2, 0, 0, 0, 0]) { return .Some("an acceleration") }
+    if d == quire.units.Dim.ints([1i32, 1, -2, 0, 0, 0, 0]) { return .Some("a force") }
+    if d == quire.units.Dim.ints([0i32, 1, -2, 0, 0, 0, 0]) { return .Some("a force per length") }
+    if d == quire.units.Dim.ints([-1i32, 1, -2, 0, 0, 0, 0]) { return .Some("a pressure or stress") }
+    if d == quire.units.Dim.ints([-2i32, 1, -2, 0, 0, 0, 0]) { return .Some("a unit weight") }
+    if d == quire.units.Dim.ints([2i32, 1, -2, 0, 0, 0, 0]) { return .Some("an energy or moment") }
+    if d == quire.units.Dim.ints([2i32, 1, -3, 0, 0, 0, 0]) { return .Some("a power") }
+    if d == quire.units.Dim.ints([-3i32, 1, 0, 0, 0, 0, 0]) { return .Some("a density") }
+    if d == quire.units.Dim.ints([0i32, 0, 0, 1, 0, 0, 0]) { return .Some("an electric current") }
+    if d == quire.units.Dim.ints([0i32, 0, 0, 0, 1, 0, 0]) { return .Some("a temperature") }
+    .None
+}
+
+/// A dimension in words for messages: "a length (m)", "a quantity in kg*m".
+pub fn describe_dim(dim: quire.units.Dim) -> str {
+    if dim.is_none() { return "a plain number" }
+    let unit = std.text.replace(si_unit(dim), "'", "")
+    match fmt_dim_name(dim) {
+        .Some(name) => "$name ($unit)",
+        .None => "a quantity in $unit",
+    }
+}
+
 /// The value in linear syntax (`12.5 'kN`), so it parses back.
-pub fn format_value(_v: Value, _spec: DisplaySpec, _s: DisplaySettings, _units: quire.units.Registry, _vocab: Vec<WorkingUnit>) -> str fails { EvalError } { fail EvalError { message: "not ported yet" } }
+pub fn format_value(v: Value, spec: DisplaySpec, s: DisplaySettings, units: quire.units.Registry, vocab: Vec<WorkingUnit>) -> str fails { EvalError } {
+    match v {
+        .Num(q) => fmt_quantity(q, spec, s, units, vocab)?,
+        .Str(t) => quire.ast.quote_str(t),
+        .Sym(e) => quire.ast.print(e),
+        .Matrix(m) => {
+            let out: str = "["
+            for r in 0u64..m.rows {
+                if r > 0 { std.text.push(mut out, "; ") }
+                for c in 0u64..m.cols {
+                    if c > 0 { std.text.push(mut out, ", ") }
+                    let cell = format_value(m.data[r * m.cols + c], spec, s, units, vocab)?
+                    std.text.push(mut out, cell)
+                }
+            }
+            std.text.push(mut out, "]")
+            out
+        }
+    }
+}
+
+/// A result shown in the unit its region asks for. A unit of another kind keeps the rest in SI,
+/// as SMath does: a force shown in kg reads `9.81 kg*m/s^2`.
+pub fn format_shown(v: Value, spec: DisplaySpec, s: DisplaySettings, units: quire.units.Registry) -> str fails { EvalError } {
+    if v is .Num(q) && spec.unit is .Some(u) {
+        let us = parse_unit_spec(u, units)?
+        if us.dim != q.dim && us.offset == 0.0 && us.text != "" {
+            let d = spec.decimals ?? s.decimals
+            let .Some(left) = q.dim.checked_div(us.dim) else { fail fmt_too_large() }
+            let rest = si_unit(left)
+            let text = if std.text.starts_with(rest, "1/") {
+                "${us.text}/${rest[2..]}"
+            } else if rest == "" {
+                "${us.text}"
+            } else {
+                "${us.text}*$rest"
+            }
+            return fmt_join(format_number(q.v / us.factor, d, s), text)
+        }
+    }
+    let none: Vec<WorkingUnit> = []
+    format_value(v, spec, s, units, none)?
+}
+
+priv fn fmt_quantity(q: Quantity, spec: DisplaySpec, s: DisplaySettings, units: quire.units.Registry, vocab: Vec<WorkingUnit>) -> str fails { EvalError } {
+    let d = spec.decimals ?? s.decimals
+    let plain = s
+    plain.notation = Notation.Auto
+    if spec.unit is .Some(u) {
+        let us = parse_unit_spec(u, units)?
+        if us.dim != q.dim {
+            fail fmt_fail("the display unit $u doesn't fit this result, which is ${describe_dim(q.dim)}")
+        }
+        // the unit asked for is kept, and with prefixes on, so is a plain number
+        let used = if s.notation == Notation.Prefix { plain } else { s }
+        return fmt_join(format_number((q.v - us.offset) / us.factor, d, used), us.text)
+    }
+    if q.dim.is_none() { return format_number(q.v, d, s) }
+    let value = q.v
+    let text: str = ""
+    let chosen: Option<WorkingText> = if s.working_units { working_unit(q.dim, vocab) } else { .None }
+    match chosen {
+        .Some(w) => {
+            value = q.v / w.factor
+            text = w.text.clone()
+        }
+        .None => { text = si_unit(q.dim) }
+    }
+    // with a prefix chosen the number stays plain; compound units fall back to powers of ten
+    if s.notation == Notation.Prefix {
+        if fmt_reprefix(value, text, units) is .Some(r) {
+            return fmt_join(format_number(r.factor, d, plain), r.text)
+        }
+    }
+    fmt_join(format_number(value, d, s), text)
+}
+
+/// The SI prefixes a unit may take when results are written with prefixes, smallest first.
+priv fn fmt_prefixes(base: str) -> Vec<str> {
+    // lengths: centimetres too, but nothing above kilometres
+    if base == "m" { return ["n", "µ", "m", "c", "", "k"] }
+    // masses: grams up to kilograms
+    if base == "g" { return ["µ", "m", "", "k"] }
+    // times: only below a second
+    if base == "s" { return ["p", "n", "µ", "m", ""] }
+    ["p", "n", "µ", "m", "", "k", "M", "G", "T"]
+}
+
+priv fn fmt_prefix_scale(p: str) -> f64 {
+    let e: i32 = if p == "p" { -12 } else if p == "n" { -9 } else if p == "µ" { -6 } else if p == "m" { -3 }
+        else if p == "c" { -2 } else if p == "k" { 3 } else if p == "M" { 6 } else if p == "G" { 9 }
+        else if p == "T" { 12 } else { 0 }
+    fmt_powi(10.0, e)
+}
+
+/// `12500 'N` -> `12.5 'kN`: the prefix that keeps the number between 1 and 1000 (centimetres
+/// between 1 and 100). Only a single unit is re-prefixed. `factor` is the new number.
+priv fn fmt_reprefix(value: f64, text: str, units: quire.units.Registry) -> Option<WorkingText> {
+    if value == 0.0 || !std.f64.is_finite(value) { return .None }
+    if !std.text.starts_with(text, "'") { return .None }
+    let name: str = "${text[1..]}"
+    if std.text.contains(name, "*") || std.text.contains(name, "/") || std.text.contains(name, "^") || std.text.contains(name, "'") { return .None }
+    // split off the prefix the unit already has: kN -> (k, N)
+    let bases: Vec<str> = ["m", "g", "s", "N", "Pa", "J", "W", "V", "A", "Hz", "C", "F", "Ω"]
+    let base: str = ""
+    let scale = 1.0
+    for b in bases {
+        if base != "" || !std.text.ends_with(name, b) { continue }
+        let p: str = "${name[0..name.len() - b.len()]}"
+        for q in fmt_prefixes(b) {
+            if q == p {
+                base = b.clone()
+                scale = fmt_prefix_scale(p)
+            }
+        }
+    }
+    if base == "" { return .None }
+    let in_base = value * scale
+    let list = fmt_prefixes(base)
+    // the largest prefix that still leaves the number at least 1
+    let chosen: str = if in_base.abs() < 1.0 { list[0].clone() } else { list[list.len() - 1].clone() }
+    let i = list.len()
+    while i > 0 {
+        i -= 1
+        let v = (in_base / fmt_prefix_scale(list[i])).abs()
+        let top = if list[i] == "c" { 100.0 } else { 1000.0 }
+        if v >= 1.0 && v < top {
+            chosen = list[i].clone()
+            break
+        }
+    }
+    let unit = "$chosen$base"
+    if units.lookup(unit) is .None { return .None }
+    .Some(WorkingText { factor: in_base / fmt_prefix_scale(chosen), text: "'$unit" })
+}
+
+priv fn fmt_clamp(x: i64, lo: i64, hi: i64) -> i64 { if x < lo { lo } else if x > hi { hi } else { x } }
