@@ -83,7 +83,8 @@ fn checks_pill(s: State, mut v: ui.View<Msg>, p: Palette) {
 
 fn share_button(s: State, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { bg: .Some(accent()), radius: 6.0 })
-    v.row("share", ui.Box { w: .Fixed(56.05), h: .Fixed(26.0), style, align: .Center, justify: .Center }) { mut v =>
+    let wide = std.f32.ceil(v.measure_text(quire.i18n.t(s.dlg.lang, "toolbar.share"), ui.Font.sized(13.0, 2))) + 20.0
+    v.row("share", ui.Box { w: .Fixed(if wide > 56.05 { wide } else { 56.05 }), h: .Fixed(26.0), style, align: .Center, justify: .Center }) { mut v =>
         text_in(mut v, "label", quire.i18n.t(s.dlg.lang, "toolbar.share"), 13.0, 2, paper())
     }
     v.on_click(.Menu("share"))
