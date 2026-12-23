@@ -5,6 +5,10 @@ namespace quire.app
 
 const RECOVERY_MS: i64 = 3000
 
+//// The longest unsaved work waits for its copy while something keeps the app busy (a playing
+/// plot, a pointer that keeps moving): the pause above may never come.
+const RECOVERY_CAP_MS: i64 = 10000
+
 //// The app's own folder for recovery copies; none where preferences have no home.
 fn recovery_dir() -> Option<str> needs { std.sys.Env } {
     if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(dir) && dir != "" { return .Some(std.path.join(dir, "quire")) }
@@ -86,9 +90,11 @@ pub fn State.disk_answer(mut s: State, what: str) needs { std.sys.Env, std.sys.F
         let _ = s.read_from(path)
     } else if what == "keep" {
         let path = s.conflict.clone()
+        let seen = s.stamp.clone()
         s.conflict = ""
         s.stamp = .None
-        let _ = s.write_to(path)
+        // A write that fails must not forget what was seen: the next save asks again.
+        if !s.write_to(path) { s.stamp = seen.clone() }
     } else if what == "restore" {
         for document in s.recovered {
             let path = s.recovered_path.clone()

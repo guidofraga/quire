@@ -644,39 +644,11 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
         "add_note" => act_set(mut s, "note", json_str(text))
         "edit_header" => act_band(mut s, "header", text)
         "edit_footer" => act_band(mut s, "footer", text)
-        "import_csv" => {
-            let read: Option<str> = try std.sys.Fs.read_text(text)
-            let csv = read ?? ""
-            if csv == "" {
-                s.message = act_say(s, "Cannot read $text", "Não foi possível ler $text", "No se puede leer $text")
-                return
-            }
-            let rows: Vec<Vec<str>> = []
-            for line in csv.lines() {
-                let row: Vec<str> = []
-                for c in line.split(",") { row.push(c.trim().clone()) }
-                rows.push(move row)
-            }
-            let cols: Vec<str> = []
-            for _ in 0..rows[0].len() { cols.push("{\"width\":120}") }
-            act_add(mut s, "table", "\"columns\":[${std.text.join(cols, ",")}],\"rows\":${act_rows_json(rows).encode()}")
-        }
+        "import_csv" => act_import_csv(mut s, text)
         _ => {}
     }
 }
 
-priv fn act_export_csv(mut s: State, path: str) needs { std.sys.Fs } {
-    let .Some(r) = act_region(s) else { let _ = act_select_first(mut s); return }
-    if r.kind != "table" { return }
-    let lines: Vec<str> = []
-    for row in table_rows(r.json) { lines.push(std.text.join(row, ",")) }
-    try {
-        std.sys.Fs.write_atomic(path, std.bytes.of_str(std.text.join(lines, "\n")))?
-        s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
-    } catch {
-        std.sys.IoError { .. } => { s.message = act_say(s, "Cannot write $path", "Não foi possível gravar $path", "No se puede escribir $path") }
-    }
-}
 
 // The language
 
