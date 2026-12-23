@@ -465,6 +465,11 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, 
     (void)p; (void)t;
     LinuxShell *s = d;
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
+    // a right press: where it was, then the chord the engine reads as "context menu here"
+    if (button == 0x111u && state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        push_point(s, EV_MOVE, s->ptr_x, s->ptr_y);
+        ui_linux_push(s, (HostEvent){ .kind = EV_KEY, .mods = MOD_PRIMARY | MOD_SHIFT | MOD_ALT, .a = 0xF70F, .t_ns = mono_ns() });
+    }
     if (button == 0x110u) push_point(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP, s->ptr_x, s->ptr_y);
 }
 // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
