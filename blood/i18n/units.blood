@@ -1,0 +1,35 @@
+namespace quire.i18n
+
+// Unit, prefix and quantity names in the interface's language (app/src/i18n/units.ts). The engine
+// names them in English; these tables hold the translated words (data_units_*.blood). Only the
+// direct names are looked up here: a compound name (`newton per square millimetre`) is not yet read
+// into its parts, so it stays as the engine wrote it. The grammar words and the plural rules are
+// in the tables (`grammar/...`, `plural/...`) for that reader.
+
+fn unit_table_lookup(lang: Lang, section: str, english: str) -> str {
+    let key = "${section}/${english}"
+    let found: Option<str> = match lang {
+        .En => Option.None,
+        .PtBr => find_in(UNITS_PT_BR, key),
+        .Es => find_in(UNITS_ES, key),
+    }
+    match found {
+        .Some(v) => v,
+        .None => english.clone(),
+    }
+}
+
+/// A unit's name: `inch` is `polegada` in Portuguese, `pulgada` in Spanish.
+pub fn unit_name(lang: Lang, english: str) -> str {
+    unit_table_lookup(lang, "names", english)
+}
+
+/// A prefix's word: `kilo` is `quilo` in Portuguese and Spanish.
+pub fn prefix_name(lang: Lang, english: str) -> str {
+    unit_table_lookup(lang, "prefixes", english)
+}
+
+/// What a unit measures: `force` is `força` in Portuguese, `fuerza` in Spanish.
+pub fn quantity_name(lang: Lang, english: str) -> str {
+    unit_table_lookup(lang, "quantities", english)
+}
