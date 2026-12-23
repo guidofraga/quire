@@ -11,6 +11,11 @@ pub struct Dialogs {
     sel: u64 = 0
     /// Commands run lately, newest first.
     recent: Vec<str> = []
+    /// The stored preferences, as JSON text; read once.
+    prefs: str = ""
+    loaded: bool = false
+    /// "Custom…" chosen for the text's font before a family is typed.
+    custom_font: bool = false
     /// File browser: the folder listed, its rows (name, is a folder), the name typed.
     dir: str = ""
     entries: Vec<(str, bool)> = []
@@ -20,8 +25,6 @@ pub struct Dialogs {
     error: str = ""
     /// Which select is open, by key.
     select: str = ""
-    /// Document properties as typed: title, authors, company, language.
-    fields: Vec<str> = []
 }
 
 @derive(Eq) pub enum DialogMsg {
@@ -42,10 +45,14 @@ pub struct Dialogs {
     Overwrite
     Keep
     Select(str)
-    Theme(u64)
-    Language(u64)
-    Field { at: u64, text: str }
-    ApplyFields
+    DocSet { path: str, value: str }
+    DocCommit(str)
+    DropBackground(u64)
+    Font(u64)
+    Pref { key: str, value: str }
+    PrefCommit(str)
+    ResetPrefs
+    Defaults
     Nothing
 }
 

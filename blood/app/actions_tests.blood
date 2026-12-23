@@ -175,3 +175,28 @@ test "what cannot work says so, and export writes the files" {
         }
     }
 }
+
+test "decimals, display modes, note places and references are one step each" {
+    provide { std.sys.Host } {
+        let s = act_state()
+        s.selected = "u"
+        actp(mut s, "more_decimals")
+        actp(mut s, "display_result")
+        let shown = if find_region(s.doc, "u") is .Some(r) { r.json.encode() } else { "" }
+        assert shown.contains("\"mode\":\"result\"")
+        assert shown.contains("\"decimals\":5")
+        actp(mut s, "undo")
+        actp(mut s, "undo")
+        let back = if find_region(s.doc, "u") is .Some(r) { r.json.encode() } else { "" }
+        assert !back.contains("display")
+        assert one_step("m", "note_below", "notePosition") == "below"
+        s.selected = "m"
+        actp(mut s, "insert_result_field")
+        assert actm(s, s.selected, "text") == "a = {= a}"
+        s.selected = "g"
+        actp(mut s, "insert_ref")
+        assert actm(s, s.selected, "text") == "[](#ref:g)"
+        actp(mut s, "copy_result")
+        assert s.message != ""
+    }
+}

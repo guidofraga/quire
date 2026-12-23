@@ -1,0 +1,64 @@
+/// `probe CASE...`: asks for one dialog per case (its title) and prints the answer. It refuses to
+/// run unless `run.sh` set up the private bus, so it can never open a dialog on a real screen.
+namespace ui.portal_probe
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.new()
+    b.push_str(line)
+    b.push_byte('\n')
+    try { std.sys.Stdio.write_out(b.view_of())? } catch { std.sys.IoError { .. } => () }
+}
+
+priv fn dialog(case: str) -> ui.FileDialog {
+    let mode: ui.FileDialogMode = if case.starts_with("save") { .Save } else if case.starts_with("folder") { .Folder } else { .Open }
+    ui.FileDialog {
+        mode: mode,
+        title: case.clone(),
+        name: "Viga é.quirez",
+        folder: "/tmp/a folder",
+        filters: [
+            ui.FileFilter { name: "Quire document", patterns: ["*.quirez", "*.json"] },
+            ui.FileFilter { name: "SMath Studio worksheet", patterns: ["*.sm"] },
+        ],
+    }
+}
+
+priv fn run(case: str) needs { std.sys.Stdio, std.sys.Clock, ui.FilePortal } {
+    let id = ui.file_dialog_start(dialog(case))
+    let polls = 0u64
+    let waited = false
+    while polls < 500u64 {
+        match ui.file_dialog_poll(id) {
+            .Pending => {
+                waited = true
+                std.sys.Clock.sleep(std.time.millis(10))
+            }
+            .Chosen { path } => {
+                say("$case: chosen $path (waited $waited)")
+                return
+            }
+            .Cancelled => {
+                say("$case: cancelled")
+                return
+            }
+            .Unavailable => {
+                say("$case: unavailable")
+                return
+            }
+        }
+        polls += 1u64
+    }
+    ui.file_dialog_close(id)
+    say("$case: still pending, closed")
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    if !(std.sys.Env.var("UI_FAKE_PORTAL") is .Some(_)) {
+        say("run this through run.sh")
+        return 2u8
+    }
+    provide { ui.FilePortal } {
+        for case in std.os.args() { run(case) }
+    }
+    0u8
+}

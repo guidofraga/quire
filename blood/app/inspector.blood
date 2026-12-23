@@ -21,6 +21,7 @@ pub struct PanelState {
     match_case: bool = true
     query: str = ""
     hits: Vec<str> = []
+    anchor: f32 = 0.0
     whole_word: bool = false
     /// The outline's tab: 0 headings, 1 figures, 2 checks.
     tab: u64 = 0
@@ -45,6 +46,7 @@ pub struct PanelState {
     FindOpen(bool)
     FindClose
     SearchNotes
+    Anchor(f32)
     FindStep(bool)
     ReplaceOne
     ReplaceAll
@@ -357,7 +359,8 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         }
         .AddSeries(id) => add_series(mut s, id)
         .RemoveSeries { id, at } => remove_series(mut s, id, at)
-        .Dialog(what) => s.message = if what == "notebook" { "New notebook is not ported yet" } else { "Document settings and page setup are not ported yet" }
+        .Dialog(what) => if what == "document" { show_dialog(mut s, "docprops") }
+            else { s.message = if what == "notebook" { "New notebook is not ported yet" } else { "Page setup is not ported yet" } }
         .FindOpen(replace) => {
             s.commit()
             s.panel.find_open = true
@@ -365,6 +368,7 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
             s.panel.found = 0
             cmds.focus(find_query_id())
         }
+        .Anchor(y) => if s.panel.open == "" { s.panel.anchor = y }
         .SearchNotes => {
             if s.panel.book != "" {
                 s.outline = true
@@ -374,6 +378,7 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         .FindClose => {
             s.panel.find_open = false
             s.panel.focus = ""
+            if s.selected != "" { cmds.focus(region_id(s)) }
         }
         .FindStep(forward) => find_step(mut s, forward)
         .ReplaceOne => replace_one(mut s)
@@ -391,6 +396,7 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         .Reveal(id) => {
             s.commit()
             s.selected = id.clone()
+            cmds.focus(region_id(s))
         }
         .Section(rel) => toggle_section(mut s, rel)
         .Note(rel) => open_note(mut s, rel)
@@ -424,7 +430,7 @@ fn choose(s: State, mut v: ui.View<Msg>, key: str, label: str, field: str, curre
         if values[i] == current { at = i }
     }
     labelled(mut v, key, label, s.dark) { mut v =>
-        select_box(mut v, "sel", labels, at, s.panel.open == field, s.dark, .Panel(.Choose(field.clone()))) { i =>
+        select_box_at(mut v, "sel", labels, at, s.panel.open == field, s.dark, s.panel.anchor, .Panel(.Choose(field.clone()))) { i =>
             Msg.Panel(.Put { field: field.clone(), value: values[i].clone() })
         }
     }
@@ -530,7 +536,7 @@ fn choice_fields(s: State, mut v: ui.View<Msg>, id: str) {
     labelled(mut v, "from", tr(s, "inspector.optionsFrom"), s.dark) { mut v =>
         let field = "$id|optionsFrom|s"
         let labels: Vec<str> = [tr(s, "inspector.optionsFromTable"), tr(s, "inspector.optionsFromList")]
-        select_box(mut v, "sel", labels, if list { 1u64 } else { 0u64 }, s.panel.open == field, s.dark, .Panel(.Choose(field.clone()))) { i =>
+        select_box_at(mut v, "sel", labels, if list { 1u64 } else { 0u64 }, s.panel.open == field, s.dark, s.panel.anchor, .Panel(.Choose(field.clone()))) { i =>
             Msg.Panel(.Source { id: id.clone(), list: i == 1 })
         }
     }
@@ -761,7 +767,7 @@ fn draw_as(s: State, mut v: ui.View<Msg>, id: str, i: u64) {
     }
     labelled(mut v, "draw", tr(s, "plot.drawAs"), s.dark) { mut v =>
         let field = "$id|series.$i.style|j"
-        select_box(mut v, "sel", labels, at, s.panel.open == field, s.dark, .Panel(.Choose(field.clone()))) { k =>
+        select_box_at(mut v, "sel", labels, at, s.panel.open == field, s.dark, s.panel.anchor, .Panel(.Choose(field.clone()))) { k =>
             Msg.Panel(.Put { field: field.clone(), value: styles[k].clone() })
         }
     }

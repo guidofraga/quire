@@ -385,7 +385,7 @@ fn row_content<Msg>(mut v: ui.View<Msg>, lang: quire.i18n.Lang, kind: ListKind, 
     }
 }
 
-fn rows_body<Msg>(mut v: ui.View<Msg>, lang: quire.i18n.Lang, list: CompletionList, dark: bool, pick: |u64| -> Msg) {
+fn rows_body<Msg>(mut v: ui.View<Msg>, lang: quire.i18n.Lang, list: CompletionList, dark: bool, pick: |u64| -> Msg, hover: |u64| -> Msg) {
     for i in 0..list.rows.len() {
         let on = i == list.index && (!list.soft || list.touched)
         let p = quire.app.palette(dark)
@@ -398,12 +398,14 @@ fn rows_body<Msg>(mut v: ui.View<Msg>, lang: quire.i18n.Lang, list: CompletionLi
             v.button_box("o", "", .Fill, .Fill, back, pick(i))
             row_content(mut v, lang, list.kind, list.rows[i].clone(), on, dark)
         }
+        // hovering a row chooses it, as the original does
+        v.on_input { move ev => if ev.kind is .Move && !on { ui.Reply.Send(hover(i)) } else { ui.Reply.Pass } }
     }
 }
 
 /// Draws the list in a layer over the whole window of `view_w` by `view_h`: declare it last
 /// in the root stack. `pick` makes the message of a click on a row.
-pub fn draw_completion<Msg>(mut v: ui.View<Msg>, key: str, list: CompletionList, lang: quire.i18n.Lang, dark: bool, view_w: f32, view_h: f32, pick: |u64| -> Msg) {
+pub fn draw_completion<Msg>(mut v: ui.View<Msg>, key: str, list: CompletionList, lang: quire.i18n.Lang, dark: bool, view_w: f32, view_h: f32, pick: |u64| -> Msg, hover: |u64| -> Msg) {
     let (w, h) = list_size(mut v, lang, list.clone())
     let (left, top) = place_list(list.x, list.y, list.top, w, h, view_w, view_h)
     let p = quire.app.palette(dark)
@@ -423,7 +425,7 @@ pub fn draw_completion<Msg>(mut v: ui.View<Msg>, key: str, list: CompletionList,
                             line(mut v, "t", quire.app.upper(title), ui.Font.sized(10.5, ui.FACE_SEMIBOLD), muted, 14.0)
                         }
                     }
-                    rows_body(mut v, lang, list, dark, pick)
+                    rows_body(mut v, lang, list, dark, pick, hover)
                   }
                 }
             }
