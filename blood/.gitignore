@@ -1,3 +1,4 @@
 .blood/
 build/
 vendor/ui/linux/lib/*.so
+vendor/ui/linux/lib/*.a
