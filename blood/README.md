@@ -37,13 +37,13 @@ uses sudo.
     blood/build/quire-app [document] [--dark] [--no-outline]
     blood/build/quire-app --headless-render shot.png --frames 2   # draws to a file, no window
 
-Keep `libwgpu_native.so` beside `quire-app` (the script puts it there), and `app/math_fonts`
-where it is: the app looks for the fonts relative to itself.
+wgpu-native is linked into `quire-app`, and the maths fonts are inside it.
 
 ## Develop
 
 Run these in `blood/`:
 
     blood check
+    blood test                          # everything; run build.sh first (the app's tests link wgpu)
     blood test doc/doc_tests.blood      # any *_tests.blood file
     blood lint doc

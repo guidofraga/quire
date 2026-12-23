@@ -73,10 +73,12 @@ if [[ $what != cli ]]; then
     unzip -q "$archive" -d "$wgpu"
     export C_INCLUDE_PATH=$wgpu/include${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}
     export LIBRARY_PATH=$wgpu/lib${LIBRARY_PATH:+:$LIBRARY_PATH}
-    # the app looks for the library beside itself
+    # Linked statically: `blood test` runs test binaries in a clean environment, where a shared
+    # library would have to be installed system-wide. Only the archive may be in this folder, or
+    # the linker prefers the shared one.
     mkdir -p "$here/vendor/ui/linux/lib"
-    cp -- "$wgpu/lib/libwgpu_native.so" "$here/vendor/ui/linux/lib/"
-    cp -- "$wgpu/lib/libwgpu_native.so" "$build/"
+    rm -f -- "$here/vendor/ui/linux/lib/libwgpu_native.so" "$build/libwgpu_native.so"
+    cp -- "$wgpu/lib/libwgpu_native.a" "$here/vendor/ui/linux/lib/"
 fi
 
 cd "$here"
