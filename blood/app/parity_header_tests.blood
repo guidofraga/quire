@@ -170,3 +170,11 @@ test "header: a field button inserts at the caret" {
     s.hf_message(.Text("z"), 0)
     assert part_header(s) == "z"
 }
+
+test "header: the toolbar's picture is stored in the band, and removed from it" {
+    let s = State.new()
+    s.doc.json = json_of("{\"format\":\"quire/1\",\"page\":{}}")
+    put_field(mut s, "|page.header.image|j", "{\"src\":\"logo.png\"}")
+    assert s.doc.json.encode().contains("\"header\":{\"image\":{\"src\":\"logo.png\"}}")
+    assert hf_tool(s.doc.json, true, .RemoveImage).encode().contains("\"page\":{}")
+}
