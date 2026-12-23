@@ -380,6 +380,9 @@ fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             let field = field_style(mut v, p, px(s, 13.5))
             v.field("l${i}", "Text line", ed.lines[i], ui.FieldSpec { style: field, h: .Fixed(px(s, 24.0)) }) { move t => Msg.Type { line: i, text: move t } }
         }
+        let cmd = ui.Mods { cmd: true }
+        v.key(ui.KeyIn.Char { ch: 'b' }, cmd, .MenuPick("fmt:bold"))
+        v.key(ui.KeyIn.Char { ch: 'i' }, cmd, .MenuPick("fmt:italic"))
         line_text(mut v, "hint", "Djot source · Enter: new line · Esc: done", px(s, 10.0), 0, page_muted())
     } else {
         math_editor_view(s, mut v, item)

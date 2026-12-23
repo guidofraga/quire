@@ -9,12 +9,19 @@ pub fn opens_outside(href: str) -> bool {
 }
 
 /// Run by the window's loop: asks for the wanted link and frees the request once answered.
-pub fn link_pump(mut s: State) needs { ui.FilePortal } {
+/// With `opened`, a test's file, the address is written there and the desktop is not asked.
+pub fn link_pump(mut s: State, opened: str) needs { ui.FilePortal, std.sys.Fs } {
     if s.link_id != 0 {
         if ui.file_dialog_poll(s.link_id) is .Pending { return }
         s.link_id = 0
     }
     if s.open_link == "" { return }
+    if opened != "" {
+        let written = try std.sys.Fs.write(opened, std.bytes.of_str(s.open_link))
+        if written is .Err(_) { s.message = "Cannot open ${s.open_link}" }
+        s.open_link = ""
+        return
+    }
     s.link_id = ui.open_uri_start(s.open_link)
     if s.link_id == 0 { s.message = "Cannot open ${s.open_link}" }
     s.open_link = ""

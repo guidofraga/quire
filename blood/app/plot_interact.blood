@@ -181,6 +181,34 @@ fn plot_button(mut v: ui.View<Msg>, key: str, label: str, msg: PlotMsg) {
     }
 }
 
+/// The x axis's name when the region gives no label: the variable a range runs over, else a
+/// series' `x` that is a name (Plot.tsx `xName`).
+fn x_name(s: State, id: str) -> str {
+    let .Some(r) = find_region(s.doc, id) else { return "" }
+    let .Some(list) = r.json.get_view("series") else { return "" }
+    let items: Vec<std.json.Value> = []
+    for k in 0..list.len() {
+        if list.at_view(k) is .Some(one) { items.push(one.to_owned()) }
+    }
+    for one in items {
+        if one.get_view("range") is .Some(_) {
+            let x = member_str(one.clone(), "x")
+            return if x.len() > 0 { x } else { "x" }
+        }
+    }
+    for one in items {
+        let x = member_str(one.clone(), "x")
+        if x.len() == 0 { continue }
+        let name = true
+        for c: u32 in x.chars() {
+            if c < 128 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.') { name = false }
+            if c == ' ' { name = false }
+        }
+        if name { return x }
+    }
+    ""
+}
+
 /// A plot region's body.
 pub fn plot_body(s: State, mut v: ui.View<Msg>, item: Item, plot: quire.eval.plot.PlotOutcome, labels: quire.app.plot_view.Labels, width: f32, height: f32) {
     let selected = s.selected == item.id
@@ -208,7 +236,7 @@ pub fn plot_body(s: State, mut v: ui.View<Msg>, item: Item, plot: quire.eval.plo
     }
     let animated = plot.frames.len() > 1
     if animated && (playing || frame > 0) && frame < plot.frames.len() { shown.series = plot.frames[frame].clone() }
-    let seen = quire.app.plot_view.Labels { series: labels.series.clone(), x: labels.x.clone(), y: labels.y.clone(), z: labels.z.clone(), camera, group_digits: labels.group_digits }
+    let seen = quire.app.plot_view.Labels { series: labels.series.clone(), x: if labels.x.len() == 0 && !plot.three { x_name(s, item.id) } else { labels.x.clone() }, y: labels.y.clone(), z: labels.z.clone(), camera, group_digits: labels.group_digits }
     v.stack("plot-body", ui.Box.fixed(width, height)) { mut v =>
         quire.app.plot_view.draw_labelled(mut v, "plot", shown, width, height, quire.app.plot_view.Theme.light(), seen)
         if !plot.three && hover is .Some(x) && grab.is_none() {

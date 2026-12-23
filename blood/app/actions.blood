@@ -700,7 +700,7 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
                 "La aplicación de escritorio no crea enlaces a la versión web. Exporte el documento y envíe el archivo.")
         }
         "save_template" => act_ask(mut s, cmd, s.title().clone())
-        "toggle_page_guides" => s.no_guides = !s.no_guides
+        "toggle_page_guides" => dlg_set_pref(mut s, "pageBreaks", if s.no_guides { "true" } else { "false" })
         "copy_latex" => {
             s.commit()
             if s.item_index(s.selected) is .Some(i) && s.items[i].input is .Some(input) {
