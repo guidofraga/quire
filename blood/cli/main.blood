@@ -93,7 +93,8 @@ priv fn label(input: quire.eval.MathInput) -> str {
         },
         .Plot(p) => {
             let ys: Vec<str> = []
-            for s in p.series { ys.push(s.y.clone()) }
+            // a 3D plot names no series, as the original
+            if !p.three { for s in p.series { ys.push(s.y.clone()) } }
             clip("plot ${std.text.join(ys, ", ")}", 64)
         },
         .Math | .Choice(_) => clip(input.expr, 64),
