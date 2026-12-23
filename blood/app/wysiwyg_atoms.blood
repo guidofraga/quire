@@ -137,3 +137,26 @@ pub fn without_empty_span(next: str) -> str {
     }
     "${next[..next.len()]}"
 }
+
+/// Where the caret goes when `old` became `next` by taking out what ends at `cap`: where they
+/// first differ, at most `cap`, on a character.
+pub fn caret_after(old: str, next: str, cap: u64) -> u64 {
+    let n: u64 = 0
+    while n < cap && n < old.len() && n < next.len() && old.byte(n) == next.byte(n) { n += 1 }
+    while n > 0 && !boundary(next, n) { n -= 1 }
+    n
+}
+
+/// Whether `at` lies inside inline code, where a new line would end the code.
+pub fn inside_code(s: str, at: u64) -> bool {
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '\\' { i += 2; continue }
+        if s.byte(i) != '`' { i += 1; continue }
+        let ticks = wa_ticks(s, i)
+        let end = wa_verbatim(s, i, ticks)
+        if at > i && at < end { return true }
+        i = end
+    }
+    false
+}

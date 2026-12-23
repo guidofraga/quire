@@ -90,7 +90,60 @@ def within(s):
     return "copy, cut, undo, paste within, into another region and from outside"
 
 
+def fresh(s, name, body):
+    """A new window on one text, the editor open at its end."""
+    path = s.write_doc(name + ".quire", [text(0, body)])
+    s.start(path)
+    open_text(s, path, 0, saved=False)
+    return path
+
+
+def plain_paste(s):
+    path = fresh(s, "plain", "a *bold* c")
+    s.key("a", ctrl=True)
+    s.key("c", ctrl=True)
+    s.settle(0.8)
+    s.key("End")
+    s.key("v", ctrl=True, shift=True)
+    s.settle(1.5)
+    now = texts(s, path)
+    check(now == ["a *bold* ca bold c"], "Ctrl+Shift+V gave %r" % now)
+    return "pasted without marks"
+
+
+def across(s):
+    for key, want in (("BackSpace", "owo"), ("Delete", "owo"), ("x", "oxwo")):
+        path = fresh(s, "across-" + key, "one\n\ntwo")
+        s.key("Home")
+        s.key("Right")
+        s.key("Up", shift=True)
+        s.shot("selected-" + key)
+        if key == "x":
+            s.type("x")
+        else:
+            s.key(key)
+        s.settle(0.8)
+        s.shot("after-" + key)
+        s.key("z", ctrl=True)
+        s.settle(0.8)
+        now = texts(s, path)
+        check(now == ["one\n\ntwo"], "%s then undo left %r" % (key, now))
+        open_text(s, path, 0)
+        s.key("Home")
+        s.key("Right")
+        s.key("Up", shift=True)
+        if key == "x":
+            s.type("x")
+        else:
+            s.key(key)
+        s.settle(0.8)
+        now = texts(s, path)
+        check(now == [want], "%s over two paragraphs gave %r" % (key, now))
+    return "Backspace, Delete and typing, each undone"
+
+
 if __name__ == "__main__":
     drive.SCENARIOS.clear()
-    drive.scenario(within)
+    for f in (within, plain_paste, across):
+        drive.scenario(f)
     sys.exit(drive.main())

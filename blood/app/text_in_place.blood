@@ -107,8 +107,10 @@ fn tx_back(source: str, at: u64) -> Option<(str, u64)> {
     let end = at
     while end > start {
         if delete_before(source, end) is .Some(next) {
-            let gone = source.len() - next.len()
-            return .Some((next, end - gone))
+            let cap = end - 1
+            for a in atom_spans(source) { if end > a.from && end <= a.to { cap = a.from } }
+            let caret = caret_after(source, next, cap)
+            return .Some((next, caret))
         }
         end -= 1
     }
@@ -123,16 +125,9 @@ fn tx_cut_line(source: str, from: u64, to: u64) -> (str, u64) {
     while end > from {
         match delete_before(out, end) {
             .Some(next) => {
-                // markers that went with the last character stood on both sides of it
-                let from = end - 1
-                while from > 0 && (out.byte(from) & 0xc0u8) == 0x80u8 { from -= 1 }
-                let atom: Option<u64> = .None
-                for a in atom_spans(out) { if end > a.from && end <= a.to { atom = .Some(a.from) } }
-                if atom is .Some(first) { end = first; out = next.clone(); continue }
-                let gone = out.len() - next.len()
-                let width = end - from
-                let marks = if gone > width { (gone - width + 1) / 2 } else { 0 }
-                end = from - std.num.min<u64>(marks, from)
+                let cap = end - 1
+                for a in atom_spans(out) { if end > a.from && end <= a.to { cap = a.from } }
+                end = caret_after(out, next, cap)
                 out = next.clone()
             }
             .None => end -= 1,
@@ -216,7 +211,7 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
                 next = .Some(("${base[..here]}\n\n${base[here..]}", here + 2))
             }
             // splitting a span or an atom would leave its markup in the text
-            if next is .Some(n) && !same_words(n.0, base) { next = .None }
+            if next is .Some(n) && (inside_code(base, here) || !same_words(n.0, base)) { next = .None }
         }
         .Undo => {
             if s.tx_undo.len() > 0 {
