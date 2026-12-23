@@ -134,7 +134,7 @@ fn new_page_button(s: State, mut v: ui.View<Msg>) {
     let h = px(s, 44.0)
     v.col_ix(2000000, ui.Box { w: .Hug, pad: inset(0.0, px(s, top)) }) { mut v =>
         v.stack("new-page", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-            v.col("hit", ui.Box { w: .Fill, h: .Fill, style: hit }) { mut v => }
+            v.col("hit", ui.Box { w: .Fill, h: .Fill, style: hit }) { mut _v => }
             v.col("border", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 dashes_across(mut v, "top", w, dash)
                 v.row("sides", ui.Box { h: .Fill }) { mut v =>
