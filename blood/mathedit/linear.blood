@@ -2,6 +2,7 @@
 /// `quire.ast.Expr`, printed by the engine's printer (port of app/src/mathLinear.ts).
 namespace quire.mathedit
 
+@derive(Copy)
 pub struct Unreadable {}
 
 /// The glyph of an atom, or "" for a structure.

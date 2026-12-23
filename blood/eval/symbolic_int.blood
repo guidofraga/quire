@@ -1,0 +1,168 @@
+/// 128-bit signed integers for the exact rationals: the language stops at 64 bits. Kept as a
+/// sign and a magnitude below 2^127. Every operation that would not fit answers `.None`.
+namespace quire.eval.symbolic
+
+@derive(Copy, Eq)
+pub struct I128 { neg: bool = false, hi: u64 = 0, lo: u64 = 0 }
+
+const LIMIT_HI: u64 = 0x8000_0000_0000_0000
+const TWO64: f64 = 18446744073709551616.0
+
+priv fn iw(v: i64) -> I128 {
+    if v >= 0 { return I128 { lo: v.to_u64() } }
+    I128 { neg: true, lo: (0 - (v + 1)).to_u64() + 1 }
+}
+
+priv fn i_is_zero(a: I128) -> bool { a.hi == 0 && a.lo == 0 }
+priv fn i_eq(a: I128, v: i64) -> bool { a == iw(v) }
+priv fn i_negative(a: I128) -> bool { a.neg }
+priv fn i_neg(a: I128) -> I128 { I128 { neg: !a.neg && !i_is_zero(a), hi: a.hi, lo: a.lo } }
+priv fn i_abs(a: I128) -> I128 { I128 { neg: false, hi: a.hi, lo: a.lo } }
+
+priv fn make(neg_sign: bool, hi: u64, lo: u64) -> Option<I128> {
+    if hi >= LIMIT_HI { return .None }
+    .Some(I128 { neg: neg_sign && (hi != 0 || lo != 0), hi, lo })
+}
+
+/// The value as `i64`, when it fits.
+priv fn i_small(a: I128) -> Option<i64> {
+    if a.hi != 0 || a.lo >= LIMIT_HI { return .None }
+    let v = a.lo.to_i64()
+    .Some(if a.neg { 0 - v } else { v })
+}
+
+/// Order of magnitudes.
+priv fn mag_less(a: I128, b: I128) -> bool { a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo) }
+
+priv fn i_le(a: I128, b: I128) -> bool {
+    if a.neg != b.neg { return a.neg }
+    if a.neg { !mag_less(a, b) } else { !mag_less(b, a) }
+}
+
+priv fn mag_add(a: I128, b: I128, neg_sign: bool) -> Option<I128> {
+    let (lo, carry) = std.u64.carrying_add(a.lo, b.lo, false)
+    let (hi, over) = std.u64.carrying_add(a.hi, b.hi, carry)
+    if over { return .None }
+    make(neg_sign, hi, lo)
+}
+
+/// `|a| - |b|`, for `|a| >= |b|`.
+priv fn mag_sub(a: I128, b: I128, neg_sign: bool) -> I128 {
+    let borrow: u64 = if a.lo < b.lo { 1 } else { 0 }
+    let lo = if a.lo < b.lo { std.u64.MAX - (b.lo - a.lo) + 1 } else { a.lo - b.lo }
+    let hi = a.hi - b.hi - borrow
+    I128 { neg: neg_sign && (hi != 0 || lo != 0), hi, lo }
+}
+
+priv fn i_add(a: I128, b: I128) -> Option<I128> {
+    if a.neg == b.neg { return mag_add(a, b, a.neg) }
+    if mag_less(a, b) { return .Some(mag_sub(b, a, b.neg)) }
+    .Some(mag_sub(a, b, a.neg))
+}
+
+priv fn i_mul(a: I128, b: I128) -> Option<I128> {
+    if a.hi != 0 && b.hi != 0 { return .None }
+    let low = std.u64.mul_wide(a.lo, b.lo)
+    let cross = if a.hi != 0 { std.u64.mul_wide(a.hi, b.lo) } else { std.u64.mul_wide(a.lo, b.hi) }
+    if cross.hi != 0 { return .None }
+    let (hi, over) = std.u64.carrying_add(low.hi, cross.lo, false)
+    if over { return .None }
+    make(a.neg != b.neg, hi, low.lo)
+}
+
+struct QuotRem { q: I128, r: I128 }
+
+/// Truncating division, `b` not zero.
+priv fn i_divrem(a: I128, b: I128) -> QuotRem {
+    let q_neg = a.neg != b.neg
+    if a.hi == 0 && b.hi == 0 {
+        let q = a.lo / b.lo
+        let r = a.lo % b.lo
+        return QuotRem { q: I128 { neg: q_neg && q != 0, lo: q }, r: I128 { neg: a.neg && r != 0, lo: r } }
+    }
+    let qhi: u64 = 0
+    let qlo: u64 = 0
+    let rem = I128 {}
+    let divisor = i_abs(b)
+    for step in 0..128u64 {
+        let bit = 127 - step
+        let next = if bit >= 64 { (a.hi >> (bit - 64)) & 1 } else { (a.lo >> bit) & 1 }
+        // rem < divisor < 2^127, so doubling it fits 128 bits
+        rem = I128 { hi: (rem.hi << 1) | (rem.lo >> 63), lo: (rem.lo << 1) | next }
+        if !mag_less(rem, divisor) {
+            rem = mag_sub(rem, divisor, false)
+            if bit >= 64 { qhi |= 1u64 << (bit - 64) } else { qlo |= 1u64 << bit }
+        }
+    }
+    QuotRem {
+        q: I128 { neg: q_neg && (qhi != 0 || qlo != 0), hi: qhi, lo: qlo },
+        r: I128 { neg: a.neg && !i_is_zero(rem), hi: rem.hi, lo: rem.lo },
+    }
+}
+
+priv fn i_div(a: I128, b: I128) -> I128 {
+    let d = i_divrem(a, b)
+    d.q
+}
+
+priv fn i_rem(a: I128, b: I128) -> I128 {
+    let d = i_divrem(a, b)
+    d.r
+}
+
+/// The nearest float (ties to even).
+priv fn i_f64(a: I128) -> f64 {
+    let m = if a.hi == 0 {
+        a.lo.to_f64()
+    } else {
+        let lz = std.u64.leading_zeros(a.hi)
+        let top = if lz == 0 { a.hi } else { (a.hi << lz) | (a.lo >> (64 - lz)) }
+        let rest = if lz == 0 { a.lo } else { a.lo << lz }
+        if rest != 0 { top |= 1 }
+        top.to_f64() * std.f64.pow(2.0, (64 - lz).to_f64())
+    }
+    if a.neg { 0.0 - m } else { m }
+}
+
+/// A float with no fraction part, when it fits.
+priv fn i_from_f64(x: f64) -> Option<I128> {
+    let a = std.f64.abs(x)
+    if !(a < TWO64 * TWO64 * 0.5) { return .None }
+    let high = std.f64.floor(a / TWO64)
+    make(x < 0.0, high.to_u64(), (a - high * TWO64).to_u64())
+}
+
+priv fn i_text(a: I128) -> str {
+    let ten19 = I128 { lo: 10_000_000_000_000_000_000 }
+    let chunks: Vec<u64> = []
+    let left = i_abs(a)
+    while left.hi != 0 || left.lo >= ten19.lo {
+        let d = i_divrem(left, ten19)
+        chunks.push(d.r.lo)
+        left = d.q
+    }
+    let out: str = if a.neg { "-" } else { "" }
+    out.push("${left.lo}")
+    let i = chunks.len()
+    while i > 0 {
+        i -= 1
+        let digits = "${chunks[i]}"
+        for _ in 0..(19 - digits.len()) { out.push("0") }
+        out.push(digits)
+    }
+    out
+}
+
+/// A run of decimal digits.
+priv fn i_parse(text: str) -> Option<I128> {
+    if text.len() == 0 { return .None }
+    let out = I128 {}
+    for k in 0..text.len() {
+        let c = text.byte(k)
+        if c < '0' || c > '9' { return .None }
+        let .Some(shifted) = i_mul(out, iw(10)) else { return .None }
+        let .Some(next) = i_add(shifted, iw((c - '0').to_i64())) else { return .None }
+        out = next
+    }
+    .Some(out)
+}

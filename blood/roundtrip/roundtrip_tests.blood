@@ -93,7 +93,8 @@ priv fn kept(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Malf
     if !same_bytes(raw("$dir/assets/abc.png")?.view_of(), asset_bytes().view_of()) { return "asset differs" }
     if get("$dir/snapshots/2026-12-22.json") != SNAPSHOT { return "snapshot lost" }
     if get("$dir/$NOTES") != "keep me" { return "unknown file lost" }
-    // a save to another place writes results.json afresh, as the original does: same results
+    // a save to another place writes results.json afresh: the same results. (The original's
+    // editor writes only results it has computed; in place, Blood keeps the file byte for byte.)
     let loaded = results_of(dir)
     if loaded != "aaaaaa=a = 1 é;e=2;zzzzzz=1;" { return "results lost: $loaded" }
     if get("$dir/reference.json") != REFERENCE { return "reference.json differs" }
@@ -130,6 +131,7 @@ test "a folder saved in place, elsewhere and through .quirez keeps every file" {
         // in place
         quire.doc.save(b.clone(), "$root/in.quire")?
         assert kept("$root/in.quire")? == ""
+        assert get("$root/in.quire/results.json") == RESULTS
         let again = quire.doc.load("$root/in.quire")?
         quire.doc.save(again, "$root/in.quire")?
         assert kept("$root/in.quire")? == ""
@@ -322,11 +324,36 @@ test "a save that cannot be written leaves the old files as they were" {
         assert !save_error(b, "$root/old.quire").is_empty()
         assert get("$root/old.quire/document.json/keep") == "x"
         assert get("$root/old.quire/results.json") == RESULTS
+    }
+}
 
-        // a single file that cannot be replaced
+test "a single file that cannot be replaced is left as it was" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-fail-z")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all("$root/src")?
+        put("$root/src/document.json", SMALL)?
+        let b = quire.doc.load("$root/src")?
         std.sys.Fs.make_dir_all("$root/dir.quirez")?
         put("$root/dir.quirez/keep", "x")?
         assert !save_error(b, "$root/dir.quirez").is_empty()
         assert get("$root/dir.quirez/keep") == "x"
+    }
+}
+
+test "a source that has vanished never becomes a copy without its images" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-gone")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        make_input("$root/in.quire")?
+        quire.doc.save(quire.doc.load("$root/in.quire")?, "$root/one.quirez")?
+        let z = quire.doc.load("$root/one.quirez")?
+        std.sys.Fs.rename("$root/one.quirez", "$root/moved.quirez")?
+        std.sys.Fs.make_dir_all("$root/later.quire")?
+        if save_error(z, "$root/later.quire").is_empty() {
+            assert get("$root/later.quire/$NOTES") == "keep me"
+        }
     }
 }

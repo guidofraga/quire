@@ -1,0 +1,204 @@
+/// The name at the caret in linear math, what it can mean, and the `\` list (port of
+/// app/src/names.ts and the pure part of symbols.ts).
+namespace quire.mathedit
+
+/// A name in linear math: `[from, to)` (in characters) covers it with its `'` or `#`.
+pub struct NameSpan {
+    from: u64
+    to: u64
+    name: str
+    /// `'` (always the unit), `#` (always the constant) or "".
+    marker: str
+    /// The part before the caret.
+    typed: str
+}
+
+priv fn letter(c: str) -> bool {
+    let ch = one_char(c)
+    ch != 0 && std.text.is_alphabetic(ch)
+}
+
+priv fn number_char(c: str) -> bool {
+    let ch = one_char(c)
+    ch != 0 && std.text.is_alphanumeric(ch) && !std.text.is_alphabetic(ch)
+}
+
+priv fn name_char(c: str) -> bool {
+    letter(c) || number_char(c) || c == "_" || c == "." || c == "°"
+}
+
+priv fn cut(cs: Vec<str>, from: u64, to: u64) -> str {
+    let out: str = ""
+    for k in from..to { out.push(cs[k]) }
+    out
+}
+
+/// The name the caret (a character index) is in or right after, if any.
+pub fn name_span(text: str, caret: u64) -> Option<NameSpan> {
+    let cs = chars_of(text)
+    let a = std.num.min(caret, cs.len())
+    let b = a
+    while a > 0 && name_char(cs[a - 1]) { a -= 1 }
+    while b < cs.len() && name_char(cs[b]) { b += 1 }
+    // a number in front is not part of the name: `2T`, `1.5m`
+    let s = a
+    while s < b && (number_char(cs[s]) || cs[s] == ".") { s += 1 }
+    if s >= b || !(letter(cs[s]) || cs[s] == "°") || caret < s { return .None }
+    let e = b
+    while e > s && cs[e - 1] == "." { e -= 1 }
+    let marker: str = if s == a && s > 0 && (cs[s - 1] == "'" || cs[s - 1] == "#") { cs[s - 1].clone() } else { "" }
+    let from = if marker.len() > 0 { s - 1 } else { s }
+    .Some(NameSpan { from: from, to: e, name: cut(cs, s, e), marker: marker, typed: cut(cs, s, std.num.min(caret, e)) })
+}
+
+priv fn blank(c: str) -> bool { c.trim().len() == 0 }
+
+/// From `i`: blanks, then units each followed by `*`, `/` or `·`, up to the end.
+priv fn units_to_end(cs: Vec<str>, i: u64) -> bool {
+    let k = i
+    while k < cs.len() && blank(cs[k]) { k += 1 }
+    loop {
+        if k == cs.len() { return true }
+        if cs[k] == "'" { k += 1 }
+        if k >= cs.len() || !(letter(cs[k]) || cs[k] == "°") { return false }
+        while k < cs.len() && name_char(cs[k]) { k += 1 }
+        if k + 1 < cs.len() && cs[k] == "^" && number_char(cs[k + 1]) {
+            k += 1
+            while k < cs.len() && number_char(cs[k]) { k += 1 }
+        }
+        while k < cs.len() && blank(cs[k]) { k += 1 }
+        if k >= cs.len() || !(cs[k] == "*" || cs[k] == "/" || cs[k] == "·") { return false }
+        k += 1
+        while k < cs.len() && blank(cs[k]) { k += 1 }
+    }
+    false
+}
+
+/// Whether a unit goes at character `from`: right after a number, or after a unit that follows one.
+pub fn unit_position(text: str, from: u64) -> bool {
+    let all = chars_of(text)
+    let cs: Vec<str> = []
+    for k in 0..std.num.min(from, all.len()) { cs.push(all[k].clone()) }
+    for i in 0..cs.len() {
+        if !number_char(cs[i]) { continue }
+        if i > 0 && (letter(cs[i - 1]) || number_char(cs[i - 1]) || cs[i - 1] == "_" || cs[i - 1] == ".") { continue }
+        let k = i
+        while k < cs.len() && number_char(cs[k]) { k += 1 }
+        if k < cs.len() && cs[k] == "." {
+            k += 1
+            while k < cs.len() && number_char(cs[k]) { k += 1 }
+        }
+        if units_to_end(cs, k) { return true }
+        if k < cs.len() && (cs[k] == "e" || cs[k] == "E") {
+            let j = k + 1
+            if j < cs.len() && (cs[j] == "+" || cs[j] == "-") { j += 1 }
+            if j < cs.len() && number_char(cs[j]) {
+                while j < cs.len() && number_char(cs[j]) { j += 1 }
+                if units_to_end(cs, j) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// One meaning of a name: `kind` is "variable", "function", "unit" or "constant".
+pub struct Meaning { name: str, kind: str, insert: str }
+
+priv fn first_of(entries: Vec<Meaning>, name: str, kind: str, alt: str, mut out: Vec<Meaning>) {
+    for c in entries {
+        if c.name == name && (c.kind == kind || c.kind == alt) {
+            out.push(c.clone())
+            return
+        }
+    }
+}
+
+/// The meanings of `name` in the order ⌥Enter visits them: yours, the unit, the constant.
+pub fn cycle_order(entries: Vec<Meaning>, name: str) -> Vec<Meaning> {
+    let out: Vec<Meaning> = []
+    first_of(entries, name, "variable", "function", mut out)
+    first_of(entries, name, "unit", "unit", mut out)
+    first_of(entries, name, "constant", "constant", mut out)
+    out
+}
+
+priv fn index_of_kind(order: Vec<Meaning>, kind: str) -> Option<u64> {
+    for k in 0..order.len() {
+        if order[k].kind == kind { return .Some(k) }
+    }
+    .None
+}
+
+/// Which of `order` the name means as written; None when none does.
+pub fn current_meaning(order: Vec<Meaning>, span: NameSpan, text: str) -> Option<u64> {
+    let cs = chars_of(text)
+    let written = cut(cs, span.from, span.to)
+    for k in 0..order.len() {
+        if order[k].insert == written { return .Some(k) }
+    }
+    if span.marker == "'" { return index_of_kind(order, "unit") }
+    if span.marker == "#" { return index_of_kind(order, "constant") }
+    for k in 0..order.len() {
+        if order[k].kind == "variable" || order[k].kind == "function" { return .Some(k) }
+    }
+    let j = span.from
+    while j > 0 && blank(cs[j - 1]) { j -= 1 }
+    let after_number = j > 0 && (number_char(cs[j - 1]) || cs[j - 1] == ".")
+    let preferred = if after_number { "unit" } else { "constant" }
+    let other = if after_number { "constant" } else { "unit" }
+    match index_of_kind(order, preferred) {
+        .Some(k) => .Some(k),
+        .None => index_of_kind(order, other),
+    }
+}
+
+/// `query` loosely in `text`: its letters in order, any case (ASCII).
+pub fn loosely_in(query: str, text: str) -> bool {
+    let hay = chars_of(lower(text))
+    let at: u64 = 0
+    for c in chars_of(lower(query)) {
+        while at < hay.len() && hay[at] != c { at += 1 }
+        if at >= hay.len() { return false }
+        at += 1
+    }
+    true
+}
+
+priv fn lower(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        std.text.push_scalar(mut out, if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    out
+}
+
+/// Symbols and structures starting with `prefix` (math `\` commands first): the exact one,
+/// then shorter names; at most `limit` besides the commands.
+pub fn completions(prefix: str, limit: u64) -> Vec<Sym> {
+    let low = lower(prefix)
+    let out: Vec<Sym> = []
+    for name in ["text", "plot", "table"] {
+        if name.starts_with(low) {
+            out.push(Sym { category: "command", name: name.clone(), insert: "", label: math_command(name), text_only: false })
+        }
+    }
+    let found: Vec<Sym> = []
+    let loose: Vec<Sym> = []
+    for s in symbol_table() {
+        if s.name.starts_with(prefix) { found.push(s.clone()) }
+        else if lower(s.name).starts_with(low) { loose.push(s.clone()) }
+    }
+    for s in loose { found.push(s.clone()) }
+    let ordered: Vec<Sym> = []
+    for s in found {
+        if s.name == prefix { ordered.push(s.clone()) }
+    }
+    // stable: shortest names first
+    for n in 1u64..32 {
+        for s in found {
+            if s.name != prefix && s.name.len() == n { ordered.push(s.clone()) }
+        }
+    }
+    for k in 0..std.num.min(limit, ordered.len()) { out.push(ordered[k].clone()) }
+    out
+}
