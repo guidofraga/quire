@@ -124,12 +124,10 @@ def table(s):
 def note(s):
     p = s.write_doc("m.quire", [drive.math(1, "a := 1")])
     s.start(p)
-    s.click(*s.region_at(0, 1))
-    s.key("Escape")
-    s.key("k", ctrl=True)
-    s.click(*drive.PALETTE_FIELD)
-    s.type("add note")
-    s.key("Return")
+    x, y = s.region_at(0, 1)
+    s.click(x, y, button=3)
+    s.shot("menu")
+    s.click(170, 483)  # "Add Note…" in the region's menu
     s.shot("box")
     s.type(TEXT)
     s.key("Return")

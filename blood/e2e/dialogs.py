@@ -210,6 +210,7 @@ def dialog_system_language(s):
         settings()
         s.shot("system")
         portuguese = title(s)
+        choice = crop(s, 430, 176, 830, 196)
         choose(ENGLISH_ROW)
         english = title(s)
         check(english != portuguese, "a Portuguese system gave the English title")
@@ -222,6 +223,7 @@ def dialog_system_language(s):
         s.start(p)
         settings()
         check(title(s) == portuguese, "System was not kept across a restart")
+        check(crop(s, 430, 176, 830, 196) == choice, "the choice is no longer System")
     finally:
         for k, v in was.items():
             os.environ.pop(k, None)

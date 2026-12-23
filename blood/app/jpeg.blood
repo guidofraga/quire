@@ -1,0 +1,388 @@
+/// A JPEG decoder (baseline and progressive Huffman, grey or three components) for pictures that
+/// may come from anyone: bounded in pixels and scans, `.None` for anything damaged.
+namespace quire.app
+
+priv struct Huff { top: Vec<i64> = [], base: Vec<i64> = [], syms: Vec<u8> = [] }
+
+priv struct Comp { id: u8, h: u64, v: u64, q: u64, wide: u64, high: u64, across: u64, coef: Vec<i32>, pred: i32 = 0, dc: u64 = 0, ac: u64 = 0 }
+
+priv struct Bits { at: u64, acc: u32 = 0, left: u32 = 0 }
+
+priv const ZIGZAG: [u8; 64] = [0u8, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63]
+
+/// The next bit of a scan; zeros once a marker or the end is reached.
+priv fn bit(d: [u8], mut b: Bits) -> u32 {
+    if b.left == 0 {
+        let byte = 0u32
+        if b.at < d.len() {
+            if d[b.at] != 0xFF {
+                byte = d[b.at].to_u32()
+                b.at += 1
+            } else if b.at + 1 < d.len() && d[b.at + 1] == 0 {
+                byte = 255u32
+                b.at += 2
+            }
+        }
+        b.acc = byte
+        b.left = 8u32
+    }
+    b.left -= 1
+    (b.acc >> b.left) & 1u32
+}
+
+priv fn receive(d: [u8], mut b: Bits, n: u32) -> i32 {
+    let v = 0i32
+    for _ in 0..n { v = v * 2 + bit(d, mut b).to_i32() }
+    v
+}
+
+priv fn extend(v: i32, n: u32) -> i32 {
+    if n == 0 { return 0i32 }
+    let half = 1i32
+    for _ in 1..n { half *= 2 }
+    if v < half { v - half * 2 + 1 } else { v }
+}
+
+priv fn symbol(d: [u8], mut b: Bits, t: Huff) -> Option<u32> {
+    if t.top.len() < 17 { return .None }
+    let code = 0i64
+    for n in 1..17u64 {
+        code = code * 2 + bit(d, mut b).to_i64()
+        if code < t.top[n] {
+            let i = code + t.base[n]
+            if i < 0 || i.to_u64() >= t.syms.len() { return .None }
+            return .Some(t.syms[i.to_u64()].to_u32())
+        }
+    }
+    .None
+}
+
+priv fn table(counts: [u8], syms: [u8]) -> Huff {
+    let t = Huff {}
+    t.top.push(0i64)
+    t.base.push(0i64)
+    let code = 0i64
+    let index = 0i64
+    for n in 0..16u64 {
+        let count = counts[n].to_i64()
+        t.base.push(index - code)
+        t.top.push(code + count)
+        index += count
+        code = (code + count) * 2
+    }
+    for s in syms { t.syms.push(s) }
+    t
+}
+
+/// One more bit of an already known coefficient (progressive refinement).
+priv fn refine(d: [u8], mut b: Bits, c: i32, p1: i32) -> i32 {
+    if bit(d, mut b) == 1 {
+        let size = if c < 0 { -c } else { c }
+        if (size / p1) % 2 == 0 { return if c > 0 { c + p1 } else { c - p1 } }
+    }
+    c
+}
+
+priv struct Scan { ss: u64, se: u64, ah: u32, al: u32, progressive: bool, eobrun: i32 = 0 }
+
+/// One block of one scan into `coef` at `from`.
+priv fn block(d: [u8], mut b: Bits, mut scan: Scan, mut c: Comp, from: u64, dc: Huff, ac: Huff) -> bool {
+    let scale = 1i32
+    for _ in 0..scan.al { scale *= 2 }
+    if scan.ss == 0 {
+        if scan.ah == 0 {
+            let .Some(n) = symbol(d, mut b, dc) else { return false }
+            if n > 15 { return false }
+            let next = c.pred + extend(receive(d, mut b, n), n)
+            if next > 65535 || next < -65535 { return false }
+            c.pred = next
+            c.coef[from] = next * scale
+        } else if bit(d, mut b) == 1 {
+            c.coef[from] += scale
+        }
+        if scan.progressive { return true }
+    }
+    let k = if scan.ss == 0 { 1u64 } else { scan.ss }
+    if scan.ah == 0 {
+        if scan.eobrun > 0 {
+            scan.eobrun -= 1
+            return true
+        }
+        while k <= scan.se {
+            let .Some(rs) = symbol(d, mut b, ac) else { return false }
+            let run = rs / 16
+            let n = rs % 16
+            if n == 0 {
+                if run == 15 {
+                    k += 16
+                    continue
+                }
+                if scan.progressive {
+                    let more = 1i32
+                    for _ in 0..run { more *= 2 }
+                    scan.eobrun = more + receive(d, mut b, run) - 1
+                }
+                return true
+            }
+            k += run.to_u64()
+            if k > 63 { return false }
+            c.coef[from + ZIGZAG[k].to_u64()] = extend(receive(d, mut b, n), n) * scale
+            k += 1
+        }
+        return true
+    }
+    if scan.eobrun == 0 {
+        while k <= scan.se {
+            let .Some(rs) = symbol(d, mut b, ac) else { return false }
+            let run = rs / 16
+            let fresh = 0i32
+            if rs % 16 == 0 {
+                if run < 15 {
+                    let more = 1i32
+                    for _ in 0..run { more *= 2 }
+                    scan.eobrun = more + receive(d, mut b, run)
+                    break
+                }
+            } else {
+                fresh = if bit(d, mut b) == 1 { scale } else { -scale }
+            }
+            while k <= scan.se {
+                let at = from + ZIGZAG[k].to_u64()
+                if c.coef[at] != 0 {
+                    c.coef[at] = refine(d, mut b, c.coef[at], scale)
+                } else if run == 0 {
+                    break
+                } else {
+                    run -= 1
+                }
+                k += 1
+            }
+            if fresh != 0 && k <= scan.se { c.coef[from + ZIGZAG[k].to_u64()] = fresh }
+            k += 1
+        }
+    }
+    if scan.eobrun > 0 {
+        while k <= scan.se {
+            let at = from + ZIGZAG[k].to_u64()
+            if c.coef[at] != 0 { c.coef[at] = refine(d, mut b, c.coef[at], scale) }
+            k += 1
+        }
+        scan.eobrun -= 1
+    }
+    true
+}
+
+priv fn be16(d: [u8], at: u64) -> u64 { d[at].to_u64() * 256 + d[at + 1].to_u64() }
+
+/// The samples of one component: dequantised and transformed back, `across * 8` wide.
+priv fn samples(c: Comp, quant: Vec<u16>, cosine: Vec<f64>) -> Vec<u8> {
+    let stride = c.across * 8
+    let rows = c.coef.len() / 64 / c.across
+    let out: Vec<u8> = []
+    for _ in 0..rows * 8 * stride { out.push(0u8) }
+    let freq: Vec<f64> = []
+    let half: Vec<f64> = []
+    for _ in 0..64 {
+        freq.push(0.0)
+        half.push(0.0)
+    }
+    for by in 0..rows {
+        for bx in 0..c.across {
+            let from = (by * c.across + bx) * 64
+            for i in 0..64u64 { freq[i] = c.coef[from + i].to_f64() }
+            for k in 0..64u64 { freq[ZIGZAG[k].to_u64()] *= quant[c.q * 64 + k].to_f64() }
+            for y in 0..8u64 {
+                for x in 0..8u64 {
+                    let sum = 0.0
+                    for u in 0..8u64 { sum += freq[y * 8 + u] * cosine[x * 8 + u] }
+                    half[y * 8 + x] = sum
+                }
+            }
+            for y in 0..8u64 {
+                for x in 0..8u64 {
+                    let sum = 0.0
+                    for v in 0..8u64 { sum += half[v * 8 + x] * cosine[y * 8 + v] }
+                    let level = std.f64.min(std.f64.max(sum + 128.5, 0.0), 255.0)
+                    out[(by * 8 + y) * stride + bx * 8 + x] = level.to_u64().to_u8()
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn clamp8(v: i64) -> u8 {
+    if v < 0 { 0u8 } else if v > 255 { 255u8 } else { v.to_u8() }
+}
+
+pub fn decode_jpeg(d: [u8]) -> Option<Bitmap> {
+    if d.len() < 4 || d[0] != 0xFF || d[1] != 0xD8 { return .None }
+    let quant: Vec<u16> = []
+    for _ in 0..256 { quant.push(1u16) }
+    let huff: Vec<Huff> = []
+    for _ in 0..8 { huff.push(Huff {}) }
+    let comps: Vec<Comp> = []
+    let w: u64 = 0
+    let h: u64 = 0
+    let hmax: u64 = 1
+    let vmax: u64 = 1
+    let restart: u64 = 0
+    let progressive = false
+    let scans: u64 = 0
+    let at: u64 = 2
+    while at + 1 < d.len() {
+        if d[at] != 0xFF {
+            at += 1
+            continue
+        }
+        let marker = d[at + 1]
+        if marker == 0xD9 { break }
+        if marker == 0xFF {
+            at += 1
+            continue
+        }
+        if marker == 0x00 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8) {
+            at += 2
+            continue
+        }
+        if at + 4 > d.len() { return .None }
+        let len = be16(d, at + 2)
+        if len < 2 || at + 2 + len > d.len() { return .None }
+        let p = at + 4
+        let end = at + 2 + len
+        at = end
+        if marker == 0xDB {
+            while p < end {
+                let wide = d[p] / 16 != 0
+                let id = (d[p] % 16).to_u64()
+                let size: u64 = if wide { 128 } else { 64 }
+                if id > 3 || p + 1 + size > end { return .None }
+                for k in 0..64u64 {
+                    quant[id * 64 + k] = if wide { be16(d, p + 1 + k * 2).to_u16() } else { d[p + 1 + k].to_u16() }
+                }
+                p += 1 + size
+            }
+        } else if marker == 0xC4 {
+            while p < end {
+                if p + 17 > end { return .None }
+                let class = (d[p] / 16).to_u64()
+                let id = (d[p] % 16).to_u64()
+                let total: u64 = 0
+                for i in 0..16u64 { total += d[p + 1 + i].to_u64() }
+                if class > 1 || id > 3 || total > 256 || p + 17 + total > end { return .None }
+                huff[class * 4 + id] = table(d[p + 1..p + 17], d[p + 17..p + 17 + total])
+                p += 17 + total
+            }
+        } else if marker == 0xDD {
+            if len < 4 { return .None }
+            restart = be16(d, p)
+        } else if marker == 0xC0 || marker == 0xC1 || marker == 0xC2 {
+            if comps.len() > 0 || len < 8 || d[p] != 8 { return .None }
+            progressive = marker == 0xC2
+            h = be16(d, p + 1)
+            w = be16(d, p + 3)
+            let n = d[p + 5].to_u64()
+            if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 8_000_000 || (n != 1 && n != 3) || len < 8 + n * 3 { return .None }
+            for i in 0..n {
+                let ch = (d[p + 7 + i * 3] / 16).to_u64()
+                let cv = (d[p + 7 + i * 3] % 16).to_u64()
+                let q = d[p + 8 + i * 3].to_u64()
+                if ch == 0 || ch > 4 || cv == 0 || cv > 4 || q > 3 { return .None }
+                if ch > hmax { hmax = ch }
+                if cv > vmax { vmax = cv }
+                comps.push(Comp { id: d[p + 6 + i * 3], h: ch, v: cv, q, wide: 0, high: 0, across: 0, coef: [] })
+            }
+            let mx = (w + 8 * hmax - 1) / (8 * hmax)
+            let my = (h + 8 * vmax - 1) / (8 * vmax)
+            for i in 0..comps.len() {
+                comps[i].wide = (w * comps[i].h + hmax - 1) / hmax
+                comps[i].high = (h * comps[i].v + vmax - 1) / vmax
+                comps[i].across = mx * comps[i].h
+                for _ in 0..mx * comps[i].h * my * comps[i].v * 64 { comps[i].coef.push(0i32) }
+            }
+        } else if marker >= 0xC3 && marker <= 0xCF && marker != 0xC8 {
+            return .None
+        } else if marker == 0xDA {
+            scans += 1
+            if scans > 64 || comps.len() == 0 { return .None }
+            let ns = d[p].to_u64()
+            if ns == 0 || ns > comps.len() || len < 6 + ns * 2 { return .None }
+            let chosen: Vec<u64> = []
+            for i in 0..ns {
+                let id = d[p + 1 + i * 2]
+                let found = false
+                for c in 0..comps.len() {
+                    if comps[c].id == id {
+                        comps[c].dc = (d[p + 2 + i * 2] / 16).to_u64()
+                        comps[c].ac = (d[p + 2 + i * 2] % 16).to_u64()
+                        comps[c].pred = 0i32
+                        if comps[c].dc > 3 || comps[c].ac > 3 { return .None }
+                        chosen.push(c)
+                        found = true
+                        break
+                    }
+                }
+                if !found { return .None }
+            }
+            let tail = p + 1 + ns * 2
+            let scan = Scan { ss: d[tail].to_u64(), se: d[tail + 1].to_u64(), ah: (d[tail + 2] / 16).to_u32(), al: (d[tail + 2] % 16).to_u32(), progressive }
+            if scan.ss > 63 || scan.se > 63 || scan.ss > scan.se || scan.al > 13 { return .None }
+            let b = Bits { at: end }
+            let single = ns == 1
+            let first = chosen[0]
+            let mx = if single { (comps[first].wide + 7) / 8 } else { comps[first].across / comps[first].h }
+            let my = if single { (comps[first].high + 7) / 8 } else { (h + 8 * vmax - 1) / (8 * vmax) }
+            for n in 0..mx * my {
+                if restart > 0 && n > 0 && n % restart == 0 {
+                    b.left = 0u32
+                    if b.at + 1 < d.len() && d[b.at] == 0xFF && d[b.at + 1] >= 0xD0 && d[b.at + 1] <= 0xD7 { b.at += 2 }
+                    for c in chosen { comps[c].pred = 0i32 }
+                    scan.eobrun = 0i32
+                }
+                for c in chosen {
+                    let ch = if single { 1u64 } else { comps[c].h }
+                    let cv = if single { 1u64 } else { comps[c].v }
+                    let dc = comps[c].dc
+                    let ac = comps[c].ac + 4
+                    for y in 0..cv {
+                        for x in 0..ch {
+                            let from = (((n / mx) * cv + y) * comps[c].across + (n % mx) * ch + x) * 64
+                            if !block(d, mut b, mut scan, mut comps[c], from, huff[dc], huff[ac]) { return .None }
+                        }
+                    }
+                }
+            }
+            at = b.at
+        }
+    }
+    if scans == 0 { return .None }
+    let cosine: Vec<f64> = []
+    for x in 0..8u64 {
+        for u in 0..8u64 {
+            let norm = if u == 0 { 0.35355339059327373 } else { 0.5 }
+            cosine.push(norm * std.f64.cos((2 * x + 1).to_f64() * u.to_f64() * 0.19634954084936207))
+        }
+    }
+    let planes: Vec<Vec<u8>> = []
+    for i in 0..comps.len() { planes.push(samples(comps[i], quant, cosine)) }
+    let rgba: Vec<u8> = []
+    for y in 0..h {
+        for x in 0..w {
+            let l: i64 = planes[0][(y * comps[0].v / vmax) * comps[0].across * 8 + x * comps[0].h / hmax].to_i64()
+            if comps.len() == 1 {
+                let g = clamp8(l)
+                rgba.push(g)
+                rgba.push(g)
+                rgba.push(g)
+            } else {
+                let cb = planes[1][(y * comps[1].v / vmax) * comps[1].across * 8 + x * comps[1].h / hmax].to_i64() - 128
+                let cr = planes[2][(y * comps[2].v / vmax) * comps[2].across * 8 + x * comps[2].h / hmax].to_i64() - 128
+                rgba.push(clamp8(l + (91881 * cr + 32768) / 65536))
+                rgba.push(clamp8(l - (22554 * cb + 46802 * cr - 32768) / 65536))
+                rgba.push(clamp8(l + (116130 * cb + 32768) / 65536))
+            }
+            rgba.push(255u8)
+        }
+    }
+    .Some(Bitmap { w, h, rgba })
+}
