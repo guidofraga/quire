@@ -261,6 +261,8 @@ fn regions_are_shown_and_changed_by_id() {
     for args in [
         &["set", doc.path(), "nope", "x"][..],
         &["insert", doc.path(), "--after"],
+        &["insert", doc.path(), "--mth", "x"],
+        &["insert", doc.path(), "--mth"],
         &["set", doc.path(), "r0", ""],
     ] {
         assert_eq!(quire(args).0, 2, "{args:?}");
