@@ -98,6 +98,7 @@ fn tone_ink(tone: u8, ink: ui.Color) -> ui.Color {
     // a check's verdict, as the original colours it
     if tone == 4u8 { return ui.Color.from_rgb(if ink.r > 0.3 { 0x5ccf80 } else { 0x1a7f37 }, 1.0) }
     if tone == 5u8 { return ui.Color.from_rgb(if ink.r > 0.3 { 0xff7b72 } else { 0xc62828 }, 1.0) }
+    if tone == CONST_TONE { return ui.Color.from_rgb(if ink.r > 0.3 { 0xc4a5ff } else { 0x7c3aed }, 1.0) }
     if tone != UNIT_TONE { return ink }
     ui.Color.from_rgb(if ink.r > 0.3 { 0x82b4ff } else { 0x1d5fa8 }, 1.0)
 }

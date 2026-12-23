@@ -1,8 +1,11 @@
 /// The 3D view: everything is triangles, painted back to front.
 namespace quire.app.plot_view
 
-/// Most faces one plot draws; the window holds 4096 triangles.
-const MAX_FACES: u64 = 480
+/// Most faces one plot draws; the window holds 32 768 triangles, ten to a face with its edges.
+const MAX_FACES: u64 = 1600
+
+/// The camera distance at which the drawing is at its standard size.
+const DEFAULT_DISTANCE: f64 = 3.0
 
 @derive(Copy)
 struct Box3 { x: Span, y: Span, z: Span }
@@ -21,17 +24,24 @@ fn corner(k: u64) -> Vec3 {
     Vec3 { x: if k % 2 == 0 { -1.0 } else { 1.0 }, y: if (k / 2) % 2 == 0 { -1.0 } else { 1.0 }, z: if k < 4 { -1.0 } else { 1.0 } }
 }
 
-/// The view that fits the whole cube into `width` by `height`, leaving a margin for the labels.
-fn fit(cam: Camera, width: f64, height: f64) -> View3 {
-    let w: f64 = 0.001
-    let h: f64 = 0.001
-    for k in 0..8u64 {
-        let q = project(corner(k), cam)
-        w = std.f64.max(w, std.f64.abs(q.x))
-        h = std.f64.max(h, std.f64.abs(q.y))
-    }
-    let scale = std.f64.max(1.0, std.f64.min((width / 2.0 - 46.0) / w, (height / 2.0 - 34.0) / h))
-    View3 { cam, cx: width / 2.0, cy: height / 2.0, scale }
+/// The original's view: the cube −1…1 in the smaller side over 3.4, a little below the middle.
+fn fit(cam: Camera, width: f64, height: f64, zoom: f64) -> View3 {
+    View3 { cam, cx: width / 2.0, cy: height / 2.0 + 8.0, scale: std.f64.min(width, height) / 3.4 * zoom }
+}
+
+/// A label kept whole inside the drawing, and the box it takes.
+@derive(Copy)
+struct Lab { x: f64, y: f64, x0: f64, x1: f64, y0: f64, y1: f64 }
+
+fn lab_at(text: str, size: f32, x: f64, y: f64, width: f64, height: f64) -> Lab {
+    let half = sans_width(text, size).to_f64() / 2.0
+    let px = std.f64.min(std.f64.max(x, half + 2.0), width - half - 2.0)
+    let py = std.f64.min(std.f64.max(y, 11.0), height - 4.0)
+    Lab { x: px, y: py, x0: px - half, x1: px + half, y0: py - 9.0, y1: py + 3.0 }
+}
+
+fn touch(p: Lab, q: Lab, gap: f64) -> bool {
+    p.x0 < q.x1 + gap && q.x0 < p.x1 + gap && p.y0 < q.y1 + gap && q.y0 < p.y1 + gap
 }
 
 fn solid(mut t: Vec<ui.engine.TriInst>, a: Vec3, b: Vec3, c: Vec3, ink: ui.Color) {
@@ -69,13 +79,14 @@ fn patches(p: quire.eval.plot.PlotOutcome, box: Box3, view: View3) -> Vec<Patch>
     for s in p.series {
         if s.cols <= 1 || s.error is .Some(_) { continue }
         let step = step_for(s.cols, s.zs.len(), MAX_FACES / std.num.max<u64>(surfaces, 1))
+        let own = bounds(s.zs)
         for f in faces(s.xs, s.ys, s.zs, s.cols, step) {
             let a = view.at(cube_point(f.a, box))
             let b = view.at(cube_point(f.b, box))
             let c = view.at(cube_point(f.c, box))
             let d = view.at(cube_point(f.d, box))
             let mean = (f.a.z + f.b.z + f.c.z + f.d.z) / 4.0
-            let (r, g, bl) = heat((mean - box.z.lo) / (box.z.hi - box.z.lo))
+            let (r, g, bl) = heat((mean - own.lo) / (own.hi - own.lo))
             out.push(Patch { a, b, c, d, depth: (a.z + b.z + c.z + d.z) / 4.0, ink: ui.Color.srgb(r, g, bl, 1.0) })
         }
     }
@@ -90,40 +101,36 @@ fn draw_3d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
     let ys = values(p, 1u8)
     let zs = values(p, 2u8)
     let box = Box3 { x: bounds(xs), y: bounds(ys), z: bounds(zs) }
-    let view = fit(labels.camera, width.to_f64(), height.to_f64())
+    let wide = width.to_f64()
+    let high = height.to_f64()
+    let view = fit(labels.camera, wide, high, DEFAULT_DISTANCE / labels.camera.distance)
     let tris: Vec<ui.engine.TriInst> = []
-    // the floor's grid and the box, behind everything
-    if p.grid {
-        for t in ticks3(box.x.lo, box.x.hi, 4) {
-            let u = normalize(t, box.x)
-            segment(mut tris, view.at(Vec3 { x: u, y: -1.0, z: -1.0 }), view.at(Vec3 { x: u, y: 1.0, z: -1.0 }), 1.0, theme.grid)
-        }
-        for t in ticks3(box.y.lo, box.y.hi, 4) {
-            let u = normalize(t, box.y)
-            segment(mut tris, view.at(Vec3 { x: -1.0, y: u, z: -1.0 }), view.at(Vec3 { x: 1.0, y: u, z: -1.0 }), 1.0, theme.grid)
+    // the box's twelve edges, faint, behind everything
+    let box_ink = ui.Color.from_rgb(0xd9d8d4, 1.0)
+    for i in 0..8u64 {
+        for bit in [1u64, 2, 4] {
+            if (i / bit) % 2 == 0 { segment(mut tris, view.at(corner(i)), view.at(corner(i + bit)), 1.0, box_ink) }
         }
     }
-    if p.axes {
-        for i in 0..8u64 {
-            for bit in [1u64, 2, 4] {
-                if (i / bit) % 2 == 0 { segment(mut tris, view.at(corner(i)), view.at(corner(i + bit)), 1.0, theme.grid) }
-            }
-        }
-    }
-    let edge = ui.Color.from_rgb(0x282828, 0.35)
+    let edge = ui.Color.from_rgb(0x282828, 0.28)
     for q in patches(p, box, view) {
         quad(mut tris, q.a, q.b, q.c, q.d, q.ink)
-        segment(mut tris, q.a, q.b, 0.6, edge)
-        segment(mut tris, q.a, q.d, 0.6, edge)
+        segment(mut tris, q.a, q.b, 0.5, edge)
+        segment(mut tris, q.b, q.c, 0.5, edge)
+        segment(mut tris, q.c, q.d, 0.5, edge)
+        segment(mut tris, q.d, q.a, 0.5, edge)
     }
     for k in 0..p.series.len() {
         if p.series[k].cols > 1 || p.series[k].error is .Some(_) { continue }
         curve_tris(mut tris, p.series[k].xs, p.series[k].ys, p.series[k].zs, p.series[k].connect, box, view, series_color(p, k))
     }
+    v.tris(tris.view_of())
     let i: u64 = 0
-    let muted = text_style(mut v, theme.muted, SIZE)
-    let ink = text_style(mut v, theme.ink, SIZE)
+    let ink = text_style(mut v, ui.Color.from_rgb(0x52514e, 1.0), 10.0)
+    let title_ink = text_style(mut v, ui.Color.from_rgb(0x52514e, 1.0), 11.0)
     if p.axes {
+        // tick numbers are placed first, then each title beyond them
+        let taken: Vec<Lab> = []
         for axis in 0..3u8 {
             let base = label_edge(axis, view)
             let span = match axis { 0u8 => box.x, 1u8 => box.y, _ => box.z }
@@ -131,19 +138,36 @@ fn draw_3d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
             for value in t {
                 let u = normalize(value, span)
                 if u < -1.001 || u > 1.001 { continue }
-                let at = view.at(along(base, axis, u))
-                segment(mut tris, at, outward(at, view, 4.0), 1.0, theme.axis)
-                let to = outward(at, view, 15.0)
-                label(mut v, i, number(value, step_of(t), labels.group_digits), to.x.to_f32(), to.y.to_f32() + 0.33 * SIZE, 1u8, SIZE, muted)
+                let to = outward_by(view.at(along(base, axis, u)), view, 14.0, 12.0)
+                let text = number(value, step_of(t), labels.group_digits)
+                let at = lab_at(text, 10.0, to.x, to.y + 3.0, wide, high)
+                let free = true
+                for o in taken { if touch(at, o, 1.0) { free = false } }
+                if !free { continue }
+                label(mut v, i, text, at.x.to_f32(), at.y.to_f32(), 1u8, 10.0, ink)
+                taken.push(at)
                 i += 1
             }
+        }
+        for axis in 0..3u8 {
+            let base = label_edge(axis, view)
             let title = axis_title(match axis { 0u8 => named(p.view.x_label, if labels.x.len() > 0 { labels.x } else { "x" }), 1u8 => named(p.view.y_label, if labels.y.len() > 0 { labels.y } else { "y" }), _ => named(p.view.z_label, if labels.z.len() > 0 { labels.z } else { "z" }) }, match axis { 0u8 => p.x_unit, 1u8 => p.y_unit, _ => p.z_unit })
-            let mid = outward(view.at(along(base, axis, 0.0)), view, 38.0)
-            label(mut v, i, title, mid.x.to_f32(), mid.y.to_f32() + 0.33 * SIZE, 1u8, SIZE, ink)
+            let mid = view.at(along(base, axis, 0.0))
+            // out from the axis in steps until the title is clear of every number and title
+            let out = outward_by(mid, view, 30.0, 26.0)
+            let at = lab_at(title, 11.0, out.x, out.y + 4.0, wide, high)
+            for k in 1..15u64 {
+                let free = true
+                for o in taken { if touch(at, o, 3.0) { free = false } }
+                if free { break }
+                let further = outward_by(mid, view, 30.0 + k.to_f64() * 5.0, 26.0 + k.to_f64() * 5.0)
+                at = lab_at(title, 11.0, further.x, further.y + 4.0, wide, high)
+            }
+            label(mut v, i, title, at.x.to_f32(), at.y.to_f32(), 1u8, 11.0, title_ink)
+            taken.push(at)
             i += 1
         }
     }
-    v.tris(tris.view_of())
     i
 }
 
@@ -175,12 +199,12 @@ fn label_edge(axis: u8, view: View3) -> Vec3 {
     best
 }
 
-/// A screen point pushed `by` points away from the middle of the area.
-fn outward(p: Vec3, view: View3, by: f64) -> Vec3 {
+/// A screen point pushed away from the middle of the drawing, `bx` across and `by` down.
+fn outward_by(p: Vec3, view: View3, bx: f64, by: f64) -> Vec3 {
     let dx = p.x - view.cx
-    let dy = p.y - view.cy
+    let dy = p.y - (view.cy - 8.0)
     let len = std.f64.max(std.f64.hypot(dx, dy), 0.001)
-    Vec3 { x: p.x + dx / len * by, y: p.y + dy / len * by, z: p.z }
+    Vec3 { x: p.x + dx / len * bx, y: p.y + dy / len * by, z: p.z }
 }
 
 fn curve_tris(mut t: Vec<ui.engine.TriInst>, xs: Vec<f64>, ys: Vec<f64>, zs: Vec<f64>, connect: bool, box: Box3, view: View3, ink: ui.Color) {

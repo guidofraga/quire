@@ -10,7 +10,7 @@ pub struct Vec3 { x: f64, y: f64, z: f64 }
 
 /// Turn around the vertical axis and tilt above the horizontal, in degrees.
 @derive(Copy)
-pub struct Camera { azimuth: f64 = -50.0, elevation: f64 = 25.0 }
+pub struct Camera { azimuth: f64 = -50.0, elevation: f64 = 25.0, distance: f64 = 3.0 }
 
 /// Round steps (1, 2 or 5 × 10ⁿ) covering `[lo, hi]` with about `count` ticks. A step may be up
 /// to a quarter shorter than the even share, so a 0 to 7 span reads 0, 2, 4, 6.

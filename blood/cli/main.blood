@@ -13,7 +13,17 @@ priv fn out(line: str) needs { std.sys.Stdio } {
     let b = std.bytes.Bytes.new()
     b.push_str(line)
     b.push_byte('\n')
-    try { std.sys.Stdio.write_out(b.view_of())? } catch { std.sys.IoError { .. } => () }
+    write_stdout(b.view_of())
+}
+
+/// Output that cannot be written stops the program, as the original's `println!` does.
+priv fn write_stdout(bytes: [u8]) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(bytes)? } catch {
+        e => {
+            std.sys.Stdio.eprintln("failed printing to stdout: ${e}")
+            assert false
+        },
+    }
 }
 
 priv fn width(s: str) -> u64 {
@@ -191,7 +201,7 @@ priv fn producer_of(path: str, name: str) -> str needs { std.sys.Fs } {
 }
 
 /// The documents under `path`: a file, a bundle, or folders of them.
-priv fn find_documents(path: str, mut found: Vec<str>) needs { std.sys.Fs } {
+priv fn find_documents(path: str, mut found: Vec<str>) needs { std.sys.Fs } fails { CliError } {
     if quire.doc.single.is_dir(path) {
         let doc = "$path/document.json"
         if quire.doc.single.exists(doc) {
@@ -204,10 +214,10 @@ priv fn find_documents(path: str, mut found: Vec<str>) needs { std.sys.Fs } {
                 if e.kind == std.sys.FileKind.Dir { dirs.push("$path/${e.name}") }
             }
         } catch {
-            std.sys.IoError { .. } => (),
+            e => fail cli_error("$path: ${quire.doc.single.reason(e.clone())}"),
         }
         dirs.sort()
-        for d in dirs { find_documents(d, mut found) }
+        for d in dirs { find_documents(d, mut found)? }
     } else if quire.doc.single.exists(path) {
         found.push(path.clone())
     }
@@ -219,7 +229,7 @@ priv fn folder_of(path: str) -> str {
 
 priv fn cmd_fmt_check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
     let docs: Vec<str> = []
-    for p in paths { find_documents(p, mut docs) }
+    for p in paths { find_documents(p, mut docs)? }
     let total: u64 = 0
     let failures: Vec<str> = []
     for doc_path in docs {
