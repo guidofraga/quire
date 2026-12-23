@@ -58,6 +58,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 if z >= 0.3 && z <= 3.0 { s.zoom = z }
             }
             if a == "--dark" || (a == "--theme" && i + 1 < args.len() && args[i + 1] == "dark") { s.dark = true }
+            // the dark theme with "Dark page in the dark theme" ticked, for a picture
+            if a == "--theme" && i + 1 < args.len() && args[i + 1] == "dark-page" {
+                s.dark = true
+                s.dlg.prefs = "{\"darkPage\":true}"
+            }
         }
         let benching = false
         for a in args { if a == "--bench" { benching = true } }
@@ -130,6 +135,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             { _, state, mut v => if lone == "" { draw(state, mut v) } else { lone_plot(state, mut v, lone, palette(false)) } },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
             if dump != "" { write_texts(dump, r.texts(ui.app.MAIN)) }
+            if s.load_pictures(r.window_handle(ui.app.MAIN)) { r.invalidate(ui.app.MAIN) }
+            // the original's pictures of the inspector have the region in view
             if reveal >= 0.0 && !revealed {
                 revealed = true
                 if s.item_index(s.selected) is .Some(i) {
