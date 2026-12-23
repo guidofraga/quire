@@ -119,6 +119,7 @@ fn pairs(name: str, vx: quire.eval.Value, vy: quire.eval.Value, min: u64) -> Pai
 fn mean(v: Vec<f64>) -> f64 { sum(v) / v.len().to_f64() }
 
 /// Sums of squares about the means.
+@derive(Copy)
 struct Moments { mx: f64, my: f64, sxx: f64, sxy: f64, syy: f64 }
 
 fn moments(x: Vec<f64>, y: Vec<f64>) -> Moments {

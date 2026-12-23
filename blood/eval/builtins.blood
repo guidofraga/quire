@@ -45,7 +45,7 @@ fn Decimal.of(x: f64) -> Decimal {
             }
         }
     }
-    while digits.len() > 0 && digits[digits.len() - 1] == 0 { let _ = try digits.pop() }
+    while digits.len() > 0 && digits[digits.len() - 1] == 0 { digits.truncate(digits.len() - 1) }
     if digits.is_empty() { return Decimal { digits: [0], point: 1 } }
     Decimal { digits, point: point + exp_sign * exp }
 }

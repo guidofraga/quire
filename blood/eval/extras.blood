@@ -231,6 +231,7 @@ fn linspace(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.
     quire.eval.Value.Matrix(quire.eval.Matrix.column(move data))
 }
 
+@derive(Copy)
 struct OrderX { n: i64, x: f64 }
 
 fn order_x(name: str, args: Vec<quire.eval.Value>) -> OrderX fails { quire.eval.EvalError } {
