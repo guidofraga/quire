@@ -116,8 +116,9 @@ pub fn caret_places(source: str) -> Vec<(u64, u64)> {
     let before = shown(source)
     let out: Vec<(u64, u64)> = []
     let spans = atom_spans(source)
+    let held = locked_spans(source)
     for i in 0..(source.len() + 1) {
-        if !boundary(source, i) || inside_atom(spans, i) { continue }
+        if !boundary(source, i) || inside_atom(spans, i) || lk_inside(held, i) { continue }
         // a probe no document holds, so its place in the result is not ambiguous
         let after = shown("${source[..i]}\u{e000}${source[i..]}")
         let .Some(k) = added_at(before.seen, after.seen, "\u{e000}") else { continue }
