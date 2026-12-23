@@ -1,0 +1,39 @@
+/// Questions about a tree.
+namespace quire.ast
+
+/// A number with a juxtaposed unit or name: `5.1 'm`, `2 m`, `25.5 m^2`, `T '°C`.
+pub fn Expr.is_quantity(e: Expr) -> bool {
+    match e { .Binary { op, .. } => op == .Juxt, _ => false }
+}
+
+/// Levels of nesting, a leaf being 1.
+pub fn Expr.depth(e: Expr) -> u64 {
+    let below: u64 = match e {
+        .Paren(x) => x.depth(),
+        .Unary { x, .. } => x.depth(),
+        .Factorial(x) => x.depth(),
+        .Binary { a, b, .. } => std.num.max(a.depth(), b.depth()),
+        .Range { from, to } => std.num.max(from.depth(), to.depth()),
+        .Define { lhs, rhs, .. } => std.num.max(lhs.depth(), rhs.depth()),
+        .Compare { first, rest } => {
+            let d = first.depth()
+            for link in rest { d = std.num.max(d, link.x.depth()) }
+            d
+        }
+        .Call { args, .. } => deepest(args),
+        .Index { base, at } => std.num.max(base.depth(), deepest(at)),
+        .Matrix(rows) => {
+            let d: u64 = 0
+            for r in rows { d = std.num.max(d, deepest(r)) }
+            d
+        }
+        _ => 0,
+    }
+    below + 1
+}
+
+priv fn deepest(xs: Vec<Expr>) -> u64 {
+    let d: u64 = 0
+    for x in xs { d = std.num.max(d, x.depth()) }
+    d
+}
