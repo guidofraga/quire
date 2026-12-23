@@ -104,7 +104,7 @@ fn disk_bar(s: State, mut v: ui.View<Msg>, p: Palette) {
                     flat_button(mut v, "back", quire.i18n.t(lang, "disk.back"), p, .Disk("back"))
                     flat_button(mut v, "load", quire.i18n.t(lang, "disk.confirmLoad"), p, .Disk("load"))
                 } else {
-                    flat_button(mut v, "cancel", "Cancel", p, .Disk("cancel"))
+                    flat_button(mut v, "cancel", quire.i18n.t(lang, "app.cancel"), p, .Disk("cancel"))
                     flat_button(mut v, "copy", quire.i18n.t(lang, "disk.saveCopy"), p, .Disk("copy"))
                     flat_button(mut v, "theirs", quire.i18n.t(lang, "disk.loadTheirs"), p, .Disk("theirs"))
                     flat_button(mut v, "keep", quire.i18n.t(lang, "disk.keepMine"), p, .Disk("keep"))
@@ -115,8 +115,8 @@ fn disk_bar(s: State, mut v: ui.View<Msg>, p: Palette) {
         v.row("recover", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: bar, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
             let name = if s.recovered_path == "" { "an unsaved document" } else { std.path.file_name(s.recovered_path) ?? s.recovered_path.clone() }
             text_in(mut v, "text", "Unsaved work was recovered: ${name}", 12.5, 2, ink)
-            flat_button(mut v, "restore", "Restore", p, .Disk("restore"))
-            flat_button(mut v, "discard", "Discard", p, .Disk("discard"))
+            flat_button(mut v, "restore", quire.i18n.t(lang, "app.restore"), p, .Disk("restore"))
+            flat_button(mut v, "discard", quire.i18n.t(lang, "app.discard"), p, .Disk("discard"))
         }
     }
 }

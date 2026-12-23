@@ -5,7 +5,7 @@ namespace quire.app
 /// toolkit holds back bindings declared behind a modal backdrop.
 pub fn dialog_keys(s: State, mut v: ui.View<Msg>) -> bool {
     let cmd = ui.Mods { cmd: true }
-    if s.dlg.open != "" || s.palette || s.screen is .Welcome { return true }
+    if s.dlg.open != "" || s.palette || s.screen is .Welcome || s.conflict != "" { return true }
     v.key(ui.KeyIn.F { n: 1 }, ui.Mods {}, .Dlg(.Show("help")))
     v.key(ui.KeyIn.Char { ch: ',' }, cmd, .Dlg(.Show("settings")))
     v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Dlg(.Show("open")))
@@ -65,7 +65,7 @@ fn dlg_list(mut s: State, dir: str) needs { std.sys.Fs } {
             if dlg_is_document(e.name) { files.push((e.name.clone(), false)) }
             else if e.kind != .File { folders.push((e.name.clone(), true)) }
         }
-    } catch { std.sys.IoError { .. } => { s.dlg.error = "Could not read this folder" } }
+    } catch { std.sys.IoError { .. } => { s.dlg.error = "unread" } }
     for f in files { folders.push((f.0.clone(), false)) }
     s.dlg.entries = move folders
 }
@@ -117,7 +117,8 @@ fn dlg_run(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, s
         cmds.send(.Palette)
         return
     }
-    dlg_remember(mut s, id)
+    // a variable or a symbol is not remembered
+    if !id.starts_with("reveal:") && !id.starts_with("snippet:") { dlg_remember(mut s, id) }
     match id {
         "new" => cmds.send(.New(0))
         "page_setup" => show_dialog(mut s, "page")
@@ -233,6 +234,11 @@ pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>)
             dlg_save_prefs(mut s)
         }
         .Defaults => s.doc.json = dlg_with_defaults(s, s.doc.json)
+        .Reload => dlg_reload(mut s)
+        .Dismiss => {
+            s.dlg.dismissed = s.dlg.outside.clone()
+            s.dlg.outside = ""
+        }
         .Nothing => {}
     }
 }

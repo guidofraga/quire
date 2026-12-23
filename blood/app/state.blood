@@ -89,6 +89,8 @@ pub struct State {
     armed: str = ""
     /// A headless picture: the recent files are neither read nor written.
     private_run: bool = false
+    /// What each plot shows besides what the document says (turned, zoomed, playing).
+    plot_views: Vec<PlotState> = []
     /// The open file as last seen on disk (`quire.service.files.file_stamp`).
     stamp: Option<str> = Option.None
     /// Pictures put in the document and not saved yet.
@@ -132,6 +134,8 @@ pub struct State {
     failing: u64 = 0
     errors: u64 = 0
     pages: u64 = 1
+    /// Pages asked for with + New page, beyond what the content needs.
+    pages_wanted: u64 = 0
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
     zoom: f64 = 1.0
@@ -1004,6 +1008,7 @@ pub fn State.refresh(mut s: State) {
         }
     }
     s.pages = paginate(mut items, s.geom)
+    if s.pages_wanted > s.pages { s.pages = s.pages_wanted }
     for it in items { s.text.set_page(it.id, (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
     align_notes(mut items)
     s.items = move items
@@ -1019,6 +1024,9 @@ pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) 
     s.confirm_load = false
     s.doc = move d
     s.path = path.clone()
+    s.pages_wanted = 0
+    s.cam_x = 2000.0
+    s.cam_y = 2000.0
     s.armed = ""
     s.screen = .Editor
     s.selected = ""
@@ -1326,7 +1334,15 @@ pub fn State.show(mut s: State, name: str) {
         }
     }
     if name == "math-editing" {
+        // the original's picture edits the fourth line of math
+        let seen = 0u64
         s.selected = math.clone()
+        for it in s.items {
+            if it.kind == "math" {
+                seen += 1
+                if seen == 4 { s.selected = it.id.clone() }
+            }
+        }
         s.begin_edit()
     }
     if name == "text-selected" { s.selected = text.clone() }
@@ -1343,6 +1359,11 @@ pub fn State.show(mut s: State, name: str) {
         show_dialog(mut s, name)
     }
     if name == "blank" || name == "blank-typing" { s.show_document(empty_document(), "") }
+    // the reference picture: a click on empty paper at (700, 250), then a definition typed
+    if name == "blank-typing" {
+        s.start_line(380.76, 110.4)
+        s.type_line(0, "M := q*L^2/8 =")
+    }
     show_panel(mut s, name)
 }
 

@@ -1,0 +1,272 @@
+/// Plots that answer the pointer, as app/src/Plot.tsx and Plot3D.tsx: a selected 3D plot turns
+/// as it is dragged, a 2D plot reads values under the pointer and pans and zooms with Alt, and an animated plot plays.
+namespace quire.app
+
+/// The part of a 2D plot shown, in its axis units.
+@derive(Copy, Eq)
+pub struct PlotWindow { x0: f64, x1: f64, y0: f64, y1: f64 }
+
+/// What one plot is showing besides what the document says.
+pub struct PlotState {
+    id: str
+    /// The 3D view while it is being turned.
+    camera: Option<quire.app.plot_view.Camera> = .None
+    /// Where a drag began.
+    turn_from: Option<quire.app.plot_view.Camera> = .None
+    window: Option<PlotWindow> = .None
+    pan_from: Option<PlotWindow> = .None
+    /// Where the pointer is across the drawing, in points.
+    hover: Option<f64> = .None
+    /// Where an Alt+drag pan began, in points.
+    grab: Option<(f64, f64)> = .None
+    frame: u64 = 0
+    playing: bool = false
+}
+
+@derive(Eq)
+pub enum PlotMsg {
+    Turn { id: str, dx: f64, dy: f64, done: bool }
+    /// Dragged by these fractions of the drawing.
+    Pan { id: str, fx: f64, fy: f64, done: bool }
+    /// The window made `factor` times as wide and tall.
+    Zoom { id: str, factor: f64 }
+    /// The wheel with Alt: zoom keeping the point `qx` across and `qy` up (0 to 1) where it is.
+    ZoomAt { id: str, factor: f64, qx: f64, qy: f64 }
+    /// The wheel with Alt over a 3D plot.
+    Nearer { id: str, factor: f64 }
+    Hover { id: str, x: f64 }
+    Unhover(str)
+    Grab { id: str, x: f64, y: f64 }
+    Whole(str)
+    Play(str)
+    Next(str)
+}
+
+fn plot_index(mut s: State, id: str) -> u64 {
+    for i in 0..s.plot_views.len() { if s.plot_views[i].id == id { return i } }
+    s.plot_views.push(PlotState { id: id.clone() })
+    s.plot_views.len() - 1
+}
+
+/// The camera the document saved for a 3D plot.
+pub fn saved_camera(s: State, id: str) -> quire.app.plot_view.Camera {
+    let cam = quire.app.plot_view.Camera {}
+    let .Some(r) = find_region(s.doc, id) else { return cam }
+    let .Some(saved) = r.json.get_view("camera") else { return cam }
+    let c = saved.to_owned()
+    if member_num(c, "azimuth") is .Some(a) { cam.azimuth = a }
+    if member_num(c, "elevation") is .Some(e) { cam.elevation = std.f64.max(-89.0, std.f64.min(89.0, e)) }
+    if member_num(c, "distance") is .Some(d) { cam.distance = std.f64.max(0.75, std.f64.min(10.0, d)) }
+    cam
+}
+
+fn plot_outcome(s: State, id: str) -> Option<quire.eval.plot.PlotOutcome> {
+    let .Some(i) = s.item_index(id) else { return .None }
+    let .Some(p) = s.items[i].plot else { return .None }
+    .Some(p.clone())
+}
+
+fn current_window(mut s: State, at: u64) -> Option<PlotWindow> {
+    if s.plot_views[at].window is .Some(w) { return .Some(w) }
+    let .Some(p) = plot_outcome(s, s.plot_views[at].id) else { return .None }
+    let (x0, x1, y0, y1) = quire.app.plot_view.shown_window(p)
+    .Some(PlotWindow { x0, x1, y0, y1 })
+}
+
+fn frame_delay(fps: f64) -> i64 {
+    (1000.0 / (if fps > 0.0 { fps } else { 20.0 })).to_i64()
+}
+
+/// The view goes into the document, one step to undo.
+fn save_camera(mut s: State, id: str, c: quire.app.plot_view.Camera) needs { std.sys.Env, std.sys.Fs } {
+    if find_region(s.doc, id) is .Some(r) {
+        let saved = json_of("{\"azimuth\":${std.f64.round(c.azimuth).to_i64()},\"elevation\":${std.f64.round(c.elevation).to_i64()},\"distance\":${c.distance}}")
+        let json = with_member(r.json, "camera", saved).encode()
+        s.set_region(id, json)
+    }
+}
+
+pub fn update_plot(mut s: State, m: PlotMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    match m {
+        .Turn { id, dx, dy, done } => {
+            let at = plot_index(mut s, id)
+            let from = s.plot_views[at].turn_from ?? saved_camera(s, id)
+            let azimuth = from.azimuth + dx * 0.5
+            while azimuth >= 180.0 { azimuth -= 360.0 }
+            while azimuth < -180.0 { azimuth += 360.0 }
+            let turned = quire.app.plot_view.Camera { azimuth, elevation: std.f64.max(-89.0, std.f64.min(89.0, from.elevation + dy * 0.5)), distance: from.distance }
+            if !done {
+                s.plot_views[at].turn_from = .Some(from)
+                s.plot_views[at].camera = .Some(turned)
+                return
+            }
+            // one step to undo
+            s.plot_views[at].turn_from = .None
+            s.plot_views[at].camera = .None
+            save_camera(mut s, id, turned)
+        }
+        .Pan { id, fx, fy, done } => {
+            let at = plot_index(mut s, id)
+            let from = if s.plot_views[at].pan_from is .Some(w) { w } else {
+                let .Some(w) = current_window(mut s, at) else { return }
+                w
+            }
+            let dx = fx * (from.x1 - from.x0)
+            let dy = fy * (from.y1 - from.y0)
+            s.plot_views[at].window = .Some(PlotWindow { x0: from.x0 - dx, x1: from.x1 - dx, y0: from.y0 + dy, y1: from.y1 + dy })
+            s.plot_views[at].pan_from = if done { .None } else { .Some(from) }
+            if done { s.plot_views[at].grab = .None }
+        }
+        .Zoom { id, factor } => {
+            let at = plot_index(mut s, id)
+            let .Some(w) = current_window(mut s, at) else { return }
+            let cx = (w.x0 + w.x1) / 2.0
+            let cy = (w.y0 + w.y1) / 2.0
+            let hx = (w.x1 - w.x0) / 2.0 * factor
+            let hy = (w.y1 - w.y0) / 2.0 * factor
+            s.plot_views[at].window = .Some(PlotWindow { x0: cx - hx, x1: cx + hx, y0: cy - hy, y1: cy + hy })
+        }
+        .ZoomAt { id, factor, qx, qy } => {
+            let at = plot_index(mut s, id)
+            let .Some(w) = current_window(mut s, at) else { return }
+            let cx = w.x0 + (w.x1 - w.x0) * qx
+            let cy = w.y0 + (w.y1 - w.y0) * qy
+            s.plot_views[at].window = .Some(PlotWindow { x0: cx + (w.x0 - cx) * factor, x1: cx + (w.x1 - cx) * factor, y0: cy + (w.y0 - cy) * factor, y1: cy + (w.y1 - cy) * factor })
+        }
+        .Nearer { id, factor } => {
+            let cam = saved_camera(s, id)
+            cam.distance = std.f64.max(0.75, std.f64.min(10.0, std.f64.round(cam.distance * factor * 1000.0) / 1000.0))
+            save_camera(mut s, id, cam)
+        }
+        .Hover { id, x } => {
+            let at = plot_index(mut s, id)
+            s.plot_views[at].hover = .Some(x)
+        }
+        .Unhover(id) => {
+            let at = plot_index(mut s, id)
+            s.plot_views[at].hover = .None
+        }
+        .Grab { id, x, y } => {
+            let at = plot_index(mut s, id)
+            s.plot_views[at].grab = .Some((x, y))
+        }
+        .Whole(id) => {
+            let at = plot_index(mut s, id)
+            s.plot_views[at].window = .None
+        }
+        .Play(id) => {
+            let at = plot_index(mut s, id)
+            s.plot_views[at].playing = !s.plot_views[at].playing
+            if s.plot_views[at].playing {
+                let .Some(p) = plot_outcome(s, id) else { return }
+                cmds.after(std.time.millis(frame_delay(p.fps)), .Plot(.Next(id.clone())))
+            }
+        }
+        .Next(id) => {
+            let at = plot_index(mut s, id)
+            if !s.plot_views[at].playing { return }
+            let .Some(p) = plot_outcome(s, id) else { return }
+            if p.frames.len() == 0 { return }
+            s.plot_views[at].frame = (s.plot_views[at].frame + 1) % p.frames.len()
+            cmds.after(std.time.millis(frame_delay(p.fps)), .Plot(.Next(id.clone())))
+        }
+    }
+}
+
+fn plot_button(mut v: ui.View<Msg>, key: str, label: str, msg: PlotMsg) {
+    let face = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 0.92)), border: .Some(ui.Color.from_rgb(0xdddcd7, 1.0)), border_w: 1.0, radius: 5.0, hover_border: .Some(accent()) })
+    v.col(key, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: face, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(.Plot(msg.clone()))
+        text_in(mut v, "t", label, 12.0, 0, ui.Color.from_rgb(0x3d3d3a, 1.0))
+    }
+}
+
+/// A plot region's body.
+pub fn plot_body(s: State, mut v: ui.View<Msg>, item: Item, plot: quire.eval.plot.PlotOutcome, labels: quire.app.plot_view.Labels, width: f32, height: f32) {
+    let selected = s.selected == item.id
+    let shown = plot.clone()
+    let camera = saved_camera(s, item.id)
+    let frame: u64 = 0
+    let playing = false
+    let zoomed = false
+    let hover: Option<f64> = .None
+    let grab: Option<(f64, f64)> = .None
+    for state in s.plot_views {
+        if state.id != item.id { continue }
+        if state.camera is .Some(c) { camera = c }
+        frame = state.frame
+        playing = state.playing
+        hover = state.hover
+        grab = state.grab
+        if state.window is .Some(w) {
+            zoomed = true
+            shown.view.x_min = .Some(w.x0)
+            shown.view.x_max = .Some(w.x1)
+            shown.view.y_min = .Some(w.y0)
+            shown.view.y_max = .Some(w.y1)
+        }
+    }
+    let animated = plot.frames.len() > 1
+    if animated && (playing || frame > 0) && frame < plot.frames.len() { shown.series = plot.frames[frame].clone() }
+    let seen = quire.app.plot_view.Labels { series: labels.series.clone(), x: labels.x.clone(), y: labels.y.clone(), z: labels.z.clone(), camera, group_digits: labels.group_digits }
+    v.stack("plot-body", ui.Box.fixed(width, height)) { mut v =>
+        quire.app.plot_view.draw_labelled(mut v, "plot", shown, width, height, quire.app.plot_view.Theme.light(), seen)
+        if !plot.three && hover is .Some(x) && grab.is_none() {
+            quire.app.plot_view.draw_hover(mut v, shown, width, height, x.to_f32(), seen)
+        }
+        // what takes the pointer: hover, Alt+wheel and Alt+drag; everything else passes to the page
+        v.rect("grab", ui.Box.fixed(width, height))
+        let id = item.id.clone()
+        if plot.three {
+            if selected {
+                v.on_drag({ ev =>
+                    if ev.kind is .Start || std.f32.abs(ev.dx) + std.f32.abs(ev.dy) == 0.0 { .None }
+                    else { .Some(Msg.Plot(.Turn { id: id.clone(), dx: (ev.x - ev.start_x).to_f64() / s.zoom, dy: (ev.y - ev.start_y).to_f64() / s.zoom, done: !(ev.kind is .Move) })) }
+                })
+            }
+            let wheeled = item.id.clone()
+            v.on_input({ move e =>
+                match e.kind {
+                    .Wheel { dy, .. } => if e.mods.opt { .Send(Msg.Plot(.Nearer { id: wheeled.clone(), factor: if dy > 0.0 { 1.1 } else { 0.9 } })) } else { .Pass },
+                    _ => .Pass,
+                }
+            })
+        } else {
+            let f = quire.app.plot_view.plot_frame(shown, width, height)
+            v.on_input({ move e =>
+                let x = e.x.to_f64()
+                let y = e.y.to_f64()
+                let across = std.f64.max((width - f.left - f.right).to_f64(), 1.0)
+                let high = std.f64.max((height - f.top - f.bottom).to_f64(), 1.0)
+                match e.kind {
+                    .Wheel { dy, .. } => if e.mods.opt {
+                        .Send(Msg.Plot(.ZoomAt { id: id.clone(), factor: std.f64.exp(dy.to_f64() * 0.01), qx: (x - f.left.to_f64()) / across, qy: 1.0 - (y - f.top.to_f64()) / high }))
+                    } else { .Pass },
+                    .Down { button, .. } => if e.mods.opt && button == ui.Button.Left { .Send(Msg.Plot(.Grab { id: id.clone(), x, y })) } else { .Pass },
+                    .Move => if grab is .Some(g) {
+                        .Send(Msg.Plot(.Pan { id: id.clone(), fx: (x - g.0) / across, fy: (y - g.1) / high, done: false }))
+                    } else { .Send(Msg.Plot(.Hover { id: id.clone(), x })) },
+                    .Up { .. } => if grab is .Some(g) {
+                        .Send(Msg.Plot(.Pan { id: id.clone(), fx: (x - g.0) / across, fy: (y - g.1) / high, done: true }))
+                    } else { .Pass },
+                    .Leave => .Send(Msg.Plot(.Unhover(id.clone()))),
+                    _ => .Pass,
+                }
+            })
+        }
+        if (hover.is_some() || zoomed) && !plot.three {
+            v.col("tools-at", ui.Box { w: .Hug, pad: ui.Insets { left: std.f32.max(width - 88.0, 0.0), top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.row("tools", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                    plot_button(mut v, "in", "+", .Zoom { id: item.id.clone(), factor: 0.5 })
+                    plot_button(mut v, "out", "−", .Zoom { id: item.id.clone(), factor: 2.0 })
+                    if zoomed { plot_button(mut v, "all", "⤢", .Whole(item.id.clone())) }
+                }
+            }
+        }
+        if animated {
+            v.col("play-at", ui.Box { w: .Hug, pad: ui.Insets { left: 6.0, top: std.f32.max(height - 28.0, 0.0), right: 0.0, bottom: 0.0 } }) { mut v =>
+                plot_button(mut v, "play", if playing { "❚❚" } else { "▶" }, .Play(item.id.clone()))
+            }
+        }
+    }
+}
