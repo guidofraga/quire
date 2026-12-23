@@ -185,3 +185,20 @@ test "a cell past a page break takes a click and an edit" {
         assert said == "r50x"
     }
 }
+
+test "a click on an area's header folds it, and a second one unfolds it" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        let d = parse_document("{\"format\":\"quire/1\",\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"w\",\"kind\":\"area\",\"at\":[0,0],\"height\":90,\"title\":\"Working\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,27],\"expr\":\"a := 2\"}]}]}") ?? empty_document()
+        run.s.show_document(move d, "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        let sheet = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet")
+        let header = sheet.child("area-w").child("band").child("header")
+        step(mut w, mut run, .Activate { id: header })
+        assert run.s.item_index("a").is_none()
+        step(mut w, mut run, .Activate { id: header })
+        assert run.s.item_index("a").is_some()
+    }
+}
