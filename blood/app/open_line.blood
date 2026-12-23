@@ -1,0 +1,45 @@
+/// What is being typed counts as the document's before the editor closes, as in the original,
+/// where every key goes into the document: saving and the recovery copy write it, and the editor,
+/// its caret and the undo steps stay as they are.
+namespace quire.app
+
+/// A line just started and still empty: it was never there.
+fn open_blank(ed: Editing) -> bool { ed.fresh && ed.lines[0].trim() == "" }
+
+/// Names what the open editor holds beyond the document; "" when it holds nothing.
+fn open_sig(s: State) -> str {
+    let .Some(ed) = s.editing else { return "" }
+    if open_blank(ed) || edited_region(s.doc, ed).is_none() { return "" }
+    let typed = std.text.join(ed.lines, "\n")
+    "${ed.id}|${ed.row}|${ed.col}|$typed"
+}
+
+/// The document with the open editor's text in it.
+fn open_document(s: State) -> quire.doc.Document {
+    let doc = s.doc.clone()
+    let .Some(ed) = s.editing else { return doc }
+    if edited_region(s.doc, ed) is .Some(r) { let _ = replace_in(mut doc.regions, r) }
+    // a math line left empty is no region (`commit`)
+    if open_blank(ed) || (ed.kind is .Line && ed.lines[0].trim() == "") { let _ = remove_in(mut doc.regions, ed.id) }
+    doc
+}
+
+/// After a message: typing is a change, and starts the pause before a note is saved again.
+fn open_typed(mut s: State) {
+    let sig = open_sig(s)
+    if sig == s.note_sig { return }
+    s.note_sig = sig.clone()
+    s.note_typed = true
+    s.dirty = true
+}
+
+/// After a write: the file holds what is typed so far.
+fn open_written(mut s: State) {
+    s.note_sig = open_sig(s)
+    // giving the line up empty is now a change from what is on disk
+    if s.editing is .Some(ed) {
+        let next = ed.clone()
+        next.was_dirty = true
+        s.editing = .Some(move next)
+    }
+}

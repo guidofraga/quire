@@ -51,7 +51,7 @@ pub fn State.keep_recovery(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     try {
         if s.dirty {
             std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
-            quire.service.files.save_recovery(file, s.doc, if s.path == "" { .None } else { .Some(s.path.clone()) })?
+            quire.service.files.save_recovery(file, open_document(s), if s.path == "" { .None } else { .Some(s.path.clone()) })?
             s.kept = true
         } else if s.kept {
             quire.service.files.clear_recovery(file)?
