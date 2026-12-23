@@ -22,8 +22,11 @@ namespace quire.app
 
 /// Whether `source` can be edited as shown.
 pub fn edits_in_place(source: str) -> bool {
-    let bare = tc_bare(source)
-    !bare.contains("$$$$") && !bare.contains("```") && !bare.contains("~~~") && !bare.contains("![") && !bare.contains("|") && !bare.contains("[^") && atoms_known(source)
+    // locked blocks are only shown; a text of nothing else is edited as source
+    let rest = lk_rest(source)
+    if "${rest.trim()}" == "" && source != "" { return false }
+    let bare = tc_bare(rest)
+    !bare.contains("$$$$") && !bare.contains("|") && atoms_known(rest)
 }
 
 fn tx_source(lines: Vec<str>) -> str {
@@ -64,6 +67,7 @@ fn tx_marker_only(line: str) -> bool {
 /// would be read as markup, and freely at the end of a line, where trailing spaces and list or
 /// heading markers are being typed.
 fn tx_insert(source: str, at: u64, text: str) -> Option<(str, u64)> {
+    if lk_ends(source, at) { return .Some(("${source[..at]}\n\n$text${source[at..]}", at + 2 + text.len())) }
     if type_at(source, at, text) is .Some(next) { return .Some((next, at + text.len())) }
     let start = at
     while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
@@ -235,7 +239,7 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
         s.tx_undo.push((source.clone(), at))
         tx_write(mut s, again.0, again.1)
     }
-    if next is .Some(n) {
+    if next is .Some(n) && lk_keeps(source, n.0) {
         s.tx_redo = []
         s.tx_undo.push((source.clone(), at))
         tx_write(mut s, n.0, n.1)
@@ -245,6 +249,8 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn tx_write(mut s: State, source: str, caret: u64) {
+    // a locked block stays as it is, whatever asked
+    if s.editing is .Some(now) && !lk_keeps(tx_source(now.lines), source) { return }
     let taken = std.mem.replace(mut s.editing, .None)
     let .Some(ed) = move taken else { return }
     let lines: Vec<str> = []
@@ -278,11 +284,17 @@ pub struct Stop { at: u64, x: f64, base: f64, size: f64 }
 fn tx_stops<Msg>(mut v: ui.View<Msg>, source: str, runs: Vec<quire.app.text_view.Run>, math: Vec<quire.app.text_view.MathAt>) -> Vec<Stop> {
     let seen: str = shown(source).seen.clone()
     let xs: Map<u64, (f64, f64, f64)> = Map.new()
+    let held = lk_seen(source)
     let cur: u64 = 0
     for r in runs {
         while cur < seen.len() && (seen.byte(cur) == ' ' || seen.byte(cur) == '\n') { cur += 1 }
         // list numbers and bullets are not in the text
         if r.text == "" { continue }
+        // what a locked block draws need not be its words: go past it
+        for (a, b) in held {
+            if cur >= a && cur < b && !seen[cur..].starts_with(r.text) { cur = b }
+        }
+        while cur < seen.len() && (seen.byte(cur) == ' ' || seen.byte(cur) == '\n') { cur += 1 }
         let size = r.look.size
         if !seen[cur..].starts_with(r.text) {
             let past = cur

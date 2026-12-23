@@ -16,8 +16,8 @@ plotGeometry	builds arms for +, x and *, and nothing for the circles	ok	plus, x 
 plotGeometry	makes one unit of x as long on the page as one unit of y	ok	equal spans	
 plotGeometry	grows y about its middle when x has more units per pixel	ok	equal spans	
 plotGeometry	leaves unmeasurable spans alone	ok	unmeasurable spans are left alone	
-plotGeometry	counts whole frames and keeps the rest	differs		an animated plot advances one frame per timer tick of 1000/fps ms; a late tick is not caught up, so a slow machine plays the animation slower
-plotGeometry	does nothing for a zero rate or a negative time	differs		a rate of 0 or less plays at 20 frames a second (frame_delay); there is no elapsed-time accumulator
+plotGeometry	counts whole frames and keeps the rest	fixed	an animation counts whole frames and keeps the rest ;; a late timer is caught up by the frames it missed	a timer per frame in place of the browser's animation frames; the clock is the wall clock
+plotGeometry	does nothing for a zero rate or a negative time	fixed	a zero rate or a negative time does nothing	
 plotGeometry	gives up on a range it can't divide instead of looping	ok	ticks give up on a range they can't divide	
 plotGeometry	steps a 0 to 7 span evenly, as 0, 2, 4, 6 (it was 0, 3, 5)	ok	ticks step a 0 to 7 span evenly	
 plotGeometry	keeps to steps of 1, 2 and 5, and labels every tick with its own value	ok	steps keep to 1, 2 and 5 and every tick is labelled with its value	

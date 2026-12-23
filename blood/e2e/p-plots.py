@@ -91,6 +91,32 @@ def changes_fade(s):
     check(cpu(s) - was < 0.05, "busy when nothing fades")
 
 
+LOCKED = "Before the table.\n\n| a   | b |\n|-----|---|\n| one | 2 |\n\n```\ncode here\n```\n\nAfter it."
+
+
+@scenario
+def locked_text(s):
+    """A text with a table and code opens as shown: typing beside them stores them as they were."""
+    p = s.write_doc("t.quire", [{"id": "t", "kind": "text", "at": [40, 60], "text": LOCKED}])
+    s.start(p)
+    s.shot("before")
+    s.click(150, 135, times=2)
+    s.shot("editing")
+    s.key("End")
+    s.type("Z")
+    # into the paragraph above the table, then between the two cells
+    s.click(199, 137)
+    s.key("End")
+    s.type("Y")
+    s.click(125, 181)
+    s.shot("typed")
+    s.key("Escape")
+    s.key("Escape")
+    got = saved_in(s, p)["regions"][0]["text"]
+    want = LOCKED.replace("table.", "table.Y", 1).replace("After it.", "After it.Z")
+    check(got == want, "saved %r" % got)
+
+
 MINE = [n for n in drive.SCENARIOS if n not in HERE_NAMES]
 
 if __name__ == "__main__":

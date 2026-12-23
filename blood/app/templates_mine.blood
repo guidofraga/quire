@@ -19,7 +19,17 @@ pub fn State.list_templates(mut s: State) needs { std.sys.Env, std.sys.Fs } {
         std.sys.IoError { .. } => {}
     }
     names.sort()
+    let thumbs: Vec<str> = []
+    for name in names {
+        let drawn = ""
+        // one that cannot be read is listed with a blank sheet, and says why when it is opened
+        try { drawn = thumb_line(thumbnail(quire.doc.load("$dir/$name.quirez")?.document)) } catch {
+            quire.doc.DocError { .. } => {}
+        }
+        thumbs.push(drawn)
+    }
     s.act.templates = names
+    s.act.template_thumbs = thumbs
 }
 
 fn mine_name(name: str) -> str {
@@ -69,12 +79,24 @@ pub fn mine_view(s: State, mut v: ui.View<Msg>) {
     let k = control_ink(s.dark)
     v.col("mine", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 8.0 }, gap: 6.0 }) { mut v =>
         chrome_line(mut v, "t", act_say(s, "YOURS", "SEUS", "SUYAS"), 11.0, ui.FACE_SEMIBOLD, k.muted, 15.0)
-        for name in s.act.templates {
+        for i in 0..s.act.templates.len() {
+            let name: str = s.act.templates[i].clone()
+            let shapes: str = if i < s.act.template_thumbs.len() { s.act.template_thumbs[i].clone() } else { "" }
             let style = v.style(ui.Style {
+                color: .Some(k.ink)
                 bg: .Some(dlg_tint(s.dark, false))
                 border: .Some(k.border), hover_border: .Some(accent()), border_w: 1.0, radius: 9.0, pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 8.0 }
             })
-            v.button_box("m-$name", name.clone(), .Fill, .Fixed(34.0), style, .MenuPick("template:$name"))
+            v.row_ix(i, ui.Box { h: .Fixed(81.0), gap: 8.0, align: .Center }) { mut v =>
+                let sheet = v.style(ui.Style { bg: .Some(paper()), border: .Some(k.border), border_w: 0.5, radius: 2.5 })
+                v.stack("sheet", ui.Box { w: .Fixed(56.0), h: .Fixed(79.0), style: sheet }) { mut v =>
+                    v.canvas("c", ui.Size { w: 56.0, h: 79.0 }) { mut c, _ =>
+                        c.set_overlay(true)
+                        dlg_paint_thumb(mut c, shapes, 56.0 / 793.7)
+                    }
+                }
+                v.button_box("m-$name", name.clone(), .Fill, .Fixed(34.0), style, .MenuPick("template:$name"))
+            }
         }
     }
 }
