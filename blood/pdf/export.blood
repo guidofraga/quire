@@ -162,6 +162,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
         table_size: if typeset { body * 0.9048 } else { 12.0 },
         family,
         typeset,
+        utilisation: flag_of(member(member(json, "settings"), "checks"), "utilisation", false),
         content_w: g.content_w,
         mode,
     }

@@ -8,7 +8,7 @@ from PIL import ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIZES = [9.8, 10, 10.6667, 11.2, 11.3333, 11.9, 12, 12.2669, 12.2667, 12.6667, 12.88, 13.3333, 14, 16, 18.6667, 21.3333, 26.6667]
 CHARS = [*range(0x20, 0x7F), *range(0xA0, 0x180), *range(0x370, 0x400), *range(0x2010, 0x2070), *range(0x2190, 0x2200), *range(0x2200, 0x2270)]
-for family in ("Text", "Sans"):
+for family in ("Text",):
     for style in ("Regular", "Italic", "Bold", "BoldItalic"):
         name = f"Quire{family}-{style}"
         out = bytearray()
