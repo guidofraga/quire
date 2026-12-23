@@ -31,6 +31,7 @@ pub struct PanelState {
     book_name: str = ""
     notes: Vec<BookRow> = []
     closed: Vec<str> = []
+    pick: NotePick = NotePick {}
 }
 
 @derive(Eq) pub enum PanelMsg {
@@ -66,6 +67,7 @@ pub struct PanelState {
     Note(str)
     NewNote
     NewSection
+    Pick(PickMsg)
 }
 
 fn tr(s: State, key: str) -> str { quire.i18n.t(s.panel.lang, key) }
@@ -396,6 +398,7 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         .NoteMenu(rel) => s.panel.note_menu = if s.panel.note_menu == rel { "" } else { rel.clone() }
         .NoteMove { rel, to } => move_note(mut s, rel, to)
         .NoteTrash(rel) => trash_note(mut s, rel)
+        .Pick(m) => pick_update(mut s, m)
         .ClosePage => {
             s.panel.open = ""
             s.panel.focus = ""
