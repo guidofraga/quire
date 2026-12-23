@@ -301,7 +301,7 @@ fn ascii(c: u8) -> str {
 }
 
 /// Menu rows, palette entries, buttons and shortcuts by command id (actions.blood).
-fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if cmd.starts_with("submenu:") {
         let name = s.menu.split(" ")[0].clone()
         s.menu = "$name $cmd"

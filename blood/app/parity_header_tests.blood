@@ -101,3 +101,13 @@ test "parity header: each tool stores what the original stores" {
     let both = hf_tool(json_of("{\"page\":{\"header\":{\"left\":\"a\"}}}"), true, .OddEven)
     assert both.encode() == "{\"page\":{\"header\":{\"left\":\"a\",\"even\":{\"right\":\"a\"}}}}"
 }
+
+test "export: {date} and {time} are those of the export" {
+    let s = State.new()
+    s.doc.json = json_of("{\"format\":\"quire/1\",\"page\":{\"header\":{\"left\":\"{date} {time}\"}}}")
+    s.stamp_clock("2027-01-02", "03:04")
+    let first = s.field_context(1)
+    s.stamp_clock("2027-01-03", "05:06")
+    let second = s.field_context(1)
+    assert first.date != second.date && first.time != second.time
+}
