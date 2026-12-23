@@ -1,0 +1,465 @@
+/// Draws the formula being edited (`quire.mathedit.Doc`) with its empty slots, selection and
+/// caret, and finds the caret position under a click. Shapes are those of the stored formula
+/// (`math_expr.blood`), so that opening and closing the edit moves little.
+namespace quire.app.math_view
+
+/// The colours of the editor over the formula's ink.
+@derive(Copy)
+pub struct EditInks { ink: ui.Color, caret: ui.Color, selection: ui.Color }
+
+pub fn EditInks.light() -> EditInks {
+    EditInks { ink: ui.Color.from_rgb(0x1c1c1a, 1.0), caret: ui.Color.from_rgb(0x1a66d6, 1.0), selection: ui.Color.from_rgb(0x2a78d6, 0.25) }
+}
+
+/// What is drawn besides the tree: the caret and selection, and the result shown after `=`.
+pub struct EditState {
+    caret: Option<quire.mathedit.Pos> = .None
+    selection: Option<quire.mathedit.Sel> = .None
+    result: Option<quire.ast.Expr> = .None
+}
+
+/// The formula laid out, with a `Stop` for every caret position.
+pub fn editor_layout(d: quire.mathedit.Doc, size: f32, names: Names, state: EditState) -> Mbox {
+    let env = Env { size, base: size, compact: false }
+    let caret_row: u64 = if state.caret is .Some(c) { c.row } else { std.u64.MAX }
+    let ctx = Ctx { names: names.clone(), caret_row }
+    let out = row_box(d, d.main, env, ctx, false, 0)
+    if d.show != quire.mathedit.Mode.Plain {
+        operator(mut out, if d.show == quire.mathedit.Mode.Symbolic { "→" } else { "=" }, 0.26, env)
+        if state.result is .Some(r) {
+            add(mut out, walk(r, env, ctx.names, 0))
+            add(mut out, space(0.2, env))
+        }
+        add(mut out, row_box(d, d.unit, env, ctx, true, 0))
+    }
+    out
+}
+
+/// `(width, height, baseline)` of what `draw_editor` draws.
+pub fn measure_editor(d: quire.mathedit.Doc, size: f32, names: Names, state: EditState) -> (f32, f32, f32) {
+    let b = editor_layout(d, size, names, state)
+    let (asc, desc) = extent(b, size)
+    (b.w + 2.0, asc + desc, asc)
+}
+
+/// Draws the formula being edited, as a box of `measure_editor`'s size.
+pub fn draw_editor<Msg>(mut v: ui.View<Msg>, key: str, d: quire.mathedit.Doc, size: f32, names: Names, state: EditState, inks: EditInks) {
+    let b = editor_layout(d, size, names, state)
+    let (asc, desc) = extent(b, size)
+    let w = b.w + 2.0
+    let g = v.open_stack(key, ui.Box.fixed(w, asc + desc))
+    let under: Vec<Seg> = []
+    if state.selection is .Some(sel) {
+        if stop_at(b, sel.row, sel.from) is .Some(a) {
+            if stop_at(b, sel.row, sel.to) is .Some(z) {
+                let top = a.y - a.asc
+                let high = a.asc + a.desc
+                under.push(Seg { x0: a.x, y0: top + high / 2.0, cx: 0.0, cy: 0.0, x1: z.x, y1: top + high / 2.0, width: high, curve: false })
+            }
+        }
+    }
+    if under.len() > 0 {
+        v.canvas_static("sel", ui.Size { w, h: asc + desc }) { c => paint_range(mut c, under, 0, under.len(), asc, inks.selection) }
+    }
+    paint_segments(mut v, b, asc, desc, inks.ink)
+    if state.caret is .Some(at) {
+        if stop_at(b, at.row, at.i) is .Some(t) {
+            let line: Vec<Seg> = []
+            let x = t.x + 0.5
+            line.push(Seg { x0: x, y0: t.y - t.asc, cx: 0.0, cy: 0.0, x1: x, y1: t.y + t.desc, width: 1.4, curve: false })
+            v.canvas_static("caret", ui.Size { w, h: asc + desc }) { c => paint_range(mut c, line, 0, 1, asc, inks.caret) }
+        }
+    }
+    for i in 0..b.runs.len() {
+        let r = b.runs[i]
+        let face = if r.face == ITALIC { ITALIC_FACE } else { MATH_FACE }
+        let ink = if r.faint { ui.Color.scale_alpha(inks.ink, 0.35) } else { inks.ink }
+        let style = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(r.size, face) })
+        place_text(mut v, i, r.text, r.x, asc + r.y - 0.762 * r.size, r.w, r.size, style)
+    }
+    v.end(move g)
+}
+
+fn stop_at(b: Mbox, row: u64, i: u64) -> Option<Stop> {
+    for t in b.stops { if t.row == row && t.i == i { return .Some(t) } }
+    .None
+}
+
+/// The caret position nearest to a click at `(x, y)` from the top left corner of what
+/// `draw_editor` draws: in the smallest row under the pointer, else in the nearest row.
+pub fn hit_test(d: quire.mathedit.Doc, size: f32, names: Names, state: EditState, x: f32, y: f32) -> quire.mathedit.Pos {
+    let b = editor_layout(d, size, names, state)
+    let (asc, _) = extent(b, size)
+    let by = y - asc
+    let row = d.main
+    let off: f32 = 1.0e30
+    let area: f32 = 1.0e30
+    for a in b.areas {
+        let dx = std.f32.max(std.f32.max(a.x0 - x, x - a.x1), 0.0)
+        let dy = std.f32.max(std.f32.max(a.y - a.asc - by, by - a.y - a.desc), 0.0)
+        let far = dx + 2.0 * dy
+        let big = (a.x1 - a.x0) * (a.asc + a.desc)
+        if far < off || (far == off && big < area) {
+            row = a.row
+            off = far
+            area = big
+        }
+    }
+    let best: u64 = 0
+    let near: f32 = 1.0e30
+    for t in b.stops {
+        if t.row == row && std.f32.abs(t.x - x) < near {
+            best = t.i
+            near = std.f32.abs(t.x - x)
+        }
+    }
+    quire.mathedit.Pos { row, i: best }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Rows
+// ------------------------------------------------------------------------------------------------
+
+struct Ctx { names: Names, caret_row: u64 }
+
+/// The glyph of the atom, "" for a structure.
+fn glyph_of(a: quire.mathedit.Atom) -> str {
+    match a { .G { s, .. } => s.clone(), .N(_) => "" }
+}
+
+fn kind_of(d: quire.mathedit.Doc, a: quire.mathedit.Atom) -> Option<quire.mathedit.Kind> {
+    match a { .N(n) => .Some(d.nodes[n].kind), .G { .. } => .None }
+}
+
+fn empty_slot(row: u64, env: Env, shown: bool) -> Mbox {
+    let s = env.size
+    let b = if shown { placeholder(env) } else { Mbox { w: 0.3 * s } }
+    b.stops.push(Stop { row, i: 0, x: b.w / 2.0, y: 0.0, asc: 0.72 * s, desc: 0.2 * s })
+    b.areas.push(Area { row, x0: 0.0, x1: b.w, y: 0.0, asc: 0.72 * s, desc: 0.2 * s })
+    b
+}
+
+/// Appends what was built last, now that nothing more attaches to it.
+fn flush(mut out: Mbox, mut last: Mbox) {
+    add(mut out, last)
+    last = Mbox {}
+}
+
+/// The display of an operator glyph and the space on each side of it, in ems.
+fn operator_look(s: str) -> (str, f32) {
+    match s {
+        "+" => ("+", 0.22),
+        "-" => ("−", 0.22),
+        "±" => ("±", 0.22),
+        "*" => ("·", 0.14),
+        "%" => ("mod", 0.22),
+        "and" => ("∧", 0.22),
+        "or" => ("∨", 0.22),
+        "not" => ("¬", 0.04),
+        "=" => ("=", 0.26),
+        "==" => ("=", 0.26),
+        ":=" => ("≔", 0.26),
+        "≡" => ("≡", 0.26),
+        "<" => ("<", 0.26),
+        ">" => (">", 0.26),
+        "≤" => ("≤", 0.26),
+        "≥" => ("≥", 0.26),
+        "≠" => ("≠", 0.26),
+        ".." => ("..", 0.1),
+        _ => (s.clone(), 0.0),
+    }
+}
+
+/// One row, its caret stops relative to it. `plain` sets letters upright (units, strings).
+fn row_box(d: quire.mathedit.Doc, row: u64, env: Env, ctx: Ctx, plain: bool, depth: u64) -> Mbox {
+    let n = d.rows[row].atoms.len()
+    let s = env.size
+    if n == 0 {
+        // the unit after `=` shows its box only once the caret is there
+        return empty_slot(row, env, row != d.unit || ctx.caret_row == row)
+    }
+    let out = Mbox {}
+    let last = Mbox {}
+    let asc = 0.72 * s
+    let desc = 0.2 * s
+    let i: u64 = 0
+    // whether what stands before can be an operand: a sign after it is a binary operator
+    let value = false
+    while i < n {
+        let a = d.rows[row].atoms[i]
+        let here = Stop { row, i, x: 0.0, y: 0.0, asc, desc }
+        let g = glyph_of(a)
+        if g.len() == 0 {
+            if kind_of(d, a) is .Some(k) {
+                if k == quire.mathedit.Kind.Sup || k == quire.mathedit.Kind.Sub || k == quire.mathedit.Kind.Index {
+                    // attaches to what was built last
+                    let base = std.mem.replace(mut last, Mbox {})
+                    base.stops.push(Stop { row, i, x: base.w, y: 0.0, asc, desc })
+                    let low = Mbox {}
+                    let high = Mbox {}
+                    let small = script(env)
+                    if k == quire.mathedit.Kind.Sup {
+                        high = node_row(d, a, 0, small, ctx, plain, depth)
+                    } else {
+                        low = node_row(d, a, 0, small, ctx, true, depth)
+                        // a name's subscript and its power stand one over the other
+                        if i + 1 < n && kind_of(d, d.rows[row].atoms[i + 1]) == .Some(quire.mathedit.Kind.Sup) {
+                            low.stops.push(Stop { row, i: i + 1, x: low.w, y: 0.0, asc: 0.72 * small.size, desc: 0.2 * small.size })
+                            high = node_row(d, d.rows[row].atoms[i + 1], 0, small, ctx, plain, depth)
+                            i += 1
+                        }
+                    }
+                    last = scripts(base, high, low, env)
+                    i += 1
+                    value = true
+                    continue
+                }
+                flush(mut out, mut last)
+                if k == quire.mathedit.Kind.Unit && value { add(mut out, space(HAIR_SPACE, env)) }
+                if a is .N(id) {
+                    last = structure(d, id, env, ctx, depth)
+                    last.stops.push(here)
+                }
+                value = true
+            }
+            i += 1
+            continue
+        }
+        flush(mut out, mut last)
+        if quire.mathedit.is_name_start(g) {
+            // the whole name, then one run a character so the caret can stand between them
+            let end = i + 1
+            while end < n && quire.mathedit.is_name_cont(glyph_of(d.rows[row].atoms[end])) { end += 1 }
+            let word = ""
+            for k in i..end { word.push(glyph_of(d.rows[row].atoms[k])) }
+            let slanted = !plain && variable(word) && !ctx.names.units.contains(word) && !ctx.names.constants.contains(word)
+            for k in i..end {
+                last.stops.push(Stop { row, i: k, x: last.w, y: 0.0, asc, desc })
+                add(mut last, text(glyph_of(d.rows[row].atoms[k]), if slanted { ITALIC } else { UPRIGHT }, s))
+            }
+            if slanted { last.w += 0.02 * s }
+            i = end
+            value = true
+            continue
+        }
+        last.stops.push(here)
+        if g == "?" {
+            add(mut last, placeholder(env))
+            value = true
+        } else if g == " " {
+            add(mut last, space(HAIR_SPACE, env))
+        } else if g == "," || g == ";" {
+            add(mut last, upright(g, env))
+            add(mut last, space(if env.compact { 0.08 } else { 0.18 }, env))
+            value = false
+        } else if g == "!" {
+            add(mut last, upright(g, env))
+        } else if quire.mathedit.is_op_text(g) || g == "*" || g == "·" || g == "=" {
+            let (sym, pad) = operator_look(g)
+            // a sign with nothing to its left is tight against what follows
+            let pad = if value { pad } else { 0.02 }
+            operator(mut last, sym, pad, env)
+            value = false
+        } else {
+            add(mut last, upright(g, env))
+            value = true
+        }
+        i += 1
+    }
+    flush(mut out, mut last)
+    out.stops.push(Stop { row, i: n, x: out.w, y: 0.0, asc, desc })
+    out.areas.push(Area { row, x0: 0.0, x1: out.w, y: 0.0, asc: std.f32.max(out.asc, asc), desc: std.f32.max(out.desc, desc) })
+    out
+}
+
+/// Slot `k` of the structure atom `a`, or an empty box.
+fn node_row(d: quire.mathedit.Doc, a: quire.mathedit.Atom, k: u64, env: Env, ctx: Ctx, plain: bool, depth: u64) -> Mbox {
+    match a {
+        .N(id) => slot_row(d, id, k, env, ctx, plain, depth),
+        .G { .. } => Mbox {},
+    }
+}
+
+fn slot_row(d: quire.mathedit.Doc, id: u64, k: u64, env: Env, ctx: Ctx, plain: bool, depth: u64) -> Mbox {
+    if k >= d.nodes[id].slots.len() || depth > 48 { return Mbox {} }
+    row_box(d, d.nodes[id].slots[k], env, ctx, plain, depth + 1)
+}
+
+fn dimmed(mut b: Mbox) {
+    for r in mut b.runs { r.faint = true }
+    for s in mut b.segs { s.faint = true }
+}
+
+fn quoted(inner: Mbox, left: str, right: str, env: Env) -> Mbox {
+    let b = upright(left, env)
+    add(mut b, inner)
+    add(mut b, upright(right, env))
+    b
+}
+
+fn structure(d: quire.mathedit.Doc, id: u64, env: Env, ctx: Ctx, depth: u64) -> Mbox {
+    let kind = d.nodes[id].kind
+    let count = d.nodes[id].slots.len()
+    match kind {
+        .Frac => {
+            let p = part(env)
+            fraction(slot_row(d, id, 0, p, ctx, false, depth), slot_row(d, id, 1, p, ctx, false, depth), env)
+        }
+        .Paren => {
+            let inner = slot_row(d, id, 0, env, ctx, false, depth)
+            let b = Mbox {}
+            add(mut b, fence_side("(", true, inner, env))
+            add(mut b, inner)
+            let close = fence_side("(", false, inner, env)
+            // the `)` not typed yet
+            if d.nodes[id].ghost { dimmed(mut close) }
+            add(mut b, close)
+            b
+        }
+        .Matrix => {
+            let cols = std.num.max<u64>(d.nodes[id].cols, 1)
+            let cells: Vec<Vec<Mbox>> = []
+            let line_cells: Vec<Mbox> = []
+            for k in 0..count {
+                line_cells.push(slot_row(d, id, k, env, ctx, false, depth))
+                if line_cells.len() == cols || k + 1 == count { cells.push(std.mem.replace(mut line_cells, [])) }
+            }
+            fenced("[", table(cells, env), env)
+        }
+        .Sqrt => radical(slot_row(d, id, 0, env, ctx, false, depth), Mbox {}, env),
+        .Root => radical(slot_row(d, id, 0, env, ctx, false, depth), slot_row(d, id, 1, script(script(env)), ctx, false, depth), env),
+        .Abs => fenced("|", slot_row(d, id, 0, env, ctx, false, depth), env),
+        .Str => quoted(slot_row(d, id, 0, env, ctx, true, depth), "\"", "\"", env),
+        .Unit => slot_row(d, id, 0, env, ctx, true, depth),
+        .Const => slot_row(d, id, 0, env, ctx, true, depth),
+        .Cmd => quoted(slot_row(d, id, 0, env, ctx, true, depth), "\\", "", env),
+        .Big => big_box(d, id, env, ctx, depth),
+        .If => if_box(d, id, env, ctx, depth),
+        .Block => {
+            let out = Lines {}
+            for k in 0..count { put_line(mut out, slot_row(d, id, k, env, ctx, false, depth), 0.0) }
+            column(out.boxes, out.indents, true, env)
+        }
+        .For => loop_box(d, id, "for", env, ctx, depth),
+        .While => loop_box(d, id, "while", env, ctx, depth),
+        // attached to what precedes them by `row_box`
+        .Sup => slot_row(d, id, 0, script(env), ctx, false, depth),
+        .Sub => slot_row(d, id, 0, script(env), ctx, true, depth),
+        .Index => slot_row(d, id, 0, script(env), ctx, false, depth),
+    }
+}
+
+fn if_box(d: quire.mathedit.Doc, id: u64, env: Env, ctx: Ctx, depth: u64) -> Mbox {
+    let count = d.nodes[id].slots.len()
+    let out = Lines {}
+    let k: u64 = 0
+    while k < count {
+        if count % 2 == 1 && k + 1 == count {
+            put_line(mut out, upright("else", env), 0.0)
+            put_line(mut out, slot_row(d, id, k, env, ctx, false, depth), 1.5)
+            break
+        }
+        let head = upright(if k == 0 { "if" } else { "else if" }, env)
+        add(mut head, space(0.3, env))
+        add(mut head, slot_row(d, id, k, env, ctx, false, depth))
+        put_line(mut out, head, 0.0)
+        put_line(mut out, slot_row(d, id, k + 1, env, ctx, false, depth), 1.5)
+        k += 2
+    }
+    column(out.boxes, out.indents, true, env)
+}
+
+/// `for` with its variable and range (or start, test and step) above the body; `while` with its test.
+fn loop_box(d: quire.mathedit.Doc, id: u64, word: str, env: Env, ctx: Ctx, depth: u64) -> Mbox {
+    let count = d.nodes[id].slots.len()
+    let head = upright(word, env)
+    add(mut head, space(0.3, env))
+    for k in 0..(if count > 0 { count - 1 } else { 0 }) {
+        if k > 0 {
+            if count == 3 { operator(mut head, "∈", 0.26, env) } else {
+                add(mut head, upright(",", env))
+                add(mut head, space(0.18, env))
+            }
+        }
+        add(mut head, slot_row(d, id, k, env, ctx, false, depth))
+    }
+    let out = Lines {}
+    put_line(mut out, head, 0.0)
+    if count > 0 { put_line(mut out, slot_row(d, id, count - 1, env, ctx, false, depth), 1.5) }
+    column(out.boxes, out.indents, true, env)
+}
+
+/// Sums, products, integrals, derivatives and limits: the slots are the call's arguments.
+fn big_box(d: quire.mathedit.Doc, id: u64, env: Env, ctx: Ctx, depth: u64) -> Mbox {
+    let name = d.nodes[id].name.clone()
+    let n = d.nodes[id].slots.len()
+    let small = script(env)
+    if (name == "sum" || name == "prod" || name == "product") && n == 4 {
+        let under = slot_row(d, id, 1, small, ctx, false, depth)
+        add(mut under, upright("=", small))
+        add(mut under, slot_row(d, id, 2, small, ctx, false, depth))
+        let out = limits(big(if name == "sum" { "∑" } else { "∏" }, 1.35, env), slot_row(d, id, 3, small, ctx, false, depth), under, env)
+        add(mut out, space(0.16, env))
+        add(mut out, slot_row(d, id, 0, env, ctx, false, depth))
+        return out
+    }
+    if name == "int" && (n == 4 || n == 2) {
+        let out = big("∫", 1.6, env)
+        if n == 4 {
+            let hi = slot_row(d, id, 3, small, ctx, false, depth)
+            let lo = slot_row(d, id, 2, small, ctx, false, depth)
+            let at = out.w
+            let up = 0.0 - out.asc + hi.asc * 0.7
+            let down = out.desc + lo.asc * 0.2
+            place(mut out, hi, at + 0.02 * env.size, up)
+            place(mut out, lo, at - 0.16 * env.size, down)
+        }
+        add(mut out, space(0.1, env))
+        add(mut out, slot_row(d, id, 0, env, ctx, false, depth))
+        add(mut out, space(0.17, env))
+        add(mut out, upright("d", env))
+        add(mut out, slot_row(d, id, 1, env, ctx, false, depth))
+        return out
+    }
+    if name == "diff" && (n == 2 || n == 3) {
+        let p = part(env)
+        let top = upright("d", p)
+        let low = upright("d", p)
+        let var = slot_row(d, id, 1, p, ctx, false, depth)
+        if n == 3 {
+            // the order is one slot drawn twice; the caret goes to the one below
+            let order = slot_row(d, id, 2, script(p), ctx, false, depth)
+            let again = slot_row(d, id, 2, script(p), ctx, false, depth)
+            again.stops = []
+            again.areas = []
+            top = scripts(top, again, Mbox {}, p)
+            add(mut low, scripts(var, order, Mbox {}, p))
+        } else {
+            add(mut low, var)
+        }
+        let out = fraction(top, low, env)
+        add(mut out, space(0.12, env))
+        add(mut out, slot_row(d, id, 0, env, ctx, false, depth))
+        return out
+    }
+    if (name == "lim" || name == "limit") && n == 3 {
+        let under = slot_row(d, id, 1, small, ctx, false, depth)
+        add(mut under, upright("→", small))
+        add(mut under, slot_row(d, id, 2, small, ctx, false, depth))
+        let out = limits(upright("lim", env), Mbox {}, under, env)
+        add(mut out, space(0.18, env))
+        add(mut out, slot_row(d, id, 0, env, ctx, false, depth))
+        return out
+    }
+    let inner = Mbox {}
+    for k in 0..n {
+        if k > 0 {
+            add(mut inner, upright(",", env))
+            add(mut inner, space(0.18, env))
+        }
+        add(mut inner, slot_row(d, id, k, env, ctx, false, depth))
+    }
+    let out = upright(name, env)
+    add(mut out, fenced("(", inner, env))
+    out
+}
