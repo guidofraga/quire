@@ -251,3 +251,18 @@ test "number forms" {
     assert r[0][0] == "6" && r[0][1] == "0.5" && r[0][2] == "1000" && r[0][3] == "1005.5"
     assert r[0][4] == "!'1.2.3' is not a valid number"
 }
+
+// Ported from the service's report test: only a word of pass or fail is a verdict.
+test "a cell that reads as pass or fail has a verdict" {
+    let env = quire.eval.Env.new()
+    env.bind("s", .Val(quire.eval.Value.num(3.0)))
+    let t = TableInput { rows: [["=if(s > 2, \"OK\", \"FAIL\")", "=if(s < 2, \"OK\", \"FAIL\")", "=s * 2", "OK", "=s > 2"]] }
+    let out = full(env, t, no_units())
+    assert out.cells[0][0].verdict is .Some(true)
+    assert out.cells[0][1].verdict is .Some(false)
+    assert out.cells[0][2].verdict.is_none() && out.cells[0][3].verdict.is_none() && out.cells[0][4].verdict.is_none()
+    assert verdict_of("\"Not OK\"") is .Some(false)
+    assert verdict_of("NÃO ATENDE") is .Some(false)
+    assert verdict_of("pass") is .Some(true)
+    assert verdict_of("1.5").is_none()
+}
