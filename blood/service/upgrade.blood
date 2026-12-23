@@ -49,7 +49,7 @@ priv fn text_key(v: std.json.Value, lang: str) -> str {
 }
 
 priv fn plot_slots(line: u64, series: u64, s: std.json.Value, three: bool, locals: Vec<str>, mut out: Vec<Slot>) {
-    let keys: Vec<str> = if three { ["surface", "y"] } else { ["y", "x"] }
+    let keys: Vec<str> = if three { ["surface", "y", "xrange", "yrange", "range", "urange", "vrange"] } else { ["y", "range"] }
     for k in keys {
         if string_at(s, k) is .Some(t) {
             out.push(Slot { line, pointer: "series", at: series, key: k.clone(), text: t, locals: locals.clone() })
