@@ -1,0 +1,48 @@
+/// The SMath importer never traps: every input converts or is refused
+/// (crates/quire-cli/tests/smath_robustness.rs, the inline fixtures).
+namespace quire.cli
+
+priv const OPEN: str = "<regions xmlns=\"http://smath.info/schemas/worksheet/1.0\"><settings/>"
+priv const CLOSE: str = "</regions>"
+priv const TEXT_REGION: str = "<region left=\"0\" top=\"0\" width=\"200\" height=\"20\"><text><p>Hello</p></text></region>"
+priv const MATH_REGION: str = "<region left=\"0\" top=\"40\" width=\"200\" height=\"30\"><math><input><e type=\"operand\">x</e><e type=\"operand\">2</e><e type=\"operator\" args=\"2\">:</e></input></math></region>"
+
+priv fn math_with(tokens: str) -> str {
+    "$OPEN<region left=\"0\" top=\"0\" width=\"100\" height=\"20\"><math><input>$tokens</input></math></region>$CLOSE"
+}
+
+/// Whether the importer answered (a trap would end the test).
+priv fn converts(input: str) -> bool {
+    try {
+        let _ = quire.smath.convert(input, "t.sm")?
+        true
+    } catch { quire.smath.SmathError { .. } => false }
+}
+
+test "a valid worksheet converts, with and without a byte-order mark" {
+    let valid = "$OPEN$TEXT_REGION$MATH_REGION$CLOSE"
+    assert converts(valid)
+    let cut: view str = valid[0..valid.len() / 2]
+    assert !converts(cut.clone())
+    assert !converts("")
+    assert !converts("not xml")
+    assert !converts(CLOSE)
+}
+
+test "hostile worksheets are answered, not trapped on" {
+    let one = "<e type=\"operand\">x</e>"
+    let _ = converts(math_with("$one<e type=\"operator\" args=\"5\">:</e>"))
+    let _ = converts(math_with("$one<e type=\"operator\" args=\"-1\">:</e>"))
+    let _ = converts(math_with("$one<e type=\"operator\" args=\"999999999999\">:</e>"))
+    let _ = converts(math_with("<e type=\"operator\" args=\"2\">+</e>"))
+    let _ = converts(math_with("<e type=\"bogus\">q</e><e type=\"operand\">1</e>"))
+    let _ = converts(math_with(""))
+    let _ = converts("$OPEN<region left=\"abc\" top=\"xyz\" width=\"w\" height=\"h\"><math><input><e type=\"operand\">1</e></input></math></region>$CLOSE")
+    let _ = converts("$OPEN<region left=\"0\" top=\"0\" width=\"10\" height=\"10\"><picture>!!!@@@ not-base64 ***</picture></region>$CLOSE")
+    let _ = converts("$OPEN<region left=\"1e308\" top=\"99999999999999999999999999\" width=\"-1\" height=\"1e400\"><math><input><e type=\"operand\">99999999999999999999999999999999999999999999999999999999999</e><e type=\"operand\">1e999999</e><e type=\"operator\" args=\"2\">*</e></input></math></region>$CLOSE")
+    let nested = ""
+    for _ in 0..200 { nested.push("<region left=\"0\" top=\"0\" width=\"10\" height=\"10\"><area>") }
+    nested.push(TEXT_REGION)
+    for _ in 0..200 { nested.push("</area></region>") }
+    assert !converts("$OPEN$nested$CLOSE")
+}

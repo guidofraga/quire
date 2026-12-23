@@ -1,0 +1,71 @@
+/// Which built-in a definition hides, for the line's note "Redefines tesla (unit)".
+namespace quire.service
+
+/// `kind` is `"unit"` or `"constant"`; `title` is what the built-in is called.
+pub struct Redefines { name: str, kind: str, title: str }
+
+pub fn redefines(name: str, marked: bool, units: quire.units.Registry) -> Option<Redefines> {
+    if name.contains("(") { return .None }
+    let predefined = name == "π" || name == "pi" || name == "e" || name == "∞"
+    if !marked || predefined {
+        if quire.eval.constants.lookup(name) is .Some(c) {
+            return .Some(Redefines { name: name.clone(), kind: "constant", title: c.title.clone() })
+        }
+    }
+    if !marked && units.lookup_bare(name).is_some() {
+        return .Some(Redefines { name: name.clone(), kind: "unit", title: quire.service.unit_search.unit_title(name) })
+    }
+    .None
+}
+
+/// What a unit or constant named in a report means, for hover text. `key` is `unit:NAME` or
+/// `constant:NAME`; `value` is in linear syntax (`9.80665 'm/'s^2`); `meanings` says every
+/// meaning the name can have.
+pub struct Gloss { key: str, title: str, value: str, meanings: Vec<str> }
+
+priv fn meanings(name: str, units: quire.units.Registry) -> Vec<str> {
+    let out: Vec<str> = []
+    if quire.eval.constants.lookup(name) is .Some(_) { out.push("constant") }
+    if units.lookup(name).is_some() { out.push("unit") }
+    out
+}
+
+priv fn add_unit(name: str, units: quire.units.Registry, mut seen: Set<str>, mut out: Vec<Gloss>) {
+    let key = "unit:$name"
+    if seen.contains(key) { return }
+    let .Some(u) = units.lookup(name) else { return }
+    let value = quire.service.complete.quantity_text(u.factor, u.dim, units)
+    let title = "unit"
+    if value == "1 '$name" {
+        title = "SI unit"
+        value = ""
+    }
+    let _ = seen.insert(key.clone())
+    out.push(Gloss { key: move key, title, value: move value, meanings: meanings(name, units) })
+}
+
+priv fn add_constant(name: str, units: quire.units.Registry, mut seen: Set<str>, mut out: Vec<Gloss>) {
+    let key = "constant:$name"
+    if seen.contains(key) { return }
+    let .Some(c) = quire.eval.constants.lookup(name) else { return }
+    let value = quire.service.complete.quantity_text(c.value, c.dim, units)
+    let _ = seen.insert(key.clone())
+    out.push(Gloss { key: move key, title: c.title.clone(), value: move value, meanings: meanings(name, units) })
+}
+
+/// The glossary of `r`, the report of `d`, sorted by key.
+pub fn glossary(d: quire.doc.Document, r: Report) -> Vec<Gloss> {
+    let units = evaluate(d, false).units.clone()
+    let seen: Set<str> = Set.new()
+    let out: Vec<Gloss> = []
+    for v in r.regions {
+        for name in v.outcome.units { add_unit(name, units, mut seen, mut out) }
+        for name in v.outcome.constants { add_constant(name, units, mut seen, mut out) }
+        for name in v.outcome.shadowing { add_constant(name, units, mut seen, mut out) }
+        if v.input is .Some(e) {
+            for name in quire.eval.names.marked_constants(e) { add_constant(name, units, mut seen, mut out) }
+        }
+    }
+    out.sort_by { a, b => a.key.cmp(b.key) }
+    out
+}
