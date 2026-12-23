@@ -72,7 +72,9 @@ test "a share link holds the document as the web version reads it" {
     let text = link[at..link.len()].clone()
     let packed = std.enc.base64_decode_vec(std.bytes.of_str(text), std.enc.Base64.UrlNoPad) catch { _ => Vec<u8>.new() }
     let plain = std.compress.deflate.inflate_raw(packed.view_of(), 1000000) catch { _ => Vec<u8>.new() }
-    let json = s.doc.json.encode()
+    // the whole document, regions included
+    let json = s.doc.to_json()
+    assert json.contains("L := 6 m") || json.contains("L:=6 m")
     assert plain.len() == json.len()
     for i in 0..plain.len() { assert plain[i] == json.byte(i) }
 }

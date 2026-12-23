@@ -17,3 +17,12 @@ symbols	every structure and gallery section is in the catalogs, or kept as writt
 symbols	they follow the interface's language, and English stays for searching	ok	symbol names follow the interface's language	
 evalKey	ignores moving, resizing, fonts and page settings	differs		there is no evaluation cache key: the document is evaluated again after a move or a font change; same results, only slower on big documents
 evalKey	notices what a region says and the order they are evaluated in	differs		no cache key: every change is evaluated, so nothing is ever stale
+share	round-trip, accents and symbols included	fixed	share: a document round-trips, accents and symbols included	the link held no regions before
+share	use only characters that survive in a URL	ok	share: a document round-trips, accents and symbols included	
+share	go after #doc= on the page they are made on, replacing any earlier one	fixed	share: a document round-trips, accents and symbols included	the app links to the public web version
+share	hold the math as a file stores it	fixed	share: the math in a link is as a file stores it	
+share	say so when a link was cut short	fixed	share: a link cut short, or holding what is no document, is refused	links can now be opened: paste one on the page, or give it on the command line
+share	say so when what they hold is not a document	fixed	share: a link cut short, or holding what is no document, is refused	
+share	stop unpacking past the limit	fixed	share: unpacking stops past the limit	
+share	leave images out, and know when a document has any	fixed	share: images are left out, and a document with any says so	the window now says links leave out images
+share	round-trips every byte value	ok	share: base64url round-trips every byte value	

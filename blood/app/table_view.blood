@@ -124,7 +124,7 @@ fn tv_label(s: State, id: str) -> str {
         if caption != "" { n += 1 }
         if item.id == id { break }
     }
-    let pattern = "Table {n} –"
+    let pattern = quire.app.text_view.default_label(quire.service.language(s.doc), "table")
     if s.doc.json.get_view("styles") is .Some(styles) && styles.get_view("numbering") is .Some(numbering) {
         let own = member_str(numbering.clone(), "tables")
         if own != "" { pattern = own }

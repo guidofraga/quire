@@ -150,6 +150,7 @@ pub fn paste_text(mut s: State, text: str) {
         s.type_line(line, grown)
         return
     }
+    if s.open_link(text) { return }
     if s.act.clip.len() > 0 && (text == "" || text == s.act.clip_text) {
         s.commit()
         s.checkpoint()

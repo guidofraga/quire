@@ -109,7 +109,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         }
         let benching = false
         for a in args { if a == "--bench" { benching = true } }
-        if !benching && document_argument(args) is .Some(path) { s.open(path) }
+        if !benching && document_argument(args) is .Some(path) { if !s.open_link(path) { s.open(path) } }
         else if !benching { dlg_launch(mut s) }
         s.take_recovery_file()
         for i in 0..args.len() {
