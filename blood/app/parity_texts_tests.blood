@@ -183,7 +183,7 @@ test "a font from the format bar is one step of the text's undo" {
     s.tx_at = 8
     assert tl_font(mut s, "Quire Sans")
     assert s.editing is .Some(ed) && ed.lines[0] == "The [beam]{font=\"Quire Sans\"}"
-    assert s.tx_undo.len() == 1 && s.tx_undo[0].0 == "The beam"
+    assert s.tx_undo.len() == 1 && s.tx_undo[0].source == "The beam"
 }
 
 test "text that looks like a list, a div or a rule stays literal as it is typed" {
@@ -365,4 +365,27 @@ priv fn pt_typed(s: State) -> str {
 priv fn pt_boundary(lines: Vec<str>, at: u64) -> bool {
     for (_, place) in caret_places(std.text.join(lines, "\n")) { if place == at { return true } }
     false
+}
+
+priv fn pt_typing(typed: str) -> str {
+    let source = ""
+    let at: u64 = 0
+    for c in quire.mathedit.chars_of(typed) {
+        let .Some(next) = tx_insert(source, at, c) else { continue }
+        source = next.0.clone()
+        at = next.1
+    }
+    source
+}
+
+test "a list, heading or quote marker typed at a line's start is kept as words" {
+    assert pt_typing("- x") == "\\- x"
+    assert pt_typing("1. x") == "1\\. x"
+    assert pt_typing("# x") == "\\# x"
+    assert pt_typing("> x") == "\\> x"
+    assert pt_typing("1.5 m") == "1.5 m"
+    assert pt_typing("-5") == "-5"
+    for typed in ["- x", "1. x", "# x", "## x", "+ x", "* x", "1) x", "> x", ": x", "1.x", "+x", "a.b"] {
+        assert shown(pt_typing(typed)).seen == "$typed\n"
+    }
 }

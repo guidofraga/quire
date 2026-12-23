@@ -112,7 +112,7 @@ def text_type_and_lists(s):
     s.key("s", ctrl=True)
     s.must_live("saving")
     got = read_doc(p)["regions"][0]["text"]
-    check(got == "first words\n\n- one\n- two", "saved %r" % got)
+    check(got == "first words\n\n\\- one\n\ntwo", "saved %r" % got)
     s.key("z", ctrl=True)
     s.key("s", ctrl=True)
     got = read_doc(p)["regions"][0]["text"]

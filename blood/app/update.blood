@@ -316,7 +316,7 @@ fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env
 
 /// A gallery pick: at the caret of the formula.
 fn insert_snippet(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
-    math_insert(mut s, text)
+    if !tm_template(mut s, text, mut cmds) { math_insert(mut s, text) }
     focus_editor(s, mut cmds)
 }
 
