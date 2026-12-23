@@ -7,14 +7,14 @@
 | Code | Meaning |
 |---|---|
 | 0 | It worked |
-| 1 | It ran, and something is wrong in the document: `eval` found an error, `check` a result that differs, `validate` and `new` an error, `calc` an expression that can't be worked out, `eval --cases` an error or a design check that fails |
-| 2 | It could not run: a file that can't be read, an unknown option |
+| 1 | It ran, and something is wrong in the document: `eval` found an error, `check` a result that differs, `validate` and the commands that write a document (`new`, `set`, `insert`, `remove`) an error in it, `calc` an expression that can't be worked out, `eval --cases` an error or a design check that fails |
+| 2 | It could not run, and wrote nothing: a file that can't be read, an unknown option, an id that isn't there |
 
 A design check that fails (`M <= 50 kN*m`) is a result, not an error: plain `eval` still exits 0, and `failingChecks` counts it. With `--cases` it exits 1.
 
 ## `--json`
 
-`quire eval`, `quire calc`, `quire check`, `quire validate`, `quire new` and `quire functions` take `--json` and print one JSON object, also when they can't run. It doesn't go with `--cases`, which writes a CSV.
+`quire eval`, `quire calc`, `quire check`, `quire validate`, `quire functions`, `quire new`, `quire show`, `quire set`, `quire insert` and `quire remove` take `--json` and print one JSON object, also when they can't run. It doesn't go with `--cases`, which writes a CSV.
 
 ```bash
 quire eval beam.quire --json
@@ -75,7 +75,7 @@ The fields of a math line, at the top level: `expr`, `result`, `value`, `error`,
 
 ### `validate`
 
-`quire validate <doc>` lists everything wrong with a document at once, for a program that writes one to run after each change: JSON that doesn't read, structure that differs from the [schema](../schema/quire-1.schema.json), an id used twice, a picture that isn't in the bundle, and every line that has an error.
+`quire validate <doc>` lists everything wrong with a document at once, for a program that writes one to run after each change: JSON that doesn't read, structure that differs from the [schema](../schema/quire-1.schema.json), an id used twice, a picture that isn't in the bundle, a reference to a region that isn't there, and every line that has an error.
 
 ```bash
 quire validate beam.quire --json
@@ -109,6 +109,27 @@ A design check that fails is not a problem. A line that uses one with an error h
 ### `new`
 
 `quire new <text.md> -o <doc.quire>` makes a document from plain text ([10-plain-text.md](10-plain-text.md)) and checks it. The output is `validate`'s, with `written`, the document it made, and in each problem that belongs to a region `sourceLine`, where that region starts in the text, from 1.
+
+### `show`, `set`, `insert` and `remove`
+
+These read and change single regions, by id. The rest of the document stays as it is.
+
+```bash
+quire show beam.quire
+quire set beam.quire k3m9qa "L := 7 m // span"
+quire insert beam.quire --after k3m9qa --math "q := 12 kN/m"
+quire insert beam.quire --before b7xw2c "## Bending"
+quire remove beam.quire p4ne8t
+```
+
+- **`show`** lists every region as text, in reading order. With `--json`, `regions` has the `id`, `kind` and `text` of each, and `area`, the id of the area it is in.
+- **`set`** writes a region again. The text is what `show` prints, changed: a line of math, Djot, a table, or a `region` block for the kinds that plain text can't say. What the text doesn't mention stays: the region's place and style, a result's decimals, the widths of a table's columns.
+- **`insert`** adds regions, written as for `quire new` ([10-plain-text.md](10-plain-text.md)). They go below the row of `--after`, above that of `--before`, or at the end. `--math` takes the text as lines of math, without a `math` block around them.
+- **`remove`** takes regions out, an area with everything in it.
+
+The regions below move to make room or close the gap. For `set` and `insert`, `-` as the text reads standard input.
+
+Each command saves the document, checks it and answers as `validate` does, with `written`, the file, and `changed`, the ids of the regions written. It is saved even when a line now has an error. When any part of a command can't be done, nothing is written; the same if another program saves the document at that moment.
 
 ### `functions`
 

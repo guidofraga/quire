@@ -51,6 +51,8 @@ caption: Bending moment along the span
 
 Without `-o` the document goes beside the text, as `beam.quire`; a name ending in `.quirez` makes a single file. `-` reads standard input. A document that is already there is left alone unless `--force` is given, which **replaces it**, changes made in the app included.
 
+To change a document made this way, change single regions with [`quire set`, `insert` and `remove`](09-command-line.md#show-set-insert-and-remove), which keep what was done in the app.
+
 The document is then checked as [`quire validate`](09-command-line.md#validate) does, and each problem is given with its line in the text. It is written even when a calculation has an error (exit code 1). A text that can't be read as described here writes nothing (exit code 2).
 
 ## Text

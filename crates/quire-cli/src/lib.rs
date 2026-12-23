@@ -20,6 +20,23 @@ pub fn load(path: impl AsRef<std::path::Path>) -> Result<quire_doc::Bundle, quir
     Ok(bundle)
 }
 
+/// Makes the changes to the document at `path` and saves it: all of them, or none. The ids of the
+/// regions written, and what is wrong with the document now.
+pub fn edit(
+    path: &std::path::Path,
+    changes: &[quire_service::edit::Change],
+) -> Result<(Vec<String>, Vec<validate::Problem>), Box<dyn std::error::Error>> {
+    // taken before the file is read: one that changes meanwhile (the app has it open) is not
+    // written over
+    let stamp = quire_service::file_stamp(path);
+    let mut doc = quire_service::open(path)?;
+    let changed = quire_service::edit::apply(&mut doc, changes)?;
+    if quire_service::save_checked(path, &doc, Some(path), stamp.as_deref())?.conflict {
+        return Err(format!("{} was changed by another program just now: try again", path.display()).into());
+    }
+    Ok((changed, validate::validate(path)?))
+}
+
 /// Today's date (`2026-11-13`) and the time (`14:05`), in UTC, for `{date}` and `{time}` in an
 /// export's headers (Word keeps them as fields, and updates them).
 pub fn utc_now() -> (String, String) {

@@ -8,6 +8,7 @@ pub mod assets;
 pub mod canonical;
 pub mod cases;
 mod docx;
+pub mod edit;
 pub mod engine;
 mod fields;
 #[cfg(not(target_arch = "wasm32"))]
