@@ -121,6 +121,8 @@ UI_LINUX_INTERNAL void sync_x11_min_size(LinuxShell *s) {
 #define X11_CLIP_TIMEOUT_NS      100000000uLL
 #define X11_CLIP_HARD_TIMEOUT_NS 500000000uLL
 #define X11_CLIP_PEND_TTL_NS     1000000000uLL
+#define X11_BLOB_MAX             (64u * 1024u * 1024u)
+#define X11_BLOB_HARD_NS         4000000000uLL
 
 typedef struct X11ClipState {
     const LinuxShell *owner;
@@ -146,6 +148,7 @@ typedef struct X11ClipState {
     uint8_t          *read_buf;
     size_t            read_len;
     size_t            read_cap;
+    size_t            read_max;
 } X11ClipState;
 
 static pthread_mutex_t g_x11_clip_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -217,12 +220,12 @@ static uint64_t x11_clip_copy_out(const uint8_t *src, size_t slen, uint8_t *out,
 
 static bool x11_clip_append(X11ClipState *cs, const uint8_t *src, size_t n) {
     if (n == 0u) return true;
-    if (n > X11_CLIP_MAX - cs->read_len) return false;
+    if (cs->read_len > cs->read_max || n > cs->read_max - cs->read_len) return false;
     size_t need = cs->read_len + n;
     if (need > cs->read_cap) {
         size_t ncap = cs->read_cap > 0u ? cs->read_cap : 4096u;
         while (ncap < need) {
-            if (ncap >= X11_CLIP_MAX / 2u) { ncap = X11_CLIP_MAX; break; }
+            if (ncap >= cs->read_max / 2u) { ncap = cs->read_max; break; }
             ncap *= 2u;
         }
         uint8_t *nbuf = realloc(cs->read_buf, ncap);
@@ -238,7 +241,7 @@ static bool x11_clip_append(X11ClipState *cs, const uint8_t *src, size_t n) {
 static void x11_clip_read_prop(LinuxShell *s, X11ClipState *cs, xcb_atom_t prop) {
     xcb_get_property_reply_t *r = xcb_get_property_reply(
         s->xcb,
-        xcb_get_property(s->xcb, 1, s->xwin, prop, XCB_GET_PROPERTY_TYPE_ANY, 0u, (X11_CLIP_MAX + 3u) / 4u),
+        xcb_get_property(s->xcb, 1, s->xwin, prop, XCB_GET_PROPERTY_TYPE_ANY, 0u, (uint32_t)((cs->read_max + 3u) / 4u)),
         NULL
     );
     if (!r) {
@@ -1287,6 +1290,77 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *tex
     return 1uLL;
 }
 
+/* Asks the CLIPBOARD owner for the first of `targets` it gives; a malloc'd answer of at most `max` bytes. */
+static uint8_t *x11_clip_convert(LinuxShell *s, X11ClipState *cs, const xcb_atom_t *targets, uint32_t nt,
+                                 size_t max, uint64_t idle_ns, uint64_t hard_ns, size_t *out_len) {
+    cs->read_max = max;
+    int xfd = xcb_get_file_descriptor(s->xcb);
+    for (uint32_t ti = 0u; ti < nt; ti++) {
+        xcb_atom_t tgt = targets[ti];
+        if (tgt == XCB_ATOM_NONE) continue;
+        xcb_delete_property(s->xcb, s->xwin, cs->atom_prop);
+        free(cs->read_buf);
+        cs->read_buf = NULL;
+        cs->read_len = 0u;
+        cs->read_cap = 0u;
+        cs->reading = true;
+        cs->read_done = false;
+        cs->read_ok = false;
+        cs->read_incr = false;
+        cs->read_target = tgt;
+        xcb_convert_selection(s->xcb, s->xwin, cs->atom_clipboard, tgt, cs->atom_prop, XCB_CURRENT_TIME);
+        xcb_flush(s->xcb);
+        uint64_t start_ns = mono_ns();
+        uint64_t deadline = start_ns + idle_ns;
+        uint64_t hard_end = start_ns + hard_ns;
+        size_t last_len = 0u;
+        bool last_incr = false;
+        for (;;) {
+            pump_x11(s);
+            if (xcb_connection_has_error(s->xcb)) { shell_die(s); break; }
+            if (cs->read_done) break;
+            uint64_t now = mono_ns();
+            if (cs->read_incr && (!last_incr || cs->read_len > last_len)) {
+                last_incr = true;
+                last_len = cs->read_len;
+                uint64_t ext = now + idle_ns;
+                deadline = ext < hard_end ? ext : hard_end;
+            }
+            if (now >= deadline) break;
+            int rem = (int)((deadline - now + 999999uLL) / 1000000uLL);
+            if (rem > 50) rem = 50;
+            struct pollfd pfd = { .fd = xfd, .events = POLLIN };
+            int pr = poll(&pfd, 1, rem);
+            if (pr < 0 && errno == EINTR) continue;
+            if (pr < 0 || (pfd.revents & (POLLHUP | POLLERR | POLLNVAL))) {
+                if (pr > 0) shell_die(s);
+                break;
+            }
+        }
+        cs->reading = false;
+        if (cs->read_ok) break;
+        if (!cs->read_done) break; // Timed out; avoid compounding waits across targets.
+    }
+    uint8_t *got = cs->read_buf;
+    *out_len = cs->read_ok ? cs->read_len : 0u;
+    cs->read_buf = NULL;
+    cs->read_len = 0u;
+    cs->read_cap = 0u;
+    if (*out_len == 0u) { free(got); return NULL; }
+    return got;
+}
+
+/* A picture another program put on the clipboard: image/png, else image/jpeg. */
+UI_LINUX_INTERNAL uint8_t *x11_clipboard_image(LinuxShell *s, size_t *len) {
+    *len = 0u;
+    if (!s || !s->xcb || !s->xwin || xcb_connection_has_error(s->xcb)) return NULL;
+    X11ClipState *cs = x11_clip_find(s);
+    if (!cs || cs->reading || cs->owns_sel) return NULL;
+    if (cs->atom_clipboard == XCB_ATOM_NONE || cs->atom_prop == XCB_ATOM_NONE) return NULL;
+    xcb_atom_t targets[2] = { intern(s->xcb, "image/png"), intern(s->xcb, "image/jpeg") };
+    return x11_clip_convert(s, cs, targets, 2u, X11_BLOB_MAX, 4u * X11_CLIP_TIMEOUT_NS, X11_BLOB_HARD_NS, len);
+}
+
 UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap) {
     if (!s || !s->xcb || !s->xwin) return 0uLL;
     if (xcb_connection_has_error(s->xcb)) { shell_die(s); return 0uLL; }
@@ -1322,59 +1396,9 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint6
         cs->buf = NULL;
         cs->len = 0u;
     }
-    xcb_atom_t targets[3] = { cs->atom_utf8, cs->atom_text_plain_utf8, XCB_ATOM_STRING };
-    int xfd = xcb_get_file_descriptor(s->xcb);
-    for (uint32_t ti = 0u; ti < 3u; ti++) {
-        xcb_atom_t tgt = targets[ti];
-        if (tgt == XCB_ATOM_NONE) continue;
-        xcb_delete_property(s->xcb, s->xwin, cs->atom_prop);
-        free(cs->read_buf);
-        cs->read_buf = NULL;
-        cs->read_len = 0u;
-        cs->read_cap = 0u;
-        cs->reading = true;
-        cs->read_done = false;
-        cs->read_ok = false;
-        cs->read_incr = false;
-        cs->read_target = tgt;
-        xcb_convert_selection(s->xcb, s->xwin, cs->atom_clipboard, tgt, cs->atom_prop, XCB_CURRENT_TIME);
-        xcb_flush(s->xcb);
-        uint64_t start_ns = mono_ns();
-        uint64_t deadline = start_ns + X11_CLIP_TIMEOUT_NS;
-        uint64_t hard_end = start_ns + X11_CLIP_HARD_TIMEOUT_NS;
-        size_t last_len = 0u;
-        bool last_incr = false;
-        for (;;) {
-            pump_x11(s);
-            if (xcb_connection_has_error(s->xcb)) { shell_die(s); break; }
-            if (cs->read_done) break;
-            uint64_t now = mono_ns();
-            if (cs->read_incr && (!last_incr || cs->read_len > last_len)) {
-                last_incr = true;
-                last_len = cs->read_len;
-                uint64_t ext = now + X11_CLIP_TIMEOUT_NS;
-                deadline = ext < hard_end ? ext : hard_end;
-            }
-            if (now >= deadline) break;
-            int rem = (int)((deadline - now + 999999uLL) / 1000000uLL);
-            if (rem > 50) rem = 50;
-            struct pollfd pfd = { .fd = xfd, .events = POLLIN };
-            int pr = poll(&pfd, 1, rem);
-            if (pr < 0 && errno == EINTR) continue;
-            if (pr < 0 || (pfd.revents & (POLLHUP | POLLERR | POLLNVAL))) {
-                if (pr > 0) shell_die(s);
-                break;
-            }
-        }
-        cs->reading = false;
-        if (cs->read_ok) break;
-        if (!cs->read_done) break; // Timed out; avoid compounding waits across targets.
-    }
-    uint8_t *got = cs->read_buf;
-    size_t got_len = cs->read_ok ? cs->read_len : 0u;
-    cs->read_buf = NULL;
-    cs->read_len = 0u;
-    cs->read_cap = 0u;
+    xcb_atom_t text_targets[3] = { cs->atom_utf8, cs->atom_text_plain_utf8, XCB_ATOM_STRING };
+    size_t got_len = 0u;
+    uint8_t *got = x11_clip_convert(s, cs, text_targets, 3u, X11_CLIP_MAX, X11_CLIP_TIMEOUT_NS, X11_CLIP_HARD_TIMEOUT_NS, &got_len);
     if (!got || got_len == 0u) {
         free(got);
         return 0uLL;
