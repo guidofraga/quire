@@ -1,0 +1,82 @@
+/// The header and footer of each sheet: where they sit and which words they hold
+/// (`HeaderFooterBand.tsx`, `headerFooter.ts`).
+namespace quire.app
+
+fn object_at(j: std.json.Value, key: str) -> std.json.Value {
+    if j.get_view(key) is .Some(v) { return v.to_owned() }
+    std.json.Value.Null
+}
+
+/// The text of one slot with its fields written out.
+fn band_words(s: State, template: str, page: u64) -> str {
+    if template == "" { return "" }
+    let meta = object_at(s.doc.json, "meta")
+    let section = ""
+    let room = s.geom.h + SHEET_GAP
+    for it in s.items {
+        if it.kind == "text" && it.source.starts_with("# ") && (it.page_y / room).to_u64() <= page {
+            section = it.source[2..].clone()
+            let lines = section.split("\n")
+            for line in lines {
+                section = line.clone()
+                break
+            }
+        }
+    }
+    let author = ""
+    if meta.get_view("authors") is .Some(a) {
+        if a.at_view(0) is .Some(x) { author = x.as_str() ?? "" }
+    }
+    let lang = member_str(meta, "lang")
+    template
+        .replace("{company}", member_str(meta, "company"))
+        .replace("{title}", member_str(meta, "title"))
+        .replace("{author}", author)
+        .replace("{section}", section)
+        .replace("{file}", s.title())
+        .replace("{date}", quire.pdf.local_date(s.today, if lang == "" { "en" } else { lang }))
+        .replace("{pages}", "${s.pages}")
+        .replace("{page}", "${page + 1}")
+}
+
+pub fn sheet_bands(s: State, mut v: ui.View<Msg>, page: u64) {
+    let settings = object_at(s.doc.json, "page")
+    one_band(s, mut v, page, settings, "header")
+    one_band(s, mut v, page, settings, "footer")
+}
+
+fn one_band(s: State, mut v: ui.View<Msg>, page: u64, settings: std.json.Value, which: str) {
+    let band = object_at(settings, which)
+    if !band.is_object() { return }
+    if page == 0 {
+        let first = object_at(settings, "firstPage")
+        if first.get_view(which) is .Some(shown) && !(shown.as_bool() ?? true) { return }
+    }
+    let rule = object_at(band, "rule")
+    if page % 2 == 1 {
+        let even = object_at(band, "even")
+        if even.is_object() { band = even }
+    }
+    let g = s.geom
+    let header = which == "header"
+    let top = page.to_f64() * (g.h + SHEET_GAP)
+    let text_h = if header { 14.0 } else { 12.0 }
+    let text_top = if header { (g.top - text_h) / 2.0 } else { g.h - g.bottom + (g.bottom - text_h) / 2.0 }
+    let width = g.w - g.left - g.right
+    let left = band_words(s, member_str(band, "left"), page)
+    let center = band_words(s, member_str(band, "center"), page)
+    let right = band_words(s, member_str(band, "right"), page)
+    if left == "" && center == "" && right == "" { return }
+    let slot = (if header { 2000000u64 } else { 3000000u64 }) + page
+    v.col_ix(slot, ui.Box { w: .Hug, pad: inset((g.left * s.zoom).to_f32(), ((top + text_top) * s.zoom).to_f32()) }) { mut v =>
+        quire.app.text_view.draw_band(mut v, left, center, right, width, s.zoom, 0x5f6670u32, s.text)
+    }
+    if rule.is_object() {
+        let at = if header { text_top + 16.5 } else { text_top - 4.5 }
+        let ink = v.style(ui.Style { bg: .Some(rgb(0x5f6670)) })
+        let thick = length_px(rule, "width", 0.66)
+        v.col_ix(slot + 500000, ui.Box { w: .Hug, pad: inset((g.left * s.zoom).to_f32(), ((top + at) * s.zoom).to_f32()) }) { mut v =>
+            v.rect("rule", ui.Box { w: .Fixed((width * s.zoom).to_f32()), h: .Fixed((thick * s.zoom).to_f32()), style: ink })
+        }
+    }
+}
