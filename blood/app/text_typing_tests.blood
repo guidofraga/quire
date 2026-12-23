@@ -114,10 +114,16 @@ test "each start djot would read as a block is typed as words" {
 }
 
 test "random strings are typed as they are" {
-    let alphabet = "*_^~{}[]()|+-.#>:!\"'`$$\\<=1ax \n-. 1:"
-    let seed: u64 = 1
     let total: u64 = 0
-    for round in 0u64..750 {
+    for seed in [1u64, 2, 3, 4, 5, 6] { total += ty_random(seed, 125) }
+    assert total >= 20000
+}
+
+fn ty_random(seed0: u64, rounds: u64) -> u64 {
+    let alphabet = "*_^~{}[]()|+-.#>:!\"'`$$\\<=1ax \n-. 1:"
+    let seed: u64 = seed0
+    let total: u64 = 0
+    for round in 0u64..rounds {
         let text = ""
         for _ in 0..30 {
             seed = (seed * 1103515245 + 12345) % 2147483648
@@ -131,7 +137,7 @@ test "random strings are typed as they are" {
         else if round % 3 == 1 { ty_check("one two", 3, text) }
         else { ty_check("- ", 2, text) }
     }
-    assert total >= 20000
+    total
 }
 
 /// What the source says, unit by unit: an escaped character is the character, a paragraph break
@@ -180,10 +186,16 @@ fn ty_word(text: str, caret: u64, back: bool) -> u64 {
 }
 
 test "random editing keeps exactly what a plain model keeps, and each step undoes" {
-    let alphabet = "-+*#>|.:)_[`1ax -. 1x "
-    let seed: u64 = 7
     let done: u64 = 0
-    for _ in 0u64..700 {
+    for seed in [7u64, 8, 9, 10, 11, 12] { done += ed_random(seed, 120) }
+    assert done >= 20000
+}
+
+fn ed_random(seed0: u64, rounds: u64) -> u64 {
+    let alphabet = "-+*#>|.:)_[`1ax -. 1x "
+    let seed: u64 = seed0
+    let done: u64 = 0
+    for _ in 0u64..rounds {
         let s = State.new()
         s.show_document(doc_of("[{\"type\":\"text\",\"id\":\"t\",\"x\":0,\"y\":0,\"source\":\"\"}]"), "")
         ty_start(mut s, "", 0)
@@ -252,7 +264,7 @@ test "random editing keeps exactly what a plain model keeps, and each step undoe
             }
         }
     }
-    assert done >= 20000
+    done
 }
 
 test "a typed dash stays a word when what stood beside it goes" {
@@ -260,4 +272,10 @@ test "a typed dash stays a word when what stood beside it goes" {
         let .Some(made) = tx_back_plain(source, at) else { assert false; continue }
         assert made.0 == want
     }
+}
+
+test "the empty paragraphs Enter leaves are not written" {
+    assert tx_without_empty("first\n\n\n\n\\- one\n\n") == "first\n\n\\- one"
+    assert tx_without_empty("\n\na\n- b\n\n\n\n- c") == "a\n- b\n\n- c"
+    assert tx_without_empty("```\na\n\n\n\nb\n```\n\n\n\nx") == "```\na\n\n\n\nb\n```\n\nx"
 }

@@ -439,7 +439,11 @@ priv fn pt_formulas(source: str) -> str {
 
 /// What a reader sees of `source`, without the line ends and spaces a paragraph break moves.
 // (a single quote curls by what stands beside it; the original stores it bare too)
-priv fn pt_words(source: str) -> str { shown(source).seen.replace("\n", "").replace(" ", "").replace("‘", "’").clone() }
+priv fn pt_words(source: str) -> str {
+    // djot's typography read back as the characters the source (and the original's) holds
+    let seen: str = shown(source).seen.replace("—", "---").replace("–", "--").replace("…", "...").replace("’", "'").replace("‘", "'").replace("“", "\"").replace("”", "\"")
+    seen.replace("\n", "").replace(" ", "").clone()
+}
 
 /// `after` is `before` with `c` put in somewhere, or `before` itself (a character refused).
 priv fn pt_one_more(before: str, after: str, c: str) -> bool {
@@ -454,10 +458,10 @@ priv fn pt_one_more(before: str, after: str, c: str) -> bool {
     false
 }
 
-test "random keys across text and inline formulas: the djot always reads as what is shown" {
+priv fn pt_random(seed0: u64) {
     let keys = ["a", "b", "1", "2", "␣", "␣", ".", "+", "-", "*", "_", "[", "]", "(", ")", "^", "~", "#", ":", "<", ">", "=", "'", "\"", "!", "&", "%", "/", "{←}", "{→}", "{←}", "{→}", "{⌫}", "{⌦}", "{Home}", "{End}", "{Enter}", "$$", "{⌘Z}", "{⌘⇧Z}", "{Inline math}"]
     let starts = ["x $$`a/b` y", "The moment $$`q*L^2/8` at *mid* span.", "costs \\$$5 ", ""]
-    let seed: u64 = 7
+    let seed: u64 = seed0
     for run in 0..80 {
         let s = pt_doc(starts[run % starts.len()], "")
         s.selected = "t"
@@ -481,17 +485,20 @@ test "random keys across text and inline formulas: the djot always reads as what
             if now.trim() != "" && !edits_in_place(now) { ok = false }
             if let_open(s) && tm_open_formula(s, now) is .None { ok = false }
             let typed = !k.starts_with("{") || k.len() == 1
-            // (dashes, dots and quotes are typography: `--` reads as one dash)
-            if typed && !inside && !(pt_words(before) == "" && before != "") && k != "$$" && k != "␣" && !"-.\"'".contains(k) && s.tm is .None {
+            if typed && !inside && !(pt_words(before) == "" && before != "") && k != "$$" && k != "␣" && s.tm is .None {
                 if pt_formulas(before) != pt_formulas(now) { ok = false }
                 if !pt_one_more(pt_words(before), pt_words(now), k) { ok = false }
             }
             if !ok {
                 // shown by the failing comparison
-                assert "$before => $now" == "run ${run}: $log"
+                assert "$before => $now" == "seed ${seed0} run ${run}: $log"
             }
         }
     }
+}
+
+test "random keys across text and inline formulas: the djot always reads as what is shown" {
+    for seed in [7u64, 5, 31, 2, 11, 23] { pt_random(seed) }
 }
 
 priv fn let_open(s: State) -> bool { s.tm is .Some(_) }

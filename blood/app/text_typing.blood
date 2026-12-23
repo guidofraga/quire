@@ -246,3 +246,46 @@ fn tx_word(source: str, at: u64, back: bool) -> Option<(str, u64)> {
     if end == at { return if back { tx_back_plain(source, at) } else { tx_del_plain(source, at) } }
     if back { tx_splice_out(source, end, at) } else { tx_splice_out(source, at, end) }
 }
+
+/// Whether the byte at `at` belongs to a locked block.
+fn tx_in_block(spans: Vec<Locked>, at: u64) -> bool {
+    for l in spans { if at >= l.from && at < l.to { return true } }
+    false
+}
+
+/// The source without the empty paragraphs Enter leaves, which the original does not write
+/// (`toDjot` drops empty blocks). Locked blocks stay byte for byte.
+fn tx_without_empty(source: str) -> str {
+    let spans = locked_spans(source)
+    let out = ""
+    let i: u64 = 0
+    while i < source.len() {
+        let n: u64 = 0
+        while i + n < source.len() && source.byte(i + n) == '\n' && !tx_in_block(spans, i + n) { n += 1 }
+        if n == 0 {
+            let next = i + 1
+            while next < source.len() && !boundary(source, next) { next += 1 }
+            out.push(source[i..next])
+            i = next
+            continue
+        }
+        // a line ending in an odd backslash is a hard break, and keeps its newline
+        let slashes: u64 = 0
+        while slashes < i && source.byte(i - 1 - slashes) == '\\' { slashes += 1 }
+        if slashes % 2 == 1 { out.push("\n") }
+        else if i + n < source.len() && out != "" { out.push(if n > 1 { "\n\n" } else { "\n" }) }
+        i += n
+    }
+    out
+}
+
+/// Before a text edited as shown is written.
+fn tx_tidy(s: State, mut ed: Editing) {
+    if !(ed.kind is .Text) || s.tx_id != ed.id || s.tx_undo.len() == 0 { return }
+    let source = tx_source(ed.lines)
+    let tidy = tx_without_empty(source)
+    if tidy == source { return }
+    let lines: Vec<str> = []
+    for l in tidy.split("\n") { lines.push(l.clone()) }
+    ed.lines = move lines
+}

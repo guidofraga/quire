@@ -866,6 +866,7 @@ pub fn State.commit(mut s: State) {
         s.refresh()
         return
     }
+    tx_tidy(s, mut ed)
     if edited_region(s.doc, ed) is .Some(r) {
         // a line just typed is one step with starting it
         if !ed.fresh { s.checkpoint() }
