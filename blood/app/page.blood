@@ -38,7 +38,8 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             if s.items.len() == 0 { blank_hint(s, mut v) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
                 let item = s.items[i]
-                v.col("editor", ui.Box { w: .Hug, pad: inset(px(s, g.left + item.x), px(s, item.page_y)) }) { mut v =>
+                let at = if ed.kind is .Line { math_editor_inset(s, item) } else { inset(px(s, g.left + item.x), px(s, item.page_y)) }
+                v.col("editor", ui.Box { w: .Hug, pad: at }) { mut v =>
                     editor_view(s, mut v, item, p)
                 }
             }
@@ -286,17 +287,7 @@ fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         }
         line_text(mut v, "hint", "Djot source · Enter: new line · Esc: done", px(s, 10.0), 0, page_muted())
     } else {
-        let field = field_style(mut v, p, px(s, 15.0))
-        v.field("ed", "Math line", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 28.0)) }) { move t => Msg.Type { line: 0, text: move t } }
-        let typed = quire.ast.parse_lenient(ed.lines[0])
-        v.row("preview", ui.Box { w: .Hug, gap: px(s, 8.0), align: .Center }) { mut v =>
-            if typed is .Some(e) { quire.app.math_view.draw(mut v, "expr", e, px(s, 15.0), page_ink()) }
-            if ed.preview_result is .Some(e) {
-                line_text(mut v, "eq", "=", px(s, 15.0), quire.app.math_view.MATH_FACE, page_ink())
-                quire.app.math_view.draw(mut v, "result", e, px(s, 15.0), result_ink())
-            } else if ed.preview != "" { line_text(mut v, "answer", "= ${ed.preview.replace("'", "")}", px(s, 15.0), 0, result_ink()) }
-        }
-        if ed.preview_error != "" { line_text(mut v, "error", ed.preview_error, px(s, 11.0), 0, error_ink()) }
+        math_editor_view(s, mut v, item)
     }
 }
 
