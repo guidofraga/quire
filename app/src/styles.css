@@ -6115,8 +6115,9 @@ input[type="radio"]:focus-visible,
     animation-duration: 0.01ms !important;
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    transition-delay: 0s !important;
+    /* none, not a very short one: that one still starts for every property, layout reads the old
+       place until it has run, and in a hidden window (a PDF export) it may never run (#274) */
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

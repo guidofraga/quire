@@ -180,3 +180,22 @@ test.describe("a blank page added with + New page", () => {
     }
   });
 });
+
+// With Reduce Motion on, every change of position used to be a transition of 0.01 ms. In the hidden
+// window that `--export-pdf` prints from, macOS 26 never ran it: the PDF came out shifted (#274)
+test("with reduced motion the page moves at once, without a transition", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Blank document/ }).click();
+  await expect(page.locator(".scene")).toBeVisible();
+  const [moved, running] = await page.evaluate(() => {
+    const scene = document.querySelector<HTMLElement>(".scene")!;
+    const x = () => scene.getBoundingClientRect().x;
+    scene.style.transform = "translate(10px, 10px)";
+    const before = x();
+    scene.style.transform = "translate(110px, 10px)";
+    return [x() - before, document.getAnimations().filter((a) => a instanceof CSSTransition).length];
+  });
+  expect(moved).toBeCloseTo(100, 1);
+  expect(running).toBe(0);
+});
