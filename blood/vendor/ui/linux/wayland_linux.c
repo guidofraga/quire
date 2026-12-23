@@ -11,8 +11,8 @@ UI_LINUX_DEP_LIB("wayland-client");
 #include <signal.h>
 
 #define WL_CLIP_MAX              (4u * 1024u * 1024u)
-#define WL_CLIP_TIMEOUT_NS       100000000uLL
-#define WL_CLIP_HARD_TIMEOUT_NS  500000000uLL
+#define WL_CLIP_TIMEOUT_NS       500000000uLL
+#define WL_CLIP_HARD_TIMEOUT_NS  2000000000uLL
 #define WL_CLIP_WRITE_TIMEOUT_NS 200000000uLL
 #define WL_CLIP_PEND_TTL_NS      1000000000uLL
 #define WL_CLIP_MIME_CAP         128u
@@ -413,11 +413,15 @@ static void wl_clip_write_fd(int fd, const uint8_t *data, size_t nbytes) {
     bool had_pend = masked && sigpending(&pend_before) == 0 && sigismember(&pend_before, SIGPIPE) == 1;
     bool got_epipe = false;
     uint64_t deadline = mono_ns() + WL_CLIP_WRITE_TIMEOUT_NS;
+    uint64_t hard_end = mono_ns() + 2000000000uLL;
     size_t off = 0u;
     while (off < nbytes) {
         ssize_t wr = write(fd, data + off, nbytes - off);
         if (wr > 0) {
             off += (size_t)wr;
+            // the timeout is for a reader that stops, not for the size of what it reads
+            deadline = mono_ns() + WL_CLIP_WRITE_TIMEOUT_NS;
+            if (deadline > hard_end) deadline = hard_end;
             continue;
         }
         if (wr < 0 && errno == EINTR) continue;
@@ -1376,7 +1380,8 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, u
         struct pollfd pfd = { .fd = fds[0], .events = POLLIN };
         int pr = poll(&pfd, 1, rem);
         if (pr < 0 && errno == EINTR) continue;
-        if (pr <= 0) break;
+        if (pr < 0) break;
+        if (pr == 0) continue;   // the 50 ms slice passed; the deadline above decides
         if (pfd.revents & (POLLERR | POLLNVAL)) { failed = true; break; }
         if (pfd.revents & (POLLIN | POLLHUP)) {
             bool grew = false;
