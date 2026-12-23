@@ -31,13 +31,13 @@ pub fn table_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.servic
     let block = Block {}
     let y = 0.0
     for i in 0..rows.len() {
-        let height = 22.0
+        let height = 23.0
         let cells: Vec<Flow> = []
         let fills: Vec<u32> = []
         for j in 0..count {
             let cs = st
             cs.bold = (head_row && i == 0) || (head_col && j == 0)
-            let fill: u32 = 0
+            let fill: u32 = if cs.bold { 0xF5F7FA } else { 0 }
             let align: str = if j < columns.len() { text_of(columns[j], "align") } else { "" }
             if view is .Some(v) && i < v.outcome.cells.len() && j < v.outcome.cells[i].len() {
                 if v.outcome.cells[i][j].error.is_some() { cs.color = RED }

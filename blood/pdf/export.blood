@@ -185,7 +185,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
             out.w = used
             block = out
         } else if r.kind == "math" {
-            block = math_line(sheet, r, view, text_of(r.json, "expr"), text_of(r.json, "show"))
+            block = math_line(sheet, r, view, text_of(r.json, "expr"), text_of(r.json, "show"), 0.0)
         } else if r.kind == "solve" {
             block = solve_block(sheet, r, view)
             // what went wrong in a guess or a constraint is said under the block
@@ -221,7 +221,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
             }
         } else if r.kind == "toc" {
             tocs.push(list.len())
-            block = toc_block(sheet, r, headings, report, document, width)
+            block = toc_block(sheet, r, headings, report, document, width, list)
         } else if r.kind == "area" || r.kind == "pagebreak" {
             let title = localized(member(r.json, "title"), lang)
             if !title.is_empty() {
@@ -235,6 +235,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
             block = note_block(sheet, "[a ${r.kind} region cannot be drawn in the PDF yet]", width)
         }
         let heading = r.kind == "text" && heading_level(localized(member(r.json, "text"), lang)) > 0
+        if r.kind != "pagebreak" { block = padded(block) }
         list.push(Item { x: p.x, y: p.y, block: move block, id: r.id.clone(), heading, page_break: r.kind == "pagebreak", keep: flag_of(r.json, "keep", false) })
     }
     if !report.document_errors.is_empty() {
@@ -244,6 +245,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
         list.push(Item { x: 0.0, y: y + 12.0, block: note_block(sheet, message, g.content_w) })
     }
 
+    align_notes(sheet, document, placed, report, views, mut list)
     let pages = paginate(mut list, g.content_h)
     // the pages of headings are known now: list them again (the height is the same)
     for h in mut headings {
@@ -254,12 +256,12 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
     for i in tocs {
         for p in placed {
             if document.at(p.path) is .Some(r) && r.id == list[i].id {
-                list[i].block = toc_block(sheet, r, headings, report, document, std.f64.max(g.content_w - p.x, 120.0))
+                list[i].block = padded(toc_block(sheet, r, headings, report, document, std.f64.max(g.content_w - p.x, 120.0), list))
             }
         }
     }
 
-    let fields = Fields { file: file.clone(), title: localized(member(meta, "title"), lang), author: first_author(meta), company: text_of(meta, "company"), date: date.clone() }
+    let fields = Fields { file: file.clone(), title: localized(member(meta, "title"), lang), author: first_author(meta), company: text_of(meta, "company"), date: local_date(date, lang) }
     let out: Vec<Page> = []
     for _ in 0..pages { out.push(Page {}) }
     let section: str = ""
@@ -276,64 +278,161 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
     write_pdf(out, g.paper_w, g.paper_h, sheet.text.fonts, pictures, fields.title)
 }
 
+/// `YYYY-MM-DD` as `toLocaleDateString` writes it for the language.
+pub fn local_date(iso: str, lang: str) -> str {
+    let parts = iso.split("-")
+    if parts.len() != 3 { return iso.clone() }
+    let y: str = parts[0].clone()
+    let m: str = parts[1].clone()
+    let d: str = parts[2].clone()
+    if lang.starts_with("en") {
+        let sm: str = if m.starts_with("0") { m[1..].clone() } else { m.clone() }
+        let sd: str = if d.starts_with("0") { d[1..].clone() } else { d.clone() }
+        return "$sm/$sd/$y"
+    }
+    if lang.starts_with("de") { return "$d.$m.$y" }
+    if lang.starts_with("pt") || lang.starts_with("es") || lang.starts_with("fr") || lang.starts_with("it") { return "$d/$m/$y" }
+    iso.clone()
+}
+
 priv fn first_author(meta: std.json.Value) -> str {
     let a = member(meta, "authors")
     if a.at_view(0) is .Some(x) { return x.as_str() ?? "" }
     text_of(meta, "author")
 }
 
-priv fn toc_block(s: Sheet, r: quire.doc.Region, headings: Vec<Heading>, report: quire.service.Report, d: quire.doc.Document, width: f64) -> Block {
+/// `.region { padding: 2px 3px }`.
+/// Notes beside stacked formulas line up in one column (noteAlign.ts).
+priv fn align_notes(s: Sheet, d: quire.doc.Document, placed: Vec<quire.doc.Placed>, report: quire.service.Report, views: Map<str, u64>, mut list: Vec<Item>) {
+    let done: Set<str> = Set.new()
+    for first in 0..list.len() {
+        if list[first].block.line_w <= 0.0 || done.contains(list[first].id) { continue }
+        let x = list[first].x
+        let run: Vec<u64> = [first]
+        for j in first + 1..list.len() {
+            if std.f64.abs(list[j].x - x) <= 2.0 && list[j].block.line_w > 0.0 {
+                run.push(j)
+            } else if list[j].x <= x + 2.0 && list[j].x + list[j].block.w > x {
+                break
+            }
+        }
+        for j in run { let _ = done.insert(list[j].id.clone()) }
+        if run.len() < 2 { continue }
+        let widest = 0.0
+        for j in run { widest = std.f64.max(widest, list[j].block.line_w) }
+        for j in run {
+            // not where the note would then run into what is beside it
+            let fits = true
+            for q in list {
+                if q.x > list[j].x + list[j].block.line_w && q.y < list[j].y + list[j].block.h && list[j].y < q.y + q.block.h && list[j].x + widest + list[j].block.note_w > q.x { fits = false }
+            }
+            if !fits || widest - list[j].block.line_w < 0.5 { continue }
+            for p in placed {
+                if d.at(p.path) is .Some(r) && r.id == list[j].id && r.kind == "math" {
+                    let view: Option<view quire.service.RegionView> = .None
+                    if views.lookup(r.id) is .Some(i) { view = report.regions.get_view(i) }
+                    list[j].block = padded(math_line(s, r, view, text_of(r.json, "expr"), text_of(r.json, "show"), widest))
+                }
+            }
+        }
+    }
+}
+
+priv fn padded(b: Block) -> Block {
+    let out = Block { line_w: b.line_w, note_w: b.note_w, w: b.w + 6.0, h: b.h + 4.0, head: if b.head > 0.0 { b.head + 2.0 } else { 0.0 }, head_ops: b.head_ops }
+    put(mut out.ops, b.ops, 3.0, 2.0)
+    for c in b.cuts { out.cuts.push(c + 2.0) }
+    out
+}
+
+/// One line of a list of contents: mark, label, a dotted leader and the page.
+priv struct Entry { mark: str, color: u32, label: MBox, page: u64, indent: f64 = 0.0 }
+
+priv fn page_of(list: Vec<Item>, id: str) -> u64 {
+    for it in list { if it.id == id && !it.parts.is_empty() { return it.parts[0].page + 1 } }
+    0
+}
+
+/// The summary of checks, or the contents (`.contents` in styles.css).
+priv fn toc_block(s: Sheet, r: quire.doc.Region, headings: Vec<Heading>, report: quire.service.Report, d: quire.doc.Document, width: f64, list: Vec<Item>) -> Block {
     let checks = text_of(r.json, "of") == "checks"
     let title = localized(member(r.json, "title"), s.lang)
     if title.is_empty() { title = if checks { "Summary of checks" } else { "Contents" } }
-    let w = std.f64.min(width, 560.0)
+    let w = std.f64.min(width - 2.0, 640.0)
+    let size = s.body * 0.9524
     let st = s.style()
-    st.size = s.body * 0.9524
-    let head = st
-    head.bold = true
-    head.size = st.size * 1.2
-    let block = Block { w }
-    let y = head.size * 1.4
-    shape(s.text.fonts, face(head), head.size, 0.0, head.size, title, INK, mut block.ops)
-    let count: u64 = 0
+    st.size = size
+    let entries: Vec<Entry> = []
+    let failing: u64 = 0
     if checks {
         for p in d.flatten() {
             let .Some(found) = d.at(p.path) else { continue }
             for v in report.regions {
                 if v.outcome.id != found.id { continue }
-                if v.outcome.check is .Some(ok) {
-                    let name = localized(member(found.json, "note"), s.lang)
-                    if name.is_empty() { name = pretty(text_of(found.json, "expr")) }
-                    let verdict: str = if ok { "✓" } else { "✗" }
-                    if v.outcome.utilisation is .Some(u) { verdict = "${std.f64.round(u * 100.0).to_i64()}% $verdict" }
-                    row(s, st, name, verdict, if ok { GREEN } else { RED }, 0.0, w, y, mut block.ops)
-                    y += st.size * 1.4
-                    block.cuts.push(y)
-                    count += 1
+                let .Some(ok) = v.outcome.check else { continue }
+                if !ok { failing += 1 }
+                let label = MBox {}
+                if v.input is .Some(e) {
+                    let shown = if e is .Define { rhs, .. } { rhs.clone() } else { e.clone() }
+                    label = expr_box(s.text, shown, v.outcome.units, size, INK)
                 }
+                let note = localized(member(found.json, "note"), s.lang)
+                if !note.is_empty() {
+                    let gap = if label.w > 0.0 { 9.0 } else { 0.0 }
+                    hcat(mut label, plain(s.text, note, size * 0.92, MUTED), gap)
+                }
+                entries.push(Entry { mark: if ok { "✓" } else { "✗" }, color: if ok { GREEN } else { RED }, label: move label, page: page_of(list, found.id) })
             }
         }
     } else {
         for h in headings {
-            let indent = (h.level - 1).to_f64() * st.size * 1.5
-            let text = if h.number.is_empty() { h.title.clone() } else { "${h.number}  ${h.title}" }
-            let at: str = if h.at == 0 { "" } else { "${h.at}" }
-            row(s, st, text, at, INK, indent, w, y, mut block.ops)
-            y += st.size * 1.4
-            block.cuts.push(y)
-            count += 1
+            let text = if h.number.is_empty() { h.title.clone() } else { "${h.number}. ${h.title}" }
+            entries.push(Entry { mark: "", color: INK, label: plain(s.text, text, size, INK), page: h.at, indent: (h.level - 1).to_f64() * size * 1.5 })
         }
     }
-    if count == 0 {
-        row(s, st, if checks { "No checks yet." } else { "Nothing to list." }, "", MUTED, 0.0, w, y, mut block.ops)
-        y += st.size * 1.4
+    let block = Block { w }
+    let head = st
+    head.bold = true
+    head.size = size * 1.2
+    let _ = shape(s.text.fonts, face(head), head.size, 0.0, head.size * 1.02, title, INK, mut block.ops)
+    let y = head.size * 1.3 + 4.0
+    let bold = st
+    bold.bold = true
+    if checks && !entries.is_empty() {
+        let n = entries.len()
+        let total: str = if failing > 0 { "$failing of $n failing" } else if n == 1 { "1 check, passing" } else { "All $n checks pass" }
+        let _ = shape(s.text.fonts, face(bold), size, 0.0, y + size, total, if failing > 0 { RED } else { GREEN }, mut block.ops)
+        y += 24.0
+    } else {
+        y += 4.0
+    }
+    block.cuts.push(y)
+    for e in entries {
+        let asc = std.f64.max(e.label.asc, size)
+        let desc = std.f64.max(e.label.desc, size * 0.3)
+        let h = std.f64.max(e.label.asc + e.label.desc, size * 1.3) + 3.0
+        let base = y + (h - asc - desc) / 2.0 + asc
+        let x = e.indent
+        if checks {
+            let _ = shape(s.text.fonts, face(bold), size, x, base, e.mark, e.color, mut block.ops)
+            x += 22.0
+        }
+        put(mut block.ops, e.label.ops, x, base)
+        let page: str = if e.page == 0 { "" } else { "${e.page}" }
+        let pw = measure(s.text.fonts, face(st), size, page)
+        let _ = shape(s.text.fonts, face(st), size, w - pw, base, page, INK, mut block.ops)
+        let dot = x + e.label.w + 6.0
+        while dot < w - pw - 6.0 {
+            block.ops.push(Op.Rect { x: dot, y: base - 1.0, w: 1.0, h: 1.0, color: GRID })
+            dot += 3.0
+        }
+        y += h
+        block.cuts.push(y)
+    }
+    if entries.is_empty() {
+        let _ = shape(s.text.fonts, face(st), size, 0.0, y + size, if checks { "No checks in this document" } else { "Nothing to list." }, MUTED, mut block.ops)
+        y += size * 1.3
     }
     block.h = y
     block
-}
-
-priv fn row(s: Sheet, st: Style, left: str, right: str, color: u32, indent: f64, w: f64, y: f64, mut ops: Vec<Op>) {
-    shape(s.text.fonts, face(st), st.size, indent, y + st.size, left, INK, mut ops)
-    let rw = measure(s.text.fonts, face(st), st.size, right)
-    let _ = shape(s.text.fonts, face(st), st.size, w - rw, y + st.size, right, color, mut ops)
 }
