@@ -396,6 +396,13 @@ pub fn Scene.scroll_of<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> f32 {
     w.eph.scroll_of(id)
 }
 
+/// The caret and selection of the focused field, as byte offsets `(anchor, head)` into its text.
+pub fn Scene.selection_of<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<(u32, u32)> {
+    if w.eph.selection is .Some(s) && s.field == id { return .Some((s.anchor, s.head)) }
+    if w.eph.caret is .Some(c) && c.field == id { return .Some((c.at, c.at)) }
+    .None
+}
+
 /// Returns the scene's current viewport size in logical points.
 @budget(max_heap_allocs: 0)
 pub fn Scene.vp<Msg>(w: ui.Scene<Msg>) -> ui.Size {

@@ -1,6 +1,8 @@
 Package {
     name: "quire.app"
     entry: "quire.app.main"
+    // `system`, for the desktop's opener (app/links.blood)
+    ffi: Ffi { symbols: ["system"] }
     deps: [
         Dep { name: "quire.ast" }
         Dep { name: "quire.mathedit" }

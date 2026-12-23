@@ -521,7 +521,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
                 // focusing the region scrolls it into view
                 refocus(mut cmds)
             } else {
-                s.message = "Open in a browser: ${href}"
+                s.open_url = href.clone()
             }
         }
         .NewPage => {

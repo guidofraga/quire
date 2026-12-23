@@ -32,7 +32,7 @@ fn text_fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
-    provide { ui.WindowHost } {
+    provide { ui.WindowHost, quire.app.Shell } {
         let args = std.os.args()
         let s = State.new()
         s.today = quire.pdf.today()
@@ -94,6 +94,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             if !polling {
                 polling = true
                 let _ = r.send(mut s, ui.app.MAIN, .DiskPoll, { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
+            }
+            // the typed line's selection, for the format commands and Enter
+            if s.editing is .Some(ed) && ed.kind is .Text {
+                if editor_id(s) is .Some(field) {
+                    if r.selection_of(ui.app.MAIN, field) is .Some(sel) {
+                        let from = std.num.min<u32>(sel.0, sel.1).to_u64()
+                        let to = std.num.max<u32>(sel.0, sel.1).to_u64()
+                        s.text_sel = .Some((ed.line, from, to))
+                    }
+                }
+            }
+            if s.open_url != "" {
+                if !open_address(s.open_url) { s.message = "Could not open ${s.open_url}" }
+                s.open_url = ""
             }
             // the system clipboard is the window's: `update` only asks for it
             if s.act.clip_out {
