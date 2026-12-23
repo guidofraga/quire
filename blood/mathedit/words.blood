@@ -1,0 +1,466 @@
+/// Words that become operators or programs, `\name` shortcuts and templates, and Enter.
+namespace quire.mathedit
+
+/// An `if` with an else: an odd number of slots, the else's value last.
+pub fn Doc.has_else(d: Doc, n: u64) -> bool {
+    d.nodes[n].kind == .If && d.nodes[n].slots.len() % 2 == 1
+}
+
+pub fn Doc.is_else(d: Doc, n: u64, slot: u64) -> bool {
+    d.has_else(n) && slot == d.nodes[n].slots.len() - 1
+}
+
+/// What a slot of a program is: 0 a condition or a loop's header, 1 a value or a body, 2 a
+/// statement.
+pub fn Doc.role(d: Doc, n: u64, slot: u64) -> u64 {
+    let k = d.nodes[n].kind
+    if k == .Block { 2 }
+    else if k == .If { if d.is_else(n, slot) || slot % 2 == 1 { 1 } else { 0 } }
+    else if slot == d.nodes[n].slots.len() - 1 { 1 }
+    else { 0 }
+}
+
+priv fn word_of(d: Doc, row: u64, from: u64, to: u64) -> str {
+    let out: str = ""
+    for k in from..to { out.push(d.glyph_at(row, k)) }
+    out
+}
+
+/// The glyphs of `[0, to)`, a structure read as a character no word holds.
+priv fn typed_of(d: Doc, row: u64, to: u64) -> str {
+    let out: str = ""
+    for k in 0..to {
+        let g = d.glyph_at(row, k)
+        out.push(if g.len() == 0 { "§" } else { g })
+    }
+    out
+}
+
+/// `and`, `or`, `not` typed as a word of their own become the operator.
+pub fn State.keyword(mut s: State, space: bool) {
+    let row = s.caret.row
+    let start = s.caret.i
+    while start > 0 && s.d.is_word_at(row, start - 1) { start -= 1 }
+    // digits before letters are a number of their own (`2and`)
+    if !is_name_start(s.d.glyph_at(row, start)) {
+        while start < s.caret.i && !is_name_start(s.d.glyph_at(row, start)) { start += 1 }
+    }
+    let word = word_of(s.d, row, start, s.caret.i)
+    if space && word == "if" && s.else_if() { return }
+    if word.len() == 0 || s.d.is_word_at(row, s.caret.i) { return }
+    if space && (word == "else" || word == "if") && s.else_line(if word == "if" { "else if" } else { "else" }) { return }
+    if space && word == "in" && s.for_in(start) { return }
+    if space && (word == "if" || word == "for" || word == "while") && s.start_program(word, start) { return }
+    let before: str = if start > 0 { s.d.glyph_at(row, start - 1) } else { "" }
+    if !is_keyword(word) {
+        if before == " " && s.d.ends_name(row, start - 1) {
+            s.d.set_atom(row, start - 1, times_atom())
+            s.re()
+        }
+        return
+    }
+    let auto: bool = start > 0 && s.d.rows[row].atoms[start - 1] is .G { made: true, .. }
+    let from = if before == " " || auto { start - 1 } else { start }
+    let _ = s.d.take_atoms(row, from, s.caret.i)
+    s.d.insert_atoms(row, from, [gl(word)])
+    s.re()
+    s.set_pos(row, from + 1)
+}
+
+/// `else if` typed at the start of an `if`'s else: a new branch goes in before the else.
+priv fn State.else_if(mut s: State) -> bool {
+    let here = s.here()
+    let owner = here.owner
+    if !(s.owner_kind() is .Some(.If)) || !s.d.is_else(owner, here.slot) { return false }
+    let row = s.caret.row
+    let typed = typed_of(s.d, row, s.caret.i)
+    if typed != "else if" && typed != "elseif" { return false }
+    let _ = s.d.take_atoms(row, 0, s.caret.i)
+    let cond = s.d.empty_row()
+    let value = s.d.empty_row()
+    s.d.splice_slots(owner, here.slot, 0, [cond, value])
+    s.re()
+    s.set_pos(cond, 0)
+    true
+}
+
+/// `if `, `for `, `while ` where a statement or a value starts: the program goes in.
+priv fn State.start_program(mut s: State, word: str, start: u64) -> bool {
+    let here = s.here()
+    let row = s.caret.row
+    if row == s.d.unit { return false }
+    if s.owner_kind() is .Some(k) {
+        if k == .Sub || k == .Unit || k == .Const || k == .Str || k == .Cmd { return false }
+        if is_program(k) && s.d.role(here.owner, here.slot) == 0 { return false }
+    }
+    if start > 0 {
+        let before = s.d.glyph_at(row, start - 1)
+        if before != ":=" && before != "≡" { return false }
+    }
+    let i = s.caret.i
+    let len = s.len_here()
+    let all = s.d.take_atoms(row, start, len)
+    let tail: Vec<Atom> = []
+    for k in i - start..all.len() { tail.push(all[k].clone()) }
+    let first = s.d.mk_row(move tail, false, false)
+    let slots: Vec<u64> = [first, s.d.empty_row()]
+    if word == "for" { slots.push(s.d.empty_row()) }
+    let kind: Kind = if word == "if" { .If } else if word == "for" { .For } else { .While }
+    let n = s.d.node(kind, move slots)
+    let at = s.d.rows[row].atoms.len()
+    s.d.insert_atoms(row, at, [.N(n)])
+    s.re()
+    s.set_pos(first, 0)
+    s.space = false
+    true
+}
+
+/// `in ` after a `for`'s variable: on to the range.
+priv fn State.for_in(mut s: State, start: u64) -> bool {
+    let here = s.here()
+    let owner = here.owner
+    if !(s.owner_kind() is .Some(.For)) || s.d.nodes[owner].slots.len() != 3 || here.slot != 0
+        || s.caret.i != s.len_here() { return false }
+    let row = s.caret.row
+    if start == 0 || s.d.glyph_at(row, start - 1) != " " { return false }
+    let len = s.len_here()
+    let _ = s.d.take_atoms(row, start - 1, len)
+    s.re()
+    s.set_pos(s.d.nodes[owner].slots[1], 0)
+    s.space = false
+    true
+}
+
+/// `else` or `else if` alone on a new line of a program, right after a branch or an `if`.
+pub fn State.else_line(mut s: State, word: str) -> bool {
+    let here = s.here()
+    let b = here.owner
+    let k = here.slot
+    let row = s.caret.row
+    if !(s.owner_kind() is .Some(.Block)) || s.caret.i != s.len_here() { return false }
+    let typed = typed_of(s.d, row, s.len_here())
+    if typed != word && !(word == "else if" && typed == "elseif") { return false }
+    let .Some(place) = s.place_of(b) else { return false }
+    let pw = s.at_row(place.row)
+    let n: u64 = 0
+    let j: u64 = 0
+    let p = pw.owner
+    let after_branch: bool = p != NONE && s.d.nodes[p].kind == .If && k == s.d.nodes[b].slots.len() - 1
+        && s.d.rows[place.row].atoms.len() == 1 && s.d.role(p, pw.slot) == 1 && !s.d.is_else(p, pw.slot)
+    if after_branch {
+        n = p
+        j = pw.slot
+    } else {
+        // right after an `if` that is a statement of the block
+        if k == 0 { return false }
+        let prev = s.d.nodes[b].slots[k - 1]
+        if s.d.rows[prev].atoms.len() != 1 { return false }
+        let .Some(only) = s.d.node_at(prev, 0) else { return false }
+        if s.d.nodes[only].kind != .If || s.d.has_else(only) { return false }
+        n = only
+        j = s.d.nodes[only].slots.len() - 1
+    }
+    if word == "else" && (s.d.has_else(n) || j != s.d.nodes[n].slots.len() - 1) { return false }
+    // the line goes, and a block left with one line in the branch with it
+    s.d.splice_slots(b, k, 1, [])
+    if s.d.nodes[b].slots.len() == 0 {
+        if s.place_of(b) is .Some(at) { s.d.remove_atom(at.row, at.i) }
+    }
+    s.re()
+    let _ = s.unwrap_lone(b)
+    let fresh = s.d.empty_row()
+    if word == "else" {
+        let end = s.d.nodes[n].slots.len()
+        s.d.splice_slots(n, end, 0, [fresh])
+    } else {
+        let value = s.d.empty_row()
+        s.d.splice_slots(n, j + 1, 0, [fresh, value])
+    }
+    s.re()
+    s.set_pos(fresh, 0)
+    s.space = false
+    true
+}
+
+/// A block left with one statement in a branch or a body goes: the branch's row, or `NONE`.
+pub fn State.unwrap_lone(mut s: State, n: u64) -> u64 {
+    if s.d.nodes[n].kind != .Block || s.d.nodes[n].slots.len() != 1 { return NONE }
+    let .Some(place) = s.place_of(n) else { return NONE }
+    let w = s.at_row(place.row)
+    if w.owner == NONE || !is_program(s.d.nodes[w.owner].kind) || s.d.role(w.owner, w.slot) != 1
+        || s.d.rows[place.row].atoms.len() != 1 { return NONE }
+    let inner = s.d.nodes[n].slots[0]
+    let held = dup_atoms(s.d.rows[inner].atoms)
+    s.d.rows[place.row].atoms = held
+    if s.caret.row == inner { s.caret.row = place.row }
+    if s.anchor is .Some(a) && a.row == inner { s.anchor = .None }
+    s.re()
+    place.row
+}
+
+/// The line of a program the caret is on: the row of the nearest program's slot around it and
+/// where the caret is on it; `NONE` outside programs.
+priv fn State.line_at(s: State) -> Pos {
+    let row = s.caret.row
+    let i = s.caret.i
+    loop {
+        let w = s.at_row(row)
+        if w.owner != NONE && !is_program(s.d.nodes[w.owner].kind) && w.parent != NONE {
+            i = w.at + 1
+            row = w.parent
+        } else {
+            break
+        }
+    }
+    let w = s.at_row(row)
+    if w.owner != NONE && is_program(s.d.nodes[w.owner].kind) { Pos { row: row, i: i } } else { Pos { row: NONE, i: 0 } }
+}
+
+/// Enter: ends the edit outside a program; in one, adds a line.
+pub fn State.enter(mut s: State) {
+    s.anchor = .None
+    s.space = false
+    s.clear_born()
+    if s.else_line("else") { return }
+    let at = s.line_at()
+    if at.row == NONE {
+        // `f(x) :=` and Enter: the definition's body is a block
+        let prev = s.prev_glyph()
+        if s.caret.row == s.d.main && s.caret.i == s.len_here() && (prev == ":=" || prev == "≡") {
+            let first = s.d.empty_row()
+            let n = s.d.node(.Block, [first])
+            s.put([.N(n)])
+            s.set_pos(first, 0)
+            return
+        }
+        s.effect = .Finish
+        return
+    }
+    let r = at.row
+    let i = at.i
+    let w = s.at_row(r)
+    let n = w.owner
+    let k = w.slot
+    let kind = s.d.role(n, k)
+    // in a condition or a loop's header: on to the next slot
+    if kind == 0 {
+        s.set_pos(s.d.nodes[n].slots[k + 1], 0)
+        return
+    }
+    if kind == 2 {
+        if s.d.rows[r].atoms.len() == 0 && k == s.d.nodes[n].slots.len() - 1 {
+            if s.d.nodes[n].slots.len() == 1 {
+                // a block with only an empty line goes, and the caret on from where it was
+                let .Some(place) = s.place_of(n) else { return }
+                s.d.remove_atom(place.row, place.i)
+                s.re()
+                s.set_pos(place.row, place.i)
+                let out = s.line_at()
+                if out.row == NONE {
+                    s.effect = .Finish
+                } else {
+                    s.onwards(out.row)
+                }
+                return
+            }
+            s.d.splice_slots(n, k, 1, [])
+            s.re()
+            let body = s.unwrap_lone(n)
+            if body != NONE { s.onwards(body) } else { s.exit_program(n) }
+            return
+        }
+        let len = s.d.rows[r].atoms.len()
+        let tail: Vec<Atom> = []
+        if i != 0 { tail = s.d.take_atoms(r, i, len) }
+        let line = s.d.row_of(move tail)
+        s.d.splice_slots(n, if i == 0 { k } else { k + 1 }, 0, [line])
+        s.re()
+        s.set_pos(if i == 0 { r } else { line }, 0)
+        return
+    }
+    // a branch or a body
+    if s.d.rows[r].atoms.len() == 1 && s.d.node_at(r, 0) is .Some(b) && s.d.nodes[b].kind == .Block {
+        let line = s.d.empty_row()
+        let end = if i == 0 { 0 } else { s.d.nodes[b].slots.len() }
+        s.d.splice_slots(b, end, 0, [line])
+        s.re()
+        s.set_pos(line, 0)
+        return
+    }
+    if s.d.rows[r].atoms.len() == 0 {
+        s.onwards(r)
+        return
+    }
+    let len = s.d.rows[r].atoms.len()
+    let tail = s.d.take_atoms(r, i, len)
+    let head = dup_atoms(s.d.rows[r].atoms)
+    let first = s.d.row_of(move head)
+    let second = s.d.row_of(move tail)
+    let block = s.d.node(.Block, [first, second])
+    s.d.rows[r].atoms = [.N(block)]
+    s.re()
+    s.set_pos(second, 0)
+}
+
+/// On from line `row` of a program: the next statement, the next branch, or out.
+priv fn State.onwards(mut s: State, row: u64) {
+    let w = s.at_row(row)
+    let n = w.owner
+    if s.d.role(n, w.slot) == 2 {
+        let line = s.d.empty_row()
+        s.d.splice_slots(n, w.slot + 1, 0, [line])
+        s.re()
+        s.set_pos(line, 0)
+        return
+    }
+    if w.slot + 1 < s.d.nodes[n].slots.len() {
+        s.set_pos(s.d.nodes[n].slots[w.slot + 1], 0)
+        return
+    }
+    s.exit_program(n)
+}
+
+/// Out of program `n`, forwards.
+priv fn State.exit_program(mut s: State, n: u64) {
+    let .Some(place) = s.place_of(n) else {
+        s.effect = .Finish
+        return
+    }
+    let row = place.row
+    loop {
+        let w = s.at_row(row)
+        if w.owner != NONE && !is_program(s.d.nodes[w.owner].kind) && w.parent != NONE { row = w.parent } else { break }
+    }
+    let w = s.at_row(row)
+    if w.owner == NONE || !is_program(s.d.nodes[w.owner].kind) {
+        s.set_pos(place.row, place.i + 1)
+        s.effect = .Finish
+        return
+    }
+    // out of an `if` or a loop that is (in) a branch or a body: a new line there, one level out
+    if s.d.nodes[n].kind != .Block && s.d.role(w.owner, w.slot) == 1 {
+        let head = dup_atoms(s.d.rows[row].atoms)
+        let first = s.d.row_of(move head)
+        let line = s.d.empty_row()
+        let block = s.d.node(.Block, [first, line])
+        s.d.rows[row].atoms = [.N(block)]
+        s.re()
+        s.set_pos(line, 0)
+        return
+    }
+    s.onwards(row)
+}
+
+/// `,` in a program: the next slot, a new else, or in a block a new statement.
+pub fn State.next_slot(mut s: State, n: u64, slot: u64, row: u64) {
+    if s.d.nodes[n].kind == .Block {
+        let len = s.d.rows[row].atoms.len()
+        let tail = s.d.take_atoms(row, s.caret.i, len)
+        let line = s.d.row_of(move tail)
+        s.d.splice_slots(n, slot + 1, 0, [line])
+        s.re()
+        s.set_pos(line, 0)
+        return
+    }
+    if slot + 1 < s.d.nodes[n].slots.len() {
+        s.set_pos(s.d.nodes[n].slots[slot + 1], 0)
+        return
+    }
+    if s.d.nodes[n].kind == .If && !s.d.has_else(n) {
+        let other = s.d.empty_row()
+        s.d.splice_slots(n, slot + 1, 0, [other])
+        s.re()
+        s.set_pos(other, 0)
+    }
+}
+
+/// A `\name` shortcut ends: its symbol or template goes in its place, or its letters stay.
+pub fn State.resolve(mut s: State, cmd: u64) {
+    let .Some(place) = s.place_of(cmd) else { return }
+    let name = s.d.row_text(s.d.nodes[cmd].slots[0])
+    s.d.remove_atom(place.row, place.i)
+    s.re()
+    s.set_pos(place.row, place.i)
+    let command = math_command(name)
+    if command.len() > 0 {
+        s.effect = .Command(command)
+        return
+    }
+    let found: Option<str> = if name.len() > 0 { symbol_insert(name) } else { .None }
+    match found {
+        .Some(text) => s.insert_text_template(text),
+        .None => {
+            for ch in chars_of(name) { s.type_char(ch, false) }
+        }
+    }
+}
+
+priv fn is_call_paren(d: Doc, w: Where) -> bool {
+    if w.owner == NONE || d.nodes[w.owner].kind != .Paren || d.nodes[w.owner].ghost || w.parent == NONE || w.at == 0 {
+        return false
+    }
+    d.is_word_at(w.parent, w.at - 1) || d.kind_at(w.parent, w.at - 1) is .Some(.Sub)
+}
+
+/// Whether a row is drawn as a □: an empty slot of a structure.
+pub fn State.is_empty_slot(s: State, row: u64) -> bool {
+    if s.d.rows[row].atoms.len() != 0 { return false }
+    let w = s.at_row(row)
+    if w.owner == NONE { return false }
+    let k = s.d.nodes[w.owner].kind
+    k != .Str && k != .Cmd && !is_call_paren(s.d, w)
+}
+
+/// A template (`sqrt(?)`, `(?)/(?)`) built on its own, then put at the caret, which goes to
+/// its first empty slot.
+pub fn State.insert_text_template(mut s: State, text: str) {
+    let t = State.new()
+    for ch in chars_of(text) { t.type_char(ch, true) }
+    t.set_pos(t.d.main, 0)
+    t.absorb_all()
+    // a slot holding only `?` is an empty slot
+    for r in t.d.rows_of() {
+        let w = t.at_row(r)
+        if w.owner != NONE && t.d.rows[r].atoms.len() == 1 && t.d.glyph_at(r, 0) == "?" && !is_call_paren(t.d, w) {
+            t.d.rows[r].atoms = []
+        }
+    }
+    t.re()
+    let atoms: Vec<Atom> = []
+    for a in t.d.rows[t.d.main].atoms { atoms.push(s.d.import_atom(t.d, a)) }
+    let start_row = s.caret.row
+    let start_at = s.caret.i
+    let count = atoms.len()
+    s.put(move atoms)
+    // the rows of what was inserted
+    let inserted: Set<u64> = []
+    for k in start_at..start_at + count {
+        if s.d.node_at(start_row, k) is .Some(n) { inner_rows(s.d, n, mut inserted) }
+    }
+    for h in s.holes() {
+        if inserted.contains(h.row) || (h.row == start_row && h.i >= start_at && h.i < start_at + count) {
+            s.set_pos(h.row, h.i)
+            break
+        }
+    }
+    s.space = false
+    s.clear_born()
+}
+
+priv fn inner_rows(d: Doc, n: u64, mut out: Set<u64>) {
+    for r in d.nodes[n].slots {
+        let _ = out.insert(r)
+        for k in 0..d.rows[r].atoms.len() {
+            if d.node_at(r, k) is .Some(m) { inner_rows(d, m, mut out) }
+        }
+    }
+}
+
+/// The positions of the empty slots, in reading order.
+pub fn State.holes(s: State) -> Vec<Pos> {
+    let out: Vec<Pos> = []
+    for p in s.stops() {
+        if s.is_empty_slot(p.row) || s.d.glyph_at(p.row, p.i) == "?" { out.push(Pos { row: p.row, i: p.i }) }
+    }
+    out
+}
