@@ -1,0 +1,230 @@
+/// A document's first page in miniature, from the document alone (`thumbnail.ts`), for your own
+/// templates.
+namespace quire.app
+
+/// One shape on the miniature page, in page px: `t` title, `h` heading, `l` line, `m` math,
+/// `n` note, `b` box, `f` fill, `r` rule, `c` curve.
+@derive(Copy) pub struct Shape { kind: u8, x: f64, y: f64, w: f64, h: f64 }
+
+priv fn th_text(j: std.json.Value, key: str) -> str {
+    let .Some(v) = j.get_view(key) else { return "" }
+    if v.as_str() is .Some(s) { return s.clone() }
+    let one = v.to_owned()
+    if one is .Object { keys: _, values } {
+        if values.len() > 0 && values.get(0).as_str() is .Some(s) { return s.clone() }
+    }
+    ""
+}
+
+/// How many characters Djot shows, roughly.
+priv fn th_plain_len(s: str) -> f64 {
+    let n: u64 = 0
+    let url = false
+    let closed = false
+    for c in s.trim().chars() {
+        if url {
+            if c == ')' { url = false }
+        } else if c == '(' && closed {
+            url = true
+        } else if c != '*' && c != '_' && c != '`' && c != '{' && c != '}' && c != '^' && c != '~' && c != '[' && c != ']' {
+            n += 1
+        }
+        closed = c == ']'
+    }
+    n.to_f64()
+}
+
+priv fn th_chars(s: str) -> f64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n.to_f64()
+}
+
+/// `chars` characters of `char_w` px as bars no wider than `room`; returns where they end.
+priv fn th_bars(mut out: Vec<Shape>, kind: u8, x: f64, y: f64, chars: f64, char_w: f64, line_h: f64, room: f64) -> f64 {
+    let left = chars * char_w
+    let at: f64 = y
+    while left > 0.0 && out.len() < 2000 {
+        out.push(Shape { kind, x, y: at + line_h * 0.22, w: std.f64.min(left, room), h: line_h * 0.56 })
+        left -= room
+        at += line_h
+    }
+    at
+}
+
+priv fn th_text_region(mut out: Vec<Shape>, r: quire.doc.Region, x: f64, y0: f64, room: f64) {
+    let y: f64 = y0
+    let title = false
+    let any = false
+    for raw in th_text(r.json, "text").split("\n") {
+        let line: str = raw.trim().clone()
+        if line.is_empty() {
+            if any { y += 6.0 }
+            any = false
+            continue
+        }
+        any = true
+        if line.starts_with("{.") && line.ends_with("}") {
+            title = line == "{.title}"
+            continue
+        }
+        let level: u64 = 0
+        while level < line.len() && line.byte(level) == '#' { level += 1 }
+        if level > 0 && level < line.len() && line.byte(level) == ' ' {
+            let char_w = if title { 13.0 } else if level == 1 { 9.5 } else { 8.5 }
+            let line_h = if title { 34.0 } else if level == 1 { 26.0 } else { 22.0 }
+            y = th_bars(mut out, if title { 't' } else { 'h' }, x, y, th_plain_len(line[level + 1..]), char_w, line_h, room)
+        } else {
+            let item = 0u64
+            if line.starts_with("- ") || line.starts_with("* ") || line.starts_with("+ ") { item = 2 }
+            let d: u64 = 0
+            while d < line.len() && line.byte(d) >= '0' && line.byte(d) <= '9' { d += 1 }
+            if d > 0 && d + 1 < line.len() && (line.byte(d) == '.' || line.byte(d) == ')') && line.byte(d + 1) == ' ' { item = d + 2 }
+            let indent = if item > 0 { 18.0 } else { 0.0 }
+            y = th_bars(mut out, 'l', x + indent, y, th_plain_len(line[item..]), 6.6, 18.0, std.f64.max(room - indent, 1.0))
+        }
+        title = false
+    }
+}
+
+priv fn th_count(j: std.json.Value, key: str) -> u64 {
+    if j.get_view(key) is .Some(v) { return v.len() }
+    0
+}
+
+priv fn th_at(j: std.json.Value, key: str, i: u64) -> Option<std.json.Value> {
+    let .Some(v) = j.get_view(key) else { return .None }
+    let .Some(x) = v.at_view(i) else { return .None }
+    .Some(x.to_owned())
+}
+
+priv fn th_region(mut out: Vec<Shape>, r: quire.doc.Region, x: f64, y: f64, content_w: f64, end: f64) {
+    if y >= end { return }
+    let j = r.json.clone()
+    let room = std.f64.max(60.0, content_w - x)
+    if r.kind == "text" {
+        th_text_region(mut out, r, x, y, room)
+    } else if r.kind == "math" {
+        let shows = !member_str(j, "show").is_empty()
+        let w = std.f64.min(room, th_chars(member_str(j, "expr")) * 8.5 + (if shows { 40.0 } else { 0.0 }))
+        let note = th_chars(member_str(j, "note"))
+        let side = member_str(j, "notePosition")
+        let nw = if note == 0.0 { 0.0 } else { std.f64.min(if side == "above" || side == "below" { room } else { room - w }, note * 5.5) }
+        let mx = if side == "left" && note > 0.0 { x + nw + 10.0 } else { x }
+        let my = if side == "above" && note > 0.0 { y + 12.0 } else { y }
+        out.push(Shape { kind: 'm', x: mx, y: my + 5.0, w, h: 11.0 })
+        if note > 0.0 {
+            let nx = if side == "left" || side == "above" || side == "below" { x } else { x + w + 10.0 }
+            let ny = if side == "above" { y + 2.0 } else if side == "below" { y + 20.0 } else { y + 7.0 }
+            out.push(Shape { kind: 'n', x: nx, y: ny, w: nw, h: 7.0 })
+        }
+    } else if r.kind == "table" {
+        let cols = th_count(j, "columns")
+        let rows = if j.get_view("rows").is_some() { th_count(j, "rows") } else { 3u64 }
+        let w = 0.0
+        for c in 0..cols {
+            if th_at(j, "columns", c) is .Some(col) { w += quire.pdf.number_of(col, "width") ?? 80.0 }
+        }
+        if w == 0.0 { w = 240.0 }
+        let caption = j.get_view("caption").is_some()
+        let top = y + (if caption { 20.0 } else { 0.0 })
+        let tall = rows.to_f64() * 22.0
+        if caption { out.push(Shape { kind: 'l', x: x + w / 4.0, y: y + 5.0, w: w / 2.0, h: 10.0 }) }
+        let header = std.json.Value.Null
+        if j.get_view("header") is .Some(h) { header = h.to_owned() }
+        if quire.pdf.flag_of(header, "row", false) { out.push(Shape { kind: 'f', x, y: top, w, h: 22.0 }) }
+        if quire.pdf.flag_of(header, "column", false) && cols > 0 {
+            let first = 80.0
+            if th_at(j, "columns", 0) is .Some(col) { first = quire.pdf.number_of(col, "width") ?? 80.0 }
+            out.push(Shape { kind: 'f', x, y: top, w: first, h: tall })
+        }
+        out.push(Shape { kind: 'b', x, y: top, w, h: tall })
+        for i in 1..rows { out.push(Shape { kind: 'r', x, y: top + i.to_f64() * 22.0, w, h: 0.0 }) }
+    } else if r.kind == "choice" {
+        let name = th_chars(member_str(j, "name")) * 8.5
+        out.push(Shape { kind: 'm', x, y: y + 5.0, w: name + 16.0, h: 11.0 })
+        out.push(Shape { kind: 'b', x: x + name + 22.0, y: y + 3.0, w: 70.0, h: 14.0 })
+    } else if r.kind == "toc" {
+        out.push(Shape { kind: 'h', x, y: y + 4.0, w: th_chars(th_text(j, "title")) * 8.5, h: 12.0 })
+        for i in 0u64..6u64 { out.push(Shape { kind: 'l', x: x + 14.0, y: y + 32.0 + i.to_f64() * 26.0, w: content_w - x - 14.0, h: 8.0 }) }
+    } else if r.kind == "plot2d" || r.kind == "plot3d" || r.kind == "image" {
+        let image = r.kind == "image"
+        let w = if image { quire.pdf.number_of(j, "width") ?? 200.0 } else { 300.0 }
+        let h = if image { quire.pdf.number_of(j, "height") ?? 140.0 } else { 180.0 }
+        if th_at(j, "size", 0) is .Some(v) { w = v.as_f64() ?? w }
+        if th_at(j, "size", 1) is .Some(v) { h = v.as_f64() ?? h }
+        out.push(Shape { kind: if image { 'f' } else { 'b' }, x, y, w, h })
+        if !image { out.push(Shape { kind: 'c', x: x + 12.0, y: y + 12.0, w: w - 24.0, h: h - 24.0 }) }
+    } else if r.kind == "solve" {
+        let w = std.f64.min(room, 280.0)
+        let cy = y + 8.0
+        for i in 0..th_count(j, "guesses") {
+            let n = 0.0
+            if th_at(j, "guesses", i) is .Some(g) { n = th_chars(g.as_str() ?? "") }
+            out.push(Shape { kind: 'm', x: x + 10.0, y: cy + 5.0, w: std.f64.min(w - 20.0, n * 8.0), h: 11.0 })
+            cy += 24.0
+        }
+        out.push(Shape { kind: 'h', x: x + 10.0, y: cy + 4.0, w: 38.0, h: 11.0 })
+        cy += 22.0
+        for i in 0..th_count(j, "given") {
+            let n = 0.0
+            if th_at(j, "given", i) is .Some(g) { n = th_chars(g.as_str() ?? "") }
+            out.push(Shape { kind: 'm', x: x + 18.0, y: cy + 5.0, w: std.f64.min(w - 28.0, n * 8.0), h: 11.0 })
+            cy += 24.0
+        }
+        out.push(Shape { kind: 'r', x: x + 10.0, y: cy + 2.0, w: w - 20.0, h: 0.0 })
+        cy += 8.0
+        let shows = !member_str(j, "show").is_empty()
+        out.push(Shape { kind: 'm', x: x + 10.0, y: cy + 5.0, w: std.f64.min(w - 20.0, th_chars(member_str(j, "find")) * 8.0 + (if shows { 40.0 } else { 0.0 })), h: 11.0 })
+        cy += 28.0
+        out.push(Shape { kind: 'b', x, y, w, h: cy - y })
+    } else if r.kind == "area" {
+        let title = th_chars(th_text(j, "title"))
+        if title > 0.0 { out.push(Shape { kind: 'h', x: x + 18.0, y: y + 4.0, w: std.f64.min(room - 18.0, title * 8.5), h: 10.0 }) }
+        if !quire.pdf.flag_of(j, "collapsed", false) {
+            for child in r.regions { th_region(mut out, child, x + child.x, y + child.y, content_w, end) }
+        }
+    }
+}
+
+/// The first page of `d` as shapes on a sheet of its paper size.
+pub fn thumbnail(d: quire.doc.Document) -> Vec<Shape> {
+    let g = page_geom(d)
+    let content_w = std.f64.max(100.0, g.w - g.left - g.right)
+    let out: Vec<Shape> = []
+    let page = std.json.Value.Null
+    if d.json.get_view("page") is .Some(p) { page = p.to_owned() }
+    let header = page.get_view("header").is_some()
+    let footer = page.get_view("footer").is_some()
+    if header {
+        out.push(Shape { kind: 'l', x: g.left, y: g.top - 34.0, w: 90.0, h: 7.0 })
+        out.push(Shape { kind: 'l', x: g.w - g.right - 120.0, y: g.top - 34.0, w: 120.0, h: 7.0 })
+        out.push(Shape { kind: 'r', x: g.left, y: g.top - 20.0, w: content_w, h: 0.0 })
+    }
+    if footer {
+        out.push(Shape { kind: 'r', x: g.left, y: g.h - g.bottom + 16.0, w: content_w, h: 0.0 })
+        out.push(Shape { kind: 'l', x: g.left, y: g.h - g.bottom + 26.0, w: 90.0, h: 7.0 })
+        out.push(Shape { kind: 'l', x: g.w - g.right - 120.0, y: g.h - g.bottom + 26.0, w: 120.0, h: 7.0 })
+    }
+    // what is above the first page break, or the first page's height
+    let end = std.f64.max(100.0, g.h - g.top - g.bottom)
+    for r in d.regions { if r.kind == "pagebreak" { end = std.f64.min(end, r.y) } }
+    let content: Vec<Shape> = []
+    for r in d.regions { th_region(mut content, r, r.x, r.y, content_w, end) }
+    for s in content {
+        if s.y >= end { continue }
+        out.push(Shape { kind: s.kind, x: s.x + g.left, y: s.y + g.top, w: std.f64.max(0.0, std.f64.min(s.w, content_w - s.x)), h: std.f64.min(s.h, end - s.y) })
+    }
+    out
+}
+
+/// The shapes as the templates window paints them (`kind x y w h;…`).
+pub fn thumb_line(shapes: Vec<Shape>) -> str {
+    let out: str = ""
+    for s in shapes {
+        if !out.is_empty() { out.push(";") }
+        out.push(if s.kind == 't' { "t" } else if s.kind == 'h' { "h" } else if s.kind == 'l' { "l" } else if s.kind == 'm' { "m" } else if s.kind == 'n' { "n" } else if s.kind == 'b' { "b" } else if s.kind == 'f' { "f" } else if s.kind == 'r' { "r" } else { "c" })
+        out.push(" ${s.x} ${s.y} ${s.w} ${s.h}")
+    }
+    out
+}

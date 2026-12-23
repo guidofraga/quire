@@ -173,6 +173,11 @@ pub struct State {
     note_retries: u32 = 0
     note_failed: Option<u64> = .None
     note_held: str = ""
+    /// The warnings banner (notes_banner.blood).
+    notes_kind: str = ""
+    notes_name: str = ""
+    notes_items: Vec<str> = []
+    notes_open: bool = false
     rev: u64 = 0
     /// The free canvas (`page.view` is not "pages"): no sheets, a dotted ground.
     canvas: bool = false
