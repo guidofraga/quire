@@ -22,6 +22,8 @@ typedef struct WlClipOffer {
     struct wl_data_offer *offer;
     char                  mime[WL_CLIP_MIME_CAP];
     int                   rank;
+    int                   image;    /* 2 image/png, 1 image/jpeg */
+    bool                  uris;
 } WlClipOffer;
 
 typedef struct WlClipState {
@@ -44,6 +46,10 @@ typedef struct WlClipState {
     uint8_t                       *pend;
     size_t                         pend_len;
     uint64_t                       pend_ns;
+    int                            sel_image;
+    bool                           is_image;    /* `buf` holds a PNG, not text */
+    bool                           dnd_uris;
+    double                         dnd_x, dnd_y;
 } WlClipState;
 
 static pthread_mutex_t g_wl_clip_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -152,12 +158,18 @@ static void wl_clip_record_mime(char *dst, size_t dst_cap, int *rank_io, const c
     *rank_io = rk;
 }
 
+static int wl_clip_image_rank(const char *mime) {
+    return strcmp(mime, "image/png") == 0 ? 2 : strcmp(mime, "image/jpeg") == 0 ? 1 : 0;
+}
+
 static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *mime) {
     WlClipState *cs = (WlClipState *)d;
     if (!cs || !offer || !mime) return;
     for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
         if (cs->pending_offers[i].offer == offer) {
             wl_clip_record_mime(cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime);
+            if (wl_clip_image_rank(mime) > cs->pending_offers[i].image) cs->pending_offers[i].image = wl_clip_image_rank(mime);
+            if (strcmp(mime, "text/uri-list") == 0) cs->pending_offers[i].uris = true;
             return;
         }
     }
@@ -205,14 +217,20 @@ static void wl_clip_dd_offer(void *d, struct wl_data_device *dev, struct wl_data
 }
 
 static void wl_clip_dd_enter(void *d, struct wl_data_device *dev, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *id) {
-    (void)dev; (void)sf; (void)x; (void)y;
+    (void)dev; (void)sf;
     WlClipState *cs = (WlClipState *)d;
     if (!cs) { if (id) wl_data_offer_destroy(id); return; }
     if (cs->dnd_offer && cs->dnd_offer != id) wl_data_offer_destroy(cs->dnd_offer);
     cs->dnd_offer = id;
+    cs->dnd_uris = false;
+    cs->dnd_x = wl_fixed_to_double(x);
+    cs->dnd_y = wl_fixed_to_double(y);
     if (id) {
+        for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
+            if (cs->pending_offers[i].offer == id) cs->dnd_uris = cs->pending_offers[i].uris;
+        }
         (void)wl_clip_take_pending(cs, id, NULL, NULL);
-        wl_data_offer_accept(id, ser, NULL);
+        wl_data_offer_accept(id, ser, cs->dnd_uris ? "text/uri-list" : NULL);
     }
 }
 
@@ -225,9 +243,95 @@ static void wl_clip_dd_leave(void *d, struct wl_data_device *dev) {
     }
 }
 static void wl_clip_dd_motion(void *d, struct wl_data_device *dev, uint32_t tm, wl_fixed_t x, wl_fixed_t y) {
-    (void)d; (void)dev; (void)tm; (void)x; (void)y;
+    (void)dev; (void)tm;
+    WlClipState *cs = (WlClipState *)d;
+    if (cs) { cs->dnd_x = wl_fixed_to_double(x); cs->dnd_y = wl_fixed_to_double(y); }
 }
-static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
+
+/* Asks `offer` for `mime` and reads at most `max` bytes, giving up when nothing comes for `idle_ns`
+   or after `hard_ns`; a malloc'd answer only when the other end finished. */
+static uint8_t *wl_clip_receive(LinuxShell *s, struct wl_data_offer *offer, const char *mime, size_t max,
+                                uint64_t idle_ns, uint64_t hard_ns, size_t *out_len) {
+    *out_len = 0u;
+    int fds[2];
+    if (pipe(fds) != 0) return NULL;
+    for (int i = 0; i < 2; i++) (void)fcntl(fds[i], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    wl_data_offer_receive(offer, mime, fds[1]);
+    close(fds[1]);
+    if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { close(fds[0]); return NULL; }
+    uint8_t *buf = NULL;
+    size_t len = 0u, cap = 0u;
+    bool eof = false;
+    uint64_t start = mono_ns(), deadline = start + idle_ns, hard = start + hard_ns;
+    while (!eof) {
+        uint64_t now = mono_ns();
+        if (now >= deadline || now >= hard) break;
+        struct pollfd pfd = { .fd = fds[0], .events = POLLIN };
+        int pr = poll(&pfd, 1, 20);
+        if (pr < 0 && errno != EINTR) break;
+        if (pr <= 0) continue;
+        if (cap - len < 65536u) {
+            size_t ncap = cap > 0u ? cap * 2u : 131072u;
+            uint8_t *n = ncap <= 2u * max + 131072u ? realloc(buf, ncap) : NULL;
+            if (!n) break;
+            buf = n;
+            cap = ncap;
+        }
+        ssize_t got = read(fds[0], buf + len, cap - len);
+        if (got > 0) {
+            len += (size_t)got;
+            if (len > max) break;
+            deadline = mono_ns() + idle_ns;
+        } else if (got == 0) {
+            eof = true;
+        } else if (errno != EINTR && errno != EAGAIN) {
+            break;
+        }
+    }
+    close(fds[0]);
+    if (!eof || len == 0u || len > max) { free(buf); return NULL; }
+    *out_len = len;
+    return buf;
+}
+
+UI_LINUX_INTERNAL void ui_linux_drop_put(double x, double y, const uint8_t *uris, size_t len);
+
+static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) {
+    (void)dev;
+    WlClipState *cs = (WlClipState *)d;
+    if (!cs || !cs->dnd_offer) return;
+    LinuxShell *s = (LinuxShell *)cs->owner;
+    if (cs->dnd_uris) {
+        size_t n = 0u;
+        uint8_t *got = wl_clip_receive(s, cs->dnd_offer, "text/uri-list", 64u * 1024u, 300000000uLL, 1000000000uLL, &n);
+        if (got) {
+            double k = (double)ui_scale_of(s);
+            ui_linux_drop_put(cs->dnd_x / k, cs->dnd_y / k, got, n);
+            push_point(s, EV_MOVE, cs->dnd_x / k, cs->dnd_y / k);
+            free(got);
+        }
+    }
+    wl_data_offer_destroy(cs->dnd_offer);
+    cs->dnd_offer = NULL;
+}
+
+/* The clipboard's picture: ours, else what the owner offers as image/png or image/jpeg. */
+UI_LINUX_INTERNAL uint8_t *wayland_clipboard_image(LinuxShell *s, size_t *len) {
+    *len = 0u;
+    if (!s || !s->wl_dpy || wl_display_get_error(s->wl_dpy) != 0) return NULL;
+    WlClipState *cs = wl_clip_find(s);
+    if (!cs) return NULL;
+    (void)wl_display_dispatch_pending(s->wl_dpy);
+    if (cs->owns_sel) {
+        uint8_t *own = (cs->is_image && cs->buf && cs->len > 0u) ? malloc(cs->len) : NULL;
+        if (own) { memcpy(own, cs->buf, cs->len); *len = cs->len; }
+        return own;
+    }
+    if (!cs->sel_offer || cs->sel_image == 0) return NULL;
+    return wl_clip_receive(s, cs->sel_offer, cs->sel_image == 2 ? "image/png" : "image/jpeg",
+                           64u * 1024u * 1024u, 500000000uLL, 4000000000uLL, len);
+}
 
 static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
     (void)dev;
@@ -237,7 +341,11 @@ static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_
     cs->sel_offer = NULL;
     cs->sel_mime[0] = '\0';
     cs->sel_rank = 0;
+    cs->sel_image = 0;
     wl_clip_clear_pend(cs);
+    for (uint32_t i = 0u; id && i < WL_CLIP_PENDING_CAP; i++) {
+        if (cs->pending_offers[i].offer == id) cs->sel_image = cs->pending_offers[i].image;
+    }
     if (id) {
         cs->sel_offer = id;
         (void)wl_clip_take_pending(cs, id, cs->sel_mime, &cs->sel_rank);
@@ -306,7 +414,8 @@ static void wl_clip_write_fd(int fd, const uint8_t *data, size_t nbytes) {
 static void wl_clip_ds_target(void *d, struct wl_data_source *src, const char *mime) { (void)d; (void)src; (void)mime; }
 static void wl_clip_ds_send(void *d, struct wl_data_source *src, const char *mime, int32_t fd) {
     WlClipState *cs = (WlClipState *)d;
-    if (cs && cs->src == src && cs->buf && cs->len > 0u && wl_clip_mime_rank(mime) > 0) {
+    if (cs && cs->src == src && cs->buf && cs->len > 0u
+        && (cs->is_image ? strcmp(mime, "image/png") == 0 : wl_clip_mime_rank(mime) > 0)) {
         wl_clip_write_fd(fd, cs->buf, cs->len);
     }
     if (fd >= 0) close(fd);
@@ -1064,6 +1173,31 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
 }
 #endif
 
+UI_LINUX_INTERNAL uint64_t wayland_clipboard_set_image(LinuxShell *s, const uint8_t *png, size_t len) {
+    if (!s || !s->wl_dpy || !png || len == 0u || len > 64u * 1024u * 1024u) return 0uLL;
+    WlClipState *cs = wl_clip_find(s);
+    if (!cs || !cs->mgr || !cs->dev || !cs->has_serial) return 0uLL;
+    struct wl_data_source *src = wl_data_device_manager_create_data_source(cs->mgr);
+    uint8_t *dup = src ? malloc(len) : NULL;
+    if (!dup) { if (src) wl_data_source_destroy(src); return 0uLL; }
+    memcpy(dup, png, len);
+    free(cs->buf);
+    cs->buf = dup;
+    cs->len = len;
+    cs->is_image = true;
+    cs->has_local = false;
+    cs->owns_sel = true;
+    wl_clip_clear_pend(cs);
+    wl_data_source_add_listener(src, &wl_clip_ds_l, cs);
+    wl_data_source_offer(src, "image/png");
+    struct wl_data_source *old = cs->src;
+    cs->src = src;
+    wl_data_device_set_selection(cs->dev, src, cs->last_serial);
+    if (old) wl_data_source_destroy(old);
+    if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
+    return 1uLL;
+}
+
 UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t nbytes) {
     if (!s || !s->wl_dpy || (nbytes > 0u && !text) || nbytes > WL_CLIP_MAX) return 0uLL;
     if (wl_display_get_error(s->wl_dpy) != 0) { shell_die(s); return 0uLL; }
@@ -1103,6 +1237,7 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t 
     cs->buf = dup;
     cs->len = nbytes;
     cs->has_local = true;
+    cs->is_image = false;
     wl_clip_clear_pend(cs);
     if (cs->mgr && cs->dev && cs->has_serial) {
         struct wl_data_source *nsrc = wl_data_device_manager_create_data_source(cs->mgr);
@@ -1131,6 +1266,7 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, u
         shell_die(s);
         return 0uLL;
     }
+    if (cs->is_image && cs->owns_sel) return 0uLL;
     if (cs->owns_sel || cs->has_local) return wl_clip_copy_out(cs->buf, cs->len, out, cap);
     if (out && cap > 0uLL && cs->pend && cs->pend_len > 0u) {
         bool fresh = (mono_ns() - cs->pend_ns) <= WL_CLIP_PEND_TTL_NS;

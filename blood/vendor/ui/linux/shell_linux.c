@@ -2195,7 +2195,19 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t 
 UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
 UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
 UI_LINUX_INTERNAL uint8_t *x11_clipboard_image(LinuxShell *s, size_t *len);
+UI_LINUX_INTERNAL uint64_t x11_clipboard_set_image(LinuxShell *s, const uint8_t *png, size_t len);
+UI_LINUX_INTERNAL uint8_t *wayland_clipboard_image(LinuxShell *s, size_t *len);
+UI_LINUX_INTERNAL uint64_t wayland_clipboard_set_image(LinuxShell *s, const uint8_t *png, size_t len);
 #endif
+
+uint64_t blood_ui_clipboard_write_image(uint64_t host, const uint8_t *png, uint64_t len) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead || !png || len < 8uLL || len > 64uLL * 1024uLL * 1024uLL) return 0uLL;
+    if (memcmp(png, "\x89PNG\r\n\x1a\n", 8u) != 0) return 0uLL;
+    if (s->kind == UI_SURFACE_WAYLAND) return wayland_clipboard_set_image(s, png, (size_t)len);
+    if (s->kind == UI_SURFACE_XCB) return x11_clipboard_set_image(s, png, (size_t)len);
+    return 0uLL;
+}
 
 /* What was last dropped on the window, "x y\n" and the list of URIs, until the app takes it. */
 static uint8_t *g_drop;
@@ -2241,6 +2253,7 @@ uint64_t blood_ui_clipboard_read_image(uint64_t host, uint8_t *out, uint64_t cap
         g_picture = NULL;
         g_picture_len = 0u;
         if (s->kind == UI_SURFACE_XCB) g_picture = x11_clipboard_image(s, &g_picture_len);
+        if (s->kind == UI_SURFACE_WAYLAND) g_picture = wayland_clipboard_image(s, &g_picture_len);
         return (uint64_t)g_picture_len;
     }
     uint64_t n = (g_picture && (uint64_t)g_picture_len <= cap) ? (uint64_t)g_picture_len : 0uLL;
@@ -2565,6 +2578,10 @@ uint64_t blood_ui_clipboard_read_image(uint64_t host, uint8_t *out, uint64_t cap
 }
 uint64_t blood_ui_take_drop(uint64_t host, uint8_t *out, uint64_t cap) {
     (void)host; (void)out; (void)cap;
+    return 0uLL;
+}
+uint64_t blood_ui_clipboard_write_image(uint64_t host, const uint8_t *png, uint64_t len) {
+    (void)host; (void)png; (void)len;
     return 0uLL;
 }
 uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) {

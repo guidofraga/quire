@@ -24,8 +24,11 @@ pub fn lone_plot(s: State, mut v: ui.View<Msg>, id: str, p: Palette) {
 /// Every plot of the open document as a PNG under its region's id, and how many there should be.
 /// A plot that cannot be drawn (no graphics card, say) is left out.
 pub fn draw_plot_pictures(s: State) -> (Vec<quire.docx.Asset>, u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    draw_plots(s, s.plots_to_draw())
+}
+
+priv fn draw_plots(s: State, plots: Vec<(str, f64, f64)>) -> (Vec<quire.docx.Asset>, u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let out: Vec<quire.docx.Asset> = []
-    let plots = s.plots_to_draw()
     if plots.len() == 0 { return (out, 0) }
     let exe: Option<str> = try std.sys.Fs.resolve("/proc/self/exe")
     let .Some(program) = exe else { return (out, plots.len()) }
@@ -59,4 +62,13 @@ pub fn draw_plot_pictures(s: State) -> (Vec<quire.docx.Asset>, u64) needs { std.
         std.sys.IoError { .. } => {}
     }
     (out, plots.len())
+}
+
+/// The PNG of one plot, for "Copy as Image"; none when it cannot be drawn.
+pub fn draw_one_plot(s: State, id: str) -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let wanted: Vec<(str, f64, f64)> = []
+    for p in s.plots_to_draw() { if p.0 == id { wanted.push((p.0.clone(), p.1, p.2)) } }
+    let (drawn, _) = draw_plots(s, wanted)
+    for a in drawn { return .Some(a.bytes.clone()) }
+    .None
 }
