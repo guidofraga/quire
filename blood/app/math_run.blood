@@ -1,0 +1,43 @@
+/// Running a UI with the bundled mathematics fonts.
+namespace quire.app.math_view
+
+/// Where the bundled fonts are looked for, relative to the working directory.
+pub const FONT_DIRS: [str; 4] = ["app/math_fonts", "blood/app/math_fonts", "math_fonts", "/usr/share/quire/fonts"]
+
+/// Registers the bundled fonts on `sh`; `false` when they are in none of `FONT_DIRS`, and the
+/// views then draw in the system sans. An `ui.app.Runner` does the same with
+/// `r.font(MATH_FACE, path)` and `r.font(ITALIC_FACE, path)`.
+pub fn register_fonts(mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    for i in 0..4u64 {
+        if register_fonts_from(mut sh, FONT_DIRS[i]) { return true }
+    }
+    false
+}
+
+/// Registers the fonts found in `dir`.
+pub fn register_fonts_from(mut sh: ui.Window, dir: str) -> bool needs { ui.WindowHost } {
+    // a path, not a family name, has a slash in it
+    let math = std.path.join(dir, "QuireMath.woff")
+    if !sh.font(MATH_FACE, math, 0u8) { return false }
+    let italic = std.path.join(dir, "QuireText-Italic.woff")
+    sh.font(ITALIC_FACE, italic, 0u8)
+}
+
+/// `ui.run` in a light theme, with the bundled fonts registered.
+pub fn run<S, Msg: std.Clone + std.Storable>(
+    title: str,
+    w: f32,
+    h: f32,
+    move state: S,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+) -> u8 needs { ui.WindowHost } {
+    let sh = ui.Window.open(w, h, title, ui.tokens.Theme.Light, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    let _ = register_fonts(mut sh)
+    let scene = ui.Scene.new<Msg>(w, h)
+    let st = move state
+    sh.run_with(mut scene, mut st, 16u64, draw, on)
+    0u8
+}

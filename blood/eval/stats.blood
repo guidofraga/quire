@@ -8,10 +8,10 @@ fn samples(name: str, args: Vec<quire.eval.Value>) -> Samples fails { quire.eval
     let what = "a value for $name"
     let q: Vec<quire.eval.Quantity> = []
     let items = quire.eval.builtins.flatten(args)
-    for x in items { q.push(quire.eval.builtins.as_num(x, what)?) }
+    for x in items { q.push(quire.eval.ops.as_num(x, what)?) }
     if q.is_empty() { fail quire.eval.builtins.bad("$name needs at least one value") }
     for x in q { if std.f64.is_nan(x.v) { fail quire.eval.builtins.bad("$name: one of the values is undefined") } }
-    let dim = quire.eval.builtins.common_dim(q, "take $name of values that mix")?
+    let dim = quire.eval.ops.common_dim(q, "take $name of values that mix")?
     let v: Vec<f64> = []
     for x in q { v.push(x.v) }
     Samples { v, dim }
@@ -60,7 +60,7 @@ fn percentile(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eva
     let first: Vec<quire.eval.Value> = []
     first.push(quire.eval.builtins.arg(args, 0)?)
     let s = samples("percentile", first)?
-    let p = quire.eval.builtins.as_scalar(quire.eval.builtins.arg(args, 1)?, "the fraction p")?
+    let p = quire.eval.ops.as_scalar(quire.eval.builtins.arg(args, 1)?, "the fraction p")?
     if !(p >= 0.0 && p <= 1.0) {
         fail quire.eval.builtins.bad("percentile needs p from 0 to 1 (0.9 for the 90th percentile), not ${quire.eval.builtins.num_text(p)}")
     }
@@ -83,17 +83,17 @@ fn percentile(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eva
 fn data(name: str, what: str, v: quire.eval.Value) -> Samples fails { quire.eval.EvalError } {
     let m = match v {
         .Matrix(m) => m.clone(),
-        _ => fail quire.eval.builtins.bad("$name needs $what as a vector, not ${quire.eval.builtins.kind(v)}"),
+        _ => fail quire.eval.builtins.bad("$name needs $what as a vector, not ${quire.eval.ops.kind(v)}"),
     }
     if m.rows != 1 && m.cols != 1 { fail quire.eval.builtins.bad("$name needs $what as a vector, not a ${m.rows}×${m.cols} matrix") }
     let each = "an element of $what"
     let dim: Option<quire.units.Dim> = .None
     let out: Vec<f64> = []
     for x in m.data {
-        let q = quire.eval.builtins.as_num(x, each)?
+        let q = quire.eval.ops.as_num(x, each)?
         if dim is .Some(d) {
             if d != q.dim {
-                fail quire.eval.builtins.bad("$what mixes ${quire.eval.builtins.describe_dim(d)} and ${quire.eval.builtins.describe_dim(q.dim)}")
+                fail quire.eval.builtins.bad("$what mixes ${quire.eval.ops.describe_dim(d)} and ${quire.eval.ops.describe_dim(q.dim)}")
             }
         } else {
             dim = .Some(q.dim)
@@ -119,6 +119,7 @@ fn pairs(name: str, vx: quire.eval.Value, vy: quire.eval.Value, min: u64) -> Pai
 fn mean(v: Vec<f64>) -> f64 { sum(v) / v.len().to_f64() }
 
 /// Sums of squares about the means.
+@derive(Copy)
 struct Moments { mx: f64, my: f64, sxx: f64, sxy: f64, syy: f64 }
 
 fn moments(x: Vec<f64>, y: Vec<f64>) -> Moments {
@@ -172,60 +173,10 @@ fn ipow(x: f64, n: u64) -> f64 {
     r
 }
 
-/// Householder least squares of the row-major `a` (`cols` wide) against `b`; `.None` when rank is short.
-pub fn least_squares(move a: Vec<f64>, move b: Vec<f64>, cols: u64) -> Option<Vec<f64>> {
-    let rows = b.len()
-    if a.len() != rows * cols || rows < cols { return .None }
-    // only columns are rescaled: scaling rows would weight the points differently
-    let factors: Vec<f64> = []
-    for j in 0..cols {
-        let s: f64 = 0.0
-        for i in 0..rows { s = std.f64.max(s, std.f64.abs(a[i * cols + j])) }
-        if s == 0.0 || !std.f64.is_finite(s) { return .None }
-        for i in 0..rows { a[i * cols + j] = a[i * cols + j] / s }
-        factors.push(s)
-    }
-    for k in 0..cols {
-        let v: Vec<f64> = []
-        for i in k..rows { v.push(a[i * cols + k]) }
-        let sq: f64 = 0.0
-        for x in v { sq += x * x }
-        let norm = std.f64.sqrt(sq)
-        if norm < 1.0e-12f64 { return .None }
-        let alpha = if a[k * cols + k] > 0.0 { -norm } else { norm }
-        v[0] = v[0] - alpha
-        let vv: f64 = 0.0
-        for x in v { vv += x * x }
-        if vv == 0.0 { continue }
-        for j in k..cols {
-            let dot: f64 = 0.0
-            for t in 0..v.len() { dot += v[t] * a[(k + t) * cols + j] }
-            let d = dot * 2.0 / vv
-            for t in 0..v.len() { a[(k + t) * cols + j] = a[(k + t) * cols + j] - d * v[t] }
-        }
-        let dot: f64 = 0.0
-        for t in 0..v.len() { dot += v[t] * b[k + t] }
-        let d = dot * 2.0 / vv
-        for t in 0..v.len() { b[k + t] = b[k + t] - d * v[t] }
-        if std.f64.abs(a[k * cols + k]) < 1.0e-12f64 { return .None }
-    }
-    let x: Vec<f64> = []
-    for _ in 0..cols { x.push(0.0) }
-    let i = cols
-    while i > 0 {
-        i -= 1
-        let s: f64 = 0.0
-        for j in i + 1..cols { s += a[i * cols + j] * x[j] }
-        x[i] = (b[i] - s) / a[i * cols + i]
-    }
-    for j in 0..cols { x[j] = x[j] / factors[j] }
-    .Some(move x)
-}
-
 /// `polyfit(vx, vy, k)`: least-squares coefficients [a0; a1; …; ak].
 fn polyfit(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
     quire.eval.builtins.arity("polyfit", args, { n => n == 3 }, "3 arguments: polyfit(vx, vy, degree)")?
-    let degree = quire.eval.builtins.as_int(quire.eval.builtins.arg(args, 2)?, "the degree")?
+    let degree = quire.eval.ops.as_int(quire.eval.builtins.arg(args, 2)?, "the degree")?
     if degree < 1 || degree > 20 { fail quire.eval.builtins.bad("polyfit needs a degree from 1 to 20, not $degree") }
     let k = degree.to_u64()
     let p = pairs("polyfit", quire.eval.builtins.arg(args, 0)?, quire.eval.builtins.arg(args, 1)?, k + 1)?
@@ -237,7 +188,8 @@ fn polyfit(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.E
     for v in p.x.v {
         for j in 0..=k { a.push(ipow(v / s, j)) }
     }
-    let .Some(c) = least_squares(move a, p.y.v.clone(), k + 1) else {
+    quire.eval.ops.charge(p.x.v.len() * (k + 1) * (k + 1), 64)?
+    let .Some(c) = quire.eval.numeric.least_squares(move a, p.y.v.clone(), k + 1) else {
         fail quire.eval.builtins.bad("polyfit needs at least ${k + 1} different x values for degree $k")
     }
     let out: Vec<quire.eval.Value> = []
@@ -268,33 +220,8 @@ fn knots(name: str, vx: quire.eval.Value, vy: quire.eval.Value) -> Pairs fails {
     p
 }
 
-/// The Thomas algorithm.
-fn tridiagonal(low: Vec<f64>, diag: Vec<f64>, sup: Vec<f64>, r: Vec<f64>) -> Vec<f64> {
-    let n = diag.len()
-    let c: Vec<f64> = []
-    let d: Vec<f64> = []
-    for i in 0..n {
-        // the first row has no sub-diagonal term
-        let lower_c: f64 = 0.0
-        let lower_d: f64 = 0.0
-        if i > 0 {
-            lower_c = low[i] * c[i - 1]
-            lower_d = low[i] * d[i - 1]
-        }
-        let m = diag[i] - lower_c
-        c.push(sup[i] / m)
-        d.push((r[i] - lower_d) / m)
-    }
-    let i = if n > 0 { n - 1 } else { 0 }
-    while i > 0 {
-        i -= 1
-        d[i] = d[i] - c[i] * d[i + 1]
-    }
-    d
-}
-
 /// The second derivatives at the knots (at least two, strictly increasing).
-fn second_derivatives(x: Vec<f64>, y: Vec<f64>, ends: Ends) -> Vec<f64> {
+fn second_derivatives(x: Vec<f64>, y: Vec<f64>, ends: Ends) -> Vec<f64> fails { quire.eval.EvalError } {
     let n = x.len()
     let m: Vec<f64> = []
     if n == 2 {
@@ -346,7 +273,7 @@ fn second_derivatives(x: Vec<f64>, y: Vec<f64>, ends: Ends) -> Vec<f64> {
             low[k - 1] = low[k - 1] - ha * ha / hb
         },
     }
-    let inner = tridiagonal(low, diag, sup, r)
+    let .Some(inner) = quire.eval.numeric.tridiagonal(low, diag, sup, r) else { fail quire.eval.builtins.bad("internal error: the spline system") }
     let first: f64 = 0.0
     let last: f64 = 0.0
     match ends {
@@ -374,14 +301,14 @@ fn second_derivatives(x: Vec<f64>, y: Vec<f64>, ends: Ends) -> Vec<f64> {
 fn spline(name: str, args: Vec<quire.eval.Value>, ends: Ends) -> quire.eval.Value fails { quire.eval.EvalError } {
     quire.eval.builtins.arity(name, args, { n => n == 2 }, "2 arguments: (vx, vy)")?
     let p = knots(name, quire.eval.builtins.arg(args, 0)?, quire.eval.builtins.arg(args, 1)?)?
-    let m = second_derivatives(p.x.v, p.y.v, ends)
+    let m = second_derivatives(p.x.v, p.y.v, ends)?
     quire.eval.builtins.column(m, quire.eval.builtins.dim_div(p.y.dim, quire.eval.builtins.dim_pow(p.x.dim, 2)?)?)
 }
 
 /// The spline with second derivatives `m` at one point.
 fn at_point(p: Pairs, m: Vec<f64>, q: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalError } {
-    let t = quire.eval.builtins.as_num(q, "the point to interpolate at")?
-    quire.eval.builtins.same_dim(p.x.dim, t.dim, "interpolate between")?
+    let t = quire.eval.ops.as_num(q, "the point to interpolate at")?
+    quire.eval.ops.same_dim(p.x.dim, t.dim, "interpolate between")?
     let n = p.x.v.len()
     let i: u64 = 0
     while i < n && p.x.v[i] <= t.v { i += 1 }
@@ -433,9 +360,9 @@ fn cinterp(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.E
 /// Mathcad's `Ceil(x, y)`, `Floor`, `Round`, `Trunc`: x to a multiple of y.
 fn to_multiple(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
     quire.eval.builtins.arity(name, args, { n => n == 2 }, "2 arguments: (x, multiple), e.g. Ceil(1.23 m, 5 cm)")?
-    let x = quire.eval.builtins.as_num(quire.eval.builtins.arg(args, 0)?, "the value to round")?
-    let y = quire.eval.builtins.as_num(quire.eval.builtins.arg(args, 1)?, "the multiple")?
-    quire.eval.builtins.same_dim(x.dim, y.dim, "take $name of")?
+    let x = quire.eval.ops.as_num(quire.eval.builtins.arg(args, 0)?, "the value to round")?
+    let y = quire.eval.ops.as_num(quire.eval.builtins.arg(args, 1)?, "the multiple")?
+    quire.eval.ops.same_dim(x.dim, y.dim, "take $name of")?
     if y.v == 0.0 { fail quire.eval.builtins.bad("$name needs a multiple other than zero") }
     let q = x.v / y.v
     // 0.3/0.1 is 2.9999999999999996: a quotient this close to whole is whole
