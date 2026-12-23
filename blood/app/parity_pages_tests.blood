@@ -24,6 +24,8 @@ test "parity pages: a length it cannot read is the fallback" {
 test "parity pages: A4 portrait with 20 mm margins" {
     let mm = 96.0 / 25.4
     let g = page_geom(par_doc("{}"))
+    let none = page_geom(quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"T\"}}"), regions: [] })
+    assert none.w == g.w && none.h == g.h && none.left == g.left && par_near(none.w, 210.0 * mm) && par_near(none.left, 20.0 * mm)
     assert par_near(g.w, 210.0 * mm) && par_near(g.h, 297.0 * mm) && par_near(g.left, 20.0 * mm)
     assert par_near(g.w - g.left - g.right, 170.0 * mm) && par_near(g.h - g.top - g.bottom, 257.0 * mm)
 }
@@ -130,8 +132,8 @@ test "parity pages: the rule's width and the text size" {
 }
 
 test "parity pages: the default header colour is readable on white" {
-    // #6e737c, the colour both the screen and the PDF use when none is set
-    let l = 0.2126 * par_channel(0x6e) + 0.7152 * par_channel(0x73) + 0.0722 * par_channel(0x7c)
+    let c = quire.pdf.HF_DEFAULT_COLOR.to_u64()
+    let l = 0.2126 * par_channel(c / 65536) + 0.7152 * par_channel(c / 256 % 256) + 0.0722 * par_channel(c % 256)
     assert 1.05 / (l + 0.05) >= 4.7
 }
 
@@ -264,15 +266,38 @@ fn par_loaded(regions: str) -> State {
 fn par_drawn(s: State, id: str) -> str {
     let out: str = ""
     for r in quire.app.text_view.layout(s.text, id, 600.0).runs {
-        if !out.is_empty() { out.push(" ") }
-        out.push(r.text)
+        for word in r.text.split(" ") {
+            if word.is_empty() { continue }
+            if !out.is_empty() { out.push(" ") }
+            out.push(word)
+        }
     }
     out
 }
 
 test "parity fields: rendered text is filled, code is not" {
-    let s = par_loaded("[{\"id\":\"t\",\"kind\":\"text\",\"at\":[0,0],\"text\":\"For _{title}_ `{title}`\"}]")
-    assert par_drawn(s, "t") == "For  Beam report {title}"
+    let s = par_loaded("[{\"id\":\"t\",\"kind\":\"text\",\"at\":[0,0],\"text\":\"Issued {date} for _{title}_ `{title}`\"}]")
+    s.today = "2026-01-31"
+    s.refresh()
+    assert par_drawn(s, "t") == "Issued 1/31/2026 for Beam report {title}"
+}
+
+fn par_values(s: State) -> str {
+    let out: str = ""
+    for v in s.text.values {
+        if !out.is_empty() { out.push("|") }
+        out.push(if v.failed { "error" } else { v.shown.clone() })
+    }
+    out
+}
+
+test "parity fields: the fields of a text are filled and follow their variable" {
+    let text = "{\"id\":\"t\",\"kind\":\"text\",\"at\":[0,40],\"text\":\"Governing {= M}, {= Mx}\"}"
+    let s = par_loaded("[{\"id\":\"m\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"M := 81\"},$text]")
+    assert par_values(s) == "81|error"
+    s.doc.regions[0].json = with_member(s.doc.regions[0].json, "expr", json_str("M := 2"))
+    s.refresh()
+    assert par_values(s) == "2|error"
 }
 
 test "parity fields: a result field takes its value, and follows it" {
@@ -285,4 +310,17 @@ test "parity fields: a result field takes its value, and follows it" {
         assert s.cell_words(it.clone(), 0, 1, "{= Mx}") == "{= Mx}"
     }
     assert found
+}
+
+test "parity fields: written to Djot as typed, everything else escaped" {
+    assert tc_escape_text("{= M_Ed} is *max* {= V in kN*m} {date} \\{= x}") == "{= M_Ed} is \\*max\\* {= V in kN*m} \\{date\\} \\\\\\{= x\\}"
+}
+
+test "parity fields: the field a picked variable writes" {
+    let all: Vec<quire.app.completion.ResultVariable> = [quire.app.completion.ResultVariable { name: "M_Ed", value: "81" }]
+    let picker = quire.app.completion.ResultPickerState { query: "", unit: "", active: 0, all }
+    assert quire.app.completion.picked_field(picker.clone(), 0) is .Some(a) && a == "{= M_Ed}"
+    picker.unit = " kN*m "
+    assert quire.app.completion.picked_field(picker, 0) is .Some(b) && b == "{= M_Ed in kN*m}"
+    assert par_spans("M = {= M_Ed} or {=M in kN*m}.") == "{= M_Ed}|{=M in kN*m}"
 }

@@ -179,7 +179,8 @@ fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// Opens a `.quire` folder, a `.quirez` file or a `document.json`.
-pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
+pub fn State.open(mut s: State, asked: str) needs { std.sys.Env, std.sys.Fs } {
+    let path = document_path(asked)
     if open_folder(mut s, path) || s.read_from(path) { remember(mut s, path) }
 }
 
@@ -613,6 +614,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             refocus(mut cmds)
         }
         .PageClick { x, y } => {
+            // the line waiting to be typed does not count as content of its page
+            s.commit()
             s.group = []
             // an added page goes when the insertion point leaves it
             if s.pages_wanted > 0 && s.kept_pages(.Some(s.from_flow(y))) != s.pages_wanted {

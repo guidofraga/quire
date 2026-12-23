@@ -1,0 +1,87 @@
+/// The cases of app/src/find.test.ts and settings.test.ts.
+namespace quire.app
+
+fn find_doc(regions: str) -> State {
+    let s = State.new()
+    s.private_run = true
+    let d = doc_of(regions)
+    s.show_document(move d, "")
+    s
+}
+
+fn find_member(s: State, id: str, path: str) -> str {
+    let .Some(r) = find_region(s.doc, id) else { return "?" }
+    member_at(r.json, path)
+}
+
+fn found_ids(h: Hits) -> str {
+    let out = ""
+    for id in h.ids { out.push("$id ") }
+    out
+}
+
+test "parity find: math, solve blocks and tables are searched and replaced as one undo step" {
+    let s = find_doc("{\"id\":\"m1\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"L := 6 m\"},{\"id\":\"s1\",\"kind\":\"solve\",\"at\":[0,40],\"guesses\":[\"L := 5 m\"],\"given\":[\"L > 0 m\"],\"find\":\"L := find(L)\"},{\"id\":\"t1\",\"kind\":\"table\",\"at\":[0,160],\"rows\":[[\"Span L\",\"=L*2\"],[\"Half\",\"=L/2\"]]}")
+    s.panel.find = "L"
+    s.panel.with = "span"
+    let h = hits(s)
+    assert found_ids(h) == "m1 s1 t1 " && h.count == 8
+    replace_all(mut s)
+    assert find_member(s, "m1", "expr") == "span := 6 m"
+    assert find_member(s, "s1", "guesses.0") == "span := 5 m"
+    assert find_member(s, "s1", "given.0") == "span > 0 m"
+    assert find_member(s, "s1", "find") == "span := find(span)"
+    assert find_member(s, "t1", "rows.0.0") == "Span span" && find_member(s, "t1", "rows.0.1") == "=span*2"
+    assert find_member(s, "t1", "rows.1.0") == "Half" && find_member(s, "t1", "rows.1.1") == "=span/2"
+    s.undo_step()
+    assert find_member(s, "m1", "expr") == "L := 6 m" && find_member(s, "s1", "find") == "L := find(L)"
+    assert find_member(s, "t1", "rows.0.0") == "Span L" && find_member(s, "t1", "rows.0.1") == "=L*2"
+}
+
+test "parity find: shown results are found, and only what was typed is replaced" {
+    let s = find_doc("{\"id\":\"m1\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"M := 123.11 'kN*'m\",\"show\":\"value\",\"display\":{\"unit\":\"kN*m\"}},{\"id\":\"m2\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"V := 330 'kN\"},{\"id\":\"t1\",\"kind\":\"table\",\"at\":[0,80],\"rows\":[[\"120\",\"=SUM(A1:A2)\"],[\"210\",\"x\"]]}")
+    s.panel.find = "123.11"
+    assert found_ids(hits(s)) == "m1 "
+    s.panel.find = "kN·m"
+    assert found_ids(hits(s)) == "m1 "
+    s.panel.find = "330"
+    let h = hits(s)
+    assert found_ids(h) == "m2 t1 " && h.count == 2
+    s.panel.with = "440"
+    replace_all(mut s)
+    assert find_member(s, "m2", "expr") == "V := 440 'kN"
+    assert find_member(s, "t1", "rows.0.1") == "=SUM(A1:A2)" && find_member(s, "t1", "rows.0.0") == "120"
+}
+
+test "parity settings: the math editor is in place, whatever was stored" {
+    let s = State.new()
+    assert dlg_pref_text(s, "mathEditor") == "inPlace"
+    s.dlg.prefs = "{}"
+    assert dlg_pref_text(s, "mathEditor") == "inPlace"
+    for stored in ["{\"theme\":\"dark\",\"mathInPlace\":false}", "{\"theme\":\"dark\",\"mathInPlace\":true}"] {
+        s.dlg.prefs = stored.clone()
+        assert dlg_pref_text(s, "mathEditor") == "inPlace" && dlg_pref_text(s, "theme") == "dark"
+    }
+    for stored in ["{\"mathEditor\":\"other\"}", "{not json"] {
+        s.dlg.prefs = stored.clone()
+        assert dlg_pref_text(s, "mathEditor") == "inPlace"
+    }
+}
+
+fn find_styles(mut s: State, blank: std.json.Value, prefs: str) -> str {
+    s.dlg.prefs = prefs.clone()
+    value_at(dlg_with_defaults(s, blank.clone()), "styles").encode()
+}
+
+test "parity settings: new documents take the preset's font and size" {
+    let s = State.new()
+    s.dlg.prefs = "{\"font\":\"Arial\"}"
+    assert dlg_pref_text(s, "font") == "Arial"
+    s.dlg.prefs = "{}"
+    assert dlg_pref_text(s, "font") == ""
+    let blank = json_of("{\"format\":\"quire/1\",\"styles\":{\"typography\":2},\"regions\":[]}")
+    assert find_styles(mut s, blank.clone(), "{\"font\":\"Quire Sans\"}") == "{\"typography\":2,\"body\":{\"font\":\"Quire Sans\"}}"
+    assert find_styles(mut s, blank.clone(), "{\"font\":\"Calibri\",\"size\":11}") == "{\"typography\":2,\"body\":{\"font\":\"Calibri\",\"size\":11}}"
+    assert find_styles(mut s, blank.clone(), "{\"font\":\"Quire Text\",\"size\":0}") == "{\"typography\":2}"
+    assert find_styles(mut s, blank.clone(), "{}") == "{\"typography\":2}"
+}

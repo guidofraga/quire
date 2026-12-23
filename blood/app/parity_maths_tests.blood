@@ -88,10 +88,26 @@ test "parity maths: symbols match any case after the same case" {
 }
 
 test "parity maths: symbols respect the limit" {
-    assert quire.mathedit.completions("", 5).len() == 8
-    let found = 0u64
-    for s in quire.mathedit.completions("", 5) { if s.category != "command" { found += 1 } }
-    assert found == 5
+    assert quire.mathedit.completions_in("", 5, "").len() == 5
+}
+
+test "parity maths: symbols list commands only where they apply" {
+    let math = quire.mathedit.completions_in("te", 8, "math")
+    assert math.len() > 0 && math[0].name == "text" && math[0].category == "command"
+    for c in quire.mathedit.completions_in("te", 8, "text") { assert c.category != "command" }
+    let text = quire.mathedit.completions_in("ma", 8, "text")
+    assert text.len() > 0 && text[0].name == "math" && text[0].category == "command"
+}
+
+fn pm_spelled(keys: str) -> str {
+    let e = quire.mathedit.Editor.new()
+    for c in quire.mathedit.chars_of(keys) { e.key(.Char(c.clone()), false) }
+    e.sketch()
+}
+
+test "parity maths: a structure goes in as a template, a plain symbol as its character" {
+    assert pm_spelled("\\sqrt ") == "\\sqrt{‸}"
+    assert pm_spelled("\\alpha ") == "α‸"
 }
 
 // ---------------------------------------------------------------- names.test.ts
@@ -332,7 +348,11 @@ test "parity maths: rename does nothing with a name that is taken" {
     quire.app.completion.type_name(s.doc, mut o, "W", .En)
     assert o.taken.is_some() && !quire.app.completion.can_rename(o.clone())
     assert quire.app.completion.accept_rename(s.doc, o.clone()).is_none()
-    assert s.doc.to_json().contains("\"L*3\"")
+    provide { std.sys.Host } {
+        let before = s.doc.to_json()
+        pm_renamed(mut s, "a", "W")
+        assert s.doc.to_json() == before && s.message.contains("W")
+    }
 }
 
 test "parity maths: rename offers the new name to the uses, and the whole change is one undo step" {
@@ -383,5 +403,24 @@ test "parity maths: a named table is renamed from the menu" {
     pm_renamed(mut s, "t", "U")
     let after = s.doc.to_json()
     assert after.contains("\"name\": \"U\"") && after.contains("\"U[1,1]+1\"")
+    }
+}
+
+test "parity maths: going on working drops the offer and leaves the uses" {
+    provide { std.sys.Host } {
+        let run = Run { s: pm_doc(""), queue: [] }
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        run.s.selected = "a"
+        turn(mut w, mut run, .BeginEdit)
+        key(mut w, mut run, .Home)
+        key(mut w, mut run, .Delete)
+        step(mut w, mut run, .Commit { text: "W" })
+        key(mut w, mut run, .Escape)
+        assert run.s.math.rename.is_some()
+        key(mut w, mut run, .Down)
+        assert run.s.math.rename.is_none()
+        assert run.s.doc.to_json().contains("\"L*3\"")
     }
 }
