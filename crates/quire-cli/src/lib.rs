@@ -7,6 +7,7 @@ use quire_eval::{Env, Interp, MathInput, Outcome, Quantity, Scope, Value, Worksh
 pub use quire_service::{Evaluated, evaluate};
 
 pub mod csv;
+pub mod output;
 
 /// A bundle as `quire eval` and `quire check` open it: like the editor, a document stored with
 /// the earlier rule (`2T` was the unit under a variable T) computes as it did.
