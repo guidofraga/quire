@@ -1,0 +1,48 @@
+namespace quire.app
+
+// The handle of a selected plot (its corner: width and height) or text (its side: width).
+// `ResizeHandle` in Region.tsx; pictures have their own in pictures.blood.
+
+/// Whether `item` is the one region selected and not being edited, so it shows its handle.
+fn has_handle(s: State, item: Item) -> bool {
+    s.selected == item.id && !s.has_group() && s.editing is .None
+}
+
+fn size_handle(s: State, mut v: ui.View<Msg>, item: Item, corner: bool, left: f32, top: f32) {
+    let look = v.style(ui.Style { bg: .Some(rgb(0xffffff)), border: .Some(rgb(0x3371e3)), border_w: 1.5, radius: 3.0 })
+    let w = px(s, if corner { 22.0 } else { 8.0 })
+    let h = px(s, if corner { 10.0 } else { 18.0 })
+    v.col("sizer", ui.Box { pad: inset(left, top) }) { mut v =>
+        v.col("grip", ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v =>
+            v.on_drag({ ev =>
+                if ev.kind is .Start || ev.kind is .Move && std.f32.abs(ev.x - ev.start_x) < 3.0 && std.f32.abs(ev.y - ev.start_y) < 3.0 { .None }
+                else { .Some(Msg.ResizeBox { id: item.id.clone(), dx: (ev.x - ev.start_x).to_f64() / s.zoom, dy: (ev.y - ev.start_y).to_f64() / s.zoom, done: !(ev.kind is .Move) }) }
+            })
+        }
+    }
+}
+
+/// Drag of the handle, from the size the region had when it began; one undo step.
+pub fn State.resize_box(mut s: State, id: str, dx: f64, dy: f64, done: bool) {
+    if s.resizing is .None {
+        // a release after a click that never moved changes nothing
+        if done && std.f64.abs(dx) < 3.0 && std.f64.abs(dy) < 3.0 { return }
+        let from: Option<(f64, f64)> = .None
+        for it in s.items { if it.id == id && it.w > 0.0 { from = .Some((it.w, it.h)) } }
+        if from is .None { return }
+        s.commit()
+        s.checkpoint()
+        s.resizing = from
+    }
+    let (w0, h0) = s.resizing ?? (1.0, 1.0)
+    let w = std.f64.max(24.0, std.f64.round((w0 + dx) / 8.0) * 8.0)
+    let .Some(r) = find_region(s.doc, id) else { return }
+    r.json = if r.kind == "text" {
+        with_member(r.json, "width", json_of("${w}"))
+    } else {
+        with_member(r.json, "size", json_of("[${std.f64.max(160.0, w)},${std.f64.max(120.0, std.f64.round(h0 + dy))}]"))
+    }
+    let _ = replace_in(mut s.doc.regions, r)
+    s.refresh()
+    if done { s.resizing = .None }
+}

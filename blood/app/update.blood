@@ -44,6 +44,10 @@ namespace quire.app
     ToggleShow
     Quit
     Refocus
+    /// The handle of a plot or text being dragged.
+    ResizeBox { id: str, dx: f64, dy: f64, done: bool }
+    /// Fold or unfold an area.
+    ToggleArea(str)
     /// An answer of the disk bar.
     Disk(str)
     /// Time to keep a recovery copy, unless something happened since.
@@ -343,7 +347,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
     if msg is .Window(focused) {
         // As the original: files changed by others are looked for when the window is back.
-        if focused && !s.focused { disk_check(mut s) }
+        if focused && !s.focused {
+            disk_check(mut s)
+            s.dlg.look = !s.private_run
+        }
         s.focused = focused
         return
     }
@@ -360,6 +367,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
     portal_wait(mut s, mut cmds)
     math_settle(mut s)
+    // what an edit changed flashes for a moment
+    if s.dlg.flash_new {
+        s.dlg.flash_new = false
+        cmds.after(std.time.millis(1600), .Dlg(.Unflash(s.dlg.flash_round)))
+    }
     // a save or a reload answers the banner at once
     if s.dlg.outside != "" { disk_check(mut s) }
     if s.dirty {
@@ -402,7 +414,9 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             let n = s.items.len()
             if n > 0 {
                 let at = s.item_index(s.selected) ?? (if forward { n - 1 } else { 0 })
-                s.selected = s.items[if forward { (at + 1) % n } else { (at + n - 1) % n }].id.clone()
+                let next = if forward { (at + 1) % n } else { (at + n - 1) % n }
+                if s.items[next].kind == "area" { next = if forward { (next + 1) % n } else { (next + n - 1) % n } }
+                s.selected = s.items[next].id.clone()
             }
         }
         .BeginEdit => {
@@ -581,6 +595,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             refocus(mut cmds)
         }
         .Autosave(_) | .Window(_) => {}
+        .ToggleArea(id) => s.toggle_area(id)
+        .ResizeBox { id, dx, dy, done } => s.resize_box(id, dx, dy, done)
         .Disk(what) => s.disk_answer(what)
         .Pick { id, key } => {
             s.menu = ""

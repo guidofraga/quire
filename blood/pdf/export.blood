@@ -125,7 +125,7 @@ priv fn build(document: quire.doc.Document, report: quire.service.Report, move f
     }
 
     // numbers first: references and the lists of contents need them
-    let placed = document.flatten()
+    let placed = unfolded(document, document.flatten())
     let labels: Map<str, str> = Map.new()
     let captions: Map<str, str> = Map.new()
     let numbers: Map<str, str> = Map.new()
@@ -351,6 +351,29 @@ priv fn first_author(meta: std.json.Value) -> str {
 
 /// `.region { padding: 2px 3px }`.
 /// Notes beside stacked formulas line up in one column (noteAlign.ts).
+// What a folded area hides is left out, and what follows it moves up to its 18 px header.
+priv fn unfolded(d: quire.doc.Document, placed: Vec<quire.doc.Placed>) -> Vec<quire.doc.Placed> {
+    let folded: Vec<(Vec<u64>, f64, f64)> = []
+    for p in placed {
+        let .Some(r) = d.at(p.path) else { continue }
+        if r.kind == "area" && flag_of(r.json, "collapsed", false) { folded.push((p.path.clone(), p.y, number_of(r.json, "height") ?? 90.0)) }
+    }
+    let out: Vec<quire.doc.Placed> = []
+    for p in placed {
+        let inside = false
+        let up = 0.0
+        for a in folded {
+            let below = p.path.len() > a.0.len()
+            let same = p.path.len() >= a.0.len()
+            for i in 0..a.0.len() { if i >= p.path.len() || p.path[i] != a.0[i] { same = false } }
+            if same && below { inside = true }
+            if !same && p.y >= a.1 + a.2 { up += a.2 - 18.0 }
+        }
+        if !inside { out.push(quire.doc.Placed { path: p.path.clone(), x: p.x, y: p.y - up }) }
+    }
+    out
+}
+
 priv fn align_notes(s: Sheet, d: quire.doc.Document, placed: Vec<quire.doc.Placed>, report: quire.service.Report, views: Map<str, u64>, mut list: Vec<Item>) {
     let done: Set<str> = Set.new()
     for first in 0..list.len() {

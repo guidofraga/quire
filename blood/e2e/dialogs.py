@@ -231,6 +231,53 @@ def dialog_system_language(s):
                 os.environ[k] = v
 
 
+@scenario
+def dialog_system_theme(s):
+    """With the theme on "System", a desktop that asks for dark gets it; UI_NO_PORTAL keeps light."""
+    # stands in for `gdbus`, answering as the settings portal does
+    fake = os.path.join(s.tmp, "gdbus")
+    with open(fake, "w") as f:
+        f.write("#!/bin/sh\necho '(<uint32 1>,)'\n")
+    os.chmod(fake, 0o700)
+    plain = s.env
+    bus = {"DBUS_SESSION_BUS_ADDRESS": "unix:path=" + s.tmp + "/none"}
+    p = s.write_doc("t.quire", [math(0, "a := 2", 40, 60)])
+    # the driver sets UI_NO_PORTAL for every scenario: taken away here, then put back
+    def env():
+        out = dict(plain(), PATH=s.tmp + ":" + os.environ["PATH"], **bus)
+        if "UI_NO_PORTAL" not in bus:
+            del out["UI_NO_PORTAL"]
+        return out
+
+    s.env = env
+    s.start(p)
+    s.shot("dark")
+    check(brightness(s, 700, 8) < 90, "a dark desktop got the light theme")
+    bus["UI_NO_PORTAL"] = "1"
+    s.start(p)
+    check(brightness(s, 700, 8) > 180, "UI_NO_PORTAL did not keep it light")
+
+
+@scenario
+def dialog_shift_content(s):
+    """Return on empty space moves what is below down a line, undone in one step."""
+    p = s.write_doc("e.quire", [math(0, "a := 2", 40, 200)])
+
+    def at():
+        s.key("s", ctrl=True)
+        s.must_live("saving")
+        return read_doc(p)["regions"][0]["at"][1]
+
+    s.start(p)
+    s.click(300, 180)
+    s.key("Return")
+    s.shot("opened")
+    s.key("Escape")
+    check(at() == 218, "Return left the line at %r" % at())
+    s.key("z", ctrl=True)
+    check(at() == 200, "one undo left it at %r" % at())
+
+
 ADD_HEADER_IMAGE = (461, 695)
 PICTURE = (378, 208)
 

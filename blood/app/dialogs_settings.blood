@@ -47,10 +47,9 @@ fn dlg_apply_pref(mut s: State, key: str) needs { std.sys.Env, std.sys.Fs } {
     let value = dlg_pref_text(s, key)
     // these are drawn into the lines when the document is worked out
     if key == "flatUnits" || key == "nameNotes" { s.refresh() }
-    // "system" leaves the window as it is: the toolkit cannot ask the system's theme
     // View, Page Guides (canvas): on unless switched off
     if key == "pageBreaks" { s.no_guides = !dlg_on(s, key) }
-    if key == "theme" && value != "system" { s.dark = value == "dark" }
+    if key == "theme" { s.dark = if value == "system" { s.dlg.desktop_dark } else { value == "dark" } }
 }
 
 /// The language chosen in Settings: written where the menu writes it, or forgotten for "system".
@@ -64,6 +63,46 @@ fn dlg_set_language(mut s: State, value: str) needs { std.sys.Env, std.sys.Fs } 
     if s.private_run { return }
     if !chosen { forget_language() }
     else if !save_language(lang) { s.message = "Could not save the language choice" }
+}
+
+/// Whether the desktop asks for dark (the settings portal's `color-scheme`); none when there is
+/// no session bus to ask, or `UI_NO_PORTAL` says not to.
+pub fn desktop_dark() -> Option<bool> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.Env.var("UI_NO_PORTAL") is .Some(_) { return .None }
+    // without a bus `gdbus` would start one
+    if std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") is .None { return .None }
+    // the child is run by its full name: find it as a shell would
+    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    let program: str = ""
+    for dir in path.split(":") {
+        let candidate = "$dir/gdbus"
+        if program == "" && (std.sys.Fs.exists(candidate) ?? false) { program = candidate.clone() }
+    }
+    if program == "" { return .None }
+    // `ReadOne` is new; older portals only have `Read`
+    for method in ["org.freedesktop.portal.Settings.ReadOne", "org.freedesktop.portal.Settings.Read"] {
+        let cmd = std.sys.command(program.clone())
+        for a in ["call", "--session", "--timeout", "1", "--dest", "org.freedesktop.portal.Desktop",
+            "--object-path", "/org/freedesktop/portal/desktop", "--method", method.clone(),
+            "org.freedesktop.appearance", "color-scheme"] { std.sys.arg(mut cmd, a) }
+        cmd.timeout_ns = 1500000000
+        try {
+            let out = std.sys.Process.run(cmd)?
+            return .Some(out.stdout.contains("uint32 1"))
+        } catch {
+            // no portal, or no such method: the next, then light
+            std.sys.IoError { .. } => {}
+            std.sys.Nonzero { .. } => {}
+        }
+    }
+    .None
+}
+
+/// Asks the desktop again and follows it when the theme is "System".
+pub fn follow_desktop(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(dark) = desktop_dark() else { return }
+    s.dlg.desktop_dark = dark
+    if dlg_pref_text(s, "theme") == "system" { s.dark = dark }
 }
 
 fn dlg_prefs_file() -> Option<str> needs { std.sys.Env } {
@@ -157,6 +196,28 @@ fn dlg_pref_check(s: State, mut v: ui.View<Msg>, key: str, label: str) {
     check_box(mut v, key, dlg_t(s, label), on, s.dark, .Dlg(.Pref { key: key.clone(), value: if on { "false" } else { "true" } }))
 }
 
+/// A switch this version does not act on: shown with its stored value, greyed, and saying so.
+fn dlg_off_check(s: State, mut v: ui.View<Msg>, key: str, label: str) {
+    let k = control_ink(s.dark)
+    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 7.0 } }) { mut v =>
+        v.row("line", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            let style = v.style(ui.Style { bg: .Some(if is_on(dlg_pref(s, key)) { k.border } else { k.chrome }), border: .Some(k.border), border_w: 1.0, radius: 4.0 })
+            v.rect("box", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0), style })
+            chrome_line(mut v, "label", dlg_t(s, label), 12.5, 0, k.muted, 17.0)
+        }
+        chrome_line(mut v, "why", dlg_word(s, "unavailable"), 11.0, 0, k.muted, 15.0)
+    }
+}
+
+/// The same for a choice.
+fn dlg_off_pick(s: State, mut v: ui.View<Msg>, key: str, label: str, shown: str) {
+    let k = control_ink(s.dark)
+    labelled(mut v, key, dlg_t(s, label), s.dark) { mut v =>
+        chrome_line(mut v, "value", dlg_t(s, shown), 12.5, 0, k.muted, 17.0)
+        chrome_line(mut v, "why", dlg_word(s, "unavailable"), 11.0, 0, k.muted, 15.0)
+    }
+}
+
 /// A select storing strings, or numbers when `number`.
 fn dlg_pref_pick(s: State, mut v: ui.View<Msg>, key: str, label: str, values: Vec<str>, labels: Vec<str>, number: bool) {
     let now = dlg_pref_text(s, key)
@@ -213,17 +274,14 @@ fn dlg_settings(s: State, mut v: ui.View<Msg>) {
             }
             section(mut v, "editing", dlg_t(s, "settings.editing"), s.dark) { mut v =>
                 dlg_pref_check(s, mut v, "latex", "settings.latex")
-                dlg_pref_pick(s, mut v, "mathEditor", "settings.mathEditor", ["inPlace", "linear"],
-                    dlg_words(s, ["settings.mathInPlace", "settings.mathLinear"]), false)
-                hint(s, mut v, "editor-note", dlg_t(s, "settings.mathEditorNote"))
+                dlg_off_pick(s, mut v, "mathEditor", "settings.mathEditor", "settings.mathInPlace")
                 dlg_pref_check(s, mut v, "nameNotes", "settings.nameNotes")
                 dlg_pref_check(s, mut v, "showChanges", "settings.showChanges")
-                dlg_pref_check(s, mut v, "tooltips", "settings.tooltips")
+                dlg_off_check(s, mut v, "tooltips", "settings.tooltips")
                 dlg_pref_check(s, mut v, "shiftContent", "settings.shiftContent")
             }
             section(mut v, "pdf", dlg_t(s, "settings.pdfExport"), s.dark) { mut v =>
-                dlg_pref_pick(s, mut v, "exportDpi", "settings.imageResolution", ["300", "150", "0"],
-                    dlg_words(s, ["settings.dpi300", "settings.dpi150", "settings.originalImages"]), true)
+                dlg_off_pick(s, mut v, "exportDpi", "settings.imageResolution", "settings.originalImages")
             }
             section(mut v, "new", dlg_t(s, "settings.newDocuments"), s.dark) { mut v =>
                 let papers: Vec<str> = ["A4", "A3", "A5", "Letter", "Legal"]
@@ -240,4 +298,66 @@ fn dlg_settings(s: State, mut v: ui.View<Msg>) {
             link_button(mut v, "restore", dlg_t(s, "settings.restoreDefaults"), 12.0, 0, control_ink(s.dark).error, 22.0, .Dlg(.ResetPrefs))
         dlg_body_close(mut v, move body)
     v.end(move g)
+}
+
+/// Enter, Backspace or Delete at the insertion point (store.ts `shiftBelow`): what starts at or
+/// below it moves down a line (five with Shift) or back up, as one undo step, and the insertion
+/// point stays. False when the setting is off or there is no empty line there.
+pub fn dlg_shift(mut s: State, down: bool, big: bool) -> bool {
+    if !dlg_on(s, "shiftContent") { return false }
+    let id = ""
+    if s.editing is .Some(ed) && ed.fresh && ed.lines[0].trim() == "" { id = ed.id.clone() }
+    if id == "" { return false }
+    let .Some(at) = find_region(s.doc, id) else { return false }
+    let (x, y) = (at.x, at.y)
+    s.commit()
+    let line = 2.0 * STEP
+    let dy = if big { 5.0 * line } else { line }
+    if !down {
+        dy = -dy
+        // no further up than the room over the highest of what moves
+        let floor = 0.0
+        let highest: f64 = -1.0
+        for it in s.items {
+            if it.y >= y { if highest < 0.0 || it.y < highest { highest = it.y } }
+            else if it.y + it.h + STEP > floor { floor = it.y + it.h + STEP }
+        }
+        let room = std.f64.floor((highest - floor) / STEP) * STEP
+        if -room > dy { dy = -room }
+    }
+    let below: Vec<str> = []
+    for it in s.items { if it.y >= y { below.push(it.id.clone()) } }
+    if below.len() > 0 && (down || dy < 0.0) {
+        s.checkpoint()
+        for name in below {
+            let .Some(r) = find_region(s.doc, name) else { continue }
+            let to = r.y + dy
+            place(mut r, r.x, to)
+            let _ = replace_in(mut s.doc.regions, r)
+        }
+        s.refresh()
+    }
+    s.start_line(x, y)
+    true
+}
+
+/// Notes which results `now` shows differently from what is on screen, and the lines whose
+/// typing did it (changes.ts): they flash, unless the setting is off.
+pub fn dlg_flash(mut s: State, now: Vec<Item>) {
+    if s.items.len() == 0 || !dlg_on(s, "showChanges") { return }
+    let moved: Vec<str> = []
+    let causes: Vec<str> = []
+    for it in now {
+        let .Some(i) = s.item_index(it.id) else { continue }
+        if s.items[i].input != it.input {
+            if s.items[i].input.is_some() { causes.push(it.id.clone()) }
+        } else if s.items[i].result.is_some() && s.items[i].result != it.result {
+            moved.push(it.id.clone())
+        }
+    }
+    if moved.len() == 0 { return }
+    for id in causes { moved.push(id.clone()) }
+    s.dlg.flash = move moved
+    s.dlg.flash_new = true
+    s.dlg.flash_round += 1
 }

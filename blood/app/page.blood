@@ -48,11 +48,19 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             let top = if s.editing is .Some(ed) && ed.kind is .Cell { ed.id.clone() } else { "" }
             for item in s.items {
                 let seen = item.page_y + item.h >= from && item.page_y <= to
-                if !item.parts.is_empty() {
+                if item.kind == "area" {
+                    area_band(s, mut v, item)
+                } else if !item.parts.is_empty() {
                     for k in 0..item.parts.len() { table_part(s, mut v, item, p, k) }
                 } else if item.id != top && (seen || s.is_selected(item.id) || (s.editing is .Some(ed) && ed.id == item.id)) { region_view(s, mut v, item, p) }
             }
             for item in s.items { if item.id == top && item.parts.is_empty() { region_view(s, mut v, item, p) } }
+            // a selected plot's handle, on the corner of its frame, caption included
+            for item in s.items {
+                if item.plot.is_some() && has_handle(s, item) {
+                    size_handle(s, mut v, item, true, px(s, g.left + item.x + item.w - 11.0), px(s, item.page_y + item.h + item.below - 5.0))
+                }
+            }
             band_view(s, mut v)
             if s.items.len() == 0 && !(s.screen is .Welcome) { blank_hint(s, mut v) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
@@ -255,7 +263,7 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             border: .Some(if selected && !editing { accent() } else if !editing && s.traced.contains(item.id) { rgba(0xeab308, 0.45) } else { ui.Color.clear() })
             hover_border: .Some(rgba(0x2f6fdf, 0.25))
             border_w: 1.0
-            bg: .Some(if selected && !editing { rgba(0x2f6fdf, 0.05) } else if cell { paper() } else { ui.Color.clear() })
+            bg: .Some(if s.dlg.flash.contains(item.id) { rgba(0xeab308, 0.28) } else if selected && !editing { rgba(0x2f6fdf, 0.05) } else if cell { paper() } else { ui.Color.clear() })
         })
         let inner = ui.Insets { left: 4.0, top: 3.5, right: 2.0, bottom: 2.5, specified: true }
         let width = if item.kind == "math" && !cell || item.kind == "table" && cell || item.kind == "choice" || item.kind == "values" || item.kind == "solve" { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: px(s, item.w + 6.0) } }
@@ -382,6 +390,12 @@ fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {
 fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     figure_caption(s, mut v, item, true)
     if item.kind == "math" { math_line(s, mut v, item) }
+    else if item.kind == "text" && has_handle(s, item) {
+        v.stack("sized", ui.Box { w: .Fixed(px(s, item.w)) }) { mut v =>
+            quire.app.text_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) })
+            size_handle(s, mut v, item, false, px(s, item.w - 4.0), px(s, std.f64.max(0.0, item.h / 2.0 - 9.0)))
+        }
+    }
     else if item.kind == "text" { quire.app.text_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
     else if item.kind == "toc" { quire.app.summary_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
     else if item.kind == "table" { table_region(s, mut v, item, p) }
@@ -390,15 +404,18 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     else if item.kind == "solve" { solve_region(s, mut v, item, p) }
     else if item.plot is .Some(plot) {
         let labels = quire.app.plot_view.Labels { series: item.series_labels.clone(), x: item.x_label.clone(), y: item.y_label.clone(), z: item.z_label.clone() }
-        plot_body(s, mut v, item, plot, labels, px(s, item.w), px(s, item.h))
+        let w = px(s, item.w)
+        let h = px(s, item.h)
+        plot_body(s, mut v, item, plot, labels, w, h)
+    }
+    else if item.kind == "plot2d" || item.kind == "plot3d" {
+        // nothing to plot: the empty frame, then why
+        v.rect("noplot", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)) })
+        plot_error(s, mut v, item)
     }
     else if item.kind == "image" { picture_region(s, mut v, item) }
-    else {
-        let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })
-        v.col("placeholder", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)), style: frame, align: .Center, justify: .Center }) { mut v =>
-            line_text(mut v, "kind", "${item.kind} (not drawn yet)", px(s, 12.0), 0, page_muted())
-        }
-    }
+    else if item.kind == "pagebreak" { page_break_mark(s, mut v, item) }
+    else { unread_region(s, mut v, item) }
     figure_caption(s, mut v, item, false)
 }
 
@@ -443,6 +460,91 @@ fn contents_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 }
                 line_text(mut v, "t", text, px(s, 12.0), 0, page_muted())
             }
+        }
+    }
+}
+
+priv fn plot_error(s: State, mut v: ui.View<Msg>, item: Item) {
+    if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
+}
+
+/// A region this version cannot read or draw: a dashed box saying what it is (`placeholder-box`).
+priv fn unread_region(s: State, mut v: ui.View<Msg>, item: Item) {
+    let key = if item.kind == "data" { "region.kindData" } else if item.kind == "legacy" { "region.kindLegacy" } else if item.kind == "unreadable" { "region.kindUnreadable" } else { "" }
+    let said = if key == "" { item.kind.clone() } else { quire.i18n.t(s.panel.lang, key) }
+    let room = std.f64.max((item.w - 18.0) / 5.8, 8.0)
+    let lines: Vec<str> = []
+    let line = ""
+    for word in said.split(" ") {
+        if line != "" && (line.len() + word.len()).to_f64() >= room {
+            lines.push(line.clone())
+            line = ""
+        }
+        if line != "" { line.push(" ") }
+        line.push(word)
+    }
+    lines.push(move line)
+    let w = px(s, item.w)
+    let h = px(s, item.h)
+    let across = ui.Size { w, h: 1.0 }
+    let down = ui.Size { w: 1.0, h: h - 2.0 }
+    let ground = v.style(ui.Style { bg: .Some(rgba(0xf3f4f6, 0.6)) })
+    v.col("unread", ui.Box { w: .Fixed(w), h: .Fixed(h), style: ground }) { mut v =>
+        frame_dashes(s, mut v, "top", across)
+        v.row("middle", ui.Box { w: .Fixed(w), h: .Fixed(down.h) }) { mut v =>
+            frame_dashes(s, mut v, "left", down)
+            v.col("said", ui.Box { w: .Fixed(w - 2.0), h: .Fill, gap: px(s, 2.0), align: .Center, justify: .Center }) { mut v =>
+                for i in 0..lines.len() { line_text(mut v, "line${i}", lines[i], px(s, 12.0), 0, rgb(0x6b7280)) }
+            }
+            frame_dashes(s, mut v, "right", down)
+        }
+        frame_dashes(s, mut v, "bottom", across)
+    }
+}
+
+/// One dashed side of that box: flat when `size` is wide, upright when it is tall.
+priv fn frame_dashes(s: State, mut v: ui.View<Msg>, key: str, size: ui.Size) {
+    let dash = px(s, 3.0)
+    v.canvas_static(key, size) { c =>
+        let pen = ui.canvas.StrokeStyle { ink: rgb(0xb9c0ca), width: 1.0 }
+        let flat = size.w > size.h
+        let long = if flat { size.w } else { size.h }
+        let at = 0.0f32
+        while at < long {
+            let end = std.f32.min(long, at + dash)
+            let a = if flat { ui.canvas.Pt.new(at, 0.5) } else { ui.canvas.Pt.new(0.5, at) }
+            let b = if flat { ui.canvas.Pt.new(end, 0.5) } else { ui.canvas.Pt.new(0.5, end) }
+            c.line(a, b, pen)
+            at += dash * 2.0
+        }
+    }
+}
+
+/// A manual page break: a dashed line across the column with its name in the middle.
+priv fn page_break_mark(s: State, mut v: ui.View<Msg>, item: Item) {
+    let w = px(s, item.w)
+    let h = px(s, 18.0)
+    let name = quire.i18n.t(s.panel.lang, "region.pageBreak")
+    let pill_w = px(s, 12.0 + 5.3 * name.len().to_f64())
+    let side = ui.Size { w: std.f32.max(0.0, (w - pill_w) / 2.0), h }
+    v.row("break", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center }) { mut v =>
+        dashes(s, mut v, "before", side)
+        let pill = v.style(ui.Style { bg: .Some(rgb(0xecf2fc)), radius: 7.0 })
+        v.row("pill", ui.Box { w: .Fixed(pill_w), h: .Fixed(px(s, 14.0)), justify: .Center, align: .Center, style: pill }) { mut v =>
+            text_in(mut v, "name", name, px(s, 10.0), SANS_FACE, rgb(0x1c4386))
+        }
+        dashes(s, mut v, "after", side)
+    }
+}
+
+priv fn dashes(s: State, mut v: ui.View<Msg>, key: str, size: ui.Size) {
+    let dash = px(s, 4.0)
+    v.canvas_static(key, size) { c =>
+        let pen = ui.canvas.StrokeStyle { ink: rgba(0x2f6fdf, 0.45), width: 1.0 }
+        let x = 0.0f32
+        while x < size.w {
+            c.line(ui.canvas.Pt.new(x, size.h / 2.0), ui.canvas.Pt.new(std.f32.min(size.w, x + dash), size.h / 2.0), pen)
+            x += dash * 2.0
         }
     }
 }
