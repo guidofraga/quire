@@ -188,6 +188,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     v.row("body", ui.Box { h: .Fill }) { mut v =>
                         v.stack("canvas", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             page_view(s, mut v, p)
+                            page_hint(s, mut v, p)
                             find_bar_view(s, mut v, p)
                         }
                         if s.inspector { inspector_view(s, mut v, p) }

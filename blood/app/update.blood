@@ -58,6 +58,9 @@ namespace quire.app
     PageClick { x: f64, y: f64 }
     /// + New page: a blank page after the last one, with the insertion point at its top.
     NewPage
+    /// The page view scrolled to page `n`: say so for a moment.
+    PageHint(u64)
+    PageHintOff(u64)
     /// A choice control picked its option.
     Pick { id: str, key: str }
     /// Replace one region's whole JSON: one undo step.
@@ -550,6 +553,12 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
                 if opens_outside(href) { s.open_link = href.clone() }
             }
         }
+        .PageHint(n) => {
+            s.hint_page = n
+            s.hint_seq += 1
+            cmds.after(std.time.millis(1200), .PageHintOff(s.hint_seq))
+        }
+        .PageHintOff(seq) => if seq == s.hint_seq { s.hint_page = 0 }
         .NewPage => {
             let k = s.pages
             s.pages_wanted = k + 1

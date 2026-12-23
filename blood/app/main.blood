@@ -114,6 +114,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             }
         }
         let revealed = false
+        let still = false
+        for a in args { if a.contains("-scroll") { still = true } }
         // looks now and then whether the open file changed on disk; `update` re-arms it
         let polling = s.private_run
         let headless = args.contains("--headless-render")
@@ -145,6 +147,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 let _ = r.send(mut s, ui.app.MAIN, .MenuPick(answer), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
             }
             link_pump(mut s, opened)
+            // (a scrolled picture is taken after the hint has gone)
+            if !still && s.page_in_view(r.scroll_of(ui.app.MAIN, paper_id()).to_f64()) is .Some(n) {
+                let _ = r.send(mut s, ui.app.MAIN, .PageHint(n), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
+                r.wake_now()
+            }
             if s.follow_scroll(r.scroll_of(ui.app.MAIN, paper_id()).to_f64()) {
                 r.invalidate(ui.app.MAIN)
                 r.wake_now()
