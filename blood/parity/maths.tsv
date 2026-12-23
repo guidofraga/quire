@@ -84,7 +84,7 @@ latex	finds a symbol by its LaTeX name	ok	parity maths: symbols are found by the
 latex	puts the exact match first, then shorter names	ok	parity maths: symbols put the exact match first, then shorter names	
 latex	matches case-insensitively after case-sensitive matches	ok	parity maths: symbols match any case after the same case	
 latex	respects the limit	fixed	parity maths: symbols respect the limit	without a place the commands were still listed
-latex	lists commands only where they apply	differs		typing \ in a text shows no list, so \math and \ref are not there; in a formula \te offers to_text as in the original
+latex	lists commands only where they apply	fixed	parity maths: symbols list commands only where they apply ;; parity maths: a backslash in a text lists symbols with math and ref ;; e2e:text-backslash-list	typing \ in a text showed no list at all
 latex	tells templates from plain symbols	ok	parity maths: a structure goes in as a template, a plain symbol as its character	
 rename	reads what a line defines	fixed	parity maths: rename reads what a line defines ;; parity maths: a named table is renamed from the menu ;; parity maths: Rename Variable from the menu rewrites the definition however it is written	Rename Variable… was missing for named tables and choices and, with ≔, ≡ or leading spaces, refused or renamed only the uses
 rename	offers the new name to the uses, and the whole change is one undo step	fixed	parity maths: rename offers the new name to the uses, and the whole change is one undo step	one undo used to leave the new definition with the old uses

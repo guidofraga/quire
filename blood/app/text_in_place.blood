@@ -429,6 +429,9 @@ pub fn text_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
         tx_box(mut v, 100000, caret.x * z, (caret.base - caret.size) * z, 1.5, caret.size * 1.3 * z, accent())
     }
     let dragging = s.tx_drag
+    let listing = s.math.text_list.is_some()
+    let slash_x = (caret.x * z).to_f32()
+    let slash_y = ((caret.base + 0.4 * caret.size) * z).to_f32()
     // the result picker over the text has the keys while it is open
     let busy = s.math.picker.is_some()
     let anchor = other.at
@@ -437,6 +440,12 @@ pub fn text_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
             .Key { key, repeat: _ } => {
                 if busy { return ui.Reply.Pass }
                 let cmd = ev.mods.cmd || ev.mods.ctrl
+                // the `\` list takes the keys that choose from it
+                if listing && !cmd {
+                    let chosen: Option<quire.app.completion.CompletionKey> = if key == .Up { .Some(.Up) } else if key == .Down { .Some(.Down) }
+                        else if key == .Enter { .Some(.Enter) } else if key == .Tab { .Some(.Tab) } else if key == .Escape { .Some(.Escape) } else { .None }
+                    if chosen is .Some(c) { return ui.Reply.Send(Msg.Math(.TextKey(c))) }
+                }
                 let letter: u32 = match key { .Char { ch } => ch, _ => 0u32 }
                 if key == .Left || key == .Right || key == .Up || key == .Down || key == .Home || key == .End {
                     let here = tx_spot(stops, source, at)
@@ -453,7 +462,7 @@ pub fn text_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 else if cmd && letter == 'a' { ui.Reply.Send(Msg.TextEdit(.All)) }
                 else { ui.Reply.Pass }
             }
-            .Text { text } => ui.Reply.Send(Msg.TextEdit(.Typed(text.clone())))
+            .Text { text } => if text == "\\" { ui.Reply.Send(Msg.Math(.TextSlash { x: ev.rect.x + slash_x, y: ev.rect.y + slash_y })) } else { ui.Reply.Send(Msg.TextEdit(.Typed(text.clone()))) }
             // the right button opens the menu, which acts on the selection as it is
             .Down { button, .. } => if button != ui.Button.Left { ui.Reply.Pass } else { ui.Reply.Send(Msg.TextEdit(.Put { at: tx_nearest(stops, ev.x.to_f64() / z, ev.y.to_f64() / z), keep: ev.mods.shift })) }
             .Move => if dragging { ui.Reply.Send(Msg.TextEdit(.Drag(tx_nearest(stops, ev.x.to_f64() / z, ev.y.to_f64() / z)))) } else { ui.Reply.Pass }
