@@ -1,0 +1,54 @@
+/// commands.test.ts.
+namespace quire.app.commands
+
+priv fn cmd(command: str, label: str, group: str) -> Item { Item { label: label.clone(), group: group.clone(), command: command.clone() } }
+
+priv fn all_items() -> Vec<Item> {
+    [
+        cmd("new_document", "New Document", "File")
+        cmd("open", "Open…", "File")
+        cmd("undo", "Undo", "Edit")
+        cmd("new_section", "New Section", "Notebook")
+        cmd("zoom_in", "Zoom In", "View")
+        cmd("help", "Quire Help", "Help")
+        Item { label: "α  alpha", hint: "Greek", group: "Symbols" }
+    ]
+}
+
+/// "File: New Document, Open…; Edit: Undo"
+priv fn shape(query: str, recent: Vec<str>, in_notebook: bool) -> str {
+    let all = all_items()
+    let parts: Vec<str> = []
+    for s in arrange(all, query, recent, in_notebook) {
+        let names: Vec<str> = []
+        for i in s.items { names.push(all[i].label.clone()) }
+        parts.push("${s.group}: ${std.text.join(names, ", ")}")
+    }
+    std.text.join(parts, "; ")
+}
+
+test "lists areas in the menus' order, a notebook's commands last outside one" {
+    assert shape("", [], false) == "File: New Document, Open…; Edit: Undo; View: Zoom In; Help: Quire Help; Notebook: New Section"
+}
+
+test "puts a notebook's commands first in a notebook" {
+    assert shape("", [], true).starts_with("Notebook:")
+}
+
+test "shows recent commands first, newest first, moved out of their area" {
+    let s = shape("", ["zoom_in", "undo"], false)
+    assert s.starts_with("Recent: Zoom In, Undo;")
+    assert !s.contains("Edit:")
+}
+
+test "ranks the best-matching group first and a notebook's commands lower outside one" {
+    assert shape("new", [], false) == "File: New Document; Notebook: New Section"
+    assert shape("new", [], true).starts_with("Notebook:")
+    assert shape("zmi", [], false).starts_with("View: Zoom In")
+    assert shape("alpha", [], false).starts_with("Symbols:")
+}
+
+test "keeps recent commands" {
+    let r = remember(remember(remember([], "undo"), "open"), "undo")
+    assert std.text.join(r, ",") == "undo,open"
+}

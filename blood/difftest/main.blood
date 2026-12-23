@@ -22,13 +22,16 @@ pub fn calc_line(line: str) -> str {
 
 priv fn escaped(s: str) -> str { s.replace("\\", "\\\\").replace("\n", "\\n") }
 
-pub fn main() -> u8 needs { std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    let report = !args.is_empty() && args[0] == "report"
     try {
         let input = std.bytes.Bytes.new()
         while std.sys.Stdio.read_in(mut input)? > 0 {}
         let text = input.to_str()?
         for line in text.lines() {
-            let out = "${calc_line(line)}\n"
+            let answer = if report { report_line(line, false) } else { calc_line(line) }
+            let out = "$answer\n"
             std.sys.Stdio.write_out(std.bytes.of_str(out))?
         }
         0
