@@ -1,0 +1,432 @@
+/// The list under the caret (app/src/Completion.tsx): `\name` completion, the units after `=`
+/// and the meanings of a name in math; and the translated names of symbols (symbols.ts).
+/// Pure state and drawing: the app keeps a `CompletionList` and passes the message of a pick.
+namespace quire.app.completion
+
+@derive(Copy, Eq) pub enum ListKind { Symbols, Units, Names }
+
+/// One row. `kind` is "" for a symbol or a unit to show in, else variable, function, unit or
+/// constant; a row with a kind draws `name` as mathematics.
+pub struct CompletionRow {
+    name: str
+    insert: str
+    glyph: str
+    note: str
+    detail: str
+    kind: str
+    quoted_only: bool
+    text_only: bool
+}
+
+/// The open list and where the caret is, in window points. `top` is the top of the caret's line.
+pub struct CompletionList {
+    kind: ListKind
+    rows: Vec<CompletionRow>
+    index: u64
+    soft: bool
+    touched: bool
+    x: f32
+    y: f32
+    top: Option<f32>
+}
+
+@derive(Copy, Eq) pub enum CompletionKey { Up, Down, Tab, Enter, Escape }
+
+@derive(Copy, Eq) pub enum CompletionOutcome {
+    /// Not the list's key: the editor does what it does.
+    Pass
+    /// The list closed and the key keeps its usual job.
+    PassClosed
+    /// Moved the chosen row.
+    Moved
+    /// Put row `n` in; the key is used up.
+    Pick(u64)
+    /// Put row `n` in, then the key keeps its usual job.
+    PickAndPass(u64)
+    /// Escape: the editor drops the lists it is still looking up.
+    Closed
+}
+
+// ---------------------------------------------------------------- names of symbols
+
+/// What a structure is called (`Square root`) in `lang`; "" for a symbol, which has no name.
+pub fn symbol_label(lang: quire.i18n.Lang, name: str, label: str) -> str {
+    if label.is_empty() { return "" }
+    let key = "symbols.$name"
+    if quire.i18n.t(.En, key.clone()) == key { return label.clone() }
+    quire.i18n.t(lang, key)
+}
+
+/// A gallery section's title (`Fraction`) in `lang`.
+pub fn category_title(lang: quire.i18n.Lang, id: str) -> str {
+    quire.i18n.t(lang, "symbols.cat.$id")
+}
+
+fn command_glyph(name: str) -> str {
+    if name == "text" { "¶" } else if name == "plot" { "∿" } else { "▦" }
+}
+
+/// The row of a `\` command or symbol.
+pub fn symbol_row(lang: quire.i18n.Lang, s: quire.mathedit.Sym) -> CompletionRow {
+    let command = s.category == "command"
+    let label = if command { command_glyph(s.name) } else { symbol_label(lang, s.name, s.label) }
+    let note = if command {
+        let what = quire.i18n.t(lang, "symbols.cmd.${s.name}")
+        "\\${s.name}  $what"
+    } else { "" }
+    CompletionRow {
+        name: s.name.clone(), insert: s.insert.clone()
+        glyph: if label.is_empty() { s.insert.clone() } else { label }
+        note: if note.is_empty() { "\\${s.name}" } else { note }
+        detail: "", kind: "", quoted_only: false, text_only: s.text_only
+    }
+}
+
+pub fn symbol_rows(lang: quire.i18n.Lang, found: Vec<quire.mathedit.Sym>) -> Vec<CompletionRow> {
+    let out: Vec<CompletionRow> = Vec.new()
+    for s in found { out.push(symbol_row(lang, s.clone())) }
+    out
+}
+
+/// The rows of a bare `\`: the commands, then the popular symbols.
+pub fn popular_rows(lang: quire.i18n.Lang) -> Vec<CompletionRow> {
+    let out: Vec<CompletionRow> = Vec.new()
+    for name in ["text", "plot", "table"] {
+        out.push(symbol_row(lang, quire.mathedit.Sym { category: "command", name: name.clone(), insert: "", label: "", text_only: false }))
+    }
+    let table = quire.mathedit.symbol_table()
+    for name in ["alpha", "beta", "gamma", "delta", "Delta", "theta", "lambda", "mu", "sigma", "omega", "phi", "sqrt"] {
+        for s in table {
+            if s.name == name {
+                out.push(symbol_row(lang, s.clone()))
+                break
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- names and units
+
+/// Takes a leading exponent (`(-3)`, `2`) off `text` as superscripts: `(super, rest)`.
+fn exponent(text: str) -> (str, str) {
+    let rest = text.clone()
+    let paren = rest.starts_with("(")
+    if paren { rest = rest[1..rest.len()].clone() }
+    let out = ""
+    let more = true
+    while more {
+        more = false
+        for (plain, raised) in [("-", "⁻"), ("0", "⁰"), ("1", "¹"), ("2", "²"), ("3", "³"), ("4", "⁴"), ("5", "⁵"), ("6", "⁶"), ("7", "⁷"), ("8", "⁸"), ("9", "⁹")] {
+            if (plain != "-" || out.is_empty()) && rest.starts_with(plain) {
+                out = "$out$raised"
+                rest = rest[1..rest.len()].clone()
+                more = true
+                break
+            }
+        }
+    }
+    if paren && rest.starts_with(")") { rest = rest[1..rest.len()].clone() }
+    (out, rest)
+}
+
+/// A value's text as the interface shows it (math.ts `prettyValue`): no unit quotes, powers as
+/// superscripts, products with a middle dot.
+pub fn pretty_value(value: str) -> str {
+    let s = value.replace("'", "").replace("*10^", "·10^")
+    let out = ""
+    let first = true
+    for part in s.split("^") {
+        if first {
+            out = part.clone()
+            first = false
+            continue
+        }
+        let (raised, rest) = exponent(part.clone())
+        out = if raised.is_empty() { "$out^$part" } else { "$out$raised$rest" }
+    }
+    out.replace("*", "·")
+}
+
+/// The rows of the meanings of a name (MathInPlace.tsx `toItem`).
+pub fn name_rows(lang: quire.i18n.Lang, found: Vec<quire.service.complete.Completion>) -> Vec<CompletionRow> {
+    let out: Vec<CompletionRow> = Vec.new()
+    for c in found {
+        let title = c.title.clone().unwrap_or("")
+        let about = if c.kind == "unit" && !title.is_empty() {
+            let unit = quire.i18n.unit_name(lang, title.clone())
+            match c.quantity.clone() {
+                .Some(q) => "$unit · ${quire.i18n.quantity_name(lang, q.clone())}",
+                .None => unit,
+            }
+        } else if c.kind == "constant" && !title.is_empty() {
+            quire.i18n.unit_name(lang, title.clone())
+        } else {
+            pretty_value(c.preview)
+        }
+        out.push(CompletionRow {
+            name: c.name.clone(), insert: c.insert.clone(), glyph: "", note: about, detail: ""
+            kind: c.kind.clone(), quoted_only: c.quoted_only, text_only: false
+        })
+        if out.len() == 100 { break }
+    }
+    out
+}
+
+/// The rows of "Show in": each unit with the result in it.
+pub fn show_rows(lang: quire.i18n.Lang, found: Vec<quire.service.show_in.UnitChoice>) -> Vec<CompletionRow> {
+    let out: Vec<CompletionRow> = Vec.new()
+    for c in found {
+        let title = c.title.clone()
+        out.push(CompletionRow {
+            name: c.unit.clone(), insert: c.unit.clone(), glyph: pretty_value(c.unit), note: pretty_value(c.text)
+            detail: if title.is_empty() { "" } else { quire.i18n.unit_name(lang, title) }
+            kind: "", quoted_only: false, text_only: false
+        })
+    }
+    out
+}
+
+// ---------------------------------------------------------------- state
+
+/// Opens (or refreshes) the list. No rows closes it. The same list again keeps the row chosen
+/// with the arrows, if that row is still in it.
+pub fn show_list(mut current: Option<CompletionList>, move rows: Vec<CompletionRow>, kind: ListKind, soft: bool, x: f32, y: f32, top: Option<f32>) {
+    if rows.is_empty() {
+        current = .None
+        return
+    }
+    let index: u64 = 0
+    let touched = false
+    if current is .Some(p) && p.soft == soft && p.kind == kind && p.touched && p.index < p.rows.len() {
+        let was_insert = p.rows[p.index].insert.clone()
+        let was_name = p.rows[p.index].name.clone()
+        for i in 0..rows.len() {
+            if rows[i].insert == was_insert && rows[i].name == was_name {
+                index = i
+                touched = true
+                break
+            }
+        }
+    }
+    current = .Some(CompletionList { kind, rows, index, soft, touched, x, y, top })
+}
+
+/// Arrow keys, Enter/Tab and Escape while the list is open.
+pub fn completion_key(mut current: Option<CompletionList>, key: CompletionKey) -> CompletionOutcome {
+    let taken = std.mem.replace(mut current, .None)
+    let .Some(p) = taken else { return .Pass }
+    match key {
+        .Up | .Down => {
+            let n = p.rows.len()
+            let down = key is .Down
+            // the first arrow on a suggestion list selects its first entry
+            p.index = if p.soft && !p.touched {
+                if down { 0 } else { n - 1 }
+            } else {
+                (p.index + (if down { 1 } else { n - 1 })) % n
+            }
+            p.touched = true
+            current = .Some(move p)
+            .Moved
+        }
+        .Tab => {
+            // a suggestion the user never looked at: Tab keeps its usual job
+            if p.soft && !p.touched { .PassClosed } else { .Pick(p.index) }
+        }
+        .Enter => {
+            // Enter still finishes the line; a unit chosen with the arrows goes in first
+            if p.soft && (!p.touched || p.kind != .Names) {
+                if p.touched { .PickAndPass(p.index) } else { .PassClosed }
+            } else {
+                .Pick(p.index)
+            }
+        }
+        .Escape => .Closed,
+    }
+}
+
+/// Where the list goes: below the caret, or above its line when it would run off the bottom of
+/// the window; and inside the window sideways.
+pub fn place_list(x: f32, y: f32, top: Option<f32>, width: f32, height: f32, view_w: f32, view_h: f32) -> (f32, f32) {
+    let margin: f32 = 8.0
+    let below = y + height <= view_h - margin
+    let up = match top {
+        .Some(t) => if t - height >= margin { t - height } else { y },
+        .None => y,
+    }
+    let at_y = if below { y } else { up }
+    (std.f32.max(margin, std.f32.min(x, view_w - width - margin)), at_y)
+}
+
+// ---------------------------------------------------------------- drawing
+
+fn row_height(kind: ListKind) -> f32 {
+    match kind { .Names => 27.0, .Units => 26.0, .Symbols => 28.0 }
+}
+
+fn math_font(size: f32) -> ui.Font { ui.Font.sized(size, quire.app.math_view.MATH_FACE) }
+
+fn name_expr(row: CompletionRow) -> quire.ast.Expr {
+    if row.kind == "unit" { quire.ast.Expr.Unit(row.name.clone()) } else { quire.ast.Expr.Ident(row.name.clone()) }
+}
+
+fn name_flags(row: CompletionRow) -> quire.app.math_view.Names {
+    let units: Vec<str> = []
+    let constants: Vec<str> = []
+    if row.kind == "unit" { units.push(row.name.clone()) }
+    if row.kind == "constant" { constants.push(row.name.clone()) }
+    quire.app.math_view.Names { units, constants }
+}
+
+/// The content width of one row, without the row's own padding.
+fn row_width<Msg>(mut v: ui.View<Msg>, lang: quire.i18n.Lang, kind: ListKind, row: CompletionRow) -> f32 {
+    if !row.kind.is_empty() {
+        let (w, _, _) = quire.app.math_view.measure_named(name_expr(row), 15.0, name_flags(row))
+        let note = v.measure_text(row.note.clone(), ui.Font.sized(12.0, 0))
+        return 12.0 + 8.0 + w + 8.0 + std.f32.min(260.0, 14.0 + note)
+    }
+    let units = kind == .Units
+    let glyph = v.measure_text(row.glyph.clone(), math_font(if units { 14.0 } else { 16.0 }))
+    let w = std.f32.max(if units { 52.0 } else { 22.0 }, glyph) + 10.0
+    w += if units {
+        v.measure_text(row.note.clone(), ui.Font.sized(12.5, 0))
+    } else {
+        v.measure_text(row.note.clone(), ui.Font.sized(12.0, ui.FACE_MONO))
+    }
+    if !row.detail.is_empty() { w += 10.0 + 12.0 + v.measure_text(row.detail.clone(), ui.Font.sized(11.5, 0)) }
+    if row.text_only { w += 10.0 + v.measure_text(quire.i18n.t(lang, "math.textOnly"), ui.Font.sized(10.5, 0)) }
+    w
+}
+
+/// The size of the list on screen, border and padding included.
+pub fn list_size<Msg>(mut v: ui.View<Msg>, lang: quire.i18n.Lang, list: CompletionList) -> (f32, f32) {
+    let w: f32 = 0.0
+    for r in list.rows { w = std.f32.max(w, row_width(mut v, lang, list.kind, r.clone())) }
+    // row padding 8+8, the list's padding 4+4 and border 1+1
+    let width = std.f32.max(200.0, w + 26.0)
+    let head: f32 = if list.kind == .Units { 20.0 } else { 0.0 }
+    let height = 10.0 + head + list.rows.len().to_u32().to_f32() * row_height(list.kind)
+    let max_h: f32 = match list.kind { .Names => 232.0, .Units => 268.0, .Symbols => 100000.0 }
+    let max_w: f32 = if list.kind == .Names { 440.0 } else { 100000.0 }
+    (std.f32.min(width, max_w), std.f32.min(height, max_h))
+}
+
+fn line<Msg>(mut v: ui.View<Msg>, key: str, text: str, font: ui.Font, ink: ui.Color, height: f32) {
+    let width = v.measure_text(text.clone(), font) + 2.0
+    let style = v.style(ui.Style { color: .Some(ink), font })
+    v.text_box(key, text, ui.Sizing.Fixed { pt: width }, ui.Sizing.Fixed { pt: height }, style)
+}
+
+/// The kind of a name as a small glyph: ≔ yours, ƒ a function, a ruler a unit, ◆ a constant.
+fn kind_glyph<Msg>(mut v: ui.View<Msg>, kind: str, ink: ui.Color) {
+    let which = if kind == "variable" { 0u8 } else if kind == "function" { 1u8 } else if kind == "unit" { 2u8 } else { 3u8 }
+    v.canvas("kind", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ =>
+        c.set_overlay(true)
+        let at = ui.canvas.Pt.new(0.0, 0.0)
+        match which {
+            0u8 => {
+                quire.app.paint_path(mut c, "M2 4h.4M2 8h.4", at, 1.0, 1.8, ink)
+                quire.app.paint_path(mut c, "M5 4h6M5 8h6", at, 1.0, 1.2, ink)
+            }
+            1u8 => quire.app.paint_path(mut c, "M9 2.2C7.4 1.6 6.2 2.2 5.9 3.8L4.6 9.6C4.3 10.9 3.3 11.2 2.2 10.7M3.6 5.2h5", at, 1.0, 1.2, ink),
+            2u8 => {
+                quire.app.paint_path(mut c, "M1.6 3.6H10.4C10.8 3.6 11.2 4 11.2 4.4V7.6C11.2 8 10.8 8.4 10.4 8.4H1.6C1.2 8.4 .8 8 .8 7.6V4.4C.8 4 1.2 3.6 1.6 3.6Z", at, 1.0, 1.1, ink)
+                quire.app.paint_path(mut c, "M3.4 3.6v2M6 3.6v2.6M8.6 3.6v2", at, 1.0, 1.1, ink)
+            }
+            _ => {
+                // a filled diamond, as strokes side by side
+                for i in 0..10u64 {
+                    let dx = i.to_u32().to_f32() * 0.5
+                    c.line(ui.canvas.Pt.new(1.4 + dx, 6.0 - dx), ui.canvas.Pt.new(6.0 + dx, 10.6 - dx), ui.canvas.StrokeStyle { width: 1.0, ink })
+                }
+            }
+        }
+    }
+}
+
+fn row_content<Msg>(mut v: ui.View<Msg>, lang: quire.i18n.Lang, kind: ListKind, row: CompletionRow, on: bool, dark: bool) {
+    let p = quire.app.palette(dark)
+    let white = quire.app.rgb(0xffffff)
+    let ink = if on { white } else { p.ink }
+    let unit = if on { white } else { quire.app.rgb(if dark { 0x8ab4f8 } else { 0x1d5fa8 }) }
+    let constant = if on { white } else { quire.app.rgb(if dark { 0xb794f6 } else { 0x7c3aed }) }
+    let muted = if on { quire.app.rgb(0xe0eafa) } else { quire.app.rgb(if dark { 0x9a9ca3 } else { 0x5b616d }) }
+    // the original's opacities, mixed over the row's background beforehand (CSS mixes in sRGB)
+    let soft85 = quire.app.rgb(if on { 0xe0eafa } else if dark { 0xcacbcf } else { 0x3f4347 })
+    let soft75 = quire.app.rgb(if on { 0xcbdbf7 } else if dark { 0xb7b9bc } else { 0x54575b })
+    let soft60 = quire.app.rgb(if on { 0xacc5f2 } else if dark { 0x9b9da1 } else { 0x737678 })
+    let gap: f32 = if row.kind.is_empty() { 10.0 } else { 8.0 }
+    v.row("c", ui.Box { h: .Fill, gap, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0, specified: true } }) { mut v =>
+        v.decorative()
+        if !row.kind.is_empty() {
+            let glyph_ink = if row.kind == "unit" { unit } else if row.kind == "constant" { constant } else { soft75 }
+            kind_glyph(mut v, row.kind, glyph_ink)
+            let name_ink = if row.kind == "unit" { unit } else if row.kind == "constant" { constant } else { ink }
+            quire.app.math_view.draw_named(mut v, "name", name_expr(row), 15.0, name_ink, name_flags(row))
+            v.spacer("fill", .Fill, .Fixed(1.0))
+            line(mut v, "note", row.note.clone(), ui.Font.sized(12.0, 0), soft75, 17.0)
+        } else {
+            let units = kind == .Units
+            let font = math_font(if units { 14.0 } else { 16.0 })
+            let glyph_w = std.f32.max(if units { 52.0 } else { 22.0 }, v.measure_text(row.glyph.clone(), font))
+            let glyph = v.style(ui.Style { color: .Some(if units { unit } else { ink }), font: ui.Font.aligned(if units { 14.0 } else { 16.0 }, quire.app.math_view.MATH_FACE, .Center) })
+            v.text_box("glyph", row.glyph.clone(), ui.Sizing.Fixed { pt: glyph_w + 1.0 }, ui.Sizing.Fixed { pt: 20.0 }, glyph)
+            let note_font = if units { ui.Font.sized(12.5, 0) } else { ui.Font.sized(12.0, ui.FACE_MONO) }
+            line(mut v, "note", row.note.clone(), note_font, soft85, 17.0)
+            v.spacer("fill", .Fill, .Fixed(1.0))
+            if !row.detail.is_empty() {
+                line(mut v, "detail", row.detail.clone(), ui.Font.sized(11.5, 0), muted, 15.0)
+            }
+            if row.text_only {
+                line(mut v, "only", quire.i18n.t(lang, "math.textOnly"), ui.Font.sized(10.5, 0), soft60, 14.0)
+            }
+        }
+    }
+}
+
+fn rows_body<Msg>(mut v: ui.View<Msg>, lang: quire.i18n.Lang, list: CompletionList, dark: bool, pick: |u64| -> Msg) {
+    for i in 0..list.rows.len() {
+        let on = i == list.index && (!list.soft || list.touched)
+        let p = quire.app.palette(dark)
+        let back = v.style(ui.Style {
+            bg: .Some(if on { quire.app.accent() } else { ui.Color.clear() })
+            hover_bg: .Some(if on { quire.app.accent() } else { p.hover }), radius: 5.0
+            pressed_bg: .Some(if on { quire.app.accent() } else { ui.Color.clear() })
+        })
+        v.stack_ix(i, ui.Box { h: .Fixed(row_height(list.kind)) }) { mut v =>
+            v.button_box("o", "", .Fill, .Fill, back, pick(i))
+            row_content(mut v, lang, list.kind, list.rows[i].clone(), on, dark)
+        }
+    }
+}
+
+/// Draws the list in a layer over the whole window of `view_w` by `view_h`: declare it last
+/// in the root stack. `pick` makes the message of a click on a row.
+pub fn draw_completion<Msg>(mut v: ui.View<Msg>, key: str, list: CompletionList, lang: quire.i18n.Lang, dark: bool, view_w: f32, view_h: f32, pick: |u64| -> Msg) {
+    let (w, h) = list_size(mut v, lang, list.clone())
+    let (left, top) = place_list(list.x, list.y, list.top, w, h, view_w, view_h)
+    let p = quire.app.palette(dark)
+    v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            let card = v.style(ui.Style {
+                bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 8.0
+                shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: if dark { 0.45 } else { 0.18 }, overlay: true, blocks_input: false
+            })
+            v.col("card", ui.Box { w: .Fixed(w), h: .Fixed(h), style: card, pad: ui.Insets { left: 1.0, top: 1.0, right: 1.0, bottom: 1.0, specified: true } }) { mut v =>
+                v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
+                  v.col("in", ui.Box { h: .Hug, pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 4.0, specified: true } }) { mut v =>
+                    if list.kind == .Units {
+                        let muted = quire.app.rgb(if dark { 0x9a9ca3 } else { 0x5b616d })
+                        v.col("head", ui.Box { h: .Fixed(20.0), pad: ui.Insets { left: 8.0, top: 2.0, right: 8.0, bottom: 4.0, specified: true } }) { mut v =>
+                            let title = quire.i18n.t(lang, "math.showIn")
+                            line(mut v, "t", quire.app.upper(title), ui.Font.sized(10.5, ui.FACE_SEMIBOLD), muted, 14.0)
+                        }
+                    }
+                    rows_body(mut v, lang, list, dark, pick)
+                  }
+                }
+            }
+        }
+    }
+}
