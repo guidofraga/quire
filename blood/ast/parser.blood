@@ -1,13 +1,534 @@
+/// Precedence-climbing parser. Loosest first: `:=`/`≡` (right) · `or` · `and` · `not` ·
+/// comparison chains · `..` · `+ - ±` · `* / %` · unary `- + ±` · `^` (right) · postfix
+/// `!` `[…]` · primary. A number followed by a unit is one primary, as is a name or
+/// parentheses followed by a quoted unit. Inside an exponent nothing takes a unit: the unit
+/// multiplies the whole power instead.
 namespace quire.ast
 
+/// The deepest expression accepted, a leaf being depth 1.
 pub const MAX_DEPTH: u64 = 200
 
-pub fn parse(src: str) -> Expr fails { ParseError } {
-    fail ParseError { message: "not ported yet", at: src.len() }
+// binding levels, loosest first
+const DEFINE: u64 = 1
+const OR: u64 = 2
+const AND: u64 = 3
+const NOT: u64 = 4
+const COMPARE: u64 = 5
+const RANGE: u64 = 6
+const ADD: u64 = 7
+const MUL: u64 = 8
+const UNARY: u64 = 9
+const ATOM: u64 = 10
+
+struct Parser {
+    tokens: Vec<Token>
+    i: u64 = 0
+    /// Calls of `expr` in progress.
+    nest: u64 = 0
+    /// Parsing an exponent, outside any brackets: a value there takes no unit.
+    exponent: bool = false
+    /// A unit that a value in the exponent would have taken is next: the power takes it.
+    held: bool = false
+    /// A line still being typed: missing values are empty slots, open brackets close.
+    lenient: bool = false
+    /// Depth of the tree the last parsing function returned.
+    d: u64 = 0
+    /// Level the last `prefix` bound at.
+    level: u64 = 0
 }
 
-/// The line as far as it makes sense, missing parts as `Placeholder`.
+pub fn parse(src: str) -> Expr fails { ParseError } {
+    let p = Parser { tokens: tokenize(src, false)? }
+    let e = expr(mut p, DEFINE)?
+    if !at_eof(p) {
+        let found = describe(p.tokens[p.i].tok)
+        fail_here(p, "unexpected $found")?
+    }
+    e
+}
+
+/// The line as far as it makes sense, missing parts as `Placeholder`; brackets not yet closed
+/// close at the end. The same as `parse` for any line `parse` accepts. Never evaluated.
 pub fn parse_lenient(src: str) -> Option<Expr> {
-    try { parse(src)? } catch { ParseError { .. } => return .None }
+    if src.trim().is_empty() { return .None }
+    try {
+        let p = Parser { tokens: tokenize(src, true)?, lenient: true }
+        let e = expr(mut p, DEFINE)?
+        if at_eof(p) { return .Some(e) }
+    } catch {
+        ParseError { .. } => return .None
+    }
     .None
+}
+
+/// The message with its position counted in characters, as the app and CLI show it.
+pub fn error_text(src: str, message: str, at: u64) -> str {
+    let n: u64 = 1
+    let offset: u64 = 0
+    for c in src.chars() {
+        if offset >= at { break }
+        offset += utf8_width(c)
+        n += 1
+    }
+    "$message (at character $n)"
+}
+
+priv fn describe(t: Tok) -> str {
+    match t {
+        .Num(n) => "number $n",
+        .Ident(n) => "name $n",
+        .Unit(u) => "unit '$u",
+        .Const(c) => "constant #$c",
+        .Str(_) => "string",
+        .Sym(s) => "'$s'",
+        .Eof => "end of expression",
+    }
+}
+
+priv fn pos(p: Parser) -> u64 { p.tokens[p.i].pos }
+
+priv fn fail_here(p: Parser, message: str) fails { ParseError } {
+    fail ParseError { message: message.clone(), at: pos(p) }
+}
+
+priv fn at_eof(p: Parser) -> bool {
+    p.tokens[p.i].tok is .Eof
+}
+
+priv fn is_sym(p: Parser, sym: str) -> bool {
+    match p.tokens[p.i].tok { .Sym(s) => s == sym, _ => false }
+}
+
+/// The symbol next, or "" when the next token is not one.
+priv fn next_sym(p: Parser) -> str {
+    match p.tokens[p.i].tok { .Sym(s) => s.clone(), _ => "" }
+}
+
+/// The token after the next is `(` or `[`.
+priv fn bracket_follows(p: Parser) -> bool {
+    let j = if p.i + 1 < p.tokens.len() { p.i + 1 } else { p.tokens.len() - 1 }
+    match p.tokens[j].tok { .Sym(s) => s == "(" || s == "[", _ => false }
+}
+
+priv fn next_is_name(p: Parser) -> bool { p.tokens[p.i].tok is .Ident(_) }
+priv fn next_is_unit(p: Parser) -> bool { p.tokens[p.i].tok is .Unit(_) }
+
+priv fn advance(mut p: Parser) {
+    if p.i + 1 < p.tokens.len() { p.i += 1 }
+}
+
+priv fn eat(mut p: Parser, sym: str) -> bool {
+    if is_sym(p, sym) {
+        advance(mut p)
+        true
+    } else {
+        false
+    }
+}
+
+priv fn expect(mut p: Parser, sym: str) fails { ParseError } {
+    // a bracket not closed yet closes at the end of the line being typed
+    if eat(mut p, sym) { return }
+    if p.lenient && (sym == ")" || sym == "]") && at_eof(p) { return }
+    let found = describe(p.tokens[p.i].tok)
+    fail_here(p, "expected '$sym' but found $found")?
+}
+
+priv fn too_deep(p: Parser) fails { ParseError } {
+    let max = MAX_DEPTH
+    fail_here(p, "this expression is too long or too deeply nested (more than $max levels of operators and brackets); split it into smaller definitions")?
+}
+
+/// Records a node over children at most `below` deep.
+priv fn grow(mut p: Parser, below: u64) fails { ParseError } {
+    if below + 1 > MAX_DEPTH { too_deep(p)? }
+    p.d = below + 1
+}
+
+priv fn binary_node(mut p: Parser, op: BinaryOp, move a: Expr, da: u64, move b: Expr, db: u64) -> Expr fails { ParseError } {
+    grow(mut p, std.num.max(da, db))?
+    .Binary { op: op, a: a, b: b }
+}
+
+/// An expression whose operators all bind at `min` or tighter.
+priv fn expr(mut p: Parser, min: u64) -> Expr fails { ParseError } {
+    if p.nest >= MAX_DEPTH { too_deep(p)? }
+    p.nest += 1
+    let e = climb(mut p, min)?
+    p.nest -= 1
+    e
+}
+
+priv fn operator_level(sym: str) -> u64 {
+    if sym == ":=" || sym == "≡" { DEFINE }
+    else if sym == "or" { OR }
+    else if sym == "and" { AND }
+    else if sym == "==" || sym == "≠" || sym == "<" || sym == "≤" || sym == ">" || sym == "≥" { COMPARE }
+    else if sym == ".." { RANGE }
+    else if sym == "+" || sym == "-" || sym == "±" { ADD }
+    else if sym == "*" || sym == "/" || sym == "%" { MUL }
+    else { 0 }
+}
+
+priv fn climb(mut p: Parser, min: u64) -> Expr fails { ParseError } {
+    let lhs = prefix(mut p, min)?
+    let level = p.level
+    loop {
+        let at = operator_level(next_sym(p))
+        if at == 0 { break }
+        // comparisons chain and ranges don't associate, so they take a tighter left side
+        let takes = if at == COMPARE || at == RANGE { level > at } else { level >= at }
+        if min > at || !takes { break }
+        if at == DEFINE {
+            lhs = define(mut p, move lhs)?
+        } else if at == COMPARE {
+            lhs = chain(mut p, move lhs)?
+        } else if at == RANGE {
+            lhs = range(mut p, move lhs)?
+        } else {
+            lhs = binary(mut p, at, move lhs)?
+        }
+        level = at
+    }
+    lhs
+}
+
+/// `lhs := rhs`, right-associative.
+priv fn define(mut p: Parser, move lhs: Expr) -> Expr fails { ParseError } {
+    let dl = p.d
+    let global = is_sym(p, "≡")
+    advance(mut p)
+    let rhs = expr(mut p, DEFINE)?
+    grow(mut p, std.num.max(dl, p.d))?
+    .Define { lhs: lhs, rhs: rhs, global: global }
+}
+
+priv fn compare_op(sym: str) -> Option<CmpOp> {
+    if sym == "==" { .Some(.Eq) }
+    else if sym == "≠" { .Some(.Ne) }
+    else if sym == "<" { .Some(.Lt) }
+    else if sym == "≤" { .Some(.Le) }
+    else if sym == ">" { .Some(.Gt) }
+    else if sym == "≥" { .Some(.Ge) }
+    else { .None }
+}
+
+/// A comparison chain, `a < b ≤ c`, of operands that are ranges or tighter.
+priv fn chain(mut p: Parser, move first: Expr) -> Expr fails { ParseError } {
+    let depth = p.d
+    let rest: Vec<CmpLink> = []
+    loop {
+        let .Some(op) = compare_op(next_sym(p)) else { break }
+        advance(mut p)
+        let x = expr(mut p, RANGE)?
+        depth = std.num.max(depth, p.d)
+        rest.push(CmpLink { op: op, x: x })
+    }
+    grow(mut p, depth)?
+    .Compare { first: first, rest: rest }
+}
+
+/// `a..b`: not associative.
+priv fn range(mut p: Parser, move a: Expr) -> Expr fails { ParseError } {
+    let da = p.d
+    advance(mut p)
+    let b = expr(mut p, ADD)?
+    grow(mut p, std.num.max(da, p.d))?
+    .Range { from: a, to: b }
+}
+
+/// A left-associative operator of level `at`: its right operand binds tighter.
+priv fn binary(mut p: Parser, at: u64, move lhs: Expr) -> Expr fails { ParseError } {
+    let dl = p.d
+    let sym = next_sym(p)
+    advance(mut p)
+    let op: BinaryOp = if sym == "or" { .Or }
+        else if sym == "and" { .And }
+        else if sym == "-" { .Sub }
+        else if sym == "±" { .PlusMinus }
+        else if sym == "*" { .Mul }
+        else if sym == "/" { .Div }
+        else if sym == "%" { .Mod }
+        else { .Add }
+    let rhs = expr(mut p, at + 1)?
+    let dr = p.d
+    binary_node(mut p, op, move lhs, dl, move rhs, dr)?
+}
+
+/// A prefix operator and its operand, or a power. Sets `p.level` to where it binds.
+priv fn prefix(mut p: Parser, min: u64) -> Expr fails { ParseError } {
+    let sym = next_sym(p)
+    // `not` binds looser than comparisons: `not a < b` is `not (a < b)`
+    if sym == "not" && min <= NOT {
+        advance(mut p)
+        let x = expr(mut p, NOT)?
+        grow(mut p, p.d)?
+        p.level = NOT
+        return .Unary { op: .Not, x: x }
+    }
+    if sym != "-" && sym != "+" && sym != "±" {
+        let e = power(mut p)?
+        p.level = ATOM
+        return e
+    }
+    let op: UnaryOp = if sym == "-" { .Neg } else if sym == "+" { .Pos } else { .PlusMinus }
+    advance(mut p)
+    let x = expr(mut p, UNARY)?
+    grow(mut p, p.d)?
+    p.level = UNARY
+    .Unary { op: op, x: x }
+}
+
+priv fn power(mut p: Parser) -> Expr fails { ParseError } {
+    let base = postfix(mut p)?
+    if !eat(mut p, "^") { return base }
+    let dbase = p.d
+    // right-associative, and the exponent may have a sign: `2^-1`, `a^b^c`
+    let outer = p.exponent
+    p.exponent = true
+    p.held = false
+    let exp = expr(mut p, UNARY)?
+    p.exponent = outer
+    let held = p.held
+    p.held = false
+    let dexp = p.d
+    let raised = binary_node(mut p, .Pow, move base, dbase, move exp, dexp)?
+    // `10^-4 m^3`, `2^3^2 m`: the unit multiplies the outermost power
+    if held && !p.exponent {
+        let dp = p.d
+        let unit = unit_term(mut p)?
+        let du = p.d
+        return binary_node(mut p, .Juxt, move raised, dp, move unit, du)?
+    }
+    p.held = p.held || held
+    raised
+}
+
+/// Whether a value may take the unit that follows it. In an exponent it may not, and the unit
+/// is held for the power to take.
+priv fn takes_unit(mut p: Parser) -> bool {
+    if p.exponent {
+        p.held = true
+        return false
+    }
+    true
+}
+
+priv fn postfix(mut p: Parser) -> Expr fails { ParseError } {
+    let e = primary(mut p)?
+    loop {
+        if eat(mut p, "!") {
+            grow(mut p, p.d)?
+            e = .Factorial(move e)
+        } else if eat(mut p, "[") {
+            let depth = p.d
+            let idx = bracketed_list(mut p, "]")?
+            grow(mut p, std.num.max(depth, p.d))?
+            e = .Index { base: move e, at: idx }
+        } else {
+            break
+        }
+    }
+    e
+}
+
+priv fn primary(mut p: Parser) -> Expr fails { ParseError } {
+    let sym = next_sym(p)
+    // a value not typed yet, at the end or before what closes it: an empty slot
+    if p.lenient && (at_eof(p) || sym == ")" || sym == "]" || sym == "," || sym == ";") {
+        p.d = 1
+        return .Placeholder
+    }
+    let at = pos(p)
+    let t = p.tokens[p.i].tok.clone()
+    advance(mut p)
+    p.d = 1
+    match t {
+        .Num(n) => number(mut p, n)?,
+        .Ident(name) => {
+            if eat(mut p, "(") {
+                call(mut p, name)?
+            } else {
+                quoted_unit_after(mut p, .Ident(name.clone()))?
+            }
+        }
+        .Unit(u) => .Unit(u.clone()),
+        .Const(c) => quoted_unit_after(mut p, .Const(c.clone()))?,
+        .Str(s) => .Str(s.clone()),
+        .Sym(s) => {
+            if s == "(" {
+                paren(mut p)?
+            } else if s == "[" {
+                bracket(mut p, at)?
+            } else if s == "?" {
+                .Placeholder
+            } else {
+                fail ParseError { message: "expected a value but found '$s'", at: at }
+            }
+        }
+        .Eof => fail ParseError { message: "expected a value but found end of expression", at: at },
+    }
+}
+
+/// `2 m`, `5.1 'm`: a number followed by a unit or a plain name multiplies it.
+priv fn number(mut p: Parser, n: str) -> Expr fails { ParseError } {
+    let num: Expr = .Num(n.clone())
+    let followed = match p.tokens[p.i].tok {
+        .Unit(_) => true,
+        .Ident(_) => true,
+        .Const(_) => true,
+        _ => false,
+    }
+    if followed && takes_unit(mut p) {
+        let unit = unit_term(mut p)?
+        let du = p.d
+        return binary_node(mut p, .Juxt, move num, 1, move unit, du)?
+    }
+    num
+}
+
+priv fn call(mut p: Parser, name: str) -> Expr fails { ParseError } {
+    let args = bracketed_list(mut p, ")")?
+    grow(mut p, p.d)?
+    .Call { name: name.clone(), args: args }
+}
+
+/// The inside of brackets takes units again even in an exponent: `e^(-t/(2 s))`.
+priv fn paren(mut p: Parser) -> Expr fails { ParseError } {
+    let outer = p.exponent
+    p.exponent = false
+    let inner = expr(mut p, DEFINE)?
+    expect(mut p, ")")?
+    p.exponent = outer
+    grow(mut p, p.d)?
+    let wrapped: Expr = .Paren(move inner)
+    // `10^(-4) m^3`: a plain name after a bracketed exponent is a unit for the power
+    if p.exponent && next_is_name(p) && !bracket_follows(p) {
+        p.held = true
+        return wrapped
+    }
+    quoted_unit_after(mut p, move wrapped)?
+}
+
+/// A vector or matrix; `[0; 1; 2] s`: a unit after it applies to every element.
+priv fn bracket(mut p: Parser, at: u64) -> Expr fails { ParseError } {
+    let outer = p.exponent
+    p.exponent = false
+    let m = matrix(mut p, at)?
+    p.exponent = outer
+    let unit_next = (next_is_unit(p) || next_is_name(p)) && !bracket_follows(p)
+    if unit_next && takes_unit(mut p) {
+        let dm = p.d
+        let unit = unit_term(mut p)?
+        let du = p.d
+        return binary_node(mut p, .Juxt, move m, dm, move unit, du)?
+    }
+    m
+}
+
+/// `x '°C`: a quoted unit after a name or parentheses applies to it. A plain name there
+/// (`x m`) would read as two variables.
+priv fn quoted_unit_after(mut p: Parser, move e: Expr) -> Expr fails { ParseError } {
+    if next_is_unit(p) && takes_unit(mut p) {
+        let de = p.d
+        let unit = unit_term(mut p)?
+        let du = p.d
+        return binary_node(mut p, .Juxt, move e, de, move unit, du)?
+    }
+    e
+}
+
+priv fn unit_token(mut p: Parser) -> Expr fails { ParseError } {
+    // `2 sin(x)`, `3 v[i]`
+    if next_is_name(p) && bracket_follows(p) { return postfix(mut p)? }
+    let at = pos(p)
+    let t = p.tokens[p.i].tok.clone()
+    advance(mut p)
+    p.d = 1
+    match t {
+        .Unit(u) => .Unit(u.clone()),
+        .Const(c) => .Const(c.clone()),
+        .Ident(n) => .Ident(n.clone()),
+        _ => {
+            let found = describe(t)
+            fail ParseError { message: "expected a unit but found $found", at: at }
+        }
+    }
+}
+
+priv fn unit_term(mut p: Parser) -> Expr fails { ParseError } {
+    let unit = unit_token(mut p)?
+    if !eat(mut p, "^") { return unit }
+    let du = p.d
+    // what follows the unit's power is left to the caller, which reports it
+    let outer = p.exponent
+    p.exponent = true
+    p.held = false
+    let exp = expr(mut p, UNARY)?
+    p.exponent = outer
+    p.held = false
+    let de = p.d
+    binary_node(mut p, .Pow, move unit, du, move exp, de)?
+}
+
+/// Comma-separated expressions up to `close`; leaves `p.d` the depth of the deepest. Values
+/// inside take units again even in an exponent.
+priv fn bracketed_list(mut p: Parser, close: str) -> Vec<Expr> fails { ParseError } {
+    let outer = p.exponent
+    p.exponent = false
+    let items: Vec<Expr> = []
+    let depth: u64 = 0
+    if !eat(mut p, close) {
+        loop {
+            let e = expr(mut p, DEFINE)?
+            items.push(e)
+            depth = std.num.max(depth, p.d)
+            if !eat(mut p, ",") {
+                expect(mut p, close)?
+                break
+            }
+        }
+    }
+    p.exponent = outer
+    p.d = depth
+    items
+}
+
+priv fn matrix(mut p: Parser, at: u64) -> Expr fails { ParseError } {
+    if !p.lenient && eat(mut p, "]") {
+        fail ParseError { message: "empty matrix", at: at }
+    }
+    let rows: Vec<Vec<Expr>> = []
+    let row: Vec<Expr> = []
+    let depth: u64 = 0
+    loop {
+        let e = expr(mut p, DEFINE)?
+        row.push(e)
+        depth = std.num.max(depth, p.d)
+        if eat(mut p, ",") { continue }
+        if eat(mut p, ";") {
+            let done = std.mem.replace(mut row, [])
+            rows.push(done)
+            continue
+        }
+        expect(mut p, "]")?
+        break
+    }
+    rows.push(row)
+    // a row still being typed: cells it hasn't reached yet are empty slots
+    if p.lenient {
+        let width: u64 = 0
+        for r in rows { width = std.num.max(width, r.len()) }
+        for r in mut rows {
+            while r.len() < width { r.push(.Placeholder) }
+        }
+    }
+    let width = rows[0].len()
+    for r in rows {
+        if r.len() != width {
+            fail ParseError { message: "matrix rows have different lengths", at: at }
+        }
+    }
+    grow(mut p, depth)?
+    .Matrix(rows)
 }
