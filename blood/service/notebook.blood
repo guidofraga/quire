@@ -6,8 +6,6 @@ namespace quire.service.notebook
 
 /// The optional settings file at the notebook's root.
 pub const META_FILE: str = ".quire-notebook.json"
-/// Where deleted items go, inside the notebook. Hidden, so it is never listed or searched.
-pub const TRASH_DIR: str = ".trash"
 
 /// A user-visible message.
 pub struct BookError { message: str }
@@ -145,12 +143,22 @@ pub fn clean_name(name: str) -> str fails { BookError } {
 // The file system
 // ---------------------------------------------------------------------------
 
-pub fn exists(path: str) -> bool needs { std.sys.Fs } {
-    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+/// Whether anything stands at `path`, a dangling link included. A path that can't be looked at
+/// is an error, never "free": something may be there to overwrite.
+pub fn exists(path: str) -> bool needs { std.sys.Fs } fails { BookError } {
+    try { std.sys.Fs.exists(path)? } catch {
+        e => fail error("cannot look at $path: ${e}"),
+    }
 }
 
 pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
-    try { std.sys.Fs.stat(path)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
+    try { followed(path)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
+}
+
+/// What `path` leads to, links followed (`stat` alone answers for the link itself).
+priv fn followed(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } {
+    let real: str = std.sys.Fs.resolve(path)?
+    std.sys.Fs.stat(real)?
 }
 
 priv fn move_path(from: str, to: str) needs { std.sys.Fs } fails { BookError } {
@@ -172,12 +180,12 @@ priv fn entries_of(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fail
 }
 
 /// `name` + `.ext` in `dir`, numbered (`Untitled 2`) if that is taken.
-priv fn unique(dir: str, name: str, ext: str) -> str needs { std.sys.Fs } {
+priv fn unique(dir: str, name: str, ext: str) -> str needs { std.sys.Fs } fails { BookError } {
     loop (n: u64 = 1) {
         let title = if n == 1 { name.clone() } else { "$name $n" }
         let path = join_rel(dir, if ext.is_empty() { title.clone() } else { "$title.$ext" })
         // a note and its other format share a title: `Beam.quire` blocks `Beam.quirez`
-        let taken = exists(path) || (!ext.is_empty() && (exists(join_rel(dir, "$title.quire")) || exists(join_rel(dir, "$title.quirez"))))
+        let taken = exists(path)? || (!ext.is_empty() && (exists(join_rel(dir, "$title.quire"))? || exists(join_rel(dir, "$title.quirez"))?))
         if !taken { break path }
         continue(n + 1)
     }
@@ -187,7 +195,7 @@ priv fn modified(path: str) -> Option<u64> needs { std.sys.Fs } {
     // a package's document.json changes when the note does; the folder itself may not
     let p = if is_note(path) && is_dir(path) { "$path/document.json" } else { path.clone() }
     try {
-        let ns = std.sys.Fs.stat(p)?.modified.ns
+        let ns = followed(p)?.modified.ns
         if ns < 0 { Option<u64>.None } else { .Some(ns.to_u64() / 1_000_000) }
     } catch { std.sys.IoError { .. } => Option<u64>.None }
 }
@@ -339,11 +347,16 @@ priv fn parse_meta(v: std.json.Value) -> Meta fails { Bad } {
 
 priv fn meta_on_disk(root: str) -> OnDisk needs { std.sys.Fs } {
     let path = join_rel(root, META_FILE)
-    if !exists(path) { return .Missing }
+    // one that can't even be looked at is treated as damaged: it is never written over
+    if !(exists(path) ?? true) { return .Missing }
     try {
         let bytes = std.sys.Fs.read(path)?
         .Good(parse_meta(std.json.Value.parse_bytes(bytes)?)?)
-    } catch { _ => OnDisk.Damaged }
+    } catch {
+        std.sys.IoError { .. } => OnDisk.Damaged,
+        std.json.Bad { .. } => OnDisk.Damaged,
+        Bad { .. } => OnDisk.Damaged,
+    }
 }
 
 /// The settings for listing. A damaged file is read as no settings, so the notebook still lists.
@@ -360,7 +373,7 @@ priv fn set_damaged_meta_aside(root: str) needs { std.sys.Fs } fails { BookError
     let base = join_rel(root, META_FILE)
     let aside = loop (n: u64 = 0) {
         let p = if n == 0 { "$base.damaged" } else { "$base.damaged-$n" }
-        if !exists(p) { break p }
+        if !exists(p)? { break p }
         continue(n + 1)
     }
     move_path(base, aside)?
@@ -388,7 +401,7 @@ priv fn write_meta(root: str, meta: Meta) needs { std.sys.Fs } fails { BookError
     let path = join_rel(root, META_FILE)
     if meta.order.is_empty() && meta.style.is_empty() && meta.rest.is_empty() {
         // nothing to keep: no file, so a plain folder stays a plain folder
-        if exists(path) {
+        if exists(path)? {
             try { std.sys.Fs.remove(path)? } catch {
                 e => fail error("$path: ${e}"),
             }
@@ -579,7 +592,7 @@ priv fn write_note(path: str, title: str) needs { std.sys.Fs } fails { BookError
 
 /// Make a notebook: the folder, and a first note to write in. Returns the note.
 pub fn create_notebook(path: str, ext: str) -> str needs { std.sys.Fs } fails { BookError } {
-    if exists(path) {
+    if exists(path)? {
         if !is_dir(path) || !entries_of(path)?.is_empty() { fail error("$path already exists and isn't empty") }
     }
     make_dirs(path)?
@@ -594,7 +607,7 @@ pub fn create_note(root: str, dir: str, title: str, ext: str, index: Option<u64>
     let section = clean_rel(dir)?
     let folder = join_rel(root, section)
     if !is_dir(folder) { fail error("there is no section $dir") }
-    let path = unique(folder, title2, ext)
+    let path = unique(folder, title2, ext)?
     write_note(path, stem(path))?
     let rel = join_rel(section, file_name(path))
     place(root, rel, index)?
@@ -606,7 +619,7 @@ pub fn create_section(root: str, dir: str, name: str, index: Option<u64>) -> str
     let name2 = clean_name(name)?
     let section = clean_rel(dir)?
     let folder = join_rel(root, section)
-    let path = unique(folder, name2, "")
+    let path = unique(folder, name2, "")?
     try { std.sys.Fs.create_dir(path)? } catch {
         e => fail error("$path: ${e}"),
     }
@@ -620,7 +633,7 @@ pub fn rename(root: str, rel: str, name: str) -> str needs { std.sys.Fs } fails 
     let name2 = clean_name(name)?
     let item = clean_rel(rel)?
     let from = join_rel(root, item)
-    if item.is_empty() || !exists(from) { fail error("there is no $rel in the notebook") }
+    if item.is_empty() || !exists(from)? { fail error("there is no $rel in the notebook") }
     let ext = if is_note(item) { extension(item) } else { "" }
     let file = if ext.is_empty() { name2.clone() } else { "$name2.$ext" }
     let old = file_name(item)
@@ -629,13 +642,19 @@ pub fn rename(root: str, rel: str, name: str) -> str needs { std.sys.Fs } fails 
     let folder = join_rel(root, dir)
     let to = join_rel(folder, file)
     // a change of case only ("beam" → "Beam") is a rename on systems that ignore case
-    let case_only = exists(to) && lower_ascii(file) == lower_ascii(old)
-    let clash = if ext.is_empty() { exists(to) } else { exists(join_rel(folder, "$name2.quire")) || exists(join_rel(folder, "$name2.quirez")) }
+    let case_only = exists(to)? && lower_ascii(file) == lower_ascii(old)
+    let clash = if ext.is_empty() { exists(to)? } else { exists(join_rel(folder, "$name2.quire"))? || exists(join_rel(folder, "$name2.quirez"))? }
     if clash && !case_only { fail error("there is already something called $name2 here") }
     if case_only {
         let tmp = join_rel(folder, ".$file.renaming")
         move_path(from, tmp)?
-        move_path(tmp, to)?
+        try { move_path(tmp, to)? } catch {
+            e => {
+                // back under its own name: a hidden file would look lost
+                move_path(tmp, from)?
+                fail error(e.message)
+            },
+        }
     } else {
         move_path(from, to)?
     }
@@ -676,7 +695,7 @@ pub fn move_items(root: str, rels: Vec<str>, to: str, index: Option<u64>) -> Vec
     let items: Vec<str> = []
     for rel in rels {
         let item = clean_rel(rel)?
-        if item.is_empty() || !exists(join_rel(root, item)) { fail error("there is no $rel in the notebook") }
+        if item.is_empty() || !exists(join_rel(root, item))? { fail error("there is no $rel in the notebook") }
         if within(target, item) { fail error("a section can't go inside itself") }
         all.push(item.clone())
         if !items.contains(item) { items.push(item.clone()) }
@@ -691,7 +710,7 @@ pub fn move_items(root: str, rels: Vec<str>, to: str, index: Option<u64>) -> Vec
         let name = file_name(rel)
         // a note and its other format share a title: `Beam.quire` can't join `Beam.quirez`
         let title = stem(name)
-        let taken = exists(join_rel(dest, name)) || (is_note(name) && (exists(join_rel(dest, "$title.quire")) || exists(join_rel(dest, "$title.quirez"))))
+        let taken = exists(join_rel(dest, name))? || (is_note(name) && (exists(join_rel(dest, "$title.quire"))? || exists(join_rel(dest, "$title.quirez"))?))
         let shared = shared_title(name)
         let clash = names.any({ n => shared_title(n) == shared }) || (parent_rel(rel) != target && taken)
         if clash {
@@ -762,7 +781,7 @@ pub fn duplicate(root: str, rel: str) -> str needs { std.sys.Fs } fails { BookEr
     let from = join_rel(root, item)
     if !is_note(item) { fail error("only notes can be duplicated") }
     let dir = parent_rel(item)
-    let to = unique(join_rel(root, dir), "${stem(item)} copy", extension(item))
+    let to = unique(join_rel(root, dir), "${stem(item)} copy", extension(item))?
     try {
         let b = quire.doc.load(from)?
         let v = b.document.to_value()
@@ -789,32 +808,6 @@ pub fn duplicate(root: str, rel: str) -> str needs { std.sys.Fs } fails { BookEr
     new_rel
 }
 
-/// Delete a section or note: it moves to the notebook's `.trash` folder, from where it can be
-/// put back. Nothing is ever removed for good. Returns where it went.
-pub fn trash(root: str, rel: str) -> str needs { std.sys.Fs } fails { BookError } {
-    let item = clean_rel(rel)?
-    let path = join_rel(root, item)
-    if item.is_empty() || !exists(path) { fail error("there is no $rel in the notebook") }
-    let bin = join_rel(root, TRASH_DIR)
-    make_dirs(bin)?
-    let name = file_name(item)
-    let ext = extension(name)
-    let base = if ext.is_empty() { name.clone() } else { stem(name) }
-    let to = loop (n: u64 = 1) {
-        let title = if n == 1 { base.clone() } else { "$base $n" }
-        let p = join_rel(bin, if ext.is_empty() { title } else { "$title.$ext" })
-        if !exists(p) { break p }
-        continue(n + 1)
-    }
-    try { std.sys.Fs.rename(path, to)? } catch {
-        e => fail error("could not move $name to the Trash: ${e}"),
-    }
-    let meta = read_meta(root)
-    forget(mut meta, item)
-    write_meta(root, meta)?
-    join_rel(TRASH_DIR, file_name(to))
-}
-
 priv fn is_hex_colour(c: str) -> bool {
     if !c.starts_with("#") || (c.len() != 4 && c.len() != 7) { return false }
     for i in 1..c.len() {
@@ -827,7 +820,7 @@ priv fn is_hex_colour(c: str) -> bool {
 /// Give a section or note a colour (`#3b82f6`) and/or an icon (an emoji); `.None` clears.
 pub fn set_style(root: str, rel: str, style: Style) needs { std.sys.Fs } fails { BookError } {
     let item = clean_rel(rel)?
-    if !exists(join_rel(root, item)) { fail error("there is no $rel in the notebook") }
+    if !exists(join_rel(root, item))? { fail error("there is no $rel in the notebook") }
     if style.color is .Some(c) {
         if !is_hex_colour(c) { fail error("$c is not a colour") }
     }
@@ -913,7 +906,10 @@ priv fn text_lines(path: str) -> Vec<Line> needs { std.sys.Fs } {
     try {
         let v = quire.doc.load(path)?.document.to_value()
         if v.get_view("regions") is .Some(regions) { walk_regions(regions, 0, mut out) }
-    } catch { quire.doc.DocError { .. } => () }
+    } catch {
+        // one damaged note must not stop the search: it is still found by its title
+        quire.doc.DocError { .. } => return [],
+    }
     out
 }
 
