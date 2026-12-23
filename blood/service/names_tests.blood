@@ -1,0 +1,36 @@
+/// Names in stored text (docs/02-file-format.md §4.3 and §5).
+namespace quire.service.names
+
+priv fn doc(regions: str) -> quire.doc.Document {
+    let text = "{\"format\":\"quire/1\",\"regions\":[$regions]}"
+    try { quire.doc.Document.from_json(text)? } catch {
+        e => quire.doc.Document { json: .Null, regions: [], warnings: [e.message.clone()] },
+    }
+}
+priv fn expr_of(d: quire.doc.Document, i: u64, key: str) -> str {
+    quire.service.rename.text_key(d.regions[i].json, key) ?? ""
+}
+
+test "a unit name that is a variable above is quoted on open and written out on save" {
+    let d = doc("{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"T := 3\"},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"2T\"},{\"id\":\"c\",\"kind\":\"text\",\"at\":[0,80],\"text\":\"Twice $$`2T =` here\"}")
+    let up = upgrade_names(d)
+    assert expr_of(up, 1, "expr") == "2 'T"
+    assert expr_of(up, 2, "text") == "Twice $$`2 'T =` here"
+    let down = explicit_names(d)
+    assert expr_of(down, 1, "expr") == "2*T"
+    assert expr_of(down, 2, "text") == "Twice $$`2*T =` here"
+}
+
+test "a unit stays a unit with no variable of its name" {
+    let d = doc("{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"2T\"}")
+    assert expr_of(upgrade_names(d), 0, "expr") == "2T"
+    assert expr_of(explicit_names(d), 0, "expr") == "2T"
+}
+
+test "the expression part of inline math" {
+    assert inline_core("x =") == "x"
+    assert inline_core("x →") == "x"
+    assert inline_core("x ->") == "x"
+    assert inline_core("x :=") == "x :="
+    assert inline_core("a <= ") == "a <= "
+}
