@@ -43,6 +43,13 @@ pub struct Block {
     /// Height of the top part repeated on every following page (a table's header).
     head: f64 = 0.0
     head_ops: u64 = 0
+    /// The fewest lines of split text on either side of a break (a table's part may hold one row).
+    min_lines: u64 = 1
+    /// Drawn above the repeated header on later pages, `cont_h` tall ("Table 3 (continued)").
+    cont: Vec<Op> = []
+    cont_h: f64 = 0.0
+    /// Where the repeated header starts in the block.
+    head_top: f64 = 0.0
     /// A math line's formula alone, and how far its note reaches past it.
     line_w: f64 = 0.0
     note_w: f64 = 0.0

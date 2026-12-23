@@ -447,6 +447,7 @@ priv fn ws_step_symbolic(mut w: Worksheet, mut st: WsState, r: MathInput, e: qui
     let shown_of: quire.ast.Expr = e.clone()
     if e is .Define { lhs, rhs, .. } {
         if lhs is .Call { .. } {
+            // Ignored like the original: ws_define has already put the error in the outcome
             try { let _ = ws_define(mut w, mut st, mut out, lhs, rhs)? } catch { EvalError { .. } => {} }
         } else if lhs is .Ident(name) {
             out.defines = .Some(name.clone())
@@ -462,6 +463,7 @@ priv fn ws_step_symbolic(mut w: Worksheet, mut st: WsState, r: MathInput, e: qui
     // SMath mode: a formula with values for nothing is worked out as a value
     if w.settings.marked_units && !(e is .Define { .. }) {
         let v: Option<Value> = .None
+        // Ignored like the original: no value here means the symbolic path below runs and reports
         try { v = .Some(ws_eval(mut w, mut st, shown_of)?) } catch { EvalError { .. } => {} }
         if v is .Some(x) && quire.eval.symbolic.has_sym(x) {
             let none: Vec<WorkingUnit> = []
@@ -535,6 +537,7 @@ priv fn ws_is_name(text: str) -> bool {
     try {
         let e = quire.ast.parse(text)?
         if e is .Ident(_) { return true }
+    // Ignored like the original: text that does not parse is not a name
     } catch { quire.ast.ParseError { .. } => {} }
     false
 }
@@ -544,6 +547,7 @@ priv fn ws_try_value(mut w: Worksheet, mut st: WsState, text: str) -> Option<Val
         let e = quire.ast.parse(text)?
         return .Some(ws_eval(mut w, mut st, e)?)
     } catch {
+        // Ignored like the original: None tells the caller the text has no value
         quire.ast.ParseError { .. } => {}
         EvalError { .. } => {}
     }
@@ -673,6 +677,7 @@ priv fn ws_step_choice(mut w: Worksheet, mut st: WsState, r: MathInput, c: Choic
                             let e = quire.ast.parse(o.label)?
                             let _ = eval(w.env, mut it, e)?
                         } catch {
+                            // Ignored like the original: only the units an option reads are wanted here; its errors are reported when chosen
                             quire.ast.ParseError { .. } => {}
                             EvalError { .. } => {}
                         }
@@ -703,6 +708,7 @@ priv fn ws_step_choice(mut w: Worksheet, mut st: WsState, r: MathInput, c: Choic
                     try {
                         let e = quire.ast.parse(cell)?
                         ws_explicit_units(e, mut units)
+                    // Ignored like the original: a cell that is no expression names no units
                     } catch { quire.ast.ParseError { .. } => {} }
                 }
                 let adjacent: Vec<str> = []
@@ -842,6 +848,7 @@ priv fn ws_step_find(mut w: Worksheet, inputs: Vec<MathInput>, parsed: Vec<WsLin
                     }
                 }
                 let it = Interp.new(w.env)
+                // Ignored like the original: only the names read are wanted; the solve reports the errors
                 try { let _ = eval(w.env, mut it, e)? } catch { EvalError { .. } => {} }
                 o.units = ws_sorted(it.unit_idents)
                 o.constants = ws_sorted(it.constant_idents)
@@ -1348,6 +1355,7 @@ priv fn ws_read_part(text: str, mut u: Vec<str>, mut n: Vec<str>) {
         let e = quire.ast.parse(text)?
         ws_explicit_units(e, mut u)
         ws_names(e, mut n)
+    // Ignored like the original: it reads no names; evaluating it reports the syntax error
     } catch { quire.ast.ParseError { .. } => {} }
 }
 
@@ -1482,6 +1490,7 @@ priv fn ws_show_in_working_units(mut w: Worksheet, st: WsState, inputs: Vec<Math
                 let vocab = ws_vocab(w, use_, inputs, i, defined)
                 let text: Option<str> = .None
                 if out[i].value is .Some(v) {
+                    // Ignored like the original: keep the text already shown
                     try { text = .Some(format_value(v, inputs[i].display, w.settings, w.env.units, vocab)?) } catch { EvalError { .. } => {} }
                 }
                 if text is .Some(t) { out[i].shown = .Some(t.clone()) }
@@ -1541,6 +1550,7 @@ priv fn ws_substitute_values(w: Worksheet, st: WsState, inputs: Vec<MathInput>, 
                     format_value(c.value, spec, settings, w.env.units, vocab)?
                 }
                 texts.push(NamedText { name: c.name.clone(), text })
+            // Ignored like the original: a value that cannot be printed is left as its name
             } catch { EvalError { .. } => {} }
         }
         out[i].substituted = substituted(line, texts)

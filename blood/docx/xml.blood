@@ -33,6 +33,7 @@ pub fn half_points(pt: f64) -> u32 {
 /// A length as the file format writes it (`30`, `"25.4mm"`, `"72pt"`), in px.
 pub fn length_px(v: std.json.Value, fallback: f64) -> f64 {
     if v.as_f64() is .Some(n) { return n }
+    // Ignored like the original: an unreadable length uses the default
     let .Some(s) = v.as_str() else { return fallback }
     let t: str = "${s.trim()}"
     let i: u64 = 0
