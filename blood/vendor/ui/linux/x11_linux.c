@@ -122,6 +122,7 @@ UI_LINUX_INTERNAL void sync_x11_min_size(LinuxShell *s) {
 #define X11_CLIP_HARD_TIMEOUT_NS 500000000uLL
 #define X11_CLIP_PEND_TTL_NS     1000000000uLL
 #define X11_BLOB_MAX             (64u * 1024u * 1024u)
+#define X11_HTML_MAX             (16u * 1024u * 1024u)
 #define X11_BLOB_HARD_NS         4000000000uLL
 
 typedef struct X11ClipState {
@@ -150,6 +151,9 @@ typedef struct X11ClipState {
     size_t            read_cap;
     size_t            read_max;
     bool              is_image;    /* `buf` holds a PNG, not text */
+    uint8_t          *html;        /* text/html beside the text in `buf`, or NULL */
+    size_t            html_len;
+    xcb_atom_t        send_type;
     xcb_atom_t        atom_png;
     /* one picture being handed over in pieces (INCR) */
     xcb_window_t      send_to;
@@ -189,6 +193,7 @@ static X11ClipState *x11_clip_acquire(const LinuxShell *s) {
         free(slot->pend);
         free(slot->read_buf);
         free(slot->send_buf);
+        free(slot->html);
         memset(slot, 0, sizeof(*slot));
         slot->owner = s;
     }
@@ -205,11 +210,18 @@ static void x11_clip_release(const LinuxShell *s) {
             free(g_x11_clip[i].pend);
             free(g_x11_clip[i].read_buf);
             free(g_x11_clip[i].send_buf);
+            free(g_x11_clip[i].html);
             memset(&g_x11_clip[i], 0, sizeof(g_x11_clip[i]));
             break;
         }
     }
     pthread_mutex_unlock(&g_x11_clip_mu);
+}
+
+static void x11_clip_drop_html(X11ClipState *cs) {
+    free(cs->html);
+    cs->html = NULL;
+    cs->html_len = 0u;
 }
 
 static void x11_clip_clear_pend(X11ClipState *cs) {
@@ -299,7 +311,7 @@ static void x11_clip_read_prop(LinuxShell *s, X11ClipState *cs, xcb_atom_t prop)
 static void x11_clip_send_next(LinuxShell *s, X11ClipState *cs) {
     size_t n = cs->send_len - cs->send_at;
     if (n > X11_SEND_CHUNK) n = X11_SEND_CHUNK;
-    xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, cs->send_to, cs->send_prop, cs->atom_png, 8u, (uint32_t)n,
+    xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, cs->send_to, cs->send_prop, cs->send_type, 8u, (uint32_t)n,
                         cs->send_buf + cs->send_at);
     cs->send_at += n;
     if (n == 0u) {
@@ -317,6 +329,8 @@ static bool x11_clip_is_text_target(const X11ClipState *cs, xcb_atom_t tgt) {
         || tgt == cs->atom_text_plain
         || tgt == XCB_ATOM_STRING;
 }
+
+static xcb_atom_t intern(xcb_connection_t *c, const char *name);
 
 static void x11_clip_handle_request(LinuxShell *s, X11ClipState *cs, const xcb_selection_request_event_t *sr) {
     if (!sr || sr->requestor == XCB_WINDOW_NONE) return;
@@ -347,6 +361,7 @@ static void x11_clip_handle_request(LinuxShell *s, X11ClipState *cs, const xcb_s
                         cs->send_buf = copy;
                         cs->send_len = cs->len;
                         cs->send_at = 0u;
+                        cs->send_type = cs->atom_png;
                         cs->send_to = sr->requestor;
                         cs->send_prop = prop;
                         uint32_t mask = XCB_EVENT_MASK_PROPERTY_CHANGE, total = (uint32_t)cs->len;
@@ -357,16 +372,38 @@ static void x11_clip_handle_request(LinuxShell *s, X11ClipState *cs, const xcb_s
                 }
             }
         } else if (sr->target == cs->atom_targets && cs->atom_targets != XCB_ATOM_NONE) {
-            xcb_atom_t cand[5] = {
+            xcb_atom_t cand[6] = {
                 cs->atom_targets, cs->atom_utf8, cs->atom_text_plain_utf8, cs->atom_text_plain, XCB_ATOM_STRING,
+                cs->html ? intern(s->xcb, "text/html") : XCB_ATOM_NONE,
             };
-            xcb_atom_t atoms[5];
+            xcb_atom_t atoms[6];
             uint32_t na = 0u;
-            for (uint32_t i = 0u; i < 5u; i++) {
+            for (uint32_t i = 0u; i < 6u; i++) {
                 if (cand[i] != XCB_ATOM_NONE) atoms[na++] = cand[i];
             }
             xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, sr->requestor, prop, XCB_ATOM_ATOM, 32u, na, atoms);
             notify.property = prop;
+        } else if (cs->html && sr->target == intern(s->xcb, "text/html") && sr->requestor != s->xwin) {
+            if (cs->html_len <= X11_SEND_CHUNK) {
+                xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, sr->requestor, prop, sr->target, 8u, (uint32_t)cs->html_len, cs->html);
+                notify.property = prop;
+            } else {
+                uint8_t *copy = malloc(cs->html_len);
+                if (copy) {
+                    memcpy(copy, cs->html, cs->html_len);
+                    free(cs->send_buf);
+                    cs->send_buf = copy;
+                    cs->send_len = cs->html_len;
+                    cs->send_at = 0u;
+                    cs->send_type = sr->target;
+                    cs->send_to = sr->requestor;
+                    cs->send_prop = prop;
+                    uint32_t mask = XCB_EVENT_MASK_PROPERTY_CHANGE, total = (uint32_t)cs->html_len;
+                    xcb_change_window_attributes(s->xcb, sr->requestor, XCB_CW_EVENT_MASK, &mask);
+                    xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, sr->requestor, prop, cs->atom_incr, 32u, 1u, &total);
+                    notify.property = prop;
+                }
+            }
         } else if (x11_clip_is_text_target(cs, sr->target) && cs->buf && cs->len > 0u) {
             uint64_t max_bytes = (uint64_t)xcb_get_maximum_request_length(s->xcb) * 4uLL;
             if (max_bytes > 1024uLL && (uint64_t)cs->len <= max_bytes - 1024uLL) {
@@ -1326,6 +1363,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 cs->owns_sel = false;
                 cs->has_local = false;
                 cs->is_image = false;
+                x11_clip_drop_html(cs);
                 free(cs->buf);
                 cs->buf = NULL;
                 cs->len = 0u;
@@ -1419,6 +1457,7 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *tex
     if (xcb_connection_has_error(s->xcb)) { shell_die(s); return 0uLL; }
     X11ClipState *cs = x11_clip_find(s);
     if (!cs) return 0uLL;
+    x11_clip_drop_html(cs);
     if (len == 0u) {
         ui_linux_scrub(cs->buf, cs->len);
         free(cs->buf);
@@ -1528,6 +1567,7 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_set_image(LinuxShell *s, const uint8_t 
     free(cs->buf);
     cs->buf = dup;
     cs->len = len;
+    x11_clip_drop_html(cs);
     cs->is_image = true;
     cs->has_local = false;
     x11_clip_clear_pend(cs);
@@ -1538,6 +1578,52 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_set_image(LinuxShell *s, const uint8_t 
     cs->owns_sel = (own != NULL && own->owner == s->xwin);
     free(own);
     return cs->owns_sel ? 1uLL : 0uLL;
+}
+
+/* Offers `html` beside the text this window has just put on the clipboard. */
+UI_LINUX_INTERNAL uint64_t x11_clipboard_set_html(LinuxShell *s, const uint8_t *html, size_t len) {
+    if (!s || !s->xcb || !s->xwin || !html || len == 0u || len > X11_HTML_MAX) return 0uLL;
+    X11ClipState *cs = x11_clip_find(s);
+    if (!cs || cs->atom_clipboard == XCB_ATOM_NONE) return 0uLL;
+    if (!cs->owns_sel || cs->is_image) {
+        /* a copy with no text of its own (a picture alone): take the clipboard for the HTML */
+        free(cs->buf);
+        cs->buf = NULL;
+        cs->len = 0u;
+        cs->is_image = false;
+        cs->has_local = false;
+        x11_clip_clear_pend(cs);
+        xcb_set_selection_owner(s->xcb, s->xwin, cs->atom_clipboard, XCB_CURRENT_TIME);
+        xcb_flush(s->xcb);
+        xcb_get_selection_owner_reply_t *own = xcb_get_selection_owner_reply(
+            s->xcb, xcb_get_selection_owner(s->xcb, cs->atom_clipboard), NULL);
+        cs->owns_sel = (own != NULL && own->owner == s->xwin);
+        free(own);
+        if (!cs->owns_sel) return 0uLL;
+    }
+    uint8_t *dup = malloc(len);
+    if (!dup) return 0uLL;
+    memcpy(dup, html, len);
+    x11_clip_drop_html(cs);
+    cs->html = dup;
+    cs->html_len = len;
+    return 1uLL;
+}
+
+/* The text/html on the clipboard, when its owner gives one. */
+UI_LINUX_INTERNAL uint8_t *x11_clipboard_html(LinuxShell *s, size_t *len) {
+    *len = 0u;
+    if (!s || !s->xcb || !s->xwin || xcb_connection_has_error(s->xcb)) return NULL;
+    X11ClipState *cs = x11_clip_find(s);
+    if (!cs || cs->reading) return NULL;
+    if (cs->owns_sel) {
+        uint8_t *own = (cs->html && cs->html_len > 0u) ? malloc(cs->html_len) : NULL;
+        if (own) { memcpy(own, cs->html, cs->html_len); *len = cs->html_len; }
+        return own;
+    }
+    if (cs->atom_clipboard == XCB_ATOM_NONE || cs->atom_prop == XCB_ATOM_NONE) return NULL;
+    xcb_atom_t targets[1] = { intern(s->xcb, "text/html") };
+    return x11_clip_convert(s, cs, targets, 1u, X11_HTML_MAX, 4u * X11_CLIP_TIMEOUT_NS, X11_BLOB_HARD_NS, len);
 }
 
 /* A picture another program put on the clipboard: image/png, else image/jpeg. */

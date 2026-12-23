@@ -1,0 +1,412 @@
+/// The HTML put on the clipboard (`clipboard.ts`, `exportRegion`): what other programs show,
+/// with the regions themselves inside for Quire.
+namespace quire.app
+
+pub fn html_escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+pub fn html_of_clip(body: str, c: Clip) -> str {
+    let json = clip_encode(c)
+    let b64 = std.enc.base64_str(std.bytes.of_str(json), std.enc.Base64.Standard)
+    "<meta charset=\"utf-8\"><div data-quire-clip=\"$b64\">$body</div>"
+}
+
+pub fn html_table_of(rows: Vec<Vec<str>>, header_row: bool, header_column: bool, align: Vec<str>) -> str {
+    let out = "<table style=\"border-collapse:collapse\">"
+    for r in 0..rows.len() {
+        out.push("<tr>")
+        for c in 0..rows[r].len() {
+            let tag: str = if (r == 0 && header_row) || (c == 0 && header_column) { "th" } else { "td" }
+            let style = "border:1px solid #999;padding:2px 6px"
+            let a: str = if c < align.len() { align[c].clone() } else { "" }
+            if a == "right" || a == "center" { style.push(";text-align:$a") }
+            let text = html_escape(rows[r][c]).replace("\n", "<br>")
+            out.push("<$tag style=\"$style\">$text</$tag>")
+        }
+        out.push("</tr>")
+    }
+    out.push("</table>")
+    out
+}
+
+fn html_hex(c: u8) -> u64 {
+    if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else if c >= 'A' && c <= 'F' { (c - 'A').to_u64() + 10 } else { 99 }
+}
+
+/// `#c00` as a browser writes it back in a style; "" for what is no hex colour.
+fn html_rgb(v: str) -> str {
+    if v.len() < 4 || v.byte(0) != '#' || !(v.len() == 4 || v.len() == 7) { return "" }
+    let step: u64 = if v.len() == 4 { 1 } else { 2 }
+    let out: Vec<str> = []
+    for k in 0..3u64 {
+        let hi = html_hex(v.byte(1 + k * step))
+        let lo = html_hex(v.byte(1 + k * step + step - 1))
+        if hi > 15 || lo > 15 { return "" }
+        out.push("${hi * 16 + lo}")
+    }
+    "rgb(${std.text.join(out, ", ")})"
+}
+
+fn html_number(v: str) -> bool {
+    if v == "" { return false }
+    for i in 0..v.len() { if !((v.byte(i) >= '0' && v.byte(i) <= '9') || v.byte(i) == '.') { return false } }
+    true
+}
+
+/// Rendered HTML made self-contained: size, font and colour become styles, math gets its
+/// namespace, links inside the document become plain text and the app's own attributes go.
+pub fn portable_html(html: str) -> str {
+    let out = ""
+    let anchors: Vec<bool> = []
+    for t in html_scan(html) {
+        if t.kind == 0u8 { out.push(t.name); continue }
+        if t.kind == 2u8 {
+            if t.name == "a" && anchors.len() > 0 {
+                let inner = anchors[anchors.len() - 1]
+                let _ = anchors.pop() catch { std.NotFound { .. } => false }
+                out.push(if inner { "</span>" } else { "</a>" })
+                continue
+            }
+            out.push("</${t.name}>")
+            continue
+        }
+        let name: str = t.name.clone()
+        if name == "a" {
+            let href = html_attr(t, "href")
+            anchors.push(href.starts_with("#"))
+            if href.starts_with("#") { out.push("<span>"); continue }
+        }
+        let style = ""
+        let size = html_attr(t, "size")
+        if html_number(size) { style.push("font-size: ${size}pt; ") }
+        let font = html_attr(t, "font").replace("\"", "").replace(";", "")
+        if font != "" { style.push("font-family: &quot;${html_escape(font)}&quot;; ") }
+        let colour = html_rgb(html_attr(t, "color"))
+        if colour != "" { style.push("color: $colour; ") }
+        out.push("<$name")
+        if name == "math" && html_attr(t, "xmlns") == "" { out.push(" xmlns=\"http://www.w3.org/1998/Math/MathML\"") }
+        let had = false
+        for a in t.attrs {
+            if a.0 == "class" || a.0 == "title" || a.0 == "size" || a.0 == "font" || a.0 == "color" || a.0.starts_with("data-") { continue }
+            if a.0 == "style" && style != "" { had = true; out.push(" style=\"${style}${a.1}\""); continue }
+            out.push(" ${a.0}=\"${a.1.replace("\"", "&quot;")}\"")
+        }
+        if style != "" && !had { out.push(" style=\"${style.trim_end()}\"") }
+        out.push(">")
+    }
+    out
+}
+
+/// A math region: its MathML, with the linear text for programs without MathML.
+pub fn html_math_paragraph(mathml: str, linear: str) -> str {
+    let with = if mathml.starts_with("<math") { "<math alttext=\"${html_escape(linear)}\"${mathml[5..]}" } else { mathml.clone() }
+    "<p>${portable_html(with)}</p>"
+}
+
+// MathML
+
+fn mml_row(s: str) -> str { "<mrow>$s</mrow>" }
+fn mml_op(s: str) -> str { "<mo>${html_escape(s)}</mo>" }
+
+fn mml_name(name: str, units: [str]) -> str {
+    for u in units { if u == name { return "<mi mathvariant=\"normal\">${html_escape(name)}</mi>" } }
+    let dot = name.find(".") ?? name.len()
+    if dot > 0 && dot + 1 < name.len() {
+        let stem: str = name[..dot].clone()
+        let sub: str = name[dot + 1..].clone()
+        return "<msub><mi>${html_escape(stem)}</mi><mi>${html_escape(sub)}</mi></msub>"
+    }
+    "<mi>${html_escape(name)}</mi>"
+}
+
+fn mml_bare(e: quire.ast.Expr, units: [str]) -> str {
+    match e {
+        .Paren(x) => mml(x, units)
+        _ => mml(e, units)
+    }
+}
+
+fn mml_list(args: [quire.ast.Expr], units: [str], sep: str) -> str {
+    let out = ""
+    for i in 0..args.len() {
+        if i > 0 { out.push(mml_op(sep)) }
+        out.push(mml(args[i], units))
+    }
+    out
+}
+
+fn mml_call(name: str, args: [quire.ast.Expr], units: [str]) -> str {
+    let n = args.len()
+    let a: Vec<str> = []
+    for x in args { a.push(mml_bare(x, units)) }
+    if name == "sqrt" && n == 1 { return "<msqrt>${a[0]}</msqrt>" }
+    if name == "root" && n == 2 { return "<mroot>${mml_row(a[0])}${mml_row(a[1])}</mroot>" }
+    if name == "abs" && n == 1 { return mml_row("${mml_op("|")}${a[0]}${mml_op("|")}") }
+    if (name == "sum" || name == "prod") && n == 4 {
+        let sign: str = if name == "sum" { "∑" } else { "∏" }
+        return mml_row("<munderover>${mml_op(sign)}${mml_row("${a[1]}${mml_op("=")}${a[2]}")}${mml_row(a[3])}</munderover>${mml_row(a[0])}")
+    }
+    if name == "int" && n == 4 { return mml_row("<msubsup>${mml_op("∫")}${mml_row(a[2])}${mml_row(a[3])}</msubsup>${mml_row(a[0])}<mi>d</mi>${a[1]}") }
+    if name == "diff" && n == 2 { return mml_row("<mfrac><mi>d</mi>${mml_row("<mi>d</mi>${a[1]}")}</mfrac>${mml_row(a[0])}") }
+    mml_row("${mml_name(name, units)}${mml_op("(")}${mml_list(args, units, ",")}${mml_op(")")}")
+}
+
+fn mml(e: quire.ast.Expr, units: [str]) -> str {
+    match e {
+        .Num(c) => "<mn>${html_escape(c)}</mn>"
+        .Ident(c) => mml_name(c, units)
+        .Const(c) => mml_name(c, units)
+        .Unit(c) => "<mi mathvariant=\"normal\">${html_escape(c)}</mi>"
+        .Str(c) => "<mtext>${html_escape(c)}</mtext>"
+        .Placeholder => "<mi>□</mi>"
+        .Paren(x) => mml_row("${mml_op("(")}${mml(x, units)}${mml_op(")")}")
+        .Unary { op, x } => {
+            let sign: str = match op { .Neg => "−", .Pos => "+", .PlusMinus => "±", .Not => "¬" }
+            mml_row("${mml_op(sign)}${mml(x, units)}")
+        }
+        .Factorial(x) => mml_row("${mml(x, units)}${mml_op("!")}")
+        .Binary { op, a, b } => match op {
+            .Div => "<mfrac>${mml_row(mml_bare(a, units))}${mml_row(mml_bare(b, units))}</mfrac>"
+            .Pow => "<msup>${mml_row(mml(a, units))}${mml_row(mml_bare(b, units))}</msup>"
+            .Juxt => mml_row("${mml(a, units)}<mo>&#x2062;</mo>${mml(b, units)}")
+            .Mul => mml_row("${mml(a, units)}${mml_op("⋅")}${mml(b, units)}")
+            .Add => mml_row("${mml(a, units)}${mml_op("+")}${mml(b, units)}")
+            .Sub => mml_row("${mml(a, units)}${mml_op("−")}${mml(b, units)}")
+            .PlusMinus => mml_row("${mml(a, units)}${mml_op("±")}${mml(b, units)}")
+            .Mod => mml_row("${mml(a, units)}${mml_op("mod")}${mml(b, units)}")
+            .And => mml_row("${mml(a, units)}${mml_op("∧")}${mml(b, units)}")
+            .Or => mml_row("${mml(a, units)}${mml_op("∨")}${mml(b, units)}")
+        }
+        .Compare { first, rest } => {
+            let out = mml(first, units)
+            for link in rest {
+                let sign: str = match link.op { .Eq => "=", .Ne => "≠", .Lt => "<", .Le => "≤", .Gt => ">", .Ge => "≥" }
+                out.push("${mml_op(sign)}${mml(link.x, units)}")
+            }
+            mml_row(out)
+        }
+        .Call { name, args } => mml_call(name, args, units)
+        .Index { base, at } => "<msub>${mml_row(mml(base, units))}${mml_row(mml_list(at, units, ","))}</msub>"
+        .Matrix(rows) => {
+            let body = ""
+            for r in rows {
+                body.push("<mtr>")
+                for x in r { body.push("<mtd>${mml(x, units)}</mtd>") }
+                body.push("</mtr>")
+            }
+            mml_row("${mml_op("[")}<mtable>$body</mtable>${mml_op("]")}")
+        }
+        .Range { from, to } => mml_row("${mml(from, units)}${mml_op("..")}${mml(to, units)}")
+        .Define { lhs, rhs, global } => {
+            let how: str = if global { "≡" } else { "≔" }
+            mml_row("${mml(lhs, units)}${mml_op(how)}${mml(rhs, units)}")
+        }
+    }
+}
+
+/// `input`, and `= result` when there is one, as a MathML element.
+pub fn html_mathml(input: quire.ast.Expr, result: Option<quire.ast.Expr>, units: [str]) -> str {
+    let body = mml(input, units)
+    if result is .Some(r) { body.push("${mml_op("=")}${mml(r, units)}") }
+    "<math><mrow>$body</mrow></math>"
+}
+
+fn html_math_text(source: str) -> str {
+    let read = try quire.ast.parse(source)
+    match move read {
+        .Ok(e) => portable_html(html_mathml(e, .None, []))
+        .Err(_) => "<code>${html_escape(source)}</code>"
+    }
+}
+
+// Djot
+
+fn html_attrs(a: quire.doc.djot.Attrs) -> str {
+    let out = ""
+    if a.size != "" { out.push(" size=\"${html_escape(a.size)}\"") }
+    if a.font != "" { out.push(" font=\"${html_escape(a.font)}\"") }
+    if a.color != "" { out.push(" color=\"${html_escape(a.color)}\"") }
+    let under = false
+    let centre = false
+    let right = false
+    for c in a.classes {
+        if c == "underline" { under = true }
+        if c == "center" { centre = true }
+        if c == "right" { right = true }
+    }
+    let style = if under { "text-decoration: underline;" } else if centre { "text-align: center;" } else if right { "text-align: right;" } else { "" }
+    if style != "" { out.push(" style=\"$style\"") }
+    out
+}
+
+fn html_link_ok(url: str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:") || url.starts_with("#")
+}
+
+fn html_inlines(list: Vec<quire.doc.djot.Inline>) -> str {
+    let out = ""
+    for i in list {
+        match i {
+            .Text(t) => out.push(html_escape(t))
+            .Smart(t) => out.push(html_escape(t))
+            .Softbreak => out.push("\n")
+            .Hardbreak => out.push("<br>")
+            .Emph(c) => out.push("<em>${html_inlines(c)}</em>")
+            .Strong(c) => out.push("<strong>${html_inlines(c)}</strong>")
+            .Sup(c) => out.push("<sup>${html_inlines(c)}</sup>")
+            .Sub(c) => out.push("<sub>${html_inlines(c)}</sub>")
+            .Delete(c) => out.push("<del>${html_inlines(c)}</del>")
+            .Insert(c) => out.push("<ins>${html_inlines(c)}</ins>")
+            .Mark(c) => out.push("<mark>${html_inlines(c)}</mark>")
+            .Code(t) => out.push("<code>${html_escape(t)}</code>")
+            .Math { tex, display: _ } => out.push(html_math_text(tex))
+            .Field(t) => out.push(html_escape(t))
+            .Link { url, email, children, attrs: _ } => {
+                let to: str = if email { "mailto:$url" } else { url.clone() }
+                if html_link_ok(to) { out.push("<a href=\"${html_escape(to)}\">${html_inlines(children)}</a>") }
+                else { out.push(html_inlines(children)) }
+            }
+            .Image { url: _, alt } => out.push(html_inlines(alt))
+            .Span { attrs, children } => out.push("<span${html_attrs(attrs)}>${html_inlines(children)}</span>")
+            .FootnoteRef(t) => out.push("<sup>${html_escape(t)}</sup>")
+        }
+    }
+    out
+}
+
+fn html_blocks(list: Vec<quire.doc.djot.Block>, depth: u64) -> str {
+    let out = ""
+    if depth > 32 { return out }
+    for b in list {
+        match b {
+            .Para { inlines, attrs } => out.push("<p${html_attrs(attrs)}>${html_inlines(inlines)}</p>")
+            .Heading { level, inlines, attrs } => out.push("<h$level${html_attrs(attrs)}>${html_inlines(inlines)}</h$level>")
+            .Items(l) => {
+                let tag: str = if l.ordered { "ol" } else { "ul" }
+                out.push("<$tag>")
+                for it in l.items { out.push("<li>${html_blocks(it.blocks, depth + 1)}</li>") }
+                out.push("</$tag>")
+            }
+            .Quote(inner) => out.push("<blockquote>${html_blocks(inner, depth + 1)}</blockquote>")
+            .CodeBlock(t) => out.push("<pre><code>${html_escape(t)}</code></pre>")
+            .Table { rows, caption: _ } => {
+                out.push("<table>")
+                for r in rows {
+                    out.push("<tr>")
+                    for c in r.cells {
+                        let tag: str = if r.head { "th" } else { "td" }
+                        out.push("<$tag>${html_inlines(c.inlines)}</$tag>")
+                    }
+                    out.push("</tr>")
+                }
+                out.push("</table>")
+            }
+            .Div { attrs, blocks } => out.push("<div${html_attrs(attrs)}>${html_blocks(blocks, depth + 1)}</div>")
+            .Rule => out.push("<hr>")
+        }
+    }
+    out
+}
+
+pub fn html_of_djot(text: str) -> str { portable_html(html_blocks(quire.doc.djot.parse(text), 0)) }
+
+// Regions
+
+fn html_lines_of(j: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    clip_strings(j, key, mut out)
+    out
+}
+
+/// One region for other programs (`exportRegion`).
+pub fn html_of_region(s: State, r: quire.doc.Region) -> str {
+    let at = s.item_index(r.id)
+    if r.kind == "math" {
+        let line = line_source(r)
+        if at is .Some(i) && s.items[i].input is .Some(input) {
+            let result: Option<quire.ast.Expr> = if s.items[i].error == "" { s.items[i].result.clone() } else { .None }
+            return html_math_paragraph(html_mathml(input, result, s.items[i].units), line)
+        }
+        return "<p>${html_escape(line)}</p>"
+    }
+    if r.kind == "text" { return html_of_djot(member_str(r.json, "text")) }
+    if r.kind == "choice" {
+        let picked = member_str(r.json, "value")
+        return "<p><i>${html_escape(member_str(r.json, "name"))}</i> ≔ ${html_escape(if picked == "" { "?" } else { picked })}</p>"
+    }
+    if r.kind == "solve" {
+        let out = ""
+        for g in html_lines_of(r.json, "guesses") { out.push("<p>${html_math_text(g)}</p>") }
+        out.push("<p><b>Given</b></p>")
+        for g in html_lines_of(r.json, "given") { out.push("<p>${html_math_text(g)}</p>") }
+        let find = member_str(r.json, "find")
+        let shown: Option<quire.ast.Expr> = if member_str(r.json, "show") == "value" { if at is .Some(i) { s.items[i].result.clone() } else { .None } } else { .None }
+        let read = try quire.ast.parse(find)
+        match move read {
+            .Ok(e) => out.push("<p>${portable_html(html_mathml(e, shown, []))}</p>")
+            .Err(_) => out.push("<p>${html_escape(find)}</p>")
+        }
+        return out
+    }
+    let caption = ""
+    let above = false
+    if r.json.get_view("caption") is .Some(c) {
+        let cap: std.json.Value = c.to_owned()
+        let text = member_str(cap, "text")
+        if text != "" { caption = "<p><i>${html_escape(text)}</i></p>" }
+        above = member_str(cap, "position") == "above"
+    }
+    if r.kind == "image" {
+        let img = ""
+        let src = member_str(r.json, "src")
+        for a in s.act.clip_assets {
+            if a.src != src { continue }
+            let mime = "application/octet-stream"
+            for t in CLIP_TYPES { if src.ends_with(".${t.0}") { mime = t.1.clone() } }
+            let w: u64 = 200
+            let h: u64 = 150
+            if r.json.get_view("size") is .Some(z) && z.at_view(0) is .Some(x) && z.at_view(1) is .Some(y) {
+                w = (x.as_f64() ?? 200.0).to_u64()
+                h = (y.as_f64() ?? 150.0).to_u64()
+            }
+            img = "<p><img src=\"data:$mime;base64,${std.enc.base64_str(a.bytes.view_of(), std.enc.Base64.Standard)}\" width=\"$w\" height=\"$h\" alt=\"\"></p>"
+        }
+        return if above { "$caption$img" } else { "$img$caption" }
+    }
+    if r.kind == "area" {
+        let title = member_str(r.json, "title")
+        let out = if title == "" { "" } else { "<p><b>${html_escape(title)}</b></p>" }
+        // as they read on the page: from the top, then from the left
+        let left: Vec<u64> = []
+        for i in 0..r.regions.len() { left.push(i) }
+        while left.len() > 0 {
+            let best: u64 = 0
+            for k in 1..left.len() {
+                let p = left[k]
+                let q = left[best]
+                if r.regions[p].y < r.regions[q].y || (r.regions[p].y == r.regions[q].y && r.regions[p].x < r.regions[q].x) { best = k }
+            }
+            out.push(html_of_region(s, r.regions[left[best]]))
+            let rest: Vec<u64> = []
+            for k in 0..left.len() { if k != best { rest.push(left[k]) } }
+            left = move rest
+        }
+        return out
+    }
+    if r.kind == "table" {
+        let rows = if at is .Some(i) && s.items[i].rows.len() > 0 { s.items[i].rows.clone() } else { table_rows(r.json) }
+        let header: std.json.Value = if r.json.get_view("header") is .Some(h) { h.to_owned() } else { json_of("{}") }
+        let align: Vec<str> = []
+        if r.json.get_view("columns") is .Some(cols) {
+            for i in 0..cols.len() {
+                if cols.at_view(i) is .Some(one) { align.push(member_str(one.to_owned(), "align")) }
+            }
+        }
+        let row = if header.get_view("row") is .Some(v) { v.as_bool() ?? false } else { false }
+        let column = if header.get_view("column") is .Some(v) { v.as_bool() ?? false } else { false }
+        let table = html_table_of(rows, row, column, align)
+        return if member_str(if r.json.get_view("caption") is .Some(c) { c.to_owned() } else { json_of("{}") }, "position") == "below" { "$table$caption" } else { "$caption$table" }
+    }
+    caption
+}

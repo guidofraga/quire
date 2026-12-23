@@ -308,6 +308,8 @@ pub fn tree_update(mut s: State, move msg: TreeMsg, mut cmds: ui.Cmds<Msg>) need
         }
         .Open(rel) => open_note(mut s, rel)
         .Rename(rel) => {
+            // asked for from the title, the tree may be hidden
+            s.outline = true
             s.panel.note_menu = rel.clone()
             // the field takes the keyboard with the name selected: typing replaces it
             s.panel.tm.name.set(last_name(rel))

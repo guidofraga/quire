@@ -1,10 +1,10 @@
 richtext	%j comes back byte for byte	ok	a text opened and closed is stored byte for byte, every example of the original	
 richtext	%j is rewritten as Djot that reads the same	na		there is no HTML-to-Djot writer: the source is edited in place and never regenerated
-richtext	keeps what it can't edit as uneditable blocks	differs		a text holding a table, code, footnote or image opens whole as Djot source, not as shown with that block locked
-richtext	rewrites only that block	ok	typing in the whole document changes only what was typed	the text has a table so it is edited as source; unlike the original, the double blank line after the paragraph is kept
-richtext	keeps the link when typing inside it	ok	typing in the whole document changes only what was typed	edited as source; the double blank line is kept
+richtext	keeps what it can't edit as uneditable blocks	fixed	tables, code, footnotes and pictures are locked, the rest is edited ;; typing beside a locked block stores it byte for byte ;; e2e:locked-text	a table, code, footnote or picture block is shown and locked; it cannot be deleted or moved either; what else the original locks (task lists, divs, rules, comments) is edited in place without loss; a text of locked blocks only opens as source
+richtext	rewrites only that block	ok	typing in the whole document changes only what was typed	unlike the original, the double blank line after the paragraph is kept
+richtext	keeps the link when typing inside it	ok	typing in the whole document changes only what was typed	the double blank line is kept
 richtext	writes a block typed in and undone as it was	ok	typing in the whole document changes only what was typed	
-richtext	keeps a table that is moved	differs		no block can be moved by the editor; in the source editor the user moves the lines
+richtext	keeps a table that is moved	differs		no block can be moved by the editor: a table in a text is locked where it is
 richtext	finds the whole link around the caret	fixed	the whole link around the caret is found	
 richtext	changes and removes a link	fixed	a link is changed and removed ;; e2e:texts-link-field	an emptied address in the link box removes the link
 richtext	links the selection	fixed	the selection is linked, marks inside the link ;; e2e:texts-link-field	
@@ -30,9 +30,9 @@ text	rejects everything else	ok	what counts as a comparison
 text	a comparison without = passes or fails by what the engine says	ok	a comparison passes or fails as the engine says, with or without =	
 text	a comparison with = still reads its shown result	ok	a comparison passes or fails as the engine says, with or without =	
 text	a line the engine reports no verdict for is no check	ok	a comparison passes or fails as the engine says, with or without =	
-text	finds the dotted name around the caret	differs		typing in a math line does not highlight the name under the caret
-text	ignores numbers, operators and unit marks	differs		typing in a math line does not highlight the name under the caret
-text	reads non-Latin names	differs		typing in a math line does not highlight the name under the caret
+text	finds the dotted name around the caret	fixed	parity maths: the dotted name around the caret is found ;; parity maths: the name under the caret is framed where it is defined and used	the lines that define or use the name are framed; the name itself is not tinted inside the formulas as the original also does
+text	ignores numbers, operators and unit marks	fixed	parity maths: numbers, operators and unit marks are no name	the lines that define or use the name are framed; the name itself is not tinted inside the formulas as the original also does
+text	reads non-Latin names	fixed	parity maths: non-Latin names are read	the lines that define or use the name are framed; the name itself is not tinted inside the formulas as the original also does
 text	groups from five digits on	ok	digit groups from five digits on	
 text	drops unit marks and writes powers and products	ok	pretty values drop unit marks and write powers and products	
 text	writes compound units with a dot, as unit lists and plots do	ok	compound units are written with a dot, a number and its unit side by side	

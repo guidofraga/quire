@@ -237,7 +237,8 @@ class Session:
         w, h = min(g.width, 1600), min(g.height, 1000)
         data = self.pixels()
         rows = {}
-        for y in range(top, h):
+        # the foot of the window is where the short notices show (toast.blood)
+        for y in range(top, h - 65 if h > 400 else h):
             line = data[y * w * 4:(y + 1) * w * 4]
             xs = [x for x in range(0, w) if line[4 * x] < 110 and line[4 * x + 1] < 110 and line[4 * x + 2] < 110]
             if xs:

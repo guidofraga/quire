@@ -1,0 +1,431 @@
+/// Headers and footers edited on the page (`HeaderFooterBand.tsx`): a double click on a margin
+/// opens its three slots with a toolbar beside them; the whole session is one undo step, with an
+/// undo of its own while it lasts. The file keeps the `{page}` text of the format.
+namespace quire.app
+
+@derive(Copy, Eq) pub enum HfTool { Size(bool), Bold, Rule, Colour, FirstPage, OddEven }
+
+@derive(Eq) pub enum HfMsg {
+    Open { header: bool, page: u64 }
+    Type { slot: u64, text: str }
+    Field(str)
+    Tool(HfTool)
+    Undo
+    Redo
+    Done
+    /// A slot shown as chips was clicked.
+    Pick(u64)
+}
+
+/// Undo inside one session: snapshots of the band, typing in one slot joined.
+pub struct SlotHistory {
+    past: Vec<str> = []
+    future: Vec<str> = []
+    last: u64 = 0
+    last_slot: u64 = 3
+}
+
+/// Call before a change; typing in the same slot within a second joins the previous step.
+pub fn SlotHistory.before(mut h: SlotHistory, state: str, slot: u64, typing: bool, now_ms: u64) {
+    let joins = typing && slot == h.last_slot && h.last > 0 && now_ms < h.last + 1000 && h.past.len() > 0
+    if !joins { h.past.push(state.clone()) }
+    h.future.clear()
+    h.last = if typing { now_ms } else { 0 }
+    h.last_slot = slot
+}
+
+pub fn SlotHistory.undo(mut h: SlotHistory, state: str) -> Option<str> {
+    if h.past.len() == 0 { return .None }
+    let last = try h.past.pop()
+    let .Ok(prev) = move last else { return .None }
+    h.future.push(state.clone())
+    h.last = 0
+    .Some(prev)
+}
+
+pub fn SlotHistory.redo(mut h: SlotHistory, state: str) -> Option<str> {
+    if h.future.len() == 0 { return .None }
+    let last = try h.future.pop()
+    let .Ok(next) = move last else { return .None }
+    h.past.push(state.clone())
+    h.last = 0
+    .Some(next)
+}
+
+/// The open editor: which band, on which sheet (from 0), and the slot typed in last.
+pub struct HfEdit {
+    header: bool
+    page: u64
+    /// 3 until one is typed in or picked: a field then goes to the left one.
+    slot: u64 = 3
+    history: SlotHistory = SlotHistory {}
+}
+
+const HF_SLOTS: [str; 3] = ["left", "center", "right"]
+const HF_FIELDS: [str; 9] = ["page", "pages", "date", "time", "file", "title", "author", "company", "section"]
+const HF_COLOURS: [str; 7] = ["", "#1b1d22", "#555b65", "#a9a9a9", "#1d5fa8", "#b42318", "#1a7f37"]
+const HF_SIZES: [f64; 8] = [6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 14.0]
+
+/// A piece of a slot: text, or a field by its name.
+pub struct HfToken { field: bool, text: str }
+
+/// A slot's stored string as text and the fields it knows; other braces stay text.
+pub fn hf_tokens(text: str) -> Vec<HfToken> {
+    let out: Vec<HfToken> = []
+    let plain: str = ""
+    let first = true
+    for piece in text.split("{") {
+        if first {
+            plain.push(piece)
+            first = false
+            continue
+        }
+        let name = ""
+        for key in HF_FIELDS {
+            if piece.starts_with("$key}") { name = key.clone() }
+        }
+        if name == "" {
+            plain.push("{")
+            plain.push(piece)
+        } else {
+            if plain != "" { out.push(HfToken { field: false, text: plain.clone() }) }
+            plain = piece[name.len() + 1..].clone()
+            out.push(HfToken { field: true, text: name.clone() })
+        }
+    }
+    if plain != "" { out.push(HfToken { field: false, text: plain.clone() }) }
+    out
+}
+
+/// The tokens back as the text in the file.
+pub fn hf_text(tokens: Vec<HfToken>) -> str {
+    let out: str = ""
+    for t in tokens {
+        if t.field { out.push("{${t.text}}") } else { out.push(t.text) }
+    }
+    out
+}
+
+/// A slot is one line with ordinary spaces.
+pub fn hf_one_line(text: str) -> str { text.replace("\n", " ").replace("\r", "").replace("\u{a0}", " ") }
+
+fn hf_has_field(text: str) -> bool {
+    for t in hf_tokens(text) { if t.field { return true } }
+    false
+}
+
+fn hf_object(j: std.json.Value, key: str) -> std.json.Value {
+    if j.get_view(key) is .Some(v) { return v.to_owned() }
+    json_of("{}")
+}
+
+fn hf_empty(o: std.json.Value) -> bool { o.encode() == "{}" }
+
+fn hf_name(header: bool) -> str { if header { "header" } else { "footer" } }
+
+/// What an edit on sheet `k` changes: the even pages' own content, or the band's slots.
+fn hf_on_even(band: std.json.Value, k: u64, start: u64) -> bool {
+    band.get_view("even").is_some() && quire.pdf.even_page(k, start)
+}
+
+/// The document with `band` as `page.header` or `page.footer`; what is left empty is dropped.
+fn hf_put_band(doc: std.json.Value, header: bool, band: std.json.Value) -> std.json.Value {
+    let page = hf_object(doc, "page")
+    let next = if hf_empty(band) { without_member(page, hf_name(header)) } else { with_member(page, hf_name(header), band) }
+    with_member(doc, "page", next)
+}
+
+/// Slot `slot` of the content sheet `k` edits, as `value`.
+pub fn hf_write(doc: std.json.Value, header: bool, k: u64, slot: str, value: str) -> std.json.Value {
+    let page = hf_object(doc, "page")
+    let band = hf_object(page, hf_name(header))
+    let even = hf_on_even(band, k, quire.pdf.start_number(page))
+    let content = if even { hf_object(band, "even") } else { band.clone() }
+    let next = if value == "" { without_member(content, slot) } else { with_member(content, slot, json_str(value)) }
+    hf_put_band(doc, header, if even { with_member(band, "even", next) } else { next })
+}
+
+/// What the slot holds now.
+pub fn hf_read(doc: std.json.Value, header: bool, k: u64, slot: str) -> str {
+    let page = hf_object(doc, "page")
+    let band = hf_object(page, hf_name(header))
+    let content = if hf_on_even(band, k, quire.pdf.start_number(page)) { hf_object(band, "even") } else { band }
+    member_str(content, slot).clone()
+}
+
+/// The toolbar's changes.
+pub fn hf_tool(doc: std.json.Value, header: bool, tool: HfTool) -> std.json.Value {
+    let page = hf_object(doc, "page")
+    let band = hf_object(page, hf_name(header))
+    match tool {
+        .Size(up) => {
+            let now = quire.pdf.number_of(band, "size") ?? 8.0
+            let at: u64 = 0
+            for i in 0u64..8u64 { if HF_SIZES[i] <= now { at = i } }
+            let next = if up { std.num.min<u64>(at + 1, 7) } else if at == 0 { 0u64 } else { at - 1 }
+            let size = HF_SIZES[next]
+            hf_put_band(doc, header, if size == 8.0 { without_member(band, "size") } else { with_member(band, "size", json_of("${size.to_u64()}")) })
+        },
+        .Bold => hf_put_band(doc, header, if quire.pdf.flag_of(band, "bold", false) { without_member(band, "bold") } else { with_member(band, "bold", json_of("true")) }),
+        .Rule => hf_put_band(doc, header, if band.get_view("rule").is_some() { without_member(band, "rule") } else { with_member(band, "rule", json_of("{}")) }),
+        .Colour => {
+            let now = member_str(band, "color")
+            let at: u64 = 0
+            for i in 0u64..7u64 { if HF_COLOURS[i] == now { at = i } }
+            let next = HF_COLOURS[(at + 1) % 7]
+            hf_put_band(doc, header, if next == "" { without_member(band, "color") } else { with_member(band, "color", json_str(next)) })
+        },
+        .FirstPage => {
+            let first = hf_object(page, "firstPage")
+            let differs = !quire.pdf.flag_of(first, hf_name(header), true)
+            let next = if differs { without_member(first, hf_name(header)) } else { with_member(first, hf_name(header), json_of("false")) }
+            with_member(doc, "page", if hf_empty(next) { without_member(page, "firstPage") } else { with_member(page, "firstPage", next) })
+        },
+        .OddEven => hf_put_band(doc, header, if band.get_view("even").is_some() { without_member(band, "even") } else { with_member(band, "even", dlg_mirrored(band.clone())) }),
+    }
+}
+
+/// Which pages an edit on sheet `k` reaches, in words.
+pub fn scope_label(k: u64, first_blank: bool, odd_even: bool, start: u64) -> str {
+    if k == 0 && first_blank { return "First page" }
+    let but: str = if first_blank { " but the first" } else { "" }
+    if !odd_even { return "All pages$but" }
+    let even = quire.pdf.even_page(k, start)
+    let kind: str = if even { "Even" } else { "Odd" }
+    let tail: str = if quire.pdf.even_page(0, start) == even { but } else { "" }
+    "$kind pages$tail"
+}
+
+fn hf_band_json(s: State, header: bool) -> str {
+    let page = hf_object(s.doc.json, "page")
+    // the band and its first-page flag, which the toolbar changes too
+    let out = with_member(json_of("{}"), "band", hf_object(page, hf_name(header)))
+    with_member(out, "first", hf_object(page, "firstPage")).encode()
+}
+
+fn hf_restore(mut s: State, header: bool, saved: str) {
+    let kept = json_of(saved)
+    let doc = hf_put_band(s.doc.json, header, hf_object(kept, "band"))
+    let page = hf_object(doc, "page")
+    let first = hf_object(kept, "first")
+    s.doc.json = with_member(doc, "page", if hf_empty(first) { without_member(page, "firstPage") } else { with_member(page, "firstPage", first) })
+}
+
+fn hf_change(mut s: State, next: std.json.Value, slot: u64, typing: bool, now_ms: u64) {
+    let .Some(ed) = s.hf else { return }
+    let header = ed.header
+    let first = ed.history.past.len() == 0 && ed.history.future.len() == 0
+    let before = hf_band_json(s, header)
+    let old = s.doc.json.clone()
+    s.doc.json = next.clone()
+    if hf_band_json(s, header) == before { return }
+    if first {
+        s.doc.json = old.clone()
+        s.checkpoint()
+        s.doc.json = next.clone()
+    }
+    let taken = std.mem.replace(mut s.hf, .None)
+    if move taken is .Some(open) {
+        open.history.before(before, slot, typing, now_ms)
+        open.slot = slot
+        s.hf = .Some(move open)
+    }
+    s.dirty = true
+    s.rev += 1
+}
+
+/// Ends the session: what was typed stays, as one undo step.
+pub fn State.end_hf(mut s: State) {
+    if s.hf.is_none() { return }
+    s.hf = .None
+    s.refresh()
+}
+
+pub fn State.hf_message(mut s: State, m: HfMsg, now_ms: u64) {
+    match m {
+        .Open { header, page } => {
+            s.commit()
+            s.selected = ""
+            s.end_hf()
+            s.hf = .Some(HfEdit { header, page })
+        },
+        .Type { slot, text } => {
+            let .Some(ed) = s.hf else { return }
+            let next = hf_write(s.doc.json, ed.header, ed.page, HF_SLOTS[std.num.min<u64>(slot, 2)], hf_one_line(text))
+            hf_change(mut s, next, slot, true, now_ms)
+        },
+        .Field(key) => {
+            let .Some(ed) = s.hf else { return }
+            let slot = if ed.slot > 2 { 0u64 } else { ed.slot }
+            let at = HF_SLOTS[slot]
+            let next = hf_write(s.doc.json, ed.header, ed.page, at, "${hf_read(s.doc.json, ed.header, ed.page, at)}{$key}")
+            hf_change(mut s, next, slot, false, now_ms)
+        },
+        .Tool(tool) => {
+            let .Some(ed) = s.hf else { return }
+            hf_change(mut s, hf_tool(s.doc.json, ed.header, tool), ed.slot, false, now_ms)
+        },
+        .Undo => {
+            let .Some(ed) = s.hf else { return }
+            let header = ed.header
+            let now = hf_band_json(s, header)
+            let back: Option<str> = .None
+            let taken = std.mem.replace(mut s.hf, .None)
+            if move taken is .Some(open) {
+                back = open.history.undo(now)
+                s.hf = .Some(move open)
+            }
+            if back is .Some(saved) {
+                hf_restore(mut s, header, saved)
+                s.rev += 1
+            } else {
+                // nothing left in the session: it ends, and undo goes on
+                s.end_hf()
+                s.undo_step()
+            }
+        },
+        .Redo => {
+            let .Some(ed) = s.hf else { return }
+            let header = ed.header
+            let now = hf_band_json(s, header)
+            let on: Option<str> = .None
+            let taken = std.mem.replace(mut s.hf, .None)
+            if move taken is .Some(open) {
+                on = open.history.redo(now)
+                s.hf = .Some(move open)
+            }
+            if on is .Some(saved) {
+                hf_restore(mut s, header, saved)
+                s.rev += 1
+            }
+        },
+        .Done => s.end_hf(),
+        .Pick(slot) => {
+            let taken = std.mem.replace(mut s.hf, .None)
+            if move taken is .Some(open) {
+                open.slot = std.num.min<u64>(slot, 2)
+                s.hf = .Some(move open)
+            }
+        },
+    }
+}
+
+fn hf_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: HfMsg) {
+    let style = v.style(ui.Style {
+        color: .Some(rgb(0x1b1d22)), bg: .Some(if on { rgb(0xdbe7fb) } else { rgb(0xf3f4f6) }), hover_bg: .Some(rgb(0xe3e6eb)), radius: 5.0
+        pad: ui.Insets.xy(7.0, 3.0), font: ui.Font.sized(12.0, 0)
+    })
+    v.button_styled(key, label, style, .Hf(msg))
+}
+
+/// The margins of sheet `page`: a double click opens the band; the open one has its fields and
+/// toolbar.
+pub fn hf_sheet(s: State, mut v: ui.View<Msg>, page: u64) {
+    if s.canvas { return }
+    hf_margin(s, mut v, page, true)
+    hf_margin(s, mut v, page, false)
+}
+
+/// The focus id of slot `i` of the open band.
+pub fn hf_slot_id(s: State, i: u64) -> ui.Id {
+    let .Some(e) = s.hf else { return ui.Id.none() }
+    let key = (if e.header { 5000000u64 } else { 6000000u64 }) + e.page + 100000
+    let at = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet")
+    let name: str = if i == 0 { "s0" } else if i == 1 { "s1" } else { "s2" }
+    at.index(key).child("band-slots").child(name).child(HF_SLOTS[std.num.min<u64>(i, 2)])
+}
+
+/// The open band, drawn over the page's regions.
+pub fn hf_open(s: State, mut v: ui.View<Msg>) {
+    if s.hf is .Some(e) && !s.canvas { hf_editor(s, mut v, e.page, e.header) }
+}
+
+fn hf_margin(s: State, mut v: ui.View<Msg>, page: u64, header: bool) {
+    let g = s.geom
+    let top = page.to_f64() * (g.h + SHEET_GAP)
+    let room = if header { g.top } else { g.bottom }
+    let at = if header { top } else { top + g.h - g.bottom }
+    let key = (if header { 5000000u64 } else { 6000000u64 }) + page
+    if !(s.hf is .Some(e) && e.header == header && e.page == page) {
+        v.col_ix(key, ui.Box { w: .Hug, pad: inset((g.left * s.zoom).to_f32(), (at * s.zoom).to_f32()) }) { mut v =>
+            v.rect("band-area", ui.Box { w: .Fixed(((g.w - g.left - g.right) * s.zoom).to_f32()), h: .Fixed((room * s.zoom).to_f32()) })
+            v.on_input({ move ev =>
+                if ev.kind is .Down { button: _, clicks } && clicks >= 2 { ui.Reply.Send(Msg.Hf(.Open { header, page })) } else { ui.Reply.Pass }
+            })
+        }
+    }
+}
+
+fn hf_editor(s: State, mut v: ui.View<Msg>, page: u64, header: bool) {
+    let g = s.geom
+    let top = page.to_f64() * (g.h + SHEET_GAP)
+    let room = if header { g.top } else { g.bottom }
+    let at = if header { top } else { top + g.h - g.bottom }
+    let key = (if header { 5000000u64 } else { 6000000u64 }) + page
+    let width = (g.w - g.left - g.right) * s.zoom
+    let third = (width / 3.0 - 4.0).to_f32()
+    let row = (at + std.f64.max((room - 24.0) / 2.0, 0.0)) * s.zoom
+    v.col_ix(key + 100000, ui.Box { w: .Hug, pad: inset((g.left * s.zoom).to_f32(), row.to_f32()) }) { mut v =>
+        v.row("band-slots", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+            for i in 0u64..3u64 {
+                let style = v.style(ui.Style { color: .Some(rgb(0x1b1d22)), bg: .Some(rgb(0xffffff)), border: .Some(rgb(0x9db4e0)), border_w: 1.0, radius: 4.0, pad: ui.Insets.xy(5.0, 2.0), font: ui.Font.sized(12.0, 0) })
+                let name = hf_band_name(s, header)
+                let slot = quire.i18n.t(s.dlg.lang, "header.slotName.${HF_SLOTS[i]}")
+                let value = hf_read(s.doc.json, header, page, HF_SLOTS[i])
+                let active = if s.hf is .Some(e) { e.slot == i } else { false }
+                v.stack("s${i}", ui.Box { w: .Fixed(third), h: .Fixed(24.0) }) { mut v =>
+                    v.field(HF_SLOTS[i], "$name $slot", value.clone(), ui.FieldSpec { style, w: .Fixed(third), h: .Fixed(24.0) }) { move t => Msg.Hf(.Type { slot: i, text: move t }) }
+                    if !active && hf_has_field(value) { hf_chips(s, mut v, i, value.clone(), third) }
+                }
+            }
+        }
+    }
+    let under = if header { (at + room) * s.zoom } else { at * s.zoom - 56.0 }
+    let pageset = hf_object(s.doc.json, "page")
+    let band = hf_object(pageset, hf_name(header))
+    let first_blank = !quire.pdf.flag_of(hf_object(pageset, "firstPage"), hf_name(header), true)
+    let odd_even = band.get_view("even").is_some()
+    v.col_ix(key + 200000, ui.Box { w: .Hug, pad: inset((g.left * s.zoom).to_f32(), under.to_f32()) }) { mut v =>
+        let panel = v.style(ui.Style { bg: .Some(rgb(0xffffff)), border: .Some(rgb(0xc9ced8)), border_w: 1.0, radius: 7.0 })
+        v.col("band-tools", ui.Box { w: .Hug, gap: 3.0, pad: ui.Insets.all(4.0), style: panel }) { mut v =>
+            v.row("fields", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                let scope = scope_label(page, first_blank, odd_even, quire.pdf.start_number(pageset))
+                text_in(mut v, "scope", "${hf_band_name(s, header)} · $scope", 12.0, 2, rgb(0x1b1d22))
+                for key in HF_FIELDS { hf_button(mut v, "f-$key", quire.i18n.t(s.dlg.lang, "field.$key"), false, .Field(key.clone())) }
+            }
+            v.row("tools", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                hf_button(mut v, "smaller", "A−", false, .Tool(.Size(false)))
+                hf_button(mut v, "larger", "A+", false, .Tool(.Size(true)))
+                hf_button(mut v, "bold", quire.i18n.t(s.dlg.lang, "header.bold"), quire.pdf.flag_of(band, "bold", false), .Tool(.Bold))
+                hf_button(mut v, "rule", quire.i18n.t(s.dlg.lang, "header.line.${hf_name(header)}"), band.get_view("rule").is_some(), .Tool(.Rule))
+                hf_button(mut v, "colour", quire.i18n.t(s.dlg.lang, "header.bandColour.${hf_name(header)}"), false, .Tool(.Colour))
+                hf_button(mut v, "first", quire.i18n.t(s.dlg.lang, "header.differentFirst"), first_blank, .Tool(.FirstPage))
+                hf_button(mut v, "oddeven", quire.i18n.t(s.dlg.lang, "header.differentOddEven"), odd_even, .Tool(.OddEven))
+                hf_button(mut v, "done", quire.i18n.t(s.dlg.lang, "header.done"), false, .Done)
+            }
+        }
+    }
+}
+
+/// The slot's fields as chips named in words, over its box until it is clicked.
+fn hf_chips(s: State, mut v: ui.View<Msg>, i: u64, value: str, width: f32) {
+    let back = v.style(ui.Style { bg: .Some(rgb(0xffffff)), border: .Some(rgb(0x9db4e0)), border_w: 1.0, radius: 4.0 })
+    v.button_box("pick", value.clone(), .Fixed(width), .Fixed(24.0), v.style(ui.Style { color: .Some(rgb(0xffffff)), bg: .Some(rgb(0xffffff)), font: ui.Font.sized(1.0, 0) }), .Hf(.Pick(i)))
+    v.row("chips", ui.Box { w: .Fixed(width), h: .Fixed(24.0), gap: 1.0, align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: back }) { mut v =>
+        v.decorative()
+        let n: u64 = 0
+        for t in hf_tokens(value) {
+            if t.field {
+                let chip = v.style(ui.Style { bg: .Some(rgb(0xdbe7fb)), radius: 4.0, pad: ui.Insets.xy(4.0, 1.0) })
+                v.row_ix(n, ui.Box { w: .Hug, h: .Hug, style: chip }) { mut v =>
+                    text_in(mut v, "n", quire.i18n.t(s.dlg.lang, "field.${t.text}"), 11.0, 1, rgb(0x1d3f7a))
+                }
+            } else {
+                v.row_ix(n, ui.Box { w: .Hug, h: .Hug }) { mut v => text_in(mut v, "n", t.text.clone(), 12.0, 0, rgb(0x1b1d22)) }
+            }
+            n += 1
+        }
+    }
+}
+
+fn hf_band_name(s: State, header: bool) -> str { quire.i18n.t(s.dlg.lang, "header.name.${hf_name(header)}") }

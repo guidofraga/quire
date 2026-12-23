@@ -1,0 +1,86 @@
+/// The `\` list in a text: symbols and structures, with `\math` and `\ref` (RichTextEditor in the
+/// original). The list is the completion list; `math_overlay` draws it.
+namespace quire.app
+
+/// The letters after the `\` the caret follows, with where that `\` starts in the source
+/// (a typed backslash is stored escaped, so there may be two).
+fn text_slash(source: str, at: u64) -> Option<(str, u64)> {
+    if at > source.len() { return .None }
+    let from = at
+    while from > 0 {
+        let c = source.byte(from - 1)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { break }
+        from -= 1
+    }
+    let start = from
+    while start > 0 && source.byte(start - 1) == '\\' { start -= 1 }
+    if start == from { return .None }
+    .Some((source[from..at].clone(), start))
+}
+
+fn text_list_source(s: State) -> Option<str> {
+    let .Some(ed) = s.editing else { return .None }
+    if ed.kind != .Text { return .None }
+    .Some(tx_source(ed.lines))
+}
+
+/// Lists what goes with the letters typed after the `\`; closes when there is no `\` or nothing.
+fn text_list_show(mut s: State) {
+    let .Some(source) = text_list_source(s) else { s.math.text_list = .None; return }
+    let .Some(found) = text_slash(source, s.tx_at) else { s.math.text_list = .None; return }
+    let rows = quire.app.completion.symbol_rows(s.dlg.lang, quire.mathedit.completions_in(found.0, 8, "text"))
+    quire.app.completion.show_list(mut s.math.text_list, rows, .Symbols, false, s.math.x, s.math.y, .None)
+}
+
+/// A `\` typed in a text, its caret at `(x, y)` of the window.
+pub fn text_list_open(mut s: State, x: f32, y: f32, mut cmds: ui.Cmds<Msg>) {
+    tx_update(mut s, .Typed("\\"), mut cmds)
+    s.math.x = x
+    s.math.y = y
+    text_list_show(mut s)
+}
+
+/// After an edit of the text: an open list follows what is typed, and anything else closes it.
+pub fn text_list_follow(mut s: State, typed: bool) {
+    if s.math.text_list.is_none() { return }
+    if typed { text_list_show(mut s) } else { s.math.text_list = .None }
+}
+
+/// Row `n` goes in where `\name` stands.
+pub fn text_list_pick(mut s: State, n: u64, mut cmds: ui.Cmds<Msg>) {
+    let taken = std.mem.replace(mut s.math.text_list, .None)
+    let .Some(list) = taken else { return }
+    if n >= list.rows.len() { return }
+    let name = list.rows[n].name.clone()
+    let insert = list.rows[n].insert.clone()
+    let .Some(source) = text_list_source(s) else { return }
+    let .Some(found) = text_slash(source, s.tx_at) else { return }
+    let cut: str = "${source[..found.1]}${source[s.tx_at..]}"
+    let next: str = cut.clone()
+    let caret = found.1
+    if insert.contains("?") {
+        // a structure is a formula of its own
+        next = "${cut[..caret]}$$`$insert`${cut[caret..]}"
+        // `$$` in a literal is one dollar
+        caret += insert.len() + 3
+    } else if insert != "" {
+        let .Some(put) = tx_insert(cut, caret, insert) else { return }
+        next = put.0.clone()
+        caret = put.1
+    }
+    s.tx_redo = []
+    s.tx_undo.push((source.clone(), s.tx_at))
+    tx_write(mut s, next, caret)
+    tx_sync_selection(mut s)
+    refocus(mut cmds)
+    // the commands do what their menu entries do
+    if insert == "" { cmds.send(.MenuPick(quire.mathedit.math_command(name))) }
+}
+
+pub fn text_list_key(mut s: State, key: quire.app.completion.CompletionKey, mut cmds: ui.Cmds<Msg>) {
+    let before = s.math.text_list.clone()
+    if quire.app.completion.completion_key(mut s.math.text_list, key) is .Pick(n) {
+        s.math.text_list = before
+        text_list_pick(mut s, n, mut cmds)
+    }
+}

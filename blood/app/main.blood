@@ -217,7 +217,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             }
             // where the page view is, to say how many changed results are off screen
             s.dlg.view_y = r.scroll_of(ui.app.MAIN, paper_id()).to_f64()
-            if r.rect_of(ui.app.MAIN, paper_id()) is .Some(q) { s.dlg.view_h = q.h.to_f64() }
+            if r.rect_of(ui.app.MAIN, paper_id()) is .Some(q) {
+                s.dlg.view_h = q.h.to_f64()
+                if s.screen is .Editor && s.room_changed(q.w.to_f64()) {
+                    r.invalidate(ui.app.MAIN)
+                    r.wake_now()
+                }
+            }
             if s.follow_scroll(r.scroll_of(ui.app.MAIN, paper_id()).to_f64()) {
                 r.invalidate(ui.app.MAIN)
                 r.wake_now()
@@ -249,6 +255,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             if s.act.clip_out {
                 s.act.clip_out = false
                 let _ = ui.engine.host_clipboard_write(r.window_handle(ui.app.MAIN), s.act.clip_text)
+                s.clip_offer_html(r.window_handle(ui.app.MAIN))
+                s.act.html = ""
                 s.clip_publish()
             }
             if s.act.image_of != "" {
@@ -261,8 +269,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             if s.act.paste_wanted {
                 s.act.paste_wanted = false
                 let text = ui.engine.host_clipboard_read(r.window_handle(ui.app.MAIN)) ?? ""
-                s.clip_receive(text)
-                if text == "" && s.editing.is_none() && clipboard_picture(r.window_handle(ui.app.MAIN)) is .Some(picture) {
+                let html = clipboard_html(r.window_handle(ui.app.MAIN))
+                s.clip_arrive(text, html)
+                if text == "" && !html_pastes(html) && s.editing.is_none() && clipboard_picture(r.window_handle(ui.app.MAIN)) is .Some(picture) {
                     s.paste_picture(picture)
                     r.invalidate(ui.app.MAIN)
                     r.wake_now()

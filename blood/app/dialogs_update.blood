@@ -5,7 +5,7 @@ namespace quire.app
 /// toolkit holds back bindings declared behind a modal backdrop.
 pub fn dialog_keys(s: State, mut v: ui.View<Msg>) -> bool {
     let cmd = ui.Mods { cmd: true }
-    if s.dlg.open != "" || s.palette || s.screen is .Welcome || s.conflict != "" || s.asking != "" { return true }
+    if s.dlg.open != "" || s.palette || s.screen is .Welcome || s.conflict != "" || s.asking != "" || s.notes_open { return true }
     v.key(ui.KeyIn.F { n: 1 }, ui.Mods {}, .Dlg(.Show("help")))
     v.key(ui.KeyIn.Char { ch: ',' }, cmd, .Dlg(.Show("settings")))
     v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Dlg(.Show("open")))
@@ -249,7 +249,9 @@ pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>)
                 cmds.send(.Open(path.clone()))
             }
         }
-        .Unflash(round) => { if round == s.dlg.flash_round { s.dlg.flash = [] } }
+        .Unflash(round) => {
+            if round == s.dlg.flash_round && s.dlg.flash.len() > 0 { s.dlg.faded = std.mem.replace(mut s.dlg.flash, Vec.new()) }
+        }
         .Unsay(round) => { if round == s.dlg.flash_round && s.message == s.dlg.said { s.message = "" } }
         .Image(target) => {
             s.dlg.image_for = target.clone()

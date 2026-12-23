@@ -24,6 +24,7 @@ typedef struct WlClipOffer {
     int                   rank;
     int                   image;    /* 2 image/png, 1 image/jpeg */
     bool                  uris;
+    bool                  html;
 } WlClipOffer;
 
 typedef struct WlClipState {
@@ -48,6 +49,9 @@ typedef struct WlClipState {
     uint64_t                       pend_ns;
     int                            sel_image;
     bool                           is_image;    /* `buf` holds a PNG, not text */
+    bool                           sel_html;
+    uint8_t                       *html;        /* text/html beside the text in `buf`, or NULL */
+    size_t                         html_len;
     bool                           dnd_uris;
     double                         dnd_x, dnd_y;
 } WlClipState;
@@ -67,6 +71,12 @@ static WlClipState *wl_clip_find(const LinuxShell *s) {
     }
     pthread_mutex_unlock(&g_wl_clip_mu);
     return found;
+}
+
+static void wl_clip_drop_html(WlClipState *cs) {
+    free(cs->html);
+    cs->html = NULL;
+    cs->html_len = 0u;
 }
 
 static void wl_clip_clear_pend(WlClipState *cs) {
@@ -94,6 +104,7 @@ static void wl_clip_destroy_slot(WlClipState *cs) {
     if (cs->mgr) { wl_data_device_manager_destroy(cs->mgr); cs->mgr = NULL; }
     free(cs->buf);
     free(cs->pend);
+    free(cs->html);
     memset(cs, 0, sizeof(*cs));
 }
 
@@ -168,6 +179,7 @@ static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *m
     for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
         if (cs->pending_offers[i].offer == offer) {
             wl_clip_record_mime(cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime);
+            if (strcmp(mime, "text/html") == 0) cs->pending_offers[i].html = true;
             if (wl_clip_image_rank(mime) > cs->pending_offers[i].image) cs->pending_offers[i].image = wl_clip_image_rank(mime);
             if (strcmp(mime, "text/uri-list") == 0) cs->pending_offers[i].uris = true;
             return;
@@ -333,6 +345,23 @@ UI_LINUX_INTERNAL uint8_t *wayland_clipboard_image(LinuxShell *s, size_t *len) {
                            64u * 1024u * 1024u, 500000000uLL, 4000000000uLL, len);
 }
 
+/* A new source that offers `html` beside the text this window has just put on the clipboard. */
+UI_LINUX_INTERNAL uint64_t wayland_clipboard_set_html(LinuxShell *s, const uint8_t *html, size_t len);
+UI_LINUX_INTERNAL uint8_t *wayland_clipboard_html(LinuxShell *s, size_t *len) {
+    *len = 0u;
+    if (!s || !s->wl_dpy || wl_display_get_error(s->wl_dpy) != 0) return NULL;
+    WlClipState *cs = wl_clip_find(s);
+    if (!cs) return NULL;
+    (void)wl_display_dispatch_pending(s->wl_dpy);
+    if (cs->owns_sel) {
+        uint8_t *own = (cs->html && cs->html_len > 0u) ? malloc(cs->html_len) : NULL;
+        if (own) { memcpy(own, cs->html, cs->html_len); *len = cs->html_len; }
+        return own;
+    }
+    if (!cs->sel_offer || !cs->sel_html) return NULL;
+    return wl_clip_receive(s, cs->sel_offer, "text/html", 16u * 1024u * 1024u, 500000000uLL, 4000000000uLL, len);
+}
+
 static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
     (void)dev;
     WlClipState *cs = (WlClipState *)d;
@@ -342,9 +371,13 @@ static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_
     cs->sel_mime[0] = '\0';
     cs->sel_rank = 0;
     cs->sel_image = 0;
+    cs->sel_html = false;
     wl_clip_clear_pend(cs);
     for (uint32_t i = 0u; id && i < WL_CLIP_PENDING_CAP; i++) {
-        if (cs->pending_offers[i].offer == id) cs->sel_image = cs->pending_offers[i].image;
+        if (cs->pending_offers[i].offer == id) {
+            cs->sel_image = cs->pending_offers[i].image;
+            cs->sel_html = cs->pending_offers[i].html;
+        }
     }
     if (id) {
         cs->sel_offer = id;
@@ -414,7 +447,9 @@ static void wl_clip_write_fd(int fd, const uint8_t *data, size_t nbytes) {
 static void wl_clip_ds_target(void *d, struct wl_data_source *src, const char *mime) { (void)d; (void)src; (void)mime; }
 static void wl_clip_ds_send(void *d, struct wl_data_source *src, const char *mime, int32_t fd) {
     WlClipState *cs = (WlClipState *)d;
-    if (cs && cs->src == src && cs->buf && cs->len > 0u
+    if (cs && cs->src == src && strcmp(mime, "text/html") == 0) {
+        if (cs->html && cs->html_len > 0u) wl_clip_write_fd(fd, cs->html, cs->html_len);
+    } else if (cs && cs->src == src && cs->buf && cs->len > 0u
         && (cs->is_image ? strcmp(mime, "image/png") == 0 : wl_clip_mime_rank(mime) > 0)) {
         wl_clip_write_fd(fd, cs->buf, cs->len);
     }
@@ -1184,6 +1219,7 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_set_image(LinuxShell *s, const uint
     free(cs->buf);
     cs->buf = dup;
     cs->len = len;
+    wl_clip_drop_html(cs);
     cs->is_image = true;
     cs->has_local = false;
     cs->owns_sel = true;
@@ -1198,12 +1234,46 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_set_image(LinuxShell *s, const uint
     return 1uLL;
 }
 
+UI_LINUX_INTERNAL uint64_t wayland_clipboard_set_html(LinuxShell *s, const uint8_t *html, size_t len) {
+    if (!s || !s->wl_dpy || !html || len == 0u || len > 16u * 1024u * 1024u) return 0uLL;
+    WlClipState *cs = wl_clip_find(s);
+    if (!cs || !cs->mgr || !cs->dev || !cs->has_serial) return 0uLL;
+    if (!cs->owns_sel || cs->is_image) {
+        free(cs->buf);
+        cs->buf = NULL;
+        cs->len = 0u;
+        cs->is_image = false;
+        cs->has_local = false;
+        cs->owns_sel = true;
+        wl_clip_clear_pend(cs);
+    }
+    struct wl_data_source *src = wl_data_device_manager_create_data_source(cs->mgr);
+    uint8_t *dup = src ? malloc(len) : NULL;
+    if (!dup) { if (src) wl_data_source_destroy(src); return 0uLL; }
+    memcpy(dup, html, len);
+    wl_clip_drop_html(cs);
+    cs->html = dup;
+    cs->html_len = len;
+    wl_data_source_add_listener(src, &wl_clip_ds_l, cs);
+    wl_data_source_offer(src, "text/plain;charset=utf-8");
+    wl_data_source_offer(src, "UTF8_STRING");
+    wl_data_source_offer(src, "text/plain");
+    wl_data_source_offer(src, "text/html");
+    struct wl_data_source *old = cs->src;
+    cs->src = src;
+    wl_data_device_set_selection(cs->dev, src, cs->last_serial);
+    if (old) wl_data_source_destroy(old);
+    if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
+    return 1uLL;
+}
+
 UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t nbytes) {
     if (!s || !s->wl_dpy || (nbytes > 0u && !text) || nbytes > WL_CLIP_MAX) return 0uLL;
     if (wl_display_get_error(s->wl_dpy) != 0) { shell_die(s); return 0uLL; }
     WlClipState *cs = wl_clip_find(s);
     if (!cs) cs = wl_clip_acquire(s);
     if (!cs) return 0uLL;
+    wl_clip_drop_html(cs);
     if (nbytes == 0u) {
         ui_linux_scrub(cs->buf, cs->len);
         free(cs->buf);

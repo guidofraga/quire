@@ -1,0 +1,59 @@
+namespace quire.app
+
+// The short notice at the foot of the window (App.tsx `.toast`, store.ts `flash`): it covers nothing up
+// for long, moves nothing, and goes by itself, at a click, or when another takes its place.
+
+/// How long a notice stays.
+const TOAST_MS: i64 = 4000
+
+/// After every update: a notice that is news starts its time.
+pub fn toast_settle(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.message == s.toast_said { return }
+    s.toast_said = s.message.clone()
+    s.toast_seq += 1
+    if s.message != "" { cmds.after(std.time.millis(TOAST_MS), .ToastOff(s.toast_seq)) }
+}
+
+/// The pointer is on it: its time starts again.
+pub fn toast_hold(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.toast_seq += 1
+    cmds.after(std.time.millis(TOAST_MS), .ToastOff(s.toast_seq))
+}
+
+/// Its time is over: only the notice the timer was set for goes.
+pub fn toast_off(mut s: State, seq: u64) { if seq == s.toast_seq { s.message = "" } }
+
+/// The file's name, as the notices call it.
+pub fn toast_name(path: str) -> str {
+    let last = path.clone()
+    for part in path.split("/") { if part != "" { last = part.clone() } }
+    last
+}
+
+pub fn toast_view(s: State, mut v: ui.View<Msg>) {
+    if s.message == "" { return }
+    // no overlay style: that would take the keys from the page while the notice shows
+    let look = v.style(ui.Style { bg: .Some(rgba(0x1e2026, 0.92)), radius: 8.0, shadow_blur: 24.0, shadow_dy: 6.0, shadow_alpha: 0.2 })
+    v.col("toast", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 20.0, specified: true } }) { mut v =>
+        v.row("box", ui.Box { w: .Hug, align: .Center, gap: 14.0, style: look, pad: ui.Insets.xy(14.0, 8.0) }) { mut v =>
+            v.on_click(.ToastOff(s.toast_seq))
+            v.on_input { move ev => if ev.kind is .Move { ui.Reply.Send(Msg.ToastHold) } else { ui.Reply.Pass } }
+            text_in(mut v, "text", s.message, 13.0, 0, rgb(0xffffff))
+            text_in(mut v, "close", "×", 16.0, 0, rgba(0xffffff, 0.8))
+        }
+    }
+}
+
+test "a notice goes after its time, and a later one keeps its own" {
+    let s = State.new()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    s.message = "Saved a"
+    toast_settle(mut s, mut cmds)
+    let first = s.toast_seq
+    s.message = "Saved b"
+    toast_settle(mut s, mut cmds)
+    toast_off(mut s, first)
+    assert s.message == "Saved b"
+    toast_off(mut s, s.toast_seq)
+    assert s.message == ""
+}

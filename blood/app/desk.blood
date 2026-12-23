@@ -37,3 +37,20 @@ pub fn State.copy_plot_image(mut s: State, host: u64, id: str) needs { ui.Window
     }
     s.message = act_say(s, "The picture could not be copied", "Não foi possível copiar a imagem", "No se pudo copiar la imagen")
 }
+
+/// The HTML on the system clipboard; "" when there is none or it is too large to read.
+pub fn clipboard_html(host: u64) -> str needs { ui.WindowHost } {
+    let empty: Vec<u8> = []
+    let n = ui.WindowHost.clipboard_read_html(host, mut empty)
+    if n == 0 || n > HTML_LIMIT { return "" }
+    let out: Vec<u8> = []
+    for _ in 0..n { out.push(0u8) }
+    if ui.WindowHost.clipboard_read_html(host, mut out) != n { return "" }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Offers the copy's HTML beside the text just written, when it has one.
+pub fn State.clip_offer_html(s: State, host: u64) needs { ui.WindowHost } {
+    if s.act.html == "" || s.act.html_for != s.act.clip_text { return }
+    let _ = ui.WindowHost.clipboard_write_html(host, std.bytes.of_str(s.act.html).view_of())
+}

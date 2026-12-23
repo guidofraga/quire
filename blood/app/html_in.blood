@@ -1,0 +1,316 @@
+/// Reading HTML from the clipboard (`clipFromHtml`, `tableFromHtml`, `htmlText`). It comes from
+/// any program, so it is only ever scanned: nothing is run or fetched, sizes are bounded and
+/// nothing recurses with its nesting.
+namespace quire.app
+
+const HTML_LIMIT: u64 = 16_777_216
+const HTML_TOKENS: u64 = 400_000
+
+/// `kind`: 0 text (`name` holds it, entities still written), 1 opening tag, 2 closing tag.
+struct HTok { kind: u8, name: str, attrs: Vec<(str, str)> = [] }
+
+fn html_name_byte(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == ':' }
+fn html_blank(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == 12u8 }
+
+/// Where `needle` next is at or after `from`; the length when it is not.
+fn html_find(s: str, from: u64, needle: str) -> u64 {
+    if from >= s.len() { return s.len() }
+    from + (s[from..].find(needle) ?? (s.len() - from))
+}
+
+/// Where `</name` next is, whatever its case.
+fn html_end_of(s: str, from: u64, name: str) -> u64 {
+    let i = from
+    while i + name.len() + 2 <= s.len() {
+        if s.byte(i) == '<' && s.byte(i + 1) == '/' {
+            let same = true
+            for k in 0..name.len() {
+                let c = s.byte(i + 2 + k)
+                let low = if c >= 'A' && c <= 'Z' { c + 32u8 } else { c }
+                if low != name.byte(k) { same = false; break }
+            }
+            if same { return i }
+        }
+        i += 1
+    }
+    s.len()
+}
+
+fn html_lower(s: str) -> str {
+    let plain = true
+    for i in 0..s.len() { if s.byte(i) >= 'A' && s.byte(i) <= 'Z' { plain = false; break } }
+    if plain { return s.clone() }
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32u8 } else { c })
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The tags and texts of `s`; comments, doctypes and what scripts and styles hold are left out.
+fn html_scan(s: str) -> Vec<HTok> {
+    let out: Vec<HTok> = []
+    if s.len() > HTML_LIMIT { return out }
+    let i: u64 = 0
+    let from: u64 = 0
+    let n = s.len()
+    while i < n && out.len() < HTML_TOKENS {
+        if s.byte(i) != '<' || i + 1 >= n { i += 1; continue }
+        let c = s.byte(i + 1)
+        let closing = c == '/'
+        let start = if closing { i + 2 } else { i + 1 }
+        let lead = start < n && ((s.byte(start) >= 'a' && s.byte(start) <= 'z') || (s.byte(start) >= 'A' && s.byte(start) <= 'Z'))
+        if !lead && c != '!' && c != '?' { i += 1; continue }
+        if i > from { out.push(HTok { kind: 0u8, name: "${s[from..i]}" }) }
+        if c == '!' || c == '?' {
+            let comment = i + 3 < n && c == '!' && s.byte(i + 2) == '-' && s.byte(i + 3) == '-'
+            let end = if comment { html_find(s, i + 4, "-->") + 3 } else { html_find(s, i, ">") + 1 }
+            i = std.num.min<u64>(end, n)
+            from = i
+            continue
+        }
+        let j = start
+        while j < n && html_name_byte(s.byte(j)) { j += 1 }
+        let name = html_lower("${s[start..j]}")
+        let attrs: Vec<(str, str)> = []
+        while j < n && s.byte(j) != '>' {
+            if html_blank(s.byte(j)) || s.byte(j) == '/' { j += 1; continue }
+            let a = j
+            j += 1
+            while j < n && !html_blank(s.byte(j)) && s.byte(j) != '=' && s.byte(j) != '>' && s.byte(j) != '/' { j += 1 }
+            let key = html_lower("${s[a..j]}")
+            let value = ""
+            while j < n && html_blank(s.byte(j)) { j += 1 }
+            if j < n && s.byte(j) == '=' {
+                j += 1
+                while j < n && html_blank(s.byte(j)) { j += 1 }
+                if j < n && (s.byte(j) == '"' || s.byte(j) == '\'') {
+                    let q: str = if s.byte(j) == '"' { "\"" } else { "'" }
+                    let end = html_find(s, j + 1, q)
+                    value = "${s[j + 1..end]}"
+                    j = std.num.min<u64>(end + 1, n)
+                } else {
+                    let v = j
+                    while j < n && !html_blank(s.byte(j)) && s.byte(j) != '>' { j += 1 }
+                    value = "${s[v..j]}"
+                }
+            }
+            if attrs.len() < 64 { attrs.push((move key, move value)) }
+        }
+        i = std.num.min<u64>(j + 1, n)
+        from = i
+        if closing { out.push(HTok { kind: 2u8, name: move name }); continue }
+        let raw = name == "script" || name == "style"
+        if raw {
+            i = html_end_of(s, i, name)
+            from = i
+        }
+        out.push(HTok { kind: 1u8, name: move name, attrs: move attrs })
+    }
+    if from < n && out.len() < HTML_TOKENS { out.push(HTok { kind: 0u8, name: "${s[from..]}" }) }
+    out
+}
+
+/// Text as written in HTML, its entities read.
+fn html_unescape(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) != '&' { i += 1; continue }
+        let j = i + 1
+        while j < s.len() && j < i + 12 && s.byte(j) != ';' { j += 1 }
+        if j >= s.len() || s.byte(j) != ';' { i += 1; continue }
+        let name: str = "${s[i + 1..j]}"
+        let named: str = if name == "amp" { "&" } else if name == "lt" { "<" } else if name == "gt" { ">" }
+            else if name == "quot" { "\"" } else if name == "apos" { "'" } else if name == "nbsp" { "\u{a0}" } else { "" }
+        let code: u64 = 0
+        if named == "" && name.len() > 1 && name.byte(0) == '#' {
+            let hex = name.byte(1) == 'x' || name.byte(1) == 'X'
+            let base: u64 = if hex { 16 } else { 10 }
+            for k in (if hex { 2u64 } else { 1u64 })..name.len() {
+                let d = name.byte(k)
+                let v: u64 = if d >= '0' && d <= '9' { (d - '0').to_u64() } else if d >= 'a' && d <= 'f' { (d - 'a').to_u64() + 10 }
+                    else if d >= 'A' && d <= 'F' { (d - 'A').to_u64() + 10 } else { 99 }
+                if v >= base || code > 0x10FFFF { code = 0; break }
+                code = code * base + v
+            }
+        }
+        if named == "" && (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) { i += 1; continue }
+        out.push(s[from..i])
+        if named != "" { out.push(named) } else { html_push_code(mut out, code) }
+        i = j + 1
+        from = i
+    }
+    out.push(s[from..])
+    out
+}
+
+fn html_push_code(mut out: str, c: u64) {
+    let b = std.bytes.Bytes.new()
+    if c < 0x80 { b.push_byte(c.to_u8()) }
+    else if c < 0x800 { b.push_byte((0xC0 + c / 64).to_u8()); b.push_byte((0x80 + c % 64).to_u8()) }
+    else if c < 0x10000 { b.push_byte((0xE0 + c / 4096).to_u8()); b.push_byte((0x80 + c / 64 % 64).to_u8()); b.push_byte((0x80 + c % 64).to_u8()) }
+    else { b.push_byte((0xF0 + c / 262144).to_u8()); b.push_byte((0x80 + c / 4096 % 64).to_u8()); b.push_byte((0x80 + c / 64 % 64).to_u8()); b.push_byte((0x80 + c % 64).to_u8()) }
+    out.push(std.text.from_utf8_lossy(b.view_of()))
+}
+
+fn html_attr(t: HTok, key: str) -> str {
+    for a in t.attrs { if a.0 == key { return html_unescape(a.1) } }
+    ""
+}
+
+fn html_block(name: str) -> bool {
+    name == "p" || name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5" || name == "h6" || name == "li" || name == "div" || name == "blockquote" || name == "pre"
+}
+
+/// Lines with runs of blanks as one space, trimmed, the empty ones gone.
+fn html_lines(s: str) -> str {
+    let out: Vec<str> = []
+    for line in s.split("\n") {
+        let l = line.replace("\t", " ").replace("\r", " ")
+        while l.contains("  ") { l = l.replace("  ", " ") }
+        let t: str = l.trim().clone()
+        if t != "" { out.push(move t) }
+    }
+    std.text.join(out, "\n")
+}
+
+/// Text of rendered HTML, one line a paragraph.
+pub fn html_text(html: str) -> str {
+    let out = ""
+    let math = false
+    for t in html_scan(html) {
+        if t.kind == 1u8 && t.name == "math" {
+            out.push(html_attr(t, "alttext"))
+            math = true
+        } else if t.kind == 2u8 && t.name == "math" { math = false }
+        else if t.kind == 1u8 && t.name == "br" { out.push("\n") }
+        else if t.kind == 2u8 && html_block(t.name) { out.push("\n") }
+        else if t.kind == 0u8 && !math { out.push(html_unescape(t.name)) }
+    }
+    html_lines(out)
+}
+
+/// The regions carried in HTML copied from Quire, the original or this one.
+pub fn html_clip(html: str) -> Option<Clip> {
+    if html.len() > HTML_LIMIT { return .None }
+    let key = "data-quire-clip=\""
+    let at = html_find(html, 0, key)
+    if at == html.len() { return .None }
+    let from = at + key.len()
+    let end = html_find(html, from, "\"")
+    if end == html.len() || end == from { return .None }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(html[from..end]), std.enc.Base64.Standard) catch { _ => Vec<u8>.new() }
+    if bytes.len() == 0 { return .None }
+    clip_decode(std.text.from_utf8_lossy(bytes.view_of()))
+}
+
+pub struct HtmlTable { rows: Vec<Vec<str>>, header: bool }
+
+fn html_span(v: str, most: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..v.len() {
+        let c = v.byte(i)
+        if c < '0' || c > '9' || n > most { break }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    std.num.max<u64>(1, std.num.min<u64>(n, most))
+}
+
+const TABLE_ROWS: u64 = 5000
+const TABLE_COLUMNS: u64 = 200
+const TABLE_CELLS: u64 = 50000
+
+/// The table in pasted HTML, when the HTML is essentially that table. Merged cells are spread over
+/// the cells they cover, the text going in the first. `.None` for a document with a table in it.
+pub fn html_table(html: str) -> Option<HtmlTable> {
+    let rows: Vec<Vec<str>> = []
+    let taken: Vec<Vec<bool>> = []
+    let header = false
+    let depth: u64 = 0
+    let done = false
+    let head = false
+    let title = false
+    let r: u64 = 0
+    let started = false
+    let c: u64 = 0
+    let open = false
+    let cell = ""
+    let span: u64 = 1
+    let down: u64 = 1
+    let cells: u64 = 0
+    for t in html_scan(html) {
+        let name: str = t.name.clone()
+        let opens = t.kind == 1u8
+        let closes = t.kind == 2u8
+        if opens && name == "title" { title = true }
+        if closes && name == "title" { title = false }
+        if opens && name == "table" { depth += 1; continue }
+        if closes && name == "table" && depth > 0 {
+            depth -= 1
+            if depth == 0 { done = true }
+        }
+        let inside = depth > 0 && !done
+        // the end of a cell: its own tag, the next cell or row, or the table's end
+        let ends = open && (((closes || opens) && depth == 1 && (name == "td" || name == "th" || name == "tr")) || (closes && name == "table" && depth == 0))
+        if ends {
+            let col = c
+            while r < taken.len() && col < taken[r].len() && taken[r][col] { col += 1 }
+            cells += span * down
+            if cells > TABLE_CELLS || col + span > TABLE_COLUMNS || r + down > TABLE_ROWS { return .None }
+            while rows.len() < r + down { rows.push([]); taken.push([]) }
+            for dr in 0..down {
+                while rows[r + dr].len() < col + span { rows[r + dr].push(""); taken[r + dr].push(false) }
+                for dc in 0..span {
+                    rows[r + dr][col + dc] = if dr == 0 && dc == 0 { html_lines(cell.replace("\u{a0}", " ")) } else { "" }
+                    taken[r + dr][col + dc] = true
+                }
+            }
+            c = col + span
+            open = false
+            cell = ""
+        }
+        if t.kind == 0u8 {
+            let text = html_unescape(name)
+            if inside && open { cell.push(if depth == 1 { text.replace("\n", " ").replace("\r", " ") } else { move text }) }
+            else if !inside && !title && text.replace("\u{a0}", " ").trim() != "" { return .None }
+            continue
+        }
+        if !inside { continue }
+        if depth == 1 && opens && name == "thead" { head = true }
+        if depth == 1 && closes && name == "thead" { head = false }
+        if depth == 1 && opens && name == "tr" {
+            if started { r += 1 }
+            started = true
+            c = 0
+            if r >= TABLE_ROWS { return .None }
+            while rows.len() <= r { rows.push([]); taken.push([]) }
+            if r == 0 && head { header = true }
+        }
+        if depth == 1 && opens && (name == "td" || name == "th") {
+            if !started { started = true }
+            open = true
+            cell = ""
+            span = html_span(html_attr(t, "colspan"), 50)
+            down = html_span(html_attr(t, "rowspan"), 500)
+            if r == 0 && (name == "th" || head) { header = true }
+        }
+        if open && opens && name == "br" { cell.push("\n") }
+        if open && closes && (name == "p" || name == "div" || name == "li") { cell.push("\n") }
+    }
+    let width: u64 = 0
+    for line in rows { if line.len() > width { width = line.len() } }
+    let any = false
+    for i in 0..rows.len() {
+        while rows[i].len() < width { rows[i].push("") }
+        for v in rows[i] { if v != "" { any = true } }
+    }
+    if width == 0 || !any { return .None }
+    .Some(HtmlTable { rows: move rows, header })
+}
+
+/// Whether the HTML holds something of its own to paste; a browser's `<img>` beside a picture does not.
+pub fn html_pastes(html: str) -> bool { html_clip(html).is_some() || html_table(html).is_some() }
