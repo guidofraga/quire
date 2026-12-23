@@ -1,0 +1,332 @@
+/// Which places in an expression are one of your variables, or one of your functions, for
+/// renaming it everywhere it is used. A name is not always the variable defined above: it can
+/// be a parameter, the index of a sum, or a variable a program gives a value of its own.
+namespace quire.eval.uses
+
+/// A variable, or a function by its number of arguments.
+@derive(Eq)
+pub enum Name {
+    Variable(str)
+    Function { name: str, arity: u64 }
+}
+
+pub fn Name.text(n: Name) -> str {
+    match n { .Variable(v) => v.clone(), .Function { name, .. } => name.clone() }
+}
+
+/// The same kind of thing under another name.
+pub fn Name.renamed(n: Name, to: str) -> Name {
+    match n {
+        .Variable(_) => .Variable(to.clone()),
+        .Function { arity, .. } => .Function { name: to.clone(), arity: arity },
+    }
+}
+
+/// How an expression treats a name. Places are counted among the plain names of its text, in
+/// order, as `quire.ast.identifiers` lists them.
+pub struct Reading {
+    /// The places that are not bound by a construct of the expression itself.
+    pub places: Vec<u64> = []
+    /// Whether the value from outside may be read.
+    pub outside: bool = false
+    /// Whether the expression gives the name a value.
+    pub written: bool = false
+    /// Whether it always does, before it ends.
+    pub replaced: bool = false
+    /// The names the expression binds or assigns itself.
+    pub own: Set<str> = Set.new()
+}
+
+/// How a line treats a name: `lhs := rhs` has two sides, any other line only a `body`.
+pub struct Line {
+    pub body: Reading
+    /// What the line defines whole: `L` in `L := …`, `f` in `f(x) := …`.
+    pub defines: Option<Name>
+    /// The body belongs to a function, so what it assigns stays inside it.
+    pub function: bool
+}
+
+/// What a line defines whole; `None` for an element (`v[i] := …`) and any other line.
+pub fn definition(e: quire.ast.Expr) -> Option<Name> {
+    match e {
+        .Define { lhs, .. } => match lhs {
+            .Ident(n) => .Some(.Variable(n.clone())),
+            .Call { name, args } => .Some(.Function { name: name.clone(), arity: args.len() }),
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+struct Walk {
+    name: Name
+    /// The place of the next plain name.
+    next: u64 = 0
+    /// How many constructs around bind the name.
+    bound: u64 = 0
+    /// Whether the name has certainly been given a value by now.
+    assigned: bool = false
+    out: Reading
+}
+
+/// How line `e` treats `name`; `bound` are names given a value around it (a plot's variable).
+pub fn line(e: quire.ast.Expr, name: Name, bound: Vec<str>) -> Line {
+    let w = Walk { name: name.clone(), out: Reading {} }
+    let variable = name is .Variable(_)
+    let text = name.text()
+    let around = false
+    for b in bound {
+        let _ = w.out.own.insert(b.clone())
+        if b == text { around = true }
+    }
+    if variable && around { w.bound += 1 }
+    let defines = definition(e)
+    let function = false
+    if defines is .Some(_) {
+        if e is .Define { lhs, rhs, .. } {
+            // the name itself is the place 0, which the caller knows
+            w.next = 1
+            if lhs is .Call { args, .. } {
+                function = true
+                let own = false
+                for p in args {
+                    binder(mut w, p)
+                    if p is .Ident(n) {
+                        if n == text { own = true }
+                    }
+                }
+                if variable && own { w.bound += 1 }
+            }
+            visit(mut w, rhs)
+        }
+    } else {
+        visit(mut w, e)
+    }
+    w.out.replaced = w.assigned
+    let body = std.mem.replace(mut w.out, Reading {})
+    Line { body: body, defines: defines, function: function }
+}
+
+priv fn is_variable(w: Walk, n: str) -> bool {
+    match w.name { .Variable(v) => v == n, _ => false }
+}
+
+priv fn is_function(w: Walk, n: str, params: u64) -> bool {
+    match w.name { .Function { name, arity } => name == n && arity == params, _ => false }
+}
+
+priv fn place(mut w: Walk) -> u64 {
+    w.next += 1
+    w.next - 1
+}
+
+priv fn read(mut w: Walk, n: str) {
+    let at = place(mut w)
+    if is_variable(w, n) && w.bound == 0 {
+        w.out.places.push(at)
+        w.out.outside = w.out.outside || !w.assigned
+    }
+}
+
+/// The variable a construct binds, where it is written.
+priv fn binder(mut w: Walk, e: quire.ast.Expr) {
+    match e {
+        .Ident(n) => {
+            let _ = place(mut w)
+            let _ = w.out.own.insert(n.clone())
+        }
+        .Matrix(rows) => {
+            for r in rows {
+                for c in r { binder(mut w, c) }
+            }
+        }
+        _ => visit(mut w, e),
+    }
+}
+
+/// The left of an assignment. What it assigns has its value only after the right side.
+priv fn target(mut w: Walk, e: quire.ast.Expr) -> bool {
+    match e {
+        .Ident(n) => {
+            let at = place(mut w)
+            let _ = w.out.own.insert(n.clone())
+            if !is_variable(w, n) || w.bound > 0 { return false }
+            w.out.places.push(at)
+            w.out.written = true
+            true
+        }
+        .Matrix(rows) => {
+            let hit = false
+            for r in rows {
+                for c in r {
+                    let one = target(mut w, c)
+                    hit = hit || one
+                }
+            }
+            hit
+        }
+        .Index { base, at } => {
+            // the other elements are kept, so this reads the variable too
+            if base is .Ident(n) {
+                let _ = w.out.own.insert(n.clone())
+                let writes = is_variable(w, n) && w.bound == 0
+                w.out.written = w.out.written || writes
+            }
+            visit(mut w, base)
+            for i in at { visit(mut w, i) }
+            false
+        }
+        _ => {
+            visit(mut w, e)
+            false
+        }
+    }
+}
+
+/// A part that may not be reached: what it assigns isn't certain afterwards.
+priv fn maybe(mut w: Walk, e: quire.ast.Expr) {
+    let before = w.assigned
+    visit(mut w, e)
+    w.assigned = before
+}
+
+priv fn visit(mut w: Walk, e: quire.ast.Expr) {
+    match e {
+        .Ident(n) => read(mut w, n),
+        .Paren(x) => visit(mut w, x),
+        .Unary { x, .. } => visit(mut w, x),
+        .Factorial(x) => visit(mut w, x),
+        .Binary { op, a, b } => {
+            visit(mut w, a)
+            if op == .And || op == .Or { maybe(mut w, b) } else { visit(mut w, b) }
+        }
+        .Range { from, to } => {
+            visit(mut w, from)
+            visit(mut w, to)
+        }
+        .Compare { first, rest } => {
+            visit(mut w, first)
+            for link in rest { visit(mut w, link.x) }
+        }
+        .Index { base, at } => {
+            visit(mut w, base)
+            for x in at { visit(mut w, x) }
+        }
+        .Matrix(rows) => {
+            for r in rows {
+                for x in r { visit(mut w, x) }
+            }
+        }
+        .Define { lhs, rhs, .. } => {
+            let assigns = target(mut w, lhs)
+            visit(mut w, rhs)
+            w.assigned = w.assigned || assigns
+        }
+        .Call { name, args } => call(mut w, name, args),
+        _ => {}
+    }
+}
+
+priv fn call(mut w: Walk, name: str, args: Vec<quire.ast.Expr>) {
+    let at = place(mut w)
+    let n = args.len()
+    if is_function(w, name, n) {
+        w.out.places.push(at)
+        w.out.outside = true
+    }
+    let solver = name == "root" || name == "solve"
+    let bounded = solver || name == "sum" || name == "prod" || name == "product" || name == "int"
+    if name == "if" && (n == 2 || n == 3) {
+        visit(mut w, args[0])
+        let before = w.assigned
+        visit(mut w, args[1])
+        let after_yes = w.assigned
+        w.assigned = before
+        if n == 3 { visit(mut w, args[2]) }
+        w.assigned = before || (after_yes && w.assigned && n == 3)
+    } else if name == "for" && n == 3 {
+        let assigns = target(mut w, args[0])
+        visit(mut w, args[1])
+        w.assigned = w.assigned || assigns
+        maybe(mut w, args[2])
+    } else if (name == "for" && n == 4) || (name == "while" && n == 2) {
+        // only the first part of a `for` is certainly reached; a `while` may not run at all
+        let first: u64 = 0
+        if name == "for" {
+            visit(mut w, args[0])
+            first = 1
+        }
+        let before = w.assigned
+        for i in first..n { visit(mut w, args[i]) }
+        w.assigned = before
+    } else if bounded && (n == 4 || (solver && n == 3)) {
+        // the variable is bound in what is summed; its limits are read outside
+        let own = false
+        match w.name {
+            .Variable(v) => own = names_it(args[1], v),
+            _ => {}
+        }
+        if own { w.bound += 1 }
+        visit(mut w, args[0])
+        binder(mut w, args[1])
+        if own { w.bound -= 1 }
+        for i in 2..n { visit(mut w, args[i]) }
+    } else if (name == "rkfixed" || name == "Rkadapt") && n == 5 {
+        // these take a function by its name alone: `linfit(X, Y, F)`
+        for i in 0..4 { visit(mut w, args[i]) }
+        function_name(mut w, args[4], 2)
+    } else if name == "linfit" && n == 3 {
+        visit(mut w, args[0])
+        visit(mut w, args[1])
+        function_name(mut w, args[2], 1)
+    } else {
+        for a in args { visit(mut w, a) }
+    }
+}
+
+/// An argument that names a function of `params` parameters.
+priv fn function_name(mut w: Walk, e: quire.ast.Expr, params: u64) {
+    if e is .Ident(n) {
+        let at = place(mut w)
+        if is_function(w, n, params) {
+            w.out.places.push(at)
+            w.out.outside = true
+        }
+    } else {
+        visit(mut w, e)
+    }
+}
+
+/// `v` is a name in `e`, a variable or a list of them.
+priv fn names_it(e: quire.ast.Expr, v: str) -> bool {
+    match e {
+        .Ident(n) => n == v,
+        .Matrix(rows) => {
+            for r in rows {
+                for c in r {
+                    if names_it(c, v) { return true }
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// `text` (a constraint of a solve block) with its lone `=` as a comparison of the same
+/// length, so that places found in the one are places in the other.
+pub fn constraint_shape(text: str) -> str {
+    let cs: Vec<std.text.Char> = []
+    for c in text.chars() { cs.push(c) }
+    let out: str = ""
+    for i in 0..cs.len() {
+        let c = cs[i]
+        let lone = c == '=' && i + 1 < cs.len() && cs[i + 1] != '='
+        if lone && i > 0 {
+            let p = cs[i - 1]
+            if p == '=' || p == ':' || p == '<' || p == '>' || p == '!' { lone = false }
+        }
+        if lone { out.push("<") } else { std.text.push_scalar(mut out, c) }
+    }
+    out
+}

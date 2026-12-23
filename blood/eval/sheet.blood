@@ -1,4 +1,9 @@
 /// Spreadsheet tables. FROZEN types and signatures.
+///
+/// Each cell is text, a value (`12 kN`, `1.35`, `15%`) or a spreadsheet formula (`=B2*C2`,
+/// `=SUM(D2:D4)`, `=IF(E5<=F5, "OK", "FAIL")`). Formulas use A1 references and ranges, `=`/`<>`
+/// comparisons, `&`, and reach into the worksheet: variables (`=M.max`), units (`=B2 + 5 kN`),
+/// your own functions and Quire's. Another table's cells are `name!B2`.
 namespace quire.eval.sheet
 
 pub struct TableInput {
@@ -17,4 +22,7 @@ pub struct CellOutcome {
 }
 
 /// Every cell, row-major.
-pub fn evaluate(_env: quire.eval.Env, _t: TableInput, _s: quire.eval.DisplaySettings, _vocab: Vec<quire.eval.WorkingUnit>) -> Vec<Vec<CellOutcome>> { [] }
+pub fn evaluate(env: quire.eval.Env, t: TableInput, s: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>) -> Vec<Vec<CellOutcome>> {
+    let out = evaluate_full(env, t, s, vocab)
+    out.cells.clone()
+}
