@@ -74,10 +74,10 @@ test "click, edit, type, commit, undo and delete through the window" {
         assert run.s.items.len() == 2
         step(mut w, mut run, .Commit { text: "5" })
         key(mut w, mut run, .Enter)
-        // Enter starts the next line; Escape on it, still empty, leaves no region behind.
-        assert run.s.editing.is_some() && run.s.items.len() == 3
+        // Enter leaves the insertion point under the line; Escape hides it.
+        assert run.s.standing().is_some() && run.s.items.len() == 2
         key(mut w, mut run, .Escape)
-        assert run.s.editing.is_none() && run.s.items.len() == 2
+        assert run.s.standing().is_none() && run.s.items.len() == 2
         assert expr_in(run.s, "a") == "x := 15"
         assert run.s.items[1].shown == "16"
 

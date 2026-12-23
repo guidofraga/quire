@@ -91,8 +91,8 @@ test "dragging over empty paper draws the band and a click there still starts a 
         assert run.s.band.is_none()
         step(mut w, mut run, .Down { x: 1000.0, y: 700.0 })
         step(mut w, mut run, .Up { x: 1000.0, y: 700.0 })
-        assert run.s.editing.is_some()
-        assert run.s.selected_ids().len() == 1
+        assert run.s.standing().is_some()
+        assert run.s.selected_ids().len() == 0
     }
 }
 

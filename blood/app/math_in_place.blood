@@ -399,7 +399,12 @@ fn mip_effect(mut s: State, mut cmds: ui.Cmds<Msg>) {
         .Command(name) => command = name.clone(),
         _ => {}
     }
-    if finish { s.next_line(); math_settle(mut s) }
+    if finish {
+        let done: str = s.math.id.clone()
+        s.next_line()
+        s.caret_below(done)
+        math_settle(mut s)
+    }
     else if leave is .Some(forward) { mip_leave(mut s, forward) }
     else if command == "to_text" {
         let text = e.text().trim().clone()
@@ -490,7 +495,9 @@ fn mip_type(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
         // a `"` at the start of a new line makes it a text region
         if c == "\"" && s.editing is .Some(ed) && ed.fresh && s.math.written.is_empty() {
             s.math.editor = .None
-            s.start_text("")
+            // what came with the quotation mark goes into the text
+            let rest: str = if text.starts_with("\"") { text[1..].clone() } else { "" }
+            s.start_text(rest)
             return
         }
         mip_key(mut s, .Char(c.clone()), false, true, mut cmds)
@@ -584,7 +591,12 @@ fn mip_press_key(mut s: State, k: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
                 s.insert_page_break()
                 math_settle(mut s)
                 refocus(mut cmds)
-            } else if command { s.next_line(); math_settle(mut s) } else { mip_key(mut s, .Enter, false, false, mut cmds) }
+            } else if command {
+                let done: str = s.math.id.clone()
+                s.next_line()
+                s.caret_below(done)
+                math_settle(mut s)
+            } else { mip_key(mut s, .Enter, false, false, mut cmds) }
         }
         .Escape => {
             let id = s.math.id.clone()
@@ -628,6 +640,7 @@ pub fn math_paste(mut s: State, text: str) {
 
 /// A gallery pick or an actions command: the template goes in at the caret.
 pub fn math_insert(mut s: State, template: str) {
+    s.from_caret()
     if s.editing.is_none() { s.begin_edit() }
     if !math_sync(mut s) { return }
     let .Some(e) = s.math.editor else { return }
@@ -669,6 +682,21 @@ fn mip_result(mut s: State, n: u64) {
 pub fn math_update(mut s: State, move msg: MathMsg, mut cmds: ui.Cmds<Msg>) {
     let typed = s.typed
     let keyed = msg is .Key { .. } || msg is .Text { .. }
+    if s.standing() is .Some(_) {
+        match msg {
+            .Text { text, x: _, y: _ } => {
+                // a space here scrolls in the original; it starts nothing
+                if text.trim() == "" { return }
+                s.from_caret()
+            }
+            .Key { key, mods, x: _, y: _ } => {
+                s.caret_key(key, mods.shift)
+                refocus(mut cmds)
+                return
+            }
+            _ => {}
+        }
+    }
     match msg {
         .Key { key, mods, x, y } => {
             if mip_offering(s) && key is .Tab {
@@ -689,6 +717,8 @@ pub fn math_update(mut s: State, move msg: MathMsg, mut cmds: ui.Cmds<Msg>) {
             s.math.x = x
             s.math.y = y
             mip_type(mut s, text.clone(), mut cmds)
+            // the keys already on their way belong to the text a quotation mark starts
+            if s.editing is .Some(ed) && ed.kind is .Text && editor_id(s) is .Some(id) { cmds.focus(id) }
             refocus(mut cmds)
         }
         .Press { px, py, shift, x, y } => {

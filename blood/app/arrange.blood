@@ -436,7 +436,18 @@ pub fn State.push_grown(mut s: State, before: Vec<(str, f64)>) {
     if grown.is_empty() { return }
     let widths: Vec<(str, f64)> = []
     for it in s.items { if it.kind != "area" { widths.push((it.id.clone(), it.drawn_width())) } }
-    let changes = push_below(s.doc.regions, heights, widths, grown)
+    // the insertion point moves down with what is around it
+    let regions = s.doc.regions.clone()
+    if s.caret is .Some(at) {
+        let point = quire.doc.Region { id: "caret.point", kind: "math", json: json_of("{}") }
+        point.x = at.0
+        point.y = at.1
+        regions.push(move point)
+        heights.push(("caret.point", 2.0 * STEP))
+        widths.push(("caret.point", 1.0))
+    }
+    let changes = push_below(regions, heights, widths, grown)
+    for c in changes { if c.id == "caret.point" && c.at is .Some(p) { s.caret = .Some(p) } }
     if changes.is_empty() { return }
     s.apply_changes(changes)
     s.refresh()

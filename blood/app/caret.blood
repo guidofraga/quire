@@ -1,0 +1,120 @@
+/// The standing insertion point (`state.caret` in store.ts, the hidden field of Canvas.tsx): a
+/// click on empty paper puts it there, and the first character typed starts a line.
+///
+/// The field that takes the typing has the id the line editor has, and sends the editor's
+/// messages: the keyboard stays where it is when the line appears, so no keystroke is lost.
+namespace quire.app
+
+/// Where the insertion point stands; a selection or an edit hides it.
+pub fn State.standing(s: State) -> Option<(f64, f64)> {
+    if s.editing.is_some() || s.selected != "" { return .None }
+    s.caret
+}
+
+pub fn State.put_caret(mut s: State, x: f64, y: f64) {
+    s.caret = .Some((x, y))
+    s.selected = ""
+    s.group = []
+}
+
+/// Starts the line the insertion point stands for.
+pub fn State.from_caret(mut s: State) {
+    let .Some(at) = s.standing() else { return }
+    s.caret = .None
+    s.start_line(at.0, at.1)
+}
+
+/// A line with nothing typed in it goes back to being the insertion point.
+pub fn State.to_caret(mut s: State) {
+    if !s.on_empty_line() { return }
+    let .Some(ed) = s.editing else { return }
+    let .Some(i) = s.item_index(ed.id) else { return }
+    let at: (f64, f64) = (s.items[i].x, s.items[i].y)
+    s.commit()
+    s.put_caret(at.0, at.1)
+}
+
+/// Enter in a finished line: the insertion point goes under it, and ↑ comes back.
+pub fn State.caret_below(mut s: State, id: str) {
+    s.to_caret()
+    if s.caret is .Some(at) { s.left_box = .Some((id.clone(), at.0, at.1)) }
+}
+
+/// A key pressed with the insertion point standing.
+pub fn State.caret_key(mut s: State, key: ui.KeyIn, shift: bool) {
+    let .Some(at) = s.standing() else { return }
+    let step = if shift { 5.0 * STEP } else { STEP }
+    let dx = 0.0
+    let dy = 0.0
+    match key {
+        .Escape => {
+            s.caret = .None
+            return
+        }
+        .Enter | .Backspace | .Delete => {
+            // SMath: on empty space Enter opens a line and Backspace or Delete close one
+            s.from_caret()
+            let _ = dlg_shift(mut s, key is .Enter, shift)
+            s.to_caret()
+            return
+        }
+        .Up => {
+            let came = s.left_box.clone()
+            if !shift && came is .Some(back) && back.1 == at.0 && back.2 == at.1 && find_region(s.doc, back.0) is .Some(_) {
+                s.left_box = .None
+                s.caret = .None
+                s.selected = back.0.clone()
+                s.begin_edit()
+                return
+            }
+            dy = -step
+        }
+        .Down => dy = step,
+        .Left => dx = -step,
+        .Right => dx = step,
+        _ => return
+    }
+    // the free canvas goes on above and left of the start; the page keeps it on the paper
+    let x = at.0 + dx
+    let y = at.1 + dy
+    if !s.canvas {
+        x = std.f64.max(x, 0.0)
+        y = std.f64.max(y, 0.0)
+    }
+    s.put_caret(x, y)
+}
+
+/// The cross, where the next line will start; it takes the typing.
+pub fn caret_view(s: State, mut v: ui.View<Msg>, at: (f64, f64)) {
+    let room = std.f64.max(s.geom.h - s.geom.top - s.geom.bottom, 100.0)
+    let flow = s.flow_of(at.1)
+    let page = if s.canvas { 0.0 } else { std.f64.floor(std.f64.max(flow, 0.0) / room) }
+    let top = page * (s.geom.h + SHEET_GAP) + s.geom.top + (flow - page * room)
+    let x = std.f32.max(((s.geom.left + at.0) * s.zoom).to_f32() - 6.0, 0.0)
+    let y = std.f32.max((top * s.zoom).to_f32() - 6.0, 0.0)
+    v.col("editor", ui.Box { w: .Hug, pad: inset(x, y) }) { mut v =>
+        v.col("ed", ui.Box { w: .Hug }) { mut v =>
+            v.canvas_static("cross", ui.Size { w: 13.0, h: 13.0 }) { c =>
+                let pen = ui.canvas.StrokeStyle { ink: rgb(0xd33a2c), width: 1.5 }
+                c.line(ui.canvas.Pt.new(6.5, 0.0), ui.canvas.Pt.new(6.5, 13.0), pen)
+                c.line(ui.canvas.Pt.new(0.0, 6.5), ui.canvas.Pt.new(13.0, 6.5), pen)
+            }
+        }
+        paper_keys(mut v)
+    }
+}
+
+/// What the hidden field of the original takes: text as composed, and the insertion point's keys.
+priv fn paper_keys(mut v: ui.View<Msg>) {
+    v.on_input { move ev =>
+        match ev.kind {
+            .Key { key, repeat: _ } => {
+                // characters arrive as text; the window keeps its shortcuts and Tab
+                if key is .Char { ch: _ } || key is .Space || key is .Tab || key is .F { n: _ } || ev.mods.cmd || ev.mods.ctrl || ev.mods.opt { ui.Reply.Pass }
+                else { ui.Reply.Send(Msg.Math(.Key { key, mods: ev.mods, x: 0.0, y: 0.0 })) }
+            }
+            .Text { text } => ui.Reply.Send(Msg.Math(.Text { text: text.clone(), x: 0.0, y: 0.0 }))
+            _ => ui.Reply.Pass
+        }
+    }
+}
