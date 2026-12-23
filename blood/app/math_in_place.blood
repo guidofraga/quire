@@ -22,9 +22,14 @@ pub struct MathSession {
     /// What a screen reader is told (math_place.blood), and the slot it was last said for.
     said: str = ""
     said_key: str = ""
+    /// The `\` list of a text being edited (text_list.blood).
+    text_list: Option<quire.app.completion.CompletionList> = .None
 }
 
 @derive(Eq) pub enum MathMsg {
+    TextSlash { x: f32, y: f32 }
+    TextKey(quire.app.completion.CompletionKey)
+    TextPick(u64)
     Key { key: ui.KeyIn, mods: ui.Mods, x: f32, y: f32 }
     Text { text: str, x: f32, y: f32 }
     Press { px: f32, py: f32, shift: bool, x: f32, y: f32 }
@@ -202,6 +207,13 @@ fn mip_name_here(e: quire.mathedit.Editor) -> Option<MipName> {
     .Some(MipName { row: at.row, from: a, to: b, name, typed, marker: "", unit })
 }
 
+/// The name under the caret of the formula being edited, or "" (a unit or constant mark is none).
+pub fn math_caret_name(s: State) -> str {
+    if mip_line(s).is_none() { return "" }
+    let .Some(e) = s.math.editor else { return "" }
+    if mip_name_here(e.clone()) is .Some(here) && here.marker == "" && !here.unit { here.name.clone() } else { "" }
+}
+
 /// The slot of the `\name` being typed, if the caret is in one.
 fn mip_command(e: quire.mathedit.Editor) -> Option<u64> {
     if e.selection().is_some() { return .None }
@@ -345,6 +357,7 @@ fn rename_joins(s: State, o: quire.app.completion.RenameOffer) -> bool {
 /// After any message: an edit that has ended, however it ended, closes its lists and, when a
 /// definition changed its name, offers to rename it.
 pub fn math_settle(mut s: State) {
+    if s.editing is .None { s.math.text_list = .None }
     if s.math.editor.is_none() { return }
     let id = s.math.id.clone()
     if mip_line(s) is .Some(line) && line.0 == id { return }
@@ -670,6 +683,9 @@ pub fn math_update(mut s: State, move msg: MathMsg, mut cmds: ui.Cmds<Msg>) {
     let typed = s.typed
     let keyed = msg is .Key { .. } || msg is .Text { .. }
     match msg {
+        .TextSlash { x, y } => text_list_open(mut s, x, y, mut cmds)
+        .TextKey(k) => text_list_key(mut s, k, mut cmds)
+        .TextPick(n) => text_list_pick(mut s, n, mut cmds)
         .Key { key, mods, x, y } => {
             if mip_offering(s) && key is .Tab {
                 math_update(mut s, .RenameAccept, mut cmds)
@@ -861,6 +877,9 @@ pub fn math_overlay(s: State, mut v: ui.View<Msg>) {
     let lang = s.dlg.lang
     if mip_line(s).is_some() && s.math.list is .Some(list) {
         quire.app.completion.draw_completion(mut v, "completions", list.clone(), lang, s.dark, vw, vh, { i => Msg.Math(.Pick(i)) }, { i => Msg.Math(.Hover(i)) })
+    }
+    if s.editing is .Some(ed) && ed.kind is .Text && s.math.text_list is .Some(list) {
+        quire.app.completion.draw_completion(mut v, "textlist", list.clone(), lang, s.dark, vw, vh, { i => Msg.Math(.TextPick(i)) }, { _i => Msg.Math(.Release) })
     }
     if mip_offering(s) && s.math.rename is .Some(o) {
         let line_box = quire.app.completion.RenameRect { x: s.math.x + MIP_RING, y: s.math.y + MIP_RING, w: 90.0, h: 22.0 }

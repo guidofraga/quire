@@ -164,3 +164,60 @@ test "parity maths: loops and systems are read" {
     assert pp_spoken("while(go, x := 1)") == "while go, do x is defined as 1"
     assert pp_spoken("sys(A, B, 3, 1)") == "system of A, B"
 }
+
+// ---------------------------------------------------------------- text.test.ts, nameAt
+
+fn pp_named(text: str, at: u64) -> str { name_at(text, at) ?? "" }
+
+test "parity maths: the dotted name around the caret is found" {
+    let line = "M := q*L.span^2/8"
+    assert pp_named(line, 7) == "L.span"
+    assert pp_named(line, 11) == "L.span"
+    assert pp_named(line, 0) == "M"
+    assert pp_named(line, 1) == "M"
+}
+
+test "parity maths: numbers, operators and unit marks are no name" {
+    let line = "M := q*L.span^2/8"
+    assert name_at(line, 14).is_none()
+    assert name_at(line, 3).is_none()
+    assert name_at("10*'m", 4).is_none()
+}
+
+test "parity maths: non-Latin names are read" {
+    assert pp_named("σ.max := 3", 2) == "σ.max"
+}
+
+test "parity maths: the name under the caret is framed where it is defined and used" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        let d = doc_of("{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"L := 2 'm\"},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,60],\"expr\":\"L*3\"},{\"id\":\"c\",\"kind\":\"math\",\"at\":[0,120],\"expr\":\"w := 1\"},{\"id\":\"e\",\"kind\":\"math\",\"at\":[0,180],\"expr\":\"2*L\"}")
+        run.s.show_document(move d, "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        run.s.selected = "b"
+        turn(mut w, mut run, .BeginEdit)
+        key(mut w, mut run, .Home)
+        key(mut w, mut run, .Right)
+        assert math_caret_name(run.s) == "L"
+        assert run.s.traced.contains("a") && run.s.traced.contains("e") && !run.s.traced.contains("c")
+    }
+}
+
+// ---------------------------------------------------------------- brackets.test.ts
+
+/// How many `)` the edited formula draws faint: the ones not typed yet.
+fn pp_unclosed(text: str) -> u64 {
+    let e = quire.mathedit.Editor.from_text(text)
+    let b = quire.app.math_view.editor_layout(e.tree(), 20.0, quire.app.math_view.Names {}, quire.app.math_view.EditState {})
+    let n = 0u64
+    for r in b.runs { if r.text == ")" && r.faint { n += 1 } }
+    n
+}
+
+test "parity maths: brackets not closed yet are drawn faint" {
+    assert pp_unclosed("q*(L - (x") == 2
+    assert pp_unclosed("q*(L - (x)") == 1
+    assert pp_unclosed("q*(L - x)") == 0
+}

@@ -1,0 +1,150 @@
+/// Notes saving themselves (app/src/notebook.test.ts, `flushSave`).
+namespace quire.app
+
+fn auto_open(dir: str) -> State needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = nb_book(dir)?
+    open_note(mut s, "Syllabus.quire")
+    nb_edit(mut s, "L := 2 'm")
+    s
+}
+
+test "parity notebook: a changed note is written by itself, and a line ended after that too" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-auto")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = auto_open(dir)?
+        let file = std.path.join(dir, "Syllabus.quire/document.json")
+        note_save_now(mut s)
+        assert !s.dirty && !s.saving_as && std.sys.Fs.read_text(file)?.contains("2 'm")
+        // a new line, then the note written while it is open
+        s.start_line(100.0, 300.0)
+        note_save_now(mut s)
+        s.type_line(0, "zz := 7")
+        s.commit()
+        assert s.dirty
+        note_save_now(mut s)
+        assert std.sys.Fs.read_text(file)?.contains("zz := 7")
+        // and one given up empty leaves nothing on disk
+        s.start_line(100.0, 400.0)
+        note_save_now(mut s)
+        s.commit()
+        note_save_now(mut s)
+        let on_disk = parse_document(std.sys.Fs.read_text(file)?) ?? empty_document()
+        assert !s.dirty && on_disk.regions.len() == s.doc.regions.len()
+    }
+}
+
+test "parity notebook: a note that cannot be saved keeps the edit and is tried a few times" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-retry")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = auto_open(dir)?
+        // a note that is never written over stands for a drive that refuses
+        let real = s.path.clone()
+        s.path = std.path.join(dir, "gone.zip")
+        s.stamp = .None
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        // the first try and four more, waiting longer each time
+        let waits = ""
+        for _ in 0..7 {
+            note_timer(mut s, mut cmds)
+            cmds.drain({ move e => if e is .After { delay_ns, msg } { waits.push("${delay_ns / 1000000000} ") } })
+            cmds = ui.Cmds.new()
+            if !s.note_due { break }
+        }
+        assert waits == "2 4 8 16 "
+        assert s.dirty && !s.saving_as && s.message.starts_with("Could not save gone.zip: ") && !s.message.contains("Cannot save") && s.note_failed.is_some()
+        note_schedule(mut s, mut cmds)
+        assert !s.note_due
+        // a new edit is tried afresh
+        s.path = real.clone()
+        nb_edit(mut s, "L := 3 'm")
+        note_schedule(mut s, mut cmds)
+        assert s.note_due && s.note_retries == 0
+        note_timer(mut s, mut cmds)
+        assert !s.dirty && std.sys.Fs.read_text(std.path.join(real, "document.json"))?.contains("3 'm")
+    }
+}
+
+test "parity notebook: a note changed outside is never written over by itself" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-auto-changed")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = auto_open(dir)?
+        s.private_run = true
+        let file = std.path.join(dir, "Syllabus.quire/document.json")
+        let theirs = FIXTURE.replace("\"expr\"", "\"note\":\"theirs\",\"expr\"")
+        std.sys.write_text(file, theirs)?
+        note_save_now(mut s)
+        assert s.conflict != "" && s.dirty && std.sys.Fs.read_text(file)? == theirs
+        s.disk_answer("cancel")
+        assert !note_pending(s)
+        note_save_now(mut s)
+        assert s.conflict == "" && s.dirty && std.sys.Fs.read_text(file)? == theirs
+        // Save asks again, and once it has written the note saves itself as before
+        assert !s.write_to(s.path.clone()) && s.conflict != ""
+        s.disk_answer("keep")
+        assert !s.dirty && s.note_held == ""
+    }
+}
+
+test "parity notebook: a note gone from disk is not written anew by itself" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-auto-gone")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = auto_open(dir)?
+        let folder = s.path.clone()
+        std.sys.Fs.rename(folder, std.path.join(dir, "moved.quire"))?
+        note_save_now(mut s)
+        note_save_now(mut s)
+        assert s.dirty && !(std.sys.Fs.exists(folder)?) && s.message != ""
+    }
+}
+
+test "parity notebook: a click on empty paper writes nothing, and a save keeps the Save As box" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-blank")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = nb_book(dir)?
+        open_note(mut s, "Syllabus.quire")
+        let file = std.path.join(dir, "Syllabus.quire/document.json")
+        let before = std.sys.Fs.read_text(file)?
+        s.start_line(100.0, 300.0)
+        assert !note_pending(s)
+        note_save_now(mut s)
+        s.commit()
+        assert std.sys.Fs.read_text(file)? == before && !s.dirty
+        nb_edit(mut s, "L := 2 'm")
+        s.saving_as = true
+        s.path_field = "/elsewhere.quirez"
+        note_save_now(mut s)
+        assert !s.dirty && s.saving_as && s.path_field == "/elsewhere.quirez"
+    }
+}
+
+test "parity notebook: a new notebook's first note is a .quirez that saves itself" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-new")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = State.new()
+        s.private_run = true
+        new_book(mut s, std.path.join(dir, "Book"))
+        for n in s.panel.notes {
+            open_note(mut s, n.rel.clone())
+            break
+        }
+        assert s.path.ends_with(".quirez")
+        s.start_line(100.0, 300.0)
+        s.type_line(0, "zz := 7")
+        s.commit()
+        note_save_now(mut s)
+        assert !s.dirty && s.read_from(s.path.clone())
+        assert s.doc.regions.len() == 1 && line_source(s.doc.regions[0]) == "zz := 7"
+    }
+}

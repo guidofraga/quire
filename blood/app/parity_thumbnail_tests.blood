@@ -1,0 +1,41 @@
+/// The cases of thumbnail.test.ts.
+namespace quire.app
+
+fn part_doc(regions: str) -> quire.doc.Document {
+    parse_document("{\"format\":\"quire/1\",\"page\":{\"paper\":\"A4\",\"header\":{\"left\":\"{title}\",\"rule\":{}}},\"regions\":$regions}") ?? empty_document()
+}
+
+fn part_count(shapes: Vec<Shape>, kind: u8) -> u64 {
+    let n: u64 = 0
+    for s in shapes { if s.kind == kind { n += 1 } }
+    n
+}
+
+const PART_REGIONS: str = r#"[{"id":"t","kind":"text","at":[0,0],"text":"{.title}\n# A title"},{"id":"m","kind":"math","at":[0,60],"expr":"L:=7 m","note":"span"},{"id":"x","kind":"table","at":[0,100],"columns":[{"width":100},{"width":200}],"rows":[["a","b"],["c","d"]]},{"id":"b","kind":"pagebreak","at":[0,300]},{"id":"p","kind":"plot2d","at":[0,320],"size":[300,200]}]"#
+
+test "parity thumbnail: the first page on paper of the document's size" {
+    let d = part_doc(PART_REGIONS)
+    let g = page_geom(d)
+    assert std.f64.round(g.w) == 794.0 && std.f64.round(g.h) == 1123.0
+    let shapes = thumbnail(d)
+    let wanted: Vec<u8> = ['t', 'm', 'n', 'b']
+    for kind in wanted { assert part_count(shapes.clone(), kind) > 0 }
+    assert part_count(shapes.clone(), 'c') == 0
+}
+
+test "parity thumbnail: every shape stays inside the printable column" {
+    let long = "word ".repeat(400)
+    let d = part_doc("[{\"id\":\"t\",\"kind\":\"text\",\"at\":[500,0],\"text\":\"$long\"}]")
+    let right = page_geom(d).w - 20.0 * (96.0 / 25.4)
+    let shapes = thumbnail(d)
+    for s in shapes { assert s.x + s.w <= right + 0.01 }
+    assert part_count(shapes, 'l') > 5
+}
+
+test "parity thumbnail: solve blocks and uncollapsed areas" {
+    let d = parse_document("{\"format\":\"quire/1\",\"page\":{\"paper\":\"A4\"},\"regions\":[{\"id\":\"s1\",\"kind\":\"solve\",\"at\":[0,0],\"guesses\":[\"x := 1\"],\"given\":[\"x^2 == 4\"],\"find\":\"x := find(x)\",\"show\":\"value\"},{\"id\":\"a1\",\"kind\":\"area\",\"at\":[0,140],\"title\":\"Section\",\"regions\":[{\"id\":\"m1\",\"kind\":\"math\",\"at\":[0,30],\"expr\":\"y := 2\"}]}]}") ?? empty_document()
+    let shapes = thumbnail(d)
+    assert part_count(shapes.clone(), 'b') > 0
+    assert part_count(shapes.clone(), 'm') == 4
+    assert part_count(shapes, 'h') == 2
+}

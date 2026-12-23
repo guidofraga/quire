@@ -1,0 +1,39 @@
+/// app/src/disk.test.ts, "warnings".
+namespace quire.app
+
+fn notes_one(a: str) -> Vec<str> {
+    let v: Vec<str> = []
+    v.push(a.clone())
+    v
+}
+
+test "parity disk: warnings stay in the banner after an open, until the next clean open" {
+    let s = State.new()
+    report_notes(mut s, "opened", "/d/Beam.quire", notes_one("a is a link and was not copied"))
+    assert s.notes_items.len() == 1 && s.notes_name == "Beam"
+    assert notes_summary(s) == quire.i18n.plural(s.dlg.lang, "warn.opened", 1i64, [])
+    report_notes(mut s, "saved", "/d/Beam.quire", [])
+    assert s.notes_kind == "opened"
+    assert notes_answer(mut s, "notes-details") && s.notes_open
+    assert notes_answer(mut s, "notes-close") && !s.notes_open && s.notes_items.len() == 1
+    report_notes(mut s, "opened", "/d/Other.quire", [])
+    assert s.notes_items.len() == 0 && s.notes_kind == ""
+    report_notes(mut s, "saved", "/d/Beam.quire", notes_one("x"))
+    report_notes(mut s, "saved", "/d/Beam.quire", [])
+    assert s.notes_items.len() == 0
+}
+
+test "parity disk: opening a document with something left out puts the banner up" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-warn")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let folder = std.path.join(dir, "o.quire")
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text(std.path.join(folder, "document.json"), FIXTURE)?
+        std.sys.write_text(std.path.join(folder, "results.json"), "{")?
+        let s = State.new()
+        assert s.read_from(folder)
+        assert s.notes_kind == "opened" && s.notes_items.len() == 1 && s.message == ""
+    }
+}

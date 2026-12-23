@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drive
 from drive import check, exprs, math, read_doc, scenario
+from panels import notebook
 
 MINE = []
 
@@ -88,6 +89,80 @@ def recovery_old_copy_kept(s):
     s.key("s", ctrl=True)
     s.settle(1.0)
     check(copies(s) == [old], "after the save: %r" % copies(s))
+
+
+def add_in_note(s, text):
+    """The Math button, where it is with the notebook's tree open."""
+    s.click(565, 20)
+    s.type(text)
+    s.key("Return")
+
+
+def text_of(folder):
+    with open(os.path.join(folder, "document.json")) as f:
+        return f.read().replace(" ", "")
+
+
+@mine
+def note_saves_itself(s):
+    """A note of a notebook is on disk shortly after a change, and when the window is closed."""
+    book = notebook(s)
+    note = os.path.join(book, "Alpha.quire")
+    s.start(book)
+    add_in_note(s, "q:=5")
+    s.settle(2.0)
+    s.shot("saved")
+    check("q:=5" in text_of(note), "not written after the pause")
+    check(not copies(s), "a recovery copy of a saved note: %r" % copies(s))
+    add_in_note(s, "w:=6")
+    s.close_window()
+    check("w:=6" in text_of(note), "not written on closing")
+    check(not s.alive(), "the window did not close")
+
+
+@mine
+def note_save_refused(s):
+    """A note that cannot be written keeps its change, a copy of it, and is tried again."""
+    book = notebook(s)
+    note = os.path.join(book, "Alpha.quire")
+    s.start(book)
+    os.chmod(note, 0o500)
+    try:
+        add_in_note(s, "q:=5")
+        s.settle(5.0)
+        s.shot("refused")
+        check("q:=5" not in text_of(note), "written into a read-only folder")
+        check("q:=5" in kept(s), "no recovery copy: %r" % kept(s))
+    finally:
+        os.chmod(note, 0o700)
+    s.settle(9.0)
+    s.shot("retried")
+    check("q:=5" in text_of(note), "not tried again")
+    check(not copies(s), "the copy outlived the save: %r" % copies(s))
+
+
+@mine
+def warnings_banner(s):
+    """A document opened with a damaged part: the banner, its Details, Esc, and dismissing it."""
+    p = s.write_doc("w.quire", [math(0, "a := 2", 40, 60)])
+    with open(os.path.join(p, "results.json"), "w") as f:
+        f.write("{")
+    s.start(p)
+    # still there after a while, and after something else is done
+    s.settle(5.0)
+    s.click(*drive.OUTSIDE)
+    s.shot("banner")
+    up = s.pixels()
+    s.click(704, 73)
+    s.shot("details")
+    listed = s.pixels()
+    check(listed != up, "Details opened nothing")
+    s.key("Escape")
+    s.click(*drive.OUTSIDE)
+    s.click(759, 73)
+    s.shot("dismissed")
+    gone = s.pixels()
+    check(gone != up and gone != listed, "the banner was not dismissed")
 
 
 if __name__ == "__main__":
