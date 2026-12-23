@@ -1,0 +1,291 @@
+/// Names in stored documents (docs/02-file-format.md §4.3 and §5): a stored `2T` is always the
+/// unit. On open, a unit name right after a number or unit that names a variable defined above
+/// is quoted (`2 'T`), as the earlier rule read it; on save, a product with your variable is
+/// written `2*T`. Both are worked out from the text alone, so neither evaluates.
+namespace quire.service.names
+
+priv enum Kind {
+    /// A whole expression, with the names its region binds around it.
+    Expr { text: str, locals: Vec<str> }
+    /// Inline math number `index` in a text value `source`.
+    Inline { source: str, index: u64, text: str }
+    /// A name defined without an expression: a named table, or the variables of a choice.
+    Table(str)
+}
+
+priv struct Slot { id: str, pointer: str, kind: Kind }
+
+/// The expression part of inline math, without a trailing `=` or `→`.
+pub fn inline_core(m: str) -> str {
+    let t = trim_end(m)
+    if t.ends_with("→") { return trim_end(t[0..t.len() - 3].clone()) }
+    if t.ends_with("->") { return trim_end(t[0..t.len() - 2].clone()) }
+    if t.ends_with("=") {
+        let rest: str = t[0..t.len() - 1].clone()
+        if !(rest.ends_with("=") || rest.ends_with(":") || rest.ends_with("<") || rest.ends_with(">") || rest.ends_with("!") || rest.ends_with("≠")) {
+            return trim_end(rest)
+        }
+    }
+    m.clone()
+}
+
+priv fn trim_end(s: str) -> str {
+    let n = s.len()
+    while n > 0 && (s.byte(n - 1) == ' ' || s.byte(n - 1) == '\t' || s.byte(n - 1) == '\n' || s.byte(n - 1) == '\r') { n -= 1 }
+    s[0..n].clone()
+}
+
+/// The document's own units (name, definition), by name.
+pub fn custom_units(d: quire.doc.Document) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let .Some(u) = d.json.get_view("units") else { return out }
+    match u {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if values.get(i).as_str() is .Some(def) { out.push((keys.get(i).clone(), def)) }
+            }
+        },
+        _ => (),
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+priv fn push_expr(mut out: Vec<Slot>, id: str, pointer: str, text: Option<str>, locals: Vec<str>) {
+    let .Some(t) = text else { return }
+    out.push(Slot { id: id.clone(), pointer: pointer.clone(), kind: .Expr { text: t.clone(), locals: locals.clone() } })
+}
+
+priv fn value_key(v: std.json.Value, key: str) -> std.json.Value {
+    let .Some(x) = v.get_view(key) else { return .Null }
+    x.to_owned()
+}
+
+/// The expressions of a plot series (`/series/0`) or of a plot holding one series itself.
+priv fn plot_slots(mut out: Vec<Slot>, id: str, base: str, series: std.json.Value, three: bool, locals: Vec<str>) {
+    let keys: Vec<str> = []
+    if three {
+        keys = ["surface", "y", "xrange", "yrange", "range", "urange", "vrange"]
+    } else {
+        keys = ["y", "range"]
+    }
+    for key in keys { push_expr(mut out, id, "$base/$key", quire.service.rename.text_key(series, key), locals) }
+    if three {
+        let parts = quire.service.rename.elements(value_key(series, "parametric"))
+        for k in 0..parts.len() { push_expr(mut out, id, "$base/parametric/$k", parts[k].as_str(), locals) }
+    }
+}
+
+priv fn named(mut out: Vec<Slot>, id: str, name: Option<str>) {
+    let .Some(n) = name else { return }
+    let t: str = n.trim()
+    if !t.is_empty() { out.push(Slot { id: id.clone(), pointer: "", kind: .Table(move t) }) }
+}
+
+/// Every stored expression of `d`, in reading order.
+priv fn slots(d: quire.doc.Document) -> Vec<Slot> {
+    let lang = quire.service.language(d)
+    let out: Vec<Slot> = []
+    let none: Vec<str> = []
+    for p in d.flatten() {
+        let .Some(r) = d.at(p.path) else { continue }
+        if r.kind == quire.doc.lenient.UNREADABLE { continue }
+        if r.json.get_view("disabled") is .Some(x) && (x.as_bool() ?? false) { continue }
+        let id: str = r.id.clone()
+        let kind: str = r.kind.clone()
+        if kind == "math" {
+            push_expr(mut out, id, "/expr", quire.service.rename.text_key(r.json, "expr"), none)
+        } else if kind == "text" {
+            let text = value_key(r.json, "text")
+            let pointer: str = "/text"
+            let source: str = ""
+            match text {
+                .Str { value } => source = value.clone(),
+                .Object { keys, values } => {
+                    let shown: u64 = 0
+                    let found = false
+                    if !lang.is_empty() {
+                        for i in 0..keys.len() {
+                            if lang.starts_with(keys.get(i)) {
+                                shown = i
+                                found = true
+                                break
+                            }
+                        }
+                    }
+                    if !found {
+                        for i in 0..keys.len() {
+                            if keys.get(i) == "en" {
+                                shown = i
+                                break
+                            }
+                        }
+                    }
+                    if shown < keys.len() {
+                        if values.get(shown).as_str() is .Some(s) {
+                            pointer = "/text/${quire.service.rename.pointer_part(keys.get(shown))}"
+                            source = s
+                        }
+                    }
+                },
+                _ => (),
+            }
+            let math = quire.doc.djot.inline_math(source)
+            for index in 0..math.len() {
+                out.push(Slot { id: id.clone(), pointer: pointer.clone(), kind: .Inline { source: source.clone(), index, text: math[index].clone() } })
+            }
+        } else if kind == "table" {
+            if r.json.get_view("rows") is .Some(rows) && rows.is_array() {
+                named(mut out, id, quire.service.rename.text_key(r.json, "name"))
+            }
+        } else if kind == "plot2d" || kind == "plot3d" {
+            let three = kind == "plot3d"
+            let locals: Vec<str> = []
+            if three { locals = ["x", "y", "u", "v", "t"] }
+            let series = quire.service.rename.elements(value_key(r.json, "series"))
+            if quire.service.rename.text_key(value_key(r.json, "animate"), "var") is .Some(v) { locals.push(v.trim()) }
+            for i in 0..series.len() {
+                if !series[i].is_object() { continue }
+                let own = locals.clone()
+                if !three {
+                    let var: str = (quire.service.rename.text_key(series[i], "x") ?? "").trim()
+                    own.push(if var.is_empty() { "x" } else { var.clone() })
+                }
+                plot_slots(mut out, id, "/series/$i", series[i], three, own)
+            }
+            if three && series.is_empty() { plot_slots(mut out, id, "", r.json, true, locals) }
+        } else if kind == "choice" {
+            // its written options (they define nothing), then the names it defines
+            let options = quire.service.rename.elements(value_key(r.json, "options"))
+            for i in 0..options.len() { push_expr(mut out, id, "/options/$i", options[i].as_str(), none) }
+            named(mut out, id, quire.service.rename.text_key(r.json, "name"))
+            named(mut out, id, quire.service.rename.text_key(r.json, "index"))
+        } else if kind == "solve" {
+            for key in ["guesses", "given"] {
+                let lines = quire.service.rename.elements(value_key(r.json, key))
+                for i in 0..lines.len() { push_expr(mut out, id, "/$key/$i", lines[i].as_str(), none) }
+            }
+            push_expr(mut out, id, "/find", quire.service.rename.text_key(r.json, "find"), none)
+        }
+    }
+    out
+}
+
+priv fn parsed(k: Kind) -> Option<quire.ast.Expr> {
+    let text: str = ""
+    match k {
+        .Expr { text: t, .. } => text = t.clone(),
+        .Inline { text: t, .. } => text = inline_core(t),
+        .Table(_) => return .None,
+    }
+    try { Option<quire.ast.Expr>.Some(quire.ast.parse(text)?) } catch { quire.ast.ParseError { .. } => Option<quire.ast.Expr>.None }
+}
+
+/// The inline math of one text value to write again.
+priv struct Inlines { id: str, pointer: str, source: str, new: Map<u64, str> }
+
+priv struct Plan { texts: Vec<quire.service.rename.RenameEdit> = [], inline: Vec<Inlines> = [] }
+
+priv fn rewrite(mut plan: Plan, slot: Slot, e: quire.ast.Expr, variables: Set<str>, explicit_mode: bool, units: quire.units.Registry) {
+    let none: Vec<str> = []
+    let extra: Vec<str> = match slot.kind {
+        .Expr { locals, .. } => locals.clone(),
+        _ => none,
+    }
+    let names = quire.eval.names.Names.new(variables, e, extra)
+    let new = if explicit_mode { quire.eval.names.explicit(e, names, units) } else { quire.eval.names.upgrade(e, names, units) }
+    if new == e { return }
+    match slot.kind {
+        .Expr { text, .. } => plan.texts.push(quire.service.rename.RenameEdit { region_id: slot.id.clone(), pointer: slot.pointer.clone(), was: text.clone(), text: quire.ast.print(new) }),
+        .Inline { source, index, text } => {
+            let core = inline_core(text)
+            let tail: view str = text[core.len()..]
+            let written = "${quire.ast.print(new)}$tail"
+            let found = false
+            for g in mut plan.inline {
+                if g.id == slot.id && g.pointer == slot.pointer {
+                    g.new.insert(index, written.clone())
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                let m: Map<u64, str> = Map.new()
+                m.insert(index, move written)
+                plan.inline.push(Inlines { id: slot.id.clone(), pointer: slot.pointer.clone(), source: source.clone(), new: move m })
+            }
+        },
+        .Table(_) => (),
+    }
+}
+
+/// The values that change: `.None` when the document quotes every unit.
+priv fn plan(d: quire.doc.Document, explicit_mode: bool) -> Vec<quire.service.rename.RenameEdit> {
+    let out: Vec<quire.service.rename.RenameEdit> = []
+    let settings = quire.service.settings_of(d)
+    // there every unit is quoted, so a bare name is always a variable
+    if settings.marked_units { return out }
+    let sheet = quire.eval.Worksheet.new(settings)
+    for u in custom_units(d) {
+        try { sheet.define_unit(u.0, u.1)? } catch { quire.eval.EvalError { .. } => () }
+    }
+    let units = sheet.env.units.clone()
+    let all = slots(d)
+    let exprs: Vec<Option<quire.ast.Expr>> = []
+    for s in all { exprs.push(parsed(s.kind)) }
+    let p = Plan {}
+    // as the worksheet runs: the global definitions first, then everything from the top
+    let variables: Set<str> = Set.new()
+    for i in 0..all.len() {
+        if exprs[i] is .Some(e) && e is .Define { global, .. } && global {
+            rewrite(mut p, all[i], e, variables, explicit_mode, units)
+            for n in quire.eval.names.defined_names(e) { let _ = variables.insert(n.clone()) }
+        }
+    }
+    for i in 0..all.len() {
+        if all[i].kind is .Table(name) {
+            let _ = variables.insert(name.clone())
+            continue
+        }
+        let .Some(e) = exprs[i] else { continue }
+        if e is .Define { global, .. } && global { continue }
+        rewrite(mut p, all[i], e, variables, explicit_mode, units)
+        // a plot's expressions define nothing for the regions below (a solve block's lines do)
+        let block = all[i].pointer == "/find" || all[i].pointer.starts_with("/guesses/")
+        let plot = all[i].kind is .Expr { .. } && all[i].pointer != "/expr" && !block
+        if !plot {
+            for n in quire.eval.names.defined_names(e) { let _ = variables.insert(n.clone()) }
+        }
+    }
+    for e in p.texts { out.push(quire.service.rename.RenameEdit { region_id: e.region_id.clone(), pointer: e.pointer.clone(), was: e.was.clone(), text: e.text.clone() }) }
+    for g in p.inline {
+        let spans = quire.service.rename.inline_math_spans(g.source)
+        let text: str = ""
+        let at: u64 = 0
+        for i in 0..spans.len() {
+            let .Some(span) = spans[i] else { continue }
+            if g.new.lookup(i) is .Some(new) {
+                let head: view str = g.source[at..span.at]
+                text.push(head)
+                text.push(new)
+                at = span.at + span.text.len()
+            }
+        }
+        let tail: view str = g.source[at..]
+        text.push(tail)
+        out.push(quire.service.rename.RenameEdit { region_id: g.id.clone(), pointer: g.pointer.clone(), was: g.source.clone(), text: move text })
+    }
+    out
+}
+
+priv fn applied(d: quire.doc.Document, explicit_mode: bool) -> quire.doc.Document {
+    let out = d.clone()
+    for e in plan(d, explicit_mode) { quire.service.rename.set_text(mut out, e.region_id, e.pointer, e.text) }
+    out
+}
+
+/// On open: `2T` with a variable T above becomes `2 'T`, computing as it did.
+pub fn upgrade_names(d: quire.doc.Document) -> quire.doc.Document { applied(d, false) }
+
+/// On save: a product with your variable is written explicitly, `2*T` rather than `2T`.
+pub fn explicit_names(d: quire.doc.Document) -> quire.doc.Document { applied(d, true) }

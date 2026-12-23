@@ -1,6 +1,1735 @@
-/// Export as Word. FROZEN signature.
+/// Export a report to Word (`.docx`), written by hand as minimal Office Open XML (the Rust
+/// `docx/mod.rs`): regions in the page's reading order, side by side ones as rows of a borderless
+/// table; text with Word headings, lists and links; math as Word equations with their results;
+/// tables, captions with `SEQ` fields, contents and cross-references; the page, headers and
+/// footers. The engine can't draw a plot, so without a picture it is a frame naming what it plots.
 namespace quire.docx
 
 pub struct DocxError { message: str }
+
+/// Bytes under a name: a bundle asset by its `src`, or a picture by region id.
+pub struct Asset { name: str, bytes: Vec<u8> }
+
+/// What the app knows about the page that the engine doesn't, all optional.
+pub struct DocxOptions {
+    /// The bundle's images (`assets/…`).
+    assets: Vec<Asset> = []
+    /// Pictures the app drew, by region id (plots, SVG images).
+    pictures: Vec<Asset> = []
+    /// `{file}` in headers and footers; also the title when the document has none.
+    file: str = ""
+    date: str = ""
+    time: str = ""
+    /// `80 km/h` on one line rather than as a fraction.
+    flat_units: bool = true
+}
+
 /// The bytes of a `.docx` file.
-pub fn export(_d: quire.doc.Document, _r: quire.service.Report) -> Vec<u8> fails { DocxError } { fail DocxError { message: "not ported yet" } }
+pub fn export(d: quire.doc.Document, r: quire.service.Report) -> Vec<u8> fails { DocxError } {
+    export_with(d, r, DocxOptions {})?
+}
+
+const NOTE_COLOR: str = "6B7280"
+const ERROR_COLOR: str = "D1302A"
+const TABLE_BORDER: str = "9AA3AF"
+const HEAD_FILL: str = "F5F7FA"
+
+/// The face Word sets a font of the document in: the bundled faces become the nearest standard
+/// ones; any other name passes through.
+pub fn word_font(name: str) -> str {
+    let t: str = "${name.trim()}"
+    if t == "Quire Text" { "Cambria" } else if t == "Quire Sans" { "Calibri" } else { name.clone() }
+}
+
+/// Run properties (`w:rPr`); "" and 0 are unset.
+pub struct RPr {
+    style: str = ""
+    font: str = ""
+    bold: bool = false
+    italic: bool = false
+    strike: bool = false
+    underline: bool = false
+    highlight: bool = false
+    color: str = ""
+    /// Half-points.
+    size: u32 = 0
+    vert: str = ""
+}
+
+fn RPr.xml(r: RPr) -> str {
+    let s: str = ""
+    if r.style != "" { s.push("<w:rStyle w:val=\"${r.style}\"/>") }
+    if r.font != "" {
+        let f = esc(r.font)
+        s.push("<w:rFonts w:ascii=\"$f\" w:hAnsi=\"$f\" w:cs=\"$f\"/>")
+    }
+    if r.bold { s.push("<w:b/><w:bCs/>") }
+    if r.italic { s.push("<w:i/><w:iCs/>") }
+    if r.strike { s.push("<w:strike/>") }
+    if r.color != "" { s.push("<w:color w:val=\"${r.color}\"/>") }
+    if r.size > 0 { s.push(sz(r.size)) }
+    if r.highlight { s.push("<w:highlight w:val=\"yellow\"/>") }
+    if r.underline { s.push("<w:u w:val=\"single\"/>") }
+    if r.vert != "" { s.push("<w:vertAlign w:val=\"${r.vert}\"/>") }
+    if s.len() == 0 { s } else { "<w:rPr>$s</w:rPr>" }
+}
+
+/// A run holding `inner` (a break, a tab, a drawing).
+pub fn RPr.raw(r: RPr, inner: str) -> str { "<w:r>${r.xml()}$inner</w:r>" }
+
+/// A run of text; tabs become Word tabs.
+pub fn RPr.text(r: RPr, text: str) -> str {
+    if text.len() == 0 { return "" }
+    let inner: str = ""
+    let first = true
+    for part in text.split("\t") {
+        if !first { inner.push("<w:tab/>") }
+        first = false
+        if part.len() > 0 { inner.push("<w:t xml:space=\"preserve\">${esc(part)}</w:t>") }
+    }
+    r.raw(inner)
+}
+
+/// A field: `instr` (`PAGE`, `REF Ref_x \h`) showing `cached` until Word updates it.
+pub fn RPr.field(r: RPr, instr: str, cached: str) -> str {
+    let s = r.raw("<w:fldChar w:fldCharType=\"begin\"/>")
+    s.push(r.raw("<w:instrText xml:space=\"preserve\"> ${esc(instr)} </w:instrText>"))
+    s.push(r.raw("<w:fldChar w:fldCharType=\"separate\"/>"))
+    s.push(r.text(if cached.len() == 0 { " " } else { cached }))
+    s.push(r.raw("<w:fldChar w:fldCharType=\"end\"/>"))
+    s
+}
+
+/// A paragraph border: eighths of a point, colour, points from the text.
+pub struct Border { size: u32, color: str, space: u32 }
+
+pub struct NumRef { id: u32, level: u32 }
+
+pub struct Tab { kind: str, pos: i64, leader: str = "" }
+
+/// Paragraph properties (`w:pPr`), written in the order the schema asks for.
+pub struct PPr {
+    style: str = ""
+    keep_next: bool = false
+    page_break_before: bool = false
+    num: Option<NumRef> = Option.None
+    border_top: Option<Border> = Option.None
+    border_bottom_rule: Option<Border> = Option.None
+    border_bottom: bool = false
+    border_left: bool = false
+    shading: str = ""
+    tabs: Vec<Tab> = []
+    before: Option<i64> = Option.None
+    after: Option<i64> = Option.None
+    ind_left: i64 = 0
+    ind_right: i64 = 0
+    jc: str = ""
+    /// Properties of the paragraph mark (and of the number, for a heading).
+    mark: Option<RPr> = Option.None
+}
+
+fn border_xml(side: str, b: Border) -> str {
+    "<w:$side w:val=\"single\" w:sz=\"${b.size}\" w:space=\"${b.space}\" w:color=\"${b.color}\"/>"
+}
+
+fn PPr.xml(p: PPr) -> str {
+    let s: str = ""
+    if p.style != "" { s.push("<w:pStyle w:val=\"${p.style}\"/>") }
+    if p.keep_next { s.push("<w:keepNext/>") }
+    if p.page_break_before { s.push("<w:pageBreakBefore/>") }
+    if p.num is .Some(n) { s.push("<w:numPr><w:ilvl w:val=\"${n.level}\"/><w:numId w:val=\"${n.id}\"/></w:numPr>") }
+    let bdr: str = ""
+    if p.border_top is .Some(b) { bdr.push(border_xml("top", b)) }
+    if p.border_left { bdr.push(border_xml("left", Border { size: 12, color: "C5CAD3", space: 6 })) }
+    if p.border_bottom_rule is .Some(b) {
+        bdr.push(border_xml("bottom", b))
+    } else if p.border_bottom {
+        bdr.push(border_xml("bottom", Border { size: 8, color: "C5CAD3", space: 1 }))
+    }
+    if bdr.len() > 0 { s.push("<w:pBdr>$bdr</w:pBdr>") }
+    if p.shading != "" { s.push("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"${p.shading}\"/>") }
+    if p.tabs.len() > 0 {
+        s.push("<w:tabs>")
+        for t in p.tabs {
+            if t.leader != "" {
+                s.push("<w:tab w:val=\"${t.kind}\" w:leader=\"${t.leader}\" w:pos=\"${t.pos}\"/>")
+            } else {
+                s.push("<w:tab w:val=\"${t.kind}\" w:pos=\"${t.pos}\"/>")
+            }
+        }
+        s.push("</w:tabs>")
+    }
+    if p.before.is_some() || p.after.is_some() {
+        s.push("<w:spacing")
+        if p.before is .Some(b) { s.push(" w:before=\"${if b < 0 { 0 } else { b }}\"") }
+        if p.after is .Some(a) { s.push(" w:after=\"${if a < 0 { 0 } else { a }}\"") }
+        s.push("/>")
+    }
+    if p.ind_left != 0 || p.ind_right != 0 { s.push("<w:ind w:left=\"${p.ind_left}\" w:right=\"${p.ind_right}\"/>") }
+    if p.jc != "" { s.push("<w:jc w:val=\"${p.jc}\"/>") }
+    if p.mark is .Some(m) { s.push(m.xml()) }
+    if s.len() == 0 { s } else { "<w:pPr>$s</w:pPr>" }
+}
+
+/// A paragraph, or anything else that sits in the body (a table).
+pub enum Block {
+    Para { p: PPr, content: str }
+    Raw(str)
+}
+
+fn Block.xml(b: Block) -> str {
+    match b {
+        .Para { p, content } => "<w:p>${p.xml()}$content</w:p>"
+        .Raw(s) => s.clone()
+    }
+}
+
+/// Adds space above the first block, when it is a paragraph.
+fn add_before(mut blocks: Vec<Block>, before: i64) {
+    if blocks.len() == 0 { return }
+    match blocks[0] {
+        .Para { p, content } => {
+            let q = p.clone()
+            q.before = Option.Some((q.before ?? 0) + before)
+            let c = content.clone()
+            blocks[0] = .Para { p: move q, content: move c }
+        }
+        .Raw(_) => {}
+    }
+}
+
+fn keep_next(mut blocks: Vec<Block>, at: u64) {
+    match blocks[at] {
+        .Para { p, content } => {
+            let q = p.clone()
+            q.keep_next = true
+            let c = content.clone()
+            blocks[at] = .Para { p: move q, content: move c }
+        }
+        .Raw(_) => {}
+    }
+}
+
+/// A numbered target: a heading or a captioned figure or table.
+pub enum Num {
+    Heading { level: u32, number: str }
+    Figure(u32)
+    Table(u32)
+}
+
+/// Paper and margins in px.
+pub struct Geom { paper_w: f64, paper_h: f64, top: f64, right: f64, bottom: f64, left: f64 }
+
+fn Geom.content_w(g: Geom) -> f64 { fmax(g.paper_w - g.left - g.right, 100.0) }
+
+fn geometry(page: std.json.Value) -> Geom {
+    let mm: f64 = 96.0 / 25.4
+    let w = 210.0 * mm
+    let h = 297.0 * mm
+    let paper = j(page, "paper")
+    if paper.as_str() is .Some(s) {
+        if s == "A3" { w = 297.0 * mm
+            h = 420.0 * mm }
+        else if s == "A5" { w = 148.0 * mm
+            h = 210.0 * mm }
+        else if s == "Letter" { w = 215.9 * mm
+            h = 279.4 * mm }
+        else if s == "Legal" { w = 215.9 * mm
+            h = 355.6 * mm }
+    } else if paper.is_array() {
+        w = length_px(jat(paper, 0), w)
+        h = length_px(jat(paper, 1), h)
+    }
+    if jstr(page, "orientation") == "landscape" {
+        let t = w
+        w = h
+        h = t
+    }
+    let m = j(page, "margins")
+    let d = 20.0 * mm
+    Geom { paper_w: w, paper_h: h, top: length_px(j(m, "top"), d), right: length_px(j(m, "right"), d), bottom: length_px(j(m, "bottom"), d), left: length_px(j(m, "left"), d) }
+}
+
+/// The words a document prints for itself, by language; English where the language has none.
+fn doc_word(lang: str, key: str) -> str {
+    let l: str = if lang.starts_with("pt") { "pt" } else if lang.starts_with("es") { "es" } else { "en" }
+    if key == "contentsTitle" { if l == "pt" { "Sumário" } else if l == "es" { "Contenido" } else { "Contents" } }
+    else if key == "noChecks" {
+        if l == "pt" { "Nenhuma verificação ainda: escreva uma comparação, como σ ≤ f.y." }
+        else if l == "es" { "Aún no hay comprobaciones: escribe una comparación, como σ ≤ f.y." }
+        else { "No checks yet: write a comparison, like σ ≤ f.y." }
+    }
+    else if key == "nothingToList" { if l == "pt" { "Nada para listar ainda." } else if l == "es" { "Aún no hay nada que listar." } else { "Nothing to list yet." } }
+    else if key == "fails" { if l == "pt" { "não passa" } else if l == "es" { "no cumple" } else { "fails" } }
+    else if key == "oneCheckPassing" { if l == "pt" { "1 verificação, atendida" } else if l == "es" { "1 comprobación, cumple" } else { "1 check, passing" } }
+    else if key == "allPass" { if l == "pt" { "Todas as {n} verificações passam" } else if l == "es" { "Las {n} comprobaciones cumplen" } else { "All {n} checks pass" } }
+    else if key == "someFailing" { if l == "pt" { "{f} de {n} não passam" } else if l == "es" { "{f} de {n} no cumplen" } else { "{f} of {n} failing" } }
+    else if key == "table" { if l == "pt" { "Tabela" } else if l == "es" { "Tabla" } else { "Table" } }
+    else if key == "row" { if l == "pt" { "linha {n}" } else if l == "es" { "fila {n}" } else { "row {n}" } }
+    else { "" }
+}
+
+fn doc_word_n(lang: str, key: str, n: u64, f: u64) -> str {
+    let ns: str = "$n"
+    let fs: str = "$f"
+    doc_word(lang, key).replace("{n}", ns).replace("{f}", fs)
+}
+
+/// "Figure {n} –" and friends, per language, as `labels.ts` has them.
+fn default_label(lang: str, kind: str) -> str {
+    let figure: str = "Figure {n} –"
+    let table: str = "Table {n} –"
+    let section: str = "Section {n}"
+    if lang.starts_with("pt") {
+        figure = "Figura {n} –"
+        table = "Tabela {n} –"
+        section = if lang == "pt-PT" { "Secção {n}" } else { "Seção {n}" }
+    } else if lang.starts_with("es") {
+        figure = "Figura {n} –"
+        table = "Tabla {n} –"
+        section = "Sección {n}"
+    } else if lang.starts_with("fr") {
+        table = "Tableau {n} –"
+    } else if lang.starts_with("de") {
+        figure = "Abbildung {n} –"
+        table = "Tabelle {n} –"
+        section = "Abschnitt {n}"
+    } else if lang.starts_with("it") {
+        figure = "Figura {n} –"
+        table = "Tabella {n} –"
+        section = "Sezione {n}"
+    }
+    if kind == "figure" { figure } else if kind == "table" { table } else { section }
+}
+
+struct Pattern { before: str, after: str }
+
+/// `"Figure {n} –"` → ("Figure ", " –").
+fn split_pattern(p: str) -> Pattern {
+    let i = p.find("{n}") catch { NotFound => return Pattern { before: "$p ", after: "" } }
+    Pattern { before: "${p[0..i]}", after: "${p[i + 3..]}" }
+}
+
+/// The pattern without trailing punctuation, for a reference: "Figure 3".
+fn trim_label(s: str) -> str {
+    let n = s.len()
+    loop (end: u64 = n) {
+        if end == 0 { break "" }
+        let t: str = "${s[0..end]}"
+        if t.ends_with(" ") || t.ends_with(":") || t.ends_with(".") || t.ends_with("-") { continue(end - 1) }
+        if t.ends_with("–") || t.ends_with("—") { continue(end - 3) }
+        break t
+    }
+}
+
+/// The level of the heading a text region starts with: 0 for none and for a Title.
+fn heading_level(text: str) -> u32 {
+    let body: str = text.clone()
+    if text.starts_with("{") {
+        let end = text.find("}\n") catch { NotFound => 0 }
+        if end > 0 {
+            let head: str = "${text[0..end]}"
+            if !head.contains("\n") {
+                for word in head.replace("{", " ").split(" ") {
+                    if word == ".title" { return 0 }
+                }
+                body = "${text[end + 2..]}"
+            }
+        }
+    }
+    let n: u32 = 0
+    let i: u64 = 0
+    while i < body.len() && body.byte(i) == '#' {
+        i += 1
+        n += 1
+    }
+    if n >= 1 && n <= 6 && i < body.len() && (body.byte(i) == ' ' || body.byte(i) == '\t') { n } else { 0 }
+}
+
+const PASS_WORDS: str = "|ok|pass|passes|passed|yes|safe|satisfied|sim|atende|ok!|conforme|cumple|si|sí|erfüllt|ja|"
+const FAIL_WORDS: str = "|fail|fails|failed|no|not ok|unsafe|ng|falha|não|nao|não atende|nao atende|no cumple|nicht erfüllt|nein|"
+
+/// Whether a result's text reads as pass or fail.
+fn verdict_of(text: str) -> Option<bool> {
+    let t: str = "${text.trim().replace("\"", "").trim()}"
+    if t.len() == 0 || t.contains("|") { return .None }
+    let low = std.bytes.Bytes.new()
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        low.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    let key: str = "|${low.to_str() ?? ""}|"
+    if PASS_WORDS.contains(key) { .Some(true) } else if FAIL_WORDS.contains(key) { .Some(false) } else { .None }
+}
+
+fn is_comparison(e: quire.ast.Expr) -> bool {
+    match e {
+        .Compare { .. } => true
+        .Define { rhs, .. } => rhs is .Compare { .. }
+        _ => false
+    }
+}
+
+/// `9.80665 'm/'s^2` → `9.80665 m/s²`, as a spreadsheet cell shows a value.
+fn pretty_value(value: str) -> str {
+    let v = value.replace("'", "")
+    let out: str = ""
+    let parts = v.split("^")
+    for k in 0..parts.len() {
+        let part: str = parts[k].clone()
+        if k == 0 {
+            out.push(part)
+            continue
+        }
+        let i: u64 = if part.starts_with("(") { 1 } else { 0 }
+        let paren = i == 1
+        let from = i
+        if i < part.len() && part.byte(i) == '-' { i += 1 }
+        while i < part.len() && part.byte(i) >= '0' && part.byte(i) <= '9' { i += 1 }
+        if i == from {
+            out.push("^")
+            out.push(part)
+            continue
+        }
+        // `*10^3` reads `·10³`
+        if out.ends_with("*10") { out = "${out[0..out.len() - 3]}·10" }
+        for c in from..i { out.push(superscript(part.byte(c))) }
+        if paren && i < part.len() && part.byte(i) == ')' { i += 1 }
+        let rest: str = "${part[i..]}"
+        out.push(rest)
+    }
+    out.replace("*", "·")
+}
+
+fn superscript(c: u8) -> str {
+    let all: str = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+    if c == '-' { return "⁻" }
+    let want = (c - '0').to_u64()
+    let n: u64 = 0
+    for ch in all.chars() {
+        if n == want {
+            let one: str = ""
+            one.push_char(ch)
+            return one
+        }
+        n += 1
+    }
+    ""
+}
+
+/// Writes one document; holds what the parts share (relationships, numbering, bookmarks).
+pub struct Writer {
+    lang: str
+    geom: Geom
+    body_size: u32
+    math_size: u32
+    typeset: bool
+    group_digits: bool
+    headings_numbered: bool
+    show_utilisation: bool
+    page_start: u64
+    figure_pattern: str
+    table_pattern: str
+    section_pattern: str
+    file: str
+    date: str
+    time: str
+    flat_units: bool
+    assets: Vec<Asset> = []
+    pictures: Vec<Asset> = []
+    numbers: Map<str, Num> = Map.new()
+    titles: Map<str, str> = Map.new()
+    /// Region id → its place in the report.
+    views: Map<str, u64> = Map.new()
+    /// Relationships of the part being written.
+    rels: Vec<Rel> = []
+    media: Vec<Media> = []
+    ordered: Vec<Ordered> = []
+    bookmarks: u32 = 0
+    drawings: u32 = 0
+}
+
+fn Writer.next_bookmark(mut w: Writer) -> u32 {
+    w.bookmarks += 1
+    w.bookmarks
+}
+
+fn Writer.rel(mut w: Writer, kind: str, target: str, external: bool) -> str {
+    for r in w.rels {
+        if r.kind == kind && r.target == target { return r.id.clone() }
+    }
+    let id: str = "rId${w.rels.len() + 100}"
+    w.rels.push(Rel { id: id.clone(), kind: kind.clone(), target: target.clone(), external: external })
+    id
+}
+
+fn Writer.view(w: Writer, id: str) -> Option<u64> { w.views.lookup(id) }
+
+fn Writer.title_of(w: Writer, id: str) -> str { w.titles.lookup(id) ?? "" }
+
+fn math_style(w: Writer, rep: quire.service.Report, i: u64, size: u32) -> MathStyle {
+    MathStyle {
+        units: rep.regions[i].outcome.units.clone(),
+        constants: rep.regions[i].outcome.constants.clone(),
+        flat_units: w.flat_units,
+        group_digits: w.group_digits,
+        size: size,
+    }
+}
+
+/// Inline math in text (`<region>:m<n>`): the equation with its result.
+fn Writer.inline_math(w: Writer, rep: quire.service.Report, id: str, rpr: RPr, symbolic: bool) -> str {
+    let .Some(i) = w.view(id) else { return "" }
+    let size = if rpr.size > 0 { rpr.size } else { w.body_size }
+    if rep.regions[i].input is .Some(input) {
+        let shown: Option<Shown> = .None
+        if rep.regions[i].result is .Some(res) {
+            shown = .Some(Shown { result: res.clone(), symbolic: symbolic })
+        }
+        equation(input, shown, math_style(w, rep, i, size))
+    } else {
+        rpr.text("?")
+    }
+}
+
+/// A result field (`{= M}`): the variable's last value as an equation; on an error, the name in
+/// the error colour.
+fn Writer.result_field(w: Writer, rep: quire.service.Report, id: str, rpr: RPr) -> str {
+    let size = if rpr.size > 0 { rpr.size } else { w.body_size }
+    let r = rpr.clone()
+    r.color = ERROR_COLOR
+    let .Some(i) = w.view(id) else { return r.text("?") }
+    if rep.regions[i].outcome.error.is_none() && rep.regions[i].result is .Some(e) {
+        return expression(e, math_style(w, rep, i, size))
+    }
+    if rep.regions[i].input is .Some(input) {
+        r.text("${quire.ast.print(input)}?")
+    } else {
+        r.text("?")
+    }
+}
+
+/// A table's text cell with its result fields as equations; `next` numbers them across the table.
+fn cell_text(w: Writer, rep: quire.service.Report, text: str, base: RPr, rid: str, mut next: u64) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    for span in quire.doc.djot.field_spans(text) {
+        let head: str = "${text[at..span.from]}"
+        out.push(base.text(head))
+        out.push(w.result_field(rep, "$rid:v$next", base))
+        next += 1
+        at = span.to
+    }
+    let tail: str = "${text[at..]}"
+    out.push(base.text(tail))
+    out
+}
+
+/// A cross-reference as a field Word keeps current; `style` is "", `num`, `page` or `title`.
+fn Writer.cross_ref(w: Writer, target: str, style: str, rpr: RPr) -> str {
+    let .Some(num) = w.numbers.lookup(target) else {
+        let r = rpr.clone()
+        r.color = ERROR_COLOR
+        return r.text("missing reference")
+    }
+    let mark = bookmark(REF, target)
+    let title = w.title_of(target)
+    if style == "page" {
+        // without the page view the page is unknown until Word updates the field
+        return "${rpr.text("page ")}${rpr.field("PAGEREF $mark \\h", "?")}"
+    }
+    match num {
+        .Heading { number, .. } => {
+            if style == "num" {
+                rpr.field("REF $mark \\r \\h", number)
+            } else if style == "title" {
+                rpr.field("REF $mark \\h", title)
+            } else if w.headings_numbered {
+                let p = split_pattern(w.section_pattern)
+                "${rpr.text(p.before)}${rpr.field("REF $mark \\r \\h", number)}${rpr.text(trim_label(p.after))}"
+            } else {
+                "${rpr.text("“")}${rpr.field("REF $mark \\h", title)}${rpr.text("”")}"
+            }
+        }
+        .Figure(n) => caption_ref(rpr, target, style, n, w.figure_pattern, title)
+        .Table(n) => caption_ref(rpr, target, style, n, w.table_pattern, title)
+    }
+}
+
+fn caption_ref(rpr: RPr, target: str, style: str, n: u32, pattern: str, title: str) -> str {
+    let number: str = "$n"
+    if style == "num" {
+        rpr.field("REF ${bookmark(NUM, target)} \\h", number)
+    } else if style == "title" {
+        rpr.field("REF ${bookmark(TITLE, target)} \\h", if title.len() == 0 { number } else { title })
+    } else {
+        rpr.field("REF ${bookmark(REF, target)} \\h", trim_label(pattern.replace("{n}", number)))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// pictures
+
+fn find_asset(assets: Vec<Asset>, name: str) -> Option<Vec<u8>> {
+    for a in assets {
+        if a.name == name { return .Some(a.bytes.clone()) }
+    }
+    .None
+}
+
+/// The relationship to a picture, stored once however often it is shown.
+fn Writer.media_rel(mut w: Writer, bytes: Vec<u8>) -> Option<str> {
+    let ext = picture_kind(bytes)
+    if ext == "" { return .None }
+    let name: str = ""
+    for m in w.media {
+        if m.bytes.len() == bytes.len() {
+            let same = true
+            for i in 0..bytes.len() {
+                if m.bytes[i] != bytes[i] {
+                    same = false
+                    break
+                }
+            }
+            if same { name = m.name.clone() }
+        }
+    }
+    if name == "" {
+        let suffix: str = if ext == "jpeg" { "jpg" } else { ext.clone() }
+        name = "media/image${w.media.len() + 1}.$suffix"
+        w.media.push(Media { name: name.clone(), bytes: bytes.clone() })
+    }
+    .Some(w.rel("image", name, false))
+}
+
+/// The DrawingML picture inside an inline or anchored drawing.
+fn graphic(id: u32, rel: str, cx: i64, cy: i64) -> str {
+    "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"$id\" name=\"Picture $id\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"$rel\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"$cx\" cy=\"$cy\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>"
+}
+
+fn Writer.picture(mut w: Writer, bytes: Vec<u8>, width: f64, height: f64, descr: str) -> Option<str> {
+    let .Some(rel) = w.media_rel(bytes) else { return .None }
+    w.drawings += 1
+    let id = w.drawings
+    let cx = emu(width)
+    let cy = emu(height)
+    .Some("<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"$cx\" cy=\"$cy\"/><wp:docPr id=\"$id\" name=\"Picture $id\" descr=\"${esc(descr)}\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>${graphic(id, rel, cx, cy)}</wp:inline></w:drawing></w:r>")
+}
+
+/// A picture behind the text, at (`x`, `y`) px from the paper's corner: a page background.
+fn Writer.background(mut w: Writer, bytes: Vec<u8>, x: f64, y: f64, width: f64, height: f64) -> str {
+    let .Some(rel) = w.media_rel(bytes) else { return "" }
+    w.drawings += 1
+    let id = w.drawings
+    let cx = emu(width)
+    let cy = emu(height)
+    "<w:r><w:drawing><wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"0\" behindDoc=\"1\" locked=\"1\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"page\"><wp:posOffset>${emu(x)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom=\"page\"><wp:posOffset>${emu(y)}</wp:posOffset></wp:positionV><wp:extent cx=\"$cx\" cy=\"$cy\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapNone/><wp:docPr id=\"$id\" name=\"Background $id\"/><wp:cNvGraphicFramePr/>${graphic(id, rel, cx, cy)}</wp:anchor></w:drawing></w:r>"
+}
+
+// ---------------------------------------------------------------------------------------------
+// regions
+
+fn region_size(r: quire.doc.Region) -> u32 {
+    let pt = jnum(j(r.json, "style"), "size") ?? 0.0
+    if pt > 0.0 { half_points(pt) } else { 0 }
+}
+
+fn region_font(r: quire.doc.Region) -> str {
+    let f = jstr(j(r.json, "style"), "font")
+    if f == "" { "" } else { word_font(f) }
+}
+
+/// A check's verdict, as `mathCheck` in `checks.ts`.
+fn math_check(r: quire.doc.Region, rep: quire.service.Report, i: u64) -> Option<bool> {
+    if r.kind != "math" || rep.regions[i].outcome.error.is_some() { return .None }
+    let comparison = false
+    if rep.regions[i].input is .Some(input) { comparison = is_comparison(input) }
+    let check = rep.regions[i].outcome.check
+    if check.is_some() && comparison { return check }
+    if r.json.get_view("show").is_none() { return .None }
+    let .Some(text) = rep.regions[i].outcome.shown.clone() else { return .None }
+    if comparison {
+        let t: str = "${text.trim()}"
+        return .Some(t != "0")
+    }
+    if rep.regions[i].result is .Some(res) && res is .Str(s) { return verdict_of(s) }
+    .None
+}
+
+fn error_para(e: str, ind: i64) -> Block {
+    let rpr = RPr { color: ERROR_COLOR, size: 16 }
+    .Para { p: PPr { ind_left: ind, after: Option.Some(40) }, content: rpr.text(e) }
+}
+
+/// ✓ / ✗ after a check, coloured as on the page.
+fn badge(pass: bool, words: bool, lang: str) -> str {
+    let rpr = RPr { bold: true, size: if words { 17 } else { 15 }, color: if pass { PASS_COLOR } else { FAIL_COLOR } }
+    let text: str = if pass { "\u{2003}✓" } else if words { "\u{2003}✗ ${doc_word(lang, "fails")}" } else { "\u{2003}✗" }
+    rpr.text(text)
+}
+
+/// A whole percentage that never reads 100% for a check under its limit, nor for one over it.
+fn utilisation_text(u: f64) -> str {
+    let p = (u * 100.0).round()
+    let q = if u < 1.0 { fmin(p, 99.0) } else if u > 1.0 { fmax(p, 101.0) } else { 100.0 }
+    "${q.to_i64()}%"
+}
+
+/// The utilisation after a check's badge, when the document shows it.
+fn utilisation_run(w: Writer, rep: quire.service.Report, i: u64) -> str {
+    if !w.show_utilisation { return "" }
+    let .Some(u) = rep.regions[i].outcome.utilisation else { return "" }
+    let color: str = if u > 1.0 { FAIL_COLOR } else if u >= 0.9 { NEAR_COLOR } else { PASS_COLOR }
+    let rpr = RPr { bold: true, size: 17, color: color }
+    rpr.text("\u{2002}${utilisation_text(u)}")
+}
+
+/// How a math region shows its result: the region's, else the document's.
+fn result_display(d: quire.doc.Document, r: quire.doc.Region) -> str {
+    if r.kind != "math" { return "formula-result" }
+    let own = jstr(j(r.json, "display"), "mode")
+    if is_mode(own) { return own }
+    if jbool(r.json, "hideInput") { return "result" }
+    let doc = jstr(j(j(d.json, "settings"), "display"), "mode")
+    if is_mode(doc) { doc } else { "formula-result" }
+}
+
+fn is_mode(s: str) -> bool {
+    s == "formula-result" || s == "formula" || s == "result" || s == "name-result" || s == "substituted"
+}
+
+fn note_para(mut w: Writer, rep: quire.service.Report, n: str, rpr: RPr, rid: str, ind: i64) -> Block {
+    let content = text_runs(mut w, rep, n, rpr, rid)
+    .Para { p: PPr { ind_left: ind, after: Option.Some(40) }, content: move content }
+}
+
+/// A math (or choice) region: its equation with result, check badge and note.
+fn math_region(mut w: Writer, d: quire.doc.Document, rep: quire.service.Report, r: quire.doc.Region, ind: i64) -> Vec<Block> {
+    let own = region_size(r)
+    let size = if own > 0 { own } else { w.math_size }
+    let blocks: Vec<Block> = []
+    let content: str = ""
+    let found = w.view(r.id)
+    let is_check = false
+    if found is .Some(i) {
+        let check = math_check(r, rep, i)
+        is_check = check.is_some()
+        if rep.regions[i].input is .Some(input) {
+            let comparison = check.is_some() && is_comparison(input)
+            let show = jstr(r.json, "show")
+            let has_show = r.json.get_view("show").is_some()
+            let shown: Option<Shown> = .None
+            if has_show && !comparison {
+                if rep.regions[i].result is .Some(res) {
+                    let verdict: Option<bool> = .None
+                    if res is .Str(_) { verdict = check }
+                    shown = .Some(Shown { result: res.clone(), symbolic: show == "symbolic", verdict: verdict })
+                }
+            }
+            // the region's result display, as the page draws it; a line with no result to show
+            // is drawn as typed
+            let style = math_style(w, rep, i, size)
+            style.bare_strings = r.kind == "choice"
+            let mode = result_display(d, r)
+            let eq: str = ""
+            if mode == "formula" && has_show {
+                eq = equation(input, .None, style)
+            } else if mode == "result" && shown.is_some() {
+                eq = line(.None, .None, shown, style)
+            } else if mode == "name-result" && shown.is_some() {
+                let name: Option<quire.ast.Expr> = .None
+                if input is .Define { lhs, .. } { name = .Some(lhs.clone()) }
+                eq = line(name, .None, shown, style)
+            } else if mode == "substituted" && shown.is_some() && show != "symbolic" {
+                eq = line(.Some(input.clone()), rep.regions[i].outcome.substituted.clone(), shown, style)
+            } else {
+                eq = equation(input, shown, style)
+            }
+            content.push(eq)
+            if comparison {
+                content.push(badge(check == Option.Some(true), true, w.lang))
+                content.push(utilisation_run(w, rep, i))
+            }
+        } else {
+            let rpr = RPr { font: "Courier New", size: size }
+            content.push(rpr.text(jstr(r.json, "expr")))
+        }
+    }
+    // a check is a target of the Summary of Checks
+    if is_check {
+        let id = w.next_bookmark()
+        content = "<w:bookmarkStart w:id=\"$id\" w:name=\"${bookmark(REF, r.id)}\"/>$content<w:bookmarkEnd w:id=\"$id\"/>"
+    }
+    let note = jstr(r.json, "note")
+    let has_note = r.json.get_view("note").is_some() && j(r.json, "note").is_str()
+    // anything this version doesn't know reads as the default, beside it on the right
+    let side = jstr(r.json, "notePosition")
+    if side != "above" && side != "below" && side != "left" { side = "right" }
+    let note_rpr = RPr { color: NOTE_COLOR, size: size * 95 / 100 }
+    if has_note && side == "above" {
+        blocks.push(note_para(mut w, rep, note, note_rpr, r.id, ind))
+    } else if has_note && side == "left" {
+        let before = text_runs(mut w, rep, note, note_rpr, r.id)
+        before.push(note_rpr.text("\u{2003}"))
+        before.push(content)
+        content = move before
+    } else if has_note && side == "right" {
+        content.push(note_rpr.text("\u{2003}"))
+        content.push(text_runs(mut w, rep, note, note_rpr, r.id))
+    }
+    blocks.push(.Para { p: PPr { ind_left: ind, after: Option.Some(40) }, content: move content })
+    if has_note && side == "below" {
+        blocks.push(note_para(mut w, rep, note, note_rpr, r.id, ind))
+    }
+    if found is .Some(i) && rep.regions[i].outcome.error is .Some(e) {
+        blocks.push(error_para(e, ind))
+    }
+    blocks
+}
+
+/// A text region (its headings are numbered and bookmarked).
+fn text_region(mut w: Writer, rep: quire.service.Report, r: quire.doc.Region, ind: i64, room: f64) -> Vec<Block> {
+    let src = localized(j(r.json, "text"), w.lang)
+    let size = region_size(r)
+    let ind_right: i64 = 0
+    if jnum(r.json, "width") is .Some(fixed) { ind_right = twips(fmax(room - fixed, 0.0)) }
+    let numbered: Option<u32> = .None
+    if w.headings_numbered && w.numbers.lookup(r.id) is .Some(.Heading { level, .. }) && level <= 3 {
+        numbered = .Some(level)
+    }
+    let ctx = TextCtx {
+        rid: r.id.clone(),
+        base: RPr { font: region_font(r), size: size },
+        ind_left: ind,
+        ind_right: ind_right,
+        numbered: numbered,
+        after: spacing_after(if size > 0 { size } else { w.body_size }),
+    }
+    text_blocks(mut w, rep, src, ctx)
+}
+
+fn caption_above(r: quire.doc.Region) -> bool { jstr(j(r.json, "caption"), "position") == "above" }
+
+/// A caption: "Figure 2 – text", the number a `SEQ` field, bookmarked for references.
+fn caption(mut w: Writer, rep: quire.service.Report, r: quire.doc.Region, ind: i64, right: i64) -> Option<Block> {
+    if r.json.get_view("caption").is_none() { return .None }
+    let text = localized(j(j(r.json, "caption"), "text"), w.lang)
+    let pattern: str = ""
+    let seq: str = ""
+    let number: u32 = 0
+    let .Some(num) = w.numbers.lookup(r.id) else { return .None }
+    match num {
+        .Table(n) => {
+            pattern = w.table_pattern.clone()
+            seq = "Table"
+            number = n
+        }
+        .Figure(n) => {
+            pattern = w.figure_pattern.clone()
+            seq = "Figure"
+            number = n
+        }
+        .Heading { .. } => return .None
+    }
+    let p = split_pattern(pattern)
+    let rpr = RPr {}
+    let rf = w.next_bookmark()
+    let num_mark = w.next_bookmark()
+    let title = w.next_bookmark()
+    // the list of figures (or tables) links to its own bookmark, round the whole caption
+    let toc = w.next_bookmark()
+    let c: str = "<w:bookmarkStart w:id=\"$toc\" w:name=\"${bookmark(TOC, r.id)}\"/>"
+    c.push("<w:bookmarkStart w:id=\"$rf\" w:name=\"${bookmark(REF, r.id)}\"/>")
+    c.push(rpr.text(p.before))
+    c.push("<w:bookmarkStart w:id=\"$num_mark\" w:name=\"${bookmark(NUM, r.id)}\"/>")
+    c.push(rpr.field("SEQ $seq \\* ARABIC", "$number"))
+    c.push("<w:bookmarkEnd w:id=\"$num_mark\"/>")
+    let trimmed = trim_label(p.after)
+    c.push(rpr.text(trimmed))
+    c.push("<w:bookmarkEnd w:id=\"$rf\"/>")
+    let rest: str = "${p.after[trimmed.len()..]}"
+    c.push(rpr.text("$rest "))
+    c.push("<w:bookmarkStart w:id=\"$title\" w:name=\"${bookmark(TITLE, r.id)}\"/>")
+    c.push(text_runs(mut w, rep, text, rpr, r.id))
+    c.push("<w:bookmarkEnd w:id=\"$title\"/><w:bookmarkEnd w:id=\"$toc\"/>")
+    .Some(.Para { p: PPr { style: "Caption", ind_left: ind, ind_right: right }, content: move c })
+}
+
+/// What a plot without a picture says it shows.
+fn plot_words(r: quire.doc.Region) -> str {
+    let series = j(r.json, "series")
+    let ys: str = ""
+    for i in 0..jlen(series) {
+        let s = jat(series, i)
+        let y: str = ""
+        if r.kind == "plot3d" {
+            y = jstr(s, "surface")
+            if y == "" { y = jstr(s, "y") }
+            if y == "" {
+                let p = j(s, "parametric")
+                for k in 0..jlen(p) {
+                    if k > 0 { y.push(", ") }
+                    y.push(jat(p, k).as_str() ?? "")
+                }
+            }
+        } else {
+            y = jstr(s, "y")
+        }
+        if y == "" { continue }
+        if ys.len() > 0 { ys.push(if r.kind == "plot3d" { "; " } else { ", " }) }
+        ys.push(y)
+    }
+    if ys.len() == 0 { ys = "data" }
+    if r.kind == "plot2d" { "Plot of $ys" } else if r.kind == "plot3d" { "3D plot of $ys" } else { "Image" }
+}
+
+/// A frame of the picture's size saying what it shows.
+fn placeholder(r: quire.doc.Region, ind: i64, width: f64, height: f64) -> str {
+    let note: str = "drawn by Quire; export from the app to include it"
+    let rpr = RPr { color: NOTE_COLOR, size: 16 }
+    let italic = rpr.clone()
+    italic.italic = true
+    let cell: str = "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>${rpr.text(plot_words(r))}</w:p><w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>${italic.text(note)}</w:p>"
+    let tw = twips(width)
+    "<w:tbl><w:tblPr><w:tblW w:w=\"$tw\" w:type=\"dxa\"/><w:tblInd w:w=\"$ind\" w:type=\"dxa\"/><w:tblBorders>${all_borders("single", 4, "C5CAD3")}</w:tblBorders><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"$tw\"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/><w:trHeight w:val=\"${twips(height)}\" w:hRule=\"exact\"/></w:trPr><w:tc><w:tcPr><w:tcW w:w=\"$tw\" w:type=\"dxa\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F3F4F6\"/><w:vAlign w:val=\"center\"/></w:tcPr>$cell</w:tc></w:tr></w:tbl>"
+}
+
+/// An image or a plot, with its caption.
+fn figure(mut w: Writer, rep: quire.service.Report, r: quire.doc.Region, ind: i64, room: f64) -> Vec<Block> {
+    let dw: f64 = if r.kind == "plot3d" { 420.0 } else if r.kind == "plot2d" { 480.0 } else { 200.0 }
+    let dh: f64 = if r.kind == "plot3d" { 340.0 } else if r.kind == "plot2d" { 260.0 } else { 150.0 }
+    let size = j(r.json, "size")
+    let width = dw
+    let height = dh
+    if jat(size, 0).as_f64() is .Some(a) && jat(size, 1).as_f64() is .Some(b) {
+        width = a
+        height = b
+    }
+    // never wider than the room it has
+    let scale = if width > room && room > 0.0 { room / width } else { 1.0 }
+    width *= scale
+    height *= scale
+    let descr = localized(j(r.json, "alt"), w.lang)
+    if descr == "" { descr = localized(j(j(r.json, "caption"), "text"), w.lang) }
+    let bytes = find_asset(w.pictures, r.id)
+    if bytes.is_none() && r.kind == "image" { bytes = find_asset(w.assets, jstr(r.json, "src")) }
+    let drawing: Option<str> = .None
+    if bytes is .Some(b) { drawing = w.picture(b, width, height, descr) }
+    let out: Vec<Block> = []
+    // the caption is centred under the figure, as on the page
+    let right = twips(fmax(room - width, 0.0))
+    let above = caption_above(r)
+    if above && caption(mut w, rep, r, ind, right) is .Some(c) { out.push(c.clone()) }
+    match drawing {
+        .Some(s) => out.push(.Para { p: PPr { ind_left: ind, keep_next: above }, content: s.clone() })
+        .None => out.push(.Raw(placeholder(r, ind, width, height)))
+    }
+    if w.view(r.id) is .Some(i) && rep.regions[i].outcome.error is .Some(e) { out.push(error_para(e, ind)) }
+    if !above && caption(mut w, rep, r, ind, right) is .Some(c) {
+        keep_next(mut out, out.len() - 1)
+        out.push(c.clone())
+    }
+    out
+}
+
+/// A table cell as written: its runs, its alignment, and whether it reads as pass or fail.
+struct Cell { content: str, align: str = "", verdict: Option<bool> = Option.None }
+
+struct CellRow { cells: Vec<Cell> }
+
+/// A spreadsheet value as the cell shows it: the number, then its unit in the units' blue.
+fn cell_value(linear: str, base: RPr) -> str {
+    let pretty = pretty_value(linear)
+    let at = pretty.find(" ") catch { NotFound => 0 }
+    if at > 0 {
+        let number: str = "${pretty[0..at]}"
+        let k: u64 = 0
+        while k < number.len() && number.byte(k) == '-' { k += 1 }
+        if k < number.len() && number.byte(k) >= '0' && number.byte(k) <= '9' {
+            let unit = base.clone()
+            unit.color = "1D5FA8"
+            let tail: str = "${pretty[at..]}"
+            let trimmed: str = "${tail.trim()}"
+            return "${base.text("$number ")}${unit.text(trimmed)}"
+        }
+    }
+    base.text(pretty)
+}
+
+fn cell_string(v: std.json.Value) -> str { if v.as_str() is .Some(s) { s.clone() } else { std.json.Value.encode(v) } }
+
+fn sheet_rows(w: Writer, rep: quire.service.Report, r: quire.doc.Region, size: u32, head_row: bool, head_col: bool) -> Vec<CellRow> {
+    let raw = j(r.json, "rows")
+    let columns = j(r.json, "columns")
+    let found = w.view(r.id)
+    let rows: Vec<CellRow> = []
+    // result fields in text cells, numbered across the table (`<id>:v<n>`)
+    let next: u64 = 0
+    for i in 0..jlen(raw) {
+        let row = jat(raw, i)
+        let out: Vec<Cell> = []
+        for k in 0..jlen(row) {
+            let text = cell_string(jat(row, k))
+            let has = false
+            let error = false
+            let shown = ""
+            let value: Option<str> = .None
+            let numeric = false
+            if found is .Some(n) && i < rep.regions[n].outcome.cells.len() && k < rep.regions[n].outcome.cells[i].len() {
+                has = true
+                error = rep.regions[n].outcome.cells[i][k].error.is_some()
+                if rep.regions[n].outcome.cells[i][k].shown is .Some(s) { shown = s.clone() }
+                if rep.regions[n].outcome.cells[i][k].value is .Some(v) {
+                    match v {
+                        .Str(s) => value = .Some(s.clone())
+                        _ => numeric = true
+                    }
+                }
+            }
+            let head = (head_row && i == 0) || (head_col && k == 0)
+            let align = jstr(jat(columns, k), "align")
+            if align != "right" && align != "center" && align != "left" { align = if numeric { "right" } else { "" } }
+            let verdict: Option<bool> = .None
+            if has && !error && shown != "" { verdict = verdict_of(shown) }
+            // a header cell is bold; a pass or fail is bold in its colour
+            let base = RPr { size: size, bold: head || verdict.is_some() }
+            if verdict is .Some(pass) { base.color = if pass { PASS_COLOR } else { FAIL_COLOR } }
+            let formula = text.starts_with("=")
+            let content: str = ""
+            if !formula && quire.doc.djot.field_spans(text).len() > 0 {
+                content = cell_text(w, rep, text, base, r.id, mut next)
+            } else if has && error {
+                let bad = base.clone()
+                bad.color = ERROR_COLOR
+                bad.bold = true
+                content = bad.text("#ERROR")
+            } else if value is .Some(s) {
+                content = base.text(s)
+            } else if has && shown != "" {
+                content = cell_value(shown, base)
+            } else if !formula {
+                content = base.text(text)
+            }
+            out.push(Cell { content: move content, align: move align, verdict: verdict })
+        }
+        rows.push(CellRow { cells: move out })
+    }
+    rows
+}
+
+/// A table bound to a matrix result.
+fn matrix_rows(w: Writer, rep: quire.service.Report, r: quire.doc.Region, size: u32, head_row: bool, head_col: bool) -> Vec<CellRow> {
+    let rows: Vec<CellRow> = []
+    let .Some(n) = w.view(r.id) else { return rows }
+    let .Some(res) = rep.regions[n].result.clone() else { return rows }
+    if res is .Matrix(m) {
+        let style = math_style(w, rep, n, size)
+        for i in 0..m.len() {
+            let out: Vec<Cell> = []
+            for k in 0..m[i].len() {
+                let head = (head_row && i == 0) || (head_col && k == 0)
+                let content: str = ""
+                if m[i][k] is .Str(s) {
+                    let rpr = RPr { size: size, bold: head }
+                    content = rpr.text(s)
+                } else {
+                    content = expression(m[i][k], style)
+                }
+                out.push(Cell { content: move content, align: "center" })
+            }
+            rows.push(CellRow { cells: move out })
+        }
+    }
+    rows
+}
+
+/// A table: literal cells with their results, or a matrix; the header row repeats on each page.
+fn table_region(mut w: Writer, rep: quire.service.Report, r: quire.doc.Region, ind: i64, room: f64) -> Vec<Block> {
+    let head_row = jbool(j(r.json, "header"), "row")
+    let head_col = jbool(j(r.json, "header"), "column")
+    let columns = j(r.json, "columns")
+    let sheet = j(r.json, "rows").is_array()
+    // typeset: 9.5 pt of a 10.5 pt body, as on the page
+    let size: u32 = if w.typeset { scaled(w.body_size, 9.5 / 10.5) } else if sheet { 18 } else { 16 }
+    let rows = if sheet { sheet_rows(w, rep, r, size, head_row, head_col) } else { matrix_rows(w, rep, r, size, head_row, head_col) }
+    let table_w = room
+    let out: Vec<Block> = []
+    let body: str = ""
+    let plain = false
+    if rows.len() == 0 {
+        plain = true
+        let what = jstr(r.json, "source")
+        if what == "" { what = "—" }
+        let rpr = RPr { color: NOTE_COLOR }
+        body = rpr.text("Table of $what")
+    } else {
+        let ncols: u64 = 1
+        for row in rows {
+            if row.cells.len() > ncols { ncols = row.cells.len() }
+        }
+        let widths: Vec<f64> = []
+        let given: f64 = 0.0
+        let missing: f64 = 0.0
+        for k in 0..ncols {
+            let cw = jnum(jat(columns, k), "width") ?? 0.0
+            given += cw
+            if cw <= 0.0 { missing += 1.0 }
+            widths.push(cw)
+        }
+        let total_room = fmax(room, 120.0)
+        let fill: f64 = 0.0
+        if missing > 0.0 { fill = fmin(fmax((total_room - given) / missing, 56.0), 200.0) }
+        let sum: f64 = 0.0
+        for k in 0..ncols {
+            if widths[k] <= 0.0 { widths[k] = fill }
+            sum += widths[k]
+        }
+        table_w = 0.0
+        let grid: str = ""
+        for k in 0..ncols {
+            if sum > total_room { widths[k] = widths[k] * (total_room / sum) }
+            table_w += widths[k]
+            grid.push("<w:gridCol w:w=\"${twips(widths[k])}\"/>")
+        }
+        let first_row: u32 = if head_row { 1 } else { 0 }
+        let first_col: u32 = if head_col { 1 } else { 0 }
+        let t: str = "<w:tbl><w:tblPr><w:tblStyle w:val=\"QuireTable\"/><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblInd w:w=\"$ind\" w:type=\"dxa\"/><w:tblBorders>${all_borders("single", 4, TABLE_BORDER)}</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"120\" w:type=\"dxa\"/><w:right w:w=\"120\" w:type=\"dxa\"/></w:tblCellMar><w:tblLook w:val=\"04A0\" w:firstRow=\"$first_row\" w:lastRow=\"0\" w:firstColumn=\"$first_col\" w:lastColumn=\"0\" w:noHBand=\"1\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>$grid</w:tblGrid>"
+        for i in 0..rows.len() {
+            let header = head_row && i == 0
+            t.push("<w:tr><w:trPr><w:cantSplit/>")
+            // repeats at the top of every page the table runs onto
+            if header { t.push("<w:tblHeader/>") }
+            t.push("</w:trPr>")
+            for k in 0..ncols {
+                let content: str = ""
+                let align: str = ""
+                let verdict: Option<bool> = .None
+                if k < rows[i].cells.len() {
+                    content = rows[i].cells[k].content.clone()
+                    align = rows[i].cells[k].align.clone()
+                    verdict = rows[i].cells[k].verdict
+                }
+                let shade: str = ""
+                if header || (head_col && k == 0) {
+                    shade = HEAD_FILL
+                } else if verdict is .Some(pass) {
+                    shade = if pass { "EEF7F0" } else { "FBEDED" }
+                }
+                t.push("<w:tc><w:tcPr><w:tcW w:w=\"${twips(widths[k])}\" w:type=\"dxa\"/>")
+                if shade != "" { t.push("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"$shade\"/>") }
+                t.push("<w:vAlign w:val=\"center\"/></w:tcPr>")
+                let jc: str = if align == "" { "" } else { "<w:jc w:val=\"$align\"/>" }
+                t.push("<w:p><w:pPr><w:spacing w:before=\"40\" w:after=\"40\"/>$jc</w:pPr>$content</w:p></w:tc>")
+            }
+            t.push("</w:tr>")
+        }
+        t.push("</w:tbl>")
+        body = move t
+    }
+    // the caption is centred over the table, as on the page
+    let right = twips(fmax(room - table_w, 0.0))
+    let above = caption_above(r)
+    if above && caption(mut w, rep, r, ind, right) is .Some(c) {
+        out.push(c.clone())
+        keep_next(mut out, 0)
+    }
+    if plain {
+        out.push(.Para { p: PPr { ind_left: ind }, content: move body })
+    } else {
+        out.push(.Raw(move body))
+    }
+    if w.view(r.id) is .Some(i) && rep.regions[i].outcome.error is .Some(e) { out.push(error_para(e, ind)) }
+    if !above && caption(mut w, rep, r, ind, right) is .Some(c) { out.push(c.clone()) }
+    out
+}
+
+/// One line of a solve block: its math, a check's badge and its error.
+fn solve_line(w: Writer, rep: quire.service.Report, id: str, check: bool, show: bool, top: bool) -> str {
+    let content: str = ""
+    let error: str = ""
+    if w.view(id) is .Some(i) {
+        if rep.regions[i].outcome.error is .Some(e) { error = e.clone() }
+        if rep.regions[i].input is .Some(input) {
+            let shown: Option<Shown> = .None
+            if show && rep.regions[i].result is .Some(res) { shown = .Some(Shown { result: res.clone() }) }
+            content.push(equation(input, shown, math_style(w, rep, i, w.math_size)))
+        }
+        if check && error == "" && rep.regions[i].outcome.check is .Some(holds) {
+            content.push(badge(holds, false, w.lang))
+        }
+    }
+    let p = PPr { after: Option.Some(40) }
+    if top {
+        p.border_top = Option.Some(Border { size: 4, color: "D3D7DE", space: 4 })
+        p.before = Option.Some(80)
+    }
+    let out: str = "<w:p>${p.xml()}$content</w:p>"
+    if error != "" { out.push(error_para(error, 0).xml()) }
+    out
+}
+
+/// A solve block: its lines framed, as on the page (Given … find).
+fn solve_region(w: Writer, rep: quire.service.Report, r: quire.doc.Region, ind: i64) -> Vec<Block> {
+    let cell: str = ""
+    for n in 0..jlen(j(r.json, "guesses")) { cell.push(solve_line(w, rep, "${r.id}:g$n", false, false, false)) }
+    let given = RPr { bold: true, size: 18, color: "1F2937" }
+    let head = PPr { before: Option.Some(40), after: Option.Some(20) }
+    cell.push("<w:p>${head.xml()}${given.text("Given")}</w:p>")
+    for n in 0..jlen(j(r.json, "given")) { cell.push(solve_line(w, rep, "${r.id}:c$n", true, false, false)) }
+    cell.push(solve_line(w, rep, "${r.id}:f", false, jstr(r.json, "show") == "value", true))
+    // a quiet frame with a blue rule down its left, as on the page
+    let borders: str = "<w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"C5CAD3\"/><w:left w:val=\"single\" w:sz=\"18\" w:space=\"0\" w:color=\"7F9CC9\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"C5CAD3\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"C5CAD3\"/>"
+    let table: str = "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblInd w:w=\"$ind\" w:type=\"dxa\"/><w:tblBorders>$borders</w:tblBorders><w:tblCellMar><w:top w:w=\"90\" w:type=\"dxa\"/><w:left w:w=\"180\" w:type=\"dxa\"/><w:bottom w:w=\"120\" w:type=\"dxa\"/><w:right w:w=\"210\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"4800\"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FAFBFD\"/></w:tcPr>$cell</w:tc></w:tr></w:tbl>"
+    [.Raw(move table)]
+}
+
+/// An area's band: its title over a rule, as the page draws it.
+fn area_region(mut w: Writer, rep: quire.service.Report, r: quire.doc.Region) -> Vec<Block> {
+    let title = localized(j(r.json, "title"), w.lang)
+    let rpr = RPr { color: "475569", size: 17 }
+    let content = text_runs(mut w, rep, title, rpr, r.id)
+    let p = PPr {
+        border_top: Option.Some(Border { size: 4, color: "B8C4D6", space: 2 }),
+        shading: "F5F7FB",
+        keep_next: true,
+        after: Option.Some(60),
+    }
+    [.Para { p: move p, content: move content }]
+}
+
+struct Entry { id: str, label: str, level: u32 }
+
+/// The contents list (`TOC` field), a list of figures or tables, or the Summary of Checks.
+fn contents_region(mut w: Writer, rep: quire.service.Report, items: Vec<Item>, r: quire.doc.Region, ind: i64, room: f64) -> Vec<Block> {
+    let of = jstr(r.json, "of")
+    if of == "" { of = "headings" }
+    let title = if j(r.json, "title").is_str() { jstr(r.json, "title") } else { doc_word(w.lang, "contentsTitle") }
+    let tab = twips(fmin(room, 640.0)) + ind
+    let rpr = RPr {}
+    let out: Vec<Block> = [.Para { p: PPr { style: "TOCHeading", ind_left: ind, keep_next: true }, content: rpr.text(title) }]
+    if of == "checks" {
+        checks_list(mut w, rep, items, ind, tab, mut out)
+        return out
+    }
+    // the entries as Word would write them, so the list reads right before Word updates it
+    let entries: Vec<Entry> = []
+    for it in items {
+        if it.hidden { continue }
+        let .Some(num) = w.numbers.lookup(it.r.id) else { continue }
+        let text = w.title_of(it.r.id)
+        match num {
+            .Heading { level, number } => {
+                if of == "headings" {
+                    let shown: str = if w.headings_numbered { "$number\u{2002}" } else { "" }
+                    entries.push(Entry { id: it.r.id.clone(), label: "$shown$text", level: level })
+                }
+            }
+            .Figure(n) => {
+                if of == "figures" {
+                    let ns: str = "$n"
+                    entries.push(Entry { id: it.r.id.clone(), label: "${w.figure_pattern.replace("{n}", ns)} $text", level: 1 })
+                }
+            }
+            .Table(n) => {
+                if of == "tables" {
+                    let ns: str = "$n"
+                    entries.push(Entry { id: it.r.id.clone(), label: "${w.table_pattern.replace("{n}", ns)} $text", level: 1 })
+                }
+            }
+        }
+    }
+    let instr: str = if of == "figures" { "TOC \\h \\z \\c \"Figure\"" } else if of == "tables" { "TOC \\h \\z \\c \"Table\"" } else { "TOC \\o \"1-6\" \\h \\z \\u" }
+    let begin: str = "${rpr.raw("<w:fldChar w:fldCharType=\"begin\"/>")}${rpr.raw("<w:instrText xml:space=\"preserve\"> ${esc(instr)} </w:instrText>")}${rpr.raw("<w:fldChar w:fldCharType=\"separate\"/>")}"
+    let end = rpr.raw("<w:fldChar w:fldCharType=\"end\"/>")
+    if entries.len() == 0 {
+        let note = RPr { color: NOTE_COLOR }
+        out.push(.Para { p: PPr { ind_left: ind }, content: "$begin${note.text(doc_word(w.lang, "nothingToList"))}$end" })
+        return out
+    }
+    for i in 0..entries.len() {
+        let c: str = ""
+        if i == 0 { c.push(begin) }
+        c.push("<w:hyperlink w:anchor=\"${bookmark(TOC, entries[i].id)}\" w:history=\"1\">${rpr.text(entries[i].label)}${rpr.raw("<w:tab/>")}</w:hyperlink>")
+        if i + 1 == entries.len() { c.push(end) }
+        let level = entries[i].level
+        let clamped: u32 = if level > 6 { 6 } else if level < 1 { 1 } else { level }
+        let style: str = if of == "headings" { "TOC$clamped" } else { "TableofFigures" }
+        let p = PPr { style: style, ind_left: ind + (clamped - 1).to_i64() * 240, tabs: [Tab { kind: "right", pos: tab, leader: "dot" }] }
+        out.push(.Para { p: move p, content: move c })
+    }
+    out
+}
+
+struct Check { id: str, pass: bool, label: str, target: bool }
+
+/// Insert ▸ Summary of Checks: every check with ✓ or ✗, as written now.
+fn checks_list(mut w: Writer, rep: quire.service.Report, items: Vec<Item>, ind: i64, tab: i64, mut out: Vec<Block>) {
+    let rows: Vec<Check> = []
+    for it in items {
+        if it.hidden { continue }
+        let .Some(i) = w.view(it.r.id) else { continue }
+        if math_check(it.r, rep, i) is .Some(pass) {
+            let label: str = ""
+            if rep.regions[i].input is .Some(input) {
+                let style = math_style(w, rep, i, w.body_size)
+                match input {
+                    .Define { rhs, .. } => label = expression(rhs, style)
+                    _ => label = expression(input, style)
+                }
+            }
+            if j(it.r.json, "note").is_str() {
+                let note = RPr { color: NOTE_COLOR }
+                label.push(note.text("  ${plain_words(jstr(it.r.json, "note"))}"))
+            }
+            label.push(utilisation_run(w, rep, i))
+            rows.push(Check { id: it.r.id.clone(), pass: pass, label: move label, target: it.r.kind == "math" || w.numbers.contains(it.r.id) })
+        }
+        if rep.regions[i].outcome.cells.len() == 0 { continue }
+        let raw = j(it.r.json, "rows")
+        let name = localized(j(j(it.r.json, "caption"), "text"), w.lang)
+        if name == "" { name = jstr(it.r.json, "name") }
+        if name == "" { name = doc_word(w.lang, "table") }
+        for n in 0..rep.regions[i].outcome.cells.len() {
+            for k in 0..rep.regions[i].outcome.cells[n].len() {
+                if rep.regions[i].outcome.cells[n][k].error.is_some() { continue }
+                let .Some(shown) = rep.regions[i].outcome.cells[n][k].shown.clone() else { continue }
+                if verdict_of(shown) is .Some(pass) {
+                    let first = jat(jat(raw, n), 0).as_str() ?? ""
+                    if first == "" { first = doc_word_n(w.lang, "row", n + 1, 0) }
+                    let plain = RPr {}
+                    rows.push(Check { id: it.r.id.clone(), pass: pass, label: plain.text("$name · $first"), target: w.numbers.contains(it.r.id) })
+                }
+            }
+        }
+    }
+    let failing: u64 = 0
+    for c in rows {
+        if !c.pass { failing += 1 }
+    }
+    let total: str = ""
+    if rows.len() == 0 { total = doc_word(w.lang, "noChecks") }
+    else if failing > 0 { total = doc_word_n(w.lang, "someFailing", rows.len(), failing) }
+    else if rows.len() == 1 { total = doc_word(w.lang, "oneCheckPassing") }
+    else { total = doc_word_n(w.lang, "allPass", rows.len(), 0) }
+    let total_rpr = RPr { bold: true, color: if failing > 0 { FAIL_COLOR } else { PASS_COLOR } }
+    out.push(.Para { p: PPr { ind_left: ind, after: Option.Some(60) }, content: total_rpr.text(total) })
+    for c in rows {
+        let mark = RPr { bold: true, color: if c.pass { PASS_COLOR } else { FAIL_COLOR } }
+        let line = mark.text(if c.pass { "✓\u{2002}" } else { "✗\u{2002}" })
+        // a link elsewhere than a bookmark would point at nothing
+        if c.target {
+            line.push("<w:hyperlink w:anchor=\"${bookmark(REF, c.id)}\" w:history=\"1\">${c.label}</w:hyperlink>")
+        } else {
+            line.push(c.label)
+        }
+        let plain = RPr {}
+        line.push(plain.raw("<w:tab/>"))
+        out.push(.Para { p: PPr { ind_left: ind, tabs: [Tab { kind: "right", pos: tab, leader: "dot" }], after: Option.Some(30) }, content: move line })
+    }
+}
+
+/// One region as body blocks. `ind`: its left indent (twips); `room`: the width it has, px;
+/// `before`: space above it (twips).
+fn region_blocks(mut w: Writer, d: quire.doc.Document, rep: quire.service.Report, items: Vec<Item>, at: u64, ind: i64, room: f64, before: i64) -> Vec<Block> {
+    let kind: str = items[at].r.kind.clone()
+    let blocks: Vec<Block> = []
+    // a choice is written as the page prints it: its definition
+    if kind == "math" || kind == "choice" { blocks = math_region(mut w, d, rep, items[at].r, ind) }
+    else if kind == "text" { blocks = text_region(mut w, rep, items[at].r, ind, room) }
+    else if kind == "image" || kind == "plot2d" || kind == "plot3d" { blocks = figure(mut w, rep, items[at].r, ind, room) }
+    else if kind == "table" { blocks = table_region(mut w, rep, items[at].r, ind, room) }
+    else if kind == "solve" { blocks = solve_region(w, rep, items[at].r, ind) }
+    else if kind == "toc" { blocks = contents_region(mut w, rep, items, items[at].r, ind, room) }
+    else if kind == "area" { blocks = area_region(mut w, rep, items[at].r) }
+    add_before(mut blocks, before)
+    blocks
+}
+
+/// A Djot table inside text: a plain bordered Word table.
+pub struct TextRow { cells: Vec<str>, head: bool }
+
+fn Writer.simple_table(w: Writer, rows: Vec<TextRow>, ind: i64) -> str {
+    let ncols: u64 = 1
+    for r in rows {
+        if r.cells.len() > ncols { ncols = r.cells.len() }
+    }
+    let room = twips(w.geom.content_w()) - ind
+    let each = (if room < 1440 { 1440 } else { room }) / ncols.to_i64()
+    let grid: str = ""
+    for k in 0..ncols { grid.push("<w:gridCol w:w=\"$each\"/>") }
+    let t: str = "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblInd w:w=\"$ind\" w:type=\"dxa\"/><w:tblBorders>${all_borders("single", 4, TABLE_BORDER)}</w:tblBorders></w:tblPr><w:tblGrid>$grid</w:tblGrid>"
+    for r in rows {
+        t.push("<w:tr>")
+        if r.head { t.push("<w:trPr><w:tblHeader/></w:trPr>") }
+        for k in 0..ncols {
+            let body: str = if k < r.cells.len() { r.cells[k].clone() } else { "<w:p/>" }
+            t.push("<w:tc><w:tcPr><w:tcW w:w=\"$each\" w:type=\"dxa\"/></w:tcPr>$body</w:tc>")
+        }
+        t.push("</w:tr>")
+    }
+    t.push("</w:tbl>")
+    t
+}
+
+fn all_borders(style: str, size: u32, color: str) -> str {
+    let out: str = ""
+    for side in "top left bottom right insideH insideV".split(" ") {
+        out.push("<w:$side w:val=\"$style\" w:sz=\"$size\" w:space=\"0\" w:color=\"$color\"/>")
+    }
+    out
+}
+
+/// Word's math font sets a little wider than the page's: a column whose widest region doesn't fit
+/// takes the free space at the right of the column before it.
+fn fit_columns(items: Vec<Item>, cols: Vec<f64>, rows: Vec<GridRow>, mut widths: Vec<f64>) {
+    let reach: Vec<f64> = []
+    for k in 0..widths.len() {
+        let far: f64 = 0.0
+        for row in rows {
+            if k < row.cells.len() {
+                for i in row.cells[k] { far = fmax(far, items[i].x - cols[k] + items[i].w) }
+            }
+        }
+        reach.push(far)
+    }
+    if widths.len() < 2 { return }
+    let k = widths.len() - 1
+    while k > 0 {
+        let short = reach[k] * 1.2 - widths[k]
+        let free = widths[k - 1] - reach[k - 1] * 1.2
+        let take = fmin(short, free)
+        if take > 0.0 {
+            widths[k - 1] -= take
+            widths[k] += take
+        }
+        k -= 1
+    }
+}
+
+/// Regions side by side: a borderless table, one column per column of regions.
+fn grid_table(mut w: Writer, d: quire.doc.Document, rep: quire.service.Report, items: Vec<Item>, cols: Vec<f64>, rows: Vec<GridRow>) -> str {
+    let content = w.geom.content_w()
+    let left = fmax(if cols.len() > 0 { cols[0] } else { 0.0 }, 0.0)
+    let widths: Vec<f64> = []
+    for i in 0..cols.len() {
+        let next = if i + 1 < cols.len() { cols[i + 1] } else { content }
+        widths.push(fmax(next - cols[i], 30.0))
+    }
+    fit_columns(items, cols, rows, mut widths)
+    let grid: str = ""
+    let total: f64 = 0.0
+    for x in widths {
+        total += x
+        grid.push("<w:gridCol w:w=\"${twips(x)}\"/>")
+    }
+    let t: str = "<w:tbl><w:tblPr><w:tblW w:w=\"${twips(total)}\" w:type=\"dxa\"/><w:tblInd w:w=\"${twips(left)}\" w:type=\"dxa\"/><w:tblBorders>${all_borders("nil", 0, "auto")}</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"0\" w:type=\"dxa\"/></w:tblCellMar><w:tblLook w:val=\"0000\" w:firstRow=\"0\" w:lastRow=\"0\" w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"1\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>$grid</w:tblGrid>"
+    for row in rows {
+        t.push("<w:tr><w:trPr><w:cantSplit/></w:trPr>")
+        for n in 0..widths.len() {
+            t.push("<w:tc><w:tcPr><w:tcW w:w=\"${twips(widths[n])}\" w:type=\"dxa\"/></w:tcPr>")
+            let col_x = cols[n]
+            let body: str = ""
+            let last: Option<f64> = .None
+            if n < row.cells.len() {
+                for i in row.cells[n] {
+                    let before: i64 = match last {
+                        .None => twips(fmin(row.gap, 36.0))
+                        .Some(b) => twips(fmin(fmax(items[i].y - b, 0.0), 36.0))
+                    }
+                    last = .Some(items[i].y + items[i].h)
+                    let ind = twips(fmax(items[i].x - col_x, 0.0))
+                    let room = fmax(widths[n] - (items[i].x - col_x), 30.0)
+                    for b in region_blocks(mut w, d, rep, items, i, ind, room, before) { body.push(b.xml()) }
+                }
+            }
+            if !body.ends_with("</w:p>") { body.push("<w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr></w:p>") }
+            t.push(body)
+            t.push("</w:tc>")
+        }
+        t.push("</w:tr>")
+    }
+    t.push("</w:tbl>")
+    t
+}
+
+fn body_xml(mut w: Writer, d: quire.doc.Document, rep: quire.service.Report, items: Vec<Item>) -> str {
+    let out: str = ""
+    let pending = false
+    for step in flow(items) {
+        let blocks: Vec<Block> = []
+        match step {
+            .Single { item, gap } => {
+                if items[item].r.kind == "pagebreak" {
+                    pending = true
+                    continue
+                }
+                let ind = twips(fmax(items[item].x, 0.0))
+                let room = fmax(w.geom.content_w() - items[item].x, 60.0)
+                blocks = region_blocks(mut w, d, rep, items, item, ind, room, twips(fmin(gap, 36.0)))
+            }
+            .Grid { cols, rows } => {
+                let table = grid_table(mut w, d, rep, items, cols, rows)
+                blocks.push(.Raw(move table))
+            }
+        }
+        if blocks.len() == 0 { continue }
+        if pending {
+            pending = false
+            let broke = false
+            match blocks[0] {
+                .Para { p, content } => {
+                    let q = p.clone()
+                    q.page_break_before = true
+                    let c = content.clone()
+                    blocks[0] = .Para { p: move q, content: move c }
+                    broke = true
+                }
+                .Raw(_) => {}
+            }
+            if !broke { out.push("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>") }
+        }
+        for b in blocks { out.push(b.xml()) }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// headers and footers
+
+fn document_title(meta: std.json.Value, lang: str, file: str) -> str {
+    let t = localized(j(meta, "title"), lang)
+    let trimmed: str = "${t.trim()}"
+    if trimmed == "" { file.clone() } else { t }
+}
+
+fn authors(meta: std.json.Value, sep: str) -> str {
+    let a = j(meta, "authors")
+    if a.as_str() is .Some(s) { return s.clone() }
+    let out: str = ""
+    for i in 0..jlen(a) {
+        if jat(a, i).as_str() is .Some(s) {
+            if out.len() > 0 { out.push(sep) }
+            out.push(s)
+        }
+    }
+    out
+}
+
+/// Header and footer text: `{page}`, `{pages}`, `{date}`, … as Word fields or text.
+fn field_runs(w: Writer, d: quire.doc.Document, text: str, rpr: RPr) -> str {
+    let meta = j(d.json, "meta")
+    let out: str = ""
+    let at: u64 = 0
+    let n = text.len()
+    while at < n {
+        let open = text.find_from("{", at) catch { NotFound => break }
+        let close = text.find_from("}", open) catch { NotFound => break }
+        let head: str = "${text[at..open]}"
+        out.push(rpr.text(head))
+        let key: str = "${text[open + 1..close]}"
+        if key == "page" { out.push(rpr.field("PAGE", "${w.page_start}")) }
+        else if key == "pages" { out.push(rpr.field("NUMPAGES", "1")) }
+        else if key == "date" { out.push(rpr.field("DATE", w.date)) }
+        else if key == "time" { out.push(rpr.field("TIME \\@ \"HH:mm\"", w.time)) }
+        // the built-in Heading 1 by its level: a style's name is translated in Word's language
+        else if key == "section" { out.push(rpr.field("STYLEREF 1", "")) }
+        else if key == "file" { out.push(rpr.text(w.file)) }
+        else if key == "title" { out.push(rpr.text(document_title(meta, w.lang, w.file))) }
+        else if key == "author" { out.push(rpr.text(authors(meta, ", "))) }
+        else if key == "company" { out.push(rpr.text(jstr(meta, "company"))) }
+        else {
+            let whole_key: str = "${text[open..close + 1]}"
+            out.push(rpr.text(whole_key))
+        }
+        at = close + 1
+    }
+    let rest: str = "${text[at..]}"
+    out.push(rpr.text(rest))
+    out
+}
+
+fn band_color(band: std.json.Value) -> str {
+    let c = hex_color(jstr(band, "color"))
+    if c == "" { "6E737C" } else { c }
+}
+
+/// One header or footer part (`w:hdr` / `w:ftr`). `content` holds the slots and image that show;
+/// `band` the shared colour, size and rule; `backgrounds` go behind the page it is used on.
+fn Writer.band_part(mut w: Writer, d: quire.doc.Document, header: bool, band: std.json.Value, content: std.json.Value, backgrounds: Vec<std.json.Value>) -> str {
+    let color = band_color(band)
+    let pt = jnum(band, "size") ?? 8.0
+    if pt <= 0.0 { pt = 8.0 }
+    let rpr = RPr { color: color.clone(), size: half_points(pt), bold: jbool(band, "bold") }
+    let room = if header { w.geom.top } else { w.geom.bottom }
+    let content_w = w.geom.content_w()
+    let image = j(content, "image")
+    let image_slot = jstr(image, "slot")
+    if image_slot == "" { image_slot = "left" }
+    let picture: str = ""
+    if find_asset(w.assets, jstr(image, "src")) is .Some(bytes) {
+        if dimensions(bytes) is .Some(px) {
+            let h = fmin(fmax(length_px(j(image, "height"), room / 2.0), 4.0), fmax(room, 8.0))
+            let tall: f64 = if px.h == 0 { 1.0 } else { px.h.to_f64() }
+            if w.picture(bytes, h * px.w.to_f64() / tall, h, "") is .Some(s) { picture = s.clone() }
+        }
+    }
+    let c: str = ""
+    for bg in backgrounds {
+        if find_asset(w.assets, jstr(bg, "src")) is .Some(bytes) {
+            let g = geometry_copy(w.geom)
+            let margins = jstr(bg, "fit") == "margins"
+            let x = if margins { g.left } else { 0.0 }
+            let y = if margins { g.top } else { 0.0 }
+            let bw = if margins { g.content_w() } else { g.paper_w }
+            let bh = if margins { g.paper_h - g.top - g.bottom } else { g.paper_h }
+            c.push(w.background(bytes, x, y, bw, bh))
+        }
+    }
+    let k: u64 = 0
+    for s in "left center right".split(" ") {
+        if k > 0 { c.push(rpr.raw("<w:tab/>")) }
+        k += 1
+        let slot = jstr(content, s)
+        let pic = picture != "" && image_slot == s
+        if s != "right" && pic {
+            c.push(picture)
+            if slot != "" { c.push(rpr.text(" ")) }
+        }
+        c.push(field_runs(w, d, slot, rpr))
+        if s == "right" && pic {
+            if slot != "" { c.push(rpr.text(" ")) }
+            c.push(picture)
+        }
+    }
+    let p = PPr {
+        tabs: [Tab { kind: "center", pos: twips(content_w / 2.0) }, Tab { kind: "right", pos: twips(content_w) }],
+        after: Option.Some(0),
+        mark: Option.Some(rpr.clone()),
+    }
+    if band.get_view("rule").is_some() {
+        let rule = j(band, "rule")
+        let width = length_px(j(rule, "width"), 0.5 * 96.0 / 72.0)
+        let eighths = fmin(fmax((width * 72.0 / 96.0 * 8.0).round(), 2.0), 96.0)
+        let rc = hex_color(jstr(rule, "color"))
+        if rc == "" { rc = color.clone() }
+        let b = Border { size: eighths.to_i64().to_u32(), color: move rc, space: 2 }
+        if header { p.border_bottom_rule = Option.Some(move b) } else { p.border_top = Option.Some(move b) }
+    }
+    let tag: str = if header { "hdr" } else { "ftr" }
+    "<w:$tag $NAMESPACES><w:p>${p.xml()}$c</w:p></w:$tag>"
+}
+
+fn geometry_copy(g: Geom) -> Geom {
+    Geom { paper_w: g.paper_w, paper_h: g.paper_h, top: g.top, right: g.right, bottom: g.bottom, left: g.left }
+}
+
+/// From the paper's edge to the band's text, in px: `distance`, or the line centred in the margin.
+fn Writer.band_offset(w: Writer, header: bool, band: std.json.Value) -> f64 {
+    let room = if header { w.geom.top } else { w.geom.bottom }
+    let pt = jnum(band, "size") ?? 8.0
+    if pt <= 0.0 { pt = 8.0 }
+    let line = (pt * 96.0 / 72.0 * 1.25).round()
+    let image: f64 = 0.0
+    if band.get_view("image").is_some() {
+        image = fmin(fmax(length_px(j(j(band, "image"), "height"), room / 2.0), 4.0), fmax(room, 8.0))
+    }
+    let row = fmax(line, image)
+    if band.get_view("distance").is_some() {
+        fmin(fmax(length_px(j(band, "distance"), 0.0), 0.0), fmax(room - row, 0.0))
+    } else {
+        fmax((room - row) / 2.0, 0.0)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// the whole document
+
+fn copy_assets(xs: Vec<Asset>) -> Vec<Asset> {
+    let out: Vec<Asset> = []
+    for a in xs { out.push(Asset { name: a.name.clone(), bytes: a.bytes.clone() }) }
+    out
+}
+
+/// [`export`] with what the app (or a bundle) adds.
+pub fn export_with(d: quire.doc.Document, rep: quire.service.Report, opts: DocxOptions) -> Vec<u8> fails { DocxError } {
+    let meta = j(d.json, "meta")
+    let lang = jstr(meta, "lang")
+    let styles = j(d.json, "styles")
+    let numbering = j(styles, "numbering")
+    let page = j(d.json, "page")
+    // typeset text is 10.5 pt and math follows it; the first typography is 10 pt
+    let typeset = (jnum(styles, "typography") ?? 0.0) >= 2.0
+    let body_size = jnum(j(styles, "body"), "size") ?? (if typeset { 10.5 } else { 10.0 })
+    let math_size = jnum(j(styles, "math"), "size") ?? (if typeset { body_size } else { 10.0 })
+    let label_lang: str = if lang == "" { "en" } else { lang.clone() }
+    let figures = jstr(numbering, "figures")
+    if figures == "" { figures = default_label(label_lang, "figure") }
+    let tables = jstr(numbering, "tables")
+    if tables == "" { tables = default_label(label_lang, "table") }
+    let sections = jstr(numbering, "sections")
+    if sections == "" { sections = default_label(label_lang, "section") }
+    let settings = j(d.json, "settings")
+    let w = Writer {
+        lang: lang.clone(),
+        geom: geometry(page),
+        body_size: half_points(body_size),
+        math_size: half_points(math_size),
+        typeset: typeset,
+        group_digits: jbool(j(settings, "display"), "groupDigits"),
+        headings_numbered: j(numbering, "headings").as_str() != Option.Some(""),
+        show_utilisation: jbool(j(settings, "checks"), "utilisation"),
+        page_start: j(j(page, "pageNumber"), "start").as_u64() ?? 1,
+        figure_pattern: move figures,
+        table_pattern: move tables,
+        section_pattern: move sections,
+        file: opts.file.clone(),
+        date: opts.date.clone(),
+        time: opts.time.clone(),
+        flat_units: opts.flat_units,
+        assets: copy_assets(opts.assets),
+        pictures: copy_assets(opts.pictures),
+    }
+    for i in 0..rep.regions.len() { w.views.insert(rep.regions[i].outcome.id.clone(), i) }
+
+    // numbering, as the page counts it: headings, then figures and tables with a caption
+    let items = placed(d.regions)
+    let heading: Vec<u32> = [0, 0, 0, 0, 0, 0]
+    let figure_count: u32 = 0
+    let table_count: u32 = 0
+    for k in 0..items.len() {
+        let id: str = items[k].r.id.clone()
+        if items[k].r.kind == "text" {
+            let text = localized(j(items[k].r.json, "text"), lang)
+            let level = heading_level(text)
+            if level > 0 {
+                let at = level.to_u64() - 1
+                heading[at] += 1
+                for n in at + 1..6 { heading[n] = 0 }
+                let number: str = ""
+                for n in 0..at + 1 {
+                    if n > 0 { number.push(".") }
+                    number.push("${heading[n]}")
+                }
+                w.numbers.insert(id.clone(), .Heading { level: level, number: move number })
+                w.titles.insert(id.clone(), plain_words(text))
+            }
+        } else if items[k].r.json.get_view("caption").is_some() {
+            if items[k].r.kind == "table" {
+                table_count += 1
+                w.numbers.insert(id.clone(), .Table(table_count))
+            } else {
+                figure_count += 1
+                w.numbers.insert(id.clone(), .Figure(figure_count))
+            }
+            w.titles.insert(id.clone(), plain_words(localized(j(j(items[k].r.json, "caption"), "text"), lang)))
+        }
+    }
+    let content_w = w.geom.content_w()
+    for k in 0..items.len() {
+        let size = size_of_region(items[k].r, items[k].x, content_w, lang)
+        items[k].w = size.w
+        items[k].h = size.h
+    }
+    let body = body_xml(mut w, d, rep, items)
+    assemble(mut w, d, body)?
+}
