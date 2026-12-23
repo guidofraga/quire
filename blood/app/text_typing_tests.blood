@@ -133,3 +133,131 @@ test "random strings are typed as they are" {
     }
     assert total >= 20000
 }
+
+/// What the source says, unit by unit: an escaped character is the character, a paragraph break
+/// is one line end.
+fn ty_model(source: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < source.len() {
+        if source.byte(i) == '\\' && i + 1 < source.len() { i += 1 }
+        else if source[i..].starts_with("\n\n") { out.push("\n"); i += 2; continue }
+        else if source.byte(i) == '\n' { out.push("?"); i += 1; continue }
+        out.push(source[i..i + 1])
+        i += 1
+    }
+    out
+}
+
+/// The source offset of model offset `k`.
+fn ty_offset(source: str, k: u64) -> u64 {
+    let i: u64 = 0
+    for _ in 0..k {
+        if i >= source.len() { break }
+        i += if source.byte(i) == '\\' || source[i..].starts_with("\n\n") { 2 } else { 1 }
+    }
+    i
+}
+
+fn ty_kind(c: u8) -> u8 {
+    if c == ' ' { 0 } else if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { 1 } else { 2 }
+}
+
+/// The other end of a word deletion in the model.
+fn ty_word(text: str, caret: u64, back: bool) -> u64 {
+    let end = caret
+    let class: u8 = 0
+    while if back { end > 0 } else { end < text.len() } {
+        let c = text.byte(if back { end - 1 } else { end })
+        if c == '\n' { break }
+        // the spaces on the way, then one word
+        if class != 0 && ty_kind(c) != class { break }
+        if ty_kind(c) != 0 { class = ty_kind(c) }
+        end = if back { end - 1 } else { end + 1 }
+    }
+    if end != caret { return end }
+    if back { if caret > 0 { caret - 1 } else { 0 } } else if caret < text.len() { caret + 1 } else { caret }
+}
+
+test "random editing keeps exactly what a plain model keeps, and each step undoes" {
+    let alphabet = "-+*#>|.:)_[`1ax -. 1x "
+    let seed: u64 = 7
+    let done: u64 = 0
+    for _ in 0u64..700 {
+        let s = State.new()
+        s.show_document(doc_of("[{\"type\":\"text\",\"id\":\"t\",\"x\":0,\"y\":0,\"source\":\"\"}]"), "")
+        ty_start(mut s, "", 0)
+        let text = ""
+        let caret: u64 = 0
+        let anchor: u64 = 0
+        for _ in 0..40 {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            let roll = (seed / 65536) % 100
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            let pick = (seed / 65536) % 1000
+            let before = ty_source(s)
+            let lo = std.num.min<u64>(anchor, caret)
+            let hi = std.num.max<u64>(anchor, caret)
+            let put = ""
+            let edit = true
+            if roll < 40 {
+                put = "${alphabet[pick % alphabet.len()..pick % alphabet.len() + 1]}"
+                ty_op(mut s, .Typed(put.clone()))
+            } else if roll < 47 {
+                put = "\n"
+                ty_op(mut s, .Enter)
+            } else if roll < 67 {
+                let back = roll < 57
+                if lo == hi {
+                    if back { if lo > 0 { lo -= 1 } } else if hi < text.len() { hi += 1 }
+                }
+                ty_op(mut s, if back { .Back } else { .Del })
+            } else if roll < 73 {
+                let back = roll < 70
+                if lo == hi {
+                    let to = ty_word(text, caret, back)
+                    lo = std.num.min<u64>(to, caret)
+                    hi = std.num.max<u64>(to, caret)
+                }
+                ty_op(mut s, .Word { back })
+            } else if roll < 77 {
+                if lo == hi { edit = false } else { ty_op(mut s, .Cut) }
+            } else if roll < 82 {
+                put = if pick % 3 == 0 { "- x" } else if pick % 3 == 1 { "1." } else { "a\n-\n# b" }
+                s.act.paste_plain = true
+                tc_paste(mut s, put.clone())
+            } else {
+                // arrows, with Shift for a selection
+                caret = if roll < 88 { if caret > 0 { caret - 1 } else { 0 } } else if roll < 92 { std.num.min<u64>(caret + 1, text.len()) } else { pick % (text.len() + 1) }
+                if pick % 4 != 0 { anchor = caret }
+                let now = ty_source(s)
+                s.tx_at = ty_offset(now, caret)
+                s.tx_from = ty_offset(now, anchor)
+                edit = false
+            }
+            if !edit { continue }
+            done += 1
+            text = "${text[..lo]}$put${text[hi..]}"
+            caret = lo + put.len()
+            anchor = caret
+            let got = ty_source(s)
+            assert ty_model(got) == text
+            assert ty_model("${got[..s.tx_at]}").len() == caret && s.tx_from == s.tx_at
+            assert ty_seen(got) == ty_lines(text)
+            if got != before {
+                ty_op(mut s, .Undo)
+                assert ty_source(s) == before
+                ty_op(mut s, .Redo)
+                assert ty_source(s) == got
+            }
+        }
+    }
+    assert done >= 20000
+}
+
+test "a typed dash stays a word when what stood beside it goes" {
+    for (source, at, back, want) in [("\\-x", 3u64, true, "\\-"), ("x- y", 1, true, "\\- y"), ("1x. y", 2, true, "1\\. y"), ("a\n\n\\- b", 3, true, "a\\- b"), ("- one\n- two", 8, true, "- onetwo"), ("a\n\n\n\n", 5, true, "a\n\n")] {
+        let .Some(made) = tx_back_plain(source, at) else { assert false; continue }
+        assert made.0 == want
+    }
+}

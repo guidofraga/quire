@@ -10,6 +10,8 @@ pub struct TextMath {
     from: u64
     /// The expression in the source now, "" while it is empty.
     written: str
+    /// The formula as it stands in the source, its spaces and backticks included.
+    piece: str
     editor: quire.mathedit.Editor
     /// The stored expression as opened and as the editor prints it: unchanged, it stays as stored.
     stored: str
@@ -41,17 +43,17 @@ fn tm_spans(source: str) -> Vec<TmSpan> {
 /// The formula open in the text being edited, while the source still holds it.
 pub fn tm_open_formula(s: State, source: str) -> Option<TextMath> {
     let .Some(m) = s.tm else { return .None }
-    let piece = tm_piece(m.written)
+    let piece: str = m.piece.clone()
     if s.tx_id != s.tm_id || m.from + piece.len() > source.len() || source[m.from..m.from + piece.len()] != piece { return .None }
     .Some(m.clone())
 }
 
-fn tm_begin(expr: str, from: u64, at_start: bool) -> TextMath {
+fn tm_begin(piece: str, expr: str, from: u64, at_start: bool) -> TextMath {
     let e = quire.mathedit.Editor.from_text(expr)
     e.key(.End, false)
     let printed = e.text()
     if at_start { e.key(.Home, false) }
-    TextMath { from, written: expr.clone(), editor: move e, stored: expr.clone(), printed: move printed }
+    TextMath { from, piece: piece.clone(), written: expr.clone(), editor: move e, stored: expr.clone(), printed: move printed }
 }
 
 fn tm_set(mut s: State, move m: TextMath) {
@@ -71,7 +73,7 @@ fn tm_refresh(mut s: State) {
 /// Back to the text, at `to` or right beside the formula.
 fn tm_leave(mut s: State, after: bool, to: u64) {
     let .Some(m) = s.tm else { return }
-    let end = m.from + tm_piece(m.written).len()
+    let end = m.from + m.piece.len()
     let at = if to != TM_NONE { to } else if after { end } else { m.from }
     s.tm = .None
     s.tx_at = at
@@ -84,7 +86,7 @@ fn tm_insert_new(mut s: State, before: str, before_at: u64, source: str, at: u64
     s.tx_undo.push(TxStep { source: before.clone(), at: before_at, math: .None })
     let e = quire.mathedit.Editor.new()
     tx_write(mut s, source.clone(), at)
-    tm_set(mut s, TextMath { from: at, written: "", editor: move e, stored: "", printed: "" })
+    tm_set(mut s, TextMath { from: at, piece: "", written: "", editor: move e, stored: "", printed: "" })
 }
 
 /// One key of the open formula.
@@ -106,7 +108,7 @@ fn tm_store(mut s: State, source: str, move m: TextMath, move e: quire.mathedit.
         .Command(name) => if name == "to_text" { leave = 2 },
         _ => {}
     }
-    let end = m.from + tm_piece(m.written).len()
+    let end = m.from + m.piece.len()
     let next: str = "${source[..m.from]}${tm_piece(out)}${source[end..]}"
     let changed = out != m.written
     if changed {
@@ -115,6 +117,7 @@ fn tm_store(mut s: State, source: str, move m: TextMath, move e: quire.mathedit.
     }
     let from = m.from
     m.editor = move e
+    if changed { m.piece = tm_piece(out) }
     m.written = move out
     tm_set(mut s, move m)
     if changed {
@@ -240,8 +243,8 @@ pub fn tm_update(mut s: State, op: TextOp, source: str, lo: u64, hi: u64, mut cm
             let here = s.tx_at
             if !shift && !cmd && lo == hi {
                 for f in tm_spans(source) {
-                    if key == .Right && f.from == caret { tm_set(mut s, tm_begin(f.expr, f.from, true)); return true }
-                    if key == .Left && f.to == caret { tm_set(mut s, tm_begin(f.expr, f.from, false)); return true }
+                    if key == .Right && f.from == caret { tm_set(mut s, tm_begin("${source[f.from..f.to]}", f.expr, f.from, true)); return true }
+                    if key == .Left && f.to == caret { tm_set(mut s, tm_begin("${source[f.from..f.to]}", f.expr, f.from, false)); return true }
                 }
             }
             let to = if at != TM_NONE { at }
@@ -256,7 +259,7 @@ pub fn tm_update(mut s: State, op: TextOp, source: str, lo: u64, hi: u64, mut cm
             if lo != hi { return false }
             for f in tm_spans(source) {
                 if f.to == caret {
-                    tm_set(mut s, tm_begin(f.expr, f.from, false))
+                    tm_set(mut s, tm_begin("${source[f.from..f.to]}", f.expr, f.from, false))
                     let _ = tm_erase(mut s, source, false)
                     return true
                 }
@@ -266,7 +269,7 @@ pub fn tm_update(mut s: State, op: TextOp, source: str, lo: u64, hi: u64, mut cm
             if lo != hi { return false }
             for f in tm_spans(source) {
                 if f.from == caret {
-                    tm_set(mut s, tm_begin(f.expr, f.from, true))
+                    tm_set(mut s, tm_begin("${source[f.from..f.to]}", f.expr, f.from, true))
                     let _ = tm_erase(mut s, source, true)
                     return true
                 }
@@ -275,7 +278,7 @@ pub fn tm_update(mut s: State, op: TextOp, source: str, lo: u64, hi: u64, mut cm
         // a click on a formula
         .Open { from } => {
             for f in tm_spans(source) {
-                if f.from == from { s.tx_at = from; s.tx_from = from; tm_set(mut s, tm_begin(f.expr, f.from, false)); return true }
+                if f.from == from { s.tx_at = from; s.tx_from = from; tm_set(mut s, tm_begin("${source[f.from..f.to]}", f.expr, f.from, false)); return true }
             }
             return true
         }
@@ -349,7 +352,7 @@ pub fn tm_template(mut s: State, template: str, mut cmds: ui.Cmds<Msg>) -> bool 
 fn tm_restored(move math: Option<TextMath>, open: bool) -> Option<TextMath> {
     let .Some(m) = math else { return .None }
     // closed until now: opened from its text, at its end
-    if !open && m.written != "" { return .Some(tm_begin(m.written.clone(), m.from, false)) }
+    if !open && m.written != "" { return .Some(tm_begin(m.piece.clone(), m.written.clone(), m.from, false)) }
     let e = m.editor.clone()
     e.set_caret(e.caret(), false)
     m.editor = move e
@@ -429,7 +432,7 @@ fn tm_around(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) -> bool needs { std
     // an empty formula has nothing to mark
     if m.written == "" && !block { return true }
     let from = m.from
-    let end = from + tm_piece(m.written).len()
+    let end = from + m.piece.len()
     s.tm = .None
     s.tx_from = from
     s.tx_at = end
@@ -448,7 +451,8 @@ fn tm_around(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) -> bool needs { std
     if best is .Some(f) {
         s.tx_at = f.from
         s.tx_from = f.from
-        tm_set(mut s, tm_begin(f.expr, f.from, false))
+        let now = tx_now(s)
+        tm_set(mut s, tm_begin("${now[f.from..f.to]}", f.expr, f.from, false))
         tx_sync_selection(mut s)
     }
     true

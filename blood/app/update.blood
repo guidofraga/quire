@@ -276,6 +276,7 @@ pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
             s.armed = ""
             s.note_held = ""
             s.dirty = false
+            open_written(mut s)
             s.message = quire.i18n.tv(s.dlg.lang, "app.saved", [quire.i18n.Arg.of_str("name", toast_name(path))])
             report_notes(mut s, "saved", path, done.warnings.clone())
             return true
@@ -433,6 +434,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
     // what was moved or sized is a change, whatever was written half way
     if gesture && !note_gesture(s) { s.dirty = true }
+    open_typed(mut s)
     note_schedule(mut s, mut cmds)
     // a save or a reload answers the banner at once
     if s.dlg.outside != "" { disk_check(mut s) }
@@ -577,6 +579,13 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             refocus(mut cmds)
         }
         .Save => {
+            // a note is written as it stands, the editor left open (app/src/notebook.ts `flushSave`)
+            if s.path != "" && open_rel(s) != "" {
+                s.note_held = ""
+                let path = s.path.clone()
+                s.save_to(path)
+                return
+            }
             s.commit()
             if s.path == "" {
                 if portal_request(mut s, "save") { return }
@@ -747,7 +756,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .Math(m) => math_update(mut s, m.clone(), mut cmds)
         .TextEdit(op) => {
-            let typed = op is .Typed(_) || op is .Back
+            let typed = op is .Typed(_) || op is .Back || op is .Word
             tx_update(mut s, op, mut cmds)
             text_list_follow(mut s, typed)
         }

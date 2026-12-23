@@ -174,6 +174,8 @@ pub struct State {
     /// given up on, the path left unsaved after a changed-file question, and the edits so far.
     note_due: bool = false
     note_gen: u64 = 0
+    note_sig: str = ""
+    note_typed: bool = false
     note_rev: u64 = 0
     note_retries: u32 = 0
     note_failed: Option<u64> = .None
@@ -1456,6 +1458,7 @@ pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) 
     // another document's results are not changes of these
     s.fit_width_zoom = 0.0
     s.hf = .None
+    s.note_sig = ""
     s.items = []
     s.dlg.flash = []
     s.dlg.faded = []
@@ -1766,8 +1769,9 @@ pub fn results_of(d: quire.doc.Document) -> Vec<quire.doc.Entry> {
 pub fn State.bundle_to_save(s: State, path: str) -> quire.doc.Bundle {
     let b = s.bundle.clone()
     // A product with a variable is written out (`2*T`), as the original saves it.
-    b.document = quire.service.names.explicit_names(s.doc)
-    b.results = results_of(s.doc)
+    let doc = open_document(s)
+    b.document = quire.service.names.explicit_names(doc)
+    b.results = results_of(doc)
     b
 }
 

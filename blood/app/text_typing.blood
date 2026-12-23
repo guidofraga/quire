@@ -133,3 +133,116 @@ fn tx_insert(source: str, at: u64, text: str) -> Option<(str, u64)> {
     }
     .Some((move out, caret))
 }
+
+fn tx_line_start(source: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && source.byte(i - 1) != '\n' { i -= 1 }
+    i
+}
+
+fn tx_line_end(source: str, at: u64) -> u64 {
+    let i = at
+    while i < source.len() && source.byte(i) != '\n' { i += 1 }
+    i
+}
+
+/// The bytes of markers that start `line`; spaces alone are text.
+fn tx_marks_len(line: str) -> u64 {
+    let n = tx_prefix(line)
+    if "${line[..n].trim()}" == "" { 0 } else { n }
+}
+
+/// Whether what follows the markers is only words and escaped characters, so that a character
+/// is what it takes in the source.
+fn tx_plain(line: str) -> bool {
+    let i = tx_marks_len(line)
+    while i < line.len() {
+        let c = line.byte(i)
+        if c == '\\' {
+            if i + 1 >= line.len() { return false }
+            i += 2
+            continue
+        }
+        if c == '*' || c == '_' || c == '[' || c == ']' || c == '{' || c == '}' || c == '`' || c == '~' || c == '^' || c == '$' || c == '<' || c == '>' || c == '#' || c == '|' || c == '"' { return false }
+        i += 1
+    }
+    true
+}
+
+fn tx_plain_at(source: str, at: u64) -> bool { tx_plain("${source[tx_line_start(source, at)..tx_line_end(source, at)]}") }
+
+/// Where the character (with its backslash) that ends at `at` starts.
+fn tx_unit_before(source: str, at: u64) -> u64 {
+    let from = at - 1
+    while from > 0 && !boundary(source, from) { from -= 1 }
+    let slashes: u64 = 0
+    while slashes < from && source.byte(from - 1 - slashes) == '\\' { slashes += 1 }
+    from - slashes % 2
+}
+
+/// `source` without exactly `lo..hi`, what is left made literal where it now starts a line.
+/// `.None` where the ends are in formatted text.
+fn tx_splice_out(source: str, lo: u64, hi: u64) -> Option<(str, u64)> {
+    if !tx_plain_at(source, lo) || !tx_plain_at(source, hi) { return .None }
+    let start = tx_line_start(source, lo)
+    let old: str = "${source[start..tx_line_end(source, lo)]}"
+    let next: str = "${source[..lo]}${source[hi..]}"
+    if tx_is_block("${old[tx_prefix(old)..]}") { return .Some((move next, lo)) }
+    let made = tx_literal_line(next, start, std.num.min<u64>(tx_marks_len(old), lo - start), lo)
+    .Some((made.0.clone(), made.1))
+}
+
+/// Backspace in plain text: the character before, or the break (one empty paragraph at a time).
+fn tx_back_plain(source: str, at: u64) -> Option<(str, u64)> {
+    if at == 0 { return .None }
+    let start = tx_line_start(source, at)
+    let marks = tx_marks_len("${source[start..tx_line_end(source, at)]}")
+    if at > start + marks {
+        if !tx_plain_at(source, at) { return .None }
+        return tx_splice_out(source, tx_unit_before(source, at), at)
+    }
+    if start == 0 || attr_line_before(source, start) is .Some(_) { return .None }
+    let cut = start
+    while cut > 0 && source.byte(cut - 1) == '\n' { cut -= 1 }
+    if marks == 0 && start - cut >= 4 { return .Some(("${source[..start - 2]}${source[start..]}", at - 2)) }
+    tx_splice_out(source, cut, at)
+}
+
+/// Delete in plain text, as `tx_back_plain` the other way.
+fn tx_del_plain(source: str, at: u64) -> Option<(str, u64)> {
+    if at >= source.len() || !tx_plain_at(source, at) { return .None }
+    if source.byte(at) != '\n' {
+        let n: u64 = if source.byte(at) == '\\' { 2 } else { 1 }
+        while at + n < source.len() && !boundary(source, at + n) { n += 1 }
+        return tx_splice_out(source, at, at + n)
+    }
+    let past = at
+    while past < source.len() && source.byte(past) == '\n' { past += 1 }
+    if past - at >= 4 || (past == source.len() && past - at >= 2) { return .Some(("${source[..at]}${source[at + 2..]}", at)) }
+    let next_line: str = "${source[past..tx_line_end(source, past)]}"
+    if attr_line_before(source, past) is .Some(_) { return .None }
+    tx_splice_out(source, at, past + tx_marks_len(next_line))
+}
+
+/// Ctrl+Backspace and Ctrl+Delete: the spaces and the word (or run of signs) beside the caret.
+fn tx_word(source: str, at: u64, back: bool) -> Option<(str, u64)> {
+    if !tx_plain_at(source, at) { return .None }
+    let low = tx_line_start(source, at)
+    let low = low + tx_marks_len("${source[low..tx_line_end(source, at)]}")
+    let high = tx_line_end(source, at)
+    let end = at
+    let class: u8 = 0
+    while if back { end > low } else { end < high } {
+        let from = if back { tx_unit_before(source, end) } else { end }
+        let to = if back { end } else if source.byte(end) == '\\' { end + 2 } else { end + 1 }
+        while to < source.len() && !boundary(source, to) { to += 1 }
+        let c = source.byte(to - 1)
+        let kind: u8 = if c == ' ' { 0 } else if c >= 0x80u8 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { 1 } else { 2 }
+        // the spaces on the way, then one word
+        if class != 0 && kind != class { break }
+        if kind != 0 { class = kind }
+        end = if back { from } else { to }
+    }
+    if end == at { return if back { tx_back_plain(source, at) } else { tx_del_plain(source, at) } }
+    if back { tx_splice_out(source, end, at) } else { tx_splice_out(source, at, end) }
+}
