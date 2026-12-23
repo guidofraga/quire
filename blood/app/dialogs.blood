@@ -31,6 +31,9 @@ pub struct Dialogs {
     /// The language chosen ("" for the system's), and what the system's is.
     ui_choice: str = ""
     system: quire.i18n.Lang = quire.i18n.Lang.En
+    /// The desktop asks for dark, and it is time to ask it again.
+    desktop_dark: bool = false
+    look: bool = false
     /// Where a picture being chosen goes, and the dialog to come back to.
     image_for: str = ""
     back: str = ""

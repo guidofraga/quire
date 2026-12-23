@@ -346,7 +346,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
     if msg is .Window(focused) {
         // As the original: files changed by others are looked for when the window is back.
-        if focused && !s.focused { disk_check(mut s) }
+        if focused && !s.focused {
+            disk_check(mut s)
+            s.dlg.look = !s.private_run
+        }
         s.focused = focused
         return
     }

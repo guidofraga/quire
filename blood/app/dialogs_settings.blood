@@ -47,10 +47,9 @@ fn dlg_apply_pref(mut s: State, key: str) needs { std.sys.Env, std.sys.Fs } {
     let value = dlg_pref_text(s, key)
     // these are drawn into the lines when the document is worked out
     if key == "flatUnits" || key == "nameNotes" { s.refresh() }
-    // "system" leaves the window as it is: the toolkit cannot ask the system's theme
     // View, Page Guides (canvas): on unless switched off
     if key == "pageBreaks" { s.no_guides = !dlg_on(s, key) }
-    if key == "theme" && value != "system" { s.dark = value == "dark" }
+    if key == "theme" { s.dark = if value == "system" { s.dlg.desktop_dark } else { value == "dark" } }
 }
 
 /// The language chosen in Settings: written where the menu writes it, or forgotten for "system".
@@ -64,6 +63,46 @@ fn dlg_set_language(mut s: State, value: str) needs { std.sys.Env, std.sys.Fs } 
     if s.private_run { return }
     if !chosen { forget_language() }
     else if !save_language(lang) { s.message = "Could not save the language choice" }
+}
+
+/// Whether the desktop asks for dark (the settings portal's `color-scheme`); none when there is
+/// no session bus to ask, or `UI_NO_PORTAL` says not to.
+pub fn desktop_dark() -> Option<bool> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.Env.var("UI_NO_PORTAL") is .Some(_) { return .None }
+    // without a bus `gdbus` would start one
+    if std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") is .None { return .None }
+    // the child is run by its full name: find it as a shell would
+    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    let program: str = ""
+    for dir in path.split(":") {
+        let candidate = "$dir/gdbus"
+        if program == "" && (std.sys.Fs.exists(candidate) ?? false) { program = candidate.clone() }
+    }
+    if program == "" { return .None }
+    // `ReadOne` is new; older portals only have `Read`
+    for method in ["org.freedesktop.portal.Settings.ReadOne", "org.freedesktop.portal.Settings.Read"] {
+        let cmd = std.sys.command(program.clone())
+        for a in ["call", "--session", "--timeout", "1", "--dest", "org.freedesktop.portal.Desktop",
+            "--object-path", "/org/freedesktop/portal/desktop", "--method", method.clone(),
+            "org.freedesktop.appearance", "color-scheme"] { std.sys.arg(mut cmd, a) }
+        cmd.timeout_ns = 1500000000
+        try {
+            let out = std.sys.Process.run(cmd)?
+            return .Some(out.stdout.contains("uint32 1"))
+        } catch {
+            // no portal, or no such method: the next, then light
+            std.sys.IoError { .. } => {}
+            std.sys.Nonzero { .. } => {}
+        }
+    }
+    .None
+}
+
+/// Asks the desktop again and follows it when the theme is "System".
+pub fn follow_desktop(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(dark) = desktop_dark() else { return }
+    s.dlg.desktop_dark = dark
+    if dlg_pref_text(s, "theme") == "system" { s.dark = dark }
 }
 
 fn dlg_prefs_file() -> Option<str> needs { std.sys.Env } {
@@ -157,6 +196,28 @@ fn dlg_pref_check(s: State, mut v: ui.View<Msg>, key: str, label: str) {
     check_box(mut v, key, dlg_t(s, label), on, s.dark, .Dlg(.Pref { key: key.clone(), value: if on { "false" } else { "true" } }))
 }
 
+/// A switch this version does not act on: shown with its stored value, greyed, and saying so.
+fn dlg_off_check(s: State, mut v: ui.View<Msg>, key: str, label: str) {
+    let k = control_ink(s.dark)
+    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 7.0 } }) { mut v =>
+        v.row("line", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            let style = v.style(ui.Style { bg: .Some(if is_on(dlg_pref(s, key)) { k.border } else { k.chrome }), border: .Some(k.border), border_w: 1.0, radius: 4.0 })
+            v.rect("box", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0), style })
+            chrome_line(mut v, "label", dlg_t(s, label), 12.5, 0, k.muted, 17.0)
+        }
+        chrome_line(mut v, "why", dlg_word(s, "unavailable"), 11.0, 0, k.muted, 15.0)
+    }
+}
+
+/// The same for a choice.
+fn dlg_off_pick(s: State, mut v: ui.View<Msg>, key: str, label: str, shown: str) {
+    let k = control_ink(s.dark)
+    labelled(mut v, key, dlg_t(s, label), s.dark) { mut v =>
+        chrome_line(mut v, "value", dlg_t(s, shown), 12.5, 0, k.muted, 17.0)
+        chrome_line(mut v, "why", dlg_word(s, "unavailable"), 11.0, 0, k.muted, 15.0)
+    }
+}
+
 /// A select storing strings, or numbers when `number`.
 fn dlg_pref_pick(s: State, mut v: ui.View<Msg>, key: str, label: str, values: Vec<str>, labels: Vec<str>, number: bool) {
     let now = dlg_pref_text(s, key)
@@ -213,17 +274,14 @@ fn dlg_settings(s: State, mut v: ui.View<Msg>) {
             }
             section(mut v, "editing", dlg_t(s, "settings.editing"), s.dark) { mut v =>
                 dlg_pref_check(s, mut v, "latex", "settings.latex")
-                dlg_pref_pick(s, mut v, "mathEditor", "settings.mathEditor", ["inPlace", "linear"],
-                    dlg_words(s, ["settings.mathInPlace", "settings.mathLinear"]), false)
-                hint(s, mut v, "editor-note", dlg_t(s, "settings.mathEditorNote"))
+                dlg_off_pick(s, mut v, "mathEditor", "settings.mathEditor", "settings.mathInPlace")
                 dlg_pref_check(s, mut v, "nameNotes", "settings.nameNotes")
-                dlg_pref_check(s, mut v, "showChanges", "settings.showChanges")
-                dlg_pref_check(s, mut v, "tooltips", "settings.tooltips")
-                dlg_pref_check(s, mut v, "shiftContent", "settings.shiftContent")
+                dlg_off_check(s, mut v, "showChanges", "settings.showChanges")
+                dlg_off_check(s, mut v, "tooltips", "settings.tooltips")
+                dlg_off_check(s, mut v, "shiftContent", "settings.shiftContent")
             }
             section(mut v, "pdf", dlg_t(s, "settings.pdfExport"), s.dark) { mut v =>
-                dlg_pref_pick(s, mut v, "exportDpi", "settings.imageResolution", ["300", "150", "0"],
-                    dlg_words(s, ["settings.dpi300", "settings.dpi150", "settings.originalImages"]), true)
+                dlg_off_pick(s, mut v, "exportDpi", "settings.imageResolution", "settings.originalImages")
             }
             section(mut v, "new", dlg_t(s, "settings.newDocuments"), s.dark) { mut v =>
                 let papers: Vec<str> = ["A4", "A3", "A5", "Letter", "Legal"]
