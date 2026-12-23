@@ -422,7 +422,7 @@ fn tm_draw<Msg>(s: State, mut v: ui.View<Msg>, m: TextMath, here: Stop, math: Ve
 
 /// A format bar command while a formula is open acts on the formula, as the original's does on its
 /// node: the formula is the selection, and it opens again afterwards. `false`: nothing is open.
-fn tm_around(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) -> bool needs { std.sys.Env, std.sys.Fs } {
+fn tm_around(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if !(cmd.starts_with("fmt:") || cmd.starts_with("colour:") || cmd.starts_with("font:") || cmd.starts_with("size:") || cmd.starts_with("style:")) { return false }
     let .Some(m) = tm_open_formula(s, tx_now(s)) else { return false }
     let block = cmd.starts_with("style:") || cmd.ends_with("_list") || cmd == "fmt:centre" || cmd == "fmt:justify" || cmd.starts_with("fmt:align")
