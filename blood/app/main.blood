@@ -58,6 +58,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 if z >= 0.3 && z <= 3.0 { s.zoom = z }
             }
             if a == "--dark" || (a == "--theme" && i + 1 < args.len() && args[i + 1] == "dark") { s.dark = true }
+            // the dark theme with "Dark page in the dark theme" ticked, for a picture
+            if a == "--theme" && i + 1 < args.len() && args[i + 1] == "dark-page" {
+                s.dark = true
+                s.dlg.prefs = "{\"darkPage\":true}"
+            }
         }
         let benching = false
         for a in args { if a == "--bench" { benching = true } }
@@ -116,19 +121,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         let revealed = false
         let still = false
         for a in args { if a.contains("-scroll") { still = true } }
-        // looks now and then whether the open file changed on disk; `update` re-arms it
-        let polling = s.private_run
         let headless = args.contains("--headless-render")
         // tests name a file here: addresses are written to it and nothing is opened
         let opened: str = std.sys.Env.var("QUIRE_OPENED") ?? ""
         while r.next(mut s, { _, mut sh =>
             sh.window(ui.app.MAIN, "Quire", win_w, win_h)
+            // attaches to the window just declared
+            sh.on_change({ info => Msg.Window(info.focused) })
             // a picture run has nothing to keep: closing it must not commit what is being typed
             if !headless {
                 sh.on_close(.Quit)
                 sh.on_quit(.Quit)
             }
-            sh.on_change({ info => Msg.Window(info.focused) })
         },
             { _, state, mut v => if lone == "" { draw(state, mut v) } else { lone_plot(state, mut v, lone, palette(false)) } },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
