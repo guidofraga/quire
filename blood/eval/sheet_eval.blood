@@ -179,7 +179,7 @@ priv fn eval_any(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, f: F) -> 
         .Ext { table, r0, c0, r1, c1 } => .Many(external(env, table, r0, c0, r1, c1)?),
         .Neg(x) => {
             let v = eval_one(env, cells, mut sh, x)?
-            if v is .Blank { .One(.Blank) } else { .One(.V(negate(val(v))?)) }
+            if v is .Blank { .One(.Blank) } else { .One(.V(quire.eval.ops.negate(val(v))?)) }
         }
         .Percent(x) => {
             let v = eval_one(env, cells, mut sh, x)?
@@ -226,7 +226,7 @@ priv fn binary(env: quire.eval.Env, sh: Sheet, op: Op, x: CV, y: CV) -> CV fails
             let sub = a == quire.ast.BinaryOp.Sub
             if add && x is .Blank { return y.clone() }
             if (add || sub) && y is .Blank { return x.clone() }
-            if sub && x is .Blank { return .V(negate(val(y))?) }
+            if sub && x is .Blank { return .V(quire.eval.ops.negate(val(y))?) }
             for side in 0..2u64 {
                 let text = if side == 0 { text_of(x) } else { text_of(y) }
                 if text is .Some(s) { fail err("\"$s\" is text, not a number") }

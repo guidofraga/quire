@@ -332,7 +332,7 @@ priv fn cmd_import(source: str, target: Option<str>) -> bool needs { std.sys.Fs,
     }
     let dest = if target is .Some(t) { t.clone() } else { "${source[..source.len() - name.len()]}$stem.quire" }
     let data = try { quire.doc.single.read_file(source)? } catch {
-        e => fail cli_error(e.message),
+        e => fail cli_error(if e.message.starts_with("cannot read ") { e.message[12..].clone() } else { e.message.clone() }),
     }
     let text = try { std.text.from_utf8_slice(data)? } catch {
         std.Malformed { .. } => fail cli_error("$source: not a readable SMath worksheet: invalid utf-8"),
@@ -341,30 +341,35 @@ priv fn cmd_import(source: str, target: Option<str>) -> bool needs { std.sys.Fs,
     let imported = try { quire.smath.convert(body, name)? } catch {
         e => fail cli_error("$source: ${e.message}"),
     }
-    let count = 0u64
+    let skipped: Vec<str> = []
     try {
         let document = quire.doc.Document.from_json(imported.document_json)?
-        count = document.flatten().len()
         quire.doc.single.make_dir(dest)?
         quire.doc.single.write_file("$dest/document.json", std.bytes.of_str(document.to_json()))?
         if !imported.results.is_empty() {
             quire.doc.single.write_file("$dest/reference.json", std.bytes.of_str(reference_text(imported.results)))?
         }
-        if !imported.assets.is_empty() { quire.doc.single.make_dir("$dest/assets")? }
-        for a in imported.assets {
-            // the path comes from the worksheet's XML: only a plain name inside assets/
-            if !a.path.starts_with("assets/") || a.path.contains("..") || base_name(a.path) != a.path[7..] { continue }
-            quire.doc.single.write_file("$dest/${a.path}", a.bytes)?
+        for asset in imported.assets {
+            // the path comes from the worksheet's XML: write only names the bundle would accept
+            if !asset.path.starts_with("assets/") || asset.path.contains("..") || base_name(asset.path) != asset.path[7..] {
+                skipped.push("skipped image \"${asset.path}\": not a bundle asset name")
+                continue
+            }
+            quire.doc.single.make_dir("$dest/assets")?
+            quire.doc.single.write_file("$dest/${asset.path}", asset.bytes)?
         }
     } catch {
         e => fail cli_error(e.message),
     }
-    out("$name -> $dest  [regions=$count] assets=${imported.assets.len()} results=${imported.results.len()}")
+    let summary: Vec<str> = []
+    for stat in imported.stats { summary.push("${stat.name}=${stat.count}") }
+    out("$name -> $dest  [${std.text.join(summary, ", ")}] assets=${imported.assets.len()} results=${imported.results.len()}")
     for w in imported.warnings { out("  warning: $w") }
+    for w in skipped { out("  warning: $w") }
     true
 }
 
-priv fn cmd_export(input: str, output: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+priv fn cmd_export(input: str, output: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { CliError } {
     let n = output.len()
     if !(n > 5 && (output.ends_with(".docx") || output.ends_with(".DOCX"))) {
         fail cli_error("quire export writes Word documents: name the output file .docx")
@@ -374,7 +379,30 @@ priv fn cmd_export(input: str, output: str) -> bool needs { std.sys.Fs, std.sys.
     }
     quire.service.upgrade_document(mut bundle.document)
     let report = quire.service.report(bundle.document)
-    let bytes = try { quire.docx.export(bundle.document, report)? } catch {
+    // the images the document uses come from its bundle
+    let assets: Vec<quire.docx.Asset> = []
+    try {
+        for f in quire.doc.single.files_of(bundle.path)? {
+            if f.name.starts_with("assets/") { assets.push(quire.docx.Asset { name: f.name.clone(), bytes: f.bytes.clone() }) }
+        }
+    } catch {
+        e => fail cli_error(e.message),
+    }
+    let file = base_name(bundle.path)
+    if file.ends_with(".quirez") {
+        file = file[..file.len() - 7].clone()
+    } else if file.ends_with(".quire") {
+        file = file[..file.len() - 6].clone()
+    }
+    let now: str = std.time.format_rfc3339(std.sys.Clock.wall())
+    let opts = quire.docx.DocxOptions {
+        assets,
+        file,
+        date: now[..10].clone(),
+        time: now[11..16].clone(),
+        flat_units: true,
+    }
+    let bytes = try { quire.docx.export_with(bundle.document, report, opts)? } catch {
         e => fail cli_error("$output: ${e.message}"),
     }
     try { quire.doc.single.write_file(output, bytes)? } catch {
