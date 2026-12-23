@@ -85,24 +85,28 @@ against 24 MB). The 72 compared screens differ from the original in 2.8% of the 
 
 ## What is missing or different
 
-- `quire serve` is not ported. Share links work, but are not compressed, so they are longer.
+- `quire serve` is not ported.
 - No self-update ("Check for Updates" says so), and no system print dialog: Print exports a PDF.
-- Text is edited as shown, formulas and references in it as one character; a text that would not be
-  stored again exactly as it was opens its source (djot) instead.
+- No classic (linear) math editor: math is always edited in place, and the choice in Settings is off.
+- A system font or a math face named in a document is stored but drawn in Quire Text and Quire Math.
+- A table, code or picture inside a text is shown locked, as in the original: it can be selected,
+  removed, cut and pasted, but not dragged.
+- Screen readers get nothing: formulas have their spoken words, but the UI package's AT-SPI side is
+  unfinished and off.
 - Settings shown disabled: the classic math editor, tooltips, and the image resolution of PDFs.
 - Pictures: PNG, JPEG, GIF, WebP (an animation's first frame) and SVG. In an SVG, embedded pictures,
   markers, filters, patterns, masks and text on a path are not drawn, and its text is in Quire Sans.
   `quire-pdf` on the command line leaves WebP and SVG out; the app's own exports have them.
 - Word export draws plots at twice the screen size, not at 300 dpi.
-- Copied regions paste as regions only inside the same running Quire.
 - Saved templates cannot be renamed or deleted from the templates window.
 - Notebook: Escape does not cancel a drag (letting go off the list does), and the tree does not
   scroll while dragging.
 - A plot's error is written inside the plot, not below it.
 - Text results are cut at 1 MB, and a document may hold 10 million matrix elements.
-- Tested by hand-like scripts, nearly all on X11. In a private Wayland session: opening, typing,
-  saving, copying and pasting text, and pasting a picture work. Not verified there: accents by dead
-  keys, dropping files, copying a plot as a picture and the system's file dialogs. Input methods are
-  not supported on Wayland; screen readers are not verified.
+- Tested by hand-like scripts, nearly all on X11. In a private Wayland session: opening, typing with
+  accents, saving, and copying and pasting text, formatted text, plots and pictures work. Not verified
+  there: dropping files and the system's file dialogs. Input methods are not supported on Wayland.
+- `parity/*.tsv` accounts for every case of the original's interface unit tests (`app/src/*.test.ts*`):
+  the Blood test that asserts it, or what differs. Its browser tests (`app/e2e`) are not gone through.
 - Saving through a symbolic link replaces the link with a file (the original does the same).
 - Only Linux x86_64 is supported.
