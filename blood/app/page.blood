@@ -54,7 +54,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             }
             for item in s.items { if item.id == top && item.parts.is_empty() { region_view(s, mut v, item, p) } }
             band_view(s, mut v)
-            if s.items.len() == 0 { blank_hint(s, mut v) }
+            if s.items.len() == 0 && !(s.screen is .Welcome) { blank_hint(s, mut v) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
                 let item = s.items[i]
                 let at = if ed.kind is .Line { math_editor_inset(s, item) } else { inset(px(s, g.left + item.x), px(s, item.page_y)) }
@@ -82,6 +82,26 @@ pub fn State.follow_scroll(mut s: State, y: f64) -> bool {
     if s.canvas || std.f64.abs(y - s.view_top) * 2.0 < CULL_MARGIN * s.zoom { return false }
     s.view_top = y
     true
+}
+
+/// The page in the middle of the view at scroll offset `y`, when that is news.
+pub fn State.page_in_view(mut s: State, y: f64) -> Option<u64> {
+    if s.canvas || s.pages < 2 || std.f64.abs(y - s.hint_at) < 1.0 { return .None }
+    s.hint_at = y
+    let k = ((y + 390.0 - 24.0) / s.zoom / (s.geom.h + SHEET_GAP)).floor().to_u64() + 1
+    .Some(if k > s.pages { s.pages } else { k })
+}
+
+/// The pill at the foot of the page view (`.view-pill.page-hint`).
+pub fn page_hint(s: State, mut v: ui.View<Msg>, p: Palette) {
+    if s.hint_page == 0 { return }
+    let pill = v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 14.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.16 })
+    let words = quire.i18n.tv(s.dlg.lang, "canvas.pageOf", [quire.i18n.Arg.of_str("n", "${s.hint_page}"), quire.i18n.Arg.of_str("total", "${s.pages}")])
+    v.col("page-hint", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 18.0, specified: true } }) { mut v =>
+        v.col("pill", ui.Box { w: .Hug, style: pill, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
+            text_in(mut v, "text", words, 12.0, 0, p.ink)
+        }
+    }
 }
 
 /// The id of the scrolling page, as the window nests it.

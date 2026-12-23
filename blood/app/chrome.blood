@@ -192,6 +192,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             if dark_sheet { v.set_recolor(dark_page()) }
                             page_view(s, mut v, if dark_sheet { palette(false) } else { p })
                             if dark_sheet { v.set_recolor(ui.canvas.Recolor.off()) }
+                            page_hint(s, mut v, p)
                             find_bar_view(s, mut v, p)
                         }
                         if s.inspector { inspector_view(s, mut v, p) }

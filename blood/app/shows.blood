@@ -12,6 +12,14 @@ fn show_keys(mut s: State, name: str) {
             }
         }
     }
+    if name == "table-editing" {
+        for it in s.items {
+            if it.kind == "table" {
+                s.edit_cell(it.id.clone(), 0, 1)
+                return
+            }
+        }
+    }
     let typed = if name == "completion" { "+h" }
     else if name == "completion-units" { "*ma" }
     else if name == "symbol-completion" { "+\\sq" }

@@ -178,6 +178,10 @@ pub struct State {
     pages: u64 = 1
     /// Pages asked for with + New page, beyond what the content needs.
     pages_wanted: u64 = 0
+    /// "Page 2 of 5" shown while scrolling (0: none), the showing's number and the offset seen.
+    hint_page: u64 = 0
+    hint_seq: u64 = 0
+    hint_at: f64 = 0.0
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
     zoom: f64 = 1.0

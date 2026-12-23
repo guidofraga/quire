@@ -222,6 +222,8 @@ test "the result picker puts the field where the text was being typed" {
         run.s.selected = "t"
         turn(mut w, mut run, .BeginEdit)
         turn(mut w, mut run, .Type { line: 0, text: "load of  here" })
+        // what the window loop reads from the field after a click between the two spaces
+        run.s.text_sel = .Some((0, 8, 8))
         turn(mut w, mut run, .MenuPick("insert_result_field"))
         assert run.s.math.picker.is_some()
         key(mut w, mut run, .Down)
