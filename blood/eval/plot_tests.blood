@@ -182,3 +182,51 @@ test "the view and each series' style are passed on" {
     assert out.view.y_log && out.view.extrema && out.view.legend == "none" && out.view.palette == "smath"
     assert out.series[0].style.dash == "dashed" && out.series[0].style.label is .Some(l) && l == "M"
 }
+
+priv fn trail(mut env: quire.eval.Env) {
+    define(mut env, "path", "[0, 0]")
+    let body = try { quire.ast.parse("block(p := stack(p, [t, t]), p)")? } catch {
+        quire.ast.ParseError { .. } => quire.ast.Expr.Placeholder
+    }
+    env.bind("f#2", .Func(quire.eval.Func { name: "f", params: ["p", "t"], body, at: env.log.len() }))
+    define(mut env, "step", "range(1, 4)")
+}
+
+test "a plotted function keeps its trail between frames" {
+    let env = quire.eval.Env.new()
+    trail(mut env)
+    let out = run(env, PlotInput { series: [SeriesInput { y: "f(path, t)" }], animate: .Some(Animate { var: "t", over: "step" }) })
+    assert out.fps == 20.0 && out.frames.len() >= 3
+    for k in 0..out.frames.len() {
+        assert out.frames[k][0].error.is_none() && out.frames[k][0].xs.len() == k + 2
+    }
+    // the drawn plot is the last frame
+    assert out.series[0].xs.len() == out.frames.len() + 1
+}
+
+test "an animated range sees the frame's variable" {
+    let env = quire.eval.Env.new()
+    define(mut env, "step", "[1, 2, 3]")
+    let out = run(env, PlotInput { series: [SeriesInput { y: "t*x", range: .Some("0..1") }], animate: .Some(Animate { var: "t", over: "step", fps: 5.0 }) })
+    assert out.fps == 5.0 && out.frames.len() == 3
+    assert out.frames[1][0].ys[240] == 2.0 && out.series[0].ys[240] == 3.0
+    let plain = run(env, series_of(SeriesInput { y: "[1; 2]" }))
+    assert plain.frames.len() == 0 && plain.fps == 0.0
+}
+
+// The Rust engine's scenario: a shared budget of 30 000 steps, a light plot and two heavy ones.
+test "heavy plots share one budget" {
+    let env = quire.eval.Env.new()
+    let vocab: Vec<quire.eval.WorkingUnit> = []
+    let settings = quire.eval.DisplaySettings {}
+    let budget = PlotBudget { left: 30_000 }
+    let light = series_of(SeriesInput { y: "x", range: .Some("0..1") })
+    let heavy = series_of(SeriesInput { y: "for(i, 1..2000, i) + x", range: .Some("1..50") })
+    let first = sample_shared(env, light, settings, vocab, mut budget)
+    assert first.plot.series[0].error.is_none() && budget.left < 30_000
+    for _k in 0..2u64 {
+        let out = sample_shared(env, heavy, settings, vocab, mut budget)
+        assert error_of(out.plot.series[0]).contains("used up their share")
+    }
+    assert sample_full(env, light, settings, vocab).plot.series[0].error.is_none()
+}
