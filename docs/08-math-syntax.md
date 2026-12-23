@@ -497,7 +497,7 @@ A plain name is the constant where §8 says so. `#name` is always the constant.
 
 ## 10. Built-in functions
 
-A call `name(arguments)` first looks for a function of the document with that name and number of arguments (§6.1). Failing that, it is one of the built-in functions below (`Interp::lazy` and `Interp::call_builtin` in `interp.rs`; `builtins.rs`, `linalg.rs`, `stats.rs`, `special.rs`, `solvers.rs`, `data.rs`, `plot.rs` and `symbolic/` in `crates/quire-eval/src`). Names are case-sensitive: `Round` and `round` are different functions. A name that is none of these is an error ("not a known function").
+A call `name(arguments)` first looks for a function of the document with that name and number of arguments (§6.1). Failing that, it is one of the built-in functions below (`Interp::lazy` and `Interp::call_builtin` in `interp.rs`; `builtins.rs`, `linalg.rs`, `stats.rs`, `special.rs`, `solvers.rs`, `data.rs`, `plot.rs` and `symbolic/` in `crates/quire-eval/src`). Names are case-sensitive: `Round` and `round` are different functions. A name that is none of these is an error ("not a known function", with the closest name when there is one). `quire functions` prints the list, which is `functions.rs` there; a test keeps it and these tables the same.
 
 **Arguments** gives the counts the code accepts; "n ≥ 1" means any number of arguments, with matrices flattened into their elements. Functions marked † control how their own arguments are worked out: their first argument is an expression, not a value, and a name argument is bound by the call.
 
@@ -645,7 +645,7 @@ Symbolic only, on a line that shows `→` (`symbolic/mod.rs`): `expand(e)`, `sim
 
 **Limits** are two-sided. When the limit from the left differs from the limit from the right (`lim(abs(x)/x, x, 0)`, `lim(1/x, x, 0)`) there is no limit and the result is an error saying so; `sign(0)` is never left in a result. **Division by zero** in `→` (`1/0`, `0^-1`, a denominator that simplifies to 0) is an error, as it is for `=`, never `NaN`. `inf` and `infinity` mean ∞ in `→` as they do for `=` (§9.3).
 
-Recognised and refused, each with a message that says what to write instead (`special::unsupported`): `random`, `eigenvals`, `numden`, `wfile`, `rfile`, `dfile`, `ImportData`, `gcd`, `lcm`, `last`, `cumsum`, `lookup`, `SetUnits`.
+Recognised and refused, each with a message that says what to write instead (`special::unsupported`): `random`, `eigenvals`, `numden`, `wfile`, `rfile`, `dfile`, `ImportData`, `last`, `lookup`, `SetUnits`.
 
 Formulas in table cells (`=SUM(B2:B4)`) are a different, spreadsheet language (`crates/quire-eval/src/sheet`), not this syntax.
 

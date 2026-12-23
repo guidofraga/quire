@@ -120,3 +120,87 @@ fn a_command_that_cannot_run_still_answers_in_json() {
     let doc = Doc::math("cases", &["L:=2"]);
     assert_eq!(quire_json(&["eval", doc.path(), "--set", "L=3", "--json"]).0, 2);
 }
+
+#[test]
+fn a_line_with_a_common_mistake_comes_with_the_right_one() {
+    let (code, v) = quire_json(&["calc", "2**3", "--json"]);
+    assert_eq!((code, &v["character"], &v["suggestion"]), (1, &json!(3), &json!("2^3")));
+    let (_, v) = quire_json(&["calc", "sqr(4)", "--json"]);
+    assert_eq!(v["suggestion"], "sqrt(4)");
+}
+
+#[test]
+fn validate_lists_every_problem_with_its_place() {
+    let region = |id: &str, y: i32, rest: Value| {
+        let mut r = json!({ "id": id, "kind": "math", "at": [0, y] });
+        r.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+        r
+    };
+    let doc = json!({ "format": "quire/1", "regions": [
+        region("aaaaaa", 0, json!({ "expr": "L = 6 'm" })),
+        region("bbbbbb", 40, json!({ "expr": "b := a + 1" })),
+        region("cccccc", 80, json!({ "expr": "a := 2" })),
+        region("cccccc", 120, json!({ "expr": "M := a*W" })),
+        region("dddddd", 160, json!({})),
+        region("eeeeee", 200, json!({ "kind": "image", "size": [9, 9], "src": "assets/0123456789abcdef.png" })),
+    ] });
+    let doc = Doc::new("validate", &doc);
+    let (code, v) = quire_json(&["validate", doc.path(), "--json"]);
+    assert_eq!((code, &v["errors"], &v["warnings"]), (1, &json!(5), &json!(1)));
+    let problems = v["problems"].as_array().unwrap();
+    let of = |key: &str, value: &str| problems.iter().find(|p| p[key] == value).unwrap();
+    assert_eq!(of("path", "/regions/4")["message"], "\"expr\" is missing");
+    assert_eq!(of("path", "/regions/4")["region"], "dddddd");
+    assert_eq!(of("path", "/regions/3/id")["region"], "cccccc");
+    assert_eq!(of("path", "/regions/5/src")["region"], "eeeeee");
+    assert_eq!(of("region", "aaaaaa")["suggestion"], "L := 6 'm");
+    assert_eq!(of("region", "bbbbbb")["definedBelow"], "cccccc");
+    assert_eq!(of("severity", "warning")["expr"], "M := a*W");
+}
+
+#[test]
+fn validate_tells_a_broken_document_from_one_it_cannot_read() {
+    let doc = Doc::math("validate-broken", &[]);
+    let file = Path::new(doc.path()).join("document.json");
+    std::fs::write(&file, "{\n \"format\": }").unwrap();
+    let (code, v) = quire_json(&["validate", doc.path(), "--json"]);
+    assert_eq!((code, &v["problems"][0]["line"], &v["problems"][0]["column"]), (1, &json!(2), &json!(12)));
+    std::fs::write(&file, r#"{ "format": "quire/9", "regions": [] }"#).unwrap();
+    let (code, v) = quire_json(&["validate", doc.path(), "--json"]);
+    assert_eq!((code, &v["problems"][0]["path"]), (1, &json!("/format")));
+    let (code, v) = quire_json(&["validate", "/nowhere/none.quire", "--json"]);
+    assert_eq!(code, 2);
+    assert!(v["error"].as_str().unwrap().contains("cannot read"));
+}
+
+/// The templates people start from follow the schema and have nothing to warn about.
+#[test]
+fn validate_finds_nothing_in_the_templates() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../quire-service/templates");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "json") {
+            seen += 1;
+            assert_eq!(quire(&["validate", path.to_str().unwrap()]), (0, "no problems\n".into()), "{path:?}");
+        }
+    }
+    assert!(seen > 5);
+}
+
+#[test]
+fn functions_lists_what_a_line_can_use() {
+    let (code, v) = quire_json(&["functions", "--json"]);
+    assert_eq!(code, 0);
+    let named = |list: &str, name: &str| {
+        v[list].as_array().unwrap().iter().filter(|x| x["name"] == name).cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(named("functions", "sum").len(), 2);
+    assert_eq!(named("functions", "expand")[0]["symbolic"], true);
+    assert_eq!(named("constants", "g")[0]["value"], json!({ "si": 9.80665, "unit": "m/s^2" }));
+    assert_eq!(named("constants", "∞")[0]["value"]["si"], Value::Null);
+    assert_eq!(
+        (&named("units", "N")[0]["prefixes"], named("units", "degC")[0]["offset"].is_null()),
+        (&json!(true), false)
+    );
+}

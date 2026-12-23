@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use quire_ast::{parse, print};
+use quire_cli::validate::{Severity, validate};
 use quire_cli::{Verdict, compare, evaluate, load, output};
+use quire_eval::functions::functions;
 use quire_eval::{DisplaySettings, DisplaySpec, MathInput, Worksheet};
 use quire_smath::Imported;
 use serde_json::json;
@@ -24,6 +26,10 @@ usage:
   quire check <doc.quire> [--json]
                                   compare results with the bundle's reference.json, or else its
                                   results.json (exit 1 on mismatch)
+  quire validate <doc.quire> [--json]
+                                  list what is wrong with a document, where, and what to write
+                                  instead (exit 1 on an error)
+  quire functions [--json]        list the built-in functions, constants and units
   quire fmt --check <path>...     verify every expression round-trips through the parser
   quire calc <expr> [--in <unit>] [--decimals <n>] [--json]
                                   evaluate one expression, e.g. quire calc \"2 'm + 30 'cm\" --in mm
@@ -59,7 +65,8 @@ fn run() -> ExitCode {
     let command = args.first().map(String::as_str);
     let rest = args.get(1..).unwrap_or_default();
     // where it is an option, --json may stand anywhere after the command
-    let json = matches!(command, Some("eval" | "check" | "calc")) && rest.iter().any(|a| a == "--json");
+    let json = matches!(command, Some("eval" | "check" | "calc" | "validate" | "functions"))
+        && rest.iter().any(|a| a == "--json");
     let rest: &[String] =
         if json { &rest.iter().filter(|a| *a != "--json").cloned().collect::<Vec<_>>() } else { rest };
     let result = match (command, rest) {
@@ -67,6 +74,8 @@ fn run() -> ExitCode {
         (Some("eval"), [_, ..]) if json => Err("--json doesn't go with --cases, --set or --show".into()),
         (Some("eval"), [file, opts @ ..]) => cmd_cases(file, opts),
         (Some("check"), [file]) => cmd_check(file, json),
+        (Some("validate"), [file]) => cmd_validate(file, json),
+        (Some("functions"), []) => cmd_functions(json),
         (Some("fmt"), [flag, paths @ ..]) if flag == "--check" && !paths.is_empty() => cmd_fmt_check(paths),
         (Some("calc"), [_, ..]) => cmd_calc(rest, json),
         (Some("import"), [_] | [_, _]) => cmd_import(rest),
@@ -307,6 +316,79 @@ fn cmd_check(path: &str, json: bool) -> CmdResult {
         exact + close
     );
     Ok(bad == 0)
+}
+
+fn cmd_validate(path: &str, json: bool) -> CmdResult {
+    let found = validate(Path::new(path))?;
+    let errors = found.iter().filter(|p| p.severity == Severity::Error).count();
+    if json {
+        println!("{:#}", output::problems(&found));
+        return Ok(errors == 0);
+    }
+    for p in &found {
+        let mark = if p.severity == Severity::Error { "✗" } else { "!" };
+        let place = match (&p.region, &p.path, p.place) {
+            (_, _, Some((line, column))) => format!("line {line}, column {column}: "),
+            (Some(id), Some(path), _) => format!("{id} ({path}): "),
+            (Some(id), None, _) => format!("{id}: "),
+            (None, Some(path), _) if !path.is_empty() => format!("{path}: "),
+            _ => String::new(),
+        };
+        println!("{mark} {place}{}", p.message);
+        if let Some(expr) = &p.expr {
+            println!("    {}", clip(expr, 100));
+        }
+        if let Some(line) = &p.suggestion {
+            println!("    → {line}");
+        }
+    }
+    let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    if found.is_empty() {
+        println!("no problems");
+    } else {
+        println!("\n{} · {}", count(errors, "error"), count(found.len() - errors, "warning"));
+    }
+    Ok(errors == 0)
+}
+
+fn cmd_functions(json: bool) -> CmdResult {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    let mut out = String::new();
+    if json {
+        writeln!(out, "{:#}", output::catalogue())?;
+    } else {
+        let w = functions().map(|f| width(f.call)).max().unwrap_or(0);
+        let mut group = "";
+        for f in functions() {
+            if f.group != group {
+                let note = if f.symbolic { " (on a line that ends with →)" } else { "" };
+                writeln!(out, "{}{}{note}", if group.is_empty() { "" } else { "\n" }, f.group)?;
+                group = f.group;
+            }
+            writeln!(out, "  {}  {}", pad(f.call, w), f.summary)?;
+        }
+        writeln!(out, "\nConstants")?;
+        for c in quire_eval::CONSTANTS {
+            writeln!(out, "  {}  {}", pad(c.name, w), c.title)?;
+        }
+        writeln!(out, "\nUnits (* also with SI prefixes: k, M, m…)")?;
+        let mut line = String::new();
+        for (name, _, prefixes) in quire_units::UnitRegistry::builtin() {
+            let word = format!("  {name}{}", if prefixes { "*" } else { "" });
+            if width(&line) + width(&word) > 96 {
+                writeln!(out, "{line}")?;
+                line.clear();
+            }
+            line.push_str(&word);
+        }
+        writeln!(out, "{line}")?;
+    }
+    match std::io::stdout().write_all(out.as_bytes()) {
+        // a reader that has enough (`| head`) is not a failure
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.into()),
+        _ => Ok(true),
+    }
 }
 
 fn find_documents(path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {

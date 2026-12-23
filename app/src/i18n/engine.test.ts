@@ -15,6 +15,8 @@ const ROOT = decodeURIComponent(import.meta.url.replace(/^file:\/\//, "")).repla
 const sources: [string, string][] = fs
   .readdirSync(`${ROOT}crates`, { recursive: true })
   .filter((p) => p.endsWith(".rs") && /^quire-(eval|ast)\/src\//.test(p))
+  // the list `quire functions` prints: the app doesn't show it
+  .filter((p) => p !== "quire-eval/src/functions.rs")
   .map((p) => [p, fs.readFileSync(`${ROOT}crates/${p}`, "utf8")]);
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -89,6 +91,8 @@ describe("wording a message", () => {
       "cannot add a length (m) and a force (N)",
       "x is not defined",
       "z is not defined; did you mean f?",
+      "sqr is not a known function; did you mean sqrt?",
+      "sum is written sum(v); sum(e, i, a, b)",
       "x is defined further down; move that definition above this one, or make it global with ~ (≡)",
     ])
       expect(engineTemplate(message), message).toBeDefined();

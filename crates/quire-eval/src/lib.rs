@@ -14,6 +14,7 @@ mod data;
 mod error;
 mod extras;
 mod format;
+pub mod functions;
 mod interp;
 mod linalg;
 pub mod names;

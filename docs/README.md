@@ -13,6 +13,6 @@ For people working on Quire. Start with [CONTRIBUTING.md](../CONTRIBUTING.md) to
 | [06 — Releasing](06-releasing.md) | You are shipping a version (maintainers) |
 | [07 — Editing math in 2D](07-math-editing.md) | You change what a key does in a formula: the structural editor's rules, one table per key |
 | [08 — Linear math syntax](08-math-syntax.md) | You read or write the math in `expr` fields: the grammar, precedence, name resolution, built-in functions and canonical form |
-| [09 — Command line](09-command-line.md) | You run Quire from a script or another program: exit codes and the `--json` output |
+| [09 — Command line](09-command-line.md) | You run Quire from a script or another program: exit codes, the `--json` output, `validate` and `functions` |
 
 Keep these pages true: a change that moves code, adds a convention or changes a process updates the page that describes it in the same commit.

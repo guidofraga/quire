@@ -2,6 +2,7 @@
 // engine.ts). Keep in step with the Rust source: `engine.test.ts` lists what is missing or gone.
 export default [
   ", but got ",
+  " is not a known function",
   " is not defined",
   '"{s}" is not true or false',
   '"{s}" is text, not a number',
@@ -483,6 +484,7 @@ export default [
   "{name} is a function; give it its arguments",
   "{name} is defined further down; move that definition above this one, or make it global with ~ (≡)",
   "{name} is not a known function",
+  "{name} is not a known function; did you mean {near}?",
   "{name} is not a name",
   "{name} is not defined",
   "{name} is not defined; did you mean the unit {unit}?",
@@ -490,6 +492,8 @@ export default [
   "{name} is not defined; for the unit, write '{name}",
   "{name} is not supported yet",
   "{name} is symbolic (→): it has no value to compute with",
+  "{name} is symbolic: end the line with → instead of =",
+  "{name} is written {calls}",
   "{name} needs a matrix, not {1}",
   "{name} needs a multiple other than zero",
   "{name} needs a square matrix of at least 2×2, not {1}×{2}",

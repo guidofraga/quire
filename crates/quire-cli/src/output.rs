@@ -8,7 +8,8 @@ use quire_eval::{Fix, MathInput, Outcome, Quantity, Value};
 use quire_service::Evaluated;
 use serde_json::{Map, Value as Json, json};
 
-use crate::{Comparison, Verdict};
+use crate::validate::{Problem, Severity};
+use crate::{Comparison, Verdict, suggest};
 
 pub const FORMAT: &str = "quire-output/1";
 
@@ -122,6 +123,9 @@ fn region(input: &MathInput, o: &Outcome, inputs: &[MathInput], quiet: &[String]
         if let (true, Err(e)) = (plain, parse(&input.expr)) {
             put("character", (e.pos + 1).into());
         }
+        if let Some(line) = suggest::line(&input.expr, o.fix.as_ref()).filter(|_| plain) {
+            put("suggestion", line.into());
+        }
     }
     match &o.fix {
         Some(Fix::Rename { from, to }) => put("fix", json!({ "replace": from, "with": to })),
@@ -193,5 +197,64 @@ pub fn comparison(producer: &str, rows: &[Comparison]) -> Json {
         row
     });
     m.insert("results".into(), results.collect());
+    Json::Object(m)
+}
+
+/// `quire validate --json`: what is wrong with a document, in one list.
+pub fn problems(found: &[Problem]) -> Json {
+    let count = |s: Severity| found.iter().filter(|p| p.severity == s).count();
+    let mut m = envelope(count(Severity::Error) == 0);
+    m.insert("errors".into(), count(Severity::Error).into());
+    m.insert("warnings".into(), count(Severity::Warning).into());
+    let list = found.iter().map(|p| {
+        let mut o = Map::new();
+        let severity = if p.severity == Severity::Error { "error" } else { "warning" };
+        o.insert("severity".into(), severity.into());
+        o.insert("message".into(), p.message.as_str().into());
+        let mut put = |k: &str, v: Option<Json>| {
+            if let Some(v) = v {
+                o.insert(k.into(), v);
+            }
+        };
+        put("region", p.region.as_deref().map(Json::from));
+        put("path", p.path.as_deref().map(Json::from));
+        put("line", p.place.map(|(line, _)| line.into()));
+        put("column", p.place.map(|(_, column)| column.into()));
+        put("expr", p.expr.as_deref().map(Json::from));
+        put("character", p.character.map(Json::from));
+        put("suggestion", p.suggestion.as_deref().map(Json::from));
+        put("definedBelow", p.defined_below.as_deref().map(Json::from));
+        Json::Object(o)
+    });
+    m.insert("problems".into(), list.collect());
+    Json::Object(m)
+}
+
+/// `quire functions --json`: every built-in function, constant and unit. A unit that takes SI
+/// prefixes is listed without them.
+pub fn catalogue() -> Json {
+    let mut m = envelope(true);
+    let functions = quire_eval::functions::functions().map(|f| {
+        json!({ "name": f.name(), "call": f.call, "summary": f.summary, "group": f.group, "symbolic": f.symbolic })
+    });
+    m.insert("functions".into(), functions.collect());
+    let constants = quire_eval::CONSTANTS.iter().map(|c| {
+        // JSON has no infinity
+        let si = if c.value.is_finite() { json!(c.value) } else { Json::Null };
+        json!({ "name": c.name, "title": c.title, "value": { "si": si, "unit": si_unit(&Quantity::new(c.value, c.dim())) } })
+    });
+    m.insert("constants".into(), constants.collect());
+    let units = quire_units::UnitRegistry::builtin().into_iter().map(|(name, u, prefixes)| {
+        let mut unit = json!({
+            "name": name,
+            "value": { "si": u.factor, "unit": si_unit(&Quantity::new(u.factor, u.dim)) },
+            "prefixes": prefixes,
+        });
+        if u.offset != 0.0 {
+            unit["offset"] = u.offset.into();
+        }
+        unit
+    });
+    m.insert("units".into(), units.collect());
     Json::Object(m)
 }

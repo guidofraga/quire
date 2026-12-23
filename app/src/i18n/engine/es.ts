@@ -42,6 +42,7 @@ export default {
     "→ funciona con expresiones sueltas, no con matrices ni rangos",
   "{at}: {e}": "{at}: {e}",
   "{name} ({unit})": "{name} ({unit})",
+  " is not a known function": " no es una función conocida",
   " is not defined": " no está definido",
   '"{s}" is not true or false': '"{s}" no es verdadero ni falso',
   '"{s}" is text, not a number': '"{s}" es texto, no un número',
@@ -593,6 +594,9 @@ export default {
   "{name} is defined further down; move that definition above this one, or make it global with ~ (≡)":
     "{name} está definido más abajo; mueve esa definición encima de esta, o hazla global con ~ (≡)",
   "{name} is not a known function": "{name} no es una función conocida",
+  "{name} is not a known function; did you mean {near}?": "{name} no es una función conocida; ¿querías decir {near}?",
+  "{name} is symbolic: end the line with → instead of =": "{name} es simbólica: termina la línea con → en lugar de =",
+  "{name} is written {calls}": "{name} se escribe {calls}",
   "{name} is not a name": "{name} no es un nombre",
   "{name} is not defined": "{name} no está definido",
   "{name} is not defined; did you mean the unit {unit}?": "{name} no está definido; ¿querías decir la unidad {unit}?",

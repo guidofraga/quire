@@ -8,6 +8,9 @@ pub use quire_service::{Evaluated, evaluate};
 
 pub mod csv;
 pub mod output;
+pub mod schema;
+pub mod suggest;
+pub mod validate;
 
 /// A bundle as `quire eval` and `quire check` open it: like the editor, a document stored with
 /// the earlier rule (`2T` was the unit under a variable T) computes as it did.
