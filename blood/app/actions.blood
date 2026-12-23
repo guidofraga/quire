@@ -539,7 +539,7 @@ priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Fs } {
     }
     try {
         let fonts = quire.pdf.bundled_fonts()?
-        let bytes = quire.pdf.export_with(s.doc, report, move fonts, assets, s.title(), s.today)
+        let bytes = quire.pdf.export_with(s.doc, report, move fonts, assets, s.title(), "${s.today} ${s.clock}")
         std.sys.Fs.write_atomic(path, bytes)?
         s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
     } catch {
