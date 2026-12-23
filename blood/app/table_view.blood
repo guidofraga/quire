@@ -99,7 +99,9 @@ fn tv_columns(s: State, id: str) -> (Vec<f64>, Vec<str>, str) {
     let aligns: Vec<str> = []
     let caption = ""
     if find_region(s.doc, id) is .Some(found) {
-        caption = member_str(found.json, "caption")
+        if found.json.get_view("caption") is .Some(cap) {
+            caption = if cap.as_str() is .Some(text) { text.clone() } else { member_str(cap.clone(), "text") }
+        }
         if found.json.get_view("columns") is .Some(cols) {
             for c in 0..cols.len() {
                 if cols.at_view(c) is .Some(col) {
@@ -119,8 +121,9 @@ pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     for row in item.rows { if row.len() > columns { columns = row.len() } }
     let editing: Option<(u64, u64)> = if s.editing is .Some(ed) && ed.id == item.id { .Some((ed.row, ed.col)) } else { .None }
     if caption != "" {
-        v.col("caption", ui.Box { w: .Fixed(px(s, item.w + 1.0)), h: .Fixed(px(s, 23.6)), align: .Center, pad: tv_inset(0.0, px(s, 3.0), 0.0) }) { mut v =>
-            text_in(mut v, "t", caption, px(s, 12.0), if doc_font { TEXT_FACE } else { 0u8 }, page_ink())
+        let size = px(s, if doc_font { 12.0 } else { 10.667 })
+        v.col("caption", ui.Box { w: .Fixed(px(s, item.w + 1.0)), h: .Fixed(px(s, if doc_font { 23.6 } else { 20.0 })), align: .Center, pad: tv_inset(0.0, px(s, if doc_font { 3.0 } else { 4.0 }), 0.0) }) { mut v =>
+            text_in(mut v, "t", caption, size, if doc_font { TEXT_FACE } else { SANS_FACE }, page_ink())
         }
     }
     let ring = v.style(ui.Style {
