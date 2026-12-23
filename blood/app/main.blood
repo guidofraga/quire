@@ -6,7 +6,7 @@ pub fn document_argument(args: Vec<str>) -> Option<str> {
     for a in args {
         if skip { skip = false }
         else if a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" { skip = true }
-        else if a == "--dark" || a == "--no-script" { continue }
+        else if a == "--dark" || a == "--no-script" || a == "--bench" { continue }
         else if !a.starts_with("--") { return .Some(a.clone()) }
     }
     .None
@@ -33,7 +33,7 @@ fn text_fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     "app/fonts"
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     provide { ui.WindowHost } {
         let args = std.os.args()
         let s = State.new()
@@ -41,7 +41,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
         s.today = now[..10].clone()
         // A run for a picture reads and writes nothing of the user's.
         for a in args {
-            if a == "--headless-render" || a == "--show" || a == "--no-script" { s.private_run = true }
+            if a == "--headless-render" || a == "--show" || a == "--no-script" || a == "--bench" { s.private_run = true }
         }
         if !s.private_run { s.recent = load_recent() }
         for i in 0..args.len() {
@@ -52,12 +52,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
             }
             if a == "--dark" { s.dark = true }
         }
-        if document_argument(args) is .Some(path) { s.open(path) }
+        // the pictures are in English; a person gets their own language
+        if !s.private_run {
+            s.dlg.lang = load_language()
+            s.panel.lang = s.dlg.lang
+        }
+        let benching = false
+        for a in args { if a == "--bench" { benching = true } }
+        if !benching && document_argument(args) is .Some(path) { s.open(path) }
+        s.take_recovery_file()
         for i in 0..args.len() {
             if args[i] == "--show" && i + 1 < args.len() { s.show(args[i + 1]) }
         }
         let (math, italic) = quire.app.math_view.font_files()
-        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        let r = if benching { ui.app.Runner.open_headless<ui.app.Main, Msg>() } else { ui.app.Runner.open<ui.app.Main, Msg>() }
         defer r.close()
         r.font(quire.app.math_view.MATH_FACE, math)
         r.font(quire.app.math_view.ITALIC_FACE, italic)
@@ -71,13 +79,28 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
         r.font(SANS_BOLD_FACE, "$fonts/QuireSans-Bold.woff")
         r.font(SANS_ITALIC_FACE, "$fonts/QuireSans-Italic.woff")
         r.font(SANS_BOLD_ITALIC_FACE, "$fonts/QuireSans-BoldItalic.woff")
+        if benching {
+            if document_argument(args) is .Some(path) { bench(mut r, mut s, path) }
+            return 0u8
+        }
         while r.next(mut s, { _, mut sh =>
             sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0)
             sh.on_close(.Quit)
             sh.on_quit(.Quit)
         },
             { _, state, mut v => draw(state, mut v) },
-            { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {}
+            { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
+            // the system clipboard is the window's: `update` only asks for it
+            if s.act.clip_out {
+                s.act.clip_out = false
+                let _ = ui.engine.host_clipboard_write(r.window_handle(ui.app.MAIN), s.act.clip_text)
+            }
+            if s.act.paste_wanted {
+                s.act.paste_wanted = false
+                let text = ui.engine.host_clipboard_read(r.window_handle(ui.app.MAIN)) ?? ""
+                let _ = r.send(mut s, ui.app.MAIN, .MenuPick("paste-text:$text"), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
+            }
+        }
         if r.is_open(ui.app.MAIN) || r.open_error_count() == 0 { 0u8 } else { 2u8 }
     }
 }

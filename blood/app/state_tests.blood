@@ -122,7 +122,7 @@ test "the document is the first argument that no flag takes" {
     assert document_argument(["--frames", "5"]).is_none()
 }
 
-const FIXTURE: str = r#"{"format":"quire/1","meta":{"title":"Keep","x-mine":{"a":1}},"settings":{"display":{"decimals":2}},"x-top":[1,2],"regions":[{"id":"a","kind":"math","at":[0,0],"expr":"L := 6 'm","x-flag":true},{"id":"b","kind":"math","at":[0,27],"expr":"L*2","show":"value"},{"id":"c","kind":"mystery","at":[0,54],"payload":{"deep":[1,2,3]}},{"id":"t","kind":"table","at":[0,81],"rows":[["1",{"v":"2","x-note":"n"}]]}]}"#
+const FIXTURE: str = r#"{"format":"quire/1","meta":{"title":"Keep","x-mine":{"a":1}},"settings":{"display":{"decimals":2}},"x-top":[1,2],"regions":[{"id":"a","kind":"math","at":[0,0],"expr":"L := 6 'm","x-flag":true},{"id":"b","kind":"math","at":[0,27],"expr":"L*2","show":"value"},{"id":"c","kind":"mystery","at":[0,54],"payload":{"deep":[1,2,3]}},{"id":"t","kind":"table","at":[0,81],"rows":[["1",{"v":"2","x-note":"n"}]]},{"id":"p","kind":"image","at":[0,200],"src":"assets/pic.bin"}]}"#
 
 fn others(d: quire.doc.Document) -> str {
     let out = ""
@@ -194,4 +194,30 @@ test "a new document computes in working units" {
         s.commit()
     }
     assert s.items[2].shown.contains("'kN")
+}
+
+test "a save never writes over a file someone else changed without a yes" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-app-conflict")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let folder = std.path.join(dir, "doc.quire")
+        std.sys.Fs.make_dir_all(folder)?
+        let file = std.path.join(folder, "document.json")
+        std.sys.write_text(file, FIXTURE)?
+        let s = State.new()
+        assert s.read_from(folder)
+        let theirs = FIXTURE.replace("\"expr\"", "\"note\":\"theirs\",\"expr\"")
+        std.sys.write_text(file, theirs)?
+        s.selected = "a"
+        s.begin_edit()
+        s.type_line(0, "L := 8 'm")
+        s.commit()
+        assert !s.write_to(folder)
+        assert s.conflict == folder && s.dirty
+        assert std.sys.Fs.read_text(file)? == theirs
+        s.disk_answer("keep")
+        assert !s.dirty && s.conflict == ""
+        assert std.sys.Fs.read_text(file)?.contains("8 'm")
+    }
 }

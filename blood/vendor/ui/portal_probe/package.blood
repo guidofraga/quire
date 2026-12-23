@@ -1,0 +1,8 @@
+/// Drives `ui.FilePortal` against the fake portal of `run.sh`. Never run it on a real session bus.
+Package {
+    name: "ui.portal_probe"
+    entry: "ui.portal_probe.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+    ]
+}

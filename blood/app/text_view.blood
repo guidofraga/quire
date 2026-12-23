@@ -86,30 +86,19 @@ fn verdict_of(text: str) -> Option<bool> {
     .None
 }
 
-struct Flat { at: Vec<u64>, x: f64, y: f64, hidden: bool }
+struct Flat { r: quire.doc.Region, x: f64, y: f64, hidden: bool }
 
-fn flatten(list: Vec<quire.doc.Region>, path: Vec<u64>, dx: f64, dy: f64, hidden: bool, mut out: Vec<Flat>) {
+/// Every region outside `area`s, each copied once, at its place on the page.
+fn flatten(list: Vec<quire.doc.Region>, dx: f64, dy: f64, hidden: bool, mut out: Vec<Flat>) {
     for i in 0..list.len() {
-        let at = path.clone()
-        at.push(i)
         if list[i].kind == "area" {
             let shut = hidden
             if list[i].json.get_view("collapsed") is .Some(c) { if c.as_bool() ?? false { shut = true } }
-            flatten(list[i].regions, at, dx + list[i].x, dy + list[i].y, shut, mut out)
+            flatten(list[i].regions, dx + list[i].x, dy + list[i].y, shut, mut out)
         } else {
-            out.push(Flat { at, x: dx + list[i].x, y: dy + list[i].y, hidden })
+            out.push(Flat { r: list[i].clone(), x: dx + list[i].x, y: dy + list[i].y, hidden })
         }
     }
-}
-
-fn region_at(d: quire.doc.Document, path: Vec<u64>) -> quire.doc.Region {
-    let list: Vec<quire.doc.Region> = d.regions.clone()
-    for k in 0..path.len() {
-        if k + 1 == path.len() { return list[path[k]].clone() }
-        let inner = list[path[k]].regions.clone()
-        list = move inner
-    }
-    quire.doc.Region { id: "", kind: "", json: std.json.Value.Null }
 }
 
 /// The level of the heading a text region starts with: 0 for none and for a title.
@@ -177,6 +166,19 @@ pub fn context(d: quire.doc.Document, report: quire.service.Report) -> Context {
 
     for i in 0..report.regions.len() {
         let id: str = report.regions[i].outcome.id.clone()
+        if id.contains(":m") {
+            // inline math: the typed expression, and its result when it asks for one
+            let v = Value { id, expr: report.regions[i].input.clone(), units: report.regions[i].outcome.units.clone(), constants: report.regions[i].outcome.constants.clone() }
+            if report.regions[i].outcome.error.is_none() && report.regions[i].outcome.shown.is_some() {
+                if report.regions[i].input is .Some(typed) && report.regions[i].result is .Some(res) {
+                    let rest: Vec<quire.ast.CmpLink> = []
+                    rest.push(quire.ast.CmpLink { op: quire.ast.CmpOp.Eq, x: res.clone() })
+                    v.expr = .Some(quire.ast.Expr.Compare { first: typed.clone(), rest })
+                }
+            }
+            c.values.push(move v)
+            continue
+        }
         if !id.contains(":v") { continue }
         let v = Value { id, expr: report.regions[i].result.clone(), units: report.regions[i].outcome.units.clone(), constants: report.regions[i].outcome.constants.clone() }
         if report.regions[i].outcome.error is .Some(e) { v.shown = e.clone(); v.failed = true; v.expr = .None }
@@ -185,13 +187,18 @@ pub fn context(d: quire.doc.Document, report: quire.service.Report) -> Context {
     }
 
     let flat: Vec<Flat> = []
-    flatten(d.regions, [], 0.0, 0.0, false, mut flat)
+    flatten(d.regions, 0.0, 0.0, false, mut flat)
     flat.sort_by({ a, b => if a.y < b.y { Ordering.Less } else if b.y < a.y { Ordering.Greater } else if a.x < b.x { Ordering.Less } else if b.x < a.x { Ordering.Greater } else { Ordering.Equal } })
     let heading: Vec<u64> = [0, 0, 0, 0, 0, 0]
     let figure: u64 = 0
     let table: u64 = 0
+    // where each region's outcome is in the report: the first under its id
+    let index: Map<str, u64> = Map.new()
+    for i in 0..report.regions.len() {
+        if index.get_view(report.regions[i].outcome.id) is .None { let _ = index.insert(report.regions[i].outcome.id.clone(), i) }
+    }
     for f in flat {
-        let r = region_at(d, f.at)
+        let r = f.r.clone()
         if r.kind == "text" {
             let text = local(member(r.json, "text"), c.lang)
             let s = Source { id: r.id.clone(), size: num_of(member(r.json, "style"), "size"), width: num_of(r.json, "width") }
@@ -217,59 +224,57 @@ pub fn context(d: quire.doc.Document, report: quire.service.Report) -> Context {
             if !f.hidden { c.targets.push(Target { id: r.id.clone(), kind, number: move number, title }) }
         }
         if r.kind == "toc" { c.tocs.push(Toc { id: r.id.clone(), of: text_of(r.json, "of"), title: text_of(r.json, "title") }) }
-        if !f.hidden { add_checks(mut c, r, report) }
+        if !f.hidden {
+            if index.get_view(r.id) is .Some(i) { add_checks(mut c, r, report, i) }
+        }
     }
     c
 }
 
 /// The checks a region makes, as `checks.ts` finds them.
-fn add_checks(mut c: Context, r: quire.doc.Region, report: quire.service.Report) {
-    for i in 0..report.regions.len() {
-        if report.regions[i].outcome.id != r.id { continue }
-        if r.kind == "math" && report.regions[i].outcome.error.is_none() {
-            let comparison = false
+fn add_checks(mut c: Context, r: quire.doc.Region, report: quire.service.Report, i: u64) {
+    if r.kind == "math" && report.regions[i].outcome.error.is_none() {
+        let comparison = false
+        if report.regions[i].input is .Some(input) {
+            match input {
+                .Compare { .. } => comparison = true,
+                .Define { rhs, .. } => comparison = rhs is .Compare { .. },
+                _ => (),
+            }
+        }
+        let pass: Option<bool> = .None
+        if comparison && report.regions[i].outcome.check.is_some() { pass = report.regions[i].outcome.check }
+        else if r.json.get_view("show").is_some() {
+            if report.regions[i].outcome.shown.clone() is .Some(text) {
+                if comparison { pass = .Some(text.trim() != "0") }
+                else if report.regions[i].result is .Some(res) && res is .Str(word) { pass = verdict_of(word) }
+            }
+        }
+        if pass is .Some(p) {
+            let row = Check { id: r.id.clone(), pass: p, note: text_of(r.json, "note"), label: text_of(r.json, "expr"), units: report.regions[i].outcome.units.clone(), constants: report.regions[i].outcome.constants.clone() }
             if report.regions[i].input is .Some(input) {
                 match input {
-                    .Compare { .. } => comparison = true,
-                    .Define { rhs, .. } => comparison = rhs is .Compare { .. },
-                    _ => (),
+                    .Define { rhs, .. } => { row.expr = .Some(rhs.clone()) },
+                    _ => { row.expr = .Some(input.clone()) },
                 }
             }
-            let pass: Option<bool> = .None
-            if comparison && report.regions[i].outcome.check.is_some() { pass = report.regions[i].outcome.check }
-            else if r.json.get_view("show").is_some() {
-                if report.regions[i].outcome.shown.clone() is .Some(text) {
-                    if comparison { pass = .Some(text.trim() != "0") }
-                    else if report.regions[i].result is .Some(res) && res is .Str(word) { pass = verdict_of(word) }
-                }
-            }
-            if pass is .Some(p) {
-                let row = Check { id: r.id.clone(), pass: p, note: text_of(r.json, "note"), label: text_of(r.json, "expr"), units: report.regions[i].outcome.units.clone(), constants: report.regions[i].outcome.constants.clone() }
-                if report.regions[i].input is .Some(input) {
-                    match input {
-                        .Define { rhs, .. } => { row.expr = .Some(rhs.clone()) },
-                        _ => { row.expr = .Some(input.clone()) },
-                    }
-                }
-                c.checks.push(move row)
+            c.checks.push(move row)
+        }
+    }
+    if report.regions[i].outcome.cells.len() == 0 { return }
+    let raw = member(r.json, "rows")
+    let name = local(member(member(r.json, "caption"), "text"), c.lang)
+    if name == "" { name = text_of(r.json, "name") }
+    if name == "" { name = doc_word(c.lang, "table") }
+    for n in 0..report.regions[i].outcome.cells.len() {
+        for k in 0..report.regions[i].outcome.cells[n].len() {
+            if report.regions[i].outcome.cells[n][k].verdict is .Some(pass) {
+                let first = ""
+                if raw.at_view(n) is .Some(row) { if row.at_view(0) is .Some(cell) { if cell.as_str() is .Some(s) { first = s.clone() } } }
+                if first == "" { first = doc_word(c.lang, "row").replace("{n}", "${n + 1}") }
+                c.checks.push(Check { id: r.id.clone(), pass, label: "$name · $first" })
             }
         }
-        if report.regions[i].outcome.cells.len() == 0 { return }
-        let raw = member(r.json, "rows")
-        let name = local(member(member(r.json, "caption"), "text"), c.lang)
-        if name == "" { name = text_of(r.json, "name") }
-        if name == "" { name = doc_word(c.lang, "table") }
-        for n in 0..report.regions[i].outcome.cells.len() {
-            for k in 0..report.regions[i].outcome.cells[n].len() {
-                if report.regions[i].outcome.cells[n][k].verdict is .Some(pass) {
-                    let first = ""
-                    if raw.at_view(n) is .Some(row) { if row.at_view(0) is .Some(cell) { if cell.as_str() is .Some(s) { first = s.clone() } } }
-                    if first == "" { first = doc_word(c.lang, "row").replace("{n}", "${n + 1}") }
-                    c.checks.push(Check { id: r.id.clone(), pass, label: "$name · $first" })
-                }
-            }
-        }
-        return
     }
 }
 

@@ -7,11 +7,79 @@ namespace quire.app
 const TILE: f64 = 18.0
 /// Where the document's (0, 0) is drawn (`view: { x: 48, y: 24 }`). Regions are placed 1px
 /// before it (`s.geom`), which is what their own padding adds.
-const ORIGIN_X: f64 = 48.0
-const ORIGIN_Y: f64 = 24.0
+const ORIGIN_X: f64 = CANVAS_MARGIN + 48.0
+const ORIGIN_Y: f64 = CANVAS_MARGIN + 24.0
+/// Blank sheet above and left of the document, to pan into.
+const CANVAS_MARGIN: f64 = 2000.0
+/// Blank sheet right of the document and below it.
+const CANVAS_BEYOND: f64 = 4000.0
 /// The column fades out over its last 120px (`.page-column` mask).
 const FADE_OUT: f64 = 120.0
 const FADE_STEPS: u64 = 12
+
+/// The height of the sheet: the margin, the document and blank room below it.
+priv fn sheet_height(s: State) -> f64 {
+    let bottom = 0.0
+    for it in s.items {
+        if it.page_y + it.h > bottom { bottom = it.page_y + it.h }
+    }
+    std.f64.max(bottom, CANVAS_MARGIN) + CANVAS_BEYOND
+}
+
+fn sheet_box(s: State) -> ui.Box {
+    if !s.canvas { return ui.Box { w: .Fixed(px(s, s.geom.w)) } }
+    ui.Box { w: .Fixed(px(s, s.geom.w + CANVAS_BEYOND)), h: .Fixed(px(s, sheet_height(s))) }
+}
+
+/// A box smaller than the sheet by the camera's offset, which holds it by its far corner: the
+/// sheet then starts that far above and left of the view.
+fn camera_box(s: State) -> ui.Box {
+    if !s.canvas { return ui.Box { align: .Center } }
+    let w = px(s, s.geom.w + CANVAS_BEYOND - s.cam_x)
+    let h = px(s, sheet_height(s) - s.cam_y)
+    ui.Box { w: .Fixed(w), h: .Fixed(h), align: .End, justify: .End }
+}
+
+fn pan(mut s: State, dx: f64, dy: f64) {
+    let x = s.cam_x + dx / s.zoom
+    let y = s.cam_y + dy / s.zoom
+    s.cam_x = std.f64.min(std.f64.max(x, 0.0), CANVAS_BEYOND)
+    s.cam_y = std.f64.min(std.f64.max(y, 0.0), sheet_height(s) - 1000.0)
+}
+
+/// `zoomAt`: the point under the pointer stays where it is.
+fn canvas_zoom(mut s: State, factor: f64, x: f64, y: f64) {
+    let z = std.f64.min(std.f64.max(s.zoom * factor, 0.25), 4.0)
+    let old = s.zoom
+    s.zoom = z
+    // `pan` takes view pixels at the new zoom
+    pan(mut s, x * (z / old - 1.0), y * (z / old - 1.0))
+}
+
+/// The wheel pans (with Ctrl it zooms; with Shift it goes sideways), and the middle button drags.
+fn canvas_input(s: State, mut v: ui.View<Msg>) {
+    let grabbed = s.grab.is_some()
+    v.on_input({ move e =>
+        // the pointer in the window; this box does not move, so `e.x` is also where it is in the view
+        let at = ((e.rect.x + e.x).to_f64(), (e.rect.y + e.y).to_f64())
+        match e.kind {
+            .Wheel { dx, dy, .. } => {
+                if e.mods.ctrl {
+                    let factor = std.f64.exp(-dy.to_f64() * 0.01)
+                    .Send(Msg.CanvasZoom { factor, x: e.x.to_f64(), y: e.y.to_f64() })
+                } else if e.mods.shift && dx == 0.0 {
+                    .Send(Msg.Pan { dx: dy.to_f64(), dy: 0.0 })
+                } else {
+                    .Send(Msg.Pan { dx: dx.to_f64(), dy: dy.to_f64() })
+                }
+            },
+            .Down { button, .. } => if button == ui.Button.Middle { .Send(Msg.Grab(.Some(at))) } else { .Pass },
+            .Move => if grabbed { .Send(Msg.Grab(.Some(at))) } else { .Pass },
+            .Up { .. } => if grabbed { .Send(Msg.Grab(.None)) } else { .Pass },
+            _ => .Pass,
+        }
+    })
+}
 
 fn canvas_ground(s: State, mut v: ui.View<Msg>) {
     let paper_geom = page_geom(s.doc)
@@ -34,8 +102,8 @@ fn canvas_ground(s: State, mut v: ui.View<Msg>) {
     }
     let last = starts[starts.len() - 1]
     let column_h = std.f64.max(bottom, last) + std.f64.max(room / 3.0, 160.0)
-    let low = std.f64.max(900.0, ORIGIN_Y + column_h)
-    dot_grid(s, mut v, low)
+    let low = sheet_height(s)
+    dot_grid(s, mut v)
     catch_clicks(s, mut v, low)
     printable_column(s, mut v, column, column_h)
     for i in 0..starts.len() {
@@ -43,18 +111,22 @@ fn canvas_ground(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-fn dot_grid(s: State, mut v: ui.View<Msg>, low: f64) {
-    let width = px(s, s.geom.w)
+fn dot_grid(s: State, mut v: ui.View<Msg>) {
     let tile = px(s, TILE)
-    let dot = ui.canvas.StrokeStyle { width: px(s, 1.8), ink: grid_line() }
-    v.col("dots", ui.Box { w: .Hug }) { mut v =>
-        for row in 0..(low / TILE).to_u64() + 1 {
+    // the tiles start at the view's corner as it opens; draw those a window can show
+    let left = ((s.cam_x - CANVAS_MARGIN) / TILE).floor() * TILE + CANVAS_MARGIN - TILE
+    let top = ((s.cam_y - CANVAS_MARGIN) / TILE).floor() * TILE + CANVAS_MARGIN - TILE
+    let width = px(s, 1980.0 / s.zoom)
+    let dot = ui.canvas.StrokeStyle { width: px(s, 2.0), ink: grid_line(), caps: ui.CAP_ROUND }
+    let pad = inset(px(s, std.f64.max(left, 0.0)), px(s, std.f64.max(top, 0.0)))
+    v.col("dots", ui.Box { w: .Hug, pad }) { mut v =>
+        for row in 0..(1240.0 / s.zoom / TILE).to_u64() {
             v.col_ix(row, ui.Box { w: .Hug }) { mut v =>
                 v.canvas_static("row", ui.Size { w: width, h: tile }) { c =>
                     let y = tile * (15.0 / 18.0)
                     let x = tile * (3.0 / 18.0)
                     while x < width {
-                        c.line(ui.canvas.Pt.new(x - 0.9, y), ui.canvas.Pt.new(x + 0.9, y), dot)
+                        c.line(ui.canvas.Pt.new(x - 0.05, y), ui.canvas.Pt.new(x + 0.05, y), dot)
                         x += tile
                     }
                 }
@@ -66,7 +138,7 @@ fn dot_grid(s: State, mut v: ui.View<Msg>, low: f64) {
 /// A click on the empty canvas puts the insertion point there.
 fn catch_clicks(s: State, mut v: ui.View<Msg>, low: f64) {
     v.col("ground", ui.Box { w: .Hug }) { mut v =>
-        v.rect("hit", ui.Box { w: .Fixed(px(s, s.geom.w)), h: .Fixed(px(s, low)) })
+        v.rect("hit", ui.Box { w: .Fixed(px(s, s.geom.w + CANVAS_BEYOND)), h: .Fixed(px(s, low)) })
         v.on_drag({ ev =>
             if ev.kind is .Start {
                 let x = (ev.x - ev.rect.x).to_f64() / s.zoom - s.geom.left

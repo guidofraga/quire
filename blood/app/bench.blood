@@ -1,0 +1,88 @@
+/// `--bench`: how long a large document takes to open, redraw, scroll and type in, on a
+/// headless window. Times are printed; nothing is written.
+namespace quire.app
+
+fn bench_ms(t: u64) -> str needs { std.sys.Clock } {
+    let us = (std.sys.Clock.now() - t) / 1000
+    "${us / 1000}.${(us % 1000) / 100}"
+}
+
+priv fn bench_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { std.sys.Env, std.sys.Fs, ui.WindowHost } {
+    r.wake_now()
+    let _ = r.next(mut s, { _, mut sh => sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0) },
+        { _, state, mut v => draw(state, mut v) },
+        { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
+}
+
+/// The mean and the longest of `times`, in ms.
+priv fn bench_summary(times: Vec<u64>) -> str {
+    let sum = 0u64
+    let top = 0u64
+    for t in times {
+        sum += t
+        if t > top { top = t }
+    }
+    let mean = sum / times.len() / 1000
+    "mean ${mean / 1000}.${(mean % 1000) / 100} ms, max ${top / 1000000}.${(top / 100000) % 10} ms"
+}
+
+pub fn bench(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost } {
+    let t = std.sys.Clock.now()
+    s.open(path)
+    std.sys.Stdio.eprintln("open: ${bench_ms(t)} ms (${s.items.len()} regions)")
+    let t = std.sys.Clock.now()
+    bench_turn(mut r, mut s)
+    std.sys.Stdio.eprintln("first frame: ${bench_ms(t)} ms")
+    for _ in 0..3 {
+        r.invalidate(ui.app.MAIN)
+        bench_turn(mut r, mut s)
+    }
+    let idle: Vec<u64> = []
+    for _ in 0..20 {
+        r.invalidate(ui.app.MAIN)
+        let t = std.sys.Clock.now()
+        bench_turn(mut r, mut s)
+        idle.push(std.sys.Clock.now() - t)
+    }
+    std.sys.Stdio.eprintln("unchanged frame: ${bench_summary(idle)}")
+    let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.post_event(3u32, 0u32, 10240, 8000) }
+    bench_turn(mut r, mut s)
+    let scroll: Vec<u64> = []
+    for _ in 0..40 {
+        let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.post_event(6u32, 0u32, 0, -960) }
+        let t = std.sys.Clock.now()
+        bench_turn(mut r, mut s)
+        bench_turn(mut r, mut s)
+        scroll.push(std.sys.Clock.now() - t)
+    }
+    std.sys.Stdio.eprintln("scroll frame: ${bench_summary(scroll)}")
+    // Type in the second region, which is a formula near the top.
+    if s.items.len() > 1 {
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        s.selected = s.items[1].id.clone()
+        update(mut s, .BeginEdit, mut cmds)
+        r.invalidate(ui.app.MAIN)
+        bench_turn(mut r, mut s)
+        let keys: Vec<u64> = []
+        let previews: Vec<u64> = []
+        let line: str = "a1 := a0 + 1 'kN"
+        for _ in 0..10 {
+            line.push(" + a0")
+            let t = std.sys.Clock.now()
+            update(mut s, .Type { line: 0, text: line.clone() }, mut cmds)
+            r.invalidate(ui.app.MAIN)
+            bench_turn(mut r, mut s)
+            keys.push(std.sys.Clock.now() - t)
+            let t = std.sys.Clock.now()
+            s.preview()
+            previews.push(std.sys.Clock.now() - t)
+        }
+        std.sys.Stdio.eprintln("key to picture: ${bench_summary(keys)}")
+        std.sys.Stdio.eprintln("preview after the pause: ${bench_summary(previews)}")
+        let t = std.sys.Clock.now()
+        update(mut s, .Enter, mut cmds)
+        r.invalidate(ui.app.MAIN)
+        bench_turn(mut r, mut s)
+        std.sys.Stdio.eprintln("commit: ${bench_ms(t)} ms")
+    }
+}

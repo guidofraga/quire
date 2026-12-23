@@ -1,0 +1,98 @@
+/// The system's file dialogs, by way of the desktop portal (`linux/portal_linux.c`).
+///
+/// `ui.file_dialog_start` asks for one and returns at once; the answer is read with
+/// `ui.file_dialog_poll`, typically from a timer message (`cmds.after`) until it is no longer
+/// `Pending`. `Unavailable` (no session bus or portal, or it failed) is the cue to show the
+/// program's own browser; `Cancelled` is the user's choice and needs nothing.
+namespace ui
+
+pub extern service FilePortal {
+    fn start(mode: u64, title: [u8], name: [u8], folder: [u8], filters: [u8]) -> u64 = "blood_ui_file_dialog_start"
+    fn poll(id: u64, mut out: [u8]) -> u64 = "blood_ui_file_dialog_poll"
+    fn close(id: u64) -> u64 = "blood_ui_file_dialog_close"
+}
+
+pub enum FileDialogMode {
+    /// Pick a file that exists.
+    Open
+    /// Name a file to write.
+    Save
+    /// Pick a folder.
+    Folder
+}
+
+/// One entry of the dialog's file type list; `patterns` are globs such as `*.sm`.
+pub struct FileFilter { name: str, patterns: Vec<str> }
+
+pub struct FileDialog {
+    mode: ui.FileDialogMode,
+    /// Empty for the usual "Open File" / "Save File" / "Select Folder".
+    title: str = "",
+    /// The suggested file name of a `Save`.
+    name: str = "",
+    /// The folder to start in; empty leaves it to the system.
+    folder: str = "",
+    filters: Vec<ui.FileFilter> = [],
+}
+
+pub enum FileAnswer {
+    Pending
+    Chosen { path: str }
+    Cancelled
+    Unavailable
+}
+
+priv fn mode_code(m: ui.FileDialogMode) -> u64 {
+    match m {
+        .Open => 0u64,
+        .Save => 1u64,
+        .Folder => 2u64,
+    }
+}
+
+priv fn filter_lines(filters: Vec<ui.FileFilter>) -> str {
+    let out: str = ""
+    for f in filters {
+        let name = f.name.replace("\t", " ").replace("\n", " ")
+        out.push("$name\t")
+        for p in f.patterns {
+            out.push(p)
+            out.push(";")
+        }
+        out.push("\n")
+    }
+    out
+}
+
+/// Asks the system for a dialog. The id is 0 when none can be shown, which `file_dialog_poll`
+/// answers with `Unavailable`.
+pub fn file_dialog_start(d: ui.FileDialog) -> u64 needs { ui.FilePortal } {
+    let filters = filter_lines(d.filters)
+    ui.FilePortal.start(mode_code(d.mode), std.bytes.of_str(d.title).view_of(), std.bytes.of_str(d.name).view_of(),
+        std.bytes.of_str(d.folder).view_of(), std.bytes.of_str(filters).view_of())
+}
+
+/// Reads what has arrived, without waiting. An answer other than `Pending` is given once.
+pub fn file_dialog_poll(id: u64) -> ui.FileAnswer needs { ui.FilePortal } {
+    let out: Vec<u8> = []
+    for _ in 0..4096u64 { out.push(0u8) }
+    let got = ui.FilePortal.poll(id, mut out)
+    let state = got % 256u64
+    if state == 0u64 { return .Pending }
+    if state == 2u64 { return .Cancelled }
+    if state != 1u64 { return .Unavailable }
+    let len = got / 256u64
+    if len == 0u64 || len > out.len() { return .Unavailable }
+    let path: Vec<u8> = []
+    for i in 0..len { path.push(out[i]) }
+    try {
+        return .Chosen { path: std.text.from_utf8(path)? }
+    } catch {
+        std.Malformed { .. } => return .Unavailable
+    }
+}
+
+/// Takes down a dialog that is no longer wanted.
+pub fn file_dialog_close(id: u64) needs { ui.FilePortal } {
+    let _ = ui.FilePortal.close(id)
+}

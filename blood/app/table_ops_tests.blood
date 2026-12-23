@@ -1,0 +1,13 @@
+namespace quire.app
+
+test "references move with a copied formula and stay when locked" {
+    let m: RefMove = .Copy { dr: 2, dc: 1 }
+    assert move_formula("B2*$$C$$1+C$$3", m) == "C4*$$C$$1+D$$3"
+}
+
+test "references follow inserted and deleted rows" {
+    let insert: RefMove = .Shift { rows: true, at: 1, delta: 1 }
+    assert move_formula("=A1+A2+SUM(B2:B3)", insert) == "=A1+A3+SUM(B3:B4)"
+    let delete: RefMove = .Shift { rows: true, at: 1, delta: -1 }
+    assert move_formula("=A2+A3&\"A2\"+loads!A2+M.A2+LOG10(2)", delete) == "=#REF!+A2&\"A2\"+loads!A2+M.A2+LOG10(2)"
+}

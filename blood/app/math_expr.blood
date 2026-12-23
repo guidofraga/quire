@@ -202,7 +202,7 @@ fn walk(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
                 if link.op == quire.ast.CmpOp.Eq {
                     // bold, as the original sets a comparison's `=`
                     let eq = upright(sym, env)
-                    place(mut eq, upright(sym, env), 0.4, 0.0)
+                    place(mut eq, upright(sym, env), 0.5, 0.5)
                     add(mut out, space(0.278, env))
                     add(mut out, eq)
                     add(mut out, space(0.278, env))
@@ -365,21 +365,7 @@ fn call(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) ->
         return out
     }
     if name == "int" && (n == 4 || n == 2) {
-        let sign = big("∫", 1.6, env)
-        let out = Mbox {}
-        if n == 4 {
-            let hi = walk(args[3], script(env), names, d)
-            let lo = walk(args[2], script(env), names, d)
-            add(mut out, sign)
-            let at = out.w
-            let up = 0.0 - out.asc + hi.asc * 0.7
-            let down = out.desc + lo.asc * 0.2
-            place(mut out, hi, at + 0.02 * s, up)
-            place(mut out, lo, at - 0.16 * s, down)
-        } else {
-            add(mut out, sign)
-        }
-        add(mut out, space(0.1, env))
+        let out = if n == 4 { integral(walk(args[3], script(env), names, d), walk(args[2], script(env), names, d), env) } else { integral(Mbox {}, Mbox {}, env) }
         add(mut out, walk(args[0], env, names, d))
         add(mut out, space(0.17, env))
         add(mut out, upright("d", env))
