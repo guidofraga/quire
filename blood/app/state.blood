@@ -44,6 +44,7 @@ pub struct Item {
     checked: bool = false
     rows: Vec<Vec<str>> = []
     /// A table's first row and first column are headings.
+    cells: Vec<Vec<quire.eval.sheet.CellOutcome>> = []
     head_row: bool = false
     head_col: bool = false
     /// A heading's number, `1.2`.
@@ -74,6 +75,11 @@ pub struct State {
     bundle: quire.doc.Bundle
     /// The action that would lose unsaved changes and was asked for once.
     armed: str = ""
+    /// The open menu or popover by name ("file-menu", "view-menu", "insert-menu", "context-menu",
+    /// "checks"); "" when none.
+    menu: str = ""
+    dlg: Dialogs = Dialogs {}
+    panel: PanelState = PanelState {}
     dirty: bool = false
     selected: str = ""
     editing: Option<Editing> = .None
@@ -86,8 +92,8 @@ pub struct State {
     redo: Vec<quire.doc.Document> = []
     zoom: f64 = 1.0
     dark: bool = false
-    outline: bool = true
-    inspector: bool = true
+    outline: bool = false
+    inspector: bool = false
     palette: bool = false
     query: str = ""
     path_field: str = ""
@@ -702,6 +708,7 @@ pub fn State.refresh(mut s: State) {
                 items[i].result = view.result.clone()
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
+                items[i].cells = o.cells.clone()
                 for name in o.names_read_as_units { items[i].units.push(name.clone()) }
                 items[i].constants = o.constants.clone()
                 items[i].comparison = o.check.is_some() && is_comparison(view.input)
@@ -955,4 +962,64 @@ pub fn State.bundle_to_save(s: State, path: str) -> quire.doc.Bundle {
     b.document = s.doc.clone()
     b.results = results_of(s.doc)
     b
+}
+
+/// Puts the window in the state of the reference picture `name` (`--show`).
+pub fn State.show(mut s: State, name: str) {
+    let math = ""
+    let text = ""
+    for it in s.items {
+        if it.kind == "math" && math == "" { math = it.id.clone() }
+        if it.kind == "text" && text == "" { text = it.id.clone() }
+    }
+    if name == "region-selected" || name == "context-menu" || name == "inspector" { s.selected = math.clone() }
+    if name == "math-editing" {
+        s.selected = math.clone()
+        s.begin_edit()
+    }
+    if name == "text-selected" { s.selected = text.clone() }
+    if name == "inspector" { s.inspector = true }
+    if name == "file-menu" || name == "view-menu" || name == "insert-menu" || name == "context-menu" || name == "checks" {
+        s.menu = name.clone()
+    }
+    if name == "palette" { s.palette = true }
+    if name == "help" || name == "templates" || name == "settings" || name == "docprops" || name == "share" || name == "browse" {
+        show_dialog(mut s, name)
+    }
+    if name == "blank" || name == "blank-typing" { s.show_document(empty_document(), "") }
+}
+
+/// Choice region `id` picked the option whose key is `key`: the file keeps it as `value`.
+pub fn State.pick(mut s: State, id: str, key: str) {
+    let .Some(r) = find_region(s.doc, id) else { return }
+    if key == "" || member_str(r.json, "value") == key { return }
+    s.commit()
+    s.checkpoint()
+    set_key(mut r, "value", json_str(key))
+    let _ = replace_in(mut s.doc.regions, r)
+    s.refresh()
+}
+
+/// Replaces one region's JSON with `json`; position stays unless `json` says otherwise.
+pub fn State.set_region(mut s: State, id: str, json: str) {
+    if find_region(s.doc, id) is .None { return }
+    let value = json_of(json)
+    if !value.is_object() { s.message = "That change is not valid JSON"; return }
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[${value.encode()}]}") ?? empty_document()
+    if find_region(d, id) is .Some(r) {
+        s.commit()
+        s.checkpoint()
+        let _ = replace_in(mut s.doc.regions, r)
+        s.refresh()
+    }
+}
+
+/// Replaces the document's "meta".
+pub fn State.set_meta(mut s: State, json: str) {
+    let meta = json_of(json)
+    if !meta.is_object() { return }
+    s.commit()
+    s.checkpoint()
+    s.doc.json = with_member(s.doc.json, "meta", meta)
+    s.refresh()
 }

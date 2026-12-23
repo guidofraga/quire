@@ -1,8 +1,23 @@
 namespace quire.service.complete
 
+priv fn doc_of(regions: str) -> quire.doc.Document {
+    let text = "{\"format\":\"quire/1\",\"regions\":[$regions]}"
+    try { quire.doc.Document.from_json(text)? } catch {
+        e => quire.doc.Document { json: .Null, regions: [], warnings: [e.message.clone()] },
+    }
+}
+
+fn h_empty() -> Here {
+    here_at(doc_of(""), "new")
+}
+
+fn h_with_c() -> Here {
+    here_at(doc_of("{\"id\":\"r0\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"C := 4\"}"), "new")
+}
+
 fn names_of(query: str) -> Vec<str> {
     let out = Vec.new()
-    for c in complete_units(query, [], []) {
+    for c in complete_units(query, h_empty()) {
         out.push(c.name.clone())
     }
     out
@@ -49,7 +64,7 @@ test "full names and other cases find a unit" {
 }
 
 test "SMath-only units are listed only after a quote, and last" {
-    let plain = complete_units("c", [], [])
+    let plain = complete_units("c", h_empty())
     let quoted_plain = false
     for c in plain {
         if c.quoted_only {
@@ -58,7 +73,7 @@ test "SMath-only units are listed only after a quote, and last" {
     }
     assert !quoted_plain
     assert !names_of("c").contains("Ci") && !names_of("c").contains("ca") && !names_of("c").contains("ct")
-    let quoted = complete_units("'c", [], [])
+    let quoted = complete_units("'c", h_empty())
     assert quoted.len() > 0
     // from the first quoted-only unit on, every row is quoted only and written with its quote
     let first: u64 = quoted.len()
@@ -88,7 +103,7 @@ test "SMath-only units are listed only after a quote, and last" {
 }
 
 test "rows say what each unit measures and what to insert" {
-    let list = complete_units("C", [], [])
+    let list = complete_units("C", h_empty())
     let found = false
     for c in list {
         if c.name == "°C" {
@@ -99,7 +114,7 @@ test "rows say what each unit measures and what to insert" {
         }
     }
     assert found
-    let mine = complete_units("C", ["C"], [])
+    let mine = complete_units("C", h_with_c())
     assert mine[0].kind == "variable" && mine[0].name == "C"
     let unit_c = "none"
     for c in mine {
@@ -124,7 +139,7 @@ test "library lists constants and built-in units with their SI values" {
 }
 
 test "previews are the SI value, or the title for a unit of one" {
-    let list = complete_units("kN", [], [])
+    let list = complete_units("kN", h_empty())
     let v = "none"
     for c in list {
         if c.name == "kN" {
@@ -137,14 +152,14 @@ test "previews are the SI value, or the title for a unit of one" {
 test "keystroke timing: 100 completions over the catalog" {
     let n: u64 = 0
     while n < 100 {
-        let list = complete_units("kn", [], [])
+        let list = complete_units("kn", h_empty())
         assert list.len() > 0
         n += 1
     }
 }
 
 test "prefix completion lists the typed unit in full and the constants by their insert text" {
-    let list = complete("kN", [], [])
+    let list = complete("kN", h_empty())
     let found_kn = false
     for c in list {
         if c.name == "kN" && c.kind == "unit" {
@@ -153,10 +168,16 @@ test "prefix completion lists the typed unit in full and the constants by their 
     }
     assert found_kn
     let g_insert = "none"
-    for c in complete("g", [], []) {
+    for c in complete("g", h_empty()) {
         if c.name == "g" && c.kind == "constant" {
             g_insert = c.insert.clone()
         }
     }
     assert g_insert == "#g"
+}
+
+test "a variable of the document is listed first with its value as the preview" {
+    let list = complete_units("C", h_with_c())
+    assert list[0].kind == "variable" && list[0].name == "C"
+    assert list[0].preview == "4"
 }

@@ -43,6 +43,9 @@ pub struct Block {
     /// Height of the top part repeated on every following page (a table's header).
     head: f64 = 0.0
     head_ops: u64 = 0
+    /// A math line's formula alone, and how far its note reaches past it.
+    line_w: f64 = 0.0
+    note_w: f64 = 0.0
 }
 
 pub fn put(mut into: Vec<Op>, from: Vec<Op>, dx: f64, dy: f64) {
