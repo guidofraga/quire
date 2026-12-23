@@ -128,6 +128,14 @@ pub struct State {
     dlg: Dialogs = Dialogs {}
     math: MathSession = MathSession {}
     act: Act = Act {}
+    /// Several regions selected at once (selection.blood), where a group drag began, and the
+    /// rubber band while it is dragged.
+    /// The characters selected in the line of text being typed, as (line, from byte, to byte);
+    /// the text editor keeps it.
+    text_sel: Option<(u64, u64, u64)> = .None
+    group: Vec<str> = []
+    group_origin: Vec<(str, f64, f64)> = []
+    band: Option<(f64, f64, f64, f64)> = .None
     panel: PanelState = PanelState {}
     dirty: bool = false
     selected: str = ""
@@ -142,6 +150,8 @@ pub struct State {
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
     zoom: f64 = 1.0
+    /// How far the page view is scrolled, in window points; the camera holds it on the canvas.
+    view_top: f64 = 0.0
     /// The free canvas: how far the view is into its sheet, and where a hand drag is.
     cam_x: f64 = 2000.0
     cam_y: f64 = 2000.0

@@ -470,7 +470,9 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, 
         push_point(s, EV_MOVE, s->ptr_x, s->ptr_y);
         ui_linux_push(s, (HostEvent){ .kind = EV_KEY, .mods = MOD_PRIMARY | MOD_SHIFT | MOD_ALT, .a = 0xF70F, .t_ns = mono_ns() });
     }
-    if (button == 0x110u) push_point(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP, s->ptr_x, s->ptr_y);
+    // with the keys held, so that Shift+click is one
+    if (button == 0x110u) ui_linux_push(s, (HostEvent){ .kind = state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP,
+        .mods = s->xkb_st ? xkb_mods(s->xkb_st) : 0u, .a = clamp_fp16(s->ptr_x), .b = clamp_fp16(s->ptr_y), .t_ns = mono_ns() });
 }
 // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
 static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {

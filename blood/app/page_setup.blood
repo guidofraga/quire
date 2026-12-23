@@ -1,0 +1,67 @@
+/// "Page setup" (DocumentDialog.tsx): the paper, its margins and what runs along its edges.
+namespace quire.app
+
+fn page_value(s: State, path: str) -> str {
+    let text = shown_value(value_at(s.doc.json, path))
+    if text.ends_with("mm") { text[0..text.len() - 2].clone() } else { text }
+}
+
+fn page_field(s: State, mut v: ui.View<Msg>, key: str, label: str, path: str, kind: str, placeholder: str) {
+    let field = "|$path|$kind"
+    let value: str = if s.panel.draft_field == field { s.panel.draft.clone() } else { page_value(s, path) }
+    v.col(key, ui.Box { h: .Hug }) { mut v =>
+        labelled(mut v, "f", label, s.dark) { mut v =>
+            text_input(mut v, "in", label, value, placeholder, false, s.dark,
+                { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) },
+                .Panel(.Focus(field.clone())), .Panel(.Commit(field.clone())))
+        }
+    }
+}
+
+fn band_fields(s: State, mut v: ui.View<Msg>, band: str) {
+    v.row(band, ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+        let slots: Vec<str> = ["left", "center", "right"]
+        for i in 0..3u64 {
+            v.col_at("s", i, ui.Box { h: .Hug }) { mut v =>
+                page_field(s, mut v, "in", tr(s, "inspector.slot.$band.${slots[i]}"), "page.$band.${slots[i]}", "s", "")
+            }
+        }
+    }
+}
+
+fn page_card(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    chrome_line(mut v, "title", tr(s, "setup.pageTitle"), 14.0, ui.FACE_SEMIBOLD, k.ink, 26.0)
+    let paper = page_value(s, "page.paper")
+    let papers: Vec<str> = ["A4", "A3", "A5", "Letter", "Legal"]
+    choose(s, mut v, "paper", tr(s, "inspector.paper"), "|page.paper|s", if paper == "" { "A4" } else { paper }, papers, papers)
+    let turns: Vec<str> = ["portrait", "landscape"]
+    let names: Vec<str> = [tr(s, "inspector.portrait"), tr(s, "inspector.landscape")]
+    let turn = page_value(s, "page.orientation")
+    choose(s, mut v, "turn", tr(s, "inspector.orientation"), "|page.orientation|s", if turn == "" { "portrait" } else { turn }, turns, names)
+    v.row("margins", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+        let sides: Vec<str> = ["top", "right", "bottom", "left"]
+        for i in 0..4u64 {
+            v.col_at("m", i, ui.Box { h: .Hug }) { mut v =>
+                page_field(s, mut v, "in", tr(s, "inspector.margin.${sides[i]}"), "page.margins.${sides[i]}", "m", "20")
+            }
+        }
+    }
+    band_fields(s, mut v, "header")
+    band_fields(s, mut v, "footer")
+    link_button(mut v, "close", tr(s, "setup.close"), 12.5, ui.FACE_SEMIBOLD, k.ink, 26.0, .Panel(.ClosePage))
+}
+
+/// Over the whole window; edits apply as they are made, so the only button is Close.
+pub fn page_setup_view(s: State, mut v: ui.View<Msg>) {
+    if !s.panel.page_open { return }
+    let k = control_ink(s.dark)
+    let cover = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.3)), overlay: true, blocks_input: true })
+    v.stack("page-setup", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Panel(.ClosePage))
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(0.0, 80.0) }) { mut v =>
+            let card = v.style(ui.Style { bg: .Some(k.chrome), border: .Some(k.border), border_w: 1.0, radius: 12.0, overlay: true })
+            v.col("card", ui.Box { w: .Fixed(520.0), h: .Hug, style: card, pad: ui.Insets.all(20.0) }) { mut v => page_card(s, mut v) }
+        }
+    }
+}

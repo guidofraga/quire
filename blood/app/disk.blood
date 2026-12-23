@@ -112,6 +112,7 @@ fn disk_bar(s: State, mut v: ui.View<Msg>, p: Palette) {
     let bar = v.style(ui.Style { bg: .Some(rgb(0xfff4d6)) })
     let ink = rgb(0x4a3a05)
     let lang = s.dlg.lang
+    // a save conflict is asked about by the dialogs
     if s.recovered.len() > 0 {
         v.row("recover", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: bar, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
             let name = if s.recovered_path == "" { "an unsaved document" } else { std.path.file_name(s.recovered_path) ?? s.recovered_path.clone() }

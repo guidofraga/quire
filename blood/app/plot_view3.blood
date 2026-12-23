@@ -127,7 +127,7 @@ fn draw_3d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
     v.tris(tris.view_of())
     let i: u64 = 0
     let ink = text_style(mut v, ui.Color.from_rgb(0x52514e, 1.0), 10.0)
-    let title_ink = text_style(mut v, ui.Color.from_rgb(0x52514e, 1.0), 11.0)
+    let letters: Vec<ui.engine.TriInst> = []
     if p.axes {
         // tick numbers are placed first, then each title beyond them
         let taken: Vec<Lab> = []
@@ -163,11 +163,12 @@ fn draw_3d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
                 let further = outward_by(mid, view, 30.0 + k.to_f64() * 5.0, 26.0 + k.to_f64() * 5.0)
                 at = lab_at(title, 11.0, further.x, further.y + 4.0, wide, high)
             }
-            label(mut v, i, title, at.x.to_f32(), at.y.to_f32(), 1u8, 11.0, title_ink)
+            slanted(mut letters, title, at.x.to_f32(), at.y.to_f32(), 11.0, ui.Color.from_rgb(0x52514e, 1.0))
             taken.push(at)
             i += 1
         }
     }
+    v.tris(letters.view_of())
     i
 }
 

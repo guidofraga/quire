@@ -68,7 +68,11 @@ pub fn draw_editor<Msg>(mut v: ui.View<Msg>, key: str, d: quire.mathedit.Doc, si
             let x = std.f32.max(t.x, 0.75)
             // one em tall, as the original's caret, smaller in scripts
             let em = (t.asc + t.desc) / 0.92
-            line.push(Seg { x0: x, y0: t.y - 0.786 * em, cx: 0.0, cy: 0.0, x1: x, y1: t.y + 0.214 * em, width: 1.48, curve: false })
+            // in the empty unit slot after a result it is as tall as the formula, as the original's
+            let unit = at.row == d.unit && d.rows[d.unit].atoms.len() == 0
+            let from = if unit { 0.0 - asc } else { t.y - 0.786 * em }
+            let to = if unit { desc } else { t.y + 0.214 * em }
+            line.push(Seg { x0: x, y0: from, cx: 0.0, cy: 0.0, x1: x, y1: to, width: 1.48, curve: false })
             v.canvas_static("caret", ui.Size { w, h: asc + desc }) { c => paint_range(mut c, line, 0, 1, asc, inks.caret) }
         }
     }
