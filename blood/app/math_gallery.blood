@@ -75,12 +75,71 @@ pub fn formulas() -> Vec<quire.ast.Expr> {
     v
 }
 
+fn waves() -> quire.eval.plot.PlotOutcome {
+    let a = quire.eval.plot.SeriesOutcome {}
+    let b = quire.eval.plot.SeriesOutcome {}
+    let pts = quire.eval.plot.SeriesOutcome { connect: false }
+    for i in 0..=240u64 {
+        let t = i.to_f64() / 240.0 * 12.0
+        a.xs.push(t)
+        a.ys.push(3.0 * std.f64.sin(t))
+        b.xs.push(t)
+        // a pole, to show a gap
+        b.ys.push(if t > 5.6 && t < 6.4 { std.f64.NAN } else { 2.0 * std.f64.cos(t) + 0.2 * t })
+        if i % 20 == 0 {
+            pts.xs.push(t)
+            pts.ys.push(0.3 * t - 2.0)
+        }
+    }
+    let out = quire.eval.plot.PlotOutcome { x_unit: "s", y_unit: "m/s^2" }
+    out.series.push(a)
+    out.series.push(b)
+    out.series.push(pts)
+    out
+}
+
+fn moment() -> quire.eval.plot.PlotOutcome {
+    let a = quire.eval.plot.SeriesOutcome {}
+    for i in 0..=240u64 {
+        let t = i.to_f64() / 240.0 * 7.0
+        a.xs.push(t)
+        a.ys.push(12.0 * t * (7.0 - t) / 2.0)
+    }
+    let out = quire.eval.plot.PlotOutcome { x_unit: "m", y_unit: "kN*m" }
+    out.series.push(a)
+    out
+}
+
+fn surface() -> quire.eval.plot.PlotOutcome {
+    let a = quire.eval.plot.SeriesOutcome { cols: 31 }
+    for j in 0..31u64 {
+        for i in 0..31u64 {
+            let x = i.to_f64() / 30.0 * 6.0 - 3.0
+            let y = j.to_f64() / 30.0 * 6.0 - 3.0
+            a.xs.push(x)
+            a.ys.push(y)
+            a.zs.push(std.f64.sin(x) * std.f64.cos(y))
+        }
+    }
+    let out = quire.eval.plot.PlotOutcome { three: true, x_unit: "m", y_unit: "m" }
+    out.series.push(a)
+    out
+}
+
+fn series_names() -> Vec<str> {
+    let v: Vec<str> = []
+    v.push("3·sin(t)")
+    v.push("b(t)")
+    v.push("measured")
+    v
+}
+
 fn draw(es: Vec<quire.ast.Expr>, mut v: ui.View<Msg0>) {
     let ink = ui.Color.from_rgb(0x15171f, 1.0)
     let page = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)) })
-    let g = v.open_row("page", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, gap: 24.0, style: page, pad: ui.Insets.all(20.0) })
+    let g = v.open_row("page", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, gap: 14.0, style: page, pad: ui.Insets.all(20.0) })
     for col in 0..2u64 {
-        let c = v.open_col_ix(col, ui.Box { w: ui.Sizing.Fixed { pt: 440.0 }, gap: 14.0 })
+        let c = v.open_col_ix(col, ui.Box { w: ui.Sizing.Fixed { pt: 400.0 }, gap: 14.0 })
         for i in col * 10..std.num.min<u64>(col * 10 + 10, es.len()) {
             let k = v.open_row_ix(i, ui.Box { w: ui.Sizing.Hug, h: ui.Sizing.Hug })
             quire.app.math_view.draw(mut v, "f", es[i], 18.0, ink)
@@ -88,9 +147,15 @@ fn draw(es: Vec<quire.ast.Expr>, mut v: ui.View<Msg0>) {
         }
         v.end(move c)
     }
+    let theme = quire.app.plot_view.Theme.light()
+    let c = v.open_col("plots", ui.Box { w: ui.Sizing.Fixed { pt: 460.0 }, gap: 10.0 })
+    quire.app.plot_view.draw_labelled(mut v, "p1", waves(), 460.0, 260.0, theme, quire.app.plot_view.Labels { series: series_names(), x: "t", y: "a" })
+    quire.app.plot_view.draw_labelled(mut v, "p2", moment(), 460.0, 190.0, theme, quire.app.plot_view.Labels { x: "x", y: "M" })
+    quire.app.plot_view.draw(mut v, "p3", surface(), 460.0, 290.0, theme)
+    v.end(move c)
     v.end(move g)
 }
 
 fn update(mut _es: Vec<quire.ast.Expr>, move _m: Msg0, move cmds: ui.Cmds<Msg0>) -> ui.Cmds<Msg0> { move cmds }
 
-pub fn main() -> u8 needs { ui.WindowHost } { quire.app.math_view.run("math gallery", 940.0, 760.0, formulas(), { s, v => draw(s, mut v) }, { s, move m, move c => update(mut s, move m, move c) }) }
+pub fn main() -> u8 needs { ui.WindowHost } { quire.app.math_view.run("math gallery", 1340.0, 790.0, formulas(), { s, v => draw(s, mut v) }, { s, move m, move c => update(mut s, move m, move c) }) }

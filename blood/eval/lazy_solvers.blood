@@ -160,9 +160,10 @@ priv fn add_row(mut table: Table, ode: Ode, t: f64, y: Vec<f64>) {
     table.rows += 1
 }
 
-priv fn table_value(move table: Table, ode: Ode) -> quire.eval.Value {
-    let rows = table.rows
-    quire.eval.Value.Matrix(quire.eval.Matrix { rows, cols: ode.dims.len() + 1, data: table.data.clone() })
+priv fn table_value(mut table: Table, ode: Ode) -> quire.eval.Value {
+    let data: Vec<quire.eval.Value> = []
+    std.mem.swap(mut data, mut table.data)
+    quire.eval.Value.Matrix(quire.eval.Matrix { rows: table.rows, cols: ode.dims.len() + 1, data })
 }
 
 /// `y + f·k`
@@ -191,7 +192,7 @@ priv fn rkfixed(env: quire.eval.Env, mut it: quire.eval.Interp, args: Vec<quire.
         let next = if i + 1 == n { ode.t1 } else { t0 + (i + 1).to_f64() * h }
         add_row(mut table, ode, next, y)
     }
-    table_value(move table, ode)
+    table_value(mut table, ode)
 }
 
 /// The Dormand–Prince coefficients of stage `s` (0..6).
@@ -279,7 +280,7 @@ priv fn rkadapt(env: quire.eval.Env, mut it: quire.eval.Interp, args: Vec<quire.
         }
         add_row(mut table, ode, target, y)
     }
-    table_value(move table, ode)
+    table_value(mut table, ode)
 }
 
 // ---- least squares on basis functions ----

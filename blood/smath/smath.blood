@@ -16,5 +16,5 @@ pub struct Imported { document_json: str, results: Vec<quire.doc.Entry> = [], wa
 /// `meta.source.file`. FROZEN signature.
 pub fn convert(xml: str, file_name: str) -> Imported fails { SmathError } {
     let d = dom_parse(xml)?
-    convert_dom(d, file_name)?
+    convert_dom(d, file_name)
 }
