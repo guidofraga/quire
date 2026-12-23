@@ -37,6 +37,8 @@ pub struct Item {
     page_y: f64 = 0.0
     w: f64 = 0.0
     h: f64 = 0.0
+    /// What the page view sets under it (a figure's caption), for pagination.
+    below: f64 = 0.0
     source: str = ""
     note: str = ""
     shown: str = ""
@@ -65,6 +67,8 @@ pub struct Item {
     result: Option<quire.ast.Expr> = .None
     units: Vec<str> = []
     constants: Vec<str> = []
+    /// Unit fractions are stacked (the setting "units on one line" is off).
+    stacked: bool = false
     /// The name this definition gives a new meaning to (`V` hides the volt): dotted underline.
     marked: str = ""
     /// A check written as a comparison: ✓ or ✗ stands where `= 1` would.
@@ -89,6 +93,14 @@ pub struct State {
     armed: str = ""
     /// A headless picture: the recent files are neither read nor written.
     private_run: bool = false
+    /// Use the system's file dialogs (never in a scripted or picture run).
+    portal_on: bool = false
+    /// The dialog wanted or open: its command id, and the service's id once asked.
+    portal_kind: str = ""
+    portal_id: u64 = 0
+    portal_ticking: bool = false
+    /// The path of the document the dialog was asked for.
+    portal_doc: str = ""
     /// What each plot shows besides what the document says (turned, zoomed, playing).
     plot_views: Vec<PlotState> = []
     /// The open file as last seen on disk (`quire.service.files.file_stamp`).
@@ -112,6 +124,8 @@ pub struct State {
     canvas: bool = false
     /// Math size in px: 14 with the current typography, 16 without (the free canvas's).
     math_size: f32 = 14.0
+    /// The document uses the typeset styles (`styles.typography` 2).
+    typeset: bool = false
     /// The region being dragged and where it was.
     drag: Option<(str, f64, f64)> = Option.None
     geom: PageGeom = PageGeom {}
@@ -130,6 +144,9 @@ pub struct State {
     act: Act = Act {}
     /// Several regions selected at once (selection.blood), where a group drag began, and the
     /// rubber band while it is dragged.
+    /// The characters selected in the line of text being typed, as (line, from byte, to byte);
+    /// the text editor keeps it.
+    text_sel: Option<(u64, u64, u64)> = .None
     group: Vec<str> = []
     group_origin: Vec<(str, f64, f64)> = []
     band: Option<(f64, f64, f64, f64)> = .None
@@ -860,6 +877,7 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         }
         it.w = if size_w > 0.0 { size_w } else { 320.0 }
         it.h = if size_h > 0.0 { size_h } else { 190.0 }
+        if r.json.get_view("caption") is .Some(_) { it.below = 23.6 }
     } else {
         it.w = room
         it.h = 24.0
@@ -885,27 +903,68 @@ fn reading_order(a: Item, b: Item) -> Ordering {
 
 /// Places items on sheets. One that would lie over an earlier one is pushed below it, and one that
 /// would cross a break starts on the next sheet, with all after it.
-fn paginate(mut items: Vec<Item>, g: PageGeom) -> u64 {
+fn paginate(mut items: Vec<Item>, g: PageGeom, breaks: bool) -> u64 {
     let room = std.f64.max(g.h - g.top - g.bottom, 100.0)
     let flow: Vec<f64> = []
     let shift = 0.0
     let pages: u64 = 1
+    // after a page break everything starts on the next page at the earliest
+    let break_to: u64 = 0
     for i in 0..items.len() {
         let y = items[i].y + shift
         let page = (y / room).to_u64()
+        if page < break_to {
+            shift += break_to.to_f64() * room - y
+            y = break_to.to_f64() * room
+            page = break_to
+        }
         let inside = y - page.to_f64() * room
-        if inside + items[i].h > room && items[i].h <= room {
+        let brk = breaks && items[i].kind == "pagebreak"
+        let h = items[i].h + items[i].below
+        if !brk && inside > 0.0 && inside + h > room && h <= room {
             shift += room - inside
             y += room - inside
             page += 1
             inside = 0.0
         }
+        // a heading is kept with what follows: it moves to the top of this page too
+        if !brk && i > 0 && page > 0 && is_heading(items[i - 1]) && (flow[i - 1] / room).to_u64() == page - 1 && flow[i - 1] > (page - 1).to_f64() * room {
+            let gap = items[i].y - items[i - 1].y
+            if gap >= 0.0 && gap + h <= room {
+                shift = page.to_f64() * room - items[i - 1].y
+                flow[i - 1] = page.to_f64() * room
+                items[i - 1].page_y = page.to_f64() * (g.h + SHEET_GAP) + g.top
+                y = items[i].y + shift
+                inside = y - page.to_f64() * room
+            }
+        }
         flow.push(y)
         items[i].page_y = page.to_f64() * (g.h + SHEET_GAP) + g.top + inside
-        let last = ((y + items[i].h) / room).to_u64() + 1
+        if brk {
+            break_to = page + 1
+            shift = std.f64.max(shift, break_to.to_f64() * room - (items[i].y + items[i].h))
+        }
+        let last = ((y + h) / room).to_u64() + 1
         if last > pages { pages = last }
     }
     pages
+}
+
+/// A text region that opens with `#` to `######`, after its optional style line.
+fn is_heading(it: Item) -> bool {
+    if it.kind != "text" { return false }
+    let first = true
+    let styled = it.source.starts_with("{")
+    for line in it.source.split("\n") {
+        if first && styled {
+            first = false
+            continue
+        }
+        let n = 0u64
+        while n < line.len() && line.byte(n) == '#' { n += 1 }
+        return n >= 1 && n <= 6 && n < line.len() && line.byte(n) == ' '
+    }
+    false
 }
 
 /// Evaluates the document and rebuilds what the page shows.
@@ -917,6 +976,7 @@ pub fn State.refresh(mut s: State) {
     // app/src/typography.ts: points from the style, else the body size of typeset documents,
     // else 10; older typography draws 1.2 times larger.
     let doc_pt = style_size(s.doc, "math") ?? (if typography >= 2.0 { style_size(s.doc, "body") ?? 10.5 } else { 10.0 })
+    s.typeset = typography >= 2.0
     let css = if typography >= 2.0 { 96.0 / 72.0 } else { 96.0 / 72.0 * 1.2 }
     s.math_size = (doc_pt * css).to_f32()
     let view = if s.doc.json.get_view("page") is .Some(page) { member_str(page.to_owned(), "view") } else { "" }
@@ -949,10 +1009,6 @@ pub fn State.refresh(mut s: State) {
                 items[i].units = o.units.clone()
             } else if o.id.starts_with("${items[i].id}:c") {
                 items[i].cells.push([quire.eval.sheet.CellOutcome { verdict: o.check.clone() }])
-                if o.check is .Some(ok) {
-                    s.checks += 1
-                    if !ok { s.failing += 1 }
-                }
             }
         }
         for i in 0..items.len() {
@@ -982,7 +1038,8 @@ pub fn State.refresh(mut s: State) {
                 }
                 for name in o.names_read_as_units { items[i].units.push(name.clone()) }
                 items[i].constants = o.constants.clone()
-                if o.defines is .Some(n) && o.plot is .None && quire.service.redefines(n, false, quire.units.Registry.new()) is .Some(r) { items[i].marked = r.name.clone() }
+                items[i].stacked = !dlg_on(s, "flatUnits")
+                if dlg_on(s, "nameNotes") && o.defines is .Some(n) && o.plot is .None && quire.service.redefines(n, false, quire.units.Registry.new()) is .Some(r) { items[i].marked = r.name.clone() }
                 items[i].comparison = o.check.is_some() && is_comparison(view.input)
                 if utilisation_shown(s.doc) && o.utilisation is .Some(u) { items[i].used = percent(u) }
                 if o.check is .Some(ok) {
@@ -1018,7 +1075,7 @@ pub fn State.refresh(mut s: State) {
             items[i].h = quire.app.summary_view.measure(items[i].id, items[i].w, s.text)
         }
     }
-    s.pages = paginate(mut items, s.geom)
+    s.pages = paginate(mut items, s.geom, !s.canvas)
     if s.pages_wanted > s.pages { s.pages = s.pages_wanted }
     for it in items { s.text.set_page(it.id, (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
     align_notes(mut items)
@@ -1201,7 +1258,7 @@ pub fn percent(u: f64) -> str {
 }
 
 pub fn names_of(item: Item) -> quire.app.math_view.Names {
-    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone(), flat_units: true, marked: item.marked.clone() }
+    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone(), flat_units: !item.stacked, marked: item.marked.clone() }
 }
 
 /// How far the formula and its result reach above and below the shared baseline, at `size`.
@@ -1366,7 +1423,7 @@ pub fn State.show(mut s: State, name: str) {
         s.menu = name.clone()
     }
     if name == "palette" { s.palette = true }
-    if name == "help" || name == "templates" || name == "settings" || name == "docprops" || name == "share" || name == "browse" || name == "page" {
+    if name == "help" || name == "templates" || name == "settings" || name == "docprops" || name == "page" || name == "share" || name == "browse" {
         show_dialog(mut s, name)
     }
     if name == "blank" || name == "blank-typing" { s.show_document(empty_document(), "") }

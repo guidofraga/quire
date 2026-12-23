@@ -15,12 +15,40 @@ pub fn dlg_pref(s: State, key: str) -> std.json.Value {
 
 fn dlg_pref_text(s: State, key: str) -> str { shown_value(dlg_pref(s, key)) }
 
+/// A switch of the settings.
+pub fn dlg_on(s: State, key: str) -> bool { is_on(dlg_pref(s, key)) }
+
+/// `.canvas-pattern`: dots, grid, lines or plain.
+pub fn dlg_pattern(s: State) -> str { dlg_pref_text(s, "canvasPattern") }
+
+/// The document of File ▸ New: blank, with the stored defaults (settings.ts `withDefaults`).
+pub fn dlg_blank(s: State) -> Option<quire.doc.Document> {
+    parse_document(dlg_with_defaults(s, json_of(template_json(0))).encode())
+}
+
+/// What the window shows when started with no file (App.tsx: `onLaunch`).
+pub fn dlg_launch(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    if s.private_run { return }
+    let what = dlg_pref_text(s, "onLaunch")
+    if what == "last" && s.recent.len() > 0 {
+        let path = s.recent[0].clone()
+        s.open(path)
+        if s.path != "" { return }
+    }
+    if what == "last" || what == "blank" {
+        if dlg_blank(s) is .Some(d) { s.show_document(d.clone(), "") }
+    }
+}
+
 /// Takes a preference into the running window.
-fn dlg_apply_pref(mut s: State, key: str) {
+fn dlg_apply_pref(mut s: State, key: str) needs { std.sys.Env, std.sys.Fs } {
     let value = dlg_pref_text(s, key)
-    if key == "theme" { s.dark = value == "dark" }
+    // these are drawn into the lines when the document is worked out
+    if key == "flatUnits" || key == "nameNotes" { s.refresh() }
+    // "system" leaves the window as it is: the toolkit cannot ask the system's theme
+    if key == "theme" && value != "system" { s.dark = value == "dark" }
     if key == "uiLang" {
-        let lang = if value == "pt-BR" { quire.i18n.Lang.PtBr } else if value == "es" { quire.i18n.Lang.Es } else { quire.i18n.Lang.En }
+        let lang = if value == "pt-BR" { quire.i18n.Lang.PtBr } else if value == "es" { quire.i18n.Lang.Es } else if value == "en" { quire.i18n.Lang.En } else { load_language() }
         s.dlg.lang = lang
         s.panel.lang = lang
     }
