@@ -121,6 +121,7 @@ pub struct State {
     stamp: Option<str> = Option.None
     /// Pictures put in the document and not saved yet.
     staged: quire.service.files.Staged = quire.service.files.Staged.new()
+    pictures: Pictures = Pictures {}
     /// The path a save found changed by someone else; the disk bar asks what to do.
     conflict: str = ""
     confirm_load: bool = false
@@ -1609,6 +1610,7 @@ pub fn State.show(mut s: State, name: str) {
         s.start_line(380.76, 110.4)
         s.type_line(0, "M := q*L^2/8 =")
     }
+    show_keys(mut s, name)
     show_panel(mut s, name)
 }
 
