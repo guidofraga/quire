@@ -18,6 +18,13 @@ UNIT = (1070, 207)
 DECIMALS = (1200, 207)
 EXCLUDE = (1013, 285)
 PAGE = (300, 700)
+SWATCH = (1200, 237)
+MORE = (100, 184)
+RENAME = (123, 220)
+MORE_AFTER = (100, 184)
+MOVE_LOADS = (50, 270)
+MORE_MOVED = (100, 160)
+TRASH = (60, 260)
 
 
 def fill(s, at, text):
@@ -50,6 +57,8 @@ def panel_inspector(s):
     check(r.get("display", {}).get("decimals") == 3, "decimals: %r" % r)
     check(r.get("disabled") is True, "disabled: %r" % r)
     s.click(*PAGE)
+    # the click on empty page puts the typing cursor there
+    s.key("Escape")
     seen = 0
     for gone in ("disabled", "decimals", "unit", "note"):
         s.key("z", ctrl=True)
@@ -92,6 +101,13 @@ def panel_select_closes(s):
     check(s.pixels() == before, "the list stayed open after a click elsewhere")
 
 
+def pixels_in(s, x, y, w, h):
+    return s.d.screen().root.get_image(x, y, w, h, drive.X.ZPixmap, 0xffffffff).data
+
+
+drive.Session.pixels_in = pixels_in
+
+
 def text(i, t, y):
     return {"id": "t%d" % i, "kind": "text", "at": [0, y], "text": t}
 
@@ -102,10 +118,10 @@ def panel_outline(s):
     p = s.write_doc("o.quire", [text(0, "## Alpha", 40), text(1, "## Omega", 1500)])
     s.start(p, "--show", "sidebar-outline")
     s.shot("open")
-    before = s.pixels()
-    s.click(100, 120)
+    blank_area = s.pixels_in(290, 104, 90, 22)
+    s.click(100, 119)
     s.shot("jumped")
-    check(s.pixels() != before, "nothing moved")
+    check(s.pixels_in(290, 104, 90, 22) != blank_area, "the page did not move")
 
 
 @scenario
@@ -162,6 +178,68 @@ def panel_notebook(s):
     s.click(100, 90)
     s.type("zebra")
     s.shot("search")
+
+
+@scenario
+def panel_notebook_files(s):
+    """The open note renamed, moved into a section and sent to a Trash of its own."""
+    book = notebook(s)
+    os.makedirs(os.path.join(book, "Loads"))
+    s.start(book)
+    s.shot("open")
+    s.click(100, 184)
+    s.click(*MORE)
+    s.shot("menu")
+    fill(s, RENAME, "Gamma")
+    s.shot("renamed")
+    check(os.path.exists(book + "/Gamma.quire"), "not renamed: %r" % sorted(os.listdir(book)))
+    s.click(*MORE_AFTER)
+    s.shot("menu2")
+    s.click(*MOVE_LOADS)
+    s.shot("moved")
+    check(os.path.exists(book + "/Loads/Gamma.quire"), "not moved: %r" % sorted(os.listdir(book + "/Loads")))
+    s.click(*MORE_MOVED)
+    s.shot("menu3")
+    s.click(*TRASH)
+    s.shot("trashed")
+    check(not os.path.exists(book + "/Loads/Gamma.quire"), "still there")
+    trash = os.path.join(s.tmp, "data", "Trash", "files")
+    check(os.path.isdir(trash) and os.listdir(trash), "nothing in the Trash")
+
+
+@scenario
+def panel_page_setup(s):
+    """Page setup: the paper and a header text, saved."""
+    p = s.write_doc("page.quire", [math(0, "a := 2", 40, 60)])
+    s.start(p, "--show", "inspector-document")
+    s.click(1040, 326)
+    s.shot("open")
+    s.click(640, 157)
+    s.shot("list")
+    s.click(640, 260)
+    s.shot("letter")
+    fill(s, (456, 257), "15")
+    fill(s, (476, 307), "Acme")
+    s.shot("filled")
+    s.click(416, 389)
+    page = saved(s, p).get("page", {})
+    check(page.get("paper") == "Letter", "paper: %r" % page)
+    check(page.get("margins", {}).get("top") == "15mm", "margin: %r" % page)
+    check(page.get("header", {}).get("left") == "Acme", "header: %r" % page)
+
+
+@scenario
+def panel_colour(s):
+    """A series takes a colour picked from the swatch."""
+    p = s.write_doc("c.quire", [{"id": "p", "kind": "plot2d", "at": [40, 60], "series": [{"y": "x", "x": "x", "range": "0..1"}]}])
+    s.start(p, "--show", "inspector-plot2d")
+    s.shot("open")
+    s.click(*SWATCH)
+    s.shot("colours")
+    s.click(1176, 266)
+    s.shot("orange")
+    series = saved(s, p)["regions"][0]["series"][0]
+    check(series.get("style", {}).get("color") == "#d9622b", "colour: %r" % series)
 
 
 if __name__ == "__main__":

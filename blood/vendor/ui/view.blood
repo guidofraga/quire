@@ -1419,12 +1419,22 @@ pub fn View.button_box<Msg>(mut v: ui.View<Msg>, key: str, label: str, w: ui.Siz
 /// Calling `on_click` again on the same node replaces its message in place. No-op when no node
 /// has been declared in the current `View.scope`, on a `Scroll` container, or on a text-field
 /// `Button` (which owns a field binding rather than a press message).
-/// Index of the last node declared in the current `View.scope`, or `.None` when none exists yet.
+/// The node a modifier such as `on_click` belongs to: the last node declared directly in the open
+/// container (after a closed `row`/`col`, that container and not its last child), or the open
+/// container itself when nothing is declared in it yet. `.None` when the current `View.scope` has
+/// no node.
 @inline(always)
 @budget(max_heap_allocs: 0)
 fn last_scoped_node<Msg>(v: ui.View<Msg>) -> Option<u32> {
     let n = v.decl.len()
-    if n <= v.msg_floor { .None } else { .Some((n - 1u64).to_u32()) }
+    if n <= v.msg_floor { return .None }
+    let depth = v.open.len()
+    let open = if depth > 0 { v.open[depth - 1] } else { ui.NO_NODE }
+    let cur = (n - 1u64).to_u32()
+    while cur != open && v.decl.parent[cur.to_u64()] != open && v.decl.parent[cur.to_u64()] != ui.NO_NODE {
+        cur = v.decl.parent[cur.to_u64()]
+    }
+    if cur.to_u64() < v.msg_floor { .None } else { .Some(cur) }
 }
 
 pub fn View.on_click<Msg>(mut v: ui.View<Msg>, move msg: Msg) {

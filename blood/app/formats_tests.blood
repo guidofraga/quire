@@ -1,0 +1,16 @@
+namespace quire.app
+
+priv fn fmt_on(line: str, from: u64, to: u64, what: str) -> str { toggle_format(line, from, to, what).0.clone() }
+
+test "a format goes on the selected words only, and comes off again" {
+    assert fmt_on("one two three", 4, 7, "bold") == "one *two* three"
+    let r = toggle_format("one two three", 4, 8, "italic")
+    assert r.0 == "one _two_ three"
+    assert fmt_on(r.0, r.1, r.2, "italic") == "one two three"
+    assert fmt_on("one *two* three", 4, 9, "bold") == "one two three"
+    assert fmt_on("abcdef", 2, 4, "bold") == "ab{*cd*}ef"
+    assert fmt_on("ab{*cd*}ef", 4, 6, "bold") == "abcdef"
+    assert fmt_on("a word", 2, 6, "underline") == "a [word]{.underline}"
+    assert fmt_on("a word", 2, 6, "link:x.org") == "a [word](x.org)"
+    assert fmt_on("ab", 1, 1, "code") == "a``b"
+}

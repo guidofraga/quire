@@ -64,7 +64,8 @@ class Session:
         env = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH", "LANG") if k in os.environ}
         env.update(DISPLAY=self.display, HOME=t + "/home", XDG_CONFIG_HOME=t + "/config",
                    XDG_DATA_HOME=t + "/data", XDG_CACHE_HOME=t + "/cache",
-                   XDG_STATE_HOME=t + "/state", XDG_RUNTIME_DIR=t + "/run")
+                   XDG_STATE_HOME=t + "/state", XDG_RUNTIME_DIR=t + "/run",
+                   UI_NO_PORTAL="1")  # never a system dialog (e2e/portal.py tests those)
         return env
 
     def start(self, *args):
@@ -228,6 +229,34 @@ class Session:
     def path(self, name):
         return os.path.join(self.tmp, "docs", name)
 
+    def blobs(self, top=45):
+        """Boxes of near-black ink below the toolbar, top to bottom: where the lines of a document
+        are drawn, whatever the layout. Returns (x, y) centres."""
+        g = self.win.get_geometry()
+        w, h = min(g.width, 1600), min(g.height, 1000)
+        data = self.pixels()
+        rows = {}
+        for y in range(top, h):
+            line = data[y * w * 4:(y + 1) * w * 4]
+            xs = [x for x in range(0, w) if line[4 * x] < 110 and line[4 * x + 1] < 110 and line[4 * x + 2] < 110]
+            if xs:
+                rows[y] = (xs[0], xs[-1])
+        out, band = [], []
+        for y in sorted(rows):
+            if band and y - band[-1] > 9:
+                out.append(band)
+                band = []
+            band.append(y)
+        if band:
+            out.append(band)
+        return [((min(rows[y][0] for y in b) + max(rows[y][1] for y in b)) // 2, (b[0] + b[-1]) // 2)
+                for b in out if len(b) > 3]
+
+    def region_at(self, index, count=3):
+        found = self.blobs()
+        check(len(found) == count, "expected %d lines of ink, found %r" % (count, found))
+        return found[index]
+
     def write_doc(self, name, regions, title="t"):
         p = self.path(name)
         os.makedirs(p, exist_ok=True)
@@ -265,8 +294,10 @@ def scenario(f):
 # Positions in the 1280x820 window, from the screens as built.
 BLANK = (447, 276)
 MATH = (403, 20)
-OUTSIDE = (600, 700)
-CELL_A1 = (410, 182)
+OUTSIDE = (900, 700)
+CELL_A1 = (135, 125)
+SAVE_NAME = (330, 68)
+PALETTE_FIELD = (600, 125)
 MENUS = {"file": (72, 20), "insert": (560, 20), "share": (1096, 20), "zoom": (1202, 20), "help": (1256, 20)}
 
 
@@ -287,10 +318,11 @@ def add_math(s, text):
     s.key("Return")
 
 
-def save_as(s, path, click=True):
+def save_as(s, path, click=False):
     s.key("s", ctrl=True, shift=True)
+    s.shot("saveas")
     if click:
-        s.click(330, 68)
+        s.click(*SAVE_NAME)
     s.key("a", ctrl=True)
     s.type(path)
     s.key("Return")
@@ -397,23 +429,24 @@ def select_delete_undo(s):
     p = s.write_doc("r.quire", THREE)
     s.start(p)
     s.shot("open")
-    s.click(350, 290)
+    s.click(*s.region_at(1))
     s.shot("selected")
     s.key("Right", times=3)
     at = saved_in(s, p, "arrow keys")["regions"][1]["at"]
-    check(at != [0, 140], "the arrow keys did not move the region")
     s.click(*OUTSIDE)
-    s.click(350 + 27, 290)
+    s.key("Escape")
+    s.click(*s.region_at(1))
     s.key("Delete")
     s.shot("deleted")
     got = [r["id"] for r in saved_in(s, p, "Delete")["regions"]]
-    check(got == ["r0", "r2"], "after Del the file has %r" % got)
+    check(got == ["r0", "r2"], "after Del the file has %r (arrows left it at %r)" % (got, at))
     s.key("z", ctrl=True)
     got = sorted(r["id"] for r in saved_in(s, p, "undo")["regions"])
     check(got == ["r0", "r1", "r2"], "after undo the file has %r" % got)
     s.key("z", ctrl=True, shift=True)
     got = [r["id"] for r in saved_in(s, p, "redo")["regions"]]
     check(got == ["r0", "r2"], "after redo the file has %r" % got)
+    check(at != [0, 140], "Del, undo and redo work, but the arrow keys did not move the region")
     return "arrows moved it to %r" % at
 
 
@@ -422,7 +455,8 @@ def drag(s):
     """Dragging a region moves it, and the place is saved."""
     p = s.write_doc("d.quire", THREE)
     s.start(p)
-    s.drag(350, 290, 420, 340)
+    x, y = s.region_at(1)
+    s.drag(x, y, x + 120, y + 50)
     s.shot("dragged")
     at = saved_in(s, p, "dragging")["regions"][1]["at"]
     check(at != [0, 140], "dragging did not move the region (at %r)" % at)
@@ -450,17 +484,30 @@ def open_over_unsaved(s):
     add_math(s, "a:=2")
     s.click(*OUTSIDE)
     s.key("k", ctrl=True)
-    s.type("Open or new")
-    s.click(494, 149)
-    s.shot("welcome")
-    s.click(*BLANK)
-    s.shot("second")
-    s.click(472, 454)
-    s.shot("back")
+    s.click(*PALETTE_FIELD)
+    s.type("New Document")
+    s.shot("palette")
+    s.key("Return")
+    s.shot("asked")
+    s.key("Escape")
+    s.click(*OUTSIDE)
+    s.key("Escape")
     p = s.path("kept.quire")
     save_as(s, p)
     got = exprs(read_doc(p))
     check(got == ["a:=2"], "the edited document was replaced without a second ask: saved %r" % got)
+
+
+@scenario
+def save_as_while_editing(s):
+    """Ctrl+Shift+S in the middle of a formula: the file name goes to Save as, not the document."""
+    blank_document(s)
+    s.click(*MATH)
+    s.type("a:=2")
+    p = s.path("e.quire")
+    save_as(s, p)
+    got = exprs(read_doc(p))
+    check(got == ["a:=2"], "saved %r" % got)
 
 
 @scenario
@@ -475,8 +522,10 @@ def table_cell(s, click=True):
     p = s.write_doc("t.quire", [])
     s.start(p)
     s.key("k", ctrl=True)
-    s.type("Add table")
-    s.click(494, 149)
+    s.click(*PALETTE_FIELD)
+    s.type("table")
+    s.shot("palette")
+    s.key("Return")
     s.shot("inserted")
     if click:
         s.click(*CELL_A1)
@@ -493,13 +542,25 @@ def table_cell(s, click=True):
 
 
 @scenario
+def palette_focus(s):
+    """Ctrl+K takes what is typed without a click first."""
+    s.start(s.write_doc("p.quire", THREE))
+    s.key("k", ctrl=True)
+    opened = s.pixels()
+    s.type("table")
+    s.shot("typed")
+    check(s.pixels() != opened, "typing did not change the palette")
+
+
+@scenario
 def palette_enter(s):
     """Ctrl+K, a name, Enter runs the first command."""
     p = s.write_doc("p.quire", THREE)
     s.start(p)
     s.key("k", ctrl=True)
     s.shot("open")
-    s.type("Add table")
+    s.click(*PALETTE_FIELD)
+    s.type("table")
     s.key("Return")
     s.shot("ran")
     s.key("Escape")

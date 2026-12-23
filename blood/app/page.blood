@@ -9,35 +9,47 @@ pub fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0
 pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let ground = v.style(ui.Style { bg: .Some(if s.canvas { paper() } else { p.canvas }) })
     let g = s.geom
-    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, if s.canvas { 0.0 } else { 24.0 }) }) { mut v =>
+    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: if s.canvas { ui.Insets.all(0.0) } else { ui.Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 32.0, specified: true } } }) { mut v =>
         v.col("center", camera_box(s)) { mut v =>
         v.stack("sheet", sheet_box(s)) { mut v =>
             let white = v.style(ui.Style {
                 bg: .Some(paper()), border: .Some(rgba(0x000000, 0.12)), border_w: 0.5
                 shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.14
             })
+            // Only what can be seen is declared, with a margin: a document of thousands of
+            // regions would otherwise be laid out whole on every change.
+            let (from, to) = in_view(s, v.height().to_f64())
             if s.canvas { canvas_ground(s, mut v) }
             let sheets = if s.canvas { 0u64 } else { s.pages }
+            // The sheet keeps its full height, whatever is left out of it.
+            if sheets > 0 {
+                let all = sheets.to_f64() * (g.h + SHEET_GAP) - SHEET_GAP
+                v.rect("extent", ui.Box { w: .Fixed(1.0), h: .Fixed(px(s, all)) })
+            }
             for page in 0..sheets {
                 let top = page.to_f64() * (g.h + SHEET_GAP)
+                if top + g.h < from || top > to { continue }
                 v.col_ix(page, ui.Box { pad: inset(0.0, px(s, top)) }) { mut v =>
                     v.rect("sheet", ui.Box { w: .Fixed(px(s, g.w)), h: .Fixed(px(s, g.h)), style: white })
                     v.on_drag({ ev =>
-                        if ev.kind is .Start {
-                            let x = (ev.x - ev.rect.x).to_f64() / s.zoom - g.left
-                            let y = (ev.y - ev.rect.y).to_f64() / s.zoom - g.top + page.to_f64() * (g.h - g.top - g.bottom)
-                            .Some(Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
-                        } else { .None }
+                        let x = (ev.start_x - ev.rect.x).to_f64() / s.zoom - g.left
+                        let y = (ev.start_y - ev.rect.y).to_f64() / s.zoom - g.top + page.to_f64() * (g.h - g.top - g.bottom)
+                        paper_drag(ev, s.zoom, top, Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
                     })
                 }
                 margin_guide(s, mut v, page)
                 sheet_bands(s, mut v, page)
             }
+            if !s.canvas { new_page_button(s, mut v) }
+            trace(s, mut v)
             // the table being edited is drawn last, over its neighbours
             let top = if s.editing is .Some(ed) && ed.kind is .Cell { ed.id.clone() } else { "" }
-            for item in s.items { if item.id != top { region_view(s, mut v, item, p) } }
+            for item in s.items {
+                let seen = item.page_y + item.h >= from && item.page_y <= to
+                if item.id != top && (seen || s.is_selected(item.id) || (s.editing is .Some(ed) && ed.id == item.id)) { region_view(s, mut v, item, p) }
+            }
             for item in s.items { if item.id == top { region_view(s, mut v, item, p) } }
-            trace(s, mut v)
+            band_view(s, mut v)
             if s.items.len() == 0 { blank_hint(s, mut v) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
                 let item = s.items[i]
@@ -50,6 +62,27 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
         }
         if s.canvas { canvas_input(s, mut v) }
     }
+}
+
+/// How far past the window, in document px, regions are still declared.
+const CULL_MARGIN: f64 = 600.0
+
+/// The span of the document that is declared: what a window of height `height` shows.
+fn in_view(s: State, height: f64) -> (f64, f64) {
+    let top = if s.canvas { s.cam_y } else { s.view_top / s.zoom }
+    (top - CULL_MARGIN, top + height / s.zoom + CULL_MARGIN)
+}
+
+/// Follows the page's scroll position; true when what is declared has to move with it.
+pub fn State.follow_scroll(mut s: State, y: f64) -> bool {
+    if s.canvas || std.f64.abs(y - s.view_top) * 2.0 < CULL_MARGIN * s.zoom { return false }
+    s.view_top = y
+    true
+}
+
+/// The id of the scrolling page, as the window nests it.
+pub fn paper_id() -> ui.Id {
+    ui.key("app").child("root").child("main").child("body").child("canvas").child("paper")
 }
 
 /// The yellow mark on the name the selected formula defines.
@@ -111,7 +144,8 @@ fn margin_guide(s: State, mut v: ui.View<Msg>, page: u64) {
     let top = page.to_f64() * (g.h + SHEET_GAP) + g.top - 1.0
     let w = px(s, g.w - g.left - g.right + 2.0)
     let h = px(s, g.h - g.top - g.bottom + 2.0)
-    let dash = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.13)) })
+    // 13% of the accent over white, opaque: the renderer blends in linear light, which comes out paler
+    let dash = v.style(ui.Style { bg: .Some(rgb(0xe4ecfb)) })
     v.col_ix(1000000 + page, ui.Box { w: .Hug, pad: inset(px(s, g.left - 1.0), px(s, top)) }) { mut v =>
         v.col("guide", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
             dashes_across(mut v, "top", w, dash)
@@ -121,6 +155,34 @@ fn margin_guide(s: State, mut v: ui.View<Msg>, page: u64) {
                 dashes_down(mut v, "right", h - 2.0, dash)
             }
             dashes_across(mut v, "bottom", w, dash)
+        }
+    }
+}
+
+/// "+ New page" under the last sheet (`.new-page`).
+fn new_page_button(s: State, mut v: ui.View<Msg>) {
+    let top = s.pages.to_f64() * (s.geom.h + SHEET_GAP)
+    let grey: u32 = if s.dark { 0xb8bec7 } else { 0x5b616d }
+    let dash = v.style(ui.Style { bg: .Some(rgba(grey, 0.45)) })
+    let hit = v.style(ui.Style { bg: .Some(rgba(grey, 0.0)), hover_bg: .Some(rgba(0x2f6fdf, 0.06)), radius: 6.0 })
+    let w = px(s, s.geom.w)
+    let h = px(s, 44.0)
+    v.col_ix(2000000, ui.Box { w: .Hug, pad: inset(0.0, px(s, top)) }) { mut v =>
+        v.stack("new-page", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            v.col("hit", ui.Box { w: .Fill, h: .Fill, style: hit }) { mut _v => }
+            v.col("border", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                dashes_across(mut v, "top", w, dash)
+                v.row("sides", ui.Box { h: .Fill }) { mut v =>
+                    dashes_down(mut v, "left", h - 2.0, dash)
+                    v.rect("gap", ui.Box { w: .Fill, h: .Fixed(1.0) })
+                    dashes_down(mut v, "right", h - 2.0, dash)
+                }
+                dashes_across(mut v, "bottom", w, dash)
+            }
+            v.col("label", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                text_in(mut v, "text", quire.i18n.tv(s.dlg.lang, "canvas.newPage", []), px(s, 13.0), 0, rgb(grey))
+            }
+            v.on_drag({ ev => if ev.kind is .Start { .Some(Msg.NewPage) } else { .None } })
         }
     }
 }
@@ -141,23 +203,30 @@ fn dashes_down(mut v: ui.View<Msg>, key: str, h: f32, dash: ui.StyleId) {
 fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let editing = s.editing is .Some(ed) && ed.id == item.id
     let cell = s.editing is .Some(ed) && ed.id == item.id && ed.kind is .Cell
-    let selected = s.selected == item.id
-    let pad = inset(px(s, s.geom.left + item.x), px(s, item.page_y))
+    let selected = s.is_selected(item.id)
+    let pad = inset(px(s, s.geom.left + item.x), px(s, item.page_y) - 1.0)
     v.col("at-${item.id}", ui.Box { pad }) { mut v =>
         let frame = v.style(ui.Style {
-            radius: 3.0
+            radius: 5.0
             border: .Some(if selected && !editing { accent() } else { ui.Color.clear() })
             hover_border: .Some(rgba(0x2f6fdf, 0.25))
-            border_w: 1.5
+            border_w: 1.0
             bg: .Some(if selected && !editing { rgba(0x2f6fdf, 0.05) } else if cell { paper() } else { ui.Color.clear() })
         })
-        let inner = ui.Insets { left: 4.0, top: 2.5, right: 2.0, bottom: 1.5, specified: true }
+        let inner = ui.Insets { left: 4.0, top: 3.5, right: 2.0, bottom: 2.5, specified: true }
         let width = if item.kind == "math" && !cell || item.kind == "table" && cell { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: px(s, item.w + 6.0) } }
         v.col("box", ui.Box { w: width, style: frame, pad: inner }) { mut v =>
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))
+                v.on_input({ move e =>
+                    if e.kind is .Down { .. } && e.mods.shift { .Send(Msg.SelectAlso(item.id.clone())) } else { .Pass }
+                })
                 v.on_drag({ ev =>
-                    if ev.kind is .Start || std.f32.abs(ev.dx) + std.f32.abs(ev.dy) == 0.0 { .None }
+                    // a drag handler takes the pointer, so `on_click` only hears Enter and
+                    // assistive tools: a press released where it began is the click
+                    let still = std.f32.abs(ev.x - ev.start_x) + std.f32.abs(ev.y - ev.start_y) == 0.0
+                    if ev.kind is .End && still { .Some(Msg.Select(item.id.clone())) }
+                    else if ev.kind is .Start || std.f32.abs(ev.dx) + std.f32.abs(ev.dy) == 0.0 { .None }
                     else {
                         let done = !(ev.kind is .Move)
                         .Some(Msg.Drag { id: item.id.clone(), dx: (ev.x - ev.start_x).to_f64() / s.zoom, dy: (ev.y - ev.start_y).to_f64() / s.zoom, done })
@@ -239,7 +308,7 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
                 }
             }
         }
-        if item.note != "" { word(mut v, "note", item.note, px(s, 13.3), TEXT_FACE, page_muted(), asc, 0.96) }
+        if item.note != "" { word(mut v, "note", item.note, px(s, 13.3), if s.typeset { TEXT_FACE } else { SANS_FACE }, page_muted(), asc, if s.typeset { 0.96 } else { 1.07 }) }
     }
     if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
 }

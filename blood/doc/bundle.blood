@@ -262,9 +262,14 @@ priv fn save_as(b: quire.doc.Bundle, path: str, staged: Vec<quire.doc.single.Fil
         return warnings
     }
     let refs = referenced_assets(text)
-    // the images and other files of a .quirez live only inside it: if it has gone, a save
+    // a folder of the person's own, not a Quire document: saving would replace what it has
+    if !quire.doc.single.is_single_file(path) && quire.doc.single.is_dir(path)
+        && !quire.doc.single.exists("$path/document.json") && occupied(path) {
+        fail quire.doc.DocError { message: "$path is a folder that is not a Quire document; nothing was saved" }
+    }
+    // the images and other files live only in the document: if it has gone, a save
     // would silently leave them behind (the original does; Blood refuses).
-    if quire.doc.single.is_single_file(b.path) && !quire.doc.single.exists(b.path) {
+    if !b.path.is_empty() && !b.path.ends_with(".json") && !quire.doc.single.exists(b.path) {
         let held = path == b.path
         for r in refs { if file_named(staged, r) is .None { held = false } }
         if !held {
@@ -275,9 +280,20 @@ priv fn save_as(b: quire.doc.Bundle, path: str, staged: Vec<quire.doc.single.Fil
     if quire.doc.single.is_single_file(path) {
         save_single(b, path, text, refs, staged, prune)?
     } else {
-        save_folder(b, path, text, refs, staged, prune)?
+        save_folder(b, path, text, refs, staged, prune, mut warnings)?
     }
     warnings
+}
+
+/// Whether the folder holds anything but hidden files.
+priv fn occupied(dir: str) -> bool needs { std.sys.Fs } {
+    try {
+        let found = std.sys.Fs.list(dir)?
+        for e in found { if !e.name.starts_with(".") { return true } }
+        false
+    } catch {
+        std.sys.IoError { .. } => true,
+    }
 }
 
 /// A warning for each link in the bundle at `dir`: it is not copied.
@@ -295,7 +311,7 @@ priv fn links(dir: str, prefix: str, mut warnings: Vec<str>) needs { std.sys.Fs 
             }
         }
     } catch {
-        std.sys.IoError { .. } => (),
+        e => warnings.push("${if prefix.is_empty() { dir.clone() } else { at.clone() }} could not be read (${quire.doc.single.reason(e)}), so links in it were not listed"),
     }
 }
 
@@ -328,7 +344,7 @@ priv fn save_single(b: quire.doc.Bundle, path: str, text: str, refs: Vec<str>, s
     quire.doc.single.write_file(path, data)?
 }
 
-priv fn save_folder(b: quire.doc.Bundle, path: str, text: str, refs: Vec<str>, staged: Vec<quire.doc.single.File>, prune: bool) needs { std.sys.Fs } fails { quire.doc.DocError } {
+priv fn save_folder(b: quire.doc.Bundle, path: str, text: str, refs: Vec<str>, staged: Vec<quire.doc.single.File>, prune: bool, mut warnings: Vec<str>) needs { std.sys.Fs } fails { quire.doc.DocError } {
     quire.doc.single.make_dir(path)?
     let same = path == b.path
     let old: Vec<quire.doc.single.File> = []
@@ -383,7 +399,7 @@ priv fn save_folder(b: quire.doc.Bundle, path: str, text: str, refs: Vec<str>, s
         }
     }
     // another document's images: last of all, so a save that fails leaves that one whole
-    if prune && !same { remove_stale(path, refs) }
+    if prune && !same { remove_stale(path, refs, mut warnings) }
 }
 
 /// Write an image into the folder unless it is already there, whole. A link is replaced by a
@@ -408,7 +424,7 @@ priv fn holds(target: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
     }
 }
 
-priv fn remove_stale(dir: str, refs: Vec<str>) needs { std.sys.Fs } {
+priv fn remove_stale(dir: str, refs: Vec<str>, mut warnings: Vec<str>) needs { std.sys.Fs } {
     try {
         let found = std.sys.Fs.list("$dir/assets")?
         for e in found {
@@ -416,6 +432,9 @@ priv fn remove_stale(dir: str, refs: Vec<str>) needs { std.sys.Fs } {
             if e.kind != std.sys.FileKind.Dir { std.sys.Fs.remove("$dir/assets/${e.name}")? }
         }
     } catch {
-        std.sys.IoError { .. } => (),
+        // no assets folder: nothing to clear out
+        e => if !(e.kind is .NotFound) {
+            warnings.push("pictures left over in $dir/assets could not be removed (${quire.doc.single.reason(e)})")
+        },
     }
 }

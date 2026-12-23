@@ -40,10 +40,14 @@ pub struct MathSession {
 
 /// Padding between the editor's box and its formula.
 const MIP_LEFT: f32 = 3.0
-const MIP_TOP: f32 = 2.0
+const MIP_TOP: f32 = 3.0
 const MIP_RING: f32 = 4.0
 
-fn mip_open(text: str) -> quire.mathedit.Editor { quire.mathedit.Editor.from_text(text) }
+fn mip_open(text: str) -> quire.mathedit.Editor {
+    let e = quire.mathedit.Editor.from_text(text)
+    e.key(.End, false)
+    e
+}
 
 /// The math line being edited: (region id, text).
 fn mip_line(s: State) -> Option<(str, str)> {
@@ -85,7 +89,36 @@ fn mip_store(mut s: State, e: quire.mathedit.Editor) -> bool {
 }
 
 fn mip_names(s: State) -> quire.app.math_view.Names {
-    if s.item_index(s.math.id) is .Some(i) { names_of(s.items[i]) } else { quire.app.math_view.Names { flat_units: true } }
+    let names = if s.item_index(s.math.id) is .Some(i) { names_of(s.items[i]) } else { quire.app.math_view.Names { flat_units: true } }
+    mip_units(s, mut names)
+    names
+}
+
+/// A unit typed after a number is drawn as one at once, before the engine has read the line.
+fn mip_units(s: State, mut names: quire.app.math_view.Names) {
+    let .Some(ed) = s.editing else { return }
+    if ed.line >= ed.lines.len() { return }
+    let text = ed.lines[ed.line].clone()
+    let cs = quire.mathedit.chars_of(text)
+    let registry = quire.units.Registry.new()
+    let i: u64 = 0
+    while i < cs.len() {
+        if !quire.mathedit.is_name_start(cs[i]) { i += 1; continue }
+        let j = i
+        let word = ""
+        while j < cs.len() && quire.mathedit.is_name_cont(cs[j]) { word = "$word${cs[j]}"; j += 1 }
+        if quire.units.Registry.lookup(registry, word).is_some() && quire.mathedit.unit_position(text, i) && !mip_defined(s, word) && !names.units.contains(word) {
+            names.units.push(word)
+        }
+        i = j
+    }
+}
+
+fn mip_defined(s: State, name: str) -> bool {
+    for item in s.items {
+        if item.id != s.math.id && item.source.starts_with("$name :=") { return true }
+    }
+    false
 }
 
 fn mip_edit_state(s: State, e: quire.mathedit.Editor) -> quire.app.math_view.EditState {
@@ -201,7 +234,7 @@ fn mip_show(mut s: State, move rows: Vec<quire.app.completion.CompletionRow>, ki
 /// typed; `asked`: Ctrl+Space.
 fn mip_lists(mut s: State, typing: bool, asked: bool) {
     let .Some(e) = s.math.editor else { return }
-    let lang = quire.i18n.Lang.En
+    let lang = s.dlg.lang
     if mip_command(e.clone()) is .Some(row) {
         let typed = e.tree().row_text(row)
         let rows = if typed.is_empty() { quire.app.completion.popular_rows(lang) }
@@ -285,17 +318,31 @@ fn mip_pick(mut s: State, n: u64) {
 
 // ---------------------------------------------------------------- keys
 
-/// Ends the edit: writes the line and, when a definition changed its name, offers the rename.
-fn mip_finish(mut s: State) {
+/// A message from elsewhere (a click on the page, a button, a key of the window): the rename
+/// offer goes.
+pub fn math_elsewhere(mut s: State, own: bool) {
+    if !own { s.math.rename = .None }
+}
+
+/// After any message: an edit that has ended, however it ended, closes its lists and, when a
+/// definition changed its name, offers to rename it.
+pub fn math_settle(mut s: State) {
+    if s.math.editor.is_none() { return }
     let id = s.math.id.clone()
+    if mip_line(s) is .Some(line) && line.0 == id { return }
     let before = quire.app.completion.defined_name(s.math.stored.clone())
     let after = quire.app.completion.defined_name(s.math.written.clone())
     s.math.list = .None
-    s.commit()
     s.math.editor = .None
     if before is .Some(a) && after is .Some(b) && a.1 == b.1 && a.0 != b.0 {
         s.math.rename = quire.app.completion.offer_after(s.doc, id, a.0.clone(), b.0.clone())
     }
+}
+
+/// Ends the edit and writes the line.
+fn mip_finish(mut s: State) {
+    s.commit()
+    math_settle(mut s)
 }
 
 /// Off the formula's edge: the next region, edited when it is math.
@@ -331,7 +378,7 @@ fn mip_effect(mut s: State, mut cmds: ui.Cmds<Msg>) {
         .Command(name) => command = name.clone(),
         _ => {}
     }
-    if finish { s.next_line() }
+    if finish { s.next_line(); math_settle(mut s) }
     else if leave is .Some(forward) { mip_leave(mut s, forward) }
     else if command == "to_text" {
         let text = e.text().trim().clone()
@@ -348,9 +395,14 @@ fn mip_prose(s: State, words: str) -> bool {
     let last = ""
     let count: u64 = 0
     for w in words.split(" ") {
+        // every word starts with a letter
+        let first = quire.mathedit.chars_of(w)
+        if first.len() > 0 && !quire.mathedit.is_name_start(first[0]) { return false }
         last = w.clone()
         count += 1
     }
+    // words ending in a unit (`F kN`) stay math
+    if count > 1 && quire.units.Registry.lookup(quire.units.Registry.new(), last).is_some() { return false }
     let letters = quire.mathedit.chars_of(last)
     let need: u64 = if count == 1 { 2 } else { 3 }
     if letters.len() < need { return false }
@@ -456,7 +508,7 @@ fn mip_press_key(mut s: State, k: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
     match k {
         .Enter => {
             s.math.list = .None
-            if command { mip_finish(mut s) } else { mip_key(mut s, .Enter, false, false, mut cmds) }
+            if command { s.next_line(); math_settle(mut s) } else { mip_key(mut s, .Enter, false, false, mut cmds) }
         }
         .Escape => {
             let id = s.math.id.clone()
@@ -604,8 +656,14 @@ fn mip_point(mut s: State, px: f32, py: f32, shift: bool) {
 /// The corner of the editor's box, `MIP_RING` above and left of the region's.
 pub fn math_editor_inset(s: State, item: Item) -> ui.Insets {
     let x = ((s.geom.left + item.x) * s.zoom).to_f32() - MIP_RING
-    let y = (item.page_y * s.zoom).to_f32() - MIP_RING
+    let y = (item.page_y * s.zoom).to_f32() - MIP_RING - 1.0
     inset(std.f32.max(x, 0.0), std.f32.max(y, 0.0))
+}
+
+/// The formula's own ⌘ shortcuts; the rest (save, palette) stay the window's.
+fn mip_own(ch: u32) -> bool {
+    let own: Vec<u32> = ['z', 'Z', 'y', 'a', '.', 'g']
+    own.contains(ch)
 }
 
 /// The line being edited: the formula with its caret, its result and its error. It takes the
@@ -626,19 +684,22 @@ pub fn math_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
             if ed.preview_error != "" { text_in(mut v, "error", ed.preview_error.clone(), (11.0 * s.zoom).to_f32(), 0, page_muted()) }
         }
     }
+    let dragging = s.math.dragging
     v.on_input { move ev =>
         let x = ev.rect.x
         let y = ev.rect.y
         match ev.kind {
             .Key { key, repeat: _ } => {
                 // plain characters also arrive as text
-                if key is .Char { ch: _ } && !(ev.mods.cmd || ev.mods.ctrl) { ui.Reply.Pass }
+                if key is .Char { ch } && !((ev.mods.cmd || ev.mods.ctrl) && mip_own(ch)) { ui.Reply.Pass }
                 else if key is .Space && !ev.mods.ctrl { ui.Reply.Pass }
+                // F keys are the window's (the Linux right click is one)
+                else if key is .F { n: _ } { ui.Reply.Pass }
                 else { ui.Reply.Send(Msg.Math(.Key { key, mods: ev.mods, x, y })) }
             }
             .Text { text } => ui.Reply.Send(Msg.Math(.Text { text: text.clone(), x, y }))
-            .Down { button: _, clicks: _ } => ui.Reply.Send(Msg.Math(.Press { px: ev.x, py: ev.y, shift: ev.mods.shift, x, y }))
-            .Move => ui.Reply.Send(Msg.Math(.Drag { px: ev.x, py: ev.y }))
+            .Down { button: _, clicks: _ } => ui.Reply.Send(Msg.Math(.Press { px: ev.x - x, py: ev.y - y, shift: ev.mods.shift, x, y }))
+            .Move => if dragging { ui.Reply.Send(Msg.Math(.Drag { px: ev.x - x, py: ev.y - y })) } else { ui.Reply.Pass }
             .Up { button: _ } => ui.Reply.Send(Msg.Math(.Release))
             _ => ui.Reply.Pass
         }
@@ -650,15 +711,15 @@ pub fn math_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
 pub fn math_overlay(s: State, mut v: ui.View<Msg>) {
     let vw = v.vp().w
     let vh = v.vp().h
-    let lang = quire.i18n.Lang.En
+    let lang = s.dlg.lang
     if mip_line(s).is_some() && s.math.list is .Some(list) {
-        quire.app.completion.draw_completion(mut v, "completions", list.clone(), lang, false, vw, vh, { i => Msg.Math(.Pick(i)) }, { i => Msg.Math(.Hover(i)) })
+        quire.app.completion.draw_completion(mut v, "completions", list.clone(), lang, s.dark, vw, vh, { i => Msg.Math(.Pick(i)) }, { i => Msg.Math(.Hover(i)) })
     }
     if s.editing.is_none() && s.math.rename is .Some(o) {
         let line_box = quire.app.completion.RenameRect { x: s.math.x + MIP_RING, y: s.math.y + MIP_RING, w: 90.0, h: 22.0 }
         let (x, y, beside) = quire.app.completion.place_rename(line_box, Vec.new(), 0.0, s.zoom.to_f32())
         v.key(ui.KeyIn.Tab, ui.Mods {}, Msg.Math(.RenameAccept))
-        quire.app.completion.draw_rename(mut v, "rename", o.clone(), lang, s.dark, x, y, beside, { move t => Msg.Math(.RenameDismiss) }, Msg.Math(.RenameAccept), Msg.Math(.RenameShow))
+        quire.app.completion.draw_rename(mut v, "rename", o.clone(), lang, s.dark, x, y, beside, { move _t => Msg.Math(.RenameDismiss) }, Msg.Math(.RenameAccept), Msg.Math(.RenameShow))
     }
     if s.math.picker is .Some(p) {
         v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Math(.ResultClose))

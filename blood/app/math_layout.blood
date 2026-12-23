@@ -423,8 +423,9 @@ fn table(rows: Vec<Vec<Mbox>>, env: Env) -> Mbox {
     let ascs: Vec<f32> = []
     let descs: Vec<f32> = []
     for row in rows {
-        let asc = 0.6 * s
-        let desc = 0.0f32
+        // at least a line of text, as the original's cells
+        let asc = 0.69 * s
+        let desc = 0.06 * s
         for c in row {
             asc = std.f32.max(asc, c.asc)
             desc = std.f32.max(desc, c.desc)

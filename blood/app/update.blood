@@ -48,12 +48,16 @@ namespace quire.app
     Disk(str)
     /// Time to keep a recovery copy, unless something happened since.
     Autosave(u64)
+    /// Time to look at the open file again.
+    DiskPoll
     /// A link in a text region: "#<region id>" or a web or mail address.
     Follow(str)
     /// A region dragged this far, in document px, from where it was picked up.
     Drag { id: str, dx: f64, dy: f64, done: bool }
     /// A click on empty paper, at document coordinates.
     PageClick { x: f64, y: f64 }
+    /// + New page: a blank page after the last one, with the insertion point at its top.
+    NewPage
     /// A choice control picked its option.
     Pick { id: str, key: str }
     /// Replace one region's whole JSON: one undo step.
@@ -69,6 +73,10 @@ namespace quire.app
     MenuPick(str)
     /// The context menu of region `id` ("": of the page), where the click was.
     ContextAt(str)
+    /// Shift+click on a region.
+    SelectAlso(str)
+    /// The rubber band over the sheets.
+    Band { x0: f64, y0: f64, x1: f64, y1: f64, done: bool }
     Math(MathMsg)
 }
 
@@ -136,7 +144,7 @@ fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
     let text = std.text.join(s.recent, "\n")
     try {
         std.sys.Fs.make_dir_all(std.path.parent(file)?)?
-        std.sys.write_text(file, text)?
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(text))?
     } catch {
         // A read-only home only loses the recent list.
         std.sys.IoError { .. } => { s.message = "Could not write the recent files list" }
@@ -185,6 +193,13 @@ pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
         s.saving_as = true
         s.path_field = path.clone()
         s.message = "${path} already exists. Save again to overwrite it."
+        return false
+    }
+    // Gone or moved since it was opened: writing it anew would leave its pictures behind.
+    let gone = "recreate ${path}"
+    if path == s.path && s.stamp.is_some() && s.armed != gone && quire.service.files.file_stamp(path) is .None {
+        s.armed = gone
+        s.message = "${path} is no longer there. Save again to write it anew, without its other files."
         return false
     }
     let bundle = s.bundle_to_save(path)
@@ -300,12 +315,28 @@ fn command_msg(id: u64) -> Msg {
     }
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+const DISK_POLL_MS: i64 = 2000
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if msg is .Autosave(generation) {
         if generation == s.edits { s.keep_recovery() }
         return
     }
-    apply(mut s, move msg, mut cmds)
+    if msg is .DiskPoll {
+        disk_check(mut s)
+        cmds.after(std.time.millis(DISK_POLL_MS), .DiskPoll)
+        return
+    }
+    math_elsewhere(mut s, msg is .Math(_) | .Tick(_) | .Refocus)
+    if msg is .MenuPick(cmd) && portal_message(mut s, cmd, mut cmds) {
+        // fall through: what was chosen may have changed the document
+    } else {
+        apply(mut s, move msg, mut cmds)
+    }
+    portal_wait(mut s, mut cmds)
+    math_settle(mut s)
+    // a save or a reload answers the banner at once
+    if s.dlg.outside != "" { disk_check(mut s) }
     if s.dirty {
         s.edits += 1
         cmds.after(std.time.millis(RECOVERY_MS), .Autosave(s.edits))
@@ -314,10 +345,19 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
 }
 
-fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_)) { s.message = "" }
     match msg {
+        .SelectAlso(id) => {
+            s.select_also(id)
+            refocus(mut cmds)
+        }
+        .Band { x0, y0, x1, y1, done } => {
+            s.band_select(x0, y0, x1, y1, done)
+            if done { refocus(mut cmds) }
+        }
         .Select(id) => {
+            s.group = []
             if s.selected == id && s.editing.is_none() {
                 s.begin_edit()
                 focus_editor(s, mut cmds)
@@ -329,9 +369,10 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .Deselect => {
             s.commit()
+            s.group = []
             s.selected = ""
         }
-        .Move { dx, dy } => s.move_selected(dx, dy)
+        .Move { dx, dy } => s.move_selection(dx, dy)
         .Next(forward) => {
             let n = s.items.len()
             if n > 0 {
@@ -382,12 +423,12 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             focus_editor(s, mut cmds)
         }
         .Delete => {
-            s.delete_selected()
+            s.delete_selection()
             refocus(mut cmds)
         }
         .Duplicate => {
             s.commit()
-            s.duplicate()
+            s.duplicate_selection()
             refocus(mut cmds)
         }
         .Undo => {
@@ -401,6 +442,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Save => {
             s.commit()
             if s.path == "" {
+                if portal_request(mut s, "save") { return }
                 s.saving_as = true
                 refocus(mut cmds)
             } else {
@@ -410,6 +452,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .SaveAs => {
             s.commit()
+            if portal_request(mut s, "save") { return }
             s.saving_as = true
             s.path_field = s.path.clone()
             refocus(mut cmds)
@@ -429,7 +472,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .New(i) => {
             if !s.may_discard("new ${i}") {}
-            else if parse_document(template_json(i)) is .Some(d) {
+            else if (if i == 0 { dlg_blank(s) } else { parse_document(template_json(i)) }) is .Some(d) {
                 s.show_document(d.clone(), "")
             } else {
                 s.message = "The template could not be read"
@@ -478,20 +521,35 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             else if (std.num.parse_u64(n) ?? 99u64) <= 17 { s.set_display("decimals", n, true) }
         }
         .ToggleShow => s.toggle_show()
-        .Drag { id, dx, dy, done } => s.drag_region(id, dx, dy, done)
+        .Drag { id, dx, dy, done } => s.drag_selection(id, dx, dy, done)
         .Follow(href) => {
             if href.starts_with("#") {
                 s.commit()
                 s.selected = href[1..].clone()
+                // focusing the region scrolls it into view
+                refocus(mut cmds)
             } else {
                 s.message = "Open in a browser: ${href}"
             }
         }
+        .NewPage => {
+            let k = s.pages
+            s.pages_wanted = k + 1
+            s.refresh()
+            s.start_line(0.0, k.to_f64() * (s.geom.h - s.geom.top - s.geom.bottom))
+            refocus(mut cmds)
+        }
         .PageClick { x, y } => {
+            s.group = []
+            // an added page goes when the insertion point leaves it
+            if s.pages_wanted > 0 && y < (s.pages_wanted - 1).to_f64() * (s.geom.h - s.geom.top - s.geom.bottom) {
+                s.pages_wanted = 0
+                s.refresh()
+            }
             s.start_line(x, y)
             refocus(mut cmds)
         }
-        .Autosave(_) => {}
+        .Autosave(_) | .DiskPoll => {}
         .Disk(what) => s.disk_answer(what)
         .Pick { id, key } => {
             s.menu = ""

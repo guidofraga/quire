@@ -105,6 +105,7 @@ fn dlg_pick(s: State, mut v: ui.View<Msg>, key: str, label: str, path: str, curr
         select_box(mut v, "sel", labels.clone(), at, s.dlg.select == path, s.dark, .Dlg(.Select(path.clone()))) { i =>
             Msg.Dlg(.DocSet { path: path.clone(), value: if values[i] == unset { "" } else { json_str(values[i]).encode() } })
         }
+        dlg_room(mut v, path, s.dlg.select == path, labels.len())
     }
 }
 
@@ -126,14 +127,12 @@ fn dlg_document_fields(s: State, mut v: ui.View<Msg>) {
             authors.push(a.as_str() ?? "")
         }
         dlg_input(s, mut v, "authors", dlg_t(s, "inspector.authors"), "meta.authors", "A", authors, "")
-        hint(s, mut v, "authors-hint", dlg_t(s, "inspector.authorsHint"))
         dlg_text_field(s, mut v, "company", dlg_t(s, "inspector.company"), "meta.company", "s", "")
         let values: Vec<str> = []
         let names: Vec<str> = []
         for l in DLG_LANGS { values.push(l.0.clone()); names.push(l.1.clone()) }
         let now: str = if lang == "" { "en-US" } else { lang.clone() }
         dlg_pick(s, mut v, "lang", dlg_t(s, "inspector.language"), "meta.lang", now, values, names, "\t")
-        hint(s, mut v, "lang-hint", dlg_t(s, "inspector.languageHint"))
     }
     section(mut v, "type", dlg_t(s, "inspector.typography"), s.dark) { mut v =>
         let font = dlg_shown(s, "styles.body.font")
@@ -144,6 +143,7 @@ fn dlg_document_fields(s: State, mut v: ui.View<Msg>) {
         let at: u64 = if custom { 2 } else if font == "Quire Sans" { 1 } else { 0 }
         labelled(mut v, "font", dlg_t(s, "inspector.font"), s.dark) { mut v =>
             select_box(mut v, "sel", names.clone(), at, s.dlg.select == "font", s.dark, .Dlg(.Select("font"))) { i => Msg.Dlg(.Font(i)) }
+            dlg_room(mut v, "font", s.dlg.select == "font", names.len())
         }
         if custom {
             dlg_input(s, mut v, "family", dlg_t(s, "inspector.fontFamily"), "styles.body.font", "s",
@@ -155,22 +155,23 @@ fn dlg_document_fields(s: State, mut v: ui.View<Msg>) {
     section(mut v, "results", dlg_t(s, "inspector.results"), s.dark) { mut v =>
         let modes: Vec<str> = ["formula-result", "formula", "result", "name-result", "substituted"]
         let labels: Vec<str> = []
-        for m in modes { labels.push(display_name(s, m)) }
+        let examples: Vec<str> = ["C ≔ A·B = 400 mm²", "C ≔ A·B", "400 mm²", "C = 400 mm²", "C ≔ A·B = (20 mm)·(20 mm) = 400 mm²"]
+        for i in 0..modes.len() { labels.push("${display_name(s, modes[i])}: ${examples[i]}") }
         let mode = dlg_shown(s, "settings.display.mode")
         let now: str = if mode == "" { "formula-result" } else { mode.clone() }
         dlg_pick(s, mut v, "mode", dlg_t(s, "inspector.display"), "settings.display.mode", now, modes, labels, "formula-result")
-        hint(s, mut v, "mode-hint", dlg_t(s, "inspector.documentDisplayHint"))
         let units: str = if dlg_shown(s, "settings.display.resultUnits") == "working" { "working" } else { "si" }
         dlg_pick(s, mut v, "units", dlg_t(s, "inspector.units"), "settings.display.resultUnits", units,
             ["working", "si"], dlg_words(s, ["inspector.unitsWorking", "inspector.unitsSI"]), "si")
-        dlg_text_field(s, mut v, "dec", dlg_t(s, "inspector.decimals"), "settings.display.decimals", "n", "4")
-        dlg_text_field(s, mut v, "exp", dlg_t(s, "inspector.scientificFrom"), "settings.display.exponentialThreshold", "n", "5")
+        let g1x = v.open_row("digits", ui.Box { h: .Hug, gap: 8.0 })
+            dlg_text_field(s, mut v, "dec", dlg_t(s, "inspector.decimals"), "settings.display.decimals", "n", "4")
+            dlg_text_field(s, mut v, "exp", dlg_t(s, "inspector.scientificFrom"), "settings.display.exponentialThreshold", "n", "5")
+        v.end(move g1x)
         let notation = dlg_shown(s, "settings.display.notation")
         let n: str = if notation == "" { "auto" } else { notation.clone() }
         dlg_pick(s, mut v, "notation", dlg_t(s, "inspector.notation"), "settings.display.notation", n,
             ["auto", "engineering", "prefix"], dlg_words(s, ["inspector.notationAuto", "inspector.notationEngineering", "inspector.notationPrefix"]), "auto")
         dlg_text_field(s, mut v, "sig", dlg_t(s, "inspector.sigFigs"), "settings.display.sigFigs", "N", dlg_t(s, "inspector.off"))
-        hint(s, mut v, "sig-hint", dlg_t(s, "inspector.sigFigsHint"))
         dlg_check(s, mut v, "zeros", dlg_t(s, "inspector.trailingZeros"), is_on(dlg_doc(s, "settings.display.trailingZeros")), "settings.display.trailingZeros", "true", "")
         dlg_check(s, mut v, "group", dlg_t(s, "inspector.groupDigits"), is_on(dlg_doc(s, "settings.display.groupDigits")), "settings.display.groupDigits", "true", "")
         dlg_check(s, mut v, "util", dlg_t(s, "inspector.showUtilisation"), is_on(dlg_doc(s, "settings.checks.utilisation")), "settings.checks.utilisation", "true", "")
@@ -182,10 +183,8 @@ fn dlg_document_fields(s: State, mut v: ui.View<Msg>) {
         let headings = dlg_doc(s, "styles.numbering.headings")
         dlg_check(s, mut v, "heads", dlg_t(s, "inspector.numberHeadings"), headings.encode() != "\"\"", "styles.numbering.headings", "\"1.1\"", "\"\"")
         dlg_text_field(s, mut v, "figs", dlg_t(s, "inspector.figureCaptions"), "styles.numbering.figures", "s", "Figure {n} –")
-        hint(s, mut v, "figs-hint", dlg_t(s, "inspector.figureCaptionsHint"))
         dlg_text_field(s, mut v, "tabs", dlg_t(s, "inspector.tableCaptions"), "styles.numbering.tables", "s", "Table {n} –")
         dlg_text_field(s, mut v, "secs", dlg_t(s, "inspector.headingRefs"), "styles.numbering.sections", "s", "Section {n}")
-        hint(s, mut v, "secs-hint", dlg_t(s, "inspector.headingRefsHint"))
     }
 }
 
@@ -222,7 +221,10 @@ fn dlg_mirrored(band: std.json.Value) -> std.json.Value {
 
 fn dlg_band_image(s: State, mut v: ui.View<Msg>, key: str, path: str, even: bool) {
     // picking a new picture needs the asset importer; one already there can be placed or removed
-    if dlg_doc(s, "$path.image").is_null() { return }
+    if dlg_doc(s, "$path.image").is_null() {
+        dlg_small_button(s, mut v, "$key-add", dlg_t(s, if even { "inspector.addEvenImage" } else { "inspector.addImage" }), .MenuPick("add_header_image"))
+        return
+    }
     let values: Vec<str> = []
     let labels: Vec<str> = []
     for slot in DLG_SLOTS { values.push(slot.0.clone()); labels.push(dlg_t(s, slot.1)) }
@@ -244,16 +246,20 @@ fn dlg_band(s: State, mut v: ui.View<Msg>, which: str) {
         let even = !dlg_doc(s, "$path.even").is_null()
         dlg_check(s, mut v, "$which-odd", dlg_t(s, "inspector.oddEven"), even, "$path.even", dlg_mirrored(dlg_doc(s, path)).encode(), "")
         if even { dlg_slots(s, mut v, if top { "evenHeader" } else { "evenFooter" }, "$path.even") }
-        dlg_text_field(s, mut v, "$which-size", dlg_t(s, "inspector.sizePtShort"), "$path.size", "N", "9")
-        dlg_length(s, mut v, "$which-dist", dlg_t(s, if top { "inspector.fromTop" } else { "inspector.fromBottom" }), "$path.distance", dlg_t(s, "inspector.centred"), .None)
+        let g2x = v.open_row("$which-type", ui.Box { h: .Hug, gap: 8.0 })
+            dlg_text_field(s, mut v, "$which-size", dlg_t(s, "inspector.sizePtShort"), "$path.size", "N", "8")
+            dlg_length(s, mut v, "$which-dist", dlg_t(s, if top { "inspector.fromTop" } else { "inspector.fromBottom" }), "$path.distance", dlg_t(s, "inspector.centred"), .None)
+        v.end(move g2x)
         dlg_check(s, mut v, "$which-bold", dlg_t(s, "inspector.bold"), is_on(dlg_doc(s, "$path.bold")), "$path.bold", "true", "")
         let rule = !dlg_doc(s, "$path.rule").is_null()
         dlg_check(s, mut v, "$which-rule", dlg_t(s, if top { "inspector.ruleUnder" } else { "inspector.ruleOver" }), rule, "$path.rule", "{}", "")
         if rule {
             let width = dlg_doc(s, "$path.rule.width")
             let points: str = if width.is_null() { "" } else { number_text(std.f64.round(dlg_mm(width, 0.0) * 72.0 / 25.4 * 100.0) / 100.0) }
-            dlg_input(s, mut v, "$which-line", dlg_t(s, "inspector.linePt"), "$path.rule.width", "P", points, "0.5")
-            dlg_text_field(s, mut v, "$which-colour", dlg_t(s, "inspector.lineColour"), "$path.rule.color", "C", dlg_t(s, "inspector.asText"))
+            let g3x = v.open_row("$which-stroke", ui.Box { h: .Hug, gap: 8.0 })
+                dlg_input(s, mut v, "$which-line", dlg_t(s, "inspector.linePt"), "$path.rule.width", "P", points, "0.5")
+                dlg_text_field(s, mut v, "$which-colour", dlg_t(s, "inspector.lineColour"), "$path.rule.color", "C", dlg_t(s, "inspector.asText"))
+            v.end(move g3x)
         }
         dlg_band_image(s, mut v, "$which-image", path, false)
         if even { dlg_band_image(s, mut v, "$which-even-image", "$path.even", true) }
@@ -261,18 +267,29 @@ fn dlg_band(s: State, mut v: ui.View<Msg>, which: str) {
 }
 
 fn dlg_page_fields(s: State, mut v: ui.View<Msg>) {
+    dlg_small_button(s, mut v, "edit-bands", dlg_t(s, "setup.editHeaderFooter"), .MenuPick("edit_header"))
     section(mut v, "paper", dlg_t(s, "inspector.paper"), s.dark) { mut v =>
-        let paper = dlg_shown(s, "page.paper")
-        let now: str = if paper == "" { "A4" } else { paper.clone() }
-        let papers: Vec<str> = ["A4", "A3", "A5", "Letter", "Legal"]
-        dlg_pick(s, mut v, "size", dlg_t(s, "inspector.size"), "page.paper", now, papers, papers.clone(), "\t")
-        let turned: str = if dlg_shown(s, "page.orientation") == "landscape" { "landscape" } else { "portrait" }
-        dlg_pick(s, mut v, "turn", dlg_t(s, "inspector.orientation"), "page.orientation", turned,
-            ["portrait", "landscape"], dlg_words(s, ["inspector.portrait", "inspector.landscape"]), "portrait")
-        let sides: [str; 4] = ["top", "bottom", "left", "right"]
-        for side in sides {
-            dlg_length(s, mut v, "m-$side", dlg_t(s, "inspector.margin.$side"), "page.margins.$side", "", .Some(20.0))
-        }
+        let g4x = v.open_row("sheet", ui.Box { h: .Hug, gap: 8.0 })
+            let paper = dlg_shown(s, "page.paper")
+            let now: str = if paper == "" { "A4" } else { paper.clone() }
+            let papers: Vec<str> = ["A4", "A3", "A5", "Letter", "Legal"]
+            let g5x = v.open_col("a", ui.Box { w: .Fixed(210.0), h: .Hug })
+                dlg_pick(s, mut v, "size", dlg_t(s, "inspector.size"), "page.paper", now, papers, papers.clone(), "\t")
+            v.end(move g5x)
+            let turned: str = if dlg_shown(s, "page.orientation") == "landscape" { "landscape" } else { "portrait" }
+            let g6x = v.open_col("b", ui.Box { w: .Fixed(210.0), h: .Hug })
+                dlg_pick(s, mut v, "turn", dlg_t(s, "inspector.orientation"), "page.orientation", turned,
+                    ["portrait", "landscape"], dlg_words(s, ["inspector.portrait", "inspector.landscape"]), "portrait")
+            v.end(move g6x)
+        v.end(move g4x)
+        let g7x = v.open_row("tb", ui.Box { h: .Hug, gap: 8.0 })
+            dlg_length(s, mut v, "m-top", dlg_t(s, "inspector.margin.top"), "page.margins.top", "", .Some(20.0))
+            dlg_length(s, mut v, "m-bottom", dlg_t(s, "inspector.margin.bottom"), "page.margins.bottom", "", .Some(20.0))
+        v.end(move g7x)
+        let g8x = v.open_row("lr", ui.Box { h: .Hug, gap: 8.0 })
+            dlg_length(s, mut v, "m-left", dlg_t(s, "inspector.margin.left"), "page.margins.left", "", .Some(20.0))
+            dlg_length(s, mut v, "m-right", dlg_t(s, "inspector.margin.right"), "page.margins.right", "", .Some(20.0))
+        v.end(move g8x)
     }
     dlg_band(s, mut v, "header")
     dlg_band(s, mut v, "footer")
@@ -290,6 +307,7 @@ fn dlg_page_fields(s: State, mut v: ui.View<Msg>) {
             dlg_pick(s, mut v, "bg$i-fit", "", "$at.fit", now, ["margins", "page"], dlg_words(s, ["inspector.fitMargins", "inspector.fillPage"]), "\t")
             link_button(mut v, "bg$i-remove", dlg_t(s, "inspector.remove"), 12.0, 0, control_ink(s.dark).error, 18.0, .Dlg(.DropBackground(i)))
         }
+        dlg_small_button(s, mut v, "bg-add", dlg_t(s, "inspector.addBackground"), .MenuPick("add_background"))
     }
 }
 
@@ -322,4 +340,17 @@ fn dlg_low(text: str) -> str {
         out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
     }
     out.to_str() ?? ""
+}
+
+/// `.insp-button`: 26 high, as wide as its words.
+fn dlg_small_button(s: State, mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let k = control_ink(s.dark)
+    let wide = std.f32.ceil(v.measure_text(label, ui.Font.sized(12.5, 0))) + 20.0
+    let style = v.style(ui.Style {
+        color: .Some(k.ink), bg: .Some(dlg_tint(s.dark, false)), border: .Some(k.border), border_w: 1.0, radius: 6.0
+        pad: ui.Insets.zero(), font: ui.Font.sized(12.5, 0)
+    })
+    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 7.0 } }) { mut v =>
+        v.button_box("b", label, .Fixed(wide), .Fixed(26.0), style, move msg)
+    }
 }

@@ -1,6 +1,7 @@
 """A stand-in for org.freedesktop.portal.Desktop. The dialog's title says how to answer."""
 import json
 import sys
+from urllib.parse import quote
 
 import dbus
 import dbus.mainloop.glib
@@ -39,7 +40,11 @@ class Chooser(dbus.service.Object):
         log.write(json.dumps({"method": method, "title": str(title), "options": plain(options)},
                              ensure_ascii=False) + "\n")
         log.flush()
-        case = str(title).split("-", 1)[-1]
+        # a second argument names a file saying how to answer: the case, then the path to pick
+        case, picked = str(title).split("-", 1)[-1], "/tmp/a b/Relatório.quirez"
+        if len(sys.argv) > 2:
+            with open(sys.argv[2], encoding="utf-8") as f:
+                case, picked = f.read().split("\n")[:2]
         if case == "error":
             raise dbus.DBusException("no", name="org.freedesktop.portal.Error.Failed")
         path = "/org/freedesktop/portal/desktop/request/%s/%s" % (
@@ -57,11 +62,11 @@ class Chooser(dbus.service.Object):
             elif case == "hang":
                 pass
             else:
-                uri = "http://example.invalid/x" if case == "remote" else "file:///tmp/a%20b/Relat%C3%B3rio.quirez"
+                uri = "http://example.invalid/x" if case == "remote" else "file://" + quote(picked)
                 request.Response(0, {"uris": dbus.Array([uri], signature="s")})
             return False
 
-        GLib.timeout_add(200 if case == "late" else 30, answer)
+        GLib.timeout_add({"late": 200, "slow": 2500}.get(case, 30), answer)
         return dbus.ObjectPath(path)
 
     @dbus.service.method("org.freedesktop.portal.FileChooser", in_signature="ssa{sv}", out_signature="o",

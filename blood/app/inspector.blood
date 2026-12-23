@@ -4,7 +4,6 @@ namespace quire.app
 
 /// What the side panels keep between frames. Every field has a default.
 pub struct PanelState {
-    lang: quire.i18n.Lang = quire.i18n.Lang.En
     /// The panel field that has the keyboard (`""`: none). While set, plain keys are its own.
     focus: str = ""
     draft_field: str = ""
@@ -22,6 +21,9 @@ pub struct PanelState {
     query: str = ""
     hits: Vec<str> = []
     anchor: f32 = 0.0
+    note_menu: str = ""
+    page_open: bool = false
+    lang: quire.i18n.Lang = quire.i18n.Lang.En
     whole_word: bool = false
     /// The outline's tab: 0 headings, 1 figures, 2 checks.
     tab: u64 = 0
@@ -47,6 +49,10 @@ pub struct PanelState {
     FindClose
     SearchNotes
     Anchor(f32)
+    NoteMenu(str)
+    NoteMove { rel: str, to: str }
+    NoteTrash(str)
+    ClosePage
     FindStep(bool)
     ReplaceOne
     ReplaceAll
@@ -242,6 +248,9 @@ pub fn put_field(mut s: State, field: str, typed: str) {
         .Some(json_of(if text == "true" { "true" } else { "false" }))
     } else if text == "" {
         .None
+    } else if kind == "m" {
+        let n = try std.num.parse_f64(text)
+        if n is .Ok(x) { .Some(json_str("${number_text(x)}mm")) } else { return }
     } else if kind == "j" {
         .Some(json_of(text))
     } else if kind == "l" && value_at(json, path).is_object() {
@@ -321,12 +330,12 @@ fn remove_series(mut s: State, id: str, at: u64) {
 }
 
 /// Every panel message.
-pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     match msg {
         .Focus(field) => {
             s.commit()
             s.panel.focus = field.clone()
-            s.panel.open = ""
+            if !field.starts_with("nb|") { s.panel.open = "" }
         }
         .Draft { field, text } => {
             s.panel.draft_field = field.clone()
@@ -339,7 +348,12 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
             if s.panel.draft_field == field {
                 let text: str = s.panel.draft.clone()
                 s.panel.draft_field = ""
-                if field == "nb|path|s" {
+                if field.starts_with("ren|") {
+                    rename_note(mut s, field, text.trim())
+                } else if field == "nb|new|s" {
+                    s.panel.open = ""
+                    if text.trim() != "" { new_book(mut s, text.trim()) }
+                } else if field == "nb|path|s" {
                     s.panel.open = ""
                     if text.trim() != "" { open_book(mut s, text.trim()) }
                 } else {
@@ -360,7 +374,10 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         .AddSeries(id) => add_series(mut s, id)
         .RemoveSeries { id, at } => remove_series(mut s, id, at)
         .Dialog(what) => if what == "document" { show_dialog(mut s, "docprops") }
-            else { s.message = if what == "notebook" { "New notebook is not ported yet" } else { "Page setup is not ported yet" } }
+            else if what == "page" {
+                s.commit()
+                s.panel.page_open = true
+            } else { s.panel.open = if s.panel.open == "nb|new|s" { "" } else { "nb|new|s" } }
         .FindOpen(replace) => {
             s.commit()
             s.panel.find_open = true
@@ -369,6 +386,14 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
             cmds.focus(find_query_id())
         }
         .Anchor(y) => if s.panel.open == "" { s.panel.anchor = y }
+        .NoteMenu(rel) => s.panel.note_menu = if s.panel.note_menu == rel { "" } else { rel.clone() }
+        .NoteMove { rel, to } => move_note(mut s, rel, to)
+        .NoteTrash(rel) => trash_note(mut s, rel)
+        .ClosePage => {
+            s.panel.page_open = false
+            s.panel.open = ""
+            s.panel.focus = ""
+        }
         .SearchNotes => {
             if s.panel.book != "" {
                 s.outline = true
@@ -396,7 +421,7 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         .Reveal(id) => {
             s.commit()
             s.selected = id.clone()
-            cmds.focus(region_id(s))
+            refocus(mut cmds)
         }
         .Section(rel) => toggle_section(mut s, rel)
         .Note(rel) => open_note(mut s, rel)
@@ -691,10 +716,35 @@ fn swatch(s: State, mut v: ui.View<Msg>, id: str, i: u64) {
 
 fn swatch_box(s: State, mut v: ui.View<Msg>, id: str, i: u64) {
     let k = control_ink(s.dark)
+    let key = "colour|$id|$i"
     let box = v.style(ui.Style { bg: .Some(k.field), border: .Some(k.border), border_w: 1.0, radius: 5.0 })
     let fill = v.style(ui.Style { bg: .Some(series_colour(s, id, i)) })
-    v.col("box", ui.Box { h: .Fixed(26.0), style: box, pad: ui.Insets.xy(5.0, 4.0) }) { mut v =>
-        v.rect("fill", ui.Box { h: .Fill, style: fill })
+    v.col("picker", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+        v.stack("box", ui.Box { h: .Fixed(26.0) }) { mut v =>
+            v.rect("frame", ui.Box { h: .Fill, style: box })
+            v.col("in", ui.Box { h: .Fill, pad: ui.Insets.xy(5.0, 4.0) }) { mut v =>
+                v.rect("fill", ui.Box { h: .Fill, style: fill })
+            }
+            v.on_click(.Panel(.Choose(key.clone())))
+        }
+        if s.panel.open == key { colours(mut v, id, i) }
+    }
+}
+
+/// The colours a series may take; the file keeps `#rrggbb`.
+fn colours(mut v: ui.View<Msg>, id: str, i: u64) {
+    let codes: Vec<str> = ["#2a78d6", "#d9622b", "#1b9e77", "#9c5bd6", "#c62828", "#b8860b", "#5b616d", "#1f2328"]
+    let inks: Vec<u32> = [0x2a78d6, 0xd9622b, 0x1b9e77, 0x9c5bd6, 0xc62828, 0xb8860b, 0x5b616d, 0x1f2328]
+    for line in 0..2u64 {
+        v.row_ix(line, ui.Box { h: .Fixed(22.0), gap: 4.0 }) { mut v =>
+            for n in 0..4u64 {
+                let at = line * 4 + n
+                let style = v.style(ui.Style { bg: .Some(rgb(inks[at])), hover_bg: .Some(rgb(inks[at])), radius: 4.0, pad: ui.Insets.zero(), overlay: true })
+                v.stack_ix(n, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0) }) { mut v =>
+                    v.button_box("b", "", .Fill, .Fill, style, .Panel(.Put { field: "$id|series.$i.style.color|s", value: codes[at].clone() }))
+                }
+            }
+        }
     }
 }
 

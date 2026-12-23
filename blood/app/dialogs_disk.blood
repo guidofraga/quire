@@ -1,0 +1,118 @@
+/// A file changed on disk (app/src/DiskDialogs.tsx): the question a save asks when someone else
+/// has written the file, and the banner that says so. `State.disk_answer` acts on the answers.
+namespace quire.app
+
+/// A button at a place of its own, as wide as its words.
+fn dlg_push(s: State, mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, label: str, primary: bool, move msg: Msg) {
+    let k = control_ink(s.dark)
+    if primary {
+        let ring = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(rgb(0x1d5fd0)), border_w: 2.0, radius: 9.0 })
+        let g = dlg_at_open(mut v, "push-ring", i, x - 3.0, y - 3.0, w + 6.0, 34.0)
+            v.decorative()
+            v.rect("q", ui.Box { w: .Fixed(w + 6.0), h: .Fixed(34.0), style: ring })
+        dlg_close(mut v, move g)
+    }
+    dlg_rect(mut v, 400 + i, x, y, w, 28.0, if primary { accent() } else { dlg_tint(s.dark, false) }, if primary { accent() } else { k.border }, 6.0)
+    dlg_hit(mut v, 400 + i, x, y, w, 28.0, if primary { ui.Color.clear() } else { k.hover }, 6.0, move msg)
+    dlg_text(mut v, 400 + i, x, y + 5.0, w, 18.0, label, 13.0, 0, if primary { rgb(0xffffff) } else { k.ink }, .Center)
+}
+
+fn dlg_conflict(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let x = ((v.vp().w - 400.0) / 2.0).round()
+    let sure = s.confirm_load
+    let title = dlg_t(s, if sure { "disk.confirmTitle" } else { "disk.conflictTitle" })
+    let body = if sure { dlg_t(s, "disk.confirmText") } else { dlg_t1(s, "disk.conflictText", "name", dlg_name_of(s.conflict)) }
+    let veil = dlg_veil_open(mut v, 0.28)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Disk(if sure { "back" } else { "cancel" }))
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .Disk(if sure { "load" } else { "keep" }))
+        let lines = dlg_wrap(mut v, body, ui.Font.sized(13.0, 0), 364.0)
+        let top = 128.0 + 19.0 * dlg_f(lines.len()) + 13.0
+        let answers: Vec<(str, str)> = []
+        if sure {
+            answers.push(("back", "disk.back"))
+            answers.push(("load", "disk.confirmLoad"))
+        } else {
+            answers.push(("cancel", "app.cancel"))
+            answers.push(("copy", "disk.saveCopy"))
+            answers.push(("theirs", "disk.loadTheirs"))
+            answers.push(("keep", "disk.keepMine"))
+        }
+        // the buttons run from the right and take another line when the next does not fit
+        let widths: Vec<f32> = []
+        for a in answers { widths.push(std.f32.ceil(v.measure_text(dlg_t(s, a.1), ui.Font.sized(13.0, 0))) + 30.0) }
+        let rows: Vec<u64> = []
+        let row: u64 = 0
+        let used = 0.0f32
+        for i in 0..widths.len() {
+            if used > 0.0 && used + 8.0 + widths[i] > 358.0 { row += 1; used = 0.0 }
+            used += if used > 0.0 { widths[i] + 8.0 } else { widths[i] }
+            rows.push(row)
+        }
+        dlg_card(mut v, k, s.dark, x, 72.0, 400.0, top + dlg_f(row) * 36.0 + 46.0 - 72.0, 12.0)
+        dlg_text(mut v, 1, x + 21.0, 92.0, 370.0, 20.0, title, 14.0, ui.FACE_SEMIBOLD, k.ink, .Left)
+        for j in 0..lines.len() { dlg_text(mut v, 10 + j, x + 21.0, 119.0 + dlg_f(j) * 19.0, 362.0, 19.0, lines[j], 13.0, 0, k.muted, .Left) }
+        let right = x + 379.0
+        for i in 0..answers.len() {
+            let after = 0.0f32
+            for j in i + 1..answers.len() { if rows[j] == rows[i] { after += widths[j] + 8.0 } }
+            dlg_push(s, mut v, i, right - after - widths[i], top + dlg_f(rows[i]) * 36.0, widths[i], dlg_t(s, answers[i].1), i + 1 == answers.len(), .Disk(answers[i].0.clone()))
+        }
+    v.end(move veil)
+}
+
+/// "… changed on disk." with Reload, over the top of the page.
+fn dlg_banner(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let text = dlg_t1(s, "disk.changedBanner", "name", dlg_name_of(s.path))
+    let words = std.f32.ceil(v.measure_text(text, ui.Font.sized(13.0, 0)))
+    let button = std.f32.ceil(v.measure_text(dlg_t(s, "disk.reload"), ui.Font.sized(13.0, 0))) + 28.0
+    let w = 14.0 + words + 10.0 + button + 10.0 + 22.0 + 8.0
+    let x = ((v.vp().w - w) / 2.0).round()
+    dlg_card(mut v, k, s.dark, x, 52.0, w, 42.0, 8.0)
+    dlg_text(mut v, 500, x + 14.0, 64.0, words + 2.0, 18.0, text, 13.0, 0, k.ink, .Left)
+    dlg_push(s, mut v, 10, x + 24.0 + words, 59.0, button, dlg_t(s, "disk.reload"), false, .Dlg(.Reload))
+    dlg_hit(mut v, 500, x + w - 30.0, 63.0, 22.0, 20.0, k.hover, 5.0, .Dlg(.Dismiss))
+    dlg_text(mut v, 501, x + w - 30.0, 64.0, 22.0, 18.0, "×", 16.0, 0, k.muted, .Center)
+}
+
+/// Looks whether someone else changed the open file since it was read or saved; the banner says
+/// so. For the window to call now and then and when it is focused.
+pub fn disk_check(mut s: State) needs { std.sys.Fs } {
+    let .Some(seen) = s.stamp else { return }
+    if s.path == "" || s.conflict != "" || seen == "recovered" { return }
+    let .Some(now) = quire.service.files.file_stamp(s.path) else { return }
+    s.dlg.outside = if now != seen && now != s.dlg.dismissed { now.clone() } else { "" }
+}
+
+/// Reload from the banner: unsaved changes are asked about first.
+fn dlg_reload(mut s: State) needs { std.sys.Fs } {
+    s.dlg.outside = ""
+    if s.path == "" { return }
+    if s.dirty {
+        s.conflict = s.path.clone()
+        s.confirm_load = true
+    } else {
+        let path = s.path.clone()
+        let _ = s.read_from(path)
+    }
+}
+
+/// The file browser's own words; the catalogues have none for them.
+pub fn dlg_word(s: State, key: str) -> str {
+    let words: [(str, str, str, str); 8] = [
+        ("fileName", "File name", "Nome do arquivo", "Nombre del archivo"),
+        ("path", "Path", "Caminho", "Ruta"),
+        ("save", "Save", "Salvar", "Guardar"),
+        ("open", "Open", "Abrir", "Abrir"),
+        ("replace", "Replace", "Substituir", "Reemplazar"),
+        ("exists", "already exists. Replace it?", "já existe. Substituir?", "ya existe. ¿Reemplazarlo?"),
+        ("filter", "Folders, .quire and .quirez documents", "Pastas e documentos .quire e .quirez", "Carpetas y documentos .quire y .quirez"),
+        ("unread", "Could not read this folder", "Não foi possível ler esta pasta", "No se pudo leer esta carpeta"),
+    ]
+    for w in words {
+        if w.0 != key { continue }
+        return match s.dlg.lang { .PtBr => w.2.clone(), .Es => w.3.clone(), _ => w.1.clone() }
+    }
+    key.clone()
+}
