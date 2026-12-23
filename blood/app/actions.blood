@@ -717,7 +717,7 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
     if cmd.starts_with("ask-type:") { s.act.answer = cmd[9..].clone(); return }
     if cmd.starts_with("paste-text:") { paste_text(mut s, cmd[11..]); return }
     if cmd.starts_with("template:") {
-        s.open_template(cmd[9..])
+        if s.may_discard("mine ${cmd[9..]}") { s.open_template(cmd[9..]) }
         cmds.send(.Dlg(.Close))
         return
     }

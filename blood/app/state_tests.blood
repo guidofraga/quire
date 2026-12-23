@@ -167,13 +167,28 @@ test "open, edit one region, save, reopen: everything else is as it was" {
     }
 }
 
-test "unsaved changes are asked about once before they are dropped" {
-    let s = open_state()
-    assert s.may_discard("x")
-    s.selected = "a"
-    s.delete_selected()
-    assert !s.may_discard("x")
-    assert s.may_discard("x")
+test "unsaved changes are dropped only by the answer to the question" {
+    provide { std.sys.Host } {
+        let s = open_state()
+        s.private_run = true
+        assert s.may_discard("new 0")
+        s.selected = "a"
+        s.delete_selected()
+        let left = s.items.len()
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        update(mut s, .New(0), mut cmds)
+        update(mut s, .New(0), mut cmds)
+        assert s.asking == "new 0" && s.dirty && s.items.len() == left
+        update(mut s, .Disk("ask-no"), mut cmds)
+        assert s.asking == "" && s.dirty && s.items.len() == left
+        // a file that is not there leaves the work as it was, and still unsaved
+        update(mut s, .Open("/nowhere/x.quire"), mut cmds)
+        update(mut s, .Disk("ask-yes"), mut cmds)
+        assert s.dirty && s.items.len() == left && s.asking == "" && s.armed == ""
+        update(mut s, .New(0), mut cmds)
+        update(mut s, .Disk("ask-yes"), mut cmds)
+        assert !s.dirty && s.asking == ""
+    }
 }
 
 test "a drag moves a region on the grid and one undo takes it back" {

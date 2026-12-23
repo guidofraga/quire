@@ -469,18 +469,39 @@ def drag(s):
     return "moved to %r" % at
 
 
+DISCARD, KEEP = (780, 174), (700, 174)  # the buttons of "You have unsaved changes. Discard them?"
+
+
+def recovery_copies(s):
+    d = os.path.join(s.tmp, "config", "quire")
+    return [n for n in (os.listdir(d) if os.path.isdir(d) else []) if n.startswith("recovery")]
+
+
 @scenario
 def unsaved_close(s):
-    """Closing with unsaved changes asks first; the file is not touched."""
+    """Closing with unsaved changes asks first, every time; discarding leaves no recovery copy."""
     p = s.write_doc("u.quire", THREE)
     s.start(p)
     add_math(s, "z:=1")
+    time.sleep(4)  # the recovery copy is written 3 s after the last edit
+    check(recovery_copies(s), "no recovery copy of the unsaved work was kept")
     s.close_window()
     s.shot("asked")
     check(s.alive(), "closed at once, losing the change")
-    check(len(read_doc(p)["regions"]) == 3, "closing saved without being asked")
     s.close_window()
-    return "second close %s" % ("quit" if not s.alive() else "did not quit")
+    check(s.alive(), "a second close dropped the change without an answer")
+    s.key("Return")
+    s.close_window()
+    check(s.alive(), "Enter discarded the change")
+    s.click(*KEEP)
+    check(s.alive() and recovery_copies(s), "Cancel closed the window or dropped the copy")
+    s.close_window()
+    s.click(*DISCARD)
+    time.sleep(1.5)
+    check(not s.alive(), "Discard did not close the window")
+    check(s.proc.returncode == 0, "the app ended with %r" % s.proc.returncode)
+    check(len(read_doc(p)["regions"]) == 3, "closing saved without being asked")
+    check(not recovery_copies(s), "the discarded work would be offered back: %r" % recovery_copies(s))
 
 
 @scenario

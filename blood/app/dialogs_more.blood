@@ -36,7 +36,8 @@ fn dlg_body_close(mut v: ui.View<Msg>, move g: DlgBox) { dlg_close(mut v, move g
 
 pub fn dialog_view(s: State, mut v: ui.View<Msg>) {
     let open: view str = s.dlg.open
-    if s.conflict != "" { dlg_conflict(s, mut v) }
+    if s.asking != "" { dlg_discard(s, mut v) }
+    else if s.conflict != "" { dlg_conflict(s, mut v) }
     else if s.dlg.outside != "" && open == "" && !s.palette { dlg_banner(s, mut v) }
     else if open == "page" { dlg_setup(s, mut v, true) }
     else if open == "docprops" { dlg_setup(s, mut v, false) }

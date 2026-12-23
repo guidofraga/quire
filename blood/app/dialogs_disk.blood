@@ -61,6 +61,29 @@ fn dlg_conflict(s: State, mut v: ui.View<Msg>) {
     v.end(move veil)
 }
 
+/// "You have unsaved changes. Discard them?" (api.ts `confirmDiscard`, a system message there).
+/// Enter and Escape both keep the work: only the button discards it.
+fn dlg_discard(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let x = ((v.vp().w - 400.0) / 2.0).round()
+    let veil = dlg_veil_open(mut v, 0.28)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Disk("ask-no"))
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .Disk("ask-no"))
+        let lines = dlg_wrap(mut v, dlg_t(s, "app.discardMessage"), ui.Font.sized(13.0, 0), 364.0)
+        let top = 128.0 + 19.0 * dlg_f(lines.len()) + 13.0
+        dlg_card(mut v, k, s.dark, x, 72.0, 400.0, top + 46.0 - 72.0, 12.0)
+        dlg_text(mut v, 1, x + 21.0, 92.0, 370.0, 20.0, "Quire", 14.0, ui.FACE_SEMIBOLD, k.ink, .Left)
+        for j in 0..lines.len() { dlg_text(mut v, 10 + j, x + 21.0, 119.0 + dlg_f(j) * 19.0, 362.0, 19.0, lines[j], 13.0, 0, k.muted, .Left) }
+        let drop = dlg_t(s, "app.discard")
+        let keep = dlg_t(s, "app.cancel")
+        let drop_w = std.f32.ceil(v.measure_text(drop, ui.Font.sized(13.0, 0))) + 30.0
+        let keep_w = std.f32.ceil(v.measure_text(keep, ui.Font.sized(13.0, 0))) + 30.0
+        let right = x + 379.0
+        dlg_push(s, mut v, 0, right - drop_w - 8.0 - keep_w, top, keep_w, keep, true, .Disk("ask-no"))
+        dlg_push(s, mut v, 1, right - drop_w, top, drop_w, drop, false, .Disk("ask-yes"))
+    v.end(move veil)
+}
+
 /// "… changed on disk." with Reload, over the top of the page.
 fn dlg_banner(s: State, mut v: ui.View<Msg>) {
     let k = control_ink(s.dark)

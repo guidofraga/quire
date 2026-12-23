@@ -105,6 +105,9 @@ pub struct State {
     bundle: quire.doc.Bundle
     /// The action that would lose unsaved changes and was asked for once.
     armed: str = ""
+    /// What the question "You have unsaved changes. Discard them?" is about: `quit`, `new N`,
+    /// `open PATH` or `mine NAME`; empty when it is not asked.
+    asking: str = ""
     /// A headless picture: the recent files are neither read nor written.
     private_run: bool = false
     /// An external link waiting for the window to open it, and the request made for it.
@@ -1303,6 +1306,7 @@ pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) 
     s.staged = quire.service.files.Staged.new()
     s.conflict = ""
     s.confirm_load = false
+    s.asking = ""
     s.doc = move d
     s.path = path.clone()
     s.pages_wanted = 0
@@ -1497,10 +1501,11 @@ fn math_height(item: Item) -> f64 {
 }
 
 /// True when the open document may be dropped: it has no unsaved changes, or `what` was asked twice.
+/// Whether `what` may drop the document: at once when nothing is unsaved, else the question is
+/// asked (`dlg_discard`) and its "Discard" does `what` again.
 pub fn State.may_discard(mut s: State, what: str) -> bool {
     if !s.dirty || s.armed == what { return true }
-    s.armed = what.clone()
-    s.message = "There are unsaved changes. Do that again to discard them, or save with Ctrl+S."
+    s.asking = what.clone()
     false
 }
 

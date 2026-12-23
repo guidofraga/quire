@@ -382,6 +382,19 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
 }
 
+/// "Discard": what was asked for is done. A file that cannot be opened leaves the document as it is.
+fn discard_and_go(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let what = s.asking.clone()
+    s.asking = ""
+    if what == "" { return }
+    s.armed = what.clone()
+    if what == "quit" { apply(mut s, .Quit, mut cmds) }
+    else if what.starts_with("open ") { apply(mut s, .Open(what[5..].clone()), mut cmds) }
+    else if what.starts_with("mine ") { s.open_template(what[5..].clone()) }
+    else if what.starts_with("new ") { apply(mut s, .New(what[4..].parse_u64() ?? 0), mut cmds) }
+    s.armed = ""
+}
+
 fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_)) { s.message = "" }
     match msg {
@@ -501,13 +514,13 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             let path = s.path_field.trim().clone()
             if path == "" { s.message = "Type a path first" }
             else if s.screen is .Welcome {
-                if s.may_discard(path) { s.open(path) }
+                if s.may_discard("open ${path}") { s.open(path) }
             } else {
                 s.save_to(path)
             }
         }
         .Open(path) => {
-            if s.may_discard(path) { s.open(path) }
+            if s.may_discard("open ${path}") { s.open(path) }
         }
         .New(i) => {
             if !s.may_discard("new ${i}") {}
@@ -597,7 +610,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Autosave(_) | .Window(_) => {}
         .ToggleArea(id) => s.toggle_area(id)
         .ResizeBox { id, dx, dy, done } => s.resize_box(id, dx, dy, done)
-        .Disk(what) => s.disk_answer(what)
+        .Disk(what) => {
+            if what == "ask-no" { s.asking = "" }
+            else if what == "ask-yes" { discard_and_go(mut s, mut cmds) }
+            else { s.disk_answer(what) }
+        }
         .Pick { id, key } => {
             s.menu = ""
             s.query = ""
@@ -630,7 +647,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Refocus => cmds.focus(if s.act.ask != "" { ask_field_id() } else if s.saving_as { path_field_id(s) } else { editor_id(s) ?? region_id(s) })
         .Quit => {
             s.commit()
-            if s.may_discard("quit") { cmds.quit() }
+            if s.may_discard("quit") {
+                // discarded: no copy is left to offer back (`update` drops it)
+                s.dirty = false
+                cmds.quit()
+            }
         }
     }
 }
