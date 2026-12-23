@@ -304,7 +304,7 @@ test "the document keeps a bounded number of elements, and small lines still wor
     inputs.push(MathInput { id: "k", expr: "k := 2", show: true })
     inputs.push(MathInput { id: "n", expr: "matrix(1000,1000)", show: true })
     let w = Worksheet.new(DisplaySettings {})
-    let out = w.run(move inputs)
+    let out = w.run(inputs)
     assert out[3].error.is_none()
     assert out[4].error is .Some(e) && e == "the matrix is too large: the document would keep more than 4000000 elements"
     assert out[4].value.is_none() && out[5].error.is_some()
