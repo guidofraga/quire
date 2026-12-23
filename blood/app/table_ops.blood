@@ -124,23 +124,6 @@ fn to_save(mut s: State, mut r: quire.doc.Region, cells: Vec<Vec<str>>) {
     s.refresh()
 }
 
-/// `columns` with the entry for column `at` set to `width`, the other settings kept.
-fn to_width(j: std.json.Value, at: u64, width: u64) -> std.json.Value {
-    let list: Vec<str> = []
-    if j.get_view("columns") is .Some(cols) {
-        for c in 0..cols.len() {
-            if cols.at_view(c) is .Some(col) { list.push(col.encode()) }
-        }
-    }
-    while list.len() <= at { list.push("{}") }
-    let next: Vec<str> = []
-    for c in 0..list.len() {
-        if c == at { next.push(with_member(json_of(list[c]), "width", json_of("$width")).encode()) }
-        else { next.push(list[c].clone()) }
-    }
-    json_list(next)
-}
-
 fn to_num(parts: Vec<str>, at: u64) -> u64 {
     if at >= parts.len() { return 0 }
     let n: u64 = 0
@@ -166,7 +149,14 @@ pub fn table_update(mut s: State, op: str, mut cmds: ui.Cmds<Msg>) {
     if name == "sel" {
         // the active cell, then the far corner
         if a != row || b != col { s.edit_cell(id, a, b) }
-        to_select(mut s, .Some((to_num(parts, 3), to_num(parts, 4))))
+        // a whole row or column is asked for past its end
+        let height: u64 = 1
+        let width: u64 = 1
+        if s.item_index(id) is .Some(i) {
+            height = std.num.max<u64>(s.items[i].rows.len(), 1)
+            for line in s.items[i].rows { if line.len() > width { width = line.len() } }
+        }
+        to_select(mut s, .Some((std.num.min<u64>(to_num(parts, 3), height - 1), std.num.min<u64>(to_num(parts, 4), width - 1))))
         cmds.after(std.time.millis(1), .Refocus)
         return
     }
@@ -287,12 +277,6 @@ pub fn table_update(mut s: State, op: str, mut cmds: ui.Cmds<Msg>) {
             go_col = std.num.min<u64>(c0, w - (c1 - c0 + 1) - 1)
             keep = .None
         }
-    } else if name == "widen" {
-        // the drag's length, offset so that it is never negative
-        let was: f64 = 96.0
-        if r.json.get_view("columns") is .Some(cols) && cols.at_view(a) is .Some(one) { was = member_num(one.clone(), "width") ?? 96.0 }
-        let next = std.f64.max(was + b.to_f64() - 100_000.0, 44.0)
-        set_key(mut r, "columns", to_width(r.json, a, next.to_u64()))
     } else {
         changed = false
     }
