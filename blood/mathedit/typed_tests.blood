@@ -1,0 +1,157 @@
+/// Programs typed as written, or their linear text, build the same tree (port of
+/// app/src/mathTree.typed.test.ts).
+namespace quire.mathedit
+
+/// The tree without ids, the caret or slots open for typing.
+priv fn shape_row(d: Doc, row: u64) -> str {
+    let out: str = if d.rows[row].kept { "[k " } else { "[ " }
+    for a in d.rows[row].atoms {
+        match a {
+            .G { s, .. } => {
+                out.push("'")
+                out.push(s)
+            }
+            .N(n) => {
+                out.push("(${d.nodes[n].name} ${d.nodes[n].cols}")
+                out.push(if d.nodes[n].ghost { " g " } else { " " })
+                out.push(kind_name(d.nodes[n].kind))
+                for r in d.nodes[n].slots { out.push(shape_row(d, r)) }
+                out.push(")")
+            }
+        }
+    }
+    out.push("]")
+    out
+}
+
+priv fn kind_name(k: Kind) -> str {
+    match k {
+        .Frac => "frac", .Sup => "sup", .Sub => "sub", .Paren => "paren", .Index => "index", .Matrix => "matrix",
+        .Sqrt => "sqrt", .Root => "root", .Abs => "abs", .Big => "big", .Str => "str", .Unit => "unit",
+        .Const => "const", .Cmd => "cmd", .If => "if", .Block => "block", .For => "for", .While => "while",
+    }
+}
+
+priv fn formula(e: Editor) -> str {
+    "${shape_row(e.tree(), e.tree().main)} ${shape_row(e.tree(), e.tree().unit)}"
+}
+
+priv fn call2(name: str, move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr {
+    .Call { name: name.clone(), args: [move a, move b] }
+}
+
+priv fn call3(name: str, move a: quire.ast.Expr, move b: quire.ast.Expr, move c: quire.ast.Expr) -> quire.ast.Expr {
+    .Call { name: name.clone(), args: [move a, move b, move c] }
+}
+
+priv fn define(lhs: str, move rhs: quire.ast.Expr) -> quire.ast.Expr {
+    .Define { lhs: .Ident(lhs.clone()), rhs: rhs, global: false }
+}
+
+priv fn compare(move a: quire.ast.Expr, op: quire.ast.CmpOp, move b: quire.ast.Expr) -> quire.ast.Expr {
+    .Compare { first: a, rest: [quire.ast.CmpLink { op: op, x: b }] }
+}
+
+priv fn some_name(mut seed: u64) -> str {
+    let names = ["s", "c", "x", "k"]
+    names[random(mut seed, 4)].clone()
+}
+
+priv fn leaf(mut seed: u64) -> quire.ast.Expr {
+    let pick = random(mut seed, 4)
+    if pick == 0 {
+        let lhs = some_name(mut seed)
+        let rhs = some_name(mut seed)
+        let n = 1 + random(mut seed, 9)
+        define(lhs, .Binary { op: .Add, a: .Ident(rhs), b: .Num("$n") })
+    } else if pick == 1 {
+        .Ident(some_name(mut seed))
+    } else if pick == 2 {
+        .Str(if random(mut seed, 2) == 0 { "A" } else { "B" })
+    } else {
+        call3("if", compare(.Ident(some_name(mut seed)), .Lt, .Num("2")), .Num("1"), .Num("0"))
+    }
+}
+
+priv fn value(mut seed: u64, depth: u64) -> quire.ast.Expr {
+    if depth > 2 || random(mut seed, 3) == 0 { return leaf(mut seed) }
+    if random(mut seed, 3) == 0 {
+        let n = 2 + random(mut seed, 2)
+        let lines: Vec<quire.ast.Expr> = []
+        for _ in 0..n { lines.push(value(mut seed, depth + 1)) }
+        return .Call { name: "block", args: lines }
+    }
+    program_of(mut seed, depth + 1)
+}
+
+priv fn chain(mut seed: u64, depth: u64, k: u64, links: u64) -> quire.ast.Expr {
+    let ops: [quire.ast.CmpOp; 3] = [.Lt, .Ge, .Eq]
+    let op = ops[random(mut seed, 3)]
+    let cond = compare(.Ident(some_name(mut seed)), op, .Num("$k"))
+    if k == links - 1 {
+        if random(mut seed, 2) == 1 { return call2("if", move cond, value(mut seed, depth)) }
+        let a = value(mut seed, depth)
+        let b = value(mut seed, depth)
+        return call3("if", move cond, move a, move b)
+    }
+    let a = value(mut seed, depth)
+    let b = chain(mut seed, depth, k + 1, links)
+    call3("if", move cond, move a, move b)
+}
+
+priv fn program_of(mut seed: u64, depth: u64) -> quire.ast.Expr {
+    let pick = random(mut seed, 3)
+    if pick == 0 {
+        let links = 1 + random(mut seed, 3)
+        chain(mut seed, depth, 0, links)
+    } else if pick == 1 {
+        call3("for", .Ident("i"), .Range { from: .Num("1"), to: .Ident("n") }, value(mut seed, depth))
+    } else {
+        let cond = compare(.Ident(some_name(mut seed)), .Lt, .Ident("n"))
+        call2("while", move cond, value(mut seed, depth))
+    }
+}
+
+priv fn random_program(mut seed: u64) -> quire.ast.Expr {
+    let pick = random(mut seed, 3)
+    if pick == 0 {
+        program_of(mut seed, 0)
+    } else if pick == 1 {
+        define("f", program_of(mut seed, 0))
+    } else {
+        let first = define("s", .Num("0"))
+        let body = program_of(mut seed, 0)
+        define("f", call3("block", move first, move body, .Ident("s")))
+    }
+}
+
+test "keywords and Enter build the tree its linear text builds, and the same text" {
+    let seed: u64 = 175
+    let sources: Vec<quire.ast.Expr> = []
+    for t in program_texts() {
+        let .Some(e) = Editor.from_text(t).expr() else { continue }
+        sources.push(move e)
+    }
+    assert sources.len() == 7
+    for _ in 0u64..600 { sources.push(random_program(mut seed)) }
+    let checked: u64 = 0
+    let bad: Vec<str> = []
+    for e in sources {
+        let .Some(keys) = natural_keys(e) else { continue }
+        checked += 1
+        let text = quire.ast.print(e)
+        let by_keywords = Editor.new()
+        for k in keys { by_keywords.key(named_key(k), false) }
+        let got = by_keywords.text()
+        if got != text {
+            bad.push("$text -> $got")
+        } else {
+            let by_text = Editor.from_text(text)
+            by_text.key(.End, false)
+            if formula(by_keywords) != formula(by_text) { bad.push("other tree: $text") }
+        }
+        if bad.len() > 5 { break }
+    }
+    assert_none(bad)
+    assert checked > 500
+}

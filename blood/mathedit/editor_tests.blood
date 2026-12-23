@@ -38,6 +38,14 @@ test "from_expr builds the tree the parser's tree describes" {
         quire.ast.ParseError { .. } => "error"
     }
     assert got == "M := q*L^2/8"
+    let shown = try {
+        let e = quire.ast.parse("M := q*L^2/8")?
+        let ed = Editor.from_region(e, .Value, "kN*m", false)
+        "${ed.sketch()}|${ed.text()}|${ed.hints().open.len()}"
+    } catch {
+        quire.ast.ParseError { .. } => "error"
+    }
+    assert shown == "M≔\\frac{q·L^{2}}{8}‸ = kN·m|M := q*L^2/8 = kN*m|0"
 }
 
 test "brackets around a whole slot are the slot's, kept in the text only where typed" {
