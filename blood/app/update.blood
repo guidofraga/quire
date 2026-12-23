@@ -38,6 +38,10 @@ namespace quire.app
     ToggleShow
     Quit
     Refocus
+    /// An answer of the disk bar.
+    Disk(str)
+    /// Time to keep a recovery copy, unless something happened since.
+    Autosave(u64)
     /// A link in a text region: "#<region id>" or a web or mail address.
     Follow(str)
     /// A region dragged this far, in document px, from where it was picked up.
@@ -139,15 +143,17 @@ pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
 /// Loads `path` as the open document; false, with the reason in `message`, when it cannot.
 pub fn State.read_from(mut s: State, path: str) -> bool needs { std.sys.Fs } {
     s.message = ""
-    let loaded = try quire.doc.load(path)
+    let loaded = try quire.service.files.open(path)
     match loaded {
-        .Ok(bundle) => {
+        .Ok(opened) => {
+            let bundle = opened.bundle.clone()
             let d = bundle.document.clone()
             // Old documents name things the current engine reads differently.
             quire.service.upgrade_document(mut d)
             s.show_document(move d, path)
             s.bundle = bundle.clone()
             s.bundle.path = path.clone()
+            s.stamp = opened.stamp.clone()
             s.message = std.text.join(bundle.warnings, "; ")
             true
         }
@@ -173,16 +179,25 @@ pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
         return false
     }
     let bundle = s.bundle_to_save(path)
-    let saved = try quire.doc.save(bundle, path)
+    // Only the file that is open has a stamp to compare; a new target was agreed to above.
+    let expect: Option<str> = if path == s.path { s.stamp.clone() } else { .None }
+    let saved = try quire.service.files.save_checked(bundle, path, expect, s.staged)
     match saved {
-        .Ok(_) => {
+        .Ok(done) => {
+            if done.conflict {
+                s.conflict = path.clone()
+                s.confirm_load = false
+                s.saving_as = false
+                return false
+            }
+            s.stamp = done.stamp.clone()
             s.path = path.clone()
             s.bundle = bundle.clone()
             s.bundle.path = path.clone()
             s.saving_as = false
             s.armed = ""
             s.dirty = false
-            s.message = "Saved ${path}"
+            s.message = if done.warnings.len() == 0 { "Saved ${path}" } else { std.text.join(done.warnings, "; ") }
             return true
         }
         .Err(e) => {
@@ -299,6 +314,20 @@ fn command_msg(id: u64) -> Msg {
 }
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    if msg is .Autosave(generation) {
+        if generation == s.edits { s.keep_recovery() }
+        return
+    }
+    apply(mut s, move msg, mut cmds)
+    if s.dirty {
+        s.edits += 1
+        cmds.after(std.time.millis(RECOVERY_MS), .Autosave(s.edits))
+    } else if s.kept {
+        s.keep_recovery()
+    }
+}
+
+fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
     if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_)) { s.message = "" }
     match msg {
         .Select(id) => {
@@ -468,14 +497,23 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             s.start_line(x, y)
             refocus(mut cmds)
         }
-        .Pick { id, key } => s.pick(id, key)
+        .Autosave(_) => {}
+        .Disk(what) => s.disk_answer(what)
+        .Pick { id, key } => {
+            s.menu = ""
+            s.query = ""
+            s.pick(id, key)
+        }
         .SetRegion { id, json } => s.set_region(id, json)
         .SetMeta { json } => s.set_meta(json)
         .Dlg(m) => update_dialogs(mut s, m.clone(), mut cmds)
         .Panel(m) => panel_update(mut s, m.clone(), mut cmds)
         .Menu(name) => {
             if name == "help" || name == "share" { show_dialog(mut s, name) }
-            else { s.menu = if s.menu == name { "" } else { name.clone() } }
+            else {
+                s.query = ""
+                s.menu = if s.menu == name { "" } else { name.clone() }
+            }
         }
         .MenuPick(cmd) => menu_pick(mut s, cmd, mut cmds)
         .ContextAt(id) => {

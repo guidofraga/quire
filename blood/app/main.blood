@@ -53,6 +53,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
             if a == "--dark" { s.dark = true }
         }
         if document_argument(args) is .Some(path) { s.open(path) }
+        s.take_recovery_file()
         for i in 0..args.len() {
             if args[i] == "--show" && i + 1 < args.len() { s.show(args[i + 1]) }
         }

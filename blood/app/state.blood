@@ -22,6 +22,8 @@ pub struct Editing {
     preview: str = ""
     preview_error: str = ""
     preview_result: Option<quire.ast.Expr> = .None
+    /// The other corner of a cell selection.
+    anchor: Option<(u64, u64)> = .None
 }
 
 /// One region as the page draws it, computed after every change.
@@ -44,6 +46,10 @@ pub struct Item {
     rows: Vec<Vec<str>> = []
     /// The formula column its note lines up after; 0 when it stands alone.
     note_col: f64 = 0.0
+    /// A choice list's rows, their column headings and the column it reads.
+    options: Vec<quire.eval.ChoiceOption> = []
+    header: Vec<str> = []
+    column: u64 = 0
     /// Its math size in px.
     size: f32 = 14.0
     symbolic: bool = false
@@ -81,6 +87,20 @@ pub struct State {
     armed: str = ""
     /// A headless picture: the recent files are neither read nor written.
     private_run: bool = false
+    /// The open file as last seen on disk (`quire.service.files.file_stamp`).
+    stamp: Option<str> = Option.None
+    /// Pictures put in the document and not saved yet.
+    staged: quire.service.files.Staged = quire.service.files.Staged.new()
+    /// The path a save found changed by someone else; the disk bar asks what to do.
+    conflict: str = ""
+    confirm_load: bool = false
+    /// Unsaved work found at start, waiting to be restored or discarded.
+    recovered: Vec<quire.doc.Document> = []
+    recovered_path: str = ""
+    /// The recovery file holds this document.
+    kept: bool = false
+    /// Counts messages while unsaved, to keep a recovery copy once they stop.
+    edits: u64 = 0
     /// The free canvas (`page.view` is not "pages"): no sheets, a dotted ground.
     canvas: bool = false
     /// Math size in px: 14 with the current typography, 16 without (the free canvas's).
@@ -921,6 +941,9 @@ pub fn State.refresh(mut s: State) {
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
                 items[i].cells = o.cells.clone()
+                items[i].options = o.options.clone()
+                items[i].header = o.header.clone()
+                items[i].column = o.column
                 // A line that reads "OK" or "FAIL" is a check too.
                 if o.check is .None && o.cells.len() == 0 && o.shown is .Some(word) && (word == "\"OK\"" || word == "\"FAIL\"") {
                     s.checks += 1
@@ -981,6 +1004,10 @@ pub fn State.refresh(mut s: State) {
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
     s.bundle = bundle_of(d)
     s.bundle.path = path.clone()
+    s.stamp = .None
+    s.staged = quire.service.files.Staged.new()
+    s.conflict = ""
+    s.confirm_load = false
     s.doc = move d
     s.path = path.clone()
     s.armed = ""
@@ -1264,7 +1291,6 @@ pub fn results_of(d: quire.doc.Document) -> Vec<quire.doc.Entry> {
 /// The bundle as it is to be saved: the one that was opened, with the document and its results.
 pub fn State.bundle_to_save(s: State, path: str) -> quire.doc.Bundle {
     let b = s.bundle.clone()
-    if b.path == "" { b.path = path.clone() }
     // A product with a variable is written out (`2*T`), as the original saves it.
     b.document = quire.service.names.explicit_names(s.doc)
     b.results = results_of(s.doc)
