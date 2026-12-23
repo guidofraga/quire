@@ -100,6 +100,7 @@ test "a bar or a bracket typed beside a locked block is written, escaped where n
     tx_update(mut s, .Typed("["), mut cmds)
     tx_update(mut s, .Typed("^"), mut cmds)
     let got = tx_source_of(s)
-    assert got.starts_with("| a |\n|---|\n\nx |[")
-    assert got == "| a |\n|---|\n\nx |[\\^"
+    assert got.starts_with("| a |\n|---|\n\nx \\|\\[")
+    // escaped as the original writes them
+    assert got == "| a |\n|---|\n\nx \\|\\[\\^"
 }
