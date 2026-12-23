@@ -81,7 +81,7 @@ fn dlg_lower(text: str) -> str {
         let c = text.byte(i)
         out.push_byte(if c >= 65 && c <= 90 { c + 32 } else { c })
     }
-    out.to_str() catch { std.Malformed { .. } => "" }
+    out.to_str() ?? ""
 }
 
 /// Lower is better; `.None` when it doesn't match: prefix, word start, anywhere, letters in order.
@@ -191,7 +191,7 @@ pub fn palette_view(s: State, mut v: ui.View<Msg>) {
                 color: .Some(k.ink), bg: .Some(k.chrome), border: .Some(ui.Color.clear()), border_w: 0.0, radius: 0.0
                 pad: ui.Insets { left: 8.0, top: 0.0, right: 14.0, bottom: 0.0 }, font: ui.Font.sized(15.0, 0), caret_ink: .Some(k.ink)
             })
-            let pad = ui.Insets { left: x + 33.0, top: 111.0, right: 0.0, bottom: 0.0, specified: true }
+            let pad = ui.Insets { left: x + 33.0, top: 107.0, right: 0.0, bottom: 0.0, specified: true }
             v.col("card", ui.Box { w: .Fill, h: .Fixed(144.0), pad }) { mut v =>
                 v.field("query", dlg_t(s, "palette.placeholder"), s.query, ui.FieldSpec { style, w: .Fixed(520.0), h: .Fixed(32.0) }) { move t => Msg.Dlg(.Query(move t)) }
             }
