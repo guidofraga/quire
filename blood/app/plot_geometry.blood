@@ -1,0 +1,263 @@
+/// Plot arithmetic with no view: ticks, spans, the 3D camera and faces. After `app/src/plotGeometry.ts`,
+/// `geom3d.ts` and the scales of `Plot.tsx`.
+namespace quire.app.plot_view
+
+@derive(Copy)
+pub struct Span { lo: f64, hi: f64 }
+
+@derive(Copy)
+pub struct Vec3 { x: f64, y: f64, z: f64 }
+
+/// Turn around the vertical axis and tilt above the horizontal, in degrees.
+@derive(Copy)
+pub struct Camera { azimuth: f64 = -50.0, elevation: f64 = 25.0 }
+
+/// Round steps (1, 2 or 5 × 10ⁿ) covering `[lo, hi]` with about `count` ticks. A step may be up
+/// to a quarter shorter than the even share, so a 0 to 7 span reads 0, 2, 4, 6.
+pub fn ticks(lo: f64, hi: f64, count: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if !(std.f64.is_finite(lo) && std.f64.is_finite(hi) && hi > lo) {
+        if std.f64.is_finite(lo) { out.push(lo) }
+        return out
+    }
+    let raw = (hi - lo) / std.num.max<u64>(count, 1).to_f64()
+    let mag = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
+    let step = 10.0 * mag
+    for k in [1.0f64, 2.0, 5.0] {
+        if k * mag >= raw * 0.8 {
+            step = k * mag
+            break
+        }
+    }
+    let i = std.f64.ceil(lo / step - 1e-9)
+    while i * step <= hi + step * 1e-9 && out.len() < 100 {
+        let v = i * step
+        out.push(if std.f64.is_finite(v) && std.f64.abs(v) < step * 1e-9 { 0.0 } else { v })
+        i += 1.0
+    }
+    out
+}
+
+/// Round values (1, 2, 2.5, 5 × 10ⁿ) inside `[lo, hi]`, about `count` of them.
+pub fn ticks3(lo: f64, hi: f64, count: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let raw = (hi - lo) / std.num.max<u64>(count, 1).to_f64()
+    if !(raw > 0.0) || !std.f64.is_finite(raw) {
+        out.push(lo)
+        return out
+    }
+    let mag = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
+    let step = 10.0 * mag
+    for k in [1.0f64, 2.0, 2.5, 5.0] {
+        if k * mag >= raw {
+            step = k * mag
+            break
+        }
+    }
+    let v = std.f64.ceil(lo / step - 1e-9) * step
+    while v <= hi + step * 1e-9 && out.len() < 100 {
+        out.push(v)
+        v += step
+    }
+    out
+}
+
+/// A tick number with as many decimals as `step` needs, trailing zeros dropped.
+pub fn fmt(v: f64, step: f64) -> str {
+    let decimals: u64 = 0
+    if step > 0.0 && std.f64.is_finite(step) {
+        let need = 0.0 - std.f64.floor(std.f64.log10(step) + 1e-9)
+        // steps too fine for ten decimals are written with a power of ten
+        if need > 10.0 && v != 0.0 && std.f64.is_finite(v) {
+            let e = std.f64.floor(std.f64.log10(std.f64.abs(v)))
+            let digits = std.f64.max(0.0, std.f64.min(10.0, e + need)).to_u64()
+            let m = fixed(v / std.f64.pow(10.0, e), digits)
+            return "${m}e-${(0.0 - e).to_u64()}"
+        }
+        while decimals < 10 && decimals.to_f64() < need { decimals += 1 }
+    }
+    fixed(v, decimals)
+}
+
+fn fixed(v: f64, decimals: u64) -> str {
+    if !std.f64.is_finite(v) { return "$v" }
+    let scale: f64 = 1.0
+    for _ in 0..decimals { scale *= 10.0 }
+    let scaled = std.f64.floor(std.f64.abs(v) * scale + 0.5)
+    // past the integers an f64 holds exactly, its own shortest form says more
+    if scaled >= 9.0e15 { return "$v" }
+    let n = scaled.to_u64()
+    let unit: u64 = 1
+    for _ in 0..decimals { unit *= 10 }
+    let out = if v < 0.0 && n > 0 { "-" } else { "" }
+    let out = out.clone()
+    out.push("${n / unit}")
+    let rest = n % unit
+    if rest > 0 {
+        let width = decimals
+        while rest % 10 == 0 {
+            rest = rest / 10
+            width -= 1
+        }
+        let digits = "$rest"
+        out.push(".")
+        for _ in digits.len()..width { out.push("0") }
+        out.push(digits)
+    }
+    out
+}
+
+/// The span of the finite `values`; a flat one is widened, an empty one is 0 to 1.
+pub fn extent(values: [f64]) -> Span {
+    let lo: f64 = 0.0
+    let hi: f64 = 0.0
+    let any = false
+    for i in 0..values.len() {
+        let v = values[i]
+        if !std.f64.is_finite(v) { continue }
+        if !any || v < lo { lo = v }
+        if !any || v > hi { hi = v }
+        any = true
+    }
+    if !any { return Span { lo: 0.0, hi: 1.0 } }
+    if lo == hi {
+        if lo == 0.0 { return Span { lo: -1.0, hi: 1.0 } }
+        return Span { lo: lo - std.f64.abs(lo) / 2.0, hi: hi + std.f64.abs(hi) / 2.0 }
+    }
+    Span { lo, hi }
+}
+
+/// The y axis of a 2D plot: a little air around the data, then out to whole ticks.
+pub fn y_axis(data: Span, count: u64) -> Span {
+    let pad = (data.hi - data.lo) * 0.06
+    let lo = if data.lo == 0.0 { 0.0 } else { data.lo - pad }
+    let hi = data.hi + pad
+    let at = ticks(lo, hi, count)
+    if at.len() < 2 { return Span { lo, hi } }
+    let step = at[1] - at[0]
+    let low = if at[0] > lo { at[0] - step } else { lo }
+    let last = at[at.len() - 1]
+    let high = if last < hi { last + step } else { hi }
+    Span { lo: low, hi: high }
+}
+
+/// The two spans changed so that a unit of x is as long on the page as a unit of y: the axis with
+/// more units per point keeps its span, the other grows about its middle.
+pub fn equal_spans(x: Span, y: Span, width: f64, height: f64) -> (Span, Span) {
+    let ux = (x.hi - x.lo) / width
+    let uy = (y.hi - y.lo) / height
+    if !(width > 0.0 && height > 0.0) || !std.f64.is_finite(ux) || !std.f64.is_finite(uy) || ux <= 0.0 || uy <= 0.0 || ux == uy {
+        return (x, y)
+    }
+    if ux > uy {
+        let mid = (y.lo + y.hi) / 2.0
+        let half = ux * height / 2.0
+        return (x, Span { lo: mid - half, hi: mid + half })
+    }
+    let mid = (x.lo + x.hi) / 2.0
+    let half = uy * width / 2.0
+    (Span { lo: mid - half, hi: mid + half }, y)
+}
+
+/// `[right, up, depth]` of a point of the cube, depth growing away from the viewer; z is up.
+pub fn project(p: Vec3, cam: Camera) -> Vec3 {
+    let az = cam.azimuth * std.f64.PI / 180.0
+    let el = cam.elevation * std.f64.PI / 180.0
+    let xr = p.x * std.f64.cos(az) - p.y * std.f64.sin(az)
+    let yr = p.x * std.f64.sin(az) + p.y * std.f64.cos(az)
+    Vec3 { x: xr, y: p.z * std.f64.cos(el) + yr * std.f64.sin(el), z: yr * std.f64.cos(el) - p.z * std.f64.sin(el) }
+}
+
+/// `v` of `[s.lo, s.hi]` scaled into −1…1.
+pub fn normalize(v: f64, s: Span) -> f64 { (v - s.lo) / (s.hi - s.lo) * 2.0 - 1.0 }
+
+/// A 3D axis's span: a flat one gets ±0.5 of room.
+pub fn bounds(values: [f64]) -> Span {
+    let s = extent_raw(values)
+    if s.lo > s.hi { return Span { lo: 0.0, hi: 1.0 } }
+    if s.lo == s.hi { return Span { lo: s.lo - 0.5, hi: s.hi + 0.5 } }
+    s
+}
+
+fn extent_raw(values: [f64]) -> Span {
+    let s = Span { lo: std.f64.INFINITY, hi: std.f64.NEG_INFINITY }
+    for i in 0..values.len() {
+        let v = values[i]
+        if !std.f64.is_finite(v) { continue }
+        if v < s.lo { s.lo = v }
+        if v > s.hi { s.hi = v }
+    }
+    s
+}
+
+/// Heights from low to high: blue, cyan, green, yellow, red, for `t` from 0 to 1.
+pub fn heat(t: f64) -> (u8, u8, u8) {
+    let stops: [[f64; 3]; 5] = [[49.0, 54.0, 149.0], [69.0, 160.0, 210.0], [96.0, 190.0, 120.0], [245.0, 220.0, 80.0], [215.0, 48.0, 39.0]]
+    let t = if std.f64.is_finite(t) { std.f64.min(1.0, std.f64.max(0.0, t)) } else { 0.0 }
+    let u = t * 4.0
+    let i = std.num.min<u64>(3, u.to_u64())
+    let f = u - i.to_f64()
+    let mix = fn_mix(stops[i][0], stops[i + 1][0], f)
+    (mix, fn_mix(stops[i][1], stops[i + 1][1], f), fn_mix(stops[i][2], stops[i + 1][2], f))
+}
+
+fn fn_mix(a: f64, b: f64, f: f64) -> u8 { std.f64.floor(a + (b - a) * f + 0.5).to_u64().to_u8() }
+
+/// Every `step`-th index of 0…n−1, always ending at n−1.
+pub fn every(n: u64, step: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    while i + 1 < n {
+        out.push(i)
+        i += std.num.max<u64>(step, 1)
+    }
+    if n > 0 { out.push(n - 1) }
+    out
+}
+
+/// The smallest step through a grid's rows and columns that keeps it to about `max` faces.
+pub fn step_for(cols: u64, points: u64, max: u64) -> u64 {
+    let step: u64 = 1
+    while face_count(cols, points, step) > std.num.max<u64>(max, 1) { step += 1 }
+    step
+}
+
+fn face_count(cols: u64, points: u64, step: u64) -> u64 {
+    let rows = points / std.num.max<u64>(cols, 1)
+    let across: u64 = if cols > 1 { (cols - 2) / step + 1 } else { 0 }
+    let down: u64 = if rows > 1 { (rows - 2) / step + 1 } else { 0 }
+    across * down
+}
+
+@derive(Copy)
+pub struct Face { a: Vec3, b: Vec3, c: Vec3, d: Vec3 }
+
+fn finite3(p: Vec3) -> bool { std.f64.is_finite(p.x) && std.f64.is_finite(p.y) && std.f64.is_finite(p.z) }
+
+/// The faces of a grid of points (`cols` to a row) whose four corners were all computed.
+pub fn faces(xs: [f64], ys: [f64], zs: [f64], cols: u64, step: u64) -> Vec<Face> {
+    let out: Vec<Face> = []
+    if cols < 2 || xs.len() < zs.len() || ys.len() < zs.len() { return out }
+    let js = every(zs.len() / cols, step)
+    let columns = every(cols, step)
+    let a: u64 = 0
+    while a + 1 < js.len() {
+        let b: u64 = 0
+        while b + 1 < columns.len() {
+            let k0 = js[a] * cols + columns[b]
+            let k1 = js[a] * cols + columns[b + 1]
+            let k2 = js[a + 1] * cols + columns[b + 1]
+            let k3 = js[a + 1] * cols + columns[b]
+            let f = Face {
+                a: Vec3 { x: xs[k0], y: ys[k0], z: zs[k0] }
+                b: Vec3 { x: xs[k1], y: ys[k1], z: zs[k1] }
+                c: Vec3 { x: xs[k2], y: ys[k2], z: zs[k2] }
+                d: Vec3 { x: xs[k3], y: ys[k3], z: zs[k3] }
+            }
+            if finite3(f.a) && finite3(f.b) && finite3(f.c) && finite3(f.d) { out.push(f) }
+            b += 1
+        }
+        a += 1
+    }
+    out
+}
