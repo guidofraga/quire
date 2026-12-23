@@ -176,7 +176,7 @@ test "share: a document round-trips, accents and symbols included" {
 }
 
 test "share: the math in a link is as a file stores it" {
-    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"T := 3\"},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"2 'T\"}]}") ?? empty_document()
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"T := 3\"},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"2T\"}]}") ?? empty_document()
     let back = share_decode(share_in_hash(share_link_on(d, "https://example.org/quire/")) ?? "", 16_000_000)?
     assert (back.regions[1].text("expr") ?? "") == "2*T"
 }
