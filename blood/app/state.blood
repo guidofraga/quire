@@ -788,6 +788,12 @@ pub fn State.preview(mut s: State) {
             ed.preview_error = view.outcome.error.clone() ?? ""
         }
     }
+    // the pill counts what is typed, as the original's live document does
+    if ed.kind is .Line {
+        let before = false
+        if s.item_index(ed.id) is .Some(i) { before = s.items[i].error != "" }
+        s.errors = quire.service.report(s.doc).error_count + (if ed.preview_error != "" && !before { 1 } else { 0 })
+    }
     s.editing = .Some(move ed)
 }
 
@@ -1180,6 +1186,12 @@ pub fn State.refresh(mut s: State) {
     s.checks = 0
     s.failing = 0
     s.errors = report.error_count
+    // the new line waiting to be typed is not yet a line with an error
+    if s.editing is .Some(ed) && ed.fresh && ed.lines.len() == 1 && ed.lines[0] == "" {
+        for view in report.regions {
+            if view.outcome.id == ed.id && view.outcome.error.is_some() && s.errors > 0 { s.errors -= 1 }
+        }
+    }
     for view in report.regions {
         let o = view.outcome
         // A solve block reports "<id>:f" (what it finds) and "<id>:cN" (its constraints).
@@ -1599,6 +1611,17 @@ pub fn State.show(mut s: State, name: str) {
         s.begin_edit()
     }
     if name == "text-selected" { s.selected = text.clone() }
+    if name == "choice-open" || name == "table-editing" {
+        // the first choice control with its list open; the first table with B1 being edited
+        let want = if name == "choice-open" { "choice" } else { "table" }
+        let id = ""
+        for it in s.items { if it.kind == want && id == "" { id = it.id.clone() } }
+        if want == "table" { s.edit_cell(id, 0, 1) }
+        else {
+            s.selected = id.clone()
+            s.menu = "choice:$id"
+        }
+    }
     if name == "inspector" { s.inspector = true }
     if name == "file-menu" || name == "view-menu" || name == "insert-menu" || name == "context-menu" || name == "checks" {
         s.menu = name.clone()

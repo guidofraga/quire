@@ -43,6 +43,8 @@ fn show_keys(mut s: State, name: str) {
         math_update(mut s, .Key { key: .Space, mods: ui.Mods { ctrl: true }, x, y }, mut cmds)
     }
     if name == "rename-hint" { math_update(mut s, .Key { key: .Enter, mods: ui.Mods {}, x, y }, mut cmds) }
+    // what the pause after typing does
+    else if name == "completion" || name == "symbol-completion" { s.preview() }
     math_settle(mut s)
     s.dirty = true
 }
