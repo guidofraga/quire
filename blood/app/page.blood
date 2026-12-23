@@ -9,7 +9,7 @@ pub fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0
 pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let ground = v.style(ui.Style { bg: .Some(if s.canvas { paper() } else { p.canvas }) })
     let g = s.geom
-    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, if s.canvas { 0.0 } else { 24.0 }) }) { mut v =>
+    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: if s.canvas { ui.Insets.all(0.0) } else { ui.Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 32.0, specified: true } } }) { mut v =>
         v.col("center", camera_box(s)) { mut v =>
         v.stack("sheet", sheet_box(s)) { mut v =>
             let white = v.style(ui.Style {
@@ -33,6 +33,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                 margin_guide(s, mut v, page)
                 sheet_bands(s, mut v, page)
             }
+            if !s.canvas { new_page_button(s, mut v) }
             for item in s.items { region_view(s, mut v, item, p) }
             trace(s, mut v)
             if s.items.len() == 0 { blank_hint(s, mut v) }
@@ -108,7 +109,8 @@ fn margin_guide(s: State, mut v: ui.View<Msg>, page: u64) {
     let top = page.to_f64() * (g.h + SHEET_GAP) + g.top - 1.0
     let w = px(s, g.w - g.left - g.right + 2.0)
     let h = px(s, g.h - g.top - g.bottom + 2.0)
-    let dash = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.13)) })
+    // 13% of the accent over white, opaque: the renderer blends in linear light, which comes out paler
+    let dash = v.style(ui.Style { bg: .Some(rgb(0xe4ecfb)) })
     v.col_ix(1000000 + page, ui.Box { w: .Hug, pad: inset(px(s, g.left - 1.0), px(s, top)) }) { mut v =>
         v.col("guide", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
             dashes_across(mut v, "top", w, dash)
@@ -118,6 +120,34 @@ fn margin_guide(s: State, mut v: ui.View<Msg>, page: u64) {
                 dashes_down(mut v, "right", h - 2.0, dash)
             }
             dashes_across(mut v, "bottom", w, dash)
+        }
+    }
+}
+
+/// "+ New page" under the last sheet (`.new-page`).
+fn new_page_button(s: State, mut v: ui.View<Msg>) {
+    let top = s.pages.to_f64() * (s.geom.h + SHEET_GAP)
+    let grey: u32 = if s.dark { 0x9aa0aa } else { 0x6b7280 }
+    let dash = v.style(ui.Style { bg: .Some(rgba(grey, 0.45)) })
+    let hit = v.style(ui.Style { bg: .Some(rgba(grey, 0.0)), hover_bg: .Some(rgba(0x2f6fdf, 0.06)), radius: 6.0 })
+    let w = px(s, s.geom.w)
+    let h = px(s, 44.0)
+    v.col_ix(2000000, ui.Box { w: .Hug, pad: inset(0.0, px(s, top)) }) { mut v =>
+        v.stack("new-page", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            v.col("hit", ui.Box { w: .Fill, h: .Fill, style: hit }) { mut _v => }
+            v.col("border", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                dashes_across(mut v, "top", w, dash)
+                v.row("sides", ui.Box { h: .Fill }) { mut v =>
+                    dashes_down(mut v, "left", h - 2.0, dash)
+                    v.rect("gap", ui.Box { w: .Fill, h: .Fixed(1.0) })
+                    dashes_down(mut v, "right", h - 2.0, dash)
+                }
+                dashes_across(mut v, "bottom", w, dash)
+            }
+            v.col("label", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                text_in(mut v, "text", quire.i18n.tv(s.dlg.lang, "canvas.newPage", []), px(s, 13.0), 0, rgb(grey))
+            }
+            v.on_drag({ ev => if ev.kind is .Start { .Some(Msg.NewPage) } else { .None } })
         }
     }
 }
@@ -267,7 +297,7 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     else if item.kind == "solve" { solve_region(s, mut v, item, p) }
     else if item.plot is .Some(plot) {
         let labels = quire.app.plot_view.Labels { series: item.series_labels.clone(), x: item.x_label.clone(), y: item.y_label.clone(), z: item.z_label.clone() }
-        quire.app.plot_view.draw_labelled(mut v, "plot", plot, px(s, item.w), px(s, item.h), quire.app.plot_view.Theme.light(), labels)
+        plot_body(s, mut v, item, plot, labels, px(s, item.w), px(s, item.h))
     }
     else {
         let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })

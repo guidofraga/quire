@@ -165,7 +165,9 @@ test "what cannot work says so, and export writes the files" {
         actp(mut s, "check_updates")
         assert s.message.starts_with("Esta versão")
         s.dlg.lang = .En
-        let dir = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let tmp = std.r#test.TempDir.with_prefix("quire-export")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
         for ext in ["docx", "pdf"] {
             let path = "$dir/quire-actions-test.$ext"
             actp(mut s, "export_$ext")
@@ -199,4 +201,65 @@ test "decimals, display modes, note places and references are one step each" {
         actp(mut s, "copy_result")
         assert s.message != ""
     }
+}
+
+test "every command id answers for itself and makes at most one undo step" {
+    provide { std.sys.Host } {
+        let ids: Vec<str> = []
+        for c in DLG_COMMANDS { ids.push(c.0.clone()) }
+        for extra in ["view_canvas", "view_pages", "fit_width", "fit_page", "cut", "copy", "paste", "delete", "edit", "show_result", "exclude", "to_text", "to_math", "add_note", "note_left", "toggle_caption", "copy_latex", "copy_image", "copy_result", "more_decimals", "fewer_decimals", "row_below", "clear_cells", "fill_down", "distribute_x", "arrange_left", "rename", "edit_plot", "export_csv", "find_next", "recent_clear"] { ids.push(extra.clone()) }
+        for id in ids {
+            let s = act_state()
+            s.selected = "m"
+            actp(mut s, id)
+            assert "$id ${s.message.contains("cannot do this yet")}" == "$id false"
+            assert "$id ${s.undo.len() <= 1}" == "$id true"
+        }
+    }
+}
+
+test "what is inserted or formatted is read without errors" {
+    provide { std.sys.Host } {
+        for cmd in ["insert_plot3d", "insert_solve", "insert_choice", "insert_pagebreak", "insert_toc", "insert_checks", "insert_plot", "insert_table"] {
+            let s = act_state()
+            s.selected = "g"
+            let errors = s.errors
+            actp(mut s, cmd)
+            s.commit()
+            assert "$cmd ${s.errors}" == "$cmd $errors"
+        }
+    }
+}
+
+test "a gallery pick goes through the math editor" {
+    provide { std.sys.Host } {
+        let s = act_state()
+        s.selected = "m"
+        actp(mut s, "snippet:sqrt(?)")
+        let line = if s.editing is .Some(ed) { ed.lines[0].clone() } else { "" }
+        assert line.starts_with("a := 2")
+        assert line.contains("sqrt(")
+    }
+}
+
+test "an existing file is not written over at the first asking" {
+    provide { std.sys.Host } {
+        let s = act_state()
+        let path = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/quire-actions-keep.csv"
+        std.sys.write_text(path, "keep") catch { std.sys.IoError { .. } => {} }
+        s.selected = "g"
+        actp(mut s, "export_csv")
+        actp(mut s, "ask-type:$path")
+        actp(mut s, "ask-ok")
+        assert s.act.ask == "export_csv"
+        assert (std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }) == "keep"
+        actp(mut s, "ask-ok")
+        assert s.act.ask == ""
+        assert (std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }) != "keep"
+    }
+}
+
+test "the language comes from a locale value" {
+    assert quire.i18n.Lang.tag(quire.i18n.Lang.from_locale("pt_BR.UTF-8")) == quire.i18n.Lang.tag(.PtBr)
+    assert quire.i18n.Lang.tag(quire.i18n.Lang.from_locale("es_ES")) == quire.i18n.Lang.tag(.Es)
 }

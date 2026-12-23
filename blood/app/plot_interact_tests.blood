@@ -1,0 +1,38 @@
+namespace quire.app
+
+fn with_plots() -> State {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"flat\",\"kind\":\"plot2d\",\"at\":[0,0],\"size\":[320,200],\"series\":[{\"y\":\"x\",\"x\":\"x\",\"range\":\"0..10\"}]},{\"id\":\"deep\",\"kind\":\"plot3d\",\"at\":[0,220],\"size\":[300,220],\"series\":[{\"surface\":\"x*y\",\"xrange\":\"0..1\",\"yrange\":\"0..1\"}]}]}") ?? empty_document()
+    s.show_document(move d, "")
+    s
+}
+
+fn plot_send(mut s: State, m: PlotMsg) needs { std.sys.Env, std.sys.Fs } {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update_plot(mut s, m, mut cmds)
+}
+
+test "dragging a 3D plot turns it and the view is saved with the plot" {
+    provide { std.sys.Host } {
+        let s = with_plots()
+        plot_send(mut s, .Turn { id: "deep", dx: 40.0, dy: 10.0, done: false })
+        assert saved_camera(s, "deep").azimuth == -50.0
+        plot_send(mut s, .Turn { id: "deep", dx: 40.0, dy: 10.0, done: true })
+        assert saved_camera(s, "deep").azimuth == -30.0
+        assert saved_camera(s, "deep").elevation == 30.0
+    }
+}
+
+test "a 2D plot zooms about its middle, pans with the drag and goes back to the whole" {
+    provide { std.sys.Host } {
+        let s = with_plots()
+        plot_send(mut s, .Zoom { id: "flat", factor: 0.5 })
+        let near = s.plot_views[0].window ?? PlotWindow { x0: 0.0, x1: 0.0, y0: 0.0, y1: 0.0 }
+        assert near.x0 == 2.5 && near.x1 == 7.5
+        plot_send(mut s, .Pan { id: "flat", fx: 0.2, fy: 0.0, done: true })
+        let moved = s.plot_views[0].window ?? near
+        assert moved.x0 == 1.5 && moved.x1 == 6.5
+        plot_send(mut s, .Whole("flat"))
+        assert s.plot_views[0].window.is_none()
+    }
+}

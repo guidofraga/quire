@@ -448,7 +448,7 @@ pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             if at.0 >= 0.0 { at } else { (s.menu_x, s.menu_y) }
         }
     let items = if name == "file-menu" { file_menu() }
-        else if name == "view-menu" { zoom_menu(true, true, (s.zoom * 100.0 + 0.5).to_u64()) }
+        else if name == "view-menu" { zoom_menu(!s.canvas, true, (s.zoom * 100.0 + 0.5).to_u64()) }
         else if name == "insert-menu" { insert_menu() }
         else if name == "checks" { checks_menu(s) }
         else if name == "context-menu" { context_menu(target_of(s)) }
