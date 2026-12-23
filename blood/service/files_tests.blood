@@ -1,0 +1,188 @@
+/// Ported from `crates/quire-service/tests/files.rs`.
+namespace quire.service.files_tests
+
+priv const DOC: str = "{\"format\":\"quire/1\",\"regions\":[{\"id\":\"aaaaaa\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"a := 5\"},{\"id\":\"bbbbbb\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"a*2 =\"}]}"
+
+priv fn with_expr(expr: str) -> quire.doc.Document fails { quire.doc.DocError } {
+    quire.doc.Document.from_json("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"aaaaaa\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"$expr\"}]}")?
+}
+
+priv fn with_picture(src: str) -> quire.doc.Document fails { quire.doc.DocError } {
+    quire.doc.Document.from_json("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"pppppp\",\"kind\":\"image\",\"at\":[0,0],\"src\":\"$src\"}]}")?
+}
+
+priv fn bundle(move d: quire.doc.Document, from: str) -> quire.doc.Bundle {
+    quire.doc.Bundle { path: from.clone(), document: move d, results: [], reference: [], has_reference: false, warnings: [] }
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    quire.doc.single.write_file(path, std.bytes.of_str(text))?
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { quire.doc.DocError } {
+    std.text.from_utf8(quire.doc.single.read_file(path)?) ?? "(not text)"
+}
+
+priv fn same(a: Option<str>, b: Option<str>) -> bool {
+    if a is .Some(x) && b is .Some(y) { return x == y }
+    a is .None && b is .None
+}
+
+test "a file stamp changes when someone else writes the document" {
+    provide { std.sys.Host } {
+        try {
+            let t = std.test.TempDir.with_prefix("quire-stamp")?
+            let none = quire.service.files.Staged.new()
+            for name in ["s.quirez", "s.quire"] {
+                let path = "${t.path()}/$name"
+                assert same(quire.service.files.file_stamp(path), .None)
+                let first = quire.service.files.save_checked(bundle(quire.doc.Document.from_json(DOC)?, ""), path, .None, none)?
+                assert !first.conflict
+                assert same(quire.service.files.file_stamp(path), first.stamp)
+                let second = quire.service.files.save_checked(bundle(with_expr("a := 3")?, path), path, first.stamp.clone(), none)?
+                assert !second.conflict
+                quire.doc.save(bundle(with_expr("a := 99, a longer expression than before")?, path), path)?
+                assert !same(quire.service.files.file_stamp(path), second.stamp)
+                let refused = quire.service.files.save_checked(bundle(with_expr("a := 3")?, path), path, second.stamp.clone(), none)?
+                assert refused.conflict
+                assert same(refused.stamp, quire.service.files.file_stamp(path))
+                assert quire.doc.load(path)?.document.to_json().contains("a := 99")
+                assert !quire.service.files.save_checked(bundle(with_expr("a := 3")?, path), path, .None, none)?.conflict
+                assert quire.doc.load(path)?.document.to_json().contains("a := 3")
+            }
+            t.close_quiet()
+        } catch {
+            _ => assert false,
+        }
+    }
+}
+
+test "a stamp ignores a touch that changes nothing, and sees an equal length change" {
+    provide { std.sys.Host } {
+        try {
+            let t = std.test.TempDir.with_prefix("quire-touch")?
+            for name in ["t.quire", "t.quirez"] {
+                let path = "${t.path()}/$name"
+                quire.doc.save(bundle(with_expr("a := 1")?, ""), path)?
+                let before = quire.service.files.file_stamp(path)
+                quire.doc.save(bundle(with_expr("a := 2")?, path), path)?
+                assert !same(quire.service.files.file_stamp(path), before)
+                quire.doc.save(bundle(with_expr("a := 1")?, path), path)?
+                assert same(quire.service.files.file_stamp(path), before)
+            }
+            t.close_quiet()
+        } catch {
+            _ => assert false,
+        }
+    }
+}
+
+test "opening returns the stamp and the warnings" {
+    provide { std.sys.Host } {
+        try {
+            let t = std.test.TempDir.with_prefix("quire-opened")?
+            let path = "${t.path()}/o.quire"
+            quire.doc.save(bundle(quire.doc.Document.from_json(DOC)?, ""), path)?
+            put("$path/results.json", "{")?
+            let opened = quire.service.files.open(path)?
+            assert same(opened.stamp, quire.service.files.file_stamp(path))
+            assert !opened.bundle.warnings.is_empty()
+            assert opened.bundle.document.regions.len() == 2
+            t.close_quiet()
+        } catch {
+            _ => assert false,
+        }
+    }
+}
+
+test "staged pictures are saved, repaired and dropped when unused" {
+    provide { std.sys.Host } {
+        try {
+            let t = std.test.TempDir.with_prefix("quire-staged")?
+            let staged = quire.service.files.Staged.new()
+            let src = staged.stage(std.bytes.of_str("their picture"), ".PNG")?
+            assert src.starts_with("assets/") && src.ends_with(".png") && src.len() == 27
+            assert staged.has(src) && !staged.has("assets/0000000000000000.png")
+            for name in ["p.quire", "p.quirez"] {
+                let path = "${t.path()}/$name"
+                // a new document with a picture, to a file that doesn't exist yet
+                let saved = quire.service.files.save_checked(bundle(with_picture(src)?, path), path, .None, staged)?
+                assert !saved.conflict && saved.warnings.is_empty()
+                let files = quire.doc.single.files_of(path)?
+                let held = false
+                for f in files { if f.name == src { held = f.bytes.len() == 13 } }
+                assert held
+                // saved again with nothing staged, the picture stays
+                quire.doc.save(bundle(with_picture(src)?, path), path)?
+                let again = 0u64
+                for f in quire.doc.single.files_of(path)? { if f.name == src { again += 1 } }
+                assert again == 1
+            }
+            let folder = "${t.path()}/p.quire"
+            put("$folder/$src", "their pi")?
+            let _ = quire.service.files.save_checked(bundle(with_picture(src)?, folder), folder, .None, staged)?
+            assert read("$folder/$src")? == "their picture"
+            staged.release_unreferenced(with_expr("a := 1")?)
+            assert !staged.has(src)
+            t.close_quiet()
+        } catch {
+            _ => assert false,
+        }
+    }
+}
+
+test "saving over another document replaces its reference and stale images" {
+    provide { std.sys.Host } {
+        try {
+            let t = std.test.TempDir.with_prefix("quire-over")?
+            let theirs = "${t.path()}/theirs.quire"
+            let staged = quire.service.files.Staged.new()
+            let old = staged.stage(std.bytes.of_str("old image of the other"), "png")?
+            let _ = quire.service.files.save_checked(bundle(with_picture(old)?, ""), theirs, .None, staged)?
+            put("$theirs/reference.json", "{\"format\":\"quire-results/1\",\"producer\":\"hand\",\"results\":{\"zzzzzz\":\"1\"}}")?
+            let mine = "${t.path()}/mine.quire"
+            quire.doc.save(bundle(quire.doc.Document.from_json(DOC)?, ""), mine)?
+            let _ = quire.service.files.save_checked(quire.doc.load(mine)?, theirs, .None, quire.service.files.Staged.new())?
+            assert !quire.doc.single.exists("$theirs/reference.json")
+            assert !quire.doc.single.exists("$theirs/$old")
+            let ref = "{\"format\":\"quire-results/1\",\"producer\":\"hand\",\"results\":{\"bbbbbb\":\"10\"}}"
+            put("$mine/reference.json", ref)?
+            put("$theirs/reference.json", "{}")?
+            let _ = quire.service.files.save_checked(quire.doc.load(mine)?, theirs, .None, quire.service.files.Staged.new())?
+            assert quire.doc.load(theirs)?.reference.len() == 1
+            assert quire.doc.load(theirs)?.reference[0].id == "bbbbbb"
+            quire.doc.save(quire.doc.load(mine)?, mine)?
+            assert read("$mine/reference.json")? == ref
+            t.close_quiet()
+        } catch {
+            _ => assert false,
+        }
+    }
+}
+
+test "the recovery copy is offered back, and a damaged one is put aside" {
+    provide { std.sys.Host } {
+        try {
+            let t = std.test.TempDir.with_prefix("quire-recovery")?
+            let file = "${t.path()}/recovery.json"
+            assert quire.service.files.take_recovery(file)? is .Nothing
+            quire.service.files.save_recovery(file, with_expr("a := 7")?, .Some("/x/y.quire"))?
+            match quire.service.files.take_recovery(file)? {
+                .Found { document, path } => {
+                    assert document.to_json().contains("a := 7")
+                    assert same(path.clone(), .Some("/x/y.quire"))
+                },
+                .Nothing | .Damaged { .. } => assert false,
+            }
+            put(file, "{ truncated")?
+            assert quire.service.files.take_recovery(file)? is .Damaged { .. }
+            assert !quire.doc.single.exists(file)
+            quire.service.files.save_recovery(file, with_expr("a := 7")?, .None)?
+            quire.service.files.clear_recovery(file)?
+            assert !quire.doc.single.exists(file)
+            t.close_quiet()
+        } catch {
+            _ => assert false,
+        }
+    }
+}
