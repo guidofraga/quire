@@ -165,3 +165,38 @@ test "the engine reads what was attached" {
         assert (out[1].shown ?? "") == "4.75"
     }
 }
+
+test "a workbook that inflates past the limit is refused" {
+    let big = std.bytes.Bytes.new()
+    for i in 0..65u64 * 1048576 { big.push_byte(' ') }
+    let book = archive([("xl/sharedStrings.xml", std.text.from_utf8_lossy(big.view_of()))])
+    assert book.len() > 0 && book.len() < 200_000
+    let why: str = "was read"
+    try { let _ = parse_xlsx(book)? } catch {
+        e => why = e.message.clone(),
+    }
+    assert why.contains("too large or damaged")
+}
+
+test "a worksheet opened from disk computes with its tables" {
+    provide { std.sys.MemFs } {
+        put_file("/w/tables.xlsx", workbook())
+        let sm: str = r#"<regions xmlns="http://smath.info/schemas/worksheet/1.0"><settings/><region left="0" top="0" width="200" height="30"><math><input><e type="operand">T</e><e type="operand" style="string">tables.xlsx</e><e type="operand" style="string">Bow</e><e type="operand" style="string">A4:B5</e><e type="function" args="3">importData</e><e type="operator" args="2">:</e></input></math></region></regions>"#
+        let imported = quire.smath.convert(sm, "w.sm")?
+        let document = quire.doc.Document.from_json(imported.document_json)?
+        let carried = attach(document.to_value(), "/w")
+        assert carried.warnings.is_empty()
+        let parsed = quire.doc.Document.from_json(carried.document.encode())?
+        let expr: str = ""
+        if parsed.regions[0].json.get_view("expr") is .Some(v) && v.as_str() is .Some(e) { expr = e.clone() }
+        assert expr == "T := importData(\"tables.xlsx\", \"Bow\", \"A4:B5\")"
+        assert carried.document.encode().contains("\"data\":{\"tables.xlsx\":{\"Bow\":{\"A4\":[[\"G-2130\",4.75],[null,6.5]]")
+        let w = quire.eval.Worksheet.new(quire.service.settings_of(parsed))
+        w.env.data = data_files(parsed)
+        let out = w.run([
+            quire.eval.MathInput { id: "a", expr: expr.clone() },
+            quire.eval.MathInput { id: "w", expr: "T[1, 2]", show: true },
+        ])
+        assert out[1].error.is_none() && (out[1].shown ?? "") == "4.75"
+    }
+}

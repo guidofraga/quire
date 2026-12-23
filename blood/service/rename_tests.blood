@@ -143,3 +143,68 @@ test "a name already in use is reported" {
     assert taken(["L := 2"], "and") == "error"
     assert renamed(doc(["L := 2"]), "r0", "q", "x") == "q is not defined there"
 }
+
+/// What every line gave, with `to` read back as `from`: error messages name the variable.
+priv fn results(d: quire.doc.Document, from: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in quire.service.report(d).regions {
+        let o = v.outcome.clone()
+        let said = "${o.id} [${o.shown ?? "-"}] [${o.error ?? "-"}]"
+        if o.check is .Some(c) { said.push(if c { " pass" } else { " fail" }) }
+        for row in o.cells {
+            for cell in row { said.push(" | ${cell.shown ?? "-"};${cell.error ?? "-"};${cell.formula};${cell.verdict ?? false}") }
+        }
+        out.push(said.replace("zz.q", from))
+    }
+    out
+}
+
+/// The `.quire` folders and the `.json` documents of `dir`.
+priv fn examples(dir: str, mut out: Vec<quire.doc.Document>) needs { std.sys.Fs } fails { std.sys.IoError, quire.doc.DocError, std.Malformed } {
+    for entry in std.sys.Fs.list(dir)? {
+        let path = "$dir/${entry.name}"
+        if entry.name.ends_with(".quire") || entry.name.ends_with(".quirez") {
+            let d = quire.doc.load(path)?.document
+            quire.service.upgrade_document(mut d)
+            out.push(d)
+        } else if entry.name.ends_with(".json") {
+            out.push(quire.doc.Document.from_json(std.sys.Fs.read_text(path)?)?)
+        }
+    }
+}
+
+// the originals' examples are read, never written
+test "no example changes its results" {
+    provide { std.sys.Host } {
+        let docs: Vec<quire.doc.Document> = []
+        for folder in ["../crates/quire-service/templates", "../crates/quire-service/tests/fixtures", "../crates/quire-cli/tests/fixtures", "../docs/examples"] {
+            examples(folder, mut docs)?
+        }
+        assert docs.len() > 15
+        let renamed: u64 = 0
+        let wrong: Vec<str> = []
+        for d in docs {
+            let before = results(d, "zz.q")
+            for site in sites(d) {
+                if site.idle { continue }
+                let .Some(name) = definition_of(site) else { continue }
+                let old: str = name.text()
+                let r = rename(d, site.of, old, "zz.q")?
+                if r.taken.is_some() || r.edits.is_empty() {
+                    wrong.push("$old in ${site.of}: taken or nothing to edit")
+                    continue
+                }
+                let after = results(apply(d, r), old)
+                for i in 0..std.num.min<u64>(before.len(), after.len()) {
+                    if after[i] != before[i] && after[i] != before[i].replace("zz.q", old) {
+                        wrong.push("$old in ${site.of}: ${before[i]} became ${after[i]}")
+                        break
+                    }
+                }
+                renamed += 1
+            }
+        }
+        assert std.text.join(wrong, "\n") == ""
+        assert renamed > 100
+    }
+}

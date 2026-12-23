@@ -78,6 +78,9 @@ pub struct State {
     /// The open menu or popover by name ("file-menu", "view-menu", "insert-menu", "context-menu",
     /// "checks"); "" when none.
     menu: str = ""
+    /// Where the context menu was asked for, in window points.
+    menu_x: f32 = 417.0
+    menu_y: f32 = 360.0
     dlg: Dialogs = Dialogs {}
     panel: PanelState = PanelState {}
     dirty: bool = false
