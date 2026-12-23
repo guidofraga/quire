@@ -1,6 +1,6 @@
 /// A text region edited as it is shown: the text is drawn by `text_view` while the caret and the
-/// selection live in it, placed in the djot source by `wysiwyg`. Paragraphs, headings and lists
-/// without attributes, math or code; the rest keeps the source editor.
+/// selection live in it, placed in the djot source by `wysiwyg`. Paragraphs, headings and lists,
+/// with their attributes, inline code and atoms (`wysiwyg_atoms`); the rest keeps the source editor.
 namespace quire.app
 
 @derive(Eq) pub enum TextOp {
@@ -17,7 +17,7 @@ namespace quire.app
 
 /// Whether `source` can be edited as shown.
 pub fn edits_in_place(source: str) -> bool {
-    !source.contains("{") && !source.contains("$$") && !source.contains("$`") && !source.contains("|") && !source.contains("`") && !source.contains("[^")
+    !source.contains("$$$$") && !source.contains("```") && !source.contains("~~~") && !source.contains("![") && !source.contains("|") && !source.contains("[^") && atoms_known(source)
 }
 
 fn tx_source(lines: Vec<str>) -> str {
@@ -81,10 +81,13 @@ fn tx_back(source: str, at: u64) -> Option<(str, u64)> {
     let start = at
     while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
     let mark = list_marker("${source[start..]}").0
+    if attr_line_before(source, start) is .Some(_) && at <= start + mark.len() { return .None }
     if start > 0 && at <= start + mark.len() {
         let cut = start
         while cut > 0 && source.byte(cut - 1) == '\n' { cut -= 1 }
-        return .Some(("${source[..cut]}${source[at..]}", cut))
+        let joined: str = "${source[..cut]}${source[at..]}"
+        if !same_words(joined, source) { return .None }
+        return .Some((move joined, cut))
     }
     let at_end = at == source.len() || source.byte(at) == '\n'
     if at_end && source.byte(at - 1) == ' ' { return .Some(("${source[..at - 1]}${source[at..]}", at - 1)) }
@@ -118,6 +121,9 @@ fn tx_cut(source: str, from: u64, to: u64) -> (str, u64) {
                 // markers that went with the last character stood on both sides of it
                 let from = end - 1
                 while from > 0 && (out.byte(from) & 0xc0u8) == 0x80u8 { from -= 1 }
+                let atom: Option<u64> = .None
+                for a in atom_spans(out) { if end > a.from && end <= a.to { atom = .Some(a.from) } }
+                if atom is .Some(first) { end = first; out = next.clone(); continue }
                 let gone = out.len() - next.len()
                 let width = end - from
                 let marks = if gone > width { (gone - width) / 2 } else { 0 }
@@ -167,7 +173,10 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
             while end < base.len() && base.byte(end) != '\n' { end += 1 }
             let line: str = "${base[start..end]}"
             let (mark, following) = list_marker(line)
-            if mark != "" && line == mark {
+            if here == start && attr_line_before(base, start) is .Some(above) {
+                // a new paragraph above the block, not between it and its attributes
+                next = .Some(("${base[..above]}\n\n${base[above..]}", here + 2))
+            } else if mark != "" && line == mark {
                 // an empty item ends the list
                 next = .Some(("${base[..start]}\n${base[end..]}", start + 1))
             } else if mark != "" {
@@ -175,6 +184,8 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
             } else if line != "" {
                 next = .Some(("${base[..here]}\n\n${base[here..]}", here + 2))
             }
+            // splitting a span or an atom would leave its markup in the text
+            if next is .Some(n) && !same_words(n.0, base) { next = .None }
         }
         .Undo => {
             if s.tx_undo.len() > 0 {
@@ -223,15 +234,27 @@ fn tx_sync_selection(mut s: State) {
 pub struct Stop { at: u64, x: f64, base: f64, size: f64 }
 
 /// The stops of `source`, drawn as the sheet `runs`.
-fn tx_stops<Msg>(mut v: ui.View<Msg>, source: str, runs: Vec<quire.app.text_view.Run>) -> Vec<Stop> {
+fn tx_stops<Msg>(mut v: ui.View<Msg>, source: str, runs: Vec<quire.app.text_view.Run>, math: Vec<quire.app.text_view.MathAt>) -> Vec<Stop> {
     let seen: str = shown(source).seen.clone()
     let xs: Map<u64, (f64, f64, f64)> = Map.new()
     let cur: u64 = 0
     for r in runs {
         while cur < seen.len() && (seen.byte(cur) == ' ' || seen.byte(cur) == '\n') { cur += 1 }
         // list numbers and bullets are not in the text
-        if r.text == "" || !seen[cur..].starts_with(r.text) { continue }
+        if r.text == "" { continue }
         let size = r.look.size
+        if !seen[cur..].starts_with(r.text) {
+            let past = cur
+            while past < seen.len() && (seen.byte(past) == 0x01u8 || seen.byte(past) == ' ' || seen.byte(past) == '\n') { past += 1 }
+            if past > cur && seen[past..].starts_with(r.text) { cur = past } else {
+                // the words an atom is drawn with: a value or a reference
+                if cur < seen.len() && seen.byte(cur) == 0x01u8 {
+                    if !xs.contains(cur) { xs.insert(cur, (r.x, r.base, size)) }
+                    xs.insert(cur + 1, (r.x + r.w, r.base, size))
+                }
+                continue
+            }
+        }
         let font = ui.Font.sized(size.to_f32(), ui.FACE_REGULAR)
         let whole = v.measure_text(r.text, font).to_f64()
         for j in 0..(r.text.len() + 1) {
@@ -240,6 +263,17 @@ fn tx_stops<Msg>(mut v: ui.View<Msg>, source: str, runs: Vec<quire.app.text_view
             xs.insert(cur + j, (r.x + r.w * part, r.base, size))
         }
         cur += r.text.len()
+    }
+    // formulas are not runs: an atom with a side still unplaced takes the next one
+    let used: u64 = 0
+    for u in 0..seen.len() {
+        if seen.byte(u) != 0x01u8 || used >= math.len() { continue }
+        if xs.contains(u) && xs.contains(u + 1) { continue }
+        let f = math[used].clone()
+        used += 1
+        let w = quire.app.text_view.formula_size(f.e, f.size, f.units, f.constants).0
+        if !xs.contains(u) { xs.insert(u, (f.x, f.base, f.size)) }
+        if !xs.contains(u + 1) { xs.insert(u + 1, (f.x + w, f.base, f.size)) }
     }
     let out: Vec<Stop> = []
     let last: u64 = 0xffffffff
@@ -329,7 +363,7 @@ pub fn text_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
     }
     let sheet = quire.app.text_view.layout(shown_as, ed.id, item.w)
     let z = s.zoom
-    let stops = tx_stops(mut v, source, sheet.runs)
+    let stops = tx_stops(mut v, source, sheet.runs, sheet.math)
     let (from, at) = tx_carets(s, ed.id, source)
     let caret = tx_spot(stops, source, at)
     let other = tx_spot(stops, source, from)
