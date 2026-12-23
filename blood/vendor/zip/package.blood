@@ -1,0 +1,6 @@
+/// Pure-Blood bounded ZIP container codec (`caps: []`), vendored from Blood's `pkg/zip`.
+Package {
+    name: "zip"
+    src: "."
+    caps: []
+}
