@@ -24,6 +24,7 @@ pub fn toolbar(s: State, mut v: ui.View<Msg>, p: Palette) {
                 tool(mut v, "insert", "plus", "Insert", true, p, .Menu("insert-menu"))
             }
             v.row("status", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+                if s.errors > 0 { errors_pill(s, mut v, p) }
                 if s.checks > 0 { checks_pill(s, mut v, p) }
                 share_button(mut v, p)
                 icon_button(mut v, "inspector", "inspector", p, p.ink, s.inspector, .ToggleInspector)
@@ -55,6 +56,16 @@ fn tool(mut v: ui.View<Msg>, key: str, name: str, label: str, menu: bool, p: Pal
         if menu { chevron(mut v, "chevron", p.ink) }
     }
     v.on_click(move msg)
+}
+
+fn errors_pill(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let label = if s.errors == 1 { "1 error" } else { "${s.errors} errors" }
+    let style = button_style(mut v, p, rgba(0xd1302a, 0.12))
+    let ink = if s.dark { p.error_ink } else { rgb(0xa61f1f) }
+    v.row("errors", ui.Box { w: .Hug, h: .Fixed(26.0), style, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
+        text_in(mut v, "label", label, 13.0, 2, ink)
+    }
+    v.on_click(.Menu("checks"))
 }
 
 fn checks_pill(s: State, mut v: ui.View<Msg>, p: Palette) {

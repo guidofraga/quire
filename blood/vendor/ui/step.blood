@@ -622,6 +622,8 @@ priv fn prepare_build_view<Msg>(mut w: Scene<Msg>) -> bool {
         w.slab.v.clear_simple_field_rollback()
         w.slab.v.purge_retired_simple_fields(w.authority, w.routing.window)
         w.slab.v.begin_with_hover(w.eph.hover)
+        w.slab.v.context_x = w.eph.context_x
+        w.slab.v.context_y = w.eph.context_y
         w.slab.v.window = w.routing.window
         w.slab.v.now_ns = w.now_ns
         true
@@ -3919,6 +3921,10 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
         ui.Input.Wheel { x, y, dy } => (on_wheel(mut w, x, y, dy), .Done)
         ui.Input.Pan { x, y, dy } => (on_pan(mut w, x, y, dy), .Done)
         ui.Input.Key { key, mods } => {
+            if key is ui.KeyIn.F { n } && n == 12u8 && mods.cmd && mods.shift && mods.opt {
+                w.eph.context_x = w.eph.pointer_x
+                w.eph.context_y = w.eph.pointer_y
+            }
             let reveal = w.eph.pointer_focus
             w.eph.pointer_focus = false
             let (kn, act): (ui.engine.FrameKind, InputAction<Msg>) = if bound_key_slot(w, key, mods) is .Some((b, i)) {

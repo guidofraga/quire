@@ -12,13 +12,6 @@ pub fn dialog_keys(s: State, mut v: ui.View<Msg>) -> bool { false }
 pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>) {}
 pub fn show_dialog(mut s: State, name: str) {}
 
-// Panels (inspector.blood, sidebar.blood).
-pub struct PanelState {}
-pub fn panel_update(mut s: State, msg: str, mut cmds: ui.Cmds<Msg>) {}
-pub fn inspector_view(s: State, mut v: ui.View<Msg>, p: Palette) { inspector_panel(s, mut v, p) }
-pub fn sidebar_view(s: State, mut v: ui.View<Msg>, p: Palette) { outline_panel(s, mut v, p) }
-pub fn find_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
-
 
 // Tables and controls (table_view.blood, controls_view.blood).
 pub fn content_placeholder(mut v: ui.View<Msg>, item: Item) {

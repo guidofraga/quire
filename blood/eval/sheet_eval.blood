@@ -212,11 +212,18 @@ priv fn show_text(env: quire.eval.Env, settings: quire.eval.DisplaySettings, x: 
     }
 }
 
+/// Appends `more` to `out`, refusing a text over `MAX_TEXT_BYTES` before it is built. The
+/// original has no limit and aborts when cells that double a text run it out of memory.
+pub fn push_capped(mut out: str, more: str) fails { quire.eval.EvalError } {
+    if out.len() + more.len() > quire.eval.builtins.MAX_TEXT_BYTES { fail err("the result is too large") }
+    out.push(more)
+}
+
 priv fn binary(env: quire.eval.Env, sh: Sheet, op: Op, x: CV, y: CV) -> CV fails { quire.eval.EvalError } {
     match op {
         .Concat => {
             let s = show_text(env, sh.settings, x)
-            s.push(show_text(env, sh.settings, y))
+            push_capped(mut s, show_text(env, sh.settings, y))?
             .V(.Str(s))
         }
         .Cmp(c) => .Bool(compare_cells(c, x, y)?),
