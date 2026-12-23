@@ -7,6 +7,8 @@ pub const SERIF: u8 = 0
 pub const SANS: u8 = 1
 pub const ARIAL: u8 = 2
 pub const MONO: u8 = 3
+/// Quire Sans, the bundled face of the "Sans" preset.
+pub const QSANS: u8 = 4
 
 /// The original's Quire Text is set with hinted advances, about this much wider than the font's.
 const SERIF_WIDE: f64 = 1.041
@@ -29,10 +31,12 @@ pub struct Look {
     /// Line height over size.
     line: f64 = 1.3
     wide: f64 = 1.0
+    /// 1-based index of the link this is part of, 0 for none.
+    link: u64 = 0
 }
 
 pub fn look(face: u8, size: f64, line: f64) -> Look {
-    Look { size, face, line, wide: if face == SERIF { SERIF_WIDE } else { 1.0 } }
+    Look { size, face, line, wide: if face == SERIF { SERIF_WIDE } else if face == QSANS { 1.013 } else { 1.0 } }
 }
 
 fn lookup(table: [u64], cp: u64) -> u64 {
@@ -68,6 +72,10 @@ pub fn text_width(s: str, l: Look) -> f64 {
             else if l.bold { lookup(SERIF_BOLD_ADV[0..SERIF_BOLD_ADV.len()], cp) }
             else if l.italic { lookup(SERIF_ITALIC_ADV[0..SERIF_ITALIC_ADV.len()], cp) }
             else { lookup(SERIF_ADV[0..SERIF_ADV.len()], cp) }
+        } else if l.face == QSANS {
+            if l.bold { lookup(QSANS_BOLD_ADV[0..QSANS_BOLD_ADV.len()], cp) }
+            else if l.italic { lookup(QSANS_ITALIC_ADV[0..QSANS_ITALIC_ADV.len()], cp) }
+            else { lookup(QSANS_ADV[0..QSANS_ADV.len()], cp) }
         } else if l.face == ARIAL {
             if l.bold { lookup(ARIAL_BOLD_ADV[0..ARIAL_BOLD_ADV.len()], cp) } else { lookup(ARIAL_ADV[0..ARIAL_ADV.len()], cp) }
         } else if l.face == MONO { lookup(MONO_ADV[0..MONO_ADV.len()], cp) }
@@ -80,7 +88,7 @@ pub fn text_width(s: str, l: Look) -> f64 {
 
 /// Ascent and descent over size.
 fn metrics(face: u8) -> (f64, f64) {
-    if face == SERIF { (0.762, 0.238) } else if face == ARIAL { (0.905, 0.212) } else { (1.069, 0.293) }
+    if face == SERIF { (0.762, 0.238) } else if face == QSANS { (1.024, 0.4) } else if face == ARIAL { (0.905, 0.212) } else { (1.069, 0.293) }
 }
 
 /// A line box of `l`: the baseline from its top, and its height.
@@ -99,7 +107,10 @@ pub struct Dot { x: f64, y: f64, ring: bool, color: u32 }
 @derive(Copy)
 pub struct Bar { x: f64, y: f64, w: f64, h: f64, color: u32, dots: bool = false }
 
-pub struct Sheet { runs: Vec<Run> = [], math: Vec<MathAt> = [], bars: Vec<Bar> = [], discs: Vec<Dot> = [], width: f64 = 0.0, height: f64 = 0.0 }
+/// Where a click leads: `#<region id>`, or a web or mail address that passed `safe_link`.
+pub struct Hit { x: f64, y: f64, w: f64, h: f64, href: str }
+
+pub struct Sheet { hits: Vec<Hit> = [], runs: Vec<Run> = [], math: Vec<MathAt> = [], bars: Vec<Bar> = [], discs: Vec<Dot> = [], width: f64 = 0.0, height: f64 = 0.0 }
 
 pub enum Atom {
     Word { text: str, look: Look }
@@ -223,8 +234,7 @@ fn flush(mut s: Sheet, atoms: Vec<Atom>, line: Vec<Piece>, strut: Look, left: f6
                     // a space of the same look joins the run and is decorated with it
                     if r.look == l {
                         decorate(mut s, l, at, base, p.w)
-                        // Quire Text's words are each placed by the original's own advances
-                        if l.face != SERIF { join(mut s, mut open, Run { x: at, base, w: p.w, text: " ", look: l }) }
+                        join(mut s, mut open, Run { x: at, base, w: p.w, text: " ", look: l })
                     }
                 }
             },
@@ -272,6 +282,8 @@ fn face_of(l: Look) -> u8 {
     if l.face == SERIF {
         if l.bold && l.italic { quire.app.TEXT_BOLD_ITALIC_FACE } else if l.bold { quire.app.TEXT_BOLD_FACE }
         else if l.italic { quire.app.TEXT_ITALIC_FACE } else { quire.app.TEXT_FACE }
+    } else if l.face == QSANS {
+        if l.bold { quire.app.SANS_BOLD_FACE } else if l.italic { quire.app.SANS_ITALIC_FACE } else { quire.app.SANS_FACE }
     } else if l.face == ARIAL {
         if l.bold { ARIAL_BOLD_FACE } else { ARIAL_FACE }
     } else if l.face == MONO { ui.FACE_MONO }
@@ -284,11 +296,19 @@ pub const ARIAL_FACE: u8 = 214
 pub const ARIAL_BOLD_FACE: u8 = 215
 pub const SANS_UI_ITALIC_FACE: u8 = 216
 
-/// The system faces the page needs besides the app's: hand each to `ui.app.Runner.font`.
-pub fn font_files() -> Vec<(u8, str)> {
-    [(ARIAL_FACE, "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf"),
-     (ARIAL_BOLD_FACE, "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf"),
-     (SANS_UI_ITALIC_FACE, "/usr/share/fonts/google-noto-vf/NotoSans-Italic[wght].ttf")]
+/// The system faces the original's style sheet names, asked of fontconfig by name (no paths):
+/// `(face, name, weight)` for `ui.app.Runner.font`. One the system lacks stays unregistered and
+/// draws in the system sans.
+pub fn font_files() -> Vec<(u8, str, u8)> {
+    [(ARIAL_FACE, "Arial", 0u8), (ARIAL_BOLD_FACE, "Arial", 3u8), (SANS_UI_ITALIC_FACE, "NotoSans-Italic", 0u8)]
+}
+
+/// The system's italic where fontconfig has one, else the bundled Quire Sans italic.
+fn italic_face<Msg>(mut v: ui.View<Msg>) -> u8 {
+    let probe = "Haftgum fjord"
+    let system = v.measure_text(probe, ui.Font.sized(20.0, SANS_UI_ITALIC_FACE))
+    let upright = v.measure_text(probe, ui.Font.sized(20.0, ui.FACE_REGULAR))
+    if std.f32.abs(system - upright) < 0.01 { quire.app.SANS_ITALIC_FACE } else { SANS_UI_ITALIC_FACE }
 }
 
 /// Paints a sheet in a box of its own size at zoom `z`.
@@ -307,7 +327,14 @@ pub fn paint<Msg>(mut v: ui.View<Msg>, key: str, s: Sheet, width: f64, z: f64) {
     let k: u64 = 0
     for r in s.runs {
         let l = r.look
-        let style = v.style(ui.Style { color: .Some(ink(l.color)), font: ui.Font.sized((l.size * l.wide * z).to_f32(), face_of(l)) })
+        let face = face_of(l)
+        if face == SANS_UI_ITALIC_FACE { face = italic_face(mut v) }
+        // the face on screen sets the run to the width the lines were broken at, whatever
+        // font the system answered with
+        let want = r.w * z
+        let natural = v.measure_text(r.text, ui.Font.sized((l.size * z).to_f32(), face)).to_f64()
+        let factor: f64 = if natural > 0.0 && want > 0.0 { std.f64.min(std.f64.max(want / natural, 0.85), 1.15) } else { l.wide }
+        let style = v.style(ui.Style { color: .Some(ink(l.color)), font: ui.Font.sized((l.size * factor * z).to_f32(), face) })
         let m = metrics(l.face)
         let tall: f64 = (m.0 + m.1) * l.size * l.wide
         // where the renderer's baseline falls against the original's
