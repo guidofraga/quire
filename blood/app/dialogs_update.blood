@@ -9,6 +9,12 @@ pub fn dialog_keys(s: State, mut v: ui.View<Msg>) -> bool {
     v.key(ui.KeyIn.F { n: 1 }, ui.Mods {}, .Dlg(.Show("help")))
     v.key(ui.KeyIn.Char { ch: ',' }, cmd, .Dlg(.Show("settings")))
     v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Dlg(.Show("open")))
+    // the menu's other shortcuts that no one else declares (app/src/shortcuts.ts)
+    v.key(ui.KeyIn.Char { ch: 'n' }, cmd, .MenuPick("new"))
+    v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods { cmd: true, opt: true }, .MenuPick("document_settings"))
+    v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods { cmd: true, opt: true }, .MenuPick("display_next"))
+    v.key(ui.KeyIn.F { n: 3 }, ui.Mods {}, .MenuPick("find_next"))
+    v.key(ui.KeyIn.F { n: 3 }, ui.Mods { shift: true }, .MenuPick("find_prev"))
     false
 }
 

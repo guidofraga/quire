@@ -216,7 +216,7 @@ pub fn symbol_table() -> Vec<Sym> {
 
 /// The app command a `\name` typed in math runs, or "".
 pub fn math_command(name: str) -> str {
-    if name == "text" { "to_text" } else if name == "plot" { "insert_plot" } else if name == "table" { "insert_table" } else { "" }
+    if name == "text" { "to_text" } else if name == "math" { "insert_math" } else if name == "ref" { "insert_ref" } else if name == "plot" { "insert_plot" } else if name == "table" { "insert_table" } else { "" }
 }
 
 /// What `\name` inserts, the last entry of a repeated name winning.

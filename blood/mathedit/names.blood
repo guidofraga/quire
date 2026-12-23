@@ -174,10 +174,14 @@ priv fn lower(s: str) -> str {
 
 /// Symbols and structures starting with `prefix` (math `\` commands first): the exact one,
 /// then shorter names; at most `limit` besides the commands.
-pub fn completions(prefix: str, limit: u64) -> Vec<Sym> {
+pub fn completions(prefix: str, limit: u64) -> Vec<Sym> { completions_in(prefix, limit, "math") }
+
+/// `completions` with the commands of `place`: "math", "text" (`\math`, `\ref`) or "" for none.
+pub fn completions_in(prefix: str, limit: u64, place: str) -> Vec<Sym> {
     let low = lower(prefix)
     let out: Vec<Sym> = []
-    for name in ["text", "plot", "table"] {
+    let names: Vec<str> = if place == "math" { ["text", "plot", "table"] } else if place == "text" { ["math", "ref"] } else { [] }
+    for name in names {
         if name.starts_with(low) {
             out.push(Sym { category: "command", name: name.clone(), insert: "", label: math_command(name), text_only: false })
         }
