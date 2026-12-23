@@ -9,7 +9,7 @@ pub fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0
 pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let ground = v.style(ui.Style { bg: .Some(if s.canvas { paper() } else { p.canvas }) })
     let g = s.geom
-    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, if s.canvas { 0.0 } else { 24.0 }) }) { mut v =>
+    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: if s.canvas { ui.Insets.all(0.0) } else { ui.Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 32.0, specified: true } } }) { mut v =>
         v.col("center", camera_box(s)) { mut v =>
         v.stack("sheet", sheet_box(s)) { mut v =>
             let white = v.style(ui.Style {
