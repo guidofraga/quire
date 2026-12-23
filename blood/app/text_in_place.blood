@@ -24,7 +24,7 @@ namespace quire.app
 pub fn edits_in_place(source: str) -> bool {
     // locked blocks are only shown; a text of nothing else is edited as source
     let rest = lk_rest(source)
-    if "${rest.trim()}" == "" && source != "" { return false }
+    if "${rest.trim()}" == "" && "${source.trim()}" != "" { return false }
     let bare = tc_bare(rest)
     !bare.contains("$$$$") && !bare.contains("|") && atoms_known(rest)
 }
@@ -53,37 +53,6 @@ pub fn tx_adopt(mut s: State) {
     s.tx_id = ed.id.clone()
     s.tx_from = start + from
     s.tx_at = start + to
-}
-
-fn tx_marker_only(line: str) -> bool {
-    for i in 0..line.len() {
-        let c = line.byte(i)
-        if !(c == '-' || c == '#' || c == '.' || c == ' ' || (c >= '0' && c <= '9')) { return false }
-    }
-    true
-}
-
-/// `source` with `text` typed at `at`: as it is where that only adds the text, escaped where it
-/// would be read as markup, and freely at the end of a line, where trailing spaces and list or
-/// heading markers are being typed.
-fn tx_insert(source: str, at: u64, text: str) -> Option<(str, u64)> {
-    if lk_ends(source, at) { return .Some(("${source[..at]}\n\n$text${source[at..]}", at + 2 + text.len())) }
-    if type_at(source, at, text) is .Some(next) { return .Some((next, at + text.len())) }
-    let start = at
-    while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
-    let at_end = at == source.len() || source.byte(at) == '\n'
-    let raw: str = "${source[..at]}$text${source[at..]}"
-    let head: str = "${source[start..at]}"
-    // `+ ` and three dashes would be read as a list and a rule: the original keeps them as words
-    if at_end && ((head == "+" && text == " ") || (head == "--" && text == "-")) { return .Some(("${source[..start]}\\${source[start..at]}$text${source[at..]}", at + text.len() + 1)) }
-    if at_end && (tx_marker_only("$head$text") || text == " ") { return .Some((raw, at + text.len())) }
-    let escaped: str = "${source[..at]}\\$text${source[at..]}"
-    let before = shown(source)
-    if added_at(before.seen, shown(escaped).seen, text).is_some() { return .Some((escaped, at + text.len() + 1)) }
-    // a letter after a trailing space
-    if at_end && at > 0 && source.byte(at - 1) == ' ' { return .Some((raw, at + text.len())) }
-    if at_end && (at == 0 || source.byte(at - 1) == '\n' || head.ends_with(" ")) { return .Some((raw, at + text.len())) }
-    .None
 }
 
 /// `source` without what stands before `at`: a visible character, a trailing space, or the line
@@ -219,6 +188,13 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
                 next = .Some(("${base[..here]}\n$following${base[here..]}", here + 1 + following.len()))
             } else if line != "" {
                 next = .Some(("${base[..here]}\n\n${base[here..]}", here + 2))
+            }
+            // a half that now starts its line must not turn into a list or a rule
+            if next is .Some(n) && line != mark && !tx_is_block("${line[tx_prefix(line)..]}") {
+                let top = n.1
+                while top > 0 && n.0.byte(top - 1) != '\n' { top -= 1 }
+                let made = tx_literal_line(n.0, top, n.1 - top, n.1)
+                next = .Some(tx_literal_line(made.0, start, std.num.min<u64>(tx_prefix(line), here - start), made.1))
             }
             // splitting a span or an atom would leave its markup in the text
             if next is .Some(n) && (inside_code(base, here) || !same_words(n.0, base)) { next = .None }
