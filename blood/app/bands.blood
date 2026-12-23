@@ -74,7 +74,7 @@ fn one_band(s: State, mut v: ui.View<Msg>, page: u64, settings: std.json.Value, 
     if rule.is_object() {
         let at = if header { text_top + 16.5 } else { text_top - 4.5 }
         let ink = v.style(ui.Style { bg: .Some(rgb(0x5f6670)) })
-        let thick = length_px(rule, "width", 0.66)
+        let thick = length_px(rule, "width", 1.0)
         v.col_ix(slot + 500000, ui.Box { w: .Hug, pad: inset((g.left * s.zoom).to_f32(), ((top + at) * s.zoom).to_f32()) }) { mut v =>
             v.rect("rule", ui.Box { w: .Fixed((width * s.zoom).to_f32()), h: .Fixed((thick * s.zoom).to_f32()), style: ink })
         }
