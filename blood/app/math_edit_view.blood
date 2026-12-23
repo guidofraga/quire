@@ -277,7 +277,7 @@ fn row_box(d: quire.mathedit.Doc, row: u64, env: Env, ctx: Ctx, plain: bool, dep
         } else if is_sign(g) {
             let (sym, pad) = operator_look(g)
             // a sign with nothing to its left is tight against what follows
-            let pad = if value { pad } else { 0.02 }
+            let pad = if value { pad } else { 0.0 }
             operator(mut last, sym, pad, env)
             value = false
         } else {

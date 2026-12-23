@@ -440,7 +440,8 @@ fn is_if(e: quire.ast.Expr) -> bool {
 fn has_program(e: quire.ast.Expr) -> bool {
     match e {
         .Paren(x) => has_program(x),
-        .Call { name, .. } => name == "block" || name == "for" || name == "while",
+        .Define { .. } => true,
+        .Call { name, args } => name == "block" || name == "for" || name == "while" || (name == "if" && if_in_rows(args)),
         _ => false,
     }
 }
