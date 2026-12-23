@@ -238,8 +238,9 @@ fn tx_word(source: str, at: u64, back: bool) -> Option<(str, u64)> {
         while to < source.len() && !boundary(source, to) { to += 1 }
         let c = source.byte(to - 1)
         let kind: u8 = if c == ' ' { 0 } else if c >= 0x80u8 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { 1 } else { 2 }
+        // the spaces on the way, then one word
         if class != 0 && kind != class { break }
-        class = kind
+        if kind != 0 { class = kind }
         end = if back { from } else { to }
     }
     if end == at { return if back { tx_back_plain(source, at) } else { tx_del_plain(source, at) } }

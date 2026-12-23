@@ -170,8 +170,9 @@ fn ty_word(text: str, caret: u64, back: bool) -> u64 {
     while if back { end > 0 } else { end < text.len() } {
         let c = text.byte(if back { end - 1 } else { end })
         if c == '\n' { break }
+        // the spaces on the way, then one word
         if class != 0 && ty_kind(c) != class { break }
-        class = ty_kind(c)
+        if ty_kind(c) != 0 { class = ty_kind(c) }
         end = if back { end - 1 } else { end + 1 }
     }
     if end != caret { return end }

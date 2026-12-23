@@ -66,8 +66,32 @@ def text_typed_stays(s):
         check(got == stored, "typed %r, saved %r" % (typed, got))
 
 
+@scenario
+def text_deletes_exactly(s):
+    """Ctrl+Backspace, Delete and Ctrl+Delete take what stood beside the caret, no more."""
+    p = s.write_doc("d.quire", [{"id": "t", "kind": "text", "at": [0, 0], "width": 640, "text": "start"}])
+    s.start(p)
+    s.click(LEFT + 200, TOP)
+    s.key("Return")
+    s.key("a", ctrl=True)
+
+    s.type("-x one two")
+    s.key("BackSpace", ctrl=True)
+    s.key("Home")
+    s.key("Right")
+    s.key("Delete")
+    s.type(" ")
+    s.key("Delete", ctrl=True)
+    s.shot("deleted")
+    s.key("s", ctrl=True)
+    s.settle(0.8)
+    got = read_doc(p)["regions"][0]["text"]
+    # "-x one " lost "two" and the x, a space was typed, then " one" went
+    check(got == "\\-  ", "saved %r" % got)
+
+
 if __name__ == "__main__":
     for name in list(drive.SCENARIOS):
-        if name not in ("text-backslash-list", "text-typed-stays"):
+        if name not in ("text-backslash-list", "text-typed-stays", "text-deletes-exactly"):
             del drive.SCENARIOS[name]
     sys.exit(drive.main())
