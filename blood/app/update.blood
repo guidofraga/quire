@@ -8,6 +8,8 @@ namespace quire.app
     Next(bool)
     BeginEdit
     Cell { id: str, row: u64, col: u64 }
+    /// A grid command, in words (`table_ops.blood`).
+    TableOp(str)
     Type { line: u64, text: str }
     Enter
     Cancel
@@ -340,6 +342,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.begin_edit()
             focus_editor(s, mut cmds)
         }
+        .TableOp(op) => table_update(mut s, op, mut cmds)
         .Cell { id, row, col } => {
             s.edit_cell(id, row, col)
             focus_editor(s, mut cmds)

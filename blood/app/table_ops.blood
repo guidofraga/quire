@@ -1,0 +1,309 @@
+/// What the grid does besides typing: selecting ranges, clearing, filling, inserting and deleting
+/// rows and columns with the references following, column widths (`TableEditor.tsx`). Each change
+/// is one step to undo. `Msg.TableOp` carries the command as words.
+namespace quire.app
+
+fn to_is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128 }
+fn to_is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// How a formula's references move: rows or columns inserted or deleted at `at`, or the formula
+/// itself copied `dr` rows down and `dc` columns right.
+enum RefMove { Shift { rows: bool, at: i64, delta: i64 }, Copy { dr: i64, dc: i64 } }
+
+/// The reference's new place; `.None` when it pointed at what was deleted or off the sheet.
+fn to_moved(m: RefMove, r: i64, c: i64, abs_r: bool, abs_c: bool) -> Option<(i64, i64)> {
+    match m {
+        .Shift { rows, at, delta } => {
+            let k = if rows { r } else { c }
+            if k >= at && delta < 0 && k < at - delta { return .None }
+            let to = if k < at { k } else { k + delta }
+            .Some(if rows { (to, c) } else { (r, to) })
+        }
+        .Copy { dr, dc } => {
+            let tr = if abs_r { r } else { r + dr }
+            let tc = if abs_c { c } else { c + dc }
+            if tr < 0 || tc < 0 { .None } else { .Some((tr, tc)) }
+        }
+    }
+}
+
+/// `f` with its references moved; quoted text, names, other tables' cells and functions stay.
+pub fn move_formula(f: str, m: RefMove) -> str {
+    let n = f.len()
+    let out = ""
+    let done: u64 = 0
+    let i: u64 = 0
+    let quoted = false
+    while i < n {
+        let c = f.byte(i)
+        if c == '"' { quoted = !quoted }
+        let starts = !quoted && (c == '$' || (c >= 'A' && c <= 'Z'))
+        let before = if i == 0 { 32u8 } else { f.byte(i - 1) }
+        if !starts || to_is_letter(before) || to_is_digit(before) || before == '.' || before == '!' || before == '$' {
+            i += 1
+            continue
+        }
+        let j = i
+        let abs_c = f.byte(j) == '$'
+        if abs_c { j += 1 }
+        let letters = j
+        while j < n && f.byte(j) >= 'A' && f.byte(j) <= 'Z' { j += 1 }
+        let col_end = j
+        let abs_r = j < n && f.byte(j) == '$'
+        if abs_r { j += 1 }
+        let digits = j
+        while j < n && to_is_digit(f.byte(j)) { j += 1 }
+        let ok = col_end > letters && col_end - letters <= 3 && j > digits && f.byte(digits) != '0'
+            && (j == n || !(to_is_letter(f.byte(j)) || f.byte(j) == '('))
+        if !ok {
+            i += 1
+            continue
+        }
+        let at = quire.eval.sheet.parse_ref("${f[letters..col_end]}${f[digits..j]}")
+        let .Some(cell) = at else {
+            i = j
+            continue
+        }
+        let moved = "#REF!"
+        if to_moved(m, cell.0.to_i64(), cell.1.to_i64(), abs_r, abs_c) is .Some(to) {
+            let col = quire.eval.sheet.column_name(to.1.to_u64())
+            let lock_c = if abs_c { "$$" } else { "" }
+            let lock_r = if abs_r { "$$" } else { "" }
+            moved = "$lock_c$col$lock_r${to.0 + 1}"
+        }
+        out = "$out${f[done..i]}$moved"
+        done = j
+        i = j
+    }
+    "$out${f[done..]}"
+}
+
+/// The rows as JSON text cell by cell, so that what a cell holds beside its text survives.
+fn to_cells(j: std.json.Value) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let .Some(rows) = j.get_view("rows") else { return out }
+    let width: u64 = 1
+    for r in 0..rows.len() {
+        let line: Vec<str> = []
+        if rows.at_view(r) is .Some(row) {
+            for c in 0..row.len() {
+                if row.at_view(c) is .Some(cell) { line.push(cell.encode()) }
+            }
+        }
+        if line.len() > width { width = line.len() }
+        out.push(line)
+    }
+    for r in 0..out.len() {
+        while out[r].len() < width { out[r].push("\"\"") }
+    }
+    out
+}
+
+fn to_text(cell: str) -> str {
+    let v = json_of(cell)
+    if v.as_str() is .Some(s) { return s.clone() }
+    member_str(v, "v")
+}
+
+fn to_with_text(cell: str, text: str) -> str {
+    let v = json_of(cell)
+    if v.is_object() { with_member(v, "v", json_str(text)).encode() } else { json_str(text).encode() }
+}
+
+fn to_moved_cell(cell: str, m: RefMove) -> str {
+    let text = to_text(cell)
+    if text.starts_with("=") { to_with_text(cell, move_formula(text, m)) } else { cell.clone() }
+}
+
+fn to_save(mut s: State, mut r: quire.doc.Region, cells: Vec<Vec<str>>) {
+    let lines: Vec<str> = []
+    for row in cells { lines.push(json_list(row.clone()).encode()) }
+    s.checkpoint()
+    set_key(mut r, "rows", json_list(lines))
+    let _ = replace_in(mut s.doc.regions, r)
+    s.refresh()
+}
+
+/// `columns` with the entry for column `at` set to `width`, the other settings kept.
+fn to_width(j: std.json.Value, at: u64, width: u64) -> std.json.Value {
+    let list: Vec<str> = []
+    if j.get_view("columns") is .Some(cols) {
+        for c in 0..cols.len() {
+            if cols.at_view(c) is .Some(col) { list.push(col.encode()) }
+        }
+    }
+    while list.len() <= at { list.push("{}") }
+    let next: Vec<str> = []
+    for c in 0..list.len() {
+        if c == at { next.push(with_member(json_of(list[c]), "width", json_of("$width")).encode()) }
+        else { next.push(list[c].clone()) }
+    }
+    json_list(next)
+}
+
+fn to_num(parts: Vec<str>, at: u64) -> u64 {
+    if at >= parts.len() { return 0 }
+    let n: u64 = 0
+    let p = parts[at]
+    for i in 0..p.len() {
+        if !to_is_digit(p.byte(i)) || n > 1_000_000 { break }
+        n = n * 10 + (p.byte(i) - '0').to_u64()
+    }
+    n
+}
+
+pub fn table_update(mut s: State, op: str, mut cmds: ui.Cmds<Msg>) {
+    let .Some(ed) = s.editing else { return }
+    if !(ed.kind is .Cell) { return }
+    let id = ed.id.clone()
+    let row = ed.row
+    let col = ed.col
+    let anchor = ed.anchor ?? (row, col)
+    let parts = op.split(" ")
+    let name = parts[0]
+    let a = to_num(parts, 1)
+    let b = to_num(parts, 2)
+    if name == "sel" {
+        // the active cell, then the far corner
+        if a != row || b != col { s.edit_cell(id, a, b) }
+        to_select(mut s, .Some((to_num(parts, 3), to_num(parts, 4))))
+        cmds.after(std.time.millis(1), .Refocus)
+        return
+    }
+    if name == "extend" {
+        // "extend <direction>": Shift and an arrow moves the far corner
+        let r = anchor.0
+        let c = anchor.1
+        if a == 0 && r > 0 { r -= 1 }
+        else if a == 1 { r += 1 }
+        else if a == 2 && c > 0 { c -= 1 }
+        else if a == 3 { c += 1 }
+        to_select(mut s, .Some((r, c)))
+        return
+    }
+    if name == "ref" {
+        // a cell clicked while a formula waits for a reference
+        let text = "${ed.lines[0]}${quire.eval.sheet.cell_label(a, b)}"
+        s.type_line(0, text)
+        cmds.after(std.time.millis(1), .Refocus)
+        return
+    }
+    s.commit()
+    let .Some(r) = find_region(s.doc, id) else { return }
+    let cells = to_cells(r.json)
+    let h = cells.len()
+    if h == 0 { return }
+    let w = cells[0].len()
+    let r0 = std.num.min<u64>(std.num.min<u64>(row, anchor.0), h - 1)
+    let r1 = std.num.min<u64>(std.num.max<u64>(row, anchor.0), h - 1)
+    let c0 = std.num.min<u64>(std.num.min<u64>(col, anchor.1), w - 1)
+    let c1 = std.num.min<u64>(std.num.max<u64>(col, anchor.1), w - 1)
+    let go_row = row
+    let go_col = col
+    let keep: Option<(u64, u64)> = .Some(anchor)
+    let changed = true
+    if name == "clear" {
+        for i in r0..r1 + 1 {
+            for j in c0..c1 + 1 { cells[i][j] = to_with_text(cells[i][j], "") }
+        }
+    } else if name == "fill_down" || name == "fill_right" {
+        // one row (or column) selected takes its neighbour before it
+        let down = name == "fill_down"
+        let from_r = if down && r0 == r1 && r0 > 0 { r0 - 1 } else { r0 }
+        let from_c = if !down && c0 == c1 && c0 > 0 { c0 - 1 } else { c0 }
+        for i in r0..r1 + 1 {
+            for j in c0..c1 + 1 {
+                let sr = if down { from_r } else { i }
+                let sc = if down { j } else { from_c }
+                if sr == i && sc == j { continue }
+                let m: RefMove = .Copy { dr: i.to_i64() - sr.to_i64(), dc: j.to_i64() - sc.to_i64() }
+                let source = cells[sr][sc].clone()
+                cells[i][j] = to_moved_cell(source, m)
+            }
+        }
+    } else if name == "row_above" || name == "row_below" {
+        let at = if name == "row_above" { r0 } else { r1 + 1 }
+        let m: RefMove = .Shift { rows: true, at: at.to_i64(), delta: 1 }
+        let next: Vec<Vec<str>> = []
+        for i in 0..h + 1 {
+            if i == at {
+                let blank: Vec<str> = []
+                for _ in 0..w { blank.push("\"\"") }
+                next.push(move blank)
+            }
+            if i < h {
+                let line: Vec<str> = []
+                for cell in cells[i] { line.push(to_moved_cell(cell, m)) }
+                next.push(move line)
+            }
+        }
+        cells = move next
+        go_row = at
+        keep = .None
+    } else if name == "col_left" || name == "col_right" {
+        let at = if name == "col_left" { c0 } else { c1 + 1 }
+        let m: RefMove = .Shift { rows: false, at: at.to_i64(), delta: 1 }
+        for i in 0..h {
+            let line: Vec<str> = []
+            for j in 0..w + 1 {
+                if j == at { line.push("\"\"") }
+                if j < w { line.push(to_moved_cell(cells[i][j], m)) }
+            }
+            cells[i] = move line
+        }
+        go_col = at
+        keep = .None
+    } else if name == "delete_rows" {
+        if r1 - r0 + 1 >= h {
+            s.message = "A table keeps at least one row"
+            changed = false
+        } else {
+            let m: RefMove = .Shift { rows: true, at: r0.to_i64(), delta: -((r1 - r0 + 1).to_i64()) }
+            let next: Vec<Vec<str>> = []
+            for i in 0..h {
+                if i >= r0 && i <= r1 { continue }
+                let line: Vec<str> = []
+                for cell in cells[i] { line.push(to_moved_cell(cell, m)) }
+                next.push(move line)
+            }
+            go_row = std.num.min<u64>(r0, next.len() - 1)
+            cells = move next
+            keep = .None
+        }
+    } else if name == "delete_cols" {
+        if c1 - c0 + 1 >= w {
+            s.message = "A table keeps at least one column"
+            changed = false
+        } else {
+            let m: RefMove = .Shift { rows: false, at: c0.to_i64(), delta: -((c1 - c0 + 1).to_i64()) }
+            for i in 0..h {
+                let line: Vec<str> = []
+                for j in 0..w {
+                    if j >= c0 && j <= c1 { continue }
+                    line.push(to_moved_cell(cells[i][j], m))
+                }
+                cells[i] = move line
+            }
+            go_col = std.num.min<u64>(c0, w - (c1 - c0 + 1) - 1)
+            keep = .None
+        }
+    } else if name == "widen" {
+        // the drag's length, offset so that it is never negative
+        let was: f64 = 96.0
+        if r.json.get_view("columns") is .Some(cols) && cols.at_view(a) is .Some(one) { was = member_num(one.clone(), "width") ?? 96.0 }
+        let next = std.f64.max(was + b.to_f64() - 100_000.0, 44.0)
+        set_key(mut r, "columns", to_width(r.json, a, next.to_u64()))
+    } else {
+        changed = false
+    }
+    if changed { to_save(mut s, mut r, cells) }
+    s.edit_cell(id, go_row, go_col)
+    to_select(mut s, keep)
+    cmds.after(std.time.millis(1), .Refocus)
+}
+
+fn to_select(mut s: State, anchor: Option<(u64, u64)>) {
+    let .Some(ed) = std.mem.replace(mut s.editing, .None) else { return }
+    ed.anchor = anchor
+    s.editing = .Some(move ed)
+}
