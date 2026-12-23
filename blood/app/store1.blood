@@ -127,21 +127,6 @@ pub fn State.flow_of(s: State, y: f64) -> f64 {
     if s.canvas { y } else { flow }
 }
 
-/// The document height shown at `flow` (`fromScene`).
-pub fn State.from_flow(s: State, flow: f64) -> f64 {
-    if s.canvas { return flow }
-    let y = flow
-    let below = -1.0
-    for it in s.items {
-        let at = s1_flow(s, it)
-        if at > flow || at < below { continue }
-        below = at
-        let next = (s1_item_page(s, it) + 1).to_f64() * s1_room(s)
-        y = if it.kind == "pagebreak" && flow >= next { it.y + it.h + (flow - next) } else { it.y + (flow - at) }
-    }
-    std.f64.max(y, 0.0)
-}
-
 /// The page (from 0) a document height is on.
 pub fn State.page_at(s: State, y: f64) -> u64 {
     let page = (std.f64.max(s.flow_of(y), 0.0) / s1_room(s)).to_u64()

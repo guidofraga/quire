@@ -234,6 +234,13 @@ pub fn State.from_flow(s: State, y: f64) -> f64 {
             }
         }
     }
+    // past a page break everything starts on the next page
+    for it in s.items {
+        if it.kind != "pagebreak" { continue }
+        let page = std.f64.floor(it.page_y / stride)
+        let flow = page * content_h + (it.page_y - page * stride - s.geom.top)
+        if flow == best && y >= (page + 1.0) * content_h - 0.5 { return it.y + it.h + (y - (page + 1.0) * content_h) }
+    }
     std.f64.max(0.0, y - shift)
 }
 
