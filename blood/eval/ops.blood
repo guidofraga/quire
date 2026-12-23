@@ -95,11 +95,14 @@ pub fn dim_pow(d: quire.units.Dim, n: i32) -> quire.units.Dim fails { quire.eval
 }
 
 pub fn dim_mul(a: quire.units.Dim, b: quire.units.Dim) -> quire.units.Dim fails { quire.eval.EvalError } {
+    if b == (quire.units.Dim {}) { return a }
+    if a == (quire.units.Dim {}) { return b }
     let .Some(out) = a.checked_mul(b) else { fail exponents_too_large() }
     out
 }
 
 pub fn dim_div(a: quire.units.Dim, b: quire.units.Dim) -> quire.units.Dim fails { quire.eval.EvalError } {
+    if b == (quire.units.Dim {}) { return a }
     let .Some(out) = a.checked_div(b) else { fail exponents_too_large() }
     out
 }
