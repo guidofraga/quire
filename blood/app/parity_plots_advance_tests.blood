@@ -1,0 +1,32 @@
+/// The original's plotGeometry.test.ts, `advance`, and the animation that uses it.
+namespace quire.app
+
+fn adv_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-6 }
+
+test "an animation counts whole frames and keeps the rest" {
+    // 20 fps: a frame every 50 ms
+    let a = advance(120.0, 20.0, 0.0)
+    assert a.0 == 2 && adv_near(a.1, 20.0)
+    let b = advance(30.0, 20.0, 20.0)
+    assert b.0 == 1 && adv_near(b.1, 0.0)
+}
+
+test "a zero rate or a negative time does nothing" {
+    assert advance(100.0, 0.0, 5.0) == (0u64, 5.0f64)
+    assert advance(-4.0, 20.0, 0.0) == (0u64, 0.0f64)
+}
+
+test "a late timer is caught up by the frames it missed" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"move\",\"kind\":\"plot2d\",\"at\":[0,0],\"size\":[400,220],\"series\":[{\"y\":\"sin(x+t)\",\"x\":\"x\",\"range\":\"0..6\"}],\"animate\":{\"var\":\"t\",\"over\":\"0..6\",\"fps\":8}}]}") ?? empty_document()
+        s.show_document(move d, "")
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        update_plot(mut s, .Play("move"), mut cmds)
+        // as if the timer came a second late: 8 frames at 8 a second
+        s.plot_views[0].last_ms -= 1000.0
+        update_plot(mut s, .Next("move"), mut cmds)
+        let n = if s.items[0].plot is .Some(p) { p.frames.len() } else { 0u64 }
+        assert n > 1 && s.plot_views[0].frame == 8 % n
+    }
+}
