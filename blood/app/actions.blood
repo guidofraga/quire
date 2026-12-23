@@ -529,10 +529,8 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
         "edit_header" => act_band(mut s, "header", text)
         "edit_footer" => act_band(mut s, "footer", text)
         "import_csv" => {
-            let csv = std.sys.Fs.read_text(text) catch {
-                std.sys.IoError { .. } => ""
-                std.Malformed { .. } => ""
-            }
+            let read: Option<str> = try std.sys.Fs.read_text(text)
+            let csv = read ?? ""
             if csv == "" {
                 s.message = act_say(s, "Cannot read $text", "Não foi possível ler $text", "No se puede leer $text")
                 return
@@ -575,11 +573,9 @@ priv fn act_language_file() -> Option<str> needs { std.sys.Env } {
 /// The saved choice, else the locale's (`LC_ALL`, `LC_MESSAGES`, `LANG`).
 pub fn load_language() -> quire.i18n.Lang needs { std.sys.Env, std.sys.Fs } {
     if act_language_file() is .Some(file) {
-        let saved = std.sys.Fs.read_text(file) catch {
-            std.sys.IoError { .. } => ""
-            std.Malformed { .. } => ""
-        }
-        if saved.trim() != "" { return quire.i18n.Lang.from_locale(saved.trim()) }
+        // no saved choice, or one that cannot be read, leaves it to the locale
+        let read: Option<str> = try std.sys.Fs.read_text(file)
+        if read is .Some(saved) && saved.trim() != "" { return quire.i18n.Lang.from_locale(saved.trim()) }
     }
     for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if std.sys.Env.var(name) is .Some(v) && v != "" { return quire.i18n.Lang.from_locale(v) }
@@ -587,16 +583,14 @@ pub fn load_language() -> quire.i18n.Lang needs { std.sys.Env, std.sys.Fs } {
     .En
 }
 
-pub fn save_language(lang: quire.i18n.Lang) needs { std.sys.Env, std.sys.Fs } {
-    let .Some(file) = act_language_file() else { return }
-    try {
-        std.sys.Fs.make_dir_all(std.path.parent(file)?)?
-        std.sys.Fs.write_atomic(file, std.bytes.of_str(quire.i18n.Lang.tag(lang)))?
-    } catch {
-        // a read-only home only loses the choice
-        std.sys.IoError { .. } => {}
-        std.NotFound { .. } => {}
-    }
+/// False when the choice could not be kept (a read-only home).
+pub fn save_language(lang: quire.i18n.Lang) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(file) = act_language_file() else { return false }
+    let dir = std.path.parent(file) ?? "."
+    let made: Option<()> = try std.sys.Fs.make_dir_all(dir)
+    if made is .None { return false }
+    let written: Option<()> = try std.sys.Fs.write_atomic(file, std.bytes.of_str(quire.i18n.Lang.tag(lang)))
+    written.is_some()
 }
 
 // Dispatch
