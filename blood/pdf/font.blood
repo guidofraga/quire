@@ -1,0 +1,106 @@
+/// TrueType fonts: just what text needs (`cmap`, `hmtx`, the vertical metrics). The math face
+/// also goes through `math.tex.parse_font` for its `MATH` table.
+namespace quire.pdf
+
+pub struct FontError { message: str }
+
+/// One segment of a character map: `first..=last` map to consecutive glyphs from `glyph`, or
+/// through `table` (format 4 with a range offset).
+pub struct Segment { first: u32, last: u32, glyph: u32 = 0, delta: u32 = 0, table: u64 = 0, format: u32 = 12 }
+
+pub struct Font {
+    /// `text-r`, `text-i`, `text-b`, `text-bi`, `sans-r`, .. or `math`.
+    name: str
+    data: Vec<u8>
+    units: f64
+    ascender: f64
+    descender: f64
+    advances: Vec<u16>
+    segments: Vec<Segment>
+    bbox: Vec<f64>
+}
+
+priv fn be16(d: [u8], at: u64) -> u32 {
+    if at + 2 > d.len() { return 0 }
+    (d[at].to_u32() << 8) | d[at + 1].to_u32()
+}
+
+priv fn be32(d: [u8], at: u64) -> u32 { (be16(d, at) << 16) | be16(d, at + 2) }
+
+priv fn signed(v: u32) -> f64 { if v >= 32768 { v.to_f64() - 65536.0 } else { v.to_f64() } }
+
+pub fn table_at(d: [u8], tag: str) -> Option<u64> {
+    let n = be16(d, 4).to_u64()
+    let want: u32 = (tag.byte(0).to_u32() << 24) | (tag.byte(1).to_u32() << 16) | (tag.byte(2).to_u32() << 8) | tag.byte(3).to_u32()
+    for i in 0..n {
+        if be32(d, 12 + i * 16) == want { return .Some(be32(d, 12 + i * 16 + 8).to_u64()) }
+    }
+    .None
+}
+
+pub fn Font.load(name: str, move data: Vec<u8>) -> Font fails { FontError } {
+    let d: [u8] = data.view_of()
+    let .Some(head) = table_at(d, "head") else { fail FontError { message: "$name: no head table" } }
+    let .Some(hhea) = table_at(d, "hhea") else { fail FontError { message: "$name: no hhea table" } }
+    let .Some(hmtx) = table_at(d, "hmtx") else { fail FontError { message: "$name: no hmtx table" } }
+    let .Some(cmap) = table_at(d, "cmap") else { fail FontError { message: "$name: no cmap table" } }
+    if table_at(d, "glyf") is .None { fail FontError { message: "$name: not a TrueType font" } }
+    let units = be16(d, head + 18).to_f64()
+    let bbox: Vec<f64> = [signed(be16(d, head + 36)) * 1000.0 / units, signed(be16(d, head + 38)) * 1000.0 / units, signed(be16(d, head + 40)) * 1000.0 / units, signed(be16(d, head + 42)) * 1000.0 / units]
+    let ascender = signed(be16(d, hhea + 4)) / units
+    let descender = signed(be16(d, hhea + 6)) / units
+    let metrics = be16(d, hhea + 34).to_u64()
+    let advances: Vec<u16> = []
+    for i in 0..metrics { advances.push(be16(d, hmtx + i * 4).to_u16()) }
+    let best: u64 = 0
+    let rank: u32 = 0
+    for i in 0..be16(d, cmap + 2).to_u64() {
+        let at = cmap + be32(d, cmap + 4 + i * 8 + 4).to_u64()
+        let format = be16(d, at)
+        let r: u32 = if format == 12 { 2 } else if format == 4 && be16(d, cmap + 4 + i * 8) != 1 { 1 } else { 0 }
+        if r > rank {
+            rank = r
+            best = at
+        }
+    }
+    if rank == 0 { fail FontError { message: "$name: no Unicode character map" } }
+    let segments: Vec<Segment> = []
+    if rank == 2 {
+        for i in 0..be32(d, best + 12).to_u64() {
+            let g = best + 16 + i * 12
+            segments.push(Segment { first: be32(d, g), last: be32(d, g + 4), glyph: be32(d, g + 8) })
+        }
+    } else {
+        let n = be16(d, best + 6).to_u64() / 2
+        for i in 0..n {
+            let last = be16(d, best + 14 + i * 2)
+            let first = be16(d, best + 16 + n * 2 + i * 2)
+            let delta = be16(d, best + 16 + n * 4 + i * 2)
+            let ro_at = best + 16 + n * 6 + i * 2
+            let ro = be16(d, ro_at).to_u64()
+            let table = if ro == 0 { 0u64 } else { ro_at + ro }
+            segments.push(Segment { first, last, delta, table, format: 4 })
+        }
+    }
+    Font { name: name.clone(), data: move data, units, ascender, descender, advances, segments, bbox }
+}
+
+/// The glyph of a code point; 0 when the face lacks it.
+pub fn Font.glyph(f: Font, c: u32) -> u32 {
+    for s in f.segments {
+        if c >= s.first && c <= s.last {
+            if s.format == 12 { return s.glyph + (c - s.first) }
+            if s.table == 0 { return (c + s.delta) & 0xFFFF }
+            let g = be16(f.data.view_of(), s.table + (c - s.first).to_u64() * 2)
+            return if g == 0 { 0u32 } else { (g + s.delta) & 0xFFFF }
+        }
+    }
+    0
+}
+
+/// A glyph's advance in thousandths of an em.
+pub fn Font.advance1000(f: Font, g: u32) -> f64 {
+    if f.advances.is_empty() { return 500.0 }
+    let i = std.num.min<u64>(g.to_u64(), f.advances.len() - 1)
+    f.advances[i].to_f64() * 1000.0 / f.units
+}

@@ -134,6 +134,55 @@ fn series_names() -> Vec<str> {
     v
 }
 
+fn gl(mut d: quire.mathedit.Doc, row: u64, s: str) {
+    for c: u32 in s.chars() {
+        let t: str = ""
+        std.text.push_scalar(mut t, c)
+        d.rows[row].atoms.push(quire.mathedit.Atom.G { s: t, made: false })
+    }
+}
+
+fn sub_row(mut d: quire.mathedit.Doc, s: str) -> u64 {
+    let atoms: Vec<quire.mathedit.Atom> = []
+    let r = d.mk_row(move atoms, false, false)
+    gl(mut d, r, s)
+    r
+}
+
+fn put(mut d: quire.mathedit.Doc, row: u64, kind: quire.mathedit.Kind, move slots: Vec<u64>, ghost: bool, name: str) {
+    let id = d.mk_node(quire.mathedit.Node { kind, slots, ghost, name: name.clone() })
+    d.rows[row].atoms.push(quire.mathedit.Atom.N(id))
+}
+
+/// `y ≔ (x² + 1)/□ + sum` half typed, and `A.net := 2*(b` with its `)` to come.
+fn edited(which: u64) -> quire.mathedit.Doc {
+    let d = quire.mathedit.Doc.new()
+    if which == 0 {
+        gl(mut d, d.main, "y")
+        gl(mut d, d.main, "≡")
+        let top = sub_row(mut d, "x")
+        let exp = sub_row(mut d, "2")
+        put(mut d, top, .Sup, [exp], false, "")
+        gl(mut d, top, "+12")
+        let low = sub_row(mut d, "")
+        put(mut d, d.main, .Frac, [top, low], false, "")
+        gl(mut d, d.main, "+")
+        let body = sub_row(mut d, "k")
+        let var = sub_row(mut d, "k")
+        let from = sub_row(mut d, "1")
+        let to = sub_row(mut d, "")
+        put(mut d, d.main, .Big, [body, var, from, to], false, "sum")
+    } else {
+        gl(mut d, d.main, "A")
+        let low = sub_row(mut d, "net")
+        put(mut d, d.main, .Sub, [low], false, "")
+        gl(mut d, d.main, "≡-2*")
+        let inner = sub_row(mut d, "b+Re*")
+        put(mut d, d.main, .Paren, [inner], true, "")
+    }
+    d
+}
+
 fn draw(es: Vec<quire.ast.Expr>, mut v: ui.View<Msg0>) {
     let ink = ui.Color.from_rgb(0x15171f, 1.0)
     let page = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)) })
@@ -144,6 +193,17 @@ fn draw(es: Vec<quire.ast.Expr>, mut v: ui.View<Msg0>) {
             let k = v.open_row_ix(i, ui.Box { w: ui.Sizing.Hug, h: ui.Sizing.Hug })
             quire.app.math_view.draw(mut v, "f", es[i], 18.0, ink)
             v.end(move k)
+        }
+        if col == 0 {
+            let a = edited(0)
+            // the caret in the numerator, after the `1`
+            let top = a.nodes[1].slots[0]
+            let caret = quire.mathedit.Pos { row: top, i: 3 }
+            quire.app.math_view.draw_editor(mut v, "e0", a, 18.0, quire.app.math_view.Names {}, quire.app.math_view.EditState { caret: .Some(caret) }, quire.app.math_view.EditInks.light())
+            let b = edited(1)
+            let sel = quire.mathedit.Sel { row: b.main, from: 3, to: 5 }
+            let at = quire.mathedit.Pos { row: b.main, i: 5 }
+            quire.app.math_view.draw_editor(mut v, "e1", b, 18.0, quire.app.math_view.Names {}, quire.app.math_view.EditState { caret: .Some(at), selection: .Some(sel) }, quire.app.math_view.EditInks.light())
         }
         v.end(move c)
     }
