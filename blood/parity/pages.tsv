@@ -65,3 +65,9 @@ warnings	are said in English as the backend words them	fixed	parity warnings: sa
 warnings	say what changed about rpm, in the backend's words	fixed	parity warnings: what changed about rpm	
 warnings	that nothing here fits are shown as they came	ok	parity warnings: one nothing fits is shown as it came	
 warnings	have every message in every language	ok	parity warnings: every message is in every language	
+export	takes the details from the document	fixed	parity export: the details come from the document	the PDF had only the title
+export	falls back to the file name and page 1	fixed	parity export: without them, the file's name and page 1	
+export	lists numbered headings with their level, page and place in points	fixed	parity export: headings with number, level, page and place	the PDF had no bookmarks
+export	leaves numbers out when headings are not numbered	fixed	parity export: no numbers when headings are not numbered	titles are always as read (Dead load), never the raw source
+export	skips headings inside collapsed areas	fixed	parity export: a heading inside a folded area is left out	
+export	measures contents rows and cross-references on each sheet in points, whatever the zoom	fixed	parity export: contents rows and cross-references are links on their sheets	the PDF had no links; boxes come from the PDF's own layout, so zoom cannot matter
