@@ -19,6 +19,7 @@ dbus-run-session --config-file="$here/bus.conf" -- bash -c '
     fake=$!
     for _ in $(seq 100); do grep -q ready "$2/ready" && break; sleep 0.05; done
     "$3" $4 >"$2/answers"
+    UI_NO_PORTAL=1 "$3" open-switched-off >>"$2/answers"
     kill $fake
     wait $fake 2>/dev/null || true
     "$3" open-noportal >>"$2/answers"
@@ -37,6 +38,7 @@ open-fail: unavailable
 open-remote: unavailable
 open-hang: still pending, closed
 open-vanish: unavailable
+open-switched-off: unavailable
 open-noportal: unavailable
 open-nobus: unavailable
 END

@@ -59,7 +59,8 @@ test "a gallery pick goes to the line of the selected math and a tab keeps the g
         turn(mut w, mut run, .MenuPick("snippet:α"))
         assert run.s.menu == ""
         let line = if run.s.editing is .Some(ed) { ed.lines[0].clone() } else { "" }
-        assert line == "x := 1α"
+        // the original's editor (mathTree.ts) writes the implied product with a space
+        assert line == "x := 1 α"
         // the right click still arrives while the line's field has the focus
         step(mut w, mut run, .Move { x: 900.0, y: 500.0 })
         frame(mut w, run)

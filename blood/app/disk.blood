@@ -5,34 +5,45 @@ namespace quire.app
 
 const RECOVERY_MS: i64 = 3000
 
-/// The app's own recovery file, next to its recent list; none where preferences have no home.
-fn recovery_file() -> Option<str> needs { std.sys.Env } {
-    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(dir) && dir != "" {
-        return .Some(std.path.join(dir, "quire/recovery-blood.json"))
-    }
+//// The app's own folder for recovery copies; none where preferences have no home.
+fn recovery_dir() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(dir) && dir != "" { return .Some(std.path.join(dir, "quire")) }
     let home = std.sys.Env.var("HOME")?
-    .Some(std.path.join(home, ".config/quire/recovery-blood.json"))
+    .Some(std.path.join(home, ".config/quire"))
 }
 
-/// Offers back the work a crash left behind.
+/// Each run writes its own file, so two windows never write over each other's work.
+fn recovery_file(s: State) -> Option<str> needs { std.sys.Env } {
+    let dir = recovery_dir()?
+    .Some(std.path.join(dir, "recovery-blood-${s.session}.json"))
+}
+
+/// Offers back the work a crash left behind: the first copy any earlier run left.
 pub fn State.take_recovery_file(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if s.private_run { return }
-    let .Some(file) = recovery_file() else { return }
-    let found = try quire.service.files.take_recovery(file)
-    if found is .Ok(.Found { document, path }) {
-        s.recovered = [document.clone()]
-        s.recovered_path = path.clone() ?? ""
-    } else if found is .Ok(.Damaged { name }) {
-        s.message = "Unsaved work could not be read; it was set aside as ${name}"
+    s.session = std.time.format_rfc3339(std.sys.Clock.wall()).replace(":", "-").replace(".", "-")
+    let .Some(dir) = recovery_dir() else { return }
+    let entries = try std.sys.Fs.list(dir)
+    let .Ok(found_files) = entries else { return }
+    for entry in found_files {
+        if !entry.name.starts_with("recovery-blood") || !entry.name.ends_with(".json") || entry.name.contains(".damaged") { continue }
+        let file = std.path.join(dir, entry.name)
+        let found = try quire.service.files.take_recovery(file)
+        if found is .Ok(.Found { document, path }) {
+            s.recovered = [document.clone()]
+            s.recovered_path = path.clone() ?? ""
+            s.recovered_file = file.clone()
+            return
+        } else if found is .Ok(.Damaged { name }) {
+            s.message = "Unsaved work could not be read; it was set aside as ${name}"
+        }
     }
 }
 
 /// Writes or clears the recovery file to match the document.
 pub fn State.keep_recovery(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     if s.private_run { return }
-    let .Some(file) = recovery_file() else { return }
-    // Work still on offer stays until it is restored or discarded.
-    if s.recovered.len() > 0 { return }
+    let .Some(file) = recovery_file(s) else { return }
     try {
         if s.dirty {
             std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
@@ -45,6 +56,14 @@ pub fn State.keep_recovery(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     } catch {
         _ => { s.message = "Could not keep a recovery copy" }
     }
+}
+
+fn State.drop_recovered(mut s: State) needs { std.sys.Fs } {
+    if s.recovered_file == "" { return }
+    try { quire.service.files.clear_recovery(s.recovered_file)? } catch {
+        _ => { s.message = "Could not remove the old recovery copy" }
+    }
+    s.recovered_file = ""
 }
 
 /// The answers of the disk bar.
@@ -79,10 +98,12 @@ pub fn State.disk_answer(mut s: State, what: str) needs { std.sys.Env, std.sys.F
             if path != "" { s.stamp = .Some("recovered") }
         }
         s.recovered = []
-        s.kept = true
+        // Now this run's work: written under its own name before the old copy goes.
+        s.keep_recovery()
+        if s.kept { s.drop_recovered() }
     } else if what == "discard" {
         s.recovered = []
-        s.kept = true
+        s.drop_recovered()
     }
 }
 
