@@ -112,6 +112,8 @@ pub struct State {
     canvas: bool = false
     /// Math size in px: 14 with the current typography, 16 without (the free canvas's).
     math_size: f32 = 14.0
+    /// The document uses the typeset styles (`styles.typography` 2).
+    typeset: bool = false
     /// The region being dragged and where it was.
     drag: Option<(str, f64, f64)> = Option.None
     geom: PageGeom = PageGeom {}
@@ -910,6 +912,7 @@ pub fn State.refresh(mut s: State) {
     // app/src/typography.ts: points from the style, else the body size of typeset documents,
     // else 10; older typography draws 1.2 times larger.
     let doc_pt = style_size(s.doc, "math") ?? (if typography >= 2.0 { style_size(s.doc, "body") ?? 10.5 } else { 10.0 })
+    s.typeset = typography >= 2.0
     let css = if typography >= 2.0 { 96.0 / 72.0 } else { 96.0 / 72.0 * 1.2 }
     s.math_size = (doc_pt * css).to_f32()
     let view = if s.doc.json.get_view("page") is .Some(page) { member_str(page.to_owned(), "view") } else { "" }
@@ -942,10 +945,6 @@ pub fn State.refresh(mut s: State) {
                 items[i].units = o.units.clone()
             } else if o.id.starts_with("${items[i].id}:c") {
                 items[i].cells.push([quire.eval.sheet.CellOutcome { verdict: o.check.clone() }])
-                if o.check is .Some(ok) {
-                    s.checks += 1
-                    if !ok { s.failing += 1 }
-                }
             }
         }
         for i in 0..items.len() {
