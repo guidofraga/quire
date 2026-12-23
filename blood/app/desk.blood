@@ -54,3 +54,15 @@ pub fn State.clip_offer_html(s: State, host: u64) needs { ui.WindowHost } {
     if s.act.html == "" || s.act.html_for != s.act.clip_text { return }
     let _ = ui.WindowHost.clipboard_write_html(host, std.bytes.of_str(s.act.html).view_of())
 }
+
+/// The text on the system clipboard, up to what the window can hold (4 MiB); the field's own
+/// reader stops at 1 MiB, which a long document passes.
+pub fn clipboard_text(host: u64) -> str needs { ui.WindowHost } {
+    let empty: Vec<u8> = []
+    let n = ui.WindowHost.clipboard_read(host, mut empty)
+    if n == 0 || n > 4_194_304 { return "" }
+    let out: Vec<u8> = []
+    for _ in 0..n { out.push(0u8) }
+    if ui.WindowHost.clipboard_read(host, mut out) != n { return "" }
+    std.text.from_utf8_lossy(out.view_of())
+}

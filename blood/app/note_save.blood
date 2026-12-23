@@ -13,11 +13,11 @@ fn note_gesture(s: State) -> bool { s.drag.is_some() || s.resizing.is_some() || 
 
 /// A click on empty paper of an unchanged note: the empty line it starts is no change.
 fn note_blank_line(s: State) -> bool {
-    s.editing is .Some(ed) && ed.fresh && !ed.was_dirty
+    s.editing is .Some(ed) && open_blank(ed) && !ed.was_dirty
 }
 
-/// Whether the open note has a change that may be written now. What is being typed is not in the
-/// document until it ends; what was there before it is written.
+/// Whether the open note has a change that may be written now, what is being typed included
+/// (app/open_line.blood).
 fn note_pending(s: State) -> bool {
     s.dirty && s.path != "" && open_rel(s) != "" && s.note_held != s.path && s.conflict == "" && !note_gesture(s) && !note_blank_line(s)
 }
@@ -45,12 +45,6 @@ fn note_save_now(mut s: State) needs { std.sys.Fs } {
         // a Save As box the person has open stays open
         s.saving_as = asking
         s.path_field = field.clone()
-        // written with a line open: giving that line up empty is a change from what is on disk
-        if s.editing is .Some(ed) {
-            let next = ed.clone()
-            next.was_dirty = true
-            s.editing = .Some(move next)
-        }
         // saving by itself says nothing, and what was said of an earlier failure no longer holds
         s.message = if failed { "" } else { said.clone() }
     } else if s.conflict == "" {
@@ -66,7 +60,7 @@ fn note_save_now(mut s: State) needs { std.sys.Fs } {
 fn note_schedule(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if !note_pending(s) { return }
     // each new change starts the pause and the retries again; an older timer is then ignored
-    let fresh = s.rev != s.note_rev
+    let fresh = s.rev != s.note_rev || s.note_typed
     if !fresh {
         if s.note_due { return }
         // given up on until something else is typed
@@ -76,6 +70,7 @@ fn note_schedule(mut s: State, mut cmds: ui.Cmds<Msg>) {
         s.note_retries = 0
     }
     s.note_rev = s.rev
+    s.note_typed = false
     s.note_gen += 1
     s.note_due = true
     cmds.after(std.time.millis(NOTE_SAVE_MS), .NoteSave(s.note_gen))

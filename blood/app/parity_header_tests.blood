@@ -148,14 +148,14 @@ test "parity header: {page} typed by hand is a field at once, with the caret aft
     assert hf_tokens(part_header(s)).len() == 2
     s.hf_message(.Text("!"), 0)
     assert part_header(s) == "Page {page}!"
-    s.hf_message(.Key { key: .Left, command: false }, 0)
-    s.hf_message(.Key { key: .Backspace, command: false }, 0)
+    s.hf_message(.Key { key: .Left, command: false, shift: false }, 0)
+    s.hf_message(.Key { key: .Backspace, command: false, shift: false }, 0)
     assert part_header(s) == "Page !"
 }
 
 test "parity header: the caret stays in the text when a field is closed before it" {
     let s = part_open("{date – x")
-    for _ in 0..4 { s.hf_message(.Key { key: .Left, command: false }, 0) }
+    for _ in 0..4 { s.hf_message(.Key { key: .Left, command: false, shift: false }, 0) }
     s.hf_message(.Text("}"), 0)
     s.hf_message(.Text("|"), 0)
     assert part_header(s) == "{date}| – x"
@@ -163,10 +163,10 @@ test "parity header: the caret stays in the text when a field is closed before i
 
 test "header: a field button inserts at the caret" {
     let s = part_open("ab")
-    s.hf_message(.Key { key: .Left, command: false }, 0)
+    s.hf_message(.Key { key: .Left, command: false, shift: false }, 0)
     s.hf_message(.Field("title"), 0)
     assert part_header(s) == "a{title}b"
-    s.hf_message(.Key { key: .Char { ch: 'a' }, command: true }, 0)
+    s.hf_message(.Key { key: .Char { ch: 'a' }, command: true, shift: false }, 0)
     s.hf_message(.Text("z"), 0)
     assert part_header(s) == "z"
 }
@@ -183,9 +183,9 @@ test "header: undo never leaves the caret inside a character or a field" {
     assert hf_snap("ç", 1) == 0
     assert hf_snap("a{page}", 3) == 1
     let s = part_open("ç")
-    s.hf_message(.Key { key: .Char { ch: 'a' }, command: true }, 5000)
+    s.hf_message(.Key { key: .Char { ch: 'a' }, command: true, shift: false }, 5000)
     s.hf_message(.Text("ab"), 5000)
-    s.hf_message(.Key { key: .Left, command: false }, 5000)
+    s.hf_message(.Key { key: .Left, command: false, shift: false }, 5000)
     s.hf_message(.Undo, 5000)
     s.hf_message(.Text("!"), 9000)
     assert part_header(s) == "!ç"
@@ -213,4 +213,33 @@ test "fields: page numbers in references, contents and bookmarks are those of th
     s.show_document(d, "")
     assert s.pages == 2
     for t in s.text.targets { if t.id == "h" { assert t.page == 2 } }
+}
+
+test "header: Shift selects, and copy, cut, delete and typing act on the selection" {
+    let s = part_open("ab{page}cd")
+    s.hf_message(.Key { key: .Left, command: false, shift: true }, 0)
+    s.hf_message(.Key { key: .Left, command: false, shift: true }, 0)
+    s.hf_message(.Key { key: .Left, command: false, shift: true }, 0)
+    s.hf_message(.Key { key: .Char { ch: 'c' }, command: true, shift: false }, 0)
+    assert s.act.clip_text == "{page}cd"
+    s.hf_message(.Key { key: .Char { ch: 'x' }, command: true, shift: false }, 0)
+    assert part_header(s) == "ab"
+    s.hf_message(.Key { key: .Home, command: false, shift: true }, 0)
+    s.hf_message(.Text("z"), 0)
+    assert part_header(s) == "z"
+    s.hf_message(.Press { slot: 0, x: 0.0, extend: false }, 0)
+    s.hf_message(.Drag { x: 500.0 }, 0)
+    s.hf_message(.Release, 0)
+    s.hf_message(.Key { key: .Delete, command: false, shift: false }, 0)
+    assert part_header(s) == ""
+}
+
+test "header: a picture from the toolbar is a step of the session" {
+    let s = part_open("a")
+    assert s.hf_picture("logo.png", 0)
+    assert s.doc.json.encode().contains("\"image\":{\"src\":\"logo.png\"}")
+    s.hf_message(.Undo, 0)
+    assert !s.doc.json.encode().contains("logo")
+    s.hf_message(.Redo, 0)
+    assert s.doc.json.encode().contains("logo")
 }
