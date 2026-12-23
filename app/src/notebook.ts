@@ -8,6 +8,7 @@ import { api, DOC_EXT, type Opened } from "./api";
 import { moveStamp, reloadFromDisk, reportOpened, saveAsCopy, saveChecked } from "./disk";
 import { commitEditing, flash, loadDoc, markSaved, revealRegion, setState, startOpen, state } from "./store";
 import type { Doc } from "./types";
+import { ensureDocId } from "./history";
 import { type Key, t } from "./i18n";
 
 export interface NbNode {
@@ -315,6 +316,7 @@ export function flushSave(explicit = false): Promise<void> {
   else if (suspended.has(path)) return saving;
   const rev = state.rev;
   // the title lives in the file name; the document carries it for headers and PDFs
+  ensureDocId();
   const doc: Doc = { ...structuredClone(unwrap(state.doc)) };
   doc.meta = { ...doc.meta, title: titleOf(rel) };
   writes++;
@@ -324,7 +326,7 @@ export function flushSave(explicit = false): Promise<void> {
       // is being moved now, leave it; whoever moved it saves it to its new place when done. The
       // save before this one may have written these same edits already
       if (state.path !== path || nb.current !== rel || isHeld(rel) || !state.dirty) return;
-      const outcome = await saveChecked(path, doc, path);
+      const outcome = await saveChecked(path, doc, path, true, true);
       if (outcome === "saved") {
         retries = 0;
         suspended.delete(path);

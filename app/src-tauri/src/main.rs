@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use labels::{Labels, MenuLabels};
+use quire_service::history;
 use scope::{Remembered, Scope};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -204,13 +205,56 @@ async fn save_document(
     doc: Json,
     from: Option<PathBuf>,
     expect: Option<String>,
+    autosave: Option<bool>,
 ) -> CmdResult<quire_service::Saved> {
     let chosen = app.state::<Chosen>();
     allowed(&chosen, &path)?;
     if let Some(from) = &from {
         allowed(&chosen, from)?;
     }
-    quire_service::save_checked(&path, &doc, from.as_deref(), expect.as_deref()).map_err(err)
+    let mut saved =
+        quire_service::save_checked(&path, &doc, from.as_deref(), expect.as_deref()).map_err(err)?;
+    if !saved.conflict {
+        let root = history_dir(&app)?;
+        saved.warnings.extend(history::record_saved(&root, &path, &doc, autosave.unwrap_or_default()));
+    }
+    Ok(saved)
+}
+
+/// Version history (#240): in the app's data folder, never in the document.
+fn history_dir(app: &AppHandle) -> CmdResult<PathBuf> {
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("history"))
+}
+
+#[tauri::command]
+async fn list_versions(app: AppHandle, path: PathBuf, id: String) -> CmdResult<Vec<history::Version>> {
+    allowed(&app.state::<Chosen>(), &path)?;
+    Ok(history::list(&history_dir(&app)?, &id, &path))
+}
+
+/// A version of a document the user has open: its file must be one they chose.
+#[tauri::command]
+async fn open_version(
+    app: AppHandle,
+    path: PathBuf,
+    id: String,
+    key: String,
+) -> CmdResult<history::VersionDocument> {
+    allowed(&app.state::<Chosen>(), &path)?;
+    history::open(&history_dir(&app)?, &id, &key).map_err(err)
+}
+
+#[tauri::command]
+async fn name_version(app: AppHandle, path: PathBuf, id: String, key: String, name: String) -> CmdResult<()> {
+    allowed(&app.state::<Chosen>(), &path)?;
+    history::name(&history_dir(&app)?, &id, &key, &name).map_err(err)
+}
+
+/// Keep the document as it is now, before something that changes a lot of it.
+#[tauri::command]
+async fn keep_version(app: AppHandle, path: PathBuf, doc: Json, reason: history::Reason) -> CmdResult<()> {
+    allowed(&app.state::<Chosen>(), &path)?;
+    history::record(&history_dir(&app)?, &path, &doc, reason).map_err(err)
 }
 
 /// How the file looks now, to tell whether it changed outside Quire (`None`: there is none).
@@ -360,6 +404,12 @@ fn complete(doc: Json, region_id: String, prefix: String) -> CmdResult<Vec<quire
 #[tauri::command(async)]
 fn rename(doc: Json, region_id: String, from: String, to: String) -> CmdResult<quire_service::Rename> {
     quire_service::rename(&doc, &region_id, &from, &to).map_err(err)
+}
+
+/// A mark of what the document says, which a signature keeps to tell whether it changed since.
+#[tauri::command(async)]
+fn content_mark(doc: Json) -> CmdResult<String> {
+    quire_service::review::content_mark(&doc).map_err(err)
 }
 
 /// What can go where a unit is being typed (`20 C|`), best first.
@@ -646,6 +696,8 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &item(app, &l, "save", Some("CmdOrCtrl+S"))?,
             &item(app, &l, "save_as", Some("CmdOrCtrl+Shift+S"))?,
             &item(app, &l, "save_template", None)?,
+            &item(app, &l, "version_history", None)?,
+            &item(app, &l, "review", None)?,
             &sep()?,
             &item(app, &l, "export_pdf", Some("CmdOrCtrl+E"))?,
             &item(app, &l, "export_docx", None)?,
@@ -712,6 +764,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &item(app, &l, "insert_figures", None)?,
             &item(app, &l, "insert_tables", None)?,
             &item(app, &l, "insert_checks", None)?,
+            &item(app, &l, "insert_revisions", None)?,
             &sep()?,
             &item(app, &l, "insert_ref", Some("CmdOrCtrl+Shift+R"))?,
             &item(app, &l, "insert_result_field", None)?,
@@ -1031,12 +1084,17 @@ fn main() {
             list_templates,
             open_template,
             save_template,
+            list_versions,
+            open_version,
+            name_version,
+            keep_version,
             delete_template,
             djot_html,
             library,
             complete,
             complete_units,
             rename,
+            content_mark,
             show_in,
             open_json,
             store_json,

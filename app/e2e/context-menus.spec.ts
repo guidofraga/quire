@@ -52,6 +52,7 @@ test.describe("canvas menu", () => {
       "List of Figures",
       "List of Tables",
       "Summary of Checks",
+      "Revisions and Signatures",
     ]);
   });
 

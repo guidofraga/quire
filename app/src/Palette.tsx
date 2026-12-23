@@ -47,6 +47,8 @@ const COMMANDS: Command[] = [
     ["save", "native.save", `${mod}S`, "save"],
     ["save_as", "native.save_as", `${shift}${mod}S`, "save"],
     ["save_template", "native.save_template", "", "template"],
+    ["version_history", "native.version_history", "", "history"],
+    ["review", "native.review", "", "check"],
     ["export_pdf", "native.export_pdf", `${mod}E`, "export"],
     ["export_docx", "native.export_docx", "", "export"],
     ["share_link", "native.share_link", "", "link"],
@@ -83,6 +85,7 @@ const COMMANDS: Command[] = [
     ["insert_figures", "command.insert_figures", "", "list"],
     ["insert_tables", "command.insert_tables", "", "list"],
     ["insert_checks", "command.insert_checks", "", "check"],
+    ["insert_revisions", "command.insert_revisions", "", "list"],
   ]),
   ...area("View", [
     ["page_view", "command.page_view", `${shift}${mod}P`, "page"],
@@ -125,6 +128,7 @@ const WEB_HIDDEN = new Set([
   "search_notebook",
   "toggle_sidebar",
   "save_template",
+  "version_history",
 ]);
 
 const TEXT_COMMANDS: Command[] = area("Format", [

@@ -218,9 +218,12 @@ export function displayChange(fn: (d: Doc) => void, ids: string[] | "all") {
 function restore(json: string) {
   // undo and redo leave the view as it is (see togglePageView)
   const view = state.doc.page?.view;
+  const id = state.doc.meta?.id;
   setState("doc", reconcile(JSON.parse(json) as Doc, { key: "id" }));
   lastNudge = null;
   if (view) setState("doc", "page", (p) => ({ ...(p ?? {}), view }));
+  // the id its versions are kept by was given by a save, not by an edit (history.ts)
+  if (id && state.doc.meta?.id !== id) setState("doc", "meta", (m) => ({ ...(m ?? {}), id }));
   // a table stays open across undo (its cells are plain data); text editors don't
   const editing = state.editing ? layout().byId.get(state.editing)?.region : undefined;
   if (editing?.kind !== "table") {
@@ -267,6 +270,12 @@ export function redo() {
     shifted.set(now, shift);
     panBy(shift[0], shift[1]);
   }
+}
+
+/** Put another state of the same document in its place (an older version), as one undo step. */
+export function replaceDoc(doc: Doc) {
+  checkpoint();
+  restore(JSON.stringify(doc));
 }
 
 /** Documents loaded so far: an undo session ends quietly in a document other than its own. */
@@ -1276,6 +1285,10 @@ function closeGaps(d: Doc, gone: [number, number][]) {
   }
 }
 
+let beforeDelete: (count: number) => void = () => {};
+/** What to do before regions are deleted (history.ts keeps a version when they are many). */
+export const onBeforeDelete = (fn: (count: number) => void) => (beforeDelete = fn);
+
 export function deleteRegions(ids: string[]) {
   // nothing there (a selection left over from an undone paste): no step, Redo stays
   const l = layout();
@@ -1284,6 +1297,7 @@ export function deleteRegions(ids: string[]) {
     if (state.selection.length) setState({ selection: [] });
     return;
   }
+  beforeDelete(ids.length);
   mutate((d) => {
     // the bands deleted regions leave at the top level: closed below when nothing is beside them
     const gone: [number, number][] = [];
@@ -2077,7 +2091,7 @@ export function distributeRegions(ids: string[], axis: "x" | "y") {
 // Inserting structure
 // ---------------------------------------------------------------------------
 
-export type ContentsKind = "headings" | "figures" | "tables" | "checks";
+export type ContentsKind = "headings" | "figures" | "tables" | "checks" | "revisions";
 
 export function insertContents(of: ContentsKind) {
   commitEditing();
@@ -2088,10 +2102,12 @@ export function insertContents(of: ContentsKind) {
     figures: "List of Figures",
     tables: "List of Tables",
     checks: "Summary of Checks",
+    // left out: the page prints it in the document's language
+    revisions: undefined,
   }[of];
   const id = newId();
   mutate((d) => {
-    d.regions.push({ id, kind: "toc", at: [x, y], of, title });
+    d.regions.push({ id, kind: "toc", at: [x, y], of, ...(title ? { title } : {}) });
   });
   regroup([id]);
 }

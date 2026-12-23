@@ -22,7 +22,29 @@
         "id": { "type": "string" },
         "lang": { "type": "string" },
         "source": { "type": "object" },
-        "templateDescription": { "type": "string" }
+        "templateDescription": { "type": "string" },
+        "review": {
+          "type": "object",
+          "properties": {
+            "prepared": { "$ref": "#/$defs/signature" },
+            "checked": { "$ref": "#/$defs/signature" },
+            "approved": { "$ref": "#/$defs/signature" },
+            "revisions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["rev", "date"],
+                "properties": {
+                  "rev": { "type": "string" },
+                  "date": { "type": "string" },
+                  "description": { "type": "string" },
+                  "by": { "type": "string" },
+                  "mark": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "settings": {
@@ -123,6 +145,15 @@
     "regions": { "$ref": "#/$defs/regionList" }
   },
   "$defs": {
+    "signature": {
+      "type": "object",
+      "required": ["name", "date"],
+      "properties": {
+        "name": { "type": "string" },
+        "date": { "type": "string" },
+        "mark": { "type": "string" }
+      }
+    },
     "plotAxis": {
       "type": "object",
       "properties": {
@@ -472,7 +503,7 @@
           "if": { "properties": { "kind": { "const": "toc" } } },
           "then": {
             "properties": {
-              "of": { "enum": ["headings", "figures", "tables", "checks"] },
+              "of": { "enum": ["headings", "figures", "tables", "checks", "revisions"] },
               "title": { "$ref": "#/$defs/localized" }
             }
           }

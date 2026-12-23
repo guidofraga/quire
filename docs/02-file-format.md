@@ -77,7 +77,7 @@ A document can also travel in a link: `https://guidofraga.github.io/quire/app/#d
     "title": "Calculation Report",     // or { "pt": "...", "en": "..." }
     "authors": ["A. Engineer"],
     "company": "Example Engineering", // feeds {company} in headers/footers
-    "id": "6f1c2b0e-3d4a-4b8e-9a51-2c7d8e0f4a13",
+    "id": "6f1c2b0e-3d4a-4b8e-9a51-2c7d8e0f4a13",   // random, given at the first save; the app keeps the version history by it
     "lang": "pt-BR"                    // BCP-47; drives decimal separator, caption words
   },
   "settings": {
@@ -126,6 +126,20 @@ A document can also travel in a link: `https://guidofraga.github.io/quire/app/#d
 `data` carries the spreadsheet cells a document reads with `importData(file[, sheet[, range]])` (and `importData.XLSX`, `importData.CSV`…), so it computes the same results on any computer and in the browser; `importData` reads only from here, never from the disk. It holds each file by its name alone (no folders), each sheet the document reads in the workbook's order, and that sheet's blocks of cells, keyed by their top-left cell (`A4`) and given as rows, each cell a number, a string or `null` for an empty one. A call without a sheet reads the file's first sheet; without a range, the filled cells from A1. Reading cells no block holds is an error.
 
 Opening an `.sm` worksheet from disk, or `quire import`, fills `data`: each file an `importData` call names is looked for only in the worksheet's folder (`.xlsx`, `.xlsm` and `.csv`; a CSV file is one sheet, named as the calls name it or after the file), and only the ranges the calls read are kept. A call whose range isn't written out as a cell range keeps the whole sheet, and one whose sheet isn't written out keeps every sheet. A document carries at most 100,000 cells. Import warnings name what was not carried: a file name that isn't written out, a file not next to the worksheet or not readable, a missing sheet, rows past the limit.
+
+`meta.review` (optional) holds who signed the document and its revisions:
+
+```json
+"review": {
+  "prepared": { "name": "Ana Souza", "date": "2026-12-20", "mark": "5b1f0c9a7e3d2468ab13cd57" },
+  "checked":  { "name": "Bruno Lima", "date": "2026-12-22", "mark": "5b1f0c9a7e3d2468ab13cd57" },
+  "revisions": [
+    { "rev": "A", "date": "2026-12-22", "description": "Issued for approval", "by": "Ana Souza", "mark": "5b1f0c9a7e3d2468ab13cd57" }
+  ]
+}
+```
+
+The roles are `prepared`, `checked` and `approved`; one with no `name` is not signed. `mark` is the first 12 bytes, in hexadecimal, of the SHA-256 of the canonical document (§5) without `meta.id`, `meta.title`, `meta.review` and `page.view`, without each region's `at`, `size`, `width`, `height` and `collapsed`, and without the `toc` regions that print the review. When it differs from the document's mark now, the document changed after it was signed. It is a record, not a digital signature: anyone who can edit the file can write one. Readers that don't know `review` keep it and ignore it.
 
 `styles` sets the document's type. `body` and `math` take a `font` (a family name) and a `size` in points; `h1` and the other heading keys are kept for readers that use them. What a document doesn't set comes from its **typography**, `styles.typography`, so a change of defaults never changes how an existing document looks:
 
@@ -429,7 +443,7 @@ Reserved in the schema for defining a matrix variable `loads` from a CSV/TSV/JSO
 ```json
 { "id": "…", "kind": "toc", "at": [0, 54], "of": "headings", "title": "Contents" }
 ```
-`of` is `headings` (table of contents), `figures`, `tables` or `checks` (summary of checks). The entries, numbers and page numbers are computed when the document is drawn and never stored. A heading styled **Title** (`{.title}` before `#`) is neither numbered nor listed.
+`of` is `headings` (table of contents), `figures`, `tables`, `checks` (summary of checks) or `revisions` (the revisions and signatures of `meta.review`, §3). The entries, numbers and page numbers are computed when the document is drawn and never stored. A heading styled **Title** (`{.title}` before `#`) is neither numbered nor listed.
 
 **Utilisation.** With `settings.checks.utilisation` true, a design check (a math line that is only a comparison) shows how much of its limit it uses after its ✓ or ✗: `a/b` for `a ≤ b` or `a < b`, `b/a` for `a ≥ b` or `a > b`, so 100% is the limit. It is a whole percentage, never 100% for a check under or over its limit, coloured green below 90%, amber from 90% and red over 100%, and the summary of checks shows it too. Checks whose sides aren't two numbers of one kind (a chain like `0 < x < 1`, `==`, a limit of 0, sides of opposite sign) and verdicts in table cells show none. The engine computes it (`utilisation` in a region's result); it is never stored. Readers that don't know the setting ignore it.
 

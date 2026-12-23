@@ -808,3 +808,33 @@ fn the_words_a_document_prints_for_itself_are_in_its_language() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn revisions_and_signatures_are_written_and_a_change_since_is_said() -> TestResult {
+    let mut doc = serde_json::json!({
+        "format": "quire/1",
+        "meta": {"lang": "pt-BR"},
+        "regions": [
+            {"id": "rev", "kind": "toc", "of": "revisions", "at": [0, 0]},
+            {"id": "a", "kind": "math", "expr": "L := 6", "at": [0, 90]}
+        ]
+    });
+    let mark = crate::review::content_mark(&doc)?;
+    doc["meta"]["review"] = serde_json::json!({
+        "prepared": {"name": "Ana <A>", "date": "2026-12-20", "mark": mark},
+        "revisions": [{"rev": "A", "date": "2026-12-20", "description": "Emissão inicial", "by": "Ana", "mark": mark}]
+    });
+    let body = |doc: &serde_json::Value| -> std::result::Result<String, Box<dyn std::error::Error>> {
+        let files = unpack(&crate::export_docx(doc, &DocxOptions::default(), None)?)?;
+        Ok(text(&files, "word/document.xml")?.to_string())
+    };
+    let signed = body(&doc)?;
+    for said in ["Revisões e assinaturas", "Emissão inicial", "20/12/2026", "Ana &lt;A&gt;", "Não assinado"]
+    {
+        assert!(signed.contains(said), "no {said}: {signed}");
+    }
+    assert!(!signed.contains("Alterado desde"), "{signed}");
+    doc["regions"][1]["expr"] = serde_json::json!("L := 7");
+    assert!(body(&doc)?.contains("Alterado desde a assinatura"));
+    Ok(())
+}
