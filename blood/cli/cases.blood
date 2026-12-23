@@ -100,7 +100,7 @@ priv fn cmd_cases(path: str, opts: Vec<str>) -> bool needs { std.sys.Fs, std.sys
         }
         out("$summary → $file")
     } else {
-        try { std.sys.Stdio.write_out(std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => () }
+        write_stdout(std.bytes.of_str(text))
         std.sys.Stdio.eprintln(summary)
     }
     report.failing == 0 && report.with_errors == 0
