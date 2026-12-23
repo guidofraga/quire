@@ -1359,7 +1359,7 @@ pub fn State.show(mut s: State, name: str) {
         s.menu = name.clone()
     }
     if name == "palette" { s.palette = true }
-    if name == "help" || name == "templates" || name == "settings" || name == "docprops" || name == "share" || name == "browse" {
+    if name == "help" || name == "templates" || name == "settings" || name == "docprops" || name == "share" || name == "browse" || name == "page" {
         show_dialog(mut s, name)
     }
     if name == "blank" || name == "blank-typing" { s.show_document(empty_document(), "") }
