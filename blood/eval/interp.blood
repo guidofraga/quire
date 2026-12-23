@@ -724,7 +724,7 @@ priv fn call_builtin(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Ex
     if formula.is_some() { return took(move formula)? }
     // importData, importData.XLSX..: the spreadsheets carried in the document
     if name == "importData" || name.starts_with("importData.") {
-        return quire.eval.data.import(env, name, vals)?
+        return import_data(env, name, vals)?
     }
     let r1 = quire.eval.builtins.call(name, vals)?
     if r1.is_some() { return took(move r1)? }
@@ -1382,4 +1382,195 @@ priv fn differences(env: Env, mut it: Interp, mut sm: Sampler, f: quire.ast.Expr
     let f0 = sample(env, mut it, mut sm, f, x)?
     let fm = sample(env, mut it, mut sm, f, x - h)?
     (fp - 2.0 * f0 + fm) / (h * h)
+}
+
+// ---- importData: the spreadsheets carried in the document ----
+
+priv fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    let t: str = ""
+    try { t = out.to_str()? } catch { std.Malformed { .. } => { t = s.clone() } }
+    t
+}
+
+/// `C:\work\Tables.XLSX` → `Tables.XLSX`.
+priv fn base_name(name: str) -> str {
+    let from: u64 = 0
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == '/' || c == '\\' { from = i + 1 }
+    }
+    let out: str = name[from..name.len()].clone()
+    out
+}
+
+priv struct CellPos { row: u64, col: u64 }
+
+/// `AB12` or `$AB$12`, zero-based.
+priv fn cell_ref(s: str) -> Option<CellPos> {
+    let t = s.trim().replace("$$", "")
+    let col: u64 = 0
+    let letters: u64 = 0
+    let row: u64 = 0
+    let digits: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        let up = if c >= 'a' && c <= 'z' { c - 32 } else { c }
+        if up >= 'A' && up <= 'Z' && digits == 0 {
+            letters += 1
+            if letters > 3 { return .None }
+            col = col * 26 + (up - 'A').to_u64() + 1
+        } else if c >= '0' && c <= '9' && letters > 0 {
+            digits += 1
+            if digits > 12 { return .None }
+            row = row * 10 + (c - '0').to_u64()
+        } else {
+            return .None
+        }
+    }
+    if letters == 0 || digits == 0 || row < 1 { return .None }
+    .Some(CellPos { row: row - 1, col: col - 1 })
+}
+
+priv fn cell_name(r: u64, c: u64) -> str {
+    let letters: str = ""
+    let n = c + 1
+    while n > 0 {
+        let rem = (n - 1) % 26
+        let alphabet: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        let one: str = alphabet[rem..rem + 1]
+        letters = "$one$letters"
+        n = (n - 1) / 26
+    }
+    "$letters${r + 1}"
+}
+
+priv struct CellRange { r0: u64, c0: u64, r1: u64, c1: u64 }
+
+priv fn range_ref(s: str) -> Option<CellRange> {
+    let ends = s.split(":")
+    if ends.len() < 1 || ends.len() > 2 { return .None }
+    let .Some(a) = cell_ref(ends[0]) else { return .None }
+    let .Some(b) = cell_ref(ends[ends.len() - 1]) else { return .None }
+    .Some(CellRange {
+        r0: if a.row < b.row { a.row } else { b.row },
+        c0: if a.col < b.col { a.col } else { b.col },
+        r1: if a.row < b.row { b.row } else { a.row },
+        c1: if a.col < b.col { b.col } else { a.col },
+    })
+}
+
+priv fn text_arg(name: str, args: Vec<Value>, i: u64, what: str) -> Option<str> fails { EvalError } {
+    if i >= args.len() { return .None }
+    match args[i] {
+        .Str(s) => .Some(s.clone()),
+        _ => fail ierr("$name: the $what must be text, not ${quire.eval.ops.kind(args[i])}"),
+    }
+}
+
+priv fn block_width(d: DataFile) -> u64 {
+    let w: u64 = 0
+    for row in d.rows {
+        if row.len() > w { w = row.len() }
+    }
+    w
+}
+
+/// `importData(file[, sheet[, range]])`: the cells as a matrix of numbers and text, an empty
+/// cell as 0. Without a sheet, the first; without a range, the filled cells from A1.
+priv fn import_data(env: Env, name: str, args: Vec<Value>) -> Value fails { EvalError } {
+    if args.len() > 3 { fail ierr("$name takes up to 3 arguments: the file, the sheet and the range") }
+    let .Some(path) = text_arg(name, args, 0, "file name")? else {
+        fail ierr("$name needs a file name, as in $name(\"tables.xlsx\", \"Sheet1\", \"A1:C10\")")
+    }
+    let file: str = base_name(path)
+    let key = lower(file)
+    let sheets: Vec<str> = []
+    for d in env.data {
+        if lower(base_name(d.file)) != key { continue }
+        if !sheets.contains(d.sheet) { sheets.push(d.sheet.clone()) }
+    }
+    if sheets.len() == 0 {
+        fail ierr("$name: $file is not in this document; its tables are read when the worksheet is opened with $file in the same folder")
+    }
+    let sheet: str = sheets[0].clone()
+    if text_arg(name, args, 1, "sheet name")? is .Some(want) {
+        let w = lower(want)
+        let found = false
+        for s in sheets {
+            if lower(s) == w {
+                sheet = s.clone()
+                found = true
+                break
+            }
+        }
+        if !found { fail ierr("$name: $file has no sheet $want (it has ${std.text.join(sheets, ", ")})") }
+    }
+    let from_row: u64 = 0
+    let from_col: u64 = 0
+    let to_row: u64 = 0
+    let to_col: u64 = 0
+    if text_arg(name, args, 2, "range")? is .Some(rg) {
+        let .Some(cells) = range_ref(rg) else { fail ierr("$name: $rg is not a cell range like A4:G20") }
+        from_row = cells.r0
+        from_col = cells.c0
+        to_row = cells.r1
+        to_col = cells.c1
+    } else {
+        // the filled cells, from A1
+        let filled = false
+        for d in env.data {
+            if lower(base_name(d.file)) != key || d.sheet != sheet { continue }
+            for i in 0..d.rows.len() {
+                for j in 0..d.rows[i].len() {
+                    if d.rows[i][j] is .Empty { continue }
+                    filled = true
+                    if d.top_row + i > to_row { to_row = d.top_row + i }
+                    if d.top_col + j > to_col { to_col = d.top_col + j }
+                }
+            }
+        }
+        if !filled { fail ierr("$name: sheet $sheet of $file is empty") }
+    }
+    let rows = to_row - from_row + 1
+    let cols = to_col - from_col + 1
+    if rows > 1_000_000 || cols > 1_000_000 || rows * cols > 1_000_000 {
+        fail ierr("$name: the range has too many cells ($rows × $cols)")
+    }
+    let data: Vec<Value> = Vec.with_capacity(rows * cols)
+    for r in from_row..to_row + 1 {
+        for c in from_col..to_col + 1 {
+            // a later block is newer: it wins where two overlap
+            let found = false
+            let k = env.data.len()
+            while k > 0 {
+                k -= 1
+                if lower(base_name(env.data[k].file)) != key || env.data[k].sheet != sheet { continue }
+                let top = env.data[k].top_row
+                let left = env.data[k].top_col
+                if r < top || r >= top + env.data[k].rows.len() || c < left || c >= left + block_width(env.data[k]) { continue }
+                let i = r - top
+                let j = c - left
+                if j < env.data[k].rows[i].len() {
+                    data.push(match env.data[k].rows[i][j] {
+                        .Num(v) => Value.num(v),
+                        .Text(t) => .Str(t.clone()),
+                        .Empty => Value.num(0.0),
+                    })
+                } else {
+                    data.push(Value.num(0.0))
+                }
+                found = true
+                break
+            }
+            if !found {
+                fail ierr("$name: cells ${cell_name(from_row, from_col)}:${cell_name(to_row, to_col)} of $file are not all in this document, only the ones the worksheet read when it was opened")
+            }
+        }
+    }
+    .Matrix(Matrix { rows, cols, data })
 }
