@@ -77,8 +77,6 @@ fn one_band(s: State, mut v: ui.View<Msg>, page: u64, settings: std.json.Value, 
     let g = s.geom
     let header = which == "header"
     let top = page.to_f64() * (g.h + SHEET_GAP)
-    let text_h = if header { 14.0 } else { 12.0 }
-    let text_top = if header { (g.top - text_h) / 2.0 } else { g.h - g.bottom + (g.bottom - text_h) / 2.0 }
     let width = g.w - g.left - g.right
     let left = band_words(s, member_str(band, "left"), page)
     let center = band_words(s, member_str(band, "center"), page)
@@ -89,6 +87,14 @@ fn one_band(s: State, mut v: ui.View<Msg>, page: u64, settings: std.json.Value, 
     let has_image = src != ""
     if !has_image && left == "" && center == "" && right == "" { return }
     let room = if header { g.top } else { g.bottom }
+    let hf = object_at(settings, which)
+    let at = quire.pdf.band_layout(hf, band, room)
+    // where the row starts, from the sheet's top
+    let row_top = if header { at.offset } else { g.h - at.offset - at.row_h }
+    let text_h = std.f64.round(at.font_px * 1.25)
+    let text_top = row_top + (at.row_h - text_h) / 2.0
+    let ink = quire.pdf.color_of(member_str(hf, "color"), quire.pdf.HF_DEFAULT_COLOR)
+    let bold = quire.pdf.flag_of(hf, "bold", false)
     let ih = 0.0
     let iw = 0.0
     let in_left = member_str(image, "slot")
@@ -97,9 +103,7 @@ fn one_band(s: State, mut v: ui.View<Msg>, page: u64, settings: std.json.Value, 
     let right_room = 0.0
     let center_shift = 0.0
     if has_image {
-        let asked = length_px(image, "height", room / 2.0)
-        let most = std.f64.max(text_h, room - 6.0 - (if rule.is_object() { 4.0 } else { 0.0 }))
-        ih = std.f64.min(std.f64.max(asked, 4.0), most)
+        ih = at.image_h
         iw = std.f64.min(ih * s.picture_ratio(src), width)
         if in_left == "right" {
             image_x = width - iw
@@ -114,33 +118,31 @@ fn one_band(s: State, mut v: ui.View<Msg>, page: u64, settings: std.json.Value, 
     }
     let slot = (if header { 2000000u64 } else { 3000000u64 }) + page
     let none = ""
-    band_row(s, mut v, slot, g.left + left_room, top + text_top, left.clone(), none.clone(), none.clone(), width - left_room)
-    band_row(s, mut v, slot + 100000, g.left + center_shift, top + text_top, none.clone(), center.clone(), none.clone(), width)
-    band_row(s, mut v, slot + 200000, g.left, top + text_top, none.clone(), none.clone(), right.clone(), width - right_room)
+    band_row(s, mut v, slot, g.left + left_room, top + text_top, left.clone(), none.clone(), none.clone(), width - left_room, ink, at.font_px, bold)
+    band_row(s, mut v, slot + 100000, g.left + center_shift, top + text_top, none.clone(), center.clone(), none.clone(), width, ink, at.font_px, bold)
+    band_row(s, mut v, slot + 200000, g.left, top + text_top, none.clone(), none.clone(), right.clone(), width - right_room, ink, at.font_px, bold)
     if has_image {
         let id = s.picture(src)
         if !id.is_none() {
-            let image_top = top + text_top + (text_h - ih) / 2.0
+            let image_top = top + row_top + (at.row_h - ih) / 2.0
             v.col_ix(slot + 300000, ui.Box { w: .Hug, pad: inset(((g.left + image_x) * s.zoom).to_f32(), (image_top * s.zoom).to_f32()) }) { mut v =>
                 v.image("band-image", ui.Size { w: (iw * s.zoom).to_f32(), h: (ih * s.zoom).to_f32() }, id)
             }
         }
     }
     if rule.is_object() {
-        let extra = std.f64.max((ih - text_h - 1.0) / 2.0, 0.0)
-        let at = if header { text_top + 16.5 + extra } else { text_top - 4.5 - extra }
-        let ink = v.style(ui.Style { bg: .Some(rgb(0x5f6670)) })
-        let thick = length_px(rule, "width", 1.0)
-        v.col_ix(slot + 500000, ui.Box { w: .Hug, pad: inset((g.left * s.zoom).to_f32(), ((top + at) * s.zoom).to_f32()) }) { mut v =>
-            v.rect("rule", ui.Box { w: .Fixed((width * s.zoom).to_f32()), h: .Fixed((thick * s.zoom).to_f32()), style: ink })
+        let ry = if header { row_top + at.row_h + 3.0 } else { row_top - 3.0 - at.rule_w }
+        let line = v.style(ui.Style { bg: .Some(rgb(quire.pdf.color_of(member_str(rule, "color"), ink))) })
+        v.col_ix(slot + 500000, ui.Box { w: .Hug, pad: inset((g.left * s.zoom).to_f32(), ((top + ry) * s.zoom).to_f32()) }) { mut v =>
+            v.rect("rule", ui.Box { w: .Fixed((width * s.zoom).to_f32()), h: .Fixed((at.rule_w * s.zoom).to_f32()), style: line })
         }
     }
 }
 
-priv fn band_row(s: State, mut v: ui.View<Msg>, key: u64, x: f64, y: f64, move left: str, move center: str, move right: str, width: f64) {
+priv fn band_row(s: State, mut v: ui.View<Msg>, key: u64, x: f64, y: f64, move left: str, move center: str, move right: str, width: f64, ink: u32, size: f64, bold: bool) {
     if left == "" && center == "" && right == "" { return }
     v.col_ix(key, ui.Box { w: .Hug, pad: inset((x * s.zoom).to_f32(), (y * s.zoom).to_f32()) }) { mut v =>
-        quire.app.text_view.draw_band(mut v, left, center, right, width, s.zoom, 0x5f6670u32, s.text)
+        quire.app.text_view.draw_band(mut v, left, center, right, width, s.zoom, ink, size, bold, s.text)
     }
 }
 
