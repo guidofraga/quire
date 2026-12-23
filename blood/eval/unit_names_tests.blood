@@ -1,0 +1,18 @@
+namespace quire.eval
+
+priv fn expect_flagged(src: str, units: Vec<str>, want: str) {
+    let got: str = "?"
+    try {
+        let e = quire.ast.parse(src)?
+        got = ""
+        for n in read_as_units(e, units) { got = "$got$n," }
+    } catch { quire.ast.ParseError { .. } => {} }
+    assert got == want
+}
+
+test "a name where a variable is more usual is flagged" {
+    expect_flagged("M/W", ["W"], "W,")
+    expect_flagged("5 W", ["W"], "")
+    expect_flagged("x := kN*m", ["kN", "m"], "")
+    expect_flagged("2*F/A", ["A"], "A,")
+}
