@@ -306,6 +306,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         return
     }
     apply(mut s, move msg, mut cmds)
+    math_settle(mut s)
     if s.dirty {
         s.edits += 1
         cmds.after(std.time.millis(RECOVERY_MS), .Autosave(s.edits))
