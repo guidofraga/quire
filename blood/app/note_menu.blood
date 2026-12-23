@@ -65,7 +65,8 @@ fn under(rel: str, root: str) -> bool { rel == root || rel.starts_with("$root/")
 /// The open note's path in the tree (`""` when it is none of the notebook's).
 fn open_rel(s: State) -> str {
     let root = "${s.panel.book}/"
-    if s.panel.book != "" && s.path.starts_with(root) { s.path[root.len()..].clone() } else { "" }
+    // a section's folder is no note
+    if s.panel.book != "" && s.path.starts_with(root) && quire.service.notebook.is_note(s.path) { s.path[root.len()..].clone() } else { "" }
 }
 
 fn row_of(s: State, rel: str) -> Option<u64> {

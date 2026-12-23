@@ -41,9 +41,10 @@ test "parity notebook: a note that cannot be saved keeps the edit and is tried a
         let dir: str = tmp.path().clone()
         defer std.r#test.TempDir.close_quiet(move tmp)
         let s = auto_open(dir)?
-        // a note that is never written over stands for a drive that refuses
+        // a note whose folder is a file stands for a drive that refuses
         let real = s.path.clone()
-        s.path = std.path.join(dir, "gone.zip")
+        std.sys.write_text(std.path.join(dir, "afile"), "x")?
+        s.path = std.path.join(dir, "afile/gone.quirez")
         s.stamp = .None
         let cmds: ui.Cmds<Msg> = ui.Cmds.new()
         // the first try and four more, waiting longer each time
@@ -55,7 +56,7 @@ test "parity notebook: a note that cannot be saved keeps the edit and is tried a
             if !s.note_due { break }
         }
         assert waits == "2 4 8 16 "
-        assert s.dirty && !s.saving_as && s.message.starts_with("Could not save gone.zip: ") && !s.message.contains("Cannot save") && s.note_failed.is_some()
+        assert s.dirty && !s.saving_as && s.message.starts_with("Could not save gone: ") && !s.message.contains("Cannot save") && s.note_failed.is_some()
         note_schedule(mut s, mut cmds)
         assert !s.note_due
         // a new edit is tried afresh

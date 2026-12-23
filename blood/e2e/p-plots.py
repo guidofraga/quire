@@ -73,17 +73,24 @@ def changes_fade(s):
     s.key("End")
     s.key("BackSpace")
     s.type("8")
+    start = time.time()
     s.key("Escape")
-    early = tint(s)
-    time.sleep(0.15)
-    middle = tint(s)
-    time.sleep(5.0)
-    late = tint(s)
+    seen = []
+    while time.time() - start < 4.0:
+        seen.append((round(time.time() - start, 2), tint(s)))
+        time.sleep(0.15)
+    print(seen)
+    low = min(v for _, v in seen)
+    early = max(v for _, v in seen)
+    held = [v for t, v in seen if 0.6 < t < 0.95]
+    gone = [t for t, v in seen if v <= low + 2]
+    check(early - low > 10 and held and min(held) > low + 3, "gone too soon: %r" % seen)
+    check(gone and gone[0] < 2.5, "still tinted after 2.5 s: %r" % seen)
+    time.sleep(2.0)
     was = cpu(s)
     time.sleep(3.0)
     busy = cpu(s) - was
-    print("tint %d, %d, %d; idle cpu %.2f s in 3 s" % (early, middle, late, busy))
-    check(early > middle > late, "the tint does not fade: %d, %d, %d" % (early, middle, late))
+    print("idle cpu %.2f s in 3 s" % busy)
     time.sleep(3.0)
     was = cpu(s)
     time.sleep(3.0)

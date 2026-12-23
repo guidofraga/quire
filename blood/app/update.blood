@@ -53,7 +53,7 @@ namespace quire.app
     /// Time to keep a recovery copy, unless something happened since.
     Autosave(u64)
     /// The pause after a change to a note of a notebook is over.
-    NoteSave
+    NoteSave(u64)
     /// The window changed: whether it has the keyboard now.
     Window(bool)
     /// A link in a text region: "#<region id>" or a web or mail address.
@@ -156,13 +156,23 @@ fn recent_file() -> Option<str> needs { std.sys.Env } {
 pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<str> = []
     let .Some(file) = recent_file() else { return out }
+    if !(std.sys.Fs.exists(file) ?? true) {
+        // the first start: what the desktop app remembered, written down so it is read once
+        let earlier = earlier_recent()
+        if !earlier.is_empty() { write_recent(file, earlier) catch {
+            // harmless: it is read again at the next start
+            std.sys.IoError { .. } => {}
+            std.NotFound { .. } => {}
+        } }
+        return earlier
+    }
     let text = std.sys.Fs.read_text(file) catch {
         // Harmless: an unreadable list is an empty one
         std.sys.IoError { .. } => ""
         std.Malformed { .. } => ""
     }
     for line in text.lines() {
-        if line.trim() != "" && out.len() < 8 { out.push(line.trim().clone()) }
+        if line.trim() != "" && out.len() < 10 { out.push(line.trim().clone()) }
     }
     out
 }
@@ -170,15 +180,23 @@ pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
 fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
     let list: Vec<str> = [path.clone()]
     for p in s.recent {
-        if p != path && list.len() < 8 { list.push(p.clone()) }
+        if p != path && list.len() < 10 { list.push(p.clone()) }
     }
     s.recent = move list
+    store_recent(mut s)
+}
+
+fn write_recent(file: str, list: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    std.sys.Fs.make_dir_all(std.path.parent(file)?)?
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(std.text.join(list, "\n")))?
+}
+
+/// Keeps the list for the next start.
+fn store_recent(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     if s.private_run { return }
     let .Some(file) = recent_file() else { return }
-    let text = std.text.join(s.recent, "\n")
     try {
-        std.sys.Fs.make_dir_all(std.path.parent(file)?)?
-        std.sys.Fs.write_atomic(file, std.bytes.of_str(text))?
+        write_recent(file, s.recent)?
     } catch {
         // A read-only home only loses the recent list.
         std.sys.IoError { .. } => { s.message = "Could not write the recent files list" }
@@ -304,7 +322,7 @@ fn ascii(c: u8) -> str {
 }
 
 /// Menu rows, palette entries, buttons and shortcuts by command id (actions.blood).
-fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if cmd.starts_with("submenu:") {
         let name = s.menu.split(" ")[0].clone()
         s.menu = "$name $cmd"
@@ -328,7 +346,7 @@ fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env
 /// A gallery pick: at the caret of the formula.
 fn insert_snippet(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
     s.from_caret()
-    math_insert(mut s, text)
+    if !tm_template(mut s, text, mut cmds) { math_insert(mut s, text) }
     focus_editor(s, mut cmds)
 }
 
@@ -362,9 +380,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         if generation == 0 || generation == s.edits { s.keep_recovery() }
         return
     }
-    if msg is .NoteSave {
+    if msg is .NoteSave(gen) {
+        if gen != s.note_gen { return }
         note_timer(mut s, mut cmds)
         if !s.dirty && s.kept { s.keep_recovery() }
+        toast_settle(mut s, mut cmds)
         return
     }
     if msg is .Window(focused) {
@@ -372,6 +392,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         if !focused && s.focused {
             note_save_now(mut s)
             if !s.dirty && s.kept { s.keep_recovery() }
+            toast_settle(mut s, mut cmds)
         }
         // As the original: files changed by others are looked for when the window is back.
         if focused && !s.focused {
@@ -383,6 +404,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
     math_elsewhere(mut s, msg is .Math(_) | .Tick(_) | .Refocus)
     let gesture = note_gesture(s)
+    let cleared = msg is .MenuPick(pick) && pick == "recent_clear"
     if msg is .MenuPick(cmd) && portal_message(mut s, cmd, mut cmds) {
         // fall through: what was chosen may have changed the document
     } else {
@@ -394,6 +416,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     // an edit or a selection takes the insertion point away; one that appears takes the keyboard
     if s.editing.is_some() || s.selected != "" { s.caret = .None }
     else if !stood && s.caret.is_some() { refocus(mut cmds) }
+    // an emptied list stays empty at the next start
+    if cleared { store_recent(mut s) }
     s.reveal(how, before, again, mut cmds)
     s.update_trace()
     }
@@ -676,7 +700,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             if editor_id(s) is .Some(id) { cmds.focus(id) }
             refocus(mut cmds)
         }
-        .Autosave(_) | .Window(_) | .NoteSave => {}
+        .Autosave(_) | .Window(_) | .NoteSave(_) => {}
         .ToggleArea(id) => s.toggle_area(id)
         .ResizeBox { id, dx, dy, done } => s.resize_box(id, dx, dy, done)
         .Disk(what) => {
@@ -693,9 +717,10 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Plot(m) => update_plot(mut s, m, mut cmds)
         .SetMeta { json } => s.set_meta(json)
         .Hf(m) => {
-            let picked: Option<u64> = if m is .Pick(i) { .Some(i) } else { .None }
-            s.hf_message(m, (std.time.wall_ns() / 1_000_000).to_u64())
-            if picked is .Some(i) { cmds.focus(hf_slot_id(s, i)) }
+            // a click or a key leaves the focus where it is; a button took it, so it goes back
+            let back = m is .Open { header: _, page: _ } || m is .Field(_) || m is .Tool(_) || m is .Menu(_) || m is .Undo || m is .Redo
+            s.hf_message(m, (std.time.wall_ns()/1_000_000).to_u64())
+            if back && s.hf is .Some(e) { cmds.focus(hf_slot_id(s, e.slot)) }
         }
         .Dlg(m) => {
             update_dialogs(mut s, m.clone(), mut cmds)
