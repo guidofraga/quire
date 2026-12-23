@@ -347,9 +347,9 @@ priv fn strip_attr_line(s: str) -> str {
 priv fn uniform_style(paras: Vec<Para>, key: str, size: bool) -> Option<str> {
     let found: Vec<str> = []
     for p in paras {
-        let value = p.css.get_view(key)
+        let value = p.css.lookup(key.clone())
         if value is .Some(v) {
-            let shown: str = if size { v.replace("px", "") } else { v.to_owned() }
+            let shown: str = if size { v.replace("px", "") } else { v.clone() }
             if (!size || !shown.is_empty()) && !found.contains(shown) { found.push(shown) }
         }
     }
