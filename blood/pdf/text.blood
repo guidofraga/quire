@@ -7,6 +7,7 @@ pub const RED: u32 = 0xC62828
 pub const GREEN: u32 = 0x1A7F37
 pub const LINK: u32 = 0x1D5FA8
 pub const GRID: u32 = 0x9AA3AF
+pub const UNIT: u32 = 0x1D5FA8
 
 /// The faces, four to a family: regular, italic, bold, bold italic.
 pub const MATH_FONT: u64 = 8
