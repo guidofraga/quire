@@ -185,7 +185,7 @@ pub struct State {
 }
 
 pub fn empty_document() -> quire.doc.Document {
-    quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Untitled\"},\"settings\":{\"display\":{\"decimals\":4,\"resultUnits\":\"working\"}},\"page\":{\"paper\":\"A4\",\"view\":\"pages\"}}"), regions: [] }
+    quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Untitled\"},\"settings\":{\"display\":{\"decimals\":4,\"resultUnits\":\"working\"}},\"styles\":{\"typography\":2},\"page\":{\"paper\":\"A4\",\"view\":\"pages\",\"footer\":{\"right\":\"{page} / {pages}\"}}}"), regions: [] }
 }
 
 pub fn bundle_of(d: quire.doc.Document) -> quire.doc.Bundle {

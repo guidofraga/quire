@@ -93,10 +93,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         }
         // looks now and then whether the open file changed on disk; `update` re-arms it
         let polling = s.private_run
+        let headless = args.contains("--headless-render")
         while r.next(mut s, { _, mut sh =>
             sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0)
-            sh.on_close(.Quit)
-            sh.on_quit(.Quit)
+            // a picture run has nothing to keep: closing it must not commit what is being typed
+            if !headless {
+                sh.on_close(.Quit)
+                sh.on_quit(.Quit)
+            }
         },
             { _, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
