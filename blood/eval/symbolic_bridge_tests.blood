@@ -1,0 +1,68 @@
+namespace quire.eval.symbolic
+
+fn br_sym(text: str) -> quire.eval.Value {
+    let e = quire.ast.Expr.Placeholder
+    try { e = quire.ast.parse(text)? } catch { quire.ast.ParseError { message, .. } => { let _ = dbg("$text: $message") } }
+    .Sym(move e)
+}
+
+fn br_text(v: quire.eval.Value) -> str {
+    match v {
+        .Sym(e) => quire.ast.print(e),
+        .Num(q) => quire.eval.builtins.num_text(q.v),
+        _ => "?",
+    }
+}
+
+fn br_op(op: quire.ast.BinaryOp, a: quire.eval.Value, b: quire.eval.Value) -> str {
+    let out: str = ""
+    try { out = br_text(arith_sym(op, a, b)?) } catch { quire.eval.EvalError { message } => { out = message.clone() } }
+    out
+}
+
+fn br_diff(src: str, var: str, order: u64) -> str {
+    let out: str = ""
+    try { out = br_text(diff_value(br_sym(src), var, order)?) } catch { quire.eval.EvalError { message } => { out = message.clone() } }
+    out
+}
+
+test "arithmetic on formulas collects like terms" {
+    let two_x = br_sym("2*x")
+    assert br_op(.Add, two_x, br_sym("x")) == "3*x"
+    assert br_op(.Mul, quire.eval.Value.num(-24.0), br_sym("x")) == "-(24*x)"
+    assert br_op(.Pow, quire.eval.Value.num(std.f64.E), br_sym("z")) == "e^z"
+    assert br_op(.Add, quire.eval.Value.quantity(2.0, quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0])), br_sym("x")) == "symbols with units are not supported yet"
+}
+
+test "derivatives of formulas, with indexed names" {
+    assert br_diff("x[1]^2*x[2]^3 - 5*x[1] + x[2]", "x[1]", 1) == "2*x[1]*x[2]^3 - 5"
+    assert br_diff("2*x[1]*x[2]^3 - 5", "x[2]", 1) == "6*x[1]*x[2]^2"
+    assert br_diff("x^3", "x", 3) == "6"
+}
+
+test "a value is put into a formula at a point, and functions stay symbolic" {
+    let out: str = ""
+    let kept: str = ""
+    let other = false
+    try {
+        out = br_text(at_point(br_sym("x^2 + 1"), "x", 3.0)?)
+        let args: Vec<quire.eval.Value> = []
+        args.push(br_sym("x"))
+        if elementary_call("sin", args)? is .Some(v) { kept = br_text(v) }
+        other = elementary_call("cot", args)?.is_none()
+    } catch { quire.eval.EvalError { message } => { let _ = dbg(message) } }
+    assert out == "10"
+    assert kept == "sin(x)"
+    assert other
+}
+
+test "global formulas are written into a function body, parameters are not" {
+    let env = quire.eval.Env { marked_units: true }
+    env.bind("f", quire.eval.Binding.Val(br_sym("x^2")))
+    env.bind("x", quire.eval.Binding.Val(br_sym("y + 1")))
+    let params: Vec<str> = []
+    params.push("x")
+    let body = quire.ast.Expr.Placeholder
+    try { body = quire.ast.parse("f + x")? } catch { quire.ast.ParseError { .. } => {} }
+    assert quire.ast.print(inline_formulas(env, body, params)) == "x^2 + x"
+}
