@@ -28,6 +28,10 @@ namespace quire.app
     Welcome
     Back
     Zoom(f64)
+    /// The free canvas: a wheel turn, a hand drag (`.None` lets go), a zoom about a point.
+    Pan { dx: f64, dy: f64 }
+    Grab(Option<(f64, f64)>)
+    CanvasZoom { factor: f64, x: f64, y: f64 }
     ToggleDark
     ToggleOutline
     ToggleInspector
@@ -63,6 +67,7 @@ namespace quire.app
     MenuPick(str)
     /// The context menu of region `id` ("": of the page), where the click was.
     ContextAt(str)
+    Math(MathMsg)
 }
 
 pub const DEBOUNCE_MS: i64 = 150
@@ -257,6 +262,7 @@ fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env
     s.menu = ""
     if cmd.starts_with("snippet:") { insert_snippet(mut s, cmd[8..], mut cmds) }
     else if cmd.starts_with("reveal:") { s.selected = cmd[7..].clone() }
+    else if cmd == "insert_result_field" && s.editing is .Some(ed) && !(ed.kind is .Line) { math_result_picker(mut s) }
     else {
         run_action(mut s, cmd, mut cmds)
         // the question box takes the keys as soon as it is there
@@ -264,17 +270,10 @@ fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env
     }
 }
 
-/// A gallery pick: at the end of the line of math being typed, or of the selected math.
+/// A gallery pick: at the caret of the formula.
 fn insert_snippet(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
-    if s.editing.is_none() {
-        s.begin_edit()
-        focus_editor(s, mut cmds)
-    }
-    let .Some(ed) = s.editing else { return }
-    if !(ed.kind is .Line) || ed.line >= ed.lines.len() { return }
-    let line = ed.line
-    let grown = "${ed.lines[line]}$text"
-    s.type_line(line, grown)
+    math_insert(mut s, text)
+    focus_editor(s, mut cmds)
 }
 
 fn command_msg(id: u64) -> Msg {
@@ -441,6 +440,12 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.path_field = ""
         }
         .Back => s.screen = .Editor
+        .Pan { dx, dy } => pan(mut s, dx, dy),
+        .Grab(at) => {
+            if s.grab is .Some(from) && at is .Some(to) { pan(mut s, from.0 - to.0, from.1 - to.1) }
+            s.grab = at.clone()
+        },
+        .CanvasZoom { factor, x, y } => canvas_zoom(mut s, factor, x, y),
         .Zoom(factor) => {
             let z = s.zoom * factor
             s.zoom = if z < 0.5 { 0.5 } else if z > 2.5 { 2.5 } else { z }
@@ -513,6 +518,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.selected = id.clone()
             s.menu = "context-menu"
         }
+        .Math(m) => math_update(mut s, m.clone(), mut cmds)
         .Refocus => cmds.focus(if s.act.ask != "" { ask_field_id() } else if s.saving_as { path_field_id(s) } else { editor_id(s) ?? region_id(s) })
         .Quit => {
             s.commit()
