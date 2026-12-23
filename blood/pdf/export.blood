@@ -222,6 +222,8 @@ priv fn build(document: quire.doc.Document, report: quire.service.Report, move f
             block = choice_block(sheet, r, view)
         } else if r.kind == "table" {
             block = captioned(sheet, r, captions.get(r.id) ?? "", table_block(sheet, r, view))
+            let label: str = captions.get(r.id) ?? ""
+            if !label.is_empty() { continued(sheet, mut block, label.replace(" –", ""), lang) }
         } else if r.kind == "plot2d" {
             block = captioned(sheet, r, captions.get(r.id) ?? "", plot_block(sheet, r, view))
         } else if r.kind == "plot3d" {
@@ -412,11 +414,22 @@ priv fn text_block(s: Sheet, r: quire.doc.Region, x: f64, content_w: f64, number
     let out = fl.block.clone()
     out.h = fl.y
     out.w = std.f64.max(fl.used, 1.0)
+    out.min_lines = 2
     out
 }
 
+/// "Table 3 (continued)", above the rest of a captioned table (`labels.ts`).
+priv fn continued(s: Sheet, mut block: Block, label: str, lang: str) {
+    let word: str = if lang.starts_with("pt") { "(continuação)" } else if lang.starts_with("es") { "(continuación)" } else if lang.starts_with("fr") { "(suite)" } else if lang.starts_with("de") { "(Fortsetzung)" } else if lang.starts_with("it") { "(continua)" } else { "(continued)" }
+    let st = s.style()
+    st.size = s.body * 0.8571
+    let fl = rich(s.text, "$label $word", st, std.f64.max(block.w, 240.0), "center", "")
+    block.cont = fl.block.ops.clone()
+    block.cont_h = 16.0
+}
+
 priv fn padded(b: Block) -> Block {
-    let out = Block { line_w: b.line_w, note_w: b.note_w, w: b.w + 6.0, h: b.h + 4.0, head: if b.head > 0.0 { b.head + 2.0 } else { 0.0 }, head_ops: b.head_ops }
+    let out = Block { line_w: b.line_w, note_w: b.note_w, w: b.w + 6.0, h: b.h + 4.0, head: if b.head > 0.0 { b.head + 2.0 } else { 0.0 }, head_ops: b.head_ops, min_lines: b.min_lines, cont: b.cont.clone(), cont_h: b.cont_h, head_top: b.head_top + 2.0 }
     put(mut out.ops, b.ops, 3.0, 2.0)
     for c in b.cuts { out.cuts.push(c + 2.0) }
     out
