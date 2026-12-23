@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Every end to end test of the app, at most five at a time, and one line that says how it went.
+
+    python3 -I blood/e2e/run.py --app PATH [--oracle PATH] [--out DIR] [--jobs N]
+
+Takes each file beside this one that runs as a program. A file built on drive.py is run one
+scenario at a time (those drive.py does not already have); any other file is run whole. A run
+fails when a scenario fails, dies, takes too long or says nothing. Exits 1 if anything failed.
+"""
+import argparse
+import concurrent.futures
+import glob
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ME = os.path.basename(__file__)
+
+
+def run(cmd, limit):
+    """(exit code, output); the whole process group is ours, and goes if it takes too long."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         errors="replace", start_new_session=True)
+    try:
+        out = p.communicate(timeout=limit)[0]
+        return p.returncode, out
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        return -1, p.communicate()[0] + "\ntook more than %d s" % limit
+
+
+def plan():
+    """(label, file, scenario or None) for everything to run."""
+    jobs, seen = [], set()
+    files = sorted(glob.glob(os.path.join(HERE, "*.py")), key=lambda f: (os.path.basename(f) != "drive.py", f))
+    for path in files:
+        name = os.path.basename(path)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        if name == ME or "__main__" not in text:
+            continue
+        if name != "drive.py" and "drive.main" not in text:
+            jobs.append((name[:-3], path, None))
+            continue
+        code, out = run([sys.executable, "-I", path, "--list"], 60)
+        listed = [n for n in out.split() if n != "look"]
+        if code != 0 or not listed:
+            jobs.append((name[:-3] + " (cannot list)", path, "--list-failed"))
+            continue
+        for n in listed:
+            if n not in seen:
+                seen.add(n)
+                jobs.append((n, path, n))
+    return jobs
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--app", default=os.path.join(HERE, "..", "build", "quire-app"))
+    ap.add_argument("--oracle", help="the original CLI, to re-evaluate saved documents")
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "quire-e2e-out"))
+    ap.add_argument("--jobs", type=int, default=5)
+    a = ap.parse_args()
+    app = os.path.abspath(a.app)
+    if not os.path.isfile(app):
+        print("e2e: FAILED, no app at " + app)
+        return 1
+
+    def one(job):
+        label, path, scenario = job
+        cmd = [sys.executable, "-I", path]
+        if scenario:
+            cmd += [scenario]
+        cmd += ["--app", app, "--out", a.out]
+        if a.oracle and scenario:
+            cmd += ["--oracle", a.oracle]
+        code, out = run(cmd, 120 if scenario else 240)
+        ok = code == 0 and "PASS " in out and "FAIL" not in out
+        why = [line for line in out.splitlines() if line.startswith(("FAIL", "ERROR", "took"))]
+        return label, ok, why or out.strip().splitlines()[-3:]
+
+    jobs = plan()
+    failed = []
+    with concurrent.futures.ThreadPoolExecutor(max(1, min(a.jobs, 5))) as pool:
+        for label, ok, why in pool.map(one, jobs):
+            if not ok:
+                failed.append(label)
+                print("FAIL %s: %s" % (label, " | ".join(why)[:300]), flush=True)
+    print("e2e: %d passed, %d failed%s (pictures in %s)" % (
+        len(jobs) - len(failed), len(failed), ": " + ", ".join(failed) if failed else "", a.out))
+    return 1 if failed or not jobs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

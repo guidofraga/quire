@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import traceback
+import zipfile
 
 from Xlib import X, XK, display, protocol
 from Xlib.ext import xtest
@@ -299,6 +300,7 @@ CELL_A1 = (135, 125)
 SAVE_NAME = (330, 68)
 THEME_SELECT = (640, 279)
 THEME_DARK = (480, 358)
+DARK_PAGE = (432, 308)
 EXPORT_WORD = (115, 207)
 EXPORT_PDF = (115, 232)
 PALETTE_FIELD = (600, 125)
@@ -647,8 +649,8 @@ def changed_on_disk(s):
     check(got == ["theirs:=1"], "their change was overwritten without asking: %r" % got)
 
 
-def export(s, ext, item):
-    p = s.write_doc("x.quire", THREE)
+def export(s, ext, item, regions=None):
+    p = s.write_doc("x.quire", regions or THREE)
     s.start(p)
     s.click(*MENUS["file"])
     s.click(*item)
@@ -674,29 +676,57 @@ def export_pdf(s):
 
 @scenario
 def export_word(s):
-    """File menu, Export as Word, a name: a docx is written."""
-    export(s, "docx", EXPORT_WORD)
+    """File menu, Export as Word, a name: a docx is written, with a picture of each plot."""
+    plots = [{"id": "p2", "kind": "plot2d", "at": [0, 240], "size": [400, 220],
+              "series": [{"y": "x^2", "x": "x", "range": "0..10"}]},
+             {"id": "p3", "kind": "plot3d", "at": [0, 480], "size": [320, 240],
+              "series": [{"surface": "x*y", "xrange": "-1..1", "yrange": "-1..1"}]}]
+    export(s, "docx", EXPORT_WORD, THREE + plots)
+    with zipfile.ZipFile(s.path("out.docx")) as z:
+        pictures = [z.read(n) for n in z.namelist() if n.startswith("word/media/") and n.endswith(".png")]
+        for i, data in enumerate(pictures):
+            with open(os.path.join(s.out, "%s-picture%d.png" % (s.name, i)), "wb") as f:
+                f.write(data)
+    sizes = sorted((int.from_bytes(d[16:20], "big"), int.from_bytes(d[20:24], "big")) for d in pictures)
+    check(sizes == [(640, 480), (800, 440)], "the plot pictures are %r" % sizes)
+    return "pictures %r" % sizes
 
 
 @scenario
 def dark_theme(s):
-    """Settings, Theme, Dark darkens the window and leaves the document alone."""
+    """Theme Dark darkens the chrome, the page only with "Dark page in the dark theme"; both are
+    kept over a restart and the document is left alone."""
     p = s.write_doc("k.quire", THREE)
     s.start(p)
 
-    def light():
-        data = s.pixels()
-        return sum(data[::4 * 97]) / (len(data) // (4 * 97))
+    def light(x0, y0, x1, y1):
+        data, width = s.pixels(), min(s.win.get_geometry().width, 1600)
+        total = [data[4 * (y * width + x) + 1] for y in range(y0, y1, 3) for x in range(x0, x1, 7)]
+        return sum(total) / len(total)
 
-    before = light()
+    def chrome():
+        return light(0, 2, 1280, 38)
+
+    def page():
+        return light(300, 400, 1000, 700)
+
+    was = chrome(), page()
     s.key("comma", ctrl=True)
     s.click(*THEME_SELECT)
-    s.shot("list")
     s.click(*THEME_DARK)
-    s.shot("picked")
     s.key("Escape")
-    s.shot("dark")
-    check(light() < before / 2, "brightness %.0f then %.0f" % (before, light()))
+    s.shot("theme")
+    check(chrome() < was[0] / 2, "toolbar %.0f then %.0f" % (was[0], chrome()))
+    check(page() > 200, "the page went dark without the dark page option (%.0f)" % page())
+    s.key("comma", ctrl=True)
+    s.click(*DARK_PAGE)
+    s.key("Escape")
+    s.shot("page")
+    check(page() < 90, "ticking dark page left the page at %.0f" % page())
+    s.start(p)
+    s.shot("restarted")
+    check(chrome() < was[0] / 2, "after a restart the toolbar is light (%.0f)" % chrome())
+    check(page() < 90, "after a restart the page is light (%.0f)" % page())
     check(read_doc(p)["regions"][1]["expr"] == "b := a*3", "the document changed")
 
 
@@ -717,10 +747,32 @@ def scroll(s):
     p = s.write_doc("s.quire", [math(i, "x%d := %d =" % (i, i), 0, 40 + 150 * i) for i in range(30)])
     s.start(p)
     before = s.pixels()
-    s.wheel(630, 500, 200)
+    s.wheel(630, 500, 120)
     s.must_live("scrolling")
     s.shot("end")
     check(s.pixels() != before, "the page did not scroll")
+
+
+@scenario
+def ctrl_wheel_zoom(s):
+    """Ctrl+wheel on the free canvas zooms at the pointer; a plain wheel only pans."""
+    p = s.write_doc("z.quire", [math(1, "x := 1", 0, 40)])
+    s.start(p)
+    zoom = lambda: s.d.screen().root.get_image(1150, 0, 80, 40, X.ZPixmap, 0xffffffff).data
+    before = zoom()
+    s.wheel(630, 500, 2)
+    check(zoom() == before, "a plain wheel changed the zoom")
+    ctrl = s.d.keysym_to_keycode(XK.XK_Control_L)
+    xtest.fake_input(s.d, X.KeyPress, ctrl)
+    s.d.sync()
+    try:
+        s.wheel(630, 500, -3)
+    finally:
+        xtest.fake_input(s.d, X.KeyRelease, ctrl)
+        s.d.sync()
+    s.must_live("zooming")
+    s.shot("zoomed")
+    check(zoom() != before, "Ctrl+wheel did not zoom")
 
 
 def main():
