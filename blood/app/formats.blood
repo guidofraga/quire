@@ -1,0 +1,56 @@
+/// Text formats on a byte selection of one line of Djot (textFormat.ts, richtext.ts): the format
+/// bar and the text editor's Ctrl+B and Ctrl+I both come here.
+namespace quire.app
+
+/// The marks of a format: "bold", "italic", "underline", "strikethrough", "superscript",
+/// "subscript", "code", "inline_math", "link:URL", "colour:#rrggbb", "font:NAME", "size:N".
+priv fn fmt_marks(what: str) -> (str, str) {
+    if what == "bold" { return ("*", "*") }
+    if what == "italic" { return ("_", "_") }
+    if what == "underline" { return ("[", "]{.underline}") }
+    if what == "strikethrough" { return ("{-", "-}") }
+    if what == "superscript" { return ("^", "^") }
+    if what == "subscript" { return ("~", "~") }
+    if what == "code" { return ("`", "`") }
+    if what == "inline_math" { return ("$$`", "`") }
+    if what.starts_with("link:") { return ("[", "](${what[5..]})") }
+    if what.starts_with("colour:") { return ("[", "]{color=\"${what[7..]}\"}") }
+    if what.starts_with("font:") { return ("[", "]{font=${what[5..]}}") }
+    if what.starts_with("size:") { return ("[", "]{size=${what[5..]}}") }
+    ("", "")
+}
+
+priv fn fmt_word(c: u8) -> bool { c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80 }
+
+/// Puts the format on `line[from..to]`, or takes it off when it is already there. Returns the new
+/// line and where the same words now are. An empty selection gets a pair of marks around it.
+pub fn toggle_format(line: str, from: u64, to: u64, what: str) -> (str, u64, u64) {
+    let (open, close) = fmt_marks(what)
+    let a = std.num.min<u64>(std.num.min<u64>(from, to), line.len())
+    let b = std.num.min<u64>(std.num.max<u64>(from, to), line.len())
+    while a > 0 && !line.is_char_boundary(a) { a -= 1 }
+    while b < line.len() && !line.is_char_boundary(b) { b += 1 }
+    if open == "" { return (line.clone(), a, b) }
+    // marks go against the words: the spaces at the ends stay outside
+    while a < b && line.byte(a) == ' ' { a += 1 }
+    while b > a && line.byte(b - 1) == ' ' { b -= 1 }
+    let ol = open.len()
+    let cl = close.len()
+    // already marked just outside the selection, with or without the braces
+    if a >= ol && b + cl <= line.len() && line.is_char_boundary(a - ol) && line.is_char_boundary(b + cl) && line[a - ol..a] == open && line[b..b + cl] == close {
+        let braced = ol == 1 && a >= 2 && b + cl < line.len() && line.byte(a - 2) == '{' && line.byte(b + cl) == '}'
+        let start = a - ol - (if braced { 1u64 } else { 0u64 })
+        let end = b + cl + (if braced { 1u64 } else { 0u64 })
+        return ("${line[..start]}${line[a..b]}${line[end..]}", start, start + (b - a))
+    }
+    // the marks were selected too
+    if b - a >= ol + cl && line[a..].starts_with(open) && line[..b].ends_with(close) {
+        let inner = line[a + ol..b - cl]
+        return ("${line[..a]}$inner${line[b..]}", a, a + inner.len())
+    }
+    // `*` and `_` inside a word need braces
+    let inside = (what == "bold" || what == "italic") && (a > 0 && fmt_word(line.byte(a - 1)) || b < line.len() && fmt_word(line.byte(b)))
+    let o: str = if inside { "{$open" } else { open.clone() }
+    let c: str = if inside { "$close}" } else { close.clone() }
+    ("${line[..a]}$o${line[a..b]}$c${line[b..]}", a + o.len(), b + o.len())
+}
