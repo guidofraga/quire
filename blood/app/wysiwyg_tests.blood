@@ -43,7 +43,8 @@ test "typing and deleting in shown text changes nothing else, in every example" 
         }
     }
     assert said == ""
-    assert now + 6 > texts && now > before_marks
+    // every one opens as shown; 130 of 156 did before attributes, code and atoms
+    assert now == texts && before_marks < now
     assert places > 1000
     assert deleted > 800
 }
@@ -82,4 +83,12 @@ test "math, fields and references are one character" {
         assert delete_before(source, end) == .Some("a  b")
         for (_, at) in caret_places(source) { assert at <= 2 || at >= end }
     }
+}
+
+test "the last letter of a marked run goes with its markup, the caret staying there" {
+    assert tx_back("A [r]{color=red} b", 4) == .Some(("A  b", 2))
+    assert tx_back("A *r* b", 4) == .Some(("A  b", 2))
+    let cut = tx_cut("xy[ab]{color=red}", 0, 17)
+    assert cut.0 == "" && cut.1 == 0
+    assert inside_code("a `code` b", 4)
 }
