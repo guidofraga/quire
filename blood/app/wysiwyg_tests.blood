@@ -1,0 +1,48 @@
+/// Typing and deleting at every place in the visible text of the examples.
+namespace quire.app
+
+test "typing and deleting in shown text changes nothing else, in every example" {
+    let places: u64 = 0
+    let deleted: u64 = 0
+    let said = ""
+    for (name, json) in agree_docs() {
+        let d = parse_document(json) ?? empty_document()
+        let s = State.new()
+        s.show_document(d, "")
+        for src in s.text.sources {
+            let source: str = src.text.clone()
+            let before = shown(source)
+            for (k, at) in caret_places(source) {
+                places += 1
+                match type_at(source, at, "z") {
+                    .Some(next) => {
+                        let after = shown(next)
+                        let want: str = "${before.seen[..k]}z${before.seen[k..]}"
+                        if after.seen != want { said.push("$name: typing at $at\n") }
+                    }
+                    .None => {}
+                }
+                if delete_before(source, at) is .Some(next) {
+                    deleted += 1
+                    let after = shown(next)
+                    if after.seen.len() >= before.seen.len() { said.push("$name: deleting at $at\n") }
+                }
+            }
+        }
+    }
+    assert said == ""
+    assert places > 1000
+    assert deleted > 800
+}
+
+test "markup is stepped over, never edited" {
+    let source = "a *bold* [link](https://a.test) $`x+1` end"
+    for (_, at) in caret_places(source) {
+        if type_at(source, at, "z") is .Some(next) {
+            assert next.contains("https://a.test)")
+            assert next.contains("$`x+1`")
+        }
+    }
+    assert type_at("ab", 1, "*") == .Some("a*b")
+    assert delete_before("*a*", 1).is_none()
+}

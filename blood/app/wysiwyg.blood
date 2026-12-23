@@ -1,0 +1,151 @@
+/// The core of editing text as it is shown: where each place in the visible text lies in the
+/// djot source. An offset counts only when an edit there changes the visible text there and
+/// nothing else, which is checked by parsing the edited source; markup is never touched.
+/// Not yet wired to the window.
+namespace quire.app
+
+/// A parsed source as text: `shape` is everything about it, `seen` only what a reader sees
+/// (a formula or a result field is the single unit `\u{1}`).
+pub struct Shown { shape: str = "", seen: str = "" }
+
+fn show_inlines(mut s: Shown, list: Vec<quire.doc.djot.Inline>) {
+    for i in list {
+        match i {
+            .Text(t) => { s.shape.push(t); s.seen.push(t) }
+            .Smart(t) => { s.shape.push("<smart>${t}</>"); s.seen.push(t) }
+            .Softbreak => { s.shape.push(" "); s.seen.push(" ") }
+            .Hardbreak => { s.shape.push("<br>"); s.seen.push("\n") }
+            .Emph(c) => wrap(mut s, "em", c),
+            .Strong(c) => wrap(mut s, "strong", c),
+            .Sup(c) => wrap(mut s, "sup", c),
+            .Sub(c) => wrap(mut s, "sub", c),
+            .Delete(c) => wrap(mut s, "del", c),
+            .Insert(c) => wrap(mut s, "ins", c),
+            .Mark(c) => wrap(mut s, "mark", c),
+            .Code(t) => { s.shape.push("<code>${t}</>"); s.seen.push(t) }
+            .Math { tex, display } => { s.shape.push("<math $display>${tex}</>"); s.seen.push("\u{1}") }
+            .Field(t) => { s.shape.push("<field>${t}</>"); s.seen.push("\u{1}") }
+            .Link { url, email, children, attrs } => {
+                s.shape.push("<a $url $email ${attrs_text(attrs)}>")
+                show_inlines(mut s, children)
+                s.shape.push("</>")
+            }
+            .Image { url, alt } => { s.shape.push("<img $url>"); show_inlines(mut s, alt); s.shape.push("</>") }
+            .Span { attrs, children } => {
+                s.shape.push("<span ${attrs_text(attrs)}>")
+                show_inlines(mut s, children)
+                s.shape.push("</>")
+            }
+            .FootnoteRef(t) => { s.shape.push("<fn>${t}</>"); s.seen.push("\u{1}") }
+        }
+    }
+}
+
+fn wrap(mut s: Shown, tag: str, children: Vec<quire.doc.djot.Inline>) {
+    s.shape.push("<$tag>")
+    show_inlines(mut s, children)
+    s.shape.push("</>")
+}
+
+fn attrs_text(a: quire.doc.djot.Attrs) -> str {
+    let out: str = "${a.color} ${a.size} ${a.font}"
+    for c in a.classes { out.push(" $c") }
+    out
+}
+
+fn show_blocks(mut s: Shown, list: Vec<quire.doc.djot.Block>) {
+    for b in list {
+        match b {
+            .Para { inlines, attrs } => { s.shape.push("<p ${attrs_text(attrs)}>"); show_inlines(mut s, inlines) }
+            .Heading { level, inlines, attrs } => { s.shape.push("<h$level ${attrs_text(attrs)}>"); show_inlines(mut s, inlines) }
+            .Items(l) => {
+                s.shape.push("<list ${l.ordered} ${l.numbering} ${l.style} ${l.start} ${l.tight}>")
+                for it in l.items {
+                    s.shape.push("<li ${it.task ?? false}>")
+                    show_blocks(mut s, it.blocks)
+                }
+            }
+            .Quote(c) => { s.shape.push("<quote>"); show_blocks(mut s, c) }
+            .CodeBlock(t) => { s.shape.push("<pre>${t}"); s.seen.push(t) }
+            .Table { rows, caption } => {
+                s.shape.push("<table>")
+                for r in rows {
+                    s.shape.push("<tr ${r.head}>")
+                    for c in r.cells { s.shape.push("<td ${c.align}>"); show_inlines(mut s, c.inlines) }
+                }
+                s.shape.push("<caption>")
+                show_inlines(mut s, caption)
+            }
+            .Div { attrs, blocks } => { s.shape.push("<div ${attrs_text(attrs)}>"); show_blocks(mut s, blocks) }
+            .Rule => s.shape.push("<hr>"),
+        }
+        s.shape.push("</>")
+        s.seen.push("\n")
+    }
+}
+
+pub fn shown(source: str) -> Shown {
+    let s = Shown {}
+    let blocks = quire.doc.djot.parse(source)
+    show_blocks(mut s, blocks)
+    s
+}
+
+/// Where `long` has `part` that `short` lacks, if that is their only difference.
+fn added_at(short: str, long: str, part: str) -> Option<u64> {
+    if long.len() != short.len() + part.len() { return .None }
+    let d: u64 = 0
+    while d < short.len() && short.byte(d) == long.byte(d) { d += 1 }
+    // `part` may repeat what stands before it, so try from the last possible place back
+    let at = d
+    loop {
+        let same = true
+        for i in 0..part.len() { if long.byte(at + i) != part.byte(i) { same = false } }
+        for i in at..short.len() { if long.byte(i + part.len()) != short.byte(i) { same = false } }
+        if same { return .Some(at) }
+        if at == 0 { return .None }
+        at -= 1
+    }
+}
+
+fn boundary(s: str, i: u64) -> bool { i >= s.len() || (s.byte(i) & 0xc0u8) != 0x80u8 }
+
+/// `(visible offset, source offset)` for every place a character can be typed.
+pub fn caret_places(source: str) -> Vec<(u64, u64)> {
+    let before = shown(source)
+    let out: Vec<(u64, u64)> = []
+    for i in 0..(source.len() + 1) {
+        if !boundary(source, i) { continue }
+        // a probe no document holds, so its place in the result is not ambiguous
+        let after = shown("${source[..i]}\u{e000}${source[i..]}")
+        let .Some(k) = added_at(before.seen, after.seen, "\u{e000}") else { continue }
+        if added_at(before.shape, after.shape, "\u{e000}") is .None { continue }
+        out.push((k, i))
+    }
+    out
+}
+
+/// The source with `text` typed at source offset `at`, or `.None` where that would change
+/// anything but the visible text at that place (typed markup included).
+pub fn type_at(source: str, at: u64, text: str) -> Option<str> {
+    let next: str = "${source[..at]}$text${source[at..]}"
+    let before = shown(source)
+    let after = shown(next)
+    if added_at(before.seen, after.seen, text) is .None { return .None }
+    if added_at(before.shape, after.shape, text) is .None { return .None }
+    .Some(next)
+}
+
+/// The source without the visible character that ends at source offset `end`.
+pub fn delete_before(source: str, end: u64) -> Option<str> {
+    if end == 0 || end > source.len() { return .None }
+    let from = end - 1
+    while from > 0 && !boundary(source, from) { from -= 1 }
+    let next: str = "${source[..from]}${source[end..]}"
+    let before = shown(source)
+    let after = shown(next)
+    let gone: str = "${source[from..end]}"
+    if added_at(after.seen, before.seen, gone) is .None { return .None }
+    if added_at(after.shape, before.shape, gone) is .None { return .None }
+    .Some(next)
+}
