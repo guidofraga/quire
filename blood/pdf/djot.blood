@@ -1,0 +1,215 @@
+/// The Djot tree of a text region drawn with the document's type scale.
+namespace quire.pdf
+
+/// What text needs from the document around it.
+pub struct TextCtx {
+    fonts: Vec<Font>
+    math: math.tex.MathFont
+    /// Region id to the words a reference reads ("Figure 2", "Section 1.1").
+    labels: Map<str, str> = Map.new()
+}
+
+priv fn inlines(c: TextCtx, xs: Vec<quire.doc.djot.Inline>, st: Style, mut out: Vec<Piece>) {
+    for x in xs {
+        match x {
+            .Text(s) => words(c.fonts, st, s, mut out),
+            .Softbreak => words(c.fonts, st, " ", mut out),
+            .Hardbreak => out.push(Piece { brk: true }),
+            .Emph(k) => inlines(c, k, styled(st, "i"), mut out),
+            .Strong(k) => inlines(c, k, styled(st, "b"), mut out),
+            .Sup(k) => inlines(c, k, styled(st, "sup"), mut out),
+            .Sub(k) => inlines(c, k, styled(st, "sub"), mut out),
+            .Delete(k) => inlines(c, k, styled(st, "s"), mut out),
+            .Insert(k) => inlines(c, k, styled(st, "u"), mut out),
+            .Mark(k) => inlines(c, k, styled(st, "m"), mut out),
+            .Code(s) => words(c.fonts, st, s, mut out),
+            .Math { tex, display } => out.push(tex_piece(c, tex, st, display)),
+            .Field(f) => words(c.fonts, styled(st, "field"), f, mut out),
+            .Link { url, children, .. } => {
+                let link = st
+                link.color = LINK
+                if children.is_empty() && url.starts_with("#") {
+                    let tail: str = url[1..].clone()
+                    let id: str = tail.replace("ref:", "")
+                    words(c.fonts, link, c.labels.get(id) ?? "?", mut out)
+                } else {
+                    link.under = true
+                    inlines(c, children, link, mut out)
+                }
+            },
+            .Image { url, .. } => words(c.fonts, styled(st, "field"), "[image $url]", mut out),
+            .Span { attrs, children } => inlines(c, children, with_attrs(st, attrs), mut out),
+            .FootnoteRef(l) => words(c.fonts, styled(st, "sup"), l, mut out),
+        }
+    }
+}
+
+priv fn styled(st: Style, how: str) -> Style {
+    let s = st
+    if how == "i" { s.italic = true }
+    if how == "b" { s.bold = true }
+    if how == "s" { s.strike = true }
+    if how == "u" { s.under = true }
+    if how == "m" { s.mark = true }
+    if how == "field" { s.color = MUTED }
+    if how == "sup" {
+        s.rise += st.size * 0.35
+        s.size = st.size * 0.7
+    }
+    if how == "sub" {
+        s.rise -= st.size * 0.18
+        s.size = st.size * 0.7
+    }
+    s
+}
+
+/// `#rrggbb` or `#rgb`; anything else keeps `or`.
+pub fn color_of(t: str, or: u32) -> u32 {
+    if !t.starts_with("#") || (t.len() != 7 && t.len() != 4) { return or }
+    let v: u32 = 0
+    for i in 1..t.len() {
+        let b = t.byte(i)
+        let n: u32 = if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { return or }
+        v = v * 16 + n
+        if t.len() == 4 { v = v * 16 + n }
+    }
+    v
+}
+
+priv fn with_attrs(st: Style, a: quire.doc.djot.Attrs) -> Style {
+    let s = st
+    s.color = color_of(a.color, st.color)
+    if !a.size.is_empty() {
+        let n: str = a.size.replace("pt", "")
+        let v = try std.num.parse_f64(n)
+        if v is .Ok(pt) && pt > 0.0 && pt < 200.0 { s.size = pt * 4.0 / 3.0 }
+    }
+    s
+}
+
+priv fn align_of(a: quire.doc.djot.Attrs, or: str) -> str {
+    for k in a.classes {
+        if k == "center" { return "center" }
+        if k == "right" { return "right" }
+    }
+    or.clone()
+}
+
+priv fn has_class(a: quire.doc.djot.Attrs, name: str) -> bool {
+    for k in a.classes { if k == name { return true } }
+    false
+}
+
+/// Lay blocks out in a column of `width` starting at `x`. `number` goes before the first
+/// numbered heading.
+pub fn blocks(c: TextCtx, bs: Vec<quire.doc.djot.Block>, st: Style, x: f64, width: f64, align: str, number: str, title: bool, mut fl: Flow) {
+    let n: str = number.clone()
+    for i in 0..bs.len() {
+        if i > 0 { fl.y += st.size * 0.4 }
+        match bs[i] {
+            .Para { inlines: xs, attrs } => {
+                let s = with_attrs(st, attrs)
+                let pieces: Vec<Piece> = []
+                inlines(c, xs, s, mut pieces)
+                flow(mut fl, pieces, x, width, align_of(attrs, align), s.size * 1.3)
+            },
+            .Heading { level, inlines: xs, attrs } => {
+                let s = with_attrs(st, attrs)
+                s.bold = true
+                let is_title = title || has_class(attrs, "title")
+                let scale = if is_title && level == 1 { 1.9048 } else if level == 1 { 1.3333 } else if level == 2 { 1.1429 } else { 1.0 }
+                s.size *= scale
+                if level > 3 { s.italic = true }
+                let pieces: Vec<Piece> = []
+                if !is_title && !n.is_empty() {
+                    words(c.fonts, s, "$n. ", mut pieces)
+                    n = ""
+                }
+                inlines(c, xs, s, mut pieces)
+                flow(mut fl, pieces, x, width, align_of(attrs, align), s.size * 1.2)
+            },
+            .Items(list) => {
+                for k in 0..list.items.len() {
+                    let label: str = if list.items[k].task is .Some(done) { if done { "☒" } else { "☐" } } else if list.ordered {
+                        let ord = ordinal(list.numbering, list.start + k)
+                        if list.style == "()" { "($ord)" } else { "$ord${list.style}" }
+                    } else { "•" }
+                    let indent = st.size * 1.7
+                    let top = fl.y
+                    blocks(c, list.items[k].blocks, st, x + indent, width - indent, align, "", false, mut fl)
+                    shape(c.fonts, face(st), st.size, x + st.size * 0.3, top + st.size * 1.0, label, st.color, mut fl.block.ops)
+                }
+            },
+            .Quote(inner) => {
+                let top = fl.y
+                blocks(c, inner, st, x + st.size, width - st.size, align, "", false, mut fl)
+                fl.block.ops.push(Op.Rect { x, y: top, w: 2.0, h: fl.y - top, color: 0xD9DDE4 })
+            },
+            .CodeBlock(code) => {
+                for line in code.lines() {
+                    let pieces: Vec<Piece> = [word(c.fonts, st, line)]
+                    flow(mut fl, pieces, x + 8.0, width - 8.0, "", st.size * 1.3)
+                }
+            },
+            .Table { rows, caption } => {
+                let cols: u64 = 0
+                for r in rows { cols = std.num.max<u64>(cols, r.cells.len()) }
+                if cols == 0 { continue }
+                let cw = width / cols.to_f64()
+                for r in rows {
+                    let top = fl.y
+                    let bottom = fl.y + st.size * 1.6
+                    for j in 0..r.cells.len() {
+                        let s = st
+                        s.bold = r.head
+                        let pieces: Vec<Piece> = []
+                        inlines(c, r.cells[j].inlines, s, mut pieces)
+                        let cell = Flow { y: top + 3.0 }
+                        flow(mut cell, pieces, x + cw * j.to_f64() + 6.0, cw - 12.0, r.cells[j].align, st.size * 1.3)
+                        put(mut fl.block.ops, cell.block.ops, 0.0, 0.0)
+                        bottom = std.f64.max(bottom, cell.y + 3.0)
+                    }
+                    for j in 0..cols {
+                        fl.block.ops.push(box_path(x + cw * j.to_f64(), top, cw, bottom - top, GRID))
+                    }
+                    fl.y = bottom
+                    fl.block.cuts.push(fl.y)
+                }
+                if !caption.is_empty() {
+                    let pieces: Vec<Piece> = []
+                    inlines(c, caption, st, mut pieces)
+                    flow(mut fl, pieces, x, width, "center", st.size * 1.3)
+                }
+            },
+            .Div { attrs, blocks: inner } => blocks(c, inner, with_attrs(st, attrs), x, width, align_of(attrs, align), n, title || has_class(attrs, "title"), mut fl),
+            .Rule => {
+                fl.block.ops.push(Op.Rect { x, y: fl.y + 3.0, w: width, h: 1.0, color: GRID })
+                fl.y += 7.0
+            },
+        }
+    }
+}
+
+priv fn ordinal(numbering: str, n: u64) -> str {
+    if numbering == "lowerLetter" || numbering == "upperLetter" {
+        let out: str = ""
+        let base: u32 = if numbering == "lowerLetter" { 'a' } else { 'A' }
+        std.text.push_scalar(mut out, base + ((n + 25) % 26).to_u32())
+        return out
+    }
+    "$n"
+}
+
+/// The outline of a rectangle.
+pub fn box_path(x: f64, y: f64, w: f64, h: f64, color: u32) -> Op {
+    let pts: Vec<f64> = [x, y, x + w, y, x + w, y + h, x, y + h]
+    Op.Path { pts: move pts, width: 0.75, color, closed: true }
+}
+
+/// Djot source laid out in a column of `width`.
+pub fn rich(c: TextCtx, src: str, st: Style, width: f64, align: str, number: str) -> Flow {
+    let bs = quire.doc.djot.parse(src)
+    let fl = Flow {}
+    blocks(c, bs, st, 0.0, width, align, number, false, mut fl)
+    fl
+}
