@@ -50,7 +50,8 @@ fn note_save_now(mut s: State) needs { std.sys.Fs } {
             next.was_dirty = true
             s.editing = .Some(move next)
         }
-        if s.message.starts_with("Saved ") { s.message = said.clone() }
+        // saving by itself says nothing
+        s.message = said.clone()
     } else if s.conflict == "" {
         s.saving_as = asking
         s.path_field = field.clone()
