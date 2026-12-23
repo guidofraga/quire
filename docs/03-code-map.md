@@ -77,6 +77,7 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 | | `unit_search.rs` | Fuzzy unit completion while typing after a number or `=`, and what each unit measures. |
 | | `names.rs` | Applies `quire-eval`'s `names.rs` to every stored expression of a document, in the order the worksheet runs them: on open (`2 'T`) and on save (`2*T`). |
 | | `rename.rs` | Renaming a variable everywhere it is used (`rename`): follows which definition each use belongs to, in the order the worksheet runs, and returns the new text of each value. A test renames every variable of the templates and examples and checks that no result changes. |
+| | `review.rs` | Review and sign-off: the mark of what a document says (`content_mark`), which a signature keeps to tell whether it changed since. |
 | | `canonical.rs` | Canonical `document.json` output (`TOP_ORDER` / `REGION_ORDER`): key order and line breaks are fixed, so diffs stay small. |
 | | `assets.rs` | Images, content-addressed (`assets/<sha256:16>.<ext>`), staged in memory until the first save. |
 | | `text.rs` | Djot → HTML for text regions; documents are untrusted, so raw HTML is dropped. Result fields (`{= M}`) are found before Djot reads the text and kept whole (`field_spans`, `prepare`). |
@@ -130,6 +131,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `disk.ts`, `DiskDialogs.tsx`, `warnings.ts` | The file as last seen (stamps), the question when a save finds it changed (keep mine, load theirs, save a copy), the banner for a file changed outside, and the warnings an open or save came with, translated (`warnings.ts` maps the backend's English sentences to `warn.*` messages). |
 | `history.ts`, `VersionHistory.tsx` | File ▸ Version History…: the versions of the open document, what changed since each, naming one, putting one back in one undo step. |
 | `compare.ts`, `Differences.tsx` | What differs between two states of a document: lines added, removed or changed, and results that moved; drawn as a list. |
+| `review.ts`, `ReviewDialog.tsx` | File ▸ Review and Sign-Off…: signatures and revisions (`meta.review`), whether the document changed since each, and the version kept of each revision. The block they print as is `RevisionsBody` in `Region.tsx`. |
 | `notebook.ts` | Notebook state and logic (open, autosave, rename, move, search), the sidebar's selection, where a drop lands (`dropPlace`), undo for moves, path helpers. |
 
 **The page**

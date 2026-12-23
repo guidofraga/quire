@@ -290,6 +290,17 @@ body {
   background: rgba(209, 48, 42, 0.18);
 }
 
+.toolbar button.checks-pill.outdated {
+  background: rgba(209, 48, 42, 0.12);
+  color: #a61f1f;
+}
+
+@media (prefers-color-scheme: dark) {
+  .toolbar button.checks-pill.outdated {
+    color: var(--error-ink);
+  }
+}
+
 .toolbar button.zoom {
   min-width: 52px;
   justify-content: center;
@@ -3456,6 +3467,126 @@ button.insp-stat:hover {
   width: 220px;
 }
 
+/* File ▸ Review and Sign-Off… */
+.settings.review {
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100vh - 100px);
+}
+
+.review-body {
+  overflow-y: auto;
+  padding: 14px 18px;
+}
+
+.review-body h3 {
+  margin: 16px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.review-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.review-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+}
+
+.review-row + .review-row {
+  border-top: 1px solid var(--chrome-border);
+}
+
+.review-role {
+  flex: none;
+  min-width: 78px;
+  font-weight: 600;
+}
+
+.review-who {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.review-who.none,
+.review-row.none,
+.review-when {
+  color: var(--muted);
+}
+
+.review-when {
+  display: block;
+  font-size: 11px;
+}
+
+.review-changed {
+  display: block;
+  color: var(--error-ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.review-issue {
+  display: grid;
+  grid-template-columns: 70px 1fr auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.review-issue .insp-field {
+  margin-bottom: 0;
+}
+
+/* the block they print as (Region.tsx) */
+.revisions table {
+  width: 100%;
+  margin-bottom: 8px;
+  border-collapse: collapse;
+}
+
+/* `table`: over the rules of a sheet's row and column headings, which `.sheet th` also reaches */
+.revisions table th,
+.revisions table td {
+  min-width: 0;
+  width: auto;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-family: inherit;
+  padding: 3px 7px;
+  border: 1px solid #c5cad3;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+.revisions table th {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.revisions table .wide {
+  width: 50%;
+}
+
+.revisions .date {
+  white-space: nowrap;
+}
+
+.revisions table .unsigned {
+  color: #6b7280;
+}
+
+.revisions table .changed {
+  color: #c62828;
+  font-weight: 600;
+}
+
 /* what differs between two states of a document (Differences.tsx) */
 .diff-list {
   margin: 0;
@@ -4045,6 +4176,10 @@ button.diff-row:hover {
   border-color: var(--accent);
   background: var(--accent);
   color: #fff;
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, #000);
 }
 
 .btn:disabled {

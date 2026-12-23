@@ -34,7 +34,7 @@ use quire_ast::Expr;
 use quire_doc::{Document, Region};
 use serde_json::Value as Json;
 
-use crate::{RegionView, Report, Result, ResultDisplay, ServiceError, localized, verdict_of};
+use crate::{RegionView, Report, Result, ResultDisplay, ServiceError, localized, review, verdict_of};
 use djot::TextCtx;
 use layout::{Flow, Item};
 use omml::{FAIL_COLOR, MathStyle, NEAR_COLOR, PASS_COLOR, Shown};
@@ -438,6 +438,17 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("en", "someFailing") => "{f} of {n} failing",
             ("en", "table") => "Table",
             ("en", "row") => "row {n}",
+            ("en", "revisionsTitle") => "Revisions and Signatures",
+            ("en", "rev") => "Rev.",
+            ("en", "date") => "Date",
+            ("en", "description") => "Description",
+            ("en", "by") => "By",
+            ("en", "noRevisions") => "No revisions yet.",
+            ("en", "prepared") => "Prepared",
+            ("en", "checked") => "Checked",
+            ("en", "approved") => "Approved",
+            ("en", "unsigned") => "Not signed",
+            ("en", "changedSince") => "Changed since signed",
             ("pt", "contentsTitle") => "Sumário",
             ("pt", "noChecks") => "Nenhuma verificação ainda: escreva uma comparação, como σ ≤ f.y.",
             ("pt", "nothingToList") => "Nada para listar ainda.",
@@ -447,6 +458,17 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("pt", "someFailing") => "{f} de {n} não passam",
             ("pt", "table") => "Tabela",
             ("pt", "row") => "linha {n}",
+            ("pt", "revisionsTitle") => "Revisões e assinaturas",
+            ("pt", "rev") => "Rev.",
+            ("pt", "date") => "Data",
+            ("pt", "description") => "Descrição",
+            ("pt", "by") => "Por",
+            ("pt", "noRevisions") => "Nenhuma revisão ainda.",
+            ("pt", "prepared") => "Elaborado",
+            ("pt", "checked") => "Verificado",
+            ("pt", "approved") => "Aprovado",
+            ("pt", "unsigned") => "Não assinado",
+            ("pt", "changedSince") => "Alterado desde a assinatura",
             ("es", "contentsTitle") => "Contenido",
             ("es", "noChecks") => "Aún no hay comprobaciones: escribe una comparación, como σ ≤ f.y.",
             ("es", "nothingToList") => "Aún no hay nada que listar.",
@@ -456,10 +478,56 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("es", "someFailing") => "{f} de {n} no cumplen",
             ("es", "table") => "Tabla",
             ("es", "row") => "fila {n}",
+            ("es", "revisionsTitle") => "Revisiones y firmas",
+            ("es", "rev") => "Rev.",
+            ("es", "date") => "Fecha",
+            ("es", "description") => "Descripción",
+            ("es", "by") => "Por",
+            ("es", "noRevisions") => "Aún no hay revisiones.",
+            ("es", "prepared") => "Elaborado",
+            ("es", "checked") => "Revisado",
+            ("es", "approved") => "Aprobado",
+            ("es", "unsigned") => "Sin firmar",
+            ("es", "changedSince") => "Modificado desde la firma",
             _ => return None,
         })
     };
     pick(lang).or_else(|| pick(base)).or_else(|| pick("en")).unwrap_or("")
+}
+
+/// `2026-12-22` as the document's language writes it, the same as `writtenDate` in `labels.ts`.
+fn written_date(iso: &str, lang: Option<&str>) -> String {
+    let base = lang.unwrap_or("en").split('-').next().unwrap_or("en");
+    match iso.split('-').collect::<Vec<_>>()[..] {
+        [y, m, d] if matches!(base, "pt" | "es") => format!("{d}/{m}/{y}"),
+        _ => iso.to_string(),
+    }
+}
+
+/// A plain table with thin rules; `shares` are the columns' parts of `width` (px).
+fn ruled_table(rows: &[Vec<String>], shares: &[f64], ind: i64, width: f64) -> Block {
+    let widths: Vec<i64> = shares.iter().map(|s| twips(width * s)).collect();
+    let borders: String = ["top", "left", "bottom", "right", "insideH", "insideV"]
+        .iter()
+        .map(|side| border_xml(side, &Border { size: 4, color: "C5CAD3".into(), space: 0 }, "single"))
+        .collect();
+    let grid: String = widths.iter().map(|w| format!("<w:gridCol w:w=\"{w}\"/>")).collect();
+    let mut body = String::new();
+    for row in rows {
+        body.push_str("<w:tr><w:trPr><w:cantSplit/></w:trPr>");
+        for (runs, w) in row.iter().zip(&widths) {
+            let p = PPr { before: Some(20), after: Some(20), ..PPr::default() };
+            body.push_str(&format!(
+                "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/></w:tcPr>{}</w:tc>",
+                Block::Para(p, runs.clone()).xml()
+            ));
+        }
+        body.push_str("</w:tr>");
+    }
+    Block::Raw(format!(
+        "<w:tbl><w:tblPr><w:tblW w:w=\"{}\" w:type=\"dxa\"/><w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid>{grid}</w:tblGrid>{body}</w:tbl>",
+        widths.iter().sum::<i64>()
+    ))
 }
 
 /// [`doc_word`] with its `{n}` and `{f}` filled in.
@@ -610,6 +678,8 @@ pub(crate) struct Writer<'a> {
     /// `styles.typography` 2: the typeset defaults and heading scale (02-file-format.md §3).
     pub(crate) typeset: bool,
     group_digits: bool,
+    /// What the document says now, for signatures made before it changed (`review.rs`).
+    mark: Option<String>,
     headings_numbered: bool,
     patterns: [String; 3],
     numbers: HashMap<String, Num>,
@@ -1430,7 +1500,10 @@ impl<'a> Writer<'a> {
             .extra
             .get("title")
             .and_then(Json::as_str)
-            .unwrap_or(doc_word(self.lang.as_deref(), "contentsTitle"))
+            .unwrap_or(doc_word(
+                self.lang.as_deref(),
+                if of == "revisions" { "revisionsTitle" } else { "contentsTitle" },
+            ))
             .to_string();
         let width = room.min(640.0);
         let tab = twips(width) + ind;
@@ -1438,6 +1511,10 @@ impl<'a> Writer<'a> {
             PPr { style: Some("TOCHeading".into()), ind_left: ind, keep_next: true, ..PPr::default() },
             RPr::default().text(&title),
         )];
+        if of == "revisions" {
+            out.extend(self.revisions_block(ind, width));
+            return out;
+        }
         if of == "checks" {
             out.extend(self.checks_list(ind, tab));
             return out;
@@ -1536,6 +1613,50 @@ impl<'a> Writer<'a> {
         let on =
             self.doc.settings.extra.get("checks").and_then(|c| c.get("utilisation")).and_then(Json::as_bool);
         if on == Some(true) { v.utilisation } else { None }
+    }
+
+    /// Insert ▸ Revisions and Signatures: `meta.review` as two tables, the revisions and who
+    /// signed. A signature of a document changed since says so, as on the page.
+    fn revisions_block(&self, ind: i64, width: f64) -> Vec<Block> {
+        let lang = self.lang.as_deref();
+        let word = |key: &str| doc_word(lang, key);
+        let none = Json::Null;
+        let review = self.doc.meta.get("review").unwrap_or(&none);
+        let plain = RPr::default();
+        let bold = RPr { bold: true, ..RPr::default() };
+        let quiet = RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() };
+        let mut rows = vec![["rev", "date", "description", "by"].map(|k| bold.text(word(k))).to_vec()];
+        for r in review::revisions(review) {
+            rows.push(vec![
+                plain.text(review::said(r, "rev")),
+                plain.text(&written_date(review::said(r, "date"), lang)),
+                plain.text(review::said(r, "description")),
+                plain.text(review::said(r, "by")),
+            ]);
+        }
+        let mut out = if rows.len() == 1 {
+            vec![Block::Para(PPr { ind_left: ind, ..PPr::default() }, quiet.text(word("noRevisions")))]
+        } else {
+            vec![ruled_table(&rows, &[0.1, 0.18, 0.47, 0.25], ind, width)]
+        };
+        // two tables in a row would be read as one
+        out.push(Block::Para(PPr { after: Some(60), ..PPr::default() }, String::new()));
+        let signed = review::ROLES.map(|role| {
+            let mut row = vec![bold.text(word(role))];
+            if let Some(s) = review::signature(review, role) {
+                let mark = review::said(s, "mark");
+                let changed = !mark.is_empty() && self.mark.as_deref().is_some_and(|now| now != mark);
+                let fail = RPr { bold: true, color: Some(FAIL_COLOR.into()), ..RPr::default() };
+                row.push(plain.text(review::said(s, "name")));
+                row.push(plain.text(&written_date(review::said(s, "date"), lang)));
+                row.push(if changed { fail.text(word("changedSince")) } else { String::new() });
+            } else {
+                row.extend([quiet.text(word("unsigned")), String::new(), String::new()]);
+            }
+            row
+        });
+        out.push(ruled_table(&signed, &[0.18, 0.32, 0.18, 0.32], ind, width));
+        out
     }
 
     /// Insert ▸ Summary of Checks: every check with ✓ or ✗, as written now.
@@ -2081,6 +2202,7 @@ pub(crate) fn write(
         })),
         typeset,
         group_digits,
+        mark: review::content_mark(doc_json).ok(),
         headings_numbered: numbering.and_then(|n| n.get("headings")).and_then(Json::as_str) != Some(""),
         patterns: [pattern("figures", "figure"), pattern("tables", "table"), pattern("sections", "section")],
         numbers: HashMap::new(),

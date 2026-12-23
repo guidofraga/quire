@@ -55,6 +55,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("save_as", "Save As…"),
     ("save_template", "Save as Template…"),
     ("version_history", "Version History…"),
+    ("review", "Review and Sign-Off…"),
     ("export_pdf", "Export as PDF…"),
     ("export_docx", "Export as Word…"),
     ("share_link", "Share Link…"),
@@ -93,6 +94,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("insert_figures", "List of Figures"),
     ("insert_tables", "List of Tables"),
     ("insert_checks", "Summary of Checks"),
+    ("insert_revisions", "Revisions and Signatures"),
     ("insert_ref", "Cross-Reference…"),
     ("insert_result_field", "Result of a Variable…"),
     // Format

@@ -2091,7 +2091,7 @@ export function distributeRegions(ids: string[], axis: "x" | "y") {
 // Inserting structure
 // ---------------------------------------------------------------------------
 
-export type ContentsKind = "headings" | "figures" | "tables" | "checks";
+export type ContentsKind = "headings" | "figures" | "tables" | "checks" | "revisions";
 
 export function insertContents(of: ContentsKind) {
   commitEditing();
@@ -2102,10 +2102,12 @@ export function insertContents(of: ContentsKind) {
     figures: "List of Figures",
     tables: "List of Tables",
     checks: "Summary of Checks",
+    // left out: the page prints it in the document's language
+    revisions: undefined,
   }[of];
   const id = newId();
   mutate((d) => {
-    d.regions.push({ id, kind: "toc", at: [x, y], of, title });
+    d.regions.push({ id, kind: "toc", at: [x, y], of, ...(title ? { title } : {}) });
   });
   regroup([id]);
 }

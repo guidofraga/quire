@@ -42,6 +42,8 @@ pub enum Reason {
     Restore,
     /// The document as it was before a lot of it was deleted.
     Delete,
+    /// A revision of the document was issued (`review.rs`).
+    Revision,
 }
 
 /// `version.json`.

@@ -52,6 +52,7 @@
         .area-header,
         .disclosure,
         .contents-empty,
+        .revisions .unsigned,
         .choice-field.empty .choice-value,
         .checks-note,
         .hf-hint,
@@ -144,6 +145,7 @@
     .dark-page
       :is(
         .check-badge.fail,
+        .revisions .changed,
         .checks-utilisation.over,
         .math-line.check-fail .res .str,
         .sheet td.check-fail,

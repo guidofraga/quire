@@ -286,7 +286,7 @@ export interface Region {
   disabled?: boolean;
   locked?: boolean;
   collapsed?: boolean;
-  of?: "headings" | "figures" | "tables" | "checks";
+  of?: "headings" | "figures" | "tables" | "checks" | "revisions";
   title?: Localized;
   name?: string;
   expr?: string;
@@ -385,6 +385,27 @@ export interface DocSettings {
   [key: string]: unknown;
 }
 
+export type Role = "prepared" | "checked" | "approved";
+
+/** Who signed, when (`2026-12-22`), and the mark of what the document said then (review.ts). */
+export interface Signature {
+  name: string;
+  date: string;
+  mark?: string;
+}
+
+export interface Revision {
+  rev: string;
+  date: string;
+  description?: string;
+  by?: string;
+  mark?: string;
+}
+
+export interface Review extends Partial<Record<Role, Signature>> {
+  revisions?: Revision[];
+}
+
 export interface Doc {
   format: string;
   meta?: {
@@ -397,6 +418,7 @@ export interface Doc {
     lang?: string;
     source?: Record<string, unknown>;
     templateDescription?: string;
+    review?: Review;
     [key: string]: unknown;
   };
   settings?: DocSettings;

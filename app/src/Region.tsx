@@ -21,7 +21,8 @@ import {
   utilisationLevel,
   utilisationText,
 } from "./checks";
-import { captionLabel, continuedLabel, defaultLabel, docWord, labelKey, labelPattern } from "./labels";
+import { captionLabel, continuedLabel, defaultLabel, docWord, labelKey, labelPattern, writtenDate } from "./labels";
+import { changedSince, revisionsOf, ROLES, signatureOf } from "./review";
 import { openPopover } from "./Popover";
 import { Field } from "./controls";
 import { Text as InspText } from "./Inspector";
@@ -859,6 +860,67 @@ function CheckRow(props: { c: Check; start: number }) {
   );
 }
 
+/** Insert ▸ Revisions and Signatures: the document's revisions, and who signed it (review.ts). */
+function RevisionsBody(props: { p: Placed }) {
+  const revisions = () => revisionsOf(state.doc);
+  return (
+    <div class="contents revisions" style={{ width: `${Math.min(availableWidth(props.p.x), 640)}px` }}>
+      <div class="contents-title">{String(props.p.region.title ?? docWord("revisionsTitle"))}</div>
+      <Show when={revisions().length} fallback={<div class="contents-empty">{docWord("noRevisions")}</div>}>
+        <table>
+          <thead>
+            <tr>
+              <th>{docWord("rev")}</th>
+              <th>{docWord("date")}</th>
+              <th class="wide">{docWord("description")}</th>
+              <th>{docWord("by")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <For each={revisions()}>
+              {(r) => (
+                <tr>
+                  <td>{r.rev}</td>
+                  <td class="date">{writtenDate(r.date)}</td>
+                  <td>{r.description}</td>
+                  <td>{r.by}</td>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+      </Show>
+      <table>
+        <tbody>
+          <For each={ROLES}>
+            {(role) => (
+              <tr>
+                <th scope="row">{docWord(role)}</th>
+                <Show
+                  when={signatureOf(state.doc, role)}
+                  fallback={
+                    <td class="wide unsigned" colSpan={3}>
+                      {docWord("unsigned")}
+                    </td>
+                  }
+                >
+                  {(s) => (
+                    <>
+                      <td class="wide">{s().name}</td>
+                      <td class="date">{writtenDate(s().date)}</td>
+                      <td class="changed">{changedSince(role) ? docWord("changedSince") : ""}</td>
+                    </>
+                  )}
+                </Show>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 interface ContentsEntry {
   id: string;
   number: string;
@@ -1520,6 +1582,9 @@ export function RegionBox(props: RegionProps) {
         </Match>
         <Match when={r().kind === "toc" && r().of === "checks"}>
           <ChecksBody p={placed()} />
+        </Match>
+        <Match when={r().kind === "toc" && r().of === "revisions"}>
+          <RevisionsBody p={placed()} />
         </Match>
         <Match when={r().kind === "toc"}>
           <ContentsBody p={placed()} />
