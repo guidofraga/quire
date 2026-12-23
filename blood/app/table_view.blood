@@ -114,6 +114,23 @@ fn tv_columns(s: State, id: str) -> (Vec<f64>, Vec<str>, str) {
     (widths, aligns, caption)
 }
 
+/// `Table 3 –`: the document's numbering of its captioned tables, in reading order.
+fn tv_label(s: State, id: str) -> str {
+    let n: u64 = 0
+    for item in s.items {
+        if item.kind != "table" { continue }
+        let (_, _, caption) = tv_columns(s, item.id)
+        if caption != "" { n += 1 }
+        if item.id == id { break }
+    }
+    let pattern = "Table {n} –"
+    if s.doc.json.get_view("styles") is .Some(styles) && styles.get_view("numbering") is .Some(numbering) {
+        let own = member_str(numbering.clone(), "tables")
+        if own != "" { pattern = own }
+    }
+    pattern.replace("{n}", "$n")
+}
+
 pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let (widths, aligns, caption) = tv_columns(s, item.id)
     let doc_font = tv_document_font(s)
@@ -123,7 +140,7 @@ pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     if caption != "" {
         let size = px(s, if doc_font { 12.0 } else { 10.667 })
         v.col("caption", ui.Box { w: .Fixed(px(s, item.w + 1.0)), h: .Fixed(px(s, if doc_font { 23.6 } else { 20.0 })), align: .Center, pad: tv_inset(0.0, px(s, if doc_font { 3.0 } else { 4.0 }), 0.0) }) { mut v =>
-            text_in(mut v, "t", caption, size, if doc_font { TEXT_FACE } else { SANS_FACE }, page_ink())
+            text_in(mut v, "t", "${tv_label(s, item.id)} $caption", size, if doc_font { TEXT_FACE } else { SANS_FACE }, page_ink())
         }
     }
     let ring = v.style(ui.Style {
