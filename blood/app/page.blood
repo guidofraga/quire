@@ -60,7 +60,7 @@ fn trace(s: State, mut v: ui.View<Msg>) {
         break
     }
     let .Some(e) = quire.ast.parse_lenient(name) else { return }
-    let m = quire.app.math_view.measure_named(e, px(s, s.math_size.to_f64()), names_of(item))
+    let m = quire.app.math_view.measure_named(e, px(s, item.size.to_f64()), names_of(item))
     let mark = v.style(ui.Style { bg: .Some(rgba(0xeab308, 0.28)), radius: 2.0 })
     v.col("trace", ui.Box { w: .Hug, pad: inset(px(s, s.geom.left + item.x + 3.0), px(s, item.page_y + 2.0)) }) { mut v =>
         v.rect("mark", ui.Box { w: .Fixed(m.0 + px(s, 3.0)), h: .Fixed(px(s, 18.0)), style: mark })
@@ -241,7 +241,7 @@ fn result_color(result: Option<quire.ast.Expr>) -> ui.Color {
 
 /// A math line: the expression, its result when shown, and the error under it.
 fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
-    let size = px(s, s.math_size.to_f64())
+    let size = px(s, item.size.to_f64())
     let (asc, _) = baseline_of(item, size)
     v.row("line", ui.Box { w: .Hug, gap: px(s, 14.0) }) { mut v =>
         let column: ui.Sizing = if item.note_col > 0.0 { ui.Sizing.Fixed { pt: px(s, item.note_col) } } else { ui.Sizing.Hug }
@@ -348,7 +348,7 @@ fn contents_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 if mark != "" { line_text(mut v, "m", mark, px(s, 13.0), 2, if mark == "✗" { error_ink() } else { ok_ink() }) }
                 if item.rows[r].len() > 2 && s.item_index(item.rows[r][2]) is .Some(at) {
                     let line = s.items[at]
-                    if line.input is .Some(e) { quire.app.math_view.draw_named(mut v, "f", e, px(s, s.math_size.to_f64()), page_ink(), names_of(line)) }
+                    if line.input is .Some(e) { quire.app.math_view.draw_named(mut v, "f", e, px(s, item.size.to_f64()), page_ink(), names_of(line)) }
                     else { line_text(mut v, "f", line.source, px(s, 13.0), 0, page_ink()) }
                 }
                 line_text(mut v, "t", text, px(s, 12.0), 0, page_muted())
