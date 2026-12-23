@@ -612,6 +612,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             refocus(mut cmds)
         }
         .PageClick { x, y } => {
+            // the line waiting to be typed does not count as content of its page
+            s.commit()
             s.group = []
             // an added page goes when the insertion point leaves it
             if s.pages_wanted > 0 && s.kept_pages(.Some(s.from_flow(y))) != s.pages_wanted {
