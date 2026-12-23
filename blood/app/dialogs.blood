@@ -117,7 +117,7 @@ fn dlg_icon(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, size: f32, name: str, i
 fn dlg_hit(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, h: f32, hover: ui.Color, radius: f32, move msg: Msg) {
     let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(hover), radius, pad: ui.Insets.zero() })
     let g5 = dlg_at_open(mut v, "b", i, x, y, w, h)
-        v.button_box("b", "", .Fixed(w), .Fixed(h), style, msg.clone())
+        v.button_box("b", "", .Fixed(w), .Fixed(h), style, move msg)
     dlg_close(mut v, move g5)
 }
 
@@ -142,7 +142,7 @@ fn dlg_card(mut v: ui.View<Msg>, k: Ink, dark: bool, x: f32, y: f32, w: f32, h: 
 fn dlg_f(n: u64) -> f32 { n.to_u32().to_f32() }
 
 /// A translucent step over the chrome as the original shows it (it blends in sRGB), made solid.
-fn dlg_tint(dark: bool, strong: bool) -> ui.Color {
+priv fn dlg_tint(dark: bool, strong: bool) -> ui.Color {
     if dark { if strong { rgb(0x46474a) } else { rgb(0x39393d) } }
     else if strong { rgb(0xdddee0) } else { rgb(0xe7e8ea) }
 }
@@ -318,6 +318,8 @@ pub fn welcome_view(s: State, mut v: ui.View<Msg>) {
     let y0 = top - 114.5
     let left = x0 + 29.0
     let right = x0 + 394.0
+    // a dialog opened from here stands over the blank page, and closing it comes back
+    if s.dlg.open != "" { return }
     let g10 = dlg_veil_open(mut v, 0.22)
         dlg_card(mut v, k, s.dark, x0, top, 760.0, h, 12.0)
         dlg_logo(mut v, left, y0 + 139.5)
