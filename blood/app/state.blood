@@ -1414,14 +1414,23 @@ pub fn State.refresh(mut s: State) {
     // what follows and change the page count: settle, in a bounded number of passes
     for _ in 0..4 {
         let changed = false
+        // references and contents name the pages of the breaks as they are now
         for i in 0..s.items.len() {
-            if s.items[i].kind != "text" || !s.items[i].source.contains("{") { continue }
-            let words = s.field_context((s.items[i].page_y / (s.geom.h + SHEET_GAP)).to_u64())
-            let _ = s.text.fields.insert(s.items[i].id.clone(), move words)
-            let size = quire.app.text_view.measure(s.items[i].id, s.items[i].w, s.text)
-            if std.f64.abs(size.1 - s.items[i].h) > 0.5 {
-                s.items[i].h = size.1
-                s.items[i].cuts = quire.app.text_view.line_cuts(s.items[i].id, s.items[i].w, s.text)
+            let id: str = s.items[i].id.clone()
+            s.text.set_page(id, (s.items[i].page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1)
+        }
+        for i in 0..s.items.len() {
+            let toc = s.items[i].kind == "toc"
+            if !toc && (s.items[i].kind != "text" || !s.items[i].source.contains("{")) { continue }
+            if !toc {
+                let words = s.field_context((s.items[i].page_y / (s.geom.h + SHEET_GAP)).to_u64())
+                let _ = s.text.fields.insert(s.items[i].id.clone(), move words)
+            }
+            let tall = if toc { quire.app.summary_view.measure(s.items[i].id, s.items[i].w, s.text) }
+                else { quire.app.text_view.measure(s.items[i].id, s.items[i].w, s.text).1 }
+            if std.f64.abs(tall - s.items[i].h) > 0.5 {
+                s.items[i].h = tall
+                if !toc { s.items[i].cuts = quire.app.text_view.line_cuts(s.items[i].id, s.items[i].w, s.text) }
                 changed = true
             }
         }

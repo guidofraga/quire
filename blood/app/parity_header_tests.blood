@@ -199,3 +199,18 @@ test "fields: an unknown name is an error whose message is its tooltip" {
     assert sheet.hits[0].href.starts_with(quire.app.text_view.TIP)
     assert sheet.hits[0].href.contains("Mx")
 }
+
+test "fields: page numbers in references, contents and bookmarks are those of the final breaks" {
+    let title = "a very long title of the report ".repeat(6)
+    let text = "{\"format\":\"quire/1\",\"meta\":{\"title\":\"$title\"},\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"ref\",\"kind\":\"text\",\"at\":[0,0],\"text\":\"See [](#ref:h){.page}.\"},{\"id\":\"toc\",\"kind\":\"toc\",\"at\":[0,60],\"of\":\"headings\"},{\"id\":\"h\",\"kind\":\"text\",\"at\":[0,880],\"width\":120,\"text\":\"# Results\\n\\n{title}\"}]}"
+    let d = parse_document(text) ?? empty_document()
+    let layout = quire.pdf.layout_of(d)?
+    assert layout.pages == 2
+    assert layout.said.contains("h: 2")
+    assert layout.said.contains("h: page 2")
+    assert layout.outline[0].page == 1
+    let s = State.new()
+    s.show_document(d, "")
+    assert s.pages == 2
+    for t in s.text.targets { if t.id == "h" { assert t.page == 2 } }
+}
