@@ -999,7 +999,8 @@ pub fn find_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {
 }
 
 /// A folder given to open: its notebook in the sidebar, with the first note.
-pub fn open_folder(mut s: State, path: str) -> bool needs { std.sys.Fs } {
+pub fn open_folder(mut s: State, asked: str) -> bool needs { std.sys.Fs } {
+    let path = if asked.len() > 1 && asked.ends_with("/") { asked[0..asked.len() - 1].clone() } else { asked.clone() }
     if std.sys.Fs.exists("$path/document.json") ?? true { return false }
     s.message = ""
     open_book(mut s, path)
