@@ -98,6 +98,7 @@ mod tests {
 
     #[test]
     fn a_mark_is_the_same_once_saved_and_opened_again() -> Test {
+        let _guard = crate::assets::test_guard();
         let mark = content_mark(&doc())?;
         assert_eq!(content_mark(&open_json(&crate::store_json(&doc())?)?)?, mark);
         assert_eq!(content_mark(&crate::open_bytes(&save_bytes(&doc())?)?)?, mark);
@@ -106,6 +107,7 @@ mod tests {
 
     #[test]
     fn every_template_keeps_its_mark_through_a_file() -> Test {
+        let _guard = crate::assets::test_guard();
         for t in crate::templates::list(std::path::Path::new("")) {
             let doc = crate::templates::document(std::path::Path::new(""), &t.id)?.doc;
             assert_eq!(

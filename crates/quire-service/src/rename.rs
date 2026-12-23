@@ -753,6 +753,7 @@ mod tests {
     /// the examples, one by one.
     #[test]
     fn no_example_changes_its_results() -> TestResult {
+        let _guard = crate::assets::test_guard();
         let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut paths = Vec::new();
         for folder in ["templates", "tests/fixtures", "../quire-cli/tests/fixtures", "../../docs/examples"] {

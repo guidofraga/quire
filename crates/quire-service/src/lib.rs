@@ -2282,6 +2282,7 @@ mod rpm_tests {
     #[test]
     fn opening_an_old_document_that_uses_rpm_says_so_once()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let _guard = crate::assets::test_guard();
         let dir = std::env::temp_dir().join(format!("quire-rpm-{}", std::process::id()));
         let old = dir.join("old.quire");
         std::fs::create_dir_all(&old)?;
@@ -2309,6 +2310,7 @@ mod tests {
 
     #[test]
     fn a_garbage_sm_file_is_an_error_not_a_panic() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let _guard = crate::assets::test_guard();
         let path = std::env::temp_dir().join(format!("quire-garbage-{}.SM", std::process::id()));
         std::fs::write(&path, "not an SMath worksheet")?;
         let opened = open(&path);
@@ -2928,6 +2930,7 @@ mod tests {
     #[test]
     fn counts_written_with_a_point_open_and_save_as_written()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let _guard = crate::assets::test_guard();
         let (_, rep) = open_odd("lenient-decimals.quire")?;
         assert_eq!((shown(&rep, "a"), shown(&rep, "c")), (Some("0.67"), Some("0.333")));
         assert_eq!((rep.error_count, rep.warnings.len()), (0, 0));
@@ -2937,6 +2940,7 @@ mod tests {
     #[test]
     fn a_position_with_a_third_number_opens_and_saves_as_written()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let _guard = crate::assets::test_guard();
         let (_, rep) = open_odd("lenient-at.quire")?;
         assert_eq!(shown(&rep, "b"), Some("8 'm"));
         assert_eq!((rep.error_count, rep.warnings.len()), (0, 0));
@@ -2946,6 +2950,7 @@ mod tests {
     #[test]
     fn regions_of_an_unknown_shape_are_placeholders_kept_as_written()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let _guard = crate::assets::test_guard();
         let (doc, rep) = open_odd("lenient-unreadable.quire")?;
         let kinds: Vec<_> = doc["regions"]
             .as_array()
