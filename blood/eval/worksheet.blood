@@ -686,7 +686,11 @@ priv fn ws_step_choice(mut w: Worksheet, mut st: WsState, r: MathInput, c: Choic
                         ws_explicit_units(e, mut units)
                     } catch { quire.ast.ParseError { .. } => {} }
                 }
-                out.units = ws_once(units)
+                let adjacent: Vec<str> = []
+                for u in units {
+                    if adjacent.len() == 0 || adjacent[adjacent.len() - 1] != u { adjacent.push(u.clone()) }
+                }
+                out.units = adjacent
                 ws_bind_value(mut w, name, v)
                 out.value = .Some(v.clone())
                 out.defines = .Some(name.clone())
@@ -934,6 +938,55 @@ pub fn Worksheet.run(mut w: Worksheet, inputs: Vec<MathInput>) -> Vec<Outcome> {
     ws_explain_undefined(w, parsed, mut out)
     if w.settings.working_units { ws_show_in_working_units(w, inputs, parsed, mut out) }
     if st.captured.len() > 0 { ws_substitute_values(w, st, inputs, parsed, mut out) }
+    out
+}
+
+/// The custom and built-in units of the worksheet.
+pub fn Worksheet.units(w: Worksheet) -> quire.units.Registry { w.env.units.clone() }
+
+/// What is defined where line `here` sits: the `≡` definitions, then the lines above it worked out
+/// in order, as `run` does. `w` is left as it was.
+pub fn Worksheet.scope_at(w: Worksheet, inputs: Vec<MathInput>, here: u64) -> Env {
+    let local = Worksheet { settings: w.settings, env: w.env.clone() }
+    let st = WsState {}
+    let parsed: Vec<WsLine> = []
+    let out: Vec<Outcome> = []
+    for r in inputs {
+        if r.solve is .Some(part) && part is .Given(_) {
+            parsed.push(ws_parse(quire.eval.solveblock.constraint_text(r.expr)))
+        } else {
+            parsed.push(ws_parse(r.expr))
+        }
+        out.push(Outcome { id: r.id.clone() })
+    }
+    for i in 0..inputs.len() {
+        if inputs[i].solve.is_none() && inputs[i].source is .Math && ws_is_global(parsed[i]) && parsed[i] is .Good(e) {
+            let _ = ws_step(mut local, mut st, inputs[i], e)
+        }
+    }
+    let end = if here < inputs.len() { here } else { inputs.len() }
+    for i in 0..end {
+        if inputs[i].solve is .Some(part) {
+            if part is .Find(block) { ws_step_find(mut local, inputs, parsed, i, block, mut out) }
+            continue
+        }
+        match inputs[i].source {
+            .Table(t) => { let _ = ws_step_table(mut local, mut st, inputs[i], t) }
+            .Choice(c) => { let _ = ws_step_choice(mut local, mut st, inputs[i], c) }
+            .Plot(_) => {}
+            .Math => if !ws_is_global(parsed[i]) && parsed[i] is .Good(e) { let _ = ws_step(mut local, mut st, inputs[i], e) },
+        }
+    }
+    local.env.clone()
+}
+
+/// Every name the environment defines now, sorted (functions as `f#2`).
+pub fn Env.names(env: Env) -> Vec<str> {
+    let out: Vec<str> = []
+    for binding in env.index.keys_view() {
+        if env.get(binding).is_some() { out.push("$binding") }
+    }
+    out.sort()
     out
 }
 

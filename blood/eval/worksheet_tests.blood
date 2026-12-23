@@ -265,6 +265,7 @@ test "plots sample functions and data in working units" {
     let out = w.run(inputs)
     assert out[3].error.is_none()
     assert out[3].plot is .Some(p) && p.x_unit == "m" && p.y_unit == "kN*m" && p.series[0].xs.len() == quire.eval.plot.SAMPLES + 1
+    assert out[3].plot is .Some(mid) && (mid.series[0].xs[quire.eval.plot.SAMPLES / 2] - 3.0).abs() < 1e-9 && (mid.series[0].ys[quire.eval.plot.SAMPLES / 2] - 45.0).abs() < 1e-9
 }
 
 test "a variable wins after a number too" {
@@ -503,4 +504,38 @@ priv fn expect_marked_text(lines: Vec<str>, want: Vec<str>) {
     let got = wt_join(wt_run(lines, DisplaySettings { marked_units: true }))
     let expected = wt_joined(want)
     assert got == expected
+}
+
+test "plots of data, a wrong axis unit and an undefined function" {
+    let inputs: Vec<MathInput> = [
+        MathInput { id: "q", expr: "q := 10 kN/m" },
+        MathInput { id: "L", expr: "L := 6 m" },
+        MathInput { id: "M", expr: "M(x) := q*x*(L - x)/2" },
+        MathInput { id: "v", expr: "v := [1; 4; 9]" },
+        MathInput { id: "d", source: .Plot(quire.eval.plot.PlotInput { series: [quire.eval.plot.SeriesInput { y: "v" }] }) },
+        MathInput { id: "bad", source: .Plot(quire.eval.plot.PlotInput { y_unit: .Some("MPa"), series: [quire.eval.plot.SeriesInput { y: "M(x)", range: .Some("0 m..L") }] }) },
+        MathInput { id: "u", source: .Plot(quire.eval.plot.PlotInput { series: [quire.eval.plot.SeriesInput { y: "zz(x)", range: .Some("0..1") }] }) },
+    ]
+    let w = Worksheet.new(DisplaySettings { working_units: true })
+    let out = w.run(inputs)
+    assert out[4].plot is .Some(d) && d.series[0].xs.len() == 3 && d.series[0].xs[2] == 3.0 && d.series[0].ys[1] == 4.0 && d.series[0].ys[2] == 9.0
+    assert out[5].error is .Some(e) && std.text.ends_with(e, "but the axis is in MPa")
+    assert out[6].error.is_some()
+}
+
+test "substituted scalars are shown with their units, in SI documents too" {
+    let working = wt_substituted(["A := 20 mm", "B := 20 mm", "> C := A*B"], DisplaySettings { working_units: true })
+    assert wt_text(working[2]) == "400 'mm^2"
+    let si = wt_substituted(["A := 20 mm", "B := 20 mm", "> C := A*B"], DisplaySettings {})
+    assert si[2].substituted is .Some(e) && quire.ast.print(e) == "(20 'mm)*(20 'mm)"
+    assert wt_text(si[2]) == "0.0004 'm^2"
+}
+
+test "the smaller assertions of the Rust tests" {
+    let marked = wt_run(["M := 40 'N", "z := M/W"], DisplaySettings { marked_units: true })
+    assert marked[1].names_read_as_units.len() == 0
+    let si = wt_run(["q := 12 kN/m", "q*(6 m)^2/8"], DisplaySettings {})
+    assert wt_text(si[1]) == "54000 'J"
+    let cmp = wt_run(["F := 900 'kgf", "F < 2 'm"], DisplaySettings {})
+    assert std.text.starts_with(wt_text(cmp[1]), "cannot compare")
 }
