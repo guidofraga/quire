@@ -1,0 +1,384 @@
+/// Math in words, for screen readers (app/src/speech.ts): `M := q*L^2/8 =` reads "M is defined
+/// as q times L squared over 8, equals 54 kilonewton metres". The words are the interface's
+/// language: each phrase is a message (`speech.*`) with the parts put in.
+namespace quire.app
+
+fn spk(lang: quire.i18n.Lang, key: str) -> str { quire.i18n.t(lang, key) }
+
+fn spk1(lang: quire.i18n.Lang, key: str, a: str, x: str) -> str {
+    quire.i18n.tv(lang, key, [quire.i18n.Arg.of_str(a, x)].to_vec())
+}
+
+fn spk2(lang: quire.i18n.Lang, key: str, a: str, x: str, b: str, y: str) -> str {
+    quire.i18n.tv(lang, key, [quire.i18n.Arg.of_str(a, x), quire.i18n.Arg.of_str(b, y)].to_vec())
+}
+
+const SPK_GREEK: [str; 56] = ["α", "alpha", "β", "beta", "γ", "gamma", "δ", "delta", "ε", "epsilon", "ϵ", "epsilon", "ζ", "zeta", "η", "eta", "θ", "theta", "ϑ", "theta", "ι", "iota", "κ", "kappa", "λ", "lambda", "μ", "mu", "ν", "nu", "ξ", "xi", "ο", "omicron", "π", "pi", "ρ", "rho", "σ", "sigma", "ς", "sigma", "τ", "tau", "υ", "upsilon", "φ", "phi", "ϕ", "phi", "χ", "chi", "ψ", "psi", "ω", "omega"]
+
+const SPK_CAPITAL: [str; 48] = ["Α", "alpha", "Β", "beta", "Γ", "gamma", "Δ", "delta", "Ε", "epsilon", "Ζ", "zeta", "Η", "eta", "Θ", "theta", "Ι", "iota", "Κ", "kappa", "Λ", "lambda", "Μ", "mu", "Ν", "nu", "Ξ", "xi", "Ο", "omicron", "Π", "pi", "Ρ", "rho", "Σ", "sigma", "Τ", "tau", "Υ", "upsilon", "Φ", "phi", "Χ", "chi", "Ψ", "psi", "Ω", "omega"]
+
+/// `σ.max` → "sigma max", `Δ` → "capital delta", `ħ` → "h bar".
+pub fn spoken_name(lang: quire.i18n.Lang, name: str) -> str {
+    let s: str = name.replace("_", " ").replace(".", " ").replace("ħ", " ${spk(lang, "speech.hBar")} ")
+    let k: u64 = 0
+    while k < SPK_GREEK.len() {
+        if s.contains(SPK_GREEK[k]) { s = s.replace(SPK_GREEK[k], " ${spk(lang, "speech.greek.${SPK_GREEK[k + 1]}")} ") }
+        k += 2
+    }
+    k = 0
+    while k < SPK_CAPITAL.len() {
+        if s.contains(SPK_CAPITAL[k]) {
+            let letter = spk(lang, "speech.greek.${SPK_CAPITAL[k + 1]}")
+            s = s.replace(SPK_CAPITAL[k], " ${spk1(lang, "speech.capital", "letter", letter)} ")
+        }
+        k += 2
+    }
+    let words: Vec<str> = []
+    for w in s.split(" ") { if w != "" { words.push(w.clone()) } }
+    std.text.join(words, " ")
+}
+
+/// Whole unit names in English: symbol, singular, plural.
+const SPK_WORDS: [str; 78] = ["in", "inch", "inches", "ft", "foot", "feet", "yd", "yard", "yards", "mi", "mile", "miles", "lb", "pound", "pounds", "lbf", "pound-force", "pounds-force", "kip", "kip", "kips", "ksi", "ksi", "ksi", "psi", "psi", "psi", "kgf", "kilogram-force", "kilograms-force", "tf", "tonne-force", "tonnes-force", "tonnef", "tonne-force", "tonnes-force", "min", "minute", "minutes", "h", "hour", "hours", "d", "day", "days", "deg", "degree", "degrees", "°", "degree", "degrees", "°C", "degree Celsius", "degrees Celsius", "°F", "degree Fahrenheit", "degrees Fahrenheit", "Δ°C", "degree Celsius difference", "degrees Celsius difference", "rad", "radian", "radians", "mol", "mole", "moles", "bar", "bar", "bar", "atm", "atmosphere", "atmospheres", "ha", "hectare", "hectares", "%", "percent", "percent"]
+
+/// Units that take SI prefixes.
+const SPK_SI: [str; 57] = ["m", "metre", "metres", "g", "gram", "grams", "s", "second", "seconds", "t", "tonne", "tonnes", "N", "newton", "newtons", "Pa", "pascal", "pascals", "J", "joule", "joules", "W", "watt", "watts", "Hz", "hertz", "hertz", "V", "volt", "volts", "A", "ampere", "amperes", "Ω", "ohm", "ohms", "K", "kelvin", "kelvin", "L", "litre", "litres", "l", "litre", "litres", "C", "coulomb", "coulombs", "F", "farad", "farads", "Wh", "watt hour", "watt hours", "cd", "candela", "candelas"]
+
+const SPK_PREFIX: [str; 28] = ["G", "giga", "M", "mega", "k", "kilo", "h", "hecto", "da", "deca", "d", "deci", "c", "centi", "m", "milli", "μ", "micro", "µ", "micro", "u", "micro", "n", "nano", "p", "pico", "T", "tera"]
+
+fn spk_in(table: [str], symbol: str, plural: bool) -> Option<str> {
+    let k: u64 = 0
+    while k < table.len() {
+        if table[k] == symbol { return .Some(table[k + if plural { 2 } else { 1 }].clone()) }
+        k += 3
+    }
+    .None
+}
+
+/// `kN` → "kilonewton(s)" in English; none for a symbol that isn't known.
+fn spk_english(symbol: str, plural: bool) -> Option<str> {
+    if spk_in(SPK_WORDS, symbol, plural) is .Some(w) { return .Some(w) }
+    if spk_in(SPK_SI, symbol, plural) is .Some(w) { return .Some(w) }
+    let k: u64 = 0
+    while k < SPK_PREFIX.len() {
+        let p = SPK_PREFIX[k]
+        if symbol.len() > p.len() && symbol.starts_with(p) && spk_in(SPK_SI, symbol[p.len()..symbol.len()].clone(), plural) is .Some(w) {
+            return .Some("${SPK_PREFIX[k + 1]}${w}")
+        }
+        k += 2
+    }
+    .None
+}
+
+/// A unit's name in the interface's language; an unknown symbol is read as it is.
+pub fn spoken_unit(lang: quire.i18n.Lang, symbol: str, plural: bool) -> str {
+    if lang is .En { return spk_english(symbol, plural) ?? symbol.clone() }
+    // the engine's names, where they differ from the words above
+    let en = if symbol == "Δ°C" { "degree Celsius (difference)" }
+        else if symbol == "atm" { "standard atmosphere" }
+        else if spk_english(symbol, false) is .Some(w) { w.clone() }
+        else { return symbol.clone() }
+    let name = quire.i18n.unit_name(lang, en)
+    if plural { quire.i18n.unit_plural(lang, name) } else { name }
+}
+
+struct SpkCx { lang: quire.i18n.Lang, units: Vec<str>, constants: Vec<str> }
+
+fn spk_is_unit(e: quire.ast.Expr, cx: SpkCx) -> bool {
+    match e {
+        .Unit(_) => true,
+        .Ident(n) => cx.units.contains(n),
+        _ => false,
+    }
+}
+
+/// Units alone: `kN*m`, `m/s^2`.
+fn spk_units_only(e: quire.ast.Expr, cx: SpkCx) -> bool {
+    if spk_is_unit(e, cx) { return true }
+    match e {
+        .Paren(x) => spk_units_only(x, cx),
+        .Binary { op, a, b } => match op {
+            .Pow => spk_units_only(a, cx) && (b is .Num(_) || b is .Unary { .. } && spk_negated_num(b)),
+            .Mul => spk_units_only(a, cx) && spk_units_only(b, cx),
+            .Juxt => spk_units_only(a, cx) && spk_units_only(b, cx),
+            .Div => spk_units_only(a, cx) && spk_units_only(b, cx),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn spk_negated_num(e: quire.ast.Expr) -> bool {
+    match e {
+        .Unary { x, .. } => x is .Num(_),
+        _ => false,
+    }
+}
+
+/// A number, maybe with units: `5`, `12 kN`.
+fn spk_quantity(e: quire.ast.Expr, cx: SpkCx) -> bool {
+    match e {
+        .Num(_) => true,
+        .Binary { op, a, b } => (op is .Mul | .Juxt) && a is .Num(_) && spk_units_only(b, cx),
+        _ => false,
+    }
+}
+
+fn spk_bare(e: quire.ast.Expr, cx: SpkCx) -> str {
+    match e {
+        .Paren(x) => spk_bare(x, cx),
+        _ => spk_say(e, cx),
+    }
+}
+
+/// `x` raised to `b`: "x squared", "x to the power n".
+fn spk_power(x: str, b: quire.ast.Expr, cx: SpkCx) -> str {
+    let n = spk_bare(b, cx)
+    if n == "2" { return spk1(cx.lang, "speech.squared", "x", x) }
+    if n == "3" { return spk1(cx.lang, "speech.cubed", "x", x) }
+    spk2(cx.lang, "speech.power", "x", x, "n", n)
+}
+
+/// Units in words; `plural` makes a unit of the numerator plural (54 kilonewton metres).
+fn spk_units(e: quire.ast.Expr, cx: SpkCx, plural: bool) -> str {
+    match e {
+        .Unit(u) => spoken_unit(cx.lang, u, plural),
+        .Ident(u) => spoken_unit(cx.lang, u, plural),
+        .Paren(x) => spk_units(x, cx, plural),
+        .Binary { op, a, b } => {
+            if op is .Pow {
+                if b is .Unary { op: .Neg, x } {
+                    let unit = spk_units(a, cx, false)
+                    let one = if x is .Num(n) { n == "1" } else { false }
+                    let said = if one { unit } else { spk_power(unit, x, cx) }
+                    return spk1(cx.lang, "speech.perUnit", "unit", said)
+                }
+                return spk_power(spk_units(a, cx, plural), b, cx)
+            }
+            if op is .Div { return spk2(cx.lang, "speech.per", "a", spk_units(a, cx, plural), "b", spk_units(b, cx, false)) }
+            // English makes the last word of `kN·m` plural, Spanish and Portuguese the first
+            let first = !(cx.lang is .En)
+            "${spk_units(a, cx, first && plural)} ${spk_units(b, cx, !first && plural)}"
+        }
+        _ => spk_say(e, cx),
+    }
+}
+
+fn spk_is_one(n: str) -> bool {
+    let t: str = n.replace("+", "").replace("-", "")
+    if t == "1" { return true }
+    if !t.starts_with("1.") { return false }
+    for i in 2..t.len() { if t.byte(i) != 48 { return false } }
+    true
+}
+
+/// `1.5e3` reads as a number, not letters.
+fn spk_num(n: str, cx: SpkCx) -> str {
+    let abs: str = if n.starts_with("-") { n[1..n.len()].clone() } else { n.clone() }
+    let head = ""
+    let exp = ""
+    let k: u64 = 0
+    for part in abs.replace("E", "e").split("e") {
+        if k == 0 { head = part.clone() } else { exp = part.clone() }
+        k += 1
+    }
+    let said = if k == 2 && exp != "" { spk2(cx.lang, "speech.scientific", "x", head, "n", exp) } else { abs.clone() }
+    if abs == n { said } else { "${spk(cx.lang, "speech.minus")} ${said}" }
+}
+
+fn spk_cmp(op: quire.ast.CmpOp) -> str {
+    match op {
+        .Eq => "speech.eq",
+        .Ne => "speech.ne",
+        .Lt => "speech.lt",
+        .Le => "speech.le",
+        .Gt => "speech.gt",
+        .Ge => "speech.ge",
+    }
+}
+
+fn spk_times(a: quire.ast.Expr, b: quire.ast.Expr, juxt: bool, cx: SpkCx) -> str {
+    // a quantity: 54 kilonewton metres, also when written (54 kN)·m
+    if spk_units_only(b, cx) && a is .Binary { op: ia, a: n, b: u } && (ia is .Mul | .Juxt) && n is .Num(_) && spk_units_only(u, cx) {
+        let joined = quire.ast.Expr.Binary { op: .Mul, a: u.clone(), b: b.clone() }
+        return spk_times(n, joined, true, cx)
+    }
+    if spk_units_only(b, cx) && !spk_units_only(a, cx) {
+        let one = if a is .Num(c) { spk_is_one(c) } else { false }
+        return "${spk_say(a, cx)} ${spk_units(b, cx, !one)}"
+    }
+    if juxt { return "${spk_say(a, cx)} ${spk_say(b, cx)}" }
+    spk2(cx.lang, "speech.times", "a", spk_say(a, cx), "b", spk_say(b, cx))
+}
+
+fn spk_binary(e: quire.ast.Expr, op: quire.ast.BinaryOp, a: quire.ast.Expr, b: quire.ast.Expr, cx: SpkCx) -> str {
+    let word = ""
+    match op {
+        .Mul => return spk_times(a, b, false, cx),
+        .Juxt => return spk_times(a, b, true, cx),
+        .Div => {
+            if spk_units_only(a, cx) && spk_units_only(b, cx) { return spk_units(e, cx, true) }
+            // 12 kN/m: "per", not a fraction
+            if spk_units_only(b, cx) && spk_quantity(a, cx) {
+                return spk2(cx.lang, "speech.per", "a", spk_say(a, cx), "b", spk_units(b, cx, false))
+            }
+            return spk2(cx.lang, "speech.over", "a", spk_say(a, cx), "b", spk_say(b, cx))
+        }
+        .Pow => return spk_power(spk_say(a, cx), b, cx),
+        .Add => { word = "speech.plus" }
+        .Sub => { word = "speech.minus" }
+        .PlusMinus => { word = "speech.plusMinus" }
+        .Mod => { word = "speech.mod" }
+        .And => { word = "speech.and" }
+        .Or => { word = "speech.or" }
+    }
+    "${spk_say(a, cx)} ${spk(cx.lang, word)} ${spk_say(b, cx)}"
+}
+
+fn spk_list(list: Vec<quire.ast.Expr>, cx: SpkCx, sep: str) -> str {
+    let out: Vec<str> = []
+    for x in list { out.push(spk_say(x, cx)) }
+    std.text.join(out, sep)
+}
+
+fn spk_call(name: str, args: Vec<quire.ast.Expr>, cx: SpkCx) -> str {
+    let n = args.len()
+    let l = cx.lang
+    // SMath's program constructs, read as the steps they are
+    if name == "block" {
+        let steps: Vec<str> = []
+        for i in 0..n {
+            steps.push(spk1(l, if i == 0 { "speech.first" } else { "speech.then" }, "x", spk_say(args[i], cx)))
+        }
+        return spk1(l, "speech.block", "steps", std.text.join(steps, "; "))
+    }
+    if name == "sys" && n >= 3 {
+        let equations: Vec<str> = []
+        for i in 0..(n - 2) { equations.push(spk_say(args[i], cx)) }
+        return spk1(l, "speech.system", "equations", std.text.join(equations, ", "))
+    }
+    let p: Vec<str> = []
+    for x in args { p.push(spk_bare(x, cx)) }
+    if name == "if" && n == 2 { return spk2(l, "speech.if", "cond", spk_say(args[0], cx), "then", spk_say(args[1], cx)) }
+    if name == "if" && n == 3 {
+        let parts = [quire.i18n.Arg.of_str("cond", spk_say(args[0], cx)), quire.i18n.Arg.of_str("then", spk_say(args[1], cx)), quire.i18n.Arg.of_str("else", spk_say(args[2], cx))].to_vec()
+        return quire.i18n.tv(l, "speech.ifElse", parts)
+    }
+    if name == "for" && n == 3 {
+        let parts = [quire.i18n.Arg.of_str("var", spk_say(args[0], cx)), quire.i18n.Arg.of_str("range", spk_say(args[1], cx)), quire.i18n.Arg.of_str("body", spk_say(args[2], cx))].to_vec()
+        return quire.i18n.tv(l, "speech.forEach", parts)
+    }
+    if name == "for" && n == 4 {
+        let parts = [quire.i18n.Arg.of_str("start", spk_say(args[0], cx)), quire.i18n.Arg.of_str("cond", spk_say(args[1], cx)), quire.i18n.Arg.of_str("step", spk_say(args[2], cx)), quire.i18n.Arg.of_str("body", spk_say(args[3], cx))].to_vec()
+        return quire.i18n.tv(l, "speech.for", parts)
+    }
+    if name == "while" && n == 2 { return spk2(l, "speech.while", "cond", spk_say(args[0], cx), "body", spk_say(args[1], cx)) }
+    if name == "sqrt" && n == 1 { return spk1(l, "speech.sqrt", "x", p[0]) }
+    if name == "root" && n == 2 { return spk2(l, "speech.root", "x", p[0], "n", p[1]) }
+    if name == "abs" && n == 1 { return spk1(l, "speech.abs", "x", p[0]) }
+    if n == 4 && (name == "sum" || name == "prod" || name == "product" || name == "int") {
+        let second = if name == "int" { "v" } else { "i" }
+        let key = if name == "sum" { "speech.sum" } else if name == "int" { "speech.integral" } else { "speech.product" }
+        let parts = [quire.i18n.Arg.of_str("x", p[0].clone()), quire.i18n.Arg.of_str(second, p[1].clone()), quire.i18n.Arg.of_str("from", p[2].clone()), quire.i18n.Arg.of_str("to", p[3].clone())].to_vec()
+        return quire.i18n.tv(l, key, parts)
+    }
+    if name == "int" && n == 2 { return spk2(l, "speech.antiderivative", "x", p[0], "v", p[1]) }
+    if name == "diff" && n == 2 { return spk2(l, "speech.derivative", "x", p[0], "v", p[1]) }
+    if (name == "diff" || name == "lim") && n == 3 {
+        let third = if name == "lim" { "to" } else { "n" }
+        let parts = [quire.i18n.Arg.of_str("x", p[0].clone()), quire.i18n.Arg.of_str("v", p[1].clone()), quire.i18n.Arg.of_str(third, p[2].clone())].to_vec()
+        return quire.i18n.tv(l, if name == "lim" { "speech.limit" } else { "speech.derivativeN" }, parts)
+    }
+    spk2(l, "speech.call", "f", spoken_name(l, name), "args", spk_list(args, cx, ", "))
+}
+
+fn spk_say(e: quire.ast.Expr, cx: SpkCx) -> str {
+    let l = cx.lang
+    match e {
+        .Num(n) => spk_num(n, cx),
+        .Ident(n) => if cx.units.contains(n) { spoken_unit(l, n, false) } else { spoken_name(l, n) },
+        .Unit(u) => spoken_unit(l, u, false),
+        .Const(c) => spoken_name(l, c),
+        .Str(s) => "\"${s}\"",
+        .Placeholder => spk(l, "speech.blank"),
+        .Paren(x) => "(${spk_say(x, cx)})",
+        .Unary { op, x } => {
+            let key = match op {
+                .Neg => "speech.minus",
+                .Pos => "speech.plus",
+                .PlusMinus => "speech.plusMinus",
+                .Not => "speech.not",
+            }
+            "${spk(l, key)} ${spk_say(x, cx)}"
+        }
+        .Factorial(x) => spk1(l, "speech.factorial", "x", spk_say(x, cx)),
+        .Binary { op, a, b } => spk_binary(e, op, a, b, cx),
+        .Compare { first, rest } => {
+            let out = spk_say(first, cx)
+            for link in rest { out = "${out} ${spk(l, spk_cmp(link.op))} ${spk_say(link.x, cx)}" }
+            out
+        }
+        .Call { name, args } => spk_call(name, args, cx),
+        .Index { base, at } => spk2(l, "speech.sub", "x", spk_say(base, cx), "i", spk_list(at, cx, ", ")),
+        .Matrix(rows) => {
+            let cols: u64 = 0
+            let body: Vec<str> = []
+            for row in rows {
+                cols = row.len()
+                body.push(spk_list(row, cx, ", "))
+            }
+            let parts = [quire.i18n.Arg.of_str("rows", "${rows.len()}"), quire.i18n.Arg.of_str("cols", "${cols}"), quire.i18n.Arg.of_str("body", std.text.join(body, "; "))].to_vec()
+            quire.i18n.tv(l, "speech.matrix", parts)
+        }
+        .Range { from, to } => spk2(l, "speech.range", "from", spk_say(from, cx), "to", spk_say(to, cx)),
+        .Define { lhs, rhs, global } => spk2(l, if global { "speech.defineGlobal" } else { "speech.define" }, "name", spk_say(lhs, cx), "value", spk_say(rhs, cx)),
+    }
+}
+
+/// Plain names in a result that are units (results print units as plain names).
+fn spk_unit_names(e: quire.ast.Expr, mut out: Vec<str>) {
+    match e {
+        .Unit(u) => out.push(u.clone()),
+        .Paren(x) => spk_unit_names(x, mut out),
+        .Factorial(x) => spk_unit_names(x, mut out),
+        .Unary { x, .. } => spk_unit_names(x, mut out),
+        .Binary { a, b, .. } => {
+            spk_unit_names(a, mut out)
+            spk_unit_names(b, mut out)
+        }
+        _ => {}
+    }
+}
+
+/// An expression read with the units its own names declare as well as the document's.
+fn spk_said(lang: quire.i18n.Lang, e: quire.ast.Expr, units: Vec<str>, constants: Vec<str>) -> str {
+    let all = units.clone()
+    spk_unit_names(e, mut all)
+    spk_say(e, SpkCx { lang, units: all, constants: constants.clone() })
+}
+
+/// A math line in words, with its result.
+pub fn spoken_math(lang: quire.i18n.Lang, input: quire.ast.Expr, result: Option<quire.ast.Expr>, units: Vec<str>, constants: Vec<str>, symbolic: bool) -> str {
+    let text = spk_say(input, SpkCx { lang, units: units.clone(), constants: constants.clone() })
+    let .Some(r) = result else { return text }
+    spk2(lang, if symbolic { "speech.gives" } else { "speech.equals" }, "text", text, "result", spk_said(lang, r, units, constants))
+}
+
+/// A math line in words as its result display draws it (#188).
+pub fn spoken_line(lang: quire.i18n.Lang, input: quire.ast.Expr, result: Option<quire.ast.Expr>, units: Vec<str>, constants: Vec<str>, symbolic: bool, mode: str, substituted: Option<quire.ast.Expr> = .None) -> str {
+    let cx = SpkCx { lang, units: units.clone(), constants: constants.clone() }
+    if mode == "formula" { return spk_say(input, cx) }
+    if result is .Some(r) {
+        if mode == "result" { return spk_said(lang, r, units, constants) }
+        if mode == "name-result" {
+            let said = spk_said(lang, r, units, constants)
+            if input is .Define { lhs, .. } { return spk2(lang, "speech.nameEquals", "name", spk_say(lhs, cx), "result", said) }
+            return said
+        }
+        if mode == "substituted" && !symbolic && substituted is .Some(sub) {
+            let text = spk2(lang, "speech.equals", "text", spk_say(input, cx), "result", spk_said(lang, sub, units, constants))
+            return spk2(lang, "speech.equals", "text", text, "result", spk_said(lang, r, units, constants))
+        }
+    }
+    spoken_math(lang, input, result, units, constants, symbolic)
+}
