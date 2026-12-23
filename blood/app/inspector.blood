@@ -19,6 +19,8 @@ pub struct PanelState {
     /// Which match is current, from 0.
     found: u64 = 0
     match_case: bool = true
+    query: str = ""
+    hits: Vec<str> = []
     whole_word: bool = false
     /// The outline's tab: 0 headings, 1 figures, 2 checks.
     tab: u64 = 0
@@ -42,6 +44,7 @@ pub struct PanelState {
     Dialog(str)
     FindOpen(bool)
     FindClose
+    SearchNotes
     FindStep(bool)
     ReplaceOne
     ReplaceAll
@@ -327,6 +330,7 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
             s.panel.draft_field = field.clone()
             s.panel.draft = text.clone()
             find_typed(mut s, field, text)
+            if field == "side|query" { search_notes(mut s) }
         }
         .Commit(field) => {
             if s.panel.focus == field { s.panel.focus = "" }
@@ -360,6 +364,12 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
             s.panel.find_replace = replace
             s.panel.found = 0
             cmds.focus(find_query_id())
+        }
+        .SearchNotes => {
+            if s.panel.book != "" {
+                s.outline = true
+                cmds.focus(search_notes_id())
+            }
         }
         .FindClose => {
             s.panel.find_open = false
