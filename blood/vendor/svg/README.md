@@ -1,5 +1,9 @@
 # svg
 
+Copied into Quire from Blood's `pkg/svg`. Added here (`extra.blood`): radial gradients, dashed
+strokes, `<style>` rules with simple selectors, `<clipPath>`, and a budget on painting. The table
+below describes the package as it was copied. Text is still not drawn.
+
 Pure-Blood SVG 1.1 parser and analytic anti-aliased RGBA8 CPU renderer (`namespace svg`).
 
 **Status:** alpha · `caps: []` · zero `unsafe` · zero FFI · reuses `pkg/xml`
