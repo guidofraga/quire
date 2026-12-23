@@ -214,6 +214,20 @@ fn current_note(s: State, rel: str) -> bool {
     s.path == path || s.path == "$path.quire" || s.path == "$path.quirez"
 }
 
+fn section_dot(mut v: ui.View<Msg>) {
+    let dot = v.style(ui.Style { bg: .Some(rgb(0xb4b6bd)), radius: 3.0 })
+    v.col("dot", ui.Box { w: .Fixed(11.0), h: .Fixed(9.0) }) { mut v =>
+        v.rect("in", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: dot })
+    }
+}
+
+fn note_icon(s: State, mut v: ui.View<Msg>, current: bool) {
+    let k = control_ink(s.dark)
+    v.col("icon", ui.Box { w: .Fixed(16.0), h: .Hug, pad: ui.Insets { left: 1.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        icon(mut v, "in", "doc", 14.0, if current { k.ink } else { k.muted })
+    }
+}
+
 fn tree(s: State, mut v: ui.View<Msg>) {
     let k = control_ink(s.dark)
     let blue = v.style(ui.Style { bg: .Some(accent()), radius: 5.0, pad: ui.Insets.all(4.0) })
@@ -244,14 +258,9 @@ fn tree(s: State, mut v: ui.View<Msg>) {
                         let open = !s.panel.closed.contains(rel.clone())
                         icon(mut v, "chevron", if open { "chevronDown" } else { "chevronRight" }, 16.0, k.muted)
                         v.spacer("lead", .Fixed(0.0), .Fixed(1.0))
-                        let dot = v.style(ui.Style { bg: .Some(rgb(0xb4b6bd)), radius: 3.0 })
-                        v.col("dot", ui.Box { w: .Fixed(11.0), h: .Fixed(9.0) }) { mut v =>
-                            v.rect("in", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: dot })
-                        }
+                        section_dot(mut v)
                     } else {
-                        v.col("icon", ui.Box { w: .Fixed(16.0), h: .Hug, pad: ui.Insets { left: 1.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                            icon(mut v, "in", "doc", 14.0, if current { k.ink } else { k.muted })
-                        }
+                        note_icon(s, mut v, current)
                     }
                     let face = if section { ui.FACE_SEMIBOLD } else if current { ui.FACE_MEDIUM } else { 0u8 }
                     chrome_line(mut v, "name", s.panel.notes[i].name, 13.0, face, k.ink, 18.0)
