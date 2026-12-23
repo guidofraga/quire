@@ -789,8 +789,24 @@ pub fn action_keys(s: State, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Char { ch: '0' }, cmd, .MenuPick("zoom_reset"))
     v.key(ui.KeyIn.Char { ch: 'i' }, shift, .MenuPick("insert_image"))
     v.key(ui.KeyIn.Char { ch: 'I' }, shift, .MenuPick("insert_image"))
+    v.key(ui.KeyIn.Char { ch: 'n' }, shift, .MenuPick("new_from_template"))
+    v.key(ui.KeyIn.Char { ch: 'N' }, shift, .MenuPick("new_from_template"))
+    v.key(ui.KeyIn.Char { ch: 'm' }, shift, .MenuPick("insert_math"))
+    v.key(ui.KeyIn.Char { ch: 'M' }, shift, .MenuPick("insert_math"))
+    v.key(ui.KeyIn.Char { ch: 't' }, shift, .MenuPick("insert_text"))
+    v.key(ui.KeyIn.Char { ch: 'T' }, shift, .MenuPick("insert_text"))
+    v.key(ui.KeyIn.Char { ch: 'p' }, shift, .MenuPick("page_view"))
+    v.key(ui.KeyIn.Char { ch: 'P' }, shift, .MenuPick("page_view"))
+    v.key(ui.KeyIn.Char { ch: 'r' }, shift, .MenuPick("insert_ref"))
+    v.key(ui.KeyIn.Char { ch: 'R' }, shift, .MenuPick("insert_ref"))
+    v.key(ui.KeyIn.Char { ch: 'o' }, shift, .MenuPick("open_notebook"))
+    v.key(ui.KeyIn.Char { ch: 'O' }, shift, .MenuPick("open_notebook"))
     v.key(ui.KeyIn.Char { ch: 't' }, alt, .MenuPick("insert_table"))
     v.key(ui.KeyIn.Char { ch: 'p' }, alt, .MenuPick("insert_plot"))
+    v.key(ui.KeyIn.Char { ch: 'i' }, alt, .MenuPick("toggle_inspector"))
+    v.key(ui.KeyIn.Char { ch: 'n' }, alt, .MenuPick("new_section"))
+    v.key(ui.KeyIn.Char { ch: '\\' }, cmd, .MenuPick("toggle_sidebar"))
+    if s.editing.is_none() { v.key(ui.KeyIn.Enter, cmd, .MenuPick("insert_pagebreak")) }
     // a field being typed in keeps the clipboard keys for its own text
     if s.editing.is_none() && !s.saving_as && !panel_typing(s) {
         if s.selected != "" {
