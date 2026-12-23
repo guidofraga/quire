@@ -53,6 +53,10 @@ def hf_type_on_the_page(s):
     check(got.get("header") == {"left": "Report {page}!", "bold": True, "right": "x"}, "after a chip: %r" % got)
     s.click(640, 101)  # a plain slot: the field button adds to it
     s.click(452, 155)  # Page
+    s.type("q")  # the slot has the keys again
+    got = band(s, p)
+    check(got.get("header", {}).get("center") == "{page}q", "focus returns to the slot: %r" % got)
+    s.key("BackSpace")
     got = band(s, p)
     check(got.get("header", {}).get("center") == "{page}", "field in the clicked slot: %r" % got)
     s.click(820, 101)
