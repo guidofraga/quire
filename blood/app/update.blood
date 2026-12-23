@@ -54,6 +54,8 @@ namespace quire.app
     Follow(str)
     /// A region dragged this far, in document px, from where it was picked up.
     Drag { id: str, dx: f64, dy: f64, done: bool }
+    /// A picture's corner handle dragged by this much from where it was taken.
+    ResizePicture { id: str, dx: f64, done: bool }
     /// A click on empty paper, at document coordinates.
     PageClick { x: f64, y: f64 }
     /// + New page: a blank page after the last one, with the insertion point at its top.
@@ -544,6 +546,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .ToggleShow => s.toggle_show()
         .Drag { id, dx, dy, done } => s.drag_selection(id, dx, dy, done)
+        .ResizePicture { id, dx, done } => s.resize_picture(id, dx, done)
         .Follow(href) => {
             if href.starts_with("#") {
                 s.commit()
