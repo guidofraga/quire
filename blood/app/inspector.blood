@@ -32,6 +32,7 @@ pub struct PanelState {
     book_name: str = ""
     notes: Vec<BookRow> = []
     closed: Vec<str> = []
+    pick: NotePick = NotePick {}
 }
 
 @derive(Eq) pub enum PanelMsg {
@@ -52,8 +53,6 @@ pub struct PanelState {
     SearchNotes
     Anchor(f32)
     NoteMenu(str)
-    NoteMove { rel: str, to: str }
-    NoteTrash(str)
     Tree(TreeMsg)
     ClosePage
     FindStep(bool)
@@ -68,6 +67,7 @@ pub struct PanelState {
     Note(str)
     NewNote
     NewSection
+    Pick(PickMsg)
 }
 
 fn tr(s: State, key: str) -> str { quire.i18n.t(s.panel.lang, key) }
@@ -356,6 +356,7 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         }
         .Commit(field) => {
             if s.panel.focus == field { s.panel.focus = "" }
+            if field.starts_with("ren|") { s.panel.note_menu = "" }
             if s.panel.draft_field == field {
                 let text: str = s.panel.draft.clone()
                 s.panel.draft_field = ""
@@ -395,9 +396,8 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
             cmds.focus(find_query_id())
         }
         .Anchor(y) => if s.panel.open == "" { s.panel.anchor = y }
-        .NoteMenu(rel) => s.panel.note_menu = if s.panel.note_menu == rel { "" } else { rel.clone() }
-        .NoteMove { rel, to } => move_tree(mut s, rel, to)
-        .NoteTrash(rel) => trash_note(mut s, rel)
+        .NoteMenu(_) => ()
+        .Pick(m) => pick_update(mut s, m)
         .Tree(m) => tree_update(mut s, m, mut cmds)
         .ClosePage => {
             s.panel.open = ""

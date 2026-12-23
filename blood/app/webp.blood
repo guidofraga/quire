@@ -1,4 +1,5 @@
 /// A WebP decoder for pictures that may come from anyone: the RIFF container, `VP8L` lossless,
+/// `VP8` lossy with its `ALPH` plane,
 /// `VP8X` and the first frame of an animation. Bounded in pixels, `.None` when damaged.
 namespace quire.app
 
@@ -25,17 +26,87 @@ priv fn lossless(d: [u8]) -> Option<Bitmap> {
     .Some(Bitmap { w, h, rgba })
 }
 
+/// Fills the alpha of `map` from an `ALPH` chunk: stored raw or as a `VP8L` stream, then filtered.
+priv fn add_alpha(mut map: Bitmap, d: [u8]) -> bool {
+    let w = map.w
+    let h = map.h
+    let how = (d[0] & 3).to_u64()
+    let filter = ((d[0] >> 2) & 3).to_u64()
+    let plane: Vec<u8> = []
+    if how == 0 {
+        if d.len() - 1 < w * h { return false }
+        for i in 0..w * h { plane.push(d[1 + i]) }
+    } else if how == 1 {
+        let .Some(pixels) = webp_pixels(d, w, h, 1) else { return false }
+        for i in 0..w * h { plane.push(pixels[i * 4 + 1]) }
+    } else {
+        return false
+    }
+    if filter != 0 {
+        for y in 0..h {
+            for x in 0..w {
+                let at = y * w + x
+                let left: u64 = if x > 0 { plane[at - 1].to_u64() } else { 0u64 }
+                let up: u64 = if y > 0 { plane[at - w].to_u64() } else { 0u64 }
+                let guess: u64 = 0
+                if y == 0 { guess = left }
+                else if x == 0 { guess = up }
+                else if filter == 1 { guess = left }
+                else if filter == 2 { guess = up }
+                else {
+                    let sum = left + up
+                    let corner = plane[at - w - 1].to_u64()
+                    if sum > corner { guess = within(sum.to_i64() - corner.to_i64(), 0i64, 255i64).to_u64() }
+                }
+                plane[at] = ((plane[at].to_u64() + guess) % 256).to_u8()
+            }
+        }
+    }
+    for i in 0..w * h { map.rgba[i * 4 + 3] = plane[i] }
+    true
+}
+
+/// An animation's first frame on its canvas, the rest transparent.
+priv fn placed(move frame: Bitmap, x: u64, y: u64, w: u64, h: u64) -> Option<Bitmap> {
+    if !fits(w, h) || x + frame.w > w || y + frame.h > h { return .None }
+    if frame.w == w && frame.h == h { return .Some(frame) }
+    let rgba: Vec<u8> = []
+    for _ in 0..w * h * 4 { rgba.push(0u8) }
+    for row in 0..frame.h {
+        for i in 0..frame.w * 4 { rgba[((y + row) * w + x) * 4 + i] = frame.rgba[row * frame.w * 4 + i] }
+    }
+    .Some(Bitmap { w, h, rgba })
+}
+
 /// The picture in the chunks of `d[at..end]`.
 priv fn chunks(d: [u8], from: u64, end: u64, inside: bool) -> Option<Bitmap> {
     let at = from
+    let alpha: u64 = 0
+    let alpha_len: u64 = 0
+    let canvas_w: u64 = 0
+    let canvas_h: u64 = 0
     while at + 8 <= end {
         let len = le(d, at + 4, 4)
         let p = at + 8
         if len > end - p { return .None }
         if tag(d, at, "VP8L") { return lossless(d[p..p + len]) }
+        if tag(d, at, "VP8 ") {
+            let .Some(map) = decode_vp8(d[p..p + len]) else { return .None }
+            if alpha_len > 0 && !add_alpha(mut map, d[alpha..alpha + alpha_len]) { return .None }
+            return .Some(map)
+        }
+        if tag(d, at, "VP8X") && len >= 10 {
+            canvas_w = le(d, p + 4, 3) + 1
+            canvas_h = le(d, p + 7, 3) + 1
+        }
+        if tag(d, at, "ALPH") {
+            alpha = p
+            alpha_len = len
+        }
         if tag(d, at, "ANMF") && !inside {
             if len < 16 { return .None }
-            return chunks(d, p + 16, p + len, true)
+            let .Some(frame) = chunks(d, p + 16, p + len, true) else { return .None }
+            return placed(move frame, le(d, p, 3) * 2, le(d, p + 3, 3) * 2, canvas_w, canvas_h)
         }
         at = p + len + (len & 1)
     }
@@ -45,4 +116,18 @@ priv fn chunks(d: [u8], from: u64, end: u64, inside: bool) -> Option<Bitmap> {
 pub fn decode_webp(d: [u8]) -> Option<Bitmap> {
     if d.len() < 20 || !tag(d, 0, "RIFF") || !tag(d, 8, "WEBP") { return .None }
     chunks(d, 12, d.len(), false)
+}
+
+/// A picture the exports cannot hold as it is (SVG, WebP), drawn to PNG; `.None` for the others.
+pub fn picture_png(data: [u8]) -> Option<Vec<u8>> {
+    if svg_png(data) is .Some(png) { return .Some(png) }
+    let map = decode_webp(data)?
+    .Some(png_of(map))
+}
+
+/// The same for PDF, which holds no GIF either.
+pub fn pdf_picture_png(data: [u8]) -> Option<Vec<u8>> {
+    if picture_png(data) is .Some(png) { return .Some(png) }
+    let map = decode_gif(data)?
+    .Some(png_of(map))
 }

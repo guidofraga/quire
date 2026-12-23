@@ -148,7 +148,11 @@ pub fn delete_before(source: str, end: u64) -> Option<str> {
     }
     let from = end - 1
     while from > 0 && !boundary(source, from) { from -= 1 }
-    let next: str = "${source[..from]}${source[end..]}"
+    // an escaped character goes with its backslash
+    let slashes: u64 = 0
+    while slashes < from && source.byte(from - 1 - slashes) == '\\' { slashes += 1 }
+    let cut = from - slashes % 2
+    let next: str = "${source[..cut]}${source[end..]}"
     // the last character there is takes its paragraph with it
     if next == "" { return .Some(next) }
     let before = shown(source)

@@ -87,18 +87,20 @@ against 24 MB). The 72 compared screens differ from the original in 2.8% of the 
 
 - `quire serve` is not ported. Share links work, but are not compressed, so they are longer.
 - No self-update ("Check for Updates" says so), and no system print dialog: Print exports a PDF.
-- Text is edited as shown in paragraphs, headings and lists, without copy and paste there yet; text
-  with attributes, inline math or code opens its source (djot) instead.
+- Text is edited as shown, formulas and references in it as one character; a text that would not be
+  stored again exactly as it was opens its source (djot) instead.
 - Settings shown disabled: the classic math editor, tooltips, and the image resolution of PDFs.
-- Pictures: PNG, JPEG and GIF; WebP and SVG are not drawn on screen.
+- Pictures: PNG, JPEG, GIF, WebP (an animation's first frame) and SVG. In an SVG, embedded pictures,
+  markers, filters, patterns, masks and text on a path are not drawn, and its text is in Quire Sans.
+  `quire-pdf` on the command line leaves WebP and SVG out; the app's own exports have them.
 - Word export draws plots at twice the screen size, not at 300 dpi.
-- "Copy Image" does not work: the clipboard carries text only. Copied regions paste as regions only
-  inside the same running Quire.
+- Copied regions paste as regions only inside the same running Quire.
 - Saved templates cannot be renamed or deleted from the templates window.
-- Dropping files on the window is not supported.
+- Notebook: Escape does not cancel a drag (letting go off the list does), and the tree does not
+  scroll while dragging.
 - A plot's error is written inside the plot, not below it.
 - Text results are cut at 1 MB, and a document may hold 10 million matrix elements.
-- Tested by hand-like scripts on X11 only. Not verified: typing accents and the system's file
-  dialogs in a real Wayland session, input methods (none on Wayland), screen readers.
+- Tested by hand-like scripts on X11 only. Not verified: typing accents, pasting pictures, dropping
+  files and the system's file dialogs in a real Wayland session, input methods (none on Wayland), screen readers.
 - Saving through a symbolic link replaces the link with a file (the original does the same).
 - Only Linux x86_64 is supported.

@@ -37,6 +37,8 @@ def notebook_duplicate(s):
 
 
 def meta(book):
+    if not os.path.exists(os.path.join(book, ".quire-notebook.json")):
+        return ""  # removed once there is nothing to remember
     with open(os.path.join(book, ".quire-notebook.json")) as f:
         return f.read()
 
@@ -49,6 +51,13 @@ def notebook_colour(s):
     s.start(book)
     s.click(*LOADS, button=3)
     s.shot("menu")
+    s.click(202, LOADS[1] + 152)
+    s.shot("green")
+    check("#30a46c" in meta(book), "no colour: %r" % meta(book))
+    s.click(*LOADS, button=3)
+    s.click(122, LOADS[1] + 152)
+    s.shot("none")
+    check("#30a46c" not in meta(book), "still coloured: %r" % meta(book))
 
 
 @scenario
@@ -57,6 +66,10 @@ def notebook_move(s):
     book = notebook(s)
     os.makedirs(os.path.join(book, "Loads"))
     s.start(book)
+    # work not yet written goes with the note
+    s.click(600, 400)
+    s.type("q:=5")
+    s.shot("edited")
     s.click(*ALPHA, button=3)
     s.click(150, ALPHA[1] + 103)
     s.shot("dialog")
@@ -65,6 +78,115 @@ def notebook_move(s):
     s.key("Return")
     s.shot("moved")
     check("Loads/Alpha.quire" in files(book), "not moved: %r" % files(book))
+    with open(os.path.join(book, "Loads", "Alpha.quire", "document.json")) as f:
+        text = f.read()
+        check('q:=5' in text.replace(' ', ''), "the edit was lost: %r" % text)
+    s.click(214, 755)
+    s.shot("undone")
+    check("Alpha.quire" in files(book) and "Loads/Alpha.quire" not in files(book), "not undone: %r" % files(book))
+
+
+@scenario
+def notebook_trash(s):
+    """A section with the open note in it: asked first, then to the Trash."""
+    book = notebook(s)
+    os.makedirs(os.path.join(book, "Loads"))
+    os.rename(os.path.join(book, "Alpha.quire"), os.path.join(book, "Loads", "Alpha.quire"))
+    s.start(book)
+    s.click(*LOADS, button=3)
+    s.click(150, LOADS[1] + 180)
+    s.shot("ask")
+    check("Loads/Alpha.quire" in files(book), "gone before the answer: %r" % files(book))
+    s.key("Escape")
+    check("Loads/Alpha.quire" in files(book), "gone after Escape: %r" % files(book))
+    s.click(*LOADS, button=3)
+    s.click(150, LOADS[1] + 180)
+    s.shot("ask2")
+    s.click(769, 220)
+    s.shot("trashed")
+    check(files(book) == ["Beta.quire"], "still there: %r" % files(book))
+    trash = os.path.join(s.tmp, "data", "Trash", "files")
+    check(os.path.isdir(trash) and os.listdir(trash), "nothing in the Trash")
+
+
+@scenario
+def notebook_move_section(s):
+    """A section holding the open, edited note moved into another: the note is followed."""
+    book = notebook(s)
+    os.makedirs(os.path.join(book, "Loads"))
+    os.makedirs(os.path.join(book, "Zeta"))
+    os.rename(os.path.join(book, "Alpha.quire"), os.path.join(book, "Loads", "Alpha.quire"))
+    s.start(book)
+    s.click(600, 400)
+    s.type("q:=5")
+    s.click(*LOADS, button=3)
+    s.click(150, LOADS[1] + 104)
+    s.type("zet")
+    s.key("Return")
+    s.shot("moved")
+    moved = os.path.join(book, "Zeta", "Loads", "Alpha.quire")
+    check(os.path.isdir(moved), "not moved: %r" % files(book))
+    with open(os.path.join(moved, "document.json")) as f:
+        check("q:=5" in f.read().replace(" ", ""), "the edit was lost")
+
+
+def inside(s):
+    """A notebook whose open note, Alpha, is in section Loads."""
+    book = notebook(s)
+    os.makedirs(os.path.join(book, "Loads"))
+    os.rename(os.path.join(book, "Alpha.quire"), os.path.join(book, "Loads", "Alpha.quire"))
+    s.start(book)
+    return book
+
+
+@scenario
+def notebook_rename_section(s):
+    """A section renamed from its menu, the open note in it followed."""
+    book = inside(s)
+    s.click(*LOADS, button=3)
+    s.click(150, LOADS[1] + 76)
+    s.shot("field")
+    s.click(123, 164)
+    s.key("a", ctrl=True)
+    s.type("Forces")
+    s.key("Return")
+    s.shot("renamed")
+    check(files(book) == ["Beta.quire", "Forces/Alpha.quire"], "files: %r" % files(book))
+
+
+@scenario
+def notebook_open_rename(s):
+    """Open and Rename on a note's menu."""
+    book = notebook(s)
+    s.start(book)
+    second = (100, 156)
+    s.click(*second, button=3)
+    s.click(150, second[1] + 19)
+    s.shot("opened")
+    s.click(*second, button=3)
+    s.click(150, second[1] + 47)
+    s.shot("field")
+    s.click(123, second[1] + 36)
+    s.key("a", ctrl=True)
+    s.type("Gamma")
+    s.key("Return")
+    s.shot("renamed")
+    check(files(book) == ["Alpha.quire", "Gamma.quire"], "files: %r" % files(book))
+
+
+@scenario
+def notebook_new_inside(s):
+    """New Note in Section and New Section Inside."""
+    book = inside(s)
+    s.click(*LOADS, button=3)
+    s.click(150, LOADS[1] + 19)
+    s.shot("note")
+    check(len([f for f in files(book) if f.startswith("Loads/")]) == 2, "files: %r" % files(book))
+    s.click(*LOADS, button=3)
+    s.click(150, LOADS[1] + 47)
+    s.shot("section")
+    made = [d for d in os.listdir(os.path.join(book, "Loads")) if not d.endswith(".quire")]
+    check(len(made) == 1, "no section inside: %r" % made)
 
 
 if __name__ == "__main__":

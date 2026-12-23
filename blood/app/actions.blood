@@ -19,8 +19,15 @@ pub struct Act {
     clip_out: bool = false
     /// Where copied table cells came from, so that pasted formulas move with them.
     cells_from: Option<(u64, u64)> = Option.None
+    /// The plot the window loop is to draw and put on the clipboard; "" when none.
+    image_of: str = "",
     /// The window loop is to read the system clipboard and send it back.
     paste_wanted: bool = false
+    /// The piece last copied in the text editor, as djot, and its plain text.
+    rich: str = ""
+    rich_plain: str = ""
+    /// The paste asked for drops formatting.
+    paste_plain: bool = false
     /// The command waiting for an answer in the question box; "" when none.
     ask: str = ""
     answer: str = ""
@@ -131,6 +138,10 @@ pub fn paste_text(mut s: State, text: str) {
     }
     if s.editing is .Some(ed) && ed.kind is .Line {
         math_paste(mut s, text.replace("\n", " "))
+        return
+    }
+    if s.editing is .Some(ed) && ed.kind is .Text && edits_in_place(tx_source(ed.lines)) {
+        tc_paste(mut s, text)
         return
     }
     if s.editing is .Some(ed) && ed.line < ed.lines.len() {
@@ -499,7 +510,7 @@ pub fn State.write_word(mut s: State, path: str, move pictures: Vec<quire.docx.A
     for name in quire.pdf.asset_names(s.doc) {
         if found.contains(name) {
             let bytes: Vec<u8> = (found.get(name) catch { std.NotFound { .. } => [] }).clone()
-            if svg_png(bytes.view_of()) is .Some(drawn) { bytes = drawn.clone() }
+            if picture_png(bytes.view_of()) is .Some(drawn) { bytes = drawn.clone() }
             assets.push(quire.docx.Asset { name: name.clone(), bytes: move bytes })
         }
     }
@@ -523,7 +534,7 @@ priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Fs } {
     let report = quire.service.report(s.doc)
     let assets = quire.pdf.read_assets(s.path, s.doc)
     for name in quire.pdf.asset_names(s.doc) {
-        if assets.lookup(name) is .Some(data) && svg_png(data.view_of()) is .Some(drawn) { assets.insert(name.clone(), drawn.clone()) }
+        if assets.lookup(name) is .Some(data) && pdf_picture_png(data.view_of()) is .Some(drawn) { assets.insert(name.clone(), drawn.clone()) }
     }
     try {
         let fonts = quire.pdf.bundled_fonts()?
@@ -593,7 +604,13 @@ priv fn act_image(mut s: State, text: str) needs { std.sys.Env, std.sys.Fs } {
 /// A staged picture as a new region, at its own size, at most 480 wide.
 pub fn State.place_picture(mut s: State, src: str) {
     let size = "320,240"
+    let missing: str = "".clone()
     if s.staged.bytes(src) is .Some(bytes) {
+        if is_svg(bytes.view_of()) {
+            let left = svg_left_out(bytes.view_of())
+            if svg_cut_short(bytes.view_of()) { left.push("shapes") }
+            missing = std.text.join(left, ", ")
+        }
         if decode_picture(bytes.view_of()) is .Some(map) {
             // an SVG is drawn at twice the size it is shown
             let own = if svg_size(bytes.view_of()) is .Some((sw, _)) { sw.to_f64() } else { map.w.to_f64() }
@@ -602,6 +619,9 @@ pub fn State.place_picture(mut s: State, src: str) {
         }
     }
     act_add(mut s, "image", "\"size\":[$size],\"src\":${json_str(src).encode()}")
+    if missing != "" {
+        s.message = act_say(s, "Some of this drawing is not shown: $missing", "Parte deste desenho não aparece: $missing", "Parte de este dibujo no se muestra: $missing")
+    }
 }
 
 priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
@@ -745,10 +765,13 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "undo" => cmds.send(.Undo)
         "redo" => cmds.send(.Redo)
         "copy" => {
-            if s.editing is .Some(ed) && ed.kind is .Cell { cmds.send(.TableOp("copy")) } else { let _ = act_copy(mut s) }
+            if s.editing is .Some(ed) && ed.kind is .Cell { cmds.send(.TableOp("copy")) }
+            else if s.editing is .Some(ed) && ed.kind is .Text && edits_in_place(tx_source(ed.lines)) { cmds.send(.TextEdit(.Copy)) }
+            else { let _ = act_copy(mut s) }
         }
         "cut" => {
             if s.editing is .Some(ed) && ed.kind is .Cell { cmds.send(.TableOp("cut")) }
+            else if s.editing is .Some(ed) && ed.kind is .Text && edits_in_place(tx_source(ed.lines)) { cmds.send(.TextEdit(.Cut)) }
             else if act_copy(mut s) { s.delete_selection() }
         }
         "paste" => { s.act.paste_wanted = true }
@@ -900,11 +923,7 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         }
         "insert_ref" => act_insert_ref(mut s, false)
         "insert_result_field" => act_insert_ref(mut s, true)
-        "copy_image" => {
-            s.message = act_say(s, "The clipboard here holds text only. Export the document to get the picture.",
-                "A área de transferência aqui só aceita texto. Exporte o documento para obter a imagem.",
-                "El portapapeles aquí solo admite texto. Exporte el documento para obtener la imagen.")
-        }
+        "copy_image" => { if s.selected != "" { s.act.image_of = s.selected.clone() } }
         "arrange_left" | "arrange_hcenter" | "arrange_top" | "distribute_x" | "distribute_y" => {
             let how: str = if cmd == "distribute_x" { "x" } else if cmd == "distribute_y" { "y" } else { cmd[8..].clone() }
             if !s.arrange_selection(how) {
