@@ -1,0 +1,69 @@
+namespace quire.app.math_view
+
+fn num(s: str) -> quire.ast.Expr { quire.ast.Expr.Num(s.clone()) }
+fn name(s: str) -> quire.ast.Expr { quire.ast.Expr.Ident(s.clone()) }
+fn over(move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr { quire.ast.Expr.Binary { op: .Div, a, b } }
+fn joined(b: Mbox) -> str {
+    let out: Vec<str> = []
+    for r in b.runs { out.push(r.text.clone()) }
+    std.text.join(out, " ")
+}
+
+test "digit groups from five digits on" {
+    assert group_digits("1234") == "1234"
+    assert group_digits("12345") == "12\u{2009}345"
+    assert group_digits("-1234567.25") == "-1\u{2009}234\u{2009}567.25"
+}
+
+test "advances come from the bundled font" {
+    assert std.f32.abs(text_width("00", UPRIGHT, 10.0) - 9.9) < 0.001
+    assert text_width("", ITALIC, 10.0) == 0.0
+}
+
+test "variables are italic, longer names and units upright, subscripts literal" {
+    let x = layout(name("x"), 16.0, Names {})
+    assert x.runs.len() == 1 && x.runs[0].face == ITALIC
+    let re = layout(name("Re"), 16.0, Names {})
+    assert re.runs[0].face == UPRIGHT
+    let a = layout(name("A.net"), 16.0, Names {})
+    assert joined(a) == "A net"
+    assert a.runs[1].face == UPRIGHT && a.runs[1].size < a.runs[0].size && a.runs[1].y > 0.0
+    let units: Vec<str> = []
+    units.push("m")
+    let m = layout(name("m"), 16.0, Names { units })
+    assert m.runs[0].face == UPRIGHT
+}
+
+test "a fraction stacks its parts around a bar, without the slot's brackets" {
+    let b = layout(over(quire.ast.Expr.Paren(num("1")), num("2")), 16.0, Names {})
+    assert joined(b) == "1 2"
+    assert b.segs.len() == 1
+    let bar = b.segs[0]
+    assert b.runs[0].y < bar.y0 && b.runs[1].y > bar.y0
+    assert bar.y0 < 0.0
+    assert std.f32.abs((b.runs[0].x + b.runs[0].w / 2.0) - (bar.x0 + bar.x1) / 2.0) < 0.01
+}
+
+test "a computed tree gets the brackets it needs" {
+    let sum = quire.ast.Expr.Binary { op: .Add, a: num("1"), b: num("2") }
+    let neg = layout(quire.ast.Expr.Unary { op: .Neg, x: sum }, 16.0, Names {})
+    assert joined(neg) == "− ( 1 + 2 )"
+    let diff = quire.ast.Expr.Binary { op: .Sub, a: num("3"), b: quire.ast.Expr.Binary { op: .Sub, a: num("2"), b: num("1") } }
+    assert joined(layout(diff, 16.0, Names {})) == "3 − ( 2 − 1 )"
+}
+
+test "brackets grow around tall contents" {
+    let low = layout(quire.ast.Expr.Paren(num("1")), 16.0, Names {})
+    assert joined(low) == "( 1 )" && low.segs.len() == 0
+    let high = layout(quire.ast.Expr.Paren(over(num("1"), num("2"))), 16.0, Names {})
+    assert joined(high) == "1 2"
+    assert high.segs.len() == 5
+}
+
+test "measure reports the box and its baseline" {
+    let (w, h, base) = measure(num("10"), 20.0)
+    assert std.f32.abs(w - 19.8) < 0.001
+    assert base > 0.0 && base < h
+    let (_, h2, base2) = measure(over(num("1"), num("2")), 20.0)
+    assert h2 > h && base2 > base
+}

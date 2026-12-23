@@ -1,0 +1,110 @@
+/// Completion of names being typed in a unit slot. Port of the unit part of
+/// crates/quire-service/src/lib.rs (`complete_units`). Previews need the evaluator's value
+/// formatting, which is not ported: they are empty here.
+namespace quire.service.complete
+
+/// One meaning a typed name can have: what to insert, and what it is.
+pub struct Completion { name: str, kind: str, insert: str, preview: str, title: Option<str>, quantity: Option<str>, quoted_only: bool }
+
+/// The sort key of a rank: smaller first, the same order as the Rust `Rank` (quoted, tier,
+/// class, length, catalog order).
+fn sort_key(quoted: bool, tier: u8, class: u8, len: u64, order: u64) -> u64 {
+    let q: u64 = if quoted { 1 } else { 0 }
+    let l = if len > 255 { 255 } else { len }
+    let o = if order > 65535 { 65535 } else { order }
+    ((q * 8 + tier.to_u64()) * 8 + class.to_u64()) * 256 * 65536 + l * 65536 + o
+}
+
+/// The text that gives a unit its name there: `°C`, or `'%` where a plain name would not read
+/// as that unit (a variable of the same name, a quoted-only unit, or a name that is not one word).
+fn unit_insert(name: str, variable: bool) -> str {
+    let word = !name.is_empty() && !name.contains(".") && !name.contains("/") && !name.contains(" ") && !name.contains("%")
+    let bare = word && !variable && quire.units.Registry.lookup_bare(quire.units.Registry.new(), name.clone()).is_some()
+    if bare { name.clone() } else { "'${name}" }
+}
+
+/// Completions for a unit typed in a slot, best first: the units `query` matches, the document's
+/// own units (`custom`), its variables (`yours`, kind "variable") and the constants. A query
+/// starting with `'` also lists the units that are written only quoted.
+pub fn complete_units(query: str, yours: Vec<str>, custom: Vec<str>) -> Vec<Completion> {
+    let quoted = query.starts_with("'")
+    let q = if quoted { query[1..query.len()].clone() } else { query.clone() }
+    let rows: Vec<Completion> = Vec.new()
+    let keys: Vec<u64> = Vec.new()
+    let order: u64 = 0
+    for i in quire.units.catalog() {
+        if quoted || !i.quoted {
+            let name = i.symbol.clone()
+            let variable = yours.contains(name.clone())
+            let quoted_only = i.quoted && quire.units.Registry.lookup_bare(quire.units.Registry.new(), name.clone()).is_none()
+            let cand = quire.service.unit_search.unit_candidate(i.clone(), order)
+            let title = i.title.clone()
+            let quantity = i.quantity.clone()
+            if quire.service.unit_search.rank(q.clone(), cand) is .Some(r) {
+                keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
+                rows.push(Completion { name: name.clone(), kind: "unit", insert: unit_insert(name, variable), preview: "", title: .Some(title), quantity, quoted_only })
+            }
+        }
+        order += 1
+    }
+    for n in custom {
+        let cand = quire.service.unit_search.Candidate { symbol: n.clone(), aliases: Vec.new(), title: "", quantity: .None, class: quire.service.unit_search.CONSTANT_CLASS, quoted: false, prefix: "", order: 0 }
+        if quire.service.unit_search.rank(q.clone(), cand) is .Some(r) {
+            keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
+            rows.push(Completion { name: n.clone(), kind: "unit", insert: unit_insert(n.clone(), false), preview: "", title: .None, quantity: .None, quoted_only: false })
+        }
+    }
+    let yo: u64 = 0
+    for y in yours {
+        let cand = quire.service.unit_search.Candidate { symbol: y.clone(), aliases: Vec.new(), title: "", quantity: .None, class: 0, quoted: false, prefix: "", order: yo }
+        if quire.service.unit_search.rank(q.clone(), cand) is .Some(r) {
+            keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
+            rows.push(Completion { name: y.clone(), kind: "variable", insert: y.clone(), preview: "", title: .None, quantity: .None, quoted_only: false })
+        }
+        yo += 1
+    }
+    let co: u64 = 0
+    for c in quire.eval.constants.all() {
+        let quantity = quire.units.quantity_of(c.dim.clone())
+        let cand = quire.service.unit_search.Candidate { symbol: c.name.clone(), aliases: Vec.new(), title: c.title.clone(), quantity: quantity.clone(), class: quire.service.unit_search.CONSTANT_CLASS, quoted: false, prefix: "", order: co }
+        if quire.service.unit_search.rank(q.clone(), cand) is .Some(r) {
+            let bare = quire.units.Registry.lookup_bare(quire.units.Registry.new(), c.name.clone()).is_none()
+            let insert = if bare { c.name.clone() } else { "#${c.name}" }
+            keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
+            rows.push(Completion { name: c.name.clone(), kind: "constant", insert, preview: "", title: .Some(c.title.clone()), quantity, quoted_only: false })
+        }
+        co += 1
+    }
+    // insertion sort of the row indices by key (the lists are short)
+    let idx: Vec<u64> = Vec.new()
+    let k: u64 = 0
+    while k < rows.len() {
+        idx.push(k)
+        k += 1
+    }
+    let i: u64 = 1
+    while i < idx.len() {
+        let cur = idx[i]
+        let j = i
+        while j > 0 && keys[idx[j - 1]] > keys[cur] {
+            idx[j] = idx[j - 1]
+            j -= 1
+        }
+        idx[j] = cur
+        i += 1
+    }
+    let out = Vec.new()
+    let seen: Vec<str> = Vec.new()
+    for p in idx {
+        let c = rows[p].clone()
+        let key = "${c.kind}:${c.name}"
+        if !seen.contains(key.clone()) {
+            seen.push(key)
+            out.push(c)
+            if out.len() >= quire.service.unit_search.LIMIT {
+                break
+            }
+        }
+    }
+    out
+}
