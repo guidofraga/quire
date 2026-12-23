@@ -141,6 +141,46 @@ def note_save_refused(s):
     check(not copies(s), "the copy outlived the save: %r" % copies(s))
 
 
+def disk_now(folder):
+    with open(os.path.join(folder, "document.json")) as f:
+        return exprs(json.load(f))
+
+
+@mine
+def conflict_takes_no_typed_key(s):
+    """The changed-on-disk question opens while typing: no key of the burst answers it."""
+    book = notebook(s)
+    note = os.path.join(book, "Alpha.quire")
+    s.start(book)
+    with open(os.path.join(note, "document.json")) as f:
+        theirs = json.load(f)
+    theirs["regions"] = [math(0, "other := 7", 40, 60)]
+    with open(os.path.join(note, "document.json"), "w") as f:
+        json.dump(theirs, f)
+    add_in_note(s, "q:=5")
+    s.settle(2.0)
+    s.shot("asked")
+    asked = s.pixels()
+    for text in ("w:=6", "e:=1"):
+        s.type(text)
+        for k in ("Return", "Return", "space", "Return"):
+            s.key(k)
+    s.settle(1.0)
+    s.shot("after-burst")
+    check(disk_now(note) == ["other:=7"], "a typed key answered: %r" % disk_now(note))
+    check(s.pixels() == asked, "the question changed under the burst")
+    check("q:=5" in kept(s), "what was typed is not kept: %r" % kept(s))
+    s.key("Tab")
+    s.shot("tabbed")
+    check(s.pixels() != asked, "Tab focuses nothing")
+    check(disk_now(note) == ["other:=7"], "Tab answered")
+    s.key("Return")
+    s.settle(1.0)
+    s.shot("cancelled")
+    check(disk_now(note) == ["other:=7"], "the first button is Cancel: %r" % disk_now(note))
+    check("q:=5" in kept(s), "lost on cancel: %r" % kept(s))
+
+
 @mine
 def warnings_banner(s):
     """A document opened with a damaged part: the banner, its Details, Esc, and dismissing it."""

@@ -41,3 +41,17 @@ fn tx_source_of(s: State) -> str {
     let .Some(ed) = s.editing else { return "" }
     std.text.join(ed.lines, "\n")
 }
+
+test "a bar or a bracket typed beside a locked block is written, escaped where need be" {
+    let s = State.new()
+    s.show_document(parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"t\",\"kind\":\"text\",\"at\":[40,60],\"text\":\"x\"}]}") ?? empty_document(), "")
+    s.editing = .Some(Editing { id: "t", kind: .Text, lines: ["| a |", "|---|", "", "x"].to_vec(), line: 0 })
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    tx_update(mut s, .Typed(" "), mut cmds)
+    tx_update(mut s, .Typed("|"), mut cmds)
+    tx_update(mut s, .Typed("["), mut cmds)
+    tx_update(mut s, .Typed("^"), mut cmds)
+    let got = tx_source_of(s)
+    assert got.starts_with("| a |\n|---|\n\nx |[")
+    assert got == "| a |\n|---|\n\nx |[\\^"
+}
