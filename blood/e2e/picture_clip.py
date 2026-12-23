@@ -8,6 +8,7 @@ import random
 import struct
 import sys
 import time
+import urllib.parse
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -40,6 +41,21 @@ class Owner:
         self.win.set_selection_owner(self.clip, X.CurrentTime)
         self.d.sync()
         check(self.d.get_selection_owner(self.clip) == self.win, "could not take the clipboard")
+
+    def read_text(self, seconds=3.0):
+        utf8, prop = self.d.intern_atom("UTF8_STRING"), self.d.intern_atom("QUIRE_TEST")
+        self.win.convert_selection(self.clip, utf8, prop, X.CurrentTime)
+        self.d.flush()
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if self.d.pending_events():
+                e = self.d.next_event()
+                if e.type == X.SelectionNotify:
+                    if e.property == X.NONE:
+                        return None
+                    return bytes(self.win.get_full_property(prop, X.AnyPropertyType).value).decode()
+            time.sleep(0.02)
+        return None
 
     def serve(self, data, seconds=6.0):
         deadline = time.time() + seconds
@@ -100,7 +116,84 @@ def paste(s):
     return "pasted %r" % seen
 
 
+def drag_files(s, paths, x, y):
+    """A second client as an XDND source: offers `paths` and drops them at (x, y) of the window."""
+    d = display.Display(s.display)
+    src = d.screen().root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
+    target = d.create_resource_object("window", s.win.id)
+    atom = d.intern_atom
+    uris = "".join("file://%s\r\n" % urllib.parse.quote(p) for p in paths).encode()
+    src.set_selection_owner(atom("XdndSelection"), X.CurrentTime)
+
+    def send(kind, data):
+        target.send_event(protocol.event.ClientMessage(window=target, client_type=atom(kind), data=(32, data)))
+        d.flush()
+
+    def wait(kind, seconds=4.0):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if not d.pending_events():
+                time.sleep(0.01)
+                continue
+            e = d.next_event()
+            if e.type == X.SelectionRequest:
+                e.requestor.change_property(e.property, e.target, 8, uris)
+                e.requestor.send_event(protocol.event.SelectionNotify(
+                    time=e.time, requestor=e.requestor, selection=e.selection, target=e.target, property=e.property))
+                d.flush()
+            elif e.type == X.ClientMessage and e.client_type == atom(kind):
+                return list(e.data[1])
+        raise drive.Failed("the app never sent %s" % kind)
+
+    aware = target.get_full_property(atom("XdndAware"), X.AnyPropertyType)
+    check(aware is not None, "the window does not say it takes drops")
+    at = target.translate_coords(d.screen().root, 0, 0)
+    g = target.get_geometry()
+    send("XdndEnter", [src.id, 5 << 24, atom("text/uri-list"), 0, 0])
+    send("XdndPosition", [src.id, 0, ((g.x + x) << 16) | (g.y + y), 0, atom("XdndActionCopy")])
+    status = wait("XdndStatus")
+    check(status[1] & 1, "the drop was not accepted: %r" % status)
+    send("XdndDrop", [src.id, 0, X.CurrentTime, 0, 0])
+    done = wait("XdndFinished")
+    d.close()
+    s.settle(1.5)
+    return done
+
+
+def drop(s):
+    here = s.write_doc("here.quire", [drive.math(0, "alpha := 12")])
+    other = s.write_doc("other.quire", [drive.math(0, "beta := 34")])
+    pic = s.path("my pic é.png")
+    with open(pic, "wb") as f:
+        f.write(png(96, 64))
+    note = s.path("notes.txt")
+    with open(note, "w") as f:
+        f.write("hello")
+    s.start(here)
+    drag_files(s, [pic], 700, 500)
+    s.shot("dropped")
+    drag_files(s, [note], 700, 300)
+    s.shot("refused")
+    s.key("s", ctrl=True)
+    s.settle(1.5)
+    found = pictures(here)
+    check(len(found) == 1 and found[0]["size"] == [96.0, 64.0], "after the drop the document has %r" % found)
+    at = found[0]["at"]
+    drag_files(s, [other], 700, 500)
+    s.shot("opened")
+    s.key("a", ctrl=True)
+    s.key("c", ctrl=True)
+    s.settle(0.8)
+    owner = Owner(s.display)
+    got = owner.read_text()
+    check(got is not None and "beta" in got, "after dropping a document the copy read %r" % got)
+    owner.d.close()
+    s.must_live("dropping files")
+    return "picture placed at %r; text file refused; document opened" % at
+
+
 if __name__ == "__main__":
     drive.SCENARIOS.clear()
     drive.scenario(paste)
+    drive.scenario(drop)
     sys.exit(drive.main())

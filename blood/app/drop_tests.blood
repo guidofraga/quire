@@ -1,0 +1,14 @@
+/// The paths a drop may name.
+namespace quire.app
+
+test "drop paths decode escapes and stay on this machine" {
+    assert drop_path("file:///tmp/a%20b.png", "box") is .Some(p) && p == "/tmp/a b.png"
+    assert drop_path("file://localhost/a.sm", "box") is .Some(q) && q == "/a.sm"
+    assert drop_path("file://box/a.sm", "box") is .Some(r) && r == "/a.sm"
+    assert drop_path("file://elsewhere/a.sm", "box") is .None
+    assert drop_path("http://x/a.png", "box") is .None
+    assert drop_path("file:///a%00b", "box") is .None
+    assert drop_path("file:///a%2", "box") is .None
+    assert drop_path("file:///a%zz", "box") is .None
+    assert drop_path("file:///%ff", "box") is .None
+}
