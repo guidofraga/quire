@@ -18,6 +18,8 @@ pub struct MoveUndo {
 pub struct TreeState {
     /// The row whose menu is open (`""`: none).
     menu: str = ""
+    /// The name being typed for the item being renamed.
+    name: ui.TextField = ui.TextField {}
     /// Where the "⋯" that opened it was (0: a right click, which has its own point).
     at_x: f32 = 0.0
     at_y: f32 = 0.0
@@ -31,11 +33,19 @@ pub struct TreeState {
     said: str = ""
 }
 
+/// A field's change, which has no equality of its own: two are never the same keystroke.
+pub struct Typed { change: ui.FieldChange }
+
+impl std.Eq for Typed {
+    fn eq(a: Self, b: Self) -> bool { false }
+}
+
 @derive(Eq) pub enum TreeMsg {
     Menu(str)
     Close
     Open(str)
     Rename(str)
+    Typed { field: str, typed: Typed }
     Duplicate(str)
     Colour { rel: str, color: str }
     NewNote(str)
@@ -259,6 +269,10 @@ fn trash_item(mut s: State, rel: str) needs { std.sys.Fs, std.sys.Env, std.sys.C
     }
 }
 
+fn rename_id(row: u64) -> ui.Id {
+    ui.key("app").child("root").child("sidebar").child("in").child("scroll").index(row).child("actions").child("name").child("in")
+}
+
 fn move_query_id() -> ui.Id { ui.key("app").child("treedlg").child("place").child("card").child("q") }
 
 fn open_menu(mut s: State, rel: str, x: f32, y: f32) {
@@ -293,7 +307,20 @@ pub fn tree_update(mut s: State, move msg: TreeMsg, mut cmds: ui.Cmds<Msg>) need
             s.panel.focus = ""
         }
         .Open(rel) => open_note(mut s, rel)
-        .Rename(rel) => s.panel.note_menu = rel.clone()
+        .Rename(rel) => {
+            s.panel.note_menu = rel.clone()
+            // the field takes the keyboard with the name selected: typing replaces it
+            s.panel.tm.name.set(last_name(rel))
+            s.panel.tm.name.select_all()
+            s.panel.draft_field = ""
+            s.panel.focus = "ren|$rel|s"
+            if row_of(s, rel) is .Some(i) { cmds.focus(rename_id(i)) }
+        }
+        .Typed { field, typed } => {
+            let _ = s.panel.tm.name.apply_change(typed.change)
+            s.panel.draft_field = field.clone()
+            s.panel.draft = s.panel.tm.name.value.clone()
+        }
         .Duplicate(rel) => duplicate_note(mut s, rel)
         .Colour { rel, color } => colour_item(mut s, rel, color)
         .NewNote(dir) => new_under(mut s, dir, false)
