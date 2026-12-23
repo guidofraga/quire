@@ -79,6 +79,8 @@ pub struct State {
     armed: str = ""
     /// A headless picture: the recent files are neither read nor written.
     private_run: bool = false
+    /// The free canvas (`page.view` is not "pages"): no sheets, a dotted ground.
+    canvas: bool = false
     /// The region being dragged and where it was.
     drag: Option<(str, f64, f64)> = Option.None
     geom: PageGeom = PageGeom {}
@@ -858,6 +860,13 @@ pub fn State.refresh(mut s: State) {
     let report = quire.service.report(s.doc)
     let items: Vec<Item> = []
     s.geom = page_geom(s.doc)
+    let view = if s.doc.json.get_view("page") is .Some(page) { member_str(page.to_owned(), "view") } else { "" }
+    s.canvas = view != "pages"
+    if s.canvas {
+        // The canvas starts at (48, 24) in the viewport and keeps the paper's printable width.
+        let width = s.geom.w - s.geom.left - s.geom.right
+        s.geom = PageGeom { w: 1280.0, h: 100000.0, top: 0.0, left: 48.0, right: 1280.0 - 48.0 - width, bottom: 0.0 }
+    }
     collect(s.doc.regions, 0.0, 0.0, s.geom.w - s.geom.left - s.geom.right, mut items)
     items.sort_by({ a, b => reading_order(a, b) })
     s.checks = 0
@@ -865,6 +874,22 @@ pub fn State.refresh(mut s: State) {
     s.errors = report.error_count
     for view in report.regions {
         let o = view.outcome
+        // A solve block reports "<id>:f" (what it finds) and "<id>:cN" (its constraints).
+        for i in 0..items.len() {
+            if items[i].kind != "solve" || !o.id.starts_with("${items[i].id}:") { continue }
+            if o.error is .Some(e) { items[i].error = e.clone() }
+            if o.id == "${items[i].id}:f" {
+                items[i].shown = o.shown.clone() ?? ""
+                items[i].result = view.result.clone()
+                items[i].units = o.units.clone()
+            } else if o.id.starts_with("${items[i].id}:c") {
+                items[i].cells.push([quire.eval.sheet.CellOutcome { verdict: o.check.clone() }])
+                if o.check is .Some(ok) {
+                    s.checks += 1
+                    if !ok { s.failing += 1 }
+                }
+            }
+        }
         for i in 0..items.len() {
             if items[i].id == o.id {
                 items[i].shown = o.shown.clone() ?? ""
@@ -874,6 +899,11 @@ pub fn State.refresh(mut s: State) {
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
                 items[i].cells = o.cells.clone()
+                // A line that reads "OK" or "FAIL" is a check too.
+                if o.check is .None && o.cells.len() == 0 && o.shown is .Some(word) && (word == "\"OK\"" || word == "\"FAIL\"") {
+                    s.checks += 1
+                    if word == "\"FAIL\"" { s.failing += 1 }
+                }
                 for row in o.cells {
                     for cell in row {
                         if cell.verdict is .Some(ok) {
