@@ -1,0 +1,308 @@
+/// 3D plots as the app draws them (Plot3D.tsx, geom3d.ts): an orthographic camera, surfaces
+/// coloured by height and painted farthest first, curves on top, numbers along the box's edges.
+namespace quire.pdf
+
+priv const MAX_FACES: u64 = 6400
+
+priv struct V3 { x: f64, y: f64, z: f64 }
+priv struct Camera { az: f64, el: f64, scale: f64, cx: f64, cy: f64, lo: V3, hi: V3 }
+priv struct Face { depth: i64, pts: Vec<f64>, color: u32 }
+priv struct Label { text: str, x: f64, y: f64, half: f64 }
+
+/// A point of the cube on the screen: x right, y up, z the depth.
+priv fn turned_point(c: Camera, p: V3) -> V3 {
+    let xr = p.x * std.f64.cos(c.az) - p.y * std.f64.sin(c.az)
+    let yr = p.x * std.f64.sin(c.az) + p.y * std.f64.cos(c.az)
+    V3 { x: xr, y: p.z * std.f64.cos(c.el) + yr * std.f64.sin(c.el), z: yr * std.f64.cos(c.el) - p.z * std.f64.sin(c.el) }
+}
+
+priv fn screen(c: Camera, p: V3) -> V3 {
+    let q = turned_point(c, p)
+    V3 { x: c.cx + q.x * c.scale, y: c.cy - q.y * c.scale, z: q.z }
+}
+
+priv fn unit_of(v: f64, lo: f64, hi: f64) -> f64 { (v - lo) / (hi - lo) * 2.0 - 1.0 }
+
+priv fn cube(c: Camera, x: f64, y: f64, z: f64) -> V3 {
+    V3 { x: unit_of(x, c.lo.x, c.hi.x), y: unit_of(y, c.lo.y, c.hi.y), z: unit_of(z, c.lo.z, c.hi.z) }
+}
+
+/// Heights from low to high: blue, cyan, green, yellow, red.
+priv fn heat(t: f64) -> u32 {
+    let stops: [u32; 5] = [0x313695, 0x45A0D2, 0x60BE78, 0xF5DC50, 0xD73027]
+    let u = if std.f64.is_finite(t) { std.f64.clamp(t, 0.0, 1.0) * 4.0 } else { 0.0 }
+    let i = std.num.min<u64>(std.f64.floor(u).to_u64(), 3)
+    let f = u - i.to_f64()
+    let out: u32 = 0
+    let shift: u32 = 65536
+    for _ in 0..3 {
+        let a = ((stops[i] / shift) % 256).to_f64()
+        let b = ((stops[i + 1] / shift) % 256).to_f64()
+        out = out * 256 + std.f64.round(a + (b - a) * f).to_u64().to_u32()
+        shift /= 256
+    }
+    out
+}
+
+/// Round values (1, 2, 2.5, 5 × 10ⁿ) inside [lo, hi], about four of them.
+priv fn ticks3(lo: f64, hi: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let raw = (hi - lo) / 4.0
+    if !(raw > 0.0) {
+        out.push(lo)
+        return out
+    }
+    let mag = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
+    let step = mag * (if mag >= raw { 1.0 } else if 2.0 * mag >= raw { 2.0 } else if 2.5 * mag >= raw { 2.5 } else if 5.0 * mag >= raw { 5.0 } else { 10.0 })
+    let v = std.f64.ceil(lo / step - 0.000000001) * step
+    while v <= hi + step * 0.000000001 && out.len() < 50 {
+        out.push(v)
+        v += step
+    }
+    out
+}
+
+priv fn widen(mut lo: f64, mut hi: f64, data: Vec<f64>) {
+    for v in data {
+        if !std.f64.is_finite(v) { continue }
+        if v < lo { lo = v }
+        if v > hi { hi = v }
+    }
+}
+
+/// Every `step`-th index of 0…n−1, always ending at n − 1.
+priv fn every(n: u64, step: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    while i + 1 < n {
+        out.push(i)
+        i += step
+    }
+    if n > 0 { out.push(n - 1) }
+    out
+}
+
+priv fn finite3(p: V3) -> bool { std.f64.is_finite(p.x) && std.f64.is_finite(p.y) && std.f64.is_finite(p.z) }
+
+pub fn plot3d_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.RegionView>) -> Block {
+    let size = member(r.json, "size")
+    let w = 420.0
+    let h = 340.0
+    if size.at_view(0) is .Some(v) { w = v.as_f64() ?? w }
+    if size.at_view(1) is .Some(v) { h = v.as_f64() ?? h }
+    w = std.f64.clamp(w, 80.0, 2000.0)
+    h = std.f64.clamp(h, 60.0, 2000.0)
+    if view is .Some(v) && v.outcome.plot is .Some(p) && !p.series.is_empty() {
+        return draw3(s, r, p, w, h)
+    }
+    let message: str = "[plot: no data to draw]"
+    if view is .Some(v) && v.outcome.error is .Some(e) { message = e.clone() }
+    let n = note_block(s, message, w)
+    let ops: Vec<Op> = [box_path(0.0, 0.0, w, h, GRID)]
+    put(mut ops, n.ops, 8.0, 8.0)
+    Block { ops, w, h }
+}
+
+priv fn draw3(s: Sheet, r: quire.doc.Region, p: quire.eval.plot.PlotOutcome, w: f64, h: f64) -> Block {
+    let big = 1.0e300
+    let x0 = big
+    let x1 = -big
+    let y0 = big
+    let y1 = -big
+    let z0 = big
+    let z1 = -big
+    for series in p.series {
+        if series.error.is_some() { continue }
+        widen(mut x0, mut x1, series.xs)
+        widen(mut y0, mut y1, series.ys)
+        widen(mut z0, mut z1, series.zs)
+    }
+    if x0 > x1 { x0 = 0.0; x1 = 1.0 } else if x0 == x1 { x0 -= 0.5; x1 += 0.5 }
+    if y0 > y1 { y0 = 0.0; y1 = 1.0 } else if y0 == y1 { y0 -= 0.5; y1 += 0.5 }
+    if z0 > z1 { z0 = 0.0; z1 = 1.0 } else if z0 == z1 { z0 -= 0.5; z1 += 0.5 }
+    let saved = member(r.json, "camera")
+    let azimuth = number_of(saved, "azimuth") ?? -50.0
+    let elevation = std.f64.clamp(number_of(saved, "elevation") ?? 25.0, -89.0, 89.0)
+    let distance = std.f64.clamp(number_of(saved, "distance") ?? 3.0, 0.75, 10.0)
+    let rad = 3.141592653589793 / 180.0
+    let c = Camera {
+        az: azimuth * rad, el: elevation * rad,
+        scale: std.f64.min(w, h) / 3.4 * (3.0 / distance),
+        cx: w / 2.0, cy: h / 2.0 + 8.0,
+        lo: V3 { x: x0, y: y0, z: z0 }, hi: V3 { x: x1, y: y1, z: z1 },
+    }
+    let ops: Vec<Op> = [Op.Clip { x: 0.0, y: 0.0, w, h }]
+    // the box: its twelve edges, faint
+    for i in 0..8 {
+        for j in i + 1..8 {
+            let differ: u64 = 0
+            let a = V3 { x: if i / 4 == 0 { -1.0 } else { 1.0 }, y: if (i / 2) % 2 == 0 { -1.0 } else { 1.0 }, z: if i % 2 == 0 { -1.0 } else { 1.0 } }
+            let b = V3 { x: if j / 4 == 0 { -1.0 } else { 1.0 }, y: if (j / 2) % 2 == 0 { -1.0 } else { 1.0 }, z: if j % 2 == 0 { -1.0 } else { 1.0 } }
+            if a.x != b.x { differ += 1 }
+            if a.y != b.y { differ += 1 }
+            if a.z != b.z { differ += 1 }
+            if differ != 1 { continue }
+            let from = screen(c, a)
+            let to = screen(c, b)
+            let pts: Vec<f64> = [from.x, from.y, to.x, to.y]
+            ops.push(Op.Path { pts: move pts, width: 1.0, color: 0xD9D8D4 })
+        }
+    }
+    let faces: Vec<Face> = []
+    for series in p.series {
+        let n = series.cols
+        if n < 2 || series.error.is_some() { continue }
+        let count = std.num.min<u64>(std.num.min<u64>(series.xs.len(), series.ys.len()), series.zs.len())
+        let rows = count / n
+        if rows < 2 { continue }
+        let low = big
+        let high = -big
+        widen(mut low, mut high, series.zs)
+        let step: u64 = 1
+        while ((rows - 1) / step) * ((n - 1) / step) > MAX_FACES { step += 1 }
+        let js = every(rows, step)
+        let is_ = every(n, step)
+        for a in 0..js.len() - 1 {
+            for b in 0..is_.len() - 1 {
+                let corners: [u64; 4] = [js[a] * n + is_[b], js[a] * n + is_[b + 1], js[a + 1] * n + is_[b + 1], js[a + 1] * n + is_[b]]
+                let pts: Vec<f64> = []
+                let depth = 0.0
+                let height = 0.0
+                let whole = true
+                for k in corners {
+                    let raw = V3 { x: series.xs[k], y: series.ys[k], z: series.zs[k] }
+                    if !finite3(raw) {
+                        whole = false
+                        break
+                    }
+                    let q = screen(c, cube(c, raw.x, raw.y, raw.z))
+                    pts.push(q.x)
+                    pts.push(q.y)
+                    depth += q.z
+                    height += raw.z
+                }
+                if whole {
+                    faces.push(Face { depth: std.f64.round(depth * 1.0e9).to_i64(), pts, color: heat((height / 4.0 - low) / (high - low)) })
+                }
+            }
+        }
+    }
+    faces.sort_by_key(|f| -f.depth)
+    for f in faces {
+        ops.push(Op.Path { pts: f.pts.clone(), width: 0.0, color: f.color, closed: true, fill: true })
+        ops.push(Op.Path { pts: f.pts.clone(), width: 0.4, color: 0x6B6B6B, closed: true })
+    }
+    let smath = text_of(r.json, "palette") == "smath"
+    let palette: [u32; 8] = [0x2A78D6, 0xEB6834, 0x1BAF7A, 0xEDA100, 0xE87BA4, 0x008300, 0x6250D6, 0xE34948]
+    for i in 0..p.series.len() {
+        if p.series[i].cols > 1 || p.series[i].error.is_some() { continue }
+        let color = if smath && i % 6 == 0 { 0x0000FF } else { palette[i % 8] }
+        let pts: Vec<f64> = []
+        let count = std.num.min<u64>(std.num.min<u64>(p.series[i].xs.len(), p.series[i].ys.len()), p.series[i].zs.len())
+        for k in 0..count {
+            let raw = V3 { x: p.series[i].xs[k], y: p.series[i].ys[k], z: p.series[i].zs[k] }
+            if finite3(raw) {
+                let q = screen(c, cube(c, raw.x, raw.y, raw.z))
+                pts.push(q.x)
+                pts.push(q.y)
+            } else if !pts.is_empty() {
+                if pts.len() >= 4 { ops.push(Op.Path { pts: pts.clone(), width: 2.0, color }) }
+                pts.clear()
+            }
+        }
+        if pts.len() >= 4 { ops.push(Op.Path { pts: move pts, width: 2.0, color }) }
+    }
+    labels3(s, r, p, c, w, h, mut ops)
+    ops.push(Op.Unclip)
+    Block { ops, w, h }
+}
+
+priv fn kept(s: Sheet, text: str, size: f64, x: f64, y: f64, w: f64, h: f64) -> Label {
+    let half = measure(s.text.fonts, 4, size, text) / 2.0
+    Label { text: text.clone(), x: std.f64.min(std.f64.max(x, half + 2.0), w - half - 2.0), y: std.f64.min(std.f64.max(y, 11.0), h - 4.0), half }
+}
+
+priv fn touch(a: Label, b: Label, gap: f64) -> bool {
+    a.x - a.half < b.x + b.half + gap && b.x - b.half < a.x + a.half + gap && a.y - 9.0 < b.y + 3.0 + gap && b.y - 9.0 < a.y + 3.0 + gap
+}
+
+/// Numbers along the edges nearest the viewer (z up the leftmost vertical one), then the axes'
+/// names beyond them.
+priv fn labels3(s: Sheet, r: quire.doc.Region, p: quire.eval.plot.PlotOutcome, c: Camera, w: f64, h: f64, mut ops: Vec<Op>) {
+    let ticks: Vec<Label> = []
+    let titles: Vec<Label> = []
+    let units: Vec<str> = [p.x_unit.clone(), p.y_unit.clone(), p.z_unit.clone()]
+    let names: Vec<str> = ["x", "y", "z"]
+    let lows: Vec<f64> = [c.lo.x, c.lo.y, c.lo.z]
+    let highs: Vec<f64> = [c.hi.x, c.hi.y, c.hi.z]
+    let axes: Vec<Vec<f64>> = []
+    for a in 0..3 {
+        let best: Vec<f64> = []
+        let nearest = 1.0e300
+        for i in 0..4 {
+            let s0 = if i / 2 == 0 { -1.0 } else { 1.0 }
+            let s1 = if i % 2 == 0 { -1.0 } else { 1.0 }
+            let at: Vec<f64> = [0.0, 0.0, 0.0]
+            let first: u64 = if a == 0 { 1 } else { 0 }
+            let second: u64 = if a == 2 { 1 } else { 2 }
+            at[first] = s0
+            at[second] = s1
+            if a != 2 && at[2] != -1.0 { continue }
+            let q = turned_point(c, V3 { x: at[0], y: at[1], z: at[2] })
+            let d = if a == 2 { q.x } else { q.z }
+            if d < nearest {
+                nearest = d
+                best = move at
+            }
+        }
+        axes.push(move best)
+    }
+    for a in 0..3 {
+        if axes[a].len() != 3 { continue }
+        for t in ticks3(lows[a], highs[a]) {
+            let at = axes[a].clone()
+            at[a] = unit_of(t, lows[a], highs[a])
+            let q = screen(c, V3 { x: at[0], y: at[1], z: at[2] })
+            let dx = q.x - w / 2.0
+            let dy = q.y - h / 2.0
+            let len = std.f64.max(std.f64.sqrt(dx * dx + dy * dy), 1.0)
+            ticks.push(kept(s, four_figures(t), 10.0, q.x + dx / len * 14.0, q.y + dy / len * 12.0 + 3.0, w, h))
+        }
+    }
+    for a in 0..3 {
+        if axes[a].len() != 3 { continue }
+        let at = axes[a].clone()
+        at[a] = 0.0
+        let q = screen(c, V3 { x: at[0], y: at[1], z: at[2] })
+        let dx = q.x - w / 2.0
+        let dy = q.y - h / 2.0
+        let len = std.f64.max(std.f64.sqrt(dx * dx + dy * dy), 1.0)
+        let name = localized(member(member(member(r.json, "axes"), names[a]), "label"), s.lang)
+        if name.is_empty() { name = names[a].clone() }
+        if !units[a].is_empty() && units[a] != "1" {
+            name.push(" (")
+            name.push(pretty(units[a]))
+            name.push(")")
+        }
+        let k: f64 = 0.0
+        let label = kept(s, name, 11.0, q.x + dx / len * 30.0, q.y + dy / len * 26.0 + 4.0, w, h)
+        while k < 14.0 {
+            let clash = false
+            for o in ticks { if touch(label, o, 3.0) { clash = true } }
+            for o in titles { if touch(label, o, 3.0) { clash = true } }
+            if !clash { break }
+            k += 1.0
+            label = kept(s, name, 11.0, q.x + dx / len * (30.0 + k * 5.0), q.y + dy / len * (26.0 + k * 5.0) + 4.0, w, h)
+        }
+        titles.push(label)
+    }
+    let shown: Vec<Label> = []
+    for t in ticks {
+        let clash = false
+        for o in titles { if touch(t, o, 3.0) { clash = true } }
+        for o in shown { if touch(t, o, 1.0) { clash = true } }
+        if !clash { shown.push(Label { text: t.text.clone(), x: t.x, y: t.y, half: t.half }) }
+    }
+    for t in shown { let _ = shape(s.text.fonts, 4, 10.0, t.x - t.half, t.y, t.text, 0x52514E, mut ops) }
+    for t in titles { let _ = shape(s.text.fonts, 5, 11.0, t.x - t.half, t.y, t.text, 0x52514E, mut ops) }
+}
