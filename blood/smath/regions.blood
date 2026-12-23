@@ -59,14 +59,8 @@ priv fn reading_order(a: Reg, b: Reg) -> Ordering {
 priv fn region_list(mut c: Converter, d: Dom, parent: u64, ox: i64, oy: i64) -> Vec<Reg> {
     let found: Vec<Reg> = []
     for r in xchildren(d, parent, "region") { region_el(mut c, d, r, ox, oy, mut found) }
-    let out: Vec<Reg> = []
-    while !found.is_empty() {
-        let next = found.pop() catch { std.NotFound { .. } => break }
-        let at: u64 = 0
-        while at < out.len() && reading_order(out[at], next) == .Less { at += 1 }
-        let _ = try out.insert(at, move next)
-    }
-    out
+    found.sort_by { a, b => reading_order(a, b) }
+    found
 }
 
 /// The output regions for one `<region>` element. Any failure inside becomes a warning and
@@ -99,6 +93,7 @@ priv fn region_inner(mut c: Converter, d: Dom, r: u64, ox: i64, oy: i64, mut out
     if kids.is_empty() { return }
     let body = kids[0]
     let t = d.nodes[body].name.clone()
+    count(mut c, t, 1)
     try {
         if t == "math" {
             out.push(math_region(mut c, d, r, body, ox, oy)?)
@@ -186,6 +181,7 @@ priv fn write_xml(d: Dom, n: u64, ns: Vec<str>, top: bool, mut out: std.bytes.By
 
 /// An unknown or unconvertible region kept as its XML.
 priv fn legacy(mut c: Converter, d: Dom, r: u64, t: str, ox: i64, oy: i64, mut out: Vec<Reg>) {
+    count(mut c, "legacy:$t", 1)
     try {
         let reg = base(mut c, d, r, ox, oy, "legacy")?
         let w = dimension(mut c, d, r, "width")
@@ -455,14 +451,15 @@ priv fn text_region(mut c: Converter, d: Dom, r: u64, kids: Vec<u64>, ox: i64, o
     }
 
     // inline math ids follow their order in the (first) text: <region id>:m<n>
-    let count = c.inline.order.len() / texts.len()
-    for n in 0..count {
+    let used = c.inline.order.len() / texts.len()
+    for n in 0..used {
         let value = cached.lookup(c.inline.order[n].clone())
         if value is .Some(val) {
             let id = reg.id
             set_result(mut c, "$id:m$n", val)
         }
     }
+    count(mut c, "inline-math", used)
     let width = xattr_or(d, first, "width", "")
     if !width.is_empty() { jset(mut reg.o, "width", jint(pint(width)?)) }
     let fj = JObj {}
@@ -485,6 +482,7 @@ priv fn text_region(mut c: Converter, d: Dom, r: u64, kids: Vec<u64>, ox: i64, o
                 for _ in 0..level { marks.push("#") }
                 let title = esc(py_strip(h.title))
                 jset(mut reg.o, "text", jstr("$marks $title"))
+                count(mut c, "heading", 1)
                 text_empty = false
             }
         }
@@ -502,6 +500,7 @@ priv fn text_region(mut c: Converter, d: Dom, r: u64, kids: Vec<u64>, ox: i64, o
             let id = xattr(d, e, "id")
             if id is .Some(key) && c.inline.map.contains(key) { continue }
             region_el(mut c, d, e, ix, iy, mut out)
+            count(mut c, "hoisted", 1)
         }
     }
     if text_empty && out.len() > start + 1 {
@@ -553,6 +552,16 @@ priv fn area(mut c: Converter, d: Dom, r: u64, a: u64, ox: i64, oy: i64, mut out
     out.push(move reg)
 }
 
+/// `<td>` elements anywhere under `n`.
+priv fn cells_below(d: Dom, n: u64) -> u64 {
+    let total: u64 = 0
+    for k in d.nodes[n].kids {
+        if d.nodes[k].name == "td" { total += 1 }
+        total += cells_below(d, k)
+    }
+    total
+}
+
 priv fn table(mut c: Converter, d: Dom, r: u64, t: u64, ox: i64, oy: i64) -> Reg fails { SmathError } {
     let reg = base(mut c, d, r, ox, oy, "table")?
     let w = req_int(d, r, "width")?
@@ -569,6 +578,9 @@ priv fn table(mut c: Converter, d: Dom, r: u64, t: u64, ox: i64, oy: i64) -> Reg
             break
         }
     }
+    let dropped: u64 = 0
+    if body is .Some(b) { dropped = cells_below(d, b) }
+    count(mut c, "table-cells-dropped", dropped)
     jset(mut reg.o, "source", source)
     if body is .Some(b) {
         // cell values are recomputed live, never stored
@@ -800,6 +812,7 @@ priv fn attach_captions(mut c: Converter, mut regions: Vec<Reg>) {
             jset(mut o, "position", jstr(position))
             jset(mut regions[i].o, "caption", jobject(o))
             let _ = try regions.remove(at)
+            count(mut c, "caption", 1)
         }
     }
     for r in mut regions {

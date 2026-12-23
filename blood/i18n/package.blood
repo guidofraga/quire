@@ -1,0 +1,5 @@
+Package {
+    name: "quire.i18n"
+    deps: [
+    ]
+}

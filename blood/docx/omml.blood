@@ -1,0 +1,466 @@
+/// Quire's math AST as Office Math Markup (OMML), the equations Word edits. Follows the Rust
+/// `omml.rs`, which follows `app/src/math.ts`.
+namespace quire.docx
+
+const UNIT_COLOR: str = "1D5FA8"
+const CONSTANT_COLOR: str = "7C3AED"
+pub const PASS_COLOR: str = "1A7F37"
+pub const FAIL_COLOR: str = "C62828"
+/// A check at 90% of its limit or more.
+pub const NEAR_COLOR: str = "9A6700"
+
+/// How one region's math is set.
+pub struct MathStyle {
+    /// Plain names that mean units here (`2 m`).
+    units: Vec<str> = []
+    /// Plain names that mean built-in constants here.
+    constants: Vec<str> = []
+    /// `80 km/h` on one line rather than as a fraction.
+    flat_units: bool = false
+    group_digits: bool = false
+    /// Half-points.
+    size: u32 = 20
+    /// Strings without quotes (a choice's option).
+    bare_strings: bool = false
+}
+
+/// A result beside its formula.
+pub struct Shown { result: quire.ast.Expr, symbolic: bool = false, verdict: Option<bool> = Option.None }
+
+@derive(Copy, Eq)
+enum Face { Italic, Upright, Bold, Text }
+
+struct Parts { base: str, sub: str = "" }
+
+fn ident_parts(name: str) -> Parts {
+    for i in 1..name.len() {
+        if name.byte(i) == '.' {
+            if i + 1 == name.len() { break }
+            let base: str = "${name[0..i]}"
+            let sub: str = "${name[i + 1..]}"
+            return Parts { base: base, sub: sub }
+        }
+    }
+    Parts { base: name.clone() }
+}
+
+fn run(s: MathStyle, text: str, face: Face, color: str) -> str {
+    let out: str = "<m:r>"
+    match face {
+        .Italic => {}
+        .Upright => out.push("<m:rPr><m:sty m:val=\"p\"/></m:rPr>")
+        .Bold => out.push("<m:rPr><m:sty m:val=\"b\"/></m:rPr>")
+        .Text => out.push("<m:rPr><m:nor/></m:rPr>")
+    }
+    out.push("<w:rPr><w:rFonts w:ascii=\"Cambria Math\" w:hAnsi=\"Cambria Math\"/>")
+    if face == .Text && color.len() > 0 { out.push("<w:b/>") }
+    if color.len() > 0 { out.push("<w:color w:val=\"$color\"/>") }
+    out.push("<w:sz w:val=\"${s.size}\"/><w:szCs w:val=\"${s.size}\"/></w:rPr><m:t xml:space=\"preserve\">")
+    out.push(esc(text))
+    out.push("</m:t></m:r>")
+    out
+}
+
+fn op(s: MathStyle, text: str) -> str { run(s, text, .Upright, "") }
+
+fn mi(s: MathStyle, text: str) -> str {
+    let n: u64 = 0
+    for c in text.chars() { n += 1 }
+    run(s, text, if n == 1 { Face.Italic } else { Face.Upright }, "")
+}
+
+fn has(xs: Vec<str>, name: str) -> bool {
+    for x in xs {
+        if x == name { return true }
+    }
+    false
+}
+
+fn constant(s: MathStyle, name: str) -> str {
+    let p = ident_parts(name)
+    if p.sub.len() == 0 { return run(s, p.base, .Upright, CONSTANT_COLOR) }
+    sub_script(run(s, p.base, .Upright, CONSTANT_COLOR), run(s, p.sub, .Upright, CONSTANT_COLOR))
+}
+
+fn ident(s: MathStyle, name: str) -> str {
+    if has(s.units, name) { return run(s, name, .Upright, UNIT_COLOR) }
+    if has(s.constants, name) { return constant(s, name) }
+    let p = ident_parts(name)
+    if p.sub.len() == 0 { return mi(s, p.base) }
+    sub_script(mi(s, p.base), run(s, p.sub, .Upright, ""))
+}
+
+fn is_unit_leaf(s: MathStyle, x: quire.ast.Expr) -> bool {
+    match x {
+        .Unit(_) => true
+        .Ident(n) => has(s.units, n)
+        _ => false
+    }
+}
+
+fn is_unit_term(s: MathStyle, e: quire.ast.Expr) -> bool {
+    if is_unit_leaf(s, e) { return true }
+    match e {
+        .Binary { op: o, a, .. } => o == quire.ast.BinaryOp.Pow && is_unit_leaf(s, a)
+        _ => false
+    }
+}
+
+fn units_only(s: MathStyle, e: quire.ast.Expr) -> bool {
+    match e {
+        .Unit(_) => true
+        .Ident(n) => has(s.units, n)
+        .Paren(x) => units_only(s, x)
+        .Binary { op: o, a, b } => match o {
+            .Pow => units_only(s, a) && (b is .Num(_))
+            .Mul | .Juxt | .Div => units_only(s, a) && units_only(s, b)
+            _ => false
+        }
+        _ => false
+    }
+}
+
+/// A number, a unit, or a number with units.
+fn quantity(s: MathStyle, e: quire.ast.Expr) -> bool {
+    if (e is .Num(_)) || units_only(s, e) { return true }
+    match e {
+        .Binary { op: o, a, b } => (o == quire.ast.BinaryOp.Mul || o == quire.ast.BinaryOp.Juxt) && (a is .Num(_)) && units_only(s, b)
+        _ => false
+    }
+}
+
+fn unit_row(s: MathStyle, e: quire.ast.Expr) -> str {
+    match e {
+        .Paren(x) => "${op(s, "(")}${unit_row(s, x)}${op(s, ")")}"
+        .Binary { op: o, a, b } => match o {
+            .Mul | .Juxt => "${unit_row(s, a)}${op(s, "·")}${unit_row(s, b)}"
+            .Div => "${unit_row(s, a)}${op(s, "/")}${unit_row(s, b)}"
+            _ => m(s, e, "")
+        }
+        _ => m(s, e, "")
+    }
+}
+
+fn group_digits(n: str) -> str {
+    let start: u64 = if n.starts_with("-") { 1 } else { 0 }
+    let end = start
+    while end < n.len() && n.byte(end) >= '0' && n.byte(end) <= '9' { end += 1 }
+    let len = end - start
+    if len < 5 { return n.clone() }
+    let out = std.bytes.Bytes.new()
+    for i in 0..n.len() {
+        if i > start && i < end && (end - i) % 3 == 0 { out.push_str("\u{2009}") }
+        out.push_byte(n.byte(i))
+    }
+    out.to_str() ?? ""
+}
+
+fn binary(s: MathStyle, o: quire.ast.BinaryOp, a: quire.ast.Expr, b: quire.ast.Expr, color: str) -> str {
+    match o {
+        .Juxt => "${m(s, a, color)}${op(s, "\u{2009}")}${m(s, b, color)}"
+        .Mul => {
+            let dot = !is_unit_term(s, b) || (!(a is .Num(_)) && quantity(s, a))
+            let sign: str = if dot { "·" } else { "\u{2009}" }
+            "${m(s, a, color)}${op(s, sign)}${m(s, b, color)}"
+        }
+        .Div => {
+            if s.flat_units && units_only(s, b) && quantity(s, a) {
+                "${m(s, a, color)}${op(s, "/")}${unit_row(s, b)}"
+            } else {
+                fraction(m_unparen(s, a, color), m_unparen(s, b, color))
+            }
+        }
+        .Pow => {
+            let exp = m_unparen(s, b, color)
+            if a is .Ident(name) && !has(s.units, name) && !has(s.constants, name) {
+                let p = ident_parts(name)
+                if p.sub.len() > 0 {
+                    return "<m:sSubSup><m:e>${mi(s, p.base)}</m:e><m:sub>${run(s, p.sub, .Upright, "")}</m:sub><m:sup>$exp</m:sup></m:sSubSup>"
+                }
+            }
+            "<m:sSup><m:e>${m(s, a, color)}</m:e><m:sup>$exp</m:sup></m:sSup>"
+        }
+        .Add => "${m(s, a, color)}${op(s, "+")}${m(s, b, color)}"
+        .Sub => "${m(s, a, color)}${op(s, "−")}${m(s, b, color)}"
+        .PlusMinus => "${m(s, a, color)}${op(s, "±")}${m(s, b, color)}"
+        .Mod => "${m(s, a, color)}${op(s, " mod ")}${m(s, b, color)}"
+        .And => "${m(s, a, color)}${op(s, "∧")}${m(s, b, color)}"
+        .Or => "${m(s, a, color)}${op(s, "∨")}${m(s, b, color)}"
+    }
+}
+
+fn rows_of(rows: Vec<str>, rule: bool) -> str {
+    let arr: str = "<m:eqArr><m:eqArrPr><m:baseJc m:val=\"center\"/></m:eqArrPr>"
+    for r in rows { arr.push("<m:e>$r</m:e>") }
+    arr.push("</m:eqArr>")
+    if rule { delimited(arr, "│", "", "") } else { arr }
+}
+
+fn keyword(s: MathStyle, word: str) -> str { run(s, word, .Bold, "") }
+
+fn indented(s: MathStyle, body: str) -> str { "${op(s, "\u{2003}\u{2003}")}$body" }
+
+fn is_if(args: Vec<quire.ast.Expr>) -> bool { args.len() == 2 || args.len() == 3 }
+
+fn stmt(s: MathStyle, e: quire.ast.Expr, color: str) -> str {
+    if e is .Call { name, args } && name == "if" && is_if(args) { return if_rows(s, args, color) }
+    m(s, e, color)
+}
+
+fn if_rows(s: MathStyle, args: Vec<quire.ast.Expr>, color: str) -> str {
+    let rows: Vec<str> = []
+    let cur: Vec<quire.ast.Expr> = args.clone()
+    let word: str = "if"
+    while cur.len() >= 2 {
+        rows.push("${keyword(s, word)}${op(s, " ")}${m(s, cur[0], color)}")
+        rows.push(indented(s, stmt(s, cur[1], color)))
+        if cur.len() != 3 { break }
+        let next: Vec<quire.ast.Expr> = []
+        if cur[2] is .Call { name, args: inner } && name == "if" && is_if(inner) {
+            next = inner.clone()
+        }
+        if next.len() > 0 {
+            cur = move next
+            word = "else if"
+            continue
+        }
+        rows.push(keyword(s, "else"))
+        rows.push(indented(s, stmt(s, cur[2], color)))
+        break
+    }
+    rows_of(rows, true)
+}
+
+fn loop_rows(s: MathStyle, name: str, args: Vec<quire.ast.Expr>, color: str) -> str {
+    let n = args.len()
+    let head: str = if n == 2 && name == "while" {
+        "${keyword(s, "while")}${op(s, " ")}${m(s, args[0], color)}"
+    } else if n == 3 {
+        "${keyword(s, "for")}${op(s, " ")}${m(s, args[0], color)}${op(s, "∈")}${m(s, args[1], color)}"
+    } else if n == 4 {
+        "${keyword(s, "for")}${op(s, " ")}${m(s, args[0], color)}${op(s, ",")}${m(s, args[1], color)}${op(s, ",")}${m(s, args[2], color)}"
+    } else {
+        keyword(s, name)
+    }
+    let body: str = if n > 0 { indented(s, stmt(s, args[n - 1], color)) } else { "" }
+    rows_of([head, body], true)
+}
+
+fn is_program(e: quire.ast.Expr) -> bool {
+    match e {
+        .Define { .. } => true
+        .Call { name, args } => if name == "if" { if_in_rows(args) } else { name == "block" || name == "for" || name == "while" }
+        _ => false
+    }
+}
+
+fn if_in_rows(args: Vec<quire.ast.Expr>) -> bool {
+    if !is_if(args) { return false }
+    if args.len() == 3 && args[2] is .Call { name, args: inner } && name == "if" && is_if(inner) { return true }
+    for i in 1..args.len() {
+        if is_program(args[i]) { return true }
+    }
+    false
+}
+
+fn call(s: MathStyle, name: str, args: Vec<quire.ast.Expr>, color: str) -> str {
+    let n = args.len()
+    if name == "block" {
+        let rows: Vec<str> = []
+        for a in args { rows.push(stmt(s, a, color)) }
+        return rows_of(rows, true)
+    }
+    if name == "sys" && n >= 3 {
+        let rows: Vec<str> = []
+        for i in 0..n - 2 { rows.push(m(s, args[i], color)) }
+        return delimited(rows_of(rows, false), "{", "", "")
+    }
+    if (name == "for" && (n == 3 || n == 4)) || (name == "while" && n == 2) { return loop_rows(s, name, args, color) }
+    if name == "if" && if_in_rows(args) { return if_rows(s, args, color) }
+    let d = run(s, "d", .Upright, "")
+    if name == "sqrt" && n == 1 {
+        return "<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>${m_unparen(s, args[0], color)}</m:e></m:rad>"
+    }
+    if name == "root" && n == 2 {
+        return "<m:rad><m:deg>${m(s, args[1], color)}</m:deg><m:e>${m_unparen(s, args[0], color)}</m:e></m:rad>"
+    }
+    if name == "abs" && n == 1 { return delimited(m_unparen(s, args[0], color), "|", "|", "") }
+    if (name == "sum" || name == "prod" || name == "product") && n == 4 {
+        let chr: str = if name == "sum" { "∑" } else { "∏" }
+        let from = "${m(s, args[1], color)}${op(s, "=")}${m(s, args[2], color)}"
+        return nary(chr, from, m(s, args[3], color), m(s, args[0], color), true)
+    }
+    if name == "int" && n == 4 {
+        let body = "${m(s, args[0], color)}$d${m(s, args[1], color)}"
+        return nary("∫", m(s, args[2], color), m(s, args[3], color), body, false)
+    }
+    if name == "int" && n == 2 {
+        return nary("∫", "", "", "${m(s, args[0], color)}$d${m(s, args[1], color)}", false)
+    }
+    if name == "diff" && n == 2 {
+        return "${fraction(d, "$d${m(s, args[1], color)}")}${m(s, args[0], color)}"
+    }
+    if name == "diff" && n == 3 {
+        let order = m(s, args[2], color)
+        let num = "<m:sSup><m:e>$d</m:e><m:sup>$order</m:sup></m:sSup>"
+        let den = "$d<m:sSup><m:e>${m(s, args[1], color)}</m:e><m:sup>$order</m:sup></m:sSup>"
+        return "${fraction(num, den)}${m(s, args[0], color)}"
+    }
+    if (name == "lim" || name == "limit") && n == 3 {
+        let under = "${m(s, args[1], color)}${op(s, "→")}${m(s, args[2], color)}"
+        return "<m:func><m:fName><m:limLow><m:e>${run(s, "lim", .Upright, "")}</m:e><m:lim>$under</m:lim></m:limLow></m:fName><m:e>${m(s, args[0], color)}</m:e></m:func>"
+    }
+    if (name == "series" || name == "taylor") && n == 4 {
+        let inner = "${m(s, args[0], color)}${op(s, ";")}${m(s, args[1], color)}${op(s, "=")}${m(s, args[2], color)}${op(s, ",")}${m(s, args[3], color)}"
+        return "${run(s, name, .Upright, "")}${delimited(inner, "(", ")", "")}"
+    }
+    if (name == "subs" || name == "substitute") && n == 3 {
+        let e = delimited(m_unparen(s, args[0], color), "", "|", "")
+        return "<m:sSub><m:e>$e</m:e><m:sub>${m(s, args[1], color)}${op(s, "=")}${m(s, args[2], color)}</m:sub></m:sSub>"
+    }
+    let items: Vec<str> = []
+    for a in args { items.push(m(s, a, color)) }
+    "${ident(s, name)}${delimited_many(items, "(", ")", ",")}"
+}
+
+fn m_unparen(s: MathStyle, e: quire.ast.Expr, color: str) -> str {
+    match e {
+        .Paren(x) => m(s, x, color)
+        _ => m(s, e, color)
+    }
+}
+
+fn cmp_symbol(o: quire.ast.CmpOp) -> str {
+    match o {
+        .Eq => "="
+        .Ne => "≠"
+        .Lt => "<"
+        .Le => "≤"
+        .Gt => ">"
+        .Ge => "≥"
+    }
+}
+
+fn m(s: MathStyle, e: quire.ast.Expr, color: str) -> str {
+    match e {
+        .Num(n) => {
+            let text: str = if s.group_digits { group_digits(n) } else { n.clone() }
+            run(s, text, .Italic, "")
+        }
+        .Ident(name) => ident(s, name)
+        .Unit(name) => run(s, name, .Upright, UNIT_COLOR)
+        .Const(name) => constant(s, name)
+        .Str(v) => {
+            let text: str = if s.bare_strings { v.clone() } else { "\"$v\"" }
+            run(s, text, .Text, color)
+        }
+        .Placeholder => op(s, "□")
+        .Paren(x) => delimited(m(s, x, color), "(", ")", "")
+        .Unary { op: o, x } => {
+            let sym: str = match o {
+                .Neg => "−"
+                .Pos => "+"
+                .PlusMinus => "±"
+                .Not => "¬"
+            }
+            "${op(s, sym)}${m(s, x, color)}"
+        }
+        .Factorial(x) => "${m(s, x, color)}${op(s, "!")}"
+        .Binary { op: o, a, b } => binary(s, o, a, b, color)
+        .Compare { first, rest } => {
+            let out = m(s, first, color)
+            for link in rest {
+                let face = if link.op == quire.ast.CmpOp.Eq { Face.Bold } else { Face.Upright }
+                out.push(run(s, cmp_symbol(link.op), face, ""))
+                out.push(m(s, link.x, color))
+            }
+            out
+        }
+        .Call { name, args } => call(s, name, args, color)
+        .Index { base, at } => {
+            let items: str = ""
+            for i in 0..at.len() {
+                if i > 0 { items.push(op(s, ",")) }
+                items.push(m(s, at[i], color))
+            }
+            sub_script(m(s, base, color), items)
+        }
+        .Matrix(rows) => {
+            let cols: u64 = 1
+            for r in rows {
+                if r.len() > cols { cols = r.len() }
+            }
+            let body: str = "<m:m><m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val=\"$cols\"/><m:mcJc m:val=\"center\"/></m:mcPr></m:mc></m:mcs></m:mPr>"
+            for r in rows {
+                body.push("<m:mr>")
+                for c in r { body.push("<m:e>${m(s, c, color)}</m:e>") }
+                body.push("</m:mr>")
+            }
+            body.push("</m:m>")
+            delimited(body, "[", "]", "")
+        }
+        .Range { from, to } => "${m(s, from, color)}${op(s, "..")}${m(s, to, color)}"
+        .Define { lhs, rhs, global } => {
+            let sign: str = if global { "≡" } else { "≔" }
+            "${m(s, lhs, color)}${op(s, sign)}${m(s, rhs, color)}"
+        }
+    }
+}
+
+fn fraction(num: str, den: str) -> str { "<m:f><m:num>$num</m:num><m:den>$den</m:den></m:f>" }
+
+fn sub_script(base: str, sub: str) -> str { "<m:sSub><m:e>$base</m:e><m:sub>$sub</m:sub></m:sSub>" }
+
+/// `sub` and `sup` empty are hidden.
+fn nary(chr: str, sub: str, sup: str, body: str, under_over: bool) -> str {
+    let loc: str = if under_over { "undOvr" } else { "subSup" }
+    let pr: str = "<m:chr m:val=\"$chr\"/><m:limLoc m:val=\"$loc\"/>"
+    if sub.len() == 0 { pr.push("<m:subHide m:val=\"1\"/>") }
+    if sup.len() == 0 { pr.push("<m:supHide m:val=\"1\"/>") }
+    "<m:nary><m:naryPr>$pr</m:naryPr><m:sub>$sub</m:sub><m:sup>$sup</m:sup><m:e>$body</m:e></m:nary>"
+}
+
+fn delimited(inner: str, beg: str, end: str, sep: str) -> str {
+    let items: Vec<str> = [inner.clone()]
+    delimited_many(items, beg, end, sep)
+}
+
+fn delimited_many(items: Vec<str>, beg: str, end: str, sep: str) -> str {
+    let pr: str = ""
+    if beg != "(" { pr.push("<m:begChr m:val=\"${esc(beg)}\"/>") }
+    if sep.len() > 0 { pr.push("<m:sepChr m:val=\"${esc(sep)}\"/>") }
+    if end != ")" { pr.push("<m:endChr m:val=\"${esc(end)}\"/>") }
+    let out: str = "<m:d>"
+    if pr.len() > 0 { out.push("<m:dPr>$pr</m:dPr>") }
+    if items.len() == 0 { out.push("<m:e/>") }
+    for i in items { out.push("<m:e>$i</m:e>") }
+    out.push("</m:d>")
+    out
+}
+
+/// One line of math: `lead`, the formula with its values, and the result.
+pub fn line(lead: Option<quire.ast.Expr>, substituted: Option<quire.ast.Expr>, shown: Option<Shown>, style: MathStyle) -> str {
+    let out: str = ""
+    if lead is .Some(e) { out.push(m(style, e, "")) }
+    if substituted is .Some(e) {
+        if out.len() > 0 { out.push(op(style, "=")) }
+        out.push(m(style, e, ""))
+    }
+    if shown is .Some(r) {
+        let color: str = match r.verdict {
+            .Some(pass) => if pass { PASS_COLOR } else { FAIL_COLOR }
+            .None => ""
+        }
+        if out.len() > 0 { out.push(op(style, if r.symbolic { "→" } else { "=" })) }
+        out.push(m(style, r.result, color))
+    }
+    "<m:oMath>$out</m:oMath>"
+}
+
+pub fn equation(input: quire.ast.Expr, shown: Option<Shown>, style: MathStyle) -> str {
+    line(.Some(input.clone()), .None, shown, style)
+}
+
+pub fn expression(e: quire.ast.Expr, style: MathStyle) -> str {
+    "<m:oMath>${m(style, e, "")}</m:oMath>"
+}

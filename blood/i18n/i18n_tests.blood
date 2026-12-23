@@ -1,0 +1,195 @@
+namespace quire.i18n
+
+// Expected values are the TypeScript catalogs' (app/src/i18n/i18n.test.ts, strings.test.ts,
+// engine.test.ts, units.test.ts) and Intl's rules for these languages.
+
+fn has_message(table: [str], key: str) -> bool {
+    find_in(table, key).is_some() || find_in(table, "${key}#one").is_some() || find_in(table, "${key}#other").is_some()
+}
+
+/// The `{name}`s in a message, in order.
+fn names_of(s: str) -> Vec<str> {
+    let out = Vec.new()
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == 123 {
+            let j: u64 = i + 1
+            while j < s.len() && s.byte(j) != 125 { j += 1 }
+            out.push(s[i + 1..j].clone())
+            i = j + 1
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+fn same_names(a: str, b: str) -> bool {
+    let na = names_of(a)
+    let nb = names_of(b)
+    if na.len() != nb.len() { return false }
+    let i: u64 = 0
+    while i < na.len() {
+        let found = false
+        let j: u64 = 0
+        while j < nb.len() {
+            if nb[j] == na[i] { found = true }
+            j += 1
+        }
+        if !found { return false }
+        i += 1
+    }
+    true
+}
+
+fn sorted_pairs(table: [str]) -> bool {
+    let i: u64 = 2
+    while i < table.len() {
+        if !(table[i - 2] < table[i]) { return false }
+        i += 2
+    }
+    true
+}
+
+test "the tables are sorted, as the binary search needs" {
+    assert sorted_pairs(EN_MESSAGES)
+    assert sorted_pairs(PT_BR_MESSAGES)
+    assert sorted_pairs(ES_MESSAGES)
+    assert sorted_pairs(ENGINE_EXACT)
+    assert sorted_pairs(ENGINE_PT_BR)
+    assert sorted_pairs(ENGINE_ES)
+    assert sorted_pairs(UNITS_PT_BR)
+    assert sorted_pairs(UNITS_ES)
+}
+
+test "every language has every key" {
+    assert EN_MESSAGES.len() == 2 * 1649
+    assert PT_BR_MESSAGES.len() == EN_MESSAGES.len()
+    assert ES_MESSAGES.len() == EN_MESSAGES.len()
+    let i: u64 = 0
+    while i < EN_MESSAGES.len() {
+        let k = EN_MESSAGES[i]
+        if !k.contains("#") {
+            assert has_message(PT_BR_MESSAGES, k)
+            assert has_message(ES_MESSAGES, k)
+        }
+        i += 2
+    }
+}
+
+test "placeholders match across languages" {
+    let i: u64 = 0
+    let checked: u64 = 0
+    while i < EN_MESSAGES.len() {
+        let k = EN_MESSAGES[i]
+        let en = EN_MESSAGES[i + 1]
+        if find_in(PT_BR_MESSAGES, k) is .Some(v) {
+            assert same_names(en, v)
+            checked += 1
+        }
+        if find_in(ES_MESSAGES, k) is .Some(v) {
+            assert same_names(en, v)
+            checked += 1
+        }
+        i += 2
+    }
+    assert checked > 3000
+}
+
+test "English plurals have one and other" {
+    let i: u64 = 0
+    let plurals: u64 = 0
+    while i < EN_MESSAGES.len() {
+        let k = EN_MESSAGES[i]
+        if k.ends_with("#one") {
+            assert find_in(EN_MESSAGES, "${k[0..k.len() - 4]}#other").is_some()
+            plurals += 1
+        }
+        i += 2
+    }
+    assert plurals == 32
+}
+
+test "plural categories are the language's" {
+    assert plural_category(.En, 1) == "one"
+    assert plural_category(.En, 0) == "other"
+    assert plural_category(.En, 3) == "other"
+    assert plural_category(.PtBr, 0) == "one"
+    assert plural_category(.PtBr, 1) == "one"
+    assert plural_category(.PtBr, 2) == "other"
+    assert plural_category(.Es, 1) == "one"
+    assert plural_category(.Es, 0) == "other"
+}
+
+test "plural messages take the form for their count" {
+    assert plural(.En, "app.regionsSelected", 1, Vec.new()) == "1 region selected"
+    assert plural(.En, "app.regionsSelected", 3, Vec.new()) == "3 regions selected"
+    assert plural(.PtBr, "app.regionsSelected", 0, Vec.new()) == "0 região selecionada"
+    assert plural(.PtBr, "app.regionsSelected", 2, Vec.new()) == "2 regiões selecionadas"
+    assert t(.En, "app.regionsSelected") == "{count} regions selected"
+}
+
+test "values go into the message" {
+    assert tv(.En, "app.saved", [Arg.of_str("name", "x.quire")]) == "Saved x.quire"
+    assert tv(.PtBr, "app.saved", [Arg.of_str("name", "x.quire")]) == "x.quire salvo"
+    assert tv(.Es, "app.saved", [Arg.of_str("name", "x.quire")]) == "x.quire guardado"
+}
+
+test "a missing value stays visible" {
+    assert tv(.En, "errors.image", [Arg.of_str("src", "a.png")]) == "Image a.png: {error}"
+}
+
+test "numbers are written in the language's style" {
+    assert format_int(.En, 1234) == "1,234"
+    assert format_int(.En, 999) == "999"
+    assert format_int(.En, -1234567) == "-1,234,567"
+    assert format_int(.PtBr, 1234) == "1.234"
+    assert format_int(.PtBr, -1234567) == "-1.234.567"
+    assert format_int(.Es, 1234) == "1234"
+    assert format_int(.Es, 12345) == "12.345"
+}
+
+test "an unknown key is shown as it is" {
+    assert t(.En, "no.such.key") == "no.such.key"
+    assert t(.PtBr, "no.such.key") == "no.such.key"
+}
+
+test "a language is matched from the locale, else English" {
+    assert Lang.tag(Lang.from_locale("pt_BR.UTF-8")) == "pt-BR"
+    assert Lang.tag(Lang.from_locale("pt-PT")) == "pt-BR"
+    assert Lang.tag(Lang.from_locale("pt")) == "pt-BR"
+    assert Lang.tag(Lang.from_locale("es_MX")) == "es"
+    assert Lang.tag(Lang.from_locale("en_US")) == "en"
+    assert Lang.tag(Lang.from_locale("de_DE")) == "en"
+    assert Lang.tag(Lang.from_locale("C")) == "en"
+    assert Lang.tag(Lang.from_locale("")) == "en"
+}
+
+test "engine messages are translated by their template" {
+    assert engine_message(.En, "cannot evaluate x as a number") == "cannot evaluate x as a number"
+    assert engine_message(.Es, "cannot evaluate x as a number") == "no se puede evaluar x como número"
+    assert engine_message(.PtBr, "cannot evaluate x as a number") == "não é possível calcular x como número"
+    assert engine_message(.Es, ", but got ") == ", pero obtuvo "
+    assert engine_message(.Es, "not a message the engine writes") == "not a message the engine writes"
+}
+
+test "unit names are translated, else kept" {
+    assert unit_name(.PtBr, "inch") == "polegada"
+    assert unit_name(.Es, "inch") == "pulgada"
+    assert unit_name(.En, "inch") == "inch"
+    assert unit_name(.PtBr, "no such unit") == "no such unit"
+    assert quantity_name(.PtBr, "force") == "força"
+}
+
+test "engine messages match the TypeScript engine on the real catalogs" {
+    let i: u64 = 0
+    while i < ENGINE_EXPECT_ES.len() {
+        assert engine_message(.Es, ENGINE_EXPECT_ES[i]) == ENGINE_EXPECT_ES[i + 1]
+        i += 2
+    }
+    let j: u64 = 0
+    while j < ENGINE_EXPECT_PT_BR.len() {
+        assert engine_message(.PtBr, ENGINE_EXPECT_PT_BR[j]) == ENGINE_EXPECT_PT_BR[j + 1]
+        j += 2
+    }
+}

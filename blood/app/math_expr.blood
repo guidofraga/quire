@@ -148,7 +148,6 @@ fn quantity(e: quire.ast.Expr, names: Names) -> bool {
 fn walk(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
     if depth > 64 { return upright("…", env) }
     let d = depth + 1
-    let s = env.size
     match e {
         .Num(n) => if names.group_digits { upright(group_digits(n), env) } else { upright(n, env) }
         .Ident(n) => name_box(n, env, names)

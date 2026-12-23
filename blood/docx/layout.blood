@@ -1,0 +1,250 @@
+/// Reading order, estimated sizes and rows of regions side by side (the Rust `layout.rs`).
+namespace quire.docx
+
+/// A region at its absolute place, with its size on the page (px).
+pub struct Item { r: quire.doc.Region, x: f64, y: f64, w: f64 = 0.0, h: f64 = 0.0, hidden: bool = false }
+
+/// What goes down the page: one region, or a grid of columns. Regions are indices into the items.
+pub enum Flow {
+    Single { item: u64, gap: f64 }
+    Grid { cols: Vec<f64>, rows: Vec<GridRow> }
+}
+
+pub struct GridRow { gap: f64, cells: Vec<Vec<u64>> }
+
+fn walk(regions: Vec<quire.doc.Region>, ox: f64, oy: f64, hidden: bool, mut out: Vec<Item>) {
+    for r in regions {
+        let x = ox + r.x
+        let y = oy + r.y
+        out.push(Item { r: r.clone(), x: x, y: y, hidden: hidden })
+        walk(r.regions, x, y, hidden || jbool(r.json, "collapsed"), mut out)
+    }
+}
+
+/// Every region at its absolute place, top to bottom then left to right.
+pub fn placed(regions: Vec<quire.doc.Region>) -> Vec<Item> {
+    let out: Vec<Item> = []
+    walk(regions, 0.0, 0.0, false, mut out)
+    out.sort_by { a, b =>
+        let by_y = order(a.y, b.y)
+        if by_y == .Equal { order(a.x, b.x) } else { by_y }
+    }
+    out
+}
+
+fn order(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+fn chars_of(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += 1 }
+    n
+}
+
+fn fmin(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+fn fmax(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+
+struct Size { w: f64, h: f64 }
+
+/// A region's width and height as the page would draw it, estimated from its content.
+fn size_of_region(r: quire.doc.Region, x: f64, content_w: f64, lang: str) -> Size {
+    let room = fmax(content_w - x, 60.0)
+    let v = r.json.clone()
+    let caption: f64 = if v.get_view("caption").is_some() { 22.0 } else { 0.0 }
+    let size = j(v, "size")
+    let own_w = jat(size, 0).as_f64()
+    let own_h = jat(size, 1).as_f64()
+    let has_size = own_w.is_some() && own_h.is_some()
+    let kind: str = r.kind.clone()
+    if kind == "math" {
+        let expr = jstr(v, "expr")
+        let note = jstr(v, "note").len()
+        let result: u64 = if v.get_view("show").is_some() { 14 } else { 0 }
+        let w = (chars_of(expr) + result).to_f64() * 7.5 + note.to_f64() * 6.0 + 16.0
+        let tall: f64 = if expr.contains("/") || expr.contains("sqrt") { 36.0 } else { 24.0 }
+        let rows: u64 = 0
+        for c in expr.chars() { if c == ';' { rows += 1 } }
+        Size { w: fmin(w, room), h: tall + rows.to_f64() * 16.0 }
+    } else if kind == "text" {
+        let text = localized(j(v, "text"), lang)
+        let pt = jnum(j(v, "style"), "size") ?? 10.0
+        let line = pt * 96.0 / 72.0 * 1.25
+        let per_line = fmax(room / (pt * 0.55), 10.0)
+        let longest: u64 = 1
+        let lines: f64 = 0.0
+        for l in text.split("\n") {
+            let n = chars_of(l)
+            if n > longest { longest = n }
+            let t: str = "${l.trim()}"
+            if t.len() > 0 && !t.starts_with("{") {
+                lines += fmax((n.to_f64() / per_line).ceil(), 1.0)
+            }
+        }
+        let w = jnum(v, "width") ?? fmin(longest.to_f64() * pt * 0.55, room)
+        Size { w: w, h: fmax(lines, 1.0) * line + 4.0 }
+    } else if kind == "image" || kind == "plot2d" || kind == "plot3d" {
+        let dw: f64 = if kind == "plot3d" { 420.0 } else if kind == "image" { 200.0 } else { 480.0 }
+        let dh: f64 = if kind == "plot3d" { 340.0 } else if kind == "image" { 150.0 } else { 260.0 }
+        let w = if has_size { own_w ?? dw } else { dw }
+        let h = if has_size { own_h ?? dh } else { dh }
+        Size { w: w, h: h + caption }
+    } else if kind == "table" {
+        let columns = j(v, "columns")
+        let total: f64 = 0.0
+        for i in 0..jlen(columns) { total += jnum(jat(columns, i), "width") ?? 90.0 }
+        let w = if columns.is_array() { total } else if has_size { own_w ?? 300.0 } else { 300.0 }
+        let by_size: u64 = if has_size { ((own_h ?? 72.0) / 24.0).to_i64().to_u64() } else { 3 }
+        let n = jlen(j(v, "rows"))
+        let rows = if n > by_size { n } else { by_size }
+        Size { w: fmin(w, room), h: rows.to_f64() * 24.0 + 4.0 + caption }
+    } else if kind == "solve" {
+        let lines = jlen(j(v, "guesses")) + jlen(j(v, "given")) + 2
+        Size { w: fmin(320.0, room), h: lines.to_f64() * 26.0 + 20.0 }
+    } else if kind == "toc" {
+        Size { w: fmin(room, 640.0), h: 200.0 }
+    } else if kind == "area" {
+        Size { w: content_w, h: 17.0 }
+    } else {
+        Size { w: fmin(room, 200.0), h: 18.0 }
+    }
+}
+
+fn alone(it: Item) -> bool { it.r.kind == "area" || it.r.kind == "pagebreak" }
+
+struct Band { top: f64, bottom: f64, list: Vec<u64> }
+
+struct Column { x: f64, right: f64, items: Vec<u64> }
+
+/// The regions of one band in columns: those whose widths overlap share one.
+fn columns_of(items: Vec<Item>, list: Vec<u64>) -> Vec<Column> {
+    let sorted: Vec<u64> = list.clone()
+    sorted.sort_by { a, b => order(items[a].x, items[b].x) }
+    let cols: Vec<Column> = []
+    for i in sorted {
+        let right = items[i].x + items[i].w
+        let n = cols.len()
+        if n > 0 && items[i].x < cols[n - 1].right - 4.0 {
+            cols[n - 1].right = fmax(cols[n - 1].right, right)
+            cols[n - 1].items.push(i)
+        } else {
+            cols.push(Column { x: items[i].x, right: right, items: [i] })
+        }
+    }
+    for k in 0..cols.len() {
+        cols[k].items.sort_by { a, b =>
+            let by_y = order(items[a].y, items[b].y)
+            if by_y == .Equal { order(items[a].x, items[b].x) } else { by_y }
+        }
+    }
+    cols
+}
+
+/// The column of the grid above that a lone block of math goes on in.
+fn continues_column(items: Vec<Item>, cols: Vec<f64>, rows: Vec<GridRow>, list: Vec<u64>, gap: f64) -> Option<u64> {
+    if list.len() == 0 { return .None }
+    let first = list[0]
+    let found: Option<u64> = .None
+    for k in 0..cols.len() {
+        if (cols[k] - items[first].x).abs() < 8.0 {
+            found = .Some(k)
+            break
+        }
+    }
+    let .Some(k) = found else { return .None }
+    let right: f64 = if k + 1 < cols.len() { cols[k + 1] } else { 1.0e18 }
+    for i in list {
+        if !(items[i].r.kind == "math" && (items[i].x - cols[k]).abs() < 8.0 && items[i].x + items[i].w <= right) {
+            return .None
+        }
+    }
+    let rhythm: f64 = 12.0
+    for n in 1..rows.len() { rhythm = fmax(rhythm, rows[n].gap) }
+    if rows.len() > 1 && gap <= rhythm + 4.0 { .Some(k) } else { .None }
+}
+
+pub fn flow(items: Vec<Item>) -> Vec<Flow> {
+    let bands: Vec<Band> = []
+    for i in 0..items.len() {
+        if items[i].hidden { continue }
+        let bottom = items[i].y + items[i].h
+        let n = bands.len()
+        let joins = false
+        if n > 0 && !alone(items[i]) && items[i].y < bands[n - 1].bottom - 2.0 {
+            joins = true
+            for k in bands[n - 1].list {
+                if alone(items[k]) { joins = false }
+            }
+        }
+        if joins {
+            bands[n - 1].bottom = fmax(bands[n - 1].bottom, bottom)
+            bands[n - 1].list.push(i)
+        } else {
+            bands.push(Band { top: items[i].y, bottom: bottom, list: [i] })
+        }
+    }
+    let out: Vec<Flow> = []
+    let prev: Option<f64> = .None
+    // the grid being built, pushed when something else follows
+    let xs: Vec<f64> = []
+    let rows: Vec<GridRow> = []
+    for band in bands {
+        let gap: f64 = match prev {
+            .Some(b) => fmax(band.top - b, 0.0)
+            .None => 0.0
+        }
+        prev = .Some(match prev {
+            .Some(b) => fmax(b, band.bottom)
+            .None => band.bottom
+        })
+        let cols = columns_of(items, band.list)
+        if cols.len() <= 1 && rows.len() > 0 && continues_column(items, xs, rows, band.list, gap) is .Some(k) {
+            let cells: Vec<Vec<u64>> = []
+            for n in 0..xs.len() {
+                let cell: Vec<u64> = []
+                if n == k { cell = band.list.clone() }
+                cells.push(move cell)
+            }
+            rows.push(GridRow { gap: gap, cells: move cells })
+            continue
+        }
+        if cols.len() <= 1 {
+            if rows.len() > 0 {
+                out.push(.Grid { cols: std.mem.replace(mut xs, []), rows: std.mem.replace(mut rows, []) })
+            }
+            let last: Option<f64> = .None
+            for i in band.list {
+                let g: f64 = match last {
+                    .Some(b) => fmax(items[i].y - b, 0.0)
+                    .None => gap
+                }
+                let end = items[i].y + items[i].h
+                last = .Some(match last {
+                    .Some(b) => fmax(b, end)
+                    .None => end
+                })
+                out.push(.Single { item: i, gap: g })
+            }
+            continue
+        }
+        let new_xs: Vec<f64> = []
+        let cells: Vec<Vec<u64>> = []
+        for c in cols {
+            new_xs.push(c.x)
+            cells.push(c.items.clone())
+        }
+        let same = rows.len() > 0 && xs.len() == new_xs.len()
+        if same {
+            for n in 0..xs.len() {
+                if (xs[n] - new_xs[n]).abs() >= 8.0 { same = false }
+            }
+        }
+        if !same {
+            if rows.len() > 0 {
+                out.push(.Grid { cols: std.mem.replace(mut xs, []), rows: std.mem.replace(mut rows, []) })
+            }
+            xs = move new_xs
+        }
+        rows.push(GridRow { gap: gap, cells: move cells })
+    }
+    if rows.len() > 0 { out.push(.Grid { cols: move xs, rows: move rows }) }
+    out
+}

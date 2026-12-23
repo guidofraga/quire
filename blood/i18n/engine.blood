@@ -1,0 +1,227 @@
+namespace quire.i18n
+
+// The engine's messages in the interface's language (app/src/i18n/engine.ts). The engine writes its
+// errors in English from format strings such as "cannot {verb} {1} and {2}"; a message is read back
+// against the templates, the first template that fits wins, and the values it took are translated
+// the same way when they are phrases. A message no template fits stays English.
+// Deviation from engine.ts: the first way a template fits is taken (engine.ts scores the ways).
+
+/// A template split into its fixed words (one more than the slots) and its slot names, in order.
+struct Template { words: Vec<str>, names: Vec<str> }
+
+fn parse_template(t: str) -> Template {
+    let words = Vec.new()
+    let names = Vec.new()
+    let cur_start: u64 = 0
+    let i: u64 = 0
+    while i < t.len() {
+        if t.byte(i) == 123 {
+            let j: u64 = i + 1
+            while j < t.len() && t.byte(j) != 125 { j += 1 }
+            words.push(t[cur_start..i].clone())
+            names.push(t[i + 1..j].clone())
+            cur_start = j + 1
+            i = j + 1
+        } else {
+            i += 1
+        }
+    }
+    words.push(t[cur_start..t.len()].clone())
+    Template { words: words, names: names }
+}
+
+/// Does `text` continue with `word` at byte `at`? (Compared byte by byte: `at` may not be a character boundary.)
+fn starts_at(text: str, at: u64, word: str) -> bool {
+    if text.len() - at < word.len() { return false }
+    let k: u64 = 0
+    while k < word.len() {
+        if text.byte(at + k) != word.byte(k) { return false }
+        k += 1
+    }
+    true
+}
+
+/// Every way the slots from slot `i` on take `text` from `at` (the end of word `i`), in the order
+/// engine.ts walks them: each slot takes the shortest run first. At most 64 ways.
+fn ways_from(text: str, words: [str], at: u64, i: u64) -> Vec<Vec<str>> {
+    let out = Vec.new()
+    let next = words[i + 1]
+    let last = i + 2 == words.len()
+    let e: u64 = at
+    while e <= text.len() && out.len() < 64 {
+        if text.is_char_boundary(e) && starts_at(text, e, next) {
+            if last {
+                if e + next.len() == text.len() {
+                    let w = Vec.new()
+                    w.push(text[at..e].clone())
+                    out.push(w)
+                }
+            } else {
+                let rests = ways_from(text, words, e + next.len(), i + 1)
+                let j: u64 = 0
+                while j < rests.len() && out.len() < 64 {
+                    let w = Vec.new()
+                    w.push(text[at..e].clone())
+                    let q: u64 = 0
+                    while q < rests[j].len() {
+                        w.push(rests[j][q].clone())
+                        q += 1
+                    }
+                    out.push(w)
+                    j += 1
+                }
+            }
+        }
+        e += 1
+    }
+    out
+}
+
+/// Does a way keep a repeated name's value the same everywhere (`{name}(…) … {name}(…)`)?
+fn consistent(way: [str], names: [str]) -> bool {
+    let a: u64 = 0
+    while a < names.len() {
+        let b: u64 = a + 1
+        while b < names.len() {
+            if names[a] == names[b] && way[a] != way[b] { return false }
+            b += 1
+        }
+        a += 1
+    }
+    true
+}
+
+/// The ways `text` fits a template, each as its slot values in order.
+fn splits(text: str, t: Template) -> Vec<Vec<str>> {
+    let out = Vec.new()
+    if !starts_at(text, 0, t.words[0]) { return out }
+    let all = ways_from(text, t.words.view_of(), t.words[0].len(), 0)
+    let k: u64 = 0
+    while k < all.len() {
+        if consistent(all[k].view_of(), t.names.view_of()) { out.push(all[k].clone()) }
+        k += 1
+    }
+    out
+}
+
+/// The characters of the fixed words of a template (engine.ts's `fixed`).
+fn fixed_len(t: Template) -> u64 {
+    let n: u64 = 0
+    let k: u64 = 0
+    while k < t.words.len() {
+        n += t.words[k].len()
+        k += 1
+    }
+    n
+}
+
+/// How many characters of `text` are the catalogs' own words, counting the phrases inside it too.
+fn known(text: str, depth: u64) -> u64 {
+    if is_exact(text) { return text.len() }
+    if depth >= 8 { return 0 }
+    let i: u64 = 0
+    while i < ENGINE_TEMPLATES.len() {
+        let t = parse_template(ENGINE_TEMPLATES[i])
+        let ways = splits(text, t.clone())
+        if ways.len() > 0 {
+            let n = fixed_len(t.clone())
+            let w = ways[0].view_of()
+            let k: u64 = 0
+            while k < w.len() {
+                n += known(w[k], depth + 1)
+                k += 1
+            }
+            return n
+        }
+        i += 1
+    }
+    0
+}
+
+/// Is the engine message `text` a template with no placeholders (a whole message in its own right)?
+fn is_exact(text: str) -> bool {
+    find_in(ENGINE_EXACT, text).is_some()
+}
+
+/// `text` in the language whose engine table is `tr`; as it is when no template fits.
+fn translate(tr: [str], text: str, depth: u64) -> str {
+    if is_exact(text) {
+        if find_in(tr, text) is .Some(v) { return v }
+        return text.clone()
+    }
+    if depth >= 8 { return text.clone() }
+    let i: u64 = 0
+    while i < ENGINE_TEMPLATES.len() {
+        let t = ENGINE_TEMPLATES[i]
+        let parsed = parse_template(t)
+        let ways = splits(text, parsed.clone())
+        if ways.len() > 0 {
+            // the split whose values the catalogs know most of: "integrate between" | "a time (s)",
+            // not "integrate" | "between a time (s)"; the first of equal ones wins, as in engine.ts
+            let best: u64 = 0
+            let best_score: u64 = 0
+            let c: u64 = 0
+            while c < ways.len() {
+                let sc: u64 = 0
+                let w = ways[c].view_of()
+                let k: u64 = 0
+                while k < w.len() {
+                    let first = true
+                    let m: u64 = 0
+                    while m < k {
+                        if parsed.names[m] == parsed.names[k] { first = false }
+                        m += 1
+                    }
+                    if first { sc += known(w[k], depth) }
+                    k += 1
+                }
+                if c == 0 || sc > best_score {
+                    best = c
+                    best_score = sc
+                }
+                c += 1
+            }
+            let vals = ways[best].clone()
+            // each value is itself a phrase or a message: translated the same way
+            let head = if find_in(tr, t) is .Some(v) { v } else { t.clone() }
+            let out = ""
+            let start: u64 = 0
+            let k: u64 = 0
+            while k < head.len() {
+                if head.byte(k) == 123 {
+                    let j: u64 = k + 1
+                    while j < head.len() && head.byte(j) != 125 { j += 1 }
+                    let name = head[k + 1..j]
+                    let found = ""
+                    let s: u64 = 0
+                    let have = false
+                    while s < parsed.names.len() && !have {
+                        if parsed.names[s] == name {
+                            have = true
+                            found = translate(tr, vals[s].clone(), depth + 1)
+                        }
+                        s += 1
+                    }
+                    out = "${out}${head[start..k]}"
+                    out = if have { "${out}${found}" } else { "${out}${head[k..j + 1]}" }
+                    start = j + 1
+                    k = j + 1
+                } else {
+                    k += 1
+                }
+            }
+            return "${out}${head[start..head.len()]}"
+        }
+        i += 1
+    }
+    text.clone()
+}
+
+/// An engine message (an error the engine gave) in `lang`: English, or the language's words.
+pub fn engine_message(lang: Lang, english: str) -> str {
+    match lang {
+        .En => english.clone(),
+        .PtBr => translate(ENGINE_PT_BR, english, 0),
+        .Es => translate(ENGINE_ES, english, 0),
+    }
+}
