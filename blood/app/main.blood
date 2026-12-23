@@ -156,8 +156,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 r.invalidate(ui.app.MAIN)
                 r.wake_now()
             }
-            // the typed line's selection, for the format commands and Enter
-            if s.editing is .Some(ed) && ed.kind is .Text {
+            // the typed line's or cell's selection, for the format commands, Enter and the result picker
+            if s.editing is .Some(ed) && !(ed.kind is .Line) {
                 if editor_id(s) is .Some(field) {
                     if r.selection_of(ui.app.MAIN, field) is .Some(sel) {
                         let from = std.num.min<u32>(sel.0, sel.1).to_u64()
