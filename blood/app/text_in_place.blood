@@ -34,8 +34,22 @@ namespace quire.app
 pub fn edits_in_place(source: str) -> bool {
     // locked blocks are only shown
     let rest = lk_rest(source)
-    let bare = tc_bare(rest)
-    !bare.contains("$$$$") && !bare.contains("|") && atoms_known(rest)
+    // a `|` among the words is a character; at a line's start it is a table's row
+    for line in rest.split("\n") {
+        let i: u64 = 0
+        while i < line.len() && (line.byte(i) == ' ' || line.byte(i) == '>') { i += 1 }
+        if i < line.len() && line.byte(i) == '|' { return false }
+    }
+    // two dollars in a formula's own words are not a display formula
+    let words = ""
+    let from: u64 = 0
+    for at in atom_spans(rest) {
+        if rest[at.from..].starts_with("$$$$") { continue }
+        words.push(rest[from..at.from])
+        from = at.to
+    }
+    words.push(rest[from..])
+    !tc_bare(words).contains("$$$$") && atoms_known(rest)
 }
 
 pub fn tx_source(lines: Vec<str>) -> str {
@@ -265,7 +279,14 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
     refocus(mut cmds)
 }
 
-fn tx_write(mut s: State, source: str, caret: u64) {
+fn tx_write(mut s: State, source: str, at: u64) {
+    let caret = std.num.min<u64>(at, source.len())
+    // never between a backslash and what it escapes: what is typed there would undo the escape
+    let slashes: u64 = 0
+    while slashes < caret && source.byte(caret - 1 - slashes) == '\\' { slashes += 1 }
+    let c: u8 = if caret < source.len() { source.byte(caret) } else { ' ' }
+    let punct = c > ' ' && c < 0x80u8 && !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z')
+    if slashes % 2 == 1 && punct && !inside_code(source, caret) { caret -= 1 }
     let taken = std.mem.replace(mut s.editing, .None)
     let .Some(ed) = move taken else { return }
     let lines: Vec<str> = []

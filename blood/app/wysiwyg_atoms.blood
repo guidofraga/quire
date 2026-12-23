@@ -65,8 +65,8 @@ pub fn atom_spans(s: str) -> Vec<Atom1> {
                 i = found
                 continue
             }
-            // attributes: nothing inside them is an atom
-            let end = wa_past(s, i + 1, '}')
+            // attributes: nothing inside them is an atom. Other braces are words or a mark
+            let end = if wa_attributes(s, i + 1) { wa_past(s, i + 1, '}') } else { i + 1 }
             i = if end > i + 1 { end } else { i + 1 }
             continue
         }
@@ -82,6 +82,22 @@ pub fn atom_spans(s: str) -> Vec<Atom1> {
         i += 1
     }
     out
+}
+
+/// Whether what follows a `{` reads as attributes: `.class`, `#id`, `%comment%` or `key=`.
+fn wa_attributes(s: str, from: u64) -> bool {
+    let i = from
+    while i < s.len() && (s.byte(i) == ' ' || s.byte(i) == '\n') { i += 1 }
+    if i >= s.len() { return false }
+    let c = s.byte(i)
+    if c == '.' || c == '#' || c == '%' { return true }
+    let j = i
+    while j < s.len() {
+        let d = s.byte(j)
+        if !((d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || (d >= '0' && d <= '9') || d == '-' || d == '_' || d == ':') { break }
+        j += 1
+    }
+    j > i && j < s.len() && s.byte(j) == '='
 }
 
 /// Whether `at` lies strictly inside an atom.
