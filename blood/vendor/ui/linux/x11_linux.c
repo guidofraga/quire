@@ -1069,6 +1069,15 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
     return s->gpu != NULL;
 }
 
+/* The modifiers held during a pointer event (X core state: Shift 1, Control 4, Mod1 (Alt) 8). */
+static uint32_t held_mods(uint16_t state) {
+    return ((state & 1u) ? MOD_SHIFT : 0u) | ((state & 4u) ? MOD_PRIMARY : 0u) | ((state & 8u) ? MOD_ALT : 0u);
+}
+
+static void push_held(LinuxShell *s, uint32_t kind, double x_pt, double y_pt, uint16_t state) {
+    ui_linux_push(s, (HostEvent){ .kind = kind, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .mods = held_mods(state), .t_ns = mono_ns() });
+}
+
 // X11's core modifier mask: Shift 1, Control 4, Mod1 (Alt) 8, Mod4 (Super) 64.
 UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
     X11ClipState *cs = x11_clip_find(s);
@@ -1132,7 +1141,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
         } else if (type == XCB_MOTION_NOTIFY) {
             if (!s->ignores_mouse) {
                 const xcb_motion_notify_event_t *mn = (const xcb_motion_notify_event_t *)ev;
-                push_point(s, EV_MOVE, mn->event_x / effective_scale(s), mn->event_y / effective_scale(s));
+                push_held(s, EV_MOVE, mn->event_x / effective_scale(s), mn->event_y / effective_scale(s), mn->state);
             }
         } else if (type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) {
             if (!s->ignores_mouse) {
@@ -1142,12 +1151,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                     ui_linux_push(s, (HostEvent){ .kind = EV_KEY, .mods = MOD_PRIMARY | MOD_SHIFT | MOD_ALT, .a = 0xF70F, .t_ns = mono_ns() });
                 }
                 if (bp->detail == 1) {
-                    // with the keys held, so that Shift+click is one
-                    ui_linux_push(s, (HostEvent){ .kind = type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP,
-                        .mods = ((bp->state & XCB_MOD_MASK_SHIFT) ? MOD_SHIFT : 0u) | ((bp->state & XCB_MOD_MASK_CONTROL) ? MOD_PRIMARY : 0u),
-                        .a = clamp_fp16(bp->event_x / effective_scale(s)), .b = clamp_fp16(bp->event_y / effective_scale(s)), .t_ns = mono_ns() });
+                    push_held(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, bp->event_x / effective_scale(s), bp->event_y / effective_scale(s), bp->state);
                 } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
-                    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });
+                    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .b = (bp->detail == 4 ? 24 : -24) * 16, .mods = held_mods(bp->state), .t_ns = mono_ns() });
                 }
             }
         } else if (type == XCB_SELECTION_CLEAR) {

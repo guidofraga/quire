@@ -9,7 +9,7 @@ priv fn sel_state() -> State {
     s
 }
 
-priv fn selp(mut s: State, cmd: str) needs { std.sys.Env, std.sys.Fs } {
+priv fn selp(mut s: State, cmd: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
     update(mut s, .MenuPick(cmd.clone()), mut cmds)
     let sent: Vec<Msg> = []

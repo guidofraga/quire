@@ -106,7 +106,10 @@ fn canvas_ground(s: State, mut v: ui.View<Msg>) {
     dot_grid(s, mut v)
     catch_clicks(s, mut v, low)
     printable_column(s, mut v, column, column_h)
+    // a long document has hundreds of page breaks: only those near the window are declared
+    let (from, to) = in_view(s, v.height().to_f64())
     for i in 0..starts.len() {
+        if starts[i] < from || starts[i] > to { continue }
         page_start(s, mut v, i, starts[i], paper_geom.w, paper_geom.left, column)
     }
 }

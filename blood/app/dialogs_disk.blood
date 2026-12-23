@@ -26,7 +26,7 @@ fn dlg_conflict(s: State, mut v: ui.View<Msg>) {
     let veil = dlg_veil_open(mut v, 0.28)
         v.key(ui.KeyIn.Escape, ui.Mods {}, .Disk(if sure { "back" } else { "cancel" }))
         v.key(ui.KeyIn.Enter, ui.Mods {}, .Disk(if sure { "load" } else { "keep" }))
-        let lines = dlg_wrap(mut v, body, ui.Font.sized(13.0, 0), 358.0)
+        let lines = dlg_wrap(mut v, body, ui.Font.sized(13.0, 0), 364.0)
         let top = 128.0 + 19.0 * dlg_f(lines.len()) + 13.0
         let answers: Vec<(str, str)> = []
         if sure {
