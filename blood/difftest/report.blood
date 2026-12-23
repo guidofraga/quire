@@ -180,18 +180,23 @@ priv fn quiet_names(d: quire.doc.Document) -> Vec<str> {
     out
 }
 
+/// The units offered for a result, with their dimensions.
+priv fn unit_candidates(units: quire.units.Registry) -> Vec<(str, quire.units.Dim)> {
+    let out: Vec<(str, quire.units.Dim)> = []
+    for u in quire.service.show_in.unit_choice_names() {
+        let dim: Option<quire.units.Dim> = try { .Some(quire.eval.parse_unit_spec(u, units)?.dim) } catch { quire.eval.EvalError { .. } => .None }
+        if dim is .Some(d) { out.push((u.clone(), d)) }
+    }
+    out
+}
+
 /// The report of a document, one line of JSON.
 pub fn report_json(d: quire.doc.Document, thin: bool) -> str {
     let ev = quire.service.evaluate(d.clone(), true)
     let inputs = ev.inputs.clone()
     let report = quire.service.report(d.clone())
     let quiet = quiet_names(d)
-    let candidates: Vec<(str, quire.units.Dim)> = []
-    for u in quire.service.show_in.unit_choice_names() {
-        try { candidates.push((u.clone(), quire.eval.parse_unit_spec(u, ev.units.clone())?.dim)) } catch {
-            quire.eval.EvalError { .. } => (),
-        }
-    }
+    let candidates = unit_candidates(ev.units)
     let regions: Vec<std.json.Value> = []
     for i in 0..std.num.min<u64>(inputs.len(), report.regions.len()) {
         let o = report.regions[i].outcome.clone()
@@ -225,7 +230,7 @@ pub fn report_json(d: quire.doc.Document, thin: bool) -> str {
                     }
                 }
                 if inputs[i].show && o.error.is_none() {
-                    for c in quire.service.show_in.unit_choices(o.value.clone(), inputs[i].display.clone(), ev.settings.clone(), ev.units.clone(), candidates.clone()) {
+                    for c in quire.service.show_in.unit_choices(o.value.clone(), inputs[i].display.clone(), ev.settings, ev.units.clone(), candidates.clone()) {
                         choices.push(obj([("unit", text(c.unit)), ("text", text(c.text)), ("title", text(c.title)), ("quantity", maybe(c.quantity.clone()))]))
                     }
                 }

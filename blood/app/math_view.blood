@@ -50,7 +50,17 @@ pub fn line_layout(e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: 
     let b = walk(e, env, names, 0)
     if result is .Some(r) {
         operator(mut b, if symbolic { "→" } else { "=" }, 0.278, env)
-        add(mut b, walk(r, env, names, 0))
+        let shown = walk(r, env, names, 0)
+        if r is .Str(word) {
+            let tone = if word.starts_with("OK") { 4u8 } else if word.contains("FAIL") || word.contains("NOT") { 5u8 } else { 0u8 }
+            if tone != 0u8 {
+                // bold: drawn twice, a little apart
+                let twice = walk(r, env, names, 0)
+                place(mut shown, twice, 0.65, 0.0)
+                toned(mut shown, tone)
+            }
+        }
+        add(mut b, shown)
     }
     b
 }
@@ -85,6 +95,9 @@ fn draw_box<Msg>(mut v: ui.View<Msg>, key: str, b: Mbox, size: f32, ink: ui.Colo
 /// The colour of a run: units are blue and empty slots grey, as in the original's two themes.
 fn tone_ink(tone: u8, ink: ui.Color) -> ui.Color {
     if tone == HOLE_TONE { return ui.Color.from_rgb(0x9aa3af, 1.0) }
+    // a check's verdict, as the original colours it
+    if tone == 4u8 { return ui.Color.from_rgb(if ink.r > 0.3 { 0x5ccf80 } else { 0x1a7f37 }, 1.0) }
+    if tone == 5u8 { return ui.Color.from_rgb(if ink.r > 0.3 { 0xff7b72 } else { 0xc62828 }, 1.0) }
     if tone != UNIT_TONE { return ink }
     ui.Color.from_rgb(if ink.r > 0.3 { 0x82b4ff } else { 0x1d5fa8 }, 1.0)
 }

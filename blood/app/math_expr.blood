@@ -396,7 +396,6 @@ fn call(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) ->
             add(mut low, walk(args[1], p, names, d))
         }
         let out = fraction(top, low, env)
-        add(mut out, space(0.12, env))
         add(mut out, operand(args[0], 6, env, names, d))
         return out
     }
@@ -406,7 +405,6 @@ fn call(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) ->
         add(mut under, upright("→", small))
         add(mut under, walk(args[2], small, names, d))
         let out = limits(upright("lim", env), Mbox {}, under, env)
-        add(mut out, space(0.18, env))
         add(mut out, operand(args[0], 6, env, names, d))
         return out
     }
