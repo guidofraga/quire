@@ -48,8 +48,8 @@ namespace quire.app
     Disk(str)
     /// Time to keep a recovery copy, unless something happened since.
     Autosave(u64)
-    /// Time to look at the open file again.
-    DiskPoll
+    /// The window changed: whether it has the keyboard now.
+    Window(bool)
     /// A link in a text region: "#<region id>" or a web or mail address.
     Follow(str)
     /// A region dragged this far, in document px, from where it was picked up.
@@ -315,16 +315,15 @@ fn command_msg(id: u64) -> Msg {
     }
 }
 
-const DISK_POLL_MS: i64 = 2000
-
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if msg is .Autosave(generation) {
         if generation == s.edits { s.keep_recovery() }
         return
     }
-    if msg is .DiskPoll {
-        disk_check(mut s)
-        cmds.after(std.time.millis(DISK_POLL_MS), .DiskPoll)
+    if msg is .Window(focused) {
+        // As the original: files changed by others are looked for when the window is back.
+        if focused && !s.focused { disk_check(mut s) }
+        s.focused = focused
         return
     }
     math_elsewhere(mut s, msg is .Math(_) | .Tick(_) | .Refocus)
@@ -552,7 +551,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.start_line(x, y)
             refocus(mut cmds)
         }
-        .Autosave(_) | .DiskPoll => {}
+        .Autosave(_) | .Window(_) => {}
         .Disk(what) => s.disk_answer(what)
         .Pick { id, key } => {
             s.menu = ""

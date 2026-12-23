@@ -101,6 +101,8 @@ pub struct State {
     /// An external link waiting for the window to open it, and the request made for it.
     open_link: str = ""
     link_id: u64 = 0
+    /// The window has the keyboard.
+    focused: bool = false
     /// Use the system's file dialogs (never in a scripted or picture run).
     portal_on: bool = false
     /// The dialog wanted or open: its command id, and the service's id once asked.
