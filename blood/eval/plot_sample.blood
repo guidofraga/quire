@@ -357,7 +357,7 @@ priv fn axis_dim(frames: Vec<Vec<Raw>>, axis: u64) -> Option<quire.units.Dim> {
 
 priv fn convert(raw: Raw, xu: str, yu: str, zu: str, three: bool, units: quire.units.Registry) -> SeriesOutcome {
     match raw {
-        .Failed { why, style } => SeriesOutcome { error: .Some(why.clone()), style: style.clone() },
+        .Failed { why, style } => SeriesOutcome { error: .Some(why.clone()), connect: false, style: style.clone() },
         .Line { s, style } => {
             let axis = "x axis: "
             try {
@@ -371,7 +371,7 @@ priv fn convert(raw: Raw, xu: str, yu: str, zu: str, three: bool, units: quire.u
                 }
                 SeriesOutcome { xs, ys, zs, cols: s.cols, connect: s.connect, marks: s.marks.clone(), style: style.clone() }
             } catch {
-                quire.eval.EvalError { message } => SeriesOutcome { error: .Some("$axis$message"), style: style.clone() }
+                quire.eval.EvalError { message } => SeriesOutcome { error: .Some("$axis$message"), connect: false, style: style.clone() }
             }
         }
     }
