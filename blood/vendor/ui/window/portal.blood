@@ -42,6 +42,13 @@ pub enum FileAnswer {
     Unavailable
 }
 
+/// Asks the desktop to open an http, https or mailto address. The id is 0 when it cannot be
+/// asked; otherwise poll it like a dialog until it is no longer `Pending`.
+pub fn open_uri_start(uri: str) -> u64 needs { ui.FilePortal } {
+    let none = std.bytes.of_str("")
+    ui.FilePortal.start(3u64, none.view_of(), std.bytes.of_str(uri).view_of(), none.view_of(), none.view_of())
+}
+
 priv fn mode_code(m: ui.FileDialogMode) -> u64 {
     match m {
         .Open => 0u64,

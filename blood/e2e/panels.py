@@ -242,6 +242,25 @@ def panel_colour(s):
     check(series.get("style", {}).get("color") == "#d9622b", "colour: %r" % series)
 
 
+@scenario
+def panel_options(s):
+    """A choice's options typed in one box, a line each, Enter going to the next."""
+    p = s.write_doc("c.quire", [{"id": "c1", "kind": "choice", "at": [0, 0], "name": "soil",
+                                 "options": ["clay", "sand"], "value": "clay"}])
+    s.start(p, "--show", "inspector-choice")
+    s.shot("open")
+    s.click(1100, 225)
+    s.key("End")
+    s.key("Return")
+    s.type("silt")
+    s.key("Return")
+    s.type("loam")
+    s.click(1135, 107)
+    s.shot("typed")
+    got = saved(s, p)["regions"][0]["options"]
+    check(got == ["clay", "sand", "silt", "loam"], "options: %r" % got)
+
+
 if __name__ == "__main__":
     for name in list(drive.SCENARIOS):
         if not name.startswith("panel-"):

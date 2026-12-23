@@ -263,3 +263,24 @@ test "the language comes from a locale value" {
     assert quire.i18n.Lang.tag(quire.i18n.Lang.from_locale("pt_BR.UTF-8")) == quire.i18n.Lang.tag(.PtBr)
     assert quire.i18n.Lang.tag(quire.i18n.Lang.from_locale("es_ES")) == quire.i18n.Lang.tag(.Es)
 }
+
+test "a template saved by name is listed and opens as a new document with no file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-templates")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = State.new()
+        s.private_run = true
+        s.show_document(parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"a := 1\"}]}") ?? empty_document(), "")
+        provide { std.sim.SimEnvStore, std.sim.SimSysEnv } {
+            std.sim.EnvCtrl.set("XDG_DATA_HOME", dir)
+            s.save_template(" My: sheet ")
+            assert s.act.templates.len() == 1
+            assert s.act.templates[0] == "My- sheet"
+            s.show_document(empty_document(), "")
+            s.open_template("My- sheet")
+            assert s.path == ""
+            assert s.doc.regions.len() == 1
+        }
+    }
+}
