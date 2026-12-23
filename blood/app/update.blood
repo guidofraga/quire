@@ -685,7 +685,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.menu = "context-menu"
         }
         .Math(m) => math_update(mut s, m.clone(), mut cmds)
-        .TextEdit(op) => tx_update(mut s, op, mut cmds)
+        .TextEdit(op) => {
+            let typed = op is .Typed(_) || op is .Back
+            tx_update(mut s, op, mut cmds)
+            text_list_follow(mut s, typed)
+        }
         .Refocus => cmds.focus(if s.act.ask != "" { ask_field_id() } else if s.saving_as { path_field_id(s) } else { editor_id(s) ?? region_id(s) })
         .Quit => {
             s.commit()
