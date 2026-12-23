@@ -10,8 +10,9 @@ pub struct Pictures { of: str = "", held: Vec<HeldPicture> = [] }
 const CACHE_PIXELS: u64 = 32_000_000
 const CACHE_PICTURES: u64 = 64
 
-priv fn decode_picture(d: [u8]) -> Option<Bitmap> {
-    decode_png(d)
+pub fn decode_picture(d: [u8]) -> Option<Bitmap> {
+    if decode_png(d) is .Some(map) { return .Some(map) }
+    decode_jpeg(d)
 }
 
 priv fn asset_bytes(s: State, src: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
