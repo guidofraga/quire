@@ -1,0 +1,7 @@
+Package {
+    name: "quire.roundtrip"
+    deps: [
+        Dep { name: "quire.doc" }
+        Dep { name: "zip" }
+    ]
+}

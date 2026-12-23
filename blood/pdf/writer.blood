@@ -1,0 +1,221 @@
+/// A PDF 1.7 writer: pages of operations, TrueType faces embedded whole as CID fonts with a
+/// ToUnicode map (so text can be selected and searched), images, deflated streams.
+namespace quire.pdf
+
+/// A picture ready to embed: `filter` is how `data` is already packed.
+pub struct Picture {
+    width: u64
+    height: u64
+    /// `/DeviceRGB` or `/DeviceGray`, or an `[/Indexed ..]` array.
+    space: str
+    bits: u32 = 8
+    filter: str
+    parms: str = ""
+    data: Vec<u8>
+    /// Deflated 8-bit alpha, or empty.
+    alpha: Vec<u8> = []
+}
+
+pub struct Page { ops: Vec<Op> = [] }
+
+/// A number with at most two decimals and never an exponent.
+pub fn num(x: f64) -> str {
+    if !std.f64.is_finite(x) { return "0" }
+    let c = std.f64.round(std.f64.clamp(x, -1000000.0, 1000000.0) * 100.0).to_i64()
+    let out: str = ""
+    if c < 0 {
+        out.push("-")
+        c = -c
+    }
+    std.text.push_i64(mut out, c / 100)
+    let f = c % 100
+    if f != 0 {
+        out.push(".")
+        std.text.push_i64(mut out, f / 10)
+        if f % 10 != 0 { std.text.push_i64(mut out, f % 10) }
+    }
+    out
+}
+
+priv fn hex4(mut out: str, v: u32) {
+    for k in 0..4 {
+        let n = (v >> ((3 - k).to_u32() * 4)) & 15
+        std.text.push_scalar(mut out, if n < 10 { '0' + n } else { 'A' + (n - 10) })
+    }
+}
+
+priv fn rgb(color: u32) -> str {
+    let r = ((color >> 16) & 255).to_f64() / 255.0
+    let g = ((color >> 8) & 255).to_f64() / 255.0
+    let b = (color & 255).to_f64() / 255.0
+    "${num(r)} ${num(g)} ${num(b)}"
+}
+
+priv fn content(ops: Vec<Op>, height: f64, mut used: Vec<Map<u64, u32>>) -> str {
+    let out: str = ""
+    for o in ops {
+        match o {
+            .Run { font, size, x, y, glyphs, color } => {
+                out.push("BT /F$font ${num(size)} Tf ${rgb(color)} rg 1 0 0 1 ${num(x)} ${num(height - y)} Tm <")
+                for g in glyphs {
+                    hex4(mut out, g.gid)
+                    if !used[font].contains(g.gid.to_u64()) { used[font].insert(g.gid.to_u64(), g.cp) }
+                }
+                out.push("> Tj ET\n")
+            },
+            .Rect { x, y, w, h, color } => out.push("${rgb(color)} rg ${num(x)} ${num(height - y - h)} ${num(w)} ${num(h)} re f\n"),
+            .Path { pts, width, color, closed, fill } => {
+                if pts.len() < 4 { continue }
+                if fill { out.push("${rgb(color)} rg ") } else { out.push("${rgb(color)} RG ${num(width)} w 1 J 1 j ") }
+                out.push("${num(pts[0])} ${num(height - pts[1])} m ")
+                for i in 1..pts.len() / 2 { out.push("${num(pts[i * 2])} ${num(height - pts[i * 2 + 1])} l ") }
+                if closed { out.push("h ") }
+                out.push(if fill { "f\n" } else { "S\n" })
+            },
+            .Image { image, x, y, w, h } => out.push("q ${num(w)} 0 0 ${num(h)} ${num(x)} ${num(height - y - h)} cm /Im$image Do Q\n"),
+            .Clip { x, y, w, h } => out.push("q ${num(x)} ${num(height - y - h)} ${num(w)} ${num(h)} re W n\n"),
+            .Unclip => out.push("Q\n"),
+        }
+    }
+    out
+}
+
+struct Out { bytes: std.bytes.Bytes, offsets: Vec<u64> }
+
+priv fn reserve(mut o: Out) -> u64 {
+    o.offsets.push(0)
+    o.offsets.len()
+}
+
+priv fn object(mut o: Out, id: u64, body: str) {
+    o.offsets[id - 1] = o.bytes.len()
+    o.bytes.push_str("$id 0 obj\n$body\nendobj\n")
+}
+
+priv fn stream(mut o: Out, id: u64, dict: str, data: [u8]) {
+    o.offsets[id - 1] = o.bytes.len()
+    o.bytes.push_str("$id 0 obj\n<< $dict /Length ${data.len()} >>\nstream\n")
+    o.bytes.push_bytes(data)
+    o.bytes.push_str("\nendstream\nendobj\n")
+}
+
+priv fn packed(mut o: Out, id: u64, dict: str, data: [u8]) {
+    let z = std.compress.deflate.deflate_zlib(data)
+    stream(mut o, id, "$dict /Filter /FlateDecode", z.view_of())
+}
+
+priv fn utf16_hex(mut out: str, c: u32) {
+    if c > 0xFFFF {
+        let v = c - 0x10000
+        hex4(mut out, 0xD800 + (v >> 10))
+        hex4(mut out, 0xDC00 + (v & 0x3FF))
+    } else {
+        hex4(mut out, c)
+    }
+}
+
+priv fn to_unicode(glyphs: Map<u64, u32>) -> str {
+    let lines: Vec<str> = []
+    for g in glyphs.keys_view() {
+        let line = "<"
+        hex4(mut line, g.to_u32())
+        line.push("> <")
+        utf16_hex(mut line, glyphs.get(g) ?? 0xFFFD)
+        line.push(">")
+        lines.push(line)
+    }
+    let out: str = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
+    let at: u64 = 0
+    while at < lines.len() {
+        let n = std.num.min<u64>(100, lines.len() - at)
+        out.push("$n beginbfchar\n")
+        for i in at..at + n {
+            out.push(lines[i])
+            out.push("\n")
+        }
+        out.push("endbfchar\n")
+        at += n
+    }
+    out.push("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n")
+    out
+}
+
+priv fn font_object(mut o: Out, id: u64, f: Font, glyphs: Map<u64, u32>) {
+    let cid = reserve(mut o)
+    let desc = reserve(mut o)
+    let file = reserve(mut o)
+    let uni = reserve(mut o)
+    let name = "Quire-${f.name}"
+    let widths = ""
+    for g in glyphs.keys_view() { widths.push("$g [${num(f.advance1000(g.to_u32()))}] ") }
+    object(mut o, id, "<< /Type /Font /Subtype /Type0 /BaseFont /$name /Encoding /Identity-H /DescendantFonts [$cid 0 R] /ToUnicode $uni 0 R >>")
+    object(mut o, cid, "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /$name /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor $desc 0 R /CIDToGIDMap /Identity /DW 500 /W [$widths] >>")
+    object(mut o, desc, "<< /Type /FontDescriptor /FontName /$name /Flags 4 /FontBBox [${num(f.bbox[0])} ${num(f.bbox[1])} ${num(f.bbox[2])} ${num(f.bbox[3])}] /ItalicAngle 0 /Ascent ${num(f.ascender * 1000.0)} /Descent ${num(f.descender * 1000.0)} /CapHeight 660 /StemV 80 /FontFile2 $file 0 R >>")
+    let kept = subset(f.data.view_of(), glyphs)
+    packed(mut o, file, "/Length1 ${kept.len()}", kept.view_of())
+    let cmap = to_unicode(glyphs)
+    let cmap_bytes = std.bytes.of_str(cmap)
+    packed(mut o, uni, "", cmap_bytes.view_of())
+}
+
+/// The whole file; `width`, `height` and every operation are in CSS pixels (96 per inch).
+/// Faces no page uses are left out.
+pub fn write_pdf(pages: Vec<Page>, width: f64, height: f64, fonts: Vec<Font>, pictures: Vec<Picture>, title: str) -> Vec<u8> {
+    let o = Out { bytes: std.bytes.Bytes.new(), offsets: [] }
+    o.bytes.push_str("%PDF-1.7\n")
+    o.bytes.push_bytes([37, 226, 227, 207, 211, 10])
+    let catalog = reserve(mut o)
+    let tree = reserve(mut o)
+    let resources = reserve(mut o)
+    let info = reserve(mut o)
+    let used: Vec<Map<u64, u32>> = []
+    for _ in 0..fonts.len() { used.push(Map.new()) }
+    let kids = ""
+    for p in pages {
+        let page = reserve(mut o)
+        let body = reserve(mut o)
+        let text = "0.75 0 0 0.75 0 0 cm\n"
+        text.push(content(p.ops, height, mut used))
+        let text_bytes = std.bytes.of_str(text)
+        packed(mut o, body, "", text_bytes.view_of())
+        object(mut o, page, "<< /Type /Page /Parent $tree 0 R /MediaBox [0 0 ${num(width * 0.75)} ${num(height * 0.75)}] /Resources $resources 0 R /Contents $body 0 R >>")
+        kids.push("$page 0 R ")
+    }
+    let faces = ""
+    for i in 0..fonts.len() {
+        if used[i].len() == 0 { continue }
+        let id = reserve(mut o)
+        font_object(mut o, id, fonts[i], used[i])
+        faces.push("/F$i $id 0 R ")
+    }
+    let xobjects = ""
+    for i in 0..pictures.len() {
+        let id = reserve(mut o)
+        let smask = ""
+        if !pictures[i].alpha.is_empty() {
+            let a = reserve(mut o)
+            stream(mut o, a, "/Type /XObject /Subtype /Image /Width ${pictures[i].width} /Height ${pictures[i].height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode", pictures[i].alpha.view_of())
+            smask = "/SMask $a 0 R"
+        }
+        stream(mut o, id, "/Type /XObject /Subtype /Image /Width ${pictures[i].width} /Height ${pictures[i].height} /ColorSpace ${pictures[i].space} /BitsPerComponent ${pictures[i].bits} /Filter ${pictures[i].filter} ${pictures[i].parms} $smask", pictures[i].data.view_of())
+        xobjects.push("/Im$i $id 0 R ")
+    }
+    object(mut o, catalog, "<< /Type /Catalog /Pages $tree 0 R >>")
+    object(mut o, tree, "<< /Type /Pages /Count ${pages.len()} /Kids [$kids] >>")
+    object(mut o, resources, "<< /ProcSet [/PDF /Text /ImageB /ImageC /ImageI] /Font << $faces >> /XObject << $xobjects >> >>")
+    let t: str = "<FEFF"
+    for c in title.chars() { utf16_hex(mut t, c) }
+    t.push(">")
+    object(mut o, info, "<< /Title $t /Producer (Quire) >>")
+    let start = o.bytes.len()
+    let count = o.offsets.len() + 1
+    o.bytes.push_str("xref\n0 $count\n0000000000 65535 f \n")
+    for at in o.offsets {
+        let digits = "$at"
+        for _ in digits.len()..10 { o.bytes.push_str("0") }
+        o.bytes.push_str("$digits 00000 n \n")
+    }
+    o.bytes.push_str("trailer\n<< /Size $count /Root $catalog 0 R /Info $info 0 R >>\nstartxref\n$start\n%%EOF\n")
+    let Out { bytes, offsets: _ } = move o
+    std.bytes.Bytes.into_vec(move bytes)
+}

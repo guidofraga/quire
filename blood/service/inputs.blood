@@ -193,8 +193,10 @@ priv fn series3(s: std.json.Value) -> quire.eval.plot.SeriesInput {
             y: element(s, "parametric", 1),
             x: .Some(element(s, "parametric", 0)),
             z: .Some(z),
-            range: given(s, "urange"),
+            // a curve's parameter runs over `range`, a surface's first one over `urange`
+            range: if given(s, "range") is .Some(t) { .Some(t) } else { given(s, "urange") },
             y_range: given(s, "vrange"),
+            style: series_style(s),
         }
     }
     // Quire 0.2.0 imported an SMath 3D graph's input as `y`: that is the height
@@ -204,6 +206,7 @@ priv fn series3(s: std.json.Value) -> quire.eval.plot.SeriesInput {
         z: given(s, if legacy { "y" } else { "surface" }),
         range: given(s, "xrange"),
         y_range: given(s, "yrange"),
+        style: series_style(s),
     }
 }
 
@@ -222,7 +225,7 @@ priv fn plot_input(r: quire.doc.Region) -> quire.eval.plot.PlotInput {
                 if three {
                     if s.is_object() { series.push(series3(s)) }
                 } else {
-                    series.push(quire.eval.plot.SeriesInput { y: given(s, "y") ?? "", x: given(s, "x"), range: given(s, "range") })
+                    series.push(quire.eval.plot.SeriesInput { y: given(s, "y") ?? "", x: given(s, "x"), range: given(s, "range"), style: series_style(s) })
                 }
             }
         }
@@ -231,7 +234,7 @@ priv fn plot_input(r: quire.doc.Region) -> quire.eval.plot.PlotInput {
         if series.is_empty() && (r.json.get_view("surface").is_some() || r.json.get_view("parametric").is_some()) {
             series.push(series3(r.json))
         }
-        return quire.eval.plot.PlotInput { series, x_unit: axis_unit(r, "x"), y_unit: axis_unit(r, "y"), z_unit: axis_unit(r, "z"), three: true }
+        return quire.eval.plot.PlotInput { series, x_unit: axis_unit(r, "x"), y_unit: axis_unit(r, "y"), z_unit: axis_unit(r, "z"), three: true, view: plot_view(r), animate: animation(r) }
     }
     // `"axes": false`, or a window with `"visible": false`
     let axes = true
@@ -240,7 +243,7 @@ priv fn plot_input(r: quire.doc.Region) -> quire.eval.plot.PlotInput {
     }
     let grid = flag(r.json, "grid") ?? true
     let equal = (given(r.json, "aspect") ?? "") == "equal"
-    quire.eval.plot.PlotInput { series, x_unit: axis_unit(r, "x"), y_unit: axis_unit(r, "y"), axes, grid, equal }
+    quire.eval.plot.PlotInput { series, x_unit: axis_unit(r, "x"), y_unit: axis_unit(r, "y"), axes, grid, equal, view: plot_view(r), animate: animation(r) }
 }
 
 priv struct TableInfo { name: str, header: bool }
@@ -361,4 +364,54 @@ pub fn math_inputs(d: quire.doc.Document, tables: bool) -> Vec<quire.eval.MathIn
         }
     }
     out
+}
+
+priv fn series_style(s: std.json.Value) -> quire.eval.plot.SeriesStyle {
+    let out = quire.eval.plot.SeriesStyle { label: given(s, "label") }
+    if s.get_view("style") is .Some(st) {
+        out.color = given(st, "color")
+        out.width = number(st, "width")
+        out.dash = given(st, "dash") ?? ""
+        out.draw = given(st, "draw") ?? ""
+    }
+    out
+}
+
+priv fn number(v: std.json.Value, key: str) -> Option<f64> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_f64()
+}
+
+/// What the region says about drawing the plot: the window, labels, legend and palette.
+priv fn plot_view(r: quire.doc.Region) -> quire.eval.plot.View {
+    let out = quire.eval.plot.View {
+        extrema: flag(r.json, "extrema") ?? false,
+        legend: if (flag(r.json, "legend") ?? true) { given(r.json, "legend") ?? "" } else { "none" },
+        palette: given(r.json, "palette") ?? "",
+    }
+    if r.json.get_view("axes") is .Some(a) {
+        if a.get_view("x") is .Some(x) {
+            out.x_min = number(x, "min")
+            out.x_max = number(x, "max")
+            out.x_log = flag(x, "log") ?? false
+            out.x_label = given(x, "label")
+        }
+        if a.get_view("y") is .Some(y) {
+            out.y_min = number(y, "min")
+            out.y_max = number(y, "max")
+            out.y_log = flag(y, "log") ?? false
+            out.y_label = given(y, "label")
+        }
+        if a.get_view("z") is .Some(z) { out.z_label = given(z, "label") }
+    }
+    out
+}
+
+/// `"animate": {"var": "t", "over": "step", "fps": 20}`.
+priv fn animation(r: quire.doc.Region) -> Option<quire.eval.plot.Animate> {
+    let .Some(a) = r.json.get_view("animate") else { return .None }
+    let .Some(var) = given(a, "var") else { return .None }
+    let .Some(over) = given(a, "over") else { return .None }
+    let fps = number(a, "fps") ?? 20.0
+    .Some(quire.eval.plot.Animate { var, over, fps: if fps > 0.0 && fps < 1.0e300 { fps } else { 20.0 } })
 }

@@ -2,14 +2,49 @@
 ///
 /// A 2D series is a function of `x` (a name) over `range`, or data: `y` a vector or a matrix of
 /// points, `x` an optional vector. In a 3D plot (`three`) a series with both `x` and `z` given is
-/// parametric, `[x, y, z]`: of `t` over `range`, of `u` and `v` over `range` × `y_range`, or three
+/// parametric, `[x, y, z]`: of `t` over `range`, of `u` and `v` over `u_range` × `y_range`, or three
 /// vectors of points. Any other 3D series is a surface: the height `z` (else `y`) over
 /// `range` × `y_range`, or a matrix of heights.
 namespace quire.eval.plot
 
 pub const SAMPLES: u64 = 240
 
-pub struct SeriesInput { y: str, x: Option<str> = Option.None, z: Option<str> = Option.None, range: Option<str> = Option.None, y_range: Option<str> = Option.None }
+/// How one series is drawn (`series[].style` and `label`); the engine only passes it on.
+pub struct SeriesStyle {
+    label: Option<str> = Option.None
+    color: Option<str> = Option.None
+    width: Option<f64> = Option.None
+    /// `""`, `"dashed"` or `"dotted"`.
+    dash: str = ""
+    /// `""`, `"line"`, `"points"` or `"line+points"`.
+    draw: str = ""
+}
+
+pub struct SeriesInput { y: str, x: Option<str> = Option.None, z: Option<str> = Option.None, range: Option<str> = Option.None, y_range: Option<str> = Option.None, style: SeriesStyle = SeriesStyle {}, u_range: Option<str> = Option.None }
+
+/// What the plot's region says about drawing it; the engine only passes it on.
+pub struct View {
+    /// The window, in the axis units (`axes.x.min`..).
+    x_min: Option<f64> = Option.None
+    x_max: Option<f64> = Option.None
+    y_min: Option<f64> = Option.None
+    y_max: Option<f64> = Option.None
+    x_log: bool = false
+    y_log: bool = false
+    x_label: Option<str> = Option.None
+    y_label: Option<str> = Option.None
+    z_label: Option<str> = Option.None
+    /// Mark and label each series' maximum and minimum.
+    extrema: bool = false
+    /// `""` (the default place), `"none"`, `"top-left"`, `"top-right"`, `"bottom-left"` or `"bottom-right"`.
+    legend: str = ""
+    /// `""` (the app's colours) or `"smath"`.
+    palette: str = ""
+}
+
+/// The plot is drawn once per element of the list `over`, with `var` bound to it.
+pub struct Animate { var: str, over: str, fps: f64 = 20.0 }
+
 pub struct PlotInput {
     series: Vec<SeriesInput> = []
     x_unit: Option<str> = Option.None
@@ -19,10 +54,50 @@ pub struct PlotInput {
     grid: bool = true
     equal: bool = false
     three: bool = false
+    view: View = View {}
+    animate: Option<Animate> = Option.None
 }
+
+/// SMath's style for one point: `.`, `o`, `+`, `x`, `*`, or `text` for a label.
+pub struct Marker {
+    shape: str
+    /// Pixels; a label's font size.
+    size: f64 = 10.0
+    /// A CSS colour; `.None` is the series' own.
+    color: Option<str> = Option.None
+    text: Option<str> = Option.None
+}
+
 /// Values in the axis units; NaN is a gap. For a surface `cols` is the grid's width, else 0.
-pub struct SeriesOutcome { xs: Vec<f64> = [], ys: Vec<f64> = [], zs: Vec<f64> = [], cols: u64 = 0, connect: bool = true, error: Option<str> = Option.None }
-pub struct PlotOutcome { x_unit: str = "", y_unit: str = "", z_unit: str = "", series: Vec<SeriesOutcome> = [], axes: bool = true, grid: bool = true, equal: bool = false, three: bool = false }
+pub struct SeriesOutcome {
+    xs: Vec<f64> = []
+    ys: Vec<f64> = []
+    zs: Vec<f64> = []
+    cols: u64 = 0
+    /// Whether consecutive points are joined by a line.
+    connect: bool = true
+    error: Option<str> = Option.None
+    /// One entry per point (`.None`: a vertex of the line), or empty when no point is styled.
+    marks: Vec<Option<Marker>> = []
+    style: SeriesStyle = SeriesStyle {}
+}
+
+pub struct PlotOutcome {
+    x_unit: str = ""
+    y_unit: str = ""
+    z_unit: str = ""
+    /// The series as drawn: for an animation, its last frame.
+    series: Vec<SeriesOutcome> = []
+    axes: bool = true
+    grid: bool = true
+    equal: bool = false
+    three: bool = false
+    view: View = View {}
+    /// Every frame's series in order; empty unless the plot is animated.
+    frames: Vec<Vec<SeriesOutcome>> = []
+    /// Frames per second of an animated plot, else 0.
+    fps: f64 = 0.0
+}
 
 pub fn sample(env: quire.eval.Env, p: PlotInput, s: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>) -> PlotOutcome {
     let out = sample_full(env, p, s, vocab)

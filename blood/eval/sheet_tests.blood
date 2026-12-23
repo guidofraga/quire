@@ -1,7 +1,6 @@
 namespace quire.eval.sheet
 
-priv fn table_of(rows: Vec<Vec<str>>) -> Vec<Vec<CellOutcome>> {
-    let env = quire.eval.Env.new()
+priv fn table_of(env: quire.eval.Env, rows: Vec<Vec<str>>) -> Vec<Vec<CellOutcome>> {
     let t = TableInput { rows: rows.clone() }
     let settings = quire.eval.DisplaySettings { working_units: true }
     let vocab: Vec<quire.eval.WorkingUnit> = []
@@ -10,8 +9,12 @@ priv fn table_of(rows: Vec<Vec<str>>) -> Vec<Vec<CellOutcome>> {
 
 /// Each cell as `!error`, its value, or nothing.
 priv fn shown(rows: Vec<Vec<str>>) -> Vec<Vec<str>> {
+    shown_in(quire.eval.Env.new(), rows)
+}
+
+priv fn shown_in(env: quire.eval.Env, rows: Vec<Vec<str>>) -> Vec<Vec<str>> {
     let out: Vec<Vec<str>> = []
-    for r in table_of(rows) {
+    for r in table_of(env, rows) {
         let line: Vec<str> = []
         for c in r {
             if c.error is .Some(e) {
@@ -158,4 +161,108 @@ test "the table's matrix matches the Rust engine" {
     for i in 0..30u64 { assert got[i] == want[i] }
     assert out.cells[3][0].error is .Some(e) && e == "cannot add a plain number and a force (N)"
     assert out.units.len() == 2 && out.units[0] == "kN" && out.units[1] == "m"
+}
+
+priv fn full(env: quire.eval.Env, t: TableInput, vocab: Vec<quire.eval.WorkingUnit>) -> TableResult {
+    evaluate_full(env, t, quire.eval.DisplaySettings { working_units: true }, vocab)
+}
+
+priv fn no_units() -> Vec<quire.eval.WorkingUnit> { [] }
+
+priv fn unit(name: str) -> quire.eval.WorkingUnit {
+    let units = quire.units.Registry.new()
+    let .Some(u) = units.lookup(name) else { assert false }
+    quire.eval.WorkingUnit { name: name.clone(), unit: u }
+}
+
+// Expected values: `quire calc "4.5 kN/m * 1.35" --in kN/m --decimals 2` and the like.
+test "a column has its own unit and decimals" {
+    let env = quire.eval.Env.new()
+    let t = TableInput {
+        rows: [["4.5 kN/m", "1.35", "=A1*B1"], ["3 kN/m", "1.5", "=A2*B2"]]
+        columns: [quire.eval.DisplaySpec {}, quire.eval.DisplaySpec {}, quire.eval.DisplaySpec { unit: .Some("kN/m"), decimals: .Some(2) }]
+    }
+    let out = full(env, t, no_units())
+    assert out.cells[0][2].shown is .Some(a) && a == "6.08 'kN/'m"
+    assert out.cells[1][2].shown is .Some(b) && b == "4.5 'kN/'m"
+    assert out.units.len() == 2
+}
+
+test "the table's own units come before the document's" {
+    let env = quire.eval.Env.new()
+    let vocab: Vec<quire.eval.WorkingUnit> = [unit("N")]
+    let out = full(env, TableInput { rows: [["2 kN", "=A1*3"]] }, vocab)
+    assert out.cells[0][1].shown is .Some(s) && s == "6 'kN"
+}
+
+test "another table's cells are read from its matrix" {
+    let env = quire.eval.Env.new()
+    let data: Vec<quire.eval.Value> = [.Str("Load"), .Str(""), quire.eval.Value.num(4.0), quire.eval.Value.num(6.0)]
+    env.bind("loads", .Val(.Matrix(quire.eval.Matrix { rows: 2, cols: 2, data })))
+    env.bind("x", .Val(quire.eval.Value.num(1.0)))
+    let r = shown_in(env, [["=loads!B2", "=SUM(loads!A1:B9)", "=loads!Z9", "=x!A1", "=none!A1", "=loads!A2"]])
+    assert r[0][0] == "6" && r[0][1] == "10"
+    assert r[0][2] == ""
+    assert r[0][3] == "!x is not a table"
+    assert r[0][4] == "!there is no table named none above this one"
+    assert r[0][5] == "4"
+}
+
+test "a table lists the names it reads" {
+    let t = TableInput { rows: [["=M.max/f.y", "=loads!B2 + SUM(q, A1)", "text", "=SUM("]] }
+    let names = reads(t, quire.units.Registry.new())
+    assert names.len() == 4
+    assert names[0] == "M.max" && names[1] == "f.y" && names[2] == "loads" && names[3] == "q"
+}
+
+test "values are shown again in the document's units, typed ones as typed" {
+    let env = quire.eval.Env.new()
+    env.bind("F", .Val(quire.eval.Value.quantity(2000.0, quire.units.Dim.ints([1i32, 1, -2, 0, 0, 0, 0]))))
+    let t = TableInput { rows: [["=F*2", "3 N"]] }
+    let out = full(env, t, no_units())
+    let cells = out.cells.clone()
+    assert cells[0][0].shown is .Some(before) && before == "4000 'N"
+    let vocab: Vec<quire.eval.WorkingUnit> = [unit("kN")]
+    reformat(t, mut cells, quire.eval.DisplaySettings { working_units: true }, env.units, vocab)
+    assert cells[0][0].shown is .Some(after) && after == "4 'kN"
+    assert cells[0][1].shown is .Some(typed) && typed == "3 'N"
+}
+
+priv fn repeated(piece: str, n: u64) -> str {
+    let s = ""
+    for _i in 0..n { s.push(piece) }
+    s
+}
+
+test "deep nesting is refused, not a stack overflow" {
+    let fine = "=${repeated("(", 190)}1${repeated(")", 190)}"
+    let deep = "=${repeated("(", 250)}1${repeated(")", 250)}"
+    let signs = "=${repeated("-", 300)}1"
+    let long = "=1${repeated("+1", 300)}"
+    let r = shown([[fine, deep, signs, long]])
+    assert r[0][0] == "1"
+    assert r[0][1].starts_with("!this formula is too long or too deeply nested")
+    assert r[0][2].starts_with("!this formula is too long or too deeply nested")
+    assert r[0][3].starts_with("!this formula is too long or too deeply nested")
+}
+
+test "number forms" {
+    let r = shown([["=5.+1", "=.5", "=1e3", "=5.+.5+1e3", "=1.2.3", "=ROUND(1.005, 2)", "=ROUND(2.5, -0)"]])
+    assert r[0][0] == "6" && r[0][1] == "0.5" && r[0][2] == "1000" && r[0][3] == "1005.5"
+    assert r[0][4] == "!'1.2.3' is not a valid number"
+}
+
+// Ported from the service's report test: only a word of pass or fail is a verdict.
+test "a cell that reads as pass or fail has a verdict" {
+    let env = quire.eval.Env.new()
+    env.bind("s", .Val(quire.eval.Value.num(3.0)))
+    let t = TableInput { rows: [["=if(s > 2, \"OK\", \"FAIL\")", "=if(s < 2, \"OK\", \"FAIL\")", "=s * 2", "OK", "=s > 2"]] }
+    let out = full(env, t, no_units())
+    assert out.cells[0][0].verdict is .Some(true)
+    assert out.cells[0][1].verdict is .Some(false)
+    assert out.cells[0][2].verdict.is_none() && out.cells[0][3].verdict.is_none() && out.cells[0][4].verdict.is_none()
+    assert verdict_of("\"Not OK\"") is .Some(false)
+    assert verdict_of("NÃO ATENDE") is .Some(false)
+    assert verdict_of("pass") is .Some(true)
+    assert verdict_of("1.5").is_none()
 }

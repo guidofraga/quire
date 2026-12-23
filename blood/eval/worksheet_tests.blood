@@ -1,0 +1,541 @@
+/// The Rust tests of worksheet.rs.
+namespace quire.eval
+
+/// A line per source: ` →` at the end is worked out symbolically.
+priv fn wt_inputs(lines: Vec<str>, unit: Option<str>) -> Vec<MathInput> {
+    let inputs: Vec<MathInput> = []
+    for i in 0..lines.len() {
+        let expr: str = lines[i].clone()
+        let symbolic = std.text.ends_with(expr, " →")
+        if symbolic { expr = "${lines[i][0..lines[i].len() - 4]}" }
+        inputs.push(MathInput { id: "$i", expr, show: true, symbolic, display: DisplaySpec { unit: unit.clone() } })
+    }
+    inputs
+}
+
+priv fn wt_run(lines: Vec<str>, settings: DisplaySettings) -> Vec<Outcome> {
+    let w = Worksheet.new(settings)
+    w.run(wt_inputs(lines, .None))
+}
+
+/// Each line's shown value or error.
+priv fn wt_text(o: Outcome) -> str {
+    if o.shown is .Some(s) { return s.clone() }
+    if o.error is .Some(e) { return e.clone() }
+    ""
+}
+
+priv fn wt_join(outs: Vec<Outcome>) -> str {
+    let s: str = ""
+    for o in outs { s = "$s${wt_text(o)} | " }
+    s
+}
+
+priv fn wt_errors(outs: Vec<Outcome>) -> str {
+    let s: str = ""
+    for o in outs { s = "$s${match o.error { .Some(e) => e.clone(), .None => "ok" }} | " }
+    s
+}
+
+priv fn wt_joined(want: Vec<str>) -> str {
+    let s: str = ""
+    for w in want { s = "$s$w | " }
+    s
+}
+
+priv fn expect_lines(lines: Vec<str>, want: Vec<str>) {
+    let got = wt_join(wt_run(lines, DisplaySettings {}))
+    let expected = wt_joined(want)
+    assert got == expected
+}
+
+priv fn expect_working(lines: Vec<str>, want: Vec<str>) {
+    let got = wt_join(wt_run(lines, DisplaySettings { working_units: true }))
+    let expected = wt_joined(want)
+    assert got == expected
+}
+
+priv fn expect_in(unit: str, lines: Vec<str>, want: Vec<str>) {
+    let w = Worksheet.new(DisplaySettings {})
+    let got = wt_join(w.run(wt_inputs(lines, .Some(unit.clone()))))
+    let expected = wt_joined(want)
+    assert got == expected
+}
+
+/// Like `wt_run`, but `=` is shown only on lines ending in `=`.
+priv fn wt_checks(lines: Vec<str>, settings: DisplaySettings) -> Vec<Outcome> {
+    let inputs: Vec<MathInput> = []
+    for i in 0..lines.len() {
+        let show = std.text.ends_with(lines[i], "=")
+        let expr: str = lines[i].clone()
+        if show { expr = std.text.trim("${lines[i][0..lines[i].len() - 1]}") }
+        inputs.push(MathInput { id: "$i", expr, show })
+    }
+    let w = Worksheet.new(settings)
+    w.run(inputs)
+}
+
+test "a comparison is a check with or without equals" {
+    let outs = wt_checks(["M := 50 kN*m", "M <= 60 kN*m", "M >= 60 kN*m", "0 < 5 < 1", "M <= 60 kN*m =", "ok := M <= 60 kN*m", "M"], DisplaySettings {})
+    let got: str = ""
+    for o in outs { got = "$got${match o.check { .Some(b) => if b { "T" } else { "F" }, .None => "-" }}" }
+    assert got == "-TFFT--"
+    assert outs[1].shown.is_none()
+}
+
+test "a check says how much of its limit it uses" {
+    let outs = wt_checks(["M := 52.2 kN*m", "M <= 60 kN*m", "60 kN*m >= M", "M < 50000 N*m", "0 < 5 < 1", "M == 60 kN*m", "M <= 0 kN*m", "-M <= 60 kN*m", "M <= 60 kN*m =", "ok := M <= 60 kN*m"], DisplaySettings {})
+    let got: str = ""
+    for o in outs { got = "$got${match o.utilisation { .Some(u) => format_number(u, 3, DisplaySettings {}), .None => "-" }} " }
+    assert got == "- 0.87 0.87 1.044 - - - - 0.87 - "
+}
+
+test "an error about another line names it" {
+    let outs = wt_checks(["y := x + 1", "x := 2", "f(x) := x^2", "f(1, 2)=", "a ≡ b + 1", "b ≡ c + 1", "c ≡ a * 2", "d := 1", "e := 2", "g(x, y) := x*y", "g(3)=", "max(1, 2)="], DisplaySettings {})
+    let got: str = ""
+    for o in outs {
+        for r in o.related { got = "$got$r," }
+        got = "$got;"
+    }
+    assert got == "1,;;;2,;5,6,;6,4,;4,5,;;;;9,;;"
+    assert wt_text(outs[3]) == "f takes 1 argument, but got 2"
+    assert wt_text(outs[4]) == "these global definitions depend on each other in a loop: a ≡ … b, b ≡ … c, c ≡ … a"
+    assert wt_text(outs[10]) == "g takes 2 arguments, but got 1"
+    assert outs[11].error.is_none()
+}
+
+test "a comparison in an smath document is not a check" {
+    let outs = wt_checks(["x := 1", "x < 2"], DisplaySettings { marked_units: true })
+    assert outs[1].check.is_none()
+}
+
+test "smath documents report names never defined when a number is asked for" {
+    let lines: Vec<str> = ["F := 12 'kN", "y := Fz*2", "y", "L := 10 m", "L", "Fz*2"]
+    let inputs: Vec<MathInput> = []
+    for i in 0..lines.len() { inputs.push(MathInput { id: "r$i", expr: lines[i].clone(), show: i == 2 || i == 4, symbolic: i == 5 }) }
+    let w = Worksheet.new(DisplaySettings { marked_units: true })
+    let out = w.run(inputs)
+    assert out[1].error.is_none()
+    assert wt_text(out[2]) == "Fz is not defined; did you mean F?"
+    assert wt_text(out[4]) == "m is not defined; for the unit, write 'm"
+    assert wt_text(out[5]) == "2*Fz"
+}
+
+test "a name read as a unit where a variable is usual is reported" {
+    let out = wt_run(["M := 40 'N", "z := M/W", "P := 5 W", "q := 2 kN*m", "M/'W", "W := 3", "M/W", "5 W + M/W"], DisplaySettings {})
+    let got: str = ""
+    for o in out {
+        for n in o.names_read_as_units { got = "$got$n," }
+        got = "$got;"
+    }
+    assert got == ";W,;;;;;;;"
+}
+
+test "marked units: a bare name is a variable only" {
+    let outs = wt_run(["c →", "t →", "KN →", "10 m →", "10 'm", "pi", "e", "x := 3", "x*c →", "x*2", "x*'m"], DisplaySettings { marked_units: true })
+    assert wt_errors(outs) == "ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | "
+    assert wt_text(outs[0]) == "c"
+    assert wt_text(outs[3]) == "10*m"
+    assert wt_text(outs[8]) == "3*c"
+    assert wt_text(outs[4]) == "10 'm"
+}
+
+test "marked units reach definition bodies and tables" {
+    let outs = wt_run(["f(x) := x*c", "f(2) →", "g(x) := x*'m", "g(2)"], DisplaySettings { marked_units: true })
+    assert wt_errors(outs) == "ok | ok | ok | ok | "
+    assert wt_text(outs[1]) == "2*c"
+    assert wt_text(outs[3]) == "2 'm"
+}
+
+test "smath hessian is worked out as formulas" {
+    let outs = wt_run(["f := x[1]^2*x[2]^3 - 5*x[1] + x[2]", "n := 2", "for(j := 1, j ≤ n, j := j + 1, for(k := 1, k ≤ n, k := k + 1, m[j, k] := diff(diff(f, x[k]), x[j])))", "Hesse(x) := m", "Hessian(x) := det(Hesse(x))", "Hesse(x) →", "a := [1; 2]", "Hesse(a)", "Hessian(x) →", "Hessian(a)"], DisplaySettings { marked_units: true })
+    assert wt_errors(outs) == "ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | "
+    assert wt_text(outs[5]) == "[2*x[2]^3, 6*x[1]*x[2]^2; 6*x[1]*x[2]^2, 6*x[1]^2*x[2]]"
+    assert wt_text(outs[7]) == "[16, 24; 24, 12]"
+    assert wt_text(outs[8]) == "-(24*x[1]^2*x[2]^4)"
+    assert wt_text(outs[9]) == "-384"
+}
+
+test "vector index assignment is element wise" {
+    let outs = wt_run(["data := [1, 10; 2, 20; 3, 30]", "k := range(1, rows(data))", "r := col(data, 1)", "r[k, 2] := data[k, 1]*data[k, 2]", "r", "k"], DisplaySettings {})
+    assert wt_errors(outs) == "ok | ok | ok | ok | ok | ok | "
+    assert wt_text(outs[4]) == "[1, 10; 2, 40; 3, 90]"
+    assert wt_text(outs[5]) == "[1; 2; 3]"
+}
+
+test "units and definitions" {
+    expect_lines(["L := 2 'm", "W := 30 'cm", "A := L*W", "A + 1"], ["2 'm", "0.3 'm", "0.6 'm^2", "cannot add an area (m^2) and a plain number"])
+    expect_lines(["L := 6 'm", "q := 12 'kN/'m", "L + q"], ["6 'm", "12000 'N/'m", "cannot add a length (m) and a force per length (N/m)"])
+}
+
+test "plain names are units unless defined" {
+    let out = wt_run(["L := 2 m", "g := 9.81 m/s^2", "W := 30 cm", "A := L*W", "m := 3 kg", "F := m*g", "2 m"], DisplaySettings {})
+    assert wt_text(out[0]) == "2 'm"
+    assert wt_text(out[3]) == "0.6 'm^2"
+    assert wt_text(out[5]) == "29.43 'N"
+    assert wt_text(out[6]) == "6 'kg"
+    assert out[6].units.len() == 0
+    assert out[5].units.len() == 0
+    assert out[1].units.len() == 2 && out[1].units[0] == "m" && out[1].units[1] == "s"
+}
+
+test "constants, units and variables resolve by position" {
+    let out = wt_run(["W := 2 kg*g", "m := 500 g", "v := 100 km/h", "E := 3 h", "F := m*g", "g := 10", "F2 := m*g"], DisplaySettings {})
+    assert wt_text(out[0]) == "19.6133 'N"
+    assert wt_text(out[1]) == "0.5 'kg"
+    assert wt_text(out[2]) == "27.7778 'm/'s"
+    assert wt_text(out[3]) == "10800 's"
+    assert wt_text(out[4]) == "4.9033 'N"
+    assert wt_text(out[6]) == "5 'kg"
+    assert out[0].constants.len() == 1 && out[0].constants[0] == "g"
+    assert out[1].units.len() == 1 && out[1].units[0] == "g"
+    assert out[6].shadowing.len() == 1 && out[6].shadowing[0] == "g"
+}
+
+test "light speed and grams" {
+    expect_lines(["c*1 s"], ["2.9979*10^8*'m"])
+    expect_lines(["2 'g"], ["0.002 'kg"])
+}
+
+test "tables read and define variables" {
+    let loads: Vec<Vec<str>> = [["Dead", "12 kN", "=B1*γ"], ["Live", "8 kN", "=B2*1.5"], ["", "", "=SUM(C1:C2)"]]
+    let check: Vec<Vec<str>> = [["=loads!C3", "=IF(A1 < 40 kN, \"OK\", \"NO\")"]]
+    let bad: Vec<Vec<str>> = [["=1/0", "=A1"]]
+    let uses: Vec<Vec<str>> = [["=σ", "=σ*2"]]
+    let inputs: Vec<MathInput> = [
+        MathInput { id: "a", expr: "γ := 1.4", show: true },
+        MathInput { id: "t", source: .Table(quire.eval.sheet.TableInput { name: .Some("loads"), rows: loads }) },
+        MathInput { id: "b", expr: "loads[3, 3]", show: true },
+        MathInput { id: "u", source: .Table(quire.eval.sheet.TableInput { name: .Some("check"), rows: check }) },
+        MathInput { id: "v", source: .Table(quire.eval.sheet.TableInput { name: .Some("bad"), rows: bad }) },
+        MathInput { id: "c", expr: "σ := 2 kN/(10 cm^2)", show: true, display: DisplaySpec { unit: .Some("MPa") } },
+        MathInput { id: "w", source: .Table(quire.eval.sheet.TableInput { name: .Some("uses"), rows: uses }) },
+    ]
+    let w = Worksheet.new(DisplaySettings { working_units: true })
+    let out = w.run(inputs)
+    assert out[1].cells[0][2].shown is .Some(a) && a == "16.8 'kN"
+    assert out[1].cells[2][2].shown is .Some(b) && b == "28.8 'kN"
+    assert out[1].defines is .Some(d) && d == "loads"
+    assert wt_text(out[2]) == "28.8 'kN"
+    assert out[3].cells[0][1].shown is .Some(c) && c == "\"OK\""
+    assert out[4].error is .Some(e) && std.text.starts_with(e, "A1: ") && std.text.ends_with(e, "(and 1 more cell)")
+    assert out[6].cells[0][0].shown is .Some(f) && f == "2 'MPa"
+    assert out[6].cells[0][1].shown is .Some(g) && g == "4 'MPa"
+}
+
+test "undefined names explain themselves" {
+    let r = wt_run(["σ.max := 2", "A_net := 3", "sigma.max + 1", "A.net", "S.max", "q := 5 KN", "y := zzz"], DisplaySettings {})
+    assert wt_text(r[2]) == "sigma.max is not defined"
+    assert wt_text(r[3]) == "A.net is not defined; did you mean A_net?"
+    assert wt_text(r[4]) == "S.max is not defined; did you mean σ.max?"
+    assert wt_text(r[5]) == "KN is not defined; did you mean the unit kN?"
+    assert wt_text(r[6]) == "zzz is not defined"
+    assert wt_text(wt_run(["b + 1", "b ≡ 2"], DisplaySettings {})[0]) == "3"
+}
+
+test "undefined names come with a fix" {
+    let out = wt_run(["A_net := 3", "A.net", "q := 5 KN", "y + 1", "y := 2", "zzz"], DisplaySettings {})
+    assert out[1].fix is .Some(.Rename { from, to }) && from == "A.net" && to == "A_net"
+    assert out[2].fix is .Some(.Rename { from: f2, to: t2 }) && f2 == "KN" && t2 == "kN"
+    assert out[3].fix is .Some(.DefinedBelow(i)) && i == 4
+    assert out[5].fix.is_none()
+}
+
+test "arrows work symbolically with the documents functions" {
+    let lines: Vec<str> = ["q := 10 'kN/'m", "M(x) := q*x*(L - x)/2", "diff(M(x), x)", "int(M(x), x, 0, L)", "y := expand((a + 1)^2)", "[1, 2]"]
+    let inputs: Vec<MathInput> = []
+    for i in 0..lines.len() { inputs.push(MathInput { id: "$i", expr: lines[i].clone(), symbolic: i >= 2 }) }
+    let w = Worksheet.new(DisplaySettings {})
+    let out = w.run(inputs)
+    assert wt_text(out[2]) == "q*(L - 2*x)/2"
+    assert wt_text(out[3]) == "L^3*q/12"
+    assert wt_text(out[4]) == "a^2 + 2*a + 1"
+    assert out[4].defines is .Some(d) && d == "y"
+    assert out[5].error.is_some()
+}
+
+test "plots sample functions and data in working units" {
+    let inputs: Vec<MathInput> = [
+        MathInput { id: "q", expr: "q := 10 kN/m" },
+        MathInput { id: "L", expr: "L := 6 m" },
+        MathInput { id: "M", expr: "M(x) := q*x*(L - x)/2" },
+        MathInput { id: "p", source: .Plot(quire.eval.plot.PlotInput { series: [quire.eval.plot.SeriesInput { y: "M(x)", range: .Some("0 m..L") }] }) },
+    ]
+    let w = Worksheet.new(DisplaySettings { working_units: true })
+    let out = w.run(inputs)
+    assert out[3].error.is_none()
+    assert out[3].plot is .Some(p) && p.x_unit == "m" && p.y_unit == "kN*m" && p.series[0].xs.len() == quire.eval.plot.SAMPLES + 1
+    assert out[3].plot is .Some(mid) && (mid.series[0].xs[quire.eval.plot.SAMPLES / 2] - 3.0).abs() < 1e-9 && (mid.series[0].ys[quire.eval.plot.SAMPLES / 2] - 45.0).abs() < 1e-9
+}
+
+test "a variable wins after a number too" {
+    expect_lines(["m := 25 'kg", "L := 10 m", "m*g", "10*m", "v(t) := 2 t", "v(3)", "100 km/h", "10 'm", "s := 2", "[1; 2] s", "0 'm..2 m"], ["25 'kg", "250 'kg", "245.1663 'N", "250 'kg", "", "6", "27.7778 'm/'s", "10 'm", "2", "[2; 4]", "cannot make a range from a length (m) and a mass (kg)"])
+}
+
+test "document order and redefinition" {
+    expect_lines(["y := x + 1", "x := 1", "z := x + 1", "x := 10", "x + z"], ["x is defined further down; move that definition above this one, or make it global with ~ (≡)", "1", "2", "10", "12"])
+}
+
+test "global definitions are visible above" {
+    expect_lines(["a := g*2", "g ≡ 9.81"], ["19.62", "9.81"])
+}
+
+test "failed definitions explain themselves" {
+    expect_lines(["a := 1 'm + 1 's", "b := a*2"], ["cannot add a length (m) and a time (s)", "a has no value (its definition has an error)"])
+}
+
+test "functions capture definition time values" {
+    expect_lines(["k := 2", "f(x) := k*x", "k := 100", "f(3)", "fact(n) := if(n ≤ 1, 1, n*fact(n - 1))", "fact(5)"], ["2", "", "100", "6", "", "120"])
+}
+
+test "results in the units the author typed" {
+    expect_working(["L := 6 m", "q := 12 kN/m", "M := q*L^2/8", "V := q*L/2", "b := 20 cm", "h := 40 'cm", "A := b*h", "I := b*h^3/12", "σ := M/(b*h^2/6)", "f := 25 MPa", "σ/f", "T := 20 degC"], ["6 'm", "12 'kN/'m", "54 'kN*'m", "36 'kN", "20 'cm", "40 'cm", "800 'cm^2", "1.0667*10^5*'cm^4", "10.125 'MPa", "25 'MPa", "0.405", "293.15 'K"])
+}
+
+test "a unit is a positive amount" {
+    for bad in ["0 'm", "-2 'kN", "1e300 * 1e300 'm", "inf 'm"] {
+        let w = Worksheet.new(DisplaySettings {})
+        let failed = false
+        try { w.define_unit("u", bad)? } catch { EvalError { .. } => failed = true }
+        assert failed
+    }
+    let w = Worksheet.new(DisplaySettings {})
+    let ok = true
+    try { w.define_unit("u", "3 'm")? } catch { EvalError { .. } => ok = false }
+    assert ok
+}
+
+test "a check works its sides out once" {
+    let out = wt_run(["n := 0", "block(n := n + 1, n) <= 4", "n", "0 < 2 'm"], DisplaySettings {})
+    assert out[1].utilisation is .Some(u) && u == 0.25
+    assert wt_text(out[2]) == "1"
+}
+
+test "temperature and custom units" {
+    let w = Worksheet.new(DisplaySettings {})
+    let ok = true
+    try { w.define_unit("tf", "1000 'kgf")? } catch { EvalError { .. } => ok = false }
+    assert ok
+    let inputs: Vec<MathInput> = [
+        MathInput { id: "a", expr: "T := 20 '°C", show: true },
+        MathInput { id: "b", expr: "2 'tf", show: true, display: DisplaySpec { unit: .Some("kN"), decimals: .Some(3) } },
+    ]
+    let out = w.run(inputs)
+    assert wt_text(out[0]) == "293.15 'K"
+    assert wt_text(out[1]) == "19.613 'kN"
+}
+
+test "negative temperatures are below zero on their scale" {
+    expect_lines(["-5 '°C", "-5 degC", "-5*'°C", "+5 '°C"], ["268.15 'K", "268.15 'K", "268.15 'K", "278.15 'K"])
+    expect_in("°C", ["-40 '°F", "-5 '°C", "(-20) '°C"], ["-40 '°C", "-5 '°C", "-20 '°C"])
+    expect_in("°F", ["-40 '°C"], ["-40 '°F"])
+}
+
+test "a temperature scale applies to variables and matrices" {
+    expect_lines(["t := -20", "t '°C", "t*'°C", "[10; 20] '°C", "x := [0, -10]", "x '°C"], ["-20", "253.15 'K", "253.15 'K", "[283.15 'K; 293.15 'K]", "[0, -10]", "[273.15 'K, 263.15 'K]"])
+}
+
+test "ranges with units step by the unit written" {
+    expect_lines(["length(0 'mm..10 'mm)", "length(1 'kN..3 'kN)"], ["11", "3"])
+    expect_in("kN", ["3 'kN..1 'kN"], ["[3 'kN; 2 'kN; 1 'kN]"])
+}
+
+test "infinite and undefined results are errors" {
+    expect_lines(["1/0", "cot(0)", "ln(0)"], ["division by zero", "cot(0) is infinite", "ln(0) is infinite"])
+}
+
+test "loop assignments persist into the worksheet" {
+    expect_lines(["n := 0", "while(n < 5, n := n + 1)", "n"], ["0", "5", "5"])
+}
+
+test "for loop fills a vector and its variable leaks" {
+    expect_lines(["a := [0; 0; 0]", "for(i, range(1, 3), a[i] := i)", "a", "i"], ["[0; 0; 0]", "3", "[1; 2; 3]", "3"])
+}
+
+test "if and block assignments persist" {
+    expect_lines(["if(1 < 2, block(x := 1, y := 2), 0)", "x + y"], ["2", "3"])
+}
+
+test "block on the right side of a definition leaks its variables" {
+    expect_lines(["w := block(t := 2, t * 3)", "w", "t"], ["6", "6", "2"])
+}
+
+test "failed expression discards its assignments" {
+    expect_lines(["n := 1", "while(n < 5, block(n := n + 1, nosuchname))", "n"], ["1", "nosuchname is not defined", "1"])
+}
+
+test "function body assignments do not leak" {
+    expect_lines(["f(x) := block(z := x, z)", "f(2)", "z"], ["", "2", "z is not defined; did you mean f?"])
+}
+
+test "filling a column element by element keeps earlier rows" {
+    expect_lines(["for(i, range(1, 3), v[i] := 10*i)", "v", "v[2, 2] := 5", "v"], ["30", "[10; 20; 30]", "5", "[10, 0; 20, 5; 30, 0]"])
+}
+
+test "calling and integrating functions" {
+    expect_lines(["f(x) := x^2", "f(5)", "int(f(x), x, 0, 1)", "f(x)", "f(a + 1)", "g(x) := x + c.1", "g(y)", "q(x) := 3 'kN/'m", "int(q(x), x, 0, 2 'm)"], ["", "25", "0.3333", "x^2", "(a + 1)^2", "", "y + c.1", "", "6000 'N"])
+}
+
+test "programming and calculus" {
+    expect_lines(["sum(i^2, i, 1, 10)", "int(x^2, x, 0 'm, 3 'm)", "x := 2", "diff(x^3, x)", "v[3] := 7", "v", "block(s := 0, for(k, 1..4, s := s + k), s)", "M := [2, 0; 0, 4]", "M^-1", "det(M)", "[1, 2]*[3; 4]"], ["385", "9 'm^3", "2", "12", "7", "[0; 0; 7]", "10", "[2, 0; 0, 4]", "[0.5, 0; 0, 0.25]", "8", "[11]"])
+}
+
+test "strings comparisons and conditionals" {
+    expect_lines(["F := 900 'kgf", "if(F < 1 'tonnef, \"OK\", \"FALHA\")", "1 < 2 < 3", "3 < 2 < 4"], ["8825.985 'N", "\"OK\"", "1", "0"])
+}
+
+test "a unit after scientific notation multiplies the power" {
+    expect_lines(["W := 2.5*10^-4 m^3", "W/'L", "10^2 m", "2*10^(-4) m^3/'L", "2.5*10^-4 'm^3/'L", "10^-0.5 m", "2^3^2 m", "x := 3", "x^2 m", "5 m^2"], ["0.0003 'm^3", "0.25", "100 'm", "0.2", "0.25", "0.3162 'm", "512 'm", "3", "9 'm", "5 'm^2"])
+}
+
+test "choices pick a value and a table row" {
+    let sec: Vec<Vec<str>> = [["name", "A"], ["W1", "10 cm^2"], ["W2", "20 cm^2"]]
+    let sizes: Vec<str> = ["10 mm", "12 mm"]
+    let inputs: Vec<MathInput> = [
+        MathInput { id: "d", source: .Choice(ChoiceInput { name: "d", source: .List(sizes), value: .Some("12 mm") }) },
+        MathInput { id: "t", source: .Table(quire.eval.sheet.TableInput { name: .Some("sec"), rows: sec }) },
+        MathInput { id: "p", source: .Choice(ChoiceInput { name: "p", index: .Some("j"), source: .Table { name: "sec", column: 1, header: true }, value: .Some("W2") }) },
+        MathInput { id: "s", expr: "p[2]", show: true },
+        MathInput { id: "j", expr: "j", show: true },
+    ]
+    let w = Worksheet.new(DisplaySettings {})
+    let out = w.run(inputs)
+    assert out[0].picked is .Some(i) && i == 1
+    assert out[0].options.len() == 2 && out[0].options[0].key == "10 mm"
+    assert out[0].defines is .Some(d) && d == "d"
+    assert out[2].picked is .Some(k) && k == 1
+    assert out[2].error.is_none()
+    assert wt_text(out[3]) == "0.002 'm^2"
+    assert wt_text(out[4]) == "3"
+}
+
+test "a solve block finds its unknowns" {
+    let inputs: Vec<MathInput> = [
+        MathInput { id: "x", expr: "x := 1" },
+        MathInput { id: "y", expr: "y := 1" },
+        MathInput { id: "g1", expr: "x + y == 3", solve: .Some(.Given("b")) },
+        MathInput { id: "g2", expr: "x - y == 1", solve: .Some(.Given("b")) },
+        MathInput { id: "f", expr: "[a; b] := find(x, y)", show: true, solve: .Some(.Find("b")) },
+        MathInput { id: "a", expr: "a", show: true },
+    ]
+    let w = Worksheet.new(DisplaySettings {})
+    let out = w.run(inputs)
+    assert out[4].error.is_none()
+    assert wt_text(out[4]) == "[2; 1]"
+    assert out[2].check is .Some(c) && c
+    assert wt_text(out[5]) == "2"
+}
+
+priv fn wt_substituted(lines: Vec<str>, settings: DisplaySettings) -> Vec<Outcome> {
+    let inputs: Vec<MathInput> = []
+    for i in 0..lines.len() {
+        let line: str = lines[i].clone()
+        let decimals: Option<u32> = .None
+        if std.text.ends_with(lines[i], " @2") {
+            line = "${lines[i][0..lines[i].len() - 3]}"
+            decimals = .Some(2)
+        }
+        let substitute = std.text.starts_with(line, "> ")
+        let body: str = line.clone()
+        if substitute { body = "${line[2..]}" }
+        let eq = std.text.ends_with(body, " =")
+        let expr: str = body.clone()
+        if eq { expr = "${body[0..body.len() - 2]}" }
+        inputs.push(MathInput { id: "$i", expr, show: eq || substitute, display: DisplaySpec { decimals, substitute } })
+    }
+    let w = Worksheet.new(settings)
+    w.run(inputs)
+}
+
+priv fn expect_substituted(lines: Vec<str>, want: Vec<str>) {
+    let got: str = ""
+    for o in wt_substituted(lines, DisplaySettings { working_units: true }) {
+        got = "$got${match o.substituted { .Some(e) => quire.ast.print(e), .None => "-" }} | "
+    }
+    let expected = wt_joined(want)
+    assert got == expected
+}
+
+test "substituted angles keep the unit they are written in" {
+    expect_substituted(["θ := 40 deg", "v := 25 m/s", "> t := 2*v*sin(θ)"], ["-", "-", "2*(25 'm/'s)*sin(40 'deg)"])
+    expect_substituted(["θ := 0.5 rad", "> y := sin(θ)"], ["-", "sin(0.5 'rad)"])
+    expect_substituted(["θ := 0.5", "> y := sin(θ)"], ["-", "sin(0.5)"])
+}
+
+test "substituted scalars carry their units" {
+    expect_substituted(["A := 20 mm", "B := 20 mm", "> C := A*B"], ["-", "-", "(20 'mm)*(20 'mm)"])
+}
+
+test "substituted formulas keep their structure and brackets" {
+    expect_substituted(["q := 12 kN/m", "L := 6 m", "> M := q*L^2/8", "> V := -q*L/2 + q*L"], ["-", "-", "(12 'kN/'m)*(6 'm)^2/8", "-(12 'kN/'m)*(6 'm)/2 + (12 'kN/'m)*(6 'm)"])
+    expect_substituted(["a := 3", "b := -2", "> c := (a + b)^2 - b"], ["-", "-", "(3 + (-2))^2 - (-2)"])
+}
+
+test "substituted functions keep their names" {
+    expect_substituted(["f(x) := 2*x", "A := 20 mm", "α := 0.5", "> f(A) + A", "> sin(α)*A"], ["-", "-", "-", "f(20 'mm) + 20 'mm", "sin(0.5)*(20 'mm)"])
+}
+
+test "substituted constants stay symbols" {
+    expect_substituted(["M := 10 kg", "r := 2 m", "> F := M*g", "> A := π*r^2"], ["-", "-", "(10 'kg)*g", "π*(2 'm)^2"])
+}
+
+test "substituted matrices only when small" {
+    expect_substituted(["v := [1; 2; 3]", "M := [1, 2, 3; 4, 5, 6; 7, 8, 9]", "w := [1; 2; 3; 4; 5]", "> u := 2*v", "> N := 2*M", "> x := 2*w"], ["-", "-", "-", "2*[1; 2; 3]", "-", "-"])
+}
+
+test "substituted values follow the decimals of the line" {
+    expect_substituted(["x := 1.23456", "> y := 2*x @2", "> z := 2*x"], ["-", "2*1.23", "2*1.2346"])
+}
+
+test "nothing is substituted on an error, a lone name or a bound name" {
+    expect_substituted(["A := 20 mm", "> B := A + 1 s", "> C := A", "> D := sum(i*A, i, 1, 3)", "> E := 2*B", "> 5 mm*2"], ["-", "-", "-", "sum(i*(20 'mm), i, 1, 3)", "-", "-"])
+}
+
+test "a redefined variable goes in with its value above the line" {
+    expect_substituted(["x := 2", "> x := x + 1", "> y := x*2"], ["-", "2 + 1", "3*2"])
+}
+
+// expected values from the oracle (`quire eval` of the same lines in a marked document)
+test "a matrix of formulas is written into the functions that name it" {
+    expect_marked_text(["f := [y^2; 3*y]", "g(y) := f", "g(2)", "J := diff(f, y)", "h(y) := J", "h(5)"], ["[y^2; 3*y]", "", "[4; 6]", "[2*y; 3]", "", "[10; 3]"])
+}
+
+priv fn expect_marked_text(lines: Vec<str>, want: Vec<str>) {
+    let got = wt_join(wt_run(lines, DisplaySettings { marked_units: true }))
+    let expected = wt_joined(want)
+    assert got == expected
+}
+
+test "plots of data, a wrong axis unit and an undefined function" {
+    let inputs: Vec<MathInput> = [
+        MathInput { id: "q", expr: "q := 10 kN/m" },
+        MathInput { id: "L", expr: "L := 6 m" },
+        MathInput { id: "M", expr: "M(x) := q*x*(L - x)/2" },
+        MathInput { id: "v", expr: "v := [1; 4; 9]" },
+        MathInput { id: "d", source: .Plot(quire.eval.plot.PlotInput { series: [quire.eval.plot.SeriesInput { y: "v" }] }) },
+        MathInput { id: "bad", source: .Plot(quire.eval.plot.PlotInput { y_unit: .Some("MPa"), series: [quire.eval.plot.SeriesInput { y: "M(x)", range: .Some("0 m..L") }] }) },
+        MathInput { id: "u", source: .Plot(quire.eval.plot.PlotInput { series: [quire.eval.plot.SeriesInput { y: "zz(x)", range: .Some("0..1") }] }) },
+    ]
+    let w = Worksheet.new(DisplaySettings { working_units: true })
+    let out = w.run(inputs)
+    assert out[4].plot is .Some(d) && d.series[0].xs.len() == 3 && d.series[0].xs[2] == 3.0 && d.series[0].ys[1] == 4.0 && d.series[0].ys[2] == 9.0
+    assert out[5].error is .Some(e) && std.text.ends_with(e, "but the axis is in MPa")
+    assert out[6].error.is_some()
+}
+
+test "substituted scalars are shown with their units, in SI documents too" {
+    let working = wt_substituted(["A := 20 mm", "B := 20 mm", "> C := A*B"], DisplaySettings { working_units: true })
+    assert wt_text(working[2]) == "400 'mm^2"
+    let si = wt_substituted(["A := 20 mm", "B := 20 mm", "> C := A*B"], DisplaySettings {})
+    assert si[2].substituted is .Some(e) && quire.ast.print(e) == "(20 'mm)*(20 'mm)"
+    assert wt_text(si[2]) == "0.0004 'm^2"
+}
+
+test "the smaller assertions of the Rust tests" {
+    let marked = wt_run(["M := 40 'N", "z := M/W"], DisplaySettings { marked_units: true })
+    assert marked[1].names_read_as_units.len() == 0
+    let si = wt_run(["q := 12 kN/m", "q*(6 m)^2/8"], DisplaySettings {})
+    assert wt_text(si[1]) == "54000 'J"
+    let cmp = wt_run(["F := 900 'kgf", "F < 2 'm"], DisplaySettings {})
+    assert std.text.starts_with(wt_text(cmp[1]), "cannot compare")
+}

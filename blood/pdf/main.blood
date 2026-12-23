@@ -1,0 +1,87 @@
+/// `quire.pdf.main DOC OUT.pdf`: evaluate a document and print its pages to PDF.
+namespace quire.pdf
+
+priv fn parent_of(path: str) -> str {
+    let i = path.len()
+    while i > 0 {
+        i -= 1
+        if path.byte(i) == '/' { return path[..i].clone() }
+    }
+    "."
+}
+
+priv fn base_of(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    let i = end
+    while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
+    path[i..end].clone()
+}
+
+/// The fonts' folder: `QUIRE_FONTS`, else `assets/fonts` here or under `blood/`.
+pub fn fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("QUIRE_FONTS") is .Some(d) { return d }
+    for d in ["assets/fonts", "blood/assets/fonts"] {
+        let probe = try std.sys.Fs.exists("$d/QuireMath.ttf")
+        if probe is .Ok(true) { return d.clone() }
+    }
+    "assets/fonts"
+}
+
+/// The pictures' bytes, from the document's folder or `.quirez` file. What is missing is left out.
+pub fn read_assets(path: str, d: quire.doc.Document) -> Map<str, Vec<u8>> needs { std.sys.Fs } {
+    let out: Map<str, Vec<u8>> = Map.new()
+    let names = quire.pdf.asset_names(d)
+    if names.is_empty() { return out }
+    if path.ends_with(".quirez") {
+        let read = try std.sys.Fs.read(path)
+        let .Ok(data) = move read else { return out }
+        let unzipped = try quire.doc.single.unzip(data)
+        let .Ok(files) = move unzipped else { return out }
+        for f in files {
+            if names.contains(f.name) { out.insert(f.name.clone(), f.bytes.clone()) }
+        }
+        return out
+    }
+    let dir = if path.ends_with(".json") { parent_of(path) } else { path.clone() }
+    for name in names {
+        // an asset is a relative path inside the document
+        if name.starts_with("/") || name.contains("..") { continue }
+        let read = try std.sys.Fs.read("$dir/$name")
+        if move read is .Ok(data) { out.insert(name.clone(), move data) }
+    }
+    out
+}
+
+priv fn run(input: str, output: str) needs { std.sys.Env, std.sys.Fs } fails { FontError, quire.doc.DocError, std.sys.IoError } {
+    let fonts = load_fonts(fonts_dir())?
+    let bundle = quire.doc.load(input)?
+    let report = quire.service.report(bundle.document.clone())
+    let assets = read_assets(input, bundle.document)
+    let date: str = std.sys.Env.var("QUIRE_DATE") ?? ""
+    let bytes = export_with(bundle.document.clone(), report, move fonts, assets, base_of(input), date)
+    std.sys.Fs.write(output, bytes)?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 2 {
+        std.sys.Stdio.eprintln("usage: quire-pdf DOC OUT.pdf")
+        return 2
+    }
+    try { run(args[0], args[1])? } catch {
+        FontError { message } => {
+            std.sys.Stdio.eprintln(message)
+            return 1
+        },
+        quire.doc.DocError { message } => {
+            std.sys.Stdio.eprintln(message)
+            return 1
+        },
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("cannot write ${args[1]}")
+            return 1
+        },
+    }
+    0
+}

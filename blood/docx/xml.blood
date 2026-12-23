@@ -1,0 +1,124 @@
+/// XML text, Word's units, colours, bookmark names and the document's JSON.
+namespace quire.docx
+
+pub fn esc(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        let c = text.byte(i)
+        // U+FFFE and U+FFFF are not XML characters
+        if c == 239 && i + 2 < n && text.byte(i + 1) == 191 && text.byte(i + 2) >= 190 {
+            i += 3
+            continue
+        }
+        if c == '&' { out.push_str("&amp;") }
+        else if c == '<' { out.push_str("&lt;") }
+        else if c == '>' { out.push_str("&gt;") }
+        else if c == '"' { out.push_str("&quot;") }
+        else if c >= 32 || c == '\t' || c == '\n' || c == '\r' { out.push_byte(c) }
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+pub fn twips(px: f64) -> i64 { (px * 15.0).round().to_i64() }
+pub fn emu(px: f64) -> i64 { (px * 9525.0).round().to_i64() }
+
+pub fn half_points(pt: f64) -> u32 {
+    let v = (pt * 2.0).round()
+    if v < 2.0 { 2 } else if v > 3276.0 { 3276 } else { v.to_i64().to_u32() }
+}
+
+/// A length as the file format writes it (`30`, `"25.4mm"`, `"72pt"`), in px.
+pub fn length_px(v: std.json.Value, fallback: f64) -> f64 {
+    if v.as_f64() is .Some(n) { return n }
+    let .Some(s) = v.as_str() else { return fallback }
+    let t: str = "${s.trim()}"
+    let i: u64 = 0
+    while i < t.len() && ((t.byte(i) >= '0' && t.byte(i) <= '9') || t.byte(i) == '.') { i += 1 }
+    let head: str = "${t[0..i]}"
+    let tail: str = "${t[i..]}"
+    let unit: str = "${tail.trim()}"
+    let n = std.num.parse_f64(head) catch { _ => return fallback }
+    if unit == "" || unit == "px" { n }
+    else if unit == "mm" { n * 96.0 / 25.4 }
+    else if unit == "cm" { n * 960.0 / 25.4 }
+    else if unit == "in" { n * 96.0 }
+    else if unit == "pt" { n * 96.0 / 72.0 }
+    else { fallback }
+}
+
+/// `#rgb` / `#rrggbb[aa]` as Word's `RRGGBB`; "" for anything else.
+pub fn hex_color(css: str) -> str {
+    let t: str = "${css.trim()}"
+    if !t.starts_with("#") { return "" }
+    let n = t.len() - 1
+    let out = std.bytes.Bytes.new()
+    for i in 1..t.len() {
+        let c = t.byte(i)
+        let up = if c >= 'a' && c <= 'f' { c - 32 } else { c }
+        if !((up >= '0' && up <= '9') || (up >= 'A' && up <= 'F')) { return "" }
+        if (n == 3 || n == 4) && i <= 3 {
+            out.push_byte(up)
+            out.push_byte(up)
+        }
+        if (n == 6 || n == 8) && i <= 6 { out.push_byte(up) }
+    }
+    out.to_str() ?? ""
+}
+
+pub const REF: str = "Ref_"
+pub const NUM: str = "Num_"
+pub const TITLE: str = "Title_"
+pub const TOC: str = "Toc_"
+
+/// A bookmark's name: letters, digits and `_`, at most 40 characters.
+pub fn bookmark(prefix: str, id: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str(prefix)
+    for c in id.chars() {
+        if out.len() >= 40 { break }
+        let ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        out.push_byte(if ok { c.to_u8() } else { '_' })
+    }
+    out.to_str() ?? ""
+}
+
+/// The member `key` of an object, or `null`.
+priv fn j(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null }
+}
+priv fn jat(v: std.json.Value, i: u64) -> std.json.Value {
+    if v.at_view(i) is .Some(x) { x.to_owned() } else { .Null }
+}
+priv fn jstr(v: std.json.Value, key: str) -> str { j(v, key).as_str() ?? "" }
+priv fn jnum(v: std.json.Value, key: str) -> Option<f64> { j(v, key).as_f64() }
+priv fn jbool(v: std.json.Value, key: str) -> bool { j(v, key).as_bool() ?? false }
+priv fn jlen(v: std.json.Value) -> u64 { if v.is_array() { v.len() } else { 0 } }
+
+/// Text that may be written per language: `"x"` or `{"en": "x", "pt": "y"}`.
+priv fn localized(v: std.json.Value, lang: str) -> str {
+    if v.as_str() is .Some(s) { return s }
+    match v {
+        .Object { keys, values } => {
+            let pick: u64 = 0
+            let found = false
+            for i in 0..keys.len() {
+                let k: str = "${keys.get(i)}"
+                if lang.len() > 0 && lang.starts_with(k) {
+                    pick = i
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                for i in 0..keys.len() {
+                    if keys.get(i) == "en" { pick = i }
+                }
+            }
+            if keys.len() == 0 { "" } else { values.get(pick).as_str() ?? "" }
+        }
+        _ => ""
+    }
+}

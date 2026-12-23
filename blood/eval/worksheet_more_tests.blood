@@ -1,0 +1,260 @@
+/// The rest of the Rust tests of worksheet.rs.
+namespace quire.eval
+
+priv fn wr_run(lines: Vec<str>, settings: DisplaySettings, unit: Option<str>) -> Vec<str> {
+    let inputs: Vec<MathInput> = []
+    for i in 0..lines.len() {
+        let expr: str = lines[i].clone()
+        let symbolic = std.text.ends_with(expr, " →")
+        if symbolic { expr = "${lines[i][0..lines[i].len() - 4]}" }
+        inputs.push(MathInput { id: "$i", expr, show: true, symbolic, display: DisplaySpec { unit: unit.clone() } })
+    }
+    let w = Worksheet.new(settings)
+    let out: Vec<str> = []
+    for o in w.run(inputs) { out.push(if o.shown is .Some(s) { s.clone() } else if o.error is .Some(e) { e.clone() } else { "" }) }
+    out
+}
+
+priv fn wr_shown(lines: Vec<str>) -> Vec<str> { wr_run(lines, DisplaySettings {}, .None) }
+
+/// Line `i` of `got` is `want`.
+priv fn expect_at(got: Vec<str>, i: u64, want: str) {
+    let line: str = got[i].clone()
+    assert line == want
+}
+
+priv fn expect_has(got: Vec<str>, i: u64, part: str) {
+    let line: str = got[i].clone()
+    assert std.text.contains(line, part) || line == part
+}
+
+priv fn expect_starts(got: Vec<str>, i: u64, part: str) {
+    let line: str = got[i].clone()
+    assert std.text.starts_with(line, part) || line == part
+}
+
+test "solving and vectors" {
+    let r0 = wr_run(["f(x) := x^3 - 2*x - 5", "root(f(x), x, 2, 3)", "solve(x^2 == 2, x, 0, 10)", "x := 1", "solve(cos(x) == x, x)", "P(d) := 10 'kN*d/(1 'm)", "solve(P(d) == 25 'kN, d, 0, 10 'm)", "A := [2, 1; 1, 3]", "lsolve(A, [3; 5])", "linterp([0; 10; 20], [0; 5; 20], 15)", "mean([1, 2, 3, 4])", "sort([3; 1; 2])", "norm([3 'm, 4 'm])", "dot([1, 2, 3], [4, 5, 6])", "cross([1; 0; 0], [0; 1; 0])", "root(x^2 + 1, x, -1, 1)", "solve(t^2 == 2, t)"], DisplaySettings {}, .None)
+    expect_at(r0, 1, "2.0946")
+    expect_at(r0, 2, "1.4142")
+    expect_at(r0, 4, "0.7391")
+    expect_at(r0, 6, "2.5 'm")
+    expect_at(r0, 8, "[0.8; 1.4]")
+    expect_at(r0, 9, "12.5")
+    expect_at(r0, 10, "2.5")
+    expect_at(r0, 11, "[1; 2; 3]")
+    expect_at(r0, 12, "5 'm")
+    expect_at(r0, 13, "32")
+    expect_at(r0, 14, "[0; 0; 1]")
+    expect_starts(r0, 15, "no root between the limits")
+    expect_starts(r0, 16, "give t a starting value")
+}
+
+test "smath jacobian of a vector function" {
+    let r0 = wr_run(["f(x) := [x[1]^2 - 4; 2*x[1] + 4*x[2]]", "n := rows(f(x))", "for(j := 1, j ≤ n, j := j + 1, for(k := 1, k ≤ n, k := k + 1, m[j, k] := diff(f(x)[j], x[k])))", "Jacob(x) := m", "a := [1; 1]", "Jacob(a)", "n"], DisplaySettings { marked_units: true }, .None)
+    expect_at(r0, 5, "[2, 0; 2, 4]")
+    expect_at(r0, 6, "2")
+}
+
+test "smath hermite coefficients" {
+    let r0 = wr_run(["n := 2", "H(z, n) := (-1)^n*e^(z^2/2)*diff(e^(-(z^2/2)), z, n)", "T[1] := H(z, n)", "for(k := 1, k ≤ n, k := k + 1, T[k + 1] := diff((T[k]), z)/k)", "D(z) := T", "D(0)", "D(2)"], DisplaySettings { marked_units: true }, .None)
+    expect_at(r0, 5, "[-1; 0; 1]")
+    expect_at(r0, 6, "[3; 4; 1]")
+}
+
+test "numeric derivatives of high order in smath" {
+    let r0 = wr_run(["H(z, n) := (-1)^n*e^(z^2/2)*diff(e^(-(z^2/2)), z, n)", "H(2, 5)"], DisplaySettings { marked_units: true }, .None)
+    expect_at(r0, 1, "-18")
+}
+
+test "derivative of order zero is the expression" {
+    let r0 = wr_run(["x := 2", "diff(x^3, x, 0)", "diff(x^3, x, -1)"], DisplaySettings {}, .None)
+    expect_at(r0, 1, "8")
+    expect_at(r0, 2, "a derivative order cannot be negative, but this one is -1")
+}
+
+test "derivative of order zero in smath" {
+    let r0 = wr_run(["diff(y^2, y, 0) →", "H(z) := diff(z^2, z, 0)", "H(3)"], DisplaySettings { marked_units: true }, .None)
+    expect_at(r0, 0, "y^2")
+    expect_at(r0, 2, "9")
+}
+
+test "numeric derivatives of high order work in any document" {
+    let r0 = wr_run(["x := 1", "diff(x^5, x, 5)", "f(t) := t^4", "diff(f(x), x, 3)"], DisplaySettings {}, .None)
+    expect_at(r0, 1, "120")
+    expect_at(r0, 3, "24")
+}
+
+test "unmarked documents keep their errors for unknown names" {
+    let r0 = wr_run(["q*2", "diff(x^2, x, 3)", "x[1]", "f := x^2 + q", "diff(x^2, x)"], DisplaySettings {}, .None)
+    expect_at(r0, 0, "q is not defined")
+    expect_at(r0, 1, "x has no value here; give it one for a numeric derivative, or end the line with → for the derivative as a formula")
+    expect_at(r0, 2, "x is not defined")
+    expect_at(r0, 3, "x is not defined")
+    expect_at(r0, 4, "x has no value here; give it one for a numeric derivative, or end the line with → for the derivative as a formula")
+}
+
+test "unmarked names still resolve to constants and units" {
+    let r0 = wr_run(["c", "t", "10 m", "x := 3", "x*c", "KN"], DisplaySettings {}, .None)
+    expect_at(r0, 5, "KN is not defined; did you mean the unit kN?")
+}
+
+test "a temperature scale in a compound unit is its degree" {
+    let r = wr_run(["k := 0.6 'W/('m*'°C)", "0.6 'W/'m/'°C"], DisplaySettings {}, .Some("W/(m*K)"))
+    expect_at(r, 0, "0.6 'W/('m*'K)")
+    expect_at(r, 1, "0.6 'W/('m*'K)")
+}
+
+test "ranges from zero and in millimetres" {
+    let r = wr_run(["(-2 'mm)..0 'mm"], DisplaySettings {}, .Some("mm"))
+    expect_at(r, 0, "[-2 'mm; -1 'mm; 0 'mm]")
+    let s = wr_shown(["length(0 'km/'h..100 'km/'h)"])
+    expect_at(s, 0, "101")
+    let t = wr_shown(["L := 3 'm", "0 'm..L", "1..3", "range(0 'mm, 2 'mm, 1 'mm)"])
+    expect_at(t, 1, "[0 'm; 1 'm; 2 'm; 3 'm]")
+    expect_at(t, 2, "[1; 2; 3]")
+    expect_at(t, 3, "[0 'm; 0.001 'm; 0.002 'm]")
+}
+
+test "a range with units and no unit written asks for a step" {
+    let r0 = wr_run(["a := 1 'm", "b := 3 'm", "a..b", "range(a, b)", "0 'mm..1 'm"], DisplaySettings {}, .None)
+    expect_starts(r0, 2, "a range of a length (m) needs a step")
+    expect_starts(r0, 3, "a range of a length (m) needs a step")
+    expect_has(r0, 4, "different units")
+}
+
+test "root in a range rejects poles and jumps" {
+    let r0 = wr_run(["root(tan(x), x, 1, 2)", "root(floor(x) - 1.5, x, 1, 3)", "root(1/(x^2 - 2), x, 0, 3)"], DisplaySettings {}, .None)
+    expect_has(r0, 0, "pole")
+    expect_has(r0, 0, "x = 1.5708")
+    expect_has(r0, 1, "jumps across zero at x = 2")
+    expect_has(r0, 2, "pole")
+    let r1 = wr_run(["solve(tan(x) == 0, x, 1, 2)"], DisplaySettings {}, .None)
+    expect_has(r1, 0, "pole")
+}
+
+test "solve without limits checks what it returns" {
+    let r0 = wr_run(["solve(x - floor(x) - 1 == 0, x, 5)", "solve(x^2 + 1 == 0, x, 1)"], DisplaySettings {}, .None)
+    expect_has(r0, 0, "the search stopped at x")
+    expect_has(r0, 0, "not zero")
+    expect_starts(r0, 1, "no root found near x = 1")
+    let r1 = wr_run(["solve(x^2 - 2 == 0, x, 1)", "solve(cos(x) == 0, x, 1)"], DisplaySettings {}, .None)
+    expect_at(r1, 0, "1.4142")
+    expect_at(r1, 1, "1.5708")
+}
+
+test "root in a range still finds true roots" {
+    let r0 = wr_run(["root(x^2 - 2, x, 0, 2)", "root(cos(x), x, 1, 2)", "root(exp(x) - 2, x, 0, 100)", "root(atan(1e6*(x - 1.3)), x, 0, 2)", "root((x - 1)^2 - 0.25, x, 1.2, 3)"], DisplaySettings {}, .None)
+    expect_at(r0, 0, "1.4142")
+    expect_at(r0, 1, "1.5708")
+    expect_at(r0, 2, "0.6931")
+    expect_at(r0, 3, "1.3")
+    expect_at(r0, 4, "1.5")
+}
+
+test "solve with units in millimetres" {
+    let r = wr_run(["solve(2 'kN/'mm*x == 3 'kN, x, 0 'mm, 10 'mm)"], DisplaySettings {}, .Some("mm"))
+    expect_at(r, 0, "1.5 'mm")
+}
+
+test "infinite results are too large" {
+    let r0 = wr_run(["1e999", "2^1024", "exp(1000)", "1e308*10", "0^-1"], DisplaySettings {}, .None)
+    expect_starts(r0, 0, "1e999 is too large")
+    expect_starts(r0, 1, "this power is too large")
+    expect_starts(r0, 2, "exp(1000) is too large")
+    expect_starts(r0, 3, "this product is too large")
+    expect_starts(r0, 4, "division by zero")
+    let r1 = wr_run(["∞ - ∞"], DisplaySettings {}, .None)
+    expect_has(r1, 0, "undefined")
+}
+
+test "the constant infinity still works" {
+    let r0 = wr_run(["∞", "-∞", "1/∞", "∞ + 1", "2 < ∞", "exp(-∞)", "m := ∞", "min([3, 1, 2], m)"], DisplaySettings {}, .None)
+    expect_at(r0, 0, "∞")
+    expect_at(r0, 1, "-∞")
+    expect_at(r0, 2, "0")
+    expect_at(r0, 3, "∞")
+    expect_at(r0, 4, "1")
+    expect_at(r0, 5, "0")
+    expect_at(r0, 6, "∞")
+    expect_at(r0, 7, "1")
+    let r1 = wr_run(["int(exp(-x), x, 0, ∞) →"], DisplaySettings {}, .None)
+    expect_at(r1, 0, "1")
+}
+
+test "round bounds its decimals" {
+    let r0 = wr_run(["round(2.5, 400)", "round(2.5, -400)", "round(1234.5678, 2)", "round(1234.5678, -2)", "round(1e300, 300)", "round(2.5 'm, 20)"], DisplaySettings {}, .None)
+    expect_has(r0, 0, "between -308 and 308")
+    expect_has(r0, 1, "between -308 and 308")
+    expect_at(r0, 2, "1234.57")
+    expect_at(r0, 3, "1200")
+    expect_at(r0, 4, "1*10^300")
+    expect_at(r0, 5, "2.5 'm")
+}
+
+test "an if with no else does its branch or nothing" {
+    let r0 = wr_run(["c := 0", "for(i, range(1, 6), if(mod(i, 2) == 0, c := c + 1))", "c", "if(1 > 2, 5)"], DisplaySettings {}, .None)
+    expect_at(r0, 0, "0")
+    expect_at(r0, 1, "3")
+    expect_at(r0, 2, "3")
+    expect_at(r0, 3, "0")
+}
+
+test "huge sizes are errors not crashes" {
+    let r0 = wr_run(["M[100000, 100000] := 1", "range(0, 1e20)", "range(0, 1e300, 1e-300)", "mat(1, -1, -1)"], DisplaySettings {}, .None)
+    expect_has(r0, 0, "too large")
+    expect_has(r0, 1, "too many elements")
+    expect_has(r0, 2, "too many elements")
+    expect_has(r0, 3, "must be positive")
+}
+
+test "a symbolic line shows a matrix of formulas" {
+    let w = Worksheet.new(DisplaySettings { marked_units: true })
+    let out = w.run([MathInput { id: "0", expr: "m := [x; 2*x]", show: true }, MathInput { id: "1", expr: "m", show: true, symbolic: true }])
+    assert out[0].error.is_none() && out[1].error.is_none()
+    assert out[1].shown is .Some(s) && s == "[x; 2*x]"
+}
+
+priv fn wr_cells(t: MathInput, settings: DisplaySettings) -> str {
+    let w = Worksheet.new(settings)
+    let out = w.run([t.clone()])
+    let s: str = ""
+    for row in out[0].cells {
+        for c in row { s = "$s${c.shown ?? ""} | " }
+    }
+    s
+}
+
+test "table cells in the units they are typed in" {
+    let rows: Vec<Vec<str>> = [["Load", "q", "twice"], ["Dead", "4.5 kN/m", "=B2*2"], ["Point", "100 N", "=B3*3 m"]]
+    let t = MathInput { id: "t", show: true, source: .Table(quire.eval.sheet.TableInput { rows }) }
+    let working = wr_cells(t, DisplaySettings { working_units: true })
+    assert std.text.contains(working, "4.5 'kN/'m | 9 'kN/'m | ") && std.text.contains(working, "100 'N | 0.3 'kN*'m | ")
+    let rows2: Vec<Vec<str>> = [["Load", "q", "twice"], ["Dead", "4.5 kN/m", "=B2*2"], ["Point", "100 N", "=B3*3 m"]]
+    let si = wr_cells(MathInput { id: "t", show: true, source: .Table(quire.eval.sheet.TableInput { rows: rows2 }) }, DisplaySettings {})
+    assert std.text.contains(si, "4.5 'kN/'m | 9000 'N/'m | ") && std.text.contains(si, "100 'N | 300 'J | ")
+}
+
+test "substituted values are shown as their own lines show them" {
+    let w = Worksheet.new(DisplaySettings { working_units: true })
+    let out = w.run([
+        MathInput { id: "f", expr: "F := 1000 N", show: true, display: DisplaySpec { unit: .Some("kN") } },
+        MathInput { id: "m", expr: "M := F*2 m", show: true, display: DisplaySpec { substitute: true } },
+    ])
+    assert out[1].substituted is .Some(e) && quire.ast.print(e) == "(1 'kN)*2 m"
+}
+
+test "what is defined where a line sits" {
+    let w = Worksheet.new(DisplaySettings {})
+    let inputs: Vec<MathInput> = [
+        MathInput { id: "a", expr: "a := 1" },
+        MathInput { id: "b", expr: "a := 2" },
+        MathInput { id: "g", expr: "k ≡ 3" },
+        MathInput { id: "c", expr: "c := 4" },
+    ]
+    let env = w.scope_at(inputs, 1)
+    assert env.get("a") is .Some(.Val(.Num(q))) && q.v == 1.0
+    assert env.get("k").is_some() && env.get("c").is_none()
+    let names = env.names()
+    assert names.len() == 2 && names[0] == "a" && names[1] == "k"
+}

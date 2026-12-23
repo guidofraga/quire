@@ -1,0 +1,43 @@
+/// The math face's metrics with each glyph's real outline box (from `glyf`), which `math.tex`'s
+/// own reader does not keep: without it radicals, big operators and tall fences sit wrong.
+namespace quire.pdf
+
+pub struct MathFace { font: math.tex.MathFont, data: Vec<u8> }
+
+priv fn em(v: u32, units: f64) -> f32 {
+    let s = if v >= 32768 { v.to_f64() - 65536.0 } else { v.to_f64() }
+    (s / units).to_f32()
+}
+
+priv fn exact(f: MathFace, gm: math.tex.GlyphMetrics) -> math.tex.GlyphMetrics {
+    let d: [u8] = f.data.view_of()
+    let out = gm
+    let g = gm.glyph_id.to_u64()
+    if g == 0 { return out }
+    let .Some(head) = table_at(d, "head") else { return out }
+    let .Some(loca) = table_at(d, "loca") else { return out }
+    let .Some(glyf) = table_at(d, "glyf") else { return out }
+    let long = be16(d, head + 50) == 1
+    let from = if long { be32(d, loca + g * 4).to_u64() } else { be16(d, loca + g * 2).to_u64() * 2 }
+    let to = if long { be32(d, loca + g * 4 + 4).to_u64() } else { be16(d, loca + g * 2 + 2).to_u64() * 2 }
+    if to <= from { return out }
+    let units = f.font.units_per_em.to_f64()
+    let y_min = em(be16(d, glyf + from + 4), units)
+    let y_max = em(be16(d, glyf + from + 8), units)
+    out.ascent = if y_max > 0.0 { y_max } else { 0.0 }
+    out.descent = if y_min < 0.0 { -y_min } else { 0.0 }
+    out.has_exact_extents = true
+    out
+}
+
+impl math.tex.MathMetrics for MathFace {
+    fn constants(m: MathFace) -> math.tex.MathConstants { math.tex.MathMetrics.constants(m.font) }
+    fn glyph_metrics(m: MathFace, codepoint: u32) -> math.tex.GlyphMetrics { exact(m, math.tex.MathMetrics.glyph_metrics(m.font, codepoint)) }
+    fn glyph_metrics_by_id(m: MathFace, glyph_id: u16, fallback_cp: u32) -> math.tex.GlyphMetrics { exact(m, math.tex.MathMetrics.glyph_metrics_by_id(m.font, glyph_id, fallback_cp)) }
+    fn text_metrics(m: MathFace, text: str) -> math.tex.TextMetrics { math.tex.MathMetrics.text_metrics(m.font, text) }
+    fn min_connector_overlap(m: MathFace) -> f32 { math.tex.MathMetrics.min_connector_overlap(m.font) }
+    fn vert_variant_count(m: MathFace, glyph_id: u16) -> u64 { math.tex.MathMetrics.vert_variant_count(m.font, glyph_id) }
+    fn vert_variant(m: MathFace, glyph_id: u16, index: u64) -> Option<math.tex.GlyphVariantRecord> { math.tex.MathMetrics.vert_variant(m.font, glyph_id, index) }
+    fn vert_assembly_info(m: MathFace, glyph_id: u16) -> Option<math.tex.AssemblyInfo> { math.tex.MathMetrics.vert_assembly_info(m.font, glyph_id) }
+    fn vert_assembly_part(m: MathFace, glyph_id: u16, index: u64) -> Option<math.tex.GlyphPartRecord> { math.tex.MathMetrics.vert_assembly_part(m.font, glyph_id, index) }
+}

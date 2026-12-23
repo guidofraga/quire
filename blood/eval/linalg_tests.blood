@@ -171,6 +171,7 @@ test "matrix makes zeros" {
     assert error("matrix", [num(0.0), num(3.0)]).contains("at least 1")
     assert error("matrix", [num(2000.0), num(2000.0)]).contains("too large")
     assert error("matrix", [num(2.0)]).contains("2 arguments")
+    assert error("matrix", [num(1e15), num(1e15)]).contains("too large")
 }
 
 test "submatrix cuts a block, ends included" {
@@ -222,6 +223,11 @@ test "minors and cofactors" {
     assert run("alg", [m.clone(), num(2.0), num(2.0)]) == num(4.0)
     assert run("cofactor", [m.clone(), num(3.0), num(2.0)]) == num(2.0)
     assert run("vminor", [m.clone(), num(1.0), num(1.0)]) == num(3.0)
+    // expanding along the first row gives the determinant, 4
+    let row: Vec<f64> = [2.0, -1.0, 0.0]
+    let det: f64 = 0.0
+    for j in 0..3u64 { det += row[j] * numbers(run("alg", [m.clone(), num(1.0), num((j + 1).to_f64())]))[0] }
+    assert det == 4.0
     assert error("minor", [m.clone(), num(4.0), num(1.0)]).contains("row 4 is outside")
     assert error("minor", [mat(2, 3, ones(6)), num(1.0), num(1.0)]).contains("square")
 }

@@ -18,11 +18,19 @@ pub struct Names {
     group_digits: bool = false
 }
 
-pub struct Run { x: f32, y: f32, text: str, face: u8, size: f32, w: f32 }
+pub struct Run { x: f32, y: f32, text: str, face: u8, size: f32, w: f32, faint: bool = false }
 
 /// A straight stroke, or a quadratic curve through the control point when `curve`.
 @derive(Copy)
-pub struct Seg { x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, width: f32, curve: bool }
+pub struct Seg { x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, width: f32, curve: bool, faint: bool = false }
+
+/// Where the editor's caret can stand: before atom `i` of `row`.
+@derive(Copy)
+pub struct Stop { row: u64, i: u64, x: f32, y: f32, asc: f32, desc: f32 }
+
+/// The box a row of the edited formula takes, for finding the row a click is in.
+@derive(Copy)
+pub struct Area { row: u64, x0: f32, x1: f32, y: f32, asc: f32, desc: f32 }
 
 pub struct Mbox {
     w: f32 = 0.0
@@ -30,6 +38,8 @@ pub struct Mbox {
     desc: f32 = 0.0
     runs: Vec<Run> = []
     segs: Vec<Seg> = []
+    stops: Vec<Stop> = []
+    areas: Vec<Area> = []
 }
 
 @derive(Copy)
@@ -93,9 +103,11 @@ fn space(em: f32, env: Env) -> Mbox { Mbox { w: em * env.size } }
 
 /// Draws `c` into `b` with its baseline origin at `(dx, dy)`, growing `b` to hold it.
 fn place(mut b: Mbox, c: Mbox, dx: f32, dy: f32) {
-    for r in c.runs { b.runs.push(Run { x: r.x + dx, y: r.y + dy, text: r.text.clone(), face: r.face, size: r.size, w: r.w }) }
+    for r in c.runs { b.runs.push(Run { x: r.x + dx, y: r.y + dy, text: r.text.clone(), face: r.face, size: r.size, w: r.w, faint: r.faint }) }
+    for t in c.stops { b.stops.push(Stop { row: t.row, i: t.i, x: t.x + dx, y: t.y + dy, asc: t.asc, desc: t.desc }) }
+    for a in c.areas { b.areas.push(Area { row: a.row, x0: a.x0 + dx, x1: a.x1 + dx, y: a.y + dy, asc: a.asc, desc: a.desc }) }
     for s in c.segs {
-        b.segs.push(Seg { x0: s.x0 + dx, y0: s.y0 + dy, cx: s.cx + dx, cy: s.cy + dy, x1: s.x1 + dx, y1: s.y1 + dy, width: s.width, curve: s.curve })
+        b.segs.push(Seg { x0: s.x0 + dx, y0: s.y0 + dy, cx: s.cx + dx, cy: s.cy + dy, x1: s.x1 + dx, y1: s.y1 + dy, width: s.width, curve: s.curve, faint: s.faint })
     }
     b.w = std.f32.max(b.w, dx + c.w)
     b.asc = std.f32.max(b.asc, c.asc - dy)
@@ -259,7 +271,7 @@ fn radical(inner: Mbox, index: Mbox, env: Env) -> Mbox {
     let end = lead + hook + inner.w + 0.14 * s
     line(mut b, lead + hook - th / 3.0, top, end, top, th)
     place(mut b, inner, lead + hook + 0.06 * s, 0.0)
-    if index.runs.len() > 0 { place(mut b, index, 0.0, mid - index.desc - 0.08 * s) }
+    if index.runs.len() > 0 || index.segs.len() > 0 { place(mut b, index, 0.0, mid - index.desc - 0.08 * s) }
     b.w = end + 0.05 * s
     b.asc = std.f32.max(b.asc, th - top)
     b.desc = std.f32.max(b.desc, bot + th)
@@ -280,7 +292,7 @@ fn limits(op: Mbox, over: Mbox, under: Mbox, env: Env) -> Mbox {
     let w = std.f32.max(op.w, std.f32.max(over.w, under.w))
     let b = Mbox {}
     place(mut b, op, (w - op.w) / 2.0, 0.0)
-    if over.runs.len() > 0 { place(mut b, over, (w - over.w) / 2.0, 0.0 - op.asc - 0.1 * s - over.desc) }
+    if over.runs.len() > 0 || over.segs.len() > 0 { place(mut b, over, (w - over.w) / 2.0, 0.0 - op.asc - 0.1 * s - over.desc) }
     place(mut b, under, (w - under.w) / 2.0, op.desc + 0.1 * s + under.asc)
     b.w = w
     b

@@ -1,0 +1,339 @@
+/// `export`: a document and its results as PDF bytes.
+namespace quire.pdf
+
+priv const LABELS: [[str; 3]; 7] = [["en", "Figure {n} –", "Table {n} –"], ["pt", "Figura {n} –", "Tabela {n} –"], ["es", "Figura {n} –", "Tabla {n} –"], ["fr", "Figure {n} –", "Tableau {n} –"], ["de", "Abbildung {n} –", "Tabelle {n} –"], ["it", "Figura {n} –", "Tabella {n} –"], ["", "Figure {n} –", "Table {n} –"]]
+
+priv fn label_pattern(doc: std.json.Value, lang: str, table: bool) -> str {
+    let numbering = member(member(doc, "styles"), "numbering")
+    let own = text_of(numbering, if table { "tables" } else { "figures" })
+    if !own.is_empty() { return own }
+    let column: u64 = if table { 2 } else { 1 }
+    for i in 0u64..6u64 {
+        if lang.starts_with(LABELS[i][0]) { return LABELS[i][column].clone() }
+    }
+    LABELS[6][column].clone()
+}
+
+/// "Figure 3" for a reference: the pattern without trailing punctuation.
+priv fn short(label: str) -> str {
+    let out = label.replace("–", "").replace("—", "").replace(":", "")
+    out.trim().clone()
+}
+
+/// The level of a heading region (0 when it is not one, or is the title).
+pub fn heading_level(text: str) -> u64 {
+    let body: str = text.clone()
+    if body.starts_with("{") {
+        let nl = try body.find("\n")
+        if nl is .Ok(at) {
+            let attrs: str = body[..at].clone()
+            if attrs.contains(".title") { return 0 }
+            let rest: str = body[at + 1..].clone()
+            body = rest
+        }
+    }
+    let n: u64 = 0
+    while n < body.len() && body.byte(n) == '#' { n += 1 }
+    if n >= 1 && n <= 6 && n < body.len() && body.byte(n) == ' ' { n } else { 0 }
+}
+
+priv struct Heading { id: str, number: str, level: u64, title: str, at: u64 = 0 }
+
+priv fn plain_heading(text: str) -> str {
+    for l in text.lines() {
+        if l.starts_with("#") {
+            let t: str = l.replace("#", "")
+            return t.trim().clone()
+        }
+    }
+    ""
+}
+
+/// Every picture the document names, in the regions and the page bands.
+pub fn asset_names(d: quire.doc.Document) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in d.flatten() {
+        if d.at(p.path) is .Some(r) && r.kind == "image" {
+            let src = text_of(r.json, "src")
+            if !src.is_empty() { out.push(src) }
+        }
+    }
+    let page = member(d.json, "page")
+    for name in ["header", "footer"] {
+        let hf = member(page, name)
+        for c in [member(hf, "even"), hf.clone()] {
+            let src = text_of(member(c, "image"), "src")
+            if !src.is_empty() { out.push(src) }
+        }
+    }
+    out
+}
+
+/// The document as a PDF. `fonts` are the faces of `quire.pdf.load_fonts`.
+pub fn export(document: quire.doc.Document, report: quire.service.Report, fonts: Vec<Font>) -> Vec<u8> {
+    let assets: Map<str, Vec<u8>> = Map.new()
+    export_with(document, report, fonts.clone(), assets, "", "")
+}
+
+/// `export` with the pictures' bytes (by their `src`), the file's name and today's date.
+pub fn export_with(document: quire.doc.Document, report: quire.service.Report, move fonts: Vec<Font>, assets: Map<str, Vec<u8>>, file: str, date: str) -> Vec<u8> {
+    let json = document.json.clone()
+    let page = member(json, "page")
+    let meta = member(json, "meta")
+    let lang = text_of(meta, "lang")
+    if lang.is_empty() { lang = "en" }
+    let g = geometry(page)
+    let styles = member(json, "styles")
+    let typeset = (number_of(styles, "typography") ?? 0.0) >= 2.0
+    let body_pt = number_of(member(styles, "body"), "size") ?? (if typeset { 10.5 } else { 10.0 })
+    let math_pt = number_of(member(styles, "math"), "size") ?? (if typeset { body_pt } else { 12.0 })
+    let family: u64 = if text_of(member(styles, "body"), "font") == "Quire Sans" { 4 } else { 0 }
+    // `load_fonts` refused a math face without its table
+    let .Some(table) = math_face(fonts) else { return [] }
+    let math = MathFace { font: move table, data: fonts[MATH_FONT].data.clone() }
+    let body = std.f64.clamp(body_pt, 4.0, 72.0) * 4.0 / 3.0
+    let numbered = if member(styles, "numbering").get_view("headings") is .Some(h) { !(h.as_str() ?? "x").is_empty() } else { true }
+    let mode = text_of(member(member(json, "settings"), "display"), "mode")
+    if mode.is_empty() { mode = "formula-result" }
+
+    let pictures: Vec<Picture> = []
+    let by_name: Map<str, u64> = Map.new()
+    for name in asset_names(document) {
+        if by_name.contains(name) { continue }
+        if assets.get_view(name) is .Some(data) && picture(data.view_of()) is .Some(p) {
+            by_name.insert(name.clone(), pictures.len())
+            pictures.push(move p)
+        }
+    }
+
+    // numbers first: references and the lists of contents need them
+    let placed = document.flatten()
+    let labels: Map<str, str> = Map.new()
+    let captions: Map<str, str> = Map.new()
+    let numbers: Map<str, str> = Map.new()
+    let headings: Vec<Heading> = []
+    let counters: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    let figures: u64 = 0
+    let tables: u64 = 0
+    for p in placed {
+        let .Some(r) = document.at(p.path) else { continue }
+        if r.kind == "text" {
+            let text = localized(member(r.json, "text"), lang)
+            let level = heading_level(text)
+            if level == 0 { continue }
+            counters[level - 1] += 1
+            for i in level..6 { counters[i] = 0 }
+            let number: str = ""
+            for i in 0..level {
+                if i > 0 { number.push(".") }
+                number.push("${counters[i]}")
+            }
+            if numbered {
+                numbers.insert(r.id.clone(), number.clone())
+                labels.insert(r.id.clone(), "Section $number")
+            } else {
+                labels.insert(r.id.clone(), "“${plain_heading(text)}”")
+            }
+            headings.push(Heading { id: r.id.clone(), number: if numbered { number } else { "" }, level, title: plain_heading(text) })
+        } else if !member(r.json, "caption").is_null() {
+            let table = r.kind == "table"
+            if table { tables += 1 } else { figures += 1 }
+            let n = if table { tables } else { figures }
+            let label = label_pattern(json, lang, table).replace("{n}", "$n")
+            captions.insert(r.id.clone(), label.clone())
+            labels.insert(r.id.clone(), short(label))
+        }
+    }
+
+    let views: Map<str, u64> = Map.new()
+    for i in 0..report.regions.len() { views.insert(report.regions[i].outcome.id.clone(), i) }
+    let fields: Map<str, str> = Map.new()
+    for f in quire.service.result_fields(document) {
+        let .Some(i) = views.lookup(f.id) else { continue }
+        if report.regions[i].outcome.error.is_some() { continue }
+        if report.regions[i].outcome.shown is .Some(t) { fields.insert(f.source.clone(), pretty(t)) }
+    }
+
+    let sheet = Sheet {
+        text: TextCtx { fonts: move fonts, math: move math, labels: move labels, fields: move fields },
+        lang: lang.clone(),
+        body,
+        math_size: std.f64.clamp(math_pt, 4.0, 72.0) * 4.0 / 3.0,
+        table_size: if typeset { body * 0.9048 } else { 12.0 },
+        family,
+        content_w: g.content_w,
+        mode,
+    }
+
+    let list: Vec<Item> = []
+    let tocs: Vec<u64> = []
+    for p in placed {
+        let .Some(r) = document.at(p.path) else { continue }
+        let block = Block {}
+        let view: Option<view quire.service.RegionView> = .None
+        let key = if r.kind == "solve" { "${r.id}:f" } else { r.id.clone() }
+        if views.lookup(key) is .Some(i) { view = report.regions.get_view(i) }
+        let width = std.f64.max(g.content_w - p.x, 120.0)
+        if r.kind == "text" {
+            let text = localized(member(r.json, "text"), lang)
+            if number_of(r.json, "width") is .Some(w) && w > 20.0 { width = std.f64.min(w, std.f64.max(g.content_w - p.x, 120.0)) }
+            let fl = rich(sheet.text, text, sheet.style(), width, text_of(r.json, "align"), numbers.get(r.id) ?? "")
+            let h = fl.y
+            let used = std.f64.max(fl.used, 1.0)
+            let out = fl.block.clone()
+            out.h = h
+            out.w = used
+            block = out
+        } else if r.kind == "math" {
+            block = math_line(sheet, r, view, text_of(r.json, "expr"), text_of(r.json, "show"))
+        } else if r.kind == "solve" {
+            block = solve_block(sheet, r, view)
+            // what went wrong in a guess or a constraint is said under the block
+            for v in report.regions {
+                if !v.outcome.id.starts_with("${r.id}:") || v.outcome.id.ends_with(":f") { continue }
+                if v.outcome.error is .Some(message) {
+                    let n = note_block(sheet, message, width)
+                    put(mut block.ops, n.ops, 0.0, block.h + 2.0)
+                    block.h += n.h + 2.0
+                }
+            }
+        } else if r.kind == "choice" {
+            block = choice_block(sheet, r, view)
+        } else if r.kind == "table" {
+            block = captioned(sheet, r, captions.get(r.id) ?? "", table_block(sheet, r, view))
+        } else if r.kind == "plot2d" {
+            block = captioned(sheet, r, captions.get(r.id) ?? "", plot_block(sheet, r, view))
+        } else if r.kind == "image" {
+            let src = text_of(r.json, "src")
+            if by_name.lookup(src) is .Some(n) {
+                let natural_w = pictures[n].width.to_f64()
+                let natural_h = std.f64.max(pictures[n].height.to_f64(), 1.0)
+                let w = std.f64.min(natural_w, width)
+                let size = member(r.json, "size")
+                if size.at_view(0) is .Some(v) { w = v.as_f64() ?? w }
+                if number_of(r.json, "width") is .Some(v) { w = v }
+                let h = w * natural_h / std.f64.max(natural_w, 1.0)
+                if size.at_view(1) is .Some(v) { h = v.as_f64() ?? h }
+                let ops: Vec<Op> = [Op.Image { image: n, x: 0.0, y: 0.0, w, h }]
+                block = captioned(sheet, r, captions.get(r.id) ?? "", Block { ops, w, h })
+            } else {
+                block = captioned(sheet, r, captions.get(r.id) ?? "", note_block(sheet, "[image $src: missing or not a PNG/JPEG this exporter reads]", 300.0))
+            }
+        } else if r.kind == "toc" {
+            tocs.push(list.len())
+            block = toc_block(sheet, r, headings, report, document, width)
+        } else if r.kind == "area" || r.kind == "pagebreak" {
+            let title = localized(member(r.json, "title"), lang)
+            if !title.is_empty() {
+                let st = sheet.style()
+                st.bold = true
+                let ops: Vec<Op> = []
+                let w = shape(sheet.text.fonts, face(st), st.size, 0.0, st.size, title, INK, mut ops)
+                block = Block { ops, w, h: st.size * 1.4 }
+            }
+        } else {
+            block = note_block(sheet, "[a ${r.kind} region cannot be drawn in the PDF yet]", width)
+        }
+        let heading = r.kind == "text" && heading_level(localized(member(r.json, "text"), lang)) > 0
+        list.push(Item { x: p.x, y: p.y, block: move block, id: r.id.clone(), heading, page_break: r.kind == "pagebreak", keep: flag_of(r.json, "keep", false) })
+    }
+    if !report.document_errors.is_empty() {
+        let y = 0.0
+        for it in list { y = std.f64.max(y, it.y + it.block.h) }
+        let message = std.text.join(report.document_errors.clone(), "; ")
+        list.push(Item { x: 0.0, y: y + 12.0, block: note_block(sheet, message, g.content_w) })
+    }
+
+    let pages = paginate(mut list, g.content_h)
+    // the pages of headings are known now: list them again (the height is the same)
+    for h in mut headings {
+        for it in list {
+            if it.id == h.id && !it.parts.is_empty() { h.at = it.parts[0].page + 1 }
+        }
+    }
+    for i in tocs {
+        for p in placed {
+            if document.at(p.path) is .Some(r) && r.id == list[i].id {
+                list[i].block = toc_block(sheet, r, headings, report, document, std.f64.max(g.content_w - p.x, 120.0))
+            }
+        }
+    }
+
+    let fields = Fields { file: file.clone(), title: localized(member(meta, "title"), lang), author: first_author(meta), company: text_of(meta, "company"), date: date.clone() }
+    let out: Vec<Page> = []
+    for _ in 0..pages { out.push(Page {}) }
+    let section: str = ""
+    for k in 0..pages {
+        for h in headings { if h.level == 1 && h.at == k + 1 { section = h.title.clone() } }
+        band(sheet, page, g, true, k, pages, fields, section, by_name, pictures, mut out[k].ops)
+        band(sheet, page, g, false, k, pages, fields, section, by_name, pictures, mut out[k].ops)
+    }
+    for it in list {
+        for part in it.parts {
+            if part.page < pages { place(it, part, g, mut out[part.page].ops) }
+        }
+    }
+    write_pdf(out, g.paper_w, g.paper_h, sheet.text.fonts, pictures, fields.title)
+}
+
+priv fn first_author(meta: std.json.Value) -> str {
+    let a = member(meta, "authors")
+    if a.at_view(0) is .Some(x) { return x.as_str() ?? "" }
+    text_of(meta, "author")
+}
+
+priv fn toc_block(s: Sheet, r: quire.doc.Region, headings: Vec<Heading>, report: quire.service.Report, d: quire.doc.Document, width: f64) -> Block {
+    let checks = text_of(r.json, "of") == "checks"
+    let title = localized(member(r.json, "title"), s.lang)
+    if title.is_empty() { title = if checks { "Summary of checks" } else { "Contents" } }
+    let w = std.f64.min(width, 560.0)
+    let st = s.style()
+    st.size = s.body * 0.9524
+    let head = st
+    head.bold = true
+    head.size = st.size * 1.2
+    let block = Block { w }
+    let y = head.size * 1.4
+    shape(s.text.fonts, face(head), head.size, 0.0, head.size, title, INK, mut block.ops)
+    let count: u64 = 0
+    if checks {
+        for p in d.flatten() {
+            let .Some(found) = d.at(p.path) else { continue }
+            for v in report.regions {
+                if v.outcome.id != found.id { continue }
+                if v.outcome.check is .Some(ok) {
+                    let name = localized(member(found.json, "note"), s.lang)
+                    if name.is_empty() { name = pretty(text_of(found.json, "expr")) }
+                    let verdict: str = if ok { "✓" } else { "✗" }
+                    if v.outcome.utilisation is .Some(u) { verdict = "${std.f64.round(u * 100.0).to_i64()}% $verdict" }
+                    row(s, st, name, verdict, if ok { GREEN } else { RED }, 0.0, w, y, mut block.ops)
+                    y += st.size * 1.4
+                    block.cuts.push(y)
+                    count += 1
+                }
+            }
+        }
+    } else {
+        for h in headings {
+            let indent = (h.level - 1).to_f64() * st.size * 1.5
+            let text = if h.number.is_empty() { h.title.clone() } else { "${h.number}  ${h.title}" }
+            let at: str = if h.at == 0 { "" } else { "${h.at}" }
+            row(s, st, text, at, INK, indent, w, y, mut block.ops)
+            y += st.size * 1.4
+            block.cuts.push(y)
+            count += 1
+        }
+    }
+    if count == 0 {
+        row(s, st, if checks { "No checks yet." } else { "Nothing to list." }, "", MUTED, 0.0, w, y, mut block.ops)
+        y += st.size * 1.4
+    }
+    block.h = y
+    block
+}
+
+priv fn row(s: Sheet, st: Style, left: str, right: str, color: u32, indent: f64, w: f64, y: f64, mut ops: Vec<Op>) {
+    shape(s.text.fonts, face(st), st.size, indent, y + st.size, left, INK, mut ops)
+    let rw = measure(s.text.fonts, face(st), st.size, right)
+    let _ = shape(s.text.fonts, face(st), st.size, w - rw, y + st.size, right, color, mut ops)
+}

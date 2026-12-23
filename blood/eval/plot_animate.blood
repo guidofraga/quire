@@ -1,0 +1,110 @@
+/// SMath's `animate`: the plot is evaluated once per element of the list `over`, with `var` bound
+/// to it. The variables the plotted function changes are kept for the next frame: a call
+/// `f(path, t)` whose `path` is a worksheet variable gives that variable the final `path` of `f`,
+/// so a trail (`path := stack(path, …)`) grows by a point per frame.
+namespace quire.eval.plot
+
+/// Most frames an animation evaluates: an edit never waits on thousands of evaluations.
+priv const MAX_FRAMES: u64 = 1000
+
+/// Worksheet variables changed by the frames so far.
+priv struct Kept { names: Vec<str> = [], vals: Vec<quire.eval.Value> = [] }
+
+priv fn keep(mut kept: Kept, name: str, move v: quire.eval.Value) {
+    for i in 0..kept.names.len() {
+        if kept.names[i] == name {
+            kept.vals[i] = v
+            return
+        }
+    }
+    kept.names.push(name.clone())
+    kept.vals.push(move v)
+}
+
+/// Calls `f` and keeps the final values of the parameters that were given a worksheet variable.
+/// The interpreter's `apply` drops its frame, so this is that call with the frame read back.
+priv fn call_keeping(env: quire.eval.Env, mut it: quire.eval.Interp, f: quire.eval.Func, args: Vec<quire.ast.Expr>, mut kept: Kept) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let vals: Vec<quire.eval.Binding> = []
+    for a in args { vals.push(.Val(quire.eval.eval(env, mut it, a)?)) }
+    let names = f.params.clone()
+    let old_at = it.at
+    let old_self = it.self_key.clone()
+    let old_self_at = it.self_at
+    let depth = it.frames.len()
+    it.frames.push(quire.eval.Frame { names, vals })
+    it.at = f.at
+    it.self_key = quire.eval.func_key(f.name, f.params.len())
+    it.self_at = f.at
+    let out: Result<quire.eval.Value, str> = try {
+        Result<quire.eval.Value, str>.Ok(quire.eval.eval(env, mut it, f.body)?)
+    } catch {
+        quire.eval.EvalError { message } => Result<quire.eval.Value, str>.Err(message.clone())
+    }
+    if out is .Ok(_) {
+        for i in 0..args.len() {
+            if args[i] is .Ident(name) && env.get(name).is_some() {
+                for k in 0..it.frames[depth].names.len() {
+                    if it.frames[depth].names[k] == f.params[i] && it.frames[depth].vals[k] is .Val(v) {
+                        keep(mut kept, name, v.clone())
+                    }
+                }
+            }
+        }
+    }
+    it.frames.truncate(depth)
+    it.at = old_at
+    it.self_key = old_self
+    it.self_at = old_self_at
+    match out {
+        .Ok(v) => v.clone(),
+        .Err(m) => fail err(m),
+    }
+}
+
+priv fn series_frame(env: quire.eval.Env, mut it: quire.eval.Interp, s: SeriesInput, mut kept: Kept) -> Vec<Sampled> fails { quire.eval.EvalError } {
+    if given(s.range).is_none() {
+        let y = parse_part(s.y, "the plotted expression")?
+        if y is .Call { name, args } {
+            let key = quire.eval.func_key(name, args.len())
+            if env.get(key) is .Some(b) && b is .Func(f) {
+                let v = call_keeping(env, mut it, f, args, mut kept)?
+                return from_value(env, mut it, s, v)?
+            }
+        }
+    }
+    sample_series(env, mut it, s)?
+}
+
+priv fn animation(env: quire.eval.Env, mut it: quire.eval.Interp, p: PlotInput, a: Animate) -> Vec<Vec<Raw>> fails { quire.eval.EvalError } {
+    let what = "the list that animates the plot"
+    let over = parse_part(a.over, what)?
+    let list = quire.eval.eval(env, mut it, over)?
+    let values = vector(list, what)?
+    let kept = Kept {}
+    let frames: Vec<Vec<Raw>> = []
+    let depth = it.frames.len()
+    for k in 0..std.num.min(values.len(), MAX_FRAMES) {
+        // the frame's variable, then what earlier frames changed
+        let names: Vec<str> = [a.var.clone()]
+        let vals: Vec<quire.eval.Binding> = [.Val(.Num(values[k]))]
+        for i in 0..kept.names.len() {
+            names.push(kept.names[i].clone())
+            vals.push(.Val(kept.vals[i].clone()))
+        }
+        it.frames.truncate(depth)
+        it.frames.push(quire.eval.Frame { names, vals })
+        let raws: Vec<Raw> = []
+        let next = Kept { names: kept.names.clone(), vals: kept.vals.clone() }
+        for s in p.series {
+            try {
+                for line in series_frame(env, mut it, s, mut next)? { raws.push(.Line { s: line.clone(), style: s.style.clone() }) }
+            } catch {
+                quire.eval.EvalError { message } => raws.push(.Failed { why: message.clone(), style: s.style.clone() })
+            }
+        }
+        kept = next
+        frames.push(raws)
+    }
+    it.frames.truncate(depth)
+    frames
+}
