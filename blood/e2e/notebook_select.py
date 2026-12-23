@@ -151,6 +151,80 @@ def notebook_drag_many(s):
     check(files(root) == ["Beta.quire", "Gamma.quire", "Supports/Alpha.quire", "Supports/Delta.quire"], "%r" % files(root))
 
 
+def moved_to(s, root, items, section):
+    return sorted([n for n in files(root) if n.startswith(section + "/")]) == ["%s/%s.quire" % (section, n) for n in items]
+
+
+# The commands under Gamma's row (5), after Ctrl+click on Delta (4) and Gamma: their lines.
+def menu_line(k):
+    return (60, 320 + 24 * k)
+
+
+UNDO = (210, 756)
+
+
+def pick_two(s):
+    ctrl(s, row(4))
+    ctrl(s, row(5))
+
+
+@scenario
+def notebook_undo_many(s):
+    """Two notes moved by the menu, and by dragging, and put back by Undo."""
+    root = book(s)
+    s.start(root)
+    # Alpha is open, so Ctrl+click on Delta and Gamma picks three with it: take it out again
+    pick_two(s)
+    ctrl(s, row(2))
+    s.click(*row(5), button=3)
+    s.shot("menu")
+    s.click(*menu_line(1))
+    s.shot("moved")
+    check(moved_to(s, root, ["Delta", "Gamma"], "Loads"), "menu move: %r" % files(root))
+    s.click(*UNDO)
+    s.shot("undone")
+    check(files(root) == START, "undo of the menu move: %r" % files(root))
+    pick_two(s)
+    ctrl(s, row(2))
+    s.drag(*row(5), *row(1))
+    s.shot("dragged")
+    check(moved_to(s, root, ["Delta", "Gamma"], "Supports"), "drag move: %r" % files(root))
+    s.click(*UNDO)
+    s.shot("drag-undone")
+    check(files(root) == START, "undo of the drag: %r" % files(root))
+
+
+@scenario
+def notebook_range_and_section(s):
+    """A Shift range moved; New Section with it; a drop well below the list moves nothing."""
+    root = book(s)
+    s.start(root)
+    s.drag(*row(3), *row(8))
+    check(files(root) == START, "moved by a drop under the list: %r" % files(root))
+    s.drag(*row(3), 100, 800)
+    check(files(root) == START, "moved by a drop on the foot: %r" % files(root))
+    s.click(*row(3))
+    s.key("Escape")
+    shift(s, row(4))
+    s.drag(*row(4), *row(0))
+    s.shot("range")
+    check(moved_to(s, root, ["Beta", "Delta"], "Loads"), "range: %r" % files(root))
+
+
+@scenario
+def notebook_new_section(s):
+    """New Section with N Items takes the picked notes in."""
+    root = book(s)
+    s.start(root)
+    pick_two(s)
+    ctrl(s, row(2))
+    s.click(*row(5), button=3)
+    s.click(*menu_line(3))
+    s.shot("section")
+    made = [n for n in os.listdir(root) if os.path.isdir(os.path.join(root, n)) and n not in ("Loads", "Supports") and not n.endswith(".quire") and not n.startswith(".")]
+    check(len(made) == 1 and moved_to(s, root, ["Delta", "Gamma"], made[0]), "new section: %r %r" % (made, files(root)))
+
+
 if __name__ == "__main__":
     for name in list(drive.SCENARIOS):
         if not name.startswith("notebook-"):
