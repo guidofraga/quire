@@ -44,7 +44,9 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             trace(s, mut v)
             for item in s.items {
                 let seen = item.page_y + item.h >= from && item.page_y <= to
-                if seen || s.is_selected(item.id) || (s.editing is .Some(ed) && ed.id == item.id) { region_view(s, mut v, item, p) }
+                if !item.parts.is_empty() {
+                    for k in 0..item.parts.len() { table_part(s, mut v, item, p, k) }
+                } else if seen || s.is_selected(item.id) || (s.editing is .Some(ed) && ed.id == item.id) { region_view(s, mut v, item, p) }
             }
             band_view(s, mut v)
             if s.items.len() == 0 { blank_hint(s, mut v) }
@@ -197,6 +199,22 @@ fn dashes_down(mut v: ui.View<Msg>, key: str, h: f32, dash: ui.StyleId) {
 }
 
 /// A region's content sits 3px right and 2px down of its position (`.region` padding).
+/// One piece of a table split across sheets; a press on it selects the table.
+fn table_part(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, k: u64) {
+    let q = item.parts[k]
+    let pad = inset(px(s, s.geom.left + item.x), px(s, q.page_y) - 1.0)
+    v.col("at-${item.id}-$k", ui.Box { pad }) { mut v =>
+        let frame = v.style(ui.Style {
+            radius: 5.0
+            border: .Some(if s.is_selected(item.id) { accent() } else { ui.Color.clear() })
+            border_w: 1.0
+        })
+        v.col("box", ui.Box { w: .Hug, style: frame, pad: ui.Insets { left: 4.0, top: 3.5, right: 2.0, bottom: 2.5, specified: true } }) { mut v =>
+            table_region(s, mut v, item, p, .Some(q))
+        }
+    }
+}
+
 fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let editing = s.editing is .Some(ed) && ed.id == item.id
     let cell = s.editing is .Some(ed) && ed.id == item.id && ed.kind is .Cell
