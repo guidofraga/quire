@@ -1,0 +1,215 @@
+/// The original's form controls (app/src/controls.tsx, styles.css): labelled field, text field,
+/// select, checkbox, section and disclosure. Sizes are the stylesheet's CSS pixels.
+namespace quire.app
+
+/// The tokens the controls are drawn with.
+@derive(Copy) pub struct Ink {
+    chrome: ui.Color
+    border: ui.Color
+    ink: ui.Color
+    muted: ui.Color
+    field: ui.Color
+    field_ink: ui.Color
+    field_border: ui.Color
+    hover: ui.Color
+    error: ui.Color
+}
+
+pub fn control_ink(dark: bool) -> Ink {
+    if dark {
+        Ink { chrome: rgb(0x2a2b2f), border: rgb(0x3b3c41), ink: rgb(0xe6e7ea), muted: rgb(0x9aa0aa), field: rgb(0x1f2023),
+            field_ink: rgb(0xe6e7ea), field_border: rgb(0x72757c), hover: ui.Color.from_rgb(0xffffff, 0.13), error: rgb(0xff7a70) }
+    } else {
+        Ink { chrome: rgb(0xf3f4f6), border: rgb(0xd7d9de), ink: rgb(0x1f2328), muted: rgb(0x5b616d), field: rgb(0xffffff),
+            field_ink: rgb(0x1b1d22), field_border: rgb(0x8a8d94), hover: ui.Color.from_rgb(0x000000, 0.09), error: rgb(0xc62828) }
+    }
+}
+
+/// `text-transform: uppercase` for the Latin letters the interface languages use.
+pub fn upper(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let u: u32 = if (c >= 97 && c <= 122) || (c >= 0xE0 && c <= 0xFE && c != 0xF7) { c - 32 } else { c }
+        push_char(mut out, u)
+    }
+    out
+}
+
+fn push_char(mut out: str, c: u32) {
+    let b = std.bytes.Bytes.new()
+    if c < 0x80 { b.push_byte(low_byte(c)) }
+    else if c < 0x800 {
+        b.push_byte(low_byte(0xC0 | (c >> 6)))
+        b.push_byte(low_byte(0x80 | (c & 63)))
+    } else if c < 0x10000 {
+        b.push_byte(low_byte(0xE0 | (c >> 12)))
+        b.push_byte(low_byte(0x80 | ((c >> 6) & 63)))
+        b.push_byte(low_byte(0x80 | (c & 63)))
+    } else {
+        b.push_byte(low_byte(0xF0 | (c >> 18)))
+        b.push_byte(low_byte(0x80 | ((c >> 12) & 63)))
+        b.push_byte(low_byte(0x80 | ((c >> 6) & 63)))
+        b.push_byte(low_byte(0x80 | (c & 63)))
+    }
+    out.push(b.to_str() catch { std.Malformed { .. } => "" })
+}
+
+fn low_byte(c: u32) -> u8 { (c & 255).to_u64().to_u8() }
+
+/// One line of chrome text in a box of height `h`, centred vertically.
+pub fn chrome_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: ui.Color, h: f32) {
+    v.row(key, ui.Box { h: .Fixed(h), align: .Center }) { mut v =>
+        text_in(mut v, "t", text, size, face, ink)
+    }
+}
+
+/// `.insp-field`: the label over its control, 3 apart, 8 below. Call `body` to declare the control.
+pub fn labelled(mut v: ui.View<Msg>, key: str, label: str, dark: bool, body: |mut ui.View<Msg>| -> ()) {
+    let k = control_ink(dark)
+    v.col(key, ui.Box { h: .Hug, gap: 3.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+        chrome_line(mut v, "label", label, 11.5, 0, k.muted, 15.0)
+        body(mut v)
+    }
+}
+
+/// `.insp-input`, 24 high. `change` gets every keystroke (keep it as a draft); `focus` is sent when
+/// the field gains the keyboard and `commit` when it loses it or Enter is pressed.
+pub fn text_input(mut v: ui.View<Msg>, key: str, label: str, value: str, placeholder: str, mono: bool, dark: bool,
+    change: |move str| -> Msg, move focus: Msg, move commit: Msg) {
+    let k = control_ink(dark)
+    let font = if mono { ui.Font.sized(12.0, ui.FACE_MONO) } else { ui.Font.sized(12.5, 0) }
+    let style = v.style(ui.Style {
+        color: .Some(k.field_ink), bg: .Some(k.field), border: .Some(k.field_border), border_w: 1.0, radius: 5.0
+        pad: ui.Insets.xy(8.0, 3.0), font, caret_ink: .Some(k.field_ink)
+    })
+    v.stack(key, ui.Box { h: .Fixed(24.0) }) { mut v =>
+        v.field("in", label, value, ui.FieldSpec { style, h: .Fixed(24.0) }) { move t => change(move t) }
+        v.on_input { move e =>
+            match e.kind {
+                .Focus => ui.Reply.Send(focus.clone())
+                .Blur => ui.Reply.Send(commit.clone())
+                .Key { key, repeat: _ } => if key is .Enter { ui.Reply.Send(commit.clone()) } else { ui.Reply.Pass }
+                _ => ui.Reply.Pass
+            }
+        }
+        if value == "" && placeholder != "" {
+            let over = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0) })
+            v.row("hint", ui.Box { h: .Fill, align: .Center, style: over }) { mut v =>
+                v.decorative()
+                text_in(mut v, "t", placeholder, 12.5, 0, k.muted)
+            }
+        }
+    }
+}
+
+/// A text line that looks clickable: transparent, with the hover fill of the chrome.
+pub fn link_button(mut v: ui.View<Msg>, key: str, label: str, size: f32, face: u8, ink: ui.Color, h: f32, move msg: Msg) {
+    let style = v.style(ui.Style {
+        color: .Some(ink), bg: .Some(ui.Color.clear()), radius: 4.0, pad: ui.Insets.zero()
+        font: ui.Font.sized(size, face)
+    })
+    v.button_box(key, label, .Hug, .Fixed(h), style, move msg)
+}
+
+/// `input[type=checkbox]` (15×15) with its label, 17 high, margin 2 0 8.
+pub fn check_box(mut v: ui.View<Msg>, key: str, label: str, checked: bool, dark: bool, move msg: Msg) {
+    let k = control_ink(dark)
+    v.row(key, ui.Box { h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+        let style = v.style(ui.Style {
+            bg: .Some(if checked { accent() } else { k.field }), border: .Some(if checked { accent() } else { k.muted })
+            border_w: 1.0, radius: 4.0, pad: ui.Insets.zero()
+        })
+        v.stack("box", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0) }) { mut v =>
+            v.button_box("b", "", .Fixed(15.0), .Fixed(15.0), style, msg.clone())
+            v.describe_switch(checked)
+            if checked {
+                v.canvas("tick", ui.Size { w: 15.0, h: 15.0 }) { mut c, _ =>
+                    let white = ui.canvas.StrokeStyle { width: 2.0, ink: rgb(0xffffff) }
+                    c.line(ui.canvas.Pt.new(3.5, 7.5), ui.canvas.Pt.new(6.2, 10.4), white)
+                    c.line(ui.canvas.Pt.new(6.2, 10.4), ui.canvas.Pt.new(11.2, 4.4), white)
+                }
+            }
+        }
+        link_button(mut v, "l", label, 12.5, 0, k.ink, 17.0, move msg)
+    }
+}
+
+/// `.select-btn` and, while `open`, its `.select-list` under it (drawn over what follows).
+pub fn select_box(mut v: ui.View<Msg>, key: str, options: Vec<str>, selected: u64, open: bool, dark: bool,
+    move toggle: Msg, pick: |u64| -> Msg) {
+    let k = control_ink(dark)
+    v.col(key, ui.Box { h: .Hug }) { mut v =>
+        v.stack("button", ui.Box { h: .Fixed(24.0) }) { mut v =>
+            let style = v.style(ui.Style {
+                color: .Some(k.field_ink), bg: .Some(k.field), border: .Some(if open { accent() } else { k.border })
+                hover_border: .Some(if open { accent() } else { k.muted }), border_w: 1.0, radius: 5.0
+                pad: ui.Insets { left: 8.0, top: 0.0, right: 25.0, bottom: 0.0 }, font: ui.Font.sized(12.5, 0)
+                text_align: .Some(.Left)
+            })
+            let label = if selected < options.len() { options[selected].clone() } else { "" }
+            v.button_box("action", label, .Fill, .Fixed(24.0), style, move toggle)
+            v.row("chevron", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                v.decorative()
+                v.spacer("lead", .Fill, .Fixed(1.0))
+                v.canvas("c", ui.Size { w: 10.0, h: 6.0 }) { mut c, _ =>
+                    let line = ui.canvas.StrokeStyle { width: 1.5, ink: k.muted, caps: 1 }
+                    c.line(ui.canvas.Pt.new(1.0, 1.0), ui.canvas.Pt.new(5.0, 5.0), line)
+                    c.line(ui.canvas.Pt.new(5.0, 5.0), ui.canvas.Pt.new(9.0, 1.0), line)
+                }
+            }
+        }
+        if open {
+            v.stack("pop", ui.Box { h: .Fixed(0.0) }) { mut v =>
+                let list = v.style(ui.Style {
+                    bg: .Some(k.chrome), border: .Some(k.border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(4.0)
+                    shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: if dark { 0.45 } else { 0.18 }, overlay: true
+                })
+                let high = 8.0 + options.len().to_u32().to_f32() * 25.0
+                v.col("list", ui.Box { h: .Fixed(high), style: list, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    for i in 0..options.len() {
+                        let row = v.style(ui.Style {
+                            color: .Some(k.ink), bg: .Some(ui.Color.clear()), hover_bg: .Some(accent()), hover_color: .Some(rgb(0xffffff))
+                            radius: 5.0, pad: ui.Insets { left: 24.0, top: 0.0, right: 8.0, bottom: 0.0 }, font: ui.Font.sized(12.5, 0)
+                            text_align: .Some(.Left), overlay: true
+                        })
+                        v.stack_ix(i, ui.Box { h: .Fixed(25.0) }) { mut v =>
+                            v.button_box("o", options[i].clone(), .Fill, .Fill, row, pick(i))
+                            if i == selected {
+                                v.canvas("tick", ui.Size { w: 20.0, h: 25.0 }) { mut c, _ =>
+                                    c.set_overlay(true)
+                                    let line = ui.canvas.StrokeStyle { width: 1.5, ink: k.ink }
+                                    c.line(ui.canvas.Pt.new(9.0, 13.0), ui.canvas.Pt.new(11.5, 15.5), line)
+                                    c.line(ui.canvas.Pt.new(11.5, 15.5), ui.canvas.Pt.new(15.5, 9.5), line)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `.insp-section`: padding 10 above and below, a rule under it, the 11px bold capital title.
+pub fn section(mut v: ui.View<Msg>, key: str, title: str, dark: bool, body: |mut ui.View<Msg>| -> ()) {
+    let k = control_ink(dark)
+    v.col(key, ui.Box { h: .Hug }) { mut v =>
+        v.col("in", ui.Box { h: .Hug, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+            if title != "" {
+                v.col("h3", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+                    chrome_line(mut v, "t", upper(title), 11.0, ui.FACE_BOLD, k.muted, 15.0)
+                }
+            }
+            body(mut v)
+        }
+        let rule = v.style(ui.Style { bg: .Some(k.border) })
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
+    }
+}
+
+/// `.insp-disclosure`: ▸ or ▾ before a section title that opens and closes.
+pub fn disclosure(mut v: ui.View<Msg>, key: str, title: str, open: bool, dark: bool, move toggle: Msg) {
+    let k = control_ink(dark)
+    let mark = if open { "▾" } else { "▸" }
+    link_button(mut v, key, "${mark} ${upper(title)}", 11.0, ui.FACE_BOLD, k.muted, 15.0, move toggle)
+}

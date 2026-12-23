@@ -71,7 +71,7 @@ priv fn mbox_block(m: MBox) -> Block {
 }
 
 /// The line `input = result` with its note, check badge and error.
-pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.RegionView>, expr: str, show: str) -> Block {
+pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.RegionView>, expr: str, show: str, column: f64) -> Block {
     let units: Vec<str> = []
     let input: Option<quire.ast.Expr> = .None
     let result: Option<quire.ast.Expr> = .None
@@ -137,9 +137,30 @@ pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.
         if utilisation is .Some(u) { badge.push(" ${std.f64.round(u * 100.0).to_i64()}%") }
         hcat(mut line, plain(s.text, badge, size, if ok { GREEN } else { RED }), size * 0.8)
     }
+    line.asc = std.f64.max(line.asc, size * 0.96)
+    line.desc = std.f64.max(line.desc, size * 0.32)
     let block = mbox_block(line)
+    let formula_w = block.w
+    // a definition that hides a unit or a constant carries a faint dotted mark under its name
+    if view is .Some(v) && !v.outcome.shadowing.is_empty() && v.input is .Some(e) && e is .Define { lhs, .. } {
+        let under = expr_box(s.text, lhs, units, size, INK).w
+        let at = 0.0
+        while at < under {
+            block.ops.push(Op.Rect { x: at, y: line.asc + size * 0.27, w: 1.0, h: 1.0, color: MUTED })
+            at += 3.0
+        }
+    }
     let note = localized(member(r.json, "note"), s.lang)
-    if !note.is_empty() { attach_note(s, mut block, note, text_of(r.json, "notePosition"), r.x, line.asc) }
+    if !note.is_empty() {
+        block.w = std.f64.max(block.w, column)
+        let at = block.w
+        attach_note(s, mut block, note, text_of(r.json, "notePosition"), r.x, line.asc)
+        let position = text_of(r.json, "notePosition")
+        if position != "above" && position != "below" && position != "left" {
+            block.line_w = formula_w
+            block.note_w = block.w - at
+        }
+    }
     if error is .Some(message) {
         let st = s.style()
         st.color = RED
@@ -210,7 +231,7 @@ pub fn solve_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.servic
             block.w = std.f64.max(block.w, m.w + 16.0)
         }
     }
-    let found = math_line(s, r, view, text_of(r.json, "find"), text_of(r.json, "show"))
+    let found = math_line(s, r, view, text_of(r.json, "find"), text_of(r.json, "show"), 0.0)
     put(mut block.ops, found.ops, 0.0, y + 4.0)
     block.w = std.f64.max(block.w, found.w)
     block.h = y + 4.0 + found.h
