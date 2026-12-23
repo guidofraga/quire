@@ -399,6 +399,14 @@ priv fn menu_panel(mut v: ui.View<Msg>, key: str, items: [MenuItem], x: f32, y: 
 
 /// The open menu (`State.menu`; "submenu:NAME" after a space opens that submenu) over the whole
 /// window: a click outside or Escape closes it.
+/// Whether a click at `at` was on the page area (true when there has been no click: Shift+F10).
+priv fn menu_on_page(s: State, at: (f32, f32), vw: f32) -> bool {
+    if at.0 < 0.0 { return true }
+    let left: f32 = if s.outline { 240.0 } else { 0.0 }
+    let right: f32 = if s.inspector { 290.0 } else { 0.0 }
+    at.1 >= 37.0 && at.0 >= left && at.0 < vw - right
+}
+
 pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     // a right click (or Shift+F10) asks for the menu of the region under the pointer
     let over = ""
@@ -406,7 +414,10 @@ pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     for it in s.items {
         if v.hover_within(sheet.child("at-${it.id}").child("box")) { over = it.id.clone() }
     }
-    if s.menu == "" || s.menu.starts_with("fb-") {
+    // a context menu asked for off the page (the toolbar, a panel) is not one: draw nothing
+    let off = s.menu == "context-menu" && !menu_on_page(s, v.context_point(), v.width())
+    if s.menu == "" || s.menu.starts_with("fb-") || off {
+        if s.screen is .Welcome || s.palette || s.dlg.open != "" { return }
         let chord = ui.Mods { cmd: true, shift: true, opt: true }
         v.key(ui.KeyIn.F { n: 12 }, chord, .ContextAt(over.clone()))
         v.key(ui.KeyIn.F { n: 10 }, ui.Mods { shift: true }, .ContextAt(if s.selected == "" { over.clone() } else { s.selected.clone() }))

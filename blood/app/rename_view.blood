@@ -1,0 +1,214 @@
+/// The offer to rename a variable where it is used (rename.ts and RenameHint.tsx): a sentence
+/// under or beside the line that defines it, or a field for the new name when the menu asked.
+/// Pure state and drawing: the app keeps a `RenameOffer` and passes the messages.
+namespace quire.app.completion
+
+pub struct RenameOffer {
+    region_id: str
+    from: str
+    to: str
+    /// Places that use the name.
+    uses: u64
+    taken: Option<quire.service.rename.Taken>
+    /// The menu asked: the new name is typed in a field.
+    asking: bool
+    error: str
+    /// The service has answered for `to`.
+    found: bool
+}
+
+/// A region's box in window points.
+@derive(Copy) pub struct RenameRect { x: f32, y: f32, w: f32, h: f32 }
+
+@derive(Copy, Eq) pub enum RenameOutcome { Accept, Dismiss, WentOn }
+
+/// The name a definition gives a value and how many parameters it has (none for a variable).
+pub fn defined_name(expr: str) -> Option<(str, Option<u64>)> {
+    let head = ""
+    for op in ["::=", ":=", "≔", "≡"] {
+        let parts = expr.split(op)
+        let first = ""
+        let n: u64 = 0
+        for part in parts {
+            if n == 0 { first = part.clone() }
+            n += 1
+        }
+        if n > 1 && (head.is_empty() || first.len() < head.len()) { head = first }
+    }
+    let lhs = head.trim().clone()
+    if lhs.is_empty() { return .None }
+    let name = ""
+    let params = ""
+    let n: u64 = 0
+    for part in lhs.split("(") {
+        if n == 0 { name = part.trim().clone() } else { params = part.clone() }
+        n += 1
+    }
+    if name.is_empty() || name.contains(" ") || name.contains("+") || name.contains("=") || name.contains("[") { return .None }
+    if n == 1 { return .Some((name, .None)) }
+    if !params.ends_with(")") { return .None }
+    let count: u64 = 0
+    for _ in params.split(",") { count += 1 }
+    .Some((name, .Some(count)))
+}
+
+fn taken_of(r: Option<quire.service.rename.Taken>) -> Option<quire.service.rename.Taken> {
+    match r {
+        .Some(t) => .Some(match t {
+            .Defined(id) => quire.service.rename.Taken.Defined(id.clone()),
+            .Local(id) => quire.service.rename.Taken.Local(id.clone()),
+        }),
+        .None => .None,
+    }
+}
+
+/// Region `region_id` of `d` now calls `to` what it called `from`: the offer to change what
+/// still says `from`, if something does.
+pub fn offer_after(d: quire.doc.Document, region_id: str, from: str, to: str) -> Option<RenameOffer> {
+    if from.is_empty() || to.is_empty() || from == to { return .None }
+    let found = try quire.service.rename.rename(d, region_id, from, to)
+    if found is .Ok(r) && r.uses > 0 {
+        return .Some(RenameOffer {
+            region_id: region_id.clone(), from: from.clone(), to: to.clone(), uses: r.uses
+            taken: taken_of(r.taken.clone()), asking: false, error: "", found: true
+        })
+    }
+    .None
+}
+
+/// The name as typed so far, in the field the menu opens: what it changes, or why it can't be.
+pub fn type_name(d: quire.doc.Document, mut o: RenameOffer, to: str, lang: quire.i18n.Lang) {
+    let name = to.trim().clone()
+    o.to = name.clone()
+    o.found = false
+    o.error = ""
+    o.taken = .None
+    if name.is_empty() { return }
+    // the count is there from the start, for the name it still has
+    let same = name == o.from
+    let asked = if same { "${name}_" } else { name.clone() }
+    let found = try quire.service.rename.rename(d, o.region_id.clone(), o.from.clone(), asked)
+    match found {
+        .Ok(r) => {
+            o.found = true
+            o.uses = r.uses
+            o.taken = if same { .None } else { taken_of(r.taken.clone()) }
+        }
+        .Err(_) => { o.error = quire.i18n.tv(lang, "rename.invalid", [quire.i18n.Arg.of_str("name", name)].to_vec()) }
+    }
+}
+
+/// "Rename Variable…": the field, with the name it has.
+pub fn ask_rename(d: quire.doc.Document, region_id: str, from: str, lang: quire.i18n.Lang) -> RenameOffer {
+    let o = RenameOffer { region_id: region_id.clone(), from: from.clone(), to: from.clone(), uses: 0, taken: .None, asking: true, error: "", found: false }
+    type_name(d, mut o, from, lang)
+    o
+}
+
+/// Whether the offer can be taken as it stands.
+pub fn can_rename(o: RenameOffer) -> bool {
+    o.found && o.taken.is_none() && o.error.is_empty() && !o.to.is_empty() && o.to != o.from
+}
+
+/// The document with the change made, or `.None` when it can't be.
+pub fn accept_rename(d: quire.doc.Document, o: RenameOffer) -> Option<quire.doc.Document> {
+    if !can_rename(o.clone()) { return .None }
+    let found = try quire.service.rename.rename(d, o.region_id.clone(), o.from.clone(), o.to.clone())
+    if found is .Ok(r) && r.taken.is_none() { return .Some(quire.service.rename.apply(d.clone(), r.clone())) }
+    .None
+}
+
+/// What the offer says.
+pub fn offer_text(lang: quire.i18n.Lang, o: RenameOffer) -> str {
+    if !o.error.is_empty() { return o.error.clone() }
+    let names = [quire.i18n.Arg.of_str("name", o.to.clone()), quire.i18n.Arg.of_str("old", o.from.clone())].to_vec()
+    if o.taken is .Some(t) {
+        let defined = t is .Defined(_)
+        let key = if defined && o.asking { "rename.defined" } else if defined { "rename.taken" } else { "rename.takenLocal" }
+        return quire.i18n.tv(lang, key, names)
+    }
+    let args = [quire.i18n.Arg.of_str("from", o.from.clone()), quire.i18n.Arg.of_str("to", o.to.clone())].to_vec()
+    quire.i18n.plural(lang, "rename.offer", o.uses.to_i64(), args)
+}
+
+/// Keys while the offer is up: Tab takes it, Escape drops it, any other key goes on (the offer
+/// closes and the key does its job). In the name field, Enter takes it.
+pub fn rename_key(o: RenameOffer, key: CompletionKey) -> RenameOutcome {
+    match key {
+        .Tab => if !o.asking && can_rename(o) { .Accept } else { .WentOn },
+        .Enter => if o.asking && o.to != o.from { .Accept } else if o.asking { .Dismiss } else { .WentOn },
+        .Escape => .Dismiss,
+        .Up | .Down => .WentOn,
+    }
+}
+
+/// Beside its region, so the lines below (which are what changes) stay in view; under it when
+/// the page ends (`right_limit`) or something else stands there. Returns the offer's corner and
+/// whether it is beside (then `y` is the middle of the region, and the offer is centred on it).
+pub fn place_rename(line_box: RenameRect, others: Vec<RenameRect>, right_limit: f32, zoom: f32) -> (f32, f32, bool) {
+    let from = line_box.x + line_box.w
+    let to = from + 12.0 * zoom + 330.0
+    let free = true
+    for q in others {
+        let beside = q.y < line_box.y + line_box.h && q.y + q.h > line_box.y
+        if beside && q.x < to && q.x + q.w > from { free = false }
+    }
+    if to <= right_limit && free { (from + 12.0 * zoom, line_box.y + line_box.h / 2.0, true) } else { (line_box.x, line_box.y + line_box.h + 4.0 * zoom, false) }
+}
+
+fn rename_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, keycap: str, enabled: bool, dark: bool, move msg: Msg) {
+    let p = quire.app.palette(dark)
+    let text_w = v.measure_text(label.clone(), ui.Font.sized(12.0, 0))
+    let cap_w = if keycap.is_empty() { 0.0 } else { v.measure_text(keycap.clone(), ui.Font.sized(11.0, 0)) + 10.0 }
+    let w = 14.0 + text_w + (if keycap.is_empty() { 0.0 } else { 6.0 + cap_w })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(23.0) }) { mut v =>
+        let back = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if enabled { p.hover } else { ui.Color.clear() }), pressed_bg: .Some(ui.Color.clear()), radius: 5.0, overlay: true })
+        v.button_box("b", "", .Fill, .Fill, back, msg)
+        v.row("c", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { left: 7.0, top: 0.0, right: 7.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.decorative()
+            let ink = if enabled { p.ink } else { quire.app.rgb(if dark { 0x87888c } else { 0x818489 }) }
+            line(mut v, "t", label, ui.Font.sized(12.0, 0), ink, 20.0)
+            if !keycap.is_empty() {
+                let cap = v.style(ui.Style { border: .Some(p.border), border_w: 1.0, radius: 4.0 })
+                v.col("kbd", ui.Box { w: .Fixed(cap_w), h: .Fixed(17.0), style: cap, align: .Center, justify: .Center }) { mut v =>
+                    line(mut v, "k", keycap, ui.Font.sized(11.0, 0), ink, 15.0)
+                }
+            }
+        }
+    }
+}
+
+/// Draws the offer at `place_rename`'s answer, in a layer over the window.
+pub fn draw_rename<Msg>(mut v: ui.View<Msg>, key: str, o: RenameOffer, lang: quire.i18n.Lang, dark: bool, x: f32, y: f32, beside: bool, typed: |move str| -> Msg, move accept: Msg, move show: Msg) {
+    let p = quire.app.palette(dark)
+    let top = std.f32.max(0.0, if beside { y - 15.5 } else { y })
+    let warns = o.taken.is_some() || !o.error.is_empty()
+    let text = offer_text(lang, o.clone())
+    v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            let card = v.style(ui.Style {
+                bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 8.0
+                shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: if dark { 0.45 } else { 0.18 }, overlay: true, blocks_input: false
+            })
+            v.row("card", ui.Box { w: .Hug, h: .Fixed(31.0), gap: 4.0, align: .Center, style: card, pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 4.0, specified: true } }) { mut v =>
+                if o.asking {
+                    let name = v.style(ui.Style {
+                        color: .Some(p.ink), bg: .Some(p.field), border: .Some(quire.app.rgb(0x8a8d94)), border_w: 1.0, radius: 5.0
+                        pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 0.0 }, font: ui.Font.sized(13.0, ui.FACE_MONO), caret_ink: .Some(p.ink), overlay: true
+                    })
+                    v.field("name", quire.i18n.tv(lang, "rename.newName", [quire.i18n.Arg.of_str("name", o.from.clone())].to_vec()), o.to, ui.FieldSpec { style: name, w: .Fixed(108.0), h: .Fixed(22.0) }) { move t => typed(move t) }
+                }
+                if warns {
+                    line(mut v, "warn", text, ui.Font.sized(12.0, 0), p.ink, 20.0)
+                    if o.taken.is_some() { rename_button(mut v, "show", quire.i18n.t(lang, "rename.show"), "", true, dark, show) }
+                } else {
+                    let label = if o.asking {
+                        quire.i18n.plural(lang, "rename.button", o.uses.to_i64(), Vec.new())
+                    } else { text }
+                    let keycap = if o.asking { "↩" } else { quire.i18n.t(lang, "rename.key") }
+                    rename_button(mut v, "accept", label, keycap, can_rename(o.clone()), dark, accept)
+                }
+            }
+        }
+    }
+}

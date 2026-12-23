@@ -122,7 +122,13 @@ pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.
             }
         }
         if head { hcat(mut line, expr_box(s.text, e, units, size, INK), 0.0) }
-        if shows && mode != "formula" {
+        // a line that is a comparison says its verdict with the mark, not with a 1 or a 0
+        let compares = match e {
+            .Compare { .. } => true,
+            .Define { rhs, .. } => rhs is .Compare { .. },
+            _ => false,
+        }
+        if shows && mode != "formula" && !(compares && check is .Some(_)) {
             let eq: str = if symbolic { "→" } else { "=" }
             if head && mode == "substituted" && substituted is .Some(sub) && result.is_some() {
                 hcat(mut line, expr_box_text(s, "=", INK), size * 0.3)

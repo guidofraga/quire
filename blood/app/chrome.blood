@@ -133,9 +133,10 @@ fn shortcuts(s: State, mut v: ui.View<Msg>) {
         return
     }
     v.key(ui.KeyIn.Char { ch: 'f' }, cmd, .Panel(.FindOpen(false)))
-    v.key(ui.KeyIn.Char { ch: 'h' }, cmd, .Panel(.FindOpen(true)))
+    v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Panel(.FindOpen(true)))
+    v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, .Panel(.SearchNotes))
     // a field of the side panels keeps its plain keys
-    if s.panel.focus != "" { return }
+    if panel_typing(s) { return }
     if s.editing.is_some() {
         v.key(ui.KeyIn.Enter, none, .Enter)
         return

@@ -19,6 +19,8 @@ pub struct PanelState {
     /// Which match is current, from 0.
     found: u64 = 0
     match_case: bool = true
+    query: str = ""
+    hits: Vec<str> = []
     whole_word: bool = false
     /// The outline's tab: 0 headings, 1 figures, 2 checks.
     tab: u64 = 0
@@ -42,6 +44,7 @@ pub struct PanelState {
     Dialog(str)
     FindOpen(bool)
     FindClose
+    SearchNotes
     FindStep(bool)
     ReplaceOne
     ReplaceAll
@@ -214,6 +217,10 @@ pub fn put_field(mut s: State, field: str, typed: str) {
     let kind = parts[2].clone()
     let text: str = typed.trim().clone()
     let json = region_json(s, id)
+    if kind == "K" {
+        set_series_kind(mut s, id, path, text)
+        return
+    }
     if path.starts_with("options.") {
         let at = index_of(path["options.".len()..])
         let lines = option_lines(json)
@@ -241,6 +248,22 @@ pub fn put_field(mut s: State, field: str, typed: str) {
         .Some(json_str(text))
     }
     store_json(mut s, id, put_at(json, path, val))
+}
+
+/// A 3D series turned into another kind starts from an example, keeping its label.
+fn set_series_kind(mut s: State, id: str, path: str, kind: str) {
+    let json = region_json(s, id)
+    let label = member_str(value_at(json, path), "label")
+    let body = if kind == "curve" {
+        "{\"parametric\":[\"cos(t)\",\"sin(t)\",\"t\"],\"range\":\"0..4*π\"}"
+    } else if kind == "parametric" {
+        "{\"parametric\":[\"cos(u)*cos(v)\",\"sin(u)*cos(v)\",\"sin(v)\"],\"urange\":\"0..2*π\",\"vrange\":\"-π/2..π/2\"}"
+    } else {
+        "{\"surface\":\"sin(x)*cos(y)\",\"xrange\":\"-π..π\",\"yrange\":\"-π..π\"}"
+    }
+    let next = std.json.Value.parse(body) ?? value_at(json, path)
+    if label != "" { next = with_member(next, "label", json_str(label)) }
+    store_json(mut s, id, put_at(json, path, .Some(next)))
 }
 
 /// A choice's options: from a table of the document, or a list written in the region.
@@ -307,6 +330,7 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
             s.panel.draft_field = field.clone()
             s.panel.draft = text.clone()
             find_typed(mut s, field, text)
+            if field == "side|query" { search_notes(mut s) }
         }
         .Commit(field) => {
             if s.panel.focus == field { s.panel.focus = "" }
@@ -340,6 +364,12 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
             s.panel.find_replace = replace
             s.panel.found = 0
             cmds.focus(find_query_id())
+        }
+        .SearchNotes => {
+            if s.panel.book != "" {
+                s.outline = true
+                cmds.focus(search_notes_id())
+            }
         }
         .FindClose => {
             s.panel.find_open = false
@@ -422,10 +452,15 @@ fn hint(s: State, mut v: ui.View<Msg>, key: str, text: str) {
     }
 }
 
+/// `.insp-subtitle` of a part that has its own rule above: a column, an axis.
 fn subtitle(s: State, mut v: ui.View<Msg>, key: str, text: str) {
     let k = control_ink(s.dark)
-    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 6.0 } }) { mut v =>
-        chrome_line(mut v, "t", text, 12.0, ui.FACE_SEMIBOLD, k.ink, 16.0)
+    let line = v.style(ui.Style { bg: .Some(k.border) })
+    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+        v.col("in", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 7.0, right: 0.0, bottom: 5.0 } }) { mut v =>
+            chrome_line(mut v, "t", text, 12.0, ui.FACE_SEMIBOLD, k.muted, 16.0)
+        }
     }
 }
 
@@ -595,23 +630,30 @@ fn button_line(s: State, mut v: ui.View<Msg>, key: str, label: str, move msg: Ms
     let style = v.style(ui.Style {
         color: .Some(k.ink), bg: .Some(ui.Color.from_rgb(if s.dark { 0xffffff } else { 0x000000 }, if s.dark { 0.07 } else { 0.05 }))
         hover_bg: .Some(k.hover), border: .Some(k.border), border_w: 1.0, radius: 6.0
-        pad: ui.Insets.xy(10.0, 0.0), font: ui.Font.sized(12.5, 0)
+        pad: ui.Insets.xy(16.0, 5.0), font: ui.Font.sized(12.5, 0)
     })
-    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 5.0, right: 0.0, bottom: 8.0 } }) { mut v =>
         v.button_box("b", label, .Hug, .Fixed(28.0), style, move msg)
     }
+}
+
+fn is_flat_plot(s: State, id: str) -> bool {
+    for item in s.items {
+        if item.id == id { return item.kind == "plot2d" }
+    }
+    false
 }
 
 fn series_title(s: State, mut v: ui.View<Msg>, id: str, i: u64, title: str) {
     let k = control_ink(s.dark)
     let line = v.style(ui.Style { bg: .Some(k.border) })
     v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
-    v.row("title", ui.Box { h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
-        if s.selected == id && region_json(s, id).get_view("series") is .Some(_) && region_json(s, id).get_view("z").is_none() {
+    v.row("title", ui.Box { h: .Fixed(29.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        if is_flat_plot(s, id) {
             let dash = v.style(ui.Style { bg: .Some(series_colour(s, id, i)), radius: 1.5 })
             v.rect("dash", ui.Box { w: .Fixed(12.0), h: .Fixed(3.0), style: dash })
         }
-        chrome_line(mut v, "t", title, 12.0, ui.FACE_SEMIBOLD, k.ink, 16.0)
+        chrome_line(mut v, "t", title, 12.0, ui.FACE_SEMIBOLD, k.muted, 16.0)
         v.space()
         link_button(mut v, "x", "✕", 12.0, 0, k.muted, 18.0, .Panel(.RemoveSeries { id: id.clone(), at: i }))
     }
@@ -645,17 +687,8 @@ fn swatch_box(s: State, mut v: ui.View<Msg>, id: str, i: u64) {
     let k = control_ink(s.dark)
     let box = v.style(ui.Style { bg: .Some(k.field), border: .Some(k.border), border_w: 1.0, radius: 5.0 })
     let fill = v.style(ui.Style { bg: .Some(series_colour(s, id, i)) })
-    v.col("box", ui.Box { h: .Fixed(24.0), style: box, pad: ui.Insets.xy(5.0, 4.0) }) { mut v =>
+    v.col("box", ui.Box { h: .Fixed(26.0), style: box, pad: ui.Insets.xy(5.0, 4.0) }) { mut v =>
         v.rect("fill", ui.Box { h: .Fill, style: fill })
-    }
-}
-
-fn axis_title(s: State, mut v: ui.View<Msg>, text: str) {
-    let k = control_ink(s.dark)
-    let line = v.style(ui.Style { bg: .Some(k.border) })
-    v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
-    v.col("h", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 6.0 } }) { mut v =>
-        chrome_line(mut v, "t", text, 12.0, ui.FACE_SEMIBOLD, k.muted, 16.0)
     }
 }
 
@@ -686,7 +719,7 @@ fn plot_fields(s: State, mut v: ui.View<Msg>, id: str) {
     for a in 0..2u64 {
         let axis = if a == 0 { "x" } else { "y" }
         v.col_at("axis", a, ui.Box { h: .Hug }) { mut v =>
-            axis_title(s, mut v, tr(s, if a == 0 { "plot.horizontalAxis" } else { "plot.verticalAxis" }))
+            subtitle(s, mut v, "h", tr(s, if a == 0 { "plot.horizontalAxis" } else { "plot.verticalAxis" }))
             pair(mut v, "tu") { mut v =>
                 input(s, mut v, "title", tr(s, "plot.title"), id, "axes.$axis.label", "s", tr(s, "plot.automatic"), false)
                 input(s, mut v, "unit", tr(s, "plot.unit"), id, "axes.$axis.unit", "s", tr(s, "plot.automatic"), true)
@@ -742,6 +775,10 @@ fn plot3_fields(s: State, mut v: ui.View<Msg>, id: str) {
             let parametric = !value_at(json, "$p.parametric").is_null()
             let curve = parametric && value_at(json, "$p.urange").is_null()
             series_title(s, mut v, id, i, tr_int(s, "plot3d.series", "n", i + 1))
+            let values: Vec<str> = ["surface", "curve", "parametric"]
+            let labels: Vec<str> = [tr(s, "plot3d.kindSurface"), tr(s, "plot3d.kindCurve"), tr(s, "plot3d.kindParametric")]
+            choose(s, mut v, "kind", tr(s, "plot3d.kind"), "$id|$p|K",
+                if !parametric { "surface" } else if curve { "curve" } else { "parametric" }, values, labels)
             if parametric {
                 let names: Vec<str> = ["x", "y", "z"]
                 for a in 0..names.len() {
@@ -768,6 +805,14 @@ fn plot3_fields(s: State, mut v: ui.View<Msg>, id: str) {
         }
     }
     button_line(s, mut v, "add", tr(s, "plot3d.addSeries"), .Panel(.AddSeries(id.clone())))
+    v.row("units", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+        let axes: Vec<str> = ["x", "y", "z"]
+        for a in 0..3u64 {
+            v.col_at("u", a, ui.Box { h: .Hug }) { mut v =>
+                input(s, mut v, "in", tr_with(s, "plot3d.axisUnit", "axis", axes[a]), id, "axes.${axes[a]}.unit", "s", tr(s, "plot3d.auto"), true)
+            }
+        }
+    }
 }
 
 fn kind_fields(s: State, mut v: ui.View<Msg>, id: str, kind: str, shows: bool) {
@@ -849,7 +894,6 @@ fn stat(s: State, mut v: ui.View<Msg>, key: str, label: str, value: str, bad: bo
 }
 
 fn document_summary(s: State, mut v: ui.View<Msg>) {
-    let k = control_ink(s.dark)
     section(mut v, "doc", tr(s, "status.document"), s.dark) { mut v =>
         if s.checks > 0 {
             let value = if s.failing > 0 {

@@ -593,6 +593,7 @@ static void read_cmdline(LinuxShell *s) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--headless-render") == 0 && i + 1 < argc) {
             const char *arg = argv[++i];
+            s->no_script = true; // a picture shows the window as it opens: no scripted keys
             int wn = snprintf(s->png_buf, sizeof(s->png_buf), "%s", arg);
             if (wn > 0 && (size_t)wn < sizeof(s->png_buf) && n < sizeof(buf) - 1u) {
                 s->png_path = s->png_buf;

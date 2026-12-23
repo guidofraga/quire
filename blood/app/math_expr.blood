@@ -240,7 +240,7 @@ fn walk(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
                 if lhs is .Ident(n) && n == names.marked {
                     let x: f32 = 1.0
                     while x + 1.0 <= out.w {
-                        line(mut out, x, 3.5, x + 1.2, 3.5, 1.0)
+                        out.segs.push(Seg { x0: x, y0: 3.5, cx: 0.0, cy: 0.0, x1: x + 1.2, y1: 3.5, width: 1.0, curve: false, mark: true })
                         x += 3.0
                     }
                 }
@@ -406,6 +406,7 @@ fn call(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) ->
         add(mut under, upright("→", small))
         add(mut under, walk(args[2], small, names, d))
         let out = limits(upright("lim", env), Mbox {}, under, env)
+        add(mut out, space(0.167, env))
         add(mut out, operand(args[0], 6, env, names, d))
         return out
     }

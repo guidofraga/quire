@@ -19,9 +19,9 @@ struct SideInk {
 
 fn side_ink(dark: bool) -> SideInk {
     if dark {
-        SideInk { bg: rgb(0x232427), border: rgb(0x34353a), tint: ui.Color.from_rgb(0xffffff, 0.06), current: ui.Color.from_rgb(0xffffff, 0.1) }
+        SideInk { bg: rgb(0x232427), border: rgb(0x34353a), tint: rgb(0x303134), current: rgb(0x393a3e) }
     } else {
-        SideInk { bg: rgb(0xf7f7f5), border: rgb(0xe4e4e1), tint: ui.Color.from_rgb(0x000000, 0.043), current: ui.Color.from_rgb(0x000000, 0.075) }
+        SideInk { bg: rgb(0xf7f7f5), border: rgb(0xe4e4e1), tint: rgb(0xececea), current: rgb(0xe4e4e2) }
     }
 }
 
@@ -37,6 +37,65 @@ fn flatten(nodes: Vec<quire.service.notebook.Node>, depth: u64, mut out: Vec<Boo
     }
 }
 
+fn search_notes(mut s: State) needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    let listed = try quire.service.notebook.search(s.panel.book, s.panel.query, 50)
+    match listed {
+        .Ok(list) => {
+            for h in list { found.push(h.rel.clone()) }
+        }
+        .Err(e) => s.message = e.message.clone()
+    }
+    s.panel.hits = found.clone()
+}
+
+/// Whether a field of the side panels still has the keyboard: one that left the window without
+/// losing focus first no longer does.
+pub fn panel_typing(s: State) -> bool {
+    let f = s.panel.focus
+    if f == "" { return false }
+    if f.starts_with("find|") { return s.panel.find_open }
+    if f == "side|query" { return s.outline && s.panel.book != "" }
+    if f.starts_with("nb|") { return s.outline && s.panel.book == "" }
+    s.inspector && (f.starts_with("|") || f.starts_with("${s.selected}|"))
+}
+
+fn search_notes_id() -> ui.Id {
+    ui.key("app").child("root").child("sidebar").child("in").child("search").child("box").child("c").child("q")
+}
+
+fn search_box(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let ground = v.style(ui.Style { bg: .Some(side_ink(s.dark).tint), radius: 7.0 })
+    v.row("search", ui.Box { h: .Fixed(34.0), pad: ui.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+        v.stack("box", ui.Box { h: .Fixed(28.0) }) { mut v =>
+            v.rect("bg", ui.Box { h: .Fill, style: ground })
+            v.row("c", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                icon(mut v, "icon", "find", 13.0, k.muted)
+                search_field(s, mut v)
+                chrome_line(mut v, "keys", "⇧Ctrl+F", 11.0, 0, k.muted, 15.0)
+            }
+        }
+    }
+}
+
+fn search_field(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let value: str = s.panel.query.clone()
+    let style = v.style(ui.Style {
+        color: .Some(if value == "" { k.muted } else { k.ink }), bg: .Some(ui.Color.clear()), border_w: 0.0
+        pad: ui.Insets.zero(), font: ui.Font.sized(13.0, 0), caret_ink: .Some(k.ink)
+    })
+    v.field("q", tr(s, "sidebar.searchNotes"), value, ui.FieldSpec { style, h: .Fixed(20.0) }) { move t => Msg.Panel(.Draft { field: "side|query", text: move t }) }
+    v.on_input { move e =>
+        match e.kind {
+            .Focus => ui.Reply.Send(Msg.Panel(.Focus("side|query")))
+            .Blur => ui.Reply.Send(Msg.Panel(.Commit("side|query")))
+            _ => ui.Reply.Pass
+        }
+    }
+}
+
 /// Shows the notebook folder at `path` in the sidebar.
 pub fn open_book(mut s: State, path: str) needs { std.sys.Fs } {
     let listed = try quire.service.notebook.list(path)
@@ -47,6 +106,7 @@ pub fn open_book(mut s: State, path: str) needs { std.sys.Fs } {
             s.panel.book = path.clone()
             s.panel.book_name = book.name.clone()
             s.panel.notes = rows.clone()
+            s.outline = true
         }
         .Err(e) => s.message = e.message.clone()
     }
@@ -82,7 +142,7 @@ fn open_note(mut s: State, rel: str) needs { std.sys.Fs } {
         if !s.write_to(path) { return }
     }
     if s.dirty {
-        s.message = "Save this document first, or its changes would be lost"
+        s.message = tr(s, "app.discardMessage")
         return
     }
     let _ = s.read_from(note_file(s, rel))
@@ -92,9 +152,9 @@ fn new_in_book(mut s: State, section: bool) needs { std.sys.Fs } {
     if s.panel.book == "" { return }
     let root = s.panel.book.clone()
     let made: Result<str, quire.service.notebook.BookError> = if section {
-        try quire.service.notebook.create_section(root, "", "New section", .None)
+        try quire.service.notebook.create_section(root, "", tr(s, "sidebar.newSectionLower"), .None)
     } else {
-        try quire.service.notebook.create_note(root, "", "Untitled", "quire", .None)
+        try quire.service.notebook.create_note(root, "", tr(s, "app.untitled"), "quire", .None)
     }
     match made {
         .Ok(rel) => {
@@ -154,6 +214,20 @@ fn current_note(s: State, rel: str) -> bool {
     s.path == path || s.path == "$path.quire" || s.path == "$path.quirez"
 }
 
+fn section_dot(mut v: ui.View<Msg>) {
+    let dot = v.style(ui.Style { bg: .Some(rgb(0xb4b6bd)), radius: 3.0 })
+    v.col("dot", ui.Box { w: .Fixed(11.0), h: .Fixed(9.0) }) { mut v =>
+        v.rect("in", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: dot })
+    }
+}
+
+fn note_icon(s: State, mut v: ui.View<Msg>, current: bool) {
+    let k = control_ink(s.dark)
+    v.col("icon", ui.Box { w: .Fixed(16.0), h: .Hug, pad: ui.Insets { left: 1.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        icon(mut v, "in", "doc", 14.0, if current { k.ink } else { k.muted })
+    }
+}
+
 fn tree(s: State, mut v: ui.View<Msg>) {
     let k = control_ink(s.dark)
     let blue = v.style(ui.Style { bg: .Some(accent()), radius: 5.0, pad: ui.Insets.all(4.0) })
@@ -165,10 +239,14 @@ fn tree(s: State, mut v: ui.View<Msg>) {
         v.space()
         chevron(mut v, "chevron", k.muted)
     }
-    v.scroll("scroll", ui.Box { h: .Fill, pad: ui.Insets { left: 6.0, top: 6.0, right: 6.0, bottom: 12.0 } }) { mut v =>
+    search_box(s, mut v)
+    let searching = s.panel.query.trim() != ""
+    v.scroll("scroll", ui.Box { h: .Fill, pad: ui.Insets { left: 6.0, top: 10.0, right: 6.0, bottom: 12.0 } }) { mut v =>
         for i in 0..s.panel.notes.len() {
             let rel = s.panel.notes[i].rel.clone()
-            if is_hidden(s, rel) { continue }
+            if searching {
+                if !s.panel.hits.contains(rel.clone()) { continue }
+            } else if is_hidden(s, rel) { continue }
             let section = s.panel.notes[i].section
             let depth = s.panel.notes[i].depth.to_u32().to_f32()
             let current = !section && current_note(s, rel)
@@ -179,12 +257,10 @@ fn tree(s: State, mut v: ui.View<Msg>) {
                     if section {
                         let open = !s.panel.closed.contains(rel.clone())
                         icon(mut v, "chevron", if open { "chevronDown" } else { "chevronRight" }, 16.0, k.muted)
-                        let dot = v.style(ui.Style { bg: .Some(rgb(0xb4b6bd)), radius: 3.0 })
-                        v.rect("dot", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: dot })
-                        v.spacer("gap", .Fixed(3.0), .Fixed(1.0))
+                        v.spacer("lead", .Fixed(0.0), .Fixed(1.0))
+                        section_dot(mut v)
                     } else {
-                        icon(mut v, "icon", "doc", 14.0, if current { k.ink } else { k.muted })
-                        v.spacer("gap", .Fixed(1.0), .Fixed(1.0))
+                        note_icon(s, mut v, current)
                     }
                     let face = if section { ui.FACE_SEMIBOLD } else if current { ui.FACE_MEDIUM } else { 0u8 }
                     chrome_line(mut v, "name", s.panel.notes[i].name, 13.0, face, k.ink, 18.0)
@@ -196,8 +272,7 @@ fn tree(s: State, mut v: ui.View<Msg>) {
     v.row("foot", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         v.row("new", ui.Box { w: .Fill, h: .Hug }) { mut v =>
             side_row(s, mut v, "note", 28.0, false, 8.0, .Panel(.NewNote)) { mut v =>
-                icon(mut v, "plus", "plus", 12.0, k.muted)
-                v.spacer("gap", .Fixed(1.0), .Fixed(1.0))
+                icon(mut v, "plus", "plus", 14.0, k.muted)
                 chrome_line(mut v, "t", tr(s, "sidebar.newNoteLower"), 13.0, 0, k.muted, 18.0)
             }
         }
@@ -249,10 +324,11 @@ fn figures(s: State) -> Vec<Entry> {
         let .Some(r) = find_region(s.doc, item.id) else { continue }
         let .Some(_) = r.json.get_view("caption") else { continue }
         if is_table { table += 1 } else { figure += 1 }
-        let what = tr(s, if is_table { "inspector.kind.table" } else { "outline.figure" })
         let n = if is_table { table } else { figure }
         let text = localized(value_at(r.json, "caption.text"), lang_tag(s))
-        out.push(Entry { id: item.id.clone(), level: 1, number: "", label: "${if is_table { what } else { "Figure" }} $n – $text", checked: false, failed: false })
+        let pattern = value_at(s.doc.json, if is_table { "styles.numbering.tables" } else { "styles.numbering.figures" }).as_str() ?? (if is_table { "Table {n} –" } else { "Figure {n} –" })
+        let prefix = pattern.replace("{n}", "$n")
+        out.push(Entry { id: item.id.clone(), level: 1, number: "", label: "$prefix $text", checked: false, failed: false })
     }
     out
 }
@@ -352,7 +428,7 @@ fn open_foot(s: State, mut v: ui.View<Msg>) {
         foot_button(s, mut v, "new", tr(s, "outline.newNotebook"), .Panel(.Dialog("notebook")))
         if s.panel.open == field {
             let value = if s.panel.draft_field == field { s.panel.draft.clone() } else { "" }
-            text_input(mut v, "path", tr(s, "outline.openNotebook"), value, "/path/to/folder", false, s.dark,
+            text_input(mut v, "path", tr(s, "outline.openNotebook"), value, "", false, s.dark,
                 { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) },
                 .Panel(.Focus(field.clone())), .Panel(.Commit(field.clone())))
         } else {
@@ -433,23 +509,100 @@ pub fn replaced(text: str, query: str, with: str, match_case: bool, whole: bool)
         out.push(with)
         from = at + query.len()
     }
-    out.push(text[from..])
+    out.push(text[from..].clone())
     out
 }
 
-/// The strings of a region that are searched: its expression or text, or its cells.
-fn region_texts(json: std.json.Value) -> Vec<str> {
-    let out: Vec<str> = []
-    for key in ["expr", "text", "note"] {
-        let t = member_str(json, key)
-        if t != "" { out.push(t) }
+fn member_at(json: std.json.Value, path: str) -> str {
+    value_at(json, path).as_str() ?? ""
+}
+
+fn add_localized(json: std.json.Value, path: str, mut out: Vec<str>) {
+    let v = value_at(json, path)
+    if v.as_str() is .Some(_) {
+        out.push(path.clone())
+    } else if v.is_object() {
+        for lang in ["en", "pt-BR", "es"] {
+            if member_str(v, lang) != "" { out.push("$path.$lang") }
+        }
     }
-    for row in table_rows(json) {
-        for cell in row {
-            if cell != "" { out.push(cell.clone()) }
+}
+
+/// Where the searched strings of a region are.
+fn text_paths(json: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for key in ["expr", "note", "find"] { add_localized(json, key, mut out) }
+    add_localized(json, "title", mut out)
+    add_localized(json, "caption.text", mut out)
+    add_localized(json, "text", mut out)
+    for key in ["guesses", "given"] {
+        if json.get_view(key) is .Some(list) {
+            for i in 0..list.len() { out.push("$key.$i") }
+        }
+    }
+    let rows = table_rows(json)
+    for i in 0..rows.len() {
+        for c in 0..rows[i].len() {
+            let cell = "rows.$i.$c"
+            out.push(if value_at(json, cell).is_object() { "$cell.v" } else { cell.clone() })
         }
     }
     out
+}
+
+/// Djot source in pieces: the even ones are read, the odd ones are `{…}` attribute blocks.
+fn djot_pieces(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == 123u8 {
+            let end = i + 1
+            while end < text.len() && text.byte(end) != 125u8 && text.byte(end) != 10u8 { end += 1 }
+            if end < text.len() && text.byte(end) == 125u8 {
+                out.push(text[from..i].clone())
+                out.push(text[i..end + 1].clone())
+                from = end + 1
+                i = end + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(text[from..].clone())
+    out
+}
+
+/// Text put into djot source, escaped so that it reads as typed.
+fn escape_djot(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let special = c == 92u8 || c == 42u8 || c == 95u8 || c == 91u8 || c == 93u8 || c == 123u8 || c == 125u8 || c == 96u8
+            || c == 126u8 || c == 94u8 || c == 36u8 || c == 60u8 || c == 62u8 || c == 35u8 || c == 124u8 || c == 34u8
+        if special {
+            out.push(text[from..i].clone())
+            out.push("\\")
+            from = i
+        }
+    }
+    out.push(text[from..].clone())
+    out
+}
+
+/// What a reader sees of a djot paragraph: no attribute blocks, no escapes.
+fn djot_plain(text: str) -> str {
+    let out = ""
+    let pieces = djot_pieces(text)
+    for i in 0..pieces.len() {
+        if i % 2 == 0 { out.push(pieces[i]) }
+    }
+    out.replace("\\", "")
+}
+
+fn is_text_path(json: std.json.Value, path: str) -> bool {
+    member_str(json, "kind") == "text" && (path == "text" || path.starts_with("text."))
 }
 
 struct Hits {
@@ -464,7 +617,13 @@ fn hits(s: State) -> Hits {
         for item in s.items {
             let .Some(r) = find_region(s.doc, item.id) else { continue }
             let here: u64 = 0
-            for t in region_texts(r.json) { here += occurrences(t, s.panel.find, s.panel.match_case, s.panel.whole_word).len() }
+            for path in text_paths(r.json) {
+                let t = member_at(r.json, path)
+                let seen = if is_text_path(r.json, path) { djot_plain(t) } else { t }
+                here += occurrences(seen, s.panel.find, s.panel.match_case, s.panel.whole_word).len()
+            }
+            // a result shown on the page is found, though never replaced
+            if item.show { here += occurrences(item.shown, s.panel.find, s.panel.match_case, s.panel.whole_word).len() }
             if here > 0 {
                 ids.push(item.id.clone())
                 count += here
@@ -482,7 +641,9 @@ fn current_hit(s: State, h: Hits) -> Option<u64> {
 }
 
 fn find_typed(mut s: State, field: str, text: str) {
-    if field == "find|query" {
+    if field == "side|query" {
+        s.panel.query = text.clone()
+    } else if field == "find|query" {
         s.panel.find = text.clone()
     } else if field == "find|with" {
         s.panel.with = text.clone()
@@ -508,25 +669,27 @@ fn replace_in_region(mut s: State, id: str) -> u64 {
     let whole = s.panel.whole_word
     let n: u64 = 0
     let json = r.json.clone()
-    for key in ["expr", "text", "note"] {
-        let t = member_str(json, key)
-        let found = occurrences(t, q, mc, whole).len()
-        if found > 0 {
-            json = with_member(json, key, json_str(replaced(t, q, with, mc, whole)))
-            n += found
+    for path in text_paths(r.json) {
+        let t = member_at(json, path)
+        let next = ""
+        let here: u64 = 0
+        if is_text_path(r.json, path) {
+            let pieces = djot_pieces(t)
+            for i in 0..pieces.len() {
+                if i % 2 == 0 {
+                    here += occurrences(pieces[i], q, mc, whole).len()
+                    next.push(replaced(pieces[i], q, escape_djot(with), mc, whole))
+                } else {
+                    next.push(pieces[i])
+                }
+            }
+        } else {
+            here = occurrences(t, q, mc, whole).len()
+            next = replaced(t, q, with, mc, whole)
         }
-    }
-    let rows = table_rows(json)
-    for i in 0..rows.len() {
-        for c in 0..rows[i].len() {
-            let found = occurrences(rows[i][c], q, mc, whole).len()
-            if found == 0 { continue }
-            let next = json_str(replaced(rows[i][c], q, with, mc, whole))
-            let old = value_at(json, "rows.$i.$c")
-            let cell = if old.is_object() { with_member(old, "v", next) } else { next }
-            json = put_at(json, "rows.$i.$c", .Some(cell))
-            n += found
-        }
+        if here == 0 { continue }
+        json = put_at(json, path, .Some(json_str(next)))
+        n += here
     }
     r.json = json.clone()
     let _ = replace_in(mut s.doc.regions, r)
@@ -681,7 +844,9 @@ pub fn open_folder(mut s: State, path: str) -> bool needs { std.sys.Fs } {
 
 /// The `--show` states of the side panels.
 pub fn show_panel(mut s: State, name: str) {
-    if name == "sidebar-outline" || name == "sidebar-notebook" { s.outline = true }
+    if name.starts_with("sidebar-") { s.outline = true }
+    if name == "sidebar-figures" { s.panel.tab = 1 }
+    if name == "sidebar-checks" { s.panel.tab = 2 }
     if name == "find-bar" || name == "find-replace" {
         s.panel.find_open = true
         s.panel.find_replace = name == "find-replace"

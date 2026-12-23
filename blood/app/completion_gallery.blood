@@ -1,0 +1,81 @@
+/// The completion lists over the footing template, placed as in the original's pictures, to
+/// compare with them: `blood run quire.app.completion_gallery.main -- --headless-render
+/// out.png --frames 4`; also `.values`, `.show`, `.symbols`.
+namespace quire.app.completion_gallery
+
+@derive(Copy, Eq) struct GalleryMsg { n: u64 = 0u64 }
+
+fn footing(result: bool) -> quire.doc.Document {
+    for t in quire.service.templates() {
+        if t.id == "builtin:footing" {
+            let line = "\"expr\": \"D.f:=1.0 m\""
+            let shown = t.json.replace(line.clone(), "$line, \"show\": \"result\"")
+            let text = if result { shown } else { t.json.clone() }
+            return quire.doc.Document.from_json(text) catch { quire.doc.DocError { .. } => quire.service.new_document() }
+        }
+    }
+    quire.service.new_document()
+}
+
+fn gallery_list(which: str) -> quire.app.completion.CompletionList {
+    let d = footing(which == "show")
+    let lang = quire.i18n.Lang.En
+    let kind: quire.app.completion.ListKind = .Names
+    let rows: Vec<quire.app.completion.CompletionRow> = Vec.new()
+    let soft = false
+    let x: f32 = 413.97
+    let y: f32 = 482.7
+    if which == "symbols" {
+        kind = .Symbols
+        rows = quire.app.completion.symbol_rows(lang, quire.mathedit.completions("sq", 8))
+        x = 422.53
+        y = 620.7
+    } else if which == "show" {
+        kind = .Units
+        soft = true
+        rows = quire.app.completion.show_rows(lang, quire.service.show_in.show_in(d, "pfabuk", ""))
+        x = 426.86
+        y = 526.7
+    } else if which == "values" {
+        let here = quire.service.complete.here_at(d, "pfabuk")
+        rows = quire.app.completion.name_rows(lang, quire.service.complete.complete("h", here))
+        x = 412.53
+        y = 542.7
+    } else {
+        let here = quire.service.complete.here_at(d, "pfabuk")
+        rows = quire.app.completion.name_rows(lang, quire.service.complete.complete_units("ma", here))
+        soft = true
+    }
+    quire.app.completion.CompletionList { kind, rows, index: 0, soft, touched: false, x, y, top: .None }
+}
+
+fn gallery_draw(which: str, mut v: ui.View<GalleryMsg>) {
+    let paper = v.style(ui.Style { bg: .Some(quire.app.paper()) })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: paper }) { mut v =>
+        if which == "picker" {
+            let st = quire.app.completion.result_picker(footing(false))
+            quire.app.completion.draw_result_picker(mut v, "list", st, .En, false, 1280.0, 820.0, { move t => GalleryMsg {} }, { move t => GalleryMsg {} }, { i => GalleryMsg { n: i } }, GalleryMsg {})
+        } else if which == "rename" {
+            let shown = footing(false)
+            quire.service.rename.set_text(mut shown, "pfabuk", "/expr", "xD.f:=1.0 m")
+            if quire.app.completion.offer_after(shown, "pfabuk", "D.f", "xD.f") is .Some(o) {
+                quire.app.completion.draw_rename(mut v, "list", o, .En, false, 319.23, 740.7, false, { move t => GalleryMsg {} }, GalleryMsg {}, GalleryMsg {})
+            }
+        } else {
+            quire.app.completion.draw_completion(mut v, "list", gallery_list(which), .En, false, 1280.0, 820.0, { i => GalleryMsg { n: i } })
+        }
+    }
+}
+
+fn gallery_update(mut s: str, move m: GalleryMsg, move c: ui.Cmds<GalleryMsg>) -> ui.Cmds<GalleryMsg> { c }
+
+fn show_one(move which: str) -> u8 needs { ui.WindowHost } {
+    quire.app.math_view.run("completion gallery", 1280.0, 820.0, move which, { s, v => gallery_draw(s, mut v) }, { s, move m, move c => gallery_update(mut s, move m, move c) })
+}
+
+pub fn main() -> u8 needs { ui.WindowHost } { show_one("units") }
+pub fn show() -> u8 needs { ui.WindowHost } { show_one("show") }
+pub fn symbols() -> u8 needs { ui.WindowHost } { show_one("symbols") }
+pub fn values() -> u8 needs { ui.WindowHost } { show_one("values") }
+pub fn picker() -> u8 needs { ui.WindowHost } { show_one("picker") }
+pub fn rename() -> u8 needs { ui.WindowHost } { show_one("rename") }
