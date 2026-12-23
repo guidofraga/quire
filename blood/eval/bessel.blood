@@ -1,0 +1,204 @@
+/// Bessel functions of whole order, about 1e-15 accurate: J by Miller's backward recurrence, Y by
+/// Neumann's series, I by its power series, K by the trapezoid rule on its integral.
+namespace quire.eval.bessel
+
+const EULER_GAMMA: f64 = 0.5772156649015329
+/// J and Y are computed up to this |x|.
+const MAX_X: f64 = 1000000.0
+const MAX_ORDER: i64 = 100000
+
+fn too_large(name: str, n: i64, x: f64) -> quire.eval.EvalError {
+    quire.eval.builtins.bad("$name($n, ${quire.eval.builtins.num_text(x)}) is too large: results go up to about 1.8e308")
+}
+
+/// J₀(x)…J_m(x) for x > 0.
+fn j_all(x: f64, m: u64) -> Vec<f64> {
+    // for a tiny x the ratio 2k/x overflows; the first term of the series is exact
+    if x < 1.0e-10f64 {
+        let out: Vec<f64> = []
+        let term: f64 = 1.0
+        for k in 0..=m {
+            term = if k == 0 { 1.0 } else { term * (x / 2.0) / k.to_f64() }
+            out.push(term)
+        }
+        return out
+    }
+    let top = std.f64.max(m.to_f64(), x)
+    let start = (std.f64.to_u64(top + 40.0 + 4.0 * std.f64.sqrt(top)) + 1) / 2 * 2
+    let j: Vec<f64> = Vec.with_capacity(start + 1)
+    for _ in 0..=start { j.push(0.0) }
+    // J_{start+1} = 0, J_start = tiny, and down from there: J_{k-1} = 2k/x J_k - J_{k+1}
+    let above: f64 = 0.0
+    let here: f64 = 1.0e-300f64
+    j[start] = here
+    let k = start
+    while k >= 1 {
+        let next = 2.0 * k.to_f64() / x * here - above
+        above = here
+        here = next
+        j[k - 1] = next
+        // the values grow as the recurrence comes down: scale before they overflow
+        if std.f64.abs(next) > 1.0e250f64 {
+            for v in mut j { v *= 1.0e-250f64 }
+            above *= 1.0e-250f64
+            here *= 1.0e-250f64
+        }
+        k -= 1
+    }
+    // 1 = J₀ + 2(J₂ + J₄ + …)
+    let even: f64 = 0.0
+    let i: u64 = 2
+    while i <= start {
+        even += j[i]
+        i += 2
+    }
+    let norm = here + 2.0 * even
+    for v in mut j { v /= norm }
+    j
+}
+
+fn check(n: i64, x: f64, name: str) fails { quire.eval.EvalError } {
+    if !std.f64.is_finite(x) { fail quire.eval.builtins.bad("$name needs a finite x") }
+    if n > MAX_ORDER || n < -MAX_ORDER {
+        fail quire.eval.builtins.bad("$name: the order must be between -$MAX_ORDER and $MAX_ORDER, not $n")
+    }
+    if (name == "besselJ" || name == "besselY") && std.f64.abs(x) > MAX_X {
+        fail quire.eval.builtins.bad("$name handles |x| up to 1e6, not ${quire.eval.builtins.num_text(x)}")
+    }
+}
+
+fn magnitude(n: i64) -> u64 { if n < 0 { (-n).to_u64() } else { n.to_u64() } }
+
+/// `besselJ(n, x)`.
+pub fn bessel_j(n: i64, x: f64) -> f64 fails { quire.eval.EvalError } {
+    check(n, x, "besselJ")?
+    if x == 0.0 { return if n == 0 { 1.0 } else { 0.0 } }
+    let order = magnitude(n)
+    let j = j_all(std.f64.abs(x), order)
+    let v = j[order]
+    // J₋ₙ = (−1)ⁿ Jₙ and Jₙ(−x) = (−1)ⁿ Jₙ(x)
+    let flip = (n < 0) != (x < 0.0)
+    if order % 2 == 1 && flip { -v } else { v }
+}
+
+/// `besselY(n, x)`, for x > 0.
+pub fn bessel_y(n: i64, x: f64) -> f64 fails { quire.eval.EvalError } {
+    check(n, x, "besselY")?
+    if x <= 0.0 { fail quire.eval.builtins.bad("besselY is only defined for x > 0 (it is infinite at 0 and not real below)") }
+    let order = magnitude(n)
+    let j = j_all(x, 1)
+    let count = j.len()
+    let log = std.f64.ln(x / 2.0) + EULER_GAMMA
+    // Neumann: Y₀ = (2/π)(ln(x/2) + γ)J₀ + (4/π) Σ (−1)^(k+1) J₂ₖ / k, and Y₁ = −Y₀′
+    let s0: f64 = 0.0
+    let s1: f64 = 0.0
+    for k in 1..count / 2 {
+        let sign: f64 = if k % 2 == 1 { 1.0 } else { -1.0 }
+        let jeven = if 2 * k < count { j[2 * k] } else { 0.0 }
+        let below = if 2 * k - 1 < count { j[2 * k - 1] } else { 0.0 }
+        let over = if 2 * k + 1 < count { j[2 * k + 1] } else { 0.0 }
+        s0 += sign * jeven / k.to_f64()
+        s1 += sign * (below - over) / k.to_f64()
+    }
+    let j0 = j[0]
+    let j1 = j[1]
+    let y0 = 2.0 / std.f64.PI * log * j0 + 4.0 / std.f64.PI * s0
+    let y1 = -2.0 / std.f64.PI * j0 / x + 2.0 / std.f64.PI * log * j1 - 2.0 / std.f64.PI * s1
+    let prev = y0
+    let cur = if order == 0 { y0 } else { y1 }
+    for k in 1..order {
+        let next = 2.0 * k.to_f64() / x * cur - prev
+        prev = cur
+        cur = next
+        if !std.f64.is_finite(cur) { fail too_large("besselY", n, x) }
+    }
+    if !std.f64.is_finite(cur) { fail too_large("besselY", n, x) }
+    if n < 0 && order % 2 == 1 { -cur } else { cur }
+}
+
+/// ln(n!) for whole n, a sum of logs below 30 and Stirling's series beyond.
+fn ln_factorial(n: u64) -> f64 {
+    if n < 30 {
+        let sum: f64 = 0.0
+        for k in 2..=n { sum += std.f64.ln(k.to_f64()) }
+        return sum
+    }
+    let x = n.to_f64() + 1.0
+    let x3 = x * x * x
+    (x - 0.5) * std.f64.ln(x) - x + 0.5 * std.f64.ln(2.0 * std.f64.PI) + 1.0 / (12.0 * x) - 1.0 / (360.0 * x3)
+        + 1.0 / (1260.0 * (x3 * x * x))
+}
+
+/// `besselI(n, x)`.
+pub fn bessel_i(n: i64, x: f64) -> f64 fails { quire.eval.EvalError } {
+    check(n, x, "besselI")?
+    let order = magnitude(n)
+    if x == 0.0 { return if order == 0 { 1.0 } else { 0.0 } }
+    let ax = std.f64.abs(x)
+    // past this even I of the highest order allowed here overflows or takes too long to add up
+    if ax > MAX_X { fail too_large("besselI", n, x) }
+    // Σ (x/2)^(2k+n) / (k! (k+n)!)
+    let half = ax / 2.0
+    let ln_size = order.to_f64() * std.f64.ln(half) - ln_factorial(order)
+    // start with 1 for the first term and keep the size apart
+    let term: f64 = 1.0
+    let sum: f64 = 1.0
+    let k: f64 = 0.0
+    while true {
+        k += 1.0
+        let ratio = half * half / (k * (k + order.to_f64()))
+        term *= ratio
+        sum += term
+        if ratio < 1.0 && term <= 1.0e-17f64 * sum { break }
+        if sum > 1.0e250f64 {
+            term *= 1.0e-250f64
+            sum *= 1.0e-250f64
+            ln_size += 250.0 * 2.302585092994046
+            if ln_size > 1500.0 { break }
+        }
+    }
+    let ln_sum = ln_size + std.f64.ln(sum)
+    let total = if std.f64.abs(ln_size) < 700.0 && ln_sum < 709.0 { std.f64.exp(ln_size) * sum } else { std.f64.exp(ln_sum) }
+    if !std.f64.is_finite(total) { fail too_large("besselI", n, x) }
+    if x < 0.0 && order % 2 == 1 { -total } else { total }
+}
+
+/// Kₙ(x) for n = 0 or 1, scaled by eˣ, from the trapezoid rule on the integral.
+fn k_scaled(n: u64, x: f64) -> f64 {
+    // for tiny x the first terms of the series are exact
+    if x < 1.0e-10f64 { return if n == 0 { 0.6931471805599453 - std.f64.ln(x) - EULER_GAMMA } else { 1.0 / x } }
+    let h = 0.05 / std.f64.max(std.f64.sqrt(x), 1.0)
+    let sum: f64 = 0.5
+    let k: u64 = 1
+    while true {
+        let t = k.to_f64() * h
+        // cosh t − 1 as 2 sinh²(t/2): for a large x the steps are so small that cosh t is 1
+        let half = std.f64.sinh(0.5 * t)
+        let f = std.f64.exp(-2.0 * x * half * half) * std.f64.cosh(n.to_f64() * t)
+        sum += f
+        if f < 1.0e-18f64 * sum || t > 700.0 { break }
+        k += 1
+    }
+    sum * h
+}
+
+/// `besselK(n, x)`, for x > 0.
+pub fn bessel_k(n: i64, x: f64) -> f64 fails { quire.eval.EvalError } {
+    check(n, x, "besselK")?
+    if x <= 0.0 { fail quire.eval.builtins.bad("besselK is only defined for x > 0 (it is infinite at 0 and not real below)") }
+    let order = magnitude(n)
+    let scale = std.f64.exp(-x)
+    let prev = k_scaled(0, x)
+    let cur = k_scaled(1, x)
+    if order == 0 { cur = prev }
+    for k in 1..order {
+        let next = prev + 2.0 * k.to_f64() / x * cur
+        prev = cur
+        cur = next
+        if !std.f64.is_finite(cur) { fail too_large("besselK", n, x) }
+    }
+    // e^(−x) may underflow where K is still representable: multiply last
+    let v = cur * scale
+    if !std.f64.is_finite(v) { fail too_large("besselK", n, x) }
+    v
+}

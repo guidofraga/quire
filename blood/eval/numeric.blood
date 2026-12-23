@@ -1,0 +1,167 @@
+/// Plain floating-point linear algebra for the numeric tools. Works on SI magnitudes; the callers
+/// check and carry the units. Matrices are row-major. `.None` when singular or the wrong shape.
+namespace quire.eval.numeric
+
+/// The largest |x| of the items `from, from + step, ..` below `to` (NaN is ignored).
+priv fn largest(a: Vec<f64>, from: u64, step: u64, to: u64) -> f64 {
+    let s = 0.0
+    let i = from
+    while i < to {
+        let x = a[i].abs()
+        if x > s { s = x }
+        i += step
+    }
+    s
+}
+
+/// Columns rescaled to a largest entry of 1. Returns the factors (x = y / factor).
+priv fn scale_columns(mut a: Vec<f64>, cols: u64) -> Option<Vec<f64>> {
+    let factors: Vec<f64> = []
+    for j in 0..cols {
+        let s = largest(a, j, cols, a.len())
+        if s == 0.0 || !s.is_finite() { return .None }
+        let i = j
+        while i < a.len() {
+            a[i] /= s
+            i += cols
+        }
+        factors.push(s)
+    }
+    .Some(move factors)
+}
+
+priv fn unscale(mut x: Vec<f64>, factors: Vec<f64>) {
+    for i in 0..x.len() { x[i] /= factors[i] }
+}
+
+/// Back substitution on the upper triangle of the `cols`-wide `a`.
+priv fn back_substitute(a: Vec<f64>, b: Vec<f64>, cols: u64) -> Vec<f64> {
+    let x: Vec<f64> = []
+    for _ in 0..cols { x.push(0.0) }
+    let i = cols
+    while i > 0 {
+        i -= 1
+        let s = 0.0
+        for j in (i + 1)..cols { s += a[i * cols + j] * x[j] }
+        x[i] = (b[i] - s) / a[i * cols + i]
+    }
+    move x
+}
+
+/// A·x = b for a square A. `.None` when A is singular to working precision. Rows and columns are
+/// rescaled first, so a row in kN next to one in mm doesn't decide the pivots.
+pub fn solve(move a: Vec<f64>, move b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len()
+    if a.len() != n * n { return .None }
+    if n == 0 {
+        let none: Vec<f64> = []
+        return .Some(move none)
+    }
+    for i in 0..n {
+        let s = largest(a, i * n, 1, (i + 1) * n)
+        if s == 0.0 || !s.is_finite() { return .None }
+        for j in 0..n { a[i * n + j] /= s }
+        b[i] /= s
+    }
+    let .Some(factors) = scale_columns(mut a, n) else { return .None }
+    for k in 0..n {
+        let p = k
+        for i in (k + 1)..n {
+            if a[i * n + k].abs() >= a[p * n + k].abs() { p = i }
+        }
+        if a[p * n + k].abs() < 1e-13 { return .None }
+        if p != k {
+            for j in 0..n {
+                let t = a[p * n + j]
+                a[p * n + j] = a[k * n + j]
+                a[k * n + j] = t
+            }
+            let t = b[p]
+            b[p] = b[k]
+            b[k] = t
+        }
+        let pivot = a[k * n + k]
+        for i in (k + 1)..n {
+            let f = a[i * n + k] / pivot
+            if f != 0.0 {
+                for j in k..n {
+                    let akj = a[k * n + j]
+                    a[i * n + j] -= f * akj
+                }
+                let bk = b[k]
+                b[i] -= f * bk
+            }
+        }
+    }
+    let x = back_substitute(a, b, n)
+    unscale(mut x, factors)
+    .Some(move x)
+}
+
+/// The x minimising |A·x − b| for a tall A (rows ≥ cols), by Householder QR. `.None` when the
+/// columns are not independent.
+pub fn least_squares(move a: Vec<f64>, move b: Vec<f64>, cols: u64) -> Option<Vec<f64>> {
+    let rows = b.len()
+    if rows < cols || a.len() != rows * cols { return .None }
+    if cols == 0 {
+        let none: Vec<f64> = []
+        return .Some(move none)
+    }
+    // only columns are rescaled: scaling rows would weight the points differently
+    let .Some(factors) = scale_columns(mut a, cols) else { return .None }
+    for k in 0..cols {
+        let v: Vec<f64> = []
+        let sum = 0.0
+        for i in k..rows {
+            let x = a[i * cols + k]
+            v.push(x)
+            sum += x * x
+        }
+        let norm = sum.sqrt()
+        if norm < 1e-12 { return .None }
+        let alpha = if a[k * cols + k] > 0.0 { 0.0 - norm } else { norm }
+        v[0] -= alpha
+        let vv = 0.0
+        for x in v { vv += x * x }
+        if vv == 0.0 { continue }
+        for j in k..cols {
+            let d = 0.0
+            for t in 0..v.len() { d += v[t] * a[(k + t) * cols + j] }
+            d = d * 2.0 / vv
+            for t in 0..v.len() { a[(k + t) * cols + j] -= d * v[t] }
+        }
+        let d = 0.0
+        for t in 0..v.len() { d += v[t] * b[k + t] }
+        d = d * 2.0 / vv
+        for t in 0..v.len() { b[k + t] -= d * v[t] }
+        if a[k * cols + k].abs() < 1e-12 { return .None }
+    }
+    let x = back_substitute(a, b, cols)
+    unscale(mut x, factors)
+    .Some(move x)
+}
+
+/// A tridiagonal system (Thomas algorithm): `sub[i]·x[i-1] + diag[i]·x[i] + sup[i]·x[i+1] = r[i]`.
+/// The callers' systems are diagonally dominant, so there is no pivoting. `.None` when the four
+/// don't have the same length.
+pub fn tridiagonal(sub: Vec<f64>, diag: Vec<f64>, sup: Vec<f64>, r: Vec<f64>) -> Option<Vec<f64>> {
+    let n = diag.len()
+    if sub.len() != n || sup.len() != n || r.len() != n { return .None }
+    let c: Vec<f64> = []
+    let d: Vec<f64> = []
+    for i in 0..n {
+        // the first row has no sub-diagonal term
+        let lower_c = if i > 0 { sub[i] * c[i - 1] } else { 0.0 }
+        let lower_d = if i > 0 { sub[i] * d[i - 1] } else { 0.0 }
+        let m = diag[i] - lower_c
+        c.push(sup[i] / m)
+        d.push((r[i] - lower_d) / m)
+    }
+    let i = if n > 0 { n - 1 } else { 0 }
+    while i > 0 {
+        i -= 1
+        let next = d[i + 1]
+        d[i] -= c[i] * next
+    }
+    .Some(move d)
+}

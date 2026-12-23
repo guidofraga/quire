@@ -1,0 +1,236 @@
+/// One table being evaluated: cells in dependency order, each worked out once.
+namespace quire.eval.sheet
+
+/// Cells that may wait for each other (`A1` reads `A2` reads `A3` …) before the stack is at risk.
+priv const MAX_CHAIN: u64 = 250
+
+priv enum Cell {
+    Blank
+    Text(str)
+    Value(quire.ast.Expr)
+    Formula(F)
+    /// A formula that could not be read.
+    Bad(str)
+}
+
+priv enum State {
+    Todo
+    Busy
+    Done(CV)
+    Failed(str)
+}
+
+priv struct Sheet {
+    rows: u64
+    cols: u64
+    settings: quire.eval.DisplaySettings
+    state: Vec<State>
+    it: quire.eval.Interp
+    chain: u64 = 0
+}
+
+priv enum Got {
+    One(CV)
+    Many(Vec<Vec<CV>>)
+}
+
+priv fn got_one(g: Got) -> CV fails { quire.eval.EvalError } {
+    match g {
+        .One(v) => v.clone(),
+        .Many(rows) => {
+            if rows.len() == 1 && rows[0].len() == 1 { return rows[0][0].clone() }
+            fail err("a cell holds one value; use SUM, MAX, … to combine a range")
+        }
+    }
+}
+
+/// The value of cell (r, c), or its error message.
+priv fn cell_value(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, r: u64, c: u64) -> CV fails { quire.eval.EvalError } {
+    if r >= sh.rows || c >= sh.cols { return .Blank }
+    let at = r * sh.cols + c
+    match sh.state[at] {
+        .Done(v) => return v.clone(),
+        .Failed(e) => fail err(e),
+        .Busy => fail err("circular reference through ${cell_label(r, c)}"),
+        .Todo => {}
+    }
+    // cells usually read cells already worked out; a long chain of ones that are not would
+    // take the stack with it
+    if sh.chain >= MAX_CHAIN { fail err("this cell reads a chain of more than $MAX_CHAIN cells below or beside it") }
+    sh.state[at] = .Busy
+    sh.chain += 1
+    let done: State = try {
+        State.Done(work_out(env, cells, mut sh, at)?)
+    } catch {
+        quire.eval.EvalError { message } => State.Failed(message.clone())
+    }
+    sh.chain -= 1
+    sh.state[at] = done
+    match sh.state[at] {
+        .Done(v) => v.clone(),
+        .Failed(e) => fail err(e),
+        _ => .Blank,
+    }
+}
+
+priv fn work_out(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, at: u64) -> CV fails { quire.eval.EvalError } {
+    match cells[at] {
+        .Blank => .Blank,
+        .Text(t) => .V(.Str(t.clone())),
+        .Value(e) => .V(quire.eval.eval(env, mut sh.it, e)?),
+        .Bad(e) => fail err(e),
+        .Formula(f) => {
+            let got = eval_any(env, cells, mut sh, f)?
+            got_one(got)?
+        }
+    }
+}
+
+/// A referenced cell: its error becomes the reader's, named.
+priv fn referenced(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, r: u64, c: u64) -> CV fails { quire.eval.EvalError } {
+    try {
+        cell_value(env, cells, mut sh, r, c)?
+    } catch {
+        quire.eval.EvalError { message } => {
+            if message.starts_with("circular reference") { fail err(message) }
+            fail err("${cell_label(r, c)} has an error")
+        }
+    }
+}
+
+/// The rows and columns of a range that lie inside a table of `rows` × `cols`, as half-open
+/// bounds. Cells past the table are blank, so `SUM(A2:ZZZ999999)` reads only the table.
+priv struct Clip { r0: u64, r1: u64, c0: u64, c1: u64 }
+
+priv fn clip(r0: u64, c0: u64, r1: u64, c1: u64, rows: u64, cols: u64) -> Option<Clip> {
+    let top = std.num.min(r0, r1)
+    let left = std.num.min(c0, c1)
+    let bottom = std.num.min(std.num.max(r0, r1) + 1, rows)
+    let right = std.num.min(std.num.max(c0, c1) + 1, cols)
+    if top < bottom && left < right { .Some(Clip { r0: top, r1: bottom, c0: left, c1: right }) } else { .None }
+}
+
+priv fn area(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, k: Clip) -> Vec<Vec<CV>> fails { quire.eval.EvalError } {
+    let out: Vec<Vec<CV>> = []
+    for r in k.r0..k.r1 {
+        let row: Vec<CV> = []
+        for c in k.c0..k.c1 { row.push(referenced(env, cells, mut sh, r, c)?) }
+        out.push(row)
+    }
+    out
+}
+
+priv fn matrix_cell(m: quire.eval.Matrix, r: u64, c: u64) -> CV {
+    if r >= m.rows || c >= m.cols || r * m.cols + c >= m.data.len() { return .Blank }
+    let v = m.data[r * m.cols + c]
+    if v is .Str(s) && s.is_empty() { return .Blank }
+    .V(v.clone())
+}
+
+/// Another table's cells, read from the matrix it defines.
+priv fn external(env: quire.eval.Env, table: str, r0: u64, c0: u64, r1: u64, c1: u64) -> Vec<Vec<CV>> fails { quire.eval.EvalError } {
+    let .Some(binding) = env.get(table) else { fail err("there is no table named $table above this one") }
+    match binding {
+        .Val(v) => match v {
+            .Matrix(m) => {
+                let out: Vec<Vec<CV>> = []
+                if clip(r0, c0, r1, c1, m.rows, m.cols) is .Some(k) {
+                    for r in k.r0..k.r1 {
+                        let row: Vec<CV> = []
+                        for c in k.c0..k.c1 { row.push(matrix_cell(m, r, c)) }
+                        out.push(row)
+                    }
+                } else if r0 == r1 && c0 == c1 {
+                    // a single cell outside the table reads as blank, as inside it
+                    let row: Vec<CV> = [CV.Blank]
+                    out.push(row)
+                }
+                out
+            }
+            _ => fail err("$table is not a table"),
+        },
+        .Failed(_) => fail err("$table has an error"),
+        _ => fail err("there is no table named $table above this one"),
+    }
+}
+
+priv fn eval_one(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, f: F) -> CV fails { quire.eval.EvalError } {
+    let got = eval_any(env, cells, mut sh, f)?
+    got_one(got)?
+}
+
+priv fn eval_any(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, f: F) -> Got fails { quire.eval.EvalError } {
+    sh.it.tick(1)?
+    match f {
+        .Num(x) => .One(.V(quire.eval.Value.num(x))),
+        .Text(s) => .One(if s.is_empty() { .Blank } else { .V(.Str(s.clone())) }),
+        .Bool(b) => .One(.Bool(b)),
+        .Math(e) => .One(.V(quire.eval.eval(env, mut sh.it, e)?)),
+        .Cell { r, c } => .One(referenced(env, cells, mut sh, r, c)?),
+        .Area { r0, c0, r1, c1 } => {
+            if clip(r0, c0, r1, c1, sh.rows, sh.cols) is .Some(k) {
+                .Many(area(env, cells, mut sh, k)?)
+            } else {
+                let none: Vec<Vec<CV>> = []
+                .Many(none)
+            }
+        }
+        .Ext { table, r0, c0, r1, c1 } => .Many(external(env, table, r0, c0, r1, c1)?),
+        .Neg(x) => {
+            let v = eval_one(env, cells, mut sh, x)?
+            if v is .Blank { .One(.Blank) } else { .One(.V(negate(val(v))?)) }
+        }
+        .Percent(x) => {
+            let v = eval_one(env, cells, mut sh, x)?
+            .One(.V(quire.eval.ops.arith(.Div, val(v), quire.eval.Value.num(100.0))?))
+        }
+        .Bin { op, a, b } => {
+            let x = eval_one(env, cells, mut sh, a)?
+            let y = eval_one(env, cells, mut sh, b)?
+            .One(binary(env, sh, op, x, y)?)
+        }
+        .Call { name, args } => .One(call(env, cells, mut sh, name, args)?),
+    }
+}
+
+/// A value as `&` and the text functions see it.
+priv fn show_text(env: quire.eval.Env, settings: quire.eval.DisplaySettings, x: CV) -> str {
+    match x {
+        .Blank => "",
+        .Bool(b) => if b { "TRUE" } else { "FALSE" },
+        .V(v) => match v {
+            .Str(s) => s.clone(),
+            _ => {
+                let vocab: Vec<quire.eval.WorkingUnit> = []
+                let shown = try { quire.eval.format_value(v, quire.eval.DisplaySpec {}, settings, env.units, vocab)? } catch {
+                    quire.eval.EvalError { .. } => ""
+                }
+                shown.replace("'", "").replace("*", "·")
+            }
+        },
+    }
+}
+
+priv fn binary(env: quire.eval.Env, sh: Sheet, op: Op, x: CV, y: CV) -> CV fails { quire.eval.EvalError } {
+    match op {
+        .Concat => {
+            let s = show_text(env, sh.settings, x)
+            s.push(show_text(env, sh.settings, y))
+            .V(.Str(s))
+        }
+        .Cmp(c) => .Bool(compare_cells(c, x, y)?),
+        .Arith(a) => {
+            // a blank cell is nothing to add, and zero otherwise (with the other side's units)
+            let add = a == quire.ast.BinaryOp.Add
+            let sub = a == quire.ast.BinaryOp.Sub
+            if add && x is .Blank { return y.clone() }
+            if (add || sub) && y is .Blank { return x.clone() }
+            if sub && x is .Blank { return .V(negate(val(y))?) }
+            for side in 0..2u64 {
+                let text = if side == 0 { text_of(x) } else { text_of(y) }
+                if text is .Some(s) { fail err("\"$s\" is text, not a number") }
+            }
+            .V(quire.eval.ops.arith(a, val(x), val(y))?)
+        }
+    }
+}
