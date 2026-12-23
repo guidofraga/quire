@@ -656,3 +656,17 @@ test "store1: a late answer of the file dialog opens nothing over another docume
         cmds.drain({ move e => })
     }
 }
+
+test "store1: a page added with + New page lasts through a click and goes with Backspace" {
+    provide { std.sys.Host } {
+        let s = ps1_paged(ps1_math("a", 0.0, 0.0, "1"))
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        update(mut s, .NewPage, mut cmds)
+        assert s.pages == 2
+        update(mut s, .PageClick { x: 0.0, y: ps1_room(s) + 90.0 }, mut cmds)
+        assert s.pages == 2 && s.pages_wanted == 2
+        assert dlg_shift(mut s, false, false)
+        assert s.pages == 1
+        cmds.drain({ move e => })
+    }
+}
