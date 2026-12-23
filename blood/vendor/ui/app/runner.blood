@@ -554,6 +554,11 @@ pub fn Runner.set_fonts<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, move fonts
 @budget(max_heap_allocs: 0)
 pub fn Runner.wake_now<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) { r.wake_now_flag = true }
 
+/// The vertical scroll offset, in points, of the scroll container `key` of window `id`.
+pub fn Runner.scroll_of<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id: WinId, key: ui.Id) -> f32 {
+    if find_live(r, id) is .Some(ix) { r.live[ix].session.scene.scroll_of(key) } else { 0.0 }
+}
+
 /// Signals `Runner.next` to return `false` on its next exit check.
 @budget(max_heap_allocs: 0)
 pub fn Runner.request_quit<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) { r.quit_flag = true }

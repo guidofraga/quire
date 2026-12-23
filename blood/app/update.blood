@@ -314,7 +314,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         if generation == s.edits { s.keep_recovery() }
         return
     }
+    // No window-focus event yet: a click in the page looks for changes made by others.
+    let look = msg is .Select(_) | .PageClick { .. }
     apply(mut s, move msg, mut cmds)
+    if look { disk_check(mut s) }
     math_settle(mut s)
     if s.dirty {
         s.edits += 1

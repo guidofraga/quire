@@ -404,6 +404,7 @@ pub fn layout(c: Context, id: str, column: f64) -> Sheet {
         }
         break
     }
+    settle(mut s)
     s
 }
 

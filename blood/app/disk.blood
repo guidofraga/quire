@@ -112,27 +112,8 @@ fn disk_bar(s: State, mut v: ui.View<Msg>, p: Palette) {
     let bar = v.style(ui.Style { bg: .Some(rgb(0xfff4d6)) })
     let ink = rgb(0x4a3a05)
     let lang = s.dlg.lang
-    if s.conflict != "" {
-        let name = std.path.file_name(s.conflict) ?? s.conflict.clone()
-        let args: Vec<quire.i18n.Arg> = [quire.i18n.Arg.of_str("name", name)]
-        v.col("disk", ui.Box { w: .Fill, gap: 6.0, style: bar, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
-            let title = if s.confirm_load { "disk.confirmTitle" } else { "disk.conflictTitle" }
-            text_in(mut v, "title", quire.i18n.t(lang, title), 13.0, 2, ink)
-            let body = if s.confirm_load { quire.i18n.t(lang, "disk.confirmText") } else { quire.i18n.tv(lang, "disk.conflictText", args) }
-            text_in(mut v, "text", body, 12.0, 0, ink)
-            v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
-                if s.confirm_load {
-                    flat_button(mut v, "back", quire.i18n.t(lang, "disk.back"), p, .Disk("back"))
-                    flat_button(mut v, "load", quire.i18n.t(lang, "disk.confirmLoad"), p, .Disk("load"))
-                } else {
-                    flat_button(mut v, "cancel", quire.i18n.t(lang, "app.cancel"), p, .Disk("cancel"))
-                    flat_button(mut v, "copy", quire.i18n.t(lang, "disk.saveCopy"), p, .Disk("copy"))
-                    flat_button(mut v, "theirs", quire.i18n.t(lang, "disk.loadTheirs"), p, .Disk("theirs"))
-                    flat_button(mut v, "keep", quire.i18n.t(lang, "disk.keepMine"), p, .Disk("keep"))
-                }
-            }
-        }
-    } else if s.recovered.len() > 0 {
+    // a save conflict is asked about by the dialogs
+    if s.recovered.len() > 0 {
         v.row("recover", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: bar, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
             let name = if s.recovered_path == "" { "an unsaved document" } else { std.path.file_name(s.recovered_path) ?? s.recovered_path.clone() }
             text_in(mut v, "text", "Unsaved work was recovered: ${name}", 12.5, 2, ink)
