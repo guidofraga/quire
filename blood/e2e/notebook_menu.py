@@ -109,6 +109,27 @@ def notebook_trash(s):
     check(os.path.isdir(trash) and os.listdir(trash), "nothing in the Trash")
 
 
+@scenario
+def notebook_move_section(s):
+    """A section holding the open, edited note moved into another: the note is followed."""
+    book = notebook(s)
+    os.makedirs(os.path.join(book, "Loads"))
+    os.makedirs(os.path.join(book, "Zeta"))
+    os.rename(os.path.join(book, "Alpha.quire"), os.path.join(book, "Loads", "Alpha.quire"))
+    s.start(book)
+    s.click(600, 400)
+    s.type("q:=5")
+    s.click(*LOADS, button=3)
+    s.click(150, LOADS[1] + 76)
+    s.type("zet")
+    s.key("Return")
+    s.shot("moved")
+    moved = os.path.join(book, "Zeta", "Loads", "Alpha.quire")
+    check(os.path.isdir(moved), "not moved: %r" % files(book))
+    with open(os.path.join(moved, "document.json")) as f:
+        check("q:=5" in f.read().replace(" ", ""), "the edit was lost")
+
+
 if __name__ == "__main__":
     for n in list(drive.SCENARIOS):
         if not n.startswith("notebook-"):

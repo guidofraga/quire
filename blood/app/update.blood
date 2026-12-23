@@ -461,6 +461,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .Cancel => {
             if s.palette { s.palette = false }
+            else if pick_escape(mut s) {}
             else if s.saving_as { s.saving_as = false }
             else if s.editing.is_some() {
                 // Escape keeps what was typed, as the original does.
