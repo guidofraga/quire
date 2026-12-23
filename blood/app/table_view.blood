@@ -132,7 +132,9 @@ fn tv_label(s: State, id: str) -> str {
     pattern.replace("{n}", "$n")
 }
 
-pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
+/// A table, or with `part` one piece of a split one: its rows `from..to`, under the heading row
+/// again after the first piece.
+pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, part: Option<TablePart> = .None) {
     let (widths, aligns, caption) = tv_columns(s, item.id)
     let doc_font = tv_document_font(s)
     let columns: u64 = 0
@@ -140,7 +142,16 @@ pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     for row in item.cells { if row.len() > columns { columns = row.len() } }
     let rows = if item.cells.len() > item.rows.len() { item.cells.len() } else { item.rows.len() }
     let editing: Option<(u64, u64)> = if s.editing is .Some(ed) && ed.id == item.id { .Some((ed.row, ed.col)) } else { .None }
-    if caption != "" {
+    let shown: Vec<u64> = []
+    let later = false
+    if part is .Some(q) {
+        later = q.from > 0
+        if later && item.head_row { shown.push(0) }
+        for r in q.from..q.to { shown.push(r) }
+    } else {
+        for r in 0..rows { shown.push(r) }
+    }
+    if caption != "" && !later {
         let size = px(s, if doc_font { 12.0 } else { 11.6 })
         v.col("caption", ui.Box { w: .Fixed(px(s, item.w + 1.0)), h: .Fixed(px(s, if doc_font { 23.6 } else { 20.0 })), align: .Center, pad: tv_inset(0.0, px(s, if doc_font { 1.5 } else { 2.5 }), 0.0) }) { mut v =>
             text_in(mut v, "t", "${tv_label(s, item.id)} $caption", size, if doc_font { TEXT_FACE } else { SANS_FACE }, page_ink())
@@ -153,14 +164,14 @@ pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     // the borders are the ground showing through one point between the cells
     v.row("grid", ui.Box { w: .Hug, gap: px(s, 1.0), style: ring, pad: ui.Insets.xy(px(s, 1.0), px(s, 1.0)) }) { mut v =>
         v.on_drag(tv_hold)
-        if editing is .Some(_) { tv_row_heads(s, mut v, rows, doc_font, editing) }
+        if editing is .Some(_) { tv_row_heads(s, mut v, shown, doc_font, editing) }
         for c in 0..columns {
             let width = if c < widths.len() { widths[c] } else { 0.0 }
             let align = if c < aligns.len() { aligns[c].clone() } else { "" }
             let w: ui.Sizing = if width > 0.0 { .Fixed(px(s, width - 1.0)) } else { .Hug }
             v.col_ix(c, ui.Box { w, gap: px(s, 1.0), min_w: px(s, 60.0) }) { mut v =>
                 if editing is .Some(at) { tv_col_head(s, mut v, c, at.1 == c) }
-                for r in 0..rows {
+                for r in shown {
                     tv_draw_cell(s, mut v, item, r, c, align, doc_font, editing, p)
                 }
             }
@@ -245,14 +256,14 @@ fn tv_head(s: State, mut v: ui.View<Msg>, key: str, text: str, width: f64, on: b
     }
 }
 
-fn tv_row_heads(s: State, mut v: ui.View<Msg>, rows: u64, doc_font: bool, editing: Option<(u64, u64)>) {
+fn tv_row_heads(s: State, mut v: ui.View<Msg>, rows: Vec<u64>, doc_font: bool, editing: Option<(u64, u64)>) {
     let at = editing ?? (0, 0)
     v.col("rows", ui.Box { w: .Fixed(px(s, 22.0)), gap: px(s, 1.0) }) { mut v =>
         v.col("corner-hit", ui.Box { w: .Fill }) { mut v =>
-            tv_tap(mut v, "sel 0 0 ${rows - 1} 99")
+            tv_tap(mut v, "sel 0 0 ${rows[rows.len() - 1]} 99")
             tv_head(s, mut v, "corner", "", 22.0, false)
         }
-        for r in 0..rows {
+        for r in rows {
             let style = v.style(ui.Style { bg: .Some(if at.0 == r { rgb(0xe6eefb) } else { rgb(0xf3f4f6) }) })
             v.col_ix(r, ui.Box { w: .Fill, h: .Fixed(px(s, if doc_font { 22.0 } else { 23.0 })), style, align: .Center, pad: tv_inset(0.0, px(s, 6.0), 0.0) }) { mut v =>
                 text_in(mut v, "t", "${r + 1}", px(s, 10.0), 0, if at.0 == r { accent() } else { rgb(0x6b7280) })
