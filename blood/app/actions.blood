@@ -8,6 +8,8 @@ pub struct Act {
     /// The copied regions, as their JSON.
     /// Your templates, by name; read when the templates window opens.
     templates: Vec<str> = []
+    /// Where a Word export waits for the window's loop to draw its plots.
+    word_path: str = ""
     clip: Vec<str> = []
     /// Where each copied region was, to keep a group's shape.
     clip_at: Vec<(f64, f64)> = []
@@ -473,6 +475,18 @@ priv fn act_file(s: State, ext: str) -> str needs { std.sys.Env } {
 }
 
 priv fn act_export_docx(mut s: State, path: str) needs { std.sys.Fs } {
+    // plots are drawn by a child process, which `update` cannot start: the window's loop does
+    if !s.private_run && s.plots_to_draw().len() > 0 {
+        s.act.word_path = path.clone()
+        s.message = act_say(s, "Drawing the plots…", "Desenhando os gráficos…", "Dibujando los gráficos…")
+        return
+    }
+    s.write_word(path, [], s.plots_to_draw().len())
+}
+
+/// Writes the Word file with the plot pictures in hand; `wanted` is how many there should be.
+pub fn State.write_word(mut s: State, path: str, move pictures: Vec<quire.docx.Asset>, wanted: u64) needs { std.sys.Fs } {
+    let lost = wanted - std.num.min<u64>(wanted, pictures.len())
     let report = quire.service.report(s.doc)
     let assets: Vec<quire.docx.Asset> = []
     let found = quire.pdf.read_assets(s.path, s.doc)
@@ -480,9 +494,13 @@ priv fn act_export_docx(mut s: State, path: str) needs { std.sys.Fs } {
         if found.contains(name) { assets.push(quire.docx.Asset { name: name.clone(), bytes: (found.get(name) catch { std.NotFound { .. } => [] }).clone() }) }
     }
     try {
-        let bytes = quire.docx.export_with(s.doc, report, quire.docx.DocxOptions { assets: move assets, file: s.title(), date: s.today.clone() })?
+        let bytes = quire.docx.export_with(s.doc, report, quire.docx.DocxOptions { assets: move assets, pictures: move pictures, file: s.title(), date: s.today.clone() })?
         std.sys.Fs.write_atomic(path, bytes)?
-        s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
+        s.message = if lost == 0 { act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path") } else {
+            act_say(s, "Exported $path, but $lost plot(s) could not be drawn and show as frames",
+                "Exportado: $path, mas $lost gráfico(s) não puderam ser desenhados e aparecem como molduras",
+                "Exportado: $path, pero $lost gráfico(s) no se pudieron dibujar y aparecen como marcos")
+        }
     } catch {
         quire.docx.DocxError { message } => { s.message = message.clone() }
         std.sys.IoError { .. } => { s.message = act_say(s, "Cannot write $path", "Não foi possível gravar $path", "No se puede escribir $path") }
