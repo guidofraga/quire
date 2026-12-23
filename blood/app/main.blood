@@ -112,6 +112,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         if !benching && document_argument(args) is .Some(path) { if !s.open_link(path) { s.open(path) } }
         else if !benching { dlg_launch(mut s) }
         s.take_recovery_file()
+        welcome_wait(mut s)
         for i in 0..args.len() {
             if args[i] == "--show" && i + 1 < args.len() { s.show(args[i + 1]) }
         }
