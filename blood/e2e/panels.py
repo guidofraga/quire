@@ -276,6 +276,72 @@ def panel_select_up(s):
     check("mode" in d, "no mode picked from the upward list: %r" % d)
 
 
+def speak(s, locale):
+    """Starts the app as a person with this locale would."""
+    os.environ["LANG"] = locale
+    p = s.write_doc("l.quire", [text(0, "## Alpha", 40), math(1, "a := 2 m =", 40, 140)])
+    s.start(p)
+    s.click(27, 19)
+    s.shot("outline")
+
+
+@scenario
+def panel_language(s):
+    """Portuguese and Spanish: the panels, menus and dialogs, for a look."""
+    was = os.environ.get("LANG")
+    try:
+        for locale in ("pt_BR.UTF-8", "es_ES.UTF-8"):
+            speak(s, locale)
+            tag = locale[:2]
+            s.click(1144, 19)
+            s.shot(tag + "-document")
+            s.click(390, 215)
+            s.settle()
+            s.shot(tag + "-math")
+            s.key("Escape")
+            s.key("Escape")
+            s.key("f", ctrl=True)
+            s.click(518, 69)
+            s.shot(tag + "-find")
+            s.key("Escape")
+            s.click(312, 19)
+            s.shot(tag + "-menu")
+            s.key("Escape")
+            s.key("comma", ctrl=True)
+            s.shot(tag + "-settings")
+            s.key("Escape")
+            s.click(1060, 326)
+            s.shot(tag + "-setup")
+            s.key("Escape")
+            s.click(1070, 303)
+            s.shot(tag + "-docprops")
+    finally:
+        if was is None:
+            os.environ.pop("LANG", None)
+        else:
+            os.environ["LANG"] = was
+
+
+@scenario
+def panel_language_switch(s):
+    """Settings change the panels' language at once."""
+    p = s.write_doc("w.quire", [math(0, "a := 2", 40, 60)])
+    s.start(p)
+    s.click(1144, 19)
+    s.shot("en")
+    for row, name in ((265, "pt"), (290, "es")):
+        s.settle()
+        before = s.pixels_in(1000, 44, 270, 400)
+        s.key("comma", ctrl=True)
+        s.click(640, 186)
+        s.click(560, row)
+        s.key("Escape")
+        s.move(5, 5)
+        s.settle()
+        s.shot(name)
+        check(s.pixels_in(1000, 44, 270, 400) != before, "the inspector kept its language")
+
+
 if __name__ == "__main__":
     for name in list(drive.SCENARIOS):
         if not name.startswith("panel-"):

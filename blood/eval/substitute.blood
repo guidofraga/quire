@@ -264,6 +264,7 @@ priv fn sb_formula(e: quire.ast.Expr, values: Vec<NamedText>) -> Option<quire.as
         try {
             let parsed = quire.ast.parse(v.text)?
             let _ = vals.insert(v.name.clone(), parsed)
+        // Ignored like the original: a value that does not parse is left as its name in the substituted line
         } catch { quire.ast.ParseError { .. } => {} }
     }
     if vals.len() == 0 { return .None }

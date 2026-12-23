@@ -82,7 +82,7 @@ def text_reference_and_contents(s):
 
 @scenario
 def text_type_and_lists(s):
-    """Typing, Enter for a paragraph and for a list item, an empty item ending the list, undo."""
+    """Typing, Enter for a new line and for a list item, an empty item ending the list, undo."""
     p = s.write_doc("e.quire", [text(0, "first")])
     s.start(p)
     s.click(LEFT + 200, TOP)
@@ -90,6 +90,7 @@ def text_type_and_lists(s):
     s.shot("editing")
     s.key("End")
     s.type(" words")
+    s.key("Return")
     s.key("Return")
     s.type("- one")
     s.key("Return")

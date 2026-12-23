@@ -227,6 +227,7 @@ priv fn plan(d: quire.doc.Document, explicit_mode: bool) -> Vec<quire.service.re
     if settings.marked_units { return out }
     let sheet = quire.eval.Worksheet.new(settings)
     for u in custom_units(d) {
+        // Ignored like the original: a bad custom unit is reported by evaluation, not here
         try { sheet.define_unit(u.0, u.1)? } catch { quire.eval.EvalError { .. } => () }
     }
     let units = sheet.env.units.clone()

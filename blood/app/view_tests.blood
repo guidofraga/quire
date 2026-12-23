@@ -153,3 +153,35 @@ test "Escape keeps what was typed, and a click on empty paper starts a line ther
         assert run.s.items.len() == 2 && run.s.items[1].kind == "text"
     }
 }
+
+test "a cell past a page break takes a click and an edit" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        let cells = ""
+        for i in 0u64..60u64 {
+            if i > 0 { cells.push(",") }
+            cells.push("[\"r$i\"]")
+        }
+        let d = parse_document("{\"format\":\"quire/1\",\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"t\",\"kind\":\"table\",\"at\":[0,400],\"rows\":[$cells]}]}") ?? empty_document()
+        run.s.show_document(move d, "")
+        assert run.s.items[0].parts.len() > 1
+        let w = ui.Scene.open<Msg>(512, 1280.0, 4000.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+
+        let sheet = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet")
+        let column = ui.Id.index(sheet.child("at-t-1").child("box").child("grid"), 0)
+        step(mut w, mut run, .Activate { id: ui.Id.index(column, 50) })
+        let row = if run.s.editing is .Some(ed) { ed.row } else { 0 }
+        assert row == 50
+        step(mut w, mut run, .Commit { text: "x" })
+        let typed = if run.s.editing is .Some(ed) { ed.lines[0].clone() } else { "none" }
+        assert typed == "r50x"
+        key(mut w, mut run, .Enter)
+        let .Some(r) = find_region(run.s.doc, "t") else { assert false; return }
+        let rows = r.json.get_view("rows")
+        let said = ""
+        if rows is .Some(all) && all.at_view(50) is .Some(one) && one.at_view(0) is .Some(cell) { said = (cell.as_str() ?? "").clone() }
+        assert said == "r50x"
+    }
+}

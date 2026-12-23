@@ -531,12 +531,14 @@ priv fn grid(nodes: Vec<Node>, name: str, shared: Vec<str>, mut room: u64) -> Sh
                     try {
                         let i = std.num.parse_u64(v)?
                         if i < shared.len() { value = .Text(shared[i].clone()) }
+                    // Ignored like the original: a bad shared-string index leaves the cell empty
                     } catch { _ => () }
                 } else if kind == "inlineStr" {
                     value = .Text(inline.clone())
                 } else if kind == "str" || kind == "e" {
                     if has_v { value = .Text(v.clone()) }
                 } else if kind == "b" && has_v {
+                    // Ignored like the original: a bad boolean leaves the cell empty
                     try { value = .Num(std.num.parse_i64(v)?.to_f64()) } catch { _ => () }
                 } else if has_v {
                     value = cell_value(v)

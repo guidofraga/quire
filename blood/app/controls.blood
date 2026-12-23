@@ -51,6 +51,7 @@ fn push_char(mut out: str, c: u32) {
         b.push_byte(low_byte(0x80 | ((c >> 6) & 63)))
         b.push_byte(low_byte(0x80 | (c & 63)))
     }
+    // Harmless: cannot fail, the bytes are one encoded character
     out.push(b.to_str() catch { std.Malformed { .. } => "" })
 }
 

@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import traceback
+import zipfile
 
 from Xlib import X, XK, display, protocol
 from Xlib.ext import xtest
@@ -648,8 +649,8 @@ def changed_on_disk(s):
     check(got == ["theirs:=1"], "their change was overwritten without asking: %r" % got)
 
 
-def export(s, ext, item):
-    p = s.write_doc("x.quire", THREE)
+def export(s, ext, item, regions=None):
+    p = s.write_doc("x.quire", regions or THREE)
     s.start(p)
     s.click(*MENUS["file"])
     s.click(*item)
@@ -675,8 +676,20 @@ def export_pdf(s):
 
 @scenario
 def export_word(s):
-    """File menu, Export as Word, a name: a docx is written."""
-    export(s, "docx", EXPORT_WORD)
+    """File menu, Export as Word, a name: a docx is written, with a picture of each plot."""
+    plots = [{"id": "p2", "kind": "plot2d", "at": [0, 240], "size": [400, 220],
+              "series": [{"y": "x^2", "x": "x", "range": "0..10"}]},
+             {"id": "p3", "kind": "plot3d", "at": [0, 480], "size": [320, 240],
+              "series": [{"surface": "x*y", "xrange": "-1..1", "yrange": "-1..1"}]}]
+    export(s, "docx", EXPORT_WORD, THREE + plots)
+    with zipfile.ZipFile(s.path("out.docx")) as z:
+        pictures = [z.read(n) for n in z.namelist() if n.startswith("word/media/") and n.endswith(".png")]
+        for i, data in enumerate(pictures):
+            with open(os.path.join(s.out, "%s-picture%d.png" % (s.name, i)), "wb") as f:
+                f.write(data)
+    sizes = sorted((int.from_bytes(d[16:20], "big"), int.from_bytes(d[20:24], "big")) for d in pictures)
+    check(sizes == [(640, 480), (800, 440)], "the plot pictures are %r" % sizes)
+    return "pictures %r" % sizes
 
 
 @scenario
