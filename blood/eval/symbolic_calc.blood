@@ -132,7 +132,7 @@ priv fn expand(e: Sx, mut w: Work) -> Sx {
         },
         .Pow(b, p) => {
             let base = expand(b, mut w)
-            if p is .N(x) && x is .Rat(k, 1) && k >= 2 && k <= 12 && base is .Add(_) {
+            if p is .N(x) && num_integer(x) is .Some(k) && k >= 2 && k <= 12 && base is .Add(_) {
                 let acc = one()
                 for _ in 0..k.to_u64() { acc = distribute(acc, base, mut w) }
                 return acc
