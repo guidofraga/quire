@@ -8,6 +8,12 @@ const USAGE: str = """
 
     usage:
       quire eval <doc.quire>          evaluate a worksheet and print a calculation listing
+      quire eval <doc.quire> [--cases <cases.csv>] [--set <name>=<value>]... [--show <names>]...
+             [--out <results.csv>]
+                                  run the worksheet once per row of cases.csv (a header row of
+                                  variable names, then their values: 6 m, 12 kN/m) and write a CSV
+                                  of the inputs, the variables shown (--show "M, sigma in MPa"),
+                                  and each design check; exit 1 when a check fails
       quire check <doc.quire>         compare results with the bundle's reference.json, or else its
                                       results.json (exit 1 on mismatch)
       quire fmt --check <path>...     verify every expression round-trips through the parser
@@ -343,8 +349,14 @@ priv fn cmd_import(source: str, target: Option<str>) -> bool needs { std.sys.Fs,
         e => fail cli_error("$source: ${e.message}"),
     }
     let skipped: Vec<str> = []
+    let attached: Vec<str> = []
     try {
         let document = quire.doc.Document.from_json(imported.document_json)?
+        // the spreadsheets its importData reads come along, from the worksheet's folder
+        let folder: str = if name.len() < source.len() { source[..source.len() - name.len() - 1].clone() } else { "." }
+        let carried = quire.service.spreadsheets.attach(document.json, if folder.is_empty() { "/" } else { folder })
+        document.json = carried.document.clone()
+        for w in carried.warnings { attached.push(w.clone()) }
         quire.doc.single.make_dir(dest)?
         quire.doc.single.write_file("$dest/document.json", std.bytes.of_str(document.to_json()))?
         if !imported.results.is_empty() {
@@ -366,6 +378,7 @@ priv fn cmd_import(source: str, target: Option<str>) -> bool needs { std.sys.Fs,
     for stat in imported.stats { summary.push("${stat.name}=${stat.count}") }
     out("$name -> $dest  [${std.text.join(summary, ", ")}] assets=${imported.assets.len()} results=${imported.results.len()}")
     for w in imported.warnings { out("  warning: $w") }
+    for w in attached { out("  warning: $w") }
     for w in skipped { out("  warning: $w") }
     true
 }
@@ -374,6 +387,10 @@ priv fn cmd_export(input: str, output: str) -> bool needs { std.sys.Fs, std.sys.
     let n = output.len()
     if !(n > 5 && (output.ends_with(".docx") || output.ends_with(".DOCX"))) {
         fail cli_error("quire export writes Word documents: name the output file .docx")
+    }
+    // the original opens a bundle: a bare .json that is not a bundle's document.json is not one
+    if input.ends_with(".json") && input != "document.json" && !input.ends_with("/document.json") && quire.doc.single.exists(input) && !quire.doc.single.is_dir(input) {
+        fail cli_error("$input: Not a directory (os error 20)")
     }
     let bundle = try { quire.doc.load(input)? } catch {
         e => fail cli_error("$input: ${e.message}"),
@@ -419,7 +436,9 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let ok = if cmd == "eval" && n == 2 {
         cmd_eval(args[1])?
     } else if cmd == "eval" && n > 2 {
-        fail cli_error("running cases is not ported yet")
+        let opts: Vec<str> = []
+        for i in 2..n { opts.push(args[i].clone()) }
+        cmd_cases(args[1], opts)?
     } else if cmd == "check" && n == 2 {
         cmd_check(args[1])?
     } else if cmd == "fmt" && n > 2 && args[1] == "--check" {
