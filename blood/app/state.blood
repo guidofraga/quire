@@ -965,9 +965,10 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.h = if size_h > 0.0 { size_h } else { 190.0 }
         if r.json.get_view("caption") is .Some(_) { it.below = 23.6 }
     } else {
-        // the placeholder of a kind that cannot be drawn
-        it.w = if r.kind == "pagebreak" { room } else if size_w > 0.0 { size_w } else { 240.0 }
-        it.h = if r.kind == "pagebreak" { 18.0 } else if size_h > 0.0 { size_h } else { 60.0 }
+        // the drawn kinds take the page's width; the box of a kind that cannot be drawn has its own size
+        let drawn = r.kind == "toc" || r.kind == "area" || r.kind == "solve" || r.kind == "choice"
+        it.w = if drawn || r.kind == "pagebreak" { room } else if size_w > 0.0 { size_w } else { 240.0 }
+        it.h = if drawn { 24.0 } else if r.kind == "pagebreak" { 18.0 } else if size_h > 0.0 { size_h } else { 60.0 }
     }
     it
 }
