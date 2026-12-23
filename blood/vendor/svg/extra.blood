@@ -3,7 +3,8 @@ namespace svg
 
 priv const MAX_CSS_RULES: u64 = 256
 priv const MAX_DASHES: u64 = 20_000
-priv const MAX_MASKED: u64 = 256
+// pixels of the extra canvases that clipping and radial gradients pass over, in all
+priv const MAX_MASKED_PIXELS: u64 = 160_000_000
 
 /// One simple selector (0 `*`, 1 tag, 2 class, 3 id) and its declarations, as spans of the file.
 @derive(Copy)
@@ -211,8 +212,8 @@ priv fn dash_path(data: [u8], list: Span, offset: f64, scale: f64, src: PathBuf,
 
 /// Fills `path` with a radial gradient: coverage first, then the colour of each covered pixel.
 priv fn paint_radial(mut canvas: Canvas, path: PathBuf, tf: Transform, rule: FillRule, grad: LinearGradient, opacity: f64, mut sc: RasterScratch, mut used: u64) {
-    if grad.stops.len() == 0 || used >= MAX_MASKED { return }
-    used += 1
+    if grad.stops.len() == 0 || used >= MAX_MASKED_PIXELS { return }
+    used += canvas.width * canvas.height
     let unit = tf
     if grad.units is .ObjectBoundingBox {
         let b = path_bbox(path)
@@ -297,8 +298,8 @@ priv fn draw_clipped(
     data: [u8], events: [XmlEvent], event_attrs: [XmlAttr], at: u64, clip: u64, vp: Viewport,
     parent: RenderState, user: Transform, use_depth: u64, mut canvas: Canvas, mut ctx: Context,
 ) -> bool {
-    if ctx.masked >= MAX_MASKED || use_depth >= MAX_USE_DEPTH { return false }
-    ctx.masked += 1
+    if ctx.masked >= MAX_MASKED_PIXELS || use_depth >= MAX_USE_DEPTH { return false }
+    ctx.masked += canvas.width * canvas.height
     let blank = try { canvas_try_new(canvas.width, canvas.height)? } catch {
         Error.CanvasTooLarge { width: _, height: _ } => return false
         Error.InvalidDimension => return false
