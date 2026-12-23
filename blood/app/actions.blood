@@ -432,18 +432,15 @@ priv fn act_decimals(mut s: State, more: bool) {
     s.set_display("decimals", "$next", true)
 }
 
-priv const ACT_MODES: [str; 5] = ["formula-result", "formula", "result", "name-result", "substituted"]
 
 priv fn act_mode(mut s: State, mode: str) {
     if act_region(s) is .None { let _ = act_select_first(mut s); return }
     if mode == "next" {
-        let now = member_str(act_display(s), "mode")
-        let at: u64 = 0
-        for i in 0..5u64 { if ACT_MODES[i] == now { at = i } }
-        act_mode(mut s, ACT_MODES[(at + 1) % 5])
+        let now = if find_region(s.doc, s.selected) is .Some(r) { quire.service.result_display(s.doc, r) } else { "formula-result" }
+        act_mode(mut s, next_display(now))
         return
     }
-    s.set_display("mode", if mode == "formula-result" { "" } else { mode }, false)
+    s.set_display("mode", mode, false)
 }
 
 /// A reference to the region that is selected, or a result field for the name it defines.
@@ -740,7 +737,11 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "paste" => { s.act.paste_wanted = true }
         "duplicate" => cmds.send(.Duplicate)
         "delete" => cmds.send(.Delete)
-        "select_all" => s.select_all()
+        "select_all" => {
+            s.select_all()
+            // Delete and the arrows belong to the focused region
+            cmds.after(std.time.millis(1), .Refocus)
+        }
         // documents
         "new" => cmds.send(.New(0))
         "new_from_template" => {

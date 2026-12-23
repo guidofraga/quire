@@ -65,6 +65,22 @@ def texts_link_field(s):
     check(got == "see [docs](https://example.com)", "link: %r" % got)
 
 
+@scenario
+def texts_select_all_outside_a_field(s):
+    """With no field focused, after a toolbar button, Ctrl+A is the page's own Select All."""
+    p = s.write_doc("a.quire", [{"id": "t0", "kind": "text", "at": [0, 0], "text": "one"},
+                                {"id": "t1", "kind": "text", "at": [0, 90], "text": "two"}])
+    s.start(p)
+    s.click(1144, 19)
+    s.click(1144, 19)
+    s.key("a", ctrl=True)
+    s.key("Delete")
+    s.key("s", ctrl=True)
+    s.must_live("saving")
+    got = read_doc(p)["regions"]
+    check(got == [], "select all and delete: %r" % [r["id"] for r in got])
+
+
 LINK = (571, 69)
 
 if __name__ == "__main__":

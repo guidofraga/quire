@@ -264,7 +264,10 @@ pub fn put_field(mut s: State, field: str, typed: str) {
     } else {
         .Some(json_str(text))
     }
-    store_json(mut s, id, put_at(json, path, val))
+    let next = put_at(json, path, val)
+    // the display chosen as the menus choose it (result_display.blood)
+    if path == "display.mode" && id != "" { next = write_display(s.doc, json, text) }
+    store_json(mut s, id, next)
 }
 
 /// A 3D series turned into another kind starts from an example, keeping its label.

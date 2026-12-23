@@ -228,6 +228,12 @@ fn clip_into_line(mut s: State, text: str) {
     math_paste(mut s, first.replace("\n", " "))
     if lines.len() == 1 { return }
     let id: str = if s.editing is .Some(ed) { ed.id.clone() } else { s.selected.clone() }
+    // the paste is its own step: the line that was being typed stays when it is undone
+    let taken = std.mem.replace(mut s.editing, .None)
+    if move taken is .Some(ed) {
+        ed.fresh = false
+        s.editing = .Some(move ed)
+    }
     s.commit()
     let steps = s.undo.len()
     let below: Option<(f64, f64)> = .None

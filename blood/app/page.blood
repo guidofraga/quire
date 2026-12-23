@@ -356,12 +356,12 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
         let column: ui.Sizing = if item.note_col > 0.0 { ui.Sizing.Fixed { pt: px(s, item.note_col) } } else { ui.Sizing.Hug }
         v.row("math", ui.Box { w: column, gap: px(s, 4.7) }) { mut v =>
             if item.input is .Some(e) {
-                let result = shown_result(item)
-                let m = quire.app.math_view.measure_line(e, result, item.symbolic, size, names_of(item), item.substituted.clone())
+                let (drawn, result, step) = line_parts(item, e)
+                let m = quire.app.math_view.measure_line(drawn, result, item.symbolic, size, names_of(item), step.clone())
                 lowered(mut v, "formula", asc - m.2) { mut v =>
-                    quire.app.math_view.draw_line(mut v, "m", e, shown_result(item), item.symbolic, size, page_ink(), names_of(item), item.substituted.clone())
+                    quire.app.math_view.draw_line(mut v, "m", drawn, result.clone(), item.symbolic, size, page_ink(), names_of(item), step.clone())
                     // the formula in words, for assistive tools (speech.blood)
-                    v.describe(0u8, spoken_line(s.dlg.lang, e, shown_result(item), item.units, item.constants, item.symbolic, if item.substituted.is_some() { "substituted" } else { "formula-result" }, item.substituted.clone()))
+                    v.describe(0u8, spoken_line(s.dlg.lang, e, shown_result(item), item.units, item.constants, item.symbolic, item.mode, item.substituted.clone()))
                 }
                 if item.show && !item.comparison && item.error == "" && item.result is .None && item.shown != "" {
                     word(mut v, "result", "= ${item.shown}", size, 0, result_ink(), asc, 1.07)
