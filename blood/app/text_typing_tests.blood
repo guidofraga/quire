@@ -101,7 +101,7 @@ fn ty_body(source: str, whole: bool) -> str {
 }
 
 test "each start djot would read as a block is typed as words" {
-    for typed in ["- x", "-", "+", "* x", "1. x", "12.", "- - -", "# x", "## x", "> x", "| x |", "- [ ] x", "-- x", "***", "|---|", "[^1]: x", "```", "``` js", "1.x", "+x", "1) x", "(1) x", "a. x", "A) x", "iv. x", "(i) x", ":", ": x", "::: x", ":::", "---", "~~~", "{.a}", "^ x", "$$$$", "% x", "= x", "<a>", "a.b", "a -- b", "a...b", "it's \"so\"", "{= M}", ":smile: x"] {
+    for typed in ["- x", "-", "+", "* x", "1. x", "12.", "- - -", "# x", "## x", "> x", "| x |", "- [ ] x", "-- x", "***", "|---|", "[^1]: x", "```", "``` js", "1.x", "+x", "1) x", "(1) x", "a. x", "A) x", "iv. x", "(i) x", ":", ": x", "::: x", ":::", "---", "~~~", "{.a}", "^ x", "$$ x", "% x", "= x", "<a>", "a.b", "a -- b", "a...b", "it's \"so\"", "{= M}", ":smile: x"] {
         for lead in ["", " ", "   "] {
             let text: str = "$lead$typed"
             ty_check("", 0, text)
@@ -117,11 +117,13 @@ test "random strings are typed as they are" {
     let alphabet = "*_^~{}[]()|+-.#>:!\"'`$$\\<=1ax \n-. 1:"
     let seed: u64 = 1
     let total: u64 = 0
-    for round in 0u64..700 {
+    for round in 0u64..750 {
         let text = ""
         for _ in 0..30 {
             seed = (seed * 1103515245 + 12345) % 2147483648
             let k = (seed / 65536) % alphabet.len()
+            // a second dollar makes a formula (`parity_inline_math_tests`): one is a price
+            if alphabet.byte(k) == '$' && text.contains("$$") { continue }
             text.push(alphabet[k..k + 1])
         }
         total += text.len()
