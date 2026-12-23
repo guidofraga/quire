@@ -71,6 +71,21 @@ priv fn make_input(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, Malfo
     put("$dir/reference.json", REFERENCE)?
 }
 
+priv fn results_of(dir: str) -> str needs { std.sys.Fs } {
+    let out: str = ""
+    try {
+        let b = quire.doc.load(dir)?
+        for e in b.results {
+            let id = e.id
+            let text = e.text
+            out.push("$id=$text;")
+        }
+    } catch {
+        quire.doc.DocError { message } => return message
+    }
+    out
+}
+
 /// Every file of a saved folder is as in the input, and `document.json` as the original writes it.
 priv fn kept(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
     let want = std.sys.Fs.read_text("roundtrip/testdata/messy.expected.json")?
@@ -79,8 +94,8 @@ priv fn kept(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Malf
     if get("$dir/snapshots/2026-12-22.json") != SNAPSHOT { return "snapshot lost" }
     if get("$dir/$NOTES") != "keep me" { return "unknown file lost" }
     // a save to another place writes results.json afresh, as the original does: same results
-    let results = get("$dir/results.json")
-    if !results.contains("a = 1 é") || !results.contains("\"e\": \"2\"") || !results.contains("\"zzzzzz\": \"1\"") { return "results lost" }
+    let loaded = results_of(dir)
+    if loaded != "aaaaaa=a = 1 é;e=2;zzzzzz=1;" { return "results lost: $loaded" }
     if get("$dir/reference.json") != REFERENCE { return "reference.json differs" }
     ""
 }

@@ -1,6 +1,6 @@
 /// Draws a `quire.ast.Expr` as typeset mathematics. The glyphs are those of the bundled
-/// `math_fonts`: run the program with `quire.app.math_view.run` (or register `fonts()`), else
-/// text falls back to the system sans and spacing is only approximate.
+/// fonts: register `font_files()` on the window, else text falls back to the system sans and
+/// spacing is only approximate.
 namespace quire.app.math_view
 
 /// Face slots of the bundled fonts.

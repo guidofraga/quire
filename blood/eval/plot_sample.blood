@@ -64,13 +64,14 @@ priv fn evaluated(env: quire.eval.Env, mut it: quire.eval.Interp, e: quire.ast.E
 priv fn at_point(env: quire.eval.Env, mut it: quire.eval.Interp, names: Vec<str>, vals: Vec<quire.eval.Quantity>, e: quire.ast.Expr, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
     let binds: Vec<quire.eval.Binding> = []
     for q in vals { binds.push(.Val(.Num(q))) }
+    let depth = it.frames.len()
     it.frames.push(quire.eval.Frame { names: names.clone(), vals: binds })
     let out: Result<quire.eval.Quantity, str> = try {
         Result<quire.eval.Quantity, str>.Ok(evaluated(env, mut it, e, what)?)
     } catch {
         quire.eval.EvalError { message } => Result<quire.eval.Quantity, str>.Err(message.clone())
     }
-    let _ = try it.frames.pop()
+    it.frames.truncate(depth)
     match out {
         .Ok(q) => q,
         .Err(m) => fail err(m),
