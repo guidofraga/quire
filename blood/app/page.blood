@@ -203,7 +203,7 @@ fn dashes_down(mut v: ui.View<Msg>, key: str, h: f32, dash: ui.StyleId) {
 }
 
 /// A region's content sits 3px right and 2px down of its position (`.region` padding).
-/// One piece of a table split across sheets; a press on it selects the table.
+/// One piece of a table or text split across sheets; a press on it selects the region.
 fn table_part(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, k: u64) {
     let q = item.parts[k]
     let pad = inset(px(s, s.geom.left + item.x), px(s, q.page_y) - 1.0)
@@ -214,7 +214,11 @@ fn table_part(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, k: u64) {
             border_w: 1.0
         })
         v.col("box", ui.Box { w: .Hug, style: frame, pad: ui.Insets { left: 4.0, top: 3.5, right: 2.0, bottom: 2.5, specified: true } }) { mut v =>
-            table_region(s, mut v, item, p, .Some(q))
+            if item.kind == "table" { table_region(s, mut v, item, p, .Some(q)) }
+            else {
+                v.on_click(.Select(item.id.clone()))
+                quire.app.text_view.draw_slice(mut v, item.id, item.w, s.zoom, s.text, q.from, q.to, { href => Msg.Follow(href.clone()) })
+            }
         }
     }
 }
@@ -352,6 +356,7 @@ fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {
 }
 
 fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
+    figure_caption(s, mut v, item, true)
     if item.kind == "math" { math_line(s, mut v, item) }
     else if item.kind == "text" { quire.app.text_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
     else if item.kind == "toc" { quire.app.summary_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
@@ -362,7 +367,6 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     else if item.plot is .Some(plot) {
         let labels = quire.app.plot_view.Labels { series: item.series_labels.clone(), x: item.x_label.clone(), y: item.y_label.clone(), z: item.z_label.clone() }
         plot_body(s, mut v, item, plot, labels, px(s, item.w), px(s, item.h))
-        figure_caption(s, mut v, item)
     }
     else {
         let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })
@@ -370,16 +374,7 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             line_text(mut v, "kind", "${item.kind} (not drawn yet)", px(s, 12.0), 0, page_muted())
         }
     }
-}
-
-/// "Figure 1 – title" under a captioned plot.
-fn figure_caption(s: State, mut v: ui.View<Msg>, item: Item) {
-    let .Some(label) = s.text.reference(item.id, "") else { return }
-    let title = s.text.reference(item.id, "title") ?? ""
-    let words = if title == "" || title == label { label.clone() } else { "${label} – ${title}" }
-    v.col("caption", ui.Box { w: .Fixed(px(s, item.w)), align: .Center, pad: inset(0.0, px(s, 4.0)) }) { mut v =>
-        text_in(mut v, "t", words, px(s, if s.typeset { 12.6672 } else { 12.0 }), if s.typeset { TEXT_FACE } else { SANS_FACE }, page_ink())
-    }
+    figure_caption(s, mut v, item, false)
 }
 
 fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {

@@ -1,0 +1,16 @@
+namespace quire.app
+
+test "plots are numbered figures, and a changed caption shows at once" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"one\",\"kind\":\"plot2d\",\"at\":[0,0],\"series\":[{\"y\":\"x\",\"x\":\"x\",\"range\":\"0..1\"}],\"caption\":{\"text\":\"First\"}},{\"id\":\"two\",\"kind\":\"plot2d\",\"at\":[0,300],\"series\":[{\"y\":\"x\",\"x\":\"x\",\"range\":\"0..1\"}],\"caption\":{\"text\":\"Second\",\"position\":\"above\"}}]}") ?? empty_document()
+        s.show_document(move d, "")
+        let first = figure_caption_of(s, "one") ?? ("", true)
+        let second = figure_caption_of(s, "two") ?? ("", false)
+        assert first.0 == "Figure 1 – First" && !first.1
+        assert second.0 == "Figure 2 – Second" && second.1
+        s.set_region("one", "{\"id\":\"one\",\"kind\":\"plot2d\",\"at\":[0,0],\"series\":[{\"y\":\"x\",\"x\":\"x\",\"range\":\"0..1\"}],\"caption\":{\"text\":\"Renamed\"}}")
+        let now = figure_caption_of(s, "one") ?? ("", true)
+        assert now.0 == "Figure 1 – Renamed"
+    }
+}
