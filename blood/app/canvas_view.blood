@@ -64,7 +64,7 @@ fn canvas_input(s: State, mut v: ui.View<Msg>) {
         let at = ((e.rect.x + e.x).to_f64(), (e.rect.y + e.y).to_f64())
         match e.kind {
             .Wheel { dx, dy, .. } => {
-                if e.mods.ctrl {
+                if e.mods.cmd || e.mods.ctrl {
                     let factor = std.f64.exp(-dy.to_f64() * 0.01)
                     .Send(Msg.CanvasZoom { factor, x: e.x.to_f64(), y: e.y.to_f64() })
                 } else if e.mods.shift && dx == 0.0 {
@@ -143,11 +143,9 @@ fn catch_clicks(s: State, mut v: ui.View<Msg>, low: f64) {
     v.col("ground", ui.Box { w: .Hug }) { mut v =>
         v.rect("hit", ui.Box { w: .Fixed(px(s, s.geom.w + CANVAS_BEYOND)), h: .Fixed(px(s, low)) })
         v.on_drag({ ev =>
-            if ev.kind is .Start {
-                let x = (ev.x - ev.rect.x).to_f64() / s.zoom - s.geom.left
-                let y = (ev.y - ev.rect.y).to_f64() / s.zoom - s.geom.top
-                .Some(Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
-            } else { .None }
+            let x = (ev.start_x - ev.rect.x).to_f64() / s.zoom - s.geom.left
+            let y = (ev.start_y - ev.rect.y).to_f64() / s.zoom - s.geom.top
+            paper_drag(ev, s.zoom, 0.0, Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
         })
     }
 }
