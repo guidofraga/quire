@@ -39,6 +39,15 @@ pub struct Dialogs {
     flash: Vec<str> = []
     flash_new: bool = false
     flash_round: u64 = 0
+    flash_cause: Vec<str> = []
+    flash_fail: Vec<str> = []
+    flash_pass: Vec<str> = []
+    /// What the last settled report showed, the message last said of it, and the page view's
+    /// scroll and height, to tell what is off screen.
+    settled: Option<Vec<Seen>> = Option.None
+    said: str = ""
+    view_y: f64 = 0.0
+    view_h: f64 = 0.0
     /// Where a picture being chosen goes, and the dialog to come back to.
     image_for: str = ""
     back: str = ""
@@ -54,6 +63,8 @@ pub struct Dialogs {
     Image(str)
     /// The flash of that round is over.
     Unflash(u64)
+    /// The message of that round has been up long enough.
+    Unsay(u64)
     Up
     Down
     RunActive

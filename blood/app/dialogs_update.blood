@@ -244,6 +244,7 @@ pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>)
             }
         }
         .Unflash(round) => { if round == s.dlg.flash_round { s.dlg.flash = [] } }
+        .Unsay(round) => { if round == s.dlg.flash_round && s.message == s.dlg.said { s.message = "" } }
         .Image(target) => {
             s.dlg.image_for = target.clone()
             s.dlg.back = s.dlg.open.clone()

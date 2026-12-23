@@ -207,6 +207,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 let _ = r.send(mut s, ui.app.MAIN, .PageHint(n), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
                 r.wake_now()
             }
+            // where the page view is, to say how many changed results are off screen
+            s.dlg.view_y = r.scroll_of(ui.app.MAIN, paper_id()).to_f64()
+            if r.rect_of(ui.app.MAIN, paper_id()) is .Some(q) { s.dlg.view_h = q.h.to_f64() }
             if s.follow_scroll(r.scroll_of(ui.app.MAIN, paper_id()).to_f64()) {
                 r.invalidate(ui.app.MAIN)
                 r.wake_now()
