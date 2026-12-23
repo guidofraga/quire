@@ -7,6 +7,8 @@ namespace quire.app
 pub struct Act {
     /// The copied regions, as their JSON.
     clip: Vec<str> = []
+    /// Where each copied region was, to keep a group's shape.
+    clip_at: Vec<(f64, f64)> = []
     /// The same as plain text, to put on the system clipboard.
     clip_text: str = ""
     /// The window loop has `clip_text` to write.
@@ -74,9 +76,15 @@ priv fn act_plain(r: quire.doc.Region) -> str {
 
 priv fn act_copy(mut s: State) -> bool {
     s.commit()
-    let .Some(r) = act_region(s) else { return act_select_first(mut s) }
-    s.act.clip = [r.json.encode()]
-    s.act.clip_text = act_plain(r)
+    let (json, at) = s.selected_clip()
+    if json.len() == 0 { return act_select_first(mut s) }
+    let words: Vec<str> = []
+    for id in s.selected_ids() {
+        if find_region(s.doc, id) is .Some(r) { words.push(act_plain(r)) }
+    }
+    s.act.clip = move json
+    s.act.clip_at = move at
+    s.act.clip_text = std.text.join(words, "\n")
     s.act.clip_out = true
     true
 }
@@ -92,16 +100,8 @@ pub fn paste_text(mut s: State, text: str) {
     }
     if s.act.clip.len() > 0 && (text == "" || text == s.act.clip_text) {
         s.commit()
-        let (x, y) = s.next_spot()
         s.checkpoint()
-        for json in s.act.clip {
-            let value = json_of(json)
-            let id = s.fresh_id()
-            let kind = member_str(value, "kind")
-            let json2 = with_member(value, "id", json_str(id))
-            s.insert(quire.doc.Region { id: id.clone(), kind, json: json2 }, x, y)
-        }
-        s.refresh()
+        s.place_copies(s.act.clip.clone(), s.act.clip_at.clone())
         return
     }
     if text.trim() == "" {
@@ -610,14 +610,12 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "redo" => cmds.send(.Redo)
         "copy" => { let _ = act_copy(mut s) }
         "cut" => {
-            if act_copy(mut s) { s.delete_selected() }
+            if act_copy(mut s) { s.delete_selection() }
         }
         "paste" => { s.act.paste_wanted = true }
         "duplicate" => cmds.send(.Duplicate)
         "delete" => cmds.send(.Delete)
-        "select_all" => {
-            s.message = act_say(s, "This version selects one region at a time", "Esta versão seleciona uma região por vez", "Esta versión selecciona una región a la vez")
-        }
+        "select_all" => s.select_all()
         // documents
         "new" => cmds.send(.New(0))
         "new_from_template" => show_dialog(mut s, "templates")
@@ -759,9 +757,10 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
                 "El portapapeles aquí solo admite texto. Exporte el documento para obtener la imagen.")
         }
         "arrange_left" | "arrange_hcenter" | "arrange_top" | "distribute_x" | "distribute_y" => {
-            s.message = act_say(s, "Arranging needs several regions selected, and this version selects one at a time",
-                "Organizar precisa de várias regiões selecionadas, e esta versão seleciona uma por vez",
-                "Organizar necesita varias regiones seleccionadas, y esta versión selecciona una a la vez")
+            let how: str = if cmd == "distribute_x" { "x" } else if cmd == "distribute_y" { "y" } else { cmd[8..].clone() }
+            if !s.arrange_selection(how) {
+                s.message = act_say(s, "Select more regions first", "Selecione mais regiões primeiro", "Seleccione más regiones primero")
+            }
         }
         "fit_width" | "zoom_fit_width" => act_zoom(mut s, (1280.0 - 48.0) / 794.0)
         "next_error" => act_next_error(mut s)
@@ -809,6 +808,7 @@ pub fn action_keys(s: State, mut v: ui.View<Msg>) {
     if s.editing.is_none() { v.key(ui.KeyIn.Enter, cmd, .MenuPick("insert_pagebreak")) }
     // a field being typed in keeps the clipboard keys for its own text
     if s.editing.is_none() && !s.saving_as && !panel_typing(s) {
+        v.key(ui.KeyIn.Char { ch: 'a' }, cmd, .MenuPick("select_all"))
         if s.selected != "" {
             v.key(ui.KeyIn.Char { ch: 'c' }, cmd, .MenuPick("copy"))
             v.key(ui.KeyIn.Char { ch: 'x' }, cmd, .MenuPick("cut"))

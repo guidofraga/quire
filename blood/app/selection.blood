@@ -1,0 +1,263 @@
+/// Several regions selected at once (Canvas.tsx, store.ts): the rubber band, Shift+click,
+/// Ctrl+A, and what moves, deletes, copies and arranges the group. `State.selected` stays the
+/// primary one; `State.group` holds them all, and counts only while the primary is in it.
+namespace quire.app
+
+/// The selected ids, in the page's reading order.
+pub fn State.selected_ids(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.group.len() > 1 && s.group.contains(s.selected) {
+        for it in s.items {
+            if s.group.contains(it.id) { out.push(it.id.clone()) }
+        }
+        if out.len() > 1 { return out }
+        out = []
+    }
+    if s.selected != "" { out.push(s.selected.clone()) }
+    out
+}
+
+pub fn State.is_selected(s: State, id: str) -> bool {
+    s.selected == id || (s.group.contains(id) && s.group.contains(s.selected))
+}
+
+pub fn State.has_group(s: State) -> bool { s.selected_ids().len() > 1 }
+
+fn sel_set(mut s: State, move ids: Vec<str>) {
+    if !ids.contains(s.selected) { s.selected = if ids.len() > 0 { ids[0].clone() } else { "" } }
+    s.group = ids
+}
+
+/// Shift+click: adds the region to the selection, or takes it out.
+pub fn State.select_also(mut s: State, id: str) {
+    s.commit()
+    let now = s.selected_ids()
+    let next: Vec<str> = []
+    let had = false
+    for other in now {
+        if other == id { had = true } else { next.push(other.clone()) }
+    }
+    if !had {
+        next.push(id.clone())
+        s.selected = id.clone()
+    }
+    sel_set(mut s, move next)
+}
+
+pub fn State.select_all(mut s: State) {
+    s.commit()
+    let ids: Vec<str> = []
+    for it in s.items { ids.push(it.id.clone()) }
+    sel_set(mut s, move ids)
+}
+
+/// The rubber band over sheet coordinates (unzoomed px): selects what it touches.
+pub fn State.band_select(mut s: State, x0: f64, y0: f64, x1: f64, y1: f64, done: bool) {
+    s.commit()
+    let left = std.f64.min(x0, x1)
+    let right = std.f64.max(x0, x1)
+    let top = std.f64.min(y0, y1)
+    let bottom = std.f64.max(y0, y1)
+    let ids: Vec<str> = []
+    for it in s.items {
+        let x = s.geom.left + it.x
+        if x + it.w + 6.0 > left && x < right && it.page_y + it.h > top && it.page_y < bottom { ids.push(it.id.clone()) }
+    }
+    s.selected = ""
+    sel_set(mut s, move ids)
+    s.band = if done { .None } else { .Some((left, top, right, bottom)) }
+}
+
+/// Moves every selected region by (dx, dy) from `origins`, none past the left or top edge.
+fn sel_place(mut s: State, origins: Vec<(str, f64, f64)>, dx: f64, dy: f64) -> bool {
+    let mx = 1.0e300
+    let my = 1.0e300
+    for o in origins {
+        mx = std.f64.min(mx, o.1)
+        my = std.f64.min(my, o.2)
+    }
+    let dx = std.f64.max(dx, 0.0 - mx)
+    let dy = std.f64.max(dy, 0.0 - my)
+    let moved = false
+    for o in origins {
+        let .Some(r) = find_region(s.doc, o.0) else { continue }
+        if r.x == o.1 + dx && r.y == o.2 + dy { continue }
+        place(mut r, o.1 + dx, o.2 + dy)
+        let _ = replace_in(mut s.doc.regions, r)
+        moved = true
+    }
+    moved
+}
+
+fn sel_origins(s: State) -> Vec<(str, f64, f64)> {
+    let out: Vec<(str, f64, f64)> = []
+    for id in s.selected_ids() {
+        if find_region(s.doc, id) is .Some(r) { out.push((id.clone(), r.x, r.y)) }
+    }
+    out
+}
+
+/// The arrow keys.
+pub fn State.move_selection(mut s: State, dx: f64, dy: f64) {
+    if !s.has_group() { s.move_selected(dx, dy); return }
+    s.commit()
+    let origins = sel_origins(s)
+    s.checkpoint()
+    if sel_place(mut s, origins, dx, dy) { s.refresh() }
+}
+
+/// A drag of region `id`: the whole group when it is one of several. One undo step.
+pub fn State.drag_selection(mut s: State, id: str, dx: f64, dy: f64, done: bool) {
+    if s.group_origin.len() == 0 {
+        if !(s.has_group() && s.is_selected(id)) { s.drag_region(id, dx, dy, done); return }
+        s.commit()
+        s.group_origin = sel_origins(s)
+        s.checkpoint()
+        s.selected = id.clone()
+    }
+    let step_x = std.f64.round(dx / STEP) * STEP
+    let step_y = std.f64.round(dy / STEP) * STEP
+    let origins = s.group_origin.clone()
+    if sel_place(mut s, origins, step_x, step_y) { s.refresh() }
+    if done { s.group_origin = [] }
+}
+
+pub fn State.delete_selection(mut s: State) {
+    if !s.has_group() { s.delete_selected(); return }
+    let ids = s.selected_ids()
+    s.commit()
+    s.checkpoint()
+    for id in ids { let _ = remove_in(mut s.doc.regions, id) }
+    s.group = []
+    s.selected = ""
+    s.refresh()
+}
+
+/// The selected regions as JSON and where each is, for copying.
+pub fn State.selected_clip(s: State) -> (Vec<str>, Vec<(f64, f64)>) {
+    let json: Vec<str> = []
+    let at: Vec<(f64, f64)> = []
+    for id in s.selected_ids() {
+        if find_region(s.doc, id) is .Some(r) {
+            json.push(r.json.encode())
+            at.push((r.x, r.y))
+        }
+    }
+    (json, at)
+}
+
+/// Puts copies of `json` below the selection, keeping how they lie to each other. The caller
+/// has taken the undo step.
+pub fn State.place_copies(mut s: State, json: Vec<str>, at: Vec<(f64, f64)>) {
+    if json.len() == 0 { return }
+    let ids = s.selected_ids()
+    let bottom = 0.0
+    for it in s.items {
+        if (ids.len() == 0 || ids.contains(it.id)) && it.y + it.h + STEP > bottom { bottom = it.y + it.h + STEP }
+    }
+    let left = 1.0e300
+    let top = 1.0e300
+    for p in at {
+        left = std.f64.min(left, p.0)
+        top = std.f64.min(top, p.1)
+    }
+    let made: Vec<str> = []
+    for i in 0..json.len() {
+        let value = json_of(json[i])
+        let id = s.fresh_id()
+        let kind = member_str(value, "kind")
+        let copy = with_member(value, "id", json_str(id))
+        let (x, y) = if i < at.len() { (at[i].0, bottom + at[i].1 - top) } else { (left, bottom) }
+        s.insert(quire.doc.Region { id: id.clone(), kind, json: copy }, x, y)
+        made.push(id.clone())
+    }
+    s.refresh()
+    s.selected = made[0].clone()
+    s.group = made
+}
+
+pub fn State.duplicate_selection(mut s: State) {
+    if !s.has_group() { s.duplicate(); return }
+    let (json, at) = s.selected_clip()
+    s.commit()
+    s.checkpoint()
+    s.place_copies(json, at)
+}
+
+/// `left`, `hcenter` and `top` line the edges up; `x` and `y` make the gaps equal.
+pub fn State.arrange_selection(mut s: State, how: str) -> bool {
+    let ids = s.selected_ids()
+    let spread = how == "x" || how == "y"
+    if ids.len() < (if spread { 3u64 } else { 2u64 }) { return false }
+    s.commit()
+    // id, x, y, w, h
+    let boxes: Vec<(str, f64, f64, f64, f64)> = []
+    for it in s.items {
+        if ids.contains(it.id) { boxes.push((it.id.clone(), it.x, it.y, it.w, it.h)) }
+    }
+    let left = 1.0e300
+    let right = 0.0
+    let top = 1.0e300
+    for b in boxes {
+        left = std.f64.min(left, b.1)
+        right = std.f64.max(right, b.1 + b.3)
+        top = std.f64.min(top, b.2)
+    }
+    let target: Vec<(str, f64, f64)> = []
+    if spread {
+        let across = how == "x"
+        boxes.sort_by({ a, b => sel_order(if across { a.1 } else { a.2 }, if across { b.1 } else { b.2 }) })
+        let first = if across { boxes[0].1 } else { boxes[0].2 }
+        let last = boxes[boxes.len() - 1].clone()
+        let span = (if across { last.1 + last.3 } else { last.2 + last.4 }) - first
+        let used = 0.0
+        for b in boxes { used += if across { b.3 } else { b.4 } }
+        let gap = (span - used) / (boxes.len() - 1).to_f64()
+        let pos = first
+        for b in boxes {
+            target.push(if across { (b.0.clone(), std.f64.round(pos), b.2) } else { (b.0.clone(), b.1, std.f64.round(pos)) })
+            pos += (if across { b.3 } else { b.4 }) + gap
+        }
+    } else {
+        for b in boxes {
+            let x = if how == "left" { left } else if how == "hcenter" { std.f64.round((left + right) / 2.0 - b.3 / 2.0) } else { b.1 }
+            let y = if how == "top" { top } else { b.2 }
+            target.push((b.0.clone(), x, y))
+        }
+    }
+    s.checkpoint()
+    for t in target {
+        if find_region(s.doc, t.0) is .Some(r) {
+            place(mut r, std.f64.max(t.1, 0.0), std.f64.max(t.2, 0.0))
+            let _ = replace_in(mut s.doc.regions, r)
+        }
+    }
+    s.refresh()
+    true
+}
+
+priv fn sel_order(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// The band being dragged, over the sheets.
+pub fn band_view(s: State, mut v: ui.View<Msg>) {
+    let .Some(b) = s.band else { return }
+    let st = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.08)), border: .Some(accent()), border_w: 1.0 })
+    v.col("band", ui.Box { w: .Hug, pad: inset((b.0 * s.zoom).to_f32(), (b.1 * s.zoom).to_f32()) }) { mut v =>
+        v.rect("box", ui.Box { w: .Fixed(((b.2 - b.0) * s.zoom).to_f32()), h: .Fixed(((b.3 - b.1) * s.zoom).to_f32()), style: st })
+    }
+}
+
+/// What a press on empty paper does, `origin` being the sheet coordinate of the drag's rect:
+/// let go where it was, the insertion point; dragged, the band.
+pub fn paper_drag(ev: ui.DragEvent, zoom: f64, top: f64, click: Msg) -> Option<Msg> {
+    let x0 = (ev.start_x - ev.rect.x).to_f64() / zoom
+    let y0 = (ev.start_y - ev.rect.y).to_f64() / zoom + top
+    let x1 = (ev.x - ev.rect.x).to_f64() / zoom
+    let y1 = (ev.y - ev.rect.y).to_f64() / zoom + top
+    let far = std.f32.abs(ev.x - ev.start_x) + std.f32.abs(ev.y - ev.start_y) >= 4.0
+    if ev.kind is .Start { return .None }
+    let done = !(ev.kind is .Move)
+    if far { .Some(Msg.Band { x0, y0, x1, y1, done }) }
+    else if done { .Some(click.clone()) }
+    else { .None }
+}
