@@ -464,7 +464,8 @@ static bool x11_dnd_message(LinuxShell *s, const xcb_client_message_event_t *cm)
 }
 
 static void x11_dnd_arrived(LinuxShell *s, const xcb_selection_notify_event_t *sn) {
-    if (g_dnd.source == XCB_WINDOW_NONE || sn->requestor != s->xwin) return;
+    if (g_dnd.source == XCB_WINDOW_NONE || sn->requestor != s->xwin || sn->target != g_dnd.uris
+        || (sn->property != XCB_ATOM_NONE && sn->property != g_dnd.prop)) return;
     bool ok = false;
     if (sn->property != XCB_ATOM_NONE) {
         xcb_get_property_reply_t *r = xcb_get_property_reply(

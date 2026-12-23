@@ -130,6 +130,65 @@ def notebook_move_section(s):
         check("q:=5" in f.read().replace(" ", ""), "the edit was lost")
 
 
+def inside(s):
+    """A notebook whose open note, Alpha, is in section Loads."""
+    book = notebook(s)
+    os.makedirs(os.path.join(book, "Loads"))
+    os.rename(os.path.join(book, "Alpha.quire"), os.path.join(book, "Loads", "Alpha.quire"))
+    s.start(book)
+    return book
+
+
+@scenario
+def notebook_rename_section(s):
+    """A section renamed from its menu, the open note in it followed."""
+    book = inside(s)
+    s.click(*LOADS, button=3)
+    s.click(150, LOADS[1] + 76)
+    s.shot("field")
+    s.click(123, 164)
+    s.key("a", ctrl=True)
+    s.type("Forces")
+    s.key("Return")
+    s.shot("renamed")
+    check(files(book) == ["Beta.quire", "Forces/Alpha.quire"], "files: %r" % files(book))
+
+
+@scenario
+def notebook_open_rename(s):
+    """Open and Rename on a note's menu."""
+    book = notebook(s)
+    s.start(book)
+    second = (100, 156)
+    s.click(*second, button=3)
+    s.click(150, second[1] + 19)
+    s.shot("opened")
+    s.click(*second, button=3)
+    s.click(150, second[1] + 47)
+    s.shot("field")
+    s.click(123, second[1] + 36)
+    s.key("a", ctrl=True)
+    s.type("Gamma")
+    s.key("Return")
+    s.shot("renamed")
+    check(files(book) == ["Alpha.quire", "Gamma.quire"], "files: %r" % files(book))
+
+
+@scenario
+def notebook_new_inside(s):
+    """New Note in Section and New Section Inside."""
+    book = inside(s)
+    s.click(*LOADS, button=3)
+    s.click(150, LOADS[1] + 19)
+    s.shot("note")
+    check(len([f for f in files(book) if f.startswith("Loads/")]) == 2, "files: %r" % files(book))
+    s.click(*LOADS, button=3)
+    s.click(150, LOADS[1] + 47)
+    s.shot("section")
+    made = [d for d in os.listdir(os.path.join(book, "Loads")) if not d.endswith(".quire")]
+    check(len(made) == 1, "no section inside: %r" % made)
+
+
 if __name__ == "__main__":
     for n in list(drive.SCENARIOS):
         if not n.startswith("notebook-"):
