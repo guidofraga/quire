@@ -149,3 +149,4 @@ priv fn descend(r: view Region, path: Vec<u64>, i: u64) -> Option<view Region> f
 /// A `.quire` folder, a `.quirez` file or a bare `document.json`.
 pub fn load(path: str) -> Bundle needs { std.sys.Fs } fails { DocError } { quire.doc.bundle.load(path)? }
 pub fn save(b: Bundle, path: str) needs { std.sys.Fs } fails { DocError } { quire.doc.bundle.save(b, path)? }
+pub fn save_with(b: Bundle, path: str, staged: Vec<quire.doc.single.File>) -> Vec<str> needs { std.sys.Fs } fails { DocError } { quire.doc.bundle.save_with(b, path, staged)? }

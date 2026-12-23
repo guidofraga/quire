@@ -15,6 +15,11 @@ pub fn load_fonts(dir: str) -> Vec<Font> needs { std.sys.Fs } fails { FontError 
         if move hints is .Ok(h) { face.hint(h.view_of()) }
         out.push(move face)
     }
+    for name in ["System-Regular", "System-Italic", "System-Bold", "System-BoldItalic"] {
+        let read = try std.sys.Fs.read("$dir/$name.ttf")
+        let .Ok(data) = move read else { break }
+        out.push(Font.load(name, move data)?)
+    }
     if math_face(out) is .None { fail FontError { message: "QuireMath has no MATH table" } }
     out
 }
@@ -27,3 +32,29 @@ pub fn math_face(fonts: Vec<Font>) -> Option<math.tex.MathFont> {
         .Err(_) => .None,
     }
 }
+
+priv fn unpacked(packed: Vec<u8>) -> Vec<u8> fails { FontError } {
+    let out = try std.compress.deflate.inflate_zlib(packed.view_of(), std.compress.deflate.Options {})
+    let .Ok(data) = move out else { fail FontError { message: "a built-in font is damaged" } }
+    data
+}
+
+/// The faces in the program, in the order of `load_fonts`; then the system sans's four.
+pub fn bundled_fonts() -> Vec<Font> fails { FontError } {
+    let out: Vec<Font> = []
+    for i in 0u64..9u64 {
+        let face = Font.load(FACES[i], unpacked(packed_face(i))?)?
+        if i < 4 { face.hint(unpacked(packed_hint(i))?.view_of()) }
+        out.push(move face)
+    }
+    for i in 9u64..13u64 {
+        let data = packed_face(i)
+        if data.is_empty() { break }
+        out.push(Font.load("SystemSans${i - 9}", unpacked(data)?)?)
+    }
+    out
+}
+
+/// The face of the interface's sans (plots, badges, older documents): the system's when the
+/// fonts have it, else Quire Sans. A family is four faces from this index.
+pub fn sans_of(fonts: Vec<Font>) -> u64 { if fonts.len() >= 13 { 9 } else { 4 } }

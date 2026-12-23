@@ -339,6 +339,7 @@ pub fn welcome_view(s: State, mut v: ui.View<Msg>) {
     // a dialog opened from here stands over the blank page, and closing it comes back
     if s.dlg.open != "" { return }
     let g10 = dlg_veil_open(mut v, 0.22)
+        dlg_keys(s, mut v)
         dlg_card(mut v, k, s.dark, x0, top, 760.0, h, 12.0)
         dlg_logo(mut v, left, y0 + 139.5)
         dlg_text(mut v, 1, x0 + 81.0, y0 + 143.0, 120.0, 33.0, "Quire", 24.0, ui.FACE_BOLD, k.ink, .Left)
