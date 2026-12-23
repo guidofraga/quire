@@ -42,6 +42,11 @@ pub struct Item {
     failed: bool = false
     checked: bool = false
     rows: Vec<Vec<str>> = []
+    /// A table's first row and first column are headings.
+    head_row: bool = false
+    head_col: bool = false
+    /// A heading's number, `1.2`.
+    number: str = ""
     /// The math line shows its result.
     show: bool = false
     input: Option<quire.ast.Expr> = .None
@@ -539,6 +544,10 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.h = text_height(it.source, it.w)
     } else if r.kind == "table" {
         it.rows = table_rows(r.json)
+        if r.json.get_view("header") is .Some(h) {
+            if h.get_view("row") is .Some(b) { it.head_row = b.as_bool() ?? false }
+            if h.get_view("column") is .Some(b) { it.head_col = b.as_bool() ?? false }
+        }
         let total = 0.0
         if r.json.get_view("columns") is .Some(cols) {
             for c in 0..cols.len() {
@@ -635,6 +644,8 @@ pub fn State.refresh(mut s: State) {
             }
         }
     }
+    number_headings(s.doc, mut items)
+    fill_contents(s.doc, mut items, s.checks, s.failing)
     for i in 0..items.len() {
         if items[i].error != "" { items[i].h += 15.0 }
     }
@@ -713,4 +724,58 @@ pub fn State.toggle_show(mut s: State) {
     else { r.json = without_member(r.json, "show") }
     let _ = replace_in(mut s.doc.regions, r)
     s.refresh()
+}
+
+fn number_headings(d: quire.doc.Document, mut items: Vec<Item>) {
+    let wanted = false
+    if d.json.get_view("styles") is .Some(styles) {
+        if styles.get_view("numbering") is .Some(n) { wanted = n.get_view("headings").is_some() }
+    }
+    if !wanted { return }
+    let one: u64 = 0
+    let two: u64 = 0
+    for i in 0..items.len() {
+        if items[i].kind != "text" || items[i].source.starts_with("{") { continue }
+        let .Some(head) = heading(items[i].source) else { continue }
+        if head.0 == 1 {
+            one += 1
+            two = 0
+            items[i].number = "${one}."
+        } else if head.0 == 2 {
+            two += 1
+            items[i].number = "${one}.${two}"
+        }
+    }
+}
+
+/// Contents and summary-of-checks regions list what the rest of the document holds.
+fn fill_contents(d: quire.doc.Document, mut items: Vec<Item>, checks: u64, failing: u64) {
+    for i in 0..items.len() {
+        if items[i].kind != "toc" { continue }
+        let of = ""
+        let title = ""
+        if find_region(d, items[i].id) is .Some(r) {
+            of = member_str(r.json, "of")
+            title = member_str(r.json, "title")
+        }
+        let rows: Vec<Vec<str>> = []
+        if of == "checks" {
+            rows.push(["title", if title == "" { "Summary of checks" } else { title.clone() }])
+            rows.push([if failing > 0 { "bad" } else { "good" }, if failing > 0 { "${failing} of ${checks} failing" } else { "All ${checks} passing" }])
+            for it in items {
+                if !it.checked { continue }
+                let line = if it.note == "" { it.source.clone() } else { "${it.source}   ${it.note}" }
+                rows.push([if it.failed { "✗" } else { "✓" }, move line])
+            }
+        } else {
+            rows.push(["title", if title == "" { "Contents" } else { title.clone() }])
+            for it in items {
+                if it.kind != "text" || it.source.starts_with("{") { continue }
+                let .Some(head) = heading(it.source) else { continue }
+                rows.push(["", "${it.number} ${head.1}"])
+            }
+        }
+        items[i].h = 8.0 + 22.0 * rows.len().to_f64()
+        items[i].rows = move rows
+    }
 }

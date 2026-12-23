@@ -120,8 +120,12 @@ fn welcome(s: State, mut v: ui.View<Msg>, p: Palette) {
             if s.message != "" { text_in(mut v, "message", s.message, 12.0, 0, error_ink()) }
             text_in(mut v, "new-label", "New from a template", 12.0, 2, p.ink)
             let names = template_names()
-            for i in 0..names.len() {
-                flat_button(mut v, "t${i}", names[i], p, .New(i))
+            for line in 0..(names.len() + 2) / 3 {
+                v.row_ix(line, ui.Box { gap: 6.0 }) { mut v =>
+                    for i in line * 3..std.num.min<u64>(line * 3 + 3, names.len()) {
+                        flat_button(mut v, "t${i}", names[i], p, .New(i))
+                    }
+                }
             }
             if s.recent.len() > 0 {
                 text_in(mut v, "recent-label", "Recent", 12.0, 2, p.ink)
