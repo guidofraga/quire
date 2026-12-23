@@ -107,7 +107,10 @@ priv fn fb_select(mut v: ui.View<Msg>, key: str, w: f32, kind: FbLabel, label: s
         v.space()
         chevron(mut v, "c", p.muted)
     }
-    if !disabled { v.on_click(Msg.Menu(popup.clone())) }
+    if disabled { return }
+    // the link's address field is not ported; an open popup closes by its whole name
+    if popup == "fb-link" { v.on_click(.MenuPick("fmt:link")) }
+    else { v.on_click(.Menu(if open { s.menu.clone() } else { popup.clone() })) }
 }
 
 priv fn fb_text_group(s: State, mut v: ui.View<Msg>, p: Palette, editing: bool) {

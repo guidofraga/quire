@@ -131,9 +131,13 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
             if numbered {
                 numbers.insert(r.id.clone(), number.clone())
                 labels.insert(r.id.clone(), "Section $number")
+                labels.insert("${r.id}#num", number.clone())
             } else {
                 labels.insert(r.id.clone(), "“${plain_heading(text)}”")
+                labels.insert("${r.id}#num", number.clone())
             }
+            labels.insert("${r.id}#title", plain_heading(text))
+            labels.insert("${r.id}#page", "page 1")
             headings.push(Heading { id: r.id.clone(), number: if numbered { number } else { "" }, level, title: plain_heading(text) })
         } else if !member(r.json, "caption").is_null() {
             let table = r.kind == "table"
@@ -142,6 +146,10 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
             let label = label_pattern(json, lang, table).replace("{n}", "$n")
             captions.insert(r.id.clone(), label.clone())
             labels.insert(r.id.clone(), short(label))
+            labels.insert("${r.id}#num", "$n")
+            let title = localized(member(member(r.json, "caption"), "text"), lang)
+            labels.insert("${r.id}#title", if title.is_empty() { short(label) } else { title })
+            labels.insert("${r.id}#page", "page 1")
         }
     }
 
@@ -177,15 +185,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
         if views.lookup(key) is .Some(i) { view = report.regions.get_view(i) }
         let width = std.f64.max(g.content_w - p.x, 120.0)
         if r.kind == "text" {
-            let text = localized(member(r.json, "text"), lang)
-            if number_of(r.json, "width") is .Some(w) && w > 20.0 { width = std.f64.min(w, std.f64.max(g.content_w - p.x, 120.0)) }
-            let fl = rich(sheet.text, text, sheet.style(), width, text_of(r.json, "align"), numbers.get(r.id) ?? "")
-            let h = fl.y
-            let used = std.f64.max(fl.used, 1.0)
-            let out = fl.block.clone()
-            out.h = h
-            out.w = used
-            block = out
+            block = text_block(sheet, r, p.x, g.content_w, numbers.get(r.id) ?? "")
         } else if r.kind == "math" {
             block = math_line(sheet, r, view, text_of(r.json, "expr"), text_of(r.json, "show"), 0.0)
         } else if r.kind == "solve" {
@@ -255,6 +255,23 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
     for h in mut headings {
         for it in list {
             if it.id == h.id && !it.parts.is_empty() { h.at = it.parts[0].page + 1 }
+        }
+    }
+    // and so are the pages that references name
+    let start = number_of(member(page, "pageNumber"), "start") ?? 1.0
+    let moved_refs = false
+    for it in list {
+        if it.parts.is_empty() || sheet.text.labels.lookup("${it.id}#page") is .None { continue }
+        sheet.text.labels.insert("${it.id}#page", "page ${it.parts[0].page + std.f64.max(start, 0.0).to_u64()}")
+        moved_refs = true
+    }
+    if moved_refs {
+        for i in 0..list.len() {
+            for p in placed {
+                if document.at(p.path) is .Some(r) && r.id == list[i].id && r.kind == "text" && localized(member(r.json, "text"), lang).contains("{.page}") {
+                    list[i].block = padded(text_block(sheet, r, p.x, g.content_w, numbers.get(r.id) ?? ""))
+                }
+            }
         }
     }
     for i in tocs {
@@ -340,6 +357,16 @@ priv fn align_notes(s: Sheet, d: quire.doc.Document, placed: Vec<quire.doc.Place
             }
         }
     }
+}
+
+priv fn text_block(s: Sheet, r: quire.doc.Region, x: f64, content_w: f64, number: str) -> Block {
+    let width = std.f64.max(content_w - x, 120.0)
+    if number_of(r.json, "width") is .Some(w) && w > 20.0 { width = std.f64.min(w, width) }
+    let fl = rich(s.text, localized(member(r.json, "text"), s.lang), s.style(), width, text_of(r.json, "align"), number)
+    let out = fl.block.clone()
+    out.h = fl.y
+    out.w = std.f64.max(fl.used, 1.0)
+    out
 }
 
 priv fn padded(b: Block) -> Block {
