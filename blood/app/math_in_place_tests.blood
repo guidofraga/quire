@@ -1,7 +1,7 @@
 /// Math typed directly in the drawn formula, by keys alone.
 namespace quire.app
 
-fn mip_typed(mut w: ui.Scene<Msg>, mut run: Run, text: str) needs { std.sys.Env, std.sys.Fs } {
+fn mip_typed(mut w: ui.Scene<Msg>, mut run: Run, text: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
     for c in quire.mathedit.chars_of(text) { step(mut w, mut run, .Commit { text: c.clone() }) }
 }
 
@@ -55,7 +55,7 @@ test "undo stays in the formula, leaving by the arrows writes it, a word and a s
     }
 }
 
-fn mip_started(mut w: ui.Scene<Msg>, mut run: Run) needs { std.sys.Env, std.sys.Fs } {
+fn mip_started(mut w: ui.Scene<Msg>, mut run: Run) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
     turn(mut w, mut run, .PageClick { x: 100.0, y: 40.0 })
 }
 
