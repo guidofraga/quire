@@ -59,8 +59,8 @@ pub fn tex_piece(c: TextCtx, tex: str, st: Style, display: bool) -> Piece {
     let core: str = quire.service.names.inline_core(tex)
     let parsed = try quire.ast.parse(core)
     if move parsed is .Ok(e) {
-        // math in a line of text is set at the math size, not the text's
-        let size: f64 = 16.0
+        // as the page view sets `math`: a fifth larger than the text around it
+        let size: f64 = st.size * 1.2
         let units: Vec<str> = []
         if c.maths.get_view(tex) is .Some(v) { units = v.units.clone() }
         let box = expr_box(c, e, units, size, st.color)
