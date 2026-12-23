@@ -37,3 +37,21 @@ test "parity disk: opening a document with something left out puts the banner up
         assert s.notes_kind == "opened" && s.notes_items.len() == 1 && s.message == ""
     }
 }
+
+test "parity notebook: the palette lists every note with its section and opens it" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-palette")?
+        let dir = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = nb_book(dir)?
+        s.query = "Friction"
+        let found = ""
+        let id = ""
+        for r in dlg_rows(s, s.query) { if !r.head && found == "" { found = "${r.group}|${r.label}|${r.hint}"; id = r.id.clone() } }
+        assert found == "Go to|Friction — Mechanics › Forces|note"
+        assert id == "note:Mechanics/Forces/Friction.quire"
+        let cmds = ui.Cmds<Msg>.new()
+        dlg_run(mut s, id, mut cmds)
+        assert open_rel(s) == "Mechanics/Forces/Friction.quire"
+    }
+}
