@@ -239,6 +239,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 s.act.clip_out = false
                 let _ = ui.engine.host_clipboard_write(r.window_handle(ui.app.MAIN), s.act.clip_text)
             }
+            if s.act.image_of != "" {
+                let id: str = s.act.image_of.clone()
+                s.act.image_of = ""
+                s.copy_plot_image(r.window_handle(ui.app.MAIN), id)
+                r.invalidate(ui.app.MAIN)
+                r.wake_now()
+            }
             if s.act.paste_wanted {
                 s.act.paste_wanted = false
                 let text = ui.engine.host_clipboard_read(r.window_handle(ui.app.MAIN)) ?? ""

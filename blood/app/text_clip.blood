@@ -1,0 +1,236 @@
+/// Copy, cut and paste inside the text editor that edits as shown. Copy gives the system the
+/// visible text and keeps the djot piece in the app; paste puts the piece back with its marks,
+/// or text from elsewhere, escaped as the original writes it (`escapeText`, `literalStart`).
+namespace quire.app
+
+/// `source` without its escaped characters: what is left is markup.
+pub fn tc_bare(source: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i + 1 < source.len() {
+        if source.byte(i) == '\\' && source.byte(i + 1) < 0x80u8 {
+            out.push(source[from..i])
+            i += 2
+            from = i
+        } else {
+            i += 1
+        }
+    }
+    out.push(source[from..])
+    out
+}
+
+fn tc_escape(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == '\\' || c == '*' || c == '_' || c == '[' || c == ']' || c == '{' || c == '}' || c == '`' || c == '~' || c == '^' || c == '$' || c == '<' || c == '>' || c == '#' || c == '|' || c == '"' {
+            out.push(text[from..i])
+            out.push("\\")
+            from = i
+        }
+    }
+    out.push(text[from..])
+    out
+}
+
+fn tc_gap(s: str, i: u64) -> bool { i >= s.len() || s.byte(i) == ' ' || s.byte(i) == '\t' }
+
+/// Makes literal what would start a list or a rule at the start of a line.
+fn tc_literal_start(line: str) -> str {
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) == ' ' { i += 1 }
+    if i >= line.len() { return line.clone() }
+    let c = line.byte(i)
+    let rule = c == '-'
+    let dashes: u64 = 0
+    for j in i..line.len() {
+        if line.byte(j) == '-' { dashes += 1 } else if line.byte(j) != ' ' { rule = false }
+    }
+    if (rule && dashes >= 3) || ((c == '-' || c == '+' || c == ':') && tc_gap(line, i + 1)) { return "${line[..i]}\\${line[i..]}" }
+    let j = i
+    if c == '(' { j += 1 }
+    let start = j
+    let digits = j < line.len() && line.byte(j) >= '0' && line.byte(j) <= '9'
+    while j < line.len() {
+        let d = line.byte(j)
+        let fits = if digits { d >= '0' && d <= '9' } else { (d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') }
+        if !fits { break }
+        j += 1
+    }
+    let roman = true
+    for k in start..j { if !"ivxlcdmIVXLCDM".contains("${line[k..k + 1]}") { roman = false } }
+    if j == start || (!digits && j - start > 1 && !roman) { return line.clone() }
+    if j >= line.len() || !(line.byte(j) == '.' || line.byte(j) == ')') || !tc_gap(line, j + 1) { return line.clone() }
+    if c == '(' { return "${line[..i]}\\(${line[i + 1..j]}\\${line[j..]}" }
+    "${line[..j]}\\${line[j..]}"
+}
+
+/// How many characters a reader sees, spaces and line ends apart.
+fn tc_weight(seen: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..seen.len() { if seen.byte(i) != ' ' && seen.byte(i) != '\n' { n += 1 } }
+    n
+}
+
+/// The visible text between two source offsets.
+fn tc_visible(source: str, lo: u64, hi: u64) -> str {
+    let seen: str = shown(source).seen.clone()
+    let from: Option<u64> = .None
+    let to: u64 = 0
+    for (k, at) in caret_places(source) {
+        if at >= lo && from is .None { from = .Some(k) }
+        if at <= hi { to = k }
+    }
+    let a = from ?? seen.len()
+    if to <= a { return "" }
+    let end = std.num.min<u64>(to, seen.len())
+    while end > a && seen.byte(end - 1) == '\n' { end -= 1 }
+    "${seen[a..end]}"
+}
+
+/// Plain text from elsewhere as djot lines: empty lines go, as in the original.
+fn tc_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.replace("\r", "\n").split("\n") {
+        if l.trim() != "" { out.push(tc_literal_start(tc_escape(l))) }
+    }
+    out
+}
+
+/// What a copy of `lo..hi` keeps: the plain text, and the djot that gives its marks back.
+pub fn tc_piece(source: str, lo: u64, hi: u64) -> (str, str) {
+    let plain = tc_visible(source, lo, hi)
+    let (head, _) = tx_cut(source, hi, source.len())
+    let (cut, _) = tx_cut(head, 0, std.num.min<u64>(lo, head.len()))
+    let piece: str = cut.trim().clone()
+    if tc_weight(shown(piece).seen) != tc_weight(plain) { piece = std.text.join(tc_lines(plain), "\n\n") }
+    (move plain, move piece)
+}
+
+/// The markers of the marks around source offset `at`, outermost first.
+fn tc_marks(source: str, at: u64) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for b in quire.doc.djot.parse("${source[..at]}\u{e000}${source[at..]}") {
+        match b {
+            .Para { inlines, attrs: _ } => { let _ = tc_around(mut out, inlines) }
+            .Heading { level: _, inlines, attrs: _ } => { let _ = tc_around(mut out, inlines) }
+            .Items(l) => {
+                for it in l.items {
+                    for inner in it.blocks {
+                        if inner is .Para { inlines, attrs: _ } { let _ = tc_around(mut out, inlines) }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn tc_around(mut out: Vec<(str, str)>, list: Vec<quire.doc.djot.Inline>) -> bool {
+    for i in list {
+        match i {
+            .Text(t) => { if t.contains("\u{e000}") { return true } }
+            .Emph(c) => { if tc_inside(mut out, "_", "_", c) { return true } }
+            .Strong(c) => { if tc_inside(mut out, "*", "*", c) { return true } }
+            .Sup(c) => { if tc_inside(mut out, "^", "^", c) { return true } }
+            .Sub(c) => { if tc_inside(mut out, "~", "~", c) { return true } }
+            .Delete(c) => { if tc_inside(mut out, "{-", "-}", c) { return true } }
+            .Insert(c) => { if tc_inside(mut out, "{+", "+}", c) { return true } }
+            .Mark(c) => { if tc_inside(mut out, "{=", "=}", c) { return true } }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn tc_inside(mut out: Vec<(str, str)>, open: str, close: str, list: Vec<quire.doc.djot.Inline>) -> bool {
+    out.push((open.clone(), close.clone()))
+    if tc_around(mut out, list) { return true }
+    let _ = out.pop() catch { std.NotFound { .. } => ("", "") }
+    false
+}
+
+/// `source` with the djot lines at `at`: the first joins the line there, each further one is a
+/// paragraph, or an item in a list; marks around the caret close and reopen at each break.
+fn tc_splice(source: str, at: u64, lines: Vec<str>) -> (str, u64) {
+    let start = at
+    while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
+    let (mark, following) = list_marker("${source[start..]}")
+    let open = ""
+    let close = ""
+    if lines.len() > 1 {
+        let marks = tc_marks(source, at)
+        for m in marks { open.push(m.0) }
+        for i in 0..marks.len() { close.push(marks[marks.len() - 1 - i].1) }
+    }
+    let out: str = "${source[..at]}"
+    for i in 0..lines.len() {
+        let line: str = lines[i].clone()
+        let own = list_marker(line).0
+        if i == 0 {
+            if at > start + mark.len() || mark != "" { line = "${line[own.len()..]}" }
+        } else {
+            out.push(close)
+            out.push(if mark != "" { "\n" } else { "\n\n" })
+            if own == "" && mark != "" { out.push(following) }
+            out.push(open)
+        }
+        out.push(line)
+    }
+    let caret = out.len()
+    out.push(source[at..])
+    (move out, caret)
+}
+
+/// The source after pasting over `lo..hi`: the kept piece when the clipboard still says what it
+/// said, unless its marks would come out as text there.
+pub fn tc_pasted(source: str, lo: u64, hi: u64, text: str, kept: (str, str)) -> Option<(str, u64)> {
+    let (base, here) = if hi > lo { tx_cut(source, lo, hi) } else { (source.clone(), lo) }
+    let want = tc_weight(shown(base).seen)
+    if kept.1 != "" && text == kept.0 {
+        let lines: Vec<str> = []
+        for l in kept.1.split("\n") { if l.trim() != "" { lines.push(l.clone()) } }
+        let out = tc_splice(base, here, lines)
+        if tc_weight(shown(out.0).seen) == want + tc_weight(text) { return .Some((out.0.clone(), out.1)) }
+    }
+    let lines = tc_lines(text)
+    if lines.len() == 0 { return .None }
+    .Some(tc_splice(base, here, lines))
+}
+
+pub fn tc_copy(mut s: State, source: str, lo: u64, hi: u64) {
+    if hi <= lo { return }
+    let (plain, piece) = tc_piece(source, lo, hi)
+    if plain == "" { return }
+    // regions copied before are no longer what the clipboard holds
+    s.act.clip = []
+    s.act.clip_at = []
+    s.act.clip_text = plain.clone()
+    s.act.clip_out = true
+    s.act.rich_plain = plain.clone()
+    s.act.rich = piece.clone()
+}
+
+/// What came from the system clipboard, into the text being edited. One step of its undo.
+pub fn tc_paste(mut s: State, text: str) {
+    let .Some(ed) = s.editing else { return }
+    let source = tx_source(ed.lines)
+    let id: str = ed.id.clone()
+    let (from, at) = tx_carets(s, id, source)
+    s.tx_id = id.clone()
+    let kept: (str, str) = if s.act.paste_plain { ("", "") } else { (s.act.rich_plain.clone(), s.act.rich.clone()) }
+    s.act.paste_plain = false
+    let lo = std.num.min<u64>(from, at)
+    let hi = std.num.max<u64>(from, at)
+    let .Some(next) = tc_pasted(source, lo, hi, text, kept) else {
+        s.message = act_say(s, "There is nothing to paste", "Não há nada para colar", "No hay nada que pegar")
+        return
+    }
+    s.tx_undo.push((source.clone(), at))
+    tx_write(mut s, next.0, next.1)
+    tx_sync_selection(mut s)
+}

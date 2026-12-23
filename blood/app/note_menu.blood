@@ -66,6 +66,17 @@ fn say(mut s: State, key: str, what: str, place: str) -> str {
     quire.i18n.tv(s.panel.lang, key, args)
 }
 
+/// The offered undos follow an item that was renamed or moved, and what was in it.
+fn follow_undos(mut s: State, from: str, to: str) {
+    let all: Vec<MoveUndo> = []
+    for u in s.panel.tm.undo {
+        let now: str = if under(u.now, from) { "$to${u.now[from.len()..]}" } else { u.now.clone() }
+        let dir: str = if under(u.dir, from) { "$to${u.dir[from.len()..]}" } else { u.dir.clone() }
+        all.push(MoveUndo { now, dir, index: u.index, what: u.what.clone() })
+    }
+    s.panel.tm.undo = move all
+}
+
 /// Moves `rel` into `to` at `index`, the open note written first and followed. False when
 /// nothing moved.
 fn move_to(mut s: State, rel: str, to: str, index: Option<u64>) -> bool needs { std.sys.Fs } {
@@ -79,6 +90,7 @@ fn move_to(mut s: State, rel: str, to: str, index: Option<u64>) -> bool needs { 
             let was = open != "" && under(open, rel)
             let next: str = if was { "${now[0]}${open[rel.len()..]}" } else { "" }
             follow(mut s, was, next)
+            follow_undos(mut s, rel, now[0])
             let kept: Vec<str> = []
             for c in s.panel.closed { if c != to { kept.push(c.clone()) } }
             s.panel.closed = kept.clone()
@@ -116,14 +128,14 @@ fn undo_move(mut s: State) needs { std.sys.Fs } {
         s.message = tr(s, "sidebar.nothingToUndo")
         return
     }
+    let last = s.panel.tm.undo[n - 1].clone()
+    // one that can't go back stays offered
+    if !move_to(mut s, last.now, last.dir, .Some(last.index)) { return }
     let rest: Vec<MoveUndo> = []
     for i in 0..n - 1 {
         let u = s.panel.tm.undo[i].clone()
         rest.push(move u)
     }
-    let last = s.panel.tm.undo[n - 1].clone()
-    // one that can't go back stays offered
-    if !move_to(mut s, last.now, last.dir, .Some(last.index)) { return }
     s.panel.tm.undo = move rest
     s.message = say(mut s, "notebook.undidMove", last.what, "")
 }
@@ -198,7 +210,7 @@ fn trash_item(mut s: State, rel: str) needs { std.sys.Fs, std.sys.Env, std.sys.C
     }
 }
 
-fn move_query_id() -> ui.Id { ui.key("app").child("treedlg").child("card").child("q") }
+fn move_query_id() -> ui.Id { ui.key("app").child("treedlg").child("place").child("card").child("q") }
 
 pub fn tree_update(mut s: State, move msg: TreeMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     // the right click also asked for a page menu, which is not one here
@@ -453,8 +465,10 @@ pub fn tree_menu_view(s: State, mut v: ui.View<Msg>) {
         }
         let card = v.style(ui.Style { bg: .Some(k.field), border: .Some(side_ink(s.dark).border), border_w: 1.0, radius: 12.0, blocks_input: true })
         let x = std.f32.max(0.0, (v.width() - 380.0) / 2.0)
-        v.col("card", ui.Box { w: .Fixed(380.0), h: .Hug, style: card, pad: ui.Insets.all(16.0) }) { mut v =>
-            if moving != "" { move_card(s, mut v, moving) } else { trash_card(s, mut v, trashing) }
+        v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: 120.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("card", ui.Box { w: .Fixed(380.0), h: .Hug, style: card, pad: ui.Insets.all(16.0) }) { mut v =>
+                if moving != "" { move_card(s, mut v, moving) } else { trash_card(s, mut v, trashing) }
+            }
         }
     }
 }
