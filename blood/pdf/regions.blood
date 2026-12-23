@@ -11,6 +11,7 @@ pub struct Sheet {
     family: u64
     content_w: f64
     mode: str = "formula-result"
+    typeset: bool = false
 }
 
 pub fn Sheet.style(s: Sheet) -> Style { Style { size: s.body, family: s.family } }

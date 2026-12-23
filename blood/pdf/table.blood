@@ -41,17 +41,10 @@ pub fn table_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.servic
             let align: str = if j < columns.len() { text_of(columns[j], "align") } else { "" }
             if view is .Some(v) && i < v.outcome.cells.len() && j < v.outcome.cells[i].len() {
                 if v.outcome.cells[i][j].error.is_some() { cs.color = RED }
-                if v.outcome.cells[i][j].shown is .Some(t) {
-                    if t == "OK" {
-                        cs.color = GREEN
-                        cs.bold = true
-                        fill = 0xEEF6F0
-                    }
-                    if t == "FAIL" {
-                        cs.color = RED
-                        cs.bold = true
-                        fill = 0xFAEDED
-                    }
+                if v.outcome.cells[i][j].verdict is .Some(ok) {
+                    cs.color = if ok { GREEN } else { RED }
+                    cs.bold = true
+                    fill = if ok { 0xEEF6F0 } else { 0xFAEDED }
                 }
             }
             let fl = Flow { y: 3.0 }
@@ -97,7 +90,14 @@ priv fn cell_text(s: Sheet, row: std.json.Value, view: Option<view quire.service
         return out
     }
     if view is .Some(v) && i < v.outcome.cells.len() && j < v.outcome.cells[i].len() {
-        if v.outcome.cells[i][j].shown is .Some(t) { return pretty(t) }
+        if v.outcome.cells[i][j].shown is .Some(t) {
+            // a text value reads without its quotes
+            if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") {
+                let inner: str = t[1..t.len() - 1].clone()
+                return inner
+            }
+            return pretty(t)
+        }
         if v.outcome.cells[i][j].error is .Some(e) { return e.clone() }
     }
     if row.at_view(j) is .Some(x) {
