@@ -12,6 +12,7 @@ Package {
         Dep { name: "quire.docx" }
         Dep { name: "quire.pdf" }
         Dep { name: "svg" }
+        Dep { name: "xml" }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }
         Dep { name: "ui.tokens" }
