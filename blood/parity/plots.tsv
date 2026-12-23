@@ -1,5 +1,5 @@
 changes	measures from the first report, so opening a document says nothing	fixed	the first report measures, so opening a document says nothing	
-changes	names the definition and counts the results that moved	fixed	names the definition and counts the results that moved, with the check that now fails ;; an edit says in the status line what it changed, and the check that now fails ;; e2e:changes-said	the tint holds for 1.6 s instead of fading; the message is in the status line, not sent to a screen reader
+changes	names the definition and counts the results that moved	fixed	names the definition and counts the results that moved, with the check that now fails ;; an edit says in the status line what it changed, and the check that now fails ;; e2e:changes-said	the message is not announced to a screen reader: the Linux accessibility adapter is compiled out in vendor/ui
 changes	gives only the count when several definitions changed, and says how many are off screen	fixed	only the count when several definitions changed, and how many are off screen	off screen is measured from the page view's scroll and height, vertically only
 changes	says nothing when no result moved, or when an error replaced it	fixed	nothing is said when no result moved, or when an error replaced it	
 changes	reads the name a definition defines	fixed	the name a definition defines	
@@ -16,8 +16,8 @@ plotGeometry	builds arms for +, x and *, and nothing for the circles	ok	plus, x 
 plotGeometry	makes one unit of x as long on the page as one unit of y	ok	equal spans	
 plotGeometry	grows y about its middle when x has more units per pixel	ok	equal spans	
 plotGeometry	leaves unmeasurable spans alone	ok	unmeasurable spans are left alone	
-plotGeometry	counts whole frames and keeps the rest	differs		an animated plot advances one frame per timer tick of 1000/fps ms; a late tick is not caught up, so a slow machine plays the animation slower
-plotGeometry	does nothing for a zero rate or a negative time	differs		a rate of 0 or less plays at 20 frames a second (frame_delay); there is no elapsed-time accumulator
+plotGeometry	counts whole frames and keeps the rest	fixed	an animation counts whole frames and keeps the rest ;; a late timer is caught up by the frames it missed	a timer per frame in place of the browser's animation frames; the clock is the wall clock
+plotGeometry	does nothing for a zero rate or a negative time	fixed	a zero rate or a negative time does nothing	
 plotGeometry	gives up on a range it can't divide instead of looping	ok	ticks give up on a range they can't divide	
 plotGeometry	steps a 0 to 7 span evenly, as 0, 2, 4, 6 (it was 0, 3, 5)	ok	ticks step a 0 to 7 span evenly	
 plotGeometry	keeps to steps of 1, 2 and 5, and labels every tick with its own value	ok	steps keep to 1, 2 and 5 and every tick is labelled with its value	

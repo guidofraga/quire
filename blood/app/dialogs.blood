@@ -38,6 +38,8 @@ pub struct Dialogs {
     /// until the timer that ends it is set, `flash_round` telling a later flash from an earlier.
     flash: Vec<str> = []
     flash_new: bool = false
+    /// The regions of the round that is now fading out.
+    faded: Vec<str> = []
     flash_round: u64 = 0
     flash_cause: Vec<str> = []
     flash_fail: Vec<str> = []

@@ -385,6 +385,18 @@ fn to_tsv(text: str) -> str {
     if text.contains("\t") || text.contains("\n") || text.contains("\"") { "\"${text.replace("\"", "\"\"")}\"" } else { text.clone() }
 }
 
+fn parse_cells_tabbed(lines: Vec<str>) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for l in lines {
+        for row in parse_cells("$l\t") {
+            let cells = row.clone()
+            let _ = cells.pop() catch { std.NotFound { .. } => "" }
+            out.push(move cells)
+        }
+    }
+    out
+}
+
 /// Puts the selected cells' text, as written, on the clipboard.
 fn to_copy(mut s: State, id: str, row: u64, col: u64, anchor: (u64, u64), cut: bool) {
     s.commit()
@@ -400,6 +412,9 @@ fn to_copy(mut s: State, id: str, row: u64, col: u64, anchor: (u64, u64), cut: b
     }
     s.act.clip = []
     s.act.clip_text = std.text.join(lines, "\n")
+    // a table for Word and Excel
+    s.act.html = html_table_of(parse_cells_tabbed(lines), false, false, [])
+    s.act.html_for = s.act.clip_text.clone()
     s.act.clip_out = true
     // copied formulas move with the paste; cut ones keep their references
     s.act.cells_from = if cut { .None } else { .Some((std.num.min<u64>(row, anchor.0), std.num.min<u64>(col, anchor.1))) }

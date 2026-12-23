@@ -173,6 +173,11 @@ pub struct State {
     note_retries: u32 = 0
     note_failed: Option<u64> = .None
     note_held: str = ""
+    /// The warnings banner (notes_banner.blood).
+    notes_kind: str = ""
+    notes_name: str = ""
+    notes_items: Vec<str> = []
+    notes_open: bool = false
     rev: u64 = 0
     /// The free canvas (`page.view` is not "pages"): no sheets, a dotted ground.
     canvas: bool = false
@@ -186,6 +191,8 @@ pub struct State {
     /// The zoom at which the page fills the view's width (0 before the first look, and for a
     /// document just opened), and the zoom set to keep it whole.
     fit_width_zoom: f64 = 0.0
+    /// The header or footer being edited on the page.
+    hf: Option<HfEdit> = .None
     fitted: Option<Fitted> = .None
     /// Today as YYYY-MM-DD, for the `{date}` of a header or footer.
     today: str = ""
@@ -233,6 +240,9 @@ pub struct State {
     /// "Page 2 of 5" shown while scrolling (0: none), the showing's number and the offset seen.
     hint_page: u64 = 0
     hint_seq: u64 = 0
+    // the notice whose time runs (toast.blood)
+    toast_said: str = ""
+    toast_seq: u64 = 0
     hint_at: f64 = 0.0
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
@@ -1406,8 +1416,10 @@ pub fn State.refresh(mut s: State) {
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
     // another document's results are not changes of these
     s.fit_width_zoom = 0.0
+    s.hf = .None
     s.items = []
     s.dlg.flash = []
+    s.dlg.faded = []
     s.bundle = bundle_of(d)
     s.bundle.path = path.clone()
     s.stamp = .None

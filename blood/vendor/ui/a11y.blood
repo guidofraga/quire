@@ -708,6 +708,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
     let vis: u64 = std.hash.FNV_BASIS
     let hidden_until: u64 = 0
     let deco_until: u64 = 0
+    let named_until: u64 = 0
     let occluded_until: u64 = 0
     let scroll_until: u64 = 0
     let inner_clip_until: u64 = 0
@@ -722,6 +723,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
         let is_dialog = false
         let field_label = Option<(u32, u32)>.None
         let flags: u8 = 0u8
+        let name = Option<(u32, u32)>.None
         let vat: u32 = 0u32
         let vlen: u32 = 0u32
         m = loop (q: u64 = m) {
@@ -734,6 +736,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
                 is_switch = is_switch || mk.is_switch
                 is_dialog = is_dialog || mk.is_dialog
                 if mk.field_label is .Some(_) { field_label = mk.field_label }
+                if mk.name is .Some(_) { name = mk.name }
                 flags = flags | mk.flags
                 if mk.value_len > 0u32 {
                     vat = mk.value_at
@@ -786,7 +789,8 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
         vis = (vis ^ 1u64).wrapping_mul(std.hash.FNV_PRIME)
         // `visibility_signature` ignores `mk.decorative`, so decorative subtrees still fold
         // into `vis` above and skip only `disabled_until` propagation and `Sem` emission.
-        if i < deco_until { continue }
+        if i < deco_until || i < named_until { continue }
+        if name is .Some(_) { named_until = decl.end[i].to_u64() }
         if i < disabled_until { flags |= ui.DISABLED }
         else if (flags & ui.DISABLED) != 0 { disabled_until = decl.end[i].to_u64() }
         let seat: Seat = if a.seat.len() == 0 { .Plain } else { a.seat[i] }
@@ -812,7 +816,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
                 a11y_emitted_ancestor_overflow(decl, shown, a.curr.ids, p, origins)
             }
             let raw_llen = if k is ui.engine.Kind.Text || k is ui.engine.Kind.Button { decl.text_len[i] } else { 0u32 }
-            let (label_at, label_len) = field_label ?? (decl.text_at[i], raw_llen)
+            let (label_at, label_len) = name ?? field_label ?? (decl.text_at[i], raw_llen)
             let (lat, llen) = if label_len == 0u32 { (0u32, 0u32) } else { put_text(mut a.curr, decl.bytes, label_at, label_len) }
             let (vstart, vcopied) = if vlen == 0u32 { (0u32, 0u32) } else { put_text(mut a.curr, decl.bytes, vat, vlen) }
             let pos: u64 = if seat is ui.engine.Seat.Row { pos, of: _ } { pos } else { 0 }
@@ -823,7 +827,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
             a.curr.nodes.push(ui.engine.Sem {
                 id
                 parent: sem_parent
-                role: if field_label is .Some(_) { ui.engine.Role.TextField } else if is_switch { ui.engine.Role.Switch } else if is_dialog { ui.engine.Role.Dialog } else { value }
+                role: if field_label is .Some(_) { ui.engine.Role.TextField } else if is_switch { ui.engine.Role.Switch } else if is_dialog { ui.engine.Role.Dialog } else if name is .Some(_) { ui.engine.Role.Label } else { value }
                 label_at: lat
                 label_len: llen
                 label: if llen == 0u32 { std.hash.FNV_BASIS } else { text_hash(decl.bytes, label_at, llen) }
@@ -937,6 +941,7 @@ fn mark_signature(decl: Decl) -> u64 {
             | (if mark.field_label is .Some(_) { 16u64 } else { 0u64 })
             | (if mark.draggable { 32u64 } else { 0u64 })
             | (if mark.input_handler { 64u64 } else { 0u64 })
+            | (if mark.name is .Some(_) { 128u64 } else { 0u64 })
         h = (h ^ mark.node.to_u64()).wrapping_mul(std.hash.FNV_PRIME)
         h = (h ^ ((mark.flags.to_u64() << 8u64) | bits)).wrapping_mul(std.hash.FNV_PRIME)
         if mark.field_label is .Some((lat, llen)) {
@@ -944,6 +949,10 @@ fn mark_signature(decl: Decl) -> u64 {
             if llen != 0u32 {
                 h = (h ^ text_hash(decl.bytes, lat, llen)).wrapping_mul(std.hash.FNV_PRIME)
             }
+        }
+        if mark.name is .Some((nat, nlen)) {
+            h = (h ^ nlen.to_u64()).wrapping_mul(std.hash.FNV_PRIME)
+            if nlen != 0u32 { h = (h ^ text_hash(decl.bytes, nat, nlen)).wrapping_mul(std.hash.FNV_PRIME) }
         }
         if mark.value_len != 0 {
             h = (h ^ text_hash(decl.bytes, mark.value_at, mark.value_len)).wrapping_mul(std.hash.FNV_PRIME)

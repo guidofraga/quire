@@ -55,7 +55,7 @@ test "parity notebook: a note that cannot be saved keeps the edit and is tried a
             if !s.note_due { break }
         }
         assert waits == "2 4 8 16 "
-        assert s.dirty && !s.saving_as && s.message.contains("gone") && s.note_failed.is_some()
+        assert s.dirty && !s.saving_as && s.message.starts_with("Could not save gone.zip: ") && !s.message.contains("Cannot save") && s.note_failed.is_some()
         note_schedule(mut s, mut cmds)
         assert !s.note_due
         // a new edit is tried afresh
@@ -102,5 +102,49 @@ test "parity notebook: a note gone from disk is not written anew by itself" {
         note_save_now(mut s)
         note_save_now(mut s)
         assert s.dirty && !(std.sys.Fs.exists(folder)?) && s.message != ""
+    }
+}
+
+test "parity notebook: a click on empty paper writes nothing, and a save keeps the Save As box" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-blank")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = nb_book(dir)?
+        open_note(mut s, "Syllabus.quire")
+        let file = std.path.join(dir, "Syllabus.quire/document.json")
+        let before = std.sys.Fs.read_text(file)?
+        s.start_line(100.0, 300.0)
+        assert !note_pending(s)
+        note_save_now(mut s)
+        s.commit()
+        assert std.sys.Fs.read_text(file)? == before && !s.dirty
+        nb_edit(mut s, "L := 2 'm")
+        s.saving_as = true
+        s.path_field = "/elsewhere.quirez"
+        note_save_now(mut s)
+        assert !s.dirty && s.saving_as && s.path_field == "/elsewhere.quirez"
+    }
+}
+
+test "parity notebook: a new notebook's first note is a .quirez that saves itself" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-new")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = State.new()
+        s.private_run = true
+        new_book(mut s, std.path.join(dir, "Book"))
+        for n in s.panel.notes {
+            open_note(mut s, n.rel.clone())
+            break
+        }
+        assert s.path.ends_with(".quirez")
+        s.start_line(100.0, 300.0)
+        s.type_line(0, "zz := 7")
+        s.commit()
+        note_save_now(mut s)
+        assert !s.dirty && s.read_from(s.path.clone())
+        assert s.doc.regions.len() == 1 && line_source(s.doc.regions[0]) == "zz := 7"
     }
 }
