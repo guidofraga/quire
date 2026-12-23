@@ -21,6 +21,9 @@ pub struct PlotState {
     grab: Option<(f64, f64)> = .None
     frame: u64 = 0
     playing: bool = false
+    /// When the animation was last moved on, and the time still unused then, in ms.
+    last_ms: f64 = 0.0
+    carry: f64 = 0.0
 }
 
 @derive(Eq)
@@ -77,9 +80,24 @@ fn current_window(mut s: State, at: u64) -> Option<PlotWindow> {
     .Some(PlotWindow { x0, x1, y0, y1 })
 }
 
-fn frame_delay(fps: f64) -> i64 {
-    (1000.0 / (if fps > 0.0 { fps } else { 20.0 })).to_i64()
+/// How far an animation moves on after `elapsed` ms at `fps` frames a second (plotGeometry.ts):
+/// the whole frames, and the time still unused, to carry to the next call.
+pub fn advance(elapsed: f64, fps: f64, carry: f64) -> (u64, f64) {
+    if !(fps > 0.0) || !std.f64.is_finite(elapsed) || elapsed < 0.0 { return (0, carry) }
+    let period = 1000.0 / fps
+    let total = carry + elapsed
+    let steps = std.f64.floor(total / period)
+    (steps.to_u64(), total - steps * period)
 }
+
+/// Waits until the next frame is due, `carry` ms of it being gone already.
+fn next_frame(mut cmds: ui.Cmds<Msg>, id: str, fps: f64, carry: f64) {
+    if !(fps > 0.0) { return }
+    let wait = std.f64.ceil(1000.0 / fps - carry).to_i64()
+    cmds.after(std.time.millis(if wait > 1 { wait } else { 1 }), .Plot(.Next(id.clone())))
+}
+
+fn now_ms() -> f64 needs { std.sys.Clock } { (std.time.wall_ns() / 1_000_000).to_f64() }
 
 /// The view goes into the document, one step to undo.
 fn save_camera(mut s: State, id: str, c: quire.app.plot_view.Camera) needs { std.sys.Env, std.sys.Fs } {
@@ -90,7 +108,7 @@ fn save_camera(mut s: State, id: str, c: quire.app.plot_view.Camera) needs { std
     }
 }
 
-pub fn update_plot(mut s: State, m: PlotMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+pub fn update_plot(mut s: State, m: PlotMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     match m {
         .Turn { id, dx, dy, done } => {
             let at = plot_index(mut s, id)
@@ -163,7 +181,9 @@ pub fn update_plot(mut s: State, m: PlotMsg, mut cmds: ui.Cmds<Msg>) needs { std
             s.plot_views[at].playing = !s.plot_views[at].playing
             if s.plot_views[at].playing {
                 let .Some(p) = plot_outcome(s, id) else { return }
-                cmds.after(std.time.millis(frame_delay(p.fps)), .Plot(.Next(id.clone())))
+                s.plot_views[at].last_ms = now_ms()
+                s.plot_views[at].carry = 0.0
+                next_frame(mut cmds, id, p.fps, 0.0)
             }
         }
         .Next(id) => {
@@ -171,8 +191,13 @@ pub fn update_plot(mut s: State, m: PlotMsg, mut cmds: ui.Cmds<Msg>) needs { std
             if !s.plot_views[at].playing { return }
             let .Some(p) = plot_outcome(s, id) else { return }
             if p.frames.len() == 0 { return }
-            s.plot_views[at].frame = (s.plot_views[at].frame + 1) % p.frames.len()
-            cmds.after(std.time.millis(frame_delay(p.fps)), .Plot(.Next(id.clone())))
+            // by the time gone, so that a late timer is caught up
+            let now = now_ms()
+            let (steps, carry) = advance(now - s.plot_views[at].last_ms, p.fps, s.plot_views[at].carry)
+            s.plot_views[at].last_ms = now
+            s.plot_views[at].carry = carry
+            s.plot_views[at].frame = (s.plot_views[at].frame + steps) % p.frames.len()
+            next_frame(mut cmds, id, p.fps, carry)
         }
     }
 }

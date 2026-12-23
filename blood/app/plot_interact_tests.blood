@@ -7,7 +7,7 @@ fn with_plots() -> State {
     s
 }
 
-fn plot_send(mut s: State, m: PlotMsg) needs { std.sys.Env, std.sys.Fs } {
+fn plot_send(mut s: State, m: PlotMsg) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
     update_plot(mut s, m, mut cmds)
 }

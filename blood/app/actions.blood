@@ -24,6 +24,11 @@ pub struct Act {
     /// What the system clipboard said when the regions in `clip` were copied, and their pictures.
     clip_of: str = ""
     clip_assets: Vec<ClipAsset> = []
+    /// The HTML to offer beside the text copied, and the text it goes with.
+    html: str = ""
+    html_for: str = ""
+    /// The HTML the system clipboard held beside the text being pasted.
+    html_in: str = ""
     /// The plot the window loop is to draw and put on the clipboard; "" when none.
     image_of: str = "",
     /// The window loop is to read the system clipboard and send it back.
@@ -96,6 +101,12 @@ fn act_copy(mut s: State) -> bool needs { std.sys.Fs } {
     for src in clip_asset_refs(s.clip_held().regions) {
         if asset_bytes(s, src) is .Some(bytes) { s.act.clip_assets.push(ClipAsset { src: src.clone(), bytes: bytes.clone() }) }
     }
+    let parts = ""
+    for id in s.selected_ids() {
+        if find_region(s.doc, id) is .Some(r) { parts.push(html_of_region(s, r)) }
+    }
+    s.act.html = html_of_clip(parts, s.clip_held())
+    s.act.html_for = s.act.clip_text.clone()
     s.act.clip_out = true
     true
 }
@@ -103,7 +114,13 @@ fn act_copy(mut s: State) -> bool needs { std.sys.Fs } {
 /// Pastes what came from the system clipboard: the copied regions when it is still their text,
 /// else its lines as math or text (or into the line being typed).
 pub fn paste_text(mut s: State, text: str) {
+    let beside = std.mem.replace(mut s.act.html_in, "")
     if s.editing is .Some(ed) && ed.kind is .Cell {
+        // a table from Word or a web page may come without tabs in its text
+        if !text.contains("\t") && html_table(beside) is .Some(t) {
+            table_paste(mut s, clip_tsv(t.rows))
+            return
+        }
         table_paste(mut s, text)
         return
     }
@@ -126,13 +143,25 @@ pub fn paste_text(mut s: State, text: str) {
         s.paste_clip()
         return
     }
-    if text.trim() == "" {
+    if text.trim() == "" && html_table(beside) is .None {
         s.message = act_say(s, "There is nothing to paste", "Não há nada para colar", "No hay nada que pegar")
         return
     }
     let trimmed: str = text.trim().clone()
-    if trimmed.contains("\t") {
-        clip_table(mut s, parse_cells(trimmed))
+    let tabbed = trimmed.contains("\t")
+    // cells copied in Quire carry their formulas in the text; from elsewhere the HTML table is
+    // the better copy (cells with line breaks, merged cells)
+    if html_table(beside) is .Some(t) {
+        let same = tabbed && parse_cells(trimmed).len() == t.rows.len()
+        if !same {
+            clip_table(mut s, t.rows.clone(), t.header)
+            return
+        }
+        clip_table(mut s, parse_cells(trimmed), t.header)
+        return
+    }
+    if tabbed {
+        clip_table(mut s, parse_cells(trimmed), false)
         return
     }
     let _ = clip_lines(mut s, text, .None)
