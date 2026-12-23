@@ -1,0 +1,129 @@
+namespace quire.eval.sheet
+
+priv fn table_of(rows: Vec<Vec<str>>) -> Vec<Vec<CellOutcome>> {
+    let env = quire.eval.Env.new()
+    let t = TableInput { rows: rows.clone() }
+    let settings = quire.eval.DisplaySettings { working_units: true }
+    let vocab: Vec<quire.eval.WorkingUnit> = []
+    evaluate(env, t, settings, vocab)
+}
+
+/// Each cell as `!error`, its value, or nothing.
+priv fn shown(rows: Vec<Vec<str>>) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for r in table_of(rows) {
+        let line: Vec<str> = []
+        for c in r {
+            if c.error is .Some(e) {
+                line.push("!$e")
+            } else if c.shown is .Some(s) {
+                line.push(s.clone())
+            } else {
+                line.push("")
+            }
+        }
+        out.push(line)
+    }
+    out
+}
+
+test "references" {
+    assert parse_ref("A1") is .Some((0, 0))
+    assert parse_ref("$$B$$12") is .Some((11, 1))
+    assert parse_ref("AA3") is .Some((2, 26))
+    assert parse_ref("A0").is_none()
+    assert parse_ref("a1").is_none()
+    assert parse_ref("ABCD1").is_none()
+    assert column_name(0) == "A"
+    assert column_name(25) == "Z"
+    assert column_name(26) == "AA"
+    assert cell_label(2, 1) == "B3"
+}
+
+test "the names a formula reads" {
+    let units = quire.units.Registry.new()
+    let found = formula_names("M.max + A1 + f(x) + loads!B2", 2, 2, units)
+    assert found.is_some()
+    let names = found ?? []
+    assert names.len() == 4
+    assert names[0].name == "M.max" && names[0].start == 0 && names[0].end == 5 && names[0].arity.is_none()
+    assert names[1].name == "f" && names[1].arity is .Some(1)
+    assert names[2].name == "x"
+    assert names[3].name == "loads"
+    assert formula_names("SUM(", 1, 1, units).is_none()
+}
+
+test "syntax errors are worded as in the spreadsheet" {
+    let r = shown([["=SUM(", "=\"abc", "=1 2", "=", "=1 @ 2", "=1+", "=(1"]])
+    assert r[0][0] == "!the formula ends too early"
+    assert r[0][1] == "!a text in quotes is not closed"
+    assert r[0][2] == "!unexpected text after the formula"
+    assert r[0][3] == "!the formula is empty"
+    assert r[0][4] == "!unexpected character '@' in the formula"
+    assert r[0][5] == "!the formula ends too early"
+    assert r[0][6] == "!expected ')' in the formula"
+}
+
+test "values and formulas" {
+    let r = shown([
+        ["Load", "Value", "Factor", "Design"],
+        ["Dead", "12 kN", "1.35", "=B2*C2"],
+        ["Live", "8 kN", "1,5", "=B3*C3"],
+        ["Total", "=SUM(B2:B3)", "", "=sum(D2:D3)"],
+        ["Check", "=IF(D4<=40 kN, \"OK\", \"FAIL\")", "=D4>B4", "=ROUND(C2*10%, 3)"],
+    ])
+    assert r[0][0] == "" && r[0][1] == "" && r[0][2] == "" && r[0][3] == ""
+    assert r[1][0] == "" && r[1][1] == "12 'kN" && r[1][2] == "1.35" && r[1][3] == "16.2 'kN"
+    assert r[2][2] == "1.5"
+    assert r[3][1] == "20 'kN"
+    assert r[3][3] == "28.2 'kN"
+    assert r[4][1] == "\"OK\""
+    assert r[4][2] == "\"TRUE\""
+    assert r[4][3] == "0.135"
+}
+
+test "spreadsheet functions" {
+    let r = shown([
+        ["1", "2", "3", "=AVERAGE(A1:C1)", "=MAX(A1:C1; 10)", "=COUNT(A1:C2)"],
+        ["x", "", "4", "=COUNTA(A2:C2)", "=SUMIF(A1:C1, \">1\")", "=COUNTIF(A1:C2, \"x\")"],
+        ["=VLOOKUP(2, A1:C1, 1, FALSE)", "=INDEX(A1:C1, 3)", "=MATCH(3, A1:C1, 0)", "=AND(A1, C2>3)", "=IFERROR(1/0, \"n/a\")", "=\"a\" & 1+1"],
+        ["=SUMPRODUCT(A1:C1, A1:C1)", "=MEDIAN(A1:C1, 7)", "=CEILING(2.1, 0.5)", "=MOD(7, 3)", "=SQRT(16)", "=CHOOSE(2, \"a\", \"b\")"],
+    ])
+    assert r[0][3] == "2" && r[0][4] == "10" && r[0][5] == "4"
+    assert r[1][3] == "2" && r[1][4] == "5" && r[1][5] == "1"
+    assert r[2][0] == "!VLOOKUP: 2 is not in the table"
+    assert r[2][1] == "3" && r[2][2] == "3" && r[2][3] == "\"TRUE\"" && r[2][4] == "\"n/a\"" && r[2][5] == "\"a2\""
+    assert r[3][0] == "14" && r[3][1] == "2.5" && r[3][2] == "2.5" && r[3][3] == "1" && r[3][4] == "4" && r[3][5] == "\"b\""
+}
+
+test "errors" {
+    let r = shown([["=A1+1", "=B1", "=A2+1"], ["=SUM(", "=1+\"x\"", "=nosuch(1)"]])
+    assert r[0][0] == "!circular reference through A1"
+    assert r[0][2] == "!A2 has an error"
+    assert r[1][0].starts_with("!")
+    assert r[1][1] == "!\"x\" is text, not a number"
+    assert r[1][2] == "!nosuch is not a known function"
+}
+
+test "text functions and lookups" {
+    let r = shown([
+        ["=LEFT(\"steel\", 2)", "=RIGHT(\"steel\", 2)", "=LEN(\"aço\")", "=UPPER(\"aço\")", "=TRIM(\"  a   b \")"],
+        ["1", "10", "2", "20", "=HLOOKUP(2, A2:D2, 1)"],
+        ["=IFS(A2>1, \"a\", A2=1, \"b\")", "=ROUNDUP(1.21, 1)", "=ROUNDDOWN(-1.29, 1)", "=FLOOR(7, 2)", "=SUM(A9:ZZ99999)"],
+    ])
+    assert r[0][0] == "\"st\"" && r[0][1] == "\"el\"" && r[0][2] == "3" && r[0][3] == "\"AÇO\"" && r[0][4] == "\"a b\""
+    assert r[1][4] == "2"
+    assert r[2][0] == "\"b\"" && r[2][1] == "1.3" && r[2][2] == "-1.2" && r[2][3] == "6" && r[2][4] == "0"
+}
+
+priv fn chain(n: u64) -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    for i in 1..n { rows.push(["=A${i + 1}+1"]) }
+    rows.push(["1"])
+    shown(rows)
+}
+
+test "a long chain of cells is worked out, or refused past the limit" {
+    assert chain(200)[0][0] == "200"
+    assert chain(400)[0][0] == "!A2 has an error"
+}

@@ -1,4 +1,195 @@
+/// SMath's Gamma and error functions, parts of a real number, strings, units and `error`, and the
+/// messages for SMath names Quire does not support.
 namespace quire.eval.special
 
-/// The built-ins of this file with their arguments already evaluated; `.None` when `name` is not one of them.
-pub fn call(_name: str, _args: Vec<quire.eval.Value>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } { .None }
+/// Lanczos coefficients for g = 7, n = 9.
+pub const LANCZOS: [f64; 9] = [
+    0.9999999999998099,
+    676.5203681218851,
+    -1259.1392167224028,
+    771.3234287776531,
+    -176.6150291621406,
+    12.507343278686905,
+    -0.13857109526572012,
+    9.984369578019572e-6,
+    1.5056327351493116e-7,
+]
+
+/// Why `name` is not a function in Quire, when that deserves more than "not a known function".
+pub fn unsupported(name: str) -> Option<str> {
+    let why: str = match name {
+        "random" => "random is not supported: a worksheet gives the same results every time it is calculated",
+        "eigenvals" | "numden" => "$name is not supported yet",
+        "wfile" | "rfile" | "dfile" | "ImportData" => "$name reads or writes files, which worksheets in Quire don't do: for data, use Insert ▸ Table from CSV…",
+        "last" => "last is not a built-in function: write v[length(v)] for the last element",
+        "lookup" => "lookup is not a built-in function: findrows(M, x, j) picks the rows whose column j is x",
+        "SetUnits" => "SetUnits is not a built-in function: multiply by the unit instead (x*1 m)",
+        _ => return .None,
+    }
+    .Some(move why)
+}
+
+fn one(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    quire.eval.builtins.arity(name, args, { n => n == 1 }, "1 argument")?
+    quire.eval.builtins.arg(args, 0)?
+}
+
+fn one_scalar(name: str, args: Vec<quire.eval.Value>) -> f64 fails { quire.eval.EvalError } {
+    quire.eval.builtins.as_scalar(one(name, args)?, "the argument of $name")?
+}
+
+fn one_string(name: str, args: Vec<quire.eval.Value>) -> str fails { quire.eval.EvalError } {
+    let v = one(name, args)?
+    match v {
+        .Str(s) => s.clone(),
+        _ => fail quire.eval.builtins.bad("$name needs a string, not ${quire.eval.builtins.kind(v)}"),
+    }
+}
+
+@derive(Copy, Eq)
+enum Part { Re, Im, Arg }
+
+/// `Re`, `Im`, `arg` of a number, or of each element of a matrix.
+fn map_parts(v: quire.eval.Value, part: Part) -> quire.eval.Value fails { quire.eval.EvalError } {
+    match v {
+        .Num(q) => match part {
+            .Re => .Num(q),
+            .Im => quire.eval.Value.quantity(0.0, q.dim),
+            .Arg => quire.eval.Value.num(if q.v < 0.0 { std.f64.PI } else { 0.0 }),
+        },
+        .Matrix(m) => {
+            let data: Vec<quire.eval.Value> = []
+            for e in m.data { data.push(map_parts(e, part)?) }
+            quire.eval.Value.Matrix(quire.eval.Matrix { rows: m.rows, cols: m.cols, data })
+        },
+        _ => fail quire.eval.builtins.bad("this needs a number, not ${quire.eval.builtins.kind(v)}"),
+    }
+}
+
+/// `Gamma(x)`: Γ(x), with Γ(n) = (n − 1)! for whole n.
+fn gamma(x: f64) -> f64 fails { quire.eval.EvalError } {
+    if x <= 0.0 && std.f64.trunc(x) == x {
+        fail quire.eval.builtins.bad("Gamma(${quire.eval.builtins.num_text(x)}) is infinite: Gamma has poles at 0, −1, −2, …")
+    }
+    let g = gamma_of(x)
+    if !std.f64.is_finite(g) {
+        fail quire.eval.builtins.bad("Gamma(${quire.eval.builtins.num_text(x)}) is too large: results go up to about 1.8e308")
+    }
+    g
+}
+
+fn gamma_of(x: f64) -> f64 {
+    if x < 0.5 { return std.f64.PI / (std.f64.sin(std.f64.PI * x) * gamma_of(1.0 - x)) }
+    // whole numbers up to 20 exactly, as products
+    if std.f64.trunc(x) == x && x <= 21.0 {
+        let p: f64 = 1.0
+        for k in 1..std.f64.to_u64(x) { p *= k.to_f64() }
+        return p
+    }
+    let y = x - 1.0
+    let sum: f64 = LANCZOS[0]
+    for k in 1..9u64 { sum += LANCZOS[k] / (y + k.to_f64()) }
+    let t = y + 7.5
+    // t^(y + 0.5) split in two halves so that it overflows only when Γ itself does
+    let half = std.f64.pow(t, (y + 0.5) / 2.0)
+    std.f64.sqrt(2.0 * std.f64.PI) * half * (half * std.f64.exp(-t)) * sum
+}
+
+/// `erf(x)`: below |x| = 2 by a series of positive terms, above as 1 − erfc by continued fraction.
+pub fn erf(x: f64) -> f64 {
+    if std.f64.is_nan(x) { return x }
+    let a = std.f64.abs(x)
+    let sign = std.f64.copysign(1.0, x)
+    if a >= 6.0 { return sign }
+    let x2 = x * x
+    if a >= 2.0 {
+        let f = a
+        let n: u64 = 120
+        while n >= 1 {
+            f = a + (n.to_f64() / 2.0) / f
+            n -= 1
+        }
+        let erfc = std.f64.exp(-x2) / std.f64.sqrt(std.f64.PI) / f
+        return sign * (1.0 - erfc)
+    }
+    let term = x
+    let sum = x
+    for n in 1..200u64 {
+        term *= 2.0 * x2 / (2 * n + 1).to_f64()
+        sum += term
+        if std.f64.abs(term) <= 1.0e-17f64 * std.f64.abs(sum) { break }
+    }
+    2.0 / std.f64.sqrt(std.f64.PI) * std.f64.exp(-x2) * sum
+}
+
+/// `erfc(x)` = 1 − erf(x) without the cancellation.
+pub fn erfc(x: f64) -> f64 {
+    if std.f64.is_nan(x) { return x }
+    if x < 0.0 { return 2.0 - erfc(-x) }
+    if x < 1.0 { return 1.0 - erf(x) }
+    // e^(−x²) underflows past 27
+    if x > 27.3 { return 0.0 }
+    let f = x
+    let n: u64 = 600
+    while n >= 1 {
+        f = x + (n.to_f64() / 2.0) / f
+        n -= 1
+    }
+    std.f64.exp(-x * x) / std.f64.sqrt(std.f64.PI) / f
+}
+
+/// `str2num("12.5")` (a decimal comma works too).
+fn str2num(s: str) -> f64 fails { quire.eval.EvalError } {
+    let t = s.trim()
+    let normal = if t.contains(".") { t.clone() } else { t.replace(",", ".") }
+    let bad: f64 = std.f64.NAN
+    let v = std.num.parse_f64(normal) ?? bad
+    if !std.f64.is_finite(v) { fail quire.eval.builtins.bad("str2num: \"$s\" is not a number") }
+    v
+}
+
+/// `UnitsOf(x)`: 1 in the units of x.
+fn units_of(v: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalError } {
+    match v {
+        .Num(q) => quire.eval.Value.quantity(1.0, q.dim),
+        .Matrix(m) => {
+            let q: Vec<quire.eval.Quantity> = []
+            for e in m.data { q.push(quire.eval.builtins.as_num(e, "an element of UnitsOf's matrix")?) }
+            quire.eval.Value.quantity(1.0, quire.eval.builtins.common_dim(q, "mix")?)
+        },
+        _ => fail quire.eval.builtins.bad("UnitsOf needs a number, not ${quire.eval.builtins.kind(v)}"),
+    }
+}
+
+/// `error("message")`: stops with the given message.
+fn raise(v: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalError } {
+    match v {
+        .Str(s) => fail quire.eval.builtins.bad(s),
+        .Num(q) => fail quire.eval.builtins.bad(quire.eval.format_number(q.v, 4, quire.eval.DisplaySettings {})),
+        _ => fail quire.eval.builtins.bad("error needs a message (a string), not ${quire.eval.builtins.kind(v)}"),
+    }
+}
+
+/// `.None` when `name` is not one of these.
+pub fn call(name: str, args: Vec<quire.eval.Value>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } {
+    let v: quire.eval.Value = match name {
+        "Gamma" => quire.eval.Value.num(gamma(one_scalar(name, args)?)?),
+        "erf" => quire.eval.Value.num(erf(one_scalar(name, args)?)),
+        "erfc" => quire.eval.Value.num(erfc(one_scalar(name, args)?)),
+        "Re" => map_parts(one(name, args)?, .Re)?,
+        "Im" => map_parts(one(name, args)?, .Im)?,
+        "arg" => map_parts(one(name, args)?, .Arg)?,
+        "strlen" => {
+            let s = one_string(name, args)?
+            let n: u64 = 0
+            for _ in s.chars() { n += 1 }
+            quire.eval.Value.num(n.to_f64())
+        },
+        "str2num" => quire.eval.Value.num(str2num(one_string(name, args)?)?),
+        "IsString" => quire.eval.Value.bool(one(name, args)? is .Str(_)),
+        "UnitsOf" => units_of(one(name, args)?)?,
+        "error" => raise(one(name, args)?)?,
+        _ => return .None,
+    }
+    .Some(move v)
+}

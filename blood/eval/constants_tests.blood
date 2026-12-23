@@ -1,0 +1,16 @@
+namespace quire.eval.constants
+
+test "lookup finds built-in constants" {
+    assert lookup("g") is .Some(gg) && gg.value == 9.80665
+    assert lookup("c") is .Some(cc) && cc.value == 299792458.0
+    assert lookup("π") is .Some(pp) && pp.value == std.f64.PI
+    assert lookup("nope").is_none()
+}
+
+test "every constant has its CODATA 2018 value" {
+    assert lookup("e") is .Some(ee) && ee.value == 2.718281828459045
+    assert lookup("h") is .Some(hh) && hh.value == 6.62607015e-34
+    assert lookup("N.A") is .Some(na) && na.value == 6.02214076e23
+    assert lookup("R") is .Some(rr) && rr.value == 8.314462618
+    assert lookup("p.atm") is .Some(pa) && pa.value == 101325.0
+}

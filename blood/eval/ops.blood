@@ -1,4 +1,559 @@
-/// Arithmetic on values. FROZEN signatures.
+/// Arithmetic on values with dimension checking. FROZEN signature: `arith`.
 namespace quire.eval.ops
 
-pub fn arith(_op: quire.ast.BinaryOp, _a: quire.eval.Value, _b: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalError } { fail quire.eval.EvalError { message: "not ported yet" } }
+/// The largest matrix (or range) built, in elements.
+pub const MAX_ELEMENTS: u64 = 1_000_000
+
+/// A matrix whose condition number is beyond this has lost most of its digits in an inverse.
+const MAX_CONDITION: f64 = 1.0e12
+
+priv fn err(message: str) -> quire.eval.EvalError { quire.eval.EvalError { message: message.clone() } }
+
+/// The error of a calculation that ran out of steps.
+pub fn stopped() -> quire.eval.EvalError {
+    err("evaluation stopped after ${quire.eval.MAX_STEPS} steps: this takes too long (an endless loop, or a matrix too large?)")
+}
+
+/// Refuses a `rows`x`cols` matrix larger than `MAX_ELEMENTS`, before it is allocated.
+pub fn check_size(rows: u64, cols: u64) fails { quire.eval.EvalError } {
+    if rows > MAX_ELEMENTS || cols > MAX_ELEMENTS || rows * cols > MAX_ELEMENTS {
+        fail err("a $rows×$cols matrix is too large (at most $MAX_ELEMENTS elements)")
+    }
+}
+
+/// Matrix work in multiply-adds, `per_step` of which make a step: refused before it starts.
+pub fn charge(multiply_adds: u64, per_step: u64) fails { quire.eval.EvalError } {
+    if multiply_adds / per_step > quire.eval.MAX_STEPS { fail stopped() }
+}
+
+pub fn symbol(op: quire.ast.BinaryOp) -> str {
+    match op {
+        .Or => "or",
+        .And => "and",
+        .Add => "+",
+        .Sub => "-",
+        .PlusMinus => "±",
+        .Mul => "*",
+        .Div => "/",
+        .Mod => "%",
+        .Pow => "^",
+        .Juxt => " ",
+    }
+}
+
+pub fn kind(v: quire.eval.Value) -> str {
+    match v {
+        .Num(_) => "a number",
+        .Str(_) => "a string",
+        .Matrix(_) => "a matrix",
+        .Sym(_) => "a formula",
+    }
+}
+
+pub fn as_num(v: quire.eval.Value, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
+    match v {
+        .Num(q) => q,
+        _ => fail err("$what must be a number, not ${kind(v)}"),
+    }
+}
+
+/// A dimensionless number.
+pub fn as_scalar(v: quire.eval.Value, what: str) -> f64 fails { quire.eval.EvalError } {
+    let q = as_num(v, what)?
+    if !q.dim.is_none() { fail err("$what must be a plain number, but it is ${describe_dim(q.dim)}") }
+    q.v
+}
+
+/// A dimensionless whole number (indices, counts, loop bounds).
+pub fn as_int(v: quire.eval.Value, what: str) -> i64 fails { quire.eval.EvalError } {
+    let x = as_scalar(v, what)?
+    if x != x || std.f64.fract(x) != 0.0 || x > 1.0e15 || x < -1.0e15 {
+        fail err("$what must be a whole number, got $x")
+    }
+    x.to_i64()
+}
+
+pub fn truthy(v: quire.eval.Value) -> bool fails { quire.eval.EvalError } { as_num(v, "a condition")?.v != 0.0 }
+
+priv fn absf(x: f64) -> f64 { std.f64.copysign(x, 1.0) }
+
+/// A dimension in words for messages: "a length (m)".
+pub fn describe_dim(d: quire.units.Dim) -> str { quire.eval.describe_dim(d) }
+
+priv fn exponents_too_large() -> quire.eval.EvalError {
+    err("the powers of the units in this result are too large to keep exactly")
+}
+
+/// Dimension of `x^r`.
+pub fn dim_pow_r(d: quire.units.Dim, r: quire.units.Rational) -> quire.units.Dim fails { quire.eval.EvalError } {
+    let .Some(out) = d.pow(r) else { fail exponents_too_large() }
+    out
+}
+
+pub fn dim_pow(d: quire.units.Dim, n: i32) -> quire.units.Dim fails { quire.eval.EvalError } {
+    dim_pow_r(d, quire.units.Rational.int(n))?
+}
+
+pub fn dim_mul(a: quire.units.Dim, b: quire.units.Dim) -> quire.units.Dim fails { quire.eval.EvalError } {
+    let .Some(out) = a.checked_mul(b) else { fail exponents_too_large() }
+    out
+}
+
+pub fn dim_div(a: quire.units.Dim, b: quire.units.Dim) -> quire.units.Dim fails { quire.eval.EvalError } {
+    let .Some(out) = a.checked_div(b) else { fail exponents_too_large() }
+    out
+}
+
+/// A plain zero (exactly 0, no unit) fits any dimension in sums, comparisons, `max` and `min`.
+pub fn is_plain_zero(q: quire.eval.Quantity) -> bool { q.v == 0.0 && q.dim.is_none() }
+
+/// The dimension a list of numbers has in common: a plain zero fits the others, and a list of
+/// nothing but plain numbers has none. `verb` words the error.
+pub fn common_dim(items: [quire.eval.Quantity], verb: str) -> quire.units.Dim fails { quire.eval.EvalError } {
+    let dim: Option<quire.units.Dim> = .None
+    for q in items {
+        if is_plain_zero(q) { continue }
+        match dim {
+            .None => { dim = .Some(q.dim) },
+            .Some(d) => same_dim(d, q.dim, verb)?,
+        }
+    }
+    dim ?? quire.units.Dim {}
+}
+
+pub fn same_dim(a: quire.units.Dim, b: quire.units.Dim, verb: str) fails { quire.eval.EvalError } {
+    if a != b { fail err("cannot $verb ${describe_dim(a)} and ${describe_dim(b)}") }
+}
+
+/// The largest magnitude a result can have, for messages.
+const LIMIT: str = "about 1.8e308"
+
+/// `v`, the result of an operation on `x` and `y`, when it is a number.
+priv fn finite(v: f64, x: f64, y: f64, what: str) -> f64 fails { quire.eval.EvalError } {
+    if v != v { fail err("$what is undefined (as ∞ − ∞, 0·∞ and ∞/∞ are)") }
+    if std.f64.is_infinite(v) && std.f64.is_finite(x) && std.f64.is_finite(y) {
+        fail err("$what is too large: results go up to $LIMIT")
+    }
+    v
+}
+
+/// Repeated multiplication, as Rust's `powi`.
+priv fn powi(x: f64, n: i64) -> f64 {
+    let base = x
+    let e = if n < 0 { -n } else { n }
+    let out: f64 = 1.0
+    while e > 0 {
+        if e % 2 == 1 { out = out * base }
+        e = e / 2
+        if e > 0 { base = base * base }
+    }
+    if n < 0 { 1.0 / out } else { out }
+}
+
+/// `x^y` for negative `x`: real when `y` is p/q with q odd, else NaN.
+priv fn odd_root_power(x: f64, y: f64) -> f64 {
+    let .Some(r) = quire.units.Rational.approx(y) else { return std.f64.NAN }
+    let p = r.n.to_i64()
+    let q = r.d
+    if q % 2 == 0 { return std.f64.NAN }
+    let a = 0.0 - x
+    let root = if q == 3 { std.f64.cbrt(a) } else { std.f64.pow(a, 1.0 / q.to_f64()) }
+    let v = powi(root, if p < 0 { -p } else { p })
+    let w = if p < 0 { 1.0 / v } else { v }
+    if p % 2 == 0 { w } else { 0.0 - w }
+}
+
+pub fn pow(x: quire.eval.Quantity, y: quire.eval.Quantity) -> quire.eval.Quantity fails { quire.eval.EvalError } {
+    if !y.dim.is_none() { fail err("an exponent must be a plain number, but this one is ${describe_dim(y.dim)}") }
+    let dim = quire.units.Dim {}
+    if !x.dim.is_none() {
+        let .Some(r) = quire.units.Rational.approx(y.v) else {
+            fail err("cannot raise ${describe_dim(x.dim)} to the power ${y.v}")
+        }
+        dim = dim_pow_r(x.dim, r)?
+    }
+    // 0^-1 is 1/0
+    if x.v == 0.0 && y.v < 0.0 { fail err("division by zero (0 to a negative power)") }
+    let v = if std.f64.fract(y.v) == 0.0 && absf(y.v) < 1.0e9 {
+        powi(x.v, y.v.to_i64())
+    } else if x.v < 0.0 {
+        odd_root_power(x.v, y.v)
+    } else {
+        std.f64.pow(x.v, y.v)
+    }
+    if v != v { fail err("this power has no real result (complex numbers are not supported yet)") }
+    quire.eval.Quantity { v: finite(v, x.v, y.v, "this power")?, dim }
+}
+
+priv fn num_op(op: quire.ast.BinaryOp, a: quire.eval.Quantity, b: quire.eval.Quantity) -> quire.eval.Quantity fails { quire.eval.EvalError } {
+    let x = a
+    let y = b
+    if (op == .Add || op == .Sub) && x.dim != y.dim {
+        if is_plain_zero(x) {
+            x = quire.eval.Quantity { v: 0.0, dim: y.dim }
+        } else if is_plain_zero(y) {
+            y = quire.eval.Quantity { v: 0.0, dim: x.dim }
+        }
+    }
+    match op {
+        .Add => {
+            same_dim(x.dim, y.dim, "add")?
+            quire.eval.Quantity { v: finite(x.v + y.v, x.v, y.v, "this sum")?, dim: x.dim }
+        },
+        .Sub => {
+            same_dim(x.dim, y.dim, "subtract")?
+            quire.eval.Quantity { v: finite(x.v - y.v, x.v, y.v, "this difference")?, dim: x.dim }
+        },
+        .Mul | .Juxt => {
+            let v = finite(x.v * y.v, x.v, y.v, "this product")?
+            quire.eval.Quantity { v, dim: dim_mul(x.dim, y.dim)? }
+        },
+        .Div => {
+            if y.v == 0.0 { fail err("division by zero") }
+            let v = finite(x.v / y.v, x.v, y.v, "this quotient")?
+            quire.eval.Quantity { v, dim: dim_div(x.dim, y.dim)? }
+        },
+        .Mod => {
+            same_dim(x.dim, y.dim, "take the remainder of")?
+            if y.v == 0.0 { fail err("remainder by zero") }
+            quire.eval.Quantity { v: finite(x.v % y.v, x.v, y.v, "this remainder")?, dim: x.dim }
+        },
+        .Pow => pow(x, y)?,
+        .PlusMinus => fail err("± gives two results; this is not supported yet"),
+        .And | .Or => fail err("logical operators are evaluated lazily"),
+    }
+}
+
+priv fn symbolic_missing() -> quire.eval.EvalError { err("formulas with symbols are not ported yet") }
+
+/// Every element of `m` with `y`, on the left of the operator when `left`.
+priv fn map_with(op: quire.ast.BinaryOp, m: quire.eval.Matrix, y: quire.eval.Value, left: bool) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let data: Vec<quire.eval.Value> = Vec.with_capacity(m.data.len())
+    for e in m.data {
+        data.push(if left { arith(op, e, y)? } else { arith(op, y, e)? })
+    }
+    .Matrix(quire.eval.Matrix { rows: m.rows, cols: m.cols, data })
+}
+
+pub fn arith(op0: quire.ast.BinaryOp, a: quire.eval.Value, b: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let op = if op0 == .Juxt { quire.ast.BinaryOp.Mul } else { op0 }
+    match a {
+        .Num(x) => match b {
+            .Num(y) => .Num(num_op(op, x, y)?),
+            .Matrix(m) => {
+                if op == .Mul || op == .Add || op == .Sub { return map_with(op, m, a, false)? }
+                fail err("'${symbol(op)}' is not defined for a number and a matrix")
+            },
+            .Sym(_) => fail symbolic_missing(),
+            .Str(_) => fail err("'${symbol(op)}' cannot combine ${kind(a)} and ${kind(b)}"),
+        },
+        .Matrix(m) => match b {
+            .Matrix(n) => match op {
+                .Add | .Sub => {
+                    if m.rows != n.rows || m.cols != n.cols {
+                        fail err("cannot add a ${m.rows}×${m.cols} matrix and a ${n.rows}×${n.cols} matrix")
+                    }
+                    let data: Vec<quire.eval.Value> = Vec.with_capacity(m.data.len())
+                    for i in 0..m.data.len() {
+                        data.push(arith(op, m.data[i], n.data[i])?)
+                    }
+                    .Matrix(quire.eval.Matrix { rows: m.rows, cols: m.cols, data })
+                },
+                .Mul => matmul(m, n)?,
+                _ => fail err("'${symbol(op)}' is not defined between two matrices"),
+            },
+            .Num(y) => {
+                if op == .Pow { return matrix_pow(m, y)? }
+                map_with(op, m, b, true)?
+            },
+            .Sym(_) => {
+                if op != .Pow { return map_with(op, m, b, true)? }
+                fail err("'${symbol(op)}' cannot combine ${kind(a)} and ${kind(b)}")
+            },
+            .Str(_) => fail err("'${symbol(op)}' cannot combine ${kind(a)} and ${kind(b)}"),
+        },
+        .Sym(_) => match b {
+            .Matrix(m) => {
+                if op != .Pow { return map_with(op, m, a, false)? }
+                fail err("'${symbol(op)}' cannot combine ${kind(a)} and ${kind(b)}")
+            },
+            .Num(_) | .Sym(_) => fail symbolic_missing(),
+            .Str(_) => fail err("'${symbol(op)}' cannot combine ${kind(a)} and ${kind(b)}"),
+        },
+        .Str(_) => fail err("'${symbol(op)}' cannot combine ${kind(a)} and ${kind(b)}"),
+    }
+}
+
+pub fn negate(v: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalError } {
+    match v {
+        .Num(q) => .Num(quire.eval.Quantity { v: 0.0 - q.v, dim: q.dim }),
+        .Matrix(m) => {
+            let data: Vec<quire.eval.Value> = Vec.with_capacity(m.data.len())
+            for e in m.data { data.push(negate(e)?) }
+            .Matrix(quire.eval.Matrix { rows: m.rows, cols: m.cols, data })
+        },
+        .Sym(_) => fail symbolic_missing(),
+        .Str(_) => fail err("cannot negate a string"),
+    }
+}
+
+pub fn compare(op: quire.ast.CmpOp, a: quire.eval.Value, b: quire.eval.Value) -> bool fails { quire.eval.EvalError } {
+    let equality = op == .Eq || op == .Ne
+    match a {
+        .Num(x0) => match b {
+            .Num(y0) => {
+                let x = x0
+                let y = y0
+                if x.dim != y.dim && is_plain_zero(x) {
+                    x = quire.eval.Quantity { v: 0.0, dim: y.dim }
+                } else if x.dim != y.dim && is_plain_zero(y) {
+                    y = quire.eval.Quantity { v: 0.0, dim: x.dim }
+                }
+                same_dim(x.dim, y.dim, "compare")?
+                // the tolerance is relative, so it must not make every number equal to ∞
+                let close = std.f64.is_finite(x.v) && std.f64.is_finite(y.v) && absf(x.v - y.v) <= 1.0e-12 * std.f64.max(absf(x.v), absf(y.v))
+                let eq = x.v == y.v || close
+                match op {
+                    .Eq => eq,
+                    .Ne => !eq,
+                    .Lt => x.v < y.v && !eq,
+                    .Le => x.v < y.v || eq,
+                    .Gt => x.v > y.v && !eq,
+                    .Ge => x.v > y.v || eq,
+                }
+            },
+            // a number is never equal to a matrix (SMath's ≡ answers false, it does not fail)
+            .Matrix(_) => {
+                if equality { return op == .Ne }
+                fail err("cannot compare ${kind(a)} with ${kind(b)}")
+            },
+            _ => fail err("cannot compare ${kind(a)} with ${kind(b)}"),
+        },
+        .Str(x) => match b {
+            .Str(y) => {
+                if !equality { fail err("strings can only be compared with == and ≠") }
+                (x == y) == (op == .Eq)
+            },
+            _ => fail err("cannot compare ${kind(a)} with ${kind(b)}"),
+        },
+        .Matrix(m) => match b {
+            .Matrix(n) => {
+                if !equality { fail err("cannot compare ${kind(a)} with ${kind(b)}") }
+                let eq = m.rows == n.rows && m.cols == n.cols
+                if eq {
+                    for i in 0..m.data.len() {
+                        let same = compare(.Eq, m.data[i], n.data[i])?
+                        eq = eq && same
+                    }
+                }
+                eq == (op == .Eq)
+            },
+            .Num(_) => {
+                if equality { return op == .Ne }
+                fail err("cannot compare ${kind(a)} with ${kind(b)}")
+            },
+            _ => fail err("cannot compare ${kind(a)} with ${kind(b)}"),
+        },
+        .Sym(_) => fail err("cannot compare ${kind(a)} with ${kind(b)}"),
+    }
+}
+
+pub fn matmul(m: quire.eval.Matrix, n: quire.eval.Matrix) -> quire.eval.Value fails { quire.eval.EvalError } {
+    .Matrix(mat_mul(m, n)?)
+}
+
+priv fn mat_mul(m: quire.eval.Matrix, n: quire.eval.Matrix) -> quire.eval.Matrix fails { quire.eval.EvalError } {
+    if m.cols != n.rows {
+        fail err("cannot multiply a ${m.rows}×${m.cols} matrix by a ${n.rows}×${n.cols} matrix")
+    }
+    check_size(m.rows, n.cols)?
+    // element arithmetic is slow next to plain floats: a step per few multiply-adds
+    charge(m.rows * n.cols * m.cols, 8)?
+    let data: Vec<quire.eval.Value> = Vec.with_capacity(m.rows * n.cols)
+    for i in 0..m.rows {
+        for j in 0..n.cols {
+            let acc = arith(.Mul, m.data[i * m.cols], n.data[j])?
+            for k in 1..m.cols {
+                let term = arith(.Mul, m.data[i * m.cols + k], n.data[k * n.cols + j])?
+                acc = arith(.Add, acc, term)?
+            }
+            data.push(move acc)
+        }
+    }
+    quire.eval.Matrix { rows: m.rows, cols: n.cols, data }
+}
+
+/// All elements numeric with one common dimension.
+pub struct Uniform { vals: Vec<f64>, dim: quire.units.Dim }
+
+pub fn uniform(m: quire.eval.Matrix, what: str) -> Uniform fails { quire.eval.EvalError } {
+    let q: Vec<quire.eval.Quantity> = Vec.with_capacity(m.data.len())
+    for e in m.data { q.push(as_num(e, what)?) }
+    let dim = common_dim(q, "mix")?
+    let vals: Vec<f64> = Vec.with_capacity(q.len())
+    for x in q { vals.push(x.v) }
+    Uniform { vals, dim }
+}
+
+pub fn identity(n: u64) -> quire.eval.Matrix {
+    let data: Vec<quire.eval.Value> = Vec.with_capacity(n * n)
+    for k in 0..n * n {
+        data.push(quire.eval.Value.num(if k / n == k % n { 1.0 } else { 0.0 }))
+    }
+    quire.eval.Matrix { rows: n, cols: n, data }
+}
+
+priv struct Lu { det: f64, inv: Vec<f64>, singular: bool, dim: quire.units.Dim }
+
+/// Gauss-Jordan elimination with partial pivoting. A pivot counts as zero when it is tiny next
+/// to its own row.
+priv fn lu(m: quire.eval.Matrix, want_inverse: bool) -> Lu fails { quire.eval.EvalError } {
+    if m.rows != m.cols { fail err("the matrix must be square, but is ${m.rows}×${m.cols}") }
+    let n = m.rows
+    if n > 100_000 { fail stopped() }
+    charge(n * n * n * 2, 64)?
+    let u = uniform(m, "a matrix element")?
+    let dim = u.dim
+    let a = u.vals.clone()
+    if a.len() != n * n {
+        fail err("the matrix has ${a.len()} elements, but a $n×$n matrix needs ${n * n}")
+    }
+    let scale: Vec<f64> = Vec.with_capacity(n)
+    for i in 0..n {
+        let s: f64 = 0.0
+        for k in 0..n { s = std.f64.max(s, absf(a[i * n + k])) }
+        scale.push(s)
+    }
+    let inv: Vec<f64> = Vec.with_capacity(n * n)
+    for k in 0..n * n { inv.push(if k / n == k % n { 1.0 } else { 0.0 }) }
+    let det: f64 = 1.0
+    for c in 0..n {
+        let p = c
+        for i in c + 1..n {
+            if absf(a[i * n + c]) > absf(a[p * n + c]) { p = i }
+        }
+        if absf(a[p * n + c]) <= std.f64.EPSILON * n.to_f64() * scale[p] {
+            return Lu { det: 0.0, inv: [], singular: true, dim }
+        }
+        if p != c {
+            for k in 0..n {
+                let t = a[p * n + k]
+                a[p * n + k] = a[c * n + k]
+                a[c * n + k] = t
+                let w = inv[p * n + k]
+                inv[p * n + k] = inv[c * n + k]
+                inv[c * n + k] = w
+            }
+            let s = scale[p]
+            scale[p] = scale[c]
+            scale[c] = s
+            det = 0.0 - det
+        }
+        let piv = a[c * n + c]
+        det = det * piv
+        for k in 0..n {
+            a[c * n + k] = a[c * n + k] / piv
+            inv[c * n + k] = inv[c * n + k] / piv
+        }
+        for r in 0..n {
+            let f = if r == c { 0.0 } else { a[r * n + c] }
+            if f == 0.0 { continue }
+            for k in 0..n {
+                let ac = a[c * n + k]
+                let ic = inv[c * n + k]
+                a[r * n + k] = a[r * n + k] - f * ac
+                inv[r * n + k] = inv[r * n + k] - f * ic
+            }
+        }
+    }
+    if want_inverse {
+        check_conditioning(u.vals, inv, n)?
+    }
+    Lu { det, inv, singular: false, dim }
+}
+
+/// Refuses an inverse of a nearly singular matrix: the 1-norm condition number after scaling
+/// rows and columns to a largest entry of 1.
+priv fn check_conditioning(a: [f64], inv: [f64], n: u64) fails { quire.eval.EvalError } {
+    let row_scale: Vec<f64> = Vec.with_capacity(n)
+    for i in 0..n {
+        let big: f64 = 0.0
+        for k in 0..n { big = std.f64.max(big, absf(a[i * n + k])) }
+        row_scale.push(if big > 0.0 { 1.0 / big } else { 1.0 })
+    }
+    let col_scale: Vec<f64> = Vec.with_capacity(n)
+    for j in 0..n {
+        let big: f64 = 0.0
+        for i in 0..n { big = std.f64.max(big, absf(a[i * n + j]) * row_scale[i]) }
+        col_scale.push(if big > 0.0 { 1.0 / big } else { 1.0 })
+    }
+    let norm_a: f64 = 0.0
+    let norm_inv: f64 = 0.0
+    for j in 0..n {
+        let sa: f64 = 0.0
+        let si: f64 = 0.0
+        for i in 0..n {
+            sa += absf(a[i * n + j]) * row_scale[i] * col_scale[j]
+            si += absf(inv[i * n + j]) / (col_scale[i] * row_scale[j])
+        }
+        norm_a = std.f64.max(norm_a, sa)
+        norm_inv = std.f64.max(norm_inv, si)
+    }
+    let cond = norm_a * norm_inv
+    if !std.f64.is_finite(cond) || cond > MAX_CONDITION {
+        let shown = if std.f64.is_finite(cond) {
+            quire.eval.format_number(cond, 1, quire.eval.DisplaySettings {})
+        } else {
+            "∞"
+        }
+        fail err("the matrix is nearly singular (condition number ≈ $shown); results would not be reliable")
+    }
+}
+
+pub fn det(m: quire.eval.Matrix) -> quire.eval.Value fails { quire.eval.EvalError } {
+    for v in m.data {
+        if v is .Sym(_) { fail symbolic_missing() }
+    }
+    let r = lu(m, false)?
+    if m.rows > 2_000_000_000 { fail err("the matrix is too large") }
+    if !std.f64.is_finite(r.det) { fail err("this determinant is too large: results go up to $LIMIT") }
+    .Num(quire.eval.Quantity { v: r.det, dim: dim_pow(r.dim, m.rows.to_i64().to_i32())? })
+}
+
+pub fn inverse(m: quire.eval.Matrix) -> quire.eval.Value fails { quire.eval.EvalError } {
+    .Matrix(inverse_of(m)?)
+}
+
+/// The inverse of a square matrix of one dimension `D`: its entries have dimension `1/D`.
+priv fn inverse_of(m: quire.eval.Matrix) -> quire.eval.Matrix fails { quire.eval.EvalError } {
+    let r = lu(m, true)?
+    if r.singular { fail err("the matrix is singular") }
+    let dim = dim_div(quire.units.Dim {}, r.dim)?
+    let data: Vec<quire.eval.Value> = Vec.with_capacity(r.inv.len())
+    for v in r.inv { data.push(quire.eval.Value.quantity(v, dim)) }
+    quire.eval.Matrix { rows: m.rows, cols: m.cols, data }
+}
+
+/// `A^k` for a whole number `k`: `A^0` is the identity, `A^-k` is `(A^-1)^k`.
+priv fn matrix_pow(m: quire.eval.Matrix, y: quire.eval.Quantity) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let k = as_int(.Num(y), "a matrix exponent")?
+    if m.rows != m.cols { fail err("only square matrices can be raised to a power") }
+    let _ = uniform(m, "a matrix element")?
+    let square = if k < 0 {
+        inverse_of(m)?
+    } else {
+        quire.eval.Matrix { rows: m.rows, cols: m.cols, data: m.data.clone() }
+    }
+    let result = identity(m.rows)
+    let e = if k < 0 { -k } else { k }
+    while e > 0 {
+        if e % 2 == 1 { result = mat_mul(result, square)? }
+        e = e / 2
+        if e > 0 { square = mat_mul(square, square)? }
+    }
+    for v in result.data {
+        if v is .Num(q) && std.f64.is_finite(q.v) { continue }
+        fail err("this power is too large for the matrix's values")
+    }
+    .Matrix(move result)
+}

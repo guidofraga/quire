@@ -1,0 +1,63 @@
+namespace quire.eval.names
+
+/// `src` rewritten with `variables` (space separated) defined above; `up` for `upgrade`.
+fn with(variables: str, src: str, up: bool) -> str {
+    try {
+        let units = quire.units.Registry.new()
+        let vars: Set<str> = Set.new()
+        for v in variables.split(" ") {
+            if !v.is_empty() { let _ = vars.insert(v.clone()) }
+        }
+        let e = quire.ast.parse(src)?
+        let names = Names.new(vars, e, [])
+        quire.ast.print(if up { upgrade(e, names, units) } else { explicit(e, names, units) })
+    } catch {
+        quire.ast.ParseError { message, .. } => message
+    }
+}
+
+test "old units in a variable's place are quoted" {
+    assert with("T", "x := 2 T", true) == "x := 2 'T"
+    assert with("T", "x := 2*T + T", true) == "x := 2*T + T"
+    assert with("s", "a := 1 m/s^2", true) == "a := 1 m/'s^2"
+    assert with("h", "v := 100 km/h", true) == "v := 100 km/'h"
+    assert with("h", "v := x/h", true) == "v := x/h"
+    assert with("T", "f(T) := 2 T", true) == "f(T) := 2 T"
+    assert with("i", "s := sum(2 i, i, 1, 3)", true) == "s := sum(2 i, i, 1, 3)"
+    assert with("", "x := 2 T", true) == "x := 2 T"
+    assert with("x", "y := 2 x", true) == "y := 2 x"
+}
+
+test "your variables in a unit's place are multiplied" {
+    assert with("T", "x := 2 T", false) == "x := 2*T"
+    assert with("T", "x := -2 T^2", false) == "x := -2*T^2"
+    assert with("T", "x := y/2 T", false) == "x := y/(2*T)"
+    assert with("h", "v := 100 km/h", false) == "v := (100 km)/h"
+    assert with("T", "x := 2 T/s", false) == "x := 2*T/'s"
+    assert with("T s", "x := 2 T/s", false) == "x := 2*T/s"
+    assert with("T", "x := [1; 2] T", false) == "x := [1; 2]*T"
+    assert with("T", "f(T) := 2 T", false) == "f(T) := 2 T"
+    assert with("", "x := 2 T + 3 m/s", false) == "x := 2 T + 3 m/s"
+}
+
+fn defined(src: str) -> str {
+    try {
+        std.text.join(defined_names(quire.ast.parse(src)?), ",")
+    } catch {
+        quire.ast.ParseError { message, .. } => message
+    }
+}
+
+test "what a region defines for the regions below" {
+    assert defined("x := 2") == "x"
+    assert defined("v[2] := 1") == "v"
+    assert defined("f(x) := block(y := x, y)") == ""
+    assert defined("x := block(y := 2, y)") == "x,y"
+    assert defined("for(i, 1..3, s := s + i)") == "i,s"
+    assert defined("sum(i, i, 1, 3)") == ""
+}
+
+test "marked constants are listed once" {
+    let got = marked_constants(quire.ast.parse("#G*m + #g + #G")?)
+    assert std.text.join(got, ",") == "G,g"
+}

@@ -1,0 +1,246 @@
+/// Evaluating a whole table, and what the worksheet needs to know about one.
+namespace quire.eval.sheet
+
+/// A table worked out: its cells, the matrix it defines, the units it is written in (in the
+/// order written, without repeats) and the constants its formulas used.
+pub struct TableResult {
+    cells: Vec<Vec<CellOutcome>>
+    value: quire.eval.Value
+    units: Vec<str>
+    constants: Vec<str>
+}
+
+priv fn width(t: TableInput) -> u64 {
+    let w: u64 = 0
+    for row in t.rows { w = std.num.max(w, row.len()) }
+    w
+}
+
+priv fn raw_cell(t: TableInput, r: u64, c: u64) -> str {
+    if r < t.rows.len() && c < t.rows[r].len() { t.rows[r][c].clone() } else { "" }
+}
+
+/// Units written in a formula, for showing its result in them.
+priv fn formula_units(f: F, mut out: Vec<str>) {
+    match f {
+        // `5 kN`: the name after the number is a unit; a lone name is a variable
+        .Math(e) => {
+            if e is .Binary { op, b, .. } && op == quire.ast.BinaryOp.Juxt { unit_names(b, mut out) }
+        }
+        .Neg(x) => formula_units(x, mut out),
+        .Percent(x) => formula_units(x, mut out),
+        .Bin { a, b, .. } => {
+            formula_units(a, mut out)
+            formula_units(b, mut out)
+        }
+        .Call { args, .. } => { for a in args { formula_units(a, mut out) } }
+        _ => {}
+    }
+}
+
+/// A unit that results can be worked in: not a temperature scale, not dimensionless.
+priv fn usable(name: str, units: quire.units.Registry) -> Option<quire.eval.WorkingUnit> {
+    let .Some(unit) = units.lookup(name) else { return .None }
+    let dim = unit.dim
+    if unit.offset != 0.0 || dim.is_none() { return .None }
+    .Some(quire.eval.WorkingUnit { name: name.clone(), unit })
+}
+
+priv fn once(names: Vec<str>) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for n in names {
+        if seen.insert(n.clone()) { out.push(n.clone()) }
+    }
+    out
+}
+
+priv fn has_unit(vocab: Vec<quire.eval.WorkingUnit>, name: str) -> bool {
+    for w in vocab {
+        if w.name == name { return true }
+    }
+    false
+}
+
+/// The units a cell was typed in when it holds a value (`4.5 kN/m` → kN, m); `.None` for
+/// formulas, text and blanks.
+priv fn typed_units(t: TableInput, r: u64, c: u64, units: quire.units.Registry) -> Option<Vec<quire.eval.WorkingUnit>> {
+    let .Some(e) = literal(raw_cell(t, r, c), units, false) else { return .None }
+    let names: Vec<str> = []
+    unit_names(e, mut names)
+    let out: Vec<quire.eval.WorkingUnit> = []
+    for name in once(names) {
+        if usable(name, units) is .Some(w) { out.push(w.clone()) }
+    }
+    .Some(out)
+}
+
+/// How column `c` is shown: its own unit and decimals, else the table's.
+priv fn cell_spec(t: TableInput, c: u64) -> quire.eval.DisplaySpec {
+    let unit = t.display.unit.clone()
+    let decimals = t.display.decimals
+    if c < t.columns.len() {
+        if t.columns[c].unit is .Some(u) { unit = .Some(u.clone()) }
+        if t.columns[c].decimals is .Some(d) { decimals = .Some(d) }
+    }
+    quire.eval.DisplaySpec { unit, decimals, substitute: false }
+}
+
+priv fn parse_cell(raw: str, rows: u64, cols: u64, env: quire.eval.Env, mut written: Vec<str>) -> Cell {
+    let trimmed = raw.trim()
+    if trimmed.starts_with("=") {
+        return try {
+            let parsed = parse_formula(trimmed[1..trimmed.len()], rows, cols, env.units, !env.marked_units)?
+            formula_units(parsed.f, mut written)
+            Cell.Formula(parsed.f.clone())
+        } catch {
+            quire.eval.EvalError { message } => Cell.Bad(message.clone())
+        }
+    }
+    if trimmed.is_empty() { return .Blank }
+    if literal(trimmed, env.units, !env.marked_units) is .Some(e) {
+        unit_names(e, mut written)
+        return .Value(e.clone())
+    }
+    .Text(raw.clone())
+}
+
+/// The number or text of a result, or the reason it cannot be shown.
+priv fn show(env: quire.eval.Env, t: TableInput, r: u64, c: u64, v: quire.eval.Value, settings: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>) -> str fails { quire.eval.EvalError } {
+    let spec = cell_spec(t, c)
+    // a value is shown in the units it was typed in, as a definition is; formulas follow the
+    // document's result units
+    let used = settings
+    let words = vocab.clone()
+    if typed_units(t, r, c, env.units) is .Some(typed) {
+        used.working_units = true
+        words = typed.clone()
+    }
+    // a unit set on the column that doesn't fit (a text column, a count) is ignored rather than
+    // turning the cell into an error
+    try { quire.eval.format_value(v, spec, used, env.units, words)? } catch {
+        quire.eval.EvalError { .. } => {
+            let plain = quire.eval.DisplaySpec { unit: .None, decimals: spec.decimals, substitute: false }
+            quire.eval.format_value(v, plain, used, env.units, words)?
+        }
+    }
+}
+
+pub fn evaluate_full(env: quire.eval.Env, t: TableInput, settings: quire.eval.DisplaySettings, document: Vec<quire.eval.WorkingUnit>) -> TableResult {
+    let nrows = t.rows.len()
+    let ncols = width(t)
+    let written: Vec<str> = []
+    let cells: Vec<Cell> = []
+    for r in 0..nrows {
+        for c in 0..ncols { cells.push(parse_cell(raw_cell(t, r, c), nrows, ncols, env, mut written)) }
+    }
+    let state: Vec<State> = []
+    for _i in 0..cells.len() { state.push(.Todo) }
+    let sh = Sheet { rows: nrows, cols: ncols, settings, state, it: quire.eval.Interp.new(env) }
+
+    // the document's units come first, then the table's own
+    let vocab = document.clone()
+    for name in once(written) {
+        if has_unit(vocab, name) { continue }
+        if usable(name, env.units) is .Some(w) { vocab.push(w.clone()) }
+    }
+
+    let outcomes: Vec<Vec<CellOutcome>> = []
+    let data: Vec<quire.eval.Value> = []
+    for r in 0..nrows {
+        let row: Vec<CellOutcome> = []
+        for c in 0..ncols {
+            let at = r * ncols + c
+            let formula = cells[at] is .Formula(_) | .Bad(_)
+            let out = CellOutcome { formula }
+            try {
+                let v = cell_value(env, cells, mut sh, r, c)?
+                match v {
+                    .Blank => data.push(.Str("")),
+                    .Bool(b) => data.push(quire.eval.Value.bool(b)),
+                    .V(x) => data.push(x.clone()),
+                }
+                if !(cells[at] is .Text(_) | .Blank) {
+                    match v {
+                        .Blank => {}
+                        .Bool(b) => out.shown = .Some(if b { "\"TRUE\"" } else { "\"FALSE\"" }),
+                        .V(x) => {
+                            out.value = .Some(x.clone())
+                            try { out.shown = .Some(show(env, t, r, c, x, settings, vocab)?) } catch {
+                                quire.eval.EvalError { message } => out.error = .Some(message.clone())
+                            }
+                        }
+                    }
+                }
+            } catch {
+                quire.eval.EvalError { message } => {
+                    data.push(.Str("#ERROR"))
+                    out.error = .Some(message.clone())
+                }
+            }
+            row.push(out)
+        }
+        outcomes.push(row)
+    }
+    // in the order they are written: the first units in a table are its working units
+    for u in sh.it.unit_idents { written.push(u.clone()) }
+    TableResult {
+        cells: outcomes
+        value: .Matrix(quire.eval.Matrix { rows: nrows, cols: ncols, data })
+        units: once(written)
+        constants: once(sh.it.constant_idents)
+    }
+}
+
+/// Show the numbers again with a fuller list of preferred units (the document's).
+pub fn reformat(t: TableInput, mut cells: Vec<Vec<CellOutcome>>, settings: quire.eval.DisplaySettings, units: quire.units.Registry, vocab: Vec<quire.eval.WorkingUnit>) {
+    for r in 0..cells.len() {
+        for c in 0..cells[r].len() {
+            let spec = cell_spec(t, c)
+            // values stay as typed
+            if spec.unit.is_some() || cells[r][c].error.is_some() || typed_units(t, r, c, units).is_some() { continue }
+            let again: Option<str> = .None
+            if cells[r][c].value is .Some(v) && v is .Num(_) {
+                again = try { Option<str>.Some(quire.eval.format_value(v, spec, settings, units, vocab)?) } catch {
+                    quire.eval.EvalError { .. } => Option<str>.None
+                }
+            }
+            if again is .Some(text) { cells[r][c].shown = .Some(text.clone()) }
+        }
+    }
+}
+
+priv fn formula_reads(f: F, mut out: Vec<str>) {
+    match f {
+        .Math(e) => { if e is .Ident(n) { out.push(n.clone()) } }
+        .Ext { table, .. } => out.push(table.clone()),
+        .Neg(x) => formula_reads(x, mut out),
+        .Percent(x) => formula_reads(x, mut out),
+        .Bin { a, b, .. } => {
+            formula_reads(a, mut out)
+            formula_reads(b, mut out)
+        }
+        .Call { args, .. } => { for a in args { formula_reads(a, mut out) } }
+        _ => {}
+    }
+}
+
+/// The worksheet names a table's formulas read (`=M.max`, `=σ/f.y`).
+pub fn reads(t: TableInput, units: quire.units.Registry) -> Vec<str> {
+    let rows = t.rows.len()
+    let cols = width(t)
+    let out: Vec<str> = []
+    for row in t.rows {
+        for cell in row {
+            let src = cell.trim()
+            if !src.starts_with("=") { continue }
+            try {
+                let parsed = parse_formula(src[1..src.len()], rows, cols, units, false)?
+                formula_reads(parsed.f, mut out)
+            } catch {
+                quire.eval.EvalError { .. } => {}
+            }
+        }
+    }
+    out
+}
