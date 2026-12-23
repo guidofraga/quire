@@ -68,7 +68,8 @@ fn tx_marker_only(line: str) -> bool {
 /// heading markers are being typed.
 fn tx_insert(source: str, at: u64, text: str) -> Option<(str, u64)> {
     if lk_ends(source, at) { return .Some(("${source[..at]}\n\n$text${source[at..]}", at + 2 + text.len())) }
-    if type_at(source, at, text) is .Some(next) { return .Some((next, at + text.len())) }
+    // as it is, unless that would make a locked block of what is typed (`[^`): then escaped
+    if type_at(source, at, text) is .Some(next) && lk_keeps(source, next) { return .Some((next, at + text.len())) }
     let start = at
     while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
     let at_end = at == source.len() || source.byte(at) == '\n'

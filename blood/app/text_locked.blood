@@ -41,7 +41,8 @@ pub fn locked_spans(source: str) -> Vec<Locked> {
                 lock = true
             }
             let bare = tc_bare(line)
-            if "${line.trim()}".starts_with("|") || bare.contains("![") || bare.contains("[^") { lock = true }
+            let t: str = "${line.trim()}"
+            if (t.len() > 1 && t.starts_with("|") && t.ends_with("|")) || bare.contains("![") || bare.contains("[^") { lock = true }
         }
         at += line.len() + 1
     }
