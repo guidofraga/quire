@@ -41,6 +41,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             if a == "--headless-render" || a == "--show" || a == "--no-script" || a == "--bench" { s.private_run = true }
         }
         if !s.private_run { s.recent = load_recent() }
+        // the pictures are in English; a person gets their own language
+        if !s.private_run {
+            s.dlg.lang = load_language()
+            s.panel.lang = s.dlg.lang
+        }
+        // the stored settings; `--dark` below still wins
         load_dialog_prefs(mut s)
         for i in 0..args.len() {
             let a = args[i]
@@ -49,11 +55,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 if z >= 0.3 && z <= 3.0 { s.zoom = z }
             }
             if a == "--dark" || (a == "--theme" && i + 1 < args.len() && args[i + 1] == "dark") { s.dark = true }
-        }
-        // the pictures are in English; a person gets their own language
-        if !s.private_run {
-            s.dlg.lang = load_language()
-            s.panel.lang = s.dlg.lang
         }
         let benching = false
         for a in args { if a == "--bench" { benching = true } }
@@ -81,6 +82,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             if document_argument(args) is .Some(path) { bench(mut r, mut s, path) }
             return 0u8
         }
+        // looks now and then whether the open file changed on disk; `update` re-arms it
+        let polling = s.private_run
         while r.next(mut s, { _, mut sh =>
             sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0)
             sh.on_close(.Quit)
@@ -88,9 +91,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         },
             { _, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
-            if s.follow_scroll(r.scroll_of(ui.app.MAIN, paper_id()).to_f64()) {
-                r.invalidate(ui.app.MAIN)
-                r.wake_now()
+            if !polling {
+                polling = true
+                let _ = r.send(mut s, ui.app.MAIN, .DiskPoll, { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
             }
             // the system clipboard is the window's: `update` only asks for it
             if s.act.clip_out {
