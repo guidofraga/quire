@@ -1,33 +1,36 @@
 /// What the dialogs' messages do, and their keys.
 namespace quire.app
 
+/// Whether a dialog has the keyboard. Its keys are declared inside its veil (`dlg_keys`): the
+/// toolkit holds back bindings declared behind a modal backdrop.
 pub fn dialog_keys(s: State, mut v: ui.View<Msg>) -> bool {
+    let cmd = ui.Mods { cmd: true }
+    if s.dlg.open != "" || s.palette || s.screen is .Welcome { return true }
+    v.key(ui.KeyIn.F { n: 1 }, ui.Mods {}, .Dlg(.Show("help")))
+    v.key(ui.KeyIn.Char { ch: ',' }, cmd, .Dlg(.Show("settings")))
+    v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Dlg(.Show("open")))
+    false
+}
+
+/// The keys of what is on top, declared by its view.
+fn dlg_keys(s: State, mut v: ui.View<Msg>) {
     let none = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
     if s.dlg.open != "" {
         v.key(ui.KeyIn.Escape, none, .Dlg(.Close))
-        if s.dlg.open == "save" { v.key(ui.KeyIn.Enter, none, .Dlg(.Accept)) }
-        return true
-    }
-    if s.palette {
-        v.key(ui.KeyIn.Escape, none, .Palette)
+        if s.dlg.open == "save" || s.dlg.open == "open" { v.key(ui.KeyIn.Enter, none, .Dlg(.Accept)) }
+    } else if s.palette {
+        v.key(ui.KeyIn.Escape, none, .Dlg(.Close))
         v.key(ui.KeyIn.Up, none, .Dlg(.Up))
         v.key(ui.KeyIn.Down, none, .Dlg(.Down))
         v.key(ui.KeyIn.Enter, none, .Dlg(.RunActive))
-        return true
-    }
-    if s.screen is .Welcome {
-        v.key(ui.KeyIn.Escape, none, .New(0))
+    } else if s.screen is .Welcome {
+        v.key(ui.KeyIn.Escape, none, .Back)
         v.key(ui.KeyIn.Char { ch: 'n' }, cmd, .New(0))
         v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Dlg(.Show("open")))
         v.key(ui.KeyIn.Char { ch: 'k' }, cmd, .Dlg(.Run("palette")))
         v.key(ui.KeyIn.F { n: 1 }, none, .Dlg(.Show("help")))
-        return true
     }
-    v.key(ui.KeyIn.F { n: 1 }, none, .Dlg(.Show("help")))
-    v.key(ui.KeyIn.Char { ch: ',' }, cmd, .Dlg(.Show("settings")))
-    v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Dlg(.Show("open")))
-    false
 }
 
 /// Opens a dialog without reading anything from disk (`--show`).
@@ -145,13 +148,16 @@ fn dlg_accept(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
 fn dlg_run(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
     s.palette = false
     s.dlg.open = ""
-    if (id == "palette" || id == "new") && s.screen is .Welcome {
-        cmds.send(.New(0))
-        if id == "palette" { cmds.send(.Palette) }
+    s.dlg.sel = 0
+    if id == "palette" {
+        if s.screen is .Welcome { cmds.send(.Back) }
+        cmds.send(.Palette)
         return
     }
+    s.dlg.recent = quire.app.commands.remember(s.dlg.recent, id)
     match id {
         "new" => cmds.send(.New(0))
+        "page_setup" => dlg_open_props(mut s)
         "new_from_template" => { s.dlg.open = "templates" }
         "open" => dlg_browse(mut s, false)
         "save" => { if s.path == "" { dlg_browse(mut s, true) } else { cmds.send(.Save) } }
@@ -173,12 +179,7 @@ fn dlg_run(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, s
         "zoom_in" => cmds.send(.Zoom(1.25))
         "zoom_out" => cmds.send(.Zoom(0.8))
         "zoom_reset" => { s.zoom = 1.0 }
-        _ => {
-            let key = ""
-            for c in DLG_COMMANDS { if c.0 == id { key = c.1.clone() } }
-            let what: str = if key == "" { id.clone() } else { dlg_t(s, key) }
-            s.message = "${what.replace("…", "")} is not ported yet"
-        }
+        _ => cmds.send(.MenuPick(id.clone()))
     }
 }
 
@@ -191,6 +192,7 @@ pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>)
                 s.dlg.open = ""
                 s.dlg.select = ""
                 s.palette = false
+                s.dlg.sel = 0
             }
         }
         .Show(name) => {
@@ -234,7 +236,11 @@ pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>)
         .Accept => dlg_accept(mut s, mut cmds)
         .Overwrite => {
             let path: str = s.dlg.confirm.clone()
-            if path != "" { dlg_save_to(mut s, path, mut cmds) }
+            if path != "" {
+                // the question has been answered: the save must not ask it again
+                s.armed = "overwrite ${path}"
+                dlg_save_to(mut s, path, mut cmds)
+            }
         }
         .Keep => { s.dlg.confirm = "" }
         .Select(key) => { s.dlg.select = if s.dlg.select == key { "" } else { key.clone() } }

@@ -259,6 +259,37 @@ def sm_cases(seed, count, examples):
         yield f"sm-{seed}-{i}", ("sm", mutate(rng, rng.choice(files)))
 
 
+CELL = ["1", "0", "-1", "1e308", "1e19", "text", "", "=", "A1", "B2", "A1:B3", "A:A", "1:1", "+", "-", "*", "/", "^", "(", ")", ",", ";", ":", "&",
+        "<", "=", "%", "$", "!", "#REF!", "\"a\"", "SUM(", "IF(", "AVERAGE(", "COUNTIF(", "VLOOKUP(", "INDEX(", "ROUND(", "MATCH(", "OFFSET(",
+        "LEFT(", "MID(", "REPT(", "SUBSTITUTE(", "TEXT(", "DATE(", "MOD(", "POWER(", "PRODUCT(", "MIN(", "LOG(", " ", "kN", "'m", "x", "T!A1"]
+
+
+def region_cases(seed, count):
+    rng = random.Random(seed)
+
+    def expr():
+        return "".join(rng.choice(TOKENS) for _ in range(rng.randint(1, 12)))
+
+    def num():
+        return rng.choice(["0", "1", "-1", "1e308", "-1e308", "∞", "0/0", "1e19", "'m", "x", "", expr()])
+
+    for i in range(count):
+        kind = rng.randrange(3)
+        if kind == 0:
+            rows = [["".join(rng.choice(CELL) for _ in range(rng.randint(1, 8))) for _ in range(rng.randint(1, 4))] for _ in range(rng.randint(1, 6))]
+            rows = [[("=" + c if rng.random() < 0.7 else c) for c in r] for r in rows]
+            extra = table(rows)
+        elif kind == 1:
+            extra = {"id": "s", "kind": "solve", "at": [0, 90], "guesses": [rng.choice(["x", "y"]) + " := " + num() for _ in range(rng.randint(0, 3))],
+                     "given": [rng.choice([expr(), f"x == {num()}", f"x + y = {num()}", f"x^2 < {num()}", f"{num()} ≤ x ≤ {num()}"]) for _ in range(rng.randint(0, 4))],
+                     "find": rng.choice(["find(x)", "find(x, y)", "[a; b] := minerr(x, y)", "s := minerr(x)", expr()]), "show": "value"}
+        else:
+            extra = {"id": "p", "kind": "plot", "at": [0, 90], "size": [rng.choice([0, 1, 300, 1e9]), rng.choice([0, 1, 200, 1e9])],
+                     "traces": [{"x": rng.choice(["x", "1..10", expr()]), "y": rng.choice(["x", "sin(x)", "[1;2]", expr()])}],
+                     "x": {"min": num(), "max": num()}, "points": rng.choice([0, 1, 2, 100, 1e9, -1])}
+        yield f"region-{seed}-{i}", document(["x := 1", "y := 2", "f(x) := " + expr()], [extra])
+
+
 def command(cli, work, name, case):
     if isinstance(case, tuple):
         path = os.path.join(work, name + "." + case[0])
@@ -289,10 +320,13 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--functions", type=int, default=0)
     ap.add_argument("--sm", type=int, default=0)
+    ap.add_argument("--regions", type=int, default=0)
     ap.add_argument("--examples", default=os.path.join(HERE, "..", "..", "examples"))
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
-    if a.functions:
+    if a.regions:
+        cases = list(region_cases(a.seed, a.regions))
+    elif a.functions:
         cases = list(function_cases(a.seed, a.functions))
     elif a.sm:
         cases = list(sm_cases(a.seed, a.sm, a.examples))
