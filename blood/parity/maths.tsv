@@ -27,7 +27,7 @@ mathTree.engine	typing a formula with brackets around random parts of it builds 
 mathTree.engine	a formula edited in place is drawn exactly as the view draws it, when the edit starts and ends	fixed	parity maths: a formula edited in place is drawn as the view draws it	a prefix sign had 0.4 px extra each side; box size compared for 19 formulas, not the repository corpus
 mathTree.engine	inline math is drawn in place exactly as the text draws it, with its result or without, opened and left	differs		a formula inside a line of text is not edited in place (its source is edited in the text), so there is no drawing to compare
 mathTree.engine	inline math in the documents' text survives the editor	ok	inline math in the documents' text survives the editor	
-mathTree.engine	text typed at a line's start that Djot would read as block syntax comes back as typed	differs		typing '- ', '1. ' or '# ' at a line's start in a text makes a list or heading; the original keeps the characters
+mathTree.engine	text typed at a line's start that Djot would read as block syntax comes back as typed	differs		typed at a line's start, these do not stay as typed: - x, -, +, * x, 1. x, 12., - - -, # x, ## x, > x, | x |, - [ ] x, -- x (become block syntax or typography); ***, |---|, [^1]: x, ```, ``` js, 1.x, +x (a character is refused)
 mathTree.engine	random keys across text and inline formulas always leave Djot the engine reads as the paragraphs say	differs		formulas in text are edited as source, not in place; no equivalent random test
 mathTree.engine	every prefix of a line typed previews as the engine previews that text	ok	every prefix of a line typed previews as the engine previews that text	
 mathTree.engine	random typing never breaks, and the engine reads what the editor drew	ok	random typing never breaks, and the engine reads what the editor drew	
@@ -83,12 +83,12 @@ latex	does not leak units into the next call	ok	parity maths: latex does not lea
 latex	finds a symbol by its LaTeX name	ok	parity maths: symbols are found by their LaTeX name	
 latex	puts the exact match first, then shorter names	ok	parity maths: symbols put the exact match first, then shorter names	
 latex	matches case-insensitively after case-sensitive matches	ok	parity maths: symbols match any case after the same case	
-latex	respects the limit	ok	parity maths: symbols respect the limit	the limit does not count the commands, which come first
+latex	respects the limit	fixed	parity maths: symbols respect the limit	without a place the commands were still listed
 latex	lists commands only where they apply	differs		typing \ in a text shows no list, so \math and \ref are not there; in a formula \te offers to_text as in the original
-latex	tells templates from plain symbols	ok	the list under a backslash: the exact name first ;; parity maths: symbols are found by their LaTeX name	
+latex	tells templates from plain symbols	ok	parity maths: a structure goes in as a template, a plain symbol as its character	
 rename	reads what a line defines	fixed	parity maths: rename reads what a line defines ;; parity maths: a named table is renamed from the menu ;; parity maths: Rename Variable from the menu rewrites the definition however it is written	Rename Variable… was missing for named tables and choices and, with ≔, ≡ or leading spaces, refused or renamed only the uses
 rename	offers the new name to the uses, and the whole change is one undo step	fixed	parity maths: rename offers the new name to the uses, and the whole change is one undo step	one undo used to leave the new definition with the old uses
 rename	asks nothing when the name stays, or it is another kind of definition	ok	parity maths: rename asks nothing when the name stays or the kind changes	
-rename	drops an answer that comes after more typing	na		the engine answers at once: no answer can arrive after more typing
+rename	drops an answer that comes after more typing	ok	parity maths: going on working drops the offer and leaves the uses	
 rename	writes only over what the engine read	ok	parity maths: rename writes over what the document says now	the edits are computed from the current document when accepted, so none is stale
-rename	does nothing with a name that is taken	ok	parity maths: rename does nothing with a name that is taken	
+rename	does nothing with a name that is taken	ok	parity maths: rename does nothing with a name that is taken	from the menu a message says the name is in use (not the original's field with Show)
