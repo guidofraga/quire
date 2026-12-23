@@ -142,6 +142,8 @@ pub struct State {
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
     zoom: f64 = 1.0
+    /// How far the page view is scrolled, in window points; the camera holds it on the canvas.
+    view_top: f64 = 0.0
     /// The free canvas: how far the view is into its sheet, and where a hand drag is.
     cam_x: f64 = 2000.0
     cam_y: f64 = 2000.0
@@ -1359,7 +1361,7 @@ pub fn State.show(mut s: State, name: str) {
         s.menu = name.clone()
     }
     if name == "palette" { s.palette = true }
-    if name == "help" || name == "templates" || name == "settings" || name == "docprops" || name == "share" || name == "browse" {
+    if name == "help" || name == "templates" || name == "settings" || name == "docprops" || name == "share" || name == "browse" || name == "page" {
         show_dialog(mut s, name)
     }
     if name == "blank" || name == "blank-typing" { s.show_document(empty_document(), "") }
