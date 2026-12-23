@@ -219,7 +219,11 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
                     if e.kind is .Down { .. } && e.mods.shift { .Send(Msg.SelectAlso(item.id.clone())) } else { .Pass }
                 })
                 v.on_drag({ ev =>
-                    if ev.kind is .Start || std.f32.abs(ev.dx) + std.f32.abs(ev.dy) == 0.0 { .None }
+                    // a drag handler takes the pointer, so `on_click` only hears Enter and
+                    // assistive tools: a press released where it began is the click
+                    let still = std.f32.abs(ev.x - ev.start_x) + std.f32.abs(ev.y - ev.start_y) == 0.0
+                    if ev.kind is .End && still { .Some(Msg.Select(item.id.clone())) }
+                    else if ev.kind is .Start || std.f32.abs(ev.dx) + std.f32.abs(ev.dy) == 0.0 { .None }
                     else {
                         let done = !(ev.kind is .Move)
                         .Some(Msg.Drag { id: item.id.clone(), dx: (ev.x - ev.start_x).to_f64() / s.zoom, dy: (ev.y - ev.start_y).to_f64() / s.zoom, done })
@@ -301,7 +305,7 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
                 }
             }
         }
-        if item.note != "" { word(mut v, "note", item.note, px(s, 13.3), TEXT_FACE, page_muted(), asc, 0.96) }
+        if item.note != "" { word(mut v, "note", item.note, px(s, 13.3), if s.typeset { TEXT_FACE } else { SANS_FACE }, page_muted(), asc, if s.typeset { 0.96 } else { 1.07 }) }
     }
     if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
 }
