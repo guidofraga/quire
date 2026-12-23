@@ -590,6 +590,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             update_dialogs(mut s, m.clone(), mut cmds)
             if s.dlg.open == "templates" && s.act.templates.len() == 0 { s.list_templates() }
             s.panel.lang = s.dlg.lang
+            if quire.i18n.Lang.tag(s.dlg.lang) != quire.i18n.Lang.tag(before) { s.dlg.ui_choice = quire.i18n.Lang.tag(s.dlg.lang).clone() }
             if quire.i18n.Lang.tag(s.dlg.lang) != quire.i18n.Lang.tag(before) && !s.private_run && !save_language(s.dlg.lang) { s.message = "Could not save the language choice" }
         }
         .Panel(m) => panel_update(mut s, m.clone(), mut cmds)

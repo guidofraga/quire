@@ -619,17 +619,40 @@ priv fn act_language_file() -> Option<str> needs { std.sys.Env } {
     .Some(std.path.join(home, ".config/quire/language"))
 }
 
-/// The saved choice, else the locale's (`LC_ALL`, `LC_MESSAGES`, `LANG`).
+/// The saved choice, else the system's language.
 pub fn load_language() -> quire.i18n.Lang needs { std.sys.Env, std.sys.Fs } {
-    if act_language_file() is .Some(file) {
-        // no saved choice, or one that cannot be read, leaves it to the locale
-        let read: Option<str> = try std.sys.Fs.read_text(file)
-        if read is .Some(saved) && saved.trim() != "" { return quire.i18n.Lang.from_locale(saved.trim()) }
+    if saved_language() is .Some(lang) { return lang }
+    system_language()
+}
+
+/// The language chosen in Settings or the menu; none when the system decides.
+pub fn saved_language() -> Option<quire.i18n.Lang> needs { std.sys.Env, std.sys.Fs } {
+    let file = act_language_file()?
+    let read: Option<str> = try std.sys.Fs.read_text(file)
+    let saved = read?
+    if saved.trim() == "" { return .None }
+    .Some(quire.i18n.Lang.from_locale(saved.trim()))
+}
+
+/// What the locale asks for, in the order the webview of the original reads it: the list in
+/// `LANGUAGE`, then `LC_ALL`, `LC_MESSAGES` and `LANG`.
+pub fn system_language() -> quire.i18n.Lang needs { std.sys.Env } {
+    if std.sys.Env.var("LANGUAGE") is .Some(list) {
+        // the first of the list that there are words for
+        for part in list.split(":") {
+            if part.starts_with("pt") || part.starts_with("es") || part.starts_with("en") { return quire.i18n.Lang.from_locale(part) }
+        }
     }
     for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if std.sys.Env.var(name) is .Some(v) && v != "" { return quire.i18n.Lang.from_locale(v) }
     }
     .En
+}
+
+/// Back to the system's language.
+pub fn forget_language() needs { std.sys.Env, std.sys.Fs } {
+    let .Some(file) = act_language_file() else { return }
+    let _: Option<()> = try std.sys.Fs.write_atomic(file, std.bytes.of_str(""))
 }
 
 /// False when the choice could not be kept (a read-only home).
