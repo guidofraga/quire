@@ -89,6 +89,8 @@ pub struct State {
     armed: str = ""
     /// A headless picture: the recent files are neither read nor written.
     private_run: bool = false
+    /// What each plot shows besides what the document says (turned, zoomed, playing).
+    plot_views: Vec<PlotState> = []
     /// The open file as last seen on disk (`quire.service.files.file_stamp`).
     stamp: Option<str> = Option.None
     /// Pictures put in the document and not saved yet.

@@ -3,6 +3,8 @@ namespace quire.pdf
 
 priv const FACES: [str; 9] = ["QuireText-Regular", "QuireText-Italic", "QuireText-Bold", "QuireText-BoldItalic", "QuireSans-Regular", "QuireSans-Italic", "QuireSans-Bold", "QuireSans-BoldItalic", "QuireMath"]
 
+priv const SYSTEM: [str; 4] = ["System-Regular", "System-Italic", "System-Bold", "System-BoldItalic"]
+
 /// The nine faces `export` wants, from a folder of `.ttf` files.
 pub fn load_fonts(dir: str) -> Vec<Font> needs { std.sys.Fs } fails { FontError } {
     let out: Vec<Font> = []
@@ -15,7 +17,7 @@ pub fn load_fonts(dir: str) -> Vec<Font> needs { std.sys.Fs } fails { FontError 
         if move hints is .Ok(h) { face.hint(h.view_of()) }
         out.push(move face)
     }
-    for name in ["System-Regular", "System-Italic", "System-Bold", "System-BoldItalic"] {
+    for name in SYSTEM {
         let read = try std.sys.Fs.read("$dir/$name.ttf")
         let .Ok(data) = move read else { break }
         out.push(Font.load(name, move data)?)
@@ -50,7 +52,7 @@ pub fn bundled_fonts() -> Vec<Font> fails { FontError } {
     for i in 9u64..13u64 {
         let data = packed_face(i)
         if data.is_empty() { break }
-        out.push(Font.load("SystemSans${i - 9}", unpacked(data)?)?)
+        out.push(Font.load(SYSTEM[i - 9], unpacked(data)?)?)
     }
     out
 }
