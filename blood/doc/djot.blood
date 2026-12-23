@@ -13,6 +13,8 @@ pub struct Attrs {
 
 pub enum Inline {
     Text(str)
+    /// Smart punctuation or a non-breaking space the source spelled in ASCII (`'`, `--`, `...`).
+    Smart(str)
     Softbreak
     Hardbreak
     Emph(Vec<Inline>)
@@ -862,7 +864,7 @@ fn inlines_with(s: str, refs: Vec<Ref>) -> Vec<Inline> {
                 continue
             }
             if d == ' ' {
-                sc.text.push_str("\u{a0}")
+                smart(mut sc, "\u{a0}")
                 i += 2
                 continue
             }
@@ -972,12 +974,12 @@ fn inlines_with(s: str, refs: Vec<Ref>) -> Vec<Inline> {
             let r = run_from(s, i, '-')
             // leave the last one to a `-}`
             if i + r < n && s.byte(i + r) == '}' && find_opener(sc.openers, '-', true).is_some() { r -= 1 }
-            dashes(mut sc.text, r)
+            if r == 1 { sc.text.push_byte('-') } else if r > 1 { dashes(mut sc, r) }
             i += if r == 0 { 1 } else { r }
             continue
         }
         if c == '.' && i + 2 < n && s.byte(i + 1) == '.' && s.byte(i + 2) == '.' {
-            sc.text.push_str("…")
+            smart(mut sc, "…")
             i += 3
             continue
         }
@@ -986,7 +988,7 @@ fn inlines_with(s: str, refs: Vec<Ref>) -> Vec<Inline> {
                 || s.byte(i - 1) == '-' || s.byte(i - 1) == '"' || s.byte(i - 1) == '\''
             let opening = before_open && i + 1 < n && !is_space(s.byte(i + 1))
             let q: str = if c == '"' { if opening { "“" } else { "”" } } else if opening { "‘" } else { "’" }
-            sc.text.push_str(q)
+            smart(mut sc, q)
             i += 1
             continue
         }
@@ -1046,12 +1048,13 @@ fn is_delimiter(c: u8) -> bool {
     c == '_' || c == '*' || c == '^' || c == '~' || c == '+' || c == '-' || c == '='
 }
 
+fn smart(mut sc: Scan, ch: str) {
+    flush(mut sc)
+    sc.nodes.push(.Smart(ch.clone()))
+}
+
 /// `--` is an en dash and `---` an em dash; longer runs split into them as Djot does.
-fn dashes(mut out: std.bytes.Bytes, n: u64) {
-    if n == 1 {
-        out.push_byte('-')
-        return
-    }
+fn dashes(mut sc: Scan, n: u64) {
     let em: u64 = 0
     let en: u64 = 0
     if n % 3 == 0 { em = n / 3 }
@@ -1063,8 +1066,8 @@ fn dashes(mut out: std.bytes.Bytes, n: u64) {
         em = (n - 4) / 3
         en = 2
     }
-    for k in 0..em { out.push_str("—") }
-    for k in 0..en { out.push_str("–") }
+    for k in 0..em { smart(mut sc, "—") }
+    for k in 0..en { smart(mut sc, "–") }
 }
 
 /// Handles the `]` at `i`: a link, image or span. Returns where to go on, or `.None` when the

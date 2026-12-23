@@ -1,0 +1,453 @@
+/// Wrapping a selection, and Backspace and Delete.
+namespace quire.mathedit
+
+/// Takes the selection out and puts the caret there.
+pub fn State.cut(mut s: State, sel: Sel) -> Vec<Atom> {
+    let out = s.d.take_atoms(sel.row, sel.from, sel.to)
+    s.anchor = .None
+    s.re()
+    s.set_pos(sel.row, sel.from)
+    out
+}
+
+priv fn State.cut_saying(mut s: State, sel: Sel) {
+    let atoms = s.cut(sel)
+    let r = s.d.row_of(move atoms)
+    s.effect = .Deleted(.Text(s.d.row_linear(r)))
+}
+
+/// A selection typed over with `/`, `^`, `(` or `[`, or given a shape: it goes inside.
+pub fn State.wrap(mut s: State, sel: Sel, how: str) {
+    let atoms = s.cut(sel)
+    if how == "/" {
+        let num = s.slot_from(move atoms, 0)
+        let den = s.d.mk_row([], true, false)
+        let frac = s.d.node(.Frac, [num, den])
+        s.put([.N(frac)])
+        s.set_pos(den, 0)
+        return
+    }
+    if how == "^" {
+        let tmp = s.d.row_of(dup_atoms(atoms))
+        let e = s.d.row_expr(tmp)
+        let frac = atoms.len() > 0 && s.d.kind_at(tmp, 0) is .Some(.Frac)
+        let single = !frac && (atoms.len() == 1 || match e {
+            .Some(x) => prec_of(x) >= 11,
+            .None => false,
+        })
+        let exp = s.d.mk_row([], true, false)
+        let out: Vec<Atom> = if single { dup_atoms(atoms) } else { [s.d.one(.Paren, dup_atoms(atoms))] }
+        out.push(.N(s.d.node(.Sup, [exp])))
+        s.put(move out)
+        s.set_pos(exp, 0)
+        return
+    }
+    if how == "(" || how == "[" {
+        let inner = s.d.row_of(move atoms)
+        let n = s.d.node(if how == "(" { .Paren } else { .Matrix }, [inner])
+        s.put([.N(n)])
+        // the selection stays on what was selected, now inside
+        s.anchor = .Some(Pos { row: inner, i: 0 })
+        s.to_end(inner)
+        return
+    }
+    let inner = s.slot_from(move atoms, 3)
+    if how == "root" {
+        let index = s.d.empty_row()
+        let n = s.d.node(.Root, [inner, index])
+        s.put([.N(n)])
+        s.set_pos(index, 0)
+        return
+    }
+    let n = s.d.node(if how == "abs" { .Abs } else { .Sqrt }, [inner])
+    s.put([.N(n)])
+    s.to_end(inner)
+}
+
+/// Backspace deletes the last thing drawn before the caret.
+pub fn State.backspace(mut s: State) {
+    if s.selection() is .Some(sel) {
+        s.cut_saying(sel)
+        return
+    }
+    s.anchor = .None
+    let .Some(prev) = s.prev() else {
+        s.at_start()
+        return
+    }
+    match prev {
+        .G { s: g, .. } => {
+            s.effect = .Deleted(.Text(g.clone()))
+            s.d.remove_atom(s.caret.row, s.caret.i - 1)
+            s.caret.i -= 1
+            s.re()
+        }
+        .N(n) => {
+            if s.d.nodes[n].kind == .Paren && !s.d.nodes[n].ghost {
+                s.d.nodes[n].ghost = true
+                s.to_end(s.d.nodes[n].slots[0])
+                return
+            }
+            let o = s.d.order_of(n)
+            let last = s.d.nodes[n].slots[o[o.len() - 1]]
+            s.d.rows[last].born = true
+            s.to_end(last)
+            s.backspace()
+        }
+    }
+}
+
+/// Delete: the mirror of Backspace, on the first thing after the caret.
+pub fn State.del(mut s: State) {
+    if s.selection() is .Some(sel) {
+        s.cut_saying(sel)
+        return
+    }
+    s.anchor = .None
+    let .Some(next) = s.next() else {
+        s.at_end()
+        return
+    }
+    match next {
+        .G { s: g, .. } => {
+            s.effect = .Deleted(.Text(g.clone()))
+            s.d.remove_atom(s.caret.row, s.caret.i)
+            s.re()
+        }
+        .N(n) => {
+            if s.d.nodes[n].kind == .Paren {
+                s.unwrap_node(n, false, 0, false)
+                return
+            }
+            let o = s.d.order_of(n)
+            let first = s.d.nodes[n].slots[o[0]]
+            s.d.rows[first].born = true
+            s.set_pos(first, 0)
+            s.del()
+        }
+    }
+}
+
+priv fn others_empty(d: Doc, n: u64, slot: u64) -> bool {
+    for k in 0..d.nodes[n].slots.len() {
+        if k != slot && d.rows[d.nodes[n].slots[k]].atoms.len() > 0 { return false }
+    }
+    true
+}
+
+priv fn index_in(xs: Vec<u64>, x: u64) -> u64 {
+    for k in 0..xs.len() {
+        if xs[k] == x { return k }
+    }
+    0
+}
+
+/// Backspace at the start of a slot: the structure comes apart, or the caret steps back.
+priv fn State.at_start(mut s: State) {
+    let here = s.here()
+    let owner = here.owner
+    let slot = here.slot
+    let row = s.caret.row
+    if owner == NONE {
+        if row == s.d.unit {
+            if s.len_here() == 0 { s.d.show = .Plain }
+            s.re()
+            s.to_end(s.d.main)
+        }
+        return
+    }
+    let kind = s.d.nodes[owner].kind
+    if kind == .Matrix {
+        s.cell_start(owner, slot)
+        return
+    }
+    if is_program(kind) && s.line_start(owner, slot, row) { return }
+    let o = s.d.order_of(owner)
+    let p = index_in(o, slot)
+    if kind == .Str && s.len_here() > 0 {
+        s.select_node(owner)
+        return
+    }
+    if kind == .Root || kind == .Big || is_program(kind) {
+        if others_empty(s.d, owner, slot) {
+            s.unwrap_node(owner, true, slot, false)
+        } else if p > 0 {
+            s.to_end(s.d.nodes[owner].slots[o[p - 1]])
+        } else {
+            s.select_node(owner)
+        }
+        return
+    }
+    s.unwrap_node(owner, slot == 1, slot, false)
+}
+
+/// Delete at the end of a slot: the mirror of `at_start`.
+priv fn State.at_end(mut s: State) {
+    let here = s.here()
+    let owner = here.owner
+    let slot = here.slot
+    let row = s.caret.row
+    if owner == NONE {
+        if row == s.d.main && s.d.show != .Plain && s.d.rows[s.d.unit].atoms.len() == 0 {
+            s.d.show = .Plain
+            s.re()
+        }
+        return
+    }
+    let kind = s.d.nodes[owner].kind
+    if kind == .Matrix {
+        s.cell_end(owner, slot)
+        return
+    }
+    if is_program(kind) && s.line_end(owner, slot, row) { return }
+    let o = s.d.order_of(owner)
+    let p = index_in(o, slot)
+    if kind == .Str && s.len_here() > 0 {
+        s.select_node(owner)
+        return
+    }
+    if kind == .Root || kind == .Big || is_program(kind) {
+        if others_empty(s.d, owner, slot) {
+            s.unwrap_node(owner, false, slot, false)
+        } else if p + 1 < o.len() {
+            s.set_pos(s.d.nodes[owner].slots[o[p + 1]], 0)
+        } else {
+            s.select_node(owner)
+        }
+        return
+    }
+    s.unwrap_node(owner, kind == .Frac && slot == 0, slot, true)
+}
+
+priv fn State.drop_slot(mut s: State, n: u64, k: u64) {
+    s.d.splice_slots(n, k, 1, [])
+}
+
+/// Backspace at the start of a line of a program. False where the structure comes apart or is
+/// selected, as a root or an integral would.
+priv fn State.line_start(mut s: State, n: u64, k: u64, r: u64) -> bool {
+    let len = s.d.rows[r].atoms.len()
+    if s.d.nodes[n].kind == .Block {
+        if k == 0 && (len > 0 || s.d.nodes[n].slots.len() == 1) { return false }
+        if len == 0 {
+            let prev: u64 = if k > 0 { s.d.nodes[n].slots[k - 1] } else { NONE }
+            s.drop_slot(n, k)
+            s.effect = .Deleted(.Line(k + 1))
+            s.re()
+            if prev != NONE { s.to_end(prev) } else { s.set_pos(s.d.nodes[n].slots[0], 0) }
+        } else {
+            let prev = s.d.nodes[n].slots[k - 1]
+            let at = s.d.rows[prev].atoms.len()
+            let held = dup_atoms(s.d.rows[r].atoms)
+            s.d.insert_atoms(prev, at, move held)
+            s.drop_slot(n, k)
+            s.re()
+            s.set_pos(prev, at)
+        }
+        let _ = s.unwrap_lone(n)
+        return true
+    }
+    if s.d.nodes[n].kind != .If || k == 0 { return false }
+    let before = s.d.nodes[n].slots[k - 1]
+    if s.d.is_else(n, k) {
+        if len > 0 {
+            s.to_end(before)
+            return true
+        }
+        s.drop_slot(n, k)
+        s.effect = .Deleted(.Branch("else"))
+        s.re()
+        s.to_end(before)
+        return true
+    }
+    let cond = if k % 2 == 0 { k } else { k - 1 }
+    let pair_empty = s.d.rows[s.d.nodes[n].slots[cond]].atoms.len() == 0
+        && s.d.rows[s.d.nodes[n].slots[cond + 1]].atoms.len() == 0
+    if pair_empty && (k == cond || k >= 3) {
+        s.d.splice_slots(n, cond, 2, [])
+        s.effect = .Deleted(.Branch("else if"))
+        s.re()
+        s.to_end(s.d.nodes[n].slots[cond - 1])
+        return true
+    }
+    if k == cond && len == 0 && !s.d.has_else(n) && k + 2 == s.d.nodes[n].slots.len() {
+        // `else if` with no condition: the else
+        let value = s.d.nodes[n].slots[k + 1]
+        s.drop_slot(n, k)
+        s.re()
+        s.set_pos(value, 0)
+        return true
+    }
+    s.to_end(before)
+    true
+}
+
+/// Delete at the end of a line of a program: the mirror of `line_start`.
+priv fn State.line_end(mut s: State, n: u64, k: u64, r: u64) -> bool {
+    let len = s.d.rows[r].atoms.len()
+    if s.d.nodes[n].kind == .Block {
+        let last = k == s.d.nodes[n].slots.len() - 1
+        if last && (len > 0 || s.d.nodes[n].slots.len() == 1) { return false }
+        if len == 0 {
+            s.drop_slot(n, k)
+            s.effect = .Deleted(.Line(k + 1))
+            s.re()
+            if k < s.d.nodes[n].slots.len() { s.set_pos(s.d.nodes[n].slots[k], 0) }
+            else { s.to_end(s.d.nodes[n].slots[k - 1]) }
+        } else {
+            let next = s.d.nodes[n].slots[k + 1]
+            let held = dup_atoms(s.d.rows[next].atoms)
+            s.d.insert_atoms(r, len, move held)
+            s.drop_slot(n, k + 1)
+            s.re()
+            s.set_pos(r, len)
+        }
+        let _ = s.unwrap_lone(n)
+        return true
+    }
+    if s.d.nodes[n].kind != .If { return false }
+    let next = k + 1
+    if next >= s.d.nodes[n].slots.len() { return false }
+    let next_empty = s.d.rows[s.d.nodes[n].slots[next]].atoms.len() == 0
+    if s.d.is_else(n, next) && next_empty {
+        s.drop_slot(n, next)
+        s.effect = .Deleted(.Branch("else"))
+        s.re()
+        return true
+    }
+    if next % 2 == 0 && !s.d.is_else(n, next) && next_empty
+        && s.d.rows[s.d.nodes[n].slots[next + 1]].atoms.len() == 0 {
+        s.d.splice_slots(n, next, 2, [])
+        s.effect = .Deleted(.Branch("else if"))
+        s.re()
+        return true
+    }
+    if others_empty(s.d, n, k) { return false }
+    s.set_pos(s.d.nodes[n].slots[next], 0)
+    true
+}
+
+/// The whole of structure `n` selected.
+priv fn State.select_node(mut s: State, n: u64) {
+    let .Some(place) = s.place_of(n) else { return }
+    s.anchor = .Some(Pos { row: place.row, i: place.i })
+    s.set_pos(place.row, place.i + 1)
+}
+
+/// What slot `k` of `n` leaves on the row when `n` comes apart, bracketed if the text needs it.
+priv fn State.content(mut s: State, n: u64, k: u64) -> Vec<Atom> {
+    let r = s.d.nodes[n].slots[k]
+    if s.d.rows[r].atoms.len() == 0 { return [] }
+    let kind = s.d.nodes[n].kind
+    let what: u64 = if kind == .Frac { if k == 0 { 0 } else { 1 } } else if kind == .Sup { 2 } else { 3 }
+    let needs = s.d.rows[r].kept || (what != 3 && match s.d.row_expr(r) {
+        .Some(e) => needs_brackets(what, e),
+        .None => false,
+    })
+    let held = dup_atoms(s.d.rows[r].atoms)
+    if needs { [s.d.one(.Paren, move held)] } else { held }
+}
+
+/// Structure `n` taken apart, its content left on the row in its place.
+priv fn State.unwrap_node(mut s: State, n: u64, junction: bool, slot: u64, to_end: bool) {
+    let .Some(place) = s.place_of(n) else { return }
+    let kind = s.d.nodes[n].kind
+    s.effect = .Deleted(.Structure(kind))
+    let atoms: Vec<Atom> = []
+    let caret_at: u64 = 0
+    if kind == .Frac {
+        let num = s.content(n, 0)
+        let den = s.content(n, 1)
+        let top = num.len()
+        atoms = dup_atoms(num)
+        for a in den { atoms.push(a.clone()) }
+        caret_at = if junction { top } else if to_end { atoms.len() } else { 0 }
+    } else {
+        if kind == .Matrix { atoms = dup_atoms(s.d.rows[s.d.nodes[n].slots[0]].atoms) }
+        else if kind == .Root || kind == .Big || is_program(kind) { atoms = s.content(n, slot) }
+        else if kind != .Str { atoms = s.content(n, 0) }
+        caret_at = if to_end { atoms.len() } else { 0 }
+    }
+    let _ = s.d.take_atoms(place.row, place.i, place.i + 1)
+    s.d.insert_atoms(place.row, place.i, move atoms)
+    s.re()
+    s.set_pos(place.row, place.i + caret_at)
+}
+
+priv fn State.cell_empty(s: State, m: u64, from: u64, to: u64) -> bool {
+    for k in from..to {
+        if s.d.rows[s.d.nodes[m].slots[k]].atoms.len() > 0 { return false }
+    }
+    true
+}
+
+priv fn State.column_empty(s: State, m: u64, c: u64) -> bool {
+    let cols = s.d.nodes[m].cols
+    for k in 0..s.d.nodes[m].slots.len() {
+        if k % cols == c && s.d.rows[s.d.nodes[m].slots[k]].atoms.len() > 0 { return false }
+    }
+    true
+}
+
+priv fn State.drop_column(mut s: State, m: u64, c: u64) {
+    let cols = s.d.nodes[m].cols
+    let keep: Vec<u64> = []
+    for k in 0..s.d.nodes[m].slots.len() {
+        if k % cols != c { keep.push(s.d.nodes[m].slots[k]) }
+    }
+    s.d.nodes[m].slots = keep
+    s.d.nodes[m].cols = cols - 1
+    s.re()
+}
+
+priv fn State.cell_start(mut s: State, m: u64, slot: u64) {
+    let cols = s.d.nodes[m].cols
+    let r = slot / cols
+    let c = slot % cols
+    if c > 0 {
+        if s.column_empty(m, c) { s.drop_column(m, c) }
+        s.to_end(s.d.nodes[m].slots[r * s.d.nodes[m].cols + c - 1])
+        return
+    }
+    if r > 0 {
+        if s.cell_empty(m, r * cols, r * cols + cols) {
+            s.d.splice_slots(m, r * cols, cols, [])
+            s.re()
+        }
+        s.to_end(s.d.nodes[m].slots[r * cols - 1])
+        return
+    }
+    let len = s.d.nodes[m].slots.len()
+    if s.cell_empty(m, 0, len) || len == 1 {
+        s.unwrap_node(m, false, 0, false)
+        return
+    }
+    s.select_node(m)
+}
+
+priv fn State.cell_end(mut s: State, m: u64, slot: u64) {
+    let cols = s.d.nodes[m].cols
+    let len = s.d.nodes[m].slots.len()
+    let rows = len / cols
+    let r = slot / cols
+    let c = slot % cols
+    if c + 1 < cols {
+        if s.column_empty(m, c + 1) { s.drop_column(m, c + 1) }
+        else { s.set_pos(s.d.nodes[m].slots[slot + 1], 0) }
+        return
+    }
+    if r + 1 < rows {
+        if s.cell_empty(m, (r + 1) * cols, (r + 2) * cols) {
+            s.d.splice_slots(m, (r + 1) * cols, cols, [])
+            s.re()
+            return
+        }
+        s.set_pos(s.d.nodes[m].slots[(r + 1) * cols], 0)
+        return
+    }
+    if s.cell_empty(m, 0, len) || len == 1 {
+        s.unwrap_node(m, false, 0, true)
+        return
+    }
+    s.select_node(m)
+}

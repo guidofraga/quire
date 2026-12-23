@@ -1,0 +1,173 @@
+/// Djot text laid out into lines: styles, lists, quotes, tables and inline math.
+namespace quire.pdf
+
+pub const INK: u32 = 0x1B1D22
+pub const MUTED: u32 = 0x5B616D
+pub const RED: u32 = 0xC62828
+pub const GREEN: u32 = 0x1A7F37
+pub const LINK: u32 = 0x1D5FA8
+pub const GRID: u32 = 0x9AA3AF
+
+/// The faces, four to a family: regular, italic, bold, bold italic.
+pub const MATH_FONT: u64 = 8
+
+@derive(Copy)
+pub struct Style {
+    size: f64
+    color: u32 = INK
+    bold: bool = false
+    italic: bool = false
+    /// First face of the family.
+    family: u64 = 0
+    under: bool = false
+    strike: bool = false
+    mark: bool = false
+    /// Baseline raise, in pixels.
+    rise: f64 = 0.0
+}
+
+pub fn face(s: Style) -> u64 { s.family + (if s.italic { 1u64 } else { 0u64 }) + (if s.bold { 2u64 } else { 0u64 }) }
+
+/// The glyphs of `text` in face `font`, falling back to the math face for what it lacks.
+pub fn shape(fonts: Vec<Font>, font: u64, size: f64, x: f64, y: f64, text: str, color: u32, mut ops: Vec<Op>) -> f64 {
+    let run: Vec<Glyph> = []
+    let used = font
+    let start = x
+    let at = x
+    for c in text.chars() {
+        let f = font
+        let g = fonts[f].glyph(c)
+        if g == 0 && c != ' ' {
+            f = MATH_FONT
+            g = fonts[f].glyph(c)
+            if g == 0 {
+                f = font
+                g = fonts[f].glyph('?')
+            }
+        }
+        if f != used && !run.is_empty() {
+            ops.push(Op.Run { font: used, size, x: start, y, glyphs: run.clone(), color })
+            run.clear()
+        }
+        if run.is_empty() { start = at }
+        used = f
+        run.push(Glyph { gid: g, cp: c })
+        at += fonts[f].advance1000(g) * size / 1000.0
+    }
+    if !run.is_empty() { ops.push(Op.Run { font: used, size, x: start, y, glyphs: move run, color }) }
+    at - x
+}
+
+pub fn measure(fonts: Vec<Font>, font: u64, size: f64, text: str) -> f64 {
+    let ops: Vec<Op> = []
+    shape(fonts, font, size, 0.0, 0.0, text, INK, mut ops)
+}
+
+/// An unbreakable piece of a line.
+pub struct Piece {
+    ops: Vec<Op> = []
+    w: f64 = 0.0
+    asc: f64 = 0.0
+    desc: f64 = 0.0
+    space: bool = false
+    brk: bool = false
+}
+
+pub fn word(fonts: Vec<Font>, st: Style, text: str) -> Piece {
+    let ops: Vec<Op> = []
+    let f = face(st)
+    let w = shape(fonts, f, st.size, 0.0, -st.rise, text, st.color, mut ops)
+    let space = text == " "
+    if st.under { ops.push(Op.Rect { x: 0.0, y: -st.rise + st.size * 0.12, w, h: st.size * 0.06, color: st.color }) }
+    if st.strike { ops.push(Op.Rect { x: 0.0, y: -st.rise - st.size * 0.28, w, h: st.size * 0.06, color: st.color }) }
+    if st.mark {
+        let back: Vec<Op> = [Op.Rect { x: 0.0, y: -st.size * 0.85, w, h: st.size * 1.1, color: 0xFFF1A8 }]
+        put(mut back, ops, 0.0, 0.0)
+        ops = back
+    }
+    Piece { ops, w, asc: st.size * 0.85 + st.rise, desc: st.size * 0.28, space }
+}
+
+/// Split plain text into words and single spaces.
+pub fn words(fonts: Vec<Font>, st: Style, text: str, mut out: Vec<Piece>) {
+    let cur: str = ""
+    for c in text.chars() {
+        if c == ' ' || c == '\n' || c == '\t' {
+            if !cur.is_empty() {
+                out.push(word(fonts, st, cur))
+                cur = ""
+            }
+            out.push(word(fonts, st, " "))
+        } else {
+            std.text.push_scalar(mut cur, c)
+        }
+    }
+    if !cur.is_empty() { out.push(word(fonts, st, cur)) }
+}
+
+/// Where lines go: a column being filled from the top.
+pub struct Flow {
+    block: Block = Block {}
+    y: f64 = 0.0
+    /// The widest line set.
+    used: f64 = 0.0
+}
+
+priv fn set_line(mut fl: Flow, pieces: Vec<Piece>, from: u64, to: u64, x: f64, width: f64, align: str, line: f64) {
+    let last = to
+    while last > from && pieces[last - 1].space { last -= 1 }
+    let w = 0.0
+    let asc = 0.0
+    let desc = 0.0
+    for i in from..last {
+        w += pieces[i].w
+        asc = std.f64.max(asc, pieces[i].asc)
+        desc = std.f64.max(desc, pieces[i].desc)
+    }
+    let h = std.f64.max(line, asc + desc)
+    let base = fl.y + (h - asc - desc) / 2.0 + asc
+    let at = x
+    if align == "center" { at += std.f64.max(0.0, width - w) / 2.0 }
+    if align == "right" { at += std.f64.max(0.0, width - w) }
+    for i in from..last {
+        put(mut fl.block.ops, pieces[i].ops, at, base)
+        at += pieces[i].w
+    }
+    fl.used = std.f64.max(fl.used, at)
+    fl.y += h
+    fl.block.cuts.push(fl.y)
+}
+
+/// Greedy line breaking of `pieces` into the column.
+pub fn flow(mut fl: Flow, pieces: Vec<Piece>, x: f64, width: f64, align: str, line: f64) {
+    let from: u64 = 0
+    let w: f64 = 0.0
+    let space: u64 = 0
+    let has_space = false
+    let i: u64 = 0
+    while i < pieces.len() {
+        if pieces[i].brk {
+            set_line(mut fl, pieces, from, i, x, width, align, line)
+            i += 1
+            from = i
+            w = 0.0
+            has_space = false
+            continue
+        }
+        if !pieces[i].space && w + pieces[i].w > width && has_space {
+            set_line(mut fl, pieces, from, space, x, width, align, line)
+            from = space + 1
+            i = from
+            w = 0.0
+            has_space = false
+            continue
+        }
+        if pieces[i].space {
+            space = i
+            has_space = true
+        }
+        w += pieces[i].w
+        i += 1
+    }
+    if from < pieces.len() { set_line(mut fl, pieces, from, pieces.len(), x, width, align, line) }
+}
