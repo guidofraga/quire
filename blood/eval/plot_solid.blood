@@ -1,0 +1,130 @@
+/// 3D plots: a surface z(x, y) over two ranges, a parametric curve x(t), y(t), z(t), a
+/// parametric surface x(u, v), y(u, v), z(u, v), and data: a matrix of heights is a surface
+/// over its column and row numbers, three vectors a line through points.
+namespace quire.eval.plot
+
+priv fn solid_range(env: quire.eval.Env, mut it: quire.eval.Interp, src: str, what: str, steps: u64) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    spaced(env, mut it, src, what, Ends { start: what.clone(), end: what.clone() }, "write $what as start..end, like -2..2", steps)?
+}
+
+/// The grid of a surface: every (a, b) with `a` along a row, `b` down the rows.
+priv fn grid_points(a: Vec<quire.eval.Quantity>, b: Vec<quire.eval.Quantity>) -> Vec<Vec<quire.eval.Quantity>> {
+    let out: Vec<Vec<quire.eval.Quantity>> = []
+    for bv in b {
+        for av in a {
+            let p: Vec<quire.eval.Quantity> = [av, bv]
+            out.push(p)
+        }
+    }
+    out
+}
+
+priv struct Numbers { values: Vec<quire.eval.Quantity>, rows: u64, cols: u64 }
+
+/// The numbers `src` evaluates to, row by row. Each one is a step of the evaluation's budget.
+priv fn numbers(env: quire.eval.Env, mut it: quire.eval.Interp, e: quire.ast.Expr, what: str) -> Numbers fails { quire.eval.EvalError } {
+    let v = quire.eval.eval(env, mut it, e)?
+    match v {
+        .Num(q) => Numbers { values: [q], rows: 1, cols: 1 },
+        .Matrix(m) => {
+            let n = m.data.len()
+            if n > quire.eval.ops.MAX_ELEMENTS { fail err("$what: $n points are too many to plot (at most ${quire.eval.ops.MAX_ELEMENTS})") }
+            it.tick(n)?
+            let values: Vec<quire.eval.Quantity> = []
+            for x in m.data { values.push(quantity(x, what)?) }
+            Numbers { values, rows: m.rows, cols: m.cols }
+        }
+        .Str(_) => fail err("$what should be numbers, not text"),
+        .Sym(_) => fail err("$what should be numbers, not a symbolic expression"),
+    }
+}
+
+priv fn settled(values: Vec<quire.eval.Quantity>, what: str) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    same_units(values, "$what change units across the plot")?
+}
+
+priv fn coordinate(env: quire.eval.Env, mut it: quire.eval.Interp, e: quire.ast.Expr, names: Vec<str>, points: Vec<Vec<quire.eval.Quantity>>, what: str) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    let values = sample_at(env, mut it, e, names, points, "a plotted value")?
+    settled(values, what)?
+}
+
+priv fn parametric(env: quire.eval.Env, mut it: quire.eval.Interp, s: SeriesInput, x: str, z: str) -> Sampled fails { quire.eval.EvalError } {
+    let xe = parse_part(x, "x")?
+    let ye = parse_part(s.y, "y")?
+    let ze = parse_part(z, "z")?
+    let range = given(s.range)
+    let second = given(s.y_range)
+    let points: Vec<Vec<quire.eval.Quantity>> = []
+    let names: Vec<str> = []
+    let cols: u64 = 0
+    if second is .Some(vr) {
+        let .Some(ur) = range else { fail err("a parametric surface needs both a u range and a v range") }
+        let us = solid_range(env, mut it, ur, "the u range", GRID)?
+        let vs = solid_range(env, mut it, vr, "the v range", GRID)?
+        cols = us.len()
+        points = grid_points(us, vs)
+        names = ["u", "v"]
+    } else if range is .Some(tr) {
+        let ts = solid_range(env, mut it, tr, "the t range", SAMPLES)?
+        for t in ts { points.push([t]) }
+        names = ["t"]
+    } else {
+        // data: three vectors of points
+        let xs = numbers(env, mut it, xe, "the x values")?
+        let ys = numbers(env, mut it, ye, "the y values")?
+        let zs = numbers(env, mut it, ze, "the z values")?
+        if xs.values.len() != zs.values.len() || ys.values.len() != zs.values.len() {
+            fail err("${xs.values.len()} x, ${ys.values.len()} y and ${zs.values.len()} z values: they should match")
+        }
+        return Sampled {
+            xs: settled(xs.values, "the x values")?
+            ys: settled(ys.values, "the y values")?
+            zs: settled(zs.values, "the z values")?
+        }
+    }
+    Sampled {
+        xs: coordinate(env, mut it, xe, names, points, "the x values")?
+        ys: coordinate(env, mut it, ye, names, points, "the y values")?
+        zs: coordinate(env, mut it, ze, names, points, "the z values")?
+        cols
+    }
+}
+
+priv fn sample_solid(env: quire.eval.Env, mut it: quire.eval.Interp, s: SeriesInput) -> Sampled fails { quire.eval.EvalError } {
+    if given(s.x) is .Some(x) && given(s.z) is .Some(z) {
+        return parametric(env, mut it, s, x, z)?
+    }
+    let surface = given(s.z) ?? (given(.Some(s.y.clone())) ?? "")
+    if surface.is_empty() { fail err("plot a surface z(x, y), or x, y and z of a parameter") }
+    let e = parse_part(surface, "the plotted expression")?
+    if given(s.range) is .Some(xr) && given(s.y_range) is .Some(yr) {
+        let across = solid_range(env, mut it, xr, "the x range", GRID)?
+        let down = solid_range(env, mut it, yr, "the y range", GRID)?
+        let names: Vec<str> = ["x", "y"]
+        let points = grid_points(across, down)
+        let zs = coordinate(env, mut it, e, names, points, "the heights")?
+        let xs: Vec<quire.eval.Quantity> = []
+        let ys: Vec<quire.eval.Quantity> = []
+        for y in down {
+            for x in across {
+                xs.push(x)
+                ys.push(y)
+            }
+        }
+        return Sampled { xs, ys, zs, cols: across.len() }
+    }
+    // SMath: a matrix is a surface over its column (x) and row (y) numbers
+    let m = numbers(env, mut it, e, "the plotted values")?
+    if m.rows < 2 || m.cols < 2 {
+        fail err("plot a surface with x and y ranges, or a matrix of heights with two or more rows and columns")
+    }
+    let xs: Vec<quire.eval.Quantity> = []
+    let ys: Vec<quire.eval.Quantity> = []
+    for r in 0..m.rows {
+        for c in 0..m.cols {
+            xs.push(quire.eval.Quantity { v: (c + 1).to_f64() })
+            ys.push(quire.eval.Quantity { v: (r + 1).to_f64() })
+        }
+    }
+    Sampled { xs, ys, zs: settled(m.values, "the heights")?, cols: m.cols }
+}

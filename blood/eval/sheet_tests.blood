@@ -112,7 +112,7 @@ test "text functions and lookups" {
         ["=IFS(A2>1, \"a\", A2=1, \"b\")", "=ROUNDUP(1.21, 1)", "=ROUNDDOWN(-1.29, 1)", "=FLOOR(7, 2)", "=SUM(A9:ZZ99999)"],
     ])
     assert r[0][0] == "\"st\"" && r[0][1] == "\"el\"" && r[0][2] == "3" && r[0][3] == "\"AÇO\"" && r[0][4] == "\"a b\""
-    assert r[1][4] == "2"
+    assert r[1][4] == "1"
     assert r[2][0] == "\"b\"" && r[2][1] == "1.3" && r[2][2] == "-1.2" && r[2][3] == "6" && r[2][4] == "0"
 }
 
@@ -126,4 +126,36 @@ priv fn chain(n: u64) -> Vec<Vec<str>> {
 test "a long chain of cells is worked out, or refused past the limit" {
     assert chain(200)[0][0] == "200"
     assert chain(400)[0][0] == "!A2 has an error"
+}
+
+// Expected values: the Rust CLI, `quire eval` of this table with `T[r,c]` regions.
+test "the table's matrix matches the Rust engine" {
+    let env = quire.eval.Env.new()
+    let t = TableInput { rows: [
+        ["=LEFT(\"steel\", 2)", "=RIGHT(\"steel\", 2)", "=LEN(\"aço\")", "=UPPER(\"aço\")", "=TRIM(\"  a   b \")"],
+        ["1", "10", "2", "20", "=HLOOKUP(2, A2:D2, 1)"],
+        ["=IFS(A2>1, \"a\", A2=1, \"b\")", "=ROUNDUP(1.21, 1)", "=ROUNDDOWN(-1.29, 1)", "=FLOOR(7, 2)", "=SUM(A9:ZZ99999)"],
+        ["=B2 + 5 kN", "=C5", "12.5 kN", "=C4/2", "=SQRT(C4*C4)"],
+        ["=C4*2 m", "=-D2", "=15%", "=A5 & \" x\"", "=1/0"],
+        ["=CEILING(C4, 3 kN)", "=ROUND(C4/3, 2)", "=POWER(2,10)", "=LOG(100)", "=PI()"],
+    ] }
+    let settings = quire.eval.DisplaySettings {}
+    let vocab: Vec<quire.eval.WorkingUnit> = []
+    let out = evaluate_full(env, t, settings, vocab)
+    let got: Vec<str> = []
+    if out.value is .Matrix(m) {
+        for v in m.data { got.push(quire.eval.format_value(v, quire.eval.DisplaySpec {}, settings, env.units, vocab)?) }
+    }
+    let want: Vec<str> = [
+        "\"st\"", "\"el\"", "3", "\"AÇO\"", "\"a b\"",
+        "1", "10", "2", "20", "1",
+        "\"b\"", "1.3", "-1.2", "6", "0",
+        "\"#ERROR\"", "0.15", "12500 'N", "6250 'N", "12500 'N",
+        "25000 'J", "-20", "0.15", "\"25000 J x\"", "\"#ERROR\"",
+        "15000 'N", "4166.67 'N", "1024", "2", "3.1416",
+    ]
+    assert got.len() == 30
+    for i in 0..30u64 { assert got[i] == want[i] }
+    assert out.cells[3][0].error is .Some(e) && e == "cannot add a plain number and a force (N)"
+    assert out.units.len() == 2 && out.units[0] == "kN" && out.units[1] == "m"
 }

@@ -1,0 +1,115 @@
+namespace quire.eval.special
+
+/// The result of a call as text: the value shown with 6 decimals, or the error.
+priv fn sp_shown(name: str, args: Vec<quire.eval.Value>) -> str {
+    let out: str = ""
+    try {
+        let r = call(name, args)?
+        if r is .Some(.Num(q)) { out = quire.eval.format_number(q.v, 6, quire.eval.DisplaySettings {}) }
+    } catch { quire.eval.EvalError { message } => { out = message.clone() } }
+    out
+}
+
+priv fn sp_one(v: quire.eval.Value) -> Vec<quire.eval.Value> {
+    let out: Vec<quire.eval.Value> = []
+    out.push(v.clone())
+    out
+}
+
+priv fn sp_value(name: str, x: f64) -> f64 {
+    let out: f64 = std.f64.NAN
+    try {
+        let r = call(name, sp_one(quire.eval.Value.num(x)))?
+        if r is .Some(.Num(q)) { out = q.v }
+    } catch { quire.eval.EvalError { .. } => {} }
+    out
+}
+
+priv fn sp_close(got: f64, want: f64, rel: f64) -> bool {
+    std.f64.abs(got - want) <= rel * std.f64.max(std.f64.abs(want), 1.0e-300f64)
+}
+
+priv fn sp_error(name: str, v: quire.eval.Value) -> str { sp_shown(name, sp_one(v)) }
+
+test "gamma matches factorials and known values" {
+    assert sp_value("Gamma", 5.0) == 24.0
+    assert sp_value("Gamma", 1.0) == 1.0
+    let rp = std.f64.sqrt(std.f64.PI)
+    assert sp_close(sp_value("Gamma", 0.5), rp, 1.0e-14f64)
+    assert sp_close(sp_value("Gamma", -0.5), -2.0 * rp, 1.0e-14f64)
+    assert sp_close(sp_value("Gamma", 1.5), rp / 2.0, 1.0e-14f64)
+    assert sp_close(sp_value("Gamma", 4.7), 15.431411600047438, 1.0e-13f64)
+    assert sp_close(sp_value("Gamma", 0.1), 9.513507698668732, 1.0e-13f64)
+    assert sp_close(sp_value("Gamma", -2.3), -1.4471073942559183, 1.0e-13f64)
+    assert sp_close(sp_value("Gamma", 170.5), 5.562092414559999e305f64, 1.0e-12f64)
+    assert sp_error("Gamma", quire.eval.Value.num(172.0)).contains("too large")
+    assert sp_error("Gamma", quire.eval.Value.num(0.0)).contains("poles")
+    assert sp_error("Gamma", quire.eval.Value.num(-3.0)).contains("poles")
+    let metre = quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0])
+    assert sp_error("Gamma", quire.eval.Value.quantity(2.0, metre)).contains("plain number")
+}
+
+priv fn sp_erf(x: f64, want: f64) -> bool { std.f64.abs(erf(x) - want) <= 1.0e-15f64 }
+
+test "erf matches reference values" {
+    assert sp_erf(0.0, 0.0)
+    assert sp_erf(0.1, 0.1124629160182849)
+    assert sp_erf(0.5, 0.5204998778130465)
+    assert sp_erf(1.0, 0.8427007929497149)
+    assert sp_erf(-1.5, -0.9661051464753107)
+    assert sp_erf(2.0, 0.9953222650189527)
+    assert sp_erf(3.5, 0.9999992569016277)
+    assert sp_erf(5.9, 0.9999999999999999)
+    assert sp_erf(10.0, 1.0)
+    let two: Vec<quire.eval.Value> = []
+    two.push(quire.eval.Value.num(1.0))
+    two.push(quire.eval.Value.num(2.0))
+    assert sp_shown("erf", two).contains("1 argument")
+}
+
+test "parts of real numbers" {
+    let metre = quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0])
+    let x = quire.eval.Value.quantity(-2.5, metre)
+    assert call("Re", sp_one(x.clone()))? == .Some(x.clone())
+    assert call("Im", sp_one(x.clone()))? == .Some(quire.eval.Value.quantity(0.0, metre))
+    assert sp_value("arg", -2.5) == std.f64.PI
+    assert sp_value("arg", 3.0) == 0.0
+}
+
+test "strings" {
+    assert sp_error("strlen", .Str("Ação")) == "4"
+    assert sp_error("strlen", .Str("")) == "0"
+    assert sp_error("str2num", .Str(" 12.5 ")) == "12.5"
+    assert sp_error("str2num", .Str("1,5")) == "1.5"
+    assert sp_error("str2num", .Str("-3e2")) == "-300"
+    assert sp_error("str2num", .Str("abc")).contains("\"abc\" is not a number")
+    assert sp_error("strlen", quire.eval.Value.num(3.0)).contains("needs a string")
+    assert sp_error("IsString", .Str("a")) == "1"
+    assert sp_error("IsString", quire.eval.Value.num(1.0)) == "0"
+}
+
+test "UnitsOf and error" {
+    let newton = quire.units.Dim.ints([1, 1, -2, 0, 0, 0, 0])
+    assert call("UnitsOf", sp_one(quire.eval.Value.quantity(5000.0, newton)))? == .Some(quire.eval.Value.quantity(1.0, newton))
+    assert call("UnitsOf", sp_one(quire.eval.Value.num(7.0)))? == .Some(quire.eval.Value.num(1.0))
+    assert sp_error("error", .Str("span too long")) == "span too long"
+}
+
+test "unsupported names say why" {
+    assert unsupported("random") is .Some(a) && a.contains("same results")
+    assert unsupported("gcd").is_none()
+    assert unsupported("last") is .Some(b) && b.contains("v[length(v)]")
+    assert unsupported("wfile") is .Some(c) && c.contains("files")
+    assert unsupported("sin").is_none()
+}
+
+priv fn sp_erfc(x: f64, want: f64, rel: f64) -> bool { sp_close(erfc(x), want, rel) }
+
+test "erfc matches references" {
+    // scipy.special.erfc
+    assert sp_erfc(0.5, 0.4795001221869535, 1.0e-14f64)
+    assert sp_erfc(1.0, 0.15729920705028516, 1.0e-14f64)
+    assert sp_erfc(3.0, 2.2090496998585445e-5f64, 1.0e-13f64)
+    assert sp_erfc(10.0, 2.0884875837625446e-45f64, 1.0e-13f64)
+    assert sp_erfc(-1.0, 1.8427007929497148, 1.0e-14f64)
+}

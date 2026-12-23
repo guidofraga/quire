@@ -1,0 +1,395 @@
+/// Limits (`lim(f, x, a)`, `a` may be ∞ or -∞) and Taylor polynomials (`series`). A limit is
+/// first found by putting the point in, with ∞ followed through; indeterminate forms are
+/// rewritten as a quotient and handed to L'Hôpital's rule.
+namespace quire.eval.symbolic
+
+/// What an expression tends to.
+enum Lim {
+    Fin(Sx)
+    /// +1 or -1; 0 when the sign differs on the two sides (1/x at 0).
+    Inf(i64)
+    /// 0/0, ∞ - ∞ and the like: the form alone does not say.
+    Indet
+    /// No limit at all, with the reason.
+    No(str)
+}
+
+const DIFFERS: str = "the limit from the left differs from the limit from the right"
+
+enum Point {
+    At(Sx)
+    Infty(i64)
+}
+
+priv fn limit(f: Sx, x: str, a: Sx, mut w: Work) -> Sx fails { quire.eval.EvalError } {
+    let inf = sym("∞")
+    let minus_inf = neg(inf.clone(), mut w)
+    let p = if a == inf {
+        Point.Infty(1)
+    } else if a == minus_inf {
+        Point.Infty(-1)
+    } else {
+        Point.At(a.clone())
+    }
+    match lim(f, x, p, 0, mut w) {
+        .Fin(v) => simplify(v, mut w),
+        .Inf(s) => if s == 1 {
+            inf.clone()
+        } else if s == -1 {
+            minus_inf.clone()
+        } else {
+            fail oops("the limit from the left differs from the limit from the right (±∞)")
+        },
+        .No(why) => fail oops(why),
+        .Indet => {
+            let text = show(f, mut w)
+            fail oops("cannot find the limit of $text symbolically")
+        },
+    }
+}
+
+/// Positive sample values for names, different for each so differences do not vanish.
+priv fn sample(name: str) -> Option<f64> {
+    let h: u64 = 7
+    for c in name.chars() { h = (h * 31 + c.to_u64()) % 4294967296 }
+    .Some(1.3 + (h % 97).to_f64() / 41.0)
+}
+
+priv fn sign_of(e: Sx) -> i64 {
+    match approx(e, { n => sample(n) }) {
+        .Some(v) => if v > 0.0 { 1 } else if v < 0.0 { -1 } else { 0 },
+        .None => 0,
+    }
+}
+
+priv fn lim(f: Sx, x: str, p: Point, depth: u64, mut w: Work) -> Lim {
+    if depth > 8 { return Lim.Indet }
+    let r = at_point_limit(f, x, p, mut w)
+    if !(r is .Indet) { return r }
+    // a sum term by term, when that settles it
+    if f is .Add(ts) {
+        let parts: Vec<Lim> = []
+        for t in ts { parts.push(lim(t, x, p, depth + 1, mut w)) }
+        if sum_limit(move parts, mut w) is .Some(s) { return s.clone_lim() }
+    }
+    // one fraction: L'Hôpital when it is 0/0 or ∞/∞
+    let (num, den) = together(f, mut w)
+    if den != one() { return quotient(num, den, x, p, depth, mut w) }
+    // 0·∞ as a quotient: the infinite part over the reciprocal of the vanishing part
+    if f is .Mul(fs) {
+        let vanishing: Vec<Sx> = []
+        let rest: Vec<Sx> = []
+        for g in fs {
+            let l = at_point_limit(g, x, p, mut w)
+            let is_zero_limit = l is .Fin(v) && is_zero(v, mut w)
+            if is_zero_limit { vanishing.push(g.clone()) } else { rest.push(g.clone()) }
+        }
+        if vanishing.len() > 0 && rest.len() > 0 {
+            let z = mul(move vanishing, mut w)
+            let other = mul(move rest, mut w)
+            let inv_z = pow(z.clone(), int_s(-1), mut w)
+            let first = quotient(other, inv_z, x, p, depth, mut w)
+            if !(first is .Indet) { return first }
+            let inv_other = pow(move other, int_s(-1), mut w)
+            return quotient(z, inv_other, x, p, depth, mut w)
+        }
+    }
+    // 1^∞, 0^0, ∞^0: exp(g*ln(b))
+    if f is .Pow(b, g) && depends(g, x, mut w) {
+        let ln = fn1("ln", b.clone(), mut w)
+        let product = mul2(g.clone(), move ln, mut w)
+        let inner = lim(product, x, p, depth + 1, mut w)
+        match inner {
+            .Fin(v) => return Lim.Fin(fn1("exp", v.clone(), mut w)),
+            .Inf(s) => {
+                if s == 1 { return Lim.Inf(1) }
+                if s == -1 { return Lim.Fin(zero()) }
+                return Lim.Inf(s)
+            },
+            _ => return inner.clone_lim(),
+        }
+    }
+    Lim.Indet
+}
+
+priv fn Lim.clone_lim(l: Lim) -> Lim {
+    match l {
+        .Fin(v) => Lim.Fin(v.clone()),
+        .Inf(s) => Lim.Inf(s),
+        .Indet => Lim.Indet,
+        .No(why) => Lim.No(why.clone()),
+    }
+}
+
+priv fn quotient(num: Sx, den: Sx, x: str, p: Point, depth: u64, mut w: Work) -> Lim {
+    let a = lim(num, x, p, depth + 1, mut w)
+    let b = lim(den, x, p, depth + 1, mut w)
+    let za = a is .Fin(va) && is_zero(va, mut w)
+    let zb = b is .Fin(vb) && is_zero(vb, mut w)
+    if (za && zb) || (a is .Inf(_) && b is .Inf(_)) {
+        let top = diff(num, x, mut w)
+        let bottom = diff(den, x, mut w)
+        let q = div(move top, move bottom, mut w)
+        let next = simplify(q, mut w)
+        return lim(next, x, p, depth + 1, mut w)
+    }
+    divide_limits(a, b, den, x, p, mut w)
+}
+
+/// `a/b` for limits `a` and `b`; `den` is what tends to `b`, for the sign near zero.
+priv fn divide_limits(a: Lim, b: Lim, den: Sx, x: str, p: Point, mut w: Work) -> Lim {
+    if a is .No(wa) { return Lim.No(wa.clone()) }
+    if b is .No(wb) { return Lim.No(wb.clone()) }
+    match a {
+        .Fin(u) => match b {
+            .Fin(v) => {
+                if is_zero(v, mut w) {
+                    if is_zero(u, mut w) { return Lim.Indet }
+                    return Lim.Inf(sign_of(u) * side_sign(den, x, p))
+                }
+                Lim.Fin(div(u.clone(), v.clone(), mut w))
+            },
+            .Inf(_) => Lim.Fin(zero()),
+            _ => Lim.Indet,
+        },
+        .Inf(s) => match b {
+            .Fin(v) => Lim.Inf(s * sign_of(v)),
+            _ => Lim.Indet,
+        },
+        _ => Lim.Indet,
+    }
+}
+
+priv fn near_value(e: Sx, x: str, v: f64) -> Option<f64> {
+    approx(e, { n => if n == x { .Some(v) } else { sample(n) } })
+}
+
+/// The sign of `e` just beside the point, the same on both sides, or 0.
+priv fn side_sign(e: Sx, x: str, p: Point) -> i64 {
+    match p {
+        .At(a) => {
+            let .Some(c) = approx(a, { n => sample(n) }) else { return 0 }
+            let eps = 1e-6 * (1.0 + std.f64.abs(c))
+            let below = near_value(e, x, c - eps)
+            let above = near_value(e, x, c + eps)
+            let .Some(r) = above else { return 0 }
+            let rs = std.f64.signum(r)
+            match below {
+                .Some(l) => if std.f64.signum(l) == rs { rs.to_i64() } else { 0 },
+                .None => rs.to_i64(),
+            }
+        },
+        .Infty(_) => 1,
+    }
+}
+
+/// The limit of a sum from its terms' limits; None for ∞ - ∞.
+priv fn sum_limit(move parts: Vec<Lim>, mut w: Work) -> Option<Lim> {
+    let finite: Vec<Sx> = []
+    let signs: Vec<i64> = []
+    for part in parts {
+        match part {
+            .Fin(v) => finite.push(v.clone()),
+            .Inf(s) => signs.push(s),
+            .Indet => return .None,
+            .No(why) => return .Some(Lim.No(why.clone())),
+        }
+    }
+    if signs.len() == 0 { return .Some(Lim.Fin(add(move finite, mut w))) }
+    let first = signs[0]
+    let same = true
+    for s in signs {
+        if s != first { same = false }
+    }
+    if first != 0 && same { return .Some(Lim.Inf(first)) }
+    if signs.len() == 1 && first == 0 { return .Some(Lim.Inf(0)) }
+    .None
+}
+
+/// The limit by putting the point in, following ∞ where it is clear.
+priv fn at_point_limit(e: Sx, x: str, p: Point, mut w: Work) -> Lim {
+    if !depends(e, x, mut w) { return Lim.Fin(e.clone()) }
+    match e {
+        .Sym(_) => match p {
+            .At(a) => Lim.Fin(a.clone()),
+            .Infty(s) => Lim.Inf(s),
+        },
+        .Add(ts) => {
+            let parts: Vec<Lim> = []
+            for t in ts { parts.push(at_point_limit(t, x, p, mut w)) }
+            match sum_limit(move parts, mut w) {
+                .Some(s) => s.clone_lim(),
+                .None => Lim.Indet,
+            }
+        },
+        .Mul(fs) => {
+            let finite: Vec<Sx> = []
+            let sign: i64 = 1
+            let infinite = false
+            for f in fs {
+                let l = at_point_limit(f, x, p, mut w)
+                match l {
+                    .Fin(v) => finite.push(v.clone()),
+                    .Inf(s) => {
+                        infinite = true
+                        sign *= s
+                    },
+                    _ => return l.clone_lim(),
+                }
+            }
+            let v = mul(move finite, mut w)
+            if !infinite { return Lim.Fin(move v) }
+            if is_zero(v, mut w) { return Lim.Indet }
+            Lim.Inf(sign * sign_of(v))
+        },
+        .Pow(b, k) => {
+            if !depends(k, x, mut w) { return power_limit(b, k, x, p, mut w) }
+            if !depends(b, x, mut w) { return exponential_limit(b, k, x, p, mut w) }
+            // b^g with x in both: exp(g*ln(b))
+            let ln = fn1("ln", b.clone(), mut w)
+            let product = mul2(k.clone(), move ln, mut w)
+            let whole = fn1("exp", move product, mut w)
+            at_point_limit(whole, x, p, mut w)
+        },
+        .Fn(f, args) => {
+            if args.len() != 1 { return plain_limit(e, x, p, mut w) }
+            fn_limit(f, args[0], x, p, mut w)
+        },
+        _ => plain_limit(e, x, p, mut w),
+    }
+}
+
+priv fn plain_limit(e: Sx, x: str, p: Point, mut w: Work) -> Lim {
+    match p {
+        .At(a) => Lim.Fin(subs(e, x, a, mut w)),
+        .Infty(_) => Lim.Indet,
+    }
+}
+
+priv fn power_limit(b: Sx, k: Sx, x: str, p: Point, mut w: Work) -> Lim {
+    let kv = num_of(k)
+    let even = kv is .Some(n) && num_integer(n) is .Some(i) && i % 2 == 0
+    let odd = kv is .Some(n2) && num_integer(n2) is .Some(j) && j % 2 != 0
+    let inner = at_point_limit(b, x, p, mut w)
+    match inner {
+        .Fin(v) => {
+            if kv is .Some(kn) && is_zero(v, mut w) {
+                if num_f(kn) > 0.0 { return Lim.Fin(zero()) }
+                if even { return Lim.Inf(1) }
+                return Lim.Inf(side_sign(b, x, p))
+            }
+            Lim.Fin(pow(v.clone(), k.clone(), mut w))
+        },
+        .Inf(s) => {
+            if kv is .Some(kn) && num_f(kn) < 0.0 { return Lim.Fin(zero()) }
+            if even {
+                let a: i64 = if s < 0 { 0 - s } else { s }
+                return Lim.Inf(if a < 1 { 1 } else { a })
+            }
+            if odd || s == 1 { return Lim.Inf(s) }
+            Lim.Indet
+        },
+        _ => inner.clone_lim(),
+    }
+}
+
+priv fn exponential_limit(c: Sx, u: Sx, x: str, p: Point, mut w: Work) -> Lim {
+    let base = approx(c, { n => sample(n) }) ?? std.f64.NAN
+    let inner = at_point_limit(u, x, p, mut w)
+    match inner {
+        .Fin(v) => Lim.Fin(pow(c.clone(), v.clone(), mut w)),
+        .Inf(s) => {
+            if base > 1.0 {
+                if s > 0 { return Lim.Inf(1) }
+                if s < 0 { return Lim.Fin(zero()) }
+                return Lim.No(DIFFERS)
+            }
+            if base > 0.0 && base < 1.0 {
+                if s < 0 { return Lim.Inf(1) }
+                if s > 0 { return Lim.Fin(zero()) }
+                return Lim.No(DIFFERS)
+            }
+            Lim.Indet
+        },
+        _ => inner.clone_lim(),
+    }
+}
+
+priv fn fn_limit(f: str, u: Sx, x: str, p: Point, mut w: Work) -> Lim {
+    let inner = at_point_limit(u, x, p, mut w)
+    match inner {
+        .Fin(v) => {
+            let vanishes = is_zero(v, mut w)
+            // sign jumps at 0: a limit only when both sides agree
+            if f == "sign" && vanishes {
+                let s = side_sign(u, x, p)
+                if s == 0 { return Lim.No(DIFFERS) }
+                return Lim.Fin(int_s(s))
+            }
+            if f == "sign" && sign_of(v) != 0 { return Lim.Fin(int_s(sign_of(v))) }
+            if (f == "ln" || f == "log") && vanishes { return Lim.Inf(-1) }
+            Lim.Fin(fn1(f, v.clone(), mut w))
+        },
+        .Inf(s) => {
+            if (f == "exp" || f == "cosh") && s == 1 { return Lim.Inf(1) }
+            if f == "exp" && s == -1 { return Lim.Fin(zero()) }
+            if f == "cosh" && s == -1 { return Lim.Inf(1) }
+            if (f == "ln" || f == "log" || f == "sqrt") && s == 1 { return Lim.Inf(1) }
+            if f == "sinh" && s != 0 { return Lim.Inf(s) }
+            if f == "atan" && s != 0 {
+                let c = rat_s(s, 2)
+                return Lim.Fin(mul2(move c, sym("π"), mut w))
+            }
+            if f == "tanh" && s != 0 { return Lim.Fin(int_s(s)) }
+            if f == "sin" || f == "cos" || f == "tan" { return Lim.No("it keeps oscillating, so there is no limit") }
+            Lim.Indet
+        },
+        _ => inner.clone_lim(),
+    }
+}
+
+/// The Taylor polynomial of `f` around `x0` up to `(x - x0)^order`, lowest power first.
+priv fn series(f: Sx, x: str, x0: Sx, order: u64, mut w: Work) -> Vec<Sx> fails { quire.eval.EvalError } {
+    let inf = sym("∞")
+    let x0_key = key_of(x0, mut w)
+    if x0_key.contains("∞") { fail oops("a series is taken around a finite point") }
+    let base = if x0 == zero() {
+        sym(x)
+    } else {
+        let m = neg(x0.clone(), mut w)
+        add2(sym(x), move m, mut w)
+    }
+    let out: Vec<Sx> = []
+    let d = simplify(f, mut w)
+    let factorial = num_int(1)
+    for k in 0..(order + 1) {
+        if k > 0 {
+            let next = diff(d, x, mut w)
+            d = simplify(next, mut w)
+            factorial = num_mul(factorial, num_int(k.to_i64()))
+        }
+        let r = try limit(d, x, x0, mut w)
+        let value = match r {
+            .Ok(v) => v.clone(),
+            .Err(e) => {
+                let at = show(x0, mut w)
+                let why = e.message.clone()
+                fail oops("no series at $x = $at: $why")
+            },
+        }
+        let text = key_of(value, mut w)
+        let inf_text = key_of(inf, mut w)
+        if text.contains(inf_text) {
+            let at = show(x0, mut w)
+            fail oops("no series at $x = $at: the function is not finite there")
+        }
+        let q = div(move value, Sx.N(factorial), mut w)
+        let c = simplify(q, mut w)
+        if !is_zero(c, mut w) {
+            let power = pow(base.clone(), int_s(k.to_i64()), mut w)
+            out.push(mul2(move c, move power, mut w))
+        }
+    }
+    if out.len() == 0 { out.push(zero()) }
+    out
+}
