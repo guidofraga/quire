@@ -65,6 +65,8 @@ pub struct Item {
     result: Option<quire.ast.Expr> = .None
     units: Vec<str> = []
     constants: Vec<str> = []
+    /// Unit fractions are stacked (the setting "units on one line" is off).
+    stacked: bool = false
     /// The name this definition gives a new meaning to (`V` hides the volt): dotted underline.
     marked: str = ""
     /// A check written as a comparison: ✓ or ✗ stands where `= 1` would.
@@ -984,7 +986,8 @@ pub fn State.refresh(mut s: State) {
                 }
                 for name in o.names_read_as_units { items[i].units.push(name.clone()) }
                 items[i].constants = o.constants.clone()
-                if o.defines is .Some(n) && o.plot is .None && quire.service.redefines(n, false, quire.units.Registry.new()) is .Some(r) { items[i].marked = r.name.clone() }
+                items[i].stacked = !dlg_on(s, "flatUnits")
+                if dlg_on(s, "nameNotes") && o.defines is .Some(n) && o.plot is .None && quire.service.redefines(n, false, quire.units.Registry.new()) is .Some(r) { items[i].marked = r.name.clone() }
                 items[i].comparison = o.check.is_some() && is_comparison(view.input)
                 if utilisation_shown(s.doc) && o.utilisation is .Some(u) { items[i].used = percent(u) }
                 if o.check is .Some(ok) {
@@ -1203,7 +1206,7 @@ pub fn percent(u: f64) -> str {
 }
 
 pub fn names_of(item: Item) -> quire.app.math_view.Names {
-    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone(), flat_units: true, marked: item.marked.clone() }
+    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone(), flat_units: !item.stacked, marked: item.marked.clone() }
 }
 
 /// How far the formula and its result reach above and below the shared baseline, at `size`.

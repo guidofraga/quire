@@ -464,7 +464,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .New(i) => {
             if !s.may_discard("new ${i}") {}
-            else if parse_document(template_json(i)) is .Some(d) {
+            else if (if i == 0 { dlg_blank(s) } else { parse_document(template_json(i)) }) is .Some(d) {
                 s.show_document(d.clone(), "")
             } else {
                 s.message = "The template could not be read"
