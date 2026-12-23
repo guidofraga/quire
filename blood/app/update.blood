@@ -54,6 +54,8 @@ namespace quire.app
     Drag { id: str, dx: f64, dy: f64, done: bool }
     /// A click on empty paper, at document coordinates.
     PageClick { x: f64, y: f64 }
+    /// + New page: a blank page after the last one, with the insertion point at its top.
+    NewPage
     /// A choice control picked its option.
     Pick { id: str, key: str }
     /// Replace one region's whole JSON: one undo step.
@@ -488,7 +490,19 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
                 s.message = "Open in a browser: ${href}"
             }
         }
+        .NewPage => {
+            let k = s.pages
+            s.pages_wanted = k + 1
+            s.refresh()
+            s.start_line(0.0, k.to_f64() * (s.geom.h - s.geom.top - s.geom.bottom))
+            refocus(mut cmds)
+        }
         .PageClick { x, y } => {
+            // an added page goes when the insertion point leaves it
+            if s.pages_wanted > 0 && y < (s.pages_wanted - 1).to_f64() * (s.geom.h - s.geom.top - s.geom.bottom) {
+                s.pages_wanted = 0
+                s.refresh()
+            }
             s.start_line(x, y)
             refocus(mut cmds)
         }
