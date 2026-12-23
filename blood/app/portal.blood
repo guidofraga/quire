@@ -1,0 +1,175 @@
+/// The system's file dialogs (the desktop portal, `ui.FilePortal`), with what each one of the
+/// original asks for (app/src-tauri/src/main.rs `pick`). Without a portal the in-app browser and
+/// question boxes take over.
+///
+/// `update` only notes what is wanted (`portal_request`) and keeps a timer going; `main`, which
+/// holds the service, asks and reads the answer (`portal_pump`) and sends it back as a message.
+namespace quire.app
+
+/// Asks for a system dialog of `kind` (a command's id). False when the program doesn't use them,
+/// so the caller shows its own.
+fn portal_request(mut s: State, kind: str) -> bool {
+    if !s.portal_on { return false }
+    // one at a time: asking again while it is open changes nothing
+    if s.portal_kind == "" {
+        s.portal_kind = kind.clone()
+        s.portal_doc = s.path.clone()
+    }
+    true
+}
+
+/// Keeps the loop turning while a dialog is wanted or open.
+fn portal_wait(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.portal_kind != "" && !s.portal_ticking {
+        s.portal_ticking = true
+        cmds.after(std.time.millis(50), .MenuPick("portal-tick"))
+    }
+}
+
+priv fn portal_filter(s: State, key: str, move patterns: Vec<str>) -> ui.FileFilter {
+    ui.FileFilter { name: quire.i18n.t(s.dlg.lang, key), patterns: move patterns }
+}
+
+priv fn portal_named(name: str, pattern: str) -> ui.FileFilter { ui.FileFilter { name: name.clone(), patterns: [pattern.clone()] } }
+
+priv fn portal_suggested(s: State, ext: str) -> str needs { std.sys.Env } {
+    std.path.file_name(act_file(s, ext)) ?? ""
+}
+
+priv fn portal_dialog(s: State) -> ui.FileDialog needs { std.sys.Env } {
+    let lang = s.dlg.lang
+    match s.portal_kind {
+        "open" => ui.FileDialog {
+            mode: .Open,
+            title: quire.i18n.t(lang, "native.dialog_open"),
+            filters: [portal_filter(s, "native.filter_quire", ["*.quirez", "*.zip", "*.json"]),
+                portal_filter(s, "native.filter_smath", ["*.sm"])],
+        },
+        "save" => ui.FileDialog {
+            mode: .Save,
+            name: portal_suggested(s, "quirez"),
+            filters: [portal_filter(s, "native.filter_quire", ["*.quirez"]),
+                portal_filter(s, "native.filter_quire_folder", ["*.quire"])],
+        },
+        "export_pdf" => ui.FileDialog { mode: .Save, name: portal_suggested(s, "pdf"), filters: [portal_named("PDF", "*.pdf")] },
+        "export_docx" => ui.FileDialog {
+            mode: .Save,
+            name: portal_suggested(s, "docx"),
+            filters: [portal_filter(s, "native.filter_word", ["*.docx"])],
+        },
+        "export_csv" => ui.FileDialog { mode: .Save, name: portal_suggested(s, "csv"), filters: [portal_named("CSV", "*.csv")] },
+        "import_csv" => ui.FileDialog { mode: .Open, filters: [portal_named("CSV", "*.csv")] },
+        "insert_image" => ui.FileDialog {
+            mode: .Open,
+            title: quire.i18n.t(lang, "native.dialog_insert_image"),
+            filters: [portal_filter(s, "native.filter_images", ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.svg", "*.webp"])],
+        },
+        "open_notebook" => ui.FileDialog { mode: .Folder, title: quire.i18n.t(lang, "native.dialog_open_notebook") },
+        _ => ui.FileDialog { mode: .Save, title: quire.i18n.t(lang, "native.dialog_new_notebook"), name: quire.i18n.t(lang, "app.notebookName") },
+    }
+}
+
+/// Starts the wanted dialog or reads its answer. `.Some` is a message for `update`.
+pub fn portal_pump(mut s: State) -> Option<str> needs { std.sys.Env, ui.FilePortal } {
+    if s.portal_kind == "" { return .None }
+    if s.portal_id == 0 {
+        s.portal_id = ui.file_dialog_start(portal_dialog(s))
+        if s.portal_id == 0 { return .Some("portal-none") }
+    }
+    match ui.file_dialog_poll(s.portal_id) {
+        .Pending => .None
+        .Chosen { path } => .Some("portal-got:$path")
+        .Unavailable => .Some("portal-none")
+        .Cancelled => {
+            s.portal_kind = ""
+            s.portal_id = 0
+            .None
+        }
+    }
+}
+
+priv fn portal_ends(path: str, ext: str) -> bool {
+    let n = ext.len()
+    path.len() > n && std.text.eq_ignore_ascii_case(path[path.len() - n..], ext)
+}
+
+/// The dialog could not be shown: the app's own way of asking.
+priv fn portal_fallback(mut s: State, kind: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    match kind {
+        "open" | "open_notebook" => dlg_browse_here(mut s, false)
+        "save" => dlg_browse_here(mut s, true)
+        "new_notebook" => cmds.send(.Panel(.Dialog("notebook")))
+        _ => {
+            s.act.ask = kind.clone()
+            s.act.answer = if kind == "insert_image" { "assets/" }
+                else if kind == "import_csv" { "" }
+                else { act_file(s, kind["export_".len()..]) }
+        }
+    }
+}
+
+priv fn portal_chosen(mut s: State, kind: str, chosen: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    s.dlg.open = ""
+    let path: str = chosen.clone()
+    match kind {
+        "open" => {
+            // picking the document.json inside a .quire folder opens the folder
+            let folder = dlg_folder(path)
+            if portal_ends(path, "/document.json") && portal_ends(folder, ".quire") { path = folder }
+            cmds.send(.Open(path))
+        }
+        "open_notebook" => cmds.send(.Open(path))
+        "new_notebook" => {
+            try {
+                std.sys.Fs.make_dir_all(path)?
+                cmds.send(.Open(path))
+            } catch { std.sys.IoError { .. } => { s.message = "Cannot write $path" } }
+        }
+        "save" => {
+            // the dialog has asked about replacing the name it gave, not one completed here
+            if portal_ends(path, ".quire") || portal_ends(path, ".quirez") { s.armed = "overwrite $path" }
+            else { path.push(".quirez") }
+            s.path_field = path.clone()
+            s.saving_as = true
+            cmds.send(.PathDone)
+        }
+        "insert_image" => {
+            try {
+                let src = s.staged.stage_file(path)?
+                s.act.ask = kind.clone()
+                s.act.answer = src
+                cmds.send(.MenuPick("ask-ok"))
+            } catch { quire.doc.DocError { message } => { s.message = message.clone() } }
+        }
+        _ => {
+            if kind != "import_csv" {
+                let ext = kind["export_".len()..]
+                if portal_ends(path, ".$ext") { s.armed = "overwrite $path" }
+                else { path.push(".$ext") }
+            }
+            s.act.ask = kind.clone()
+            s.act.answer = path.clone()
+            cmds.send(.MenuPick("ask-ok"))
+        }
+    }
+}
+
+/// The messages of `main` and the timer; false for any other command.
+fn portal_message(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if cmd == "portal-tick" {
+        s.portal_ticking = false
+        portal_wait(mut s, mut cmds)
+        return true
+    }
+    let got: str = if cmd.starts_with("portal-got:") { cmd["portal-got:".len()..].clone() }
+        else if cmd == "portal-none" { "" }
+        else { return false }
+    let kind: str = s.portal_kind.clone()
+    s.portal_kind = ""
+    s.portal_id = 0
+    // another document was opened meanwhile: the answer was for the one before
+    if kind == "" || s.path != s.portal_doc { return true }
+    if got == "" { portal_fallback(mut s, kind, mut cmds) }
+    else { portal_chosen(mut s, kind, got, mut cmds) }
+    true
+}

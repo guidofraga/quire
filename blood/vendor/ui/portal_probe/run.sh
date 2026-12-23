@@ -7,7 +7,7 @@ root=$(cd "$here/../../.." && pwd)
 out=${1:-$root/build}
 mkdir -p "$out"
 (cd "$root" && blood build ui.portal_probe.main -o "$out/portal-probe" >/dev/null)
-unset WAYLAND_DISPLAY DISPLAY
+unset WAYLAND_DISPLAY DISPLAY UI_NO_PORTAL # only the private bus below is reachable
 export UI_FAKE_PORTAL=1
 work=$(mktemp -d "$out/portal.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
