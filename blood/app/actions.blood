@@ -557,6 +557,30 @@ priv fn act_defined(s: State) -> str {
     name[..end].clone()
 }
 
+/// A picture from a file is kept for the next save; `assets/…` names one the document has.
+/// It comes in at its own size, at most 480 wide.
+priv fn act_image(mut s: State, text: str) needs { std.sys.Env, std.sys.Fs } {
+    let src = text.clone()
+    let size = "320,240"
+    if !text.starts_with("assets/") {
+        try {
+            src = s.staged.stage_file(text)?
+        } catch {
+            e => {
+                s.message = e.message.clone()
+                return
+            },
+        }
+        if s.staged.bytes(src) is .Some(bytes) {
+            if decode_png(bytes.view_of()) is .Some(map) {
+                let w = std.f64.min(map.w.to_f64(), 480.0)
+                size = "${w},${(w * map.h.to_f64() / map.w.to_f64()).round()}"
+            }
+        }
+    }
+    act_add(mut s, "image", "\"size\":[$size],\"src\":${json_str(src).encode()}")
+}
+
 priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     let cmd: str = s.act.ask.clone()
     let text: str = s.act.answer.trim().clone()
@@ -573,7 +597,7 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
             if from != "" && from != text { act_rename(mut s, from, text) }
         }
         "link" => act_inline(mut s, "[", "]($text)")
-        "insert_image" => act_add(mut s, "image", "\"size\":[320,240],\"src\":${json_str(text).encode()}")
+        "insert_image" => act_image(mut s, text)
         "add_note" => act_set(mut s, "note", json_str(text))
         "edit_header" => act_band(mut s, "header", text)
         "edit_footer" => act_band(mut s, "footer", text)
@@ -767,7 +791,7 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "insert_text" => cmds.send(.Insert(.Text))
         "insert_table" => cmds.send(.Insert(.Table))
         "insert_plot" => cmds.send(.Insert(.Plot))
-        "insert_image" => act_ask(mut s, cmd, "assets/")
+        "insert_image" => act_ask(mut s, cmd, "")
         "import_csv" => act_ask(mut s, cmd, "")
         "insert_plot3d" => act_add(mut s, "plot3d", "\"size\":[320,240],\"series\":[{\"surface\":\"sin(x)*cos(y)\",\"xrange\":\"-π..π\",\"yrange\":\"-π..π\"}]")
         "insert_area" => act_add(mut s, "area", "\"height\":90,\"title\":\"Area\",\"regions\":[]")
