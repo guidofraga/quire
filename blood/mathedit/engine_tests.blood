@@ -1,0 +1,188 @@
+/// The editor's trees against the engine's own parser and printer (port of
+/// app/src/mathTree.engine.test.ts).
+namespace quire.mathedit
+
+priv fn strip(e: quire.ast.Expr) -> quire.ast.Expr {
+    match e {
+        .Paren(x) => strip(x),
+        .Unary { op, x } => .Unary { op: op, x: strip(x) },
+        .Factorial(x) => .Factorial(strip(x)),
+        .Binary { op, a, b } => .Binary { op: op, a: strip(a), b: strip(b) },
+        .Compare { first, rest } => {
+            let out: Vec<quire.ast.CmpLink> = []
+            for l in rest { out.push(quire.ast.CmpLink { op: l.op, x: strip(l.x) }) }
+            .Compare { first: strip(first), rest: out }
+        }
+        .Call { name, args } => .Call { name: name.clone(), args: strip_all(args) },
+        .Index { base, at } => .Index { base: strip(base), at: strip_all(at) },
+        .Matrix(rows) => {
+            let out: Vec<Vec<quire.ast.Expr>> = []
+            for r in rows { out.push(strip_all(r)) }
+            .Matrix(out)
+        }
+        .Range { from, to } => .Range { from: strip(from), to: strip(to) },
+        .Define { lhs, rhs, global } => .Define { lhs: strip(lhs), rhs: strip(rhs), global: global },
+        _ => e.clone(),
+    }
+}
+
+priv fn strip_all(xs: Vec<quire.ast.Expr>) -> Vec<quire.ast.Expr> {
+    let out: Vec<quire.ast.Expr> = []
+    for x in xs { out.push(strip(x)) }
+    out
+}
+
+priv fn parsed(src: str) -> Option<quire.ast.Expr> {
+    try {
+        .Some(quire.ast.parse(src)?)
+    } catch {
+        quire.ast.ParseError { .. } => .None
+    }
+}
+
+priv fn same_as(src: str, want: quire.ast.Expr) -> bool {
+    match parsed(src) { .Some(e) => e == want, .None => false }
+}
+
+test "every formula in the repository's documents survives the editor" {
+    let total: u64 = 0
+    let bad: Vec<str> = []
+    for s in corpus() {
+        let .Some(e) = parsed(s) else { continue }
+        total += 1
+        let text = Editor.from_expr(e).text()
+        if !same_as(text, e) { bad.push("from_expr: $s -> $text") }
+        let printed = quire.ast.print(e)
+        if text != printed { bad.push("other text: $printed -> $text") }
+        let typed = Editor.from_text(printed).text()
+        if !same_as(typed, e) { bad.push("typed: $printed -> $typed") }
+    }
+    assert total > 100
+    assert_none(bad)
+}
+
+test "every prefix of a line typed previews as the engine previews that text" {
+    let bad: Vec<str> = []
+    let checked: u64 = 0
+    let lines: u64 = 0
+    for line in corpus() {
+        if lines >= 120 { break }
+        let .Some(e) = parsed(line) else { continue }
+        if line.contains("\n") { continue }
+        lines += 1
+        let prefix: str = ""
+        for c in chars_of(quire.ast.print(e)) {
+            prefix.push(c)
+            let t = prefix.trim()
+            if t.len() == 0 || t.ends_with("=") || t.ends_with("→") { continue }
+            let ours = Editor.from_text(prefix).text()
+            let .Some(theirs) = quire.ast.parse_lenient(prefix) else { continue }
+            checked += 1
+            let same = match quire.ast.parse_lenient(ours) { .Some(mine) => mine == theirs, .None => false }
+            if !same { bad.push("$prefix -> $ours") }
+        }
+    }
+    assert checked > 500
+    assert_none(bad)
+}
+
+priv fn random(mut seed: u64, n: u64) -> u64 {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    seed / 65536 % n
+}
+
+priv fn press(mut e: Editor, name: str, shift: bool) {
+    if name.len() > 4 && name.contains(" ") {
+        for c in chars_of(name) { e.key(.Char(c.clone()), false) }
+    } else {
+        e.key(named_key(name), shift)
+    }
+}
+
+priv fn base_keys() -> Vec<str> {
+    let keys = chars_of("abcxyLMq0123456789+-*/^().,;[]=:' !#\"<>~%α°")
+    for k in ["Tab", "⌫", "⌦", "←", "→", "↑", "↓", "Home", "End"] { keys.push(k.clone()) }
+    keys
+}
+
+test "random typing never breaks, and the engine reads what the editor drew" {
+    let seed: u64 = 165
+    let keys = base_keys()
+    let complete: u64 = 0
+    let bad: Vec<str> = []
+    for _ in 0u64..1500 {
+        let e = Editor.new()
+        for _ in 0u64..25 {
+            let k = random(mut seed, keys.len())
+            let shift = random(mut seed, 6) == 0
+            press(mut e, keys[k], shift)
+        }
+        let text = e.text()
+        if e.tree().show != .Plain || text.trim().len() == 0 { continue }
+        let .Some(mine) = e.expr() else { continue }
+        complete += 1
+        match parsed(text) {
+            .Some(theirs) => { if strip(theirs) != strip(mine) { bad.push("read otherwise: $text") } }
+            .None => bad.push("not read: $text"),
+        }
+    }
+    assert complete > 100
+    assert_none(bad)
+}
+
+priv fn program_templates() -> Vec<str> {
+    ["if(?, ?, ?)", "if(?, ?, if(?, ?, ?))", "for(?, ?, ?)", "while(?, ?)", "block(?, ?)"]
+}
+
+priv fn program_texts() -> Vec<str> {
+    ["grade(x) := if(x ≥ 90, \"A\", if(x ≥ 80, \"B\", \"C\"))", "total(n) := block(s := 0, for(i, 1..n, s := s + i), s)",
+     "if(a, block(x, y), 2)", "block(for(i, 1..n, s), t)",
+     "fact(n) := block(p := 1, k := 1, while(k ≤ n, block(p := p*k, k := k + 1)), p)",
+     "for(i := 1, i ≤ n, i := i + 2, c := c + 1)", "if(x > 0, 1, -1)"]
+}
+
+test "random typing in programs never breaks, and the engine reads what the editor drew" {
+    let seed: u64 = 175
+    let keys = base_keys()
+    for k in ["Enter", "Enter", "Enter", ",", "⌥←", "⌥→", "else if ", "else ", "if ", "for i in ", "while "] {
+        keys.push(k.clone())
+    }
+    let templates = program_templates()
+    let texts = program_texts()
+    let complete: u64 = 0
+    let programs: u64 = 0
+    let bad: Vec<str> = []
+    for run_no in 0u64..1500 {
+        let e = Editor.new()
+        if run_no % 2 == 1 {
+            e.insert_template(templates[random(mut seed, templates.len())])
+        } else {
+            e = Editor.from_text(texts[random(mut seed, texts.len())])
+            e.key(.End, false)
+        }
+        for _ in 0u64..random(mut seed, 15) { e.key(.Left, false) }
+        for _ in 0u64..25 {
+            let k = random(mut seed, keys.len())
+            let shift = random(mut seed, 6) == 0
+            press(mut e, keys[k], shift)
+        }
+        let text = e.text()
+        if e.tree().show != .Plain || text.trim().len() == 0 { continue }
+        let .Some(mine) = e.expr() else { continue }
+        complete += 1
+        if text.contains("if(") || text.contains("block(") || text.contains("for(") || text.contains("while(") { programs += 1 }
+        match parsed(text) {
+            .Some(theirs) => {
+                if strip(theirs) != strip(mine) { bad.push("read otherwise: $text") }
+                // reopened, the same program (a lone `?` opens as an empty line, as in the original)
+                if theirs is .Placeholder { continue }
+                let again = Editor.from_expr(theirs).text()
+                let printed = quire.ast.print(theirs)
+                if again != printed { bad.push("reopened: $printed -> $again") }
+            }
+            .None => bad.push("not read: $text"),
+        }
+    }
+    assert programs > 200
+    assert_none(bad)
+}

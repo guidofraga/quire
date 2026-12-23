@@ -243,3 +243,18 @@ test "substituted values are shown as their own lines show them" {
     ])
     assert out[1].substituted is .Some(e) && quire.ast.print(e) == "(1 'kN)*2 m"
 }
+
+test "what is defined where a line sits" {
+    let w = Worksheet.new(DisplaySettings {})
+    let inputs: Vec<MathInput> = [
+        MathInput { id: "a", expr: "a := 1" },
+        MathInput { id: "b", expr: "a := 2" },
+        MathInput { id: "g", expr: "k ≡ 3" },
+        MathInput { id: "c", expr: "c := 4" },
+    ]
+    let env = w.scope_at(inputs, 1)
+    assert env.get("a") is .Some(.Val(.Num(q))) && q.v == 1.0
+    assert env.get("k").is_some() && env.get("c").is_none()
+    let names = env.names()
+    assert names.len() == 2 && names[0] == "a" && names[1] == "k"
+}

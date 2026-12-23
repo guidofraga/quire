@@ -70,6 +70,13 @@
       ]
     },
     {
+      "id": "imgimg",
+      "kind": "image",
+      "at": [0, 700],
+      "width": 10,
+      "src": "assets/abc.png"
+    },
+    {
       "id": "noat",
       "kind": "math",
       "expr": "q"
