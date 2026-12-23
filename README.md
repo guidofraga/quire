@@ -126,7 +126,7 @@ The engine also works on the command line:
 cargo run -q -p quire-cli -- calc "2 m + 30 cm" --in mm
 ```
 
-`quire eval <doc>` prints a document's calculations, `quire check <doc>` compares them with known results, `quire import file.sm out.quire` converts an SMath worksheet, and `quire export doc.quire out.docx` writes the report as an editable Word document. For scripts and other programs, `eval`, `check` and `calc` take `--json`, and exit with 1 when something is wrong; `quire validate <doc>` lists every problem in a document with what to write instead, and `quire functions` the built-in functions, constants and units ([docs/09-command-line.md](docs/09-command-line.md)).
+`quire eval <doc>` prints a document's calculations, `quire check <doc>` compares them with known results, `quire import file.sm out.quire` converts an SMath worksheet, and `quire export doc.quire out.docx` writes the report as an editable Word document. For scripts and other programs, `eval`, `check` and `calc` take `--json`, and exit with 1 when something is wrong; `quire validate <doc>` lists every problem in a document with what to write instead, and `quire functions` the built-in functions, constants and units ([docs/09-command-line.md](docs/09-command-line.md)). `quire new calc.md` makes a document from plain text: Markdown with the calculations in `math` blocks ([docs/10-plain-text.md](docs/10-plain-text.md)).
 
 `quire eval` also runs one document over many cases, such as a beam check for every span and load in a table:
 

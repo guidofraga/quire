@@ -31,6 +31,8 @@ pub struct Problem {
     pub path: Option<String>,
     /// Line and column of `document.json`, from 1, where its JSON stops making sense.
     pub place: Option<(usize, usize)>,
+    /// The line of the text `quire new` read, from 1.
+    pub source_line: Option<usize>,
     pub expr: Option<String>,
     /// Where in `expr` the syntax goes wrong, from 1.
     pub character: Option<usize>,
@@ -48,6 +50,7 @@ impl Problem {
             region: None,
             path: None,
             place: None,
+            source_line: None,
             expr: None,
             character: None,
             suggestion: None,

@@ -200,10 +200,14 @@ pub fn comparison(producer: &str, rows: &[Comparison]) -> Json {
     Json::Object(m)
 }
 
-/// `quire validate --json`: what is wrong with a document, in one list.
-pub fn problems(found: &[Problem]) -> Json {
+/// `quire validate --json`: what is wrong with a document, in one list. With `written`, the file
+/// `quire new --json` made.
+pub fn problems(found: &[Problem], written: Option<&str>) -> Json {
     let count = |s: Severity| found.iter().filter(|p| p.severity == s).count();
     let mut m = envelope(count(Severity::Error) == 0);
+    if let Some(file) = written {
+        m.insert("written".into(), file.into());
+    }
     m.insert("errors".into(), count(Severity::Error).into());
     m.insert("warnings".into(), count(Severity::Warning).into());
     let list = found.iter().map(|p| {
@@ -220,6 +224,7 @@ pub fn problems(found: &[Problem]) -> Json {
         put("path", p.path.as_deref().map(Json::from));
         put("line", p.place.map(|(line, _)| line.into()));
         put("column", p.place.map(|(_, column)| column.into()));
+        put("sourceLine", p.source_line.map(Json::from));
         put("expr", p.expr.as_deref().map(Json::from));
         put("character", p.character.map(Json::from));
         put("suggestion", p.suggestion.as_deref().map(Json::from));
