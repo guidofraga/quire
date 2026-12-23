@@ -53,6 +53,10 @@ usage:
                                   write the report as an editable Word document (plots are
                                   drawn by the app: here they are framed placeholders)
   quire serve [--port <n>]        editor backend on localhost for UI development (default port 7878)
+  quire mcp [--read-only] [<folder>...]
+                                  tools for an AI assistant (Model Context Protocol, on standard
+                                  input and output): calculate, and make, read and change the
+                                  documents in these folders, and only there
 
 --json prints one JSON object for scripts to read (docs/09-command-line.md)
 ";
@@ -103,6 +107,7 @@ fn run() -> ExitCode {
         (Some("import"), [_] | [_, _]) => cmd_import(rest),
         (Some("export"), [input, output]) => cmd_export(input, output),
         (Some("serve"), _) => cmd_serve(rest),
+        (Some("mcp"), _) => cmd_mcp(rest),
         (Some("--version" | "-V"), _) => {
             println!("quire {}", env!("CARGO_PKG_VERSION"));
             Ok(true)
@@ -380,19 +385,12 @@ fn cmd_new(args: &[String], json: bool) -> CmdResult {
     if out.exists() && !force {
         return Err(format!("{} is already there: --force writes over it", out.display()).into());
     }
-    let plain = quire_service::plain::read(&text).map_err(|e| format!("{input}: {e}"))?;
-    quire_service::save(&out, &plain.doc, None).map_err(|e| format!("{}: {e}", out.display()))?;
-    let mut found = validate(&out)?;
-    for p in &mut found {
-        // math inside a text is `<id>:m0`
-        let id = p.region.as_deref().map(|r| r.split(':').next().unwrap_or(r));
-        p.source_line = plain.lines.iter().find(|(i, _)| Some(i.as_str()) == id).map(|(_, line)| *line);
-    }
+    let (regions, found) = quire_cli::create(&text, &out).map_err(|e| format!("{input}: {e}"))?;
     let name = out.display().to_string();
     if json {
         println!("{:#}", output::problems(&found, Some(&name)));
     } else {
-        println!("{input} -> {name}  ({} regions)", plain.lines.len());
+        println!("{input} -> {name}  ({regions} regions)");
         print_problems(&found, Some(input));
     }
     Ok(!found.iter().any(|p| p.severity == Severity::Error))
@@ -669,16 +667,24 @@ fn cmd_export(input: &str, output: &str) -> CmdResult {
     if !out.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
         return Err("quire export writes Word documents: name the output file .docx".into());
     }
-    let src = Path::new(input);
-    let doc = quire_service::open(src).map_err(|e| format!("{input}: {e}"))?;
-    let file = quire_service::bundle_dir(src)
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let (date, time) = quire_cli::utc_now();
-    let opts = quire_service::DocxOptions { file, date, time, flat_units: true, ..Default::default() };
-    quire_service::export_docx_file(&out, &doc, &opts, Some(src)).map_err(|e| format!("{output}: {e}"))?;
+    quire_cli::export_word(Path::new(input), &out).map_err(|e| format!("{input} -> {output}: {e}"))?;
     println!("{input} -> {output}");
+    Ok(true)
+}
+
+/// `quire mcp [--read-only] <folder>...`: see `mcp.rs`. Started by the assistant's app.
+fn cmd_mcp(args: &[String]) -> CmdResult {
+    let (options, folders): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.starts_with('-'));
+    if let Some(unknown) = options.iter().find(|o| **o != "--read-only") {
+        return Err(format!("unknown option {unknown}").into());
+    }
+    let folders: Vec<PathBuf> = folders.into_iter().map(PathBuf::from).collect();
+    let mut server = quire_cli::mcp::Server::new(&folders, !options.is_empty())?;
+    let input = std::io::stdin();
+    if std::io::IsTerminal::is_terminal(&input) {
+        eprintln!("waiting for an MCP client on standard input (docs/09-command-line.md)");
+    }
+    server.run(input.lock(), std::io::stdout().lock())?;
     Ok(true)
 }
 

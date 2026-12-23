@@ -7,6 +7,7 @@ use quire_eval::{Env, Interp, MathInput, Outcome, Quantity, Scope, Value, Worksh
 pub use quire_service::{Evaluated, evaluate};
 
 pub mod csv;
+pub mod mcp;
 pub mod output;
 pub mod schema;
 pub mod suggest;
@@ -18,6 +19,38 @@ pub fn load(path: impl AsRef<std::path::Path>) -> Result<quire_doc::Bundle, quir
     let mut bundle = quire_doc::load(path)?;
     quire_service::upgrade_document(&mut bundle.document);
     Ok(bundle)
+}
+
+/// Makes the document `text` describes at `out`, in place of any that is there. How many regions
+/// it has, and what is wrong with them, each problem with its line in the text.
+pub fn create(
+    text: &str,
+    out: &std::path::Path,
+) -> Result<(usize, Vec<validate::Problem>), Box<dyn std::error::Error>> {
+    let plain = quire_service::plain::read(text)?;
+    quire_service::save(out, &plain.doc, None).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut found = validate::validate(out)?;
+    for p in &mut found {
+        // math inside a text is `<id>:m0`
+        let id = p.region.as_deref().map(|r| r.split(':').next().unwrap_or(r));
+        p.source_line = plain.lines.iter().find(|(i, _)| Some(i.as_str()) == id).map(|(_, line)| *line);
+    }
+    Ok((plain.lines.len(), found))
+}
+
+/// Writes the document at `path` as a Word file.
+pub fn export_word(path: &std::path::Path, out: &std::path::Path) -> quire_service::Result<()> {
+    let doc = quire_service::open(path)?;
+    let file = quire_service::bundle_dir(path).file_stem().map(|s| s.to_string_lossy().into_owned());
+    let (date, time) = utc_now();
+    let opts = quire_service::DocxOptions {
+        file: file.unwrap_or_default(),
+        date,
+        time,
+        flat_units: true,
+        ..Default::default()
+    };
+    quire_service::export_docx_file(out, &doc, &opts, Some(path))
 }
 
 /// Makes the changes to the document at `path` and saves it: all of them, or none. The ids of the

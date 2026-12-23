@@ -45,7 +45,7 @@ jobs:
       - name: Put the product page and the web version together
         run: |
           mkdir -p public
-          cp -R site/index.html site/styles.css site/main.js site/img site/fonts public/
+          cp -R site/index.html site/styles.css site/main.js site/llms.txt site/img site/fonts public/
           cp -R app/dist-web public/app
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
