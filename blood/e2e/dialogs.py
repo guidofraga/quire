@@ -182,6 +182,53 @@ def check_theirs(s, p):
     check("theirs" in got and "z:=1" not in got, "after loading theirs a save wrote %r" % got)
 
 
+SYSTEM_ROW = (500, 215)
+ENGLISH_ROW = (500, 240)
+
+
+@scenario
+def dialog_system_language(s):
+    """"System" is the locale's language, and goes back to it after another was chosen."""
+    was = {k: os.environ.get(k) for k in ("LANG", "LANGUAGE")}
+    os.environ["LANG"] = "pt_BR.UTF-8"
+    os.environ.pop("LANGUAGE", None)
+    try:
+        p = s.write_doc("l.quire", [math(0, "a := 2", 40, 60)])
+
+        def settings():
+            s.key("comma", ctrl=True)
+            s.move(5, 5)
+            s.settle()
+
+        def choose(row):
+            s.click(*LANGUAGE)
+            s.click(*row)
+            s.move(5, 5)
+            s.settle()
+
+        s.start(p)
+        settings()
+        s.shot("system")
+        portuguese = title(s)
+        choose(ENGLISH_ROW)
+        english = title(s)
+        check(english != portuguese, "a Portuguese system gave the English title")
+        s.start(p)
+        settings()
+        check(title(s) == english, "the chosen language did not survive a restart")
+        choose(SYSTEM_ROW)
+        s.shot("back")
+        check(title(s) == portuguese, "System did not go back to the locale's language")
+        s.start(p)
+        settings()
+        check(title(s) == portuguese, "System was not kept across a restart")
+    finally:
+        for k, v in was.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+
 ADD_HEADER_IMAGE = (461, 695)
 PICTURE = (378, 208)
 
