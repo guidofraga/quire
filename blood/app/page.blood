@@ -363,6 +363,7 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         let labels = quire.app.plot_view.Labels { series: item.series_labels.clone(), x: item.x_label.clone(), y: item.y_label.clone(), z: item.z_label.clone() }
         plot_body(s, mut v, item, plot, labels, px(s, item.w), px(s, item.h))
     }
+    else if item.kind == "image" { picture_region(s, mut v, item) }
     else {
         let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })
         v.col("placeholder", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)), style: frame, align: .Center, justify: .Center }) { mut v =>
@@ -408,5 +409,18 @@ fn contents_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 line_text(mut v, "t", text, px(s, 12.0), 0, page_muted())
             }
         }
+    }
+}
+
+/// A picture, stretched to its size as the original does; a plain block where it cannot be drawn.
+priv fn picture_region(s: State, mut v: ui.View<Msg>, item: Item) {
+    let w = px(s, item.w)
+    let h = px(s, item.h)
+    let id = s.picture(picture_source(s, item.id))
+    if id.is_none() {
+        let fill = v.style(ui.Style { bg: .Some(rgb(0xf3f4f6)) })
+        v.col("img-missing", ui.Box { w: .Fixed(w), h: .Fixed(h), style: fill }) { mut v => }
+    } else {
+        v.image("img", ui.Size { w, h }, id)
     }
 }

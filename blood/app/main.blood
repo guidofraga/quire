@@ -110,6 +110,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             { _, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
             if dump != "" { write_texts(dump, r.texts(ui.app.MAIN)) }
+            if s.load_pictures(r.window_handle(ui.app.MAIN)) { r.invalidate(ui.app.MAIN) }
             // the original's pictures of the inspector have the region in view
             if reveal && !revealed {
                 revealed = true

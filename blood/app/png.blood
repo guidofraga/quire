@@ -1,0 +1,146 @@
+/// A PNG decoder for pictures that may come from anyone: bounded in pixels and bytes, `.None`
+/// for anything damaged.
+namespace quire.app
+
+pub struct Bitmap { w: u64, h: u64, rgba: Vec<u8> }
+
+const MAX_SIDE: u64 = 8192
+const MAX_PIXELS: u64 = 8_000_000
+
+priv fn be32(d: [u8], at: u64) -> u64 {
+    d[at].to_u64() * 16777216 + d[at + 1].to_u64() * 65536 + d[at + 2].to_u64() * 256 + d[at + 3].to_u64()
+}
+
+priv fn paeth_of(a: u64, b: u64, c: u64) -> u64 {
+    let p = a.to_i64() + b.to_i64() - c.to_i64()
+    let pa = std.i64.abs(p - a.to_i64())
+    let pb = std.i64.abs(p - b.to_i64())
+    let pc = std.i64.abs(p - c.to_i64())
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+/// Sample `i` of a row of samples `depth` bits each.
+priv fn sample(row: [u8], i: u64, depth: u64) -> u64 {
+    if depth == 8 { return row[i].to_u64() }
+    if depth == 16 { return row[i * 2].to_u64() * 256 + row[i * 2 + 1].to_u64() }
+    let per = 8 / depth
+    let shift = 8 - depth * (i % per + 1)
+    let top: u64 = if depth == 1 { 2 } else if depth == 2 { 4 } else { 16 }
+    let v = row[i / per].to_u64()
+    let down: u64 = 1
+    for _ in 0..shift { down *= 2 }
+    (v / down) % top
+}
+
+priv fn to8(v: u64, depth: u64) -> u8 {
+    let x = if depth == 16 { v / 256 } else if depth == 8 { v } else if depth == 4 { v * 17 } else if depth == 2 { v * 85 } else { v * 255 }
+    (x % 256).to_u8()
+}
+
+pub fn decode_png(d: [u8]) -> Option<Bitmap> {
+    if d.len() < 33 || d[0] != 0x89 || d[1] != 'P' || d[2] != 'N' || d[3] != 'G' { return .None }
+    if be32(d, 8) != 13 || be32(d, 12) != 0x49484452 { return .None }
+    let w = be32(d, 16)
+    let h = be32(d, 20)
+    let depth = d[24].to_u64()
+    let color = d[25].to_u64()
+    let interlaced = d[28] == 1
+    if d[28] > 1 || w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS { return .None }
+    let channels: u64 = if color == 0 || color == 3 { 1 } else if color == 2 { 3 } else if color == 4 { 2 } else if color == 6 { 4 } else { return .None }
+    let low = depth == 1 || depth == 2 || depth == 4
+    if !(depth == 8 || (depth == 16 && color != 3) || (low && (color == 0 || color == 3))) { return .None }
+    let data: Vec<u8> = []
+    let palette: Vec<u8> = []
+    let trns: Vec<u8> = []
+    let at: u64 = 8
+    while at + 12 <= d.len() {
+        let n = be32(d, at)
+        if n > d.len() || at + 12 + n > d.len() { return .None }
+        let kind = be32(d, at + 4)
+        if kind == 0x49444154 { for i in at + 8..at + 8 + n { data.push(d[i]) } }
+        if kind == 0x504C5445 { if n > 768 { return .None }
+            for i in at + 8..at + 8 + n { palette.push(d[i]) } }
+        if kind == 0x74524E53 { if n > 256 { return .None }
+            for i in at + 8..at + 8 + n { trns.push(d[i]) } }
+        if kind == 0x49454E44 { break }
+        at += 12 + n
+    }
+    if color == 3 && palette.len() < 3 { return .None }
+    let options = std.compress.deflate.Options.default()
+    let unpacked = try std.compress.deflate.inflate_zlib(data.view_of(), options)
+    let .Ok(raw) = move unpacked else { return .None }
+    let rgba: Vec<u8> = []
+    for _ in 0..w * h * 4 { rgba.push(0u8) }
+    let step = if channels * depth < 8 { 1u64 } else { channels * depth / 8 }
+    let x0 = [0u64, 4, 0, 2, 0, 1, 0]
+    let y0 = [0u64, 0, 4, 0, 2, 0, 1]
+    let dx = [8u64, 8, 4, 4, 2, 2, 1]
+    let dy = [8u64, 8, 8, 4, 4, 2, 2]
+    let from: u64 = 0
+    let passes: u64 = if interlaced { 7 } else { 1 }
+    for pass in 0..passes {
+        let sx = if interlaced { x0[pass] } else { 0u64 }
+        let sy = if interlaced { y0[pass] } else { 0u64 }
+        let ix = if interlaced { dx[pass] } else { 1u64 }
+        let iy = if interlaced { dy[pass] } else { 1u64 }
+        if sx >= w || sy >= h { continue }
+        let pw = (w - sx + ix - 1) / ix
+        let ph = (h - sy + iy - 1) / iy
+        let stride = (pw * channels * depth + 7) / 8
+        if from + (stride + 1) * ph > raw.len() { return .None }
+        let prior: Vec<u8> = []
+        for _ in 0..stride { prior.push(0u8) }
+        let row: Vec<u8> = []
+        for _ in 0..stride { row.push(0u8) }
+        for py in 0..ph {
+            let filter = raw[from]
+            if filter > 4 { return .None }
+            for i in 0..stride {
+                let a: u64 = if i >= step { row[i - step].to_u64() } else { 0 }
+                let b = prior[i].to_u64()
+                let c: u64 = if i >= step { prior[i - step].to_u64() } else { 0 }
+                let add: u64 = if filter == 1 { a } else if filter == 2 { b } else if filter == 3 { (a + b) / 2 } else if filter == 4 { paeth_of(a, b, c) } else { 0 }
+                row[i] = ((raw[from + 1 + i].to_u64() + add) % 256).to_u8()
+            }
+            from += stride + 1
+            let y = sy + py * iy
+            for px in 0..pw {
+                let at4 = (y * w + sx + px * ix) * 4
+                let r: u8 = 0
+                let g: u8 = 0
+                let b: u8 = 0
+                let a: u8 = 255
+                if color == 3 {
+                    let k = sample(row.view_of(), px, depth)
+                    if k * 3 + 2 >= palette.len() { return .None }
+                    r = palette[k * 3]
+                    g = palette[k * 3 + 1]
+                    b = palette[k * 3 + 2]
+                    if k < trns.len() { a = trns[k] }
+                } else if color == 0 || color == 4 {
+                    let v = sample(row.view_of(), px * channels, depth)
+                    r = to8(v, depth)
+                    g = r
+                    b = r
+                    if color == 4 { a = to8(sample(row.view_of(), px * 2 + 1, depth), depth) }
+                    else if trns.len() >= 2 && v == trns[0].to_u64() * 256 + trns[1].to_u64() { a = 0u8 }
+                } else {
+                    let vr = sample(row.view_of(), px * channels, depth)
+                    let vg = sample(row.view_of(), px * channels + 1, depth)
+                    let vb = sample(row.view_of(), px * channels + 2, depth)
+                    r = to8(vr, depth)
+                    g = to8(vg, depth)
+                    b = to8(vb, depth)
+                    if color == 6 { a = to8(sample(row.view_of(), px * 4 + 3, depth), depth) }
+                    else if trns.len() >= 6 && vr == trns[0].to_u64() * 256 + trns[1].to_u64() && vg == trns[2].to_u64() * 256 + trns[3].to_u64() && vb == trns[4].to_u64() * 256 + trns[5].to_u64() { a = 0u8 }
+                }
+                rgba[at4] = r
+                rgba[at4 + 1] = g
+                rgba[at4 + 2] = b
+                rgba[at4 + 3] = a
+            }
+            for i in 0..stride { prior[i] = row[i] }
+        }
+    }
+    .Some(Bitmap { w, h, rgba })
+}
