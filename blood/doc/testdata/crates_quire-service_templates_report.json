@@ -1,0 +1,291 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Calculation report",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {
+    "display": { "decimals": 2, "resultUnits": "working" }
+  },
+  "styles": {
+    "typography": 2,
+    "numbering": { "headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –" }
+  },
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": { "top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm" },
+    "header": { "left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {} },
+    "footer": { "left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {} }
+  },
+  "regions": [
+    {
+      "id": "crmnxn",
+      "kind": "text",
+      "at": [0, 0],
+      "text": "{.title}\n# Steel hanger in tension"
+    },
+    {
+      "id": "crbpwv",
+      "kind": "text",
+      "at": [0, 36],
+      "text": "Worked example in the report format · EN 1993-1-1"
+    },
+    {
+      "id": "crnzkk",
+      "kind": "table",
+      "at": [0, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Hanger H1"],
+        ["Prepared by", "A. Engineer"]
+      ]
+    },
+    {
+      "id": "crjadm",
+      "kind": "table",
+      "at": [328, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Document no.", "CALC-STR-001"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ]
+    },
+    {
+      "id": "crumhg",
+      "kind": "toc",
+      "at": [0, 195],
+      "of": "checks",
+      "title": "Summary of checks"
+    },
+    {
+      "id": "crkthf",
+      "kind": "text",
+      "at": [0, 282],
+      "text": "Make this report your own: replace the data and the text. Headings, captions, cross-references and the summary above number and update themselves."
+    },
+    {
+      "id": "crpvwv",
+      "kind": "table",
+      "at": [0, 336],
+      "header": { "row": true },
+      "columns": [{ "width": 50 }, { "width": 110 }, { "width": 300 }, { "width": 80 }, { "width": 80 }],
+      "rows": [
+        ["Rev.", "Date", "Description", "By", "Checked"],
+        ["A", "YYYY-MM-DD", "First issue", "AE", "—"]
+      ],
+      "caption": { "text": "Revisions", "position": "above" }
+    },
+    {
+      "id": "crneyh",
+      "kind": "text",
+      "at": [0, 426],
+      "text": "# Scope"
+    },
+    {
+      "id": "crbnay",
+      "kind": "text",
+      "at": [0, 474],
+      "text": "Check of a flat steel hanger that carries a suspended platform, in tension, at the ultimate limit state. Its end connections are checked separately."
+    },
+    {
+      "id": "cryyfy",
+      "kind": "text",
+      "at": [0, 529],
+      "text": "# Design basis"
+    },
+    {
+      "id": "crbjti",
+      "kind": "text",
+      "at": [0, 577],
+      "text": "- EN 1990:2002+A1:2005, Basis of structural design: combination (6.10).\n- EN 1993-1-1:2005, Design of steel structures, general rules: tension, 6.2.3.\n- National annex values are taken as the recommended values.\n- The hanger has one 22 mm bolt hole at each end and carries axial tension only."
+    },
+    {
+      "id": "crawxk",
+      "kind": "text",
+      "at": [0, 669],
+      "text": "# Data"
+    },
+    {
+      "id": "crbvfq",
+      "kind": "text",
+      "at": [0, 712],
+      "text": "## Material and section"
+    },
+    {
+      "id": "crqduw",
+      "kind": "math",
+      "at": [0, 752],
+      "expr": "f.y:=355 MPa",
+      "note": "S355, t ≤ 40 mm"
+    },
+    {
+      "id": "crztkb",
+      "kind": "math",
+      "at": [330, 752],
+      "expr": "f.u:=510 MPa",
+      "note": "EN 1993-1-1, Table 3.1"
+    },
+    {
+      "id": "crvuhg",
+      "kind": "math",
+      "at": [0, 791],
+      "expr": "γ.M0:=1.0",
+      "note": "6.1(1)"
+    },
+    {
+      "id": "crxzac",
+      "kind": "math",
+      "at": [330, 791],
+      "expr": "γ.M2:=1.25",
+      "note": "6.1(1)"
+    },
+    {
+      "id": "criuqq",
+      "kind": "math",
+      "at": [0, 828],
+      "expr": "b:=100 mm",
+      "note": "flat 100 × 10"
+    },
+    {
+      "id": "crwvks",
+      "kind": "math",
+      "at": [220, 828],
+      "expr": "t.p:=10 mm"
+    },
+    {
+      "id": "crmmce",
+      "kind": "math",
+      "at": [440, 828],
+      "expr": "d.0:=22 mm",
+      "note": "bolt hole"
+    },
+    {
+      "id": "crsmac",
+      "kind": "text",
+      "at": [0, 862],
+      "text": "## Loads"
+    },
+    {
+      "id": "crhent",
+      "kind": "table",
+      "at": [0, 902],
+      "name": "loads",
+      "header": { "row": true },
+      "columns": [
+        { "width": 230 },
+        { "width": 120, "align": "right" },
+        { "width": 70, "align": "right" },
+        { "width": 120, "align": "right" }
+      ],
+      "rows": [
+        ["Action", "Characteristic", "γ", "Design"],
+        ["Permanent: platform and plant", "80 kN", "1.35", "=B2*C2"],
+        ["Variable: imposed", "60 kN", "1.5", "=B3*C3"],
+        ["Total", "=SUM(B2:B3)", "", "=SUM(D2:D3)"]
+      ],
+      "caption": { "text": "Hanger force", "position": "above" }
+    },
+    {
+      "id": "crupkc",
+      "kind": "math",
+      "at": [0, 1037],
+      "expr": "N.Ed:=loads[4, 4]",
+      "show": "value",
+      "note": "design tension, EN 1990 (6.10)"
+    },
+    {
+      "id": "crfcup",
+      "kind": "text",
+      "at": [0, 1074],
+      "text": "# Calculations"
+    },
+    {
+      "id": "crijpd",
+      "kind": "math",
+      "at": [0, 1122],
+      "expr": "A:=b*t.p",
+      "show": "value",
+      "display": { "unit": "mm^2", "decimals": 0 },
+      "note": "gross area"
+    },
+    {
+      "id": "crbzkm",
+      "kind": "math",
+      "at": [330, 1122],
+      "expr": "A.net:=(b-d.0)*t.p",
+      "show": "value",
+      "display": { "unit": "mm^2", "decimals": 0 },
+      "note": "net area"
+    },
+    {
+      "id": "crketf",
+      "kind": "math",
+      "at": [0, 1159],
+      "expr": "N.pl.Rd:=A*f.y/γ.M0",
+      "show": "value",
+      "display": { "unit": "kN", "decimals": 1 },
+      "note": "gross section yielding, (6.6)"
+    },
+    {
+      "id": "crkhic",
+      "kind": "math",
+      "at": [0, 1215],
+      "expr": "N.u.Rd:=0.9*A.net*f.u/γ.M2",
+      "show": "value",
+      "display": { "unit": "kN", "decimals": 1 },
+      "note": "net section fracture, (6.7)"
+    },
+    {
+      "id": "crwmya",
+      "kind": "math",
+      "at": [0, 1269],
+      "expr": "N.t.Rd:=min(N.pl.Rd, N.u.Rd)",
+      "show": "value",
+      "display": { "unit": "kN", "decimals": 1 },
+      "note": "6.2.3(2)"
+    },
+    {
+      "id": "crhhjf",
+      "kind": "text",
+      "at": [0, 1308],
+      "text": "# Checks"
+    },
+    {
+      "id": "crcznv",
+      "kind": "math",
+      "at": [0, 1356],
+      "expr": "N.Ed<=N.t.Rd",
+      "note": "tension, 6.2.3 (6.5)"
+    },
+    {
+      "id": "crbjmq",
+      "kind": "math",
+      "at": [0, 1392],
+      "expr": "η:=N.Ed/N.t.Rd",
+      "show": "value",
+      "display": { "decimals": 2 },
+      "note": "utilisation"
+    },
+    {
+      "id": "crumyz",
+      "kind": "text",
+      "at": [0, 1441],
+      "text": "# Conclusion"
+    },
+    {
+      "id": "craxzu",
+      "kind": "text",
+      "at": [0, 1489],
+      "text": "The 100 × 10 flat in S355 is adequate in tension, with a utilisation of $`η =`; net section fracture governs."
+    }
+  ]
+}

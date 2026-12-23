@@ -1,0 +1,279 @@
+/// Loading and saving a document with its results.
+namespace quire.doc.bundle
+
+priv fn sorted_ids(move es: Vec<quire.doc.Entry>) -> Vec<quire.doc.Entry> {
+    es.sort_by { a, b => a.id.cmp(b.id) }
+    es
+}
+
+/// The entries of a results file, read leniently; the failure is the reason in words.
+pub fn entries(bytes: [u8]) -> Vec<quire.doc.Entry> fails { quire.doc.DocError } {
+    let v = quire.doc.jsonx.parse(bytes)?
+    if !v.is_object() { fail quire.doc.DocError { message: "not a JSON object" } }
+    let out: Vec<quire.doc.Entry> = []
+    if v.get_view("results") is .Some(r) {
+        match r {
+            .Null => (),
+            .Object { keys, values } => {
+                for i in 0..keys.len() {
+                    if values.get(i).as_str() is .Some(text) {
+                        out.push(quire.doc.Entry { id: keys.get(i).clone(), text })
+                    }
+                }
+            },
+            .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => fail quire.doc.DocError { message: "\"results\" is not a table" },
+        }
+    }
+    sorted_ids(move out)
+}
+
+/// An optional results file: damage is a warning, never a failure to open.
+priv fn optional(name: str, bytes: [u8], mut warnings: Vec<str>) -> Option<Vec<quire.doc.Entry>> {
+    try { .Some(entries(bytes)?) } catch {
+        e => {
+            warnings.push("$name is damaged and was ignored: ${e.message}")
+            .None
+        },
+    }
+}
+
+priv fn document(path: str, bytes: [u8]) -> quire.doc.Document fails { quire.doc.DocError } {
+    try {
+        let d = quire.doc.lenient.document(quire.doc.jsonx.parse(bytes)?)?
+        d.check_format()?
+        d
+    } catch {
+        e => fail quire.doc.single.fail_at(path, e.message),
+    }
+}
+
+priv fn parent(path: str) -> str {
+    let i = path.len()
+    while i > 0 {
+        i -= 1
+        if path.byte(i) == '/' {
+            return if i == 0 { "/" } else { path[..i].clone() }
+        }
+    }
+    "."
+}
+
+pub fn load(path: str) -> quire.doc.Bundle needs { std.sys.Fs } fails { quire.doc.DocError } {
+    let warnings: Vec<str> = []
+    if quire.doc.single.is_single_file(path) {
+        let data = quire.doc.single.read_file(path)?
+        let files = try { quire.doc.single.unzip(data)? } catch {
+            e => fail quire.doc.single.fail_at(path, e.message),
+        }
+        let doc: Option<quire.doc.Document> = .None
+        let results: Vec<quire.doc.Entry> = []
+        let reference: Vec<quire.doc.Entry> = []
+        let has_reference = false
+        for f in files {
+            if f.name == "document.json" {
+                doc = .Some(document(path, f.bytes)?)
+            } else if f.name == "results.json" {
+                if optional(f.name, f.bytes, mut warnings) is .Some(es) { results = es.clone() }
+            } else if f.name == "reference.json" {
+                if optional(f.name, f.bytes, mut warnings) is .Some(es) {
+                    reference = es.clone()
+                    has_reference = true
+                }
+            }
+        }
+        let .Some(d) = move doc else { fail quire.doc.single.fail_at(path, "no document.json inside") }
+        return quire.doc.Bundle { path: path.clone(), document: move d, results, reference, has_reference, warnings }
+    }
+    let folder = quire.doc.single.is_dir(path)
+    let dir = if folder { path.clone() } else { parent(path) }
+    let doc_path = if folder { "$path/document.json" } else { path.clone() }
+    let bytes = quire.doc.single.read_file(doc_path)?
+    let d = document(doc_path, bytes)?
+    let results: Vec<quire.doc.Entry> = []
+    let reference: Vec<quire.doc.Entry> = []
+    let has_reference = false
+    for name in ["results.json", "reference.json"] {
+        let at = "$dir/$name"
+        if !quire.doc.single.exists(at) { continue }
+        try {
+            let data = quire.doc.single.read_file(at)?
+            if optional(name, data, mut warnings) is .Some(es) {
+                if name == "results.json" {
+                    results = es.clone()
+                } else {
+                    reference = es.clone()
+                    has_reference = true
+                }
+            }
+        } catch {
+            e => warnings.push("$name could not be read and was ignored: ${e.message}"),
+        }
+    }
+    quire.doc.Bundle { path: dir, document: d, results, reference, has_reference, warnings }
+}
+
+/// Whether results were worked out by something other than Quire: a reference to keep.
+priv fn is_reference(bytes: [u8]) -> bool {
+    try {
+        let _ = entries(bytes)?
+        let v = quire.doc.jsonx.parse(bytes)?
+        if !(v.get_view("results") is .Some(r) && r.is_object()) { return false }
+        let producer = if v.get_view("producer") is .Some(p) { p.as_str() ?? "" } else { "" }
+        !(producer == "quire" || producer.starts_with("quire ") || producer.starts_with("Quire "))
+    } catch {
+        quire.doc.DocError { .. } => false,
+    }
+}
+
+priv fn results_json(es: Vec<quire.doc.Entry>, producer: str) -> str {
+    let keys: buf<str> = std.buf.new<str>()
+    let values: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for e in sorted_ids(es.clone()) {
+        keys.push(e.id.clone())
+        values.push(quire.doc.jsonx.string(e.text))
+    }
+    let v: std.json.Value = .Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() }
+    v = quire.doc.jsonx.with(v, "format", quire.doc.jsonx.string("quire-results/1"))
+    if !producer.is_empty() { v = quire.doc.jsonx.with(v, "producer", quire.doc.jsonx.string(producer)) }
+    let table: std.json.Value = .Object { keys: move keys, values: move values }
+    v = quire.doc.jsonx.with(v, "results", move table)
+    quire.doc.canonical.to_string(v)
+}
+
+priv fn same_entries(a: Vec<quire.doc.Entry>, b: Vec<quire.doc.Entry>) -> bool {
+    if a.len() != b.len() { return false }
+    let x = sorted_ids(a.clone())
+    let y = sorted_ids(b.clone())
+    for i in 0..x.len() {
+        if x[i].id != y[i].id || x[i].text != y[i].text { return false }
+    }
+    true
+}
+
+priv fn has_same_results(bytes: [u8], es: Vec<quire.doc.Entry>) -> bool {
+    try { same_entries(entries(bytes)?, es) } catch { quire.doc.DocError { .. } => false }
+}
+
+priv fn file_named(files: Vec<quire.doc.single.File>, name: str) -> Option<Vec<u8>> {
+    for f in files { if f.name == name { return .Some(f.bytes.clone()) } }
+    .None
+}
+
+/// Regions in reading order, as a saved file has them. A placeholder without a position stays
+/// after the region before it; a wrapper the editor made is unwrapped.
+priv fn reading_order(regions: Vec<quire.doc.Region>) -> Vec<quire.doc.Region> {
+    let at: Vec<(f64, f64)> = []
+    let order: Vec<u64> = []
+    let before: (f64, f64) = (0.0, 0.0)
+    for i in 0..regions.len() {
+        let placed = regions[i].kind != quire.doc.lenient.UNREADABLE || regions[i].json.get_view("at").is_some()
+        let here = if placed { (regions[i].x, regions[i].y) } else { before }
+        at.push(here)
+        before = here
+        let n = order.len()
+        while n > 0 {
+            let p = at[order[n - 1]]
+            if p.1 > here.1 || (p.1 == here.1 && p.0 > here.0) { n -= 1 } else { break }
+        }
+        order.insert(n, i) ?? ()
+    }
+    let out: Vec<quire.doc.Region> = []
+    for i in order {
+        let r = regions[i].clone()
+        r.regions = reading_order(regions[i].regions)
+        if r.kind == quire.doc.lenient.UNREADABLE && r.json.get_view("original") is .Some(o) {
+            let original: std.json.Value = o.to_owned()
+            r.json = move original
+        }
+        out.push(move r)
+    }
+    out
+}
+
+/// `document.json` as a save writes it.
+pub fn document_text(d: quire.doc.Document) -> str {
+    let sorted = quire.doc.Document { json: d.json.clone(), regions: reading_order(d.regions) }
+    sorted.to_json()
+}
+
+pub fn save(b: quire.doc.Bundle, path: str) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    let text = document_text(b.document)
+    if path.ends_with(".json") {
+        quire.doc.single.write_file(path, std.bytes.of_str(text))?
+        return
+    }
+    if quire.doc.single.is_single_file(path) {
+        save_single(b, path, text)?
+    } else {
+        save_folder(b, path, text)?
+    }
+}
+
+priv fn save_single(b: quire.doc.Bundle, path: str, text: str) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    let old = quire.doc.single.files_of(b.path)?
+    let files: Vec<quire.doc.single.File> = []
+    files.push(quire.doc.single.File { name: "document.json", bytes: std.bytes.of_str(text) })
+    for f in old {
+        if f.name != "document.json" && f.name != "results.json" && f.name != "reference.json" {
+            files.push(f.clone())
+        }
+    }
+    let results = file_named(old, "results.json")
+    let reference = file_named(old, "reference.json")
+    if reference is .None && results is .Some(r) && is_reference(r) { reference = .Some(r.clone()) }
+    if reference is .None && b.has_reference {
+        reference = .Some(std.bytes.of_str(results_json(b.reference, "")))
+    }
+    if reference is .Some(r) { files.push(quire.doc.single.File { name: "reference.json", bytes: r.clone() }) }
+    if !b.results.is_empty() {
+        let keep = if results is .Some(r) { has_same_results(r, b.results) } else { false }
+        let bytes = if keep && results is .Some(r) { r.clone() } else { std.bytes.of_str(results_json(b.results, quire.doc.single.PRODUCER)) }
+        files.push(quire.doc.single.File { name: "results.json", bytes })
+    }
+    let data = quire.doc.single.zip_bytes(files)?
+    quire.doc.single.write_file(path, data)?
+}
+
+priv fn save_folder(b: quire.doc.Bundle, path: str, text: str) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    quire.doc.single.make_dir(path)?
+    let same = path == b.path
+    let old: Vec<quire.doc.single.File> = []
+    if !same {
+        old = quire.doc.single.files_of(b.path)?
+        for f in old {
+            if f.name == "document.json" || f.name == "results.json" || f.name == "reference.json" { continue }
+            let target = "$path/${f.name}"
+            if quire.doc.single.exists(target) { continue }
+            quire.doc.single.make_dir(parent(target))?
+            quire.doc.single.write_file(target, f.bytes)?
+        }
+    }
+    let results_path = "$path/results.json"
+    let reference_path = "$path/reference.json"
+    let had: Option<Vec<u8>> = .None
+    if quire.doc.single.exists(results_path) { had = .Some(quire.doc.single.read_file(results_path)?) }
+    if !quire.doc.single.exists(reference_path) {
+        let found: Option<Vec<u8>> = .None
+        if had is .Some(r) && is_reference(r) { found = .Some(r.clone()) }
+        if found is .None {
+            if file_named(old, "reference.json") is .Some(r) { found = .Some(r.clone()) }
+        }
+        if found is .None {
+            if file_named(old, "results.json") is .Some(r) && is_reference(r) { found = .Some(r.clone()) }
+        }
+        if found is .None && b.has_reference {
+            found = .Some(std.bytes.of_str(results_json(b.reference, "")))
+        }
+        if found is .Some(r) { quire.doc.single.write_file(reference_path, r)? }
+    }
+    if b.results.is_empty() {
+        if had is .Some(_) { quire.doc.single.remove_file(results_path)? }
+    } else {
+        let keep = if had is .Some(r) { has_same_results(r, b.results) } else { false }
+        if !keep {
+            quire.doc.single.write_file(results_path, std.bytes.of_str(results_json(b.results, quire.doc.single.PRODUCER)))?
+        }
+    }
+    let doc_path = "$path/document.json"
+    quire.doc.single.write_file(doc_path, std.bytes.of_str(text))?
+}

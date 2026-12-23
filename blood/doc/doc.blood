@@ -21,13 +21,131 @@ pub struct Placed { path: Vec<u64>, x: f64, y: f64 }
 pub struct Entry { id: str, text: str }
 pub struct Bundle { path: str, document: Document, results: Vec<Entry> = [], reference: Vec<Entry> = [], has_reference: bool = false, warnings: Vec<str> = [] }
 
-pub fn Region.text(_r: Region, _key: str) -> Option<str> { .None }
-pub fn Document.from_json(_text: str) -> Document fails { DocError } { fail DocError { message: "not ported yet" } }
+pub fn Region.text(r: Region, key: str) -> Option<str> {
+    if r.kind == quire.doc.lenient.UNREADABLE { return .None }
+    let .Some(v) = r.json.get_view(key) else { return .None }
+    v.as_str()
+}
+
+/// Read a document leniently; only a value that isn't an object with a `"format"` of major
+/// version 1 fails.
+pub fn Document.from_json(text: str) -> Document fails { DocError } {
+    let bytes = std.bytes.of_str(text)
+    let d = quire.doc.lenient.document(quire.doc.jsonx.parse(bytes)?)?
+    d.check_format()?
+    d
+}
+
+/// Refuse another major format version: it would be shown and saved wrongly.
+pub fn Document.check_format(d: Document) fails { DocError } {
+    let format = if d.json.get_view("format") is .Some(f) { f.as_str() ?? "" } else { "" }
+    if format != "quire/1" && !format.starts_with("quire/1.") {
+        fail DocError { message: "unsupported format \"$format\" (this build reads quire/1)" }
+    }
+}
+
+priv fn differs(v: std.json.Value, key: str, want: str) -> bool {
+    if v.get_view(key) is .Some(s) && s.as_str_view() is .Some(t) { return t != want }
+    !want.is_empty()
+}
+
+/// The region's JSON with its typed position and children put back.
+pub fn Region.to_value(r: Region) -> std.json.Value {
+    if r.kind == quire.doc.lenient.UNREADABLE { return r.json.clone() }
+    let v = r.json.clone()
+    if differs(v, "id", r.id) { v = quire.doc.jsonx.with(v, "id", quire.doc.jsonx.string(r.id)) }
+    if differs(v, "kind", r.kind) { v = quire.doc.jsonx.with(v, "kind", quire.doc.jsonx.string(r.kind)) }
+    let x = 0.0
+    let y = 0.0
+    let has = false
+    if v.get_view("at") is .Some(a) && a.at_view(0) is .Some(p) && a.at_view(1) is .Some(q) {
+        x = p.as_f64() ?? 0.0
+        y = q.as_f64() ?? 0.0
+        has = true
+    }
+    if !has || x != r.x || y != r.y {
+        let at: Vec<std.json.Value> = [quire.doc.jsonx.number(r.x), quire.doc.jsonx.number(r.y)]
+        v = quire.doc.jsonx.with(v, "at", quire.doc.jsonx.list(move at))
+    }
+    let listed = if v.get_view("regions") is .Some(c) { c.is_array() } else { false }
+    if listed || !r.regions.is_empty() {
+        v = quire.doc.jsonx.with(v, "regions", regions_value(r.regions))
+    }
+    v
+}
+
+priv fn regions_value(regions: Vec<Region>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for r in regions { out.push(r.to_value()) }
+    quire.doc.jsonx.list(move out)
+}
+
+/// The whole document as JSON, `regions` included.
+pub fn Document.to_value(d: Document) -> std.json.Value {
+    if d.regions.is_empty() && d.json.get_view("regions").is_some() { return d.json.clone() }
+    quire.doc.jsonx.with(d.json, "regions", regions_value(d.regions))
+}
+
 /// Canonical `document.json`, byte for byte what the Rust `canonical.rs` writes.
-pub fn Document.to_json(_d: Document) -> str { "" }
+pub fn Document.to_json(d: Document) -> str { quire.doc.canonical.to_string(d.to_value()) }
+
+priv fn walk(regions: Vec<Region>, ox: f64, oy: f64, path: Vec<u64>, mut out: Vec<Placed>) {
+    for i in 0..regions.len() {
+        let x = ox + regions[i].x
+        let y = oy + regions[i].y
+        let here: Vec<u64> = path.clone()
+        here.push(i)
+        out.push(Placed { path: here.clone(), x, y })
+        walk(regions[i].regions, x, y, here, mut out)
+    }
+}
+
+/// A key that orders doubles as `f64::total_cmp` does.
+priv fn order_key(x: f64) -> u64 {
+    let b: u64 = std.f64.to_bits(x)
+    let top: u64 = 1u64 << 63u64
+    if b >= top { b ^ std.u64.MAX } else { b | top }
+}
+
 /// Areas expanded, in reading order (y, then x).
-pub fn Document.flatten(_d: Document) -> Vec<Placed> { [] }
-pub fn Document.at(d: Document, path: Vec<u64>) -> Option<view Region> from { d } { d.regions.get_view(path[0]) }
+pub fn Document.flatten(d: Document) -> Vec<Placed> {
+    let out: Vec<Placed> = []
+    let root: Vec<u64> = []
+    walk(d.regions, 0.0, 0.0, root, mut out)
+    out.sort_by { a, b =>
+        let ya = order_key(a.y)
+        let yb = order_key(b.y)
+        if ya < yb { Ordering.Less } else if ya > yb { Ordering.Greater } else {
+            let xa = order_key(a.x)
+            let xb = order_key(b.x)
+            if xa < xb { Ordering.Less } else if xa > xb { Ordering.Greater } else { path_order(a.path, b.path) }
+        }
+    }
+    out
+}
+
+/// Preorder of two paths, so that regions at one place keep their order.
+priv fn path_order(a: Vec<u64>, b: Vec<u64>) -> Ordering {
+    let n = std.num.min<u64>(a.len(), b.len())
+    for i in 0..n {
+        if a[i] < b[i] { return Ordering.Less }
+        if a[i] > b[i] { return Ordering.Greater }
+    }
+    if a.len() < b.len() { Ordering.Less } else if a.len() > b.len() { Ordering.Greater } else { Ordering.Equal }
+}
+
+pub fn Document.at(d: Document, path: Vec<u64>) -> Option<view Region> from { d } {
+    if path.is_empty() { return .None }
+    if path[0] >= d.regions.len() { return .None }
+    descend(d.regions[path[0]], path, 1)
+}
+
+priv fn descend(r: view Region, path: Vec<u64>, i: u64) -> Option<view Region> from { r } {
+    if i >= path.len() { return .Some(r) }
+    if path[i] >= r.regions.len() { return .None }
+    descend(r.regions[path[i]], path, i + 1)
+}
+
 /// A `.quire` folder, a `.quirez` file or a bare `document.json`.
-pub fn load(_path: str) -> Bundle needs { std.sys.Fs } fails { DocError } { fail DocError { message: "not ported yet" } }
-pub fn save(_b: Bundle, _path: str) needs { std.sys.Fs } fails { DocError } { fail DocError { message: "not ported yet" } }
+pub fn load(path: str) -> Bundle needs { std.sys.Fs } fails { DocError } { quire.doc.bundle.load(path)? }
+pub fn save(b: Bundle, path: str) needs { std.sys.Fs } fails { DocError } { quire.doc.bundle.save(b, path)? }
