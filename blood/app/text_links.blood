@@ -199,6 +199,11 @@ pub fn tl_font(mut s: State, font: str) -> bool {
 
 /// The address asked for, put on the selection of the line being typed.
 pub fn tl_link(mut s: State, href: str) -> bool {
+    // a selection across lines takes no link, and the text stays as it is
+    if s.text_sel is .None && s.editing is .Some(ed) && ed.kind is .Text && edits_in_place(tx_source(ed.lines)) {
+        s.message = act_say(s, "Select words in one line to link them", "Selecione palavras de uma só linha para criar o link", "Seleccione palabras de una sola línea para enlazarlas")
+        return true
+    }
     let .Some(sel) = s.text_sel else { return false }
     let .Some(ed) = s.editing else { return false }
     if !(ed.kind is .Text) || sel.0 >= ed.lines.len() { return false }
