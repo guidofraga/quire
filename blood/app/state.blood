@@ -152,6 +152,8 @@ pub struct State {
     /// The characters selected in the line of text being typed, as (line, from byte, to byte);
     /// the text editor keeps it.
     text_sel: Option<(u64, u64, u64)> = .None
+    /// The canvas view's page breaks are hidden (View, Page Guides).
+    no_guides: bool = false
     group: Vec<str> = []
     group_origin: Vec<(str, f64, f64)> = []
     band: Option<(f64, f64, f64, f64)> = .None

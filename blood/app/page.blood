@@ -41,6 +41,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                 sheet_bands(s, mut v, page)
             }
             if !s.canvas { new_page_button(s, mut v) }
+            page_guides_view(s, mut v)
             trace(s, mut v)
             // the table being edited is drawn last, over its neighbours
             let top = if s.editing is .Some(ed) && ed.kind is .Cell { ed.id.clone() } else { "" }

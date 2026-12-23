@@ -1,0 +1,30 @@
+/// latex.test.ts
+namespace quire.app
+
+priv fn texs(src: str) -> str {
+    let e = quire.ast.Expr.Ident(src.clone())
+    latex(e, .None, [])
+}
+
+test "dotted names, Greek letters, definitions with fractions, units and calls" {
+    assert texs("f.y") == "f_{y}"
+    assert texs("A.net") == "A_{\\mathrm{net}}"
+    assert texs("σ") == "\\sigma"
+    assert texs("span") == "\\mathit{span}"
+    let two = quire.ast.Expr.Binary { op: quire.ast.BinaryOp.Mul, a: quire.ast.Expr.Num("2"), b: quire.ast.Expr.Ident("m") }
+    assert latex(two, .None, ["m"]) == "2\\,\\mathrm{m}"
+    let q = quire.ast.Expr.Define { lhs: quire.ast.Expr.Ident("M"), rhs: quire.ast.Expr.Binary { op: quire.ast.BinaryOp.Div, a: quire.ast.Expr.Ident("q"), b: quire.ast.Expr.Num("8") }, global: false }
+    assert latex(q, .None, []) == "M := \\frac{q}{8}"
+    let s = quire.ast.Expr.Call { name: "stdev.s", args: [quire.ast.Expr.Ident("v")] }
+    assert latex(s, .None, []) == "\\operatorname{stdev}_{\\mathrm{s}}\\left(v\\right)"
+}
+
+test "canvas page breaks: one every page, moved up to a region that would cross" {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"page\":{\"view\":\"canvas\"},\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,960],\"expr\":\"a := 1\"},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,2400],\"expr\":\"b := 2\"}]}") ?? empty_document()
+    s.show_document(move d, "")
+    let breaks = s.page_breaks()
+    assert breaks.len() == 3
+    assert breaks[0] == 0.0
+    assert breaks[1] == 960.0
+}
