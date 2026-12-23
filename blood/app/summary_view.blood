@@ -1,0 +1,177 @@
+/// The generated lists: contents, figures and tables, and the summary of checks.
+namespace quire.app.summary_view
+
+/// The list region `id` laid out `width` px wide.
+pub fn layout(c: quire.app.text_view.Context, id: str, width: f64) -> quire.app.text_view.Sheet {
+    let s = quire.app.text_view.Sheet {}
+    for toc in c.tocs {
+        if toc.id != id { continue }
+        let wide = std.f64.min(width, 640.0)
+        if toc.of == "checks" { checks(c, toc.title, wide, mut s) } else { list(c, toc.of, toc.title, wide, mut s) }
+        s.width = wide
+        break
+    }
+    s
+}
+
+pub fn measure(id: str, width: f64, c: quire.app.text_view.Context) -> f64 {
+    let s = layout(c, id, width)
+    s.height
+}
+
+pub fn draw<Msg>(mut v: ui.View<Msg>, id: str, width: f64, zoom: f64, c: quire.app.text_view.Context) {
+    let s = layout(c, id, width)
+    quire.app.text_view.paint(mut v, "list", s, s.width, zoom)
+}
+
+fn base_look(c: quire.app.text_view.Context) -> quire.app.text_view.Look {
+    let face = if c.typeset { quire.app.text_view.SERIF } else { quire.app.text_view.ARIAL }
+    let size = if c.typeset { c.body * 0.9524 } else { 12.0 }
+    let l = quire.app.text_view.look(face, size, if c.typeset { 1.3 } else { 1.17 })
+    l
+}
+
+/// Adds `text` with its left edge at `x` on baseline `base`; returns its width.
+fn put(mut s: quire.app.text_view.Sheet, text: str, l: quire.app.text_view.Look, x: f64, base: f64) -> f64 {
+    let w = quire.app.text_view.text_width(text, l)
+    s.runs.push(quire.app.text_view.Run { x: std.f64.max(x, 0.0), base, w, text: text.clone(), look: l })
+    w
+}
+
+fn leader(mut s: quire.app.text_view.Sheet, from: f64, to: f64, base: f64) {
+    if to > from { s.bars.push(quire.app.text_view.Bar { x: from, y: base - 4.0, w: to - from, h: 1.0, color: 0x9aa3afu32, dots: true }) }
+}
+
+fn title(c: quire.app.text_view.Context, own: str, key: str, mut s: quire.app.text_view.Sheet) -> f64 {
+    let l = base_look(c)
+    l.size = l.size * (if c.typeset { 1.2 } else { 1.25 })
+    l.bold = true
+    let lb = quire.app.text_view.line_box(l)
+    let text: str = if own == "" { quire.app.text_view.doc_word(c.lang, key) } else { own.clone() }
+    let _ = put(mut s, text, l, 0.0, lb.0)
+    lb.1 + 6.0
+}
+
+fn list(c: quire.app.text_view.Context, of: str, own: str, width: f64, mut s: quire.app.text_view.Sheet) {
+    let headings = of != "figures" && of != "tables"
+    let y = title(c, own, "contentsTitle", mut s)
+    let l = base_look(c)
+    let any = false
+    for t in c.targets {
+        let wanted = if headings { t.kind == "heading" } else if of == "tables" { t.kind == "table" } else { t.kind == "figure" }
+        if !wanted { continue }
+        let row = l
+        let level = if headings { t.level } else { 1u64 }
+        if level == 1 {
+            row.bold = true
+            if any { y += 3.0 }
+        }
+        any = true
+        let lb = quire.app.text_view.line_box(row)
+        let base = y + 1.5 + lb.0
+        let x = 1.4 * row.size * (std.num.min<u64>(level, 3) - 1).to_f64()
+        let label: str = t.title.clone()
+        if headings {
+            if c.headings_numbered {
+                let w = put(mut s, t.number, row, x, base)
+                x += std.f64.max(w, 2.2 * row.size) + 6.0
+            }
+        } else {
+            let pattern: str = if of == "tables" { c.tables.clone() } else { c.figures.clone() }
+            label = "${pattern.replace("{n}", t.number)} ${t.title}"
+        }
+        let end = width
+        if c.page_view && t.page > 0 {
+            let page = "${t.page}"
+            let pw = quire.app.text_view.text_width(page, row)
+            let _ = put(mut s, page, row, width - pw, base)
+            end = width - pw - 6.0
+        }
+        let w = put(mut s, label, row, x, base)
+        leader(mut s, x + w + 6.0, end, base)
+        y += lb.1 + 3.0
+    }
+    if !any {
+        let none = l
+        none.italic = true
+        none.color = 0x9aa3afu32
+        let lb = quire.app.text_view.line_box(none)
+        let _ = put(mut s, quire.app.text_view.doc_word(c.lang, "nothingToList"), none, 0.0, y + lb.0)
+        y += lb.1
+    }
+    s.height = y
+}
+
+fn checks(c: quire.app.text_view.Context, own: str, width: f64, mut s: quire.app.text_view.Sheet) {
+    let y = title(c, own, "checksTitle", mut s)
+    let l = base_look(c)
+    if c.checks.len() == 0 {
+        let none = l
+        none.italic = true
+        none.color = 0x9aa3afu32
+        let lb = quire.app.text_view.line_box(none)
+        let _ = put(mut s, quire.app.text_view.doc_word(c.lang, "noChecks"), none, 0.0, y + lb.0)
+        s.height = y + lb.1
+        return
+    }
+    let failing: u64 = 0
+    for k in c.checks { if !k.pass { failing += 1 } }
+    let total = l
+    total.bold = true
+    total.line = 1.2
+    if !c.typeset {
+        total.face = quire.app.text_view.SANS
+        total.size = 12.0
+        total.line = 1.417
+    }
+    total.color = if failing > 0 { 0xc62828u32 } else { 0x1a7f37u32 }
+    let key = if failing > 0 { "someFailing" } else if c.checks.len() == 1 { "oneCheckPassing" } else { "allPass" }
+    let words = quire.app.text_view.doc_word(c.lang, key).replace("{n}", "${c.checks.len()}").replace("{f}", "$failing")
+    let tb = quire.app.text_view.line_box(total)
+    y -= 2.0
+    let _ = put(mut s, words, total, 0.0, y + tb.0)
+    y += tb.1 + 8.0
+
+    let math_size = if c.typeset { l.size } else { 12.6 }
+    let strut = quire.app.text_view.line_box(l)
+    for k in c.checks {
+        let asc = strut.0
+        let desc = strut.1 - strut.0
+        if k.expr is .Some(e) {
+            let m = quire.app.math_view.measure(e, math_size.to_f32())
+            asc = std.f64.max(asc, m.2.to_f64())
+            desc = std.f64.max(desc, (m.1 - m.2).to_f64())
+        }
+        // a row is as high as its words unless the formula is taller, as a fraction is
+        let tall = asc + desc > 1.6 * l.size
+        let base = y + 1.5 + (if tall { asc } else if c.typeset { 13.2 } else { strut.0 })
+        let mark = l
+        mark.bold = true
+        mark.color = if k.pass { 0x1a7f37u32 } else { 0xc62828u32 }
+        let _ = put(mut s, if k.pass { "✓" } else { "✗" }, mark, 0.0, base)
+        let x = 22.0
+        if k.expr is .Some(e) {
+            s.math.push(quire.app.text_view.MathAt { x, base, size: math_size, e: e.clone(), ink: l.color, units: k.units.clone(), constants: k.constants.clone() })
+            x += quire.app.math_view.measure(e, math_size.to_f32()).0.to_f64()
+        } else {
+            x += put(mut s, k.label, l, x, base)
+        }
+        if k.note != "" {
+            let note = l
+            note.size = l.size * 0.92
+            note.color = 0x5b616du32
+            x += quire.app.text_view.text_width(" ", l) + 6.0
+            x += put(mut s, k.note, note, x, base)
+        }
+        let end = width
+        if c.page_view && k.page > 0 {
+            let page = "${k.page}"
+            let pw = quire.app.text_view.text_width(page, l)
+            let _ = put(mut s, page, l, width - pw, base)
+            end = width - pw - 6.0
+        }
+        leader(mut s, x + 6.0, end, base)
+        y = if tall { base + desc + 1.5 } else if c.typeset { y + 20.94 } else { y + 17.0 }
+    }
+    s.height = y
+}
