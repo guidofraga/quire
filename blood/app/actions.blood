@@ -266,7 +266,7 @@ priv fn act_format(mut s: State, what: str) {
         "justify" => act_align(mut s, "justify")
         "bulleted_list" => act_block(mut s, "- ")
         "numbered_list" => act_block(mut s, "1. ")
-        _ => act_ask(mut s, "link", "")
+        _ => act_ask(mut s, "link", tl_current(s))
     }
 }
 
@@ -477,7 +477,8 @@ priv fn act_insert_ref(mut s: State, result: bool) {
 
 /// Opens the question box for `cmd` with `answer` filled in.
 priv fn act_ask(mut s: State, cmd: str, answer: str) {
-    s.commit()
+    // the link goes on the words selected, so the text stays open behind the box
+    if !(cmd == "link" && s.editing is .Some(ed) && ed.kind is .Text) { s.commit() }
     if (cmd.starts_with("export_") || cmd == "insert_image" || cmd == "import_csv") && portal_request(mut s, cmd) { return }
     s.act.ask = cmd.clone()
     s.act.answer = answer.clone()
@@ -628,7 +629,8 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     let cmd: str = s.act.ask.clone()
     let text: str = s.act.answer.trim().clone()
     s.act.ask = ""
-    if text == "" { return }
+    // an emptied address takes the link away
+    if text == "" && cmd != "link" { return }
     if (cmd == "export_pdf" || cmd == "export_docx" || cmd == "export_csv") && !act_may_write(mut s, cmd, text) { return }
     match cmd {
         "export_csv" => act_export_csv(mut s, text)
@@ -639,7 +641,7 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
             let from = act_defined(s)
             if from != "" && from != text { act_rename(mut s, from, text) }
         }
-        "link" => act_inline(mut s, "[", "]($text)")
+        "link" => if !tl_link(mut s, text) && text != "" { act_inline(mut s, "[", "](${normalize_href(text)})") }
         "insert_image" => act_image(mut s, text)
         "add_note" => act_set(mut s, "note", json_str(text))
         "edit_header" => act_band(mut s, "header", text)
@@ -744,7 +746,9 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         return
     }
     if cmd.starts_with("font:") {
-        if cmd != "font:default" { act_inline(mut s, "[", "]{font=${cmd[5..]}}") }
+        let row: str = "${cmd[5..]}"
+        let family = font_named(row)
+        if !tl_font(mut s, family) && family != "" { act_inline(mut s, "[", "]{font=\"$family\"}") }
         return
     }
     if cmd.starts_with("size:") {

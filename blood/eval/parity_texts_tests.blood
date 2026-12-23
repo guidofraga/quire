@@ -1,0 +1,8 @@
+/// The original's verdictOf cases (app/src/text.test.ts).
+namespace quire.eval.sheet
+
+test "a result that reads as pass or fail is a verdict, anything else is not" {
+    for t in ["OK", "ok", "\"OK\"", " Pass ", "passed", "atende", "cumple", "erfüllt", "sí"] { assert verdict_of(t) == .Some(true) }
+    for t in ["FAIL", "fails", "\"NG\"", "not ok", "não atende", "no cumple", "nein"] { assert verdict_of(t) == .Some(false) }
+    for t in ["", "maybe", "OK then", "12 kN"] { assert verdict_of(t) is .None }
+}

@@ -14,6 +14,7 @@ namespace quire.app
     Enter
     All
     Undo
+    Redo
     Copy
     Cut
     Paste { plain: bool }
@@ -69,6 +70,8 @@ fn tx_insert(source: str, at: u64, text: str) -> Option<(str, u64)> {
     let at_end = at == source.len() || source.byte(at) == '\n'
     let raw: str = "${source[..at]}$text${source[at..]}"
     let head: str = "${source[start..at]}"
+    // `+ ` and three dashes would be read as a list and a rule: the original keeps them as words
+    if at_end && ((head == "+" && text == " ") || (head == "--" && text == "-")) { return .Some(("${source[..start]}\\${source[start..at]}$text${source[at..]}", at + text.len() + 1)) }
     if at_end && (tx_marker_only("$head$text") || text == " ") { return .Some((raw, at + text.len())) }
     let escaped: str = "${source[..at]}\\$text${source[at..]}"
     let before = shown(source)
@@ -216,15 +219,24 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
             // splitting a span or an atom would leave its markup in the text
             if next is .Some(n) && (inside_code(base, here) || !same_words(n.0, base)) { next = .None }
         }
+        .Redo => {}
         .Undo => {
             if s.tx_undo.len() > 0 {
                 let last = s.tx_undo[s.tx_undo.len() - 1].clone()
                 let _ = s.tx_undo.pop() catch { std.NotFound { .. } => ("", 0u64) }
+                s.tx_redo.push((source.clone(), at))
                 tx_write(mut s, last.0, last.1)
             }
         }
     }
+    if op is .Redo && s.tx_redo.len() > 0 {
+        let again = s.tx_redo[s.tx_redo.len() - 1].clone()
+        let _ = s.tx_redo.pop() catch { std.NotFound { .. } => ("", 0u64) }
+        s.tx_undo.push((source.clone(), at))
+        tx_write(mut s, again.0, again.1)
+    }
     if next is .Some(n) {
+        s.tx_redo = []
         s.tx_undo.push((source.clone(), at))
         tx_write(mut s, n.0, n.1)
     }
@@ -433,6 +445,7 @@ pub fn text_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 else if key == .Space && !cmd { ui.Reply.Send(Msg.TextEdit(.Typed(" "))) }
                 else if key == .Delete { ui.Reply.Send(Msg.TextEdit(.Del)) }
                 else if key == .Enter { ui.Reply.Send(Msg.TextEdit(.Enter)) }
+                else if cmd && ((ev.mods.shift && (letter == 'z' || letter == 'Z')) || letter == 'y') { ui.Reply.Send(Msg.TextEdit(.Redo)) }
                 else if cmd && letter == 'z' { ui.Reply.Send(Msg.TextEdit(.Undo)) }
                 else if cmd && letter == 'c' { ui.Reply.Send(Msg.TextEdit(.Copy)) }
                 else if cmd && letter == 'x' { ui.Reply.Send(Msg.TextEdit(.Cut)) }

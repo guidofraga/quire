@@ -1,0 +1,368 @@
+/// The original's richtext, text, typography, labels, fieldKeys and inlineMath cases (app/src).
+namespace quire.app
+
+priv fn pt_djots() -> Vec<str> {
+    [
+        "*bold* _it_ [u]{.underline} {-gone-} x^2^ H~2~O",
+        "[red]{color=\"#c00\" size=9}",
+        "[*red bold*]{color=\"#c00\"}",
+        "{.center size=14}\nCentred",
+        "{font=\"Times New Roman\"}\nSerif",
+        "One [word]{font=\"Quire Sans\"} and [*more*]{color=\"#c00\" size=9 font=\"Arial\"}",
+        "{font=\"Quire Sans\"}\nA [word]{font=\"Times New Roman\"} in sans",
+        "{.title}\n# Report",
+        "## Loads",
+        "#### Four\n\n##### Five\n\n###### Six",
+        "- one\n- two\n\n1. a\n2. b",
+        "3. three\n4. four",
+        "- loose\n\n- list",
+        "- a\n\n  - nested\n- b",
+        "> A quote\n> over lines\n>\n> - with a list",
+        "See [](#ref:fig1){.page} and $$`q*L^2/8`.",
+        "Line\\\nbreak",
+        "Price \\*not\\* bold",
+        "1\\. not a list",
+        "A\\) not a list either",
+        "See [the docs](https://example.com/a) and [*bold* link](#Loads).",
+        "[ref link][r]",
+        "[ref link][r] in a sentence\n\n[r]: https://x.y",
+        "<https://auto.link>",
+        "[mail me](mailto:a@b.c)",
+        "Use `x := 2` or ``a`b`` here.",
+        "{=marked=} and {+added+}",
+        "\"Smart\" quotes -- and dots...",
+        "| a | b |\n|---|---|\n| 1 | 2 |",
+        "``` rust\ncode\n```",
+        "a) one\nb) two",
+        "- [ ] task",
+        "::: warning\ndiv\n:::",
+        "Note[^n].",
+        "[^n]: The note.",
+        "[r]: https://x.y",
+        "***",
+        "```=html\n<b>raw</b>\n```",
+        "![alt](i.png)",
+        "{#custom}\n# Head",
+        "Display $$$$`x^2`",
+        "[x](javascript:alert(1))",
+        "[x]{.other}",
+        "*bold*{.other}",
+        "text {% comment %}",
+        "[text](#ref:fig1)",
+        "Governing {= M_Ed}, or *{= V_Ed in kN*m}* at x_1",
+        "Moment $$`M =` is {=M}; *x*",
+        "# Loads\n\nSee [the docs](https://example.com) for *q*.\n\n\n| a |\n|---|\n\n* one\n* two\n"
+    ]
+}
+
+priv fn pt_doc(text: str, extra: str) -> State {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\"$extra,\"regions\":[{\"id\":\"t\",\"kind\":\"text\",\"at\":[0,0],\"text\":${json_str(text).encode()}}]}") ?? empty_document()
+    s.show_document(move d, "")
+    s.private_run = true
+    s
+}
+
+priv fn pt_stored(s: State) -> str {
+    let .Some(r) = find_region(s.doc, "t") else { return "gone" }
+    member_str(r.json, "text")
+}
+
+priv fn pt_after(text: str, part: str) -> u64 { (text.find(part) ?? 0u64) + part.len() }
+
+test "a text opened and closed is stored byte for byte, every example of the original" {
+    let list = pt_djots()
+    assert list.len() == 49
+    for djot in list {
+        let s = pt_doc(djot, "")
+        let before = s.doc.clone()
+        s.selected = "t"
+        s.begin_edit()
+        s.commit()
+        assert pt_stored(s) == djot
+        assert s.undo.len() == 0 && !s.dirty
+    }
+}
+
+test "typing in the whole document changes only what was typed" {
+    let djot: str = "# Loads\n\nSee [the docs](https://example.com) for *q*.\n\n\n| a |\n|---|\n\n* one\n* two\n"
+    for (at_part, typed) in [("for ", "all "), ("the doc", "se")] {
+        let at = pt_after(djot, at_part)
+        let want: str = "${djot[..at]}$typed${djot[at..]}"
+        let s = pt_doc(djot, "")
+        s.selected = "t"
+        s.begin_edit()
+        let lines: Vec<str> = []
+        for l in want.split("\n") { lines.push(l.clone()) }
+        for i in 0..lines.len() { s.type_line(i, lines[i].clone()) }
+        s.commit()
+        assert pt_stored(s) == want
+    }
+    // typed and taken out again
+    let s = pt_doc(djot, "")
+    s.selected = "t"
+    s.begin_edit()
+    s.type_line(9, "* two!")
+    s.type_line(9, "* two")
+    s.commit()
+    assert pt_stored(s) == djot
+}
+
+test "the whole link around the caret is found" {
+    let line = "See [the docs](https://example.com) for *q*."
+    let at = pt_after(line, "the d")
+    let found = link_around(line, at, at) ?? (0u64, 0u64, 0u64)
+    assert line[found.0..found.2 + 1] == "[the docs](https://example.com)"
+    assert link_href(line, at, at) == "https://example.com"
+}
+
+test "a link is changed and removed" {
+    let line = "See [the docs](https://example.com) for *q*."
+    let at = pt_after(line, "the d")
+    let changed = set_link(line, at, at, "https://quire.example")
+    assert changed.0 == "See [the docs](https://quire.example) for *q*."
+    assert set_link(changed.0, at, at, "").0 == "See the docs for *q*."
+}
+
+test "the selection is linked, marks inside the link" {
+    let line = "See [the docs](https://example.com) for *q*."
+    let q = pt_after(line, "for *")
+    assert set_link(line, q, q + 1, "#Loads").0.contains("for [*q*](#Loads).")
+}
+
+test "a typed address is a web address unless it says otherwise" {
+    assert normalize_href("example.com/a") == "https://example.com/a"
+    assert normalize_href("me@example.com") == "mailto:me@example.com"
+    assert normalize_href("#Loads") == "#Loads"
+    assert normalize_href("http://x.y") == "http://x.y"
+}
+
+test "parentheses in an address are encoded" {
+    let line = "See the docs"
+    let at = pt_after(line, "See ")
+    assert set_link(line, at, at + 3, "https://en.wikipedia.org/wiki/Beam_(structure)").0.contains("(https://en.wikipedia.org/wiki/Beam_%28structure%29)")
+}
+
+test "the selected words take a family as a span, and go back" {
+    let s = "The beam carries a load"
+    let a = pt_after(s, "The ")
+    let one = set_font(s, a, a + 4, "Quire Sans")
+    assert one.0 == "The [beam]{font=\"Quire Sans\"} carries a load"
+    let two = set_font(one.0, one.1, one.2, "Arial")
+    assert two.0 == "The [beam]{font=\"Arial\"} carries a load"
+    assert set_font(two.0, two.1, two.2, "").0 == s
+}
+
+test "with only a caret the paragraph takes the font, a span inside it kept" {
+    let s = "The beam carries a load"
+    let a = pt_after(s, "The ")
+    let one = set_font(s, a, a + 4, "Times New Roman")
+    let at = pt_after(one.0, "carr")
+    let two = set_font(one.0, at, at, "Quire Sans")
+    assert two.0 == "{font=\"Quire Sans\"}\nThe [beam]{font=\"Times New Roman\"} carries a load"
+    assert two.0[..two.1].ends_with("carr")
+}
+
+test "the paragraph goes back to the document font, spans and all, the other kept" {
+    let s = "{font=\"Quire Sans\"}\nThe [beam]{font=\"Arial\"} carries\n\na [load]{font=\"Arial\"}"
+    let at = pt_after(s, "carr")
+    assert set_font(s, at, at, "").0 == "The beam carries\n\na [load]{font=\"Arial\"}"
+}
+
+test "everything selected is set as its paragraphs, their spans cleared" {
+    let s = "a [b]{font=\"Arial\"}\n\nc"
+    assert set_font(s, 0, s.len(), "Quire Sans").0 == "{font=\"Quire Sans\"}\na b\n\n{font=\"Quire Sans\"}\nc"
+}
+
+test "a font from the format bar is one step of the text's undo" {
+    let s = pt_doc("The beam", "")
+    s.selected = "t"
+    s.begin_edit()
+    s.tx_id = "t"
+    s.tx_from = 4
+    s.tx_at = 8
+    assert tl_font(mut s, "Quire Sans")
+    assert s.editing is .Some(ed) && ed.lines[0] == "The [beam]{font=\"Quire Sans\"}"
+    assert s.tx_undo.len() == 1 && s.tx_undo[0].0 == "The beam"
+}
+
+test "text that looks like a list, a div or a rule stays literal as it is typed" {
+    for typed in ["a) first", "(iv) fourth", "+ plus", "::: note", "---"] {
+        let source = ""
+        let at: u64 = 0
+        for i in 0..typed.len() {
+            let c: str = "${typed[i..i + 1]}"
+            let .Some(next) = tx_insert(source, at, c) else { continue }
+            source = next.0.clone()
+            at = next.1
+        }
+        // the original stores `\---`, which djot reads as a hyphen and an en dash
+        let want: str = if typed == "---" { "-–" } else { "${typed[..]}" }
+        assert shown(source).seen == "$want\n"
+        if typed == "---" { assert source == "\\---" }
+        if typed == "+ plus" { assert source == "\\+ plus" }
+    }
+}
+
+test "everything djot reads as markup is escaped" {
+    assert tc_escape("a*b_c [d] {e} `f` ~g^ $$h <i> #j |k \"l\" \\") == "a\\*b\\_c \\[d\\] \\{e\\} \\`f\\` \\~g\\^ \\$$h \\<i\\> \\#j \\|k \\\"l\\\" \\\\"
+}
+
+test "what counts as a comparison" {
+    assert is_comparison(quire.ast.parse_lenient("σ <= f.y"))
+    assert is_comparison(quire.ast.parse_lenient("ok := σ <= f.y"))
+    assert !is_comparison(quire.ast.parse_lenient("σ"))
+    assert !is_comparison(quire.ast.parse_lenient("x := 1"))
+    assert !is_comparison(.None)
+}
+
+priv fn pt_check(expr: str, show: bool) -> Option<bool> {
+    let shown: str = if show { ",\"show\":\"value\"" } else { "" }
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"m\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"M := 2\"},{\"id\":\"r\",\"kind\":\"math\",\"at\":[0,30],\"expr\":\"R := 3\"},{\"id\":\"c\",\"kind\":\"math\",\"at\":[0,60],\"expr\":${json_str(expr).encode()}$shown}]}") ?? empty_document()
+    s.show_document(move d, "")
+    for c in s.text.checks { if c.id == "c" { return .Some(c.pass) } }
+    .None
+}
+
+test "a comparison passes or fails as the engine says, with or without =" {
+    assert pt_check("M <= R", false) == .Some(true)
+    assert pt_check("M >= R", false) == .Some(false)
+    assert pt_check("M <= R", true) == .Some(true)
+    assert pt_check("M >= R", true) == .Some(false)
+    assert pt_check("M + R", false) is .None
+    assert pt_check("M <= missing", false) is .None
+}
+
+priv fn pt_sizes(extra: str) -> (f64, f64) {
+    let s = pt_doc("x", extra)
+    let css = if s.typeset { 96.0 / 72.0 } else { 96.0 / 72.0 * 1.2 }
+    (std.f64.round(s.text.body * 0.75 * 10.0) / 10.0, std.f64.round(s.math_size.to_f64() / css * 10.0) / 10.0)
+}
+
+test "typography: untypeset documents keep 10 pt, typeset ones 10.5, set sizes kept" {
+    // body size in points and math size in points
+    assert pt_sizes("") == (10.0, 10.0)
+    assert pt_sizes(",\"styles\":{\"body\":{\"size\":12}}").1 == 10.0
+    assert pt_sizes(",\"styles\":{\"typography\":2}") == (10.5, 10.5)
+    assert pt_sizes(",\"styles\":{\"typography\":2,\"body\":{\"size\":12}}").1 == 12.0
+    assert pt_sizes(",\"styles\":{\"typography\":2,\"body\":{\"size\":9}}").0 == 9.0
+    assert pt_sizes(",\"styles\":{\"typography\":2,\"math\":{\"size\":11}}").1 == 11.0
+    assert pt_sizes(",\"styles\":{\"math\":{\"size\":8}}").1 == 8.0
+    assert pt_doc("x", ",\"styles\":{\"typography\":3}").typeset
+}
+
+test "the font presets are named by what the document stores" {
+    assert font_preset("") == 0 && font_preset(" Quire Text ") == 0
+    assert font_preset("Quire Sans") == 1
+    assert font_preset("Arial") == 2 && font_preset("quire sans") == 2
+}
+
+priv fn pt_face(extra: str) -> u8 {
+    let s = pt_doc("word", extra)
+    let sheet = quire.app.text_view.layout(s.text.clone(), "t", 400.0)
+    sheet.runs[0].look.face
+}
+
+test "the default face is the serif, the sans is used when the document names it" {
+    let serif = pt_face(",\"styles\":{\"typography\":2}")
+    assert serif == quire.app.text_view.SERIF
+    assert pt_face(",\"styles\":{\"typography\":2,\"body\":{\"font\":\"Quire Text\",\"size\":11}}") == serif
+    assert pt_face(",\"styles\":{\"typography\":2,\"body\":{\"font\":\"Quire Sans\"}}") == quire.app.text_view.QSANS
+    assert pt_face(",\"styles\":{\"body\":{\"font\":\"Quire Sans\"}}") == quire.app.text_view.QSANS
+}
+
+priv fn pt_styles(s: State) -> str { if s.doc.json.get_view("styles") is .Some(v) { v.to_owned().encode() } else { "" } }
+
+test "a font is written into the styles, and what is left empty is pruned" {
+    let s = pt_doc("x", ",\"styles\":{\"typography\":2}")
+    put_field(mut s, "|styles.body.font|s", "Quire Sans")
+    assert pt_styles(s) == "{\"typography\":2,\"body\":{\"font\":\"Quire Sans\"}}"
+    put_field(mut s, "|styles.body.size|n", "11")
+    assert pt_styles(s) == "{\"typography\":2,\"body\":{\"font\":\"Quire Sans\",\"size\":11}}"
+    put_field(mut s, "|styles.body.font|s", "")
+    assert pt_styles(s) == "{\"typography\":2,\"body\":{\"size\":11}}"
+    put_field(mut s, "|styles.body.size|n", "")
+    put_field(mut s, "|styles.body.font|s", "Quire Text")
+    assert pt_styles(s) == "{\"typography\":2}"
+    put_field(mut s, "|styles.math.font|s", "Cambria Math")
+    assert pt_styles(s) == "{\"typography\":2,\"math\":{\"font\":\"Cambria Math\"}}"
+    let old = pt_doc("x", ",\"styles\":{\"body\":{\"font\":\"Arial\"}}")
+    put_field(mut old, "|styles.body.font|s", "")
+    assert pt_styles(old) == ""
+    put_field(mut old, "|styles.body.font|s", "  Calibri ")
+    assert pt_styles(old) == "{\"body\":{\"font\":\"Calibri\"}}"
+}
+
+test "a document prints its words in its own language, English where it has none" {
+    assert quire.app.text_view.doc_word("pt-BR", "checksTitle") == "Resumo das verificações"
+    assert quire.app.text_view.doc_word("pt-BR", "allPass").replace("{n}", "3") == "Todas as 3 verificações passam"
+    assert quire.app.text_view.doc_word("es", "nothingToList") == "Aún no hay nada que listar."
+    assert quire.app.text_view.doc_word("es", "someFailing").replace("{f}", "1").replace("{n}", "4") == "1 de 4 no cumplen"
+    assert quire.app.text_view.doc_word("de", "contentsTitle") == "Contents"
+    assert quire.app.text_view.doc_word("", "fails") == "fails"
+    assert pt_doc("x", ",\"meta\":{\"lang\":\"pt-BR\"}").text.lang == "pt-BR"
+}
+
+test "pretty values drop unit marks and write powers and products" {
+    assert quire.app.completion.pretty_value("9.80665 'm/'s^2") == "9.80665 m/s²"
+    assert quire.app.completion.pretty_value("54 'kN*'m") == "54 kN·m"
+    assert quire.app.completion.pretty_value("1.5*10^-3 'm^(-1)") == "1.5·10⁻³ m⁻¹"
+}
+
+priv fn pt_drawn(text: str) -> str {
+    let out = ""
+    if quire.ast.parse_lenient(text) is .Some(e) {
+        for r in quire.app.math_view.layout(e, 16.0, quire.app.math_view.Names {}).runs { out.push(r.text.clone()) }
+    }
+    out
+}
+
+test "compound units are written with a dot, a number and its unit side by side" {
+    assert pt_drawn("54*'kN*'m").contains("·")
+    assert pt_drawn("'kN*'m").contains("·")
+    assert !pt_drawn("5.1*'m").contains("·")
+}
+
+test "pasted cells: rows, Excel quotes, empty cells, a stray quote, nothing" {
+    assert parse_cells("a\tb\r\nc\td\n") == [["a", "b"], ["c", "d"]]
+    assert parse_cells("\"say \"\"hi\"\"\"\t\"two\nlines\"") == [["say \"hi\"", "two\nlines"]]
+    assert parse_cells("\tx\t") == [["", "x", ""]]
+    assert parse_cells("a\t\"x\ty\"\n\"1\n2\"\tb") == [["a", "x\ty"], ["1\n2", "b"]]
+    assert parse_cells("5\" pipe\tb\n\"open") == [["5\" pipe", "b"], ["\"open"]]
+    assert parse_cells("") == [[""]]
+}
+
+test "undo all the way back gives the text it started from, redo all the way the text it ended with" {
+    let starts: [str; 5] = ["x $$`a/b` y", "The moment $$`M := q*L^2/8` at midspan.", "$$`a`$$`b`", "a\n\n$$`x^2` b\n\nc $$`sqrt(y)`", "*bold* and {= M} end"]
+    let seed: u64 = 3
+    for start in starts {
+        let s = pt_doc(start, "")
+        s.selected = "t"
+        s.begin_edit()
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        for _ in 0..25 {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            let pick = (seed / 65536) % 5
+            let op: TextOp = if pick == 0 { .Typed("a") } else if pick == 1 { .Back } else if pick == 2 { .Enter } else if pick == 3 { .Del } else { .Put { at: (seed / 1024) % 8, keep: false } }
+            if op is .Put { at, .. } && !(s.editing is .Some(ed) && pt_boundary(ed.lines, at)) { continue }
+            tx_update(mut s, op, mut cmds)
+        }
+        let end = pt_typed(s)
+        for _ in 0..100 { tx_update(mut s, .Undo, mut cmds) }
+        assert pt_typed(s) == start
+        for _ in 0..100 { tx_update(mut s, .Redo, mut cmds) }
+        assert pt_typed(s) == end
+    }
+}
+
+priv fn pt_typed(s: State) -> str {
+    let .Some(ed) = s.editing else { return "closed" }
+    std.text.join(ed.lines, "\n")
+}
+
+/// A caret place of the text, as a click gives.
+priv fn pt_boundary(lines: Vec<str>, at: u64) -> bool {
+    for (_, place) in caret_places(std.text.join(lines, "\n")) { if place == at { return true } }
+    false
+}

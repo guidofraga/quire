@@ -48,6 +48,7 @@ fn styled(a: quire.doc.djot.Attrs, l: Look) -> Look {
     if has(a, "underline") { n.under = true }
     if has(a, "strike") { n.strike = true }
     n.color = colour(a.color, n.color)
+    if a.font == "Quire Sans" { n.face = QSANS } else if a.font == "Quire Text" { n.face = SERIF } else if a.font == "monospace" { n.face = MONO }
     if a.size != "" {
         let pt = std.num.parse_f64(a.size.replace("pt", "")) catch { std.Malformed { .. } => 0.0 }
         if pt > 0.0 { n.size = pt * 4.0 / 3.0 }

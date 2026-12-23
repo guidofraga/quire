@@ -121,6 +121,7 @@ pub struct State {
     tx_from: u64 = 0
     tx_drag: bool = false
     tx_undo: Vec<(str, u64)> = []
+    tx_redo: Vec<(str, u64)> = []
     link_id: u64 = 0
     /// Regions that read what the selected one defines, and what that was worked out for.
     traced: Set<str> = Set.new()
@@ -545,6 +546,7 @@ pub fn State.begin_edit(mut s: State) {
         s.tx_id = ""
         s.tx_drag = false
         s.tx_undo = []
+        s.tx_redo = []
         .Some(Editing { id: r.id.clone(), kind: .Text, lines: move lines })
     } else if r.kind == "table" {
         let rows = table_rows(r.json)
