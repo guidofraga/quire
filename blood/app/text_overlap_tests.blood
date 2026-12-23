@@ -1,0 +1,58 @@
+/// No two lines of text lie on each other in any template or example, on the page view. A
+/// picture comparison scores such a fault too low to show it.
+namespace quire.app
+
+/// The pairs of runs in `s` that share a column and whose baselines are too close to be two
+/// lines, yet too far apart to be one.
+fn crowded(s: quire.app.text_view.Sheet) -> str {
+    let said = ""
+    for i in 0..s.runs.len() {
+        let a = s.runs[i]
+        for f in [0.85f64, 1.0, 1.15] {
+            assert quire.app.text_view.run_box(a.look, f) < 2.2 * a.look.size * f
+        }
+        for j in (i + 1)..s.runs.len() {
+            let b = s.runs[j]
+            // a mark drawn twice, to look heavier
+            if a.text == b.text && std.f64.abs(a.x - b.x) < 1.0 { continue }
+            if std.f64.min(a.x + a.w, b.x + b.w) - std.f64.max(a.x, b.x) <= 1.0 { continue }
+            let size = std.f64.min(a.look.size, b.look.size)
+            let apart = std.f64.abs(a.base - b.base)
+            if apart < 0.9 * size { said.push("\"${a.text}\" on \"${b.text}\"; ") }
+        }
+    }
+    said
+}
+
+test "no two lines of text overlap in any template or example" {
+    let said = ""
+    let seen: u64 = 0
+    for (name, json) in agree_docs() {
+        let s = State.new()
+        s.show_document(parse_document(json) ?? empty_document(), "")
+        act_page(mut s, "view", "pages")
+        let boxes: Vec<(str, f64, f64, f64, f64)> = []
+        for it in s.items {
+            if it.kind != "text" && it.kind != "toc" { continue }
+            let sheet = if it.kind == "text" { quire.app.text_view.layout(s.text, it.id, it.w) } else { quire.app.summary_view.layout(s.text, it.id, it.w) }
+            seen += sheet.runs.len()
+            let within = crowded(sheet)
+            if within != "" { said.push("$name ${it.id}: $within\n") }
+            // a split region is drawn a part at a time
+            if it.parts.len() > 1 { continue }
+            for r in sheet.runs {
+                if r.text == "✓" || r.text == "✗" { continue }
+                let top = it.page_y + r.base - 0.7 * r.look.size
+                boxes.push(("${it.id} \"${r.text}\"", it.x + r.x, it.x + r.x + r.w, top, top + 0.9 * r.look.size))
+            }
+        }
+        for i in 0..boxes.len() {
+            for j in (i + 1)..boxes.len() {
+                if std.f64.min(boxes[i].2, boxes[j].2) - std.f64.max(boxes[i].1, boxes[j].1) <= 1.0 { continue }
+                if std.f64.min(boxes[i].4, boxes[j].4) - std.f64.max(boxes[i].3, boxes[j].3) > 1.0 { said.push("$name: ${boxes[i].0} over ${boxes[j].0}\n") }
+            }
+        }
+    }
+    assert said == ""
+    assert seen > 200
+}
