@@ -137,6 +137,7 @@ fn shortcuts(s: State, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Char { ch: 'f' }, cmd, .Panel(.FindOpen(false)))
     v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Panel(.FindOpen(true)))
     v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, .Panel(.SearchNotes))
+    v.key(ui.KeyIn.Char { ch: 'F' }, ui.Mods { cmd: true, shift: true }, .Panel(.SearchNotes))
     // a field of the side panels keeps its plain keys
     if panel_typing(s) { return }
     if s.editing.is_some() {
@@ -178,12 +179,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             flat_button(mut v, "cancel", "Cancel", p, .Cancel)
                         }
                     }
-                    if s.message != "" && s.message != s.dlg.said {
-                        let bar = v.style(ui.Style { bg: .Some(p.chrome) })
-                        v.row("message", ui.Box { style: bar, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
-                            text_in(mut v, "text", s.message, 12.0, 0, p.muted)
-                        }
-                    }
                     disk_bar(s, mut v, p)
                     v.row("body", ui.Box { h: .Fill }) { mut v =>
                         v.stack("canvas", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -193,7 +188,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             page_view(s, mut v, if dark_sheet { palette(false) } else { p })
                             if dark_sheet { v.set_recolor(ui.canvas.Recolor.off()) }
                             page_hint(s, mut v, p)
-                            change_toast(s, mut v)
                             find_bar_view(s, mut v, p)
                         }
                         if s.inspector { inspector_view(s, mut v, p) }
@@ -205,19 +199,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             tree_menu_view(s, mut v)
             if s.palette { palette_view(s, mut v) }
         }
+        if !(s.screen is .Welcome) { toast_view(s, mut v) }
         dialog_view(s, mut v)
         math_overlay(s, mut v)
     }
 }
 
-/// What an edit changed, in the original's toast at the foot of the window: over the page, so
-/// nothing moves under the pointer.
-fn change_toast(s: State, mut v: ui.View<Msg>) {
-    if s.message == "" || s.message != s.dlg.said { return }
-    let pill = v.style(ui.Style { bg: .Some(rgba(0x1e2026, 0.92)), radius: 8.0, shadow_blur: 24.0, shadow_dy: 6.0, shadow_alpha: 0.2 })
-    v.col("toast", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 20.0, specified: true } }) { mut v =>
-        v.col("pill", ui.Box { w: .Hug, style: pill, pad: ui.Insets.xy(14.0, 8.0) }) { mut v =>
-            text_in(mut v, "text", s.message, 13.0, 0, ui.Color.from_rgb(0xffffff, 1.0))
-        }
-    }
-}

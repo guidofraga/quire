@@ -11,10 +11,21 @@ const NOTE_RETRIES: u32 = 4
 /// A pointer is in the middle of moving or sizing something: the document is not settled.
 fn note_gesture(s: State) -> bool { s.drag.is_some() || s.resizing.is_some() || s.group_origin.len() > 0 }
 
+/// A click on empty paper of an unchanged note: the empty line it starts is no change.
+fn note_blank_line(s: State) -> bool {
+    s.editing is .Some(ed) && ed.fresh && !ed.was_dirty
+}
+
 /// Whether the open note has a change that may be written now. What is being typed is not in the
 /// document until it ends; what was there before it is written.
 fn note_pending(s: State) -> bool {
-    s.dirty && s.path != "" && open_rel(s) != "" && s.note_held != s.path && s.conflict == "" && !note_gesture(s)
+    s.dirty && s.path != "" && open_rel(s) != "" && s.note_held != s.path && s.conflict == "" && !note_gesture(s) && !note_blank_line(s)
+}
+
+/// Why a write failed, without the words that say it did.
+fn note_reason(said: str, path: str) -> str {
+    let lead = "Cannot save ${path}: "
+    if said.starts_with(lead) { said[lead.len()..].clone() } else { said.clone() }
 }
 
 /// Writes the open note if it may be, leaving a Save As box and the last message as they were.
@@ -30,6 +41,9 @@ fn note_save_now(mut s: State) needs { std.sys.Fs } {
     s.armed = ""
     if s.write_to(path) {
         s.note_retries = 0
+        // a Save As box the person has open stays open
+        s.saving_as = asking
+        s.path_field = field.clone()
         // written with a line open: giving that line up empty is a change from what is on disk
         if s.editing is .Some(ed) {
             let next = ed.clone()
@@ -41,7 +55,7 @@ fn note_save_now(mut s: State) needs { std.sys.Fs } {
         s.saving_as = asking
         s.path_field = field.clone()
         s.message = quire.i18n.tv(s.panel.lang, "notebook.couldNotSave",
-            [quire.i18n.Arg.of_str("name", last_name(path)), quire.i18n.Arg.of_str("error", s.message.clone())].to_vec())
+            [quire.i18n.Arg.of_str("name", last_name(path)), quire.i18n.Arg.of_str("error", note_reason(s.message, path))].to_vec())
     }
     s.armed = armed.clone()
 }

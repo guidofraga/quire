@@ -76,6 +76,8 @@ fn one_band(s: State, mut v: ui.View<Msg>, page: u64, settings: std.json.Value, 
     if band.is_null() { return }
     let g = s.geom
     let header = which == "header"
+    // the band being edited shows its fields instead
+    if s.hf is .Some(e) && e.header == header && e.page == page { return }
     let top = page.to_f64() * (g.h + SHEET_GAP)
     let width = g.w - g.left - g.right
     let left = band_words(s, member_str(band, "left"), page)

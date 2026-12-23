@@ -69,6 +69,8 @@ namespace quire.app
     /// The page view scrolled to page `n`: say so for a moment.
     PageHint(u64)
     PageHintOff(u64)
+    ToastOff(u64)
+    ToastHold
     NudgeRest(u64)
     /// A choice control picked its option.
     Pick { id: str, key: str }
@@ -79,6 +81,7 @@ namespace quire.app
     /// Replace the document's "meta": one undo step.
     SetMeta { json: str }
     Dlg(DialogMsg)
+    Hf(HfMsg)
     Panel(PanelMsg)
     Menu(str)
     /// A row of the open menu, by its command id.
@@ -252,7 +255,7 @@ pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
             s.armed = ""
             s.note_held = ""
             s.dirty = false
-            s.message = if done.warnings.len() == 0 { "Saved ${path}" } else { describe_warnings(s.dlg.lang, done.warnings.clone()) }
+            s.message = if done.warnings.len() == 0 { quire.i18n.tv(s.dlg.lang, "app.saved", [quire.i18n.Arg.of_str("name", toast_name(path))]) } else { describe_warnings(s.dlg.lang, done.warnings.clone()) }
             return true
         }
         .Err(e) => {
@@ -385,6 +388,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
     portal_wait(mut s, mut cmds)
     math_settle(mut s)
+    toast_settle(mut s, mut cmds)
     // what an edit changed flashes for a moment
     if s.dlg.flash_new {
         s.dlg.flash_new = false
@@ -425,7 +429,6 @@ fn discard_and_go(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std
 }
 
 fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_) | .Dlg(.Unflash(_)) | .Dlg(.Unsay(_))) && s.message != s.dlg.said { s.message = "" }
     // a note is written before another document takes its place or the window closes
     if (msg is .Quit | .Open(_) | .New(_)) && s.path != "" && open_rel(s) != "" {
         s.commit()
@@ -500,7 +503,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             }
         }
         .Cancel => {
-            if s.palette { s.palette = false }
+            if s.hf.is_some() { s.end_hf() }
+            else if s.palette { s.palette = false }
             else if pick_escape(mut s) {}
             else if s.saving_as { s.saving_as = false }
             else if s.editing.is_some() {
@@ -525,11 +529,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             refocus(mut cmds)
         }
         .Undo => {
-            s.undo_step()
+            if s.hf.is_some() { s.hf_message(.Undo, 0) } else { s.undo_step() }
             refocus(mut cmds)
         }
         .Redo => {
-            s.redo_step()
+            if s.hf.is_some() { s.hf_message(.Redo, 0) } else { s.redo_step() }
             refocus(mut cmds)
         }
         .Save => {
@@ -630,6 +634,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.hint_seq += 1
             cmds.after(std.time.millis(1200), .PageHintOff(s.hint_seq))
         }
+        .ToastOff(seq) => toast_off(mut s, seq)
+        .ToastHold => toast_hold(mut s, mut cmds)
         .PageHintOff(seq) => if seq == s.hint_seq { s.hint_page = 0 }
         .NewPage => {
             let k = s.pages
@@ -666,6 +672,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .SetRegion { id, json } => s.set_region(id, json)
         .Plot(m) => update_plot(mut s, m, mut cmds)
         .SetMeta { json } => s.set_meta(json)
+        .Hf(m) => s.hf_message(m, (std.time.wall_ns() / 1_000_000).to_u64())
         .Dlg(m) => {
             update_dialogs(mut s, m.clone(), mut cmds)
             if s.dlg.open == "templates" && s.act.templates.len() == 0 { s.list_templates() }

@@ -41,6 +41,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                 sheet_backgrounds(s, mut v, page)
                 margin_guide(s, mut v, page)
                 sheet_bands(s, mut v, page)
+                hf_sheet(s, mut v, page)
             }
             if !s.canvas { new_page_button(s, mut v) }
             page_guides_view(s, mut v)
@@ -56,6 +57,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                 } else if item.id != top && (seen || s.is_selected(item.id) || (s.editing is .Some(ed) && ed.id == item.id)) { region_view(s, mut v, item, p) }
             }
             for item in s.items { if item.id == top && item.parts.is_empty() { region_view(s, mut v, item, p) } }
+            hf_open(s, mut v)
             // a selected plot's handle, on the corner of its frame, caption included
             for item in s.items {
                 if item.plot.is_some() && has_handle(s, item) {
