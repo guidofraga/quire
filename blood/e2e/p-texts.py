@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drive
-from drive import check, read_doc, scenario
+from drive import KEEP, check, read_doc, scenario
 
 LEFT, TOP = 51, 74
 
@@ -137,6 +137,124 @@ def texts_formula_click(s):
     s.shot("x")
     got = saved(s, p)
     check(got.startswith("XArea $`") and "2" in got and got.endswith("` here"), "click: %r" % got)
+
+
+# the format bar while a formula is open in the sentence
+ROOT_X = (621, 69)
+FRACTION = (665, 152)
+SYMBOLS = (1095, 69)
+ALPHA = (794, 177)
+STRUCTURES = (990, 69)
+
+
+@scenario
+def texts_formula_galleries(s):
+    """The Inline math button opens a formula; a fraction and a letter from the galleries go in it."""
+    p = open_text(s, "g.quire", "so  end")
+    s.key("Home")
+    s.key("Right", times=3)
+    s.click(*ROOT_X)
+    s.settle(0.8)
+    s.click(*STRUCTURES)
+    s.settle(0.8)
+    s.click(*FRACTION)
+    s.settle(0.8)
+    s.type("a")
+    s.key("Down")
+    s.type("2")
+    s.key("Right")
+    s.type("+")
+    s.click(*SYMBOLS)
+    s.settle(0.8)
+    s.click(*ALPHA)
+    s.settle(0.8)
+    s.shot("made")
+    s.type("1")
+    got = saved(s, p)
+    check(got.startswith("so $`(a)/(2) + ") and got.endswith("` end") and "1" in got and "\u03b1" in got, "galleries: %r" % got)
+
+
+@scenario
+def texts_formula_saved(s):
+    """Ctrl+S with a formula open keeps what was typed."""
+    p = open_text(s, "s.quire", "so ")
+    s.key("End")
+    s.type("$$a+b")
+    s.key("s", ctrl=True)
+    s.settle(0.8)
+    s.shot("saved")
+    got = read_doc(p)["regions"][0]["text"]
+    check(got == "so $`a + b`", "save: %r" % got)
+
+
+@scenario
+def texts_formula_other_region(s):
+    """A click on another region while a formula is open keeps the formula, and the other text."""
+    p = s.write_doc("o.quire", [{"id": "t0", "kind": "text", "at": [0, 0], "width": 640, "text": "so "},
+                                {"id": "t1", "kind": "text", "at": [0, 120], "width": 640, "text": "other"}])
+    s.start(p)
+    s.click(551, 74)
+    s.key("Return")
+    s.settle(0.5)
+    s.key("End")
+    s.type("$$a+b")
+    s.click(300, 400)
+    s.settle(0.8)
+    s.click(551, 194)
+    s.key("Return")
+    s.settle(0.5)
+    s.key("End")
+    s.type("!")
+    s.key("Escape")
+    s.key("s", ctrl=True)
+    s.settle(0.8)
+    got = [r["text"] for r in read_doc(p)["regions"]]
+    check(got == ["so $`a + b`", "other!"], "two regions: %r" % got)
+
+
+@scenario
+def texts_formula_close(s):
+    """Closing the window with a formula open asks first, and nothing typed is lost."""
+    p = open_text(s, "c.quire", "so ")
+    s.key("End")
+    s.type("$$a+b")
+    s.close_window()
+    s.shot("asked")
+    check(s.alive(), "closed at once, losing the formula")
+    s.click(*KEEP)
+    got = saved(s, p)
+    check(got == "so $`a + b`", "kept: %r" % got)
+
+
+@scenario
+def texts_formula_paste(s):
+    """What was copied goes into the open formula."""
+    p = open_text(s, "v.quire", "so ")
+    s.key("End")
+    s.type("$$ab")
+    s.key("a", ctrl=True)
+    s.key("c", ctrl=True)
+    s.key("End")
+    s.type("+")
+    s.key("v", ctrl=True)
+    s.settle(0.8)
+    s.shot("pasted")
+    got = saved(s, p)
+    check(got == "so $`ab + ab`", "paste: %r" % got)
+
+
+@scenario
+def texts_formula_bold(s):
+    """Ctrl+B on an open formula marks the formula; the words stay byte for byte."""
+    p = open_text(s, "b.quire", "a *b*  $`x^2` d")
+    s.key("Home")
+    s.key("Right", times=6)
+    s.shot("in")
+    s.key("b", ctrl=True)
+    s.settle(0.8)
+    s.shot("bold")
+    got = saved(s, p)
+    check(got == "a *b*  *$`x^2`* d", "bold: %r" % got)
 
 
 FORMULA = (101, 75)

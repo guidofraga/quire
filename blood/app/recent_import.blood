@@ -1,0 +1,53 @@
+/// The recent documents and notebooks of the desktop app Quire was before
+/// (app/src-tauri/src/main.rs `remembered_file`, scope.rs `Remembered`). Its file is only ever
+/// read, and only while Quire has no list of its own.
+namespace quire.app
+
+/// Where that app kept `recent.json`, per system: Linux, macOS, Windows.
+fn earlier_recent_files() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    let home = std.sys.Env.var("HOME") ?? ""
+    if std.sys.Env.var("XDG_DATA_HOME") is .Some(dir) && dir != "" {
+        out.push(std.path.join(dir, "org.quire.desktop/recent.json"))
+    } else if home != "" {
+        out.push(std.path.join(home, ".local/share/org.quire.desktop/recent.json"))
+    }
+    if home != "" { out.push(std.path.join(home, "Library/Application Support/org.quire.desktop/recent.json")) }
+    if std.sys.Env.var("APPDATA") is .Some(dir) && dir != "" { out.push(std.path.join(dir, "org.quire.desktop/recent.json")) }
+    out
+}
+
+/// The full paths of one of the file's two lists, newest first.
+fn earlier_list(saved: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if saved.get_view(key) is .Some(list) {
+        for i in 0..list.len() {
+            let .Some(at) = list.at_view(i) else { continue }
+            let path = (at.as_str() ?? "").clone()
+            if path.starts_with("/") || path.contains(":\\") { out.push(move path) }
+        }
+    }
+    out
+}
+
+/// Documents then notebooks, in one list of at most ten; up to three places are kept for
+/// notebooks so that a full list of documents does not push them all out.
+fn earlier_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    for file in earlier_recent_files() {
+        let text = std.sys.Fs.read_text(file) catch {
+            // no such file here, or unreadable: nothing to carry over
+            std.sys.IoError { .. } => ""
+            std.Malformed { .. } => ""
+        }
+        let saved = json_of(text)
+        if !saved.is_object() { continue }
+        let documents = earlier_list(saved, "documents")
+        let notebooks = earlier_list(saved, "notebooks")
+        let kept: u64 = std.num.min<u64>(notebooks.len(), 3)
+        for p in documents { if out.len() + kept < 10 { out.push(p.clone()) } }
+        for p in notebooks { if out.len() < 10 && !out.contains(p) { out.push(p.clone()) } }
+        break
+    }
+    out
+}

@@ -43,7 +43,7 @@ commands	shows recent commands first, newest first, moved out of their area	ok	s
 commands	ranks the best-matching group first and a notebook's commands lower outside one	ok	ranks the best-matching group first and a notebook's commands lower outside one	
 commands	keeps recent commands, and survives storage that refuses	ok	keeps recent commands ;; parity commands: unreadable preferences give no recent commands	kept in prefs.json
 recent	keeps the list the desktop app kept, so the menu's items match it	na		no separate web storage and backend: there is one list file, which the app writes itself
-recent	hands an older version's lists to the desktop app before filling the menu	differs		recent documents and notebooks of the original app are not carried over: Open Recent starts empty
+recent	hands an older version's lists to the desktop app before filling the menu	fixed	parity recent: the desktop app's lists are carried over once and only read	on the first start the desktop app's recent.json (documents and notebooks) is read, never written, and becomes our list; Clear Menu now stays cleared after a restart
 latest	drops an answer that arrives after the next call was scheduled	na		evaluation runs inside update: no answer can arrive late
 latest	asks once for a burst of calls	na		no evaluation request to coalesce: typing is debounced by a timer generation and evaluated in place
 latest	reports only the latest call's failure	na		evaluation is a call, not a request that can fail later

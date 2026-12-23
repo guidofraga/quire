@@ -407,3 +407,25 @@ test "an empty formula is not written while it is typed" {
     assert shown == "x ⟨‸⟩ y"
     assert source == "x  y"
 }
+
+test "a format bar command on an open formula marks the formula and leaves the words byte for byte" {
+    provide { std.sys.Host } {
+    let before = "a *b*  $$`x^2` c\\$$ d"
+    for (cmd, marked) in [("fmt:bold", "*$$`x^2`*"), ("fmt:italic", "_$$`x^2`_"), ("fmt:underline", "[$$`x^2`]{.underline}"), ("colour:2", "[$$`x^2`]{color="), ("font:sans", "[$$`x^2`]{font=\"Quire Sans\"}"), ("size:18", "[$$`x^2`]{size=18}")] {
+        let s = pt_doc(before, "")
+        s.selected = "t"
+        s.begin_edit()
+        s.tx_id = "t"
+        s.tx_from = 7
+        s.tx_at = 7
+        im_key(mut s, "{→}")
+        assert s.tm is .Some(_)
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        run_action(mut s, cmd, mut cmds)
+        let now = tx_now(s)
+        assert now.starts_with("a *b*  $marked")
+        assert now.ends_with(" c\\$$ d")
+        assert tm_open_formula(s, now) is .Some(_)
+    }
+    }
+}

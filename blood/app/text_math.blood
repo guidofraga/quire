@@ -419,3 +419,37 @@ fn tm_draw<Msg>(s: State, mut v: ui.View<Msg>, m: TextMath, here: Stop, math: Ve
     quire.app.math_view.draw_editor(mut v, "formula", m.editor.tree(), size * z.to_f32(), names, state, quire.app.math_view.EditInks.light())
     v.end(move at)
 }
+
+/// A format bar command while a formula is open acts on the formula, as the original's does on its
+/// node: the formula is the selection, and it opens again afterwards. `false`: nothing is open.
+fn tm_around(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if !(cmd.starts_with("fmt:") || cmd.starts_with("colour:") || cmd.starts_with("font:") || cmd.starts_with("size:") || cmd.starts_with("style:")) { return false }
+    let .Some(m) = tm_open_formula(s, tx_now(s)) else { return false }
+    let block = cmd.starts_with("style:") || cmd.ends_with("_list") || cmd == "fmt:centre" || cmd == "fmt:justify" || cmd.starts_with("fmt:align")
+    // an empty formula has nothing to mark
+    if m.written == "" && !block { return true }
+    let from = m.from
+    let end = from + tm_piece(m.written).len()
+    s.tm = .None
+    s.tx_from = from
+    s.tx_at = end
+    tx_sync_selection(mut s)
+    run_action(mut s, cmd, mut cmds)
+    tx_adopt(mut s)
+    // the link's box has the keyboard until it is answered
+    if cmd == "fmt:link" || m.written == "" { return true }
+    let best: Option<TmSpan> = .None
+    for f in tm_spans(tx_now(s)) {
+        if f.expr != m.written.trim() { continue }
+        let near = if f.from >= from { f.from - from } else { from - f.from }
+        let closer = if best is .Some(b) { near < (if b.from >= from { b.from - from } else { from - b.from }) } else { true }
+        if closer { best = .Some(TmSpan { from: f.from, to: f.to, expr: f.expr.clone() }) }
+    }
+    if best is .Some(f) {
+        s.tx_at = f.from
+        s.tx_from = f.from
+        tm_set(mut s, tm_begin(f.expr, f.from, false))
+        tx_sync_selection(mut s)
+    }
+    true
+}
