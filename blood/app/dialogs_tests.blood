@@ -156,3 +156,23 @@ test "Esc on the changed-on-disk question leaves the file alone" {
         assert run.s.conflict == ""
     }
 }
+
+test "stored settings reach new documents and drawn lines" {
+    provide { std.sys.Host } {
+    let s = State.new()
+    s.private_run = true
+    s.dlg.prefs = "{\"paper\":\"Letter\",\"view\":\"canvas\",\"decimals\":2,\"flatUnits\":false}"
+    let .Some(d) = dlg_blank(s) else { assert false; return }
+    s.show_document(d.clone(), "")
+    assert dlg_doc(s, "page.paper").encode() == "\"Letter\""
+    assert dlg_doc(s, "settings.display.decimals").encode() == "2"
+    assert s.canvas
+    s.show_document(empty_document(), "")
+    s.insert(quire.doc.Region { id: "a", kind: "math", json: json_of("{\"id\":\"a\",\"kind\":\"math\",\"expr\":\"v := 80 km/h\"}") }, 40.0, 40.0)
+    s.refresh()
+    assert !names_of(s.items[0]).flat_units
+    s.dlg.prefs = ""
+    s.refresh()
+    assert names_of(s.items[0]).flat_units
+    }
+}

@@ -39,6 +39,11 @@ pub struct Item {
     h: f64 = 0.0
     /// What the page view sets under it (a figure's caption), for pagination.
     below: f64 = 0.0
+    /// A table that may break between rows: what stands above its first one, and `keep`.
+    lead: f64 = 0.0
+    keep: bool = false
+    /// The pieces of a table split across sheets, top to bottom; empty when it is whole.
+    parts: Vec<TablePart> = []
     source: str = ""
     note: str = ""
     shown: str = ""
@@ -93,6 +98,11 @@ pub struct State {
     armed: str = ""
     /// A headless picture: the recent files are neither read nor written.
     private_run: bool = false
+    /// An external link waiting for the window to open it, and the request made for it.
+    open_link: str = ""
+    link_id: u64 = 0
+    /// The window has the keyboard.
+    focused: bool = false
     /// Use the system's file dialogs (never in a scripted or picture run).
     portal_on: bool = false
     /// The dialog wanted or open: its command id, and the service's id once asked.
@@ -147,6 +157,8 @@ pub struct State {
     /// The characters selected in the line of text being typed, as (line, from byte, to byte);
     /// the text editor keeps it.
     text_sel: Option<(u64, u64, u64)> = .None
+    /// The canvas view's page breaks are hidden (View, Page Guides).
+    no_guides: bool = false
     group: Vec<str> = []
     group_origin: Vec<(str, f64, f64)> = []
     band: Option<(f64, f64, f64, f64)> = .None
@@ -185,7 +197,7 @@ pub struct State {
 }
 
 pub fn empty_document() -> quire.doc.Document {
-    quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Untitled\"},\"settings\":{\"display\":{\"decimals\":4,\"resultUnits\":\"working\"}},\"page\":{\"paper\":\"A4\",\"view\":\"pages\"}}"), regions: [] }
+    quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Untitled\"},\"settings\":{\"display\":{\"decimals\":4,\"resultUnits\":\"working\"}},\"styles\":{\"typography\":2},\"page\":{\"paper\":\"A4\",\"view\":\"pages\",\"footer\":{\"right\":\"{page} / {pages}\"}}}"), regions: [] }
 }
 
 pub fn bundle_of(d: quire.doc.Document) -> quire.doc.Bundle {
@@ -862,8 +874,12 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
             }
         }
         it.w = if total > 0.0 { total + 1.0 } else { room }
-        it.h = 23.0 * it.rows.len().to_f64() + 1.0
-        if r.json.get_view("caption") is .Some(_) { it.h += 23.6 }
+        it.h = TABLE_ROW * it.rows.len().to_f64() + 1.0
+        if r.json.get_view("caption") is .Some(_) {
+            it.h += 23.6
+            it.lead = 23.6
+        }
+        if r.json.get_view("keep") is .Some(k) { it.keep = k.as_bool() ?? false }
     } else if r.kind == "plot2d" || r.kind == "plot3d" || r.kind == "image" {
         if r.json.get_view("series") is .Some(series) {
             for k in 0..series.len() {
@@ -901,17 +917,51 @@ fn reading_order(a: Item, b: Item) -> Ordering {
     else { .Equal }
 }
 
-/// Places items on sheets. One that would lie over an earlier one is pushed below it, and one that
-/// would cross a break starts on the next sheet, with all after it.
+/// A table row's height on the page.
+const TABLE_ROW: f64 = 23.0
+
+/// Rows `from..to` of a split table, drawn with their top at `page_y`.
+@derive(Copy)
+pub struct TablePart { page_y: f64, from: u64, to: u64 }
+
+/// Places items on sheets, as `quire.pdf.paginate` and the original's `computeLayout` do. One
+/// that would cross a sheet's end starts on the next with all after it, a heading goes with what
+/// follows it, and a table taller than half a sheet is split between rows, its heading row
+/// repeated. Returns the number of sheets.
 fn paginate(mut items: Vec<Item>, g: PageGeom, breaks: bool) -> u64 {
     let room = std.f64.max(g.h - g.top - g.bottom, 100.0)
+    let stride = g.h + SHEET_GAP
     let flow: Vec<f64> = []
-    let shift = 0.0
+    let shift: f64 = 0.0
     let pages: u64 = 1
     // after a page break everything starts on the next page at the earliest
     let break_to: u64 = 0
+    // the last split table's band, and the shift in force beside each of its parts
+    let span_lo: f64 = 0.0
+    let span_hi: f64 = -1.0
+    let span_from: Vec<f64> = []
+    let span_shift: Vec<f64> = []
     for i in 0..items.len() {
-        let y = items[i].y + shift
+        items[i].parts.clear()
+        let base = items[i].y
+        let h = items[i].h + items[i].below
+        if base >= span_lo && base < span_hi {
+            // beside a split table: with the part it is beside
+            let at: u64 = 0
+            while at + 1 < span_from.len() && span_from[at + 1] <= base - span_lo { at += 1 }
+            let y = base + span_shift[at]
+            let page = (y / room).to_u64()
+            let inside = y - page.to_f64() * room
+            if inside > 0.0 && inside + h > room && h <= room {
+                page += 1
+                inside = 0.0
+            }
+            flow.push(page.to_f64() * room + inside)
+            items[i].page_y = page.to_f64() * stride + g.top + inside
+            if page + 1 > pages { pages = page + 1 }
+            continue
+        }
+        let y = base + shift
         let page = (y / room).to_u64()
         if page < break_to {
             shift += break_to.to_f64() * room - y
@@ -920,8 +970,12 @@ fn paginate(mut items: Vec<Item>, g: PageGeom, breaks: bool) -> u64 {
         }
         let inside = y - page.to_f64() * room
         let brk = breaks && items[i].kind == "pagebreak"
-        let h = items[i].h + items[i].below
-        if !brk && inside > 0.0 && inside + h > room && h <= room {
+        let rows = items[i].rows.len()
+        let first: u64 = if items[i].head_row { 2 } else { 1 }
+        let splits = items[i].kind == "table" && !items[i].keep && rows > first && h > room * 0.5
+        let lead = items[i].lead
+        let need = if splits { lead + TABLE_ROW * first.to_f64() } else { h }
+        if !brk && inside > 0.0 && inside + h > room && (if splits { need > room - inside } else { h <= room }) {
             shift += room - inside
             y += room - inside
             page += 1
@@ -929,22 +983,57 @@ fn paginate(mut items: Vec<Item>, g: PageGeom, breaks: bool) -> u64 {
         }
         // a heading is kept with what follows: it moves to the top of this page too
         if !brk && i > 0 && page > 0 && is_heading(items[i - 1]) && (flow[i - 1] / room).to_u64() == page - 1 && flow[i - 1] > (page - 1).to_f64() * room {
-            let gap = items[i].y - items[i - 1].y
-            if gap >= 0.0 && gap + h <= room {
+            let gap = base - items[i - 1].y
+            if gap >= 0.0 && gap + need <= room {
                 shift = page.to_f64() * room - items[i - 1].y
                 flow[i - 1] = page.to_f64() * room
-                items[i - 1].page_y = page.to_f64() * (g.h + SHEET_GAP) + g.top
-                y = items[i].y + shift
+                items[i - 1].page_y = page.to_f64() * stride + g.top
+                y = base + shift
                 inside = y - page.to_f64() * room
             }
         }
         flow.push(y)
-        items[i].page_y = page.to_f64() * (g.h + SHEET_GAP) + g.top + inside
+        items[i].page_y = page.to_f64() * stride + g.top + inside
         if brk {
             break_to = page + 1
-            shift = std.f64.max(shift, break_to.to_f64() * room - (items[i].y + items[i].h))
+            shift = std.f64.max(shift, break_to.to_f64() * room - (base + items[i].h))
         }
         let last = ((y + h) / room).to_u64() + 1
+        if splits && inside + h > room {
+            let head = if items[i].head_row { TABLE_ROW } else { 0.0 }
+            span_lo = base
+            span_hi = base + h
+            span_from.clear()
+            span_shift.clear()
+            span_from.push(0.0)
+            span_shift.push(shift)
+            let row: u64 = 0
+            let done: f64 = 0.0
+            let sheet = page
+            let top = inside
+            let left = room - inside
+            while done + left < h && items[i].parts.len() < 1000 {
+                let to: u64 = 0
+                for k in std.num.max<u64>(first, row + 1)..rows {
+                    if to == 0 || lead + TABLE_ROW * k.to_f64() - done <= left { to = k }
+                    if lead + TABLE_ROW * k.to_f64() - done > left { break }
+                }
+                if to == 0 { break }
+                items[i].parts.push(TablePart { page_y: sheet.to_f64() * stride + g.top + top, from: row, to })
+                row = to
+                done = lead + TABLE_ROW * to.to_f64()
+                sheet += 1
+                top = 0.0
+                left = room - head
+                shift = sheet.to_f64() * room + head - (base + done)
+                span_from.push(done)
+                span_shift.push(shift)
+            }
+            if !items[i].parts.is_empty() {
+                items[i].parts.push(TablePart { page_y: sheet.to_f64() * stride + g.top + top, from: row, to: rows })
+                last = sheet + 1
+            }
+        }
         if last > pages { pages = last }
     }
     pages
