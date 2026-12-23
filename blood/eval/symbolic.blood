@@ -1,5 +1,299 @@
-/// Symbolic math (`→`). FROZEN signature.
+/// Symbolic math (`→`). Names stay symbols and the document's functions are expanded into
+/// their bodies; on top of simplification it knows `diff`, `int`, `expand`, `factor`,
+/// `simplify`, `solve`, `series` (`taylor`), `lim` and `subs`.
 namespace quire.eval.symbolic
 
+/// Parameters bound while a function body is expanded, and how deep the walk is.
+struct Ctx {
+    bound: Map<str, Sx> = Map.new()
+    depth: u64 = 0
+    nesting: u64 = 0
+}
+
 /// `e` worked out symbolically, in linear syntax. User functions are inlined from `env`.
-pub fn evaluate(_env: quire.eval.Env, _e: quire.ast.Expr) -> str fails { quire.eval.EvalError } { fail quire.eval.EvalError { message: "symbolic math is not ported yet" } }
+pub fn evaluate(env: quire.eval.Env, e: quire.ast.Expr) -> str fails { quire.eval.EvalError } {
+    let w = fresh_work()
+    let r = try evaluate_within(env, e, mut w)
+    if exhausted(w) { fail oops(TOO_MUCH_WORK) }
+    r?
+}
+
+priv fn is_series(name: str) -> bool { name == "series" || name == "taylor" }
+
+priv fn evaluate_within(env: quire.eval.Env, e: quire.ast.Expr, mut w: Work) -> str fails { quire.eval.EvalError } {
+    let cx = Ctx {}
+    // a series reads from the lowest power up, so it is written out term by term
+    if e is .Call { name, args } && is_series(name) && args.len() == 4 {
+        let raw = series_call(env, name, args, mut cx, mut w)?
+        let terms: Vec<Sx> = []
+        for t in raw { terms.push(tidy(t, mut w)) }
+        let deepest: u64 = 0
+        for t in terms { deepest = umax(deepest, shown_depth(t)) }
+        if exhausted(w) || terms.len() + deepest > MAX_SHOWN_DEPTH { fail oops(TOO_MUCH_WORK) }
+        let out = sum_expr(terms, mut w)
+        return quire.ast.print(out)
+    }
+    let s = from_expr(env, e, mut cx, mut w)?
+    check_depth(s)?
+    // expand() and factor() ask for a form; anything else is simplified and shown
+    // factored where it can be
+    let shown = if e is .Call { name, .. } && (name == "expand" || name == "factor") {
+        s.clone()
+    } else {
+        let simple = simplify(s, mut w)
+        tidy(simple, mut w)
+    }
+    // what ran out of work collapsed to 0: the result must not be shown
+    if exhausted(w) || shown_depth(shown) > MAX_SHOWN_DEPTH { fail oops(TOO_MUCH_WORK) }
+    let out = to_expr(shown, mut w)
+    quire.ast.print(out)
+}
+
+/// An expression as the user would type it, for messages.
+priv fn show(e: Sx, mut w: Work) -> str {
+    let t = tidy(e, mut w)
+    if shown_depth(t) > MAX_SHOWN_DEPTH { return "this expression" }
+    let out = to_expr(t, mut w)
+    quire.ast.print(out)
+}
+
+priv fn parse_num(text: str) -> Sx {
+    let i: Option<i64> = try std.num.parse_i64(text)
+    if i is .Some(v) { return int_s(v) }
+    let f = std.num.parse_f64(text) ?? std.f64.NAN
+    Sx.N(Num.Float(f))
+}
+
+priv fn var_name(e: quire.ast.Expr, what: str) -> str fails { quire.eval.EvalError } {
+    match e {
+        .Ident(v) => v.clone(),
+        _ => fail oops("$what should be a name, like x"),
+    }
+}
+
+priv fn from_expr(env: quire.eval.Env, e: quire.ast.Expr, mut cx: Ctx, mut w: Work) -> Sx fails { quire.eval.EvalError } {
+    // the document's functions expand into each other, so this can go deeper than the
+    // expression as parsed
+    if cx.nesting >= MAX_NESTING { fail oops(TOO_DEEP) }
+    cx.nesting += 1
+    let r = try build(env, e, mut cx, mut w)
+    cx.nesting -= 1
+    r?
+}
+
+priv fn op_text(op: quire.ast.BinaryOp) -> str {
+    match op {
+        .Or => "or",
+        .And => "and",
+        .PlusMinus => "±",
+        .Mod => "%",
+        _ => "?",
+    }
+}
+
+priv fn build(env: quire.eval.Env, e: quire.ast.Expr, mut cx: Ctx, mut w: Work) -> Sx fails { quire.eval.EvalError } {
+    match e {
+        .Num(t) => parse_num(t),
+        .Ident(name) => {
+            if cx.bound.get_cloned(name) is .Some(v) { return v.clone() }
+            if name == "pi" { return sym("π") }
+            // ASCII for ∞, as the numeric side reads it; a bound name of that spelling wins
+            if name == "inf" || name == "infinity" { return sym("∞") }
+            sym(name)
+        },
+        .Unit(u) => Sx.Unit(u.clone()),
+        // `#G` stays the constant whatever is bound to G; π and e are the symbols they always are
+        .Const(c) => if c == "π" || c == "pi" { sym("π") } else if c == "e" { sym("e") } else { sym("#$c") },
+        .Paren(x) => from_expr(env, x, mut cx, mut w)?,
+        .Unary { op, x } => match op {
+            .Neg => {
+                let v = from_expr(env, x, mut cx, mut w)?
+                neg(move v, mut w)
+            },
+            .Pos => from_expr(env, x, mut cx, mut w)?,
+            _ => fail oops("→ does not handle this operator"),
+        },
+        .Binary { op, a, b } => {
+            let l = from_expr(env, a, mut cx, mut w)?
+            let r = from_expr(env, b, mut cx, mut w)?
+            match op {
+                .Add => add2(move l, move r, mut w),
+                .Sub => {
+                    let m = neg(move r, mut w)
+                    add2(move l, move m, mut w)
+                },
+                .Mul => mul2(move l, move r, mut w),
+                .Juxt => mul2(move l, move r, mut w),
+                .Div => {
+                    let simple = simplify(r, mut w)
+                    if is_zero(simple, mut w) { fail oops("division by zero") }
+                    div(move l, move r, mut w)
+                },
+                .Pow => {
+                    if is_zero(l, mut w) && r is .N(k) && num_f(k) < 0.0 { fail oops("division by zero") }
+                    pow(move l, move r, mut w)
+                },
+                _ => {
+                    let text = op_text(op)
+                    fail oops("→ does not handle the operator $text")
+                },
+            }
+        },
+        .Call { name, args } => call(env, name, args, mut cx, mut w)?,
+        .Compare { .. } => fail oops("→ works on expressions; to solve an equation write solve(a == b, x)"),
+        .Matrix(_) => fail oops("→ works on single expressions, not matrices or ranges"),
+        .Index { .. } => fail oops("→ works on single expressions, not matrices or ranges"),
+        .Range { .. } => fail oops("→ works on single expressions, not matrices or ranges"),
+        .Str(_) => fail oops("→ works on math, not text"),
+        .Factorial(_) => fail oops("→ does not handle this operator"),
+        .Placeholder => fail oops("fill in the empty slot (?) first"),
+        .Define { .. } => fail oops("→ shows the right-hand side of a definition"),
+    }
+}
+
+/// `a == b` as `a - b` (to be zero); a plain expression is taken as `… == 0`.
+priv fn equation(env: quire.eval.Env, e: quire.ast.Expr, mut cx: Ctx, mut w: Work) -> Sx fails { quire.eval.EvalError } {
+    match e {
+        .Compare { first, rest } => {
+            if rest.len() != 1 || !(rest[0].op is .Eq) { fail oops("solve needs an equation with ==, like solve(a*x == b, x)") }
+            let l = from_expr(env, first, mut cx, mut w)?
+            let r = from_expr(env, rest[0].x, mut cx, mut w)?
+            let m = neg(move r, mut w)
+            add2(move l, move m, mut w)
+        },
+        _ => from_expr(env, e, mut cx, mut w)?,
+    }
+}
+
+/// `series(f, x, x0, n)`: the Taylor polynomial's terms, lowest power first.
+priv fn series_call(env: quire.eval.Env, name: str, args: Vec<quire.ast.Expr>, mut cx: Ctx, mut w: Work) -> Vec<Sx> fails { quire.eval.EvalError } {
+    let x = var_name(args[1], "the variable of $name")?
+    let order = whole_number(args[3])
+    let .Some(n) = order else { fail oops("$name's order should be a whole number up to 20") }
+    if n > 20 { fail oops("$name's order should be a whole number up to 20") }
+    let f = from_expr(env, args[0], mut cx, mut w)?
+    let x0 = from_expr(env, args[2], mut cx, mut w)?
+    series(f, x, x0, n, mut w)?
+}
+
+priv fn whole_number(e: quire.ast.Expr) -> Option<u64> {
+    match e {
+        .Num(t) => {
+            let r: Option<u64> = try std.num.parse_u64(t)
+            r
+        },
+        _ => .None,
+    }
+}
+
+priv fn all_from(env: quire.eval.Env, args: Vec<quire.ast.Expr>, mut cx: Ctx, mut w: Work) -> Vec<Sx> fails { quire.eval.EvalError } {
+    let out: Vec<Sx> = []
+    for a in args { out.push(from_expr(env, a, mut cx, mut w)?) }
+    out
+}
+
+priv fn call(env: quire.eval.Env, name: str, args: Vec<quire.ast.Expr>, mut cx: Ctx, mut w: Work) -> Sx fails { quire.eval.EvalError } {
+    let n = args.len()
+    if name == "diff" && (n == 2 || n == 3) {
+        let x = var_name(args[1], "the variable of diff")?
+        let times: u64 = 1
+        if n == 3 {
+            let .Some(k) = whole_number(args[2]) else { fail oops("diff's order should be a whole number") }
+            times = k
+        }
+        let f = from_expr(env, args[0], mut cx, mut w)?
+        for _ in 0..times {
+            if exhausted(w) { break }
+            f = diff(f, x, mut w)
+        }
+        return f
+    }
+    if name == "int" && n == 2 {
+        let x = var_name(args[1], "the variable of int")?
+        let f = from_expr(env, args[0], mut cx, mut w)?
+        return integrate(f, x, mut w)?
+    }
+    if name == "int" && n == 4 {
+        let x = var_name(args[1], "the variable of int")?
+        let f = from_expr(env, args[0], mut cx, mut w)?
+        let a = from_expr(env, args[2], mut cx, mut w)?
+        let b = from_expr(env, args[3], mut cx, mut w)?
+        return definite(f, x, a, b, mut w)?
+    }
+    if name == "expand" && n == 1 {
+        let f = from_expr(env, args[0], mut cx, mut w)?
+        return expand(f, mut w)
+    }
+    if name == "simplify" && n == 1 {
+        let f = from_expr(env, args[0], mut cx, mut w)?
+        return simplify(f, mut w)
+    }
+    if name == "factor" && n == 1 {
+        let f = from_expr(env, args[0], mut cx, mut w)?
+        return factor(f, mut w)
+    }
+    if (name == "subs" || name == "substitute") && n == 3 {
+        let x = var_name(args[1], "the second argument of $name")?
+        let f = from_expr(env, args[0], mut cx, mut w)?
+        let v = from_expr(env, args[2], mut cx, mut w)?
+        return subs(f, x, v, mut w)
+    }
+    if is_series(name) {
+        if n != 4 { fail oops("write $name(f, x, x0, n): f around x = x0, up to (x - x0)^n") }
+        let terms = series_call(env, name, args, mut cx, mut w)?
+        return add(move terms, mut w)
+    }
+    if (name == "lim" || name == "limit") && n == 3 {
+        let x = var_name(args[1], "the variable of lim")?
+        let f = from_expr(env, args[0], mut cx, mut w)?
+        let a = from_expr(env, args[2], mut cx, mut w)?
+        return limit(f, x, a, mut w)?
+    }
+    if name == "solve" && n == 2 {
+        if args[0] is .Matrix(eq_rows) {
+            let .Matrix(x_rows) = args[1] else { fail oops("list the unknowns too: solve([x + y == 3; x - y == 1], [x; y])") }
+            let eqs: Vec<Sx> = []
+            for row in eq_rows {
+                for q in row { eqs.push(equation(env, q, mut cx, mut w)?) }
+            }
+            let xs: Vec<str> = []
+            for row in x_rows {
+                for v in row { xs.push(var_name(v, "each unknown of solve")?) }
+            }
+            return solve_system(eqs, xs, mut w)?
+        }
+        let x = var_name(args[1], "the unknown of solve")?
+        let q = equation(env, args[0], mut cx, mut w)?
+        return solve(q, x, mut w)?
+    }
+    if name == "sqrt" && n == 1 {
+        let f = from_expr(env, args[0], mut cx, mut w)?
+        return pow(move f, rat_s(1, 2), mut w)
+    }
+    if name == "root" && n == 2 {
+        let k = from_expr(env, args[1], mut cx, mut w)?
+        let f = from_expr(env, args[0], mut cx, mut w)?
+        let inv = pow(move k, int_s(-1), mut w)
+        return pow(move f, move inv, mut w)
+    }
+    if name == "exp" && n == 1 && args[0] is .Num(t) && t == "1" { return sym("e") }
+    if cx.depth < 32 && env.get(quire.eval.func_key(name, n)) is .Some(.Func(def)) {
+        // the document's own function: its body, with the arguments put in
+        let values = all_from(env, args, mut cx, mut w)?
+        let bound: Map<str, Sx> = Map.new()
+        for i in 0..def.params.len() {
+            if i < values.len() { bound.insert(def.params[i].clone(), values[i].clone()) }
+        }
+        let saved = std.mem.replace(mut cx.bound, move bound)
+        cx.depth += 1
+        let out = try from_expr(env, def.body, mut cx, mut w)
+        cx.depth -= 1
+        cx.bound = move saved
+        // a body with the arguments put in is as deep as both together
+        let v = out?
+        check_depth(v)?
+        return v.clone()
+    }
+    let xs = all_from(env, args, mut cx, mut w)?
+    func(name, move xs, mut w)
+}

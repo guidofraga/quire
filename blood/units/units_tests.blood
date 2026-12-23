@@ -35,7 +35,6 @@ test "results that do not fit are none" {
         }
         i += 1
     }
-    let ok = Rational.int(1)
     assert Rational.checked_add(r(1, 1 << 30).unwrap_or(Rational {}), r(1, 1 << 30).unwrap_or(Rational {})) == r(1, 1 << 29)
 }
 
@@ -63,4 +62,20 @@ test "imperial" {
     assert close(factor_of("lbf"), 4.4482216152605)
     assert close(factor_of("psi"), 6894.757293168361)
     assert close(Registry.lookup(Registry.new(), "°F").unwrap_or(Unit { factor: 0.0, dim: Dim.none() }).offset, 255.37222222222223)
+}
+
+test "bare names leave out the quoted-only units" {
+    assert Registry.lookup_bare(Registry.new(), "kcal.IT").is_none()
+    assert Registry.lookup(Registry.new(), "kcal.IT").is_some()
+    assert Registry.lookup_bare(Registry.new(), "ft").is_some()
+    assert Registry.lookup_bare(Registry.new(), "kft").is_none()
+}
+
+test "named SI units and quantities" {
+    assert quantity_of(Dim.ints([1, 1, -2, 0, 0, 0, 0])) == .Some("force")
+    assert quantity_of(Dim.ints([1, 0, 0, 0, 0, 0, 0])) == .Some("length")
+    assert quantity_of(Dim.none()).is_none()
+    let names = named_si()
+    assert names.len() == 12
+    assert NamedSi.text(names[0]) == "N"
 }

@@ -1,0 +1,262 @@
+/// Substitution, derivatives, expansion and numeric values of symbolic expressions.
+namespace quire.eval.symbolic
+
+priv fn subs(e: Sx, x: str, v: Sx, mut w: Work) -> Sx {
+    match e {
+        .Sym(name) => if name == x { v.clone() } else { e.clone() },
+        .N(_) => e.clone(),
+        .Unit(_) => e.clone(),
+        .Add(ts) => add(subs_all(ts, x, v, mut w), mut w),
+        .Mul(fs) => mul(subs_all(fs, x, v, mut w), mut w),
+        .Pow(b, p) => {
+            let nb = subs(b, x, v, mut w)
+            let np = subs(p, x, v, mut w)
+            pow(move nb, move np, mut w)
+        },
+        .Fn(f, xs) => func(f, subs_all(xs, x, v, mut w), mut w),
+        .Vector(xs) => Sx.Vector(subs_all(xs, x, v, mut w)),
+    }
+}
+
+priv fn subs_all(ts: Vec<Sx>, x: str, v: Sx, mut w: Work) -> Vec<Sx> {
+    let out: Vec<Sx> = []
+    for t in ts { out.push(subs(t, x, v, mut w)) }
+    out
+}
+
+priv fn unworked_diff(e: Sx, x: str) -> Sx { Sx.Fn("diff", two_of(e.clone(), sym(x))) }
+
+priv fn diff(e: Sx, x: str, mut w: Work) -> Sx {
+    if !spend(mut w, 1) || !depends(e, x, mut w) { return zero() }
+    match e {
+        .Sym(_) => one(),
+        .Add(ts) => {
+            let out: Vec<Sx> = []
+            for t in ts { out.push(diff(t, x, mut w)) }
+            add(move out, mut w)
+        },
+        .Mul(fs) => {
+            let out: Vec<Sx> = []
+            for i in 0..fs.len() {
+                if !depends(fs[i], x, mut w) { continue }
+                let factors: Vec<Sx> = []
+                for j in 0..fs.len() {
+                    if j == i { factors.push(diff(fs[j], x, mut w)) } else { factors.push(fs[j].clone()) }
+                }
+                out.push(mul(move factors, mut w))
+            }
+            add(move out, mut w)
+        },
+        .Pow(b, p) => {
+            if !depends(p, x, mut w) {
+                let lower_exp = add2(p.clone(), int_s(-1), mut w)
+                let powered = pow(b.clone(), move lower_exp, mut w)
+                let db = diff(b, x, mut w)
+                return mul3(p.clone(), move powered, move db, mut w)
+            }
+            // a^b = exp(b*ln(a))
+            let dp = diff(p, x, mut w)
+            let ln = fn1("ln", b.clone(), mut w)
+            let first = mul2(move dp, move ln, mut w)
+            let db = diff(b, x, mut w)
+            let inv = pow(b.clone(), int_s(-1), mut w)
+            let second = mul3(p.clone(), move db, move inv, mut w)
+            let inner = add2(move first, move second, mut w)
+            mul2(e.clone(), move inner, mut w)
+        },
+        .Fn(f, args) => {
+            if args.len() != 1 { return unworked_diff(e, x) }
+            let u = args[0].clone()
+            let du = diff(u, x, mut w)
+            let .Some(outer) = derivative_of(f, u, e, mut w) else { return unworked_diff(e, x) }
+            mul2(outer.clone(), move du, mut w)
+        },
+        _ => unworked_diff(e, x),
+    }
+}
+
+/// `f'(u)` for the functions in the table; `e` is `f(u)`.
+priv fn derivative_of(f: str, u: Sx, e: Sx, mut w: Work) -> Option<Sx> {
+    let out = if f == "sin" {
+        fn1("cos", u.clone(), mut w)
+    } else if f == "cos" {
+        let s = fn1("sin", u.clone(), mut w)
+        neg(move s, mut w)
+    } else if f == "tan" {
+        let c = fn1("cos", u.clone(), mut w)
+        pow(move c, int_s(-2), mut w)
+    } else if f == "exp" {
+        e.clone()
+    } else if f == "ln" {
+        pow(u.clone(), int_s(-1), mut w)
+    } else if f == "log" {
+        let ten = fn1("ln", int_s(10), mut w)
+        let both = mul2(u.clone(), move ten, mut w)
+        pow(move both, int_s(-1), mut w)
+    } else if f == "sinh" {
+        fn1("cosh", u.clone(), mut w)
+    } else if f == "cosh" {
+        fn1("sinh", u.clone(), mut w)
+    } else if f == "tanh" {
+        let c = fn1("cosh", u.clone(), mut w)
+        pow(move c, int_s(-2), mut w)
+    } else if f == "asin" || f == "acos" {
+        let sq = pow(u.clone(), int_s(2), mut w)
+        let negated = neg(move sq, mut w)
+        let inside = add2(one(), move negated, mut w)
+        let r = pow(move inside, rat_s(-1, 2), mut w)
+        if f == "asin" { r } else { neg(move r, mut w) }
+    } else if f == "atan" {
+        let sq = pow(u.clone(), int_s(2), mut w)
+        let inside = add2(one(), move sq, mut w)
+        pow(move inside, int_s(-1), mut w)
+    } else if f == "abs" {
+        fn1("sign", u.clone(), mut w)
+    } else {
+        return .None
+    }
+    .Some(move out)
+}
+
+/// Products of sums multiplied out, whole powers of sums expanded.
+priv fn expand(e: Sx, mut w: Work) -> Sx {
+    match e {
+        .Add(ts) => add(expand_all(ts, mut w), mut w),
+        .Mul(fs) => {
+            let acc = one()
+            for f in fs {
+                let ex = expand(f, mut w)
+                acc = distribute(acc, ex, mut w)
+            }
+            acc
+        },
+        .Pow(b, p) => {
+            let base = expand(b, mut w)
+            if p is .N(x) && x is .Rat(k, 1) && k >= 2 && k <= 12 && base is .Add(_) {
+                let acc = one()
+                for _ in 0..k.to_u64() { acc = distribute(acc, base, mut w) }
+                return acc
+            }
+            pow(move base, p.clone(), mut w)
+        },
+        .Fn(f, xs) => func(f, expand_all(xs, mut w), mut w),
+        _ => e.clone(),
+    }
+}
+
+priv fn expand_all(ts: Vec<Sx>, mut w: Work) -> Vec<Sx> {
+    let out: Vec<Sx> = []
+    for t in ts { out.push(expand(t, mut w)) }
+    out
+}
+
+priv fn terms_of(e: Sx) -> Vec<Sx> {
+    match e {
+        .Add(ts) => ts.clone(),
+        _ => one_of(e.clone()),
+    }
+}
+
+priv fn factors_of(e: Sx) -> Vec<Sx> {
+    match e {
+        .Mul(fs) => fs.clone(),
+        _ => one_of(e.clone()),
+    }
+}
+
+priv fn distribute(a: Sx, b: Sx, mut w: Work) -> Sx {
+    let out: Vec<Sx> = []
+    let xs = terms_of(a)
+    let ys = terms_of(b)
+    for x in xs {
+        for y in ys { out.push(mul2(x.clone(), y.clone(), mut w)) }
+    }
+    add(move out, mut w)
+}
+
+/// The value of `e` as a float, given values for its names (units count as 1).
+priv fn approx(e: Sx, value: str -> Option<f64>) -> Option<f64> {
+    let .Some(v) = approx_raw(e, value) else { return .None }
+    if std.f64.is_nan(v) { .None } else { .Some(v) }
+}
+
+priv fn approx_raw(e: Sx, value: str -> Option<f64>) -> Option<f64> {
+    match e {
+        .N(x) => .Some(num_f(x)),
+        .Sym(s) => if s == "π" {
+            .Some(std.f64.PI)
+        } else if s == "e" {
+            .Some(std.f64.E)
+        } else if s == "∞" {
+            .Some(std.f64.INFINITY)
+        } else {
+            value(s)
+        },
+        .Unit(_) => .Some(1.0),
+        .Add(ts) => {
+            let out: f64 = 0.0
+            for t in ts {
+                let .Some(v) = approx(t, value) else { return .None }
+                out += v
+            }
+            .Some(out)
+        },
+        .Mul(fs) => {
+            let out: f64 = 1.0
+            for f in fs {
+                let .Some(v) = approx(f, value) else { return .None }
+                out *= v
+            }
+            .Some(out)
+        },
+        .Pow(b, p) => {
+            let .Some(bv) = approx(b, value) else { return .None }
+            let .Some(pv) = approx(p, value) else { return .None }
+            .Some(std.f64.pow(bv, pv))
+        },
+        .Fn(f, xs) => {
+            if xs.len() != 1 { return .None }
+            let .Some(a) = approx(xs[0], value) else { return .None }
+            apply_fn(f, a)
+        },
+        .Vector(_) => .None,
+    }
+}
+
+priv fn apply_fn(f: str, a: f64) -> Option<f64> {
+    let v = if f == "sin" {
+        std.f64.sin(a)
+    } else if f == "cos" {
+        std.f64.cos(a)
+    } else if f == "tan" {
+        std.f64.tan(a)
+    } else if f == "asin" {
+        std.f64.asin(a)
+    } else if f == "acos" {
+        std.f64.acos(a)
+    } else if f == "atan" {
+        std.f64.atan(a)
+    } else if f == "sinh" {
+        std.f64.sinh(a)
+    } else if f == "cosh" {
+        std.f64.cosh(a)
+    } else if f == "tanh" {
+        std.f64.tanh(a)
+    } else if f == "asinh" {
+        let h = std.f64.ln(std.f64.abs(a) + std.f64.sqrt(a * a + 1.0))
+        std.f64.copysign(h, a)
+    } else if f == "exp" {
+        std.f64.exp(a)
+    } else if f == "ln" {
+        std.f64.ln(a)
+    } else if f == "log" {
+        std.f64.log10(a)
+    } else if f == "abs" {
+        std.f64.abs(a)
+    } else if f == "sign" {
+        std.f64.signum(a)
+    } else {
+        return .None
+    }
+    .Some(v)
+}
