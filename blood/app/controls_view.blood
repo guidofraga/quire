@@ -103,31 +103,65 @@ fn cv_lines(s: State, id: str, key: str) -> Vec<str> {
     out
 }
 
+/// One line of a solve block, with its badge when the constraint was checked.
+fn cv_line(s: State, mut v: ui.View<Msg>, key: str, source: str, holds: Option<bool>, item: Item) {
+    let size = px(s, MATH_SIZE.to_f64())
+    v.row(key, ui.Box { w: .Hug, min_h: px(s, 17.0), gap: px(s, 14.0), align: .Center }) { mut v =>
+        cv_math(s, mut v, "m", source, size, page_ink(), item)
+        if holds is .Some(ok) {
+            let pill = v.style(ui.Style { bg: .Some(if ok { rgb(0xe3f4e8) } else { rgb(0xfbe9e9) }), radius: px(s, 7.0) })
+            v.col("badge", ui.Box { w: .Fixed(px(s, 18.0)), h: .Fixed(px(s, 14.0)), style: pill, align: .Center, justify: .Center }) { mut v =>
+                text_in(mut v, "t", if ok { "✓" } else { "✗" }, px(s, 10.0), 2, if ok { ok_ink() } else { error_ink() })
+            }
+        }
+    }
+}
+
+/// The width a line takes, to stretch the rule above `find` across the block.
+fn cv_width(source: str, size: f32, item: Item) -> f32 {
+    if quire.ast.parse_lenient(source) is .Some(e) { quire.app.math_view.measure_named(e, size, names_of(item)).0 } else { 0.0 }
+}
+
+fn cv_dashes(s: State, mut v: ui.View<Msg>, width: f32) {
+    let box = ui.Size { w: width, h: 1.0 }
+    let dash = px(s, 3.0)
+    v.canvas_static("rule", box) { c =>
+        let pen = ui.canvas.StrokeStyle { ink: rgb(0xd3d7de), width: 1.0 }
+        let x: f32 = 0.0
+        while x < box.w {
+            c.line(ui.canvas.Pt.new(x, 0.5), ui.canvas.Pt.new(std.f32.min(x + dash, box.w), 0.5), pen)
+            x += dash * 2.0
+        }
+    }
+}
+
 pub fn solve_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let size = px(s, MATH_SIZE.to_f64())
     let guesses = cv_lines(s, item.id, "guesses")
     let given = cv_lines(s, item.id, "given")
     let find = cv_member(s, item.id, "find")
+    let width = cv_width(find, size, item)
+    if item.result is .Some(e) { width += quire.app.math_view.measure_named(e, size, names_of(item)).0 + px(s, 26.0) }
+    for line in given { width = std.f32.max(width, cv_width(line, size, item) + px(s, 32.0)) }
+    width = std.f32.max(width, px(s, 152.0))
     // the left bar is the frame showing through beside the body
     let bar = v.style(ui.Style { bg: .Some(rgb(0x7f9cc9)), radius: px(s, 4.0) })
     v.col("solve", ui.Box { w: .Hug, style: bar, pad: cv_inset(px(s, 3.0), 0.0, 0.0, 0.0) }) { mut v =>
         let body = v.style(ui.Style { bg: .Some(rgb(0xfafbfd)), border: .Some(rgb(0xc5cad3)), border_w: 1.0 })
-        v.col("body", ui.Box { w: .Hug, min_w: px(s, 180.0), gap: px(s, 3.0), style: body, pad: cv_inset(px(s, 13.0), px(s, 7.0), px(s, 15.0), px(s, 9.0)) }) { mut v =>
+        v.col("body", ui.Box { w: .Hug, gap: px(s, 3.0), style: body, pad: cv_inset(px(s, 12.0), px(s, 7.0), px(s, 15.0), px(s, 9.0)) }) { mut v =>
             for i in 0..guesses.len() {
-                v.col_ix(i, ui.Box { w: .Hug, min_h: px(s, 19.6) }) { mut v => cv_math(s, mut v, "g", guesses[i], size, page_ink(), item) }
+                v.col_ix(i, ui.Box { w: .Hug }) { mut v => cv_line(s, mut v, "g", guesses[i], .None, item) }
             }
-            v.col("word", ui.Box { w: .Hug, pad: cv_inset(0.0, px(s, 3.0), 0.0, px(s, 1.0)) }) { mut v =>
+            v.col("word", ui.Box { w: .Hug, h: .Fixed(px(s, 21.0)), pad: cv_inset(0.0, px(s, 3.0), 0.0, 0.0) }) { mut v =>
                 text_in(mut v, "t", "Given", px(s, 12.0), 2, rgb(0x1f2937))
             }
-            v.col("given", ui.Box { w: .Hug, gap: px(s, 3.0) }) { mut v =>
-                for i in 0..given.len() {
-                    v.col_ix(i, ui.Box { w: .Hug, min_h: px(s, 19.6) }) { mut v => cv_math(s, mut v, "c", given[i], size, page_ink(), item) }
-                }
+            for i in 0..given.len() {
+                let holds: Option<bool> = if i < item.cells.len() && item.cells[i].len() > 0 { item.cells[i][0].verdict } else { .None }
+                v.col_ix(100 + i, ui.Box { w: .Hug }) { mut v => cv_line(s, mut v, "c", given[i], holds, item) }
             }
-            let rule = v.style(ui.Style { bg: .Some(rgb(0xd3d7de)) })
             v.col("find", ui.Box { w: .Hug, pad: cv_inset(0.0, px(s, 4.0), 0.0, 0.0) }) { mut v =>
-                v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule })
-                v.row("line", ui.Box { w: .Hug, gap: px(s, 6.0), align: .Center, pad: cv_inset(0.0, px(s, 5.0), 0.0, 0.0) }) { mut v =>
+                cv_dashes(s, mut v, width)
+                v.row("line", ui.Box { w: .Hug, gap: px(s, 8.0), align: .Center, pad: cv_inset(0.0, px(s, 5.0), 0.0, 0.0) }) { mut v =>
                     cv_math(s, mut v, "f", find, size, page_ink(), item)
                     if item.result is .Some(e) {
                         text_in(mut v, "eq", "=", size, quire.app.math_view.MATH_FACE, page_ink())
