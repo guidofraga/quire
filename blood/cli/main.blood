@@ -354,8 +354,8 @@ priv fn cmd_import(source: str, target: Option<str>) -> bool needs { std.sys.Fs,
         let document = quire.doc.Document.from_json(imported.document_json)?
         // the spreadsheets its importData reads come along, from the worksheet's folder
         let folder: str = if name.len() < source.len() { source[..source.len() - name.len() - 1].clone() } else { "." }
-        let carried = quire.service.spreadsheets.attach(document.json, if folder.is_empty() { "/" } else { folder })
-        document.json = carried.document.clone()
+        let carried = quire.service.spreadsheets.attach(document.to_value(), if folder.is_empty() { "/" } else { folder })
+        if carried.document.get_view("data") is .Some(data) { document.json = quire.doc.jsonx.with(document.json, "data", data.to_owned()) }
         for w in carried.warnings { attached.push(w.clone()) }
         quire.doc.single.make_dir(dest)?
         quire.doc.single.write_file("$dest/document.json", std.bytes.of_str(document.to_json()))?
