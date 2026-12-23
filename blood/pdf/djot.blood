@@ -37,13 +37,21 @@ priv fn inlines(c: TextCtx, xs: Vec<quire.doc.djot.Inline>, st: Style, mut out: 
                     words(c.fonts, bad, f, mut out)
                 }
             },
-            .Link { url, children, .. } => {
+            .Link { url, children, attrs, .. } => {
                 let link = st
                 if children.is_empty() && url.starts_with("#") {
                     let tail: str = url[1..].clone()
                     let id: str = tail.replace("ref:", "")
                     let from = out.len()
-                    words(c.fonts, link, c.labels.get(id) ?? "?", mut out)
+                    // `{.num}`, `{.page}` and `{.title}` say what of the target is read
+                    let key: str = id.clone()
+                    for k in attrs.classes {
+                        if k == "num" || k == "page" || k == "title" {
+                            key.push("#")
+                            key.push(k)
+                        }
+                    }
+                    words(c.fonts, link, c.labels.get(key) ?? "missing reference", mut out)
                     // a reference reads in the text's ink over a dotted line
                     for i in from..out.len() {
                         let at = 0.0
@@ -59,7 +67,12 @@ priv fn inlines(c: TextCtx, xs: Vec<quire.doc.djot.Inline>, st: Style, mut out: 
                 }
             },
             .Image { url, .. } => words(c.fonts, styled(st, "field"), "[image $url]", mut out),
-            .Span { attrs, children } => inlines(c, children, with_attrs(st, attrs), mut out),
+            .Span { attrs, children } => {
+                let s = with_attrs(st, attrs)
+                if has_class(attrs, "underline") { s.under = true }
+                if has_class(attrs, "strike") { s.strike = true }
+                inlines(c, children, s, mut out)
+            },
             .FootnoteRef(l) => words(c.fonts, styled(st, "sup"), l, mut out),
         }
     }
@@ -158,7 +171,7 @@ pub fn blocks(c: TextCtx, bs: Vec<quire.doc.djot.Block>, st: Style, x: f64, widt
                     let label: str = if list.items[k].task is .Some(done) { if done { "☒" } else { "☐" } } else if list.ordered {
                         let ord = ordinal(list.numbering, list.start + k)
                         if list.style == "()" { "($ord)" } else { "$ord${list.style}" }
-                    } else { "•" }
+                    } else if x > st.size * 1.5 { "◦" } else { "•" }
                     let indent = st.size * 1.7
                     let top = fl.y
                     blocks(c, list.items[k].blocks, st, x + indent, width - indent, align, "", false, mut fl)

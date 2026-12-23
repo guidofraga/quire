@@ -201,7 +201,7 @@ pub fn to_tex(e: quire.ast.Expr, units: Vec<str>) -> str {
         .Ident(n) => ident_tex(n, units),
         .Unit(n) => unit_tex(n),
         .Const(n) => ident_tex(n, units),
-        .Str(s) => "\\text{“${s.replace("{", "(").replace("}", ")").replace("\\", "/")}”}",
+        .Str(s) => "\\text{\"${s.replace("{", "(").replace("}", ")").replace("\\", "/")}\"}",
         .Placeholder => "\\square ",
         .Paren(inner) => fenced(to_tex(inner, units)),
         .Unary { op, x } => {
@@ -277,7 +277,7 @@ priv fn program(c: TextCtx, e: quire.ast.Expr, units: Vec<str>, size: f64, color
             for s in args { program(c, s, units, size, color, indent, mut lines) }
             return
         }
-        if name == "if" && args.len() >= 2 {
+        if name == "if" && args.len() >= 2 && (args.len() != 3 || is_program(e)) {
             lines.push(Line { indent, box: keyword(c, "if", .Some(expr_box(c, args[0], units, size, color)), size, color) })
             program(c, args[1], units, size, color, indent + size * 1.5, mut lines)
             if args.len() > 2 {
