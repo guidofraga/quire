@@ -1,0 +1,156 @@
+# Quire
+
+> Quire is a free, open-source calculation editor: live formulas with units, text, tables and plots on one page. This guide is for programs and AI assistants that write calculations for it: the plain text a document can be made from, the math syntax, the mistakes that are easy to make, and complete examples.
+
+Never work out a result yourself: write the formula and let Quire calculate it, with its units. A result that is needed in a sentence is quoted from the calculation (`{= M.Ed}`), not typed.
+
+## Ways to use it
+
+- Command line: `quire new calc.md -o calc.quire` makes a document from the text described below and lists what is wrong with it. `quire validate`, `quire eval --json`, `quire show`, `quire set` and `quire insert` check, read and change one. `quire calc "3 kN * 2 m" --in kN*m` works out one line.
+- MCP server: `quire mcp <folder>` gives an assistant the same as tools, limited to the documents in that folder.
+- The app opens the same `.quire` document, and what is changed there stays when single regions are changed later.
+
+After writing a document, read the list of problems and fix each one. An error says what is wrong and often gives the line to write instead.
+
+## The text of a document
+
+Markdown, with calculations in `math` blocks:
+
+- `#` headings, paragraphs and lists. The first `#` heading is the title. Bold is `**bold**`, italic is `_italic_`.
+- `{= M.Ed}` or `{= M.Ed in kN*m}` in a sentence shows a result from anywhere in the document. `` $`x^2` `` is a formula in a sentence.
+- A `math` block has one calculation per line.
+- A table is written as in Markdown and works as a spreadsheet: a cell `=B2*C2` is a formula, and the header is row 1. `{name=loads}` on the line above makes it a variable: `loads[4, 4]` is row 4, column 4. A line `^ Text` after it is its caption.
+- A `plot` block has one curve per line: `M(x) for x = 0 m..L // label`. `x: m` and `y: kN*m` set the axis units, and `caption: Text` the caption.
+- `\contents`, `\checks` or `\pagebreak`, alone on a line, puts a table of contents, a summary of the design checks or a page break there.
+- Settings may go first, between two `---` lines: `title`, `authors`, `company`, `lang` (`en`, `pt-BR`), `decimals`, `paper` (`A4`, `Letter`).
+
+## Math
+
+One line is one step. Names are defined above the lines that use them, as on paper.
+
+| Written | Meaning |
+|---|---|
+| `L := 6 m` | Defines a variable. The unit follows the number |
+| `M := q*L^2/8 =` | Defines it and shows the value |
+| `M =` | Shows the value |
+| `M = kN*m` | Shows it in that unit |
+| `f(x) := x^2 + 1` | Defines a function |
+| `M.Ed <= M.Rd` | A check: it passes or fails, and shows how much of the limit is used |
+| `L := 6 m // span` | A note beside the line |
+| `if(x > 0, a, b)` | One value or the other |
+| `sum(i^2, i, 1, 10)` | A sum |
+| `int(f(x), x, 0, 1)` | An integral |
+| `diff(f(x), x)` | A derivative, at the value of `x` |
+| `solve(x^2 - 2, x, 0, 5)` | The root with `x` between 0 and 5. `x^2 == 2` works as well |
+| `[1, 2; 3, 4]` | A matrix: `,` between columns, `;` between rows. `v[1]` is the first element |
+| `expand((x + 1)^2) ->` | The formula worked out in symbols |
+
+- A dot starts a subscript: `f.yd`, `W.pl.y`. Greek letters are written as they are: `γ.M0`, `σ`, `φ`.
+- Units are calculated with: `kN`, `MPa`, `mm^2`, `kN/m`, `°C`, `deg`, `kgf`, `L`, `h`. SI prefixes work. Adding a length to a force is an error.
+- `sqrt`, `abs`, `min`, `max`, `sin`, `cos`, `tan`, `atan2`, `exp`, `ln`, `log10`, `round`, `ceil`, `floor`, `transpose`, `det`, `inverse`, `lsolve` and many more: `quire functions` lists them all. Angles are in radians, or carry a unit: `sin(30 deg)`.
+- `π`, `e` and `g` (standard gravity) are constants until a variable takes the name.
+
+## Mistakes that are easy to make
+
+| Wrong | Right | Why |
+|---|---|---|
+| `x = 5` | `x := 5` | `=` shows a result, `:=` defines |
+| `2(a + b)` | `2*(a + b)` | A multiplication is written with `*` |
+| `a b` | `a*b` | The same between names |
+| `a_net := 2` | `a.net := 2` | A subscript is written with a dot. The other is only a name with a line in it |
+| `y := 3 * c.1` | `y := 3*b` | A name has to be defined above the line that uses it |
+| `a + 6 m` | `a*m + 6 m` | A number without a unit can't be added to a length |
+| `sin 30` | `sin(30 deg)` | A function has brackets, and an angle its unit |
+| `12,5 kN` | `12.5 kN` | Decimals are written with a point |
+| `√(a)` | `sqrt(a)` | The square root is a function |
+| `a && b` | `a and b` | Logic is written `and`, `or`, `not` |
+| `max[a, b]` | `max(a, b)` | Square brackets are only for matrices and their elements |
+
+A variable takes the place of a unit with its name: after `m := 5 kg`, `3 m` is 15 kg. Give the variable another name (`m.1`), or write the unit with an apostrophe: `3 'm`.
+
+## Examples
+
+An engineering check:
+
+````markdown
+---
+decimals: 2
+---
+# Simply supported beam
+
+The design moment is {= M.Ed in kN*m}, against a resistance of {= M.Rd in kN*m}.
+
+## Data
+
+```math
+L := 6 m              // span
+q := 12 kN/m          // design load
+f.y := 355 MPa        // S355
+W.pl := 628.4 cm^3    // IPE 300
+γ.M0 := 1.0
+```
+
+## Bending
+
+```math
+M(x) := q*x*(L - x)/2
+M.Ed := M(L/2) = kN*m
+M.Rd := W.pl*f.y/γ.M0 = kN*m
+M.Ed <= M.Rd
+```
+
+```plot
+M(x) for x = 0 m..L // bending moment
+y: kN*m
+caption: Bending moment along the span
+```
+````
+
+An exercise for a class, with its solution:
+
+````markdown
+# Free fall
+
+A stone is dropped from a bridge **20 m** above the water. How long does it fall, and how fast does it hit the water?
+
+## Solution
+
+With no air, the stone falls with the acceleration of gravity, `g`:
+
+```math
+h.0 := 20 m
+t := sqrt(2*h.0/g) = s
+v := g*t = m/s
+v = km/h
+```
+
+The height is $`g*t^2/2`, which gives the time. The stone falls for {= t in s} and hits the water at {= v in km/h}.
+````
+
+A table that calculates:
+
+````markdown
+# Materials
+
+{name=items}
+| Item | Quantity | Price | Total |
+|------|---------:|------:|------:|
+| Bricks | 1200 | 0.85 | =B2*C2 |
+| Bags of cement | 14 | 38.5 | =B3*C3 |
+| Total | | | =D2+D3 |
+
+^ Prices of the week
+
+```math
+total := items[4, 4]
+total*1.1 =     // with 10% for losses
+```
+````
+
+## More
+
+- [Documents from plain text](https://github.com/guidofraga/quire/blob/main/docs/10-plain-text.md): everything `quire new` reads
+- [Command line](https://github.com/guidofraga/quire/blob/main/docs/09-command-line.md): the commands, the MCP server and the JSON they answer with
+- [Math syntax](https://github.com/guidofraga/quire/blob/main/docs/08-math-syntax.md): the full definition, with every function
+- [File format](https://github.com/guidofraga/quire/blob/main/docs/02-file-format.md): what a `.quire` document holds
+- [Quire in the browser](https://guidofraga.github.io/quire/app/)

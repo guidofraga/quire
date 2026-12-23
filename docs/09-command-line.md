@@ -134,3 +134,36 @@ Each command saves the document, checks it and answers as `validate` does, with 
 ### `functions`
 
 What a line can use, so that a program doesn't have to guess names. `functions` has `name`, `call` (how it is written: `[ ]` marks what is optional and `…` more of the same), `summary`, `group` and `symbolic`, which is `true` for those that only work on a line shown with `→`. A function with two forms, such as `sum(v)` and `sum(e, i, a, b)`, is there twice. `constants` have `name`, `title` and `value` (∞ has a `si` of `null`), and `units` have `name`, `value` (one of it in SI base units), `offset` for a temperature scale, and `prefixes`, which is `true` when it also takes SI prefixes: `N` is listed, and `kN` works.
+
+## `quire mcp`: tools for an AI assistant
+
+`quire mcp <folder>` lets an AI assistant calculate with Quire and make, read and change the documents in a folder, through the [Model Context Protocol](https://modelcontextprotocol.io). The assistant's app starts it; most read a configuration like this one:
+
+```json
+{
+  "mcpServers": {
+    "quire": { "command": "quire", "args": ["mcp", "/home/me/calculations"] }
+  }
+}
+```
+
+Give the whole path of the `quire` program when it isn't on the `PATH`. More than one folder can be named. `--read-only` leaves out the tools that write, and with no folder at all only the calculator is there.
+
+| Tool | Does |
+|---|---|
+| `calculate` | Works out lines of math, with units |
+| `list_functions` | The functions, constants and units, or those that match a word |
+| `syntax_guide` | How to write for Quire, with examples: [the guide on the site](https://guidofraga.github.io/quire/llms.txt) |
+| `list_documents` | The `.quire` and `.quirez` documents in the folder |
+| `read_document` | As `quire show` |
+| `evaluate_document` | As `quire eval` |
+| `validate_document` | As `quire validate` |
+| `create_document` | As `quire new`; it replaces a document only when told to |
+| `edit_document` | As `quire set`, `insert` and `remove`, several changes at once |
+| `export_word` | As `quire export` |
+
+- **Only the folders named** are read or written. A path with `..`, or a link that leads out of them, is refused.
+- It runs on your computer and uses no network. What the assistant reads through it does go to the service the assistant runs on.
+- The answers are those of `--json`, as text.
+- It speaks revision 2026-07-28 of the protocol, and the earlier ones from 2024-11-05 on.
+- A document may be open in the app at the same time. The app notices that the file changed and offers to load it, or asks which one to keep when it has changes of its own.
