@@ -588,7 +588,9 @@ pub fn State.place_picture(mut s: State, src: str) {
     let size = "320,240"
     if s.staged.bytes(src) is .Some(bytes) {
         if decode_picture(bytes.view_of()) is .Some(map) {
-            let w = std.f64.min(map.w.to_f64(), 480.0)
+            // an SVG is drawn at twice the size it is shown
+            let own = if svg_size(bytes.view_of()) is .Some((sw, _)) { sw.to_f64() } else { map.w.to_f64() }
+            let w = std.f64.min(own, 480.0)
             size = "${w},${(w * map.h.to_f64() / map.w.to_f64()).round()}"
         }
     }
