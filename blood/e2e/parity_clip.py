@@ -47,6 +47,10 @@ def two_windows(s):
     s.key("c", ctrl=True)
     s.settle(1.0)
     old = s.win
+    # only the clipboard itself may carry the regions: drop the session file
+    session = os.path.join(s.env()["XDG_RUNTIME_DIR"], "quire-clip.json")
+    check(os.path.exists(session), "no session file at %s" % session)
+    os.remove(session)
     first, s.proc = s.proc, None
     try:
         s.start(two)
@@ -185,6 +189,36 @@ class Rich(Other):
         return page in given
 
 
+def picture_with_img_html(s, other, path):
+    """A browser's copy of a picture: image/png, an <img> in HTML and no text."""
+    other.own()
+    s._tap(s._code(ord("v"))[0], [s.d.keysym_to_keycode(drive.XK.XK_Control_L)])
+    page, png = other.d.intern_atom("text/html"), other.d.intern_atom("image/png")
+    deadline = time.time() + 4
+    while time.time() < deadline:
+        if not other.d.pending_events():
+            time.sleep(0.02)
+            continue
+        e = other.d.next_event()
+        if e.type != X.SelectionRequest:
+            continue
+        prop = e.property or e.target
+        if e.target == other.targets:
+            e.requestor.change_property(prop, other.d.intern_atom("ATOM"), 32, [other.targets, page, png])
+        elif e.target == page:
+            e.requestor.change_property(prop, page, 8, b'<meta charset="utf-8"><img src="https://a.example/p.png">')
+        elif e.target == png:
+            e.requestor.change_property(prop, png, 8, PNG)
+        else:
+            prop = X.NONE
+        e.requestor.send_event(protocol.event.SelectionNotify(
+            time=e.time, requestor=e.requestor, selection=e.selection, target=e.target, property=prop))
+        other.d.flush()
+    s.settle(1.5)
+    got = saved(s, path)
+    check(len(got) == 1 and got[0]["kind"] == "image", "a picture beside <img> HTML gave %r" % got)
+
+
 def paste_html(s, other, text, html):
     other.own()
     s._tap(s._code(ord("v"))[0], [s.d.keysym_to_keycode(drive.XK.XK_Control_L)])
@@ -236,6 +270,11 @@ def html_flavour(s):
     other = Rich(s.display)
     paste_html(s, other, "plain words", '<table><tr><td rowspan="999999999"' + "<div " * 2000 + "<!-- data-quire-clip=\"!!\"")
     s.must_live("damaged HTML")
+    other.d.close()
+    path = s.write_doc("browser.quire", [])
+    s.start(path)
+    other = Rich(s.display)
+    picture_with_img_html(s, other, path)
     other.d.close()
     return "copy offers %d bytes of HTML; table and original regions pasted" % len(page)
 

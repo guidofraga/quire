@@ -61,7 +61,7 @@ def marks_title(s):
 
 @scenario
 def marks_math(s):
-    """The caret steps over a formula; typing beside it keeps it; Backspace takes it whole."""
+    """Typing beside a formula keeps it; the arrows walk through it; Backspace goes into it."""
     src = "Area $`b h` here"
     p = open_text(s, "m.quire", src)
     s.key("End")
@@ -71,14 +71,14 @@ def marks_math(s):
     check(got == "Area $`b h`X here", "beside: %r" % got)
     p = open_text(s, "m2.quire", src)
     s.key("End")
-    s.key("Left", times=len(" here") + 1)
+    s.key("Left", times=len(" here") + 5)
     s.type("Y")
     got = saved(s, p, "m-before")
     check(got == "Area Y$`b h` here", "before: %r" % got)
     p = open_text(s, "m3.quire", src)
     s.key("End")
     s.key("Left", times=len(" here"))
-    s.key("BackSpace")
+    s.key("BackSpace", times=4)
     got = saved(s, p, "m-deleted")
     check(got == "Area  here", "deleted: %r" % got)
 

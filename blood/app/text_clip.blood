@@ -248,6 +248,7 @@ pub fn tc_copy(mut s: State, source: str, lo: u64, hi: u64) {
 
 /// What came from the system clipboard, into the text being edited. One step of its undo.
 pub fn tc_paste(mut s: State, text: str) {
+    if tm_paste(mut s, text) { s.act.paste_plain = false; return }
     let .Some(ed) = s.editing else { return }
     let source = tx_source(ed.lines)
     let id: str = ed.id.clone()
@@ -262,7 +263,7 @@ pub fn tc_paste(mut s: State, text: str) {
         return
     }
     s.tx_redo = []
-    s.tx_undo.push((source.clone(), at))
+    s.tx_undo.push(TxStep { source: source.clone(), at, math: .None })
     tx_write(mut s, next.0, next.1)
     tx_sync_selection(mut s)
 }
