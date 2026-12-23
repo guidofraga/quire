@@ -1,0 +1,31 @@
+namespace quire.app
+
+// The thin yellow frames round the regions that depend on the selected one (`trace.ts`).
+
+/// Works out the traced regions again when the selection or the document has changed.
+pub fn State.update_trace(mut s: State) {
+    let key = "${s.selected} ${s.undo.len()} ${s.redo.len()}"
+    if key == s.traced_for { return }
+    s.traced_for = key.clone()
+    s.traced = Set.new()
+    let .Some(r) = find_region(s.doc, s.selected) else { return }
+    let name = ""
+    if r.kind == "choice" {
+        name = member_str(r.json, "name")
+    } else if r.kind == "math" {
+        let source = member_str(r.json, "expr")
+        if quire.ast.parse_lenient(source) is .Some(e) {
+            for defined in quire.eval.names.defined_names(e) {
+                name = defined.clone()
+                break
+            }
+        }
+    }
+    if name == "" { return }
+    // the engine's own list of where this definition is read: what a rename would rewrite
+    let found = try quire.service.rename.rename(s.doc, s.selected, name, "zzTraced")
+    let .Ok(renaming) = found else { return }
+    for edit in renaming.edits {
+        if edit.region_id != s.selected { let _ = s.traced.insert(edit.region_id.clone()) }
+    }
+}

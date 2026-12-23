@@ -30,12 +30,6 @@ def opener(s):
     return seen
 
 
-def click_along(s, y, x0, x1):
-    """Clicks across a line of text, to hit a link whatever the font's exact widths."""
-    for x in range(x0, x1, 40):
-        s.click(x, y)
-
-
 def changed(a, b):
     return sum(1 for i in range(0, len(a), 4) if a[i:i + 3] != b[i:i + 3])
 
@@ -73,7 +67,7 @@ def text_reference_and_contents(s):
         if name == "ref":
             s.click(LEFT + 50, TOP)
         else:
-            click_along(s, TOP + 30, LEFT, LEFT + 80)
+            s.click(LEFT + 30, TOP + 30)
         s.settle(1.5)
         s.shot(name + "-after")
         s.must_live("following " + name)
@@ -123,12 +117,24 @@ def text_type_and_lists(s):
     s.key("s", ctrl=True)
     got = read_doc(p)["regions"][0]["text"]
     check(got == "first", "after undo: %r" % got)
+    p = s.write_doc("f.quire", [text(0, "- one")])
+    s.start(p)
+    s.click(LEFT + 200, TOP)
+    s.key("Return")
+    s.key("End")
+    s.key("Return")
+    s.key("Return")
+    s.type("after")
+    s.key("Escape")
+    s.key("s", ctrl=True)
+    got = read_doc(p)["regions"][0]["text"]
+    check(got == "- one\n\nafter", "empty item: saved %r" % got)
 
 
 @scenario
 def text_bold_italic(s):
     """Ctrl+B and Ctrl+I mark the selected characters."""
-    p = s.write_doc("b.quire", [text(0, "one two")])
+    p = s.write_doc("b.quire", [text(0, "é one two")])
     s.start(p)
     s.click(LEFT + 200, TOP)
     s.key("Return")
@@ -140,7 +146,18 @@ def text_bold_italic(s):
     s.key("s", ctrl=True)
     s.must_live("bold")
     got = read_doc(p)["regions"][0]["text"]
-    check(got in ("one *two*", "one {*two*}"), "saved %r" % got)
+    check(got in ("é one *two*", "é one {*two*}"), "bold: saved %r" % got)
+    p = s.write_doc("i.quire", [text(0, "é one two")])
+    s.start(p)
+    s.click(LEFT + 200, TOP)
+    s.key("Return")
+    s.key("End")
+    s.key("Left", shift=True, times=3)
+    s.key("i", ctrl=True)
+    s.key("Escape")
+    s.key("s", ctrl=True)
+    got = read_doc(p)["regions"][0]["text"]
+    check(got in ("é one _two_", "é one {_two_}"), "italic: saved %r" % got)
 
 
 @scenario

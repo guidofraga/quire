@@ -66,18 +66,24 @@ pub fn choice_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         }
         if item.note != "" { text_in(mut v, "note", item.note, px(s, 11.5), 0, page_muted()) }
     }
-    if open {
-        // the list hangs under the field: an unseen copy of what precedes it sets it across
-        v.row("under", ui.Box { w: .Hug, gap: px(s, 2.0) }) { mut v =>
-            v.row("ghost", ui.Box { w: .Hug, h: .Fixed(0.0), gap: px(s, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                if name == "" { text_in(mut v, "unnamed", "?", size, quire.app.math_view.MATH_FACE, page_error()) }
-                else { cv_math(s, mut v, "name", name, size, page_ink(), item) }
-                text_in(mut v, "define", "≔", size, quire.app.math_view.MATH_FACE, page_ink())
-            }
-            cv_list(s, mut v, item, value, p)
-        }
-    }
     if item.error != "" { text_in(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
+}
+
+/// The open list of a choice, drawn under its region so the region's frame stays round the control.
+pub fn choice_list(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
+    if s.menu != "choice:${item.id}" { return }
+    let name = cv_member(s, item.id, "name")
+    let value = cv_member(s, item.id, "value")
+    let size = px(s, MATH_SIZE.to_f64())
+    // the list hangs under the field: an unseen copy of what precedes it sets it across
+    v.row("under", ui.Box { w: .Hug, gap: px(s, 2.0) }) { mut v =>
+        v.row("ghost", ui.Box { w: .Hug, h: .Fixed(0.0), gap: px(s, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            if name == "" { text_in(mut v, "unnamed", "?", size, quire.app.math_view.MATH_FACE, page_error()) }
+            else { cv_math(s, mut v, "name", name, size, page_ink(), item) }
+            text_in(mut v, "define", "≔", size, quire.app.math_view.MATH_FACE, page_ink())
+        }
+        cv_list(s, mut v, item, value, p)
+    }
 }
 
 fn cv_list(s: State, mut v: ui.View<Msg>, item: Item, value: str, p: Palette) {
