@@ -4,7 +4,6 @@ namespace quire.app
 
 /// What the side panels keep between frames. Every field has a default.
 pub struct PanelState {
-    lang: quire.i18n.Lang = quire.i18n.Lang.En
     /// The panel field that has the keyboard (`""`: none). While set, plain keys are its own.
     focus: str = ""
     draft_field: str = ""
@@ -23,6 +22,8 @@ pub struct PanelState {
     hits: Vec<str> = []
     anchor: f32 = 0.0
     note_menu: str = ""
+    page_open: bool = false
+    lang: quire.i18n.Lang = quire.i18n.Lang.En
     whole_word: bool = false
     /// The outline's tab: 0 headings, 1 figures, 2 checks.
     tab: u64 = 0
@@ -51,6 +52,7 @@ pub struct PanelState {
     NoteMenu(str)
     NoteMove { rel: str, to: str }
     NoteTrash(str)
+    ClosePage
     FindStep(bool)
     ReplaceOne
     ReplaceAll
@@ -246,6 +248,9 @@ pub fn put_field(mut s: State, field: str, typed: str) {
         .Some(json_of(if text == "true" { "true" } else { "false" }))
     } else if text == "" {
         .None
+    } else if kind == "m" {
+        let n = try std.num.parse_f64(text)
+        if n is .Ok(x) { .Some(json_str("${number_text(x)}mm")) } else { return }
     } else if kind == "j" {
         .Some(json_of(text))
     } else if kind == "l" && value_at(json, path).is_object() {
@@ -330,7 +335,7 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         .Focus(field) => {
             s.commit()
             s.panel.focus = field.clone()
-            s.panel.open = ""
+            if !field.starts_with("nb|") { s.panel.open = "" }
         }
         .Draft { field, text } => {
             s.panel.draft_field = field.clone()
@@ -345,6 +350,9 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
                 s.panel.draft_field = ""
                 if field.starts_with("ren|") {
                     rename_note(mut s, field, text.trim())
+                } else if field == "nb|new|s" {
+                    s.panel.open = ""
+                    if text.trim() != "" { new_book(mut s, text.trim()) }
                 } else if field == "nb|path|s" {
                     s.panel.open = ""
                     if text.trim() != "" { open_book(mut s, text.trim()) }
@@ -366,7 +374,10 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         .AddSeries(id) => add_series(mut s, id)
         .RemoveSeries { id, at } => remove_series(mut s, id, at)
         .Dialog(what) => if what == "document" { show_dialog(mut s, "docprops") }
-            else { s.message = if what == "notebook" { "New notebook is not ported yet" } else { "Page setup is not ported yet" } }
+            else if what == "page" {
+                s.commit()
+                s.panel.page_open = true
+            } else { s.panel.open = if s.panel.open == "nb|new|s" { "" } else { "nb|new|s" } }
         .FindOpen(replace) => {
             s.commit()
             s.panel.find_open = true
@@ -378,6 +389,11 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         .NoteMenu(rel) => s.panel.note_menu = if s.panel.note_menu == rel { "" } else { rel.clone() }
         .NoteMove { rel, to } => move_note(mut s, rel, to)
         .NoteTrash(rel) => trash_note(mut s, rel)
+        .ClosePage => {
+            s.panel.page_open = false
+            s.panel.open = ""
+            s.panel.focus = ""
+        }
         .SearchNotes => {
             if s.panel.book != "" {
                 s.outline = true
