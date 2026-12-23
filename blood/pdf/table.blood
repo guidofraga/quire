@@ -69,7 +69,7 @@ pub fn table_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.servic
         let x = 0.0
         for j in 0..count {
             if fills[j] != 0 { block.ops.push(Op.Rect { x, y, w: widths[j], h: height, color: fills[j] }) }
-            put(mut block.ops, cells[j].block.ops, x, y + (height - cells[j].y - 3.0) / 2.0)
+            put(mut block.ops, cells[j].block.ops, x, y + (height - cells[j].y - 3.0) / 2.0 + (if s.typeset { 1.0 } else { 0.0 }))
             block.ops.push(box_path(x, y, widths[j], height, GRID))
             x += widths[j]
         }

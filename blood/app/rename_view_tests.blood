@@ -1,0 +1,46 @@
+/// The rename offer and the result picker.
+namespace quire.app.completion
+
+fn footing_document() -> quire.doc.Document {
+    for t in quire.service.templates() {
+        if t.id == "builtin:footing" {
+            return quire.doc.Document.from_json(t.json.clone()) catch { quire.doc.DocError { .. } => quire.service.new_document() }
+        }
+    }
+    quire.service.new_document()
+}
+
+test "a definition's name and parameters" {
+    assert defined_name("D.f:=1.0 m") is .Some(a) && a.0 == "D.f" && a.1.is_none()
+    assert defined_name("f(x, y) ≔ x*y") is .Some(b) && b.0 == "f" && b.1 == Option.Some(2u64)
+    assert defined_name("q.max <= q.a").is_none()
+}
+
+test "a renamed definition offers to change its uses, and accepting does" {
+    let d = footing_document()
+    quire.service.rename.set_text(mut d, "pfabuk", "/expr", "xD.f:=1.0 m")
+    let found = offer_after(d, "pfabuk", "D.f", "xD.f")
+    assert found is .Some(o) && o.uses == 2 && can_rename(o.clone())
+    assert found is .Some(o) && offer_text(.En, o.clone()) == "Change D.f to xD.f in 2 places"
+    assert found is .Some(o) && rename_key(o.clone(), .Tab) == RenameOutcome.Accept
+    assert found is .Some(o) && accept_rename(d, o.clone()).is_some()
+}
+
+test "the offer goes beside its line when there is room, else under it" {
+    let line_box = RenameRect { x: 100.0, y: 200.0, w: 90.0, h: 20.0 }
+    let (x, y, beside) = place_rename(line_box, Vec.new(), 2000.0, 1.0)
+    assert beside && x == 202.0 && y == 210.0
+    let (x2, y2, beside2) = place_rename(line_box, Vec.new(), 400.0, 1.0)
+    assert !beside2 && x2 == 100.0 && y2 == 224.0
+}
+
+test "the result picker lists the variables, filters them and writes the field" {
+    let s = result_picker(footing_document())
+    assert picker_results(s.clone())[0].name == "B"
+    s.query = "d.f"
+    assert picker_results(s.clone()).len() == 1
+    s.unit = "mm"
+    assert picked_field(s.clone(), 0) == Option.Some("{= D.f in mm}")
+    assert picker_key(mut s, .Down) == CompletionOutcome.Moved && s.active == 0
+    assert picker_key(mut s, .Enter) == CompletionOutcome.Pick(0)
+}

@@ -198,6 +198,7 @@ fn tv_draw_cell(s: State, mut v: ui.View<Msg>, item: Item, r: u64, c: u64, align
             if s.editing is .Some(ed) {
                 let field = field_style(mut v, p, size)
                 v.field("ed", "Table cell", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 18.0)) }) { move t => Msg.Type { line: 0, text: move t } }
+                tv_cell_keys(mut v, item, r, c)
             }
         } else {
             v.on_click(.Cell { id: item.id.clone(), row: r, col: c })
@@ -208,6 +209,21 @@ fn tv_draw_cell(s: State, mut v: ui.View<Msg>, item: Item, r: u64, c: u64, align
             }
         }
     }
+}
+
+/// The field of the cell being edited, under the region's box: where `editor_id` sends the keys.
+pub fn table_cell_id(box: ui.Id, row: u64, col: u64) -> ui.Id { box.child("grid").index(col).index(row).child("ed") }
+
+/// Tab and Shift+Tab go along the row and on to the next one, Enter goes down, as in the original.
+fn tv_cell_keys(mut v: ui.View<Msg>, item: Item, r: u64, c: u64) {
+    let columns: u64 = if r < item.rows.len() { item.rows[r].len() } else { 0 }
+    let next: Msg = if c + 1 < columns { .Cell { id: item.id.clone(), row: r, col: c + 1 } } else { .Cell { id: item.id.clone(), row: r + 1, col: 0 } }
+    v.on_key(ui.KeyIn.Tab, ui.Mods {}, next)
+    let back: Msg = if c > 0 { .Cell { id: item.id.clone(), row: r, col: c - 1 } }
+        else if r > 0 && columns > 0 { .Cell { id: item.id.clone(), row: r - 1, col: columns - 1 } }
+        else { .Cell { id: item.id.clone(), row: r, col: c } }
+    v.on_key(ui.KeyIn.Tab, ui.Mods { shift: true }, back)
+    v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Cell { id: item.id.clone(), row: r + 1, col: c })
 }
 
 /// A column letter or row number, shown while a cell is edited.
