@@ -91,6 +91,24 @@ fn tc_visible(source: str, lo: u64, hi: u64) -> str {
     "${seen[a..end]}"
 }
 
+/// The visible text with each formula, field or reference written as in the source.
+fn tc_spelled(source: str, lo: u64, hi: u64, seen: str) -> str {
+    let atoms: Vec<str> = []
+    for a in atom_spans(source) { if a.from >= lo && a.to <= hi { atoms.push("${source[a.from..a.to]}") } }
+    let out = ""
+    let from: u64 = 0
+    let n: u64 = 0
+    for i in 0..seen.len() {
+        if seen.byte(i) != 0x01u8 { continue }
+        out.push(seen[from..i])
+        if n < atoms.len() { out.push(atoms[n]) }
+        n += 1
+        from = i + 1
+    }
+    out.push(seen[from..])
+    out
+}
+
 /// Plain text from elsewhere as djot lines: empty lines go, as in the original.
 fn tc_lines(text: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -107,7 +125,7 @@ pub fn tc_piece(source: str, lo: u64, hi: u64) -> (str, str) {
     let (cut, _) = tx_cut(head, 0, std.num.min<u64>(lo, head.len()))
     let piece: str = cut.trim().clone()
     if tc_weight(shown(piece).seen) != tc_weight(plain) { piece = std.text.join(tc_lines(plain), "\n\n") }
-    (move plain, move piece)
+    (tc_spelled(source, lo, hi, plain), move piece)
 }
 
 /// The markers of the marks around source offset `at`, outermost first.
@@ -195,7 +213,7 @@ pub fn tc_pasted(source: str, lo: u64, hi: u64, text: str, kept: (str, str)) -> 
         let lines: Vec<str> = []
         for l in kept.1.split("\n") { if l.trim() != "" { lines.push(l.clone()) } }
         let out = tc_splice(base, here, lines)
-        if tc_weight(shown(out.0).seen) == want + tc_weight(text) { return .Some((out.0.clone(), out.1)) }
+        if tc_weight(shown(out.0).seen) == want + tc_weight(shown(kept.1).seen) { return .Some((out.0.clone(), out.1)) }
     }
     let lines = tc_lines(text)
     if lines.len() == 0 { return .None }

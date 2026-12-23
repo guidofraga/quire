@@ -29,3 +29,11 @@ test "a cut across paragraphs joins the two ends" {
     assert(tx_cut("a *bold* c\n\n", 0, 12).0 == "")
     assert(tx_cut("one\n\ntwo", 2, 6).0 == "onwo")
 }
+
+test "a copied formula reaches the clipboard as written and pastes back as a formula" {
+    let source = "a $`x+1` b"
+    let kept = tc_piece(source, 0, source.len())
+    assert(kept.0 == source)
+    let .Some(n) = tc_pasted("", 0, 0, kept.0, kept) else { assert(false); return }
+    assert(n.0 == source)
+}
