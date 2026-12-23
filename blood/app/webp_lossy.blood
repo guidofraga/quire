@@ -59,7 +59,7 @@ priv fn signed(d: [u8], mut c: Coder, n: u64) -> i64 {
 
 priv fn within(v: i64, low: i64, high: i64) -> i64 { if v < low { low } else if v > high { high } else { v } }
 
-priv fn pixel(v: i64) -> u8 { within(v, 0i64, 255i64).to_u8() }
+priv fn vp8_pixel(v: i64) -> u8 { within(v, 0i64, 255i64).to_u8() }
 
 priv struct Plane { wide: u64, data: Vec<u8> }
 
@@ -90,7 +90,7 @@ priv fn predict(mut p: Plane, at: u64, size: u64, mode: u64, up: bool, left: boo
             let v = if mode == 0 { dc.to_u8() }
                 else if mode == 1 { p.data[at - s + x] }
                 else if mode == 2 { p.data[at + y * s - 1] }
-                else { pixel(p.data[at + y * s - 1].to_i64() + p.data[at - s + x].to_i64() - p.data[at - s - 1].to_i64()) }
+                else { vp8_pixel(p.data[at + y * s - 1].to_i64() + p.data[at - s + x].to_i64() - p.data[at - s - 1].to_i64()) }
             p.data[at + y * s + x] = v
         }
     }
@@ -182,10 +182,10 @@ priv fn inverse(mut p: Plane, at: u64, coef: [i64; 400], from: u64) {
         let c = mul2(tmp[4 + i]) - mul1(tmp[12 + i])
         let e = mul1(tmp[4 + i]) + mul2(tmp[12 + i])
         let row = at + i * p.wide
-        p.data[row] = pixel(p.data[row].to_i64() + ((a + e) >> 3))
-        p.data[row + 1] = pixel(p.data[row + 1].to_i64() + ((b + c) >> 3))
-        p.data[row + 2] = pixel(p.data[row + 2].to_i64() + ((b - c) >> 3))
-        p.data[row + 3] = pixel(p.data[row + 3].to_i64() + ((a - e) >> 3))
+        p.data[row] = vp8_pixel(p.data[row].to_i64() + ((a + e) >> 3))
+        p.data[row + 1] = vp8_pixel(p.data[row + 1].to_i64() + ((b + c) >> 3))
+        p.data[row + 2] = vp8_pixel(p.data[row + 2].to_i64() + ((b - c) >> 3))
+        p.data[row + 3] = vp8_pixel(p.data[row + 3].to_i64() + ((a - e) >> 3))
     }
 }
 
@@ -306,28 +306,28 @@ priv fn smooth(mut p: Plane, at: u64, step: u64, next: u64, n: u64, limit: i64, 
         }
         if sharp {
             let a = 3 * (q0 - p0) + within(p1 - q1, -128i64, 127i64)
-            p.data[q - step] = pixel(p0 + within((a + 3) >> 3, -16i64, 15i64))
-            p.data[q] = pixel(q0 - within((a + 4) >> 3, -16i64, 15i64))
+            p.data[q - step] = vp8_pixel(p0 + within((a + 3) >> 3, -16i64, 15i64))
+            p.data[q] = vp8_pixel(q0 - within((a + 4) >> 3, -16i64, 15i64))
         } else if outer {
             let a = within(3 * (q0 - p0) + within(p1 - q1, -128i64, 127i64), -128i64, 127i64)
             let a1 = (27 * a + 63) >> 7
             let a2 = (18 * a + 63) >> 7
             let a3 = (9 * a + 63) >> 7
-            p.data[q - 3 * step] = pixel(p2 + a3)
-            p.data[q - 2 * step] = pixel(p1 + a2)
-            p.data[q - step] = pixel(p0 + a1)
-            p.data[q] = pixel(q0 - a1)
-            p.data[q + step] = pixel(q1 - a2)
-            p.data[q + 2 * step] = pixel(q2 - a3)
+            p.data[q - 3 * step] = vp8_pixel(p2 + a3)
+            p.data[q - 2 * step] = vp8_pixel(p1 + a2)
+            p.data[q - step] = vp8_pixel(p0 + a1)
+            p.data[q] = vp8_pixel(q0 - a1)
+            p.data[q + step] = vp8_pixel(q1 - a2)
+            p.data[q + 2 * step] = vp8_pixel(q2 - a3)
         } else {
             let a = 3 * (q0 - p0)
             let a1 = within((a + 4) >> 3, -16i64, 15i64)
             let a2 = within((a + 3) >> 3, -16i64, 15i64)
             let a3 = (a1 + 1) >> 1
-            p.data[q - 2 * step] = pixel(p1 + a3)
-            p.data[q - step] = pixel(p0 + a2)
-            p.data[q] = pixel(q0 - a1)
-            p.data[q + step] = pixel(q1 - a3)
+            p.data[q - 2 * step] = vp8_pixel(p1 + a3)
+            p.data[q - step] = vp8_pixel(p0 + a2)
+            p.data[q] = vp8_pixel(q0 - a1)
+            p.data[q + step] = vp8_pixel(q1 - a3)
         }
     }
 }
@@ -615,9 +615,9 @@ pub fn decode_vp8(d: [u8]) -> Option<Bitmap> {
             let l = (luma.data[row + x].to_i64() * 19077) >> 8
             let cu = u[x].to_i64()
             let cv = v[x].to_i64()
-            rgba.push(pixel((l + ((cv * 26149) >> 8) - 14234) >> 6))
-            rgba.push(pixel((l - ((cu * 6419) >> 8) - ((cv * 13320) >> 8) + 8708) >> 6))
-            rgba.push(pixel((l + ((cu * 33050) >> 8) - 17685) >> 6))
+            rgba.push(vp8_pixel((l + ((cv * 26149) >> 8) - 14234) >> 6))
+            rgba.push(vp8_pixel((l - ((cu * 6419) >> 8) - ((cv * 13320) >> 8) + 8708) >> 6))
+            rgba.push(vp8_pixel((l + ((cu * 33050) >> 8) - 17685) >> 6))
             rgba.push(255u8)
         }
     }
