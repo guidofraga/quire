@@ -216,6 +216,8 @@ pub fn plot_body(s: State, mut v: ui.View<Msg>, item: Item, plot: quire.eval.plo
         }
         // what takes the pointer: hover, Alt+wheel and Alt+drag; everything else passes to the page
         v.rect("grab", ui.Box.fixed(width, height))
+        // the overlay lies over the region, so it passes the click that selects it on
+        if !selected { v.on_click(.Select(item.id.clone())) }
         let id = item.id.clone()
         if plot.three {
             if selected {

@@ -627,7 +627,7 @@ pub fn draw_hover<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, widt
     let rows: Vec<str> = []
     let widest = sans_width(head, 12.0)
     for r in found {
-        let name: str = if r.0 < labels.series.len() { labels.series[r.0].clone() } else { "y" }
+        let name: str = if r.0 < labels.series.len() && labels.series[r.0].len() > 0 { labels.series[r.0].clone() } else { "y" }
         let text = "$name   ${sig4(r.1)} ${pretty_unit(p.y_unit)}"
         widest = std.f32.max(widest, sans_width(text, 12.0) + 16.0)
         rows.push(text)
