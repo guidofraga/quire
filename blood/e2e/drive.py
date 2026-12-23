@@ -267,6 +267,8 @@ BLANK = (447, 276)
 MATH = (403, 20)
 OUTSIDE = (600, 700)
 CELL_A1 = (410, 182)
+SAVE_NAME = (330, 68)
+PALETTE_FIELD = (600, 125)
 MENUS = {"file": (72, 20), "insert": (560, 20), "share": (1096, 20), "zoom": (1202, 20), "help": (1256, 20)}
 
 
@@ -287,10 +289,11 @@ def add_math(s, text):
     s.key("Return")
 
 
-def save_as(s, path, click=True):
+def save_as(s, path, click=False):
     s.key("s", ctrl=True, shift=True)
+    s.shot("saveas")
     if click:
-        s.click(330, 68)
+        s.click(*SAVE_NAME)
     s.key("a", ctrl=True)
     s.type(path)
     s.key("Return")
@@ -450,13 +453,14 @@ def open_over_unsaved(s):
     add_math(s, "a:=2")
     s.click(*OUTSIDE)
     s.key("k", ctrl=True)
-    s.type("Open or new")
-    s.click(494, 149)
-    s.shot("welcome")
-    s.click(*BLANK)
-    s.shot("second")
-    s.click(472, 454)
-    s.shot("back")
+    s.click(*PALETTE_FIELD)
+    s.type("New Document")
+    s.shot("palette")
+    s.key("Return")
+    s.shot("asked")
+    s.key("Escape")
+    s.click(*OUTSIDE)
+    s.key("Escape")
     p = s.path("kept.quire")
     save_as(s, p)
     got = exprs(read_doc(p))
@@ -475,8 +479,10 @@ def table_cell(s, click=True):
     p = s.write_doc("t.quire", [])
     s.start(p)
     s.key("k", ctrl=True)
-    s.type("Add table")
-    s.click(494, 149)
+    s.click(*PALETTE_FIELD)
+    s.type("table")
+    s.shot("palette")
+    s.key("Return")
     s.shot("inserted")
     if click:
         s.click(*CELL_A1)
@@ -493,13 +499,25 @@ def table_cell(s, click=True):
 
 
 @scenario
+def palette_focus(s):
+    """Ctrl+K takes what is typed without a click first."""
+    s.start(s.write_doc("p.quire", THREE))
+    s.key("k", ctrl=True)
+    opened = s.pixels()
+    s.type("table")
+    s.shot("typed")
+    check(s.pixels() != opened, "typing did not change the palette")
+
+
+@scenario
 def palette_enter(s):
     """Ctrl+K, a name, Enter runs the first command."""
     p = s.write_doc("p.quire", THREE)
     s.start(p)
     s.key("k", ctrl=True)
     s.shot("open")
-    s.type("Add table")
+    s.click(*PALETTE_FIELD)
+    s.type("table")
     s.key("Return")
     s.shot("ran")
     s.key("Escape")
