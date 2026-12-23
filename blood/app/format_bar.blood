@@ -1,0 +1,406 @@
+/// The format bar (FormatBar.tsx): a small bar floating over the top of the page area with only
+/// what applies to what is being worked on, and the Structures and Symbols galleries.
+namespace quire.app
+
+priv struct FbContext { text: bool, math: bool, editing_text: bool }
+
+priv fn fb_context(s: State) -> FbContext {
+    let c = FbContext { text: false, math: false, editing_text: false }
+    if s.editing is .Some(ed) {
+        if ed.kind is .Text {
+            c.text = true
+            c.editing_text = true
+        } else if ed.kind is .Line { c.math = true }
+    } else if s.item_index(s.selected) is .Some(i) {
+        let kind = s.items[i].kind.clone()
+        if kind == "text" { c.text = true }
+        if kind == "math" { c.math = true }
+    }
+    c
+}
+
+priv const FB_TEXT_W: f32 = 610.0
+priv const FB_MATH_W: f32 = 224.84
+priv const FB_PARA_W: f32 = 190.0
+
+priv fn fb_pad(left: f32, top: f32, right: f32, bottom: f32) -> ui.Insets { ui.Insets { left, top, right, bottom, specified: true } }
+
+/// An invisible positioned box: `body` starts `x`, `y` from the window's top left corner.
+priv fn fb_text_style(mut v: ui.View<Msg>, size: f32, face: u8, ink: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, face) })
+}
+
+priv fn fb_btn_style(mut v: ui.View<Msg>, p: Palette, on: bool, disabled: bool, bordered: bool) -> ui.StyleId {
+    let edge = if bordered { p.border } else { ui.Color.clear() }
+    v.style(ui.Style {
+        radius: 5.0
+        bg: .Some(if on { accent_soft() } else { ui.Color.clear() })
+        hover_bg: .Some(if disabled { ui.Color.clear() } else { p.button_hover })
+        border: .Some(edge), border_w: if bordered { 1.0 } else { 0.0 }
+        opacity: if disabled { 0.3 } else { 1.0 }
+    })
+}
+
+/// A plain button showing a letter; `mark` draws the U or S line at that height (0: none).
+priv fn fb_letter(mut v: ui.View<Msg>, key: str, label: str, face: u8, mark: f32, p: Palette, move msg: Msg) {
+    let st = fb_btn_style(mut v, p, false, false, false)
+    v.stack(key, ui.Box { w: .Fixed(28.0), h: .Fixed(26.0), style: st }) { mut v =>
+        v.col("c", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let t = fb_text_style(mut v, 13.0, face, p.ink)
+            v.text("t", label, t)
+        }
+        if mark > 0.0 {
+            let ink = v.style(ui.Style { bg: .Some(p.ink) })
+            v.col("m", ui.Box { pad: fb_pad(10.0, mark, 0.0, 0.0) }) { mut v =>
+                v.rect("r", ui.Box { w: .Fixed(8.0), h: .Fixed(1.0), style: ink })
+            }
+        }
+    }
+    v.on_click(msg)
+}
+
+/// x² and x₂.
+priv fn fb_script(mut v: ui.View<Msg>, key: str, raise: f32, p: Palette, move msg: Msg) {
+    let st = fb_btn_style(mut v, p, false, false, false)
+    v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(26.0), style: st, justify: .Center }) { mut v =>
+        let base = fb_text_style(mut v, 13.0, 0, p.ink)
+        let small = fb_text_style(mut v, 9.0, 0, p.ink)
+        v.col("x", ui.Box { w: .Hug, pad: fb_pad(0.0, 4.0, 0.0, 0.0) }) { mut v => v.text("t", "x", base) }
+        v.col("n", ui.Box { w: .Hug, pad: fb_pad(0.0, raise, 0.0, 0.0) }) { mut v => v.text("t", "2", small) }
+    }
+    v.on_click(msg)
+}
+
+/// A button with a 16 px path drawn in it.
+priv fn fb_path(mut v: ui.View<Msg>, key: str, d: str, p: Palette, disabled: bool, move msg: Msg) {
+    let st = fb_btn_style(mut v, p, false, disabled, false)
+    v.col(key, ui.Box { w: .Fixed(28.0), h: .Fixed(26.0), style: st, align: .Center, pad: fb_pad(0.0, 5.0, 0.0, 0.0) }) { mut v =>
+        v.canvas_static("i", ui.Size { w: 16.0, h: 16.0 }) { c => paint_path(mut c, d, ui.canvas.Pt.new(0.0, 0.0), 1.0, 1.4, p.ink) }
+    }
+    if !disabled { v.on_click(msg) }
+}
+
+/// What a dropdown button shows before its chevron.
+@derive(Copy) priv enum FbLabel { Words, Math, Link, Swatch }
+
+priv fn fb_select(mut v: ui.View<Msg>, key: str, w: f32, kind: FbLabel, label: str, glyph: str, popup: str, s: State, p: Palette, disabled: bool) {
+    let open = s.menu.starts_with(popup)
+    let st = fb_btn_style(mut v, p, open, disabled, true)
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(24.0), align: .Center, gap: 5.0, style: st, pad: fb_pad(9.0, 0.0, 9.0, 0.0) }) { mut v =>
+        if kind is .Words {
+            let t = fb_text_style(mut v, 13.0, 0, p.ink)
+            v.text("t", label, t)
+        } else if kind is .Math {
+            let g = fb_text_style(mut v, 14.0, quire.app.math_view.MATH_FACE, p.ink)
+            let t = fb_text_style(mut v, 12.5, 0, p.ink)
+            v.text("g", glyph, g)
+            v.text("t", label, t)
+        } else if kind is .Link {
+            icon(mut v, "i", "link", 16.0, p.ink)
+        } else {
+            let ink = v.style(ui.Style { bg: .Some(rgb(0x1b1d22)), radius: 4.0, border: .Some(rgba(0x000000, 0.15)), border_w: 1.0 })
+            v.col("sw", ui.Box { w: .Hug, pad: fb_pad(2.0, 0.0, 2.0, 0.0) }) { mut v =>
+                v.rect("r", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: ink })
+            }
+        }
+        v.space()
+        chevron(mut v, "c", p.muted)
+    }
+    if !disabled { v.on_click(Msg.Menu(popup.clone())) }
+}
+
+priv fn fb_text_group(s: State, mut v: ui.View<Msg>, p: Palette, editing: bool) {
+    v.row("text", ui.Box { w: .Fixed(FB_TEXT_W), h: .Fixed(26.0), align: .Center, gap: 1.0, pad: fb_pad(8.0, 0.0, 8.0, 0.0) }) { mut v =>
+        fb_select(mut v, "style", 101.0, .Words, fb_word("format.style"), "", "fb-style", s, p, false)
+        fb_letter(mut v, "b", "B", 2, 0.0, p, .MenuPick("fmt:bold"))
+        fb_letter(mut v, "i", "I", TEXT_ITALIC_FACE, 0.0, p, .MenuPick("fmt:italic"))
+        fb_letter(mut v, "u", "U", 0, 19.5, p, .MenuPick("fmt:underline"))
+        fb_letter(mut v, "s", "S", 0, 13.0, p, .MenuPick("fmt:strikethrough"))
+        fb_script(mut v, "sup", 1.0, p, .MenuPick("fmt:superscript"))
+        fb_script(mut v, "sub", 9.0, p, .MenuPick("fmt:subscript"))
+        fb_path(mut v, "code", "M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5", p, false, .MenuPick("fmt:code"))
+        fb_select(mut v, "link", 52.0, .Link, "", "", "fb-link", s, p, !editing)
+        let st = fb_btn_style(mut v, p, false, !editing, false)
+        v.col("math", ui.Box { w: .Fixed(29.0), h: .Fixed(26.0), style: st, align: .Center, justify: .Center }) { mut v =>
+            let g = fb_text_style(mut v, 14.0, quire.app.math_view.MATH_FACE, p.ink)
+            v.text("t", "√𝑥", g)
+        }
+        if editing { v.on_click(.MenuPick("fmt:inline_math")) }
+        fb_path(mut v, "ref", "M3 6h10M3 10h10M6.5 3L5.5 13M10.5 3l-1 10", p, !editing, .MenuPick("insert_ref"))
+        fb_select(mut v, "colour", 52.0, .Swatch, "", "", "fb-colour", s, p, false)
+        fb_select(mut v, "font", 65.0, .Words, fb_word("format.font"), "", "fb-font", s, p, false)
+        fb_select(mut v, "size", 57.0, .Words, fb_word("format.size"), "", "fb-size", s, p, false)
+    }
+}
+
+priv fn fb_para_group(mut v: ui.View<Msg>, p: Palette) {
+    v.row("para", ui.Box { w: .Fixed(FB_PARA_W - 1.0), h: .Fixed(26.0), align: .Center, gap: 1.0, pad: fb_pad(8.0, 0.0, 8.0, 0.0) }) { mut v =>
+        fb_path(mut v, "left", "M2 3h12M2 6.5h8M2 10h12M2 13.5h8", p, false, .MenuPick("fmt:align_left"))
+        fb_path(mut v, "center", "M2 3h12M4 6.5h8M2 10h12M4 13.5h8", p, false, .MenuPick("fmt:centre"))
+        fb_path(mut v, "right", "M2 3h12M6 6.5h8M2 10h12M6 13.5h8", p, false, .MenuPick("fmt:align_right"))
+        fb_path(mut v, "justify", "M2 3h12M2 6.5h12M2 10h12M2 13.5h12", p, false, .MenuPick("fmt:justify"))
+        fb_path(mut v, "bullets", "M5.5 4h8.5M5.5 8h8.5M5.5 12h8.5M2.5 4h.1M2.5 8h.1M2.5 12h.1", p, false, .MenuPick("fmt:bulleted_list"))
+        fb_path(mut v, "numbers", "M6 4h8M6 8h8M6 12h8M2 3.2l.9-.7v3M1.9 7.3c.3-.5 1.6-.5 1.6.3 0 .6-1.6 1.3-1.6 1.9h1.7", p, false, .MenuPick("fmt:numbered_list"))
+    }
+}
+
+priv fn fb_math_group(s: State, mut v: ui.View<Msg>, p: Palette) {
+    v.row("math", ui.Box { w: .Fixed(FB_MATH_W), h: .Fixed(24.0), align: .Center, gap: 1.0, pad: fb_pad(8.0, 0.0, 8.0, 0.0) }) { mut v =>
+        fb_select(mut v, "structures", 110.45, .Math, fb_word("format.structures"), "∑", "fb-structures", s, p, false)
+        fb_select(mut v, "symbols", 97.39, .Math, fb_word("format.symbols"), "Ω", "fb-symbols", s, p, false)
+    }
+}
+
+priv fn fb_word(key: str) -> str { quire.i18n.t(quire.i18n.Lang.En, key) }
+
+/// The bar and, when one is open (`State.menu` is "fb-…"), its popover.
+pub fn format_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let c = fb_context(s)
+    if !c.text && !c.math { return }
+    let inner = (if c.text { FB_TEXT_W + FB_PARA_W } else { 0.0 }) + (if c.math { FB_MATH_W } else { 0.0 }) + (if c.text && c.math { 1.0 } else { 0.0 })
+    let w = inner + 6.0
+    let left: f32 = if s.outline { 240.0 } else { 0.0 }
+    let right: f32 = if s.inspector { 290.0 } else { 0.0 }
+    let x = left + (v.width() - left - right - w) * 0.5
+    let place = v.style(ui.Style { pad: fb_pad(std.f32.max(x, left + 16.0), 50.0, 0.0, 0.0) })
+    let open = s.menu.starts_with("fb-")
+    if open {
+        let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+        v.stack("fb-cover", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+            v.key(ui.KeyIn.Escape, ui.Mods {}, .Menu(s.menu.clone()))
+            let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+            v.rect("outside", ui.Box { w: .Fill, h: .Fill, style: clear })
+            v.on_click(.Menu(s.menu.clone()))
+        }
+    }
+    v.col("formatbar", ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+        let bar = v.style(ui.Style {
+            bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 10.0, blocks_input: true, overlay: open
+            shadow_blur: 8.0, shadow_dy: 4.0, shadow_alpha: if s.dark { 0.4 } else { 0.12 }
+        })
+        v.row("bar", ui.Box { w: .Fixed(w), h: .Fixed(38.0), align: .Center, style: bar, pad: fb_pad(3.0, 0.0, 3.0, 0.0) }) { mut v =>
+            if c.text {
+                fb_text_group(s, mut v, p, c.editing_text)
+                let rule = v.style(ui.Style { bg: .Some(p.border) })
+                v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(26.0), style: rule })
+                fb_para_group(mut v, p)
+            }
+            if c.math {
+                if c.text {
+                    let rule = v.style(ui.Style { bg: .Some(p.border) })
+                    v.rect("rule2", ui.Box { w: .Fixed(1.0), h: .Fixed(26.0), style: rule })
+                }
+                fb_math_group(s, mut v, p)
+            }
+        }
+    }
+    if !open { return }
+    let parts = s.menu.split(" ")
+    let name = parts[0]
+    let arg = if parts.len() > 1 { parts[1].clone() } else { "" }
+    let start = std.f32.max(x, left + 16.0) + 3.0
+    // the left edges of the dropdown buttons, from the group's layout
+    let math_at = start + (if c.text { FB_TEXT_W + FB_PARA_W + 1.0 } else { 0.0 }) + 8.0
+    if name == "fb-structures" {
+        fb_structures(mut v, p, s.dark, std.f32.max(8.0, math_at + 110.45 - 442.0), v.height())
+    } else if name == "fb-symbols" {
+        let tab = if arg == "" { "greek" } else { arg.clone() }
+        fb_symbols(mut v, p, s.dark, std.f32.max(8.0, math_at + 111.45 + 97.39 - 382.0), v.height(), tab)
+    } else if name == "fb-style" {
+        let rows: Vec<str> = ["body", "title", "h1", "h2", "h3", "h4", "h5", "h6"]
+        fb_list(mut v, p, start + 8.0, "style", rows)
+    } else if name == "fb-font" {
+        let rows: Vec<str> = ["default", "serif", "sans", "mono"]
+        fb_list(mut v, p, start + 8.0 + 488.0, "font", rows)
+    } else if name == "fb-size" {
+        let rows: Vec<str> = ["default", "7", "8", "9", "10", "11", "12", "14", "16", "18", "24", "32"]
+        fb_list(mut v, p, start + 8.0 + 554.0, "size", rows)
+    } else if name == "fb-colour" {
+        fb_colours(mut v, p, start + 8.0 + 436.0)
+    }
+}
+
+/// Where a popover goes: (`x`, 87).
+priv fn fb_place(mut v: ui.View<Msg>, x: f32) -> ui.StyleId {
+    v.style(ui.Style { pad: fb_pad(x, 87.0, 0.0, 0.0) })
+}
+
+priv fn fb_card(mut v: ui.View<Msg>, p: Palette, pad: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(pad + 1.0)
+        overlay: true, blocks_input: true, shadow_blur: 14.0, shadow_dy: 8.0, shadow_alpha: p.shadow_menu
+    })
+}
+
+priv fn fb_row_label(kind: str, id: str) -> str {
+    if kind == "style" { fb_word("format.style.$id") }
+    else if kind == "size" { if id == "default" { fb_word("format.default") } else { quire.i18n.tv(quire.i18n.Lang.En, "format.points", [quire.i18n.Arg.of_str("size", id)]) } }
+    else if id == "default" { fb_word("format.documentFont") }
+    else if id == "serif" { "Serif (Quire Text)" }
+    else if id == "sans" { "Sans (Quire Sans)" }
+    else { "Monospace" }
+}
+
+priv fn fb_list(mut v: ui.View<Msg>, p: Palette, x: f32, kind: str, ids: Vec<str>) {
+    let place = fb_place(mut v, x)
+    v.col("fb-pop", ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+        let card = fb_card(mut v, p, 5.0)
+        v.col("card", ui.Box { w: .Fixed(170.0), style: card }) { mut v =>
+            for i in 0..ids.len() {
+                let row = v.style(ui.Style { radius: 5.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(accent()) })
+                let size: f32 = if ids[i] == "title" { 17.0 } else if ids[i] == "h1" { 15.0 } else if ids[i] == "h2" { 14.0 } else { 13.0 }
+                let face: u8 = if kind == "style" && ids[i] != "body" { 2 } else { 0 }
+                let t = v.style(ui.Style { color: .Some(p.ink), hover_color: .Some(rgb(0xffffff)), inherit_hover: true, font: ui.Font.sized(size, face) })
+                v.row_ix(i, ui.Box { align: .Center, style: row, pad: ui.Insets.xy(10.0, 5.0) }) { mut v =>
+                    v.text("t", fb_row_label(kind, ids[i]), t)
+                }
+                v.on_click(.MenuPick("$kind:${ids[i]}"))
+            }
+        }
+    }
+}
+
+priv fn fb_colours(mut v: ui.View<Msg>, p: Palette, x: f32) {
+    let inks: Vec<u32> = [0x1b1d22, 0x6b7280, 0xd1302a, 0xe8730c, 0xc79a00, 0x2e8b3a, 0x1d6fd1, 0x6a3fc8, 0xc2185b, 0x0f766e]
+    let place = fb_place(mut v, x)
+    v.col("fb-pop", ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+        let card = fb_card(mut v, p, 9.0)
+        v.col("card", ui.Box { w: .Hug, style: card }) { mut v =>
+            v.col("swatches", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                for line in 0..2u64 {
+                    v.row_ix(line, ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                        for k in 0..5u64 {
+                            let i = line * 5 + k
+                            let st = v.style(ui.Style { bg: .Some(rgb(inks[i])), radius: 4.0, border: .Some(rgba(0x000000, 0.15)), border_w: 1.0 })
+                            v.col_ix(k, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: st }) { mut v => v.space() }
+                            v.on_click(.MenuPick("colour:$i"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn fb_tile_style(mut v: ui.View<Msg>, dark: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        radius: 6.0, bg: .Some(if dark { rgba(0xffffff, 0.06) } else { paper() }), hover_bg: .Some(accent_soft())
+        border: .Some(ui.Color.clear()), hover_border: .Some(accent()), border_w: 1.0
+    })
+}
+
+priv fn fb_structures(mut v: ui.View<Msg>, p: Palette, dark: bool, x: f32, vh: f32) {
+    let all = quire.mathedit.symbol_table()
+    let ids: Vec<str> = ["fraction", "script", "radical", "integral", "largeop", "calculus", "solve", "data", "matrix", "vector", "function", "programming"]
+    let ink = if dark { p.ink } else { page_ink() }
+    let tall = std.f32.min(460.0, vh - 100.0)
+    let place = fb_place(mut v, x)
+    v.col("fb-pop", ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+        let card = fb_card(mut v, p, 0.0)
+        v.col("card", ui.Box { w: .Fixed(442.0), style: card }) { mut v =>
+            v.scroll("gallery", ui.Box { w: .Fill, h: .Fixed(tall), pad: fb_pad(10.0, 8.0, 10.0, 10.0) }) { mut v =>
+                for c in 0..ids.len() {
+                    let items: Vec<u64> = []
+                    for i in 0..all.len() {
+                        if all[i].category == ids[c] && all[i].label != "" { items.push(i) }
+                    }
+                    let head = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(11.0, 2) })
+                    v.col_ix(c, ui.Box { w: .Fixed(420.0), gap: 4.0 }) { mut v =>
+                        v.col("h", ui.Box { pad: fb_pad(2.0, 8.0, 2.0, 2.0) }) { mut v => v.text("t", fb_word("symbols.cat.${ids[c]}"), head) }
+                        for line in 0..(items.len() + 3) / 4 {
+                            v.row_ix(line, ui.Box { gap: 4.0 }) { mut v =>
+                                for k in line * 4..std.num.min<u64>(line * 4 + 4, items.len()) {
+                                    let at = items[k]
+                                    let tile = fb_tile_style(mut v, dark)
+                                    v.col_ix(k, ui.Box { w: .Fixed(102.0), h: .Fixed(54.0), style: tile, align: .Center, justify: .Center }) { mut v =>
+                                        if quire.ast.parse_lenient(all[at].insert) is .Some(e) {
+                                            quire.app.math_view.draw(mut v, "m", e, 17.0, ink)
+                                        } else {
+                                            let code = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(11.0, 0) })
+                                            v.text("c", all[at].insert, code)
+                                        }
+                                    }
+                                    v.on_click(.MenuPick("snippet:${all[at].insert}"))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn fb_tabs(mut v: ui.View<Msg>, p: Palette, tab: str, ids: Vec<str>, from: u64, to: u64) {
+    v.row_ix(from, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        for i in from..to {
+            let on = ids[i] == tab
+            let st = v.style(ui.Style { radius: 5.0, bg: .Some(if on { accent_soft() } else { ui.Color.clear() }) })
+            let t = v.style(ui.Style { color: .Some(if on { accent() } else { p.muted }), font: ui.Font.sized(12.0, 0) })
+            let label = if ids[i] == "constants" { fb_word("format.constants") } else if ids[i] == "units" { fb_word("format.units") } else { fb_word("symbols.cat.${ids[i]}") }
+            v.col_ix(i, ui.Box { w: .Hug, style: st, pad: ui.Insets.xy(8.0, 3.0) }) { mut v => v.text("t", label, t) }
+            v.on_click(.MenuPick("tab:${ids[i]}"))
+        }
+    }
+}
+
+priv fn fb_symbols(mut v: ui.View<Msg>, p: Palette, dark: bool, x: f32, vh: f32, tab: str) {
+    let ids: Vec<str> = ["greek", "Greek", "operators", "arrows", "logic", "misc", "constants", "units"]
+    let ink = if dark { p.ink } else { page_ink() }
+    let tall = std.f32.min(400.0, vh - 160.0)
+    let place = fb_place(mut v, x)
+    v.col("fb-pop", ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+        let card = fb_card(mut v, p, 0.0)
+        v.col("card", ui.Box { w: .Fixed(382.0), style: card }) { mut v =>
+            v.col("tabs", ui.Box { w: .Fill, gap: 2.0, pad: fb_pad(10.0, 8.0, 10.0, 6.0) }) { mut v =>
+                fb_tabs(mut v, p, tab, ids, 0, 5)
+                fb_tabs(mut v, p, tab, ids, 5, 8)
+            }
+            let rule = v.style(ui.Style { bg: .Some(p.border) })
+            v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule })
+            if tab == "constants" || tab == "units" {
+                let lib = quire.service.complete.library()
+                let n = if tab == "constants" { lib.constants.len() } else { lib.units.len() }
+                v.scroll("list", ui.Box { w: .Fill, h: .Fixed(tall), pad: fb_pad(10.0, 8.0, 10.0, 10.0) }) { mut v =>
+                    for i in 0..n {
+                        let e = if tab == "constants" { lib.constants[i].clone() } else { lib.units[i].clone() }
+                        let row = v.style(ui.Style { radius: 5.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(accent_soft()) })
+                        let name = v.style(ui.Style { color: .Some(if tab == "units" { p.unit_chrome } else { p.ink }), font: ui.Font.sized(12.5, 0) })
+                        let body = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(12.5, 0) })
+                        v.row_ix(i, ui.Box { w: .Fixed(360.0), gap: 8.0, align: .Center, style: row, pad: ui.Insets.xy(6.0, 5.0) }) { mut v =>
+                            v.col("n", ui.Box { w: .Fixed(44.0) }) { mut v => v.text("t", e.name.replace(".", ""), name) }
+                            v.text("title", e.title, body)
+                            v.space()
+                            v.text("value", e.value, body)
+                        }
+                        v.on_click(.MenuPick("snippet:${e.name}"))
+                    }
+                }
+            } else {
+                let all = quire.mathedit.symbol_table()
+                let items: Vec<u64> = []
+                for i in 0..all.len() {
+                    if all[i].category == tab && all[i].label == "" { items.push(i) }
+                }
+                v.col("grid", ui.Box { w: .Fill, gap: 4.0, pad: fb_pad(10.0, 8.0, 10.0, 10.0) }) { mut v =>
+                    for line in 0..(items.len() + 7) / 8 {
+                        v.row_ix(line, ui.Box { gap: 4.0 }) { mut v =>
+                            for k in line * 8..std.num.min<u64>(line * 8 + 8, items.len()) {
+                                let at = items[k]
+                                let tile = fb_tile_style(mut v, dark)
+                                let glyph = v.style(ui.Style {
+                                    color: .Some(if all[at].text_only { p.muted } else { ink })
+                                    font: ui.Font.sized(17.0, quire.app.math_view.MATH_FACE)
+                                })
+                                v.col_ix(k, ui.Box { w: .Fixed(41.5), h: .Fixed(38.0), style: tile, align: .Center, justify: .Center }) { mut v =>
+                                    v.text("s", all[at].insert, glyph)
+                                }
+                                v.on_click(.MenuPick("snippet:${all[at].insert}"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -19,8 +19,6 @@ pub fn inspector_view(s: State, mut v: ui.View<Msg>, p: Palette) { inspector_pan
 pub fn sidebar_view(s: State, mut v: ui.View<Msg>, p: Palette) { outline_panel(s, mut v, p) }
 pub fn find_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
 
-// Menus and the format bar (menus.blood, format_bar.blood).
-pub fn format_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
 
 // Tables and controls (table_view.blood, controls_view.blood).
 pub fn choice_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) { content_placeholder(mut v, item) }

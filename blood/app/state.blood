@@ -985,6 +985,10 @@ pub fn State.show(mut s: State, name: str) {
     if name == "file-menu" || name == "view-menu" || name == "insert-menu" || name == "context-menu" || name == "checks" {
         s.menu = name.clone()
     }
+    if name.starts_with("fb-") {
+        s.selected = math.clone()
+        s.menu = name.clone()
+    }
     if name == "palette" { s.palette = true }
     if name == "help" || name == "templates" || name == "settings" || name == "docprops" || name == "share" || name == "browse" {
         show_dialog(mut s, name)

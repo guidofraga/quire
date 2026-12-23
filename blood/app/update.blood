@@ -218,8 +218,13 @@ fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) {
         s.menu = "$name $cmd"
         return
     }
+    if cmd.starts_with("tab:") {
+        s.menu = "fb-symbols ${cmd[4..]}"
+        return
+    }
     s.menu = ""
-    if cmd.starts_with("reveal:") { s.selected = cmd[7..].clone() }
+    if cmd.starts_with("snippet:") { insert_snippet(mut s, cmd[8..], mut cmds) }
+    else if cmd.starts_with("reveal:") { s.selected = cmd[7..].clone() }
     else if cmd.starts_with("zoom_") && cmd != "zoom_in" && cmd != "zoom_out" { s.zoom = (std.num.parse_f64(cmd[5..]) catch { std.Malformed { .. } => 100.0 }) / 100.0 }
     else if cmd == "new_from_template" { show_dialog(mut s, "templates") }
     else if cmd == "settings" || cmd == "help" || cmd == "share" { show_dialog(mut s, cmd) }
@@ -241,6 +246,19 @@ fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) {
     else if cmd == "zoom_in" { cmds.send(.Zoom(1.2)) }
     else if cmd == "zoom_out" { cmds.send(.Zoom(1.0 / 1.2)) }
     else { s.message = "${cmd.replace("_", " ")} is not ported yet" }
+}
+
+/// A gallery pick: at the end of the line of math being typed, or of the selected math.
+fn insert_snippet(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
+    if s.editing.is_none() {
+        s.begin_edit()
+        focus_editor(s, mut cmds)
+    }
+    let .Some(ed) = s.editing else { return }
+    if !(ed.kind is .Line) || ed.line >= ed.lines.len() { return }
+    let line = ed.line
+    let grown = "${ed.lines[line]}$text"
+    s.type_line(line, grown)
 }
 
 fn command_msg(id: u64) -> Msg {
