@@ -100,7 +100,9 @@ against 24 MB). The 72 compared screens differ from the original in 2.8% of the 
   scroll while dragging.
 - A plot's error is written inside the plot, not below it.
 - Text results are cut at 1 MB, and a document may hold 10 million matrix elements.
-- Tested by hand-like scripts on X11 only. Not verified: typing accents, pasting pictures, dropping
-  files and the system's file dialogs in a real Wayland session, input methods (none on Wayland), screen readers.
+- Tested by hand-like scripts, nearly all on X11. In a private Wayland session: opening, typing,
+  saving, copying and pasting text, and pasting a picture work. Not verified there: accents by dead
+  keys, dropping files, copying a plot as a picture and the system's file dialogs. Input methods are
+  not supported on Wayland; screen readers are not verified.
 - Saving through a symbolic link replaces the link with a file (the original does the same).
 - Only Linux x86_64 is supported.

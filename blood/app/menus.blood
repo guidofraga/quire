@@ -467,6 +467,10 @@ pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     for it in s.items {
         if v.hover_within(sheet.child("at-${it.id}").child("box")) { over = it.id.clone() }
     }
+    // the text being edited lies over its region's box
+    if s.editing is .Some(ed) && ed.kind is .Text {
+        if editor_id(s) is .Some(id) && v.hover_within(id) { over = ed.id.clone() }
+    }
     // a context menu asked for off the page (the toolbar, a panel) is not one: draw nothing
     let off = s.menu == "context-menu" && !menu_on_page(s, v.context_point(), v.width())
     if s.menu == "" || s.menu.starts_with("fb-") || off {

@@ -626,6 +626,7 @@ priv fn prepare_build_view<Msg>(mut w: Scene<Msg>) -> bool {
     w.staged_measure_dropped = false
     if w.staged && !measure_dropped && w.draft.now_ns == w.now_ns && w.draft.vw == w.slab.v.vw && w.draft.vh == w.slab.v.vh
         && (!w.draft.reads_hover || w.draft.hovered == w.eph.hover)
+        && w.draft.context_x == w.eph.context_x && w.draft.context_y == w.eph.context_y
         && !w.draft.measure_stale() && !(w.draft.springs.moving && w.draft.springs.pref != w.motion.pref) {
         swap_draw_target(mut w)
         w.staged = false

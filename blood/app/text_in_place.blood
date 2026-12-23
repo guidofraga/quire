@@ -434,7 +434,8 @@ pub fn text_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 else { ui.Reply.Pass }
             }
             .Text { text } => ui.Reply.Send(Msg.TextEdit(.Typed(text.clone())))
-            .Down { button: _, clicks: _ } => ui.Reply.Send(Msg.TextEdit(.Put { at: tx_nearest(stops, ev.x.to_f64() / z, ev.y.to_f64() / z), keep: ev.mods.shift }))
+            // the right button opens the menu, which acts on the selection as it is
+            .Down { button, .. } => if button != ui.Button.Left { ui.Reply.Pass } else { ui.Reply.Send(Msg.TextEdit(.Put { at: tx_nearest(stops, ev.x.to_f64() / z, ev.y.to_f64() / z), keep: ev.mods.shift })) }
             .Move => if dragging { ui.Reply.Send(Msg.TextEdit(.Drag(tx_nearest(stops, ev.x.to_f64() / z, ev.y.to_f64() / z)))) } else { ui.Reply.Pass }
             .Up { button: _ } => ui.Reply.Send(Msg.TextEdit(.Release))
             _ => ui.Reply.Pass

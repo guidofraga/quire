@@ -11,6 +11,7 @@ import drive
 from drive import X, check
 from clipboard import Other
 
+CUT = (97, 175)  # in the menu of a right click at (75, 76)
 OUTSIDE = "x *y* _z_ `c` $5 [d]\n- e"
 
 
@@ -142,8 +143,23 @@ def across(s):
     return "Backspace, Delete and typing, each undone"
 
 
+
+def right_click(s):
+    """The right button on the text being edited: its menu acts on the selection, not the region."""
+    path = s.write_doc("rc.quire", [text(0, "a *bold* c"), text(1, "two")])
+    s.start(path)
+    open_text(s, path, 0, saved=False)
+    s.key("Left")
+    s.key("Left")
+    s.key("Left", shift=True, times=2)
+    s.click(75, 76, button=3)
+    s.shot("menu")
+    s.click(*CUT)
+    got = texts(s, path)
+    check(got == ["a *bo* c", "two"], "after Cut the texts are %r" % got)
+
 if __name__ == "__main__":
     drive.SCENARIOS.clear()
-    for f in (within, plain_paste, across):
+    for f in (within, plain_paste, across, right_click):
         drive.scenario(f)
     sys.exit(drive.main())
