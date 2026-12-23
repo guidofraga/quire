@@ -5,7 +5,7 @@ pub fn document_argument(args: Vec<str>) -> Option<str> {
     let skip = false
     for a in args {
         if skip { skip = false }
-        else if a == "--headless-render" || a == "--frames" { skip = true }
+        else if a == "--headless-render" || a == "--frames" || a == "--zoom" { skip = true }
         else if a == "--dark" || a == "--no-outline" { continue }
         else if !a.starts_with("--") { return .Some(a.clone()) }
     }
@@ -40,7 +40,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
         let args = std.os.args()
         let s = State.new()
         s.recent = load_recent()
-        for a in args {
+        for i in 0..args.len() {
+            let a = args[i]
+            if a == "--zoom" && i + 1 < args.len() {
+                let z = std.num.parse_f64(args[i + 1]) catch { std.Malformed { .. } => 1.0 }
+                if z >= 0.3 && z <= 3.0 { s.zoom = z }
+            }
             if a == "--dark" { s.dark = true }
             if a == "--no-outline" { s.outline = false }
         }
