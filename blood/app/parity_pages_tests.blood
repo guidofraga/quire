@@ -1,0 +1,211 @@
+/// The cases of pages.test.ts, noteAlign.test.ts, checks.test.ts and export.test.ts.
+namespace quire.app
+
+fn par_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.005 }
+
+fn par_doc(page: str) -> quire.doc.Document {
+    quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"T\"},\"page\":$page}"), regions: [] }
+}
+
+test "parity pages: lengths with units" {
+    for s in ["25.4mm", "2.54 cm"] { assert par_near(quire.pdf.length(json_str(s), 0.0), 96.0) }
+    assert quire.pdf.length(json_str("1in"), 0.0) == 96.0
+    assert quire.pdf.length(json_str("72pt"), 0.0) == 96.0
+    assert quire.pdf.length(json_str("12"), 0.0) == 12.0
+    assert quire.pdf.length(json_of("40"), 0.0) == 40.0
+}
+
+test "parity pages: a length it cannot read is the fallback" {
+    assert quire.pdf.length(json_str("wide"), 7.0) == 7.0
+    assert quire.pdf.length(json_str("10 furlongs"), 7.0) == 7.0
+    assert quire.pdf.length(json_of("null"), 7.0) == 7.0
+}
+
+test "parity pages: A4 portrait with 20 mm margins" {
+    let mm = 96.0 / 25.4
+    let g = page_geom(par_doc("{}"))
+    assert par_near(g.w, 210.0 * mm) && par_near(g.h, 297.0 * mm) && par_near(g.left, 20.0 * mm)
+    assert par_near(g.w - g.left - g.right, 170.0 * mm) && par_near(g.h - g.top - g.bottom, 257.0 * mm)
+}
+
+test "parity pages: landscape swaps sides" {
+    let mm = 96.0 / 25.4
+    let g = page_geom(par_doc("{\"paper\":\"Letter\",\"orientation\":\"landscape\"}"))
+    assert par_near(g.w, 279.4 * mm) && par_near(g.h, 215.9 * mm)
+}
+
+test "parity pages: custom sizes and margins, on screen as in print" {
+    let mm = 96.0 / 25.4
+    let g = page_geom(par_doc("{\"paper\":[\"100mm\",\"200mm\"],\"margins\":{\"top\":\"1cm\",\"right\":\"0mm\",\"bottom\":\"1cm\",\"left\":\"0mm\"}}"))
+    assert par_near(g.w - g.left - g.right, 100.0 * mm) && par_near(g.h - g.top - g.bottom, 180.0 * mm)
+}
+
+test "parity pages: never less than 100 px of content" {
+    let g = quire.pdf.geometry(json_of("{\"paper\":[\"50mm\",\"50mm\"],\"margins\":{\"top\":\"30mm\",\"right\":\"30mm\",\"bottom\":\"30mm\",\"left\":\"30mm\"}}"))
+    assert g.content_w == 100.0 && g.content_h == 100.0
+}
+
+test "parity pages: the paper in points" {
+    let g = quire.pdf.geometry(json_of("{\"paper\":\"A4\"}"))
+    assert std.f64.abs(g.paper_w * 0.75 - 595.28) < 0.05 && std.f64.abs(g.paper_h * 0.75 - 841.89) < 0.05
+}
+
+test "parity pages: which pages a spec names" {
+    let cases: [(str, u64, bool); 12] = [("", 3, true), ("all", 3, true), ("odd", 3, true), ("odd", 4, false), ("even", 4, true), ("1", 1, true), ("1", 2, false), ("2-4", 3, true), ("2-4", 5, false), ("1, 3", 3, true), ("1,3", 2, false), (" Odd ", 1, true)]
+    for c in cases { assert quire.pdf.page_matches(c.0, c.1) == c.2 }
+}
+
+fn par_context() -> quire.pdf.FieldContext {
+    quire.pdf.FieldContext { page: "2", pages: 5, file: "beam.quire", title: "Beam", author: "Ana", company: "ACME", date: quire.pdf.local_date("2026-01-31", "en-US"), time: quire.pdf.local_time("09:05", "en-US") }
+}
+
+test "parity pages: every field is filled" {
+    assert quire.pdf.fill_fields("{title} – {file} – Page {page} of {pages} – {author}, {company}", par_context()) == "Beam – beam.quire – Page 2 of 5 – Ana, ACME"
+    assert quire.pdf.fill_fields("{date}", par_context()) == "1/31/2026"
+    assert quire.pdf.fill_fields("{time}", par_context()).contains("9:05")
+}
+
+test "parity pages: the section field" {
+    let c = par_context()
+    assert quire.pdf.fill_fields("{section}", c) == ""
+    c.section = "Loads"
+    assert quire.pdf.fill_fields("{section} – {page}", c) == "Loads – 2"
+}
+
+test "parity pages: unknown fields stay as typed" {
+    assert quire.pdf.fill_fields("{nope} {page}", par_context()) == "{nope} 2"
+    assert quire.pdf.fill_fields("{ {page} {", par_context()) == "{ 2 {"
+}
+
+test "parity pages: even pages by their printed number" {
+    assert !quire.pdf.even_page(0, 1) && quire.pdf.even_page(1, 1) && !quire.pdf.even_page(2, 1)
+    assert quire.pdf.even_page(0, 2)
+}
+
+test "parity pages: what a band shows on a page" {
+    let hf = json_of("{\"left\":\"Report\",\"right\":\"{page}\",\"even\":{\"left\":\"{page}\",\"right\":\"Even\"}}")
+    assert member_str(quire.pdf.content_on(hf.clone(), 0, 1, false), "left") == "Report"
+    assert member_str(quire.pdf.content_on(hf.clone(), 1, 1, false), "right") == "Even"
+    assert member_str(quire.pdf.content_on(hf.clone(), 2, 1, false), "left") == "Report"
+    assert quire.pdf.content_on(hf, 0, 1, true).is_null()
+    assert member_str(quire.pdf.content_on(json_of("{\"center\":\"x\"}"), 1, 1, false), "center") == "x"
+    assert quire.pdf.content_on(json_of("null"), 0, 1, false).is_null()
+}
+
+test "parity pages: even pages start as a mirror" {
+    let m = dlg_mirrored(json_of("{\"left\":\"A\",\"center\":\"B\",\"right\":\"{page}\",\"image\":{\"src\":\"assets/a.png\"}}"))
+    assert member_str(m, "left") == "{page}" && member_str(m, "center") == "B" && member_str(m, "right") == "A"
+    assert m.encode().contains("\"slot\":\"right\"")
+}
+
+fn par_band(hf: str, content: str, room: f64) -> quire.pdf.BandLayout {
+    quire.pdf.band_layout(json_of(hf), json_of(content), room)
+}
+
+test "parity pages: a band is centred in its margin" {
+    let l = par_band("null", "null", 76.0)
+    assert par_near(l.font_px, 8.0 * 96.0 / 72.0) && par_near(l.offset, (76.0 - l.row_h) / 2.0)
+    assert l.image_h == 0.0 && l.rule_w == 0.0
+}
+
+test "parity pages: the row's distance from the edge stays inside the margin" {
+    let near = par_band("{\"distance\":\"5mm\"}", "null", 76.0)
+    assert par_near(near.offset, 5.0 * 96.0 / 25.4)
+    let far = par_band("{\"distance\":\"50mm\",\"rule\":{}}", "null", 76.0)
+    assert par_near(far.offset + far.row_h + 3.0 + far.rule_w, 76.0)
+}
+
+test "parity pages: a band's image" {
+    let img = "{\"image\":{\"src\":\"assets/a.png\"}}"
+    assert par_band("{}", img, 80.0).image_h == 40.0
+    assert par_band("{}", "{\"image\":{\"src\":\"a\",\"height\":\"10mm\"}}", 80.0).image_h == std.f64.round(10.0 * 96.0 / 25.4)
+    assert par_band("{}", "{\"image\":{\"src\":\"a\",\"height\":\"100mm\"}}", 80.0).image_h == 76.0
+    assert par_band("{}", img, 80.0).row_h == 40.0
+}
+
+test "parity pages: the rule's width and the text size" {
+    assert par_near(par_band("{\"rule\":{}}", "null", 76.0).rule_w, 0.5 * 96.0 / 72.0)
+    assert par_near(par_band("{\"rule\":{\"width\":\"1.5pt\"}}", "null", 76.0).rule_w, 2.0)
+    assert par_near(par_band("{\"size\":12}", "null", 76.0).font_px, 16.0)
+}
+
+test "parity pages: the default header colour is readable on white" {
+    // #6e737c, the colour both the screen and the PDF use when none is set
+    let l = 0.2126 * par_channel(0x6e) + 0.7152 * par_channel(0x73) + 0.0722 * par_channel(0x7c)
+    assert 1.05 / (l + 0.05) >= 4.7
+}
+
+fn par_channel(v: u64) -> f64 {
+    let c = v.to_f64() / 255.0
+    if c <= 0.03928 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+fn par_item(id: str, top: f64, left: f64, member: bool, page: u64) -> quire.pdf.RunItem {
+    quire.pdf.RunItem { id: id.clone(), page, left, top, member }
+}
+
+fn par_runs(move items: Vec<quire.pdf.RunItem>) -> str {
+    let names: Vec<str> = []
+    for it in items { names.push(it.id.clone()) }
+    let out: str = ""
+    for run in quire.pdf.note_runs(items) {
+        if !out.is_empty() { out.push("|") }
+        for i in run { out.push(names[i]) }
+    }
+    out
+}
+
+test "parity notes: stacked formulas at one left edge" {
+    assert par_runs([par_item("c", 300.0, 100.0, true, 0), par_item("a", 100.0, 100.0, true, 0), par_item("b", 200.0, 100.0, true, 0)]) == "abc"
+    assert par_runs([par_item("a", 100.0, 100.0, true, 0)]) == ""
+}
+
+test "parity notes: a pixel or two of difference, not more" {
+    assert par_runs([par_item("a", 100.0, 100.0, true, 0), par_item("b", 200.0, 101.5, true, 0)]) == "ab"
+    assert par_runs([par_item("a", 100.0, 100.0, true, 0), par_item("b", 200.0, 140.0, true, 0)]) == ""
+}
+
+test "parity notes: a region that is not a member ends a run" {
+    let got = par_runs([par_item("a", 100.0, 100.0, true, 0), par_item("b", 200.0, 100.0, true, 0), par_item("x", 300.0, 100.0, false, 0), par_item("c", 400.0, 100.0, true, 0), par_item("d", 500.0, 100.0, true, 0)])
+    assert got == "ab|cd"
+    assert par_runs([par_item("a", 100.0, 100.0, true, 0), par_item("t", 150.0, 50.0, false, 0), par_item("b", 200.0, 100.0, true, 0)]) == ""
+}
+
+fn par_left(id: str, top: f64) -> quire.pdf.RunItem { quire.pdf.RunItem { id: id.clone(), left: 100.0, top, right: 300.0 } }
+
+test "parity notes: columns and pages" {
+    assert par_runs([par_item("a", 100.0, 100.0, true, 0), par_item("f", 150.0, 400.0, true, 0), par_item("b", 200.0, 100.0, true, 0)]) == "ab"
+    assert par_runs([par_left("a", 100.0), par_item("x", 100.0, 400.0, true, 0), par_left("b", 200.0), par_item("y", 200.0, 400.0, true, 0)]) == "ab|xy"
+    assert par_runs([par_item("a", 100.0, 100.0, true, 0), par_item("b", 100.0, 100.0, true, 1)]) == ""
+}
+
+fn par_line(width: f64, room: f64) -> quire.pdf.RunLine { quire.pdf.RunLine { left: 0.0, width, note: 150.0, room } }
+
+test "parity notes: every line takes the widest formula's width" {
+    let w = quire.pdf.run_widths([par_line(100.0, -1.0), par_line(300.0, -1.0)])
+    assert w[0] == 300.0 && w[1] == 300.0
+}
+
+test "parity notes: a line whose note would reach the region beside it keeps its own width" {
+    let w = quire.pdf.run_widths([par_line(100.0, -1.0), par_line(300.0, -1.0), par_line(60.0, 330.0)])
+    assert w[0] == 300.0 && w[1] == 300.0 && w[2] == 0.0
+    assert quire.pdf.run_widths([par_line(100.0, -1.0), par_line(300.0, -1.0), par_line(60.0, 500.0)])[2] == 300.0
+    let none = quire.pdf.run_widths([par_line(300.0, -1.0), par_line(60.0, 330.0)])
+    assert none[0] == 0.0 && none[1] == 0.0
+}
+
+test "parity checks: a utilisation is a whole percentage that agrees with its mark" {
+    assert percent(0.87) == "87%" && percent(0.004) == "0%" && percent(1.0) == "100%" && percent(1.354) == "135%"
+    assert percent(0.9996) == "99%" && percent(1.0004) == "101%"
+}
+
+test "parity checks: coloured by how close it is" {
+    assert check_level(0.89) == "ok" && check_level(0.9) == "near" && check_level(1.0) == "near" && check_level(1.01) == "over"
+}
+
+test "parity pages: the pictures of backgrounds, headers and footers are all carried" {
+    let d = par_doc("{\"backgrounds\":[{\"src\":\"assets/bg.png\"}],\"header\":{\"image\":{\"src\":\"assets/logo.png\"},\"even\":{\"image\":{\"src\":\"assets/even.png\"}}},\"footer\":{\"left\":\"x\"}}")
+    let got = quire.pdf.asset_names(d)
+    for want in ["assets/bg.png", "assets/logo.png", "assets/even.png"] { assert got.contains(want) }
+    assert got.len() == 3
+}
