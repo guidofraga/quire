@@ -5,12 +5,20 @@ test "typing and deleting in shown text changes nothing else, in every example" 
     let places: u64 = 0
     let deleted: u64 = 0
     let said = ""
+    let texts: u64 = 0
+    let before_marks: u64 = 0
+    let now: u64 = 0
     for (name, json) in agree_docs() {
         let d = parse_document(json) ?? empty_document()
         let s = State.new()
         s.show_document(d, "")
         for src in s.text.sources {
             let source: str = src.text.clone()
+            texts += 1
+            let t: str = source.clone()
+            if !t.contains("{") && !t.contains("`") && !t.contains("|") && !t.contains("[^") && !t.contains("$$") { before_marks += 1 }
+            if !edits_in_place(t) { continue }
+            now += 1
             let before = shown(source)
             for (k, at) in caret_places(source) {
                 places += 1
@@ -26,11 +34,16 @@ test "typing and deleting in shown text changes nothing else, in every example" 
                     deleted += 1
                     let after = shown(next)
                     if after.seen.len() >= before.seen.len() { said.push("$name: deleting at $at\n") }
+                    // attribute lines stay
+                    for l in source.split("\n") {
+                        if l.starts_with("{.") && !next.contains(l) { said.push("$name: attributes lost at $at\n") }
+                    }
                 }
             }
         }
     }
     assert said == ""
+    assert now + 6 > texts && now > before_marks
     assert places > 1000
     assert deleted > 800
 }
@@ -45,4 +58,28 @@ test "markup is stepped over, never edited" {
     }
     assert type_at("ab", 1, "*") == .Some("a*b")
     assert delete_before("*a*", 1).is_none()
+}
+
+test "coloured text and titles are edited, their attributes kept" {
+    let source = "{.title}\n# Beam\n\nA [red]{color=red} and `code` end"
+    assert edits_in_place(source)
+    assert type_at(source, 12, "z") == .Some("{.title}\n# Bzeam\n\nA [red]{color=red} and `code` end")
+    assert delete_before("[a]{color=red}b", 2) == .Some("b")
+    for (_, at) in caret_places(source) {
+        if type_at(source, at, "z") is .Some(next) {
+            assert next.starts_with("{.title}\n# ")
+            assert next.contains("]{color=red}")
+        }
+    }
+}
+
+test "math, fields and references are one character" {
+    for atom in ["$`x+1`", "{= M in kN*m}", "[](#ref:h1){.page}", "`M`{=qfield}"] {
+        let source: str = "a ${atom} b"
+        assert edits_in_place(source)
+        assert shown(source).seen == "a \u{1} b\n"
+        let end: u64 = 2 + atom.len()
+        assert delete_before(source, end) == .Some("a  b")
+        for (_, at) in caret_places(source) { assert at <= 2 || at >= end }
+    }
 }

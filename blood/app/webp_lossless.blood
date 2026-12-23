@@ -1,0 +1,368 @@
+/// VP8L, the lossless WebP bit stream, for data that may come from anyone: bounded in pixels,
+/// `.None` when damaged.
+namespace quire.app
+
+priv struct Lsb { at: u64 = 0, acc: u64 = 0, left: u64 = 0, short: bool = false }
+
+/// The next `n` bits, low bit first; `short` is set once the data has run out.
+priv fn bits(d: [u8], mut b: Lsb, n: u64) -> u64 {
+    while b.left < n {
+        if b.at < d.len() {
+            b.acc += d[b.at].to_u64() << b.left
+            b.at += 1
+        } else {
+            b.short = true
+        }
+        b.left += 8
+    }
+    let v = b.acc & ((1u64 << n) - 1)
+    b.acc = b.acc >> n
+    b.left -= n
+    v
+}
+
+/// A canonical prefix code: how many symbols of each length, and the symbols in code order.
+priv struct Code { counts: Vec<u64>, syms: Vec<u16>, single: bool }
+
+priv fn build(lengths: Vec<u8>) -> Option<Code> {
+    let counts: Vec<u64> = []
+    for _ in 0..16 { counts.push(0u64) }
+    let used: u64 = 0
+    for l in lengths {
+        if l > 15 { return .None }
+        if l > 0 {
+            counts[l.to_u64()] += 1
+            used += 1
+        }
+    }
+    let syms: Vec<u16> = []
+    for n in 1..16u64 {
+        if counts[n] == 0 { continue }
+        for s in 0..lengths.len() { if lengths[s].to_u64() == n { syms.push(s.to_u16()) } }
+    }
+    if used == 1 { return .Some(Code { counts, syms, single: true }) }
+    let space: u64 = 0
+    for n in 1..16u64 { space += counts[n] << (15 - n) }
+    if space != 32768 { return .None }
+    .Some(Code { counts, syms, single: false })
+}
+
+priv fn next_symbol(d: [u8], mut b: Lsb, c: Code) -> u64 {
+    if c.single { return c.syms[0].to_u64() }
+    let code: u64 = 0
+    let first: u64 = 0
+    let index: u64 = 0
+    for n in 1..16u64 {
+        code += bits(d, mut b, 1)
+        let count = c.counts[n]
+        if code < first + count { return c.syms[index + code - first].to_u64() }
+        index += count
+        first = (first + count) * 2
+        code *= 2
+    }
+    b.short = true
+    0u64
+}
+
+priv fn read_code(d: [u8], mut b: Lsb, alphabet: u64) -> Option<Code> {
+    let lengths: Vec<u8> = []
+    for _ in 0..alphabet { lengths.push(0u8) }
+    if bits(d, mut b, 1) == 1 {
+        let n = bits(d, mut b, 1) + 1
+        let wide = bits(d, mut b, 1)
+        let first = bits(d, mut b, 1 + wide * 7)
+        if first >= alphabet { return .None }
+        lengths[first] = 1u8
+        if n == 2 {
+            let second = bits(d, mut b, 8)
+            if second >= alphabet { return .None }
+            lengths[second] = 1u8
+        }
+    } else {
+        let order: [u64; 19] = [17u64, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        let of_lengths: Vec<u8> = []
+        for _ in 0..19 { of_lengths.push(0u8) }
+        let n = bits(d, mut b, 4) + 4
+        for i in 0..n { of_lengths[order[i]] = bits(d, mut b, 3).to_u8() }
+        let .Some(meta) = build(of_lengths) else { return .None }
+        let most = alphabet
+        if bits(d, mut b, 1) == 1 {
+            let width = 2 + 2 * bits(d, mut b, 3)
+            most = 2 + bits(d, mut b, width)
+            if most > alphabet { return .None }
+        }
+        let previous = 8u8
+        let s: u64 = 0
+        while s < alphabet && most > 0 {
+            most -= 1
+            let v = next_symbol(d, mut b, meta)
+            if b.short { return .None }
+            if v < 16 {
+                lengths[s] = v.to_u8()
+                s += 1
+                if v != 0 { previous = v.to_u8() }
+            } else {
+                let again = if v == 16 { 3 + bits(d, mut b, 2) } else if v == 17 { 3 + bits(d, mut b, 3) } else { 11 + bits(d, mut b, 7) }
+                if s + again > alphabet { return .None }
+                let what = if v == 16 { previous } else { 0u8 }
+                for _ in 0..again {
+                    lengths[s] = what
+                    s += 1
+                }
+            }
+        }
+    }
+    if b.short { return .None }
+    build(lengths)
+}
+
+/// A length or a distance from its prefix symbol.
+priv fn run_of(d: [u8], mut b: Lsb, s: u64) -> u64 {
+    if s < 4 { return s + 1 }
+    let extra = (s - 2) >> 1
+    ((2 + (s & 1)) << extra) + bits(d, mut b, extra) + 1
+}
+
+priv fn part(size: u64, shift: u64) -> u64 { (size + (1u64 << shift) - 1) >> shift }
+
+/// One entropy coded image of `w` by `h` RGBA pixels.
+priv fn image(d: [u8], mut b: Lsb, w: u64, h: u64, top: bool) -> Option<Vec<u8>> {
+    let cache_bits: u64 = 0
+    if bits(d, mut b, 1) == 1 {
+        cache_bits = bits(d, mut b, 4)
+        if cache_bits < 1 || cache_bits > 11 { return .None }
+    }
+    let cache_size: u64 = if cache_bits > 0 { 1u64 << cache_bits } else { 0 }
+    let meta: Vec<u16> = []
+    let block: u64 = 0
+    let groups: u64 = 1
+    if top && bits(d, mut b, 1) == 1 {
+        block = bits(d, mut b, 3) + 2
+        let .Some(map) = image(d, mut b, part(w, block), part(h, block), false) else { return .None }
+        for i in 0..map.len() / 4 {
+            let g = map[i * 4].to_u64() * 256 + map[i * 4 + 1].to_u64()
+            if g + 1 > groups { groups = g + 1 }
+            meta.push(g.to_u16())
+        }
+        if groups > 4096 { return .None }
+    }
+    let codes: Vec<Code> = []
+    for _ in 0..groups {
+        let .Some(green) = read_code(d, mut b, 280 + cache_size) else { return .None }
+        codes.push(green)
+        for _ in 0..3 {
+            let .Some(c) = read_code(d, mut b, 256) else { return .None }
+            codes.push(c)
+        }
+        let .Some(far) = read_code(d, mut b, 40) else { return .None }
+        codes.push(far)
+    }
+    let total = w * h
+    let out: Vec<u8> = []
+    for _ in 0..total * 4 { out.push(0u8) }
+    let cache: Vec<u8> = []
+    for _ in 0..cache_size * 4 { cache.push(0u8) }
+    let cached: u64 = 0
+    let at: u64 = 0
+    let across: u64 = if block > 0 { part(w, block) } else { 0 }
+    while at < total {
+        if b.short { return .None }
+        let g: u64 = 0
+        if block > 0 { g = meta[((at / w) >> block) * across + ((at % w) >> block)].to_u64() * 5 }
+        let s = next_symbol(d, mut b, codes[g])
+        if s < 256 {
+            out[at * 4] = next_symbol(d, mut b, codes[g + 1]).to_u8()
+            out[at * 4 + 1] = s.to_u8()
+            out[at * 4 + 2] = next_symbol(d, mut b, codes[g + 2]).to_u8()
+            out[at * 4 + 3] = next_symbol(d, mut b, codes[g + 3]).to_u8()
+            at += 1
+        } else if s < 280 {
+            let length = run_of(d, mut b, s - 256)
+            let far_symbol = next_symbol(d, mut b, codes[g + 4])
+            let plane = run_of(d, mut b, far_symbol)
+            let far: u64 = 1
+            if plane > 120 {
+                far = plane - 120
+            } else {
+                let signed = WEBP_DISTANCES[(plane - 1) * 2] + WEBP_DISTANCES[(plane - 1) * 2 + 1] * w.to_i64()
+                if signed > 1 { far = signed.to_u64() }
+            }
+            if far > at || at + length > total { return .None }
+            for i in at * 4..(at + length) * 4 { out[i] = out[i - far * 4] }
+            at += length
+        } else {
+            let k = s - 280
+            if k >= cache_size { return .None }
+            // pixels not yet in the cache go in before it is read
+            while cached < at {
+                put(out, mut cache, cached, cache_bits)
+                cached += 1
+            }
+            for i in 0..4 { out[at * 4 + i] = cache[k * 4 + i] }
+            at += 1
+        }
+        if cache_size > 0 {
+            while cached < at {
+                put(out, mut cache, cached, cache_bits)
+                cached += 1
+            }
+        }
+    }
+    if b.short { return .None }
+    .Some(out)
+}
+
+priv fn put(out: Vec<u8>, mut cache: Vec<u8>, i: u64, cache_bits: u64) {
+    let argb = (out[i * 4 + 3].to_u64() << 24) + (out[i * 4].to_u64() << 16) + (out[i * 4 + 1].to_u64() << 8) + out[i * 4 + 2].to_u64()
+    let k = ((argb * 0x1e35a7bd) & 0xffffffff) >> (32 - cache_bits)
+    for j in 0..4 { cache[k * 4 + j] = out[i * 4 + j] }
+}
+
+priv struct Transform { kind: u64, shift: u64 = 0, wide: u64, data: Vec<u8> = [] }
+
+/// The pixels of a VP8L stream whose size is already known (`w`, `h`), from the transforms on.
+pub fn webp_pixels(d: [u8], w: u64, h: u64, skip: u64) -> Option<Vec<u8>> {
+    let b = Lsb { at: skip }
+    let transforms: Vec<Transform> = []
+    let seen: u64 = 0
+    let wide = w
+    while bits(d, mut b, 1) == 1 {
+        let kind = bits(d, mut b, 2)
+        if (seen & (1u64 << kind)) != 0 { return .None }
+        seen = seen | (1u64 << kind)
+        let t = Transform { kind, wide }
+        if kind == 0 || kind == 1 {
+            t.shift = bits(d, mut b, 3) + 2
+            let .Some(data) = image(d, mut b, part(wide, t.shift), part(h, t.shift), false) else { return .None }
+            t.data = data
+        } else if kind == 3 {
+            let n = bits(d, mut b, 8) + 1
+            let .Some(data) = image(d, mut b, n, 1, false) else { return .None }
+            for i in 4..n * 4 { data[i] = ((data[i].to_u64() + data[i - 4].to_u64()) % 256).to_u8() }
+            t.data = data
+            t.shift = if n <= 2 { 3u64 } else if n <= 4 { 2u64 } else if n <= 16 { 1u64 } else { 0u64 }
+            wide = part(wide, t.shift)
+        }
+        transforms.push(t)
+    }
+    let .Some(pixels) = image(d, mut b, wide, h, true) else { return .None }
+    let i = transforms.len()
+    while i > 0 {
+        i -= 1
+        let kind = transforms[i].kind
+        if kind == 0 {
+            unpredict(mut pixels, transforms[i].data, transforms[i].wide, h, transforms[i].shift)
+        } else if kind == 1 {
+            uncolour(mut pixels, transforms[i].data, transforms[i].wide, h, transforms[i].shift)
+        } else if kind == 2 {
+            for p in 0..pixels.len() / 4 {
+                let green = pixels[p * 4 + 1].to_u64()
+                pixels[p * 4] = ((pixels[p * 4].to_u64() + green) % 256).to_u8()
+                pixels[p * 4 + 2] = ((pixels[p * 4 + 2].to_u64() + green) % 256).to_u8()
+            }
+        } else {
+            pixels = unindex(pixels, transforms[i].data, transforms[i].wide, h, transforms[i].shift)
+        }
+    }
+    .Some(pixels)
+}
+
+priv fn unindex(packed: Vec<u8>, table: Vec<u8>, w: u64, h: u64, shift: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let each: u64 = 8u64 >> shift
+    let across = part(w, shift)
+    let n = table.len() / 4
+    for y in 0..h {
+        for x in 0..w {
+            let green = packed[(y * across + (x >> shift)) * 4 + 1].to_u64()
+            let k = (green >> ((x & ((1u64 << shift) - 1)) * each)) & ((1u64 << each) - 1)
+            for c in 0..4 { out.push(if k < n { table[k * 4 + c] } else { 0u8 }) }
+        }
+    }
+    out
+}
+
+priv fn delta(t: u8, c: u8) -> i64 {
+    let a = if t < 128 { t.to_i64() } else { t.to_i64() - 256 }
+    let v = if c < 128 { c.to_i64() } else { c.to_i64() - 256 }
+    (a * v) >> 5
+}
+
+priv fn uncolour(mut p: Vec<u8>, data: Vec<u8>, w: u64, h: u64, shift: u64) {
+    let across = part(w, shift)
+    for y in 0..h {
+        for x in 0..w {
+            let t = ((y >> shift) * across + (x >> shift)) * 4
+            let at = (y * w + x) * 4
+            let green = p[at + 1]
+            // the block's pixel holds green_to_red in blue, green_to_blue in green, red_to_blue in red
+            let red = (p[at].to_i64() + delta(data[t + 2], green) + 512) % 256
+            let blue = (p[at + 2].to_i64() + delta(data[t + 1], green) + delta(data[t], red.to_u8()) + 512) % 256
+            p[at] = red.to_u8()
+            p[at + 2] = blue.to_u8()
+        }
+    }
+}
+
+priv fn mean(a: i64, b: i64) -> i64 { (a + b) / 2 }
+
+priv fn byte(v: i64) -> i64 { if v < 0 { 0i64 } else if v > 255 { 255i64 } else { v } }
+
+priv fn gap(a: i64, b: i64) -> i64 { if a < b { b - a } else { a - b } }
+
+priv fn unpredict(mut p: Vec<u8>, data: Vec<u8>, w: u64, h: u64, shift: u64) {
+    let across = part(w, shift)
+    for y in 0..h {
+        for x in 0..w {
+            let at = (y * w + x) * 4
+            let mode: u64 = 0
+            if y == 0 {
+                if x > 0 { mode = 1 }
+            } else if x == 0 {
+                mode = 2
+            } else {
+                mode = data[((y >> shift) * across + (x >> shift)) * 4 + 1].to_u64() % 16
+            }
+            let pick_left = false
+            if mode == 11 {
+                let to_left: i64 = 0
+                let to_top: i64 = 0
+                for c in 0..4 {
+                    let l = p[at - 4 + c].to_i64()
+                    let t = p[at - w * 4 + c].to_i64()
+                    let tl = p[at - w * 4 - 4 + c].to_i64()
+                    to_left += gap(t, tl)
+                    to_top += gap(l, tl)
+                }
+                pick_left = to_left < to_top
+            }
+            for c in 0..4u64 {
+                let guess: i64 = if c == 3 { 255i64 } else { 0i64 }
+                if mode >= 1 && mode <= 13 {
+                    let l: i64 = if x > 0 { p[at - 4 + c].to_i64() } else { 0i64 }
+                    let t: i64 = if y > 0 { p[at - w * 4 + c].to_i64() } else { 0i64 }
+                    let tl: i64 = if x > 0 && y > 0 { p[at - w * 4 - 4 + c].to_i64() } else { 0i64 }
+                    // in the last column this is the first pixel of the row itself
+                    let tr: i64 = if y > 0 { p[at - w * 4 + 4 + c].to_i64() } else { 0i64 }
+                    if mode == 1 { guess = l }
+                    else if mode == 2 { guess = t }
+                    else if mode == 3 { guess = tr }
+                    else if mode == 4 { guess = tl }
+                    else if mode == 5 { guess = mean(mean(l, tr), t) }
+                    else if mode == 6 { guess = mean(l, tl) }
+                    else if mode == 7 { guess = mean(l, t) }
+                    else if mode == 8 { guess = mean(tl, t) }
+                    else if mode == 9 { guess = mean(t, tr) }
+                    else if mode == 10 { guess = mean(mean(l, tl), mean(t, tr)) }
+                    else if mode == 11 { guess = if pick_left { l } else { t } }
+                    else if mode == 12 { guess = byte(l + t - tl) }
+                    else {
+                        let m = mean(l, t)
+                        guess = byte(m + (m - tl) / 2)
+                    }
+                }
+                p[at + c] = ((p[at + c].to_i64() + guess) % 256).to_u8()
+            }
+        }
+    }
+}
