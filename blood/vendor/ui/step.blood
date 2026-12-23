@@ -390,6 +390,22 @@ pub fn Scene.rect_of<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<ui.Rect> {
     .Some(w.slab.shown.presented[u])
 }
 
+/// Every text of the last presented frame with its box in the window, in declaration order: what a
+/// test or a picture comparison reads instead of pixels.
+pub fn Scene.texts<Msg>(w: ui.Scene<Msg>) -> Vec<(str, ui.Rect)> {
+    let out: Vec<(str, ui.Rect)> = []
+    let n = w.slab.v.decl.len()
+    for i in 0..n {
+        let len = w.slab.v.decl.text_len[i].to_u64()
+        let at = w.slab.v.decl.text_at[i].to_u64()
+        if len == 0 || at + len > w.slab.v.decl.bytes.len() || i >= w.slab.shown.presented.len() { continue }
+        if i >= w.slab.shown.id.len() || w.slab.shown.id[i] != w.slab.v.decl.id[i] { continue }
+        let bytes = w.slab.v.decl.bytes.view_of()
+        out.push((std.text.from_utf8_lossy(bytes[at..at + len]), w.slab.shown.presented[i]))
+    }
+    out
+}
+
 /// Returns the target vertical scroll offset (in logical points) for `id`, or `0.0` if never scrolled.
 @budget(max_heap_allocs: 0)
 pub fn Scene.scroll_of<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> f32 {
