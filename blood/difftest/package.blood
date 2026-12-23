@@ -5,5 +5,8 @@ Package {
         Dep { name: "quire.ast" }
         Dep { name: "quire.units" }
         Dep { name: "quire.eval" }
+        Dep { name: "quire.doc" }
+        Dep { name: "quire.service" }
+        Dep { name: "quire.cli" }
     ]
 }

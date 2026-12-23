@@ -600,6 +600,8 @@ static void read_cmdline(LinuxShell *s) {
         } else if (strcmp(argv[i], "--headless-daemon") == 0) {
             s->headless_daemon = true;
             s->custom_headless = true;
+        } else if (strcmp(argv[i], "--no-script") == 0 || strcmp(argv[i], "--show") == 0) {
+            s->no_script = true; // headless: only ticks, so a picture shows the state as opened
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             const char *arg = argv[++i];
             if (linux_cmdline_arg_complete(buf, n, sizeof(buf), arg)) {
@@ -711,6 +713,7 @@ static uint64_t headless_next_event(LinuxShell *s, HostEvent *ev_buf) {
     memset(&ev, 0, sizeof(ev));
     ev.t_ns = 1000000000uLL + (uint64_t)s->script_step * TICK_NS;
     int step = s->script_step++;
+    if (s->no_script && step < 7) step = 7;
     switch (step) {
         case 0: ev.kind = EV_MOVE; ev.a = (int32_t)(s->w_pt * 8u); ev.b = (int32_t)(s->h_pt * 8u); break;
         case 1: ev.kind = EV_KEY; ev.a = 9; break;

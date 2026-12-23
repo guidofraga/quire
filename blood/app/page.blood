@@ -39,11 +39,24 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         v.col("box", ui.Box { w: .Fixed(px(s, width)), style: frame }) { mut v =>
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))
+                region_keys(mut v)
             }
             if editing { editor_view(s, mut v, item, p) }
             else { content_view(s, mut v, item, p) }
         }
     }
+}
+
+/// Keys that act on the selected region. They belong to the focused region, not the window, so
+/// Delete and the arrows typed in any field stay in the field.
+fn region_keys(mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    v.on_key(ui.KeyIn.Delete, none, .Delete)
+    v.on_key(ui.KeyIn.Backspace, none, .Delete)
+    v.on_key(ui.KeyIn.Left, none, .Move { dx: -STEP, dy: 0.0 })
+    v.on_key(ui.KeyIn.Right, none, .Move { dx: STEP, dy: 0.0 })
+    v.on_key(ui.KeyIn.Up, none, .Move { dx: 0.0, dy: -STEP })
+    v.on_key(ui.KeyIn.Down, none, .Move { dx: 0.0, dy: STEP })
 }
 
 fn line_text(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: ui.Color) {
@@ -132,6 +145,7 @@ fn table_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
                         }
                     } else {
                         v.on_click(.Cell { id: item.id.clone(), row: r, col: c })
+                        region_keys(mut v)
                         line_text(mut v, "t", item.rows[r][c], px(s, 12.5), if (item.head_row && r == 0) || (item.head_col && c == 0) { 2u8 } else { 0u8 }, page_ink())
                     }
                 }
@@ -145,7 +159,10 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     if item.kind == "math" { math_line(s, mut v, item) }
     else if item.kind == "text" { djot_view(s, mut v, item.source, item.number) }
     else if item.kind == "toc" { contents_view(s, mut v, item) }
-    else if item.kind == "table" { table_view(s, mut v, item, p) }
+    else if item.kind == "table" { table_region(s, mut v, item, p) }
+    else if item.kind == "choice" { choice_region(s, mut v, item, p) }
+    else if item.kind == "values" { values_region(s, mut v, item, p) }
+    else if item.kind == "solve" { solve_region(s, mut v, item, p) }
     else if item.plot is .Some(plot) {
         let labels = quire.app.plot_view.Labels { series: item.series_labels.clone(), x: item.x_label.clone(), y: item.y_label.clone(), z: item.z_label.clone() }
         quire.app.plot_view.draw_labelled(mut v, "plot", plot, px(s, item.w), px(s, item.h), quire.app.plot_view.Theme.light(), labels)

@@ -370,6 +370,7 @@ priv fn mat_mul(m: quire.eval.Matrix, n: quire.eval.Matrix) -> quire.eval.Matrix
     check_size(m.rows, n.cols)?
     // element arithmetic is slow next to plain floats: a step per few multiply-adds
     charge(m.rows * n.cols * m.cols, 8)?
+    if fast_mat_mul(m, n) is .Some(out) { return out }
     let data: Vec<quire.eval.Value> = Vec.with_capacity(m.rows * n.cols)
     for i in 0..m.rows {
         for j in 0..n.cols {
@@ -382,6 +383,54 @@ priv fn mat_mul(m: quire.eval.Matrix, n: quire.eval.Matrix) -> quire.eval.Matrix
         }
     }
     quire.eval.Matrix { rows: m.rows, cols: n.cols, data }
+}
+
+/// The numbers of a matrix when every element is a number of one dimension.
+priv fn plain(m: quire.eval.Matrix) -> Option<Uniform> {
+    let vals: Vec<f64> = Vec.with_capacity(m.data.len())
+    let dim = quire.units.Dim {}
+    for i in 0..m.data.len() {
+        match m.data[i] {
+            .Num(q) => {
+                if i == 0 { dim = q.dim } else if q.dim != dim { return .None }
+                vals.push(q.v)
+            },
+            _ => return .None,
+        }
+    }
+    .Some(Uniform { vals, dim })
+}
+
+/// The product of two matrices of plain numbers, with the sums taken in the order of the general
+/// route (so the numbers are identical). None for anything else, an overflow included: the
+/// general route then words the error.
+priv fn fast_mat_mul(m: quire.eval.Matrix, n: quire.eval.Matrix) -> Option<quire.eval.Matrix> {
+    let rows = m.rows
+    let inner = m.cols
+    let cols = n.cols
+    if rows == 0 || inner == 0 || cols == 0 { return .None }
+    let .Some(a) = plain(m) else { return .None }
+    let .Some(b) = plain(n) else { return .None }
+    let dim = a.dim
+    try { dim = dim_mul(a.dim, b.dim)? } catch { quire.eval.EvalError { .. } => return .None }
+    let data: Vec<quire.eval.Value> = Vec.with_capacity(rows * cols)
+    let row: Vec<f64> = Vec.with_capacity(cols)
+    for j in 0..cols { row.push(0.0) }
+    for i in 0..rows {
+        let first = a.vals[i * inner]
+        for j in 0..cols { row[j] = first * b.vals[j] }
+        for k in 1..inner {
+            let x = a.vals[i * inner + k]
+            let at = k * cols
+            for j in 0..cols { row[j] = row[j] + x * b.vals[at + j] }
+        }
+        for j in 0..cols {
+            // false for infinities and for not-a-number
+            if !(row[j] - row[j] == 0.0) { return .None }
+            data.push(quire.eval.Value.quantity(row[j], dim))
+        }
+    }
+    .Some(quire.eval.Matrix { rows, cols, data })
 }
 
 /// All elements numeric with one common dimension.
