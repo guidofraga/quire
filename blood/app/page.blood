@@ -16,18 +16,25 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                 bg: .Some(paper()), border: .Some(rgba(0x000000, 0.12)), border_w: 0.5
                 shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.14
             })
+            // Only what can be seen is declared, with a margin: a document of thousands of
+            // regions would otherwise be laid out whole on every change.
+            let (from, to) = in_view(s, v.height().to_f64())
             if s.canvas { canvas_ground(s, mut v) }
             let sheets = if s.canvas { 0u64 } else { s.pages }
+            // The sheet keeps its full height, whatever is left out of it.
+            if sheets > 0 {
+                let all = sheets.to_f64() * (g.h + SHEET_GAP) - SHEET_GAP
+                v.rect("extent", ui.Box { w: .Fixed(1.0), h: .Fixed(px(s, all)) })
+            }
             for page in 0..sheets {
                 let top = page.to_f64() * (g.h + SHEET_GAP)
+                if top + g.h < from || top > to { continue }
                 v.col_ix(page, ui.Box { pad: inset(0.0, px(s, top)) }) { mut v =>
                     v.rect("sheet", ui.Box { w: .Fixed(px(s, g.w)), h: .Fixed(px(s, g.h)), style: white })
                     v.on_drag({ ev =>
-                        if ev.kind is .Start {
-                            let x = (ev.x - ev.rect.x).to_f64() / s.zoom - g.left
-                            let y = (ev.y - ev.rect.y).to_f64() / s.zoom - g.top + page.to_f64() * (g.h - g.top - g.bottom)
-                            .Some(Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
-                        } else { .None }
+                        let x = (ev.start_x - ev.rect.x).to_f64() / s.zoom - g.left
+                        let y = (ev.start_y - ev.rect.y).to_f64() / s.zoom - g.top + page.to_f64() * (g.h - g.top - g.bottom)
+                        paper_drag(ev, s.zoom, top, Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
                     })
                 }
                 margin_guide(s, mut v, page)
@@ -35,7 +42,11 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             }
             if !s.canvas { new_page_button(s, mut v) }
             trace(s, mut v)
-            for item in s.items { region_view(s, mut v, item, p) }
+            for item in s.items {
+                let seen = item.page_y + item.h >= from && item.page_y <= to
+                if seen || s.is_selected(item.id) || (s.editing is .Some(ed) && ed.id == item.id) { region_view(s, mut v, item, p) }
+            }
+            band_view(s, mut v)
             if s.items.len() == 0 { blank_hint(s, mut v) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
                 let item = s.items[i]
@@ -48,6 +59,27 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
         }
         if s.canvas { canvas_input(s, mut v) }
     }
+}
+
+/// How far past the window, in document px, regions are still declared.
+const CULL_MARGIN: f64 = 600.0
+
+/// The span of the document that is declared: what a window of height `height` shows.
+fn in_view(s: State, height: f64) -> (f64, f64) {
+    let top = if s.canvas { s.cam_y } else { s.view_top / s.zoom }
+    (top - CULL_MARGIN, top + height / s.zoom + CULL_MARGIN)
+}
+
+/// Follows the page's scroll position; true when what is declared has to move with it.
+pub fn State.follow_scroll(mut s: State, y: f64) -> bool {
+    if s.canvas || std.f64.abs(y - s.view_top) * 2.0 < CULL_MARGIN * s.zoom { return false }
+    s.view_top = y
+    true
+}
+
+/// The id of the scrolling page, as the window nests it.
+pub fn paper_id() -> ui.Id {
+    ui.key("app").child("root").child("main").child("body").child("canvas").child("paper")
 }
 
 /// The yellow mark on the name the selected formula defines.
@@ -168,7 +200,7 @@ fn dashes_down(mut v: ui.View<Msg>, key: str, h: f32, dash: ui.StyleId) {
 fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let editing = s.editing is .Some(ed) && ed.id == item.id
     let cell = s.editing is .Some(ed) && ed.id == item.id && ed.kind is .Cell
-    let selected = s.selected == item.id
+    let selected = s.is_selected(item.id)
     let pad = inset(px(s, s.geom.left + item.x), px(s, item.page_y) - 1.0)
     v.col("at-${item.id}", ui.Box { pad }) { mut v =>
         let frame = v.style(ui.Style {
@@ -183,8 +215,15 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         v.col("box", ui.Box { w: width, style: frame, pad: inner }) { mut v =>
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))
+                v.on_input({ move e =>
+                    if e.kind is .Down { .. } && e.mods.shift { .Send(Msg.SelectAlso(item.id.clone())) } else { .Pass }
+                })
                 v.on_drag({ ev =>
-                    if ev.kind is .Start || std.f32.abs(ev.dx) + std.f32.abs(ev.dy) == 0.0 { .None }
+                    // a drag handler takes the pointer, so `on_click` only hears Enter and
+                    // assistive tools: a press released where it began is the click
+                    let still = std.f32.abs(ev.x - ev.start_x) + std.f32.abs(ev.y - ev.start_y) == 0.0
+                    if ev.kind is .End && still { .Some(Msg.Select(item.id.clone())) }
+                    else if ev.kind is .Start || std.f32.abs(ev.dx) + std.f32.abs(ev.dy) == 0.0 { .None }
                     else {
                         let done = !(ev.kind is .Move)
                         .Some(Msg.Drag { id: item.id.clone(), dx: (ev.x - ev.start_x).to_f64() / s.zoom, dy: (ev.y - ev.start_y).to_f64() / s.zoom, done })

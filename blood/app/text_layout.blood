@@ -298,7 +298,7 @@ pub const SANS_UI_ITALIC_FACE: u8 = 216
 
 /// Where the renderer's baseline falls against the original's.
 fn nudge_of(l: Look) -> f64 {
-    if l.face == SERIF { 0.7 - 0.079 * l.size - (if l.size > 20.0 { 0.8 } else { 0.0 }) } else if l.face == ARIAL { -0.8 } else if l.face == SANS { -1.2 } else { 0.0 }
+    if l.face == SERIF { 0.7 - 0.079 * l.size - (if l.size > 20.0 { 2.0 } else { 0.0 }) } else if l.face == ARIAL { -0.8 } else if l.face == SANS { -1.2 } else { 0.0 }
 }
 
 /// Moves everything down as far as the first line's descenders need: a line box tighter than
@@ -311,7 +311,9 @@ pub fn settle(mut s: Sheet) {
         let m = metrics(l.face)
         let size = l.size * l.wide
         if r.base - m.0 * size - 6.0 >= 0.0 { continue }
-        down = std.f64.max(down, ((m.0 - m.1) / 2.0 + 0.24) * size - (r.base + l.shift + nudge_of(l) - (m.0 - m.1) / 2.0 * size))
+        // (the sans faces may be drawn by the system sans, whose descenders reach further)
+        let reach = if l.face == SERIF { (m.0 - m.1) / 2.0 + 0.24 } else { std.f64.max((m.0 - m.1) / 2.0 + 0.29, 0.66) }
+        down = std.f64.max(down, reach * size - (r.base + l.shift + nudge_of(l) - (m.0 - m.1) / 2.0 * size))
     }
     if down <= 0.0 { return }
     for i in 0..s.runs.len() { s.runs[i].base += down }
@@ -326,6 +328,16 @@ pub fn settle(mut s: Sheet) {
 /// draws in the system sans.
 pub fn font_files() -> Vec<(u8, str, u8)> {
     [(ARIAL_FACE, "Arial", 0u8), (ARIAL_BOLD_FACE, "Arial", 3u8), (SANS_UI_ITALIC_FACE, "NotoSans-Italic", 0u8)]
+}
+
+/// `face` where fontconfig had Arial, else the system sans in the same weight: a slot nothing
+/// filled draws in the regular sans, which would lose the bold.
+fn arial_or_sans<Msg>(mut v: ui.View<Msg>, face: u8) -> u8 {
+    let probe = "Haftgum fjord"
+    let arial = v.measure_text(probe, ui.Font.sized(20.0, ARIAL_FACE))
+    let system = v.measure_text(probe, ui.Font.sized(20.0, ui.FACE_REGULAR))
+    if std.f32.abs(arial - system) >= 0.01 { return face }
+    if face == ARIAL_BOLD_FACE { ui.FACE_BOLD } else { ui.FACE_REGULAR }
 }
 
 /// The system's italic where fontconfig has one, else the bundled Quire Sans italic.
@@ -355,6 +367,7 @@ pub fn paint<Msg>(mut v: ui.View<Msg>, key: str, s: Sheet, width: f64, z: f64) {
         let l = r.look
         let face = face_of(l)
         if face == SANS_UI_ITALIC_FACE { face = italic_face(mut v) }
+        if face == ARIAL_FACE || face == ARIAL_BOLD_FACE { face = arial_or_sans(mut v, face) }
         // the face on screen sets the run to the width the lines were broken at, whatever
         // font the system answered with
         let want = r.w * z
