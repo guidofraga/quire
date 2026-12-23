@@ -140,3 +140,81 @@ test "roots and derivatives" {
     assert std.f64.copysign(second - 6.0, 1.0) < 1.0e-6
     assert num(env, "x") == 1.0
 }
+
+/// The value and dimension of `src` are those of `want`.
+fn same(env: Env, src: str, want: str) -> bool {
+    let ok = false
+    try {
+        let a = quire.eval.ops.as_num(run(env, src)?, "a")?
+        let b = quire.eval.ops.as_num(run(env, want)?, "b")?
+        ok = a.dim == b.dim && close(a.v, b.v)
+        if !ok { let _ = dbg("$src: ${a.v} != ${b.v}") }
+    } catch {
+        EvalError { message } => { let _ = dbg("$src: $message") },
+    }
+    ok
+}
+
+test "units, as the Rust engine reads them" {
+    let env = Env.new()
+    assert same(env, "20 °C", "293.15 'K")
+    assert same(env, "-5 °C + 1 K", "269.15 'K")
+    assert same(env, "(-20) '°C", "253.15 'K")
+    assert same(env, "2 g", "0.002 'kg")
+    assert same(env, "100 km/h", "(100/3.6) 'm/'s")
+    assert same(env, "g*2 kg", "19.6133 'N")
+    assert same(env, "2 'kN*3 'm", "6000 'J")
+    assert same(env, "(0 'mm..3 'mm)[4]", "3 'mm")
+    assert same(env, "sqrt(4 'm^2)", "2 'm")
+    assert same(env, "(-8 'm^3)^(1/3)", "-2 'm")
+    assert error(env, "5 'm + 3 's") == "cannot add a length (m) and a time (s)"
+    assert error(env, "1 'm/0") == "division by zero"
+    assert error(env, "0 'm..10 's") == "cannot make a range from a length (m) and a time (s)"
+    assert error(env, "('m^1000000)^1000000") == "the powers of the units in this result are too large to keep exactly"
+    // a variable m makes `10 m` ten m's
+    let_(mut env, "m", "3")
+    assert num(env, "10 m") == 30.0
+}
+
+test "calculus and roots with units" {
+    let env = Env.new()
+    assert same(env, "int(x^2, x, 0, 3 'm)", "9 'm^3")
+    assert same(env, "int(2 'N/'m, x, 0 'm, 5 'm)", "10 'N")
+    assert same(env, "int(exp(-x/(1 'm)), x, 0 'm, inf)", "1 'm")
+    assert same(env, "solve(x^2 == 4 'm^2, x, 0 'm, 5 'm)", "2 'm")
+    assert error(env, "int(if(x<1, 1, 1 'm), x, 0, 2)").starts_with("cannot integrate a function that mixes")
+    assert error(env, "diff(x^3, x, 3)").starts_with("x has no value here")
+}
+
+test "names with no value are symbols in SMath documents" {
+    let env = Env { marked_units: true }
+    assert formula(env, "2*x + x") == "3*x"
+    assert formula(env, "x[1]^2") == "x[1]^2"
+    assert formula(env, "diff(x^3, x)") == "3*x^2"
+    assert formula(env, "-(x*24)") == "-(24*x)"
+}
+
+fn formula(env: Env, src: str) -> str {
+    let out: str = ""
+    try {
+        match run(env, src)? {
+            .Sym(e) => { out = quire.ast.print(e) },
+            _ => { let _ = dbg("not a formula: $src") },
+        }
+    } catch {
+        EvalError { message } => { let _ = dbg("$src: $message") },
+    }
+    out
+}
+
+test "importData reads the tables the document carries" {
+    let env = Env.new()
+    let row: Vec<DataCell> = []
+    row.push(DataCell.Num(1.5))
+    row.push(DataCell.Text("a"))
+    let rows: Vec<Vec<DataCell>> = []
+    rows.push(move row)
+    env.data.push(DataFile { file: "t.xlsx", sheet: "S", rows })
+    assert num(env, "importData(\"C:/x/T.XLSX\")[1, 1]") == 1.5
+    assert error(env, "importData(\"no.xlsx\")").starts_with("importData: no.xlsx is not in this document")
+}
