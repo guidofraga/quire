@@ -209,3 +209,80 @@ test "parity pages: the pictures of backgrounds, headers and footers are all car
     for want in ["assets/bg.png", "assets/logo.png", "assets/even.png"] { assert got.contains(want) }
     assert got.len() == 3
 }
+
+fn par_text_state(path: str, text: str) -> State {
+    let s = State.new()
+    s.today = "2026-01-31"
+    let d = quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Beam report\",\"authors\":[\"A. Engineer\"],\"company\":\"Acme\"}}"), regions: [] }
+    s.show_document(move d, path)
+    s
+}
+
+test "parity fields: a text reads the header fields of its sheet" {
+    let s = par_text_state("/tmp/Report.quire", "x")
+    assert band_words(s, "{title} by {author}, {company}", 0) == "Beam report by A. Engineer, Acme"
+    assert band_words(s, "Page {page} of {pages}", 2) == "Page 3 of 1"
+    assert band_words(s, "{date}", 0) == "1/31/2026"
+    assert band_words(s, "{file}", 0) == "Report.quire"
+}
+
+test "parity fields: other braces and plain text stay" {
+    let s = par_text_state("/tmp/Report.quire", "x")
+    assert band_words(s, "{nope} and {1+2}", 0) == "{nope} and {1+2}"
+    assert band_words(s, "plain", 0) == "plain"
+}
+
+test "parity fields: table cells' fields are numbered row by row, formulas skipped" {
+    let n = field_numbers([["{= a} {= b}", "=A1", "x"], ["{= c}", "{= d}"]])
+    assert n[0][0] == 0 && n[0][1] == 2 && n[0][2] == 2
+    assert n[1][0] == 2 && n[1][1] == 3
+}
+
+test "parity fields: found as the engine finds them" {
+    assert par_spans("M = {= M_Ed} or {=M in kN*m}.") == "{= M_Ed}|{=M in kN*m}"
+    assert par_spans("{=marked=} \\{= M} {= M {= } {=}") == ""
+    assert par_spans("{={= α} \\\\{= β}") == "{= α}|{= β}"
+}
+
+fn par_spans(s: str) -> str {
+    let out: str = ""
+    for p in quire.doc.djot.field_spans(s) {
+        if !out.is_empty() { out.push("|") }
+        out.push(s[p.from..p.to])
+    }
+    out
+}
+
+fn par_loaded(regions: str) -> State {
+    let json = "{\"format\":\"quire/1\",\"meta\":{\"title\":\"Beam report\"},\"regions\":$regions}"
+    let d = parse_document(json) ?? empty_document()
+    let s = State.new()
+    s.show_document(move d, "/tmp/Report.quire")
+    s
+}
+
+fn par_drawn(s: State, id: str) -> str {
+    let out: str = ""
+    for r in quire.app.text_view.layout(s.text, id, 600.0).runs {
+        if !out.is_empty() { out.push(" ") }
+        out.push(r.text)
+    }
+    out
+}
+
+test "parity fields: rendered text is filled, code is not" {
+    let s = par_loaded("[{\"id\":\"t\",\"kind\":\"text\",\"at\":[0,0],\"text\":\"For _{title}_ `{title}`\"}]")
+    assert par_drawn(s, "t") == "For  Beam report {title}"
+}
+
+test "parity fields: a result field takes its value, and follows it" {
+    let s = par_loaded("[{\"id\":\"m\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"M := 81\"},{\"id\":\"tb\",\"kind\":\"table\",\"at\":[0,100],\"rows\":[[\"M {= M}\",\"{= Mx}\"]]}]")
+    let found = false
+    for it in s.items {
+        if it.id != "tb" { continue }
+        found = true
+        assert s.cell_words(it.clone(), 0, 0, "M {= M}") == "M 81"
+        assert s.cell_words(it.clone(), 0, 1, "{= Mx}") == "{= Mx}"
+    }
+    assert found
+}

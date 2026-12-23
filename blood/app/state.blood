@@ -51,6 +51,8 @@ pub struct Item {
     /// The pieces of a table split across sheets, top to bottom; empty when it is whole.
     parts: Vec<Part> = []
     source: str = ""
+    /// What a math line or a table says, to tell which ones were edited (changes.blood).
+    input_key: str = ""
     note: str = ""
     shown: str = ""
     error: str = ""
@@ -945,6 +947,8 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
     if r.kind == "math" {
         it.source = member_str(r.json, "expr")
         it.show = member_str(r.json, "show") != ""
+        let display = if r.json.get_view("display") is .Some(d) { d.encode() } else { "" }
+        it.input_key = "${it.source}|${member_str(r.json, "show")}|${display}"
         it.w = room
         it.h = 20.0
     } else if r.kind == "text" {
@@ -953,6 +957,7 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.h = text_height(it.source, it.w)
     } else if r.kind == "table" {
         it.rows = table_rows(r.json)
+        if r.json.get_view("rows") is .Some(rows) { it.input_key = rows.encode() }
         if r.json.get_view("header") is .Some(h) {
             if h.get_view("row") is .Some(b) { it.head_row = b.as_bool() ?? false }
             if h.get_view("column") is .Some(b) { it.head_col = b.as_bool() ?? false }
@@ -1307,6 +1312,12 @@ pub fn State.refresh(mut s: State) {
     align_notes(mut items, s.geom)
     dlg_flash(mut s, items)
     s.items = move items
+    // `{title}`, `{page}` … in a text read as on the sheet it is on
+    for i in 0..s.items.len() {
+        if s.items[i].kind != "text" || !s.items[i].source.contains("{") { continue }
+        let words = s.field_context((s.items[i].page_y / (s.geom.h + SHEET_GAP)).to_u64())
+        let _ = s.text.fields.insert(s.items[i].id.clone(), move words)
+    }
 }
 
 /// Shows `d` as the open document.

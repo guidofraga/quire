@@ -62,6 +62,9 @@ def recovery_waits_for_a_pause(s):
     open_one(s)
     s.click(*drive.OUTSIDE)
     drive.add_math(s, "x:=4")
+    s.settle(1.2)
+    drive.add_math(s, "w:=5")
+    s.settle(1.2)
     check(not copies(s), "written before the pause: %r" % copies(s))
     s.key("s", ctrl=True)
     s.settle(4.0)
@@ -78,9 +81,13 @@ def recovery_old_copy_kept(s):
         json.dump({"doc": {"format": "quire/1", "meta": {}, "regions": [math(0, "old := 1")]}}, f)
     p = open_one(s)
     s.settle(4.0)
-    s.close_window()
+    s.click(*drive.OUTSIDE)
+    drive.add_math(s, "x:=2")
+    s.settle(4.0)
+    check(os.path.exists(old) and len(copies(s)) == 2, "own copy beside the old one: %r" % copies(s))
+    s.key("s", ctrl=True)
     s.settle(1.0)
-    check(os.path.exists(old), "the old copy was deleted by a clean run")
+    check(copies(s) == [old], "after the save: %r" % copies(s))
 
 
 if __name__ == "__main__":
