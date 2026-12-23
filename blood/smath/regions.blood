@@ -1,0 +1,844 @@
+/// Every region kind, then the post-processing over the converted regions.
+namespace quire.smath
+
+/// How deeply `<region>` elements may nest before the inner content is kept as a legacy
+/// region. SMath documents use one or two levels.
+const MAX_REGION_DEPTH: u64 = 16
+/// Pixels per unit of a 2D plot at zoom 1.
+const SMATH_PX_PER_UNIT: f64 = 6.0
+
+/// A converted region: what the post-processing reads, plus all its members.
+struct Reg {
+    id: str
+    kind: str
+    x: i64
+    y: i64
+    w: i64 = 0
+    h: i64 = 0
+    o: JObj
+    /// The `regions` of an area.
+    sub: Vec<Reg> = []
+}
+
+/// The fields every region has.
+priv fn base(mut c: Converter, d: Dom, r: u64, ox: i64, oy: i64, kind: str) -> Reg fails { SmathError } {
+    let x = int_attr(d, r, "left", 0)?.saturating_sub(ox)
+    let y = int_attr(d, r, "top", 0)?.saturating_sub(oy)
+    let given = xattr_or(d, r, "id", "")
+    let hint: str = if given.is_empty() { "$x,$y" } else { given }
+    c.seq += 1
+    let id = new_id(mut c.ids, c.seq, hint)
+    let o = JObj {}
+    jset(mut o, "id", jstr(id))
+    jset(mut o, "kind", jstr(kind))
+    jset(mut o, "at", jlist([jint(x), jint(y)]))
+    if xattr_is(d, r, "isBreakable", "false") { jset(mut o, "keep", jbool(true)) }
+    if xattr_is(d, r, "enabled", "false") { jset(mut o, "disabled", jbool(true)) }
+    let bg = lower(xattr_or(d, r, "bgColor", ""))
+    if !bg.is_empty() && bg != "#ffffff" && bg != "white" && bg != "transparent" { jset(mut o, "background", jstr(bg)) }
+    if xattr_is(d, r, "border", "true") { jset(mut o, "border", jbool(true)) }
+    let color = xattr_or(d, r, "color", "")
+    let shown: str = if color.is_empty() { "#000000" } else { lower(color) }
+    if shown != "#000000" { jset(mut o, "color", jstr(shown)) }
+    Reg { id, kind: kind.clone(), x, y, o: move o }
+}
+
+priv fn set_size(mut reg: Reg, w: i64, h: i64) {
+    reg.w = w
+    reg.h = h
+    jset(mut reg.o, "size", jlist([jint(w), jint(h)]))
+}
+
+priv fn reading_order(a: Reg, b: Reg) -> Ordering {
+    if a.y < b.y || (a.y == b.y && a.x < b.x) { return .Less }
+    if a.y == b.y && a.x == b.x { return .Equal }
+    .Greater
+}
+
+/// The regions of `parent`, sorted by (y, x); equal positions keep document order.
+priv fn region_list(mut c: Converter, d: Dom, parent: u64, ox: i64, oy: i64) -> Vec<Reg> {
+    let found: Vec<Reg> = []
+    for r in xchildren(d, parent, "region") { region_el(mut c, d, r, ox, oy, mut found) }
+    let out: Vec<Reg> = []
+    while !found.is_empty() {
+        let next = found.pop() catch { std.NotFound { .. } => break }
+        let at: u64 = 0
+        while at < out.len() && reading_order(out[at], next) == .Less { at += 1 }
+        let _ = try out.insert(at, move next)
+    }
+    out
+}
+
+/// The output regions for one `<region>` element. Any failure inside becomes a warning and
+/// a `legacy` region holding the original XML.
+priv fn region_el(mut c: Converter, d: Dom, r: u64, ox: i64, oy: i64, mut out: Vec<Reg>) {
+    // every recursive path goes through here, so this check bounds the whole conversion
+    if c.region_depth >= MAX_REGION_DEPTH {
+        let t: str = "empty"
+        for k in d.nodes[r].kids {
+            if d.nodes[k].name != "region" {
+                t = d.nodes[k].name.clone()
+                break
+            }
+        }
+        let top = xattr_or(d, r, "top", "None")
+        warn(mut c, "region at top=$top: regions nested too deeply; kept as legacy XML")
+        legacy(mut c, d, r, t, ox, oy, mut out)
+        return
+    }
+    c.region_depth += 1
+    region_inner(mut c, d, r, ox, oy, mut out)
+    c.region_depth -= 1
+}
+
+priv fn region_inner(mut c: Converter, d: Dom, r: u64, ox: i64, oy: i64, mut out: Vec<Reg>) {
+    let kids: Vec<u64> = []
+    for k in d.nodes[r].kids {
+        if d.nodes[k].name != "region" { kids.push(k) }
+    }
+    if kids.is_empty() { return }
+    let body = kids[0]
+    let t = d.nodes[body].name.clone()
+    try {
+        if t == "math" {
+            out.push(math_region(mut c, d, r, body, ox, oy)?)
+        } else if t == "text" {
+            text_region(mut c, d, r, kids, ox, oy, mut out)?
+        } else if t == "picture" {
+            out.push(picture(mut c, d, r, body, ox, oy)?)
+        } else if t == "area" {
+            area(mut c, d, r, body, ox, oy, mut out)?
+        } else if t == "table" {
+            out.push(table(mut c, d, r, body, ox, oy)?)
+        } else if t == "plot" {
+            out.push(plot(mut c, d, r, body, ox, oy)?)
+        } else if t == "radiobuttonlist" {
+            out.push(radio(mut c, d, r, body, ox, oy)?)
+        } else if t == "pagebreak" {
+            out.push(base(mut c, d, r, ox, oy, "pagebreak")?)
+        } else {
+            let top = xattr_or(d, r, "top", "None")
+            warn(mut c, "region at top=$top: <$t> is not supported and is kept as a placeholder")
+            legacy(mut c, d, r, t, ox, oy, mut out)
+        }
+    } catch {
+        SmathError { message } => {
+            let top = xattr_or(d, r, "top", "None")
+            warn(mut c, "region at top=$top: $t: $message")
+            legacy(mut c, d, r, t, ox, oy, mut out)
+        }
+    }
+}
+
+priv fn escape_text(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+priv fn escape_attr(s: str) -> str {
+    escape_text(s).replace("\"", "&quot;").replace("\r", "&#13;").replace("\n", "&#10;").replace("\t", "&#09;")
+}
+
+/// Every namespace used in `n`'s subtree, in document order.
+priv fn namespaces(d: Dom, n: u64, mut out: Vec<str>) {
+    let ns = d.nodes[n].ns
+    if !ns.is_empty() && !out.contains(ns) { out.push(ns.clone()) }
+    for k in d.nodes[n].kids { namespaces(d, k, mut out) }
+}
+
+/// Writes `n` as ElementTree's `tostring` does, namespaces as `ns0`, `ns1`, ...
+priv fn write_xml(d: Dom, n: u64, ns: Vec<str>, top: bool, mut out: std.bytes.Bytes) {
+    let name = d.nodes[n].name.clone()
+    let uri = d.nodes[n].ns
+    if !uri.is_empty() {
+        for i in 0..ns.len() {
+            if ns[i] == uri {
+                let local = d.nodes[n].name
+                name = "ns$i:$local"
+                break
+            }
+        }
+    }
+    out.push_str("<")
+    out.push_str(name)
+    if top {
+        for i in 0..ns.len() {
+            let u = escape_attr(ns[i])
+            out.push_str(" xmlns:ns$i=\"$u\"")
+        }
+    }
+    for a in d.nodes[n].attrs {
+        let key = a.name
+        let value = escape_attr(a.value)
+        out.push_str(" $key=\"$value\"")
+    }
+    if d.nodes[n].text.is_empty() && d.nodes[n].kids.is_empty() {
+        out.push_str(" />")
+        return
+    }
+    out.push_str(">")
+    out.push_str(escape_text(d.nodes[n].text))
+    for k in d.nodes[n].kids {
+        write_xml(d, k, ns, false, mut out)
+        out.push_str(escape_text(d.nodes[k].tail))
+    }
+    out.push_str("</$name>")
+}
+
+/// An unknown or unconvertible region kept as its XML.
+priv fn legacy(mut c: Converter, d: Dom, r: u64, t: str, ox: i64, oy: i64, mut out: Vec<Reg>) {
+    try {
+        let reg = base(mut c, d, r, ox, oy, "legacy")?
+        let w = dimension(mut c, d, r, "width")
+        let h = dimension(mut c, d, r, "height")
+        set_size(mut reg, w, h)
+        let ns: Vec<str> = []
+        namespaces(d, r, mut ns)
+        let raw = std.bytes.Bytes.new()
+        write_xml(d, r, ns, true, mut raw)
+        raw.push_str(escape_text(d.nodes[r].tail))
+        let src = add_asset(mut c.assets, mut c.asset_shas, std.bytes.Bytes.into_vec(move raw), "xml")
+        let link = JObj {}
+        jset(mut link, "format", jstr("smath:$t"))
+        jset(mut link, "src", jstr(src))
+        jset(mut reg.o, "legacy", jobject(link))
+        out.push(move reg)
+    } catch {
+        SmathError { message } => warn(mut c, "region dropped: $message")
+    }
+}
+
+/// An integer attribute where a bad value only costs a warning.
+priv fn dimension(mut c: Converter, d: Dom, r: u64, name: str) -> i64 {
+    int_attr(d, r, name, 0) catch {
+        SmathError { message } => {
+            warn(mut c, "$name: $message")
+            0
+        }
+    }
+}
+
+priv fn attr_int(d: Dom, n: u64, name: str, fallback: i64) -> i64 {
+    int_attr(d, n, name, fallback) catch { SmathError { .. } => fallback }
+}
+
+/// SMath's option list: it defines the variable in its `<input>` as the number of the chosen
+/// option, or as the chosen row of a table column. The options become the note.
+priv fn radio(mut c: Converter, d: Dom, r: u64, rb: u64, ox: i64, oy: i64) -> Reg fails { SmathError } {
+    let reg = base(mut c, d, r, ox, oy, "math")?
+    let found = math_of(d, xchild(d, rb, "input"))?
+    let .Some(variable) = found else { fail SmathError { message: "option list without a variable" } }
+    if variable.kind != .Id { fail SmathError { message: "option list without a variable" } }
+    let chosen = attr_int(d, rb, "selected", 1)
+    let value = "$chosen"
+    if xattr_is(d, rb, "output", "Element") {
+        let source = xattr_or(d, rb, "input", "")
+        if !source.is_empty() {
+            let col = attr_int(d, rb, "outputColumn", 1)
+            value = "$source[$chosen, $col]"
+        }
+    }
+    let name = to_linear(variable, false)?
+    jset(mut reg.o, "expr", jstr("$name := $value"))
+    let note: Vec<str> = []
+    let list = xchild(d, rb, "ul")
+    if list is .Some(ul) {
+        let k: i64 = 0
+        for li in xchildren(d, ul, "li") {
+            k += 1
+            let item = esc(unescape_option(d.nodes[li].text))
+            let line: str = if k == chosen { "- *$k = $item* ✓" } else { "- $k = $item" }
+            note.push(line)
+        }
+    }
+    if !note.is_empty() { jset(mut reg.o, "note", jstr(std.text.join(note, "\n"))) }
+    reg
+}
+
+/// The note of a math region: SMath keeps one `<description>` per language; take
+/// Portuguese, else English, else the first active one.
+priv fn note_variant(d: Dom, m: u64) -> Option<u64> {
+    let active: Vec<u64> = []
+    for k in xchildren(d, m, "description") {
+        if xattr_is(d, k, "active", "true") { active.push(k) }
+    }
+    let wanted: Vec<str> = ["por", "eng"]
+    for lang in wanted {
+        for k in active {
+            if xattr_is(d, k, "lang", lang) { return .Some(k) }
+        }
+    }
+    active.get_cloned(0)
+}
+
+priv fn math_region(mut c: Converter, d: Dom, r: u64, m: u64, ox: i64, oy: i64) -> Reg fails { SmathError } {
+    let reg = base(mut c, d, r, ox, oy, "math")?
+    let input = xchild(d, m, "input") ?? m
+    let parsed = math_of(d, .Some(input))?
+    let .Some(ast) = parsed else { fail SmathError { message: "empty math" } }
+    jset(mut reg.o, "expr", jstr(statement_to_linear(ast, false)?))
+    let result = xchild(d, m, "result")
+    let contract = math_of(d, xchild(d, m, "contract"))?
+    let display = JObj {}
+    if contract is .Some(unit) { jset(mut display, "unit", jstr(statement_to_linear(unit, true)?)) }
+    let places = xattr_or(d, m, "decimalPlaces", "")
+    if !places.is_empty() { jset(mut display, "decimals", jint(pint(places)?)) }
+    if result is .Some(res) {
+        let symbolic = xattr_is(d, res, "action", "symbolic") && !is_numeric_matrix(d, res)
+        let show: str = if symbolic { "symbolic" } else { "value" }
+        jset(mut reg.o, "show", jstr(show))
+        let value = math_of(d, .Some(res))?
+        if value is .Some(v) {
+            let shown = statement_to_linear(v, false)?
+            if contract is .Some(unit) {
+                let u = statement_to_linear(unit, false)?
+                shown = "$shown $u"
+            }
+            set_result(mut c, reg.id, shown)
+        }
+    }
+    // SMath's "show input data" off: only the result shows, Quire's Result Only
+    if lower(xattr_or(d, r, "showInputData", "")) == "false" && jhas(reg.o, "show") {
+        jset(mut display, "mode", jstr("result"))
+    }
+    if !display.keys.is_empty() { jset(mut reg.o, "display", jobject(display)) }
+    if xattr_is(d, m, "optimize", "1") { jset(mut reg.o, "mode", jstr("symbolic")) }
+    if xattr_is(d, m, "optimize", "2") { jset(mut reg.o, "mode", jstr("numeric")) }
+    let desc = note_variant(d, m)
+    if desc is .Some(dn) {
+        let note = paragraph_join(mut c, d, dn)
+        if !note.is_empty() {
+            jset(mut reg.o, "note", jstr(note))
+            // SMath's names for the sides, as Quire's `notePosition`
+            let at = ascii_lower(xattr_or(d, dn, "position", "Right"))
+            let pos: str = if at == "left" {
+                "left"
+            } else if at == "top" || at == "above" || at == "up" {
+                "above"
+            } else if at == "bottom" || at == "below" || at == "down" {
+                "below"
+            } else {
+                ""
+            }
+            if !pos.is_empty() { jset(mut reg.o, "notePosition", jstr(pos)) }
+        }
+    }
+    tally_add(mut c.math_sizes, xattr_or(d, r, "fontSize", "10"))
+    reg
+}
+
+/// The non-empty paragraphs of `el`, joined.
+priv fn paragraph_join(mut c: Converter, d: Dom, el: u64) -> str {
+    let bodies: Vec<str> = []
+    for p in paragraphs(d, el, mut c.inline) {
+        if !p.body.is_empty() { bodies.push(p.body.clone()) }
+    }
+    std.text.join(bodies, "\n\n")
+}
+
+/// Drops a leading `{attrs}` line.
+priv fn strip_attr_line(s: str) -> str {
+    if !s.starts_with("{") { return s.clone() }
+    let n = s.len()
+    for i in 1..n {
+        let b = s.byte(i)
+        if b == '}' || b == '\n' {
+            if b == '}' && i + 1 < n && s.byte(i + 1) == '\n' { return sub(s, i + 2, n) }
+            break
+        }
+    }
+    s.clone()
+}
+
+/// The one distinct non-empty value of `key` over the paragraphs ("px" removed for sizes).
+priv fn uniform_style(paras: Vec<Para>, key: str, size: bool) -> Option<str> {
+    let found: Vec<str> = []
+    for p in paras {
+        let value = p.css.lookup(key.clone())
+        if value is .Some(v) {
+            let shown: str = if size { v.replace("px", "") } else { v.clone() }
+            if (!size || !shown.is_empty()) && !found.contains(shown) { found.push(shown) }
+        }
+    }
+    if found.len() == 1 { return .Some(found[0].clone()) }
+    .None
+}
+
+priv fn text_lang_key(lang: str) -> str {
+    if lang.is_empty() || lang == "cpp" { return "und" }
+    lang_code(lang)
+}
+
+/// Math regions embedded in the texts become inline math; their ids and cached results.
+priv fn collect_inline(mut c: Converter, d: Dom, texts: Vec<u64>, mut cached: Map<str, str>) fails { SmathError } {
+    for v in texts {
+        let found = xchild(d, v, "regions")
+        let .Some(container) = found else { continue }
+        for e in xchildren(d, container, "region") {
+            let math = xchild(d, e, "math")
+            let .Some(m) = math else { continue }
+            let input = xchild(d, m, "input")
+            let .Some(inp) = input else { continue }
+            let parsed = math_of(d, .Some(inp))?
+            let .Some(ast) = parsed else { continue }
+            let id = xattr_or(d, e, "id", "")
+            if id.is_empty() { continue }
+            let result = xchild(d, m, "result")
+            let shown = result.is_some()
+            let linear = statement_to_linear(ast, false)?
+            let tail: str = if shown { " =" } else { "" }
+            c.inline.map.insert(id.clone(), "$$`$linear$tail`")
+            if shown {
+                let value = math_of(d, result)?
+                if value is .Some(val) { cached.insert(id, statement_to_linear(val, false)?) }
+            }
+        }
+    }
+}
+
+priv fn text_region(mut c: Converter, d: Dom, r: u64, kids: Vec<u64>, ox: i64, oy: i64, mut out: Vec<Reg>) fails { SmathError } {
+    let reg = base(mut c, d, r, ox, oy, "text")?
+    let texts: Vec<u64> = []
+    for k in kids {
+        if d.nodes[k].name == "text" { texts.push(k) }
+    }
+    if texts.is_empty() { fail SmathError { message: "text region without a <text>" } }
+    let first = texts[0]
+    c.inline = InlineMath {}
+    let cached: Map<str, str> = Map.new()
+    collect_inline(mut c, d, texts, mut cached)?
+
+    let family = xattr_or(d, first, "fontFamily", "")
+    let size = xattr_or(d, first, "fontSize", "")
+    if size.is_empty() { size = xattr_or(d, r, "fontSize", "") }
+    let font = RegionFont {
+        family: if family.is_empty() { "Arial" } else { family },
+        size: if size.is_empty() { "10" } else { size },
+    }
+    let langs: Vec<str> = []
+    let bodies: Vec<str> = []
+    for v in texts {
+        let paras = paragraphs(d, v, mut c.inline)
+        // promote a uniform font size or family to the region
+        let only_size = uniform_style(paras, "font-size", true)
+        if only_size is .Some(s) { font.size = s.clone() }
+        let only_family = uniform_style(paras, "font-family", false)
+        if only_family is .Some(f) { font.family = f.clone() }
+        let blocks: Vec<str> = []
+        for p in paras {
+            if !p.body.is_empty() { blocks.push(para_block(p.body, p.css, font)) }
+        }
+        let key = text_lang_key(xattr_or(d, v, "lang", ""))
+        let body = std.text.join(blocks, "\n\n")
+        let slot: u64 = langs.len()
+        for i in 0..langs.len() {
+            if langs[i] == key { slot = i }
+        }
+        if slot == langs.len() {
+            langs.push(key)
+            bodies.push(body)
+        } else {
+            bodies[slot] = body
+        }
+    }
+    let uniform = true
+    for b in bodies {
+        if b != bodies[0] { uniform = false }
+    }
+    let source: str = ""
+    if uniform {
+        source = bodies[0].clone()
+        jset(mut reg.o, "text", jstr(source))
+    } else {
+        let by_lang = JObj {}
+        for i in 0..langs.len() { jset(mut by_lang, langs[i], jstr(bodies[i])) }
+        jset(mut reg.o, "text", jobject(by_lang))
+    }
+
+    // inline math ids follow their order in the (first) text: <region id>:m<n>
+    let count = c.inline.order.len() / texts.len()
+    for n in 0..count {
+        let value = cached.lookup(c.inline.order[n].clone())
+        if value is .Some(val) {
+            let id = reg.id
+            set_result(mut c, "$id:m$n", val)
+        }
+    }
+    let width = xattr_or(d, first, "width", "")
+    if !width.is_empty() { jset(mut reg.o, "width", jint(pint(width)?)) }
+    let fj = JObj {}
+    jset(mut fj, "family", jstr(font.family))
+    jset(mut fj, "size", jstr(font.size))
+    jset(mut reg.o, "font", jobject(fj))
+    let fam = font.family
+    let fsize = font.size
+    tally_add(mut c.text_fonts, "$fam\u{1}$fsize")
+
+    // heading detection: "1. ASSUMPTIONS" / "*7. CONCLUSION*" -> auto-numbered heading
+    let text_empty = uniform && source.is_empty()
+    if uniform {
+        let body = strip_attr_line(source)
+        if !body.contains("\n") && body.starts_with("*") {
+            let found = heading(plain(body))
+            if found is .Some(h) && char_count(h.title) < 80 {
+                let level: u64 = h.number.split(".").len()
+                let marks: str = ""
+                for _ in 0..level { marks.push("#") }
+                let title = esc(py_strip(h.title))
+                jset(mut reg.o, "text", jstr("$marks $title"))
+                text_empty = false
+            }
+        }
+    }
+
+    let start = out.len()
+    out.push(move reg)
+    // other regions embedded in text are hoisted to siblings at absolute positions
+    for v in texts {
+        let found = xchild(d, v, "regions")
+        let .Some(container) = found else { continue }
+        let ix = ox.saturating_sub(int_attr(d, r, "left", 0)?)
+        let iy = oy.saturating_sub(int_attr(d, r, "top", 0)?)
+        for e in xchildren(d, container, "region") {
+            let id = xattr(d, e, "id")
+            if id is .Some(key) && c.inline.map.contains(key) { continue }
+            region_el(mut c, d, e, ix, iy, mut out)
+        }
+    }
+    if text_empty && out.len() > start + 1 {
+        let _ = try out.remove(start)
+    }
+}
+
+priv fn picture(mut c: Converter, d: Dom, r: u64, p: u64, ox: i64, oy: i64) -> Reg fails { SmathError } {
+    let reg = base(mut c, d, r, ox, oy, "image")?
+    let found = xchild(d, p, "raw")
+    let .Some(raw) = found else { fail SmathError { message: "'NoneType' has no attribute 'text'" } }
+    let data = decode_b64(d.nodes[raw].text)
+    let ext = picture_extension(data.view_of(), xattr_or(d, raw, "format", ""))?
+    let src = add_asset(mut c.assets, mut c.asset_shas, move data, ext)
+    jset(mut reg.o, "src", jstr(src))
+    let w = req_int(d, r, "width")?
+    let h = req_int(d, r, "height")?
+    set_size(mut reg, w, h)
+    reg
+}
+
+priv fn area(mut c: Converter, d: Dom, r: u64, a: u64, ox: i64, oy: i64, mut out: Vec<Reg>) fails { SmathError } {
+    if xattr_is(d, a, "terminator", "true") { return }
+    let reg = base(mut c, d, r, ox, oy, "area")?
+    let top = int_attr(d, r, "top", 0)?
+    reg.x = 0
+    jset(mut reg.o, "at", jlist([jint(0), jint(reg.y)]))
+    let title = xchild(d, a, "title")
+    if title is .Some(tn) {
+        let t = paragraph_join(mut c, d, tn)
+        if !t.is_empty() { jset(mut reg.o, "title", jstr(t)) }
+    }
+    if xattr_is(d, a, "collapsed", "true") { jset(mut reg.o, "collapsed", jbool(true)) }
+    if xattr_is(d, a, "locked", "true") { jset(mut reg.o, "locked", jbool(true)) }
+    let last: Option<u64> = .None
+    for k in xchildren(d, r, "region") {
+        let inner = xchild(d, k, "area")
+        if inner is .Some(x) && xattr_is(d, x, "terminator", "true") { last = .Some(k) }
+    }
+    if last is .Some(t) {
+        let bottom = req_int(d, t, "top")?
+        reg.h = bottom.saturating_sub(top)
+        jset(mut reg.o, "height", jint(reg.h))
+    }
+    // an area has no size of its own
+    reg.h = 0
+    reg.sub = region_list(mut c, d, r, ox, top)
+    jset(mut reg.o, "regions", .Null)
+    out.push(move reg)
+}
+
+priv fn table(mut c: Converter, d: Dom, r: u64, t: u64, ox: i64, oy: i64) -> Reg fails { SmathError } {
+    let reg = base(mut c, d, r, ox, oy, "table")?
+    let w = req_int(d, r, "width")?
+    let h = req_int(d, r, "height")?
+    set_size(mut reg, w, h)
+    let layout = xchild(d, t, "regions")
+    let body: Option<u64> = if layout is .Some(l) { xchild(d, l, "body") } else { .None }
+    let found = xchild(d, t, "inputs")
+    let .Some(inputs) = found else { fail SmathError { message: "'NoneType' object is not iterable" } }
+    let source: std.json.Value = .Null
+    for e in xchildren(d, inputs, "e") {
+        if xattr_is(d, e, "regions", "rows") {
+            if !d.nodes[e].text.is_empty() { source = jstr(d.nodes[e].text) }
+            break
+        }
+    }
+    jset(mut reg.o, "source", source)
+    if body is .Some(b) {
+        // cell values are recomputed live, never stored
+        let column = false
+        let row = xchild(d, b, "tr")
+        if row is .Some(tr) {
+            let td = xchild(d, tr, "td")
+            if td is .Some(cell) { column = py_strip(d.nodes[cell].text).is_empty() }
+        }
+        let header = JObj {}
+        jset(mut header, "row", jbool(true))
+        jset(mut header, "column", jbool(column))
+        jset(mut reg.o, "header", jobject(header))
+        let numbers = xattr_or(d, b, "numbers", "")
+        if numbers.is_empty() { numbers = "Default,2" }
+        let parts = numbers.split(",")
+        if parts.len() < 2 { fail SmathError { message: "list index out of range" } }
+        jset(mut reg.o, "display", jone("decimals", jint(pint(parts[1])?)))
+    }
+    reg
+}
+
+/// Whether the worksheet was saved with Plot Region 1.9 or later, whose views scale with
+/// the plot's width.
+priv fn plot_region_scales_with_width(d: Dom) -> bool {
+    for i in 0..d.nodes.len() {
+        if d.nodes[i].name == "assembly" && xattr_is(d, i, "name", "Plot Region") {
+            let parts = xattr_or(d, i, "version", "").split(".")
+            let major: u64 = if parts.len() > 0 { std.num.parse_u64(parts[0].trim()) ?? 0 } else { 0 }
+            let minor: u64 = if parts.len() > 1 { std.num.parse_u64(parts[1].trim()) ?? 0 } else { 0 }
+            return major > 1 || (major == 1 && minor >= 9)
+        }
+    }
+    false
+}
+
+priv fn px_per_unit(d: Dom, zoom: f64, width: i64) -> f64 {
+    if plot_region_scales_with_width(d) {
+        zoom * width.to_f64() * (1.0 / 37.5)
+    } else {
+        SMATH_PX_PER_UNIT * zoom
+    }
+}
+
+/// A plot's visible window on one axis, in units.
+@derive(Copy)
+struct View { lo: f64, hi: f64 }
+
+/// The x values visible across a 2D plot. SMath keeps the horizontal zoom in `scale_y`, and
+/// `transpose_x` moves the drawing right by that many px.
+priv fn visible_x(d: Dom, p: u64, width: i64) -> Option<View> {
+    let zoom_at = parsed_size(xattr_or(d, p, "scale_y", "1"))
+    let .Some(zoom) = zoom_at else { return .None }
+    let px = px_per_unit(d, zoom, width)
+    if !(std.f64.is_finite(px) && px > 0.0) { return .None }
+    let shift_at = parsed_size(xattr_or(d, p, "transpose_x", "0"))
+    let .Some(shift) = shift_at else { return .None }
+    let half = width.to_f64() / 2.0
+    .Some(View { lo: (-half - shift) / px, hi: (half - shift) / px })
+}
+
+/// The y values visible across a 2D plot; the vertical zoom is in `scale_x`.
+priv fn visible_y(d: Dom, p: u64, width: i64, height: i64) -> Option<View> {
+    let scale = xattr(d, p, "scale_x")
+    let .Some(text) = scale else { return .None }
+    let zoom_at = parsed_size(text)
+    let .Some(zoom) = zoom_at else { return .None }
+    let px = px_per_unit(d, zoom, width)
+    if !(std.f64.is_finite(px) && px > 0.0) { return .None }
+    let shift_at = parsed_size(xattr_or(d, p, "transpose_y", "0"))
+    let .Some(shift) = shift_at else { return .None }
+    let half = height.to_f64() / 2.0
+    .Some(View { lo: (-shift - half) / px, hi: (-shift + half) / px })
+}
+
+priv fn mentions_x(n: MNode) -> bool {
+    if n.kind == .Id && n.value == "x" { return true }
+    for a in n.args {
+        if mentions_x(a) { return true }
+    }
+    false
+}
+
+priv fn round3(v: f64) -> f64 { std.f64.round(v * 1000.0) / 1000.0 }
+
+/// A range end written with at most three decimals.
+priv fn bound(v: f64) -> str {
+    let s = std.json.Value.encode(std.json.Value.from_f64(round3(v)))
+    if s.ends_with(".0") { sub(s, 0, s.len() - 2) } else { s }
+}
+
+priv fn window_json(v: View) -> std.json.Value {
+    let o = JObj {}
+    jset(mut o, "min", std.json.Value.from_f64(round3(v.lo)))
+    jset(mut o, "max", std.json.Value.from_f64(round3(v.hi)))
+    jobject(o)
+}
+
+priv fn series_of(item: MNode, three_d: bool, view: Option<View>) -> std.json.Value fails { SmathError } {
+    let y = statement_to_linear(item, false)?
+    let o = JObj {}
+    if view is .Some(v) && mentions_x(item) {
+        let lo = bound(v.lo)
+        let hi = bound(v.hi)
+        jset(mut o, "y", jstr(y))
+        jset(mut o, "x", jstr("x"))
+        jset(mut o, "range", jstr("$lo..$hi"))
+    } else if three_d {
+        // a 3D graph's input is a height: z(x, y), or a matrix of heights
+        jset(mut o, "surface", jstr(y))
+    } else {
+        jset(mut o, "y", jstr(y))
+    }
+    jobject(o)
+}
+
+priv fn plot(mut c: Converter, d: Dom, r: u64, p: u64, ox: i64, oy: i64) -> Reg fails { SmathError } {
+    let three_d = xattr_is(d, p, "type", "3d")
+    let kind: str = if three_d { "plot3d" } else { "plot2d" }
+    let reg = base(mut c, d, r, ox, oy, kind)?
+    let width = req_int(d, r, "width")?
+    let height = req_int(d, r, "height")?
+    set_size(mut reg, width, height)
+    let series: Vec<std.json.Value> = []
+    // SMath sweeps a free x over the visible range without saying so: give it explicitly
+    let view: Option<View> = if three_d { .None } else { visible_x(d, p, width) }
+    let view_y: Option<View> = if three_d { .None } else { visible_y(d, p, width, height) }
+    let input = math_of(d, xchild(d, p, "input"))?
+    if input is .Some(ast) {
+        if ast.kind == .Call && ast.value == "sys" {
+            // sys(..., rows, cols)
+            let count = ast.args.len()
+            let keep: u64 = if count > 2 { count - 2 } else { count }
+            for i in 0..keep { series.push(series_of(ast.args[i], three_d, view)?) }
+        } else {
+            series.push(series_of(ast, three_d, view)?)
+        }
+    }
+    jset(mut reg.o, "series", jlist(series))
+    jset(mut reg.o, "grid", jbool(xattr_is(d, p, "grid", "true")))
+    // SMath draws a fixed window (its zoom and pan), never fitting the data
+    let axes_shown = !xattr_is(d, p, "axes", "false")
+    let axes = JObj {}
+    if view is .Some(v) { jset(mut axes, "x", window_json(v)) }
+    if view_y is .Some(v) { jset(mut axes, "y", window_json(v)) }
+    if axes.keys.is_empty() {
+        jset(mut reg.o, "axes", jbool(axes_shown))
+    } else {
+        if !axes_shown { jset(mut axes, "visible", jbool(false)) }
+        jset(mut reg.o, "axes", jobject(axes))
+    }
+    // SMath's plots have no legend, and they use SMath's own series colours in order
+    jset(mut reg.o, "legend", jbool(false))
+    jset(mut reg.o, "palette", jstr("smath"))
+    // SMath's equal scales keep a circle round
+    let scale_x = xattr(d, p, "scale_x")
+    if !three_d && scale_x is .Some(sx) {
+        if xattr_is(d, p, "scale_y", sx) { jset(mut reg.o, "aspect", jstr("equal")) }
+    }
+    // `animate` names the list that drives the frames; it binds the last plain name read
+    if input is .Some(ast) && ast.kind == .Call {
+        let list = xattr_or(d, p, "animate", "")
+        if !list.is_empty() {
+            loop (i: u64 = ast.args.len()) {
+                if i == 0 { break }
+                if ast.args[i - 1].kind == .Id {
+                    let rate = parsed_size(xattr_or(d, p, "frameRate", ""))
+                    let fps: f64 = 20.0
+                    if rate is .Some(f) && std.f64.is_finite(f) && f > 0.0 { fps = f }
+                    let anim = JObj {}
+                    jset(mut anim, "var", jstr(ast.args[i - 1].value))
+                    jset(mut anim, "over", jstr(list))
+                    jset(mut anim, "fps", std.json.Value.from_f64(fps))
+                    jset(mut reg.o, "animate", jobject(anim))
+                    break
+                }
+                continue(i - 1)
+            }
+        }
+    }
+    let render = xattr_or(d, p, "render", "")
+    if !render.is_empty() && render != "lines" { jset(mut reg.o, "render", jstr(render)) }
+    reg
+}
+
+priv fn is_figure(kind: str) -> bool {
+    kind == "image" || kind == "table" || kind == "plot2d" || kind == "plot3d"
+}
+
+priv fn magnitude(v: i64) -> i64 {
+    if v == std.i64.MIN { std.i64.MAX } else if v < 0 { -v } else { v }
+}
+
+/// A caption text next to a figure or table becomes that figure's `caption`, and the text
+/// region is removed.
+priv fn attach_captions(mut c: Converter, mut regions: Vec<Reg>) {
+    let ids: Vec<str> = []
+    for r in regions {
+        if r.kind == "text" { ids.push(r.id.clone()) }
+    }
+    for id in ids {
+        let at: u64 = 0
+        while at < regions.len() && regions[at].id != id { at += 1 }
+        if at >= regions.len() { continue }
+        let found_text = jtext(regions[at].o, "text")
+        let .Some(source) = found_text else { continue }
+        if strip_attr_line(source).contains("\n") { continue }
+        let found = caption(plain(source))
+        let .Some(cap) = found else { continue }
+        let want_table = cap.label.starts_with("tab")
+        let ty = regions[at].y
+        let best_gap: i64 = 61
+        let best: Option<u64> = .None
+        for i in 0..regions.len() {
+            if !is_figure(regions[i].kind) { continue }
+            if (regions[i].kind == "table") != want_table || jhas(regions[i].o, "caption") { continue }
+            let below = magnitude(ty.saturating_sub(regions[i].y.saturating_add(regions[i].h)))
+            let above = magnitude(regions[i].y.saturating_sub(ty).saturating_sub(20))
+            let gap: i64 = if below < above { below } else { above }
+            if gap <= 60 && gap < best_gap {
+                best_gap = gap
+                best = .Some(i)
+            }
+        }
+        if best is .Some(i) {
+            let position: str = if ty < regions[i].y { "above" } else { "below" }
+            let o = JObj {}
+            jset(mut o, "text", jstr(esc(py_strip(cap.text))))
+            jset(mut o, "position", jstr(position))
+            jset(mut regions[i].o, "caption", jobject(o))
+            let _ = try regions.remove(at)
+        }
+    }
+    for r in mut regions {
+        if r.kind == "area" { attach_captions(mut c, mut r.sub) }
+    }
+}
+
+/// A region's font becomes `style` only where it differs from the document body font.
+priv fn strip_default_fonts(mut c: Converter, mut regions: Vec<Reg>, body_family: str, body_size: std.json.Value) {
+    for r in mut regions {
+        let at: u64 = 0
+        while at < r.o.keys.len() && r.o.keys[at] != "font" { at += 1 }
+        if at < r.o.keys.len() {
+            let font = r.o.vals[at].clone()
+            let _ = try r.o.keys.remove(at)
+            let _ = try r.o.vals.remove(at)
+            let family: str = if font.get_view("family") is .Some(f) { f.as_str() ?? "" } else { "" }
+            let size_text: str = if font.get_view("size") is .Some(s) { s.as_str() ?? "10" } else { "10" }
+            let size = font_number(mut c, size_text)
+            let over = JObj {}
+            if family != body_family { jset(mut over, "font", jstr(family)) }
+            let a = size.as_f64()
+            let b = body_size.as_f64()
+            let same = if a is .Some(x) && b is .Some(y) { x == y } else { false }
+            if !same { jset(mut over, "size", size) }
+            if !over.keys.is_empty() { jset(mut r.o, "style", jobject(over)) }
+        }
+        if r.kind == "area" { strip_default_fonts(mut c, mut r.sub, body_family, body_size) }
+    }
+}
+
+priv fn region_json(r: Reg) -> std.json.Value {
+    if r.kind != "area" { return jobject(r.o) }
+    let list: Vec<std.json.Value> = []
+    for s in r.sub { list.push(region_json(s)) }
+    let o = JObj {}
+    for i in 0..r.o.keys.len() {
+        let value: std.json.Value = if r.o.keys[i] == "regions" { jlist(list) } else { r.o.vals[i].clone() }
+        jset(mut o, r.o.keys[i], value)
+    }
+    jobject(o)
+}
