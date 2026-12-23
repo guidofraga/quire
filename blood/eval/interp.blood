@@ -5,10 +5,11 @@ namespace quire.eval
 
 pub const MAX_STEPS: u64 = 20_000_000
 
-/// Deepest chain of user-function calls.
-pub const MAX_CALLS: u64 = 1000
-/// Deepest nesting of `eval`.
-pub const MAX_NESTING: u64 = 4000
+/// Deepest chain of user-function calls, and of `eval`. These fit an 8 MB stack in an
+/// unoptimised build (a call takes some 18 KB); a caller with a larger stack may raise the
+/// fields of `Interp`.
+pub const MAX_CALLS: u64 = 256
+pub const MAX_NESTING: u64 = 1000
 
 pub struct Frame { names: Vec<str> = [], vals: Vec<Binding> = [] }
 
@@ -23,6 +24,8 @@ pub struct Interp {
     depth: u64 = 0
     /// Levels of `eval` in progress.
     nest: u64 = 0
+    max_depth: u64 = MAX_CALLS
+    max_nest: u64 = MAX_NESTING
     unit_idents: Vec<str> = []
     constant_idents: Vec<str> = []
     shadowing: Vec<str> = []
@@ -234,8 +237,8 @@ priv fn read_binding(b: Binding, name: str) -> Value fails { EvalError } {
 
 pub fn eval(env: Env, mut it: Interp, e: quire.ast.Expr) -> Value fails { EvalError } {
     // every walk down the tree and every call passes here, so this bounds the stack
-    if it.nest >= MAX_NESTING {
-        fail ierr("the calculation nests too deeply (more than $MAX_NESTING levels of calls and operators)")
+    if it.nest >= it.max_nest {
+        fail ierr("the calculation nests too deeply (more than ${it.max_nest} levels of calls and operators)")
     }
     if it.frames.len() == 0 { it.frames.push(Frame {}) }
     it.nest += 1
@@ -444,21 +447,7 @@ priv fn range(env: Env, mut it: Interp, from: quire.ast.Expr, to: quire.ast.Expr
     let a = num_of(env, mut it, from, "the range start")?
     let b = num_of(env, mut it, to, "the range end")?
     let step = range_step(env, mut it, from, to, a, b)?
-    quire.eval.ops.same_dim(a.dim, b.dim, "make a range from")?
-    if step is .None && !a.dim.is_none() {
-        fail ierr("a range of ${quire.eval.ops.describe_dim(a.dim)} needs a step: write the unit on its ends (0 'mm..10 'mm steps by 1 mm) or give the step with range(start, end, step)")
-    }
-    let s = step ?? Quantity { v: if b.v >= a.v { 1.0 } else { -1.0 }, dim: a.dim }
-    quire.eval.ops.same_dim(a.dim, s.dim, "use a step for")?
-    if s.v == 0.0 || (b.v - a.v) * s.v < 0.0 { fail ierr("the range step never reaches the end value") }
-    let count = std.f64.floor((b.v - a.v) / s.v + 1.0e-9) + 1.0
-    if !std.f64.is_finite(count) || count > quire.eval.ops.MAX_ELEMENTS.to_f64() {
-        fail ierr("the range has too many elements ($count; at most ${quire.eval.ops.MAX_ELEMENTS})")
-    }
-    let n = count.to_u64()
-    let data: Vec<Value> = Vec.with_capacity(n)
-    for k in 0..n { data.push(Value.quantity(a.v + k.to_f64() * s.v, a.dim)) }
-    .Matrix(Matrix.column(move data))
+    quire.eval.builtins.range(a, b, step)?
 }
 
 priv fn range_step(env: Env, mut it: Interp, from: quire.ast.Expr, to: quire.ast.Expr, a: Quantity, b: Quantity) -> Option<Quantity> fails { EvalError } {
@@ -806,7 +795,7 @@ pub fn apply(env: Env, mut it: Interp, f: Func, move args: Vec<Value>) -> Value 
 }
 
 priv fn apply_in(env: Env, mut it: Interp, f: Func, move args: Vec<Value>, base: u64) -> Value fails { EvalError } {
-    if it.depth >= MAX_CALLS { fail ierr("${f.name} calls itself too deeply") }
+    if it.depth >= it.max_depth { fail ierr("${f.name} calls itself too deeply") }
     // the outermost frame holds the caller's writes: it must exist below the call's own
     if it.frames.len() == 0 { it.frames.push(Frame {}) }
     let frame = Frame {}
