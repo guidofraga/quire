@@ -58,3 +58,14 @@ test "a new document and every template open" {
         assert d.warnings.is_empty() && !d.regions.is_empty()
     }
 }
+
+test "a stored product with a unit name under a variable keeps its meaning" {
+    let d = doc(r#"{ "format": "quire/1", "regions": [
+        { "id": "aaaaaa", "kind": "math", "at": [0, 0], "expr": "T := 5" },
+        { "id": "bbbbbb", "kind": "math", "at": [0, 40], "expr": "B := 2T", "show": "value" },
+        { "id": "cccccc", "kind": "text", "at": [0, 80], "text": "field $`2T =` here" }
+    ] }"#)
+    upgrade_document(mut d)
+    assert d.regions[1].text("expr") is .Some(e) && e == "B := 2 'T"
+    assert d.regions[2].text("text") is .Some(t) && t == "field $`2 'T =` here"
+}

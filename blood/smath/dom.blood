@@ -12,6 +12,7 @@ struct XNode { name: str, ns: str, qname: str, attrs: Vec<XAttr>, kids: Vec<u64>
 struct Dom { nodes: Vec<XNode> }
 
 priv struct NsScope { prefix: str, uri: str }
+@derive(Copy)
 priv struct Open { node: u64, scopes: u64 }
 
 priv fn xml_error(why: str) -> SmathError { SmathError { message: "not a readable SMath worksheet: $why" } }
@@ -72,7 +73,7 @@ priv fn decode_checked(raw: [u8]) -> str fails { SmathError } {
     for i in 0..n {
         if raw[i] == '&' {
             let end: u64 = loop (j: u64 = i + 1) {
-                if j >= n || raw[j] == ';' || j - i > 12 { break j }
+                if j >= n || raw[j] == ';' || j - i > 40 { break j }
                 continue(j + 1)
             }
             if end >= n || raw[end] != ';' || !valid_reference(raw[i + 1..end]) {
