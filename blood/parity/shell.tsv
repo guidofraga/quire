@@ -29,3 +29,22 @@ notebook	are saved to the new place before another note opens	ok	parity notebook
 notebook	what was typed before the rename, behind a slow save, goes to the old file first, then nothing writes it again	na		saves are synchronous: there is never a slow save still in flight
 notebook	is not written over: the person is asked, and 'keep mine' writes it	ok	parity notebook: a changed note is not written over, and walking away asks again	the question comes when the note is left or saved, as there is no autosave
 notebook	stays unsaved and is left alone by autosave when the question is walked away from	ok	parity notebook: a changed note is not written over, and walking away asks again	there is no autosave to leave it alone
+find	finds and replaces in math, solve blocks and spreadsheet tables as one undo step	ok	parity find: math, solve blocks and tables are searched and replaced as one undo step	total of 8 and the three regions asserted, not each region's count
+find	finds the results shown on the page, and replaces only what was typed (#155)	fixed	parity find: shown results are found, and only what was typed is replaced	units are now searched as the page writes them (kN·m); table formula results and solve results are found
+settings	is in place for a fresh install	ok	parity settings: the math editor is in place, whatever was stored	
+settings	moves existing installs to in place, whatever the 0.7 preview setting was	ok	parity settings: the math editor is in place, whatever was stored	an old mathInPlace key is never read; it is not removed from the file either
+settings	keeps the classic editor once it is chosen, saved back with the rest	differs		there is no classic (linear) editor: the choice is greyed and math is always edited in place
+settings	ignores a value it doesn't know and unreadable storage	fixed	parity settings: the math editor is in place, whatever was stored	an unknown stored mathEditor is taken as in place
+settings	reads the text font stored before the picker, as it was typed	ok	parity settings: new documents take the preset's font and size	
+settings	writes the preset's font into new documents, and the default face as nothing	ok	parity settings: new documents take the preset's font and size	
+commands	lists areas in the menus' order, a notebook's commands last outside one	ok	lists areas in the menus' order, a notebook's commands last outside one	
+commands	puts a notebook's commands first in a notebook	ok	puts a notebook's commands first in a notebook	
+commands	shows recent commands first, newest first, moved out of their area	ok	shows recent commands first, newest first, moved out of their area	
+commands	ranks the best-matching group first and a notebook's commands lower outside one	ok	ranks the best-matching group first and a notebook's commands lower outside one	
+commands	keeps recent commands, and survives storage that refuses	ok	keeps recent commands	kept in prefs.json; unreadable preferences give an empty list and a write that fails is ignored (not asserted)
+recent	keeps the list the desktop app kept, so the menu's items match it	na		no separate web storage and backend: there is one list file, which the app writes itself
+recent	hands an older version's lists to the desktop app before filling the menu	differs		recent documents and notebooks of the original app are not carried over: Open Recent starts empty
+latest	drops an answer that arrives after the next call was scheduled	na		evaluation runs inside update: no answer can arrive late
+latest	asks once for a burst of calls	na		no evaluation request to coalesce: typing is debounced by a timer generation and evaluated in place
+latest	reports only the latest call's failure	na		evaluation is a call, not a request that can fail later
+latest	doesn't report a mistake in using the answer as the request failing	na		no asynchronous request and no promise rejections
