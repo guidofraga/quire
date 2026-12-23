@@ -124,6 +124,34 @@ fn to_save(mut s: State, mut r: quire.doc.Region, cells: Vec<Vec<str>>) {
     s.refresh()
 }
 
+/// The column settings, `added` new ones at `at` and `removed` taken from there.
+fn to_splice(mut r: quire.doc.Region, at: u64, added: u64, removed: u64) {
+    let .Some(cols) = r.json.get_view("columns") else { return }
+    let next: Vec<str> = []
+    for c in 0..cols.len() + 1 {
+        if c == at { for _ in 0..added { next.push("{}") } }
+        if c < cols.len() && !(c >= at && c < at + removed) && cols.at_view(c) is .Some(col) { next.push(col.encode()) }
+    }
+    set_key(mut r, "columns", json_list(next))
+}
+
+/// `columns` with the entry for column `at` set to `width`, the other settings kept.
+fn to_width(j: std.json.Value, at: u64, width: u64) -> std.json.Value {
+    let list: Vec<str> = []
+    if j.get_view("columns") is .Some(cols) {
+        for c in 0..cols.len() {
+            if cols.at_view(c) is .Some(col) { list.push(col.encode()) }
+        }
+    }
+    while list.len() <= at { list.push("{}") }
+    let next: Vec<str> = []
+    for c in 0..list.len() {
+        if c == at { next.push(with_member(json_of(list[c]), "width", json_of("$width")).encode()) }
+        else { next.push(list[c].clone()) }
+    }
+    json_list(next)
+}
+
 fn to_num(parts: Vec<str>, at: u64) -> u64 {
     if at >= parts.len() { return 0 }
     let n: u64 = 0
@@ -160,6 +188,15 @@ pub fn table_update(mut s: State, op: str, mut cmds: ui.Cmds<Msg>) {
         cmds.after(std.time.millis(1), .Refocus)
         return
     }
+    if name == "copy" || name == "cut" {
+        to_copy(mut s, id, row, col, anchor, name == "cut")
+        if name == "copy" { return }
+        return table_update(mut s, "clear", mut cmds)
+    }
+    if name == "paste" {
+        s.act.paste_wanted = true
+        return
+    }
     if name == "extend" {
         // "extend <direction>": Shift and an arrow moves the far corner
         let r = anchor.0
@@ -172,8 +209,10 @@ pub fn table_update(mut s: State, op: str, mut cmds: ui.Cmds<Msg>) {
         return
     }
     if name == "ref" {
-        // a cell clicked while a formula waits for a reference
-        let text = "${ed.lines[0]}${quire.eval.sheet.cell_label(a, b)}"
+        // a cell clicked, or a range dragged over, while a formula waits for a reference
+        let range = quire.eval.sheet.cell_label(a, b)
+        if parts.len() > 4 { range = "$range:${quire.eval.sheet.cell_label(to_num(parts, 3), to_num(parts, 4))}" }
+        let text = "${ed.lines[0]}$range"
         s.type_line(0, text)
         cmds.after(std.time.millis(1), .Refocus)
         return
@@ -242,6 +281,7 @@ pub fn table_update(mut s: State, op: str, mut cmds: ui.Cmds<Msg>) {
             cells[i] = move line
         }
         go_col = at
+        to_splice(mut r, at, 1, 0)
         keep = .None
     } else if name == "delete_rows" {
         if r1 - r0 + 1 >= h {
@@ -275,8 +315,14 @@ pub fn table_update(mut s: State, op: str, mut cmds: ui.Cmds<Msg>) {
                 cells[i] = move line
             }
             go_col = std.num.min<u64>(c0, w - (c1 - c0 + 1) - 1)
+            to_splice(mut r, c0, 0, c1 - c0 + 1)
             keep = .None
         }
+    } else if name == "widen" {
+        // the drag's length, offset so that it is never negative
+        let was: f64 = 96.0
+        if r.json.get_view("columns") is .Some(cols) && cols.at_view(a) is .Some(one) { was = member_num(one.clone(), "width") ?? 96.0 }
+        set_key(mut r, "columns", to_width(r.json, a, std.f64.max(was + b.to_f64() - 100_000.0, 44.0).to_u64()))
     } else {
         changed = false
     }
@@ -290,4 +336,139 @@ fn to_select(mut s: State, anchor: Option<(u64, u64)>) {
     let .Some(ed) = std.mem.replace(mut s.editing, .None) else { return }
     ed.anchor = anchor
     s.editing = .Some(move ed)
+}
+
+/// A cell as TSV: quoted when it holds a tab, a line break or a quote.
+fn to_tsv(text: str) -> str {
+    if text.contains("\t") || text.contains("\n") || text.contains("\"") { "\"${text.replace("\"", "\"\"")}\"" } else { text.clone() }
+}
+
+/// Puts the selected cells' text, as written, on the clipboard.
+fn to_copy(mut s: State, id: str, row: u64, col: u64, anchor: (u64, u64), cut: bool) {
+    s.commit()
+    let .Some(r) = find_region(s.doc, id) else { return }
+    let cells = to_cells(r.json)
+    let lines: Vec<str> = []
+    for i in std.num.min<u64>(row, anchor.0)..std.num.max<u64>(row, anchor.0) + 1 {
+        let line: Vec<str> = []
+        for j in std.num.min<u64>(col, anchor.1)..std.num.max<u64>(col, anchor.1) + 1 {
+            line.push(if i < cells.len() && j < cells[i].len() { to_tsv(to_text(cells[i][j])) } else { "" })
+        }
+        lines.push(std.text.join(line, "\t"))
+    }
+    s.act.clip = []
+    s.act.clip_text = std.text.join(lines, "\n")
+    s.act.clip_out = true
+    // copied formulas move with the paste; cut ones keep their references
+    s.act.cells_from = if cut { .None } else { .Some((std.num.min<u64>(row, anchor.0), std.num.min<u64>(col, anchor.1))) }
+    s.edit_cell(id, row, col)
+    to_select(mut s, .Some(anchor))
+}
+
+/// The separator of pasted text: a tab when there is one (spreadsheets), else the `;` or `,` that
+/// every one of two or more lines has equally often (CSV), else none: one cell a line.
+fn to_separator(text: str) -> u8 {
+    if text.contains("\t") { return '\t' }
+    let lines = text.split("\n")
+    if lines.len() < 2 { return 0 }
+    let seps: [u8; 2] = [';', ',']
+    for sep in seps {
+        let first: u64 = 0
+        let even = true
+        for n in 0..lines.len() {
+            let count: u64 = 0
+            for i in 0..lines[n].len() { if lines[n].byte(i) == sep { count += 1 } }
+            if n == 0 { first = count } else if count != first { even = false }
+        }
+        if even && first > 0 { return sep }
+    }
+    0
+}
+
+/// Rows of cells from TSV or CSV; quoted fields keep separators, `""` and line breaks.
+pub fn parse_cells(source: str) -> Vec<Vec<str>> {
+    let text = source.replace("\r\n", "\n")
+    if text.ends_with("\n") { text = text[0..text.len() - 1].clone() }
+    let sep = to_separator(text)
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let cell = ""
+    let from: u64 = 0
+    let quoted = false
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        let c = text.byte(i)
+        if quoted {
+            if c == '"' {
+                cell = "$cell${text[from..i]}"
+                if i + 1 < n && text.byte(i + 1) == '"' {
+                    cell = "$cell\""
+                    i += 1
+                } else {
+                    quoted = false
+                }
+                from = i + 1
+            }
+        } else if c == '"' && cell == "" && from == i {
+            quoted = true
+            from = i + 1
+        } else if c == '\n' || (sep != 0 && c == sep) {
+            row.push("$cell${text[from..i]}")
+            cell = ""
+            from = i + 1
+            if c == '\n' {
+                rows.push(std.mem.replace(mut row, []))
+            }
+        }
+        i += 1
+    }
+    row.push("$cell${text[from..]}")
+    rows.push(move row)
+    rows
+}
+
+/// Pastes a block at the top left of the selection, growing the table to hold it; one undo step.
+pub fn table_paste(mut s: State, source: str) {
+    let .Some(ed) = s.editing else { return }
+    if !(ed.kind is .Cell) { return }
+    if source == "" {
+        s.message = "There is nothing to paste"
+        return
+    }
+    let id = ed.id.clone()
+    let row = ed.row
+    let col = ed.col
+    let anchor = ed.anchor ?? (row, col)
+    let r0 = std.num.min<u64>(row, anchor.0)
+    let c0 = std.num.min<u64>(col, anchor.1)
+    let block = parse_cells(source)
+    let moved: Option<(i64, i64)> = .None
+    if source == s.act.clip_text && s.act.cells_from is .Some(from) {
+        moved = .Some((r0.to_i64() - from.0.to_i64(), c0.to_i64() - from.1.to_i64()))
+    }
+    s.commit()
+    let .Some(r) = find_region(s.doc, id) else { return }
+    let cells = to_cells(r.json)
+    if cells.len() == 0 { return }
+    let width = cells[0].len()
+    let wide: u64 = 0
+    for line in block { if line.len() > wide { wide = line.len() } }
+    if c0 + wide > width { width = c0 + wide }
+    while cells.len() < r0 + block.len() { cells.push([]) }
+    for i in 0..cells.len() { while cells[i].len() < width { cells[i].push("\"\"") } }
+    for i in 0..block.len() {
+        for j in 0..block[i].len() {
+            let text = block[i][j].clone()
+            if moved is .Some(by) && text.starts_with("=") {
+                let m: RefMove = .Copy { dr: by.0, dc: by.1 }
+                text = move_formula(text, m)
+            }
+            cells[r0 + i][c0 + j] = to_with_text(cells[r0 + i][c0 + j], text)
+        }
+    }
+    let last = (r0 + block.len() - 1, c0 + std.num.max<u64>(wide, 1) - 1)
+    to_save(mut s, mut r, cells)
+    s.edit_cell(id, r0, c0)
+    to_select(mut s, if last.0 == r0 && last.1 == c0 { .None } else { .Some(last) })
 }
