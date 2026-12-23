@@ -1,0 +1,73 @@
+/// data.rs's tests, run against the interpreter's `importData`.
+namespace quire.eval.data
+
+priv fn dt_text(s: str) -> quire.eval.DataCell { quire.eval.DataCell.Text(s.clone()) }
+priv fn dt_num(v: f64) -> quire.eval.DataCell { quire.eval.DataCell.Num(v) }
+
+priv fn dt_row(move a: quire.eval.DataCell, move b: quire.eval.DataCell) -> Vec<quire.eval.DataCell> {
+    let out: Vec<quire.eval.DataCell> = []
+    out.push(move a)
+    out.push(move b)
+    out
+}
+
+priv fn dt_row3(move a: quire.eval.DataCell, move b: quire.eval.DataCell, move c: quire.eval.DataCell) -> Vec<quire.eval.DataCell> {
+    let out = dt_row(move a, move b)
+    out.push(move c)
+    out
+}
+
+priv fn dt_env() -> quire.eval.Env {
+    let env = quire.eval.Env.new()
+    let first: Vec<Vec<quire.eval.DataCell>> = []
+    first.push(dt_row3(dt_text("Code"), dt_text("WLL"), .Empty))
+    first.push(dt_row3(dt_text("G-2130"), dt_num(4.75), dt_num(13.0)))
+    first.push(dt_row3(dt_text("G-2140"), dt_num(6.5), .Empty))
+    env.data.push(quire.eval.DataFile { file: "Tables.xlsx", sheet: "Shackle", rows: move first })
+    // only D10:E11 of this sheet was read
+    let bow: Vec<Vec<quire.eval.DataCell>> = []
+    bow.push(dt_row(dt_num(1.0), dt_num(2.0)))
+    bow.push(dt_row(dt_num(3.0), dt_num(4.0)))
+    env.data.push(quire.eval.DataFile { file: "tables.xlsx", sheet: "Bow", top_row: 9, top_col: 3, rows: move bow })
+    env
+}
+
+/// What the expression gives, as calc shows it, or its error.
+priv fn dt_run(src: str) -> str {
+    let env = dt_env()
+    let out: str = ""
+    try {
+        let e = quire.ast.parse(src)?
+        let it = quire.eval.Interp.new(env)
+        let v = quire.eval.eval(env, mut it, e)?
+        out = quire.eval.format_value(v, quire.eval.DisplaySpec {}, quire.eval.DisplaySettings {}, env.units, [])?
+    } catch {
+        quire.eval.EvalError { message } => { out = message.clone() },
+        quire.ast.ParseError { message, .. } => { out = message.clone() },
+    }
+    out
+}
+
+test "importData reads ranges, sheets and whole sheets" {
+    assert dt_run(r#"importData("TABLES.XLSX", "shackle", "A2:B3")"#) == r#"["G-2130", 4.75; "G-2140", 6.5]"#
+    // the first sheet, its filled cells from A1; an empty cell is 0
+    assert dt_run(r#"importData("D:/elsewhere/tables.xlsx")"#) == r#"["Code", "WLL", 0; "G-2130", 4.75, 13; "G-2140", 6.5, 0]"#
+    assert dt_run(r#"importData.XLSX("tables.xlsx", "Bow", "$E$10:D11")"#) == "[1, 2; 3, 4]"
+}
+
+test "importData explains what is missing" {
+    assert dt_run(r#"importData("other.xlsx")"#).contains("is not in this document")
+    assert dt_run(r#"importData("tables.xlsx", "Nope")"#).contains("it has Shackle, Bow")
+    assert dt_run(r#"importData("tables.xlsx", "Shackle", "4:G")"#).contains("not a cell range")
+    assert dt_run(r#"importData("tables.xlsx", "Bow", "D10:E12")"#).contains("cells D10:E12 of tables.xlsx are not all")
+    assert dt_run(r#"importData("tables.xlsx", 1)"#).contains("the sheet name must be text, not a number")
+    assert dt_run("importData()").contains("needs a file name")
+}
+
+test "cell names" {
+    // AB12 is row 11, column 27; Z is followed by AA; G20:A4 is A4:G20
+    assert dt_run(r#"importData("tables.xlsx", "Bow", "AB12")"#).contains("cells AB12:AB12")
+    assert dt_run(r#"importData("tables.xlsx", "Bow", "Z1:AA1")"#).contains("cells Z1:AA1")
+    assert dt_run(r#"importData("tables.xlsx", "Bow", "G20:A4")"#).contains("cells A4:G20")
+    assert dt_run(r#"importData("tables.xlsx", "Bow", "A0")"#).contains("not a cell range")
+}

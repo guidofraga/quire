@@ -411,3 +411,9 @@ test "inf is infinity unless defined" {
     let out = ws_outcomes(4, ["inf:=3", "inf+1"])
     assert out[1].value is .Some(v) && v is .Num(q) && q.v == 4.0
 }
+
+test "recursion through the worksheet stops with a message, not a crash" {
+    let got = calc(["g(n) := if(n < 1, 0, 1 + g(n - 1))", "g(250)", "g(300)"])
+    assert got[1] == "250"
+    assert got[2] == "g calls itself too deeply"
+}
