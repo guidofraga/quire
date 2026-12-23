@@ -506,7 +506,11 @@ pub fn State.write_word(mut s: State, path: str, move pictures: Vec<quire.docx.A
     let assets: Vec<quire.docx.Asset> = []
     let found = quire.pdf.read_assets(s.path, s.doc)
     for name in quire.pdf.asset_names(s.doc) {
-        if found.contains(name) { assets.push(quire.docx.Asset { name: name.clone(), bytes: (found.get(name) catch { std.NotFound { .. } => [] }).clone() }) }
+        if found.contains(name) {
+            let bytes: Vec<u8> = (found.get(name) catch { std.NotFound { .. } => [] }).clone()
+            if svg_png(bytes.view_of()) is .Some(drawn) { bytes = drawn.clone() }
+            assets.push(quire.docx.Asset { name: name.clone(), bytes: move bytes })
+        }
     }
     try {
         let bytes = quire.docx.export_with(s.doc, report, quire.docx.DocxOptions { assets: move assets, pictures: move pictures, file: s.title(), date: s.today.clone() })?
@@ -527,6 +531,9 @@ pub fn State.write_word(mut s: State, path: str, move pictures: Vec<quire.docx.A
 priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Fs } {
     let report = quire.service.report(s.doc)
     let assets = quire.pdf.read_assets(s.path, s.doc)
+    for name in quire.pdf.asset_names(s.doc) {
+        if assets.lookup(name) is .Some(data) && svg_png(data.view_of()) is .Some(drawn) { assets.insert(name.clone(), drawn.clone()) }
+    }
     try {
         let fonts = quire.pdf.bundled_fonts()?
         let bytes = quire.pdf.export_with(s.doc, report, move fonts, assets, s.title(), s.today)
@@ -586,11 +593,21 @@ priv fn act_image(mut s: State, text: str) needs { std.sys.Env, std.sys.Fs } {
                 return
             },
         }
-        if s.staged.bytes(src) is .Some(bytes) {
-            if decode_picture(bytes.view_of()) is .Some(map) {
-                let w = std.f64.min(map.w.to_f64(), 480.0)
-                size = "${w},${(w * map.h.to_f64() / map.w.to_f64()).round()}"
-            }
+        s.place_picture(src)
+        return
+    }
+    act_add(mut s, "image", "\"size\":[$size],\"src\":${json_str(src).encode()}")
+}
+
+/// A staged picture as a new region, at its own size, at most 480 wide.
+pub fn State.place_picture(mut s: State, src: str) {
+    let size = "320,240"
+    if s.staged.bytes(src) is .Some(bytes) {
+        if decode_picture(bytes.view_of()) is .Some(map) {
+            // an SVG is drawn at twice the size it is shown
+            let own = if svg_size(bytes.view_of()) is .Some((sw, _)) { sw.to_f64() } else { map.w.to_f64() }
+            let w = std.f64.min(own, 480.0)
+            size = "${w},${(w * map.h.to_f64() / map.w.to_f64()).round()}"
         }
     }
     act_add(mut s, "image", "\"size\":[$size],\"src\":${json_str(src).encode()}")

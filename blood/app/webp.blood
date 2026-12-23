@@ -1,0 +1,48 @@
+/// A WebP decoder for pictures that may come from anyone: the RIFF container, `VP8L` lossless,
+/// `VP8X` and the first frame of an animation. Bounded in pixels, `.None` when damaged.
+namespace quire.app
+
+priv fn le(d: [u8], at: u64, n: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..n { v += d[at + i].to_u64() << (8 * i) }
+    v
+}
+
+priv fn tag(d: [u8], at: u64, name: str) -> bool {
+    for i in 0..4u64 { if d[at + i] != name.byte(i) { return false } }
+    true
+}
+
+priv fn fits(w: u64, h: u64) -> bool { w > 0 && h > 0 && w <= 8192 && h <= 8192 && w * h <= 8_000_000 }
+
+priv fn lossless(d: [u8]) -> Option<Bitmap> {
+    if d.len() < 5 || d[0] != 0x2F { return .None }
+    let head = le(d, 1, 4)
+    let w = (head & 0x3FFF) + 1
+    let h = ((head >> 14) & 0x3FFF) + 1
+    if (head >> 29) != 0 || !fits(w, h) { return .None }
+    let .Some(rgba) = webp_pixels(d, w, h, 5) else { return .None }
+    .Some(Bitmap { w, h, rgba })
+}
+
+/// The picture in the chunks of `d[at..end]`.
+priv fn chunks(d: [u8], from: u64, end: u64, inside: bool) -> Option<Bitmap> {
+    let at = from
+    while at + 8 <= end {
+        let len = le(d, at + 4, 4)
+        let p = at + 8
+        if len > end - p { return .None }
+        if tag(d, at, "VP8L") { return lossless(d[p..p + len]) }
+        if tag(d, at, "ANMF") && !inside {
+            if len < 16 { return .None }
+            return chunks(d, p + 16, p + len, true)
+        }
+        at = p + len + (len & 1)
+    }
+    .None
+}
+
+pub fn decode_webp(d: [u8]) -> Option<Bitmap> {
+    if d.len() < 20 || !tag(d, 0, "RIFF") || !tag(d, 8, "WEBP") { return .None }
+    chunks(d, 12, d.len(), false)
+}

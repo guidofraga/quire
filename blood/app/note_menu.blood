@@ -1,0 +1,460 @@
+/// The notebook tree's own menu (Sidebar.tsx's itemMenu), Move to… and the question before the
+/// Trash (SidebarDialogs.tsx), and putting the last move back (undoMoves in notebook.ts).
+namespace quire.app
+
+/// How to put a move back: where the item is now, where it came from and its place there.
+pub struct MoveUndo {
+    now: str
+    dir: str
+    index: u64
+    what: str
+}
+
+pub struct TreeState {
+    /// The row whose menu is open (`""`: none).
+    menu: str = ""
+    /// The item Move to… is choosing a section for.
+    moving: str = ""
+    query: str = ""
+    /// The item waiting for a yes before it goes to the Trash.
+    trashing: str = ""
+    undo: Vec<MoveUndo> = []
+    /// The message of the last move, while Undo is offered on it.
+    said: str = ""
+}
+
+@derive(Eq) pub enum TreeMsg {
+    Menu(str)
+    Close
+    Open(str)
+    Rename(str)
+    Duplicate(str)
+    Colour { rel: str, color: str }
+    NewNote(str)
+    NewSection(str)
+    AskMove(str)
+    Query(str)
+    Move { rel: str, to: str }
+    AskTrash(str)
+    Trash(str)
+    Undo
+}
+
+fn parent_of(rel: str) -> str { quire.service.notebook.parent_rel(rel) }
+
+fn under(rel: str, root: str) -> bool { rel == root || rel.starts_with("$root/") }
+
+/// The open note's path in the tree (`""` when it is none of the notebook's).
+fn open_rel(s: State) -> str {
+    let root = "${s.panel.book}/"
+    if s.panel.book != "" && s.path.starts_with(root) { s.path[root.len()..].clone() } else { "" }
+}
+
+fn row_of(s: State, rel: str) -> Option<u64> {
+    for i in 0..s.panel.notes.len() {
+        if s.panel.notes[i].rel == rel { return .Some(i) }
+    }
+    .None
+}
+
+fn row_name(s: State, rel: str) -> str {
+    if row_of(s, rel) is .Some(i) { s.panel.notes[i].name.clone() } else { last_name(rel) }
+}
+
+fn say(mut s: State, key: str, what: str, place: str) -> str {
+    let args: Vec<quire.i18n.Arg> = [quire.i18n.Arg.of_str("what", what), quire.i18n.Arg.of_str("where", place)]
+    quire.i18n.tv(s.panel.lang, key, args)
+}
+
+/// Moves `rel` into `to` at `index`, the open note written first and followed. False when
+/// nothing moved.
+fn move_to(mut s: State, rel: str, to: str, index: Option<u64>) -> bool needs { std.sys.Fs } {
+    if !saved_note(mut s) { return false }
+    let open = open_rel(s)
+    let rels: Vec<str> = [rel.clone()]
+    let done = try quire.service.notebook.move_items(s.panel.book, rels, to, index)
+    match done {
+        .Ok(now) => {
+            if now.is_empty() { return false }
+            let was = open != "" && under(open, rel)
+            let next: str = if was { "${now[0]}${open[rel.len()..]}" } else { "" }
+            follow(mut s, was, next)
+            let kept: Vec<str> = []
+            for c in s.panel.closed { if c != to { kept.push(c.clone()) } }
+            s.panel.closed = kept.clone()
+            true
+        }
+        .Err(e) => {
+            s.message = e.message.clone()
+            false
+        }
+    }
+}
+
+/// A move asked for in the sidebar: it can be put back.
+pub fn move_tree(mut s: State, rel: str, to: str) needs { std.sys.Fs } {
+    s.panel.tm.moving = ""
+    let dir = parent_of(rel)
+    if dir == to { return }
+    let index = 0u64
+    for r in s.panel.notes {
+        if r.rel == rel { break }
+        if parent_of(r.rel) == dir { index += 1 }
+    }
+    let what = row_name(s, rel)
+    let place: str = if to == "" { s.panel.book_name.clone() } else { row_name(s, to) }
+    let name = quire.service.notebook.file_name(rel)
+    if !move_to(mut s, rel, to, .None) { return }
+    s.panel.tm.undo.push(MoveUndo { now: quire.service.notebook.join_rel(to, name), dir, index, what: what.clone() })
+    s.panel.tm.said = say(mut s, "notebook.moved", what, place)
+}
+
+fn undo_move(mut s: State) needs { std.sys.Fs } {
+    s.panel.tm.said = ""
+    let n = s.panel.tm.undo.len()
+    if n == 0 {
+        s.message = tr(s, "sidebar.nothingToUndo")
+        return
+    }
+    let rest: Vec<MoveUndo> = []
+    for i in 0..n - 1 {
+        let u = s.panel.tm.undo[i].clone()
+        rest.push(move u)
+    }
+    let last = s.panel.tm.undo[n - 1].clone()
+    // one that can't go back stays offered
+    if !move_to(mut s, last.now, last.dir, .Some(last.index)) { return }
+    s.panel.tm.undo = move rest
+    s.message = say(mut s, "notebook.undidMove", last.what, "")
+}
+
+fn duplicate_note(mut s: State, rel: str) needs { std.sys.Fs } {
+    if !saved_note(mut s) { return }
+    let done = try quire.service.notebook.duplicate(s.panel.book, rel)
+    match done {
+        .Ok(copy) => {
+            follow(mut s, false, "")
+            open_note(mut s, copy)
+        }
+        .Err(e) => s.message = e.message.clone()
+    }
+}
+
+fn colour_item(mut s: State, rel: str, color: str) needs { std.sys.Fs } {
+    let chosen: Option<str> = if color == "" { .None } else { .Some(color.clone()) }
+    let icon: Option<str> = if row_of(s, rel) is .Some(i) && s.panel.notes[i].icon != "" {
+        .Some(s.panel.notes[i].icon.clone())
+    } else { .None }
+    let done = try quire.service.notebook.set_style(s.panel.book, rel, quire.service.notebook.Style { color: chosen, icon })
+    match done {
+        .Ok(_) => follow(mut s, false, "")
+        .Err(e) => s.message = e.message.clone()
+    }
+}
+
+fn new_under(mut s: State, dir: str, section: bool) needs { std.sys.Fs } {
+    if !saved_note(mut s) { return }
+    let root = s.panel.book.clone()
+    let made: Result<str, quire.service.notebook.BookError> = if section {
+        try quire.service.notebook.create_section(root, dir, tr(s, "sidebar.newSectionLower"), .None)
+    } else {
+        try quire.service.notebook.create_note(root, dir, tr(s, "app.untitled"), "quire", .None)
+    }
+    match made {
+        .Ok(rel) => {
+            follow(mut s, false, "")
+            let kept: Vec<str> = []
+            for c in s.panel.closed { if c != dir { kept.push(c.clone()) } }
+            s.panel.closed = kept.clone()
+            if !section { open_note(mut s, rel) }
+        }
+        .Err(e) => s.message = e.message.clone()
+    }
+}
+
+/// A section or note to the Trash; when the open note goes with it, the first note left opens.
+fn trash_item(mut s: State, rel: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    s.panel.tm.trashing = ""
+    if !saved_note(mut s) { return }
+    let open = open_rel(s)
+    let was = open != "" && under(open, rel)
+    let done = try quire.service.notebook.trash(s.panel.book, rel)
+    match done {
+        .Ok(_) => {
+            s.panel.tm.said = ""
+            follow(mut s, false, "")
+            if was {
+                s.show_document(empty_document(), "")
+                for i in 0..s.panel.notes.len() {
+                    if !s.panel.notes[i].section {
+                        let next = s.panel.notes[i].rel.clone()
+                        open_note(mut s, next)
+                        break
+                    }
+                }
+            }
+        }
+        .Err(e) => s.message = e.message.clone()
+    }
+}
+
+fn move_query_id() -> ui.Id { ui.key("app").child("treedlg").child("card").child("q") }
+
+pub fn tree_update(mut s: State, move msg: TreeMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    // the right click also asked for a page menu, which is not one here
+    if s.menu == "context-menu" { s.menu = "" }
+    s.panel.tm.menu = ""
+    match msg {
+        .Menu(rel) => {
+            s.commit()
+            s.panel.tm.menu = rel.clone()
+        }
+        .Close => {
+            s.panel.tm.moving = ""
+            s.panel.tm.trashing = ""
+            s.panel.focus = ""
+        }
+        .Open(rel) => open_note(mut s, rel)
+        .Rename(rel) => {
+            open_note(mut s, rel)
+            s.panel.note_menu = rel.clone()
+        }
+        .Duplicate(rel) => duplicate_note(mut s, rel)
+        .Colour { rel, color } => colour_item(mut s, rel, color)
+        .NewNote(dir) => new_under(mut s, dir, false)
+        .NewSection(dir) => new_under(mut s, dir, true)
+        .AskMove(rel) => {
+            s.panel.tm.moving = rel.clone()
+            s.panel.tm.query = ""
+            s.panel.focus = "tree|q"
+            cmds.focus(move_query_id())
+        }
+        .Query(q) => s.panel.tm.query = q.clone()
+        .Move { rel, to } => {
+            s.panel.focus = ""
+            move_tree(mut s, rel, to)
+        }
+        .AskTrash(rel) => s.panel.tm.trashing = rel.clone()
+        .Trash(rel) => trash_item(mut s, rel)
+        .Undo => undo_move(mut s)
+    }
+}
+
+/// A right click on a row asks for its menu: the shell reports one as Ctrl+Shift+Alt+F12 with
+/// the pointer where it was, so the row under it takes that chord.
+fn row_menu(mut v: ui.View<Msg>, rel: str) {
+    let line = v.scope_id().child("line")
+    if v.hover_within(line) {
+        v.key(ui.KeyIn.F { n: 12 }, ui.Mods { cmd: true, shift: true, opt: true }, .Panel(.Tree(.Menu(rel.clone()))))
+    }
+}
+
+fn hex_colour(c: str) -> ui.Color {
+    let n = 0u32
+    for i in 1..c.len() {
+        let b = c.byte(i)
+        let d = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { 0u8 }
+        n = n * 16 + d.to_u32()
+        if c.len() == 4 { n = n * 16 + d.to_u32() }
+    }
+    rgb(n)
+}
+
+/// The dot before a section's name, in its colour.
+fn colour_dot(mut v: ui.View<Msg>, color: str) {
+    if color == "" {
+        section_dot(mut v)
+        return
+    }
+    let dot = v.style(ui.Style { bg: .Some(hex_colour(color)), radius: 3.0 })
+    v.col("dot", ui.Box { w: .Fixed(11.0), h: .Fixed(9.0) }) { mut v =>
+        v.rect("in", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: dot })
+    }
+}
+
+/// The last move and its Undo, above the sidebar's foot.
+fn undo_row(s: State, mut v: ui.View<Msg>) {
+    if s.panel.tm.said == "" { return }
+    let k = control_ink(s.dark)
+    let ground = v.style(ui.Style { bg: .Some(k.field), border: .Some(side_ink(s.dark).border), border_w: 1.0, radius: 8.0 })
+    v.row("undo-pad", ui.Box { h: .Hug, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 6.0 } }) { mut v =>
+        v.row("undo", ui.Box { h: .Fixed(34.0), align: .Center, gap: 8.0, style: ground, pad: ui.Insets { left: 10.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+            v.col("text", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                chrome_line(mut v, "t", s.panel.tm.said, 12.0, 0, k.muted, 16.0)
+            }
+            link_button(mut v, "b", tr(s, "sidebar.undo"), 12.0, ui.FACE_SEMIBOLD, accent(), 22.0, .Panel(.Tree(.Undo)))
+        }
+    }
+}
+
+fn entry(s: State, mut v: ui.View<Msg>, key: str, label: str, ink: ui.Color, move msg: TreeMsg) {
+    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(side_ink(s.dark).tint), radius: 5.0, pad: ui.Insets.zero() })
+    v.stack(key, ui.Box { h: .Fixed(28.0) }) { mut v =>
+        v.button_box("b", "", .Fill, .Fill, style, .Panel(.Tree(msg)))
+        v.row("c", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            v.decorative()
+            chrome_line(mut v, "t", label, 13.0, 0, ink, 18.0)
+        }
+    }
+}
+
+fn colour_choices(s: State, mut v: ui.View<Msg>, rel: str) {
+    let k = control_ink(s.dark)
+    let chosen: str = if row_of(s, rel) is .Some(i) { s.panel.notes[i].color.clone() } else { "" }
+    let colours: Vec<str> = ["", "#e5484d", "#f76b15", "#e2a336", "#30a46c", "#12a594", "#3e63dd", "#8e4ec6", "#d6409f", "#8b8d98"]
+    v.row("label", ui.Box { h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        chrome_line(mut v, "t", tr(s, "sidebar.colour"), 11.5, 0, k.muted, 16.0)
+    }
+    v.row("dots", ui.Box { h: .Fixed(26.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        for i in 0..colours.len() {
+            let c = colours[i].clone()
+            let ring = v.style(ui.Style {
+                bg: .Some(ui.Color.clear()), radius: 9.0, pad: ui.Insets.zero()
+                border: .Some(if chosen == c { k.ink } else { ui.Color.clear() }), border_w: 1.5
+            })
+            let dot = v.style(ui.Style {
+                bg: .Some(if c == "" { ui.Color.clear() } else { hex_colour(c) }), radius: 6.0
+                border: .Some(if c == "" { k.muted } else { ui.Color.clear() }), border_w: 1.0
+            })
+            v.col_ix(i, ui.Box { w: .Fixed(18.0), h: .Fixed(18.0) }) { mut v =>
+                v.stack("s", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0) }) { mut v =>
+                    v.button_box("b", "", .Fixed(18.0), .Fixed(18.0), ring, .Panel(.Tree(.Colour { rel: rel.clone(), color: c.clone() })))
+                    v.col("d", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), pad: ui.Insets.all(3.0) }) { mut v =>
+                        v.decorative()
+                        v.rect("in", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: dot })
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn menu_card(s: State, mut v: ui.View<Msg>, rel: str) {
+    let k = control_ink(s.dark)
+    let section = if row_of(s, rel) is .Some(i) { s.panel.notes[i].section } else { false }
+    let w: f32 = 220.0
+    let at = v.context_point()
+    let h: f32 = if section { 213.0 } else { 159.0 }
+    let x = std.f32.max(4.0, std.f32.min(at.0, v.width() - w - 4.0))
+    let y = std.f32.max(4.0, std.f32.min(at.1, v.height() - h - 4.0))
+    let card = v.style(ui.Style { bg: .Some(k.field), border: .Some(side_ink(s.dark).border), border_w: 1.0, radius: 8.0 })
+    v.col("at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(w), h: .Hug, style: card, pad: ui.Insets.all(5.0) }) { mut v =>
+            if section {
+                entry(s, mut v, "note", tr(s, "sidebar.newNoteInSection"), k.ink, .NewNote(rel.clone()))
+                entry(s, mut v, "inner", tr(s, "sidebar.newSectionInside"), k.ink, .NewSection(rel.clone()))
+                rule(s, mut v, "r1")
+                entry(s, mut v, "move", tr(s, "sidebar.moveTo"), k.ink, .AskMove(rel.clone()))
+                rule(s, mut v, "r2")
+                colour_choices(s, mut v, rel)
+            } else {
+                entry(s, mut v, "open", tr(s, "sidebar.open"), k.ink, .Open(rel.clone()))
+                entry(s, mut v, "rename", tr(s, "sidebar.rename"), k.ink, .Rename(rel.clone()))
+                entry(s, mut v, "copy", tr(s, "sidebar.duplicate"), k.ink, .Duplicate(rel.clone()))
+                entry(s, mut v, "move", tr(s, "sidebar.moveTo"), k.ink, .AskMove(rel.clone()))
+            }
+            rule(s, mut v, "r3")
+            entry(s, mut v, "trash", tr(s, "sidebar.moveToTrash"), k.error, .AskTrash(rel.clone()))
+        }
+    }
+}
+
+/// The sections Move to… offers for `rel`: the notebook, then each section it is not in already.
+fn move_choices(s: State, rel: str) -> Vec<(str, str, u64)> {
+    let q = s.panel.tm.query.trim().lower()
+    let here = parent_of(rel)
+    let out: Vec<(str, str, u64)> = []
+    if here != "" && s.panel.book_name.lower().contains(q.clone()) { out.push(("", s.panel.book_name.clone(), 0)) }
+    for r in s.panel.notes {
+        if r.section && r.rel != here && !under(r.rel, rel) && r.name.lower().contains(q.clone()) {
+            out.push((r.rel.clone(), r.name.clone(), r.depth + 1))
+        }
+    }
+    out
+}
+
+fn move_card(s: State, mut v: ui.View<Msg>, rel: str) {
+    let k = control_ink(s.dark)
+    let args: Vec<quire.i18n.Arg> = [quire.i18n.Arg.of_str("name", row_name(s, rel))]
+    let title = quire.i18n.tv(s.panel.lang, "sidebar.dialog.moveOneTo", args)
+    chrome_line(mut v, "title", title, 14.0, ui.FACE_SEMIBOLD, k.ink, 24.0)
+    let style = v.style(ui.Style {
+        color: .Some(k.field_ink), bg: .Some(k.field), border: .Some(k.field_border), border_w: 1.0, radius: 5.0
+        pad: ui.Insets.xy(8.0, 3.0), font: ui.Font.sized(13.0, 0), caret_ink: .Some(k.field_ink)
+    })
+    let choices = move_choices(s, rel)
+    let first: str = if choices.is_empty() { "" } else { choices[0].0.clone() }
+    let some = !choices.is_empty()
+    let value: str = s.panel.tm.query.clone()
+    v.field("q", tr(s, "sidebar.dialog.findSection"), value, ui.FieldSpec { style, h: .Fixed(26.0) }) { move t => Msg.Panel(.Tree(.Query(move t))) }
+    let item = rel.clone()
+    v.on_input({ move e =>
+        match e.kind {
+            .Key { key, repeat: _ } => if key is .Enter && some {
+                ui.Reply.Send(Msg.Panel(.Tree(.Move { rel: item.clone(), to: first.clone() })))
+            } else if key is .Escape { ui.Reply.Send(Msg.Panel(.Tree(.Close))) } else { ui.Reply.Pass }
+            _ => ui.Reply.Pass
+        }
+    })
+    v.scroll("list", ui.Box { h: .Fixed(196.0), pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+        for i in 0..choices.len() {
+            let label = "${"      ".repeat(choices[i].2)}${choices[i].1}"
+            v.col_ix(i, ui.Box { h: .Hug }) { mut v =>
+                entry(s, mut v, "to", label, k.ink, .Move { rel: rel.clone(), to: choices[i].0.clone() })
+            }
+        }
+        if choices.is_empty() {
+            let none: Vec<quire.i18n.Arg> = [quire.i18n.Arg.of_str("query", s.panel.tm.query.clone())]
+            chrome_line(mut v, "none", quire.i18n.tv(s.panel.lang, "sidebar.dialog.noSection", none), 12.5, 0, k.muted, 20.0)
+        }
+    }
+    v.row("foot", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+        v.space()
+        link_button(mut v, "cancel", tr(s, "sidebar.dialog.cancel"), 13.0, 0, k.ink, 24.0, .Panel(.Tree(.Close)))
+    }
+}
+
+fn trash_card(s: State, mut v: ui.View<Msg>, rel: str) {
+    let k = control_ink(s.dark)
+    let name: Vec<quire.i18n.Arg> = [quire.i18n.Arg.of_str("name", row_name(s, rel))]
+    chrome_line(mut v, "title", quire.i18n.tv(s.panel.lang, "sidebar.dialog.trashOne", name), 14.0, ui.FACE_SEMIBOLD, k.ink, 24.0)
+    let notes = 0i64
+    for r in s.panel.notes {
+        if !r.section && r.rel.starts_with("$rel/") { notes += 1 }
+    }
+    let explain: str = if notes > 0 { quire.i18n.plural(s.panel.lang, "sidebar.dialog.notesGoToo", notes, []) }
+        else { tr(s, "sidebar.dialog.putItBack") }
+    let why = v.style(ui.Style { color: .Some(k.muted), font: ui.Font.sized(12.5, 0) })
+    v.text_box("why", explain, .Fill, .Hug, why)
+    v.row("foot", ui.Box { h: .Fixed(36.0), align: .End, gap: 16.0 }) { mut v =>
+        v.space()
+        link_button(mut v, "cancel", tr(s, "sidebar.dialog.cancel"), 13.0, 0, k.ink, 24.0, .Panel(.Tree(.Close)))
+        link_button(mut v, "go", tr(s, "sidebar.dialog.moveToTrash"), 13.0, ui.FACE_SEMIBOLD, k.error, 24.0, .Panel(.Tree(.Trash(rel.clone()))))
+    }
+}
+
+/// The tree's menu and its dialogs, over the window.
+pub fn tree_menu_view(s: State, mut v: ui.View<Msg>) {
+    if !s.outline || s.panel.book == "" { return }
+    let menu: str = s.panel.tm.menu.clone()
+    let moving: str = s.panel.tm.moving.clone()
+    let trashing: str = s.panel.tm.trashing.clone()
+    if menu == "" && moving == "" && trashing == "" { return }
+    let k = control_ink(s.dark)
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("treedlg", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Panel(.Tree(.Close)))
+        let dim = v.style(ui.Style { bg: .Some(if menu != "" { ui.Color.clear() } else { rgba(0x000000, 0.28) }) })
+        v.rect("outside", ui.Box { w: .Fill, h: .Fill, style: dim })
+        v.on_click(.Panel(.Tree(.Close)))
+        if menu != "" {
+            menu_card(s, mut v, menu)
+            return
+        }
+        let card = v.style(ui.Style { bg: .Some(k.field), border: .Some(side_ink(s.dark).border), border_w: 1.0, radius: 12.0, blocks_input: true })
+        let x = std.f32.max(0.0, (v.width() - 380.0) / 2.0)
+        v.col("card", ui.Box { w: .Fixed(380.0), h: .Hug, style: card, pad: ui.Insets.all(16.0) }) { mut v =>
+            if moving != "" { move_card(s, mut v, moving) } else { trash_card(s, mut v, trashing) }
+        }
+    }
+}

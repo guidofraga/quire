@@ -1,0 +1,66 @@
+namespace quire.app
+
+priv fn drawn(text: str) -> Option<Bitmap> {
+    let d = std.bytes.of_str(text)
+    decode_svg(d.view_of())
+}
+
+priv fn pixel(map: Bitmap, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let at = (y * map.w + x) * 4
+    (map.rgba[at], map.rgba[at + 1], map.rgba[at + 2], map.rgba[at + 3])
+}
+
+test "an SVG is drawn at twice its size on a clear ground" {
+    let map = drawn(r#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="5" height="10" fill="red"/></svg>"#) ?? Bitmap { w: 0, h: 0, rgba: [] }
+    assert map.w == 20 && map.h == 20
+    let (r, g, b, a) = pixel(map, 2, 2)
+    assert r == 255 && g == 0 && b == 0 && a == 255
+    let (_, _, _, clear) = pixel(map, 15, 2)
+    assert clear == 0
+}
+
+test "hostile SVG gives an answer or nothing" {
+    assert drawn("<svg").is_none() || drawn("<svg").is_some()
+    assert drawn("not a picture").is_none()
+    let _ = drawn("<svg width='10' height='10'><g id='a'><use href='#a'/></g><use href='#b'/><g id='b'><use href='#c'/></g><g id='c'><use href='#b'/></g></svg>")
+    let _ = drawn(r#"<svg width="1e9" height="1e9"><rect width="1e9" height="1e9"/></svg>"#)
+    let _ = drawn(r#"<svg width="10" height="10"><path d="M1e308 -1e308 A 1e308 1 0 1 1 nan 3 L"/>"#)
+    let deep: str = "".clone()
+    for _ in 0..20000 { deep.push("<g>") }
+    let _ = drawn("<svg width='10' height='10'>$deep<rect width='1' height='1'/>")
+}
+
+test "clips, dashes, style rules and radial gradients are drawn" {
+    let map = drawn("<svg width='20' height='10'><style>.a { fill: lime }</style><clipPath id='c'><rect width='5' height='10'/></clipPath><rect class='a' width='10' height='10' clip-path='url(#c)'/><line x1='10' y1='5' x2='20' y2='5' stroke='black' stroke-width='2' stroke-dasharray='4'/><radialGradient id='r'><stop offset='0' stop-color='red'/><stop offset='1' stop-color='blue'/></radialGradient><rect x='10' width='4' height='4' fill='url(#r)'/></svg>") ?? Bitmap { w: 0, h: 0, rgba: [] }
+    assert map.w == 40 && map.h == 20
+    let (_, g, _, a) = pixel(map, 4, 4)
+    assert g == 255 && a == 255
+    let (_, _, _, cut) = pixel(map, 14, 4)
+    assert cut == 0
+    let (_, _, _, dash) = pixel(map, 22, 10)
+    let (_, _, _, gap) = pixel(map, 30, 10)
+    assert dash == 255 && gap == 0
+    let (red, _, blue, _) = pixel(map, 24, 4)
+    assert red > blue
+}
+
+test "a clipPath that clips by itself, and a dash too fine, do not hang" {
+    let _ = drawn("<svg width='10' height='10'><clipPath id='c'><rect width='5' height='5' clip-path='url(#c)'/><use href='#g'/></clipPath><g id='g' clip-path='url(#c)'><rect width='9' height='9'/></g></svg>")
+    let _ = drawn("<svg width='10' height='10'><path d='M0 0 L1e300 0' stroke='black' stroke-dasharray='0.000001'/><path d='M0 0 L1e9 0' stroke='black' stroke-dasharray='1,1'/></svg>")
+}
+
+test "the PNG an export takes reads back as drawn" {
+    let svg = std.bytes.of_str("<svg width='3' height='2'><rect width='3' height='2' fill='red'/></svg>")
+    let png = svg_png(svg.view_of()) ?? []
+    let map = decode_png(png.view_of()) ?? Bitmap { w: 0, h: 0, rgba: [] }
+    assert map.w == 6 && map.h == 4
+    let (r, _, _, a) = pixel(map, 0, 0)
+    assert r == 255 && a == 255
+}
+
+test "a drawing that would paint for ever stops early" {
+    let text: str = "<svg width='1000' height='1000'><defs><rect id='r' width='1000' height='1000'/></defs>".clone()
+    for _ in 0..30000 { text.push("<use href='#r'/>") }
+    text.push("</svg>")
+    assert drawn(text).is_some()
+}
