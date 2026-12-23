@@ -12,13 +12,13 @@ pub fn document_argument(args: Vec<str>) -> Option<str> {
     .None
 }
 
-pub fn main() -> u8 {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
     provide { ui.WindowHost } {
-        let args = std.os.args()
-        let s = State.new()
-        s.recent = load_recent()
-        for a in args { if a == "--dark" { s.dark = true } }
-        if document_argument(args) is .Some(path) { s.open(path) }
-        ui.app.run("Quire", 1280.0, 820.0, move s, draw, { state, msg, cmds => update(mut state, move msg, mut cmds) })
+    let args = std.os.args()
+    let s = State.new()
+    s.recent = load_recent()
+    for a in args { if a == "--dark" { s.dark = true } }
+    if document_argument(args) is .Some(path) { s.open(path) }
+    ui.app.run("Quire", 1280.0, 820.0, move s, draw, { state, move msg, cmds => update(mut state, move msg, mut cmds) })
     }
 }

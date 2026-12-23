@@ -31,7 +31,7 @@ fn toolbar(s: State, mut v: ui.View<Msg>, p: Palette) {
 
 fn outline_panel(s: State, mut v: ui.View<Msg>, p: Palette) {
     let side = v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
-    v.scroll("outline", ui.Box { w: .Fixed(210.0), h: .Fill, gap: 2.0, style: side, pad: ui.Insets.all(10.0) }) { mut v =>
+    v.col("outline", ui.Box { w: .Fixed(210.0), h: .Fill, gap: 2.0, style: side, pad: ui.Insets.all(10.0) }) { mut v =>
         text_in(mut v, "caption", "OUTLINE", 11.0, 2, p.muted)
         let found = false
         for item in s.items {
@@ -64,8 +64,8 @@ fn inspector_panel(s: State, mut v: ui.View<Msg>, p: Palette) {
             let r = find_region(s.doc, item.id)
             let unit = ""
             let decimals = ""
-            if r is .Some(region) {
-                if region.json.get_view("display") is .Some(d) {
+            if r is .Some(found_region) {
+                if found_region.json.get_view("display") is .Some(d) {
                     unit = member_str(d.clone(), "unit")
                     if member_num(d.clone(), "decimals") is .Some(n) { decimals = "${n.to_u64()}" }
                 }
@@ -73,9 +73,9 @@ fn inspector_panel(s: State, mut v: ui.View<Msg>, p: Palette) {
             ui.kit.switch(mut v, "show", "Show result", item.show, .ToggleShow, if s.dark { .Dark } else { .Light })
             text_in(mut v, "unit-label", "Display unit", 12.0, 0, p.muted)
             let field = field_style(mut v, p, 13.0)
-            v.field("unit", "Display unit", unit, ui.FieldSpec { style: field, h: .Fixed(28.0) }) { t => Msg.Unit(t.clone()) }
+            v.field("unit", "Display unit", unit, ui.FieldSpec { style: field, h: .Fixed(28.0) }) { move t => Msg.Unit(move t) }
             text_in(mut v, "dec-label", "Decimals", 12.0, 0, p.muted)
-            v.field("decimals", "Decimals", decimals, ui.FieldSpec { style: field, h: .Fixed(28.0) }) { t => Msg.Decimals(t.clone()) }
+            v.field("decimals", "Decimals", decimals, ui.FieldSpec { style: field, h: .Fixed(28.0) }) { move t => Msg.Decimals(move t) }
             if item.shown != "" { text_in(mut v, "value", "Value: ${item.shown}", 13.0, 0, p.ink) }
             if item.error != "" { text_in(mut v, "error", item.error, 12.0, 0, error_ink()) }
         }
@@ -91,7 +91,7 @@ fn palette_overlay(s: State, mut v: ui.View<Msg>, p: Palette) {
         let card = v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 10.0, shadow_blur: 24.0, shadow_alpha: 0.25 })
         v.col("card", ui.Box { w: .Fixed(420.0), gap: 2.0, style: card, pad: ui.Insets.all(10.0) }) { mut v =>
             let field = field_style(mut v, p, 14.0)
-            v.field("query", "Command", s.query, ui.FieldSpec { style: field, h: .Fixed(32.0) }) { t => Msg.Query(t.clone()) }
+            v.field("query", "Command", s.query, ui.FieldSpec { style: field, h: .Fixed(32.0) }) { move t => Msg.Query(move t) }
             let list = commands(s.query)
             for i in 0..list.len() {
                 v.row_ix(i, ui.Box { align: .Center }) { mut v =>
@@ -114,7 +114,7 @@ fn welcome(s: State, mut v: ui.View<Msg>, p: Palette) {
             text_in(mut v, "open-label", "Open a .quire folder, .quirez or document.json", 12.0, 2, p.ink)
             v.row("open", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 let field = field_style(mut v, p, 13.0)
-                v.field("path", "Path to open", s.path_field, ui.FieldSpec { style: field, w: .Fixed(430.0), h: .Fixed(30.0) }) { t => Msg.PathTyped(t.clone()) }
+                v.field("path", "Path to open", s.path_field, ui.FieldSpec { style: field, w: .Fixed(430.0), h: .Fixed(30.0) }) { move t => Msg.PathTyped(move t) }
                 flat_button(mut v, "go", "Open", p, .PathDone)
             }
             if s.message != "" { text_in(mut v, "message", s.message, 12.0, 0, error_ink()) }
@@ -193,7 +193,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     v.row("saveas", ui.Box { gap: 8.0, align: .Center, style: bar, pad: ui.Insets.xy(10.0, 6.0) }) { mut v =>
                         text_in(mut v, "label", "Save as", 12.5, 2, p.ink)
                         let field = field_style(mut v, p, 13.0)
-                        v.field("path", "Save path", s.path_field, ui.FieldSpec { style: field, w: .Fixed(520.0), h: .Fixed(28.0) }) { t => Msg.PathTyped(t.clone()) }
+                        v.field("path", "Save path", s.path_field, ui.FieldSpec { style: field, w: .Fixed(520.0), h: .Fixed(28.0) }) { move t => Msg.PathTyped(move t) }
                         flat_button(mut v, "ok", "Save", p, .PathDone)
                         flat_button(mut v, "cancel", "Cancel", p, .Cancel)
                     }

@@ -8,7 +8,8 @@ fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0.0, 
 
 pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let scroll = v.style(ui.Style { bg: .Some(p.canvas) })
-    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, align: .Center, style: scroll, pad: ui.Insets.xy(0.0, 20.0) }) { mut v =>
+    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: scroll, pad: ui.Insets.xy(0.0, 20.0) }) { mut v =>
+        v.col("center", ui.Box { align: .Center }) { mut v =>
         v.stack("sheet", ui.Box { w: .Fixed(px(s, PAPER_W)) }) { mut v =>
             let white = v.style(ui.Style { bg: .Some(paper()), border: .Some(p.border), border_w: 1.0 })
             for page in 0..s.pages {
@@ -18,6 +19,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                 }
             }
             for item in s.items { region_view(s, mut v, item, p) }
+        }
         }
     }
 }
@@ -75,19 +77,19 @@ fn djot_view(s: State, mut v: ui.View<Msg>, source: str) {
         i += 1
         let text = line.trim()
         if text == "" || text.starts_with("{") { continue }
-        let (size, face, body) = if text.starts_with("# ") { (26.0, 3u8, plain(text[2..])) }
-            else if text.starts_with("## ") { (20.0, 2u8, plain(text[3..])) }
-            else if text.starts_with("### ") { (16.0, 2u8, plain(text[4..])) }
-            else if text.starts_with("- ") { (13.5, 0u8, "• ${plain(text[2..])}") }
+        let (size, face, body): (f64, u8, str) = if text.starts_with("# ") { (26.0, 3u8, plain(text[2..].clone())) }
+            else if text.starts_with("## ") { (20.0, 2u8, plain(text[3..].clone())) }
+            else if text.starts_with("### ") { (16.0, 2u8, plain(text[4..].clone())) }
+            else if text.starts_with("- ") { (13.5, 0u8, "• ${plain(text[2..].clone())}") }
             else { (13.5, 0u8, plain(text)) }
         line_text(mut v, "l${i}", body, px(s, size), face, page_ink())
     }
 }
 
 fn table_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
-    let columns = if item.rows.len() == 0 { 1 } else { item.rows[0].len().to_f64() }
+    let columns = if item.rows.len() == 0 { 1.0 } else { item.rows[0].len().to_f64() }
     let cell_w = item.w / columns
-    let editing_at = if s.editing is .Some(ed) && ed.id == item.id { .Some((ed.row, ed.col)) } else { Option<(u64, u64)>.None }
+    let editing_at: Option<(u64, u64)> = if s.editing is .Some(ed) && ed.id == item.id { .Some((ed.row, ed.col)) } else { .None }
     for r in 0..item.rows.len() {
         v.row_ix(r, ui.Box { w: .Hug }) { mut v =>
             for c in 0..item.rows[r].len() {
@@ -99,7 +101,7 @@ fn table_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
                     if editing_at is .Some(at) && at.0 == r && at.1 == c {
                         if s.editing is .Some(ed) {
                             let field = field_style(mut v, p, px(s, 12.0))
-                            v.field("ed", "Table cell", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 20.0)) }) { t => Msg.Type { line: 0, text: t.clone() } }
+                            v.field("ed", "Table cell", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 20.0)) }) { move t => Msg.Type { line: 0, text: move t } }
                         }
                     } else {
                         v.on_click(.Cell { id: item.id.clone(), row: r, col: c })
@@ -131,12 +133,12 @@ fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     } else if ed.kind is .Text {
         for i in 0..ed.lines.len() {
             let field = field_style(mut v, p, px(s, 13.5))
-            v.field("l${i}", "Text line", ed.lines[i], ui.FieldSpec { style: field, h: .Fixed(px(s, 24.0)) }) { t => Msg.Type { line: i, text: t.clone() } }
+            v.field("l${i}", "Text line", ed.lines[i], ui.FieldSpec { style: field, h: .Fixed(px(s, 24.0)) }) { move t => Msg.Type { line: i, text: move t } }
         }
         line_text(mut v, "hint", "Djot source · Enter: new line · Esc: done", px(s, 10.0), 0, page_muted())
     } else {
         let field = field_style(mut v, p, px(s, 15.0))
-        v.field("ed", "Math line", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 28.0)) }) { t => Msg.Type { line: 0, text: t.clone() } }
+        v.field("ed", "Math line", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 28.0)) }) { move t => Msg.Type { line: 0, text: move t } }
         let typed = quire.ast.parse_lenient(ed.lines[0])
         v.row("preview", ui.Box { w: .Hug, gap: px(s, 8.0), align: .Center }) { mut v =>
             if typed is .Some(e) { quire.app.math_view.draw(mut v, "expr", e, px(s, 15.0), page_ink()) }

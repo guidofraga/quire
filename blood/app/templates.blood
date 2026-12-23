@@ -222,7 +222,7 @@ pub fn template_json(i: u64) -> str {
     {"id": "bmdphp", "kind": "math", "expr": "δ.q<=δ.lim.q", "note": "deflection from variable action", "at": [330, 2407]}
   ]
 }
-"#.to_owned()
+"#.clone()
         2 => r#"{
   "format": "quire/1",
   "meta": {
@@ -458,7 +458,7 @@ pub fn template_json(i: u64) -> str {
     {"id": "bcuazd", "kind": "math", "expr": "F.Ed<=V.eff.1.Rd", "note": "block tearing", "at": [0, 2109]}
   ]
 }
-"#.to_owned()
+"#.clone()
         3 => r#"{
   "format": "quire/1",
   "meta": {
@@ -508,7 +508,7 @@ pub fn template_json(i: u64) -> str {
     {"id": "ca3dpl", "kind": "plot3d", "size": [330, 230], "series": [{"surface": "x^2 - y^2", "xrange": "-2..2", "yrange": "-2..2"}], "caption": {"text": "A saddle surface, z = x² − y²"}, "at": [350, 1353]}
   ]
 }
-"#.to_owned()
+"#.clone()
         4 => r#"{
   "format": "quire/1",
   "meta": {"title": "Load combinations", "authors": ["A. Engineer"], "company": "Your Company", "lang": "en"},
@@ -688,7 +688,7 @@ pub fn template_json(i: u64) -> str {
     }
   ]
 }
-"#.to_owned()
+"#.clone()
         5 => r#"{
   "format": "quire/1",
   "meta": {"title": "Pad footing", "authors": ["A. Engineer"], "company": "Your Company", "lang": "en"},
@@ -880,7 +880,7 @@ pub fn template_json(i: u64) -> str {
     {"id": "pfdpbc", "kind": "math", "expr": "F.o>=FS.o", "note": "overturning", "at": [330, 1853]}
   ]
 }
-"#.to_owned()
+"#.clone()
         6 => r#"{
   "format": "quire/1",
   "meta": {
@@ -935,7 +935,7 @@ pub fn template_json(i: u64) -> str {
     {"id": "lbgmaw", "kind": "text", "text": "Between 1 N and 8 N the spring is linear, with a stiffness of {= k} at {= T.lab in °C}. This agrees with the nominal value within the accepted deviation. Repeating the loading and unloading would show whether the spring returns to its zero reading.", "at": [0, 2118]}
   ]
 }
-"#.to_owned()
+"#.clone()
         7 => r#"{
   "format": "quire/1",
   "meta": {
@@ -1134,7 +1134,7 @@ pub fn template_json(i: u64) -> str {
     }
   ]
 }
-"#.to_owned()
+"#.clone()
         8 => r#"{
   "format": "quire/1",
   "meta": {
@@ -1185,7 +1185,7 @@ pub fn template_json(i: u64) -> str {
     {"id": "pmxdhe", "kind": "text", "text": "On level ground the range is greatest at 45°, and two angles that add up to 90° give the same range. The first path neglects air resistance. With drag the ball lands shorter and its path is steeper on the way down, so the best angle falls below 45°.", "at": [0, 1742]}
   ]
 }
-"#.to_owned()
+"#.clone()
         9 => r#"{
   "format": "quire/1",
   "meta": {
@@ -1253,7 +1253,7 @@ pub fn template_json(i: u64) -> str {
     {"id": "rfxhaw", "kind": "text", "text": "With the chosen capacitor of {= C} the circuit puts {= V.o} on the ADC input, within its {= V.adc} full scale, and cuts off at {= f.c} against a target of {= f.t}. The resistors dissipate far less than their rating.", "at": [0, 2813]}
   ]
 }
-"#.to_owned()
+"#.clone()
         10 => r#"{
   "format": "quire/1",
   "meta": {
@@ -1458,7 +1458,7 @@ pub fn template_json(i: u64) -> str {
     {"id": "rcsfce", "kind": "math", "expr": "x.p/d<=ξ.lim", "note": "5.5(4) limit with δ = 1, as a ductility criterion", "at": [0, 2105]}
   ]
 }
-"#.to_owned()
+"#.clone()
         11 => r#"{
   "format": "quire/1",
   "meta": {"title": "Calculation report", "authors": ["A. Engineer"], "company": "Your Company", "lang": "en"},
@@ -1625,7 +1625,7 @@ pub fn template_json(i: u64) -> str {
     }
   ]
 }
-"#.to_owned()
-        _ => r#"{"format":"quire/1","meta":{"title":"Untitled"},"regions":[]}"#.to_owned()
+"#.clone()
+        _ => r#"{"format":"quire/1","meta":{"title":"Untitled"},"regions":[]}"#.clone()
     }
 }

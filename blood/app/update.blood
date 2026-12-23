@@ -39,12 +39,12 @@ namespace quire.app
     Quit
 }
 
-pub const DEBOUNCE_MS: u64 = 150
+pub const DEBOUNCE_MS: i64 = 150
 
 /// The id of the field being typed in, as the views nest it.
 pub fn editor_id(s: State) -> Option<ui.Id> {
     let .Some(ed) = s.editing else { return .None }
-    let box = ui.key("app").child("root").child("main").child("paper").child("sheet").child("at-${ed.id}").child("box")
+    let box = ui.key("app").child("root").child("main").child("paper").child("center").child("sheet").child("at-${ed.id}").child("box")
     .Some(if ed.kind is .Text { box.child("l${ed.line}") } else { box.child("ed") })
 }
 
@@ -105,15 +105,17 @@ fn read_plain(path: str) -> Option<quire.doc.Document> needs { std.sys.Fs } {
 /// Opens a `.quire` folder, a `.quirez` file or a `document.json`.
 pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
     s.message = ""
+    let why = ""
     let loaded = try quire.doc.load(path)
-    if move loaded is .Ok(bundle) {
-        let warnings = std.text.join(bundle.warnings, "; ")
-        s.show_document(bundle.document.clone(), path)
-        s.message = move warnings
-        remember(mut s, path)
-        return
+    match loaded {
+        .Ok(bundle) => {
+            s.show_document(bundle.document.clone(), path)
+            s.message = std.text.join(bundle.warnings, "; ")
+            remember(mut s, path)
+            return
+        }
+        .Err(e) => why = e.message.clone()
     }
-    let why = match loaded { .Err(e) => e.message.clone(), .Ok(_) => "" }
     if why == "not ported yet" {
         if read_plain(path) is .Some(d) {
             s.show_document(d.clone(), path)
@@ -156,18 +158,18 @@ pub fn commands(query: str) -> Vec<(str, str, u64)> {
 
 fn lower(text: str) -> str {
     let out = ""
-    for c in text.chars() {
-        let d = if c >= 65 && c <= 90 { c + 32 } else { c }
-        if d < 128 { out.push(ascii(d)) }
+    for i in 0..text.len() {
+        let c: u8 = text.byte(i)
+        let d: u8 = if c >= 65 && c <= 90 { c + 32 } else { c }
+        if d >= 32 && d < 127 { out.push(ascii(d)) }
     }
     out
 }
 
-fn ascii(c: u32) -> str {
-    let table = " !\"#\$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
-    if c < 32 || c > 126 { return "" }
+fn ascii(c: u8) -> str {
+    let table = " !\"#$$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
     let at = c.to_u64() - 32
-    table[at..at + 1].to_owned()
+    table[at..at + 1].clone()
 }
 
 fn command_msg(id: u64) -> Msg {
@@ -335,7 +337,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         .Decimals(text) => {
             let n = text.trim()
             if n == "" { s.set_display("decimals", "", true) }
-            else if try std.num.parse_u64(n) is .Ok(d) && d <= 17 { s.set_display("decimals", n, true) }
+            else if (std.num.parse_u64(n) ?? 99u64) <= 17 { s.set_display("decimals", n, true) }
         }
         .ToggleShow => s.toggle_show()
         .Quit => cmds.quit()

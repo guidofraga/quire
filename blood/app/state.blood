@@ -212,14 +212,14 @@ fn remove_in(mut list: Vec<quire.doc.Region>, id: str) -> bool {
     false
 }
 
-fn Region.set(mut r: quire.doc.Region, key: str, val: std.json.Value) {
+fn set_key(mut r: quire.doc.Region, key: str, val: std.json.Value) {
     r.json = with_member(r.json, key, val)
 }
 
-fn Region.place(mut r: quire.doc.Region, x: f64, y: f64) {
+fn place(mut r: quire.doc.Region, x: f64, y: f64) {
     r.x = x
     r.y = y
-    r.set("at", json_of("[${x},${y}]"))
+    set_key(mut r, "at", json_of("[${x},${y}]"))
 }
 
 // History.
@@ -271,7 +271,7 @@ pub fn State.move_selected(mut s: State, dx: f64, dy: f64) {
     s.checkpoint()
     let x = r.x + dx
     let y = r.y + dy
-    r.place(if x < 0.0 { 0.0 } else { x }, if y < 0.0 { 0.0 } else { y })
+    place(mut r, if x < 0.0 { 0.0 } else { x }, if y < 0.0 { 0.0 } else { y })
     let _ = replace_in(mut s.doc.regions, r)
     s.refresh()
 }
@@ -321,7 +321,7 @@ fn new_region(id: str, kind: str, body: str) -> quire.doc.Region {
 }
 
 fn State.insert(mut s: State, move r: quire.doc.Region, x: f64, y: f64) {
-    r.place(x, y)
+    place(mut r, x, y)
     s.selected = r.id.clone()
     s.doc.regions.push(move r)
 }
@@ -349,7 +349,7 @@ pub fn State.duplicate(mut s: State) {
     let y = s.items[at].y + s.items[at].h + STEP
     s.checkpoint()
     r.id = s.fresh_id()
-    r.set("id", json_str(r.id))
+    set_key(mut r, "id", json_str(r.id))
     s.insert(move r, x, y)
     s.refresh()
 }
@@ -419,15 +419,15 @@ fn edited_region(d: quire.doc.Document, e: Editing) -> Option<quire.doc.Region> 
     let r = find_region(d, e.id)?
     let before = r.json.encode()
     if e.kind is .Line {
-        r.set("expr", json_str(e.lines[0]))
+        set_key(mut r, "expr", json_str(e.lines[0]))
     } else if e.kind is .Text {
-        r.set("text", json_str(std.text.join(e.lines, "\n")))
+        set_key(mut r, "text", json_str(std.text.join(e.lines, "\n")))
     } else {
         let rows = table_rows(r.json)
         if e.row >= rows.len() { return .None }
         while rows[e.row].len() <= e.col { rows[e.row].push("") }
         if rows[e.row][e.col] == e.lines[0] { return .None }
-        r.set("rows", rows_json(rows))
+        set_key(mut r, "rows", rows_json(rows))
     }
     if r.json.encode() == before { .None } else { .Some(move r) }
 }
@@ -473,9 +473,9 @@ pub fn State.preview(mut s: State) {
 pub fn heading(source: str) -> Option<(u64, str)> {
     for line in source.split("\n") {
         if line.starts_with("{") || line.trim() == "" { continue }
-        if line.starts_with("# ") { return .Some((1, plain(line[2..]))) }
-        if line.starts_with("## ") { return .Some((2, plain(line[3..]))) }
-        if line.starts_with("### ") { return .Some((3, plain(line[4..]))) }
+        if line.starts_with("# ") { return .Some((1, plain(line[2..].clone()))) }
+        if line.starts_with("## ") { return .Some((2, plain(line[3..].clone()))) }
+        if line.starts_with("### ") { return .Some((3, plain(line[4..].clone()))) }
         return .None
     }
     .None
@@ -497,7 +497,7 @@ fn text_height(source: str, width: f64) -> f64 {
     let h = 0.0
     for line in source.split("\n") {
         if line.starts_with("{") || line.trim() == "" { continue }
-        let (line_h, char_w) = if line.starts_with("# ") { (36.0, 13.0) }
+        let (line_h, char_w): (f64, f64) = if line.starts_with("# ") { (36.0, 13.0) }
             else if line.starts_with("#") { (28.0, 10.0) }
             else { (21.0, 7.0) }
         h += line_h * wrap_count(line, width, char_w).to_f64()
@@ -654,7 +654,7 @@ fn object_list(j: std.json.Value) -> Vec<quire.doc.Region> {
     let .Some(list) = j.get_view("regions") else { return out }
     for i in 0..list.len() {
         let .Some(v) = list.at_view(i) else { continue }
-        let j = v.clone()
+        let j: std.json.Value = v.to_owned()
         let r = quire.doc.Region { id: member_str(j, "id"), kind: member_str(j, "kind"), json: j.clone() }
         if r.id == "" { r.id = "x${i}" }
         if j.get_view("at") is .Some(at) {
@@ -669,7 +669,8 @@ fn object_list(j: std.json.Value) -> Vec<quire.doc.Region> {
 
 /// The document of a `document.json` text. The templates use it until `quire.doc` reads them.
 pub fn parse_document(text: str) -> Option<quire.doc.Document> {
-    if try quire.doc.Document.from_json(text) is .Ok(d) { return .Some(d.clone()) }
+    let read = try quire.doc.Document.from_json(text)
+    if move read is .Ok(d) { return .Some(move d) }
     let j = json_of(text)
     if !j.is_object() { return .None }
     .Some(quire.doc.Document { json: without_member(j, "regions"), regions: object_list(j) })
@@ -678,12 +679,13 @@ pub fn parse_document(text: str) -> Option<quire.doc.Document> {
 /// Changes one `display` member of the selected region; an empty `text` removes it.
 pub fn State.set_display(mut s: State, key: str, text: str, number: bool) {
     let .Some(r) = find_region(s.doc, s.selected) else { return }
-    let display = if r.json.get_view("display") is .Some(d) { d.clone() } else { json_of("{}") }
+    let display: std.json.Value = json_of("{}")
+    if r.json.get_view("display") is .Some(d) { display = d.to_owned() }
     let next = if text == "" { without_member(display, key) }
         else { with_member(display, key, if number { json_of(text) } else { json_str(text) }) }
     if next.encode() == display.encode() { return }
     s.checkpoint()
-    if next.len() == 0 { r.json = without_member(r.json, "display") } else { r.set("display", next) }
+    if next.len() == 0 { r.json = without_member(r.json, "display") } else { set_key(mut r, "display", next) }
     let _ = replace_in(mut s.doc.regions, r)
     s.refresh()
 }
@@ -691,7 +693,7 @@ pub fn State.set_display(mut s: State, key: str, text: str, number: bool) {
 pub fn State.toggle_show(mut s: State) {
     let .Some(r) = find_region(s.doc, s.selected) else { return }
     s.checkpoint()
-    if member_str(r.json, "show") == "" { r.set("show", json_str("value")) }
+    if member_str(r.json, "show") == "" { set_key(mut r, "show", json_str("value")) }
     else { r.json = without_member(r.json, "show") }
     let _ = replace_in(mut s.doc.regions, r)
     s.refresh()
