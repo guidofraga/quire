@@ -311,3 +311,6 @@ pub fn html_table(html: str) -> Option<HtmlTable> {
     if width == 0 || !any { return .None }
     .Some(HtmlTable { rows: move rows, header })
 }
+
+/// Whether the HTML holds something of its own to paste; a browser's `<img>` beside a picture does not.
+pub fn html_pastes(html: str) -> bool { html_clip(html).is_some() || html_table(html).is_some() }

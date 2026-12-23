@@ -81,6 +81,67 @@ def texts_select_all_outside_a_field(s):
     check(got == [], "select all and delete: %r" % [r["id"] for r in got])
 
 
+@scenario
+def texts_formula_keys(s):
+    """Into a formula with the arrows and Backspace, out with Escape, undone with Ctrl+Z."""
+    p = open_text(s, "f.quire", "x $`a/b` y")
+    s.key("Home")
+    s.key("Right", times=3)
+    s.type("c")
+    s.shot("inside")
+    s.key("Escape")
+    s.type("!")
+    got = saved(s, p)
+    check(got == "x $`c*(a/b)`! y", "typed in: %r" % got)
+    p = open_text(s, "f2.quire", "x $`a/b` y")
+    s.key("End")
+    s.key("Left", times=2)
+    s.key("BackSpace")
+    s.type("d")
+    s.shot("denominator")
+    s.key("Return")
+    s.type(".")
+    got = saved(s, p)
+    check(got == "x $`a/d`. y", "backspace into it: %r" % got)
+
+
+@scenario
+def texts_formula_new(s):
+    """Two dollars open a formula, typed as in a math line; left empty it is not written."""
+    p = open_text(s, "n.quire", "so ")
+    s.key("End")
+    s.type("$$")
+    s.shot("empty")
+    s.type("q*L^2/8")
+    s.shot("typed")
+    s.key("Return")
+    s.type(" $$")
+    s.key("Escape")
+    s.type("end")
+    s.shot("after")
+    got = saved(s, p)
+    check(got == "so $`q*L^2/8` end", "new: %r" % got)
+
+
+@scenario
+def texts_formula_click(s):
+    """A click on a formula opens it; a click on the words leaves it."""
+    p = open_text(s, "k.quire", "Area $`b*h` here")
+    s.click(*FORMULA)
+    s.settle(0.5)
+    s.shot("clicked")
+    s.type("2")
+    s.click(LEFT + 3, TOP)
+    s.shot("left")
+    s.type("X")
+    s.shot("x")
+    got = saved(s, p)
+    check(got.startswith("XArea $`") and "2" in got and got.endswith("` here"), "click: %r" % got)
+
+
+FORMULA = (101, 75)
+
+
 LINK = (571, 69)
 
 if __name__ == "__main__":

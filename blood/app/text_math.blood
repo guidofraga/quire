@@ -1,0 +1,421 @@
+/// A formula inside a text, edited where it stands (inlineMath.ts, docs/07 § Inline math in
+/// text). The text stays djot source; the open formula is the math editor on its own expression,
+/// written back between the same words. An empty formula is not written.
+namespace quire.app
+
+pub const TM_NONE: u64 = 0xffffffffffffffffu64
+
+pub struct TextMath {
+    /// Where the formula starts in the source.
+    from: u64
+    /// The expression in the source now, "" while it is empty.
+    written: str
+    editor: quire.mathedit.Editor
+    /// The stored expression as opened and as the editor prints it: unchanged, it stays as stored.
+    stored: str
+    printed: str
+}
+
+/// One step of the text's history: the text, the caret and the formula open before it.
+pub struct TxStep { source: str, at: u64, math: Option<TextMath> }
+
+struct TmSpan { from: u64, to: u64, expr: str }
+
+fn tm_piece(expr: str) -> str {
+    if expr.trim() == "" { return "" }
+    "$$`$expr`"
+}
+
+/// The inline formulas of `source`.
+fn tm_spans(source: str) -> Vec<TmSpan> {
+    let out: Vec<TmSpan> = []
+    for a in atom_spans(source) {
+        if source.byte(a.from) != '$' || a.from + 1 >= a.to || source.byte(a.from + 1) != '`' { continue }
+        let ticks = wa_ticks(source, a.from + 1)
+        if a.from + 1 + 2 * ticks > a.to { continue }
+        out.push(TmSpan { from: a.from, to: a.to, expr: "${source[a.from + 1 + ticks..a.to - ticks]}".trim().clone() })
+    }
+    out
+}
+
+/// The formula open in the text being edited, while the source still holds it.
+pub fn tm_open_formula(s: State, source: str) -> Option<TextMath> {
+    let .Some(m) = s.tm else { return .None }
+    let piece = tm_piece(m.written)
+    if s.tx_id != s.tm_id || m.from + piece.len() > source.len() || source[m.from..m.from + piece.len()] != piece { return .None }
+    .Some(m.clone())
+}
+
+fn tm_begin(expr: str, from: u64, at_start: bool) -> TextMath {
+    let e = quire.mathedit.Editor.from_text(expr)
+    e.key(.End, false)
+    let printed = e.text()
+    if at_start { e.key(.Home, false) }
+    TextMath { from, written: expr.clone(), editor: move e, stored: expr.clone(), printed: move printed }
+}
+
+fn tm_set(mut s: State, move m: TextMath) {
+    s.tm_id = s.tx_id.clone()
+    s.tm = .Some(move m)
+}
+
+/// The words of the page read the text as it is now, so the values it shows are fresh.
+fn tm_refresh(mut s: State) {
+    let .Some(ed) = s.editing else { return }
+    let doc = s.doc.clone()
+    if edited_region(s.doc, ed) is .Some(r) { let _ = replace_in(mut doc.regions, r) }
+    let report = quire.service.report(doc)
+    s.text = quire.app.text_view.context(doc, report)
+}
+
+/// Back to the text, at `to` or right beside the formula.
+fn tm_leave(mut s: State, after: bool, to: u64) {
+    let .Some(m) = s.tm else { return }
+    let end = m.from + tm_piece(m.written).len()
+    let at = if to != TM_NONE { to } else if after { end } else { m.from }
+    s.tm = .None
+    s.tx_at = at
+    s.tx_from = at
+}
+
+/// A new empty formula at `at`, open: one step of the text's history.
+fn tm_insert_new(mut s: State, before: str, before_at: u64, source: str, at: u64) {
+    s.tx_redo = []
+    s.tx_undo.push(TxStep { source: before.clone(), at: before_at, math: .None })
+    let e = quire.mathedit.Editor.new()
+    tx_write(mut s, source.clone(), at)
+    tm_set(mut s, TextMath { from: at, written: "", editor: move e, stored: "", printed: "" })
+}
+
+/// One key of the open formula.
+fn tm_key(mut s: State, source: str, key: quire.mathedit.Key, shift: bool, line: u64) {
+    let .Some(m) = tm_open_formula(s, source) else { return }
+    let e = m.editor.clone()
+    e.key(key, shift)
+    tm_store(mut s, source, move m, move e, line)
+}
+
+/// The editor after a change: its text into the source, and what it asks of the text around it.
+fn tm_store(mut s: State, source: str, move m: TextMath, move e: quire.mathedit.Editor, line: u64) {
+    let text = e.text()
+    let out: str = if text == m.printed { m.stored.clone() } else { text.clone() }
+    let leave = 0u8
+    match e.effect() {
+        .Finish => leave = 2,
+        .Leave(dir) => leave = if dir == quire.mathedit.Dir.Left { 1 } else if dir == quire.mathedit.Dir.Right { 2 } else if dir == quire.mathedit.Dir.Up { 3 } else { 4 },
+        .Command(name) => if name == "to_text" { leave = 2 },
+        _ => {}
+    }
+    let end = m.from + tm_piece(m.written).len()
+    let next: str = "${source[..m.from]}${tm_piece(out)}${source[end..]}"
+    let changed = out != m.written
+    if changed {
+        s.tx_redo = []
+        s.tx_undo.push(TxStep { source: source.clone(), at: m.from, math: s.tm.clone() })
+    }
+    let from = m.from
+    m.editor = move e
+    m.written = move out
+    tm_set(mut s, move m)
+    if changed {
+        tx_write(mut s, next.clone(), from)
+        tm_refresh(mut s)
+    }
+    if leave == 1 { tm_leave(mut s, false, TM_NONE) }
+    else if leave == 2 { tm_leave(mut s, true, TM_NONE) }
+    else if leave > 2 {
+        // to the line that way, else the paragraph's end on that side
+        let to = if line != TM_NONE { line } else { tm_edge(next, from, leave == 3) }
+        tm_leave(mut s, leave == 4, to)
+    }
+}
+
+/// The start or the end of the paragraph `at` is in.
+fn tm_edge(source: str, at: u64, up: bool) -> u64 {
+    let i = std.num.min<u64>(at, source.len())
+    if up {
+        while i > 0 && !(source.byte(i - 1) == '\n') { i -= 1 }
+    } else {
+        while i < source.len() && source.byte(i) != '\n' { i += 1 }
+    }
+    i
+}
+
+/// The next place a caret stands in the text, one visible character along.
+fn tm_beside(source: str, at: u64, right: bool) -> u64 {
+    let places = caret_places(source)
+    let here: u64 = 0
+    for (k, place) in places { if place <= at { here = k } }
+    let best = at
+    for (k, place) in places {
+        if right && k > here { return place }
+        if !right && k < here { best = place }
+    }
+    best
+}
+
+/// Backspace or Delete on the open formula: at its first or last place they are the text's.
+fn tm_erase(mut s: State, source: str, forward: bool) -> bool {
+    let .Some(m) = tm_open_formula(s, source) else { return false }
+    let at = m.editor.caret()
+    let tree = m.editor.tree()
+    let last = if tree.show == .Plain { tree.main } else { tree.unit }
+    let edge = m.editor.selection() is .None && (if forward { at.row == last && at.i == tree.rows[last].atoms.len() } else { at.row == tree.main && at.i == 0 })
+    if !edge {
+        tm_key(mut s, source, if forward { .Delete } else { .Backspace }, false, TM_NONE)
+        return false
+    }
+    let empty = m.written.trim() == ""
+    tm_leave(mut s, forward, TM_NONE)
+    !empty
+}
+
+/// What the text editor's key or character means with formulas in the text. `true`: done here.
+pub fn tm_update(mut s: State, op: TextOp, source: str, lo: u64, hi: u64, mut cmds: ui.Cmds<Msg>) -> bool {
+    let open = tm_open_formula(s, source)
+    if open is .None { s.tm = .None }
+    if open is .Some(m) {
+        match op {
+            .Typed(text) => {
+                for c in quire.mathedit.chars_of(text) {
+                    let now = tx_now(s)
+                    // out of the formula: the rest of what was typed is the text's
+                    if tm_open_formula(s, now) is .None { tx_update(mut s, .Typed(c.clone()), mut cmds) }
+                    else { tm_key(mut s, now, .Char(c.clone()), false, TM_NONE) }
+                }
+                return true
+            }
+            .Back => { if tm_erase(mut s, source, false) { tx_update(mut s, .Back, mut cmds) }; return true }
+            .Del => { if tm_erase(mut s, source, true) { tx_update(mut s, .Del, mut cmds) }; return true }
+            .Enter => { tm_key(mut s, source, .Enter, false, TM_NONE); return true }
+            .All => {
+                let e = m.editor.clone()
+                let main = e.tree().main
+                let len = e.tree().rows[main].atoms.len()
+                e.select_range(main, 0, len)
+                tm_store(mut s, source, m.clone(), move e, TM_NONE)
+                return true
+            }
+            .Copy | .Cut => {
+                let e = m.editor.clone()
+                let text: str = if op is .Cut { e.cut_selection() } else { e.selected_text() }
+                if text != "" {
+                    s.act.clip = []
+                    s.act.clip_text = text.clone()
+                    s.act.clip_out = true
+                    s.act.rich = ""
+                    s.act.rich_plain = ""
+                    tm_store(mut s, source, m.clone(), move e, TM_NONE)
+                }
+                return true
+            }
+            .Nav { key, shift, cmd, at } => {
+                if key == .Escape { tm_leave(mut s, true, TM_NONE) }
+                else if key == .Enter && cmd { s.commit() }
+                else if key == .Left { tm_key(mut s, source, if cmd { .Home } else { .Left }, shift, TM_NONE) }
+                else if key == .Right { tm_key(mut s, source, if cmd { .End } else { .Right }, shift, TM_NONE) }
+                else if key == .Up { tm_key(mut s, source, .Up, shift, at) }
+                else if key == .Down { tm_key(mut s, source, .Down, shift, at) }
+                else if key == .Home { tm_key(mut s, source, .Home, shift, TM_NONE) }
+                else if key == .End { tm_key(mut s, source, .End, shift, TM_NONE) }
+                else if key == .Tab { tm_key(mut s, source, .Tab, shift, TM_NONE) }
+                return true
+            }
+            .Put { .. } => { s.tm = .None; return false }
+            .Point { row, i, shift } => {
+                let e = m.editor.clone()
+                e.set_caret(quire.mathedit.Pos { row, i }, shift)
+                tm_store(mut s, source, m.clone(), move e, TM_NONE)
+                return true
+            }
+            .Open { .. } => s.tm = .None,
+            _ => return false,
+        }
+    }
+    let caret = lo
+    match op {
+        .Nav { key, shift, cmd, at } => {
+            if key == .Escape || (key == .Enter && cmd) { s.commit(); return true }
+            if key == .Tab { return true }
+            let here = s.tx_at
+            if !shift && !cmd && lo == hi {
+                for f in tm_spans(source) {
+                    if key == .Right && f.from == caret { tm_set(mut s, tm_begin(f.expr, f.from, true)); return true }
+                    if key == .Left && f.to == caret { tm_set(mut s, tm_begin(f.expr, f.from, false)); return true }
+                }
+            }
+            let to = if at != TM_NONE { at }
+                else if key == .Left || key == .Right { tm_beside(source, here, key == .Right) }
+                else { tm_edge(source, here, key == .Up || key == .Home) }
+            s.tx_at = to
+            if !shift { s.tx_from = to }
+            s.tx_drag = false
+            return true
+        }
+        .Back => {
+            if lo != hi { return false }
+            for f in tm_spans(source) {
+                if f.to == caret {
+                    tm_set(mut s, tm_begin(f.expr, f.from, false))
+                    let _ = tm_erase(mut s, source, false)
+                    return true
+                }
+            }
+        }
+        .Del => {
+            if lo != hi { return false }
+            for f in tm_spans(source) {
+                if f.from == caret {
+                    tm_set(mut s, tm_begin(f.expr, f.from, true))
+                    let _ = tm_erase(mut s, source, true)
+                    return true
+                }
+            }
+        }
+        // a click on a formula
+        .Open { from } => {
+            for f in tm_spans(source) {
+                if f.from == from { s.tx_at = from; s.tx_from = from; tm_set(mut s, tm_begin(f.expr, f.from, false)); return true }
+            }
+            return true
+        }
+        .Math => {
+            if inside_code(source, caret) { return true }
+            let (base, here) = if hi > lo { tx_cut(source, lo, hi) } else { (source.clone(), caret) }
+            tm_insert_new(mut s, source, s.tx_at, base, here)
+            return true
+        }
+        .Typed(text) => {
+            if text != "$$" || lo != hi || inside_code(source, caret) { return false }
+            // `$x$` becomes the formula `x`
+            if tm_closed(source, caret) is .Some(found) {
+                let made = tm_piece(found.1)
+                s.tx_redo = []
+                s.tx_undo.push(TxStep { source: source.clone(), at: caret, math: .None })
+                tx_write(mut s, "${source[..found.0]}$made${source[caret..]}", found.0 + made.len())
+                tm_refresh(mut s)
+                return true
+            }
+            // `$` alone is a dollar, kept as the original writes it; a second one opens a formula
+            if caret >= 2 && source[caret - 2..caret] == "\\$$" {
+                let start = caret - 2
+                let before: u8 = if start == 0 { ' ' } else { source.byte(start - 1) }
+                if before == ' ' || before == '\n' || before == '(' || before == '[' || before == '{' || before == '"' || before == '\'' {
+                    tm_insert_new(mut s, source, caret, "${source[..start]}${source[caret..]}", start)
+                    return true
+                }
+            }
+            s.tx_redo = []
+            s.tx_undo.push(TxStep { source: source.clone(), at: caret, math: .None })
+            tx_write(mut s, "${source[..caret]}\\$$${source[caret..]}", caret + 2)
+            return true
+        }
+        _ => {}
+    }
+    false
+}
+
+/// The text being edited, as one source.
+fn tx_now(s: State) -> str {
+    let .Some(ed) = s.editing else { return "" }
+    tx_source(ed.lines)
+}
+
+/// Clipboard text into the open formula; `false` when none is open.
+pub fn tm_paste(mut s: State, text: str) -> bool {
+    let source = tx_now(s)
+    let .Some(m) = tm_open_formula(s, source) else { return false }
+    let e = m.editor.clone()
+    e.paste(text)
+    tm_store(mut s, source, move m, move e, TM_NONE)
+    true
+}
+
+/// A gallery template into the open formula, or into a new one; `false` outside a text edited as shown.
+pub fn tm_template(mut s: State, template: str, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(ed) = s.editing else { return false }
+    if !(ed.kind is .Text) || !edits_in_place(tx_source(ed.lines)) { return false }
+    if tm_open_formula(s, tx_source(ed.lines)) is .None { tx_update(mut s, .Math, mut cmds) }
+    if template == "" { return true }
+    let source = tx_now(s)
+    let .Some(m) = tm_open_formula(s, source) else { return true }
+    let e = m.editor.clone()
+    e.insert_template(template)
+    tm_store(mut s, source, move m, move e, TM_NONE)
+    true
+}
+
+/// A formula brought back by undo or redo: as it reads when nothing is being typed into it.
+fn tm_restored(move math: Option<TextMath>, open: bool) -> Option<TextMath> {
+    let .Some(m) = math else { return .None }
+    // closed until now: opened from its text, at its end
+    if !open && m.written != "" { return .Some(tm_begin(m.written.clone(), m.from, false)) }
+    let e = m.editor.clone()
+    e.set_caret(e.caret(), false)
+    m.editor = move e
+    .Some(move m)
+}
+
+/// A dollar typed before on this line that the one typed at `at` closes: where it is and the
+/// formula between them. A price (`$$5 and $$10`) stays text.
+fn tm_closed(source: str, at: u64) -> Option<(u64, str)> {
+    let i = at
+    while i >= 2 && source.byte(i - 1) != '\n' {
+        i -= 1
+        if source.byte(i) != '$' || source.byte(i - 1) != '\\' { continue }
+        let start = i - 1
+        if i + 1 >= at { return .None }
+        let c: str = "${source[i + 1..at]}"
+        let before: u8 = if start == 0 { ' ' } else { source.byte(start - 1) }
+        if before == '\\' || before == '$' || before >= 0x80u8 || (before >= '0' && before <= '9') || (before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') { return .None }
+        if c.starts_with(" ") || c.contains("$") || c.contains("`") || (c.ends_with(" ") && !c.ends_with("= ")) { return .None }
+        return .Some((start, "${c.replace("\\", "").trim()}"))
+    }
+    .None
+}
+
+/// A click on a formula: in the open one the caret goes there, a closed one opens.
+fn tm_click(source: str, stops: Vec<Stop>, open: Option<TextMath>, x: f64, y: f64) -> Option<TextOp> {
+    if open is .Some(m) {
+        let here = tx_spot(stops, source, m.from)
+        let size = here.size.to_f32()
+        let names = quire.app.math_view.Names { flat_units: true }
+        let state = quire.app.math_view.EditState { caret: .Some(m.editor.caret()) }
+        let (w, h, base) = quire.app.math_view.measure_editor(m.editor.tree(), size, names, state)
+        let top = here.base - base.to_f64()
+        if x >= here.x - 2.0 && x <= here.x + w.to_f64() + 2.0 && y >= top - 2.0 && y <= top + h.to_f64() + 2.0 {
+            let p = quire.app.math_view.hit_test(m.editor.tree(), size, names, state, (x - here.x).to_f32(), (y - top).to_f32())
+            return .Some(.Point { row: p.row, i: p.i, shift: false })
+        }
+    }
+    for f in tm_spans(source) {
+        let a = tx_spot(stops, source, f.from)
+        let b = tx_spot(stops, source, f.to)
+        if std.f64.abs(a.base - b.base) < 1.0 && x > a.x + 2.0 && x < b.x - 2.0 && y > a.base - a.size && y < a.base + a.size * 0.4 { return .Some(.Open { from: f.from }) }
+    }
+    .None
+}
+
+/// The open formula drawn over its place in the text, shaded, with its own caret.
+fn tm_draw<Msg>(s: State, mut v: ui.View<Msg>, m: TextMath, here: Stop, math: Vec<quire.app.text_view.MathAt>) {
+    let z = s.zoom
+    let names = quire.app.math_view.Names { flat_units: true }
+    let state = quire.app.math_view.EditState { caret: .Some(m.editor.caret()), selection: m.editor.selection() }
+    // the typeset formula underneath: the editor is drawn at its size and covers it
+    let size = here.size.to_f32()
+    let under = 0.0
+    for f in math {
+        if std.f64.abs(f.base + 3.5 / z - here.base) < 2.0 && std.f64.abs(f.x + 4.0 / z - here.x) < 6.0 {
+            size = f.size.to_f32()
+            let box = quire.app.text_view.formula_size(f.e, f.size, f.units, f.constants)
+            under = box.0
+        }
+    }
+    let (w, h, base) = quire.app.math_view.measure_editor(m.editor.tree(), size, names, state)
+    under = std.f64.max(under, w.to_f64())
+    tx_box(mut v, 100001, here.x * z, (here.base - base.to_f64()) * z, under * z, h.to_f64() * z, rgb(0xffffff))
+    tx_box(mut v, 100002, here.x * z, (here.base - base.to_f64()) * z, under * z, h.to_f64() * z, rgba(0x2f6fdf, 0.10))
+    let at = v.open_col_ix(100003, ui.Box { pad: ui.Insets { left: (here.x * z).to_f32(), top: std.f32.max(((here.base - base.to_f64()) * z).to_f32(), 0.0), right: 0.0, bottom: 0.0, specified: true } })
+    quire.app.math_view.draw_editor(mut v, "formula", m.editor.tree(), size * z.to_f32(), names, state, quire.app.math_view.EditInks.light())
+    v.end(move at)
+}

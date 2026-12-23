@@ -88,3 +88,16 @@ test "parity header: a session that changes nothing adds no undo step" {
     s.hf_message(.Done, 0)
     assert s.dirty == dirty
 }
+
+test "parity header: each tool stores what the original stores" {
+    let d = json_of("{\"page\":{}}")
+    assert hf_tool(d, true, .Size(true)).encode() == "{\"page\":{\"header\":{\"size\":9}}}"
+    assert hf_tool(hf_tool(d, true, .Size(true)), true, .Size(false)).encode() == "{\"page\":{}}"
+    assert hf_tool(d, true, .Bold).encode() == "{\"page\":{\"header\":{\"bold\":true}}}"
+    assert hf_tool(d, false, .Rule).encode() == "{\"page\":{\"footer\":{\"rule\":{}}}}"
+    assert hf_tool(d, true, .Colour).encode() == "{\"page\":{\"header\":{\"color\":\"#1b1d22\"}}}"
+    assert hf_tool(d, true, .FirstPage).encode() == "{\"page\":{\"firstPage\":{\"header\":false}}}"
+    assert hf_tool(hf_tool(d, true, .FirstPage), true, .FirstPage).encode() == "{\"page\":{}}"
+    let both = hf_tool(json_of("{\"page\":{\"header\":{\"left\":\"a\"}}}"), true, .OddEven)
+    assert both.encode() == "{\"page\":{\"header\":{\"left\":\"a\",\"even\":{\"right\":\"a\"}}}}"
+}
