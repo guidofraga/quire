@@ -472,7 +472,7 @@ pub fn State.move_selected(mut s: State, dx: f64, dy: f64) {
     let .Some(r) = find_region(s.doc, s.selected) else { return }
     s.checkpoint()
     let top = s.top_room(r)
-    place(mut r, std.f64.max(r.x + dx, 0.0), std.f64.max(r.y + dy, 0.0 - top))
+    place(mut r, std.f64.max(s.seen_x(r) + dx, 0.0), std.f64.max(r.y + dy, 0.0 - top))
     let _ = replace_in(mut s.doc.regions, r)
     s.refresh()
     s.regroup([s.selected.clone()])
@@ -619,14 +619,14 @@ pub fn State.drag_region(mut s: State, id: str, dx: f64, dy: f64, done: bool) {
         let .Some(r) = find_region(s.doc, id) else { return }
         s.commit()
         s.checkpoint()
-        origin = (r.x, r.y)
-        s.drag = .Some((id.clone(), r.x, r.y))
+        origin = (s.seen_x(r), r.y)
+        s.drag = .Some((id.clone(), origin.0, r.y))
         s.selected = id.clone()
     }
     let .Some(r) = find_region(s.doc, id) else { return }
     let x = std.f64.max(origin.0 + std.f64.round(dx / STEP) * STEP, 0.0)
     let y = std.f64.max(origin.1 + std.f64.round(dy / STEP) * STEP, 0.0 - s.top_room(r))
-    if x != r.x || y != r.y {
+    if (x != r.x || y != r.y) && !(x == origin.0 && y == origin.1 && r.x > x) {
         place(mut r, x, y)
         let _ = replace_in(mut s.doc.regions, r)
         s.refresh()
@@ -1228,9 +1228,6 @@ pub fn State.refresh(mut s: State) {
         if items[i].kind == "text" && find_region(s.doc, items[i].id) is .Some(r) && member_num(r.json, "width").is_none() {
             items[i].w = available_width(items[i].x, column, s.canvas)
         }
-        if !s.canvas && items[i].kind != "area" && items[i].kind != "math" {
-            items[i].x = pull_on_paper(items[i].x, items[i].w, column, s.geom.right)
-        }
     }
     items.sort_by({ a, b => reading_order(a, b) })
     s.checks = 0
@@ -1326,6 +1323,11 @@ pub fn State.refresh(mut s: State) {
             items[i].cuts = quire.app.text_view.line_cuts(items[i].id, items[i].w, s.text)
         } else if items[i].kind == "toc" {
             items[i].h = quire.app.summary_view.measure(items[i].id, items[i].w, s.text)
+        }
+    }
+    if !s.canvas {
+        for i in 0..items.len() {
+            if items[i].kind != "area" { items[i].x = pull_on_paper(items[i].x, items[i].drawn_width(), column, s.geom.right) }
         }
     }
     s.pages = paginate(mut items, s.geom, !s.canvas)

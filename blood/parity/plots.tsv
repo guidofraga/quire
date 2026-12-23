@@ -3,3 +3,11 @@ changes	names the definition and counts the results that moved	fixed	names the d
 changes	gives only the count when several definitions changed, and says how many are off screen	fixed	only the count when several definitions changed, and how many are off screen	off screen is measured from the page view's scroll and height, vertically only
 changes	says nothing when no result moved, or when an error replaced it	fixed	nothing is said when no result moved, or when an error replaced it	
 changes	reads the name a definition defines	fixed	the name a definition defines	
+speech	reads a definition with its result in units	fixed	reads a definition with its result in units	
+speech	reads plain names as units where the engine says they are	fixed	reads plain names as units where the engine says they are	
+speech	reads per and powers of units	fixed	reads per and powers of units	
+speech	reads functions, comparisons and symbolic results	fixed	reads functions, comparisons and symbolic results	
+speech	names Greek letters and subscripts	fixed	names Greek letters and subscripts	
+speech	expands SI prefixes and leaves unknown units alone	fixed	expands SI prefixes and leaves unknown units alone	
+speech	Spanish	fixed	math in words in Spanish	
+speech	Brazilian Portuguese	fixed	math in words in Brazilian Portuguese	

@@ -431,3 +431,35 @@ test "an imported worksheet's overlapping lines are settled without an edit" {
     assert s.doc.regions[1].y - s.doc.regions[0].y > before
     assert !s.dirty && s.undo.len() == 0
 }
+
+test "the page view draws it pulled in without changing the document, and moves it from there" {
+    let s = p2_state("${p2_math("far", 900.0, 0.0, "f := 1")},${p2_math("near", 36.0, 40.0, "n := 1")}", ",\"page\":{\"view\":\"pages\"}")
+    let w = s.geom.w - s.geom.left - s.geom.right
+    let .Some(i) = s.item_index("far") else { assert false; return }
+    let drawn = s.items[i].x
+    assert drawn == w - s.items[i].drawn_width()
+    assert p2_at(s, "far") == "900,0" && !s.dirty
+    s.drag_region("far", 0.0, 0.0, true)
+    assert p2_at(s, "far") == "900,0"
+    s.selected = "far"
+    s.move_selection(-9.0, 0.0)
+    let .Some(r) = find_region(s.doc, "far") else { assert false; return }
+    assert r.x == drawn - 9.0
+}
+
+test "a click on a continuation sheet is mapped back into the split region" {
+    let g = PageGeom {}
+    let room = p2_room()
+    let items: Vec<Item> = [p2_table(100.0, 80)]
+    let _ = paginate(mut items, g, true)
+    let q = items[0].parts[1]
+    let s = State.new()
+    s.geom = g
+    s.canvas = false
+    s.items = items.clone()
+    // 10 px under the second piece's repeated heading
+    let at = room + (q.page_y - (g.h + SHEET_GAP) - g.top) + 30.0 + 10.0
+    assert std.f64.abs(s.from_flow(at) - (100.0 + q.from + 10.0)) < 0.01
+    s.canvas = true
+    assert s.from_flow(at) == at
+}
