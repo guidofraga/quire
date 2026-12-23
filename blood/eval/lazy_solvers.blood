@@ -372,7 +372,7 @@ priv fn unknown_names(e: quire.ast.Expr) -> Vec<str> fails { quire.eval.EvalErro
 
 /// The current value of `n`: a local, else the worksheet's.
 priv fn current(env: quire.eval.Env, it: quire.eval.Interp, n: str) -> Option<quire.eval.Value> {
-    if quire.eval.save_local(it, n) is .Some(b) {
+    if quire.eval.save_local(env, it, n) is .Some(b) {
         if b is .Val(v) { return .Some(v.clone()) }
         return .None
     }
@@ -440,7 +440,7 @@ priv fn solve_system(env: quire.eval.Env, mut it: quire.eval.Interp, args: Vec<q
         x0.push(q.v)
     }
     let kept: Vec<Option<quire.eval.Binding>> = []
-    for n in sys.names { kept.push(quire.eval.save_local(it, n)) }
+    for n in sys.names { kept.push(quire.eval.save_local(env, it, n)) }
     let r = try newton(env, mut it, mut sys, move x0)
     for i in 0..sys.names.len() { quire.eval.restore_local(mut it, sys.names[i], kept[i].clone()) }
     match move r {
