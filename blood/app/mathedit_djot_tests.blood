@@ -1,0 +1,40 @@
+/// GENERATED from the text regions of the repository's documents (the sources of
+/// app/src/mathTree.engine.test.ts "inline math in the documents' text survives the editor").
+namespace quire.app.djot_math
+
+fn djot_texts() -> Vec<str> {
+    let v: Vec<str> = Vec.new()
+    v.push("The column is at the centre of the footing; $$`H.k` and $$`M.k` act along $$`L.f`.")
+    v.push("Outside the middle third the pressure is triangular, peaking at $$`q.tri`; see [](#ref:pfyzcz) and [](#ref:pfvcma).")
+    v.push("The 100 × 10 flat in S355 is adequate in tension, with a utilisation of $$`η =`; net section fracture governs.")
+    v.push("so the moment at midspan is $$`M =`.")
+    v
+}
+
+fn read_formula(src: str) -> Option<quire.ast.Expr> {
+    try {
+        .Some(quire.ast.parse(src)?)
+    } catch {
+        quire.ast.ParseError { .. } => .None
+    }
+}
+
+test "inline math in the documents' text survives the editor" {
+    let total: u64 = 0
+    let bad: Vec<str> = []
+    for text in djot_texts() {
+        for source in quire.doc.djot.inline_math(text) {
+            // the unit after `=` is the line's, not the formula's
+            let line = quire.mathedit.split_show(source).expr
+            let .Some(e) = read_formula(line) else { continue }
+            total += 1
+            let written = quire.mathedit.Editor.from_expr(e).text()
+            if !(read_formula(written) is .Some(back) && back == e) { bad.push("from_expr: $source -> $written") }
+            let printed = quire.ast.print(e)
+            let typed = quire.mathedit.Editor.from_text(printed).text()
+            if !(read_formula(typed) is .Some(again) && again == e) { bad.push("typed: $printed -> $typed") }
+        }
+    }
+    assert total > 3
+    assert bad.is_empty()
+}

@@ -155,7 +155,7 @@ pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.
         if s.utilisation && utilisation is .Some(u) { label.push(" ${utilisation_text(u)}") }
         let st = s.style()
         st.size = 11.0
-        st.family = 4
+        st.family = sans_of(s.text.fonts)
         st.color = if ok { GREEN } else { RED }
         st.bold = true
         let w = measure(s.text.fonts, face(st), st.size, label) + 12.0

@@ -32,7 +32,9 @@ const CONST_TONE: u8 = 6u8
 
 /// A straight stroke, or a quadratic curve through the control point when `curve`.
 @derive(Copy)
-pub struct Seg { x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, width: f32, curve: bool, faint: bool = false }
+pub struct Seg { x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, width: f32, curve: bool, faint: bool = false,
+    /// The dots under a redefined name, in their own grey.
+    mark: bool = false }
 
 /// Where the editor's caret can stand: before atom `i` of `row`.
 @derive(Copy)

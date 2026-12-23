@@ -65,7 +65,7 @@ pub const DEBOUNCE_MS: i64 = 150
 pub fn editor_id(s: State) -> Option<ui.Id> {
     let .Some(ed) = s.editing else { return .None }
     let box = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("at-${ed.id}").child("box")
-    if ed.kind is .Cell { return .Some(box.child("ed")) }
+    if ed.kind is .Cell { return .Some(quire.app.table_cell_id(box, ed.row, ed.col)) }
     // The line editor is one node wherever it is, so it keeps the focus from line to line.
     let at = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("editor")
     .Some(if ed.kind is .Text { at.child("l${ed.line}") } else { at.child("ed") })

@@ -1,28 +1,23 @@
 namespace quire.app
 
-// app/src/commands.test.ts: the ranking the palette shares with commands.ts.
-test "a prefix beats a word start, then anywhere, then letters in order" {
-    assert dlg_score("Insert Math", "ins") == .Some(0)
-    assert dlg_score("Insert Math", "math") == .Some(1)
-    assert dlg_score("Insert Math", "ert") == .Some(2)
-    assert dlg_score("Insert Math", "imh") == .Some(3)
-    assert dlg_score("Insert Math", "xyz") == .None
-}
-
+// The ranking itself is tested in commands_tests.blood; here, what the palette gives it.
 test "without a query the areas come in menu order, the notebook trailing" {
     let s = State.new()
-    let rows = dlg_rows(s, "")
     let groups: Vec<str> = []
-    for r in rows { if r.head { groups.push(r.group.clone()) } }
-    assert groups.len() == 6
+    for r in dlg_rows(s, "") { if r.head { groups.push(r.group.clone()) } }
+    assert groups.len() == 7
     assert groups[0] == "File" && groups[1] == "Edit" && groups[2] == "Insert"
-    assert groups[3] == "View" && groups[4] == "Help" && groups[5] == "Notebook"
+    assert groups[3] == "View" && groups[4] == "Format" && groups[5] == "Help" && groups[6] == "Notebook"
 }
 
-test "a query leads with the best matching group" {
+test "a query leads with the best matching group, and recent commands come first" {
     let s = State.new()
     s.query = "zoom in"
     assert dlg_command_at(s, 0) == "zoom_in"
+    s.query = ""
+    s.dlg.recent = ["zoom_in", "undo"]
+    assert dlg_command_at(s, 0) == "zoom_in"
+    assert dlg_command_at(s, 1) == "undo"
 }
 
 test "a recent document is named without its folder and extension" {
@@ -33,4 +28,63 @@ test "a recent document is named without its folder and extension" {
 
 test "the built-in templates have their first pages" {
     for i in 0..DLG_BUILTINS.len() { assert dlg_thumb_shapes(i) != "" }
+}
+
+test "saving from the browser onto a file that exists asks first and writes nothing" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("quire-dlg")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "Beam.quire")
+        std.sys.write_text(path, "kept")?
+        let s = State.new()
+        s.dlg.open = "save"
+        s.dlg.dir = dir.path().clone()
+        s.dlg.name = "Beam"
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        update_dialogs(mut s, .Accept, mut cmds)
+        assert s.dlg.confirm == path
+        assert cmds.len() == 0
+        update_dialogs(mut s, .Keep, mut cmds)
+        assert s.dlg.confirm == "" && cmds.len() == 0
+        update_dialogs(mut s, .Accept, mut cmds)
+        update_dialogs(mut s, .Overwrite, mut cmds)
+        assert cmds.len() == 1
+        assert s.path_field == path
+        // the app's own guard is answered, so it writes now
+        assert s.armed == "overwrite ${path}"
+        assert std.sys.Fs.read_text(path)? == "kept"
+    }
+}
+
+test "the palette opens with the keyboard in its search field; Esc closes it" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        run.s.screen = .Editor
+        frame(mut w, run)
+        turn(mut w, mut run, .Palette)
+        // the window focuses once the field is drawn; this driver asks before, so ask again
+        send(mut w, mut run, .Focus { id: ui.key("app").child("palette").child("card").child("query") })
+        assert run.s.palette
+        assert w.focused() == ui.key("app").child("palette").child("card").child("query")
+        step(mut w, mut run, .Commit { text: "zoom" })
+        assert run.s.query == "zoom"
+        key(mut w, mut run, ui.KeyIn.Down)
+        assert run.s.dlg.sel == 1
+        key(mut w, mut run, ui.KeyIn.Escape)
+        assert !run.s.palette
+        assert run.s.dlg.sel == 0
+    }
+}
+
+test "Esc closes an open dialog" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.screen = .Editor
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        frame(mut w, run)
+        turn(mut w, mut run, .Dlg(.Show("help")))
+        key(mut w, mut run, ui.KeyIn.Escape)
+        assert run.s.dlg.open == ""
+    }
 }
