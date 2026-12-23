@@ -1,0 +1,177 @@
+/// What drawing needs besides the tree: the □s, faint brackets; and the tree as one line of text.
+namespace quire.mathedit
+
+pub struct Hints {
+    caret: Pos
+    selection: Option<Sel>
+    /// Slots drawn as □.
+    empty: Vec<u64>
+    /// Operands not typed yet, drawn as □ at that position.
+    missing: Vec<Pos>
+    /// Brackets (node ids) whose `)` hasn't been typed.
+    ghosts: Vec<u64>
+    /// Fractions (node ids) the text puts in brackets.
+    bracketed: Vec<u64>
+    /// Superscripts (node ids) with nothing before them.
+    no_base: Vec<u64>
+    /// Slots still open for typing.
+    open: Vec<u64>
+}
+
+pub fn Editor.hints(e: Editor) -> Hints {
+    let empty: Vec<u64> = []
+    let missing: Vec<Pos> = []
+    let ghosts: Vec<u64> = []
+    let bracketed: Vec<u64> = []
+    let no_base: Vec<u64> = []
+    let open: Vec<u64> = []
+    for r in e.s.d.rows_of() {
+        if e.s.d.rows[r].born { open.push(r) }
+        if e.s.is_empty_slot(r) { empty.push(r) }
+        let len = e.s.d.rows[r].atoms.len()
+        for k in 0..len {
+            let before: str = if k > 0 { e.s.d.glyph_at(r, k - 1) } else { "" }
+            if e.s.d.node_at(r, k) is .Some(n) {
+                let kind = e.s.d.nodes[n].kind
+                if kind == .Paren && e.s.d.nodes[n].ghost { ghosts.push(n) }
+                if kind == .Frac && k > 0 && (before == "*" || before == "%" || (is_sign(before) && e.s.d.is_unary_at(r, k - 1))) {
+                    bracketed.push(n)
+                }
+                if kind == .Sup && (k == 0 || is_op_glyph(before)) { no_base.push(n) }
+            }
+            if e.s.d.is_op_at(r, k) {
+                let next = e.s.d.glyph_at(r, k + 1)
+                if k + 1 >= len || (is_op_glyph(next) && !is_sign(next)) { missing.push(Pos { row: r, i: k + 1 }) }
+            }
+        }
+        let first = e.s.d.glyph_at(r, 0)
+        if r == e.s.d.main && is_op_glyph(first) && !is_sign(first) && first != "not" { missing.push(Pos { row: r, i: 0 }) }
+    }
+    Hints { caret: e.s.caret, selection: e.s.selection(), empty: empty, missing: missing, ghosts: ghosts,
+        bracketed: bracketed, no_base: no_base, open: open }
+}
+
+priv fn sketch_op(s: str) -> str {
+    if s == "*" { "·" }
+    else if s == ":=" { "≔" }
+    else if s == "==" { "=" }
+    else if s == "and" { "∧" }
+    else if s == "or" { "∨" }
+    else if s == "not" { "¬" }
+    else if s == " " { "␣" }
+    else { s.clone() }
+}
+
+priv fn caret_in(s: State, row: u64) -> bool { s.anchor.is_none() && s.caret.row == row }
+
+priv fn mark(s: State, sel: Option<Sel>, row: u64, i: u64, mut out: str) {
+    if sel is .Some(x) && x.row == row && x.from == i { out.push("«") }
+    if sel is .Some(x) && x.row == row && x.to == i { out.push("»") }
+    if s.anchor.is_none() && s.caret.row == row && s.caret.i == i { out.push("‸") }
+}
+
+priv fn sketch_row(s: State, sel: Option<Sel>, row: u64) -> str {
+    let len = s.d.rows[row].atoms.len()
+    if len == 0 { return if caret_in(s, row) { "‸" } else { "□" } }
+    let out: str = ""
+    for i in 0..len {
+        mark(s, sel, row, i, mut out)
+        match s.d.rows[row].atoms[i] {
+            .G { s: g, .. } => out.push(sketch_op(g)),
+            .N(n) => out.push(sketch_node(s, sel, n)),
+        }
+    }
+    mark(s, sel, row, len, mut out)
+    out
+}
+
+priv fn row_or_empty(s: State, sel: Option<Sel>, row: u64) -> str {
+    if s.d.rows[row].atoms.len() > 0 { sketch_row(s, sel, row) } else if caret_in(s, row) { "‸" } else { "" }
+}
+
+priv fn sketch_node(s: State, sel: Option<Sel>, n: u64) -> str {
+    let kind = s.d.nodes[n].kind
+    let len = s.d.nodes[n].slots.len()
+    let sl: Vec<str> = []
+    for r in s.d.nodes[n].slots {
+        sl.push(if kind == .Str || kind == .Cmd { row_or_empty(s, sel, r) } else { sketch_row(s, sel, r) })
+    }
+    let out: str = ""
+    match kind {
+        .Frac => out.push("\\frac{${sl[0]}}{${sl[1]}}"),
+        .Sup => out.push("^{${sl[0]}}"),
+        .Sub => out.push("_{${sl[0]}}"),
+        .Paren => {
+            out.push("(")
+            out.push(sl[0])
+            out.push(if s.d.nodes[n].ghost { "⦆" } else { ")" })
+        }
+        .Index => out.push("_[${sl[0]}]"),
+        .Matrix => {
+            let cols = s.d.nodes[n].cols
+            out.push("\\mat{")
+            for k in 0..len {
+                if k > 0 { out.push(if k % cols == 0 { "; " } else { ", " }) }
+                out.push(sl[k])
+            }
+            out.push("}")
+        }
+        .Sqrt => out.push("\\sqrt{${sl[0]}}"),
+        .Abs => out.push("|${sl[0]}|"),
+        .Root => out.push("\\root{${sl[1]}}{${sl[0]}}"),
+        .Big => {
+            out.push("\\")
+            out.push(s.d.nodes[n].name)
+            for k in s.d.order_of(n) { out.push("{${sl[k]}}") }
+        }
+        .Str => {
+            out.push("\"")
+            out.push(sl[0])
+            out.push(if s.d.nodes[n].ghost { "⦆" } else { "\"" })
+        }
+        .Unit => out.push("'{${sl[0]}}"),
+        .Const => out.push("#{${sl[0]}}"),
+        .Cmd => out.push("\\{${sl[0]}}"),
+        .If => {
+            let pairs = len - len % 2
+            let k: u64 = 0
+            while k < pairs {
+                out.push(if k > 0 { "\\elif" } else { "\\if" })
+                out.push("{${sl[k]}}{${sl[k + 1]}}")
+                k += 2
+            }
+            if len % 2 == 1 { out.push("\\else{${sl[len - 1]}}") }
+        }
+        .Block => {
+            out.push("\\block{")
+            for j in 0..len {
+                if j > 0 { out.push("⏎") }
+                out.push(sl[j])
+            }
+            out.push("}")
+        }
+        .For => {
+            out.push("\\for")
+            for j in 0..len { out.push("{${sl[j]}}") }
+        }
+        .While => {
+            out.push("\\while")
+            for j in 0..len { out.push("{${sl[j]}}") }
+        }
+    }
+    out
+}
+
+/// The tree as one line, as docs/07-math-editing.md writes it.
+pub fn Editor.sketch(e: Editor) -> str {
+    let sel = e.s.selection()
+    let out = sketch_row(e.s, sel, e.s.d.main)
+    if e.s.d.show == .Symbolic {
+        out.push(" →")
+        if caret_in(e.s, e.s.d.unit) { out.push("‸") }
+    } else if e.s.d.show == .Value {
+        out.push(" = ")
+        out.push(sketch_row(e.s, sel, e.s.d.unit))
+    }
+    out
+}
