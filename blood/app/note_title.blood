@@ -1,0 +1,26 @@
+/// The note's place in the notebook at the top of the window (app/src/Sidebar.tsx `NoteTitle`):
+/// the sections above it, then its name, which a click renames.
+namespace quire.app
+
+/// The names of the sections above `rel`, outermost first.
+fn note_trail(s: State, rel: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in s.panel.notes {
+        if r.section && under(rel, r.rel) { out.push(r.name.clone()) }
+    }
+    out
+}
+
+fn note_title(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let rel = open_rel(s)
+    let trail = note_trail(s, rel)
+    v.row("crumbs", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        for i in 0..trail.len() {
+            v.row("c$i", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                text_in(mut v, "name", trail[i], 13.0, 0, p.muted)
+                text_in(mut v, "sep", "›", 13.0, 0, p.muted)
+            }
+        }
+        link_button(mut v, "note", last_name(rel), 13.0, 2, p.ink, 24.0, .Panel(.Tree(.Rename(rel.clone()))))
+    }
+}

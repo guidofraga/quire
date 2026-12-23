@@ -11,7 +11,7 @@ recoveryKept	is not cleared by a clean document, only replaced once there is wor
 notebook	splits relative paths	ok	parity notebook: relative paths split	
 notebook	joins and recognises paths on macOS and Linux	fixed	parity notebook: paths join and are recognised ;; parity notebook: organising moves sections whole, finds drops and picks ranges	a notebook folder given with a trailing slash is now recognised
 notebook	joins and recognises paths on Windows	differs		backslash paths are not handled: there is no Windows build of the rewrite
-notebook	walks the tree in sidebar order and finds the sections above a note	differs	parity notebook: organising moves sections whole, finds drops and picks ranges	the tree order is the same; no breadcrumb of the sections above the open note at the top of the window, nor the section beside a note in the palette
+notebook	walks the tree in sidebar order and finds the sections above a note	fixed	parity notebook: organising moves sections whole, finds drops and picks ranges ;; parity notebook: the sections above the open note head the window ;; e2e:note-breadcrumb	breadcrumb added; a click on the name renames in the tree's box, not in place at the top; the palette still lists no notes with their section
 notebook	moves a section without what is inside it, in sidebar order	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	
 notebook	finds where a drop lands among the items that stay	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	
 notebook	knows a drop that changes nothing	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	
