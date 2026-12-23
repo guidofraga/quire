@@ -440,3 +440,48 @@ test "exact past 64 bits, and units cancel in an equation" {
     assert sym_eval("1/100000000003 + 1/100000000019") == "200000000022/10000000002200000000057"
     assert sym_eval("solve(2 'm*x == 6 'm, x)") == "3"
 }
+
+priv fn round_trip(src: str) -> str {
+    let w = fresh_work()
+    let v = quire.eval.Value.Sym(quire.ast.parse(src) catch { quire.ast.ParseError { .. } => quire.ast.Expr.Placeholder })
+    let r = try to_s(v, mut w)
+    let .Ok(s) = r else { return "to_s failed" }
+    let back = try from_s(s, mut w)
+    match back {
+        .Ok(out) => match out {
+            .Sym(e) => quire.ast.print(e),
+            _ => "not a formula",
+        },
+        .Err(e) => e.message.clone(),
+    }
+}
+
+test "indexed names round trip through the symbolic module" {
+    assert round_trip("2*x[2]^3 + x[1]") == "2*x[2]^3 + x[1]"
+}
+
+test "a formula that cancels is a number" {
+    let w = fresh_work()
+    let minus = neg(int_s(2), mut w)
+    let sum = add2(int_s(2), move minus, mut w)
+    let r = try from_s(sum, mut w)
+    assert r.is_ok()
+    if r is .Ok(v) { assert v is .Num(q) && q.v == 0.0 }
+}
+
+test "a formula that grows too large is an error" {
+    let w = Work {}
+    let s = sym("x")
+    let failed = false
+    for k in 0..4000u64 {
+        let name = "y$k"
+        let factor = add2(sym(name), int_s(1), mut w)
+        s = mul2(s.clone(), move factor, mut w)
+        let r = try bridge_check(s, mut w)
+        if r.is_err() {
+            failed = true
+            break
+        }
+    }
+    assert failed
+}
