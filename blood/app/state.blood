@@ -106,6 +106,13 @@ pub struct State {
     private_run: bool = false
     /// An external link waiting for the window to open it, and the request made for it.
     open_link: str = ""
+    /// The text session editing as shown (app/text_in_place.blood): its region, caret and
+    /// anchor as source offsets, and what typing can undo.
+    tx_id: str = ""
+    tx_at: u64 = 0
+    tx_from: u64 = 0
+    tx_drag: bool = false
+    tx_undo: Vec<(str, u64)> = []
     link_id: u64 = 0
     /// Regions that read what the selected one defines, and what that was worked out for.
     traced: Set<str> = Set.new()
@@ -527,6 +534,9 @@ pub fn State.begin_edit(mut s: State) {
     } else if r.kind == "text" {
         let lines: Vec<str> = []
         for l in member_str(r.json, "text").split("\n") { lines.push(l.clone()) }
+        s.tx_id = ""
+        s.tx_drag = false
+        s.tx_undo = []
         .Some(Editing { id: r.id.clone(), kind: .Text, lines: move lines })
     } else if r.kind == "table" {
         let rows = table_rows(r.json)

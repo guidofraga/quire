@@ -142,10 +142,27 @@ pub fn delete_before(source: str, end: u64) -> Option<str> {
     let from = end - 1
     while from > 0 && !boundary(source, from) { from -= 1 }
     let next: str = "${source[..from]}${source[end..]}"
+    // the last character there is takes its paragraph with it
+    if next == "" { return .Some(next) }
     let before = shown(source)
     let after = shown(next)
     let gone: str = "${source[from..end]}"
-    if added_at(after.seen, before.seen, gone) is .None { return .None }
-    if added_at(after.shape, before.shape, gone) is .None { return .None }
+    if added_at(after.seen, before.seen, gone) is .None { return emptied(source, from, end) }
+    if added_at(after.shape, before.shape, gone) is .None { return emptied(source, from, end) }
     .Some(next)
+}
+
+/// The last character of a marked run goes with its markers (`*b*`, `{=b=}`).
+fn emptied(source: str, from: u64, end: u64) -> Option<str> {
+    let before = shown(source)
+    let gone: str = "${source[from..end]}"
+    for w in [1u64, 2u64] {
+        if from < w || end + w > source.len() { continue }
+        let open = source.byte(from - w)
+        if !(open == '*' || open == '_' || open == '^' || open == '~' || open == '{') { continue }
+        if !boundary(source, end + w) { continue }
+        let next: str = "${source[..from - w]}${source[end + w..]}"
+        if added_at(shown(next).seen, before.seen, gone).is_some() { return .Some(next) }
+    }
+    .None
 }

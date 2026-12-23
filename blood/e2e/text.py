@@ -161,6 +161,49 @@ def text_bold_italic(s):
 
 
 @scenario
+def text_in_place(s):
+    """Clicks, drag, arrows, Home, End, Backspace and Delete act on the text as it is shown."""
+    p = s.write_doc("w.quire", [text(0, "A *bold* word")])
+    s.start(p)
+    s.click(LEFT + 200, TOP)
+    s.key("Return")
+    s.shot("open")
+
+    def saved():
+        s.key("Escape")
+        s.key("s", ctrl=True)
+        s.must_live("saving")
+        got = read_doc(p)["regions"][0]["text"]
+        s.start(p)
+        s.click(LEFT + 200, TOP)
+        s.key("Return")
+        return got
+
+    s.key("Home")
+    s.key("Delete", times=2)
+    got = saved()
+    check(got == "*bold* word", "Home, Delete: %r" % got)
+    s.key("End")
+    s.key("BackSpace", times=5)
+    got = saved()
+    check(got == "*bold*", "End, BackSpace: %r" % got)
+    s.key("End")
+    s.key("Left", times=2)
+    s.type("X")
+    got = saved()
+    check(got == "*boXld*", "Left, type: %r" % got)
+    s.click(LEFT, TOP)
+    s.type("Z")
+    got = saved()
+    check(got in ("*ZboXld*", "Z*boXld*"), "click at the start: %r" % got)
+    s.drag(LEFT - 3, TOP, LEFT + 200, TOP)
+    s.shot("dragged")
+    s.type("new")
+    got = saved()
+    check(got.replace("*", "") == "new", "drag over all, type: %r" % got)
+
+
+@scenario
 def text_long_page_view(s):
     """The wheel scrolls a long document in page view and back."""
     p = s.write_doc("long.quire", [text(i, "Paragraph %d of a long document." % i, i * 80) for i in range(60)])

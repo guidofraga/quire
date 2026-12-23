@@ -406,6 +406,11 @@ fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let .Some(ed) = s.editing else { return }
     if ed.kind is .Cell {
         table_region(s, mut v, item, p)
+    } else if ed.kind is .Text && edits_in_place(tx_source(ed.lines)) {
+        let cmd = ui.Mods { cmd: true }
+        v.key(ui.KeyIn.Char { ch: 'b' }, cmd, .MenuPick("fmt:bold"))
+        v.key(ui.KeyIn.Char { ch: 'i' }, cmd, .MenuPick("fmt:italic"))
+        text_editor_view(s, mut v, item)
     } else if ed.kind is .Text {
         for i in 0..ed.lines.len() {
             let field = field_style(mut v, p, px(s, 13.5))

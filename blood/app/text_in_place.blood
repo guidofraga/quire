@@ -1,0 +1,380 @@
+/// A text region edited as it is shown: the text is drawn by `text_view` while the caret and the
+/// selection live in it, placed in the djot source by `wysiwyg`. Paragraphs, headings and lists
+/// without attributes, math or code; the rest keeps the source editor.
+namespace quire.app
+
+@derive(Eq) pub enum TextOp {
+    Put { at: u64, keep: bool }
+    Drag(u64)
+    Release
+    Typed(str)
+    Back
+    Del
+    Enter
+    All
+    Undo
+}
+
+/// Whether `source` can be edited as shown.
+pub fn edits_in_place(source: str) -> bool {
+    !source.contains("{") && !source.contains("$$") && !source.contains("$`") && !source.contains("|") && !source.contains("`") && !source.contains("[^")
+}
+
+fn tx_source(lines: Vec<str>) -> str {
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+/// The session's caret, both ends; at the end of the text when the session is new.
+fn tx_carets(s: State, id: str, source: str) -> (u64, u64) {
+    if s.tx_id != id { return (source.len(), source.len()) }
+    (std.num.min<u64>(s.tx_from, source.len()), std.num.min<u64>(s.tx_at, source.len()))
+}
+
+/// Takes over the selection a format command left.
+pub fn tx_adopt(mut s: State) {
+    let .Some((line, from, to)) = s.text_sel else { return }
+    let .Some(ed) = s.editing else { return }
+    let start: u64 = 0
+    for i in 0..std.num.min<u64>(line, ed.lines.len()) { start += ed.lines[i].len() + 1 }
+    s.tx_id = ed.id.clone()
+    s.tx_from = start + from
+    s.tx_at = start + to
+}
+
+fn tx_marker_only(line: str) -> bool {
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if !(c == '-' || c == '#' || c == '.' || c == ' ' || (c >= '0' && c <= '9')) { return false }
+    }
+    true
+}
+
+/// `source` with `text` typed at `at`: as it is where that only adds the text, escaped where it
+/// would be read as markup, and freely at the end of a line, where trailing spaces and list or
+/// heading markers are being typed.
+fn tx_insert(source: str, at: u64, text: str) -> Option<(str, u64)> {
+    if type_at(source, at, text) is .Some(next) { return .Some((next, at + text.len())) }
+    let start = at
+    while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
+    let at_end = at == source.len() || source.byte(at) == '\n'
+    let raw: str = "${source[..at]}$text${source[at..]}"
+    let head: str = "${source[start..at]}"
+    if at_end && (tx_marker_only("$head$text") || text == " ") { return .Some((raw, at + text.len())) }
+    let escaped: str = "${source[..at]}\\$text${source[at..]}"
+    let before = shown(source)
+    if added_at(before.seen, shown(escaped).seen, text).is_some() { return .Some((escaped, at + text.len() + 1)) }
+    // a letter after a trailing space
+    if at_end && at > 0 && source.byte(at - 1) == ' ' { return .Some((raw, at + text.len())) }
+    if at_end && (at == 0 || source.byte(at - 1) == '\n' || head.ends_with(" ")) { return .Some((raw, at + text.len())) }
+    .None
+}
+
+/// `source` without what stands before `at`: a visible character, a trailing space, or the line
+/// break (and list marker) that starts its line.
+fn tx_back(source: str, at: u64) -> Option<(str, u64)> {
+    if at == 0 { return .None }
+    let start = at
+    while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
+    let mark = list_marker("${source[start..]}").0
+    if start > 0 && at <= start + mark.len() {
+        let cut = start
+        while cut > 0 && source.byte(cut - 1) == '\n' { cut -= 1 }
+        return .Some(("${source[..cut]}${source[at..]}", cut))
+    }
+    let at_end = at == source.len() || source.byte(at) == '\n'
+    if at_end && source.byte(at - 1) == ' ' { return .Some(("${source[..at - 1]}${source[at..]}", at - 1)) }
+    // the last word after a space: the parser would drop that space from the comparison
+    if at_end {
+        let from = at - 1
+        while from > 0 && (source.byte(from) & 0xc0u8) == 0x80u8 { from -= 1 }
+        let c = source.byte(from)
+        let plain = c >= 0x80u8 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if plain && from > 0 && source.byte(from - 1) == ' ' { return .Some(("${source[..from]}${source[at..]}", from)) }
+    }
+    // behind closing markup the character itself stands further back
+    let end = at
+    while end > start {
+        if delete_before(source, end) is .Some(next) {
+            let gone = source.len() - next.len()
+            return .Some((next, end - gone))
+        }
+        end -= 1
+    }
+    .None
+}
+
+/// Without the selected characters: the visible ones, one by one from the end.
+fn tx_cut(source: str, from: u64, to: u64) -> (str, u64) {
+    let out: str = source.clone()
+    let end = to
+    while end > from {
+        match delete_before(out, end) {
+            .Some(next) => {
+                // markers that went with the last character stood on both sides of it
+                let from = end - 1
+                while from > 0 && (out.byte(from) & 0xc0u8) == 0x80u8 { from -= 1 }
+                let gone = out.len() - next.len()
+                let width = end - from
+                let marks = if gone > width { (gone - width) / 2 } else { 0 }
+                end = from - std.num.min<u64>(marks, from)
+                out = next.clone()
+            }
+            .None => end -= 1,
+        }
+    }
+    let caret = std.num.min<u64>(from, out.len())
+    (move out, caret)
+}
+
+pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
+    let .Some(ed) = s.editing else { return }
+    if ed.kind != .Text { return }
+    let id: str = ed.id.clone()
+    let source = tx_source(ed.lines)
+    let (from, at) = tx_carets(s, id, source)
+    s.tx_id = id.clone()
+    let lo = std.num.min<u64>(from, at)
+    let hi = std.num.max<u64>(from, at)
+    let next: Option<(str, u64)> = .None
+    match op {
+        .Put { at, keep } => { s.tx_at = at; s.tx_from = if keep { from } else { at }; s.tx_drag = true }
+        .Drag(to) => { if s.tx_drag { s.tx_at = to; s.tx_from = from } }
+        .Release => s.tx_drag = false,
+        .All => { s.tx_from = 0; s.tx_at = source.len() }
+        .Typed(text) => {
+            let (base, here) = if hi > lo { tx_cut(source, lo, hi) } else { (source.clone(), at) }
+            next = tx_insert(base, here, text)
+        }
+        .Back => next = if hi > lo { .Some(tx_cut(source, lo, hi)) } else { tx_back(source, at) },
+        .Del => {
+            if hi > lo { next = .Some(tx_cut(source, lo, hi)) } else {
+                for (_, place) in caret_places(source) {
+                    if place <= at { continue }
+                    if tx_back(source, place) is .Some(cut) && cut.0.len() < source.len() { next = .Some((cut.0.clone(), at)); break }
+                }
+            }
+        }
+        .Enter => {
+            let (base, here) = if hi > lo { tx_cut(source, lo, hi) } else { (source.clone(), at) }
+            let start = here
+            while start > 0 && base.byte(start - 1) != '\n' { start -= 1 }
+            let end = here
+            while end < base.len() && base.byte(end) != '\n' { end += 1 }
+            let line: str = "${base[start..end]}"
+            let (mark, following) = list_marker(line)
+            if mark != "" && line == mark {
+                // an empty item ends the list
+                next = .Some(("${base[..start]}\n${base[end..]}", start + 1))
+            } else if mark != "" {
+                next = .Some(("${base[..here]}\n$following${base[here..]}", here + 1 + following.len()))
+            } else if line != "" {
+                next = .Some(("${base[..here]}\n\n${base[here..]}", here + 2))
+            }
+        }
+        .Undo => {
+            if s.tx_undo.len() > 0 {
+                let last = s.tx_undo[s.tx_undo.len() - 1].clone()
+                let _ = s.tx_undo.pop() catch { std.NotFound { .. } => ("", 0u64) }
+                tx_write(mut s, last.0, last.1)
+            }
+        }
+    }
+    if next is .Some(n) {
+        s.tx_undo.push((source.clone(), at))
+        tx_write(mut s, n.0, n.1)
+    }
+    tx_sync_selection(mut s)
+    refocus(mut cmds)
+}
+
+fn tx_write(mut s: State, source: str, caret: u64) {
+    let taken = std.mem.replace(mut s.editing, .None)
+    let .Some(ed) = move taken else { return }
+    let lines: Vec<str> = []
+    for l in source.split("\n") { lines.push(l.clone()) }
+    ed.lines = move lines
+    ed.line = 0
+    s.editing = .Some(move ed)
+    s.typed += 1
+    s.tx_at = caret
+    s.tx_from = caret
+}
+
+/// The selection as the format commands read it: within one line.
+fn tx_sync_selection(mut s: State) {
+    let .Some(ed) = s.editing else { return }
+    let lo = std.num.min<u64>(s.tx_from, s.tx_at)
+    let hi = std.num.max<u64>(s.tx_from, s.tx_at)
+    let start: u64 = 0
+    for i in 0..ed.lines.len() {
+        let end = start + ed.lines[i].len()
+        if lo >= start && hi <= end { s.text_sel = .Some((i, lo - start, hi - start)); return }
+        start = end + 1
+    }
+    s.text_sel = .None
+}
+
+/// A place the caret can be: its source offset and where it is drawn.
+pub struct Stop { at: u64, x: f64, base: f64, size: f64 }
+
+/// The stops of `source`, drawn as the sheet `runs`.
+fn tx_stops<Msg>(mut v: ui.View<Msg>, source: str, runs: Vec<quire.app.text_view.Run>) -> Vec<Stop> {
+    let seen: str = shown(source).seen.clone()
+    let xs: Map<u64, (f64, f64, f64)> = Map.new()
+    let cur: u64 = 0
+    for r in runs {
+        while cur < seen.len() && (seen.byte(cur) == ' ' || seen.byte(cur) == '\n') { cur += 1 }
+        // list numbers and bullets are not in the text
+        if r.text == "" || !seen[cur..].starts_with(r.text) { continue }
+        let size = r.look.size
+        let font = ui.Font.sized(size.to_f32(), ui.FACE_REGULAR)
+        let whole = v.measure_text(r.text, font).to_f64()
+        for j in 0..(r.text.len() + 1) {
+            if j < r.text.len() && (r.text.byte(j) & 0xc0u8) == 0x80u8 { continue }
+            let part = if whole > 0.0 { v.measure_text(r.text[..j], font).to_f64() / whole } else { 0.0 }
+            xs.insert(cur + j, (r.x + r.w * part, r.base, size))
+        }
+        cur += r.text.len()
+    }
+    let out: Vec<Stop> = []
+    let last: u64 = 0xffffffff
+    let spot: (f64, f64, f64) = (0.0, 14.0, 13.5)
+    for (k, at) in caret_places(source) {
+        if k == last { continue }
+        last = k
+        spot = xs.get(k) ?? (spot.0 + spot.2 * 0.25, spot.1, spot.2)
+        out.push(Stop { at, x: spot.0, base: spot.1, size: spot.2 })
+    }
+    out
+}
+
+/// Where `at` is drawn: its stop, or past the last one before it for what is not yet text
+/// (trailing spaces, an empty line or item).
+fn tx_spot(stops: Vec<Stop>, source: str, at: u64) -> Stop {
+    let best = Stop { at: 0, x: 0.0, base: 14.0, size: 13.5 }
+    for t in stops { if t.at <= at { best = t } }
+    let spot = best
+    spot.at = at
+    for i in best.at..std.num.min<u64>(at, source.len()) {
+        if source.byte(i) == '\n' { spot.base += spot.size * 0.8; spot.x = 0.0 } else if source.byte(i) == ' ' { spot.x += spot.size * 0.25 }
+    }
+    spot
+}
+
+fn tx_nearest(stops: Vec<Stop>, x: f64, y: f64) -> u64 {
+    let best: u64 = 0
+    let far = 1.0e12
+    for t in stops {
+        let dy = std.f64.abs(t.base - t.size * 0.35 - y)
+        let d = dy * 1000.0 + std.f64.abs(t.x - x)
+        if d < far { far = d; best = t.at }
+    }
+    best
+}
+
+/// The stop on the line above or below, the start or end of this one, or the next one along.
+fn tx_step(stops: Vec<Stop>, here: Stop, key: ui.KeyIn) -> u64 {
+    if key == .Left {
+        let best = here.at
+        for t in stops { if t.at < here.at && (std.f64.abs(t.x - here.x) > 0.5 || std.f64.abs(t.base - here.base) > 0.5) { best = t.at } }
+        return best
+    }
+    if key == .Right {
+        for t in stops { if t.at > here.at { return t.at } }
+        return here.at
+    }
+    if key == .Home || key == .End {
+        let best = here
+        for t in stops {
+            if std.f64.abs(t.base - here.base) > 1.0 { continue }
+            if (key == .Home && t.x < best.x) || (key == .End && t.x > best.x) { best = t }
+        }
+        return best.at
+    }
+    let up = key == .Up
+    let line = here.base
+    let found = false
+    for t in stops {
+        let beyond = if up { t.base < here.base - 1.0 } else { t.base > here.base + 1.0 }
+        if beyond && (!found || (if up { t.base > line } else { t.base < line })) { line = t.base; found = true }
+    }
+    if !found { return here.at }
+    let best = here.at
+    let far = 1.0e12
+    for t in stops {
+        if std.f64.abs(t.base - line) <= 1.0 && std.f64.abs(t.x - here.x) < far { far = std.f64.abs(t.x - here.x); best = t.at }
+    }
+    best
+}
+
+fn tx_box<Msg>(mut v: ui.View<Msg>, key: u64, x: f64, y: f64, w: f64, h: f64, color: ui.Color) {
+    let fill = v.style(ui.Style { bg: .Some(color) })
+    let hold = v.open_col_ix(key, ui.Box { pad: ui.Insets { left: std.f32.max(x.to_f32(), 0.0), top: std.f32.max(y.to_f32(), 0.0), right: 0.0, bottom: 0.0, specified: true } })
+    v.col("b", ui.Box { w: .Fixed(w.to_f32()), h: .Fixed(h.to_f32()), style: fill }) { mut v => v.decorative() }
+    v.end(move hold)
+}
+
+/// The text being edited, drawn with its caret and selection. It takes the keyboard and pointer.
+pub fn text_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
+    let .Some(ed) = s.editing else { return }
+    let source = tx_source(ed.lines)
+    let shown_as = s.text.clone()
+    for i in 0..shown_as.sources.len() {
+        if shown_as.sources[i].id == ed.id { shown_as.sources[i].text = source.clone() }
+    }
+    let sheet = quire.app.text_view.layout(shown_as, ed.id, item.w)
+    let z = s.zoom
+    let stops = tx_stops(mut v, source, sheet.runs)
+    let (from, at) = tx_carets(s, ed.id, source)
+    let caret = tx_spot(stops, source, at)
+    let other = tx_spot(stops, source, from)
+    let height = std.f64.max(sheet.height, caret.base + 8.0)
+    let size = ui.Size { w: (item.w * z).to_f32(), h: (height * z).to_f32() }
+    v.stack("l0", ui.Box.fixed(size.w, size.h + (6.0 * z).to_f32())) { mut v =>
+        v.decorative()
+        let lo = std.num.min<u64>(from, at)
+        let hi = std.num.max<u64>(from, at)
+        let k: u64 = 0
+        for i in 0..stops.len() {
+            if i + 1 < stops.len() && stops[i].at >= lo && stops[i + 1].at <= hi && std.f64.abs(stops[i].base - stops[i + 1].base) < 1.0 {
+                tx_box(mut v, k, stops[i].x * z, (stops[i].base - stops[i].size) * z, (stops[i + 1].x - stops[i].x) * z, stops[i].size * 1.3 * z, rgba(0x2f6fdf, 0.25))
+                k += 1
+            }
+        }
+        quire.app.text_view.paint(mut v, "text", sheet, item.w, z)
+        tx_box(mut v, 100000, caret.x * z, (caret.base - caret.size) * z, 1.5, caret.size * 1.3 * z, accent())
+    }
+    let dragging = s.tx_drag
+    // the result picker over the text has the keys while it is open
+    let busy = s.math.picker.is_some()
+    let anchor = other.at
+    v.on_input { move ev =>
+        match ev.kind {
+            .Key { key, repeat: _ } => {
+                if busy { return ui.Reply.Pass }
+                let cmd = ev.mods.cmd || ev.mods.ctrl
+                let letter: u32 = match key { .Char { ch } => ch, _ => 0u32 }
+                if key == .Left || key == .Right || key == .Up || key == .Down || key == .Home || key == .End {
+                    let here = tx_spot(stops, source, at)
+                    ui.Reply.Send(Msg.TextEdit(.Put { at: tx_step(stops, here, key), keep: ev.mods.shift }))
+                } else if key == .Backspace { ui.Reply.Send(Msg.TextEdit(.Back)) }
+                else if key == .Space && !cmd { ui.Reply.Send(Msg.TextEdit(.Typed(" "))) }
+                else if key == .Delete { ui.Reply.Send(Msg.TextEdit(.Del)) }
+                else if key == .Enter { ui.Reply.Send(Msg.TextEdit(.Enter)) }
+                else if cmd && letter == 'z' { ui.Reply.Send(Msg.TextEdit(.Undo)) }
+                else if cmd && letter == 'a' { ui.Reply.Send(Msg.TextEdit(.All)) }
+                else { ui.Reply.Pass }
+            }
+            .Text { text } => ui.Reply.Send(Msg.TextEdit(.Typed(text.clone())))
+            .Down { button: _, clicks: _ } => ui.Reply.Send(Msg.TextEdit(.Put { at: tx_nearest(stops, ev.x.to_f64() / z, ev.y.to_f64() / z), keep: ev.mods.shift }))
+            .Move => if dragging { ui.Reply.Send(Msg.TextEdit(.Drag(tx_nearest(stops, ev.x.to_f64() / z, ev.y.to_f64() / z)))) } else { ui.Reply.Pass }
+            .Up { button: _ } => ui.Reply.Send(Msg.TextEdit(.Release))
+            _ => ui.Reply.Pass
+        }
+    }
+}

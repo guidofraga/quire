@@ -83,6 +83,7 @@ namespace quire.app
     /// The rubber band over the sheets.
     Band { x0: f64, y0: f64, x1: f64, y1: f64, done: bool }
     Math(MathMsg)
+    TextEdit(TextOp)
 }
 
 pub const DEBOUNCE_MS: i64 = 150
@@ -609,6 +610,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.menu = "context-menu"
         }
         .Math(m) => math_update(mut s, m.clone(), mut cmds)
+        .TextEdit(op) => tx_update(mut s, op, mut cmds)
         .Refocus => cmds.focus(if s.act.ask != "" { ask_field_id() } else if s.saving_as { path_field_id(s) } else { editor_id(s) ?? region_id(s) })
         .Quit => {
             s.commit()
