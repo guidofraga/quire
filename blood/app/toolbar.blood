@@ -19,14 +19,14 @@ pub fn toolbar(s: State, mut v: ui.View<Msg>, p: Palette) {
                 text_in(mut v, "title", s.title(), 13.0, 2, p.ink)
             }
             v.row("tools", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-                tool(mut v, "math", "math", "Math", false, p, .Insert(.Math))
-                tool(mut v, "text", "text", "Text", false, p, .Insert(.Text))
-                tool(mut v, "insert", "plus", "Insert", true, p, .Menu("insert-menu"))
+                tool(mut v, "math", "math", quire.i18n.t(s.dlg.lang, "toolbar.math"), false, p, .Insert(.Math))
+                tool(mut v, "text", "text", quire.i18n.t(s.dlg.lang, "toolbar.text"), false, p, .Insert(.Text))
+                tool(mut v, "insert", "plus", quire.i18n.t(s.dlg.lang, "toolbar.insert"), true, p, .Menu("insert-menu"))
             }
             v.row("status", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
                 if s.errors > 0 { errors_pill(s, mut v, p) }
                 if s.checks > 0 { checks_pill(s, mut v, p) }
-                share_button(mut v, p)
+                share_button(s, mut v)
                 icon_button(mut v, "inspector", "inspector", p, p.ink, s.inspector, .ToggleInspector)
                 zoom_button(s, mut v, p)
                 icon_button(mut v, "help", "help", p, p.ink, false, .Menu("help"))
@@ -81,10 +81,10 @@ fn checks_pill(s: State, mut v: ui.View<Msg>, p: Palette) {
     v.on_click(.Menu("checks"))
 }
 
-fn share_button(mut v: ui.View<Msg>, p: Palette) {
+fn share_button(s: State, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { bg: .Some(accent()), radius: 6.0 })
     v.row("share", ui.Box { w: .Fixed(56.05), h: .Fixed(26.0), style, align: .Center, justify: .Center }) { mut v =>
-        text_in(mut v, "label", "Share", 13.0, 2, paper())
+        text_in(mut v, "label", quire.i18n.t(s.dlg.lang, "toolbar.share"), 13.0, 2, paper())
     }
     v.on_click(.Menu("share"))
 }
