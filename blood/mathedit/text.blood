@@ -1,0 +1,57 @@
+/// Characters, as the lexer classes them. A glyph is a `str` of one character.
+namespace quire.mathedit
+
+/// The only character of `s`, or 0.
+pub fn one_char(s: str) -> u32 {
+    let n: u64 = 0
+    let c0: u32 = 0
+    for c in s.chars() {
+        n += 1
+        c0 = c
+    }
+    if n == 1 { c0 } else { 0 }
+}
+
+pub fn char_str(c: u32) -> str {
+    let out: str = ""
+    std.text.push_scalar(mut out, c)
+    out
+}
+
+pub fn chars_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in s.chars() { out.push(char_str(c)) }
+    out
+}
+
+pub fn is_digit_s(s: str) -> bool {
+    let c = one_char(s)
+    c >= '0' && c <= '9'
+}
+
+/// A letter, `_`, `∞`, `…` or `°`.
+pub fn is_name_start(s: str) -> bool {
+    let c = one_char(s)
+    c != 0 && (std.text.is_alphabetic(c) || c == '_' || c == 8734 || c == 8230 || c == 176)
+}
+
+/// Letters, digits, `_` and primes.
+pub fn is_name_cont(s: str) -> bool {
+    let c = one_char(s)
+    c != 0 && (std.text.is_alphanumeric(c) || c == '_' || c == 8242 || c == 8243 || c == 8244)
+}
+
+/// What a quoted unit's name is made of.
+pub fn is_unit_char_s(s: str) -> bool {
+    let c = one_char(s)
+    c != 0 && (std.text.is_alphanumeric(c) || c == '_' || c == 176 || c == '%' || c == 8240 || c == 164)
+}
+
+pub fn is_keyword(s: str) -> bool { s == "and" || s == "or" || s == "not" }
+
+/// Operator glyphs, in their canonical spelling.
+pub fn is_op_text(s: str) -> bool {
+    s == "+" || s == "-" || s == "*" || s == "%" || s == "±" || s == "!" || s == "," || s == ";"
+        || s == "<" || s == ">" || s == "≤" || s == "≥" || s == "≠" || s == "==" || s == ":="
+        || s == "≡" || s == ".." || is_keyword(s)
+}
