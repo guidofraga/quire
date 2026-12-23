@@ -70,3 +70,29 @@ test "Inkscape's flowed text does not paint its region" {
     let (_, _, _, a) = pixel(map, 4, 4)
     assert a == 0
 }
+
+test "text is drawn, with its anchor" {
+    let map = drawn("<svg width='100' height='40'><g font-size='30'><text x='50' y='30' text-anchor='middle' fill='red'>H<tspan font-weight='bold'>&amp;</tspan></text></g></svg>") ?? Bitmap { w: 0, h: 0, rgba: [] }
+    let left: u64 = 0
+    let right: u64 = 0
+    for y in 0..map.h {
+        for x in 0..map.w {
+            let (_, _, _, a) = pixel(map, x, y)
+            if a > 128 { if x < 100 { left += 1 } else { right += 1 } }
+        }
+    }
+    assert left > 30 && right > 30
+}
+
+test "what is not drawn is named" {
+    let d = std.bytes.of_str("<svg><image href='x'/><rect style='filter:url(#f)'/></svg>")
+    let left = svg_left_out(d.view_of())
+    assert left.len() == 2
+}
+
+test "accented and truncated markup around text does not stop the program" {
+    let _ = drawn("<svg width='10' height='10'><text>a</text><!-- é é é é é é --><title>ção ção</title><a é='ç'/><text x='é' y='1em' font-size='é'>é</text></svg>")
+    let _ = drawn("<svg width='10' height='10'><text>é</text><é")
+    let _ = drawn("<svg width='10' height='10'><text>&#xZZ; é <tspan")
+    let _ = drawn("<text><!--é")
+}

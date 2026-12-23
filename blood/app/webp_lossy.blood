@@ -579,7 +579,7 @@ pub fn decode_vp8(d: [u8]) -> Option<Bitmap> {
         }
         if c.past > 8 || coders[part].past > 8 { return .None }
     }
-    if strength > 0 || segmented {
+    if strength > 0 {
         for my in 0..down {
             for mx in 0..across {
                 let n = my * across + mx

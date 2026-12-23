@@ -31,8 +31,8 @@ pub enum PickMsg {
     Toggle(str)
     Range(str)
     Press { rel: str, x: f32, y: f32 }
-    Drag { rel: str, x: f32, y: f32, win_x: f32, win_y: f32 }
-    Release { rel: str, x: f32, y: f32 }
+    Drag { rel: str, x: f32, y: f32, win_x: f32, win_y: f32, height: f32 }
+    Release { rel: str, x: f32, y: f32, win_x: f32, win_y: f32 }
     Cancel
     Escape
     MoveTo(str)
@@ -173,18 +173,14 @@ fn move_picked(mut s: State, rels: Vec<str>, to: str, at: Option<u64>) needs { s
     if !saved_note(mut s) { return }
     let open = shown_open(s)
     let root = s.panel.book.clone()
-    // one item alone can be put back, as a move from the menu
-    let back: Vec<MoveUndo> = []
-    if rels.len() == 1 {
-        let dir = quire.service.notebook.parent_rel(rels[0])
-        let index: u64 = 0
-        for r in s.panel.notes {
-            if r.rel == rels[0] { break }
-            if quire.service.notebook.parent_rel(r.rel) == dir { index += 1 }
-        }
-        let name = quire.service.notebook.file_name(rels[0])
-        back.push(MoveUndo { now: quire.service.notebook.join_rel(to, name), dir: dir.clone(), index, what: row_name(s, rels[0]) })
+    // where each one is now, to put it back
+    let dirs: Vec<str> = []
+    let places: Vec<u64> = []
+    for r in rels {
+        dirs.push(quire.service.notebook.parent_rel(r))
+        places.push(place_in(s, r))
     }
+    let what: str = if rels.len() == 1 { row_name(s, rels[0]) } else { quire.i18n.plural(s.panel.lang, "notebook.items", rels.len().to_i64(), Vec.new()) }
     let place: str = if to == "" { s.panel.book_name.clone() } else { row_name(s, to) }
     let done = try quire.service.notebook.move_items(root, rels.clone(), to, at)
     match done {
@@ -200,12 +196,12 @@ fn move_picked(mut s: State, rels: Vec<str>, to: str, at: Option<u64>) needs { s
             }
             end_pick(mut s)
             follow(mut s, was, now)
-            s.panel.tm.said = ""
-            if back.len() == 1 {
-                let what = back[0].what.clone()
-                s.panel.tm.undo.push(back[0].clone())
-                s.panel.tm.said = say(mut s, "notebook.moved", what, place)
+            let items: Vec<Moved> = []
+            for i in 0..rels.len() {
+                if i < moved.len() { items.push(Moved { now: moved[i].clone(), dir: dirs[i].clone(), index: places[i] }) }
             }
+            offer_undo(mut s, items, what.clone())
+            s.panel.tm.said = say(mut s, "notebook.moved", what, place)
         }
         .Err(e) => s.message = quire.i18n.tv(s.panel.lang, "notebook.couldNot.moveMany", [quire.i18n.Arg.of_str("error", e.message)])
     }
@@ -260,7 +256,7 @@ fn section_with_picked(mut s: State) needs { std.sys.Fs } {
 }
 
 /// Where the pointer is, from the row the press was on: `y` and `x` are relative to it.
-fn drag_over(mut s: State, x: f32, y: f32) {
+fn drag_over(mut s: State, x: f32, y: f32, on_list: bool) {
     let rows = shown_rows(s)
     let start: u64 = rows.len()
     for i in 0..rows.len() {
@@ -272,10 +268,10 @@ fn drag_over(mut s: State, x: f32, y: f32) {
     let at = start.to_u32().to_f32() + row
     let count = rows.len().to_u32().to_f32()
     let fy = y / 28.0 - row
-    if start < rows.len() && x >= -6.0 && x <= 241.0 && at >= 0.0 {
+    if on_list && start < rows.len() && x >= -6.0 && x <= 241.0 && at >= 0.0 {
         if at >= count {
-            // the empty list under the last row
-            if at < count + 3.0 { place = DropAt.After }
+            // no further than half a row under the last one
+            if at + fy < count + 0.5 { place = DropAt.After }
         } else {
             let i = at.to_u64()
             let rel = rows[i].rel.clone()
@@ -339,7 +335,7 @@ fn pick_update(mut s: State, m: PickMsg) needs { std.sys.Fs, std.sys.Env, std.sy
             s.panel.pick.menu = ""
             s.panel.pick.asking = false
         }
-        .Drag { rel, x, y, win_x, win_y } => {
+        .Drag { rel, x, y, win_x, win_y, height } => {
             if s.panel.pick.press != rel || s.panel.query.trim() != "" { return }
             if s.panel.pick.moving.len() == 0 {
                 if std.f32.abs(x - s.panel.pick.press_x) + std.f32.abs(y - s.panel.pick.press_y) <= 4.0 { return }
@@ -353,9 +349,11 @@ fn pick_update(mut s: State, m: PickMsg) needs { std.sys.Fs, std.sys.Env, std.sy
             }
             s.panel.pick.ghost_x = win_x
             s.panel.pick.ghost_y = win_y
-            drag_over(mut s, x, y)
+            // the list ends above the foot, and above the offer to undo when it shows
+            let foot: f32 = if s.panel.tm.said == "" { 41.0 } else { 81.0 }
+            drag_over(mut s, x, y, win_y >= 104.0 && win_y < height - foot)
         }
-        .Release { rel, x, y } => {
+        .Release { rel, x, y, win_x, win_y } => {
             if s.panel.pick.press != rel { return }
             let rels = s.panel.pick.moving.clone()
             let onto = s.panel.pick.onto.clone()
@@ -373,7 +371,10 @@ fn pick_update(mut s: State, m: PickMsg) needs { std.sys.Fs, std.sys.Env, std.sy
             s.panel.pick.from = rel.clone()
             let section = s.panel.notes.any({ n => n.rel == rel && n.section })
             if section { toggle_section(mut s, rel) }
-            else if current_note(s, rel) { s.panel.note_menu = if s.panel.note_menu == rel { "" } else { rel.clone() } }
+            else if current_note(s, rel) {
+                // its "⋯", at the end of the row, opens the menu under itself
+                if x >= 200.0 { open_menu(mut s, rel, win_x, win_y + 10.0) }
+            }
             else { open_note(mut s, rel) }
         }
         .Cancel => end_drag(mut s)
@@ -395,6 +396,7 @@ fn pick_update(mut s: State, m: PickMsg) needs { std.sys.Fs, std.sys.Env, std.sy
 /// The pointer and keys of one row of the tree.
 fn row_input(s: State, mut v: ui.View<Msg>, rel: str) {
     let row: str = rel.clone()
+    let height = v.height()
     v.on_input({ move e =>
         match e.kind {
             .Down { button, .. } => {
@@ -403,8 +405,8 @@ fn row_input(s: State, mut v: ui.View<Msg>, rel: str) {
                 else if e.mods.ctrl || e.mods.cmd { ui.Reply.Send(Msg.Panel(.Pick(.Toggle(row.clone())))) }
                 else { ui.Reply.Send(Msg.Panel(.Pick(.Press { rel: row.clone(), x: e.x, y: e.y }))) }
             }
-            .Move => ui.Reply.Send(Msg.Panel(.Pick(.Drag { rel: row.clone(), x: e.x, y: e.y, win_x: e.rect.x + e.x, win_y: e.rect.y + e.y })))
-            .Up { .. } => ui.Reply.Send(Msg.Panel(.Pick(.Release { rel: row.clone(), x: e.x, y: e.y })))
+            .Move => ui.Reply.Send(Msg.Panel(.Pick(.Drag { rel: row.clone(), x: e.x, y: e.y, win_x: e.rect.x + e.x, win_y: e.rect.y + e.y, height })))
+            .Up { .. } => ui.Reply.Send(Msg.Panel(.Pick(.Release { rel: row.clone(), x: e.x, y: e.y, win_x: e.rect.x + e.x, win_y: e.rect.y + e.y })))
             .Cancel => ui.Reply.Send(Msg.Panel(.Pick(.Cancel)))
             .Key { key, .. } => {
                 if key == ui.KeyIn.Escape { ui.Reply.Send(Msg.Panel(.Pick(.Escape))) }

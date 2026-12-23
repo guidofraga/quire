@@ -2,17 +2,25 @@
 /// Trash (SidebarDialogs.tsx), and putting the last move back (undoMoves in notebook.ts).
 namespace quire.app
 
-/// How to put a move back: where the item is now, where it came from and its place there.
-pub struct MoveUndo {
+/// Where one moved item is now, where it came from and its place there.
+pub struct Moved {
     now: str
     dir: str
     index: u64
+}
+
+/// How to put one move back, of one item or of several together (notebook.ts `undoMoves`).
+pub struct MoveUndo {
+    items: Vec<Moved>
     what: str
 }
 
 pub struct TreeState {
     /// The row whose menu is open (`""`: none).
     menu: str = ""
+    /// Where the "⋯" that opened it was (0: a right click, which has its own point).
+    at_x: f32 = 0.0
+    at_y: f32 = 0.0
     /// The item Move to… is choosing a section for.
     moving: str = ""
     query: str = ""
@@ -70,9 +78,13 @@ fn say(mut s: State, key: str, what: str, place: str) -> str {
 fn follow_undos(mut s: State, from: str, to: str) {
     let all: Vec<MoveUndo> = []
     for u in s.panel.tm.undo {
-        let now: str = if under(u.now, from) { "$to${u.now[from.len()..]}" } else { u.now.clone() }
-        let dir: str = if under(u.dir, from) { "$to${u.dir[from.len()..]}" } else { u.dir.clone() }
-        all.push(MoveUndo { now, dir, index: u.index, what: u.what.clone() })
+        let items: Vec<Moved> = []
+        for it in u.items {
+            let now: str = if under(it.now, from) { "$to${it.now[from.len()..]}" } else { it.now.clone() }
+            let dir: str = if under(it.dir, from) { "$to${it.dir[from.len()..]}" } else { it.dir.clone() }
+            items.push(Moved { now, dir, index: it.index })
+        }
+        all.push(MoveUndo { items, what: u.what.clone() })
     }
     s.panel.tm.undo = move all
 }
@@ -117,10 +129,33 @@ pub fn move_tree(mut s: State, rel: str, to: str) needs { std.sys.Fs } {
     let place: str = if to == "" { s.panel.book_name.clone() } else { row_name(s, to) }
     let name = quire.service.notebook.file_name(rel)
     if !move_to(mut s, rel, to, .None) { return }
-    s.panel.tm.undo.push(MoveUndo { now: quire.service.notebook.join_rel(to, name), dir, index, what: what.clone() })
+    offer_undo(mut s, [Moved { now: quire.service.notebook.join_rel(to, name), dir, index }], what.clone())
     s.panel.tm.said = say(mut s, "notebook.moved", what, place)
 }
 
+/// Where `rel` is among what its section holds.
+fn place_in(s: State, rel: str) -> u64 {
+    let dir = parent_of(rel)
+    let at: u64 = 0
+    for r in s.panel.notes {
+        if r.rel == rel { break }
+        if parent_of(r.rel) == dir { at += 1 }
+    }
+    at
+}
+
+/// Keeps a move to be put back, the last twenty of them.
+fn offer_undo(mut s: State, items: Vec<Moved>, what: str) {
+    let all: Vec<MoveUndo> = []
+    let n = s.panel.tm.undo.len()
+    for i in 0..n {
+        if i + 20 > n { all.push(s.panel.tm.undo[i].clone()) }
+    }
+    all.push(MoveUndo { items: items.clone(), what: what.clone() })
+    s.panel.tm.undo = move all
+}
+
+/// Puts the last move back, the lowest place first, so every place is right as it is filled.
 fn undo_move(mut s: State) needs { std.sys.Fs } {
     s.panel.tm.said = ""
     let n = s.panel.tm.undo.len()
@@ -128,16 +163,30 @@ fn undo_move(mut s: State) needs { std.sys.Fs } {
         s.message = tr(s, "sidebar.nothingToUndo")
         return
     }
-    let last = s.panel.tm.undo[n - 1].clone()
-    // one that can't go back stays offered
-    if !move_to(mut s, last.now, last.dir, .Some(last.index)) { return }
-    let rest: Vec<MoveUndo> = []
-    for i in 0..n - 1 {
-        let u = s.panel.tm.undo[i].clone()
-        rest.push(move u)
+    let what = s.panel.tm.undo[n - 1].what.clone()
+    loop {
+        let left = s.panel.tm.undo[n - 1].items.len()
+        if left == 0 { break }
+        let low: u64 = 0
+        for i in 1..left {
+            if s.panel.tm.undo[n - 1].items[i].index < s.panel.tm.undo[n - 1].items[low].index { low = i }
+        }
+        let item = s.panel.tm.undo[n - 1].items[low].clone()
+        // what can't go back stays offered
+        if !move_to(mut s, item.now, item.dir, .Some(item.index)) { return }
+        let rest: Vec<Moved> = []
+        for i in 0..left {
+            if i != low { rest.push(s.panel.tm.undo[n - 1].items[i].clone()) }
+        }
+        let all: Vec<MoveUndo> = []
+        for i in 0..n - 1 { all.push(s.panel.tm.undo[i].clone()) }
+        all.push(MoveUndo { items: rest, what: what.clone() })
+        s.panel.tm.undo = move all
     }
-    s.panel.tm.undo = move rest
-    s.message = say(mut s, "notebook.undidMove", last.what, "")
+    let all: Vec<MoveUndo> = []
+    for i in 0..n - 1 { all.push(s.panel.tm.undo[i].clone()) }
+    s.panel.tm.undo = move all
+    s.message = say(mut s, "notebook.undidMove", what, "")
 }
 
 fn duplicate_note(mut s: State, rel: str) needs { std.sys.Fs } {
@@ -212,6 +261,14 @@ fn trash_item(mut s: State, rel: str) needs { std.sys.Fs, std.sys.Env, std.sys.C
 
 fn move_query_id() -> ui.Id { ui.key("app").child("treedlg").child("place").child("card").child("q") }
 
+fn open_menu(mut s: State, rel: str, x: f32, y: f32) {
+    s.commit()
+    s.panel.note_menu = ""
+    s.panel.tm.menu = rel.clone()
+    s.panel.tm.at_x = x
+    s.panel.tm.at_y = y
+}
+
 pub fn tree_update(mut s: State, move msg: TreeMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     // the right click also asked for a page menu, which is not one here
     if s.menu == "context-menu" { s.menu = "" }
@@ -225,6 +282,8 @@ pub fn tree_update(mut s: State, move msg: TreeMsg, mut cmds: ui.Cmds<Msg>) need
                 s.panel.pick.asking = false
             } else {
                 end_pick(mut s)
+                s.panel.note_menu = ""
+                s.panel.tm.at_x = 0.0
                 s.panel.tm.menu = rel.clone()
             }
         }
@@ -234,10 +293,7 @@ pub fn tree_update(mut s: State, move msg: TreeMsg, mut cmds: ui.Cmds<Msg>) need
             s.panel.focus = ""
         }
         .Open(rel) => open_note(mut s, rel)
-        .Rename(rel) => {
-            open_note(mut s, rel)
-            s.panel.note_menu = rel.clone()
-        }
+        .Rename(rel) => s.panel.note_menu = rel.clone()
         .Duplicate(rel) => duplicate_note(mut s, rel)
         .Colour { rel, color } => colour_item(mut s, rel, color)
         .NewNote(dir) => new_under(mut s, dir, false)
@@ -352,8 +408,8 @@ fn menu_card(s: State, mut v: ui.View<Msg>, rel: str) {
     let k = control_ink(s.dark)
     let section = if row_of(s, rel) is .Some(i) { s.panel.notes[i].section } else { false }
     let w: f32 = 220.0
-    let at = v.context_point()
-    let h: f32 = if section { 213.0 } else { 159.0 }
+    let at = if s.panel.tm.at_x > 0.0 { (s.panel.tm.at_x, s.panel.tm.at_y) } else { v.context_point() }
+    let h: f32 = if section { 241.0 } else { 159.0 }
     let x = std.f32.max(4.0, std.f32.min(at.0, v.width() - w - 4.0))
     let y = std.f32.max(4.0, std.f32.min(at.1, v.height() - h - 4.0))
     let card = v.style(ui.Style { bg: .Some(k.field), border: .Some(side_ink(s.dark).border), border_w: 1.0, radius: 8.0 })
@@ -363,6 +419,7 @@ fn menu_card(s: State, mut v: ui.View<Msg>, rel: str) {
                 entry(s, mut v, "note", tr(s, "sidebar.newNoteInSection"), k.ink, .NewNote(rel.clone()))
                 entry(s, mut v, "inner", tr(s, "sidebar.newSectionInside"), k.ink, .NewSection(rel.clone()))
                 rule(s, mut v, "r1")
+                entry(s, mut v, "rename", tr(s, "sidebar.rename"), k.ink, .Rename(rel.clone()))
                 entry(s, mut v, "move", tr(s, "sidebar.moveTo"), k.ink, .AskMove(rel.clone()))
                 rule(s, mut v, "r2")
                 colour_choices(s, mut v, rel)

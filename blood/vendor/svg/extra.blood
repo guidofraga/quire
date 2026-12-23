@@ -212,7 +212,11 @@ priv fn dash_path(data: [u8], list: Span, offset: f64, scale: f64, src: PathBuf,
 
 /// Fills `path` with a radial gradient: coverage first, then the colour of each covered pixel.
 priv fn paint_radial(mut canvas: Canvas, path: PathBuf, tf: Transform, rule: FillRule, grad: LinearGradient, opacity: f64, mut sc: RasterScratch, mut used: u64) {
-    if grad.stops.len() == 0 || used >= MAX_MASKED_PIXELS { return }
+    if grad.stops.len() == 0 { return }
+    if used >= MAX_MASKED_PIXELS {
+        used = std.u64.MAX
+        return
+    }
     used += canvas.width * canvas.height
     let unit = tf
     if grad.units is .ObjectBoundingBox {
@@ -298,7 +302,10 @@ priv fn draw_clipped(
     data: [u8], events: [XmlEvent], event_attrs: [XmlAttr], at: u64, clip: u64, vp: Viewport,
     parent: RenderState, user: Transform, use_depth: u64, mut canvas: Canvas, mut ctx: Context,
 ) -> bool {
-    if ctx.masked >= MAX_MASKED_PIXELS || use_depth >= MAX_USE_DEPTH { return false }
+    if ctx.masked >= MAX_MASKED_PIXELS || use_depth >= MAX_USE_DEPTH {
+        ctx.cut = true
+        return false
+    }
     ctx.masked += canvas.width * canvas.height
     let blank = try { canvas_try_new(canvas.width, canvas.height)? } catch {
         Error.CanvasTooLarge { width: _, height: _ } => return false

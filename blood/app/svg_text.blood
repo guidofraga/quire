@@ -1,0 +1,364 @@
+/// `<text>` in an SVG: rewritten, before drawing, into paths of Quire Sans glyph outlines.
+namespace quire.app
+
+const SVG_TEXT_MAX: u64 = 20_000
+
+priv struct TextFace { font: quire.pdf.Font, glyf: u64, loca: u64, long: bool }
+
+priv struct TextStyle { size: f64 = 16.0, anchor: u8 = 0, bold: bool = false }
+
+/// One run of glyphs: the attributes its path takes and its outline, before anchoring.
+priv struct TextRun { attrs: str, d: str }
+
+priv struct Pen { x: f64 = 0.0, y: f64 = 0.0, from: f64 = 0.0, anchor: u8 = 0, used: u64 = 0, chunk: Vec<TextRun> = [], out: str = "" }
+
+priv fn text_face(i: u64) -> Option<TextFace> {
+    let (name, packed) = quire.pdf.bundled_face_packed(i)
+    try {
+        let font = quire.pdf.Font.load(name, quire.pdf.unpack_face(packed.clone())?)?
+        let d = font.data.view_of()
+        let head = quire.pdf.table_at(d, "head") ?? 0
+        let glyf = quire.pdf.table_at(d, "glyf") ?? 0
+        let loca = quire.pdf.table_at(d, "loca") ?? 0
+        if head == 0 || glyf == 0 || loca == 0 { return .None }
+        let long = u16_at(d, head + 50) != 0
+        .Some(TextFace { font: move font, glyf, loca, long })
+    } catch {
+        quire.pdf.FontError { message: _ } => .None,
+    }
+}
+
+priv fn u16_at(d: [u8], at: u64) -> u64 { if at + 2 > d.len() { 0 } else { d[at].to_u64() * 256 + d[at + 1].to_u64() } }
+priv fn i16_at(d: [u8], at: u64) -> f64 {
+    let v = u16_at(d, at)
+    if v >= 32768 { v.to_f64() - 65536.0 } else { v.to_f64() }
+}
+priv fn u8_at(d: [u8], at: u64) -> u64 { if at < d.len() { d[at].to_u64() } else { 0 } }
+
+priv fn path_cmd(mut out: str, cmd: str, x: f64, y: f64) {
+    out.push("$cmd${std.f64.round(x * 100.0) / 100.0} ${std.f64.round(y * 100.0) / 100.0}")
+}
+
+/// Appends glyph `g` to `out`; `m` maps font units to the drawing.
+priv fn glyph_outline(face: TextFace, g: u64, m: [f64; 6], depth: u64, mut out: str) {
+    let d = face.font.data.view_of()
+    let (a, b) = if face.long {
+        (u16_at(d, face.loca + g * 4) * 65536 + u16_at(d, face.loca + g * 4 + 2), u16_at(d, face.loca + g * 4 + 4) * 65536 + u16_at(d, face.loca + g * 4 + 6))
+    } else {
+        (u16_at(d, face.loca + g * 2) * 2, u16_at(d, face.loca + g * 2 + 2) * 2)
+    }
+    if b <= a || depth > 4 { return }
+    let at = face.glyf + a
+    let contours = i16_at(d, at)
+    if contours < 0.0 {
+        let p = at + 10
+        for _ in 0..16 {
+            let flags = u16_at(d, p)
+            let child = u16_at(d, p + 2)
+            p += 4
+            let dx = 0.0
+            let dy = 0.0
+            if flags & 1 != 0 {
+                if flags & 2 != 0 { dx = i16_at(d, p); dy = i16_at(d, p + 2) }
+                p += 4
+            } else {
+                if flags & 2 != 0 {
+                    let x = u8_at(d, p).to_f64()
+                    let y = u8_at(d, p + 1).to_f64()
+                    dx = if x >= 128.0 { x - 256.0 } else { x }
+                    dy = if y >= 128.0 { y - 256.0 } else { y }
+                }
+                p += 2
+            }
+            let sx = 1.0
+            let sy = 1.0
+            if flags & 8 != 0 { sx = i16_at(d, p) / 16384.0; sy = sx; p += 2 }
+            else if flags & 64 != 0 { sx = i16_at(d, p) / 16384.0; sy = i16_at(d, p + 2) / 16384.0; p += 4 }
+            else if flags & 128 != 0 { sx = i16_at(d, p) / 16384.0; sy = i16_at(d, p + 6) / 16384.0; p += 8 }
+            let inner: [f64; 6] = [m[0] * sx, m[1] * sx, m[2] * sy, m[3] * sy, m[0] * dx + m[2] * dy + m[4], m[1] * dx + m[3] * dy + m[5]]
+            glyph_outline(face, child, inner, depth + 1, mut out)
+            if flags & 32 == 0 { break }
+        }
+        return
+    }
+    let n = contours.to_u64()
+    let ends: Vec<u64> = []
+    for i in 0..n { ends.push(u16_at(d, at + 10 + i * 2)) }
+    if n == 0 { return }
+    let points = ends[n - 1] + 1
+    let p = at + 10 + n * 2
+    p += 2 + u16_at(d, p)
+    let flags: Vec<u64> = []
+    while flags.len() < points && p < d.len() {
+        let f = u8_at(d, p)
+        p += 1
+        flags.push(f)
+        if f & 8 != 0 {
+            for _ in 0..u8_at(d, p) { if flags.len() < points { flags.push(f) } }
+            p += 1
+        }
+    }
+    if flags.len() < points { return }
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    let v = 0.0
+    for f in flags {
+        if f & 2 != 0 { v += if f & 16 != 0 { u8_at(d, p).to_f64() } else { -u8_at(d, p).to_f64() }; p += 1 }
+        else if f & 16 == 0 { v += i16_at(d, p); p += 2 }
+        xs.push(v)
+    }
+    v = 0.0
+    for f in flags {
+        if f & 4 != 0 { v += if f & 32 != 0 { u8_at(d, p).to_f64() } else { -u8_at(d, p).to_f64() }; p += 1 }
+        else if f & 32 == 0 { v += i16_at(d, p); p += 2 }
+        ys.push(v)
+    }
+    let first: u64 = 0
+    for e in ends {
+        if e < first || e >= points { return }
+        let count = e - first + 1
+        let px: Vec<f64> = []
+        let py: Vec<f64> = []
+        let on: Vec<bool> = []
+        for k in 0..count {
+            let i = first + k
+            let j = first + (k + 1) % count
+            px.push(m[0] * xs[i] + m[2] * ys[i] + m[4])
+            py.push(m[1] * xs[i] + m[3] * ys[i] + m[5])
+            on.push(flags[i] & 1 != 0)
+            // two controls in a row have a point of the curve halfway between them
+            if flags[i] & 1 == 0 && flags[j] & 1 == 0 {
+                let mx = (xs[i] + xs[j]) / 2.0
+                let my = (ys[i] + ys[j]) / 2.0
+                px.push(m[0] * mx + m[2] * my + m[4])
+                py.push(m[1] * mx + m[3] * my + m[5])
+                on.push(true)
+            }
+        }
+        first = e + 1
+        let len = on.len()
+        let start: u64 = 0
+        while start < len && !on[start] { start += 1 }
+        if start == len { continue }
+        path_cmd(mut out, "M", px[start], py[start])
+        let k: u64 = 1
+        while k <= len {
+            let i = (start + k) % len
+            if on[i] {
+                path_cmd(mut out, "L", px[i], py[i])
+                k += 1
+            } else {
+                let j = (start + k + 1) % len
+                path_cmd(mut out, "Q", px[i], py[i])
+                path_cmd(mut out, " ", px[j], py[j])
+                k += 2
+            }
+        }
+        out.push("Z")
+    }
+}
+
+/// The value of `name` among the attributes of a tag, or in its `style`.
+priv fn attr_of(attrs: str, name: str) -> Option<str> {
+    let at: u64 = 0
+    let style = ""
+    let plain: Option<str> = .None
+    let n = attrs.len()
+    while at < n {
+        while at < n && (attrs.byte(at) == ' ' || attrs.byte(at) == '\n' || attrs.byte(at) == '\t' || attrs.byte(at) == '\r' || attrs.byte(at) == '/') { at += 1 }
+        let from = at
+        while at < n && attrs.byte(at) != '=' { at += 1 }
+        if at + 1 >= n { break }
+        let key: str = attrs[from..at].trim().clone()
+        at += 1
+        while at < n && attrs.byte(at) != '"' && attrs.byte(at) != '\'' { at += 1 }
+        if at >= n { break }
+        let q = attrs.byte(at)
+        at += 1
+        let open = at
+        while at < n && attrs.byte(at) != q { at += 1 }
+        if key == name { plain = .Some(attrs[open..at].clone()) }
+        if key == "style" { style = attrs[open..at].clone() }
+        at += 1
+    }
+    for part in style.split(";") {
+        let pair = part.split(":")
+        if pair.len() == 2 && pair[0].trim() == name { return .Some(pair[1].trim().clone()) }
+    }
+    plain
+}
+
+/// The first number of a length or a list of them.
+priv fn number_in(text: str) -> Option<f64> {
+    let t = text.trim()
+    let end: u64 = 0
+    while end < t.len() {
+        let c = t.byte(end)
+        if !((c >= '0' && c <= '9') || c == '.' || (end == 0 && (c == '-' || c == '+'))) { break }
+        end += 1
+    }
+    try { .Some(std.num.parse_f64(t[0..end])?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn style_of(attrs: str, base: TextStyle) -> TextStyle {
+    let out = TextStyle { size: base.size, anchor: base.anchor, bold: base.bold }
+    if attr_of(attrs, "font-size") is .Some(v) {
+        if number_in(v) is .Some(x) { out.size = if v.ends_with("em") { base.size * x } else if v.ends_with("%") { base.size * x / 100.0 } else if v.ends_with("pt") { x * 4.0 / 3.0 } else { x } }
+    }
+    if attr_of(attrs, "text-anchor") is .Some(v) { out.anchor = if v == "middle" { 1 } else if v == "end" { 2 } else { 0 } }
+    if attr_of(attrs, "font-weight") is .Some(v) { out.bold = v == "bold" || v == "bolder" || v == "600" || v == "700" || v == "800" || v == "900" }
+    out
+}
+
+priv fn flush_chunk(mut pen: Pen) {
+    let shift = if pen.anchor == 1 { (pen.from - pen.x) / 2.0 } else if pen.anchor == 2 { pen.from - pen.x } else { 0.0 }
+    for r in pen.chunk {
+        pen.out.push("<path transform='translate($shift 0)' d='${r.d}'/>")
+    }
+    pen.chunk.clear()
+}
+
+priv fn start_tag_moves(mut pen: Pen, attrs: str, style: TextStyle) {
+    let x = attr_of(attrs, "x")
+    let y = attr_of(attrs, "y")
+    if x.is_some() || y.is_some() {
+        flush_chunk(mut pen)
+        if x is .Some(v) { pen.x = number_in(v) ?? pen.x }
+        if y is .Some(v) { pen.y = number_in(v) ?? pen.y }
+        pen.from = pen.x
+        pen.anchor = style.anchor
+    }
+    if attr_of(attrs, "dx") is .Some(v) { pen.x += number_in(v) ?? 0.0 }
+    if attr_of(attrs, "dy") is .Some(v) {
+        let d = number_in(v) ?? 0.0
+        pen.y += if v.ends_with("em") { d * style.size } else { d }
+    }
+}
+
+priv fn set_text(mut pen: Pen, face: TextFace, raw: str, size: f64) {
+    let bytes = std.bytes.of_str(raw)
+    let text = xml.decode(bytes.view_of())
+    let d: str = "".clone()
+    let k = size / face.font.units
+    if !(k > 0.0) || !(k < 1.0e6) { return }
+    for c in text.chars() {
+        if pen.used >= SVG_TEXT_MAX { break }
+        pen.used += 1
+        let g = face.font.glyph(if c == '\n' || c == '\t' || c == '\r' { 32 } else { c })
+        if g == 0 { continue }
+        glyph_outline(face, g.to_u64(), [k, 0.0, 0.0, -k, pen.x, pen.y], 0, mut d)
+        pen.x += face.font.advance1000(g) * size / 1000.0
+    }
+    if d != "" { pen.chunk.push(TextRun { attrs: "", d: move d }) }
+}
+
+/// The index of the `>` closing the tag that starts at `at`, quotes respected.
+priv fn tag_end(s: str, at: u64) -> u64 {
+    let q: u8 = 0
+    let i = at
+    while i < s.len() {
+        let c = s.byte(i)
+        if q != 0 { if c == q { q = 0 } }
+        else if c == '"' || c == '\'' { q = c }
+        else if c == '>' { return i }
+        i += 1
+    }
+    s.len()
+}
+
+priv fn end_of(s: str, at: u64, lit: str) -> u64 {
+    try { s.find_from(lit, at)? + lit.len() } catch { std.NotFound { .. } => s.len() }
+}
+
+/// The drawing with its text as paths; none when it has no text to set.
+pub fn svg_text_as_paths(d: [u8]) -> Option<str> {
+    let s: str = try { std.text.from_utf8_slice(d)? } catch { std.Malformed { .. } => return .None }
+    if !s.contains("<text") { return .None }
+    let regular = text_face(4)?
+    let bold = text_face(6)?
+    let out: str = "".clone()
+    let styles: Vec<TextStyle> = [TextStyle {}]
+    let pen = Pen {}
+    let inside: u64 = 0
+    let at: u64 = 0
+    let n = s.len()
+    while at < n {
+        let lt = try { s.find_from("<", at)? } catch { std.NotFound { .. } => n }
+        if lt > at {
+            if inside == 0 { out.push(s[at..lt]) }
+            // indentation between tags is not text
+            else if !(s[at..lt].trim().is_empty() && s[at..lt].contains("\n")) {
+                let st = styles.len() - 1
+                set_text(mut pen, if styles[st].bold { bold } else { regular }, s[at..lt].clone(), styles[st].size)
+            }
+        }
+        if lt >= n { break }
+        let next: u8 = if lt + 1 < n { s.byte(lt + 1) } else { 0 }
+        if next == '!' || next == '?' {
+            let third: u8 = if lt + 2 < n { s.byte(lt + 2) } else { 0 }
+            let lit = if next == '!' && third == '-' { "-->" } else if next == '!' && third == '[' { "]]>" } else { ">" }
+            at = end_of(s, lt, lit)
+            if inside == 0 { out.push(s[lt..at]) }
+            continue
+        }
+        let gt = tag_end(s, lt)
+        if gt >= n { break }
+        at = gt + 1
+        let closing = s.byte(lt + 1) == '/'
+        let alone = s.byte(gt - 1) == '/'
+        let name_from = if closing { lt + 2 } else { lt + 1 }
+        let name_to = name_from
+        while name_to < gt && s.byte(name_to) != ' ' && s.byte(name_to) != '\n' && s.byte(name_to) != '\t' && s.byte(name_to) != '\r' && s.byte(name_to) != '/' { name_to += 1 }
+        let name: str = s[name_from..name_to].clone()
+        let attrs: str = if closing { "".clone() } else { s[name_to..if alone { gt - 1 } else { gt }].clone() }
+        if closing {
+            if styles.len() > 1 { styles.truncate(styles.len() - 1) }
+            if inside > 0 {
+                inside -= 1
+                if inside == 0 {
+                    flush_chunk(mut pen)
+                    out.push(pen.out)
+                    pen.out = "".clone()
+                    out.push("</g>")
+                }
+            } else {
+                out.push(s[lt..at])
+            }
+            continue
+        }
+        let style = style_of(attrs, styles[styles.len() - 1])
+        if inside > 0 {
+            if !alone {
+                inside += 1
+                start_tag_moves(mut pen, attrs, style)
+                styles.push(move style)
+            }
+        } else if name == "text" {
+            if !alone {
+                out.push("<g$attrs>")
+                inside = 1
+                pen.x = 0.0; pen.y = 0.0; pen.from = 0.0; pen.anchor = style.anchor
+                start_tag_moves(mut pen, attrs, style)
+                styles.push(move style)
+            }
+        } else {
+            out.push(s[lt..at])
+            // the depth of the tree is the drawing's own: past a point styles stop nesting
+            if !alone { styles.push(move style) }
+        }
+    }
+    .Some(move out)
+}
+
+/// What the drawing holds that is not drawn, by the names SVG gives it.
+pub fn svg_left_out(d: [u8]) -> Vec<str> {
+    let s: str = try { std.text.from_utf8_slice(d)? } catch { std.Malformed { .. } => return [] }
+    let out: Vec<str> = []
+    if s.contains("<image") { out.push("image") }
+    if s.contains("marker-end:url") || s.contains("marker-start:url") || s.contains("marker-mid:url") || s.contains("marker-end=\"url") || s.contains("marker-start=\"url") || s.contains("marker-mid=\"url") { out.push("marker") }
+    if s.contains("filter:url") || s.contains("filter=\"url") { out.push("filter") }
+    if s.contains("<pattern") { out.push("pattern") }
+    if s.contains("mask:url") || s.contains("mask=\"url") { out.push("mask") }
+    if s.contains("<foreignObject") { out.push("foreignObject") }
+    out
+}
