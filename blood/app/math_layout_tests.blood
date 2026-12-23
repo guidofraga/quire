@@ -15,18 +15,21 @@ test "digit groups from five digits on" {
     assert group_digits("-1234567.25") == "-1\u{2009}234\u{2009}567.25"
 }
 
-test "advances come from the bundled font" {
-    assert std.f32.abs(text_width("00", UPRIGHT, 10.0) - 9.9) < 0.001
+test "advances are those the original's browser draws" {
+    // widths of `mn` and `mi` elements in the original's footing picture
+    assert text_width("2.0", UPRIGHT, 14.0) == 17.0
+    assert text_width("max", UPRIGHT, 9.33352) == 17.0
+    assert text_width("𝐵", UPRIGHT, 14.0) == 10.0
     assert text_width("", ITALIC, 10.0) == 0.0
 }
 
 test "variables are italic, longer names and units upright, subscripts literal" {
     let x = layout(name("x"), 16.0, Names {})
-    assert x.runs.len() == 1 && x.runs[0].face == ITALIC
+    assert x.runs.len() == 1 && x.runs[0].text == "𝑥"
     let re = layout(name("Re"), 16.0, Names {})
     assert re.runs[0].face == UPRIGHT
     let a = layout(name("A.net"), 16.0, Names {})
-    assert joined(a) == "A net"
+    assert joined(a).replace(" ", "") == "𝐴net"
     assert a.runs[1].face == UPRIGHT && a.runs[1].size < a.runs[0].size && a.runs[1].y > 0.0
     let units: Vec<str> = []
     units.push("m")
@@ -62,7 +65,7 @@ test "brackets grow around tall contents" {
 
 test "measure reports the box and its baseline" {
     let (w, h, base) = measure(num("10"), 20.0)
-    assert std.f32.abs(w - 19.8) < 0.001
+    assert w == 20.0
     assert base > 0.0 && base < h
     let (_, h2, base2) = measure(over(num("1"), num("2")), 20.0)
     assert h2 > h && base2 > base
