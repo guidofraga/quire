@@ -186,3 +186,115 @@ test "the recovery copy is offered back, and a damaged one is put aside" {
         }
     }
 }
+
+test "an ordinary folder and a document moved away are not saved into" {
+    provide { std.sys.Host } {
+        try {
+            let t = std.test.TempDir.with_prefix("quire-folder")?
+            let project = "${t.path()}/project"
+            quire.doc.single.make_dir("$project/assets")?
+            put("$project/assets/photo.png", "precious")?
+            put("$project/results.json", "mine")?
+            let refused = try {
+                quire.doc.save(bundle(with_expr("a := 1")?, project), project)?
+                false
+            } catch {
+                _ => true,
+            }
+            assert refused
+            assert read("$project/assets/photo.png")? == "precious"
+            assert read("$project/results.json")? == "mine"
+            assert !quire.doc.single.exists("$project/document.json")
+            let gone = "${t.path()}/gone.quire"
+            let refused_gone = try {
+                quire.doc.save(bundle(with_picture("assets/0123456789abcdef.png")?, gone), gone)?
+                false
+            } catch {
+                _ => true,
+            }
+            assert refused_gone && !quire.doc.single.exists(gone)
+            t.close_quiet()
+        } catch {
+            _ => assert false,
+        }
+    }
+}
+
+test "saving a .quirez keeps what the writer does not own" {
+    provide { std.sys.Host } {
+        try {
+            let t = std.test.TempDir.with_prefix("quire-carry")?
+            let file = "${t.path()}/t.quirez"
+            let poster = "assets/aaaaaaaaaaaaaaaa.png"
+            let stale = "assets/bbbbbbbbbbbbbbbb.png"
+            let entries: Vec<quire.doc.single.File> = []
+            entries.push(quire.doc.single.File { name: "document.json", bytes: std.bytes.of_str("{\"format\":\"quire/1\",\"regions\":[],\"future\":{\"poster\":\"$poster\"}}") })
+            for name in [poster.clone(), stale.clone(), "notes/readme.txt", "extra.bin"] {
+                entries.push(quire.doc.single.File { name: name.clone(), bytes: std.bytes.of_str("hello") })
+            }
+            quire.doc.single.write_file(file, quire.doc.single.zip_bytes(entries)?)?
+            let none = quire.service.files.Staged.new()
+            for to in [file.clone(), "${t.path()}/copy.quirez"] {
+                let _ = quire.service.files.save_checked(quire.doc.load(file.clone())?, to, .None, none)?
+                let seen = 0u64
+                for f in quire.doc.single.files_of(to)? {
+                    assert f.name != stale
+                    if f.name == poster || f.name == "notes/readme.txt" || f.name == "extra.bin" { seen += 1 }
+                }
+                assert seen == 3u64
+            }
+            t.close_quiet()
+        } catch {
+            _ => assert false,
+        }
+    }
+}
+
+test "a failed save over another document leaves it whole" {
+    provide { std.sys.Host } {
+        try {
+            let t = std.test.TempDir.with_prefix("quire-failed")?
+            let theirs = "${t.path()}/theirs.quire"
+            let staged = quire.service.files.Staged.new()
+            let src = staged.stage(std.bytes.of_str("their picture"), "png")?
+            let _ = quire.service.files.save_checked(bundle(with_picture(src)?, ""), theirs, .None, staged)?
+            quire.doc.single.make_dir("$theirs/results.json")?
+            put("$theirs/results.json/keep", "x")?
+            let failed = try {
+                let _ = quire.service.files.save_checked(bundle(with_expr("a := 1")?, ""), theirs, .None, quire.service.files.Staged.new())?
+                false
+            } catch {
+                _ => true,
+            }
+            assert failed
+            assert read("$theirs/$src")? == "their picture"
+            t.close_quiet()
+        } catch {
+            _ => assert false,
+        }
+    }
+}
+
+test "links in a bundle are not followed on save as" {
+    provide { std.sys.Host } {
+        try {
+            let t = std.test.TempDir.with_prefix("quire-links")?
+            let secret = "${t.path()}/secret.txt"
+            put(secret, "do not copy me")?
+            let from = "${t.path()}/from.quire"
+            let name = "assets/0123456789abcdef.png"
+            quire.doc.single.make_dir("$from/assets")?
+            std.sys.Fs.symlink(secret, "$from/$name")?
+            std.sys.Fs.symlink(secret, "$from/notes.txt")?
+            put("$from/document.json", with_picture(name)?.to_json())?
+            let to = "${t.path()}/to.quire"
+            let r = quire.service.files.save_checked(quire.doc.load(from)?, to, .None, quire.service.files.Staged.new())?
+            assert !quire.doc.single.exists("$to/$name") && !quire.doc.single.exists("$to/notes.txt")
+            assert !r.warnings.is_empty()
+            assert quire.doc.single.exists("$to/document.json")
+            t.close_quiet()
+        } catch {
+            _ => assert false,
+        }
+    }
+}

@@ -127,9 +127,9 @@ priv fn bound_table(s: Sheet, r: quire.doc.Region, view: Option<view quire.servi
         let widths: Vec<f64> = []
         for row in rows {
             for j in 0..row.len() {
-                let box = expr_box(s.text, row[j], v.outcome.units, s.table_size, INK)
-                if j == widths.len() { widths.push(24.0) }
-                widths[j] = std.f64.max(widths[j], box.w + 18.0)
+                let box = expr_box(s.text, row[j], v.outcome.units, 12.8, INK)
+                if j == widths.len() { widths.push(0.0) }
+                widths[j] = std.f64.max(widths[j], box.w + 17.0)
                 cells.push(move box)
             }
         }
@@ -137,12 +137,12 @@ priv fn bound_table(s: Sheet, r: quire.doc.Region, view: Option<view quire.servi
         let y = 0.0
         let k: u64 = 0
         for i in 0..rows.len() {
-            let height = if s.typeset { 23.0 } else { 24.0 }
-            for j in 0..rows[i].len() { height = std.f64.max(height, cells[k + j].asc + cells[k + j].desc + 8.0) }
+            let height = 22.0
+            for j in 0..rows[i].len() { height = std.f64.max(height, cells[k + j].asc + cells[k + j].desc + 7.0) }
             let x = 0.0
             for j in 0..rows[i].len() {
                 if (head_row && i == 0) || (head_col && j == 0) { block.ops.push(Op.Rect { x, y, w: widths[j], h: height, color: 0xF5F7FA }) }
-                put(mut block.ops, cells[k].ops, x + 8.0, y + (height + cells[k].asc - cells[k].desc) / 2.0)
+                put(mut block.ops, cells[k].ops, x + (widths[j] - cells[k].w) / 2.0, y + (height + cells[k].asc - cells[k].desc) / 2.0)
                 block.ops.push(box_path(x, y, widths[j], height, GRID))
                 x += widths[j]
                 k += 1

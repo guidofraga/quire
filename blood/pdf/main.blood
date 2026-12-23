@@ -27,7 +27,7 @@ priv fn fonts_of() -> Vec<Font> needs { std.sys.Env, std.sys.Fs } fails { FontEr
 pub fn read_assets(path: str, d: quire.doc.Document) -> Map<str, Vec<u8>> needs { std.sys.Fs } {
     let out: Map<str, Vec<u8>> = Map.new()
     let names = quire.pdf.asset_names(d)
-    if names.is_empty() { return out }
+    if names.is_empty() || path.is_empty() { return out }
     if path.ends_with(".quirez") {
         let read = try std.sys.Fs.read(path)
         let .Ok(data) = move read else { return out }

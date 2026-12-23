@@ -441,9 +441,14 @@ priv fn act_export_docx(mut s: State, path: str) needs { std.sys.Fs } {
     }
 }
 
-priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+/// What `quire.pdf.print_document` does, with today's date from the state: that function wants the
+/// clock, which `update` does not hold.
+priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Fs } {
+    let report = quire.service.report(s.doc)
+    let assets = quire.pdf.read_assets(s.path, s.doc)
     try {
-        let bytes = quire.pdf.print_document(s.doc, s.path)?
+        let fonts = quire.pdf.bundled_fonts()?
+        let bytes = quire.pdf.export_with(s.doc, report, move fonts, assets, s.title(), s.today)
         std.sys.Fs.write_atomic(path, bytes)?
         s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
     } catch {
@@ -486,7 +491,7 @@ priv fn act_defined(s: State) -> str {
     name[..end].clone()
 }
 
-priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     let cmd: str = s.act.ask.clone()
     let text: str = s.act.answer.trim().clone()
     s.act.ask = ""
@@ -579,7 +584,7 @@ pub fn save_language(lang: quire.i18n.Lang) needs { std.sys.Env, std.sys.Fs } {
 // Dispatch
 
 /// Runs the command `cmd`.
-pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
     if cmd.starts_with("fmt:") { act_format(mut s, cmd[4..]); return }
     if cmd.starts_with("style:") { act_style(mut s, cmd[6..]); return }
     if cmd.starts_with("colour:") {

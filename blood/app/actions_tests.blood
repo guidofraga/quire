@@ -10,7 +10,7 @@ priv fn act_state() -> State {
     s
 }
 
-priv fn actp(mut s: State, cmd: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn actp(mut s: State, cmd: str) needs { std.sys.Env, std.sys.Fs } {
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
     update(mut s, .MenuPick(cmd.clone()), mut cmds)
     let sent: Vec<Msg> = []
@@ -32,7 +32,7 @@ priv fn actc(s: State) -> Vec<Vec<str>> {
 }
 
 /// Runs `cmd` on region `id`, then checks one undo brings the document back.
-priv fn one_step(id: str, cmd: str, key: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn one_step(id: str, cmd: str, key: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let s = act_state()
     s.selected = id.clone()
     let before = actm(s, id, key)
@@ -165,7 +165,9 @@ test "what cannot work says so, and export writes the files" {
         actp(mut s, "check_updates")
         assert s.message.starts_with("Esta versão")
         s.dlg.lang = .En
-        let dir = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let tmp = std.r#test.TempDir.with_prefix("quire-export")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
         for ext in ["docx", "pdf"] {
             let path = "$dir/quire-actions-test.$ext"
             actp(mut s, "export_$ext")

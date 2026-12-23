@@ -62,7 +62,7 @@ fn gallery_draw(which: str, mut v: ui.View<GalleryMsg>) {
                 quire.app.completion.draw_rename(mut v, "list", o, .En, false, 319.23, 740.7, false, { move t => GalleryMsg {} }, GalleryMsg {}, GalleryMsg {})
             }
         } else {
-            quire.app.completion.draw_completion(mut v, "list", gallery_list(which), .En, false, 1280.0, 820.0, { i => GalleryMsg { n: i } })
+            quire.app.completion.draw_completion(mut v, "list", gallery_list(which), .En, false, 1280.0, 820.0, { i => GalleryMsg { n: i } }, { i => GalleryMsg { n: i } })
         }
     }
 }

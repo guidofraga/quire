@@ -1,0 +1,717 @@
+/// A math line edited directly in the drawn formula (app/src/MathInPlace.tsx): quire.mathedit's
+/// editor behind the drawing, the lists at the caret, live results, and the offer to rename.
+/// `Editing.lines[0]` stays the line's text, so committing and previewing work as for any line.
+namespace quire.app
+
+pub struct MathSession {
+    /// The region being edited, "" before the first.
+    id: str = ""
+    editor: Option<quire.mathedit.Editor> = .None
+    /// The text `editor` last wrote to the line: any other means the line changed around it.
+    written: str = ""
+    /// The text as opened, and as the tree prints it: an unchanged formula keeps what was stored.
+    stored: str = ""
+    printed: str = ""
+    list: Option<quire.app.completion.CompletionList> = .None
+    rename: Option<quire.app.completion.RenameOffer> = .None
+    picker: Option<quire.app.completion.ResultPickerState> = .None
+    /// Where the formula is in the window, from its last input.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    dragging: bool = false
+}
+
+@derive(Eq) pub enum MathMsg {
+    Key { key: ui.KeyIn, mods: ui.Mods, x: f32, y: f32 }
+    Text { text: str, x: f32, y: f32 }
+    Press { px: f32, py: f32, shift: bool, x: f32, y: f32 }
+    Drag { px: f32, py: f32 }
+    Release
+    Pick(u64)
+    Hover(u64)
+    ResultQuery(str)
+    ResultUnit(str)
+    ResultPick(u64)
+    ResultClose
+    RenameAccept
+    RenameShow
+    RenameDismiss
+}
+
+/// Padding between the editor's box and its formula.
+const MIP_LEFT: f32 = 3.0
+const MIP_TOP: f32 = 3.0
+const MIP_RING: f32 = 4.0
+
+fn mip_open(text: str) -> quire.mathedit.Editor {
+    let e = quire.mathedit.Editor.from_text(text)
+    e.key(.End, false)
+    e
+}
+
+/// The math line being edited: (region id, text).
+fn mip_line(s: State) -> Option<(str, str)> {
+    let .Some(ed) = s.editing else { return .None }
+    if !(ed.kind is .Line) || ed.line >= ed.lines.len() { return .None }
+    .Some((ed.id.clone(), ed.lines[ed.line].clone()))
+}
+
+/// Makes the session's editor the one of the line being edited.
+pub fn math_sync(mut s: State) -> bool {
+    let .Some((id, text)) = mip_line(s) else { return false }
+    if s.math.id != id || s.math.editor.is_none() || s.math.written != text {
+        let e = mip_open(text)
+        s.math.id = id
+        s.math.stored = text.clone()
+        s.math.written = text
+        s.math.printed = e.text()
+        s.math.editor = .Some(move e)
+        s.math.list = .None
+        s.math.rename = .None
+    }
+    true
+}
+
+/// The editor's text into the line; true when it changed.
+fn mip_store(mut s: State, e: quire.mathedit.Editor) -> bool {
+    let text = e.text()
+    let out = if text == s.math.printed { s.math.stored.clone() } else { text }
+    s.math.editor = .Some(e.clone())
+    if out == s.math.written { return false }
+    s.math.written = out.clone()
+    s.typed += 1
+    let taken = std.mem.replace(mut s.editing, .None)
+    if move taken is .Some(ed) {
+        if ed.line < ed.lines.len() { ed.lines[ed.line] = out }
+        s.editing = .Some(move ed)
+    }
+    true
+}
+
+fn mip_names(s: State) -> quire.app.math_view.Names {
+    let names = if s.item_index(s.math.id) is .Some(i) { names_of(s.items[i]) } else { quire.app.math_view.Names { flat_units: true } }
+    mip_units(s, mut names)
+    names
+}
+
+/// A unit typed after a number is drawn as one at once, before the engine has read the line.
+fn mip_units(s: State, mut names: quire.app.math_view.Names) {
+    let .Some(ed) = s.editing else { return }
+    if ed.line >= ed.lines.len() { return }
+    let text = ed.lines[ed.line].clone()
+    let cs = quire.mathedit.chars_of(text)
+    let registry = quire.units.Registry.new()
+    let i: u64 = 0
+    while i < cs.len() {
+        if !quire.mathedit.is_name_start(cs[i]) { i += 1; continue }
+        let j = i
+        let word = ""
+        while j < cs.len() && quire.mathedit.is_name_cont(cs[j]) { word = "$word${cs[j]}"; j += 1 }
+        if quire.units.Registry.lookup(registry, word).is_some() && quire.mathedit.unit_position(text, i) && !mip_defined(s, word) && !names.units.contains(word) {
+            names.units.push(word)
+        }
+        i = j
+    }
+}
+
+fn mip_defined(s: State, name: str) -> bool {
+    for item in s.items {
+        if item.id != s.math.id && item.source.starts_with("$name :=") { return true }
+    }
+    false
+}
+
+fn mip_edit_state(s: State, e: quire.mathedit.Editor) -> quire.app.math_view.EditState {
+    let result: Option<quire.ast.Expr> = .None
+    if s.editing is .Some(ed) { result = ed.preview_result.clone() }
+    quire.app.math_view.EditState { caret: .Some(e.caret()), selection: e.selection(), result }
+}
+
+fn mip_size(s: State) -> f32 { (s.math_size.to_f64() * s.zoom).to_f32() }
+
+/// The caret's x and the top and bottom of its line, from the formula's top left corner.
+fn mip_caret(s: State, e: quire.mathedit.Editor) -> (f32, f32, f32) {
+    let size = mip_size(s)
+    let b = quire.app.math_view.editor_layout(e.tree(), size, mip_names(s), mip_edit_state(s, e))
+    let (_, high, base) = quire.app.math_view.measure_editor(e.tree(), size, mip_names(s), mip_edit_state(s, e))
+    let at = e.caret()
+    for t in b.stops {
+        if t.row == at.row && t.i == at.i { return (t.x, base + t.y - t.asc, base + t.y + t.desc) }
+    }
+    (0.0, 0.0, high)
+}
+
+// ---------------------------------------------------------------- the lists
+
+struct MipName { row: u64, from: u64, to: u64, name: str, typed: str, marker: str, unit: bool }
+
+fn mip_glyph(a: quire.mathedit.Atom) -> str {
+    match a { .G { s, .. } => s.clone(), .N(_) => "" }
+}
+
+fn mip_word(a: quire.mathedit.Atom) -> bool {
+    let g = mip_glyph(a)
+    !g.is_empty() && quire.mathedit.is_name_cont(g)
+}
+
+fn mip_before(d: quire.mathedit.Doc, row: u64, at: u64) -> str {
+    let out = ""
+    for k in 0..at {
+        let g = mip_glyph(d.rows[row].atoms[k])
+        out = "$out${if g.is_empty() { " " } else { g }}"
+    }
+    out
+}
+
+/// The name at the caret (`nameHere`), outside subscripts.
+fn mip_name_here(e: quire.mathedit.Editor) -> Option<MipName> {
+    if e.selection().is_some() { return .None }
+    let at = e.caret()
+    let d = e.tree()
+    let map = quire.mathedit.Doc.locate(d)
+    let w = map.get(at.row) ?? quire.mathedit.Where { owner: d.nodes.len(), slot: 0, parent: d.rows.len(), at: 0 }
+    if w.owner < d.nodes.len() {
+        if d.nodes[w.owner].kind == .Unit || d.nodes[w.owner].kind == .Const {
+            let unit = d.nodes[w.owner].kind == .Unit
+            let name = d.row_text(at.row)
+            return .Some(MipName { row: w.parent, from: w.at, to: w.at + 1, typed: name.clone(), name, marker: if unit { "'" } else { "#" }, unit })
+        }
+    }
+    let n = d.rows[at.row].atoms.len()
+    let a = at.i
+    let b = at.i
+    while a > 0 && mip_word(d.rows[at.row].atoms[a - 1]) { a -= 1 }
+    while b < n && mip_word(d.rows[at.row].atoms[b]) { b += 1 }
+    // digits in front are a number: `2T`
+    while a < b && !quire.mathedit.is_name_start(mip_glyph(d.rows[at.row].atoms[a])) { a += 1 }
+    if a >= b || at.i < a { return .None }
+    let name = ""
+    let typed = ""
+    for k in a..b {
+        let g = mip_glyph(d.rows[at.row].atoms[k])
+        name = "$name$g"
+        if k < at.i { typed = "$typed$g" }
+    }
+    let before = mip_before(d, at.row, a)
+    let unit = quire.mathedit.unit_position(before, quire.mathedit.chars_of(before).len())
+    .Some(MipName { row: at.row, from: a, to: b, name, typed, marker: "", unit })
+}
+
+/// The slot of the `\name` being typed, if the caret is in one.
+fn mip_command(e: quire.mathedit.Editor) -> Option<u64> {
+    if e.selection().is_some() { return .None }
+    let at = e.caret()
+    let d = e.tree()
+    let map = quire.mathedit.Doc.locate(d)
+    let w = map.get(at.row) ?? quire.mathedit.Where { owner: d.nodes.len(), slot: 0, parent: d.rows.len(), at: 0 }
+    if w.owner < d.nodes.len() && d.nodes[w.owner].kind == .Cmd { return .Some(at.row) }
+    .None
+}
+
+fn mip_in_unit(e: quire.mathedit.Editor) -> bool {
+    let d = e.tree()
+    d.show == quire.mathedit.Mode.Value && e.caret().row == d.unit && e.selection().is_none() && e.caret().i == d.rows[d.unit].atoms.len()
+}
+
+/// The document with the line as it is typed.
+fn mip_document(s: State) -> quire.doc.Document {
+    let doc = s.doc.clone()
+    if s.editing is .Some(ed) {
+        if edited_region(s.doc, ed) is .Some(r) { let _ = replace_in(mut doc.regions, r) }
+    }
+    doc
+}
+
+fn mip_show(mut s: State, move rows: Vec<quire.app.completion.CompletionRow>, kind: quire.app.completion.ListKind, soft: bool) {
+    let .Some(e) = s.math.editor else { return }
+    let (cx, top, bottom) = mip_caret(s, e.clone())
+    let x = s.math.x + MIP_RING + MIP_LEFT + cx
+    let y = s.math.y + MIP_RING + MIP_TOP + bottom + 4.0
+    quire.app.completion.show_list(mut s.math.list, rows, kind, soft, x, y, .Some(s.math.y + MIP_RING + MIP_TOP + top - 4.0))
+}
+
+/// Opens, refreshes or closes the list for where the caret is. `typing`: a character was just
+/// typed; `asked`: Ctrl+Space.
+fn mip_lists(mut s: State, typing: bool, asked: bool) {
+    let .Some(e) = s.math.editor else { return }
+    let lang = quire.i18n.Lang.En
+    if mip_command(e.clone()) is .Some(row) {
+        let typed = e.tree().row_text(row)
+        let rows = if typed.is_empty() { quire.app.completion.popular_rows(lang) }
+            else { quire.app.completion.symbol_rows(lang, quire.mathedit.completions(typed, 8)) }
+        mip_show(mut s, move rows, .Symbols, false)
+        return
+    }
+    if mip_in_unit(e.clone()) {
+        let d = e.tree()
+        let typed = d.row_text(d.unit)
+        let choices = quire.service.show_in.show_in(mip_document(s), s.math.id, typed)
+        let rows = quire.app.completion.show_rows(lang, choices)
+        if rows.len() == 1 && rows[0].name == typed { s.math.list = .None }
+        else { mip_show(mut s, move rows, .Units, true) }
+        return
+    }
+    let names_open = s.math.list is .Some(l) && l.kind == quire.app.completion.ListKind.Names
+    let wanted = asked || (names_open && s.math.list is .Some(o) && !o.soft)
+    let .Some(here) = mip_name_here(e.clone()) else {
+        s.math.list = .None
+        return
+    }
+    let prefix = if wanted && here.typed.is_empty() { here.name.clone() } else { here.typed.clone() }
+    let letters = quire.mathedit.chars_of(prefix)
+    let at_end = here.typed.len() >= here.name.len()
+    let long_enough = if here.unit { letters.len() >= 1 } else { letters.len() >= 2 }
+    let keyword = prefix == "and" || prefix == "or" || prefix == "not" || prefix == "mod"
+    let starts = typing && at_end && long_enough && !keyword
+    if !(wanted || (!prefix.is_empty() && (names_open || starts))) {
+        s.math.list = .None
+        return
+    }
+    let search = here.unit && !prefix.is_empty()
+    let seen = quire.service.complete.here_at(mip_document(s), s.math.id)
+    let query = if here.marker == "'" { "'$prefix" } else { prefix.clone() }
+    let all = if search { quire.service.complete.complete_units(query, seen) } else { quire.service.complete.complete(prefix, seen) }
+    let found: Vec<quire.service.complete.Completion> = Vec.new()
+    for c in all {
+        let fits = search || c.name.starts_with(prefix)
+        let kind_fits = if here.marker == "'" { c.kind == "unit" } else if here.marker == "#" { c.kind == "constant" } else { true }
+        if fits && kind_fits { found.push(c.clone()) }
+    }
+    let written = "${here.marker}${here.name}"
+    if found.len() == 0 || (!wanted && found.len() == 1 && found[0].insert == written) {
+        s.math.list = .None
+        return
+    }
+    mip_show(mut s, quire.app.completion.name_rows(lang, found), .Names, !wanted)
+}
+
+/// Row `n` of the list goes in.
+fn mip_pick(mut s: State, n: u64) {
+    let .Some(list) = s.math.list else { return }
+    if n >= list.rows.len() { return }
+    let insert = list.rows[n].insert.clone()
+    let name = list.rows[n].name.clone()
+    let kind = list.kind
+    s.math.list = .None
+    let .Some(e) = s.math.editor else { return }
+    let e = e.clone()
+    if kind == quire.app.completion.ListKind.Symbols {
+        // the shortcut's letters become the chosen name, and a space ends it as typing would
+        if mip_command(e.clone()) is .Some(row) {
+            let len = e.tree().rows[row].atoms.len()
+            e.select_range(row, 0, len)
+            for c in quire.mathedit.chars_of(name) { e.key(.Char(c.clone()), false) }
+            e.key(.Char(" "), false)
+        }
+    } else if kind == quire.app.completion.ListKind.Units {
+        let d = e.tree()
+        let unit = d.unit
+        let len = d.rows[unit].atoms.len()
+        if len > 0 { e.select_range(unit, 0, len) }
+        e.paste(insert)
+    } else if mip_name_here(e.clone()) is .Some(here) {
+        e.select_range(here.row, here.from, here.to)
+        e.paste(insert)
+    }
+    let _ = mip_store(mut s, e)
+}
+
+// ---------------------------------------------------------------- keys
+
+/// After any message: an edit that has ended, however it ended, closes its lists and, when a
+/// definition changed its name, offers to rename it.
+pub fn math_settle(mut s: State) {
+    if s.math.editor.is_none() { return }
+    let id = s.math.id.clone()
+    if mip_line(s) is .Some(line) && line.0 == id { return }
+    let before = quire.app.completion.defined_name(s.math.stored.clone())
+    let after = quire.app.completion.defined_name(s.math.written.clone())
+    s.math.list = .None
+    s.math.editor = .None
+    if before is .Some(a) && after is .Some(b) && a.1 == b.1 && a.0 != b.0 {
+        s.math.rename = quire.app.completion.offer_after(s.doc, id, a.0.clone(), b.0.clone())
+    }
+}
+
+/// Ends the edit and writes the line.
+fn mip_finish(mut s: State) {
+    s.commit()
+    math_settle(mut s)
+}
+
+/// Off the formula's edge: the next region, edited when it is math.
+fn mip_leave(mut s: State, forward: bool) {
+    let id = s.math.id.clone()
+    mip_finish(mut s)
+    let .Some(i) = s.item_index(id) else { return }
+    if forward && i + 1 >= s.items.len() { s.selected = id; return }
+    if !forward && i == 0 { s.selected = id; return }
+    let next = if forward { i + 1 } else { i - 1 }
+    s.selected = s.items[next].id.clone()
+    if s.items[next].kind == "math" {
+        s.begin_edit()
+        if math_sync(mut s) {
+            if s.math.editor is .Some(e) {
+                let moved = e.clone()
+                moved.key(if forward { .Home } else { .End }, false)
+                s.math.editor = .Some(move moved)
+            }
+        }
+    }
+}
+
+/// What the model's last key asks of the app.
+fn mip_effect(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(e) = s.math.editor else { return }
+    let finish = false
+    let leave: Option<bool> = .None
+    let command = ""
+    match e.effect() {
+        .Finish => finish = true,
+        .Leave(dir) => leave = .Some(dir == quire.mathedit.Dir.Right || dir == quire.mathedit.Dir.Down),
+        .Command(name) => command = name.clone(),
+        _ => {}
+    }
+    if finish { s.next_line(); math_settle(mut s) }
+    else if leave is .Some(forward) { mip_leave(mut s, forward) }
+    else if command == "to_text" {
+        let text = e.text().trim().clone()
+        s.math.editor = .None
+        s.start_text(if text.is_empty() { "" } else { "$text " })
+    } else if !command.is_empty() {
+        mip_finish(mut s)
+        cmds.send(Msg.MenuPick(command))
+    }
+}
+
+/// Is what was typed at the start of a new line prose (`looksLikeProse`)?
+fn mip_prose(s: State, words: str) -> bool {
+    let last = ""
+    let count: u64 = 0
+    for w in words.split(" ") {
+        last = w.clone()
+        count += 1
+    }
+    let letters = quire.mathedit.chars_of(last)
+    let need: u64 = if count == 1 { 2 } else { 3 }
+    if letters.len() < need { return false }
+    for c in letters { if !quire.mathedit.is_name_start(c) { return false } }
+    if last == "and" || last == "not" || last == "mod" { return false }
+    for r in quire.service.report(s.doc).regions {
+        if r.outcome.defines is .Some(name) && name == last { return false }
+    }
+    true
+}
+
+fn mip_key(mut s: State, k: quire.mathedit.Key, shift: bool, typing: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(e) = s.math.editor else { return }
+    let e = e.clone()
+    e.key(k, shift)
+    let changed = mip_store(mut s, e.clone())
+    mip_lists(mut s, typing && changed, false)
+    mip_effect(mut s, mut cmds)
+}
+
+fn mip_type(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
+    for c in quire.mathedit.chars_of(text) {
+        if !math_sync(mut s) { return }
+        if c == " " && s.editing is .Some(ed) && ed.fresh {
+            if s.math.editor is .Some(e) && e.plain_words() is .Some(words) && mip_prose(s, words.clone()) {
+                s.math.editor = .None
+                s.math.list = .None
+                s.start_text("$words ")
+                return
+            }
+        }
+        // a `"` at the start of a new line makes it a text region
+        if c == "\"" && s.editing is .Some(ed) && ed.fresh && s.math.written.is_empty() {
+            s.math.editor = .None
+            s.start_text("")
+            return
+        }
+        mip_key(mut s, .Char(c.clone()), false, true, mut cmds)
+    }
+}
+
+fn mip_list_key(k: ui.KeyIn) -> Option<quire.app.completion.CompletionKey> {
+    match k {
+        .Up => .Some(.Up)
+        .Down => .Some(.Down)
+        .Tab => .Some(.Tab)
+        .Enter => .Some(.Enter)
+        .Escape => .Some(.Escape)
+        _ => .None
+    }
+}
+
+fn mip_press_key(mut s: State, k: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
+    let command = mods.cmd || mods.ctrl
+    if k is .Space && mods.ctrl {
+        mip_lists(mut s, false, true)
+        return
+    }
+    if s.math.list.is_some() && !command && mip_list_key(k) is .Some(lk) {
+        let rows: Option<u64> = .None
+        let passes = false
+        let before = s.math.list.clone()
+        match quire.app.completion.completion_key(mut s.math.list, lk) {
+            .Pick(n) => rows = .Some(n),
+            .PickAndPass(n) => { rows = .Some(n); passes = true }
+            .Pass | .PassClosed => passes = true,
+            .Moved | .Closed => {}
+        }
+        if rows is .Some(n) {
+            s.math.list = before
+            mip_pick(mut s, n)
+        }
+        if !passes { return }
+    }
+    let .Some(e) = s.math.editor else { return }
+    if k is .Char { ch } && command {
+        let ed = e.clone()
+        let z: u32 = 'z'
+        let big_z: u32 = 'Z'
+        let y: u32 = 'y'
+        let a: u32 = 'a'
+        let dot: u32 = '.'
+        let g: u32 = 'g'
+        if ch == z || ch == big_z || ch == y {
+            let redo = mods.shift || ch == y
+            let moved = if redo { ed.redo() } else { ed.undo() }
+            if moved { let _ = mip_store(mut s, ed) }
+        } else if ch == a {
+            let d = ed.tree()
+            let main = d.main
+            let len = d.rows[main].atoms.len()
+            ed.select_range(main, 0, len)
+            let _ = mip_store(mut s, ed)
+        } else if ch == dot {
+            ed.symbolic()
+            let _ = mip_store(mut s, ed)
+        } else if ch == g {
+            ed.greek()
+            let _ = mip_store(mut s, ed)
+        }
+        return
+    }
+    match k {
+        .Enter => {
+            s.math.list = .None
+            if command { mip_finish(mut s) } else { mip_key(mut s, .Enter, false, false, mut cmds) }
+        }
+        .Escape => {
+            let id = s.math.id.clone()
+            mip_finish(mut s)
+            if s.item_index(id).is_some() { s.selected = id }
+        }
+        .Tab => mip_key(mut s, .Tab, mods.shift, false, mut cmds)
+        .Left => {
+            let to: quire.mathedit.Key = if mods.cmd { .Home } else if mods.ctrl || mods.opt { .WordLeft } else { .Left }
+            mip_key(mut s, to, mods.shift, false, mut cmds)
+        }
+        .Right => {
+            let to: quire.mathedit.Key = if mods.cmd { .End } else if mods.ctrl || mods.opt { .WordRight } else { .Right }
+            mip_key(mut s, to, mods.shift, false, mut cmds)
+        }
+        .Up => mip_key(mut s, .Up, false, false, mut cmds)
+        .Down => mip_key(mut s, .Down, false, false, mut cmds)
+        .Home => mip_key(mut s, .Home, mods.shift, false, mut cmds)
+        .End => mip_key(mut s, .End, mods.shift, false, mut cmds)
+        .Backspace => mip_key(mut s, .Backspace, mods.shift, false, mut cmds)
+        .Delete => mip_key(mut s, .Delete, mods.shift, false, mut cmds)
+        _ => {}
+    }
+}
+
+/// A gallery pick or an actions command: the template goes in at the caret.
+pub fn math_insert(mut s: State, template: str) {
+    if s.editing.is_none() { s.begin_edit() }
+    if !math_sync(mut s) { return }
+    let .Some(e) = s.math.editor else { return }
+    let e = e.clone()
+    e.insert_template(template)
+    let _ = mip_store(mut s, e)
+    s.preview()
+}
+
+/// Insert ▸ Result of a Variable…, for the text or cell being typed.
+pub fn math_result_picker(mut s: State) {
+    if s.editing is .Some(ed) && !(ed.kind is .Line) { s.math.picker = .Some(quire.app.completion.result_picker(s.doc)) }
+    else { s.message = quire.i18n.t(.En, "resultPicker.noTarget") }
+}
+
+fn mip_result(mut s: State, n: u64) {
+    let .Some(p) = s.math.picker else { return }
+    let field = quire.app.completion.picked_field(p.clone(), n)
+    s.math.picker = .None
+    let .Some(text) = field else { return }
+    let taken = std.mem.replace(mut s.editing, .None)
+    if move taken is .Some(ed) {
+        if ed.line < ed.lines.len() { ed.lines[ed.line] = "${ed.lines[ed.line]}$text" }
+        s.editing = .Some(move ed)
+        s.typed += 1
+    }
+}
+
+pub fn math_update(mut s: State, move msg: MathMsg, mut cmds: ui.Cmds<Msg>) {
+    let typed = s.typed
+    match msg {
+        .Key { key, mods, x, y } => {
+            if !math_sync(mut s) { return }
+            s.math.x = x
+            s.math.y = y
+            mip_press_key(mut s, key, mods, mut cmds)
+            refocus(mut cmds)
+        }
+        .Text { text, x, y } => {
+            if !math_sync(mut s) { return }
+            s.math.x = x
+            s.math.y = y
+            mip_type(mut s, text.clone(), mut cmds)
+            refocus(mut cmds)
+        }
+        .Press { px, py, shift, x, y } => {
+            if !math_sync(mut s) { return }
+            s.math.x = x
+            s.math.y = y
+            s.math.list = .None
+            s.math.dragging = true
+            mip_point(mut s, px, py, shift)
+        }
+        .Drag { px, py } => {
+            if s.math.dragging && math_sync(mut s) { mip_point(mut s, px, py, true) }
+        }
+        .Release => s.math.dragging = false
+        .Pick(n) => {
+            if !math_sync(mut s) { return }
+            mip_pick(mut s, n)
+            refocus(mut cmds)
+        }
+        .Hover(n) => {
+            if s.math.list is .Some(l) && n < l.rows.len() {
+                let next = l.clone()
+                next.index = n
+                next.touched = true
+                s.math.list = .Some(move next)
+            }
+        }
+        .ResultQuery(q) => {
+            if s.math.picker is .Some(p) {
+                let next = p.clone()
+                next.query = q.clone()
+                next.active = 0
+                s.math.picker = .Some(move next)
+            }
+        }
+        .ResultUnit(u) => {
+            if s.math.picker is .Some(p) {
+                let next = p.clone()
+                next.unit = u.clone()
+                s.math.picker = .Some(move next)
+            }
+        }
+        .ResultPick(n) => mip_result(mut s, n)
+        .ResultClose => s.math.picker = .None
+        .RenameAccept => {
+            if s.math.rename is .Some(o) && quire.app.completion.accept_rename(s.doc, o) is .Some(d) {
+                s.checkpoint()
+                s.doc = d.clone()
+                s.refresh()
+            }
+            s.math.rename = .None
+        }
+        .RenameShow => {
+            if s.math.rename is .Some(o) && o.taken is .Some(t) {
+                s.selected = match t { .Defined(id) => id.clone(), .Local(id) => id.clone() }
+            }
+            s.math.rename = .None
+        }
+        .RenameDismiss => s.math.rename = .None
+    }
+    // the result follows once typing pauses
+    if s.typed != typed { cmds.after(std.time.millis(DEBOUNCE_MS), .Tick(s.typed)) }
+}
+
+fn mip_point(mut s: State, px: f32, py: f32, shift: bool) {
+    let .Some(e) = s.math.editor else { return }
+    let e = e.clone()
+    let at = quire.app.math_view.hit_test(e.tree(), mip_size(s), mip_names(s), mip_edit_state(s, e.clone()), px - MIP_RING - MIP_LEFT, py - MIP_RING - MIP_TOP)
+    e.set_caret(at, shift)
+    s.math.editor = .Some(move e)
+}
+
+// ---------------------------------------------------------------- drawing
+
+/// The corner of the editor's box, `MIP_RING` above and left of the region's.
+pub fn math_editor_inset(s: State, item: Item) -> ui.Insets {
+    let x = ((s.geom.left + item.x) * s.zoom).to_f32() - MIP_RING
+    let y = (item.page_y * s.zoom).to_f32() - MIP_RING - 1.0
+    inset(std.f32.max(x, 0.0), std.f32.max(y, 0.0))
+}
+
+/// The formula's own ⌘ shortcuts; the rest (save, palette) stay the window's.
+fn mip_own(ch: u32) -> bool {
+    let own: Vec<u32> = ['z', 'Z', 'y', 'a', '.', 'g']
+    own.contains(ch)
+}
+
+/// The line being edited: the formula with its caret, its result and its error. It takes the
+/// keyboard and the pointer.
+pub fn math_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
+    let .Some(ed) = s.editing else { return }
+    let e = if s.math.id == ed.id && s.math.written == ed.lines[0] && s.math.editor is .Some(open) { open.clone() } else { mip_open(ed.lines[0].clone()) }
+    let size = mip_size(s)
+    let ring = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.12)), radius: 8.0 })
+    v.col("ed", ui.Box { w: .Hug, style: ring, pad: ui.Insets { left: MIP_RING, top: MIP_RING, right: MIP_RING, bottom: MIP_RING, specified: true } }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(paper()), border: .Some(accent()), border_w: 1.5, radius: 4.0 })
+        v.col("box", ui.Box { w: .Hug, style: frame, pad: ui.Insets { left: MIP_LEFT, top: MIP_TOP, right: MIP_LEFT, bottom: MIP_TOP, specified: true } }) { mut v =>
+            v.decorative()
+            quire.app.math_view.draw_editor(mut v, "f", e.tree(), size, mip_names(s), mip_edit_state(s, e.clone()), quire.app.math_view.EditInks.light())
+            if ed.preview_result.is_none() && ed.preview != "" && e.tree().show != quire.mathedit.Mode.Plain {
+                text_in(mut v, "answer", "= ${ed.preview.replace("'", "")}", size, 0, result_ink())
+            }
+            if ed.preview_error != "" { text_in(mut v, "error", ed.preview_error.clone(), (11.0 * s.zoom).to_f32(), 0, page_muted()) }
+        }
+    }
+    v.on_input { move ev =>
+        let x = ev.rect.x
+        let y = ev.rect.y
+        match ev.kind {
+            .Key { key, repeat: _ } => {
+                // plain characters also arrive as text
+                if key is .Char { ch } && !((ev.mods.cmd || ev.mods.ctrl) && mip_own(ch)) { ui.Reply.Pass }
+                else if key is .Space && !ev.mods.ctrl { ui.Reply.Pass }
+                // F keys are the window's (the Linux right click is one)
+                else if key is .F { n: _ } { ui.Reply.Pass }
+                else { ui.Reply.Send(Msg.Math(.Key { key, mods: ev.mods, x, y })) }
+            }
+            .Text { text } => ui.Reply.Send(Msg.Math(.Text { text: text.clone(), x, y }))
+            .Down { button: _, clicks: _ } => ui.Reply.Send(Msg.Math(.Press { px: ev.x - x, py: ev.y - y, shift: ev.mods.shift, x, y }))
+            .Move => ui.Reply.Send(Msg.Math(.Drag { px: ev.x - x, py: ev.y - y }))
+            .Up { button: _ } => ui.Reply.Send(Msg.Math(.Release))
+            _ => ui.Reply.Pass
+        }
+    }
+}
+
+/// What floats over the window: the list at the caret, the rename offer and the result picker.
+/// Declare it last in the root stack.
+pub fn math_overlay(s: State, mut v: ui.View<Msg>) {
+    let vw = v.vp().w
+    let vh = v.vp().h
+    let lang = quire.i18n.Lang.En
+    if mip_line(s).is_some() && s.math.list is .Some(list) {
+        quire.app.completion.draw_completion(mut v, "completions", list.clone(), lang, false, vw, vh, { i => Msg.Math(.Pick(i)) }, { i => Msg.Math(.Hover(i)) })
+    }
+    if s.editing.is_none() && s.math.rename is .Some(o) {
+        let line_box = quire.app.completion.RenameRect { x: s.math.x + MIP_RING, y: s.math.y + MIP_RING, w: 90.0, h: 22.0 }
+        let (x, y, beside) = quire.app.completion.place_rename(line_box, Vec.new(), 0.0, s.zoom.to_f32())
+        v.key(ui.KeyIn.Tab, ui.Mods {}, Msg.Math(.RenameAccept))
+        quire.app.completion.draw_rename(mut v, "rename", o.clone(), lang, s.dark, x, y, beside, { move _t => Msg.Math(.RenameDismiss) }, Msg.Math(.RenameAccept), Msg.Math(.RenameShow))
+    }
+    if s.math.picker is .Some(p) {
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Math(.ResultClose))
+        v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Math(.ResultPick(p.active)))
+        quire.app.completion.draw_result_picker(mut v, "results", p.clone(), lang, s.dark, vw, vh, { move t => Msg.Math(.ResultQuery(move t)) }, { move t => Msg.Math(.ResultUnit(move t)) }, { i => Msg.Math(.ResultPick(i)) }, Msg.Math(.ResultClose))
+    }
+}

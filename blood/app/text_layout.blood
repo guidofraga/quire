@@ -340,19 +340,21 @@ pub fn paint<Msg>(mut v: ui.View<Msg>, key: str, s: Sheet, width: f64, z: f64) {
         let mark = r.text == "✓" || r.text == "✗"
         // (the original's marks come out about 1.4 times the size of this face's)
         let factor: f64 = if mark { l.wide * 1.2 } else if natural > 0.0 && want > 0.0 { std.f64.min(std.f64.max(want / natural, 0.85), 1.15) } else { l.wide }
+        // the window shapes Quire Text a little wider than measure_text says
+        if l.face == SERIF && !mark { factor *= 0.9935 }
         let style = v.style(ui.Style { color: .Some(ink(l.color)), font: ui.Font.sized((l.size * factor * z).to_f32(), face) })
         let m = metrics(l.face)
         // a little over the face's own height, centred, so descenders are never cut
         let tall: f64 = (m.0 + m.1) * l.size * factor + 12.0
         // where the renderer's baseline falls against the original's
-        let nudge = if l.face == SERIF { 0.6 } else if l.face == ARIAL { -0.8 } else if l.face == SANS { -1.2 } else { 0.0 }
+        let nudge = if l.face == SERIF { 0.7 - 0.079 * l.size - (if l.size > 20.0 { 0.8 } else { 0.0 }) } else if l.face == ARIAL { -0.8 } else if l.face == SANS { -1.2 } else { 0.0 }
         let y: f64 = r.base + l.shift - m.0 * l.size * factor - 6.0 + nudge
         let y_wanted = y
         // a box cannot start above the sheet: shrink it about its centre instead, moving the
         // centre down just as far as the descenders (the box clips them) need
         if y < 0.0 {
             let size = l.size * factor
-            let centre = std.f64.max(y + tall / 2.0, ((m.0 - m.1) / 2.0 + 0.24) * size)
+            let centre = std.f64.max(y + tall / 2.0, ((m.0 - m.1) / 2.0 + 0.29) * size)
             moved.push((r.base, centre - (y_wanted + tall / 2.0)))
             tall = 2.0 * centre
             y = 0.0

@@ -202,7 +202,7 @@ fn walk(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
                 if link.op == quire.ast.CmpOp.Eq {
                     // bold, as the original sets a comparison's `=`
                     let eq = upright(sym, env)
-                    place(mut eq, upright(sym, env), 0.65, 0.0)
+                    place(mut eq, upright(sym, env), 0.5, 0.5)
                     add(mut out, space(0.278, env))
                     add(mut out, eq)
                     add(mut out, space(0.278, env))

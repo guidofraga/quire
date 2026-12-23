@@ -1,0 +1,192 @@
+/// Quire ▸ Settings… (app/src/SettingsDialog.tsx, settings.ts): preferences kept on this
+/// machine, not in documents, and the palette's recent commands with them.
+namespace quire.app
+
+/// The defaults, as JSON; a stored file holds only what was changed.
+const DLG_PREF_DEFAULTS: str = "{\"theme\":\"system\",\"darkPage\":false,\"latex\":true,\"nameNotes\":true,\"showChanges\":true,\"flatUnits\":true,\"canvasPattern\":\"dots\",\"pageBreaks\":true,\"onLaunch\":\"welcome\",\"tooltips\":true,\"mathEditor\":\"inPlace\",\"shiftContent\":true,\"exportDpi\":300,\"font\":\"\",\"size\":0,\"decimals\":4,\"paper\":\"A4\",\"view\":\"pages\",\"lang\":\"\",\"uiLang\":\"system\"}"
+
+/// The preference `key`: what was chosen, else the default.
+pub fn dlg_pref(s: State, key: str) -> std.json.Value {
+    let stored = json_of(if s.dlg.prefs == "" { "{}" } else { s.dlg.prefs })
+    if stored.get_view(key) is .Some(v) { return v.to_owned() }
+    let base = json_of(DLG_PREF_DEFAULTS)
+    if base.get_view(key) is .Some(v) { v.to_owned() } else { json_of("null") }
+}
+
+fn dlg_pref_text(s: State, key: str) -> str { shown_value(dlg_pref(s, key)) }
+
+/// Takes a preference into the running window.
+fn dlg_apply_pref(mut s: State, key: str) {
+    let value = dlg_pref_text(s, key)
+    if key == "theme" { s.dark = value == "dark" }
+    if key == "uiLang" {
+        let lang = if value == "pt-BR" { quire.i18n.Lang.PtBr } else if value == "es" { quire.i18n.Lang.Es } else { quire.i18n.Lang.En }
+        s.dlg.lang = lang
+        s.panel.lang = lang
+    }
+}
+
+fn dlg_prefs_file() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(dir) { return .Some(std.path.join(dir, "quire/prefs.json")) }
+    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    .Some(std.path.join(home, ".config/quire/prefs.json"))
+}
+
+/// Reads the preferences once. A run for a picture or a test reads nothing of the user's.
+pub fn load_dialog_prefs(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    if s.dlg.loaded || s.private_run { return }
+    s.dlg.loaded = true
+    let .Some(file) = dlg_prefs_file() else { return }
+    let text = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { .. } => ""
+        std.Malformed { .. } => ""
+    }
+    if !json_of(text).is_object() { return }
+    s.dlg.prefs = text.clone()
+    let recent = json_of(text)
+    if recent.get_view("paletteRecent") is .Some(list) {
+        for i in 0..list.len() {
+            let .Some(id) = list.at_view(i) else { continue }
+            if s.dlg.recent.len() < quire.app.commands.RECENT_KEPT { s.dlg.recent.push((id.as_str() ?? "").clone()) }
+        }
+    }
+    let keys: [str; 2] = ["theme", "uiLang"]
+    for k in keys { dlg_apply_pref(mut s, k) }
+}
+
+fn dlg_save_prefs(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    if s.private_run { return }
+    let .Some(file) = dlg_prefs_file() else { return }
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(file)?)?
+        std.sys.write_text(file, if s.dlg.prefs == "" { "{}" } else { s.dlg.prefs })?
+    } catch {
+        // a read-only home keeps the setting for this session
+        std.sys.IoError { .. } => {}
+        std.NotFound { .. } => {}
+    }
+}
+
+/// Stores one preference (`value` is JSON text) and applies it.
+fn dlg_set_pref(mut s: State, key: str, value: str) needs { std.sys.Env, std.sys.Fs } {
+    let stored = json_of(if s.dlg.prefs == "" { "{}" } else { s.dlg.prefs })
+    s.dlg.prefs = with_member(stored, key, json_of(value)).encode()
+    s.dlg.select = ""
+    dlg_apply_pref(mut s, key)
+    dlg_save_prefs(mut s)
+}
+
+fn dlg_remember(mut s: State, id: str) needs { std.sys.Env, std.sys.Fs } {
+    s.dlg.recent = quire.app.commands.remember(s.dlg.recent, id)
+    let list = "["
+    for x in s.dlg.recent {
+        if list.len() > 1 { list.push(",") }
+        list.push(json_str(x.clone()).encode())
+    }
+    list.push("]")
+    let stored = json_of(if s.dlg.prefs == "" { "{}" } else { s.dlg.prefs })
+    s.dlg.prefs = with_member(stored, "paletteRecent", json_of(list)).encode()
+    dlg_save_prefs(mut s)
+}
+
+/// The new-document defaults applied to a blank document (settings.ts `withDefaults`).
+pub fn dlg_with_defaults(s: State, doc: std.json.Value) -> std.json.Value {
+    let out = put_at(doc, "settings.display.decimals", .Some(dlg_pref(s, "decimals")))
+    out = put_at(out, "settings.display.resultUnits", .Some(json_str("working")))
+    out = put_at(out, "page.paper", .Some(dlg_pref(s, "paper")))
+    out = put_at(out, "page.view", .Some(dlg_pref(s, "view")))
+    if dlg_pref_text(s, "lang") != "" { out = put_at(out, "meta.lang", .Some(dlg_pref(s, "lang"))) }
+    let font = dlg_pref_text(s, "font")
+    if font != "" && font != "Quire Text" { out = put_at(out, "styles.body.font", .Some(json_str(font))) }
+    if (dlg_pref(s, "size").as_f64() ?? 0.0) > 0.0 { out = put_at(out, "styles.body.size", .Some(dlg_pref(s, "size"))) }
+    out
+}
+
+fn dlg_pref_check(s: State, mut v: ui.View<Msg>, key: str, label: str) {
+    let on = is_on(dlg_pref(s, key))
+    check_box(mut v, key, dlg_t(s, label), on, s.dark, .Dlg(.Pref { key: key.clone(), value: if on { "false" } else { "true" } }))
+}
+
+/// A select storing strings, or numbers when `number`.
+fn dlg_pref_pick(s: State, mut v: ui.View<Msg>, key: str, label: str, values: Vec<str>, labels: Vec<str>, number: bool) {
+    let now = dlg_pref_text(s, key)
+    let at: u64 = 0
+    for i in 0..values.len() { if values[i] == now { at = i } }
+    labelled(mut v, key, dlg_t(s, label), s.dark) { mut v =>
+        select_box(mut v, "sel", labels.clone(), at, s.dlg.select == key, s.dark, .Dlg(.Select(key.clone()))) { i =>
+            Msg.Dlg(.Pref { key: key.clone(), value: if number { values[i].clone() } else { json_str(values[i]).encode() } })
+        }
+    }
+}
+
+fn dlg_pref_input(s: State, mut v: ui.View<Msg>, key: str, label: str, placeholder: str) {
+    let field = "pref:$key"
+    let stored = dlg_pref_text(s, key)
+    let value: str = if s.panel.draft_field == field { s.panel.draft.clone() } else if stored == "0" && key == "size" { "" } else { stored.clone() }
+    labelled(mut v, key, dlg_t(s, label), s.dark) { mut v =>
+        text_input(mut v, "in", dlg_t(s, label), value, placeholder, false, s.dark,
+            { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) },
+            .Panel(.Focus(field.clone())), .Dlg(.PrefCommit(key.clone())))
+    }
+}
+
+/// The number typed into "Size (pt)" or "Decimals", stored.
+fn dlg_commit_pref(mut s: State, key: str) needs { std.sys.Env, std.sys.Fs } {
+    if s.panel.draft_field != "pref:$key" { return }
+    s.panel.draft_field = ""
+    s.panel.focus = ""
+    let text: str = s.panel.draft.trim().clone()
+    let typed = try std.num.parse_f64(text)
+    let n: f64 = if typed is .Ok(x) { x } else if key == "size" { 0.0 } else { 4.0 }
+    let kept = if key == "size" { std.f64.max(n, 0.0) } else { std.f64.min(std.f64.max(std.f64.floor(n), 0.0), 15.0) }
+    dlg_set_pref(mut s, key, number_text(kept))
+}
+
+fn dlg_settings(s: State, mut v: ui.View<Msg>) {
+    let g = dlg_frame_open(s, mut v, 460.0, 700.0, dlg_t(s, "settings.title"))
+    let x = ((v.vp().w - 460.0) / 2.0).round()
+        let body = dlg_body_open(mut v, x, 460.0, 700.0, 14.0)
+            section(mut v, "general", dlg_t(s, "settings.general"), s.dark) { mut v =>
+                dlg_pref_pick(s, mut v, "uiLang", "settings.language", ["system", "en", "pt-BR", "es"],
+                    [quire.i18n.tv(s.dlg.lang, "settings.languageSystem", [quire.i18n.Arg.of_str("language", "English")].to_vec()), "English", "Português (Brasil)", "Español"], false)
+            }
+            section(mut v, "look", dlg_t(s, "settings.appearance"), s.dark) { mut v =>
+                dlg_pref_pick(s, mut v, "theme", "settings.theme", ["system", "light", "dark"],
+                    dlg_words(s, ["settings.themeSystem", "settings.themeLight", "settings.themeDark"]), false)
+                dlg_pref_check(s, mut v, "darkPage", "settings.darkPage")
+                hint(s, mut v, "dark-note", dlg_t(s, "settings.darkPageNote"))
+                dlg_pref_check(s, mut v, "flatUnits", "settings.inlineUnits")
+                dlg_pref_pick(s, mut v, "canvasPattern", "settings.canvasBackground", ["dots", "grid", "lines", "plain"],
+                    dlg_words(s, ["settings.patternDots", "settings.patternGrid", "settings.patternLines", "settings.patternPlain"]), false)
+                dlg_pref_check(s, mut v, "pageBreaks", "settings.pageGuides")
+            }
+            section(mut v, "editing", dlg_t(s, "settings.editing"), s.dark) { mut v =>
+                dlg_pref_check(s, mut v, "latex", "settings.latex")
+                dlg_pref_pick(s, mut v, "mathEditor", "settings.mathEditor", ["inPlace", "linear"],
+                    dlg_words(s, ["settings.mathInPlace", "settings.mathLinear"]), false)
+                hint(s, mut v, "editor-note", dlg_t(s, "settings.mathEditorNote"))
+                dlg_pref_check(s, mut v, "nameNotes", "settings.nameNotes")
+                dlg_pref_check(s, mut v, "showChanges", "settings.showChanges")
+                dlg_pref_check(s, mut v, "tooltips", "settings.tooltips")
+                dlg_pref_check(s, mut v, "shiftContent", "settings.shiftContent")
+            }
+            section(mut v, "pdf", dlg_t(s, "settings.pdfExport"), s.dark) { mut v =>
+                dlg_pref_pick(s, mut v, "exportDpi", "settings.imageResolution", ["300", "150", "0"],
+                    dlg_words(s, ["settings.dpi300", "settings.dpi150", "settings.originalImages"]), true)
+            }
+            section(mut v, "new", dlg_t(s, "settings.newDocuments"), s.dark) { mut v =>
+                let papers: Vec<str> = ["A4", "A3", "A5", "Letter", "Legal"]
+                dlg_pref_pick(s, mut v, "paper", "settings.paper", papers, papers.clone(), false)
+                dlg_pref_pick(s, mut v, "view", "settings.opensIn", ["pages", "canvas"], dlg_words(s, ["settings.viewPages", "settings.viewCanvas"]), false)
+                dlg_pref_pick(s, mut v, "font", "inspector.font", ["", "Quire Sans"], dlg_words(s, ["typography.serif", "typography.sans"]), false)
+                dlg_pref_input(s, mut v, "size", "settings.sizePt", "10.5")
+                dlg_pref_input(s, mut v, "decimals", "settings.decimals", "4")
+                let values: Vec<str> = [""]
+                let names: Vec<str> = [dlg_t(s, "settings.docLanguageSystem")]
+                for l in DLG_LANGS { values.push(l.0.clone()); names.push(l.1.clone()) }
+                dlg_pref_pick(s, mut v, "lang", "settings.docLanguage", values, names, false)
+            }
+            link_button(mut v, "restore", dlg_t(s, "settings.restoreDefaults"), 12.0, 0, control_ink(s.dark).error, 22.0, .Dlg(.ResetPrefs))
+        dlg_body_close(mut v, move body)
+    v.end(move g)
+}
