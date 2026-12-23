@@ -1,0 +1,320 @@
+/// What Quire adds to `pkg/svg`: `<style>` rules, dashed strokes, radial gradients and clipping.
+namespace svg
+
+priv const MAX_CSS_RULES: u64 = 256
+priv const MAX_DASHES: u64 = 20_000
+priv const MAX_MASKED: u64 = 256
+
+/// One simple selector (0 `*`, 1 tag, 2 class, 3 id) and its declarations, as spans of the file.
+@derive(Copy)
+pub struct CssRule {
+    pub kind: u8,
+    pub name: Span,
+    pub decls: Span,
+}
+
+priv fn find_from(data: [u8], at: u64, lit: str) -> u64 {
+    let n = data.len()
+    let m = lit.len()
+    let i = at
+    while i + m <= n {
+        let hit = true
+        for k in 0..m {
+            if data[i + k] != lit.byte(k) { hit = false; break }
+        }
+        if hit { return i }
+        i += 1
+    }
+    n
+}
+
+priv fn add_rule(data: [u8], sel: Span, decls: Span, mut out: Vec<CssRule>) {
+    let s = trim_span(data, sel)
+    if s.is_empty() || out.len() >= MAX_CSS_RULES { return }
+    let dot: u64 = s.end
+    let hash: u64 = s.end
+    for i in s.start..s.end {
+        let c = data[i]
+        if c == ' ' || c == '>' || c == ':' || c == '[' || c == '+' || c == '~' || c == '@' || c == '\n' { return }
+        if c == '.' { dot = i }
+        if c == '#' { hash = i }
+    }
+    if hash < s.end {
+        out.push(CssRule { kind: 3, name: Span { start: hash + 1, end: s.end }, decls })
+    } else if dot < s.end {
+        out.push(CssRule { kind: 2, name: Span { start: dot + 1, end: s.end }, decls })
+    } else if span_eq(data, s, "*") {
+        out.push(CssRule { kind: 0, name: s, decls })
+    } else {
+        out.push(CssRule { kind: 1, name: s, decls })
+    }
+}
+
+/// The rules of every `<style>` element.
+priv fn parse_stylesheets(data: [u8], mut out: Vec<CssRule>) {
+    out.clear()
+    let n = data.len()
+    let at: u64 = 0
+    while at < n {
+        let open = find_from(data, at, "<style")
+        if open >= n { return }
+        let from = find_from(data, open, ">")
+        if from >= n { return }
+        let to = find_from(data, from, "</style")
+        let i = from + 1
+        let sel_start = i
+        while i < to && out.len() < MAX_CSS_RULES {
+            if find_from(data[0..std.num.min(i + 9, to)], i, "<![CDATA[") == i {
+                i += 9
+                sel_start = i
+            } else if data[i] == '/' && i + 1 < to && data[i + 1] == '*' {
+                i = std.num.min(find_from(data[0..to], i + 2, "*/") + 2, to)
+                sel_start = i
+            } else if data[i] == '{' {
+                let close = find_from(data[0..to], i, "}")
+                if close >= to { break }
+                let part = sel_start
+                for k in sel_start..i {
+                    if data[k] == ',' {
+                        add_rule(data, Span { start: part, end: k }, Span { start: i + 1, end: close }, mut out)
+                        part = k + 1
+                    }
+                }
+                add_rule(data, Span { start: part, end: i }, Span { start: i + 1, end: close }, mut out)
+                i = close + 1
+                sel_start = i
+            } else {
+                i += 1
+            }
+        }
+        at = std.num.max(to, from + 1)
+    }
+}
+
+priv fn has_class(data: [u8], list: Span, name: Span) -> bool {
+    let start = list.start
+    for i in list.start..list.end + 1 {
+        if i == list.end || data[i] == ' ' || data[i] == '\t' || data[i] == '\n' || data[i] == '\r' {
+            if i > start && spans_eq(data, Span { start, end: i }, name) { return true }
+            start = i + 1
+        }
+    }
+    false
+}
+
+priv fn apply_css(data: [u8], tag: Span, attrs: [XmlAttr], css: [CssRule], ref_w: f64, ref_h: f64, mut st: RenderState, mut styles: Vec<XmlAttr>) {
+    if css.len() == 0 { return }
+    let classes = find_attr(data, attrs, "class") ?? span_empty()
+    let id = find_attr(data, attrs, "id") ?? span_empty()
+    for kind in 0..4 {
+        for r in css {
+            if r.kind.to_u64() != kind { continue }
+            let hit = if kind == 0 { true } else if kind == 1 { spans_eq(data, tag, r.name) } else if kind == 2 { has_class(data, classes, r.name) } else { !id.is_empty() && spans_eq(data, id, r.name) }
+            if !hit { continue }
+            parse_style_into(data, r.decls, mut styles)
+            for d in styles { apply_prop(data, d.name, d.val, ref_w, ref_h, mut st) }
+        }
+    }
+}
+
+priv struct Dasher { pattern: Vec<f64>, at: u64 = 0, left: f64 = 0.0, x: f64 = 0.0, y: f64 = 0.0, count: u64 = 0 }
+
+priv fn dash_to(mut d: Dasher, x: f64, y: f64, mut out: PathBuf) {
+    let dx = x - d.x
+    let dy = y - d.y
+    let len = std.f64.sqrt(dx * dx + dy * dy)
+    if !len.is_finite() || len <= 0.0 { return }
+    let done = 0.0
+    while done < len && d.count < MAX_DASHES {
+        let step = std.f64.min(d.left, len - done)
+        done += step
+        d.left -= step
+        let px = d.x + dx * (done / len)
+        let py = d.y + dy * (done / len)
+        if d.at % 2 == 0 { out.line_to(px, py) }
+        if d.left <= 1e-9 {
+            d.at = (d.at + 1) % d.pattern.len()
+            d.left = d.pattern[d.at]
+            d.count += 1
+            if d.at % 2 == 0 { out.move_to(px, py) }
+        }
+    }
+    d.x = x
+    d.y = y
+}
+
+/// Cuts `src` into the dashes of `list`; false when the list asks for a solid line.
+priv fn dash_path(data: [u8], list: Span, offset: f64, scale: f64, src: PathBuf, mut out: PathBuf) -> bool {
+    let pattern: Vec<f64> = []
+    let sum = 0.0
+    let i = list.start
+    while i < list.end && pattern.len() < 32 {
+        let p = skip_ws_comma(data, i, list.end)
+        let .Some((v, after)) = parse_f64_at(data, p, list.end) else { break }
+        if !v.is_finite() || v < 0.0 { return false }
+        pattern.push(v)
+        sum += v
+        i = after
+        while i < list.end && data[i] != ' ' && data[i] != ',' { i += 1 }
+    }
+    // dashes shorter than a tenth of a pixel look solid and cost much
+    if pattern.len() == 0 || !(sum * scale > 0.1) || !sum.is_finite() { return false }
+    if pattern.len() % 2 == 1 {
+        for k in 0..pattern.len() { let v = pattern[k]; pattern.push(v) }
+        sum *= 2.0
+    }
+    let skip = if offset.is_finite() { offset - std.f64.floor(offset / sum) * sum } else { 0.0 }
+    let first: u64 = 0
+    let left = pattern[0]
+    for _ in 0..pattern.len() {
+        if skip < left { break }
+        skip -= left
+        first = (first + 1) % pattern.len()
+        left = pattern[first]
+    }
+    left -= skip
+    let d = Dasher { pattern: move pattern }
+    let sx = 0.0
+    let sy = 0.0
+    out.clear()
+    for c in src.cmds {
+        match c {
+            .Move { x, y } => {
+                sx = x; sy = y
+                d.x = x; d.y = y; d.at = first; d.left = left
+                if d.at % 2 == 0 { out.move_to(x, y) }
+            }
+            .Line { x, y } => dash_to(mut d, x, y, mut out)
+            .Quad { cx, cy, x, y } => {
+                let x0 = d.x
+                let y0 = d.y
+                for k in 1..=24 {
+                    let t = k.to_f64() / 24.0
+                    let u = 1.0 - t
+                    dash_to(mut d, u * u * x0 + 2.0 * u * t * cx + t * t * x, u * u * y0 + 2.0 * u * t * cy + t * t * y, mut out)
+                }
+            }
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => {
+                let x0 = d.x
+                let y0 = d.y
+                for k in 1..=32 {
+                    let t = k.to_f64() / 32.0
+                    let u = 1.0 - t
+                    dash_to(mut d, u * u * u * x0 + 3.0 * u * u * t * c1x + 3.0 * u * t * t * c2x + t * t * t * x, u * u * u * y0 + 3.0 * u * u * t * c1y + 3.0 * u * t * t * c2y + t * t * t * y, mut out)
+                }
+            }
+            .Close => dash_to(mut d, sx, sy, mut out)
+        }
+    }
+    true
+}
+
+/// Fills `path` with a radial gradient: coverage first, then the colour of each covered pixel.
+priv fn paint_radial(mut canvas: Canvas, path: PathBuf, tf: Transform, rule: FillRule, grad: LinearGradient, opacity: f64, mut sc: RasterScratch, mut used: u64) {
+    if grad.stops.len() == 0 || used >= MAX_MASKED { return }
+    used += 1
+    let unit = tf
+    if grad.units is .ObjectBoundingBox {
+        let b = path_bbox(path)
+        let bw = b.max_x - b.min_x
+        let bh = b.max_y - b.min_y
+        if !b.valid || !(bw > 1e-12) || !(bh > 1e-12) { return }
+        unit = tf_mul(tf, Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: b.min_x, f: b.min_y })
+    }
+    let full = tf_mul(unit, grad.transform)
+    if !full.is_finite() || !(grad.r > 0.0) { return }
+    let .Some(inv) = full.invert() else { return }
+    let lut: Vec<u32> = []
+    let _ = bake_grad_lut(grad.stops.view_of(), opacity, mut lut)
+    let cover = try { canvas_try_new(canvas.width, canvas.height)? } catch {
+        Error.CanvasTooLarge { width: _, height: _ } => return
+        Error.InvalidDimension => return
+    }
+    raster_fill_solid(mut cover, path, tf, rule, 0xFFFF_FFFF, mut sc)
+    let ex = grad.fx - grad.cx
+    let ey = grad.fy - grad.cy
+    let far = std.f64.sqrt(ex * ex + ey * ey)
+    if far > grad.r * 0.99 {
+        ex *= grad.r * 0.99 / far
+        ey *= grad.r * 0.99 / far
+    }
+    let fx = grad.cx + ex
+    let fy = grad.cy + ey
+    let k = ex * ex + ey * ey - grad.r * grad.r
+    let w = canvas.width
+    for y in 0..canvas.height {
+        for x in 0..w {
+            let at = (y * w + x) * 4
+            let a = cover.pixels[at + 3].to_u32()
+            if a == 0 { continue }
+            let px = x.to_f64() + 0.5
+            let py = y.to_f64() + 0.5
+            let dx = inv.a * px + inv.c * py + inv.e - fx
+            let dy = inv.b * px + inv.d * py + inv.f - fy
+            let dd = dx * dx + dy * dy
+            let ed = ex * dx + ey * dy
+            let below = std.f64.sqrt(std.f64.max(ed * ed - dd * k, 0.0)) - ed
+            let t = if below > 1e-12 { dd / below } else { 0.0 }
+            let col = lut[grad_lut_index(grad.spread, t)]
+            let part: u32 = 0
+            for c in 0..4 {
+                let shift = c.to_u32() * 8
+                part |= div255(((col >> shift) & 255) * a) << shift
+            }
+            let out = blend_over(std.bytes.load_u32_le(canvas.pixels.view_of(), at), part)
+            for c in 0..4 { canvas.pixels[at + c] = ((out >> (c.to_u32() * 8)) & 255).to_u8() }
+        }
+    }
+}
+
+priv fn mask_canvas(mut canvas: Canvas, mask: Canvas) {
+    let n = std.num.min(canvas.pixels.len(), mask.pixels.len()) / 4
+    for i in 0..n {
+        let a = mask.pixels[i * 4 + 3].to_u32()
+        if a == 255 { continue }
+        for c in 0..4 { canvas.pixels[i * 4 + c] = div255(canvas.pixels[i * 4 + c].to_u32() * a).to_u8() }
+    }
+}
+
+priv fn element_end(events: [XmlEvent], at: u64) -> u64 {
+    let depth: u64 = 0
+    let i = at
+    while i < events.len() {
+        match events[i] {
+            .Open { name: _, self_close, attr_start: _, attr_len: _ } => if !self_close { depth += 1 }
+            .Close { name: _ } => {
+                if depth == 0 { return i + 1 }
+                depth -= 1
+            }
+        }
+        i += 1
+    }
+    i
+}
+
+/// Draws the element at `at` into its own layer and keeps only what the `clipPath` at `clip` covers.
+priv fn draw_clipped(
+    data: [u8], events: [XmlEvent], event_attrs: [XmlAttr], at: u64, clip: u64, vp: Viewport,
+    parent: RenderState, user: Transform, use_depth: u64, mut canvas: Canvas, mut ctx: Context,
+) -> bool {
+    if ctx.masked >= MAX_MASKED || use_depth >= MAX_USE_DEPTH { return false }
+    ctx.masked += 1
+    let blank = try { canvas_try_new(canvas.width, canvas.height)? } catch {
+        Error.CanvasTooLarge { width: _, height: _ } => return false
+        Error.InvalidDimension => return false
+    }
+    if !push_composite_layer_mode(1.0, false, mut canvas, mut ctx) { return false }
+    let skipped = ctx.clip_skip
+    ctx.clip_skip = at
+    render_subtree(data, events, event_attrs, at, true, vp, parent, use_depth + 1, mut canvas, mut ctx)
+    let content = std.mem.replace(mut canvas, move blank)
+    let shape = default_state()
+    shape.transform = user
+    ctx.clip_skip = clip
+    render_subtree(data, events, event_attrs, clip, true, vp, shape, use_depth + 1, mut canvas, mut ctx)
+    ctx.clip_skip = skipped
+    let mask = std.mem.replace(mut canvas, move content)
+    mask_canvas(mut canvas, mask)
+    pop_composite_layer(mut canvas, mut ctx)
+    true
+}
