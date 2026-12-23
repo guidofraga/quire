@@ -1,0 +1,415 @@
+namespace quire.app
+
+// The second part of app/src/store.test.ts.
+
+fn p2_doc(regions: str, extra: str) -> quire.doc.Document {
+    let text = "{\"format\":\"quire/1\",\"meta\":{\"title\":\"T\"},\"regions\":[${regions}]${extra}}"
+    parse_document(text) ?? empty_document()
+}
+
+fn p2_state(regions: str, extra: str) -> State {
+    let s = State.new()
+    let d = p2_doc(regions, extra)
+    s.show_document(move d, "")
+    s
+}
+
+fn p2_text(id: str, x: f64, y: f64) -> str { "{\"id\":\"${id}\",\"kind\":\"text\",\"at\":[${x},${y}],\"text\":\"t\"}" }
+fn p2_math(id: str, x: f64, y: f64, e: str) -> str { "{\"id\":\"${id}\",\"kind\":\"math\",\"at\":[${x},${y}],\"expr\":\"${e}\"}" }
+fn p2_area(id: str, y: f64, height: f64, children: str, extra: str) -> str {
+    "{\"id\":\"${id}\",\"kind\":\"area\",\"at\":[0,${y}],\"height\":${height},\"regions\":[${children}]${extra}}"
+}
+
+fn p2_at(s: State, id: str) -> str {
+    let .Some(r) = find_region(s.doc, id) else { return "?" }
+    "${r.x},${r.y}".replace(".0", "")
+}
+
+fn p2_ids(list: Vec<quire.doc.Region>) -> str {
+    let out: Vec<str> = []
+    for r in list { out.push(r.id.clone()) }
+    std.text.join(out, " ")
+}
+
+fn p2_delete(mut s: State, ids: Vec<str>) {
+    s.selected = ids[0].clone()
+    s.group = ids.clone()
+    s.delete_selection()
+}
+
+test "a deletion stops what follows a grid step under what is above" {
+    // boxes of the original's 20 px: the same bands
+    assert empty_bands([(27.0, 47.0)], [(0.0, 20.0), (72.0, 92.0)]) == [(27.0, 47.0)]
+    let s = p2_state("${p2_math("g1", 0.0, 0.0, "1")},${p2_math("g2", 0.0, 27.0, "1")},${p2_math("g3", 0.0, 72.0, "1")}", "")
+    let below = s.items[0].h + STEP
+    p2_delete(mut s, ["g2"])
+    assert find_region(s.doc, "g3") is .Some(r) && r.y >= below && r.y < 72.0
+}
+
+test "a band stays while something beside covers it" {
+    let s = p2_state("${p2_math("g1", 0.0, 0.0, "1")},${p2_math("g2", 0.0, 45.0, "1")},${p2_math("side", 300.0, 45.0, "1")},${p2_math("g3", 0.0, 99.0, "1")}", "")
+    p2_delete(mut s, ["g2"])
+    assert p2_at(s, "g3") == "0,99"
+    assert p2_at(s, "side") == "300,45"
+}
+
+test "only the part of a band nothing covers closes" {
+    assert empty_bands([(45.0, 85.0)], [(63.0, 103.0)]) == [(45.0, 63.0)]
+    let s = p2_state("${p2_math("g1", 0.0, 0.0, "1")},${p2_math("g2", 0.0, 45.0, "1")},${p2_math("side", 300.0, 54.0, "1")},${p2_math("g3", 0.0, 117.0, "1")}", "")
+    p2_delete(mut s, ["g2"])
+    assert p2_at(s, "side") == "300,45"
+    assert p2_at(s, "g3") == "0,108"
+}
+
+test "the bands of regions deleted together close, and one undo brings them back" {
+    let s = p2_state("${p2_math("g1", 0.0, 0.0, "1")},${p2_math("g2", 0.0, 45.0, "1")},${p2_math("g3", 0.0, 99.0, "1")},${p2_math("g4", 0.0, 144.0, "1")}", ",\"page\":{\"view\":\"pages\"}")
+    p2_delete(mut s, ["g2", "g3"])
+    assert find_region(s.doc, "g4") is .Some(r) && r.y < 144.0 - 27.0
+    s.undo_step()
+    assert p2_at(s, "g4") == "0,144"
+}
+
+test "deleting inside an area moves nothing else" {
+    let inner = "${p2_math("g1", 0.0, 0.0, "1")},${p2_math("g2", 0.0, 45.0, "1")},${p2_math("g3", 0.0, 99.0, "1")}"
+    let s = p2_state("${p2_area("ar2", 0.0, 300.0, inner, "")},${p2_math("g4", 0.0, 320.0, "1")}", "")
+    p2_delete(mut s, ["g2"])
+    assert p2_at(s, "g1") == "0,0" && p2_at(s, "g3") == "0,99"
+    assert p2_at(s, "g4") == "0,320"
+}
+
+// Settling and growth.
+
+fn p2_hs(list: Vec<(str, f64)>) -> Vec<(str, f64)> { list.clone() }
+fn p2_wide(ids: Vec<str>) -> Vec<(str, f64)> {
+    let out: Vec<(str, f64)> = []
+    for i in ids { out.push((i.clone(), 100.0)) }
+    out
+}
+/// `id@x,y` and `id^height` of each change, in the given order of ids.
+fn p2_said(changes: Vec<Change>, ids: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for id in ids {
+        for c in changes {
+            if c.id != id { continue }
+            if c.at is .Some(p) { out.push("${id}@${p.0},${p.1}") }
+            if c.height is .Some(h) { out.push("${id}^${h}") }
+        }
+    }
+    std.text.join(out, " ").replace(".0", "")
+}
+
+fn p2_settle(regions: str, hs: Vec<(str, f64)>, ids: Vec<str>, pushers: Vec<str>) -> str {
+    let d = p2_doc(regions, "")
+    p2_said(settle_regions(d.regions, hs, p2_wide(ids), pushers), ids)
+}
+
+test "settling pushes what overlaps and cascades" {
+    let two = "${p2_text("r", 0.0, 0.0)},${p2_text("q", 0.0, 20.0)}"
+    assert p2_settle(two, [("r", 40.0), ("q", 30.0)], ["r", "q"], []) == "q@0,54"
+    let apart = "${p2_text("r", 0.0, 0.0)},${p2_text("q", 200.0, 20.0)}"
+    assert p2_settle(apart, [("r", 40.0), ("q", 30.0)], ["r", "q"], []) == ""
+    let three = "${p2_text("r", 0.0, 0.0)},${p2_text("q1", 0.0, 20.0)},${p2_text("q2", 0.0, 50.0)}"
+    assert p2_settle(three, [("r", 40.0), ("q1", 30.0), ("q2", 20.0)], ["r", "q1", "q2"], []) == "q1@0,54 q2@0,99"
+}
+
+test "settling grows areas, nested ones first" {
+    let one = "${p2_area("a", 0.0, 90.0, p2_text("c", 0.0, 30.0), "")},${p2_text("b", 0.0, 120.0)}"
+    assert p2_settle(one, [("c", 100.0), ("b", 20.0)], ["c", "b", "a"], []) == "b@0,174 a^144"
+    let inner = "{\"id\":\"b\",\"kind\":\"area\",\"at\":[0,10],\"height\":50,\"regions\":[${p2_text("c", 0.0, 5.0)}]}"
+    let nested = "${p2_area("a", 0.0, 90.0, "${inner},${p2_text("d", 0.0, 60.0)}", "")},${p2_text("e", 0.0, 100.0)}"
+    assert p2_settle(nested, [("c", 80.0), ("d", 20.0), ("e", 20.0)], ["b", "d", "a", "e"], []) == "b^99 d@0,126 a^162 e@0,172"
+    let folded = p2_area("a", 0.0, 90.0, p2_text("c", 0.0, 30.0), ",\"collapsed\":true")
+    assert p2_settle(folded, [("c", 300.0)], ["c", "a"], []) == ""
+}
+
+test "settling moves only what is measured, from the pushers asked, on a copy" {
+    let x = "${p2_text("r", 0.0, 0.0)},${p2_text("x", 0.0, 20.0)}"
+    assert p2_settle(x, [("r", 40.0)], ["r"], []) == ""
+    let below = "${p2_text("r", 0.0, 0.0)},${p2_text("q", 0.0, 20.0)},${p2_text("x", 200.0, 60.0)}"
+    assert p2_settle(below, [("r", 40.0), ("q", 30.0)], ["r", "q", "x"], []) == "q@0,54 x@200,94"
+    let two = "${p2_text("r", 0.0, 0.0)},${p2_text("q", 0.0, 20.0)}"
+    assert p2_settle(two, [("r", 40.0), ("q", 30.0)], ["r", "q"], ["q"]) == ""
+    assert p2_settle(two, [("r", 40.0), ("q", 30.0)], ["r", "q"], ["r"]) == "q@0,54"
+    let d = p2_doc(two, "")
+    let _ = settle_regions(d.regions, [("r", 40.0), ("q", 30.0)], p2_wide(["r", "q"]), [])
+    assert d.regions[1].y == 20.0
+}
+
+fn p2_push(regions: str, hs: Vec<(str, f64)>, ids: Vec<str>, grown: Vec<(str, f64)>) -> str {
+    let d = p2_doc(regions, "")
+    p2_said(push_below(d.regions, hs, p2_wide(ids), grown), ids)
+}
+
+test "a grown region pushes its column down and never pulls up" {
+    let col = "${p2_math("r", 0.0, 0.0, "r")},${p2_math("q", 0.0, 27.0, "q")},${p2_math("s", 0.0, 90.0, "s")}"
+    assert p2_push(col, [("r", 40.0), ("q", 18.0), ("s", 18.0)], ["r", "q", "s"], [("r", 18.0)]) == "q@0,54 s@0,117"
+    let far = "${p2_math("r", 0.0, 0.0, "r")},${p2_math("q", 0.0, 90.0, "q")}"
+    assert p2_push(far, [("r", 40.0), ("q", 18.0)], ["r", "q"], [("r", 18.0)]) == ""
+    assert p2_push(far, [("r", 18.0), ("q", 18.0)], ["r", "q"], [("r", 40.0)]) == ""
+}
+
+test "growth stays in its column and below what grew, on a copy" {
+    let cols = "${p2_math("r", 0.0, 0.0, "r")},${p2_math("side", 200.0, 0.0, "s")},${p2_math("q", 0.0, 27.0, "q")},${p2_math("next", 200.0, 27.0, "n")}"
+    assert p2_push(cols, [("r", 40.0), ("side", 18.0), ("q", 18.0), ("next", 18.0)], ["r", "side", "q", "next"], [("r", 18.0)]) == "q@0,54"
+    let beside = "${p2_math("r", 0.0, 0.0, "r")},${p2_math("q", 50.0, 9.0, "q")}"
+    assert p2_push(beside, [("r", 40.0), ("q", 18.0)], ["r", "q"], [("r", 18.0)]) == ""
+    let d = p2_doc("${p2_math("r", 0.0, 0.0, "r")},${p2_math("q", 0.0, 27.0, "q")}", "")
+    let _ = push_below(d.regions, [("r", 40.0), ("q", 18.0)], p2_wide(["r", "q"]), [("r", 18.0)])
+    assert d.regions[1].y == 27.0
+}
+
+test "an area grows for a child that grew and pushes what is under it" {
+    let a = p2_area("a", 54.0, 54.0, "${p2_math("c", 0.0, 0.0, "c")},${p2_math("d", 0.0, 27.0, "d")}", "")
+    let all = "${p2_area("a", 0.0, 54.0, "${p2_math("c", 0.0, 0.0, "c")},${p2_math("d", 0.0, 27.0, "d")}", "")},${p2_math("b", 0.0, 63.0, "b")}"
+    assert p2_push(all, [("c", 30.0), ("d", 18.0), ("b", 18.0)], ["a", "c", "d", "b"], [("c", 18.0)]) == "a^72 d@0,45 b@0,81"
+    assert a != ""
+}
+
+test "an edit that makes a line taller pushes the line below, in its own undo step" {
+    let s = p2_state("${p2_math("a", 0.0, 0.0, "x := 1")},${p2_math("b", 0.0, 27.0, "y := x")}", "")
+    assert !s.dirty && p2_at(s, "b") == "0,27"
+    s.selected = "a"
+    s.begin_edit()
+    s.type_line(0, "x := 1 + zz")
+    s.commit()
+    assert find_region(s.doc, "b") is .Some(r) && r.y > 27.0
+    s.undo_step()
+    assert p2_at(s, "b") == "0,27"
+    let .Some(a) = find_region(s.doc, "a") else { assert false; return }
+    assert member_str(a.json, "expr") == "x := 1"
+}
+
+// Placing and the free canvas.
+
+test "text wraps at the column's width, to its edge on the paper" {
+    let w = 642.0
+    assert available_width(0.0, w, true) == w && available_width(558.0, w, true) == w
+    assert available_width(0.0, w, false) == w
+    assert available_width(400.0, w, false) == w - 400.0
+    assert available_width(w - 120.0, w, false) == 120.0
+    assert available_width(600.0, w, false) == w
+    let s = p2_state(p2_text("t", 600.0, 0.0), "")
+    assert s.items[0].w == s.geom.w - s.geom.left - s.geom.right
+}
+
+test "a click off the printable area of a sheet is pulled into it" {
+    let g = PageGeom {}
+    let content_w = g.w - g.left - g.right
+    let content_h = g.h - g.top - g.bottom
+    let a = place_at(g, false, 1, g.left + content_w + 300.0, g.top + 40.0)
+    assert a.0 <= content_w && a.1 == 36.0
+    assert place_at(g, false, 1, -50.0, g.top + 40.0).0 == 0.0
+    assert place_at(g, false, 1, g.left + 10.0, g.top + content_h + 30.0).1 < content_h
+    let below = place_at(g, false, 2, 100.0, g.h + 4.0)
+    assert below.1 > 0.0 && below.1 < content_h
+    assert place_at(g, false, 2, 100.0, g.h + SHEET_GAP - 4.0).1 >= content_h - 4.5
+}
+
+test "a canvas click lands where it is, on the grid" {
+    let g = PageGeom { left: 0.0, top: 0.0 }
+    assert place_at(g, true, 1, 5000.0, 300.0) == (5004.0, 297.0)
+}
+
+test "a region moved over an area's edge joins or leaves it, never past its left edge" {
+    let s = p2_state(p2_area("ar", 90.0, 90.0, p2_math("in", 0.0, 18.0, "in"), ""), "")
+    s.selected = "in"
+    s.move_selection(-45.0, 0.0)
+    assert p2_at(s, "in") == "0,18"
+    s.move_selection(0.0, -54.0)
+    assert p2_ids(s.doc.regions) == "ar in"
+    assert p2_at(s, "in") == "0,54"
+}
+
+test "a document at the origin opens as it is" {
+    let s = p2_state(p2_math("a", 0.0, 0.0, "a"), "")
+    assert p2_at(s, "a") == "0,0" && !s.dirty
+}
+
+// Pages.
+
+test "what runs off the paper is drawn with its right edge on the column's" {
+    let g = PageGeom {}
+    let w = g.w - g.left - g.right
+    let right = g.right
+    assert pull_on_paper(0.0, 200.0, w, right) == 0.0
+    assert pull_on_paper(400.0, w - 400.0 + right - 1.0, w, right) == 400.0
+    assert pull_on_paper(800.0, 100.0, w, right) == w - 100.0
+    assert pull_on_paper(w - 60.0, 40.0, w, right) == w - 60.0
+    assert pull_on_paper(w - 100.0, 300.0, w, right) == w - 300.0
+    assert pull_on_paper(300.0, w + 50.0, w, right) == 0.0
+}
+
+test "the canvas's page guides start each page where its content does" {
+    let g = PageGeom {}
+    let room = g.h - g.top - g.bottom
+    let s = State.new()
+    s.items = [Item { id: "a", kind: "math", x: 0.0, y: 0.0, h: 22.0 }, Item { id: "br", kind: "pagebreak", x: 0.0, y: 100.0, h: 18.0 }]
+    assert s.page_breaks()[1] == 118.0
+    s.items = [Item { id: "a", kind: "math", x: 0.0, y: 0.0, h: 22.0 }, Item { id: "b", kind: "math", x: 0.0, y: room - 10.0, h: 30.0 }, Item { id: "c", kind: "math", x: 0.0, y: room + 40.0, h: 22.0 }]
+    let starts = s.page_breaks()
+    assert starts.len() == 2 && starts[0] == 0.0 && starts[1] == room - 10.0
+}
+
+// Splitting.
+
+/// A table at `y` of `n` rows 25 px high under a 30 px heading row.
+fn p2_table(y: f64, n: u64) -> Item {
+    let it = Item { id: "t", kind: "table", x: 0.0, y, h: 30.0 + 25.0 * n.to_f64(), repeat: 30.0 }
+    for i in 0..(n - 1) { it.cuts.push(30.0 + 25.0 * (i + 1).to_f64()) }
+    it
+}
+
+fn p2_room() -> f64 { let g = PageGeom {}; g.h - g.top - g.bottom }
+fn p2_page(it: Item) -> u64 { let g = PageGeom {}; (it.page_y / (g.h + SHEET_GAP)).to_u64() }
+
+test "a tall table fills pages with whole rows under its heading" {
+    let g = PageGeom {}
+    let room = p2_room()
+    let h = 30.0 + 25.0 * 80.0
+    let items: Vec<Item> = [p2_table(100.0, 80), Item { id: "after", kind: "math", x: 0.0, y: 100.0 + h + 18.0, h: 22.0 }]
+    assert paginate(mut items, g, true) == 3
+    let p = items[0].parts.clone()
+    assert p.len() == 3 && p[0].from == 0.0
+    assert 100.0 + p[0].to <= room && 100.0 + p[0].to + 25.0 > room
+    assert p[1].from == p[0].to && std.f64.abs(p[1].page_y - (g.h + SHEET_GAP) - g.top) < 0.01
+    assert 30.0 + p[1].to - p[1].from <= room
+    assert p[2].from == p[1].to && p[2].to == h
+    assert p2_page(items[1]) == 2
+    let top = items[1].page_y - 2.0 * (g.h + SHEET_GAP)
+    assert std.f64.abs(top - (g.top + 30.0 + (h - p[2].from) + 18.0)) < 0.01
+}
+
+test "a split table moves on when its first rows do not fit" {
+    let g = PageGeom {}
+    let items: Vec<Item> = [p2_table(p2_room() - 40.0, 80)]
+    let _ = paginate(mut items, g, true)
+    assert p2_page(items[0]) == 1 && items[0].parts[0].from == 0.0
+    assert std.f64.abs(items[0].parts[0].page_y - (g.h + SHEET_GAP) - g.top) < 0.01
+}
+
+test "a short or kept table, or one without cuts, stays whole" {
+    let g = PageGeom {}
+    let room = p2_room()
+    let short: Vec<Item> = [p2_table(room - 100.0, 11)]
+    short[0].h = 300.0
+    let _ = paginate(mut short, g, true)
+    assert short[0].parts.is_empty() && p2_page(short[0]) == 1
+    let bare: Vec<Item> = [Item { id: "t", kind: "table", x: 0.0, y: 0.0, h: 2.0 * room }]
+    let _ = paginate(mut bare, g, true)
+    assert bare[0].parts.is_empty()
+    let kept: Vec<Item> = [p2_table(100.0, 80)]
+    kept[0].keep = true
+    let _ = paginate(mut kept, g, true)
+    assert kept[0].parts.is_empty()
+}
+
+test "what is beside a split table goes to the page of its part" {
+    let g = PageGeom {}
+    let items: Vec<Item> = [p2_table(100.0, 80), Item { id: "b", kind: "math", x: 400.0, y: 1300.0, h: 20.0 }]
+    let _ = paginate(mut items, g, true)
+    let part = items[0].parts[1]
+    assert part.from <= 1200.0 && 1200.0 < part.to
+    assert p2_page(items[1]) == 1
+    let top = items[1].page_y - (g.h + SHEET_GAP)
+    assert std.f64.abs(top - (g.top + 30.0 + 1200.0 - part.from)) < 0.01
+}
+
+/// Text of `n` lines 20 px high at `y`.
+fn p2_para(y: f64, n: u64) -> Item {
+    let it = Item { id: "p", kind: "text", x: 0.0, y, h: 20.0 * n.to_f64() }
+    for i in 0..(n - 1) { it.cuts.push(20.0 * (i + 1).to_f64()) }
+    it
+}
+
+test "split text keeps two lines on each side" {
+    let g = PageGeom {}
+    let room = p2_room()
+    assert cuts_after(p2_para(0.0, 6).cuts, 0.0, 2) == [40.0, 60.0, 80.0]
+    assert cuts_after(p2_para(0.0, 8).cuts, 40.0, 2) == [80.0, 100.0, 120.0]
+    assert cuts_after([30.0, 55.0, 80.0], 0.0, 1) == [30.0, 55.0, 80.0]
+    let items: Vec<Item> = [p2_para(room - 20.0 * 39.0 - 5.0, 40)]
+    let _ = paginate(mut items, g, true)
+    let p = items[0].parts.clone()
+    assert p.len() == 2
+    assert std.f64.round((p[0].to - p[0].from) / 20.0) == 38.0 && std.f64.round((p[1].to - p[1].from) / 20.0) == 2.0
+    let one: Vec<Item> = [p2_para(room - 30.0, 40)]
+    let _ = paginate(mut one, g, true)
+    assert p2_page(one[0]) == 1 && one[0].parts.is_empty()
+    let two: Vec<Item> = [p2_para(room - 45.0, 40)]
+    let _ = paginate(mut two, g, true)
+    assert p2_page(two[0]) == 0 && std.f64.round((two[0].parts[0].to - two[0].parts[0].from) / 20.0) == 2.0
+    let n = std.f64.ceil(2.0 * room / 20.0).to_u64() + 1
+    let ys: Vec<f64> = [0.0, 7.0, 13.0, room / 2.0]
+    for y in ys {
+        let long: Vec<Item> = [p2_para(y, n)]
+        let _ = paginate(mut long, g, true)
+        assert long[0].parts.len() >= 3
+        for q in long[0].parts { assert std.f64.round((q.to - q.from) / 20.0) >= 2.0 }
+    }
+}
+
+test "a captioned table's continuation reads in the document's language" {
+    let table = "{\"id\":\"t\",\"kind\":\"table\",\"at\":[0,0],\"rows\":[],\"caption\":{\"text\":\"Loads\"}}"
+    let s = p2_state(table, "")
+    assert "${tv_label(s, "t").replace(" –", "")} ${tv_continued(s)}" == "Table 1 (continued)"
+    let pt = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"meta\":{\"title\":\"T\",\"lang\":\"pt-BR\"},\"regions\":[${table}]}") ?? empty_document()
+    pt.show_document(move d, "")
+    assert "${tv_label(pt, "t").replace(" –", "")} ${tv_continued(pt)}" == "Tabela 1 (continuação)"
+    let bare = p2_state("{\"id\":\"t\",\"kind\":\"table\",\"at\":[0,0],\"rows\":[[\"1\"]]}", "")
+    assert bare.items[0].lead == 0.0
+}
+
+// History and selection.
+
+test "undo drops from the selection what it removed, and Delete then leaves Redo alone" {
+    let s = p2_state(p2_math("a", 0.0, 0.0, "x := 1"), "")
+    s.start_line(0.0, 40.0)
+    s.type_line(0, "y := 2")
+    s.commit()
+    let p = s.doc.regions[1].id.clone()
+    s.selected = p.clone()
+    s.undo_step()
+    assert s.selected == ""
+    s.selected = p.clone()
+    s.delete_selection()
+    assert s.dirty
+    s.redo_step()
+    assert s.doc.regions.len() == 2
+}
+
+test "deleting or moving what is not there is no step and no edit" {
+    let s = p2_state(p2_math("a", 0.0, 0.0, "x := 1"), "")
+    s.selected = "ghost"
+    s.delete_selection()
+    s.move_selection(18.0, 0.0)
+    assert s.undo.len() == 0 && !s.dirty
+}
+
+test "arrow keys on one selection are one undo step until a rest" {
+    let s = p2_state("${p2_math("a", 0.0, 0.0, "x := 1")},${p2_math("b", 0.0, 100.0, "y := 1")}", "")
+    s.selected = "a"
+    let round = 0u64
+    for i in 0..20u64 { round = s.nudge_selection(18.0, 0.0) }
+    assert s.undo.len() == 1 && p2_at(s, "a") == "360,0"
+    s.nudge_rested(round)
+    let _ = s.nudge_selection(18.0, 0.0)
+    s.selected = "b"
+    let _ = s.nudge_selection(18.0, 0.0)
+    assert s.undo.len() == 3
+    s.undo_step()
+    s.undo_step()
+    s.undo_step()
+    assert p2_at(s, "a") == "0,0"
+}
+
+test "a nudge after another change is a new step" {
+    let s = p2_state(p2_math("a", 0.0, 0.0, "x := 1"), "")
+    s.selected = "a"
+    let _ = s.nudge_selection(18.0, 0.0)
+    s.begin_edit()
+    s.type_line(0, "x := 2")
+    s.commit()
+    let _ = s.nudge_selection(18.0, 0.0)
+    assert s.undo.len() == 3
+}

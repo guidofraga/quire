@@ -194,10 +194,7 @@ pub struct Fields {
     author: str
     company: str
     date: str
-}
-
-priv fn fill(t: str, f: Fields, page: str, pages: u64, section: str) -> str {
-    t.replace("{page}", page).replace("{pages}", "$pages").replace("{date}", f.date).replace("{time}", "").replace("{file}", f.file).replace("{title}", f.title).replace("{author}", f.author).replace("{company}", f.company).replace("{section}", section)
+    time: str = ""
 }
 
 priv fn roman(n: u64, upper: bool) -> str {
@@ -220,33 +217,25 @@ pub fn band(s: Sheet, page: std.json.Value, g: Geom, top: bool, k: u64, pages: u
     let name: str = if top { "header" } else { "footer" }
     let hf = member(page, name)
     if hf.is_null() { return }
-    if k == 0 && !flag_of(member(page, "firstPage"), name, true) { return }
-    let numbering = member(page, "pageNumber")
-    let start = (number_of(numbering, "start") ?? 1.0).to_u64()
-    let number = start + k
-    let content = hf.clone()
-    if number % 2 == 0 && !member(hf, "even").is_null() { content = member(hf, "even") }
-    let size = (number_of(hf, "size") ?? 8.0) * 4.0 / 3.0
+    let first_blank = !flag_of(member(page, "firstPage"), name, true)
+    let content = content_on(hf, k, start_number(page), first_blank)
+    if content.is_null() { return }
     let color = color_of(text_of(hf, "color"), 0x6E737C)
     let room = if top { g.top } else { g.bottom }
-    let row_h = size * 1.25
+    let at = band_layout(hf, content, room)
+    let size = at.font_px
+    let row_h = at.row_h
     let image = member(content, "image")
-    let image_h = 0.0
-    if !image.is_null() {
-        image_h = std.f64.clamp(length(member(image, "height"), room / 2.0), 4.0, std.f64.max(row_h, room - 8.0))
-        row_h = std.f64.max(row_h, image_h)
-    }
-    let offset = (room - row_h) / 2.0
-    if !member(hf, "distance").is_null() { offset = std.f64.max(0.0, std.f64.min(length(member(hf, "distance"), offset), room - row_h)) }
+    let image_h = at.image_h
+    let offset = at.offset
     let y = if top { offset } else { g.paper_h - offset - row_h }
     let base = y + row_h / 2.0 + size * 0.35 - (if top { 1.8 } else { 0.7 })
-    let style = text_of(numbering, "style")
-    let shown: str = if style == "roman" { roman(number, false) } else if style == "ROMAN" { roman(number, true) } else { "$number" }
+    let words = FieldContext { page: page_label(page, k), pages, date: f.date.clone(), time: f.time.clone(), file: f.file.clone(), title: f.title.clone(), author: f.author.clone(), company: f.company.clone(), section: section.clone() }
     let style_base = Style { size, color, family: s.family, bold: flag_of(hf, "bold", false) }
     for slot in ["left", "center", "right"] {
         let text = localized(member(content, slot), s.lang)
         let has_image = !image.is_null() && (text_of(image, "slot") == slot || (slot == "left" && text_of(image, "slot").is_empty()))
-        let filled = fill(text, f, shown, pages, section)
+        let filled = fill_fields(text, words)
         let tw = if filled.is_empty() { 0.0 } else { measure(s.text.fonts, face(style_base), size, filled) }
         let iw = 0.0
         let id: u64 = 0

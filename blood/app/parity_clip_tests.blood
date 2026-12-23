@@ -1,0 +1,228 @@
+/// The original's csv, table, clipboard and share tests (`app/src/*.test.ts`).
+namespace quire.app
+
+test "csv: the delimiter of the first line" {
+    assert csv_delimiter("a,b,c\n1,2,3") == ','
+    assert csv_delimiter("a;b;c\n1,5;2,5;3") == ';'
+    assert csv_delimiter("a\tb\n1\t2") == '\t'
+    assert csv_delimiter("\"x;y\",b,c") == ','
+    assert csv_delimiter("single column") == ','
+}
+
+priv fn parsed(text: str) -> Vec<Vec<str>> { csv_parse(text, csv_delimiter(text)) }
+
+test "csv: rows and cells" {
+    assert parsed("Load,q\nDead,4.5 kN/m\r\nLive,1.5 kN/m\n") == [["Load", "q"], ["Dead", "4.5 kN/m"], ["Live", "1.5 kN/m"]]
+}
+
+test "csv: what Excel writes with decimal commas" {
+    assert parsed("\u{feff}Carga;q\nPermanente;1,5\n") == [["Carga", "q"], ["Permanente", "1,5"]]
+}
+
+test "csv: delimiters, quotes and line breaks inside quoted fields" {
+    assert parsed("a,\"b,c\",\"say \"\"hi\"\"\",\"two\nlines\"\n") == [["a", "b,c", "say \"hi\"", "two\nlines"]]
+}
+
+test "csv: empty cells are kept and short rows padded" {
+    assert parsed("a,,c\nd\n,") == [["a", "", "c"], ["d", "", ""], ["", "", ""]]
+}
+
+test "csv: a quote inside an unquoted field is text" {
+    assert parsed("12\" pipe,b") == [["12\" pipe", "b"]]
+}
+
+test "csv: an empty file is no rows" {
+    assert parsed("").len() == 0
+}
+
+test "csv: written quoting only what needs it, with a BOM and CRLF" {
+    assert csv_write([["a", "b,c", "x\"y"], ["two\nlines", " pad", "σ = 3 kN·m"]], ',') == "\u{feff}a,\"b,c\",\"x\"\"y\"\r\n\"two\nlines\",\" pad\",σ = 3 kN·m\r\n"
+}
+
+test "csv: what is written is read back" {
+    let rows: Vec<Vec<str>> = [["Load", "q; per m", "note"], ["Dead", "4,5 kN/m", "the \"usual\"\nvalue"]]
+    let ds: Vec<u8> = [',', ';', '\t']
+    for d in ds { assert csv_parse(csv_write(rows.clone(), d), d) == rows }
+}
+
+test "csv: which languages write a decimal comma" {
+    assert csv_decimal_comma("pt-BR")
+    assert csv_decimal_comma("de")
+    assert !csv_decimal_comma("en-US")
+    assert !csv_decimal_comma("not a language")
+}
+
+test "csv: the leading number written with a comma" {
+    assert csv_with_comma("4.5 kN/m") == "4,5 kN/m"
+    assert csv_with_comma("-0.25") == "-0,25"
+    assert csv_with_comma("1.25·10¹⁰ Pa") == "1,25·10¹⁰ Pa"
+    assert csv_with_comma("OK") == "OK"
+    assert csv_with_comma("12") == "12"
+}
+
+test "csv: a table name from a file name" {
+    assert csv_table_name("/Users/a/Wind loads 2024.csv") == "Wind_loads_2024"
+    assert csv_table_name("C:\\data\\cargas-permanentes.csv") == "cargas_permanentes"
+    assert csv_table_name("σ data.csv") == "σ_data"
+    assert csv_table_name("2024.csv") == ""
+    assert csv_table_name("(copy).csv") == "copy"
+}
+
+test "csv: a file imported into a named table with a header, and exported as shown" {
+    provide { std.sys.Host } {
+        let dir = "/tmp"
+        let from = "$dir/Wind loads.csv"
+        let to = "$dir/quire-parity-clip-out.csv"
+        std.sys.Fs.write_atomic(from, std.bytes.of_str("Carga;q\n\"a; b\";1,5\n"))?
+        let s = State.new()
+        s.show_document(parse_document("{\"format\":\"quire/1\",\"meta\":{\"lang\":\"pt-BR\"},\"regions\":[]}") ?? empty_document(), "")
+        act_import_csv(mut s, from)
+        let id = s.selected.clone()
+        let .Some(r) = find_region(s.doc, id) else { assert(false); return }
+        assert table_rows(r.json) == [["Carga", "q"], ["a; b", "1,5"]]
+        assert member_str(r.json, "name") == "Wind_loads"
+        act_export_csv(mut s, to)
+        let out: str = std.sys.Fs.read_text(to) ?? ""
+        assert out == "\u{feff}Carga;q\r\n\"a; b\";1,5\r\n"
+    }
+}
+
+test "table: Ctrl+Arrow runs to the end of a run, else to the next filled cell, else the edge" {
+    let rows: Vec<Vec<str>> = [["a", "b", "", "d"], ["", "", "", ""], ["x", "", "z", "w"]]
+    assert edge_jump(rows, 0, 0, 0, 1) == (0, 1)
+    assert edge_jump(rows, 0, 1, 0, 1) == (0, 3)
+    assert edge_jump(rows, 2, 2, 0, 1) == (2, 3)
+    assert edge_jump(rows, 2, 1, 0, 1) == (2, 2)
+    assert edge_jump(rows, 0, 0, 1, 0) == (2, 0)
+    assert edge_jump(rows, 1, 1, 1, 0) == (2, 1)
+    assert edge_jump(rows, 1, 1, 0, -1) == (1, 0)
+    assert edge_jump(rows, 2, 3, 0, 1) == (2, 3)
+}
+
+priv fn clip_up(c: str) -> str {
+    let from = ["c", "f", "l", "r", "s", "p"]
+    let to = ["C", "F", "L", "R", "S", "P"]
+    for i in 0..from.len() { if from[i] == c { return to[i].clone() } }
+    c.clone()
+}
+
+priv fn camel(id: str) -> str {
+    let out = ""
+    let up = false
+    for i in 8..id.len() {
+        if id.byte(i) == '-' { up = true; continue }
+        let one: str = id[i..i + 1].clone()
+        out.push(if up { clip_up(one) } else { one })
+        up = false
+    }
+    out
+}
+
+test "templates: every built-in one has a name and a description to translate, in English as listed" {
+    let listed = quire.service.templates()
+    assert listed.len() > 5
+    assert listed.len() == DLG_BUILTINS.len()
+    for t in listed {
+        let key = camel(t.id)
+        assert quire.i18n.t(.En, "templates.builtin.$key") == t.name
+        assert quire.i18n.t(.En, "templates.builtin.${key}Desc") == t.description
+        let known = false
+        for b in DLG_BUILTINS { if b.0 == key { known = true } }
+        assert known
+    }
+}
+
+test "symbols: every structure and gallery section is in the catalogs, or kept as written" {
+    let kept: Vec<str> = ["matrix", "matrix3", "for", "while", "block"]
+    let seen: u64 = 0
+    for x in quire.mathedit.symbol_table() {
+        if x.label == "" || x.category == "command" { continue }
+        seen += 1
+        let cat = "symbols.cat.${x.category}"
+        assert quire.i18n.t(.En, cat.clone()) != cat
+        let key = "symbols.${x.name}"
+        let listed = false
+        for k in kept { if k == x.name { listed = true } }
+        assert listed || quire.i18n.t(.En, key.clone()) != key
+    }
+    assert seen > 10
+}
+
+priv fn shared_doc(title: str) -> quire.doc.Document {
+    parse_document("{\"format\":\"1\",\"meta\":{\"title\":${json_str(title).encode()}},\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"q:=12 kN/m\"},{\"id\":\"b\",\"kind\":\"text\",\"at\":[0,40],\"text\":\"σ ≤ f_y, see Figure 1\"}]}") ?? empty_document()
+}
+
+priv fn refused(encoded: str, limit: u64) -> str {
+    let read = try share_decode(encoded, limit)
+    match move read {
+        .Ok(_) => "opened"
+        .Err(e) => match e { .Damaged => "damaged", .TooLarge => "too large" }
+    }
+}
+
+test "share: a document round-trips, accents and symbols included" {
+    let d = shared_doc("Cálculo — viga")
+    let link = share_link_on(d, "https://example.org/quire/?open=x#doc=old")
+    assert link.starts_with("https://example.org/quire/?open=x#doc=")
+    let encoded = share_in_hash(link) ?? ""
+    let back = share_decode(encoded, 16_000_000)?
+    assert back.to_json() == quire.service.names.explicit_names(d).to_json()
+    assert share_in_hash("#section-2") is .None
+    // only characters that survive in a URL
+    for i in 0..encoded.len() {
+        let c = encoded.byte(i)
+        assert (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+    }
+}
+
+test "share: the math in a link is as a file stores it" {
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"T := 3\"},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"2T\"}]}") ?? empty_document()
+    let back = share_decode(share_in_hash(share_link_on(d, "https://example.org/quire/")) ?? "", 16_000_000)?
+    assert (back.regions[1].text("expr") ?? "") == "2*T"
+}
+
+test "share: a link made by the original opens here" {
+    // CompressionStream("deflate-raw") of {"format":"quire/1","regions":[]}
+    let s = State.new()
+    assert s.open_link("https://guidofraga.github.io/quire/app/#doc=q1ZKyy_KTSxRslIqLM0sStU3VNJRKkpNz8zPK1ayio6tBQA")
+    assert s.doc.regions.len() == 0 && s.screen is .Editor
+    assert member_str(s.doc.json, "format") == "quire/1"
+}
+
+test "share: a link cut short, or holding what is no document, is refused" {
+    let encoded = share_in_hash(share_link_on(shared_doc("t"), "https://example.org/")) ?? ""
+    assert refused("${encoded[..encoded.len() / 2]}", 16_000_000) == "damaged"
+    let texts: Vec<str> = ["not JSON", "null", "[]", "3", "{}", "{\"format\":1}", "{\"format\":\"quire/1\",\"regions\":{}}"]
+    for text in texts { assert refused(share_encode(text), 16_000_000) == "damaged" }
+    assert refused("%%%", 16_000_000) == "damaged"
+}
+
+test "share: unpacking stops past the limit" {
+    let long = "x".repeat(2_000_000)
+    let encoded = share_encode(shared_doc(long).to_json())
+    assert encoded.len() < 10_000
+    assert refused(encoded.clone(), 1_000_000) == "too large"
+    let back = share_decode(encoded, 3_000_000)?
+    let meta: str = if back.json.get_view("meta") is .Some(m) { member_str(m.to_owned(), "title") } else { "" }
+    assert meta.len() == 2_000_000
+}
+
+test "share: images are left out, and a document with any says so" {
+    assert !share_has_images(shared_doc("t"))
+    let texts: Vec<str> = [
+        "{\"format\":\"quire/1\",\"regions\":[{\"id\":\"i\",\"kind\":\"image\",\"at\":[0,0],\"src\":\"assets/x.png\"}]}",
+        "{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a1\",\"kind\":\"area\",\"at\":[0,0],\"regions\":[{\"id\":\"i\",\"kind\":\"image\",\"at\":[0,20],\"src\":\"assets/w.png\"}]}]}",
+        "{\"format\":\"quire/1\",\"page\":{\"backgrounds\":[{\"pages\":\"1\",\"src\":\"assets/y.png\"}]},\"regions\":[]}",
+        "{\"format\":\"quire/1\",\"page\":{\"header\":{\"image\":{\"src\":\"assets/z.png\"}}},\"regions\":[]}",
+    ]
+    for text in texts { assert share_has_images(parse_document(text) ?? empty_document()) }
+}
+
+test "share: base64url round-trips every byte value" {
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..256u64 { bytes.push_byte(i.to_u8()) }
+    let text = std.enc.base64_str(bytes.view_of(), std.enc.Base64.UrlNoPad)
+    let back = std.enc.base64_decode_vec(std.bytes.of_str(text), std.enc.Base64.UrlNoPad) catch { _ => Vec<u8>.new() }
+    assert back.len() == 256
+    for i in 0..256u64 { assert back[i] == i.to_u8() }
+}

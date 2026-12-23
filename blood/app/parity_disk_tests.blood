@@ -1,0 +1,104 @@
+/// The cases of app/src/disk.test.ts, against a folder of the test's own.
+namespace quire.app
+
+fn disk_file(dir: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = std.path.join(dir, name)
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text(std.path.join(folder, "document.json"), FIXTURE)?
+    folder
+}
+
+fn disk_edit(mut s: State, line: str) {
+    s.selected = "a"
+    s.begin_edit()
+    s.type_line(0, line)
+    s.commit()
+}
+
+test "parity disk: a save expects the stamp last seen and remembers its own" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-disk")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let folder = disk_file(dir, "a.quire")?
+        let s = State.new()
+        assert s.read_from(folder)
+        let first = s.stamp.clone() ?? ""
+        disk_edit(mut s, "L := 8 'm")
+        assert s.write_to(folder)
+        assert s.conflict == "" && (s.stamp.clone() ?? "") != first
+        assert (s.stamp.clone() ?? "") == (quire.service.files.file_stamp(folder) ?? "?")
+        // Save As: nothing is expected of a place nothing was seen of
+        let other = std.path.join(dir, "b.quire")
+        assert s.write_to(other)
+        assert s.conflict == "" && s.path == other
+        assert (s.stamp.clone() ?? "") == (quire.service.files.file_stamp(other) ?? "?")
+    }
+}
+
+test "parity disk: walking away from a changed file writes nothing, and each answer does what it says" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-answers")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        for choice in ["cancel", "keep", "theirs", "copy"] {
+            let folder = disk_file(dir, "${choice}.quire")?
+            let file = std.path.join(folder, "document.json")
+            let s = State.new()
+            s.private_run = true
+            assert s.read_from(folder)
+            let seen = s.stamp.clone() ?? ""
+            let theirs = FIXTURE.replace("\"expr\"", "\"note\":\"theirs\",\"expr\"")
+            std.sys.write_text(file, theirs)?
+            disk_edit(mut s, "L := 8 'm")
+            assert !s.write_to(folder)
+            assert s.conflict == folder && (s.stamp.clone() ?? "") == seen
+            s.disk_answer(choice)
+            if choice == "cancel" {
+                assert s.conflict == "" && s.dirty && (s.stamp.clone() ?? "") == seen
+                assert std.sys.Fs.read_text(file)? == theirs
+            } else if choice == "keep" {
+                assert !s.dirty && s.conflict == ""
+                assert std.sys.Fs.read_text(file)?.contains("8 'm")
+            } else if choice == "theirs" {
+                // a second look first: it drops what was changed here
+                assert s.confirm_load && s.dirty
+                s.disk_answer("load")
+                assert !s.dirty && s.conflict == "" && std.sys.Fs.read_text(file)? == theirs
+                assert expr_of(s, "a") == "L := 6 'm"
+            } else {
+                assert s.saving_as && s.conflict == "" && s.dirty
+                assert std.sys.Fs.read_text(file)? == theirs
+            }
+        }
+    }
+}
+
+test "parity disk: keeping mine that cannot be written still remembers what was seen" {
+    provide { std.sys.Host } {
+        let s = open_state()
+        s.private_run = true
+        // a name that is never written over: the save fails
+        s.path = "/nowhere/x.zip"
+        s.stamp = .Some("seen")
+        s.conflict = s.path.clone()
+        s.disk_answer("keep")
+        assert (s.stamp.clone() ?? "") == "seen"
+    }
+}
+
+test "parity disk: a renamed note keeps its stamp" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-moved")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let old = disk_file(dir, "old.quire")?
+        let s = State.new()
+        assert s.read_from(old)
+        let seen = s.stamp.clone() ?? ""
+        let now = std.path.join(dir, "new.quire")
+        std.sys.Fs.rename(old, now)?
+        assert s.read_from(now)
+        assert s.path == now && (s.stamp.clone() ?? "") == seen
+    }
+}

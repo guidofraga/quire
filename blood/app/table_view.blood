@@ -124,7 +124,7 @@ fn tv_label(s: State, id: str) -> str {
         if caption != "" { n += 1 }
         if item.id == id { break }
     }
-    let pattern = "Table {n} –"
+    let pattern = quire.app.text_view.default_label(quire.service.language(s.doc), "table")
     if s.doc.json.get_view("styles") is .Some(styles) && styles.get_view("numbering") is .Some(numbering) {
         let own = member_str(numbering.clone(), "tables")
         if own != "" { pattern = own }
@@ -191,6 +191,8 @@ pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, part:
 
 fn tv_draw_cell(s: State, mut v: ui.View<Msg>, item: Item, r: u64, c: u64, align: str, doc_font: bool, editing: Option<(u64, u64)>, p: Palette) {
     let cell = tv_cell(item, r, c, align)
+    cell.text = s.cell_words(item, r, c, cell.text.clone())
+    if cell.text.contains("{") { cell.text = band_words(s, cell.text.clone(), (item.page_y / (s.geom.h + SHEET_GAP)).to_u64()) }
     let head = (item.head_row && r == 0) || (item.head_col && c == 0)
     let bg = if head { rgb(0xf5f7fa) } else { paper() }
     let ink = page_ink()
@@ -315,6 +317,16 @@ fn tv_range_keys(mut v: ui.View<Msg>, ed: Editing, untouched: bool) {
         v.on_key(ui.KeyIn.Char { ch: 'c' }, ui.Mods { cmd: true }, .TableOp("copy"))
         v.on_key(ui.KeyIn.Char { ch: 'x' }, ui.Mods { cmd: true }, .TableOp("cut"))
         v.on_key(ui.KeyIn.Char { ch: 'v' }, ui.Mods { cmd: true }, .TableOp("paste"))
+        let jump = ui.Mods { cmd: true }
+        let far = ui.Mods { cmd: true, shift: true }
+        v.on_key(ui.KeyIn.Up, jump, .TableOp("jump 0"))
+        v.on_key(ui.KeyIn.Down, jump, .TableOp("jump 1"))
+        v.on_key(ui.KeyIn.Left, jump, .TableOp("jump 2"))
+        v.on_key(ui.KeyIn.Right, jump, .TableOp("jump 3"))
+        v.on_key(ui.KeyIn.Up, far, .TableOp("jump_extend 0"))
+        v.on_key(ui.KeyIn.Down, far, .TableOp("jump_extend 1"))
+        v.on_key(ui.KeyIn.Left, far, .TableOp("jump_extend 2"))
+        v.on_key(ui.KeyIn.Right, far, .TableOp("jump_extend 3"))
     }
     if ed.anchor is .Some(_) {
         v.on_key(ui.KeyIn.Delete, ui.Mods {}, .TableOp("clear"))
