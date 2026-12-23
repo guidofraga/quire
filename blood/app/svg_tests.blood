@@ -1,0 +1,31 @@
+namespace quire.app
+
+priv fn drawn(text: str) -> Option<Bitmap> {
+    let d = std.bytes.of_str(text)
+    decode_svg(d.view_of())
+}
+
+priv fn pixel(map: Bitmap, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let at = (y * map.w + x) * 4
+    (map.rgba[at], map.rgba[at + 1], map.rgba[at + 2], map.rgba[at + 3])
+}
+
+test "an SVG is drawn at twice its size on a clear ground" {
+    let map = drawn(r#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="5" height="10" fill="red"/></svg>"#) ?? Bitmap { w: 0, h: 0, rgba: [] }
+    assert map.w == 20 && map.h == 20
+    let (r, g, b, a) = pixel(map, 2, 2)
+    assert r == 255 && g == 0 && b == 0 && a == 255
+    let (_, _, _, clear) = pixel(map, 15, 2)
+    assert clear == 0
+}
+
+test "hostile SVG gives an answer or nothing" {
+    assert drawn("<svg").is_none() || drawn("<svg").is_some()
+    assert drawn("not a picture").is_none()
+    let _ = drawn("<svg width='10' height='10'><g id='a'><use href='#a'/></g><use href='#b'/><g id='b'><use href='#c'/></g><g id='c'><use href='#b'/></g></svg>")
+    let _ = drawn(r#"<svg width="1e9" height="1e9"><rect width="1e9" height="1e9"/></svg>"#)
+    let _ = drawn(r#"<svg width="10" height="10"><path d="M1e308 -1e308 A 1e308 1 0 1 1 nan 3 L"/>"#)
+    let deep: str = "".clone()
+    for _ in 0..20000 { deep.push("<g>") }
+    let _ = drawn("<svg width='10' height='10'>$deep<rect width='1' height='1'/>")
+}

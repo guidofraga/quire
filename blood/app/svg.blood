@@ -1,0 +1,53 @@
+/// SVG pictures, drawn by `vendor/svg` at twice their size so they stay sharp. The file may come
+/// from anyone: its bytes and the bitmap are bounded, and nothing outside it is loaded.
+namespace quire.app
+
+const SVG_MAX_BYTES: u64 = 4_000_000
+const SVG_MAX_PIXELS: u64 = 4_000_000
+const SVG_SCALE: u64 = 2
+
+/// Whether the bytes are an SVG drawing (XML whose root may follow a declaration and comments).
+pub fn is_svg(d: [u8]) -> bool {
+    let n = std.num.min(d.len(), 65536)
+    let i: u64 = 0
+    if n >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF { i = 3 }
+    while i < n && (d[i] == ' ' || d[i] == '\n' || d[i] == '\r' || d[i] == '\t') { i += 1 }
+    if i >= n || d[i] != '<' { return false }
+    while i + 4 < n {
+        if d[i] == '<' && d[i + 1] == 's' && d[i + 2] == 'v' && d[i + 3] == 'g' { return true }
+        i += 1
+    }
+    false
+}
+
+/// The size the drawing asks to be shown at; none when it cannot be drawn.
+pub fn svg_size(d: [u8]) -> Option<(u64, u64)> {
+    if d.len() > SVG_MAX_BYTES || !is_svg(d) { return .None }
+    try {
+        let vp = svg.probe_svg_viewport(d, 0, 0)?
+        if vp.width == 0 || vp.height == 0 { return .None }
+        .Some((vp.width, vp.height))
+    } catch {
+        svg.Error.CanvasTooLarge { width: _, height: _ } => .None,
+        svg.Error.InvalidDimension => .None,
+    }
+}
+
+pub fn decode_svg(d: [u8]) -> Option<Bitmap> {
+    let (w, h) = svg_size(d)?
+    if w > 100_000 || h > 100_000 { return .None }
+    let rw = w * SVG_SCALE
+    let rh = h * SVG_SCALE
+    if rw * rh > SVG_MAX_PIXELS || rw > 8192 || rh > 8192 {
+        let fit = std.f64.min(std.f64.sqrt(SVG_MAX_PIXELS.to_f64() / (rw.to_f64() * rh.to_f64())), 8192.0 / std.num.max(rw, rh).to_f64())
+        rw = std.num.max(1, (rw.to_f64() * fit).to_u64())
+        rh = std.num.max(1, (rh.to_f64() * fit).to_u64())
+    }
+    try {
+        let surface = svg.render(d, rw, rh)?
+        .Some(Bitmap { w: surface.width, h: surface.height, rgba: surface.pixels.clone() })
+    } catch {
+        svg.Error.CanvasTooLarge { width: _, height: _ } => .None,
+        svg.Error.InvalidDimension => .None,
+    }
+}
