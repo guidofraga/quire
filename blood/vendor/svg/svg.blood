@@ -29,6 +29,9 @@ pub struct RenderState {
     pub group_opacity: f64,
     pub in_defs: bool,
     pub pushed_ancestor: bool,
+    pub dash: Span,
+    pub dash_offset: f64,
+    pub clip: Span,
 }
 
 priv fn default_state() -> RenderState {
@@ -49,6 +52,9 @@ priv fn default_state() -> RenderState {
         group_opacity: 1.0,
         in_defs: false,
         pushed_ancestor: false,
+        dash: span_empty(),
+        dash_offset: 0.0,
+        clip: span_empty(),
     }
 }
 
@@ -98,6 +104,9 @@ pub struct Context {
     pub ancestor_starts: Vec<u64>,
     priv ancestor_counts: Map<u64, u64> = Map.new<u64, u64>(),
     pub visit_count: u64,
+    priv css: Vec<CssRule> = [],
+    priv clip_skip: u64 = 0,
+    priv masked: u64 = 0,
     pub stats: RenderStats,
 }
 
@@ -405,7 +414,11 @@ priv fn apply_prop(data: [u8], key: Span, val: Span, ref_w: f64, ref_h: f64, mut
                 st.display_none = false
             }
         },
-        9u64 => if span_eq(data, key, "fill-rule") {
+        9u64 => if span_eq(data, key, "clip-path") {
+            if parse_paint(data, v) is .Some(p) {
+                if p is .Url(id) { st.clip = id }
+            }
+        } else if span_eq(data, key, "fill-rule") {
             if span_eq_ascii_lower(data, v, "evenodd") { st.fill_rule = .EvenOdd }
             else if span_eq_ascii_lower(data, v, "nonzero") { st.fill_rule = .NonZero }
         },
@@ -435,15 +448,20 @@ priv fn apply_prop(data: [u8], key: Span, val: Span, ref_w: f64, ref_h: f64, mut
             else if span_eq_ascii_lower(data, v, "bevel") { st.stroke_join = .Bevel }
             else if span_eq_ascii_lower(data, v, "miter") { st.stroke_join = .Miter }
         },
+        16u64 => if span_eq(data, key, "stroke-dasharray") {
+            st.dash = if span_eq_ascii_lower(data, v, "none") { span_empty() } else { v }
+        },
         17u64 => if span_eq(data, key, "stroke-miterlimit") {
             let m = parse_f64_span(data, v, st.stroke_miter)
             if m >= 1.0 { st.stroke_miter = m }
+        } else if span_eq(data, key, "stroke-dashoffset") {
+            st.dash_offset = parse_f64_span(data, v, st.dash_offset)
         },
         _ => (),
     }
 }
 
-priv fn apply_element_attrs(data: [u8], attrs: [XmlAttr], ref_w: f64, ref_h: f64, mut st: RenderState, mut styles: Vec<XmlAttr>) {
+priv fn apply_element_attrs(data: [u8], tag: Span, attrs: [XmlAttr], css: [CssRule], ref_w: f64, ref_h: f64, mut st: RenderState, mut styles: Vec<XmlAttr>) {
     let inherited_none = st.display_none
     let style_span = span_empty()
     let has_style = false
@@ -459,6 +477,7 @@ priv fn apply_element_attrs(data: [u8], attrs: [XmlAttr], ref_w: f64, ref_h: f64
             apply_prop(data, k, a.val, ref_w, ref_h, mut st)
         }
     }
+    apply_css(data, tag, attrs, css, ref_w, ref_h, mut st, mut styles)
     if has_style {
         parse_style_into(data, style_span, mut styles)
         for decl in styles {
@@ -532,6 +551,20 @@ priv fn parse_grad_elem(data: [u8], attrs: [XmlAttr], vp: Viewport) -> LinearGra
     g
 }
 
+priv fn parse_radial(data: [u8], attrs: [XmlAttr], vp: Viewport, mut g: LinearGradient) {
+    g.radial = true
+    let units = g.units
+    let w = vp.ref_w
+    let h = vp.ref_h
+    let diag = safe_diag(w, h)
+    let mid = if units is .UserSpaceOnUse { 0.5 } else { 0.0 }
+    g.cx = if find_attr(data, attrs, "cx") is .Some(s) { parse_grad_coord(data, s, units, w, 0.5) } else if units is .UserSpaceOnUse { mid * w } else { 0.5 }
+    g.cy = if find_attr(data, attrs, "cy") is .Some(s) { parse_grad_coord(data, s, units, h, 0.5) } else if units is .UserSpaceOnUse { mid * h } else { 0.5 }
+    g.r = if find_attr(data, attrs, "r") is .Some(s) { parse_grad_coord(data, s, units, diag, 0.5) } else if units is .UserSpaceOnUse { mid * diag } else { 0.5 }
+    g.fx = if find_attr(data, attrs, "fx") is .Some(s) { parse_grad_coord(data, s, units, w, g.cx) } else { g.cx }
+    g.fy = if find_attr(data, attrs, "fy") is .Some(s) { parse_grad_coord(data, s, units, h, g.cy) } else { g.cy }
+}
+
 priv fn parse_grad_stop(data: [u8], attrs: [XmlAttr], mut styles: Vec<XmlAttr>) -> GradStop {
     let off = 0.0
     let col = rgba_black()
@@ -586,8 +619,9 @@ priv fn index_definitions(data: [u8], events: [XmlEvent], event_attrs: [XmlAttr]
                         ctx.ids.push(IdEntry { id, start: idx })
                     }
                 }
-                if span_eq(data, ln, "linearGradient") {
+                if span_eq(data, ln, "linearGradient") || span_eq(data, ln, "radialGradient") {
                     let g = parse_grad_elem(data, attrs, vp)
+                    if span_eq(data, ln, "radialGradient") { parse_radial(data, attrs, vp, mut g) }
                     ctx.gradients.push(move g)
                     if !self_close {
                         active_grad = .Some(ctx.gradients.len() - 1)
@@ -812,8 +846,12 @@ priv fn paint_path(
         .CurrentColor => paint_solid(mut canvas, mut ctx, st.transform, rule, pack_premul(st.color, op), is_fill)
         .Url(id) => {
             let .Some(gi) = find_grad_index(data, ctx.gradients.view_of(), ctx.grad_index.view_of(), id) else { return }
+            if ctx.gradients[gi].radial {
+                if is_fill { paint_radial(mut canvas, ctx.path, st.transform, rule, ctx.gradients[gi], op, mut ctx.raster_sc, mut ctx.masked) }
+                else { paint_radial(mut canvas, ctx.stroke_path, st.transform, .NonZero, ctx.gradients[gi], op, mut ctx.raster_sc, mut ctx.masked) }
+            }
             let bbox = if ctx.gradients[gi].units is .ObjectBoundingBox { path_bbox(ctx.path) } else { bbox_empty() }
-            if prepare_linear_gradient_for(mut ctx.gradients[gi], st.transform, bbox, op, mut ctx.shader) {
+            if !ctx.gradients[gi].radial && prepare_linear_gradient_for(mut ctx.gradients[gi], st.transform, bbox, op, mut ctx.shader) {
                 let lut = ctx.gradients[gi].lut.view_of()
                 let ao = ctx.gradients[gi].lut_all_opaque
                 let az = ctx.gradients[gi].lut_all_zero
@@ -1024,14 +1062,26 @@ priv fn render_subtree(
                 let st = ctx.state_stack[ctx.state_stack.len() - 1].clone()
                 st.group_opacity = 1.0
                 st.pushed_ancestor = false
+                st.clip = span_empty()
                 if single_element && rel_depth == 0 {
                     st.in_defs = false
                 }
-                if is_non_rendered_container(data, tag) && !(single_element && rel_depth == 0 && span_eq(data, tag, "symbol")) {
+                if is_non_rendered_container(data, tag) && !(single_element && rel_depth == 0 && (span_eq(data, tag, "symbol") || span_eq(data, tag, "clipPath"))) {
                     st.in_defs = true
                 }
-                apply_element_attrs(data, attrs, vp.ref_w, vp.ref_h, mut st, mut ctx.styles)
+                apply_element_attrs(data, tag, attrs, ctx.css.view_of(), vp.ref_w, vp.ref_h, mut st, mut ctx.styles)
                 let elem_op = st.group_opacity
+
+                if !st.clip.is_empty() && ev_idx != ctx.clip_skip && !st.in_defs && !st.display_none {
+                    if find_id_start(data, ctx.ids.view_of(), ctx.id_index.view_of(), st.clip) is .Some(clip_at) {
+                        let parent = ctx.state_stack[ctx.state_stack.len() - 1].clone()
+                        if draw_clipped(data, events, event_attrs, ev_idx, clip_at, vp, parent, st.transform, use_depth, mut canvas, mut ctx) {
+                            if !self_close { idx = element_end(events, idx) }
+                            if single_element && rel_depth == 0 { break }
+                            continue
+                        }
+                    }
+                }
 
                 if !st.in_defs && !st.display_none && st.visible && elem_op > 1e-6 {
                     if span_eq(data, tag, "use") {
@@ -1078,7 +1128,12 @@ priv fn render_subtree(
                                     join: st.stroke_join,
                                     miter_limit: st.stroke_miter,
                                 }
-                                expand_stroke_in(ctx.path, ss, tol, st.transform, mut ctx.stroke_sc, mut ctx.stroke_path)
+                                let dashed = path_buf_new(0)
+                                if !st.dash.is_empty() && dash_path(data, st.dash, st.dash_offset, sc_factor, ctx.path, mut dashed) {
+                                    expand_stroke_in(dashed, ss, tol, st.transform, mut ctx.stroke_sc, mut ctx.stroke_path)
+                                } else {
+                                    expand_stroke_in(ctx.path, ss, tol, st.transform, mut ctx.stroke_sc, mut ctx.stroke_path)
+                                }
                                 draw_stroke = !ctx.stroke_path.is_empty()
                             }
                             let layer_base = ctx.layers.len()
@@ -1203,6 +1258,9 @@ pub fn render_svg_into(
     if clear { canvas_clear(mut canvas, bg_premul) }
     ctx.stats = RenderStats { fills: 0, strokes: 0 }
     ctx.visit_count = 0
+    ctx.masked = 0
+    ctx.clip_skip = std.u64.MAX
+    parse_stylesheets(data, mut ctx.css)
     ancestor_clear(mut ctx)
     ctx.layers.clear()
     ctx.layer_ops.clear()
@@ -1214,7 +1272,7 @@ pub fn render_svg_into(
     let events = std.mem.replace(mut ctx.events, Vec.with_capacity<XmlEvent>(0))
     let event_attrs = std.mem.replace(mut ctx.event_attrs, Vec.with_capacity<XmlAttr>(0))
     tokenize_xml(data, mut events, mut event_attrs)
-    if has_ascii_needle(data, "Gradient") || has_ascii_needle(data, "<use") || has_ascii_needle(data, ":use") {
+    if has_ascii_needle(data, "Gradient") || has_ascii_needle(data, "clipPath") || has_ascii_needle(data, "<use") || has_ascii_needle(data, ":use") {
         index_definitions(data, events.view_of(), event_attrs.view_of(), vp, mut ctx)
     } else {
         ctx.gradients.clear()
@@ -1229,7 +1287,7 @@ pub fn render_svg_into(
                     let attrs = event_attrs[attr_start..attr_start + attr_count]
                     let root = default_state()
                     root.transform = vp.root_tf
-                    apply_element_attrs(data, attrs, vp.ref_w, vp.ref_h, mut root, mut ctx.styles)
+                    apply_element_attrs(data, local_name(data, name), attrs, ctx.css.view_of(), vp.ref_w, vp.ref_h, mut root, mut ctx.styles)
                     let root_op = root.group_opacity
                     if !root.display_none && root_op > 1e-6 {
                         if ctx.ids.len() > 0 {

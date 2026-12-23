@@ -29,3 +29,22 @@ test "hostile SVG gives an answer or nothing" {
     for _ in 0..20000 { deep.push("<g>") }
     let _ = drawn("<svg width='10' height='10'>$deep<rect width='1' height='1'/>")
 }
+
+test "clips, dashes, style rules and radial gradients are drawn" {
+    let map = drawn("<svg width='20' height='10'><style>.a { fill: lime }</style><clipPath id='c'><rect width='5' height='10'/></clipPath><rect class='a' width='10' height='10' clip-path='url(#c)'/><line x1='10' y1='5' x2='20' y2='5' stroke='black' stroke-width='2' stroke-dasharray='4'/><radialGradient id='r'><stop offset='0' stop-color='red'/><stop offset='1' stop-color='blue'/></radialGradient><rect x='10' width='4' height='4' fill='url(#r)'/></svg>") ?? Bitmap { w: 0, h: 0, rgba: [] }
+    assert map.w == 40 && map.h == 20
+    let (_, g, _, a) = pixel(map, 4, 4)
+    assert g == 255 && a == 255
+    let (_, _, _, cut) = pixel(map, 14, 4)
+    assert cut == 0
+    let (_, _, _, dash) = pixel(map, 22, 10)
+    let (_, _, _, gap) = pixel(map, 30, 10)
+    assert dash == 255 && gap == 0
+    let (red, _, blue, _) = pixel(map, 24, 4)
+    assert red > blue
+}
+
+test "a clipPath that clips by itself, and a dash too fine, do not hang" {
+    let _ = drawn("<svg width='10' height='10'><clipPath id='c'><rect width='5' height='5' clip-path='url(#c)'/><use href='#g'/></clipPath><g id='g' clip-path='url(#c)'><rect width='9' height='9'/></g></svg>")
+    let _ = drawn("<svg width='10' height='10'><path d='M0 0 L1e300 0' stroke='black' stroke-dasharray='0.000001'/><path d='M0 0 L1e9 0' stroke='black' stroke-dasharray='1,1'/></svg>")
+}
