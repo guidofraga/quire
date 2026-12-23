@@ -55,3 +55,36 @@ test "saving from the browser onto a file that exists asks first and writes noth
         assert std.sys.Fs.read_text(path)? == "kept"
     }
 }
+
+test "the palette opens with the keyboard in its search field; Esc closes it" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        run.s.screen = .Editor
+        frame(mut w, run)
+        turn(mut w, mut run, .Palette)
+        // the window focuses once the field is drawn; this driver asks before, so ask again
+        send(mut w, mut run, .Focus { id: ui.key("app").child("palette").child("card").child("query") })
+        assert run.s.palette
+        assert w.focused() == ui.key("app").child("palette").child("card").child("query")
+        step(mut w, mut run, .Commit { text: "zoom" })
+        assert run.s.query == "zoom"
+        key(mut w, mut run, ui.KeyIn.Down)
+        assert run.s.dlg.sel == 1
+        key(mut w, mut run, ui.KeyIn.Escape)
+        assert !run.s.palette
+        assert run.s.dlg.sel == 0
+    }
+}
+
+test "Esc closes an open dialog" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.screen = .Editor
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        frame(mut w, run)
+        turn(mut w, mut run, .Dlg(.Show("help")))
+        key(mut w, mut run, ui.KeyIn.Escape)
+        assert run.s.dlg.open == ""
+    }
+}

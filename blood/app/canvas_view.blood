@@ -1,0 +1,150 @@
+/// The free canvas (`Canvas.tsx` without pages): a dot grid with the printable column, where
+/// each page starts and its "Page n" tag, all scrolling with the content.
+namespace quire.app
+
+/// `.viewport.pattern-dots`: one dot in the middle of every 18px tile; the tiles start at the
+/// view's origin (48, 24).
+const TILE: f64 = 18.0
+/// Where the document's (0, 0) is drawn (`view: { x: 48, y: 24 }`). Regions are placed 1px
+/// before it (`s.geom`), which is what their own padding adds.
+const ORIGIN_X: f64 = 48.0
+const ORIGIN_Y: f64 = 24.0
+/// The column fades out over its last 120px (`.page-column` mask).
+const FADE_OUT: f64 = 120.0
+const FADE_STEPS: u64 = 12
+
+fn canvas_ground(s: State, mut v: ui.View<Msg>) {
+    let paper_geom = page_geom(s.doc)
+    let column = paper_geom.w - paper_geom.left - paper_geom.right
+    let room = std.f64.max(paper_geom.h - paper_geom.top - paper_geom.bottom, 100.0)
+    let bottom = 0.0
+    let start = 0.0
+    let starts: Vec<f64> = [0.0]
+    for it in s.items {
+        if it.y + it.h > bottom { bottom = it.y + it.h }
+        while it.y >= start + room {
+            start += room
+            starts.push(start)
+        }
+        // a region that would cross the break takes it up to its own top
+        if it.y + it.h > start + room && it.h <= room && it.y > start {
+            start = it.y
+            starts.push(start)
+        }
+    }
+    let last = starts[starts.len() - 1]
+    let column_h = std.f64.max(bottom, last) + std.f64.max(room / 3.0, 160.0)
+    let low = std.f64.max(900.0, ORIGIN_Y + column_h)
+    dot_grid(s, mut v, low)
+    catch_clicks(s, mut v, low)
+    printable_column(s, mut v, column, column_h)
+    for i in 0..starts.len() {
+        page_start(s, mut v, i, starts[i], paper_geom.w, paper_geom.left, column)
+    }
+}
+
+fn dot_grid(s: State, mut v: ui.View<Msg>, low: f64) {
+    let width = px(s, s.geom.w)
+    let tile = px(s, TILE)
+    let dot = ui.canvas.StrokeStyle { width: px(s, 1.8), ink: grid_line() }
+    v.col("dots", ui.Box { w: .Hug }) { mut v =>
+        for row in 0..(low / TILE).to_u64() + 1 {
+            v.col_ix(row, ui.Box { w: .Hug }) { mut v =>
+                v.canvas_static("row", ui.Size { w: width, h: tile }) { c =>
+                    let y = tile * (15.0 / 18.0)
+                    let x = tile * (3.0 / 18.0)
+                    while x < width {
+                        c.line(ui.canvas.Pt.new(x - 0.9, y), ui.canvas.Pt.new(x + 0.9, y), dot)
+                        x += tile
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A click on the empty canvas puts the insertion point there.
+fn catch_clicks(s: State, mut v: ui.View<Msg>, low: f64) {
+    v.col("ground", ui.Box { w: .Hug }) { mut v =>
+        v.rect("hit", ui.Box { w: .Fixed(px(s, s.geom.w)), h: .Fixed(px(s, low)) })
+        v.on_drag({ ev =>
+            if ev.kind is .Start {
+                let x = (ev.x - ev.rect.x).to_f64() / s.zoom - s.geom.left
+                let y = (ev.y - ev.rect.y).to_f64() / s.zoom - s.geom.top
+                .Some(Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
+            } else { .None }
+        })
+    }
+}
+
+/// `--guide-line` on paper, faded toward it by `alpha`. Opaque, as the engine blends in linear
+/// light and the browser does not.
+priv fn guide(alpha: f64) -> ui.Color {
+    let a = std.f64.max(std.f64.min(alpha, 1.0), 0.0)
+    rgb(channel(a, 197.0) * 65536 + channel(a, 216.0) * 256 + channel(a, 246.0))
+}
+
+priv fn channel(a: f64, full: f64) -> u32 { (255.0 - a * (255.0 - full)).to_u32() }
+
+/// `.page-column`: the accent at 2.5% with 26% edges, fading out below the content.
+fn printable_column(s: State, mut v: ui.View<Msg>, width: f64, height: f64) {
+    let solid = std.f64.max(height - FADE_OUT, 0.0)
+    column_slice(s, mut v, 0, 0.0, solid, width, 1.0)
+    let step = (height - solid) / FADE_STEPS.to_f64()
+    for i in 0..FADE_STEPS {
+        let alpha = 1.0 - (i.to_f64() + 0.5) / FADE_STEPS.to_f64()
+        column_slice(s, mut v, i + 1, solid + i.to_f64() * step, step, width, alpha)
+    }
+}
+
+fn column_slice(s: State, mut v: ui.View<Msg>, key: u64, top: f64, height: f64, width: f64, alpha: f64) {
+    let fill = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, (0.045 * alpha).to_f32())) })
+    let edge = v.style(ui.Style { bg: .Some(guide(alpha)) })
+    v.col_ix(2000000 + key, ui.Box { w: .Hug, pad: inset(px(s, ORIGIN_X), px(s, ORIGIN_Y + top)) }) { mut v =>
+        v.row("slice", ui.Box { w: .Fixed(px(s, width.floor() + 1.0)), h: .Fixed(px(s, height)), style: fill }) { mut v =>
+            v.rect("left", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
+            v.rect("gap", ui.Box { w: .Fill, h: .Fixed(1.0) })
+            v.rect("right", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
+        }
+    }
+}
+
+/// `.page-break` across the paper's width, fading into the margins, and `.page-label` beside
+/// the column.
+fn page_start(s: State, mut v: ui.View<Msg>, page: u64, at: f64, paper_w: f64, margin: f64, column: f64) {
+    let y = ORIGIN_Y + at
+    let fade = margin * 0.75
+    let from = ORIGIN_X - margin
+    v.col_ix(3000000 + page, ui.Box { w: .Hug }) { mut v =>
+        v.stack("parts", ui.Box { w: .Hug }) { mut v =>
+        line_part(s, mut v, 0, from + fade, y, paper_w - 2.0 * fade, 1.0)
+        let step = fade / 8.0
+        for i in 0..8u64 {
+            let alpha = (i.to_f64() + 0.5) / 8.0
+            line_part(s, mut v, i + 1, from + i.to_f64() * step, y, step, alpha)
+            line_part(s, mut v, i + 9, from + paper_w - (i.to_f64() + 1.0) * step, y, step, alpha)
+        }
+        let pill = v.style(ui.Style { bg: .Some(rgb(0xeef3fc)), radius: px(s, 8.0) })
+        v.col("tag", ui.Box { w: .Hug, pad: inset(px(s, ORIGIN_X + column + 12.0), px(s, y - 8.0)) }) { mut v =>
+            v.row("page", ui.Box { w: .Fixed(px(s, 47.3)), h: .Fixed(px(s, 16.0)), style: pill, align: .Center, justify: .Center }) { mut v =>
+                line_text(mut v, "label", page_label(s, page), px(s, 10.0), 2, rgb(0x1c4386))
+            }
+        }
+        }
+    }
+}
+
+priv fn page_label(s: State, page: u64) -> str {
+    quire.i18n.tv(s.dlg.lang, "canvas.page", [quire.i18n.Arg.of_str("n", "${page + 1}")])
+}
+
+/// A piece of a break line; what lies left of the view is cut off.
+fn line_part(s: State, mut v: ui.View<Msg>, key: u64, x: f64, y: f64, width: f64, alpha: f64) {
+    let left = std.f64.max(x, 0.0)
+    let w = x + width - left
+    if w <= 0.0 { return }
+    let ink = v.style(ui.Style { bg: .Some(guide(alpha)) })
+    v.col_ix(key, ui.Box { w: .Hug, pad: inset(px(s, left), px(s, y)) }) { mut v =>
+        v.rect("line", ui.Box { w: .Fixed(px(s, w)), h: .Fixed(1.0), style: ink })
+    }
+}
