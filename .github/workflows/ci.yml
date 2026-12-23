@@ -239,12 +239,20 @@ jobs:
 
   # AppKit printing (print.rs), RunEvent::Opened and the Windows branches are only compiled here
   app-macos-windows:
+    # release.yml looks for these names: they don't change with the machine
+    name: app-macos-windows (${{ matrix.system }})
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
-        platform: [macos-latest, windows-latest]
+        include:
+          # an Intel Mac while GitHub is short of Apple Silicon ones, which jobs wait hours for
+          # (December 2026); macos-latest, an Apple Silicon Mac, again when they are back
+          - system: macos
+            platform: macos-26-intel
+          - system: windows
+            platform: windows-latest
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 45
     steps:
@@ -275,7 +283,7 @@ jobs:
         if: steps.export-macos.outcome == 'failure'
         run: |
           echo "::warning title=macOS PDF export failed::The export tests failed on the macOS runner (not blocking); see the \"Export a PDF (macOS)\" step's log"
-          echo "**macOS PDF export failed** (not blocking): see the app-macos-windows (macos-latest) job's \"Export a PDF (macOS)\" step." >> "$GITHUB_STEP_SUMMARY"
+          echo "**macOS PDF export failed** (not blocking): see the app-macos-windows (macos) job's \"Export a PDF (macOS)\" step." >> "$GITHUB_STEP_SUMMARY"
       # the engine on Windows: paths, line endings (fixtures compared byte for byte)
       - name: Engine tests (Windows)
         if: runner.os == 'Windows'
