@@ -60,50 +60,11 @@ pub fn tx_adopt(mut s: State) {
     s.tx_at = start + to
 }
 
-/// `1\.` then `5` is a number after all: the backslash that kept `1.` from being a list goes.
-fn tx_unneeded(source: str, at: u64, text: str) -> Option<(str, u64)> {
-    if text == " " || text == "-" || (at < source.len() && source.byte(at) != '\n') { return .None }
-    let start = at
-    while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
-    let head: str = "${source[start..at]}"
-    if head.len() < 2 || head.len() > 6 { return .None }
-    let digits = head.ends_with("\\.") || head.ends_with("\\)")
-    for i in 0..(if digits { head.len() - 2 } else { 0u64 }) { if head.byte(i) < '0' || head.byte(i) > '9' { digits = false } }
-    if !(digits || head == "\\-" || head == "\\+") { return .None }
-    let next: str = "${source[..start]}${head.replace("\\", "")}$text${source[at..]}"
-    if shown(next).seen != shown("${source[..at]}$text${source[at..]}").seen { return .None }
-    .Some((move next, at + text.len() - 1))
-}
-
-/// A space after `-`, `1.` or `#` at a line's start, or a third dash, would make a list, a
-/// heading or a rule of what was typed: the marker is kept as words.
-fn tx_marker(source: str, at: u64, text: str) -> Option<(str, u64)> {
-    if (text != " " && text != "-") || (at < source.len() && source.byte(at) != '\n') { return .None }
-    let start = at
-    while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
-    let head: str = "${source[start..at]}"
-    if head == "" { return .None }
-    let made = ""
-    if text == "-" {
-        if head.replace("\\", "") != "--" { return .None }
-        made = "\\--"
-    } else {
-        let hashes = true
-        for i in 0..head.len() { if head.byte(i) != '#' { hashes = false } }
-        if hashes || head == "-" || head == "+" || head == "*" || head == ">" || head == ":" { made = "\\$head" }
-        else {
-            let typed: str = "$head "
-            let literal = tc_literal_start(typed)
-            if literal == typed { return .None }
-            made = "${literal[..literal.len() - 1]}"
-        }
+fn tx_marker_only(line: str) -> bool {
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if !(c == '-' || c == '#' || c == '.' || c == ' ' || (c >= '0' && c <= '9')) { return false }
     }
-    let next: str = "${source[..start]}$made$text${source[at..]}"
-    .Some((move next, start + made.len() + 1))
-}
-
-fn tx_marks(s: str) -> bool {
-    for i in 0..s.len() { if !"#-.".contains("${s[i..i + 1]}") && !(s.byte(i) >= '0' && s.byte(i) <= '9') { return false } }
     true
 }
 
@@ -111,20 +72,16 @@ fn tx_marks(s: str) -> bool {
 /// would be read as markup, and freely at the end of a line, where trailing spaces and list or
 /// heading markers are being typed.
 fn tx_insert(source: str, at: u64, text: str) -> Option<(str, u64)> {
-    if tx_unneeded(source, at, text) is .Some(found) { return .Some((found.0.clone(), found.1)) }
-    if tx_marker(source, at, text) is .Some(found) { return .Some((found.0.clone(), found.1)) }
+    if lk_ends(source, at) { return .Some(("${source[..at]}\n\n$text${source[at..]}", at + 2 + text.len())) }
     if type_at(source, at, text) is .Some(next) { return .Some((next, at + text.len())) }
     let start = at
     while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
     let at_end = at == source.len() || source.byte(at) == '\n'
     let raw: str = "${source[..at]}$text${source[at..]}"
     let head: str = "${source[start..at]}"
-    // after a bare marker, which reads as an empty item until more is typed
-    if at_end && head.len() > 0 && head.len() < 8 && tx_marks(head) && tx_marks(text) { return .Some((raw, at + text.len())) }
-    // `1.x`: what read as an empty item is words once more is typed
-    if at_end && shown(raw).seen.ends_with("$head$text\n") { return .Some((raw, at + text.len())) }
-    // what would start a list, a heading or a quote stays words, as the original stores it
-    if at_end && text == " " { return .Some((raw, at + text.len())) }
+    // `+ ` and three dashes would be read as a list and a rule: the original keeps them as words
+    if at_end && ((head == "+" && text == " ") || (head == "--" && text == "-")) { return .Some(("${source[..start]}\\${source[start..at]}$text${source[at..]}", at + text.len() + 1)) }
+    if at_end && (tx_marker_only("$head$text") || text == " ") { return .Some((raw, at + text.len())) }
     let escaped: str = "${source[..at]}\\$text${source[at..]}"
     let before = shown(source)
     if added_at(before.seen, shown(escaped).seen, text).is_some() { return .Some((escaped, at + text.len() + 1)) }
