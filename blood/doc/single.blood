@@ -1,0 +1,176 @@
+/// The bundle on disk: the `.quire` folder and the `.quirez` ZIP of the same tree.
+namespace quire.doc.single
+
+/// The most one file of a document may hold.
+pub const ENTRY_BYTES: u64 = 268_435_456
+const TOO_LARGE: str = "this file is too large or damaged"
+
+pub const PRODUCER: str = "quire 0.14.0-blood"
+
+/// A file of a bundle, by its `/` separated name.
+pub struct File { name: str, bytes: Vec<u8> }
+
+/// Whether `path` names a single-file document (by extension; it may not exist yet).
+pub fn is_single_file(path: str) -> bool {
+    let n = path.len()
+    if n < 8 { return false }
+    let want = ".quirez"
+    for i in 0..7u64 {
+        let c = path.byte(n - 7 + i)
+        let l = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if l != want.byte(i) { return false }
+    }
+    path.byte(n - 8) != '/'
+}
+
+pub fn fail_at(path: str, why: str) -> quire.doc.DocError { quire.doc.DocError { message: "$path: $why" } }
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+/// A file of a document that may come from anyone, whole and bounded; only a regular file.
+pub fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { quire.doc.DocError } {
+    try {
+        std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(path, ENTRY_BYTES)?)
+    } catch {
+        e => fail quire.doc.DocError { message: "cannot read $path: ${reason(e)}" },
+    }
+}
+
+pub fn reason(e: std.sys.IoError) -> str {
+    match e.kind {
+        .NotFound => "No such file or directory",
+        _ => "${e}",
+    }
+}
+
+pub fn write_file(path: str, bytes: [u8]) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    try { std.sys.Fs.write_atomic(path, bytes)? } catch {
+        e => fail fail_at(path, reason(e)),
+    }
+}
+
+pub fn make_dir(path: str) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    try { std.sys.Fs.make_dir_all(path)? } catch {
+        e => fail fail_at(path, reason(e)),
+    }
+}
+
+pub fn remove_file(path: str) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    try { std.sys.Fs.remove(path)? } catch {
+        e => fail fail_at(path, reason(e)),
+    }
+}
+
+priv fn options() -> zip.Options {
+    zip.Options {
+        max_entries: 10_000,
+        max_archive_bytes: 1_073_741_824,
+        max_entry_bytes: ENTRY_BYTES,
+        max_inflated_bytes: 1_073_741_824,
+        max_inflate_bytes: ENTRY_BYTES,
+    }
+}
+
+priv fn safe_name(name: str) -> bool {
+    if name.starts_with("/") || name.contains("\\") || name.contains(":") { return false }
+    for part in name.split("/") {
+        if part == ".." { return false }
+    }
+    true
+}
+
+/// Every file of a `.quirez` held in memory.
+pub fn unzip(bytes: [u8]) -> Vec<File> fails { quire.doc.DocError } {
+    let out: Vec<File> = []
+    let unsafe_entry: Option<u64> = .None
+    try {
+        let a = zip.Archive.from_bytes_with(bytes, options())?
+        let es = a.entries()
+        for i in 0..es.len {
+            if es[i].path.ends_with("/") { continue }
+            if !safe_name(es[i].path) {
+                unsafe_entry = .Some(i)
+                break
+            }
+            out.push(File { name: es[i].path.clone(), bytes: a.bytes_at(i, options())? })
+        }
+    } catch {
+        e => fail quire.doc.DocError { message: "not a Quire document: ${describe(e.clone())}" },
+    }
+    if unsafe_entry is .Some(i) { fail quire.doc.DocError { message: "not a Quire document: unsafe entry name in entry $i" } }
+    out
+}
+
+priv fn describe(e: zip.Error) -> str {
+    match e {
+        .TooManyEntries { .. } | .ArchiveTooLarge { .. } | .EntryTooLarge { .. } | .AggregateTooLarge { .. } | .InflatedTooLarge { .. } => TOO_LARGE,
+        _ => "invalid Zip archive: ${e}",
+    }
+}
+
+/// `.quirez` bytes, `document.json` first so a reader finds it without the central directory.
+/// JSON is deflated; images are stored as they are.
+pub fn zip_bytes(files: Vec<File>) -> Vec<u8> fails { quire.doc.DocError } {
+    let names: Vec<str> = []
+    for f in files { if f.name != "document.json" { names.push(f.name.clone()) } }
+    names.sort()
+    let order: Vec<str> = []
+    for f in files { if f.name == "document.json" { order.push(f.name.clone()) } }
+    for n in names { order.push(n.clone()) }
+    let a = zip.Archive.new()
+    try {
+        for n in order {
+            for f in files {
+                if f.name == n {
+                    let m = if n.ends_with(".json") { zip.Method.Deflated } else { zip.Method.Stored }
+                    a.put(n, f.bytes, m)?
+                    break
+                }
+            }
+        }
+    } catch {
+        e => fail quire.doc.DocError { message: "cannot write the file: ${e}" },
+    }
+    a.to_bytes()
+}
+
+/// The files under `dir`, hidden files and links left out.
+pub fn walk(dir: str, prefix: str, mut out: Vec<str>) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    let at = if prefix.is_empty() { dir.clone() } else { "$dir/$prefix" }
+    let entries = try { std.sys.Fs.list(at)? } catch {
+        e => fail fail_at(at, reason(e)),
+    }
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        let rel = if prefix.is_empty() { e.name.clone() } else { "$prefix/${e.name}" }
+        match e.kind {
+            .Dir => walk(dir, rel, mut out)?,
+            .File => out.push(rel),
+            .Symlink | .Other => (),
+        }
+    }
+}
+
+/// The files of the bundle at `source` (a folder or a `.quirez`).
+pub fn files_of(source: str) -> Vec<File> needs { std.sys.Fs } fails { quire.doc.DocError } {
+    let out: Vec<File> = []
+    if is_single_file(source) {
+        if exists(source) {
+            let bytes = read_file(source)?
+            return unzip(bytes)?
+        }
+    } else if is_dir(source) {
+        let names: Vec<str> = []
+        walk(source, "", mut names)?
+        for n in names {
+            out.push(File { name: n.clone(), bytes: read_file("$source/$n")? })
+        }
+    }
+    out
+}
