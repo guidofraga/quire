@@ -4,7 +4,7 @@ namespace quire.app
 @inline
 fn px(s: State, v: f64) -> f32 { (v * s.zoom).to_f32() }
 
-fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0.0, bottom: 0.0, specified: true } }
+pub fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0.0, bottom: 0.0, specified: true } }
 
 pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let ground = v.style(ui.Style { bg: .Some(p.canvas) })
@@ -29,8 +29,10 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                     })
                 }
                 margin_guide(s, mut v, page)
+                sheet_bands(s, mut v, page)
             }
             for item in s.items { region_view(s, mut v, item, p) }
+            trace(s, mut v)
             if s.items.len() == 0 { blank_hint(s, mut v) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
                 let item = s.items[i]
@@ -40,6 +42,26 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             }
         }
         }
+    }
+}
+
+/// The yellow mark on the name the selected formula defines.
+fn trace(s: State, mut v: ui.View<Msg>) {
+    if s.editing.is_some() { return }
+    let .Some(i) = s.item_index(s.selected) else { return }
+    let item = s.items[i]
+    if item.kind != "math" || !item.source.contains(":=") { return }
+    let parts = item.source.split(":=")
+    let name = ""
+    for part in parts {
+        name = part.trim().clone()
+        break
+    }
+    let .Some(e) = quire.ast.parse_lenient(name) else { return }
+    let m = quire.app.math_view.measure_named(e, px(s, MATH_SIZE.to_f64()), names_of(item))
+    let mark = v.style(ui.Style { bg: .Some(rgba(0xeab308, 0.28)), radius: 2.0 })
+    v.col("trace", ui.Box { w: .Hug, pad: inset(px(s, s.geom.left + item.x + 3.0), px(s, item.page_y + 2.0)) }) { mut v =>
+        v.rect("mark", ui.Box { w: .Fixed(m.0 + px(s, 3.0)), h: .Fixed(px(s, 18.0)), style: mark })
     }
 }
 
@@ -127,6 +149,13 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         v.col("box", ui.Box { w: width, style: frame, pad: inner }) { mut v =>
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))
+                v.on_drag({ ev =>
+                    if ev.kind is .Start || std.f32.abs(ev.dx) + std.f32.abs(ev.dy) == 0.0 { .None }
+                    else {
+                        let done = !(ev.kind is .Move)
+                        .Some(Msg.Drag { id: item.id.clone(), dx: (ev.x - ev.start_x).to_f64() / s.zoom, dy: (ev.y - ev.start_y).to_f64() / s.zoom, done })
+                    }
+                })
                 region_keys(mut v)
             }
             if cell { editor_view(s, mut v, item, p) }
@@ -178,26 +207,26 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
     let size = px(s, MATH_SIZE.to_f64())
     let (asc, _) = baseline_of(item, size)
     v.row("line", ui.Box { w: .Hug, gap: px(s, 14.0) }) { mut v =>
-        v.row("math", ui.Box { w: .Hug, gap: px(s, 4.7) }) { mut v =>
-        if item.input is .Some(e) {
-            math_part(mut v, "expr", e, size, asc, page_ink(), item)
-        } else {
-            word(mut v, "expr", if item.source == "" { "?" } else { item.source }, size, 0, page_ink(), asc, 1.07)
-        }
-        if item.show && !item.comparison && item.error == "" {
-            if item.result is .Some(e) {
-                word(mut v, "eq", "=", size, quire.app.math_view.MATH_FACE, page_ink(), asc, 0.762)
-                math_part(mut v, "result", e, size, asc, result_color(item.result), item)
-            } else if item.shown != "" {
-                word(mut v, "result", "= ${item.shown}", size, 0, result_ink(), asc, 1.07)
+        let column: ui.Sizing = if item.note_col > 0.0 { ui.Sizing.Fixed { pt: px(s, item.note_col) } } else { ui.Sizing.Hug }
+        v.row("math", ui.Box { w: column, gap: px(s, 4.7) }) { mut v =>
+            if item.input is .Some(e) {
+                let result = shown_result(item)
+                let m = quire.app.math_view.measure_line(e, result, item.symbolic, size, names_of(item))
+                lowered(mut v, "formula", asc - m.2) { mut v =>
+                    quire.app.math_view.draw_line(mut v, "m", e, shown_result(item), item.symbolic, size, page_ink(), names_of(item))
+                }
+                if item.show && !item.comparison && item.error == "" && item.result is .None && item.shown != "" {
+                    word(mut v, "result", "= ${item.shown}", size, 0, result_ink(), asc, 1.07)
+                }
+            } else {
+                word(mut v, "expr", if item.source == "" { "?" } else { item.source }, size, 0, page_ink(), asc, 1.07)
             }
-        }
         }
         if item.checked {
             let (mark, ink) = if item.failed { ("✗ fails", error_ink()) } else { ("✓", ok_ink()) }
             word(mut v, "check", if item.used == "" { mark.clone() } else { "${mark} ${item.used}" }, px(s, 12.0), 2, ink, asc, 1.07)
         }
-        if item.note != "" { word(mut v, "note", item.note, px(s, 13.3), 0, page_muted(), asc, 1.07) }
+        if item.note != "" { word(mut v, "note", item.note, px(s, 13.3), TEXT_FACE, page_muted(), asc, 0.96) }
     }
     if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
 }
@@ -220,8 +249,8 @@ fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {
 
 fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     if item.kind == "math" { math_line(s, mut v, item) }
-    else if item.kind == "text" { djot_view(s, mut v, item.source, item.number) }
-    else if item.kind == "toc" { contents_view(s, mut v, item) }
+    else if item.kind == "text" { quire.app.text_view.draw(mut v, item.id, item.w, s.zoom, s.text) }
+    else if item.kind == "toc" { quire.app.summary_view.draw(mut v, item.id, item.w, s.zoom, s.text) }
     else if item.kind == "table" { table_region(s, mut v, item, p) }
     else if item.kind == "choice" { choice_region(s, mut v, item, p) }
     else if item.kind == "values" { values_region(s, mut v, item, p) }

@@ -33,11 +33,17 @@ fn text_fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     "app/fonts"
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     provide { ui.WindowHost } {
         let args = std.os.args()
         let s = State.new()
-        s.recent = load_recent()
+        let now: str = std.time.format_rfc3339(std.sys.Clock.wall())
+        s.today = now[..10].clone()
+        // A run for a picture reads and writes nothing of the user's.
+        for a in args {
+            if a == "--headless-render" || a == "--show" || a == "--no-script" { s.private_run = true }
+        }
+        if !s.private_run { s.recent = load_recent() }
         for i in 0..args.len() {
             let a = args[i]
             if a == "--zoom" && i + 1 < args.len() {
@@ -55,6 +61,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
         defer r.close()
         r.font(quire.app.math_view.MATH_FACE, math)
         r.font(quire.app.math_view.ITALIC_FACE, italic)
+        for f in quire.app.text_view.font_files() { r.font(f.0, f.1) }
         let fonts = text_fonts_dir()
         r.font(TEXT_FACE, "$fonts/QuireText-Regular.woff")
         r.font(TEXT_BOLD_FACE, "$fonts/QuireText-Bold.woff")

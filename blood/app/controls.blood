@@ -109,7 +109,7 @@ pub fn link_button(mut v: ui.View<Msg>, key: str, label: str, size: f32, face: u
 /// `input[type=checkbox]` (15×15) with its label, 17 high, margin 2 0 8.
 pub fn check_box(mut v: ui.View<Msg>, key: str, label: str, checked: bool, dark: bool, move msg: Msg) {
     let k = control_ink(dark)
-    v.row(key, ui.Box { h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+    v.row(key, ui.Box { h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 7.0 } }) { mut v =>
         let style = v.style(ui.Style {
             bg: .Some(if checked { accent() } else { k.field }), border: .Some(if checked { accent() } else { k.muted })
             border_w: 1.0, radius: 4.0, pad: ui.Insets.zero()
@@ -206,7 +206,7 @@ pub fn section(mut v: ui.View<Msg>, key: str, title: str, dark: bool, body: |mut
 pub fn disclosure(mut v: ui.View<Msg>, key: str, title: str, open: bool, dark: bool, move toggle: Msg) {
     let k = control_ink(dark)
     let mark = if open { "▾" } else { "▸" }
-    v.row(key, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+    v.row(key, ui.Box { h: .Hug, gap: 4.0, align: .Center }) { mut v =>
         // the toolkit's triangle is small at the title's size
         link_button(mut v, "mark", mark, 14.0, 0, k.muted, 15.0, toggle.clone())
         link_button(mut v, "title", upper(title), 11.0, ui.FACE_BOLD, k.muted, 15.0, move toggle)
