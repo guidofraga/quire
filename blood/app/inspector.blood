@@ -739,7 +739,7 @@ fn colours(mut v: ui.View<Msg>, id: str, i: u64) {
         v.row_ix(line, ui.Box { h: .Fixed(22.0), gap: 4.0 }) { mut v =>
             for n in 0..4u64 {
                 let at = line * 4 + n
-                let style = v.style(ui.Style { bg: .Some(rgb(inks[at])), hover_bg: .Some(rgb(inks[at])), radius: 4.0, pad: ui.Insets.zero() })
+                let style = v.style(ui.Style { bg: .Some(rgb(inks[at])), hover_bg: .Some(rgb(inks[at])), radius: 4.0, pad: ui.Insets.zero(), overlay: true })
                 v.stack_ix(n, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0) }) { mut v =>
                     v.button_box("b", "", .Fill, .Fill, style, .Panel(.Put { field: "$id|series.$i.style.color|s", value: codes[at].clone() }))
                 }
