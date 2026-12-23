@@ -1,0 +1,90 @@
+namespace quire.doc.djot
+
+priv fn show(xs: Vec<Inline>) -> str {
+    let out: str = ""
+    for x in xs {
+        let part: str = match x {
+            .Text(s) => s.clone()
+            .Softbreak => " "
+            .Hardbreak => "<br>"
+            .Emph(k) => "<em>${show(k)}</em>"
+            .Strong(k) => "<strong>${show(k)}</strong>"
+            .Sup(k) => "<sup>${show(k)}</sup>"
+            .Sub(k) => "<sub>${show(k)}</sub>"
+            .Delete(k) => "<del>${show(k)}</del>"
+            .Insert(k) => "<ins>${show(k)}</ins>"
+            .Mark(k) => "<mark>${show(k)}</mark>"
+            .Code(s) => "<code>$s</code>"
+            .Math { tex, .. } => "<m>$tex</m>"
+            .Field(f) => "<f>$f</f>"
+            .Link { url, children, .. } => "<a $url>${show(children)}</a>"
+            .Image { url, alt } => "<img $url>${show(alt)}</img>"
+            .Span { attrs, children } => "<span ${std.text.join(attrs.classes.view_of().to_vec(), ",")}${attrs.color}>${show(children)}</span>"
+            .FootnoteRef(l) => "<fn $l>"
+        }
+        out.push(part)
+    }
+    out
+}
+
+priv fn line(src: str) -> str { show(inlines(src)) }
+
+test "emphasis, strong, sub and superscript" {
+    assert line("_a_ *b* x^2^ H~2~O") == "<em>a</em> <strong>b</strong> x<sup>2</sup> H<sub>2</sub>O"
+    assert line("*bold _both_*") == "<strong>bold <em>both</em></strong>"
+    assert line("a * b _ c") == "a * b _ c"
+    assert line("{=marked=} {+new+} {-old-}") == "<mark>marked</mark> <ins>new</ins> <del>old</del>"
+    assert line("a -- b --- c... \"q\" it's") == "a – b — c… “q” it’s"
+}
+
+test "links, spans and attributes" {
+    assert line("[x](https://e.com) <a@b.com>") == "<a https://e.com>x</a> <a a@b.com>a@b.com</a>"
+    assert line("[](#ref:r1){.num}") == "<a #ref:r1></a>"
+    assert line("[red]{color=#c00} word{.underline}") == "<span #c00>red</span> <span underline>word</span>"
+    assert safe_link("HTTPS://x") && !safe_link("javascript:alert(1)")
+}
+
+test "math, fields and escapes after verbatim" {
+    assert line("$`x`\\*$`y`\\*") == "<m>x</m>*<m>y</m>*"
+    assert line("M = {= M.Ed in kN*m}.") == "M = <f>{= M.Ed in kN*m}</f>."
+    assert line("\\{= x} `{= y}`") == "{= x} <code>{= y}</code>"
+    let math = inline_math("# Load $`q =`\n\nsee $`M` here\n\n- $`V`")
+    assert math.len() == 3 && math[0] == "q =" && math[2] == "V"
+    let fields = result_fields("a {= a}\n\n| {= b} |\n")
+    assert fields.len() == 2 && fields[1] == "{= b}"
+    let p = field_parts("{= M in kN*m}")
+    assert p.name == "M" && p.unit == "kN*m"
+    assert field_parts("{= a + b}").name == ""
+    assert field_spans("{= a} {=hi=} \\{= b}").len() == 1
+}
+
+priv fn outline(bs: Vec<Block>) -> str {
+    let out: str = ""
+    for b in bs {
+        let part: str = match b {
+            .Para { inlines, attrs } => "p${std.text.join(attrs.classes.view_of().to_vec(), ",")}(${show(inlines)})"
+            .Heading { level, inlines, .. } => "h$level(${show(inlines)})"
+            .Items(l) => {
+                let s: str = if l.ordered { "ol" } else { "ul" }
+                if !l.tight { s.push("~") }
+                for item in l.items { s.push("[${outline(item.blocks)}]") }
+                s
+            }
+            .Quote(k) => "q[${outline(k)}]"
+            .CodeBlock(c) => "code($c)"
+            .Table { rows, caption } => "table(${rows.len()},${show(caption)})"
+            .Div { blocks, .. } => "div[${outline(blocks)}]"
+            .Rule => "hr"
+        }
+        out.push(part)
+    }
+    out
+}
+
+test "block structure" {
+    assert outline(parse("# Title\n\n{.center}\ntext\nmore\n")) == "h1(Title)pcenter(text more)"
+    assert outline(parse("- a\n- b\n\n  - c\n\n1. d")) == "ul[p(a)][p(b)ul[p(c)]]ol[p(d)]"
+    assert outline(parse("- a\n\n- b")) == "ul~[p(a)][p(b)]"
+    assert outline(parse("> q\n> r\n\n***\n\n```\nx\n```")) == "q[p(q r)]hrcode(x\n)"
+    assert outline(parse("| a | b |\n|---|--:|\n| 1 | 2 |\n\n^ cap\n")) == "table(2,cap)"
+}
