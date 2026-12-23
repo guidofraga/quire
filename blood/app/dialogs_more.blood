@@ -50,8 +50,10 @@ fn dlg_templates(s: State, mut v: ui.View<Msg>) {
                 if c == "study" { cards.push(11) }
                 for i in 0..DLG_BUILTINS.len() { if DLG_BUILTINS[i].2 == c { cards.push(i) } }
                 for line in 0..(cards.len() + 2) / 3 {
-                    v.row("$c$line", ui.Box { h: .Fixed(116.0), gap: 10.0 }) { mut v =>
-                        for j in line * 3..std.num.min<u64>(line * 3 + 3, cards.len()) { dlg_card_of(s, mut v, cards[j]) }
+                    let high: f32 = 106.0
+                    for j in line * 3..std.num.min<u64>(line * 3 + 3, cards.len()) { high = std.num.max<f32>(high, dlg_card_high(s, mut v, cards[j])) }
+                    v.row("$c$line", ui.Box { h: .Fixed(high + 10.0), gap: 10.0 }) { mut v =>
+                        for j in line * 3..std.num.min<u64>(line * 3 + 3, cards.len()) { dlg_card_of(s, mut v, cards[j], high) }
                     }
                 }
             }
@@ -59,19 +61,27 @@ fn dlg_templates(s: State, mut v: ui.View<Msg>) {
     v.end(move g2)
 }
 
-fn dlg_card_of(s: State, mut v: ui.View<Msg>, b: u64) {
+/// The height a built-in template's card needs for its wrapped name and description.
+fn dlg_card_high(s: State, mut v: ui.View<Msg>, b: u64) -> f32 {
+    if b >= DLG_BUILTINS.len() { return 106.0 }
+    let name = dlg_wrap(mut v, dlg_t(s, "templates.builtin.${DLG_BUILTINS[b].0}"), ui.Font.sized(13.0, ui.FACE_SEMIBOLD), 130.0)
+    let about = dlg_wrap(mut v, dlg_t(s, "templates.builtin.${DLG_BUILTINS[b].0}Desc"), ui.Font.sized(12.0, 0), 130.0)
+    30.0 + 17.0 * dlg_f(name.len()) + 16.0 * dlg_f(about.len())
+}
+
+fn dlg_card_of(s: State, mut v: ui.View<Msg>, b: u64, high: f32) {
     let k = control_ink(s.dark)
     let blank = b >= DLG_BUILTINS.len()
     let name = if blank { dlg_t(s, "templates.blank") } else { dlg_t(s, "templates.builtin.${DLG_BUILTINS[b].0}") }
     let about = if blank { dlg_t(s, "templates.blankDesc") } else { dlg_t(s, "templates.builtin.${DLG_BUILTINS[b].0}Desc") }
     let template = if blank { 0u64 } else { DLG_BUILTINS[b].1 }
-    v.stack("c$b", ui.Box { w: .Fixed(220.0), h: .Fixed(106.0) }) { mut v =>
+    v.stack("c$b", ui.Box { w: .Fixed(220.0), h: .Fixed(high) }) { mut v =>
         let style = v.style(ui.Style {
             bg: .Some(dlg_tint(s.dark, false))
             border: .Some(k.border), hover_border: .Some(accent()), border_w: 1.0, radius: 9.0, pad: ui.Insets.zero()
         })
-        v.button_box("b", "", .Fixed(220.0), .Fixed(106.0), style, .Dlg(.New(template)))
-        v.row("over", ui.Box { w: .Fixed(220.0), h: .Fixed(106.0), gap: 10.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.button_box("b", "", .Fixed(220.0), .Fixed(high), style, .Dlg(.New(template)))
+        v.row("over", ui.Box { w: .Fixed(220.0), h: .Fixed(high), gap: 10.0, pad: ui.Insets.all(12.0) }) { mut v =>
             v.decorative()
             let tw = if blank { 0.0f32 } else { 56.0 }
             if !blank {
@@ -88,10 +98,14 @@ fn dlg_card_of(s: State, mut v: ui.View<Msg>, b: u64) {
             v.col("text", ui.Box { w: .Fixed(w), h: .Hug, gap: 4.0 }) { mut v =>
                 let bold = v.style(ui.Style { color: .Some(k.ink), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
                 let lines = dlg_wrap(mut v, name, ui.Font.sized(13.0, ui.FACE_SEMIBOLD), w)
-                for i in 0..lines.len() { v.text_box("n$i", lines[i], .Fixed(w), .Fixed(17.0), bold) }
+                v.col("name", ui.Box { w: .Fixed(w), h: .Hug }) { mut v =>
+                    for i in 0..lines.len() { v.text_box("n$i", lines[i], .Fixed(w), .Fixed(17.0), bold) }
+                }
                 let soft = v.style(ui.Style { color: .Some(k.muted), font: ui.Font.sized(12.0, 0) })
                 let more = dlg_wrap(mut v, about, ui.Font.sized(12.0, 0), w)
-                for i in 0..more.len() { v.text_box("d$i", more[i], .Fixed(w), .Fixed(16.0), soft) }
+                v.col("desc", ui.Box { w: .Fixed(w), h: .Hug }) { mut v =>
+                    for i in 0..more.len() { v.text_box("d$i", more[i], .Fixed(w), .Fixed(16.0), soft) }
+                }
             }
         }
     }
@@ -143,7 +157,7 @@ fn dlg_docprops(s: State, mut v: ui.View<Msg>) {
             for i in 0..s.dlg.fields.len() {
                 v.col("p$i", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                     labelled(mut v, "f", dlg_t(s, keys[i]), s.dark) { mut v =>
-                        text_input(mut v, "in", dlg_t(s, keys[i]), s.dlg.fields[i], "", false, s.dark,
+                        text_input(mut v, "in", "", s.dlg.fields[i], "", false, s.dark,
                             { move t => .Dlg(.Field { at: i, text: move t }) }, .Dlg(.Nothing), .Dlg(.ApplyFields))
                     }
                 }
@@ -168,7 +182,7 @@ fn dlg_share(s: State, mut v: ui.View<Msg>) {
     v.end(move g8)
 }
 
-fn dlg_button(mut v: ui.View<Msg>, key: str, label: str, primary: bool, dark: bool, move msg: Msg) {
+priv fn dlg_button(mut v: ui.View<Msg>, key: str, label: str, primary: bool, dark: bool, move msg: Msg) {
     let k = control_ink(dark)
     let style = v.style(ui.Style {
         color: .Some(if primary { rgb(0xffffff) } else { k.ink }), bg: .Some(if primary { accent() } else { k.field })

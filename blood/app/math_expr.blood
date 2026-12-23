@@ -104,6 +104,7 @@ fn name_box(name: str, env: Env, names: Names) -> Mbox {
     let (base, sub) = ident_parts(name)
     let plain = names.constants.contains(name)
     let head = if plain { upright(base, env) } else { letters(base, env) }
+    if plain { toned(mut head, CONST_TONE) }
     if sub.len() == 0 { return head }
     scripts(head, Mbox {}, upright(sub, script(env)), env)
 }

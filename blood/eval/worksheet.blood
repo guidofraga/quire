@@ -992,9 +992,10 @@ pub fn Worksheet.run(mut w: Worksheet, inputs: Vec<MathInput>) -> Vec<Outcome> {
     out
 }
 
-/// The most values the lines of a document keep between them: every definition of a name is kept,
-/// and so is every result.
-const WS_MAX_HELD: u64 = 4_000_000
+/// The most elements the lines of a document keep between them: every definition of a name is
+/// kept, and so is every result. An element costs about 160 bytes with both copies, so this is
+/// about 1.6 GB.
+const WS_MAX_HELD: u64 = 10_000_000
 
 /// Counts what line `i` added (the bindings from `from` on, and its result). A line that would go
 /// over the limit keeps nothing: its names become failed definitions and it shows the error.
