@@ -242,6 +242,7 @@ fn table_part(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, k: u64) {
     let q = item.parts[k]
     let pad = inset(px(s, s.geom.left + item.x), px(s, q.page_y) - 1.0)
     v.col("at-${item.id}-$k", ui.Box { pad }) { mut v =>
+        let glow = flash_glow(s, mut v, item.id)
         let frame = v.style(ui.Style {
             radius: 5.0
             border: .Some(if s.is_selected(item.id) { accent() } else { ui.Color.clear() })
@@ -257,13 +258,23 @@ fn table_part(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, k: u64) {
     }
 }
 
-/// The tint of a region an edit changed (`.changed` in styles.css): a check that flipped has the
-/// colour of its new verdict, and the definition typed in its own.
-fn flash_tint(s: State, id: str) -> ui.Color {
-    if s.dlg.flash_fail.contains(id) { rgba(0xc62828, 0.30) }
-    else if s.dlg.flash_pass.contains(id) { rgba(0x1a7f37, 0.28) }
-    else if s.dlg.flash_cause.contains(id) { rgba(0x78aaff, 0.35) }
-    else { rgba(0xffd666, 0.45) }
+/// The tint of a region an edit changed (`.changed` in styles.css), `k` of the way from clear: a
+/// check that flipped has the colour of its new verdict, and the definition typed in its own.
+fn flash_tint(s: State, id: str, k: f32) -> ui.Color {
+    if s.dlg.flash_fail.contains(id) { rgba(0xc62828, 0.30 * k) }
+    else if s.dlg.flash_pass.contains(id) { rgba(0x1a7f37, 0.28 * k) }
+    else if s.dlg.flash_cause.contains(id) { rgba(0x78aaff, 0.35 * k) }
+    else { rgba(0xffd666, 0.45 * k) }
+}
+
+/// How the tint leaves: the original's 1.6 s fade. Nothing is drawn again once it has landed.
+const FLASH_FADE: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.05, bounce: 0.0 }, exit: ui.motion.Spring { duration: 1.6, bounce: 0.0 } }
+
+/// How strong the flash of a region is now.
+fn flash_glow(s: State, mut v: ui.View<Msg>, id: str) -> f32 {
+    let lit = s.dlg.flash.contains(id)
+    if !lit && !s.dlg.faded.contains(id) { return 0.0 }
+    v.spring("flash-${s.dlg.flash_round}-${id}", if lit { 1.0 } else { 0.0 }, FLASH_FADE)
 }
 
 fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
@@ -272,12 +283,13 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let selected = s.is_selected(item.id)
     let pad = inset(px(s, s.geom.left + item.x), px(s, item.page_y) - 1.0)
     v.col("at-${item.id}", ui.Box { pad }) { mut v =>
+        let glow = flash_glow(s, mut v, item.id)
         let frame = v.style(ui.Style {
             radius: 5.0
             border: .Some(if selected && !editing { accent() } else if !editing && s.traced.contains(item.id) { rgba(0xeab308, 0.45) } else { ui.Color.clear() })
             hover_border: .Some(rgba(0x2f6fdf, 0.25))
             border_w: 1.0
-            bg: .Some(if s.dlg.flash.contains(item.id) { flash_tint(s, item.id) } else if selected && !editing { rgba(0x2f6fdf, 0.05) } else if cell { paper() } else { ui.Color.clear() })
+            bg: .Some(if glow > 0.0 { flash_tint(s, item.id, glow) } else if selected && !editing { rgba(0x2f6fdf, 0.05) } else if cell { paper() } else { ui.Color.clear() })
         })
         let inner = ui.Insets { left: 4.0, top: 3.5, right: 2.0, bottom: 2.5, specified: true }
         let width = if item.kind == "math" && !cell || item.kind == "table" && cell || item.kind == "choice" || item.kind == "values" || item.kind == "solve" { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: px(s, item.w + 6.0) } }

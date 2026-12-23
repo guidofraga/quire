@@ -1414,6 +1414,7 @@ pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) 
     s.hf = .None
     s.items = []
     s.dlg.flash = []
+    s.dlg.faded = []
     s.bundle = bundle_of(d)
     s.bundle.path = path.clone()
     s.stamp = .None

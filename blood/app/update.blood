@@ -392,7 +392,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     // what an edit changed flashes for a moment
     if s.dlg.flash_new {
         s.dlg.flash_new = false
-        cmds.after(std.time.millis(1600), .Dlg(.Unflash(s.dlg.flash_round)))
+        // one frame at full strength, then the fade
+        cmds.after(std.time.millis(60), .Dlg(.Unflash(s.dlg.flash_round)))
         cmds.after(std.time.millis(4000), .Dlg(.Unsay(s.dlg.flash_round)))
     }
     // what was moved or sized is a change, whatever was written half way
