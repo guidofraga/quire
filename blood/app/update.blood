@@ -124,6 +124,7 @@ pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<str> = []
     let .Some(file) = recent_file() else { return out }
     let text = std.sys.Fs.read_text(file) catch {
+        // Harmless: an unreadable list is an empty one
         std.sys.IoError { .. } => ""
         std.Malformed { .. } => ""
     }
