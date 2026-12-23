@@ -1,0 +1,147 @@
+/// Why a text is not JSON, in the words and places of `serde_json` (what the original prints).
+/// Run only once parsing has failed.
+namespace quire.doc.jsonx
+
+const MAX_JSON_DEPTH: u64 = 128
+
+pub struct Fault { why: str, at: u64 }
+
+priv fn fault(why: str, at: u64) -> Fault { Fault { why: why.clone(), at } }
+
+priv fn skip_space(b: [u8], mut i: u64) {
+    while i < b.len() && (b[i] == ' ' || b[i] == '\n' || b[i] == '\t' || b[i] == '\r') { i += 1 }
+}
+
+/// A peeked byte is reported one past itself; the end of input, at the end.
+priv fn peek(b: [u8], i: u64, why: str) -> Fault { fault(why, if i < b.len() { i + 1 } else { b.len() }) }
+
+priv fn digit(b: [u8], i: u64) -> bool { i < b.len() && b[i] >= '0' && b[i] <= '9' }
+
+priv fn hex_digit(c: u8) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+
+/// `i` at the opening quote; past the closing one.
+priv fn string_fault(b: [u8], mut i: u64) -> Option<Fault> {
+    i += 1
+    while i < b.len() {
+        let c = b[i]
+        if c == '"' {
+            i += 1
+            return .None
+        }
+        if c == '\\' {
+            if i + 1 >= b.len() { break }
+            let e = b[i + 1]
+            if e == 'u' {
+                for k in 0..4u64 {
+                    if i + 2 + k >= b.len() { return .Some(fault("EOF while parsing a string", b.len())) }
+                    if !hex_digit(b[i + 2 + k]) { return .Some(fault("invalid escape", i + 3 + k)) }
+                }
+                i += 6
+                continue
+            }
+            if !(e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't') { return .Some(fault("invalid escape", i + 2)) }
+            i += 2
+            continue
+        }
+        if c < 32 { return .Some(fault("control character (\\u0000-\\u001F) found while parsing a string", i + 1)) }
+        i += 1
+    }
+    .Some(fault("EOF while parsing a string", b.len()))
+}
+
+priv fn number_fault(b: [u8], mut i: u64) -> Option<Fault> {
+    if b[i] == '-' { i += 1 }
+    if !digit(b, i) { return .Some(peek(b, i, if i < b.len() { "invalid number" } else { "EOF while parsing a value" })) }
+    if b[i] == '0' {
+        i += 1
+        if digit(b, i) { return .Some(peek(b, i, "invalid number")) }
+    }
+    while digit(b, i) { i += 1 }
+    if i < b.len() && b[i] == '.' {
+        i += 1
+        if !digit(b, i) { return .Some(peek(b, i, if i < b.len() { "invalid number" } else { "EOF while parsing a value" })) }
+        while digit(b, i) { i += 1 }
+    }
+    if i < b.len() && (b[i] == 'e' || b[i] == 'E') {
+        i += 1
+        if i < b.len() && (b[i] == '+' || b[i] == '-') { i += 1 }
+        if !digit(b, i) { return .Some(peek(b, i, if i < b.len() { "invalid number" } else { "EOF while parsing a value" })) }
+        while digit(b, i) { i += 1 }
+    }
+    .None
+}
+
+priv fn word_fault(b: [u8], mut i: u64, word: str) -> Option<Fault> {
+    for k in 0..word.len() {
+        if i >= b.len() { return .Some(fault("EOF while parsing a value", b.len())) }
+        if b[i] != word.byte(k) { return .Some(fault("expected ident", i + 1)) }
+        i += 1
+    }
+    .None
+}
+
+priv fn value_fault(b: [u8], mut i: u64, depth: u64) -> Option<Fault> {
+    skip_space(b, mut i)
+    if i >= b.len() { return .Some(fault("EOF while parsing a value", b.len())) }
+    let c = b[i]
+    if c == '"' { return string_fault(b, mut i) }
+    if c == '-' || digit(b, i) { return number_fault(b, mut i) }
+    if c == 't' { return word_fault(b, mut i, "true") }
+    if c == 'f' { return word_fault(b, mut i, "false") }
+    if c == 'n' { return word_fault(b, mut i, "null") }
+    if c != '[' && c != '{' { return .Some(peek(b, i, "expected value")) }
+    if depth >= MAX_JSON_DEPTH { return .Some(peek(b, i, "recursion limit exceeded")) }
+    let object = c == '{'
+    let close: u8 = if object { '}' } else { ']' }
+    let eof: str = if object { "EOF while parsing an object" } else { "EOF while parsing a list" }
+    i += 1
+    let first = true
+    loop {
+        skip_space(b, mut i)
+        if i >= b.len() { return .Some(fault(eof, b.len())) }
+        if b[i] == close {
+            i += 1
+            return .None
+        }
+        if !first {
+            if b[i] != ',' { return .Some(peek(b, i, if object { "expected `,` or `}`" } else { "expected `,` or `]`" })) }
+            i += 1
+            skip_space(b, mut i)
+            if i >= b.len() { return .Some(fault("EOF while parsing a value", b.len())) }
+            if b[i] == close { return .Some(peek(b, i, "trailing comma")) }
+        }
+        first = false
+        if object {
+            if b[i] != '"' { return .Some(peek(b, i, "key must be a string")) }
+            if string_fault(b, mut i) is .Some(f) { return .Some(f) }
+            skip_space(b, mut i)
+            if i >= b.len() { return .Some(fault(eof, b.len())) }
+            if b[i] != ':' { return .Some(peek(b, i, "expected `:`")) }
+            i += 1
+        }
+        if value_fault(b, mut i, depth + 1) is .Some(f) { return .Some(f) }
+    }
+    .None
+}
+
+/// `expected value at line 1 column 1`; `.None` for a text that is JSON.
+pub fn serde_message(b: [u8]) -> Option<str> {
+    let i: u64 = 0
+    let found = value_fault(b, mut i, 0)
+    if found is .None {
+        skip_space(b, mut i)
+        if i < b.len() { found = .Some(peek(b, i, "trailing characters")) }
+    }
+    let .Some(f) = found else { return .None }
+    let line: u64 = 1
+    let column: u64 = 0
+    for k in 0..std.num.min<u64>(f.at, b.len()) {
+        if b[k] == '\n' {
+            line += 1
+            column = 0
+        } else {
+            column += 1
+        }
+    }
+    .Some("${f.why} at line $line column $column")
+}
