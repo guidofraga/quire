@@ -127,6 +127,8 @@ pub struct State {
     /// Pictures put in the document and not saved yet.
     staged: quire.service.files.Staged = quire.service.files.Staged.new()
     pictures: Pictures = Pictures {}
+    /// The size a picture had when its handle was taken.
+    resizing: Option<(f64, f64)> = Option.None
     /// The path a save found changed by someone else; the disk bar asks what to do.
     conflict: str = ""
     confirm_load: bool = false
@@ -783,6 +785,12 @@ pub fn State.preview(mut s: State) {
             ed.preview_error = view.outcome.error.clone() ?? ""
         }
     }
+    // the pill counts what is typed, as the original's live document does
+    if ed.kind is .Line {
+        let before = false
+        if s.item_index(ed.id) is .Some(i) { before = s.items[i].error != "" }
+        s.errors = quire.service.report(s.doc).error_count + (if ed.preview_error != "" && !before { 1 } else { 0 })
+    }
     s.editing = .Some(move ed)
 }
 
@@ -1167,6 +1175,12 @@ pub fn State.refresh(mut s: State) {
     s.checks = 0
     s.failing = 0
     s.errors = report.error_count
+    // the new line waiting to be typed is not yet a line with an error
+    if s.editing is .Some(ed) && ed.fresh && ed.lines.len() == 1 && ed.lines[0] == "" {
+        for view in report.regions {
+            if view.outcome.id == ed.id && view.outcome.error.is_some() && s.errors > 0 { s.errors -= 1 }
+        }
+    }
     for view in report.regions {
         let o = view.outcome
         // A solve block reports "<id>:f" (what it finds) and "<id>:cN" (its constraints).

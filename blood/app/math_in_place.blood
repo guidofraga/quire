@@ -641,6 +641,12 @@ pub fn math_update(mut s: State, move msg: MathMsg, mut cmds: ui.Cmds<Msg>) {
     let typed = s.typed
     match msg {
         .Key { key, mods, x, y } => {
+            if mip_offering(s) && key is .Tab {
+                math_update(mut s, .RenameAccept, mut cmds)
+                refocus(mut cmds)
+                return
+            }
+            s.math.rename = .None
             if !math_sync(mut s) { return }
             s.math.x = x
             s.math.y = y
@@ -648,6 +654,7 @@ pub fn math_update(mut s: State, move msg: MathMsg, mut cmds: ui.Cmds<Msg>) {
             refocus(mut cmds)
         }
         .Text { text, x, y } => {
+            s.math.rename = .None
             if !math_sync(mut s) { return }
             s.math.x = x
             s.math.y = y
@@ -786,6 +793,14 @@ pub fn math_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
     }
 }
 
+/// The offer shows once the definition's edit is over: nothing typed, or only the next, still
+/// empty line.
+fn mip_offering(s: State) -> bool {
+    if s.math.rename.is_none() { return false }
+    let .Some(ed) = s.editing else { return true }
+    ed.fresh && ed.lines.len() == 1 && ed.lines[0] == ""
+}
+
 /// What floats over the window: the list at the caret, the rename offer and the result picker.
 /// Declare it last in the root stack.
 pub fn math_overlay(s: State, mut v: ui.View<Msg>) {
@@ -795,7 +810,7 @@ pub fn math_overlay(s: State, mut v: ui.View<Msg>) {
     if mip_line(s).is_some() && s.math.list is .Some(list) {
         quire.app.completion.draw_completion(mut v, "completions", list.clone(), lang, s.dark, vw, vh, { i => Msg.Math(.Pick(i)) }, { i => Msg.Math(.Hover(i)) })
     }
-    if s.editing.is_none() && s.math.rename is .Some(o) {
+    if mip_offering(s) && s.math.rename is .Some(o) {
         let line_box = quire.app.completion.RenameRect { x: s.math.x + MIP_RING, y: s.math.y + MIP_RING, w: 90.0, h: 22.0 }
         let (x, y, beside) = quire.app.completion.place_rename(line_box, Vec.new(), 0.0, s.zoom.to_f32())
         v.key(ui.KeyIn.Tab, ui.Mods {}, Msg.Math(.RenameAccept))

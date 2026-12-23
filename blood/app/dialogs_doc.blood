@@ -347,9 +347,11 @@ fn dlg_small_button(s: State, mut v: ui.View<Msg>, key: str, label: str, move ms
     let wide = std.f32.ceil(v.measure_text(label, ui.Font.sized(12.5, 0))) + 20.0
     let style = v.style(ui.Style {
         color: .Some(k.ink), bg: .Some(dlg_tint(s.dark, false)), border: .Some(k.border), border_w: 1.0, radius: 6.0
-        pad: ui.Insets.zero(), font: ui.Font.sized(12.5, 0)
+        pad: ui.Insets.zero(), font: ui.Font.sized(12.5, 0), text_align: .Some(.Center)
     })
-    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 7.0 } }) { mut v =>
+    // the first button of Page setup sits right on the section under it
+    let under: f32 = if key == "edit-bands" { 0.0 } else { 7.0 }
+    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: under } }) { mut v =>
         v.button_box("b", label, .Fixed(wide), .Fixed(26.0), style, move msg)
     }
 }
