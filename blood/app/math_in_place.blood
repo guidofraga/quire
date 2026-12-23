@@ -40,10 +40,14 @@ pub struct MathSession {
 
 /// Padding between the editor's box and its formula.
 const MIP_LEFT: f32 = 3.0
-const MIP_TOP: f32 = 2.0
+const MIP_TOP: f32 = 3.0
 const MIP_RING: f32 = 4.0
 
-fn mip_open(text: str) -> quire.mathedit.Editor { quire.mathedit.Editor.from_text(text) }
+fn mip_open(text: str) -> quire.mathedit.Editor {
+    let e = quire.mathedit.Editor.from_text(text)
+    e.key(.End, false)
+    e
+}
 
 /// The math line being edited: (region id, text).
 fn mip_line(s: State) -> Option<(str, str)> {
@@ -85,7 +89,36 @@ fn mip_store(mut s: State, e: quire.mathedit.Editor) -> bool {
 }
 
 fn mip_names(s: State) -> quire.app.math_view.Names {
-    if s.item_index(s.math.id) is .Some(i) { names_of(s.items[i]) } else { quire.app.math_view.Names { flat_units: true } }
+    let names = if s.item_index(s.math.id) is .Some(i) { names_of(s.items[i]) } else { quire.app.math_view.Names { flat_units: true } }
+    mip_units(s, mut names)
+    names
+}
+
+/// A unit typed after a number is drawn as one at once, before the engine has read the line.
+fn mip_units(s: State, mut names: quire.app.math_view.Names) {
+    let .Some(ed) = s.editing else { return }
+    if ed.line >= ed.lines.len() { return }
+    let text = ed.lines[ed.line].clone()
+    let cs = quire.mathedit.chars_of(text)
+    let registry = quire.units.Registry.new()
+    let i: u64 = 0
+    while i < cs.len() {
+        if !quire.mathedit.is_name_start(cs[i]) { i += 1; continue }
+        let j = i
+        let word = ""
+        while j < cs.len() && quire.mathedit.is_name_cont(cs[j]) { word = "$word${cs[j]}"; j += 1 }
+        if quire.units.Registry.lookup(registry, word).is_some() && quire.mathedit.unit_position(text, i) && !mip_defined(s, word) && !names.units.contains(word) {
+            names.units.push(word)
+        }
+        i = j
+    }
+}
+
+fn mip_defined(s: State, name: str) -> bool {
+    for item in s.items {
+        if item.id != s.math.id && item.source.starts_with("$name :=") { return true }
+    }
+    false
 }
 
 fn mip_edit_state(s: State, e: quire.mathedit.Editor) -> quire.app.math_view.EditState {
@@ -604,7 +637,7 @@ fn mip_point(mut s: State, px: f32, py: f32, shift: bool) {
 /// The corner of the editor's box, `MIP_RING` above and left of the region's.
 pub fn math_editor_inset(s: State, item: Item) -> ui.Insets {
     let x = ((s.geom.left + item.x) * s.zoom).to_f32() - MIP_RING
-    let y = (item.page_y * s.zoom).to_f32() - MIP_RING
+    let y = (item.page_y * s.zoom).to_f32() - MIP_RING - 1.0
     inset(std.f32.max(x, 0.0), std.f32.max(y, 0.0))
 }
 
