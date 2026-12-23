@@ -1,0 +1,287 @@
+/// Comparing results with reference ones (SMath's cached values, or a previous Quire run).
+namespace quire.cli
+
+pub enum Verdict {
+    /// Same text as the reference.
+    Exact
+    /// Different text, but equal within the reference's displayed precision.
+    WithinRounding
+    Mismatch(str)
+    /// Quire could not compute this region.
+    Failed(str)
+}
+
+pub struct Comparison { id: str, expr: str, reference: str, ours: Option<str> = Option.None, verdict: Verdict }
+
+priv fn parsed(text: str) -> Option<quire.ast.Expr> {
+    try { .Some(quire.ast.parse(text)?) } catch { quire.ast.ParseError { .. } => .None }
+}
+
+/// Replace every number literal with 1, leaving only the unit factor.
+priv fn unit_part(e: quire.ast.Expr) -> quire.ast.Expr {
+    match e {
+        .Num(_) => .Num("1"),
+        .Paren(x) => .Paren(unit_part(x)),
+        .Unary { op, x } => .Unary { op, x: unit_part(x) },
+        .Binary { op, a, b } => .Binary { op, a: unit_part(a), b: unit_part(b) },
+        _ => e.clone(),
+    }
+}
+
+priv fn evaluate_in(env: quire.eval.Env, e: quire.ast.Expr) -> Option<quire.eval.Value> {
+    let it = quire.eval.Interp.new(env)
+    try { .Some(quire.eval.eval(env, mut it, e)?) } catch { quire.eval.EvalError { .. } => .None }
+}
+
+priv fn eval_constant(e: quire.ast.Expr, units: quire.units.Registry) -> Option<quire.eval.Value> {
+    let env = quire.eval.Env.new()
+    env.units = units.clone()
+    evaluate_in(env, e)
+}
+
+priv fn has_formula(v: quire.eval.Value) -> bool {
+    match v {
+        .Sym(_) => true,
+        .Matrix(m) => {
+            for x in m.data { if has_formula(x) { return true } }
+            false
+        },
+        .Num(_) | .Str(_) => false,
+    }
+}
+
+priv struct FreeName { name: str, indexed: bool }
+
+priv fn add_name(mut out: Vec<FreeName>, name: str, indexed: bool) {
+    if name == "π" || name == "pi" || name == "e" || name == "∞" { return }
+    for n in out { if n.name == name { return } }
+    out.push(FreeName { name: name.clone(), indexed })
+}
+
+/// Names an expression reads without defining, and whether each is indexed (`x[1]`).
+priv fn free_names(e: quire.ast.Expr, mut out: Vec<FreeName>) {
+    match e {
+        .Ident(n) => add_name(mut out, n, false),
+        .Index { base, at } => {
+            match base {
+                .Ident(n) => add_name(mut out, n, true),
+                _ => free_names(base, mut out),
+            }
+            for i in at { free_names(i, mut out) }
+        },
+        .Paren(x) => free_names(x, mut out),
+        .Unary { x, .. } => free_names(x, mut out),
+        .Factorial(x) => free_names(x, mut out),
+        .Binary { a, b, .. } => {
+            free_names(a, mut out)
+            free_names(b, mut out)
+        },
+        .Range { from, to } => {
+            free_names(from, mut out)
+            free_names(to, mut out)
+        },
+        .Compare { first, rest } => {
+            free_names(first, mut out)
+            for link in rest { free_names(link.x, mut out) }
+        },
+        .Call { args, .. } => {
+            for a in args { free_names(a, mut out) }
+        },
+        .Matrix(rows) => {
+            for row in rows { for c in row { free_names(c, mut out) } }
+        },
+        .Num(_) | .Unit(_) | .Const(_) | .Str(_) | .Placeholder | .Define { .. } => (),
+    }
+}
+
+priv fn same_numbers(a: quire.eval.Value, b: quire.eval.Value) -> bool {
+    match a {
+        .Num(p) => match b {
+            .Num(q) => p.dim == q.dim && (p.v - q.v).abs() <= 1.0e-9 * std.f64.max(std.f64.max(p.v.abs(), q.v.abs()), 1.0),
+            _ => false,
+        },
+        .Matrix(p) => match b {
+            .Matrix(q) => {
+                if p.rows != q.rows || p.cols != q.cols || p.data.len() != q.data.len() { return false }
+                for i in 0..p.data.len() {
+                    if !same_numbers(p.data[i], q.data[i]) { return false }
+                }
+                true
+            },
+            _ => false,
+        },
+        .Str(_) | .Sym(_) => a == b,
+    }
+}
+
+/// Two formulas are the same when they give the same numbers for sample values of their names,
+/// whatever the order of terms. An indexed name gets a vector of samples.
+pub fn same_formula(a: quire.ast.Expr, b: quire.ast.Expr, units: quire.units.Registry) -> bool {
+    let names: Vec<FreeName> = []
+    free_names(a, mut names)
+    free_names(b, mut names)
+    for set in 0..2u64 {
+        let env = quire.eval.Env.new()
+        env.units = units.clone()
+        env.marked_units = true
+        for i in 0..names.len() {
+            let base = 0.37 + 0.113 * i.to_f64() + 0.29 * set.to_f64()
+            if names[i].indexed {
+                let data: Vec<quire.eval.Value> = []
+                for k in 0..12u64 { data.push(quire.eval.Value.num(base + 0.071 * k.to_f64())) }
+                env.bind(names[i].name, .Val(.Matrix(quire.eval.Matrix.column(move data))))
+            } else {
+                env.bind(names[i].name, .Val(quire.eval.Value.num(base)))
+            }
+        }
+        let .Some(x) = evaluate_in(env, a) else { return false }
+        let .Some(y) = evaluate_in(env, b) else { return false }
+        if !same_numbers(x, y) { return false }
+    }
+    true
+}
+
+priv fn first_number(e: quire.ast.Expr) -> Option<str> {
+    match e {
+        .Num(t) => .Some(t.clone()),
+        .Paren(x) => first_number(x),
+        .Unary { x, .. } => first_number(x),
+        .Binary { a, .. } => first_number(a),
+        _ => .None,
+    }
+}
+
+priv fn pow10(n: u64) -> f64 {
+    let r = 1.0
+    for _ in 0..std.num.min<u64>(n, 400) { r /= 10.0 }
+    r
+}
+
+/// Half a unit of the last digit an element is displayed with (`3.7020 'm/'s^2` → 0.00005
+/// m/s²), scaled to the element's value: `value` is the reference element in SI.
+pub fn literal_tolerance(e: quire.ast.Expr, value: f64) -> Option<f64> {
+    let .Some(text) = first_number(e) else { return .None }
+    let mantissa = try { std.num.parse_f64(text)? } catch { std.Malformed { .. } => return .None }
+    if mantissa == 0.0 { return .None }
+    let decimals: u64 = 0
+    let seen = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if seen {
+            if c >= '0' && c <= '9' { decimals += 1 } else { break }
+        }
+        if c == '.' { seen = true }
+    }
+    .Some(0.5 * pow10(decimals) * (value / mantissa).abs() * (1.0 + 1.0e-9))
+}
+
+/// `1.234e-3`, as Rust writes `{:.3e}`.
+pub fn sci(x: f64) -> str {
+    if !std.f64.is_finite(x) { return "$x" }
+    if x == 0.0 { return "0.000e0" }
+    let neg = x < 0.0
+    let m = x.abs()
+    let e: i64 = 0
+    while m >= 10.0 {
+        m /= 10.0
+        e += 1
+    }
+    while m < 1.0 {
+        m *= 10.0
+        e -= 1
+    }
+    let t: u64 = (m * 1000.0 + 0.5).floor().to_u64()
+    if t >= 10000 {
+        t /= 10
+        e += 1
+    }
+    let out = std.bytes.Bytes.new()
+    if neg { out.push_byte('-') }
+    out.push_u64(t / 1000)
+    out.push_byte('.')
+    let f = t % 1000
+    if f < 100 { out.push_byte('0') }
+    if f < 10 { out.push_byte('0') }
+    out.push_u64(f)
+    out.push_byte('e')
+    out.push_i64(e)
+    out.to_str() ?? ""
+}
+
+/// `.None` when `a` equals `b` within half a unit of the last displayed decimal (`factor`
+/// scales that unit to the reference's display unit), else why not.
+priv fn far(a: quire.eval.Quantity, b: quire.eval.Quantity, decimals: u32, factor: f64) -> Option<str> {
+    if a.dim != b.dim { return .Some("units differ: [${a.dim.text()}] vs [${b.dim.text()}]") }
+    let tol = 0.5 * pow10(decimals.to_u64()) * factor * (1.0 + 1.0e-9) + 1.0e-12 * b.v.abs()
+    if (a.v - b.v).abs() <= tol { return .None }
+    .Some("differs by ${sci((a.v - b.v).abs() / factor)} (allowed ±${sci(tol / factor)})")
+}
+
+priv fn judge(reference: str, input: quire.eval.MathInput, o: quire.eval.Outcome, ev: quire.service.Evaluated) -> Verdict {
+    let .Some(ours) = o.value.clone() else { return .Failed(o.error.clone() ?? "no value") }
+    if o.shown is .Some(s) && s == reference { return .Exact }
+    let .Some(ref_expr) = parsed(reference) else { return .Mismatch("the reference value is not valid linear syntax") }
+    if has_formula(ours) {
+        let same = if o.shown is .Some(s) && parsed(s) is .Some(e) { same_formula(ref_expr, e, ev.units) } else { false }
+        return if same { .WithinRounding } else { .Mismatch("a different formula") }
+    }
+    let .Some(theirs) = eval_constant(ref_expr, ev.units) else { return .Mismatch("the reference value could not be evaluated") }
+    let decimals = input.display.decimals ?? ev.settings.decimals
+    match ours {
+        .Num(a) => {
+            if theirs is .Num(b) {
+                let factor = 1.0
+                if eval_constant(unit_part(ref_expr), ev.units) is .Some(.Num(q)) && q.v != 0.0 { factor = q.v.abs() }
+                if far(a, b, decimals, factor) is .Some(why) { return .Mismatch(why.clone()) }
+                return .WithinRounding
+            }
+        },
+        // a matrix: every element within the precision it is displayed with in the reference
+        // (SMath shows matrix elements to significant figures: 3.7020, 274.39)
+        .Matrix(a) => {
+            if theirs is .Matrix(b) && a.rows == b.rows && a.cols == b.cols {
+                let shown: Vec<quire.ast.Expr> = []
+                if ref_expr is .Matrix(rows) {
+                    for row in rows { for c in row { shown.push(c.clone()) } }
+                }
+                for k in 0..std.num.min<u64>(a.data.len(), b.data.len()) {
+                    let same = match a.data[k] {
+                        .Num(p) => match b.data[k] {
+                            .Num(q) => {
+                                let wider: Option<f64> = if k < shown.len() { literal_tolerance(shown[k], q.v) } else { .None }
+                                let near = far(p, q, decimals, 1.0).is_none()
+                                near || (if wider is .Some(tol) { p.dim == q.dim && (p.v - q.v).abs() <= tol } else { false })
+                            },
+                            _ => false,
+                        },
+                        _ => a.data[k] == b.data[k],
+                    }
+                    if !same { return .Mismatch("different values") }
+                }
+                return .WithinRounding
+            }
+        },
+        .Str(_) | .Sym(_) => (),
+    }
+    if ours == theirs { .WithinRounding } else { .Mismatch("different values") }
+}
+
+/// Compare every region that has a reference result.
+pub fn compare(results: Vec<quire.doc.Entry>, ev: quire.service.Evaluated) -> Vec<Comparison> {
+    let out: Vec<Comparison> = []
+    for i in 0..std.num.min<u64>(ev.inputs.len(), ev.outcomes.len()) {
+        for r in results {
+            if r.id == ev.inputs[i].id {
+                out.push(Comparison {
+                    id: r.id.clone(),
+                    expr: ev.inputs[i].expr.clone(),
+                    reference: r.text.clone(),
+                    ours: ev.outcomes[i].shown.clone(),
+                    verdict: judge(r.text, ev.inputs[i], ev.outcomes[i], ev),
+                })
+                break
+            }
+        }
+    }
+    out
+}
