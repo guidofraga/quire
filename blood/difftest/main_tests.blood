@@ -2,11 +2,6 @@
 /// `gen.py` and `compare.py` from `quire calc`, so the comparison runs without the Rust binary.
 namespace quire.difftest
 
-/// Lazy solvers the port does not have yet: each must still say so (take it off this list when it lands).
-priv fn missing(expr: str) -> bool {
-    expr.starts_with("linfit(") || expr.starts_with("rkfixed(") || expr.starts_with("Rkadapt(") || expr.starts_with("solve([")
-}
-
 priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
 
 /// Equal but for the last digits of a number (std.f64 and the C library differ by an ulp or two).
@@ -45,7 +40,6 @@ test "calc agrees with the original" {
             let got = calc_line("${f[0]}\t${f[1]}\t${f[2]}")
             let want = "${f[3]}\t${f[4]}"
             if got == want { continue }
-            if missing(f[0]) && got.contains("is not ported yet") { continue }
             if same_but_noise(want, got) { continue }
             wrong.push("${f[0]} | original: $want | ours: $got")
         }

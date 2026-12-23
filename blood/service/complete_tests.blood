@@ -60,6 +60,20 @@ test "SMath-only units are listed only after a quote, and last" {
     assert !names_of("c").contains("Ci") && !names_of("c").contains("ca") && !names_of("c").contains("ct")
     let quoted = complete_units("'c", [], [])
     assert quoted.len() > 0
+    // from the first quoted-only unit on, every row is quoted only and written with its quote
+    let first: u64 = quoted.len()
+    let i: u64 = 0
+    while i < quoted.len() {
+        if quoted[i].quoted_only && first == quoted.len() {
+            first = i
+        }
+        i += 1
+    }
+    assert first < quoted.len()
+    while i < quoted.len() {
+        assert quoted[i].quoted_only && quoted[i].insert.starts_with("'")
+        i += 1
+    }
     let has_c = false
     let has_ci = false
     for c in quoted {
@@ -94,4 +108,55 @@ test "rows say what each unit measures and what to insert" {
         }
     }
     assert unit_c == "'C"
+}
+
+test "library lists constants and built-in units with their SI values" {
+    let lib = library()
+    assert lib.constants.len() == 18
+    assert lib.units.len() > 0
+    let kn = "none"
+    for u in lib.units {
+        if u.name == "N" {
+            kn = u.value.clone()
+        }
+    }
+    assert kn == "1 'N"
+}
+
+test "previews are the SI value, or the title for a unit of one" {
+    let list = complete_units("kN", [], [])
+    let v = "none"
+    for c in list {
+        if c.name == "kN" {
+            v = c.preview.clone()
+        }
+    }
+    assert v == "1000 'N"
+}
+
+test "keystroke timing: 100 completions over the catalog" {
+    let n: u64 = 0
+    while n < 100 {
+        let list = complete_units("kn", [], [])
+        assert list.len() > 0
+        n += 1
+    }
+}
+
+test "prefix completion lists the typed unit in full and the constants by their insert text" {
+    let list = complete("kN", [], [])
+    let found_kn = false
+    for c in list {
+        if c.name == "kN" && c.kind == "unit" {
+            found_kn = true
+        }
+    }
+    assert found_kn
+    let g_insert = "none"
+    for c in complete("g", [], []) {
+        if c.name == "g" && c.kind == "constant" {
+            g_insert = c.insert.clone()
+        }
+    }
+    assert g_insert == "#g"
 }

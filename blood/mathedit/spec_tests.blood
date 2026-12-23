@@ -1,0 +1,494 @@
+/// Generated from the tables of docs/07-math-editing.md: keys, the tree, the text.
+namespace quire.mathedit
+
+test "spec rows 0: `/` — fractions" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "a+b/", "a+\\frac{b}{‸}", "a + b/?")
+    spec_row(mut bad, "a+b/2", "a+\\frac{b}{2‸}", "a + b/2")
+    spec_row(mut bad, "q*L^2/", "\\frac{q·L^{2}}{‸}", "q*L^2/?")
+    spec_row(mut bad, "q*L^2/8", "\\frac{q·L^{2}}{8‸}", "q*L^2/8")
+    spec_row(mut bad, "-a/", "\\frac{-a}{‸}", "-a/?")
+    spec_row(mut bad, "x*-a/", "\\frac{x·-a}{‸}", "x*-a/?")
+    spec_row(mut bad, "2␣m/", "\\frac{2m}{‸}", "2 m/?")
+    spec_row(mut bad, "12␣kN/m", "\\frac{12kN}{m‸}", "12 kN/m")
+    spec_row(mut bad, "sin(x)/", "\\frac{sin(x)}{‸}", "sin(x)/?")
+    spec_row(mut bad, "x!/", "\\frac{x!}{‸}", "x!/?")
+    spec_row(mut bad, "(a+b)/", "\\frac{a+b}{‸}", "(a + b)/?")
+    spec_row(mut bad, "(a+b)/2", "\\frac{a+b}{2‸}", "(a + b)/2")
+    spec_row(mut bad, "(a*b)/2", "\\frac{a·b}{2‸}", "(a*b)/2")
+    spec_row(mut bad, "q*(L-x)/2", "\\frac{q·(L-x)}{2‸}", "q*(L - x)/2")
+    spec_row(mut bad, "a/b/", "\\frac{\\frac{a}{b}}{‸}", "a/b/?")
+    spec_row(mut bad, "/", "\\frac{‸}{□}", "?/?")
+    assert_none(bad)
+}
+
+test "spec rows 1: `/` — fractions" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "a+/", "a+\\frac{‸}{□}", "a + ?/?")
+    spec_row(mut bad, "a+b{⇧←}{⇧←}{⇧←}/", "\\frac{a+b}{‸}", "(a + b)/?")
+    spec_row(mut bad, "ab{←}/", "\\frac{a}{‸b}", "a/b")
+    spec_row(mut bad, "a/b+c", "\\frac{a}{b}+c‸", "a/b + c")
+    spec_row(mut bad, "a/b*c", "\\frac{a}{b}·c‸", "a/b*c")
+    spec_row(mut bad, "a/b␣+c", "\\frac{a}{b}+c‸", "a/b + c")
+    spec_row(mut bad, "a/b^2", "\\frac{a}{b^{2‸}}", "a/b^2")
+    spec_row(mut bad, "a/2␣m", "\\frac{a}{2m‸}", "a/2 m")
+    spec_row(mut bad, "9.81␣m/s^2", "\\frac{9.81m}{s^{2‸}}", "9.81 m/s^2")
+    spec_row(mut bad, "1/150*'mm/'kgf", "\\frac{\\frac{1}{150}·'{mm}}{'{kgf‸}}", "1/150*'mm/'kgf")
+    spec_row(mut bad, "x=kN/m", "x = \\frac{kN}{m‸}", "x = kN/m")
+    spec_row(mut bad, "a/b{←}{→}+c", "\\frac{a}{b+c‸}", "a/(b + c)")
+    spec_row(mut bad, "⟦M := q*L^2/8⟧{⌫}2+1", "M≔\\frac{q·L^{2}}{2}+1‸", "M := q*L^2/2 + 1")
+    spec_row(mut bad, "c*/", "c·\\frac{‸}{□}", "c*(?/?)")
+    spec_row(mut bad, "x^2", "x^{2‸}", "x^2")
+    spec_row(mut bad, "x^2+1", "x^{2}+1‸", "x^2 + 1")
+    assert_none(bad)
+}
+
+test "spec rows 2: `^` — powers" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "x^2␣+1", "x^{2}+1‸", "x^2 + 1")
+    spec_row(mut bad, "x^2{→}+1", "x^{2}+1‸", "x^2 + 1")
+    spec_row(mut bad, "x^2␣m", "x^{2}m‸", "x^2 m")
+    spec_row(mut bad, "10^-4␣m^3", "10^{-4}m^{3‸}", "10^-4 m^3")
+    spec_row(mut bad, "10^-4m", "10^{-4}m‸", "10^-4 m")
+    spec_row(mut bad, "e^x", "e^{x‸}", "e^x")
+    spec_row(mut bad, "e^-x", "e^{-x‸}", "e^-x")
+    spec_row(mut bad, "e^-x+1", "e^{-x}+1‸", "e^-x + 1")
+    spec_row(mut bad, "e^-x/2", "\\frac{e^{-x}}{2‸}", "e^-x/2")
+    spec_row(mut bad, "e^(-x/2)", "e^{(\\frac{-x}{2})‸}", "e^(-x/2)")
+    spec_row(mut bad, "e^(x+1)", "e^{(x+1)‸}", "e^(x + 1)")
+    spec_row(mut bad, "e^(x+1)+2", "e^{x+1}+2‸", "e^(x + 1) + 2")
+    spec_row(mut bad, "e^2x", "e^{2}x‸", "e^2 x")
+    spec_row(mut bad, "x^(2)", "x^{(2)‸}", "x^(2)")
+    spec_row(mut bad, "x^2^3", "x^{2^{3‸}}", "x^2^3")
+    spec_row(mut bad, "x^^", "x^{‸}", "x^?")
+    assert_none(bad)
+}
+
+test "spec rows 3: `^` — powers" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "(a+b)^2", "(a+b)^{2‸}", "(a + b)^2")
+    spec_row(mut bad, "a/b{→}^2", "(\\frac{a}{b})^{2‸}", "(a/b)^2")
+    spec_row(mut bad, "^2", "^{2‸}", "?^2")
+    spec_row(mut bad, "A.net^2", "A_{net}^{2‸}", "A.net^2")
+    spec_row(mut bad, "2␣m^2", "2m^{2‸}", "2 m^2")
+    spec_row(mut bad, "A.net", "A_{net‸}", "A.net")
+    spec_row(mut bad, "A.net:=5", "A_{net}≔5‸", "A.net := 5")
+    spec_row(mut bad, "A.n+1", "A_{n}+1‸", "A.n + 1")
+    spec_row(mut bad, "A.n␣", "A_{n}‸", "A.n")
+    spec_row(mut bad, "A.1.2", "A_{1.2‸}", "A.1.2")
+    spec_row(mut bad, "A.{⌫}", "A‸", "A")
+    spec_row(mut bad, "A.net{←}{←}{←}{⌫}", "A‸net", "Anet")
+    spec_row(mut bad, "An{←}.", "A_{‸n}", "A.n")
+    spec_row(mut bad, "F.y(x)", "F_{y}(x)‸", "F.y(x)")
+    spec_row(mut bad, "1.5", "1.5‸", "1.5")
+    spec_row(mut bad, ".5", ".5‸", ".5")
+    assert_none(bad)
+}
+
+test "spec rows 4: `.` — subscripts, decimal points, ranges" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "1..10", "1..10‸", "1..10")
+    spec_row(mut bad, "a..b", "a..b‸", "a..b")
+    spec_row(mut bad, "(a)..b", "(a)..b‸", "(a)..b")
+    spec_row(mut bad, "(", "(‸⦆", "(?)")
+    spec_row(mut bad, "(a+b)", "(a+b)‸", "(a + b)")
+    spec_row(mut bad, "(a+b", "(a+b‸⦆", "(a + b)")
+    spec_row(mut bad, "a+b{Home}(", "(‸a+b⦆", "(a + b)")
+    spec_row(mut bad, "(ab{←})", "(a)‸·b", "(a)*b")
+    spec_row(mut bad, "(a+b){←})", "(a+b)‸", "(a + b)")
+    spec_row(mut bad, "a)", "a‸", "a")
+    spec_row(mut bad, "f(", "f(‸⦆", "f(?)")
+    spec_row(mut bad, "f(x,y)", "f(x,y)‸", "f(x, y)")
+    spec_row(mut bad, "f(){←}", "f(‸)", "f()")
+    spec_row(mut bad, "2(x+1)", "2·(x+1)‸", "2*(x + 1)")
+    spec_row(mut bad, "(a)(b)", "(a)·(b)‸", "(a)*(b)")
+    spec_row(mut bad, "sqrt(", "\\sqrt{‸}", "sqrt(?)")
+    assert_none(bad)
+}
+
+test "spec rows 5: `(` `)` — brackets, calls and shapes" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "sqrt(x)+1", "\\sqrt{x}+1‸", "sqrt(x) + 1")
+    spec_row(mut bad, "sqrt(x)/4", "\\frac{\\sqrt{x}}{4‸}", "sqrt(x)/4")
+    spec_row(mut bad, "abs(x)", "|x|‸", "abs(x)")
+    spec_row(mut bad, "root(8,3)", "\\root{3}{8}‸", "root(8, 3)")
+    spec_row(mut bad, "int(f(x),x,0,1)", "\\int{0}{1}{f(x)}{x}‸", "int(f(x), x, 0, 1)")
+    spec_row(mut bad, "sum(i^2,i,1,n)", "\\sum{i}{1}{n}{i^{2}}‸", "sum(i^2, i, 1, n)")
+    spec_row(mut bad, "diff(f(x),x)", "\\diff{x}{f(x)}‸", "diff(f(x), x)")
+    spec_row(mut bad, "lim(f(x),x,0)", "\\lim{x}{0}{f(x)}‸", "lim(f(x), x, 0)")
+    spec_row(mut bad, "(1␣-␣cos(α))/2", "\\frac{1-cos(α)}{2‸}", "(1 - cos(α))/2")
+    spec_row(mut bad, "sqrt((1␣-␣cos(α))/2)", "\\sqrt{\\frac{1-cos(α)}{2}}‸", "sqrt((1 - cos(α))/2)")
+    spec_row(mut bad, "ln(abs((x␣-␣r)/(x␣+␣r)))", "ln(|\\frac{x-r}{x+r}|)‸", "ln(abs((x - r)/(x + r)))")
+    spec_row(mut bad, "(2*n␣-␣1)!", "(2·n-1)!‸", "(2*n - 1)!")
+    spec_row(mut bad, "x^(2*n)/(2*n)!", "\\frac{x^{2·n}}{(2·n)!‸}", "x^(2*n)/(2*n)!")
+    spec_row(mut bad, "25␣kN/(m)^3", "\\frac{25kN}{(m)^{3‸}}", "25 kN/(m)^3")
+    spec_row(mut bad, "sqrt((a+b))", "\\sqrt{a+b}‸", "sqrt((a + b))")
+    spec_row(mut bad, "((a+b))/2", "\\frac{(a+b)}{2‸}", "((a + b))/2")
+    assert_none(bad)
+}
+
+test "spec rows 6: `[` `]` `,` `;` — indices and matrices" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "M[2]", "M_[2]‸", "M[2]")
+    spec_row(mut bad, "M[i,␣j]", "M_[i,j]‸", "M[i, j]")
+    spec_row(mut bad, "v[i]^2", "v_[i]^{2‸}", "v[i]^2")
+    spec_row(mut bad, "[", "\\mat{‸}", "[?]")
+    spec_row(mut bad, "[1,␣2;␣3,␣4]", "\\mat{1, 2; 3, 4}‸", "[1, 2; 3, 4]")
+    spec_row(mut bad, "[1,2;3", "\\mat{1, 2; 3‸, □}", "[1, 2; 3, ?]")
+    spec_row(mut bad, "[1;2;3]", "\\mat{1; 2; 3}‸", "[1; 2; 3]")
+    spec_row(mut bad, "2[1,2]", "2·\\mat{1, 2}‸", "2*[1, 2]")
+    spec_row(mut bad, "[1,␣2]␣kN", "\\mat{1, 2}kN‸", "[1, 2] kN")
+    spec_row(mut bad, "[a/b,c]", "\\mat{\\frac{a}{b}, c}‸", "[a/b, c]")
+    spec_row(mut bad, "[1,2]{←}{←}{←},", "\\mat{1, ‸, 2}", "[1, ?, 2]")
+    spec_row(mut bad, "[1,2;3,4]{←}{↑}", "\\mat{1, 2‸; 3, 4}", "[1, 2; 3, 4]")
+    spec_row(mut bad, "M[2{→}", "M_[2]‸", "M[2]")
+    spec_row(mut bad, "a/b{Home}", "‸\\frac{a}{b}", "a/b")
+    spec_row(mut bad, "a/b{Home}{→}", "\\frac{‸a}{b}", "a/b")
+    spec_row(mut bad, "a/b{Home}{→}{→}", "\\frac{a‸}{b}", "a/b")
+    assert_none(bad)
+}
+
+test "spec rows 7: Arrows, Home, End" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "a/b{Home}{→}{→}{→}", "\\frac{a}{‸b}", "a/b")
+    spec_row(mut bad, "a/b{Home}{→}{→}{→}{→}", "\\frac{a}{b‸}", "a/b")
+    spec_row(mut bad, "a/b{Home}{→}{→}{→}{→}{→}", "\\frac{a}{b}‸", "a/b")
+    spec_row(mut bad, "x^2{←}", "x^{‸2}", "x^2")
+    spec_row(mut bad, "x^2{←}{←}", "x‸^{2}", "x^2")
+    spec_row(mut bad, "x^2{←}{←}{←}", "‸x^{2}", "x^2")
+    spec_row(mut bad, "A.b^2{Home}{→}{→}{→}", "A_{b‸}^{2}", "A.b^2")
+    spec_row(mut bad, "A.b^2{Home}{→}{→}{→}{→}", "A_{b}^{‸2}", "A.b^2")
+    spec_row(mut bad, "(a){Home}{→}", "(‸a)", "(a)")
+    spec_row(mut bad, "[1,2;3,4]{Home}{→}{→}{→}", "\\mat{1, ‸2; 3, 4}", "[1, 2; 3, 4]")
+    spec_row(mut bad, "root(8,3){Home}{→}", "\\root{‸3}{8}", "root(8, 3)")
+    spec_row(mut bad, "sum(k,k,1,n){Home}{→}{→}{→}{→}{→}", "\\sum{k}{1}{‸n}{k}", "sum(k, k, 1, n)")
+    spec_row(mut bad, "a/b{↑}", "\\frac{a‸}{b}", "a/b")
+    spec_row(mut bad, "a/b{↑}{↓}", "\\frac{a}{b‸}", "a/b")
+    spec_row(mut bad, "a/b{↑}{↑}", "\\frac{a‸}{b} ⟶ leave up", "a/b")
+    spec_row(mut bad, "a/b{↓}", "\\frac{a}{b‸} ⟶ leave down", "a/b")
+    assert_none(bad)
+}
+
+test "spec rows 8: Arrows, Home, End" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "x^2{↓}", "x‸^{2}", "x^2")
+    spec_row(mut bad, "x^2{←}{←}{↑}", "x^{‸2}", "x^2")
+    spec_row(mut bad, "A.b{↑}", "A_{b}‸", "A.b")
+    spec_row(mut bad, "[1,2;3,4]{←}{↑}{↑}", "\\mat{1, 2‸; 3, 4} ⟶ leave up", "[1, 2; 3, 4]")
+    spec_row(mut bad, "root(8,3){↑}", "\\root{3}{8}‸ ⟶ leave up", "root(8, 3)")
+    spec_row(mut bad, "int(f,x,0,1){Home}{→}{↑}", "\\int{0}{‸1}{f}{x}", "int(f, x, 0, 1)")
+    spec_row(mut bad, "a+b{↑}", "a+b‸ ⟶ leave up", "a + b")
+    spec_row(mut bad, "a+b{→}", "a+b‸ ⟶ leave right", "a + b")
+    spec_row(mut bad, "{←}", "‸ ⟶ leave left", "")
+    spec_row(mut bad, "a/b{End}", "\\frac{a}{b}‸", "a/b")
+    spec_row(mut bad, "x=kN{Home}", "‸x = kN", "x = kN")
+    spec_row(mut bad, "⟦q*L^2/8 + x.net⟧{⌥←}", "\\frac{q·L^{2}}{8}+‸x_{net}", "q*L^2/8 + x.net")
+    spec_row(mut bad, "⟦q*L^2/8 + x.net⟧{⌥←}{⌥←}", "‸\\frac{q·L^{2}}{8}+x_{net}", "q*L^2/8 + x.net")
+    spec_row(mut bad, "⟦q*L^2/8 + x.net⟧{Home}{⌥→}", "\\frac{q·L^{2}}{8}‸+x_{net}", "q*L^2/8 + x.net")
+    spec_row(mut bad, "⟦M := 12.5*L⟧{Home}{⌥→}{⌥→}", "M≔12.5‸·L", "M := 12.5*L")
+    spec_row(mut bad, "⟦M := 12.5*L⟧{Home}{⌥→}{⌥→}{⌥→}", "M≔12.5·L‸", "M := 12.5*L")
+    assert_none(bad)
+}
+
+test "spec rows 9: Word jumps" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "⟦sin(x)^2 + 1⟧{Home}{⌥→}", "sin(x)^{2}‸+1", "sin(x)^2 + 1")
+    spec_row(mut bad, "⟦a + M[i]⟧{⌥←}", "a+‸M_[i]", "a + M[i]")
+    spec_row(mut bad, "⟦a/b⟧{⌥←}{⌥←}", "‸\\frac{a}{b} ⟶ leave left", "a/b")
+    spec_row(mut bad, "⟦a + b⟧{⌥→}", "a+b‸ ⟶ leave right", "a + b")
+    spec_row(mut bad, "⟦if(x > 0, 1, -1)⟧{Home}{→}{⌥→}", "\\if{x‸>0}{1}\\else{-1}", "if(x > 0, 1, -1)")
+    spec_row(mut bad, "⟦if(x > 0, 1, -1)⟧{Home}{→}{⌥→}{⌥→}", "\\if{x>0‸}{1}\\else{-1}", "if(x > 0, 1, -1)")
+    spec_row(mut bad, "⟦if(x > 0, 1, -1)⟧{Home}{⌥→}", "\\if{x>0}{1}\\else{-1}‸", "if(x > 0, 1, -1)")
+    spec_row(mut bad, "⟦a + bc⟧{⇧⌥←}", "a+«bc»", "a + bc")
+    spec_row(mut bad, "⟦a + bc⟧{⇧⌥←}{⇧⌥←}", "«a+bc»", "a + bc")
+    spec_row(mut bad, "ab{⌫}", "a‸", "a")
+    spec_row(mut bad, "a/b{⌫}", "\\frac{a}{‸}", "a/?")
+    spec_row(mut bad, "a/b{⌫}{⌫}", "a‸", "a")
+    spec_row(mut bad, "a/b{⌫}{⌫}{⌫}", "‸", "")
+    spec_row(mut bad, "a/{⌫}", "a‸", "a")
+    spec_row(mut bad, "⟦a/b⟧{⌫}c+d", "\\frac{a}{c}+d‸", "a/c + d")
+    spec_row(mut bad, "⟦a/b⟧{←}{←}{⌫}", "a‸b", "ab")
+    assert_none(bad)
+}
+
+test "spec rows 10: Backspace and Delete" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "⟦a/b⟧{←}{⌫}", "\\frac{a}{‸}", "a/?")
+    spec_row(mut bad, "⟦a/b⟧{Home}{→}{⌫}", "‸ab", "ab")
+    spec_row(mut bad, "⟦(a+b)/2⟧{Home}{→}{→}{→}{→}{→}{→}{⌫}", "\\frac{a+b}{‸}", "(a + b)/?")
+    spec_row(mut bad, "⟦a/b⟧{Home}{→}{→}{⌦}", "a‸b", "ab")
+    spec_row(mut bad, "x^2{⌫}", "x^{‸}", "x^?")
+    spec_row(mut bad, "x^2{⌫}{⌫}", "x‸", "x")
+    spec_row(mut bad, "x^{⌫}", "x‸", "x")
+    spec_row(mut bad, "⟦x^2⟧{Home}{→}{→}{⌫}", "x‸2", "x2")
+    spec_row(mut bad, "sqrt(x){⌫}", "\\sqrt{‸}", "sqrt(?)")
+    spec_row(mut bad, "sqrt(x){⌫}{⌫}", "‸", "")
+    spec_row(mut bad, "sqrt(x){Home}{→}{⌫}", "‸x", "x")
+    spec_row(mut bad, "(a+b){⌫}", "(a+b‸⦆", "(a + b)")
+    spec_row(mut bad, "(a+b){⌫}{⌫}", "(a+‸⦆", "(a + ?)")
+    spec_row(mut bad, "(a+b){Home}{→}{⌫}", "‸a+b", "a + b")
+    spec_row(mut bad, "(){⌫}{⌫}", "‸", "")
+    spec_row(mut bad, "(){←}{⌫}", "‸", "")
+    assert_none(bad)
+}
+
+test "spec rows 11: Backspace and Delete" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "⟦(a+b)⟧{Home}{⌦}", "‸a+b", "a + b")
+    spec_row(mut bad, "⟦a/b⟧{Home}{⌦}", "\\frac{‸}{b}", "?/b")
+    spec_row(mut bad, "⟦x^2⟧{Home}{→}{⌦}", "x^{‸}", "x^?")
+    spec_row(mut bad, "⟦A.net⟧{Home}{→}{→}{⌫}", "A‸net", "Anet")
+    spec_row(mut bad, "⟦[1, 2; 3, 4]⟧{Home}{→}{⌫}", "«\\mat{1, 2; 3, 4}»", "[1, 2; 3, 4]")
+    spec_row(mut bad, "⟦[1, 2; 3, 4]⟧{Home}{→}{⌫}{⌫}", "‸", "")
+    spec_row(mut bad, "⟦[1, 2]⟧{End}{⌫}", "\\mat{1, ‸}", "[1, ?]")
+    spec_row(mut bad, "⟦[1, 2]⟧{End}{⌫}{⌫}", "\\mat{1‸}", "[1]")
+    spec_row(mut bad, "⟦[1, 2]⟧{End}{⌫}{⌫}{⌫}", "\\mat{‸}", "[?]")
+    spec_row(mut bad, "⟦root(8, 3)⟧{End}{⌫}{⌫}", "\\root{3‸}{□}", "root(?, 3)")
+    spec_row(mut bad, "⟦\"OK\"⟧{End}{⌫}", "\"O‸\"", "\"O\"")
+    spec_row(mut bad, "⟦\"OK\"⟧{Home}{→}{⌫}", "«\"OK\"»", "\"OK\"")
+    spec_row(mut bad, "⟦x := 5 = kN⟧{⌫}{⌫}{⌫}", "x≔5‸", "x := 5")
+    spec_row(mut bad, "⟦x := 5 =⟧{⌫}", "x≔5‸", "x := 5")
+    spec_row(mut bad, "{⌫}", "‸", "")
+    spec_row(mut bad, "x:=5", "x≔5‸", "x := 5")
+    assert_none(bad)
+}
+
+test "spec rows 12: What Quire already has" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "x:=5=", "x≔5 = ‸", "x := 5 =")
+    spec_row(mut bad, "x::=5", "x≡5‸", "x ≡ 5")
+    spec_row(mut bad, "x~5", "x≡5‸", "x ≡ 5")
+    spec_row(mut bad, "x=", "x = ‸", "x =")
+    spec_row(mut bad, "x:=5=kN", "x≔5 = kN‸", "x := 5 = kN")
+    spec_row(mut bad, "x:=5=kN*m", "x≔5 = kN·m‸", "x := 5 = kN*m")
+    spec_row(mut bad, "x:=5=kN/m", "x≔5 = \\frac{kN}{m‸}", "x := 5 = kN/m")
+    spec_row(mut bad, "x:=5={⌫}", "x≔5‸", "x := 5")
+    spec_row(mut bad, "a==b", "a=b‸", "a == b")
+    spec_row(mut bad, "a={⌫}=", "a = ‸", "a =")
+    spec_row(mut bad, "a=m=", "a = m‸", "a = m")
+    spec_row(mut bad, "x:{⌫}=", "x = ‸", "x =")
+    spec_row(mut bad, "x:{←}{→}=", "x≔ = ‸", "x := ? =")
+    spec_row(mut bad, "a=b", "a = b‸", "a = b")
+    spec_row(mut bad, "a<=b", "a≤b‸", "a ≤ b")
+    spec_row(mut bad, "a>=b", "a≥b‸", "a ≥ b")
+    assert_none(bad)
+}
+
+test "spec rows 13: What Quire already has" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "a!=b", "a≠b‸", "a ≠ b")
+    spec_row(mut bad, "a<b", "a<b‸", "a < b")
+    spec_row(mut bad, "x->", "x →‸", "x →")
+    spec_row(mut bad, "x{Ctrl+.}", "x →‸", "x →")
+    spec_row(mut bad, "\\alpha␣", "α‸", "α")
+    spec_row(mut bad, "\\alpha+1", "α+1‸", "α + 1")
+    spec_row(mut bad, "\\Delta␣x", "Δx‸", "Δx")
+    spec_row(mut bad, "\\sqrt␣2", "\\sqrt{2‸}", "sqrt(2)")
+    spec_row(mut bad, "\\frac␣", "\\frac{‸}{□}", "(?)/(?)")
+    spec_row(mut bad, "\\text␣", "‸ ⟶ \\to_text", "")
+    spec_row(mut bad, "\\nope␣", "nope‸", "nope")
+    spec_row(mut bad, "a{Ctrl+G}", "α‸", "α")
+    spec_row(mut bad, "α{Ctrl+G}", "a‸", "a")
+    spec_row(mut bad, "'kN", "'{kN‸}", "'kN")
+    spec_row(mut bad, "5␣'kN", "5'{kN‸}", "5 'kN")
+    spec_row(mut bad, "5'm^2", "5'{m}^{2‸}", "5 'm^2")
+    assert_none(bad)
+}
+
+test "spec rows 14: What Quire already has" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "T␣'°C", "T'{°C‸}", "T '°C")
+    spec_row(mut bad, "'{⌫}", "‸", "")
+    spec_row(mut bad, "#G", "#{G‸}", "#G")
+    spec_row(mut bad, "2␣#G", "2#{G‸}", "2 #G")
+    spec_row(mut bad, "#k.B*T", "#{k_{B}}·T‸", "#k.B*T")
+    spec_row(mut bad, "20°C", "20°C‸", "20 °C")
+    spec_row(mut bad, "\"OK\"", "\"OK\"‸", "\"OK\"")
+    spec_row(mut bad, "\"a+b/\"", "\"a+b/\"‸", "\"a+b/\"")
+    spec_row(mut bad, "a␣and␣b", "a∧b‸", "a and b")
+    spec_row(mut bad, "not␣x", "¬x‸", "not x")
+    spec_row(mut bad, "(x␣≠␣0)␣and␣(y␣≠␣0)", "(x≠0)∧(y≠0)‸", "(x ≠ 0) and (y ≠ 0)")
+    spec_row(mut bad, "(a)␣or␣b", "(a)∨b‸", "(a) or b")
+    spec_row(mut bad, "not␣(a)␣or␣b", "¬(a)∨b‸", "not (a) or b")
+    spec_row(mut bad, "2␣and␣b", "2∧b‸", "2 and b")
+    spec_row(mut bad, "A.b␣and␣c", "A_{b}∧c‸", "A.b and c")
+    spec_row(mut bad, "a␣b", "a␣b‸", "a*b")
+    assert_none(bad)
+}
+
+test "spec rows 15: What Quire already has" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "a␣b+c", "a·b+c‸", "a*b + c")
+    spec_row(mut bad, "1e-5", "1e-5‸", "1e-5")
+    spec_row(mut bad, "a/1e-5", "\\frac{a}{1e-5‸}", "a/1e-5")
+    spec_row(mut bad, "a+b{⇧←}", "a+«b»", "a + b")
+    spec_row(mut bad, "a+b{⇧←}{⇧←}{⇧←}", "«a+b»", "a + b")
+    spec_row(mut bad, "a/b{⇧←}", "\\frac{a}{«b»}", "a/b")
+    spec_row(mut bad, "a/b{⇧←}{⇧←}", "«\\frac{a}{b}»", "a/b")
+    spec_row(mut bad, "a/b{⇧←}{⇧←}{⇧→}", "\\frac{a}{b}‸", "a/b")
+    spec_row(mut bad, "x^2{⇧←}{⇧←}", "x«^{2}»", "x^2")
+    spec_row(mut bad, "a+b{⇧←}{⇧←}{⇧←}c", "c‸", "c")
+    spec_row(mut bad, "a+b{⇧←}{⇧←}{⇧←}{⌫}", "‸", "")
+    spec_row(mut bad, "a+b{⇧←}{⇧←}{⇧←}/", "\\frac{a+b}{‸}", "(a + b)/?")
+    spec_row(mut bad, "a+b{⇧←}{⇧←}{⇧←}^2", "(a+b)^{2‸}", "(a + b)^2")
+    spec_row(mut bad, "x+y{⇧←}^2", "x+y^{2‸}", "x + y^2")
+    spec_row(mut bad, "a+b{⇧←}{⇧←}{⇧←}(", "(«a+b»)", "(a + b)")
+    spec_row(mut bad, "a+b{⇧←}{⇧←}{⇧←}[", "\\mat{«a+b»}", "[a + b]")
+    assert_none(bad)
+}
+
+test "spec rows 16: Selection" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "x{⇧←}{→}", "x‸", "x")
+    spec_row(mut bad, "x{⇧←}{←}", "‸x", "x")
+    spec_row(mut bad, "a+b{⇧Home}", "«a+b»", "a + b")
+    spec_row(mut bad, "/{Tab}", "\\frac{□}{‸}", "?/?")
+    spec_row(mut bad, "/{Tab}{Tab}", "\\frac{‸}{□}", "?/?")
+    spec_row(mut bad, "a/b{Tab}", "\\frac{a}{b‸} ⟶ leave right", "a/b")
+    spec_row(mut bad, "if(x>0,1,-1)", "\\if{x>0}{1}\\else{-1}‸", "if(x > 0, 1, -1)")
+    spec_row(mut bad, "f(x):=if(x≥90,\"A\",if(x≥80,\"B\",\"C\"))", "f(x)≔\\if{x≥90}{\"A\"}\\elif{x≥80}{\"B\"}\\else{\"C\"}‸", "f(x) := if(x ≥ 90, \"A\", if(x ≥ 80, \"B\", \"C\"))")
+    spec_row(mut bad, "if(a,1,2,3)", "if(a,1,2,3)‸", "if(a, 1, 2, 3)")
+    spec_row(mut bad, "if(a,1", "if(a,1‸⦆", "if(a, 1)")
+    spec_row(mut bad, "block(x:=1,x+1)", "\\block{x≔1⏎x+1}‸", "block(x := 1, x + 1)")
+    spec_row(mut bad, "for(i,1..n,s:=s+i)", "\\for{i}{1..n}{s≔s+i}‸", "for(i, 1..n, s := s + i)")
+    spec_row(mut bad, "for(i:=1,i<n,i:=i+1,s:=s+i)", "\\for{i≔1}{i<n}{i≔i+1}{s≔s+i}‸", "for(i := 1, i < n, i := i + 1, s := s + i)")
+    spec_row(mut bad, "while(k<n,k:=k+1)", "\\while{k<n}{k≔k+1}‸", "while(k < n, k := k + 1)")
+    spec_row(mut bad, "\\if␣", "\\if{‸}{□}\\else{□}", "if(?, ?, ?)")
+    spec_row(mut bad, "\\elseif␣", "\\if{‸}{□}\\elif{□}{□}\\else{□}", "if(?, ?, if(?, ?, ?))")
+    assert_none(bad)
+}
+
+test "spec rows 17: Programs: `if`, `else if`, `for`, `while`, `block`" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "\\for␣", "\\for{‸}{□}{□}", "for(?, ?, ?)")
+    spec_row(mut bad, "\\while␣", "\\while{‸}{□}", "while(?, ?)")
+    spec_row(mut bad, "\\block␣", "\\block{‸⏎□}", "block(?, ?)")
+    spec_row(mut bad, "\\elseif␣x≥90{Tab}\"A{Tab}x≥80{Tab}\"B{Tab}\"C", "\\if{x≥90}{\"A⦆}\\elif{x≥80}{\"B⦆}\\else{\"C‸⦆}", "if(x ≥ 90, \"A\", if(x ≥ 80, \"B\", \"C\"))")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{Home}{→}", "\\if{‸a}{1}\\else{2}", "if(a, 1, 2)")
+    spec_row(mut bad, "⟦if(a, 1, if(b, 2, 3))⟧{Home}{→}{→}{→}", "\\if{a}{‸1}\\elif{b}{2}\\else{3}", "if(a, 1, if(b, 2, 3))")
+    spec_row(mut bad, "⟦if(a, 1)⟧{←}{→}", "\\if{a}{1}‸", "if(a, 1)")
+    spec_row(mut bad, "⟦if(a, 1, if(b, 2, 3))⟧{Home}{→}{↓}", "\\if{a}{‸1}\\elif{b}{2}\\else{3}", "if(a, 1, if(b, 2, 3))")
+    spec_row(mut bad, "⟦if(a, 1, if(b, 2, 3))⟧{Home}{→}{↓}{↓}", "\\if{a}{1}\\elif{‸b}{2}\\else{3}", "if(a, 1, if(b, 2, 3))")
+    spec_row(mut bad, "⟦if(a, 1, if(b, 2, 3))⟧{←}{↑}{↑}", "\\if{a}{1}\\elif{b‸}{2}\\else{3}", "if(a, 1, if(b, 2, 3))")
+    spec_row(mut bad, "⟦if(a, 1, if(b, 2, 3))⟧{Home}{→}{↑}", "\\if{‸a}{1}\\elif{b}{2}\\else{3} ⟶ leave up", "if(a, 1, if(b, 2, 3))")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{Home}{→}{↓}", "\\if{‸a}{1}\\else{2} ⟶ leave down", "if(a, 1, 2)")
+    spec_row(mut bad, "⟦block(a, b)⟧{←}{↑}", "\\block{a‸⏎b}", "block(a, b)")
+    spec_row(mut bad, "⟦block(a, b)⟧{Home}{→}{↓}{↓}", "\\block{a⏎‸b} ⟶ leave down", "block(a, b)")
+    spec_row(mut bad, "⟦for(i, 1..n, s)⟧{Home}{→}{↓}", "\\for{i}{1..n}{‸s}", "for(i, 1..n, s)")
+    spec_row(mut bad, "⟦for(i, 1..n, s)⟧{←}{↑}", "\\for{i‸}{1..n}{s}", "for(i, 1..n, s)")
+    assert_none(bad)
+}
+
+test "spec rows 18: Programs: `if`, `else if`, `for`, `while`, `block`" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "⟦while(k < n, k := k + 1)⟧{←}{↑}", "\\while{k<n‸}{k≔k+1}", "while(k < n, k := k + 1)")
+    spec_row(mut bad, "⟦if(a, block(x, y), 2)⟧{Home}{→}{→}{↓}", "\\if{a}{\\block{x‸⏎y}}\\else{2}", "if(a, block(x, y), 2)")
+    spec_row(mut bad, "⟦if(a, block(x, y), 2)⟧{←}{↑}", "\\if{a}{\\block{x⏎y‸}}\\else{2}", "if(a, block(x, y), 2)")
+    spec_row(mut bad, "⟦f(x) := block(a, b)⟧{Home}{→}{→}{→}{→}{→}{→}", "f(x)≔\\block{‸a⏎b}", "f(x) := block(a, b)")
+    spec_row(mut bad, "⟦block(a, b)⟧{←}{Enter}", "\\block{a⏎b⏎‸}", "block(a, b, ?)")
+    spec_row(mut bad, "⟦block(a, b)⟧{←}{Enter}{Enter}", "\\block{a⏎b}‸ ⟶ finish", "block(a, b)")
+    spec_row(mut bad, "⟦block(ab, c)⟧{Home}{→}{→}{Enter}", "\\block{a⏎‸b⏎c}", "block(a, b, c)")
+    spec_row(mut bad, "⟦block(a, b)⟧{Home}{→}{Enter}", "\\block{□⏎‸a⏎b}", "block(?, a, b)")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{←}{Enter}", "\\if{a}{1}\\else{\\block{2⏎‸}}", "if(a, 1, block(2, ?))")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{←}{Enter}y{Enter}{Enter}", "\\if{a}{1}\\else{\\block{2⏎y}}‸ ⟶ finish", "if(a, 1, block(2, y))")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{←}{Enter}{Enter}", "\\if{a}{1}\\else{2}‸ ⟶ finish", "if(a, 1, 2)")
+    spec_row(mut bad, "⟦if(a, block(x, y), 2)⟧{Home}{→}{→}{→}{→}{→}{→}{→}{Enter}{Enter}", "\\if{a}{\\block{x⏎y}}\\else{‸2}", "if(a, block(x, y), 2)")
+    spec_row(mut bad, "⟦block(for(i, 1..n, s), t)⟧{Home}{→}{→}{→}{→}{→}{→}{→}{→}{→}{Enter}{Enter}", "\\block{\\for{i}{1..n}{s}⏎‸⏎t}", "block(for(i, 1..n, s), ?, t)")
+    spec_row(mut bad, "⟦for(i, 1..n, s := s + i)⟧{←}{Enter}", "\\for{i}{1..n}{\\block{s≔s+i⏎‸}}", "for(i, 1..n, block(s := s + i, ?))")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{Home}{→}{→}{Enter}", "\\if{a}{‸1}\\else{2}", "if(a, 1, 2)")
+    spec_row(mut bad, "⟦for(i, 1..n, ?)⟧{Home}{→}{→}{Enter}", "\\for{i}{‸1..n}{□}", "for(i, 1..n, ?)")
+    assert_none(bad)
+}
+
+test "spec rows 19: Programs: `if`, `else if`, `for`, `while`, `block`" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "⟦for(i, 1..n, if(a, b))⟧{←}{←}{Enter}{Enter}", "\\for{i}{1..n}{\\block{\\if{a}{b}⏎‸}}", "for(i, 1..n, block(if(a, b), ?))")
+    spec_row(mut bad, "⟦for(i, 1..n, if(a, b))⟧{←}{←}{Enter}{Enter}{Enter}", "\\for{i}{1..n}{\\if{a}{b}}‸ ⟶ finish", "for(i, 1..n, if(a, b))")
+    spec_row(mut bad, "\\if␣{Enter}", "\\if{□}{‸}\\else{□}", "if(?, ?, ?)")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{Enter}", "\\if{a}{1}\\else{2}‸ ⟶ finish", "if(a, 1, 2)")
+    spec_row(mut bad, "x:=1{Enter}", "x≔1‸ ⟶ finish", "x := 1")
+    spec_row(mut bad, "⟦if(a, 1)⟧{←},", "\\if{a}{1}\\else{‸}", "if(a, 1, ?)")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{Home}{→}{→},", "\\if{a}{‸1}\\else{2}", "if(a, 1, 2)")
+    spec_row(mut bad, "⟦block(a, b)⟧{Home}{→}{→},", "\\block{a⏎‸⏎b}", "block(a, ?, b)")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{←})", "\\if{a}{1}\\else{2}‸", "if(a, 1, 2)")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{Home}{→}{→}{→}{→}{→}else␣if␣", "\\if{a}{1}\\elif{‸}{□}\\else{2}", "if(a, 1, if(?, ?, 2))")
+    spec_row(mut bad, "⟦if(a, 1, \"C\")⟧{Home}{→}{→}{→}{→}{→}else␣if␣b", "\\if{a}{1}\\elif{b‸}{□}\\else{\"C\"}", "if(a, 1, if(b, ?, \"C\"))")
+    spec_row(mut bad, "\\if␣x>0{Tab}1{Tab}else␣if␣x<0", "\\if{x>0}{1}\\elif{x<0‸}{□}\\else{□}", "if(x > 0, 1, if(x < 0, ?, ?))")
+    spec_row(mut bad, "⟦if(a, 1, if(b, 2, 3))⟧{←}{⌫}{⌫}", "\\if{a}{1}\\elif{b}{2‸}", "if(a, 1, if(b, 2))")
+    spec_row(mut bad, "⟦if(a, 1, if(?, ?, 2))⟧{Home}{→}{→}{→}{→}{→}{⌫}", "\\if{a}{1‸}\\else{2}", "if(a, 1, 2)")
+    spec_row(mut bad, "⟦if(a, 1, if(?, 2))⟧{Home}{→}{→}{→}{→}{→}{⌫}", "\\if{a}{1}\\else{‸2}", "if(a, 1, 2)")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{Home}{→}{→}{→}{→}{→}{⌫}", "\\if{a}{1‸}\\else{2}", "if(a, 1, 2)")
+    assert_none(bad)
+}
+
+test "spec rows 20: Programs: `if`, `else if`, `for`, `while`, `block`" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "⟦block(a, b)⟧{←}{Enter}{⌫}", "\\block{a⏎b‸}", "block(a, b)")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{←}{Enter}{⌫}", "\\if{a}{1}\\else{2‸}", "if(a, 1, 2)")
+    spec_row(mut bad, "⟦block(a, b)⟧{←}{←}{⌫}", "\\block{a‸b}", "block(ab)")
+    spec_row(mut bad, "⟦block(a, b)⟧{Home}{→}{→}{⌦}", "\\block{a‸b}", "block(ab)")
+    spec_row(mut bad, "⟦if(a, 1, if(b, 2, 3))⟧{Home}{→}{→}{→}{→}{⌦}", "\\if{a}{1}\\elif{‸b}{2}\\else{3}", "if(a, 1, if(b, 2, 3))")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{Home}{→}{→}{→}{→}{⌦}{⌦}", "\\if{a}{1}\\else{‸}", "if(a, 1, ?)")
+    spec_row(mut bad, "⟦for(i, 1..n, ?)⟧{←}{⌫}", "\\for{i}{1..n‸}{□}", "for(i, 1..n, ?)")
+    spec_row(mut bad, "⟦for(?, ?, s)⟧{←}{←}{⌫}", "‸s", "s")
+    spec_row(mut bad, "\\if␣{⌫}", "‸", "")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{Home}{→}{⌫}", "«\\if{a}{1}\\else{2}»", "if(a, 1, 2)")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{Home}{→}{⌫}{⌫}", "‸", "")
+    spec_row(mut bad, "if␣", "\\if{‸}{□}", "if(?, ?)")
+    spec_row(mut bad, "if␣x>0{Enter}", "\\if{x>0}{‸}", "if(x > 0, ?)")
+    spec_row(mut bad, "if␣x>0{Tab}1", "\\if{x>0}{1‸}", "if(x > 0, 1)")
+    spec_row(mut bad, "if␣x>0{Enter}1{Enter}", "\\if{x>0}{\\block{1⏎‸}}", "if(x > 0, block(1, ?))")
+    spec_row(mut bad, "if␣x>0{Enter}1{Enter}else␣", "\\if{x>0}{1}\\else{‸}", "if(x > 0, 1, ?)")
+    assert_none(bad)
+}
+
+test "spec rows 21: Typing programs" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "if␣x>0{Enter}1{Enter}else{Enter}-1", "\\if{x>0}{1}\\else{-1‸}", "if(x > 0, 1, -1)")
+    spec_row(mut bad, "if␣x>0{Enter}1{Enter}else␣if␣", "\\if{x>0}{1}\\elif{‸}{□}", "if(x > 0, 1, if(?, ?))")
+    spec_row(mut bad, "if␣x>0{Enter}1{Enter}else␣if␣x<0{Enter}-1{Enter}else{Enter}0{Enter}{Enter}", "\\if{x>0}{1}\\elif{x<0}{-1}\\else{0}‸ ⟶ finish", "if(x > 0, 1, if(x < 0, -1, 0))")
+    spec_row(mut bad, "grade(x):=if␣x>=90{Enter}\"A\"{Enter}else␣if␣x>=80{Enter}\"B\"{Enter}else{Enter}\"C\"{Enter}{Enter}", "grade(x)≔\\if{x≥90}{\"A\"}\\elif{x≥80}{\"B\"}\\else{\"C\"}‸ ⟶ finish", "grade(x) := if(x ≥ 90, \"A\", if(x ≥ 80, \"B\", \"C\"))")
+    spec_row(mut bad, "y:=␣if␣b", "y≔\\if{b‸}{□}", "y := if(b, ?)")
+    spec_row(mut bad, "⟦if(a, 1, if(b, 2, 3))⟧{Home}{→}{→}{→}{→}{Enter}else␣if␣", "\\if{a}{1}\\elif{‸}{□}\\elif{b}{2}\\else{3}", "if(a, 1, if(?, ?, if(b, 2, 3)))")
+    spec_row(mut bad, "⟦if(a, 1, 2)⟧{←}{Enter}else␣", "\\if{a}{1}\\else{\\block{2⏎else‸}}", "if(a, 1, block(2, else))")
+    spec_row(mut bad, "⟦block(if(a, 1), x)⟧{Home}{→}{→}{→}{→}{→}{Enter}{Enter}else␣", "\\block{\\if{a}{1}\\else{‸}⏎x}", "block(if(a, 1, ?), x)")
+    spec_row(mut bad, "if␣a{Enter}if␣b{Enter}1{Enter}else{Enter}2{Enter}{Enter}else{Enter}3", "\\if{a}{\\if{b}{1}\\else{2}}\\else{3‸}", "if(a, if(b, 1, 2), 3)")
+    spec_row(mut bad, "iffy␣", "iffy‸", "iffy")
+    spec_row(mut bad, "x.for␣", "x_{for}‸", "x.for")
+    spec_row(mut bad, "a␣if␣", "a·if‸", "a*if")
+    spec_row(mut bad, "for:=2", "for≔2‸", "for := 2")
+    spec_row(mut bad, "else␣", "else‸", "else")
+    spec_row(mut bad, "for␣", "\\for{‸}{□}{□}", "for(?, ?, ?)")
+    spec_row(mut bad, "for␣i␣in␣1..n{Enter}s:=s+i", "\\for{i}{1..n}{s≔s+i‸}", "for(i, 1..n, s := s + i)")
+    assert_none(bad)
+}
+
+test "spec rows 22: Typing programs" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "for␣i∈1..n", "\\for{i}{1..n‸}{□}", "for(i, 1..n, ?)")
+    spec_row(mut bad, "for␣i=1..n", "\\for{i}{1..n‸}{□}", "for(i, 1..n, ?)")
+    spec_row(mut bad, "for␣i{Enter}", "\\for{i}{‸}{□}", "for(i, ?, ?)")
+    spec_row(mut bad, "while␣k<n{Enter}k:=k+1", "\\while{k<n}{k≔k+1‸}", "while(k < n, k := k + 1)")
+    spec_row(mut bad, "for␣x␣in␣v{Enter}while␣x>0{Enter}x:=x-1", "\\for{x}{v}{\\while{x>0}{x≔x-1‸}}", "for(x, v, while(x > 0, x := x - 1))")
+    spec_row(mut bad, "if␣a{Enter}while␣b{Enter}c", "\\if{a}{\\while{b}{c‸}}", "if(a, while(b, c))")
+    spec_row(mut bad, "total(n):={Enter}", "total(n)≔\\block{‸}", "total(n) := block(?)")
+    spec_row(mut bad, "x:={Enter}{Enter}", "x≔‸ ⟶ finish", "x := ?")
+    spec_row(mut bad, "total(n):={Enter}s:=0{Enter}for␣i␣in␣1..n{Enter}s:=s+i{Enter}{Enter}s{Enter}{Enter}", "total(n)≔\\block{s≔0⏎\\for{i}{1..n}{s≔s+i}⏎s}‸ ⟶ finish", "total(n) := block(s := 0, for(i, 1..n, s := s + i), s)")
+    spec_row(mut bad, "f(n):={Enter}c:=0{Enter}for␣i␣in␣1..n{Enter}if␣mod(i,2)==0{Enter}c:=c+1{Enter}{Enter}", "f(n)≔\\block{c≔0⏎\\for{i}{1..n}{\\block{\\if{mod(i,2)=0}{c≔c+1}⏎‸}}}", "f(n) := block(c := 0, for(i, 1..n, block(if(mod(i, 2) == 0, c := c + 1), ?)))")
+    spec_row(mut bad, "f(n):={Enter}c:=0{Enter}for␣i␣in␣1..n{Enter}if␣mod(i,2)==0{Enter}c:=c+1{Enter}{Enter}{Enter}c", "f(n)≔\\block{c≔0⏎\\for{i}{1..n}{\\if{mod(i,2)=0}{c≔c+1}}⏎c‸}", "f(n) := block(c := 0, for(i, 1..n, if(mod(i, 2) == 0, c := c + 1)), c)")
+    spec_row(mut bad, "f(n):={Enter}c:=0{Enter}for␣i␣in␣1..n{Enter}if␣i>2{Enter}c:=1{Enter}{Enter}{Enter}if␣c>0{Enter}c{Enter}else{Enter}0", "f(n)≔\\block{c≔0⏎\\for{i}{1..n}{\\if{i>2}{c≔1}}⏎\\if{c>0}{c}\\else{0‸}}", "f(n) := block(c := 0, for(i, 1..n, if(i > 2, c := 1)), if(c > 0, c, 0))")
+    spec_row(mut bad, "q␣*␣L^2␣/␣8", "\\frac{q·L^{2}}{8‸}", "q*L^2/8")
+    spec_row(mut bad, "M␣:=␣q*L^2/8␣=␣kN*m", "M≔\\frac{q·L^{2}}{8} = kN·m‸", "M := q*L^2/8 = kN*m")
+    spec_row(mut bad, "M␣:=␣q*(L␣-␣x)/2", "M≔\\frac{q·(L-x)}{2‸}", "M := q*(L - x)/2")
+    spec_row(mut bad, "g␣:=␣9.81␣m/s^2", "g≔\\frac{9.81m}{s^{2‸}}", "g := 9.81 m/s^2")
+    assert_none(bad)
+}
+
+test "spec rows 23: Typing fast" {
+    let bad: Vec<str> = []
+    spec_row(mut bad, "W␣:=␣2.5*10^-4␣m^3", "W≔2.5·10^{-4}m^{3‸}", "W := 2.5*10^-4 m^3")
+    spec_row(mut bad, "e^(-t/(2␣s))", "e^{(\\frac{-t}{2s})‸}", "e^(-t/(2 s))")
+    spec_row(mut bad, "A.tank␣:=␣π*(D.base/2)^2", "A_{tank}≔π·(\\frac{D_{base}}{2})^{2‸}", "A.tank := π*(D.base/2)^2")
+    spec_row(mut bad, "F.cr␣:=␣(0.658^(F.y/F.e))*F.y", "F_{cr}≔(0.658^{\\frac{F_{y}}{F_{e}}})·F_{y‸}", "F.cr := (0.658^(F.y/F.e))*F.y")
+    assert_none(bad)
+}

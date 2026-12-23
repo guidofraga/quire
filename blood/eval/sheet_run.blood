@@ -138,11 +138,13 @@ pub fn evaluate_full(env: quire.eval.Env, t: TableInput, settings: quire.eval.Di
     for _i in 0..cells.len() { state.push(.Todo) }
     let sh = Sheet { rows: nrows, cols: ncols, settings, state, it: quire.eval.Interp.new(env) }
 
-    // the document's units come first, then the table's own
-    let vocab = document.clone()
+    // the table's own units come first, then the document's
+    let vocab: Vec<quire.eval.WorkingUnit> = []
     for name in once(written) {
-        if has_unit(vocab, name) { continue }
-        if usable(name, env.units) is .Some(w) { vocab.push(w.clone()) }
+        if usable(name, env.units) is .Some(u) { vocab.push(u.clone()) }
+    }
+    for u in document {
+        if !has_unit(vocab, u.name) { vocab.push(u.clone()) }
     }
 
     let outcomes: Vec<Vec<CellOutcome>> = []
