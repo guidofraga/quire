@@ -128,7 +128,7 @@ fn dlg_help(s: State, mut v: ui.View<Msg>) {
             for i in 0..DLG_HELP.len() {
                 let (kind, a, aa, b, ba) = DLG_HELP[i]
                 if kind == 0 {
-                    v.col("h$i", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 6.0 } }) { mut v =>
+                    v.col("h$i", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 13.0, right: 0.0, bottom: 7.0 } }) { mut v =>
                         chrome_line(mut v, "t", upper(dlg_t(s, a)), 11.0, ui.FACE_SEMIBOLD, k.muted, 15.0)
                     }
                     continue

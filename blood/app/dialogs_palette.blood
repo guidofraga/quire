@@ -191,12 +191,9 @@ pub fn palette_view(s: State, mut v: ui.View<Msg>) {
                 color: .Some(k.ink), bg: .Some(k.chrome), border: .Some(ui.Color.clear()), border_w: 0.0, radius: 0.0
                 pad: ui.Insets { left: 8.0, top: 0.0, right: 14.0, bottom: 0.0 }, font: ui.Font.sized(15.0, 0), caret_ink: .Some(k.ink)
             })
-            let pad = ui.Insets { left: x + 33.0, top: 100.0, right: 0.0, bottom: 0.0, specified: true }
+            let pad = ui.Insets { left: x + 33.0, top: 111.0, right: 0.0, bottom: 0.0, specified: true }
             v.col("card", ui.Box { w: .Fill, h: .Fixed(144.0), pad }) { mut v =>
-                v.field("query", dlg_t(s, "palette.input"), s.query, ui.FieldSpec { style, w: .Fixed(520.0), h: .Fixed(42.0) }) { move t => Msg.Dlg(.Query(move t)) }
-            }
-            if s.query == "" {
-                dlg_text(mut v, 3, x + 41.0, 99.4, 500.0, 44.0, dlg_t(s, "palette.placeholder"), 15.0, 0, k.muted, .Left)
+                v.field("query", dlg_t(s, "palette.placeholder"), s.query, ui.FieldSpec { style, w: .Fixed(520.0), h: .Fixed(32.0) }) { move t => Msg.Dlg(.Query(move t)) }
             }
             let listpad = ui.Insets { left: x + 1.0, top: 146.4, right: 0.0, bottom: 0.0, specified: true }
             v.col("list-at", ui.Box { w: .Fixed(x + 559.0), h: .Fixed(146.4 + list_h), pad: listpad }) { mut v =>
@@ -211,7 +208,7 @@ pub fn palette_view(s: State, mut v: ui.View<Msg>) {
                     for i in 0..rows.len() {
                         if rows[i].head {
                             if i > 0 { v.col("gap$i", ui.Box { w: .Fixed(558.0), h: .Fixed(4.0) }) { _ => } }
-                            v.row("g$i", ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets { left: 14.0, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                            v.row("g$i", ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets { left: 14.0, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                                 text_in(mut v, "t", dlg_t(s, dlg_group_word(rows[i].group)), 11.0, ui.FACE_SEMIBOLD, k.muted)
                             }
                             continue
