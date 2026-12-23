@@ -1,0 +1,501 @@
+/// Formula syntax: references, tokens, the parser and the formula tree it builds.
+namespace quire.eval.sheet
+
+/// `B12` / `$B$12` → (row, col), 0-based.
+pub fn parse_ref(s: str) -> Option<(u64, u64)> {
+    let t = s.replace("$$", "")
+    let n = t.len()
+    let letters: u64 = 0
+    while letters < n && std.text.is_ascii_upper(t.byte(letters)) { letters += 1 }
+    if letters == 0 || letters > 3 || letters == n || t.byte(letters) == '0' { return .None }
+    // more than 12 digits is no table's row
+    if n - letters > 12 { return .None }
+    let col: u64 = 0
+    for i in 0..letters { col = col * 26 + (t.byte(i) - 'A').to_u64() + 1 }
+    let row: u64 = 0
+    for i in letters..n {
+        if !std.text.is_ascii_digit(t.byte(i)) { return .None }
+        row = row * 10 + (t.byte(i) - '0').to_u64()
+    }
+    .Some((row - 1, col - 1))
+}
+
+/// 0-based column → `A`, `B`, … `AA`.
+pub fn column_name(c: u64) -> str {
+    let letters: Vec<u32> = []
+    let k = c
+    loop (more: bool = true) {
+        if !more { break }
+        letters.push('A' + (k % 26).to_u32())
+        if k < 26 { break }
+        k = k / 26 - 1
+        continue(true)
+    }
+    let out = ""
+    let i = letters.len()
+    while i > 0 {
+        i -= 1
+        std.text.push_char(mut out, std.text.Char(letters[i]))
+    }
+    out
+}
+
+/// `B3` for row 2, column 1 (0-based).
+pub fn cell_label(r: u64, c: u64) -> str { "${column_name(c)}${r + 1}" }
+
+// ---------------------------------------------------------------------------
+// The formula tree
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Eq)
+priv enum Op {
+    Arith(quire.ast.BinaryOp)
+    Cmp(quire.ast.CmpOp)
+    Concat
+}
+
+priv enum F {
+    Num(f64)
+    Text(str)
+    Bool(bool)
+    /// A worksheet expression: a variable (`M.max`) or a number with units (`5 kN`).
+    Math(quire.ast.Expr)
+    Cell { r: u64, c: u64 }
+    Area { r0: u64, c0: u64, r1: u64, c1: u64 }
+    /// Another table's cell or range: `loads!B2`, `loads!B2:B4`.
+    Ext { table: str, r0: u64, c0: u64, r1: u64, c1: u64 }
+    Neg(F)
+    Percent(F)
+    Bin { op: Op, a: F, b: F }
+    Call { name: str, args: Vec<F> }
+}
+
+/// A name of the worksheet in a formula.
+pub struct FormulaName {
+    name: str
+    /// Where it is written, in bytes of the formula.
+    start: u64
+    end: u64
+    /// The number of arguments, for a function.
+    arity: Option<u64> = Option.None
+}
+
+// ---------------------------------------------------------------------------
+// Tokens
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Eq)
+priv enum Kind { Num, Text, Name, Sym }
+
+/// `at` is the byte the token starts at.
+priv struct Tok { kind: Kind, text: str, at: u64 }
+
+priv fn is_digit_at(src: str, i: u64) -> bool { i < src.len() && std.text.is_ascii_digit(src.byte(i)) }
+
+priv fn name_start(c: std.text.Char) -> bool {
+    std.text.is_alphabetic(c) || c == '_' || c == '$' || c == 176
+}
+
+priv fn name_char(c: std.text.Char) -> bool {
+    std.text.is_alphanumeric(c) || c == '_' || c == '$' || c == 176
+}
+
+priv fn tokenize(src: str) -> Vec<Tok> fails { quire.eval.EvalError } {
+    let out: Vec<Tok> = []
+    let n = src.len()
+    let i: u64 = 0
+    while i < n {
+        let d = std.text.decode_char(src, i)
+        let c = d.c
+        let at = i
+        if std.text.is_whitespace(c) {
+            i += d.len
+            continue
+        }
+        if is_digit_at(src, i) || (c == '.' && is_digit_at(src, i + 1)) {
+            while i < n && (std.text.is_ascii_digit(src.byte(i)) || src.byte(i) == '.') { i += 1 }
+            if i < n && (src.byte(i) == 'e' || src.byte(i) == 'E') {
+                let j = i + 1
+                if j < n && (src.byte(j) == '+' || src.byte(j) == '-') { j += 1 }
+                if is_digit_at(src, j) {
+                    i = j
+                    while is_digit_at(src, i) { i += 1 }
+                }
+            }
+            out.push(Tok { kind: .Num, text: src[at..i].clone(), at })
+            continue
+        }
+        if name_start(c) {
+            while i < n {
+                let e = std.text.decode_char(src, i)
+                if name_char(e.c) {
+                    i += e.len
+                } else if e.c == '.' && i + 1 < n {
+                    // literal subscript: M.max
+                    let f = std.text.decode_char(src, i + 1)
+                    if !(std.text.is_alphanumeric(f.c) || f.c == '_') { break }
+                    i += 1 + f.len
+                } else {
+                    break
+                }
+            }
+            out.push(Tok { kind: .Name, text: src[at..i].clone(), at })
+            continue
+        }
+        if c == '"' {
+            i += 1
+            let text = ""
+            loop (closed: bool = false) {
+                if closed { break }
+                if i >= n { fail quire.eval.fail_with("a text in quotes is not closed") }
+                let e = std.text.decode_char(src, i)
+                if e.c == '"' {
+                    if i + 1 < n && src.byte(i + 1) == '"' {
+                        std.text.push_char(mut text, e.c)
+                        i += 2
+                        continue(false)
+                    }
+                    i += 1
+                    continue(true)
+                }
+                std.text.push_char(mut text, e.c)
+                i += e.len
+                continue(false)
+            }
+            out.push(Tok { kind: .Text, text, at })
+            continue
+        }
+        let next: u8 = if i + 1 < n { src.byte(i + 1) } else { 0 }
+        // two-byte operators first
+        let two = if c == '<' && next == '>' {
+            "<>"
+        } else if c == '<' && next == '=' {
+            "<="
+        } else if c == '>' && next == '=' {
+            ">="
+        } else if c == '!' && next == '=' {
+            "<>"
+        } else if c == '=' && next == '=' {
+            "="
+        } else {
+            ""
+        }
+        if !two.is_empty() {
+            out.push(Tok { kind: .Sym, text: two.clone(), at })
+            i += 2
+            continue
+        }
+        let sym = if c == ',' || c == ';' {
+            ","
+        } else if c == 8804 {
+            "<="
+        } else if c == 8805 {
+            ">="
+        } else if c == 8800 {
+            "<>"
+        } else if c == 183 || c == 215 {
+            "*"
+        } else if c == 247 {
+            "/"
+        } else if c == 8722 {
+            "-"
+        } else if c == '!' || c == '+' || c == '-' || c == '*' || c == '/' || c == '^' || c == '&' || c == '%' || c == '=' || c == '<' || c == '>' || c == '(' || c == ')' || c == ':' {
+            src[at..at + d.len].clone()
+        } else {
+            let bad = src[at..at + d.len]
+            fail quire.eval.EvalError { message: "unexpected character '$bad' in the formula" }
+        }
+        out.push(Tok { kind: .Sym, text: sym, at })
+        i += d.len
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Parser
+// ---------------------------------------------------------------------------
+
+priv struct Parser {
+    toks: Vec<Tok>
+    i: u64 = 0
+    /// Table size: a reference-like name inside it is a cell, outside it a variable (`F1`).
+    rows: u64
+    cols: u64
+    /// Quote the units written after numbers: `10 m` is `10 'm` whatever `m` is.
+    quote: bool
+    /// Brackets, signs and exponents open around the token being read.
+    nest: u64 = 0
+    names: Vec<FormulaName> = []
+}
+
+/// A formula and how deep its tree is, a leaf being 1.
+priv struct Tree { f: F, depth: u64 }
+
+priv fn too_deep() -> quire.eval.EvalError {
+    quire.eval.EvalError { message: "this formula is too long or too deeply nested (more than ${quire.ast.MAX_DEPTH} levels of operators and brackets); split it over several cells" }
+}
+
+priv fn grow(move f: F, below: u64) -> Tree fails { quire.eval.EvalError } {
+    if below >= quire.ast.MAX_DEPTH { fail too_deep() }
+    Tree { f, depth: below + 1 }
+}
+
+priv fn join(op: Op, move a: Tree, move b: Tree) -> Tree fails { quire.eval.EvalError } {
+    let below = std.num.max(a.depth, b.depth)
+    let Tree { f: x, .. } = a
+    let Tree { f: y, .. } = b
+    grow(F.Bin { op, a: x, b: y }, below)?
+}
+
+priv fn is_sym(p: Parser, at: u64, s: str) -> bool {
+    at < p.toks.len() && p.toks[at].kind == Kind.Sym && p.toks[at].text == s
+}
+
+priv fn eat(mut p: Parser, s: str) -> bool {
+    let hit = is_sym(p, p.i, s)
+    if hit { p.i += 1 }
+    hit
+}
+
+priv fn compare_expr(mut p: Parser, units: quire.units.Registry) -> Tree fails { quire.eval.EvalError } {
+    let a = concat_expr(mut p, units)?
+    loop (more: bool = true) {
+        if !more { break }
+        let op: quire.ast.CmpOp = if eat(mut p, "=") {
+            .Eq
+        } else if eat(mut p, "<>") {
+            .Ne
+        } else if eat(mut p, "<") {
+            .Lt
+        } else if eat(mut p, "<=") {
+            .Le
+        } else if eat(mut p, ">") {
+            .Gt
+        } else if eat(mut p, ">=") {
+            .Ge
+        } else {
+            break
+        }
+        let b = concat_expr(mut p, units)?
+        a = join(.Cmp(op), move a, move b)?
+        continue(true)
+    }
+    a
+}
+
+priv fn concat_expr(mut p: Parser, units: quire.units.Registry) -> Tree fails { quire.eval.EvalError } {
+    let a = additive(mut p, units)?
+    while eat(mut p, "&") {
+        let b = additive(mut p, units)?
+        a = join(.Concat, move a, move b)?
+    }
+    a
+}
+
+priv fn additive(mut p: Parser, units: quire.units.Registry) -> Tree fails { quire.eval.EvalError } {
+    let a = term(mut p, units)?
+    loop (more: bool = true) {
+        if !more { break }
+        let op: quire.ast.BinaryOp = if eat(mut p, "+") { .Add } else if eat(mut p, "-") { .Sub } else { break }
+        let b = term(mut p, units)?
+        a = join(.Arith(op), move a, move b)?
+        continue(true)
+    }
+    a
+}
+
+priv fn term(mut p: Parser, units: quire.units.Registry) -> Tree fails { quire.eval.EvalError } {
+    let a = unary(mut p, units)?
+    loop (more: bool = true) {
+        if !more { break }
+        let op: quire.ast.BinaryOp = if eat(mut p, "*") { .Mul } else if eat(mut p, "/") { .Div } else { break }
+        let b = unary(mut p, units)?
+        a = join(.Arith(op), move a, move b)?
+        continue(true)
+    }
+    a
+}
+
+/// Reads one level further in; an error rather than a stack overflow when that is too deep.
+priv fn enter(mut p: Parser) fails { quire.eval.EvalError } {
+    if p.nest >= quire.ast.MAX_DEPTH { fail too_deep() }
+    p.nest += 1
+}
+
+priv fn unary(mut p: Parser, units: quire.units.Registry) -> Tree fails { quire.eval.EvalError } {
+    if eat(mut p, "-") {
+        enter(mut p)?
+        let x = unary(mut p, units)?
+        p.nest -= 1
+        let Tree { f, depth } = x
+        return grow(.Neg(f), depth)?
+    }
+    if eat(mut p, "+") {
+        enter(mut p)?
+        let x = unary(mut p, units)?
+        p.nest -= 1
+        return x
+    }
+    power(mut p, units)?
+}
+
+priv fn power(mut p: Parser, units: quire.units.Registry) -> Tree fails { quire.eval.EvalError } {
+    let base = postfix(mut p, units)?
+    if eat(mut p, "^") {
+        enter(mut p)?
+        let exp = unary(mut p, units)?
+        p.nest -= 1
+        return join(.Arith(.Pow), move base, move exp)?
+    }
+    base
+}
+
+priv fn postfix(mut p: Parser, units: quire.units.Registry) -> Tree fails { quire.eval.EvalError } {
+    let a = primary(mut p, units)?
+    while eat(mut p, "%") {
+        let Tree { f, depth } = a
+        a = grow(.Percent(f), depth)?
+    }
+    a
+}
+
+priv fn primary(mut p: Parser, units: quire.units.Registry) -> Tree fails { quire.eval.EvalError } {
+    if p.i >= p.toks.len() { fail quire.eval.fail_with("the formula ends too early") }
+    let at = p.i
+    p.i += 1
+    if is_sym(p, at, "(") {
+        enter(mut p)?
+        let e = compare_expr(mut p, units)?
+        p.nest -= 1
+        if !eat(mut p, ")") { fail quire.eval.fail_with("expected ')' in the formula") }
+        return e
+    }
+    if p.toks[at].kind == Kind.Name && eat(mut p, "(") {
+        let name = p.toks[at].text.clone()
+        let start = p.toks[at].at
+        let args: Vec<F> = []
+        let depth: u64 = 0
+        if !eat(mut p, ")") {
+            loop (more: bool = true) {
+                if !more { break }
+                // an empty argument (`IF(A1, , 2)`) counts as blank
+                if is_sym(p, p.i, ",") || is_sym(p, p.i, ")") {
+                    args.push(.Text(""))
+                } else {
+                    enter(mut p)?
+                    let a = compare_expr(mut p, units)?
+                    p.nest -= 1
+                    let Tree { f, depth: d } = a
+                    args.push(f)
+                    depth = std.num.max(depth, d)
+                }
+                if eat(mut p, ")") { break }
+                if !eat(mut p, ",") { fail quire.eval.fail_with("expected ',' in the formula") }
+                continue(true)
+            }
+        }
+        p.names.push(FormulaName { name: name.clone(), start, end: start + name.len(), arity: .Some(args.len()) })
+        return grow(F.Call { name, args }, depth)?
+    }
+    let f = leaf(mut p, units, at)?
+    Tree { f, depth: 1 }
+}
+
+priv fn name_at(p: Parser, at: u64) -> Option<str> {
+    if at < p.toks.len() && p.toks[at].kind == Kind.Name { .Some(p.toks[at].text.clone()) } else { .None }
+}
+
+priv fn range_end(mut p: Parser) -> (u64, u64) fails { quire.eval.EvalError } {
+    let .Some(r) = name_at(p, p.i) else { fail quire.eval.fail_with("expected a cell after ':'") }
+    p.i += 1
+    let .Some(at) = parse_ref(r) else { fail quire.eval.EvalError { message: "$r is not a cell" } }
+    at
+}
+
+/// A number (with its unit), a text, a cell, a range or a name.
+priv fn leaf(mut p: Parser, units: quire.units.Registry, at: u64) -> F fails { quire.eval.EvalError } {
+    let text = p.toks[at].text.clone()
+    let start = p.toks[at].at
+    match p.toks[at].kind {
+        .Num => {
+            let v = try { std.num.parse_f64(text)? } catch {
+                std.Malformed { .. } => fail quire.eval.EvalError { message: "'$text' is not a valid number" }
+            }
+            // `5 kN`, `9.81 m/s^2`: a number followed by units
+            let .Some(u) = name_at(p, p.i) else { return .Num(v) }
+            if is_sym(p, p.i + 1, "(") || is_sym(p, p.i + 1, "!") || parse_ref(u).is_some() || units.lookup(u).is_none() {
+                return .Num(v)
+            }
+            p.i += 1
+            let unit: quire.ast.Expr = .Ident(u)
+            if eat(mut p, "^") {
+                if !(p.i < p.toks.len() && p.toks[p.i].kind == Kind.Num) {
+                    fail quire.eval.fail_with("expected a number after ^")
+                }
+                let e = p.toks[p.i].text.clone()
+                p.i += 1
+                unit = .Binary { op: .Pow, a: unit, b: .Num(e) }
+            }
+            let quantity: quire.ast.Expr = .Binary { op: .Juxt, a: .Num(text), b: unit }
+            if p.quote {
+                return .Math(quote_unit_places(quantity, units))
+            }
+            .Math(quantity)
+        }
+        .Text => .Text(text),
+        .Name => {
+            if eat(mut p, "!") {
+                p.names.push(FormulaName { name: text.clone(), start, end: start + text.len() })
+                let .Some(r) = name_at(p, p.i) else {
+                    fail quire.eval.EvalError { message: "expected a cell after $text!" }
+                }
+                p.i += 1
+                let .Some(from) = parse_ref(r) else { fail quire.eval.EvalError { message: "$r is not a cell" } }
+                let to = from
+                if eat(mut p, ":") { to = range_end(mut p)? }
+                return .Ext { table: text, r0: from.0, c0: from.1, r1: to.0, c1: to.1 }
+            }
+            let up = std.text.upper(text)
+            if up == "TRUE" { return .Bool(true) }
+            if up == "FALSE" { return .Bool(false) }
+            if parse_ref(text) is .Some(cell) {
+                if eat(mut p, ":") {
+                    let to = range_end(mut p)?
+                    return .Area { r0: cell.0, c0: cell.1, r1: to.0, c1: to.1 }
+                }
+                if cell.0 < p.rows && cell.1 < p.cols { return .Cell { r: cell.0, c: cell.1 } }
+            }
+            p.names.push(FormulaName { name: text.clone(), start, end: start + text.len() })
+            .Math(.Ident(text))
+        }
+        .Sym => fail quire.eval.EvalError { message: "unexpected '$text' in the formula" },
+    }
+}
+
+/// The formula `src` spells in a table of `rows` × `cols`, and which names of the worksheet it
+/// reads. `quote`: a unit name after a number is the unit whatever variables are defined.
+priv struct Parsed { f: F, names: Vec<FormulaName> }
+
+priv fn parse_formula(src: str, rows: u64, cols: u64, units: quire.units.Registry, quote: bool) -> Parsed fails { quire.eval.EvalError } {
+    let toks = tokenize(src)?
+    if toks.is_empty() { fail quire.eval.fail_with("the formula is empty") }
+    let p = Parser { toks, rows, cols, quote }
+    let tree = compare_expr(mut p, units)?
+    if p.i < p.toks.len() { fail quire.eval.fail_with("unexpected text after the formula") }
+    let Tree { f, .. } = tree
+    Parsed { f, names: p.names.clone() }
+}
+
+/// The names of the worksheet that a table's formula (without its `=`) reads: variables, other
+/// tables and functions, but not the table's own cells, units after numbers, or the
+/// spreadsheet's words. `.None` when it can't be read.
+pub fn formula_names(src: str, rows: u64, cols: u64, units: quire.units.Registry) -> Option<Vec<FormulaName>> {
+    try {
+        let parsed = parse_formula(src, rows, cols, units, false)?
+        let names = parsed.names.clone()
+        names.sort_by { a, b => a.start.cmp(b.start) }
+        Option<Vec<FormulaName>>.Some(names)
+    } catch {
+        quire.eval.EvalError { .. } => Option<Vec<FormulaName>>.None
+    }
+}

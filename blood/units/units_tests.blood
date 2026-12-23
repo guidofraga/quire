@@ -1,0 +1,66 @@
+namespace quire.units
+
+fn close(a: f64, b: f64) -> bool { (a - b).abs() <= 1e-12 * a.abs().max(b.abs()) }
+
+fn factor_of(name: str) -> f64 {
+    if Registry.lookup(Registry.new(), name) is .Some(u) { u.factor } else { -1.0 }
+}
+
+fn r(n: i32, d: i32) -> Option<Rational> { Rational.new(n, d) }
+
+test "arithmetic reduces" {
+    assert r(2, 4) == r(1, 2)
+    assert r(1, -2) == r(-1, 2)
+    let half = Rational.new(1, 2).unwrap_or(Rational {})
+    let third = Rational.new(1, 3).unwrap_or(Rational {})
+    assert Rational.checked_add(half, third) == r(5, 6)
+    assert Rational.checked_mul(Rational.int(2), half) == r(1, 1)
+    assert Rational.approx(0.5) == r(1, 2)
+    assert Rational.approx(1.0 / 3.0) == r(1, 3)
+    assert Rational.approx(3.141592653589793) == .None
+}
+
+test "results that do not fit are none" {
+    assert r(1, 0) == .None
+    assert r(-2147483648, 1) == .None
+    let big = Rational.int(1000000)
+    assert Rational.checked_mul(big, big) == .None
+    assert Rational.checked_add(Rational.int(2147483647), Rational.int(1)) == .None
+    assert Rational.checked_sub(Rational.int(-2147483647), Rational.int(1)) == .None
+    let e = Rational.int(1)
+    let i: u64 = 0
+    while i < 33 {
+        if Rational.checked_mul(e, r(1, 2).unwrap_or(Rational {})) is .Some(x) {
+            e = x
+        }
+        i += 1
+    }
+    let ok = Rational.int(1)
+    assert Rational.checked_add(r(1, 1 << 30).unwrap_or(Rational {}), r(1, 1 << 30).unwrap_or(Rational {})) == r(1, 1 << 29)
+}
+
+test "dimension display" {
+    assert Dim.text(Dim.ints([1, 1, -2, 0, 0, 0, 0])) == "m*kg/s^2"
+    assert Dim.text(Dim.ints([0, 0, -1, 0, 0, 0, 0])) == "1/s"
+    assert Dim.text(Dim.ints([1, 0, -2, -1, 0, 0, 0])) == "m/(s^2*A)"
+    assert Dim.text(Dim.none()) == "1 (dimensionless)"
+}
+
+test "prefixes and exact names" {
+    assert close(factor_of("mm"), 1e-3)
+    assert close(factor_of("kg"), 1.0)
+    assert close(factor_of("kgf"), 9.80665)
+    assert close(factor_of("tonnef"), 9806.65)
+    assert close(factor_of("MPa"), 1e6)
+    assert close(factor_of("min"), 60.0)
+    assert close(factor_of("dam"), 10.0)
+    assert close(factor_of("μm"), 1e-6)
+    assert factor_of("kft") == -1.0
+    assert factor_of("nope") == -1.0
+}
+
+test "imperial" {
+    assert close(factor_of("lbf"), 4.4482216152605)
+    assert close(factor_of("psi"), 6894.757293168361)
+    assert close(Registry.lookup(Registry.new(), "°F").unwrap_or(Unit { factor: 0.0, dim: Dim.none() }).offset, 255.37222222222223)
+}
