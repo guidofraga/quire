@@ -1,0 +1,111 @@
+/// PNG and JPEG files made ready for a PDF: the compressed data is passed through where PDF reads
+/// it as it is; PNGs with alpha are unpacked so that the alpha becomes a soft mask.
+namespace quire.pdf
+
+priv fn u16be(d: [u8], at: u64) -> u64 {
+    if at + 2 > d.len() { return 0 }
+    d[at].to_u64() * 256 + d[at + 1].to_u64()
+}
+
+priv fn jpeg(d: [u8]) -> Option<Picture> {
+    let at: u64 = 2
+    while at + 9 < d.len() {
+        if d[at] != 0xFF { return .None }
+        let marker = d[at + 1]
+        if marker == 0xD8 || marker == 0x01 || marker == 0xFF || (marker >= 0xD0 && marker <= 0xD7) {
+            at += if marker == 0xFF { 1u64 } else { 2u64 }
+            continue
+        }
+        if marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC {
+            let n = d[at + 9]
+            let space: str = if n == 1 { "/DeviceGray" } else if n == 3 { "/DeviceRGB" } else { return .None }
+            return .Some(Picture { width: u16be(d, at + 7), height: u16be(d, at + 5), space, bits: d[at + 4].to_u32(), filter: "/DCTDecode", data: d.to_vec() })
+        }
+        at += 2 + u16be(d, at + 2)
+    }
+    .None
+}
+
+priv fn paeth(a: u32, b: u32, c: u32) -> u32 {
+    let p = a.to_i64() + b.to_i64() - c.to_i64()
+    let pa = std.i64.abs(p - a.to_i64())
+    let pb = std.i64.abs(p - b.to_i64())
+    let pc = std.i64.abs(p - c.to_i64())
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+priv fn png(d: [u8]) -> Option<Picture> {
+    if d.len() < 33 { return .None }
+    let width = u16be(d, 16) * 65536 + u16be(d, 18)
+    let height = u16be(d, 20) * 65536 + u16be(d, 22)
+    let depth = d[24].to_u32()
+    let color = d[25]
+    if d[28] != 0 || width == 0 || height == 0 || width > 16384 || height > 16384 { return .None }
+    let data: Vec<u8> = []
+    let palette: Vec<u8> = []
+    let at: u64 = 8
+    while at + 12 <= d.len() {
+        let n = u16be(d, at) * 65536 + u16be(d, at + 2)
+        if n > d.len() || at + 12 + n > d.len() { return .None }
+        let kind = u16be(d, at + 4) * 65536 + u16be(d, at + 6)
+        if kind == 0x49444154 {
+            for b in d[at + 8..at + 8 + n] { data.push(b) }
+        }
+        if kind == 0x504C5445 {
+            for b in d[at + 8..at + 8 + n] { palette.push(b) }
+        }
+        if kind == 0x49454E44 { break }
+        at += 12 + n
+    }
+    if color == 0 || color == 2 || color == 3 {
+        let colors: u64 = if color == 2 { 3 } else { 1 }
+        let space: str = if color == 2 { "/DeviceRGB" } else { "/DeviceGray" }
+        if color == 3 {
+            if palette.len() < 3 { return .None }
+            let hex: str = ""
+            for b in palette {
+                for k in 0..2 {
+                    let n = if k == 0 { b >> 4 } else { b & 15 }
+                    std.text.push_scalar(mut hex, if n < 10 { '0' + n.to_u32() } else { 'A' + (n.to_u32() - 10) })
+                }
+            }
+            space = "[/Indexed /DeviceRGB ${palette.len() / 3 - 1} <$hex>]"
+        }
+        let parms = "/DecodeParms << /Predictor 15 /Colors $colors /BitsPerComponent $depth /Columns $width >>"
+        return .Some(Picture { width, height, space, bits: depth, filter: "/FlateDecode", parms, data: move data })
+    }
+    if depth != 8 || (color != 4 && color != 6) { return .None }
+    let channels: u64 = if color == 6 { 4 } else { 2 }
+    let options = std.compress.deflate.Options.default()
+    let unpacked = try std.compress.deflate.inflate_zlib(data.view_of(), options)
+    let .Ok(raw) = move unpacked else { return .None }
+    let stride = width * channels
+    if raw.len() < (stride + 1) * height { return .None }
+    let pixels: Vec<u8> = []
+    for row in 0..height {
+        let base = row * (stride + 1)
+        let filter = raw[base]
+        for i in 0..stride {
+            let a: u32 = if i >= channels { pixels[row * stride + i - channels].to_u32() } else { 0 }
+            let b: u32 = if row > 0 { pixels[(row - 1) * stride + i].to_u32() } else { 0 }
+            let c: u32 = if row > 0 && i >= channels { pixels[(row - 1) * stride + i - channels].to_u32() } else { 0 }
+            let add: u32 = if filter == 1 { a } else if filter == 2 { b } else if filter == 3 { (a + b) / 2 } else if filter == 4 { paeth(a, b, c) } else { 0 }
+            pixels.push(((raw[base + 1 + i].to_u32() + add) & 255).to_u8())
+        }
+    }
+    let plain: Vec<u8> = []
+    let alpha: Vec<u8> = []
+    for p in 0..width * height {
+        for k in 0..channels - 1 { plain.push(pixels[p * channels + k]) }
+        alpha.push(pixels[p * channels + channels - 1])
+    }
+    let space: str = if color == 6 { "/DeviceRGB" } else { "/DeviceGray" }
+    .Some(Picture { width, height, space, filter: "/FlateDecode", data: std.compress.deflate.deflate_zlib(plain.view_of()), alpha: std.compress.deflate.deflate_zlib(alpha.view_of()) })
+}
+
+/// `.None` for what cannot be embedded (another format, interlaced, damaged).
+pub fn picture(d: [u8]) -> Option<Picture> {
+    if d.len() > 8 && d[0] == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G' { return png(d) }
+    if d.len() > 4 && d[0] == 0xFF && d[1] == 0xD8 { return jpeg(d) }
+    .None
+}
