@@ -1,5 +1,6 @@
 # Builds installers for Windows, Linux and macOS, plus signed update packages and
-# latest.json for the in-app updater, and attaches them to a draft release.
+# latest.json for the in-app updater, and the `quire` command for each system, and attaches them
+# to a draft release.
 # Run it by pushing a version tag (git tag v0.1.0 && git push origin v0.1.0) or from the
 # Actions tab ("Run workflow", on main only).
 #
@@ -214,17 +215,48 @@ jobs:
           includeUpdaterJson: true
           args: ${{ matrix.args }}
 
+  # The `quire` command alone, for scripts and AI assistants (tools/package-cli.sh). Apart from
+  # `build`, so that it never sees the updater's key.
+  cli:
+    needs: [check, draft]
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows-latest, ubuntu-22.04, macos-latest]
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Both macOS architectures
+        if: matrix.platform == 'macos-latest'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build, try and pack
+        run: tools/package-cli.sh
+      - name: Attach to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: gh release upload "$TAG" target/cli/quire-cli_* --clobber --repo "$GITHUB_REPOSITORY"
+
   # The three builds each merge their platforms into latest.json (read, delete, upload again, retried
   # on conflict). Make sure nothing was lost and that only one release exists before anyone publishes.
   verify:
-    needs: [check, draft, build]
+    needs: [check, draft, build, cli]
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:
       # draft releases and their assets are only visible to a token that can write
       contents: write
     steps:
-      - name: One release, and latest.json covers every platform
+      - name: One release, with the command line and a latest.json for every platform
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
@@ -236,6 +268,13 @@ jobs:
             echo "::error::Expected one release for $TAG, found $n"
             exit 1
           fi
+          names=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" --jq '.[].name')
+          for file in windows_x64.zip linux_x64.tar.gz macos_universal.tar.gz; do
+            if ! grep -qx "quire-cli_${TAG#v}_$file" <<< "$names"; then
+              echo "::error::quire-cli_${TAG#v}_$file is missing from release $RELEASE_ID"
+              exit 1
+            fi
+          done
           asset=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
             --jq '.[] | select(.name == "latest.json") | .id')
           if [ -z "$asset" ]; then
