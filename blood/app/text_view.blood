@@ -285,13 +285,13 @@ pub fn Context.set_page(mut c: Context, id: str, page: u64) {
     for i in 0..c.checks.len() { if c.checks[i].id == id { c.checks[i].page = shown } }
 }
 
-/// The heading a page runs under: the first on it, else the last before it.
+/// The heading a page runs under: the last first-level one on it or before it.
 pub fn Context.section_on(c: Context, page: u64) -> str {
     let last = ""
     for t in c.targets {
-        if t.kind != "heading" || t.page == 0 || t.page > page { continue }
-        last = t.title.clone()
-        if t.page == page { break }
+        // the last first-level heading on the page or before it (`sectionOn`)
+        if t.kind != "heading" || t.level != 1 || t.page == 0 || t.page > page { continue }
+        last = t.title.trim().clone()
     }
     last
 }

@@ -595,14 +595,16 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             let k = s.pages
             s.pages_wanted = k + 1
             s.refresh()
-            s.start_line(0.0, k.to_f64() * (s.geom.h - s.geom.top - s.geom.bottom))
+            s.start_line(0.0, s.from_flow(k.to_f64() * (s.geom.h - s.geom.top - s.geom.bottom)))
             refocus(mut cmds)
         }
-        .PageClick { x, y } => {
+        .PageClick { x, y: flow } => {
+            // the click is a place on the sheets; the document height under it may differ
+            let y = s.from_flow(flow)
             s.group = []
             // an added page goes when the insertion point leaves it
-            if s.pages_wanted > 0 && y < (s.pages_wanted - 1).to_f64() * (s.geom.h - s.geom.top - s.geom.bottom) {
-                s.pages_wanted = 0
+            if s.pages_wanted > 0 && s.kept_pages(.Some(y)) != s.pages_wanted {
+                s.pages_wanted = s.kept_pages(.Some(y))
                 s.refresh()
             }
             s.start_line(x, y)

@@ -104,7 +104,10 @@ pub fn State.move_selection(mut s: State, dx: f64, dy: f64) {
     s.commit()
     let origins = sel_origins(s)
     s.checkpoint()
-    if sel_place(mut s, origins, dx, dy) { s.refresh() }
+    if sel_place(mut s, origins, dx, dy) {
+        s.regroup(s.selected_ids())
+        s.refresh()
+    }
 }
 
 /// A drag of region `id`: the whole group when it is one of several. One undo step.
@@ -120,7 +123,11 @@ pub fn State.drag_selection(mut s: State, id: str, dx: f64, dy: f64, done: bool)
     let step_y = std.f64.round(dy / STEP) * STEP
     let origins = s.group_origin.clone()
     if sel_place(mut s, origins, step_x, step_y) { s.refresh() }
-    if done { s.group_origin = [] }
+    if done {
+        s.group_origin = []
+        s.regroup(s.selected_ids())
+        s.refresh()
+    }
 }
 
 pub fn State.delete_selection(mut s: State) {
@@ -128,7 +135,7 @@ pub fn State.delete_selection(mut s: State) {
     let ids = s.selected_ids()
     s.commit()
     s.checkpoint()
-    for id in ids { let _ = remove_in(mut s.doc.regions, id) }
+    s.remove_regions(ids)
     s.group = []
     s.selected = ""
     s.refresh()

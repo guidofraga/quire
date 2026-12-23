@@ -1,0 +1,634 @@
+/// The cases of `app/src/store.test.ts` up to line 770, with the original's inputs.
+namespace quire.app
+
+fn ps1_open(regions: str, extra: str) -> State {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"meta\":{\"title\":\"T\"}${extra},\"regions\":[${regions}]}") ?? empty_document()
+    s.show_document(move d, "")
+    s
+}
+
+fn ps1_doc(regions: str) -> State { ps1_open(regions, "") }
+fn ps1_paged(regions: str) -> State { ps1_open(regions, ",\"page\":{\"view\":\"pages\"}") }
+
+fn ps1_math(id: str, x: f64, y: f64, expr: str) -> str { "{\"id\":\"$id\",\"kind\":\"math\",\"at\":[$x,$y],\"expr\":\"$expr\"}" }
+fn ps1_text(id: str, y: f64, t: str) -> str { "{\"id\":\"$id\",\"kind\":\"text\",\"at\":[0,$y],\"text\":\"$t\"}" }
+fn ps1_break(id: str, y: f64) -> str { "{\"id\":\"$id\",\"kind\":\"pagebreak\",\"at\":[0,$y]}" }
+
+fn ps1_area(id: str, y: f64, h: f64, extra: str, inside: str) -> str {
+    "{\"id\":\"$id\",\"kind\":\"area\",\"at\":[0,$y],\"height\":$h${extra},\"regions\":[$inside]}"
+}
+
+fn ps1_set(mut s: State, id: str, key: str, val: str) {
+    let .Some(r) = find_region(s.doc, id) else { return }
+    s.set_region(id, with_member(r.json, key, json_str(val)).encode())
+}
+
+fn ps1_member(s: State, id: str, key: str) -> str {
+    let .Some(r) = find_region(s.doc, id) else { return "?" }
+    member_str(r.json, key)
+}
+
+fn ps1_ids(list: Vec<quire.doc.Region>) -> str {
+    let out = ""
+    for r in list { out.push("${r.id} ") }
+    out.trim().clone()
+}
+
+fn ps1_at(list: Vec<quire.doc.Region>) -> str {
+    let out = ""
+    for r in list { out.push("${r.id}:${r.x.to_i64()},${r.y.to_i64()} ") }
+    out.trim().clone()
+}
+
+fn ps1_xy(s: State, id: str) -> (f64, f64) {
+    let .Some(r) = find_region(s.doc, id) else { return (-1.0, -1.0) }
+    (r.x, r.y)
+}
+
+fn ps1_parent(s: State, id: str) -> str {
+    for r in s.doc.regions {
+        for c in r.regions {
+            if c.id == id { return r.id.clone() }
+            for d in c.regions { if d.id == id { return c.id.clone() } }
+        }
+    }
+    ""
+}
+
+/// The layout with heights as the original's tests give them.
+fn ps1_heights(mut s: State, heights: Vec<(str, f64)>) {
+    let items = s.items.clone()
+    for i in 0..items.len() {
+        items[i].h = 22.0
+        for h in heights { if h.0 == items[i].id { items[i].h = h.1 } }
+    }
+    s.pages = paginate(mut items, s.geom, !s.canvas)
+    s.needed = s.pages
+    if s.pages_wanted > s.pages { s.pages = s.pages_wanted }
+    s.items = move items
+}
+
+fn ps1_room(s: State) -> f64 { s.geom.h - s.geom.top - s.geom.bottom }
+
+fn ps1_item(s: State, id: str) -> Item {
+    let i = s.item_index(id) ?? 0
+    s.items[i].clone()
+}
+
+/// Its page (from 0).
+fn ps1_page(s: State, id: str) -> u64 { (ps1_item(s, id).page_y / (s.geom.h + SHEET_GAP)).to_u64() }
+/// How far down its sheet it is.
+fn ps1_top(s: State, id: str) -> f64 { ps1_item(s, id).page_y - ps1_page(s, id).to_f64() * (s.geom.h + SHEET_GAP) }
+fn ps1_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.01 }
+
+fn ps1_a() -> State { ps1_doc(ps1_math("a", 0.0, 0.0, "x := 1")) }
+
+test "store1: undo and redo a change" {
+    let s = ps1_a()
+    ps1_set(mut s, "a", "expr", "x := 2")
+    assert ps1_member(s, "a", "expr") == "x := 2" && s.dirty
+    s.undo_step()
+    assert ps1_member(s, "a", "expr") == "x := 1"
+    s.redo_step()
+    assert ps1_member(s, "a", "expr") == "x := 2"
+}
+
+test "store1: a new change forgets the redo branch" {
+    let s = ps1_a()
+    ps1_set(mut s, "a", "expr", "x := 2")
+    s.undo_step()
+    ps1_set(mut s, "a", "expr", "x := 3")
+    s.redo_step()
+    assert ps1_member(s, "a", "expr") == "x := 3"
+}
+
+test "store1: switching views is no edit and no undo step" {
+    let s = ps1_a()
+    act_page(mut s, "view", "pages")
+    assert !s.canvas && !s.dirty && s.undo.len() == 0
+    ps1_set(mut s, "a", "expr", "x := 2")
+    s.undo_step()
+    assert !s.canvas
+    assert ps1_member(s, "a", "expr") == "x := 1"
+}
+
+test "store1: an empty history does nothing" {
+    let s = ps1_a()
+    s.undo_step()
+    s.redo_step()
+    assert ps1_member(s, "a", "expr") == "x := 1"
+}
+
+test "store1: changes made without history stay out of it" {
+    let s = ps1_a()
+    s.checkpoint()
+    s.doc.regions.push(quire.doc.Region { id: "b", kind: "math", json: json_of(ps1_math("b", 0.0, 40.0, "y := 2")) })
+    s.doc.regions[0].json = with_member(s.doc.regions[0].json, "note", json_str("silent"))
+    s.undo_step()
+    assert ps1_ids(s.doc.regions) == "a"
+}
+
+test "store1: each document starts a fresh history" {
+    let s = ps1_a()
+    ps1_set(mut s, "a", "expr", "x := 2")
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[${ps1_math("z", 0.0, 0.0, "z := 0")}]}") ?? empty_document()
+    s.show_document(move d, "")
+    s.undo_step()
+    assert ps1_ids(s.doc.regions) == "z" && !s.dirty
+}
+
+test "store1: steps that changed nothing are skipped" {
+    let s = ps1_a()
+    ps1_set(mut s, "a", "expr", "x := 2")
+    s.checkpoint()
+    s.checkpoint()
+    assert s.undo.len() == 2
+    s.undo_step()
+    assert ps1_member(s, "a", "expr") == "x := 1"
+}
+
+test "store1: a short document keeps 300 steps" {
+    let s = ps1_a()
+    for i in 0..350 {
+        s.checkpoint()
+        s.doc.regions[0].json = with_member(s.doc.regions[0].json, "expr", json_str("x := $i"))
+    }
+    assert s.undo.len() == 300
+    for _ in 0..300 { s.undo_step() }
+    assert ps1_member(s, "a", "expr") == "x := 49"
+}
+
+fn ps1_long(n: u64) -> State {
+    let long: str = "y"
+    let chunk = ""
+    for _ in 0..1000 { chunk.push("y") }
+    long = ""
+    for _ in 0..n / 1000 { long.push(chunk) }
+    ps1_doc("${ps1_math("a", 0.0, 0.0, "x := 1")},${ps1_text("big", 40.0, long)}")
+}
+
+fn ps1_edit(mut s: State, i: u64) {
+    s.checkpoint()
+    s.doc.regions[0].json = with_member(s.doc.regions[0].json, "expr", json_str("x := $i"))
+}
+
+test "store1: a long document keeps fewer steps, but at least 20" {
+    let s = ps1_long(500000)
+    for i in 0..40 { ps1_edit(mut s, i) }
+    let steps = s.undo.len()
+    assert steps >= 20 && steps < 40
+    for _ in 0..steps { s.undo_step() }
+    assert ps1_member(s, "a", "expr") == "x := ${39 - steps}"
+}
+
+test "store1: never fewer than 20 steps" {
+    let s = ps1_long(2000000)
+    for i in 0..30 { ps1_edit(mut s, i) }
+    assert s.undo.len() == 20
+}
+
+test "store1: a property set to nothing is removed" {
+    let s = ps1_a()
+    put_field(mut s, "a|note|s", "check")
+    assert ps1_member(s, "a", "note") == "check"
+    put_field(mut s, "a|note|s", "")
+    assert s.doc.regions[0].json.get_view("note").is_none()
+}
+
+test "store1: localized picks the document language, else the first" {
+    assert s1_shown(json_str("plain"), "") == "plain"
+    let v = json_of("{\"en\":\"Load\",\"pt\":\"Carga\"}")
+    assert s1_shown(v, "pt-BR") == "Carga"
+    assert s1_shown(v, "de") == "Load"
+    assert s1_shown(.Null, "") == ""
+    assert s1_shown(json_of("{}"), "") == ""
+}
+
+test "store1: editing changes the translation shown, keeping the others" {
+    let v = json_of("{\"ru\":\"Нагрузка\",\"en\":\"Load\"}")
+    assert s1_shown(v, "") == "Load"
+    assert s1_with(v, "Loads", "").encode() == json_of("{\"ru\":\"Нагрузка\",\"en\":\"Loads\"}").encode()
+    assert s1_with(v, "Нагрузки", "ru-RU").encode() == json_of("{\"ru\":\"Нагрузки\",\"en\":\"Load\"}").encode()
+    assert s1_with(json_of("{\"ru\":\"Нагрузка\",\"de\":\"Last\"}"), "x", "").encode() == json_of("{\"ru\":\"x\",\"de\":\"Last\"}").encode()
+    assert s1_with(json_str("Load"), "Loads", "ru").encode() == json_str("Loads").encode()
+    assert s1_with(.Null, "Loads", "").encode() == json_str("Loads").encode()
+}
+
+test "store1: typing into text in several languages changes the one on the page" {
+    let s = ps1_doc("{\"id\":\"t\",\"kind\":\"text\",\"at\":[0,0],\"text\":{\"ru\":\"Нагрузка\",\"en\":\"Load\"}}")
+    assert ps1_item(s, "t").source == "Load"
+    s.selected = "t"
+    s.begin_edit()
+    s.commit()
+    assert !s.dirty
+    s.begin_edit()
+    s.type_line(0, "Loads")
+    s.commit()
+    let .Some(r) = find_region(s.doc, "t") else { assert false; return }
+    let .Some(v) = r.json.get_view("text") else { assert false; return }
+    assert v.encode() == json_of("{\"ru\":\"Нагрузка\",\"en\":\"Loads\"}").encode()
+}
+
+fn ps1_title(s: State) -> str {
+    let .Some(m) = s.doc.json.get_view("meta") else { return "" }
+    let .Some(t) = m.get_view("title") else { return "" }
+    t.encode()
+}
+
+test "store1: a title edit changes the translation shown and keeps the others" {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"meta\":{\"title\":{\"ru\":\"Расчёт\",\"en\":\"Calculation\"}},\"regions\":[]}") ?? empty_document()
+    s.show_document(move d, "")
+    assert s.title() == "Calculation"
+    put_field(mut s, "|meta.title|l", "Beam calculation")
+    assert ps1_title(s) == json_of("{\"ru\":\"Расчёт\",\"en\":\"Beam calculation\"}").encode()
+    s.undo_step()
+    assert ps1_title(s) == json_of("{\"ru\":\"Расчёт\",\"en\":\"Calculation\"}").encode()
+}
+
+test "store1: a plain title stays a string, and an empty one is removed" {
+    let s = ps1_doc("")
+    put_field(mut s, "|meta.title|l", "Beam")
+    assert ps1_title(s) == "\"Beam\""
+    put_field(mut s, "|meta.title|l", "")
+    assert ps1_title(s) == ""
+}
+
+test "store1: an editor's half typed line goes into the document" {
+    let s = ps1_a()
+    s.selected = "a"
+    s.begin_edit()
+    s.type_line(0, "x := 42")
+    s.commit()
+    assert s.editing.is_none()
+    assert ps1_member(s, "a", "expr") == "x := 42"
+}
+
+test "store1: nothing of the last document shows in the next" {
+    let s = ps1_a()
+    s.selected = "a"
+    s.begin_edit()
+    s.type_line(0, "x := y")
+    s.preview()
+    assert ps1_item(s, "a").error == ""
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[${ps1_math("b", 0.0, 0.0, "z := 2")}]}") ?? empty_document()
+    s.show_document(move d, "")
+    s.commit()
+    assert s.items.len() == 1 && s.items[0].id == "b" && s.errors == 0
+    ps1_set(mut s, "b", "expr", "z := w")
+    assert ps1_item(s, "b").error != ""
+}
+
+fn ps1_shown_line(expr: str) -> str { "{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"$expr\",\"show\":\"value\"}" }
+
+test "store1: an edit left behind leaves nothing for the next document" {
+    let s = ps1_doc(ps1_shown_line("x"))
+    s.selected = "a"
+    s.begin_edit()
+    s.type_line(0, "x = m")
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[${ps1_shown_line("y")}]}") ?? empty_document()
+    s.show_document(move d, "")
+    s.selected = "a"
+    s.begin_edit()
+    s.commit()
+    assert s.doc.regions[0].json.get_view("display").is_none() && !s.dirty
+}
+
+test "store1: an edit left behind leaves nothing after undo" {
+    let s = ps1_doc(ps1_shown_line("x"))
+    ps1_set(mut s, "a", "note", "check")
+    s.selected = "a"
+    s.begin_edit()
+    s.type_line(0, "x = m")
+    s.undo_step()
+    assert s.editing.is_none()
+    s.begin_edit()
+    s.commit()
+    assert s.doc.regions[0].json.get_view("display").is_none()
+}
+
+fn ps1_box(id: str, kind: str, y: u64, caption: str) -> str {
+    let cap = if caption == "" { "" } else { ",\"caption\":{\"text\":\"$caption\"}" }
+    "{\"id\":\"$id\",\"kind\":\"$kind\",\"at\":[0,$y]$cap}"
+}
+
+fn ps1_numbered() -> State {
+    ps1_doc("${ps1_text("t", 0.0, "{.title}\\n# Report")},${ps1_text("h1", 30.0, "# Loads")},${ps1_text("h11", 60.0, "## Dead load")},${ps1_text("h12", 90.0, "## Live load")},${ps1_box("f1", "image", 120, "Beam")},${ps1_box("tb1", "table", 150, "Loads")},${ps1_text("h2", 180.0, "# Checks")},${ps1_text("h21", 210.0, "## Bending")},${ps1_box("f2", "plot2d", 240, "Moment")},${ps1_box("img", "image", 270, "")}")
+}
+
+fn ps1_number(s: State, id: str) -> str {
+    for t in s.text.targets { if t.id == id { return t.number.clone() } }
+    "-"
+}
+
+test "store1: headings are numbered by level" {
+    let s = ps1_numbered()
+    assert "${ps1_number(s, "h1")} ${ps1_number(s, "h11")} ${ps1_number(s, "h12")} ${ps1_number(s, "h2")} ${ps1_number(s, "h21")}" == "1 1.1 1.2 2 2.1"
+}
+
+test "store1: the title is not numbered" {
+    assert ps1_number(ps1_numbered(), "t") == "-"
+}
+
+test "store1: figures and tables are numbered separately, only when captioned" {
+    let s = ps1_numbered()
+    assert "${ps1_number(s, "f1")} ${ps1_number(s, "f2")} ${ps1_number(s, "tb1")} ${ps1_number(s, "img")}" == "1 2 1 -"
+}
+
+test "store1: numbering follows position, not storage" {
+    let s = ps1_doc("${ps1_text("b", 100.0, "# Second")},${ps1_text("a", 10.0, "# First")}")
+    assert s.items[0].id == "a" && s.items[1].id == "b"
+    assert ps1_number(s, "a") == "1" && ps1_number(s, "b") == "2"
+}
+
+test "store1: a region that would cross the page starts on the next" {
+    let s = ps1_paged("")
+    let h = ps1_room(s)
+    s = ps1_paged("${ps1_math("a", 0.0, 0.0, "1")},${ps1_math("b", 0.0, h - 10.0, "2")},${ps1_math("c", 0.0, h + 40.0, "3")}")
+    ps1_heights(mut s, [("b", 30.0)])
+    assert ps1_page(s, "b") == 1 && ps1_near(ps1_top(s, "b"), s.geom.top)
+    assert ps1_near(ps1_top(s, "c"), s.geom.top + 50.0)
+    assert s.pages == 2
+}
+
+test "store1: the section of a page is its first-level heading" {
+    let h = ps1_room(ps1_paged(""))
+    let s = ps1_paged("${ps1_text("t", 0.0, "{.title}\\n# Report")},${ps1_text("h1", 40.0, "# Loads")},${ps1_text("h11", 80.0, "## Dead load")},${ps1_math("a", 0.0, h + 20.0, "1")},${ps1_text("h2", h * 2.0 + 20.0, "{#checks}\\n# Checks {.x}")}")
+    assert "${s.text.section_on(1)}|${s.text.section_on(2)}|${s.text.section_on(3)}" == "Loads|Loads|Checks"
+    assert ps1_paged(ps1_math("a", 0.0, 0.0, "1")).text.section_on(1) == ""
+}
+
+test "store1: blank pages are added on request, never needed ones" {
+    let s = ps1_paged(ps1_math("a", 0.0, 0.0, "1"))
+    s.pages_wanted = 3
+    s.refresh()
+    assert s.pages == 3 && s.needed == 1
+}
+
+test "store1: document points map to the sheets and back" {
+    let h = ps1_room(ps1_paged(""))
+    let s = ps1_paged("${ps1_math("a", 0.0, 0.0, "1")},${ps1_math("b", 0.0, h * 2.0 + 50.0, "2")}")
+    for y in [5.0f64, h + 100.0, h * 2.0 + 50.0] { assert ps1_near(s.from_flow(s.flow_of(y)), y) }
+}
+
+test "store1: what follows a page break starts the next page" {
+    let s = ps1_paged("${ps1_math("a", 0.0, 0.0, "1")},${ps1_break("br", 100.0)},${ps1_math("b", 0.0, 136.0, "2")}")
+    assert ps1_page(s, "br") == 0 && ps1_page(s, "b") == 1
+    assert ps1_near(ps1_top(s, "b"), s.geom.top + 136.0 - (100.0 + 18.0))
+    assert s.pages == 2
+    assert s.page_at(118.0) == 1 && ps1_near(s.flow_of(118.0), ps1_room(s))
+    assert ps1_near(s.from_flow(ps1_room(s)), 118.0)
+}
+
+test "store1: the page a final page break starts is shown, not printed" {
+    let s = ps1_paged("${ps1_math("a", 0.0, 0.0, "1")},${ps1_break("br", 100.0)}")
+    assert s.pages == 2
+    let printed = quire.pdf.layout_of(s.doc)?
+    assert printed.pages == 1
+}
+
+test "store1: a heading moves to the next page with what follows it" {
+    let h = ps1_room(ps1_paged(""))
+    let s = ps1_paged("${ps1_math("a", 0.0, 0.0, "1")},${ps1_text("h", h - 60.0, "## Loads")},${ps1_math("b", 0.0, h - 20.0, "2")}")
+    ps1_heights(mut s, [("h", 30.0), ("b", 30.0)])
+    assert ps1_page(s, "a") == 0 && ps1_page(s, "h") == 1 && ps1_page(s, "b") == 1
+    assert ps1_near(ps1_top(s, "h"), s.geom.top) && ps1_near(ps1_top(s, "b"), s.geom.top + 40.0)
+    assert s.page_at(h - 25.0) == 1
+}
+
+test "store1: only the heading moves, not what is before it" {
+    let h = ps1_room(ps1_paged(""))
+    let s = ps1_paged("${ps1_text("p", h - 100.0, "Intro")},${ps1_text("h", h - 60.0, "# Loads")},${ps1_math("b", 0.0, h - 20.0, "2")}")
+    ps1_heights(mut s, [("p", 30.0), ("h", 30.0), ("b", 30.0)])
+    assert ps1_page(s, "p") == 0 && ps1_page(s, "h") == 1
+}
+
+test "store1: a heading stays where what follows it fits" {
+    let h = ps1_room(ps1_paged(""))
+    let s = ps1_paged("${ps1_text("h", h - 100.0, "# Loads")},${ps1_math("b", 0.0, h - 60.0, "2")},${ps1_math("c", 0.0, h + 40.0, "3")}")
+    ps1_heights(mut s, [("h", 30.0), ("b", 30.0)])
+    assert ps1_page(s, "h") == 0 && ps1_page(s, "b") == 0 && ps1_page(s, "c") == 1
+    assert ps1_near(ps1_top(s, "h"), s.geom.top + h - 100.0)
+}
+
+test "store1: a collapsed area hides its content and pulls up what is below" {
+    let s = ps1_doc("${ps1_area("ar", 100.0, 200.0, ",\"collapsed\":true", ps1_math("in", 0.0, 20.0, "x"))},${ps1_math("below", 0.0, 400.0, "y")}")
+    assert s.item_index("in").is_none()
+    assert ps1_near(ps1_item(s, "below").y, 400.0 - (200.0 - 18.0))
+}
+
+fn ps1_pulled() -> State {
+    let h = ps1_room(ps1_paged(""))
+    let s = ps1_paged("${ps1_math("a", 0.0, 0.0, "1")},${ps1_math("b", 0.0, h + 200.0, "2")},${ps1_math("c", 0.0, h + 260.0, "3")}")
+    for i in 0..s.items.len() { s.items[i].h = 22.0 }
+    s
+}
+
+test "store1: the top of a page" {
+    let s = ps1_pulled()
+    let h = ps1_room(s)
+    assert s.at_page_top(h + 100.0) && s.at_page_top(h + 200.0)
+    assert !s.at_page_top(h + 230.0) && !s.at_page_top(0.0)
+}
+
+test "store1: what starts the page comes back in one undo step" {
+    let s = ps1_pulled()
+    let h = ps1_room(s)
+    let caret = s.pull_to_previous_page(h + 100.0) ?? -1.0
+    let top = ps1_xy(s, "b").1
+    assert top >= 31.0 && top < 40.0
+    assert ps1_near(ps1_xy(s, "c").1 - top, 60.0)
+    assert ps1_page(s, "b") == 0 && caret == top
+    s.undo_step()
+    assert ps1_near(ps1_xy(s, "b").1, h + 200.0) && ps1_near(ps1_xy(s, "c").1, h + 260.0)
+}
+
+fn ps1_blank() -> State {
+    let h = ps1_room(ps1_paged(""))
+    let s = ps1_paged("${ps1_math("a", 0.0, 0.0, "1")},${ps1_math("b", 0.0, h + 40.0, "2")}")
+    s.pages_wanted = 4
+    s.refresh()
+    s
+}
+
+/// A document point on page k, below its top margin.
+fn ps1_on(s: State, k: u64) -> f64 { s.from_flow(k.to_f64() * ps1_room(s) + 50.0) }
+
+test "store1: blank pages stay only up to the insertion point" {
+    let s = ps1_blank()
+    assert s.pages == 4 && s.needed == 2
+    assert s.kept_pages(.Some(ps1_on(s, 3))) == 4
+    assert s.kept_pages(.Some(ps1_on(s, 2))) == 3
+    assert s.kept_pages(.Some(ps1_on(s, 0))) == 0
+    assert s.kept_pages(.None) == 0
+}
+
+test "store1: Backspace removes blank pages one at a time" {
+    let s = ps1_blank()
+    let h = ps1_room(s)
+    assert s.remove_blank_page(ps1_on(s, 2)).is_none()
+    assert s.remove_blank_page(ps1_on(s, 3)).is_some()
+    assert s.pages == 3
+    for i in 0..s.items.len() { s.items[i].h = 22.0 }
+    let caret = s.remove_blank_page(ps1_on(s, 2)) ?? (-1.0, -1.0)
+    assert s.pages == 2 && ps1_page(s, "b") == 1
+    assert caret.0 == 0.0 && ps1_near(caret.1, std.f64.ceil((h + 62.0) / 9.0) * 9.0 + 9.0)
+    assert s.remove_blank_page(ps1_on(s, 1)).is_none()
+    assert s.pages == 2 && !s.dirty
+}
+
+test "store1: a page break goes at the insertion point and makes room" {
+    let s = ps1_paged("${ps1_math("a", 0.0, 0.0, "1")},${ps1_math("b", 0.0, 36.0, "2")}")
+    s.start_line(0.0, 27.0)
+    s.insert_page_break()
+    let br = ""
+    for r in s.doc.regions { if r.kind == "pagebreak" { br = r.id.clone() } }
+    assert ps1_near(ps1_xy(s, br).1, 27.0)
+    assert ps1_xy(s, "b").1 >= 45.0 && ps1_page(s, "b") == 1
+    // the line waiting to be typed is below the break
+    let .Some(ed) = s.editing else { assert false; return }
+    assert ps1_near(ps1_xy(s, ed.id).1, 45.0)
+    s.commit()
+    s.undo_step()
+    assert ps1_ids(s.doc.regions) == "a b" && ps1_near(ps1_xy(s, "b").1, 36.0)
+}
+
+fn ps1_ar(extra: str, inside: str) -> str { ps1_area("ar", 100.0, 200.0, extra, inside) }
+fn ps1_in() -> str { ps1_math("in", 0.0, 20.0, "x") }
+
+test "store1: a region dragged below its area leaves it" {
+    let s = ps1_doc(ps1_ar("", ps1_in()))
+    s.drag_selection("in", 0.0, 252.0, true)
+    assert ps1_parent(s, "in") == "" && ps1_near(ps1_xy(s, "in").1, 372.0)
+    let t = ps1_doc(ps1_ar("", ps1_in()))
+    t.selected = "in"
+    t.move_selection(0.0, 250.0)
+    assert ps1_parent(t, "in") == "" && ps1_xy(t, "in") == (0.0, 370.0)
+}
+
+test "store1: a region dropped in an open area joins it where it was" {
+    let s = ps1_doc("${ps1_ar("", ps1_in())},${ps1_math("out", 0.0, 400.0, "y")}")
+    s.selected = "out"
+    s.move_selection(36.0, -250.0)
+    assert ps1_parent(s, "out") == "ar" && ps1_xy(s, "out") == (36.0, 50.0)
+}
+
+test "store1: a move within an area stays, into a nested one goes deeper" {
+    let inner = ps1_area("inner", 100.0, 60.0, "", "")
+    let s = ps1_doc(ps1_ar("", "${ps1_in()},$inner"))
+    s.selected = "in"
+    s.move_selection(0.0, 18.0)
+    assert ps1_parent(s, "in") == "ar"
+    s.move_selection(0.0, 80.0)
+    assert ps1_parent(s, "in") == "inner"
+}
+
+test "store1: a region typed or inserted in an area goes into it" {
+    let s = ps1_doc("${ps1_ar("", ps1_in())},${ps1_math("out", 0.0, 400.0, "y")}")
+    s.start_line(36.0, 180.0)
+    let .Some(ed) = s.editing else { assert false; return }
+    let typed = ed.id.clone()
+    s.type_line(0, "z")
+    s.commit()
+    assert ps1_parent(s, typed) == "ar" && ps1_xy(s, typed) == (36.0, 80.0)
+    s.start_line(36.0, 500.0)
+    let .Some(e2) = s.editing else { assert false; return }
+    let below = e2.id.clone()
+    s.type_line(0, "w")
+    s.commit()
+    assert ps1_parent(s, below) == ""
+    s.selected = "in"
+    s.add(.Table)
+    let third = s.selected.clone()
+    assert ps1_parent(s, third) == "ar"
+    s.commit()
+    s.undo_step()
+    assert find_region(s.doc, third).is_none()
+}
+
+test "store1: nothing drops into a collapsed area, and leaving one undoes as one step" {
+    let s = ps1_doc("${ps1_ar(",\"collapsed\":true", ps1_in())},${ps1_math("out", 0.0, 400.0, "y")}")
+    s.selected = "out"
+    s.move_selection(0.0, -295.0)
+    assert ps1_ids(s.doc.regions) == "ar out"
+    let t = ps1_doc(ps1_ar("", ps1_in()))
+    t.selected = "in"
+    t.move_selection(0.0, 250.0)
+    assert ps1_parent(t, "in") == ""
+    t.undo_step()
+    assert ps1_parent(t, "in") == "ar" && ps1_xy(t, "in") == (0.0, 20.0)
+}
+
+fn ps1_delete(mut s: State, id: str) {
+    s.group = []
+    s.selected = id.clone()
+    s.delete_selection()
+}
+
+test "store1: deleting a collapsed area keeps what is below where it was seen" {
+    let s = ps1_doc("${ps1_math("above", 0.0, 0.0, "a")},${ps1_ar(",\"collapsed\":true", ps1_in())},${ps1_text("below", 400.0, "Conclusion")},${ps1_math("end", 0.0, 500.0, "b")}")
+    let seen = ps1_item(s, "below").y
+    ps1_delete(mut s, "ar")
+    assert ps1_at(s.doc.regions) == "above:0,0 below:0,200 end:0,300"
+    assert ps1_near(ps1_item(s, "below").y, seen - 18.0)
+    s.undo_step()
+    assert ps1_at(s.doc.regions) == "above:0,0 ar:0,100 below:0,400 end:0,500"
+}
+
+test "store1: deleting an open area closes its band" {
+    let s = ps1_doc("${ps1_ar("", ps1_in())},${ps1_math("beside", 400.0, 150.0, "c")},${ps1_math("below", 0.0, 300.0, "y")}")
+    ps1_delete(mut s, "ar")
+    assert ps1_at(s.doc.regions) == "beside:400,150 below:0,100"
+}
+
+test "store1: a region dragged out of an area stays when the area goes" {
+    let s = ps1_doc("${ps1_ar("", ps1_in())},${ps1_math("below", 0.0, 400.0, "y")}")
+    s.selected = "in"
+    s.move_selection(0.0, 200.0)
+    ps1_delete(mut s, "ar")
+    assert find_region(s.doc, "in").is_some() && find_region(s.doc, "below").is_some() && s.doc.regions.len() == 2
+}
+
+test "store1: deleting inside an area moves only that level" {
+    let outer = ps1_area("out", 0.0, 600.0, "", "${ps1_ar("", ps1_in())},${ps1_math("inner", 0.0, 350.0, "z")}")
+    let s = ps1_doc("$outer,${ps1_math("top", 0.0, 700.0, "t")}")
+    ps1_delete(mut s, "ar")
+    assert ps1_at(s.doc.regions[0].regions) == "inner:0,150"
+    assert ps1_near(ps1_xy(s, "top").1, 700.0)
+}
+
+fn ps1_bands(v: Vec<(f64, f64)>) -> str {
+    let out = ""
+    for b in v { out.push("${b.0.to_i64()}-${b.1.to_i64()} ") }
+    out.trim().clone()
+}
+
+test "store1: the full-width bands nothing else overlaps" {
+    assert ps1_bands(s1_empty_bands([(100.0, 140.0)], [(0.0, 20.0)])) == "100-140"
+    assert ps1_bands(s1_empty_bands([(100.0, 140.0)], [(120.0, 200.0)])) == "100-120"
+    assert ps1_bands(s1_empty_bands([(100.0, 140.0)], [(90.0, 200.0)])) == ""
+    assert ps1_bands(s1_empty_bands([(140.0, 160.0), (100.0, 140.0)], [])) == "100-160"
+}
+
+test "store1: deleting closes the band left empty, in one undo step" {
+    let s = ps1_doc("${ps1_math("g1", 0.0, 0.0, "g1")},${ps1_math("g2", 0.0, 45.0, "g2")},${ps1_math("g3", 0.0, 99.0, "g3")},${ps1_math("g4", 200.0, 126.0, "g4")}")
+    for i in 0..s.items.len() { s.items[i].h = if s.items[i].id == "g2" { 40.0 } else { 20.0 } }
+    ps1_delete(mut s, "g2")
+    assert ps1_at(s.doc.regions) == "g1:0,0 g3:0,54 g4:200,81"
+    assert s.undo.len() == 1
+    s.undo_step()
+    assert ps1_at(s.doc.regions) == "g1:0,0 g2:0,45 g3:0,99 g4:200,126"
+}
+
+test "store1: a save marks the document clean" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-ps1")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = ps1_a()
+        ps1_set(mut s, "a", "expr", "x := 2")
+        assert s.dirty
+        assert s.write_to(std.path.join(dir, "a.quire")) && !s.dirty
+    }
+}
