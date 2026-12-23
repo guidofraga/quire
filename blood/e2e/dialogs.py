@@ -15,6 +15,7 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drive
+from Xlib import X
 from drive import check, exprs, math, read_doc, scenario
 
 
@@ -28,6 +29,7 @@ LETTER = (466, 322)
 RELOAD = (689, 73)
 KEEP_MINE = (735, 229)
 DISCARD = (750, 192)
+LOAD_THEIRS = (769, 193)
 
 
 def crop(s, x0, y0, x1, y1):
@@ -102,6 +104,21 @@ def dialog_paper_size(s):
     check(paper() == "Letter", "reopening lost the paper size: %r" % paper())
 
 
+def refocus(s):
+    """Another window takes the keyboard and gives it back, which is when the app looks at disk."""
+    other = s.d.screen().root.create_window(1400, 0, 50, 50, 0, s.d.screen().root_depth)
+    other.map()
+    s.settle(0.5)
+    other.set_input_focus(X.RevertToParent, X.CurrentTime)
+    s.settle(1.0)
+    s.win.set_input_focus(X.RevertToParent, X.CurrentTime)
+    s.settle(1.0)
+    other.destroy()
+    # the frame after the focus event draws the banner
+    s.move(700, 500)
+    s.settle(1.0)
+
+
 THEIRS = [math(0, "a := 2", 40, 60), math(1, "theirs := 3", 40, 160)]
 
 
@@ -112,8 +129,6 @@ def changed_outside(s):
     drive.add_math(s, "z:=1")
     s.click(*drive.OUTSIDE)
     s.write_doc("c.quire", THEIRS)
-    time.sleep(3)
-    s.shot("banner")
     return p
 
 
@@ -134,18 +149,37 @@ def dialog_disk_keep_mine(s):
 
 @scenario
 def dialog_disk_reload(s):
-    """Reload from the banner asks before dropping one's change, then shows theirs."""
+    """Back at the window, a banner offers Reload, which asks before dropping one's change."""
     p = changed_outside(s)
     before = read_doc(p)
+    top = crop(s, 430, 45, 850, 90)
+    refocus(s)
+    s.shot("banner")
+    check(crop(s, 430, 45, 850, 90) != top, "no banner when the window got the focus back")
     s.click(*RELOAD)
     s.shot("asked")
     check(read_doc(p) == before, "asking to reload wrote the file")
     s.click(*DISCARD)
+    check_theirs(s, p)
+
+
+@scenario
+def dialog_disk_load_theirs(s):
+    """"Load theirs" asks before dropping one's change, then shows what is on disk."""
+    p = changed_outside(s)
+    s.key("s", ctrl=True)
+    s.click(*LOAD_THEIRS)
+    s.shot("asked")
+    s.click(*DISCARD)
+    check_theirs(s, p)
+
+
+def check_theirs(s, p):
     s.shot("loaded")
     s.key("s", ctrl=True)
     s.must_live("saving after a reload")
     got = "".join(exprs(read_doc(p)))
-    check("theirs" in got and "z:=1" not in got, "after Reload a save wrote %r" % got)
+    check("theirs" in got and "z:=1" not in got, "after loading theirs a save wrote %r" % got)
 
 
 ADD_HEADER_IMAGE = (461, 695)
