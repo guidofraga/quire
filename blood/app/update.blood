@@ -227,7 +227,7 @@ fn ascii(c: u8) -> str {
 }
 
 /// Menu rows, palette entries, buttons and shortcuts by command id (actions.blood).
-fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if cmd.starts_with("submenu:") {
         let name = s.menu.split(" ")[0].clone()
         s.menu = "$name $cmd"
@@ -256,8 +256,10 @@ fn insert_snippet(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
     let .Some(ed) = s.editing else { return }
     if !(ed.kind is .Line) || ed.line >= ed.lines.len() { return }
     let line = ed.line
-    let grown = "${ed.lines[line]}$text"
-    s.type_line(line, grown)
+    // the field does not say where its caret is, so the template goes at the end
+    let e = quire.mathedit.Editor.from_text(ed.lines[line])
+    e.insert_template(text)
+    s.type_line(line, quire.mathedit.Editor.text(e))
 }
 
 fn command_msg(id: u64) -> Msg {
@@ -282,7 +284,7 @@ fn command_msg(id: u64) -> Msg {
     }
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_)) { s.message = "" }
     match msg {
         .Select(id) => {
