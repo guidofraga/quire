@@ -276,9 +276,9 @@ fn dlg_settings(s: State, mut v: ui.View<Msg>) {
                 dlg_pref_check(s, mut v, "latex", "settings.latex")
                 dlg_off_pick(s, mut v, "mathEditor", "settings.mathEditor", "settings.mathInPlace")
                 dlg_pref_check(s, mut v, "nameNotes", "settings.nameNotes")
-                dlg_off_check(s, mut v, "showChanges", "settings.showChanges")
+                dlg_pref_check(s, mut v, "showChanges", "settings.showChanges")
                 dlg_off_check(s, mut v, "tooltips", "settings.tooltips")
-                dlg_off_check(s, mut v, "shiftContent", "settings.shiftContent")
+                dlg_pref_check(s, mut v, "shiftContent", "settings.shiftContent")
             }
             section(mut v, "pdf", dlg_t(s, "settings.pdfExport"), s.dark) { mut v =>
                 dlg_off_pick(s, mut v, "exportDpi", "settings.imageResolution", "settings.originalImages")
@@ -298,4 +298,66 @@ fn dlg_settings(s: State, mut v: ui.View<Msg>) {
             link_button(mut v, "restore", dlg_t(s, "settings.restoreDefaults"), 12.0, 0, control_ink(s.dark).error, 22.0, .Dlg(.ResetPrefs))
         dlg_body_close(mut v, move body)
     v.end(move g)
+}
+
+/// Enter, Backspace or Delete at the insertion point (store.ts `shiftBelow`): what starts at or
+/// below it moves down a line (five with Shift) or back up, as one undo step, and the insertion
+/// point stays. False when the setting is off or there is no empty line there.
+pub fn dlg_shift(mut s: State, down: bool, big: bool) -> bool {
+    if !dlg_on(s, "shiftContent") { return false }
+    let id = ""
+    if s.editing is .Some(ed) && ed.fresh && ed.lines[0].trim() == "" { id = ed.id.clone() }
+    if id == "" { return false }
+    let .Some(at) = find_region(s.doc, id) else { return false }
+    let (x, y) = (at.x, at.y)
+    s.commit()
+    let line = 2.0 * STEP
+    let dy = if big { 5.0 * line } else { line }
+    if !down {
+        dy = -dy
+        // no further up than the room over the highest of what moves
+        let floor = 0.0
+        let highest: f64 = -1.0
+        for it in s.items {
+            if it.y >= y { if highest < 0.0 || it.y < highest { highest = it.y } }
+            else if it.y + it.h + STEP > floor { floor = it.y + it.h + STEP }
+        }
+        let room = std.f64.floor((highest - floor) / STEP) * STEP
+        if -room > dy { dy = -room }
+    }
+    let below: Vec<str> = []
+    for it in s.items { if it.y >= y { below.push(it.id.clone()) } }
+    if below.len() > 0 && (down || dy < 0.0) {
+        s.checkpoint()
+        for name in below {
+            let .Some(r) = find_region(s.doc, name) else { continue }
+            let to = r.y + dy
+            place(mut r, r.x, to)
+            let _ = replace_in(mut s.doc.regions, r)
+        }
+        s.refresh()
+    }
+    s.start_line(x, y)
+    true
+}
+
+/// Notes which results `now` shows differently from what is on screen, and the lines whose
+/// typing did it (changes.ts): they flash, unless the setting is off.
+pub fn dlg_flash(mut s: State, now: Vec<Item>) {
+    if s.items.len() == 0 || !dlg_on(s, "showChanges") { return }
+    let moved: Vec<str> = []
+    let causes: Vec<str> = []
+    for it in now {
+        let .Some(i) = s.item_index(it.id) else { continue }
+        if s.items[i].input != it.input {
+            if s.items[i].input.is_some() { causes.push(it.id.clone()) }
+        } else if s.items[i].result.is_some() && s.items[i].result != it.result {
+            moved.push(it.id.clone())
+        }
+    }
+    if moved.len() == 0 { return }
+    for id in causes { moved.push(id.clone()) }
+    s.dlg.flash = move moved
+    s.dlg.flash_new = true
+    s.dlg.flash_round += 1
 }

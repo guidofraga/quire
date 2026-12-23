@@ -366,6 +366,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
     portal_wait(mut s, mut cmds)
     math_settle(mut s)
+    // what an edit changed flashes for a moment
+    if s.dlg.flash_new {
+        s.dlg.flash_new = false
+        cmds.after(std.time.millis(1600), .Dlg(.Unflash(s.dlg.flash_round)))
+    }
     // a save or a reload answers the banner at once
     if s.dlg.outside != "" { disk_check(mut s) }
     if s.dirty {

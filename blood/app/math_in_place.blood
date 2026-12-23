@@ -555,6 +555,13 @@ fn mip_press_key(mut s: State, k: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
         }
         return
     }
+    // SMath: on empty space Enter opens a line and Backspace or Delete close one (Canvas.tsx)
+    let opens = k is .Enter
+    if (opens || k is .Backspace || k is .Delete) && !command && !mods.opt && dlg_shift(mut s, opens, mods.shift) {
+        math_settle(mut s)
+        refocus(mut cmds)
+        return
+    }
     match k {
         .Enter => {
             s.math.list = .None

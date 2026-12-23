@@ -286,3 +286,12 @@ test "help, version and unknown options answer without a window" {
     assert command_line(["d.quire", "--nope"]) is .Some(n) && n.0 == 2u8
     assert command_line(["--headless-render", "o.png", "--frames", "5", "--dark", "d.quire"]).is_none()
 }
+
+test "regions this version cannot draw or read are saved back as they were" {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"d\",\"kind\":\"data\",\"at\":[0,0]},{\"id\":\"l\",\"kind\":\"legacy\",\"at\":[0,90]},{\"id\":\"k\",\"kind\":\"sketch\",\"at\":[0,180],\"strokes\":[1]},{\"id\":\"odd\",\"kind\":\"math\",\"at\":{\"x\":0,\"y\":270},\"expr\":\"a := 100\"}]}") ?? empty_document()
+    let before = d.to_json()
+    s.show_document(move d, "")
+    assert s.items.len() == 4
+    assert s.doc.to_json() == before
+}
