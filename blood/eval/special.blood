@@ -35,14 +35,14 @@ fn one(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire
 }
 
 fn one_scalar(name: str, args: Vec<quire.eval.Value>) -> f64 fails { quire.eval.EvalError } {
-    quire.eval.builtins.as_scalar(one(name, args)?, "the argument of $name")?
+    quire.eval.ops.as_scalar(one(name, args)?, "the argument of $name")?
 }
 
 fn one_string(name: str, args: Vec<quire.eval.Value>) -> str fails { quire.eval.EvalError } {
     let v = one(name, args)?
     match v {
         .Str(s) => s.clone(),
-        _ => fail quire.eval.builtins.bad("$name needs a string, not ${quire.eval.builtins.kind(v)}"),
+        _ => fail quire.eval.builtins.bad("$name needs a string, not ${quire.eval.ops.kind(v)}"),
     }
 }
 
@@ -62,7 +62,7 @@ fn map_parts(v: quire.eval.Value, part: Part) -> quire.eval.Value fails { quire.
             for e in m.data { data.push(map_parts(e, part)?) }
             quire.eval.Value.Matrix(quire.eval.Matrix { rows: m.rows, cols: m.cols, data })
         },
-        _ => fail quire.eval.builtins.bad("this needs a number, not ${quire.eval.builtins.kind(v)}"),
+        _ => fail quire.eval.builtins.bad("this needs a number, not ${quire.eval.ops.kind(v)}"),
     }
 }
 
@@ -154,10 +154,10 @@ fn units_of(v: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalErro
         .Num(q) => quire.eval.Value.quantity(1.0, q.dim),
         .Matrix(m) => {
             let q: Vec<quire.eval.Quantity> = []
-            for e in m.data { q.push(quire.eval.builtins.as_num(e, "an element of UnitsOf's matrix")?) }
-            quire.eval.Value.quantity(1.0, quire.eval.builtins.common_dim(q, "mix")?)
+            for e in m.data { q.push(quire.eval.ops.as_num(e, "an element of UnitsOf's matrix")?) }
+            quire.eval.Value.quantity(1.0, quire.eval.ops.common_dim(q, "mix")?)
         },
-        _ => fail quire.eval.builtins.bad("UnitsOf needs a number, not ${quire.eval.builtins.kind(v)}"),
+        _ => fail quire.eval.builtins.bad("UnitsOf needs a number, not ${quire.eval.ops.kind(v)}"),
     }
 }
 
@@ -166,7 +166,7 @@ fn raise(v: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalError }
     match v {
         .Str(s) => fail quire.eval.builtins.bad(s),
         .Num(q) => fail quire.eval.builtins.bad(quire.eval.format_number(q.v, 4, quire.eval.DisplaySettings {})),
-        _ => fail quire.eval.builtins.bad("error needs a message (a string), not ${quire.eval.builtins.kind(v)}"),
+        _ => fail quire.eval.builtins.bad("error needs a message (a string), not ${quire.eval.ops.kind(v)}"),
     }
 }
 

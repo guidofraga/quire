@@ -1,0 +1,6 @@
+Package {
+    name: "quire.mathedit"
+    deps: [
+        Dep { name: "quire.ast" }
+    ]
+}

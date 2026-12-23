@@ -38,16 +38,6 @@ priv fn kind_of(v: quire.eval.Value) -> str {
     }
 }
 
-/// What a dimension is, for messages.
-priv fn dim_words(d: quire.units.Dim) -> str {
-    if d.is_none() { return "a plain number" }
-    if quire.units.quantity_of(d) is .Some(name) {
-        let c = name.byte(0)
-        return if c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' { "an $name" } else { "a $name" }
-    }
-    "a quantity in ${d.text()}"
-}
-
 priv fn as_num(v: quire.eval.Value, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
     match v {
         .Num(q) => q,
@@ -57,7 +47,7 @@ priv fn as_num(v: quire.eval.Value, what: str) -> quire.eval.Quantity fails { qu
 
 priv fn as_scalar(v: quire.eval.Value, what: str) -> f64 fails { quire.eval.EvalError } {
     let q = as_num(v, what)?
-    if !q.dim.is_none() { fail err("$what must be a plain number, but it is ${dim_words(q.dim)}") }
+    if !q.dim.is_none() { fail err("$what must be a plain number, but it is ${quire.eval.describe_dim(q.dim)}") }
     q.v
 }
 
@@ -118,7 +108,7 @@ priv fn compare_values(op: quire.ast.CmpOp, a: quire.eval.Value, b: quire.eval.V
                 } else if xd != yd && yd.is_none() && y.v == 0.0 {
                     yd = xd
                 }
-                if xd != yd { fail err("cannot compare ${dim_words(xd)} and ${dim_words(yd)}") }
+                if xd != yd { fail err("cannot compare ${quire.eval.describe_dim(xd)} and ${quire.eval.describe_dim(yd)}") }
                 // the tolerance is relative, so it must not make every number equal to ∞
                 let close = std.f64.is_finite(x.v) && std.f64.is_finite(y.v) && std.f64.abs(x.v - y.v) <= 1.0e-12 * std.f64.max(std.f64.abs(x.v), std.f64.abs(y.v))
                 let eq = x.v == y.v || close

@@ -1,0 +1,96 @@
+/// Every shape the mathematics and plot views draw, for looking at:
+/// `blood run quire.app.math_gallery.main -- --headless-render out.png --frames 4`.
+namespace quire.app.math_gallery
+
+@derive(Copy, Eq)
+struct Msg0 { n: u8 = 0u8 }
+
+fn n(s: str) -> quire.ast.Expr { quire.ast.Expr.Num(s.clone()) }
+fn x(s: str) -> quire.ast.Expr { quire.ast.Expr.Ident(s.clone()) }
+fn u(s: str) -> quire.ast.Expr { quire.ast.Expr.Unit(s.clone()) }
+fn p(move a: quire.ast.Expr) -> quire.ast.Expr { quire.ast.Expr.Paren(a) }
+fn bin(op: quire.ast.BinaryOp, move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr { quire.ast.Expr.Binary { op, a, b } }
+fn add(move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr { bin(.Add, a, b) }
+fn sub(move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr { bin(.Sub, a, b) }
+fn mul(move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr { bin(.Mul, a, b) }
+fn div(move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr { bin(.Div, a, b) }
+fn pow(move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr { bin(.Pow, a, b) }
+fn juxt(move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr { bin(.Juxt, a, b) }
+fn def(move lhs: quire.ast.Expr, move rhs: quire.ast.Expr) -> quire.ast.Expr { quire.ast.Expr.Define { lhs, rhs, global: false } }
+fn cmp(move first: quire.ast.Expr, op: quire.ast.CmpOp, move other: quire.ast.Expr) -> quire.ast.Expr {
+    let rest: Vec<quire.ast.CmpLink> = []
+    rest.push(quire.ast.CmpLink { op, x: other })
+    quire.ast.Expr.Compare { first, rest }
+}
+fn call(name: str, move args: Vec<quire.ast.Expr>) -> quire.ast.Expr { quire.ast.Expr.Call { name: name.clone(), args } }
+fn one(move a: quire.ast.Expr) -> Vec<quire.ast.Expr> {
+    let v: Vec<quire.ast.Expr> = []
+    v.push(a)
+    v
+}
+fn two(move a: quire.ast.Expr, move b: quire.ast.Expr) -> Vec<quire.ast.Expr> {
+    let v = one(a)
+    v.push(b)
+    v
+}
+fn three(move a: quire.ast.Expr, move b: quire.ast.Expr, move c: quire.ast.Expr) -> Vec<quire.ast.Expr> {
+    let v = two(a, b)
+    v.push(c)
+    v
+}
+fn four(move a: quire.ast.Expr, move b: quire.ast.Expr, move c: quire.ast.Expr, move e: quire.ast.Expr) -> Vec<quire.ast.Expr> {
+    let v = three(a, b, c)
+    v.push(e)
+    v
+}
+fn matrix(move a: Vec<quire.ast.Expr>, move b: Vec<quire.ast.Expr>) -> quire.ast.Expr {
+    let rows: Vec<Vec<quire.ast.Expr>> = []
+    rows.push(a)
+    rows.push(b)
+    quire.ast.Expr.Matrix(rows)
+}
+
+pub fn formulas() -> Vec<quire.ast.Expr> {
+    let v: Vec<quire.ast.Expr> = []
+    v.push(def(x("x"), div(add(quire.ast.Expr.Unary { op: .Neg, x: x("b") }, call("sqrt", one(sub(pow(x("b"), n("2")), mul(mul(n("4"), x("a")), x("c")))))), mul(n("2"), x("a")))))
+    v.push(cmp(quire.ast.Expr.Unary { op: .PlusMinus, x: x("x") }, .Ne, call("root", two(div(x("α"), add(n("1"), x("β"))), n("3")))))
+    v.push(def(x("A.net"), sub(x("A.g"), mul(mul(n("2"), x("t.f")), x("d.0")))))
+    v.push(cmp(mul(x("σ"), x("ε")), .Eq, mul(mul(n("54"), u("kN")), u("m"))))
+    v.push(def(x("v"), div(mul(n("80"), u("km")), u("h"))))
+    v.push(cmp(x("E"), .Eq, juxt(x("m"), pow(x("c"), n("2")))))
+    v.push(cmp(pow(x("x.max"), n("2")), .Le, pow(p(div(x("L"), n("2"))), n("3"))))
+    v.push(cmp(pow(x("e"), mul(x("i"), x("π"))), .Ge, sub(x("f"), pow(n("10"), quire.ast.Expr.Unary { op: .Neg, x: n("6") }))))
+    v.push(cmp(call("sum", four(pow(x("k"), n("2")), x("k"), n("1"), x("n"))), .Eq, div(mul(mul(x("n"), p(add(x("n"), n("1")))), p(add(mul(n("2"), x("n")), n("1")))), n("6"))))
+    v.push(cmp(call("int", four(call("sin", one(x("t"))), x("t"), n("0"), x("π"))), .Eq, n("2")))
+    v.push(add(call("prod", four(x("i"), x("i"), n("1"), n("5"))), call("int", two(div(n("1"), x("x")), x("x")))))
+    v.push(def(x("M"), matrix(three(n("1"), n("0"), quire.ast.Expr.Unary { op: .Neg, x: n("2.5") }), three(x("a"), div(n("1"), n("2")), pow(x("b"), n("2"))))))
+    v.push(cmp(call("diff", two(call("y", one(x("x"))), x("x"))), .Eq, call("lim", three(div(call("sin", one(x("h"))), x("h")), x("h"), n("0")))))
+    v.push(def(call("diff", three(x("w"), x("x"), n("2"))), add(call("abs", one(sub(div(x("M"), mul(x("E"), x("I"))), x("κ.0")))), call("f", two(x("x"), x("y"))))))
+    v.push(def(call("s", one(x("x"))), call("if", three(cmp(x("x"), .Lt, n("0")), quire.ast.Expr.Unary { op: .Neg, x: x("x") }, call("if", three(cmp(x("x"), .Lt, n("1")), pow(x("x"), n("2")), x("x")))))))
+    v.push(def(call("g", one(x("n"))), call("block", three(def(x("r"), n("1")), call("for", three(x("i"), quire.ast.Expr.Range { from: n("1"), to: x("n") }, def(x("r"), mul(x("r"), x("i"))))), x("r")))))
+    v.push(call("sys", four(cmp(add(mul(n("2"), x("x")), x("y")), .Eq, n("3")), cmp(sub(x("x"), x("y")), .Eq, n("0")), n("2"), n("1"))))
+    v.push(add(quire.ast.Expr.Index { base: x("v"), at: two(x("i"), n("2")) }, add(quire.ast.Expr.Factorial(x("n")), quire.ast.Expr.Placeholder)))
+    v.push(cmp(div(add(n("1"), div(n("1"), add(x("x"), div(n("1"), x("y"))))), call("sqrt", one(div(x("g"), x("l"))))), .Eq, pow(p(matrix(two(n("1"), n("2")), two(n("3"), n("4")))), n("2"))))
+    v.push(def(x("Δ.T"), bin(.PlusMinus, n("123456.5"), mul(n("2"), u("K")))))
+    v
+}
+
+fn draw(es: Vec<quire.ast.Expr>, mut v: ui.View<Msg0>) {
+    let ink = ui.Color.from_rgb(0x15171f, 1.0)
+    let page = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)) })
+    let g = v.open_row("page", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, gap: 24.0, style: page, pad: ui.Insets.all(20.0) })
+    for col in 0..2u64 {
+        let c = v.open_col_ix(col, ui.Box { w: ui.Sizing.Fixed { pt: 440.0 }, gap: 14.0 })
+        for i in col * 10..std.num.min<u64>(col * 10 + 10, es.len()) {
+            let k = v.open_row_ix(i, ui.Box { w: ui.Sizing.Hug, h: ui.Sizing.Hug })
+            quire.app.math_view.draw(mut v, "f", es[i], 18.0, ink)
+            v.end(move k)
+        }
+        v.end(move c)
+    }
+    v.end(move g)
+}
+
+fn update(mut _es: Vec<quire.ast.Expr>, move _m: Msg0, move cmds: ui.Cmds<Msg0>) -> ui.Cmds<Msg0> { move cmds }
+
+pub fn main() -> u8 needs { ui.WindowHost } { quire.app.math_view.run("math gallery", 940.0, 760.0, formulas(), { s, v => draw(s, mut v) }, { s, move m, move c => update(mut s, move m, move c) }) }
