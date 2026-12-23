@@ -39,6 +39,7 @@ pub fn show_dialog(mut s: State, name: str) {
     } else if name == "help" || name == "templates" || name == "settings" || name == "share" || name == "open" || name == "save" {
         s.dlg.open = name.clone()
     } else if name == "docprops" { dlg_open_props(mut s) }
+    else if name == "browse" { s.dlg.open = "open" }
 }
 
 fn dlg_meta(s: State) -> std.json.Value {
