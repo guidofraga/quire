@@ -1284,6 +1284,12 @@ pub fn State.refresh(mut s: State) {
     align_notes(mut items, s.geom)
     dlg_flash(mut s, items)
     s.items = move items
+    // `{title}`, `{page}` … in a text read as on the sheet it is on
+    for i in 0..s.items.len() {
+        if s.items[i].kind != "text" || !s.items[i].source.contains("{") { continue }
+        let words = s.field_context((s.items[i].page_y / (s.geom.h + SHEET_GAP)).to_u64())
+        let _ = s.text.fields.insert(s.items[i].id.clone(), move words)
+    }
 }
 
 /// Shows `d` as the open document.
