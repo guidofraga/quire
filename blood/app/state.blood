@@ -37,6 +37,8 @@ pub struct Item {
     page_y: f64 = 0.0
     w: f64 = 0.0
     h: f64 = 0.0
+    /// What the page view sets under it (a figure's caption), for pagination.
+    below: f64 = 0.0
     source: str = ""
     note: str = ""
     shown: str = ""
@@ -875,6 +877,7 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         }
         it.w = if size_w > 0.0 { size_w } else { 320.0 }
         it.h = if size_h > 0.0 { size_h } else { 190.0 }
+        if r.json.get_view("caption") is .Some(_) { it.below = 23.6 }
     } else {
         it.w = room
         it.h = 24.0
@@ -900,7 +903,7 @@ fn reading_order(a: Item, b: Item) -> Ordering {
 
 /// Places items on sheets. One that would lie over an earlier one is pushed below it, and one that
 /// would cross a break starts on the next sheet, with all after it.
-fn paginate(mut items: Vec<Item>, g: PageGeom) -> u64 {
+fn paginate(mut items: Vec<Item>, g: PageGeom, breaks: bool) -> u64 {
     let room = std.f64.max(g.h - g.top - g.bottom, 100.0)
     let flow: Vec<f64> = []
     let shift = 0.0
@@ -916,8 +919,9 @@ fn paginate(mut items: Vec<Item>, g: PageGeom) -> u64 {
             page = break_to
         }
         let inside = y - page.to_f64() * room
-        let brk = items[i].kind == "pagebreak"
-        if !brk && inside > 0.0 && inside + items[i].h > room && items[i].h <= room {
+        let brk = breaks && items[i].kind == "pagebreak"
+        let h = items[i].h + items[i].below
+        if !brk && inside > 0.0 && inside + h > room && h <= room {
             shift += room - inside
             y += room - inside
             page += 1
@@ -926,7 +930,7 @@ fn paginate(mut items: Vec<Item>, g: PageGeom) -> u64 {
         // a heading is kept with what follows: it moves to the top of this page too
         if !brk && i > 0 && page > 0 && is_heading(items[i - 1]) && (flow[i - 1] / room).to_u64() == page - 1 && flow[i - 1] > (page - 1).to_f64() * room {
             let gap = items[i].y - items[i - 1].y
-            if gap >= 0.0 && gap + items[i].h <= room {
+            if gap >= 0.0 && gap + h <= room {
                 shift = page.to_f64() * room - items[i - 1].y
                 flow[i - 1] = page.to_f64() * room
                 items[i - 1].page_y = page.to_f64() * (g.h + SHEET_GAP) + g.top
@@ -940,7 +944,7 @@ fn paginate(mut items: Vec<Item>, g: PageGeom) -> u64 {
             break_to = page + 1
             shift = std.f64.max(shift, break_to.to_f64() * room - (items[i].y + items[i].h))
         }
-        let last = ((y + items[i].h) / room).to_u64() + 1
+        let last = ((y + h) / room).to_u64() + 1
         if last > pages { pages = last }
     }
     pages
@@ -1071,7 +1075,7 @@ pub fn State.refresh(mut s: State) {
             items[i].h = quire.app.summary_view.measure(items[i].id, items[i].w, s.text)
         }
     }
-    s.pages = paginate(mut items, s.geom)
+    s.pages = paginate(mut items, s.geom, !s.canvas)
     if s.pages_wanted > s.pages { s.pages = s.pages_wanted }
     for it in items { s.text.set_page(it.id, (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
     align_notes(mut items)

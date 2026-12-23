@@ -677,7 +677,8 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         }
         // dialogs and panels
         "settings" | "help" => show_dialog(mut s, cmd)
-        "document_settings" | "page_setup" => show_dialog(mut s, "docprops")
+        "document_settings" => show_dialog(mut s, "docprops")
+        "page_setup" => show_dialog(mut s, "page")
         "welcome" => cmds.send(.Welcome)
         "command_palette" => cmds.send(.Palette)
         "region_properties" | "edit_plot" => { s.inspector = true }

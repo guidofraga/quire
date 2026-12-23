@@ -142,6 +142,7 @@ fn dlg_wrap(mut v: ui.View<Msg>, text: str, font: ui.Font, w: f32) -> Vec<str> {
 fn dlg_select(s: State, mut v: ui.View<Msg>, key: str, label: str, options: Vec<str>, selected: u64, pick: |u64| -> Msg) {
     labelled(mut v, "f-$key", label, s.dark) { mut v =>
         select_box(mut v, key, options.clone(), selected, s.dlg.select == key, s.dark, .Dlg(.Select(key.clone()))) { i => pick(i) }
+        dlg_room(mut v, key, s.dlg.select == key, options.len())
     }
 }
 
