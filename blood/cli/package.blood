@@ -1,6 +1,7 @@
 Package {
     name: "quire.cli"
     entry: "quire.cli.main"
+    ffi: .Some { value: Ffi { symbols: ["getrlimit", "setrlimit"] } }
     deps: [
         Dep { name: "quire.ast" }
         Dep { name: "quire.units" }

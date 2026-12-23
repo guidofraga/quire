@@ -602,6 +602,11 @@ static void read_cmdline(LinuxShell *s) {
             s->custom_headless = true;
         } else if (strcmp(argv[i], "--no-script") == 0 || strcmp(argv[i], "--show") == 0) {
             s->no_script = true; // headless: only ticks, so a picture shows the state as opened
+            // `--show NAME-scrollN`: the page scrolled by N steps of 350 pt before the picture
+            if (i + 1 < argc) {
+                const char *at = strstr(argv[i + 1], "-scroll");
+                if (at != NULL && at[7] >= '1' && at[7] <= '9') s->scroll_pt = 350 * (at[7] - '0');
+            }
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             const char *arg = argv[++i];
             if (linux_cmdline_arg_complete(buf, n, sizeof(buf), arg)) {
@@ -713,6 +718,13 @@ static uint64_t headless_next_event(LinuxShell *s, HostEvent *ev_buf) {
     memset(&ev, 0, sizeof(ev));
     ev.t_ns = 1000000000uLL + (uint64_t)s->script_step * TICK_NS;
     int step = s->script_step++;
+    if (s->no_script && s->scroll_pt > 0 && (step == 0 || step == 3)) {
+        ev.kind = step == 0 ? EV_MOVE : EV_SCROLL;
+        if (step == 0) { ev.a = (int32_t)(s->w_pt * 8u); ev.b = (int32_t)(s->h_pt * 8u); }
+        else { ev.b = -s->scroll_pt * 16; }
+        ev_buf[0] = ev;
+        return 1;
+    }
     if (s->no_script && step < 7) step = 7;
     switch (step) {
         case 0: ev.kind = EV_MOVE; ev.a = (int32_t)(s->w_pt * 8u); ev.b = (int32_t)(s->h_pt * 8u); break;

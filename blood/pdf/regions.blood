@@ -146,7 +146,7 @@ pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.
     }
     if check is .Some(ok) {
         let label: str = if ok { "✓" } else { "✗ fails" }
-        if s.utilisation && utilisation is .Some(u) { label.push(" ${std.f64.round(u * 100.0).to_i64()}%") }
+        if s.utilisation && utilisation is .Some(u) { label.push(" ${utilisation_text(u)}") }
         let st = s.style()
         st.size = 11.0
         st.family = 4
@@ -333,4 +333,14 @@ pub fn captioned(s: Sheet, r: quire.doc.Region, label: str, move inner: Block) -
         out.h = inner.h + dy
     }
     out
+}
+
+/// A utilisation as a whole percentage. A check that passes never reads 100%, and one over its
+/// limit never reads 100% or less.
+pub fn utilisation_text(u: f64) -> str {
+    let p = std.f64.round(u * 100.0).to_i64()
+    if u < 1.0 && p > 99 { p = 99 }
+    if u > 1.0 && p < 101 { p = 101 }
+    if u == 1.0 { p = 100 }
+    "$p%"
 }
