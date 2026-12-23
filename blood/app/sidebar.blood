@@ -223,12 +223,25 @@ fn rename_box(s: State, mut v: ui.View<Msg>, rel: str) {
 }
 
 fn rename_field(s: State, mut v: ui.View<Msg>, rel: str) {
+    let k = control_ink(s.dark)
     let field = "ren|$rel|s"
-    let old = last_name(rel)
-    let value: str = if s.panel.draft_field == field { s.panel.draft.clone() } else { old }
-    text_input(mut v, "name", tr(s, "sidebar.rename"), value, "", false, s.dark,
-        { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) },
-        .Panel(.Focus(field.clone())), .Panel(.Commit(field.clone())))
+    let style = v.style(ui.Style {
+        color: .Some(k.field_ink), bg: .Some(k.field), border: .Some(k.field_border), border_w: 1.0, radius: 5.0
+        pad: ui.Insets.xy(8.0, 3.0), font: ui.Font.sized(12.5, 0), caret_ink: .Some(k.field_ink)
+    })
+    let name_field = field.clone()
+    let focus = field.clone()
+    v.stack("name", ui.Box { h: .Fixed(24.0) }) { mut v =>
+        v.text_field("in", tr(s, "sidebar.rename"), s.panel.tm.name, ui.FieldSpec { style, h: .Fixed(24.0) }) { move c => Msg.Panel(.Tree(.Typed { field: name_field.clone(), typed: Typed { change: move c } })) }
+        v.on_input { move e =>
+            match e.kind {
+                .Focus => ui.Reply.Send(Msg.Panel(.Focus(focus.clone())))
+                .Blur => ui.Reply.Send(Msg.Panel(.Commit(focus.clone())))
+                .Key { key, repeat: _ } => if key is .Enter { ui.Reply.Send(Msg.Panel(.Commit(focus.clone()))) } else { ui.Reply.Pass }
+                _ => ui.Reply.Pass
+            }
+        }
+    }
 }
 
 fn new_book(mut s: State, path: str) needs { std.sys.Fs } {
