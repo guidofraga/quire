@@ -528,7 +528,11 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.source = member_str(r.json, "expr")
         it.show = member_str(r.json, "show") != ""
         it.w = room
-        it.h = if it.source.contains("/") { 36.0 } else { 22.0 }
+        it.h = 22.0
+        if quire.ast.parse_lenient(it.source) is .Some(e) {
+            let size = quire.app.math_view.measure(e, 15.0)
+            it.h = size.1.to_f64() + 4.0
+        }
     } else if r.kind == "text" {
         it.source = member_str(r.json, "text")
         it.w = member_num(r.json, "width") ?? room
@@ -569,22 +573,31 @@ fn reading_order(a: Item, b: Item) -> Ordering {
     else { .Equal }
 }
 
-/// Places items on sheets: one that would cross a break starts on the next sheet, with all after it.
+/// Places items on sheets. One that would lie over an earlier one is pushed below it, and one that
+/// would cross a break starts on the next sheet, with all after it.
 fn paginate(mut items: Vec<Item>) -> u64 {
     let room = PAPER_H - MARGIN_TOP - MARGIN_BOTTOM
+    let flow: Vec<f64> = []
     let shift = 0.0
     let pages: u64 = 1
     for i in 0..items.len() {
         let y = items[i].y + shift
+        for j in 0..i {
+            let across = items[j].x < items[i].x + 40.0 && items[i].x < items[j].x + 200.0
+            let bottom = flow[j] + items[j].h
+            if across && bottom > y { y = bottom }
+        }
         let page = (y / room).to_u64()
         let inside = y - page.to_f64() * room
         if inside + items[i].h > room && items[i].h <= room {
             shift += room - inside
+            y += room - inside
             page += 1
             inside = 0.0
         }
+        flow.push(y)
         items[i].page_y = page.to_f64() * (PAPER_H + SHEET_GAP) + MARGIN_TOP + inside
-        let last = ((items[i].y + shift + items[i].h) / room).to_u64() + 1
+        let last = ((y + items[i].h) / room).to_u64() + 1
         if last > pages { pages = last }
     }
     pages
@@ -621,6 +634,9 @@ pub fn State.refresh(mut s: State) {
                 }
             }
         }
+    }
+    for i in 0..items.len() {
+        if items[i].error != "" { items[i].h += 15.0 }
     }
     s.pages = paginate(mut items)
     s.items = move items
