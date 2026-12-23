@@ -1,0 +1,303 @@
+/// Canonical `document.json` text (docs/02-file-format.md §5), byte for byte what the Rust
+/// `canonical.rs` writes.
+namespace quire.doc.canonical
+
+const WIDTH: u64 = 100
+
+/// Fixed key order at the document root; unknown keys precede `regions`.
+priv fn top_rank(k: str) -> u64 {
+    match k {
+        "format" => 0, "meta" => 1, "settings" => 2, "units" => 3, "styles" => 4, "page" => 5,
+        "data" => 6, "requires" => 7, "regions" => 10000,
+        _ => 1000,
+    }
+}
+
+const REGION_ORDER: str = "id kind at size width height style keep disabled locked collapsed of title name expr guesses given find show mode hideInput display note notePosition text src alt format inline source column options index value header columns rows series surface parametric xrange yrange range urange vrange grid axes aspect animate extrema legend palette render camera caption legacy color background border"
+
+priv fn region_rank(k: str, order: Vec<str>) -> u64 {
+    if k == "regions" { return 10000 }
+    for i in 0..order.len() {
+        if order[i] == k { return i }
+    }
+    1000
+}
+
+/// A JSON string literal as `serde_json` writes it.
+pub fn quote(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 2)
+    out.push_byte('"')
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '"' {
+            out.push_str("\\\"")
+        } else if b == '\\' {
+            out.push_str("\\\\")
+        } else if b >= 32 {
+            out.push_byte(b)
+        } else if b == 8 {
+            out.push_str("\\b")
+        } else if b == 12 {
+            out.push_str("\\f")
+        } else if b == '\n' {
+            out.push_str("\\n")
+        } else if b == '\r' {
+            out.push_str("\\r")
+        } else if b == '\t' {
+            out.push_str("\\t")
+        } else {
+            out.push_str("\\u00")
+            out.push_byte(hex(b >> 4))
+            out.push_byte(hex(b & 15))
+        }
+    }
+    out.push_byte('"')
+    out.to_str() ?? ""
+}
+
+priv fn hex(n: u8) -> u8 { if n < 10 { '0' + n } else { 'a' + (n - 10) } }
+
+/// The text of a number as `serde_json` writes what it read: an integer stays, anything else is
+/// the shortest form of the double (`18.0`, `1e-7`).
+pub fn number_text(text: str) -> str {
+    if !text.contains(".") && !text.contains("e") && !text.contains("E") && text != "-0" {
+        let fits = try { let _ = std.num.parse_i64(text)?; true } catch {
+            std.Malformed { .. } => false,
+            std.Overflow { .. } => try { let _ = std.num.parse_u64(text)?; true } catch { std.Malformed { .. } => false, std.Overflow { .. } => false },
+        }
+        if fits { return text.clone() }
+    }
+    let x = try { std.num.parse_f64(text)? } catch { std.Malformed { .. } => return text.clone() }
+    f64_text(x)
+}
+
+/// The shortest digits of `x`, laid out as `ryu` does.
+pub fn f64_text(x: f64) -> str {
+    if !std.f64.is_finite(x) { return "null" }
+    let raw = "$x"
+    let digits = std.bytes.Bytes.new()
+    let neg = false
+    let exp: i64 = 0
+    let point: i64 = -1
+    let seen: i64 = 0
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if c == '-' && i == 0 {
+            neg = true
+        } else if c == '.' {
+            point = seen
+        } else if c >= '0' && c <= '9' {
+            digits.push_byte(c)
+            seen += 1
+        } else if c == 'e' || c == 'E' {
+            let rest: view str = raw[i + 1..]
+            let r: view str = if rest.starts_with("+") { rest[1..] } else { rest }
+            exp = try { std.num.parse_i64(r)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+            break
+        }
+    }
+    if point < 0 { point = seen }
+    let d = digits.to_str() ?? "0"
+    // strip leading and trailing zeros; `lead` is where the decimal point sits after them
+    let from: u64 = 0
+    while from < d.len() && d.byte(from) == '0' { from += 1 }
+    let to: u64 = d.len()
+    while to > from && d.byte(to - 1) == '0' { to -= 1 }
+    let out = std.bytes.Bytes.new()
+    if neg { out.push_byte('-') }
+    if from == to {
+        out.push_str("0.0")
+        return out.to_str() ?? ""
+    }
+    let m: view str = d[from..to]
+    let n: i64 = m.len().to_i64()
+    // value = 0.m * 10^kk
+    let kk: i64 = point + exp - from.to_i64()
+    if kk >= n && kk <= 16 {
+        out.push_str(m)
+        for _ in 0..(kk - n).to_u64() { out.push_byte('0') }
+        out.push_str(".0")
+    } else if kk > 0 && kk <= 16 {
+        out.push_str(m[..kk.to_u64()])
+        out.push_byte('.')
+        out.push_str(m[kk.to_u64()..])
+    } else if kk > -5 && kk <= 0 {
+        out.push_str("0.")
+        for _ in 0..(0 - kk).to_u64() { out.push_byte('0') }
+        out.push_str(m)
+    } else {
+        out.push_str(m[..1])
+        if n > 1 {
+            out.push_byte('.')
+            out.push_str(m[1..])
+        }
+        out.push_byte('e')
+        if kk - 1 > 0 { out.push_byte('+') }
+        out.push_i64(kk - 1)
+    }
+    out.to_str() ?? ""
+}
+
+/// One-line form as written (`{ "a": 1 }`, `[1, 2]`); `spaced` false is the form only measured
+/// (`{"a": 1}`).
+priv fn inline(v: std.json.Value, spaced: bool, mut out: std.bytes.Bytes) {
+    match v {
+        .Null => out.push_str("null"),
+        .Bool { value } => out.push_str(if value { "true" } else { "false" }),
+        .Number { value } => out.push_str(value.text),
+        .Str { value } => out.push_str(quote(value)),
+        .List { items } => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_str(", ") }
+                inline(items.get(i), spaced, mut out)
+            }
+            out.push_byte(']')
+        },
+        .Object { keys, values } => {
+            if keys.len() == 0 {
+                out.push_str("{}")
+            } else {
+                out.push_str(if spaced { "{ " } else { "{" })
+                for i in 0..keys.len() {
+                    if i > 0 { out.push_str(", ") }
+                    out.push_str(quote(keys.get(i)))
+                    out.push_str(": ")
+                    inline(values.get(i), spaced, mut out)
+                }
+                out.push_str(if spaced { " }" } else { "}" })
+            }
+        },
+    }
+}
+
+/// Values under these keys are always written one entry per line.
+priv fn expanded(key: str) -> bool {
+    key == "regions" || key == "results" || key == "meta" || key == "settings" || key == "styles" || key == "page"
+}
+
+priv fn pad(n: u64, mut out: std.bytes.Bytes) {
+    for _ in 0..n { out.push_str("  ") }
+}
+
+priv fn char_count(s: [u8]) -> u64 {
+    let n: u64 = 0
+    for b in s { if (b & 0xc0) != 0x80 { n += 1 } }
+    n
+}
+
+priv fn fits(v: std.json.Value, indent: u64) -> bool {
+    let measured = std.bytes.Bytes.new()
+    inline(v, false, mut measured)
+    let text = measured.to_str() ?? ""
+    indent * 2 + char_count(measured.view_of()) <= WIDTH && !text.contains("\\n")
+}
+
+/// The order an object's members are written in. A result display's `mode` is always last.
+priv fn member_order(keys: buf<str>, indent: u64, key: str) -> Vec<u64> {
+    let order: Vec<u64> = []
+    let is_region = false
+    for i in 0..keys.len() { if keys.get(i) == "kind" { is_region = true } }
+    if is_region || indent == 0 {
+        let names = REGION_ORDER.split(" ")
+        let ranks: Vec<u64> = []
+        for i in 0..keys.len() {
+            ranks.push(if is_region { region_rank(keys.get(i), names) } else { top_rank(keys.get(i)) })
+        }
+        // insertion sort by (rank, key)
+        for i in 0..keys.len() {
+            let at = order.len()
+            while at > 0 && before(ranks[i], keys.get(i), ranks[order[at - 1]], keys.get(order[at - 1])) { at -= 1 }
+            order.insert(at, i) ?? ()
+        }
+    } else {
+        for i in 0..keys.len() {
+            if !(key == "display" && keys.get(i) == "mode") { order.push(i) }
+        }
+        if key == "display" {
+            for i in 0..keys.len() { if keys.get(i) == "mode" { order.push(i) } }
+        }
+    }
+    order
+}
+
+priv fn before(ra: u64, a: str, rb: u64, b: str) -> bool {
+    if ra != rb { return ra < rb }
+    let n = std.num.min<u64>(a.len(), b.len())
+    for i in 0..n {
+        if a.byte(i) != b.byte(i) { return a.byte(i) < b.byte(i) }
+    }
+    a.len() < b.len()
+}
+
+priv fn has_kind(v: std.json.Value) -> bool {
+    v.get_view("kind").is_some()
+}
+
+priv fn dump(mut out: std.bytes.Bytes, v: std.json.Value, indent: u64, key: str) {
+    let force = expanded(key) || has_kind(v)
+    match v {
+        .List { items } => {
+            if !force && fits(v, indent) {
+                // a display's `mode` can't be inside a list, so the one-line form is right
+                inline(v, true, mut out)
+            } else if items.len() == 0 {
+                out.push_str("[]")
+            } else {
+                out.push_str("[\n")
+                for i in 0..items.len() {
+                    if i > 0 { out.push_str(",\n") }
+                    pad(indent + 1, mut out)
+                    dump(mut out, items.get(i), indent + 1, "")
+                }
+                out.push_byte('\n')
+                pad(indent, mut out)
+                out.push_byte(']')
+            }
+        },
+        .Object { keys, values } => {
+            let inline_form = !force && fits(v, indent)
+            if keys.len() == 0 {
+                out.push_str("{}")
+            } else if inline_form {
+                if key == "display" {
+                    out.push_str("{ ")
+                    let order = member_order(keys, 1, key)
+                    for n in 0..order.len() {
+                        let i = order[n]
+                        if n > 0 { out.push_str(", ") }
+                        out.push_str(quote(keys.get(i)))
+                        out.push_str(": ")
+                        inline(values.get(i), true, mut out)
+                    }
+                    out.push_str(" }")
+                } else {
+                    inline(v, true, mut out)
+                }
+            } else {
+                let order = member_order(keys, indent, key)
+                out.push_str("{\n")
+                for n in 0..order.len() {
+                    let i = order[n]
+                    if n > 0 { out.push_str(",\n") }
+                    pad(indent + 1, mut out)
+                    out.push_str(quote(keys.get(i)))
+                    out.push_str(": ")
+                    dump(mut out, values.get(i), indent + 1, keys.get(i))
+                }
+                out.push_byte('\n')
+                pad(indent, mut out)
+                out.push_byte('}')
+            }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } => inline(v, true, mut out),
+    }
+}
+
+/// Canonical text, with trailing newline.
+pub fn to_string(v: std.json.Value) -> str {
+    let out = std.bytes.Bytes.new()
+    dump(mut out, v, 0, "")
+    out.push_byte('\n')
+    out.to_str() ?? ""
+}

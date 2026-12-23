@@ -1,0 +1,589 @@
+/// Expressions in a canonical form built by the smart constructors `add`, `mul`, `pow` and
+/// `func`, so two equal expressions are equal. Names are taken to be positive.
+namespace quire.eval.symbolic
+
+@derive(Eq)
+pub enum Sx {
+    N(Num)
+    Sym(str)
+    Unit(str)
+    Add(Vec<Sx>)
+    Mul(Vec<Sx>)
+    Pow(Sx, Sx)
+    Fn(str, Vec<Sx>)
+    /// Several results (`solve` with two roots): shown as a column vector.
+    Vector(Vec<Sx>)
+}
+
+priv fn zero() -> Sx { Sx.N(Num.Rat(0, 1)) }
+priv fn one() -> Sx { Sx.N(Num.Rat(1, 1)) }
+priv fn int_s(k: i64) -> Sx { Sx.N(Num.Rat(k, 1)) }
+priv fn rat_s(n: i64, d: i64) -> Sx { Sx.N(num_rat(n, d)) }
+priv fn sym(name: str) -> Sx { Sx.Sym(name.clone()) }
+
+priv fn num_of(s: Sx) -> Option<Num> {
+    match s {
+        .N(x) => .Some(x),
+        _ => .None,
+    }
+}
+
+priv fn is_int_s(s: Sx, k: i64) -> bool { s is .N(x) && x is .Rat(a, 1) && a == k }
+
+priv fn one_of(move a: Sx) -> Vec<Sx> {
+    let v: Vec<Sx> = []
+    v.push(move a)
+    v
+}
+
+priv fn two_of(move a: Sx, move b: Sx) -> Vec<Sx> {
+    let v: Vec<Sx> = []
+    v.push(move a)
+    v.push(move b)
+    v
+}
+
+priv fn add2(move a: Sx, move b: Sx, mut w: Work) -> Sx { add(two_of(move a, move b), mut w) }
+priv fn mul2(move a: Sx, move b: Sx, mut w: Work) -> Sx { mul(two_of(move a, move b), mut w) }
+priv fn mul3(move a: Sx, move b: Sx, move c: Sx, mut w: Work) -> Sx {
+    let v = two_of(move a, move b)
+    v.push(move c)
+    mul(move v, mut w)
+}
+priv fn neg(move s: Sx, mut w: Work) -> Sx { mul2(int_s(-1), move s, mut w) }
+priv fn div(move a: Sx, move b: Sx, mut w: Work) -> Sx {
+    let inv = pow(move b, int_s(-1), mut w)
+    mul2(move a, move inv, mut w)
+}
+
+/// A canonical text key: equal expressions have equal keys.
+priv fn key_of(e: Sx, mut w: Work) -> str {
+    if !spend(mut w, 1) { return "" }
+    match e {
+        .N(x) => match x {
+            .Rat(a, 1) => "$a",
+            .Rat(a, b) => "$a/$b",
+            .Float(v) => debug_float(v),
+        },
+        .Sym(s) => s.clone(),
+        .Unit(u) => "'$u",
+        .Add(ts) => {
+            let out: str = "("
+            join_keys(mut out, ts, "+", mut w)
+            out.push(")")
+            out
+        },
+        .Mul(fs) => {
+            let out: str = "("
+            join_keys(mut out, fs, "*", mut w)
+            out.push(")")
+            out
+        },
+        .Pow(b, p) => {
+            let out = key_of(b, mut w)
+            out.push("^")
+            out.push(key_of(p, mut w))
+            out
+        },
+        .Fn(f, xs) => {
+            let out = f.clone()
+            out.push("(")
+            join_keys(mut out, xs, ",", mut w)
+            out.push(")")
+            out
+        },
+        .Vector(xs) => {
+            let out: str = "["
+            join_keys(mut out, xs, ";", mut w)
+            out.push("]")
+            out
+        },
+    }
+}
+
+priv fn join_keys(mut out: str, xs: Vec<Sx>, sep: str, mut w: Work) {
+    for i in 0..xs.len() {
+        if i > 0 { out.push(sep) }
+        out.push(key_of(xs[i], mut w))
+    }
+}
+
+priv fn debug_float(v: f64) -> str { if std.f64.is_nan(v) { "NaN" } else { "$v" } }
+
+priv fn depends(e: Sx, x: str, mut w: Work) -> bool {
+    if !spend(mut w, 1) { return false }
+    match e {
+        .Sym(s) => s == x,
+        .N(_) => false,
+        .Unit(_) => false,
+        .Add(xs) => any_depends(xs, x, mut w),
+        .Mul(xs) => any_depends(xs, x, mut w),
+        .Fn(_, xs) => any_depends(xs, x, mut w),
+        .Vector(xs) => any_depends(xs, x, mut w),
+        .Pow(b, p) => depends(b, x, mut w) || depends(p, x, mut w),
+    }
+}
+
+priv fn any_depends(xs: Vec<Sx>, x: str, mut w: Work) -> bool {
+    for t in xs {
+        if depends(t, x, mut w) { return true }
+    }
+    false
+}
+
+/// Total degree, for ordering terms: x^2 before x before constants.
+priv fn degree(e: Sx) -> f64 {
+    match e {
+        .Sym(_) => 1.0,
+        .Fn(_, _) => 1.0,
+        .Pow(b, p) => degree(b) * (match p { .N(k) => num_f(k), _ => 1.0 }),
+        .Mul(fs) => {
+            let s: f64 = 0.0
+            for f in fs { s += degree(f) }
+            s
+        },
+        .Add(ts) => {
+            let s: f64 = 0.0
+            for t in ts { s = std.f64.max(s, degree(t)) }
+            s
+        },
+        _ => 0.0,
+    }
+}
+
+/// The numeric coefficient of a term.
+priv fn coef_num(t: Sx) -> Num {
+    match t {
+        .N(c) => c,
+        .Mul(fs) => {
+            if fs.len() > 0 && fs[0] is .N(c) { return c }
+            num_int(1)
+        },
+        _ => num_int(1),
+    }
+}
+
+/// Split a term into its numeric coefficient and the rest: `3*x*y` gives (3, x*y).
+priv fn coef(t: Sx) -> (Num, Sx) {
+    match t {
+        .N(c) => return (c, one()),
+        .Mul(fs) => {
+            if fs.len() > 0 && fs[0] is .N(c) {
+                let rest: Vec<Sx> = []
+                for i in 1..fs.len() { rest.push(fs[i].clone()) }
+                if rest.len() == 1 { return (c, rest[0].clone()) }
+                return (c, Sx.Mul(move rest))
+            }
+        },
+        _ => {},
+    }
+    (num_int(1), t.clone())
+}
+
+/// Split a factor into base and exponent: `x^3` gives (x, 3), `y` gives (y, 1).
+priv fn base_exp(f: Sx) -> (Sx, Sx) {
+    match f {
+        .Pow(b, p) => (b.clone(), p.clone()),
+        _ => (f.clone(), one()),
+    }
+}
+
+struct Like { rest: Sx, sum: Num }
+
+priv fn add(move terms: Vec<Sx>, mut w: Work) -> Sx {
+    if !spend(mut w, terms.len()) { return zero() }
+    let flat: Vec<Sx> = []
+    for t in terms {
+        match t {
+            .Add(ts) => for u in ts { flat.push(u.clone()) },
+            .Mul(fs) => {
+                // a number times a sum is spread over it, so (a + b) - (a - b) cancels
+                if fs.len() == 2 && fs[0] is .N(c) && fs[1] is .Add(ts) {
+                    for u in ts { flat.push(mul2(Sx.N(c), u.clone(), mut w)) }
+                } else {
+                    flat.push(t.clone())
+                }
+            },
+            _ => flat.push(t.clone()),
+        }
+    }
+    if too_many(mut w, flat.len()) { return zero() }
+    let constant = num_int(0)
+    // like terms: rest key -> (rest, summed coefficient), in order of first appearance
+    let like: Vec<Like> = []
+    let places: Map<str, u64> = Map.new()
+    for t in flat {
+        if t is .N(c) {
+            constant = num_add(constant, c)
+            continue
+        }
+        let (c, rest) = coef(t)
+        let k = key_of(rest, mut w)
+        if places.lookup(k) is .Some(i) {
+            let at: u64 = i
+            like[at].sum = num_add(like[at].sum, c)
+        } else {
+            places.insert(move k, like.len())
+            like.push(Like { rest: move rest, sum: c })
+        }
+    }
+    let out: Vec<Sx> = []
+    for l in like {
+        if !num_is_zero(l.sum) { out.push(mul2(Sx.N(l.sum), l.rest.clone(), mut w)) }
+    }
+    let out = sort_terms(move out, mut w)
+    if !num_is_zero(constant) { out.push(Sx.N(constant)) }
+    if out.len() == 0 { return zero() }
+    if out.len() == 1 { return out[0].clone() }
+    Sx.Add(move out)
+}
+
+struct Power { name: str, exp: f64 }
+
+/// A term's powers of each name, if it is a monomial (`3*a^2*b` gives a: 2, b: 1).
+priv fn monomial(t: Sx) -> Option<Vec<Power>> {
+    let out: Vec<Power> = []
+    let (_, rest) = coef(t)
+    match rest {
+        .Mul(fs) => for f in fs {
+            if !monomial_factor(mut out, f) { return .None }
+        },
+        .N(_) => {},
+        _ => {
+            if !monomial_factor(mut out, rest) { return .None }
+        },
+    }
+    out.sort_by { a, b => a.name.cmp(b.name) }
+    .Some(move out)
+}
+
+priv fn monomial_factor(mut out: Vec<Power>, f: Sx) -> bool {
+    let (b, p) = base_exp(f)
+    let name = match b {
+        .Sym(s) => lower(s),
+        .Unit(u) => "~$u",
+        _ => return false,
+    }
+    if p is .N(k) {
+        out.push(Power { name: move name, exp: num_f(k) })
+        return true
+    }
+    false
+}
+
+/// Lower case for ASCII and Greek letters.
+priv fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 206 && i + 1 < s.len() {
+            let d = s.byte(i + 1)
+            if d >= 145 && d <= 159 {
+                out.push_byte(206)
+                out.push_byte(d + 32)
+                i += 2
+                continue
+            }
+            if d >= 160 && d <= 169 {
+                out.push_byte(207)
+                out.push_byte(d - 32)
+                i += 2
+                continue
+            }
+        }
+        out.push_byte(std.text.ascii_lower(c))
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// IEEE total order, as `f64::total_cmp`.
+priv fn total_cmp(a: f64, b: f64) -> Ordering { order_bits(a).cmp(order_bits(b)) }
+
+priv fn order_bits(v: f64) -> u64 {
+    let b = std.f64.to_bits(v)
+    if b >= 0x8000_0000_0000_0000 { ~b } else { b | 0x8000_0000_0000_0000 }
+}
+
+struct TermKey {
+    at: u64
+    degree: f64
+    is_poly_not: bool
+    negative: bool
+    powers: Vec<Power>
+    name: str
+}
+
+priv fn power_in(m: Vec<Power>, n: str) -> f64 {
+    for p in m {
+        if p.name == n { return p.exp }
+    }
+    0.0
+}
+
+/// Higher powers of the first name first.
+priv fn by_powers(ma: Vec<Power>, mb: Vec<Power>) -> Ordering {
+    let names: Vec<str> = []
+    for p in ma { names.push(p.name.clone()) }
+    for p in mb { names.push(p.name.clone()) }
+    names.sort()
+    for n in names {
+        let o = total_cmp(power_in(mb, n), power_in(ma, n))
+        if o is .Equal { continue }
+        return o
+    }
+    .Equal
+}
+
+priv fn term_cmp(a: TermKey, b: TermKey) -> Ordering {
+    let o = total_cmp(b.degree, a.degree)
+    if !(o is .Equal) { return o }
+    if a.is_poly_not != b.is_poly_not {
+        return if a.is_poly_not { Ordering.Greater } else { Ordering.Less }
+    }
+    if a.negative != b.negative {
+        return if a.negative { Ordering.Greater } else { Ordering.Less }
+    }
+    if !a.is_poly_not {
+        let o2 = by_powers(a.powers, b.powers)
+        if !(o2 is .Equal) { return o2 }
+    }
+    a.name.cmp(b.name)
+}
+
+/// The order terms are written in, as in textbooks: higher degree first; among equal degrees,
+/// polynomial terms before others, positive before negative, then higher powers of the first name.
+priv fn sort_terms(move ts: Vec<Sx>, mut w: Work) -> Vec<Sx> {
+    if ts.len() < 2 { return move ts }
+    let keys: Vec<TermKey> = []
+    for i in 0..ts.len() {
+        let (c, rest) = coef(ts[i])
+        let name = lower(key_of(rest, mut w))
+        let negative = num_f(c) < 0.0
+        let d = degree(ts[i])
+        match monomial(ts[i]) {
+            .Some(m) => keys.push(TermKey { at: i, degree: d, is_poly_not: false, negative, powers: m.clone(), name: move name }),
+            .None => keys.push(TermKey { at: i, degree: d, is_poly_not: true, negative, powers: [], name: move name }),
+        }
+    }
+    keys.sort_by { a, b => term_cmp(a, b) }
+    let out: Vec<Sx> = []
+    for k in keys { out.push(ts[k.at].clone()) }
+    out
+}
+
+struct Base { base: Sx, exps: Vec<Sx> }
+struct Ranked { at: u64, rank: u64, name: str }
+
+priv fn mul(move factors: Vec<Sx>, mut w: Work) -> Sx {
+    if !spend(mut w, factors.len()) { return zero() }
+    let flat: Vec<Sx> = []
+    for f in factors {
+        match f {
+            .Mul(fs) => for g in fs { flat.push(g.clone()) },
+            _ => flat.push(f.clone()),
+        }
+    }
+    if too_many(mut w, flat.len()) { return zero() }
+    let c = num_int(1)
+    let bases: Vec<Base> = []
+    let places: Map<str, u64> = Map.new()
+    for f in flat {
+        if f is .N(x) {
+            c = num_mul(c, x)
+            continue
+        }
+        let (b, e) = base_exp(f)
+        let k = key_of(b, mut w)
+        if places.lookup(k) is .Some(i) {
+            let at: u64 = i
+            bases[at].exps.push(move e)
+        } else {
+            places.insert(move k, bases.len())
+            let exps = one_of(move e)
+            bases.push(Base { base: move b, exps: move exps })
+        }
+    }
+    if num_is_zero(c) { return zero() }
+    let out: Vec<Sx> = []
+    for b in bases {
+        let e = add(b.exps.clone(), mut w)
+        let p = pow(b.base.clone(), move e, mut w)
+        match p {
+            .N(x) => { c = num_mul(c, x) },
+            .Mul(fs) => for g in fs {
+                match g {
+                    .N(x) => { c = num_mul(c, x) },
+                    _ => out.push(g.clone()),
+                }
+            },
+            _ => out.push(p.clone()),
+        }
+    }
+    // symbols first, then functions, units last (5*x*'m reads "5 x m")
+    let ranks: Vec<Ranked> = []
+    for i in 0..out.len() {
+        let (b, _) = base_exp(out[i])
+        let rank: u64 = match b {
+            .Unit(_) => 3,
+            .Fn(_, _) => 1,
+            .Add(_) => 2,
+            _ => 0,
+        }
+        ranks.push(Ranked { at: i, rank, name: key_of(b, mut w) })
+    }
+    ranks.sort_by { a, b => if a.rank == b.rank { a.name.cmp(b.name) } else { a.rank.cmp(b.rank) } }
+    let sorted: Vec<Sx> = []
+    if !num_is(c, 1) || out.len() == 0 { sorted.push(Sx.N(c)) }
+    for r in ranks { sorted.push(out[r.at].clone()) }
+    if sorted.len() == 1 { return sorted[0].clone() }
+    Sx.Mul(move sorted)
+}
+
+priv fn surd(r: i64, s: i64, q: i64) -> Sx {
+    if r == 1 { one() } else { Sx.Pow(int_s(r), rat_s(s, q)) }
+}
+
+priv fn pow(move base: Sx, move e: Sx, mut w: Work) -> Sx {
+    if !spend(mut w, 1) { return zero() }
+    if num_of(e) is .Some(k) {
+        if num_is_zero(k) { return one() }
+        if num_is(k, 1) { return move base }
+        if num_of(base) is .Some(b) {
+            if num_is_zero(b) && num_f(k) > 0.0 { return zero() }
+            if num_pow(b, k) is .Some(v) { return Sx.N(v) }
+            // roots pulled out where they can be: sqrt(12) = 2*sqrt(3), sqrt(1/2) = 1/sqrt(2)
+            if b is .Rat(bn, bd) && k is .Rat(p, q) && (p == 1 || p == -1) && q >= 2 && q <= 4 && bn > 0 {
+                let (an, rn) = perfect_part(bn, q.to_u64())
+                let (ad, rd) = perfect_part(bd, q.to_u64())
+                if an > 1 || ad > 1 || rd > 1 {
+                    let lead = num_pow(num_rat(an, ad), num_int(p)) ?? num_int(1)
+                    return mul3(Sx.N(lead), surd(rn, p, q), surd(rd, 0 - p, q), mut w)
+                }
+            }
+        }
+    }
+    if is_int_s(base, 1) { return one() }
+    let int_exp = e is .N(k2) && k2 is .Rat(_, 1)
+    if int_exp {
+        match base {
+            // (x^a)^b = x^(a*b) when b is a whole number
+            .Pow(b, a) => {
+                let product = mul2(a.clone(), e.clone(), mut w)
+                return pow(b.clone(), move product, mut w)
+            },
+            .Mul(fs) => {
+                let out: Vec<Sx> = []
+                for f in fs { out.push(pow(f.clone(), e.clone(), mut w)) }
+                return mul(move out, mut w)
+            },
+            _ => {},
+        }
+    }
+    Sx.Pow(move base, move e)
+}
+
+/// Is this expression negative as written (a leading minus)?
+priv fn negative(e: Sx) -> bool { num_f(coef_num(e)) < 0.0 }
+
+priv fn fn1(name: str, move a: Sx, mut w: Work) -> Sx { func(name, one_of(move a), mut w) }
+
+priv fn func(name: str, move args: Vec<Sx>, mut w: Work) -> Sx {
+    if !spend(mut w, 1 + args.len()) { return zero() }
+    if args.len() != 1 { return Sx.Fn(name.clone(), move args) }
+    let a = args[0].clone()
+    if exact_value(name, a, mut w) is .Some(v) { return v.clone() }
+    // exp(ln(x)) = x, ln(exp(x)) = x, ln(e^k) = k
+    match a {
+        .Pow(b, k) => {
+            if name == "ln" && b is .Sym(s) && s == "e" { return k.clone() }
+        },
+        .Fn(f, inner) => {
+            if inner.len() > 0 && ((name == "exp" && f == "ln") || (name == "ln" && f == "exp")) { return inner[0].clone() }
+        },
+        _ => {},
+    }
+    // |n| for a number
+    if name == "abs" && a is .N(v) {
+        return match v {
+            .Rat(p, q) => Sx.N(num_rat(iabs(p), q)),
+            .Float(x) => Sx.N(Num.Float(std.f64.abs(x))),
+        }
+    }
+    let is_zero_arg = is_int_s(a, 0)
+    let odd_zero = name == "sin" || name == "tan" || name == "asin" || name == "atan" || name == "sinh" || name == "tanh"
+    if odd_zero && is_zero_arg { return zero() }
+    if (name == "cos" || name == "cosh" || name == "exp") && is_zero_arg { return one() }
+    if name == "exp" && is_int_s(a, 1) { return sym("e") }
+    if name == "ln" && is_int_s(a, 1) { return zero() }
+    if name == "ln" && a is .Sym(s) && s == "e" { return one() }
+    // odd and even functions: sin(-x) = -sin(x), cos(-x) = cos(x)
+    if odd_zero && negative(a) {
+        let flipped = neg(move a, mut w)
+        let inner = fn1(name, move flipped, mut w)
+        return neg(move inner, mut w)
+    }
+    if (name == "cos" || name == "cosh") && negative(a) {
+        let flipped = neg(move a, mut w)
+        return fn1(name, move flipped, mut w)
+    }
+    Sx.Fn(name.clone(), move args)
+}
+
+priv fn pi_times(c: Num, mut w: Work) -> Sx { mul2(Sx.N(c), sym("π"), mut w) }
+
+priv fn half_root(r: i64, mut w: Work) -> Sx {
+    let root = pow(int_s(r), rat_s(1, 2), mut w)
+    mul2(rat_s(1, 2), move root, mut w)
+}
+
+/// sin of k*π/12, for 0 <= k < 24, where a table gives it.
+priv fn sin_twelfth(k: i64, mut w: Work) -> Option<Sx> {
+    let j = k
+    let sign: i64 = 1
+    if j >= 12 {
+        j -= 12
+        sign = -1
+    }
+    if j > 6 { j = 12 - j }
+    let v = if j == 0 {
+        zero()
+    } else if j == 2 {
+        rat_s(1, 2)
+    } else if j == 3 {
+        half_root(2, mut w)
+    } else if j == 4 {
+        half_root(3, mut w)
+    } else if j == 6 {
+        one()
+    } else {
+        return .None
+    }
+    .Some(mul2(int_s(sign), move v, mut w))
+}
+
+/// Values a table gives exactly: sin(π/6) = 1/2, cos(π) = -1, atan(1) = π/4.
+priv fn exact_value(name: str, a: Sx, mut w: Work) -> Option<Sx> {
+    if name == "asin" && is_int_s(a, 1) { return .Some(pi_times(num_rat(1, 2), mut w)) }
+    if name == "acos" && is_int_s(a, 1) { return .Some(zero()) }
+    if name == "acos" && is_int_s(a, 0) { return .Some(pi_times(num_rat(1, 2), mut w)) }
+    if name == "atan" && is_int_s(a, 1) { return .Some(pi_times(num_rat(1, 4), mut w)) }
+    if !(name == "sin" || name == "cos" || name == "tan") { return .None }
+    // a rational multiple of π, in twelfths of a turn
+    let (c, rest) = coef(a)
+    let is_pi = a is .Sym(s) && s == "π"
+    let rest_pi = rest is .Sym(r) && r == "π"
+    if !rest_pi && !is_pi { return .None }
+    let c2 = if is_pi { num_int(1) } else { c }
+    let .Rat(p, q) = c2 else { return .None }
+    if q == 0 || 12 % q != 0 { return .None }
+    let k = ((p % 24) * (12 / q)) % 24
+    if k < 0 { k += 24 }
+    if name == "sin" { return sin_twelfth(k, mut w) }
+    if name == "cos" { return sin_twelfth((k + 6) % 24, mut w) }
+    let .Some(s) = sin_twelfth(k, mut w) else { return .None }
+    let .Some(co) = sin_twelfth((k + 6) % 24, mut w) else { return .None }
+    if is_int_s(co, 0) { return .None }
+    .Some(div(move s, move co, mut w))
+}

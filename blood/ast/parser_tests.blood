@@ -1,0 +1,318 @@
+namespace quire.ast
+
+fn roundtrips(src: str) -> bool {
+    try {
+        let e = parse(src)?
+        print(e) == src && parse(print(e))? == e
+    } catch {
+        ParseError { .. } => false
+    }
+}
+
+fn parses(src: str) -> bool {
+    try { parse(src)?; true } catch { ParseError { .. } => false }
+}
+
+fn printed(src: str) -> str {
+    try { print(parse(src)?) } catch { ParseError { message, .. } => "error: $message" }
+}
+
+fn message_of(src: str) -> str {
+    try { parse(src)?; "" } catch { ParseError { message, .. } => message }
+}
+
+test "canonical text roundtrips" {
+    assert roundtrips("L.span := 5.1 'm")
+    assert roundtrips("A.área := L.span*b.flange")
+    assert roundtrips("M.beam.simple := 64 'kgf*'m")
+    assert roundtrips("A.área.footing := 12 'cm*12*'cm")
+    assert roundtrips("k := 1/150*'mm/'kgf")
+    assert roundtrips("F.braço.clamp := 2*900*'kgf")
+    assert roundtrips("C.allow := H.brace*L.brace^2/(4*k*D.brace^2)")
+    assert roundtrips("A.tank := π*(D.base.tank/2)^2")
+    assert roundtrips("F.cr := (0.658^(F.y/F.e))*F.y")
+    assert roundtrips("r.tube := sqrt((D^2 + d.tube^2))/4")
+    assert roundtrips("L.vão.max := max([L.vão.x, L.vão.y])")
+    assert roundtrips("check := if(C < L, \"OK\", \"FALHA\")")
+    assert roundtrips("a < c < b")
+    assert roundtrips("x - (y - z)")
+    assert roundtrips("-x^2")
+    assert roundtrips("2^-1")
+    assert roundtrips("a^b^c")
+    assert roundtrips("f(x, y) := x^2 + y")
+    assert roundtrips("g ≡ 9.80665 'm/'s^2")
+    assert roundtrips("v[i, j] := v[i - 1, j]*2")
+    assert roundtrips("n!")
+    assert roundtrips("a and not b or c")
+    assert roundtrips("for(j := 1, j ≤ cols(A), j := j + 1, p[j] := -q[m - j + 1])")
+    assert roundtrips("25.5 'm^2")
+    assert roundtrips("L := 2 m")
+    assert roundtrips("g := 9.81 m/s^2")
+    assert roundtrips("M := 64 kgf*m")
+    assert roundtrips("y := 2 sin(x)*3 'mm")
+    assert roundtrips("A := 2 x^2")
+    assert roundtrips("1..10")
+    assert roundtrips("ε := 10^(-5)")
+    assert roundtrips("s := \"a \\\"quoted\\\" word\"")
+    assert roundtrips("M := [1, 2; 3, 4]")
+    assert roundtrips("t := [0; 1; 2] s")
+    assert roundtrips("F := [1, 2] kN/m")
+    assert roundtrips("T := x '°C")
+    assert roundtrips("(-20) '°C")
+    assert roundtrips("-t '°F")
+    assert roundtrips("A := b 'm^2")
+    assert roundtrips("[\n  1, 2, 3;\n  4, 5, 6;\n  7, 8, 9\n]")
+    assert roundtrips("x ≡ ?")
+    assert roundtrips("[a, …; …, b]")
+    assert roundtrips("W := 2.5*10^-4 m^3")
+    assert roundtrips("10^2 m")
+    assert roundtrips("W := 2*10^(-4) m^3")
+    assert roundtrips("W := 2.5*10^-4 'm^3")
+    assert roundtrips("10^-0.5 m")
+    assert roundtrips("2^3^2 m")
+    assert roundtrips("x^2 m")
+    assert roundtrips("5 m^2")
+    assert roundtrips("e^(-t/(2 s))")
+    assert roundtrips("(10^2 m)^2")
+    assert roundtrips("1 m/10^2 s")
+    assert roundtrips("-10^2 'm")
+    assert roundtrips("F := G*#G")
+    assert roundtrips("2 #G")
+    assert roundtrips("E := #k.B*T")
+    assert roundtrips("#g^2")
+    assert roundtrips("x := 2*T")
+    assert roundtrips("v := (100 km)/h")
+    assert roundtrips("9.81 'g.e")
+    assert roundtrips("15 '%")
+    assert roundtrips("2 '‰")
+    assert roundtrips("3 'Δ°C")
+    assert roundtrips("1 'μ.0")
+    assert roundtrips("4 'lb.m*'ft")
+    assert roundtrips("5 'm % 3")
+    assert roundtrips("T := 20 °C")
+    assert roundtrips("σ′ := τ′.xy^2 + f″(x)")
+    assert roundtrips("s := \"\\u0001\\n\\t\\\\\"")
+}
+
+test "aliases normalize" {
+    assert printed("a <= b != c") == "a ≤ b ≠ c"
+    assert printed("g ::= 1") == "g ≡ 1"
+    assert printed("a·b×c") == "a*b*c"
+    assert printed("2 'm") == "2 'm"
+    assert printed("-5 'm") == "-5 'm"
+    assert printed("1 + 2*3^2") == "1 + 2*3^2"
+    assert printed("x := 1") == "x := 1"
+    assert printed("M ≔ 2÷3") == "M := 2/3"
+}
+
+/// `e` without the parentheses written to show its grouping.
+fn strip(e: Expr) -> Expr {
+    match e {
+        .Paren(x) => strip(x),
+        .Unary { op, x } => .Unary { op: op, x: strip(x) },
+        .Factorial(x) => .Factorial(strip(x)),
+        .Binary { op, a, b } => .Binary { op: op, a: strip(a), b: strip(b) },
+        .Range { from, to } => .Range { from: strip(from), to: strip(to) },
+        .Compare { first, rest } => {
+            let links: Vec<CmpLink> = []
+            for l in rest { links.push(CmpLink { op: l.op, x: strip(l.x) }) }
+            .Compare { first: strip(first), rest: links }
+        }
+        .Define { lhs, rhs, global } => .Define { lhs: strip(lhs), rhs: strip(rhs), global: global },
+        other => other.clone(),
+    }
+}
+
+test "operators keep their precedence" {
+    assert parse("a or b and not c < d..e + f*-g^h!")? == strip(parse("a or (b and (not (c < (d..(e + (f*(-(g^(h!)))))))))")?)
+    assert parse("not a and b")? == strip(parse("(not a) and b")?)
+    assert parse("-a^b*c")? == strip(parse("((-(a^b)))*c")?)
+    assert parse("a - b - c")? == strip(parse("(a - b) - c")?)
+    assert parse("a^b^c")? == strip(parse("a^(b^c)")?)
+    assert parse("a := b := c + 1")? == strip(parse("a := (b := (c + 1))")?)
+    assert parse("a..b < c..d ≤ e")? == strip(parse("(a..b) < (c..d) ≤ e")?)
+    assert parse("2^-3*4")? == strip(parse("(2^(-3))*4")?)
+}
+
+fn juxt(a: str, b: str) -> Expr fails { ParseError } {
+    .Binary { op: .Juxt, a: parse(a)?, b: parse(b)? }
+}
+
+test "a unit after a power multiplies the whole power" {
+    assert parse("10^-4 m^3")? == juxt("10^-4", "m^3")?
+    assert parse("10^2 m")? == juxt("10^2", "m")?
+    assert parse("10^(-4) m^3")? == juxt("10^(-4)", "m^3")?
+    assert parse("10^-4 'm^3")? == juxt("10^-4", "'m^3")?
+    assert parse("10^(-4) 'm^3")? == juxt("10^(-4)", "'m^3")?
+    assert parse("10^-0.5 m")? == juxt("10^-0.5", "m")?
+    assert parse("2^3^2 m")? == juxt("2^3^2", "m")?
+    assert parse("x^2 m")? == juxt("x^2", "m")?
+    assert parse("x^y 'm")? == juxt("x^y", "'m")?
+    let product: Expr = .Binary { op: .Mul, a: parse("2.5")?, b: parse("10^-4 m^3")? }
+    let d: Expr = .Define { lhs: parse("W")?, rhs: product, global: false }
+    assert parse("W := 2.5*10^-4 m^3")? == d
+}
+
+test "values in brackets in an exponent still take units" {
+    let e: Expr = .Binary { op: .Pow, a: parse("e")?, b: parse("(-t/(2 s))")? }
+    assert parse("e^(-t/(2 s))")? == e
+    let v: Expr = .Binary { op: .Pow, a: parse("2")?, b: parse("v[2 'm]")? }
+    assert parse("2^v[2 'm]")? == v
+}
+
+test "a unit power keeps its exponent" {
+    assert parse("5 m^2")? == juxt("5", "m^2")?
+    assert parse("5 'm^-2")? == juxt("5", "'m^-2")?
+    assert !parses("5 m^2 s")
+    assert !parses("x^y m")
+    assert !parses("x m")
+}
+
+test "misplaced operators are errors" {
+    assert !parses("a..b..c")
+    assert !parses("a < b..c..d")
+    assert !parses("a + not b")
+    assert !parses("(a..b..c)")
+    assert !parses("a := ")
+    assert !parses("not")
+    assert !parses("")
+    assert !parses("[]")
+}
+
+test "a unit in an exponent keeps its parentheses" {
+    let neg: Expr = .Unary { op: .Neg, x: parse("2 m")? }
+    assert print(.Binary { op: .Pow, a: .Num("10"), b: parse("2 m")? }) == "10^(2 m)"
+    assert print(.Binary { op: .Pow, a: .Num("10"), b: neg }) == "10^(-2 m)"
+    assert print(.Binary { op: .Pow, a: .Num("10"), b: parse("2")? }) == "10^2"
+    assert print(.Binary { op: .Pow, a: parse("5 'm")?, b: .Num("2") }) == "(5 'm)^2"
+}
+
+test "quantities and names" {
+    assert parse("σ′")? == .Ident("σ′")
+    assert parse("#k.B")? == .Const("k.B")
+    assert parse("x '°C")?.is_quantity()
+    assert parse("1 '%m")? == .Binary { op: .Juxt, a: .Num("1"), b: .Unit("%m") }
+    assert parse("20 °C")? == .Binary { op: .Juxt, a: .Num("20"), b: .Ident("°C") }
+    assert parse("20°C")? == .Binary { op: .Juxt, a: .Num("20"), b: .Ident("°C") }
+    assert parse("40 °F")? == .Binary { op: .Juxt, a: .Num("40"), b: .Ident("°F") }
+    assert parse("30°")? == .Binary { op: .Juxt, a: .Num("30"), b: .Ident("°") }
+    assert parse("(-20) '°C")? == .Binary { op: .Juxt, a: parse("(-20)")?, b: .Unit("°C") }
+}
+
+test "errors point at the problem" {
+    assert message_of("x = 2").contains(":=")
+    assert try { parse("x = 2")?; false } catch { ParseError { at, .. } => at == 2 }
+    assert message_of("(1 + 2").contains("')'")
+    assert message_of("[1, 2; 3]").contains("different lengths")
+    assert !parses("5 '")
+    assert message_of("2 # G").contains("constant name")
+    assert error_text("π = 2", "bad", 3) == "bad (at character 3)"
+}
+
+test "identifiers skip units, constants and strings" {
+    let .Some(ids) = identifiers("área*q + 2 'm + #G + \"x\"") else { assert false; return }
+    assert ids.len() == 2
+    assert ids[0].name == "área" && ids[0].from == 0 && ids[0].to == 5
+    assert ids[1].name == "q" && ids[1].from == 6 && ids[1].to == 7
+    assert identifiers("a = 1").is_none()
+}
+
+/// `open` `n` times, `1`, `close` `n` times.
+fn nested(open: str, close: str, n: u64) -> str {
+    let s: str = ""
+    for _ in 0..n { s.push(open) }
+    s.push("1")
+    for _ in 0..n { s.push(close) }
+    s
+}
+
+fn chained(x: str, sep: str, n: u64) -> str {
+    let s: str = x.clone()
+    for _ in 1..n {
+        s.push(sep)
+        s.push(x)
+    }
+    s
+}
+
+fn at_limit(src: str) -> bool fails { ParseError } {
+    let e = parse(src)?
+    e.depth() == MAX_DEPTH && print(e) == src
+}
+
+test "nesting up to the limit parses and prints" {
+    let n = MAX_DEPTH - 1
+    assert at_limit(nested("(", ")", n))?
+    assert at_limit(nested("abs(", ")", n))?
+    assert at_limit(nested("[", "]", n))?
+    assert at_limit(nested("-", "", n))?
+    assert at_limit(nested("not ", "", n))?
+    assert at_limit(chained("2", "^", n + 1))?
+    assert at_limit(chained("x", " + ", n + 1))?
+}
+
+fn too_deeply(src: str) -> bool { message_of(src).contains("too deeply nested") }
+
+test "nesting past the limit is an error" {
+    assert too_deeply(nested("(", ")", 3000))
+    assert too_deeply(nested("abs(", ")", MAX_DEPTH))
+    assert too_deeply(nested("[", "]", 100000))
+    assert too_deeply(nested("-", "", 30000))
+    assert too_deeply(nested("not ", "", 30000))
+    assert too_deeply(nested("", "!", 30000))
+    assert too_deeply(nested("", "[1]", 30000))
+    assert too_deeply(chained("2", "^", 30000))
+    assert too_deeply(chained("x", "+", 30000))
+    assert too_deeply(chained("x", "*", 30000))
+    assert too_deeply(chained("x", " and ", 30000))
+    assert too_deeply(chained("x", " := ", 30000))
+    assert parse_lenient(chained("(", "", MAX_DEPTH + 5)).is_none()
+}
+
+fn preview(src: str) -> str {
+    match parse_lenient(src) { .Some(e) => print(e), .None => "none" }
+}
+
+/// Each prefix previews, and where the strict parser accepts it the tree is the same.
+fn previews_all(line: str) -> bool {
+    let prefix: str = ""
+    for c in line.chars() {
+        std.text.push_scalar(mut prefix, c)
+        if prefix.trim().is_empty() { continue }
+        let .Some(shown) = parse_lenient(prefix) else { return false }
+        let same = try { parse(prefix)? == shown } catch { ParseError { .. } => true }
+        if !same { return false }
+    }
+    true
+}
+
+test "every prefix of a line being typed previews" {
+    assert previews_all("M(x) := q.d*x*(L - x)/2")
+    assert previews_all("[1, 2; 3, 4]")
+    assert previews_all("int(sin(x)/x, x, 0, π)")
+    assert previews_all("T '°C + #G")
+    assert previews_all("a ≤ b < c")
+    assert previews_all("s := \"OK\"")
+    assert previews_all("v[i, j]^2 + 3!")
+}
+
+test "what is missing is an empty slot" {
+    assert preview("M :=") == "M := ?"
+    assert preview("q*L^2/") == "q*L^2/?"
+    assert preview("x^") == "x^?"
+    assert preview("1..") == "1..?"
+    assert preview("-") == "-?"
+    assert preview("a <") == "a < ?"
+    assert preview("f(1,") == "f(1, ?)"
+    assert preview("q*(L - x") == "q*(L - x)"
+    assert preview("sqrt(") == "sqrt(?)"
+    assert preview("[1, 2; 3") == "[1, 2; 3, ?]"
+    assert preview("[") == "[?]"
+    assert preview("M :") == "M := ?"
+    assert preview("2*#") == "2*?"
+    assert preview("s := \"O") == "s := \"O\""
+    assert preview("A.") == "A"
+    assert preview("   ") == "none"
+    assert preview("a b c )") == "none"
+    assert preview("2 @ 3") == "none"
+}

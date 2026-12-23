@@ -1,4 +1,958 @@
+/// Built-ins whose arguments are evaluated first, and the helpers the other built-in files share.
 namespace quire.eval.builtins
 
-/// The built-ins of this file with their arguments already evaluated; `.None` when `name` is not one of them.
-pub fn call(_name: str, _args: Vec<quire.eval.Value>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } { .None }
+pub const MAX_ELEMENTS: u64 = 1_000_000
+
+/// A vector's numbers and their common units.
+pub struct Vector { v: Vec<f64>, dim: quire.units.Dim }
+
+pub fn bad(message: str) -> quire.eval.EvalError { quire.eval.EvalError { message: message.clone() } }
+
+/// A number as Rust's `{}` writes it: shortest digits, never an exponent, no `.0`.
+pub fn num_text(x: f64) -> str {
+    if std.f64.is_nan(x) { return "NaN" }
+    if std.f64.is_infinite(x) { return if x > 0.0 { "inf" } else { "-inf" } }
+    let d = Decimal.of(x)
+    let sign = if std.f64.to_bits(x) >> 63 == 1 { "-" } else { "" }
+    let places = if d.digits.len().to_i64() > d.point { d.digits.len().to_i64() - d.point } else { 0 }
+    "$sign${d.fixed(places.to_u64())}"
+}
+
+/// A positive finite number as its shortest decimal digits; `point` of them precede the point.
+struct Decimal { digits: Vec<u8>, point: i64 }
+
+fn Decimal.of(x: f64) -> Decimal {
+    let text = "${std.f64.abs(x)}"
+    let digits: Vec<u8> = []
+    let point: i64 = 0
+    let seen_point = false
+    let exp: i64 = 0
+    let exp_sign: i64 = 1
+    let in_exp = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == 'e' {
+            in_exp = true
+        } else if c == '-' {
+            exp_sign = -1
+        } else if c == '.' {
+            seen_point = true
+        } else if c >= '0' && c <= '9' {
+            if in_exp {
+                exp = exp * 10 + (c - '0').to_i64()
+            } else {
+                if !seen_point { point += 1 }
+                // leading zeros are not significant
+                if digits.is_empty() && c == '0' { point -= 1 } else { digits.push(c - '0') }
+            }
+        }
+    }
+    while digits.len() > 0 && digits[digits.len() - 1] == 0 { let _ = try digits.pop() }
+    if digits.is_empty() { return Decimal { digits: [0], point: 1 } }
+    Decimal { digits, point: point + exp_sign * exp }
+}
+
+/// Rounded to `places` decimals (negative: to tens, hundreds…), halves away from zero.
+fn Decimal.round_at(d: Decimal, places: i64) -> Decimal {
+    let keep = d.point + places
+    if keep >= d.digits.len().to_i64() { return Decimal { digits: d.digits.clone(), point: d.point } }
+    if keep < 0 { return Decimal { digits: [0], point: 1 } }
+    let k = keep.to_u64()
+    let up = d.digits[k] >= 5
+    let digits: Vec<u8> = []
+    for i in 0..k { digits.push(d.digits[i]) }
+    let point = d.point
+    if up {
+        let carry = true
+        let i = digits.len()
+        while i > 0 && carry {
+            i -= 1
+            if digits[i] == 9 {
+                digits[i] = 0
+            } else {
+                digits[i] = digits[i] + 1
+                carry = false
+            }
+        }
+        if carry {
+            let longer: Vec<u8> = [1]
+            for x in digits { longer.push(x) }
+            digits = move longer
+            point += 1
+        }
+    }
+    let zero = true
+    for x in digits { if x != 0 { zero = false } }
+    if zero { return Decimal { digits: [0], point: 1 } }
+    Decimal { digits, point }
+}
+
+/// Fixed notation with exactly `places` decimals.
+fn Decimal.fixed(d: Decimal, places: u64) -> str {
+    let s = std.bytes.Bytes.new()
+    if d.point <= 0 {
+        s.push_byte('0')
+    } else {
+        for i in 0..d.point.to_u64() { s.push_byte('0' + d.digit(i.to_i64())) }
+    }
+    if places > 0 {
+        s.push_byte('.')
+        for k in 0..places { s.push_byte('0' + d.digit(d.point + k.to_i64())) }
+    }
+    s.to_str() ?? ""
+}
+
+fn Decimal.digit(d: Decimal, i: i64) -> u8 {
+    if i < 0 || i >= d.digits.len().to_i64() { return 0 }
+    d.digits[i.to_u64()]
+}
+
+/// `x` rounded to `places` decimals, halves away from zero, judged on the number as written:
+/// `round_decimal(1.005, 2)` is 1.01.
+pub fn round_decimal(x: f64, places: i64) -> f64 {
+    if x == 0.0 || !std.f64.is_finite(x) { return x }
+    let d = Decimal.of(x).round_at(places)
+    let digits = std.bytes.Bytes.new()
+    digits.push_str("0.")
+    for c in d.digits { digits.push_byte('0' + c) }
+    digits.push_str("e")
+    digits.push_i64(d.point)
+    let text = digits.to_str() ?? ""
+    let inf = std.f64.INFINITY
+    let r = std.num.parse_f64(text) ?? inf
+    if x < 0.0 { -r } else { r }
+}
+
+/// A dimension in words for messages: "a length (m)", "a quantity in kg*m".
+pub fn describe_dim(dim: quire.units.Dim) -> str {
+    if dim.is_none() { return "a plain number" }
+    let unit = si_text(dim).replace("'", "")
+    let name = if dim == quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0]) { "a length" }
+    else if dim == quire.units.Dim.ints([2, 0, 0, 0, 0, 0, 0]) { "an area" }
+    else if dim == quire.units.Dim.ints([3, 0, 0, 0, 0, 0, 0]) { "a volume" }
+    else if dim == quire.units.Dim.ints([4, 0, 0, 0, 0, 0, 0]) { "a second moment of area" }
+    else if dim == quire.units.Dim.ints([0, 1, 0, 0, 0, 0, 0]) { "a mass" }
+    else if dim == quire.units.Dim.ints([0, 0, 1, 0, 0, 0, 0]) { "a time" }
+    else if dim == quire.units.Dim.ints([0, 0, -1, 0, 0, 0, 0]) { "a frequency" }
+    else if dim == quire.units.Dim.ints([1, 0, -1, 0, 0, 0, 0]) { "a speed" }
+    else if dim == quire.units.Dim.ints([1, 0, -2, 0, 0, 0, 0]) { "an acceleration" }
+    else if dim == quire.units.Dim.ints([1, 1, -2, 0, 0, 0, 0]) { "a force" }
+    else if dim == quire.units.Dim.ints([0, 1, -2, 0, 0, 0, 0]) { "a force per length" }
+    else if dim == quire.units.Dim.ints([-1, 1, -2, 0, 0, 0, 0]) { "a pressure or stress" }
+    else if dim == quire.units.Dim.ints([-2, 1, -2, 0, 0, 0, 0]) { "a unit weight" }
+    else if dim == quire.units.Dim.ints([2, 1, -2, 0, 0, 0, 0]) { "an energy or moment" }
+    else if dim == quire.units.Dim.ints([2, 1, -3, 0, 0, 0, 0]) { "a power" }
+    else if dim == quire.units.Dim.ints([-3, 1, 0, 0, 0, 0, 0]) { "a density" }
+    else if dim == quire.units.Dim.ints([0, 0, 0, 1, 0, 0, 0]) { "an electric current" }
+    else if dim == quire.units.Dim.ints([0, 0, 0, 0, 1, 0, 0]) { "a temperature" }
+    else { "" }
+    if name == "" { return "a quantity in $unit" }
+    "$name ($unit)"
+}
+
+/// The SI unit of a dimension: a named one, else for mechanics N/m, N*m, Pa*m…, else base units.
+fn si_text(dim: quire.units.Dim) -> str {
+    let named = quire.units.named_si()
+    for n in named {
+        if n.dim == dim { return named_name(n.name, n.len) }
+    }
+    let parts = dim.parts()
+    let has_mass = false
+    let has_time = false
+    for p in parts {
+        if p.name == "kg" { has_mass = true }
+        if p.name == "s" { has_time = true }
+    }
+    if has_mass && has_time {
+        let metre = quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0])
+        for n in named {
+            let ks: [i32; 6] = [1, -1, 2, -2, 3, -3]
+            for i in 0..6u64 {
+                if metre.pow(quire.units.Rational.int(ks[i])) is .Some(m) && n.dim.checked_mul(m) == .Some(dim) {
+                    let pair: Vec<quire.units.Part> = []
+                    pair.push(quire.units.Part { name: named_name(n.name, n.len), exp: quire.units.Rational.int(1) })
+                    pair.push(quire.units.Part { name: "m", exp: quire.units.Rational.int(ks[i]) })
+                    return quire.units.format_product(pair, false)
+                }
+            }
+        }
+    }
+    quire.units.format_product(parts, false)
+}
+
+fn named_name(name: [u8; 4], len: u64) -> str {
+    let s = std.bytes.Bytes.new()
+    for i in 0..len { s.push_byte(name[i]) }
+    s.to_str() ?? ""
+}
+
+/// "a number", "a string", "a matrix" or "a formula".
+pub fn kind(v: quire.eval.Value) -> str {
+    match v {
+        .Num(_) => "a number",
+        .Str(_) => "a string",
+        .Matrix(_) => "a matrix",
+        .Sym(_) => "a formula",
+    }
+}
+
+pub fn as_num(v: quire.eval.Value, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
+    match v {
+        .Num(q) => q,
+        _ => fail bad("$what must be a number, not ${kind(v)}"),
+    }
+}
+
+/// Dimensionless number.
+pub fn as_scalar(v: quire.eval.Value, what: str) -> f64 fails { quire.eval.EvalError } {
+    let q = as_num(v, what)?
+    if !q.dim.is_none() { fail bad("$what must be a plain number, but it is ${describe_dim(q.dim)}") }
+    q.v
+}
+
+/// Dimensionless whole number (indices, counts, loop bounds).
+pub fn as_int(v: quire.eval.Value, what: str) -> i64 fails { quire.eval.EvalError } {
+    let x = as_scalar(v, what)?
+    if std.f64.trunc(x) != x || std.f64.abs(x) > 1.0e15f64 { fail bad("$what must be a whole number, got ${num_text(x)}") }
+    std.f64.to_i64(x)
+}
+
+pub fn is_plain_zero(q: quire.eval.Quantity) -> bool { q.v == 0.0 && q.dim.is_none() }
+
+pub fn same_dim(a: quire.units.Dim, b: quire.units.Dim, verb: str) fails { quire.eval.EvalError } {
+    if a != b { fail bad("cannot $verb ${describe_dim(a)} and ${describe_dim(b)}") }
+}
+
+/// The dimension a list of numbers has in common; a plain zero fits the others.
+pub fn common_dim(items: Vec<quire.eval.Quantity>, verb: str) -> quire.units.Dim fails { quire.eval.EvalError } {
+    let dim: Option<quire.units.Dim> = .None
+    for q in items {
+        if is_plain_zero(q) { continue }
+        if dim is .Some(d) { same_dim(d, q.dim, verb)? } else { dim = .Some(q.dim) }
+    }
+    dim ?? quire.units.Dim {}
+}
+
+pub fn arity(name: str, args: Vec<quire.eval.Value>, ok: (u64) -> bool, expected: str) fails { quire.eval.EvalError } {
+    if !ok(args.len()) { fail bad("$name takes $expected, but got ${args.len()}") }
+}
+
+/// The `i`-th argument. Callers check the argument count first.
+pub fn arg(args: Vec<quire.eval.Value>, i: u64) -> quire.eval.Value fails { quire.eval.EvalError } {
+    if i >= args.len() { fail bad("internal error: a builtin argument is missing") }
+    args[i].clone()
+}
+
+/// Every value of every argument, matrices flattened.
+pub fn flatten(args: Vec<quire.eval.Value>) -> Vec<quire.eval.Value> {
+    let out: Vec<quire.eval.Value> = []
+    for a in args {
+        match a {
+            .Matrix(m) => for x in m.data { out.push(x.clone()) },
+            _ => out.push(a.clone()),
+        }
+    }
+    out
+}
+
+fn exponents_too_large() -> quire.eval.EvalError { bad("the powers of the units in this result are too large to keep exactly") }
+
+/// Dimension of `x^n`, as of derivatives and integrals.
+pub fn dim_pow(d: quire.units.Dim, n: i32) -> quire.units.Dim fails { quire.eval.EvalError } {
+    dim_pow_r(d, quire.units.Rational.int(n))?
+}
+
+/// Dimension of `x^r`: `('m^2)^(1/2)` is m.
+pub fn dim_pow_r(d: quire.units.Dim, r: quire.units.Rational) -> quire.units.Dim fails { quire.eval.EvalError } {
+    let .Some(out) = d.pow(r) else { fail exponents_too_large() }
+    out
+}
+
+pub fn dim_mul(a: quire.units.Dim, b: quire.units.Dim) -> quire.units.Dim fails { quire.eval.EvalError } {
+    let .Some(out) = a.checked_mul(b) else { fail exponents_too_large() }
+    out
+}
+
+pub fn dim_div(a: quire.units.Dim, b: quire.units.Dim) -> quire.units.Dim fails { quire.eval.EvalError } {
+    let .Some(out) = a.checked_div(b) else { fail exponents_too_large() }
+    out
+}
+
+fn all_finite(v: Vec<f64>) -> bool {
+    for x in v { if !std.f64.is_finite(x) { return false } }
+    true
+}
+
+/// `v` when it is a number; an overflow (∞ from finite inputs) is an error.
+pub fn finite_result(name: str, v: f64, inputs: Vec<f64>) -> f64 fails { quire.eval.EvalError } {
+    if std.f64.is_infinite(v) && all_finite(inputs) { fail bad("$name is too large: results go up to about 1.8e308") }
+    v
+}
+
+/// √(Σx²) without squares that overflow or vanish.
+pub fn euclid(name: str, v: Vec<f64>) -> f64 fails { quire.eval.EvalError } {
+    let big: f64 = 0.0
+    let nan = false
+    for x in v {
+        if std.f64.is_nan(x) { nan = true } else if std.f64.abs(x) > big { big = std.f64.abs(x) }
+    }
+    if big == 0.0 || !std.f64.is_finite(big) { return if nan { std.f64.NAN } else { big } }
+    let sum: f64 = 0.0
+    for x in v { sum += (x / big) * (x / big) }
+    let inputs: Vec<f64> = []
+    inputs.push(big)
+    finite_result(name, big * std.f64.sqrt(sum), inputs)?
+}
+
+/// A sort key that orders doubles as `total_cmp` does.
+fn total_key(x: f64) -> u64 {
+    let b = std.f64.to_bits(x)
+    if b >> 63 == 1 { b ^ std.u64.MAX } else { b | (1u64 << 63) }
+}
+
+pub fn sort_numbers(mut v: Vec<f64>) {
+    v.sort_by { a, b =>
+        let (ka, kb) = (total_key(a), total_key(b))
+        if ka < kb { Ordering.Less } else if ka > kb { Ordering.Greater } else { Ordering.Equal }
+    }
+}
+
+fn matrix_arg(name: str, v: quire.eval.Value) -> quire.eval.Matrix fails { quire.eval.EvalError } {
+    match v {
+        .Matrix(m) => m.clone(),
+        _ => fail bad("$name needs a matrix, not ${kind(v)}"),
+    }
+}
+
+/// The numbers of a vector (row or column), all with the same units.
+pub fn vector(name: str, v: quire.eval.Value) -> Vector fails { quire.eval.EvalError } {
+    let m = matrix_arg(name, v)?
+    if m.rows != 1 && m.cols != 1 { fail bad("$name needs a vector, not a ${m.rows}×${m.cols} matrix") }
+    let what = "an element of the $name vector"
+    let q: Vec<quire.eval.Quantity> = []
+    for x in m.data { q.push(as_num(x, what)?) }
+    let dim = common_dim(q, "$name a vector that mixes")?
+    let out: Vec<f64> = []
+    for x in q { out.push(x.v) }
+    Vector { v: out, dim }
+}
+
+pub fn column(values: Vec<f64>, dim: quire.units.Dim) -> quire.eval.Value {
+    let data: Vec<quire.eval.Value> = []
+    for v in values { data.push(quire.eval.Value.quantity(v, dim)) }
+    quire.eval.Value.Matrix(quire.eval.Matrix.column(move data))
+}
+
+fn matrix(rows: u64, cols: u64, move data: Vec<quire.eval.Value>) -> quire.eval.Value {
+    quire.eval.Value.Matrix(quire.eval.Matrix { rows, cols, data })
+}
+
+/// How many quarter turns `x` radians is, when it is one.
+fn quarter_turns(x: f64) -> Option<i64> {
+    let k = std.f64.round(x / std.f64.HALF_PI)
+    if k == 0.0 || std.f64.abs(k) > 1.0e9f64 || std.f64.is_nan(k) { return .None }
+    if std.f64.abs(x - k * std.f64.HALF_PI) <= 4.0 * std.f64.EPSILON * std.f64.abs(x) { .Some(std.f64.to_i64(k)) } else { .None }
+}
+
+fn quadrant(k: i64) -> i64 { ((k % 4) + 4) % 4 }
+
+fn quadrant_sin(q: i64) -> f64 { if q == 1 { 1.0 } else if q == 3 { -1.0 } else { 0.0 } }
+
+/// `sin(x)`, exactly 0 or ±1 at the multiples of 90°.
+pub fn sin_exact(x: f64) -> f64 {
+    if quarter_turns(x) is .Some(k) { return quadrant_sin(quadrant(k)) }
+    std.f64.sin(x)
+}
+
+fn asinh(x: f64) -> f64 {
+    let ax = std.f64.abs(x)
+    let ix = 1.0 / ax
+    std.f64.copysign(std.f64.log1p(ax + (ax / (std.f64.hypot(1.0, ix) + ix))), x)
+}
+
+fn acosh(x: f64) -> f64 {
+    if x < 1.0 { return std.f64.NAN }
+    std.f64.ln(x + std.f64.sqrt(x - 1.0) * std.f64.sqrt(x + 1.0))
+}
+
+fn atanh(x: f64) -> f64 { 0.5 * std.f64.log1p((2.0 * x) / (1.0 - x)) }
+
+/// The one-argument functions of a plain number. `.None` for other names.
+fn apply_real(name: str, x: f64) -> Option<f64> {
+    let v: f64 = match name {
+        "exp" => std.f64.exp(x),
+        "ln" => std.f64.ln(x),
+        "log10" | "lg" => std.f64.log10(x),
+        "asin" => std.f64.asin(x),
+        "acos" => std.f64.acos(x),
+        "atan" => std.f64.atan(x),
+        "acot" => std.f64.atan(1.0 / x),
+        "asec" => std.f64.acos(1.0 / x),
+        "acsc" => std.f64.asin(1.0 / x),
+        "sinh" => std.f64.sinh(x),
+        "cosh" => std.f64.cosh(x),
+        "tanh" => std.f64.tanh(x),
+        "coth" => 1.0 / std.f64.tanh(x),
+        "sech" => 1.0 / std.f64.cosh(x),
+        "csch" => 1.0 / std.f64.sinh(x),
+        "asinh" => asinh(x),
+        "acosh" => acosh(x),
+        "atanh" => atanh(x),
+        "acoth" => atanh(1.0 / x),
+        "floor" => std.f64.floor(x),
+        "ceil" => std.f64.ceil(x),
+        "trunc" => std.f64.trunc(x),
+        "sin" => std.f64.sin(x),
+        "cos" => std.f64.cos(x),
+        "tan" => std.f64.tan(x),
+        "cot" => 1.0 / std.f64.tan(x),
+        "sec" => 1.0 / std.f64.cos(x),
+        "csc" => 1.0 / std.f64.sin(x),
+        _ => return .None,
+    }
+    .Some(v)
+}
+
+fn one_scalar(name: str, args: Vec<quire.eval.Value>) -> f64 fails { quire.eval.EvalError } {
+    arity(name, args, { n => n == 1 }, "1 argument")?
+    as_scalar(arg(args, 0)?, "the argument of $name")?
+}
+
+fn real(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let x = one_scalar(name, args)?
+    let v = apply_real(name, x) ?? std.f64.NAN
+    if std.f64.is_nan(v) && !std.f64.is_nan(x) { fail bad("$name(${num_text(x)}) has no real result") }
+    // ∞ in, ∞ out is fine (exp(∞)); from a finite x it is overflow or a pole
+    if std.f64.is_infinite(v) && std.f64.is_finite(x) {
+        if name == "exp" || name == "sinh" || name == "cosh" {
+            fail bad("$name(${num_text(x)}) is too large: results go up to about 1.8e308")
+        }
+        fail bad("$name(${num_text(x)}) is infinite")
+    }
+    quire.eval.Value.num(v)
+}
+
+/// `sin`, `cos`, `tan` and their reciprocals, exact at multiples of 90°.
+fn trig(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let x = one_scalar(name, args)?
+    let .Some(k) = quarter_turns(x) else { return real(name, args)? }
+    let q = quadrant(k)
+    let sin = quadrant_sin(q)
+    let cos = quadrant_sin(quadrant(k + 1))
+    let degrees = k * 90
+    let num: f64 = 0.0
+    let den: f64 = 1.0
+    match name {
+        "sin" => { num = sin },
+        "cos" => { num = cos },
+        "tan" => {
+            num = sin
+            den = cos
+        },
+        "cot" => {
+            num = cos
+            den = sin
+        },
+        "sec" => {
+            num = 1.0
+            den = cos
+        },
+        _ => {
+            num = 1.0
+            den = sin
+        },
+    }
+    if den == 0.0 { fail bad("$name is infinite at $degrees°") }
+    quire.eval.Value.num(num / den)
+}
+
+fn extremum(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let items = flatten(args)
+    if items.is_empty() { fail bad("$name needs at least one value") }
+    let nums: Vec<quire.eval.Quantity> = []
+    let what = "an argument of $name"
+    for v in items { nums.push(as_num(v, what)?) }
+    // a plain 0 takes the dimension of the other values: max(0, -F) for a force F
+    let dim = quire.units.Dim {}
+    for q in nums {
+        if !is_plain_zero(q) {
+            dim = q.dim
+            break
+        }
+    }
+    for q in mut nums { if is_plain_zero(q) { q = quire.eval.Quantity { v: 0.0, dim } } }
+    let best = nums[0]
+    let verb = "take $name of"
+    for i in 1..nums.len() {
+        let q = nums[i]
+        same_dim(best.dim, q.dim, verb)?
+        if (name == "max" && q.v > best.v) || (name == "min" && q.v < best.v) { best = q }
+    }
+    quire.eval.Value.Num(best)
+}
+
+fn element(m: quire.eval.Matrix, idx: Vec<i64>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let r: i64 = 0
+    let c: i64 = 1
+    if idx.len() == 1 && m.cols == 1 {
+        r = idx[0]
+    } else if idx.len() == 1 && m.rows == 1 {
+        r = 1
+        c = idx[0]
+    } else if idx.len() == 1 {
+        fail bad("a ${m.rows}×${m.cols} matrix needs two indices")
+    } else if idx.len() == 2 {
+        r = idx[0]
+        c = idx[1]
+    } else {
+        fail bad("too many indices")
+    }
+    if r < 1 || c < 1 || r.to_u64() > m.rows || c.to_u64() > m.cols {
+        fail bad("index ($r, $c) is outside the ${m.rows}×${m.cols} matrix (indices start at 1)")
+    }
+    m.data[(r.to_u64() - 1) * m.cols + c.to_u64() - 1].clone()
+}
+
+/// 1-based element access, `base[idx]`.
+pub fn index(base: quire.eval.Value, idx: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let m = matrix_arg("indexing", base)?
+    let ix: Vec<i64> = []
+    for v in idx { ix.push(as_int(v, "an index")?) }
+    element(m, ix)?
+}
+
+/// `a..b` steps by ±1; with units the caller passes the step.
+pub fn range(a: quire.eval.Quantity, b: quire.eval.Quantity, step: Option<quire.eval.Quantity>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    same_dim(a.dim, b.dim, "make a range from")?
+    if step.is_none() && !a.dim.is_none() {
+        fail bad("a range of ${describe_dim(a.dim)} needs a step: write the unit on its ends (0 'mm..10 'mm steps by 1 mm) or give the step with range(start, end, step)")
+    }
+    let s = step ?? quire.eval.Quantity { v: if b.v >= a.v { 1.0 } else { -1.0 }, dim: a.dim }
+    same_dim(a.dim, s.dim, "use a step for")?
+    if s.v == 0.0 || (b.v - a.v) * s.v < 0.0 { fail bad("the range step never reaches the end value") }
+    let count = std.f64.floor((b.v - a.v) / s.v + 1.0e-9f64) + 1.0
+    if !std.f64.is_finite(count) || count > MAX_ELEMENTS.to_f64() {
+        fail bad("the range has too many elements (${num_text(count)}; at most $MAX_ELEMENTS)")
+    }
+    let data: Vec<quire.eval.Value> = []
+    for k in 0..std.f64.to_u64(count) { data.push(quire.eval.Value.quantity(a.v + k.to_f64() * s.v, a.dim)) }
+    quire.eval.Value.Matrix(quire.eval.Matrix.column(move data))
+}
+
+fn too_large_result(name: str) -> quire.eval.EvalError { bad("$name: the result is too large (at most $MAX_ELEMENTS elements)") }
+
+fn concat_blocks(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let total: u64 = 0
+    for v in args {
+        match v {
+            .Matrix(m) => { total += m.data.len() },
+            _ => { total += 1 },
+        }
+        if total > MAX_ELEMENTS { fail too_large_result(name) }
+    }
+    if args.is_empty() { fail bad("$name needs at least one argument") }
+    let blocks: Vec<quire.eval.Matrix> = []
+    for v in args {
+        match v {
+            .Matrix(m) => blocks.push(m.clone()),
+            _ => {
+                let one: Vec<quire.eval.Value> = []
+                one.push(v.clone())
+                blocks.push(quire.eval.Matrix { rows: 1, cols: 1, data: one })
+            },
+        }
+    }
+    let rows: u64 = 0
+    let cols: u64 = 0
+    let data: Vec<quire.eval.Value> = []
+    if name == "stack" {
+        cols = blocks[0].cols
+        for b in blocks {
+            if b.cols != cols { fail bad("$name: all blocks need the same number of columns") }
+            rows += b.rows
+            for x in b.data { data.push(x.clone()) }
+        }
+    } else {
+        rows = blocks[0].rows
+        for b in blocks {
+            if b.rows != rows { fail bad("$name: all blocks need the same number of rows") }
+            cols += b.cols
+        }
+        for r in 0..rows {
+            for b in blocks {
+                for c in 0..b.cols { data.push(b.data[r * b.cols + c].clone()) }
+            }
+        }
+    }
+    matrix(rows, cols, move data)
+}
+
+fn sqrt(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("sqrt", args, { n => n == 1 }, "1 argument")?
+    let x = as_num(arg(args, 0)?, "the argument of sqrt")?
+    if x.v < 0.0 { fail bad("sqrt of a negative number (complex numbers are not supported yet)") }
+    quire.eval.ops.arith(.Pow, .Num(x), quire.eval.Value.num(0.5))?
+}
+
+fn root(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("root", args, { n => n == 2 }, "2 arguments: root(x, n)")?
+    let x = as_num(arg(args, 0)?, "the radicand")?
+    let n = as_int(arg(args, 1)?, "the root degree")?
+    if n == 0 { fail bad("the root degree cannot be zero") }
+    let power = quire.eval.Value.num(1.0 / n.to_f64())
+    if x.v < 0.0 && n % 2 != 0 {
+        let pos = quire.eval.ops.arith(.Pow, quire.eval.Value.quantity(-x.v, x.dim), power)?
+        let q = as_num(pos, "the radicand")?
+        return quire.eval.Value.quantity(-q.v, q.dim)
+    }
+    quire.eval.ops.arith(.Pow, .Num(x), power)?
+}
+
+fn abs(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("abs", args, { n => n == 1 }, "1 argument")?
+    let v = arg(args, 0)?
+    match v {
+        .Num(q) => quire.eval.Value.quantity(std.f64.abs(q.v), q.dim),
+        .Matrix(m) => {
+            if m.rows != 1 && m.cols != 1 { return det(m)? }
+            let q: Vec<quire.eval.Quantity> = []
+            for x in m.data { q.push(as_num(x, "a vector element")?) }
+            let dim = common_dim(q, "mix")?
+            let nums: Vec<f64> = []
+            for x in q { nums.push(x.v) }
+            quire.eval.Value.quantity(euclid("abs", nums)?, dim)
+        },
+        .Str(_) => fail bad("abs needs a number"),
+        .Sym(_) => fail bad("abs needs a number, not a formula"),
+    }
+}
+
+/// The determinant belongs to the arithmetic (`ops`); not ported there yet.
+fn det(_m: quire.eval.Matrix) -> quire.eval.Value fails { quire.eval.EvalError } {
+    fail bad("det is not ported yet")
+}
+
+fn inverse(m: quire.eval.Matrix) -> quire.eval.Value fails { quire.eval.EvalError } {
+    if m.rows != m.cols { fail bad("the matrix must be square, but is ${m.rows}×${m.cols}") }
+    quire.eval.ops.arith(.Pow, .Matrix(m.clone()), quire.eval.Value.num(-1.0))?
+}
+
+fn log(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("log", args, { n => n == 1 || n == 2 }, "1 or 2 arguments: log(x) or log(x, base)")?
+    let x = as_scalar(arg(args, 0)?, "the argument of log")?
+    let base: f64 = 10.0
+    if args.len() == 2 { base = as_scalar(arg(args, 1)?, "the base of log")? }
+    if x <= 0.0 || base <= 0.0 || base == 1.0 { fail bad("log is only defined for positive x and a positive base ≠ 1") }
+    quire.eval.Value.num(std.f64.ln(x) / std.f64.ln(base))
+}
+
+fn atan2(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("atan2", args, { n => n == 2 }, "2 arguments: atan2(y, x)")?
+    let y = as_num(arg(args, 0)?, "y")?
+    let x = as_num(arg(args, 1)?, "x")?
+    same_dim(y.dim, x.dim, "take atan2 of")?
+    quire.eval.Value.num(std.f64.atan2(y.v, x.v))
+}
+
+fn round(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("round", args, { n => n == 1 || n == 2 }, "1 or 2 arguments")?
+    let q = as_num(arg(args, 0)?, "the argument of round")?
+    let digits: i64 = 0
+    if args.len() == 2 { digits = as_int(arg(args, 1)?, "the number of decimals")? }
+    if digits < -308 || digits > 308 { fail bad("round: the number of decimals must be between -308 and 308, not $digits") }
+    let rounded = round_decimal(q.v, digits)
+    if std.f64.is_infinite(rounded) && std.f64.is_finite(q.v) {
+        fail bad("round: rounding ${num_text(q.v)} to $digits decimals is too large")
+    }
+    quire.eval.Value.quantity(rounded, q.dim)
+}
+
+fn sign(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("sign", args, { n => n == 1 }, "1 argument")?
+    let q = as_num(arg(args, 0)?, "the argument of sign")?
+    quire.eval.Value.num(if q.v > 0.0 { 1.0 } else if q.v < 0.0 { -1.0 } else { 0.0 })
+}
+
+fn sum_all(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let items = flatten(args)
+    let acc = quire.eval.Value.num(0.0)
+    for k in 0..items.len() {
+        if k == 0 { acc = items[0].clone() } else { acc = quire.eval.ops.arith(.Add, acc, items[k])? }
+    }
+    acc
+}
+
+/// The mean of numbers with one dimension without ever summing them all.
+fn running_mean(items: Vec<quire.eval.Value>) -> Option<quire.eval.Value> {
+    let dim: Option<quire.units.Dim> = .None
+    let mean: f64 = 0.0
+    for k in 0..items.len() {
+        let .Num(q) = items[k] else { return .None }
+        if !std.f64.is_finite(q.v) { return .None }
+        if dim is .Some(d) { if d != q.dim { return .None } } else { dim = .Some(q.dim) }
+        let w = (k + 1).to_f64()
+        mean = mean / w * (w - 1.0) + q.v / w
+    }
+    let .Some(d) = dim else { return .None }
+    if !std.f64.is_finite(mean) { return .None }
+    .Some(quire.eval.Value.quantity(mean, d))
+}
+
+fn mean(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let items = flatten(args)
+    let n = items.len()
+    if n == 0 { fail bad("mean needs at least one value") }
+    // a sum that overflows though the mean fits: average as a running mean instead
+    let plain: f64 = 0.0
+    for v in items { if v is .Num(q) { plain += q.v } }
+    if !std.f64.is_finite(plain) && running_mean(items) is .Some(m) { return m.clone() }
+    let total = sum_all(args)?
+    quire.eval.ops.arith(.Div, total, quire.eval.Value.num(n.to_f64()))?
+}
+
+fn sort(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("sort", args, { n => n == 1 }, "1 argument")?
+    let x = vector("sort", arg(args, 0)?)?
+    let v = x.v.clone()
+    sort_numbers(mut v)
+    column(v, x.dim)
+}
+
+fn norm(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("norm", args, { n => n == 1 }, "1 argument")?
+    let x = vector("norm", arg(args, 0)?)?
+    quire.eval.Value.quantity(euclid("norm", x.v)?, x.dim)
+}
+
+struct Two { a: Vector, b: Vector }
+
+fn two_vectors(name: str, args: Vec<quire.eval.Value>) -> Two fails { quire.eval.EvalError } {
+    arity(name, args, { n => n == 2 }, "2 arguments")?
+    let a = vector(name, arg(args, 0)?)?
+    let b = vector(name, arg(args, 1)?)?
+    if a.v.len() != b.v.len() { fail bad("$name needs two vectors of the same length, not ${a.v.len()} and ${b.v.len()}") }
+    Two { a, b }
+}
+
+fn dot(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let t = two_vectors("dot", args)?
+    let sum: f64 = 0.0
+    let given: Vec<f64> = []
+    for i in 0..t.a.v.len() {
+        sum += t.a.v[i] * t.b.v[i]
+        given.push(t.a.v[i])
+        given.push(t.b.v[i])
+    }
+    quire.eval.Value.quantity(finite_result("dot", sum, given)?, dim_mul(t.a.dim, t.b.dim)?)
+}
+
+fn cross(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let t = two_vectors("cross", args)?
+    if t.a.v.len() != 3 { fail bad("cross needs two vectors of 3 elements") }
+    let c: Vec<f64> = []
+    c.push(t.a.v[1] * t.b.v[2] - t.a.v[2] * t.b.v[1])
+    c.push(t.a.v[2] * t.b.v[0] - t.a.v[0] * t.b.v[2])
+    c.push(t.a.v[0] * t.b.v[1] - t.a.v[1] * t.b.v[0])
+    column(c, dim_mul(t.a.dim, t.b.dim)?)
+}
+
+/// `lsolve(A, b)`: the x that makes A·x = b.
+fn lsolve(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("lsolve", args, { n => n == 2 }, "2 arguments")?
+    let a = matrix_arg("lsolve", arg(args, 0)?)?
+    if a.rows != a.cols { fail bad("lsolve needs a square matrix, not ${a.rows}×${a.cols}") }
+    let b = arg(args, 1)?
+    let rows: u64 = 1
+    if b is .Matrix(m) { rows = m.rows }
+    if rows != a.rows { fail bad("lsolve: b needs ${a.rows} rows to match the matrix, not $rows") }
+    let inv = inverse(a) catch {
+        quire.eval.EvalError { message } => {
+            if message == "the matrix is singular" { fail bad("lsolve: the matrix is singular") }
+            fail bad(message)
+        },
+    }
+    quire.eval.ops.arith(.Mul, inv, b)?
+}
+
+/// `linterp(xs, ys, x)`: straight lines between table points, extended past the ends.
+fn linterp(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("linterp", args, { n => n == 3 }, "3 arguments")?
+    let xs = vector("linterp", arg(args, 0)?)?
+    let ys = vector("linterp", arg(args, 1)?)?
+    let n = xs.v.len()
+    if n != ys.v.len() || n < 2 { fail bad("linterp needs two vectors of the same length, with at least 2 points") }
+    for i in 1..n { if xs.v[i] <= xs.v[i - 1] { fail bad("linterp needs the x values in increasing order") } }
+    let x = as_num(arg(args, 2)?, "the point to interpolate at")?
+    same_dim(xs.dim, x.dim, "interpolate between")?
+    let i: u64 = 0
+    while i < n && xs.v[i] <= x.v { i += 1 }
+    if i < 1 { i = 1 }
+    if i > n - 1 { i = n - 1 }
+    let t = (x.v - xs.v[i - 1]) / (xs.v[i] - xs.v[i - 1])
+    quire.eval.Value.quantity(ys.v[i - 1] + t * (ys.v[i] - ys.v[i - 1]), ys.dim)
+}
+
+fn one_matrix(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Matrix fails { quire.eval.EvalError } {
+    arity(name, args, { n => n == 1 }, "1 argument")?
+    matrix_arg(name, arg(args, 0)?)?
+}
+
+fn size(name: str, args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity(name, args, { n => n == 1 }, "1 argument")?
+    let r: u64 = 1
+    let c: u64 = 1
+    if arg(args, 0)? is .Matrix(m) {
+        r = m.rows
+        c = m.cols
+    }
+    let v = if name == "rows" { r } else if name == "cols" { c } else { r * c }
+    quire.eval.Value.num(v.to_f64())
+}
+
+fn el(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("el", args, { n => n == 2 || n == 3 }, "2 or 3 arguments")?
+    let idx: Vec<quire.eval.Value> = []
+    for i in 1..args.len() { idx.push(args[i].clone()) }
+    index(arg(args, 0)?, idx)?
+}
+
+fn transpose(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let m = one_matrix("transpose", args)?
+    let data: Vec<quire.eval.Value> = []
+    for c in 0..m.cols {
+        for r in 0..m.rows { data.push(m.data[r * m.cols + c].clone()) }
+    }
+    matrix(m.cols, m.rows, move data)
+}
+
+fn identity(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("identity", args, { n => n == 1 }, "1 argument")?
+    let n = as_int(arg(args, 0)?, "the size")?
+    if n < 1 || n > 1000 { fail bad("identity size must be between 1 and 1000") }
+    let k = n.to_u64()
+    let data: Vec<quire.eval.Value> = []
+    for i in 0..k * k { data.push(quire.eval.Value.num(if i / k == i % k { 1.0 } else { 0.0 })) }
+    matrix(k, k, move data)
+}
+
+/// The first `n` arguments as a matrix of `r`×`c`.
+fn cells(args: Vec<quire.eval.Value>, r: u64, c: u64) -> quire.eval.Value {
+    let data: Vec<quire.eval.Value> = []
+    for i in 0..r * c { data.push(args[i].clone()) }
+    matrix(r, c, move data)
+}
+
+/// SMath's `mat(a11, a12, …, rows, cols)`.
+fn mat(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    if args.len() < 3 { fail bad("mat takes the elements followed by rows and cols") }
+    let count = args.len() - 2
+    let r = as_int(arg(args, count)?, "rows")?
+    let c = as_int(arg(args, count + 1)?, "cols")?
+    if r <= 0 || c <= 0 { fail bad("mat: rows and cols must be positive") }
+    let (ru, cu) = (r.to_u64(), c.to_u64())
+    if ru > count || cu > count || ru * cu != count {
+        fail bad("mat: $r×$c needs ${num_text(r.to_f64() * c.to_f64())} elements, got $count")
+    }
+    cells(args, ru, cu)
+}
+
+/// SMath's `sys`: like `mat`, ignoring cells past rows × cols.
+fn sys(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    if args.len() < 3 { fail bad("sys takes the elements followed by rows and cols") }
+    let count = args.len() - 2
+    let r = as_int(arg(args, count)?, "the rows of sys")?
+    let c = as_int(arg(args, count + 1)?, "the columns of sys")?
+    if r <= 0 || c <= 0 { fail bad("sys needs at least one row and one column") }
+    let (ru, cu) = (r.to_u64(), c.to_u64())
+    if ru > count || cu > count || ru * cu > count {
+        fail bad("sys: $r×$c needs ${num_text(r.to_f64() * c.to_f64())} elements, but it has $count")
+    }
+    cells(args, ru, cu)
+}
+
+fn range_fn(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    arity("range", args, { n => n == 2 || n == 3 }, "2 or 3 arguments: range(start, end[, step])")?
+    let a = as_num(arg(args, 0)?, "the start")?
+    let b = as_num(arg(args, 1)?, "the end")?
+    let step: Option<quire.eval.Quantity> = .None
+    if args.len() == 3 { step = .Some(as_num(arg(args, 2)?, "the step")?) }
+    range(a, b, step)?
+}
+
+fn num2str(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let x = one_scalar("num2str", args)?
+    quire.eval.Value.Str(quire.eval.format_number(x, 4, quire.eval.DisplaySettings {}))
+}
+
+fn concat(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let s: str = ""
+    for a in args {
+        match a {
+            .Str(t) => s.push(t),
+            _ => fail bad("concat joins strings, not ${kind(a)}"),
+        }
+    }
+    quire.eval.Value.Str(s)
+}
+
+/// The built-ins that live in the other files; `.None` when no file knows `name`.
+fn elsewhere(name: str, args: Vec<quire.eval.Value>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } {
+    let a = quire.eval.linalg.call(name, args)?
+    if a.is_some() { return a }
+    let b = quire.eval.stats.call(name, args)?
+    if b.is_some() { return b }
+    let c = quire.eval.special.call(name, args)?
+    if c.is_some() { return c }
+    quire.eval.extras.call(name, args)?
+}
+
+/// `.None` when `name` is not a built-in.
+pub fn call(name: str, args: Vec<quire.eval.Value>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } {
+    let v: quire.eval.Value = match name {
+        "sqrt" => sqrt(args)?,
+        "root" => root(args)?,
+        "abs" => abs(args)?,
+        "log" => log(args)?,
+        "sin" | "cos" | "tan" | "cot" | "sec" | "csc" => trig(name, args)?,
+        "exp" | "ln" | "log10" | "lg" | "asin" | "acos" | "atan" | "acot" | "asec" | "acsc" => real(name, args)?,
+        "sinh" | "cosh" | "tanh" | "coth" | "sech" | "csch" => real(name, args)?,
+        "asinh" | "acosh" | "atanh" | "acoth" | "floor" | "ceil" | "trunc" => real(name, args)?,
+        "atan2" => atan2(args)?,
+        "round" => round(args)?,
+        "sign" => sign(args)?,
+        "mod" => {
+            arity("mod", args, { n => n == 2 }, "2 arguments")?
+            quire.eval.ops.arith(.Mod, arg(args, 0)?, arg(args, 1)?)?
+        },
+        "max" | "min" => extremum(name, args)?,
+        "sum" => {
+            if args.len() != 1 { return elsewhere(name, args)? }
+            sum_all(args)?
+        },
+        "mean" => mean(args)?,
+        "sort" => sort(args)?,
+        "norm" => norm(args)?,
+        "dot" => dot(args)?,
+        "cross" => cross(args)?,
+        "lsolve" => lsolve(args)?,
+        "linterp" => linterp(args)?,
+        "rows" | "cols" | "length" => size(name, args)?,
+        "el" => el(args)?,
+        "transpose" => transpose(args)?,
+        "det" => det(one_matrix(name, args)?)?,
+        "inverse" => inverse(one_matrix(name, args)?)?,
+        "identity" => identity(args)?,
+        "stack" | "augment" => concat_blocks(name, args)?,
+        "mat" => mat(args)?,
+        "range" => range_fn(args)?,
+        "num2str" => num2str(args)?,
+        "concat" => concat(args)?,
+        "eval" => {
+            arity(name, args, { n => n == 1 }, "1 argument")?
+            arg(args, 0)?
+        },
+        "sys" => sys(args)?,
+        _ => return elsewhere(name, args)?,
+    }
+    .Some(move v)
+}

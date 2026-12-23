@@ -1,0 +1,140 @@
+/// Lenient reading (docs/02-file-format.md §7): a file a newer Quire wrote, or one edited by
+/// hand, must open and lose nothing when saved. The JSON is kept whole; this finds the warnings
+/// and builds the typed regions.
+namespace quire.doc.lenient
+
+/// The kind of a placeholder region, and of the wrapper the editor holds for one.
+pub const UNREADABLE: str = "unreadable"
+
+priv fn not_understood(place: str, key: str) -> str {
+    "$place: \"$key\" isn't understood by this version of Quire; it is kept as it is"
+}
+
+priv enum Kind { Text, Flag, Whole, Table, Items }
+
+priv fn understood(v: std.json.Value, kind: Kind) -> bool {
+    match kind {
+        .Text => v.is_str(),
+        .Flag => v.is_bool(),
+        .Whole => whole(v),
+        .Table => v.is_object(),
+        .Items => v.is_array(),
+    }
+}
+
+/// A whole number; one written with a point (`2.0`) reads too.
+priv fn whole(v: std.json.Value) -> bool {
+    if v.as_i64().is_some() { return true }
+    match v.as_f64() {
+        .Some(f) => f == f.floor() && f.abs() < 9.0e15,
+        .None => false,
+    }
+}
+
+/// Warns when `key` is there but can't be read; `null` counts as absent.
+priv fn check(obj: std.json.Value, place: str, key: str, kind: Kind, mut w: Vec<str>) {
+    if obj.get_view(key) is .Some(v) && !v.is_null() && !understood(v, kind) {
+        w.push(not_understood(place, key))
+    }
+}
+
+pub fn document(move v: std.json.Value) -> quire.doc.Document fails { quire.doc.DocError } {
+    if !v.is_object() { fail quire.doc.DocError { message: "not a Quire document: it isn't a JSON object" } }
+    let w: Vec<str> = []
+    check(v, "document", "format", .Text, mut w)
+    if !(v.get_view("format") is .Some(f) && f.is_str()) {
+        fail quire.doc.DocError { message: "not a Quire document: it has no \"format\"" }
+    }
+    check(v, "document", "settings", .Table, mut w)
+    if v.get_view("settings") is .Some(s) && s.is_object() {
+        check(s, "settings", "display", .Table, mut w)
+        if s.get_view("display") is .Some(d) && d.is_object() {
+            let place = "settings, display"
+            check(d, place, "decimals", .Whole, mut w)
+            check(d, place, "exponentialThreshold", .Whole, mut w)
+            check(d, place, "trailingZeros", .Flag, mut w)
+            check(d, place, "resultUnits", .Text, mut w)
+            check(d, place, "notation", .Text, mut w)
+            check(d, place, "sigFigs", .Whole, mut w)
+        }
+    }
+    check(v, "document", "units", .Table, mut w)
+    if v.get_view("units") is .Some(u) {
+        match u {
+            .Object { keys, values } => {
+                for i in 0..keys.len() {
+                    if !values.get(i).is_str() {
+                        w.push("unit ${keys.get(i)}: its definition isn't understood by this version of Quire; it is kept as it is")
+                    }
+                }
+            },
+            .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => (),
+        }
+    }
+    check(v, "document", "regions", .Items, mut w)
+    let regions: Vec<quire.doc.Region> = []
+    let json = if v.get_view("regions") is .Some(list) && list.is_array() {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(r) { regions.push(read_region(r, mut w)) }
+        }
+        quire.doc.jsonx.without(v, "regions")
+    } else {
+        v.clone()
+    }
+    quire.doc.Document { json, regions, warnings: w }
+}
+
+priv fn point(v: std.json.Value) -> Option<(f64, f64)> {
+    let .Some(a) = v.at_view(0) else { return .None }
+    let .Some(b) = v.at_view(1) else { return .None }
+    let .Some(x) = a.as_f64() else { return .None }
+    let .Some(y) = b.as_f64() else { return .None }
+    .Some((x, y))
+}
+
+/// Whether a region has the fields every region needs.
+priv fn readable(v: std.json.Value) -> bool {
+    if !(v.get_view("id") is .Some(i) && i.is_str()) { return false }
+    if !(v.get_view("kind") is .Some(k) && k.is_str()) { return false }
+    if !(v.get_view("at") is .Some(a) && point(a).is_some()) { return false }
+    if v.get_view("regions") is .Some(r) && !r.is_null() && !r.is_array() { return false }
+    true
+}
+
+priv fn text_of(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(s) {
+        if s.as_str() is .Some(t) { return t }
+    }
+    ""
+}
+
+priv fn read_region(v: std.json.Value, mut w: Vec<str>) -> quire.doc.Region {
+    let held = text_of(v, "kind") == UNREADABLE && v.get_view("original").is_some()
+    if held || !readable(v) {
+        let id = text_of(v, "id")
+        let named = if id.is_empty() { "A region" } else { "Region $id" }
+        w.push("$named isn't understood by this version of Quire; it is kept as it is")
+        let (x, y): (f64, f64) = if v.get_view("at") is .Some(a) { point(a) ?? (0.0, 0.0) } else { (0.0, 0.0) }
+        return quire.doc.Region { id, kind: UNREADABLE, x, y, json: v.clone() }
+    }
+    let id = text_of(v, "id")
+    let kind = text_of(v, "kind")
+    let place = "region $id"
+    let (x, y): (f64, f64) = if v.get_view("at") is .Some(a) { point(a) ?? (0.0, 0.0) } else { (0.0, 0.0) }
+    check(v, place, "expr", .Text, mut w)
+    check(v, place, "show", .Text, mut w)
+    check(v, place, "display", .Table, mut w)
+    if v.get_view("display") is .Some(d) && d.is_object() {
+        let p = "region $id, display"
+        check(d, p, "unit", .Text, mut w)
+        check(d, p, "decimals", .Whole, mut w)
+    }
+    check(v, place, "disabled", .Flag, mut w)
+    let regions: Vec<quire.doc.Region> = []
+    if v.get_view("regions") is .Some(list) && list.is_array() {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(r) { regions.push(read_region(r, mut w)) }
+        }
+    }
+    quire.doc.Region { id, kind, x, y, json: v.clone(), regions }
+}

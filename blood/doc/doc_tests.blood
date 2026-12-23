@@ -1,0 +1,98 @@
+namespace quire.doc
+
+priv fn parse(text: str) -> Document fails { DocError } { Document.from_json(text)? }
+
+test "areas flatten into reading order" {
+    let d = parse(r#"{ "format": "quire/1", "custom": 1, "regions": [
+        { "id": "aaaaaa", "kind": "math", "at": [0, 10], "expr": "a := 1" },
+        { "id": "bbbbbb", "kind": "area", "at": [0, 20], "regions": [
+            { "id": "cccccc", "kind": "math", "at": [5, 0], "expr": "b := a" } ] },
+        { "id": "dddddd", "kind": "math", "at": [0, 15], "expr": "c := 2", "future": true }
+    ] }"#)?
+    let ids: Vec<str> = []
+    for p in d.flatten() {
+        if d.at(p.path) is .Some(r) { ids.push("${r.id} ${p.x.to_i64()} ${p.y.to_i64()}") }
+    }
+    assert ids.len() == 4
+    assert ids[0] == "aaaaaa 0 10" && ids[1] == "dddddd 0 15" && ids[2] == "bbbbbb 0 20" && ids[3] == "cccccc 5 20"
+    assert d.warnings.is_empty()
+    assert d.to_json().contains("\"future\": true") && d.to_json().contains("\"custom\": 1")
+}
+
+test "a moved region and an edited child are saved" {
+    let d = parse(r#"{"format": "quire/1", "regions": [{"id": "bbbbbb", "kind": "area", "at": [0, 20], "regions": [{"id": "cccccc", "kind": "math", "at": [5, 0]}]}]}"#)?
+    d.regions[0].y = 40.0
+    d.regions[0].regions[0].x = 7.5
+    let out = d.to_json()
+    assert out.contains("\"at\": [0, 40]")
+    assert out.contains("\"at\": [7.5, 0]")
+}
+
+test "lenient reading warns and keeps" {
+    let d = parse(r#"{"format": "quire/1", "settings": {"display": {"decimals": "two", "sigFigs": 2.5}}, "units": {"tf": "1000 'kgf", "odd": 3}, "regions": [{"id": "aaaaaa", "kind": "math", "at": [0, 0], "expr": ["x"], "disabled": "no"}]}"#)?
+    assert d.warnings.len() == 5
+    assert d.regions[0].text("expr").is_none()
+}
+
+test "a region that can't be read is a placeholder kept whole" {
+    let d = parse(r#"{"format": "quire/1", "regions": [{"id": "bbbbbb", "kind": "math", "at": {"x": 0}, "expr": "a := 1"}, "a region", {"id": "cccccc", "kind": "math", "at": [0, 9]}]}"#)?
+    assert d.regions.len() == 3
+    assert d.regions[0].kind == "unreadable" && d.regions[1].kind == "unreadable" && d.regions[1].id == ""
+    assert d.warnings.len() == 2
+    assert d.to_json().contains("\"a region\"")
+}
+
+priv fn message(text: str) -> str {
+    try { let _ = parse(text)?; "" } catch { e => e.message }
+}
+
+test "refusals say why" {
+    assert message("{\"regions\": []}") == "not a Quire document: it has no \"format\""
+    assert message("[1]") == "not a Quire document: it isn't a JSON object"
+    assert message("{\"format\": \"quire/2\"}") == "unsupported format \"quire/2\" (this build reads quire/1)"
+}
+
+test "small values stay inline and regions expand" {
+    let d = parse(r#"{"regions": [{"kind": "math", "expr": "x := 1", "id": "abcdef", "at": [9, 18]}], "format": "quire/1"}"#)?
+    assert d.to_json() == "{\n  \"format\": \"quire/1\",\n  \"regions\": [\n    {\n      \"id\": \"abcdef\",\n      \"kind\": \"math\",\n      \"at\": [9, 18],\n      \"expr\": \"x := 1\"\n    }\n  ]\n}\n"
+}
+
+test "numbers are written as serde_json writes them" {
+    assert quire.doc.canonical.number_text("12") == "12"
+    assert quire.doc.canonical.number_text("2.0") == "2.0"
+    assert quire.doc.canonical.number_text("1e3") == "1000.0"
+    assert quire.doc.canonical.number_text("1.50") == "1.5"
+    assert quire.doc.canonical.number_text("-0.00001") == "-0.00001"
+    assert quire.doc.canonical.number_text("0.000001") == "1e-6"
+    assert quire.doc.canonical.number_text("1e16") == "1e+16"
+    assert quire.doc.canonical.number_text("0.0001") == "0.0001"
+    assert quire.doc.canonical.number_text("1e22") == "1e+22"
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => "(cannot read)" }
+}
+
+test "saving keeps the other files, in a folder and in a .quirez" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-doc")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let src = "$dir/a.quire"
+        std.sys.Fs.make_dir_all("$src/assets")?
+        std.sys.write_text("$src/document.json", "{\"format\": \"quire/1\", \"regions\": []}")?
+        std.sys.write_text("$src/assets/x.png", "PNG")?
+        std.sys.write_text("$src/reference.json", "{\"results\": {\"a\": \"2\"}}")?
+        let b = load(src)?
+        assert b.has_reference && b.reference.len() == 1
+        save(b, "$dir/b.quire")?
+        assert read("$dir/b.quire/assets/x.png") == "PNG"
+        assert read("$dir/b.quire/reference.json") == "{\"results\": {\"a\": \"2\"}}"
+        save(b, "$dir/c.quirez")?
+        let z = load("$dir/c.quirez")?
+        assert z.has_reference && z.reference.len() == 1
+        assert z.document.to_json() == b.document.to_json()
+        save(z, "$dir/d.quire")?
+        assert read("$dir/d.quire/assets/x.png") == "PNG"
+    }
+}
