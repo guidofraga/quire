@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use quire_ast::{parse, print};
-use quire_cli::{Verdict, compare, evaluate, load};
+use quire_cli::{Verdict, compare, evaluate, load, output};
 use quire_eval::{DisplaySettings, DisplaySpec, MathInput, Worksheet};
 use quire_smath::Imported;
 use serde_json::json;
@@ -13,17 +13,19 @@ const USAGE: &str = "\
 quire — headless Quire worksheet engine
 
 usage:
-  quire eval <doc.quire>          evaluate a worksheet and print a calculation listing
+  quire eval <doc.quire> [--json] evaluate a worksheet and print a calculation listing
+                                  (exit 1 when something in it has an error)
   quire eval <doc.quire> [--cases <cases.csv>] [--set <name>=<value>]... [--show <names>]...
              [--out <results.csv>]
                                   run the worksheet once per row of cases.csv (a header row of
                                   variable names, then their values: 6 m, 12 kN/m) and write a CSV
                                   of the inputs, the variables shown (--show \"M, sigma in MPa\"),
                                   and each design check; exit 1 when a check fails
-  quire check <doc.quire>         compare results with the bundle's reference.json, or else its
+  quire check <doc.quire> [--json]
+                                  compare results with the bundle's reference.json, or else its
                                   results.json (exit 1 on mismatch)
   quire fmt --check <path>...     verify every expression round-trips through the parser
-  quire calc <expr> [--in <unit>] [--decimals <n>]
+  quire calc <expr> [--in <unit>] [--decimals <n>] [--json]
                                   evaluate one expression, e.g. quire calc \"2 'm + 30 'cm\" --in mm
   quire import <file.sm> [out.quire]
                                   convert an SMath Studio worksheet into a .quire bundle
@@ -31,6 +33,8 @@ usage:
                                   write the report as an editable Word document (plots are
                                   drawn by the app: here they are framed placeholders)
   quire serve [--port <n>]        editor backend on localhost for UI development (default port 7878)
+
+--json prints one JSON object for scripts to read (docs/09-command-line.md)
 ";
 
 fn main() -> ExitCode {
@@ -52,13 +56,19 @@ fn main() -> ExitCode {
 
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let command = args.first().map(String::as_str);
     let rest = args.get(1..).unwrap_or_default();
-    let result = match (args.first().map(String::as_str), rest) {
-        (Some("eval"), [file]) => cmd_eval(file),
+    // where it is an option, --json may stand anywhere after the command
+    let json = matches!(command, Some("eval" | "check" | "calc")) && rest.iter().any(|a| a == "--json");
+    let rest: &[String] =
+        if json { &rest.iter().filter(|a| *a != "--json").cloned().collect::<Vec<_>>() } else { rest };
+    let result = match (command, rest) {
+        (Some("eval"), [file]) => cmd_eval(file, json),
+        (Some("eval"), [_, ..]) if json => Err("--json doesn't go with --cases, --set or --show".into()),
         (Some("eval"), [file, opts @ ..]) => cmd_cases(file, opts),
-        (Some("check"), [file]) => cmd_check(file),
+        (Some("check"), [file]) => cmd_check(file, json),
         (Some("fmt"), [flag, paths @ ..]) if flag == "--check" && !paths.is_empty() => cmd_fmt_check(paths),
-        (Some("calc"), [_, ..]) => cmd_calc(rest),
+        (Some("calc"), [_, ..]) => cmd_calc(rest, json),
         (Some("import"), [_] | [_, _]) => cmd_import(rest),
         (Some("export"), [input, output]) => cmd_export(input, output),
         (Some("serve"), _) => cmd_serve(rest),
@@ -75,7 +85,11 @@ fn run() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
-            eprintln!("error: {e}");
+            if json {
+                println!("{:#}", output::failure(&e.to_string()));
+            } else {
+                eprintln!("error: {e}");
+            }
             ExitCode::from(2)
         }
     }
@@ -102,9 +116,14 @@ fn pad(s: &str, w: usize) -> String {
     format!("{s}{}", " ".repeat(w.saturating_sub(width(s))))
 }
 
-fn cmd_eval(path: &str) -> CmdResult {
+fn cmd_eval(path: &str, json: bool) -> CmdResult {
     let bundle = load(path)?;
     let ev = evaluate(&bundle.document);
+    let clean = output::is_clean(&ev);
+    if json {
+        println!("{:#}", output::evaluation(&bundle.document, &ev));
+        return Ok(clean);
+    }
     for (name, msg) in &ev.unit_errors {
         println!("✗ unit {name}: {msg}");
     }
@@ -126,13 +145,14 @@ fn cmd_eval(path: &str) -> CmdResult {
     let w = exprs.iter().map(|e| width(e)).max().unwrap_or(0);
     let mut errors = 0;
     for (expr, o) in exprs.iter().zip(&ev.outcomes) {
-        match (&o.error, &o.shown) {
-            (Some(err), _) => {
+        let wrong = output::errors(o);
+        match &o.shown {
+            _ if !wrong.is_empty() => {
                 errors += 1;
-                println!("✗ {}  ⟶ {err}", pad(expr, w));
+                println!("✗ {}  ⟶ {}", pad(expr, w), wrong.join("; "));
             }
-            (None, Some(shown)) => println!("  {}  = {shown}", pad(expr, w)),
-            (None, None) => println!("  {expr}"),
+            Some(shown) => println!("  {}  = {shown}", pad(expr, w)),
+            None => println!("  {expr}"),
         }
     }
     println!(
@@ -142,7 +162,7 @@ fn cmd_eval(path: &str) -> CmdResult {
         errors,
         ev.elapsed_ms
     );
-    Ok(true)
+    Ok(clean)
 }
 
 /// `quire eval doc --cases cases.csv`: one run per case (#244).
@@ -242,7 +262,7 @@ fn cmd_cases(path: &str, opts: &[String]) -> CmdResult {
     Ok(report.failing == 0 && report.with_errors == 0)
 }
 
-fn cmd_check(path: &str) -> CmdResult {
+fn cmd_check(path: &str, json: bool) -> CmdResult {
     let bundle = load(path)?;
     let Some(results) = bundle.expected() else {
         return Err(format!(
@@ -254,6 +274,10 @@ fn cmd_check(path: &str) -> CmdResult {
     let ev = evaluate(&bundle.document);
     let rows = compare(results, &ev);
     let producer = results.producer.as_deref().unwrap_or("reference");
+    if json {
+        println!("{:#}", output::comparison(producer, &rows));
+        return Ok(!rows.iter().any(|r| matches!(r.verdict, Verdict::Mismatch(_) | Verdict::Failed(_))));
+    }
     let exprs: Vec<String> = rows.iter().map(|r| clip(&r.expr, 48)).collect();
     let we = exprs.iter().map(|e| width(e)).max().unwrap_or(0);
     let wr = rows.iter().map(|r| width(&r.reference)).max().unwrap_or(0).max(9);
@@ -345,7 +369,7 @@ fn cmd_fmt_check(paths: &[String]) -> CmdResult {
     Ok(failures.is_empty())
 }
 
-fn cmd_calc(args: &[String]) -> CmdResult {
+fn cmd_calc(args: &[String], json: bool) -> CmdResult {
     let mut expr = None;
     let mut display = DisplaySpec::default();
     let mut it = args.iter();
@@ -369,7 +393,11 @@ fn cmd_calc(args: &[String]) -> CmdResult {
         solve: None,
         choice: None,
     };
-    let out = Worksheet::new(DisplaySettings::default()).run(&[input]).remove(0);
+    let out = Worksheet::new(DisplaySettings::default()).run(std::slice::from_ref(&input)).remove(0);
+    if json {
+        println!("{:#}", output::calculation(&input, &out));
+        return Ok(out.error.is_none());
+    }
     match (out.error, out.shown) {
         (Some(e), _) => {
             eprintln!("✗ {e}");

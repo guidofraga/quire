@@ -118,7 +118,7 @@ fn marked_units(doc: &Document) -> bool {
 
 /// `"settings": {"units": {"quietNames": ["W"]}}`: names whose "read as a unit" note the
 /// reader dismissed in this document.
-fn quiet_names(doc: &Document) -> Vec<String> {
+pub fn quiet_names(doc: &Document) -> Vec<String> {
     doc.settings
         .extra
         .get("units")

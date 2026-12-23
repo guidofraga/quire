@@ -1,0 +1,197 @@
+//! `--json`: results for scripts to read. The shape is a contract, named by `format`: fields may
+//! be added to it, and one that is removed or changes meaning makes it `quire-output/2`
+//! (docs/09-command-line.md).
+
+use quire_ast::parse;
+use quire_doc::Document;
+use quire_eval::{Fix, MathInput, Outcome, Quantity, Value};
+use quire_service::Evaluated;
+use serde_json::{Map, Value as Json, json};
+
+use crate::{Comparison, Verdict};
+
+pub const FORMAT: &str = "quire-output/1";
+
+fn envelope(ok: bool) -> Map<String, Json> {
+    let mut m = Map::new();
+    m.insert("format".into(), FORMAT.into());
+    m.insert("quire".into(), env!("CARGO_PKG_VERSION").into());
+    m.insert("ok".into(), ok.into());
+    m
+}
+
+/// A command that could not run at all (a file that can't be read, a wrong option).
+pub fn failure(message: &str) -> Json {
+    let mut m = envelope(false);
+    m.insert("error".into(), message.into());
+    Json::Object(m)
+}
+
+/// SI base units, as in `kg*m/s^2`; empty for a plain number.
+fn si_unit(q: &Quantity) -> String {
+    quire_units::format_product(&q.dim.parts(), false)
+}
+
+/// The unrounded value: `{"si": 54000, "unit": "kg*m^2/s^2"}`, a text, or a matrix as rows of
+/// those. A formula in names without a value has none (its `result` says it).
+fn value(v: &Value) -> Option<Json> {
+    match v {
+        Value::Num(q) => Some(json!({ "si": q.v, "unit": si_unit(q) })),
+        Value::Str(s) => Some(json!(s)),
+        Value::Matrix(m) => Some(Json::Array(
+            (0..m.rows)
+                .map(|r| (0..m.cols).map(|c| m.get(r, c).and_then(value).unwrap_or(Json::Null)).collect())
+                .collect(),
+        )),
+        Value::Sym(_) => None,
+    }
+}
+
+/// Everything that went wrong in a region: its own error, its table's cells and its plot's series.
+pub fn errors(o: &Outcome) -> Vec<String> {
+    let mut found: Vec<String> = o.error.iter().cloned().collect();
+    for (r, row) in o.cells.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            if let Some(e) = &cell.error {
+                found.push(format!("{}: {e}", quire_eval::cell_label(r, c)));
+            }
+        }
+    }
+    if let Some(p) = &o.plot {
+        found.extend(p.series.iter().filter_map(|s| s.error.clone()));
+        found.extend(p.three.iter().flat_map(|t| &t.series).filter_map(|s| s.error.clone()));
+    }
+    found
+}
+
+/// Whether a document worked out with no error anywhere. A check that fails is not an error.
+pub fn is_clean(ev: &Evaluated) -> bool {
+    ev.unit_errors.is_empty() && ev.outcomes.iter().all(|o| errors(o).is_empty())
+}
+
+fn region(input: &MathInput, o: &Outcome, inputs: &[MathInput], quiet: &[String]) -> Map<String, Json> {
+    let mut m = Map::new();
+    let mut put = |k: &str, v: Json| {
+        m.insert(k.into(), v);
+    };
+    let id_of = |i: usize| inputs.get(i).map(|x| x.id.as_str());
+    if let Some(t) = &input.table {
+        put("kind", "table".into());
+        if let Some(name) = &t.name {
+            put("name", name.as_str().into());
+        }
+        let cells = o.cells.iter().map(|row| row.iter().map(|c| c.shown.clone()).collect::<Vec<_>>());
+        put("cells", cells.collect::<Vec<_>>().into());
+    } else if let Some(p) = &input.plot {
+        put("kind", "plot".into());
+        put("series", p.series.iter().map(|s| s.y.as_str()).collect::<Vec<_>>().into());
+    } else if let Some(c) = &input.choice {
+        put("kind", "choice".into());
+        put("name", c.name.trim().into());
+        if let Some(picked) = o.choice.as_ref().and_then(|c| c.options.get(c.selected?)) {
+            put("selected", picked.label.as_str().into());
+        }
+    } else {
+        put("kind", "math".into());
+        put("expr", input.expr.as_str().into());
+    }
+    if let Some(name) = &o.defines {
+        put("defines", name.as_str().into());
+    }
+    if let Some(shown) = &o.shown {
+        put("result", shown.as_str().into());
+    }
+    if let Some(v) = o.value.as_ref().and_then(value) {
+        put("value", v);
+    }
+    if let Some(check) = o.check {
+        put("check", check.into());
+    }
+    if let Some(u) = o.utilisation {
+        put("utilisation", u.into());
+    }
+    let as_units: Vec<&str> =
+        o.names_read_as_units.iter().filter(|n| !quiet.contains(n)).map(String::as_str).collect();
+    if !as_units.is_empty() {
+        put("namesReadAsUnits", as_units.into());
+    }
+    let errors = errors(o);
+    if !errors.is_empty() {
+        put("error", errors.join("; ").into());
+        let plain = input.table.is_none() && input.plot.is_none() && input.choice.is_none();
+        if let (true, Err(e)) = (plain, parse(&input.expr)) {
+            put("character", (e.pos + 1).into());
+        }
+    }
+    match &o.fix {
+        Some(Fix::Rename { from, to }) => put("fix", json!({ "replace": from, "with": to })),
+        Some(Fix::DefinedBelow { index }) => {
+            if let Some(id) = id_of(*index) {
+                put("fix", json!({ "definedBelow": id }));
+            }
+        }
+        None => {}
+    }
+    let related: Vec<&str> = o.related.iter().filter_map(|i| id_of(*i)).collect();
+    if !related.is_empty() {
+        put("related", related.into());
+    }
+    m
+}
+
+/// `quire eval --json`: every calculated region, in the order the worksheet runs.
+pub fn evaluation(doc: &Document, ev: &Evaluated) -> Json {
+    let quiet: Vec<String> = quire_service::quiet_names(doc).into_iter().collect();
+    let mut m = envelope(is_clean(ev));
+    let bad = ev.outcomes.iter().filter(|o| !errors(o).is_empty()).count();
+    m.insert("errors".into(), (bad + ev.unit_errors.len()).into());
+    let failing = ev.outcomes.iter().filter(|o| o.check == Some(false)).count();
+    m.insert("failingChecks".into(), failing.into());
+    if !ev.unit_errors.is_empty() {
+        let units = ev.unit_errors.iter().map(|(name, e)| json!({ "name": name, "error": e }));
+        m.insert("unitErrors".into(), units.collect());
+    }
+    let regions = ev.inputs.iter().zip(&ev.outcomes).map(|(input, o)| {
+        let mut r = Map::new();
+        r.insert("id".into(), input.id.as_str().into());
+        r.extend(region(input, o, &ev.inputs, &quiet));
+        Json::Object(r)
+    });
+    m.insert("regions".into(), regions.collect());
+    Json::Object(m)
+}
+
+/// `quire calc --json`: the one expression, as a region without an id.
+pub fn calculation(input: &MathInput, o: &Outcome) -> Json {
+    let mut m = envelope(o.error.is_none());
+    m.extend(region(input, o, &[], &[]));
+    m.remove("kind");
+    Json::Object(m)
+}
+
+/// `quire check --json`: each result against its reference.
+pub fn comparison(producer: &str, rows: &[Comparison]) -> Json {
+    let wrong = |r: &&Comparison| matches!(r.verdict, Verdict::Mismatch(_) | Verdict::Failed(_));
+    let mismatched = rows.iter().filter(wrong).count();
+    let mut m = envelope(mismatched == 0);
+    m.insert("reference".into(), producer.into());
+    m.insert("mismatched".into(), mismatched.into());
+    let results = rows.iter().map(|r| {
+        let (verdict, message) = match &r.verdict {
+            Verdict::Exact => ("exact", None),
+            Verdict::WithinRounding => ("rounding", None),
+            Verdict::Mismatch(e) => ("mismatch", Some(e)),
+            Verdict::Failed(e) => ("error", Some(e)),
+        };
+        let mut row = json!({ "id": r.id, "expr": r.expr, "expected": r.reference, "verdict": verdict });
+        if let Some(ours) = &r.ours {
+            row["result"] = ours.as_str().into();
+        }
+        if let Some(e) = message {
+            row["message"] = e.as_str().into();
+        }
+        row
+    });
+    m.insert("results".into(), results.collect());
+    Json::Object(m)
+}
