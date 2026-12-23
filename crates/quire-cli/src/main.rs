@@ -26,6 +26,10 @@ usage:
   quire check <doc.quire> [--json]
                                   compare results with the bundle's reference.json, or else its
                                   results.json (exit 1 on mismatch)
+  quire new <text.md> [-o <doc.quire>] [--force] [--json]
+                                  make a document from plain text (- reads standard input) and
+                                  list what is wrong with it (docs/10-plain-text.md); --force
+                                  writes over a document that is there
   quire validate <doc.quire> [--json]
                                   list what is wrong with a document, where, and what to write
                                   instead (exit 1 on an error)
@@ -65,7 +69,7 @@ fn run() -> ExitCode {
     let command = args.first().map(String::as_str);
     let rest = args.get(1..).unwrap_or_default();
     // where it is an option, --json may stand anywhere after the command
-    let json = matches!(command, Some("eval" | "check" | "calc" | "validate" | "functions"))
+    let json = matches!(command, Some("eval" | "check" | "calc" | "validate" | "functions" | "new"))
         && rest.iter().any(|a| a == "--json");
     let rest: &[String] =
         if json { &rest.iter().filter(|a| *a != "--json").cloned().collect::<Vec<_>>() } else { rest };
@@ -74,6 +78,7 @@ fn run() -> ExitCode {
         (Some("eval"), [_, ..]) if json => Err("--json doesn't go with --cases, --set or --show".into()),
         (Some("eval"), [file, opts @ ..]) => cmd_cases(file, opts),
         (Some("check"), [file]) => cmd_check(file, json),
+        (Some("new"), [_, ..]) => cmd_new(rest, json),
         (Some("validate"), [file]) => cmd_validate(file, json),
         (Some("functions"), []) => cmd_functions(json),
         (Some("fmt"), [flag, paths @ ..]) if flag == "--check" && !paths.is_empty() => cmd_fmt_check(paths),
@@ -322,12 +327,69 @@ fn cmd_validate(path: &str, json: bool) -> CmdResult {
     let found = validate(Path::new(path))?;
     let errors = found.iter().filter(|p| p.severity == Severity::Error).count();
     if json {
-        println!("{:#}", output::problems(&found));
+        println!("{:#}", output::problems(&found, None));
         return Ok(errors == 0);
     }
-    for p in &found {
+    print_problems(&found, None);
+    Ok(errors == 0)
+}
+
+/// `quire new calc.md -o beam.quire`: the document a text describes, checked as `validate` does.
+fn cmd_new(args: &[String], json: bool) -> CmdResult {
+    let (mut input, mut out, mut force) = (None, None, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" | "--out" => out = Some(PathBuf::from(it.next().ok_or("-o needs a file name")?)),
+            "--force" => force = true,
+            _ if input.is_none() && (a == "-" || !a.starts_with('-')) => input = Some(a.as_str()),
+            _ => return Err(format!("unexpected argument {a}").into()),
+        }
+    }
+    let input = input.ok_or("which text? quire new calc.md -o beam.quire")?;
+    let text = if input == "-" {
+        std::io::read_to_string(std::io::stdin())?
+    } else {
+        std::fs::read_to_string(input).map_err(|e| format!("cannot read {input}: {e}"))?
+    };
+    let out = match out {
+        Some(out) => out,
+        None if input == "-" => return Err("-o is needed to say where the document goes".into()),
+        None => Path::new(input).with_extension("quire"),
+    };
+    if !out.extension().is_some_and(|e| e == "quire" || e == quire_doc::SINGLE_FILE_EXT) {
+        return Err(format!("{}: name the document .quire or .quirez", out.display()).into());
+    }
+    if out.exists() && !force {
+        return Err(format!("{} is already there: --force writes over it", out.display()).into());
+    }
+    let plain = quire_service::plain::read(&text).map_err(|e| format!("{input}: {e}"))?;
+    quire_service::save(&out, &plain.doc, None).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut found = validate(&out)?;
+    for p in &mut found {
+        // math inside a text is `<id>:m0`
+        let id = p.region.as_deref().map(|r| r.split(':').next().unwrap_or(r));
+        p.source_line = plain.lines.iter().find(|(i, _)| Some(i.as_str()) == id).map(|(_, line)| *line);
+    }
+    let name = out.display().to_string();
+    if json {
+        println!("{:#}", output::problems(&found, Some(&name)));
+    } else {
+        println!("{input} -> {name}  ({} regions)", plain.lines.len());
+        print_problems(&found, Some(input));
+    }
+    Ok(!found.iter().any(|p| p.severity == Severity::Error))
+}
+
+/// The problems, one under the other. With `source`, by the lines of the text they come from.
+fn print_problems(found: &[quire_cli::validate::Problem], source: Option<&str>) {
+    let errors = found.iter().filter(|p| p.severity == Severity::Error).count();
+    for p in found {
         let mark = if p.severity == Severity::Error { "✗" } else { "!" };
         let place = match (&p.region, &p.path, p.place) {
+            _ if source.is_some() && p.source_line.is_some() => {
+                format!("{}:{}: ", source.unwrap_or_default(), p.source_line.unwrap_or_default())
+            }
             (_, _, Some((line, column))) => format!("line {line}, column {column}: "),
             (Some(id), Some(path), _) => format!("{id} ({path}): "),
             (Some(id), None, _) => format!("{id}: "),
@@ -348,7 +410,6 @@ fn cmd_validate(path: &str, json: bool) -> CmdResult {
     } else {
         println!("\n{} · {}", count(errors, "error"), count(found.len() - errors, "warning"));
     }
-    Ok(errors == 0)
 }
 
 fn cmd_functions(json: bool) -> CmdResult {

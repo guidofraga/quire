@@ -7,14 +7,14 @@
 | Code | Meaning |
 |---|---|
 | 0 | It worked |
-| 1 | It ran, and something is wrong in the document: `eval` found an error, `check` a result that differs, `validate` an error, `calc` an expression that can't be worked out, `eval --cases` an error or a design check that fails |
+| 1 | It ran, and something is wrong in the document: `eval` found an error, `check` a result that differs, `validate` and `new` an error, `calc` an expression that can't be worked out, `eval --cases` an error or a design check that fails |
 | 2 | It could not run: a file that can't be read, an unknown option |
 
 A design check that fails (`M <= 50 kN*m`) is a result, not an error: plain `eval` still exits 0, and `failingChecks` counts it. With `--cases` it exits 1.
 
 ## `--json`
 
-`quire eval`, `quire calc`, `quire check`, `quire validate` and `quire functions` take `--json` and print one JSON object, also when they can't run. It doesn't go with `--cases`, which writes a CSV.
+`quire eval`, `quire calc`, `quire check`, `quire validate`, `quire new` and `quire functions` take `--json` and print one JSON object, also when they can't run. It doesn't go with `--cases`, which writes a CSV.
 
 ```bash
 quire eval beam.quire --json
@@ -105,6 +105,10 @@ quire validate beam.quire --json
 | `definedBelow` | The id of the region further down that defines the missing name |
 
 A design check that fails is not a problem. A line that uses one with an error has an error too, so start with the first.
+
+### `new`
+
+`quire new <text.md> -o <doc.quire>` makes a document from plain text ([10-plain-text.md](10-plain-text.md)) and checks it. The output is `validate`'s, with `written`, the document it made, and in each problem that belongs to a region `sourceLine`, where that region starts in the text, from 1.
 
 ### `functions`
 

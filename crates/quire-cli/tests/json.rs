@@ -204,3 +204,34 @@ fn functions_lists_what_a_line_can_use() {
         (&json!(true), false)
     );
 }
+
+/// The example in docs/10-plain-text.md makes a document with nothing to warn about, and one that
+/// is already there is only replaced when asked.
+#[test]
+fn new_makes_the_document_in_the_docs() {
+    let page =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/10-plain-text.md"));
+    let page = page.unwrap();
+    let text = page.split("````markdown\n").nth(1).unwrap().split("````").next().unwrap();
+    let doc = Doc::new("new", &json!({}));
+    let source = doc.0.join("beam.md");
+    std::fs::write(&source, text).unwrap();
+    let (source, out) = (source.to_str().unwrap(), doc.0.join("out.quire"));
+    let out = out.to_str().unwrap();
+    let (code, v) = quire_json(&["new", source, "-o", out, "--json"]);
+    assert_eq!((code, &v["problems"], &v["written"]), (0, &json!([]), &json!(out)));
+    let (_, v) = quire_json(&["eval", out, "--json"]);
+    let moment = v["regions"].as_array().unwrap().iter().find(|r| r["defines"] == "M.Ed").unwrap();
+    assert_eq!(moment["result"], "67.84 'kN*'m");
+
+    let before = std::fs::read(Path::new(out).join("document.json")).unwrap();
+    std::fs::write(source, "Text\n\n```math\na := 1\nb := c + 1\n```\n").unwrap();
+    let (code, v) = quire_json(&["new", source, "-o", out, "--json"]);
+    assert_eq!(code, 2);
+    assert!(v["error"].as_str().unwrap().contains("--force"));
+    assert_eq!(std::fs::read(Path::new(out).join("document.json")).unwrap(), before);
+    let (code, v) = quire_json(&["new", source, "-o", out, "--force", "--json"]);
+    assert_eq!((code, &v["problems"][0]["sourceLine"]), (1, &json!(5)));
+    let (code, _) = quire(&["new", source, "-o", "/nowhere/out.txt"]);
+    assert_eq!(code, 2);
+}

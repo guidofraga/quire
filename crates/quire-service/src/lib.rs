@@ -15,6 +15,7 @@ pub mod history;
 mod memo;
 mod names;
 pub mod notebook;
+pub mod plain;
 mod rename;
 pub mod review;
 mod spreadsheets;
