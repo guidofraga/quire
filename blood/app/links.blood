@@ -1,0 +1,21 @@
+namespace quire.app
+
+// External links open with the desktop (portal OpenURI, `ui.open_uri_start`): no shell, and only
+// the address kinds a document may name.
+
+/// Whether `href` is an address the desktop may be asked to open.
+pub fn opens_outside(href: str) -> bool {
+    href.starts_with("https://") || href.starts_with("http://") || href.starts_with("mailto:")
+}
+
+/// Run by the window's loop: asks for the wanted link and frees the request once answered.
+pub fn link_pump(mut s: State) needs { ui.FilePortal } {
+    if s.link_id != 0 {
+        if ui.file_dialog_poll(s.link_id) is .Pending { return }
+        s.link_id = 0
+    }
+    if s.open_link == "" { return }
+    s.link_id = ui.open_uri_start(s.open_link)
+    if s.link_id == 0 { s.message = "Cannot open ${s.open_link}" }
+    s.open_link = ""
+}

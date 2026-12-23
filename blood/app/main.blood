@@ -91,27 +91,42 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         for i in 0..args.len() {
             if args[i] == "--dump-texts" && i + 1 < args.len() { dump = args[i + 1].clone() }
         }
+        let reveal = s.inspector && s.selected != ""
+        let revealed = false
         // looks now and then whether the open file changed on disk; `update` re-arms it
         let polling = s.private_run
+        let headless = args.contains("--headless-render")
         while r.next(mut s, { _, mut sh =>
             sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0)
-            sh.on_close(.Quit)
-            sh.on_quit(.Quit)
+            // a picture run has nothing to keep: closing it must not commit what is being typed
+            if !headless {
+                sh.on_close(.Quit)
+                sh.on_quit(.Quit)
+            }
+            sh.on_change({ info => Msg.Window(info.focused) })
         },
             { _, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
             if dump != "" { write_texts(dump, r.texts(ui.app.MAIN)) }
+            // the original's pictures of the inspector have the region in view
+            if reveal && !revealed {
+                revealed = true
+                // (the capture's click scrolls a region out of sight to the middle)
+                if s.item_index(s.selected) is .Some(i) {
+                    let at = (24.0 + (s.items[i].page_y + s.items[i].h / 2.0) * s.zoom).to_f32()
+                    let len = (s.items[i].h * s.zoom).to_f32()
+                    let _ = r.send(mut s, ui.app.MAIN, .Refocus, { _, move _, mut cmds => cmds.scroll_to(paper_id(), at, len, 0.5) })
+                }
+                r.wake_now()
+            }
             // the file dialogs, like the clipboard, are the host's: `update` only asks
             if portal_pump(mut s) is .Some(answer) {
                 let _ = r.send(mut s, ui.app.MAIN, .MenuPick(answer), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
             }
+            link_pump(mut s)
             if s.follow_scroll(r.scroll_of(ui.app.MAIN, paper_id()).to_f64()) {
                 r.invalidate(ui.app.MAIN)
                 r.wake_now()
-            }
-            if !polling {
-                polling = true
-                let _ = r.send(mut s, ui.app.MAIN, .DiskPoll, { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
             }
             // the system clipboard is the window's: `update` only asks for it
             if s.act.clip_out {

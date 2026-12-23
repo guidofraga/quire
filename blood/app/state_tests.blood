@@ -244,3 +244,9 @@ test "the canvas has no sheets, so a page break moves nothing; a caption counts 
     pages.show_document(move d, "")
     assert pages.items[0].page_y > pages.geom.h
 }
+
+test "only web and mail addresses are handed to the desktop" {
+    assert opens_outside("https://example.org/a") && opens_outside("mailto:a@example.org")
+    assert !opens_outside("file:///etc/passwd") && !opens_outside("javascript:alert(1)")
+    assert !opens_outside("#a")
+}
