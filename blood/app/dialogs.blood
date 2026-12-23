@@ -1,0 +1,381 @@
+/// The dialogs over the window (app/src Welcome, Palette, HelpDialog, TemplatesDialog, settings,
+/// document, share, file browser): their state, messages, the shared drawing helpers and the
+/// welcome screen. Boxes are placed at the original's CSS pixels.
+namespace quire.app
+
+pub struct Dialogs {
+    /// "", "help", "templates", "save-template", "settings", "docprops", "share", "open", "save".
+    open: str = ""
+    lang: quire.i18n.Lang = quire.i18n.Lang.En
+    /// Highlighted palette row.
+    sel: u64 = 0
+    /// File browser: the folder listed, its rows (name, is a folder), the name typed.
+    dir: str = ""
+    entries: Vec<(str, bool)> = []
+    name: str = ""
+    /// A file that exists and waits for the user's yes before it is written over.
+    confirm: str = ""
+    error: str = ""
+    /// Which select is open, by key.
+    select: str = ""
+    /// Document properties as typed: title, authors, company, language.
+    fields: Vec<str> = []
+}
+
+@derive(Eq) pub enum DialogMsg {
+    Close
+    Show(str)
+    /// A command of the palette or a welcome row, by the original's id.
+    Run(str)
+    Query(str)
+    Up
+    Down
+    RunActive
+    New(u64)
+    Open(str)
+    Dir(str)
+    Parent
+    Name(str)
+    Accept
+    Overwrite
+    Keep
+    Select(str)
+    Theme(u64)
+    Language(u64)
+    Field { at: u64, text: str }
+    ApplyFields
+    Nothing
+}
+
+fn dlg_t(s: State, key: str) -> str { quire.i18n.t(s.dlg.lang, key) }
+
+fn dlg_t1(s: State, key: str, name: str, value: str) -> str {
+    let args: Vec<quire.i18n.Arg> = [quire.i18n.Arg.of_str(name, value)]
+    quire.i18n.tv(s.dlg.lang, key, args)
+}
+
+// Drawing helpers. Everything sits in a full-window stack, so `(x, y)` is the window's.
+
+/// The three containers of a box placed at `(x, y)`.
+linear struct DlgBox { a: ui.Group, b: ui.Group, c: ui.Group }
+
+/// Opens a box at `(x, y)`; `(key, i)` names it. Close with `dlg_close`.
+fn dlg_at_open(mut v: ui.View<Msg>, key: str, i: u64, x: f32, y: f32, w: f32, h: f32) -> DlgBox {
+    let pad = ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0, specified: true }
+    let a = v.open_stack("$key$i", ui.Box { w: .Fixed(x + w), h: .Fixed(y + h) })
+    let b = v.open_col("at", ui.Box { w: .Fixed(x + w), h: .Fixed(y + h), pad })
+    let c = v.open_stack("in", ui.Box { w: .Fixed(w), h: .Fixed(h) })
+    DlgBox { a: move a, b: move b, c: move c }
+}
+
+fn dlg_close(mut v: ui.View<Msg>, move g: DlgBox) {
+    let DlgBox { a, b, c } = g
+    v.end(move c)
+    v.end(move b)
+    v.end(move a)
+}
+
+/// A filled, optionally bordered rectangle.
+fn dlg_rect(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, h: f32, bg: ui.Color, border: ui.Color, radius: f32) {
+    let style = v.style(ui.Style { bg: .Some(bg), border: .Some(border), border_w: 1.0, radius })
+    let g1 = dlg_at_open(mut v, "r", i, x, y, w, h)
+        v.decorative()
+        v.rect("q", ui.Box { w: .Fixed(w), h: .Fixed(h), style })
+    dlg_close(mut v, move g1)
+}
+
+fn dlg_fill(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, h: f32, bg: ui.Color) {
+    let style = v.style(ui.Style { bg: .Some(bg) })
+    let g2 = dlg_at_open(mut v, "f", i, x, y, w, h)
+        v.decorative()
+        v.rect("q", ui.Box { w: .Fixed(w), h: .Fixed(h), style })
+    dlg_close(mut v, move g2)
+}
+
+/// One line of text centred in the box's height.
+fn dlg_text(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, h: f32, text: str, size: f32, face: u8, ink: ui.Color, align: ui.TextAlign) {
+    let style = v.style(ui.Style { color: .Some(ink), font: ui.Font.aligned(size, face, align) })
+    let g3 = dlg_at_open(mut v, "t", i, x, y, w, h)
+        v.decorative()
+        v.row("l", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center }) { mut v =>
+            v.text_box("s", text, .Fixed(w), .Hug, style)
+        }
+    dlg_close(mut v, move g3)
+}
+
+fn dlg_icon(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, size: f32, name: str, ink: ui.Color) {
+    let g4 = dlg_at_open(mut v, "i", i, x, y, size, size)
+        v.decorative()
+        v.canvas("c", ui.Size { w: size, h: size }) { mut c, _ =>
+            c.set_overlay(true)
+            paint_icon(mut c, name, ui.canvas.Pt.new(0.0, 0.0), size, ink)
+        }
+    dlg_close(mut v, move g4)
+}
+
+/// An invisible or styled button over a rectangle.
+fn dlg_hit(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, h: f32, hover: ui.Color, radius: f32, move msg: Msg) {
+    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(hover), radius, pad: ui.Insets.zero() })
+    let g5 = dlg_at_open(mut v, "b", i, x, y, w, h)
+        v.button_box("b", "", .Fixed(w), .Fixed(h), style, msg.clone())
+    dlg_close(mut v, move g5)
+}
+
+/// Opens the veil that blocks what is behind a dialog. Close with `v.end()`.
+fn dlg_veil_open(mut v: ui.View<Msg>, alpha: f32) -> ui.Group {
+    // Blood blends in linear light and the original in sRGB: the same darkening needs more alpha.
+    let linear = 1.0f32 - std.f32.pow(1.0 - alpha, 2.2)
+    let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, linear)), overlay: true })
+    v.open_stack("veil", ui.Box { w: .Fill, h: .Fill, style: veil })
+}
+
+fn dlg_card(mut v: ui.View<Msg>, k: Ink, dark: bool, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+    let style = v.style(ui.Style {
+        bg: .Some(k.chrome), border: .Some(k.border), border_w: 1.0, radius
+        shadow_blur: 50.0, shadow_dy: 18.0, shadow_alpha: if dark { 0.55 } else { 0.28 }
+    })
+    let g6 = dlg_at_open(mut v, "card", 0, x, y, w, h)
+        v.rect("q", ui.Box { w: .Fixed(w), h: .Fixed(h), style })
+    dlg_close(mut v, move g6)
+}
+
+fn dlg_f(n: u64) -> f32 { n.to_u32().to_f32() }
+
+/// A translucent step over the chrome as the original shows it (it blends in sRGB), made solid.
+fn dlg_tint(dark: bool, strong: bool) -> ui.Color {
+    if dark { if strong { rgb(0x46474a) } else { rgb(0x39393d) } }
+    else if strong { rgb(0xdddee0) } else { rgb(0xe7e8ea) }
+}
+
+// Welcome.
+
+/// The built-in templates, in the order of crates/quire-service/src/templates.rs:
+/// i18n key, index in `template_json`, section.
+const DLG_BUILTINS: [(str, u64, str); 11] = [
+    ("beam", 1, "structural"), ("projectile", 8, "study"), ("calculus", 3, "study"), ("report", 11, "study"),
+    ("labReport", 6, "lab"), ("rcFilter", 9, "electrical"), ("pipe", 7, "electrical"),
+    ("combinations", 4, "structural"), ("rcSection", 10, "structural"), ("bolted", 2, "structural"),
+    ("footing", 5, "structural"),
+]
+
+/// The ones the welcome screen shows: one per audience.
+const DLG_FEATURED: [u64; 5] = [0, 1, 2, 4, 5]
+
+fn dlg_name_of(path: str) -> str {
+    let base = dlg_base(path)
+    if base.ends_with(".quirez") { base[..base.len() - 7].clone() }
+    else if base.ends_with(".quire") { base[..base.len() - 6].clone() }
+    else { base }
+}
+
+fn dlg_base(path: str) -> str {
+    let out = ""
+    for part in path.split("/") { if part != "" { out = part.clone() } }
+    out
+}
+
+fn dlg_folder_of(path: str) -> str {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' { end -= 1 }
+    while end > 0 && path.byte(end - 1) != '/' { end -= 1 }
+    if end > 0 { end -= 1 }
+    let folder: view str = path[..end]
+    if folder.starts_with("/home/") {
+        let at = 6u64
+        while at < folder.len() && folder.byte(at) != '/' { at += 1 }
+        return "~${folder[at..]}"
+    }
+    folder.clone()
+}
+
+/// A template's first page at `w` wide (TemplateThumb.tsx).
+fn dlg_thumb(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, which: u64) {
+    let h = (w * 1122.52 / 793.7).round()
+    let paper_style = v.style(ui.Style { bg: .Some(paper()), border: .Some(ui.Color.from_rgb(0, 0.22)), border_w: 0.5, radius: 2.0, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.14 })
+    let g7 = dlg_at_open(mut v, "th", i, x, y, w, h)
+        v.decorative()
+        v.rect("p", ui.Box { w: .Fixed(w), h: .Fixed(h), style: paper_style })
+        v.canvas("c", ui.Size { w, h }) { mut c, _ =>
+            c.set_overlay(true)
+            dlg_paint_thumb(mut c, dlg_thumb_shapes(which), w / 793.7)
+        }
+    dlg_close(mut v, move g7)
+}
+
+fn dlg_quad(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    let a = ui.canvas.Pt.new(x, y)
+    let b = ui.canvas.Pt.new(x + w, y)
+    let d = ui.canvas.Pt.new(x + w, y + h)
+    let e = ui.canvas.Pt.new(x, y + h)
+    c.tri_solid(a, b, d, ink, 0)
+    c.tri_solid(a, d, e, ink, 0)
+}
+
+fn dlg_paint_thumb(mut c: ui.canvas.Ctx, shapes: str, k: f32) {
+    if shapes == "" { return }
+    for shape in shapes.split(";") {
+        let p = shape.split(" ")
+        if p.len() != 5 { continue }
+        let n: Vec<f32> = []
+        for j in 1..5 { n.push((std.num.parse_f64(p[j]) catch { std.Malformed { .. } => 0.0 }).to_f32() * k) }
+        let (x, y, w, h) = (n[0], n[1], n[2], n[3])
+        let kind: view str = p[0]
+        if kind == "r" {
+            dlg_quad(mut c, x, y - 2.0 * k, w, 4.0 * k, rgb(0xc3c7ce))
+        } else if kind == "b" {
+            let ink = rgb(0xaeb4bd)
+            let t = 5.0 * k
+            dlg_quad(mut c, x, y - t / 2.0, w, t, ink)
+            dlg_quad(mut c, x, y + h - t / 2.0, w, t, ink)
+            dlg_quad(mut c, x - t / 2.0, y, t, h, ink)
+            dlg_quad(mut c, x + w - t / 2.0, y, t, h, ink)
+        } else if kind == "c" {
+            let st = ui.canvas.StrokeStyle { width: 10.0 * k, ink: accent(), caps: 1 }
+            c.cubic_bezier(ui.canvas.Pt.new(x, y + h * 0.8), ui.canvas.Pt.new(x + w * 0.3, y - h * 0.2),
+                ui.canvas.Pt.new(x + w * 0.55, y + h * 1.1), ui.canvas.Pt.new(x + w, y + h * 0.15), st)
+        } else {
+            let ink = if kind == "t" { rgb(0x23272e) } else if kind == "h" { rgb(0x4a505a) }
+                else if kind == "l" { rgb(0xc3c7ce) } else if kind == "m" { rgb(0x59647d) }
+                else if kind == "n" { rgb(0xd6d9de) } else { rgb(0xeceef2) }
+            dlg_quad(mut c, x, y, w, h, ink)
+        }
+    }
+}
+
+/// The app's mark, 40 points: the 80 px picture, two source pixels a point. A canvas holds few
+/// triangles, so it is painted in bands of 4 rows.
+fn dlg_logo(mut v: ui.View<Msg>, x: f32, y: f32) {
+    let px = logo_rgba()
+    for band in 0..LOGO_PX / 4 {
+        let g = dlg_at_open(mut v, "logo", band, x, y + dlg_f(band) * 2.0, 40.0, 2.0)
+        v.decorative()
+        v.canvas("c", ui.Size { w: 40.0, h: 2.0 }) { mut c, _ =>
+            c.set_overlay(true)
+            for r in 0u64..4 { dlg_logo_row(mut c, px, band * 4 + r, dlg_f(r) * 0.5) }
+        }
+        dlg_close(mut v, move g)
+    }
+}
+
+fn dlg_logo_row(mut c: ui.canvas.Ctx, px: Vec<u8>, row: u64, y: f32) {
+    let from = 0u64
+    for col in 1..=LOGO_PX {
+        let a = (row * LOGO_PX + from) * 4
+        if col < LOGO_PX {
+            let b = (row * LOGO_PX + col) * 4
+            let same = dlg_near(px[a], px[b]) && dlg_near(px[a + 1], px[b + 1]) && dlg_near(px[a + 2], px[b + 2]) && dlg_near(px[a + 3], px[b + 3])
+            if same { continue }
+        }
+        if px[a + 3] > 8 {
+            let ink = ui.Color.srgb(px[a], px[a + 1], px[a + 2], px[a + 3].to_u64().to_u32().to_f32() / 255.0)
+            dlg_quad(mut c, dlg_f(from) * 0.5, y, dlg_f(col - from) * 0.5, 0.8, ink)
+        }
+        from = col
+    }
+}
+
+fn dlg_near(a: u8, b: u8) -> bool {
+    let d = if a > b { a - b } else { b - a }
+    d <= 6
+}
+
+/// One of the left column's rows: icon tile, label, shortcut.
+fn dlg_start_row(s: State, mut v: ui.View<Msg>, i: u64, x: f32, y: f32, icon_name: str, label: str, keys: str, primary: bool, move msg: Msg) {
+    let k = control_ink(s.dark)
+    let tint = dlg_tint(s.dark, false)
+    if primary {
+        dlg_rect(mut v, 900, x, y, 337.0, 52.0, dlg_tint(s.dark, true), k.border, 8.0)
+        let ring = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(rgb(0x1d5fd0)), border_w: 2.0, radius: 10.0 })
+        let g9 = dlg_at_open(mut v, "ring", 0, x - 2.0, y - 2.0, 341.0, 56.0)
+            v.decorative()
+            v.rect("q", ui.Box { w: .Fixed(341.0), h: .Fixed(56.0), style: ring })
+        dlg_close(mut v, move g9)
+    }
+    dlg_hit(mut v, i, x, y, 337.0, 52.0, if primary { ui.Color.clear() } else { k.hover }, 8.0, move msg)
+    dlg_rect(mut v, i + 1, x + 11.0, y + 9.0, 34.0, 34.0, if primary { accent() } else { tint }, ui.Color.clear(), 8.0)
+    dlg_icon(mut v, i + 2, x + 20.0, y + 18.0, 16.0, icon_name, if primary { rgb(0xffffff) } else { k.muted })
+    dlg_text(mut v, i + 3, x + 57.0, y + 17.0, 230.0, 18.0, label, 13.0, ui.FACE_SEMIBOLD, k.ink, .Left)
+    if keys != "" { dlg_text(mut v, i + 4, x + 226.0, y + 17.5, 100.0, 17.0, keys, 12.0, 0, k.muted, .Right) }
+}
+
+fn dlg_heading(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, text: str, ink: ui.Color) {
+    dlg_text(mut v, i, x, y, 320.0, 15.0, upper(text), 11.0, ui.FACE_SEMIBOLD, ink, .Left)
+}
+
+/// The welcome screen: a dialog over a blank page.
+pub fn welcome_view(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s.dark)
+    let k = control_ink(s.dark)
+    v.col("behind", ui.Box { h: .Fill }) { mut v =>
+        toolbar(s, mut v, p)
+        page_view(s, mut v, p)
+    }
+    let recent: u64 = std.num.min<u64>(s.recent.len(), 6)
+    let extra: f32 = if recent == 0 { 0.0 } else { std.num.max<f32>(0.0, 471.5 + dlg_f(recent) * 51.0 - 635.5) }
+    let h: f32 = std.num.min<f32>(591.0 + extra, 772.0)
+    let top = (820.0 - h) / 2.0
+    let x0 = ((v.vp().w - 760.0) / 2.0).round()
+    let y0 = top - 114.5
+    let left = x0 + 29.0
+    let right = x0 + 394.0
+    let g10 = dlg_veil_open(mut v, 0.22)
+        dlg_card(mut v, k, s.dark, x0, top, 760.0, h, 12.0)
+        dlg_logo(mut v, left, y0 + 139.5)
+        dlg_text(mut v, 1, x0 + 81.0, y0 + 143.0, 120.0, 33.0, "Quire", 24.0, ui.FACE_BOLD, k.ink, .Left)
+        dlg_heading(mut v, 2, left, y0 + 207.5, dlg_t(s, "welcome.start"), k.muted)
+        dlg_start_row(s, mut v, 10, left, y0 + 228.5, "newDoc", dlg_t(s, "welcome.blank"), "Ctrl+N", true, .New(0))
+        dlg_start_row(s, mut v, 20, left, y0 + 280.5, "newFolder", dlg_t(s, "welcome.newNotebook"), "", false, .Dlg(.Run("new_notebook")))
+        dlg_start_row(s, mut v, 30, left, y0 + 332.5, "folder", dlg_t(s, "welcome.open"), "Ctrl+O", false, .Dlg(.Show("open")))
+        dlg_start_row(s, mut v, 40, left, y0 + 384.5, "notebook", dlg_t(s, "welcome.openNotebook"), "Shift+Ctrl+O", false, .Dlg(.Run("open_notebook")))
+        dlg_heading(mut v, 3, left, y0 + 450.5, dlg_t(s, "welcome.recent"), k.muted)
+        if recent == 0 {
+            dlg_text(mut v, 4, left + 10.0, y0 + 471.5, 317.0, 18.0, dlg_t(s, "welcome.noRecent"), 13.0, 0, k.muted, .Left)
+        }
+        for r in 0..recent {
+            let y = y0 + 471.5 + dlg_f(r) * 51.0
+            if y + 51.0 > top + h - 60.0 { break }
+            dlg_hit(mut v, 100 + r, left, y, 337.0, 51.0, k.hover, 8.0, .Open(s.recent[r].clone()))
+            dlg_icon(mut v, 110 + r, left + 20.0, y + 17.0, 16.0, "doc", k.muted)
+            dlg_text(mut v, 120 + r, left + 57.0, y + 9.0, 270.0, 18.0, dlg_name_of(s.recent[r]), 13.0, ui.FACE_SEMIBOLD, k.ink, .Left)
+            dlg_text(mut v, 130 + r, left + 57.0, y + 27.0, 270.0, 15.0, dlg_folder_of(s.recent[r]), 10.833, 0, k.muted, .Left)
+        }
+        dlg_heading(mut v, 5, right, y0 + 207.5, dlg_t(s, "welcome.templates"), k.muted)
+        for n in 0..DLG_FEATURED.len() {
+            let b = DLG_FEATURED[n]
+            let y = y0 + 228.5 + dlg_f(n) * 71.0
+            let (key, template, _) = DLG_BUILTINS[b]
+            dlg_hit(mut v, 200 + n, right, y, 337.0, 71.0, k.hover, 8.0, .New(template))
+            dlg_thumb(mut v, n, right + 8.0, y + 7.0, 40.0, b)
+            dlg_text(mut v, 210 + n, right + 57.0, y + 19.0, 270.0, 18.0, dlg_t(s, "templates.builtin.$key"), 13.0, ui.FACE_SEMIBOLD, k.ink, .Left)
+            dlg_text(mut v, 220 + n, right + 57.0, y + 37.0, 270.0, 15.0, dlg_ellipsis(mut v, dlg_t(s, "templates.builtin.${key}Desc"), 10.833, 269.0), 10.833, 0, k.muted, .Left)
+        }
+        let all_y = y0 + 583.5
+        let tint = dlg_tint(s.dark, false)
+        dlg_hit(mut v, 300, right, all_y, 337.0, 52.0, k.hover, 8.0, .Dlg(.Show("templates")))
+        dlg_rect(mut v, 301, right + 11.0, all_y + 9.0, 34.0, 34.0, tint, ui.Color.clear(), 8.0)
+        dlg_icon(mut v, 302, right + 20.0, all_y + 18.0, 16.0, "template", k.muted)
+        dlg_text(mut v, 303, right + 57.0, all_y + 9.5, 270.0, 18.0, dlg_t(s, "welcome.allTemplates"), 13.0, ui.FACE_SEMIBOLD, k.ink, .Left)
+        dlg_text(mut v, 304, right + 57.0, all_y + 27.5, 270.0, 15.0, dlg_t1(s, "welcome.toChooseFrom", "count", "${DLG_BUILTINS.len()}"), 10.833, 0, k.muted, .Left)
+        let foot = top + h - 54.0
+        dlg_fill(mut v, 6, x0 + 1.0, foot, 758.0, 1.0, k.border)
+        dlg_text(mut v, 7, left, foot + 13.0, 70.0, 24.0, dlg_t(s, "welcome.atLaunch"), 12.0, 0, k.muted, .Left)
+        let tint2 = dlg_tint(s.dark, false)
+        dlg_rect(mut v, 8, x0 + 90.0, foot + 13.0, 128.0, 24.0, tint2, k.border, 5.0)
+        dlg_text(mut v, 9, x0 + 98.0, foot + 16.5, 100.0, 17.0, dlg_t(s, "welcome.launchWelcome"), 12.5, 0, k.ink, .Left)
+        dlg_icon(mut v, 310, x0 + 198.0, foot + 17.0, 14.0, "chevronDown", k.muted)
+        dlg_text(mut v, 11, x0 + 431.0, foot + 16.5, 300.0, 17.0, "Ctrl+K ${dlg_t(s, "welcome.commands")} · F1 ${dlg_t(s, "welcome.help")}", 12.0, 0, k.muted, .Right)
+    v.end(move g10)
+}
+
+/// `text` cut with an ellipsis to `w` points.
+fn dlg_ellipsis(mut v: ui.View<Msg>, text: str, size: f32, w: f32) -> str {
+    let font = ui.Font.sized(size, 0)
+    if v.measure_text(text, font) <= w { return text.clone() }
+    let end = text.len()
+    while end > 0 {
+        end = text.floor_char_boundary(end - 1)
+        let cut = "${text[..end]}…"
+        if v.measure_text(cut, font) <= w { return cut }
+    }
+    ""
+}
