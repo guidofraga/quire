@@ -153,6 +153,16 @@ fn recent_file() -> Option<str> needs { std.sys.Env } {
 pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<str> = []
     let .Some(file) = recent_file() else { return out }
+    if !(std.sys.Fs.exists(file) ?? true) {
+        // the first start: what the desktop app remembered, written down so it is read once
+        let earlier = earlier_recent()
+        if !earlier.is_empty() { write_recent(file, earlier) catch {
+            // harmless: it is read again at the next start
+            std.sys.IoError { .. } => {}
+            std.NotFound { .. } => {}
+        } }
+        return earlier
+    }
     let text = std.sys.Fs.read_text(file) catch {
         // Harmless: an unreadable list is an empty one
         std.sys.IoError { .. } => ""
@@ -170,12 +180,20 @@ fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
         if p != path && list.len() < 10 { list.push(p.clone()) }
     }
     s.recent = move list
+    store_recent(mut s)
+}
+
+fn write_recent(file: str, list: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    std.sys.Fs.make_dir_all(std.path.parent(file)?)?
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(std.text.join(list, "\n")))?
+}
+
+/// Keeps the list for the next start.
+fn store_recent(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     if s.private_run { return }
     let .Some(file) = recent_file() else { return }
-    let text = std.text.join(s.recent, "\n")
     try {
-        std.sys.Fs.make_dir_all(std.path.parent(file)?)?
-        std.sys.Fs.write_atomic(file, std.bytes.of_str(text))?
+        write_recent(file, s.recent)?
     } catch {
         // A read-only home only loses the recent list.
         std.sys.IoError { .. } => { s.message = "Could not write the recent files list" }
@@ -382,6 +400,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
     math_elsewhere(mut s, msg is .Math(_) | .Tick(_) | .Refocus)
     let gesture = note_gesture(s)
+    let cleared = msg is .MenuPick(pick) && pick == "recent_clear"
     if msg is .MenuPick(cmd) && portal_message(mut s, cmd, mut cmds) {
         // fall through: what was chosen may have changed the document
     } else {
@@ -389,6 +408,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     let again = msg is .Follow(_)
     let before = s.selected.clone()
     apply(mut s, move msg, mut cmds)
+    // an emptied list stays empty at the next start
+    if cleared { store_recent(mut s) }
     s.reveal(how, before, again, mut cmds)
     s.update_trace()
     }

@@ -124,6 +124,67 @@ def locked_text(s):
     check(got == want, "saved %r" % got)
 
 
+@scenario
+def locked_block(s):
+    """A table in a text is one thing: clicked, removed, put back, cut and pasted elsewhere."""
+    table = "| a   | b |\n|-----|---|\n| one | 2 |"
+    text = "Before the table.\n\n" + table + "\n\nAfter it."
+    p = s.write_doc("l.quire", [{"id": "t", "kind": "text", "at": [40, 60], "text": text}])
+
+    without = "Before the table.\n\nAfter it."
+
+    def edit():
+        s.stop_app()
+        s.write_doc("l.quire", [{"id": "t", "kind": "text", "at": [40, 60], "text": text}])
+        s.start(p)
+        s.click(150, 135, times=2)
+
+    def saved():
+        return saved_in(s, p)["regions"][0]["text"]
+
+    edit()
+    s.click(125, 181)
+    s.shot("selected")
+    s.key("Delete")
+    s.shot("deleted")
+    check(saved() == without, "Delete on the selected table: %r" % saved())
+    edit()
+    s.click(125, 181)
+    s.key("BackSpace")
+    check(saved() == without, "Backspace on the selected table: %r" % saved())
+    edit()
+    s.click(125, 181)
+    s.key("Delete")
+    s.key("z", ctrl=True)
+    s.shot("undone")
+    check(saved() == text, "undo: %r" % saved())
+    edit()
+    s.key("a", ctrl=True)
+    s.key("Delete")
+    check(saved() == "", "Ctrl+A, Delete: %r" % saved())
+    edit()
+    s.click(125, 181)
+    s.key("x", ctrl=True)
+    s.shot("cut")
+    s.key("End", ctrl=True)
+    s.click(150, 160)
+    s.key("End")
+    s.key("v", ctrl=True)
+    time.sleep(0.5)
+    s.shot("pasted")
+    got = saved()
+    check(got == without + "\n\n" + table, "moved by cut and paste: %r" % got)
+    # a text of nothing but a table opens as shown too
+    s.stop_app()
+    s.write_doc("l.quire", [{"id": "t", "kind": "text", "at": [40, 60], "text": table}])
+    s.start(p)
+    s.click(125, 150, times=2)
+    s.click(125, 150)
+    s.shot("alone")
+    s.key("Delete")
+    check(saved() == "", "a table alone: %r" % saved())
+
+
 MINE = [n for n in drive.SCENARIOS if n not in HERE_NAMES]
 
 if __name__ == "__main__":
