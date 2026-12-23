@@ -325,8 +325,7 @@ pub fn html_of_region(s: State, r: quire.doc.Region) -> str {
     if r.kind == "math" {
         let line = line_source(r)
         if at is .Some(i) && s.items[i].input is .Some(input) {
-            let shows = member_str(r.json, "show") != ""
-            let result: Option<quire.ast.Expr> = if shows && s.items[i].error == "" { s.items[i].result.clone() } else { .None }
+            let result: Option<quire.ast.Expr> = if s.items[i].error == "" { s.items[i].result.clone() } else { .None }
             return html_math_paragraph(html_mathml(input, result, s.items[i].units), line)
         }
         return "<p>${html_escape(line)}</p>"

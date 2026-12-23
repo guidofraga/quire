@@ -165,6 +165,20 @@ def warnings_banner(s):
     check(gone != up and gone != listed, "the banner was not dismissed")
 
 
+@mine
+def note_breadcrumb(s):
+    """The sections above the open note stand before its name; a click on the name renames it."""
+    book = s.path("Book")
+    os.makedirs(book)
+    s.write_doc("Book/Mechanics/Friction.quire", [math(0, "a := 1", 40, 60)], title="Friction")
+    s.start(book)
+    s.shot("crumbs")
+    plain = s.pixels()
+    s.click(440, 20)
+    s.shot("rename")
+    check(s.pixels() != plain, "a click on the name did nothing")
+
+
 if __name__ == "__main__":
     for name in list(drive.SCENARIOS):
         if name not in MINE:

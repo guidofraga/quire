@@ -28,7 +28,7 @@ share	leave images out, and know when a document has any	fixed	share: images are
 share	round-trips every byte value	ok	share: base64url round-trips every byte value	
 TableEditor	keeps non-empty lines, trimmed	fixed	paste: lines pasted into a math line go below it, in one undo step	the lines went into the one line, joined by spaces, before
 pasteClip	drops the paste when another document opens while the images are staged	na		pictures are staged inside the paste itself; no other document can open in between
-clipboard	round-trips regions and their images through JSON and HTML	fixed	clipboard: regions and their pictures round-trip through JSON ;; html: a copy carries its regions and comes back from it ;; e2e:html-flavour	copies now carry text/html with the regions, as the original
+clipboard	round-trips regions and their images through JSON and HTML	fixed	clipboard: regions and their pictures round-trip through JSON ;; html: a copy carries its regions and comes back from it ;; html: the carried regions are untrusted ;; e2e:html-flavour	copies now carry text/html with the regions, as the original
 clipboard	finds the images regions show, in areas too	fixed	clipboard: the pictures regions show are found, in areas too ;; clipboard: a copied area keeps what is in it, pictures go to the document pasted into	a copied or duplicated area lost its contents before; pictures did not follow to another document
 clipboard	reads the bare list earlier versions copied, and ignores anything else	fixed	clipboard: the bare list earlier versions copied is read, anything else ignored ;; html: a copy carries its regions and comes back from it	
 clipboard	turns Djot attributes into styles and drops the app's markup	fixed	html: Djot attributes become styles and the app's markup is dropped	
@@ -48,4 +48,4 @@ clipboard	reads products, functions and brackets	fixed	latex: reads products, fu
 clipboard	converts sums, integrals and derivatives	fixed	latex: converts sums, integrals and derivatives	
 clipboard	converts matrices and strings	fixed	latex: converts matrices and strings	
 clipboard	reads back what Copy as LaTeX writes	fixed	latex: reads back what Copy as LaTeX writes	
-clipboard	exports solve blocks with Given and find lines	fixed	clipboard: a solve block is copied with its Given and find lines ;; html: copying regions offers formulas, tables and Given and find lines	
+clipboard	exports solve blocks with Given and find lines	fixed	clipboard: a solve block is copied with its Given and find lines ;; html: copying regions offers formulas, tables and Given and find lines ;; html: a copy holds the results of lines and solve blocks	
