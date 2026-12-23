@@ -41,7 +41,8 @@ UI_LINUX_DEP_LIB("wgpu_native");
 #include "../ui_clips.h"
 
 #define MAX_QUADS       4096u
-#define MAX_TRIS        4096u
+/* Quire: a 3D surface of 40 by 40 points with its grid lines takes about 16 000. */
+#define MAX_TRIS        32768u
 #define MAX_STROKES     4096u
 #define MAX_GLYPHS      32768u
 #define MAX_CLIPS       16384u
