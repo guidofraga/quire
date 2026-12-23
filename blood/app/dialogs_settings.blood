@@ -276,7 +276,7 @@ fn dlg_settings(s: State, mut v: ui.View<Msg>) {
                 dlg_pref_check(s, mut v, "latex", "settings.latex")
                 dlg_off_pick(s, mut v, "mathEditor", "settings.mathEditor", "settings.mathInPlace")
                 dlg_pref_check(s, mut v, "nameNotes", "settings.nameNotes")
-                dlg_off_check(s, mut v, "showChanges", "settings.showChanges")
+                dlg_pref_check(s, mut v, "showChanges", "settings.showChanges")
                 dlg_off_check(s, mut v, "tooltips", "settings.tooltips")
                 dlg_pref_check(s, mut v, "shiftContent", "settings.shiftContent")
             }
@@ -339,4 +339,25 @@ pub fn dlg_shift(mut s: State, down: bool, big: bool) -> bool {
     }
     s.start_line(x, y)
     true
+}
+
+/// Notes which results `now` shows differently from what is on screen, and the lines whose
+/// typing did it (changes.ts): they flash, unless the setting is off.
+pub fn dlg_flash(mut s: State, now: Vec<Item>) {
+    if s.items.len() == 0 || !dlg_on(s, "showChanges") { return }
+    let moved: Vec<str> = []
+    let causes: Vec<str> = []
+    for it in now {
+        let .Some(i) = s.item_index(it.id) else { continue }
+        if s.items[i].input != it.input {
+            if s.items[i].input.is_some() { causes.push(it.id.clone()) }
+        } else if s.items[i].result.is_some() && s.items[i].result != it.result {
+            moved.push(it.id.clone())
+        }
+    }
+    if moved.len() == 0 { return }
+    for id in causes { moved.push(id.clone()) }
+    s.dlg.flash = move moved
+    s.dlg.flash_new = true
+    s.dlg.flash_round += 1
 }

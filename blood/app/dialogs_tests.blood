@@ -199,3 +199,23 @@ test "Enter and Backspace on empty space move what is below, in one undo step" {
         assert !dlg_shift(mut s, true, false)
     }
 }
+
+test "an edit flashes the results it changes, unless the setting is off" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.private_run = true
+        s.show_document(empty_document(), "")
+        s.insert(quire.doc.Region { id: "a", kind: "math", json: json_of("{\"id\":\"a\",\"kind\":\"math\",\"expr\":\"a := 1\"}") }, 40.0, 40.0)
+        s.insert(quire.doc.Region { id: "b", kind: "math", json: json_of("{\"id\":\"b\",\"kind\":\"math\",\"expr\":\"a * 2\",\"show\":\"value\"}") }, 40.0, 140.0)
+        s.refresh()
+        assert s.dlg.flash.len() == 0
+        s.set_region("a", "{\"id\":\"a\",\"kind\":\"math\",\"expr\":\"a := 3\",\"at\":[40,40]}")
+        assert s.dlg.flash.contains("b") && s.dlg.flash.contains("a")
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        update_dialogs(mut s, .Unflash(s.dlg.flash_round), mut cmds)
+        assert s.dlg.flash.len() == 0
+        s.dlg.prefs = "{\"showChanges\":false}"
+        s.set_region("a", "{\"id\":\"a\",\"kind\":\"math\",\"expr\":\"a := 4\",\"at\":[40,40]}")
+        assert s.dlg.flash.len() == 0
+    }
+}

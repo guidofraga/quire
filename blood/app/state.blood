@@ -1276,11 +1276,15 @@ pub fn State.refresh(mut s: State) {
     if s.pages_wanted > s.pages { s.pages = s.pages_wanted }
     for it in items { s.text.set_page(it.id, (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
     align_notes(mut items)
+    dlg_flash(mut s, items)
     s.items = move items
 }
 
 /// Shows `d` as the open document.
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
+    // another document's results are not changes of these
+    s.items = []
+    s.dlg.flash = []
     s.bundle = bundle_of(d)
     s.bundle.path = path.clone()
     s.stamp = .None

@@ -34,6 +34,11 @@ pub struct Dialogs {
     /// The desktop asks for dark, and it is time to ask it again.
     desktop_dark: bool = false
     look: bool = false
+    /// Results an edit just changed, and what was typed to change them, flashing; `flash_new`
+    /// until the timer that ends it is set, `flash_round` telling a later flash from an earlier.
+    flash: Vec<str> = []
+    flash_new: bool = false
+    flash_round: u64 = 0
     /// Where a picture being chosen goes, and the dialog to come back to.
     image_for: str = ""
     back: str = ""
@@ -47,6 +52,8 @@ pub struct Dialogs {
     Query(str)
     /// Choose a picture for `page.header.image` (and its kind) or `page.backgrounds`.
     Image(str)
+    /// The flash of that round is over.
+    Unflash(u64)
     Up
     Down
     RunActive
