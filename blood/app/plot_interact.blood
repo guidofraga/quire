@@ -265,7 +265,7 @@ pub fn plot_body(s: State, mut v: ui.View<Msg>, item: Item, plot: quire.eval.plo
     }
     let animated = plot.frames.len() > 1
     if animated && (playing || frame > 0) && frame < plot.frames.len() { shown.series = plot.frames[frame].clone() }
-    let seen = quire.app.plot_view.Labels { series: labels.series.clone(), x: if labels.x.len() == 0 && !plot.three { x_name(s, item.id) } else { labels.x.clone() }, y: labels.y.clone(), z: labels.z.clone(), camera, group_digits: labels.group_digits }
+    let seen = quire.app.plot_view.Labels { series: labels.series.clone(), x: if labels.x.len() == 0 && !plot.three { x_name(s, item.id) } else { labels.x.clone() }, y: labels.y.clone(), z: labels.z.clone(), camera, group_digits: labels.group_digits, face: if s.text.font == "Quire Sans" { quire.app.SANS_FACE } else { 0u8 } }
     v.stack("plot-body", ui.Box.fixed(width, height)) { mut v =>
         quire.app.plot_view.draw_labelled(mut v, "plot", shown, width, height, quire.app.plot_view.Theme.light(), seen)
         if !plot.three && hover is .Some(x) && grab.is_none() {

@@ -49,9 +49,9 @@ typography	keeps sizes a document sets, in either typography	ok	typography: unty
 typography	reads a later typography it doesn't know as its highest	ok	typography: untypeset documents keep 10 pt, typeset ones 10.5, set sizes kept	
 typography	names the presets by what the document stores	fixed	the font presets are named by what the document stores	
 typography	leaves the stylesheet's stack for the default face	ok	the default face is the serif, the sans is used when the document names it	native drawing has no CSS stacks: asserted as the face text is drawn in
-typography	sets the sans beside Quire Math, which draws the symbols it lacks	differs		the sans is used for text, but plot labels keep the built-in face
-typography	falls back from a system font to the bundled faces, and keeps a family name inside its quotes	differs		a system font named in the document is stored but not used: text is drawn in Quire Text
-typography	draws math in a face a typeset document names, but Quire Math's own names stay the default	differs		a math face named in the document is stored but math is always drawn in Quire Math
+typography	sets the sans beside Quire Math, which draws the symbols it lacks	fixed	plot labels are measured in Quire Sans when the document is set in it	on screen; slanted axis titles stay the built-in italic, and printed or exported plots are untouched
+typography	falls back from a system font to the bundled faces, and keeps a family name inside its quotes	differs		a system font is stored but drawn in Quire Text. Needed: find the file of an installed family, read its advances (pdf/font.blood or vendor/math/tex/sfnt.blood) into the windowless layout, register it with Window.font
+typography	draws math in a face a typeset document names, but Quire Math's own names stay the default	differs		a named math face is stored but math is drawn in Quire Math. Needed: find the file, feed its MATH constants, variants, advances and outlines to the math layout in place of the built-in tables
 typography	leaves documents of the first typography as they were, SMath imports with their fonts included	ok	the default face is the serif, the sans is used when the document names it	math and plots are not restyled in any document
 typography	writes a font into the styles and prunes what is left empty on the way back	fixed	a font is written into the styles, and what is left empty is pruned	typing Quire Text now stores nothing
 labels	follow the document's language, not the interface's	ok	a document prints its words in its own language, English where it has none	

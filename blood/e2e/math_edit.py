@@ -14,7 +14,7 @@ import drive
 from drive import check, exprs, math, saved_in, scenario
 
 HERE_NAMES = set(drive.SCENARIOS)
-FIRST_ROW = (150, 131)
+FIRST_ROW = (186, 167)
 RESULT_ITEM = (585, 385)
 
 

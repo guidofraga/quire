@@ -167,8 +167,9 @@ fn dlg_run(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, s
         return
     }
     // a variable or a symbol is not remembered
-    if !id.starts_with("reveal:") && !id.starts_with("snippet:") { dlg_remember(mut s, id) }
+    if !id.starts_with("reveal:") && !id.starts_with("snippet:") && !id.starts_with("note:") { dlg_remember(mut s, id) }
     match id {
+        _ if id.starts_with("note:") => open_note(mut s, id["note:".len()..].clone())
         "new" => cmds.send(.New(0))
         "page_setup" => show_dialog(mut s, "page")
         "new_from_template" => { s.dlg.open = "templates" }

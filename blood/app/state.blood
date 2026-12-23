@@ -242,6 +242,9 @@ pub struct State {
     pages: u64 = 1
     /// Pages asked for with + New page, beyond what the content needs.
     pages_wanted: u64 = 0
+    /// The insertion point on empty paper (caret.blood), and the box Enter just left.
+    caret: Option<(f64, f64)> = .None
+    left_box: Option<(str, f64, f64)> = .None
     /// Sheets the content needs.
     needed: u64 = 1
     /// "Page 2 of 5" shown while scrolling (0: none), the showing's number and the offset seen.
@@ -556,6 +559,7 @@ pub fn State.fresh_id(mut s: State) -> str {
 
 /// The free line under the selected region, or under everything.
 fn State.next_spot(s: State) -> (f64, f64) {
+    if s.standing() is .Some(at) { return at }
     if s.item_index(s.selected) is .Some(i) {
         return (s.items[i].x, s.items[i].y + s.items[i].h + STEP)
     }
@@ -1474,6 +1478,9 @@ pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) 
     s.undo = []
     s.redo = []
     s.dirty = false
+    s.left_box = .None
+    // an empty document waits for typing
+    s.caret = if s.doc.regions.len() == 0 { .Some((36.0, 36.0)) } else { .None }
     s.palette = false
     s.saving_as = false
     s.refresh()

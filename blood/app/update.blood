@@ -100,6 +100,9 @@ pub const DEBOUNCE_MS: i64 = 150
 
 /// The id of the field being typed in, as the views nest it.
 pub fn editor_id(s: State) -> Option<ui.Id> {
+    if s.standing() is .Some(_) {
+        return .Some(ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("editor").child("ed"))
+    }
     let .Some(ed) = s.editing else { return .None }
     if ed.kind is .Cell {
         let box = region_box(s, ed.id, ed.row)
@@ -342,6 +345,7 @@ fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env
 
 /// A gallery pick: at the caret of the formula.
 fn insert_snippet(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
+    s.from_caret()
     if !tm_template(mut s, text, mut cmds) { math_insert(mut s, text) }
     focus_editor(s, mut cmds)
 }
@@ -407,7 +411,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         let how = follows(msg)
     let again = msg is .Follow(_)
     let before = s.selected.clone()
+    let stood = s.caret.is_some()
     apply(mut s, move msg, mut cmds)
+    // an edit or a selection takes the insertion point away; one that appears takes the keyboard
+    if s.editing.is_some() || s.selected != "" { s.caret = .None }
+    else if !stood && s.caret.is_some() { refocus(mut cmds) }
     // an emptied list stays empty at the next start
     if cleared { store_recent(mut s) }
     s.reveal(how, before, again, mut cmds)
@@ -484,6 +492,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             }
         }
         .Deselect => {
+            s.caret = .None
             s.commit()
             s.group = []
             s.selected = ""
@@ -525,7 +534,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
                 focus_editor(s, mut cmds)
             } else {
                 let line = s.editing is .Some(ed) && ed.kind is .Line
-                if line { s.next_line() } else { s.commit() }
+                if line {
+                    let done: str = if s.editing is .Some(ed) { ed.id.clone() } else { "" }
+                    s.next_line()
+                    s.caret_below(done)
+                } else { s.commit() }
                 refocus(mut cmds)
             }
         }
@@ -672,19 +685,23 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             let k = s.pages
             s.pages_wanted = k + 1
             s.refresh()
-            s.start_line(0.0, s.from_flow(k.to_f64() * (s.geom.h - s.geom.top - s.geom.bottom)))
+            s.put_caret(0.0, s.from_flow(k.to_f64() * (s.geom.h - s.geom.top - s.geom.bottom)))
             refocus(mut cmds)
         }
         .PageClick { x, y } => {
-            // the line waiting to be typed does not count as content of its page
+            let at = s.from_flow(y)
+            // the insertion point first: what the edit being left grows pushes it down too
+            s.caret = .Some((x, at))
             s.commit()
             s.group = []
+            s.selected = ""
             // an added page goes when the insertion point leaves it
-            if s.pages_wanted > 0 && s.kept_pages(.Some(s.from_flow(y))) != s.pages_wanted {
-                s.pages_wanted = s.kept_pages(.Some(s.from_flow(y)))
+            if s.pages_wanted > 0 && s.kept_pages(.Some(at)) != s.pages_wanted {
+                s.pages_wanted = s.kept_pages(.Some(at))
                 s.refresh()
             }
-            s.start_line(x, s.from_flow(y))
+            // at once too: what is typed before the next frame belongs to the insertion point
+            if editor_id(s) is .Some(id) { cmds.focus(id) }
             refocus(mut cmds)
         }
         .Autosave(_) | .Window(_) | .NoteSave(_) => {}

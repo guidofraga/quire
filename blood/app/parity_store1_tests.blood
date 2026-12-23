@@ -488,10 +488,9 @@ test "store1: a page break goes at the insertion point and makes room" {
     for r in s.doc.regions { if r.kind == "pagebreak" { br = r.id.clone() } }
     assert ps1_near(ps1_xy(s, br).1, 27.0)
     assert ps1_xy(s, "b").1 >= 45.0 && ps1_page(s, "b") == 1
-    // the line waiting to be typed is below the break
-    let .Some(ed) = s.editing else { assert false; return }
-    assert ps1_near(ps1_xy(s, ed.id).1, 45.0)
-    s.commit()
+    // the insertion point is below the break
+    let .Some(at) = s.standing() else { assert false; return }
+    assert ps1_near(at.1, 45.0)
     s.undo_step()
     assert ps1_ids(s.doc.regions) == "a b" && ps1_near(ps1_xy(s, "b").1, 36.0)
 }
@@ -665,8 +664,89 @@ test "store1: a page added with + New page lasts through a click and goes with B
         assert s.pages == 2
         update(mut s, .PageClick { x: 0.0, y: ps1_room(s) + 90.0 }, mut cmds)
         assert s.pages == 2 && s.pages_wanted == 2
-        assert dlg_shift(mut s, false, false)
+        s.caret_key(.Backspace, false)
         assert s.pages == 1
         cmds.drain({ move e => })
+    }
+}
+
+fn ps1_send(mut s: State, move m: Msg) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut s, move m, mut cmds)
+    cmds.drain({ move e => })
+}
+
+fn ps1_typed(mut s: State, text: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    ps1_send(mut s, .Math(.Text { text: text.clone(), x: 0.0, y: 0.0 }))
+}
+
+test "store1: a click puts the insertion point, and typing starts the line" {
+    provide { std.sys.Host } {
+        let s = ps1_a()
+        s.selected = "a"
+        ps1_send(mut s, .PageClick { x: 90.0, y: 180.0 })
+        assert s.standing() == .Some((90.0, 180.0)) && s.doc.regions.len() == 1 && !s.dirty && s.undo.len() == 0
+        for c in ["b", ":", "=", "2"] { ps1_typed(mut s, c) }
+        s.commit()
+        assert s.doc.regions.len() == 2 && s.standing().is_none()
+        s.undo_step()
+        assert s.doc.regions.len() == 1
+    }
+}
+
+test "store1: a quotation mark at the insertion point starts a text there" {
+    provide { std.sys.Host } {
+        let s = ps1_a()
+        ps1_send(mut s, .PageClick { x: 90.0, y: 180.0 })
+        ps1_typed(mut s, "\"")
+        for c in ["h", "i"] { ps1_send(mut s, .TextEdit(.Typed(c.clone()))) }
+        let .Some(ed) = s.editing else { assert false; return }
+        assert ed.lines[0] == "hi"
+        let id = ed.id.clone()
+        s.commit()
+        assert ps1_member(s, id, "text") == "hi"
+    }
+}
+
+test "store1: a line that grew moves the insertion point under it" {
+    provide { std.sys.Host } {
+        let s = ps1_a()
+        s.put_caret(0.0, 27.0)
+        let before: Vec<(str, f64)> = [("a", 18.0)]
+        s.items[0].h = 40.0
+        s.push_grown(before)
+        assert s.caret == .Some((0.0, 54.0))
+    }
+}
+
+test "store1: the arrows keep the insertion point on the paper, not on the free canvas" {
+    provide { std.sys.Host } {
+        let s = ps1_a()
+        s.canvas = false
+        s.put_caret(0.0, 0.0)
+        s.caret_key(.Left, false)
+        s.caret_key(.Up, true)
+        assert s.caret == .Some((0.0, 0.0))
+        s.canvas = true
+        s.caret_key(.Left, false)
+        s.caret_key(.Up, false)
+        assert s.caret == .Some((-STEP, -STEP))
+    }
+}
+
+test "store1: Enter and Backspace at the insertion point move what is below, one undo step each" {
+    provide { std.sys.Host } {
+        let s = ps1_a()
+        let y0 = ps1_xy(s, "a").1
+        s.put_caret(0.0, 0.0)
+        ps1_send(mut s, .Math(.Key { key: .Enter, mods: ui.Mods {}, x: 0.0, y: 0.0 }))
+        assert ps1_near(ps1_xy(s, "a").1, y0 + 2.0 * STEP)
+        assert s.standing() == .Some((0.0, 0.0)) && s.undo.len() == 1 && s.doc.regions.len() == 1
+        s.undo_step()
+        assert ps1_near(ps1_xy(s, "a").1, y0)
+        // nothing to move up: the history, what was undone included, stays as it was
+        s.put_caret(0.0, 180.0)
+        ps1_send(mut s, .Math(.Key { key: .Delete, mods: ui.Mods {}, x: 0.0, y: 0.0 }))
+        assert s.standing() == .Some((0.0, 180.0)) && s.undo.len() == 0 && s.redo.len() == 1
     }
 }

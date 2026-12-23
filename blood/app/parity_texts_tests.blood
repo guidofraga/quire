@@ -366,3 +366,9 @@ priv fn pt_boundary(lines: Vec<str>, at: u64) -> bool {
     for (_, place) in caret_places(std.text.join(lines, "\n")) { if place == at { return true } }
     false
 }
+
+test "plot labels are measured in Quire Sans when the document is set in it" {
+    let own = quire.app.plot_view.label_width("Load kN", 11.0, 0u8)
+    let sans = quire.app.plot_view.label_width("Load kN", 11.0, quire.app.SANS_FACE)
+    assert sans > 0.0 && sans != own
+}
