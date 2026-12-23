@@ -17,16 +17,23 @@ pub struct TextCtx {
     labels: Map<str, str> = Map.new()
     /// A result field as typed to the value it shows.
     fields: Map<str, str> = Map.new()
+    /// What the `{fields}` of a text read on the page it is on; unset before the pages are known.
+    here: Option<FieldContext> = .None
     /// A document without the typeset type scale keeps the plain rules of `.text-body`.
     legacy: bool = false
     /// Inline math as written to what it shows, for the region being set.
     maths: Map<str, InlineValue> = Map.new()
 }
 
+/// `s` with its page fields written out.
+pub fn filled(c: TextCtx, s: str) -> str {
+    if s.contains("{") && c.here is .Some(f) { fill_fields(s, f.clone()) } else { s.clone() }
+}
+
 priv fn inlines(c: TextCtx, xs: Vec<quire.doc.djot.Inline>, st: Style, mut out: Vec<Piece>) {
     for x in xs {
         match x {
-            .Text(s) => words(c.fonts, st, s, mut out),
+            .Text(s) => words(c.fonts, st, filled(c, s), mut out),
             .Smart(s) => words(c.fonts, st, s, mut out),
             .Softbreak => words(c.fonts, st, " ", mut out),
             .Hardbreak => out.push(Piece { brk: true }),

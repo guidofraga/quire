@@ -311,6 +311,31 @@ priv fn build(document: quire.doc.Document, report: quire.service.Report, move f
             }
         }
     }
+    // texts and tables with `{fields}` are drawn again, as on the page each starts on
+    let base = Fields { file: file_field(file), title: localized(member(meta, "title"), lang), author: all_authors(meta), company: text_of(meta, "company"), date: local_date(stamp_date(date), lang), time: local_time(stamp_time(date), lang) }
+    for i in 0..list.len() {
+        if list[i].parts.is_empty() { continue }
+        let k = list[i].parts[0].page
+        for p in placed {
+            let .Some(r) = document.at(p.path) else { continue }
+            if r.id != list[i].id || !(r.kind == "text" || r.kind == "table") || !r.json.encode().contains("{") { continue }
+            let section: str = ""
+            for h in headings { if h.level == 1 && h.at <= k + 1 { section = h.title.clone() } }
+            sheet.text.here = .Some(FieldContext { page: page_label(page, k), pages, date: base.date.clone(), time: base.time.clone(), file: base.file.clone(), title: base.title.clone(), author: base.author.clone(), company: base.company.clone(), section })
+            if r.kind == "text" {
+                fill_inline(mut sheet, r, report, views)
+                list[i].block = padded(text_block(sheet, r, p.x, g.content_w, numbers.get(r.id) ?? ""))
+            } else {
+                let view: Option<view quire.service.RegionView> = .None
+                if views.lookup(r.id) is .Some(n) { view = report.regions.get_view(n) }
+                let block = captioned(sheet, r, captions.get(r.id) ?? "", table_block(sheet, r, view))
+                let label: str = captions.get(r.id) ?? ""
+                if !label.is_empty() { continued(sheet, mut block, label.replace(" –", ""), lang) }
+                list[i].block = padded(block)
+            }
+        }
+    }
+    sheet.text.here = .None
     for i in tocs {
         for p in placed {
             if document.at(p.path) is .Some(r) && r.id == list[i].id {
@@ -319,7 +344,7 @@ priv fn build(document: quire.doc.Document, report: quire.service.Report, move f
         }
     }
 
-    let fields = Fields { file: file.clone(), title: localized(member(meta, "title"), lang), author: first_author(meta), company: text_of(meta, "company"), date: local_date(stamp_date(date), lang), time: local_time(stamp_time(date), lang) }
+    let fields = Fields { file: file_field(file), title: localized(member(meta, "title"), lang), author: all_authors(meta), company: text_of(meta, "company"), date: local_date(stamp_date(date), lang), time: local_time(stamp_time(date), lang) }
     let out: Vec<Page> = []
     for _ in 0..pages { out.push(Page {}) }
     let section: str = ""
@@ -348,6 +373,11 @@ priv fn backgrounds(page: std.json.Value, g: Geom, k: u64, by_name: Map<str, u64
         let whole = text_of(b, "fit") == "page"
         ops.push(Op.Image { image, x: if whole { 0.0 } else { g.left }, y: if whole { 0.0 } else { g.top }, w: if whole { g.paper_w } else { g.content_w }, h: if whole { g.paper_h } else { g.content_h } })
     }
+}
+
+/// `{file}` is the document's file name.
+priv fn file_field(stem: str) -> str {
+    if stem.is_empty() { "Untitled.quire" } else if stem.ends_with(".quire") || stem.ends_with(".quirez") { stem.clone() } else { "$stem.quire" }
 }
 
 /// The two halves of `YYYY-MM-DD HH:MM`; the time may be absent.
@@ -379,10 +409,16 @@ pub fn local_date(iso: str, lang: str) -> str {
     iso.clone()
 }
 
-priv fn first_author(meta: std.json.Value) -> str {
+priv fn all_authors(meta: std.json.Value) -> str {
     let a = member(meta, "authors")
-    if a.at_view(0) is .Some(x) { return x.as_str() ?? "" }
-    text_of(meta, "author")
+    let out: str = ""
+    for i in 0..a.len() {
+        if a.at_view(i) is .Some(x) {
+            if i > 0 { out.push(", ") }
+            out.push(x.as_str() ?? "")
+        }
+    }
+    if out.is_empty() { text_of(meta, "author") } else { out }
 }
 
 /// `.region { padding: 2px 3px }`.

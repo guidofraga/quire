@@ -249,6 +249,9 @@ pub fn put_field(mut s: State, field: str, typed: str) {
         if text == "true" { .Some(json_of("true")) } else { .None }
     } else if kind == "B" {
         .Some(json_of(if text == "true" { "true" } else { "false" }))
+    } else if kind == "l" && value_at(json, path).is_object() {
+        // the translation shown changes, the others stay
+        .Some(s1_with(value_at(json, path), text, s1_lang(s.doc)))
     } else if text == "" {
         .None
     } else if kind == "m" {
@@ -256,8 +259,6 @@ pub fn put_field(mut s: State, field: str, typed: str) {
         if n is .Ok(x) { .Some(json_str("${number_text(x)}mm")) } else { return }
     } else if kind == "j" {
         .Some(json_of(text))
-    } else if kind == "l" && value_at(json, path).is_object() {
-        .Some(with_member(value_at(json, path), lang_tag(s), json_str(text)))
     } else {
         .Some(json_str(text))
     }
@@ -448,7 +449,7 @@ fn input(s: State, mut v: ui.View<Msg>, key: str, label: str, id: str, path: str
     let field = "$id|$path|$kind"
     let json = region_json(s, id)
     let value = if s.panel.draft_field == field { s.panel.draft.clone() }
-        else if kind == "l" { localized(value_at(json, path), lang_tag(s)) }
+        else if kind == "l" { s1_shown(value_at(json, path), s1_lang(s.doc)) }
         else { shown_value(value_at(json, path)) }
     labelled(mut v, key, label, s.dark) { mut v =>
         text_input(mut v, "in", label, value, placeholder, mono, s.dark,

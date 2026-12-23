@@ -7,9 +7,23 @@ fn object_at(j: std.json.Value, key: str) -> std.json.Value {
     std.json.Value.Null
 }
 
+/// The file's name as `{file}` writes it.
+pub fn file_label(path: str) -> str {
+    let p: str = path.clone()
+    while p.ends_with("/") { p = p[..p.len() - 1].clone() }
+    let name: str = ""
+    for part in p.split("/") { name = part.clone() }
+    if name.is_empty() { "Untitled.quire" } else { name }
+}
+
 /// The text of one slot with its fields written out.
 pub fn band_words(s: State, template: str, page: u64) -> str {
-    if template == "" { return "" }
+    if !template.contains("{") { return template.clone() }
+    quire.pdf.fill_fields(template, s.field_context(page))
+}
+
+/// What the `{fields}` read on sheet `page` (from 0).
+pub fn State.field_context(s: State, page: u64) -> quire.pdf.FieldContext {
     let meta = object_at(s.doc.json, "meta")
     let section = ""
     let room = s.geom.h + SHEET_GAP
@@ -34,17 +48,17 @@ pub fn band_words(s: State, template: str, page: u64) -> str {
     }
     let lang: str = member_str(meta, "lang").clone()
     if lang == "" { lang = "en" }
-    quire.pdf.fill_fields(template, quire.pdf.FieldContext {
+    quire.pdf.FieldContext {
         page: quire.pdf.page_label(object_at(s.doc.json, "page"), page),
         pages: s.pages,
         date: quire.pdf.local_date(s.today, lang),
         time: quire.pdf.local_time(s.clock, lang),
-        file: s.title(),
+        file: file_label(s.path),
         title: quire.pdf.localized(object_at(meta, "title"), lang),
         author,
         company: member_str(meta, "company").clone(),
         section,
-    })
+    }
 }
 
 pub fn sheet_bands(s: State, mut v: ui.View<Msg>, page: u64) {

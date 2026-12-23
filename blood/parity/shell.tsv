@@ -4,7 +4,7 @@ disk	writes nothing more when the file changed and the person walks away	ok	pari
 disk	does what '%s' says	fixed	parity disk: walking away from a changed file writes nothing, and each answer does what it says ;; parity disk: keeping mine that cannot be written still remembers what was seen	keep/theirs/copy; a failed 'keep mine' no longer forgets the stamp
 disk	follows a file that was renamed	ok	parity disk: a renamed note keeps its stamp	the note is read again from its new place; the stamp is by content
 disk	are kept for the banner after an open, and cleared by the next clean open	differs		warnings show joined in the status message, gone at the next action; no banner with Details
-recovery	keeps the latest edits, not only the first	fixed	e2e:recovery-keeps-latest	a playing plot or steady events no longer put the copy off forever (10 s at most)
+recovery	keeps the latest edits, not only the first	ok	e2e:recovery-keeps-latest	
 recovery	waits for a pause in typing, and drops the copy once saved	ok	e2e:recovery-waits-for-a-pause ;; e2e:recovery-keeps-latest	
 recovery	drops the copy only after a copy still being written has landed	na		copies are written synchronously: there is never one still on its way when the document is saved
-recoveryKept	is not cleared by a clean document, only replaced once there is work to keep	ok	e2e:recovery-old-copy-kept	each run writes its own file; an earlier one goes only on Restore or Discard
+recoveryKept	is not cleared by a clean document, only replaced once there is work to keep	ok	e2e:recovery-old-copy-kept ;; the recovery copy is offered back, and a damaged one is put aside	each run writes its own file; an earlier one goes only on Restore or Discard

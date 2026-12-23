@@ -92,13 +92,21 @@ test "parity disk: a renamed note keeps its stamp" {
         let tmp = std.r#test.TempDir.with_prefix("quire-parity-moved")?
         let dir: str = tmp.path().clone()
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let old = disk_file(dir, "old.quire")?
+        let old = disk_file(dir, "Old.quire")?
         let s = State.new()
+        s.panel.book = dir.clone()
         assert s.read_from(old)
-        let seen = s.stamp.clone() ?? ""
-        let now = std.path.join(dir, "new.quire")
-        std.sys.Fs.rename(old, now)?
-        assert s.read_from(now)
-        assert s.path == now && (s.stamp.clone() ?? "") == seen
+        rename_note(mut s, "ren|Old.quire|s", "New")
+        let now = std.path.join(dir, "New.quire")
+        assert s.path == now && !(std.sys.Fs.exists(old)?)
+        assert (s.stamp.clone() ?? "") == (quire.service.files.file_stamp(now) ?? "?")
+        disk_edit(mut s, "L := 8 'm")
+        assert s.write_to(now)
+        assert s.conflict == ""
+        let file = std.path.join(now, "document.json")
+        std.sys.write_text(file, FIXTURE)?
+        disk_edit(mut s, "L := 9 'm")
+        assert !s.write_to(now)
+        assert s.conflict == now
     }
 }

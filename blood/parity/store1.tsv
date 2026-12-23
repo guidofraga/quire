@@ -1,0 +1,55 @@
+store	undoes and redoes a change	ok	store1: undo and redo a change	
+store	forgets the redo branch after a new change	ok	store1: a new change forgets the redo branch	
+store	switches views without an edit or an undo step	fixed	store1: switching views is no edit and no undo step	was an undo step and marked the document edited
+store	does nothing with an empty history	ok	store1: an empty history does nothing	
+store	keeps changes made without history out of it	ok	store1: changes made without history stay out of it	no mutate(history=false) here: the direct write is what stands for it
+store	starts a fresh history with each document	ok	store1: each document starts a fresh history	
+store	skips steps that changed nothing	fixed	store1: steps that changed nothing are skipped	
+store	keeps 300 steps of a short document	fixed	store1: a short document keeps 300 steps	kept 100
+store	keeps fewer steps of a long document, but at least 20	fixed	store1: a long document keeps fewer steps, but at least 20	the number kept is worked out from the current document's size, not the sum of the steps
+store	never keeps fewer than 20 steps	fixed	store1: never fewer than 20 steps	
+store	removes properties set to nothing	ok	store1: a property set to nothing is removed	
+store	picks the document language, else the first	ok	store1: localized picks the document language, else the first	
+store	edits the translation that is shown, keeping the others	fixed	store1: editing changes the translation shown, keeping the others	
+store	typing into text in several languages changes the one on the page	fixed	store1: typing into text in several languages changes the one on the page	such text showed empty in the editor and committing it lost every translation
+store	an edit changes the translation that is shown and keeps the others	fixed	store1: a title edit changes the translation shown and keeps the others	the title bar read Untitled and the edit could add a language
+store	a plain title stays a plain string, and an empty one is removed	fixed	store1: a plain title stays a string, and an empty one is removed	a translated title emptied now keeps the other languages
+store	a save marks the document clean	ok	store1: a save marks the document clean	
+store	an edit made while saving keeps the document Edited	na		the file is written within the same step as the save command: no edit can happen while it is written
+store	lets an editor put what is half typed into the document first	ok	store1: an editor's half typed line goes into the document	
+store	never shows the last document's results or held-back errors	ok	store1: nothing of the last document shows in the next	no held-back report here: results are recomputed for the document shown
+store	leaves nothing of itself for the next document	ok	store1: an edit left behind leaves nothing for the next document	
+store	leaves nothing of itself after undo	ok	store1: an edit left behind leaves nothing after undo	
+store	shows the last one asked for	na		opening reads the file within one step: two opens cannot overlap
+store	drops an open once another document was loaded meanwhile	na		opening reads the file within one step: nothing can load meanwhile
+store	is not an undo step, and leaves the document unedited	fixed	store1: laying out an import is no undo step and no edit	SMath worksheets open with their lines settled
+store	numbers headings by level, restarting below	ok	store1: headings are numbered by level	asserted on the numbers references and contents use
+store	does not number the title	ok	store1: the title is not numbered	
+store	numbers figures and tables separately, only when captioned	ok	store1: figures and tables are numbered separately, only when captioned	
+store	orders by position, not by storage order	ok	store1: numbering follows position, not storage	
+store	keeps a region whole by starting it on the next page	ok	store1: a region that would cross the page starts on the next	
+store	gives {section} the first-level heading a page is in	fixed	store1: the section of a page is its first-level heading	{section} showed the first heading of any level on the page
+store	adds blank pages on request, but never prints them	fixed	store1: blank pages are added on request, never needed ones	asserted through needed pages; PDF export never had the blank ones
+store	maps document points to the scene and back	fixed	store1: document points map to the sheets and back	a click below a page break or a moved region placed the line elsewhere
+store	starts what follows a page break on the next page, keeping its distance from the break	ok	store1: what follows a page break starts the next page	
+store	shows the page a final page break starts, but doesn't print it	fixed	store1: the page a final page break starts is shown, not printed	
+store	moves a heading to the next page with the region after it	ok	store1: a heading moves to the next page with what follows it	
+store	moves only the heading, not what is before it	ok	store1: only the heading moves, not what is before it	
+store	leaves a heading where it is when the region after it fits	ok	store1: a heading stays where what follows it fits	
+store	moves what is below a collapsed area up and hides its content	ok	store1: a collapsed area hides its content and pulls up what is below	
+store	knows the top of a page from the rest of it	fixed	store1: the top of a page	
+store	brings what starts the page back onto the previous one, in one undo step	fixed	store1: what starts the page comes back in one undo step	Backspace on an empty line at the top of a page
+store	keep only up to the one with the insertion point	fixed	store1: blank pages stay only up to the insertion point	
+store	go one at a time with Backspace, never a page with content	fixed	store1: Backspace removes blank pages one at a time	
+store	puts it at the insertion point, makes room, and starts the next page	fixed	store1: a page break goes at the insertion point and makes room	went below the selection without moving anything
+store	leaves the area when dragged below it, keeping its place on the page	fixed	store1: a region dragged below its area leaves it	moved regions never changed area
+store	joins an open area when dropped in its band, at the same place on the page	fixed	store1: a region dropped in an open area joins it where it was	
+store	stays put when moved within its area, and takes the innermost of nested areas	fixed	store1: a move within an area stays, into a nested one goes deeper	
+store	puts a region typed or inserted in an area's band into the area, as one undo step	fixed	store1: a region typed or inserted in an area goes into it	a typed new line takes two undo steps (line, then text); insertion asserted with a table
+store	never drops a region into a collapsed area, and undoes as one step with the move	fixed	store1: nothing drops into a collapsed area, and leaving one undoes as one step	
+store	deletes a collapsed area and its content, and keeps what is below where it was seen (#8)	fixed	store1: deleting a collapsed area keeps what is below where it was seen	
+store	closes an open area's band too, and leaves what is above or beside it	fixed	store1: deleting an open area closes its band	
+store	keeps a region dragged out of the area when the area goes	fixed	store1: a region dragged out of an area stays when the area goes	it was deleted with the area
+store	moves only the area's own level	fixed	store1: deleting inside an area moves only that level	
+store	finds the full-width bands nothing else overlaps	fixed	store1: the full-width bands nothing else overlaps	
+store	moves what is below up into a band left empty across the width, in one undo step	fixed	store1: deleting closes the band left empty, in one undo step	the gap was left open
