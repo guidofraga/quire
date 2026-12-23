@@ -351,6 +351,8 @@ fn command_msg(id: u64) -> Msg {
 }
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    // work elsewhere on the page ends a header or footer session
+    if s.hf.is_some() && (msg is .PageClick { x: _, y: _ } || msg is .Select(_) || msg is .BeginEdit) { s.end_hf() }
     if msg is .Autosave(generation) {
         if generation == 0 { s.rescue_due = false }
         if generation == 0 || generation == s.edits { s.keep_recovery() }
@@ -673,7 +675,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .SetRegion { id, json } => s.set_region(id, json)
         .Plot(m) => update_plot(mut s, m, mut cmds)
         .SetMeta { json } => s.set_meta(json)
-        .Hf(m) => s.hf_message(m, (std.time.wall_ns() / 1_000_000).to_u64())
+        .Hf(m) => {
+            let picked: Option<u64> = if m is .Pick(i) { .Some(i) } else { .None }
+            s.hf_message(m, (std.time.wall_ns() / 1_000_000).to_u64())
+            if picked is .Some(i) { cmds.focus(hf_slot_id(s, i)) }
+        }
         .Dlg(m) => {
             update_dialogs(mut s, m.clone(), mut cmds)
             if s.dlg.open == "templates" && s.act.templates.len() == 0 { s.list_templates() }

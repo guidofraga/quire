@@ -54,3 +54,37 @@ test "parity header: which pages an edit reaches" {
     assert scope_label(2, true, true, 1) == "Odd pages but the first"
     assert scope_label(1, true, true, 1) == "Even pages"
 }
+
+test "parity header: a slot splits into text and the fields it knows" {
+    let t = hf_tokens("Page {page} of {pages}")
+    assert t.len() == 4
+    assert !t[0].field && t[0].text == "Page " && t[1].field && t[1].text == "page"
+    assert !t[2].field && t[2].text == " of " && t[3].field && t[3].text == "pages"
+    assert hf_tokens("{date}").len() == 1 && hf_tokens("{date}")[0].field
+    assert hf_tokens("").len() == 0
+}
+
+test "parity header: braces that are not a field stay text" {
+    let t = hf_tokens("{nope} {page} {")
+    assert t.len() == 3
+    assert !t[0].field && t[0].text == "{nope} " && t[1].field && t[2].text == " {"
+}
+
+test "parity header: the tokens give back exactly the text" {
+    let texts: Vec<str> = ["{author} | {company}", "{page} / {pages}", "a{section}b", "{x}{title}{", "plain"]
+    for t in texts { assert hf_text(hf_tokens(t)) == t }
+}
+
+test "parity header: a slot is one line with ordinary spaces" {
+    assert hf_one_line("a\u{a0}b\nc") == "a b c"
+}
+
+test "parity header: a session that changes nothing adds no undo step" {
+    let s = State.new()
+    s.canvas = false
+    s.doc.json = json_of("{\"format\":\"quire/1\",\"page\":{}}")
+    let dirty = s.dirty
+    s.hf_message(.Open { header: true, page: 0 }, 0)
+    s.hf_message(.Done, 0)
+    assert s.dirty == dirty
+}

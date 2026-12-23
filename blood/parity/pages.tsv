@@ -43,14 +43,14 @@ fields	marks an unknown name as an error with the message as its tooltip, never 
 fields	fills the placeholders of rendered text and keeps them live	ok	parity fields: the fields of a text are filled and follow their variable	
 fields	numbers table cells' fields row by row, skipping formulas	fixed	parity fields: table cells' fields are numbered row by row, formulas skipped ;; parity fields: a result field takes its value, and follows it	table cells showed {= M} on screen
 fields	are written to Djot as typed, everything else escaped	ok	parity fields: written to Djot as typed, everything else escaped	
-headerFooter	splits a slot into text and the fields it knows	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
-headerFooter	leaves braces that are not a field as text	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
-headerFooter	gives back exactly the text it was made from	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
-headerFooter	shows fields as chips named in words, and reads back as the text in the file	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
-headerFooter	reads a slot on one line, with ordinary spaces	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
-headerFooter	turns {page} typed by hand into a chip and keeps the caret after it	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
-headerFooter	keeps the caret in the text when a field is closed before it	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
-headerFooter	leaves text without fields alone	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
+headerFooter	splits a slot into text and the fields it knows	fixed	parity header: a slot splits into text and the fields it knows	
+headerFooter	leaves braces that are not a field as text	fixed	parity header: braces that are not a field stay text	
+headerFooter	gives back exactly the text it was made from	fixed	parity header: the tokens give back exactly the text	
+headerFooter	shows fields as chips named in words, and reads back as the text in the file	differs		a slot shows its fields as named chips while another is being typed in; the slot in use shows the {page} text, and a field button adds at its end
+headerFooter	reads a slot on one line, with ordinary spaces	fixed	parity header: a slot is one line with ordinary spaces	
+headerFooter	turns {page} typed by hand into a chip and keeps the caret after it	differs		a slot shows its fields as named chips while another is being typed in; the slot in use shows the {page} text, and a field button adds at its end
+headerFooter	keeps the caret in the text when a field is closed before it	differs		a slot shows its fields as named chips while another is being typed in; the slot in use shows the {page} text, and a field button adds at its end
+headerFooter	leaves text without fields alone	fixed	parity header: braces that are not a field stay text ;; e2e:hf-type-on-the-page	
 headerFooter	joins typing in one slot into one step, and keeps a field inserted as its own	fixed	parity header: typing in one slot is one step, a field inserted is its own	
 headerFooter	starts a new step after a pause or in another slot	fixed	parity header: a pause or another slot starts a step	
 headerFooter	keeps whole bands, an absent one included, apart from later changes	fixed	parity header: whole bands, an absent one included ;; e2e:hf-type-on-the-page	

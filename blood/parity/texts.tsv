@@ -1,10 +1,10 @@
 richtext	%j comes back byte for byte	ok	a text opened and closed is stored byte for byte, every example of the original	
 richtext	%j is rewritten as Djot that reads the same	na		there is no HTML-to-Djot writer: the source is edited in place and never regenerated
-richtext	keeps what it can't edit as uneditable blocks	differs		a text holding a table, code, footnote or image opens whole as Djot source, not as shown with that block locked
-richtext	rewrites only that block	ok	typing in the whole document changes only what was typed	the text has a table so it is edited as source; unlike the original, the double blank line after the paragraph is kept
-richtext	keeps the link when typing inside it	ok	typing in the whole document changes only what was typed	edited as source; the double blank line is kept
+richtext	keeps what it can't edit as uneditable blocks	fixed	tables, code, footnotes and pictures are locked, the rest is edited ;; typing beside a locked block stores it byte for byte ;; e2e:locked-text	a table, code, footnote or picture block is shown and locked; it cannot be deleted or moved either; what else the original locks (task lists, divs, rules, comments) is edited in place without loss; a text of locked blocks only opens as source
+richtext	rewrites only that block	ok	typing in the whole document changes only what was typed	unlike the original, the double blank line after the paragraph is kept
+richtext	keeps the link when typing inside it	ok	typing in the whole document changes only what was typed	the double blank line is kept
 richtext	writes a block typed in and undone as it was	ok	typing in the whole document changes only what was typed	
-richtext	keeps a table that is moved	differs		no block can be moved by the editor; in the source editor the user moves the lines
+richtext	keeps a table that is moved	differs		no block can be moved by the editor: a table in a text is locked where it is
 richtext	finds the whole link around the caret	fixed	the whole link around the caret is found	
 richtext	changes and removes a link	fixed	a link is changed and removed ;; e2e:texts-link-field	an emptied address in the link box removes the link
 richtext	links the selection	fixed	the selection is linked, marks inside the link ;; e2e:texts-link-field	
