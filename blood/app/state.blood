@@ -121,6 +121,7 @@ pub struct State {
     menu_x: f32 = 417.0
     menu_y: f32 = 360.0
     dlg: Dialogs = Dialogs {}
+    math: MathSession = MathSession {}
     act: Act = Act {}
     panel: PanelState = PanelState {}
     dirty: bool = false

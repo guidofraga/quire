@@ -196,5 +196,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             if s.palette { palette_view(s, mut v) }
         }
         dialog_view(s, mut v)
+        math_overlay(s, mut v)
     }
 }
