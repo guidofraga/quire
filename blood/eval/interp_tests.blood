@@ -304,3 +304,9 @@ test "a matrix argument is read where the worksheet holds it, and copied when wr
     // as in the original, the loop variable keeps its last value
     assert error(env, "r(v)") == "indexing needs a matrix, not a number"
 }
+
+test "eliminations in a loop count against the whole evaluation" {
+    let env = Env.new()
+    let_(mut env, "M", "identity(500)")
+    assert error(env, "sum(rank(M), k, 1, 100000)") == "evaluation stopped after 20000000 steps: this takes too long (an endless loop, or a matrix too large?)"
+}
