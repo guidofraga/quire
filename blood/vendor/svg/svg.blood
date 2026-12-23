@@ -950,7 +950,7 @@ priv fn is_non_rendered_container(data: [u8], tag: Span) -> bool {
         5u64 => span_eq(data, tag, "title") || span_eq(data, tag, "style"),
         6u64 => span_eq(data, tag, "symbol") || span_eq(data, tag, "filter") || span_eq(data, tag, "marker"),
         7u64 => span_eq(data, tag, "pattern"),
-        8u64 => span_eq(data, tag, "clipPath") || span_eq(data, tag, "metadata"),
+        8u64 => span_eq(data, tag, "clipPath") || span_eq(data, tag, "metadata") || span_eq(data, tag, "flowRoot"),
         14u64 => span_eq(data, tag, "linearGradient") || span_eq(data, tag, "radialGradient"),
         _ => false,
     }

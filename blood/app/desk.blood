@@ -29,3 +29,11 @@ pub fn State.paste_picture(mut s: State, bytes: Vec<u8>) {
         s.place_picture(src)
     } catch { quire.doc.DocError { message } => { s.message = message.clone() } }
 }
+
+/// "Copy as Image" of a plot: it is drawn alone and put on the clipboard.
+pub fn State.copy_plot_image(mut s: State, host: u64, id: str) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if draw_one_plot(s, id) is .Some(png) {
+        if ui.WindowHost.clipboard_write_image(host, png.view_of()) == 1 { return }
+    }
+    s.message = act_say(s, "The picture could not be copied", "Não foi possível copiar a imagem", "No se pudo copiar la imagen")
+}
