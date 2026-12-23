@@ -716,10 +716,35 @@ fn swatch(s: State, mut v: ui.View<Msg>, id: str, i: u64) {
 
 fn swatch_box(s: State, mut v: ui.View<Msg>, id: str, i: u64) {
     let k = control_ink(s.dark)
+    let key = "colour|$id|$i"
     let box = v.style(ui.Style { bg: .Some(k.field), border: .Some(k.border), border_w: 1.0, radius: 5.0 })
     let fill = v.style(ui.Style { bg: .Some(series_colour(s, id, i)) })
-    v.col("box", ui.Box { h: .Fixed(26.0), style: box, pad: ui.Insets.xy(5.0, 4.0) }) { mut v =>
-        v.rect("fill", ui.Box { h: .Fill, style: fill })
+    v.col("picker", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+        v.stack("box", ui.Box { h: .Fixed(26.0) }) { mut v =>
+            v.rect("frame", ui.Box { h: .Fill, style: box })
+            v.col("in", ui.Box { h: .Fill, pad: ui.Insets.xy(5.0, 4.0) }) { mut v =>
+                v.rect("fill", ui.Box { h: .Fill, style: fill })
+            }
+            v.on_click(.Panel(.Choose(key.clone())))
+        }
+        if s.panel.open == key { colours(mut v, id, i) }
+    }
+}
+
+/// The colours a series may take; the file keeps `#rrggbb`.
+fn colours(mut v: ui.View<Msg>, id: str, i: u64) {
+    let codes: Vec<str> = ["#2a78d6", "#d9622b", "#1b9e77", "#9c5bd6", "#c62828", "#b8860b", "#5b616d", "#1f2328"]
+    let inks: Vec<u32> = [0x2a78d6, 0xd9622b, 0x1b9e77, 0x9c5bd6, 0xc62828, 0xb8860b, 0x5b616d, 0x1f2328]
+    for line in 0..2u64 {
+        v.row_ix(line, ui.Box { h: .Fixed(22.0), gap: 4.0 }) { mut v =>
+            for n in 0..4u64 {
+                let at = line * 4 + n
+                let style = v.style(ui.Style { bg: .Some(rgb(inks[at])), hover_bg: .Some(rgb(inks[at])), radius: 4.0, pad: ui.Insets.zero() })
+                v.stack_ix(n, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0) }) { mut v =>
+                    v.button_box("b", "", .Fill, .Fill, style, .Panel(.Put { field: "$id|series.$i.style.color|s", value: codes[at].clone() }))
+                }
+            }
+        }
     }
 }
 
