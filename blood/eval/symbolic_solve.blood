@@ -1,0 +1,348 @@
+/// `solve`: polynomials, equations with fractions, one unknown isolated through exp, ln, sin
+/// and the like, and linear systems.
+namespace quire.eval.symbolic
+
+/// Where solving exactly gives up: how to get a number instead.
+priv fn numeric_hint(x: str) -> str {
+    "for a number, give $x a range with = instead of →: solve(f($x) == 0, $x, a, b)"
+}
+
+const INTERNAL: str = "internal error: the equations have an unexpected shape"
+
+struct Root { value: f64, at: u64 }
+
+/// The real solutions of `e == 0` for `x`: one value, or a column of them.
+priv fn solve(e: Sx, x: str, mut w: Work) -> Sx fails { quire.eval.EvalError } {
+    let found = roots(e, x, mut w)?
+    let list: Vec<Sx> = []
+    let seen: Vec<str> = []
+    for r in found {
+        let s = simplify(r, mut w)
+        let k = key_of(s, mut w)
+        if !has_str(seen, k) { list.push(move s) }
+        seen.push(move k)
+    }
+    // in increasing order where that is clear (names counted as 1: -a before a)
+    let order: Vec<Root> = []
+    for i in 0..list.len() {
+        if approx(list[i], { _ => .Some(1.0) }) is .Some(v) { order.push(Root { value: v, at: i }) }
+    }
+    if order.len() == list.len() {
+        order.sort_by { a, b => total_cmp(a.value, b.value) }
+        let sorted: Vec<Sx> = []
+        for r in order { sorted.push(list[r.at].clone()) }
+        list = move sorted
+    }
+    if list.len() == 1 { return list[0].clone() }
+    if list.len() == 0 { fail oops("no real solutions") }
+    Sx.Vector(move list)
+}
+
+priv fn has_str(xs: Vec<str>, s: str) -> bool {
+    for x in xs {
+        if x == s { return true }
+    }
+    false
+}
+
+priv fn roots(e: Sx, x: str, mut w: Work) -> Vec<Sx> fails { quire.eval.EvalError } {
+    if !depends(e, x, mut w) { fail oops("there is no $x to solve for") }
+    let (n, den) = together(e, mut w)
+    let num = expand(n, mut w)
+    let out = match coeffs(num, x, mut w) {
+        .Some(c) => poly_roots(c, x, mut w)?,
+        .None => isolate(num, zero(), x, mut w)?,
+    }
+    // a root of the numerator that makes a denominator zero is no solution
+    let kept: Vec<Sx> = []
+    for r in out {
+        if den == one() {
+            kept.push(r.clone())
+            continue
+        }
+        let at = subs(den, x, r, mut w)
+        if !is_zero(at, mut w) { kept.push(r.clone()) }
+    }
+    kept
+}
+
+priv fn poly_roots(c: Vec<Sx>, x: str, mut w: Work) -> Vec<Sx> fails { quire.eval.EvalError } {
+    if c.len() < 2 { fail oops("there is no $x to solve for") }
+    if c.len() == 2 {
+        let q = div(c[0].clone(), c[1].clone(), mut w)
+        return one_of(neg(move q, mut w))
+    }
+    if c.len() == 3 { return quadratic(c[0], c[1], c[2], mut w) }
+    let poly = from_coeffs(c, x, mut w)
+    let factored = factor_in(poly, x, mut w)
+    let out: Vec<Sx> = []
+    for piece in factors_or_self(factored) {
+        if !depends(piece, x, mut w) { continue }
+        let (base, _) = base_exp(piece)
+        let .Some(pc) = coeffs(base, x, mut w) else {
+            let hint = numeric_hint(x)
+            fail oops(hint)
+        }
+        if pc.len() <= 3 {
+            for r in poly_roots(pc, x, mut w)? { out.push(r.clone()) }
+        } else if middle_zero(pc, mut w) {
+            for r in pure_power(pc, mut w)? { out.push(r.clone()) }
+        } else {
+            let degree = pc.len() - 1
+            let hint = numeric_hint(x)
+            fail oops("solve cannot find the roots of this degree-$degree equation in $x exactly; $hint")
+        }
+    }
+    out
+}
+
+priv fn middle_zero(pc: Vec<Sx>, mut w: Work) -> bool {
+    for i in 1..pc.len() - 1 {
+        if !is_zero(pc[i], mut w) { return false }
+    }
+    true
+}
+
+/// `a*x^2 + b*x + c`: both roots by the formula, or none when they are complex.
+priv fn quadratic(c0: Sx, c1: Sx, c2: Sx, mut w: Work) -> Vec<Sx> {
+    let square = pow(c1.clone(), int_s(2), mut w)
+    let product = mul3(int_s(-4), c2.clone(), c0.clone(), mut w)
+    let disc = add2(move square, move product, mut w)
+    if disc is .N(d) && num_f(d) < 0.0 { return [] }
+    let two_a = mul2(int_s(2), c2.clone(), mut w)
+    if disc == zero() {
+        let q = div(c1.clone(), move two_a, mut w)
+        return one_of(neg(move q, mut w))
+    }
+    let root = pow(move disc, rat_s(1, 2), mut w)
+    let mb1 = neg(c1.clone(), mut w)
+    let mr = neg(root.clone(), mut w)
+    let top1 = add2(move mb1, move mr, mut w)
+    let first = div(move top1, two_a.clone(), mut w)
+    let mb2 = neg(c1.clone(), mut w)
+    let top2 = add2(move mb2, move root, mut w)
+    let second = div(move top2, move two_a, mut w)
+    two_of(move first, move second)
+}
+
+/// `a*x^n + b == 0`: the real n-th roots of -b/a.
+priv fn pure_power(c: Vec<Sx>, mut w: Work) -> Vec<Sx> fails { quire.eval.EvalError } {
+    if c.len() < 2 { fail oops("solve cannot find these roots exactly") }
+    let k = c.len().to_i64() - 1
+    let q = div(c[0].clone(), c[c.len() - 1].clone(), mut w)
+    let m = neg(move q, mut w)
+    let v = simplify(m, mut w)
+    let below = approx(v, { _ => .None }) is .Some(s) && std.f64.signum(s) < 0.0
+    if k % 2 == 0 {
+        if below { return [] }
+        let root = pow(v.clone(), rat_s(1, k), mut w)
+        let minus_root = neg(root.clone(), mut w)
+        return two_of(move minus_root, move root)
+    }
+    if below {
+        let mv = neg(move v, mut w)
+        let root = pow(move mv, rat_s(1, k), mut w)
+        return one_of(neg(move root, mut w))
+    }
+    one_of(pow(move v, rat_s(1, k), mut w))
+}
+
+priv fn cannot_isolate(x: str) -> quire.eval.EvalError {
+    let hint = numeric_hint(x)
+    oops("solve cannot isolate $x in this equation; $hint")
+}
+
+/// `lhs == rhs` with `x` in one place on the left, undone step by step:
+/// `exp(k*t) == 2` gives `t = ln(2)/k`, `sin(x) == a` gives `x = asin(a)` (principal value).
+priv fn isolate(lhs: Sx, move rhs: Sx, x: str, mut w: Work) -> Vec<Sx> fails { quire.eval.EvalError } {
+    if lhs is .Sym(s) && s == x { return one_of(move rhs) }
+    let value = approx(rhs, { _ => .None })
+    match lhs {
+        .Add(ts) => {
+            let dep: Vec<Sx> = []
+            let free: Vec<Sx> = []
+            for t in ts {
+                if depends(t, x, mut w) { dep.push(t.clone()) } else { free.push(t.clone()) }
+            }
+            if dep.len() != 1 { fail cannot_isolate(x) }
+            let rest = add(move free, mut w)
+            let minus_rest = neg(move rest, mut w)
+            let moved = add2(move rhs, move minus_rest, mut w)
+            isolate(dep[0], move moved, x, mut w)?
+        },
+        .Mul(fs) => {
+            let dep: Vec<Sx> = []
+            let free: Vec<Sx> = []
+            for f in fs {
+                if depends(f, x, mut w) { dep.push(f.clone()) } else { free.push(f.clone()) }
+            }
+            if dep.len() == 1 {
+                let rest = mul(move free, mut w)
+                let moved = div(move rhs, move rest, mut w)
+                return isolate(dep[0], move moved, x, mut w)?
+            }
+            if rhs != zero() { fail cannot_isolate(x) }
+            // a product is zero when one of its factors is
+            let out: Vec<Sx> = []
+            for d in dep {
+                for r in isolate(d, zero(), x, mut w)? { out.push(r.clone()) }
+            }
+            out
+        },
+        .Pow(b, k) => {
+            if !depends(k, x, mut w) {
+                if k is .N(kv) && num_f(kv) < 0.0 && is_zero(rhs, mut w) { return [] }
+                let inv_k = pow(k.clone(), int_s(-1), mut w)
+                let inverse = pow(rhs.clone(), move inv_k, mut w)
+                let negative_value = value is .Some(v) && v < 0.0
+                if k is .N(kn) && num_integer(kn) is .Some(i) {
+                    if i % 2 == 0 {
+                        if negative_value { return [] }
+                        let minus_inverse = neg(inverse.clone(), mut w)
+                        let out = isolate(b, move minus_inverse, x, mut w)?
+                        for r in isolate(b, move inverse, x, mut w)? { out.push(r.clone()) }
+                        return out
+                    }
+                    return isolate(b, move inverse, x, mut w)?
+                }
+                // sqrt(u) == negative has no solution
+                if negative_value { return [] }
+                return isolate(b, move inverse, x, mut w)?
+            }
+            if depends(b, x, mut w) { fail cannot_isolate(x) }
+            if (value is .Some(v) && v < 1e-300) || is_zero(rhs, mut w) { return [] }
+            let top = fn1("ln", move rhs, mut w)
+            let bottom = fn1("ln", b.clone(), mut w)
+            let moved = div(move top, move bottom, mut w)
+            isolate(k, move moved, x, mut w)?
+        },
+        .Fn(f, args) => {
+            if args.len() != 1 { fail cannot_isolate(x) }
+            let tiny = value is .Some(v) && v < 1e-300
+            if f == "exp" && (tiny || is_zero(rhs, mut w)) { return [] }
+            if (f == "sin" || f == "cos") && value is .Some(v2) && std.f64.abs(v2) > 1.0 { return [] }
+            if f == "cosh" && value is .Some(v3) && v3 < 1.0 { return [] }
+            if f == "log" {
+                let moved = pow(int_s(10), move rhs, mut w)
+                return isolate(args[0], move moved, x, mut w)?
+            }
+            let .Some(inverse) = inverse_of(f) else { fail cannot_isolate(x) }
+            let moved = fn1(inverse, move rhs, mut w)
+            isolate(args[0], move moved, x, mut w)?
+        },
+        _ => fail cannot_isolate(x),
+    }
+}
+
+priv fn inverse_of(f: str) -> Option<str> {
+    let name = if f == "exp" {
+        "ln"
+    } else if f == "ln" {
+        "exp"
+    } else if f == "sin" {
+        "asin"
+    } else if f == "cos" {
+        "acos"
+    } else if f == "tan" {
+        "atan"
+    } else if f == "sinh" {
+        "asinh"
+    } else if f == "cosh" {
+        "acosh"
+    } else if f == "tanh" {
+        "atanh"
+    } else if f == "asin" {
+        "sin"
+    } else if f == "acos" {
+        "cos"
+    } else if f == "atan" {
+        "tan"
+    } else {
+        return .None
+    }
+    .Some(name)
+}
+
+priv fn not_linear(xs: Vec<str>) -> quire.eval.EvalError {
+    let names: str = ""
+    for i in 0..xs.len() {
+        if i > 0 { names.push(", ") }
+        names.push(xs[i])
+    }
+    oops("solve handles systems of linear equations; these are not linear in $names")
+}
+
+/// `solve([eq1; eq2], [x; y])`: linear equations in several unknowns, by elimination.
+priv fn solve_system(eqs: Vec<Sx>, xs: Vec<str>, mut w: Work) -> Sx fails { quire.eval.EvalError } {
+    if eqs.len() != xs.len() {
+        let ne = eqs.len()
+        let nx = xs.len()
+        fail oops("give as many equations as unknowns ($ne equations, $nx unknowns)")
+    }
+    let size = xs.len()
+    // rows of [a1 … an | b] for a1*x1 + … + an*xn = b
+    let rows: Vec<Vec<Sx>> = []
+    for e in eqs {
+        let (num, _) = together(e, mut w)
+        let row: Vec<Sx> = []
+        for _ in 0..(size + 1) { row.push(zero()) }
+        let ex = expand(num, mut w)
+        for t in terms_of(ex) {
+            let present: Vec<u64> = []
+            for i in 0..size {
+                if depends(t, xs[i], mut w) { present.push(i) }
+            }
+            if present.len() == 0 {
+                let m = neg(t.clone(), mut w)
+                let cur = row[size].clone()
+                row[size] = add2(move cur, move m, mut w)
+            } else if present.len() == 1 {
+                let i = present[0]
+                let .Some(p) = power_of(t, xs[i], mut w) else { fail not_linear(xs) }
+                if p.k != 1 { fail not_linear(xs) }
+                let cur = row[i].clone()
+                row[i] = add2(move cur, p.rest.clone(), mut w)
+            } else {
+                fail not_linear(xs)
+            }
+        }
+        rows.push(move row)
+    }
+    for col in 0..size {
+        let pivot: u64 = size
+        for r in col..size {
+            if !is_zero(rows[r][col], mut w) {
+                pivot = r
+                break
+            }
+        }
+        if pivot == size { fail oops("the equations do not fix every unknown: some of them say the same thing") }
+        if pivot != col {
+            let a = rows[col].clone()
+            let b = rows[pivot].clone()
+            rows[col] = move b
+            rows[pivot] = move a
+        }
+        let pivot_row = rows[col].clone()
+        if pivot_row.len() <= col { fail oops(INTERNAL) }
+        let pivot_val = pivot_row[col].clone()
+        for r in 0..size {
+            if r == col || is_zero(rows[r][col], mut w) { continue }
+            let ratio = div(rows[r][col].clone(), pivot_val.clone(), mut w)
+            let f = simplify(ratio, mut w)
+            for k in col..(size + 1) {
+                let cur = rows[r][k].clone()
+                let product = mul2(f.clone(), pivot_row[k].clone(), mut w)
+                let m = neg(move product, mut w)
+                let v = add2(move cur, move m, mut w)
+                rows[r][k] = simplify(v, mut w)
+            }
+        }
+    }
+    let sol: Vec<Sx> = []
+    for i in 0..size {
+        let q = div(rows[i][size].clone(), rows[i][i].clone(), mut w)
+        sol.push(simplify(q, mut w))
+    }
+    Sx.Vector(move sol)
+}

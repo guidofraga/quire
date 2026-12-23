@@ -1,0 +1,417 @@
+/// Simplification: the shortest of a few equivalent forms, and common factors pulled out of
+/// sums for display.
+namespace quire.eval.symbolic
+
+priv fn simplify_all(ts: Vec<Sx>, mut w: Work) -> Vec<Sx> {
+    let out: Vec<Sx> = []
+    for t in ts { out.push(simplify(t, mut w)) }
+    out
+}
+
+/// Every part simplified bottom-up; at each sum, product or power the shortest of its
+/// equivalent forms is kept.
+priv fn simplify(e: Sx, mut w: Work) -> Sx {
+    let built = match e {
+        .Add(ts) => add(simplify_all(ts, mut w), mut w),
+        .Mul(fs) => mul(simplify_all(fs, mut w), mut w),
+        .Pow(b, p) => {
+            let nb = simplify(b, mut w)
+            let np = simplify(p, mut w)
+            pow(move nb, move np, mut w)
+        },
+        .Fn(f, xs) => func(f, simplify_all(xs, mut w), mut w),
+        .Vector(xs) => return Sx.Vector(simplify_all(xs, mut w)),
+        _ => return e.clone(),
+    }
+    let r = rules(built, mut w)
+    if !has_sum(r) { return r }
+    let best = r.clone()
+    let shortest = measure(r, mut w)
+    let ex = expand(r, mut w)
+    let candidates = one_of(rules(ex, mut w))
+    for c in cancel(r, mut w) { candidates.push(c.clone()) }
+    for c in candidates {
+        let m = measure(c, mut w)
+        if m < shortest {
+            best = c.clone()
+            shortest = m
+        }
+    }
+    best
+}
+
+/// How long the expression reads, as it would be shown.
+priv fn measure(e: Sx, mut w: Work) -> u64 {
+    let t = tidy(e, mut w)
+    // too deep to print: never the shortest form
+    if shown_depth(t) > MAX_SHOWN_DEPTH { return std.u64.MAX }
+    let tree = to_expr(t, mut w)
+    let text = quire.ast.print(tree)
+    // between forms of the same length: (-b - c)/2 over -(b + c)/2, and P*(L - a)/L over
+    // P*(1 - a/L), which has a fraction inside brackets
+    let depth: i64 = 0
+    let nested = false
+    let chars: u64 = 0
+    for ch in text.chars() {
+        chars += 1
+        if ch == '(' { depth += 1 }
+        if ch == ')' { depth -= 1 }
+        if ch == '/' && depth > 0 { nested = true }
+    }
+    let n = 2 * chars
+    if text.starts_with("-(") { n += 1 }
+    if nested { n += 1 }
+    n
+}
+
+priv fn has_sum(e: Sx) -> bool {
+    match e {
+        .Add(_) => true,
+        .Mul(xs) => any_sum(xs),
+        .Fn(_, xs) => any_sum(xs),
+        .Vector(xs) => any_sum(xs),
+        .Pow(b, p) => has_sum(b) || has_sum(p),
+        _ => false,
+    }
+}
+
+priv fn any_sum(xs: Vec<Sx>) -> bool {
+    for x in xs {
+        if has_sum(x) { return true }
+    }
+    false
+}
+
+priv fn is_fn(f: Sx, name: str) -> bool { f is .Fn(n, _) && n == name }
+
+/// Identities applied wherever they fit: roots of products split (names are positive),
+/// exp(a)*exp(b) = exp(a + b), sin(u)^2 + cos(u)^2 = 1.
+priv fn rules(e: Sx, mut w: Work) -> Sx {
+    match e {
+        // sqrt(h^2/12) = h/(2*sqrt(3)); a product only when some factor comes out whole
+        .Pow(b, p) => {
+            if num_of(p) is .Some(k) && num_integer(k).is_none() {
+                if b is .Mul(fs) && num_f(coef_num(b)) > 0.0 && some_whole(fs, p, mut w) {
+                    let out: Vec<Sx> = []
+                    for f in fs {
+                        let part = pow(f.clone(), p.clone(), mut w)
+                        out.push(rules(part, mut w))
+                    }
+                    return mul(move out, mut w)
+                }
+                if b is .Pow(inner, a) && a is .N(_) {
+                    let product = mul2(a.clone(), p.clone(), mut w)
+                    return pow(inner.clone(), move product, mut w)
+                }
+                return pow(b.clone(), p.clone(), mut w)
+            }
+            e.clone()
+        },
+        .Mul(fs) => {
+            let count: u64 = 0
+            for f in fs {
+                if is_fn(f, "exp") { count += 1 }
+            }
+            if count <= 1 { return e.clone() }
+            let args: Vec<Sx> = []
+            let rest: Vec<Sx> = []
+            for f in fs {
+                match f {
+                    .Fn(n, a) => {
+                        if n == "exp" {
+                            if a.len() > 0 { args.push(a[0].clone()) } else { args.push(zero()) }
+                        } else {
+                            rest.push(f.clone())
+                        }
+                    },
+                    _ => rest.push(f.clone()),
+                }
+            }
+            let sum = add(move args, mut w)
+            rest.push(fn1("exp", move sum, mut w))
+            mul(move rest, mut w)
+        },
+        .Add(ts) => pythagoras(ts.clone(), mut w),
+        _ => e.clone(),
+    }
+}
+
+priv fn some_whole(fs: Vec<Sx>, p: Sx, mut w: Work) -> bool {
+    for f in fs {
+        let (_, k) = base_exp(f)
+        let product = mul2(move k, p.clone(), mut w)
+        if product is .N(n) && num_integer(n).is_some() { return true }
+    }
+    false
+}
+
+/// The argument of `sin(u)^2`.
+priv fn sin_squared(f: Sx) -> Option<Sx> {
+    match f {
+        .Pow(b, k) => {
+            if is_int_s(k, 2) && b is .Fn(g, a) && g == "sin" && a.len() == 1 { return .Some(a[0].clone()) }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+struct Match { partner: u64, rest: Sx }
+
+priv fn find_partner(ts: Vec<Sx>, i: u64, mut w: Work) -> Option<Match> {
+    let factors = factors_or_self(ts[i])
+    for k in 0..factors.len() {
+        let .Some(u) = sin_squared(factors[k]) else { continue }
+        let others: Vec<Sx> = []
+        for j in 0..factors.len() {
+            if j != k { others.push(factors[j].clone()) }
+        }
+        let rest = mul(move others, mut w)
+        let cos = fn1("cos", u.clone(), mut w)
+        let sq = pow(move cos, int_s(2), mut w)
+        let partner = mul2(rest.clone(), move sq, mut w)
+        for j in 0..ts.len() {
+            if ts[j] == partner { return .Some(Match { partner: j, rest: move rest }) }
+        }
+        return .None
+    }
+    .None
+}
+
+priv fn factors_or_self(t: Sx) -> Vec<Sx> {
+    match t {
+        .Mul(fs) => fs.clone(),
+        _ => one_of(t.clone()),
+    }
+}
+
+/// `c*sin(u)^2 + c*cos(u)^2` gives `c`.
+priv fn pythagoras(move ts: Vec<Sx>, mut w: Work) -> Sx {
+    for i in 0..ts.len() {
+        if find_partner(ts, i, mut w) is .Some(m) {
+            let out: Vec<Sx> = []
+            for j in 0..ts.len() {
+                if j == m.partner { continue }
+                if j == i { out.push(m.rest.clone()) } else { out.push(ts[j].clone()) }
+            }
+            return add(move out, mut w)
+        }
+    }
+    add(move ts, mut w)
+}
+
+/// Brought over one denominator, with common factors cancelled: a short form with the
+/// numerator factored and one with it multiplied out.
+priv fn cancel(e: Sx, mut w: Work) -> Vec<Sx> {
+    let (num, den) = together(e, mut w)
+    if den == one() { return [] }
+    let fden = factor(den, mut w)
+    let below = pow(move fden, int_s(-1), mut w)
+    let fnum = factor(num, mut w)
+    let factored = mul2(move fnum, move below, mut w)
+    // the numerator's surviving factors multiplied out again
+    let top: Vec<Sx> = []
+    let bottom: Vec<Sx> = []
+    for f in factors_or_self(factored) {
+        let (_, k) = base_exp(f)
+        if k is .N(x) && !(num_f(x) > 0.0) { bottom.push(f.clone()) } else { top.push(f.clone()) }
+    }
+    let product = mul(move top, mut w)
+    let ex = expand(product, mut w)
+    let parts = one_of(move ex)
+    for f in bottom { parts.push(f.clone()) }
+    let expanded = mul(move parts, mut w)
+    two_of(move factored, move expanded)
+}
+
+struct Highest { base: Sx, exp: Num }
+
+/// As one fraction `(numerator, denominator)`: `a/b + c/d` gives `(a*d + b*c, b*d)`.
+/// Numbers stay in the numerator.
+priv fn together(e: Sx, mut w: Work) -> (Sx, Sx) {
+    match e {
+        .Add(ts) => {
+            let nums: Vec<Sx> = []
+            let dens: Vec<Sx> = []
+            let whole = true
+            for t in ts {
+                let (n, d) = together(t, mut w)
+                if d != one() { whole = false }
+                nums.push(move n)
+                dens.push(move d)
+            }
+            if whole { return (e.clone(), one()) }
+            // each base dividing, to its highest power
+            let highest: Vec<Highest> = []
+            let places: Map<str, u64> = Map.new()
+            for d in dens {
+                for f in non_number_factors(d) {
+                    let (b, k) = base_exp(f)
+                    let kn = num_of(k) ?? num_int(1)
+                    let key = key_of(b, mut w)
+                    if places.lookup(key) is .Some(i) {
+                        let at: u64 = i
+                        if num_f(highest[at].exp) < num_f(kn) { highest[at].exp = kn }
+                    } else {
+                        places.insert(move key, highest.len())
+                        highest.push(Highest { base: move b, exp: kn })
+                    }
+                }
+            }
+            let parts: Vec<Sx> = []
+            for h in highest { parts.push(pow(h.base.clone(), Sx.N(h.exp), mut w)) }
+            let den = mul(move parts, mut w)
+            let tops: Vec<Sx> = []
+            for i in 0..nums.len() {
+                let inv = pow(dens[i].clone(), int_s(-1), mut w)
+                tops.push(mul3(nums[i].clone(), den.clone(), move inv, mut w))
+            }
+            let num = add(move tops, mut w)
+            (move num, move den)
+        },
+        .Mul(fs) => {
+            let nums: Vec<Sx> = []
+            let dens: Vec<Sx> = []
+            for f in fs {
+                let (n, d) = together(f, mut w)
+                nums.push(move n)
+                dens.push(move d)
+            }
+            let n = mul(move nums, mut w)
+            let d = mul(move dens, mut w)
+            (move n, move d)
+        },
+        .Pow(b, k) => {
+            if !(b is .N(_)) && k is .N(x) {
+                if num_f(x) < 0.0 {
+                    let (bn, bd) = together(b, mut w)
+                    let top = pow(move bd, Sx.N(num_neg(x)), mut w)
+                    let bottom = pow(move bn, Sx.N(num_neg(x)), mut w)
+                    return (move top, move bottom)
+                }
+                if num_integer(x).is_some() {
+                    let (bn, bd) = together(b, mut w)
+                    let top = pow(move bn, Sx.N(x), mut w)
+                    let bottom = pow(move bd, Sx.N(x), mut w)
+                    return (move top, move bottom)
+                }
+            }
+            (e.clone(), one())
+        },
+        _ => (e.clone(), one()),
+    }
+}
+
+/// The factors of a product, leaving out a bare number.
+priv fn non_number_factors(e: Sx) -> Vec<Sx> {
+    match e {
+        .Mul(fs) => fs.clone(),
+        .N(_) => [],
+        _ => one_of(e.clone()),
+    }
+}
+
+struct Pw { base: Sx, exp: Num }
+
+/// The bases of a term with their numeric powers (anything else counts as itself).
+priv fn term_powers(t: Sx) -> Vec<Pw> {
+    let out: Vec<Pw> = []
+    for f in non_number_factors(t) {
+        if f is .N(_) { continue }
+        let (b, k) = base_exp(f)
+        match k {
+            .N(x) => out.push(Pw { base: move b, exp: x }),
+            _ => out.push(Pw { base: f.clone(), exp: num_int(1) }),
+        }
+    }
+    out
+}
+
+priv fn tidy_all(ts: Vec<Sx>, mut w: Work) -> Vec<Sx> {
+    let out: Vec<Sx> = []
+    for t in ts { out.push(tidy(t, mut w)) }
+    out
+}
+
+/// Common factors pulled out of sums, for display: `q*(L - x)/2 - q*x/2` gives `q*(L - 2*x)/2`.
+priv fn tidy(e: Sx, mut w: Work) -> Sx {
+    match e {
+        .Add(ts) => tidy_sum(tidy_all(ts, mut w), mut w),
+        .Mul(fs) => mul(tidy_all(fs, mut w), mut w),
+        .Pow(b, p) => {
+            let nb = tidy(b, mut w)
+            let np = tidy(p, mut w)
+            pow(move nb, move np, mut w)
+        },
+        .Fn(f, xs) => func(f, tidy_all(xs, mut w), mut w),
+        .Vector(xs) => Sx.Vector(tidy_all(xs, mut w)),
+        _ => e.clone(),
+    }
+}
+
+/// The greatest common numerator and least common denominator, when all are exact.
+priv fn shared_coef(ts: Vec<Sx>, any_common: bool) -> Option<Num> {
+    let g: i64 = 0
+    let l: i64 = 1
+    for t in ts {
+        let c = coef_num(t)
+        let .Rat(p, q) = c else { return .None }
+        g = gcd(g, p)
+        let .Some(next) = lcm(l, q) else { return .None }
+        l = next
+    }
+    if l > 1 { return .Some(num_rat(g, l)) }
+    if g > 1 && any_common { return .Some(num_int(g)) }
+    .None
+}
+
+priv fn tidy_sum(move ts: Vec<Sx>, mut w: Work) -> Sx {
+    // a base in every term, with powers of one sign: the power closest to zero; in
+    // polynomials only (x^3*(2*L - x)), elsewhere the same power (x*(sin(x) + 1))
+    let polynomial = true
+    for t in ts {
+        if monomial(t).is_none() { polynomial = false }
+    }
+    let common: Vec<Sx> = []
+    if ts.len() > 0 {
+        for first in term_powers(ts[0]) {
+            let k = first.exp
+            let k0 = first.exp
+            let in_all = true
+            for i in 1..ts.len() {
+                let found = false
+                for other in term_powers(ts[i]) {
+                    let same = other.base == first.base && num_f(other.exp) * num_f(k0) > 0.0 && (polynomial || other.exp == k0)
+                    if same {
+                        if std.f64.abs(num_f(other.exp)) < std.f64.abs(num_f(k)) { k = other.exp }
+                        found = true
+                        break
+                    }
+                }
+                if !found {
+                    in_all = false
+                    break
+                }
+            }
+            if in_all { common.push(pow(first.base.clone(), Sx.N(k), mut w)) }
+        }
+    }
+    // a common numeric factor: shared denominators (x/2 + L/3 gives (3*x + 2*L)/6), and
+    // whole-number factors when a name is pulled out too (2*a*x + 4*a gives 2*a*(x + 2))
+    let shared = shared_coef(ts, common.len() > 0)
+    if common.len() == 0 && shared.is_none() { return add(move ts, mut w) }
+    let factor_c = shared ?? num_int(1)
+    let inv: Vec<Sx> = []
+    for f in common { inv.push(pow(f.clone(), int_s(-1), mut w)) }
+    let inner_terms: Vec<Sx> = []
+    for t in ts {
+        let parts = two_of(t.clone(), Sx.N(num_recip(factor_c)))
+        for f in inv { parts.push(f.clone()) }
+        inner_terms.push(mul(move parts, mut w))
+    }
+    let inner = add(move inner_terms, mut w)
+    let out = move common
+    out.push(Sx.N(factor_c))
+    out.push(move inner)
+    mul(move out, mut w)
+}

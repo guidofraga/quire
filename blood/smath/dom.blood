@@ -1,0 +1,247 @@
+/// A small element tree over the `xml` token scanner, shaped like ElementTree: each element
+/// has the text before its first child element (`text`) and the text after it (`tail`).
+/// Comments and processing instructions are dropped, so text on either side of one joins.
+namespace quire.smath
+
+/// Deepest element nesting accepted. Real worksheets nest about 6 levels.
+const MAX_XML_DEPTH: u64 = 64
+
+struct XAttr { name: str, value: str, plain: bool }
+struct XNode { name: str, ns: str, qname: str, attrs: Vec<XAttr>, kids: Vec<u64>, text: str, tail: str }
+/// Element 0 is the root.
+struct Dom { nodes: Vec<XNode> }
+
+priv struct NsScope { prefix: str, uri: str }
+priv struct Open { node: u64, scopes: u64 }
+
+priv fn xml_error(why: str) -> SmathError { SmathError { message: "not a readable SMath worksheet: $why" } }
+
+/// XML 1.0 §2.11: CR LF and lone CR become LF.
+priv fn normalize_newlines(s: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let n = s.len()
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        let b = s.byte(i)
+        if b == '\r' {
+            out.push_byte('\n')
+            if i + 1 < n && s.byte(i + 1) == '\n' { continue(i + 2) }
+        } else {
+            out.push_byte(b)
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+priv fn all_space(b: [u8]) -> bool {
+    for i in 0..b.len() {
+        let c = b[i]
+        if c != ' ' && c != '\n' && c != '\t' && c != '\r' { return false }
+    }
+    true
+}
+
+priv fn valid_reference(name: [u8]) -> bool {
+    if std.slice.eq(name, "amp") || std.slice.eq(name, "lt") || std.slice.eq(name, "gt") || std.slice.eq(name, "quot") || std.slice.eq(name, "apos") { return true }
+    if name.len() < 2 || name[0] != '#' { return false }
+    let hex = name[1] == 'x'
+    let from: u64 = if hex { 2 } else { 1 }
+    if from >= name.len() { return false }
+    let value: u64 = 0
+    for i in from..name.len() {
+        let c = name[i]
+        let digit: u8 = if c >= '0' && c <= '9' {
+            c - '0'
+        } else if hex && c >= 'a' && c <= 'f' {
+            c - 'a' + 10
+        } else if hex && c >= 'A' && c <= 'F' {
+            c - 'A' + 10
+        } else {
+            return false
+        }
+        let radix: u64 = if hex { 16 } else { 10 }
+        if value <= 0x10FFFF { value = value * radix + digit.to_u64() }
+    }
+    value > 0 && value <= 0x10FFFF && (value < 0xD800 || value > 0xDFFF)
+}
+
+/// Decodes the entities of `raw`, refusing the unknown ones (there is no DTD to define them).
+priv fn decode_checked(raw: [u8]) -> str fails { SmathError } {
+    let n = raw.len()
+    for i in 0..n {
+        if raw[i] == '&' {
+            let end: u64 = loop (j: u64 = i + 1) {
+                if j >= n || raw[j] == ';' || j - i > 12 { break j }
+                continue(j + 1)
+            }
+            if end >= n || raw[end] != ';' || !valid_reference(raw[i + 1..end]) {
+                fail xml_error("unknown or malformed entity reference")
+            }
+        }
+    }
+    xml.decode(raw)
+}
+
+priv fn utf8_of(b: [u8]) -> str {
+    std.text.from_utf8_lossy(b)
+}
+
+/// The namespace bound to `prefix`, newest declaration first.
+priv fn ns_of(scopes: Vec<NsScope>, prefix: str) -> Option<str> {
+    loop (i: u64 = scopes.len()) {
+        if i == 0 { break }
+        if scopes[i - 1].prefix == prefix { return .Some(scopes[i - 1].uri.clone()) }
+        continue(i - 1)
+    }
+    if prefix == "xml" { return .Some("http://www.w3.org/XML/1998/namespace") }
+    if prefix == "" { return .Some("") }
+    .None
+}
+
+priv fn local_of(qname: str) -> str {
+    let at = qname.find(":") catch { std.NotFound { .. } => return qname.clone() }
+    let tail: view str = qname[at + 1..]
+    tail.clone()
+}
+
+priv fn prefix_of(qname: str) -> str {
+    let at = qname.find(":") catch { std.NotFound { .. } => return "" }
+    let head: view str = qname[0..at]
+    head.clone()
+}
+
+/// Parses `source` into a tree: one root, matching tags, no DTD, at most `MAX_XML_DEPTH` deep.
+priv fn dom_parse(source: str) -> Dom fails { SmathError } {
+    let bytes = normalize_newlines(source)
+    let n = bytes.len()
+    let start: u64 = if n >= 3 && bytes.view_of()[0] == 0xEF && bytes.view_of()[1] == 0xBB && bytes.view_of()[2] == 0xBF { 3 } else { 0 }
+    let scanner = xml.Scanner.with_options(xml.Options { max_token_bytes: n + 64 })
+    scanner.push(bytes.view_of()[start..n])
+    scanner.finish()
+    let dom = Dom { nodes: [] }
+    let open: Vec<Open> = []
+    let scopes: Vec<NsScope> = []
+    loop {
+        let step = scanner.next() catch { _ => fail xml_error("malformed XML") }
+        let t = match step {
+            .Token { token } => token,
+            .NeedMore => break,
+            .Eof => break,
+        }
+        match t.kind {
+            .Text => {
+                let raw = t.content(scanner.buffer())
+                if open.is_empty() {
+                    if !all_space(raw) { fail xml_error("text outside the root element") }
+                } else {
+                    let text = decode_checked(raw)?
+                    dom_text(mut dom, open[open.len() - 1].node, text)
+                }
+            }
+            .Cdata => {
+                if open.is_empty() { fail xml_error("text outside the root element") }
+                let text = utf8_of(t.content(scanner.buffer()))
+                dom_text(mut dom, open[open.len() - 1].node, text)
+            }
+            .Declaration => fail xml_error("XML with DTD detected"),
+            .Comment => {}
+            .Pi => {}
+            .EndTag => {
+                if open.is_empty() { fail xml_error("unexpected closing tag") }
+                let qname = utf8_of(t.qualified(scanner.buffer()))
+                let top = open.pop() catch { std.NotFound { .. } => fail xml_error("unexpected closing tag") }
+                if dom.nodes[top.node].qname != qname { fail xml_error("mismatched closing tag '$qname'") }
+                scopes.truncate(top.scopes)
+            }
+            .StartTag | .EmptyTag => {
+                if open.is_empty() && !dom.nodes.is_empty() { fail xml_error("a second root element") }
+                let buf = scanner.buffer()
+                let qname = utf8_of(t.qualified(buf))
+                let mark = scopes.len()
+                let attrs: Vec<XAttr> = []
+                let iter = t.attrs(buf)
+                while iter.next(buf) is .Some(a) {
+                    let name = utf8_of(a.qualified(buf))
+                    let raw = a.raw_value(buf)
+                    let spaced = std.bytes.Bytes.with_capacity(raw.len())
+                    for i in 0..raw.len() {
+                        let c = raw[i]
+                        if c == '<' { fail xml_error("'<' in an attribute value") }
+                        spaced.push_byte(if c == '\n' || c == '\t' { ' ' } else { c })
+                    }
+                    let value = decode_checked(spaced.view_of())?
+                    if name == "xmlns" {
+                        scopes.push(NsScope { prefix: "", uri: value })
+                    } else if name.starts_with("xmlns:") {
+                        scopes.push(NsScope { prefix: local_of(name), uri: value })
+                    } else {
+                        let plain = !name.contains(":")
+                        attrs.push(XAttr { name: local_of(name), value, plain })
+                    }
+                }
+                let prefix = prefix_of(qname)
+                let .Some(ns) = ns_of(scopes, prefix) else { fail xml_error("unknown namespace prefix '$prefix'") }
+                let id = dom.nodes.len()
+                dom.nodes.push(XNode { name: local_of(qname), ns, qname, attrs, kids: [], text: "", tail: "" })
+                if !open.is_empty() { dom.nodes[open[open.len() - 1].node].kids.push(id) }
+                if t.kind is .StartTag {
+                    open.push(Open { node: id, scopes: mark })
+                    if open.len() > MAX_XML_DEPTH { fail xml_error("elements nested more than $MAX_XML_DEPTH levels deep") }
+                } else {
+                    scopes.truncate(mark)
+                }
+            }
+        }
+    }
+    if !open.is_empty() { fail xml_error("unclosed element") }
+    if dom.nodes.is_empty() { fail xml_error("no root element") }
+    dom
+}
+
+/// Appends a text run to `node`: its text, or the tail of its last child.
+priv fn dom_text(mut d: Dom, node: u64, text: str) {
+    let count = d.nodes[node].kids.len()
+    if count == 0 {
+        d.nodes[node].text.push(text)
+    } else {
+        let last = d.nodes[node].kids[count - 1]
+        d.nodes[last].tail.push(text)
+    }
+}
+
+/// The value of an un-namespaced attribute.
+priv fn xattr(d: Dom, n: u64, name: str) -> Option<str> {
+    for a in d.nodes[n].attrs {
+        if a.plain && a.name == name { return .Some(a.value.clone()) }
+    }
+    .None
+}
+
+/// The attribute, or `fallback` when absent.
+priv fn xattr_or(d: Dom, n: u64, name: str, fallback: str) -> str {
+    xattr(d, n, name) ?? fallback.clone()
+}
+
+priv fn xattr_is(d: Dom, n: u64, name: str, value: str) -> bool {
+    for a in d.nodes[n].attrs {
+        if a.plain && a.name == name { return a.value == value }
+    }
+    false
+}
+
+/// First child element with the local name `name`.
+priv fn xchild(d: Dom, n: u64, name: str) -> Option<u64> {
+    for k in d.nodes[n].kids {
+        if d.nodes[k].name == name { return .Some(k) }
+    }
+    .None
+}
+
+priv fn xchildren(d: Dom, n: u64, name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in d.nodes[n].kids {
+        if d.nodes[k].name == name { out.push(k) }
+    }
+    out
+}
