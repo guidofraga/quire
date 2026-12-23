@@ -130,7 +130,7 @@ priv fn Editor.done(mut e: Editor, move s: State) {
         e.steps.push(move s)
         if e.steps.len() > 500 {
             e.steps.reverse()
-            let _ = try e.steps.pop()
+            e.steps.truncate(e.steps.len() - 1)
             e.steps.reverse()
         }
         e.at = e.steps.len() - 1
