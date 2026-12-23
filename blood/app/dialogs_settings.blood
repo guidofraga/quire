@@ -16,11 +16,12 @@ pub fn dlg_pref(s: State, key: str) -> std.json.Value {
 fn dlg_pref_text(s: State, key: str) -> str { shown_value(dlg_pref(s, key)) }
 
 /// Takes a preference into the running window.
-fn dlg_apply_pref(mut s: State, key: str) {
+fn dlg_apply_pref(mut s: State, key: str) needs { std.sys.Env, std.sys.Fs } {
     let value = dlg_pref_text(s, key)
-    if key == "theme" { s.dark = value == "dark" }
+    // "system" leaves the window as it is: the toolkit cannot ask the system's theme
+    if key == "theme" && value != "system" { s.dark = value == "dark" }
     if key == "uiLang" {
-        let lang = if value == "pt-BR" { quire.i18n.Lang.PtBr } else if value == "es" { quire.i18n.Lang.Es } else { quire.i18n.Lang.En }
+        let lang = if value == "pt-BR" { quire.i18n.Lang.PtBr } else if value == "es" { quire.i18n.Lang.Es } else if value == "en" { quire.i18n.Lang.En } else { load_language() }
         s.dlg.lang = lang
         s.panel.lang = lang
     }
