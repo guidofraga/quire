@@ -78,18 +78,6 @@ priv fn act_contents(mut s: State, of: str, title: str) {
 
 // Clipboard
 
-/// What a region says, as plain text.
-priv fn act_plain(r: quire.doc.Region) -> str {
-    if r.kind == "math" { return line_source(r) }
-    if r.kind == "text" { return member_str(r.json, "text") }
-    if r.kind == "table" {
-        let lines: Vec<str> = []
-        for row in table_rows(r.json) { lines.push(std.text.join(row, "\t")) }
-        return std.text.join(lines, "\n")
-    }
-    member_str(r.json, "title")
-}
-
 fn act_copy(mut s: State) -> bool needs { std.sys.Fs } {
     s.commit()
     let (json, at) = s.selected_clip()

@@ -406,3 +406,8 @@ test "clipboard: a copied area keeps what is in it, pictures go to the document 
         assert other.staged.has(src)
     }
 }
+
+test "clipboard: a solve block is copied with its Given and find lines" {
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"s1\",\"kind\":\"solve\",\"at\":[0,0],\"guesses\":[\"x := 1\"],\"given\":[\"x^2 == 4\"],\"find\":\"x := find(x)\",\"show\":\"value\"}]}") ?? empty_document()
+    assert act_plain(d.regions[0]) == "x := 1\nGiven\nx^2 == 4\nx := find(x) ="
+}
