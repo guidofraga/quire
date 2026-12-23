@@ -99,6 +99,9 @@ pub struct State {
     /// Unsaved work found at start, waiting to be restored or discarded.
     recovered: Vec<quire.doc.Document> = []
     recovered_path: str = ""
+    recovered_file: str = ""
+    /// Names this run's recovery file.
+    session: str = ""
     /// The recovery file holds this document.
     kept: bool = false
     /// Counts messages while unsaved, to keep a recovery copy once they stop.
@@ -329,6 +332,7 @@ pub fn State.checkpoint(mut s: State) {
     if s.undo.len() > UNDO_DEPTH { drop_oldest(mut s.undo) }
     s.redo = []
     s.dirty = true
+    s.armed = ""
 }
 
 fn drop_oldest(mut v: Vec<quire.doc.Document>) {
