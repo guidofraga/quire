@@ -93,3 +93,34 @@ test "heat, round 3D ticks, thinning" {
     assert e.len() == 5 && e[4] == 10
     assert every(10, 3).len() == 4
 }
+
+test "axis limits fix the ends, a log axis takes whole decades" {
+    let data: Vec<f64> = [0.0 - 1.0, 0.0, 3.0, 250.0]
+    let x = x_scale(data.view_of(), .Some(2.0), .Some(50.0), false)
+    assert x.lo == 2.0 && x.hi == 50.0
+    let y = y_scale(data.view_of(), .None, .Some(100.0), false, 5)
+    assert y.lo <= -1.0 && y.hi == 100.0
+    let log = x_scale(data.view_of(), .None, .None, true)
+    assert log.lo == 1.0 && log.hi == 1000.0
+    assert std.f64.abs(Scale.at(log, 10.0) - 1.0 / 3.0) < 1e-12
+    assert !std.f64.is_finite(Scale.at(log, 0.0))
+    assert log_ticks(log).len() == 4
+}
+
+test "decades and extrema labels" {
+    assert log_label(100.0) == "100"
+    assert log_label(0.01) == "0.01"
+    assert log_label(100000.0) == "10⁵"
+    assert sig4(12345.678) == "12350"
+    assert sig4(0.0 - 1.234567) == "-1.235"
+    let ys: Vec<f64> = [0.0, 4.0, 0.0 - 2.0, 0.0]
+    let at = extrema_of(ys.view_of())
+    assert at.len() == 2 && at[0] == 1 && at[1] == 2
+    let beam: Vec<f64> = [0.0, 4.0, 0.0]
+    assert extrema_of(beam.view_of()).len() == 1
+}
+
+test "a segment is cut at the frame" {
+    assert clip(0.0, 5.0, 20.0, 5.0, 5.0, 0.0, 10.0, 10.0) == .Some((5.0f32, 5.0f32, 10.0f32, 5.0f32))
+    assert clip(0.0, 20.0, 20.0, 20.0, 5.0, 0.0, 10.0, 10.0).is_none()
+}

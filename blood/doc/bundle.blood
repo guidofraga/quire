@@ -202,6 +202,13 @@ pub fn save(b: quire.doc.Bundle, path: str) needs { std.sys.Fs } fails { quire.d
         quire.doc.single.write_file(path, std.bytes.of_str(text))?
         return
     }
+    // the images and other files of a .quirez live only inside it: if it has gone, a save
+    // would silently leave them behind (the original does; Blood refuses). A new document,
+    // whose file does not exist yet, references none.
+    if quire.doc.single.is_single_file(b.path) && !quire.doc.single.exists(b.path)
+        && (path != b.path || text.contains("\"assets/")) {
+        fail quire.doc.DocError { message: "${b.path} is no longer there, so its images and other files cannot be carried over; nothing was saved" }
+    }
     if quire.doc.single.is_single_file(path) {
         save_single(b, path, text)?
     } else {
