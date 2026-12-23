@@ -218,7 +218,7 @@ priv fn draw3(s: Sheet, r: quire.doc.Region, p: quire.eval.plot.PlotOutcome, w: 
 }
 
 priv fn kept(s: Sheet, text: str, size: f64, x: f64, y: f64, w: f64, h: f64) -> Label {
-    let half = measure(s.text.fonts, 4, size, text) / 2.0
+    let half = measure(s.text.fonts, sans_of(s.text.fonts), size, text) / 2.0
     Label { text: text.clone(), x: std.f64.min(std.f64.max(x, half + 2.0), w - half - 2.0), y: std.f64.min(std.f64.max(y, 11.0), h - 4.0), half }
 }
 
@@ -303,6 +303,6 @@ priv fn labels3(s: Sheet, r: quire.doc.Region, p: quire.eval.plot.PlotOutcome, c
         for o in shown { if touch(t, o, 1.0) { clash = true } }
         if !clash { shown.push(Label { text: t.text.clone(), x: t.x, y: t.y, half: t.half }) }
     }
-    for t in shown { let _ = shape(s.text.fonts, 4, 10.0, t.x - t.half, t.y, t.text, 0x52514E, mut ops) }
-    for t in titles { let _ = shape(s.text.fonts, 5, 11.0, t.x - t.half, t.y, t.text, 0x52514E, mut ops) }
+    for t in shown { let _ = shape(s.text.fonts, sans_of(s.text.fonts), 10.0, t.x - t.half, t.y, t.text, 0x52514E, mut ops) }
+    for t in titles { let _ = shape(s.text.fonts, sans_of(s.text.fonts) + 1, 11.0, t.x - t.half, t.y, t.text, 0x52514E, mut ops) }
 }

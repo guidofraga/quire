@@ -1,0 +1,137 @@
+/// Math typed directly in the drawn formula, by keys alone.
+namespace quire.app
+
+fn mip_typed(mut w: ui.Scene<Msg>, mut run: Run, text: str) needs { std.sys.Env, std.sys.Fs } {
+    for c in quire.mathedit.chars_of(text) { step(mut w, mut run, .Commit { text: c.clone() }) }
+}
+
+fn mip_line_now(s: State) -> str {
+    if s.editing is .Some(ed) { ed.lines[0].clone() } else { "not editing" }
+}
+
+test "three lines typed in the formula give the moment" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.show_document(empty_document(), "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        turn(mut w, mut run, .PageClick { x: 100.0, y: 40.0 })
+        assert editor_id(run.s) is .Some(field) && w.focused() == field
+        mip_typed(mut w, mut run, "q:=12 kN/m")
+        key(mut w, mut run, .Enter)
+        mip_typed(mut w, mut run, "L:=6 m")
+        key(mut w, mut run, .Enter)
+        mip_typed(mut w, mut run, "M:=q*L^2/8=")
+        turn(mut w, mut run, .Tick(run.s.typed))
+        assert run.s.editing is .Some(now) && now.preview.replace("'", "").replace("*", "·") == "54 kN·m"
+        // the first Escape closes the units offered after `=`, the second ends the edit
+        key(mut w, mut run, .Escape)
+        assert run.s.math.list.is_none()
+        key(mut w, mut run, .Escape)
+        assert run.s.editing.is_none() && run.s.items.len() == 3
+        assert run.s.items[2].shown.replace("'", "").replace("*", "·") == "54 kN·m"
+    }
+}
+
+test "undo stays in the formula, leaving by the arrows writes it, a word and a space is prose" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.show_document(empty_document(), "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        turn(mut w, mut run, .PageClick { x: 100.0, y: 40.0 })
+        mip_typed(mut w, mut run, "a:=2")
+        key(mut w, mut run, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert mip_line_now(run.s) != "a := 2" && run.s.items.len() == 1
+        key(mut w, mut run, .Char { ch: 'z' }, ui.Mods { cmd: true, shift: true })
+        assert mip_line_now(run.s) == "a := 2"
+        key(mut w, mut run, .Right)
+        assert run.s.editing.is_none() && run.s.items.len() == 1
+        turn(mut w, mut run, .PageClick { x: 100.0, y: 200.0 })
+        mip_typed(mut w, mut run, "Area of ")
+        assert run.s.editing is .Some(ed) && ed.kind is .Text
+    }
+}
+
+fn mip_started(mut w: ui.Scene<Msg>, mut run: Run) needs { std.sys.Env, std.sys.Fs } {
+    turn(mut w, mut run, .PageClick { x: 100.0, y: 40.0 })
+}
+
+test "a symbol by its shortcut, a gallery template, a name from the list and the rename offer" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.show_document(empty_document(), "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        mip_started(mut w, mut run)
+        mip_typed(mut w, mut run, "\\alp")
+        assert run.s.math.list is .Some(symbols) && symbols.rows[0].name == "alpha"
+        key(mut w, mut run, .Tab)
+        assert mip_line_now(run.s).starts_with("α")
+        mip_typed(mut w, mut run, ":=1")
+        key(mut w, mut run, .Enter)
+        turn(mut w, mut run, .MenuPick("snippet:sqrt(?)"))
+        mip_typed(mut w, mut run, "9")
+        assert mip_line_now(run.s) == "sqrt(9)"
+        key(mut w, mut run, .Enter)
+        mip_typed(mut w, mut run, "width:=2 m")
+        key(mut w, mut run, .Enter)
+        mip_typed(mut w, mut run, "wi")
+        assert run.s.math.list is .Some(names) && names.rows[0].name == "width"
+        // a suggestion not looked at leaves the keys alone: ↓ chooses, Tab takes
+        key(mut w, mut run, .Down)
+        key(mut w, mut run, .Tab)
+        assert mip_line_now(run.s) == "width"
+        key(mut w, mut run, .Escape)
+        // a definition renamed where it is used elsewhere is offered everywhere
+        let id = run.s.items[2].id.clone()
+        run.s.selected = id
+        turn(mut w, mut run, .BeginEdit)
+        key(mut w, mut run, .Home)
+        key(mut w, mut run, .Delete)
+        mip_typed(mut w, mut run, "W")
+        key(mut w, mut run, .Escape)
+        key(mut w, mut run, .Escape)
+        assert run.s.math.rename is .Some(o) && o.from == "width" && o.to == "Width"
+        key(mut w, mut run, .Tab)
+        assert run.s.math.rename.is_none() && run.s.items[3].source == "Width"
+    }
+}
+
+// insert-typing.spec.ts: keys typed as soon as a region is inserted reach it
+test "keys typed right after inserting a math region reach it" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.show_document(empty_document(), "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        turn(mut w, mut run, .Insert(.Math))
+        mip_typed(mut w, mut run, "x:=1")
+        assert mip_line_now(run.s) == "x := 1"
+    }
+}
+
+test "a click in the formula puts the caret there, a click on empty paper ends the edit" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.show_document(empty_document(), "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        mip_started(mut w, mut run)
+        mip_typed(mut w, mut run, "ab+cd")
+        // the formula starts at the insertion point: paper 243.65 + margin 75.59 + 100
+        step(mut w, mut run, .Down { x: 420.0, y: 190.0 })
+        step(mut w, mut run, .Up { x: 420.0, y: 190.0 })
+        mip_typed(mut w, mut run, "z")
+        assert mip_line_now(run.s).starts_with("z")
+        step(mut w, mut run, .Down { x: 700.0, y: 500.0 })
+        step(mut w, mut run, .Up { x: 700.0, y: 500.0 })
+        // the formula was written, and the click began a new line there
+        assert run.s.items[0].source.starts_with("z") && mip_line_now(run.s) == ""
+    }
+}

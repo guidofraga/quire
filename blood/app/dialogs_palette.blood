@@ -68,7 +68,7 @@ const DLG_COMMANDS: [(str, str, str, str, str); 62] = [
 ]
 
 /// One row of the list: a group heading (`cmd` empty) or a command.
-pub struct DlgRow { group: str, cmd: u64, head: bool }
+pub struct DlgRow { group: str, cmd: u64, head: bool, label: str = "", hint: str = "", icon: str = "", id: str = "" }
 
 /// A command's words: the result displays read "Result Display: Hide Result".
 fn dlg_label(lang: quire.i18n.Lang, cmd: u64) -> str {
@@ -79,8 +79,8 @@ fn dlg_label(lang: quire.i18n.Lang, cmd: u64) -> str {
     quire.i18n.tv(lang, "palette.resultDisplay", args)
 }
 
-/// The rows to show for `query`, grouped and ordered by `quire.app.commands.arrange`.
-pub fn dlg_rows(s: State, query: str) -> Vec<DlgRow> {
+/// Everything on offer: the commands, each variable once ("Go to") and the symbols.
+fn dlg_items(s: State) -> Vec<quire.app.commands.Item> {
     let all: Vec<quire.app.commands.Item> = []
     for i in 0..DLG_COMMANDS.len() {
         let (id, _, keys, icon_name, area) = DLG_COMMANDS[i]
@@ -89,10 +89,68 @@ pub fn dlg_rows(s: State, query: str) -> Vec<DlgRow> {
             hint: keys.clone(), group: area.clone(), icon: icon_name.clone(), command: id.clone()
         })
     }
+    return all
+}
+
+/// The name a math line defines (`f` for `f(x) := …`), if it defines one.
+fn dlg_defined(source: str) -> Option<str> {
+    for sep in [":=", "≔", "≡"] {
+        if !source.contains(sep) { continue }
+        for part in source.split(sep) {
+            let name: str = part.trim().clone()
+            for piece in name.split("(") {
+                let base: str = piece.trim().clone()
+                if base == "" || base.contains(" ") || base.contains(",") { return .None }
+                return .Some(base)
+            }
+        }
+    }
+    .None
+}
+
+/// The variables and symbols, with what picking each one does.
+fn dlg_extras(s: State, mut all: Vec<quire.app.commands.Item>) -> Vec<str> {
+    let ids: Vec<str> = []
+    let seen: Vec<str> = []
+    for item in s.items {
+        if item.kind != "math" { continue }
+        let .Some(name) = dlg_defined(item.source) else { continue }
+        if seen.contains(name.clone()) { continue }
+        seen.push(name.clone())
+        all.push(quire.app.commands.Item { label: name.clone(), hint: dlg_t(s, "palette.hintDefinition"), group: "Go to", icon: "variable" })
+        ids.push("reveal:${item.id}")
+    }
+    // symbols are only found when asked for
+    if s.query.trim() == "" { return ids }
+    for x in quire.mathedit.symbol_table() {
+        if x.text_only { continue }
+        let shown: str = if x.label == "" { x.insert.replace("?", "□") } else {
+            let key = "symbols.${x.name}"
+            let t = dlg_t(s, key)
+            if t == key { x.label.clone() } else { t }
+        }
+        let english: str = if x.label == "" { x.insert.replace("?", "□") } else { x.label.clone() }
+        let category = "symbols.cat.${x.category}"
+        all.push(quire.app.commands.Item {
+            label: "$shown  ${x.name}", english: "$english  ${x.name} ${quire.i18n.t(quire.i18n.Lang.En, category)}"
+            hint: dlg_t(s, category), group: "Symbols", icon: "math"
+        })
+        ids.push("snippet:${x.insert}")
+    }
+    ids
+}
+
+/// The rows to show for `query`, grouped and ordered by `quire.app.commands.arrange`.
+pub fn dlg_rows(s: State, query: str) -> Vec<DlgRow> {
+    let all = dlg_items(s)
+    let extras = dlg_extras(s, mut all)
     let out: Vec<DlgRow> = []
     for section in quire.app.commands.arrange(all, query, s.dlg.recent, false) {
         out.push(DlgRow { group: section.group.clone(), cmd: 0, head: true })
-        for at in section.items { out.push(DlgRow { group: section.group.clone(), cmd: at, head: false }) }
+        for at in section.items {
+            let id: str = if at < DLG_COMMANDS.len() { DLG_COMMANDS[at].0.clone() } else { extras[at - DLG_COMMANDS.len()].clone() }
+            out.push(DlgRow { group: section.group.clone(), cmd: at, head: false, label: all[at].label.clone(), hint: all[at].hint.clone(), icon: all[at].icon.clone(), id })
+        }
     }
     out
 }
@@ -108,7 +166,7 @@ pub fn dlg_command_at(s: State, n: u64) -> str {
     let at = 0u64
     for r in dlg_rows(s, s.query) {
         if r.head { continue }
-        if at == n { return DLG_COMMANDS[r.cmd].0.clone() }
+        if at == n { return r.id.clone() }
         at += 1
     }
     ""
@@ -122,6 +180,8 @@ fn dlg_group_word(area: str) -> str {
         "View" => "native.menu_view"
         "Format" => "native.menu_format"
         "Recent" => "palette.groupRecent"
+        "Go to" => "palette.groupGoTo"
+        "Symbols" => "palette.groupSymbols"
         "Help" => "native.menu_help"
         _ => "palette.groupNotebook"
     }
@@ -143,8 +203,7 @@ pub fn palette_view(s: State, mut v: ui.View<Msg>) {
     let h = 48.0 + list_h + 1.0
     // the app focuses palette/card/query
     let g1 = dlg_veil_open(mut v, 0.16, "palette")
-        // keys bound outside a modal veil are not delivered
-        let _ = dialog_keys(s, mut v)
+        dlg_keys(s, mut v)
         dlg_card(mut v, k, s.dark, x, 98.4, 560.0, h, 10.0)
         dlg_fill(mut v, 1, x + 1.0, 145.4, 558.0, 1.0, k.border)
         dlg_fill(mut v, 2, x + 1.0, 143.4, 558.0, 2.0, rgb(0x1d5fd0))
@@ -175,7 +234,7 @@ pub fn palette_view(s: State, mut v: ui.View<Msg>) {
                         }
                         continue
                     }
-                    dlg_palette_row(s, mut v, i, rows[i].cmd, n == s.dlg.sel)
+                    dlg_palette_row(s, mut v, i, rows[i], n == s.dlg.sel)
                     n += 1
                 }
             }
@@ -183,9 +242,9 @@ pub fn palette_view(s: State, mut v: ui.View<Msg>) {
     v.end(move g1)
 }
 
-fn dlg_palette_row(s: State, mut v: ui.View<Msg>, i: u64, cmd: u64, active: bool) {
+fn dlg_palette_row(s: State, mut v: ui.View<Msg>, i: u64, row: DlgRow, active: bool) {
     let k = control_ink(s.dark)
-    let (id, key, keys, icon_name, _) = DLG_COMMANDS[cmd]
+    let (id, keys, icon_name) = (row.id.clone(), row.hint.clone(), row.icon.clone())
     let ink = if active { rgb(0xffffff) } else { k.ink }
     let soft = if active { ui.Color.from_rgb(0xffffff, 0.8) } else { k.muted }
     v.row("i$i", ui.Box { h: .Fixed(32.0), pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
@@ -203,7 +262,7 @@ fn dlg_palette_row(s: State, mut v: ui.View<Msg>, i: u64, cmd: u64, active: bool
                     }
                 }
                 let label = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(13.0, 0) })
-                v.text_box("l", dlg_label(s.dlg.lang, cmd), .Fixed(398.0), .Hug, label)
+                v.text_box("l", row.label.clone(), .Fixed(398.0), .Hug, label)
                 let hint = v.style(ui.Style { color: .Some(soft), font: ui.Font.aligned(12.0, 0, .Right) })
                 v.text_box("h", keys, .Fixed(90.0), .Hug, hint)
             }

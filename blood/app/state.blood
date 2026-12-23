@@ -22,6 +22,8 @@ pub struct Editing {
     preview: str = ""
     preview_error: str = ""
     preview_result: Option<quire.ast.Expr> = .None
+    /// The other corner of a cell selection.
+    anchor: Option<(u64, u64)> = .None
 }
 
 /// One region as the page draws it, computed after every change.
@@ -44,6 +46,10 @@ pub struct Item {
     rows: Vec<Vec<str>> = []
     /// The formula column its note lines up after; 0 when it stands alone.
     note_col: f64 = 0.0
+    /// A choice list's rows, their column headings and the column it reads.
+    options: Vec<quire.eval.ChoiceOption> = []
+    header: Vec<str> = []
+    column: u64 = 0
     /// Its math size in px.
     size: f32 = 14.0
     symbolic: bool = false
@@ -59,6 +65,8 @@ pub struct Item {
     result: Option<quire.ast.Expr> = .None
     units: Vec<str> = []
     constants: Vec<str> = []
+    /// The name this definition gives a new meaning to (`V` hides the volt): dotted underline.
+    marked: str = ""
     /// A check written as a comparison: ✓ or ✗ stands where `= 1` would.
     comparison: bool = false
     /// `87%` of the limit, when the document shows it.
@@ -81,6 +89,22 @@ pub struct State {
     armed: str = ""
     /// A headless picture: the recent files are neither read nor written.
     private_run: bool = false
+    /// What each plot shows besides what the document says (turned, zoomed, playing).
+    plot_views: Vec<PlotState> = []
+    /// The open file as last seen on disk (`quire.service.files.file_stamp`).
+    stamp: Option<str> = Option.None
+    /// Pictures put in the document and not saved yet.
+    staged: quire.service.files.Staged = quire.service.files.Staged.new()
+    /// The path a save found changed by someone else; the disk bar asks what to do.
+    conflict: str = ""
+    confirm_load: bool = false
+    /// Unsaved work found at start, waiting to be restored or discarded.
+    recovered: Vec<quire.doc.Document> = []
+    recovered_path: str = ""
+    /// The recovery file holds this document.
+    kept: bool = false
+    /// Counts messages while unsaved, to keep a recovery copy once they stop.
+    edits: u64 = 0
     /// The free canvas (`page.view` is not "pages"): no sheets, a dotted ground.
     canvas: bool = false
     /// Math size in px: 14 with the current typography, 16 without (the free canvas's).
@@ -99,6 +123,8 @@ pub struct State {
     menu_x: f32 = 417.0
     menu_y: f32 = 360.0
     dlg: Dialogs = Dialogs {}
+    math: MathSession = MathSession {}
+    act: Act = Act {}
     panel: PanelState = PanelState {}
     dirty: bool = false
     selected: str = ""
@@ -111,6 +137,10 @@ pub struct State {
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
     zoom: f64 = 1.0
+    /// The free canvas: how far the view is into its sheet, and where a hand drag is.
+    cam_x: f64 = 2000.0
+    cam_y: f64 = 2000.0
+    grab: Option<(f64, f64)> = Option.None
     dark: bool = false
     outline: bool = false
     inspector: bool = false
@@ -881,7 +911,7 @@ pub fn State.refresh(mut s: State) {
     if s.canvas {
         // The canvas starts at (48, 24) in the viewport and keeps the paper's printable width.
         let width = s.geom.w - s.geom.left - s.geom.right
-        s.geom = PageGeom { w: 1280.0, h: 100000.0, top: 0.0, left: 48.0, right: 1280.0 - 48.0 - width, bottom: 0.0 }
+        s.geom = PageGeom { w: CANVAS_MARGIN + 1280.0, h: 100000.0, top: CANVAS_MARGIN + 22.5, left: CANVAS_MARGIN + 47.0, right: 1280.0 - 47.0 - width, bottom: 0.0 }
     }
     collect(s.doc.regions, 0.0, 0.0, s.geom.w - s.geom.left - s.geom.right, mut items)
     for i in 0..items.len() {
@@ -921,6 +951,9 @@ pub fn State.refresh(mut s: State) {
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
                 items[i].cells = o.cells.clone()
+                items[i].options = o.options.clone()
+                items[i].header = o.header.clone()
+                items[i].column = o.column
                 // A line that reads "OK" or "FAIL" is a check too.
                 if o.check is .None && o.cells.len() == 0 && o.shown is .Some(word) && (word == "\"OK\"" || word == "\"FAIL\"") {
                     s.checks += 1
@@ -936,6 +969,7 @@ pub fn State.refresh(mut s: State) {
                 }
                 for name in o.names_read_as_units { items[i].units.push(name.clone()) }
                 items[i].constants = o.constants.clone()
+                if o.defines is .Some(n) && o.plot is .None && quire.service.redefines(n, false, quire.units.Registry.new()) is .Some(r) { items[i].marked = r.name.clone() }
                 items[i].comparison = o.check.is_some() && is_comparison(view.input)
                 if utilisation_shown(s.doc) && o.utilisation is .Some(u) { items[i].used = percent(u) }
                 if o.check is .Some(ok) {
@@ -981,6 +1015,10 @@ pub fn State.refresh(mut s: State) {
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
     s.bundle = bundle_of(d)
     s.bundle.path = path.clone()
+    s.stamp = .None
+    s.staged = quire.service.files.Staged.new()
+    s.conflict = ""
+    s.confirm_load = false
     s.doc = move d
     s.path = path.clone()
     s.armed = ""
@@ -1146,7 +1184,7 @@ pub fn percent(u: f64) -> str {
 }
 
 pub fn names_of(item: Item) -> quire.app.math_view.Names {
-    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone(), flat_units: true }
+    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone(), flat_units: true, marked: item.marked.clone() }
 }
 
 /// How far the formula and its result reach above and below the shared baseline, at `size`.
@@ -1264,7 +1302,6 @@ pub fn results_of(d: quire.doc.Document) -> Vec<quire.doc.Entry> {
 /// The bundle as it is to be saved: the one that was opened, with the document and its results.
 pub fn State.bundle_to_save(s: State, path: str) -> quire.doc.Bundle {
     let b = s.bundle.clone()
-    if b.path == "" { b.path = path.clone() }
     // A product with a variable is written out (`2*T`), as the original saves it.
     b.document = quire.service.names.explicit_names(s.doc)
     b.results = results_of(s.doc)
@@ -1291,7 +1328,15 @@ pub fn State.show(mut s: State, name: str) {
         }
     }
     if name == "math-editing" {
+        // the original's picture edits the fourth line of math
+        let seen = 0u64
         s.selected = math.clone()
+        for it in s.items {
+            if it.kind == "math" {
+                seen += 1
+                if seen == 4 { s.selected = it.id.clone() }
+            }
+        }
         s.begin_edit()
     }
     if name == "text-selected" { s.selected = text.clone() }
@@ -1308,6 +1353,11 @@ pub fn State.show(mut s: State, name: str) {
         show_dialog(mut s, name)
     }
     if name == "blank" || name == "blank-typing" { s.show_document(empty_document(), "") }
+    // the reference picture: a click on empty paper at (700, 250), then a definition typed
+    if name == "blank-typing" {
+        s.start_line(380.76, 110.4)
+        s.type_line(0, "M := q*L^2/8 =")
+    }
     show_panel(mut s, name)
 }
 

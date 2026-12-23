@@ -9,9 +9,9 @@ pub fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0
 pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let ground = v.style(ui.Style { bg: .Some(if s.canvas { paper() } else { p.canvas }) })
     let g = s.geom
-    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, 24.0) }) { mut v =>
-        v.col("center", ui.Box { align: .Center }) { mut v =>
-        v.stack("sheet", ui.Box { w: .Fixed(px(s, g.w)) }) { mut v =>
+    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, if s.canvas { 0.0 } else { 24.0 }) }) { mut v =>
+        v.col("center", camera_box(s)) { mut v =>
+        v.stack("sheet", sheet_box(s)) { mut v =>
             let white = v.style(ui.Style {
                 bg: .Some(paper()), border: .Some(rgba(0x000000, 0.12)), border_w: 0.5
                 shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.14
@@ -38,12 +38,14 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             if s.items.len() == 0 { blank_hint(s, mut v) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
                 let item = s.items[i]
-                v.col("editor", ui.Box { w: .Hug, pad: inset(px(s, g.left + item.x), px(s, item.page_y)) }) { mut v =>
+                let at = if ed.kind is .Line { math_editor_inset(s, item) } else { inset(px(s, g.left + item.x), px(s, item.page_y)) }
+                v.col("editor", ui.Box { w: .Hug, pad: at }) { mut v =>
                     editor_view(s, mut v, item, p)
                 }
             }
         }
         }
+        if s.canvas { canvas_input(s, mut v) }
     }
 }
 
@@ -100,41 +102,6 @@ fn link(s: State, mut v: ui.View<Msg>, key: str, label: str, w: f64) {
     v.on_click(.Welcome)
 }
 
-/// The free canvas: dots every 18px, the printable column and where its first page begins.
-fn canvas_ground(s: State, mut v: ui.View<Msg>) {
-    let low = 900.0
-    for it in s.items {
-        if it.page_y + it.h + 300.0 > low { low = it.page_y + it.h + 300.0 }
-    }
-    let width = px(s, s.geom.w)
-    let gap = px(s, 18.0)
-    let dots = ui.canvas.StrokeStyle { width: px(s, 2.0), ink: grid_line(), dash_period: gap, dash_duty: 0.11 }
-    v.col("dots", ui.Box { w: .Hug }) { mut v =>
-        for row in 0..(low / 18.0).to_u64() {
-            v.col_ix(row, ui.Box { w: .Hug }) { mut v =>
-                v.canvas_static("row", ui.Size { w: width, h: gap }) { c =>
-                    c.line(ui.canvas.Pt.new(1.75, gap / 2.0), ui.canvas.Pt.new(width, gap / 2.0), dots)
-                }
-            }
-        }
-    }
-    let column = px(s, s.geom.w - s.geom.left - s.geom.right)
-    let tint = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.025)), border: .Some(rgba(0x2f6fdf, 0.18)), border_w: 1.0 })
-    v.col("column", ui.Box { w: .Hug, pad: inset(px(s, s.geom.left), 0.0) }) { mut v =>
-        v.rect("tint", ui.Box { w: .Fixed(column), h: .Fixed(px(s, 885.77)), style: tint })
-    }
-    let line = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.25)) })
-    v.col("break", ui.Box { w: .Hug }) { mut v =>
-        v.rect("line", ui.Box { w: .Fixed(px(s, 766.0)), h: .Fixed(1.0), style: line })
-    }
-    let pill = v.style(ui.Style { bg: .Some(rgb(0xeef3fc)), radius: 8.0 })
-    v.col("tag", ui.Box { w: .Hug, pad: inset(px(s, 702.5), 0.0) }) { mut v =>
-        v.row("page", ui.Box { w: .Fixed(px(s, 47.3)), h: .Fixed(px(s, 16.0)), style: pill, align: .Center, justify: .Center }) { mut v =>
-            line_text(mut v, "label", "Page 1", px(s, 10.0), 0, rgb(0x2f5aa8))
-        }
-    }
-}
-
 /// The dashed outline of the area inside the margins (`.content-box`).
 fn margin_guide(s: State, mut v: ui.View<Msg>, page: u64) {
     let g = s.geom
@@ -182,7 +149,7 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             bg: .Some(if selected && !editing { rgba(0x2f6fdf, 0.05) } else { ui.Color.clear() })
         })
         let inner = ui.Insets { left: 4.0, top: 2.5, right: 2.0, bottom: 1.5, specified: true }
-        let width = if item.kind == "math" && !cell { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: px(s, item.w + 6.0) } }
+        let width = if item.kind == "math" && !cell || item.kind == "table" && cell { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: px(s, item.w + 6.0) } }
         v.col("box", ui.Box { w: width, style: frame, pad: inner }) { mut v =>
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))
@@ -263,7 +230,7 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
             let (mark, ink, ground) = if item.failed { ("✗ fails", page_error(), rgb(0xfbe9e9)) } else { ("✓", rgb(0x1a7f37), rgb(0xe3f4e8)) }
             let pill = v.style(ui.Style { bg: .Some(ground), radius: 9.0 })
             let label = if item.used == "" { mark.clone() } else { "${mark} ${item.used}" }
-            v.col("check", ui.Box { w: .Hug, pad: inset(0.0, std.f32.max(asc - px(s, 10.0), 0.0)) }) { mut v =>
+            v.col("check", ui.Box { w: .Hug, pad: inset(0.0, std.f32.max(asc - px(s, 11.0), 0.0)) }) { mut v =>
                 v.row("badge", ui.Box { w: .Hug, h: .Fixed(px(s, 15.0)), style: pill, pad: ui.Insets.xy(px(s, 6.0), 0.0), align: .Center }) { mut v =>
                     text_in(mut v, "t", label, px(s, 11.0), 2, ink)
                 }
@@ -300,7 +267,7 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     else if item.kind == "solve" { solve_region(s, mut v, item, p) }
     else if item.plot is .Some(plot) {
         let labels = quire.app.plot_view.Labels { series: item.series_labels.clone(), x: item.x_label.clone(), y: item.y_label.clone(), z: item.z_label.clone() }
-        quire.app.plot_view.draw_labelled(mut v, "plot", plot, px(s, item.w), px(s, item.h), quire.app.plot_view.Theme.light(), labels)
+        plot_body(s, mut v, item, plot, labels, px(s, item.w), px(s, item.h))
     }
     else {
         let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })
@@ -321,17 +288,7 @@ fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         }
         line_text(mut v, "hint", "Djot source · Enter: new line · Esc: done", px(s, 10.0), 0, page_muted())
     } else {
-        let field = field_style(mut v, p, px(s, 15.0))
-        v.field("ed", "Math line", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 28.0)) }) { move t => Msg.Type { line: 0, text: move t } }
-        let typed = quire.ast.parse_lenient(ed.lines[0])
-        v.row("preview", ui.Box { w: .Hug, gap: px(s, 8.0), align: .Center }) { mut v =>
-            if typed is .Some(e) { quire.app.math_view.draw(mut v, "expr", e, px(s, 15.0), page_ink()) }
-            if ed.preview_result is .Some(e) {
-                line_text(mut v, "eq", "=", px(s, 15.0), quire.app.math_view.MATH_FACE, page_ink())
-                quire.app.math_view.draw(mut v, "result", e, px(s, 15.0), result_ink())
-            } else if ed.preview != "" { line_text(mut v, "answer", "= ${ed.preview.replace("'", "")}", px(s, 15.0), 0, result_ink()) }
-        }
-        if ed.preview_error != "" { line_text(mut v, "error", ed.preview_error, px(s, 11.0), 0, error_ink()) }
+        math_editor_view(s, mut v, item)
     }
 }
 

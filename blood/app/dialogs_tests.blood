@@ -55,3 +55,91 @@ test "saving from the browser onto a file that exists asks first and writes noth
         assert std.sys.Fs.read_text(path)? == "kept"
     }
 }
+
+test "the palette opens with the keyboard in its search field; Esc closes it" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        run.s.screen = .Editor
+        frame(mut w, run)
+        turn(mut w, mut run, .Palette)
+        // the window focuses once the field is drawn; this driver asks before, so ask again
+        send(mut w, mut run, .Focus { id: ui.key("app").child("palette").child("card").child("query") })
+        assert run.s.palette
+        assert w.focused() == ui.key("app").child("palette").child("card").child("query")
+        step(mut w, mut run, .Commit { text: "zoom" })
+        assert run.s.query == "zoom"
+        key(mut w, mut run, ui.KeyIn.Down)
+        assert run.s.dlg.sel == 1
+        key(mut w, mut run, ui.KeyIn.Escape)
+        assert !run.s.palette
+        assert run.s.dlg.sel == 0
+    }
+}
+
+test "Esc closes an open dialog" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.screen = .Editor
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        frame(mut w, run)
+        turn(mut w, mut run, .Dlg(.Show("help")))
+        key(mut w, mut run, ui.KeyIn.Escape)
+        assert run.s.dlg.open == ""
+    }
+}
+
+test "a document setting is one undo step, and the value that means the default is not stored" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.private_run = true
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        let before = s.undo.len()
+        update_dialogs(mut s, .DocSet { path: "page.orientation", value: "\"landscape\"" }, mut cmds)
+        assert dlg_shown(s, "page.orientation") == "landscape"
+        assert s.undo.len() == before + 1
+        update_dialogs(mut s, .DocSet { path: "page.orientation", value: "" }, mut cmds)
+        assert dlg_doc(s, "page.orientation").is_null()
+        assert s.undo.len() == before + 2
+        s.panel.draft_field = "|page.margins.top|M"
+        s.panel.draft = "25"
+        update_dialogs(mut s, .Close, mut cmds)
+        assert dlg_shown(s, "page.margins.top") == "25mm"
+        assert s.undo.len() == before + 3
+    }
+}
+
+test "typed fields are written as the original writes them" {
+    assert dlg_typed_json("A", " Ada , , Alan") == .Some("[\"Ada\",\"Alan\"]")
+    assert dlg_typed_json("M", "12.5") == .Some("\"12.5mm\"")
+    assert dlg_typed_json("P", "0") == .Some("")
+    assert dlg_typed_json("C", "#AABBCC") == .Some("\"#aabbcc\"")
+    assert dlg_typed_json("C", "red") == .Some("")
+    assert dlg_mm(json_of("\"1in\""), 20.0) == 25.4
+    assert dlg_mm(json_of("null"), 20.0) == 20.0
+}
+
+test "a preference applies at once and a new blank document takes the defaults" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.private_run = true
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        update_dialogs(mut s, .Pref { key: "theme", value: "\"dark\"" }, mut cmds)
+        assert s.dark
+        update_dialogs(mut s, .Pref { key: "paper", value: "\"Letter\"" }, mut cmds)
+        update_dialogs(mut s, .Defaults, mut cmds)
+        assert dlg_shown(s, "page.paper") == "Letter"
+        assert dlg_shown(s, "settings.display.resultUnits") == "working"
+    }
+}
+
+test "a query finds the document's variables and the symbols" {
+    assert dlg_defined("f(x) := x^2") == .Some("f")
+    assert dlg_defined("A_s := 3") == .Some("A_s")
+    assert dlg_defined("x + 1") == .None
+    let s = State.new()
+    s.query = "alpha"
+    let found = ""
+    for r in dlg_rows(s, s.query) { if !r.head && r.group == "Symbols" && found == "" { found = r.id.clone() } }
+    assert found == "snippet:α"
+}

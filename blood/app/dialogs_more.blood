@@ -6,13 +6,20 @@ fn dlg_frame_open(s: State, mut v: ui.View<Msg>, w: f32, h: f32, title: str) -> 
     let k = control_ink(s.dark)
     let x = ((v.vp().w - w) / 2.0).round()
     let veil = dlg_veil_open(mut v, 0.28)
-    // keys bound outside a modal veil are not delivered
-    let _ = dialog_keys(s, mut v)
+    dlg_keys(s, mut v)
     dlg_card(mut v, k, s.dark, x, 72.0, w, h, 12.0)
     dlg_text(mut v, 1, x + 19.0, 87.5, w - 80.0, 19.0, title, 14.0, ui.FACE_SEMIBOLD, k.ink, .Left)
     dlg_hit(mut v, 1, x + w - 39.0, 85.0, 24.0, 24.0, k.hover, 6.0, .Dlg(.Close))
     dlg_icon(mut v, 1, x + w - 35.0, 89.0, 16.0, "close", k.muted)
     dlg_fill(mut v, 1, x + 1.0, 117.0, w - 2.0, 1.0, k.border)
+    // the original puts the keyboard on the close button
+    if s.dlg.open != "share" && s.dlg.open != "help" && s.dlg.open != "open" && s.dlg.open != "save" {
+        let ring = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(rgb(0x1d5fd0)), border_w: 2.0, radius: 8.0 })
+        let g = dlg_at_open(mut v, "ring", 1, x + w - 42.0, 82.0, 30.0, 30.0)
+            v.decorative()
+            v.rect("q", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), style: ring })
+        dlg_close(mut v, move g)
+    }
     veil
 }
 
@@ -29,10 +36,11 @@ fn dlg_body_close(mut v: ui.View<Msg>, move g: DlgBox) { dlg_close(mut v, move g
 
 pub fn dialog_view(s: State, mut v: ui.View<Msg>) {
     let open: view str = s.dlg.open
-    if open == "help" { dlg_help(s, mut v) }
+    if open == "page" { dlg_setup(s, mut v, true) }
+    else if open == "docprops" { dlg_setup(s, mut v, false) }
+    else if open == "help" { dlg_help(s, mut v) }
     else if open == "templates" { dlg_templates(s, mut v) }
     else if open == "settings" { dlg_settings(s, mut v) }
-    else if open == "docprops" { dlg_docprops(s, mut v) }
     else if open == "share" { dlg_share(s, mut v) }
     else if open == "open" || open == "save" { dlg_files(s, mut v) }
 }
@@ -44,7 +52,8 @@ fn dlg_templates(s: State, mut v: ui.View<Msg>) {
     let x = ((v.vp().w - 720.0) / 2.0).round()
         let g3 = dlg_body_open(mut v, x, 720.0, h, 18.0)
             for c in ["study", "lab", "electrical", "structural"] {
-                v.col("h$c", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+                let above: f32 = if c == "study" { 27.0 } else { 7.0 }
+                v.col("h$c", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: above, right: 0.0, bottom: 8.0 } }) { mut v =>
                     chrome_line(mut v, "t", upper(dlg_t(s, "templates.category.$c")), 11.0, ui.FACE_SEMIBOLD, k.muted, 15.0)
                 }
                 // index 11 stands for the blank document
@@ -52,7 +61,7 @@ fn dlg_templates(s: State, mut v: ui.View<Msg>) {
                 if c == "study" { cards.push(11) }
                 for i in 0..DLG_BUILTINS.len() { if DLG_BUILTINS[i].2 == c { cards.push(i) } }
                 for line in 0..(cards.len() + 2) / 3 {
-                    let high: f32 = 106.0
+                    let high: f32 = 105.0
                     for j in line * 3..std.num.min<u64>(line * 3 + 3, cards.len()) { high = std.num.max<f32>(high, dlg_card_high(s, mut v, cards[j])) }
                     v.row("$c$line", ui.Box { h: .Fixed(high + 10.0), gap: 10.0 }) { mut v =>
                         for j in line * 3..std.num.min<u64>(line * 3 + 3, cards.len()) { dlg_card_of(s, mut v, cards[j], high) }
@@ -66,9 +75,9 @@ fn dlg_templates(s: State, mut v: ui.View<Msg>) {
 /// The height a built-in template's card needs for its wrapped name and description.
 fn dlg_card_high(s: State, mut v: ui.View<Msg>, b: u64) -> f32 {
     if b >= DLG_BUILTINS.len() { return 106.0 }
-    let name = dlg_wrap(mut v, dlg_t(s, "templates.builtin.${DLG_BUILTINS[b].0}"), ui.Font.sized(13.0, ui.FACE_SEMIBOLD), 130.0)
-    let about = dlg_wrap(mut v, dlg_t(s, "templates.builtin.${DLG_BUILTINS[b].0}Desc"), ui.Font.sized(12.0, 0), 130.0)
-    30.0 + 17.0 * dlg_f(name.len()) + 16.0 * dlg_f(about.len())
+    let name = dlg_wrap(mut v, dlg_t(s, "templates.builtin.${DLG_BUILTINS[b].0}"), ui.Font.sized(13.0, ui.FACE_SEMIBOLD), 134.0)
+    let about = dlg_wrap(mut v, dlg_t(s, "templates.builtin.${DLG_BUILTINS[b].0}Desc"), ui.Font.sized(12.0, 0), 134.0)
+    31.0 + 18.0 * dlg_f(name.len()) + 16.0 * dlg_f(about.len())
 }
 
 fn dlg_card_of(s: State, mut v: ui.View<Msg>, b: u64, high: f32) {
@@ -83,7 +92,7 @@ fn dlg_card_of(s: State, mut v: ui.View<Msg>, b: u64, high: f32) {
             border: .Some(k.border), hover_border: .Some(accent()), border_w: 1.0, radius: 9.0, pad: ui.Insets.zero()
         })
         v.button_box("b", "", .Fixed(220.0), .Fixed(high), style, .Dlg(.New(template)))
-        v.row("over", ui.Box { w: .Fixed(220.0), h: .Fixed(high), gap: 10.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.row("over", ui.Box { w: .Fixed(220.0), h: .Fixed(high), gap: 6.0, pad: ui.Insets { left: 10.0, top: 13.0, right: 10.0, bottom: 12.0 } }) { mut v =>
             v.decorative()
             let tw = if blank { 0.0f32 } else { 56.0 }
             if !blank {
@@ -96,12 +105,12 @@ fn dlg_card_of(s: State, mut v: ui.View<Msg>, b: u64, high: f32) {
                     }
                 }
             }
-            let w = 196.0 - tw - (if blank { 0.0f32 } else { 10.0 })
+            let w = 200.0 - tw - (if blank { 0.0f32 } else { 6.0 })
             v.col("text", ui.Box { w: .Fixed(w), h: .Hug, gap: 4.0 }) { mut v =>
                 let bold = v.style(ui.Style { color: .Some(k.ink), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
                 let lines = dlg_wrap(mut v, name, ui.Font.sized(13.0, ui.FACE_SEMIBOLD), w)
                 v.col("name", ui.Box { w: .Fixed(w), h: .Hug }) { mut v =>
-                    for i in 0..lines.len() { v.text_box("n$i", lines[i], .Fixed(w), .Fixed(17.0), bold) }
+                    for i in 0..lines.len() { v.text_box("n$i", lines[i], .Fixed(w), .Fixed(18.0), bold) }
                 }
                 let soft = v.style(ui.Style { color: .Some(k.muted), font: ui.Font.sized(12.0, 0) })
                 let more = dlg_wrap(mut v, about, ui.Font.sized(12.0, 0), w)
@@ -134,46 +143,11 @@ fn dlg_select(s: State, mut v: ui.View<Msg>, key: str, label: str, options: Vec<
     }
 }
 
-fn dlg_settings(s: State, mut v: ui.View<Msg>) {
-    let g4 = dlg_frame_open(s, mut v, 460.0, 420.0, dlg_t(s, "settings.title"))
-    let x = ((v.vp().w - 460.0) / 2.0).round()
-        let g5 = dlg_body_open(mut v, x, 460.0, 420.0, 16.0)
-            section(mut v, "general", dlg_t(s, "settings.general"), s.dark) { mut v =>
-                let lang: u64 = match s.dlg.lang { .En => 0, .PtBr => 1, .Es => 2 }
-                dlg_select(s, mut v, "lang", dlg_t(s, "settings.language"), ["English", "Português (Brasil)", "Español"], lang) { i => .Dlg(.Language(i)) }
-            }
-            section(mut v, "appearance", dlg_t(s, "settings.appearance"), s.dark) { mut v =>
-                let themes: Vec<str> = [dlg_t(s, "settings.themeSystem"), dlg_t(s, "settings.themeLight"), dlg_t(s, "settings.themeDark")]
-                dlg_select(s, mut v, "theme", dlg_t(s, "settings.theme"), themes, if s.dark { 2 } else { 1 }) { i => .Dlg(.Theme(i)) }
-            }
-            chrome_line(mut v, "rest", "The other settings are not ported yet", 11.0, 0, control_ink(s.dark).muted, 30.0)
-        dlg_body_close(mut v, move g5)
-    v.end(move g4)
-}
-
-fn dlg_docprops(s: State, mut v: ui.View<Msg>) {
-    let g6 = dlg_frame_open(s, mut v, 460.0, 400.0, dlg_t(s, "inspector.properties"))
-    let x = ((v.vp().w - 460.0) / 2.0).round()
-        let g7 = dlg_body_open(mut v, x, 460.0, 400.0, 16.0)
-            let keys = ["inspector.title", "inspector.authors", "inspector.company", "inspector.language"]
-            for i in 0..s.dlg.fields.len() {
-                v.col("p$i", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                    labelled(mut v, "f", dlg_t(s, keys[i]), s.dark) { mut v =>
-                        text_input(mut v, "in", "", s.dlg.fields[i], "", false, s.dark,
-                            { move t => .Dlg(.Field { at: i, text: move t }) }, .Dlg(.Nothing), .Dlg(.ApplyFields))
-                    }
-                }
-            }
-            chrome_line(mut v, "rest", "Typography, results and numbering are not ported yet", 11.0, 0, control_ink(s.dark).muted, 30.0)
-        dlg_body_close(mut v, move g7)
-    v.end(move g6)
-}
-
 fn dlg_share(s: State, mut v: ui.View<Msg>) {
     let k = control_ink(s.dark)
-    let g8 = dlg_frame_open(s, mut v, 520.0, 220.0, dlg_t(s, "share.title"))
+    let g8 = dlg_frame_open(s, mut v, 520.0, 158.0, dlg_t(s, "share.title"))
     let x = ((v.vp().w - 520.0) / 2.0).round()
-        let g9 = dlg_body_open(mut v, x, 520.0, 220.0, 18.0)
+        let g9 = dlg_body_open(mut v, x, 520.0, 158.0, 18.0)
             for (i, text) in [(0u64, dlg_t(s, "share.intro")), (1, dlg_t1(s, "share.failed", "error", "making links is not ported yet"))] {
                 let lines = dlg_wrap(mut v, text, ui.Font.sized(13.0, 0), 480.0)
                 v.col("p$i", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>

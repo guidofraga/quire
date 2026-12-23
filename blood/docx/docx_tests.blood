@@ -172,3 +172,18 @@ test "a document of another language prints its own words" {
 }
 
 priv fn pos(s: str, what: str) -> u64 { s.find(what) catch { NotFound => 999999999 } }
+
+test "matrices too large for memory are refused with the reason" {
+    assert matrix_parts(parsed("[1, 2; 3, 4]")) == 4u64
+    let rows: Vec<Vec<quire.ast.Expr>> = []
+    for _ in 0..1501 {
+        let row: Vec<quire.ast.Expr> = []
+        for _ in 0..1000 { row.push(quire.ast.Expr.Num("0")) }
+        rows.push(move row)
+    }
+    let v = view("b", "M", "", "")
+    v.result = Option.Some(quire.ast.Expr.Matrix(move rows))
+    let doc = doc_of("{\"regions\": [{\"id\": \"b\", \"kind\": \"math\", \"at\": [0, 0], \"show\": \"value\"}]}")
+    let got = body_of(doc, quire.service.Report { regions: [move v] })
+    assert got.contains("1501000 numbers, units and operators, more than 1500000")
+}

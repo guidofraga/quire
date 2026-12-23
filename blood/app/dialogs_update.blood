@@ -1,33 +1,36 @@
 /// What the dialogs' messages do, and their keys.
 namespace quire.app
 
+/// Whether a dialog has the keyboard. Its keys are declared inside its veil (`dlg_keys`): the
+/// toolkit holds back bindings declared behind a modal backdrop.
 pub fn dialog_keys(s: State, mut v: ui.View<Msg>) -> bool {
+    let cmd = ui.Mods { cmd: true }
+    if s.dlg.open != "" || s.palette || s.screen is .Welcome { return true }
+    v.key(ui.KeyIn.F { n: 1 }, ui.Mods {}, .Dlg(.Show("help")))
+    v.key(ui.KeyIn.Char { ch: ',' }, cmd, .Dlg(.Show("settings")))
+    v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Dlg(.Show("open")))
+    false
+}
+
+/// The keys of what is on top, declared by its view.
+fn dlg_keys(s: State, mut v: ui.View<Msg>) {
     let none = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
     if s.dlg.open != "" {
         v.key(ui.KeyIn.Escape, none, .Dlg(.Close))
         if s.dlg.open == "save" || s.dlg.open == "open" { v.key(ui.KeyIn.Enter, none, .Dlg(.Accept)) }
-        return true
-    }
-    if s.palette {
+    } else if s.palette {
         v.key(ui.KeyIn.Escape, none, .Dlg(.Close))
         v.key(ui.KeyIn.Up, none, .Dlg(.Up))
         v.key(ui.KeyIn.Down, none, .Dlg(.Down))
         v.key(ui.KeyIn.Enter, none, .Dlg(.RunActive))
-        return true
-    }
-    if s.screen is .Welcome {
+    } else if s.screen is .Welcome {
         v.key(ui.KeyIn.Escape, none, .Back)
         v.key(ui.KeyIn.Char { ch: 'n' }, cmd, .New(0))
         v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Dlg(.Show("open")))
         v.key(ui.KeyIn.Char { ch: 'k' }, cmd, .Dlg(.Run("palette")))
         v.key(ui.KeyIn.F { n: 1 }, none, .Dlg(.Show("help")))
-        return true
     }
-    v.key(ui.KeyIn.F { n: 1 }, none, .Dlg(.Show("help")))
-    v.key(ui.KeyIn.Char { ch: ',' }, cmd, .Dlg(.Show("settings")))
-    v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Dlg(.Show("open")))
-    false
 }
 
 /// Opens a dialog without reading anything from disk (`--show`).
@@ -38,48 +41,11 @@ pub fn show_dialog(mut s: State, name: str) {
         s.dlg.sel = 0
     } else if name == "help" || name == "templates" || name == "settings" || name == "share" || name == "open" || name == "save" {
         s.dlg.open = name.clone()
-    } else if name == "docprops" { dlg_open_props(mut s) }
+    } else if name == "docprops" || name == "page" {
+        s.commit()
+        s.dlg.open = name.clone()
+    }
     else if name == "browse" { s.dlg.open = "open" }
-}
-
-fn dlg_meta(s: State) -> std.json.Value {
-    if s.doc.json.get_view("meta") is .Some(m) { m.to_owned() } else { json_of("{}") }
-}
-
-fn dlg_open_props(mut s: State) {
-    let meta = dlg_meta(s)
-    let authors = ""
-    if meta.get_view("authors") is .Some(list) {
-        for i in 0..list.len() {
-            let .Some(a) = list.at_view(i) else { continue }
-            if authors != "" { authors.push(", ") }
-            authors.push(a.as_str() ?? "")
-        }
-    }
-    s.dlg.fields = [member_str(meta, "title"), authors, member_str(meta, "company"), member_str(meta, "lang")]
-    s.dlg.open = "docprops"
-}
-
-fn dlg_apply_props(mut s: State) {
-    if s.dlg.fields.len() != 4 { return }
-    let meta = dlg_meta(s)
-    let before = meta.encode()
-    let keys = ["title", "authors", "company", "lang"]
-    for i in 0..4 {
-        let text: str = s.dlg.fields[i].trim().clone()
-        if text == "" { meta = without_member(meta, keys[i]) }
-        else if i == 1 {
-            let list = "["
-            for part in text.split(",") {
-                if part.trim() == "" { continue }
-                if list.len() > 1 { list.push(",") }
-                list.push(json_str(part.trim().clone()).encode())
-            }
-            list.push("]")
-            meta = with_member(meta, "authors", json_of(list))
-        } else { meta = with_member(meta, keys[i], json_str(text)) }
-    }
-    if meta.encode() != before { s.set_meta(meta.encode()) }
 }
 
 fn dlg_is_document(name: str) -> bool {
@@ -151,16 +117,17 @@ fn dlg_run(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, s
         cmds.send(.Palette)
         return
     }
-    s.dlg.recent = quire.app.commands.remember(s.dlg.recent, id)
+    // a variable or a symbol is not remembered
+    if !id.starts_with("reveal:") && !id.starts_with("snippet:") { dlg_remember(mut s, id) }
     match id {
         "new" => cmds.send(.New(0))
-        "page_setup" => dlg_open_props(mut s)
+        "page_setup" => show_dialog(mut s, "page")
         "new_from_template" => { s.dlg.open = "templates" }
         "open" => dlg_browse(mut s, false)
         "save" => { if s.path == "" { dlg_browse(mut s, true) } else { cmds.send(.Save) } }
         "save_as" => dlg_browse(mut s, true)
         "share_link" => { s.dlg.open = "share" }
-        "document_settings" => dlg_open_props(mut s)
+        "document_settings" => show_dialog(mut s, "docprops")
         "settings" => { s.dlg.open = "settings" }
         "help" => { s.dlg.open = "help" }
         "welcome" => cmds.send(.Welcome)
@@ -181,11 +148,15 @@ fn dlg_run(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, s
 }
 
 pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    load_dialog_prefs(mut s)
     match msg {
         .Close => {
             if s.dlg.confirm != "" { s.dlg.confirm = "" }
             else {
-                if s.dlg.open == "docprops" { dlg_apply_props(mut s) }
+                // a field still being typed into keeps what was typed
+                dlg_commit_draft(mut s)
+                if s.panel.draft_field.starts_with("pref:") { dlg_commit_pref(mut s, s.panel.draft_field["pref:".len()..].clone()) }
+                s.dlg.custom_font = false
                 s.dlg.open = ""
                 s.dlg.select = ""
                 s.palette = false
@@ -219,6 +190,7 @@ pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>)
         .New(i) => {
             s.dlg.open = ""
             cmds.send(.New(i))
+            if i == 0 { cmds.send(.Dlg(.Defaults)) }
         }
         .Open(path) => {
             s.dlg.open = ""
@@ -241,16 +213,27 @@ pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>)
         }
         .Keep => { s.dlg.confirm = "" }
         .Select(key) => { s.dlg.select = if s.dlg.select == key { "" } else { key.clone() } }
-        .Theme(i) => {
-            s.dark = i == 2
+        .DocSet { path, value } => {
             s.dlg.select = ""
+            put_field(mut s, "|$path|j", value)
         }
-        .Language(i) => {
-            s.dlg.lang = if i == 1 { quire.i18n.Lang.PtBr } else if i == 2 { quire.i18n.Lang.Es } else { quire.i18n.Lang.En }
+        .DocCommit(field) => { if s.panel.draft_field == field { dlg_commit_draft(mut s) } }
+        .DropBackground(at) => dlg_drop_background(mut s, at)
+        .Font(i) => {
             s.dlg.select = ""
+            s.dlg.custom_font = i == 2
+            if i < 2 { put_field(mut s, "|styles.body.font|j", if i == 1 { "\"Quire Sans\"" } else { "" }) }
         }
-        .Field { at, text } => { if at < s.dlg.fields.len() { s.dlg.fields[at] = text.clone() } }
-        .ApplyFields => dlg_apply_props(mut s)
+        .Pref { key, value } => dlg_set_pref(mut s, key, value)
+        .PrefCommit(key) => dlg_commit_pref(mut s, key)
+        .ResetPrefs => {
+            s.dlg.prefs = ""
+            s.dlg.select = ""
+            dlg_apply_pref(mut s, "theme")
+            dlg_apply_pref(mut s, "uiLang")
+            dlg_save_prefs(mut s)
+        }
+        .Defaults => s.doc.json = dlg_with_defaults(s, s.doc.json)
         .Nothing => {}
     }
 }

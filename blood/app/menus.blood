@@ -19,7 +19,16 @@ pub struct MenuItem {
     sub: Vec<MenuItem> = []
 }
 
-priv fn menu_word(key: str) -> str { quire.i18n.t(quire.i18n.Lang.En, key) }
+/// Items hold catalog keys; `menu_label` says them in the interface's language when drawn.
+priv fn menu_word(key: str) -> str { key.clone() }
+
+priv fn menu_label(lang: quire.i18n.Lang, label: str) -> str {
+    let parts = label.split("|")
+    if parts.len() == 2 && parts[0].starts_with("menu.") {
+        return quire.i18n.plural(lang, parts[0], (std.num.parse_u64(parts[1]) ?? 0u64).to_i64(), [])
+    }
+    quire.i18n.t(lang, label)
+}
 
 priv fn menu_item(key: str, cmd: str, shortcut: str) -> MenuItem {
     MenuItem { label: menu_word(key), cmd: cmd.clone(), shortcut: shortcut.clone() }
@@ -199,7 +208,7 @@ priv fn table_items(mut out: Vec<MenuItem>) {
 
 /// "More Decimals (5)".
 priv fn menu_counted(key: str, n: u64) -> str {
-    quire.i18n.plural(quire.i18n.Lang.En, key, n.to_i64(), [])
+    "$key|$n"
 }
 
 /// The context menu of a region, or of the empty page when `t.kind` is "".
@@ -314,12 +323,12 @@ priv fn has_gutter(items: [MenuItem]) -> bool {
     false
 }
 
-priv fn menu_width(mut v: ui.View<Msg>, items: [MenuItem]) -> f32 {
+priv fn menu_width(mut v: ui.View<Msg>, items: [MenuItem], lang: quire.i18n.Lang) -> f32 {
     let w = MENU_MIN_W
     let lead: f32 = if has_gutter(items) { 22.0 } else { 10.0 }
     for i in items {
         if i.sep { continue }
-        let row = lead + v.measure_text(i.label, menu_font()) + v.measure_text(i.shortcut, key_font()) + 8.0 + 24.0 + 12.0
+        let row = lead + v.measure_text(menu_label(lang, i.label), menu_font()) + v.measure_text(i.shortcut, key_font()) + 8.0 + 24.0 + 12.0
         w = std.f32.max(w, std.f32.ceil(row))
     }
     w
@@ -334,7 +343,7 @@ priv fn menu_height(items: [MenuItem]) -> f32 {
 priv fn menu_inset(left: f32, top: f32, right: f32, bottom: f32) -> ui.Insets { ui.Insets { left, top, right, bottom, specified: true } }
 
 /// One level of a menu with its top left corner at (`x`, `y`).
-priv fn menu_panel(mut v: ui.View<Msg>, key: str, items: [MenuItem], x: f32, y: f32, w: f32, vh: f32, p: Palette, dark: bool, open: str) {
+priv fn menu_panel(mut v: ui.View<Msg>, key: str, items: [MenuItem], x: f32, y: f32, w: f32, vh: f32, p: Palette, dark: bool, open: str, lang: quire.i18n.Lang) {
     let white = rgb(0xffffff)
     let place = v.style(ui.Style { pad: menu_inset(x, y, 0.0, 0.0) })
     v.col(key, ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
@@ -383,7 +392,7 @@ priv fn menu_panel(mut v: ui.View<Msg>, key: str, items: [MenuItem], x: f32, y: 
                             v.text("mark", mark, mark_style)
                         }
                     }
-                    v.text("label", it.label, text)
+                    v.text("label", menu_label(lang, it.label), text)
                     v.space()
                     if it.sub.len() > 0 {
                         icon(mut v, "more", "chevronRight", 12.0, dim)
@@ -408,6 +417,8 @@ priv fn menu_on_page(s: State, at: (f32, f32), vw: f32) -> bool {
 }
 
 pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {
+    if s.menu == "" { action_keys(s, mut v) }
+    ask_view(s, mut v, p)
     // a right click (or Shift+F10) asks for the menu of the region under the pointer
     let over = ""
     let sheet = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet")
@@ -448,22 +459,22 @@ pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
         v.rect("outside", ui.Box { w: .Fill, h: .Fill, style: clear })
         v.on_click(.Menu(name.clone()))
-        let w = menu_width(mut v, items)
+        let w = menu_width(mut v, items, s.dlg.lang)
         let h = menu_height(items)
         let x = std.f32.max(4.0, std.f32.min(ax, vw - w - 4.0))
         let y = std.f32.max(4.0, std.f32.min(ay, vh - h - 4.0))
-        menu_panel(mut v, "level", items, x, y, w, vh, p, s.dark, open)
+        menu_panel(mut v, "level", items, x, y, w, vh, p, s.dark, open, s.dlg.lang)
         if open == "" { return }
         let above: f32 = 0.0
         for n in 0..items.len() {
             if items[n].cmd == open && items[n].sub.len() > 0 {
-                let sw = menu_width(mut v, items[n].sub)
+                let sw = menu_width(mut v, items[n].sub, s.dlg.lang)
                 let sh = menu_height(items[n].sub)
                 // beside its row, on the side that has room
                 let right = x + w - 6.0
                 let sx = if right + sw < vw { right - 2.0 } else { x + 6.0 - sw + 2.0 }
                 let sy = std.f32.max(4.0, std.f32.min(y + above, vh - sh - 4.0))
-                menu_panel(mut v, "sub", items[n].sub, std.f32.max(4.0, sx), sy, sw, vh, p, s.dark, "")
+                menu_panel(mut v, "sub", items[n].sub, std.f32.max(4.0, sx), sy, sw, vh, p, s.dark, "", s.dlg.lang)
             }
             above += if items[n].sep { 9.0 } else { ROW_H }
         }
@@ -513,9 +524,9 @@ pub fn popover_head(mut v: ui.View<Msg>, title: str, p: Palette, move close: Msg
 }
 
 /// A popover's Done button.
-pub fn popover_foot(mut v: ui.View<Msg>, p: Palette, move close: Msg) {
+pub fn popover_foot(mut v: ui.View<Msg>, p: Palette, lang: quire.i18n.Lang, move close: Msg) {
     v.row("foot", ui.Box { pad: menu_inset(0.0, 8.0, 0.0, 0.0) }) { mut v =>
         v.space()
-        flat_button(mut v, "done", menu_word("page.done"), p, close)
+        flat_button(mut v, "done", menu_label(lang, "page.done"), p, close)
     }
 }
