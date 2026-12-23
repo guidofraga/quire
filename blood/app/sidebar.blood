@@ -113,7 +113,9 @@ fn search_field(s: State, mut v: ui.View<Msg>) {
 }
 
 /// Shows the notebook folder at `path` in the sidebar.
-pub fn open_book(mut s: State, path: str) needs { std.sys.Fs } {
+pub fn open_book(mut s: State, asked: str) needs { std.sys.Fs } {
+    // a folder named with a slash at the end is the same folder
+    let path: str = if asked.len() > 1 && asked.ends_with("/") { asked[0..asked.len() - 1].clone() } else { asked.clone() }
     let listed = try quire.service.notebook.list(path)
     match listed {
         .Ok(book) => {
@@ -245,7 +247,7 @@ fn rename_field(s: State, mut v: ui.View<Msg>, rel: str) {
 }
 
 fn new_book(mut s: State, path: str) needs { std.sys.Fs } {
-    let made = try quire.service.notebook.create_notebook(path, "quire")
+    let made = try quire.service.notebook.create_notebook(path, "quirez")
     match made {
         .Ok(_) => open_book(mut s, path)
         .Err(e) => s.message = e.message.clone()
@@ -255,10 +257,11 @@ fn new_book(mut s: State, path: str) needs { std.sys.Fs } {
 fn new_in_book(mut s: State, section: bool) needs { std.sys.Fs } {
     if s.panel.book == "" { return }
     let root = s.panel.book.clone()
+    let place = beside_open(s, section)
     let made: Result<str, quire.service.notebook.BookError> = if section {
-        try quire.service.notebook.create_section(root, "", tr(s, "sidebar.newSectionLower"), .None)
+        try quire.service.notebook.create_section(root, place.0, tr(s, "sidebar.newSectionLower"), place.1)
     } else {
-        try quire.service.notebook.create_note(root, "", tr(s, "app.untitled"), "quire", .None)
+        try quire.service.notebook.create_note(root, place.0, tr(s, "app.untitled"), note_ext(s), place.1)
     }
     match made {
         .Ok(rel) => {

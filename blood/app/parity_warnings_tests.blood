@@ -1,0 +1,26 @@
+/// The cases of warnings.test.ts.
+namespace quire.app
+
+test "parity warnings: said in English as the backend words them" {
+    assert describe_warning(.En, "results.json is damaged and was ignored: expected value at line 1") == "results.json is damaged and was ignored: expected value at line 1"
+    assert describe_warning(.En, "region at top=10: <chart> is not supported and is kept as a placeholder") == "Region at top=10: <chart> is not supported and is kept as a placeholder"
+}
+
+test "parity warnings: what changed about rpm" {
+    let said = "this document was saved before Quire 0.14 and uses rpm, which is now one revolution a minute (2π/60 rad/s) instead of 1/60 Hz: check the lines that use it"
+    assert describe_warning(.En, said).starts_with("This document was saved before Quire 0.14 and uses rpm")
+}
+
+test "parity warnings: one nothing fits is shown as it came" {
+    assert describe_warning(.En, "something new") == "something new"
+}
+
+test "parity warnings: every message is in every language" {
+    let keys: Vec<str> = ["app.recoveryDamaged", "app.recoveryFailed", "disk.back", "disk.changedBanner", "disk.confirmLoad", "disk.confirmText", "disk.confirmTitle", "disk.conflictText", "disk.conflictTitle", "disk.keepMine", "disk.loadTheirs", "disk.reload", "disk.reloaded", "disk.saveCopy", "disk.stillUnsaved", "warn.dataMissing", "warn.dataNoSheet", "warn.dataRowsKept", "warn.dataSheetLeftOut", "warn.dataUnreadable", "warn.details", "warn.dialogTitle", "warn.dismiss", "warn.fontSize", "warn.ignoredDamaged", "warn.ignoredUnreadable", "warn.intro.opened", "warn.intro.saved", "warn.keptField", "warn.linkNotCopied", "warn.linkNotUsed", "warn.margins", "warn.nestedDropped", "warn.nestedKept", "warn.notCopied", "warn.notCopiedUnreadable", "warn.opened#one", "warn.opened#other", "warn.paper", "warn.placeholder", "warn.referenceNotCopied", "warn.regionDropped", "warn.regionKept", "warn.rpmChanged", "warn.saved#one", "warn.saved#other", "warn.tooLarge"]
+    let es: Set<str> = Set.new()
+    let pt: Set<str> = Set.new()
+    for x in quire.i18n.ES_MESSAGES { let _ = es.insert(x.clone()) }
+    for x in quire.i18n.PT_BR_MESSAGES { let _ = pt.insert(x.clone()) }
+    assert keys.len() > 20
+    for key in keys { assert es.contains(key) && pt.contains(key) }
+}

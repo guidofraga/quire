@@ -1,0 +1,257 @@
+/// Regions on the clipboard (`clipboard.ts`, `pasteClip`): their JSON and the pictures they show,
+/// within one window, between documents and between windows. Text from elsewhere becomes a table
+/// or one region a line.
+namespace quire.app
+
+pub struct ClipAsset { src: str, bytes: Vec<u8> }
+
+pub struct Clip { regions: Vec<quire.doc.Region>, assets: Vec<ClipAsset> = [] }
+
+/// The pictures regions show, inside areas too, each once.
+pub fn clip_asset_refs(regions: Vec<quire.doc.Region>) -> Vec<str> {
+    let out: Vec<str> = []
+    clip_refs_in(regions, mut out)
+    out
+}
+
+fn clip_refs_in(regions: Vec<quire.doc.Region>, mut out: Vec<str>) {
+    for r in regions {
+        let src = member_str(r.json, "src")
+        if src != "" && !out.contains(src) { out.push(move src) }
+        clip_refs_in(r.regions, mut out)
+    }
+}
+
+const CLIP_TYPES: [(str, str); 5] = [("png", "image/png"), ("jpg", "image/jpeg"), ("gif", "image/gif"), ("svg", "image/svg+xml"), ("webp", "image/webp")]
+
+pub fn clip_encode(c: Clip) -> str {
+    let regions: Vec<str> = []
+    for r in c.regions { regions.push(r.to_value().encode()) }
+    let assets: Vec<str> = []
+    for a in c.assets {
+        let mime = "application/octet-stream"
+        for t in CLIP_TYPES { if a.src.ends_with(".${t.0}") { mime = t.1.clone() } }
+        let data = std.enc.base64_str(a.bytes.view_of(), std.enc.Base64.Standard)
+        assets.push("${json_str(a.src).encode()}:${json_str("data:$mime;base64,$data").encode()}")
+    }
+    "{\"quire\":1,\"regions\":[${std.text.join(regions, ",")}],\"assets\":{${std.text.join(assets, ",")}}}"
+}
+
+fn clip_valid(list: std.json.Value) -> bool {
+    if !list.is_array() || list.len() == 0 { return false }
+    for i in 0..list.len() {
+        let .Some(r) = list.at_view(i) else { return false }
+        let .Some(kind) = r.get_view("kind") else { return false }
+        let .Some(at) = r.get_view("at") else { return false }
+        if kind.as_str() is .None || !at.is_array() || at.len() != 2 { return false }
+    }
+    true
+}
+
+/// Reads what `clip_encode` writes, or the bare list of regions earlier versions copied.
+pub fn clip_decode(text: str) -> Option<Clip> {
+    let v: std.json.Value = json_of(text)
+    let list: std.json.Value = json_of("[]")
+    if v.is_array() { list = v.clone() }
+    else if v.get_view("regions") is .Some(found) { list = found.to_owned() }
+    if !clip_valid(list) { return .None }
+    let wrapped: std.json.Value = with_member(json_of("{}"), "regions", list.clone())
+    let c = Clip { regions: object_list(wrapped) }
+    if v.get_view("assets") is .Some(_) {
+        for src in clip_asset_refs(c.regions) {
+            let .Some(assets) = v.get_view("assets") else { continue }
+            let .Some(url) = assets.get_view(src) else { continue }
+            let data: str = url.as_str() ?? ""
+            let at = data.find(";base64,") ?? data.len()
+            if !data.starts_with("data:") || at == data.len() { continue }
+            let bytes = std.enc.base64_decode_vec(std.bytes.of_str(data[at + 8..]), std.enc.Base64.Standard) catch { _ => Vec<u8>.new() }
+            if bytes.len() > 0 { c.assets.push(ClipAsset { src: src.clone(), bytes: move bytes }) }
+        }
+    }
+    .Some(move c)
+}
+
+/// What the last copy of regions holds.
+pub fn State.clip_held(s: State) -> Clip {
+    let regions: Vec<std.json.Value> = []
+    let c = Clip { regions: [] }
+    for i in 0..s.act.clip.len() {
+        let wrapped = json_of("{\"regions\":[${s.act.clip[i]}]}")
+        for r in object_list(wrapped) {
+            let next = r.clone()
+            if i < s.act.clip_at.len() {
+                next.x = s.act.clip_at[i].0
+                next.y = s.act.clip_at[i].1
+            }
+            c.regions.push(move next)
+        }
+    }
+    for a in s.act.clip_assets { c.assets.push(ClipAsset { src: a.src.clone(), bytes: a.bytes.clone() }) }
+    c
+}
+
+/// Takes `c`, copied elsewhere and put on the clipboard as `text`, as this window's own copy.
+pub fn State.clip_take(mut s: State, c: Clip, text: str) {
+    s.act.clip = []
+    s.act.clip_at = []
+    for r in c.regions {
+        s.act.clip.push(r.to_value().encode())
+        s.act.clip_at.push((r.x, r.y))
+    }
+    s.act.clip_assets = []
+    for a in c.assets { s.act.clip_assets.push(ClipAsset { src: a.src.clone(), bytes: a.bytes.clone() }) }
+    s.act.clip_of = text.clone()
+    s.act.clip_text = text.clone()
+}
+
+/// The pictures of the copied regions, staged in this document; regions that now have to name
+/// them otherwise are renamed.
+fn clip_stage(mut s: State, json: Vec<str>) -> Vec<str> {
+    let out = json.clone()
+    for i in 0..s.act.clip_assets.len() {
+        let src: str = s.act.clip_assets[i].src.clone()
+        let bytes = s.act.clip_assets[i].bytes.clone()
+        let dot = src.len()
+        for j in 0..src.len() { if src.byte(j) == '.' { dot = j + 1 } }
+        let ext: str = src[dot..].clone()
+        try {
+            let now = s.staged.stage(bytes.view_of(), ext)?
+            if now != src {
+                for k in 0..out.len() { out[k] = out[k].replace(json_str(src).encode(), json_str(now).encode()) }
+            }
+        } catch { quire.doc.DocError { message } => { s.message = message.clone() } }
+    }
+    out
+}
+
+/// Puts the copied regions below the selection: one undo step.
+pub fn State.paste_clip(mut s: State) {
+    s.commit()
+    s.checkpoint()
+    let json = clip_stage(mut s, s.act.clip.clone())
+    s.place_copies(json, s.act.clip_at.clone())
+}
+
+/// Cells from elsewhere as a new table, with a header row when labels sit over numbers.
+fn clip_table(mut s: State, rows: Vec<Vec<str>>) {
+    let labels = rows.len() > 1
+    if labels {
+        for c in rows[0] { if clip_numeric(c) { labels = false } }
+        let numbers = false
+        for i in 1..rows.len() { for c in rows[i] { if clip_numeric(c) { numbers = true } } }
+        if !numbers { labels = false }
+    }
+    let width: u64 = 1
+    for r in rows { if r.len() > width { width = r.len() } }
+    let square = rows.clone()
+    for i in 0..square.len() { while square[i].len() < width { square[i].push("") } }
+    let cols: Vec<str> = []
+    for _ in 0..width { cols.push("{\"width\":120}") }
+    let header: str = if labels { ",\"header\":{\"row\":true}" } else { "" }
+    act_add(mut s, "table", "\"columns\":[${std.text.join(cols, ",")}],\"rows\":${act_rows_json(square).encode()}$header")
+}
+
+fn clip_numeric(c: str) -> bool {
+    let t: str = c.trim().clone()
+    let i: u64 = 0
+    if t.len() > 0 && (t.byte(0) == '-' || t.byte(0) == '+') { i = 1 }
+    i < t.len() && ((t.byte(i) >= '0' && t.byte(i) <= '9') || t.byte(i) == '.' || t.byte(i) == ',')
+}
+
+fn clip_escape(t: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c == '\\' || c == '*' || c == '_' || c == '[' || c == ']' || c == '{' || c == '}' || c == '`' || c == '~' || c == '^' || c == '$' || c == '<' || c == '>' || c == '#' || c == '|' {
+            out.push(t[from..i])
+            out.push("\\")
+            from = i
+        }
+    }
+    out.push(t[from..])
+    out
+}
+
+/// Lines of text: one region each, math or text as if typed (`pasteLines`); LaTeX becomes linear
+/// math. Below `at` when given, else below the selection. Returns how many; one undo step.
+fn clip_lines(mut s: State, text: str, at: Option<(f64, f64)>) -> u64 {
+    let pieces = pieces_from_text(text, { w => mip_prose(s, w) })
+    if pieces.len() == 0 { return 0 }
+    s.commit()
+    let (x, y) = at ?? s.next_spot()
+    s.checkpoint()
+    let down = y
+    let made: Vec<str> = []
+    for p in pieces {
+        let id = s.fresh_id()
+        let kind: str = if p.0 { "text" } else { "math" }
+        let body: str = if p.0 { "\"text\":${json_str(clip_escape(p.1)).encode()}" } else { "\"expr\":\"\"" }
+        let r = quire.doc.Region { id: id.clone(), kind: kind.clone(), json: json_of("{\"id\":\"$id\",\"kind\":\"$kind\",$body}") }
+        if !p.0 { set_line_expr(mut r, p.1) }
+        s.insert(r, x, down)
+        down += 3.0 * STEP
+        made.push(id.clone())
+    }
+    s.refresh()
+    // a fraction or a matrix that grew into the line below moves it down
+    let bottom = y
+    let moved = false
+    for id in made {
+        if s.item_index(id) is .Some(i) {
+            let top = s.items[i].y
+            if top < bottom + STEP && id != made[0] {
+                top = std.f64.ceil((bottom + STEP) / STEP) * STEP
+                if find_region(s.doc, id) is .Some(r) {
+                    let next = r.clone()
+                    next.y = top
+                    let _ = replace_in(mut s.doc.regions, next)
+                    moved = true
+                }
+            }
+            bottom = top + s.items[i].h
+        }
+    }
+    if moved { s.refresh() }
+    s.selected = made[0].clone()
+    s.group = made.clone()
+    made.len()
+}
+
+/// Several lines pasted into a line of math: the first stays in it, the rest become lines below.
+/// The whole paste is one undo step.
+fn clip_into_line(mut s: State, text: str) {
+    let lines: Vec<str> = []
+    for l in text.split("\n") { if l.trim() != "" { lines.push(l.trim().clone()) } }
+    if lines.len() == 0 { return }
+    let first: str = latex_to_linear(lines[0]) ?? lines[0].clone()
+    math_paste(mut s, first.replace("\n", " "))
+    if lines.len() == 1 { return }
+    let id: str = if s.editing is .Some(ed) { ed.id.clone() } else { s.selected.clone() }
+    // the paste is its own step: the line that was being typed stays when it is undone
+    let taken = std.mem.replace(mut s.editing, .None)
+    if move taken is .Some(ed) {
+        ed.fresh = false
+        s.editing = .Some(move ed)
+    }
+    s.commit()
+    let steps = s.undo.len()
+    let below: Option<(f64, f64)> = .None
+    if s.item_index(id) is .Some(i) { below = .Some((s.items[i].x, std.f64.ceil((s.items[i].y + s.items[i].h + STEP) / STEP) * STEP)) }
+    let rest: Vec<str> = []
+    for i in 1..lines.len() { rest.push(lines[i].clone()) }
+    let n = clip_lines(mut s, std.text.join(rest, "\n"), below)
+    // the lines below belong to the step of the first one
+    while s.undo.len() > steps { let _ = s.undo.pop() catch { std.NotFound { .. } => empty_document() } }
+    if n > 0 { s.message = quire.i18n.plural(s.dlg.lang, "actions.pasteLinesBelow", n.to_i64(), []) }
+}
+
+/// The regions inside a copied area get ids of their own.
+fn clip_new_ids(mut s: State, mut list: Vec<quire.doc.Region>, of: str) {
+    for i in 0..list.len() {
+        let id = "${of}-${i}"
+        list[i].id = id.clone()
+        list[i].json = with_member(list[i].json, "id", json_str(id))
+        clip_new_ids(mut s, mut list[i].regions, id)
+    }
+}

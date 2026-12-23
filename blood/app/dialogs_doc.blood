@@ -136,11 +136,11 @@ fn dlg_document_fields(s: State, mut v: ui.View<Msg>) {
     }
     section(mut v, "type", dlg_t(s, "inspector.typography"), s.dark) { mut v =>
         let font = dlg_shown(s, "styles.body.font")
-        let custom = s.dlg.custom_font || (font != "" && font != "Quire Text" && font != "Quire Sans")
+        let custom = s.dlg.custom_font || font_preset(font) == 2
         let version = dlg_doc(s, "styles.typography").as_f64() ?? 0.0
         let serif = if version >= 2.0 { dlg_t(s, "typography.serif") } else { dlg_t(s, "inspector.defaultSans") }
         let names: Vec<str> = [serif, dlg_t(s, "typography.sans"), dlg_t(s, "typography.custom")]
-        let at: u64 = if custom { 2 } else if font == "Quire Sans" { 1 } else { 0 }
+        let at: u64 = if custom { 2 } else { font_preset(font) }
         labelled(mut v, "font", dlg_t(s, "inspector.font"), s.dark) { mut v =>
             select_box(mut v, "sel", names.clone(), at, s.dlg.select == "font", s.dark, .Dlg(.Select("font"))) { i => Msg.Dlg(.Font(i)) }
             dlg_room(mut v, "font", s.dlg.select == "font", names.len())

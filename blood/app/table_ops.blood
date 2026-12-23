@@ -427,9 +427,20 @@ fn to_separator(text: str) -> u8 {
     0
 }
 
+/// Whether the quote at `at` closes where a cell ends.
+fn to_quoted(text: str, at: u64, sep: u8) -> bool {
+    let i = at + 1
+    while i < text.len() {
+        if text.byte(i) != '"' { i += 1; continue }
+        if i + 1 < text.len() && text.byte(i + 1) == '"' { i += 2; continue }
+        return i + 1 >= text.len() || text.byte(i + 1) == '\n' || (sep != 0 && text.byte(i + 1) == sep)
+    }
+    false
+}
+
 /// Rows of cells from TSV or CSV; quoted fields keep separators, `""` and line breaks.
 pub fn parse_cells(source: str) -> Vec<Vec<str>> {
-    let text = source.replace("\r\n", "\n")
+    let text = source.replace("\r\n", "\n").replace("\r", "\n")
     if text.ends_with("\n") { text = text[0..text.len() - 1].clone() }
     let sep = to_separator(text)
     let rows: Vec<Vec<str>> = []
@@ -452,7 +463,7 @@ pub fn parse_cells(source: str) -> Vec<Vec<str>> {
                 }
                 from = i + 1
             }
-        } else if c == '"' && cell == "" && from == i {
+        } else if c == '"' && cell == "" && from == i && to_quoted(text, i, sep) {
             quoted = true
             from = i + 1
         } else if c == '\n' || (sep != 0 && c == sep) {

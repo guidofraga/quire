@@ -1,0 +1,30 @@
+/// The system clipboard takes text only, so the regions a window copies also go to a file of the
+/// session (`XDG_RUNTIME_DIR`, private to the user and gone at logout), where another window finds
+/// them when the clipboard still says what they said.
+namespace quire.app
+
+fn clip_file() -> Option<str> needs { std.sys.Env } {
+    let .Some(dir) = std.sys.Env.var("XDG_RUNTIME_DIR") else { return .None }
+    if dir == "" { .None } else { .Some("$dir/quire-clip.json") }
+}
+
+/// Called by the window's loop when it writes a copy to the system clipboard.
+pub fn State.clip_publish(s: State) needs { std.sys.Env, std.sys.Fs } {
+    if s.act.clip.len() == 0 || s.act.clip_of != s.act.clip_text { return }
+    let .Some(path) = clip_file() else { return }
+    let data = with_member(json_of(clip_encode(s.clip_held())), "text", json_str(s.act.clip_of)).encode()
+    // without the file a paste in another window gets the text, as from any program
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(data))? } catch { std.sys.IoError { .. } => () }
+}
+
+/// Called by the window's loop before it pastes `text` from the system clipboard.
+pub fn State.clip_receive(mut s: State, text: str) needs { std.sys.Env, std.sys.Fs } {
+    if s.editing is .Some(_) { return }
+    let .Some(path) = clip_file() else { return }
+    let read: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(data) = read else { return }
+    let v: std.json.Value = json_of(data)
+    let .Some(said) = v.get_view("text") else { return }
+    if (said.as_str() ?? "") != text { return }
+    if clip_decode(data) is .Some(c) { s.clip_take(c, text) }
+}

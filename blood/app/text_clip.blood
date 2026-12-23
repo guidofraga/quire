@@ -261,6 +261,7 @@ pub fn tc_paste(mut s: State, text: str) {
         s.message = act_say(s, "There is nothing to paste", "Não há nada para colar", "No hay nada que pegar")
         return
     }
+    s.tx_redo = []
     s.tx_undo.push((source.clone(), at))
     tx_write(mut s, next.0, next.1)
     tx_sync_selection(mut s)

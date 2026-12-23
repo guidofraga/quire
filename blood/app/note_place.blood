@@ -1,0 +1,33 @@
+/// Where a new note or section goes and what it is saved as (app/src/notebook.ts `noteExt`,
+/// `besideCurrent`, `besideOpenSection`).
+namespace quire.app
+
+/// A `.quirez` file, unless every note in the notebook is a `.quire` folder (a notebook kept in
+/// Git), whose new notes are folders as well.
+fn note_ext(s: State) -> str {
+    let notes = 0u64
+    for r in s.panel.notes {
+        if r.section { continue }
+        if !r.rel.ends_with(".quire") { return "quirez" }
+        notes += 1
+    }
+    if notes > 0 { "quire" } else { "quirez" }
+}
+
+/// The folder and the place in it right after the open note; for a section, right after the
+/// section that note is in. The end of the notebook when no note of it is open.
+fn beside_open(s: State, section: bool) -> (str, Option<u64>) {
+    let beside = open_rel(s)
+    if section && beside != "" && quire.service.notebook.parent_rel(beside) != "" {
+        beside = quire.service.notebook.parent_rel(beside)
+    }
+    if beside == "" { return ("", .None) }
+    let dir = quire.service.notebook.parent_rel(beside)
+    let at = 0u64
+    for r in s.panel.notes {
+        if quire.service.notebook.parent_rel(r.rel) != dir { continue }
+        at += 1
+        if r.rel == beside { return (dir.clone(), .Some(at)) }
+    }
+    (dir.clone(), .None)
+}
