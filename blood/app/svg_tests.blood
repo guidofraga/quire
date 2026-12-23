@@ -64,3 +64,9 @@ test "a drawing that would paint for ever stops early" {
     text.push("</svg>")
     assert drawn(text).is_some()
 }
+
+test "Inkscape's flowed text does not paint its region" {
+    let map = drawn("<svg width='10' height='10'><flowRoot><flowRegion><rect width='10' height='10'/></flowRegion></flowRoot></svg>") ?? Bitmap { w: 0, h: 0, rgba: [] }
+    let (_, _, _, a) = pixel(map, 4, 4)
+    assert a == 0
+}

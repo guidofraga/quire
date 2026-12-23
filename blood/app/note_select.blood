@@ -1,0 +1,502 @@
+/// Several notes picked in the notebook tree, and notes dragged in it (app/src/Sidebar.tsx,
+/// notebook.ts). Rows are 28 high, so where the pointer is over the list follows from the row
+/// the press began on.
+namespace quire.app
+
+/// What the tree keeps of a selection and of a drag.
+pub struct NotePick {
+    picked: Vec<str> = []
+    /// Where a Shift-click range starts.
+    from: str = ""
+    press: str = ""
+    press_x: f32 = 0.0
+    press_y: f32 = 0.0
+    /// What is being dragged; empty while nothing is.
+    moving: Vec<str> = []
+    /// Where it would land: beside or inside `onto` (`""`: the end of the notebook).
+    onto: str = ""
+    place: DropAt = DropAt.Nowhere
+    ghost_x: f32 = 0.0
+    ghost_y: f32 = 0.0
+    /// The row under which the selection's commands are open.
+    menu: str = ""
+    asking: bool = false
+}
+
+@derive(Eq, Copy)
+pub enum DropAt { Nowhere, Before, Inside, After }
+
+@derive(Eq)
+pub enum PickMsg {
+    Toggle(str)
+    Range(str)
+    Press { rel: str, x: f32, y: f32 }
+    Drag { rel: str, x: f32, y: f32, win_x: f32, win_y: f32 }
+    Release { rel: str, x: f32, y: f32 }
+    Cancel
+    Escape
+    MoveTo(str)
+    NewSection
+    AskTrash
+    Trash
+}
+
+fn within_rel(rel: str, dir: str) -> bool { rel == dir || rel.starts_with("$dir/") }
+
+fn is_picked(s: State, rel: str) -> bool { s.panel.pick.picked.contains(rel) }
+
+/// The rows on screen, in order.
+fn shown_rows(s: State) -> Vec<BookRow> {
+    let out: Vec<BookRow> = []
+    for r in s.panel.notes {
+        if !is_hidden(s, r.rel) { out.push(BookRow { name: r.name.clone(), rel: r.rel.clone(), section: r.section, depth: r.depth }) }
+    }
+    out
+}
+
+fn shown_open(s: State) -> str {
+    for r in s.panel.notes {
+        if !r.section && current_note(s, r.rel) { return r.rel.clone() }
+    }
+    ""
+}
+
+/// Of `rels`, those in the notebook that no other of them holds, in the tree's order.
+fn top_rows(s: State, rels: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in s.panel.notes {
+        if !rels.contains(r.rel.clone()) { continue }
+        let held = rels.any({ o => o != r.rel && within_rel(r.rel, o) })
+        if !held { out.push(r.rel.clone()) }
+    }
+    out
+}
+
+fn toggle_pick(mut s: State, rel: str) {
+    let now: Vec<str> = []
+    if s.panel.pick.picked.len() == 0 {
+        let open = shown_open(s)
+        if open != "" && open != rel { now.push(open) }
+    } else {
+        for r in s.panel.pick.picked {
+            if r != rel { now.push(r.clone()) }
+        }
+    }
+    if !s.panel.pick.picked.contains(rel.clone()) { now.push(rel.clone()) }
+    s.panel.pick.picked = now.clone()
+    s.panel.pick.from = rel.clone()
+    s.panel.pick.menu = ""
+}
+
+fn range_pick(mut s: State, rel: str) {
+    let from = if s.panel.pick.from != "" { s.panel.pick.from.clone() } else { shown_open(s) }
+    let rows = shown_rows(s)
+    let a: u64 = rows.len()
+    let b: u64 = rows.len()
+    for i in 0..rows.len() {
+        if rows[i].rel == from { a = i }
+        if rows[i].rel == rel { b = i }
+    }
+    let now: Vec<str> = []
+    if a == rows.len() || b == rows.len() {
+        now.push(rel.clone())
+    } else {
+        let lo = if a < b { a } else { b }
+        let hi = if a < b { b } else { a }
+        for i in lo..hi + 1 { now.push(rows[i].rel.clone()) }
+    }
+    s.panel.pick.picked = now.clone()
+    s.panel.pick.from = from.clone()
+    s.panel.pick.menu = ""
+}
+
+fn end_pick(mut s: State) {
+    s.panel.pick.picked = Vec.new()
+    s.panel.pick.from = ""
+    s.panel.pick.menu = ""
+    s.panel.pick.asking = false
+}
+
+fn end_drag(mut s: State) {
+    s.panel.pick.press = ""
+    s.panel.pick.moving = Vec.new()
+    s.panel.pick.place = DropAt.Nowhere
+    s.panel.pick.onto = ""
+}
+
+/// The folder and the place in it of a drop (notebook.ts `dropPlace`), none for one that
+/// cannot be: a section into itself, or an item beside itself.
+fn drop_place(s: State, rels: Vec<str>, onto: str, place: DropAt) -> Option<(str, u64)> {
+    let to: str = if onto == "" { "" } else if place == DropAt.Inside { onto.clone() } else { quire.service.notebook.parent_rel(onto) }
+    if place == DropAt.Nowhere || rels.any({ r => within_rel(to, r) }) { return .None }
+    if onto != "" && place != DropAt.Inside && rels.contains(onto.clone()) { return .None }
+    let count: u64 = 0
+    let at: u64 = 0
+    for n in s.panel.notes {
+        if quire.service.notebook.parent_rel(n.rel) != to || rels.contains(n.rel.clone()) { continue }
+        if n.rel == onto { at = if place == DropAt.After { count + 1 } else { count } }
+        count += 1
+    }
+    if onto == "" || place == DropAt.Inside { at = count }
+    .Some((to.clone(), at))
+}
+
+/// Whether the move would leave everything where it is.
+fn changes_nothing(s: State, rels: Vec<str>, to: str, at: u64) -> bool {
+    if rels.any({ r => quire.service.notebook.parent_rel(r) != to }) { return false }
+    let now: Vec<str> = []
+    let stay: Vec<str> = []
+    for n in s.panel.notes {
+        if quire.service.notebook.parent_rel(n.rel) != to { continue }
+        now.push(n.rel.clone())
+        if !rels.contains(n.rel.clone()) { stay.push(n.rel.clone()) }
+    }
+    let after: Vec<str> = []
+    for i in 0..stay.len() {
+        if i == at {
+            for r in rels { after.push(r.clone()) }
+        }
+        after.push(stay[i].clone())
+    }
+    if at >= stay.len() {
+        for r in rels { after.push(r.clone()) }
+    }
+    if after.len() != now.len() { return false }
+    for i in 0..now.len() {
+        if now[i] != after[i] { return false }
+    }
+    true
+}
+
+/// Moves `rels` to `to`; the open note is written first and followed to where it went.
+fn move_picked(mut s: State, rels: Vec<str>, to: str, at: Option<u64>) needs { std.sys.Fs } {
+    if !saved_note(mut s) { return }
+    let open = shown_open(s)
+    let root = s.panel.book.clone()
+    // one item alone can be put back, as a move from the menu
+    let back: Vec<MoveUndo> = []
+    if rels.len() == 1 {
+        let dir = quire.service.notebook.parent_rel(rels[0])
+        let index: u64 = 0
+        for r in s.panel.notes {
+            if r.rel == rels[0] { break }
+            if quire.service.notebook.parent_rel(r.rel) == dir { index += 1 }
+        }
+        let name = quire.service.notebook.file_name(rels[0])
+        back.push(MoveUndo { now: quire.service.notebook.join_rel(to, name), dir: dir.clone(), index, what: row_name(s, rels[0]) })
+    }
+    let place: str = if to == "" { s.panel.book_name.clone() } else { row_name(s, to) }
+    let done = try quire.service.notebook.move_items(root, rels.clone(), to, at)
+    match done {
+        .Ok(moved) => {
+            let was = false
+            let now = ""
+            for i in 0..rels.len() {
+                if open != "" && within_rel(open, rels[i]) && i < moved.len() {
+                    was = true
+                    now = "${moved[i]}${open[rels[i].len()..]}"
+                    break
+                }
+            }
+            end_pick(mut s)
+            follow(mut s, was, now)
+            s.panel.tm.said = ""
+            if back.len() == 1 {
+                let what = back[0].what.clone()
+                s.panel.tm.undo.push(back[0].clone())
+                s.panel.tm.said = say(mut s, "notebook.moved", what, place)
+            }
+        }
+        .Err(e) => s.message = quire.i18n.tv(s.panel.lang, "notebook.couldNot.moveMany", [quire.i18n.Arg.of_str("error", e.message)])
+    }
+}
+
+fn trash_picked(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if !saved_note(mut s) { return }
+    let rels = top_rows(s, s.panel.pick.picked)
+    let open = shown_open(s)
+    let root = s.panel.book.clone()
+    let was = false
+    let failed = ""
+    for rel in rels {
+        let done = try quire.service.notebook.trash(root, rel)
+        match done {
+            .Ok(_) => if open != "" && within_rel(open, rel) { was = true }
+            .Err(e) => {
+                failed = e.message.clone()
+                break
+            }
+        }
+    }
+    end_pick(mut s)
+    follow(mut s, false, "")
+    if was {
+        s.dirty = false
+        s.show_document(empty_document(), "")
+        for i in 0..s.panel.notes.len() {
+            if !s.panel.notes[i].section {
+                let next = s.panel.notes[i].rel.clone()
+                open_note(mut s, next)
+                break
+            }
+        }
+    }
+    if failed != "" { s.message = failed.clone() }
+}
+
+fn section_with_picked(mut s: State) needs { std.sys.Fs } {
+    let rels = top_rows(s, s.panel.pick.picked)
+    if rels.len() == 0 { return }
+    let root = s.panel.book.clone()
+    let dir = quire.service.notebook.parent_rel(rels[0])
+    let made: Result<str, quire.service.notebook.BookError> = try quire.service.notebook.create_section(root, dir, tr(s, "sidebar.newSectionLower"), .None)
+    match made {
+        .Ok(rel) => {
+            open_book(mut s, root)
+            move_picked(mut s, rels, rel, .None)
+        }
+        .Err(e) => s.message = e.message.clone()
+    }
+}
+
+/// Where the pointer is, from the row the press was on: `y` and `x` are relative to it.
+fn drag_over(mut s: State, x: f32, y: f32) {
+    let rows = shown_rows(s)
+    let start: u64 = rows.len()
+    for i in 0..rows.len() {
+        if rows[i].rel == s.panel.pick.press { start = i }
+    }
+    let onto = ""
+    let place = DropAt.Nowhere
+    let row = std.f32.floor(y / 28.0)
+    let at = start.to_u32().to_f32() + row
+    let count = rows.len().to_u32().to_f32()
+    let fy = y / 28.0 - row
+    if start < rows.len() && x >= -6.0 && x <= 241.0 && at >= 0.0 {
+        if at >= count {
+            // the empty list under the last row
+            if at < count + 3.0 { place = DropAt.After }
+        } else {
+            let i = at.to_u64()
+            let rel = rows[i].rel.clone()
+            onto = rel.clone()
+            if rows[i].section {
+                if fy < 0.25 { place = DropAt.Before }
+                else if fy <= 0.75 { place = DropAt.Inside }
+                else if !s.panel.closed.contains(rel.clone()) {
+                    // the lower edge of an open section is the top of what is in it
+                    if i + 1 < rows.len() && quire.service.notebook.parent_rel(rows[i + 1].rel) == rel {
+                        onto = rows[i + 1].rel.clone()
+                        place = DropAt.Before
+                    } else { place = DropAt.Inside }
+                } else { place = DropAt.After }
+            } else {
+                place = if fy < 0.5 { DropAt.Before } else { DropAt.After }
+            }
+            // left of an item's indent, after the last of a section is after the section
+            while place == DropAt.After {
+                let dir = quire.service.notebook.parent_rel(onto)
+                if dir == "" { break }
+                let last = ""
+                for n in s.panel.notes {
+                    if quire.service.notebook.parent_rel(n.rel) == dir { last = n.rel.clone() }
+                }
+                let depth = onto.split("/").len() - 1
+                if last != onto || x >= 22.0 + 16.0 * depth.to_u32().to_f32() { break }
+                onto = dir.clone()
+            }
+        }
+    }
+    if drop_place(s, s.panel.pick.moving, onto, place) is .None {
+        onto = ""
+        place = DropAt.Nowhere
+    }
+    s.panel.pick.onto = onto.clone()
+    s.panel.pick.place = place
+}
+
+/// Escape: a drag is dropped where it began, else the selection ends; false with neither.
+fn pick_escape(mut s: State) -> bool {
+    if s.panel.pick.moving.len() > 0 {
+        end_drag(mut s)
+        s.message = tr(s, "sidebar.moveCancelled")
+        return true
+    }
+    if s.panel.pick.picked.len() == 0 { return false }
+    end_pick(mut s)
+    true
+}
+
+fn pick_update(mut s: State, m: PickMsg) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    match m {
+        .Toggle(rel) => toggle_pick(mut s, rel)
+        .Range(rel) => range_pick(mut s, rel)
+        .Press { rel, x, y } => {
+            end_drag(mut s)
+            s.panel.pick.press = rel.clone()
+            s.panel.pick.press_x = x
+            s.panel.pick.press_y = y
+            s.panel.pick.menu = ""
+            s.panel.pick.asking = false
+        }
+        .Drag { rel, x, y, win_x, win_y } => {
+            if s.panel.pick.press != rel || s.panel.query.trim() != "" { return }
+            if s.panel.pick.moving.len() == 0 {
+                if std.f32.abs(x - s.panel.pick.press_x) + std.f32.abs(y - s.panel.pick.press_y) <= 4.0 { return }
+                if !is_picked(s, rel) {
+                    end_pick(mut s)
+                    s.panel.pick.picked = [rel.clone()]
+                    s.panel.pick.from = rel.clone()
+                }
+                s.panel.pick.moving = top_rows(s, s.panel.pick.picked)
+                s.panel.note_menu = ""
+            }
+            s.panel.pick.ghost_x = win_x
+            s.panel.pick.ghost_y = win_y
+            drag_over(mut s, x, y)
+        }
+        .Release { rel, x, y } => {
+            if s.panel.pick.press != rel { return }
+            let rels = s.panel.pick.moving.clone()
+            let onto = s.panel.pick.onto.clone()
+            let place = s.panel.pick.place
+            end_drag(mut s)
+            if rels.len() > 0 {
+                if drop_place(s, rels, onto, place) is .Some(at) && !changes_nothing(s, rels, at.0, at.1) {
+                    move_picked(mut s, rels, at.0, .Some(at.1))
+                }
+                return
+            }
+            if x < 0.0 || x > 236.0 || y < 0.0 || y > 28.0 { return }
+            // a plain click ends the selection and does what it always did
+            end_pick(mut s)
+            s.panel.pick.from = rel.clone()
+            let section = s.panel.notes.any({ n => n.rel == rel && n.section })
+            if section { toggle_section(mut s, rel) }
+            else if current_note(s, rel) { s.panel.note_menu = if s.panel.note_menu == rel { "" } else { rel.clone() } }
+            else { open_note(mut s, rel) }
+        }
+        .Cancel => end_drag(mut s)
+        .Escape => { let _ = pick_escape(mut s) }
+        .MoveTo(to) => {
+            let rels = top_rows(s, s.panel.pick.picked)
+            move_picked(mut s, rels, to, .None)
+        }
+        .NewSection => section_with_picked(mut s)
+        .AskTrash => {
+            if s.panel.pick.picked.len() == 0 { return }
+            if s.panel.pick.menu == "" { s.panel.pick.menu = s.panel.pick.picked[0].clone() }
+            s.panel.pick.asking = true
+        }
+        .Trash => trash_picked(mut s)
+    }
+}
+
+/// The pointer and keys of one row of the tree.
+fn row_input(s: State, mut v: ui.View<Msg>, rel: str) {
+    let row: str = rel.clone()
+    v.on_input({ move e =>
+        match e.kind {
+            .Down { button, .. } => {
+                if button != ui.Button.Left { ui.Reply.Pass }
+                else if e.mods.shift { ui.Reply.Send(Msg.Panel(.Pick(.Range(row.clone())))) }
+                else if e.mods.ctrl || e.mods.cmd { ui.Reply.Send(Msg.Panel(.Pick(.Toggle(row.clone())))) }
+                else { ui.Reply.Send(Msg.Panel(.Pick(.Press { rel: row.clone(), x: e.x, y: e.y }))) }
+            }
+            .Move => ui.Reply.Send(Msg.Panel(.Pick(.Drag { rel: row.clone(), x: e.x, y: e.y, win_x: e.rect.x + e.x, win_y: e.rect.y + e.y })))
+            .Up { .. } => ui.Reply.Send(Msg.Panel(.Pick(.Release { rel: row.clone(), x: e.x, y: e.y })))
+            .Cancel => ui.Reply.Send(Msg.Panel(.Pick(.Cancel)))
+            .Key { key, .. } => {
+                if key == ui.KeyIn.Escape { ui.Reply.Send(Msg.Panel(.Pick(.Escape))) }
+                else if key == ui.KeyIn.Delete { ui.Reply.Send(Msg.Panel(.Pick(.AskTrash))) }
+                else { ui.Reply.Pass }
+            }
+            _ => ui.Reply.Pass
+        }
+    })
+}
+
+/// Over a row, so that the pointer's own tint does not hide it: that it is picked.
+fn pick_tint(s: State, mut v: ui.View<Msg>, rel: str, current: bool) {
+    if !is_picked(s, rel) { return }
+    let st = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, if current { 0.17 } else { 0.1 })), radius: 6.0 })
+    v.rect("picked", ui.Box { h: .Fill, style: st })
+}
+
+/// Over a row: the line where the drop lands, or the section it goes into.
+fn drop_mark(s: State, mut v: ui.View<Msg>, rel: str) {
+    let p = s.panel.pick
+    if p.moving.len() == 0 { return }
+    if p.moving.any({ m => within_rel(rel, m) }) {
+        let fade = v.style(ui.Style { bg: .Some(if s.dark { rgba(0x232427, 0.62) } else { rgba(0xf7f7f5, 0.62) }) })
+        v.rect("faded", ui.Box { h: .Fill, style: fade })
+    }
+    if p.place == DropAt.Nowhere { return }
+    if p.place == DropAt.Inside {
+        if p.onto != rel { return }
+        let st = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.17)), border: .Some(accent()), border_w: 1.0, radius: 6.0 })
+        v.rect("into", ui.Box { h: .Fill, style: st })
+        return
+    }
+    // after a section: under the last row shown inside it
+    let rows = shown_rows(s)
+    let target: str = p.onto.clone()
+    if p.place == DropAt.After {
+        for r in rows {
+            if p.onto == "" || within_rel(r.rel, p.onto) { target = r.rel.clone() }
+        }
+    }
+    if target != rel { return }
+    let depth: u64 = if p.onto == "" { 0 } else { p.onto.split("/").len() - 1 }
+    let top: f32 = if p.place == DropAt.Before { 0.0 } else { 26.0 }
+    let st = v.style(ui.Style { bg: .Some(accent()), radius: 1.0 })
+    v.col("dropline", ui.Box { h: .Fill, pad: ui.Insets { left: 20.0 + 16.0 * depth.to_u32().to_f32(), top: top, right: 2.0, bottom: 0.0 } }) { mut v =>
+        v.rect("in", ui.Box { h: .Fixed(2.0), style: st })
+    }
+}
+
+/// What follows the pointer while dragging: the item, or how many.
+fn drag_ghost(s: State, mut v: ui.View<Msg>) {
+    let moving = s.panel.pick.moving
+    if moving.len() == 0 { return }
+    let k = control_ink(s.dark)
+    let label: str = if moving.len() > 1 { "${last_name(moving[0])}  ${moving.len()}" } else { last_name(moving[0]) }
+    let over = v.style(ui.Style { bg: .Some(ui.Color.clear()), overlay: true })
+    let chip = v.style(ui.Style { bg: .Some(k.chrome), border: .Some(k.border), border_w: 1.0, radius: 6.0 })
+    v.col("ghost", ui.Box { w: .Fill, h: .Fill, style: over, pad: inset(s.panel.pick.ghost_x + 14.0, s.panel.pick.ghost_y + 10.0) }) { mut v =>
+        v.row("chip", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, style: chip, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            chrome_line(mut v, "t", label, 13.0, 0, k.ink, 18.0)
+        }
+    }
+}
+
+/// The commands on the selection, under the row they were asked for on.
+fn pick_actions(s: State, mut v: ui.View<Msg>, rel: str) {
+    if s.panel.pick.menu != rel { return }
+    let count = top_rows(s, s.panel.pick.picked).len()
+    if count == 0 { return }
+    let n = count.to_i64()
+    let lang = s.panel.lang
+    let none: Vec<quire.i18n.Arg> = []
+    let k = control_ink(s.dark)
+    let box = v.style(ui.Style { bg: .Some(side_ink(s.dark).tint), radius: 8.0 })
+    v.col("picks", ui.Box { h: .Hug, style: box, pad: ui.Insets.all(8.0) }) { mut v =>
+        if s.panel.pick.asking {
+            chrome_line(mut v, "ask", quire.i18n.plural(lang, "sidebar.dialog.trashMany", n, none), 12.5, ui.FACE_SEMIBOLD, k.ink, 18.0)
+            link_button(mut v, "yes", tr(s, "sidebar.dialog.moveToTrash"), 12.5, 0, k.error, 24.0, .Panel(.Pick(.Trash)))
+            return
+        }
+        chrome_line(mut v, "head", quire.i18n.plural(lang, "sidebar.moveManyTo", n, none), 12.5, ui.FACE_SEMIBOLD, k.ink, 18.0)
+        v.row("root", ui.Box { h: .Hug }) { mut v =>
+            link_button(mut v, "to", "↑ /", 12.5, 0, k.ink, 24.0, .Panel(.Pick(.MoveTo(""))))
+        }
+        for i in 0..s.panel.notes.len() {
+            if !s.panel.notes[i].section || s.panel.pick.picked.any({ m => within_rel(s.panel.notes[i].rel, m) }) { continue }
+            v.row_ix(i, ui.Box { h: .Hug }) { mut v =>
+                link_button(mut v, "to", "→ ${s.panel.notes[i].name}", 12.5, 0, k.ink, 24.0, .Panel(.Pick(.MoveTo(s.panel.notes[i].rel.clone()))))
+            }
+        }
+        link_button(mut v, "with", quire.i18n.plural(lang, "sidebar.newSectionWith", n, Vec.new()), 12.5, 0, k.ink, 24.0, .Panel(.Pick(.NewSection)))
+        link_button(mut v, "trash", quire.i18n.plural(lang, "sidebar.moveManyToTrash", n, Vec.new()), 12.5, 0, k.error, 24.0, .Panel(.Pick(.AskTrash)))
+    }
+}

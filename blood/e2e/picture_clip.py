@@ -57,6 +57,41 @@ class Owner:
             time.sleep(0.02)
         return None
 
+    def read_picture(self, seconds=30.0):
+        """The clipboard's image/png, whole or in pieces."""
+        prop = self.d.intern_atom("QUIRE_PICTURE")
+        self.win.change_attributes(event_mask=X.PropertyChangeMask)
+        deadline = time.time() + seconds
+        while self.d.get_selection_owner(self.clip) == X.NONE or self.d.get_selection_owner(self.clip) == self.win:
+            check(time.time() < deadline, "nobody put a picture on the clipboard")
+            time.sleep(0.2)
+        self.win.convert_selection(self.clip, self.png, prop, X.CurrentTime)
+        self.d.flush()
+        data, pieces = b"", False
+        while time.time() < deadline:
+            if not self.d.pending_events():
+                time.sleep(0.002)
+                continue
+            e = self.d.next_event()
+            if e.type == X.SelectionNotify:
+                check(e.property != X.NONE, "no image/png on the clipboard")
+                got = self.win.get_full_property(prop, X.AnyPropertyType)
+                pieces = got.property_type == self.incr
+                self.win.delete_property(prop)
+                self.d.flush()
+                if not pieces:
+                    return bytes(got.value), False
+            elif pieces and e.type == X.PropertyNotify and e.atom == prop and e.state == X.PropertyNewValue:
+                got = self.win.get_full_property(prop, X.AnyPropertyType)
+                if got is None:
+                    continue
+                self.win.delete_property(prop)
+                self.d.flush()
+                if not len(got.value):
+                    return data, True
+                data += bytes(got.value)
+        raise drive.Failed("the picture did not arrive")
+
     def serve(self, data, seconds=6.0):
         deadline = time.time() + seconds
         pending = None  # (window, property, offset)
@@ -192,8 +227,36 @@ def drop(s):
     return "picture placed at %r; text file refused; document opened" % at
 
 
+def copy_plot(s):
+    plot = {"id": "flat", "kind": "plot2d", "at": [0, 0], "size": [400, 220],
+            "series": [{"y": "x^2", "x": "x", "range": "0..10"}]}
+    path = s.write_doc("plot.quire", [plot])
+    s.start(path)
+    s.click(*PLOT_AT, button=3)
+    s.shot("menu")
+    s.click(PLOT_AT[0] + ITEM[0], PLOT_AT[1] + ITEM[1])
+    other = Owner(s.display)
+    data, pieces = other.read_picture()
+    s.shot("copied")
+    check(data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) > 1000, "the clipboard holds %d bytes: %r" % (len(data), data[:8]))
+    with open(os.path.join(s.out, "copied-plot.png"), "wb") as f:
+        f.write(data)
+    s.key("v", ctrl=True)
+    s.settle(2.0)
+    s.key("s", ctrl=True)
+    s.settle(1.5)
+    check(len(pictures(path)) == 1, "pasting our own copy gave %r" % pictures(path))
+    other.d.close()
+    s.must_live("copying a plot")
+    return "read %d bytes%s and pasted them back" % (len(data), " in pieces" if pieces else "")
+
+
+PLOT_AT, ITEM = (250, 180), (60, 171)
+
+
 if __name__ == "__main__":
     drive.SCENARIOS.clear()
     drive.scenario(paste)
     drive.scenario(drop)
+    drive.scenario(copy_plot)
     sys.exit(drive.main())

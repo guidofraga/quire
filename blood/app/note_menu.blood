@@ -219,7 +219,14 @@ pub fn tree_update(mut s: State, move msg: TreeMsg, mut cmds: ui.Cmds<Msg>) need
     match msg {
         .Menu(rel) => {
             s.commit()
-            s.panel.tm.menu = rel.clone()
+            // on one of several picked, the menu is the selection's (app/note_select.blood)
+            if is_picked(s, rel) && s.panel.pick.picked.len() > 1 {
+                s.panel.pick.menu = rel.clone()
+                s.panel.pick.asking = false
+            } else {
+                end_pick(mut s)
+                s.panel.tm.menu = rel.clone()
+            }
         }
         .Close => {
             s.panel.tm.moving = ""

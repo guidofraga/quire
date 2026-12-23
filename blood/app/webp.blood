@@ -117,3 +117,17 @@ pub fn decode_webp(d: [u8]) -> Option<Bitmap> {
     if d.len() < 20 || !tag(d, 0, "RIFF") || !tag(d, 8, "WEBP") { return .None }
     chunks(d, 12, d.len(), false)
 }
+
+/// A picture the exports cannot hold as it is (SVG, WebP), drawn to PNG; `.None` for the others.
+pub fn picture_png(data: [u8]) -> Option<Vec<u8>> {
+    if svg_png(data) is .Some(png) { return .Some(png) }
+    let map = decode_webp(data)?
+    .Some(png_of(map))
+}
+
+/// The same for PDF, which holds no GIF either.
+pub fn pdf_picture_png(data: [u8]) -> Option<Vec<u8>> {
+    if picture_png(data) is .Some(png) { return .Some(png) }
+    let map = decode_gif(data)?
+    .Some(png_of(map))
+}
