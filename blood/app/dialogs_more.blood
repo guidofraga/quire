@@ -152,14 +152,48 @@ fn dlg_share(s: State, mut v: ui.View<Msg>) {
     let g8 = dlg_frame_open(s, mut v, 520.0, 158.0, dlg_t(s, "share.title"))
     let x = ((v.vp().w - 520.0) / 2.0).round()
         let g9 = dlg_body_open(mut v, x, 520.0, 158.0, 18.0)
-            for (i, text) in [(0u64, dlg_t(s, "share.intro")), (1, dlg_t1(s, "share.failed", "error", "making links is not ported yet"))] {
-                let lines = dlg_wrap(mut v, text, ui.Font.sized(13.0, 0), 480.0)
-                v.col("p$i", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                    for j in 0..lines.len() { chrome_line(mut v, "l$j", lines[j], 13.0, 0, if i == 0 { k.ink } else { k.muted }, 19.0) }
-                }
+            let lines = dlg_wrap(mut v, dlg_t(s, "share.intro"), ui.Font.sized(13.0, 0), 480.0)
+            v.col("intro", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                for j in 0..lines.len() { chrome_line(mut v, "l$j", lines[j], 13.0, 0, k.ink, 19.0) }
             }
+            dlg_share_row(s, mut v)
         dlg_body_close(mut v, move g9)
     v.end(move g8)
+}
+
+/// A link that opens the document in the web version (share.ts). What follows `#` never leaves the
+/// browser. The deflate stream is stored blocks: valid to every reader, longer than compressed.
+pub fn share_link(s: State) -> str {
+    let json = s.doc.json.encode()
+    let n = json.len()
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    loop {
+        let len: u64 = if n - at > 65535 { 65535 } else { n - at }
+        out.push_byte(if at + len == n { 1u8 } else { 0u8 })
+        out.push_byte((len % 256).to_u8())
+        out.push_byte((len / 256).to_u8())
+        out.push_byte(((65535 - len) % 256).to_u8())
+        out.push_byte(((65535 - len) / 256).to_u8())
+        for i in at..at + len { out.push_byte(json.byte(i)) }
+        at += len
+        if at >= n { break }
+    }
+    "https://guidofraga.github.io/quire/app/#doc=${std.enc.base64_str(out.view_of(), std.enc.Base64.UrlNoPad)}"
+}
+
+fn dlg_share_row(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let link = share_link(s)
+    let copied = s.act.clip_text == link
+    v.row("link", ui.Box { h: .Fixed(40.0), gap: 8.0, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let box = v.style(ui.Style { bg: .Some(k.field), border: .Some(k.border), border_w: 1.0, radius: 6.0 })
+        v.row("field", ui.Box { w: .Fixed(387.0), h: .Fixed(28.0), style: box, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+            let shown: str = if link.len() > 52 { "${link[0..50]}…" } else { link.clone() }
+            chrome_line(mut v, "t", shown, 12.0, ui.FACE_MONO, k.field_ink, 17.0)
+        }
+        dlg_button(mut v, "copy", dlg_t(s, if copied { "share.copied" } else { "share.copy" }), true, s.dark, .MenuPick("share_copy"))
+    }
 }
 
 priv fn dlg_button(mut v: ui.View<Msg>, key: str, label: str, primary: bool, dark: bool, move msg: Msg) {

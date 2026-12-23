@@ -62,3 +62,17 @@ test "a field of the inspector writes its value, and an empty one removes it" {
     let .Some(r3) = find_region(s.doc, "m") else { assert false; return }
     assert value_at(r3.json, "note").is_null()
 }
+
+test "a share link holds the document as the web version reads it" {
+    let s = State.new()
+    let d = doc_of("{\"id\":\"m1\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"L := 6 m\"}")
+    s.show_document(move d, "")
+    let link = share_link(s)
+    let at = "https://guidofraga.github.io/quire/app/#doc=".len()
+    let text = link[at..link.len()].clone()
+    let packed = std.enc.base64_decode_vec(std.bytes.of_str(text), std.enc.Base64.UrlNoPad) catch { _ => Vec<u8>.new() }
+    let plain = std.compress.deflate.inflate_raw(packed.view_of(), 1000000) catch { _ => Vec<u8>.new() }
+    let json = s.doc.json.encode()
+    assert plain.len() == json.len()
+    for i in 0..plain.len() { assert plain[i] == json.byte(i) }
+}
