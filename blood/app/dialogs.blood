@@ -13,6 +13,9 @@ pub struct Dialogs {
     recent: Vec<str> = []
     /// The stored preferences, as JSON text; read once.
     prefs: str = ""
+    /// The stamp of a change made by someone else (the banner shows), and one dismissed.
+    outside: str = ""
+    dismissed: str = ""
     loaded: bool = false
     /// "Custom…" chosen for the text's font before a family is typed.
     custom_font: bool = false
@@ -53,6 +56,8 @@ pub struct Dialogs {
     PrefCommit(str)
     ResetPrefs
     Defaults
+    Reload
+    Dismiss
     Nothing
 }
 

@@ -143,3 +143,16 @@ test "a query finds the document's variables and the symbols" {
     for r in dlg_rows(s, s.query) { if !r.head && r.group == "Symbols" && found == "" { found = r.id.clone() } }
     assert found == "snippet:α"
 }
+
+test "Esc on the changed-on-disk question leaves the file alone" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.screen = .Editor
+        run.s.private_run = true
+        run.s.conflict = "/nowhere/Beam.quire"
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        frame(mut w, run)
+        key(mut w, mut run, ui.KeyIn.Escape)
+        assert run.s.conflict == ""
+    }
+}
