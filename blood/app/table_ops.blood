@@ -217,6 +217,23 @@ pub fn table_update(mut s: State, op: str, mut cmds: ui.Cmds<Msg>) {
         cmds.after(std.time.millis(1), .Refocus)
         return
     }
+    if name == "jump" || name == "jump_extend" {
+        // Ctrl+Arrow: to the edge of the run of filled cells; with Shift the far corner goes there
+        let cells: Vec<Vec<str>> = []
+        if find_region(s.doc, id) is .Some(r) { cells = table_rows(r.json) }
+        let dr: i64 = if a == 0 { -1 } else if a == 1 { 1 } else { 0 }
+        let dc: i64 = if a == 2 { -1 } else if a == 3 { 1 } else { 0 }
+        let from = if name == "jump" { (row, col) } else { anchor }
+        let to = edge_jump(cells, from.0, from.1, dr, dc)
+        if name == "jump" {
+            s.edit_cell(id, to.0, to.1)
+            to_select(mut s, .None)
+        } else {
+            to_select(mut s, .Some(to))
+        }
+        cmds.after(std.time.millis(1), .Refocus)
+        return
+    }
     s.commit()
     let .Some(r) = find_region(s.doc, id) else { return }
     let cells = to_cells(r.json)
@@ -330,6 +347,31 @@ pub fn table_update(mut s: State, op: str, mut cmds: ui.Cmds<Msg>) {
     s.edit_cell(id, go_row, go_col)
     to_select(mut s, keep)
     cmds.after(std.time.millis(1), .Refocus)
+}
+
+fn edge_inside(a: i64, b: i64, h: i64, w: i64) -> bool { a >= 0 && b >= 0 && a < h && b < w }
+
+fn edge_filled(rows: Vec<Vec<str>>, a: i64, b: i64) -> bool {
+    a >= 0 && b >= 0 && a.to_u64() < rows.len() && b.to_u64() < rows[a.to_u64()].len() && rows[a.to_u64()][b.to_u64()] != ""
+}
+
+/// Where Ctrl+Arrow goes: the end of a run of filled cells, else the next filled one, else the edge.
+pub fn edge_jump(rows: Vec<Vec<str>>, r: u64, c: u64, dr: i64, dc: i64) -> (u64, u64) {
+    let h = rows.len().to_i64()
+    let w: i64 = 1
+    for line in rows { if line.len().to_i64() > w { w = line.len().to_i64() } }
+    let a = r.to_i64() + dr
+    let b = c.to_i64() + dc
+    if !edge_inside(a, b, h, w) { return (r, c) }
+    if edge_filled(rows, r.to_i64(), c.to_i64()) && edge_filled(rows, a, b) {
+        while edge_inside(a + dr, b + dc, h, w) && edge_filled(rows, a + dr, b + dc) { a += dr; b += dc }
+        return (a.to_u64(), b.to_u64())
+    }
+    while edge_inside(a, b, h, w) && !edge_filled(rows, a, b) { a += dr; b += dc }
+    if edge_inside(a, b, h, w) { return (a.to_u64(), b.to_u64()) }
+    let la = a - dr
+    let lb = b - dc
+    ((if la < 0 { 0i64 } else if la >= h { h - 1 } else { la }).to_u64(), (if lb < 0 { 0i64 } else if lb >= w { w - 1 } else { lb }).to_u64())
 }
 
 fn to_select(mut s: State, anchor: Option<(u64, u64)>) {

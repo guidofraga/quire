@@ -1,0 +1,19 @@
+csv	%j → %j	fixed	csv: the delimiter of the first line ;; csv: a table name from a file name	the title is shared by the detectDelimiter and tableNameFrom tables; both asserted whole
+csv	reads rows and cells	fixed	csv: rows and cells	
+csv	reads what Excel writes with decimal commas	fixed	csv: what Excel writes with decimal commas ;; csv: a file imported into a named table with a header, and exported as shown	import split on ',' before
+csv	keeps delimiters, quotes and line breaks inside quoted fields	fixed	csv: delimiters, quotes and line breaks inside quoted fields	
+csv	keeps empty cells and pads short rows	fixed	csv: empty cells are kept and short rows padded	
+csv	reads a quote inside an unquoted field as text	fixed	csv: a quote inside an unquoted field is text	
+csv	reads an empty file as no rows	ok	csv: an empty file is no rows	
+csv	quotes only what needs it, with a BOM and CRLF	fixed	csv: written quoting only what needs it, with a BOM and CRLF	
+csv	round-trips through parseCsv	fixed	csv: what is written is read back	
+csv	knows which languages write a decimal comma	fixed	csv: which languages write a decimal comma	a short list of languages, not the full locale data
+csv	writes the leading number with a comma	fixed	csv: the leading number written with a comma	
+TableEditor	runs to the end of a run of filled cells, else to the next filled one, else the edge	fixed	table: Ctrl+Arrow runs to the end of a run, else to the next filled cell, else the edge	
+TableEditor	moves relative references and keeps absolute ones	ok	references move with a copied formula and stay when locked	
+templateNames	every built-in template has a name and a description to translate	ok	templates: every built-in one has a name and a description to translate, in English as listed	
+templateNames	in English, as the server lists them	ok	templates: every built-in one has a name and a description to translate, in English as listed	
+symbols	every structure and gallery section is in the catalogs, or kept as written	ok	symbols: every structure and gallery section is in the catalogs, or kept as written	
+symbols	they follow the interface's language, and English stays for searching	ok	symbol names follow the interface's language	
+evalKey	ignores moving, resizing, fonts and page settings	differs		there is no evaluation cache key: the document is evaluated again after a move or a font change; same results, only slower on big documents
+evalKey	notices what a region says and the order they are evaluated in	differs		no cache key: every change is evaluated, so nothing is ever stale
