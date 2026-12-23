@@ -81,6 +81,7 @@ namespace quire.app
     /// Replace the document's "meta": one undo step.
     SetMeta { json: str }
     Dlg(DialogMsg)
+    Hf(HfMsg)
     Panel(PanelMsg)
     Menu(str)
     /// A row of the open menu, by its command id.
@@ -392,7 +393,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     // what an edit changed flashes for a moment
     if s.dlg.flash_new {
         s.dlg.flash_new = false
-        cmds.after(std.time.millis(1600), .Dlg(.Unflash(s.dlg.flash_round)))
+        // one frame at full strength, then the fade
+        cmds.after(std.time.millis(60), .Dlg(.Unflash(s.dlg.flash_round)))
         cmds.after(std.time.millis(4000), .Dlg(.Unsay(s.dlg.flash_round)))
     }
     // what was moved or sized is a change, whatever was written half way
@@ -502,7 +504,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             }
         }
         .Cancel => {
-            if s.palette { s.palette = false }
+            if s.hf.is_some() { s.end_hf() }
+            else if s.palette { s.palette = false }
             else if pick_escape(mut s) {}
             else if s.saving_as { s.saving_as = false }
             else if s.editing.is_some() {
@@ -527,11 +530,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             refocus(mut cmds)
         }
         .Undo => {
-            s.undo_step()
+            if s.hf.is_some() { s.hf_message(.Undo, 0) } else { s.undo_step() }
             refocus(mut cmds)
         }
         .Redo => {
-            s.redo_step()
+            if s.hf.is_some() { s.hf_message(.Redo, 0) } else { s.redo_step() }
             refocus(mut cmds)
         }
         .Save => {
@@ -670,6 +673,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .SetRegion { id, json } => s.set_region(id, json)
         .Plot(m) => update_plot(mut s, m, mut cmds)
         .SetMeta { json } => s.set_meta(json)
+        .Hf(m) => s.hf_message(m, (std.time.wall_ns() / 1_000_000).to_u64())
         .Dlg(m) => {
             update_dialogs(mut s, m.clone(), mut cmds)
             if s.dlg.open == "templates" && s.act.templates.len() == 0 { s.list_templates() }

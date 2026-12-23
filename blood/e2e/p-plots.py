@@ -5,6 +5,7 @@
 """
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drive
@@ -46,6 +47,48 @@ def changes_said(s):
     s.key("s", ctrl=True)
     got = exprs(saved_in(s, p))
     check(got[0] == "L:=8", "saved %r" % (got,))
+
+
+def tint(s):
+    """The blue of the definition's tint, beside its `L`: how far the pixel is from grey."""
+    w = min(s.win.get_geometry().width, 1600)
+    at = (124 * w + 130) * 4
+    px = s.pixels()[at:at + 3]
+    return px[0] - px[2]
+
+
+def cpu(s):
+    """The app's processor seconds so far."""
+    with open("/proc/%d/stat" % s.proc.pid) as f:
+        fields = f.read().rsplit(")", 1)[1].split()
+    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+
+@scenario
+def changes_fade(s):
+    """The tint fades over 1.6 s, and then nothing keeps the app busy."""
+    p = s.write_doc("f.quire", [math(0, "L := 6", 40, 60), math(1, "M := L*9 =", 40, 120)])
+    s.start(p)
+    s.click(127, 135, times=2)
+    s.key("End")
+    s.key("BackSpace")
+    s.type("8")
+    s.key("Escape")
+    early = tint(s)
+    time.sleep(0.15)
+    middle = tint(s)
+    time.sleep(5.0)
+    late = tint(s)
+    was = cpu(s)
+    time.sleep(3.0)
+    busy = cpu(s) - was
+    print("tint %d, %d, %d; idle cpu %.2f s in 3 s" % (early, middle, late, busy))
+    check(early > middle > late, "the tint does not fade: %d, %d, %d" % (early, middle, late))
+    time.sleep(3.0)
+    was = cpu(s)
+    time.sleep(3.0)
+    print("later: %.2f" % (cpu(s) - was))
+    check(cpu(s) - was < 0.05, "busy when nothing fades")
 
 
 MINE = [n for n in drive.SCENARIOS if n not in HERE_NAMES]

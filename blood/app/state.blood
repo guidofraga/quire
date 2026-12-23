@@ -191,6 +191,8 @@ pub struct State {
     /// The zoom at which the page fills the view's width (0 before the first look, and for a
     /// document just opened), and the zoom set to keep it whole.
     fit_width_zoom: f64 = 0.0
+    /// The header or footer being edited on the page.
+    hf: Option<HfEdit> = .None
     fitted: Option<Fitted> = .None
     /// Today as YYYY-MM-DD, for the `{date}` of a header or footer.
     today: str = ""
@@ -1414,8 +1416,10 @@ pub fn State.refresh(mut s: State) {
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
     // another document's results are not changes of these
     s.fit_width_zoom = 0.0
+    s.hf = .None
     s.items = []
     s.dlg.flash = []
+    s.dlg.faded = []
     s.bundle = bundle_of(d)
     s.bundle.path = path.clone()
     s.stamp = .None
