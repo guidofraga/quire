@@ -1,0 +1,80 @@
+/// The original's changes.test.ts.
+namespace quire.app
+
+fn chg_math(id: str, expr: str) -> Seen { Seen { id: id.clone(), input: .Some(expr.clone()), expr: expr.clone() } }
+
+fn chg_view(mut s: Seen, result: str) { s.result = .Some(result.clone()) }
+
+/// A report: the region lines as they read, each showing what `results` says.
+fn chg_report(lines: Vec<(str, str)>, results: Vec<(str, str, str)>) -> Vec<Seen> {
+    let out: Vec<Seen> = []
+    for l in lines {
+        let s = chg_math(l.0, l.1)
+        for r in results {
+            if r.0 != l.0 { continue }
+            chg_view(mut s, "${r.1}|${r.2}")
+            if r.2 != "" { s.verdict = .Some(r.2 == "true") }
+        }
+        out.push(move s)
+    }
+    out
+}
+
+test "the first report measures, so opening a document says nothing" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.private_run = true
+        s.show_document(empty_document(), "")
+        s.insert(quire.doc.Region { id: "L", kind: "math", json: json_of("{\"id\":\"L\",\"kind\":\"math\",\"expr\":\"L := 6 m\"}") }, 40.0, 40.0)
+        s.insert(quire.doc.Region { id: "M", kind: "math", json: json_of("{\"id\":\"M\",\"kind\":\"math\",\"expr\":\"M := L*9 kN\",\"show\":\"value\"}") }, 40.0, 140.0)
+        let doc = s.doc.clone()
+        s.show_document(move doc, "")
+        assert s.dlg.flash.len() == 0 && s.message == ""
+    }
+}
+
+test "names the definition and counts the results that moved, with the check that now fails" {
+    let lines = [("L", "L := 6 m"), ("M", "M := L*9 kN"), ("V", "V := 3 kN"), ("c", "M <= 60 kN*m")].to_vec()
+    let before = chg_report(lines, [("M", "54 kN*m", ""), ("V", "3 kN", ""), ("c", "", "true")].to_vec())
+    let after = [("L", "L := 8 m"), ("M", "M := L*9 kN"), ("V", "V := 3 kN"), ("c", "M <= 60 kN*m")].to_vec()
+    let now = chg_report(after, [("M", "72 kN*m", ""), ("V", "3 kN", ""), ("c", "", "false")].to_vec())
+    let c = changes_between(before, now) ?? Changes {}
+    assert changes_text(.En, c, now, 0) == "L changed, 2 results updated, 1 check now fails"
+    assert c.results == ["M", "c"].to_vec() && c.causes == ["L"].to_vec() && c.now_fail == ["c"].to_vec()
+}
+
+test "only the count when several definitions changed, and how many are off screen" {
+    let before = chg_report([("a", "a := 1"), ("b", "b := 2"), ("s", "s := a + b")].to_vec(), [("s", "3", "")].to_vec())
+    let now = chg_report([("a", "a := 2"), ("b", "b := 3"), ("s", "s := a + b")].to_vec(), [("s", "5", "")].to_vec())
+    let c = changes_between(before, now) ?? Changes {}
+    assert changes_text(.En, c, now, 1) == "1 result updated, 1 off screen"
+}
+
+test "nothing is said when no result moved, or when an error replaced it" {
+    let lines = [("a", "a := 1"), ("s", "s := a")].to_vec()
+    let before = chg_report(lines, [("s", "1", "")].to_vec())
+    let same = chg_report(lines, [("s", "1", "")].to_vec())
+    assert changes_between(before, same).is_none()
+    let broken = chg_report([("a", "a := x"), ("s", "s := a")].to_vec(), Vec.new())
+    assert changes_between(before, broken).is_none()
+}
+
+test "the name a definition defines" {
+    assert changed_name("M.Ed := q*L^2/8") == .Some("M.Ed")
+    assert changed_name("g ≡ 9.81 m/s^2") == .Some("g")
+    assert changed_name("M <= 60 kN*m").is_none()
+}
+
+test "an edit says in the status line what it changed, and the check that now fails" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.private_run = true
+        s.show_document(empty_document(), "")
+        s.insert(quire.doc.Region { id: "a", kind: "math", json: json_of("{\"id\":\"a\",\"kind\":\"math\",\"expr\":\"a := 1\"}") }, 40.0, 40.0)
+        s.insert(quire.doc.Region { id: "c", kind: "math", json: json_of("{\"id\":\"c\",\"kind\":\"math\",\"expr\":\"a < 2\"}") }, 40.0, 140.0)
+        s.refresh()
+        s.set_region("a", "{\"id\":\"a\",\"kind\":\"math\",\"expr\":\"a := 3\",\"at\":[40,40]}")
+        assert s.message == "a changed, 1 result updated, 1 check now fails"
+        assert s.dlg.flash_fail == ["c"].to_vec() && s.dlg.flash_cause == ["a"].to_vec()
+    }
+}

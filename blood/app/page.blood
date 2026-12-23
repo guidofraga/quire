@@ -34,7 +34,8 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                     v.on_drag({ ev =>
                         let x = (ev.start_x - ev.rect.x).to_f64() / s.zoom - g.left
                         let y = (ev.start_y - ev.rect.y).to_f64() / s.zoom - g.top + page.to_f64() * (g.h - g.top - g.bottom)
-                        paper_drag(ev, s.zoom, top, Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
+                        let at = place_at(g, false, 1, x + g.left, std.f64.max(0.0, y - page.to_f64() * (g.h - g.top - g.bottom)) + g.top)
+                        paper_drag(ev, s.zoom, top, Msg.PageClick { x: at.0, y: at.1 + page.to_f64() * (g.h - g.top - g.bottom) })
                     })
                 }
                 sheet_backgrounds(s, mut v, page)
@@ -254,6 +255,15 @@ fn table_part(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, k: u64) {
     }
 }
 
+/// The tint of a region an edit changed (`.changed` in styles.css): a check that flipped has the
+/// colour of its new verdict, and the definition typed in its own.
+fn flash_tint(s: State, id: str) -> ui.Color {
+    if s.dlg.flash_fail.contains(id) { rgba(0xc62828, 0.30) }
+    else if s.dlg.flash_pass.contains(id) { rgba(0x1a7f37, 0.28) }
+    else if s.dlg.flash_cause.contains(id) { rgba(0x78aaff, 0.35) }
+    else { rgba(0xffd666, 0.45) }
+}
+
 fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let editing = s.editing is .Some(ed) && ed.id == item.id
     let cell = s.editing is .Some(ed) && ed.id == item.id && ed.kind is .Cell
@@ -265,7 +275,7 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             border: .Some(if selected && !editing { accent() } else if !editing && s.traced.contains(item.id) { rgba(0xeab308, 0.45) } else { ui.Color.clear() })
             hover_border: .Some(rgba(0x2f6fdf, 0.25))
             border_w: 1.0
-            bg: .Some(if s.dlg.flash.contains(item.id) { rgba(0xeab308, 0.28) } else if selected && !editing { rgba(0x2f6fdf, 0.05) } else if cell { paper() } else { ui.Color.clear() })
+            bg: .Some(if s.dlg.flash.contains(item.id) { flash_tint(s, item.id) } else if selected && !editing { rgba(0x2f6fdf, 0.05) } else if cell { paper() } else { ui.Color.clear() })
         })
         let inner = ui.Insets { left: 4.0, top: 3.5, right: 2.0, bottom: 2.5, specified: true }
         let width = if item.kind == "math" && !cell || item.kind == "table" && cell || item.kind == "choice" || item.kind == "values" || item.kind == "solve" { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: px(s, item.w + 6.0) } }

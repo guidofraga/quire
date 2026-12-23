@@ -341,23 +341,50 @@ pub fn dlg_shift(mut s: State, down: bool, big: bool) -> bool {
     true
 }
 
-/// Notes which results `now` shows differently from what is on screen, and the lines whose
-/// typing did it (changes.ts): they flash, unless the setting is off.
+/// Once an edit settles, notes which results `now` shows differently from the last settled
+/// report (changes.ts): they flash, and a message says how many, unless the setting is off.
 pub fn dlg_flash(mut s: State, now: Vec<Item>) {
-    if s.items.len() == 0 || !dlg_on(s, "showChanges") { return }
-    let moved: Vec<str> = []
-    let causes: Vec<str> = []
+    // another document (or none yet): measure from here
+    if s.items.len() == 0 { s.dlg.settled = .None }
+    // while a line is being typed nothing is compared
+    if s.editing.is_some() { return }
+    let seen: Vec<Seen> = []
     for it in now {
-        let .Some(i) = s.item_index(it.id) else { continue }
-        if s.items[i].input != it.input {
-            if s.items[i].input.is_some() { causes.push(it.id.clone()) }
-        } else if s.items[i].result.is_some() && s.items[i].result != it.result {
-            moved.push(it.id.clone())
-        }
+        let cells: Vec<str> = []
+        for row in it.rows { cells.push(std.text.join(row.clone(), "\u{1f}")) }
+        let result = if it.error != "" { Option<str>.None }
+            else if it.kind == "table" { Option<str>.Some(std.text.join(cells, "\u{1e}")) }
+            else if it.shown == "" && !it.checked { Option<str>.None }
+            else { Option<str>.Some("${it.shown}|${it.checked}|${it.failed}|${it.used}") }
+        let verdict = if it.error == "" && it.checked { Option<bool>.Some(!it.failed) } else { Option<bool>.None }
+        let input = if it.input_key == "" { Option<str>.None } else { Option<str>.Some(it.input_key.clone()) }
+        seen.push(Seen { id: it.id.clone(), result, verdict, input, expr: it.source.clone() })
     }
-    if moved.len() == 0 { return }
-    for id in causes { moved.push(id.clone()) }
-    s.dlg.flash = move moved
-    s.dlg.flash_new = true
-    s.dlg.flash_round += 1
+    let before = std.mem.replace(mut s.dlg.settled, .None)
+    let diff = if before is .Some(b) && dlg_on(s, "showChanges") { changes_between(b, seen) } else { Option<Changes>.None }
+    if diff is .Some(c) {
+        let hidden: u64 = 0
+        for it in now {
+            if c.results.contains(it.id) && !dlg_in_view(s, it) { hidden += 1 }
+        }
+        s.message = changes_text(s.dlg.lang, c, seen, hidden)
+        s.dlg.said = s.message.clone()
+        let all = c.results.clone()
+        for id in c.causes { all.push(id.clone()) }
+        s.dlg.flash = move all
+        s.dlg.flash_cause = c.causes.clone()
+        s.dlg.flash_fail = c.now_fail.clone()
+        s.dlg.flash_pass = c.now_pass.clone()
+        s.dlg.flash_new = true
+        s.dlg.flash_round += 1
+    }
+    s.dlg.settled = .Some(move seen)
+}
+
+/// Whether a region is in the window, at least in part; yes when the window's height isn't known.
+fn dlg_in_view(s: State, it: Item) -> bool {
+    if s.dlg.view_h <= 0.0 { return true }
+    let top = if s.canvas { s.cam_y * s.zoom } else { s.dlg.view_y }
+    let y = (if s.canvas { 0.0 } else { 24.0 }) + it.page_y * s.zoom
+    y + it.h * s.zoom > top && y < top + s.dlg.view_h
 }
