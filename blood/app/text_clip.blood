@@ -220,7 +220,10 @@ fn tc_splice(source: str, at: u64, lines: Vec<str>) -> (str, u64) {
 /// The source after pasting over `lo..hi`: the kept piece when the clipboard still says what it
 /// said, unless its marks would come out as text there.
 pub fn tc_pasted(source: str, lo: u64, hi: u64, text: str, kept: (str, str)) -> Option<(str, u64)> {
-    let (base, here) = if hi > lo { tx_cut(source, lo, hi) } else { (source.clone(), lo) }
+    let (base, here) = if hi > lo { lk_cut(source, lo, hi) } else { (source.clone(), lo) }
+    // a locked block comes back byte for byte, a paragraph of its own
+    if text == kept.0 && locked_spans(kept.1).len() > 0 { return .Some(lk_own(base, here, kept.1)) }
+    if lk_ends(base, here) { return .Some(lk_own(base, here, std.text.join(tc_lines(text), "\n\n"))) }
     let want = tc_weight(shown(base).seen)
     if kept.1 != "" && text == kept.0 {
         let lines: Vec<str> = []
@@ -235,7 +238,10 @@ pub fn tc_pasted(source: str, lo: u64, hi: u64, text: str, kept: (str, str)) -> 
 
 pub fn tc_copy(mut s: State, source: str, lo: u64, hi: u64) {
     if hi <= lo { return }
-    let (plain, piece) = tc_piece(source, lo, hi)
+    let (plain, piece) = if lk_covered(source, lo, hi).len() > 0 {
+        let whole: str = "${source[lo..hi].trim()}"
+        (whole.clone(), whole)
+    } else { tc_piece(source, lo, hi) }
     if plain == "" { return }
     // regions copied before are no longer what the clipboard holds
     s.act.clip = []
@@ -248,6 +254,7 @@ pub fn tc_copy(mut s: State, source: str, lo: u64, hi: u64) {
 
 /// What came from the system clipboard, into the text being edited. One step of its undo.
 pub fn tc_paste(mut s: State, text: str) {
+    if tm_paste(mut s, text) { s.act.paste_plain = false; return }
     let .Some(ed) = s.editing else { return }
     let source = tx_source(ed.lines)
     let id: str = ed.id.clone()
@@ -262,7 +269,7 @@ pub fn tc_paste(mut s: State, text: str) {
         return
     }
     s.tx_redo = []
-    s.tx_undo.push((source.clone(), at))
+    s.tx_undo.push(TxStep { source: source.clone(), at, math: .None })
     tx_write(mut s, next.0, next.1)
     tx_sync_selection(mut s)
 }

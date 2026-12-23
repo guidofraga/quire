@@ -70,6 +70,14 @@ fn State.drop_recovered(mut s: State) needs { std.sys.Fs } {
     s.recovered_file = ""
 }
 
+/// The offer of recovered work is answered before the Welcome screen shows, not behind it.
+fn welcome_wait(mut s: State) {
+    if s.recovered.len() > 0 && s.screen is .Welcome {
+        s.screen = .Editor
+        s.welcome_waits = true
+    }
+}
+
 /// The answers of the disk bar.
 pub fn State.disk_answer(mut s: State, what: str) needs { std.sys.Env, std.sys.Fs } {
     if what == "cancel" {
@@ -107,12 +115,15 @@ pub fn State.disk_answer(mut s: State, what: str) needs { std.sys.Env, std.sys.F
             if path != "" { s.stamp = .Some("recovered") }
         }
         s.recovered = []
+        s.welcome_waits = false
         // Now this run's work: written under its own name before the old copy goes.
         s.keep_recovery()
         if s.kept { s.drop_recovered() }
     } else if what == "discard" {
         s.recovered = []
         s.drop_recovered()
+        if s.welcome_waits { s.screen = .Welcome }
+        s.welcome_waits = false
     }
 }
 

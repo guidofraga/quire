@@ -73,17 +73,24 @@ def changes_fade(s):
     s.key("End")
     s.key("BackSpace")
     s.type("8")
+    start = time.time()
     s.key("Escape")
-    early = tint(s)
-    time.sleep(0.15)
-    middle = tint(s)
-    time.sleep(5.0)
-    late = tint(s)
+    seen = []
+    while time.time() - start < 4.0:
+        seen.append((round(time.time() - start, 2), tint(s)))
+        time.sleep(0.15)
+    print(seen)
+    low = min(v for _, v in seen)
+    early = max(v for _, v in seen)
+    held = [v for t, v in seen if 0.6 < t < 0.95]
+    gone = [t for t, v in seen if v <= low + 2]
+    check(early - low > 10 and held and min(held) > low + 3, "gone too soon: %r" % seen)
+    check(gone and gone[0] < 2.5, "still tinted after 2.5 s: %r" % seen)
+    time.sleep(2.0)
     was = cpu(s)
     time.sleep(3.0)
     busy = cpu(s) - was
-    print("tint %d, %d, %d; idle cpu %.2f s in 3 s" % (early, middle, late, busy))
-    check(early > middle > late, "the tint does not fade: %d, %d, %d" % (early, middle, late))
+    print("idle cpu %.2f s in 3 s" % busy)
     time.sleep(3.0)
     was = cpu(s)
     time.sleep(3.0)
@@ -115,6 +122,67 @@ def locked_text(s):
     got = saved_in(s, p)["regions"][0]["text"]
     want = LOCKED.replace("table.", "table.Y", 1).replace("After it.", "After it.Z")
     check(got == want, "saved %r" % got)
+
+
+@scenario
+def locked_block(s):
+    """A table in a text is one thing: clicked, removed, put back, cut and pasted elsewhere."""
+    table = "| a   | b |\n|-----|---|\n| one | 2 |"
+    text = "Before the table.\n\n" + table + "\n\nAfter it."
+    p = s.write_doc("l.quire", [{"id": "t", "kind": "text", "at": [40, 60], "text": text}])
+
+    without = "Before the table.\n\nAfter it."
+
+    def edit():
+        s.stop_app()
+        s.write_doc("l.quire", [{"id": "t", "kind": "text", "at": [40, 60], "text": text}])
+        s.start(p)
+        s.click(150, 135, times=2)
+
+    def saved():
+        return saved_in(s, p)["regions"][0]["text"]
+
+    edit()
+    s.click(125, 181)
+    s.shot("selected")
+    s.key("Delete")
+    s.shot("deleted")
+    check(saved() == without, "Delete on the selected table: %r" % saved())
+    edit()
+    s.click(125, 181)
+    s.key("BackSpace")
+    check(saved() == without, "Backspace on the selected table: %r" % saved())
+    edit()
+    s.click(125, 181)
+    s.key("Delete")
+    s.key("z", ctrl=True)
+    s.shot("undone")
+    check(saved() == text, "undo: %r" % saved())
+    edit()
+    s.key("a", ctrl=True)
+    s.key("Delete")
+    check(saved() == "", "Ctrl+A, Delete: %r" % saved())
+    edit()
+    s.click(125, 181)
+    s.key("x", ctrl=True)
+    s.shot("cut")
+    s.key("End", ctrl=True)
+    s.click(150, 160)
+    s.key("End")
+    s.key("v", ctrl=True)
+    time.sleep(0.5)
+    s.shot("pasted")
+    got = saved()
+    check(got == without + "\n\n" + table, "moved by cut and paste: %r" % got)
+    # a text of nothing but a table opens as shown too
+    s.stop_app()
+    s.write_doc("l.quire", [{"id": "t", "kind": "text", "at": [40, 60], "text": table}])
+    s.start(p)
+    s.click(125, 150, times=2)
+    s.click(125, 150)
+    s.shot("alone")
+    s.key("Delete")
+    check(saved() == "", "a table alone: %r" % saved())
 
 
 MINE = [n for n in drive.SCENARIOS if n not in HERE_NAMES]

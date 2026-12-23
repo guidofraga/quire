@@ -1,5 +1,5 @@
 /// Notes of a notebook save themselves (app/src/notebook.ts `flushSave`, `installAutosave`):
-/// shortly after a change, when the window loses the keyboard, and before the note is left or the
+/// shortly after the last change, when the window loses the keyboard, and before the note is left or the
 /// window closed. A save that fails is tried again a few times, waiting longer each time; a file
 /// changed by someone else is asked about and, when the question is walked away from, left alone.
 namespace quire.app
@@ -39,6 +39,7 @@ fn note_save_now(mut s: State) needs { std.sys.Fs } {
     let said = s.message.clone()
     // never written anew where the file has gone: that is a person's choice
     s.armed = ""
+    let failed = s.note_retries > 0
     if s.write_to(path) {
         s.note_retries = 0
         // a Save As box the person has open stays open
@@ -50,8 +51,8 @@ fn note_save_now(mut s: State) needs { std.sys.Fs } {
             next.was_dirty = true
             s.editing = .Some(move next)
         }
-        // saving by itself says nothing
-        s.message = said.clone()
+        // saving by itself says nothing, and what was said of an earlier failure no longer holds
+        s.message = if failed { "" } else { said.clone() }
     } else if s.conflict == "" {
         s.saving_as = asking
         s.path_field = field.clone()
@@ -63,15 +64,21 @@ fn note_save_now(mut s: State) needs { std.sys.Fs } {
 
 /// After a message: arms the save of a note that has changed.
 fn note_schedule(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.note_due || !note_pending(s) { return }
-    if s.note_failed is .Some(at) {
+    if !note_pending(s) { return }
+    // each new change starts the pause and the retries again; an older timer is then ignored
+    let fresh = s.rev != s.note_rev
+    if !fresh {
+        if s.note_due { return }
         // given up on until something else is typed
-        if at == s.rev { return }
+        if s.note_failed is .Some(at) && at == s.rev { return }
+    } else {
         s.note_failed = .None
         s.note_retries = 0
     }
+    s.note_rev = s.rev
+    s.note_gen += 1
     s.note_due = true
-    cmds.after(std.time.millis(NOTE_SAVE_MS), .NoteSave)
+    cmds.after(std.time.millis(NOTE_SAVE_MS), .NoteSave(s.note_gen))
 }
 
 /// The wait is over.
@@ -84,8 +91,9 @@ fn note_timer(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
         let wait = NOTE_RETRY_MS * (1i64 << s.note_retries.to_i64())
         s.note_retries += 1
         s.note_due = true
-        cmds.after(std.time.millis(wait), .NoteSave)
+        cmds.after(std.time.millis(wait), .NoteSave(s.note_gen))
     } else {
         s.note_failed = .Some(s.rev)
+        s.note_rev = s.rev
     }
 }

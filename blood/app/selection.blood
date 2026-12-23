@@ -176,6 +176,7 @@ pub fn State.selected_clip(s: State) -> (Vec<str>, Vec<(f64, f64)>) {
 pub fn State.place_copies(mut s: State, json: Vec<str>, at: Vec<(f64, f64)>) {
     if json.len() == 0 { return }
     let ids = s.selected_ids()
+    let here = s.standing()
     let bottom = 0.0
     for it in s.items {
         if (ids.len() == 0 || ids.contains(it.id)) && it.y + it.h + STEP > bottom { bottom = it.y + it.h + STEP }
@@ -192,7 +193,10 @@ pub fn State.place_copies(mut s: State, json: Vec<str>, at: Vec<(f64, f64)>) {
         let id = s.fresh_id()
         let kind = member_str(value, "kind")
         let copy = with_member(value, "id", json_str(id))
-        let (x, y) = if i < at.len() { (at[i].0, bottom + at[i].1 - top) } else { (left, bottom) }
+        let (x, y) = if here is .Some(c) {
+            // at the insertion point, keeping how they lie to each other
+            if i < at.len() { (c.0 + at[i].0 - left, c.1 + at[i].1 - top) } else { c }
+        } else if i < at.len() { (at[i].0, bottom + at[i].1 - top) } else { (left, bottom) }
         // an area brings what is in it
         let inside = object_list(copy)
         clip_new_ids(mut s, mut inside, id)

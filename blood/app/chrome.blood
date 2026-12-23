@@ -151,6 +151,8 @@ fn shortcuts(s: State, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Char { ch: 'd' }, cmd, .Duplicate)
     v.key(ui.KeyIn.Char { ch: '=' }, cmd, .Zoom(1.25))
     v.key(ui.KeyIn.Char { ch: '-' }, cmd, .Zoom(0.8))
+    // the same key on a German keyboard
+    v.key(ui.KeyIn.Char { ch: 223 }, cmd, .Zoom(0.8))
     v.key(ui.KeyIn.Enter, none, .BeginEdit)
     v.key(ui.KeyIn.PageDown, none, .Next(true))
     v.key(ui.KeyIn.PageUp, none, .Next(false))

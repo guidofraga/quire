@@ -64,12 +64,11 @@ pub fn text_list_pick(mut s: State, n: u64, mut cmds: ui.Cmds<Msg>) {
         // `$$` in a literal is one dollar
         caret += insert.len() + 3
     } else if insert != "" {
-        let .Some(put) = tx_insert(cut, caret, insert) else { return }
-        next = put.0.clone()
-        caret = put.1
+        next = "${cut[..caret]}$insert${cut[caret..]}"
+        caret += insert.len()
     }
     s.tx_redo = []
-    s.tx_undo.push((source.clone(), s.tx_at))
+    s.tx_undo.push(TxStep { source: source.clone(), at: s.tx_at, math: .None })
     tx_write(mut s, next, caret)
     tx_sync_selection(mut s)
     refocus(mut cmds)

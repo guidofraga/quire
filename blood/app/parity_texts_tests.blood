@@ -183,7 +183,7 @@ test "a font from the format bar is one step of the text's undo" {
     s.tx_at = 8
     assert tl_font(mut s, "Quire Sans")
     assert s.editing is .Some(ed) && ed.lines[0] == "The [beam]{font=\"Quire Sans\"}"
-    assert s.tx_undo.len() == 1 && s.tx_undo[0].0 == "The beam"
+    assert s.tx_undo.len() == 1 && s.tx_undo[0].source == "The beam"
 }
 
 test "text that looks like a list, a div or a rule stays literal as it is typed" {
@@ -365,4 +365,10 @@ priv fn pt_typed(s: State) -> str {
 priv fn pt_boundary(lines: Vec<str>, at: u64) -> bool {
     for (_, place) in caret_places(std.text.join(lines, "\n")) { if place == at { return true } }
     false
+}
+
+test "plot labels are measured in Quire Sans when the document is set in it" {
+    let own = quire.app.plot_view.label_width("Load kN", 11.0, 0u8)
+    let sans = quire.app.plot_view.label_width("Load kN", 11.0, quire.app.SANS_FACE)
+    assert sans > 0.0 && sans != own
 }

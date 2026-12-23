@@ -203,7 +203,8 @@ pub fn State.on_empty_line(s: State) -> bool {
 /// else at the end; what is at or below it moves down to make room. One undo step.
 pub fn State.insert_page_break(mut s: State) {
     let caret: Option<(f64, f64)> = .None
-    if s.editing is .Some(ed) && ed.fresh && ed.lines[0].trim() == "" && find_region(s.doc, ed.id) is .Some(r) {
+    if s.standing() is .Some(at) { caret = .Some(at) }
+    else if s.editing is .Some(ed) && ed.fresh && ed.lines[0].trim() == "" && find_region(s.doc, ed.id) is .Some(r) {
         caret = .Some((r.x, r.y))
     }
     s.commit()
@@ -230,5 +231,6 @@ pub fn State.insert_page_break(mut s: State) {
     s.doc.regions.push(move mark)
     s.selected = id.clone()
     s.refresh()
-    if caret is .Some(at) { s.start_line(at.0, y + 2.0 * STEP) }
+    s.caret = .None
+    if caret is .Some(at) { s.put_caret(at.0, y + 2.0 * STEP) }
 }

@@ -144,7 +144,9 @@ pub fn set_font(source: str, lo: u64, hi: u64, font: str) -> (str, u64, u64) {
             let block: str = parts[i].clone()
             let end = at + block.len()
             if i > 0 { out.push("\n\n") }
-            if whole || (lo >= at && lo <= end) {
+            let held = false
+            for l in locked_spans(source) { if at < l.to && end > l.from { held = true } }
+            if !held && (whole || (lo >= at && lo <= end)) {
                 let made = tl_paragraph(block, font, whole || font == "")
                 // the caret stays on the words: what was added or taken is in front of them
                 if !whole { caret = if made.len() + (lo - at) >= block.len() { out.len() + made.len() + (lo - at) - block.len() } else { out.len() } }
@@ -186,10 +188,16 @@ pub fn tl_font(mut s: State, font: str) -> bool {
     let id: str = ed.id.clone()
     let (from, at) = tx_carets(s, id, source)
     s.tx_id = id.clone()
-    let next = set_font(source, std.num.min<u64>(from, at), std.num.max<u64>(from, at), font)
+    let (lo, hi) = (std.num.min<u64>(from, at), std.num.max<u64>(from, at))
+    // over a locked block, the words of each line around it
+    if lk_covered(source, lo, hi).len() > 0 && !(lo == 0 && hi == source.len()) {
+        let _ = lk_format(mut s) { line, a, b => set_font(line, a, b, font).0.clone() }
+        return true
+    }
+    let next = set_font(source, lo, hi, font)
     if next.0 == source { return true }
     s.tx_redo = []
-    s.tx_undo.push((source.clone(), at))
+    s.tx_undo.push(TxStep { source: source.clone(), at, math: .None })
     let (text, a, b) = (next.0.clone(), next.1, next.2)
     tx_write(mut s, text, b)
     s.tx_from = a
@@ -211,7 +219,7 @@ pub fn tl_link(mut s: State, href: str) -> bool {
     let next = set_link(line, sel.1, sel.2, href)
     if next.0 == line { return true }
     let in_place = edits_in_place(tx_source(ed.lines))
-    if in_place { s.tx_redo = []; s.tx_undo.push((tx_source(ed.lines), s.tx_at)) }
+    if in_place { s.tx_redo = []; s.tx_undo.push(TxStep { source: tx_source(ed.lines), at: s.tx_at, math: .None }) }
     s.type_line(sel.0, next.0.clone())
     s.text_sel = .Some((sel.0, next.1, next.2))
     if in_place { tx_adopt(mut s) }

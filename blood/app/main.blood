@@ -112,6 +112,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         if !benching && document_argument(args) is .Some(path) { if !s.open_link(path) { s.open(path) } }
         else if !benching { dlg_launch(mut s) }
         s.take_recovery_file()
+        welcome_wait(mut s)
         for i in 0..args.len() {
             if args[i] == "--show" && i + 1 < args.len() { s.show(args[i + 1]) }
         }
@@ -162,6 +163,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             }
         }
         let revealed = false
+        let waiting = false
         let still = false
         for a in args { if a.contains("-scroll") { still = true } }
         let headless = args.contains("--headless-render")
@@ -188,6 +190,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             }
             if dump != "" { write_texts(dump, r.texts(ui.app.MAIN)) }
             if s.load_pictures(r.window_handle(ui.app.MAIN)) { r.invalidate(ui.app.MAIN) }
+            // an empty document opens with the insertion point taking the keyboard
+            if !waiting && s.caret.is_some() {
+                waiting = true
+                let _ = r.send(mut s, ui.app.MAIN, .Refocus, { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
+                r.wake_now()
+            }
             // the original's pictures of the inspector have the region in view
             if reveal >= 0.0 && !revealed {
                 revealed = true

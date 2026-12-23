@@ -89,7 +89,11 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
 }
 
 /// Where the pages of a document fall: how many, and for each region the pages it starts and ends on.
-pub struct Layout { pages: u64 = 0, regions: Vec<Placement> = [], outline: Vec<Mark> = [], links: Vec<Jump> = [] }
+pub struct Layout {
+    pages: u64 = 0, regions: Vec<Placement> = [], outline: Vec<Mark> = [], links: Vec<Jump> = []
+    /// The page numbers as printed: `id: page N` of what is referenced, `id: N` of headings listed.
+    said: Vec<str> = []
+}
 
 /// A bookmark: a heading (numbered when the document numbers them), its sheet (from 0) and how far
 /// down the sheet it lands, in points.
@@ -319,69 +323,83 @@ priv fn build(document: quire.doc.Document, report: quire.service.Report, move f
     let _ = paginate(mut list, g.content_h)
     align_notes(sheet, document, placed, report, views, mut list)
     for i in 0..list.len() { list[i].parts.clear() }
-    let pages = paginate(mut list, g.content_h)
+    let pages: u64 = paginate(mut list, g.content_h)
+    // References, contents and `{fields}` name pages, and what they say can wrap and move what
+    // follows. So they are drawn from the breaks, and the breaks worked out again, until nothing
+    // moves (a bounded number of passes)
+    let start = number_of(member(page, "pageNumber"), "start") ?? 1.0
+    let base = Fields { file: file_field(file), title: localized(member(meta, "title"), lang), author: all_authors(meta), company: text_of(meta, "company"), date: local_date(stamp_date(date), lang), time: local_time(stamp_time(date), lang) }
+    for _ in 0..4 {
+        for n in 0..headings.len() {
+            for it in list {
+                if it.id == headings[n].id && !it.parts.is_empty() { headings[n].at = it.parts[0].page + 1 }
+            }
+        }
+        for it in list {
+            if it.parts.is_empty() || sheet.text.labels.lookup("${it.id}#page") is .None { continue }
+            sheet.text.labels.insert("${it.id}#page", "page ${it.parts[0].page + std.f64.max(start, 0.0).to_u64()}")
+        }
+        let changed = false
+        for i in 0..list.len() {
+            if list[i].parts.is_empty() { continue }
+            let k = list[i].parts[0].page
+            for p in placed {
+                let .Some(r) = document.at(p.path) else { continue }
+                if r.id != list[i].id || !(r.kind == "text" || r.kind == "table") || !has_fields(r.json) { continue }
+                let section: str = ""
+                for h in headings { if h.level == 1 && h.at <= k + 1 { section = h.title.clone() } }
+                sheet.text.here = .Some(FieldContext { page: page_label(page, k), pages, date: base.date.clone(), time: base.time.clone(), file: base.file.clone(), title: base.title.clone(), author: base.author.clone(), company: base.company.clone(), section })
+                let was = list[i].block.h
+                if r.kind == "text" {
+                    fill_inline(mut sheet, r, report, views)
+                    list[i].block = padded(text_block(sheet, r, p.x, g.content_w, numbers.get(r.id) ?? ""))
+                } else {
+                    let view: Option<view quire.service.RegionView> = .None
+                    if views.lookup(r.id) is .Some(n) { view = report.regions.get_view(n) }
+                    let block = captioned(sheet, r, captions.get(r.id) ?? "", table_block(sheet, r, view))
+                    let label: str = captions.get(r.id) ?? ""
+                    if !label.is_empty() { continued(sheet, mut block, label.replace(" –", ""), lang) }
+                    list[i].block = padded(block)
+                }
+                if std.f64.abs(list[i].block.h - was) > 0.5 { changed = true }
+            }
+        }
+        sheet.text.here = .None
+        for i in tocs {
+            for p in placed {
+                if document.at(p.path) is .Some(r) && r.id == list[i].id {
+                    let was = list[i].block.h
+                    list[i].block = padded(toc_block(sheet, r, headings, captions, report, document, std.f64.max(g.content_w - p.x, 120.0), list))
+                    if std.f64.abs(list[i].block.h - was) > 0.5 { changed = true }
+                }
+            }
+        }
+        if !changed { break }
+        // columns of notes are of one page: the formulas go back to their own width first
+        for i in 0..list.len() {
+            for p in placed {
+                if document.at(p.path) is .Some(r) && r.id == list[i].id && r.kind == "math" {
+                    let view: Option<view quire.service.RegionView> = .None
+                    if views.lookup(r.id) is .Some(n) { view = report.regions.get_view(n) }
+                    list[i].block = padded(math_line(sheet, r, view, text_of(r.json, "expr"), text_of(r.json, "show"), 0.0))
+                }
+            }
+            list[i].parts.clear()
+        }
+        let _ = paginate(mut list, g.content_h)
+        align_notes(sheet, document, placed, report, views, mut list)
+        for i in 0..list.len() { list[i].parts.clear() }
+        pages = paginate(mut list, g.content_h)
+    }
     layout.pages = pages
+    for h in headings { layout.said.push("${h.id}: ${h.at}") }
+    for it in list {
+        if sheet.text.labels.get_view("${it.id}#page") is .Some(word) { layout.said.push("${it.id}: $word") }
+    }
     for it in list {
         if it.parts.is_empty() { continue }
         layout.regions.push(Placement { id: it.id.clone(), first: it.parts[0].page + 1, last: it.parts[it.parts.len() - 1].page + 1 })
     }
-    // the pages of headings are known now: list them again (the height is the same)
-    for h in mut headings {
-        for it in list {
-            if it.id == h.id && !it.parts.is_empty() { h.at = it.parts[0].page + 1 }
-        }
-    }
-    // and so are the pages that references name
-    let start = number_of(member(page, "pageNumber"), "start") ?? 1.0
-    let moved_refs = false
-    for it in list {
-        if it.parts.is_empty() || sheet.text.labels.lookup("${it.id}#page") is .None { continue }
-        sheet.text.labels.insert("${it.id}#page", "page ${it.parts[0].page + std.f64.max(start, 0.0).to_u64()}")
-        moved_refs = true
-    }
-    if moved_refs {
-        for i in 0..list.len() {
-            for p in placed {
-                if document.at(p.path) is .Some(r) && r.id == list[i].id && r.kind == "text" && localized(member(r.json, "text"), lang).contains("{.page}") {
-                    fill_inline(mut sheet, r, report, views)
-                    list[i].block = padded(text_block(sheet, r, p.x, g.content_w, numbers.get(r.id) ?? ""))
-                }
-            }
-        }
-    }
-    // texts and tables with `{fields}` are drawn again, as on the page each starts on
-    let base = Fields { file: file_field(file), title: localized(member(meta, "title"), lang), author: all_authors(meta), company: text_of(meta, "company"), date: local_date(stamp_date(date), lang), time: local_time(stamp_time(date), lang) }
-    for i in 0..list.len() {
-        if list[i].parts.is_empty() { continue }
-        let k = list[i].parts[0].page
-        for p in placed {
-            let .Some(r) = document.at(p.path) else { continue }
-            if r.id != list[i].id || !(r.kind == "text" || r.kind == "table") || !has_fields(r.json) { continue }
-            let section: str = ""
-            for h in headings { if h.level == 1 && h.at <= k + 1 { section = h.title.clone() } }
-            sheet.text.here = .Some(FieldContext { page: page_label(page, k), pages, date: base.date.clone(), time: base.time.clone(), file: base.file.clone(), title: base.title.clone(), author: base.author.clone(), company: base.company.clone(), section })
-            if r.kind == "text" {
-                fill_inline(mut sheet, r, report, views)
-                list[i].block = padded(text_block(sheet, r, p.x, g.content_w, numbers.get(r.id) ?? ""))
-            } else {
-                let view: Option<view quire.service.RegionView> = .None
-                if views.lookup(r.id) is .Some(n) { view = report.regions.get_view(n) }
-                let block = captioned(sheet, r, captions.get(r.id) ?? "", table_block(sheet, r, view))
-                let label: str = captions.get(r.id) ?? ""
-                if !label.is_empty() { continued(sheet, mut block, label.replace(" –", ""), lang) }
-                list[i].block = padded(block)
-            }
-        }
-    }
-    sheet.text.here = .None
-    for i in tocs {
-        for p in placed {
-            if document.at(p.path) is .Some(r) && r.id == list[i].id {
-                list[i].block = padded(toc_block(sheet, r, headings, captions, report, document, std.f64.max(g.content_w - p.x, 120.0), list))
-            }
-        }
-    }
-
     let fields = Fields { file: file_field(file), title: localized(member(meta, "title"), lang), author: all_authors(meta), company: text_of(meta, "company"), date: local_date(stamp_date(date), lang), time: local_time(stamp_time(date), lang) }
     let out: Vec<Page> = []
     for _ in 0..pages { out.push(Page {}) }

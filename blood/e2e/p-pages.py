@@ -51,6 +51,23 @@ def hf_type_on_the_page(s):
     s.type("!")
     got = band(s, p)
     check(got.get("header") == {"left": "Report {page}!", "bold": True, "right": "x"}, "after a chip: %r" % got)
+    s.click(640, 101)  # a plain slot: the field button adds to it
+    s.click(452, 155)  # Page
+    s.type("q")  # the slot has the keys again
+    got = band(s, p)
+    check(got.get("header", {}).get("center") == "{page}q", "focus returns to the slot: %r" % got)
+    s.key("BackSpace")
+    got = band(s, p)
+    check(got.get("header", {}).get("center") == "{page}", "field in the clicked slot: %r" % got)
+    s.click(820, 101)
+    s.type("y")
+    s.key("z", ctrl=True)  # undo with the caret in a slot
+    got = band(s, p)
+    check(got.get("header", {}).get("right") == "x", "undo in a slot: %r" % got)
+    s.click(617, 181)  # Header colour: its seven swatches open below
+    s.shot("colours")
+    s.click(497, 181)  # Line under the header
+    s.shot("line")
     s.click(997, 181)  # Done
     s.shot("closed")
     s.key("z", ctrl=True)
@@ -73,6 +90,19 @@ def hf_template_thumb(s):
     s.wheel(640, 500, 80)
     s.settle()
     s.shot("listed")
+
+
+@scenario
+def hf_error_tooltip(s):
+    """The pointer on an unknown name in a value field says what is wrong."""
+    p = s.write_doc("e.quire", [{"id": "t", "kind": "text", "at": [0, 0], "text": "Value {= Mx}"}])
+    s.start(p)
+    s.shot("plain")
+    before = s.pixels()
+    s.move(97, 75)
+    s.settle()
+    s.shot("hover")
+    check(s.pixels() != before, "no tooltip")
 
 
 if __name__ == "__main__":

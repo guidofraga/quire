@@ -126,7 +126,7 @@ fn draw_3d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
     }
     v.tris(tris.view_of())
     let i: u64 = 0
-    let ink = text_style(mut v, ui.Color.from_rgb(0x52514e, 1.0), 10.0)
+    let ink = text_style(mut v, ui.Color.from_rgb(0x52514e, 1.0), 10.0, labels.face)
     let letters: Vec<ui.engine.TriInst> = []
     if p.axes {
         // tick numbers are placed first, then each title beyond them
@@ -144,7 +144,7 @@ fn draw_3d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
                 let free = true
                 for o in taken { if touch(at, o, 1.0) { free = false } }
                 if !free { continue }
-                label(mut v, i, text, at.x.to_f32(), at.y.to_f32(), 1u8, 10.0, ink)
+                label(mut v, i, text, at.x.to_f32(), at.y.to_f32(), 1u8, 10.0, ink, labels.face)
                 taken.push(at)
                 i += 1
             }

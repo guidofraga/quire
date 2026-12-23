@@ -10,6 +10,8 @@ priv fn fb_context(s: State) -> FbContext {
         if ed.kind is .Text {
             c.text = true
             c.editing_text = true
+            // a formula open in the sentence brings the galleries, as in a math line
+            c.math = tm_open_formula(s, std.text.join(ed.lines, "\n")).is_some()
         } else if ed.kind is .Line { c.math = true }
     } else if s.item_index(s.selected) is .Some(i) {
         let kind = s.items[i].kind.clone()

@@ -39,17 +39,17 @@ fields	leaves other braces and plain text as they are	ok	parity fields: other br
 fields	fills the text of rendered Djot, but not code	fixed	parity fields: rendered text is filled, code is not	
 fields	finds fields as the engine does	ok	parity fields: found as the engine finds them ;; parity fields: the field a picked variable writes	
 fields	draws the value as math, read as words	differs		value is drawn as math, but has no spoken label for screen readers
-fields	marks an unknown name as an error with the message as its tooltip, never throws	differs		shown as typed in red; no tooltip with the message
+fields	marks an unknown name as an error with the message as its tooltip, never throws	fixed	fields: an unknown name is an error whose message is its tooltip ;; e2e:hf-error-tooltip	
 fields	fills the placeholders of rendered text and keeps them live	ok	parity fields: the fields of a text are filled and follow their variable	
 fields	numbers table cells' fields row by row, skipping formulas	fixed	parity fields: table cells' fields are numbered row by row, formulas skipped ;; parity fields: a result field takes its value, and follows it	table cells showed {= M} on screen
 fields	are written to Djot as typed, everything else escaped	ok	parity fields: written to Djot as typed, everything else escaped	
 headerFooter	splits a slot into text and the fields it knows	fixed	parity header: a slot splits into text and the fields it knows	
 headerFooter	leaves braces that are not a field as text	fixed	parity header: braces that are not a field stay text	
 headerFooter	gives back exactly the text it was made from	fixed	parity header: the tokens give back exactly the text	
-headerFooter	shows fields as chips named in words, and reads back as the text in the file	differs		a slot shows its fields as named chips while another is being typed in; the slot in use shows the {page} text, and a field button adds at its end
+headerFooter	shows fields as chips named in words, and reads back as the text in the file	fixed	parity header: {page} typed by hand is a field at once, with the caret after it ;; e2e:hf-type-on-the-page	
 headerFooter	reads a slot on one line, with ordinary spaces	fixed	parity header: a slot is one line with ordinary spaces	
-headerFooter	turns {page} typed by hand into a chip and keeps the caret after it	differs		a slot shows its fields as named chips while another is being typed in; the slot in use shows the {page} text, and a field button adds at its end
-headerFooter	keeps the caret in the text when a field is closed before it	differs		a slot shows its fields as named chips while another is being typed in; the slot in use shows the {page} text, and a field button adds at its end
+headerFooter	turns {page} typed by hand into a chip and keeps the caret after it	fixed	parity header: {page} typed by hand is a field at once, with the caret after it	
+headerFooter	keeps the caret in the text when a field is closed before it	fixed	parity header: the caret stays in the text when a field is closed before it	
 headerFooter	leaves text without fields alone	fixed	parity header: braces that are not a field stay text ;; e2e:hf-type-on-the-page	
 headerFooter	joins typing in one slot into one step, and keeps a field inserted as its own	fixed	parity header: typing in one slot is one step, a field inserted is its own	
 headerFooter	starts a new step after a pause or in another slot	fixed	parity header: a pause or another slot starts a step	
