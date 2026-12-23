@@ -78,6 +78,8 @@ struct WsState {
     table_cells: Map<str, Vec<Vec<str>>> = Map.new()
     /// The values each substituted line saw, by region id.
     captured: Map<str, Vec<Captured>> = Map.new()
+    /// What the plots may still take, all together.
+    plot_budget: quire.eval.plot.PlotBudget = quire.eval.plot.PlotBudget {}
 }
 
 priv fn ws_add(mut xs: Vec<str>, x: str) {
@@ -747,7 +749,7 @@ priv fn ws_explicit_units(e: quire.ast.Expr, mut out: Vec<str>) {
 }
 
 /// A plot, sampled where it stands; its axes use the units written up to here.
-priv fn ws_step_plot(mut w: Worksheet, inputs: Vec<MathInput>, parsed: Vec<WsLine>, done: Vec<Outcome>, i: u64, p: quire.eval.plot.PlotInput) -> Outcome {
+priv fn ws_step_plot(mut w: Worksheet, mut st: WsState, inputs: Vec<MathInput>, parsed: Vec<WsLine>, done: Vec<Outcome>, i: u64, p: quire.eval.plot.PlotInput) -> Outcome {
     let out = Outcome { id: inputs[i].id.clone() }
     let vocab: Vec<WorkingUnit> = []
     if w.settings.working_units {
@@ -756,10 +758,19 @@ priv fn ws_step_plot(mut w: Worksheet, inputs: Vec<MathInput>, parsed: Vec<WsLin
         for k in 0..i { ws_note_defined(mut defined, done[k], k) }
         vocab = ws_vocab(w, use_, inputs, i, defined)
     }
-    let plot = quire.eval.plot.sample(w.env, p, w.settings, vocab)
+    let r = quire.eval.plot.sample_shared(w.env, p, w.settings, vocab, mut st.plot_budget)
+    let plot = r.plot.clone()
+    out.units = ws_sorted(r.units)
+    out.constants = ws_sorted(r.constants)
     for k in 0..plot.series.len() {
         if out.error.is_none() && plot.series[k].error is .Some(message) {
             out.error = .Some(if plot.series.len() == 1 { "$message" } else { "series ${k + 1}: $message" })
+        }
+    }
+    // an error in any frame of an animation is reported
+    for frame in plot.frames {
+        for series in frame {
+            if out.error.is_none() && series.error is .Some(message) { out.error = .Some(message.clone()) }
         }
     }
     out.plot = .Some(plot)
@@ -926,7 +937,7 @@ pub fn Worksheet.run(mut w: Worksheet, inputs: Vec<MathInput>) -> Vec<Outcome> {
         match inputs[i].source {
             .Table(t) => out[i] = ws_step_table(mut w, mut st, inputs[i], t),
             .Choice(c) => out[i] = ws_step_choice(mut w, mut st, inputs[i], c),
-            .Plot(p) => out[i] = ws_step_plot(mut w, inputs, parsed, out, i, p),
+            .Plot(p) => out[i] = ws_step_plot(mut w, mut st, inputs, parsed, out, i, p),
             .Math => if !done[i] {
                 match parsed[i] {
                     .Good(e) => out[i] = ws_step(mut w, mut st, inputs[i], e),
