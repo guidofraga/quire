@@ -1,0 +1,88 @@
+/// The toolbar (`header.toolbar` in the original): a lead with the sidebar and file buttons and
+/// the title, the insert tools, and the status group at the right. Widths are the original's.
+namespace quire.app
+
+/// Width of the insert tools, and of the title column: the original's `1fr auto 2fr` grid.
+const TOOLS_W: f32 = 237.84
+
+pub fn toolbar(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let chrome = v.style(ui.Style { bg: .Some(p.chrome) })
+    let line = v.style(ui.Style { bg: .Some(p.border) })
+    let side = if s.outline { 260.0f32 } else { 0.0f32 }
+    let lead = (1280.0f32 - side - 56.0f32 - TOOLS_W) / 3.0f32
+    let soft = if s.dark { p.muted } else { rgb(0x5b616d) }
+    v.col("toolbar", ui.Box { h: .Fixed(40.0), style: chrome }) { mut v =>
+        v.row("bar", ui.Box { h: .Fixed(39.0), pad: ui.Insets.xy(12.0, 0.0), gap: 16.0, align: .Center }) { mut v =>
+            v.row("lead", ui.Box { w: .Fixed(lead), gap: 8.0, align: .Center }) { mut v =>
+                icon_button(mut v, "sidebar", "sidebar", p, soft, s.outline, .ToggleOutline)
+                icon_button(mut v, "file", "menu", p, p.ink, s.menu == "file-menu", .Menu("file-menu"))
+                text_in(mut v, "title", s.title(), 13.0, 2, p.ink)
+            }
+            v.row("tools", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                tool(mut v, "math", "math", "Math", false, p, .Insert(.Math))
+                tool(mut v, "text", "text", "Text", false, p, .Insert(.Text))
+                tool(mut v, "insert", "plus", "Insert", true, p, .Menu("insert-menu"))
+            }
+            v.row("status", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+                if s.checks > 0 { checks_pill(s, mut v, p) }
+                share_button(mut v, p)
+                icon_button(mut v, "inspector", "inspector", p, p.ink, s.inspector, .ToggleInspector)
+                zoom_button(s, mut v, p)
+                icon_button(mut v, "help", "help", p, p.ink, false, .Menu("help"))
+            }
+        }
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+    }
+}
+
+fn button_style(mut v: ui.View<Msg>, p: Palette, bg: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(p.button_hover), radius: 6.0 })
+}
+
+fn icon_button(mut v: ui.View<Msg>, key: str, name: str, p: Palette, ink: ui.Color, on: bool, move msg: Msg) {
+    let style = button_style(mut v, p, if on { accent_soft() } else { ui.Color.clear() })
+    v.row(key, ui.Box { w: .Fixed(30.0), h: .Fixed(26.0), style, align: .Center, justify: .Center }) { mut v =>
+        icon(mut v, "icon", name, 16.0, if on { accent() } else { ink })
+    }
+    v.on_click(move msg)
+}
+
+fn tool(mut v: ui.View<Msg>, key: str, name: str, label: str, menu: bool, p: Palette, move msg: Msg) {
+    let style = button_style(mut v, p, ui.Color.clear())
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(26.0), style, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
+        icon(mut v, "icon", name, 16.0, p.ink)
+        text_in(mut v, "label", label, 13.0, 0, p.ink)
+        if menu { chevron(mut v, "chevron", p.ink) }
+    }
+    v.on_click(move msg)
+}
+
+fn checks_pill(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let failing = s.failing > 0
+    let label = if failing { "✗ ${s.failing} of ${s.checks} failing" }
+        else if s.checks == 1 { "✓ 1 check" }
+        else { "✓ ${s.checks} checks" }
+    let style = button_style(mut v, p, if failing { rgba(0xd1302a, 0.12) } else { ui.Color.clear() })
+    let ink = if failing { if s.dark { p.error_ink } else { rgb(0xa61f1f) } } else { p.ink }
+    v.row("checks", ui.Box { w: .Hug, h: .Fixed(26.0), style, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
+        text_in(mut v, "label", label, 13.0, 2, ink)
+    }
+    v.on_click(.Menu("checks"))
+}
+
+fn share_button(mut v: ui.View<Msg>, p: Palette) {
+    let style = v.style(ui.Style { bg: .Some(accent()), radius: 6.0 })
+    v.row("share", ui.Box { w: .Fixed(56.05), h: .Fixed(26.0), style, align: .Center, justify: .Center }) { mut v =>
+        text_in(mut v, "label", "Share", 13.0, 2, paper())
+    }
+    v.on_click(.Menu("share"))
+}
+
+fn zoom_button(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let style = button_style(mut v, p, ui.Color.clear())
+    v.row("zoom", ui.Box { w: .Fixed(63.13), h: .Fixed(26.0), style, gap: 5.0, align: .Center, justify: .Center }) { mut v =>
+        text_in(mut v, "value", "${(s.zoom * 100.0 + 0.5).to_u64()}%", 13.0, 0, p.ink)
+        chevron(mut v, "chevron", p.ink)
+    }
+    v.on_click(.Menu("view-menu"))
+}
