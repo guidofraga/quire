@@ -56,6 +56,8 @@ def panel_inspector(s):
     check(r.get("display", {}).get("decimals") == 3, "decimals: %r" % r)
     check(r.get("disabled") is True, "disabled: %r" % r)
     s.click(*PAGE)
+    # the click on empty page puts the typing cursor there
+    s.key("Escape")
     seen = 0
     for gone in ("disabled", "decimals", "unit", "note"):
         s.key("z", ctrl=True)
@@ -202,6 +204,19 @@ def panel_notebook_files(s):
     check(not os.path.exists(book + "/Loads/Gamma.quire"), "still there")
     trash = os.path.join(s.tmp, "data", "Trash", "files")
     check(os.path.isdir(trash) and os.listdir(trash), "nothing in the Trash")
+
+
+@scenario
+def panel_page_setup(s):
+    """Page setup: the paper and a header text, saved."""
+    p = s.write_doc("page.quire", [math(0, "a := 2", 40, 60)])
+    s.start(p, "--show", "inspector-document")
+    s.click(1030, 353)
+    s.shot("open")
+    s.click(640, 169)
+    s.shot("list")
+    s.click(640, 275)
+    s.shot("letter")
 
 
 if __name__ == "__main__":

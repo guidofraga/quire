@@ -53,6 +53,7 @@ fn search_notes(mut s: State) needs { std.sys.Fs } {
 /// losing focus first no longer does.
 pub fn panel_typing(s: State) -> bool {
     let f = s.panel.focus
+    if s.panel.page_open { return true }
     if f == "" { return false }
     if f.starts_with("find|") { return s.panel.find_open }
     if f == "side|query" { return s.outline && s.panel.book != "" }
@@ -64,7 +65,7 @@ pub fn panel_typing(s: State) -> bool {
 /// Under an open list of the inspector: a click anywhere else closes it.
 pub fn panel_cover(s: State, mut v: ui.View<Msg>) {
     let open = s.panel.open
-    if open == "" || !s.inspector || !open.contains("|") || open.starts_with("nb|") { return }
+    if open == "" || s.panel.page_open || !s.inspector || !open.contains("|") || open.starts_with("nb|") { return }
     let cover = v.style(ui.Style { bg: .Some(ui.Color.clear()), overlay: true, blocks_input: true })
     v.stack("select-cover", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
         v.rect("in", ui.Box { w: .Fill, h: .Fill })
@@ -265,6 +266,14 @@ fn rename_field(s: State, mut v: ui.View<Msg>, rel: str) {
     text_input(mut v, "name", tr(s, "sidebar.rename"), value, "", false, s.dark,
         { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) },
         .Panel(.Focus(field.clone())), .Panel(.Commit(field.clone())))
+}
+
+fn new_book(mut s: State, path: str) needs { std.sys.Fs } {
+    let made = try quire.service.notebook.create_notebook(path, "quire")
+    match made {
+        .Ok(_) => open_book(mut s, path)
+        .Err(e) => s.message = e.message.clone()
+    }
 }
 
 fn new_in_book(mut s: State, section: bool) needs { std.sys.Fs } {
@@ -469,6 +478,19 @@ fn figures(s: State) -> Vec<Entry> {
 fn check_entries(s: State) -> Vec<Entry> {
     let out: Vec<Entry> = []
     for item in s.items {
+        let table = if find_region(s.doc, item.id) is .Some(r) {
+            let caption = localized(value_at(r.json, "caption.text"), lang_tag(s))
+            if caption != "" { caption } else { member_str(r.json, "name") }
+        } else { "" }
+        for r in 0..item.cells.len() {
+            for cell in item.cells[r] {
+                let .Some(ok) = cell.verdict else { continue }
+                if item.kind != "table" { continue }
+                let row: str = if r < item.rows.len() && item.rows[r].len() > 0 { item.rows[r][0].clone() }
+                    else { quire.i18n.tv(s.panel.lang, "outline.row", [quire.i18n.Arg.of_int("n", (r + 1).to_i64())]) }
+                out.push(Entry { id: item.id.clone(), level: 1, number: "", label: "$table · $row", checked: true, failed: !ok })
+            }
+        }
         if !item.checked { continue }
         let label = if item.note != "" { item.note.clone() } else if item.source != "" { item.source.clone() } else { tr(s, "outline.check") }
         out.push(Entry { id: item.id.clone(), level: 1, number: "", label, checked: true, failed: item.failed })
@@ -558,7 +580,15 @@ fn foot_button(s: State, mut v: ui.View<Msg>, key: str, label: str, move msg: Ms
 fn open_foot(s: State, mut v: ui.View<Msg>) {
     let field = "nb|path|s"
     v.col("foot", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
-        foot_button(s, mut v, "new", tr(s, "outline.newNotebook"), .Panel(.Dialog("notebook")))
+        let make = "nb|new|s"
+        if s.panel.open == make {
+            let value: str = if s.panel.draft_field == make { s.panel.draft.clone() } else { "" }
+            text_input(mut v, "make", tr(s, "outline.newNotebook"), value, "", false, s.dark,
+                { move t => Msg.Panel(.Draft { field: make.clone(), text: move t }) },
+                .Panel(.Focus(make.clone())), .Panel(.Commit(make.clone())))
+        } else {
+            foot_button(s, mut v, "new", tr(s, "outline.newNotebook"), .Panel(.Dialog("notebook")))
+        }
         if s.panel.open == field {
             let value = if s.panel.draft_field == field { s.panel.draft.clone() } else { "" }
             text_input(mut v, "path", tr(s, "outline.openNotebook"), value, "", false, s.dark,
