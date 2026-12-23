@@ -5,7 +5,7 @@ pub fn document_argument(args: Vec<str>) -> Option<str> {
     let skip = false
     for a in args {
         if skip { skip = false }
-        else if a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" || a == "--theme" || a == "--dump-texts" { skip = true }
+        else if a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" || a == "--theme" || a == "--dump-texts" || a == "--plot" { skip = true }
         else if a == "--dark" || a == "--no-script" || a == "--bench" { continue }
         else if !a.starts_with("--") { return .Some(a.clone()) }
     }
@@ -31,7 +31,7 @@ fn text_fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     "app/fonts"
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     provide { ui.WindowHost, ui.FilePortal } {
         let args = std.os.args()
         let s = State.new()
@@ -67,6 +67,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         for i in 0..args.len() {
             if args[i] == "--show" && i + 1 < args.len() { s.show(args[i + 1]) }
         }
+        // `--plot ID`: a picture of one plot and nothing else (plot_pictures.blood)
+        let lone = ""
+        for i in 0..args.len() {
+            if args[i] == "--plot" && i + 1 < args.len() { lone = args[i + 1].clone() }
+        }
+        let win_w: f32 = 1280.0
+        let win_h: f32 = 820.0
+        if lone != "" && s.item_index(lone) is .Some(i) {
+            win_w = s.items[i].w.to_f32()
+            win_h = s.items[i].h.to_f32()
+        }
         let (math, italic) = quire.app.math_view.font_files()
         let r = if benching { ui.app.Runner.open_headless<ui.app.Main, Msg>() } else { ui.app.Runner.open<ui.app.Main, Msg>() }
         defer r.close()
@@ -96,8 +107,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         // looks now and then whether the open file changed on disk; `update` re-arms it
         let polling = s.private_run
         let headless = args.contains("--headless-render")
+        // tests name a file here: addresses are written to it and nothing is opened
+        let opened: str = std.sys.Env.var("QUIRE_OPENED") ?? ""
         while r.next(mut s, { _, mut sh =>
-            sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0)
+            sh.window(ui.app.MAIN, "Quire", win_w, win_h)
             // a picture run has nothing to keep: closing it must not commit what is being typed
             if !headless {
                 sh.on_close(.Quit)
@@ -105,14 +118,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             }
             sh.on_change({ info => Msg.Window(info.focused) })
         },
-            { _, state, mut v => draw(state, mut v) },
+            { _, state, mut v => if lone == "" { draw(state, mut v) } else { lone_plot(state, mut v, lone, palette(false)) } },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
             if dump != "" { write_texts(dump, r.texts(ui.app.MAIN)) }
             // the original's pictures of the inspector have the region in view
             if reveal && !revealed {
                 revealed = true
                 // (the capture's click scrolls a region out of sight to the middle)
-                if s.item_index(s.selected) is .Some(i) {
+                if s.item_index(s.selected) is .Some(i) && (s.items[i].page_y + s.items[i].h) * s.zoom + 64.0 > 820.0 {
                     let at = (24.0 + (s.items[i].page_y + s.items[i].h / 2.0) * s.zoom).to_f32()
                     let len = (s.items[i].h * s.zoom).to_f32()
                     let _ = r.send(mut s, ui.app.MAIN, .Refocus, { _, move _, mut cmds => cmds.scroll_to(paper_id(), at, len, 0.5) })
@@ -123,10 +136,28 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             if portal_pump(mut s) is .Some(answer) {
                 let _ = r.send(mut s, ui.app.MAIN, .MenuPick(answer), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
             }
-            link_pump(mut s)
+            link_pump(mut s, opened)
             if s.follow_scroll(r.scroll_of(ui.app.MAIN, paper_id()).to_f64()) {
                 r.invalidate(ui.app.MAIN)
                 r.wake_now()
+            }
+            if s.act.word_path != "" {
+                let path: str = s.act.word_path.clone()
+                s.act.word_path = ""
+                let (pictures, wanted) = draw_plot_pictures(s)
+                s.write_word(path, move pictures, wanted)
+                r.invalidate(ui.app.MAIN)
+                r.wake_now()
+            }
+            // the typed line's selection, for the format commands and Enter
+            if s.editing is .Some(ed) && ed.kind is .Text {
+                if editor_id(s) is .Some(field) {
+                    if r.selection_of(ui.app.MAIN, field) is .Some(sel) {
+                        let from = std.num.min<u32>(sel.0, sel.1).to_u64()
+                        let to = std.num.max<u32>(sel.0, sel.1).to_u64()
+                        s.text_sel = .Some((ed.line, from, to))
+                    }
+                }
             }
             // the system clipboard is the window's: `update` only asks for it
             if s.act.clip_out {
@@ -149,5 +180,6 @@ fn write_texts(path: str, texts: Vec<(str, ui.Rect)>) needs { std.sys.Fs } {
     for t in texts {
         out.push("${t.1.x}\t${t.1.y}\t${t.1.w}\t${t.1.h}\t${t.0.replace("\n", " ")}\n")
     }
+    // Harmless: a debugging dump, its reader sees there is no file
     std.sys.Fs.write(path, std.bytes.of_str(out)) catch { _ => () }
 }

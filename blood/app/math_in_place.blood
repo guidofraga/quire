@@ -108,8 +108,9 @@ fn mip_units(s: State, mut names: quire.app.math_view.Names) {
     let i: u64 = 0
     while i < cs.len() {
         if !quire.mathedit.is_name_start(cs[i]) { i += 1; continue }
-        let j = i
-        let word = ""
+        // `°` starts a name but doesn't continue one
+        let j = i + 1
+        let word = cs[i].clone()
         while j < cs.len() && quire.mathedit.is_name_cont(cs[j]) { word = "$word${cs[j]}"; j += 1 }
         if quire.units.Registry.lookup(registry, word).is_some() && quire.mathedit.unit_position(text, i) && !mip_defined(s, word) && !names.units.contains(word) {
             names.units.push(word)
@@ -788,8 +789,8 @@ pub fn math_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 else { ui.Reply.Send(Msg.Math(.Key { key, mods: ev.mods, x, y })) }
             }
             .Text { text } => ui.Reply.Send(Msg.Math(.Text { text: text.clone(), x, y }))
-            .Down { button: _, clicks: _ } => ui.Reply.Send(Msg.Math(.Press { px: ev.x - x, py: ev.y - y, shift: ev.mods.shift, x, y }))
-            .Move => if dragging { ui.Reply.Send(Msg.Math(.Drag { px: ev.x - x, py: ev.y - y })) } else { ui.Reply.Pass }
+            .Down { button: _, clicks: _ } => ui.Reply.Send(Msg.Math(.Press { px: ev.x, py: ev.y, shift: ev.mods.shift, x, y }))
+            .Move => if dragging { ui.Reply.Send(Msg.Math(.Drag { px: ev.x, py: ev.y })) } else { ui.Reply.Pass }
             .Up { button: _ } => ui.Reply.Send(Msg.Math(.Release))
             _ => ui.Reply.Pass
         }

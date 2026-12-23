@@ -203,7 +203,7 @@ fn dashes_down(mut v: ui.View<Msg>, key: str, h: f32, dash: ui.StyleId) {
 }
 
 /// A region's content sits 3px right and 2px down of its position (`.region` padding).
-/// One piece of a table split across sheets; a press on it selects the table.
+/// One piece of a table or text split across sheets; a press on it selects the region.
 fn table_part(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, k: u64) {
     let q = item.parts[k]
     let pad = inset(px(s, s.geom.left + item.x), px(s, q.page_y) - 1.0)
@@ -214,7 +214,11 @@ fn table_part(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, k: u64) {
             border_w: 1.0
         })
         v.col("box", ui.Box { w: .Hug, style: frame, pad: ui.Insets { left: 4.0, top: 3.5, right: 2.0, bottom: 2.5, specified: true } }) { mut v =>
-            table_region(s, mut v, item, p, .Some(q))
+            if item.kind == "table" { table_region(s, mut v, item, p, .Some(q)) }
+            else {
+                v.on_click(.Select(item.id.clone()))
+                quire.app.text_view.draw_slice(mut v, item.id, item.w, s.zoom, s.text, q.from, q.to, { href => Msg.Follow(href.clone()) })
+            }
         }
     }
 }
@@ -380,6 +384,9 @@ fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             let field = field_style(mut v, p, px(s, 13.5))
             v.field("l${i}", "Text line", ed.lines[i], ui.FieldSpec { style: field, h: .Fixed(px(s, 24.0)) }) { move t => Msg.Type { line: i, text: move t } }
         }
+        let cmd = ui.Mods { cmd: true }
+        v.key(ui.KeyIn.Char { ch: 'b' }, cmd, .MenuPick("fmt:bold"))
+        v.key(ui.KeyIn.Char { ch: 'i' }, cmd, .MenuPick("fmt:italic"))
         line_text(mut v, "hint", "Djot source · Enter: new line · Esc: done", px(s, 10.0), 0, page_muted())
     } else {
         math_editor_view(s, mut v, item)

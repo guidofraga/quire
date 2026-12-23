@@ -1,0 +1,20 @@
+/// Links open only as web or mail addresses, and Enter continues lists.
+namespace quire.app
+
+test "only web and mail addresses open outside" {
+    assert(opens_outside("https://example.com/a?b=1"))
+    assert(opens_outside("mailto:a@example.com"))
+    assert(!opens_outside("file:///etc/passwd"))
+    assert(!opens_outside("javascript:alert(1)"))
+    assert(!opens_outside("#ttlttl"))
+}
+
+test "a list item continues its list" {
+    let bullet = list_marker("- one")
+    assert(bullet.1 == "- ")
+    let numbered = list_marker("  9. nine")
+    assert(numbered.0 == "  9. ")
+    assert(numbered.1 == "  10. ")
+    let prose = list_marker("A line")
+    assert(prose.0 == "")
+}
