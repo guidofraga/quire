@@ -8,6 +8,7 @@ pub struct ChoiceTable { rows: Vec<ChoiceRow>, titles: Vec<str> }
 
 priv fn ch_shown(v: Value, settings: DisplaySettings, units: quire.units.Registry) -> str {
     let none: Vec<WorkingUnit> = []
+    // Ignored like the original: a value with no printed form is an empty label
     format_value(v, DisplaySpec {}, settings, units, none) catch { EvalError { .. } => "" }
 }
 
@@ -16,6 +17,7 @@ pub fn plain_text(text: str) -> str {
     try {
         let e = quire.ast.parse(text)?
         if e is .Str(s) { return s.clone() }
+    // Ignored like the original: text that is no quoted string is shown with its quotes stripped
     } catch { quire.ast.ParseError { .. } => {} }
     std.text.trim(std.text.replace(text, "'", ""))
 }

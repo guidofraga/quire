@@ -258,5 +258,6 @@ pub fn NamedSi.text(n: NamedSi) -> str {
         b.push_byte(n.name[i])
         i += 1
     }
+    // Ignored like the original: cannot fail, the bytes are those of a str
     b.to_str() catch { std.Malformed { .. } => "" }
 }

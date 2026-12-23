@@ -213,6 +213,7 @@ priv fn remangled_node(e: quire.ast.Expr) -> Option<quire.ast.Expr> {
             let out = quire.ast.parse(name)?
             return .Some(out)
         } catch {
+            // Ignored like the original: a name that does not parse stays a name
             quire.ast.ParseError { .. } => {},
         }
     }
@@ -244,6 +245,7 @@ priv fn global_formula(env: quire.eval.Env, name: str, params: Vec<str>) -> Opti
             let e = expr_of(v)?
             return .Some(e)
         } catch {
+            // Ignored like the original: a global that is no formula is not inlined
             quire.eval.EvalError { .. } => {},
         }
     }

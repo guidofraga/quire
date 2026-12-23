@@ -241,6 +241,7 @@ pub fn reads(t: TableInput, units: quire.units.Registry) -> Vec<str> {
                 let parsed = parse_formula(src[1..src.len()], rows, cols, units, false)?
                 formula_reads(parsed.f, mut out)
             } catch {
+                // Ignored like the original: a formula that does not parse reads no cells; the cell itself shows the error
                 quire.eval.EvalError { .. } => {}
             }
         }

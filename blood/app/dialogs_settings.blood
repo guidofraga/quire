@@ -46,6 +46,8 @@ fn dlg_apply_pref(mut s: State, key: str) needs { std.sys.Env, std.sys.Fs } {
     // these are drawn into the lines when the document is worked out
     if key == "flatUnits" || key == "nameNotes" { s.refresh() }
     // "system" leaves the window as it is: the toolkit cannot ask the system's theme
+    // View, Page Guides (canvas): on unless switched off
+    if key == "pageBreaks" { s.no_guides = !dlg_on(s, key) }
     if key == "theme" && value != "system" { s.dark = value == "dark" }
     if key == "uiLang" {
         let lang = if value == "pt-BR" { quire.i18n.Lang.PtBr } else if value == "es" { quire.i18n.Lang.Es } else if value == "en" { quire.i18n.Lang.En } else { load_language() }
@@ -66,6 +68,7 @@ pub fn load_dialog_prefs(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     s.dlg.loaded = true
     let .Some(file) = dlg_prefs_file() else { return }
     let text = std.sys.Fs.read_text(file) catch {
+        // Harmless: unreadable preferences are the defaults
         std.sys.IoError { .. } => ""
         std.Malformed { .. } => ""
     }
@@ -78,7 +81,7 @@ pub fn load_dialog_prefs(mut s: State) needs { std.sys.Env, std.sys.Fs } {
             if s.dlg.recent.len() < quire.app.commands.RECENT_KEPT { s.dlg.recent.push((id.as_str() ?? "").clone()) }
         }
     }
-    let keys: [str; 2] = ["theme", "uiLang"]
+    let keys: [str; 3] = ["theme", "uiLang", "pageBreaks"]
     for k in keys { dlg_apply_pref(mut s, k) }
 }
 

@@ -284,3 +284,15 @@ test "a template saved by name is listed and opens as a new document with no fil
         }
     }
 }
+
+test "the page guides choice is a stored preference" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.private_run = true
+        actp(mut s, "toggle_page_guides")
+        assert s.no_guides
+        assert s.dlg.prefs.contains("\"pageBreaks\":false")
+        actp(mut s, "toggle_page_guides")
+        assert !s.no_guides
+    }
+}
