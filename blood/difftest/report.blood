@@ -1,0 +1,289 @@
+/// The full report of a document as JSON in the original's shape (`POST /api/report`), to
+/// compare what `quire eval` does not print. Left out: `html`, `glossary`, `redefines`,
+/// `warnings` and timings, which this report does not have.
+namespace quire.difftest
+
+priv fn obj(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let keys: buf<str> = std.buf.new<str>()
+    let values: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for p in pairs {
+        keys.push(p.0.clone())
+        values.push(p.1.clone())
+    }
+    .Object { keys: move keys, values: move values }
+}
+
+priv fn list(move items: Vec<std.json.Value>) -> std.json.Value { quire.doc.jsonx.list(move items) }
+priv fn text(s: str) -> std.json.Value { quire.doc.jsonx.string(s) }
+priv fn flag(b: bool) -> std.json.Value { .Bool { value: b } }
+
+priv fn num(x: f64) -> std.json.Value {
+    if std.f64.is_finite(x) { quire.doc.jsonx.number(x) } else { .Null }
+}
+
+priv fn count(n: u64) -> std.json.Value { num(n.to_f64()) }
+
+priv fn texts(v: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for s in v { out.push(text(s)) }
+    list(move out)
+}
+
+priv fn maybe(s: Option<str>) -> std.json.Value {
+    if s is .Some(t) { text(t) } else { .Null }
+}
+
+priv fn tagged(tag: str, c: std.json.Value) -> std.json.Value { obj([("t", text(tag)), ("c", c.clone())]) }
+
+priv fn exprs(v: Vec<quire.ast.Expr>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for e in v { out.push(expr_json(e)) }
+    list(move out)
+}
+
+priv fn unary(op: quire.ast.UnaryOp) -> str {
+    match op { .Neg => "Neg", .Pos => "Pos", .PlusMinus => "PlusMinus", .Not => "Not" }
+}
+
+priv fn binary(op: quire.ast.BinaryOp) -> str {
+    match op {
+        .Or => "Or", .And => "And", .Add => "Add", .Sub => "Sub", .PlusMinus => "PlusMinus",
+        .Mul => "Mul", .Div => "Div", .Mod => "Mod", .Pow => "Pow", .Juxt => "Juxt",
+    }
+}
+
+priv fn comparison(op: quire.ast.CmpOp) -> str {
+    match op { .Eq => "Eq", .Ne => "Ne", .Lt => "Lt", .Le => "Le", .Gt => "Gt", .Ge => "Ge" }
+}
+
+priv fn expr_json(e: quire.ast.Expr) -> std.json.Value {
+    match e {
+        .Num(s) => tagged("Num", text(s)),
+        .Ident(s) => tagged("Ident", text(s)),
+        .Unit(s) => tagged("Unit", text(s)),
+        .Const(s) => tagged("Const", text(s)),
+        .Str(s) => tagged("Str", text(s)),
+        .Placeholder => obj([("t", text("Placeholder"))]),
+        .Paren(x) => tagged("Paren", expr_json(x)),
+        .Unary { op, x } => tagged("Unary", list([text(unary(op)), expr_json(x)])),
+        .Factorial(x) => tagged("Factorial", expr_json(x)),
+        .Binary { op, a, b } => tagged("Binary", list([text(binary(op)), expr_json(a), expr_json(b)])),
+        .Compare { first, rest } => {
+            let links: Vec<std.json.Value> = []
+            for l in rest { links.push(list([text(comparison(l.op)), expr_json(l.x)])) }
+            tagged("Compare", list([expr_json(first), list(move links)]))
+        },
+        .Call { name, args } => tagged("Call", list([text(name), exprs(args)])),
+        .Index { base, at } => tagged("Index", list([expr_json(base), exprs(at)])),
+        .Matrix(rows) => {
+            let out: Vec<std.json.Value> = []
+            for r in rows { out.push(exprs(r)) }
+            tagged("Matrix", list(move out))
+        },
+        .Range { from, to } => tagged("Range", list([expr_json(from), expr_json(to)])),
+        .Define { lhs, rhs, global } => tagged("Define", obj([("lhs", expr_json(lhs)), ("rhs", expr_json(rhs)), ("global", flag(global))])),
+    }
+}
+
+priv fn maybe_expr(e: Option<quire.ast.Expr>) -> std.json.Value {
+    if e is .Some(x) { expr_json(x) } else { .Null }
+}
+
+priv fn parsed_json(s: str) -> std.json.Value {
+    try { expr_json(quire.ast.parse(s)?) } catch { quire.ast.ParseError { .. } => .Null }
+}
+
+/// Long lists of points as their length and every 17th value, when `thin`.
+priv fn points(v: Vec<f64>, thin: bool) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    if thin && v.len() > 12 {
+        out.push(count(v.len()))
+        for i in 0..v.len() {
+            if i % 17 == 0 { out.push(num(v[i])) }
+        }
+    } else {
+        for x in v { out.push(num(x)) }
+    }
+    list(move out)
+}
+
+priv fn mark(m: Option<quire.eval.plot.Marker>) -> std.json.Value {
+    let .Some(k) = m else { return .Null }
+    obj([("shape", text(k.shape)), ("size", num(k.size)), ("color", maybe(k.color.clone())), ("text", maybe(k.text.clone()))])
+}
+
+priv fn series(s: quire.eval.plot.SeriesOutcome, three: bool, thin: bool) -> std.json.Value {
+    if three {
+        return obj([("shape", text(if s.cols > 0 { "surface" } else { "curve" })), ("cols", count(s.cols)),
+            ("xs", points(s.xs.clone(), thin)), ("ys", points(s.ys.clone(), thin)), ("zs", points(s.zs.clone(), thin)),
+            ("error", maybe(s.error.clone()))])
+    }
+    let marks: Vec<std.json.Value> = []
+    for i in 0..s.marks.len() {
+        if !thin || s.marks.len() <= 12 || i % 17 == 0 { marks.push(mark(s.marks[i].clone())) }
+    }
+    obj([("xs", points(s.xs.clone(), thin)), ("ys", points(s.ys.clone(), thin)), ("error", maybe(s.error.clone())),
+        ("connect", flag(s.connect)), ("marks", list(move marks))])
+}
+
+priv fn all_series(v: Vec<quire.eval.plot.SeriesOutcome>, three: bool, thin: bool) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for s in v { out.push(series(s, three, thin)) }
+    list(move out)
+}
+
+priv fn plot(p: quire.eval.plot.PlotOutcome, thin: bool) -> std.json.Value {
+    let frames: Vec<std.json.Value> = []
+    for i in 0..p.frames.len() {
+        if !thin || i % 7 == 0 { frames.push(all_series(p.frames[i].clone(), false, thin)) }
+    }
+    let three: std.json.Value = .Null
+    let none: Vec<quire.eval.plot.SeriesOutcome> = []
+    let flat = p.series.clone()
+    let x_unit = p.x_unit.clone()
+    let y_unit = p.y_unit.clone()
+    if p.three {
+        three = obj([("units", texts([p.x_unit.clone(), p.y_unit.clone(), p.z_unit.clone()])), ("series", all_series(p.series.clone(), true, thin))])
+        flat = move none
+        x_unit = ""
+        y_unit = ""
+    }
+    obj([("xUnit", text(x_unit)), ("yUnit", text(y_unit)), ("series", all_series(flat, false, thin)), ("axes", flag(p.axes)),
+        ("grid", flag(p.grid)), ("equal", flag(p.equal)), ("frames", list(move frames)),
+        ("fps", if p.fps > 0.0 { num(p.fps) } else { .Null }), ("three", three)])
+}
+
+priv fn cell(c: quire.eval.sheet.CellOutcome) -> std.json.Value {
+    let result: std.json.Value = if c.shown is .Some(s) { parsed_json(s) } else { .Null }
+    let verdict: std.json.Value = if c.error.is_none() && c.verdict is .Some(v) { flag(v) } else { .Null }
+    obj([("result", result), ("text", maybe(c.shown.clone())), ("error", maybe(c.error.clone())), ("formula", flag(c.formula)), ("verdict", verdict)])
+}
+
+priv fn region_of(id: str) -> str {
+    let parts = id.split(":")
+    parts[0].clone()
+}
+
+priv fn quiet_names(d: quire.doc.Document) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(s) = d.json.get_view("settings") else { return out }
+    let .Some(u) = s.get_view("units") else { return out }
+    let .Some(q) = u.get_view("quietNames") else { return out }
+    match q {
+        .List { items } => {
+            for i in 0..items.len() {
+                if items.get(i).as_str() is .Some(n) { out.push(n) }
+            }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => (),
+    }
+    out
+}
+
+/// The report of a document, one line of JSON.
+pub fn report_json(d: quire.doc.Document, thin: bool) -> str {
+    let ev = quire.service.evaluate(d.clone(), true)
+    let inputs = ev.inputs.clone()
+    let report = quire.service.report(d.clone())
+    let quiet = quiet_names(d)
+    let candidates: Vec<(str, quire.units.Dim)> = []
+    for u in quire.service.show_in.unit_choice_names() {
+        try { candidates.push((u.clone(), quire.eval.parse_unit_spec(u, ev.units.clone())?.dim)) } catch {
+            quire.eval.EvalError { .. } => (),
+        }
+    }
+    let regions: Vec<std.json.Value> = []
+    for i in 0..std.num.min<u64>(inputs.len(), report.regions.len()) {
+        let o = report.regions[i].outcome.clone()
+        let line: std.json.Value = .Null
+        let preview: std.json.Value = .Null
+        let result_text: std.json.Value = .Null
+        let check: std.json.Value = .Null
+        let utilisation: std.json.Value = .Null
+        let symbolic = false
+        let syntax_error = false
+        let substituted: std.json.Value = .Null
+        let cells: std.json.Value = .Null
+        let choice: std.json.Value = .Null
+        let plotted: std.json.Value = .Null
+        let choices: Vec<std.json.Value> = []
+        let names: Vec<std.json.Value> = []
+        match inputs[i].source {
+            .Math => {
+                line = maybe_expr(report.regions[i].input.clone())
+                syntax_error = report.regions[i].input.is_none()
+                if syntax_error { preview = maybe_expr(quire.ast.parse_lenient(inputs[i].expr)) }
+                result_text = maybe(o.shown.clone())
+                if o.check is .Some(c) { check = flag(c) }
+                if o.utilisation is .Some(u) { utilisation = num(u) }
+                symbolic = inputs[i].symbolic
+                substituted = maybe_expr(o.substituted.clone())
+                for n in o.names_read_as_units {
+                    if !quiet.contains(n) {
+                        let title: std.json.Value = if quire.units.unit_info(n) is .Some(info) { text(info.title) } else { .Null }
+                        names.push(obj([("name", text(n)), ("unit", title)]))
+                    }
+                }
+                if inputs[i].show && o.error.is_none() {
+                    for c in quire.service.show_in.unit_choices(o.value.clone(), inputs[i].display.clone(), ev.settings.clone(), ev.units.clone(), candidates.clone()) {
+                        choices.push(obj([("unit", text(c.unit)), ("text", text(c.text)), ("title", text(c.title)), ("quantity", maybe(c.quantity.clone()))]))
+                    }
+                }
+            },
+            .Choice(_) => {
+                line = maybe_expr(report.regions[i].input.clone())
+                let options: Vec<std.json.Value> = []
+                for opt in o.options {
+                    options.push(obj([("key", text(opt.key)), ("label", parsed_json(opt.label)), ("cells", texts(opt.cells.clone()))]))
+                }
+                let selected: std.json.Value = if o.picked is .Some(k) { count(k) } else { .Null }
+                choice = obj([("options", list(move options)), ("selected", selected), ("header", texts(o.header.clone())), ("column", count(o.column))])
+            },
+            .Table(_) => {
+                let rows: Vec<std.json.Value> = []
+                for r in o.cells {
+                    let row: Vec<std.json.Value> = []
+                    for c in r { row.push(cell(c)) }
+                    rows.push(list(move row))
+                }
+                cells = list(move rows)
+            },
+            .Plot(_) => {
+                if o.plot is .Some(p) { plotted = plot(p.clone(), thin) }
+            },
+        }
+        let fix: std.json.Value = .Null
+        if o.fix is .Some(f) {
+            match f {
+                .Rename { from, to } => fix = obj([("kind", text("rename")), ("from", text(from)), ("to", text(to))]),
+                .DefinedBelow(k) => {
+                    let id = if k < inputs.len() { inputs[k].id.clone() } else { "" }
+                    fix = obj([("kind", text("definedBelow")), ("id", text(id))])
+                },
+            }
+        }
+        let related: Vec<str> = []
+        for k in o.related {
+            if k < inputs.len() {
+                let id = region_of(inputs[k].id)
+                if !related.contains(id) { related.push(id) }
+            }
+        }
+        regions.push(obj([("id", text(inputs[i].id)), ("input", line), ("preview", preview), ("result", maybe_expr(report.regions[i].result.clone())), ("resultText", result_text),
+            ("check", check), ("utilisation", utilisation), ("error", maybe(o.error.clone())), ("syntaxError", flag(syntax_error)),
+            ("units", texts(o.units.clone())), ("constants", texts(o.constants.clone())), ("shadowing", texts(o.shadowing.clone())),
+            ("namesReadAsUnits", list(move names)), ("defines", maybe(o.defines.clone())), ("cells", cells),
+            ("unitChoices", list(move choices)), ("fix", fix), ("related", texts(related)), ("plot", plotted),
+            ("symbolic", flag(symbolic)), ("substituted", substituted), ("choice", choice)]))
+    }
+    let document_errors: Vec<str> = []
+    for e in report.document_errors { document_errors.push("unit $e") }
+    obj([("regions", list(move regions)), ("errorCount", count(report.error_count)), ("documentErrors", texts(document_errors))]).encode()
+}
+
+/// A line of `quire.difftest.main report`: a document in JSON.
+pub fn report_line(line: str, thin: bool) -> str {
+    try { report_json(quire.doc.Document.from_json(line)?, thin) } catch {
+        e => "unreadable: ${e.message}",
+    }
+}

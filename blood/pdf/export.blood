@@ -205,6 +205,8 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
             block = captioned(sheet, r, captions.get(r.id) ?? "", table_block(sheet, r, view))
         } else if r.kind == "plot2d" {
             block = captioned(sheet, r, captions.get(r.id) ?? "", plot_block(sheet, r, view))
+        } else if r.kind == "plot3d" {
+            block = captioned(sheet, r, captions.get(r.id) ?? "", plot3d_block(sheet, r, view))
         } else if r.kind == "image" {
             let src = text_of(r.json, "src")
             if by_name.lookup(src) is .Some(n) {

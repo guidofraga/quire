@@ -1133,6 +1133,7 @@ pub fn State.show(mut s: State, name: str) {
         show_dialog(mut s, name)
     }
     if name == "blank" || name == "blank-typing" { s.show_document(empty_document(), "") }
+    show_panel(mut s, name)
 }
 
 /// Choice region `id` picked the option whose key is `key`: the file keeps it as `value`.
