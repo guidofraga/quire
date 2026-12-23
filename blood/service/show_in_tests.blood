@@ -1,0 +1,28 @@
+namespace quire.service.show_in
+
+priv fn doc2() -> quire.doc.Document {
+    let text = "{\"format\":\"quire/1\",\"regions\":[{\"id\":\"r0\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"F := 12 kN\"},{\"id\":\"r1\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"F\",\"show\":\"value\"}]}"
+    try { quire.doc.Document.from_json(text)? } catch {
+        e => quire.doc.Document { json: .Null, regions: [], warnings: [e.message.clone()] },
+    }
+}
+
+test "the units a result can be shown in are searched the same way" {
+    let d = doc2()
+    let usual = show_in(d.clone(), "r1", "")
+    assert usual.len() > 0
+    assert usual[0].unit == "N"
+    let kilo = show_in(d.clone(), "r1", "kn")
+    assert kilo.len() > 0
+    assert kilo[0].unit == "kN"
+    assert kilo[0].title == "kilonewton"
+    assert kilo[0].text == "12 'kN"
+    let dyn_ = show_in(d.clone(), "r1", "dyn")
+    assert dyn_.len() > 0
+    assert dyn_[0].unit == "dyn"
+    assert show_in(d.clone(), "r1", "pascal").len() == 0
+}
+
+test "compound units in the usual list name themselves" {
+    assert quire.service.unit_search.compound_title("kN*m") == .Some("kilonewton metre")
+}

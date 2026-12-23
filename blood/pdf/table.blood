@@ -1,0 +1,108 @@
+/// Tables: text, values and formula results in bordered cells.
+namespace quire.pdf
+
+priv struct Cell { fl: Flow, w: f64 = 0.0 }
+
+pub fn table_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.RegionView>) -> Block {
+    let rows = items(member(r.json, "rows"))
+    let columns = items(member(r.json, "columns"))
+    let header = member(r.json, "header")
+    let head_row = flag_of(header, "row", false)
+    let head_col = flag_of(header, "column", false)
+    let count = columns.len()
+    for row in rows { count = std.num.max<u64>(count, row.len()) }
+    if count == 0 { return note_block(s, "[empty table]", 200.0) }
+    let st = s.style()
+    st.size = s.table_size
+    let widths: Vec<f64> = []
+    for j in 0..count {
+        let w = 0.0
+        if j < columns.len() && number_of(columns[j], "width") is .Some(n) { w = n }
+        if w <= 0.0 {
+            w = 60.0
+            for i in 0..rows.len() {
+                let text = cell_text(s, rows[i], view, i, j)
+                w = std.f64.max(w, measure(s.text.fonts, s.family, st.size, text) + 18.0)
+            }
+            w = std.f64.min(w, 320.0)
+        }
+        widths.push(w)
+    }
+    let block = Block {}
+    let y = 0.0
+    for i in 0..rows.len() {
+        let height = 22.0
+        let cells: Vec<Flow> = []
+        let fills: Vec<u32> = []
+        for j in 0..count {
+            let cs = st
+            cs.bold = (head_row && i == 0) || (head_col && j == 0)
+            let fill: u32 = 0
+            let align: str = if j < columns.len() { text_of(columns[j], "align") } else { "" }
+            if view is .Some(v) && i < v.outcome.cells.len() && j < v.outcome.cells[i].len() {
+                if v.outcome.cells[i][j].error.is_some() { cs.color = RED }
+                if v.outcome.cells[i][j].shown is .Some(t) {
+                    if t == "OK" {
+                        cs.color = GREEN
+                        cs.bold = true
+                        fill = 0xEEF6F0
+                    }
+                    if t == "FAIL" {
+                        cs.color = RED
+                        cs.bold = true
+                        fill = 0xFAEDED
+                    }
+                }
+            }
+            let fl = Flow { y: 3.0 }
+            let text = cell_text(s, rows[i], view, i, j)
+            if !text.is_empty() {
+                let pieces: Vec<Piece> = []
+                words(s.text.fonts, cs, text, mut pieces)
+                flow(mut fl, pieces, 8.0, std.f64.max(widths[j] - 16.0, 20.0), align, st.size * 1.3)
+            }
+            height = std.f64.max(height, fl.y + 3.0)
+            cells.push(move fl)
+            fills.push(fill)
+        }
+        let x = 0.0
+        for j in 0..count {
+            if fills[j] != 0 { block.ops.push(Op.Rect { x, y, w: widths[j], h: height, color: fills[j] }) }
+            put(mut block.ops, cells[j].block.ops, x, y + (height - cells[j].y - 3.0) / 2.0)
+            block.ops.push(box_path(x, y, widths[j], height, GRID))
+            x += widths[j]
+        }
+        block.w = std.f64.max(block.w, x)
+        y += height
+        block.cuts.push(y)
+        if i == 0 && head_row {
+            block.head = y
+            block.head_ops = block.ops.len()
+        }
+    }
+    block.h = y
+    if view is .Some(v) && v.outcome.error is .Some(message) {
+        let e = note_block(s, message, block.w)
+        put(mut block.ops, e.ops, 0.0, y + 2.0)
+        block.h = y + 2.0 + e.h
+    }
+    block
+}
+
+priv fn cell_text(s: Sheet, row: std.json.Value, view: Option<view quire.service.RegionView>, i: u64, j: u64) -> str {
+    // a typed text with result fields shows their values
+    if row.at_view(j) is .Some(x) && x.as_str() is .Some(t) && !t.starts_with("=") && t.contains("{=") {
+        let out: str = t.clone()
+        for source in s.text.fields.keys_view() { out = out.replace(source, s.text.fields.get(source) ?? source) }
+        return out
+    }
+    if view is .Some(v) && i < v.outcome.cells.len() && j < v.outcome.cells[i].len() {
+        if v.outcome.cells[i][j].shown is .Some(t) { return pretty(t) }
+        if v.outcome.cells[i][j].error is .Some(e) { return e.clone() }
+    }
+    if row.at_view(j) is .Some(x) {
+        if x.as_str() is .Some(t) { return t }
+        if !x.is_null() { return std.json.Value.encode(x.clone()) }
+    }
+    ""
+}

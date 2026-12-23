@@ -248,6 +248,8 @@ priv fn save_folder(b: quire.doc.Bundle, path: str, text: str) needs { std.sys.F
             quire.doc.single.write_file(target, f.bytes)?
         }
     }
+    // the document goes first: if it cannot be written, the old results stay as they were
+    quire.doc.single.write_file("$path/document.json", std.bytes.of_str(text))?
     let results_path = "$path/results.json"
     let reference_path = "$path/reference.json"
     let had: Option<Vec<u8>> = .None
@@ -274,6 +276,4 @@ priv fn save_folder(b: quire.doc.Bundle, path: str, text: str) needs { std.sys.F
             quire.doc.single.write_file(results_path, std.bytes.of_str(results_json(b.results, quire.doc.single.PRODUCER)))?
         }
     }
-    let doc_path = "$path/document.json"
-    quire.doc.single.write_file(doc_path, std.bytes.of_str(text))?
 }

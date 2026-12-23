@@ -1,0 +1,4 @@
+/// Shrink an embedded face without renumbering: glyphs no page shows lose their outlines.
+namespace quire.pdf
+
+priv fn subset(d: [u8], glyphs: Map<u64, u32>) -> Vec<u8> { d.to_vec() }

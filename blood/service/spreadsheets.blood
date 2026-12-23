@@ -1,0 +1,800 @@
+/// The spreadsheets a worksheet reads with `importData` (#18), carried in the document's `data`:
+///
+/// ```json
+/// "data": { "tables.xlsx": { "Bow": { "A4": [["WLL", "A"], [4.75, 13]] } } }
+/// ```
+///
+/// A cell is a number, a string or `null` (empty). When a worksheet is opened from disk,
+/// `attach` reads each file its `importData` calls name from the worksheet's own folder and
+/// keeps only the ranges those calls read.
+namespace quire.service.spreadsheets
+
+/// The most cells a document carries, over all its spreadsheets.
+pub const MAX_CELLS: u64 = 100_000
+/// The most one workbook part (or CSV file) may hold, uncompressed.
+pub const MAX_PART_BYTES: u64 = 67_108_864
+/// The most parts a workbook may have.
+pub const MAX_PARTS: u64 = 10_000
+/// The most a whole workbook may hold: its parts uncompressed, and its cells.
+pub const MAX_BOOK_BYTES: u64 = 268_435_456
+/// What a cell takes besides its text.
+const CELL_BYTES: u64 = 64
+const TOO_LARGE: str = "this file is too large or damaged"
+/// Columns fit under this, so `row * STRIDE + col` names a cell.
+const STRIDE: u64 = 20_000
+
+pub struct SheetError { message: str }
+
+priv fn err(message: str) -> SheetError { SheetError { message: message.clone() } }
+
+/// A sheet's filled cells, zero-based.
+pub struct Sheet { name: str, cells: Map<u64, quire.eval.DataCell> = Map.new(), last_row: u64 = 0, last_col: u64 = 0 }
+
+pub fn Sheet.cell(s: Sheet, row: u64, col: u64) -> quire.eval.DataCell {
+    if col >= STRIDE { return .Empty }
+    s.cells.lookup(row * STRIDE + col) ?? quire.eval.DataCell.Empty
+}
+
+priv fn put(mut s: Sheet, row: u64, col: u64, move c: quire.eval.DataCell) {
+    if row > s.last_row { s.last_row = row }
+    if col > s.last_col { s.last_col = col }
+    s.cells.insert(row * STRIDE + col, c)
+}
+
+// ---------------------------------------------------------------------------
+// Cell names
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Eq)
+priv struct Pos { row: u64, col: u64 }
+
+/// `AB12` or `$AB$12`, zero-based.
+priv fn cell_ref(s: str) -> Option<Pos> {
+    let t = s.trim().replace("$$", "")
+    let col: u64 = 0
+    let letters: u64 = 0
+    let row: u64 = 0
+    let digits: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        let up = if c >= 'a' && c <= 'z' { c - 32 } else { c }
+        if up >= 'A' && up <= 'Z' && digits == 0 {
+            letters += 1
+            if letters > 3 { return .None }
+            col = col * 26 + (up - 'A').to_u64() + 1
+        } else if c >= '0' && c <= '9' && letters > 0 {
+            digits += 1
+            if digits > 12 { return .None }
+            row = row * 10 + (c - '0').to_u64()
+        } else {
+            return .None
+        }
+    }
+    if letters == 0 || digits == 0 || row < 1 { return .None }
+    .Some(Pos { row: row - 1, col: col - 1 })
+}
+
+@derive(Copy, Eq)
+priv struct Area { from: Pos, to: Pos }
+
+/// `A1` or `A1:B3`, corners in order.
+priv fn range_ref(s: str) -> Option<Area> {
+    let ends = s.split(":")
+    if ends.len() < 1 || ends.len() > 2 { return .None }
+    let .Some(a) = cell_ref(ends[0]) else { return .None }
+    let .Some(b) = cell_ref(ends[ends.len() - 1]) else { return .None }
+    .Some(Area {
+        from: Pos { row: std.num.min<u64>(a.row, b.row), col: std.num.min<u64>(a.col, b.col) },
+        to: Pos { row: std.num.max<u64>(a.row, b.row), col: std.num.max<u64>(a.col, b.col) },
+    })
+}
+
+priv fn cell_name(p: Pos) -> str {
+    "${quire.eval.sheet.column_name(p.col)}${p.row + 1}"
+}
+
+// ---------------------------------------------------------------------------
+// The document's data
+// ---------------------------------------------------------------------------
+
+priv fn cell_of(v: std.json.Value) -> quire.eval.DataCell {
+    match v {
+        .Number { .. } => if v.as_f64() is .Some(n) { .Num(n) } else { .Empty },
+        .Str { value } => .Text(value.clone()),
+        .Bool { value } => .Num(if value { 1.0 } else { 0.0 }),
+        _ => .Empty,
+    }
+}
+
+/// The document's `data` for `importData`.
+pub fn data_files(d: quire.doc.Document) -> Vec<quire.eval.DataFile> {
+    let out: Vec<quire.eval.DataFile> = []
+    let .Some(data) = d.json.get_view("data") else { return out }
+    let .Object { keys: files, values: of_file } = data else { return out }
+    for f in 0..files.len() {
+        let .Object { keys: sheets, values: of_sheet } = of_file.get(f) else { continue }
+        for s in 0..sheets.len() {
+            let .Object { keys: ats, values: blocks } = of_sheet.get(s) else { continue }
+            for b in 0..ats.len() {
+                let .Some(area) = range_ref(ats.get(b)) else { continue }
+                if !blocks.get(b).is_array() { continue }
+                let rows: Vec<Vec<quire.eval.DataCell>> = []
+                for i in 0..blocks.get(b).len() {
+                    let cells: Vec<quire.eval.DataCell> = []
+                    if blocks.get(b).at_view(i) is .Some(row) && row.is_array() {
+                        for j in 0..row.len() {
+                            if row.at_view(j) is .Some(c) { cells.push(cell_of(c.to_owned())) }
+                        }
+                    }
+                    rows.push(move cells)
+                }
+                out.push(quire.eval.DataFile { file: files.get(f).clone(), sheet: sheets.get(s).clone(), top_row: area.from.row, top_col: area.from.col, rows: move rows })
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// What the calls want
+// ---------------------------------------------------------------------------
+
+@derive(Eq)
+priv enum Which {
+    First
+    Named(str)
+    /// Not written out as text: every sheet.
+    Any
+}
+
+/// What one `importData` call reads; no area means the whole sheet.
+priv struct Wanted { file: str, sheet: Which, area: Option<Area> }
+
+priv struct Call { name: str, args: Vec<quire.ast.Expr> }
+
+priv fn calls(e: quire.ast.Expr, mut out: Vec<Call>) {
+    match e {
+        .Call { name, args } => {
+            if name == "importData" || name.starts_with("importData.") { out.push(Call { name: name.clone(), args: args.clone() }) }
+            for a in args { calls(a, mut out) }
+        },
+        .Paren(a) => calls(a, mut out),
+        .Unary { x, .. } => calls(x, mut out),
+        .Factorial(a) => calls(a, mut out),
+        .Binary { a, b, .. } => {
+            calls(a, mut out)
+            calls(b, mut out)
+        },
+        .Range { from, to } => {
+            calls(from, mut out)
+            calls(to, mut out)
+        },
+        .Define { lhs, rhs, .. } => {
+            calls(lhs, mut out)
+            calls(rhs, mut out)
+        },
+        .Compare { first, rest } => {
+            calls(first, mut out)
+            for link in rest { calls(link.x, mut out) }
+        },
+        .Index { base, at } => {
+            calls(base, mut out)
+            for i in at { calls(i, mut out) }
+        },
+        .Matrix(rows) => {
+            for r in rows {
+                for c in r { calls(c, mut out) }
+            }
+        },
+        _ => (),
+    }
+}
+
+priv fn strings(v: std.json.Value, depth: u64, mut out: Vec<str>) {
+    if depth > 64 { return }
+    match v {
+        .Str { value } => {
+            if value.contains("importData") { out.push(value.clone()) }
+        },
+        .List { items } => {
+            for i in 0..items.len() { strings(items.get(i), depth + 1, mut out) }
+        },
+        .Object { values, .. } => {
+            for i in 0..values.len() { strings(values.get(i), depth + 1, mut out) }
+        },
+        _ => (),
+    }
+}
+
+priv enum Literal { Absent, Text(str), Other }
+
+priv fn literal(args: Vec<quire.ast.Expr>, i: u64) -> Literal {
+    if i >= args.len() { return .Absent }
+    match args[i] {
+        .Str(s) => .Text(s.clone()),
+        _ => .Other,
+    }
+}
+
+priv fn base_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c == '/' || c == '\\' { from = i + 1 }
+    }
+    path[from..path.len()].clone()
+}
+
+priv fn lower(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        std.text.push_scalar(mut out, if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    out
+}
+
+priv fn same(a: str, b: str) -> bool { lower(a) == lower(b) }
+
+priv fn warn_once(mut warnings: Vec<str>, message: str) {
+    if !warnings.contains(message) { warnings.push(message.clone()) }
+}
+
+priv fn wanted(doc: std.json.Value, mut warnings: Vec<str>) -> Vec<Wanted> {
+    let texts: Vec<str> = []
+    if doc.get_view("regions") is .Some(regions) { strings(regions, 0, mut texts) }
+    let out: Vec<Wanted> = []
+    for text in texts {
+        let .Some(expr) = quire.ast.parse_lenient(text) else { continue }
+        let found: Vec<Call> = []
+        calls(expr, mut found)
+        for call in found {
+            let name: str = call.name.clone()
+            let file: str = ""
+            match literal(call.args, 0) {
+                .Text(s) => file = base_name(s),
+                _ => {
+                    warn_once(mut warnings, "$name in $text: the file name is not written out as text, so no spreadsheet is carried for it")
+                    continue
+                },
+            }
+            let sheet: Which = .First
+            match literal(call.args, 1) {
+                .Absent => (),
+                .Text(s) => sheet = .Named(s.clone()),
+                .Other => {
+                    warn_once(mut warnings, "$name in $text: the sheet name is not written out as text, so every sheet of $file is carried")
+                    sheet = .Any
+                },
+            }
+            let area: Option<Area> = .None
+            match literal(call.args, 2) {
+                .Absent => (),
+                .Text(r) => {
+                    area = range_ref(r)
+                    if area is .None { warn_once(mut warnings, "$name in $text: $r is not a cell range, so the whole sheet is carried") }
+                },
+                .Other => warn_once(mut warnings, "$name in $text: the range is not written out as text, so the whole sheet is carried"),
+            }
+            out.push(Wanted { file: move file, sheet: move sheet, area })
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Reading files
+// ---------------------------------------------------------------------------
+
+/// A number when the text reads as one, the text otherwise.
+priv fn cell_value(text: str) -> quire.eval.DataCell {
+    let t: str = text.trim()
+    try {
+        let v = std.num.parse_f64(t)?
+        if v - v == 0.0 { quire.eval.DataCell.Num(v) } else { quire.eval.DataCell.Text(text.clone()) }
+    } catch { std.Malformed { .. } => quire.eval.DataCell.Text(text.clone()) }
+}
+
+priv fn numeric(x: str) -> bool {
+    let t: str = x.trim()
+    let digit = false
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c >= '0' && c <= '9' { digit = true }
+        else if !(c == '.' || c == ',' || c == '-' || c == '+' || c == 'e' || c == 'E') { return false }
+    }
+    digit
+}
+
+priv fn count_byte(s: str, b: u8) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.byte(i) == b { n += 1 } }
+    n
+}
+
+/// A CSV file (comma, semicolon or tab) as one sheet called `name`: numbers with a decimal
+/// point or comma, text otherwise.
+pub fn parse_csv(bytes: [u8], name: str) -> Sheet {
+    let whole = std.text.from_utf8_lossy(bytes)
+    let text: str = if whole.starts_with("\u{feff}") { whole[3..].clone() } else { whole.clone() }
+    let lines = text.split("\n")
+    let first: str = if lines.is_empty() { "" } else { lines[0].clone() }
+    // the last of equals wins, as `max_by_key` picks it
+    let delim: u8 = ','
+    let most = count_byte(first, ',')
+    if count_byte(first, ';') >= most {
+        delim = ';'
+        most = count_byte(first, ';')
+    }
+    if count_byte(first, '\t') >= most { delim = '\t' }
+    let sheet = Sheet { name: name.clone() }
+    for r in 0..lines.len() {
+        let line: str = lines[r].clone()
+        if line.ends_with("\r") { line = line[0..line.len() - 1].clone() }
+        let b: [u8] = line
+        let cur = std.bytes.Bytes.new()
+        let quoted = false
+        let col: u64 = 0
+        let i: u64 = 0
+        while i <= b.len {
+            let end = i == b.len
+            if !end && b[i] == '"' {
+                if quoted && i + 1 < b.len && b[i + 1] == '"' {
+                    cur.push_byte('"')
+                    i += 1
+                } else {
+                    quoted = !quoted
+                }
+            } else if end || (b[i] == delim && !quoted) {
+                if !cur.is_empty() && col < STRIDE {
+                    let x: str = std.text.from_utf8_lossy(cur.view_of())
+                    // a decimal comma only where commas don't separate the cells
+                    let v = if numeric(x) && delim != ',' { cell_value(x.replace(",", ".")) } else { cell_value(x) }
+                    put(mut sheet, r, col, move v)
+                }
+                cur.clear()
+                col += 1
+            } else {
+                cur.push_byte(b[i])
+            }
+            i += 1
+        }
+    }
+    sheet
+}
+
+/// One tag or text of an XML part, names without their prefix.
+priv enum Node {
+    Open { name: str, attrs: Vec<(str, str)> }
+    Close(str)
+    Text(str)
+}
+
+priv fn scan(bytes: [u8]) -> Vec<Node> fails { SheetError } {
+    let out: Vec<Node> = []
+    let depth: u64 = 0
+    let s = xml.Scanner.new()
+    s.push(bytes)
+    s.finish()
+    try {
+        loop {
+            match s.next()? {
+                .Token { token } => {
+                    let buf = s.buffer()
+                    match token.kind {
+                        .StartTag | .EmptyTag => {
+                            let name: str = std.text.from_utf8_lossy(token.local(buf))
+                            let attrs: Vec<(str, str)> = []
+                            let it = token.attrs(buf)
+                            while it.next(buf) is .Some(a) {
+                                // `r:id` keeps its prefix apart from a plain `id`
+                                let key: str = std.text.from_utf8_lossy(a.local(buf))
+                                if a.prefix(buf).len > 0 { key = "r:$key" }
+                                attrs.push((move key, a.value(buf)))
+                            }
+                            let empty = token.kind is .EmptyTag
+                            out.push(.Open { name: name.clone(), attrs: move attrs })
+                            if empty { out.push(.Close(move name)) } else { depth += 1 }
+                        },
+                        .EndTag => {
+                            out.push(.Close(std.text.from_utf8_lossy(token.local(buf))))
+                            if depth == 0 { fail err("invalid XML") }
+                            depth -= 1
+                        },
+                        .Text => out.push(.Text(xml.decode(token.content(buf)))),
+                        .Cdata => out.push(.Text(std.text.from_utf8_lossy(token.content(buf)))),
+                        .Comment | .Pi | .Declaration => (),
+                    }
+                },
+                .NeedMore | .Eof => break,
+            }
+        }
+    } catch {
+        xml.Error.Malformed { .. } => fail err("invalid XML"),
+        xml.Error.Truncated { .. } => fail err("invalid XML"),
+        xml.Error.TooLarge { .. } => fail err(TOO_LARGE),
+        xml.Error.TooManyAttributes { .. } => fail err(TOO_LARGE),
+        xml.Error.WrongState { .. } => fail err("invalid XML"),
+        _ => ?,
+    }
+    if depth != 0 { fail err("invalid XML") }
+    out
+}
+
+priv fn attr(attrs: Vec<(str, str)>, key: str) -> Option<str> {
+    for a in attrs { if a.0 == key { return .Some(a.1.clone()) } }
+    .None
+}
+
+priv fn options() -> zip.Options {
+    zip.Options {
+        max_entries: MAX_PARTS,
+        max_archive_bytes: MAX_BOOK_BYTES,
+        max_entry_bytes: MAX_PART_BYTES,
+        max_inflated_bytes: 17_179_869_184,
+        max_inflate_bytes: MAX_PART_BYTES,
+    }
+}
+
+priv fn zip_failure(e: zip.Error) -> SheetError {
+    match e {
+        .TooManyEntries { .. } | .ArchiveTooLarge { .. } | .EntryTooLarge { .. } | .AggregateTooLarge { .. } | .InflatedTooLarge { .. } => err(TOO_LARGE),
+        _ => err("not an .xlsx workbook"),
+    }
+}
+
+/// Takes `n` bytes of what a workbook may still hold.
+priv fn take(mut room: u64, n: u64) fails { SheetError } {
+    if n > room { fail err(TOO_LARGE) }
+    room -= n
+}
+
+/// The nodes of part `name`, or `.None` when the workbook has no such part.
+priv fn part(a: zip.Archive, name: str, mut room: u64) -> Option<Vec<Node>> fails { SheetError } {
+    let .Some(i) = a.find(name) else { return .None }
+    let bytes = try { a.bytes_at(i, options())? } catch {
+        e => fail zip_failure(e),
+    }
+    if bytes.len() > MAX_PART_BYTES { fail err(TOO_LARGE) }
+    take(mut room, bytes.len())?
+    .Some(scan(bytes)?)
+}
+
+priv fn shared_strings(nodes: Vec<Node>) -> Vec<str> {
+    let out: Vec<str> = []
+    let in_si = false
+    let in_t = false
+    let cur: str = ""
+    for n in nodes {
+        match n {
+            .Open { name, .. } => {
+                if name == "si" {
+                    in_si = true
+                    cur = ""
+                }
+                if name == "t" { in_t = true }
+            },
+            .Close(name) => {
+                if name == "t" { in_t = false }
+                if name == "si" {
+                    in_si = false
+                    out.push(cur.clone())
+                }
+            },
+            .Text(t) => {
+                if in_si && in_t { cur.push(t) }
+            },
+        }
+    }
+    out
+}
+
+/// A sheet part's cells.
+priv fn grid(nodes: Vec<Node>, name: str, shared: Vec<str>, mut room: u64) -> Sheet fails { SheetError } {
+    let out = Sheet { name: name.clone() }
+    let in_cell = false
+    let in_v = false
+    let in_t = false
+    let has_v = false
+    let at: str = ""
+    let kind: str = ""
+    let v: str = ""
+    let inline: str = ""
+    for n in nodes {
+        match n {
+            .Open { name: tag, attrs } => {
+                if tag == "c" {
+                    in_cell = true
+                    has_v = false
+                    at = attr(attrs, "r") ?? ""
+                    kind = attr(attrs, "t") ?? ""
+                    v = ""
+                    inline = ""
+                }
+                if tag == "v" && in_cell { in_v = true }
+                if tag == "t" { in_t = true }
+            },
+            .Text(t) => {
+                if in_v {
+                    v.push(t)
+                    has_v = true
+                }
+                if in_cell && in_t { inline.push(t) }
+            },
+            .Close(tag) => {
+                if tag == "v" { in_v = false }
+                if tag == "t" { in_t = false }
+                if tag != "c" || !in_cell { continue }
+                in_cell = false
+                let .Some(area) = range_ref(at) else { continue }
+                let value: quire.eval.DataCell = .Empty
+                if kind == "s" && has_v {
+                    try {
+                        let i = std.num.parse_u64(v)?
+                        if i < shared.len() { value = .Text(shared[i].clone()) }
+                    } catch { _ => () }
+                } else if kind == "inlineStr" {
+                    value = .Text(inline.clone())
+                } else if kind == "str" || kind == "e" {
+                    if has_v { value = .Text(v.clone()) }
+                } else if kind == "b" && has_v {
+                    try { value = .Num(std.num.parse_i64(v)?.to_f64()) } catch { _ => () }
+                } else if has_v {
+                    value = cell_value(v)
+                }
+                let len: u64 = 0
+                match value {
+                    .Empty => continue,
+                    .Text(s) => {
+                        if s.is_empty() { continue }
+                        len = s.len()
+                    },
+                    .Num(_) => (),
+                }
+                take(mut room, CELL_BYTES + len)?
+                if area.from.col < STRIDE { put(mut out, area.from.row, area.from.col, move value) }
+            },
+        }
+    }
+    out
+}
+
+/// An `.xlsx` workbook's sheets, in its order: the values Excel last calculated.
+pub fn parse_xlsx(bytes: [u8]) -> Vec<Sheet> fails { SheetError } {
+    let a = try { zip.Archive.from_bytes_with(bytes, options())? } catch {
+        e => fail zip_failure(e),
+    }
+    if a.entries().len > MAX_PARTS { fail err(TOO_LARGE) }
+    let room: u64 = MAX_BOOK_BYTES
+    let shared: Vec<str> = []
+    if part(a, "xl/sharedStrings.xml", mut room)? is .Some(nodes) { shared = shared_strings(nodes) }
+    let .Some(rel_nodes) = part(a, "xl/_rels/workbook.xml.rels", mut room)? else { fail err("no workbook relationships") }
+    let rels: Map<str, str> = Map.new()
+    for n in rel_nodes {
+        if n is .Open { attrs, .. } {
+            let .Some(target) = attr(attrs, "Target") else { continue }
+            let .Some(id) = attr(attrs, "Id") else { continue }
+            let full = if target.starts_with("/") { target[1..].clone() } else { "xl/$target" }
+            rels.insert(move id, move full)
+        }
+    }
+    let .Some(book) = part(a, "xl/workbook.xml", mut room)? else { fail err("no workbook") }
+    let sheets: Vec<Sheet> = []
+    for n in book {
+        if n is .Open { name: tag, attrs } {
+            if tag != "sheet" { continue }
+            let name: str = attr(attrs, "name") ?? "Sheet"
+            let .Some(id) = attr(attrs, "r:id") else { fail err("sheet $name has no part") }
+            let .Some(target) = rels.lookup(id) else { fail err("sheet $name has no part") }
+            let .Some(nodes) = part(a, target, mut room)? else { fail err("sheet $name is missing") }
+            sheets.push(grid(nodes, name, shared, mut room)?)
+        }
+    }
+    sheets
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind == std.sys.FileKind.File } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { SheetError } {
+    try {
+        std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(path, MAX_PART_BYTES)?)
+    } catch {
+        e => fail err("${e}"),
+    }
+}
+
+/// The file named `name` in `dir`, whatever its case.
+priv fn find_file(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let exact = "$dir/$name"
+    if is_file(exact) { return .Some(exact) }
+    try {
+        for e in std.sys.Fs.list(dir)? {
+            let path = "$dir/${e.name}"
+            if same(e.name, name) && is_file(path) { return .Some(path) }
+        }
+    } catch { std.sys.IoError { .. } => () }
+    .None
+}
+
+priv fn extension(path: str) -> str {
+    let name = base_name(path)
+    let parts = name.split(".")
+    if parts.len() < 2 { return "" }
+    lower(parts[parts.len() - 1])
+}
+
+priv fn stem(path: str) -> str {
+    let name = base_name(path)
+    let e = extension(path)
+    if e.is_empty() { name } else { name[0..name.len() - e.len() - 1].clone() }
+}
+
+/// The sheets of a `.csv`, `.txt`, `.xlsx` or `.xlsm` file.
+pub fn read_book(path: str) -> Vec<Sheet> needs { std.sys.Fs } fails { SheetError } {
+    let ext = extension(path)
+    if ext == "csv" || ext == "txt" {
+        let bytes = read_bytes(path)?
+        let one: Vec<Sheet> = []
+        one.push(parse_csv(bytes, stem(path)))
+        return one
+    }
+    if ext == "xlsx" || ext == "xlsm" {
+        let bytes = read_bytes(path)?
+        return parse_xlsx(bytes)?
+    }
+    fail err("$ext files are not read; save it as .xlsx or .csv")
+}
+
+// ---------------------------------------------------------------------------
+// Attaching
+// ---------------------------------------------------------------------------
+
+priv fn object(keys_in: Vec<str>, values_in: Vec<std.json.Value>) -> std.json.Value {
+    let keys: buf<str> = std.buf.new<str>()
+    let values: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for k in keys_in { keys.push(k.clone()) }
+    for v in values_in { values.push(v.clone()) }
+    .Object { keys: move keys, values: move values }
+}
+
+/// The rows of `sheet` in `area`, each cell or `null`.
+priv fn cut(sheet: Sheet, area: Area) -> std.json.Value {
+    let rows: Vec<std.json.Value> = []
+    for r in area.from.row..=area.to.row {
+        let row: Vec<std.json.Value> = []
+        for c in area.from.col..=area.to.col {
+            match sheet.cell(r, c) {
+                .Empty => row.push(std.json.Value.Null),
+                .Num(n) => row.push(quire.doc.jsonx.number(n)),
+                .Text(s) => row.push(quire.doc.jsonx.string(s)),
+            }
+        }
+        rows.push(quire.doc.jsonx.list(move row))
+    }
+    quire.doc.jsonx.list(move rows)
+}
+
+priv fn inside(a: Area, outer: Area) -> bool {
+    outer.from.row <= a.from.row && outer.from.col <= a.from.col && outer.to.row >= a.to.row && outer.to.col >= a.to.col
+}
+
+/// The areas of `sheet` to carry: ranges inside another are carried by it.
+priv fn areas(mine: Vec<Option<Area>>, sheet: Sheet) -> Vec<Area> {
+    let all: Vec<Area> = []
+    let whole = false
+    for m in mine {
+        if m is .Some(a) { all.push(a) } else { whole = true }
+    }
+    if whole {
+        all = [Area { from: Pos { row: 0, col: 0 }, to: Pos { row: sheet.last_row, col: sheet.last_col } }]
+    }
+    let kept: Vec<Area> = []
+    for a in all {
+        if all.any({ o => o != a && inside(a, o) }) || kept.contains(a) { continue }
+        kept.push(a)
+    }
+    kept.sort_by { a, b =>
+        if a.from.row != b.from.row { a.from.row.cmp(b.from.row) }
+        else if a.from.col != b.from.col { a.from.col.cmp(b.from.col) }
+        else if a.to.row != b.to.row { a.to.row.cmp(b.to.row) }
+        else { a.to.col.cmp(b.to.col) }
+    }
+    kept
+}
+
+/// A document with the spreadsheets it reads, and what could not be carried.
+pub struct Attached { document: std.json.Value, warnings: Vec<str> = [] }
+
+/// Reads the spreadsheets `document`'s `importData` calls name from `dir` (the worksheet's
+/// folder) into its `data`; what it can't find, read or carry becomes a warning.
+pub fn attach(document: std.json.Value, dir: str) -> Attached needs { std.sys.Fs } {
+    let warnings: Vec<str> = []
+    let all = wanted(document, mut warnings)
+    let files: Vec<str> = []
+    for w in all {
+        if !files.any({ f => same(f, w.file) }) { files.push(w.file.clone()) }
+    }
+    let budget = MAX_CELLS
+    let data_keys: Vec<str> = []
+    let data_values: Vec<std.json.Value> = []
+    for file in files {
+        let .Some(path) = find_file(dir, file) else {
+            warn_once(mut warnings, "importData: $file is not next to the worksheet, so its tables are empty")
+            continue
+        }
+        let book: Vec<Sheet> = []
+        let failed: Option<str> = .None
+        try { book = read_book(path)? } catch {
+            e => failed = .Some(e.message.clone()),
+        }
+        if failed is .Some(why) {
+            warn_once(mut warnings, "importData: cannot read $file: $why")
+            continue
+        }
+        // a CSV file is one sheet, whatever name the calls give it
+        let ext = extension(path)
+        if (ext == "csv" || ext == "txt") && !book.is_empty() {
+            for w in all {
+                if same(w.file, file) && w.sheet is .Named(n) {
+                    book[0].name = n.clone()
+                    break
+                }
+            }
+        }
+        let sheet_keys: Vec<str> = []
+        let sheet_values: Vec<std.json.Value> = []
+        for index in 0..book.len() {
+            let sheet_name: str = book[index].name.clone()
+            let mine: Vec<Option<Area>> = []
+            for w in all {
+                if !same(w.file, file) { continue }
+                let hit = match w.sheet {
+                    .First => index == 0,
+                    .Named(n) => same(n, sheet_name),
+                    .Any => true,
+                }
+                if hit { mine.push(w.area) }
+            }
+            if mine.is_empty() { continue }
+            let block_keys: Vec<str> = []
+            let block_values: Vec<std.json.Value> = []
+            for area in areas(mine, book[index]) {
+                let to = area.to
+                // a range may name any cell at all
+                let width = to.col - area.from.col + 1
+                let rows = to.row - area.from.row + 1
+                if rows * width > budget {
+                    let keep = budget / width
+                    if keep == 0 {
+                        warn_once(mut warnings, "importData: $file is larger than a document carries; sheet $sheet_name is left out")
+                        continue
+                    }
+                    to.row = area.from.row + keep - 1
+                    warn_once(mut warnings, "importData: $file is larger than a document carries; only rows ${area.from.row + 1} to ${to.row + 1} of sheet $sheet_name are kept")
+                }
+                budget -= (to.row - area.from.row + 1) * width
+                block_keys.push(cell_name(area.from))
+                block_values.push(cut(book[index], Area { from: area.from, to }))
+            }
+            if !block_keys.is_empty() {
+                sheet_keys.push(sheet_name.clone())
+                sheet_values.push(object(block_keys, block_values))
+            }
+        }
+        for w in all {
+            if same(w.file, file) && w.sheet is .Named(n) {
+                if !book.any({ s => same(s.name, n) }) { warn_once(mut warnings, "importData: $file has no sheet $n") }
+            }
+        }
+        if !sheet_keys.is_empty() {
+            data_keys.push(file.clone())
+            data_values.push(object(sheet_keys, sheet_values))
+        }
+    }
+    let out = document.clone()
+    if !data_keys.is_empty() && out.is_object() {
+        out = quire.doc.jsonx.with(out, "data", object(data_keys, data_values))
+    }
+    Attached { document: move out, warnings: move warnings }
+}

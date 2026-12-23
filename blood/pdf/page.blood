@@ -1,0 +1,272 @@
+/// Page geometry, pagination and the header and footer bands (port of `pages.ts` and the page part
+/// of `store.ts`). Everything is in CSS pixels.
+namespace quire.pdf
+
+pub struct Geom {
+    paper_w: f64
+    paper_h: f64
+    top: f64
+    right: f64
+    bottom: f64
+    left: f64
+    content_w: f64
+    content_h: f64
+}
+
+pub fn geometry(page: std.json.Value) -> Geom {
+    let mm: f64 = 96.0 / 25.4
+    let w = 210.0 * mm
+    let h = 297.0 * mm
+    let paper = member(page, "paper")
+    let name = paper.as_str() ?? ""
+    if name == "A3" {
+        w = 297.0 * mm
+        h = 420.0 * mm
+    } else if name == "A5" {
+        w = 148.0 * mm
+        h = 210.0 * mm
+    } else if name == "Letter" {
+        w = 215.9 * mm
+        h = 279.4 * mm
+    } else if name == "Legal" {
+        w = 215.9 * mm
+        h = 355.6 * mm
+    } else if paper.is_array() && paper.len() == 2 {
+        let both = items(paper)
+        w = std.f64.clamp(length(both[0], w), 100.0, 10000.0)
+        h = std.f64.clamp(length(both[1], h), 100.0, 10000.0)
+    }
+    if text_of(page, "orientation") == "landscape" {
+        let t = w
+        w = h
+        h = t
+    }
+    let m = member(page, "margins")
+    let d = 20.0 * mm
+    let top = length(member(m, "top"), d)
+    let right = length(member(m, "right"), d)
+    let bottom = length(member(m, "bottom"), d)
+    let left = length(member(m, "left"), d)
+    Geom { paper_w: w, paper_h: h, top, right, bottom, left, content_w: std.f64.max(100.0, w - left - right), content_h: std.f64.max(100.0, h - top - bottom) }
+}
+
+/// A region to place: its document position and what was drawn.
+pub struct Item {
+    x: f64
+    y: f64
+    block: Block
+    id: str = ""
+    heading: bool = false
+    page_break: bool = false
+    keep: bool = false
+    /// Where it went: page and top (in content coordinates of that page), per part.
+    parts: Vec<Part> = []
+}
+
+/// The slice `from..to` of a block shown on `page` with its top at `top`.
+@derive(Copy)
+pub struct Part { page: u64, top: f64, from: f64, to: f64 }
+
+/// Give every item (in reading order) its page. Returns the number of pages.
+pub fn paginate(mut list: Vec<Item>, height: f64) -> u64 {
+    let push = 0.0
+    let break_to: u64 = 0
+    let pages: u64 = 1
+    let span_lo = 0.0
+    let span_hi = -1.0
+    let span_from: Vec<f64> = []
+    let span_push: Vec<f64> = []
+    for i in 0..list.len() {
+        let base = list[i].y
+        let h = list[i].block.h
+        if base >= span_lo && base < span_hi {
+            // beside a split region: with the part it is beside
+            let at: u64 = 0
+            while at + 1 < span_from.len() && span_from[at + 1] <= base - span_lo { at += 1 }
+            let y = base + span_push[at]
+            let k = std.f64.floor(y / height).to_u64()
+            let top = y - k.to_f64() * height
+            if top > 0.0 && top + h > height && h <= height {
+                k += 1
+                top = 0.0
+            }
+            list[i].parts.push(Part { page: k, top, from: 0.0, to: h })
+            pages = std.num.max<u64>(pages, k + 1)
+            continue
+        }
+        let y = base + push
+        let k = std.f64.floor(y / height).to_u64()
+        if k < break_to {
+            push += break_to.to_f64() * height - y
+            y = break_to.to_f64() * height
+            k = break_to
+        }
+        let top = y - k.to_f64() * height
+        let brk = list[i].page_break
+        let first_cut = if list[i].block.cuts.is_empty() { h } else { list[i].block.cuts[0] }
+        let splits = !brk && !list[i].keep && !list[i].block.cuts.is_empty() && h > height * 0.5
+        if top > 0.0 && top + h > height && !brk && ((splits && first_cut > height - top) || (!splits && h <= height)) {
+            push += (k + 1).to_f64() * height - y
+            y = (k + 1).to_f64() * height
+            k += 1
+        }
+        // a heading goes to the next page with what follows it
+        if !brk && i > 0 && k > 0 && list[i - 1].heading && list[i - 1].parts.len() == 1 && list[i - 1].parts[0].page + 1 == k {
+            let gap = base - list[i - 1].y
+            let need = if splits { first_cut } else { h }
+            if gap >= 0.0 && gap + need <= height && list[i - 1].parts[0].top > 0.0 {
+                push = k.to_f64() * height - list[i - 1].y
+                list[i - 1].parts[0] = Part { page: k, top: 0.0, from: 0.0, to: list[i - 1].block.h }
+                y = base + push
+            }
+        }
+        top = y - k.to_f64() * height
+        pages = std.num.max<u64>(pages, k + 1)
+        if brk {
+            break_to = k + 1
+            push = std.f64.max(push, break_to.to_f64() * height - (base + h))
+        }
+        if (splits || h > height) && top + h > height {
+            let cuts = list[i].block.cuts.clone()
+            let head = list[i].block.head
+            let from = 0.0
+            let j = k
+            let room = height - top
+            let at = top
+            span_lo = base
+            span_hi = base + h
+            span_from.clear()
+            span_push.clear()
+            span_from.push(0.0)
+            span_push.push(push)
+            while from + room < h && list[i].parts.len() < 1000 {
+                let to = -1.0
+                for c in cuts {
+                    if c > from && c - from <= room { to = c }
+                }
+                if to < 0.0 { to = from + room }
+                list[i].parts.push(Part { page: j, top: at, from, to })
+                from = to
+                j += 1
+                at = 0.0
+                room = height - head
+                push = j.to_f64() * height + head - (base + from)
+                span_from.push(from)
+                span_push.push(push)
+            }
+            list[i].parts.push(Part { page: j, top: at, from, to: h })
+            pages = std.num.max<u64>(pages, j + 1)
+        } else {
+            list[i].parts.push(Part { page: k, top, from: 0.0, to: h })
+        }
+    }
+    std.num.min<u64>(pages, 2000)
+}
+
+/// The operations of one part of an item, on its page.
+pub fn place(it: Item, p: Part, g: Geom, mut ops: Vec<Op>) {
+    let w = it.block.w
+    let x = it.x
+    if x + w > g.content_w + g.right || x > g.content_w - 60.0 { x = std.f64.max(0.0, std.f64.min(x, g.content_w - w)) }
+    let dx = g.left + x
+    let dy = g.top + p.top
+    if it.parts.len() == 1 {
+        put(mut ops, it.block.ops, dx, dy)
+        return
+    }
+    let repeat = p.from > 0.0 && it.block.head > 0.0
+    if repeat {
+        for i in 0..it.block.head_ops { ops.push(moved(it.block.ops[i], dx, dy)) }
+    }
+    let shift = if repeat { it.block.head - p.from } else { -p.from }
+    for o in it.block.ops {
+        let at = anchor(o)
+        if at >= p.from && at < p.to { ops.push(moved(o, dx, dy + shift)) }
+    }
+}
+
+pub struct Fields {
+    file: str
+    title: str
+    author: str
+    company: str
+    date: str
+}
+
+priv fn fill(t: str, f: Fields, page: str, pages: u64, section: str) -> str {
+    t.replace("{page}", page).replace("{pages}", "$pages").replace("{date}", f.date).replace("{time}", "").replace("{file}", f.file).replace("{title}", f.title).replace("{author}", f.author).replace("{company}", f.company).replace("{section}", section)
+}
+
+priv fn roman(n: u64, upper: bool) -> str {
+    let values: [u64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1]
+    let names: [str; 13] = ["m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"]
+    let big: [str; 13] = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"]
+    let left = std.num.min<u64>(n, 3999)
+    let out: str = ""
+    for i in 0u64..13u64 {
+        while left >= values[i] {
+            out.push(if upper { big[i] } else { names[i] })
+            left -= values[i]
+        }
+    }
+    out
+}
+
+/// The header (`top`) or footer of page `k` (0-based).
+pub fn band(s: Sheet, page: std.json.Value, g: Geom, top: bool, k: u64, pages: u64, f: Fields, section: str, pictures: Map<str, u64>, shapes: Vec<Picture>, mut ops: Vec<Op>) {
+    let name: str = if top { "header" } else { "footer" }
+    let hf = member(page, name)
+    if hf.is_null() { return }
+    if k == 0 && !flag_of(member(page, "firstPage"), name, true) { return }
+    let numbering = member(page, "pageNumber")
+    let start = (number_of(numbering, "start") ?? 1.0).to_u64()
+    let number = start + k
+    let content = hf.clone()
+    if number % 2 == 0 && !member(hf, "even").is_null() { content = member(hf, "even") }
+    let size = (number_of(hf, "size") ?? 8.0) * 4.0 / 3.0
+    let color = color_of(text_of(hf, "color"), 0x6E737C)
+    let room = if top { g.top } else { g.bottom }
+    let row_h = size * 1.25
+    let image = member(content, "image")
+    let image_h = 0.0
+    if !image.is_null() {
+        image_h = std.f64.clamp(length(member(image, "height"), room / 2.0), 4.0, std.f64.max(row_h, room - 8.0))
+        row_h = std.f64.max(row_h, image_h)
+    }
+    let offset = (room - row_h) / 2.0
+    if !member(hf, "distance").is_null() { offset = std.f64.max(0.0, std.f64.min(length(member(hf, "distance"), offset), room - row_h)) }
+    let y = if top { offset } else { g.paper_h - offset - row_h }
+    let base = y + row_h / 2.0 + size * 0.35
+    let style = text_of(numbering, "style")
+    let shown: str = if style == "roman" { roman(number, false) } else if style == "ROMAN" { roman(number, true) } else { "$number" }
+    let style_base = Style { size, color, family: s.family, bold: flag_of(hf, "bold", false) }
+    for slot in ["left", "center", "right"] {
+        let text = localized(member(content, slot), s.lang)
+        let has_image = !image.is_null() && (text_of(image, "slot") == slot || (slot == "left" && text_of(image, "slot").is_empty()))
+        let filled = fill(text, f, shown, pages, section)
+        let tw = if filled.is_empty() { 0.0 } else { measure(s.text.fonts, face(style_base), size, filled) }
+        let iw = 0.0
+        let id: u64 = 0
+        if has_image {
+            let src = text_of(image, "src")
+            if pictures.lookup(src) is .Some(n) {
+                id = n
+                iw = image_h * shapes[n].width.to_f64() / std.f64.max(shapes[n].height.to_f64(), 1.0)
+            }
+        }
+        let gap = if iw > 0.0 && tw > 0.0 { 6.0 } else { 0.0 }
+        let total = iw + gap + tw
+        if total == 0.0 { continue }
+        let x = g.left
+        if slot == "center" { x = g.left + (g.content_w - total) / 2.0 }
+        if slot == "right" { x = g.left + g.content_w - total }
+        if iw > 0.0 { ops.push(Op.Image { image: id, x, y: y + (row_h - image_h) / 2.0, w: iw, h: image_h }) }
+        if tw > 0.0 { shape(s.text.fonts, face(style_base), size, x + iw + gap, base, filled, color, mut ops) }
+    }
+    if !member(hf, "rule").is_null() {
+        let rule = member(hf, "rule")
+        let width = std.f64.max(0.5, length(member(rule, "width"), 2.0 / 3.0))
+        let ry = if top { y + row_h + 3.0 } else { y - 3.0 - width }
+        ops.push(Op.Rect { x: g.left, y: ry, w: g.content_w, h: width, color: color_of(text_of(rule, "color"), color) })
+    }
+}

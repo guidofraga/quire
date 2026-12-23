@@ -12,15 +12,16 @@ priv struct Sampled {
     zs: Vec<quire.eval.Quantity> = []
     connect: bool = true
     cols: u64 = 0
+    marks: Vec<Option<Marker>> = []
 }
 
 priv enum Raw {
-    Line(Sampled)
-    Failed(str)
+    Line { s: Sampled, style: SeriesStyle }
+    Failed { why: str, style: SeriesStyle }
 }
 
 /// A plot worked out, with the units its expressions use and the constants.
-pub struct PlotResult { plot: PlotOutcome, units: Vec<str>, constants: Vec<str> }
+pub struct PlotResult { plot: PlotOutcome, units: Vec<str>, constants: Vec<str>, steps: u64 }
 
 priv fn err(message: str) -> quire.eval.EvalError { quire.eval.fail_with(message) }
 
@@ -64,8 +65,19 @@ priv fn evaluated(env: quire.eval.Env, mut it: quire.eval.Interp, e: quire.ast.E
 priv fn at_point(env: quire.eval.Env, mut it: quire.eval.Interp, names: Vec<str>, vals: Vec<quire.eval.Quantity>, e: quire.ast.Expr, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
     let binds: Vec<quire.eval.Binding> = []
     for q in vals { binds.push(.Val(.Num(q))) }
+    let all = names.clone()
     let depth = it.frames.len()
-    it.frames.push(quire.eval.Frame { names: names.clone(), vals: binds })
+    if depth > 0 {
+        for k in 0..it.frames[depth - 1].names.len() {
+            let name = it.frames[depth - 1].names[k].clone()
+            if names.contains(name) { continue }
+            if it.frames[depth - 1].vals[k] is .Val(v) {
+                all.push(name.clone())
+                binds.push(.Val(v.clone()))
+            }
+        }
+    }
+    it.frames.push(quire.eval.Frame { names: all, vals: binds })
     let out: Result<quire.eval.Quantity, str> = try {
         Result<quire.eval.Quantity, str>.Ok(evaluated(env, mut it, e, what)?)
     } catch {
@@ -171,6 +183,56 @@ priv fn vector(v: quire.eval.Value, what: str) -> Vec<quire.eval.Quantity> fails
     list
 }
 
+/// SMath's style on row `r`: marker (column 3), size (column 4) and colour (column 5). `.None`
+/// is a vertex of the line through the others.
+priv fn marker(m: quire.eval.Matrix, r: u64) -> Option<Marker> {
+    let base = r * m.cols
+    let .Str(cell) = m.data[base + 2] else { return .None }
+    let word = cell.trim().clone()
+    if word == "" || word == "-" { return .None }
+    // anything that is not a marker is a label: SMath's beam writes its reaction names this way
+    let plain = word == "." || word == "o" || word == "+" || word == "x" || word == "*"
+    let size: f64 = 10.0
+    if m.cols > 3 && m.data[base + 3] is .Num(q) && std.f64.is_finite(q.v) { size = q.v }
+    let color: Option<str> = .None
+    if m.cols > 4 && m.data[base + 4] is .Str(name) { color = colour_of(name) }
+    .Some(Marker {
+        shape: if plain { word.clone() } else { "text" }
+        size
+        color
+        text: if plain { Option<str>.None } else { Option<str>.Some(word.clone()) }
+    })
+}
+
+/// SMath's colour names as CSS colours. Case and spaces do not matter; a name not listed here
+/// gives `.None`, so the point takes the series' colour.
+pub fn colour_of(name: str) -> Option<str> {
+    let key = std.text.lower(name.replace(" ", "").replace("\t", ""))
+    let css: str = match key {
+        "red" => "#ff0000",
+        "blue" => "#0000ff",
+        "lightblue" => "#add8e6",
+        "darkblue" => "#00008b",
+        "green" => "#008000",
+        "lightgreen" => "#90ee90",
+        "darkgreen" => "#006400",
+        "yellow" => "#ffff00",
+        "orange" => "#ffa500",
+        "magenta" | "fuchsia" => "#ff00ff",
+        "cyan" | "aqua" => "#00ffff",
+        "purple" => "#800080",
+        "pink" => "#ffc0cb",
+        "brown" => "#a52a2a",
+        "darkred" => "#8b0000",
+        "black" => "#000000",
+        "white" => "#ffffff",
+        "gray" | "grey" => "#808080",
+        "lightgray" | "lightgrey" => "#d3d3d3",
+        _ => "",
+    }
+    if css.is_empty() { .None } else { .Some(css) }
+}
+
 /// A matrix drawn as a line through its rows: x, then y. A row whose x or y is not a number is
 /// a gap. A third column of text is SMath's marker style: the points are then not joined unless
 /// some row has no marker.
@@ -183,6 +245,7 @@ priv fn points_of(m: quire.eval.Matrix) -> Sampled fails { quire.eval.EvalError 
     let xs: Vec<quire.eval.Quantity> = []
     let ys: Vec<quire.eval.Quantity> = []
     let vertex = false
+    let marks: Vec<Option<Marker>> = []
     for r in 0..m.rows {
         let x = quire.eval.Quantity { v: std.f64.NAN }
         let y = quire.eval.Quantity { v: std.f64.NAN }
@@ -191,19 +254,16 @@ priv fn points_of(m: quire.eval.Matrix) -> Sampled fails { quire.eval.EvalError 
         xs.push(x)
         ys.push(y)
         if styled {
-            let cell = m.data[r * m.cols + 2]
-            if cell is .Str(word) {
-                let w = word.trim()
-                if w == "" || w == "-" { vertex = true }
-            } else {
-                vertex = true
-            }
+            let mark = marker(m, r)
+            if mark.is_none() { vertex = true }
+            marks.push(mark.clone())
         }
     }
     Sampled {
         xs: same_units(xs, "the x values mix different units")?
         ys: same_units(ys, "the y values mix different units")?
         connect: !styled || vertex
+        marks
     }
 }
 
@@ -280,13 +340,15 @@ priv fn axis_unit(set: Option<str>, dim: Option<quire.units.Dim>, settings: quir
 }
 
 /// The dimension of an axis (0 x, 1 y, 2 z): that of the first point any series computed.
-priv fn axis_dim(raws: Vec<Raw>, axis: u64) -> Option<quire.units.Dim> {
-    for raw in raws {
-        if raw is .Line(s) {
-            let n = if axis == 0 { s.xs.len() } else if axis == 1 { s.ys.len() } else { s.zs.len() }
-            for i in 0..n {
-                let q = if axis == 0 { s.xs[i] } else if axis == 1 { s.ys[i] } else { s.zs[i] }
-                if !std.f64.is_nan(q.v) { return .Some(q.dim) }
+priv fn axis_dim(frames: Vec<Vec<Raw>>, axis: u64) -> Option<quire.units.Dim> {
+    for raws in frames {
+        for raw in raws {
+            if raw is .Line { s, .. } {
+                let n = if axis == 0 { s.xs.len() } else if axis == 1 { s.ys.len() } else { s.zs.len() }
+                for i in 0..n {
+                    let q = if axis == 0 { s.xs[i] } else if axis == 1 { s.ys[i] } else { s.zs[i] }
+                    if !std.f64.is_nan(q.v) { return .Some(q.dim) }
+                }
             }
         }
     }
@@ -295,8 +357,8 @@ priv fn axis_dim(raws: Vec<Raw>, axis: u64) -> Option<quire.units.Dim> {
 
 priv fn convert(raw: Raw, xu: str, yu: str, zu: str, three: bool, units: quire.units.Registry) -> SeriesOutcome {
     match raw {
-        .Failed(e) => SeriesOutcome { error: .Some(e.clone()) },
-        .Line(s) => {
+        .Failed { why, style } => SeriesOutcome { error: .Some(why.clone()), style: style.clone() },
+        .Line { s, style } => {
             let axis = "x axis: "
             try {
                 let xs = in_unit(s.xs, xu, units)?
@@ -307,36 +369,102 @@ priv fn convert(raw: Raw, xu: str, yu: str, zu: str, three: bool, units: quire.u
                     axis = "z axis: "
                     zs = in_unit(s.zs, zu, units)?
                 }
-                SeriesOutcome { xs, ys, zs, cols: s.cols, connect: s.connect }
+                SeriesOutcome { xs, ys, zs, cols: s.cols, connect: s.connect, marks: s.marks.clone(), style: style.clone() }
             } catch {
-                quire.eval.EvalError { message } => SeriesOutcome { error: .Some("$axis$message") }
+                quire.eval.EvalError { message } => SeriesOutcome { error: .Some("$axis$message"), style: style.clone() }
             }
         }
     }
 }
 
-pub fn sample_full(env: quire.eval.Env, p: PlotInput, settings: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>) -> PlotResult {
-    let it = quire.eval.Interp.new(env)
-    let raws: Vec<Raw> = []
-    for s in p.series {
-        try {
-            if p.three {
-                raws.push(.Line(sample_solid(env, mut it, s)?))
-            } else {
-                for line in sample_series(env, mut it, s)? { raws.push(.Line(line.clone())) }
+priv fn sample_one(env: quire.eval.Env, mut it: quire.eval.Interp, p: PlotInput, s: SeriesInput, mut raws: Vec<Raw>) {
+    try {
+        if p.three {
+            raws.push(.Line { s: sample_solid(env, mut it, s)?, style: s.style.clone() })
+        } else {
+            for line in sample_series(env, mut it, s)? { raws.push(.Line { s: line.clone(), style: s.style.clone() }) }
+        }
+    } catch {
+        quire.eval.EvalError { message } => raws.push(.Failed { why: message.clone(), style: s.style.clone() })
+    }
+}
+
+/// The frames of a plot: one, or one per element of the animation's list.
+priv fn sample_frames(env: quire.eval.Env, mut it: quire.eval.Interp, p: PlotInput) -> Vec<Vec<Raw>> {
+    if p.animate is .Some(a) && !p.three {
+        return try { animation(env, mut it, p, a)? } catch {
+            quire.eval.EvalError { message } => {
+                let one: Vec<Raw> = [.Failed { why: message.clone(), style: SeriesStyle {} }]
+                let failed: Vec<Vec<Raw>> = [move one]
+                failed
             }
-        } catch {
-            quire.eval.EvalError { message } => raws.push(.Failed(message.clone()))
         }
     }
+    let raws: Vec<Raw> = []
+    for s in p.series { sample_one(env, mut it, p, s, mut raws) }
+    let frames: Vec<Vec<Raw>> = [move raws]
+    frames
+}
+
+/// The plot within `limit` steps.
+priv fn sample_limited(env: quire.eval.Env, p: PlotInput, settings: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>, limit: u64) -> PlotResult {
+    let it = quire.eval.Interp.new(env)
+    it.limit = limit
+    let raws = sample_frames(env, mut it, p)
+    // every frame shares the axes, so the view does not jump from one frame to the next
     let x_unit = axis_unit(p.x_unit, axis_dim(raws, 0), settings, vocab)
     let y_unit = axis_unit(p.y_unit, axis_dim(raws, 1), settings, vocab)
     let z_unit = if p.three { axis_unit(p.z_unit, axis_dim(raws, 2), settings, vocab) } else { "" }
+    let frames: Vec<Vec<SeriesOutcome>> = []
+    for frame in raws {
+        let out: Vec<SeriesOutcome> = []
+        for raw in frame { out.push(convert(raw, x_unit, y_unit, z_unit, p.three, env.units)) }
+        frames.push(out)
+    }
     let series: Vec<SeriesOutcome> = []
-    for raw in raws { series.push(convert(raw, x_unit, y_unit, z_unit, p.three, env.units)) }
+    if frames.len() > 0 { series = frames[frames.len() - 1].clone() }
+    let fps: f64 = 0.0
+    if p.animate is .Some(a) && !p.three { fps = a.fps }
+    if fps == 0.0 { frames.clear() }
     PlotResult {
-        plot: PlotOutcome { x_unit, y_unit, z_unit, series, axes: p.axes, grid: p.grid, equal: p.equal, three: p.three }
+        plot: PlotOutcome { x_unit, y_unit, z_unit, series, axes: p.axes, grid: p.grid, equal: p.equal, three: p.three, view: p.view.clone(), frames, fps }
         units: once(it.unit_idents)
         constants: once(it.constant_idents)
+        steps: it.steps
     }
+}
+
+pub fn sample_full(env: quire.eval.Env, p: PlotInput, settings: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>) -> PlotResult {
+    sample_limited(env, p, settings, vocab, quire.eval.MAX_STEPS)
+}
+
+/// What the plots of one worksheet may still take together, so that a document of many heavy
+/// plots cannot multiply the step limit by their number.
+pub struct PlotBudget { left: u64 = 60_000_000 }
+
+priv const SHARED: str = "the plots in this document have used up their share of the calculation time: plot fewer points, or fewer or simpler plots"
+
+priv fn say_shared(mut series: Vec<SeriesOutcome>) {
+    for i in 0..series.len() {
+        if series[i].error is .Some(e) && e.contains("evaluation stopped after") { series[i].error = .Some(SHARED) }
+    }
+}
+
+/// `sample_full` within what is left of the worksheet's plot budget.
+pub fn sample_shared(env: quire.eval.Env, p: PlotInput, settings: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>, mut budget: PlotBudget) -> PlotResult {
+    if budget.left == 0 {
+        let series: Vec<SeriesOutcome> = [SeriesOutcome { error: .Some(SHARED) }]
+        let units: Vec<str> = []
+        let constants: Vec<str> = []
+        return PlotResult { plot: PlotOutcome { series, three: p.three }, units, constants, steps: 0 }
+    }
+    let allowed = std.num.min(budget.left, quire.eval.MAX_STEPS)
+    let out = sample_limited(env, p, settings, vocab, allowed)
+    budget.left -= std.num.min(out.steps, budget.left)
+    // the plot stopped at the shared limit, not at its own: say which
+    if allowed < quire.eval.MAX_STEPS && out.steps >= allowed {
+        say_shared(mut out.plot.series)
+        for i in 0..out.plot.frames.len() { say_shared(mut out.plot.frames[i]) }
+    }
+    out
 }
