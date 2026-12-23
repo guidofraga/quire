@@ -9,7 +9,7 @@ pub fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0
 pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let ground = v.style(ui.Style { bg: .Some(if s.canvas { paper() } else { p.canvas }) })
     let g = s.geom
-    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, 24.0) }) { mut v =>
+    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, if s.canvas { 0.0 } else { 24.0 }) }) { mut v =>
         v.col("center", ui.Box { align: .Center }) { mut v =>
         v.stack("sheet", ui.Box { w: .Fixed(px(s, g.w)) }) { mut v =>
             let white = v.style(ui.Style {
@@ -60,7 +60,7 @@ fn trace(s: State, mut v: ui.View<Msg>) {
         break
     }
     let .Some(e) = quire.ast.parse_lenient(name) else { return }
-    let m = quire.app.math_view.measure_named(e, px(s, s.math_size.to_f64()), names_of(item))
+    let m = quire.app.math_view.measure_named(e, px(s, item.size.to_f64()), names_of(item))
     let mark = v.style(ui.Style { bg: .Some(rgba(0xeab308, 0.28)), radius: 2.0 })
     v.col("trace", ui.Box { w: .Hug, pad: inset(px(s, s.geom.left + item.x + 3.0), px(s, item.page_y + 2.0)) }) { mut v =>
         v.rect("mark", ui.Box { w: .Fixed(m.0 + px(s, 3.0)), h: .Fixed(px(s, 18.0)), style: mark })
@@ -98,41 +98,6 @@ fn link(s: State, mut v: ui.View<Msg>, key: str, label: str, w: f64) {
         v.rect("underline", ui.Box { w: .Fixed(px(s, w)), h: .Fixed(px(s, 1.0)), style: line })
     }
     v.on_click(.Welcome)
-}
-
-/// The free canvas: dots every 18px, the printable column and where its first page begins.
-fn canvas_ground(s: State, mut v: ui.View<Msg>) {
-    let low = 900.0
-    for it in s.items {
-        if it.page_y + it.h + 300.0 > low { low = it.page_y + it.h + 300.0 }
-    }
-    let width = px(s, s.geom.w)
-    let gap = px(s, 18.0)
-    let dots = ui.canvas.StrokeStyle { width: px(s, 2.0), ink: grid_line(), dash_period: gap, dash_duty: 0.11 }
-    v.col("dots", ui.Box { w: .Hug }) { mut v =>
-        for row in 0..(low / 18.0).to_u64() {
-            v.col_ix(row, ui.Box { w: .Hug }) { mut v =>
-                v.canvas_static("row", ui.Size { w: width, h: gap }) { c =>
-                    c.line(ui.canvas.Pt.new(1.75, gap / 2.0), ui.canvas.Pt.new(width, gap / 2.0), dots)
-                }
-            }
-        }
-    }
-    let column = px(s, s.geom.w - s.geom.left - s.geom.right)
-    let tint = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.025)), border: .Some(rgba(0x2f6fdf, 0.18)), border_w: 1.0 })
-    v.col("column", ui.Box { w: .Hug, pad: inset(px(s, s.geom.left), 0.0) }) { mut v =>
-        v.rect("tint", ui.Box { w: .Fixed(column), h: .Fixed(px(s, 885.77)), style: tint })
-    }
-    let line = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.25)) })
-    v.col("break", ui.Box { w: .Hug }) { mut v =>
-        v.rect("line", ui.Box { w: .Fixed(px(s, 766.0)), h: .Fixed(1.0), style: line })
-    }
-    let pill = v.style(ui.Style { bg: .Some(rgb(0xeef3fc)), radius: 8.0 })
-    v.col("tag", ui.Box { w: .Hug, pad: inset(px(s, 702.5), 0.0) }) { mut v =>
-        v.row("page", ui.Box { w: .Fixed(px(s, 47.3)), h: .Fixed(px(s, 16.0)), style: pill, align: .Center, justify: .Center }) { mut v =>
-            line_text(mut v, "label", "Page 1", px(s, 10.0), 0, rgb(0x2f5aa8))
-        }
-    }
 }
 
 /// The dashed outline of the area inside the margins (`.content-box`).
@@ -241,7 +206,7 @@ fn result_color(result: Option<quire.ast.Expr>) -> ui.Color {
 
 /// A math line: the expression, its result when shown, and the error under it.
 fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
-    let size = px(s, s.math_size.to_f64())
+    let size = px(s, item.size.to_f64())
     let (asc, _) = baseline_of(item, size)
     v.row("line", ui.Box { w: .Hug, gap: px(s, 14.0) }) { mut v =>
         let column: ui.Sizing = if item.note_col > 0.0 { ui.Sizing.Fixed { pt: px(s, item.note_col) } } else { ui.Sizing.Hug }
@@ -348,7 +313,7 @@ fn contents_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 if mark != "" { line_text(mut v, "m", mark, px(s, 13.0), 2, if mark == "✗" { error_ink() } else { ok_ink() }) }
                 if item.rows[r].len() > 2 && s.item_index(item.rows[r][2]) is .Some(at) {
                     let line = s.items[at]
-                    if line.input is .Some(e) { quire.app.math_view.draw_named(mut v, "f", e, px(s, s.math_size.to_f64()), page_ink(), names_of(line)) }
+                    if line.input is .Some(e) { quire.app.math_view.draw_named(mut v, "f", e, px(s, item.size.to_f64()), page_ink(), names_of(line)) }
                     else { line_text(mut v, "f", line.source, px(s, 13.0), 0, page_ink()) }
                 }
                 line_text(mut v, "t", text, px(s, 12.0), 0, page_muted())

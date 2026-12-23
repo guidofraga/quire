@@ -197,33 +197,120 @@ pub fn document_text(d: quire.doc.Document) -> str {
 }
 
 pub fn save(b: quire.doc.Bundle, path: str) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    let _ = save_as(b, path, [], false)?
+}
+
+/// The files under `assets/` a `document.json` text names, only plain relative paths.
+pub fn referenced_assets(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let t = std.bytes.of_str(text)
+    let n = t.len()
+    let i = 0u64
+    while i + 8 < n {
+        if t[i] == '"' && text_at(t, i + 1, "assets/") {
+            let j = i + 1
+            while j < n && t[j] != '"' && t[j] != '\\' { j += 1 }
+            let name = text[i + 1..j].clone()
+            if is_plain_path(name) && !listed(out, name) { out.push(name) }
+            i = j
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+priv fn text_at(t: [u8], at: u64, want: str) -> bool {
+    if at + want.len() > t.len() { return false }
+    for k in 0..want.len() {
+        if t[at + k] != want.byte(k) { return false }
+    }
+    true
+}
+
+priv fn is_plain_path(src: str) -> bool {
+    let part = 0u64
+    let n = src.len()
+    for i in 0..n + 1 {
+        if i == n || src.byte(i) == '/' {
+            let c = src[part..i]
+            if c.len() == 0 || c == "." || c == ".." { return false }
+            part = i + 1
+        } else if src.byte(i) == '\\' || src.byte(i) == ':' {
+            return false
+        }
+    }
+    true
+}
+
+priv fn listed(names: Vec<str>, name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+
+/// The editor's save: the pictures inserted since opening (`staged`, by asset name) are
+/// written, pictures nothing uses are left behind, and what could not be carried over is said.
+pub fn save_with(b: quire.doc.Bundle, path: str, staged: Vec<quire.doc.single.File>) -> Vec<str> needs { std.sys.Fs } fails { quire.doc.DocError } {
+    save_as(b, path, staged, true)?
+}
+
+priv fn save_as(b: quire.doc.Bundle, path: str, staged: Vec<quire.doc.single.File>, prune: bool) -> Vec<str> needs { std.sys.Fs } fails { quire.doc.DocError } {
     let text = document_text(b.document)
+    let warnings: Vec<str> = []
     if path.ends_with(".json") {
         quire.doc.single.write_file(path, std.bytes.of_str(text))?
-        return
+        return warnings
     }
+    let refs = referenced_assets(text)
     // the images and other files of a .quirez live only inside it: if it has gone, a save
-    // would silently leave them behind (the original does; Blood refuses). A new document,
-    // whose file does not exist yet, references none.
-    if quire.doc.single.is_single_file(b.path) && !quire.doc.single.exists(b.path)
-        && (path != b.path || text.contains("\"assets/")) {
-        fail quire.doc.DocError { message: "${b.path} is no longer there, so its images and other files cannot be carried over; nothing was saved" }
+    // would silently leave them behind (the original does; Blood refuses).
+    if quire.doc.single.is_single_file(b.path) && !quire.doc.single.exists(b.path) {
+        let held = path == b.path
+        for r in refs { if file_named(staged, r) is .None { held = false } }
+        if !held {
+            fail quire.doc.DocError { message: "${b.path} is no longer there, so its images and other files cannot be carried over; nothing was saved" }
+        }
     }
+    if path != b.path && quire.doc.single.is_dir(b.path) { links(b.path, "", mut warnings) }
     if quire.doc.single.is_single_file(path) {
-        save_single(b, path, text)?
+        save_single(b, path, text, refs, staged, prune)?
     } else {
-        save_folder(b, path, text)?
+        save_folder(b, path, text, refs, staged, prune)?
+    }
+    warnings
+}
+
+/// A warning for each link in the bundle at `dir`: it is not copied.
+priv fn links(dir: str, prefix: str, mut warnings: Vec<str>) needs { std.sys.Fs } {
+    let at = if prefix.is_empty() { dir.clone() } else { "$dir/$prefix" }
+    try {
+        let found = std.sys.Fs.list(at)?
+        for e in found {
+            if e.name.starts_with(".") { continue }
+            let rel = if prefix.is_empty() { e.name.clone() } else { "$prefix/${e.name}" }
+            match e.kind {
+                .Dir => links(dir, rel, mut warnings),
+                .Symlink => warnings.push("$rel is a link and was not copied"),
+                .File | .Other => (),
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => (),
     }
 }
 
-priv fn save_single(b: quire.doc.Bundle, path: str, text: str) needs { std.sys.Fs } fails { quire.doc.DocError } {
+priv fn save_single(b: quire.doc.Bundle, path: str, text: str, refs: Vec<str>, staged: Vec<quire.doc.single.File>, prune: bool) needs { std.sys.Fs } fails { quire.doc.DocError } {
     let old = quire.doc.single.files_of(b.path)?
     let files: Vec<quire.doc.single.File> = []
     files.push(quire.doc.single.File { name: "document.json", bytes: std.bytes.of_str(text) })
     for f in old {
-        if f.name != "document.json" && f.name != "results.json" && f.name != "reference.json" {
-            files.push(f.clone())
-        }
+        if f.name == "document.json" || f.name == "results.json" || f.name == "reference.json" { continue }
+        // an image nothing uses any more stays behind; a staged one replaces what was there
+        if f.name.starts_with("assets/") && ((prune && !listed(refs, f.name)) || file_named(staged, f.name).is_some()) { continue }
+        files.push(f.clone())
+    }
+    for f in staged {
+        if listed(refs, f.name) { files.push(f.clone()) }
     }
     let results = file_named(old, "results.json")
     let reference = file_named(old, "reference.json")
@@ -241,7 +328,7 @@ priv fn save_single(b: quire.doc.Bundle, path: str, text: str) needs { std.sys.F
     quire.doc.single.write_file(path, data)?
 }
 
-priv fn save_folder(b: quire.doc.Bundle, path: str, text: str) needs { std.sys.Fs } fails { quire.doc.DocError } {
+priv fn save_folder(b: quire.doc.Bundle, path: str, text: str, refs: Vec<str>, staged: Vec<quire.doc.single.File>, prune: bool) needs { std.sys.Fs } fails { quire.doc.DocError } {
     quire.doc.single.make_dir(path)?
     let same = path == b.path
     let old: Vec<quire.doc.single.File> = []
@@ -249,11 +336,18 @@ priv fn save_folder(b: quire.doc.Bundle, path: str, text: str) needs { std.sys.F
         old = quire.doc.single.files_of(b.path)?
         for f in old {
             if f.name == "document.json" || f.name == "results.json" || f.name == "reference.json" { continue }
+            if prune && f.name.starts_with("assets/") {
+                if listed(refs, f.name) && file_named(staged, f.name).is_none() { put_asset(path, f.name, f.bytes)? }
+                continue
+            }
             let target = "$path/${f.name}"
             if quire.doc.single.exists(target) { continue }
             quire.doc.single.make_dir(parent(target))?
             quire.doc.single.write_file(target, f.bytes)?
         }
+    }
+    for f in staged {
+        if listed(refs, f.name) { put_asset(path, f.name, f.bytes)? }
     }
     // the document goes first: if it cannot be written, the old results stay as they were
     quire.doc.single.write_file("$path/document.json", std.bytes.of_str(text))?
@@ -261,9 +355,10 @@ priv fn save_folder(b: quire.doc.Bundle, path: str, text: str) needs { std.sys.F
     let reference_path = "$path/reference.json"
     let had: Option<Vec<u8>> = .None
     if quire.doc.single.exists(results_path) { had = .Some(quire.doc.single.read_file(results_path)?) }
-    if !quire.doc.single.exists(reference_path) {
+    // saved over another document, what the folder had belongs to that one
+    if !same || !quire.doc.single.exists(reference_path) {
         let found: Option<Vec<u8>> = .None
-        if had is .Some(r) && is_reference(r) { found = .Some(r.clone()) }
+        if same && had is .Some(r) && is_reference(r) { found = .Some(r.clone()) }
         if found is .None {
             if file_named(old, "reference.json") is .Some(r) { found = .Some(r.clone()) }
         }
@@ -273,7 +368,11 @@ priv fn save_folder(b: quire.doc.Bundle, path: str, text: str) needs { std.sys.F
         if found is .None && b.has_reference {
             found = .Some(std.bytes.of_str(results_json(b.reference, "")))
         }
-        if found is .Some(r) { quire.doc.single.write_file(reference_path, r)? }
+        if found is .Some(r) {
+            quire.doc.single.write_file(reference_path, r)?
+        } else if !same && quire.doc.single.exists(reference_path) {
+            quire.doc.single.remove_file(reference_path)?
+        }
     }
     if b.results.is_empty() {
         if had is .Some(_) { quire.doc.single.remove_file(results_path)? }
@@ -282,5 +381,41 @@ priv fn save_folder(b: quire.doc.Bundle, path: str, text: str) needs { std.sys.F
         if !keep {
             quire.doc.single.write_file(results_path, std.bytes.of_str(results_json(b.results, quire.doc.single.PRODUCER)))?
         }
+    }
+    // another document's images: last of all, so a save that fails leaves that one whole
+    if prune && !same { remove_stale(path, refs) }
+}
+
+/// Write an image into the folder unless it is already there, whole. A link is replaced by a
+/// real file, never written through.
+priv fn put_asset(dir: str, name: str, bytes: [u8]) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    let target = "$dir/$name"
+    if holds(target, bytes) { return }
+    quire.doc.single.make_dir(parent(target))?
+    quire.doc.single.write_file(target, bytes)?
+}
+
+priv fn holds(target: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    try {
+        if std.sys.Fs.lstat(target)?.kind != std.sys.FileKind.File { return false }
+        let have = quire.doc.single.read_file(target)?
+        if have.len() != bytes.len() { return false }
+        for i in 0..bytes.len() { if have[i] != bytes[i] { return false } }
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        quire.doc.DocError { .. } => false,
+    }
+}
+
+priv fn remove_stale(dir: str, refs: Vec<str>) needs { std.sys.Fs } {
+    try {
+        let found = std.sys.Fs.list("$dir/assets")?
+        for e in found {
+            if e.name.starts_with(".") || listed(refs, "assets/${e.name}") { continue }
+            if e.kind != std.sys.FileKind.Dir { std.sys.Fs.remove("$dir/assets/${e.name}")? }
+        }
+    } catch {
+        std.sys.IoError { .. } => (),
     }
 }

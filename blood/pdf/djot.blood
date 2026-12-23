@@ -1,6 +1,14 @@
 /// The Djot tree of a text region drawn with the document's type scale.
 namespace quire.pdf
 
+/// What a line of inline math reads: its formula, and the value it asks for.
+pub struct InlineValue {
+    core: str
+    result: Option<quire.ast.Expr> = Option.None
+    units: Vec<str> = []
+    arrow: bool = false
+}
+
 /// What text needs from the document around it.
 pub struct TextCtx {
     fonts: Vec<Font>
@@ -11,6 +19,8 @@ pub struct TextCtx {
     fields: Map<str, str> = Map.new()
     /// A document without the typeset type scale keeps the plain rules of `.text-body`.
     legacy: bool = false
+    /// Inline math as written to what it shows, for the region being set.
+    maths: Map<str, InlineValue> = Map.new()
 }
 
 priv fn inlines(c: TextCtx, xs: Vec<quire.doc.djot.Inline>, st: Style, mut out: Vec<Piece>) {

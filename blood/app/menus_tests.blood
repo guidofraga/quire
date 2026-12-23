@@ -4,7 +4,7 @@ namespace quire.app
 test "a right click opens the context menu where it was, for the page" {
     provide { std.sys.Host } {
         let run = Run { s: State.new(), queue: [] }
-        let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\"}]}") ?? empty_document()
+        let d = parse_document("{\"format\":\"quire/1\",\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\"}]}") ?? empty_document()
         run.s.show_document(move d, "")
         let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
         let sh = ui.FakeShell {}
@@ -23,7 +23,7 @@ test "a right click opens the context menu where it was, for the page" {
 test "a right click on a region selects it and opens its menu" {
     provide { std.sys.Host } {
         let run = Run { s: State.new(), queue: [] }
-        let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\"}]}") ?? empty_document()
+        let d = parse_document("{\"format\":\"quire/1\",\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\"}]}") ?? empty_document()
         run.s.show_document(move d, "")
         let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
         let sh = ui.FakeShell {}
@@ -47,7 +47,7 @@ test "a right click on a region selects it and opens its menu" {
 test "a gallery pick goes to the line of the selected math and a tab keeps the gallery open" {
     provide { std.sys.Host } {
         let run = Run { s: State.new(), queue: [] }
-        let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\"}]}") ?? empty_document()
+        let d = parse_document("{\"format\":\"quire/1\",\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\"}]}") ?? empty_document()
         run.s.show_document(move d, "")
         run.s.selected = "a"
         let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)

@@ -1,0 +1,706 @@
+/// What the commands of actions.ts and commands.ts do, by their ids: menus, the palette, the
+/// format bar and the shortcuts all send `Msg.MenuPick(id)`, which comes here. A command that
+/// changes the document is one undo step.
+namespace quire.app
+
+/// What the commands keep between messages.
+pub struct Act {
+    /// The copied regions, as their JSON.
+    clip: Vec<str> = []
+    /// The same as plain text, to put on the system clipboard.
+    clip_text: str = ""
+    /// The window loop has `clip_text` to write.
+    clip_out: bool = false
+    /// The window loop is to read the system clipboard and send it back.
+    paste_wanted: bool = false
+    /// The command waiting for an answer in the question box; "" when none.
+    ask: str = ""
+    answer: str = ""
+}
+
+/// A message of this file's own, in the interface's language.
+pub fn act_say(s: State, en: str, pt: str, es: str) -> str {
+    if s.dlg.lang is .PtBr { pt.clone() } else if s.dlg.lang is .Es { es.clone() } else { en.clone() }
+}
+
+priv fn act_select_first(mut s: State) -> bool {
+    s.message = act_say(s, "Select something first", "Selecione algo primeiro", "Seleccione algo primero")
+    false
+}
+
+priv fn act_region(s: State) -> Option<quire.doc.Region> { find_region(s.doc, s.selected) }
+
+/// Puts `json` back as the selected region, as one step.
+priv fn act_store(mut s: State, r: quire.doc.Region, json: std.json.Value) {
+    s.set_region(r.id, json.encode())
+}
+
+priv fn act_set(mut s: State, key: str, val: std.json.Value) {
+    let .Some(r) = act_region(s) else { let _ = act_select_first(mut s); return }
+    act_store(mut s, r, with_member(r.json, key, val))
+}
+
+// Inserting
+
+/// A new region of `kind` below the selection (or at the end).
+priv fn act_add(mut s: State, kind: str, body: str) {
+    s.commit()
+    let (x, y) = s.next_spot()
+    s.checkpoint()
+    let id = s.fresh_id()
+    let comma = if body == "" { "" } else { "," }
+    let json = json_of("{\"id\":\"$id\",\"kind\":\"$kind\"$comma$body}")
+    s.insert(quire.doc.Region { id: id.clone(), kind: kind.clone(), json }, x, y)
+    s.refresh()
+}
+
+priv fn act_contents(mut s: State, of: str, title: str) {
+    act_add(mut s, "toc", "\"of\":\"$of\",\"title\":\"$title\"")
+}
+
+// Clipboard
+
+/// What a region says, as plain text.
+priv fn act_plain(r: quire.doc.Region) -> str {
+    if r.kind == "math" { return line_source(r) }
+    if r.kind == "text" { return member_str(r.json, "text") }
+    if r.kind == "table" {
+        let lines: Vec<str> = []
+        for row in table_rows(r.json) { lines.push(std.text.join(row, "\t")) }
+        return std.text.join(lines, "\n")
+    }
+    member_str(r.json, "title")
+}
+
+priv fn act_copy(mut s: State) -> bool {
+    s.commit()
+    let .Some(r) = act_region(s) else { return act_select_first(mut s) }
+    s.act.clip = [r.json.encode()]
+    s.act.clip_text = act_plain(r)
+    s.act.clip_out = true
+    true
+}
+
+/// Pastes what came from the system clipboard: the copied regions when it is still their text,
+/// else its lines as a text region (or into the line being typed).
+pub fn paste_text(mut s: State, text: str) {
+    if s.editing is .Some(ed) && ed.line < ed.lines.len() {
+        let line = ed.line
+        let grown = "${ed.lines[line]}${text.replace("\n", " ")}"
+        s.type_line(line, grown)
+        return
+    }
+    if s.act.clip.len() > 0 && (text == "" || text == s.act.clip_text) {
+        s.commit()
+        let (x, y) = s.next_spot()
+        s.checkpoint()
+        for json in s.act.clip {
+            let value = json_of(json)
+            let id = s.fresh_id()
+            let kind = member_str(value, "kind")
+            let json2 = with_member(value, "id", json_str(id))
+            s.insert(quire.doc.Region { id: id.clone(), kind, json: json2 }, x, y)
+        }
+        s.refresh()
+        return
+    }
+    if text.trim() == "" {
+        s.message = act_say(s, "There is nothing to paste", "Não há nada para colar", "No hay nada que pegar")
+        return
+    }
+    act_add(mut s, "text", "\"text\":${json_str(text.trim()).encode()}")
+}
+
+// Text formatting
+
+/// `line` without its heading, bullet or number mark, and the mark.
+priv fn act_mark(line: str) -> (str, str) {
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) == '#' { i += 1 }
+    if i > 0 && i < line.len() && line.byte(i) == ' ' { return (line[..i + 1].clone(), line[i + 1..].clone()) }
+    if line.starts_with("- ") { return ("- ", line[2..].clone()) }
+    let d: u64 = 0
+    while d < line.len() && line.byte(d) >= '0' && line.byte(d) <= '9' { d += 1 }
+    if d > 0 && line[d..].starts_with(". ") { return (line[..d + 2].clone(), line[d + 2..].clone()) }
+    ("", line.clone())
+}
+
+/// Wraps the words of a line, or takes the marks away again.
+priv fn act_wrap(line: str, open: str, close: str) -> str {
+    let (mark, body) = act_mark(line)
+    if body.trim() == "" || body.starts_with("{") { return line.clone() }
+    if body.len() >= open.len() + close.len() && body.starts_with(open) && body.ends_with(close) {
+        return "$mark${body[open.len()..body.len() - close.len()]}"
+    }
+    "$mark$open$body$close"
+}
+
+/// Changes the words of the text being typed (its line) or of the selected text (all of it).
+priv fn act_lines(mut s: State, change: |str, u64| -> str) {
+    if s.editing is .Some(ed) && ed.kind is .Text && ed.line < ed.lines.len() {
+        let line = ed.line
+        let next = change(ed.lines[line].clone(), 0)
+        s.type_line(line, next)
+        return
+    }
+    let .Some(r) = act_region(s) else { let _ = act_select_first(mut s); return }
+    if r.kind != "text" {
+        s.message = act_say(s, "Select a text region first", "Selecione um texto primeiro", "Seleccione un texto primero")
+        return
+    }
+    let out: Vec<str> = []
+    let n: u64 = 0
+    for l in member_str(r.json, "text").split("\n") {
+        out.push(change(l.clone(), n))
+        if l.trim() != "" { n += 1 }
+    }
+    act_set(mut s, "text", json_str(std.text.join(out, "\n")))
+}
+
+priv fn act_inline(mut s: State, open: str, close: str) {
+    act_lines(mut s) { l, _ => act_wrap(l, open, close) }
+}
+
+priv fn act_block(mut s: State, mark: str) {
+    act_lines(mut s) { l, n =>
+        let (had, body) = act_mark(l)
+        if body.trim() == "" { l.clone() }
+        else if mark == "1. " { if had.ends_with(". ") { body } else { "${n + 1}. $body" } }
+        else if had == mark { body }
+        else { "$mark$body" }
+    }
+}
+
+/// Alignment is an attribute line before the text.
+priv fn act_align(mut s: State, how: str) {
+    let .Some(r) = act_region(s) else { let _ = act_select_first(mut s); return }
+    if r.kind != "text" { return }
+    let text = member_str(r.json, "text")
+    if text.starts_with("{.") {
+        let end = text.find("\n") ?? text.len()
+        text = if end < text.len() { text[end + 1..].clone() } else { "" }
+    }
+    let next = if how == "left" { text.clone() } else { "{.$how}\n$text" }
+    act_set(mut s, "text", json_str(next))
+}
+
+priv fn act_format(mut s: State, what: str) {
+    match what {
+        "bold" => act_inline(mut s, "*", "*")
+        "italic" => act_inline(mut s, "_", "_")
+        "underline" => act_inline(mut s, "[", "]{.underline}")
+        "strikethrough" => act_inline(mut s, "{-", "-}")
+        "superscript" => act_inline(mut s, "^", "^")
+        "subscript" => act_inline(mut s, "~", "~")
+        "code" => act_inline(mut s, "`", "`")
+        "inline_math" => act_inline(mut s, "$$`", "`")
+        "align_left" => act_align(mut s, "left")
+        "centre" => act_align(mut s, "center")
+        "align_right" => act_align(mut s, "right")
+        "justify" => act_align(mut s, "justify")
+        "bulleted_list" => act_block(mut s, "- ")
+        "numbered_list" => act_block(mut s, "1. ")
+        _ => act_ask(mut s, "link", "")
+    }
+}
+
+priv fn act_style(mut s: State, id: str) {
+    let mark: str = match id {
+        "title" | "h1" => "# "
+        "h2" => "## "
+        "h3" => "### "
+        "h4" => "#### "
+        "h5" => "##### "
+        "h6" => "###### "
+        _ => ""
+    }
+    act_lines(mut s) { l, _ =>
+        let (_, body) = act_mark(l)
+        if body.trim() == "" || body.starts_with("{") { l.clone() } else { "$mark$body" }
+    }
+}
+
+priv const ACT_INKS: [str; 10] = ["#1b1d22", "#6b7280", "#d1302a", "#e8730c", "#c79a00", "#2e8b3a", "#1d6fd1", "#6a3fc8", "#c2185b", "#0f766e"]
+
+// Tables
+
+priv fn act_rows_json(rows: Vec<Vec<str>>) -> std.json.Value {
+    let out: Vec<str> = []
+    for row in rows {
+        let cells: Vec<str> = []
+        for c in row { cells.push(json_str(c).encode()) }
+        out.push("[${std.text.join(cells, ",")}]")
+    }
+    json_of("[${std.text.join(out, ",")}]")
+}
+
+/// The cell commands of a table, at the cell being typed in (else the last one).
+priv fn act_table(mut s: State, cmd: str) {
+    let row: u64 = std.u64.MAX
+    let col: u64 = std.u64.MAX
+    if s.editing is .Some(ed) && ed.kind is .Cell {
+        row = ed.row
+        col = ed.col
+    }
+    s.commit()
+    let .Some(r) = act_region(s) else { let _ = act_select_first(mut s); return }
+    let rows = table_rows(r.json)
+    if r.kind != "table" || rows.len() == 0 || rows[0].len() == 0 { return }
+    let width = rows[0].len()
+    let at = std.num.min<u64>(row, rows.len() - 1)
+    let cat = std.num.min<u64>(col, width - 1)
+    let out: Vec<Vec<str>> = []
+    if cmd == "row_above" || cmd == "row_below" {
+        for i in 0..rows.len() {
+            let blank: Vec<str> = []
+            for _ in 0..width { blank.push("") }
+            if i == at && cmd == "row_above" { out.push(blank.clone()) }
+            out.push(rows[i].clone())
+            if i == at && cmd == "row_below" { out.push(blank.clone()) }
+        }
+    } else if cmd == "delete_rows" {
+        for i in 0..rows.len() { if i != at || rows.len() == 1 { out.push(rows[i].clone()) } }
+    } else if cmd == "sort_asc" || cmd == "sort_desc" {
+        // the first row is the heading
+        let body: Vec<(str, u64)> = []
+        for i in 1..rows.len() { body.push((rows[i][cat].clone(), i)) }
+        body.sort_by({ a, b => act_order(a.0, b.0) })
+        out.push(rows[0].clone())
+        for k in 0..body.len() {
+            let i = if cmd == "sort_desc" { body[body.len() - 1 - k].1 } else { body[k].1 }
+            out.push(rows[i].clone())
+        }
+    } else {
+        for i in 0..rows.len() {
+            let line: Vec<str> = []
+            for j in 0..rows[i].len() {
+                if j == cat && cmd == "col_left" { line.push("") }
+                let cell: str = rows[i][j].clone()
+                if cmd == "clear_cells" && i == at && j == cat { cell = "" }
+                if cmd == "fill_down" && i > at && j == cat { cell = rows[at][cat].clone() }
+                if cmd == "fill_right" && i == at && j > cat { cell = rows[at][cat].clone() }
+                if !(cmd == "delete_cols" && j == cat && width > 1) { line.push(cell) }
+                if j == cat && cmd == "col_right" { line.push("") }
+            }
+            out.push(move line)
+        }
+    }
+    let json = with_member(r.json, "rows", act_rows_json(out))
+    let wide = if out.len() > 0 { out[0].len() } else { 0 }
+    if wide != width {
+        let cols: Vec<str> = []
+        for _ in 0..wide { cols.push("{\"width\":120}") }
+        json = with_member(json, "columns", json_of("[${std.text.join(cols, ",")}]"))
+    }
+    act_store(mut s, r, json)
+}
+
+/// Numbers by value, then text.
+priv fn act_order(a: str, b: str) -> Ordering {
+    let x: Option<f64> = .Some(std.num.parse_f64(a.trim()) catch { std.Malformed { .. } => 1.0e300 })
+    let y: Option<f64> = .Some(std.num.parse_f64(b.trim()) catch { std.Malformed { .. } => 1.0e300 })
+    let u = x ?? 1.0e300
+    let w = y ?? 1.0e300
+    if u < w { .Less } else if u > w { .Greater } else if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+// Pages and view
+
+priv fn act_page(mut s: State, key: str, val: str) {
+    s.commit()
+    let page: std.json.Value = json_of("{}")
+    if s.doc.json.get_view("page") is .Some(p) { page = p.to_owned() }
+    let next = with_member(page, key, json_str(val))
+    if next.encode() == page.encode() { return }
+    s.checkpoint()
+    s.doc.json = with_member(s.doc.json, "page", next)
+    s.refresh()
+}
+
+priv fn act_zoom(mut s: State, z: f64) {
+    s.zoom = if z < 0.5 { 0.5 } else if z > 2.5 { 2.5 } else { z }
+}
+
+priv fn act_next_error(mut s: State) {
+    let n = s.items.len()
+    let from = if s.item_index(s.selected) is .Some(i) { i + 1 } else { 0 }
+    for k in 0..n {
+        let it = s.items[(from + k) % n]
+        if it.failed || it.error != "" {
+            let id: str = it.id.clone()
+            s.commit()
+            s.selected = move id
+            return
+        }
+    }
+    s.message = act_say(s, "No errors", "Nenhum erro", "No hay errores")
+}
+
+// Questions
+
+/// Opens the question box for `cmd` with `answer` filled in.
+priv fn act_ask(mut s: State, cmd: str, answer: str) {
+    s.commit()
+    s.act.ask = cmd.clone()
+    s.act.answer = answer.clone()
+}
+
+priv fn act_file(s: State, ext: str) -> str {
+    let name = if s.path != "" { s.path.clone() } else { s.title() }
+    for suffix in [".quire", ".quirez", ".json"] {
+        if name.ends_with(suffix) { name = name[..name.len() - suffix.len()].clone() }
+    }
+    "$name.$ext"
+}
+
+priv fn act_export_docx(mut s: State, path: str) needs { std.sys.Fs } {
+    let report = quire.service.report(s.doc)
+    let assets: Vec<quire.docx.Asset> = []
+    let found = quire.pdf.read_assets(s.path, s.doc)
+    for name in quire.pdf.asset_names(s.doc) {
+        if found.contains(name) { assets.push(quire.docx.Asset { name: name.clone(), bytes: (found.get(name) catch { std.NotFound { .. } => [] }).clone() }) }
+    }
+    try {
+        let bytes = quire.docx.export_with(s.doc, report, quire.docx.DocxOptions { assets: move assets, file: s.title(), date: s.today.clone() })?
+        std.sys.Fs.write(path, bytes)?
+        s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
+    } catch {
+        quire.docx.DocxError { message } => { s.message = message.clone() }
+        std.sys.IoError { .. } => { s.message = act_say(s, "Cannot write $path", "Não foi possível gravar $path", "No se puede escribir $path") }
+    }
+}
+
+priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Fs } {
+    let report = quire.service.report(s.doc)
+    let assets = quire.pdf.read_assets(s.path, s.doc)
+    try {
+        let fonts = quire.pdf.bundled_fonts()?
+        let bytes = quire.pdf.export_with(s.doc, report, move fonts, assets, s.title(), s.today)
+        std.sys.Fs.write(path, bytes)?
+        s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
+    } catch {
+        quire.pdf.FontError { message } => { s.message = message.clone() }
+        std.sys.IoError { .. } => { s.message = act_say(s, "Cannot write $path", "Não foi possível gravar $path", "No se puede escribir $path") }
+    }
+}
+
+priv fn act_rename(mut s: State, from: str, to: str) {
+    let id: str = s.selected.clone()
+    try {
+        let plan = quire.service.rename.rename(s.doc, id, from, to)?
+        if plan.taken.is_some() {
+            s.message = act_say(s, "$to is already in use", "$to já está em uso", "$to ya está en uso")
+            return
+        }
+        s.checkpoint()
+        for e in plan.edits { quire.service.rename.set_text(mut s.doc, e.region_id, e.pointer, e.text) }
+        // the definition itself
+        if find_region(s.doc, id) is .Some(r) && r.kind == "math" {
+            let expr = member_str(r.json, "expr")
+            if expr.starts_with(from) {
+                quire.service.rename.set_text(mut s.doc, id, "/expr", "$to${expr[from.len()..]}")
+            }
+        }
+        s.refresh()
+    } catch {
+        quire.service.rename.RenameError { message } => { s.message = message.clone() }
+    }
+}
+
+/// The name a math line defines, or "".
+priv fn act_defined(s: State) -> str {
+    let .Some(r) = act_region(s) else { return "" }
+    let expr = member_str(r.json, "expr")
+    let at = expr.find(":=") ?? expr.len()
+    if at == expr.len() { return "" }
+    let name = expr[..at].trim()
+    let end = name.find("(") ?? name.len()
+    name[..end].clone()
+}
+
+priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    let cmd: str = s.act.ask.clone()
+    let text: str = s.act.answer.trim().clone()
+    s.act.ask = ""
+    if text == "" { return }
+    match cmd {
+        "export_pdf" => act_export_pdf(mut s, text)
+        "export_docx" => act_export_docx(mut s, text)
+        "rename" => {
+            let from = act_defined(s)
+            if from != "" && from != text { act_rename(mut s, from, text) }
+        }
+        "link" => act_inline(mut s, "[", "]($text)")
+        "insert_image" => act_add(mut s, "image", "\"size\":[320,240],\"src\":${json_str(text).encode()}")
+        "add_note" => act_set(mut s, "note", json_str(text))
+        "edit_header" => act_page(mut s, "header", text)
+        "edit_footer" => act_page(mut s, "footer", text)
+        "import_csv" => {
+            let csv = std.sys.Fs.read_text(text) catch {
+                std.sys.IoError { .. } => ""
+                std.Malformed { .. } => ""
+            }
+            if csv == "" {
+                s.message = act_say(s, "Cannot read $text", "Não foi possível ler $text", "No se puede leer $text")
+                return
+            }
+            let rows: Vec<Vec<str>> = []
+            for line in csv.lines() {
+                let row: Vec<str> = []
+                for c in line.split(",") { row.push(c.trim().clone()) }
+                rows.push(move row)
+            }
+            let cols: Vec<str> = []
+            for _ in 0..rows[0].len() { cols.push("{\"width\":120}") }
+            act_add(mut s, "table", "\"columns\":[${std.text.join(cols, ",")}],\"rows\":${act_rows_json(rows).encode()}")
+        }
+        _ => {}
+    }
+}
+
+priv fn act_export_csv(mut s: State) needs { std.sys.Fs } {
+    let .Some(r) = act_region(s) else { let _ = act_select_first(mut s); return }
+    if r.kind != "table" { return }
+    let path = act_file(s, "csv")
+    let lines: Vec<str> = []
+    for row in table_rows(r.json) { lines.push(std.text.join(row, ",")) }
+    try {
+        std.sys.write_text(path, std.text.join(lines, "\n"))?
+        s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
+    } catch {
+        std.sys.IoError { .. } => { s.message = act_say(s, "Cannot write $path", "Não foi possível gravar $path", "No se puede escribir $path") }
+    }
+}
+
+// The language
+
+priv fn act_language_file() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(dir) && dir != "" { return .Some(std.path.join(dir, "quire/language")) }
+    let home = std.sys.Env.var("HOME")?
+    .Some(std.path.join(home, ".config/quire/language"))
+}
+
+/// The saved choice, else the locale's (`LC_ALL`, `LC_MESSAGES`, `LANG`).
+pub fn load_language() -> quire.i18n.Lang needs { std.sys.Env, std.sys.Fs } {
+    if act_language_file() is .Some(file) {
+        let saved = std.sys.Fs.read_text(file) catch {
+            std.sys.IoError { .. } => ""
+            std.Malformed { .. } => ""
+        }
+        if saved.trim() != "" { return quire.i18n.Lang.from_locale(saved.trim()) }
+    }
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if std.sys.Env.var(name) is .Some(v) && v != "" { return quire.i18n.Lang.from_locale(v) }
+    }
+    .En
+}
+
+pub fn save_language(lang: quire.i18n.Lang) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(file) = act_language_file() else { return }
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(file)?)?
+        std.sys.write_text(file, quire.i18n.Lang.tag(lang))?
+    } catch {
+        // a read-only home only loses the choice
+        std.sys.IoError { .. } => {}
+        std.NotFound { .. } => {}
+    }
+}
+
+// Dispatch
+
+/// Runs the command `cmd`.
+pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    if cmd.starts_with("fmt:") { act_format(mut s, cmd[4..]); return }
+    if cmd.starts_with("style:") { act_style(mut s, cmd[6..]); return }
+    if cmd.starts_with("colour:") {
+        let i = std.num.parse_u64(cmd[7..]) ?? 0u64
+        if i < 10 { act_inline(mut s, "[", "]{color=\"${ACT_INKS[i]}\"}") }
+        return
+    }
+    if cmd.starts_with("font:") {
+        if cmd != "font:default" { act_inline(mut s, "[", "]{font=${cmd[5..]}}") }
+        return
+    }
+    if cmd.starts_with("size:") {
+        if cmd != "size:default" { act_inline(mut s, "[", "]{size=${cmd[5..]}}") }
+        return
+    }
+    if cmd.starts_with("ask-type:") { s.act.answer = cmd[9..].clone(); return }
+    if cmd.starts_with("paste-text:") { paste_text(mut s, cmd[11..]); return }
+    match cmd {
+        "ask-ok" => act_answer(mut s)
+        "ask-cancel" => { s.act.ask = "" }
+        // history and clipboard
+        "undo" => cmds.send(.Undo)
+        "redo" => cmds.send(.Redo)
+        "copy" => { let _ = act_copy(mut s) }
+        "cut" => {
+            if act_copy(mut s) { s.delete_selected() }
+        }
+        "paste" => { s.act.paste_wanted = true }
+        "duplicate" => cmds.send(.Duplicate)
+        "delete" => cmds.send(.Delete)
+        "select_all" => {
+            s.message = act_say(s, "This version selects one region at a time", "Esta versão seleciona uma região por vez", "Esta versión selecciona una región a la vez")
+        }
+        // documents
+        "new" => cmds.send(.New(0))
+        "new_from_template" => show_dialog(mut s, "templates")
+        "open" => cmds.send(.Dlg(.Show("open")))
+        "save" => { if s.path == "" { cmds.send(.Dlg(.Show("save"))) } else { cmds.send(.Save) } }
+        "save_as" => cmds.send(.Dlg(.Show("save")))
+        "export_pdf" => act_ask(mut s, cmd, act_file(s, "pdf"))
+        "export_docx" => act_ask(mut s, cmd, act_file(s, "docx"))
+        "print" => act_ask(mut s, "export_pdf", act_file(s, "pdf"))
+        "share_link" | "share" => {
+            s.message = act_say(s, "The desktop app cannot make a link to the web version. Export the document and send the file instead.",
+                "O aplicativo de desktop não cria link para a versão web. Exporte o documento e envie o arquivo.",
+                "La aplicación de escritorio no crea enlaces a la versión web. Exporte el documento y envíe el archivo.")
+        }
+        "check_updates" => {
+            s.message = act_say(s, "This version does not update itself", "Esta versão não se atualiza sozinha", "Esta versión no se actualiza sola")
+        }
+        // dialogs and panels
+        "settings" | "help" => show_dialog(mut s, cmd)
+        "document_settings" | "page_setup" => show_dialog(mut s, "docprops")
+        "welcome" => cmds.send(.Welcome)
+        "command_palette" => cmds.send(.Palette)
+        "region_properties" | "edit_plot" => { s.inspector = true }
+        "toggle_inspector" => cmds.send(.ToggleInspector)
+        "toggle_sidebar" => cmds.send(.ToggleOutline)
+        "find" | "find_replace" => { s.outline = true }
+        // inserting
+        "insert_math" => cmds.send(.Insert(.Math))
+        "insert_text" => cmds.send(.Insert(.Text))
+        "insert_table" => cmds.send(.Insert(.Table))
+        "insert_plot" => cmds.send(.Insert(.Plot))
+        "insert_image" => act_ask(mut s, cmd, "assets/")
+        "import_csv" => act_ask(mut s, cmd, "")
+        "insert_plot3d" => act_add(mut s, "plot3d", "\"size\":[320,240],\"series\":[{\"z\":\"sin(x)*cos(y)\",\"x\":\"x\",\"y\":\"y\",\"xRange\":\"-3..3\",\"yRange\":\"-3..3\"}]")
+        "insert_area" => act_add(mut s, "area", "\"height\":90,\"title\":\"Area\",\"regions\":[]")
+        "insert_solve" => act_add(mut s, "solve", "\"unknowns\":[\"x\"],\"guesses\":[\"1\"],\"equations\":[\"x^2 = 2\"]")
+        "insert_choice" => act_add(mut s, "choice", "\"name\":\"d\",\"options\":[\"10 mm\",\"12 mm\",\"16 mm\",\"20 mm\"]")
+        "insert_pagebreak" => act_add(mut s, "pagebreak", "")
+        "insert_toc" => act_contents(mut s, "headings", "Contents")
+        "insert_figures" => act_contents(mut s, "figures", "List of Figures")
+        "insert_tables" => act_contents(mut s, "tables", "List of Tables")
+        "insert_checks" => act_contents(mut s, "checks", "Summary of Checks")
+        // the selected region
+        "edit" => cmds.send(.BeginEdit)
+        "show_result" => cmds.send(.ToggleShow)
+        "rename" => {
+            let name = act_defined(s)
+            if name == "" { s.message = act_say(s, "Select a definition first", "Selecione uma definição primeiro", "Seleccione una definición primero") }
+            else { act_ask(mut s, cmd, name) }
+        }
+        "add_note" => act_ask(mut s, cmd, if act_region(s) is .Some(r) { member_str(r.json, "note") } else { "" })
+        "edit_header" | "edit_footer" => act_ask(mut s, cmd, "")
+        "exclude" => {
+            let on = if act_region(s) is .Some(r) { r.json.get_view("disabled").is_some() } else { false }
+            if act_region(s) is .Some(r) {
+                act_store(mut s, r, if on { without_member(r.json, "disabled") } else { with_member(r.json, "disabled", json_of("true")) })
+            }
+        }
+        "to_text" => {
+            if act_region(s) is .Some(r) && r.kind == "math" {
+                let json = with_member(with_member(without_member(r.json, "expr"), "kind", json_str("text")), "text", json_str(line_source(r)))
+                act_store(mut s, r, json)
+            }
+        }
+        "to_math" => {
+            if act_region(s) is .Some(r) && r.kind == "text" {
+                let json = with_member(with_member(without_member(r.json, "text"), "kind", json_str("math")), "expr", json_str(member_str(r.json, "text").replace("\n", " ")))
+                act_store(mut s, r, json)
+            }
+        }
+        "row_above" | "row_below" | "col_left" | "col_right" | "delete_rows" | "delete_cols" | "sort_asc" | "sort_desc" | "fill_down" | "fill_right" | "clear_cells" => act_table(mut s, cmd)
+        "export_csv" => act_export_csv(mut s)
+        // view
+        "view_canvas" => act_page(mut s, "view", "canvas")
+        "view_pages" => act_page(mut s, "view", "pages")
+        "page_view" => {
+            let view = if s.doc.json.get_view("page") is .Some(p) { member_str(p.to_owned(), "view") } else { "" }
+            act_page(mut s, "view", if view == "canvas" { "pages" } else { "canvas" })
+        }
+        "zoom_in" => act_zoom(mut s, s.zoom * 1.2)
+        "zoom_out" => act_zoom(mut s, s.zoom / 1.2)
+        "zoom_reset" => act_zoom(mut s, 1.0)
+        // the page is A4 wide (794 px) or tall (1123 px) in an 1280 × 820 window
+        "fit_page" | "zoom_fit_page" => act_zoom(mut s, (820.0 - 85.0) / 1123.0)
+        "zoom_fit_width" => act_zoom(mut s, (1280.0 - 48.0) / 794.0)
+        "next_error" => act_next_error(mut s)
+        _ => {
+            if cmd.starts_with("zoom_") { act_zoom(mut s, (std.num.parse_f64(cmd[5..]) catch { std.Malformed { .. } => 100.0 }) / 100.0) }
+            else {
+                let what = cmd.replace("_", " ")
+                s.message = act_say(s, "The desktop app cannot do this yet: $what", "O aplicativo de desktop ainda não faz isto: $what", "La aplicación de escritorio aún no hace esto: $what")
+            }
+        }
+    }
+}
+
+// Keys and the question box
+
+/// The shortcuts of the commands, while no menu, dialog or question is open.
+pub fn action_keys(s: State, mut v: ui.View<Msg>) {
+    if s.screen is .Welcome || s.palette || s.dlg.open != "" || s.act.ask != "" { return }
+    let cmd = ui.Mods { cmd: true }
+    let shift = ui.Mods { cmd: true, shift: true }
+    let alt = ui.Mods { cmd: true, opt: true }
+    v.key(ui.KeyIn.Char { ch: 'e' }, cmd, .MenuPick("export_pdf"))
+    v.key(ui.KeyIn.Char { ch: 'p' }, cmd, .MenuPick("print"))
+    v.key(ui.KeyIn.Char { ch: 'f' }, cmd, .MenuPick("find"))
+    v.key(ui.KeyIn.Char { ch: '\'' }, cmd, .MenuPick("next_error"))
+    v.key(ui.KeyIn.Char { ch: '0' }, cmd, .MenuPick("zoom_reset"))
+    v.key(ui.KeyIn.Char { ch: 'i' }, shift, .MenuPick("insert_image"))
+    v.key(ui.KeyIn.Char { ch: 't' }, alt, .MenuPick("insert_table"))
+    v.key(ui.KeyIn.Char { ch: 'p' }, alt, .MenuPick("insert_plot"))
+    // a field being typed in keeps the clipboard keys for its own text
+    if s.editing.is_none() && !s.inspector && !s.outline && s.selected != "" {
+        v.key(ui.KeyIn.Char { ch: 'c' }, cmd, .MenuPick("copy"))
+        v.key(ui.KeyIn.Char { ch: 'x' }, cmd, .MenuPick("cut"))
+    }
+    if s.editing.is_none() && !s.inspector && !s.outline {
+        v.key(ui.KeyIn.Char { ch: 'v' }, cmd, .MenuPick("paste"))
+    }
+}
+
+/// The box that asks for a file name or a value.
+pub fn ask_view(s: State, mut v: ui.View<Msg>, p: Palette) {
+    if s.act.ask == "" { return }
+    let title = match s.act.ask {
+        "export_pdf" => act_say(s, "Export to PDF as", "Exportar para PDF como", "Exportar a PDF como")
+        "export_docx" => act_say(s, "Export to Word as", "Exportar para Word como", "Exportar a Word como")
+        "rename" => act_say(s, "New name", "Novo nome", "Nuevo nombre")
+        "link" => act_say(s, "Link address", "Endereço do link", "Dirección del enlace")
+        "insert_image" => act_say(s, "Picture file, in the document's folder", "Arquivo da imagem, na pasta do documento", "Archivo de imagen, en la carpeta del documento")
+        "import_csv" => act_say(s, "CSV file", "Arquivo CSV", "Archivo CSV")
+        "add_note" => act_say(s, "Note", "Nota", "Nota")
+        "edit_header" => act_say(s, "Header text", "Texto do cabeçalho", "Texto del encabezado")
+        _ => act_say(s, "Footer text", "Texto do rodapé", "Texto del pie")
+    }
+    let cancel = act_say(s, "Cancel", "Cancelar", "Cancelar")
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("ask", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .MenuPick("ask-cancel"))
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .MenuPick("ask-ok"))
+        v.col("at", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: menu_inset(0.0, 120.0, 0.0, 0.0) }) { mut v =>
+            let card = v.style(ui.Style {
+                bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(14.0)
+                overlay: true, blocks_input: true, shadow_blur: 24.0, shadow_dy: 18.0, shadow_alpha: p.shadow_dialog
+            })
+            v.col("card", ui.Box { w: .Fixed(420.0), gap: 10.0, style: card }) { mut v =>
+                let head = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(13.0, 2) })
+                v.text("title", title, head)
+                let field = v.style(ui.Style { color: .Some(p.ink), bg: .Some(p.field), border: .Some(p.border), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(13.0, 0) })
+                v.field("answer", title, s.act.answer, ui.FieldSpec { style: field, h: .Fixed(30.0) }, { move t => .MenuPick("ask-type:$t") })
+                v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+                    v.space()
+                    flat_button(mut v, "cancel", cancel, p, .MenuPick("ask-cancel"))
+                    flat_button(mut v, "ok", "OK", p, .MenuPick("ask-ok"))
+                }
+            }
+        }
+    }
+}

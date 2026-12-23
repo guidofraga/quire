@@ -55,6 +55,21 @@ pub fn tex_box(c: TextCtx, tex: str, size: f64, color: u32, display: bool) -> Op
 
 /// Inline math of a text region.
 pub fn tex_piece(c: TextCtx, tex: str, st: Style, display: bool) -> Piece {
+    // inline math is written as formulas are typed (`M =`), not as TeX
+    let core: str = quire.service.names.inline_core(tex)
+    let parsed = try quire.ast.parse(core)
+    if move parsed is .Ok(e) {
+        // math in a line of text is set at the math size, not the text's
+        let size: f64 = 16.0
+        let units: Vec<str> = []
+        if c.maths.get_view(tex) is .Some(v) { units = v.units.clone() }
+        let box = expr_box(c, e, units, size, st.color)
+        if c.maths.get_view(tex) is .Some(v) && v.result is .Some(res) {
+            hcat(mut box, plain_math(c, if v.arrow { "\\to " } else { "=" }, size, st.color), size * 0.28)
+            hcat(mut box, expr_box(c, res, units, size, st.color), size * 0.28)
+        }
+        return Piece { ops: box.ops.clone(), w: box.w, asc: box.asc, desc: box.desc }
+    }
     if tex_box(c, tex, st.size, st.color, display) is .Some(m) {
         return Piece { ops: m.ops.clone(), w: m.w, asc: m.asc, desc: m.desc }
     }
