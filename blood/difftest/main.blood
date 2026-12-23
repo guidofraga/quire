@@ -1,0 +1,39 @@
+/// `quire calc` over many expressions, for comparison with the original: each line of stdin is
+/// `expr<TAB>unit<TAB>decimals` (the last two may be empty), each line of output `ok`, `err` or
+/// `none`, a tab and what calc prints.
+namespace quire.difftest
+
+/// One line of output: newlines and backslashes are escaped.
+pub fn calc_line(line: str) -> str {
+    let parts = line.split("\t")
+    let display = quire.eval.DisplaySpec {}
+    if parts.len() > 1 && parts[1] != "" { display.unit = .Some(parts[1].clone()) }
+    if parts.len() > 2 && parts[2] != "" {
+        let none: u64 = 4
+        display.decimals = .Some((std.num.parse_u64(parts[2]) ?? none).to_u32())
+    }
+    let w = quire.eval.Worksheet.new(quire.eval.DisplaySettings {})
+    let inputs: Vec<quire.eval.MathInput> = [quire.eval.MathInput { id: "calc", expr: parts[0].clone(), show: true, display: move display }]
+    let outcomes = w.run(inputs)
+    if outcomes[0].error is .Some(e) { return "err\t${escaped(e)}" }
+    if outcomes[0].shown is .Some(s) { return "ok\t${escaped(s)}" }
+    "none\t"
+}
+
+priv fn escaped(s: str) -> str { s.replace("\\", "\\\\").replace("\n", "\\n") }
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    try {
+        let input = std.bytes.Bytes.new()
+        while std.sys.Stdio.read_in(mut input)? > 0 {}
+        let text = input.to_str()?
+        for line in text.lines() {
+            let out = "${calc_line(line)}\n"
+            std.sys.Stdio.write_out(std.bytes.of_str(out))?
+        }
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+        std.Malformed { .. } => 1,
+    }
+}

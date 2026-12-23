@@ -1,0 +1,73 @@
+/// The tests of `cases.rs`, with its expected values.
+namespace quire.service.cases
+
+priv fn beam() -> quire.doc.Document {
+    let text = r#"{ "format": "quire/1", "settings": { "display": { "resultUnits": "working" } }, "regions": [
+        {"id": "q", "kind": "math", "expr": "q := 12 kN/m", "at": [0, 0]},
+        {"id": "L", "kind": "math", "expr": "L := 6 m", "at": [0, 40]},
+        {"id": "M", "kind": "math", "expr": "M.Ed := q*L^2/8", "show": "result", "at": [0, 80]},
+        {"id": "c", "kind": "math", "expr": "M.Ed <= 60 kN*m", "at": [0, 120]},
+        {"id": "a", "kind": "area", "at": [0, 160], "regions": [ {"id": "L2", "kind": "math", "expr": "L := L", "at": [0, 0]} ]}
+    ] }"#
+    try { quire.doc.Document.from_json(text)? } catch {
+        e => quire.doc.Document { json: .Null, regions: [], warnings: [e.message.clone()] },
+    }
+}
+priv fn joined(v: Vec<str>) -> str { std.text.join(v, " ; ") }
+priv fn failed(names: Vec<str>, cases: Vec<Vec<str>>, show: Vec<Show>) -> str {
+    try {
+        let _ = run_cases(beam(), names, cases, show)?
+        "ran"
+    } catch {
+        e => {
+            let k: str = "-"
+            if e.case_index is .Some(i) { k = "$i" }
+            "$k|${e.name}|${e.message}"
+        },
+    }
+}
+
+test "headers read as typed" {
+    assert plain("M.Ed <= 60 'kN*'m") == "M_Ed <= 60 kN*m"
+    assert plain("σ.Ed.max/f.yd <= 1") == "σ_Ed_max/f_yd <= 1"
+    assert plain("x2.a + 2.5 + b..c") == "x2_a + 2.5 + b..c"
+    assert plain("check(a.b, \"n.a\")") == "check(a_b, \"n.a\")"
+    assert plain("τ′.xy < 1.2 'MPa") == "τ′_xy < 1.2 MPa"
+}
+
+test "each case replaces the first definition and runs the whole document" {
+    let names: Vec<str> = ["q", "L"]
+    let cases: Vec<Vec<str>> = [["12 kN/m", "6 m"], ["10 kN/m", "8 m"], ["", "7 m"]]
+    let show: Vec<Show> = [Show.parse("M_Ed"), Show.parse("M_Ed in kN*m")]
+    let r = run_cases(beam(), names, cases, show)?
+    assert joined(r.header).starts_with("q ; L ; M_Ed ; M_Ed (kN*m) ; M_Ed <= 60 kN*m")
+    assert joined(r.rows[0]).starts_with("12 kN/m ; 6 m ; 54 kN*m ; 54 ; pass")
+    assert joined(r.rows[1]).starts_with("10 kN/m ; 8 m ; 80 kN*m ; 80 ; fail")
+    assert r.rows[2][3] == "73.5" && r.rows[2][4] == "fail"
+    assert r.failing == 2
+    assert r.rows[0][r.rows[0].len() - 1] == ""
+}
+
+test "a name or value that does not fit is an error that says where" {
+    let none: Vec<Show> = []
+    let span: Vec<str> = ["span"]
+    let one: Vec<Vec<str>> = [["6 m"]]
+    assert failed(span, one, none).starts_with("-|span|")
+    let l: Vec<str> = ["L"]
+    let two: Vec<Vec<str>> = [["6 m"], ["6 kN"]]
+    let why = failed(l, two, none)
+    assert why.starts_with("1|L|") && why.contains("6 kN") && why.contains("6 m")
+    let bad: Vec<Vec<str>> = [["6 m +"]]
+    assert failed(l, bad, none).starts_with("0|L|")
+    let no_names: Vec<str> = []
+    let no_cases: Vec<Vec<str>> = []
+    let show: Vec<Show> = [Show.parse("M_Ed in m")]
+    assert failed(no_names, no_cases, show).starts_with("-|M_Ed|")
+}
+
+test "spreadsheet numbers" {
+    assert number("5.4*10^7") == "5.4E7"
+    assert number("5.4*10^(-7)") == "5.4E-7"
+    assert number("54") == "54"
+    assert three_decimals(0.9) == "0.900" && three_decimals(1.3333333) == "1.333"
+}

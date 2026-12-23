@@ -9,6 +9,7 @@ priv fn numeric_hint(x: str) -> str {
 
 const INTERNAL: str = "internal error: the equations have an unexpected shape"
 
+@derive(Copy)
 struct Root { value: f64, at: u64 }
 
 /// The real solutions of `e == 0` for `x`: one value, or a column of them.

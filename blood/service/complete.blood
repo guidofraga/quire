@@ -1,0 +1,312 @@
+/// Completion of names being typed in a unit slot. Port of the unit part of
+/// crates/quire-service/src/lib.rs (`complete_units`). Previews need the evaluator's value
+/// formatting, which is not ported: they are empty here.
+namespace quire.service.complete
+
+/// One meaning a typed name can have: what to insert, and what it is.
+pub struct Completion { name: str, kind: str, insert: str, preview: str, title: Option<str>, quantity: Option<str>, quoted_only: bool }
+
+/// The sort key of a rank: smaller first, the same order as the Rust `Rank` (quoted, tier,
+/// class, length, catalog order).
+fn sort_key(quoted: bool, tier: u8, class: u8, len: u64, order: u64) -> u64 {
+    let q: u64 = if quoted { 1 } else { 0 }
+    let l = if len > 255 { 255 } else { len }
+    let o = if order > 65535 { 65535 } else { order }
+    ((q * 8 + tier.to_u64()) * 8 + class.to_u64()) * 256 * 65536 + l * 65536 + o
+}
+
+/// A number with its unit, as the editor shows it (`1 \'kN`, `0.001 \'m^3`).
+pub fn quantity_text(v: f64, dim: quire.units.Dim, units: quire.units.Registry) -> str {
+    let settings = quire.eval.DisplaySettings { decimals: 10, exponential_threshold: 6 }
+    let spec = quire.eval.DisplaySpec {}
+    quire.eval.format_value(quire.eval.Value.quantity(v, dim), spec, settings, units, Vec.new()) catch { quire.eval.EvalError { .. } => "" }
+}
+
+/// What a unit previews as: its value in SI, or its name when the value is one of it.
+fn unit_preview(name: str, u: quire.units.Unit, title: str) -> str {
+    let value = quantity_text(u.factor, u.dim, quire.units.Registry.new())
+    if value == "1 '${name}" { title.clone() } else { value }
+}
+
+/// The text that gives a unit its name there: `°C`, or `'%` where a plain name would not read
+/// as that unit (a variable of the same name, a quoted-only unit, or a name that is not one word).
+fn unit_insert(name: str, variable: bool) -> str {
+    let word = !name.is_empty() && !name.contains(".") && !name.contains("/") && !name.contains(" ") && !name.contains("%")
+    let bare = word && !variable && quire.units.Registry.lookup_bare(quire.units.Registry.new(), name.clone()).is_some()
+    if bare { name.clone() } else { "'${name}" }
+}
+
+/// Completions for a unit typed in a slot, best first: the units `query` matches, the document's
+/// own units (`custom`), its variables (`yours`, kind "variable") and the constants. A query
+/// starting with `'` also lists the units that are written only quoted.
+pub fn complete_units(query: str, yours: Vec<str>, custom: Vec<str>) -> Vec<Completion> {
+    let quoted = query.starts_with("'")
+    let q = if quoted { query[1..query.len()].clone() } else { query.clone() }
+    let rows: Vec<Completion> = Vec.new()
+    let keys: Vec<u64> = Vec.new()
+    let order: u64 = 0
+    let n_units = quire.units.catalog_len()
+    while order < n_units {
+        let i = quire.units.catalog_entry(order)
+        if quoted || !i.quoted {
+            let name = i.symbol.clone()
+            let variable = yours.contains(name)
+            let quoted_only = i.quoted && quire.units.Registry.lookup_bare(quire.units.Registry.new(), name).is_none()
+            let cand = quire.service.unit_search.unit_candidate(i.clone(), order)
+            let title = i.title.clone()
+            let quantity = i.quantity.clone()
+            if quire.service.unit_search.rank(q, cand) is .Some(r) {
+                keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
+                let preview = unit_preview(name.clone(), i.unit, title)
+                rows.push(Completion { name: name.clone(), kind: "unit", insert: unit_insert(name, variable), preview, title: .Some(title), quantity, quoted_only })
+            }
+        }
+        order += 1
+    }
+    for n in custom {
+        let cand = quire.service.unit_search.Candidate { symbol: n.clone(), aliases: Vec.new(), title: "", quantity: .None, class: quire.service.unit_search.CONSTANT_CLASS, quoted: false, prefix: "", order: 0 }
+        if quire.service.unit_search.rank(q, cand) is .Some(r) {
+            keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
+            rows.push(Completion { name: n.clone(), kind: "unit", insert: unit_insert(n.clone(), false), preview: "", title: .None, quantity: .None, quoted_only: false })
+        }
+    }
+    let yo: u64 = 0
+    for y in yours {
+        let cand = quire.service.unit_search.Candidate { symbol: y.clone(), aliases: Vec.new(), title: "", quantity: .None, class: 0, quoted: false, prefix: "", order: yo }
+        if quire.service.unit_search.rank(q, cand) is .Some(r) {
+            keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
+            rows.push(Completion { name: y.clone(), kind: "variable", insert: y.clone(), preview: "", title: .None, quantity: .None, quoted_only: false })
+        }
+        yo += 1
+    }
+    let co: u64 = 0
+    for c in quire.eval.constants.all() {
+        let quantity = quire.units.quantity_of(c.dim)
+        let cand = quire.service.unit_search.Candidate { symbol: c.name.clone(), aliases: Vec.new(), title: c.title.clone(), quantity: quantity.clone(), class: quire.service.unit_search.CONSTANT_CLASS, quoted: false, prefix: "", order: co }
+        if quire.service.unit_search.rank(q, cand) is .Some(r) {
+            let bare = quire.units.Registry.lookup_bare(quire.units.Registry.new(), c.name).is_none()
+            let insert = if bare { c.name.clone() } else { "#${c.name}" }
+            keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
+            rows.push(Completion { name: c.name.clone(), kind: "constant", insert, preview: quantity_text(c.value, c.dim, quire.units.Registry.new()), title: .Some(c.title.clone()), quantity, quoted_only: false })
+        }
+        co += 1
+    }
+    // insertion sort of the row indices by key (the lists are short)
+    let idx: Vec<u64> = Vec.new()
+    let k: u64 = 0
+    while k < rows.len() {
+        idx.push(k)
+        k += 1
+    }
+    let i: u64 = 1
+    while i < idx.len() {
+        let cur = idx[i]
+        let j = i
+        while j > 0 && keys[idx[j - 1]] > keys[cur] {
+            idx[j] = idx[j - 1]
+            j -= 1
+        }
+        idx[j] = cur
+        i += 1
+    }
+    let out = Vec.new()
+    let seen: Vec<str> = Vec.new()
+    for p in idx {
+        let c = rows[p].clone()
+        let key = "${c.kind}:${c.name}"
+        if !seen.contains(key.clone()) {
+            seen.push(key)
+            out.push(c.clone())
+            if out.len() >= quire.service.unit_search.LIMIT {
+                break
+            }
+        }
+    }
+    out
+}
+
+/// One row of the editor's symbol library.
+pub struct LibraryEntry { name: str, title: str, value: str }
+
+/// Constants and units for the editor's symbol library.
+pub struct Library { constants: Vec<LibraryEntry>, units: Vec<LibraryEntry> }
+
+/// Constants and units for the editor's symbol library. The constants are the built-in ones but
+/// `pi` and `∞`; the units are every built-in name (aliases included) that is not quoted only,
+/// sorted by name, each with its value in SI.
+pub fn library() -> Library {
+    let constants = Vec.new()
+    for c in quire.eval.constants.all() {
+        if c.name != "pi" && c.name != "∞" {
+            constants.push(LibraryEntry { name: c.name.clone(), title: c.title.clone(), value: quantity_text(c.value, c.dim, quire.units.Registry.new()) })
+        }
+    }
+    // the built-in names: the catalog's own definitions (not prefixed), names and aliases
+    let names: Vec<str> = Vec.new()
+    let units: Vec<quire.units.UnitInfo> = Vec.new()
+    let k: u64 = 0
+    while k < quire.units.catalog_len() {
+        let i = quire.units.catalog_entry(k)
+        if i.prefix is .None && !i.quoted {
+            let all = Vec.new()
+            all.push(i.symbol.clone())
+            for a in i.aliases.clone() {
+                all.push(a.clone())
+            }
+            for n in all {
+                names.push(n.clone())
+                units.push(i.clone())
+            }
+        }
+        k += 1
+    }
+    // sort the names by their lower case form, stable (insertion sort)
+    let keys: Vec<str> = Vec.new()
+    for n in names.clone() {
+        keys.push(quire.service.unit_search.lower(n))
+    }
+    let idx: Vec<u64> = Vec.new()
+    let m: u64 = 0
+    while m < names.len() {
+        idx.push(m)
+        m += 1
+    }
+    let p: u64 = 1
+    while p < idx.len() {
+        let cur = idx[p]
+        let j = p
+        while j > 0 && keys[idx[j - 1]] > keys[cur] {
+            idx[j] = idx[j - 1]
+            j -= 1
+        }
+        idx[j] = cur
+        p += 1
+    }
+    let rows = Vec.new()
+    for r in idx {
+        let u = units[r].clone()
+        let title = if u.prefixable { "unit · takes SI prefixes" } else { "unit" }
+        rows.push(LibraryEntry { name: names[r].clone(), title: title, value: quantity_text(u.unit.factor, u.unit.dim, quire.units.Registry.new()) })
+    }
+    Library { constants, units: rows }
+}
+
+/// Whether `a` sorts before `b` by bytes (as Rust's string order).
+fn str_before(a: str, b: str) -> bool {
+    let i: u64 = 0
+    while i < a.len() && i < b.len() {
+        if a.byte(i) != b.byte(i) {
+            return a.byte(i) < b.byte(i)
+        }
+        i += 1
+    }
+    a.len() < b.len()
+}
+
+/// `xs` sorted by bytes (selection over the unused entries; the lists are short).
+fn sort_names(xs: Vec<str>) -> Vec<str> {
+    let used = Vec.new()
+    for _x in xs.clone() {
+        used.push(false)
+    }
+    let out = Vec.new()
+    while out.len() < xs.len() {
+        let best: u64 = xs.len()
+        let i: u64 = 0
+        while i < xs.len() {
+            if !used[i] && (best == xs.len() || str_before(xs[i].clone(), xs[best].clone())) {
+                best = i
+            }
+            i += 1
+        }
+        used[best] = true
+        out.push(xs[best].clone())
+    }
+    out
+}
+
+/// The names of the built-in units (every definition's symbol and aliases, not quoted only),
+/// as the Rust `UnitRegistry::builtin` lists them.
+fn builtin_names() -> Vec<str> {
+    let out = Vec.new()
+    let k: u64 = 0
+    while k < quire.units.catalog_len() {
+        let i = quire.units.catalog_entry(k)
+        if i.prefix is .None && !i.quoted {
+            out.push(i.symbol.clone())
+            for a in i.aliases.clone() {
+                out.push(a.clone())
+            }
+        }
+        k += 1
+    }
+    out
+}
+
+/// Every meaning a name starting with `prefix` can have: the variables in `yours` (kind
+/// "variable"; their previews need the document's values and are empty here), then the
+/// constants, then the units (built-in names and the document's `custom` units), sorted and
+/// without repeats. A prefix that is a unit in full (`kN`) is listed too.
+pub fn complete(prefix: str, yours: Vec<str>, custom: Vec<str>) -> Vec<Completion> {
+    let out = Vec.new()
+    for y in yours.clone() {
+        if y.starts_with(prefix) {
+            out.push(Completion { name: y.clone(), kind: "variable", insert: y.clone(), preview: "", title: .None, quantity: .None, quoted_only: false })
+        }
+    }
+    let consts = Vec.new()
+    let cnames = Vec.new()
+    for c in quire.eval.constants.all() {
+        if c.name.starts_with(prefix) {
+            cnames.push(c.name.clone())
+            consts.push(c.clone())
+        }
+    }
+    for n in sort_names(cnames) {
+        let c = find_const(consts.clone(), n.clone())
+        let variable = yours.contains(n.clone())
+        let bare = !variable && quire.units.Registry.lookup_bare(quire.units.Registry.new(), n.clone()).is_none()
+        let insert = if bare { n.clone() } else { "#${n}" }
+        let preview = quantity_text(c.value, c.dim, quire.units.Registry.new())
+        out.push(Completion { name: n.clone(), kind: "constant", insert, preview, title: .Some(c.title.clone()), quantity: quire.units.quantity_of(c.dim), quoted_only: false })
+    }
+    let names = Vec.new()
+    for n in builtin_names() {
+        if n.starts_with(prefix) {
+            names.push(n.clone())
+        }
+    }
+    for n in custom {
+        if n.starts_with(prefix) {
+            names.push(n.clone())
+        }
+    }
+    if !prefix.is_empty() && quire.units.Registry.lookup_bare(quire.units.Registry.new(), prefix).is_some() {
+        names.push(prefix.clone())
+    }
+    let units = sort_names(names)
+    let last = ""
+    for n in units {
+        if n == last || quire.units.Registry.lookup(quire.units.Registry.new(), n.clone()).is_none() {
+            continue
+        }
+        last = n.clone()
+        let variable = yours.contains(n.clone())
+        let info = quire.units.unit_info(n.clone())
+        let quantity: Option<str> = if info is .Some(i) { i.quantity } else { Option.None }
+        let title: Option<str> = if info is .Some(i) { .Some(i.title.clone()) } else { Option.None }
+        let quoted_only = info is .Some(i) && i.quoted && quire.units.Registry.lookup_bare(quire.units.Registry.new(), n.clone()).is_none()
+        out.push(Completion { name: n.clone(), kind: "unit", insert: unit_insert(n.clone(), variable), preview: "", title, quantity, quoted_only })
+    }
+    out
+}
+
+/// The constant named `n` among `consts`.
+fn find_const(consts: Vec<quire.eval.constants.Constant>, n: str) -> quire.eval.constants.Constant {
+    for c in consts {
+        if c.name == n {
+            return c.clone()
+        }
+    }
+    quire.eval.constants.Constant { name: "", title: "", value: 0.0, dim: quire.units.Dim.none() }
+}
