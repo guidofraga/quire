@@ -6,6 +6,7 @@ Thanks for helping. This page gets you set up and says what a good change looks 
 - [Guidelines](docs/04-guidelines.md): how code, styles and the words in the app are written; accessibility; recipes for common changes.
 - [Testing](docs/05-testing.md): what is tested where, and how to write a test that lasts.
 - [Releasing](docs/06-releasing.md): how a version reaches users (maintainers).
+- [AGENTS.md](AGENTS.md): the short version for AI coding agents, with what they tend to get wrong here.
 
 If something here is unclear or out of date, fixing it is a welcome first contribution.
 
@@ -24,6 +25,7 @@ If something here is unclear or out of date, fixing it is a welcome first contri
 | `app/` | The desktop app: SolidJS front end in `app/src`, Tauri shell in `app/src-tauri`, Playwright tests in `app/e2e` |
 | `docs/` | Architecture, file format, math syntax, code map, guidelines, testing, releasing |
 | `schema/` | JSON Schema for `document.json` |
+| `site/` | The product page, and `llms.txt`, the guide for programs and AI assistants that write calculations |
 | `tools/` | Build scripts for the bundled `QuireMath` and `QuireText` fonts |
 
 ## Getting set up
