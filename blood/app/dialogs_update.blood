@@ -117,7 +117,8 @@ fn dlg_run(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, s
         cmds.send(.Palette)
         return
     }
-    dlg_remember(mut s, id)
+    // a variable or a symbol is not remembered
+    if !id.starts_with("reveal:") && !id.starts_with("snippet:") { dlg_remember(mut s, id) }
     match id {
         "new" => cmds.send(.New(0))
         "page_setup" => show_dialog(mut s, "page")
