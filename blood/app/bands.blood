@@ -66,17 +66,112 @@ fn one_band(s: State, mut v: ui.View<Msg>, page: u64, settings: std.json.Value, 
     let left = band_words(s, member_str(band, "left"), page)
     let center = band_words(s, member_str(band, "center"), page)
     let right = band_words(s, member_str(band, "right"), page)
-    if left == "" && center == "" && right == "" { return }
+    // a slot's image: as tall as asked, never taller than the band; its width follows
+    let image = object_at(band, "image")
+    let src = member_str(image, "src")
+    let has_image = src != ""
+    if !has_image && left == "" && center == "" && right == "" { return }
+    let room = if header { g.top } else { g.bottom }
+    let ih = 0.0
+    let iw = 0.0
+    let in_left = member_str(image, "slot")
+    let image_x = 0.0
+    let left_room = 0.0
+    let right_room = 0.0
+    let center_shift = 0.0
+    if has_image {
+        let asked = length_px(image, "height", room / 2.0)
+        let most = std.f64.max(text_h, room - 6.0 - (if rule.is_object() { 4.0 } else { 0.0 }))
+        ih = std.f64.min(std.f64.max(asked, 4.0), most)
+        iw = std.f64.min(ih * s.picture_ratio(src), width)
+        if in_left == "right" {
+            image_x = width - iw
+            right_room = iw + 6.0
+        } else if in_left == "center" {
+            let words = if center == "" { 0.0 } else { center.len().to_f64() * 6.0 + 6.0 }
+            image_x = std.f64.max((width - iw - words) / 2.0, 0.0)
+            center_shift = if center == "" { 0.0 } else { (iw + 6.0) / 2.0 }
+        } else {
+            left_room = iw + 6.0
+        }
+    }
     let slot = (if header { 2000000u64 } else { 3000000u64 }) + page
-    v.col_ix(slot, ui.Box { w: .Hug, pad: inset((g.left * s.zoom).to_f32(), ((top + text_top) * s.zoom).to_f32()) }) { mut v =>
-        quire.app.text_view.draw_band(mut v, left, center, right, width, s.zoom, 0x5f6670u32, s.text)
+    let none = ""
+    band_row(s, mut v, slot, g.left + left_room, top + text_top, left.clone(), none.clone(), none.clone(), width - left_room)
+    band_row(s, mut v, slot + 100000, g.left + center_shift, top + text_top, none.clone(), center.clone(), none.clone(), width)
+    band_row(s, mut v, slot + 200000, g.left, top + text_top, none.clone(), none.clone(), right.clone(), width - right_room)
+    if has_image {
+        let id = s.picture(src)
+        if !id.is_none() {
+            let image_top = top + text_top + (text_h - ih) / 2.0
+            v.col_ix(slot + 300000, ui.Box { w: .Hug, pad: inset(((g.left + image_x) * s.zoom).to_f32(), (image_top * s.zoom).to_f32()) }) { mut v =>
+                v.image("band-image", ui.Size { w: (iw * s.zoom).to_f32(), h: (ih * s.zoom).to_f32() }, id)
+            }
+        }
     }
     if rule.is_object() {
-        let at = if header { text_top + 16.5 } else { text_top - 4.5 }
+        let extra = std.f64.max((ih - text_h - 1.0) / 2.0, 0.0)
+        let at = if header { text_top + 16.5 + extra } else { text_top - 4.5 - extra }
         let ink = v.style(ui.Style { bg: .Some(rgb(0x5f6670)) })
         let thick = length_px(rule, "width", 1.0)
         v.col_ix(slot + 500000, ui.Box { w: .Hug, pad: inset((g.left * s.zoom).to_f32(), ((top + at) * s.zoom).to_f32()) }) { mut v =>
             v.rect("rule", ui.Box { w: .Fixed((width * s.zoom).to_f32()), h: .Fixed((thick * s.zoom).to_f32()), style: ink })
+        }
+    }
+}
+
+priv fn band_row(s: State, mut v: ui.View<Msg>, key: u64, x: f64, y: f64, move left: str, move center: str, move right: str, width: f64) {
+    if left == "" && center == "" && right == "" { return }
+    v.col_ix(key, ui.Box { w: .Hug, pad: inset((x * s.zoom).to_f32(), (y * s.zoom).to_f32()) }) { mut v =>
+        quire.app.text_view.draw_band(mut v, left, center, right, width, s.zoom, 0x5f6670u32, s.text)
+    }
+}
+
+/// Whether `spec` ("all", "odd", "even", "2", "1-3,5") names page `n`, counted from 1.
+pub fn page_matches(spec: str, n: u64) -> bool {
+    let t = spec.trim()
+    if t == "" || t == "all" { return true }
+    if t == "odd" { return n % 2 == 1 }
+    if t == "even" { return n % 2 == 0 }
+    for part in t.split(",") {
+        let first: Option<u64> = .None
+        let last: Option<u64> = .None
+        let k = 0u64
+        for end in part.split("-") {
+            let value: Option<u64> = try { .Some(std.num.parse_u64(end.trim())?) } catch { _ => .None }
+            if k == 0 { first = value } else if k == 1 { last = value }
+            k += 1
+        }
+        if first is .Some(a) {
+            if last is .Some(b) {
+                if n >= a && n <= b { return true }
+            } else if n == a {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The pictures behind a sheet: over the whole paper, or inside its margins.
+pub fn sheet_backgrounds(s: State, mut v: ui.View<Msg>, page: u64) {
+    let settings = object_at(s.doc.json, "page")
+    let .Some(list) = settings.get_view("backgrounds") else { return }
+    let g = s.geom
+    let top = page.to_f64() * (g.h + SHEET_GAP)
+    for i in 0..list.len() {
+        let .Some(one) = list.at_view(i) else { continue }
+        let b = one.to_owned()
+        if !page_matches(member_str(b, "pages"), page + 1) { continue }
+        let id = s.picture(member_str(b, "src"))
+        if id.is_none() { continue }
+        let whole = member_str(b, "fit") == "page"
+        let x = if whole { 0.0 } else { g.left }
+        let y = if whole { top } else { top + g.top }
+        let w = if whole { g.w } else { g.w - g.left - g.right }
+        let h = if whole { g.h } else { g.h - g.top - g.bottom }
+        v.col_ix(4000000 + page * 100 + i, ui.Box { w: .Hug, pad: inset((x * s.zoom).to_f32(), (y * s.zoom).to_f32()) }) { mut v =>
+            v.image("page-background", ui.Size { w: (w * s.zoom).to_f32(), h: (h * s.zoom).to_f32() }, id)
         }
     }
 }

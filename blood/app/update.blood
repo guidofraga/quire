@@ -353,6 +353,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     let before = s.selected.clone()
     apply(mut s, move msg, mut cmds)
     s.reveal(how, before, again, mut cmds)
+    s.update_trace()
     }
     portal_wait(mut s, mut cmds)
     math_settle(mut s)
