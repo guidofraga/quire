@@ -518,6 +518,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             if href.starts_with("#") {
                 s.commit()
                 s.selected = href[1..].clone()
+                // focusing the region scrolls it into view
+                refocus(mut cmds)
             } else {
                 s.message = "Open in a browser: ${href}"
             }
