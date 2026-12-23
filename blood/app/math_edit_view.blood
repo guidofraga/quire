@@ -457,7 +457,6 @@ fn big_box(d: quire.mathedit.Doc, id: u64, env: Env, ctx: Ctx, depth: u64) -> Mb
             add(mut low, var)
         }
         let out = fraction(top, low, env)
-        add(mut out, space(0.12, env))
         add(mut out, slot_row(d, id, 0, env, ctx, false, depth))
         return out
     }
@@ -466,7 +465,6 @@ fn big_box(d: quire.mathedit.Doc, id: u64, env: Env, ctx: Ctx, depth: u64) -> Mb
         add(mut under, upright("→", small))
         add(mut under, slot_row(d, id, 2, small, ctx, false, depth))
         let out = limits(upright("lim", env), Mbox {}, under, env)
-        add(mut out, space(0.18, env))
         add(mut out, slot_row(d, id, 0, env, ctx, false, depth))
         return out
     }

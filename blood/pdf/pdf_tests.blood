@@ -41,3 +41,14 @@ test "the footer date is written for the language" {
     assert local_date("2026-03-05", "pt-BR") == "05/03/2026"
     assert local_date("2026-03-05", "de") == "05.03.2026"
 }
+
+test "the local offset is read from the zone file" {
+    // one type, three hours west, no transitions
+    let d: Vec<u8> = [84, 90, 105, 102]
+    for _ in 4..32 { d.push(0) }
+    for b in [0u8, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 4] { d.push(b) }
+    for b in [255u8, 255, 213, 208, 0, 0] { d.push(b) }
+    assert zone_offset(d.view_of(), 0) == -10800
+    let other: Vec<u8> = [1, 2, 3]
+    assert zone_offset(other.view_of(), 0) == 0
+}

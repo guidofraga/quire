@@ -56,6 +56,23 @@ priv fn content(ops: Vec<Op>, height: f64, mut used: Vec<Map<u64, u32>>) -> str 
     for o in ops {
         match o {
             .Run { font, size, x, y, glyphs, color, turn } => {
+                // hinted advances move glyphs apart: say what the run reads, so that the gaps
+                // are not taken for spaces when the text is copied
+                let adjusted = false
+                for g in glyphs { if std.f64.abs(g.adj) >= 0.5 { adjusted = true } }
+                if adjusted {
+                    out.push("/Span <</ActualText <FEFF")
+                    for g in glyphs {
+                        if g.cp < 0x10000 {
+                            hex4(mut out, g.cp)
+                        } else {
+                            let v = g.cp - 0x10000
+                            hex4(mut out, 0xD800 + (v >> 10))
+                            hex4(mut out, 0xDC00 + (v & 1023))
+                        }
+                    }
+                    out.push(">>> BDC ")
+                }
                 out.push("BT /F$font ${num(size)} Tf ${rgb(color)} rg ${if turn { "0 1 -1 0" } else { "1 0 0 1" }} ${num(x)} ${num(height - y)} Tm [<")
                 for g in glyphs {
                     hex4(mut out, g.gid)
@@ -63,6 +80,7 @@ priv fn content(ops: Vec<Op>, height: f64, mut used: Vec<Map<u64, u32>>) -> str 
                     if !used[font].contains(g.gid.to_u64()) { used[font].insert(g.gid.to_u64(), g.cp) }
                 }
                 out.push(">] TJ ET\n")
+                if adjusted { out.push("EMC\n") }
             },
             .Rect { x, y, w, h, color } => out.push("${rgb(color)} rg ${num(x)} ${num(height - y - h)} ${num(w)} ${num(h)} re f\n"),
             .Path { pts, width, color, closed, fill } => {

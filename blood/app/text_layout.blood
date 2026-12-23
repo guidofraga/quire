@@ -114,9 +114,16 @@ fn atom_width(a: Atom) -> f64 {
     match a {
         .Word { text, look } => text_width(text, look),
         .Space(l) => text_width(" ", l),
-        .Formula { e, size, .. } => quire.app.math_view.measure(e, size.to_f32()).0.to_f64(),
+        .Formula { e, size, units, constants, .. } => formula_size(e, size, units, constants).0,
         .Break => 0.0,
     }
+}
+
+/// `(width, height, baseline)` of a formula, as `paint` draws it.
+pub fn formula_size(e: quire.ast.Expr, size: f64, units: Vec<str>, constants: Vec<str>) -> (f64, f64, f64) {
+    let names = quire.app.math_view.Names { units: units.clone(), constants: constants.clone() }
+    let m = quire.app.math_view.measure_named(e, size.to_f32(), names)
+    (m.0.to_f64(), m.1.to_f64(), m.2.to_f64())
 }
 
 /// Sets `atoms` from `top` in the column `left ..= left + width`, breaking at spaces.
@@ -192,10 +199,10 @@ fn flush(mut s: Sheet, atoms: Vec<Atom>, line: Vec<Piece>, strut: Look, left: f6
                 asc = std.f64.max(asc, lb.0 - look.shift)
                 desc = std.f64.max(desc, lb.1 - lb.0 + look.shift)
             },
-            .Formula { e, size, .. } => {
-                let m = quire.app.math_view.measure(e, size.to_f32())
-                asc = std.f64.max(asc, m.2.to_f64())
-                desc = std.f64.max(desc, (m.1 - m.2).to_f64())
+            .Formula { e, size, units, constants, .. } => {
+                let m = formula_size(e, size, units, constants)
+                asc = std.f64.max(asc, m.2)
+                desc = std.f64.max(desc, m.1 - m.2)
             },
             _ => (),
         }
