@@ -138,7 +138,7 @@ fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
     let text = std.text.join(s.recent, "\n")
     try {
         std.sys.Fs.make_dir_all(std.path.parent(file)?)?
-        std.sys.write_text(file, text)?
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(text))?
     } catch {
         // A read-only home only loses the recent list.
         std.sys.IoError { .. } => { s.message = "Could not write the recent files list" }
@@ -187,6 +187,13 @@ pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
         s.saving_as = true
         s.path_field = path.clone()
         s.message = "${path} already exists. Save again to overwrite it."
+        return false
+    }
+    // Gone or moved since it was opened: writing it anew would leave its pictures behind.
+    let gone = "recreate ${path}"
+    if path == s.path && s.stamp.is_some() && s.armed != gone && quire.service.files.file_stamp(path) is .None {
+        s.armed = gone
+        s.message = "${path} is no longer there. Save again to write it anew, without its other files."
         return false
     }
     let bundle = s.bundle_to_save(path)
