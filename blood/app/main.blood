@@ -12,21 +12,19 @@ pub fn document_argument(args: Vec<str>) -> Option<str> {
     .None
 }
 
-/// The directory of the shipped text fonts: beside the binary's checkout, else under the
-/// current directory. `$QUIRE_FONTS` overrides.
+/// The directory of the shipped text fonts: `fonts` beside the program (as `build.sh` leaves
+/// it), else the checkout's, else the system's copy. `$QUIRE_FONTS` overrides.
 fn text_fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var("QUIRE_FONTS") is .Some(dir) { return dir }
-    let tries: Vec<str> = ["app/fonts", "blood/app/fonts"]
-    let cmdline: Option<str> = try std.sys.Fs.read_text("/proc/self/cmdline")
-    if cmdline is .Some(line) {
-        let end = 0u64
-        let slash = 0u64
-        while end < line.len() && line.byte(end) != 0 {
-            if line.byte(end) == '/' { slash = end + 1 }
-            end += 1
-        }
-        if slash > 0 { tries = ["${line[..slash]}../app/fonts", "app/fonts", "blood/app/fonts"] }
+    let tries: Vec<str> = []
+    // where the program really is, however it was started (a link, or a name found on PATH)
+    let exe: Option<str> = try std.sys.Fs.resolve("/proc/self/exe")
+    if exe is .Some(path) {
+        let dir = std.path.parent(path) catch { std.NotFound { .. } => "." }
+        tries.push(std.path.join(dir, "fonts"))
+        tries.push(std.path.join(dir, "../app/fonts"))
     }
+    for dir in ["/usr/share/quire/fonts", "app/fonts", "blood/app/fonts"] { tries.push(dir.clone()) }
     for dir in tries {
         if std.sys.Fs.exists("$dir/QuireText-Regular.woff") ?? false { return dir.clone() }
     }
@@ -64,6 +62,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         let benching = false
         for a in args { if a == "--bench" { benching = true } }
         if !benching && document_argument(args) is .Some(path) { s.open(path) }
+        else if !benching { dlg_launch(mut s) }
         s.take_recovery_file()
         for i in 0..args.len() {
             if args[i] == "--show" && i + 1 < args.len() { s.show(args[i + 1]) }

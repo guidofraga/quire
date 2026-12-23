@@ -65,6 +65,8 @@ pub struct Item {
     result: Option<quire.ast.Expr> = .None
     units: Vec<str> = []
     constants: Vec<str> = []
+    /// Unit fractions are stacked (the setting "units on one line" is off).
+    stacked: bool = false
     /// The name this definition gives a new meaning to (`V` hides the volt): dotted underline.
     marked: str = ""
     /// A check written as a comparison: ✓ or ✗ stands where `= 1` would.
@@ -903,22 +905,62 @@ fn paginate(mut items: Vec<Item>, g: PageGeom) -> u64 {
     let flow: Vec<f64> = []
     let shift = 0.0
     let pages: u64 = 1
+    // after a page break everything starts on the next page at the earliest
+    let break_to: u64 = 0
     for i in 0..items.len() {
         let y = items[i].y + shift
         let page = (y / room).to_u64()
+        if page < break_to {
+            shift += break_to.to_f64() * room - y
+            y = break_to.to_f64() * room
+            page = break_to
+        }
         let inside = y - page.to_f64() * room
-        if inside + items[i].h > room && items[i].h <= room {
+        let brk = items[i].kind == "pagebreak"
+        if !brk && inside > 0.0 && inside + items[i].h > room && items[i].h <= room {
             shift += room - inside
             y += room - inside
             page += 1
             inside = 0.0
         }
+        // a heading is kept with what follows: it moves to the top of this page too
+        if !brk && i > 0 && page > 0 && is_heading(items[i - 1]) && (flow[i - 1] / room).to_u64() == page - 1 && flow[i - 1] > (page - 1).to_f64() * room {
+            let gap = items[i].y - items[i - 1].y
+            if gap >= 0.0 && gap + items[i].h <= room {
+                shift = page.to_f64() * room - items[i - 1].y
+                flow[i - 1] = page.to_f64() * room
+                items[i - 1].page_y = page.to_f64() * (g.h + SHEET_GAP) + g.top
+                y = items[i].y + shift
+                inside = y - page.to_f64() * room
+            }
+        }
         flow.push(y)
         items[i].page_y = page.to_f64() * (g.h + SHEET_GAP) + g.top + inside
+        if brk {
+            break_to = page + 1
+            shift = std.f64.max(shift, break_to.to_f64() * room - (items[i].y + items[i].h))
+        }
         let last = ((y + items[i].h) / room).to_u64() + 1
         if last > pages { pages = last }
     }
     pages
+}
+
+/// A text region that opens with `#` to `######`, after its optional style line.
+fn is_heading(it: Item) -> bool {
+    if it.kind != "text" { return false }
+    let first = true
+    let styled = it.source.starts_with("{")
+    for line in it.source.split("\n") {
+        if first && styled {
+            first = false
+            continue
+        }
+        let n = 0u64
+        while n < line.len() && line.byte(n) == '#' { n += 1 }
+        return n >= 1 && n <= 6 && n < line.len() && line.byte(n) == ' '
+    }
+    false
 }
 
 /// Evaluates the document and rebuilds what the page shows.
@@ -992,7 +1034,8 @@ pub fn State.refresh(mut s: State) {
                 }
                 for name in o.names_read_as_units { items[i].units.push(name.clone()) }
                 items[i].constants = o.constants.clone()
-                if o.defines is .Some(n) && o.plot is .None && quire.service.redefines(n, false, quire.units.Registry.new()) is .Some(r) { items[i].marked = r.name.clone() }
+                items[i].stacked = !dlg_on(s, "flatUnits")
+                if dlg_on(s, "nameNotes") && o.defines is .Some(n) && o.plot is .None && quire.service.redefines(n, false, quire.units.Registry.new()) is .Some(r) { items[i].marked = r.name.clone() }
                 items[i].comparison = o.check.is_some() && is_comparison(view.input)
                 if utilisation_shown(s.doc) && o.utilisation is .Some(u) { items[i].used = percent(u) }
                 if o.check is .Some(ok) {
@@ -1211,7 +1254,7 @@ pub fn percent(u: f64) -> str {
 }
 
 pub fn names_of(item: Item) -> quire.app.math_view.Names {
-    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone(), flat_units: true, marked: item.marked.clone() }
+    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone(), flat_units: !item.stacked, marked: item.marked.clone() }
 }
 
 /// How far the formula and its result reach above and below the shared baseline, at `size`.
