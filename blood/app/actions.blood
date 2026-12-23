@@ -373,13 +373,14 @@ priv fn act_order(a: str, b: str) -> Ordering {
 
 // Pages and view
 
-priv fn act_page(mut s: State, key: str, val: str) {
+fn act_page(mut s: State, key: str, val: str) {
     s.commit()
     let page: std.json.Value = json_of("{}")
     if s.doc.json.get_view("page") is .Some(p) { page = p.to_owned() }
     let next = with_member(page, key, json_str(val))
     if next.encode() == page.encode() { return }
-    s.checkpoint()
+    // switching the view is not an edit
+    if key != "view" { s.checkpoint() }
     s.doc.json = with_member(s.doc.json, "page", next)
     s.refresh()
 }
@@ -823,7 +824,7 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "insert_area" => act_add(mut s, "area", "\"height\":90,\"title\":\"Area\",\"regions\":[]")
         "insert_solve" => act_add(mut s, "solve", "\"guesses\":[\"x := 1\",\"y := 1\"],\"given\":[\"x^2 + y^2 == 4\",\"y == 2*x\"],\"find\":\"[x; y] := find(x, y)\",\"show\":\"value\"")
         "insert_choice" => act_add(mut s, "choice", "\"name\":\"d\",\"options\":[\"10 mm\",\"12 mm\",\"16 mm\",\"20 mm\"]")
-        "insert_pagebreak" => act_add(mut s, "pagebreak", "")
+        "insert_pagebreak" => s.insert_page_break()
         "insert_toc" => act_contents(mut s, "headings", "Contents")
         "insert_figures" => act_contents(mut s, "figures", "List of Figures")
         "insert_tables" => act_contents(mut s, "tables", "List of Tables")
