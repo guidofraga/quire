@@ -18,7 +18,7 @@ pub struct PanelState {
     with: str = ""
     /// Which match is current, from 0.
     found: u64 = 0
-    match_case: bool = false
+    match_case: bool = true
     whole_word: bool = false
     /// The outline's tab: 0 headings, 1 figures, 2 checks.
     tab: u64 = 0
@@ -597,17 +597,65 @@ fn button_line(s: State, mut v: ui.View<Msg>, key: str, label: str, move msg: Ms
         hover_bg: .Some(k.hover), border: .Some(k.border), border_w: 1.0, radius: 6.0
         pad: ui.Insets.xy(10.0, 0.0), font: ui.Font.sized(12.5, 0)
     })
-    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
-        v.button_box("b", label, .Hug, .Fixed(26.0), style, move msg)
+    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+        v.button_box("b", label, .Hug, .Fixed(28.0), style, move msg)
     }
 }
 
 fn series_title(s: State, mut v: ui.View<Msg>, id: str, i: u64, title: str) {
     let k = control_ink(s.dark)
-    v.row("title", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+    let line = v.style(ui.Style { bg: .Some(k.border) })
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+    v.row("title", ui.Box { h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
+        if s.selected == id && region_json(s, id).get_view("series") is .Some(_) && region_json(s, id).get_view("z").is_none() {
+            let dash = v.style(ui.Style { bg: .Some(series_colour(s, id, i)), radius: 1.5 })
+            v.rect("dash", ui.Box { w: .Fixed(12.0), h: .Fixed(3.0), style: dash })
+        }
         chrome_line(mut v, "t", title, 12.0, ui.FACE_SEMIBOLD, k.ink, 16.0)
         v.space()
         link_button(mut v, "x", "✕", 12.0, 0, k.muted, 18.0, .Panel(.RemoveSeries { id: id.clone(), at: i }))
+    }
+}
+
+fn hex_digit(c: u8) -> u32 {
+    if c >= 48 && c <= 57 { (c - 48).to_u32() }
+    else if c >= 97 && c <= 102 { (c - 87).to_u32() }
+    else if c >= 65 && c <= 70 { (c - 55).to_u32() }
+    else { 0 }
+}
+
+/// A series' own `#rrggbb`, else its place in the plot's palette.
+fn series_colour(s: State, id: str, i: u64) -> ui.Color {
+    let own = shown_value(value_at(region_json(s, id), "series.$i.style.color"))
+    if own.len() == 7 && own.starts_with("#") {
+        let n: u32 = 0
+        for at in 1..7u64 { n = n * 16 + hex_digit(own.byte(at)) }
+        return rgb(n)
+    }
+    let palette: Vec<u32> = [0x2a78d6, 0xd9622b, 0x1b9e77, 0x9c5bd6]
+    rgb(palette[i % 4])
+}
+
+/// The "Colour" of a series, shown; there is no colour picker to change it with.
+fn swatch(s: State, mut v: ui.View<Msg>, id: str, i: u64) {
+    labelled(mut v, "colour", tr(s, "plot.colour"), s.dark) { mut v => swatch_box(s, mut v, id, i) }
+}
+
+fn swatch_box(s: State, mut v: ui.View<Msg>, id: str, i: u64) {
+    let k = control_ink(s.dark)
+    let box = v.style(ui.Style { bg: .Some(k.field), border: .Some(k.border), border_w: 1.0, radius: 5.0 })
+    let fill = v.style(ui.Style { bg: .Some(series_colour(s, id, i)) })
+    v.col("box", ui.Box { h: .Fixed(24.0), style: box, pad: ui.Insets.xy(5.0, 4.0) }) { mut v =>
+        v.rect("fill", ui.Box { h: .Fill, style: fill })
+    }
+}
+
+fn axis_title(s: State, mut v: ui.View<Msg>, text: str) {
+    let k = control_ink(s.dark)
+    let line = v.style(ui.Style { bg: .Some(k.border) })
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+    v.col("h", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 6.0 } }) { mut v =>
+        chrome_line(mut v, "t", text, 12.0, ui.FACE_SEMIBOLD, k.muted, 16.0)
     }
 }
 
@@ -625,16 +673,20 @@ fn plot_fields(s: State, mut v: ui.View<Msg>, id: str) {
                     if range != "" { "x" } else { "1, 2, 3…" }, true)
                 input(s, mut v, "range", tr(s, "plot.range"), id, "$p.range", "s", tr(s, "plot.data"), true)
             }
-            input(s, mut v, "label", tr(s, "plot.label"), id, "$p.label", "s",
-                if y != "" { y.clone() } else { tr(s, "plot.seriesPlaceholder") }, false)
+            pair(mut v, "lc") { mut v =>
+                input(s, mut v, "label", tr(s, "plot.label"), id, "$p.label", "s",
+                    if y != "" { y.clone() } else { tr(s, "plot.seriesPlaceholder") }, false)
+                swatch(s, mut v, id, i)
+            }
             draw_as(s, mut v, id, i)
         }
     }
     button_line(s, mut v, "add", tr(s, "plot.addSeries"), .Panel(.AddSeries(id.clone())))
+    v.spacer("axes", .Fixed(1.0), .Fixed(8.0))
     for a in 0..2u64 {
         let axis = if a == 0 { "x" } else { "y" }
         v.col_at("axis", a, ui.Box { h: .Hug }) { mut v =>
-            subtitle(s, mut v, "h", tr(s, if a == 0 { "plot.horizontalAxis" } else { "plot.verticalAxis" }))
+            axis_title(s, mut v, tr(s, if a == 0 { "plot.horizontalAxis" } else { "plot.verticalAxis" }))
             pair(mut v, "tu") { mut v =>
                 input(s, mut v, "title", tr(s, "plot.title"), id, "axes.$axis.label", "s", tr(s, "plot.automatic"), false)
                 input(s, mut v, "unit", tr(s, "plot.unit"), id, "axes.$axis.unit", "s", tr(s, "plot.automatic"), true)
@@ -789,7 +841,7 @@ fn position_fields(s: State, mut v: ui.View<Msg>, id: str, kind: str) {
 
 fn stat(s: State, mut v: ui.View<Msg>, key: str, label: str, value: str, bad: bool) {
     let k = control_ink(s.dark)
-    v.row(key, ui.Box { h: .Fixed(23.0), align: .Center }) { mut v =>
+    v.row(key, ui.Box { h: .Fixed(26.0), align: .Center }) { mut v =>
         chrome_line(mut v, "l", label, 13.0, 0, k.ink, 15.0)
         v.space()
         chrome_line(mut v, "v", value, 13.0, if bad { ui.FACE_SEMIBOLD } else { 0u8 }, if bad { k.error } else { k.muted }, 15.0)
@@ -820,10 +872,21 @@ fn document_summary(s: State, mut v: ui.View<Msg>) {
         input(s, mut v, "dec", tr(s, "inspector.decimals"), "", "settings.display.decimals", "n", "4", false)
     }
     v.col("setup", ui.Box { h: .Hug, gap: 6.0, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        link_button(mut v, "document", "${tr(s, "setup.documentTitle")}…", 12.0, 0, k.ink, 14.0, .Panel(.Dialog("document")))
-        link_button(mut v, "page", "${tr(s, "setup.pageTitle")}…", 12.0, 0, k.ink, 14.0, .Panel(.Dialog("page")))
+        underlined(s, mut v, "document", "${tr(s, "setup.documentTitle")}…", .Panel(.Dialog("document")))
+        underlined(s, mut v, "page", "${tr(s, "setup.pageTitle")}…", .Panel(.Dialog("page")))
     }
     empty_note(s, mut v, tr(s, "inspector.selectRegion"))
+}
+
+/// `.insp-link` in the summary: underlined text.
+fn underlined(s: State, mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let k = control_ink(s.dark)
+    let wide = v.measure_text(label, ui.Font.sized(12.0, 0))
+    v.col(key, ui.Box { h: .Hug }) { mut v =>
+        link_button(mut v, "b", label, 12.0, 0, k.ink, 16.0, move msg)
+        let line = v.style(ui.Style { bg: .Some(k.ink) })
+        v.rect("line", ui.Box { w: .Fixed(wide), h: .Fixed(1.0), style: line })
+    }
 }
 
 fn empty_note(s: State, mut v: ui.View<Msg>, text: str) {
@@ -846,7 +909,7 @@ pub fn inspector_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let rule = v.style(ui.Style { bg: .Some(k.border) })
     v.row("inspector", ui.Box { w: .Fixed(290.0), h: .Fill, style: side }) { mut v =>
         v.rect("border", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule })
-        v.scroll("body", ui.Box { w: .Fixed(289.0), h: .Fill, pad: ui.Insets { left: 14.0, top: 4.0, right: 14.0, bottom: 24.0 } }) { mut v =>
+        v.scroll("body", ui.Box { w: .Fixed(289.0), h: .Fill, pad: ui.Insets { left: 14.0, top: 3.0, right: 14.0, bottom: 24.0 } }) { mut v =>
             if find_region(s.doc, s.selected) is .Some(r) {
                 let shows = if s.item_index(s.selected) is .Some(i) { s.items[i].show } else { false }
                 v.col(r.id, ui.Box { h: .Hug }) { mut v =>
