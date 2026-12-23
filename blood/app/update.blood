@@ -38,6 +38,8 @@ namespace quire.app
     ToggleShow
     Quit
     Refocus
+    /// A click on empty paper, at document coordinates.
+    PageClick { x: f64, y: f64 }
     /// A choice control picked its option.
     Pick { id: str, key: str }
     /// Replace one region's whole JSON: one undo step.
@@ -57,7 +59,10 @@ pub const DEBOUNCE_MS: i64 = 150
 pub fn editor_id(s: State) -> Option<ui.Id> {
     let .Some(ed) = s.editing else { return .None }
     let box = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("at-${ed.id}").child("box")
-    .Some(if ed.kind is .Text { box.child("l${ed.line}") } else { box.child("ed") })
+    if ed.kind is .Cell { return .Some(box.child("ed")) }
+    // The line editor is one node wherever it is, so it keeps the focus from line to line.
+    let at = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("editor")
+    .Some(if ed.kind is .Text { at.child("l${ed.line}") } else { at.child("ed") })
 }
 
 /// Focus follows the next redraw: a field that has just appeared cannot take focus before it.
@@ -329,7 +334,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
                 s.break_line()
                 focus_editor(s, mut cmds)
             } else {
-                s.commit()
+                let line = s.editing is .Some(ed) && ed.kind is .Line
+                if line { s.next_line() } else { s.commit() }
                 refocus(mut cmds)
             }
         }
@@ -337,12 +343,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             if s.palette { s.palette = false }
             else if s.saving_as { s.saving_as = false }
             else if s.editing.is_some() {
-                // A text edit is kept: there is no other way to leave it from the keyboard.
-                if s.editing is .Some(ed) && ed.kind is .Text { s.commit() }
-                else {
-                    let empty = s.editing is .Some(ed) && ed.kind is .Line && ed.lines[0].trim() == ""
-                    if empty { s.commit() } else { s.editing = .None }
-                }
+                // Escape keeps what was typed, as the original does.
+                s.commit()
                 refocus(mut cmds)
             } else { s.selected = "" }
         }
@@ -443,6 +445,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             else if (std.num.parse_u64(n) ?? 99u64) <= 17 { s.set_display("decimals", n, true) }
         }
         .ToggleShow => s.toggle_show()
+        .PageClick { x, y } => {
+            s.start_line(x, y)
+            refocus(mut cmds)
+        }
         .Pick { id, key } => s.pick(id, key)
         .SetRegion { id, json } => s.set_region(id, json)
         .SetMeta { json } => s.set_meta(json)

@@ -121,8 +121,8 @@ fn draw_3d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
         curve_tris(mut tris, p.series[k].xs, p.series[k].ys, p.series[k].zs, p.series[k].connect, box, view, series_color(p, k))
     }
     let i: u64 = 0
-    let muted = text_style(mut v, theme.muted)
-    let ink = text_style(mut v, theme.ink)
+    let muted = text_style(mut v, theme.muted, SIZE)
+    let ink = text_style(mut v, theme.ink, SIZE)
     if p.axes {
         for axis in 0..3u8 {
             let base = label_edge(axis, view)
@@ -134,12 +134,12 @@ fn draw_3d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
                 let at = view.at(along(base, axis, u))
                 segment(mut tris, at, outward(at, view, 4.0), 1.0, theme.axis)
                 let to = outward(at, view, 15.0)
-                label(mut v, i, number(value, step_of(t), labels.group_digits), to.x.to_f32(), to.y.to_f32() + 0.33 * SIZE, 1u8, width, muted)
+                label(mut v, i, number(value, step_of(t), labels.group_digits), to.x.to_f32(), to.y.to_f32() + 0.33 * SIZE, 1u8, SIZE, muted)
                 i += 1
             }
             let title = axis_title(match axis { 0u8 => named(p.view.x_label, if labels.x.len() > 0 { labels.x } else { "x" }), 1u8 => named(p.view.y_label, if labels.y.len() > 0 { labels.y } else { "y" }), _ => named(p.view.z_label, if labels.z.len() > 0 { labels.z } else { "z" }) }, match axis { 0u8 => p.x_unit, 1u8 => p.y_unit, _ => p.z_unit })
             let mid = outward(view.at(along(base, axis, 0.0)), view, 38.0)
-            label(mut v, i, title, mid.x.to_f32(), mid.y.to_f32() + 0.33 * SIZE, 1u8, width, ink)
+            label(mut v, i, title, mid.x.to_f32(), mid.y.to_f32() + 0.33 * SIZE, 1u8, SIZE, ink)
             i += 1
         }
     }

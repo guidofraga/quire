@@ -190,7 +190,81 @@ def random_cases(seed, count):
             yield f"rand-line-{seed}-{i}", doc
 
 
+FUNCTIONS = """abs acos acosh acot acoth acsc alg arg asec asin asinh atan atan2 atanh augment besselI besselJ besselK besselY block cbrt ceil
+cinterp clamp cofactor col cols combin concat corr cos cosh cot coth cross csc csch csort cspline cumsum det diag dot el erf erfc error eval exp
+find findrows floor gamma gammaln gcd hypot identity Im importData intercept interp inverse invert IsDefined IsString last lcm length lg lgamma
+line linfit linspace linterp ln log log10 log2 lsolve lspline mat matrix max mean median min minerr minor mod mode nCr norm norm1 norme normi
+nPr num2str percentile permut polyfit polyroots prod pspline range rank Re reverse Rkadapt rkfixed root round row rows rsort sec sech sign sin
+sinc sinh slope sort sqrt stack stdev str2num strlen submatrix sum sys tan tanh tr transpose trunc UnitsOf var vminor if for while int diff
+solve""".split()
+VALUES = ["0", "1", "-1", "2", "0.5", "3", "1e308", "-1e308", "1e-308", "∞", "-∞", "1e19", "-9223372036854775808", "1000000", "'m", "2 'kN",
+          "'degC", "\"\"", "\"ab\"", "\"1e999\"", "[1]", "[1;2]", "[1,2]", "[1,2;3,4]", "[0;0]", "[∞;1]", "[1;\"a\"]", "[[1;2];3]",
+          "[1 'm;2 's]", "matrix(3,0)", "matrix(1000,1000)", "identity(100)", "1..10", "1..1", "x", "f", "D", "[x;y]", "x==1", "x^2==2",
+          "[x==1;y==x]", "?", "0/1", "1..1000000", "linspace(0,1,1000000)"]
+
+
+def function_cases(seed, count):
+    rng = random.Random(seed)
+    for i in range(count):
+        name = rng.choice(FUNCTIONS)
+        args = [rng.choice(VALUES) for _ in range(rng.choice([0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6]))]
+        if rng.random() < 0.2:
+            args = [a if rng.random() < 0.7 else f"{rng.choice(FUNCTIONS)}({a})" for a in args]
+        call = f"{name}({', '.join(args)})"
+        lines = ["x := 1", "y := 2", "f(x) := x", "D(t, y) := y", call]
+        yield f"fn-{seed}-{i}-{name}", document(lines)
+
+
+def sm_seeds():
+    """Hostile SMath worksheets (after crates/quire-cli/tests/smath_robustness.rs)."""
+    def doc(body):
+        return ('<regions xmlns="http://smath.info/schemas/worksheet/1.0"><settings/>' + body + "</regions>").encode()
+
+    def math(tokens):
+        return f'<region left="0" top="0" width="100" height="20"><math><input>{tokens}</input></math></region>'
+
+    def e(kind, text, args=None):
+        return f'<e type="{kind}"' + (f' args="{args}"' if args is not None else "") + f">{text}</e>"
+
+    x, two, define = e("operand", "x"), e("operand", "2"), e("operator", ":", 2)
+    seeds = [doc(math(x + two + define))]
+    for n in (5, -1, 999999999999, 0):
+        seeds.append(doc(math(x + e("operator", ":", n))))
+        seeds.append(doc(math(x + e("function", "mat", n))))
+        seeds.append(doc(math(x + two + e("bracket", "("))))
+    seeds.append(doc(math(x + e("operator", "-", 1) * 100000)))
+    seeds.append(doc(math(x + (x + e("operator", "+", 2)) * 100000)))
+    seeds.append(doc(math(x + e("bracket", "(") * 100000)))
+    seeds.append(doc(math(e("operand", "1") * 100000 + e("function", "sys", 100000))))
+    seeds.append(doc(math(e("operand", "1") + e("operand", "1000000000") + e("operand", "1000000000") + e("function", "mat", 3))))
+    for n in (200, 5000, 200000):
+        seeds.append(doc('<region left="0" top="0" width="10" height="10"><area>' * n + "</area></region>" * n))
+        seeds.append(("<a>" * n).encode())
+    seeds.append(doc('<region left="1e308" top="99999999999999999999999999" width="-1" height="1e400">'
+                     f'<math><input>{e("operand", "9" * 100000)}{e("operand", "1e999999")}{e("operator", "*", 2)}</input></math></region>'))
+    seeds.append(doc('<region left="0" top="0" width="10" height="10"><picture>!!!@@@ not-base64 ***</picture></region>'))
+    seeds += [b"", b"\xef\xbb\xbf", b"<!DOCTYPE a [<!ENTITY a \"aaaaaaaaaa\">]><regions>&a;</regions>", b"<regions>&#999999999999;</regions>",
+              b"<" * 100000, b"<a " + b'x="1" ' * 100000 + b">", b"\xff\xfe<\x00r\x00"]
+    return seeds
+
+
+def sm_cases(seed, count, examples):
+    rng = random.Random(seed)
+    files = [open(p, "rb").read() for p in sorted(glob.glob(os.path.join(examples, "*.sm")))]
+    seeds = sm_seeds()
+    for i, data in enumerate(seeds):
+        yield f"sm-seed-{i}", ("sm", data)
+    files += [s for s in seeds if len(s) < 5000]
+    for i in range(count):
+        yield f"sm-{seed}-{i}", ("sm", mutate(rng, rng.choice(files)))
+
+
 def command(cli, work, name, case):
+    if isinstance(case, tuple):
+        path = os.path.join(work, name + "." + case[0])
+        with open(path, "wb") as f:
+            f.write(case[1])
+        return [cli, "import", path, path + ".quire"]
     if isinstance(case, str):
         # too long for a command line: put it in a document
         if len(case.encode()) > 100000 or "\0" in case:
@@ -213,9 +287,16 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--random", type=int, default=0)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--functions", type=int, default=0)
+    ap.add_argument("--sm", type=int, default=0)
+    ap.add_argument("--examples", default=os.path.join(HERE, "..", "..", "examples"))
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
-    if a.random:
+    if a.functions:
+        cases = list(function_cases(a.seed, a.functions))
+    elif a.sm:
+        cases = list(sm_cases(a.seed, a.sm, a.examples))
+    elif a.random:
         cases = list(random_cases(a.seed, a.random))
     else:
         cases = list(expression_cases()) + list(document_cases())
