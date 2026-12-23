@@ -349,7 +349,7 @@ priv fn uniform_style(paras: Vec<Para>, key: str, size: bool) -> Option<str> {
     for p in paras {
         let value = p.css.get_view(key)
         if value is .Some(v) {
-            let shown: str = if size { v.replace("px", "") } else { v.clone() }
+            let shown: str = if size { v.replace("px", "") } else { v.to_owned() }
             if (!size || !shown.is_empty()) && !found.contains(shown) { found.push(shown) }
         }
     }
