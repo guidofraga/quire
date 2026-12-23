@@ -3,6 +3,7 @@ Package {
     entry: "quire.app.main"
     deps: [
         Dep { name: "quire.ast" }
+        Dep { name: "quire.mathedit" }
         Dep { name: "quire.units" }
         Dep { name: "quire.eval" }
         Dep { name: "quire.doc" }

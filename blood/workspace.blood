@@ -1,3 +1,3 @@
 /// Quire rewritten in Blood. `vendor/` holds the parts of Blood's own `ui` and `math` packages the
 /// app needs: `ui` uses inline assembly on Linux, which Blood refuses in fetched packages.
-Workspace { members: ["ast", "units", "eval", "doc", "service", "cli", "app", "smath", "docx", "vendor/xml", "vendor/abi", "vendor/math", "vendor/math/tex", "vendor/zip", "vendor/ui", "vendor/ui/authority", "vendor/ui/doc", "vendor/ui/handoff", "vendor/ui/render_plan", "vendor/ui/tokens", "vendor/ui/app"] }
+Workspace { members: ["ast", "mathedit", "units", "eval", "doc", "service", "cli", "app", "smath", "docx", "vendor/xml", "vendor/abi", "vendor/math", "vendor/math/tex", "vendor/zip", "vendor/ui", "vendor/ui/authority", "vendor/ui/doc", "vendor/ui/handoff", "vendor/ui/render_plan", "vendor/ui/tokens", "vendor/ui/app"] }

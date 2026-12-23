@@ -1,0 +1,169 @@
+/// The expected values were computed with SciPy / NumPy or in closed form (see
+/// crates/quire-service/tests/solve_blocks.rs, from which these are ported).
+namespace quire.eval.solveblock
+
+struct Run { x: Vec<f64> = [], dims: Vec<quire.units.Dim> = [], holds: Vec<bool> = [], error: str = "", line: Option<u64> = Option.None }
+
+priv fn parsed(src: str) -> quire.ast.Expr {
+    try { quire.ast.parse(src)? } catch {
+        quire.ast.ParseError { .. } => quire.ast.Expr.Placeholder,
+    }
+}
+
+priv fn define(mut env: quire.eval.Env, src: str) fails { quire.eval.EvalError } {
+    let e = parsed(src)
+    if e is .Define { lhs, rhs, .. } && lhs is .Ident(n) {
+        let it = quire.eval.Interp.new(env)
+        let v = quire.eval.eval(env, mut it, rhs)?
+        env.bind(n, quire.eval.Binding.Val(v.clone()))
+    }
+}
+
+priv fn attempt(before: Vec<str>, guesses: Vec<str>, given: Vec<str>, find: str) -> Run {
+    let env = quire.eval.Env.new()
+    try {
+        for s in before { define(mut env, s)? }
+        for s in guesses { define(mut env, s)? }
+        let line = find_line(parsed(find))?
+        let rels: Vec<Relation> = []
+        for k in 0..given.len() {
+            let found = relations(k, parsed(constraint_text(given[k])))?
+            for r in found { rels.push(Relation { line: r.line, equal: r.equal, lo: r.lo.clone(), hi: r.hi.clone() }) }
+        }
+        let it = quire.eval.Interp.new(env)
+        let s = solve(env, mut it, line, rels, given.len(), quire.eval.DisplaySettings {})?
+        Run { x: s.x.clone(), dims: s.dims.clone(), holds: s.holds.clone(), error: s.error ?? "" }
+    } catch {
+        quire.eval.EvalError { message } => Run { error: message.clone() },
+        Failure { line, message } => Run { error: message.clone(), line },
+    }
+}
+
+/// Within a relative 1e-9 (1e-12 near zero), with no error.
+priv fn found(r: Run, want: Vec<f64>) -> bool {
+    if r.error != "" || r.x.len() != want.len() { return false }
+    for i in 0..want.len() {
+        let scale = if want[i].abs() > 1e-3 { want[i].abs() } else { 1e-3 }
+        if !((r.x[i] - want[i]).abs() <= 1e-9 * scale) { return false }
+    }
+    true
+}
+
+priv fn length() -> quire.units.Dim { quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0]) }
+priv fn newton() -> quire.units.Dim { quire.units.Dim.ints([1, 1, -2, 0, 0, 0, 0]) }
+
+test "a lone equals sign is an equation" {
+    assert constraint_text("x + y = 2") == "x + y == 2"
+    assert constraint_text("x == 2") == "x == 2"
+    assert constraint_text("x <= 2") == "x <= 2"
+    assert constraint_text("x >= 2") == "x >= 2"
+    assert constraint_text("x != 2") == "x != 2"
+    assert constraint_text("x := 2") == "x := 2"
+    assert constraint_text("x ≤ L = 2") == "x ≤ L == 2"
+}
+
+priv fn line_ok(src: str) -> bool {
+    try {
+        let _ = find_line(parsed(src))?
+        true
+    } catch {
+        quire.eval.EvalError { .. } => false,
+    }
+}
+
+priv fn relation_count(src: str) -> u64 {
+    try {
+        let r = relations(2, parsed(src))?
+        r.len()
+    } catch {
+        quire.eval.EvalError { .. } => 0,
+    }
+}
+
+test "find lines and constraints take apart" {
+    let shape = try {
+        let f = find_line(parsed("[a; b] := minerr(x, y)"))?
+        f.mode == .Minerr && f.unknowns == ["x", "y"] && f.target == Target.Each(["a", "b"])
+    } catch {
+        quire.eval.EvalError { .. } => false,
+    }
+    assert shape
+    assert line_ok("find(x)")
+    assert !line_ok("[a; b] := find(x)")
+    assert !line_ok("x := solve(x)")
+    assert relation_count("0 < x ≤ L") == 2
+    assert relation_count("x > 1") == 1
+    assert relation_count("x ≠ 1") == 0
+    assert relation_count("x + 1") == 0
+}
+
+test "a nonlinear system of two equations" {
+    let r = attempt([], ["x := 1", "y := -1"], ["x^2 + y^2 == 4", "exp(x) + y == 1"], "[x; y] := find(x, y)")
+    assert found(r, [1.004168738475, -1.729637287026])
+    assert r.holds == [true, true]
+}
+
+test "units on unknowns and constraints" {
+    let r = attempt(["p := 2 MPa"], ["r := 400 mm", "t := 10 mm"], ["p*r/t == 150 MPa", "r == 500 mm + t/2"], "[r; t] := find(r, t)")
+    assert found(r, [0.503355704698, 0.006711409396])
+    assert r.dims == [length(), length()]
+    let s = attempt([], ["F := 1 kN", "L := 1 m"], ["F*L == 50 kN*m", "F == 2 kN/m*L"], "s := find(F, L)")
+    assert found(s, [10000.0, 5.0])
+    assert s.dims == [newton(), length()]
+    let bad = attempt([], ["L := 1 m"], ["L == 5 kN"], "L := find(L)")
+    assert bad.error.contains("length") && bad.error.contains("force")
+    assert bad.line is .Some(0)
+}
+
+test "an inequality picks the root" {
+    let a = 1.0 - std.f64.sqrt(2.0)
+    let b = 1.0 + std.f64.sqrt(2.0)
+    let free = attempt([], ["x := 0", "y := 1"], ["x^2 + y^2 == 6", "x + y == 2"], "find(x, y)")
+    assert found(free, [a, b])
+    let limited = attempt([], ["x := 0", "y := 1"], ["x^2 + y^2 == 6", "x + y == 2", "x > 1"], "find(x, y)")
+    assert found(limited, [b, a])
+    assert limited.holds == [true, true, true]
+    let chain = attempt([], ["x := -1"], ["x^2 == 4", "0 < x ≤ 3"], "x := find(x)")
+    assert found(chain, [2.0])
+    let bounded = attempt([], ["x := 0", "y := 0"], ["x == 3", "y == x", "x ≤ 2"], "minerr(x, y)")
+    assert found(bounded, [2.0, 2.0])
+    assert bounded.holds == [false, true, true]
+}
+
+test "no solution is an error in plain words" {
+    let r = attempt([], ["x := 0", "y := 0"], ["x + y == 1", "x + y == 2"], "[x; y] := find(x, y)")
+    assert r.error.starts_with("No solution near the guess values")
+    assert r.error.contains("minerr")
+    assert r.holds.len() == 2 && !(r.holds[0] && r.holds[1])
+    let s = attempt([], ["x := 1"], ["x^2 + 1 == 0"], "x := find(x)")
+    assert s.error.starts_with("No solution near the guess values: constraint 1 is off by 1")
+}
+
+test "a poor guess says so" {
+    assert found(attempt([], ["x := 0"], ["x^2 == 4"], "x := find(x)"), [2.0])
+    assert found(attempt([], ["w := 0"], ["w^2 == 2", "w > 0"], "w := find(w)"), [std.f64.sqrt(2.0)])
+    let flat = attempt([], ["x := 0"], ["x*0 == 1"], "x := find(x)")
+    assert flat.error.contains("don't change near the guess values")
+    assert flat.error.contains("other guess values")
+    assert found(attempt([], ["x := -2"], ["x^3 - 2*x + 2 == 0"], "x := find(x)"), [-1.769292354239])
+    let far = attempt([], ["x := 0"], ["x^3 - 2*x + 2 == 0"], "x := find(x)")
+    assert far.error.starts_with("No solution near the guess values")
+    assert far.error.contains("other guess values")
+    assert attempt([], [], ["z == 4"], "z := find(z)").error.contains("give z a guess value")
+    assert attempt([], ["x := 1", "y := 1"], ["x == 4"], "find(x, y)").error.contains("y doesn't appear in any constraint")
+}
+
+test "minerr returns the best fit" {
+    let given: Vec<str> = ["x + y == 3", "x - y == 1", "2*x + y == 7"]
+    let r = attempt([], ["x := 0", "y := 0"], given.clone(), "[x; y] := minerr(x, y)")
+    assert found(r, [18.0 / 7.0, 9.0 / 7.0])
+    assert r.holds == [false, false, false]
+    assert attempt([], ["x := 0", "y := 0"], given.clone(), "[x; y] := find(x, y)").error.contains("minerr")
+}
+
+test "an unmet plain constraint is off by a plain number" {
+    let r = attempt([], ["x := 0"], ["x == 1", "x == 1.8"], "x := find(x)")
+    assert r.error.contains("is off by 0.") && !r.error.contains("10^")
+    let s = attempt([], ["x := 0 m"], ["x == 1 m", "x == 1.8 m"], "x := find(x)")
+    assert s.error.contains("is off by ") && s.error.contains(" cm")
+}

@@ -140,3 +140,135 @@ test "roots and derivatives" {
     assert std.f64.copysign(second - 6.0, 1.0) < 1.0e-6
     assert num(env, "x") == 1.0
 }
+
+/// The value and dimension of `src` are those of `want`.
+fn same(env: Env, src: str, want: str) -> bool {
+    let ok = false
+    try {
+        let a = quire.eval.ops.as_num(run(env, src)?, "a")?
+        let b = quire.eval.ops.as_num(run(env, want)?, "b")?
+        ok = a.dim == b.dim && close(a.v, b.v)
+        if !ok { let _ = dbg("$src: ${a.v} != ${b.v}") }
+    } catch {
+        EvalError { message } => { let _ = dbg("$src: $message") },
+    }
+    ok
+}
+
+test "units, as the Rust engine reads them" {
+    let env = Env.new()
+    assert same(env, "20 °C", "293.15 'K")
+    assert same(env, "-5 °C + 1 K", "269.15 'K")
+    assert same(env, "(-20) '°C", "253.15 'K")
+    assert same(env, "2 g", "0.002 'kg")
+    assert same(env, "100 km/h", "(100/3.6) 'm/'s")
+    assert same(env, "g*2 kg", "19.6133 'N")
+    assert same(env, "2 'kN*3 'm", "6000 'J")
+    assert same(env, "(0 'mm..3 'mm)[4]", "3 'mm")
+    assert same(env, "sqrt(4 'm^2)", "2 'm")
+    assert same(env, "(-8 'm^3)^(1/3)", "-2 'm")
+    assert error(env, "5 'm + 3 's") == "cannot add a length (m) and a time (s)"
+    assert error(env, "1 'm/0") == "division by zero"
+    assert error(env, "0 'm..10 's") == "cannot make a range from a length (m) and a time (s)"
+    assert error(env, "('m^1000000)^1000000") == "the powers of the units in this result are too large to keep exactly"
+    // a variable m makes `10 m` ten m's
+    let_(mut env, "m", "3")
+    assert num(env, "10 m") == 30.0
+}
+
+test "calculus and roots with units" {
+    let env = Env.new()
+    assert same(env, "int(x^2, x, 0, 3 'm)", "9 'm^3")
+    assert same(env, "int(2 'N/'m, x, 0 'm, 5 'm)", "10 'N")
+    assert same(env, "int(exp(-x/(1 'm)), x, 0 'm, inf)", "1 'm")
+    assert same(env, "solve(x^2 == 4 'm^2, x, 0 'm, 5 'm)", "2 'm")
+    assert error(env, "int(if(x<1, 1, 1 'm), x, 0, 2)").starts_with("cannot integrate a function that mixes")
+    assert error(env, "diff(x^3, x, 3)").starts_with("x has no value here")
+}
+
+test "names with no value are symbols in SMath documents" {
+    let env = Env { marked_units: true }
+    assert formula(env, "2*x + x") == "3*x"
+    assert formula(env, "x[1]^2") == "x[1]^2"
+    assert formula(env, "diff(x^3, x)") == "3*x^2"
+    assert formula(env, "-(x*24)") == "-(24*x)"
+}
+
+fn formula(env: Env, src: str) -> str {
+    let out: str = ""
+    try {
+        match run(env, src)? {
+            .Sym(e) => { out = quire.ast.print(e) },
+            _ => { let _ = dbg("not a formula: $src") },
+        }
+    } catch {
+        EvalError { message } => { let _ = dbg("$src: $message") },
+    }
+    out
+}
+
+test "importData reads the tables the document carries" {
+    let env = Env.new()
+    let row: Vec<DataCell> = []
+    row.push(DataCell.Num(1.5))
+    row.push(DataCell.Text("a"))
+    let rows: Vec<Vec<DataCell>> = []
+    rows.push(move row)
+    env.data.push(DataFile { file: "t.xlsx", sheet: "S", rows })
+    assert num(env, "importData(\"C:/x/T.XLSX\")[1, 1]") == 1.5
+    assert error(env, "importData(\"no.xlsx\")").starts_with("importData: no.xlsx is not in this document")
+}
+
+test "known integrals" {
+    let env = Env.new()
+    assert int_ok(env, "int(x^10, x, -1, 2)", 2049.0 / 11.0)
+    assert int_ok(env, "int(sin(4*x)^2, x, 0, pi)", std.f64.PI / 2.0)
+    assert int_ok(env, "int(cos(50*x), x, 0, pi/10)", 0.0)
+    assert int_ok(env, "int(x*sin(30*x), x, 0, pi)", -std.f64.PI / 30.0)
+    assert int_ok(env, "int(sin(x)^3, x, -pi, pi)", 0.0)
+    assert int_ok(env, "int(exp(-1e6*(x-0.3)^2), x, 0, 1)", std.f64.pow(std.f64.PI / 1.0e6, 0.5))
+    assert int_ok(env, "int(ln(x), x, 0, 1)", -1.0)
+    assert int_ok(env, "int(x^(-0.9), x, 0, 1)", 10.0)
+    assert int_ok(env, "int(1/sqrt(x*(1-x)), x, 0, 1)", std.f64.PI)
+    assert int_ok(env, "int(1/(1+x^2), x, -∞, ∞)", std.f64.PI)
+    assert int_ok(env, "int(exp(x), x, -inf, 0)", 1.0)
+    assert int_ok(env, "int(x*exp(-x), x, 0, ∞)", 1.0)
+    assert std.f64.copysign(num(env, "int(1/sqrt(1-x), x, 0, 1)") - 2.0, 1.0) <= 2.0e-6
+    assert error(env, "int(1/(1-x), x, 0, 1)").contains("diverge")
+    assert error(env, "int(1/x^2, x, 0, 1)").contains("diverge")
+    assert error(env, "int(1/x, x, 1, inf)").contains("diverge")
+}
+
+fn int_ok(env: Env, src: str, want: f64) -> bool {
+    let got = num(env, src)
+    let ok = std.f64.copysign(got - want, 1.0) <= 1.0e-8 * std.f64.max(std.f64.copysign(want, 1.0), 1.0e-3)
+    if !ok { let _ = dbg("$src = $got, want $want") }
+    ok
+}
+
+test "odd roots, plain zeros and inf" {
+    let env = Env.new()
+    assert close(num(env, "(-32)^(1/5)"), -2.0)
+    assert close(num(env, "(-8)^(2/3)"), 4.0)
+    assert close(num(env, "(-8)^(-1/3)"), -0.5)
+    assert error(env, "(-8)^(1/2)").contains("no real result")
+    assert error(env, "(-8)^0.333").contains("no real result")
+    assert num(env, "1 'm > 0") == 1.0
+    assert num(env, "0 == 0 'm") == 1.0
+    assert same(env, "1 'm + 0", "1 'm")
+    assert same(env, "0 - 1 'm", "-1 'm")
+    assert error(env, "1 'm > 1").starts_with("cannot compare")
+    assert error(env, "1 + 2 'm").starts_with("cannot add")
+    assert num(env, "-infinity") < 0.0
+    let_(mut env, "inf", "3")
+    assert num(env, "inf + 1") == 4.0
+}
+
+test "huge and long work is refused, not run" {
+    let env = Env.new()
+    assert error(env, "while(1, 0)").starts_with("evaluation stopped after 20000000 steps")
+    assert error(env, "block(for(i, 1..3, v[i] := 1), v[100001] := 1)") == "index (100001, 1) is out of range (indices start at 1)"
+    assert error(env, "block(m[2000, 2000] := 1)") == "a 2000×2000 matrix is too large (at most 1000000 elements)"
+    assert error(env, "1..2000000").starts_with("the range has too many elements")
+    assert error(env, "(1..2000)*(1..2000)").starts_with("cannot multiply")
+}
