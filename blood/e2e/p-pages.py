@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drive
@@ -33,21 +34,38 @@ def hf_type_on_the_page(s):
     s.shot("typed")
     got = band(s, p)
     check(got.get("header") == {"left": "Report {page}"}, "header: %r" % got)
-    s.click(670, 180)  # the Title field, under the "Saved" bar
+    s.click(675, 155)  # the Title field
     got = band(s, p)
     check(got.get("header") == {"left": "Report {page}{title}"}, "field inserted: %r" % got)
     s.key("z", ctrl=True)
     s.shot("undone")
     got = band(s, p)
     check(got.get("header") == {"left": "Report {page}"}, "session undo: %r" % got)
-    s.click(405, 206)  # Bold
+    s.click(405, 181)  # Bold
     got = band(s, p)
     check(got.get("header") == {"left": "Report {page}", "bold": True}, "bold: %r" % got)
-    s.click(997, 206)  # Done
+    s.click(997, 181)  # Done
     s.shot("closed")
     s.key("z", ctrl=True)
     got = band(s, p)
     check("header" not in got, "the session is one undo step: %r" % got)
+
+
+@scenario
+def hf_template_thumb(s):
+    """A template of your own is listed with its first page."""
+    os.makedirs(s.tmp + "/data/quire/templates", exist_ok=True)
+    with zipfile.ZipFile(s.tmp + "/data/quire/templates/Mine.quirez", "w") as z:
+        z.writestr("document.json", json.dumps({"format": "quire/1", "page": {"header": {"left": "x"}}, "regions": [
+            {"id": "t", "kind": "text", "at": [0, 0], "text": "{.title}\n# My report\n\nSome words here."}]}))
+    p = s.write_doc("m.quire", [])
+    s.start(p)
+    s.click(65, 19)
+    s.click(130, 79)
+    s.settle()
+    s.wheel(640, 500, 80)
+    s.settle()
+    s.shot("listed")
 
 
 if __name__ == "__main__":

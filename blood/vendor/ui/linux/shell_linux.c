@@ -2198,6 +2198,10 @@ UI_LINUX_INTERNAL uint8_t *x11_clipboard_image(LinuxShell *s, size_t *len);
 UI_LINUX_INTERNAL uint64_t x11_clipboard_set_image(LinuxShell *s, const uint8_t *png, size_t len);
 UI_LINUX_INTERNAL uint8_t *wayland_clipboard_image(LinuxShell *s, size_t *len);
 UI_LINUX_INTERNAL uint64_t wayland_clipboard_set_image(LinuxShell *s, const uint8_t *png, size_t len);
+UI_LINUX_INTERNAL uint8_t *x11_clipboard_html(LinuxShell *s, size_t *len);
+UI_LINUX_INTERNAL uint64_t x11_clipboard_set_html(LinuxShell *s, const uint8_t *html, size_t len);
+UI_LINUX_INTERNAL uint8_t *wayland_clipboard_html(LinuxShell *s, size_t *len);
+UI_LINUX_INTERNAL uint64_t wayland_clipboard_set_html(LinuxShell *s, const uint8_t *html, size_t len);
 #endif
 
 uint64_t blood_ui_clipboard_write_image(uint64_t host, const uint8_t *png, uint64_t len) {
@@ -2207,6 +2211,38 @@ uint64_t blood_ui_clipboard_write_image(uint64_t host, const uint8_t *png, uint6
     if (s->kind == UI_SURFACE_WAYLAND) return wayland_clipboard_set_image(s, png, (size_t)len);
     if (s->kind == UI_SURFACE_XCB) return x11_clipboard_set_image(s, png, (size_t)len);
     return 0uLL;
+}
+
+/* text/html beside the text just written: call after blood_ui_clipboard_write; 1 when offered. */
+uint64_t blood_ui_clipboard_write_html(uint64_t host, const uint8_t *html, uint64_t len) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead || !html || len == 0uLL || len > 16uLL * 1024uLL * 1024uLL) return 0uLL;
+    if (s->kind == UI_SURFACE_WAYLAND) return wayland_clipboard_set_html(s, html, (size_t)len);
+    if (s->kind == UI_SURFACE_XCB) return x11_clipboard_set_html(s, html, (size_t)len);
+    return 0uLL;
+}
+
+/* The clipboard's text/html, in two calls as the picture is. */
+static uint8_t *g_html;
+static size_t g_html_len;
+
+uint64_t blood_ui_clipboard_read_html(uint64_t host, uint8_t *out, uint64_t cap) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead) return 0uLL;
+    if (!out || cap == 0uLL) {
+        free(g_html);
+        g_html = NULL;
+        g_html_len = 0u;
+        if (s->kind == UI_SURFACE_XCB) g_html = x11_clipboard_html(s, &g_html_len);
+        if (s->kind == UI_SURFACE_WAYLAND) g_html = wayland_clipboard_html(s, &g_html_len);
+        return (uint64_t)g_html_len;
+    }
+    uint64_t n = (g_html && (uint64_t)g_html_len <= cap) ? (uint64_t)g_html_len : 0uLL;
+    if (n > 0uLL) memcpy(out, g_html, g_html_len);
+    free(g_html);
+    g_html = NULL;
+    g_html_len = 0u;
+    return n;
 }
 
 /* What was last dropped on the window, "x y\n" and the list of URIs, until the app takes it. */
@@ -2580,6 +2616,16 @@ uint64_t blood_ui_take_drop(uint64_t host, uint8_t *out, uint64_t cap) {
     (void)host; (void)out; (void)cap;
     return 0uLL;
 }
+uint64_t blood_ui_clipboard_write_html(uint64_t host, const uint8_t *html, uint64_t len) {
+    (void)host; (void)html; (void)len;
+    return 0uLL;
+}
+
+uint64_t blood_ui_clipboard_read_html(uint64_t host, uint8_t *out, uint64_t cap) {
+    (void)host; (void)out; (void)cap;
+    return 0uLL;
+}
+
 uint64_t blood_ui_clipboard_write_image(uint64_t host, const uint8_t *png, uint64_t len) {
     (void)host; (void)png; (void)len;
     return 0uLL;
