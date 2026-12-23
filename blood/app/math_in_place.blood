@@ -202,6 +202,13 @@ fn mip_name_here(e: quire.mathedit.Editor) -> Option<MipName> {
     .Some(MipName { row: at.row, from: a, to: b, name, typed, marker: "", unit })
 }
 
+/// The name under the caret of the formula being edited, or "" (a unit or constant mark is none).
+pub fn math_caret_name(s: State) -> str {
+    if mip_line(s).is_none() { return "" }
+    let .Some(e) = s.math.editor else { return "" }
+    if mip_name_here(e.clone()) is .Some(here) && here.marker == "" && !here.unit { here.name.clone() } else { "" }
+}
+
 /// The slot of the `\name` being typed, if the caret is in one.
 fn mip_command(e: quire.mathedit.Editor) -> Option<u64> {
     if e.selection().is_some() { return .None }

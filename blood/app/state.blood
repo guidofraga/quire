@@ -183,6 +183,10 @@ pub struct State {
     /// The region being dragged and where it was.
     drag: Option<(str, f64, f64)> = Option.None
     geom: PageGeom = PageGeom {}
+    /// The zoom at which the page fills the view's width (0 before the first look, and for a
+    /// document just opened), and the zoom set to keep it whole.
+    fit_width_zoom: f64 = 0.0
+    fitted: Option<Fitted> = .None
     /// Today as YYYY-MM-DD, for the `{date}` of a header or footer.
     today: str = ""
     /// The time of day as HH:MM, for `{time}`.
@@ -1401,6 +1405,7 @@ pub fn State.refresh(mut s: State) {
 /// Shows `d` as the open document.
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
     // another document's results are not changes of these
+    s.fit_width_zoom = 0.0
     s.items = []
     s.dlg.flash = []
     s.bundle = bundle_of(d)

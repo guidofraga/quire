@@ -54,10 +54,10 @@ headerFooter	leaves text without fields alone	differs		headers and footers are t
 headerFooter	joins typing in one slot into one step, and keeps a field inserted as its own	differs		no header/footer editing session with its own undo; changes go through the document's undo
 headerFooter	starts a new step after a pause or in another slot	differs		no header/footer editing session with its own undo; changes go through the document's undo
 headerFooter	keeps whole bands, an absent one included, apart from later changes	differs		no header/footer editing session with its own undo; changes go through the document's undo
-pageFit	is made to fit, and goes back to its zoom when the room returns	differs		opening a panel does not refit the zoom: the page can end up wider than the room and must be zoomed by hand
-pageFit	is left alone while it still fits	differs		opening a panel does not refit the zoom: the page can end up wider than the room and must be zoomed by hand
-pageFit	is left alone when zoomed in past the width on purpose	differs		opening a panel does not refit the zoom: the page can end up wider than the room and must be zoomed by hand
-pageFit	keeps the zoom chosen after it was made to fit	differs		opening a panel does not refit the zoom: the page can end up wider than the room and must be zoomed by hand
+pageFit	is made to fit, and goes back to its zoom when the room returns	fixed	parity fit: a page is made to fit, and goes back when the room returns ;; parity fit: opening a panel refits the page view	
+pageFit	is left alone while it still fits	fixed	parity fit: a page that still fits is left alone	
+pageFit	is left alone when zoomed in past the width on purpose	fixed	parity fit: zoomed in past the width on purpose it is left alone	
+pageFit	keeps the zoom chosen after it was made to fit	fixed	parity fit: the zoom chosen after it was made to fit is kept	
 thumbnail	draws the first page on paper of the document's size	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none
 thumbnail	keeps every shape inside the printable column	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none
 thumbnail	draws solve blocks and uncollapsed areas	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none

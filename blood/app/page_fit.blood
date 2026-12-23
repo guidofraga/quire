@@ -1,0 +1,36 @@
+/// Page view: a page seen whole stays whole when a panel opens beside it (`pageFit.ts`).
+namespace quire.app
+
+/// A zoom set here rather than by the person: the one they had, and the one that fits.
+@derive(Copy) pub struct Fitted { from: f64, to: f64 }
+
+@derive(Copy) pub struct Refit { zoom: f64, auto: Option<Fitted> }
+
+/// The zoom after the room for the page changed. `was` and `now` are the zooms at which the page
+/// fills the width, before and after. A page that fitted and no longer does is made to fit; one
+/// zoomed in past the width is left alone; and a page made smaller here goes back towards its own
+/// zoom as the room returns, unless the person has zoomed since.
+pub fn refit(zoom: f64, was: f64, now: f64, auto: Option<Fitted>) -> Refit {
+    let from = zoom
+    if auto is .Some(a) && std.f64.abs(zoom - a.to) < 0.001 { from = a.from }
+    if from == zoom && zoom > was + 0.001 { return Refit { zoom, auto: .None } }
+    let to = std.f64.min(from, now)
+    if to < from - 0.001 { Refit { zoom: to, auto: .Some(Fitted { from, to }) } } else { Refit { zoom: from, auto: .None } }
+}
+
+/// The page view is `room` px wide now (a panel opened or closed, the window or the paper
+/// changed, or another document was opened). Returns whether the zoom changed.
+pub fn State.room_changed(mut s: State, room: f64) -> bool {
+    if s.canvas || room <= 64.0 { return false }
+    let now = (room - 64.0) / s.geom.w
+    if std.f64.abs(now - s.fit_width_zoom) < 0.0001 { return false }
+    // a document just opened is shown whole too
+    let was = if s.fit_width_zoom > 0.0 { s.fit_width_zoom } else { 1.0e9 }
+    let next = refit(s.zoom, was, now, s.fitted)
+    s.fitted = next.auto
+    s.fit_width_zoom = now
+    let z = std.f64.min(std.f64.max(next.zoom, 0.25), 4.0)
+    if std.f64.abs(z - s.zoom) < 0.0001 { return false }
+    s.zoom = z
+    true
+}
