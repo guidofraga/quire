@@ -104,10 +104,25 @@ pub fn State.move_selection(mut s: State, dx: f64, dy: f64) {
     s.commit()
     let origins = sel_origins(s)
     s.checkpoint()
-    if sel_place(mut s, origins, dx, dy) {
-        s.regroup(s.selected_ids())
-        s.refresh()
-    }
+    if sel_place(mut s, origins, dx, dy) { s.refresh(); s.regroup(s.selected_ids()) }
+}
+
+/// An arrow key: keys on one selection, one after another, are one undo step. Returns the round
+/// that `nudge_rested` ends it with.
+pub fn State.nudge_selection(mut s: State, dx: f64, dy: f64) -> u64 {
+    let key = std.text.join(s.selected_ids(), ",")
+    let joins = key != "" && s.nudge == key
+    let steps = s.undo.len()
+    s.move_selection(dx, dy)
+    // the step just taken is the run's first one over again
+    if joins && s.undo.len() > steps { let _ = try s.undo.pop() }
+    s.nudge = key
+    s.nudge_round += 1
+    s.nudge_round
+}
+
+pub fn State.nudge_rested(mut s: State, round: u64) {
+    if round == s.nudge_round { s.nudge = "" }
 }
 
 /// A drag of region `id`: the whole group when it is one of several. One undo step.
@@ -123,11 +138,7 @@ pub fn State.drag_selection(mut s: State, id: str, dx: f64, dy: f64, done: bool)
     let step_y = std.f64.round(dy / STEP) * STEP
     let origins = s.group_origin.clone()
     if sel_place(mut s, origins, step_x, step_y) { s.refresh() }
-    if done {
-        s.group_origin = []
-        s.regroup(s.selected_ids())
-        s.refresh()
-    }
+    if done { s.group_origin = []; s.regroup(s.selected_ids()) }
 }
 
 pub fn State.delete_selection(mut s: State) {

@@ -59,6 +59,13 @@ pub fn asset_names(d: quire.doc.Document) -> Vec<str> {
         }
     }
     let page = member(d.json, "page")
+    let behind = member(page, "backgrounds")
+    for i in 0..behind.len() {
+        if behind.at_view(i) is .Some(b) {
+            let src = text_of(b.to_owned(), "src")
+            if !src.is_empty() { out.push(src) }
+        }
+    }
     for name in ["header", "footer"] {
         let hf = member(page, name)
         for c in [member(hf, "even"), hf.clone()] {
@@ -270,7 +277,10 @@ priv fn build(document: quire.doc.Document, report: quire.service.Report, move f
         list.push(Item { x: 0.0, y: y + 12.0, block: note_block(sheet, message, g.content_w) })
     }
 
+    // the pages first: a column of notes does not run from one to the next
+    let _ = paginate(mut list, g.content_h)
     align_notes(sheet, document, placed, report, views, mut list)
+    for i in 0..list.len() { list[i].parts.clear() }
     let pages = paginate(mut list, g.content_h)
     layout.pages = pages
     for it in list {
@@ -301,6 +311,31 @@ priv fn build(document: quire.doc.Document, report: quire.service.Report, move f
             }
         }
     }
+    // texts and tables with `{fields}` are drawn again, as on the page each starts on
+    let base = Fields { file: file_field(file), title: localized(member(meta, "title"), lang), author: all_authors(meta), company: text_of(meta, "company"), date: local_date(stamp_date(date), lang), time: local_time(stamp_time(date), lang) }
+    for i in 0..list.len() {
+        if list[i].parts.is_empty() { continue }
+        let k = list[i].parts[0].page
+        for p in placed {
+            let .Some(r) = document.at(p.path) else { continue }
+            if r.id != list[i].id || !(r.kind == "text" || r.kind == "table") || !r.json.encode().contains("{") { continue }
+            let section: str = ""
+            for h in headings { if h.level == 1 && h.at <= k + 1 { section = h.title.clone() } }
+            sheet.text.here = .Some(FieldContext { page: page_label(page, k), pages, date: base.date.clone(), time: base.time.clone(), file: base.file.clone(), title: base.title.clone(), author: base.author.clone(), company: base.company.clone(), section })
+            if r.kind == "text" {
+                fill_inline(mut sheet, r, report, views)
+                list[i].block = padded(text_block(sheet, r, p.x, g.content_w, numbers.get(r.id) ?? ""))
+            } else {
+                let view: Option<view quire.service.RegionView> = .None
+                if views.lookup(r.id) is .Some(n) { view = report.regions.get_view(n) }
+                let block = captioned(sheet, r, captions.get(r.id) ?? "", table_block(sheet, r, view))
+                let label: str = captions.get(r.id) ?? ""
+                if !label.is_empty() { continued(sheet, mut block, label.replace(" –", ""), lang) }
+                list[i].block = padded(block)
+            }
+        }
+    }
+    sheet.text.here = .None
     for i in tocs {
         for p in placed {
             if document.at(p.path) is .Some(r) && r.id == list[i].id {
@@ -309,11 +344,12 @@ priv fn build(document: quire.doc.Document, report: quire.service.Report, move f
         }
     }
 
-    let fields = Fields { file: file.clone(), title: localized(member(meta, "title"), lang), author: first_author(meta), company: text_of(meta, "company"), date: local_date(date, lang) }
+    let fields = Fields { file: file_field(file), title: localized(member(meta, "title"), lang), author: all_authors(meta), company: text_of(meta, "company"), date: local_date(stamp_date(date), lang), time: local_time(stamp_time(date), lang) }
     let out: Vec<Page> = []
     for _ in 0..pages { out.push(Page {}) }
     let section: str = ""
     for k in 0..pages {
+        backgrounds(page, g, k, by_name, mut out[k].ops)
         for h in headings { if h.level == 1 && h.at == k + 1 { section = h.title.clone() } }
         band(sheet, page, g, true, k, pages, fields, section, by_name, pictures, mut out[k].ops)
         band(sheet, page, g, false, k, pages, fields, section, by_name, pictures, mut out[k].ops)
@@ -324,6 +360,36 @@ priv fn build(document: quire.doc.Document, report: quire.service.Report, move f
         }
     }
     write_pdf(out, g.paper_w, g.paper_h, sheet.text.fonts, pictures, fields.title)
+}
+
+/// The pictures behind page `k`: over the whole paper, or inside its margins.
+priv fn backgrounds(page: std.json.Value, g: Geom, k: u64, by_name: Map<str, u64>, mut ops: Vec<Op>) {
+    let list = member(page, "backgrounds")
+    for i in 0..list.len() {
+        let .Some(one) = list.at_view(i) else { continue }
+        let b = one.to_owned()
+        if !page_matches(text_of(b, "pages"), k + 1) { continue }
+        let .Some(image) = by_name.lookup(text_of(b, "src")) else { continue }
+        let whole = text_of(b, "fit") == "page"
+        ops.push(Op.Image { image, x: if whole { 0.0 } else { g.left }, y: if whole { 0.0 } else { g.top }, w: if whole { g.paper_w } else { g.content_w }, h: if whole { g.paper_h } else { g.content_h } })
+    }
+}
+
+/// `{file}` is the document's file name.
+priv fn file_field(stem: str) -> str {
+    if stem.is_empty() { "Untitled.quire" } else if stem.ends_with(".quire") || stem.ends_with(".quirez") { stem.clone() } else { "$stem.quire" }
+}
+
+/// The two halves of `YYYY-MM-DD HH:MM`; the time may be absent.
+pub fn stamp_date(stamp: str) -> str {
+    for part in stamp.split(" ") { return part.clone() }
+    ""
+}
+
+pub fn stamp_time(stamp: str) -> str {
+    let date = stamp_date(stamp)
+    if date.len() >= stamp.len() { return "" }
+    stamp[date.len() + 1..].clone()
 }
 
 /// `YYYY-MM-DD` as `toLocaleDateString` writes it for the language.
@@ -343,10 +409,16 @@ pub fn local_date(iso: str, lang: str) -> str {
     iso.clone()
 }
 
-priv fn first_author(meta: std.json.Value) -> str {
+priv fn all_authors(meta: std.json.Value) -> str {
     let a = member(meta, "authors")
-    if a.at_view(0) is .Some(x) { return x.as_str() ?? "" }
-    text_of(meta, "author")
+    let out: str = ""
+    for i in 0..a.len() {
+        if a.at_view(i) is .Some(x) {
+            if i > 0 { out.push(", ") }
+            out.push(x.as_str() ?? "")
+        }
+    }
+    if out.is_empty() { text_of(meta, "author") } else { out }
 }
 
 /// `.region { padding: 2px 3px }`.
@@ -375,34 +447,40 @@ priv fn unfolded(d: quire.doc.Document, placed: Vec<quire.doc.Placed>) -> Vec<qu
 }
 
 priv fn align_notes(s: Sheet, d: quire.doc.Document, placed: Vec<quire.doc.Placed>, report: quire.service.Report, views: Map<str, u64>, mut list: Vec<Item>) {
-    let done: Set<str> = Set.new()
-    for first in 0..list.len() {
-        if list[first].block.line_w <= 0.0 || done.contains(list[first].id) { continue }
-        let x = list[first].x
-        let run: Vec<u64> = [first]
-        for j in first + 1..list.len() {
-            if std.f64.abs(list[j].x - x) <= 2.0 && list[j].block.line_w > 0.0 {
-                run.push(j)
-            } else if list[j].x <= x + 2.0 && list[j].x + list[j].block.w > x {
-                break
-            }
-        }
-        for j in run { let _ = done.insert(list[j].id.clone()) }
-        if run.len() < 2 { continue }
-        let widest = 0.0
-        for j in run { widest = std.f64.max(widest, list[j].block.line_w) }
+    let math: Set<str> = Set.new()
+    for p in placed {
+        if d.at(p.path) is .Some(r) && r.kind == "math" { let _ = math.insert(r.id.clone()) }
+    }
+    let items: Vec<RunItem> = []
+    for it in list {
+        items.push(RunItem {
+            id: it.id.clone(),
+            page: if it.parts.is_empty() { 0 } else { it.parts[0].page },
+            left: it.x,
+            top: it.y,
+            right: if math.contains(it.id) { it.x + it.block.w } else { -1.0 },
+            member: it.block.line_w > 0.0,
+        })
+    }
+    for run in note_runs(items) {
+        let lines: Vec<RunLine> = []
         for j in run {
-            // not where the note would then run into what is beside it
-            let fits = true
+            // where what is beside it starts
+            let room: f64 = -1.0
             for q in list {
-                if q.x > list[j].x + list[j].block.line_w && q.y < list[j].y + list[j].block.h && list[j].y < q.y + q.block.h && list[j].x + widest + list[j].block.note_w > q.x { fits = false }
+                if q.x > list[j].x + list[j].block.line_w && q.y < list[j].y + list[j].block.h && list[j].y < q.y + q.block.h && (room < 0.0 || q.x < room) { room = q.x }
             }
-            if !fits || widest - list[j].block.line_w < 0.5 { continue }
+            lines.push(RunLine { left: list[j].x, width: list[j].block.line_w, note: list[j].block.note_w, room })
+        }
+        let widths = run_widths(lines)
+        for n in 0..run.len() {
+            let j = run[n]
+            if widths[n] - list[j].block.line_w < 0.5 { continue }
             for p in placed {
                 if d.at(p.path) is .Some(r) && r.id == list[j].id && r.kind == "math" {
                     let view: Option<view quire.service.RegionView> = .None
                     if views.lookup(r.id) is .Some(i) { view = report.regions.get_view(i) }
-                    list[j].block = padded(math_line(s, r, view, text_of(r.json, "expr"), text_of(r.json, "show"), widest))
+                    list[j].block = padded(math_line(s, r, view, text_of(r.json, "expr"), text_of(r.json, "show"), widths[n]))
                 }
             }
         }

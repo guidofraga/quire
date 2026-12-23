@@ -605,10 +605,10 @@ fn ps1_bands(v: Vec<(f64, f64)>) -> str {
 }
 
 test "store1: the full-width bands nothing else overlaps" {
-    assert ps1_bands(s1_empty_bands([(100.0, 140.0)], [(0.0, 20.0)])) == "100-140"
-    assert ps1_bands(s1_empty_bands([(100.0, 140.0)], [(120.0, 200.0)])) == "100-120"
-    assert ps1_bands(s1_empty_bands([(100.0, 140.0)], [(90.0, 200.0)])) == ""
-    assert ps1_bands(s1_empty_bands([(140.0, 160.0), (100.0, 140.0)], [])) == "100-160"
+    assert ps1_bands(empty_bands([(100.0, 140.0)], [(0.0, 20.0)])) == "100-140"
+    assert ps1_bands(empty_bands([(100.0, 140.0)], [(120.0, 200.0)])) == "100-120"
+    assert ps1_bands(empty_bands([(100.0, 140.0)], [(90.0, 200.0)])) == ""
+    assert ps1_bands(empty_bands([(140.0, 160.0), (100.0, 140.0)], [])) == "100-160"
 }
 
 test "store1: deleting closes the band left empty, in one undo step" {
@@ -631,4 +631,13 @@ test "store1: a save marks the document clean" {
         assert s.dirty
         assert s.write_to(std.path.join(dir, "a.quire")) && !s.dirty
     }
+}
+
+test "store1: laying out an import is no undo step and no edit" {
+    let s = ps1_doc("${ps1_text("r", 0.0, "r")},${ps1_text("q", 20.0, "q")}")
+    for i in 0..s.items.len() { s.items[i].h = if s.items[i].id == "r" { 40.0 } else { 30.0 } }
+    s.settle_import()
+    assert ps1_xy(s, "q") == (0.0, 54.0) && !s.dirty
+    s.undo_step()
+    assert ps1_xy(s, "q") == (0.0, 54.0)
 }

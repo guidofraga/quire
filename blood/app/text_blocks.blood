@@ -79,7 +79,9 @@ fn formula(tex: str, l: Look, scale: f64, mut out: Vec<Atom>) {
 fn atoms_of(c: Context, mut w: Walk, xs: Vec<quire.doc.djot.Inline>, l: Look, mut out: Vec<Atom>) {
     for x in xs {
         match x {
-            .Text(s) | .Smart(s) => words(s, l, mut out),
+            .Text(s) | .Smart(s) => {
+                if s.contains("{") && c.fields.get_view(w.id) is .Some(here) { words(quire.pdf.fill_fields(s, here.clone()), l, mut out) } else { words(s, l, mut out) }
+            },
             .Softbreak => out.push(.Space(l)),
             .Hardbreak => out.push(.Break),
             .Emph(k) => { let n = l; n.italic = true; atoms_of(c, mut w, k, n, mut out) },

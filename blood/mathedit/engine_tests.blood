@@ -148,7 +148,11 @@ test "random typing in programs never breaks, and the engine reads what the edit
         keys.push(k.clone())
     }
     let templates = program_templates()
+    // the programs in the repository's documents, and a few more
     let texts = program_texts()
+    for s in corpus() {
+        if (s.contains("if(") || s.contains("block(") || s.contains("for(") || s.contains("while(")) && parsed(s).is_some() { texts.push(s.clone()) }
+    }
     let complete: u64 = 0
     let programs: u64 = 0
     let bad: Vec<str> = []

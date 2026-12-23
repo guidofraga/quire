@@ -328,6 +328,17 @@ pub fn math_elsewhere(mut s: State, own: bool) {
     if !own { s.math.rename = .None }
 }
 
+/// Whether the change offered is part of the step that renamed the definition: the offer is
+/// still up (nothing happened since), and that step is what changed the defining region.
+fn rename_joins(s: State, o: quire.app.completion.RenameOffer) -> bool {
+    if o.asking || s.undo.len() == 0 { return false }
+    let .Some(now) = find_region(s.doc, o.region_id) else { return false }
+    let .Some(was) = find_region(s.undo[s.undo.len() - 1], o.region_id) else { return false }
+    let a = quire.app.completion.defined_name(member_str(now.json, "expr"))
+    let b = quire.app.completion.defined_name(member_str(was.json, "expr"))
+    a is .Some(x) && b is .Some(y) && x.0 != y.0
+}
+
 /// After any message: an edit that has ended, however it ended, closes its lists and, when a
 /// definition changed its name, offers to rename it.
 pub fn math_settle(mut s: State) {
@@ -722,7 +733,7 @@ pub fn math_update(mut s: State, move msg: MathMsg, mut cmds: ui.Cmds<Msg>) {
         .ResultClose => s.math.picker = .None
         .RenameAccept => {
             if s.math.rename is .Some(o) && quire.app.completion.accept_rename(s.doc, o) is .Some(d) {
-                s.checkpoint()
+                if rename_joins(s, o) { s.dirty = true } else { s.checkpoint() }
                 s.doc = d.clone()
                 s.refresh()
             }

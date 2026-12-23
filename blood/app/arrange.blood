@@ -1,0 +1,393 @@
+/// Keeping the page in order (store.ts): the bands a deletion leaves, the area a moved region
+/// belongs to, what a grown line pushes down, imported positions, and where a click lands.
+namespace quire.app
+
+const MIN_ROOM: f64 = 120.0
+
+fn grid_up(v: f64) -> f64 { std.f64.ceil(v / STEP) * STEP }
+fn grid_near(v: f64) -> f64 { std.f64.round(v / STEP) * STEP }
+
+// Where things are drawn and put.
+
+/// A box that would run off the paper is drawn with its right edge on the column's.
+pub fn pull_on_paper(x: f64, w: f64, content_w: f64, margin: f64) -> f64 {
+    if x + w <= content_w + margin && x <= content_w - MIN_ROOM { return x }
+    std.f64.max(0.0, std.f64.min(x, content_w - w))
+}
+
+/// The width text wraps at when it starts at `x`.
+pub fn available_width(x: f64, content_w: f64, canvas: bool) -> f64 {
+    if canvas || x > content_w - MIN_ROOM { content_w } else { content_w - x }
+}
+
+/// A click on the sheets (px from the first one's corner) as a place in the document, on the
+/// grid; the page view pulls it into the printable area of the nearer sheet.
+pub fn place_at(g: PageGeom, canvas: bool, pages: u64, sx: f64, sy: f64) -> (f64, f64) {
+    if canvas { return (std.f64.max(0.0, grid_near(sx - g.left)), std.f64.max(0.0, grid_near(sy - g.top))) }
+    let content_w = g.w - g.left - g.right
+    let content_h = g.h - g.top - g.bottom
+    let stride = g.h + SHEET_GAP
+    let last = if pages > 0 { pages - 1 } else { 0 }
+    let k = std.f64.max(0.0, std.f64.floor(sy / stride)).to_u64()
+    if k > last { k = last }
+    // the grey gap under a sheet is nearer the next one's top margin than this one's bottom
+    if sy - (k.to_f64() * stride + g.h) > SHEET_GAP / 2.0 && k < last { k += 1 }
+    let top = k.to_f64() * stride + g.top
+    let inside = std.f64.min(content_h - STEP, std.f64.max(0.0, sy - top))
+    let x = std.f64.min(std.f64.max(0.0, content_w - MIN_ROOM), std.f64.max(0.0, sx - g.left))
+    (std.f64.max(0.0, grid_near(x)), std.f64.max(0.0, grid_near(k.to_f64() * content_h + inside)))
+}
+
+// Deleting.
+
+/// The parts of the `gone` bands that nothing in `kept` overlaps, top to bottom and merged.
+pub fn empty_bands(gone: Vec<(f64, f64)>, kept: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    let sorted = gone.clone()
+    sorted.sort_by({ a, b => if a.0 < b.0 { Ordering.Less } else if b.0 < a.0 { Ordering.Greater } else { Ordering.Equal } })
+    let out: Vec<(f64, f64)> = []
+    for b in sorted {
+        let n = out.len()
+        if n > 0 && b.0 <= out[n - 1].1 { out[n - 1] = (out[n - 1].0, std.f64.max(out[n - 1].1, b.1)) }
+        else { out.push(b) }
+    }
+    for k in kept {
+        let next: Vec<(f64, f64)> = []
+        for b in out {
+            if k.1 <= b.0 || k.0 >= b.1 { next.push(b) }
+            else {
+                if k.0 > b.0 { next.push((b.0, k.0)) }
+                if k.1 < b.1 { next.push((k.1, b.1)) }
+            }
+        }
+        out = move next
+    }
+    let full: Vec<(f64, f64)> = []
+    for b in out { if b.1 > b.0 { full.push(b) } }
+    full
+}
+
+/// The band a top-level region takes in the document.
+fn doc_band(s: State, r: quire.doc.Region) -> (f64, f64) {
+    let h = if r.kind == "area" { member_num(r.json, "height") ?? AREA_BAR }
+        else if s.item_index(r.id) is .Some(i) { s.items[i].h + s.items[i].below } else { 22.0 }
+    (r.y, r.y + h)
+}
+
+/// What is below each gap moves up by it, on the grid, never nearer than a step to what is above.
+fn close_gaps(mut s: State, gone: Vec<(f64, f64)>) {
+    let bands: Vec<(f64, f64)> = []
+    for r in s.doc.regions { bands.push(doc_band(s, r)) }
+    let gaps = empty_bands(gone, bands)
+    for i in 0..gaps.len() {
+        let (lo, hi) = gaps[gaps.len() - 1 - i]
+        let highest = 1.0e300
+        let floor = 0.0
+        for r in s.doc.regions {
+            if r.y >= hi { highest = std.f64.min(highest, r.y) }
+            else { floor = std.f64.max(floor, doc_band(s, r).1 + STEP) }
+        }
+        if highest >= 1.0e300 { continue }
+        let dy = std.f64.min(grid_up(hi - lo), std.f64.floor((highest - floor) / STEP) * STEP)
+        if dy <= 0.0 { continue }
+        for k in 0..s.doc.regions.len() {
+            if s.doc.regions[k].y >= hi {
+                let r = s.doc.regions[k].clone()
+                place(mut r, r.x, r.y - dy)
+                s.doc.regions[k] = move r
+            }
+        }
+    }
+}
+
+fn region_parent(list: Vec<quire.doc.Region>, id: str, parent: str) -> Option<str> {
+    for r in list {
+        if r.id == id { return .Some(parent.clone()) }
+        if region_parent(r.regions, id, r.id) is .Some(p) { return .Some(p) }
+    }
+    .None
+}
+
+/// Takes the regions out of the document; the space they leave closes up.
+pub fn State.remove_regions(mut s: State, ids: Vec<str>) {
+    let gone: Vec<(f64, f64)> = []
+    for id in ids {
+        let .Some(r) = find_region(s.doc, id) else { continue }
+        let .Some(parent) = region_parent(s.doc.regions, id, "") else { continue }
+        let band = doc_band(s, r)
+        let _ = remove_in(mut s.doc.regions, id)
+        if r.kind != "area" {
+            if parent == "" { gone.push(band) }
+            continue
+        }
+        // an area takes its band with it, so what is below stays where it was seen
+        let height = member_num(r.json, "height") ?? 0.0
+        let bottom = r.y + height
+        let siblings: Vec<str> = []
+        if parent == "" { for q in s.doc.regions { siblings.push(q.id.clone()) } }
+        else if find_region(s.doc, parent) is .Some(a) { for q in a.regions { siblings.push(q.id.clone()) } }
+        for other in siblings {
+            if find_region(s.doc, other) is .Some(q) && q.y >= bottom {
+                place(mut q, q.x, q.y - height)
+                let _ = replace_in(mut s.doc.regions, q)
+            }
+        }
+        if parent == "" {
+            for k in 0..gone.len() { if gone[k].0 >= bottom { gone[k] = (gone[k].0 - height, gone[k].1 - height) } }
+        }
+    }
+    close_gaps(mut s, gone)
+}
+
+// Areas take in what is moved onto them.
+
+/// Where region `id` is in the document, areas' offsets added.
+fn absolute(list: Vec<quire.doc.Region>, id: str, x: f64, y: f64) -> Option<(f64, f64)> {
+    for r in list {
+        if r.id == id { return .Some((x + r.x, y + r.y)) }
+        if absolute(r.regions, id, x + r.x, y + r.y) is .Some(p) { return .Some(p) }
+    }
+    .None
+}
+
+struct Holder { id: str, x: f64, y: f64, height: f64 }
+
+fn open_areas(list: Vec<quire.doc.Region>, x: f64, y: f64, moving: Vec<str>, mut out: Vec<Holder>) {
+    for r in list {
+        if r.kind != "area" || moving.contains(r.id) { continue }
+        if r.json.get_view("collapsed") is .Some(c) && (c.as_bool() ?? false) { continue }
+        if member_num(r.json, "height") is .Some(h) { out.push(Holder { id: r.id.clone(), x: x + r.x, y: y + r.y, height: h }) }
+        open_areas(r.regions, x + r.x, y + r.y, moving, mut out)
+    }
+}
+
+/// How far up a region may go: to the top of the sheet, also out of its area.
+fn State.top_room(s: State, r: quire.doc.Region) -> f64 {
+    let at = absolute(s.doc.regions, r.id, 0.0, 0.0) ?? (r.x, r.y)
+    at.1 - r.y
+}
+
+/// Each moved region belongs where it now is: in the innermost open area whose band holds its
+/// top, else on the page.
+pub fn State.regroup(mut s: State, ids: Vec<str>) {
+    let changed = false
+    for id in ids {
+        let .Some(at) = absolute(s.doc.regions, id, 0.0, 0.0) else { continue }
+        let .Some(parent) = region_parent(s.doc.regions, id, "") else { continue }
+        let areas: Vec<Holder> = []
+        open_areas(s.doc.regions, 0.0, 0.0, ids, mut areas)
+        let to = ""
+        let origin: (f64, f64) = (0.0, 0.0)
+        let least = 1.0e300
+        for a in areas {
+            if a.y <= at.1 && at.1 < a.y + a.height && a.height < least {
+                least = a.height
+                to = a.id.clone()
+                origin = (a.x, a.y)
+            }
+        }
+        if to == parent { continue }
+        let .Some(r) = find_region(s.doc, id) else { continue }
+        let _ = remove_in(mut s.doc.regions, id)
+        place(mut r, std.f64.max(0.0, at.0 - origin.0), std.f64.max(0.0, at.1 - origin.1))
+        if to == "" { s.doc.regions.push(move r) }
+        else if find_region(s.doc, to) is .Some(a) {
+            a.regions.push(move r)
+            let _ = replace_in(mut s.doc.regions, a)
+        }
+        changed = true
+    }
+    if changed { s.refresh() }
+}
+
+// Growth.
+
+/// A region's new place, or an area's new height.
+pub struct Change { id: str, at: Option<(f64, f64)> = .None, height: Option<f64> = .None }
+
+struct Node {
+    id: str
+    x: f64
+    y: f64
+    area: bool = false
+    folded: bool = false
+    height: f64 = 0.0
+    grown_from: f64 = -1.0
+    regions: Vec<Node> = []
+}
+
+fn nodes_of(list: Vec<quire.doc.Region>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for r in list {
+        let folded = if r.json.get_view("collapsed") is .Some(c) { c.as_bool() ?? false } else { false }
+        out.push(Node { id: r.id.clone(), x: r.x, y: r.y, area: r.kind == "area", folded, height: member_num(r.json, "height") ?? 0.0, regions: nodes_of(r.regions) })
+    }
+    out
+}
+
+fn value_of(list: Vec<(str, f64)>, id: str) -> Option<f64> {
+    for e in list { if e.0 == id { return .Some(e.1) } }
+    .None
+}
+
+fn extent(n: Node, heights: Vec<(str, f64)>) -> Option<f64> {
+    if n.area { if n.height > 0.0 { .Some(n.height) } else { .None } } else { value_of(heights, n.id) }
+}
+
+fn width_of(n: Node, widths: Vec<(str, f64)>) -> f64 { value_of(widths, n.id) ?? 40.0 }
+
+/// Indices top to bottom, then left to right.
+fn top_down(list: Vec<Node>) -> Vec<u64> {
+    let keys: Vec<(f64, f64, u64)> = []
+    for i in 0..list.len() { keys.push((list[i].y, list[i].x, i)) }
+    keys.sort_by({ a, b => if a.0 < b.0 { Ordering.Less } else if b.0 < a.0 { Ordering.Greater } else if a.1 < b.1 { Ordering.Less } else if b.1 < a.1 { Ordering.Greater } else { Ordering.Equal } })
+    let out: Vec<u64> = []
+    for k in keys { out.push(k.2) }
+    out
+}
+
+/// What an area needs to hold its children, with a step of padding under them.
+fn area_needs(list: Vec<Node>, heights: Vec<(str, f64)>) -> Option<f64> {
+    let bottom = -1.0
+    for c in list { if extent(c, heights) is .Some(h) { bottom = std.f64.max(bottom, c.y + h) } }
+    if bottom < 0.0 { .None } else { .Some(grid_up(bottom) + STEP) }
+}
+
+fn push_list(mut list: Vec<Node>, heights: Vec<(str, f64)>, widths: Vec<(str, f64)>, grown: Vec<(str, f64)>) -> bool {
+    let changed = false
+    // inside expanded areas first: an area that must grow then pushes at this level
+    for i in 0..list.len() {
+        if !list[i].area || list[i].folded || list[i].height <= 0.0 { continue }
+        if !push_list(mut list[i].regions, heights, widths, grown) { continue }
+        changed = true
+        if area_needs(list[i].regions, heights) is .Some(want) && want > list[i].height + 0.5 {
+            list[i].grown_from = list[i].height
+            list[i].height = want
+        }
+    }
+    let order = top_down(list)
+    let tops: Vec<f64> = []
+    let moved: Vec<f64> = []
+    for n in list { tops.push(n.y); moved.push(0.0) }
+    for i in 0..order.len() {
+        let r = order[i]
+        let y = tops[r]
+        let dy = 0.0
+        for j in 0..i {
+            let p = order[j]
+            let .Some(h) = extent(list[p], heights) else { continue }
+            let old = if list[p].grown_from >= 0.0 { list[p].grown_from } else { value_of(grown, list[p].id) ?? h }
+            let shares = list[r].x < list[p].x + width_of(list[p], widths) && list[r].x + width_of(list[r], widths) > list[p].x
+            if y < tops[p] + old - 0.5 || !shares { continue }
+            dy = std.f64.max(dy, moved[p])
+            if h > old + 0.5 { dy = std.f64.max(dy, grid_up(tops[p] + moved[p] + h) + STEP - y) }
+        }
+        if dy > 0.5 {
+            moved[r] = dy
+            list[r].y = y + dy
+            changed = true
+        }
+    }
+    changed
+}
+
+fn settle_list(mut list: Vec<Node>, heights: Vec<(str, f64)>, widths: Vec<(str, f64)>, pushers: Vec<str>) {
+    let order = top_down(list)
+    for i in 0..order.len() {
+        let r = order[i]
+        if list[r].area {
+            if list[r].folded || list[r].height <= 0.0 { continue }
+            settle_list(mut list[r].regions, heights, widths, pushers)
+            if area_needs(list[r].regions, heights) is .Some(want) && want > list[r].height + 0.5 {
+                let grow = want - list[r].height
+                let bottom = list[r].y + list[r].height
+                for q in 0..list.len() { if q != r && list[q].y >= bottom - 0.5 { list[q].y += grow } }
+                list[r].height = want
+            }
+        }
+        if !pushers.is_empty() && !pushers.contains(list[r].id) { continue }
+        let .Some(h) = extent(list[r], heights) else { continue }
+        let bottom = list[r].y + h
+        let target = grid_up(bottom) + STEP
+        let x0 = list[r].x
+        let x1 = x0 + width_of(list[r], widths)
+        for j in (i + 1)..order.len() {
+            let q = order[j]
+            if list[q].y >= bottom + STEP { break }
+            if extent(list[q], heights).is_none() || !(list[q].x < x1 && list[q].x + width_of(list[q], widths) > x0) { continue }
+            let dy = target - list[q].y
+            if dy <= 0.0 { continue }
+            for k in j..order.len() { list[order[k]].y += dy }
+        }
+    }
+}
+
+fn compare(old: Vec<Node>, new: Vec<Node>, mut out: Vec<Change>) {
+    for i in 0..old.len() {
+        let c = Change { id: new[i].id.clone() }
+        if old[i].x != new[i].x || old[i].y != new[i].y { c.at = .Some((new[i].x, new[i].y)) }
+        if new[i].area && old[i].height != new[i].height { c.height = .Some(new[i].height) }
+        if c.at.is_some() || c.height.is_some() { out.push(move c) }
+        compare(old[i].regions, new[i].regions, mut out)
+    }
+}
+
+/// Regions that grew (`grown`: with the height they had) push what is below them in their column
+/// down, to a grid step under their new bottom; expanded areas grow to hold their children.
+pub fn push_below(regions: Vec<quire.doc.Region>, heights: Vec<(str, f64)>, widths: Vec<(str, f64)>, grown: Vec<(str, f64)>) -> Vec<Change> {
+    let work = nodes_of(regions)
+    let _ = push_list(mut work, heights, widths, grown)
+    let out: Vec<Change> = []
+    compare(nodes_of(regions), work, mut out)
+    out
+}
+
+/// SMath's positions made to fit: what overlaps is pushed down, areas grow to hold their
+/// children. `pushers` empty: every measured region pushes.
+pub fn settle_regions(regions: Vec<quire.doc.Region>, heights: Vec<(str, f64)>, widths: Vec<(str, f64)>, pushers: Vec<str>) -> Vec<Change> {
+    let work = nodes_of(regions)
+    settle_list(mut work, heights, widths, pushers)
+    let out: Vec<Change> = []
+    compare(nodes_of(regions), work, mut out)
+    out
+}
+
+pub fn State.apply_changes(mut s: State, changes: Vec<Change>) {
+    for c in changes {
+        let .Some(r) = find_region(s.doc, c.id) else { continue }
+        if c.at is .Some(p) { place(mut r, p.0, p.1) }
+        if c.height is .Some(h) { set_key(mut r, "height", json_of("${h}")) }
+        let _ = replace_in(mut s.doc.regions, r)
+    }
+}
+
+/// How wide the region is drawn: a formula's own width, not the column left for it.
+fn Item.drawn_width(it: Item) -> f64 {
+    if it.kind == "math" && it.input is .Some(e) {
+        let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it), it.substituted.clone())
+        return m.0.to_f64()
+    }
+    if it.kind == "math" { return 8.0 * it.source.len().to_f64() }
+    it.w
+}
+
+pub fn State.heights(s: State) -> Vec<(str, f64)> {
+    let out: Vec<(str, f64)> = []
+    for it in s.items { if it.kind != "area" { out.push((it.id.clone(), it.h)) } }
+    out
+}
+
+/// After an edit: what grew since `before` pushes what is under it, in the same undo step.
+pub fn State.push_grown(mut s: State, before: Vec<(str, f64)>) {
+    let heights = s.heights()
+    let grown: Vec<(str, f64)> = []
+    for now in heights {
+        if value_of(before, now.0) is .Some(was) && now.1 > was + 0.5 { grown.push((now.0.clone(), was)) }
+    }
+    if grown.is_empty() { return }
+    let widths: Vec<(str, f64)> = []
+    for it in s.items { if it.kind != "area" { widths.push((it.id.clone(), it.drawn_width())) } }
+    let changes = push_below(s.doc.regions, heights, widths, grown)
+    if changes.is_empty() { return }
+    s.apply_changes(changes)
+    s.refresh()
+}

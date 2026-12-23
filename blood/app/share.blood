@@ -1,0 +1,89 @@
+/// A whole document in a link (`share.ts`): its JSON, deflated, base64url after `#doc=`, as the
+/// web version reads and writes it.
+namespace quire.app
+
+const SHARE_PAGE: str = "https://guidofraga.github.io/quire/app/"
+
+/// The most a link may unpack to.
+const SHARE_LIMIT: u64 = 16_000_000
+
+pub enum ShareError { Damaged, TooLarge }
+
+pub fn share_encode(text: str) -> str {
+    let bytes: [u8] = text
+    let packed = std.compress.deflate.deflate(bytes)
+    std.enc.base64_str(packed.view_of(), std.enc.Base64.UrlNoPad)
+}
+
+/// The link to `d` on `page`, replacing what the page's address had after `#`. The math is as a
+/// file stores it.
+pub fn share_link_on(d: quire.doc.Document, page: str) -> str {
+    let end = page.find("#") ?? page.len()
+    let text = quire.service.names.explicit_names(d).to_json()
+    "${page[..end]}#doc=${share_encode(text)}"
+}
+
+pub fn share_link(s: State) -> str { share_link_on(s.doc, SHARE_PAGE) }
+
+/// The encoded document in a link or an address's fragment, when it is one.
+pub fn share_in_hash(text: str) -> Option<str> {
+    let at = text.find("#doc=") ?? text.len()
+    if at == text.len() { return .None }
+    let rest: str = text[at + 5..].trim().clone()
+    if rest == "" { .None } else { .Some(rest) }
+}
+
+pub fn share_decode(encoded: str, limit: u64) -> quire.doc.Document fails { ShareError } {
+    let packed = std.enc.base64_decode_vec(std.bytes.of_str(encoded), std.enc.Base64.UrlNoPad) catch { _ => fail .Damaged }
+    let plain = std.compress.deflate.inflate_raw(packed.view_of(), limit) catch {
+        std.compress.deflate.Error.OutputTooLarge => fail .TooLarge,
+        _ => fail .Damaged,
+    }
+    let text: str = std.text.from_utf8_lossy(plain.view_of())
+    let j: std.json.Value = json_of(text)
+    let format = j.get_view("format")
+    let .Some(f) = format else { fail .Damaged }
+    if f.as_str() is .None { fail .Damaged }
+    let .Some(regions) = j.get_view("regions") else { fail .Damaged }
+    if !regions.is_array() { fail .Damaged }
+    let .Some(d) = parse_document(text) else { fail .Damaged }
+    d
+}
+
+fn share_images_in(regions: Vec<quire.doc.Region>) -> bool {
+    for r in regions {
+        if r.kind == "image" || share_images_in(r.regions) { return true }
+    }
+    false
+}
+
+/// Whether the document shows any picture, which a link leaves out.
+pub fn share_has_images(d: quire.doc.Document) -> bool {
+    if share_images_in(d.regions) { return true }
+    let .Some(page) = d.json.get_view("page") else { return false }
+    quire.doc.bundle.referenced_assets(quire.doc.canonical.to_string(page.to_owned())).len() > 0
+}
+
+/// Opens a copy of the document a link holds, as an unsaved one; false when `text` is no link.
+/// Unsaved work is asked about first.
+pub fn State.open_link(mut s: State, text: str) -> bool {
+    let link: str = text.trim().clone()
+    if !(link.starts_with("http://") || link.starts_with("https://")) || link.contains(" ") || link.contains("\n") { return false }
+    let .Some(encoded) = share_in_hash(link) else { return false }
+    let read = try share_decode(encoded, SHARE_LIMIT)
+    match move read {
+        .Err(e) => {
+            let why = match e { .Damaged => "share.damaged", .TooLarge => "share.tooLarge" }
+            s.message = quire.i18n.t(s.dlg.lang, why)
+        }
+        .Ok(d) => {
+            s.commit()
+            if s.may_discard("paste-text:$link") {
+                s.show_document(move d, "")
+                // the copy is nowhere else yet
+                s.dirty = true
+            }
+        }
+    }
+    true
+}

@@ -19,6 +19,14 @@ pub fn State.page_breaks(s: State) -> Vec<f64> {
             out.push(if moved && out.len() == want { it.y } else { at })
         }
         if moved { shift += room - inside }
+        // after a page break the next page starts right under its mark
+        if it.kind == "pagebreak" {
+            let under = it.y + it.h
+            if out.len() == want + 1 {
+                out.push(under)
+                shift = std.f64.max(shift, (want + 1).to_f64() * room - under)
+            }
+        }
         bottom = std.f64.max(bottom, it.y + it.h)
     }
     while out.len().to_f64() * room - shift < bottom { out.push(out.len().to_f64() * room - shift) }

@@ -22,7 +22,7 @@ store	leaves nothing of itself for the next document	ok	store1: an edit left beh
 store	leaves nothing of itself after undo	ok	store1: an edit left behind leaves nothing after undo	
 store	shows the last one asked for	na		opening reads the file within one step: two opens cannot overlap
 store	drops an open once another document was loaded meanwhile	na		opening reads the file within one step: nothing can load meanwhile
-store	is not an undo step, and leaves the document unedited	differs		an imported SMath worksheet whose lines overlap opens as stored: they are not spread apart
+store	is not an undo step, and leaves the document unedited	fixed	store1: laying out an import is no undo step and no edit	SMath worksheets open with their lines settled
 store	numbers headings by level, restarting below	ok	store1: headings are numbered by level	asserted on the numbers references and contents use
 store	does not number the title	ok	store1: the title is not numbered	
 store	numbers figures and tables separately, only when captioned	ok	store1: figures and tables are numbered separately, only when captioned	

@@ -1,0 +1,5 @@
+changes	measures from the first report, so opening a document says nothing	fixed	the first report measures, so opening a document says nothing	
+changes	names the definition and counts the results that moved	fixed	names the definition and counts the results that moved, with the check that now fails ;; an edit says in the status line what it changed, and the check that now fails	the tint holds for 1.6 s instead of fading; the message is in the status line, not sent to a screen reader
+changes	gives only the count when several definitions changed, and says how many are off screen	fixed	only the count when several definitions changed, and how many are off screen	off screen is measured from the page view's scroll and height, vertically only
+changes	says nothing when no result moved, or when an error replaced it	fixed	nothing is said when no result moved, or when an error replaced it	
+changes	reads the name a definition defines	fixed	the name a definition defines	

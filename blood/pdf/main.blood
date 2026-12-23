@@ -54,7 +54,7 @@ pub fn print_document(document: quire.doc.Document, path: str) -> Vec<u8> needs 
     let fonts = fonts_of()?
     let report = quire.service.report(document)
     let assets = read_assets(path, document)
-    let date: str = std.sys.Env.var("QUIRE_DATE") ?? today()
+    let date: str = std.sys.Env.var("QUIRE_DATE") ?? "${today()} ${clock_now()}"
     export_with(document, report, move fonts, assets, base_of(path), date)
 }
 

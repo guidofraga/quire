@@ -34,6 +34,8 @@ pub struct Context {
     title: str = ""
     author: str = ""
     company: str = ""
+    /// What the `{fields}` of a text read, by region.
+    fields: Map<str, quire.pdf.FieldContext> = Map.new()
 }
 
 fn member(j: std.json.Value, key: str) -> std.json.Value {
