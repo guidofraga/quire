@@ -423,17 +423,7 @@ fn big_box(d: quire.mathedit.Doc, id: u64, env: Env, ctx: Ctx, depth: u64) -> Mb
         return out
     }
     if name == "int" && (n == 4 || n == 2) {
-        let out = big("∫", 1.6, env)
-        if n == 4 {
-            let hi = slot_row(d, id, 3, small, ctx, false, depth)
-            let lo = slot_row(d, id, 2, small, ctx, false, depth)
-            let at = out.w
-            let up = 0.0 - out.asc + hi.asc * 0.7
-            let down = out.desc + lo.asc * 0.2
-            place(mut out, hi, at + 0.02 * env.size, up)
-            place(mut out, lo, at - 0.16 * env.size, down)
-        }
-        add(mut out, space(0.1, env))
+        let out = if n == 4 { integral(slot_row(d, id, 3, small, ctx, false, depth), slot_row(d, id, 2, small, ctx, false, depth), env) } else { integral(Mbox {}, Mbox {}, env) }
         add(mut out, slot_row(d, id, 0, env, ctx, false, depth))
         add(mut out, space(0.17, env))
         add(mut out, upright("d", env))

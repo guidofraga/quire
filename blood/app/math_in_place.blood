@@ -339,7 +339,7 @@ fn mip_effect(mut s: State, mut cmds: ui.Cmds<Msg>) {
         s.start_text(if text.is_empty() { "" } else { "$text " })
     } else if !command.is_empty() {
         mip_finish(mut s)
-        menu_pick(mut s, command, mut cmds)
+        cmds.send(Msg.MenuPick(command))
     }
 }
 
