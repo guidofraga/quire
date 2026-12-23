@@ -23,7 +23,7 @@ store	leaves what already has room, and never pulls up	fixed	a grown region push
 store	leaves another column alone, beside the line that grew or beside the one pushed	fixed	growth stays in its column and below what grew, on a copy	only after a line typed/committed; a region grown by an inspector change does not push
 store	leaves a region that starts beside the one that grew rather than below it	fixed	growth stays in its column and below what grew, on a copy	only after a line typed/committed; a region grown by an inspector change does not push
 store	grows an expanded area for a child that grew, and pushes what is below the area	fixed	an area grows for a child that grew and pushes what is under it	only after a line typed/committed; a region grown by an inspector change does not push
-store	moves the insertion point under a line that grew	differs		there is no standing insertion point: a click starts a line at once, so none is moved down
+store	moves the insertion point under a line that grew	fixed	store1: a line that grew moves the insertion point under it	there was no standing insertion point
 store	does not change its input	fixed	growth stays in its column and below what grew, on a copy	
 store	doesn't move a document that was only opened	ok	an edit that makes a line taller pushes the line below, in its own undo step	
 store	pushes the line below as part of the edit's undo step	fixed	an edit that makes a line taller pushes the line below, in its own undo step	

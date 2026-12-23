@@ -66,6 +66,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             }
             band_view(s, mut v)
             if s.items.len() == 0 && !(s.screen is .Welcome) { blank_hint(s, mut v) }
+            if s.standing() is .Some(at) { caret_view(s, mut v, at) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
                 let item = s.items[i]
                 // text edited as shown takes presses over the region's padding, as at rest
