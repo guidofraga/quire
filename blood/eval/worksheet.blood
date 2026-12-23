@@ -22,7 +22,8 @@ pub struct MathInput {
 
 pub enum ChoiceSource { List(Vec<str>), Table { name: str, column: u64, header: bool } }
 pub struct ChoiceInput { name: str, index: Option<str> = Option.None, source: ChoiceSource, value: Option<str> = Option.None }
-pub struct ChoiceOption { key: str, label: str }
+/// `cells`: a table's row, each in linear syntax, for the list to show beside the option.
+pub struct ChoiceOption { key: str, label: str, cells: Vec<str> = [] }
 
 pub enum Fix { Rename { from: str, to: str }, DefinedBelow(u64) }
 
@@ -46,6 +47,10 @@ pub struct Outcome {
     substituted: Option<quire.ast.Expr> = Option.None
     options: Vec<ChoiceOption> = []
     picked: Option<u64> = Option.None
+    /// A table choice's column titles (its header row); empty without one.
+    header: Vec<str> = []
+    /// The column a table choice's list shows (0-based).
+    column: u64 = 0
 }
 
 pub struct Worksheet { env: Env = Env {}, settings: DisplaySettings = DisplaySettings {} }
@@ -80,7 +85,12 @@ struct WsState {
     captured: Map<str, Vec<Captured>> = Map.new()
     /// What the plots may still take, all together.
     plot_budget: quire.eval.plot.PlotBudget = quire.eval.plot.PlotBudget {}
+    /// Plots to sample again for working units, by line.
+    replots: Map<u64, WsReplot> = Map.new()
 }
+
+/// What a plot saw and could still take when it was sampled.
+struct WsReplot { at: u64, left: u64 }
 
 priv fn ws_add(mut xs: Vec<str>, x: str) {
     for y in xs { if y == x { return } }
@@ -251,6 +261,7 @@ priv fn ws_define_elementwise(mut w: Worksheet, mut st: WsState, name: str, idx:
     let failed: Option<str> = .None
     let pick: Vec<u64> = []
     for _l in lists { pick.push(0) }
+    let copied: u64 = 0
     try {
         for _k in 0..total {
             for j in 0..vectors.len() { ws_bind_value(mut w, vectors[j], lists[at[j]][pick[at[j]]]) }
@@ -258,6 +269,10 @@ priv fn ws_define_elementwise(mut w: Worksheet, mut st: WsState, name: str, idx:
             let ix: Vec<i64> = []
             for i in 0..lists.len() { ix.push(quire.eval.ops.as_int(lists[i][pick[i]], "an index")?) }
             ws_assign(mut w, name, ix, v)?
+            if w.env.get(name) is .Some(b) && b is .Val(m) { copied += ws_count(m) }
+            if copied > WS_MAX_HELD {
+                fail ws_err("the matrix is too large: the document would keep more than $WS_MAX_HELD elements")
+            }
             last = .Some(v.clone())
             // advance the counters, the last index fastest
             let p = pick.len()
@@ -543,7 +558,7 @@ priv fn ws_same_value(a: Value, b: Value) -> bool {
 }
 
 /// The options of a choice, or why there are none.
-priv fn ws_options(w: Worksheet, st: WsState, c: ChoiceInput) -> Vec<ChoiceRow> fails { EvalError } {
+priv fn ws_options(w: Worksheet, st: WsState, c: ChoiceInput, mut out: Outcome) -> Vec<ChoiceRow> fails { EvalError } {
     let rows: Vec<ChoiceRow> = []
     match c.source {
         .List(items) => {
@@ -566,6 +581,8 @@ priv fn ws_options(w: Worksheet, st: WsState, c: ChoiceInput) -> Vec<ChoiceRow> 
                             fail ws_err("$source has ${m.cols} $noun, not $column")
                         }
                         let listed = table_options(m, col, header, w.settings, w.env.units)
+                        out.header = listed.titles.clone()
+                        out.column = col
                         for o in listed.rows {
                             let cells = o.cells.clone()
                             let label = o.label.clone()
@@ -594,9 +611,9 @@ priv fn ws_step_choice(mut w: Worksheet, mut st: WsState, r: MathInput, c: Choic
     let name: str = std.text.trim(c.name)
     let out = Outcome { id: r.id.clone() }
     let rows: Vec<ChoiceRow> = []
-    try { rows = ws_options(w, st, c)? } catch { EvalError { message } => out.error = .Some(message.clone()) }
+    try { rows = ws_options(w, st, c, mut out)? } catch { EvalError { message } => out.error = .Some(message.clone()) }
     let options: Vec<ChoiceOption> = []
-    for o in rows { options.push(ChoiceOption { key: o.key.clone(), label: o.label.clone() }) }
+    for o in rows { options.push(ChoiceOption { key: o.key.clone(), label: o.label.clone(), cells: o.cells.clone() }) }
     let wanted: str = ""
     if c.value is .Some(v) { wanted = std.text.trim(v) }
     let picked: Option<u64> = .None
@@ -748,31 +765,48 @@ priv fn ws_explicit_units(e: quire.ast.Expr, mut out: Vec<str>) {
     }
 }
 
-/// A plot, sampled where it stands; its axes use the units written up to here.
-priv fn ws_step_plot(mut w: Worksheet, mut st: WsState, inputs: Vec<MathInput>, parsed: Vec<WsLine>, done: Vec<Outcome>, i: u64, p: quire.eval.plot.PlotInput) -> Outcome {
+/// The first error of a plot's series, then of any frame of an animation.
+priv fn ws_plot_error(plot: quire.eval.plot.PlotOutcome) -> Option<str> {
+    for k in 0..plot.series.len() {
+        if plot.series[k].error is .Some(message) {
+            return .Some(if plot.series.len() == 1 { "$message" } else { "series ${k + 1}: $message" })
+        }
+    }
+    for frame in plot.frames {
+        for series in frame {
+            if series.error is .Some(message) { return .Some(message.clone()) }
+        }
+    }
+    .None
+}
+
+/// Samples `p` as the log stood at `at`: the later bindings are set aside and put back, so that
+/// nothing is copied. Sampling binds nothing.
+priv fn ws_sample_at(mut w: Worksheet, at: u64, p: quire.eval.plot.PlotInput, vocab: Vec<WorkingUnit>, mut budget: quire.eval.plot.PlotBudget) -> quire.eval.plot.PlotResult {
+    let later: Vec<Binding> = []
+    while w.env.log.len() > at {
+        try { later.push(w.env.log.pop()?) } catch { std.NotFound { .. } => break }
+    }
+    let r = quire.eval.plot.sample_shared(w.env, p, w.settings, vocab, mut budget)
+    while later.len() > 0 {
+        try { w.env.log.push(later.pop()?) } catch { std.NotFound { .. } => break }
+    }
+    r
+}
+
+/// A plot, sampled where it stands. With working units its axes are chosen later, when the units
+/// written below it are known too.
+priv fn ws_step_plot(mut w: Worksheet, mut st: WsState, inputs: Vec<MathInput>, i: u64, p: quire.eval.plot.PlotInput) -> Outcome {
     let out = Outcome { id: inputs[i].id.clone() }
     let vocab: Vec<WorkingUnit> = []
     if w.settings.working_units {
-        let use_ = ws_unit_use(w, inputs, parsed, done)
-        let defined: Map<str, u64> = Map.new()
-        for k in 0..i { ws_note_defined(mut defined, done[k], k) }
-        vocab = ws_vocab(w, use_, inputs, i, defined)
+        let _ = st.replots.insert(i, WsReplot { at: w.env.log.len(), left: st.plot_budget.left })
     }
     let r = quire.eval.plot.sample_shared(w.env, p, w.settings, vocab, mut st.plot_budget)
     let plot = r.plot.clone()
     out.units = ws_sorted(r.units)
     out.constants = ws_sorted(r.constants)
-    for k in 0..plot.series.len() {
-        if out.error.is_none() && plot.series[k].error is .Some(message) {
-            out.error = .Some(if plot.series.len() == 1 { "$message" } else { "series ${k + 1}: $message" })
-        }
-    }
-    // an error in any frame of an animation is reported
-    for frame in plot.frames {
-        for series in frame {
-            if out.error.is_none() && series.error is .Some(message) { out.error = .Some(message.clone()) }
-        }
-    }
+    out.error = ws_plot_error(plot)
     out.plot = .Some(plot)
     out
 }
@@ -920,24 +954,29 @@ pub fn Worksheet.run(mut w: Worksheet, inputs: Vec<MathInput>) -> Vec<Outcome> {
         out.push(Outcome { id: r.id.clone() })
         done.push(false)
     }
+    let held: u64 = 0
     for i in 0..inputs.len() {
         if inputs[i].solve.is_none() && inputs[i].source is .Math && ws_is_global(parsed[i]) {
             if parsed[i] is .Good(e) {
+                let from = w.env.log.len()
                 out[i] = ws_step(mut w, mut st, inputs[i], e)
+                ws_bound_memory(mut w, from, mut held, mut out, i)
                 done[i] = true
             }
         }
     }
     for i in 0..inputs.len() {
+        let from = w.env.log.len()
         if inputs[i].solve is .Some(part) {
             // a constraint: its find line, further on, works it out
             if part is .Find(block) { ws_step_find(mut w, inputs, parsed, i, block, mut out) }
+            ws_bound_memory(mut w, from, mut held, mut out, i)
             continue
         }
         match inputs[i].source {
             .Table(t) => out[i] = ws_step_table(mut w, mut st, inputs[i], t),
             .Choice(c) => out[i] = ws_step_choice(mut w, mut st, inputs[i], c),
-            .Plot(p) => out[i] = ws_step_plot(mut w, mut st, inputs, parsed, out, i, p),
+            .Plot(p) => out[i] = ws_step_plot(mut w, mut st, inputs, i, p),
             .Math => if !done[i] {
                 match parsed[i] {
                     .Good(e) => out[i] = ws_step(mut w, mut st, inputs[i], e),
@@ -945,11 +984,48 @@ pub fn Worksheet.run(mut w: Worksheet, inputs: Vec<MathInput>) -> Vec<Outcome> {
                 }
             },
         }
+        if !done[i] { ws_bound_memory(mut w, from, mut held, mut out, i) }
     }
     ws_explain_undefined(w, parsed, mut out)
-    if w.settings.working_units { ws_show_in_working_units(w, inputs, parsed, mut out) }
+    if w.settings.working_units { ws_show_in_working_units(mut w, st, inputs, parsed, mut out) }
     if st.captured.len() > 0 { ws_substitute_values(w, st, inputs, parsed, mut out) }
     out
+}
+
+/// The most values the lines of a document keep between them: every definition of a name is kept,
+/// and so is every result.
+const WS_MAX_HELD: u64 = 4_000_000
+
+/// Counts what line `i` added (the bindings from `from` on, and its result). A line that would go
+/// over the limit keeps nothing: its names become failed definitions and it shows the error.
+priv fn ws_bound_memory(mut w: Worksheet, from: u64, mut held: u64, mut out: Vec<Outcome>, i: u64) {
+    let bound: u64 = 0
+    for k in from..w.env.log.len() {
+        if w.env.log[k] is .Val(v) { bound += ws_count(v) }
+    }
+    let result: u64 = if out[i].value is .Some(v) { ws_count(v) } else { 0 }
+    let added = if bound > result { bound } else { result }
+    // single numbers are never refused
+    if added <= 1 || held + added <= WS_MAX_HELD {
+        held += added
+        return
+    }
+    let message = "the matrix is too large: the document would keep more than $WS_MAX_HELD elements"
+    for k in from..w.env.log.len() {
+        if w.env.log[k] is .Val(_) { w.env.log[k] = Binding.Failed(message.clone()) }
+    }
+    out[i] = Outcome { id: out[i].id.clone(), error: .Some(message.clone()) }
+}
+
+priv fn ws_count(v: Value) -> u64 {
+    match v {
+        .Matrix(m) => {
+            let n: u64 = 0
+            for k in 0..m.data.len() { n += ws_count(m.data[k]) }
+            n
+        },
+        _ => 1,
+    }
 }
 
 /// The custom and built-in units of the worksheet.
@@ -970,23 +1046,28 @@ pub fn Worksheet.scope_at(w: Worksheet, inputs: Vec<MathInput>, here: u64) -> En
         }
         out.push(Outcome { id: r.id.clone() })
     }
+    let held: u64 = 0
     for i in 0..inputs.len() {
         if inputs[i].solve.is_none() && inputs[i].source is .Math && ws_is_global(parsed[i]) && parsed[i] is .Good(e) {
-            let _ = ws_step(mut local, mut st, inputs[i], e)
+            let from = local.env.log.len()
+            out[i] = ws_step(mut local, mut st, inputs[i], e)
+            ws_bound_memory(mut local, from, mut held, mut out, i)
         }
     }
     let end = if here < inputs.len() { here } else { inputs.len() }
     for i in 0..end {
+        let from = local.env.log.len()
         if inputs[i].solve is .Some(part) {
             if part is .Find(block) { ws_step_find(mut local, inputs, parsed, i, block, mut out) }
-            continue
+        } else {
+            match inputs[i].source {
+                .Table(t) => out[i] = ws_step_table(mut local, mut st, inputs[i], t),
+                .Choice(c) => out[i] = ws_step_choice(mut local, mut st, inputs[i], c),
+                .Plot(_) => {}
+                .Math => if !ws_is_global(parsed[i]) && parsed[i] is .Good(e) { out[i] = ws_step(mut local, mut st, inputs[i], e) },
+            }
         }
-        match inputs[i].source {
-            .Table(t) => { let _ = ws_step_table(mut local, mut st, inputs[i], t) }
-            .Choice(c) => { let _ = ws_step_choice(mut local, mut st, inputs[i], c) }
-            .Plot(_) => {}
-            .Math => if !ws_is_global(parsed[i]) && parsed[i] is .Good(e) { let _ = ws_step(mut local, mut st, inputs[i], e) },
-        }
+        ws_bound_memory(mut local, from, mut held, mut out, i)
     }
     local.env.clone()
 }
@@ -1375,13 +1456,22 @@ priv fn ws_seen(xs: Vec<u64>, x: u64) -> bool {
 }
 
 /// Re-display results in the units the author typed.
-priv fn ws_show_in_working_units(w: Worksheet, inputs: Vec<MathInput>, parsed: Vec<WsLine>, mut out: Vec<Outcome>) {
+priv fn ws_show_in_working_units(mut w: Worksheet, st: WsState, inputs: Vec<MathInput>, parsed: Vec<WsLine>, mut out: Vec<Outcome>) {
     let use_ = ws_unit_use(w, inputs, parsed, out)
     let defined: Map<str, u64> = Map.new()
     for i in 0..out.len() {
         ws_note_defined(mut defined, out[i], i)
         match inputs[i].source {
-            .Plot(_) => {}
+            .Plot(p) => {
+                if st.replots.get_view(i) is .Some(at) {
+                    let vocab = ws_vocab(w, use_, inputs, i, defined)
+                    let budget = quire.eval.plot.PlotBudget { left: at.left }
+                    let r = ws_sample_at(mut w, at.at, p, vocab, mut budget)
+                    // as in Rust, the error is then the plot's own, without the hints added since
+                    out[i].error = ws_plot_error(r.plot)
+                    out[i].plot = .Some(r.plot.clone())
+                }
+            }
             .Table(t) => {
                 let vocab = ws_vocab(w, use_, inputs, i, defined)
                 quire.eval.sheet.reformat(t, mut out[i].cells, w.settings, w.env.units, vocab)
@@ -1400,10 +1490,8 @@ priv fn ws_show_in_working_units(w: Worksheet, inputs: Vec<MathInput>, parsed: V
 }
 
 priv fn ws_is_angle(name: str) -> bool {
-    match name {
-        "rad" | "mrad" | "deg" | "°" | "rev" | "turn" | "arcmin" | "arcsec" | "grad" | "gon" => true,
-        _ => false,
-    }
+    let .Some(info) = quire.units.unit_info(name) else { return false }
+    info.quantity is .Some(q) && q == "plane angle"
 }
 
 /// Lines shown with their values substituted: each variable written as its own line shows it, or,

@@ -40,19 +40,53 @@ fn extent(b: Mbox, size: f32) -> (f32, f32) {
 
 /// `draw` with the unit and constant names resolved in the region, and the display settings.
 pub fn draw_named<Msg>(mut v: ui.View<Msg>, key: str, e: quire.ast.Expr, size: f32, ink: ui.Color, names: Names) {
-    let b = layout(e, size, names)
+    draw_box(mut v, key, layout(e, size, names), size, ink)
+}
+
+/// A whole line as one formula, as the original sets it: `e`, then `=` (`→` when `symbolic`) and
+/// the result.
+pub fn line_layout(e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: bool, size: f32, names: Names) -> Mbox {
+    let env = Env { size, base: size, compact: false }
+    let b = walk(e, env, names, 0)
+    if result is .Some(r) {
+        operator(mut b, if symbolic { "→" } else { "=" }, 0.278, env)
+        add(mut b, walk(r, env, names, 0))
+    }
+    b
+}
+
+/// `measure_named` for a line with its result.
+pub fn measure_line(e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: bool, size: f32, names: Names) -> (f32, f32, f32) {
+    let b = line_layout(e, result, symbolic, size, names)
+    let (asc, desc) = extent(b, size)
+    (b.w, asc + desc, asc)
+}
+
+/// Draws a line with its result, as a box of `measure_line`'s size.
+pub fn draw_line<Msg>(mut v: ui.View<Msg>, key: str, e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: bool, size: f32, ink: ui.Color, names: Names) {
+    draw_box(mut v, key, line_layout(e, result, symbolic, size, names), size, ink)
+}
+
+fn draw_box<Msg>(mut v: ui.View<Msg>, key: str, b: Mbox, size: f32, ink: ui.Color) {
     let (asc, desc) = extent(b, size)
     let g = v.open_stack(key, ui.Box.fixed(b.w, asc + desc))
     paint_segments(mut v, b, asc, desc, ink)
     for i in 0..b.runs.len() {
         let r = b.runs[i]
         let face = if r.face == ITALIC { ITALIC_FACE } else { MATH_FACE }
-        let style = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(r.size, face) })
+        let style = v.style(ui.Style { color: .Some(tone_ink(r.tone, ink)), font: ui.Font.sized(r.size, face) })
         let x = std.f32.max(r.x, 0.0)
         let y = std.f32.max(asc + r.y - 0.762 * r.size, 0.0)
         place_text(mut v, i, r.text, x, y, r.w, r.size, style)
     }
     v.end(move g)
+}
+
+/// The colour of a run: units are blue and empty slots grey, as in the original's two themes.
+fn tone_ink(tone: u8, ink: ui.Color) -> ui.Color {
+    if tone == HOLE_TONE { return ui.Color.from_rgb(0x9aa3af, 1.0) }
+    if tone != UNIT_TONE { return ink }
+    ui.Color.from_rgb(if ink.r > 0.3 { 0x82b4ff } else { 0x1d5fa8 }, 1.0)
 }
 
 /// A line of text of width `w` with its top left corner `(x, y)` points from the corner of the

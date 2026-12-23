@@ -1,34 +1,6 @@
 /// The window around the page: toolbar, outline, inspector, palette and the welcome screen.
 namespace quire.app
 
-fn toolbar(s: State, mut v: ui.View<Msg>, p: Palette) {
-    let bar = v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
-    v.row("toolbar", ui.Box { h: .Fixed(44.0), align: .Center, gap: 4.0, style: bar, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-        flat_button(mut v, "outline", "☰", p, .ToggleOutline)
-        flat_button(mut v, "open", "Open", p, .Welcome)
-        flat_button(mut v, "save", "Save", p, .Save)
-        text_in(mut v, "title", "${s.title()}${if s.dirty { " •" } else { "" }}", 14.0, 2, p.ink)
-        v.space()
-        flat_button(mut v, "math", "∑ Math", p, .Insert(.Math))
-        flat_button(mut v, "text", "¶ Text", p, .Insert(.Text))
-        flat_button(mut v, "heading", "H Heading", p, .Insert(.Heading))
-        flat_button(mut v, "table", "▦ Table", p, .Insert(.Table))
-        flat_button(mut v, "plot", "∿ Plot", p, .Insert(.Plot))
-        v.space()
-        let (label, ink) = if s.errors > 0 { ("${s.errors} error${if s.errors == 1 { "" } else { "s" }}", error_ink()) }
-            else if s.failing > 0 { ("✗ ${s.failing} of ${s.checks} failing", error_ink()) }
-            else if s.checks > 0 { ("✓ ${s.checks} passing", ok_ink()) }
-            else { ("No checks", p.muted) }
-        text_in(mut v, "checks", label, 12.5, 2, ink)
-        flat_button(mut v, "zoomout", "−", p, .Zoom(0.8))
-        text_in(mut v, "zoom", "${(s.zoom * 100.0 + 0.5).to_u64()}%", 12.5, 0, p.muted)
-        flat_button(mut v, "zoomin", "+", p, .Zoom(1.25))
-        flat_button(mut v, "dark", if s.dark { "☀" } else { "☾" }, p, .ToggleDark)
-        flat_button(mut v, "palette", "Ctrl+K", p, .Palette)
-        flat_button(mut v, "inspector", "◨", p, .ToggleInspector)
-    }
-}
-
 fn outline_panel(s: State, mut v: ui.View<Msg>, p: Palette) {
     let side = v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
     v.col("outline", ui.Box { w: .Fixed(210.0), h: .Fill, gap: 2.0, style: side, pad: ui.Insets.all(10.0) }) { mut v =>
@@ -160,6 +132,10 @@ fn shortcuts(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Enter, none, .PathDone)
         return
     }
+    v.key(ui.KeyIn.Char { ch: 'f' }, cmd, .Panel(.FindOpen(false)))
+    v.key(ui.KeyIn.Char { ch: 'h' }, cmd, .Panel(.FindOpen(true)))
+    // a field of the side panels keeps its plain keys
+    if s.panel.focus != "" { return }
     if s.editing.is_some() {
         v.key(ui.KeyIn.Enter, none, .Enter)
         return

@@ -1,74 +1,56 @@
-/// 2D plots as vector paths.
+/// 2D plots as vector paths, laid out as the app draws them (Plot.tsx).
 namespace quire.pdf
 
-priv const COLORS: [u32; 6] = [0x2F6FDF, 0xD1302A, 0x1A7F37, 0x7C3AED, 0xB26A00, 0x0E7C86]
+priv const SERIES: [u32; 8] = [0x2A78D6, 0xEB6834, 0x1BAF7A, 0xEDA100, 0xE87BA4, 0x008300, 0x6250D6, 0xE34948]
+priv const SMATH: [u32; 6] = [0x0000FF, 0xFF0000, 0x008000, 0xF4A460, 0xEE82EE, 0xA52A2A]
 
-/// An axis: its range (in log10 units when `log`).
+/// An axis: the data range shown (values, not logarithms).
 priv struct Axis { lo: f64, hi: f64, log: bool }
 
-priv fn scaled(a: Axis, v: f64) -> Option<f64> {
-    if !std.f64.is_finite(v) { return .None }
-    if a.log {
-        if v <= 0.0 { return .None }
-        return .Some(std.f64.log10(v))
-    }
-    .Some(v)
+priv fn at_scale(a: Axis, v: f64) -> Option<f64> {
+    if !std.f64.is_finite(v) || (a.log && v <= 0.0) { return .None }
+    .Some(if a.log { std.f64.log10(v) } else { v })
 }
 
-priv fn axis_of(spec: std.json.Value, data: Vec<f64>) -> Axis {
-    let a = Axis { lo: 0.0, hi: 0.0, log: flag_of(spec, "log", false) }
-    let any = false
-    for v in data {
-        if scaled(a, v) is .Some(x) {
-            if !any || x < a.lo { a.lo = x }
-            if !any || x > a.hi { a.hi = x }
-            any = true
-        }
-    }
-    if !any {
-        a.lo = 0.0
-        a.hi = 1.0
-    }
-    if number_of(spec, "min") is .Some(v) && scaled(a, v) is .Some(x) { a.lo = x }
-    if number_of(spec, "max") is .Some(v) && scaled(a, v) is .Some(x) { a.hi = x }
-    if a.hi <= a.lo {
-        a.lo -= 1.0
-        a.hi += 1.0
-    }
-    a
+/// Where a value falls on the axis, 0 at its low end and 1 at its high end.
+priv fn share(a: Axis, v: f64) -> Option<f64> {
+    let .Some(t) = at_scale(a, v) else { return .None }
+    let lo = if a.log { std.f64.log10(a.lo) } else { a.lo }
+    let hi = if a.log { std.f64.log10(a.hi) } else { a.hi }
+    .Some(std.f64.clamp((t - lo) / (hi - lo), -10.0, 10.0))
 }
 
-/// Tick positions at 1, 2 or 5 times a power of ten (in decades on a log axis).
-pub fn ticks(lo: f64, hi: f64, want: f64) -> Vec<f64> {
+/// Round steps (1, 2 or 5 × 10ⁿ) covering [lo, hi] with about `count` ticks. A step may be up to a
+/// quarter shorter than the even share, so a 0 to 7 span reads 0, 2, 4, 6.
+pub fn ticks(lo: f64, hi: f64, count: f64) -> Vec<f64> {
     let out: Vec<f64> = []
-    let span = hi - lo
-    if !(span > 0.0) || !std.f64.is_finite(span) { return out }
-    let raw = span / want
+    if !(std.f64.is_finite(lo) && std.f64.is_finite(hi) && hi > lo) {
+        if std.f64.is_finite(lo) { out.push(lo) }
+        return out
+    }
+    let raw = (hi - lo) / std.f64.max(count, 1.0)
     let mag = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
-    let n = raw / mag
-    let step = mag * (if n <= 1.0 { 1.0 } else if n <= 2.0 { 2.0 } else if n <= 5.0 { 5.0 } else { 10.0 })
-    let t = std.f64.ceil(lo / step - 0.000001) * step
-    while t <= hi + step * 0.000001 && out.len() < 50 {
-        out.push(if std.f64.abs(t) < step * 0.001 { 0.0 } else { t })
-        t += step
+    let step = mag * (if mag >= raw * 0.8 { 1.0 } else if 2.0 * mag >= raw * 0.8 { 2.0 } else if 5.0 * mag >= raw * 0.8 { 5.0 } else { 10.0 })
+    let k = std.f64.ceil(lo / step - 0.000000001)
+    while k * step <= hi + step * 0.000000001 && out.len() < 200 {
+        out.push(if std.f64.abs(k * step) < step * 0.000000001 { 0.0 } else { k * step })
+        k += 1.0
     }
     out
 }
 
-/// A tick's label: at most four decimals, no trailing zeros.
-pub fn tick_label(v: f64) -> str {
-    if std.f64.abs(v) >= 1000000.0 || (v != 0.0 && std.f64.abs(v) < 0.001) {
-        let e = std.f64.floor(std.f64.log10(std.f64.abs(v)))
-        let m = v / std.f64.pow(10.0, e)
-        return "${tick_label(m)}e${e.to_i64()}"
-    }
-    let c = std.f64.round(std.f64.abs(v) * 10000.0).to_i64()
-    let out: str = if v < 0.0 && c != 0 { "−" } else { "" }
-    std.text.push_i64(mut out, c / 10000)
-    let f = c % 10000
+/// A number with at most `decimals` decimals and no trailing zeros.
+pub fn fixed(v: f64, decimals: u64) -> str {
+    let unit: i64 = 1
+    for _ in 0..std.num.min<u64>(decimals, 10) { unit *= 10 }
+    if std.f64.abs(v) * unit.to_f64() > 9.0e17 { return "$v" }
+    let c = std.f64.round(std.f64.abs(v) * unit.to_f64()).to_i64()
+    let out: str = if v < 0.0 && c != 0 { "-" } else { "" }
+    std.text.push_i64(mut out, c / unit)
+    let f = c % unit
     if f != 0 {
         out.push(".")
-        let d: i64 = 1000
+        let d = unit / 10
         while f != 0 {
             std.text.push_i64(mut out, f / d)
             f %= d
@@ -78,10 +60,52 @@ pub fn tick_label(v: f64) -> str {
     out
 }
 
+/// A tick number: as many decimals as the step needs.
+pub fn tick_label(v: f64, step: f64) -> str {
+    let d = 0.0 - std.f64.floor(std.f64.log10(step) + 0.000000001)
+    fixed(v, if d > 0.0 { d.to_u64() } else { 0 })
+}
+
+/// Four significant figures, as the labels of maxima and minima have.
+pub fn four_figures(v: f64) -> str {
+    if v == 0.0 || !std.f64.is_finite(v) { return "0" }
+    let e = std.f64.floor(std.f64.log10(std.f64.abs(v)))
+    if e >= 4.0 {
+        let p = std.f64.pow(10.0, e - 3.0)
+        return fixed(std.f64.round(v / p) * p, 0)
+    }
+    fixed(v, (3.0 - e).to_u64())
+}
+
+priv fn extent(data: Vec<f64>, min: Option<f64>, max: Option<f64>, log: bool) -> Axis {
+    let lo = 0.0
+    let hi = 1.0
+    let any = false
+    for v in data {
+        if !std.f64.is_finite(v) || (log && v <= 0.0) { continue }
+        if !any || v < lo { lo = v }
+        if !any || v > hi { hi = v }
+        any = true
+    }
+    if min is .Some(v) { lo = v }
+    if max is .Some(v) { hi = v }
+    if lo == hi {
+        if lo == 0.0 {
+            lo = -1.0
+            hi = 1.0
+        } else {
+            let half = std.f64.abs(lo) / 2.0
+            lo -= half
+            hi += half
+        }
+    }
+    Axis { lo, hi, log }
+}
+
 pub fn plot_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.RegionView>) -> Block {
     let size = member(r.json, "size")
-    let w = 400.0
-    let h = 250.0
+    let w = 440.0
+    let h = 260.0
     if size.at_view(0) is .Some(v) { w = v.as_f64() ?? w }
     if size.at_view(1) is .Some(v) { h = v.as_f64() ?? h }
     w = std.f64.clamp(w, 80.0, 2000.0)
@@ -102,87 +126,353 @@ pub fn plot_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.service
     Block { ops, w, h }
 }
 
+/// Text in the plot's face, `align` of its width left of `x`.
 priv fn label_at(s: Sheet, text: str, size: f64, x: f64, y: f64, align: f64, color: u32, mut ops: Vec<Op>) {
-    let width = measure(s.text.fonts, s.family, size, text)
-    let _ = shape(s.text.fonts, s.family, size, x - width * align, y, text, color, mut ops)
+    let width = measure(s.text.fonts, 4, size, text)
+    let _ = shape(s.text.fonts, 4, size, x - width * align, y, text, color, mut ops)
+}
+
+/// An axis title read bottom to top, centred on `y`.
+priv fn turned(s: Sheet, text: str, size: f64, x: f64, y: f64, color: u32, mut ops: Vec<Op>) {
+    let line: Vec<Op> = []
+    let width = measure(s.text.fonts, 4, size, text)
+    let _ = shape(s.text.fonts, 4, size, 0.0, 0.0, text, color, mut line)
+    for o in line {
+        if o is .Run { font, size: px, x: left, glyphs, color: ink, .. } {
+            ops.push(Op.Run { font, size: px, x, y: y + width / 2.0 - left, glyphs: glyphs.clone(), color: ink, turn: true })
+        }
+    }
+}
+
+priv fn hex_color(text: str) -> Option<u32> {
+    if text.len() != 7 || !text.starts_with("#") { return .None }
+    let n: u32 = 0
+    for c in text.chars() {
+        if c == '#' { continue }
+        let d: u32 = if c >= '0' && c <= '9' { c - 48 } else if c >= 'a' && c <= 'f' { c - 87 } else if c >= 'A' && c <= 'F' { c - 55 } else { return .None }
+        n = n * 16 + d
+    }
+    .Some(n)
+}
+
+/// A polyline, broken into its dashes when the series asks for them.
+priv fn stroke(mut ops: Vec<Op>, pts: Vec<f64>, width: f64, color: u32, dash: str) {
+    if pts.len() < 4 { return }
+    if dash != "dashed" && dash != "dotted" {
+        ops.push(Op.Path { pts: pts.clone(), width, color })
+        return
+    }
+    let on: f64 = if dash == "dashed" { 7.0 } else { 1.5 }
+    let off: f64 = if dash == "dashed" { 5.0 } else { 4.0 }
+    let pen = true
+    let left: f64 = on
+    let run: Vec<f64> = [pts[0], pts[1]]
+    let i: u64 = 2
+    while i + 1 < pts.len() {
+        let x = pts[i - 2]
+        let y = pts[i - 1]
+        let dx = pts[i] - x
+        let dy = pts[i + 1] - y
+        let length = std.f64.sqrt(dx * dx + dy * dy)
+        let at = 0.0
+        while length - at > left {
+            at += left
+            let px = x + dx * at / length
+            let py = y + dy * at / length
+            if pen {
+                run.push(px)
+                run.push(py)
+                ops.push(Op.Path { pts: run.clone(), width, color })
+            }
+            run.clear()
+            run.push(px)
+            run.push(py)
+            pen = !pen
+            left = if pen { on } else { off }
+        }
+        left -= length - at
+        if pen {
+            run.push(pts[i])
+            run.push(pts[i + 1])
+        }
+        i += 2
+    }
+    if pen && run.len() >= 4 { ops.push(Op.Path { pts: move run, width, color }) }
+}
+
+priv fn circle(x: f64, y: f64, r: f64, color: u32, width: f64, fill: bool) -> Op {
+    let pts: Vec<f64> = []
+    for k in 0..24 {
+        let a = k.to_f64() * 3.141592653589793 / 12.0
+        pts.push(x + r * std.f64.cos(a))
+        pts.push(y + r * std.f64.sin(a))
+    }
+    Op.Path { pts: move pts, width, color, closed: true, fill }
+}
+
+priv fn line(x1: f64, y1: f64, x2: f64, y2: f64, color: u32, width: f64) -> Op {
+    let pts: Vec<f64> = [x1, y1, x2, y2]
+    Op.Path { pts: move pts, width, color }
+}
+
+/// A dot with a white ring, so neighbouring points stay apart.
+priv fn point(mut ops: Vec<Op>, x: f64, y: f64, r: f64, color: u32, ring: f64) {
+    ops.push(circle(x, y, r, color, 0.0, true))
+    if ring > 0.0 { ops.push(circle(x, y, r, 0xFFFFFF, ring, false)) }
+}
+
+priv fn mark(s: Sheet, mut ops: Vec<Op>, m: quire.eval.plot.Marker, x: f64, y: f64, color: u32) {
+    if m.shape == "text" {
+        if m.text is .Some(t) {
+            let _ = shape(s.text.fonts, 4, m.size, x + 2.0, y + m.size + 2.0, t, color, mut ops)
+        }
+        return
+    }
+    let r = m.size * (if m.shape == "o" { 0.6 } else { 0.4 }) / 2.0
+    if !(r > 0.0) { return }
+    if m.shape == "." || m.shape == "o" {
+        ops.push(circle(x, y, r, color, if m.shape == "o" { 1.0 } else { 0.0 }, m.shape == "."))
+        return
+    }
+    if m.shape == "+" || m.shape == "*" {
+        ops.push(line(x - r, y, x + r, y, color, 1.0))
+        ops.push(line(x, y - r, x, y + r, color, 1.0))
+    }
+    if m.shape == "x" || m.shape == "*" {
+        ops.push(line(x - r, y - r, x + r, y + r, color, 1.0))
+        ops.push(line(x - r, y + r, x + r, y - r, color, 1.0))
+    }
 }
 
 priv fn draw_plot(s: Sheet, r: quire.doc.Region, p: quire.eval.plot.PlotOutcome, w: f64, h: f64) -> Block {
     let axes = member(r.json, "axes")
+    let specs = items(member(r.json, "series"))
+    let smath = text_of(r.json, "palette") == "smath"
     let xs: Vec<f64> = []
     let ys: Vec<f64> = []
+    let frames: u64 = p.frames.len()
     for series in p.series {
         for v in series.xs { xs.push(v) }
         for v in series.ys { ys.push(v) }
     }
-    let ax = axis_of(member(axes, "x"), xs)
-    let ay = axis_of(member(axes, "y"), ys)
-    if number_of(member(axes, "y"), "min") is .None && !ay.log { ay.lo -= (ay.hi - ay.lo) * 0.05 }
-    if number_of(member(axes, "y"), "max") is .None && !ay.log { ay.hi += (ay.hi - ay.lo) * 0.05 }
-    let fs = 11.0
-    let left = 52.0
-    let right = 12.0
-    let top = 10.0
-    let bottom = 36.0
+    // an animation's axes fit all of its frames
+    for f in 0..frames {
+        for series in p.frames[f] {
+            for v in series.xs { xs.push(v) }
+            for v in series.ys { ys.push(v) }
+        }
+    }
+    let x_min = number_of(member(axes, "x"), "min")
+    let x_max = number_of(member(axes, "x"), "max")
+    let y_min = number_of(member(axes, "y"), "min")
+    let y_max = number_of(member(axes, "y"), "max")
+    let ax = extent(xs, x_min, x_max, flag_of(member(axes, "x"), "log", false))
+    let ay = extent(ys, y_min, y_max, flag_of(member(axes, "y"), "log", false))
+    let x_count = std.f64.max(std.f64.round(w / 90.0), 2.0)
+    let y_count = std.f64.max(std.f64.round(h / 50.0), 2.0)
+    if ay.log {
+        ay.lo = y_min ?? std.f64.pow(10.0, std.f64.floor(std.f64.log10(ay.lo)))
+        ay.hi = y_max ?? std.f64.pow(10.0, std.f64.ceil(std.f64.log10(ay.hi)))
+    } else {
+        // a little air above and below the data, then out to whole ticks
+        let pad = (ay.hi - ay.lo) * 0.06
+        ay.lo = y_min ?? (if ay.lo == 0.0 { 0.0 } else { ay.lo - pad })
+        ay.hi = y_max ?? (ay.hi + pad)
+        let t = ticks(ay.lo, ay.hi, y_count)
+        if t.len() > 1 {
+            let step = t[1] - t[0]
+            if y_min is .None && t[0] > ay.lo { ay.lo = t[0] - step }
+            if y_max is .None && t[t.len() - 1] < ay.hi { ay.hi = t[t.len() - 1] + step }
+        }
+    }
+    if ax.log {
+        ax.lo = x_min ?? std.f64.pow(10.0, std.f64.floor(std.f64.log10(ax.lo)))
+        ax.hi = x_max ?? std.f64.pow(10.0, std.f64.ceil(std.f64.log10(ax.hi)))
+    }
+    let xt = axis_ticks(ax, x_count)
+    let yt = axis_ticks(ay, y_count)
+    let longest: u64 = 0
+    for t in yt { longest = std.num.max<u64>(longest, scalars(t.text)) }
+    let left = if p.axes { 18.0 + longest.to_f64() * 6.6 + 8.0 } else { 6.0 }
+    let top = if p.axes { 10.0 } else { 6.0 }
+    let right = if p.axes { 14.0 } else { 6.0 }
+    let bottom = if p.axes { 40.0 } else { 6.0 }
     let pw = w - left - right
     let ph = h - top - bottom
+    // one unit of x as long on the page as one of y
+    if p.equal && !ax.log && !ay.log {
+        let ux = (ax.hi - ax.lo) / pw
+        let uy = (ay.hi - ay.lo) / ph
+        if ux > uy {
+            let mid = (ay.lo + ay.hi) / 2.0
+            ay.lo = mid - ux * ph / 2.0
+            ay.hi = mid + ux * ph / 2.0
+        } else if uy > ux {
+            let mid = (ax.lo + ax.hi) / 2.0
+            ax.lo = mid - uy * pw / 2.0
+            ax.hi = mid + uy * pw / 2.0
+        }
+        xt = axis_ticks(ax, x_count)
+        yt = axis_ticks(ay, y_count)
+    }
     let ops: Vec<Op> = []
-    let xticks = ticks(ax.lo, ax.hi, std.f64.max(pw / 70.0, 2.0))
-    let yticks = ticks(ay.lo, ay.hi, std.f64.max(ph / 40.0, 2.0))
-    for t in xticks {
-        let x = left + (t - ax.lo) / (ax.hi - ax.lo) * pw
-        if p.grid { ops.push(line(x, top, x, top + ph, 0xD9DDE4, 0.6)) }
-        label_at(s, tick_label(if ax.log { std.f64.pow(10.0, t) } else { t }), fs, x, top + ph + 13.0, 0.5, MUTED, mut ops)
+    for t in xt {
+        let x = left + (share(ax, t.at) ?? 0.0) * pw
+        if p.grid { ops.push(line(x, top, x, top + ph, 0xE6E5E1, 1.0)) }
+        if p.axes { label_at(s, t.text, 11.0, x, top + ph + 14.0, 0.5, 0x52514E, mut ops) }
     }
-    for t in yticks {
-        let y = top + ph - (t - ay.lo) / (ay.hi - ay.lo) * ph
-        if p.grid { ops.push(line(left, y, left + pw, y, 0xD9DDE4, 0.6)) }
-        label_at(s, tick_label(if ay.log { std.f64.pow(10.0, t) } else { t }), fs, left - 5.0, y + 4.0, 1.0, MUTED, mut ops)
+    for t in yt {
+        let y = top + ph - (share(ay, t.at) ?? 0.0) * ph
+        if p.grid { ops.push(line(left, y, left + pw, y, 0xE6E5E1, 1.0)) }
+        if p.axes { label_at(s, t.text, 11.0, left - 6.0, y + 3.5, 1.0, 0x52514E, mut ops) }
     }
-    ops.push(box_path(left, top, pw, ph, 0x6B7280))
-    ops.push(Op.Clip { x: left - 4.0, y: top - 4.0, w: pw + 8.0, h: ph + 8.0 })
+    if p.axes {
+        ops.push(line(left, top + ph, left + pw, top + ph, 0x9B9A95, 1.0))
+        ops.push(line(left, top, left, top + ph, 0x9B9A95, 1.0))
+        if ay.lo < 0.0 && ay.hi > 0.0 {
+            let y = top + ph - (share(ay, 0.0) ?? 0.0) * ph
+            ops.push(line(left, y, left + pw, y, 0xB9B8B3, 1.0))
+        }
+    }
+    // SMath paints its first series on top
+    let order: Vec<u64> = []
+    let n_series = p.series.len()
+    for k in 0..n_series {
+        let i = if smath { n_series - 1 - k } else { k }
+        if p.series[i].error is .None && !p.series[i].xs.is_empty() { order.push(i) }
+    }
     let errors: str = ""
-    for i in 0..p.series.len() {
-        let color = COLORS[i % 6]
+    for series in p.series {
+        if series.error is .Some(e) { errors.push("$e ") }
+    }
+    let colors: Vec<u32> = []
+    for i in 0..n_series {
+        let fallback = if smath { SMATH[i % 6] } else { SERIES[i % 8] }
+        let own: str = p.series[i].style.color ?? ""
+        colors.push(hex_color(own) ?? fallback)
+    }
+    for i in order {
+        let color = colors[i]
+        let draw = p.series[i].style.draw.clone()
         let n = std.num.min<u64>(p.series[i].xs.len(), p.series[i].ys.len())
-        let pts: Vec<f64> = []
-        for k in 0..n {
-            let x = scaled(ax, p.series[i].xs[k])
-            let y = scaled(ay, p.series[i].ys[k])
-            if x is .Some(a) && y is .Some(b) {
-                let px = left + std.f64.clamp((a - ax.lo) / (ax.hi - ax.lo), -10.0, 10.0) * pw
-                let py = top + ph - std.f64.clamp((b - ay.lo) / (ay.hi - ay.lo), -10.0, 10.0) * ph
-                if p.series[i].connect {
-                    pts.push(px)
-                    pts.push(py)
+        ops.push(Op.Clip { x: left, y: top, w: pw, h: ph })
+        if p.series[i].connect && draw != "points" {
+            let width = p.series[i].style.width ?? 2.0
+            let pts: Vec<f64> = []
+            for k in 0..n {
+                let x = share(ax, p.series[i].xs[k])
+                let y = share(ay, p.series[i].ys[k])
+                if x is .Some(a) && y is .Some(b) {
+                    pts.push(left + a * pw)
+                    pts.push(top + ph - b * ph)
                 } else {
-                    ops.push(dot(px, py, 3.0, color))
+                    stroke(mut ops, pts, width, color, p.series[i].style.dash)
+                    pts.clear()
                 }
-            } else if !pts.is_empty() {
-                ops.push(Op.Path { pts: pts.clone(), width: 1.6, color })
-                pts.clear()
+            }
+            stroke(mut ops, pts, width, color, p.series[i].style.dash)
+        }
+        ops.push(Op.Unclip)
+        for k in 0..std.num.min<u64>(n, p.series[i].marks.len()) {
+            let .Some(m) = p.series[i].marks[k].clone() else { continue }
+            let x = share(ax, p.series[i].xs[k])
+            let y = share(ay, p.series[i].ys[k])
+            if x is .Some(a) && y is .Some(b) {
+                let own: str = m.color ?? ""
+                mark(s, mut ops, m, left + a * pw, top + ph - b * ph, hex_color(own) ?? color)
             }
         }
-        if pts.len() >= 4 { ops.push(Op.Path { pts: move pts, width: 1.6, color }) }
-        if p.series[i].error is .Some(e) { errors.push("$e ") }
     }
-    ops.push(Op.Unclip)
-    let xl = axis_title(member(axes, "x"), p.x_unit, s.lang)
-    if !xl.is_empty() { label_at(s, xl, fs, left + pw / 2.0, h - 6.0, 0.5, INK, mut ops) }
-    let yl = axis_title(member(axes, "y"), p.y_unit, s.lang)
-    if !yl.is_empty() { label_at(s, yl, fs, 2.0, top + ph / 2.0 - 8.0, 0.0, INK, mut ops) }
-    let specs = items(member(r.json, "series"))
-    if specs.len() > 1 {
-        let y = top + 6.0
-        for i in 0..specs.len() {
-            let name = localized(member(specs[i], "label"), s.lang)
-            if name.is_empty() { name = text_of(specs[i], "y") }
-            let width = measure(s.text.fonts, s.family, fs, name)
-            let x = left + pw - width - 30.0
-            ops.push(Op.Rect { x: x - 4.0, y, w: width + 30.0, h: 15.0, color: 0xFFFFFF })
-            ops.push(line(x, y + 8.0, x + 16.0, y + 8.0, COLORS[i % 6], 2.0))
-            let _ = shape(s.text.fonts, s.family, fs, x + 21.0, y + 11.0, name, INK, mut ops)
-            y += 15.0
+    // every data point, but only about twenty of a function drawn as points
+    for i in order {
+        let draw = p.series[i].style.draw.clone()
+        let dots = draw == "points" || draw == "line+points" || !p.series[i].connect
+        if !dots || !p.series[i].marks.is_empty() { continue }
+        let inside: Vec<u64> = []
+        for k in 0..std.num.min<u64>(p.series[i].xs.len(), p.series[i].ys.len()) {
+            let x = share(ax, p.series[i].xs[k])
+            let y = share(ay, p.series[i].ys[k])
+            if x is .Some(a) && y is .Some(b) && a >= -0.000001 && a <= 1.000001 && b >= -0.000001 && b <= 1.000001 { inside.push(k) }
+        }
+        let function = i < specs.len() && !member(specs[i], "range").is_null()
+        let step: u64 = if function { std.num.max<u64>(std.f64.round(inside.len().to_f64() / 20.0).to_u64(), 1) } else { 1 }
+        let dense = inside.len() / step > 40
+        for m in 0..inside.len() {
+            if m % step != 0 && m + 1 != inside.len() { continue }
+            let k = inside[m]
+            let px = left + (share(ax, p.series[i].xs[k]) ?? 0.0) * pw
+            let py = top + ph - (share(ay, p.series[i].ys[k]) ?? 0.0) * ph
+            point(mut ops, px, py, if dense { 2.5 } else { 3.5 }, colors[i], if dense { 0.0 } else { 1.25 })
+        }
+    }
+    if p.view.extrema {
+        let unit = pretty(p.y_unit)
+        if p.y_unit == "1" { unit = "" }
+        for i in order {
+            let n = std.num.min<u64>(p.series[i].xs.len(), p.series[i].ys.len())
+            let lo: u64 = n
+            let hi: u64 = n
+            for k in 0..n {
+                let v = p.series[i].ys[k]
+                if !std.f64.is_finite(v) { continue }
+                if lo == n || v < p.series[i].ys[lo] { lo = k }
+                if hi == n || v > p.series[i].ys[hi] { hi = k }
+            }
+            let picked: Vec<u64> = [hi]
+            if lo != hi { picked.push(lo) }
+            for k in picked {
+                if k >= n || ((k == 0 || k + 1 == n) && p.series[i].ys[k] == 0.0) { continue }
+                let x = share(ax, p.series[i].xs[k])
+                let y = share(ay, p.series[i].ys[k])
+                if x is .Some(a) && y is .Some(b) {
+                    let cx = left + a * pw
+                    let cy = top + ph - b * ph
+                    point(mut ops, cx, cy, 4.0, colors[i], 2.0)
+                    let text = four_figures(p.series[i].ys[k])
+                    if !unit.is_empty() {
+                        text.push(" ")
+                        text.push(unit)
+                    }
+                    let tx = std.f64.min(std.f64.max(cx, left + 30.0), w - right - 30.0)
+                    let ty = if cy < top + 16.0 { cy + 16.0 } else { cy - 8.0 }
+                    let width = measure(s.text.fonts, 4, 11.0, text)
+                    ops.push(Op.Rect { x: tx - width / 2.0 - 1.5, y: ty - 9.0, w: width + 3.0, h: 11.0, color: 0xFFFFFF })
+                    label_at(s, text, 11.0, tx, ty, 0.5, 0x0B0B0B, mut ops)
+                }
+            }
+        }
+    }
+    if p.axes {
+        let xl = x_title(s, specs, axes, p.x_unit)
+        if !xl.is_empty() { label_at(s, xl, 11.5, left + pw / 2.0, h - 6.0, 0.5, 0x3D3D3A, mut ops) }
+        let yl = y_title(s, specs, axes, p.y_unit)
+        if !yl.is_empty() { turned(s, yl, 11.5, 11.0, top + ph / 2.0, 0x3D3D3A, mut ops) }
+    }
+    let legend = text_of(r.json, "legend")
+    if order.len() > 1 && legend != "none" && flag_of(r.json, "legend", true) {
+        let names: Vec<str> = []
+        let longest: u64 = 0
+        for i in order {
+            let name = series_name(s, specs, i)
+            longest = std.num.max<u64>(longest, scalars(name))
+            names.push(name)
+        }
+        let box_w = 30.0 + longest.to_f64() * 6.3
+        let box_h = order.len().to_f64() * 16.0 + 8.0
+        let x = if legend.ends_with("right") { w - right - box_w - 8.0 } else { left + 8.0 }
+        let y = if legend.starts_with("bottom") { h - bottom - box_h - 6.0 } else { top + 6.0 }
+        ops.push(Op.Rect { x, y, w: box_w, h: box_h, color: 0xFFFFFF })
+        ops.push(box_path(x, y, box_w, box_h, 0xE6E5E1))
+        for k in 0..order.len() {
+            let i = order[k]
+            let ly = y + 12.0 + k.to_f64() * 16.0
+            if p.series[i].connect && p.series[i].style.draw != "points" {
+                let pts: Vec<f64> = [x + 8.0, ly, x + 22.0, ly]
+                stroke(mut ops, pts, 2.5, colors[i], p.series[i].style.dash)
+            } else {
+                ops.push(circle(x + 15.0, ly, 3.5, colors[i], 0.0, true))
+            }
+            label_at(s, names[k], 11.0, x + 28.0, ly + 4.0, 0.0, 0x0B0B0B, mut ops)
         }
     }
     let height = h
@@ -194,25 +484,88 @@ priv fn draw_plot(s: Sheet, r: quire.doc.Region, p: quire.eval.plot.PlotOutcome,
     Block { ops, w, h: height }
 }
 
-priv fn axis_title(spec: std.json.Value, unit: str, lang: str) -> str {
-    let label = localized(member(spec, "label"), lang)
-    if unit.is_empty() || unit == "1" { return label }
+priv struct Tick { at: f64, text: str }
+
+priv fn axis_ticks(a: Axis, count: f64) -> Vec<Tick> {
+    let out: Vec<Tick> = []
+    if a.log {
+        // decades: 1, 10, 100…, written 10⁴ from four digits on
+        let k = std.f64.ceil(std.f64.log10(a.lo) - 0.000000001)
+        let last = std.f64.floor(std.f64.log10(a.hi) + 0.000000001)
+        while k <= last && out.len() < 200 {
+            let v = std.f64.pow(10.0, k)
+            let text: str = if std.f64.abs(k) < 4.0 { fixed(v, 4) } else { pretty("10^${k.to_i64()}") }
+            out.push(Tick { at: v, text })
+            k += 1.0
+        }
+        return out
+    }
+    let t = ticks(a.lo, a.hi, count)
+    let step = if t.len() > 1 { t[1] - t[0] } else { 1.0 }
+    for v in t { out.push(Tick { at: v, text: tick_label(v, step) }) }
+    out
+}
+
+priv fn series_name(s: Sheet, specs: Vec<std.json.Value>, i: u64) -> str {
+    if i < specs.len() {
+        let name = localized(member(specs[i], "label"), s.lang)
+        if name.is_empty() { name = text_of(specs[i], "y") }
+        if !name.is_empty() { return name }
+    }
+    "Series ${i + 1}"
+}
+
+priv fn x_title(s: Sheet, specs: Vec<std.json.Value>, axes: std.json.Value, unit: str) -> str {
+    let spec = member(axes, "x")
+    let label = localized(member(spec, "label"), s.lang)
+    if member(spec, "label").is_null() {
+        // the variable of the functions, or the name of the data's x values
+        for series in specs {
+            if member(series, "range").is_null() { continue }
+            label = text_of(series, "x")
+            if label.is_empty() { label = "x" }
+            break
+        }
+        if label.is_empty() {
+            for series in specs {
+                let name = text_of(series, "x")
+                if is_name(name) {
+                    label = name
+                    break
+                }
+            }
+        }
+    }
+    titled(label, unit)
+}
+
+priv fn y_title(s: Sheet, specs: Vec<std.json.Value>, axes: std.json.Value, unit: str) -> str {
+    let spec = member(axes, "y")
+    let label = localized(member(spec, "label"), s.lang)
+    if member(spec, "label").is_null() && specs.len() == 1 { label = series_name(s, specs, 0) }
+    titled(label, unit)
+}
+
+priv fn is_name(text: str) -> bool {
+    if text.is_empty() { return false }
+    let first = true
+    for c in text.chars() {
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0xC0
+        if !letter && (first || !((c >= '0' && c <= '9') || c == '_' || c == '.')) { return false }
+        first = false
+    }
+    true
+}
+
+priv fn titled(label: str, unit: str) -> str {
+    if unit.is_empty() || unit == "1" { return label.clone() }
     let u = pretty(unit)
     if label.is_empty() { return u }
     "$label ($u)"
 }
 
-priv fn line(x1: f64, y1: f64, x2: f64, y2: f64, color: u32, width: f64) -> Op {
-    let pts: Vec<f64> = [x1, y1, x2, y2]
-    Op.Path { pts: move pts, width, color }
-}
-
-priv fn dot(x: f64, y: f64, r: f64, color: u32) -> Op {
-    let pts: Vec<f64> = []
-    for k in 0..12 {
-        let a = k.to_f64() * 3.141592653589793 / 6.0
-        pts.push(x + r * std.f64.cos(a))
-        pts.push(y + r * std.f64.sin(a))
-    }
-    Op.Path { pts: move pts, width: 0.0, color, closed: true, fill: true }
+priv fn scalars(text: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.chars() { n += 1 }
+    n
 }

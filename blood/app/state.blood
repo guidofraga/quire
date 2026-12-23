@@ -7,9 +7,6 @@ namespace quire.app
 @derive(Copy, Eq) pub enum EditKind { Line, Text, Cell }
 
 pub const STEP: f64 = 9.0
-pub const PAPER_W: f64 = 794.0
-pub const PAPER_H: f64 = 1123.0
-pub const SHEET_GAP: f64 = 20.0
 const UNDO_DEPTH: u64 = 100
 
 pub struct Editing {
@@ -19,6 +16,8 @@ pub struct Editing {
     line: u64 = 0
     row: u64 = 0
     col: u64 = 0
+    /// A line just started at an insertion point: left empty, it was never there.
+    fresh: bool = false
     /// The result of the text as typed, refreshed after typing stops.
     preview: str = ""
     preview_error: str = ""
@@ -44,6 +43,7 @@ pub struct Item {
     checked: bool = false
     rows: Vec<Vec<str>> = []
     /// A table's first row and first column are headings.
+    cells: Vec<Vec<quire.eval.sheet.CellOutcome>> = []
     head_row: bool = false
     head_col: bool = false
     /// A heading's number, `1.2`.
@@ -74,9 +74,13 @@ pub struct State {
     bundle: quire.doc.Bundle
     /// The action that would lose unsaved changes and was asked for once.
     armed: str = ""
+    geom: PageGeom = PageGeom {}
     /// The open menu or popover by name ("file-menu", "view-menu", "insert-menu", "context-menu",
     /// "checks"); "" when none.
     menu: str = ""
+    /// Where the context menu was asked for, in window points.
+    menu_x: f32 = 417.0
+    menu_y: f32 = 360.0
     dlg: Dialogs = Dialogs {}
     panel: PanelState = PanelState {}
     dirty: bool = false
@@ -379,6 +383,10 @@ fn State.insert(mut s: State, move r: quire.doc.Region, x: f64, y: f64) {
 
 pub fn State.add(mut s: State, what: Add) {
     let (x, y) = s.next_spot()
+    if what is .Math {
+        s.start_line(x, y)
+        return
+    }
     s.checkpoint()
     let id = s.fresh_id()
     let r = match what {
@@ -410,7 +418,7 @@ pub fn State.duplicate(mut s: State) {
 pub fn State.begin_edit(mut s: State) {
     let .Some(r) = find_region(s.doc, s.selected) else { return }
     s.editing = if r.kind == "math" {
-        .Some(Editing { id: r.id.clone(), kind: .Line, lines: [member_str(r.json, "expr")] })
+        .Some(Editing { id: r.id.clone(), kind: .Line, lines: [line_source(r)] })
     } else if r.kind == "text" {
         let lines: Vec<str> = []
         for l in member_str(r.json, "text").split("\n") { lines.push(l.clone()) }
@@ -436,10 +444,52 @@ pub fn State.edit_cell(mut s: State, id: str, row: u64, col: u64) {
 }
 
 pub fn State.type_line(mut s: State, line: u64, text: str) {
+    if s.editing is .Some(ed) && ed.fresh && ed.kind is .Line && text.starts_with("\"") {
+        s.start_text(text[1..].clone())
+        return
+    }
     if s.editing is .Some(_) {
         s.typed += 1
         set_line(mut s.editing, line, text)
     }
+}
+
+/// Starts an empty math line at document position (x, y) and edits it.
+pub fn State.start_line(mut s: State, x: f64, y: f64) {
+    s.commit()
+    s.checkpoint()
+    let id = s.fresh_id()
+    s.insert(new_region(id, "math", "\"expr\":\"\""), x, y)
+    s.editing = .Some(Editing { id: id.clone(), kind: .Line, lines: [""], fresh: true })
+    s.refresh()
+}
+
+/// Enter on a math line: keeps it and starts the next one below. An empty line just ends editing.
+pub fn State.next_line(mut s: State) {
+    let id = ""
+    let empty = true
+    if s.editing is .Some(ed) {
+        id = ed.id.clone()
+        empty = ed.lines[0].trim() == ""
+    }
+    s.commit()
+    if empty { return }
+    if s.item_index(id) is .Some(i) {
+        s.start_line(s.items[i].x, s.items[i].y + s.items[i].h + STEP)
+    }
+}
+
+/// A `"` at the start of a new line makes it a text region.
+fn State.start_text(mut s: State, text: str) {
+    let taken = std.mem.replace(mut s.editing, .None)
+    let .Some(ed) = move taken else { return }
+    let .Some(r) = find_region(s.doc, ed.id) else { return }
+    let next = new_region(ed.id, "text", "\"text\":\"\"")
+    place(mut next, r.x, r.y)
+    set_key(mut next, "text", json_str(text))
+    let _ = replace_in(mut s.doc.regions, next)
+    s.editing = .Some(Editing { id: ed.id.clone(), kind: .Text, lines: [text.clone()] })
+    s.refresh()
 }
 
 fn set_line(mut e: Option<Editing>, line: u64, text: str) {
@@ -470,7 +520,7 @@ fn edited_region(d: quire.doc.Document, e: Editing) -> Option<quire.doc.Region> 
     let r = find_region(d, e.id)?
     let before = r.json.encode()
     if e.kind is .Line {
-        set_key(mut r, "expr", json_str(e.lines[0]))
+        set_line_expr(mut r, e.lines[0])
     } else if e.kind is .Text {
         set_key(mut r, "text", json_str(std.text.join(e.lines, "\n")))
     } else {
@@ -483,10 +533,48 @@ fn edited_region(d: quire.doc.Document, e: Editing) -> Option<quire.doc.Region> 
     if r.json.encode() == before { .None } else { .Some(move r) }
 }
 
+/// The line as the editor shows it: the expression with the `=` (and unit) that shows its result.
+pub fn line_source(r: quire.doc.Region) -> str {
+    let expr = member_str(r.json, "expr")
+    if member_str(r.json, "show") != "value" { return expr }
+    let unit = if r.json.get_view("display") is .Some(d) { member_str(d.to_owned(), "unit") } else { "" }
+    if unit == "" { "${expr} =" } else { "${expr} = ${unit}" }
+}
+
+/// Stores a typed line: a trailing `=` (with a unit) or `→` is not part of the expression, it
+/// says what to show (`app/src/actions.ts`).
+fn set_line_expr(mut r: quire.doc.Region, text: str) {
+    if text == line_source(r) { return }
+    let split = quire.mathedit.split_show(text)
+    set_key(mut r, "expr", json_str(split.expr))
+    if split.show is .Plain {
+        r.json = without_member(r.json, "show")
+    } else {
+        set_key(mut r, "show", json_str(if split.show is .Symbolic { "symbolic" } else { "value" }))
+        let display: std.json.Value = json_of("{}")
+        if r.json.get_view("display") is .Some(d) { display = d.to_owned() }
+        let next = if split.unit == "" { without_member(display, "unit") } else { with_member(display, "unit", json_str(split.unit)) }
+        if next.len() == 0 { r.json = without_member(r.json, "display") }
+        else { set_key(mut r, "display", next) }
+    }
+}
+
 /// Writes the edit into the document (one undo step) and evaluates.
 pub fn State.commit(mut s: State) {
     let taken = std.mem.replace(mut s.editing, .None)
     let .Some(ed) = move taken else { return }
+    if ed.fresh && ed.lines[0].trim() == "" {
+        if s.undo.len() > 0 {
+            let last = s.undo.len() - 1
+            s.doc = s.undo[last].clone()
+            let kept: Vec<quire.doc.Document> = []
+            for i in 0..last { kept.push(s.undo[i].clone()) }
+            s.undo = move kept
+        }
+        s.selected = ""
+        s.refresh()
+        return
+    }
     if edited_region(s.doc, ed) is .Some(r) {
         s.checkpoint()
         let _ = replace_in(mut s.doc.regions, r)
@@ -580,14 +668,56 @@ fn text_height(source: str, width: f64) -> f64 {
     if h == 0.0 { 21.0 } else { h }
 }
 
-fn column_width(d: quire.doc.Document) -> f64 {
-    let _ = d
-    PAPER_W - 2.0 * MARGIN_X
+/// Paper and margins in CSS pixels, from the document's page settings (`app/src/pages.ts`).
+@derive(Copy) pub struct PageGeom {
+    w: f64 = 793.69, h: f64 = 1122.52
+    top: f64 = 75.59, right: f64 = 75.59, bottom: f64 = 75.59, left: f64 = 75.59
 }
 
-pub const MARGIN_X: f64 = 76.0
-pub const MARGIN_TOP: f64 = 91.0
-pub const MARGIN_BOTTOM: f64 = 83.0
+/// A length such as "24mm", "1in" or "12pt" in CSS pixels; `fallback` when it isn't one.
+fn length_px(v: std.json.Value, key: str, fallback: f64) -> f64 {
+    let .Some(x) = v.get_view(key) else { return fallback }
+    if x.as_f64() is .Some(n) { return n }
+    let .Some(text) = x.as_str() else { return fallback }
+    let t = text.trim()
+    let scales: Vec<(str, f64)> = [("mm", 96.0 / 25.4), ("cm", 960.0 / 25.4), ("in", 96.0), ("pt", 96.0 / 72.0), ("px", 1.0)]
+    for (unit, scale) in scales {
+        if t.ends_with(unit) {
+            let number = t[..t.len() - unit.len()].trim()
+            return (std.num.parse_f64(number) catch { std.Malformed { .. } => fallback / scale }) * scale
+        }
+    }
+    std.num.parse_f64(t) catch { std.Malformed { .. } => fallback }
+}
+
+pub fn page_geom(d: quire.doc.Document) -> PageGeom {
+    let g = PageGeom {}
+    let .Some(page) = d.json.get_view("page") else { return g }
+    let page: std.json.Value = page.to_owned()
+    let paper = member_str(page, "paper")
+    let mm = 96.0 / 25.4
+    let size: (f64, f64) = if paper == "A3" { (297.0f64, 420.0f64) } else if paper == "A5" { (148.0f64, 210.0f64) }
+        else if paper == "Letter" { (215.9f64, 279.4f64) } else if paper == "Legal" { (215.9f64, 355.6f64) }
+        else { (210.0f64, 297.0f64) }
+    let (w, h) = size
+    g.w = w * mm
+    g.h = h * mm
+    if member_str(page, "orientation") == "landscape" {
+        g.w = h * mm
+        g.h = w * mm
+    }
+    if page.get_view("margins") is .Some(m) {
+        let m: std.json.Value = m.to_owned()
+        g.top = length_px(m, "top", g.top)
+        g.right = length_px(m, "right", g.right)
+        g.bottom = length_px(m, "bottom", g.bottom)
+        g.left = length_px(m, "left", g.left)
+    }
+    g
+}
+
+/// The space between two sheets.
+pub const SHEET_GAP: f64 = 28.0
 
 fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
     let it = Item { id: r.id.clone(), kind: r.kind.clone(), x, y }
@@ -620,8 +750,9 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
                 if cols.at_view(c) is .Some(col) { total += member_num(col.clone(), "width") ?? 96.0 }
             }
         }
-        it.w = if total > 0.0 { total } else { room }
-        it.h = 27.0 * it.rows.len().to_f64()
+        it.w = if total > 0.0 { total + 1.0 } else { room }
+        it.h = 23.0 * it.rows.len().to_f64() + 1.0
+        if r.json.get_view("caption") is .Some(_) { it.h += 23.6 }
     } else if r.kind == "plot2d" || r.kind == "plot3d" || r.kind == "image" {
         if r.json.get_view("series") is .Some(series) {
             for k in 0..series.len() {
@@ -660,18 +791,13 @@ fn reading_order(a: Item, b: Item) -> Ordering {
 
 /// Places items on sheets. One that would lie over an earlier one is pushed below it, and one that
 /// would cross a break starts on the next sheet, with all after it.
-fn paginate(mut items: Vec<Item>) -> u64 {
-    let room = PAPER_H - MARGIN_TOP - MARGIN_BOTTOM
+fn paginate(mut items: Vec<Item>, g: PageGeom) -> u64 {
+    let room = std.f64.max(g.h - g.top - g.bottom, 100.0)
     let flow: Vec<f64> = []
     let shift = 0.0
     let pages: u64 = 1
     for i in 0..items.len() {
         let y = items[i].y + shift
-        for j in 0..i {
-            let across = items[j].x < items[i].x + 40.0 && items[i].x < items[j].x + 200.0
-            let bottom = flow[j] + items[j].h
-            if across && bottom > y + 4.0 { y = bottom + 4.0 }
-        }
         let page = (y / room).to_u64()
         let inside = y - page.to_f64() * room
         if inside + items[i].h > room && items[i].h <= room {
@@ -681,7 +807,7 @@ fn paginate(mut items: Vec<Item>) -> u64 {
             inside = 0.0
         }
         flow.push(y)
-        items[i].page_y = page.to_f64() * (PAPER_H + SHEET_GAP) + MARGIN_TOP + inside
+        items[i].page_y = page.to_f64() * (g.h + SHEET_GAP) + g.top + inside
         let last = ((y + items[i].h) / room).to_u64() + 1
         if last > pages { pages = last }
     }
@@ -692,7 +818,8 @@ fn paginate(mut items: Vec<Item>) -> u64 {
 pub fn State.refresh(mut s: State) {
     let report = quire.service.report(s.doc)
     let items: Vec<Item> = []
-    collect(s.doc.regions, 0.0, 0.0, column_width(s.doc), mut items)
+    s.geom = page_geom(s.doc)
+    collect(s.doc.regions, 0.0, 0.0, s.geom.w - s.geom.left - s.geom.right, mut items)
     items.sort_by({ a, b => reading_order(a, b) })
     s.checks = 0
     s.failing = 0
@@ -707,6 +834,15 @@ pub fn State.refresh(mut s: State) {
                 items[i].result = view.result.clone()
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
+                items[i].cells = o.cells.clone()
+                for row in o.cells {
+                    for cell in row {
+                        if cell.verdict is .Some(ok) {
+                            s.checks += 1
+                            if !ok { s.failing += 1 }
+                        }
+                    }
+                }
                 for name in o.names_read_as_units { items[i].units.push(name.clone()) }
                 items[i].constants = o.constants.clone()
                 items[i].comparison = o.check.is_some() && is_comparison(view.input)
@@ -735,7 +871,7 @@ pub fn State.refresh(mut s: State) {
     for i in 0..items.len() {
         if items[i].error != "" { items[i].h += 15.0 }
     }
-    s.pages = paginate(mut items)
+    s.pages = paginate(mut items, s.geom)
     s.items = move items
 }
 
@@ -758,6 +894,18 @@ pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) 
 }
 
 pub fn State.title(s: State) -> str {
+    // A file is known by its name (`fileName` in App.tsx); a template by its title.
+    let path = s.path.clone()
+    while path.ends_with("/") { path = path[..path.len() - 1].clone() }
+    for suffix in [".quire", ".quirez"] {
+        if path.ends_with(suffix) {
+            let stem = path[..path.len() - suffix.len()].clone()
+            let parts = stem.split("/")
+            let name = ""
+            for part in parts { name = part.clone() }
+            return name
+        }
+    }
     if s.doc.json.get_view("meta") is .Some(meta) {
         let t = member_str(meta.clone(), "title")
         if t != "" { return t }
@@ -896,12 +1044,12 @@ pub fn percent(u: f64) -> str {
 }
 
 pub fn names_of(item: Item) -> quire.app.math_view.Names {
-    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone() }
+    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone(), flat_units: true }
 }
 
 /// How far the formula and its result reach above and below the shared baseline, at `size`.
 pub fn baseline_of(item: Item, size: f32) -> (f32, f32) {
-    let asc: f32 = 0.762 * size
+    let asc: f32 = 0.945 * size
     let desc: f32 = 0.238 * size
     if item.input is .Some(e) {
         let m = quire.app.math_view.measure_named(e, size, names_of(item))
@@ -957,7 +1105,8 @@ pub fn results_of(d: quire.doc.Document) -> Vec<quire.doc.Entry> {
 pub fn State.bundle_to_save(s: State, path: str) -> quire.doc.Bundle {
     let b = s.bundle.clone()
     if b.path == "" { b.path = path.clone() }
-    b.document = s.doc.clone()
+    // A product with a variable is written out (`2*T`), as the original saves it.
+    b.document = quire.service.names.explicit_names(s.doc)
     b.results = results_of(s.doc)
     b
 }
@@ -970,7 +1119,17 @@ pub fn State.show(mut s: State, name: str) {
         if it.kind == "math" && math == "" { math = it.id.clone() }
         if it.kind == "text" && text == "" { text = it.id.clone() }
     }
-    if name == "region-selected" || name == "context-menu" || name == "inspector" { s.selected = math.clone() }
+    if name == "region-selected" || name == "context-menu" || name == "inspector" {
+        // The original's picture selects the second line at the left margin.
+        let seen = 0u64
+        s.selected = math.clone()
+        for it in s.items {
+            if it.kind == "math" && it.x < 1.0 {
+                seen += 1
+                if seen == 2 { s.selected = it.id.clone() }
+            }
+        }
+    }
     if name == "math-editing" {
         s.selected = math.clone()
         s.begin_edit()
@@ -980,11 +1139,16 @@ pub fn State.show(mut s: State, name: str) {
     if name == "file-menu" || name == "view-menu" || name == "insert-menu" || name == "context-menu" || name == "checks" {
         s.menu = name.clone()
     }
+    if name.starts_with("fb-") {
+        s.selected = math.clone()
+        s.menu = name.clone()
+    }
     if name == "palette" { s.palette = true }
     if name == "help" || name == "templates" || name == "settings" || name == "docprops" || name == "share" || name == "browse" {
         show_dialog(mut s, name)
     }
     if name == "blank" || name == "blank-typing" { s.show_document(empty_document(), "") }
+    show_panel(mut s, name)
 }
 
 /// Choice region `id` picked the option whose key is `key`: the file keeps it as `value`.

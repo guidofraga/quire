@@ -7,42 +7,132 @@ fn px(s: State, v: f64) -> f32 { (v * s.zoom).to_f32() }
 fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0.0, bottom: 0.0, specified: true } }
 
 pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
-    let scroll = v.style(ui.Style { bg: .Some(p.canvas) })
-    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: scroll, pad: ui.Insets.xy(0.0, 20.0) }) { mut v =>
+    let ground = v.style(ui.Style { bg: .Some(p.canvas) })
+    let g = s.geom
+    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, 24.0) }) { mut v =>
         v.col("center", ui.Box { align: .Center }) { mut v =>
-        v.stack("sheet", ui.Box { w: .Fixed(px(s, PAPER_W)) }) { mut v =>
-            let white = v.style(ui.Style { bg: .Some(paper()), border: .Some(p.border), border_w: 1.0 })
+        v.stack("sheet", ui.Box { w: .Fixed(px(s, g.w)) }) { mut v =>
+            let white = v.style(ui.Style {
+                bg: .Some(paper()), border: .Some(rgba(0x000000, 0.12)), border_w: 0.5
+                shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.14
+            })
             for page in 0..s.pages {
-                v.col_ix(page, ui.Box { pad: inset(0.0, px(s, page.to_f64() * (PAPER_H + SHEET_GAP))) }) { mut v =>
-                    v.rect("sheet", ui.Box { w: .Fixed(px(s, PAPER_W)), h: .Fixed(px(s, PAPER_H)), style: white })
-                    v.on_click(.Deselect)
+                let top = page.to_f64() * (g.h + SHEET_GAP)
+                v.col_ix(page, ui.Box { pad: inset(0.0, px(s, top)) }) { mut v =>
+                    v.rect("sheet", ui.Box { w: .Fixed(px(s, g.w)), h: .Fixed(px(s, g.h)), style: white })
+                    v.on_drag({ ev =>
+                        if ev.kind is .Start {
+                            let x = (ev.x - ev.rect.x).to_f64() / s.zoom - g.left
+                            let y = (ev.y - ev.rect.y).to_f64() / s.zoom - g.top + page.to_f64() * (g.h - g.top - g.bottom)
+                            .Some(Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
+                        } else { .None }
+                    })
                 }
+                margin_guide(s, mut v, page)
             }
             for item in s.items { region_view(s, mut v, item, p) }
+            if s.items.len() == 0 { blank_hint(s, mut v) }
+            if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
+                let item = s.items[i]
+                v.col("editor", ui.Box { w: .Hug, pad: inset(px(s, g.left + item.x), px(s, item.page_y)) }) { mut v =>
+                    editor_view(s, mut v, item, p)
+                }
+            }
         }
         }
     }
 }
 
+/// What an empty document shows at its insertion point (`BlankHint.tsx`).
+fn blank_hint(s: State, mut v: ui.View<Msg>) {
+    let g = s.geom
+    let red = v.style(ui.Style { bg: .Some(page_error()) })
+    v.col("caret", ui.Box { w: .Hug, pad: inset(px(s, g.left + 30.0), px(s, g.top + 36.0)) }) { mut v =>
+        v.rect("across", ui.Box { w: .Fixed(px(s, 13.0)), h: .Fixed(px(s, 1.5)), style: red })
+    }
+    v.col("caret2", ui.Box { w: .Hug, pad: inset(px(s, g.left + 36.0), px(s, g.top + 30.0)) }) { mut v =>
+        v.rect("down", ui.Box { w: .Fixed(px(s, 1.5)), h: .Fixed(px(s, 13.0)), style: red })
+    }
+    v.col("hint", ui.Box { w: .Hug, gap: px(s, 2.0), pad: inset(px(s, g.left + 52.0), px(s, g.top + 25.0)) }) { mut v =>
+        v.row("first", ui.Box { w: .Hug, h: .Fixed(px(s, 22.0)), gap: px(s, 4.0), align: .Center }) { mut v =>
+            line_text(mut v, "lead", "Type a formula, like", px(s, 15.0), 0, page_muted())
+            line_text(mut v, "example", "q := 12 kN/m", px(s, 16.0), quire.app.math_view.ITALIC_FACE, page_muted())
+        }
+        v.row("more", ui.Box { w: .Hug, h: .Fixed(px(s, 20.8)), gap: px(s, 4.0), align: .Center }) { mut v =>
+            line_text(mut v, "or", "or \" to write text ·", px(s, 13.0), 0, page_muted())
+            link(s, mut v, "template", "Start from a template", 122.0)
+            line_text(mut v, "dot", "·", px(s, 13.0), 0, page_muted())
+            link(s, mut v, "open", "Open a file…", 71.0)
+        }
+    }
+}
+
+fn link(s: State, mut v: ui.View<Msg>, key: str, label: str, w: f64) {
+    let line = v.style(ui.Style { bg: .Some(page_muted()) })
+    v.col(key, ui.Box { w: .Hug }) { mut v =>
+        line_text(mut v, "text", label, px(s, 13.0), 0, page_muted())
+        v.rect("underline", ui.Box { w: .Fixed(px(s, w)), h: .Fixed(px(s, 1.0)), style: line })
+    }
+    v.on_click(.Welcome)
+}
+
+/// The dashed outline of the area inside the margins (`.content-box`).
+fn margin_guide(s: State, mut v: ui.View<Msg>, page: u64) {
+    let g = s.geom
+    let top = page.to_f64() * (g.h + SHEET_GAP) + g.top - 1.0
+    let w = px(s, g.w - g.left - g.right + 2.0)
+    let h = px(s, g.h - g.top - g.bottom + 2.0)
+    let dash = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.13)) })
+    v.col_ix(1000000 + page, ui.Box { w: .Hug, pad: inset(px(s, g.left - 1.0), px(s, top)) }) { mut v =>
+        v.col("guide", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            dashes_across(mut v, "top", w, dash)
+            v.row("sides", ui.Box { h: .Fill }) { mut v =>
+                dashes_down(mut v, "left", h - 2.0, dash)
+                v.rect("gap", ui.Box { w: .Fill, h: .Fixed(1.0) })
+                dashes_down(mut v, "right", h - 2.0, dash)
+            }
+            dashes_across(mut v, "bottom", w, dash)
+        }
+    }
+}
+
+fn dashes_across(mut v: ui.View<Msg>, key: str, w: f32, dash: ui.StyleId) {
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(1.0), gap: 3.0 }) { mut v =>
+        for i in 0..(w / 6.0).to_u64() { v.col_ix(i, ui.Box { w: .Fixed(3.0), h: .Fixed(1.0), style: dash }) { mut v => } }
+    }
+}
+
+fn dashes_down(mut v: ui.View<Msg>, key: str, h: f32, dash: ui.StyleId) {
+    v.col(key, ui.Box { w: .Fixed(1.0), h: .Fixed(h), gap: 3.0 }) { mut v =>
+        for i in 0..(h / 6.0).to_u64() { v.col_ix(i, ui.Box { w: .Fixed(1.0), h: .Fixed(3.0), style: dash }) { mut v => } }
+    }
+}
+
+/// A region's content sits 3px right and 2px down of its position (`.region` padding).
 fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let editing = s.editing is .Some(ed) && ed.id == item.id
+    let cell = s.editing is .Some(ed) && ed.id == item.id && ed.kind is .Cell
     let selected = s.selected == item.id
-    let pad = inset(px(s, MARGIN_X + item.x), px(s, item.page_y))
+    let pad = inset(px(s, s.geom.left + item.x), px(s, item.page_y))
     v.col("at-${item.id}", ui.Box { pad }) { mut v =>
         let frame = v.style(ui.Style {
             radius: 3.0
-            border: .Some(if selected { accent() } else { ui.Color.clear() })
-            border_w: 1.0
-            bg: .Some(if editing { paper() } else { ui.Color.clear() })
+            border: .Some(if selected && !editing { accent() } else { ui.Color.clear() })
+            hover_border: .Some(rgba(0x2f6fdf, 0.25))
+            border_w: 1.5
+            bg: .Some(if selected && !editing { rgba(0x2f6fdf, 0.05) } else { ui.Color.clear() })
         })
-        let width = if editing && item.w < 340.0 { 340.0 } else { item.w }
-        v.col("box", ui.Box { w: .Fixed(px(s, width)), style: frame }) { mut v =>
+        let inner = ui.Insets { left: 4.0, top: 2.5, right: 2.0, bottom: 1.5, specified: true }
+        let width = if item.kind == "math" && !cell { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: px(s, item.w + 6.0) } }
+        v.col("box", ui.Box { w: width, style: frame, pad: inner }) { mut v =>
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))
                 region_keys(mut v)
             }
-            if editing { editor_view(s, mut v, item, p) }
-            else { content_view(s, mut v, item, p) }
+            if cell { editor_view(s, mut v, item, p) }
+            else if editing {
+                v.rect("room", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)) })
+            } else { content_view(s, mut v, item, p) }
         }
     }
 }
@@ -87,7 +177,8 @@ fn result_color(result: Option<quire.ast.Expr>) -> ui.Color {
 fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
     let size = px(s, MATH_SIZE.to_f64())
     let (asc, _) = baseline_of(item, size)
-    v.row("line", ui.Box { w: .Hug, gap: px(s, 6.0) }) { mut v =>
+    v.row("line", ui.Box { w: .Hug, gap: px(s, 14.0) }) { mut v =>
+        v.row("math", ui.Box { w: .Hug, gap: px(s, 4.7) }) { mut v =>
         if item.input is .Some(e) {
             math_part(mut v, "expr", e, size, asc, page_ink(), item)
         } else {
@@ -101,11 +192,12 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
                 word(mut v, "result", "= ${item.shown}", size, 0, result_ink(), asc, 1.07)
             }
         }
+        }
         if item.checked {
             let (mark, ink) = if item.failed { ("✗ fails", error_ink()) } else { ("✓", ok_ink()) }
             word(mut v, "check", if item.used == "" { mark.clone() } else { "${mark} ${item.used}" }, px(s, 12.0), 2, ink, asc, 1.07)
         }
-        if item.note != "" { word(mut v, "note", item.note, px(s, 11.5), 0, page_muted(), asc, 1.07) }
+        if item.note != "" { word(mut v, "note", item.note, px(s, 13.3), 0, page_muted(), asc, 1.07) }
     }
     if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
 }
@@ -124,35 +216,6 @@ fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {
         let shown = if number != "" && text.starts_with("#") { "${number} ${body}" } else { body.clone() }
         line_text(mut v, "l${i}", shown, px(s, size), face, page_ink())
     }
-}
-
-fn table_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
-    let columns = if item.rows.len() == 0 { 1.0 } else { item.rows[0].len().to_f64() }
-    let cell_w = item.w / columns
-    let editing_at: Option<(u64, u64)> = if s.editing is .Some(ed) && ed.id == item.id { .Some((ed.row, ed.col)) } else { .None }
-    for r in 0..item.rows.len() {
-        v.row_ix(r, ui.Box { w: .Hug }) { mut v =>
-            for c in 0..item.rows[r].len() {
-                let style = v.style(ui.Style {
-                    border: .Some(rgb(0x9aa0aa)), border_w: 0.5, clip_children: true
-                    bg: .Some(if (item.head_row && r == 0) || (item.head_col && c == 0) { rgb(0xf4f5f7) } else { paper() })
-                })
-                v.col_ix(c, ui.Box { w: .Fixed(px(s, cell_w)), h: .Fixed(px(s, 27.0)), style, pad: ui.Insets.xy(px(s, 6.0), px(s, 4.0)) }) { mut v =>
-                    if editing_at is .Some(at) && at.0 == r && at.1 == c {
-                        if s.editing is .Some(ed) {
-                            let field = field_style(mut v, p, px(s, 12.0))
-                            v.field("ed", "Table cell", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 20.0)) }) { move t => Msg.Type { line: 0, text: move t } }
-                        }
-                    } else {
-                        v.on_click(.Cell { id: item.id.clone(), row: r, col: c })
-                        region_keys(mut v)
-                        line_text(mut v, "t", item.rows[r][c], px(s, 12.5), if (item.head_row && r == 0) || (item.head_col && c == 0) { 2u8 } else { 0u8 }, page_ink())
-                    }
-                }
-            }
-        }
-    }
-    if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
 }
 
 fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
@@ -178,7 +241,7 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
 fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let .Some(ed) = s.editing else { return }
     if ed.kind is .Cell {
-        table_view(s, mut v, item, p)
+        table_region(s, mut v, item, p)
     } else if ed.kind is .Text {
         for i in 0..ed.lines.len() {
             let field = field_style(mut v, p, px(s, 13.5))

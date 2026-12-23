@@ -1,0 +1,107 @@
+/// `quire eval DOC --cases FILE.csv [--set name=value] [--show names] [--out FILE.csv]`.
+namespace quire.cli
+
+priv struct Set { name: str, value: str }
+
+priv fn cmd_cases(path: str, opts: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let cases_file: Option<str> = .None
+    let target: Option<str> = .None
+    let sets: Vec<Set> = []
+    let show: Vec<quire.service.cases.Show> = []
+    let i: u64 = 0
+    while i < opts.len() {
+        let opt: str = opts[i].clone()
+        if opt != "--cases" && opt != "--out" && opt != "--set" && opt != "--show" {
+            fail cli_error("unknown option $opt\n\n$USAGE")
+        }
+        if i + 1 >= opts.len() { fail cli_error("$opt needs a value") }
+        let v: str = opts[i + 1].clone()
+        if opt == "--cases" {
+            cases_file = .Some(v.clone())
+        } else if opt == "--out" {
+            target = .Some(v.clone())
+        } else if opt == "--set" {
+            let at: u64 = 0
+            while at < v.len() && v.byte(at) != '=' { at += 1 }
+            if at == v.len() { fail cli_error("--set $v: write it as name=value") }
+            let head: str = v[0..at].clone()
+            let tail: str = v[at + 1..].clone()
+            sets.push(Set { name: head.trim(), value: tail.trim() })
+        } else {
+            for s in v.split(",") {
+                let t: str = s.trim()
+                if !t.is_empty() { show.push(quire.service.cases.Show.parse(s)) }
+            }
+        }
+        i += 2
+    }
+    let bundle = open(path)?
+    let sep: u8 = ','
+    let names: Vec<str> = []
+    let lines: Vec<u64> = []
+    let rows: Vec<Vec<str>> = []
+    if cases_file is .Some(file) {
+        let data = try { quire.doc.single.read_file(file)? } catch {
+            e => fail cli_error(e.message.clone()),
+        }
+        let text: str = std.text.from_utf8_lossy(data)
+        let table = match quire.cli.csv.read(text) {
+            .Ok(t) => t,
+            .Err(e) => fail cli_error("$file: $e"),
+        }
+        if table.rows.is_empty() { fail cli_error("$file is empty: it needs a header row of variable names") }
+        sep = table.sep
+        for k in 0..table.rows[0].fields.len() {
+            let h: str = table.rows[0].fields[k].trim()
+            if h.is_empty() { fail cli_error("$file: column ${k + 1} of the header has no name") }
+            names.push(h)
+        }
+        for k in 1..table.rows.len() {
+            let line = table.rows[k].line
+            let row: Vec<str> = []
+            for f in table.rows[k].fields { row.push(f.clone()) }
+            if row.len() > names.len() { fail cli_error("$file line $line: more values than the header has names") }
+            while row.len() < names.len() { row.push("") }
+            lines.push(line)
+            rows.push(row)
+        }
+        if rows.is_empty() { fail cli_error("$file has a header but no cases") }
+    } else {
+        lines.push(0)
+        rows.push([])
+    }
+    for s in sets {
+        names.push(s.name.clone())
+        for k in 0..rows.len() { rows[k].push(s.value.clone()) }
+    }
+    let report = try { quire.service.cases.run_cases(bundle.document, names, rows, show)? } catch {
+        e => {
+            let column: str = e.name.clone()
+            let set = false
+            for s in sets { if s.name == column { set = true } }
+            let message: str = e.message.clone()
+            if set { fail cli_error("--set $column: $message") }
+            if e.case_index is .Some(k) {
+                if cases_file is .Some(file) { fail cli_error("$file line ${lines[k]}, column $column: $message") }
+                fail cli_error("$column: $message")
+            }
+            fail cli_error(message)
+        }
+    }
+    let table: Vec<Vec<str>> = [report.header.clone()]
+    for r in report.rows { table.push(r.clone()) }
+    let text = quire.cli.csv.write(sep, table)
+    let n = report.rows.len()
+    let plural = if n == 1 { "" } else { "s" }
+    let summary = "$n case$plural · ${report.failing} with a failing check · ${report.with_errors} with errors"
+    if target is .Some(file) {
+        try { std.sys.Fs.write(file, std.bytes.of_str(text))? } catch {
+            e => fail cli_error("cannot write $file: ${e}"),
+        }
+        out("$summary → $file")
+    } else {
+        try { std.sys.Stdio.write_out(std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => () }
+        std.sys.Stdio.eprintln(summary)
+    }
+    report.failing == 0 && report.with_errors == 0
+}
