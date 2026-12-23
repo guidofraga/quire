@@ -277,10 +277,15 @@ def panel_select_up(s):
     s.shot("short")
     s.click(1135, 207)
     s.shot("up")
-    # the second row, now above the button (the first is the document's default)
+    # the third row, now above the button: Hide Result
+    s.click(1100, 100)
+    d = saved(s, p)["regions"][0].get("display", {})
+    check(d.get("mode") == "formula", "picked from the upward list: %r" % d)
+    # the second row is what the document does anyway: written as no mode, as the original (writeDisplay)
+    s.click(1135, 207)
     s.click(1100, 75)
     d = saved(s, p)["regions"][0].get("display", {})
-    check("mode" in d, "no mode picked from the upward list: %r" % d)
+    check("mode" not in d, "the document's own display is written: %r" % d)
 
 
 def speak(s, locale):
