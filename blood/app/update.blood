@@ -129,13 +129,18 @@ pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
 }
 
 fn State.save_to(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
+    if s.write_to(path) { remember(mut s, path) }
+}
+
+/// Writes the document to `path`; true when it was written.
+pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
     let what = "overwrite ${path}"
     if path != s.path && s.armed != what && (std.sys.Fs.exists(path) ?? false) {
         s.armed = what
         s.saving_as = true
         s.path_field = path.clone()
         s.message = "${path} already exists. Save again to overwrite it."
-        return
+        return false
     }
     let bundle = quire.doc.Bundle {
         path: if s.origin == "" { path.clone() } else { s.origin.clone() }
@@ -152,7 +157,7 @@ fn State.save_to(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
             s.armed = ""
             s.dirty = false
             s.message = "Saved ${path}"
-            remember(mut s, path)
+            return true
         }
         .Err(e) => {
             s.saving_as = true
@@ -160,6 +165,7 @@ fn State.save_to(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
             s.message = "Cannot save ${path}: ${e.message}"
         }
     }
+    false
 }
 
 /// The commands the palette offers, filtered by what is typed.

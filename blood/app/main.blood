@@ -12,29 +12,6 @@ pub fn document_argument(args: Vec<str>) -> Option<str> {
     .None
 }
 
-/// Math fonts beside the program too, so it typesets from any working directory.
-fn program_fonts() -> str needs { std.sys.Fs } {
-    let line = std.sys.Fs.read_text("/proc/self/cmdline") catch {
-        std.sys.IoError { .. } => ""
-        std.Malformed { .. } => ""
-    }
-    let program = ""
-    for part in line.split("\0") {
-        program = part.clone()
-        break
-    }
-    let dir = std.path.parent(program) catch { std.NotFound { .. } => "." }
-    std.path.join(dir, "../app/math_fonts")
-}
-
-fn font_dir(beside: str) -> str needs { std.sys.Fs } {
-    for i in 0..4u64 {
-        let dir = quire.app.math_view.FONT_DIRS[i]
-        if std.sys.Fs.exists(std.path.join(dir, "QuireMath.woff")) ?? false { return dir.clone() }
-    }
-    beside.clone()
-}
-
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
     provide { ui.WindowHost } {
         let args = std.os.args()
@@ -50,11 +27,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
             if a == "--no-outline" { s.outline = false }
         }
         if document_argument(args) is .Some(path) { s.open(path) }
-        let fonts = font_dir(program_fonts())
+        let (math, italic) = quire.app.math_view.font_files()
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
-        r.font(quire.app.math_view.MATH_FACE, std.path.join(fonts, "QuireMath.woff"))
-        r.font(quire.app.math_view.ITALIC_FACE, std.path.join(fonts, "QuireText-Italic.woff"))
+        r.font(quire.app.math_view.MATH_FACE, math)
+        r.font(quire.app.math_view.ITALIC_FACE, italic)
         while r.next(mut s, { _, mut sh =>
             sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0)
             sh.on_close(.Quit)

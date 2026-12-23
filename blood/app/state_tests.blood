@@ -122,25 +122,21 @@ test "the document is the first argument that no flag takes" {
     assert document_argument(["--frames", "5"]).is_none()
 }
 
-test "save as keeps the reference values and the other members, and never silently overwrites" {
-    provide { std.sys.Env, std.sys.Fs } {
-        let dir = std.r#test.TempDir.with_prefix("quire-app")?
+test "save as writes the edit, and never silently overwrites another file" {
+    provide { std.sys.MemFs } {
         let s = open_state()
-        let first = std.path.join(dir.path, "one.quire")
-        let second = std.path.join(dir.path, "two.quire")
-        s.save_to(first)
-        assert !s.dirty
+        assert s.write_to("/one.json") && !s.dirty
         s.selected = "a"
         s.begin_edit()
         s.type_line(0, "L := 8 'm")
         s.commit()
-        s.save_to(second)
-        assert !s.dirty && s.path == second
-        s.save_to(first)
-        assert s.path == second && s.message.contains("already exists")
-        s.open(second)
-        assert expr_of(s, "a") == "L := 8 'm"
-        std.r#test.TempDir.close_quiet(move dir)
+        assert s.write_to("/two.json") && s.path == "/two.json"
+        assert !s.write_to("/one.json")
+        assert s.path == "/two.json" && s.message.contains("already exists")
+        let written = try quire.doc.load("/two.json")
+        let .Ok(b) = written else { assert false; return }
+        let text = b.document.to_json()
+        assert text.contains("L := 8 'm") && text.contains("extra")
     }
 }
 
