@@ -2,16 +2,6 @@
 /// the same commit that adds the real one.
 namespace quire.app
 
-// Dialogs (dialogs*.blood).
-pub struct Dialogs {}
-@derive(Eq) pub enum DialogMsg { Close }
-pub fn welcome_view(s: State, mut v: ui.View<Msg>) { welcome(s, mut v, palette(s.dark)) }
-pub fn palette_view(s: State, mut v: ui.View<Msg>) { palette_overlay(s, mut v, palette(s.dark)) }
-pub fn dialog_view(s: State, mut v: ui.View<Msg>) {}
-pub fn dialog_keys(s: State, mut v: ui.View<Msg>) -> bool { false }
-pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>) {}
-pub fn show_dialog(mut s: State, name: str) {}
-
 // Panels (inspector.blood, sidebar.blood).
 pub struct PanelState {}
 pub fn panel_update(mut s: State, msg: str, mut cmds: ui.Cmds<Msg>) {}
