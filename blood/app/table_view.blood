@@ -163,6 +163,7 @@ pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, part:
     if editing is .Some(_) { tv_bar(s, mut v, item) }
     // the borders are the ground showing through one point between the cells
     v.row("grid", ui.Box { w: .Hug, gap: px(s, 1.0), style: ring, pad: ui.Insets.xy(px(s, 1.0), px(s, 1.0)) }) { mut v =>
+        // a press between the cells stops here, not at the sheet under the table
         v.on_drag(tv_hold)
         if editing is .Some(_) { tv_row_heads(s, mut v, shown, doc_font, editing) }
         for c in 0..columns {
@@ -170,15 +171,11 @@ pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, part:
             let align = if c < aligns.len() { aligns[c].clone() } else { "" }
             let w: ui.Sizing = if width > 0.0 { .Fixed(px(s, width - 1.0)) } else { .Hug }
             v.col_ix(c, ui.Box { w, gap: px(s, 1.0), min_w: px(s, 60.0) }) { mut v =>
-                if editing is .Some(at) { tv_col_head(s, mut v, c, at.1 == c) }
+                if editing is .Some(at) { tv_col_head(s, mut v, c, rows, at.1 == c) }
                 for r in shown {
                     tv_draw_cell(s, mut v, item, r, c, align, doc_font, editing, p)
                 }
             }
-            // after the block, the handler is the column's own
-            let spans: Vec<f32> = []
-            for x in widths { spans.push(px(s, if x > 0.0 { x } else { 60.0 })) }
-            tv_pointer(s, mut v, item, c, rows, doc_font, spans)
         }
     }
     if item.error != "" { text_in(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
@@ -260,14 +257,14 @@ fn tv_row_heads(s: State, mut v: ui.View<Msg>, rows: Vec<u64>, doc_font: bool, e
     let at = editing ?? (0, 0)
     v.col("rows", ui.Box { w: .Fixed(px(s, 22.0)), gap: px(s, 1.0) }) { mut v =>
         v.col("corner-hit", ui.Box { w: .Fill }) { mut v =>
-            tv_tap(mut v, "sel 0 0 ${rows[rows.len() - 1]} 99")
+            v.on_click(.TableOp("sel 0 0 ${rows[rows.len() - 1]} 99"))
             tv_head(s, mut v, "corner", "", 22.0, false)
         }
         for r in rows {
             let style = v.style(ui.Style { bg: .Some(if at.0 == r { rgb(0xe6eefb) } else { rgb(0xf3f4f6) }) })
             v.col_ix(r, ui.Box { w: .Fill, h: .Fixed(px(s, if doc_font { 22.0 } else { 23.0 })), style, align: .Center, pad: tv_inset(0.0, px(s, 6.0), 0.0) }) { mut v =>
                 text_in(mut v, "t", "${r + 1}", px(s, 10.0), 0, if at.0 == r { accent() } else { rgb(0x6b7280) })
-                tv_tap(mut v, "sel $r 0 $r 99")
+                v.on_click(.TableOp("sel $r 0 $r 99"))
             }
         }
     }
@@ -306,61 +303,11 @@ fn tv_range_keys(mut v: ui.View<Msg>, ed: Editing) {
     v.on_key(ui.KeyIn.Char { ch: 'r' }, ui.Mods { cmd: true, shift: true }, .TableOp("fill_right"))
 }
 
-/// The pointer on a column: a press let go where it began is a click (a node under a drag gets no
-/// click of its own), a drag selects the rectangle to the cell under the pointer, and the right
-/// edge of the column's letter drags its width. Also keeps the press from the canvas below.
-fn tv_pointer(s: State, mut v: ui.View<Msg>, item: Item, c: u64, rows: u64, doc_font: bool, widths: Vec<f32>) {
-    let id = item.id.clone()
-    let step = px(s, if doc_font { 23.0 } else { 24.0 })
-    let at: Option<(u64, u64)> = if s.editing is .Some(ed) && ed.id == item.id { .Some((ed.row, ed.col)) } else { .None }
-    let waits = s.editing is .Some(ed) && ed.id == item.id && tv_waits(ed.lines[0])
-    let head: f32 = if at is .Some(_) { px(s, 19.0) } else { 0.0 }
-    let grip = px(s, 6.0)
-    let zoom = s.zoom.to_f32()
-    v.on_drag({ ev =>
-        if rows == 0 { return Option.None }
-        // a press that says nothing falls through to the canvas under the table
-        if ev.kind is .Start { return Option.Some(Msg.TableOp("none")) }
-        let began = ev.start_y - ev.rect.y - head
-        let still = std.f32.abs(ev.x - ev.start_x) + std.f32.abs(ev.y - ev.start_y) < 3.0
-        if began < 0.0 {
-            if !(ev.kind is .End) { return Option.None }
-            if ev.start_x > ev.rect.x + ev.rect.w - grip {
-                return Option.Some(Msg.TableOp("widen $c ${std.f64.round((ev.dx / zoom).to_f64() + 100_000.0).to_u64()}"))
-            }
-            return Option.Some(Msg.TableOp("sel 0 $c ${rows - 1} $c"))
-        }
-        let r = std.num.min<u64>(std.f64.floor((began / step).to_f64()).to_u64(), rows - 1)
-        let down = (ev.y - ev.rect.y - head) / step
-        let to_row: u64 = if down < 0.0 { 0 } else { std.num.min<u64>(std.f64.floor(down.to_f64()).to_u64(), rows - 1) }
-        let to_col = c
-        let along = ev.x - ev.rect.x
-        let edge: f32 = 0.0
-        if along >= ev.rect.w {
-            edge = ev.rect.w
-            while to_col + 1 < widths.len() {
-                to_col += 1
-                edge += widths[to_col]
-                if along < edge { break }
-            }
-        } else {
-            while to_col > 0 && along < edge {
-                to_col -= 1
-                edge -= widths[to_col]
-            }
-        }
-        if !still && (to_row != r || to_col != c) { return Option.Some(Msg.TableOp("sel $r $c $to_row $to_col")) }
-        if !still || !(ev.kind is .End) || (at is .Some(a) && a.0 == r && a.1 == c) { return Option.None }
-        Option.Some(if waits { Msg.TableOp("ref $r $c") } else { Msg.Cell { id: id.clone(), row: r, col: c } })
-    })
-}
-
-/// The column letter and the grip on its right edge; `tv_pointer` acts on them.
-fn tv_col_head(s: State, mut v: ui.View<Msg>, c: u64, on: bool) {
-    v.row("col", ui.Box { w: .Fill }) { mut v =>
+/// The column letter; a click selects the column.
+fn tv_col_head(s: State, mut v: ui.View<Msg>, c: u64, rows: u64, on: bool) {
+    v.col("col", ui.Box { w: .Fill }) { mut v =>
+        v.on_click(.TableOp("sel 0 $c ${rows - 1} $c"))
         tv_head(s, mut v, "name", quire.eval.sheet.column_name(c), 0.0, on)
-        let edge = v.style(ui.Style { bg: .Some(if on { rgb(0xe6eefb) } else { rgb(0xf3f4f6) }) })
-        v.rect("edge", ui.Box { w: .Fixed(px(s, 6.0)), h: .Fixed(px(s, 18.0)), style: edge })
     }
 }
 
@@ -389,11 +336,6 @@ fn tv_bar(s: State, mut v: ui.View<Msg>, item: Item) {
         }
         v.col("gap", ui.Box { w: .Hug, h: .Fixed(px(s, 4.0)) }) { _ => }
     }
-}
-
-/// A press that runs one grid command when let go.
-fn tv_tap(mut v: ui.View<Msg>, op: str) {
-    v.on_drag({ ev => if ev.kind is .End { Option.Some(Msg.TableOp(op.clone())) } else { Option.None } })
 }
 
 /// Keeps a press on the table from reaching the canvas.

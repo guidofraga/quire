@@ -94,6 +94,10 @@ priv fn act_copy(mut s: State) -> bool {
 /// Pastes what came from the system clipboard: the copied regions when it is still their text,
 /// else its lines as a text region (or into the line being typed).
 pub fn paste_text(mut s: State, text: str) {
+    if s.editing is .Some(ed) && ed.kind is .Line {
+        math_paste(mut s, text.replace("\n", " "))
+        return
+    }
     if s.editing is .Some(ed) && ed.line < ed.lines.len() {
         let line = ed.line
         let grown = "${ed.lines[line]}${text.replace("\n", " ")}"
