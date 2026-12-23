@@ -1,5 +1,5 @@
 /// The colours of `app/src/styles.css`, light and dark, and the fonts every view shares.
-/// The page is white in either theme.
+/// The page is white in either theme. `muted` is the later, higher-contrast `--muted` of the sheet.
 namespace quire.app
 
 /// Interface palette. `canvas` is the ground behind the pages; `ink` is `--chrome-ink`.
@@ -51,7 +51,7 @@ pub fn paper() -> ui.Color { rgb(0xffffff) }
 pub fn palette(dark: bool) -> Palette {
     if dark {
         Palette {
-            canvas: rgb(0x1e1f22), chrome: rgb(0x2a2b2f), border: rgb(0x3b3c41), ink: rgb(0xe6e7ea), muted: rgb(0x9aa0aa)
+            canvas: rgb(0x1e1f22), chrome: rgb(0x2a2b2f), border: rgb(0x3b3c41), ink: rgb(0xe6e7ea), muted: rgb(0xb8bec7)
             hover: rgba(0xffffff, 0.13), field: rgb(0x1f2023), field_border: rgb(0x72757c), field_ink: rgb(0xe6e7ea)
             button: rgba(0xffffff, 0.07), button_hover: rgba(0xffffff, 0.13)
             error_ink: rgb(0xff7a70), ok_ink: rgb(0x5fd17a), unit_chrome: rgb(0x78aefc), constant_chrome: rgb(0xc4a5ff)
@@ -60,7 +60,7 @@ pub fn palette(dark: bool) -> Palette {
         }
     } else {
         Palette {
-            canvas: rgb(0xe4e6ea), chrome: rgb(0xf3f4f6), border: rgb(0xd7d9de), ink: rgb(0x1f2328), muted: rgb(0x6b7280)
+            canvas: rgb(0xe4e6ea), chrome: rgb(0xf3f4f6), border: rgb(0xd7d9de), ink: rgb(0x1f2328), muted: rgb(0x5b616d)
             hover: rgba(0x000000, 0.09), field: rgb(0xffffff), field_border: rgb(0x8a8d94), field_ink: rgb(0x1b1d22)
             button: rgba(0x000000, 0.05), button_hover: rgba(0x000000, 0.09)
             error_ink: rgb(0xc62828), ok_ink: rgb(0x1a7f37), unit_chrome: rgb(0x1d5fa8), constant_chrome: rgb(0x7c3aed)
