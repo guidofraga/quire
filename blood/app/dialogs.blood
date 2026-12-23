@@ -394,8 +394,21 @@ pub fn welcome_view(s: State, mut v: ui.View<Msg>) {
         dlg_text(mut v, 7, left, foot + 13.0, 70.0, 24.0, dlg_t(s, "welcome.atLaunch"), 12.0, 0, k.muted, .Left)
         let tint2 = dlg_tint(s.dark, false)
         dlg_rect(mut v, 8, x0 + 90.0, foot + 13.0, 128.0, 24.0, tint2, k.border, 5.0)
-        dlg_text(mut v, 9, x0 + 98.0, foot + 16.5, 100.0, 17.0, dlg_t(s, "welcome.launchWelcome"), 12.5, 0, k.ink, .Left)
+        let launch: [(str, str); 3] = [("welcome", "welcome.launchWelcome"), ("last", "welcome.launchLast"), ("blank", "welcome.launchBlank")]
+        let now = dlg_pref(s, "onLaunch").as_str() ?? "welcome"
+        for i in 0..3u64 {
+            if launch[i].0 == now { dlg_text(mut v, 9, x0 + 98.0, foot + 16.5, 100.0, 17.0, dlg_t(s, launch[i].1), 12.5, 0, k.ink, .Left) }
+        }
         dlg_icon(mut v, 310, x0 + 198.0, foot + 17.0, 14.0, "chevronDown", k.muted)
+        dlg_hit(mut v, 311, x0 + 90.0, foot + 13.0, 128.0, 24.0, ui.Color.clear(), 5.0, .Dlg(.Select("onLaunch")))
+        if s.dlg.select == "onLaunch" {
+            dlg_rect(mut v, 312, x0 + 90.0, foot - 66.0, 190.0, 76.0, k.field, k.border, 5.0)
+            for i in 0..3u64 {
+                let at = foot - 64.0 + 24.0 * i.to_f32()
+                dlg_text(mut v, 313 + i, x0 + 98.0, at + 3.5, 178.0, 17.0, dlg_t(s, launch[i].1), 12.5, 0, k.ink, .Left)
+                dlg_hit(mut v, 316 + i, x0 + 92.0, at, 186.0, 24.0, k.hover, 4.0, .Dlg(.Pref { key: "onLaunch", value: json_str(launch[i].0).encode() }))
+            }
+        }
         dlg_text(mut v, 11, x0 + 431.0, foot + 16.5, 300.0, 17.0, "Ctrl+K ${dlg_t(s, "welcome.commands")} · F1 ${dlg_t(s, "welcome.help")}", 12.0, 0, k.muted, .Right)
     v.end(move g10)
 }

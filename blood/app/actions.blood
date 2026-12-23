@@ -426,6 +426,7 @@ priv fn act_insert_ref(mut s: State, result: bool) {
 /// Opens the question box for `cmd` with `answer` filled in.
 priv fn act_ask(mut s: State, cmd: str, answer: str) {
     s.commit()
+    if (cmd.starts_with("export_") || cmd == "insert_image" || cmd == "import_csv") && portal_request(mut s, cmd) { return }
     s.act.ask = cmd.clone()
     s.act.answer = answer.clone()
 }
@@ -665,8 +666,8 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
                 act_store(mut s, r, if on { without_member(r.json, "caption") } else { with_member(r.json, "caption", json_of("{\"text\":\"Caption\"}")) })
             } else { let _ = act_select_first(mut s) }
         }
-        "new_notebook" => cmds.send(.Panel(.Dialog("notebook")))
-        "open_notebook" => cmds.send(.Dlg(.Show("open")))
+        "new_notebook" => { if !portal_request(mut s, "new_notebook") { cmds.send(.Panel(.Dialog("notebook"))) } }
+        "open_notebook" => { if !portal_request(mut s, "open_notebook") { cmds.send(.Dlg(.Show("open"))) } }
         "new_document" => cmds.send(.New(0))
         "find_next" => cmds.send(.Panel(.FindStep(true)))
         "find_prev" => cmds.send(.Panel(.FindStep(false)))
