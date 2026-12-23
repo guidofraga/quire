@@ -81,6 +81,7 @@ test "parity shortcuts: every menu shortcut runs its command" {
     assert sc_char(mut w, mut run, '=', c) == "zoom_in"
     assert sc_char(mut w, mut run, '-', c) == "zoom_out"
     assert sc_char(mut w, mut run, '0', c) == "zoom_reset"
+    assert sc_char(mut w, mut run, 223u32, c) == "zoom_out"
     assert sc_char(mut w, mut run, '\'', c) == "next_error"
     assert sc_press(mut w, mut run, .F { n: 1 }, none) == "help"
     assert sc_char(mut w, mut run, 'y', c) == "redo"

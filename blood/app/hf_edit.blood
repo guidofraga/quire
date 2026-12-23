@@ -145,6 +145,17 @@ pub fn hf_step(text: str, at: u64, forward: bool) -> u64 {
     i
 }
 
+/// The last caret position at or before `at`: undo can change the text under it.
+pub fn hf_snap(text: str, at: u64) -> u64 {
+    let i: u64 = 0
+    while i < text.len() {
+        let next = hf_step(text, i, true)
+        if next > at { break }
+        i = next
+    }
+    i
+}
+
 /// `text` with `from..to` replaced by `put`.
 pub fn hf_splice(text: str, from: u64, to: u64, put: str) -> str {
     let out: str = text[..from].clone()
@@ -305,7 +316,7 @@ fn hf_now(s: State) -> Option<(u64, str, u64)> {
     let .Some(ed) = s.hf else { return .None }
     let slot = std.num.min<u64>(ed.slot, 2)
     let text = hf_read(s.doc.json, ed.header, ed.page, HF_SLOTS[slot])
-    let caret = std.num.min<u64>(ed.caret, text.len())
+    let caret = hf_snap(text, ed.caret)
     .Some((slot, text, caret))
 }
 
@@ -572,7 +583,7 @@ fn hf_editor(s: State, mut v: ui.View<Msg>, page: u64, header: bool) {
 fn hf_slot(s: State, mut v: ui.View<Msg>, header: bool, page: u64, i: u64, width: f32) {
     let value = hf_read(s.doc.json, header, page, HF_SLOTS[i])
     let active = if s.hf is .Some(e) { e.slot == i } else { false }
-    let caret = if s.hf is .Some(e) { std.num.min<u64>(e.caret, value.len()) } else { 0u64 }
+    let caret = if s.hf is .Some(e) { hf_snap(value, e.caret) } else { 0u64 }
     let all = if s.hf is .Some(e) { e.all && active } else { false }
     let back = v.style(ui.Style { bg: .Some(if all { rgb(0xdbe7fb) } else { rgb(0xffffff) }), border: .Some(if active { rgb(0x2f6fe0) } else { rgb(0x9db4e0) }), border_w: 1.0, radius: 4.0 })
     let name = hf_band_name(s, header)

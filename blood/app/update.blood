@@ -661,6 +661,10 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Drag { id, dx, dy, done } => s.drag_selection(id, dx, dy, done)
         .ResizePicture { id, dx, done } => s.resize_picture(id, dx, done)
         .Follow(href) => {
+            if href.starts_with(quire.app.text_view.TIP) {
+                s.text.tip = if href == quire.app.text_view.TIP { "" } else { href.clone() }
+                return
+            }
             if href.starts_with("#") {
                 s.commit()
                 s.selected = href[1..].clone()
