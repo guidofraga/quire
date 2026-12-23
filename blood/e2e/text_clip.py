@@ -11,6 +11,7 @@ import drive
 from drive import X, check
 from clipboard import Other
 
+PASTE = (97, 223)
 CUT = (97, 175)  # in the menu of a right click at (75, 76)
 OUTSIDE = "x *y* _z_ `c` $5 [d]\n- e"
 
@@ -157,6 +158,13 @@ def right_click(s):
     s.click(*CUT)
     got = texts(s, path)
     check(got == ["a *bo* c", "two"], "after Cut the texts are %r" % got)
+    # a key moved the caret: the pointer moving after it selects nothing, so Paste replaces nothing
+    s.key("End")
+    s.click(75, 76, button=3)
+    s.click(*PASTE)
+    s.settle(0.8)
+    got = texts(s, path)
+    check(got[1] == "two" and got[0].startswith("a *bo* c") and "ld" in got[0], "after Paste: %r" % got)
 
 if __name__ == "__main__":
     drive.SCENARIOS.clear()

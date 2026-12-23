@@ -5,6 +5,7 @@ namespace quire.app
 
 @derive(Eq) pub enum TextOp {
     Put { at: u64, keep: bool }
+    Step { at: u64, keep: bool }
     Drag(u64)
     Release
     Typed(str)
@@ -172,6 +173,8 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
     let next: Option<(str, u64)> = .None
     match op {
         .Put { at, keep } => { s.tx_at = at; s.tx_from = if keep { from } else { at }; s.tx_drag = true }
+        // by a key: no button is down, so the pointer moving selects nothing
+        .Step { at, keep } => { s.tx_at = at; s.tx_from = if keep { from } else { at }; s.tx_drag = false }
         .Drag(to) => { if s.tx_drag { s.tx_at = to; s.tx_from = from } }
         .Release => s.tx_drag = false,
         .Copy => tc_copy(mut s, source, lo, hi),
@@ -425,7 +428,7 @@ pub fn text_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 let letter: u32 = match key { .Char { ch } => ch, _ => 0u32 }
                 if key == .Left || key == .Right || key == .Up || key == .Down || key == .Home || key == .End {
                     let here = tx_spot(stops, source, at)
-                    ui.Reply.Send(Msg.TextEdit(.Put { at: tx_step(stops, here, key), keep: ev.mods.shift }))
+                    ui.Reply.Send(Msg.TextEdit(.Step { at: tx_step(stops, here, key), keep: ev.mods.shift }))
                 } else if key == .Backspace { ui.Reply.Send(Msg.TextEdit(.Back)) }
                 else if key == .Space && !cmd { ui.Reply.Send(Msg.TextEdit(.Typed(" "))) }
                 else if key == .Delete { ui.Reply.Send(Msg.TextEdit(.Del)) }
