@@ -204,6 +204,7 @@ priv fn show_text(env: quire.eval.Env, settings: quire.eval.DisplaySettings, x: 
             _ => {
                 let vocab: Vec<quire.eval.WorkingUnit> = []
                 let shown = try { quire.eval.format_value(v, quire.eval.DisplaySpec {}, settings, env.units, vocab)? } catch {
+                    // Ignored like the original: a value with no printed form is empty text
                     quire.eval.EvalError { .. } => ""
                 }
                 shown.replace("'", "").replace("*", "·")

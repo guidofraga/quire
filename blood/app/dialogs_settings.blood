@@ -7,6 +7,8 @@ const DLG_PREF_DEFAULTS: str = "{\"theme\":\"system\",\"darkPage\":false,\"latex
 
 /// The preference `key`: what was chosen, else the default.
 pub fn dlg_pref(s: State, key: str) -> std.json.Value {
+    // the language has its own file, which the menu writes too
+    if key == "uiLang" { return json_str(if s.dlg.ui_choice == "" { "system" } else { s.dlg.ui_choice.clone() }) }
     let stored = json_of(if s.dlg.prefs == "" { "{}" } else { s.dlg.prefs })
     if stored.get_view(key) is .Some(v) { return v.to_owned() }
     let base = json_of(DLG_PREF_DEFAULTS)
@@ -46,12 +48,22 @@ fn dlg_apply_pref(mut s: State, key: str) needs { std.sys.Env, std.sys.Fs } {
     // these are drawn into the lines when the document is worked out
     if key == "flatUnits" || key == "nameNotes" { s.refresh() }
     // "system" leaves the window as it is: the toolkit cannot ask the system's theme
+    // View, Page Guides (canvas): on unless switched off
+    if key == "pageBreaks" { s.no_guides = !dlg_on(s, key) }
     if key == "theme" && value != "system" { s.dark = value == "dark" }
-    if key == "uiLang" {
-        let lang = if value == "pt-BR" { quire.i18n.Lang.PtBr } else if value == "es" { quire.i18n.Lang.Es } else if value == "en" { quire.i18n.Lang.En } else { load_language() }
-        s.dlg.lang = lang
-        s.panel.lang = lang
-    }
+}
+
+/// The language chosen in Settings: written where the menu writes it, or forgotten for "system".
+fn dlg_set_language(mut s: State, value: str) needs { std.sys.Env, std.sys.Fs } {
+    let chosen = value == "en" || value == "pt-BR" || value == "es"
+    let lang = if chosen { quire.i18n.Lang.from_locale(value) } else { system_language() }
+    s.dlg.ui_choice = if chosen { value.clone() } else { "" }
+    s.dlg.system = system_language()
+    s.dlg.lang = lang
+    s.panel.lang = lang
+    if s.private_run { return }
+    if !chosen { forget_language() }
+    else if !save_language(lang) { s.message = "Could not save the language choice" }
 }
 
 fn dlg_prefs_file() -> Option<str> needs { std.sys.Env } {
@@ -64,8 +76,11 @@ fn dlg_prefs_file() -> Option<str> needs { std.sys.Env } {
 pub fn load_dialog_prefs(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     if s.dlg.loaded || s.private_run { return }
     s.dlg.loaded = true
+    s.dlg.system = system_language()
+    if saved_language() is .Some(lang) { s.dlg.ui_choice = quire.i18n.Lang.tag(lang).clone() }
     let .Some(file) = dlg_prefs_file() else { return }
     let text = std.sys.Fs.read_text(file) catch {
+        // Harmless: unreadable preferences are the defaults
         std.sys.IoError { .. } => ""
         std.Malformed { .. } => ""
     }
@@ -78,7 +93,7 @@ pub fn load_dialog_prefs(mut s: State) needs { std.sys.Env, std.sys.Fs } {
             if s.dlg.recent.len() < quire.app.commands.RECENT_KEPT { s.dlg.recent.push((id.as_str() ?? "").clone()) }
         }
     }
-    let keys: [str; 2] = ["theme", "uiLang"]
+    let keys: [str; 2] = ["theme", "pageBreaks"]
     for k in keys { dlg_apply_pref(mut s, k) }
 }
 
@@ -100,6 +115,7 @@ fn dlg_set_pref(mut s: State, key: str, value: str) needs { std.sys.Env, std.sys
     let stored = json_of(if s.dlg.prefs == "" { "{}" } else { s.dlg.prefs })
     s.dlg.prefs = with_member(stored, key, json_of(value)).encode()
     s.dlg.select = ""
+    if key == "uiLang" { dlg_set_language(mut s, json_of(value).as_str() ?? "") }
     dlg_apply_pref(mut s, key)
     dlg_save_prefs(mut s)
 }
@@ -183,7 +199,7 @@ fn dlg_settings(s: State, mut v: ui.View<Msg>) {
         let body = dlg_body_open(mut v, x, 460.0, 700.0, 14.0)
             section(mut v, "general", dlg_t(s, "settings.general"), s.dark) { mut v =>
                 dlg_pref_pick(s, mut v, "uiLang", "settings.language", ["system", "en", "pt-BR", "es"],
-                    [quire.i18n.tv(s.dlg.lang, "settings.languageSystem", [quire.i18n.Arg.of_str("language", "English")].to_vec()), "English", "Português (Brasil)", "Español"], false)
+                    [quire.i18n.tv(s.dlg.lang, "settings.languageSystem", [quire.i18n.Arg.of_str("language", if quire.i18n.Lang.tag(s.dlg.system) == "pt-BR" { "Português (Brasil)" } else if quire.i18n.Lang.tag(s.dlg.system) == "es" { "Español" } else { "English" })].to_vec()), "English", "Português (Brasil)", "Español"], false)
             }
             section(mut v, "look", dlg_t(s, "settings.appearance"), s.dark) { mut v =>
                 dlg_pref_pick(s, mut v, "theme", "settings.theme", ["system", "light", "dark"],

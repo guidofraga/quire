@@ -37,6 +37,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                         paper_drag(ev, s.zoom, top, Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
                     })
                 }
+                sheet_backgrounds(s, mut v, page)
                 margin_guide(s, mut v, page)
                 sheet_bands(s, mut v, page)
             }
@@ -53,7 +54,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             }
             for item in s.items { if item.id == top && item.parts.is_empty() { region_view(s, mut v, item, p) } }
             band_view(s, mut v)
-            if s.items.len() == 0 { blank_hint(s, mut v) }
+            if s.items.len() == 0 && !(s.screen is .Welcome) { blank_hint(s, mut v) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
                 let item = s.items[i]
                 let at = if ed.kind is .Line { math_editor_inset(s, item) } else { inset(px(s, g.left + item.x), px(s, item.page_y)) }
@@ -81,6 +82,26 @@ pub fn State.follow_scroll(mut s: State, y: f64) -> bool {
     if s.canvas || std.f64.abs(y - s.view_top) * 2.0 < CULL_MARGIN * s.zoom { return false }
     s.view_top = y
     true
+}
+
+/// The page in the middle of the view at scroll offset `y`, when that is news.
+pub fn State.page_in_view(mut s: State, y: f64) -> Option<u64> {
+    if s.canvas || s.pages < 2 || std.f64.abs(y - s.hint_at) < 1.0 { return .None }
+    s.hint_at = y
+    let k = ((y + 390.0 - 24.0) / s.zoom / (s.geom.h + SHEET_GAP)).floor().to_u64() + 1
+    .Some(if k > s.pages { s.pages } else { k })
+}
+
+/// The pill at the foot of the page view (`.view-pill.page-hint`).
+pub fn page_hint(s: State, mut v: ui.View<Msg>, p: Palette) {
+    if s.hint_page == 0 { return }
+    let pill = v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 14.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.16 })
+    let words = quire.i18n.tv(s.dlg.lang, "canvas.pageOf", [quire.i18n.Arg.of_str("n", "${s.hint_page}"), quire.i18n.Arg.of_str("total", "${s.pages}")])
+    v.col("page-hint", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 18.0, specified: true } }) { mut v =>
+        v.col("pill", ui.Box { w: .Hug, style: pill, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
+            text_in(mut v, "text", words, 12.0, 0, p.ink)
+        }
+    }
 }
 
 /// The id of the scrolling page, as the window nests it.
@@ -203,7 +224,7 @@ fn dashes_down(mut v: ui.View<Msg>, key: str, h: f32, dash: ui.StyleId) {
 }
 
 /// A region's content sits 3px right and 2px down of its position (`.region` padding).
-/// One piece of a table split across sheets; a press on it selects the table.
+/// One piece of a table or text split across sheets; a press on it selects the region.
 fn table_part(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, k: u64) {
     let q = item.parts[k]
     let pad = inset(px(s, s.geom.left + item.x), px(s, q.page_y) - 1.0)
@@ -214,7 +235,11 @@ fn table_part(s: State, mut v: ui.View<Msg>, item: Item, p: Palette, k: u64) {
             border_w: 1.0
         })
         v.col("box", ui.Box { w: .Hug, style: frame, pad: ui.Insets { left: 4.0, top: 3.5, right: 2.0, bottom: 2.5, specified: true } }) { mut v =>
-            table_region(s, mut v, item, p, .Some(q))
+            if item.kind == "table" { table_region(s, mut v, item, p, .Some(q)) }
+            else {
+                v.on_click(.Select(item.id.clone()))
+                quire.app.text_view.draw_slice(mut v, item.id, item.w, s.zoom, s.text, q.from, q.to, { href => Msg.Follow(href.clone()) })
+            }
         }
     }
 }
@@ -352,6 +377,7 @@ fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {
 }
 
 fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
+    figure_caption(s, mut v, item, true)
     if item.kind == "math" { math_line(s, mut v, item) }
     else if item.kind == "text" { quire.app.text_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
     else if item.kind == "toc" { quire.app.summary_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
@@ -363,12 +389,14 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         let labels = quire.app.plot_view.Labels { series: item.series_labels.clone(), x: item.x_label.clone(), y: item.y_label.clone(), z: item.z_label.clone() }
         plot_body(s, mut v, item, plot, labels, px(s, item.w), px(s, item.h))
     }
+    else if item.kind == "image" { picture_region(s, mut v, item) }
     else {
         let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })
         v.col("placeholder", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)), style: frame, align: .Center, justify: .Center }) { mut v =>
             line_text(mut v, "kind", "${item.kind} (not drawn yet)", px(s, 12.0), 0, page_muted())
         }
     }
+    figure_caption(s, mut v, item, false)
 }
 
 fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
@@ -408,5 +436,18 @@ fn contents_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 line_text(mut v, "t", text, px(s, 12.0), 0, page_muted())
             }
         }
+    }
+}
+
+/// A picture, stretched to its size as the original does; a plain block where it cannot be drawn.
+priv fn picture_region(s: State, mut v: ui.View<Msg>, item: Item) {
+    let w = px(s, item.w)
+    let h = px(s, item.h)
+    let id = s.picture(picture_source(s, item.id))
+    if id.is_none() {
+        let fill = v.style(ui.Style { bg: .Some(rgb(0xf3f4f6)) })
+        v.col("img-missing", ui.Box { w: .Fixed(w), h: .Fixed(h), style: fill }) { mut v => }
+    } else {
+        v.image("img", ui.Size { w, h }, id)
     }
 }

@@ -1,0 +1,112 @@
+/// The document's pictures on the page: read from its assets (or staged, not yet saved), decoded
+/// once and uploaded to the window.
+namespace quire.app
+
+/// `id` 0: the asset is missing or cannot be drawn.
+pub struct HeldPicture { src: str, id: u32 = 0, pixels: u64 = 0, w: u64 = 0, h: u64 = 0 }
+
+pub struct Pictures { of: str = "", held: Vec<HeldPicture> = [] }
+
+const CACHE_PIXELS: u64 = 32_000_000
+const CACHE_PICTURES: u64 = 64
+
+priv fn decode_picture(d: [u8]) -> Option<Bitmap> {
+    decode_png(d)
+}
+
+priv fn asset_bytes(s: State, src: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    if s.staged.bytes(src) is .Some(b) { return .Some(b.clone()) }
+    if !src.starts_with("assets/") || src.contains("..") || s.bundle.path == "" { return .None }
+    try {
+        if quire.doc.single.is_single_file(s.bundle.path) {
+            for f in quire.doc.single.files_of(s.bundle.path)? { if f.name == src { return .Some(f.bytes.clone()) } }
+            return .None
+        }
+        let at = "${s.bundle.path}/$src"
+        // a link must not pull a file from elsewhere on the disk onto the page
+        if std.sys.Fs.lstat(at)?.kind != std.sys.FileKind.File { return .None }
+        .Some(quire.doc.single.read_file(at)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        quire.doc.DocError { .. } => .None,
+    }
+}
+
+priv fn wanted_pictures(regions: Vec<quire.doc.Region>, mut out: Vec<str>) {
+    for r in regions {
+        if r.kind == "image" {
+            if r.json.get_view("src") is .Some(v) {
+                if v.as_str() is .Some(t) { out.push(t.clone()) }
+            }
+        }
+        wanted_pictures(r.regions, mut out)
+    }
+}
+
+/// Brings the window's pictures up to date with the document; true when one arrived.
+pub fn State.load_pictures(mut s: State, window: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    if window == 0 { return false }
+    let of = "${s.bundle.path}\n${s.path}"
+    if of != s.pictures.of {
+        for h in s.pictures.held { if h.id != 0 { let _ = ui.WindowHost.release_image(window, h.id.to_u64()) } }
+        s.pictures = Pictures { of }
+    }
+    let wanted: Vec<str> = []
+    wanted_pictures(s.doc.regions, mut wanted)
+    if s.doc.json.get_view("page") is .Some(page) {
+        let text = quire.doc.canonical.to_string(page.to_owned())
+        for src in quire.doc.bundle.referenced_assets(text) { wanted.push(src.clone()) }
+    }
+    let added = false
+    for src in wanted {
+        let held = false
+        let used: u64 = 0
+        for h in s.pictures.held {
+            if h.src == src { held = true }
+            used += h.pixels
+        }
+        if held || s.pictures.held.len() >= CACHE_PICTURES { continue }
+        let picture = HeldPicture { src: src.clone() }
+        if asset_bytes(s, src) is .Some(bytes) {
+            if decode_picture(bytes.view_of()) is .Some(map) {
+                if used + map.w * map.h <= CACHE_PIXELS {
+                    picture.id = ui.WindowHost.image(window, 0, map.rgba.view_of(), map.w, map.h).to_u32()
+                    picture.pixels = map.w * map.h
+                    picture.w = map.w
+                    picture.h = map.h
+                }
+            }
+        }
+        s.pictures.held.push(picture)
+        added = true
+    }
+    added
+}
+
+/// The uploaded picture for `src`; none until loaded, or when it cannot be shown.
+pub fn State.picture(s: State, src: str) -> ui.ImageId {
+    for h in s.pictures.held { if h.src == src { return ui.ImageId { raw: h.id } } }
+    ui.ImageId.none()
+}
+
+pub fn picture_source(s: State, id: str) -> str { source_of(s.doc.regions, id) }
+
+/// Width over height of the loaded picture `src`; 1 when it is not there.
+pub fn State.picture_ratio(s: State, src: str) -> f64 {
+    for h in s.pictures.held { if h.src == src && h.h > 0 { return h.w.to_f64() / h.h.to_f64() } }
+    1.0
+}
+
+priv fn source_of(regions: Vec<quire.doc.Region>, id: str) -> str {
+    for r in regions {
+        if r.id == id {
+            if r.json.get_view("src") is .Some(v) {
+                if v.as_str() is .Some(t) { return t.clone() }
+            }
+            return ""
+        }
+        let inner = source_of(r.regions, id)
+        if inner != "" { return inner }
+    }
+    ""
+}

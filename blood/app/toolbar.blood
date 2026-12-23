@@ -16,7 +16,10 @@ pub fn toolbar(s: State, mut v: ui.View<Msg>, p: Palette) {
             v.row("lead", ui.Box { w: .Fixed(lead), gap: 8.0, align: .Center }) { mut v =>
                 icon_button(mut v, "sidebar", "sidebar", p, soft, s.outline, .ToggleOutline)
                 icon_button(mut v, "file", "menu", p, p.ink, s.menu == "file-menu", .Menu("file-menu"))
-                text_in(mut v, "title", s.title(), 13.0, 2, p.ink)
+                v.row("name", ui.Box { w: .Hug, align: .Center }) { mut v =>
+                    text_in(mut v, "title", s.title(), 13.0, 2, p.ink)
+                    if s.dirty { text_in(mut v, "edited", " — ${quire.i18n.t(s.dlg.lang, "app.edited")}", 13.0, 0, soft) }
+                }
             }
             v.row("tools", ui.Box { gap: 4.0, align: .Center }) { mut v =>
                 tool(mut v, "math", "math", quire.i18n.t(s.dlg.lang, "toolbar.math"), false, p, .Insert(.Math))
@@ -83,7 +86,8 @@ fn checks_pill(s: State, mut v: ui.View<Msg>, p: Palette) {
 
 fn share_button(s: State, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { bg: .Some(accent()), radius: 6.0 })
-    v.row("share", ui.Box { w: .Fixed(56.05), h: .Fixed(26.0), style, align: .Center, justify: .Center }) { mut v =>
+    let wide = std.f32.ceil(v.measure_text(quire.i18n.t(s.dlg.lang, "toolbar.share"), ui.Font.sized(13.0, 2))) + 20.0
+    v.row("share", ui.Box { w: .Fixed(if wide > 56.05 { wide } else { 56.05 }), h: .Fixed(26.0), style, align: .Center, justify: .Center }) { mut v =>
         text_in(mut v, "label", quire.i18n.t(s.dlg.lang, "toolbar.share"), 13.0, 2, paper())
     }
     v.on_click(.Menu("share"))

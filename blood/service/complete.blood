@@ -19,6 +19,7 @@ fn sort_key(quoted: bool, tier: u8, class: u8, len: u64, order: u64) -> u64 {
 pub fn quantity_text(v: f64, dim: quire.units.Dim, units: quire.units.Registry) -> str {
     let settings = quire.eval.DisplaySettings { decimals: 10, exponential_threshold: 6 }
     let spec = quire.eval.DisplaySpec {}
+    // Ignored like the original: a completion without a preview
     quire.eval.format_value(quire.eval.Value.quantity(v, dim), spec, settings, units, Vec.new()) catch { quire.eval.EvalError { .. } => "" }
 }
 
@@ -98,6 +99,7 @@ fn preview_of(h: Here, n: str) -> str {
             let ps = h.settings.clone()
             ps.decimals = 4
             let spec = quire.eval.DisplaySpec {}
+            // Ignored like the original: a completion without a preview
             let text = quire.eval.format_value(v.clone(), spec, ps, h.units.clone(), Vec.new()) catch { quire.eval.EvalError { .. } => "" }
             if char_count(text.clone()) > 40 {
                 return "${first_chars(text, 39)}…"

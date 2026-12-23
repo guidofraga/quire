@@ -133,6 +133,7 @@ priv fn fmt_dec_value(d: FmtDec) -> f64 {
     for x in d.digits { std.text.push_byte(mut s, '0' + x) }
     std.text.push_byte(mut s, 'e')
     std.text.push_i64(mut s, d.point)
+    // Ignored like the original: only an empty digit string fails to parse, and that is zero
     std.num.parse_f64(s) catch { _ => 0.0 }
 }
 
@@ -419,6 +420,7 @@ priv fn fmt_join(num: str, unit: str) -> str {
 priv fn fmt_named(n: quire.units.NamedSi) -> str {
     let bytes: Vec<u8> = []
     for i in 0u64..n.len { bytes.push(n.name[i]) }
+    // Ignored like the original: cannot fail, the bytes are those of a str
     std.bytes.to_str(bytes.view_of()) catch { _ => "" }
 }
 

@@ -8,6 +8,8 @@ pub struct Act {
     /// The copied regions, as their JSON.
     /// Your templates, by name; read when the templates window opens.
     templates: Vec<str> = []
+    /// Where a Word export waits for the window's loop to draw its plots.
+    word_path: str = ""
     clip: Vec<str> = []
     /// Where each copied region was, to keep a group's shape.
     clip_at: Vec<(f64, f64)> = []
@@ -473,6 +475,18 @@ priv fn act_file(s: State, ext: str) -> str needs { std.sys.Env } {
 }
 
 priv fn act_export_docx(mut s: State, path: str) needs { std.sys.Fs } {
+    // plots are drawn by a child process, which `update` cannot start: the window's loop does
+    if !s.private_run && s.plots_to_draw().len() > 0 {
+        s.act.word_path = path.clone()
+        s.message = act_say(s, "Drawing the plots…", "Desenhando os gráficos…", "Dibujando los gráficos…")
+        return
+    }
+    s.write_word(path, [], s.plots_to_draw().len())
+}
+
+/// Writes the Word file with the plot pictures in hand; `wanted` is how many there should be.
+pub fn State.write_word(mut s: State, path: str, move pictures: Vec<quire.docx.Asset>, wanted: u64) needs { std.sys.Fs } {
+    let lost = wanted - std.num.min<u64>(wanted, pictures.len())
     let report = quire.service.report(s.doc)
     let assets: Vec<quire.docx.Asset> = []
     let found = quire.pdf.read_assets(s.path, s.doc)
@@ -480,9 +494,13 @@ priv fn act_export_docx(mut s: State, path: str) needs { std.sys.Fs } {
         if found.contains(name) { assets.push(quire.docx.Asset { name: name.clone(), bytes: (found.get(name) catch { std.NotFound { .. } => [] }).clone() }) }
     }
     try {
-        let bytes = quire.docx.export_with(s.doc, report, quire.docx.DocxOptions { assets: move assets, file: s.title(), date: s.today.clone() })?
+        let bytes = quire.docx.export_with(s.doc, report, quire.docx.DocxOptions { assets: move assets, pictures: move pictures, file: s.title(), date: s.today.clone() })?
         std.sys.Fs.write_atomic(path, bytes)?
-        s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
+        s.message = if lost == 0 { act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path") } else {
+            act_say(s, "Exported $path, but $lost plot(s) could not be drawn and show as frames",
+                "Exportado: $path, mas $lost gráfico(s) não puderam ser desenhados e aparecem como molduras",
+                "Exportado: $path, pero $lost gráfico(s) no se pudieron dibujar y aparecen como marcos")
+        }
     } catch {
         quire.docx.DocxError { message } => { s.message = message.clone() }
         std.sys.IoError { .. } => { s.message = act_say(s, "Cannot write $path", "Não foi possível gravar $path", "No se puede escribir $path") }
@@ -601,17 +619,40 @@ priv fn act_language_file() -> Option<str> needs { std.sys.Env } {
     .Some(std.path.join(home, ".config/quire/language"))
 }
 
-/// The saved choice, else the locale's (`LC_ALL`, `LC_MESSAGES`, `LANG`).
+/// The saved choice, else the system's language.
 pub fn load_language() -> quire.i18n.Lang needs { std.sys.Env, std.sys.Fs } {
-    if act_language_file() is .Some(file) {
-        // no saved choice, or one that cannot be read, leaves it to the locale
-        let read: Option<str> = try std.sys.Fs.read_text(file)
-        if read is .Some(saved) && saved.trim() != "" { return quire.i18n.Lang.from_locale(saved.trim()) }
+    if saved_language() is .Some(lang) { return lang }
+    system_language()
+}
+
+/// The language chosen in Settings or the menu; none when the system decides.
+pub fn saved_language() -> Option<quire.i18n.Lang> needs { std.sys.Env, std.sys.Fs } {
+    let file = act_language_file()?
+    let read: Option<str> = try std.sys.Fs.read_text(file)
+    let saved = read?
+    if saved.trim() == "" { return .None }
+    .Some(quire.i18n.Lang.from_locale(saved.trim()))
+}
+
+/// What the locale asks for, in the order the webview of the original reads it: the list in
+/// `LANGUAGE`, then `LC_ALL`, `LC_MESSAGES` and `LANG`.
+pub fn system_language() -> quire.i18n.Lang needs { std.sys.Env } {
+    if std.sys.Env.var("LANGUAGE") is .Some(list) {
+        // the first of the list that there are words for
+        for part in list.split(":") {
+            if part.starts_with("pt") || part.starts_with("es") || part.starts_with("en") { return quire.i18n.Lang.from_locale(part) }
+        }
     }
     for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if std.sys.Env.var(name) is .Some(v) && v != "" { return quire.i18n.Lang.from_locale(v) }
     }
     .En
+}
+
+/// Back to the system's language.
+pub fn forget_language() needs { std.sys.Env, std.sys.Fs } {
+    let .Some(file) = act_language_file() else { return }
+    let _: Option<()> = try std.sys.Fs.write_atomic(file, std.bytes.of_str(""))
 }
 
 /// False when the choice could not be kept (a read-only home).
@@ -682,7 +723,7 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
                 "La aplicación de escritorio no crea enlaces a la versión web. Exporte el documento y envíe el archivo.")
         }
         "save_template" => act_ask(mut s, cmd, s.title().clone())
-        "toggle_page_guides" => s.no_guides = !s.no_guides
+        "toggle_page_guides" => dlg_set_pref(mut s, "pageBreaks", if s.no_guides { "true" } else { "false" })
         "copy_latex" => {
             s.commit()
             if s.item_index(s.selected) is .Some(i) && s.items[i].input is .Some(input) {

@@ -1,0 +1,30 @@
+/// The caption of a plot or a picture, numbered with the document's figures (`Figure 1 – …`),
+/// above or below the drawing and centred on it.
+namespace quire.app
+
+/// The line a figure's caption reads, and whether it stands above; `.None` without a caption.
+pub fn figure_caption_of(s: State, id: str) -> Option<(str, bool)> {
+    let .Some(r) = find_region(s.doc, id) else { return .None }
+    if r.kind != "plot2d" && r.kind != "plot3d" && r.kind != "image" { return .None }
+    let .Some(cap) = r.json.get_view("caption") else { return .None }
+    let above = member_str(cap.to_owned(), "position") == "above"
+    for t in s.text.targets {
+        if t.id == id && t.kind == "figure" {
+            let number = s.text.figures.replace("{n}", t.number)
+            return .Some((if t.title.len() > 0 { "$number ${t.title}" } else { number }, above))
+        }
+    }
+    .None
+}
+
+/// Draws the caption if this is the side of the figure it stands on.
+pub fn figure_caption(s: State, mut v: ui.View<Msg>, item: Item, above: bool) {
+    let .Some(found) = figure_caption_of(s, item.id) else { return }
+    if found.1 != above { return }
+    let doc_font = tv_document_font(s)
+    let size = px(s, if doc_font { 12.0 } else { 11.6 })
+    let key: str = if above { "caption-above" } else { "caption-below" }
+    v.col(key, ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, if doc_font { 23.6 } else { 20.0 })), align: .Center, pad: ui.Insets { left: 0.0, top: px(s, if doc_font { 1.5 } else { 2.5 }), right: 0.0, bottom: 0.0 } }) { mut v =>
+        text_in(mut v, "t", found.0, size, if doc_font { TEXT_FACE } else { SANS_FACE }, page_ink())
+    }
+}

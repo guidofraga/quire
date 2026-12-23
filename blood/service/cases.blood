@@ -102,6 +102,7 @@ priv fn value_text(ev: quire.service.Evaluated, i: u64) -> str {
     if ev.outcomes[i].shown is .Some(s) {
         shown = s.clone()
     } else {
+        // Ignored like the original: an empty CSV field, the run lists the error
         try { shown = quire.eval.format_shown(v, ev.inputs[i].display, ev.settings, ev.units)? } catch { quire.eval.EvalError { .. } => () }
     }
     shown.replace("'", "")

@@ -283,7 +283,7 @@ pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>)
             s.dlg.prefs = ""
             s.dlg.select = ""
             dlg_apply_pref(mut s, "theme")
-            dlg_apply_pref(mut s, "uiLang")
+            dlg_set_language(mut s, "")
             dlg_save_prefs(mut s)
         }
         .Defaults => s.doc.json = dlg_with_defaults(s, s.doc.json)

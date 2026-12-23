@@ -236,6 +236,60 @@ pub const CTX_STROKES: u64 = 256u64
 /// The most triangles one inline canvas `Ctx` emits; for larger meshes use `View.tris`.
 pub const CTX_TRIS: u64 = 128u64
 
+/// Colours swapped as a subtree is declared, for a page drawn dark on screen: a colour in `from`
+/// (alpha aside) becomes its partner in `to`, any other is turned over with its hue kept (CSS
+/// `invert(0.88) hue-rotate(180deg)`). Off unless `on`.
+@derive(Copy)
+pub struct Recolor {
+    on: bool = false
+    from: [ui.Color; 16] = [ui.Color.clear(); 16]
+    to: [ui.Color; 16] = [ui.Color.clear(); 16]
+    n: u64 = 0u64
+}
+
+pub fn Recolor.off() -> ui.canvas.Recolor { ui.canvas.Recolor {} }
+
+/// Adds one pair; the first 16 count.
+pub fn Recolor.swap(mut r: ui.canvas.Recolor, from: ui.Color, to: ui.Color) {
+    r.on = true
+    if r.n < 16u64 {
+        r.from[r.n] = from
+        r.to[r.n] = to
+        r.n = r.n + 1u64
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Recolor.apply(r: ui.canvas.Recolor, c: ui.Color) -> ui.Color {
+    if !r.on || c.a <= 0.0 { return c }
+    for i in 0u64..r.n {
+        let f = r.from[i]
+        if f.r == c.r && f.g == c.g && f.b == c.b {
+            let t = r.to[i]
+            return ui.Color { r: t.r, g: t.g, b: t.b, a: c.a }
+        }
+    }
+    let x: f32 = 0.88 - 0.76 * srgb_of(c.r)
+    let y: f32 = 0.88 - 0.76 * srgb_of(c.g)
+    let z: f32 = 0.88 - 0.76 * srgb_of(c.b)
+    ui.Color {
+        r: linear_of(ui.clamp01(-0.574 * x + 1.43 * y + 0.144 * z))
+        g: linear_of(ui.clamp01(0.426 * x + 0.43 * y + 0.144 * z))
+        b: linear_of(ui.clamp01(0.426 * x + 1.43 * y - 0.856 * z))
+        a: c.a
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn srgb_of(l: f32) -> f32 {
+    if l <= 0.0031308 { l * 12.92 } else { 1.055 * std.f32.pow(l, 1.0 / 2.4) - 0.055 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn linear_of(s: f32) -> f32 {
+    if s <= 0.04045 { s / 12.92 } else { std.f32.pow((s + 0.055) / 1.055, 2.4) }
+}
+
 /// The paint context of one canvas box: the box, the declaring frame's time, active local clip /
 /// opacity / overlay state, and the strokes emitted so far with how each moves.
 @derive(Copy)
@@ -253,6 +307,7 @@ pub struct Ctx {
     alpha: f32 = 1.0
     /// When true, sets `STROKE_OVERLAY` in `StrokeInst.meta[2]` on emitted strokes.
     overlay: bool = false
+    remap: ui.canvas.Recolor = ui.canvas.Recolor {}
     priv strokes: [ui.engine.StrokeInst; 256]
     priv drifts: [ui.canvas.Drift; 256]
     priv n: u64
@@ -343,7 +398,7 @@ priv fn put(mut c: ui.canvas.Ctx, p0: ui.canvas.Pt, ctrl: ui.canvas.Pt, p1: ui.c
         p0.x, p0.y, ctrl.x, ctrl.y, p1.x, p1.y,
         ui.nonneg_f32(st.width) * 0.5, ui.nonneg_f32(len_pt),
         s0, s1, half_nonneg(st.tail_feather_px), half_nonneg(st.dash_period),
-        duty_q8(st.dash_duty), kind, caps, st.ink, alpha_mul, ui.engine.NO_CLIP,
+        duty_q8(st.dash_duty), kind, caps, c.remap.apply(st.ink), alpha_mul, ui.engine.NO_CLIP,
     )
     if !ui.canvas.in_clip(inst, 0.0, 0.0, c.clip) { return }
     if c.n >= ui.canvas.CTX_STROKES {
@@ -362,7 +417,7 @@ pub fn Ctx.tri(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.can
     let alpha_mul: f32 = ui.clamp01(c.alpha)
     if alpha_mul <= 0.0 { return }
     let eff_flags: u32 = flags | (if c.overlay { ui.engine.QUAD_OVERLAY } else { 0u32 })
-    let inst = ui.engine.tri_inst(a.x, a.y, b.x, b.y, p.x, p.y, ink_a, ink_b, ink_c, alpha_mul, ui.engine.NO_CLIP, eff_flags)
+    let inst = ui.engine.tri_inst(a.x, a.y, b.x, b.y, p.x, p.y, c.remap.apply(ink_a), c.remap.apply(ink_b), c.remap.apply(ink_c), alpha_mul, ui.engine.NO_CLIP, eff_flags)
     if !ui.canvas.tri_in_clip(inst, 0.0, 0.0, c.clip) { return }
     if c.tri_n >= ui.canvas.CTX_TRIS { return }
     c.tris[c.tri_n] = inst
