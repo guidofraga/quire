@@ -396,10 +396,10 @@ fn rows_body<Msg>(mut v: ui.View<Msg>, lang: quire.i18n.Lang, list: CompletionLi
         })
         v.stack_ix(i, ui.Box { h: .Fixed(row_height(list.kind)) }) { mut v =>
             v.button_box("o", "", .Fill, .Fill, back, pick(i))
+            // hovering a row chooses it, as the original does
+            v.on_input { move ev => if ev.kind is .Move && !on { ui.Reply.Send(hover(i)) } else { ui.Reply.Pass } }
             row_content(mut v, lang, list.kind, list.rows[i].clone(), on, dark)
         }
-        // hovering a row chooses it, as the original does
-        v.on_input { move ev => if ev.kind is .Move && !on { ui.Reply.Send(hover(i)) } else { ui.Reply.Pass } }
     }
 }
 

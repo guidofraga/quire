@@ -221,3 +221,32 @@ test "a save never writes over a file someone else changed without a yes" {
         assert std.sys.Fs.read_text(file)?.contains("8 'm")
     }
 }
+
+test "a page break starts a sheet, and a heading goes with what follows it" {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"meta\":{\"title\":\"T\"},\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"L := 1\"},{\"id\":\"p\",\"kind\":\"pagebreak\",\"at\":[0,30]},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,60],\"expr\":\"L\"},{\"id\":\"h\",\"kind\":\"text\",\"at\":[0,940],\"text\":\"# Next\"},{\"id\":\"c\",\"kind\":\"plot2d\",\"at\":[0,980],\"size\":[320,900]}]}") ?? empty_document()
+    s.show_document(move d, "")
+    let sheet: Vec<u64> = []
+    for it in s.items { sheet.push((it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
+    let said = ""
+    for n in sheet { said.push("$n ") }
+    assert said == "1 1 2 3 3 "
+    assert s.pages == 3
+}
+
+test "the canvas has no sheets, so a page break moves nothing; a caption counts on the pages" {
+    let regions = "{\"id\":\"p\",\"kind\":\"pagebreak\",\"at\":[0,0]},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,60],\"expr\":\"L := 1\"}"
+    let canvas = State.new()
+    canvas.show_document(doc_of(regions), "")
+    assert canvas.items[1].page_y - canvas.items[0].page_y < 100.0
+    let pages = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"meta\":{\"title\":\"T\"},\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"f\",\"kind\":\"plot2d\",\"at\":[0,730],\"size\":[320,230],\"caption\":{\"text\":\"c\"}}]}") ?? empty_document()
+    pages.show_document(move d, "")
+    assert pages.items[0].page_y > pages.geom.h
+}
+
+test "only web and mail addresses are handed to the desktop" {
+    assert opens_outside("https://example.org/a") && opens_outside("mailto:a@example.org")
+    assert !opens_outside("file:///etc/passwd") && !opens_outside("javascript:alert(1)")
+    assert !opens_outside("#a")
+}

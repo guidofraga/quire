@@ -22,7 +22,6 @@ pub struct PanelState {
     hits: Vec<str> = []
     anchor: f32 = 0.0
     note_menu: str = ""
-    page_open: bool = false
     lang: quire.i18n.Lang = quire.i18n.Lang.En
     whole_word: bool = false
     /// The outline's tab: 0 headings, 1 figures, 2 checks.
@@ -38,6 +37,8 @@ pub struct PanelState {
     Focus(str)
     Draft { field: str, text: str }
     Commit(str)
+    /// Enter in a line of the options box: keep it and go to the next line.
+    OptionNext { field: str, next: ui.Id }
     Put { field: str, value: str }
     Choose(str)
     TogglePosition
@@ -343,6 +344,14 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
             find_typed(mut s, field, text)
             if field == "side|query" { search_notes(mut s) }
         }
+        .OptionNext { field, next } => {
+            if s.panel.draft_field == field {
+                let text: str = s.panel.draft.clone()
+                s.panel.draft_field = ""
+                put_field(mut s, field, text)
+            }
+            cmds.focus(next)
+        }
         .Commit(field) => {
             if s.panel.focus == field { s.panel.focus = "" }
             if s.panel.draft_field == field {
@@ -374,10 +383,8 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         .AddSeries(id) => add_series(mut s, id)
         .RemoveSeries { id, at } => remove_series(mut s, id, at)
         .Dialog(what) => if what == "document" { show_dialog(mut s, "docprops") }
-            else if what == "page" {
-                s.commit()
-                s.panel.page_open = true
-            } else { s.panel.open = if s.panel.open == "nb|new|s" { "" } else { "nb|new|s" } }
+            else if what == "page" { show_dialog(mut s, "page") }
+            else { s.panel.open = if s.panel.open == "nb|new|s" { "" } else { "nb|new|s" } }
         .FindOpen(replace) => {
             s.commit()
             s.panel.find_open = true
@@ -390,7 +397,6 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         .NoteMove { rel, to } => move_note(mut s, rel, to)
         .NoteTrash(rel) => trash_note(mut s, rel)
         .ClosePage => {
-            s.panel.page_open = false
             s.panel.open = ""
             s.panel.focus = ""
         }
@@ -612,10 +618,20 @@ fn choice_fields(s: State, mut v: ui.View<Msg>, id: str) {
     tick(s, mut v, "off", tr(s, "inspector.exclude"), id, "disabled", "b", false)
 }
 
-/// The list of a choice, one field per option and an empty one to add another.
+/// `textarea.choice-options-field`: one box with an option on each line, three to eight lines high.
 fn input_lines(s: State, mut v: ui.View<Msg>, key: str, label: str, id: str, lines: Vec<str>) {
-    labelled(mut v, key, label, s.dark) { mut v =>
-        for i in 0..lines.len() + 1 {
+    let k = control_ink(s.dark)
+    labelled(mut v, key, label, s.dark) { mut v => options_area(s, mut v, label, id, lines.clone()) }
+}
+
+fn options_area(s: State, mut v: ui.View<Msg>, label: str, id: str, lines: Vec<str>) {
+    let k = control_ink(s.dark)
+    let want = lines.len() + 1
+    let rows: u64 = if want < 3 { 3 } else { want }
+    let high = rows.to_u32().to_f32() * 18.0 + 6.0
+    let frame = v.style(ui.Style { bg: .Some(k.field), border: .Some(k.field_border), border_w: 1.0, radius: 5.0 })
+    v.col("area", ui.Box { h: .Fixed(high), style: frame, pad: ui.Insets.xy(1.0, 3.0) }) { mut v =>
+        for i in 0..rows {
             let value: str = if i < lines.len() { lines[i].clone() } else { "" }
             option_line(s, mut v, i, label, "$id|options.$i|s", value)
         }
@@ -623,11 +639,24 @@ fn input_lines(s: State, mut v: ui.View<Msg>, key: str, label: str, id: str, lin
 }
 
 fn option_line(s: State, mut v: ui.View<Msg>, i: u64, label: str, field: str, stored: str) {
+    let k = control_ink(s.dark)
     let value: str = if s.panel.draft_field == field { s.panel.draft.clone() } else { stored.clone() }
-    v.row_ix(i, ui.Box { h: .Hug }) { mut v =>
-        text_input(mut v, "in", label, value, "", true, s.dark,
-            { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) },
-            .Panel(.Focus(field.clone())), .Panel(.Commit(field.clone())))
+    let next = v.scope_id().child("o${i + 1}").child("in")
+    v.col("o$i", ui.Box { h: .Fixed(18.0) }) { mut v =>
+        let style = v.style(ui.Style {
+            color: .Some(k.field_ink), bg: .Some(ui.Color.clear()), border: .Some(ui.Color.clear()), border_w: 0.0
+            pad: ui.Insets.xy(7.0, 0.0), font: ui.Font.sized(12.0, ui.FACE_MONO), caret_ink: .Some(k.field_ink)
+        })
+        // the toolkit shows a field's label as its placeholder, and an empty line has none
+        v.field("in", "", value, ui.FieldSpec { style, h: .Fixed(18.0) }) { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) }
+        v.on_input { move e =>
+            match e.kind {
+                .Focus => ui.Reply.Send(Msg.Panel(.Focus(field.clone())))
+                .Blur => ui.Reply.Send(Msg.Panel(.Commit(field.clone())))
+                .Key { key, repeat: _ } => if key is .Enter { ui.Reply.Send(Msg.Panel(.OptionNext { field: field.clone(), next })) } else { ui.Reply.Pass }
+                _ => ui.Reply.Pass
+            }
+        }
     }
 }
 
@@ -739,7 +768,7 @@ fn colours(mut v: ui.View<Msg>, id: str, i: u64) {
         v.row_ix(line, ui.Box { h: .Fixed(22.0), gap: 4.0 }) { mut v =>
             for n in 0..4u64 {
                 let at = line * 4 + n
-                let style = v.style(ui.Style { bg: .Some(rgb(inks[at])), hover_bg: .Some(rgb(inks[at])), radius: 4.0, pad: ui.Insets.zero() })
+                let style = v.style(ui.Style { bg: .Some(rgb(inks[at])), hover_bg: .Some(rgb(inks[at])), radius: 4.0, pad: ui.Insets.zero(), overlay: true })
                 v.stack_ix(n, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0) }) { mut v =>
                     v.button_box("b", "", .Fill, .Fill, style, .Panel(.Put { field: "$id|series.$i.style.color|s", value: codes[at].clone() }))
                 }

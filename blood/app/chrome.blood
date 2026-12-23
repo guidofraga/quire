@@ -119,6 +119,8 @@ fn shortcuts(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Enter, none, .PathDone)
         return
     }
+    // the result picker is modal: its keys are its own
+    if s.math.picker.is_some() { return }
     v.key(ui.KeyIn.Char { ch: 's' }, cmd, .Save)
     v.key(ui.KeyIn.Char { ch: 's' }, cmd_shift, .SaveAs)
     v.key(ui.KeyIn.Char { ch: 'S' }, cmd_shift, .SaveAs)
@@ -194,7 +196,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
             format_bar_view(s, mut v, p)
             menu_view(s, mut v, p)
-            page_setup_view(s, mut v)
             if s.palette { palette_view(s, mut v) }
         }
         dialog_view(s, mut v)

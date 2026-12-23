@@ -164,30 +164,38 @@ pub fn select_box_at(mut v: ui.View<Msg>, key: str, options: Vec<str>, selected:
             }
         }
         if open {
-            v.stack("pop", ui.Box { h: .Fixed(0.0), pad: ui.Insets { left: 0.0, top: if bottom > 0.0 && bottom + 12.0 + options.len().to_u32().to_f32() * 25.0 > v.height() { -(32.0 + options.len().to_u32().to_f32() * 25.0) } else { 0.0 }, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
-                let list = v.style(ui.Style {
-                    bg: .Some(k.chrome), border: .Some(k.border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(4.0)
-                    shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: if dark { 0.45 } else { 0.18 }, overlay: true
-                })
-                let high = 8.0 + options.len().to_u32().to_f32() * 25.0
-                v.col("list", ui.Box { h: .Fixed(high), style: list, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                    for i in 0..options.len() {
-                        let row = v.style(ui.Style {
-                            color: .Some(k.ink), bg: .Some(ui.Color.clear()), hover_bg: .Some(accent()), hover_color: .Some(rgb(0xffffff))
-                            radius: 5.0, pad: ui.Insets { left: 24.0, top: 0.0, right: 8.0, bottom: 0.0 }, font: ui.Font.sized(12.5, 0)
-                            text_align: .Some(.Left), overlay: true
-                        })
-                        v.stack_ix(i, ui.Box { h: .Fixed(25.0) }) { mut v =>
-                            v.button_box("o", options[i].clone(), .Fill, .Fill, row, pick(i))
-                            if i == selected {
-                                v.canvas("tick", ui.Size { w: 20.0, h: 25.0 }) { mut c, _ =>
-                                    c.set_overlay(true)
-                                    let line = ui.canvas.StrokeStyle { width: 1.5, ink: k.ink }
-                                    c.line(ui.canvas.Pt.new(9.0, 13.0), ui.canvas.Pt.new(11.5, 15.5), line)
-                                    c.line(ui.canvas.Pt.new(11.5, 15.5), ui.canvas.Pt.new(15.5, 9.5), line)
-                                }
-                            }
-                        }
+            let high = 8.0 + options.len().to_u32().to_f32() * 25.0
+            let up = bottom > 0.0 && bottom + 4.0 + high > v.height()
+            // no room below: a box of no height whose content ends where it stands, above the button
+            v.col("pop", ui.Box { h: .Fixed(0.0), justify: if up { ui.Justify.End } else { ui.Justify.Start } }) { mut v =>
+                select_list(mut v, options.clone(), selected, high, dark) { i => pick(i) }
+                if up { v.spacer("over", .Fill, .Fixed(28.0)) }
+            }
+        }
+    }
+}
+
+fn select_list(mut v: ui.View<Msg>, options: Vec<str>, selected: u64, high: f32, dark: bool, pick: |u64| -> Msg) {
+    let k = control_ink(dark)
+    let list = v.style(ui.Style {
+        bg: .Some(k.chrome), border: .Some(k.border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(4.0)
+        shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: if dark { 0.45 } else { 0.18 }, overlay: true
+    })
+    v.col("list", ui.Box { h: .Fixed(high), style: list, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        for i in 0..options.len() {
+            let row = v.style(ui.Style {
+                color: .Some(k.ink), bg: .Some(ui.Color.clear()), hover_bg: .Some(accent()), hover_color: .Some(rgb(0xffffff))
+                radius: 5.0, pad: ui.Insets { left: 24.0, top: 0.0, right: 8.0, bottom: 0.0 }, font: ui.Font.sized(12.5, 0)
+                text_align: .Some(.Left), overlay: true
+            })
+            v.stack_ix(i, ui.Box { h: .Fixed(25.0) }) { mut v =>
+                v.button_box("o", options[i].clone(), .Fill, .Fill, row, pick(i))
+                if i == selected {
+                    v.canvas("tick", ui.Size { w: 20.0, h: 25.0 }) { mut c, _ =>
+                        c.set_overlay(true)
+                        let line = ui.canvas.StrokeStyle { width: 1.5, ink: k.ink }
+                        c.line(ui.canvas.Pt.new(9.0, 13.0), ui.canvas.Pt.new(11.5, 15.5), line)
+                        c.line(ui.canvas.Pt.new(11.5, 15.5), ui.canvas.Pt.new(15.5, 9.5), line)
                     }
                 }
             }

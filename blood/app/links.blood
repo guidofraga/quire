@@ -1,61 +1,28 @@
-/// Following a link: a region is scrolled to by the runner, an address is handed to the
-/// desktop's opener.
 namespace quire.app
 
-extern service quire.app.Shell {
-    fn system(command: std.ffi.CStr) -> i32 = "system";
+// External links open with the desktop (portal OpenURI, `ui.open_uri_start`): no shell, and only
+// the address kinds a document may name.
+
+/// Whether `href` is an address the desktop may be asked to open.
+pub fn opens_outside(href: str) -> bool {
+    href.starts_with("https://") || href.starts_with("http://") || href.starts_with("mailto:")
 }
 
-fn url_byte(b: u8) -> bool {
-    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-        || b == '-' || b == '.' || b == '_' || b == '~' || b == ':' || b == '/' || b == '?' || b == '#'
-        || b == '[' || b == ']' || b == '@' || b == '!' || b == '&' || b == '(' || b == ')' || b == '*'
-        || b == '+' || b == ',' || b == ';' || b == '=' || b == '%'
-}
-
-fn hex_of(n: u8) -> u8 { if n < 10 { '0' + n } else { 'A' + (n - 10) } }
-
-/// `url` with everything a shell or a browser could take another way percent-encoded: no quote,
-/// space, dollar or backslash survives.
-pub fn shell_safe_url(url: str) -> str {
-    let out: Vec<u8> = []
-    for i in 0..url.len() {
-        let b = url.byte(i)
-        if url_byte(b) { out.push(b) }
-        else {
-            out.push('%')
-            out.push(hex_of(b >> 4))
-            out.push(hex_of(b & 0xf))
-        }
+/// Run by the window's loop: asks for the wanted link and frees the request once answered.
+/// With `opened`, a test's file, the address is written there and the desktop is not asked.
+pub fn link_pump(mut s: State, opened: str) needs { ui.FilePortal, std.sys.Fs } {
+    if s.link_id != 0 {
+        if ui.file_dialog_poll(s.link_id) is .Pending { return }
+        s.link_id = 0
     }
-    std.text.from_utf8_lossy(out)
-}
-
-/// `path` as one word of a shell command.
-fn shell_word(path: str) -> str {
-    let inner: str = path.replace("'", "'\\''")
-    "'$inner'"
-}
-
-/// The command that opens `url`: `.None` unless it is a web or mail address. `QUIRE_OPENER`
-/// names a program to run instead of `xdg-open`, so tests see the address and open nothing.
-pub fn open_command(url: str, opener: str) -> Option<str> {
-    let low: str = url.lower()
-    if !(low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:")) { return .None }
-    let program: str = if opener == "" { "xdg-open" } else { opener.clone() }
-    .Some("${shell_word(program)} '${shell_safe_url(url)}' >/dev/null 2>&1 &")
-}
-
-/// Hands `url` to the desktop; false when it is not an address that may be opened. Called from
-/// the program's root, which wires `Shell`.
-pub fn open_address(url: str) -> bool needs { std.sys.Env, quire.app.Shell } {
-    let opener: str = std.sys.Env.var("QUIRE_OPENER") ?? ""
-    let .Some(command) = open_command(url, opener) else { return false }
-    provide { std.mem.Arena } {
-        let text = try std.ffi.CStr.from_str(command)
-        match text {
-            .Ok(line) => quire.app.Shell.system(line) == 0,
-            _ => false,
-        }
+    if s.open_link == "" { return }
+    if opened != "" {
+        let written = try std.sys.Fs.write(opened, std.bytes.of_str(s.open_link))
+        if written is .Err(_) { s.message = "Cannot open ${s.open_link}" }
+        s.open_link = ""
+        return
     }
+    s.link_id = ui.open_uri_start(s.open_link)
+    if s.link_id == 0 { s.message = "Cannot open ${s.open_link}" }
+    s.open_link = ""
 }

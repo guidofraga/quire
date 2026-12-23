@@ -2641,6 +2641,21 @@ pub fn Runner.send<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg
     true
 }
 
+/// The texts window `id` last presented, with their boxes (`Scene.texts`).
+pub fn Runner.texts<WinId: std.Eq, Msg>(mut r: ui.app.Runner<WinId, Msg>, id: WinId) -> Vec<(str, ui.Rect)> {
+    let out: Vec<(str, ui.Rect)> = []
+    let ix = match r.find_slot(id) {
+        .Some(v) => v
+        .None => return out
+    }
+    let leased = r.take_slot(ix)
+    if move leased is .Some(lw) {
+        defer r.restore_slot(ix, move lw)
+        out = lw.session.scene.texts()
+    }
+    out
+}
+
 /// Advances one full desktop turn (shell -> reconcile windows -> pre-shell messages -> step &
 /// present -> wake/timer/fd dispatch -> poll -> route -> post-route shell). Returns `false` when
 /// the app should exit. Accepts inline closures or bare named functions for all callbacks.

@@ -6,6 +6,8 @@ namespace quire.app
 /// What the commands keep between messages.
 pub struct Act {
     /// The copied regions, as their JSON.
+    /// Your templates, by name; read when the templates window opens.
+    templates: Vec<str> = []
     clip: Vec<str> = []
     /// Where each copied region was, to keep a group's shape.
     clip_at: Vec<(f64, f64)> = []
@@ -92,6 +94,10 @@ priv fn act_copy(mut s: State) -> bool {
 /// Pastes what came from the system clipboard: the copied regions when it is still their text,
 /// else its lines as a text region (or into the line being typed).
 pub fn paste_text(mut s: State, text: str) {
+    if s.editing is .Some(ed) && ed.kind is .Line {
+        math_paste(mut s, text.replace("\n", " "))
+        return
+    }
     if s.editing is .Some(ed) && ed.line < ed.lines.len() {
         let line = ed.line
         let grown = "${ed.lines[line]}${text.replace("\n", " ")}"
@@ -426,6 +432,7 @@ priv fn act_insert_ref(mut s: State, result: bool) {
 /// Opens the question box for `cmd` with `answer` filled in.
 priv fn act_ask(mut s: State, cmd: str, answer: str) {
     s.commit()
+    if (cmd.starts_with("export_") || cmd == "insert_image" || cmd == "import_csv") && portal_request(mut s, cmd) { return }
     s.act.ask = cmd.clone()
     s.act.answer = answer.clone()
 }
@@ -513,6 +520,7 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     if (cmd == "export_pdf" || cmd == "export_docx" || cmd == "export_csv") && !act_may_write(mut s, cmd, text) { return }
     match cmd {
         "export_csv" => act_export_csv(mut s, text)
+        "save_template" => s.save_template(text)
         "export_pdf" => act_export_pdf(mut s, text)
         "export_docx" => act_export_docx(mut s, text)
         "rename" => {
@@ -525,10 +533,8 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
         "edit_header" => act_band(mut s, "header", text)
         "edit_footer" => act_band(mut s, "footer", text)
         "import_csv" => {
-            let csv = std.sys.Fs.read_text(text) catch {
-                std.sys.IoError { .. } => ""
-                std.Malformed { .. } => ""
-            }
+            let read: Option<str> = try std.sys.Fs.read_text(text)
+            let csv = read ?? ""
             if csv == "" {
                 s.message = act_say(s, "Cannot read $text", "Não foi possível ler $text", "No se puede leer $text")
                 return
@@ -571,11 +577,9 @@ priv fn act_language_file() -> Option<str> needs { std.sys.Env } {
 /// The saved choice, else the locale's (`LC_ALL`, `LC_MESSAGES`, `LANG`).
 pub fn load_language() -> quire.i18n.Lang needs { std.sys.Env, std.sys.Fs } {
     if act_language_file() is .Some(file) {
-        let saved = std.sys.Fs.read_text(file) catch {
-            std.sys.IoError { .. } => ""
-            std.Malformed { .. } => ""
-        }
-        if saved.trim() != "" { return quire.i18n.Lang.from_locale(saved.trim()) }
+        // no saved choice, or one that cannot be read, leaves it to the locale
+        let read: Option<str> = try std.sys.Fs.read_text(file)
+        if read is .Some(saved) && saved.trim() != "" { return quire.i18n.Lang.from_locale(saved.trim()) }
     }
     for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if std.sys.Env.var(name) is .Some(v) && v != "" { return quire.i18n.Lang.from_locale(v) }
@@ -583,16 +587,14 @@ pub fn load_language() -> quire.i18n.Lang needs { std.sys.Env, std.sys.Fs } {
     .En
 }
 
-pub fn save_language(lang: quire.i18n.Lang) needs { std.sys.Env, std.sys.Fs } {
-    let .Some(file) = act_language_file() else { return }
-    try {
-        std.sys.Fs.make_dir_all(std.path.parent(file)?)?
-        std.sys.Fs.write_atomic(file, std.bytes.of_str(quire.i18n.Lang.tag(lang)))?
-    } catch {
-        // a read-only home only loses the choice
-        std.sys.IoError { .. } => {}
-        std.NotFound { .. } => {}
-    }
+/// False when the choice could not be kept (a read-only home).
+pub fn save_language(lang: quire.i18n.Lang) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(file) = act_language_file() else { return false }
+    let dir = std.path.parent(file) ?? "."
+    let made: Option<()> = try std.sys.Fs.make_dir_all(dir)
+    if made is .None { return false }
+    let written: Option<()> = try std.sys.Fs.write_atomic(file, std.bytes.of_str(quire.i18n.Lang.tag(lang)))
+    written.is_some()
 }
 
 // Dispatch
@@ -616,6 +618,11 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
     }
     if cmd.starts_with("ask-type:") { s.act.answer = cmd[9..].clone(); return }
     if cmd.starts_with("paste-text:") { paste_text(mut s, cmd[11..]); return }
+    if cmd.starts_with("template:") {
+        s.open_template(cmd[9..])
+        cmds.send(.Dlg(.Close))
+        return
+    }
     match cmd {
         "ask-ok" => act_answer(mut s)
         "ask-cancel" => { s.act.ask = "" }
@@ -632,7 +639,10 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "select_all" => s.select_all()
         // documents
         "new" => cmds.send(.New(0))
-        "new_from_template" => show_dialog(mut s, "templates")
+        "new_from_template" => {
+            s.list_templates()
+            show_dialog(mut s, "templates")
+        }
         "open" => cmds.send(.Dlg(.Show("open")))
         "save" => { if s.path == "" { cmds.send(.Dlg(.Show("save"))) } else { cmds.send(.Save) } }
         "save_as" => cmds.send(.Dlg(.Show("save")))
@@ -644,20 +654,17 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
                 "O aplicativo de desktop não cria link para a versão web. Exporte o documento e envie o arquivo.",
                 "La aplicación de escritorio no crea enlaces a la versión web. Exporte el documento y envíe el archivo.")
         }
-        "save_template" => {
-            s.message = act_say(s, "The templates here are the built-in ones. Save the document and open it to start from it.",
-                "Os modelos aqui são os que vêm no programa. Salve o documento e abra-o para partir dele.",
-                "Las plantillas aquí son las incluidas. Guarde el documento y ábralo para partir de él.")
-        }
-        "toggle_page_guides" => {
-            s.message = act_say(s, "Page guides always show in the page view; choose Canvas to work without them.",
-                "As guias de página sempre aparecem na visão de páginas; escolha a tela livre para trabalhar sem elas.",
-                "Las guías de página siempre se ven en la vista de páginas; elija el lienzo para trabajar sin ellas.")
-        }
+        "save_template" => act_ask(mut s, cmd, s.title().clone())
+        "toggle_page_guides" => s.no_guides = !s.no_guides
         "copy_latex" => {
-            s.message = act_say(s, "The desktop app has no LaTeX writer. Copy the line as text instead.",
-                "O aplicativo de desktop não gera LaTeX. Copie a linha como texto.",
-                "La aplicación de escritorio no genera LaTeX. Copie la línea como texto.")
+            s.commit()
+            if s.item_index(s.selected) is .Some(i) && s.items[i].input is .Some(input) {
+                let result: Option<quire.ast.Expr> = if s.items[i].error == "" { s.items[i].result.clone() } else { .None }
+                s.act.clip = []
+                s.act.clip_text = latex(input, result, s.items[i].units)
+                s.act.clip_out = true
+                s.message = act_say(s, "Copied LaTeX", "LaTeX copiado", "LaTeX copiado")
+            } else { let _ = act_select_first(mut s) }
         }
         "toggle_caption" => {
             if act_region(s) is .Some(r) {
@@ -665,8 +672,8 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
                 act_store(mut s, r, if on { without_member(r.json, "caption") } else { with_member(r.json, "caption", json_of("{\"text\":\"Caption\"}")) })
             } else { let _ = act_select_first(mut s) }
         }
-        "new_notebook" => cmds.send(.Panel(.Dialog("notebook")))
-        "open_notebook" => cmds.send(.Dlg(.Show("open")))
+        "new_notebook" => { if !portal_request(mut s, "new_notebook") { cmds.send(.Panel(.Dialog("notebook"))) } }
+        "open_notebook" => { if !portal_request(mut s, "open_notebook") { cmds.send(.Dlg(.Show("open"))) } }
         "new_document" => cmds.send(.New(0))
         "find_next" => cmds.send(.Panel(.FindStep(true)))
         "find_prev" => cmds.send(.Panel(.FindStep(false)))
@@ -676,7 +683,8 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         }
         // dialogs and panels
         "settings" | "help" => show_dialog(mut s, cmd)
-        "document_settings" | "page_setup" => show_dialog(mut s, "docprops")
+        "document_settings" => show_dialog(mut s, "docprops")
+        "page_setup" => show_dialog(mut s, "page")
         "welcome" => cmds.send(.Welcome)
         "command_palette" => cmds.send(.Palette)
         "region_properties" | "edit_plot" => { s.inspector = true }
@@ -837,6 +845,7 @@ pub fn ask_field_id() -> ui.Id { ui.key("app").child("ask").child("at").child("c
 pub fn ask_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     if s.act.ask == "" { return }
     let title = match s.act.ask {
+        "save_template" => act_say(s, "Template name", "Nome do modelo", "Nombre de la plantilla")
         "export_pdf" => act_say(s, "Export to PDF as", "Exportar para PDF como", "Exportar a PDF como")
         "export_docx" => act_say(s, "Export to Word as", "Exportar para Word como", "Exportar a Word como")
         "export_csv" => act_say(s, "Export to CSV as", "Exportar para CSV como", "Exportar a CSV como")

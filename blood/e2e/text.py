@@ -3,7 +3,7 @@
 
     python3 -I blood/e2e/text.py --app PATH [--out DIR] [SCENARIO...]
 
-No browser is ever opened: QUIRE_OPENER names a script that only records the address.
+No browser is ever opened: with QUIRE_OPENED the app writes the address to that file instead.
 """
 import json
 import os
@@ -23,13 +23,10 @@ def text(i, source, y=0):
 
 
 def opener(s):
-    """Replaces the desktop's opener with one that writes down what it was given."""
-    seen, script = s.path("opened.txt"), s.path("opener.sh")
-    with open(script, "w") as f:
-        f.write('#!/bin/sh\nprintf "%s\\n" "$1" >> "' + seen + '"\n')
-    os.chmod(script, 0o700)
+    """Has the app write down each address it would hand to the desktop."""
+    seen = s.path("opened.txt")
     env = s.env
-    s.env = lambda: dict(env(), QUIRE_OPENER=script)
+    s.env = lambda: dict(env(), QUIRE_OPENED=seen)
     return seen
 
 
@@ -53,12 +50,14 @@ def text_web_link(s):
     s.click(LEFT + 60, TOP)
     s.settle(1.0)
     s.shot("web")
-    check(os.path.exists(seen), "the opener was not called")
+    check(os.path.exists(seen), "no address was handed over")
+    with open(seen) as f:
+        got = f.read()
+    check(got == "https://example.com/x", "opened %r" % got)
+    os.remove(seen)
     s.click(LEFT + 60, TOP + 120)
     s.settle(1.0)
-    with open(seen) as f:
-        got = f.read().split()
-    check(set(got) == {"https://example.com/x"}, "opened %r" % got)
+    check(not os.path.exists(seen), "a file link was handed over")
 
 
 @scenario

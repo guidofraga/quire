@@ -1,0 +1,41 @@
+/// The canvas view's page breaks (`.page-guides`): where each printed page would start.
+namespace quire.app
+
+/// Document y of the start of page 1, 2, ..; an item that would cross a break takes it along.
+pub fn State.page_breaks(s: State) -> Vec<f64> {
+    let g = page_geom(s.doc)
+    let room = std.f64.max(g.h - g.top - g.bottom, 100.0)
+    let out: Vec<f64> = [0.0]
+    let shift = 0.0
+    let bottom = 0.0
+    for it in s.items {
+        let y = it.y + shift
+        let page = (std.f64.max(y, 0.0) / room).to_u64()
+        let inside = y - page.to_f64() * room
+        let moved = inside + it.h > room && it.h <= room
+        let want = if moved { page + 1 } else { page }
+        while out.len() <= want {
+            let at = out.len().to_f64() * room - shift
+            out.push(if moved && out.len() == want { it.y } else { at })
+        }
+        if moved { shift += room - inside }
+        bottom = std.f64.max(bottom, it.y + it.h)
+    }
+    while out.len().to_f64() * room - shift < bottom { out.push(out.len().to_f64() * room - shift) }
+    out
+}
+
+pub fn page_guides_view(s: State, mut v: ui.View<Msg>) {
+    if !s.canvas || s.no_guides { return }
+    let paper_g = page_geom(s.doc)
+    let line = v.style(ui.Style { bg: .Some(rgb(0xc9d6ee)) })
+    let breaks = s.page_breaks()
+    for i in 0..breaks.len() {
+        let at = inset(px(s, std.f64.max(s.geom.left - paper_g.left, 0.0)), px(s, s.geom.top + breaks[i]))
+        v.col_ix(2000000 + i, ui.Box { w: .Hug, pad: at }) { mut v =>
+            v.rect("line", ui.Box { w: .Fixed(px(s, paper_g.w)), h: .Fixed(1.0), style: line })
+            let word: str = act_say(s, "Page", "Página", "Página")
+            chrome_line(mut v, "n", "$word ${i + 1}", 10.0, ui.FACE_SEMIBOLD, rgb(0x8a94a8), 13.0)
+        }
+    }
+}

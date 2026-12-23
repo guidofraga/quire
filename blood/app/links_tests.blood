@@ -1,24 +1,12 @@
 /// Links open only as web or mail addresses, and Enter continues lists.
 namespace quire.app
 
-test "only web and mail addresses open" {
-    assert(open_command("https://example.com/a?b=1", "").is_some())
-    assert(open_command("HTTP://example.com", "").is_some())
-    assert(open_command("mailto:a@example.com", "").is_some())
-    assert(open_command("file:///etc/passwd", "").is_none())
-    assert(open_command("javascript:alert(1)", "").is_none())
-    assert(open_command("#ttlttl", "").is_none())
-}
-
-test "nothing in an address reaches the shell" {
-    let safe = shell_safe_url("https://a.test/'; rm -rf $$HOME `x` \\")
-    assert(!safe.contains("'"))
-    assert(!safe.contains(" "))
-    assert(!safe.contains("$"))
-    assert(!safe.contains("`"))
-    assert(!safe.contains("\\"))
-    let command = open_command("https://example.com", "/tmp/my opener") ?? ""
-    assert(command == "'/tmp/my opener' 'https://example.com' >/dev/null 2>&1 &")
+test "only web and mail addresses open outside" {
+    assert(opens_outside("https://example.com/a?b=1"))
+    assert(opens_outside("mailto:a@example.com"))
+    assert(!opens_outside("file:///etc/passwd"))
+    assert(!opens_outside("javascript:alert(1)"))
+    assert(!opens_outside("#ttlttl"))
 }
 
 test "a list item continues its list" {

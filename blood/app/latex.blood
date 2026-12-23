@@ -1,0 +1,161 @@
+/// AST to LaTeX, for Copy as LaTeX (latex.ts).
+namespace quire.app
+
+fn tex_letters() -> Vec<(str, str)> { [("α", "alpha"), ("β", "beta"), ("γ", "gamma"), ("δ", "delta"), ("ϵ", "epsilon"), ("ε", "varepsilon"), ("ζ", "zeta"), ("η", "eta"), ("θ", "theta"), ("ϑ", "vartheta"), ("ι", "iota"), ("κ", "kappa"), ("λ", "lambda"), ("μ", "mu"), ("ν", "nu"), ("ξ", "xi"), ("ο", "omicron"), ("π", "pi"), ("ϖ", "varpi"), ("ρ", "rho"), ("ϱ", "varrho"), ("σ", "sigma"), ("ς", "varsigma"), ("τ", "tau"), ("υ", "upsilon"), ("ϕ", "phi"), ("φ", "varphi"), ("χ", "chi"), ("ψ", "psi"), ("ω", "omega"), ("Γ", "Gamma"), ("Δ", "Delta"), ("Θ", "Theta"), ("Λ", "Lambda"), ("Ξ", "Xi"), ("Π", "Pi"), ("Σ", "Sigma"), ("Υ", "Upsilon"), ("Φ", "Phi"), ("Ψ", "Psi"), ("Ω", "Omega"), ] }
+
+fn tex_funcs() -> Vec<str> { ["sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "coth", "ln", "log", "lg", "exp", "det", "max", "min"] }
+
+fn tex_greek(s: str) -> str {
+    let out = s.clone()
+    for p in tex_letters() { out = out.replace(p.0, "\\${p.1} ") }
+    out.trim().clone()
+}
+
+fn tex_long(s: str) -> bool {
+    let n = 0u64
+    for _ in s.chars() { n += 1 }
+    n > 1
+}
+
+fn tex_word(s: str, upright: bool) -> str {
+    let g = tex_greek(s)
+    if g != s { return g }
+    if upright { return "\\mathrm{$s}" }
+    if tex_long(s) { "\\mathit{$s}" } else { s.clone() }
+}
+
+/// Where the first `.` is; the length when there is none.
+fn tex_dot(name: str) -> u64 {
+    let i = 0u64
+    while i < name.len() && name.byte(i) != '.' { i += 1 }
+    i
+}
+
+fn tex_ident(name: str, units: [str]) -> str {
+    for u in units {
+        if u == name { return "\\mathrm{${tex_greek(name)}}" }
+    }
+    if name == "∞" { return "\\infty" }
+    let dot = tex_dot(name)
+    if dot > 0 && dot + 1 < name.len() {
+        let sub = name[dot + 1..].clone()
+        let stem = name[..dot].clone()
+        return "${tex_word(stem, false)}_{${tex_word(sub, tex_long(sub))}}"
+    }
+    tex_word(name, false)
+}
+
+fn tex_unit_term(e: quire.ast.Expr, units: [str]) -> bool {
+    match e {
+        .Unit(_) => true
+        .Ident(c) => tex_has(units, c)
+        .Binary { op, b, .. } => op == quire.ast.BinaryOp.Pow && tex_unit_term(b, units)
+        _ => false
+    }
+}
+
+fn tex_has(units: [str], name: str) -> bool {
+    for u in units {
+        if u == name { return true }
+    }
+    false
+}
+
+/// Without the brackets a fraction bar, a root or an exponent already draws.
+fn tex_bare(e: quire.ast.Expr, units: [str]) -> str {
+    match e {
+        .Paren(x) => tex(x, units)
+        _ => tex(e, units)
+    }
+}
+
+fn tex_list(args: [quire.ast.Expr], units: [str], sep: str) -> str {
+    let parts: Vec<str> = []
+    for a in args { parts.push(tex(a, units)) }
+    std.text.join(parts, sep)
+}
+
+fn tex_call(name: str, args: [quire.ast.Expr], units: [str]) -> str {
+    let a: Vec<str> = []
+    for x in args { a.push(tex_bare(x, units)) }
+    let n = args.len()
+    let d = "\\mathrm{d}"
+    if name == "sqrt" && n == 1 { return "\\sqrt{${a[0]}}" }
+    if name == "root" && n == 2 { return "\\sqrt[${a[1]}]{${a[0]}}" }
+    if name == "abs" && n == 1 { return "\\left|${a[0]}\\right|" }
+    if name == "sum" && n == 4 { return "\\sum_{${a[1]}=${a[2]}}^{${a[3]}} ${a[0]}" }
+    if (name == "prod" || name == "product") && n == 4 { return "\\prod_{${a[1]}=${a[2]}}^{${a[3]}} ${a[0]}" }
+    if name == "int" && n == 4 { return "\\int_{${a[2]}}^{${a[3]}} ${a[0]}\\,$d${a[1]}" }
+    if name == "int" && n == 2 { return "\\int ${a[0]}\\,$d${a[1]}" }
+    if name == "diff" && n == 2 { return "\\frac{$d}{$d${a[1]}} ${a[0]}" }
+    if name == "diff" && n == 3 { return "\\frac{$d^{${a[2]}}}{$d${a[1]}^{${a[2]}}} ${a[0]}" }
+    if (name == "lim" || name == "limit") && n == 3 { return "\\lim_{${a[1]}\\to ${a[2]}} ${a[0]}" }
+    if (name == "series" || name == "taylor") && n == 4 { return "\\operatorname{$name}\\left(${a[0]};\\; ${a[1]} = ${a[2]},\\; ${a[3]}\\right)" }
+    if (name == "subs" || name == "substitute") && n == 3 { return "\\left.${a[0]}\\right|_{${a[1]} = ${a[2]}}" }
+    // the sample/population spellings read as stdev_s, var_p
+    for base in ["stdev", "var"] {
+        for kind in ["s", "p"] {
+            if name == "$base.$kind" { return "\\operatorname{$base}_{\\mathrm{$kind}}\\left(${tex_list(args, units, ", ")}\\right)" }
+        }
+    }
+    let head: str = if tex_has(tex_funcs(), name) { "\\$name" }
+        else if tex_long(name) && tex_dot(name) == name.len() { "\\operatorname{$name}" }
+        else { tex_ident(name, units) }
+    "$head\\left(${tex_list(args, units, ", ")}\\right)"
+}
+
+fn tex_cmp(op: quire.ast.CmpOp) -> str {
+    match op { .Eq => "=", .Ne => "\\neq", .Lt => "<", .Le => "\\le", .Gt => ">", .Ge => "\\ge" }
+}
+
+fn tex(e: quire.ast.Expr, units: [str]) -> str {
+    match e {
+        .Num(c) => c.clone()
+        .Ident(c) => tex_ident(c, units)
+        .Const(c) => tex_ident(c, units)
+        .Unit(c) => "\\mathrm{${tex_greek(c)}}"
+        .Str(c) => "\\text{“$c”}"
+        .Placeholder => "\\square"
+        .Paren(x) => "\\left(${tex(x, units)}\\right)"
+        .Unary { op, x } => {
+            let sign: str = match op { .Neg => "-", .Pos => "+", .PlusMinus => "\\pm ", .Not => "\\lnot " }
+            "$sign${tex(x, units)}"
+        }
+        .Factorial(x) => "${tex(x, units)}!"
+        .Binary { op, a, b } => match op {
+            .Juxt => "${tex(a, units)}\\,${tex(b, units)}"
+            .Mul => if tex_unit_term(b, units) { "${tex(a, units)}\\,${tex(b, units)}" } else { "${tex(a, units)} \\cdot ${tex(b, units)}" }
+            .Div => "\\frac{${tex_bare(a, units)}}{${tex_bare(b, units)}}"
+            .Pow => "{${tex(a, units)}}^{${tex_bare(b, units)}}"
+            .Add => "${tex(a, units)} + ${tex(b, units)}"
+            .Sub => "${tex(a, units)} - ${tex(b, units)}"
+            .PlusMinus => "${tex(a, units)} \\pm ${tex(b, units)}"
+            .Mod => "${tex(a, units)} \\bmod ${tex(b, units)}"
+            .And => "${tex(a, units)} \\land ${tex(b, units)}"
+            .Or => "${tex(a, units)} \\lor ${tex(b, units)}"
+        }
+        .Compare { first, rest } => {
+            let out = tex(first, units)
+            for link in rest { out = "$out ${tex_cmp(link.op)} ${tex(link.x, units)}" }
+            out
+        }
+        .Call { name, args } => tex_call(name, args, units)
+        .Index { base, at } => "${tex(base, units)}_{${tex_list(at, units, ",")}}"
+        .Matrix(rows) => {
+            let lines: Vec<str> = []
+            for r in rows { lines.push(tex_list(r, units, " & ")) }
+            "\\begin{bmatrix} ${std.text.join(lines, " \\\\ ")} \\end{bmatrix}"
+        }
+        .Range { from, to } => "${tex(from, units)} .. ${tex(to, units)}"
+        .Define { lhs, rhs, global } => {
+            let how: str = if global { "\\equiv" } else { ":=" }
+            "${tex(lhs, units)} $how ${tex(rhs, units)}"
+        }
+    }
+}
+
+/// `input = result` as LaTeX math (no surrounding `$`).
+pub fn latex(input: quire.ast.Expr, result: Option<quire.ast.Expr>, units: [str]) -> str {
+    let out = tex(input, units)
+    if result is .Some(r) { "$out = ${tex(r, units)}" } else { out }
+}

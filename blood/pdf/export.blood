@@ -77,6 +77,24 @@ pub fn export(document: quire.doc.Document, report: quire.service.Report, fonts:
 
 /// `export` with the pictures' bytes (by their `src`), the file's name and today's date.
 pub fn export_with(document: quire.doc.Document, report: quire.service.Report, move fonts: Vec<Font>, assets: Map<str, Vec<u8>>, file: str, date: str) -> Vec<u8> {
+    let layout = Layout {}
+    build(document, report, move fonts, assets, file, date, mut layout)
+}
+
+/// Where the pages of a document fall: how many, and for each region the pages it starts and ends on.
+pub struct Layout { pages: u64 = 0, regions: Vec<Placement> = [] }
+
+pub struct Placement { id: str, first: u64, last: u64 }
+
+pub fn layout_of(document: quire.doc.Document) -> Layout fails { FontError } {
+    let report = quire.service.report(document)
+    let assets: Map<str, Vec<u8>> = Map.new()
+    let layout = Layout {}
+    let _ = build(document, report, bundled_fonts()?, assets, "", "", mut layout)
+    layout
+}
+
+priv fn build(document: quire.doc.Document, report: quire.service.Report, move fonts: Vec<Font>, assets: Map<str, Vec<u8>>, file: str, date: str, mut layout: Layout) -> Vec<u8> {
     let json = document.json.clone()
     let page = member(json, "page")
     let meta = member(json, "meta")
@@ -252,6 +270,11 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
 
     align_notes(sheet, document, placed, report, views, mut list)
     let pages = paginate(mut list, g.content_h)
+    layout.pages = pages
+    for it in list {
+        if it.parts.is_empty() { continue }
+        layout.regions.push(Placement { id: it.id.clone(), first: it.parts[0].page + 1, last: it.parts[it.parts.len() - 1].page + 1 })
+    }
     // the pages of headings are known now: list them again (the height is the same)
     for h in mut headings {
         for it in list {

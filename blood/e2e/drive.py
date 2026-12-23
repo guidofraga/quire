@@ -64,7 +64,8 @@ class Session:
         env = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH", "LANG") if k in os.environ}
         env.update(DISPLAY=self.display, HOME=t + "/home", XDG_CONFIG_HOME=t + "/config",
                    XDG_DATA_HOME=t + "/data", XDG_CACHE_HOME=t + "/cache",
-                   XDG_STATE_HOME=t + "/state", XDG_RUNTIME_DIR=t + "/run")
+                   XDG_STATE_HOME=t + "/state", XDG_RUNTIME_DIR=t + "/run",
+                   UI_NO_PORTAL="1")  # never a system dialog (e2e/portal.py tests those)
         return env
 
     def start(self, *args):
@@ -294,8 +295,12 @@ def scenario(f):
 BLANK = (447, 276)
 MATH = (403, 20)
 OUTSIDE = (900, 700)
-CELL_A1 = (410, 182)
+CELL_A1 = (135, 125)
 SAVE_NAME = (330, 68)
+THEME_SELECT = (640, 279)
+THEME_DARK = (480, 358)
+EXPORT_WORD = (115, 207)
+EXPORT_PDF = (115, 232)
 PALETTE_FIELD = (600, 125)
 MENUS = {"file": (72, 20), "insert": (560, 20), "share": (1096, 20), "zoom": (1202, 20), "help": (1256, 20)}
 
@@ -588,6 +593,111 @@ def menus(s):
         s.must_live("Escape in " + name)
     check(read_doc(p) == before, "opening menus changed the file")
     check(not dead, "nothing opened for: " + ", ".join(dead))
+
+
+@scenario
+def context_menu(s):
+    """A right click on a region selects it and opens its menu; Escape closes it."""
+    p = s.write_doc("c.quire", THREE)
+    s.start(p)
+    x, y = s.region_at(1)
+    before = s.pixels()
+    s.click(x, y, button=3)
+    s.shot("open")
+    s.must_live("right click")
+    opened = s.pixels()
+    check(opened != before, "no menu")
+    s.key("Escape")
+    s.shot("closed")
+    check(s.pixels() != opened, "Escape did not close the menu")
+    check(exprs(saved_in(s, p)) == ["a:=2", "b:=a*3", "c:=b+1"], "the menu changed the document")
+
+
+@scenario
+def undo_typing(s):
+    """Undo after typing in a formula brings the formula back."""
+    p = s.write_doc("u.quire", THREE)
+    s.start(p)
+    x, y = s.region_at(1)
+    s.click(x, y)
+    s.key("Return")
+    s.key("End")
+    s.type("+1")
+    s.key("Escape")
+    changed = exprs(saved_in(s, p))
+    check(changed[1] != "b:=a*3", "typing did not change the formula: %r" % changed)
+    s.key("z", ctrl=True)
+    got = exprs(saved_in(s, p, "undo"))
+    check(got == ["a:=2", "b:=a*3", "c:=b+1"], "typed %r, after undo %r" % (changed[1], got))
+
+
+@scenario
+def changed_on_disk(s):
+    """disk-safety: a file someone else changed is not saved over without asking."""
+    p = s.write_doc("d.quire", THREE)
+    s.start(p)
+    theirs = [math(0, "theirs := 1")]
+    time.sleep(1.1)
+    s.write_doc("d.quire", theirs)
+    add_math(s, "mine:=2")
+    s.key("s", ctrl=True)
+    s.must_live("saving over a changed file")
+    s.shot("asked")
+    got = exprs(read_doc(p))
+    check(got == ["theirs:=1"], "their change was overwritten without asking: %r" % got)
+
+
+def export(s, ext, item):
+    p = s.write_doc("x.quire", THREE)
+    s.start(p)
+    s.click(*MENUS["file"])
+    s.click(*item)
+    s.shot("asked")
+    out = s.path("out." + ext)
+    s.key("a", ctrl=True)
+    s.type(out)
+    s.key("Return")
+    s.must_live("export")
+    s.settle(2)
+    s.shot("done")
+    check(os.path.exists(out), "no file written")
+    with open(out, "rb") as f:
+        head = f.read(4)
+    check(head == (b"%PDF" if ext == "pdf" else b"PK\x03\x04"), "not a %s: %r" % (ext, head))
+
+
+@scenario
+def export_pdf(s):
+    """File menu, Export as PDF, a name: a PDF is written."""
+    export(s, "pdf", EXPORT_PDF)
+
+
+@scenario
+def export_word(s):
+    """File menu, Export as Word, a name: a docx is written."""
+    export(s, "docx", EXPORT_WORD)
+
+
+@scenario
+def dark_theme(s):
+    """Settings, Theme, Dark darkens the window and leaves the document alone."""
+    p = s.write_doc("k.quire", THREE)
+    s.start(p)
+
+    def light():
+        data = s.pixels()
+        return sum(data[::4 * 97]) / (len(data) // (4 * 97))
+
+    before = light()
+    s.key("comma", ctrl=True)
+    s.click(*THEME_SELECT)
+    s.shot("list")
+    s.click(*THEME_DARK)
+    s.shot("picked")
+    s.key("Escape")
+    s.shot("dark")
+    check(light() < before / 2, "brightness %.0f then %.0f" % (before, light()))
+    check(read_doc(p)["regions"][1]["expr"] == "b := a*3", "the document changed")
 
 
 @scenario

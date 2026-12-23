@@ -15,9 +15,36 @@ pub fn dlg_pref(s: State, key: str) -> std.json.Value {
 
 fn dlg_pref_text(s: State, key: str) -> str { shown_value(dlg_pref(s, key)) }
 
+/// A switch of the settings.
+pub fn dlg_on(s: State, key: str) -> bool { is_on(dlg_pref(s, key)) }
+
+/// `.canvas-pattern`: dots, grid, lines or plain.
+pub fn dlg_pattern(s: State) -> str { dlg_pref_text(s, "canvasPattern") }
+
+/// The document of File ▸ New: blank, with the stored defaults (settings.ts `withDefaults`).
+pub fn dlg_blank(s: State) -> Option<quire.doc.Document> {
+    parse_document(dlg_with_defaults(s, json_of(template_json(0))).encode())
+}
+
+/// What the window shows when started with no file (App.tsx: `onLaunch`).
+pub fn dlg_launch(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    if s.private_run { return }
+    let what = dlg_pref_text(s, "onLaunch")
+    if what == "last" && s.recent.len() > 0 {
+        let path = s.recent[0].clone()
+        s.open(path)
+        if s.path != "" { return }
+    }
+    if what == "last" || what == "blank" {
+        if dlg_blank(s) is .Some(d) { s.show_document(d.clone(), "") }
+    }
+}
+
 /// Takes a preference into the running window.
 fn dlg_apply_pref(mut s: State, key: str) needs { std.sys.Env, std.sys.Fs } {
     let value = dlg_pref_text(s, key)
+    // these are drawn into the lines when the document is worked out
+    if key == "flatUnits" || key == "nameNotes" { s.refresh() }
     // "system" leaves the window as it is: the toolkit cannot ask the system's theme
     if key == "theme" && value != "system" { s.dark = value == "dark" }
     if key == "uiLang" {
@@ -103,6 +130,12 @@ pub fn dlg_with_defaults(s: State, doc: std.json.Value) -> std.json.Value {
     out
 }
 
+/// A dialog is already on the overlay layer, so an open list cannot cover what follows it: what
+/// follows moves down by the list's height instead.
+fn dlg_room(mut v: ui.View<Msg>, key: str, open: bool, rows: u64) {
+    if open { v.spacer("room:$key", .Fill, .Fixed(8.0 + rows.to_u32().to_f32() * 25.0)) }
+}
+
 fn dlg_pref_check(s: State, mut v: ui.View<Msg>, key: str, label: str) {
     let on = is_on(dlg_pref(s, key))
     check_box(mut v, key, dlg_t(s, label), on, s.dark, .Dlg(.Pref { key: key.clone(), value: if on { "false" } else { "true" } }))
@@ -117,6 +150,7 @@ fn dlg_pref_pick(s: State, mut v: ui.View<Msg>, key: str, label: str, values: Ve
         select_box(mut v, "sel", labels.clone(), at, s.dlg.select == key, s.dark, .Dlg(.Select(key.clone()))) { i =>
             Msg.Dlg(.Pref { key: key.clone(), value: if number { values[i].clone() } else { json_str(values[i]).encode() } })
         }
+        dlg_room(mut v, key, s.dlg.select == key, labels.len())
     }
 }
 

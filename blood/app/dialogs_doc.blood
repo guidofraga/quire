@@ -105,6 +105,7 @@ fn dlg_pick(s: State, mut v: ui.View<Msg>, key: str, label: str, path: str, curr
         select_box(mut v, "sel", labels.clone(), at, s.dlg.select == path, s.dark, .Dlg(.Select(path.clone()))) { i =>
             Msg.Dlg(.DocSet { path: path.clone(), value: if values[i] == unset { "" } else { json_str(values[i]).encode() } })
         }
+        dlg_room(mut v, path, s.dlg.select == path, labels.len())
     }
 }
 
@@ -142,6 +143,7 @@ fn dlg_document_fields(s: State, mut v: ui.View<Msg>) {
         let at: u64 = if custom { 2 } else if font == "Quire Sans" { 1 } else { 0 }
         labelled(mut v, "font", dlg_t(s, "inspector.font"), s.dark) { mut v =>
             select_box(mut v, "sel", names.clone(), at, s.dlg.select == "font", s.dark, .Dlg(.Select("font"))) { i => Msg.Dlg(.Font(i)) }
+            dlg_room(mut v, "font", s.dlg.select == "font", names.len())
         }
         if custom {
             dlg_input(s, mut v, "family", dlg_t(s, "inspector.fontFamily"), "styles.body.font", "s",
@@ -218,9 +220,8 @@ fn dlg_mirrored(band: std.json.Value) -> std.json.Value {
 }
 
 fn dlg_band_image(s: State, mut v: ui.View<Msg>, key: str, path: str, even: bool) {
-    // picking a new picture needs the asset importer; one already there can be placed or removed
     if dlg_doc(s, "$path.image").is_null() {
-        dlg_small_button(s, mut v, "$key-add", dlg_t(s, if even { "inspector.addEvenImage" } else { "inspector.addImage" }), .MenuPick("add_header_image"))
+        dlg_small_button(s, mut v, "$key-add", dlg_t(s, if even { "inspector.addEvenImage" } else { "inspector.addImage" }), .Dlg(.Image("$path.image")))
         return
     }
     let values: Vec<str> = []
@@ -305,7 +306,7 @@ fn dlg_page_fields(s: State, mut v: ui.View<Msg>) {
             dlg_pick(s, mut v, "bg$i-fit", "", "$at.fit", now, ["margins", "page"], dlg_words(s, ["inspector.fitMargins", "inspector.fillPage"]), "\t")
             link_button(mut v, "bg$i-remove", dlg_t(s, "inspector.remove"), 12.0, 0, control_ink(s.dark).error, 18.0, .Dlg(.DropBackground(i)))
         }
-        dlg_small_button(s, mut v, "bg-add", dlg_t(s, "inspector.addBackground"), .MenuPick("add_background"))
+        dlg_small_button(s, mut v, "bg-add", dlg_t(s, "inspector.addBackground"), .Dlg(.Image("page.backgrounds")))
     }
 }
 

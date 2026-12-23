@@ -5,7 +5,7 @@ pub fn document_argument(args: Vec<str>) -> Option<str> {
     let skip = false
     for a in args {
         if skip { skip = false }
-        else if a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" || a == "--theme" { skip = true }
+        else if a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" || a == "--theme" || a == "--dump-texts" { skip = true }
         else if a == "--dark" || a == "--no-script" || a == "--bench" { continue }
         else if !a.starts_with("--") { return .Some(a.clone()) }
     }
@@ -32,7 +32,7 @@ fn text_fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
-    provide { ui.WindowHost, quire.app.Shell } {
+    provide { ui.WindowHost, ui.FilePortal } {
         let args = std.os.args()
         let s = State.new()
         s.today = quire.pdf.today()
@@ -40,6 +40,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         for a in args {
             if a == "--headless-render" || a == "--show" || a == "--no-script" || a == "--bench" { s.private_run = true }
         }
+        // a scripted or picture run must never put a dialog on the screen
+        s.portal_on = !s.private_run && std.sys.Env.var("UI_NO_PORTAL") is .None
+        for a in args { if a == "--png" { s.portal_on = false } }
         if !s.private_run { s.recent = load_recent() }
         // the pictures are in English; a person gets their own language
         if !s.private_run {
@@ -59,6 +62,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         let benching = false
         for a in args { if a == "--bench" { benching = true } }
         if !benching && document_argument(args) is .Some(path) { s.open(path) }
+        else if !benching { dlg_launch(mut s) }
         s.take_recovery_file()
         for i in 0..args.len() {
             if args[i] == "--show" && i + 1 < args.len() { s.show(args[i + 1]) }
@@ -82,18 +86,49 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             if document_argument(args) is .Some(path) { bench(mut r, mut s, path) }
             return 0u8
         }
+        // for comparing with the original's pictures: every drawn text and its box, to a file
+        let dump = ""
+        for i in 0..args.len() {
+            if args[i] == "--dump-texts" && i + 1 < args.len() { dump = args[i + 1].clone() }
+        }
+        let reveal = s.inspector && s.selected != ""
+        let revealed = false
         // looks now and then whether the open file changed on disk; `update` re-arms it
         let polling = s.private_run
+        let headless = args.contains("--headless-render")
+        // tests name a file here: addresses are written to it and nothing is opened
+        let opened: str = std.sys.Env.var("QUIRE_OPENED") ?? ""
         while r.next(mut s, { _, mut sh =>
             sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0)
-            sh.on_close(.Quit)
-            sh.on_quit(.Quit)
+            // a picture run has nothing to keep: closing it must not commit what is being typed
+            if !headless {
+                sh.on_close(.Quit)
+                sh.on_quit(.Quit)
+            }
+            sh.on_change({ info => Msg.Window(info.focused) })
         },
             { _, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
-            if !polling {
-                polling = true
-                let _ = r.send(mut s, ui.app.MAIN, .DiskPoll, { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
+            if dump != "" { write_texts(dump, r.texts(ui.app.MAIN)) }
+            // the original's pictures of the inspector have the region in view
+            if reveal && !revealed {
+                revealed = true
+                // (the capture's click scrolls a region out of sight to the middle)
+                if s.item_index(s.selected) is .Some(i) {
+                    let at = (24.0 + (s.items[i].page_y + s.items[i].h / 2.0) * s.zoom).to_f32()
+                    let len = (s.items[i].h * s.zoom).to_f32()
+                    let _ = r.send(mut s, ui.app.MAIN, .Refocus, { _, move _, mut cmds => cmds.scroll_to(paper_id(), at, len, 0.5) })
+                }
+                r.wake_now()
+            }
+            // the file dialogs, like the clipboard, are the host's: `update` only asks
+            if portal_pump(mut s) is .Some(answer) {
+                let _ = r.send(mut s, ui.app.MAIN, .MenuPick(answer), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
+            }
+            link_pump(mut s, opened)
+            if s.follow_scroll(r.scroll_of(ui.app.MAIN, paper_id()).to_f64()) {
+                r.invalidate(ui.app.MAIN)
+                r.wake_now()
             }
             // the typed line's selection, for the format commands and Enter
             if s.editing is .Some(ed) && ed.kind is .Text {
@@ -104,10 +139,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                         s.text_sel = .Some((ed.line, from, to))
                     }
                 }
-            }
-            if s.open_url != "" {
-                if !open_address(s.open_url) { s.message = "Could not open ${s.open_url}" }
-                s.open_url = ""
             }
             // the system clipboard is the window's: `update` only asks for it
             if s.act.clip_out {
@@ -122,4 +153,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         }
         if r.is_open(ui.app.MAIN) || r.open_error_count() == 0 { 0u8 } else { 2u8 }
     }
+}
+
+/// One line per text: `x<TAB>y<TAB>w<TAB>h<TAB>text`, in logical points.
+fn write_texts(path: str, texts: Vec<(str, ui.Rect)>) needs { std.sys.Fs } {
+    let out = ""
+    for t in texts {
+        out.push("${t.1.x}\t${t.1.y}\t${t.1.w}\t${t.1.h}\t${t.0.replace("\n", " ")}\n")
+    }
+    std.sys.Fs.write(path, std.bytes.of_str(out)) catch { _ => () }
 }
