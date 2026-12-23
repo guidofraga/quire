@@ -67,6 +67,8 @@ namespace quire.app
     /// The page view scrolled to page `n`: say so for a moment.
     PageHint(u64)
     PageHintOff(u64)
+    ToastOff(u64)
+    ToastHold
     NudgeRest(u64)
     /// A choice control picked its option.
     Pick { id: str, key: str }
@@ -249,7 +251,7 @@ pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
             s.saving_as = false
             s.armed = ""
             s.dirty = false
-            s.message = if done.warnings.len() == 0 { "Saved ${path}" } else { describe_warnings(s.dlg.lang, done.warnings.clone()) }
+            s.message = if done.warnings.len() == 0 { quire.i18n.tv(s.dlg.lang, "app.saved", [quire.i18n.Arg.of_str("name", toast_name(path))]) } else { describe_warnings(s.dlg.lang, done.warnings.clone()) }
             return true
         }
         .Err(e) => {
@@ -371,6 +373,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
     portal_wait(mut s, mut cmds)
     math_settle(mut s)
+    toast_settle(mut s, mut cmds)
     // what an edit changed flashes for a moment
     if s.dlg.flash_new {
         s.dlg.flash_new = false
@@ -603,6 +606,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.hint_seq += 1
             cmds.after(std.time.millis(1200), .PageHintOff(s.hint_seq))
         }
+        .ToastOff(seq) => toast_off(mut s, seq)
+        .ToastHold => toast_hold(mut s, mut cmds)
         .PageHintOff(seq) => if seq == s.hint_seq { s.hint_page = 0 }
         .NewPage => {
             let k = s.pages

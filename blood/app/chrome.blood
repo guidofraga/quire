@@ -178,12 +178,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             flat_button(mut v, "cancel", "Cancel", p, .Cancel)
                         }
                     }
-                    if s.message != "" {
-                        let bar = v.style(ui.Style { bg: .Some(p.chrome) })
-                        v.row("message", ui.Box { style: bar, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
-                            text_in(mut v, "text", s.message, 12.0, 0, p.muted)
-                        }
-                    }
                     disk_bar(s, mut v, p)
                     v.row("body", ui.Box { h: .Fill }) { mut v =>
                         v.stack("canvas", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -204,6 +198,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             tree_menu_view(s, mut v)
             if s.palette { palette_view(s, mut v) }
         }
+        if !(s.screen is .Welcome) { toast_view(s, mut v) }
         dialog_view(s, mut v)
         math_overlay(s, mut v)
     }
