@@ -539,3 +539,11 @@ fn series_strokes(mut s: Strokes, f: Frame, p: quire.eval.plot.PlotOutcome, k: u
         }
     }
 }
+
+/// The window a 2D plot shows with nothing zoomed: x from, x to, y from, y to.
+pub fn shown_window(p: quire.eval.plot.PlotOutcome) -> (f64, f64, f64, f64) {
+    let spec = p.view
+    let x = x_scale(values(p, 0u8), spec.x_min, spec.x_max, spec.x_log)
+    let y = y_scale(values(p, 1u8), spec.y_min, spec.y_max, spec.y_log, 5)
+    (x.lo, x.hi, y.lo, y.hi)
+}
