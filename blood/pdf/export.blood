@@ -185,6 +185,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
         if views.lookup(key) is .Some(i) { view = report.regions.get_view(i) }
         let width = std.f64.max(g.content_w - p.x, 120.0)
         if r.kind == "text" {
+            fill_inline(mut sheet, r, report, views)
             block = text_block(sheet, r, p.x, g.content_w, numbers.get(r.id) ?? "")
         } else if r.kind == "math" {
             block = math_line(sheet, r, view, text_of(r.json, "expr"), text_of(r.json, "show"), 0.0)
@@ -269,6 +270,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
         for i in 0..list.len() {
             for p in placed {
                 if document.at(p.path) is .Some(r) && r.id == list[i].id && r.kind == "text" && localized(member(r.json, "text"), lang).contains("{.page}") {
+                    fill_inline(mut sheet, r, report, views)
                     list[i].block = padded(text_block(sheet, r, p.x, g.content_w, numbers.get(r.id) ?? ""))
                 }
             }
@@ -356,6 +358,27 @@ priv fn align_notes(s: Sheet, d: quire.doc.Document, placed: Vec<quire.doc.Place
                 }
             }
         }
+    }
+}
+
+/// Look up what the inline math of a text region shows.
+priv fn fill_inline(mut s: Sheet, r: quire.doc.Region, report: quire.service.Report, views: Map<str, u64>) {
+    let found = quire.doc.djot.inline_math(localized(member(r.json, "text"), s.lang))
+    for n in 0..found.len() {
+        let .Some(i) = views.lookup("${r.id}:m$n") else { continue }
+        let v: view quire.service.RegionView = report.regions.get_view(i) ?? report.regions[i]
+        let units = v.outcome.units.clone()
+        for name in v.outcome.constants {
+            let marked: str = ""
+            std.text.push_scalar(mut marked, 0x2064)
+            marked.push(name)
+            units.push(marked)
+        }
+        let core: str = quire.service.names.inline_core(found[n])
+        let asks = core != found[n]
+        let result: Option<quire.ast.Expr> = .None
+        if asks && v.outcome.error.is_none() { result = v.result.clone() }
+        s.text.maths.insert(found[n].clone(), InlineValue { core, result, units, arrow: !found[n].ends_with("=") })
     }
 }
 

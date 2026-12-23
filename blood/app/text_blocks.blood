@@ -11,7 +11,10 @@ fn open_block(mut f: Flow, above: f64) {
 }
 
 /// The walk's counters: the region's result fields, numbered as the service numbers them.
-struct Walk { id: str, number: str, field: u64 = 0, hrefs: Vec<str> = [] }
+struct Walk { id: str, number: str, field: u64 = 0, math: u64 = 0, hrefs: Vec<str> = [] }
+
+/// MathML's size in the style sheet: 1.2em, and 1em in typeset documents.
+fn math_scale(c: Context) -> f64 { if c.typeset { 1.0 } else { 1.2 } }
 
 fn has(a: quire.doc.djot.Attrs, class: str) -> bool {
     for k in a.classes { if k == class { return true } }
@@ -64,8 +67,8 @@ fn words(s: str, l: Look, mut out: Vec<Atom>) {
     }
 }
 
-fn formula(tex: str, l: Look, mut out: Vec<Atom>) {
-    if quire.ast.parse_lenient(tex) is .Some(e) { out.push(.Formula { e: e.clone(), size: l.size, ink: l.color, units: [], constants: [] }) }
+fn formula(tex: str, l: Look, scale: f64, mut out: Vec<Atom>) {
+    if quire.ast.parse_lenient(tex) is .Some(e) { out.push(.Formula { e: e.clone(), size: l.size * scale, ink: l.color, units: [], constants: [] }) }
     else {
         let mono = l
         mono.face = MONO
@@ -93,7 +96,20 @@ fn atoms_of(c: Context, mut w: Walk, xs: Vec<quire.doc.djot.Inline>, l: Look, mu
                 n.size = l.size * 0.92
                 words(s, n, mut out)
             },
-            .Math { tex, .. } => formula(tex, l, mut out),
+            .Math { tex, .. } => {
+                let id = "${w.id}:m${w.math}"
+                w.math += 1
+                let found = false
+                for v in c.values {
+                    if v.id != id { continue }
+                    if v.expr is .Some(e) {
+                        found = true
+                        out.push(.Formula { e: e.clone(), size: l.size * math_scale(c), ink: l.color, units: v.units.clone(), constants: v.constants.clone() })
+                    }
+                    break
+                }
+                if !found { formula(tex, l, math_scale(c), mut out) }
+            },
             .Field(source) => {
                 let id = "${w.id}:v${w.field}"
                 w.field += 1
@@ -101,7 +117,7 @@ fn atoms_of(c: Context, mut w: Walk, xs: Vec<quire.doc.djot.Inline>, l: Look, mu
                 for v in c.values {
                     if v.id != id { continue }
                     found = true
-                    if v.expr is .Some(e) { out.push(.Formula { e: e.clone(), size: l.size, ink: l.color, units: v.units.clone(), constants: v.constants.clone() }) }
+                    if v.expr is .Some(e) { out.push(.Formula { e: e.clone(), size: l.size * math_scale(c), ink: l.color, units: v.units.clone(), constants: v.constants.clone() }) }
                     else {
                         let n = l
                         if v.failed { n.color = 0xd1302au32 }
@@ -184,7 +200,11 @@ fn heading(c: Context, mut w: Walk, mut s: Sheet, mut f: Flow, level: u64, inlin
         if title { size = base * 1.8 }
     }
     l.size = size
+    // the first block keeps a typeset heading's margin: the style sheet's rule comes after
+    // the one that drops first children's
+    let first = f.first
     open_block(mut f, above * size)
+    if first { f.y += above * size }
     let atoms: Vec<Atom> = []
     if !title && level <= 3 && w.number != "" && c.headings_numbered { words("${w.number}. ", l, mut atoms) }
     atoms_of(c, mut w, inlines, styled(attrs, l), mut atoms)

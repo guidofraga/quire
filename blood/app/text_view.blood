@@ -177,6 +177,19 @@ pub fn context(d: quire.doc.Document, report: quire.service.Report) -> Context {
 
     for i in 0..report.regions.len() {
         let id: str = report.regions[i].outcome.id.clone()
+        if id.contains(":m") {
+            // inline math: the typed expression, and its result when it asks for one
+            let v = Value { id, expr: report.regions[i].input.clone(), units: report.regions[i].outcome.units.clone(), constants: report.regions[i].outcome.constants.clone() }
+            if report.regions[i].outcome.error.is_none() && report.regions[i].outcome.shown.is_some() {
+                if report.regions[i].input is .Some(typed) && report.regions[i].result is .Some(res) {
+                    let rest: Vec<quire.ast.CmpLink> = []
+                    rest.push(quire.ast.CmpLink { op: quire.ast.CmpOp.Eq, x: res.clone() })
+                    v.expr = .Some(quire.ast.Expr.Compare { first: typed.clone(), rest })
+                }
+            }
+            c.values.push(move v)
+            continue
+        }
         if !id.contains(":v") { continue }
         let v = Value { id, expr: report.regions[i].result.clone(), units: report.regions[i].outcome.units.clone(), constants: report.regions[i].outcome.constants.clone() }
         if report.regions[i].outcome.error is .Some(e) { v.shown = e.clone(); v.failed = true; v.expr = .None }
