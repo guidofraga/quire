@@ -155,7 +155,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
     }
 
     let sheet = Sheet {
-        text: TextCtx { fonts: move fonts, math: move math, labels: move labels, fields: move fields },
+        text: TextCtx { fonts: move fonts, math: move math, labels: move labels, fields: move fields, legacy: !typeset },
         lang: lang.clone(),
         body,
         math_size: std.f64.clamp(math_pt, 4.0, 72.0) * 4.0 / 3.0,
@@ -205,6 +205,8 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
             block = captioned(sheet, r, captions.get(r.id) ?? "", table_block(sheet, r, view))
         } else if r.kind == "plot2d" {
             block = captioned(sheet, r, captions.get(r.id) ?? "", plot_block(sheet, r, view))
+        } else if r.kind == "plot3d" {
+            block = captioned(sheet, r, captions.get(r.id) ?? "", plot3d_block(sheet, r, view))
         } else if r.kind == "image" {
             let src = text_of(r.json, "src")
             if by_name.lookup(src) is .Some(n) {
@@ -243,7 +245,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
     if !report.document_errors.is_empty() {
         let y = 0.0
         for it in list { y = std.f64.max(y, it.y + it.block.h) }
-        let message = std.text.join(report.document_errors.clone(), "; ")
+        let message = std.text.join(report.document_errors, "; ")
         list.push(Item { x: 0.0, y: y + 12.0, block: note_block(sheet, message, g.content_w) })
     }
 
@@ -392,7 +394,7 @@ priv fn shift_bold(s: Sheet, mut ops: Vec<Op>, from: Vec<Op>, x: f64, base: f64)
     let at = ops.len()
     put(mut ops, from, x, base)
     for i in at..ops.len() {
-        if ops[i] is .Run { font, size, x: left, y, glyphs, color } {
+        if ops[i] is .Run { font, size, x: left, y, glyphs, color, .. } {
             let text: str = ""
             for g in glyphs { std.text.push_scalar(mut text, g.cp) }
             let bolder: Vec<Op> = []

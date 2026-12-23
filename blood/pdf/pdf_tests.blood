@@ -1,0 +1,54 @@
+/// Rules taken from the app's tests (plotGeometry.test.ts, checks.test.ts) and pages.ts.
+namespace quire.pdf
+
+priv fn labels(lo: f64, hi: f64, count: f64) -> str {
+    let t = ticks(lo, hi, count)
+    let out: str = ""
+    for v in t {
+        if !out.is_empty() { out.push(" ") }
+        out.push(tick_label(v, t[1] - t[0]))
+    }
+    out
+}
+
+test "a zero to seven span steps evenly" {
+    assert labels(0.0, 7.0, 3.0) == "0 2 4 6"
+    assert labels(0.0, 7.0, 7.0) == "0 1 2 3 4 5 6 7"
+}
+
+test "a range that cannot be divided gives no loop" {
+    assert ticks(0.0, 0.0, 5.0).len() == 1
+    assert ticks(3.0, 1.0, 5.0).len() == 1
+}
+
+test "extrema are labelled to four figures" {
+    assert four_figures(123.12345) == "123.1"
+    assert four_figures(-70.35) == "-70.35"
+    assert four_figures(123456.0) == "123500"
+}
+
+test "a utilisation is a whole percentage that agrees with its mark" {
+    assert utilisation_text(0.87) == "87%"
+    assert utilisation_text(0.004) == "0%"
+    assert utilisation_text(1.0) == "100%"
+    assert utilisation_text(1.354) == "135%"
+    assert utilisation_text(0.9996) == "99%"
+    assert utilisation_text(1.0004) == "101%"
+}
+
+test "the footer date is written for the language" {
+    assert local_date("2026-03-05", "en") == "3/5/2026"
+    assert local_date("2026-03-05", "pt-BR") == "05/03/2026"
+    assert local_date("2026-03-05", "de") == "05.03.2026"
+}
+
+test "the local offset is read from the zone file" {
+    // one type, three hours west, no transitions
+    let d: Vec<u8> = [84, 90, 105, 102]
+    for _ in 4..32 { d.push(0) }
+    for b in [0u8, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 4] { d.push(b) }
+    for b in [255u8, 255, 213, 208, 0, 0] { d.push(b) }
+    assert zone_offset(d.view_of(), 0) == -10800
+    let other: Vec<u8> = [1, 2, 3]
+    assert zone_offset(other.view_of(), 0) == 0
+}

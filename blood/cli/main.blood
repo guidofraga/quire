@@ -105,10 +105,10 @@ priv fn hundredths(ns: i64) -> str {
     "$whole.$pad0$f"
 }
 
-priv fn cmd_eval(path: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { CliError } {
+priv fn cmd_eval(path: str, large: bool) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { CliError } {
     let bundle = open(path)?
     let start = std.sys.Clock.now()
-    let ev = quire.service.evaluate(bundle.document, false)
+    let ev = quire.service.evaluate(bundle.document, false, large)
     let elapsed = std.sys.Clock.now() - start
     for e in ev.unit_errors { out("✗ unit $e") }
     let exprs: Vec<str> = []
@@ -132,7 +132,7 @@ priv fn cmd_eval(path: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.C
     true
 }
 
-priv fn cmd_check(path: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+priv fn cmd_check(path: str, large: bool) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
     let bundle = open(path)?
     let from_reference = bundle.has_reference
     let expected = if from_reference { bundle.reference.clone() } else { bundle.results.clone() }
@@ -140,7 +140,7 @@ priv fn cmd_check(path: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails {
     if !from_reference && expected.is_empty() && !(!results_path.is_empty() && quire.doc.single.exists(results_path)) {
         fail CliError { message: "${bundle.path} has no reference.json or results.json to check against" }
     }
-    let ev = quire.service.evaluate(bundle.document, false)
+    let ev = quire.service.evaluate(bundle.document, false, large)
     let rows = compare(expected, ev)
     let producer = producer_of(bundle.path, if from_reference { "reference.json" } else { "results.json" })
     let exprs: Vec<str> = []
@@ -261,7 +261,7 @@ priv fn cmd_fmt_check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio
     failures.is_empty()
 }
 
-priv fn cmd_calc(args: Vec<str>) -> bool needs { std.sys.Stdio } fails { CliError } {
+priv fn cmd_calc(args: Vec<str>, large: bool) -> bool needs { std.sys.Stdio } fails { CliError } {
     let expr: Option<str> = .None
     let display = quire.eval.DisplaySpec {}
     loop (i: u64 = 1) {
@@ -289,6 +289,7 @@ priv fn cmd_calc(args: Vec<str>) -> bool needs { std.sys.Stdio } fails { CliErro
     }
     let .Some(text) = expr else { fail cli_error("missing expression") }
     let w = quire.eval.Worksheet.new(quire.eval.DisplaySettings {})
+    w.env.large_stack = large
     let inputs: Vec<quire.eval.MathInput> = [quire.eval.MathInput { id: "calc", expr: text.clone(), show: true, display: move display }]
     let outcomes = w.run(inputs)
     if outcomes[0].error is .Some(e) {
@@ -492,12 +493,12 @@ priv fn bundle_source(input: str) -> Source needs { std.sys.Fs } fails { CliErro
     }
 }
 
-priv fn cmd_export(input: str, output: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { CliError } {
+priv fn cmd_export(input: str, output: str, large: bool) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { CliError } {
     if !has_extension(output, ".docx") {
         fail cli_error("quire export writes Word documents: name the output file .docx")
     }
     let source = if has_extension(input, ".sm") { smath_source(input)? } else { bundle_source(input)? }
-    let report = quire.service.report(source.document)
+    let report = quire.service.report(source.document, large)
     let now: str = std.time.format_rfc3339(std.sys.Clock.wall())
     let opts = quire.docx.DocxOptions {
         assets: source.assets.clone(),
@@ -516,28 +517,28 @@ priv fn cmd_export(input: str, output: str) -> bool needs { std.sys.Fs, std.sys.
     true
 }
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { CliError } {
+priv fn run(args: Vec<str>, large: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { CliError } {
     let cmd = if args.is_empty() { "" } else { args[0].clone() }
     let n = args.len()
     let ok = if cmd == "eval" && n == 2 {
-        cmd_eval(args[1])?
+        cmd_eval(args[1], large)?
     } else if cmd == "eval" && n > 2 {
         let opts: Vec<str> = []
         for i in 2..n { opts.push(args[i].clone()) }
-        cmd_cases(args[1], opts)?
+        cmd_cases(args[1], opts, large)?
     } else if cmd == "check" && n == 2 {
-        cmd_check(args[1])?
+        cmd_check(args[1], large)?
     } else if cmd == "fmt" && n > 2 && args[1] == "--check" {
         let paths: Vec<str> = []
         for i in 2..n { paths.push(args[i].clone()) }
         cmd_fmt_check(paths)?
     } else if cmd == "calc" && n > 1 {
-        cmd_calc(args)?
+        cmd_calc(args, large)?
     } else if cmd == "import" && (n == 2 || n == 3) {
         let target: Option<str> = if n == 3 { .Some(args[2].clone()) } else { .None }
         cmd_import(args[1], target)?
     } else if cmd == "export" && n == 3 {
-        cmd_export(args[1], args[2])?
+        cmd_export(args[1], args[2], large)?
     } else if cmd == "serve" {
         fail cli_error("serve is not ported yet")
     } else if cmd == "--version" || cmd == "-V" {
@@ -551,7 +552,9 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env } {
-    try { run(std.os.args())? } catch {
+    // room for the original's depth of recursion, where the hard limit allows it
+    let large = provide { Rlimit } { raise_stack() }
+    try { run(std.os.args(), large)? } catch {
         e => {
             std.sys.Stdio.eprintln("error: ${e.message}")
             2

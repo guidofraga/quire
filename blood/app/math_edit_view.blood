@@ -8,7 +8,7 @@ namespace quire.app.math_view
 pub struct EditInks { ink: ui.Color, caret: ui.Color, selection: ui.Color }
 
 pub fn EditInks.light() -> EditInks {
-    EditInks { ink: ui.Color.from_rgb(0x1c1c1a, 1.0), caret: ui.Color.from_rgb(0x1a66d6, 1.0), selection: ui.Color.from_rgb(0x2a78d6, 0.25) }
+    EditInks { ink: ui.Color.from_rgb(0x1b1d22, 1.0), caret: ui.Color.from_rgb(0x2f6fdf, 1.0), selection: ui.Color.from_rgb(0x2f6fdf, 0.24) }
 }
 
 /// What is drawn besides the tree: the caret and selection, and the result shown after `=`.
@@ -65,15 +65,17 @@ pub fn draw_editor<Msg>(mut v: ui.View<Msg>, key: str, d: quire.mathedit.Doc, si
     if state.caret is .Some(at) {
         if stop_at(b, at.row, at.i) is .Some(t) {
             let line: Vec<Seg> = []
-            let x = t.x + 0.5
-            line.push(Seg { x0: x, y0: t.y - t.asc, cx: 0.0, cy: 0.0, x1: x, y1: t.y + t.desc, width: 1.4, curve: false })
+            let x = std.f32.max(t.x, 0.75)
+            // one em tall, as the original's caret, smaller in scripts
+            let em = (t.asc + t.desc) / 0.92
+            line.push(Seg { x0: x, y0: t.y - 0.786 * em, cx: 0.0, cy: 0.0, x1: x, y1: t.y + 0.214 * em, width: 1.48, curve: false })
             v.canvas_static("caret", ui.Size { w, h: asc + desc }) { c => paint_range(mut c, line, 0, 1, asc, inks.caret) }
         }
     }
     for i in 0..b.runs.len() {
         let r = b.runs[i]
         let face = if r.face == ITALIC { ITALIC_FACE } else { MATH_FACE }
-        let tone = tone_ink(r.tone, inks.ink)
+        let tone = if r.tone == CARET_TONE { inks.caret } else { tone_ink(r.tone, inks.ink) }
         let ink = if r.faint { ui.Color.scale_alpha(tone, 0.35) } else { tone }
         let style = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(r.size, face) })
         place_text(mut v, i, r.text, r.x, asc + r.y - 0.762 * r.size, r.w, r.size, style)
@@ -160,6 +162,7 @@ fn operator_look(s: str) -> (str, f32) {
         "=" => ("=", 0.278),
         "==" => ("=", 0.278),
         ":=" => ("≔", 0.278),
+        "≔" => ("≔", 0.278),
         "≡" => ("≡", 0.278),
         "<" => ("<", 0.278),
         ">" => (">", 0.278),
@@ -171,13 +174,20 @@ fn operator_look(s: str) -> (str, f32) {
     }
 }
 
+fn is_sign(g: str) -> bool {
+    let (_, pad) = operator_look(g)
+    pad > 0.0 || quire.mathedit.is_op_text(g) || g == "·"
+}
+
 /// One row, its caret stops relative to it. `plain` sets letters upright (units, strings).
 fn row_box(d: quire.mathedit.Doc, row: u64, env: Env, ctx: Ctx, plain: bool, depth: u64) -> Mbox {
     let n = d.rows[row].atoms.len()
     let s = env.size
     if n == 0 {
         // the unit after `=` shows its box only once the caret is there
-        return empty_slot(row, env, row != d.unit || ctx.caret_row == row)
+        let slot = empty_slot(row, env, row != d.unit || ctx.caret_row == row)
+        if ctx.caret_row == row { toned(mut slot, CARET_TONE) }
+        return slot
     }
     let out = Mbox {}
     let last = Mbox {}
@@ -234,6 +244,8 @@ fn row_box(d: quire.mathedit.Doc, row: u64, env: Env, ctx: Ctx, plain: bool, dep
             let word = ""
             for k in i..end { word.push(glyph_of(d.rows[row].atoms[k])) }
             let unit = ctx.names.units.contains(word)
+            // a unit after a number stands a hair apart, typed space or not
+            if unit && i > 0 && quire.mathedit.is_digit_s(glyph_of(d.rows[row].atoms[i - 1])) { add(mut out, space(HAIR_SPACE, env)) }
             let slanted = !plain && variable(word) && !unit && !ctx.names.constants.contains(word)
             for k in i..end {
                 last.stops.push(Stop { row, i: k, x: last.w, y: 0.0, asc, desc })
@@ -258,7 +270,7 @@ fn row_box(d: quire.mathedit.Doc, row: u64, env: Env, ctx: Ctx, plain: bool, dep
             value = false
         } else if g == "!" {
             add(mut last, upright(g, env))
-        } else if quire.mathedit.is_op_text(g) || g == "*" || g == "·" || g == "=" {
+        } else if is_sign(g) {
             let (sym, pad) = operator_look(g)
             // a sign with nothing to its left is tight against what follows
             let pad = if value { pad } else { 0.02 }
@@ -334,7 +346,11 @@ fn structure(d: quire.mathedit.Doc, id: u64, env: Env, ctx: Ctx, depth: u64) -> 
         .Root => radical(slot_row(d, id, 0, env, ctx, false, depth), slot_row(d, id, 1, script(script(env)), ctx, false, depth), env),
         .Abs => fenced("|", slot_row(d, id, 0, env, ctx, false, depth), env),
         .Str => quoted(slot_row(d, id, 0, env, ctx, true, depth), "\"", "\"", env),
-        .Unit => slot_row(d, id, 0, env, ctx, true, depth),
+        .Unit => {
+            let b = slot_row(d, id, 0, env, ctx, true, depth)
+            toned(mut b, UNIT_TONE)
+            b
+        }
         .Const => slot_row(d, id, 0, env, ctx, true, depth),
         .Cmd => quoted(slot_row(d, id, 0, env, ctx, true, depth), "\\", "", env),
         .Big => big_box(d, id, env, ctx, depth),
@@ -400,10 +416,9 @@ fn big_box(d: quire.mathedit.Doc, id: u64, env: Env, ctx: Ctx, depth: u64) -> Mb
     let small = script(env)
     if (name == "sum" || name == "prod" || name == "product") && n == 4 {
         let under = slot_row(d, id, 1, small, ctx, false, depth)
-        add(mut under, upright("=", small))
+        operator(mut under, "=", 0.278, small)
         add(mut under, slot_row(d, id, 2, small, ctx, false, depth))
-        let out = limits(big(if name == "sum" { "∑" } else { "∏" }, 1.35, env), slot_row(d, id, 3, small, ctx, false, depth), under, env)
-        add(mut out, space(0.16, env))
+        let out = limits(big(if name == "sum" { "∑" } else { "∏" }, 1.25, env), slot_row(d, id, 3, small, ctx, false, depth), under, env)
         add(mut out, slot_row(d, id, 0, env, ctx, false, depth))
         return out
     }
@@ -442,7 +457,6 @@ fn big_box(d: quire.mathedit.Doc, id: u64, env: Env, ctx: Ctx, depth: u64) -> Mb
             add(mut low, var)
         }
         let out = fraction(top, low, env)
-        add(mut out, space(0.12, env))
         add(mut out, slot_row(d, id, 0, env, ctx, false, depth))
         return out
     }
@@ -451,7 +465,6 @@ fn big_box(d: quire.mathedit.Doc, id: u64, env: Env, ctx: Ctx, depth: u64) -> Mb
         add(mut under, upright("→", small))
         add(mut under, slot_row(d, id, 2, small, ctx, false, depth))
         let out = limits(upright("lim", env), Mbox {}, under, env)
-        add(mut out, space(0.18, env))
         add(mut out, slot_row(d, id, 0, env, ctx, false, depth))
         return out
     }

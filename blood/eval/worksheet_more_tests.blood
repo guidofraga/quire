@@ -297,3 +297,25 @@ test "a plot's error keeps no hint under working units" {
     assert out[1].error is .Some(a) && a == "q is not defined"
     assert out[2].error is .Some(b) && b == "z is not defined"
 }
+
+test "the document keeps a bounded number of elements, and small lines still work" {
+    let inputs: Vec<MathInput> = []
+    for i in 0..12 { inputs.push(MathInput { id: "m$i", expr: "M := matrix(1000,1000)" }) }
+    inputs.push(MathInput { id: "k", expr: "k := 2", show: true })
+    let w = Worksheet.new(DisplaySettings {})
+    let out = w.run(inputs)
+    assert out[9].error.is_none()
+    assert out[10].error is .Some(e) && e == "the matrix is too large: the document would keep more than 10000000 elements"
+    assert out[10].value.is_none() && out[11].error.is_some()
+    assert out[12].shown is .Some(k) && k == "2"
+}
+
+test "ten vectors of a million values are kept" {
+    let inputs: Vec<MathInput> = []
+    for i in 0..10 { inputs.push(MathInput { id: "v$i", expr: "v$i := 1..1000000" }) }
+    inputs.push(MathInput { id: "z", expr: "v9[5] + 1", show: true })
+    let w = Worksheet.new(DisplaySettings {})
+    let out = w.run(inputs)
+    for i in 0..10 { assert out[i].error.is_none() }
+    assert out[10].shown is .Some(z) && z == "6"
+}

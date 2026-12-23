@@ -1,0 +1,24 @@
+/// Found by fuzz/fuzz.py: doubling a text until memory ran out trapped.
+namespace quire.eval.builtins
+
+priv fn joined(half: u64) -> str {
+    let s: str = ""
+    for _ in 0..half { s.push("a") }
+    try {
+        let args: Vec<quire.eval.Value> = [quire.eval.Value.Str(s.clone()), quire.eval.Value.Str(s.clone())]
+        match call("concat", args)? {
+            .Some(v) => match v {
+                .Str(t) => "${t.len()}",
+                _ => "not text",
+            },
+            .None => "unknown",
+        }
+    } catch {
+        quire.eval.EvalError { message } => message.clone(),
+    }
+}
+
+test "a text result is limited to 1 MB" {
+    assert joined(500_000) == "1000000"
+    assert joined(500_001) == "the result is too large"
+}

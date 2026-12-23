@@ -10,6 +10,9 @@ pub const MAX_STEPS: u64 = 20_000_000
 /// fields of `Interp`.
 pub const MAX_CALLS: u64 = 256
 pub const MAX_NESTING: u64 = 1000
+/// The same two on a stack of 64 MB, as the original's command line has them.
+pub const LARGE_CALLS: u64 = 1000
+pub const LARGE_NESTING: u64 = 4000
 
 pub struct Frame { names: Vec<str> = [], vals: Vec<Binding> = [], links: Vec<Link> = [] }
 
@@ -42,7 +45,14 @@ pub struct Interp {
     compared: Option<(Quantity, Quantity)> = Option.None
 }
 
-pub fn Interp.new(env: Env) -> Interp { Interp { at: env.log.len() } }
+pub fn Interp.new(env: Env) -> Interp {
+    let it = Interp { at: env.log.len() }
+    if env.large_stack {
+        it.max_depth = LARGE_CALLS
+        it.max_nest = LARGE_NESTING
+    }
+    it
+}
 
 priv fn ierr(message: str) -> EvalError { EvalError { message: message.clone() } }
 
@@ -491,7 +501,7 @@ priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.as
     index_borrowed(b, ix)?
 }
 
-/// The values a matrix holds, those of the matrices in it included.
+/// What a matrix holds, the matrices and the text in it included, in numbers.
 priv fn elements_in(v: Value) -> u64 {
     match v {
         .Matrix(m) => {
@@ -499,6 +509,8 @@ priv fn elements_in(v: Value) -> u64 {
             for e in m.data { n += elements_in(e) }
             n
         },
+        // long text weighs like the numbers that would take its room
+        .Str(text) => 1 + text.len() / 64,
         _ => 1,
     }
 }
@@ -862,6 +874,20 @@ priv fn is_system(env: Env, it: Interp, args: Vec<quire.ast.Expr>) -> bool {
     }
 }
 
+/// The eliminations count against the evaluation as a whole, as in the original, so that many
+/// of them in a loop stop it.
+priv fn charge_elimination(mut it: Interp, name: str, vals: Vec<Value>) fails { EvalError } {
+    if vals.len() == 0 { return }
+    if vals[0] is .Matrix(m) {
+        if (name == "det" || name == "inverse" || name == "invert" || name == "lsolve") && m.rows == m.cols && m.rows <= quire.eval.ops.MAX_ELEMENTS {
+            it.tick(m.rows * m.rows * m.rows * 2 / 64)?
+        } else if name == "rank" {
+            let shorter = if m.rows < m.cols { m.rows } else { m.cols }
+            it.tick(m.rows * m.cols * shorter / 64)?
+        }
+    }
+}
+
 /// `rows`, `cols` and `length` of a named matrix, without copying it.
 priv fn size_of(b: Binding, what: str) -> Option<u64> {
     match b {
@@ -890,6 +916,7 @@ priv fn call_builtin(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Ex
         if named_size(env, mut it, name, args[0]) is .Some(n) { return Value.num(n.to_f64()) }
     }
     let vals = eval_all(env, mut it, args)?
+    charge_elimination(mut it, name, vals)?
     // elementary functions of a formula stay formulas
     let formula = quire.eval.symbolic.elementary_call(name, vals)?
     if formula.is_some() { return took(move formula)? }

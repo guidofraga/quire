@@ -146,6 +146,10 @@ pub struct Ephemera {
     voice: ui.Id
     pointer_x: f32
     pointer_y: f32
+    /// Where the last secondary (right) click was, or -1: the Linux shell reports one as a move
+    /// there and then Ctrl+Shift+Alt+F12.
+    context_x: f32 = -1.0
+    context_y: f32 = -1.0
     pointer: ui.engine.Pointer = .Away
     caret: Option<ui.engine.Caret>
     selection: Option<ui.engine.Selection>
