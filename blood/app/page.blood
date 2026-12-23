@@ -37,6 +37,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                         paper_drag(ev, s.zoom, top, Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
                     })
                 }
+                sheet_backgrounds(s, mut v, page)
                 margin_guide(s, mut v, page)
                 sheet_bands(s, mut v, page)
             }
