@@ -64,7 +64,8 @@ class Session:
         env = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH", "LANG") if k in os.environ}
         env.update(DISPLAY=self.display, HOME=t + "/home", XDG_CONFIG_HOME=t + "/config",
                    XDG_DATA_HOME=t + "/data", XDG_CACHE_HOME=t + "/cache",
-                   XDG_STATE_HOME=t + "/state", XDG_RUNTIME_DIR=t + "/run")
+                   XDG_STATE_HOME=t + "/state", XDG_RUNTIME_DIR=t + "/run",
+                   UI_NO_PORTAL="1")  # never a system dialog (e2e/portal.py tests those)
         return env
 
     def start(self, *args):
@@ -294,7 +295,7 @@ def scenario(f):
 BLANK = (447, 276)
 MATH = (403, 20)
 OUTSIDE = (900, 700)
-CELL_A1 = (410, 182)
+CELL_A1 = (135, 125)
 SAVE_NAME = (330, 68)
 PALETTE_FIELD = (600, 125)
 MENUS = {"file": (72, 20), "insert": (560, 20), "share": (1096, 20), "zoom": (1202, 20), "help": (1256, 20)}

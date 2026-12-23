@@ -280,7 +280,7 @@ priv fn save_as(b: quire.doc.Bundle, path: str, staged: Vec<quire.doc.single.Fil
     if quire.doc.single.is_single_file(path) {
         save_single(b, path, text, refs, staged, prune)?
     } else {
-        save_folder(b, path, text, refs, staged, prune)?
+        save_folder(b, path, text, refs, staged, prune, mut warnings)?
     }
     warnings
 }
@@ -311,7 +311,7 @@ priv fn links(dir: str, prefix: str, mut warnings: Vec<str>) needs { std.sys.Fs 
             }
         }
     } catch {
-        std.sys.IoError { .. } => (),
+        e => warnings.push("${if prefix.is_empty() { dir.clone() } else { at.clone() }} could not be read (${quire.doc.single.reason(e)}), so links in it were not listed"),
     }
 }
 
@@ -344,7 +344,7 @@ priv fn save_single(b: quire.doc.Bundle, path: str, text: str, refs: Vec<str>, s
     quire.doc.single.write_file(path, data)?
 }
 
-priv fn save_folder(b: quire.doc.Bundle, path: str, text: str, refs: Vec<str>, staged: Vec<quire.doc.single.File>, prune: bool) needs { std.sys.Fs } fails { quire.doc.DocError } {
+priv fn save_folder(b: quire.doc.Bundle, path: str, text: str, refs: Vec<str>, staged: Vec<quire.doc.single.File>, prune: bool, mut warnings: Vec<str>) needs { std.sys.Fs } fails { quire.doc.DocError } {
     quire.doc.single.make_dir(path)?
     let same = path == b.path
     let old: Vec<quire.doc.single.File> = []
@@ -399,7 +399,7 @@ priv fn save_folder(b: quire.doc.Bundle, path: str, text: str, refs: Vec<str>, s
         }
     }
     // another document's images: last of all, so a save that fails leaves that one whole
-    if prune && !same { remove_stale(path, refs) }
+    if prune && !same { remove_stale(path, refs, mut warnings) }
 }
 
 /// Write an image into the folder unless it is already there, whole. A link is replaced by a
@@ -424,7 +424,7 @@ priv fn holds(target: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
     }
 }
 
-priv fn remove_stale(dir: str, refs: Vec<str>) needs { std.sys.Fs } {
+priv fn remove_stale(dir: str, refs: Vec<str>, mut warnings: Vec<str>) needs { std.sys.Fs } {
     try {
         let found = std.sys.Fs.list("$dir/assets")?
         for e in found {
@@ -432,6 +432,9 @@ priv fn remove_stale(dir: str, refs: Vec<str>) needs { std.sys.Fs } {
             if e.kind != std.sys.FileKind.Dir { std.sys.Fs.remove("$dir/assets/${e.name}")? }
         }
     } catch {
-        std.sys.IoError { .. } => (),
+        // no assets folder: nothing to clear out
+        e => if !(e.kind is .NotFound) {
+            warnings.push("pictures left over in $dir/assets could not be removed (${quire.doc.single.reason(e)})")
+        },
     }
 }

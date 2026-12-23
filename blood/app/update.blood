@@ -327,7 +327,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         cmds.after(std.time.millis(DISK_POLL_MS), .DiskPoll)
         return
     }
-    apply(mut s, move msg, mut cmds)
+    if msg is .MenuPick(cmd) && portal_message(mut s, cmd, mut cmds) {
+        // fall through: what was chosen may have changed the document
+    } else {
+        apply(mut s, move msg, mut cmds)
+    }
+    portal_wait(mut s, mut cmds)
     math_settle(mut s)
     // a save or a reload answers the banner at once
     if s.dlg.outside != "" { disk_check(mut s) }
@@ -436,6 +441,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Save => {
             s.commit()
             if s.path == "" {
+                if portal_request(mut s, "save") { return }
                 s.saving_as = true
                 refocus(mut cmds)
             } else {
@@ -445,6 +451,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .SaveAs => {
             s.commit()
+            if portal_request(mut s, "save") { return }
             s.saving_as = true
             s.path_field = s.path.clone()
             refocus(mut cmds)
