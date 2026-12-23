@@ -1,0 +1,40 @@
+/// The second half of app/src/welcomeWaits.test.ts, and a case of commands.test.ts that needs a
+/// preferences file.
+namespace quire.app
+
+test "parity welcome: a dialog opened over the Welcome screen leaves it there" {
+    let s = State.new()
+    s.screen = .Welcome
+    show_dialog(mut s, "settings")
+    assert s.dlg.open == "settings" && s.screen is .Welcome
+    s.dlg.open = ""
+    assert s.screen is .Welcome
+}
+
+test "parity welcome: the Welcome screen waits for the question about recovered work" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.private_run = true
+        s.screen = .Welcome
+        s.recovered.push(empty_document())
+        welcome_wait(mut s)
+        assert !(s.screen is .Welcome)
+        s.disk_answer("discard")
+        assert s.screen is .Welcome && !s.welcome_waits
+    }
+}
+
+test "parity commands: unreadable preferences give no recent commands" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-prefs")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all(std.path.join(dir, "quire"))?
+        std.sys.write_text(std.path.join(dir, "quire/prefs.json"), "not json")?
+        let s = State.new()
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("XDG_CONFIG_HOME", dir)])?) } {
+            load_dialog_prefs(mut s)
+        }
+        assert s.dlg.recent.len() == 0
+    }
+}

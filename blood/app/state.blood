@@ -176,6 +176,8 @@ pub struct State {
     note_retries: u32 = 0
     note_failed: Option<u64> = .None
     note_held: str = ""
+    /// The Welcome screen comes after the question about recovered work (welcomeWaits).
+    welcome_waits: bool = false
     /// The warnings banner (notes_banner.blood).
     notes_kind: str = ""
     notes_name: str = ""

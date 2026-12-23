@@ -159,7 +159,7 @@ pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
         std.Malformed { .. } => ""
     }
     for line in text.lines() {
-        if line.trim() != "" && out.len() < 8 { out.push(line.trim().clone()) }
+        if line.trim() != "" && out.len() < 10 { out.push(line.trim().clone()) }
     }
     out
 }
@@ -167,7 +167,7 @@ pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
 fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
     let list: Vec<str> = [path.clone()]
     for p in s.recent {
-        if p != path && list.len() < 8 { list.push(p.clone()) }
+        if p != path && list.len() < 10 { list.push(p.clone()) }
     }
     s.recent = move list
     if s.private_run { return }
@@ -361,6 +361,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     if msg is .NoteSave {
         note_timer(mut s, mut cmds)
         if !s.dirty && s.kept { s.keep_recovery() }
+        toast_settle(mut s, mut cmds)
         return
     }
     if msg is .Window(focused) {
@@ -368,6 +369,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         if !focused && s.focused {
             note_save_now(mut s)
             if !s.dirty && s.kept { s.keep_recovery() }
+            toast_settle(mut s, mut cmds)
         }
         // As the original: files changed by others are looked for when the window is back.
         if focused && !s.focused {
