@@ -1,0 +1,65 @@
+/// Port of app/src/names.test.ts (its pure parts).
+namespace quire.mathedit
+
+priv fn span(text: str, caret: u64) -> str {
+    match name_span(text, caret) {
+        .Some(s) => "${s.from} ${s.to} ${s.name} ${s.marker}|${s.typed}",
+        .None => "none",
+    }
+}
+
+test "name_span finds the name the caret is in or right after" {
+    assert span("x:=2T=", 5) == "4 5 T |T"
+    assert span("q*L.span^2", 5) == "2 8 L.span |L.s"
+    assert span("1.5m", 4) == "3 4 m |m"
+    assert span("2 'T", 4) == "2 4 T '|T"
+    assert span("y:=#G", 5) == "3 5 G #|G"
+    assert span("x:=25", 5) == "none"
+    assert span("a + b", 2) == "none"
+    assert span("25T", 1) == "none"
+    assert span("T:=20 °C", 8) == "6 8 °C |°C"
+    assert span("T:=20°", 6) == "5 6 ° |°"
+}
+
+priv fn m(name: str, kind: str, insert: str) -> Meaning { Meaning { name: name.clone(), kind: kind.clone(), insert: insert.clone() } }
+
+priv fn meaning_at(order: Vec<Meaning>, text: str, caret: u64) -> u64 {
+    match name_span(text, caret) {
+        .Some(s) => current_meaning(order, s, text) ?? 99,
+        .None => 98,
+    }
+}
+
+test "cycling a name visits yours, the unit, then the constant" {
+    let order = cycle_order([m("T", "variable", "T"), m("T", "unit", "'T"), m("Ts", "unit", "Ts")], "T")
+    assert order.len() == 2 && order[0].insert == "T" && order[1].insert == "'T"
+    let g = cycle_order([m("G", "constant", "#G"), m("G", "variable", "G"), m("G", "unit", "'G")], "G")
+    assert g.len() == 3 && g[0].kind == "variable" && g[1].kind == "unit" && g[2].kind == "constant"
+    assert meaning_at(order, "x:=2T", 5) == 0
+    assert meaning_at(order, "x:=2'T", 6) == 1
+    let grams = cycle_order([m("g", "unit", "'g"), m("g", "constant", "#g")], "g")
+    assert meaning_at(grams, "500 g", 5) == 0
+    assert meaning_at(grams, "m*g", 3) == 1
+}
+
+priv fn at_end(text: str) -> bool { unit_position(text, chars_of(text).len()) }
+
+test "a unit goes right after a number, or after a unit that follows one" {
+    assert at_end("T:=20 ")
+    assert at_end("T:=20")
+    assert at_end("x:=1.5e3 ")
+    assert at_end("g:=9.81 m/")
+    assert at_end("M:=5 kN*")
+    assert !at_end("y:=")
+    assert !at_end("y:=a*")
+    assert !at_end("y:=x2 ")
+    assert loosely_in("cel", "°C degree Celsius")
+    assert loosely_in("kN", "kN kilonewton")
+    assert !loosely_in("xyz", "kN kilonewton")
+}
+
+test "the list under a backslash: the exact name first" {
+    let c = completions("sqrt", 8)
+    assert c.len() > 0 && c[0].name == "sqrt" && c[0].insert == "sqrt(?)"
+    assert completions("table", 8)[0].insert == ""
+}

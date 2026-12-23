@@ -1,0 +1,186 @@
+/// Port of app/src/mathTree.test.ts, the parts outside the spec's tables.
+namespace quire.mathedit
+
+priv fn opened(text: str) -> Editor { Editor.from_text(text) }
+
+priv fn typed_text(text: str) -> str { Editor.from_text(text).text() }
+
+priv fn typed_keys(keys: str) -> Editor {
+    let e = Editor.new()
+    for c in chars_of(keys) { e.key(.Char(c.clone()), false) }
+    e
+}
+
+test "from_text opens what the editor holds, the = and the unit included" {
+    assert opened("M := q*L^2/8 = kN*m").sketch() == "M≔\\frac{q·L^{2}}{8} = kN·m‸"
+    assert typed_text("M := q*L^2/8 = kN*m") == "M := q*L^2/8 = kN*m"
+    assert typed_text("y →") == "y →"
+    assert typed_text("x =") == "x ="
+    assert opened("q*(L - x").sketch() == "q·(L-x‸⦆"
+    assert typed_text("a == b") == "a == b"
+    assert typed_text("s := \"a \\\"b\\\"\"") == "s := \"a \\\"b\\\"\""
+}
+
+test "a word after a unit and a space is a word of its own (#224)" {
+    assert typed_text("T ≥ 0 m and i < 3") == "T ≥ 0 m and i < 3"
+    assert typed_text("x > 2 mm or y") == "x > 2 mm or y"
+    assert typed_text("2 m s") == "2 m*s"
+    assert typed_text("2e5") == "2e5"
+    assert typed_keys("0 m and i").text() == "0 m and i"
+}
+
+test "from_expr builds the tree the parser's tree describes" {
+    let got = try {
+        let e = quire.ast.parse("M := q*L^2/8")?
+        let ed = Editor.from_expr(e)
+        ed.text()
+    } catch {
+        quire.ast.ParseError { .. } => "error"
+    }
+    assert got == "M := q*L^2/8"
+}
+
+test "brackets around a whole slot are the slot's, kept in the text only where typed" {
+    assert typed_text("(a + b)/2") == "(a + b)/2"
+    assert opened("(a + b)/2").sketch() == "\\frac{a+b}{2‸}"
+    assert typed_text("x^(2)") == "x^(2)"
+    assert typed_text("sqrt((a))") == "sqrt((a))"
+    assert typed_text("e^(x + 1)") == "e^(x + 1)"
+}
+
+test "a fraction taken apart keeps the brackets its text needed" {
+    let e = run("⟦(a + b)/2⟧{←}{←}{⌫}")
+    assert e.text() == "(a + b)*2"
+    assert e.sketch() == "(a+b)‸2"
+}
+
+test "plain words" {
+    assert run("Area").plain_words() is .Some(a) && a == "Area"
+    assert run("A␣medida").plain_words() is .Some(b) && b == "A medida"
+    assert run("a+b").plain_words().is_none()
+}
+
+test "copy and cut give linear text; paste types it" {
+    let e = run("M:=q*L^2/8{⇧←}{⇧←}")
+    assert e.selected_text() == "q*L^2/8"
+    assert e.cut_selection() == "q*L^2/8"
+    assert e.text() == "M := ?"
+    e.paste("q*L^2/8")
+    assert e.text() == "M := q*L^2/8"
+    let blank = Editor.new()
+    blank.paste("a/b + c")
+    assert blank.sketch() == "\\frac{a}{b}+c‸"
+    let over = run("x+y{⇧←}")
+    over.paste("2*z")
+    assert over.text() == "x + 2*z"
+}
+
+priv fn templated(move e: Editor, template: str) -> str {
+    e.insert_template(template)
+    e.sketch()
+}
+
+test "a gallery template goes in with the caret in its first slot" {
+    assert templated(Editor.new(), "sqrt(?)") == "\\sqrt{‸}"
+    assert templated(Editor.new(), "[?, ?; ?, ?]") == "\\mat{‸, □; □, □}"
+    assert templated(Editor.new(), "int(?, x, ?, ?)") == "\\int{‸}{□}{□}{x}"
+    assert templated(run("2*"), "(?)/(?)") == "2·\\frac{‸}{□}"
+    assert templated(Editor.new(), "log(?, 10)") == "log(‸?,10)"
+}
+
+priv fn wrapped(move e: Editor, how: str) -> str {
+    e.wrap_in(how)
+    e.sketch()
+}
+
+test "a selection is wrapped in a shape" {
+    assert wrapped(run("a+b{⇧←}{⇧←}{⇧←}"), "sqrt") == "\\sqrt{a+b‸}"
+    assert wrapped(run("x{⇧←}"), "abs") == "|x‸|"
+    assert wrapped(run("8{⇧←}"), "root") == "\\root{‸}{8}"
+    assert wrapped(Editor.new(), "sqrt") == "\\sqrt{‸}"
+}
+
+test "Tab goes to the next empty slot, then leaves" {
+    let e = Editor.new()
+    e.insert_template("[?, ?; ?, ?]")
+    e.key(.Tab, false)
+    assert e.sketch() == "\\mat{□, ‸; □, □}"
+    let f = run("a+b")
+    f.key(.Tab, false)
+    assert f.effect() is .Leave(d) && d == .Right
+}
+
+test "what one key begins, the next ends" {
+    let a = run("a=")
+    a.set_caret(a.caret(), false)
+    a.key(.Char("="), false)
+    assert a.sketch() == "a = ‸"
+    let b = run("a=")
+    b.symbolic()
+    b.key(.Char("="), false)
+    assert b.sketch() == "a →‸"
+    let c = run("a=")
+    c.insert_template("sqrt(?)")
+    c.key(.Char("="), false)
+    assert !c.sketch().contains("a=")
+    let x = run("x:")
+    x.set_caret(x.caret(), false)
+    x.key(.Char("="), false)
+    assert x.tree().show == .Value
+    let y = run("a␣")
+    assert y.space_typed()
+    y.set_caret(Pos { row: y.caret().row, i: 0 }, false)
+    assert !y.space_typed()
+}
+
+test "every key that changes the formula is a step; moving the caret is none" {
+    let e = run("a/b{←}{←}+c")
+    assert e.text() == "(a + c)/b"
+    for want in ["(a + ?)/b", "a/b", "a/?", "a", ""] {
+        assert e.undo()
+        assert e.text() == want
+    }
+    assert !e.undo()
+    assert e.redo()
+    assert e.text() == "a"
+}
+
+test "a step brings back the caret it had, and nothing left open for typing" {
+    let e = run("x^2+")
+    assert e.undo()
+    assert e.sketch() == "x^{2‸}"
+    e.key(.Char("+"), false)
+    assert e.sketch() == "x^{2+‸}"
+}
+
+test "a paste or a template is one step" {
+    let e = Editor.new()
+    e.paste("a+b*c")
+    assert e.undo()
+    assert e.text() == ""
+}
+
+priv fn counts(keys: str) -> Vec<u64> {
+    let h = run(keys).hints()
+    [h.ghosts.len(), h.missing.len(), h.empty.len(), h.bracketed.len(), h.no_base.len(), h.open.len()]
+}
+
+test "hints for drawing" {
+    assert counts("(a+")[0] == 1
+    assert counts("(a+")[1] == 1
+    assert counts("/")[2] == 2
+    assert counts("f(")[2] == 1
+    assert counts("f(){←}")[2] == 0
+    assert counts("c*{Ctrl+.}")[1] == 1
+    assert counts("c*/")[3] == 1
+    assert counts("^")[4] == 1
+    assert counts("a/")[5] == 1
+    assert counts("a/{←}")[5] == 0
+}
+
+test "a click puts the caret, and ends typing into open slots" {
+    let e = run("a/b")
+    e.set_caret(Pos { row: e.tree().main, i: 0 }, false)
+    assert e.sketch() == "‸\\frac{a}{b}"
+    assert e.hints().open.len() == 0
+}

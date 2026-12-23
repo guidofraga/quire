@@ -4,9 +4,11 @@ namespace quire.pdf
 /// What text needs from the document around it.
 pub struct TextCtx {
     fonts: Vec<Font>
-    math: math.tex.MathFont
+    math: MathFace
     /// Region id to the words a reference reads ("Figure 2", "Section 1.1").
     labels: Map<str, str> = Map.new()
+    /// A result field as typed to the value it shows.
+    fields: Map<str, str> = Map.new()
 }
 
 priv fn inlines(c: TextCtx, xs: Vec<quire.doc.djot.Inline>, st: Style, mut out: Vec<Piece>) {
@@ -25,7 +27,14 @@ priv fn inlines(c: TextCtx, xs: Vec<quire.doc.djot.Inline>, st: Style, mut out: 
             .Mark(k) => inlines(c, k, styled(st, "m"), mut out),
             .Code(s) => words(c.fonts, st, s, mut out),
             .Math { tex, display } => out.push(tex_piece(c, tex, st, display)),
-            .Field(f) => words(c.fonts, styled(st, "field"), f, mut out),
+            .Field(f) => {
+                // a field with no value stays as typed, in the error's colour
+                if c.fields.get_view(f) is .Some(v) { words(c.fonts, st, v, mut out) } else {
+                    let bad = st
+                    bad.color = RED
+                    words(c.fonts, bad, f, mut out)
+                }
+            },
             .Link { url, children, .. } => {
                 let link = st
                 link.color = LINK

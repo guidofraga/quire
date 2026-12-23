@@ -136,7 +136,7 @@ priv fn single(f: Sx, x: str, d: u64, mut w: Work) -> Option<Sx> {
                     if lin != f { return int(lin, x, d, mut w) }
                     return .None
                 }
-                if p is .N(k) && k is .Rat(-1, 2) { return inverse_root(b, x, mut w) }
+                if p is .N(k) && k is .Rat(rn, rd) && i_eq(rn, -1) && i_eq(rd, 2) { return inverse_root(b, x, mut w) }
                 return .None
             }
             // c^(a*x + b) = c^(…)/(a ln c)
@@ -354,7 +354,7 @@ priv fn linearize(e: Sx, mut w: Work) -> Sx {
     let count: u64 = 0
     for f in factors_or_self(e) {
         let (b, k) = base_exp(f)
-        let times = if k is .N(n) && n is .Rat(v, 1) && v >= 1 && v <= 8 { v } else { 0 }
+        let times = if k is .N(n) && num_integer(n) is .Some(v) && v >= 1 && v <= 8 { v } else { 0 }
         if times > 0 && is_wave(b) {
             for _ in 0..times.to_u64() {
                 count += 1

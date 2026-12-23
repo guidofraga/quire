@@ -58,8 +58,7 @@ priv fn show(e: Sx, mut w: Work) -> str {
 }
 
 priv fn parse_num(text: str) -> Sx {
-    let i: Option<i64> = try std.num.parse_i64(text)
-    if i is .Some(v) { return int_s(v) }
+    if i_parse(text) is .Some(v) { return Sx.N(num_whole(v)) }
     let f = std.num.parse_f64(text) ?? std.f64.NAN
     Sx.N(Num.Float(f))
 }
