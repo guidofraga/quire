@@ -213,6 +213,16 @@ test "an ordinary folder and a document moved away are not saved into" {
                 _ => true,
             }
             assert refused_gone && !quire.doc.single.exists(gone)
+            let moved = "${t.path()}/moved.quire"
+            let first = quire.service.files.save_checked(bundle(with_expr("a := 1")?, moved), moved, .None, quire.service.files.Staged.new())?
+            std.sys.Fs.rename(moved, "${t.path()}/elsewhere.quire")?
+            let refused_moved = try {
+                let _ = quire.service.files.save_checked(bundle(with_expr("a := 1")?, moved), moved, first.stamp.clone(), quire.service.files.Staged.new())?
+                false
+            } catch {
+                _ => true,
+            }
+            assert refused_moved && !quire.doc.single.exists(moved)
             t.close_quiet()
         } catch {
             _ => assert false,

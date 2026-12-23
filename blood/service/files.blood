@@ -172,8 +172,13 @@ pub fn save_checked(b: quire.doc.Bundle, path: str, expect: Option<str>, staged:
         fail quire.doc.DocError { message: "this file is not saved over: save to a .quirez or .quire file" }
     }
     if expect is .Some(want) {
-        if file_stamp(path) is .Some(now) {
-            if now != want { return Saved { stamp: .Some(now.clone()), warnings: [], conflict: true } }
+        match file_stamp(path) {
+            .Some(now) => if now != want { return Saved { stamp: .Some(now.clone()), warnings: [], conflict: true } },
+            // what was opened has been moved or deleted: writing here would leave its pictures
+            // and other files behind
+            .None => if !quire.doc.single.exists(path) {
+                fail quire.doc.DocError { message: "$path is no longer there (moved or deleted outside Quire): save it under another name; nothing was saved" }
+            },
         }
     }
     let warnings = quire.doc.save_with(b, path, staged.files.clone())?
