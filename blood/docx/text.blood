@@ -95,7 +95,7 @@ fn inline_runs(mut w: Writer, rep: quire.service.Report, ctx: TextCtx, mut st: W
     let out: str = ""
     for x in xs {
         match x {
-            .Text(s) => out.push(rpr.text(s))
+            .Text(s) | .Smart(s) => out.push(rpr.text(s))
             .Softbreak => out.push(rpr.text(" "))
             .Hardbreak => out.push(rpr.raw("<w:br/>"))
             .Emph(k) => {
@@ -370,7 +370,7 @@ pub fn text_runs(mut w: Writer, rep: quire.service.Report, src: str, base: RPr, 
 fn words_of(xs: Vec<quire.doc.djot.Inline>, mut out: str) {
     for x in xs {
         match x {
-            .Text(s) => out.push(s)
+            .Text(s) | .Smart(s) => out.push(s)
             .Code(s) => out.push(s)
             .Softbreak | .Hardbreak => out.push(" ")
             .Emph(k) | .Strong(k) | .Sup(k) | .Sub(k) | .Delete(k) | .Insert(k) | .Mark(k) => words_of(k, mut out)
