@@ -350,7 +350,7 @@ priv fn body_font(c: Converter) -> (str, str) {
     ("Arial", "10")
 }
 
-priv fn convert_dom(d: Dom, file_name: str) -> Imported fails { SmathError } {
+priv fn convert_dom(d: Dom, file_name: str) -> Imported {
     let c = Converter {}
     let settings = xchild(d, 0, "settings")
     let out = JObj {}

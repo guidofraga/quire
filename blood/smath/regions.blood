@@ -59,14 +59,8 @@ priv fn reading_order(a: Reg, b: Reg) -> Ordering {
 priv fn region_list(mut c: Converter, d: Dom, parent: u64, ox: i64, oy: i64) -> Vec<Reg> {
     let found: Vec<Reg> = []
     for r in xchildren(d, parent, "region") { region_el(mut c, d, r, ox, oy, mut found) }
-    let out: Vec<Reg> = []
-    while !found.is_empty() {
-        let next = found.pop() catch { std.NotFound { .. } => break }
-        let at: u64 = 0
-        while at < out.len() && reading_order(out[at], next) == .Less { at += 1 }
-        let _ = try out.insert(at, move next)
-    }
-    out
+    found.sort_by { a, b => reading_order(a, b) }
+    found
 }
 
 /// The output regions for one `<region>` element. Any failure inside becomes a warning and
@@ -353,7 +347,7 @@ priv fn strip_attr_line(s: str) -> str {
 priv fn uniform_style(paras: Vec<Para>, key: str, size: bool) -> Option<str> {
     let found: Vec<str> = []
     for p in paras {
-        let value = p.css.lookup(key.clone())
+        let value = p.css.get_view(key)
         if value is .Some(v) {
             let shown: str = if size { v.replace("px", "") } else { v.clone() }
             if (!size || !shown.is_empty()) && !found.contains(shown) { found.push(shown) }
