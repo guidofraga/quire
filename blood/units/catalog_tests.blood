@@ -1,0 +1,9 @@
+namespace quire.units
+
+test "catalog has every built-in unit" {
+    assert catalog().len() == 844
+    assert catalog_len() == 844
+    assert unit_info("kN").is_some()
+    assert unit_info("kN").unwrap_or(UnitInfo { symbol: "", aliases: [], title: "", quantity: .None, unit: Unit { factor: 0.0, dim: Dim.none(), offset: 0.0 }, prefixable: false, quoted: false, prefix: .None }).title == "kilonewton"
+    assert unit_index("nope").is_none()
+}

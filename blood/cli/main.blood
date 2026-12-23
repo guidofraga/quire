@@ -74,9 +74,12 @@ priv fn pad(s: str, w: u64) -> str {
 
 /// A bundle as `quire eval` and `quire check` open it.
 priv fn open(path: str) -> quire.doc.Bundle needs { std.sys.Fs } fails { CliError } {
-    try { quire.doc.load(path)? } catch {
+    let bundle = try { quire.doc.load(path)? } catch {
         e => fail CliError { message: e.message.clone() },
     }
+    // a document stored with the earlier rule computes as it did
+    quire.service.upgrade_document(mut bundle.document)
+    bundle
 }
 
 /// How `quire eval` names a line.
@@ -233,7 +236,9 @@ priv fn cmd_fmt_check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio
     let total: u64 = 0
     let failures: Vec<str> = []
     for doc_path in docs {
-        let bundle = open(doc_path)?
+        let bundle = try { quire.doc.load(doc_path)? } catch {
+            e => fail cli_error(e.message),
+        }
         for p in bundle.document.flatten() {
             let .Some(r) = bundle.document.at(p.path) else { continue }
             let .Some(expr) = r.text("expr") else { continue }
@@ -367,6 +372,7 @@ priv fn cmd_export(input: str, output: str) -> bool needs { std.sys.Fs, std.sys.
     let bundle = try { quire.doc.load(input)? } catch {
         e => fail cli_error("$input: ${e.message}"),
     }
+    quire.service.upgrade_document(mut bundle.document)
     let report = quire.service.report(bundle.document)
     let bytes = try { quire.docx.export(bundle.document, report)? } catch {
         e => fail cli_error("$output: ${e.message}"),
