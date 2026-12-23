@@ -723,6 +723,28 @@ def scroll(s):
     check(s.pixels() != before, "the page did not scroll")
 
 
+@scenario
+def ctrl_wheel_zoom(s):
+    """Ctrl+wheel on the free canvas zooms at the pointer; a plain wheel only pans."""
+    p = s.write_doc("z.quire", [math(1, "x := 1", 0, 40)])
+    s.start(p)
+    zoom = lambda: s.d.screen().root.get_image(1150, 0, 80, 40, X.ZPixmap, 0xffffffff).data
+    before = zoom()
+    s.wheel(630, 500, 2)
+    check(zoom() == before, "a plain wheel changed the zoom")
+    ctrl = s.d.keysym_to_keycode(XK.XK_Control_L)
+    xtest.fake_input(s.d, X.KeyPress, ctrl)
+    s.d.sync()
+    try:
+        s.wheel(630, 500, -3)
+    finally:
+        xtest.fake_input(s.d, X.KeyRelease, ctrl)
+        s.d.sync()
+    s.must_live("zooming")
+    s.shot("zoomed")
+    check(zoom() != before, "Ctrl+wheel did not zoom")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--app", default=os.path.join(HERE, "..", "build", "quire-app"))
