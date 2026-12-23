@@ -16,6 +16,9 @@ pub enum Effect<Msg> {
     After { delay_ns: u64, msg: Msg },
     /// Move keyboard focus to `key` (`NO_KEY` clears focus).
     Focus { key: ui.Id },
+    /// Bring `[at, at + len)` of the scroll view `key`'s content into view. With `lead` below
+    /// zero only as far as needed; otherwise `at` lands that fraction of the view from its top.
+    ScrollTo { key: ui.Id, at: f32, len: f32, lead: f32 },
     Animate { key: ui.Id, prop: ui.Prop, to: f32, token: ui.motion.Token },
     /// Exit the runner loop cleanly.
     Quit,
@@ -31,6 +34,7 @@ pub fn Effect.map<Msg, Out>(move e: ui.Effect<Msg>, wrap: |move Msg| -> Out) -> 
         .Send { msg } => (false, 0u64, move msg)
         .After { delay_ns, msg } => (true, delay_ns, move msg)
         .Focus { key } => return .Focus { key }
+        .ScrollTo { key, at, len, lead } => return .ScrollTo { key, at, len, lead }
         .Animate { key, prop, to, token } => return .Animate { key, prop, to, token }
         .Quit => return .Quit
         .Fullscreen => return .Fullscreen
@@ -108,6 +112,11 @@ pub fn Cmds.focus<Msg>(mut c: ui.Cmds<Msg>, key: ui.Id) {
     c.items.push(ui.Effect<Msg>.Focus { key })
 }
 
+/// Bring part of the scroll view `key`'s content into view (`Effect.ScrollTo`).
+pub fn Cmds.scroll_to<Msg>(mut c: ui.Cmds<Msg>, key: ui.Id, at: f32, len: f32, lead: f32) {
+    c.items.push(ui.Effect<Msg>.ScrollTo { key, at, len, lead })
+}
+
 /// Send the animated property `prop` of `key` to `to` using `token`.
 pub fn Cmds.animate<Msg>(mut c: ui.Cmds<Msg>, key: ui.Id, prop: ui.Prop, to: f32, token: ui.motion.Token) {
     c.items.push(ui.Effect<Msg>.Animate { key, prop, to, token })
@@ -143,6 +152,7 @@ pub fn Cmds.scope<Msg, Child, R>(mut c: ui.Cmds<Msg>, wrap: |move Child| -> Msg,
                 .Send { msg } => (false, 0u64, move msg)
                 .After { delay_ns, msg } => (true, delay_ns, move msg)
                 .Focus { key } => { c.items.push(.Focus { key }); continue }
+                .ScrollTo { key, at, len, lead } => { c.items.push(.ScrollTo { key, at, len, lead }); continue }
                 .Animate { key, prop, to, token } => { c.items.push(.Animate { key, prop, to, token }); continue }
                 .Quit => { c.items.push(.Quit); continue }
                 .Fullscreen => { c.items.push(.Fullscreen); continue }

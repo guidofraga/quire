@@ -5,7 +5,7 @@ pub fn document_argument(args: Vec<str>) -> Option<str> {
     let skip = false
     for a in args {
         if skip { skip = false }
-        else if a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" || a == "--theme" { skip = true }
+        else if a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" || a == "--theme" || a == "--dump-texts" { skip = true }
         else if a == "--dark" || a == "--no-script" || a == "--bench" { continue }
         else if !a.starts_with("--") { return .Some(a.clone()) }
     }
@@ -86,6 +86,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             if document_argument(args) is .Some(path) { bench(mut r, mut s, path) }
             return 0u8
         }
+        // for comparing with the original's pictures: every drawn text and its box, to a file
+        let dump = ""
+        for i in 0..args.len() {
+            if args[i] == "--dump-texts" && i + 1 < args.len() { dump = args[i + 1].clone() }
+        }
         // looks now and then whether the open file changed on disk; `update` re-arms it
         let polling = s.private_run
         while r.next(mut s, { _, mut sh =>
@@ -95,6 +100,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         },
             { _, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
+            if dump != "" { write_texts(dump, r.texts(ui.app.MAIN)) }
             // the file dialogs, like the clipboard, are the host's: `update` only asks
             if portal_pump(mut s) is .Some(answer) {
                 let _ = r.send(mut s, ui.app.MAIN, .MenuPick(answer), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
@@ -120,4 +126,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         }
         if r.is_open(ui.app.MAIN) || r.open_error_count() == 0 { 0u8 } else { 2u8 }
     }
+}
+
+/// One line per text: `x<TAB>y<TAB>w<TAB>h<TAB>text`, in logical points.
+fn write_texts(path: str, texts: Vec<(str, ui.Rect)>) needs { std.sys.Fs } {
+    let out = ""
+    for t in texts {
+        out.push("${t.1.x}\t${t.1.y}\t${t.1.w}\t${t.1.h}\t${t.0.replace("\n", " ")}\n")
+    }
+    std.sys.Fs.write(path, std.bytes.of_str(out)) catch { _ => () }
 }
