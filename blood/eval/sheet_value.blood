@@ -71,19 +71,6 @@ priv fn truthy(x: CV) -> bool fails { quire.eval.EvalError } {
     }
 }
 
-priv fn negate(v: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalError } {
-    match v {
-        .Num(q) => quire.eval.Value.quantity(-q.v, q.dim),
-        .Matrix(m) => {
-            let data: Vec<quire.eval.Value> = []
-            for x in m.data { data.push(negate(x)?) }
-            quire.eval.Value.Matrix(quire.eval.Matrix { rows: m.rows, cols: m.cols, data })
-        }
-        .Sym(_) => quire.eval.ops.arith(.Mul, quire.eval.Value.num(-1.0), v)?,
-        .Str(_) => fail err("cannot negate a string"),
-    }
-}
-
 priv fn holds(op: quire.ast.CmpOp, lt: bool, eq: bool, gt: bool) -> bool {
     match op {
         .Eq => eq,
@@ -92,59 +79,6 @@ priv fn holds(op: quire.ast.CmpOp, lt: bool, eq: bool, gt: bool) -> bool {
         .Le => lt || eq,
         .Gt => gt,
         .Ge => gt || eq,
-    }
-}
-
-priv fn compare_values(op: quire.ast.CmpOp, a: quire.eval.Value, b: quire.eval.Value) -> bool fails { quire.eval.EvalError } {
-    let equality = op == quire.ast.CmpOp.Eq || op == quire.ast.CmpOp.Ne
-    match a {
-        .Num(x) => match b {
-            .Num(y) => {
-                let xd = x.dim
-                let yd = y.dim
-                // a plain zero takes the other side's units
-                if xd != yd && xd.is_none() && x.v == 0.0 {
-                    xd = yd
-                } else if xd != yd && yd.is_none() && y.v == 0.0 {
-                    yd = xd
-                }
-                if xd != yd { fail err("cannot compare ${quire.eval.describe_dim(xd)} and ${quire.eval.describe_dim(yd)}") }
-                // the tolerance is relative, so it must not make every number equal to ∞
-                let close = std.f64.is_finite(x.v) && std.f64.is_finite(y.v) && std.f64.abs(x.v - y.v) <= 1.0e-12 * std.f64.max(std.f64.abs(x.v), std.f64.abs(y.v))
-                let eq = x.v == y.v || close
-                holds(op, x.v < y.v && !eq, eq, x.v > y.v && !eq)
-            }
-            .Matrix(_) => {
-                if !equality { fail err("cannot compare ${kind_of(a)} with ${kind_of(b)}") }
-                op == quire.ast.CmpOp.Ne
-            }
-            _ => fail err("cannot compare ${kind_of(a)} with ${kind_of(b)}"),
-        },
-        .Str(x) => match b {
-            .Str(y) => {
-                if !equality { fail err("strings can only be compared with == and ≠") }
-                (x == y) == (op == quire.ast.CmpOp.Eq)
-            }
-            _ => fail err("cannot compare ${kind_of(a)} with ${kind_of(b)}"),
-        },
-        .Matrix(m) => match b {
-            .Matrix(n) => {
-                if !equality { fail err("cannot compare ${kind_of(a)} with ${kind_of(b)}") }
-                let eq = m.rows == n.rows && m.cols == n.cols && m.data.len() == n.data.len()
-                if eq {
-                    for i in 0..m.data.len() {
-                        if !compare_values(.Eq, m.data[i], n.data[i])? { eq = false }
-                    }
-                }
-                eq == (op == quire.ast.CmpOp.Eq)
-            }
-            .Num(_) => {
-                if !equality { fail err("cannot compare ${kind_of(a)} with ${kind_of(b)}") }
-                op == quire.ast.CmpOp.Ne
-            }
-            _ => fail err("cannot compare ${kind_of(a)} with ${kind_of(b)}"),
-        },
-        .Sym(_) => fail err("cannot compare ${kind_of(a)} with ${kind_of(b)}"),
     }
 }
 
@@ -171,5 +105,5 @@ priv fn compare_cells(op: quire.ast.CmpOp, x: CV, y: CV) -> bool fails { quire.e
     if y is .Blank {
         if a is .Num(q) { b = quire.eval.Value.quantity(0.0, q.dim) }
     }
-    compare_values(op, a, b)?
+    quire.eval.ops.compare(op, a, b)?
 }
