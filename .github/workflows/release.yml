@@ -79,7 +79,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tree=$(git rev-parse "$GITHUB_SHA^{tree}")
-          need='["test","app-linux","app-macos-windows (macos-latest)","app-macos-windows (windows-latest)"]'
+          need='["test","app-linux","app-macos-windows (macos)","app-macos-windows (windows)"]'
           for run in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request \
               --status success --limit 40 --json databaseId,headSha --jq '.[] | "\(.databaseId):\(.headSha)"'); do
             id=${run%%:*}; sha=${run#*:}
@@ -162,7 +162,8 @@ jobs:
             args: ""
           - platform: ubuntu-22.04
             args: ""
-          - platform: macos-latest
+          # an Intel Mac while GitHub is short of Apple Silicon ones (see ci.yml): it builds for both
+          - platform: macos-26-intel
             args: "--target universal-apple-darwin"
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 90
@@ -185,7 +186,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Both macOS architectures
-        if: matrix.platform == 'macos-latest'
+        if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
