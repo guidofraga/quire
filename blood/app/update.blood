@@ -26,6 +26,10 @@ namespace quire.app
     Welcome
     Back
     Zoom(f64)
+    /// The free canvas: a wheel turn, a hand drag (`.None` lets go), a zoom about a point.
+    Pan { dx: f64, dy: f64 }
+    Grab(Option<(f64, f64)>)
+    CanvasZoom { factor: f64, x: f64, y: f64 }
     ToggleDark
     ToggleOutline
     ToggleInspector
@@ -433,6 +437,12 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.path_field = ""
         }
         .Back => s.screen = .Editor
+        .Pan { dx, dy } => pan(mut s, dx, dy),
+        .Grab(at) => {
+            if s.grab is .Some(from) && at is .Some(to) { pan(mut s, from.0 - to.0, from.1 - to.1) }
+            s.grab = at.clone()
+        },
+        .CanvasZoom { factor, x, y } => canvas_zoom(mut s, factor, x, y),
         .Zoom(factor) => {
             let z = s.zoom * factor
             s.zoom = if z < 0.5 { 0.5 } else if z > 2.5 { 2.5 } else { z }

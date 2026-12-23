@@ -10,8 +10,8 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let ground = v.style(ui.Style { bg: .Some(if s.canvas { paper() } else { p.canvas }) })
     let g = s.geom
     v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, if s.canvas { 0.0 } else { 24.0 }) }) { mut v =>
-        v.col("center", ui.Box { align: .Center }) { mut v =>
-        v.stack("sheet", ui.Box { w: .Fixed(px(s, g.w)) }) { mut v =>
+        v.col("center", camera_box(s)) { mut v =>
+        v.stack("sheet", sheet_box(s)) { mut v =>
             let white = v.style(ui.Style {
                 bg: .Some(paper()), border: .Some(rgba(0x000000, 0.12)), border_w: 0.5
                 shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.14
@@ -45,6 +45,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             }
         }
         }
+        if s.canvas { canvas_input(s, mut v) }
     }
 }
 

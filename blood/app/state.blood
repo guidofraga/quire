@@ -135,6 +135,10 @@ pub struct State {
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
     zoom: f64 = 1.0
+    /// The free canvas: how far the view is into its sheet, and where a hand drag is.
+    cam_x: f64 = 2000.0
+    cam_y: f64 = 2000.0
+    grab: Option<(f64, f64)> = Option.None
     dark: bool = false
     outline: bool = false
     inspector: bool = false
@@ -905,7 +909,7 @@ pub fn State.refresh(mut s: State) {
     if s.canvas {
         // The canvas starts at (48, 24) in the viewport and keeps the paper's printable width.
         let width = s.geom.w - s.geom.left - s.geom.right
-        s.geom = PageGeom { w: 1280.0, h: 100000.0, top: 23.0, left: 47.0, right: 1280.0 - 47.0 - width, bottom: 0.0 }
+        s.geom = PageGeom { w: CANVAS_MARGIN + 1280.0, h: 100000.0, top: CANVAS_MARGIN + 23.0, left: CANVAS_MARGIN + 47.0, right: 1280.0 - 47.0 - width, bottom: 0.0 }
     }
     collect(s.doc.regions, 0.0, 0.0, s.geom.w - s.geom.left - s.geom.right, mut items)
     for i in 0..items.len() {
