@@ -68,6 +68,7 @@ pub fn load_dialog_prefs(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     s.dlg.loaded = true
     let .Some(file) = dlg_prefs_file() else { return }
     let text = std.sys.Fs.read_text(file) catch {
+        // Harmless: unreadable preferences are the defaults
         std.sys.IoError { .. } => ""
         std.Malformed { .. } => ""
     }

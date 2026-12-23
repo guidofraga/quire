@@ -180,5 +180,6 @@ fn write_texts(path: str, texts: Vec<(str, ui.Rect)>) needs { std.sys.Fs } {
     for t in texts {
         out.push("${t.1.x}\t${t.1.y}\t${t.1.w}\t${t.1.h}\t${t.0.replace("\n", " ")}\n")
     }
+    // Harmless: a debugging dump, its reader sees there is no file
     std.sys.Fs.write(path, std.bytes.of_str(out)) catch { _ => () }
 }

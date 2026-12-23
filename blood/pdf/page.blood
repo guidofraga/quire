@@ -103,8 +103,9 @@ pub fn paginate(mut list: Vec<Item>, height: f64) -> u64 {
         }
         let top = y - k.to_f64() * height
         let brk = list[i].page_break
-        let first_cut = if list[i].block.cuts.is_empty() { h } else { list[i].block.cuts[0] }
-        let splits = !brk && !list[i].keep && !list[i].block.cuts.is_empty() && h > height * 0.5
+        let allowed = cuts_after(list[i].block, 0.0)
+        let first_cut = if allowed.is_empty() { h } else { allowed[0] }
+        let splits = !brk && !list[i].keep && !allowed.is_empty() && h > height * 0.5
         if top > 0.0 && top + h > height && !brk && ((splits && first_cut > height - top) || (!splits && h <= height)) {
             push += (k + 1).to_f64() * height - y
             y = (k + 1).to_f64() * height
@@ -127,8 +128,7 @@ pub fn paginate(mut list: Vec<Item>, height: f64) -> u64 {
             push = std.f64.max(push, break_to.to_f64() * height - (base + h))
         }
         if (splits || h > height) && top + h > height {
-            let cuts = list[i].block.cuts.clone()
-            let head = list[i].block.head
+            let head = repeated(list[i].block)
             let from = 0.0
             let j = k
             let room = height - top
@@ -140,11 +140,12 @@ pub fn paginate(mut list: Vec<Item>, height: f64) -> u64 {
             span_from.push(0.0)
             span_push.push(push)
             while from + room < h && list[i].parts.len() < 1000 {
-                let to = -1.0
-                for c in cuts {
-                    if c > from && c - from <= room { to = c }
+                let to: f64 = -1.0
+                for c in cuts_after(list[i].block, from) {
+                    if to < 0.0 || c - from <= room { to = c }
+                    if c - from > room { break }
                 }
-                if to < 0.0 { to = from + room }
+                if to < 0.0 { break }
                 list[i].parts.push(Part { page: j, top: at, from, to })
                 from = to
                 j += 1
@@ -174,11 +175,13 @@ pub fn place(it: Item, p: Part, g: Geom, mut ops: Vec<Op>) {
         put(mut ops, it.block.ops, dx, dy)
         return
     }
-    let repeat = p.from > 0.0 && it.block.head > 0.0
+    let above = repeated(it.block)
+    let repeat = p.from > 0.0 && above > 0.0
     if repeat {
-        for i in 0..it.block.head_ops { ops.push(moved(it.block.ops[i], dx, dy)) }
+        put(mut ops, it.block.cont, dx, dy + 2.0)
+        for i in 0..it.block.head_ops { ops.push(moved(it.block.ops[i], dx, dy + 2.0 + it.block.cont_h - it.block.head_top)) }
     }
-    let shift = if repeat { it.block.head - p.from } else { -p.from }
+    let shift = if repeat { above - p.from } else { -p.from }
     for o in it.block.ops {
         let at = anchor(o)
         if at >= p.from && at < p.to { ops.push(moved(o, dx, dy + shift)) }
@@ -269,4 +272,24 @@ pub fn band(s: Sheet, page: std.json.Value, g: Geom, top: bool, k: u64, pages: u
         let ry = if top { y + row_h + 3.0 } else { y - 3.0 - width }
         ops.push(Op.Rect { x: g.left, y: ry, w: g.content_w, h: width, color: color_of(text_of(rule, "color"), color) })
     }
+}
+
+/// The cuts allowed after `from` (the original's `cutsAfter`): not under the header row, and
+/// with at least `min_lines` on each side.
+priv fn cuts_after(b: Block, from: f64) -> Vec<f64> {
+    let at: Vec<f64> = []
+    for c in b.cuts { if c > b.head + 1.0 && c < b.h - 6.0 { at.push(c) } }
+    let n = at.len()
+    let start: u64 = 0
+    for i in 0..n { if at[i] == from { start = i + 1 } }
+    let out: Vec<f64> = []
+    for i in 0..n { if at[i] > from && i + 1 >= start + b.min_lines && n - i >= b.min_lines { out.push(at[i]) } }
+    out
+}
+
+/// The height of what stands above a split table's later parts: the "(continued)" line and the
+/// header row.
+priv fn repeated(b: Block) -> f64 {
+    let header = std.f64.max(b.head - b.head_top, 0.0)
+    if b.cont_h == 0.0 && header == 0.0 { 0.0 } else { 2.0 + b.cont_h + header }
 }

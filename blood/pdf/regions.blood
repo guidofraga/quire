@@ -336,6 +336,7 @@ pub fn captioned(s: Sheet, r: quire.doc.Region, label: str, move inner: Block) -
         put(mut out.ops, fl.block.ops, 0.0, 0.0)
         for c in inner.cuts { out.cuts.push(c + dy) }
         if inner.head > 0.0 { out.head = inner.head + dy }
+        out.head_top = inner.head_top + dy
         out.h = inner.h + dy
     }
     out
