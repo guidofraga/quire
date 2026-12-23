@@ -197,6 +197,38 @@ test "share: a link cut short, or holding what is no document, is refused" {
     assert refused("%%%", 16_000_000) == "damaged"
 }
 
+test "share: a link over unsaved work asks first, and Discard opens it" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.show_document(shared_doc("mine"), "")
+        s.dirty = true
+        let link = share_link_on(parse_document("{\"format\":\"quire/1\",\"regions\":[]}") ?? empty_document(), "https://example.org/")
+        paste_text(mut s, link)
+        assert s.doc.regions.len() == 2 && s.asking == "paste-text:$link"
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        discard_and_go(mut s, mut cmds)
+        assert s.doc.regions.len() == 0 && s.asking == ""
+    }
+}
+
+test "symbols: in English they stay searchable while the interface speaks another language" {
+    assert quire.app.completion.category_title(.En, "fraction") == "Fraction"
+    assert quire.app.completion.symbol_rows(.PtBr, quire.mathedit.completions("sqrt", 8))[0].glyph == "Raiz quadrada"
+    assert quire.app.completion.symbol_rows(.En, quire.mathedit.completions("sqrt", 8))[0].glyph == "Square root"
+}
+
+test "csv: a formula cell is exported as the grid shows it" {
+    provide { std.sys.Host } {
+        let to = "/tmp/quire-parity-clip-formula.csv"
+        let s = State.new()
+        s.show_document(parse_document("{\"format\":\"quire/1\",\"meta\":{\"lang\":\"pt-BR\"},\"regions\":[{\"id\":\"g\",\"kind\":\"table\",\"at\":[0,0],\"rows\":[[\"1.5 kN/m^3\",\"=A1*3\"]]}]}") ?? empty_document(), "")
+        s.selected = "g"
+        act_export_csv(mut s, to)
+        let out: str = std.sys.Fs.read_text(to) ?? ""
+        assert out == "\u{feff}1,5 kN/m³;4500 N/m³\r\n"
+    }
+}
+
 test "share: unpacking stops past the limit" {
     let long = "x".repeat(2_000_000)
     let encoded = share_encode(shared_doc(long).to_json())

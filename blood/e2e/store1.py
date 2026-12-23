@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""store.ts by keys: Ctrl+Enter's page break makes room and takes the line below it along, and
-Delete closes the gap a line leaves.
+"""store.ts by keys: Ctrl+A then Delete, and Ctrl+Enter's page break at the insertion point.
 
     python3 -I blood/e2e/store1.py --app PATH [--out DIR] [SCENARIO...]
 """
@@ -30,6 +29,24 @@ def store1_select_all_delete_undo(s):
     s.key("z", ctrl=True)
     s.shot("undone")
     check(ys(s, p) == [0, 90], "undo: %r" % ys(s, p))
+
+
+@scenario
+def store1_page_break_at_insertion_point(s):
+    """Ctrl+Enter on empty paper puts a page break there and moves the line below it down."""
+    p = s.write_doc("b.quire", [math(0, "a := 2", 0, 0), math(1, "b := 3", 0, 54)])
+    s.start(p)
+    s.click(300, 100)
+    s.key("Return", ctrl=True)
+    s.shot("broken")
+    s.key("s", ctrl=True)
+    r = read_doc(p)["regions"]
+    br = [x for x in r if x.get("kind") == "pagebreak"]
+    check(len(br) == 1, "no page break: %r" % r)
+    y = br[0]["at"][1]
+    check(0 < y < 90, "break not at the point: %r" % r)
+    below = [x for x in r if x.get("expr", "").startswith("b")][0]
+    check(below["at"][1] >= y + 18, "line below not clear of the break: %r" % r)
 
 
 if __name__ == "__main__":

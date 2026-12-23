@@ -383,7 +383,10 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
         }
         if item.note != "" { word(mut v, "note", item.note, px(s, 13.3), if s.typeset { TEXT_FACE } else { SANS_FACE }, page_muted(), asc, if s.typeset { 0.96 } else { 1.07 }) }
     }
-    if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
+    if item.error != "" {
+        if item.error_lines.len() < 2 { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
+        else { for k in 0..item.error_lines.len() { line_text(mut v, "error${k}", item.error_lines[k], px(s, 11.0), 0, error_ink()) } }
+    }
 }
 
 fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {

@@ -77,8 +77,8 @@ fn sel_place(mut s: State, origins: Vec<(str, f64, f64)>, dx: f64, dy: f64) -> b
         mx = std.f64.min(mx, o.1)
         my = std.f64.min(my, o.2)
     }
-    let dx = std.f64.max(dx, 0.0 - mx)
-    let dy = std.f64.max(dy, 0.0 - my)
+    let dx = if s.canvas { dx } else { std.f64.max(dx, 0.0 - mx) }
+    let dy = if s.canvas { dy } else { std.f64.max(dy, 0.0 - my) }
     let moved = false
     for o in origins {
         let .Some(r) = find_region(s.doc, o.0) else { continue }
@@ -115,7 +115,13 @@ pub fn State.nudge_selection(mut s: State, dx: f64, dy: f64) -> u64 {
     let steps = s.undo.len()
     s.move_selection(dx, dy)
     // the step just taken is the run's first one over again
-    if joins && s.undo.len() > steps { let _ = try s.undo.pop() }
+    if joins && s.undo.len() > steps {
+        let top = s.undo.len()
+        let _ = try s.undo.pop()
+        let merged: Vec<(u64, f64, f64)> = []
+        for e in s.shifts { merged.push((if e.0 == top { top - 1 } else { e.0 }, e.1, e.2)) }
+        s.shifts = merged
+    }
     s.nudge = key
     s.nudge_round += 1
     s.nudge_round

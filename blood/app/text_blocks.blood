@@ -444,9 +444,10 @@ pub fn clicks<Msg>(mut v: ui.View<Msg>, hits: Vec<Hit>, z: f64, msg: |str| -> Ms
 }
 
 /// The words of a header or footer band: `left`, `center` and `right` of one line, `width` px.
-pub fn draw_band<Msg>(mut v: ui.View<Msg>, left: str, center: str, right: str, width: f64, zoom: f64, color: u32, c: Context) {
+pub fn draw_band<Msg>(mut v: ui.View<Msg>, left: str, center: str, right: str, width: f64, zoom: f64, color: u32, size: f64, bold: bool, c: Context) {
     let s = Sheet {}
-    let l = look(if c.typeset { SERIF } else { ARIAL }, 10.6667, 1.3)
+    let l = look(if c.typeset { SERIF } else { ARIAL }, size, 1.3)
+    l.bold = bold
     l.color = color
     l.wide = if c.typeset { 0.965 } else { 1.0 }
     let lb = line_box(l)

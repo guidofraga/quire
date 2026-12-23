@@ -120,14 +120,7 @@ fn shown_value(v: std.json.Value) -> str {
 }
 
 /// Localised text: a plain string, or one per language.
-fn localized(v: std.json.Value, lang: str) -> str {
-    if v.as_str() is .Some(t) { return t.clone() }
-    if v.get_view(lang) is .Some(x) { return (x.as_str() ?? "").clone() }
-    if v is .Object { keys: _, values } {
-        if values.len() > 0 { return (values.get(0).as_str() ?? "").clone() }
-    }
-    ""
-}
+fn localized(v: std.json.Value, lang: str) -> str { s1_shown(v, lang) }
 
 fn is_on(v: std.json.Value) -> bool { v.encode() == "true" }
 
