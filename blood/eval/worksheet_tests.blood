@@ -493,3 +493,14 @@ test "nothing is substituted on an error, a lone name or a bound name" {
 test "a redefined variable goes in with its value above the line" {
     expect_substituted(["x := 2", "> x := x + 1", "> y := x*2"], ["-", "2 + 1", "3*2"])
 }
+
+// expected values from the oracle (`quire eval` of the same lines in a marked document)
+test "a matrix of formulas is written into the functions that name it" {
+    expect_marked_text(["f := [y^2; 3*y]", "g(y) := f", "g(2)", "J := diff(f, y)", "h(y) := J", "h(5)"], ["[y^2; 3*y]", "", "[4; 6]", "[2*y; 3]", "", "[10; 3]"])
+}
+
+priv fn expect_marked_text(lines: Vec<str>, want: Vec<str>) {
+    let got = wt_join(wt_run(lines, DisplaySettings { marked_units: true }))
+    let expected = wt_joined(want)
+    assert got == expected
+}

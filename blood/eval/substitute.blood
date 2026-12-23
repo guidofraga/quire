@@ -62,7 +62,7 @@ priv fn sb_kept_call(name: str, args: Vec<quire.ast.Expr>) -> bool {
         "block" | "for" | "while" | "IsDefined" | "rkfixed" | "Rkadapt" | "linfit" | "sys" => true,
         "if" => {
             for a in args {
-                if a is .Call { name, .. } && sb_is_program(name) { return true }
+                if a is .Call { name: inner, .. } && sb_is_program(inner) { return true }
             }
             false
         }
@@ -236,7 +236,7 @@ priv fn sb_put(e: quire.ast.Expr, vals: Map<str, quire.ast.Expr>, at: SbPlace) -
         .Call { name, args } => if sb_kept_call(name, args) { e.clone() } else {
             quire.ast.Expr.Call { name: name.clone(), args: sb_all(args, vals) }
         },
-        .Index { base, at } => quire.ast.Expr.Index { base: base.clone(), at: sb_all(at, vals) },
+        .Index { base, at: idx } => quire.ast.Expr.Index { base: base.clone(), at: sb_all(idx, vals) },
         .Matrix(rows) => {
             let out: Vec<Vec<quire.ast.Expr>> = []
             for r in rows { out.push(sb_all(r, vals)) }
