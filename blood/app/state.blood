@@ -1326,7 +1326,15 @@ pub fn State.show(mut s: State, name: str) {
         }
     }
     if name == "math-editing" {
+        // the original's picture edits the fourth line of math
+        let seen = 0u64
         s.selected = math.clone()
+        for it in s.items {
+            if it.kind == "math" {
+                seen += 1
+                if seen == 4 { s.selected = it.id.clone() }
+            }
+        }
         s.begin_edit()
     }
     if name == "text-selected" { s.selected = text.clone() }
@@ -1343,6 +1351,11 @@ pub fn State.show(mut s: State, name: str) {
         show_dialog(mut s, name)
     }
     if name == "blank" || name == "blank-typing" { s.show_document(empty_document(), "") }
+    // the reference picture: a click on empty paper at (700, 250), then a definition typed
+    if name == "blank-typing" {
+        s.start_line(380.76, 110.4)
+        s.type_line(0, "M := q*L^2/8 =")
+    }
     show_panel(mut s, name)
 }
 
