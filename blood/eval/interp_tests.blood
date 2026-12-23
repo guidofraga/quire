@@ -272,3 +272,21 @@ test "huge and long work is refused, not run" {
     assert error(env, "1..2000000").starts_with("the range has too many elements")
     assert error(env, "(1..2000)*(1..2000)").starts_with("cannot multiply")
 }
+
+test "a formula with an index stays a formula under its name" {
+    let env = Env.new()
+    env.bind("a", .Val(.Sym(.Ident("q"))))
+    let out = try run(env, "a[0]")
+    assert out is .Ok(.Sym(_))
+}
+
+test "matrices nested in matrices are bounded by all they hold" {
+    let env = Env.new()
+    assert error(env, "block(x := 1, for(i, 1..30, x := [x; x]), x)") == "a 2×1 matrix is too large (at most 1000000 elements)"
+}
+
+test "the float route of a matrix product gives the general route's numbers and errors" {
+    let env = Env.new()
+    assert num(env, "([1.5, 2; 3, 4]*[5, 6; 7, 0.1])[2, 2]") == 3.0 * 6.0 + 4.0 * 0.1
+    assert error(env, "[10^200]*[10^200]") == error(env, "10^200*10^200")
+}
