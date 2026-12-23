@@ -226,3 +226,183 @@ test "share: base64url round-trips every byte value" {
     assert back.len() == 256
     for i in 0..256u64 { assert back[i] == i.to_u8() }
 }
+
+/// `lx` is `latexToLinear`, "null" for not LaTeX.
+priv fn lx(s: str) -> str { latex_to_linear(s) ?? "null" }
+
+test "latex: leaves linear math alone" {
+    assert lx("M := q*L^2/8") == "null"
+    assert lx("x^2 + A.net") == "null"
+}
+
+test "latex: converts fractions, roots and powers" {
+    assert lx("\\frac{a}{b}") == "a/b"
+    assert lx("\\frac{a+b}{c d}") == "(a + b)/(c*d)"
+    assert lx("\\sqrt{x}") == "sqrt(x)"
+    assert lx("\\sqrt[3]{x+1}") == "root(x + 1, 3)"
+    assert lx("x^{2}") == "x^2"
+    assert lx("x^{n+1}") == "x^(n + 1)"
+    assert lx("e^{-x}") == "e^(-x)"
+    assert lx("$$x^23$$") == "x^2*3"
+    assert lx("M = \\frac{q L^2}{8}") == "M := q*L^2/8"
+}
+
+test "latex: knows Greek letters, subscripts and units" {
+    assert lx("\\alpha + \\beta") == "α + β"
+    assert lx("\\sigma \\le f_{y}") == "σ ≤ f.y"
+    assert lx("A_{\\mathrm{net}}") == "A.net"
+    assert lx("x_{i+1}") == "x[i + 1]"
+    assert lx("F = 5\\,\\mathrm{kN}") == "F := 5 kN"
+    assert lx("\\Delta L = 2\\pi r") == "ΔL := 2 π*r"
+    assert lx("30^\\circ") == "30 °"
+}
+
+test "latex: reads products, functions and brackets" {
+    assert lx("a \\cdot b \\times c") == "a*b*c"
+    assert lx("\\sin\\left(x\\right) + \\cos x") == "sin(x) + cos(x)"
+    assert lx("\\sin^2 x") == "sin(x)^2"
+    assert lx("\\left|x\\right|") == "abs(x)"
+    assert lx("\\operatorname{lsolve}\\left(A, b\\right)") == "lsolve(A, b)"
+    assert lx("2\\left(a+b\\right)") == "2*(a + b)"
+}
+
+test "latex: converts sums, integrals and derivatives" {
+    assert lx("\\sum_{i=1}^{n} x_i") == "sum(x.i, i, 1, n)"
+    assert lx("\\int_{0}^{L} M(x)\\,\\mathrm{d}x") == "int(M(x), x, 0, L)"
+    assert lx("\\int_0^1 x^2 dx") == "int(x^2, x, 0, 1)"
+    assert lx("\\frac{\\mathrm{d}}{\\mathrm{d}x} f(x)") == "diff(f(x), x)"
+    assert lx("\\frac{d^2}{dx^2} y") == "diff(y, x, 2)"
+}
+
+test "latex: converts matrices and strings" {
+    assert lx("\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}") == "[1, 2; 3, 4]"
+    assert lx("s = \\text{“OK”}") == "s := \"OK\""
+}
+
+test "latex: reads back what Copy as LaTeX writes" {
+    assert lx("M := \\frac{q \\cdot {L}^{2}}{8}") == "M := q*L^2/8"
+    assert lx("\\mathit{span} = 54 \\cdot \\mathrm{kN}\\,\\mathrm{m}") == "span := 54*kN*m"
+    assert lx("\\int_{0}^{1} f\\,\\mathrm{d}x") == "int(f, x, 0, 1)"
+}
+
+/// The test's rule with no variables defined: a word of two letters or more is prose.
+fn parity_prose(s: str) -> bool {
+    let words = s.split(" ")
+    let last: str = words[words.len() - 1].clone()
+    let need: u64 = if words.len() == 1 { 2 } else { 3 }
+    let n: u64 = 0
+    for (_, ch) in last.char_indices() {
+        if !std.text.is_alphabetic(ch) { return false }
+        n += 1
+    }
+    if n < need { return false }
+    for w in words {
+        for (_, ch) in w.char_indices() {
+            if !std.text.is_alphabetic(ch) { return false }
+            break
+        }
+    }
+    true
+}
+
+priv fn kind_of(line: str) -> str {
+    let p = classify_line(line, { w => parity_prose(w) })
+    if p.0 { "text" } else { "math" }
+}
+
+test "paste: one region per line, math or text by the typing rules" {
+    let got = pieces_from_text("The span is simply supported.\nq := 12 kN/m\n\nL:=6 m\nM:=q*L^2/8=\nTotal load 12 kN", { w => parity_prose(w) })
+    assert got == [(true, "The span is simply supported."), (false, "q := 12 kN/m"), (false, "L:=6 m"), (false, "M:=q*L^2/8="), (true, "Total load 12 kN")]
+}
+
+test "paste: plain definitions and evaluations stay math" {
+    assert kind_of("E = 210 GPa") == "math"
+    assert kind_of("f(x) := x^2") == "math"
+    assert kind_of("2 m + 30 cm =") == "math"
+    assert kind_of("x") == "math"
+    assert kind_of("A medida da viga") == "text"
+    assert kind_of("The value of \\alpha is small") == "text"
+}
+
+test "paste: LaTeX lines and display blocks are converted" {
+    assert pieces_from_text("$$\\sigma = \\frac{M}{W}$$", { w => parity_prose(w) }) == [(false, "σ := M/W")]
+    assert pieces_from_text("\\begin{align}\na &= 2 \\\\\nb &= a^{2}\n\\end{align}", { w => parity_prose(w) }) == [(false, "a := 2"), (false, "b := a^2")]
+}
+
+priv fn clip_doc() -> quire.doc.Document {
+    parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[36,36],\"expr\":\"L:=6 m\"},{\"id\":\"b\",\"kind\":\"area\",\"at\":[36,90],\"regions\":[{\"id\":\"c\",\"kind\":\"image\",\"at\":[0,18],\"src\":\"assets/0123456789abcdef.png\",\"size\":[10,10]}]}]}") ?? empty_document()
+}
+
+test "clipboard: regions and their pictures round-trip through JSON" {
+    let d = clip_doc()
+    let png = std.bytes.Bytes.new()
+    let head: Vec<u8> = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    for b in head { png.push_byte(b) }
+    let c = Clip { regions: d.regions.clone(), assets: [ClipAsset { src: "assets/0123456789abcdef.png", bytes: png.view_of().to_vec() }] }
+    let text = clip_encode(c)
+    assert text.contains("data:image/png;base64,iVBORw0KGgo=")
+    let .Some(back) = clip_decode(text) else { assert(false); return }
+    assert back.regions.len() == 2 && back.regions[1].regions.len() == 1
+    assert back.assets.len() == 1 && back.assets[0].src == "assets/0123456789abcdef.png" && back.assets[0].bytes.len() == 8
+    assert clip_encode(back) == text
+}
+
+test "clipboard: the pictures regions show are found, in areas too" {
+    assert clip_asset_refs(clip_doc().regions) == ["assets/0123456789abcdef.png"]
+}
+
+test "clipboard: the bare list earlier versions copied is read, anything else ignored" {
+    let list = "[{\"id\":\"a\",\"kind\":\"math\",\"at\":[36,36],\"expr\":\"L:=6 m\"},{\"id\":\"b\",\"kind\":\"math\",\"at\":[36,90],\"expr\":\"x:=1\"}]"
+    let .Some(c) = clip_decode(list) else { assert(false); return }
+    assert c.regions.len() == 2
+    assert clip_decode("not json") is .None
+    assert clip_decode("{\"regions\": [{\"kind\": \"math\"}]}") is .None
+}
+
+test "paste: cells from a spreadsheet make a table with a header, lines make regions" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.show_document(empty_document(), "")
+        paste_text(mut s, "Load\tq\nDead\t4.5 kN/m")
+        assert s.doc.regions.len() == 1 && s.doc.regions[0].kind == "table"
+        assert table_rows(s.doc.regions[0].json) == [["Load", "q"], ["Dead", "4.5 kN/m"]]
+        assert s.doc.regions[0].json.get_view("header").is_some()
+        paste_text(mut s, "$$$$\\sigma = \\frac{M}{W}$$$$")
+        assert line_source(s.doc.regions[1]) == "σ := M/W"
+    }
+}
+
+test "paste: lines pasted into a math line go below it, in one undo step" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.show_document(empty_document(), "")
+        s.add(.Math)
+        paste_text(mut s, "a := 1\n\n  b := 2  \r\n")
+        assert s.doc.regions.len() == 2
+        assert line_source(s.doc.regions[0]) == "a := 1"
+        assert line_source(s.doc.regions[1]) == "b := 2"
+        assert s.doc.regions[1].y > s.doc.regions[0].y
+        s.undo_step()
+        // the line that was being typed stays, as empty as it was
+        assert s.doc.regions.len() == 1 && line_source(s.doc.regions[0]) == ""
+    }
+}
+
+test "clipboard: a copied area keeps what is in it, pictures go to the document pasted into" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.show_document(clip_doc(), "")
+        let src = s.staged.stage(std.bytes.of_str("\u{89}PNG fake"), "png")?
+        s.doc.regions[1].regions[0].json = with_member(s.doc.regions[1].regions[0].json, "src", json_str(src))
+        s.selected = "b"
+        assert act_copy(mut s)
+        let other = State.new()
+        other.show_document(empty_document(), "")
+        let .Some(c) = clip_decode(clip_encode(s.clip_held())) else { assert(false); return }
+        other.clip_take(c, "x")
+        paste_text(mut other, "x")
+        assert other.doc.regions.len() == 1 && other.doc.regions[0].regions.len() == 1
+        assert member_str(other.doc.regions[0].regions[0].json, "src") == src
+        assert other.staged.has(src)
+    }
+}
