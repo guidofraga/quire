@@ -1,6 +1,5 @@
 /// A document's math in reading order. FROZEN types and signatures.
 namespace quire.eval
-
 pub enum SolvePart { Given(str), Find(str) }
 
 pub enum Source {
@@ -53,10 +52,1344 @@ pub struct Worksheet { env: Env = Env {}, settings: DisplaySettings = DisplaySet
 
 pub fn Worksheet.new(settings: DisplaySettings) -> Worksheet { Worksheet { settings, env: Env { marked_units: settings.marked_units } } }
 /// A unit of the document's own: `define_unit("tf", "1000 'kgf")`.
-pub fn Worksheet.define_unit(mut _w: Worksheet, _name: str, _definition: str) fails { EvalError } {}
-/// `≡` definitions first, then everything top to bottom. One outcome per input.
-pub fn Worksheet.run(mut _w: Worksheet, inputs: Vec<MathInput>) -> Vec<Outcome> {
-    let out: Vec<Outcome> = []
-    for i in inputs { out.push(Outcome { id: i.id.clone(), error: .Some("not ported yet") }) }
+pub fn Worksheet.define_unit(mut w: Worksheet, name: str, definition: str) fails { EvalError } {
+    let expr = quire.ast.parse(definition) catch { e => { fail ws_err(ws_syntax_message(definition, e)) } }
+    let it = Interp.new(w.env)
+    let v = eval(w.env, mut it, expr)?
+    let q = quire.eval.ops.as_num(v, "a unit definition")?
+    if !std.f64.is_finite(q.v) || q.v <= 0.0 {
+        fail ws_err("a unit must be a positive amount, but $name is defined as $definition")
+    }
+    w.env.units.define(name, quire.units.Unit { factor: q.v, dim: q.dim })
+}
+
+priv fn ws_err(message: str) -> EvalError { EvalError { message: message.clone() } }
+
+/// What one run of the worksheet keeps besides the environment.
+struct WsState {
+    used_units: Vec<str> = []
+    used_constants: Vec<str> = []
+    used_shadowing: Vec<str> = []
+    /// The two sides of the last comparison worked out.
+    compared: Option<(Quantity, Quantity)> = Option.None
+    /// The region that last defined each variable, by id.
+    definers: Map<str, str> = Map.new()
+    /// Each named table's cells as it shows them, by name.
+    table_cells: Map<str, Vec<Vec<str>>> = Map.new()
+    /// The values each substituted line saw, by region id.
+    captured: Map<str, Vec<Captured>> = Map.new()
+}
+
+priv fn ws_add(mut xs: Vec<str>, x: str) {
+    for y in xs { if y == x { return } }
+    xs.push(x.clone())
+}
+
+priv fn ws_has(xs: Vec<str>, x: str) -> bool {
+    for y in xs { if y == x { return true } }
+    false
+}
+
+priv fn ws_sorted(xs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in xs { ws_add(mut out, x) }
+    out.sort()
     out
+}
+
+priv fn ws_once(xs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in xs { ws_add(mut out, x) }
+    out
+}
+
+priv fn ws_collect(mut st: WsState, it: Interp) {
+    for u in it.unit_idents { ws_add(mut st.used_units, u) }
+    for u in it.constant_idents { ws_add(mut st.used_constants, u) }
+    for u in it.shadowing { ws_add(mut st.used_shadowing, u) }
+    st.compared = it.compared
+}
+
+/// Keeps what `while`, `for`, `if` and `block` assigned at the top level, as SMath does.
+priv fn ws_persist(mut w: Worksheet, it: Interp) {
+    if it.frames.len() == 0 { return }
+    let names: Vec<str> = []
+    for n in it.frames[0].names { if n != "" { names.push(n.clone()) } }
+    names.sort()
+    for name in names {
+        for i in 0..it.frames[0].names.len() {
+            if it.frames[0].names[i] == name { w.env.bind(name, it.frames[0].vals[i].clone()) }
+        }
+    }
+}
+
+/// Evaluate a top-level expression; its assignments persist only when it succeeds.
+priv fn ws_eval(mut w: Worksheet, mut st: WsState, e: quire.ast.Expr) -> Value fails { EvalError } {
+    let it = Interp.new(w.env)
+    let out: Value = .Str("")
+    let failed: Option<str> = .None
+    try { out = eval(w.env, mut it, e)? } catch {
+        EvalError { message } => failed = .Some(message.clone())
+    }
+    ws_collect(mut st, it)
+    if failed is .Some(m) { fail ws_err(m) }
+    ws_persist(mut w, it)
+    out
+}
+
+priv fn ws_bind_value(mut w: Worksheet, name: str, v: Value) { w.env.bind(name, Binding.Val(v.clone())) }
+
+priv fn ws_target(lhs: quire.ast.Expr) -> Option<str> {
+    match lhs {
+        .Ident(n) => .Some(n.clone()),
+        .Index { base, .. } => match base { .Ident(n) => .Some(n.clone()), _ => .None },
+        _ => .None,
+    }
+}
+
+/// `.None` for function definitions, which have no value of their own.
+priv fn ws_define(mut w: Worksheet, mut st: WsState, mut out: Outcome, lhs: quire.ast.Expr, rhs: quire.ast.Expr) -> Option<Value> fails { EvalError } {
+    match lhs {
+        .Ident(name) => {
+            out.defines = .Some(name.clone())
+            let v = ws_eval(mut w, mut st, rhs)?
+            ws_bind_value(mut w, name, v)
+            .Some(v)
+        }
+        .Call { name, args } => {
+            let params: Vec<str> = []
+            for p in args {
+                if p is .Ident(n) { params.push(n.clone()) } else { fail ws_err("function parameters must be names") }
+            }
+            let list: str = ""
+            for i in 0..params.len() {
+                if i > 0 { list = "$list, " }
+                list = "$list${params[i]}"
+            }
+            out.defines = .Some("$name($list)")
+            let key = func_key(name, params.len())
+            // the body runs later; mark names that would resolve to constants or units now
+            let body_names: Vec<str> = []
+            ws_names(rhs, mut body_names)
+            for n in body_names {
+                if ws_has(params, n) || w.env.get(n).is_some() || w.settings.marked_units { continue }
+                if quire.eval.constants.lookup(n).is_some() {
+                    if !(n == "π" || n == "pi" || n == "e" || n == "∞") { ws_add(mut st.used_constants, n) }
+                } else if w.env.units.lookup_bare(n).is_some() {
+                    ws_add(mut st.used_units, n)
+                }
+            }
+            let body = if w.settings.marked_units { quire.eval.symbolic.inline_formulas(w.env, rhs, params) } else { rhs.clone() }
+            let at = w.env.log.len()
+            w.env.bind(key, Binding.Func(Func { name: name.clone(), params, body, at }))
+            .None
+        }
+        .Index { base, at } => {
+            let name: str = match base {
+                .Ident(n) => n.clone(),
+                _ => { fail ws_err("only a named matrix can be assigned by index") }
+            }
+            out.defines = .Some(name.clone())
+            let values: Vec<Value> = []
+            for i in at { values.push(ws_eval(mut w, mut st, i)?) }
+            for v in values {
+                if v is .Matrix(_) { return ws_define_elementwise(mut w, mut st, name, at, values, rhs)? }
+            }
+            let ix: Vec<i64> = []
+            for v in values { ix.push(quire.eval.ops.as_int(v, "an index")?) }
+            let v = ws_eval(mut w, mut st, rhs)?
+            ws_assign(mut w, name, ix, v)?
+            .Some(v)
+        }
+        _ => { fail ws_err("the left side of := must be a name, a function f(x) or an element v[i]") }
+    }
+}
+
+priv fn ws_assign(mut w: Worksheet, name: str, ix: Vec<i64>, v: Value) fails { EvalError } {
+    let current: Option<Value> = .None
+    if w.env.get(name) is .Some(b) && b is .Val(m) { current = .Some(m.clone()) }
+    let updated = set_element(move current, ix.view_of(), v.clone())?
+    w.env.bind(name, Binding.Val(updated))
+}
+
+/// `v[k, 2] := rhs` where an index is a vector (SMath): one assignment per element, the last
+/// index changing fastest; the index names are restored afterwards.
+priv fn ws_define_elementwise(mut w: Worksheet, mut st: WsState, name: str, idx: Vec<quire.ast.Expr>, values: Vec<Value>, rhs: quire.ast.Expr) -> Option<Value> fails { EvalError } {
+    let max_elements: u64 = 10_000
+    if values.len() > 2 { fail ws_err("an assignment takes one or two indices") }
+    let lists: Vec<Vec<Value>> = []
+    let at: Vec<u64> = []
+    let vectors: Vec<str> = []
+    for i in 0..values.len() {
+        let list: Vec<Value> = []
+        match values[i] {
+            .Matrix(m) => {
+                let .Ident(n) = idx[i] else { fail ws_err("a vector index must be a name, like k") }
+                for x in m.data { list.push(x.clone()) }
+                at.push(i)
+                vectors.push(n.clone())
+            }
+            other => list.push(other.clone()),
+        }
+        lists.push(list)
+    }
+    let total: u64 = 1
+    for l in lists { total = total * l.len() }
+    if total > max_elements {
+        fail ws_err("this assignment sets $total elements, and at most $max_elements can be set at once")
+    }
+    let saved: Vec<Binding> = []
+    for n in vectors {
+        match w.env.get(n) {
+            .Some(b) => saved.push(b.to_owned()),
+            .None => saved.push(Binding.Removed),
+        }
+    }
+    let last: Option<Value> = .None
+    let failed: Option<str> = .None
+    let pick: Vec<u64> = []
+    for _l in lists { pick.push(0) }
+    try {
+        for _k in 0..total {
+            for j in 0..vectors.len() { ws_bind_value(mut w, vectors[j], lists[at[j]][pick[at[j]]]) }
+            let v = ws_eval(mut w, mut st, rhs)?
+            let ix: Vec<i64> = []
+            for i in 0..lists.len() { ix.push(quire.eval.ops.as_int(lists[i][pick[i]], "an index")?) }
+            ws_assign(mut w, name, ix, v)?
+            last = .Some(v.clone())
+            // advance the counters, the last index fastest
+            let p = pick.len()
+            let carry = true
+            while p > 0 && carry {
+                p -= 1
+                pick[p] += 1
+                if pick[p] >= lists[p].len() { pick[p] = 0 } else { carry = false }
+            }
+        }
+    } catch { EvalError { message } => failed = .Some(message.clone()) }
+    for j in 0..vectors.len() { w.env.bind(vectors[j], saved[j].clone()) }
+    if failed is .Some(m) { fail ws_err(m) }
+    last
+}
+
+priv fn ws_show(w: Worksheet, v: Value, spec: DisplaySpec, mut out: Outcome) {
+    try { out.shown = .Some(format_shown(v, spec, w.settings, w.env.units)?) } catch {
+        EvalError { message } => out.error = .Some(message.clone())
+    }
+}
+
+/// How much of its limit a check uses: the sides the check itself compared.
+priv fn ws_utilisation(compared: Option<(Quantity, Quantity)>, op: quire.ast.CmpOp) -> Option<f64> {
+    let .Some(sides) = compared else { return .None }
+    let (a, b) = sides
+    if a.dim != b.dim { return .None }
+    let used = a.v
+    let limit = b.v
+    match op {
+        .Lt | .Le => {}
+        .Gt | .Ge => {
+            used = b.v
+            limit = a.v
+        }
+        _ => { return .None }
+    }
+    if limit == 0.0 { return .None }
+    let ratio = used / limit
+    if std.f64.is_finite(ratio) && ratio >= 0.0 { .Some(ratio) } else { .None }
+}
+
+priv fn ws_statement(e: quire.ast.Expr) -> bool {
+    match e {
+        .Define { .. } => true,
+        .Call { name, .. } => name == "for" || name == "while" || name == "block",
+        _ => false,
+    }
+}
+
+/// `f(x) =` with no value for x shows the body in terms of x, as SMath does.
+priv fn ws_symbolic_call(w: Worksheet, mut out: Outcome, e: quire.ast.Expr, message: str) -> bool {
+    let .Call { name, args } = e else { return false }
+    let .Some(b) = w.env.get(func_key(name, args.len())) else { return false }
+    let .Func(f) = b else { return false }
+    if !std.text.ends_with(message, " is not defined") { return false }
+    let missing: str = "${message[0..message.len() - 15]}"
+    let arg_names: Vec<str> = []
+    for a in args { ws_names(a, mut arg_names) }
+    if !ws_has(arg_names, missing) { return false }
+    out.shown = .Some(quire.ast.print(ws_call_body(f.body, f.params, args)))
+    true
+}
+
+/// `e` with each parameter replaced by its argument (in brackets unless atomic).
+priv fn ws_call_body(e: quire.ast.Expr, params: Vec<str>, args: Vec<quire.ast.Expr>) -> quire.ast.Expr {
+    match e {
+        .Ident(n) => {
+            for i in 0..params.len() {
+                if params[i] == n && i < args.len() {
+                    let a = args[i].clone()
+                    return match a {
+                        .Ident(_) | .Num(_) | .Paren(_) | .Call { .. } => a.clone(),
+                        _ => quire.ast.Expr.Paren(a.clone()),
+                    }
+                }
+            }
+            e.clone()
+        }
+        .Paren(x) => quire.ast.Expr.Paren(ws_call_body(x, params, args)),
+        .Unary { op, x } => quire.ast.Expr.Unary { op, x: ws_call_body(x, params, args) },
+        .Factorial(x) => quire.ast.Expr.Factorial(ws_call_body(x, params, args)),
+        .Binary { op, a, b } => quire.ast.Expr.Binary { op, a: ws_call_body(a, params, args), b: ws_call_body(b, params, args) },
+        .Range { from, to } => quire.ast.Expr.Range { from: ws_call_body(from, params, args), to: ws_call_body(to, params, args) },
+        .Compare { first, rest } => {
+            let links: Vec<quire.ast.CmpLink> = []
+            for l in rest { links.push(quire.ast.CmpLink { op: l.op, x: ws_call_body(l.x, params, args) }) }
+            quire.ast.Expr.Compare { first: ws_call_body(first, params, args), rest: links }
+        }
+        .Call { name, args: xs } => quire.ast.Expr.Call { name: name.clone(), args: ws_call_all(xs, params, args) },
+        .Index { base, at } => quire.ast.Expr.Index { base: ws_call_body(base, params, args), at: ws_call_all(at, params, args) },
+        .Matrix(rows) => {
+            let out: Vec<Vec<quire.ast.Expr>> = []
+            for r in rows { out.push(ws_call_all(r, params, args)) }
+            quire.ast.Expr.Matrix(out)
+        }
+        _ => e.clone(),
+    }
+}
+
+priv fn ws_call_all(xs: Vec<quire.ast.Expr>, params: Vec<str>, args: Vec<quire.ast.Expr>) -> Vec<quire.ast.Expr> {
+    let out: Vec<quire.ast.Expr> = []
+    for x in xs { out.push(ws_call_body(x, params, args)) }
+    out
+}
+
+priv fn ws_step(mut w: Worksheet, mut st: WsState, r: MathInput, e: quire.ast.Expr) -> Outcome {
+    if r.symbolic { return ws_step_symbolic(mut w, mut st, r, e) }
+    let out = Outcome { id: r.id.clone() }
+    st.used_units = []
+    st.used_constants = []
+    st.used_shadowing = []
+    st.compared = .None
+    if r.display.substitute && r.show {
+        let _ = st.captured.insert(r.id.clone(), capture(e, w.env, st.definers))
+    }
+    let value: Option<Value> = .None
+    let failed: Option<str> = .None
+    try {
+        match e {
+            .Define { lhs, rhs, .. } => value = ws_define(mut w, mut st, mut out, lhs, rhs)?,
+            _ => value = .Some(ws_eval(mut w, mut st, e)?),
+        }
+    } catch { EvalError { message } => failed = .Some(message.clone()) }
+    match failed {
+        .Some(message) => {
+            if !(r.show && ws_symbolic_call(w, mut out, e, message)) {
+                if out.defines is .Some(name) && !std.text.contains(name, "(") {
+                    w.env.bind(name, Binding.Failed(message.clone()))
+                }
+                out.error = .Some(message.clone())
+            }
+        }
+        .None => if value is .Some(v) { ws_finish(mut w, mut st, mut out, r, e, v) },
+    }
+    out.units = ws_sorted(st.used_units)
+    out.constants = ws_sorted(st.used_constants)
+    out.shadowing = ws_sorted(st.used_shadowing)
+    out.names_read_as_units = read_as_units(e, out.units)
+    out
+}
+
+priv fn ws_finish(mut w: Worksheet, mut st: WsState, mut out: Outcome, r: MathInput, e: quire.ast.Expr, v: Value) {
+    // SMath mode keeps names with no value as symbols, but `=` asks for a number
+    let undefined: Option<str> = .None
+    if r.show && !ws_statement(e) && w.settings.marked_units && quire.eval.symbolic.has_sym(v) { undefined = quire.eval.symbolic.free_name(v) }
+    match undefined {
+        .Some(name) => {
+            out.error = .Some(if w.env.units.lookup_bare(name).is_some() {
+                "$name is not defined; for the unit, write '$name"
+            } else {
+                "$name is not defined"
+            })
+        }
+        .None => if r.show { ws_show(w, v, r.display, mut out) },
+    }
+    if e is .Compare { rest, .. } {
+        if out.error.is_none() && !w.settings.marked_units && v is .Num(q) { out.check = .Some(q.v != 0.0) }
+        if out.error.is_none() && rest.len() == 1 { out.utilisation = ws_utilisation(st.compared, rest[0].op) }
+    }
+    out.value = .Some(v.clone())
+    if e is .Define { lhs, .. } {
+        if out.defines is .Some(name) && lhs is .Ident(_) | .Index { .. } {
+            let _ = st.definers.insert(name.clone(), r.id.clone())
+        }
+    }
+}
+
+/// `expr →`: worked out symbolically. A definition still defines.
+priv fn ws_step_symbolic(mut w: Worksheet, mut st: WsState, r: MathInput, e: quire.ast.Expr) -> Outcome {
+    let out = Outcome { id: r.id.clone() }
+    let shown_of: quire.ast.Expr = e.clone()
+    if e is .Define { lhs, rhs, .. } {
+        if lhs is .Call { .. } {
+            try { let _ = ws_define(mut w, mut st, mut out, lhs, rhs)? } catch { EvalError { .. } => {} }
+        } else if lhs is .Ident(name) {
+            out.defines = .Some(name.clone())
+            try {
+                let v = ws_eval(mut w, mut st, rhs)?
+                ws_bind_value(mut w, name, v)
+            } catch {
+                EvalError { .. } => w.env.bind(name, Binding.Failed("$name is symbolic (→): it has no value to compute with"))
+            }
+        }
+        shown_of = rhs.clone()
+    }
+    // SMath mode: a formula with values for nothing is worked out as a value
+    if w.settings.marked_units && !(e is .Define { .. }) {
+        let v: Option<Value> = .None
+        try { v = .Some(ws_eval(mut w, mut st, shown_of)?) } catch { EvalError { .. } => {} }
+        if v is .Some(x) && quire.eval.symbolic.has_sym(x) {
+            let none: Vec<WorkingUnit> = []
+            try { out.shown = .Some(format_value(x, r.display, w.settings, w.env.units, none)?) } catch {
+                EvalError { message } => out.error = .Some(message.clone())
+            }
+            out.value = .Some(x.clone())
+            return out
+        }
+    }
+    try { out.shown = .Some(quire.eval.symbolic.evaluate(w.env, shown_of)?) } catch {
+        EvalError { message } => out.error = .Some(message.clone())
+    }
+    out
+}
+
+priv fn ws_cell_label(row: u64, col: u64) -> str {
+    let letters: str = ""
+    let c = col + 1
+    while c > 0 {
+        let digit = (c - 1) % 26
+        let one: str = ""
+        std.text.push_byte(mut one, 'A' + digit.to_u8())
+        letters = "$one$letters"
+        c = (c - 1) / 26
+    }
+    "$letters${row + 1}"
+}
+
+priv fn ws_step_table(mut w: Worksheet, mut st: WsState, r: MathInput, t: quire.eval.sheet.TableInput) -> Outcome {
+    let out = Outcome { id: r.id.clone() }
+    let none: Vec<WorkingUnit> = []
+    let result = quire.eval.sheet.evaluate_full(w.env, t, w.settings, none)
+    out.units = ws_once(result.units)
+    out.constants = ws_sorted(result.constants)
+    let first: str = ""
+    let count: u64 = 0
+    for i in 0..result.cells.len() {
+        for j in 0..result.cells[i].len() {
+            if result.cells[i][j].error is .Some(message) {
+                if count == 0 { first = "${ws_cell_label(i, j)}: $message" }
+                count += 1
+            }
+        }
+    }
+    if count == 1 { out.error = .Some(first.clone()) }
+    if count > 1 {
+        let more = if count == 2 { "1 more cell" } else { "${count - 1} more cells" }
+        out.error = .Some("$first (and $more)")
+    }
+    if t.name is .Some(written) {
+        let name: str = std.text.trim(written)
+        if name != "" {
+            out.defines = .Some(name.clone())
+            ws_bind_value(mut w, name, result.value)
+            let shown: Vec<Vec<str>> = []
+            for row in result.cells {
+                let texts: Vec<str> = []
+                for c in row { texts.push(match c.shown { .Some(s) => s.clone(), .None => "" }) }
+                shown.push(texts)
+            }
+            let _ = st.table_cells.insert(name.clone(), shown)
+        }
+    }
+    out.value = .Some(result.value.clone())
+    out.cells = result.cells.clone()
+    out
+}
+
+priv fn ws_is_name(text: str) -> bool {
+    try {
+        let e = quire.ast.parse(text)?
+        if e is .Ident(_) { return true }
+    } catch { quire.ast.ParseError { .. } => {} }
+    false
+}
+
+priv fn ws_try_value(mut w: Worksheet, mut st: WsState, text: str) -> Option<Value> {
+    try {
+        let e = quire.ast.parse(text)?
+        return .Some(ws_eval(mut w, mut st, e)?)
+    } catch {
+        quire.ast.ParseError { .. } => {}
+        EvalError { .. } => {}
+    }
+    .None
+}
+
+priv fn ws_same_value(a: Value, b: Value) -> bool {
+    if a is .Num(x) && b is .Num(y) {
+        return x.dim == y.dim && (x.v - y.v).abs() <= 1e-9 * std.f64.max(x.v.abs(), y.v.abs())
+    }
+    a == b
+}
+
+/// The options of a choice, or why there are none.
+priv fn ws_options(w: Worksheet, st: WsState, c: ChoiceInput) -> Vec<ChoiceRow> fails { EvalError } {
+    let rows: Vec<ChoiceRow> = []
+    match c.source {
+        .List(items) => {
+            for s in items {
+                let label: str = std.text.trim(s)
+                if label == "" { continue }
+                rows.push(ChoiceRow { row: rows.len(), key: plain_text(label), label })
+            }
+        }
+        .Table { name, column, header } => {
+            let source: str = std.text.trim(name)
+            if source == "" { fail ws_err("choose the table its options come from") }
+            let .Some(b) = w.env.get(source) else { fail ws_err("$source is not defined above") }
+            match b {
+                .Val(v) => match v {
+                    .Matrix(m) => {
+                        let col: u64 = if column == 0 { 0 } else { column - 1 }
+                        if col >= m.cols {
+                            let noun = if m.cols == 1 { "column" } else { "columns" }
+                            fail ws_err("$source has ${m.cols} $noun, not $column")
+                        }
+                        let listed = table_options(m, col, header, w.settings, w.env.units)
+                        for o in listed.rows {
+                            let cells = o.cells.clone()
+                            let label = o.label.clone()
+                            // a named table's cells as it shows them, in the units it is written in
+                            if st.table_cells.get_view(source) is .Some(shown) && o.row < shown.len() {
+                                for k in 0..cells.len() {
+                                    if k < shown[o.row].len() && shown[o.row][k] != "" { cells[k] = shown[o.row][k].clone() }
+                                }
+                                if col < shown[o.row].len() && shown[o.row][col] != "" { label = shown[o.row][col].clone() }
+                            }
+                            rows.push(ChoiceRow { row: o.row, key: o.key.clone(), label, cells })
+                        }
+                    }
+                    _ => { fail ws_err("$source is ${quire.eval.ops.kind(v)}, not a table") }
+                },
+                .Failed(_) => { fail ws_err("$source has an error") }
+                _ => { fail ws_err("$source is not defined above") }
+            }
+        }
+    }
+    rows
+}
+
+/// A choice region: the options, the one picked, and its variable defined.
+priv fn ws_step_choice(mut w: Worksheet, mut st: WsState, r: MathInput, c: ChoiceInput) -> Outcome {
+    let name: str = std.text.trim(c.name)
+    let out = Outcome { id: r.id.clone() }
+    let rows: Vec<ChoiceRow> = []
+    try { rows = ws_options(w, st, c)? } catch { EvalError { message } => out.error = .Some(message.clone()) }
+    let options: Vec<ChoiceOption> = []
+    for o in rows { options.push(ChoiceOption { key: o.key.clone(), label: o.label.clone() }) }
+    let wanted: str = ""
+    if c.value is .Some(v) { wanted = std.text.trim(v) }
+    let picked: Option<u64> = .None
+    if wanted == "" {
+        if rows.len() > 0 { picked = .Some(0) }
+    } else {
+        for i in 0..rows.len() {
+            if picked.is_none() && rows[i].key == wanted { picked = .Some(i) }
+        }
+        // a number kept as text matches the same quantity shown another way
+        if picked.is_none() && ws_try_value(mut w, mut st, wanted) is .Some(want) {
+            for i in 0..rows.len() {
+                if picked.is_some() { continue }
+                if ws_try_value(mut w, mut st, rows[i].label) is .Some(got) && ws_same_value(got, want) { picked = .Some(i) }
+            }
+        }
+    }
+    if out.error.is_none() {
+        if name == "" {
+            out.error = .Some("name the variable this choice defines")
+        } else if !ws_is_name(name) {
+            out.error = .Some("$name is not a name")
+        } else if picked.is_none() && rows.len() == 0 {
+            out.error = .Some("the list has no options")
+        } else if picked.is_none() && wanted != "" {
+            out.error = .Some("$wanted is no longer in the list; choose again")
+        }
+    }
+    if out.error is .Some(message) {
+        if name != "" && ws_is_name(name) {
+            out.defines = .Some(name.clone())
+            w.env.bind(name, Binding.Failed(message.clone()))
+        }
+        out.options = options
+        out.picked = picked
+        return out
+    }
+    let .Some(at) = picked else {
+        out.options = options
+        return out
+    }
+    let row = rows[at].row
+    match c.source {
+        .List(_) => {
+            let label = rows[at].label.clone()
+            let rhs: Option<quire.ast.Expr> = .None
+            let bad: str = ""
+            try { rhs = .Some(quire.ast.parse(label)?) } catch { e => bad = ws_syntax_message(label, e) }
+            match rhs {
+                .Some(value) => {
+                    let define = quire.ast.Expr.Define { lhs: .Ident(name.clone()), rhs: value, global: false }
+                    out = ws_step(mut w, mut st, r, define)
+                    // the names that are units in every option, so the list draws them as units
+                    let it = Interp.new(w.env)
+                    for o in rows {
+                        try {
+                            let e = quire.ast.parse(o.label)?
+                            let _ = eval(w.env, mut it, e)?
+                        } catch {
+                            quire.ast.ParseError { .. } => {}
+                            EvalError { .. } => {}
+                        }
+                    }
+                    let units = out.units.clone()
+                    for u in it.unit_idents { units.push(u.clone()) }
+                    out.units = ws_sorted(units)
+                }
+                .None => {
+                    out.defines = .Some(name.clone())
+                    out.error = .Some(bad.clone())
+                    w.env.bind(name, Binding.Failed(bad.clone()))
+                    out.options = options
+                    out.picked = picked
+                    return out
+                }
+            }
+        }
+        .Table { name: source, .. } => {
+            let value: Option<Value> = .None
+            if w.env.get(std.text.trim(source)) is .Some(b) && b is .Val(table) && table is .Matrix(m) {
+                value = .Some(row_value(m, row))
+            }
+            if value is .Some(v) {
+                // the row's units are this definition's: `A := sec[3]` shows in mm², as the table
+                let units: Vec<str> = []
+                for cell in rows[at].cells {
+                    try {
+                        let e = quire.ast.parse(cell)?
+                        ws_explicit_units(e, mut units)
+                    } catch { quire.ast.ParseError { .. } => {} }
+                }
+                out.units = ws_once(units)
+                ws_bind_value(mut w, name, v)
+                out.value = .Some(v.clone())
+                out.defines = .Some(name.clone())
+                let _ = st.definers.insert(name.clone(), r.id.clone())
+            }
+        }
+    }
+    if out.error.is_none() && c.index is .Some(written) {
+        let index: str = std.text.trim(written)
+        if index != "" {
+            if ws_is_name(index) {
+                ws_bind_value(mut w, index, Value.num(row.to_f64() + 1.0))
+            } else {
+                out.error = .Some("$index is not a name")
+            }
+        }
+    }
+    out.options = options
+    out.picked = picked
+    out
+}
+
+/// Units written with a marker: `'kN`.
+priv fn ws_explicit_units(e: quire.ast.Expr, mut out: Vec<str>) {
+    match e {
+        .Unit(n) => out.push(n.clone()),
+        .Paren(x) => ws_explicit_units(x, mut out),
+        .Unary { x, .. } => ws_explicit_units(x, mut out),
+        .Factorial(x) => ws_explicit_units(x, mut out),
+        .Binary { a, b, .. } => {
+            ws_explicit_units(a, mut out)
+            ws_explicit_units(b, mut out)
+        }
+        .Range { from, to } => {
+            ws_explicit_units(from, mut out)
+            ws_explicit_units(to, mut out)
+        }
+        .Define { lhs, rhs, .. } => {
+            ws_explicit_units(lhs, mut out)
+            ws_explicit_units(rhs, mut out)
+        }
+        .Compare { first, rest } => {
+            ws_explicit_units(first, mut out)
+            for l in rest { ws_explicit_units(l.x, mut out) }
+        }
+        .Call { args, .. } => for a in args { ws_explicit_units(a, mut out) },
+        .Index { base, at } => {
+            ws_explicit_units(base, mut out)
+            for a in at { ws_explicit_units(a, mut out) }
+        }
+        .Matrix(rows) => for row in rows { for x in row { ws_explicit_units(x, mut out) } },
+        _ => {}
+    }
+}
+
+/// A plot, sampled where it stands; its axes use the units written up to here.
+priv fn ws_step_plot(mut w: Worksheet, inputs: Vec<MathInput>, parsed: Vec<WsLine>, done: Vec<Outcome>, i: u64, p: quire.eval.plot.PlotInput) -> Outcome {
+    let out = Outcome { id: inputs[i].id.clone() }
+    let vocab: Vec<WorkingUnit> = []
+    if w.settings.working_units {
+        let use_ = ws_unit_use(w, inputs, parsed, done)
+        let defined: Map<str, u64> = Map.new()
+        for k in 0..i { ws_note_defined(mut defined, done[k], k) }
+        vocab = ws_vocab(w, use_, inputs, i, defined)
+    }
+    let plot = quire.eval.plot.sample(w.env, p, w.settings, vocab)
+    for k in 0..plot.series.len() {
+        if out.error.is_none() && plot.series[k].error is .Some(message) {
+            out.error = .Some(if plot.series.len() == 1 { "$message" } else { "series ${k + 1}: $message" })
+        }
+    }
+    out.plot = .Some(plot)
+    out
+}
+
+/// A solve block's find line (at `index`): solve the constraints of `block` above it, define what
+/// the line assigns, and set the outcomes of the find line and its constraints.
+priv fn ws_step_find(mut w: Worksheet, inputs: Vec<MathInput>, parsed: Vec<WsLine>, index: u64, block: str, mut out: Vec<Outcome>) {
+    let result = Outcome { id: inputs[index].id.clone() }
+    let lines: Vec<u64> = []
+    for j in 0..index {
+        if inputs[j].solve is .Some(part) && part is .Given(b) && b == block { lines.push(j) }
+    }
+    // the constraints' relations, and the units and constants they name (to draw them)
+    let relations: Vec<quire.eval.solveblock.Relation> = []
+    let first_bad: Option<u64> = .None
+    for k in 0..lines.len() {
+        let j = lines[k]
+        let o = Outcome { id: inputs[j].id.clone() }
+        match parsed[j] {
+            .Bad(message) => {
+                o.error = .Some(message.clone())
+                if first_bad.is_none() { first_bad = .Some(k) }
+            }
+            .Good(e) => {
+                try {
+                    for r in quire.eval.solveblock.relations(k, e)? {
+                        relations.push(quire.eval.solveblock.Relation { line: r.line, equal: r.equal, lo: r.lo.clone(), hi: r.hi.clone() })
+                    }
+                } catch {
+                    EvalError { message } => {
+                        o.error = .Some(message.clone())
+                        if first_bad.is_none() { first_bad = .Some(k) }
+                    }
+                }
+                let it = Interp.new(w.env)
+                try { let _ = eval(w.env, mut it, e)? } catch { EvalError { .. } => {} }
+                o.units = ws_sorted(it.unit_idents)
+                o.constants = ws_sorted(it.constant_idents)
+                o.shadowing = ws_sorted(it.shadowing)
+                o.names_read_as_units = read_as_units(e, o.units)
+            }
+        }
+        out[j] = o
+    }
+    let line: Option<quire.eval.solveblock.FindLine> = .None
+    match parsed[index] {
+        .Bad(message) => result.error = .Some(message.clone()),
+        .Good(e) => try { line = .Some(quire.eval.solveblock.find_line(e)?) } catch {
+            EvalError { message } => result.error = .Some(message.clone())
+        },
+    }
+    let .Some(find) = line else {
+        out[index] = result
+        return
+    }
+    let value: Option<Value> = .None
+    let failure: str = ""
+    if first_bad is .Some(k) {
+        failure = "constraint ${k + 1} has an error"
+    } else {
+        let it = Interp.new(w.env)
+        try {
+            let solved = quire.eval.solveblock.solve(w.env, mut it, find, relations, lines.len(), w.settings)?
+            for k in 0..lines.len() {
+                if k < solved.holds.len() { out[lines[k]].check = .Some(solved.holds[k]) }
+            }
+            if solved.error is .Some(message) { failure = message.clone() } else { value = .Some(solved.value()) }
+        } catch {
+            quire.eval.solveblock.Failure { line: at, message } => {
+                failure = message.clone()
+                if at is .Some(k) && k < lines.len() {
+                    out[lines[k]].error = .Some(message.clone())
+                    failure = "constraint ${k + 1}: $message"
+                }
+            }
+        }
+    }
+    let names: Vec<str> = []
+    match find.target {
+        .Nothing => {}
+        .Name(n) => names.push(n.clone()),
+        .Each(ns) => for n in ns { names.push(n.clone()) },
+    }
+    match value {
+        .Some(v) => {
+            match find.target {
+                .Nothing => {}
+                .Name(n) => {
+                    result.defines = .Some(n.clone())
+                    ws_bind_value(mut w, n, v)
+                }
+                .Each(_) => {
+                    let list: str = ""
+                    for i in 0..names.len() {
+                        if i > 0 { list = "$list, " }
+                        list = "$list${names[i]}"
+                        match v {
+                            .Matrix(m) => if i < m.data.len() { ws_bind_value(mut w, names[i], m.data[i]) },
+                            _ => if i == 0 { ws_bind_value(mut w, names[i], v) },
+                        }
+                    }
+                    result.defines = .Some(list)
+                }
+            }
+            if inputs[index].show { ws_show(w, v, inputs[index].display, mut result) }
+            result.value = .Some(v.clone())
+        }
+        .None => {
+            for n in names { w.env.bind(n, Binding.Failed(failure.clone())) }
+            result.error = .Some(failure.clone())
+        }
+    }
+    out[index] = result
+}
+
+/// A line of the document, parsed.
+enum WsLine { Good(quire.ast.Expr), Bad(str) }
+
+priv fn ws_parse(src: str) -> WsLine {
+    let out: WsLine = .Bad("")
+    try { out = .Good(quire.ast.parse(src)?) } catch { e => out = .Bad(ws_syntax_message(src, e)) }
+    out
+}
+
+priv fn ws_is_global(line: WsLine) -> bool {
+    match line {
+        .Good(e) => match e { .Define { global, .. } => global, _ => false },
+        .Bad(_) => false,
+    }
+}
+
+/// `≡` definitions first, then everything top to bottom. One outcome per input.
+pub fn Worksheet.run(mut w: Worksheet, inputs: Vec<MathInput>) -> Vec<Outcome> {
+    let st = WsState {}
+    let parsed: Vec<WsLine> = []
+    let out: Vec<Outcome> = []
+    let done: Vec<bool> = []
+    for r in inputs {
+        // a constraint writes `=` for equality
+        if r.solve is .Some(part) && part is .Given(_) {
+            parsed.push(ws_parse(quire.eval.solveblock.constraint_text(r.expr)))
+        } else {
+            parsed.push(ws_parse(r.expr))
+        }
+        out.push(Outcome { id: r.id.clone() })
+        done.push(false)
+    }
+    for i in 0..inputs.len() {
+        if inputs[i].solve.is_none() && inputs[i].source is .Math && ws_is_global(parsed[i]) {
+            if parsed[i] is .Good(e) {
+                out[i] = ws_step(mut w, mut st, inputs[i], e)
+                done[i] = true
+            }
+        }
+    }
+    for i in 0..inputs.len() {
+        if inputs[i].solve is .Some(part) {
+            // a constraint: its find line, further on, works it out
+            if part is .Find(block) { ws_step_find(mut w, inputs, parsed, i, block, mut out) }
+            continue
+        }
+        match inputs[i].source {
+            .Table(t) => out[i] = ws_step_table(mut w, mut st, inputs[i], t),
+            .Choice(c) => out[i] = ws_step_choice(mut w, mut st, inputs[i], c),
+            .Plot(p) => out[i] = ws_step_plot(mut w, inputs, parsed, out, i, p),
+            .Math => if !done[i] {
+                match parsed[i] {
+                    .Good(e) => out[i] = ws_step(mut w, mut st, inputs[i], e),
+                    .Bad(message) => out[i] = Outcome { id: inputs[i].id.clone(), error: .Some(message.clone()), syntax_error: true },
+                }
+            },
+        }
+    }
+    ws_explain_undefined(w, parsed, mut out)
+    if w.settings.working_units { ws_show_in_working_units(w, inputs, parsed, mut out) }
+    if st.captured.len() > 0 { ws_substitute_values(w, st, inputs, parsed, mut out) }
+    out
+}
+
+// ---- errors that can say why ----
+
+priv fn ws_lower(s: str) -> str { std.text.lower(s) }
+
+priv fn ws_fold(s: str) -> str { std.text.replace(ws_lower(s), "_", ".") }
+
+priv fn ws_chars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let b = std.text.byte(s, i).to_u32()
+        let n: u64 = if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+        let c: u32 = b
+        for k in 1..n {
+            if i + k < s.len() { c = c * 256 + std.text.byte(s, i + k).to_u32() }
+        }
+        out.push(c)
+        i += n
+    }
+    out
+}
+
+priv fn ws_edit_distance(a: str, b: str) -> u64 {
+    let x = ws_chars(a)
+    let y = ws_chars(b)
+    let row: Vec<u64> = []
+    for j in 0..(y.len() + 1) { row.push(j) }
+    for i in 0..x.len() {
+        let diag = i
+        let left = i + 1
+        row[0] = i + 1
+        for j in 0..y.len() {
+            let up = row[j + 1]
+            let next = std.num.min(std.num.min(up + 1, left + 1), diag + (if x[i] != y[j] { 1u64 } else { 0u64 }))
+            diag = up
+            left = next
+            row[j + 1] = next
+        }
+    }
+    row[y.len()]
+}
+
+/// A name a definition on the page gives: its line, and whether it is global.
+struct WsDefined { name: str, at: u64, global: bool }
+
+/// The defined name closest to a mistyped one: same letters in another case, `_` for `.`, or one
+/// edit away (two for longer names). Only names above line `i`, and global ones.
+priv fn ws_nearest(name: str, defined: Vec<WsDefined>, i: u64) -> Option<str> {
+    let budget: u64 = if ws_chars(name).len() > 4 { 2 } else { 1 }
+    let best: Option<str> = .None
+    let best_cost: u64 = 1000
+    for d in defined {
+        if !(d.at < i || d.global) || d.name == name { continue }
+        let cost = if ws_fold(d.name) == ws_fold(name) { 0u64 } else { ws_edit_distance(d.name, name) }
+        if cost <= budget && cost < best_cost {
+            best = .Some(d.name.clone())
+            best_cost = cost
+        }
+    }
+    best
+}
+
+/// `KN` -> `kN`, `mpa` -> `MPa`: the unit spelled with the fewest case changes.
+priv fn ws_unit_in_other_case(name: str, units: quire.units.Registry) -> Option<str> {
+    let n = name.len()
+    if n == 0 || n > 6 { return .None }
+    for i in 0..n {
+        let c = std.text.byte(name, i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { return .None }
+    }
+    let best: Option<str> = .None
+    let best_count: u64 = 100
+    let top: u64 = 1
+    for _i in 0..n { top = top * 2 }
+    for mask in 1u64..top {
+        let variant: str = ""
+        let bit: u64 = 1
+        let count: u64 = 0
+        for i in 0..n {
+            let c = std.text.byte(name, i)
+            if (mask / bit) % 2 == 1 {
+                count += 1
+                std.text.push_byte(mut variant, if c >= 'a' { c - 32 } else { c + 32 })
+            } else {
+                std.text.push_byte(mut variant, c)
+            }
+            bit = bit * 2
+        }
+        if count < best_count && units.lookup(variant).is_some() {
+            best = .Some(variant.clone())
+            best_count = count
+        }
+    }
+    best
+}
+
+/// The shortest path from `start` back to itself (`[start, .., start]`), if there is one.
+priv fn ws_shortest_cycle(next: Vec<Vec<u64>>, start: u64) -> Option<Vec<u64>> {
+    let from: Vec<u64> = []
+    let seen: Vec<bool> = []
+    for _k in 0..next.len() {
+        from.push(0)
+        seen.push(false)
+    }
+    let queue: Vec<u64> = [start]
+    let head: u64 = 0
+    while head < queue.len() {
+        let k = queue[head]
+        head += 1
+        for l in next[k] {
+            if l == start {
+                let path: Vec<u64> = [start, k]
+                let at = k
+                while at != start {
+                    at = from[at]
+                    path.push(at)
+                }
+                path.reverse()
+                return .Some(path)
+            }
+            if !seen[l] {
+                seen[l] = true
+                from[l] = k
+                queue.push(l)
+            }
+        }
+    }
+    .None
+}
+
+struct WsGlobal { at: u64, name: str, reads: Vec<str> }
+
+/// `≡` definitions that depend on each other in a loop can't be worked out in any order: each
+/// one's error says so. Returns the regions it explained.
+priv fn ws_explain_loops(parsed: Vec<WsLine>, mut out: Vec<Outcome>) -> Vec<u64> {
+    let globals: Vec<WsGlobal> = []
+    for i in 0..parsed.len() {
+        if ws_is_global(parsed[i]) && parsed[i] is .Good(e) && e is .Define { lhs, rhs, .. } {
+            if ws_target(lhs) is .Some(name) {
+                let reads: Vec<str> = []
+                ws_names(rhs, mut reads)
+                globals.push(WsGlobal { at: i, name: name.clone(), reads })
+            }
+        }
+    }
+    let next: Vec<Vec<u64>> = []
+    for g in globals {
+        let to: Vec<u64> = []
+        for l in 0..globals.len() {
+            if ws_has(g.reads, globals[l].name) { to.push(l) }
+        }
+        next.push(to)
+    }
+    let explained: Vec<u64> = []
+    for k in 0..globals.len() {
+        let i = globals[k].at
+        if out[i].error.is_none() { continue }
+        let .Some(path) = ws_shortest_cycle(next, k) else { continue }
+        let text: str = ""
+        for s in 0..(path.len() - 1) {
+            if s > 0 { text = "$text, " }
+            text = "$text${globals[path[s]].name} ≡ … ${globals[path[s + 1]].name}"
+        }
+        let related: Vec<u64> = []
+        for l in path {
+            if l == k { continue }
+            let at = globals[l].at
+            if related.len() == 0 || related[related.len() - 1] != at { related.push(at) }
+        }
+        out[i].error = .Some("these global definitions depend on each other in a loop: $text")
+        out[i].fix = .None
+        out[i].related = related
+        explained.push(i)
+    }
+    explained
+}
+
+priv fn ws_defines_function(line: WsLine, name: str) -> bool {
+    if line is .Good(e) && e is .Define { lhs, .. } && lhs is .Call { name: f, .. } { return f == name }
+    false
+}
+
+/// "f takes 1 argument, but got 2": related to the definition of `f` the line sees.
+priv fn ws_relate_calls(parsed: Vec<WsLine>, mut out: Vec<Outcome>) {
+    for i in 0..out.len() {
+        let name: str = ""
+        if out[i].error is .Some(m) && std.text.contains(m, ", but got ") && std.text.contains(m, " takes ") {
+            let parts = std.text.split(m, " takes ")
+            name = parts[0].clone()
+        }
+        if name == "" { continue }
+        let found: Option<u64> = .None
+        let j = i
+        while j > 0 && found.is_none() {
+            j -= 1
+            if ws_defines_function(parsed[j], name) { found = .Some(j) }
+        }
+        for k in 0..parsed.len() {
+            if found.is_none() && ws_defines_function(parsed[k], name) && ws_is_global(parsed[k]) { found = .Some(k) }
+        }
+        if found is .Some(at) { out[i].related = [at] }
+    }
+}
+
+/// "x is not defined" says why when it can: x is defined further down, a name close to it is
+/// defined above, or it is a unit written in the wrong case.
+priv fn ws_explain_undefined(w: Worksheet, parsed: Vec<WsLine>, mut out: Vec<Outcome>) {
+    let looped = ws_explain_loops(parsed, mut out)
+    ws_relate_calls(parsed, mut out)
+    let defined: Vec<WsDefined> = []
+    for i in 0..parsed.len() {
+        if parsed[i] is .Good(e) && e is .Define { lhs, global, .. } {
+            let name: str = ""
+            if ws_target(lhs) is .Some(n) { name = n.clone() }
+            if lhs is .Call { name: f, .. } { name = f.clone() }
+            if name != "" { defined.push(WsDefined { name, at: i, global }) }
+        }
+    }
+    for i in 0..out.len() {
+        let skip = false
+        for l in looped { if l == i { skip = true } }
+        if skip { continue }
+        let name: str = ""
+        if out[i].error is .Some(m) && std.text.ends_with(m, " is not defined") { name = "${m[0..m.len() - 15]}" }
+        if name == "" { continue }
+        // a `≡` definition reads the others wherever they are: one with no value has an error of
+        // its own, which is where to look
+        let other: Option<u64> = .None
+        let below: Option<u64> = .None
+        for d in defined {
+            if d.name != name { continue }
+            if ws_is_global(parsed[i]) && d.global && d.at != i && other.is_none() { other = .Some(d.at) }
+            if d.at > i && !d.global && below.is_none() { below = .Some(d.at) }
+        }
+        if other is .Some(j) {
+            out[i].related = [j]
+            continue
+        }
+        if below is .Some(j) {
+            out[i].related = [j]
+            out[i].error = .Some("$name is defined further down; move that definition above this one, or make it global with ~ (≡)")
+            out[i].fix = .Some(Fix.DefinedBelow(j))
+        } else if ws_nearest(name, defined, i) is .Some(near) {
+            out[i].error = .Some("$name is not defined; did you mean $near?")
+            out[i].fix = .Some(Fix.Rename { from: name.clone(), to: near.clone() })
+        } else if !w.settings.marked_units && ws_unit_in_other_case(name, w.env.units) is .Some(unit) {
+            out[i].error = .Some("$name is not defined; did you mean the unit $unit?")
+            out[i].fix = .Some(Fix.Rename { from: name.clone(), to: unit.clone() })
+        }
+    }
+}
+
+// ---- working units and substituted values ----
+
+struct WsCount { name: str, count: u64 }
+
+/// What working units are chosen from: the units each region is written with, the names it reads,
+/// and the document's units, most used first.
+struct WsUse { own: Vec<Vec<str>>, reads: Vec<Vec<str>>, counts: Vec<str> }
+
+priv fn ws_read_part(text: str, mut u: Vec<str>, mut n: Vec<str>) {
+    try {
+        let e = quire.ast.parse(text)?
+        ws_explicit_units(e, mut u)
+        ws_names(e, mut n)
+    } catch { quire.ast.ParseError { .. } => {} }
+}
+
+priv fn ws_unit_use(w: Worksheet, inputs: Vec<MathInput>, parsed: Vec<WsLine>, out: Vec<Outcome>) -> WsUse {
+    let own: Vec<Vec<str>> = []
+    let reads: Vec<Vec<str>> = []
+    for i in 0..inputs.len() {
+        let u: Vec<str> = []
+        let n: Vec<str> = []
+        match inputs[i].source {
+            .Table(t) => n = quire.eval.sheet.reads(t, w.env.units),
+            .Plot(p) => for s in p.series {
+                ws_read_part(s.y, mut u, mut n)
+                if s.range is .Some(x) { ws_read_part(x, mut u, mut n) }
+                if p.three {
+                    if s.x is .Some(x) { ws_read_part(x, mut u, mut n) }
+                    if s.z is .Some(x) { ws_read_part(x, mut u, mut n) }
+                    if s.y_range is .Some(x) { ws_read_part(x, mut u, mut n) }
+                }
+            },
+            _ => if parsed[i] is .Good(e) {
+                ws_explicit_units(e, mut u)
+                match e {
+                    .Define { rhs, .. } => ws_names(rhs, mut n),
+                    other => ws_names(other, mut n),
+                }
+            },
+        }
+        for x in out[i].units { u.push(x.clone()) }
+        own.push(u)
+        reads.push(n)
+    }
+    let seen: Vec<WsCount> = []
+    for list in own {
+        for x in list {
+            let found = false
+            for k in 0..seen.len() {
+                if !found && seen[k].name == x {
+                    seen[k].count += 1
+                    found = true
+                }
+            }
+            if !found { seen.push(WsCount { name: x.clone(), count: 1 }) }
+        }
+    }
+    let counts: Vec<str> = []
+    let most: u64 = 0
+    for c in seen { if c.count > most { most = c.count } }
+    while most > 0 {
+        for c in seen { if c.count == most { counts.push(c.name.clone()) } }
+        most -= 1
+    }
+    WsUse { own, reads, counts }
+}
+
+/// `f(x)` defines f; `v[i]` defines v.
+priv fn ws_note_defined(mut defined: Map<str, u64>, o: Outcome, i: u64) {
+    if o.defines is .Some(name) {
+        let parts = std.text.split(name, "(")
+        let _ = defined.insert(parts[0].clone(), i)
+    }
+}
+
+priv fn ws_usable(w: Worksheet, name: str, mut vocab: Vec<WorkingUnit>) {
+    for v in vocab { if v.name == name { return } }
+    let .Some(u) = w.env.units.lookup(name) else { return }
+    if u.offset == 0.0 && !u.dim.is_none() { vocab.push(WorkingUnit { name: name.clone(), unit: u }) }
+}
+
+/// The units region `i`'s result may be shown in, best first: those it is written with, then those
+/// of the definitions it reads (nearest first, a definition's result unit before the units it is
+/// written with), then the document's.
+priv fn ws_vocab(w: Worksheet, use_: WsUse, inputs: Vec<MathInput>, i: u64, defined: Map<str, u64>) -> Vec<WorkingUnit> {
+    let order: Vec<str> = []
+    for x in use_.own[i] { order.push(x.clone()) }
+    let seen: Vec<u64> = [i]
+    let frontier: Vec<u64> = []
+    for n in use_.reads[i] {
+        if defined.get_view(n) is .Some(d) && !ws_seen(seen, d) {
+            seen.push(d.to_owned())
+            frontier.push(d.to_owned())
+        }
+    }
+    while frontier.len() > 0 {
+        let next: Vec<u64> = []
+        for d in frontier {
+            if inputs[d].display.unit is .Some(x) { order.push(x.clone()) }
+            for x in use_.own[d] { order.push(x.clone()) }
+            for n in use_.reads[d] {
+                if defined.get_view(n) is .Some(e) && !ws_seen(seen, e) && e < d {
+                    seen.push(e.to_owned())
+                    next.push(e.to_owned())
+                }
+            }
+        }
+        frontier = next
+    }
+    for x in use_.counts { order.push(x.clone()) }
+    let vocab: Vec<WorkingUnit> = []
+    for name in order { ws_usable(w, name, mut vocab) }
+    vocab
+}
+
+priv fn ws_seen(xs: Vec<u64>, x: u64) -> bool {
+    for y in xs { if y == x { return true } }
+    false
+}
+
+/// Re-display results in the units the author typed.
+priv fn ws_show_in_working_units(w: Worksheet, inputs: Vec<MathInput>, parsed: Vec<WsLine>, mut out: Vec<Outcome>) {
+    let use_ = ws_unit_use(w, inputs, parsed, out)
+    let defined: Map<str, u64> = Map.new()
+    for i in 0..out.len() {
+        ws_note_defined(mut defined, out[i], i)
+        match inputs[i].source {
+            .Plot(_) => {}
+            .Table(t) => {
+                let vocab = ws_vocab(w, use_, inputs, i, defined)
+                quire.eval.sheet.reformat(t, mut out[i].cells, w.settings, w.env.units, vocab)
+            }
+            _ => {
+                if !inputs[i].show || inputs[i].display.unit.is_some() || out[i].error.is_some() || out[i].value.is_none() { continue }
+                let vocab = ws_vocab(w, use_, inputs, i, defined)
+                let text: Option<str> = .None
+                if out[i].value is .Some(v) {
+                    try { text = .Some(format_value(v, inputs[i].display, w.settings, w.env.units, vocab)?) } catch { EvalError { .. } => {} }
+                }
+                if text is .Some(t) { out[i].shown = .Some(t.clone()) }
+            }
+        }
+    }
+}
+
+priv fn ws_is_angle(name: str) -> bool {
+    match name {
+        "rad" | "mrad" | "deg" | "°" | "rev" | "turn" | "arcmin" | "arcsec" | "grad" | "gon" => true,
+        _ => false,
+    }
+}
+
+/// Lines shown with their values substituted: each variable written as its own line shows it, or,
+/// where that line shows no result, in the units its definition is written in.
+priv fn ws_substitute_values(w: Worksheet, st: WsState, inputs: Vec<MathInput>, parsed: Vec<WsLine>, mut out: Vec<Outcome>) {
+    let index: Map<str, u64> = Map.new()
+    for i in 0..inputs.len() { let _ = index.insert(inputs[i].id.clone(), i) }
+    let use_ = ws_unit_use(w, inputs, parsed, out)
+    let shows: Vec<bool> = []
+    for i in 0..out.len() { shows.push(inputs[i].show && out[i].shown.is_some()) }
+    let written = w.settings
+    written.working_units = true
+    let defined: Map<str, u64> = Map.new()
+    let vocab_at: Map<u64, Vec<WorkingUnit>> = Map.new()
+    for i in 0..inputs.len() {
+        ws_note_defined(mut defined, out[i], i)
+        let _ = vocab_at.insert(i, ws_vocab(w, use_, inputs, i, defined))
+    }
+    for i in 0..out.len() {
+        let .Some(found) = st.captured.get_view(inputs[i].id) else { continue }
+        let captured: Vec<Captured> = found.to_owned()
+        if captured.len() == 0 || out[i].error.is_some() || out[i].shown.is_none() || out[i].check.is_some() { continue }
+        let .Good(line) = parsed[i] else { continue }
+        let texts: Vec<NamedText> = []
+        for c in captured {
+            let d: Option<u64> = .None
+            if c.definer is .Some(id) && index.get_view(id) is .Some(at) { d = .Some(at.to_owned()) }
+            let unit: Option<str> = .None
+            let shown_there = false
+            let vocab: Vec<WorkingUnit> = []
+            if d is .Some(k) {
+                if inputs[k].display.unit is .Some(x) { unit = .Some(x.clone()) }
+                // an angle is a plain number to the units: in the unit its definition is written with
+                if unit.is_none() && c.value is .Num(q) && q.dim.is_none() {
+                    for n in use_.own[k] { if unit.is_none() && ws_is_angle(n) { unit = .Some(n.clone()) } }
+                }
+                shown_there = shows[k]
+                if vocab_at.get_view(k) is .Some(words) { vocab = words.to_owned() }
+            }
+            let spec = DisplaySpec { unit: unit.clone(), decimals: inputs[i].display.decimals }
+            let settings = if shown_there { w.settings } else { written }
+            try {
+                let text = if spec.unit.is_some() {
+                    format_shown(c.value, spec, settings, w.env.units)?
+                } else {
+                    format_value(c.value, spec, settings, w.env.units, vocab)?
+                }
+                texts.push(NamedText { name: c.name.clone(), text })
+            } catch { EvalError { .. } => {} }
+        }
+        out[i].substituted = substituted(line, texts)
+    }
 }

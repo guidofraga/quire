@@ -1,0 +1,162 @@
+namespace quire.service.complete
+
+fn names_of(query: str) -> Vec<str> {
+    let out = Vec.new()
+    for c in complete_units(query, [], []) {
+        out.push(c.name.clone())
+    }
+    out
+}
+
+fn first_is(query: str, want: str) -> bool {
+    let list = names_of(query)
+    list.len() > 0 && list[0] == want
+}
+
+fn within(query: str, want: str, n: u64) -> bool {
+    let list = names_of(query)
+    let i: u64 = 0
+    let hit = false
+    while i < n && i < list.len() {
+        if list[i] == want {
+            hit = true
+        }
+        i += 1
+    }
+    hit
+}
+
+test "C lists coulomb and degree Celsius first" {
+    let list = names_of("C")
+    assert list[0] == "C"
+    assert within("C", "°C", 3)
+    assert within("C", "cd", 6) && within("C", "cal", 6)
+    assert list[0] == "C" && list[1] == "°C" && list[2] == "c" && list[3] == "cd" && list[4] == "cal"
+}
+
+test "full names and other cases find a unit" {
+    assert first_is("cel", "°C")
+    assert first_is("kn", "kN")
+    assert first_is("mpa", "MPa")
+    assert first_is("ohm", "Ω")
+    assert first_is("Ω", "Ω")
+    assert first_is("psi", "psi")
+    assert within("degF", "°F", 5)
+    assert within("F", "°F", 5)
+    assert within("kilo", "kN", 12)
+    assert within("temp", "°C", 8)
+    assert names_of("nonsense").len() == 0
+}
+
+test "SMath-only units are listed only after a quote, and last" {
+    let plain = complete_units("c", [], [])
+    let quoted_plain = false
+    for c in plain {
+        if c.quoted_only {
+            quoted_plain = true
+        }
+    }
+    assert !quoted_plain
+    assert !names_of("c").contains("Ci") && !names_of("c").contains("ca") && !names_of("c").contains("ct")
+    let quoted = complete_units("'c", [], [])
+    assert quoted.len() > 0
+    // from the first quoted-only unit on, every row is quoted only and written with its quote
+    let first: u64 = quoted.len()
+    let i: u64 = 0
+    while i < quoted.len() {
+        if quoted[i].quoted_only && first == quoted.len() {
+            first = i
+        }
+        i += 1
+    }
+    assert first < quoted.len()
+    while i < quoted.len() {
+        assert quoted[i].quoted_only && quoted[i].insert.starts_with("'")
+        i += 1
+    }
+    let has_c = false
+    let has_ci = false
+    for c in quoted {
+        if c.insert == "'c" && c.quoted_only {
+            has_c = true
+        }
+        if c.insert == "'Ci" {
+            has_ci = true
+        }
+    }
+    assert has_c && has_ci
+}
+
+test "rows say what each unit measures and what to insert" {
+    let list = complete_units("C", [], [])
+    let found = false
+    for c in list {
+        if c.name == "°C" {
+            found = true
+            assert c.insert == "°C"
+            assert c.title == .Some("degree Celsius")
+            assert c.quantity == .Some("temperature")
+        }
+    }
+    assert found
+    let mine = complete_units("C", ["C"], [])
+    assert mine[0].kind == "variable" && mine[0].name == "C"
+    let unit_c = "none"
+    for c in mine {
+        if c.kind == "unit" && c.name == "C" {
+            unit_c = c.insert.clone()
+        }
+    }
+    assert unit_c == "'C"
+}
+
+test "library lists constants and built-in units with their SI values" {
+    let lib = library()
+    assert lib.constants.len() == 18
+    assert lib.units.len() > 0
+    let kn = "none"
+    for u in lib.units {
+        if u.name == "N" {
+            kn = u.value.clone()
+        }
+    }
+    assert kn == "1 'N"
+}
+
+test "previews are the SI value, or the title for a unit of one" {
+    let list = complete_units("kN", [], [])
+    let v = "none"
+    for c in list {
+        if c.name == "kN" {
+            v = c.preview.clone()
+        }
+    }
+    assert v == "1000 'N"
+}
+
+test "keystroke timing: 100 completions over the catalog" {
+    let n: u64 = 0
+    while n < 100 {
+        let list = complete_units("kn", [], [])
+        assert list.len() > 0
+        n += 1
+    }
+}
+
+test "prefix completion lists the typed unit in full and the constants by their insert text" {
+    let list = complete("kN", [], [])
+    let found_kn = false
+    for c in list {
+        if c.name == "kN" && c.kind == "unit" {
+            found_kn = true
+        }
+    }
+    assert found_kn
+    let g_insert = "none"
+    for c in complete("g", [], []) {
+        if c.name == "g" && c.kind == "constant" {
+            g_insert = c.insert.clone()
+        }
+    }
+    assert g_insert == "#g"
+}

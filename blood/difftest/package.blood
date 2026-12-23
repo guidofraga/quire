@@ -1,0 +1,9 @@
+Package {
+    name: "quire.difftest"
+    entry: "quire.difftest.main"
+    deps: [
+        Dep { name: "quire.ast" }
+        Dep { name: "quire.units" }
+        Dep { name: "quire.eval" }
+    ]
+}

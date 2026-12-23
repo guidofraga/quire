@@ -171,6 +171,7 @@ test "matrix makes zeros" {
     assert error("matrix", [num(0.0), num(3.0)]).contains("at least 1")
     assert error("matrix", [num(2000.0), num(2000.0)]).contains("too large")
     assert error("matrix", [num(2.0)]).contains("2 arguments")
+    assert error("matrix", [num(1e15), num(1e15)]).contains("too large")
 }
 
 test "submatrix cuts a block, ends included" {
@@ -222,6 +223,11 @@ test "minors and cofactors" {
     assert run("alg", [m.clone(), num(2.0), num(2.0)]) == num(4.0)
     assert run("cofactor", [m.clone(), num(3.0), num(2.0)]) == num(2.0)
     assert run("vminor", [m.clone(), num(1.0), num(1.0)]) == num(3.0)
+    // expanding along the first row gives the determinant, 4
+    let row: Vec<f64> = [2.0, -1.0, 0.0]
+    let det: f64 = 0.0
+    for j in 0..3u64 { det += row[j] * numbers(run("alg", [m.clone(), num(1.0), num((j + 1).to_f64())]))[0] }
+    assert det == 4.0
     assert error("minor", [m.clone(), num(4.0), num(1.0)]).contains("row 4 is outside")
     assert error("minor", [mat(2, 3, ones(6)), num(1.0), num(1.0)]).contains("square")
 }
@@ -254,4 +260,64 @@ test "findrows picks matching rows or gives zero" {
     assert run("findrows", [m.clone(), num(5.0), num(1.0)]) == num(0.0)
     assert run("findrows", [m.clone(), text("1"), num(1.0)]) == num(0.0)
     assert error("findrows", [m.clone(), num(1.0), num(3.0)]).contains("column 3 is outside")
+}
+
+/// One worksheet line: "" for a definition, else the shown result at 6 decimals or the message.
+priv fn run_line(mut env: quire.eval.Env, src: str) -> str {
+    try {
+        let e = quire.ast.parse(src)?
+        if e is .Define { lhs, rhs, .. } && lhs is .Ident(n) {
+            let it = quire.eval.Interp.new(env)
+            let v = quire.eval.eval(env, mut it, rhs)?
+            env.bind(n, quire.eval.Binding.Val(v.clone()))
+            return ""
+        }
+        let it = quire.eval.Interp.new(env)
+        let v = quire.eval.eval(env, mut it, e)?
+        quire.eval.format_shown(v, quire.eval.DisplaySpec {}, quire.eval.DisplaySettings { decimals: 6 }, env.units)?
+    } catch {
+        quire.eval.EvalError { message } => message.clone(),
+        quire.ast.ParseError { message, .. } => "parse: $message",
+    }
+}
+
+priv fn shown(lines: Vec<str>) -> Vec<str> {
+    let env = quire.eval.Env.new()
+    let out: Vec<str> = []
+    for l in lines { out.push(run_line(mut env, l)) }
+    move out
+}
+
+test "new functions on a worksheet" {
+    let r = shown([
+        "M := [1 m, 2 m; 3 m, 4 m]",
+        "minor(M, 1, 1)",
+        "alg(M, 1, 2)",
+        "norme([3 kN; 4 kN])",
+        "submatrix(M, 1, 2, 2, 2)",
+        "det(diag([2; 3]))",
+        "rank(M)",
+    ])
+    assert r[1] == "4 'm"
+    assert r[2] == "-3 'm"
+    assert r[3] == "5000 'N"
+    assert r[4] == "[2 'm; 4 'm]"
+    assert r[5] == "6"
+    assert r[6] == "2"
+}
+
+test "worksheet lines use the functions" {
+    let r = shown([
+        "M := [1, 2, 3; 4, 5, 6]",
+        "col(M, 2)",
+        "row(M, 2)",
+        "tr([1, 2; 3, 4])",
+        "csort([3, 30; 1, 10], 1)",
+        "col(M, 9)",
+    ])
+    assert r[1] == "[2; 5]"
+    assert r[2] == "[4, 5, 6]"
+    assert r[3] == "5"
+    assert r[4] == "[1, 10; 3, 30]"
+    assert r[5].contains("column 9 is outside")
 }

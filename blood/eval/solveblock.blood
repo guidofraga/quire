@@ -235,7 +235,6 @@ priv fn mentioned(e: quire.ast.Expr, mut out: Vec<str>) {
 }
 
 /// One residual's ingredients: the two sides (SI) and their units.
-@derive(Copy)
 struct Pair { lo: f64, hi: f64, dim: quire.units.Dim }
 
 /// What `residuals` works out: the plain differences, the weighted penalties, or the equations
@@ -645,7 +644,7 @@ priv fn met(p: Problem, size: Vec<f64>, d: Vec<f64>, i: u64) -> bool {
     if p.equal[i] { d[i].abs() <= TOL * size[i] } else { d[i] <= TOL * size[i] }
 }
 
-/// Whether residuals `d` meet every inequality (`which` = false), equation (true) or both.
+/// Whether residuals `d` meet every constraint.
 priv fn all_met(p: Problem, size: Vec<f64>, d: Vec<f64>) -> bool {
     for i in 0..d.len() {
         if !met(p, size, d, i) { return false }
@@ -675,15 +674,12 @@ priv fn nudged(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, s
         for pass in 0..4u64 {
             let trial: Vec<f64> = []
             for j in 0..start.len() { trial.push(start[j] + p.typical[j] * scales[s] * nudges[(j + pass) % 4]) }
-            let r = try flat_at(env, mut it, mut p, trial)
+            let r = try flat(env, mut it, mut p, trial)
             if move r is .Ok(is_flat) && !is_flat { return .Some(move trial) }
         }
     }
     .None
 }
-
-/// Like `flat`, but a point with no slope because the cost is zero counts as not flat.
-priv fn flat_at(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, x: Vec<f64>) -> bool fails { quire.eval.EvalError } { flat(env, mut it, mut p, x)? }
 
 /// The search itself: penalties, then bounds, then other roots.
 priv fn approach(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, mode: Mode, start: Vec<f64>, size: Vec<f64>) -> Vec<f64> fails { quire.eval.EvalError } {

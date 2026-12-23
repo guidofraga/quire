@@ -44,7 +44,7 @@ pub fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { quire.doc.Do
 
 pub fn reason(e: std.sys.IoError) -> str {
     match e.kind {
-        .NotFound => "No such file or directory",
+        .NotFound => "No such file or directory (os error 2)",
         _ => "${e}",
     }
 }
@@ -101,7 +101,7 @@ pub fn unzip(bytes: [u8]) -> Vec<File> fails { quire.doc.DocError } {
             out.push(File { name: es[i].path.clone(), bytes: a.bytes_at(i, options())? })
         }
     } catch {
-        e => fail quire.doc.DocError { message: "not a Quire document: ${describe(e.clone())}" },
+        e => fail quire.doc.DocError { message: "not a Quire document: ${describe(e)}" },
     }
     if unsafe_entry is .Some(i) { fail quire.doc.DocError { message: "not a Quire document: unsafe entry name in entry $i" } }
     out

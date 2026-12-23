@@ -1,0 +1,20 @@
+namespace quire.service.unit_search
+
+test "compound units are named from their parts" {
+    assert compound_title("kN*m") == .Some("kilonewton metre")
+    assert compound_title("N/mm^2") == .Some("newton per square millimetre")
+    assert compound_title("m/s^2") == .Some("metre per second squared")
+    assert compound_title("°C") == .Some("degree Celsius")
+}
+
+test "compound quantities" {
+    let j = quire.units.Dim.ints([2, 1, -2, 0, 0, 0, 0])
+    assert compound_quantity("kN*m", j) == .Some("moment")
+    assert compound_quantity("kW*h", j) == .Some("energy")
+    assert compound_quantity("Ci", j) == .Some("activity")
+}
+
+test "unit titles" {
+    assert unit_title("kN") == "kilonewton"
+    assert unit_title("nope") == "nope"
+}

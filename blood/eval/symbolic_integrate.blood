@@ -1,0 +1,602 @@
+/// Antiderivatives: a table for f(a*x + b), substitution when the derivative of an inner
+/// expression is a factor, integration by parts, products of sines and cosines, and rational
+/// functions by partial fractions.
+namespace quire.eval.symbolic
+
+/// The slope of `u` if it is `a*x + b`.
+priv fn slope(u: Sx, x: str, mut w: Work) -> Option<Sx> {
+    let a = diff(u, x, mut w)
+    if !depends(a, x, mut w) && a != zero() { .Some(move a) } else { .None }
+}
+
+priv fn integrate(e: Sx, x: str, mut w: Work) -> Sx fails { quire.eval.EvalError } {
+    match int(e, x, 0, mut w) {
+        .Some(f) => f.clone(),
+        .None => {
+            let text = show(e, mut w)
+            fail oops("cannot integrate $text symbolically")
+        },
+    }
+}
+
+priv fn int(e: Sx, x: str, depth: u64, mut w: Work) -> Option<Sx> {
+    // once the budget is gone everything collapses to 0: stop looking
+    if depth > 12 || exhausted(w) { return .None }
+    if !depends(e, x, mut w) { return .Some(mul2(e.clone(), sym(x), mut w)) }
+    let d = depth + 1
+    match e {
+        .Sym(_) => {
+            let sq = pow(sym(x), int_s(2), mut w)
+            return .Some(mul2(rat_s(1, 2), move sq, mut w))
+        },
+        .Add(ts) => {
+            let out: Vec<Sx> = []
+            for t in ts {
+                let .Some(v) = int(t, x, d, mut w) else { return .None }
+                out.push(v.clone())
+            }
+            return .Some(add(move out, mut w))
+        },
+        _ => {},
+    }
+    let dep: Vec<Sx> = []
+    let constant: Vec<Sx> = []
+    for f in factors_or_self(e) {
+        if depends(f, x, mut w) { dep.push(f.clone()) } else { constant.push(f.clone()) }
+    }
+    if constant.len() > 0 {
+        let inner = mul(move dep, mut w)
+        let .Some(v) = int(inner, x, d, mut w) else { return .None }
+        constant.push(v.clone())
+        return .Some(mul(move constant, mut w))
+    }
+    let found = if dep.len() == 1 { single(dep[0], x, d, mut w) } else { product_int(dep, x, d, mut w) }
+    if found is .Some(v) { return .Some(v.clone()) }
+    if rational(e, x, d, mut w) is .Some(r) { return .Some(r.clone()) }
+    let ex = expand(e, mut w)
+    if ex != e {
+        if int(ex, x, d, mut w) is .Some(r2) { return .Some(r2.clone()) }
+    }
+    let lin = linearize(e, mut w)
+    if lin != e {
+        let lx = expand(lin, mut w)
+        return int(lx, x, d, mut w)
+    }
+    .None
+}
+
+priv fn root_of(move a: Sx, mut w: Work) -> Sx { pow(move a, rat_s(1, 2), mut w) }
+
+/// `1 + sign*u^2`
+priv fn one_plus_square(u: Sx, sign: i64, mut w: Work) -> Sx {
+    let sq = pow(u.clone(), int_s(2), mut w)
+    let term = if sign < 0 { neg(move sq, mut w) } else { sq.clone() }
+    add2(one(), move term, mut w)
+}
+
+/// The antiderivative of `f(u)` with respect to `u`, for the functions in the table.
+priv fn primitive(f: str, u: Sx, mut w: Work) -> Option<Sx> {
+    let out = if f == "sin" {
+        let c = fn1("cos", u.clone(), mut w)
+        neg(move c, mut w)
+    } else if f == "cos" {
+        fn1("sin", u.clone(), mut w)
+    } else if f == "exp" {
+        fn1("exp", u.clone(), mut w)
+    } else if f == "sinh" {
+        fn1("cosh", u.clone(), mut w)
+    } else if f == "cosh" {
+        fn1("sinh", u.clone(), mut w)
+    } else if f == "tan" {
+        let c = fn1("cos", u.clone(), mut w)
+        let l = fn1("ln", move c, mut w)
+        neg(move l, mut w)
+    } else if f == "ln" {
+        let l = fn1("ln", u.clone(), mut w)
+        let first = mul2(u.clone(), move l, mut w)
+        let second = neg(u.clone(), mut w)
+        add2(move first, move second, mut w)
+    } else if f == "atan" {
+        let a = fn1("atan", u.clone(), mut w)
+        let first = mul2(u.clone(), move a, mut w)
+        let inside = one_plus_square(u, 1, mut w)
+        let l = fn1("ln", move inside, mut w)
+        let second = mul2(rat_s(-1, 2), move l, mut w)
+        add2(move first, move second, mut w)
+    } else if f == "asin" {
+        let a = fn1("asin", u.clone(), mut w)
+        let first = mul2(u.clone(), move a, mut w)
+        let inside = one_plus_square(u, -1, mut w)
+        let second = root_of(move inside, mut w)
+        add2(move first, move second, mut w)
+    } else {
+        return .None
+    }
+    .Some(move out)
+}
+
+/// One factor that depends on `x`.
+priv fn single(f: Sx, x: str, d: u64, mut w: Work) -> Option<Sx> {
+    match f {
+        .Pow(b, p) => {
+            if !depends(p, x, mut w) {
+                if slope(b, x, mut w) is .Some(a) {
+                    if is_int_s(p, -1) {
+                        let l = fn1("ln", b.clone(), mut w)
+                        return .Some(div(move l, a.clone(), mut w))
+                    }
+                    let k1 = add2(p.clone(), one(), mut w)
+                    let top = pow(b.clone(), k1.clone(), mut w)
+                    let bottom = mul2(a.clone(), move k1, mut w)
+                    return .Some(div(move top, move bottom, mut w))
+                }
+                // sin(x)^2 and the like, through sines and cosines of multiples
+                if b is .Fn(g, _) && (g == "sin" || g == "cos") {
+                    let lin = linearize(f, mut w)
+                    if lin != f { return int(lin, x, d, mut w) }
+                    return .None
+                }
+                if p is .N(k) && k is .Rat(-1, 2) { return inverse_root(b, x, mut w) }
+                return .None
+            }
+            // c^(a*x + b) = c^(…)/(a ln c)
+            if !depends(b, x, mut w) {
+                let .Some(a) = slope(p, x, mut w) else { return .None }
+                let l = fn1("ln", b.clone(), mut w)
+                let bottom = mul2(a.clone(), move l, mut w)
+                return .Some(div(f.clone(), move bottom, mut w))
+            }
+            .None
+        },
+        .Fn(g, args) => {
+            if args.len() != 1 { return .None }
+            if slope(args[0], x, mut w) is .Some(a) {
+                let .Some(p2) = primitive(g, args[0], mut w) else { return .None }
+                return .Some(div(p2.clone(), a.clone(), mut w))
+            }
+            // ln, atan or asin of a polynomial: by parts, against 1
+            if g == "ln" || g == "atan" || g == "asin" { return by_parts_inverse(one(), f, x, d, mut w) }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+priv fn simple_root(a: Sx, mut w: Work) -> Sx {
+    let r = root_of(a.clone(), mut w)
+    simplify(r, mut w)
+}
+
+/// `1/sqrt(c + a*x^2)`: asin for a < 0, a logarithm (asinh) for a > 0.
+priv fn inverse_root(b: Sx, x: str, mut w: Work) -> Option<Sx> {
+    let .Some(c) = coeffs(b, x, mut w) else { return .None }
+    if c.len() != 3 || !is_zero(c[1], mut w) { return .None }
+    if negative(c[2]) {
+        let a = neg(c[2].clone(), mut w)
+        let ra = simple_root(a, mut w)
+        let rc = simple_root(c[0], mut w)
+        let inv = pow(move rc, int_s(-1), mut w)
+        let arg = mul3(move ra, sym(x), move inv, mut w)
+        let top = fn1("asin", move arg, mut w)
+        let ra2 = simple_root(a, mut w)
+        return .Some(div(move top, move ra2, mut w))
+    }
+    let rc2 = simple_root(c[2], mut w)
+    let first = mul2(move rc2, sym(x), mut w)
+    let second = root_of(b.clone(), mut w)
+    let arg = add2(move first, move second, mut w)
+    let top = fn1("ln", move arg, mut w)
+    let bottom = simple_root(c[2], mut w)
+    .Some(div(move top, move bottom, mut w))
+}
+
+/// Several factors that depend on `x`.
+priv fn product_int(fs: Vec<Sx>, x: str, d: u64, mut w: Work) -> Option<Sx> {
+    if substitution(fs, x, mut w) is .Some(a) { return .Some(a.clone()) }
+    if exp_trig(fs, x, mut w) is .Some(b) { return .Some(b.clone()) }
+    by_parts(fs, x, d, mut w)
+}
+
+priv fn without(fs: Vec<Sx>, i: u64) -> Vec<Sx> {
+    let out: Vec<Sx> = []
+    for j in 0..fs.len() {
+        if j != i { out.push(fs[j].clone()) }
+    }
+    out
+}
+
+struct Try { u: Sx, p: Sx }
+
+/// `∫ g(u)·u' = G(u)`: some factor is a function or power of an inner `u` whose
+/// derivative, up to a constant, is the rest of the product.
+priv fn substitution(fs: Vec<Sx>, x: str, mut w: Work) -> Option<Sx> {
+    for i in 0..fs.len() {
+        let others = without(fs, i)
+        let rest = mul(move others, mut w)
+        let f = fs[i].clone()
+        let tries: Vec<Try> = []
+        match f {
+            .Fn(g, args) => {
+                if args.len() == 1 && slope(args[0], x, mut w).is_none() {
+                    if primitive(g, args[0], mut w) is .Some(p) { tries.push(Try { u: args[0].clone(), p: p.clone() }) }
+                }
+            },
+            .Pow(b, k) => {
+                if !depends(k, x, mut w) && !(b is .Sym(s) && s == x) {
+                    let p = if is_int_s(k, -1) {
+                        fn1("ln", b.clone(), mut w)
+                    } else {
+                        let k1 = add2(k.clone(), one(), mut w)
+                        let top = pow(b.clone(), k1.clone(), mut w)
+                        div(move top, move k1, mut w)
+                    }
+                    tries.push(Try { u: b.clone(), p: move p })
+                } else if !depends(b, x, mut w) {
+                    let l = fn1("ln", b.clone(), mut w)
+                    let p2 = div(f.clone(), move l, mut w)
+                    tries.push(Try { u: k.clone(), p: move p2 })
+                }
+            },
+            _ => {},
+        }
+        // the factor itself as u: ln(x)/x = ln(x)*(ln x)'
+        if f is .Fn(_, _) {
+            let sq = pow(f.clone(), int_s(2), mut w)
+            let p3 = mul2(rat_s(1, 2), move sq, mut w)
+            tries.push(Try { u: f.clone(), p: move p3 })
+        }
+        for t in tries {
+            let du = diff(t.u, x, mut w)
+            if du == zero() { continue }
+            let q = div(rest.clone(), move du, mut w)
+            let ratio = simplify(q, mut w)
+            if !depends(ratio, x, mut w) { return .Some(mul2(move ratio, t.p.clone(), mut w)) }
+        }
+    }
+    .None
+}
+
+priv fn is_exp_fn(f: Sx) -> bool { is_fn(f, "exp") }
+priv fn is_wave(f: Sx) -> bool { is_fn(f, "sin") || is_fn(f, "cos") }
+
+/// `exp(a*x)*sin(b*x)` and `exp(a*x)*cos(b*x)`, which by parts return to themselves.
+priv fn exp_trig(fs: Vec<Sx>, x: str, mut w: Work) -> Option<Sx> {
+    if fs.len() != 2 { return .None }
+    let at: u64 = if is_exp_fn(fs[0]) && is_wave(fs[1]) {
+        0
+    } else if is_wave(fs[0]) && is_exp_fn(fs[1]) {
+        1
+    } else {
+        return .None
+    }
+    let e = fs[at].clone()
+    let t = fs[1 - at].clone()
+    let .Fn(_, us) = e else { return .None }
+    let .Fn(kind, vs) = t else { return .None }
+    if us.len() != 1 || vs.len() != 1 { return .None }
+    let .Some(a) = slope(us[0], x, mut w) else { return .None }
+    let .Some(b) = slope(vs[0], x, mut w) else { return .None }
+    let sin = fn1("sin", vs[0].clone(), mut w)
+    let cos = fn1("cos", vs[0].clone(), mut w)
+    let inner = if kind == "sin" {
+        let first = mul2(a.clone(), move sin, mut w)
+        let second = mul2(b.clone(), move cos, mut w)
+        let minus_second = neg(move second, mut w)
+        add2(move first, move minus_second, mut w)
+    } else {
+        let first = mul2(a.clone(), move cos, mut w)
+        let second = mul2(b.clone(), move sin, mut w)
+        add2(move first, move second, mut w)
+    }
+    let a2 = pow(a.clone(), int_s(2), mut w)
+    let b2 = pow(b.clone(), int_s(2), mut w)
+    let scale = add2(move a2, move b2, mut w)
+    let top = mul2(e.clone(), move inner, mut w)
+    .Some(div(move top, move scale, mut w))
+}
+
+/// `P*G - ∫ P'·G`
+priv fn parts_step(p: Sx, g: Sx, x: str, d: u64, mut w: Work) -> Option<Sx> {
+    let .Some(big_g) = int(g, x, d, mut w) else { return .None }
+    let dp = diff(p, x, mut w)
+    let integrand = mul2(move dp, big_g.clone(), mut w)
+    let .Some(rest) = int(integrand, x, d, mut w) else { return .None }
+    let first = mul2(p.clone(), big_g.clone(), mut w)
+    let second = neg(rest.clone(), mut w)
+    .Some(add2(move first, move second, mut w))
+}
+
+/// A polynomial times exp, sin, cos, sinh, cosh (of a*x + b) or a power c^(a*x + b):
+/// `∫ P·g = P·G - ∫ P'·G`; times ln, atan or asin: `∫ P·g = Q·g - ∫ Q·g'` with Q = ∫ P.
+priv fn by_parts(fs: Vec<Sx>, x: str, d: u64, mut w: Work) -> Option<Sx> {
+    for i in 0..fs.len() {
+        let others = without(fs, i)
+        let p = mul(move others, mut w)
+        if coeffs(p, x, mut w).is_none() { continue }
+        let g = fs[i].clone()
+        match g {
+            .Fn(k, u) => {
+                if k == "exp" || k == "sin" || k == "cos" || k == "sinh" || k == "cosh" {
+                    if u.len() == 0 || slope(u[0], x, mut w).is_none() { return .None }
+                    return parts_step(p, g, x, d, mut w)
+                }
+                if k == "ln" || k == "atan" || k == "asin" { return by_parts_inverse(p, g, x, d, mut w) }
+            },
+            .Pow(c, u) => {
+                if !depends(c, x, mut w) && slope(u, x, mut w).is_some() { return parts_step(p, g, x, d, mut w) }
+            },
+            _ => {},
+        }
+    }
+    .None
+}
+
+priv fn by_parts_inverse(p: Sx, g: Sx, x: str, d: u64, mut w: Work) -> Option<Sx> {
+    let .Some(q) = int(p, x, d, mut w) else { return .None }
+    let dg = diff(g, x, mut w)
+    let product = mul2(q.clone(), move dg, mut w)
+    let simple = simplify(product, mut w)
+    let .Some(rest) = int(simple, x, d, mut w) else { return .None }
+    let first = mul2(q.clone(), g.clone(), mut w)
+    let second = neg(rest.clone(), mut w)
+    .Some(add2(move first, move second, mut w))
+}
+
+/// A coefficient and a sine or cosine, or nothing.
+struct Wave { c: Sx, t: Option<Sx> }
+
+/// Products and whole powers of sines and cosines turned into sums:
+/// `sin(a)*cos(b) = (sin(a + b) + sin(a - b))/2`.
+priv fn linearize(e: Sx, mut w: Work) -> Sx {
+    let acc: Vec<Wave> = []
+    acc.push(Wave { c: one(), t: .None })
+    let others: Vec<Sx> = []
+    let count: u64 = 0
+    for f in factors_or_self(e) {
+        let (b, k) = base_exp(f)
+        let times = if k is .N(n) && n is .Rat(v, 1) && v >= 1 && v <= 8 { v } else { 0 }
+        if times > 0 && is_wave(b) {
+            for _ in 0..times.to_u64() {
+                count += 1
+                if exhausted(w) { break }
+                let next: Vec<Wave> = []
+                for item in acc {
+                    for r in times_trig(item, b, mut w) { next.push(Wave { c: r.c.clone(), t: r.t.clone() }) }
+                }
+                acc = move next
+                if too_many(mut w, acc.len()) { break }
+            }
+        } else {
+            others.push(f.clone())
+        }
+    }
+    if count < 2 { return e.clone() }
+    let terms: Vec<Sx> = []
+    for item in acc {
+        let t = match item.t {
+            .Some(v) => v.clone(),
+            .None => one(),
+        }
+        terms.push(mul2(item.c.clone(), move t, mut w))
+    }
+    let sum = add(move terms, mut w)
+    others.push(move sum)
+    mul(move others, mut w)
+}
+
+priv fn times_trig(item: Wave, f: Sx, mut w: Work) -> Vec<Wave> {
+    let out: Vec<Wave> = []
+    let t = match item.t {
+        .Some(v) => v.clone(),
+        .None => {
+            out.push(Wave { c: item.c.clone(), t: .Some(f.clone()) })
+            return out
+        },
+    }
+    if t is .Fn(k1, a) && f is .Fn(k2, b) && a.len() > 0 && b.len() > 0 {
+        let sum = add2(a[0].clone(), b[0].clone(), mut w)
+        let minus_b = neg(b[0].clone(), mut w)
+        let dif = add2(a[0].clone(), move minus_b, mut w)
+        let first_sign: i64 = 1
+        let second_sign: i64 = 1
+        let first: Sx = zero()
+        let second: Sx = zero()
+        if k1 == "sin" && k2 == "sin" {
+            first = fn1("cos", move dif, mut w)
+            second = fn1("cos", move sum, mut w)
+            second_sign = -1
+        } else if k1 == "cos" && k2 == "cos" {
+            first = fn1("cos", move dif, mut w)
+            second = fn1("cos", move sum, mut w)
+        } else if k1 == "sin" {
+            first = fn1("sin", move sum, mut w)
+            second = fn1("sin", move dif, mut w)
+        } else {
+            first = fn1("sin", move sum, mut w)
+            second = fn1("sin", move dif, mut w)
+            second_sign = -1
+        }
+        out.push(wave_term(item.c, first_sign, first, mut w))
+        out.push(wave_term(item.c, second_sign, second, mut w))
+        return out
+    }
+    out.push(Wave { c: mul3(item.c.clone(), move t, f.clone(), mut w), t: .None })
+    out
+}
+
+priv fn wave_term(c: Sx, sign: i64, v: Sx, mut w: Work) -> Wave {
+    // sin(0) = 0 and cos(0) = 1 leave a number; sin(-u) a minus sign
+    let (k, rest) = coef(v)
+    let scaled = mul3(c.clone(), rat_s(1, 2), Sx.N(num_mul(num_int(sign), k)), mut w)
+    if rest == one() { return Wave { c: move scaled, t: .None } }
+    Wave { c: move scaled, t: .Some(move rest) }
+}
+
+struct Piece { base: Sx, m: u64, degree: u64 }
+struct Fraction { top: Sx, base: Sx, power: u64, quadratic: bool }
+
+/// A ratio of polynomials in `x`: the polynomial part, then partial fractions over the
+/// denominator's pieces (powers of linear ones, and quadratics that do not split).
+priv fn rational(e: Sx, x: str, d: u64, mut w: Work) -> Option<Sx> {
+    let (num, den) = together(e, mut w)
+    let .Some(nc) = coeffs(num, x, mut w) else { return .None }
+    let .Some(dc) = coeffs(den, x, mut w) else { return .None }
+    if dc.len() < 2 { return .None }
+    let .Some(division) = divide_poly(nc, dc, mut w) else { return .None }
+    let whole_part = from_coeffs(division.q, x, mut w)
+    let .Some(first) = int(whole_part, x, d, mut w) else { return .None }
+    let out = one_of(first.clone())
+    let all_zero = true
+    for r in division.r {
+        if !is_zero(r, mut w) { all_zero = false }
+    }
+    if all_zero { return .Some(add(move out, mut w)) }
+    // the denominator as k * Π piece^m
+    let fd = factor_in(den, x, mut w)
+    let k: Vec<Sx> = []
+    let pieces: Vec<Piece> = []
+    for f in factors_or_self(fd) {
+        if !depends(f, x, mut w) {
+            k.push(f.clone())
+            continue
+        }
+        let (b, m) = base_exp(f)
+        let .Some(mn) = num_of(m) else { return .None }
+        let .Some(mi) = num_integer(mn) else { return .None }
+        if mi < 0 || mi > 1000 { return .None }
+        let .Some(bc) = coeffs(b, x, mut w) else { return .None }
+        let deg = bc.len() - 1
+        if deg > 2 || (deg == 2 && mi > 1) { return .None }
+        pieces.push(Piece { base: move b, m: mi.to_u64(), degree: deg })
+    }
+    let top = from_coeffs(division.r, x, mut w)
+    let kk = mul(move k, mut w)
+    let rest = div(move top, move kk, mut w)
+    // single irreducible quadratic: straight to the formula
+    if pieces.len() == 1 && pieces[0].m == 1 && pieces[0].degree == 2 {
+        let .Some(q) = quadratic_term(rest, pieces[0].base, x, mut w) else { return .None }
+        out.push(q.clone())
+        return .Some(add(move out, mut w))
+    }
+    // unknown numerators, fixed by comparing coefficients of rest = Σ terms * Π/denominator
+    let powers: Vec<Sx> = []
+    for p in pieces { powers.push(pow(p.base.clone(), int_s(p.m.to_i64()), mut w)) }
+    let whole = mul(move powers, mut w)
+    let unknowns: Vec<str> = []
+    let fractions: Vec<Fraction> = []
+    for p in pieces {
+        for j in 1..(p.m + 1) {
+            let quadratic = p.degree == 2
+            let numerator = if quadratic {
+                let u1 = fresh(mut unknowns)
+                let first_term = mul2(move u1, sym(x), mut w)
+                let u2 = fresh(mut unknowns)
+                add2(move first_term, move u2, mut w)
+            } else {
+                fresh(mut unknowns)
+            }
+            fractions.push(Fraction { top: move numerator, base: p.base.clone(), power: j, quadratic })
+        }
+        if unknowns.len() > 64 { return .None }
+    }
+    let srest = simplify(rest, mut w)
+    let lhs = expand(srest, mut w)
+    let parts: Vec<Sx> = []
+    for f in fractions {
+        let bp = pow(f.base.clone(), int_s(f.power.to_i64()), mut w)
+        let inv = pow(move bp, int_s(-1), mut w)
+        parts.push(mul3(f.top.clone(), whole.clone(), move inv, mut w))
+    }
+    let rhs = add(move parts, mut w)
+    let erhs = expand(rhs, mut w)
+    let minus_lhs = neg(move lhs, mut w)
+    let difference = add2(move erhs, move minus_lhs, mut w)
+    let .Some(eqs) = coeffs(difference, x, mut w) else { return .None }
+    if eqs.len() != unknowns.len() { return .None }
+    let solved = try solve_system(eqs, unknowns, mut w)
+    let values = match solved {
+        .Ok(v) => match v {
+            .Vector(vs) => vs.clone(),
+            _ => return .None,
+        },
+        .Err(_) => return .None,
+    }
+    for f in fractions {
+        let put = f.top.clone()
+        for i in 0..unknowns.len() {
+            if i < values.len() { put = subs(put, unknowns[i], values[i], mut w) }
+        }
+        let numerator = simplify(put, mut w)
+        if is_zero(numerator, mut w) { continue }
+        let base = pow(f.base.clone(), int_s(f.power.to_i64()), mut w)
+        let term: Option<Sx> = .None
+        if f.quadratic {
+            term = quadratic_term(numerator, base, x, mut w)
+        } else {
+            let q = div(move numerator, move base, mut w)
+            term = int(q, x, d, mut w)
+        }
+        let .Some(t) = term else { return .None }
+        out.push(t.clone())
+    }
+    .Some(add(move out, mut w))
+}
+
+priv fn fresh(mut unknowns: Vec<str>) -> Sx {
+    let n = unknowns.len()
+    let name = "§$n"
+    let s = sym(name)
+    unknowns.push(move name)
+    s
+}
+
+/// `∫ (B*x + C)/(a*x^2 + b*x + c)`: a logarithm for the B part, then atan when
+/// 4ac - b^2 > 0 (or has names) and a logarithm of a ratio when it is negative.
+priv fn quadratic_term(top: Sx, q: Sx, x: str, mut w: Work) -> Option<Sx> {
+    let .Some(t) = coeffs(top, x, mut w) else { return .None }
+    if t.len() > 2 { return .None }
+    let cc = t[0].clone()
+    let bb = if t.len() > 1 { t[1].clone() } else { zero() }
+    let .Some(qc) = coeffs(q, x, mut w) else { return .None }
+    if qc.len() != 3 { return .None }
+    let c = qc[0].clone()
+    let b = qc[1].clone()
+    let a = qc[2].clone()
+    let two_a = mul2(int_s(2), a.clone(), mut w)
+    let inv_two_a = pow(two_a.clone(), int_s(-1), mut w)
+    let lq = fn1("ln", q.clone(), mut w)
+    let log_part = mul3(bb.clone(), inv_two_a.clone(), move lq, mut w)
+    let product = mul3(move bb, b.clone(), move inv_two_a, mut w)
+    let minus_product = neg(move product, mut w)
+    let ksum = add2(move cc, move minus_product, mut w)
+    let k = simplify(ksum, mut w)
+    let four_ac = mul3(int_s(4), move a, move c, mut w)
+    let b_sq = pow(b.clone(), int_s(2), mut w)
+    let minus_b_sq = neg(move b_sq, mut w)
+    let dsum = add2(move four_ac, move minus_b_sq, mut w)
+    let delta = simplify(dsum, mut w)
+    let ax = mul2(move two_a, sym(x), mut w)
+    let lin = add2(move ax, move b, mut w)
+    let rest = if is_zero(k, mut w) {
+        zero()
+    } else if delta is .N(v) && num_f(v) < 0.0 {
+        let nd = neg(delta.clone(), mut w)
+        let s = simple_root(nd, mut w)
+        let ms = neg(s.clone(), mut w)
+        let top1 = add2(lin.clone(), move ms, mut w)
+        let bottom1 = add2(move lin, s.clone(), mut w)
+        let ratio = div(move top1, move bottom1, mut w)
+        let inv_s = pow(move s, int_s(-1), mut w)
+        let l = fn1("ln", move ratio, mut w)
+        mul3(move k, move inv_s, move l, mut w)
+    } else {
+        let s = simple_root(delta, mut w)
+        let quotient = div(move lin, s.clone(), mut w)
+        let arg = simplify(quotient, mut w)
+        let inv_s = pow(move s, int_s(-1), mut w)
+        let at = fn1("atan", move arg, mut w)
+        let v = mul3(int_s(2), move k, move inv_s, mut w)
+        mul2(move v, move at, mut w)
+    }
+    .Some(add2(move log_part, move rest, mut w))
+}

@@ -1,0 +1,208 @@
+/// The 3D view: everything is triangles, painted back to front.
+namespace quire.app.plot_view
+
+/// Most faces one plot draws; the window holds 4096 triangles.
+const MAX_FACES: u64 = 480
+
+@derive(Copy)
+struct Box3 { x: Span, y: Span, z: Span }
+
+/// The projection into the area: cube coordinates to points.
+@derive(Copy)
+struct View3 { cam: Camera, cx: f64, cy: f64, scale: f64 }
+
+/// The screen point of a cube point, and how far it is.
+fn View3.at(view: View3, p: Vec3) -> Vec3 {
+    let q = project(p, view.cam)
+    Vec3 { x: view.cx + q.x * view.scale, y: view.cy - q.y * view.scale, z: q.z }
+}
+
+fn corner(k: u64) -> Vec3 {
+    Vec3 { x: if k % 2 == 0 { -1.0 } else { 1.0 }, y: if (k / 2) % 2 == 0 { -1.0 } else { 1.0 }, z: if k < 4 { -1.0 } else { 1.0 } }
+}
+
+/// The view that fits the whole cube into `width` by `height`, leaving a margin for the labels.
+fn fit(cam: Camera, width: f64, height: f64) -> View3 {
+    let w: f64 = 0.001
+    let h: f64 = 0.001
+    for k in 0..8u64 {
+        let q = project(corner(k), cam)
+        w = std.f64.max(w, std.f64.abs(q.x))
+        h = std.f64.max(h, std.f64.abs(q.y))
+    }
+    let scale = std.f64.max(1.0, std.f64.min((width / 2.0 - 46.0) / w, (height / 2.0 - 34.0) / h))
+    View3 { cam, cx: width / 2.0, cy: height / 2.0, scale }
+}
+
+fn solid(mut t: Vec<ui.engine.TriInst>, a: Vec3, b: Vec3, c: Vec3, ink: ui.Color) {
+    t.push(ui.engine.tri_inst(a.x.to_f32(), a.y.to_f32(), b.x.to_f32(), b.y.to_f32(), c.x.to_f32(), c.y.to_f32(), ink, ink, ink, 1.0, ui.engine.NO_CLIP, 0u32))
+}
+
+fn quad(mut t: Vec<ui.engine.TriInst>, a: Vec3, b: Vec3, c: Vec3, d: Vec3, ink: ui.Color) {
+    solid(mut t, a, b, c, ink)
+    solid(mut t, a, c, d, ink)
+}
+
+/// A screen line `width` points thick as two triangles.
+fn segment(mut t: Vec<ui.engine.TriInst>, a: Vec3, b: Vec3, width: f64, ink: ui.Color) {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let len = std.f64.hypot(dx, dy)
+    if !(len > 0.001) { return }
+    let nx = 0.0 - dy / len * width / 2.0
+    let ny = dx / len * width / 2.0
+    quad(mut t, Vec3 { x: a.x + nx, y: a.y + ny, z: 0.0 }, Vec3 { x: b.x + nx, y: b.y + ny, z: 0.0 }, Vec3 { x: b.x - nx, y: b.y - ny, z: 0.0 }, Vec3 { x: a.x - nx, y: a.y - ny, z: 0.0 }, ink)
+}
+
+fn cube_point(p: Vec3, box: Box3) -> Vec3 {
+    Vec3 { x: normalize(p.x, box.x), y: normalize(p.y, box.y), z: normalize(p.z, box.z) }
+}
+
+/// A face on the screen, with its depth and colour.
+@derive(Copy)
+struct Patch { a: Vec3, b: Vec3, c: Vec3, d: Vec3, depth: f64, ink: ui.Color }
+
+fn patches(p: quire.eval.plot.PlotOutcome, box: Box3, view: View3) -> Vec<Patch> {
+    let surfaces: u64 = 0
+    for s in p.series { if s.cols > 1 && s.error.is_none() { surfaces += 1 } }
+    let out: Vec<Patch> = []
+    for s in p.series {
+        if s.cols <= 1 || s.error is .Some(_) { continue }
+        let step = step_for(s.cols, s.zs.len(), MAX_FACES / std.num.max<u64>(surfaces, 1))
+        for f in faces(s.xs, s.ys, s.zs, s.cols, step) {
+            let a = view.at(cube_point(f.a, box))
+            let b = view.at(cube_point(f.b, box))
+            let c = view.at(cube_point(f.c, box))
+            let d = view.at(cube_point(f.d, box))
+            let mean = (f.a.z + f.b.z + f.c.z + f.d.z) / 4.0
+            let (r, g, bl) = heat((mean - box.z.lo) / (box.z.hi - box.z.lo))
+            out.push(Patch { a, b, c, d, depth: (a.z + b.z + c.z + d.z) / 4.0, ink: ui.Color.srgb(r, g, bl, 1.0) })
+        }
+    }
+    // the deepest first
+    out.sort_by { l, r => if l.depth > r.depth { Ordering.Less } else if l.depth < r.depth { Ordering.Greater } else { Ordering.Equal } }
+    out
+}
+
+/// Draws the 3D plot and returns the next free child index.
+fn draw_3d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32, height: f32, theme: Theme, labels: Labels) -> u64 {
+    let xs = values(p, 0u8)
+    let ys = values(p, 1u8)
+    let zs = values(p, 2u8)
+    let box = Box3 { x: bounds(xs), y: bounds(ys), z: bounds(zs) }
+    let view = fit(labels.camera, width.to_f64(), height.to_f64())
+    let tris: Vec<ui.engine.TriInst> = []
+    // the floor's grid and the box, behind everything
+    if p.grid {
+        for t in ticks3(box.x.lo, box.x.hi, 4) {
+            let u = normalize(t, box.x)
+            segment(mut tris, view.at(Vec3 { x: u, y: -1.0, z: -1.0 }), view.at(Vec3 { x: u, y: 1.0, z: -1.0 }), 1.0, theme.grid)
+        }
+        for t in ticks3(box.y.lo, box.y.hi, 4) {
+            let u = normalize(t, box.y)
+            segment(mut tris, view.at(Vec3 { x: -1.0, y: u, z: -1.0 }), view.at(Vec3 { x: 1.0, y: u, z: -1.0 }), 1.0, theme.grid)
+        }
+    }
+    if p.axes {
+        for i in 0..8u64 {
+            for bit in [1u64, 2, 4] {
+                if (i / bit) % 2 == 0 { segment(mut tris, view.at(corner(i)), view.at(corner(i + bit)), 1.0, theme.grid) }
+            }
+        }
+    }
+    let edge = ui.Color.from_rgb(0x282828, 0.35)
+    for q in patches(p, box, view) {
+        quad(mut tris, q.a, q.b, q.c, q.d, q.ink)
+        segment(mut tris, q.a, q.b, 0.6, edge)
+        segment(mut tris, q.a, q.d, 0.6, edge)
+    }
+    for k in 0..p.series.len() {
+        if p.series[k].cols > 1 || p.series[k].error is .Some(_) { continue }
+        curve_tris(mut tris, p.series[k].xs, p.series[k].ys, p.series[k].zs, p.series[k].connect, box, view, series_color(k))
+    }
+    let i: u64 = 0
+    let muted = text_style(mut v, theme.muted)
+    let ink = text_style(mut v, theme.ink)
+    if p.axes {
+        for axis in 0..3u8 {
+            let base = label_edge(axis, view)
+            let span = match axis { 0u8 => box.x, 1u8 => box.y, _ => box.z }
+            let t = ticks3(span.lo, span.hi, 4)
+            for value in t {
+                let u = normalize(value, span)
+                if u < -1.001 || u > 1.001 { continue }
+                let at = view.at(along(base, axis, u))
+                segment(mut tris, at, outward(at, view, 4.0), 1.0, theme.axis)
+                let to = outward(at, view, 15.0)
+                label(mut v, i, number(value, step_of(t)), to.x.to_f32(), to.y.to_f32() + 0.33 * SIZE, 1u8, width, muted)
+                i += 1
+            }
+            let title = axis_title(match axis { 0u8 => if labels.x.len() > 0 { labels.x } else { "x" }, 1u8 => if labels.y.len() > 0 { labels.y } else { "y" }, _ => if labels.z.len() > 0 { labels.z } else { "z" } }, match axis { 0u8 => p.x_unit, 1u8 => p.y_unit, _ => p.z_unit })
+            let mid = outward(view.at(along(base, axis, 0.0)), view, 38.0)
+            label(mut v, i, title, mid.x.to_f32(), mid.y.to_f32() + 0.33 * SIZE, 1u8, width, ink)
+            i += 1
+        }
+    }
+    v.tris(tris.view_of())
+    i
+}
+
+fn along(base: Vec3, axis: u8, u: f64) -> Vec3 {
+    Vec3 { x: if axis == 0u8 { u } else { base.x }, y: if axis == 1u8 { u } else { base.y }, z: if axis == 2u8 { u } else { base.z } }
+}
+
+/// The edge an axis is numbered along: for x and y the floor edge nearest the viewer, for z the
+/// leftmost upright one.
+fn label_edge(axis: u8, view: View3) -> Vec3 {
+    let best = Vec3 { x: -1.0, y: -1.0, z: -1.0 }
+    let score: f64 = std.f64.INFINITY
+    for s0 in [-1.0f64, 1.0] {
+        for s1 in [-1.0f64, 1.0] {
+            let p = match axis {
+                0u8 => Vec3 { x: 0.0, y: s0, z: s1 },
+                1u8 => Vec3 { x: s0, y: 0.0, z: s1 },
+                _ => Vec3 { x: s0, y: s1, z: 0.0 },
+            }
+            if axis != 2u8 && p.z > 0.0 { continue }
+            let q = project(p, view.cam)
+            let d = if axis == 2u8 { q.x } else { q.z }
+            if d < score {
+                score = d
+                best = p
+            }
+        }
+    }
+    best
+}
+
+/// A screen point pushed `by` points away from the middle of the area.
+fn outward(p: Vec3, view: View3, by: f64) -> Vec3 {
+    let dx = p.x - view.cx
+    let dy = p.y - view.cy
+    let len = std.f64.max(std.f64.hypot(dx, dy), 0.001)
+    Vec3 { x: p.x + dx / len * by, y: p.y + dy / len * by, z: p.z }
+}
+
+fn curve_tris(mut t: Vec<ui.engine.TriInst>, xs: Vec<f64>, ys: Vec<f64>, zs: Vec<f64>, connect: bool, box: Box3, view: View3, ink: ui.Color) {
+    let n = std.num.min<u64>(xs.len(), std.num.min<u64>(ys.len(), zs.len()))
+    // at most this many points, so that a long curve stays within the window's triangles
+    let stride = n / 300 + 1
+    let pen = false
+    let last = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    for i in 0..n {
+        let p = Vec3 { x: xs[i], y: ys[i], z: zs[i] }
+        if !(std.f64.is_finite(p.x) && std.f64.is_finite(p.y) && std.f64.is_finite(p.z)) {
+            pen = false
+            continue
+        }
+        if i % stride != 0 && i + 1 < n { continue }
+        let at = view.at(cube_point(p, box))
+        if !connect {
+            segment(mut t, Vec3 { x: at.x - 2.0, y: at.y, z: 0.0 }, Vec3 { x: at.x + 2.0, y: at.y, z: 0.0 }, 4.0, ink)
+        } else if pen {
+            segment(mut t, last, at, 2.0, ink)
+        }
+        pen = true
+        last = at
+    }
+}

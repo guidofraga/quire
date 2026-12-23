@@ -1,0 +1,233 @@
+/// A document stored with the earlier rule (a unit name right after a number or unit was the
+/// unit, under a variable of that name too) computes as it did: `2T` with a variable T above
+/// becomes `2 'T`. Applied on open, to the document in memory.
+namespace quire.service
+
+/// A stored expression: `pointer` is `expr`, `find`, `guesses`, `given`, `options`, `text`,
+/// `series`, or "" for a name the region defines.
+priv struct Slot {
+    line: u64
+    pointer: str
+    at: u64 = 0
+    key: str = ""
+    text: str = ""
+    locals: Vec<str> = []
+    inline: bool = false
+    name_only: bool = false
+}
+
+priv fn string_at(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_str()
+}
+
+/// The expression part of inline math, without a trailing `=` or `→`.
+priv fn inline_core(m: str) -> str {
+    let t: str = m.trim()
+    if t.ends_with("→") { return t[..t.len() - "→".len()].trim().clone() }
+    if t.ends_with("->") { return t[..t.len() - 2].trim().clone() }
+    if t.ends_with("=") {
+        let rest: str = t[..t.len() - 1].clone()
+        if !(rest.ends_with("=") || rest.ends_with(":") || rest.ends_with("<") || rest.ends_with(">") || rest.ends_with("!") || rest.ends_with("≠")) {
+            return rest.trim().clone()
+        }
+    }
+    m.clone()
+}
+
+priv fn text_key(v: std.json.Value, lang: str) -> str {
+    match v {
+        .Object { keys, .. } => {
+            if !lang.is_empty() {
+                for i in 0..keys.len() { if lang.starts_with(keys.get(i)) { return keys.get(i).clone() } }
+            }
+            for i in 0..keys.len() { if keys.get(i) == "en" { return "en" } }
+            if keys.len() > 0 { keys.get(0).clone() } else { "" }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => "",
+    }
+}
+
+priv fn plot_slots(line: u64, series: u64, s: std.json.Value, three: bool, locals: Vec<str>, mut out: Vec<Slot>) {
+    let keys: Vec<str> = if three { ["surface", "y"] } else { ["y", "x"] }
+    for k in keys {
+        if string_at(s, k) is .Some(t) {
+            out.push(Slot { line, pointer: "series", at: series, key: k.clone(), text: t, locals: locals.clone() })
+        }
+    }
+}
+
+priv fn slots(d: quire.doc.Document, placed: Vec<quire.doc.Placed>) -> Vec<Slot> {
+    let lang = language(d)
+    let out: Vec<Slot> = []
+    for i in 0..placed.len() {
+        let .Some(r) = d.at(placed[i].path) else { continue }
+        if r.json.get_view("disabled") is .Some(x) && (x.as_bool() ?? false) { continue }
+        if r.kind == "math" {
+            if string_at(r.json, "expr") is .Some(t) { out.push(Slot { line: i, pointer: "expr", text: t }) }
+        } else if r.kind == "text" {
+            if r.json.get_view("text") is .Some(t) && localized(t, lang) is .Some(source) {
+                let found = quire.doc.djot.inline_math(source)
+                for n in 0..found.len() {
+                    out.push(Slot { line: i, pointer: "text", at: n, key: text_key(t, lang), text: found[n].clone(), inline: true })
+                }
+            }
+        } else if r.kind == "table" && r.json.get_view("rows") is .Some(rows) && rows.is_array() {
+            let name: str = (string_at(r.json, "name") ?? "").trim()
+            if !name.is_empty() { out.push(Slot { line: i, pointer: "", text: name, name_only: true }) }
+        } else if r.kind == "plot2d" || r.kind == "plot3d" {
+            let three = r.kind == "plot3d"
+            let locals: Vec<str> = if three { ["x", "y", "u", "v", "t"] } else { [] }
+            if r.json.get_view("series") is .Some(series) {
+                for k in 0..series.len() {
+                    let .Some(s) = series.at_view(k) else { continue }
+                    let inner: Vec<str> = locals.clone()
+                    if !three {
+                        let var: str = (string_at(s, "x") ?? "").trim()
+                        inner.push(if var.is_empty() { "x" } else { var })
+                    }
+                    plot_slots(i, k, s, three, inner, mut out)
+                }
+            }
+        } else if r.kind == "choice" {
+            if r.json.get_view("options") is .Some(options) {
+                for k in 0..options.len() {
+                    if options.at_view(k) is .Some(o) && o.as_str() is .Some(t) {
+                        out.push(Slot { line: i, pointer: "options", at: k, text: t })
+                    }
+                }
+            }
+            for key in ["name", "index"] {
+                let name: str = (string_at(r.json, key) ?? "").trim()
+                if !name.is_empty() { out.push(Slot { line: i, pointer: "", text: name, name_only: true }) }
+            }
+        } else if r.kind == "solve" {
+            for key in ["guesses", "given"] {
+                if r.json.get_view(key) is .Some(lines) {
+                    for k in 0..lines.len() {
+                        if lines.at_view(k) is .Some(line) && line.as_str() is .Some(t) {
+                            out.push(Slot { line: i, pointer: key.clone(), at: k, text: t })
+                        }
+                    }
+                }
+            }
+            if string_at(r.json, "find") is .Some(t) { out.push(Slot { line: i, pointer: "find", text: t }) }
+        }
+    }
+    out
+}
+
+priv fn element_set(list: std.json.Value, at: u64, move val: std.json.Value) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(x) {
+            out.push(if i == at { val.clone() } else { x.to_owned() })
+        }
+    }
+    quire.doc.jsonx.list(move out)
+}
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { return x.to_owned() }
+    .Null
+}
+
+priv fn item(v: std.json.Value, at: u64) -> std.json.Value {
+    if v.at_view(at) is .Some(x) { return x.to_owned() }
+    .Null
+}
+
+/// The region's JSON with the slot's expression replaced by `text`.
+priv fn rewritten(json: std.json.Value, slot: Slot, text: str) -> std.json.Value {
+    let new = quire.doc.jsonx.string(text)
+    if slot.pointer == "expr" || slot.pointer == "find" { return quire.doc.jsonx.with(json, slot.pointer, move new) }
+    if slot.pointer == "guesses" || slot.pointer == "given" || slot.pointer == "options" {
+        let list = element_set(field(json, slot.pointer), slot.at, move new)
+        return quire.doc.jsonx.with(json, slot.pointer, move list)
+    }
+    if slot.pointer == "series" {
+        let series = field(json, "series")
+        let one = quire.doc.jsonx.with(item(series, slot.at), slot.key, move new)
+        let list = element_set(series, slot.at, move one)
+        return quire.doc.jsonx.with(json, "series", move list)
+    }
+    // inline math: replace its source between the backticks
+    let whole = field(json, "text")
+    let source: str = if slot.key.is_empty() { whole.as_str() ?? "" } else { field(whole, slot.key).as_str() ?? "" }
+    let out = source.replace("`${slot.text}`", "`$text`")
+    let changed = quire.doc.jsonx.string(out)
+    if slot.key.is_empty() { return quire.doc.jsonx.with(json, "text", move changed) }
+    let table = quire.doc.jsonx.with(whole, slot.key, move changed)
+    quire.doc.jsonx.with(json, "text", move table)
+}
+
+priv fn parsed_slot(s: Slot) -> Option<quire.ast.Expr> {
+    if s.name_only { return .None }
+    let source: str = if s.inline { inline_core(s.text) } else { s.text.clone() }
+    try { .Some(quire.ast.parse(source)?) } catch { quire.ast.ParseError { .. } => .None }
+}
+
+priv struct Edit { slot: u64, text: str }
+
+priv fn note(s: Slot, i: u64, e: quire.ast.Expr, variables: Set<str>, units: quire.units.Registry, mut edits: Vec<Edit>) {
+    let names = quire.eval.names.Names.new(variables, e, s.locals)
+    let new = quire.eval.names.upgrade(e, names, units)
+    if new == e { return }
+    let text = quire.ast.print(new)
+    if s.inline {
+        // keep the trailing `=` or `→`
+        let core = inline_core(s.text)
+        text.push(s.text[std.num.min<u64>(core.len(), s.text.len())..])
+    }
+    edits.push(Edit { slot: i, text })
+}
+
+priv fn define(e: quire.ast.Expr, mut variables: Set<str>) {
+    for n in quire.eval.names.defined_names(e) { let _ = variables.insert(n.clone()) }
+}
+
+priv fn set_json(mut regions: Vec<quire.doc.Region>, path: Vec<u64>, depth: u64, slot: Slot, text: str) {
+    let i = path[depth]
+    if depth + 1 == path.len() {
+        let changed = rewritten(regions[i].json, slot, text)
+        regions[i].json = move changed
+        return
+    }
+    set_json(mut regions[i].regions, path, depth + 1, slot, text)
+}
+
+/// `d` with names upgraded.
+pub fn upgrade_document(mut d: quire.doc.Document) {
+    // every unit is quoted in an SMath document, so a bare name is always a variable
+    let settings = settings_of(d)
+    if settings.marked_units { return }
+    let errors: Vec<str> = []
+    let units = fresh(d, mut errors).env.units.clone()
+    let placed = d.flatten()
+    let all = slots(d, placed)
+    let edits: Vec<Edit> = []
+    // as the worksheet runs: the global definitions first, then everything from the top
+    let variables: Set<str> = Set.new()
+    for i in 0..all.len() {
+        if parsed_slot(all[i]) is .Some(e) && e is .Define { global, .. } && global {
+            note(all[i], i, e, variables, units, mut edits)
+            define(e, mut variables)
+        }
+    }
+    for i in 0..all.len() {
+        if all[i].name_only {
+            let _ = variables.insert(all[i].text.clone())
+            continue
+        }
+        let .Some(e) = parsed_slot(all[i]) else { continue }
+        if e is .Define { global, .. } && global { continue }
+        note(all[i], i, e, variables, units, mut edits)
+        // a plot's expressions define nothing for the regions below
+        if all[i].pointer != "series" { define(e, mut variables) }
+    }
+    for edit in edits {
+        let slot = edit.slot
+        let path: Vec<u64> = placed[all[slot].line].path.clone()
+        set_json(mut d.regions, path, 0, all[slot], edit.text)
+    }
+}
