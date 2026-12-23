@@ -52,9 +52,9 @@ math	draws a sys as its elements under a brace, without rows and cols	ok	parity 
 math	puts the header beside a program, centred on it, for every kind	ok	parity maths: the header stands beside a program, centred on it	
 math	draws the rule down every program's lines: blocks, ifs on rows, loops	ok	parity maths: a rule runs down every program's lines	
 math	nests blocks	ok	parity maths: blocks nest	
-math	reads a block as first, then	differs		formulas are not read aloud to a screen reader (speech.ts is not ported to the math views)
-math	reads an if with its else	differs		formulas are not read aloud to a screen reader (speech.ts is not ported to the math views)
-math	reads loops and systems	differs		formulas are not read aloud to a screen reader (speech.ts is not ported to the math views)
+math	reads a block as first, then	ok	parity maths: a block is read as first, then	
+math	reads an if with its else	ok	parity maths: an if is read with its else	
+math	reads loops and systems	ok	parity maths: loops and systems are read	
 math	a formula that fails to draw doesn't draw the next one's names as units	na		drawing takes the names as arguments and cannot throw: there is no shared state to leave behind
 brackets	tells grouping brackets from a call's and an index's	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed
 brackets	finds the pair next to the caret, else the innermost one around it	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed

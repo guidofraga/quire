@@ -143,3 +143,24 @@ test "parity maths: the formula being edited says where the caret is" {
         assert run.s.math.said.starts_with("removed the ") || run.s.math.said.starts_with("deleted ")
     }
 }
+
+// ---------------------------------------------------------------- math.test.ts, programs in words
+
+fn pp_spoken(src: str) -> str {
+    let .Some(e) = quire.ast.parse_lenient(src) else { return "not read" }
+    spoken_math(.En, e, .None, [], [], false)
+}
+
+test "parity maths: a block is read as first, then" {
+    assert pp_spoken("block(x := 1, y := 2)") == "block: first x is defined as 1; then y is defined as 2"
+}
+
+test "parity maths: an if is read with its else" {
+    assert pp_spoken("if(c, x := 1, x := 2)") == "if c, then x is defined as 1, otherwise x is defined as 2"
+}
+
+test "parity maths: loops and systems are read" {
+    assert pp_spoken("for(i, 1..n, s := i)") == "for each i in 1 to n, do s is defined as i"
+    assert pp_spoken("while(go, x := 1)") == "while go, do x is defined as 1"
+    assert pp_spoken("sys(A, B, 3, 1)") == "system of A, B"
+}
