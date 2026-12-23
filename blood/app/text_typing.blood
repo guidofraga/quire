@@ -1,0 +1,135 @@
+/// Typing in a text refuses nothing and alters nothing: what djot would read as markup is stored
+/// escaped, as the original's `toDjot` does (`escapeText`, `literalStart`).
+namespace quire.app
+
+/// How much of `line` is real structure: indent, quote, list and heading markers. A typed marker
+/// is stored escaped, so an unescaped one was made by a button or a key.
+fn tx_prefix(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == ' ' { n += 1 }
+    while line[n..].starts_with("> ") { n += 2 }
+    n += list_marker("${line[n..]}").0.len()
+    let h = n
+    while h < line.len() && line.byte(h) == '#' { h += 1 }
+    if h > n && h < line.len() && line.byte(h) == ' ' { n = h + 1 }
+    n
+}
+
+/// Whether the line whose body is `body` already is a block of its own (a loaded `a. x`, `---`).
+fn tx_is_block(body: str) -> bool { tc_literal_start(body) != body }
+
+/// `source` with the body of the line starting at `start`, past its `n` bytes of markers, made
+/// literal; `caret` moves past the backslashes put before it.
+fn tx_literal_line(source: str, start: u64, n: u64, caret: u64) -> (str, u64) {
+    let end = start
+    while end < source.len() && source.byte(end) != '\n' { end += 1 }
+    let line: str = "${source[start..end]}"
+    let body: str = "${line[std.num.min<u64>(n, line.len())..]}"
+    let made = tc_literal_start(body)
+    if made == body { return (source.clone(), caret) }
+    let moved = caret
+    let i: u64 = 0
+    for j in 0..made.len() {
+        if i < body.len() && made.byte(j) == body.byte(i) { i += 1 }
+        else if start + n + i < caret { moved += 1 }
+    }
+    let next: str = "${source[..start + n]}$made${source[end..]}"
+    (move next, moved)
+}
+
+/// Inline code holds its text as written; a backtick inside it takes a longer fence.
+fn tx_into_code(source: str, at: u64, text: str) -> (str, u64) {
+    let next: str = "${source[..at]}$text${source[at..]}"
+    if text != "`" { return (move next, at + text.len()) }
+    let i: u64 = 0
+    while i < source.len() {
+        if source.byte(i) == '\\' { i += 2; continue }
+        if source.byte(i) != '`' { i += 1; continue }
+        let ticks = wa_ticks(source, i)
+        let end = wa_verbatim(source, i, ticks)
+        if at > i && at < end {
+            let inner: str = "${next[i + ticks..end - ticks + text.len()]}"
+            let longest: u64 = 0
+            let k: u64 = 0
+            while k < inner.len() {
+                let run = wa_ticks(inner, k)
+                longest = std.num.max<u64>(longest, run)
+                k += if run > 0 { run } else { 1 }
+            }
+            let fence = ""
+            for _ in 0..longest + 1 { fence.push("`") }
+            let pad: str = if inner.starts_with("`") || inner.ends_with("`") { " " } else { "" }
+            let out: str = "${source[..i]}$fence$pad$inner$pad$fence${source[end..]}"
+            return (move out, at + 1 + fence.len() + pad.len() - ticks)
+        }
+        i = end
+    }
+    (move next, at + text.len())
+}
+
+/// A `}` that closes a result field typed by hand: the field is kept as written, as the original
+/// writes it.
+fn tx_field(source: str, at: u64) -> Option<(str, u64)> {
+    let start = at
+    while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
+    let i = at
+    while i > start + 2 {
+        i -= 1
+        if !source[i..].starts_with("\\{=") || (i > 0 && source.byte(i - 1) == '\\') { continue }
+        let typed = ""
+        let k = i
+        while k < at {
+            if source.byte(k) == '\\' && k + 1 < at { k += 1 }
+            let n: u64 = 1
+            while k + n < at && !boundary(source, k + n) { n += 1 }
+            typed.push(source[k..k + n])
+            k += n
+        }
+        typed.push("}")
+        let spans = quire.doc.djot.field_spans(typed)
+        if spans.len() != 1 || spans[0].from != 0 || spans[0].to != typed.len() { return .None }
+        let out: str = "${source[..i]}$typed${source[at..]}"
+        return .Some((move out, i + typed.len()))
+    }
+    .None
+}
+
+/// One typed character at `at`.
+fn tx_put(source: str, at: u64, c: str) -> (str, u64) {
+    if inside_code(source, at) && !inside_atom(atom_spans(source), at) { return tx_into_code(source, at, c) }
+    let here = at
+    for a in atom_spans(source) { if here > a.from && here < a.to { here = a.to } }
+    if c == "}" && tx_field(source, here) is .Some(made) { return (made.0.clone(), made.1) }
+    let piece = tc_escape(c)
+    let brk: str = if lk_ends(source, here) { "\n\n" } else { "" }
+    let next: str = "${source[..here]}$brk$piece${source[here..]}"
+    let caret = here + brk.len() + piece.len()
+    let start = here + brk.len()
+    while start > 0 && next.byte(start - 1) != '\n' { start -= 1 }
+    let old_end = here
+    while old_end < source.len() && source.byte(old_end) != '\n' { old_end += 1 }
+    let n: u64 = 0
+    if brk == "" {
+        let old: str = "${source[start..old_end]}"
+        // what is typed before a marker or a space takes its place as the start of the line
+        n = std.num.min<u64>(tx_prefix(old), here - start)
+        if tx_is_block("${old[tx_prefix(old)..]}") { return (move next, caret) }
+    }
+    tx_literal_line(next, start, n, caret)
+}
+
+/// `source` with `text` typed at `at`, and where the caret goes. Never `.None`.
+fn tx_insert(source: str, at: u64, text: str) -> Option<(str, u64)> {
+    let out: str = source.clone()
+    let caret = at
+    let i: u64 = 0
+    while i < text.len() {
+        let n: u64 = 1
+        while i + n < text.len() && !boundary(text, i + n) { n += 1 }
+        let next = tx_put(out, caret, "${text[i..i + n]}")
+        out = next.0.clone()
+        caret = next.1
+        i += n
+    }
+    .Some((move out, caret))
+}

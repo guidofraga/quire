@@ -111,6 +111,14 @@ fn dlg_defined(source: str) -> Option<str> {
 /// The variables and symbols, with what picking each one does.
 fn dlg_extras(s: State, mut all: Vec<quire.app.commands.Item>) -> Vec<str> {
     let ids: Vec<str> = []
+    // every note of the notebook, with its section ("Kinematics — Mechanics")
+    for r in s.panel.notes {
+        if r.section { continue }
+        let place = std.text.join(note_trail(s, r.rel), " › ")
+        let label: str = if place == "" { r.name.clone() } else { "${r.name} — $place" }
+        all.push(quire.app.commands.Item { label: label.clone(), english: label, hint: dlg_t(s, "palette.hintNote"), group: "Go to", icon: "note" })
+        ids.push("note:${r.rel}")
+    }
     let seen: Vec<str> = []
     for item in s.items {
         if item.kind != "math" { continue }

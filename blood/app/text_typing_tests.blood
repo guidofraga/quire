@@ -1,0 +1,135 @@
+/// Nothing typed in a text is lost or changed: random strings, typed one character at a time.
+namespace quire.app
+
+/// What a reader sees, fields written out, with djot's smart punctuation back in ASCII (the
+/// original's test reads it the same way) and without spaces at the ends of lines.
+fn ty_seen(source: str) -> str {
+    let seen: str = tc_spelled(source, 0, source.len(), shown(source).seen)
+    let plain = seen.replace("—", "---").replace("–", "--").replace("…", "...").replace("’", "'").replace("‘", "'").replace("\u{00a0}", " ")
+    ty_lines(plain)
+}
+
+fn ty_lines(text: str) -> str {
+    let out = ""
+    for l in text.split("\n") {
+        if l.trim() != "" { out.push("${l.trim()}"); out.push("\n") }
+    }
+    out
+}
+
+/// Types `text` one character at a time at `at` of `source` (newlines as Enter) and checks after
+/// each that the line shows what was typed and the caret follows the character.
+fn ty_check(source: str, at: u64, text: str) {
+    let s = State.new()
+    let doc = doc_of("[{\"type\":\"text\",\"id\":\"t\",\"x\":0,\"y\":0,\"source\":\"\"}]")
+    s.show_document(doc, "")
+    ty_start(mut s, source, at)
+    let want: str = tc_spelled(source, 0, at, "")
+    let before: str = ty_unescaped("${source[..at]}")
+    let after: str = ty_body("${source[at..]}", false)
+    let typed = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let n: u64 = 1
+        while i + n < text.len() && !boundary(text, i + n) { n += 1 }
+        let c: str = "${text[i..i + n]}"
+        i += n
+        let now = ty_source(s)
+        if c == "\n" {
+            let start = s.tx_at
+            while start > 0 && now.byte(start - 1) != '\n' { start -= 1 }
+            // djot holds no empty paragraph: Enter at the start of a line does nothing more
+            ty_op(mut s, .Enter)
+            let next = ty_source(s)
+            if next == now { continue }
+            typed.push("\n")
+        } else {
+            ty_op(mut s, .Typed(c.clone()))
+            typed.push(c)
+        }
+        let got = ty_source(s)
+        let caret = s.tx_at
+        let slashes: u64 = 0
+        while slashes < caret && got.byte(caret - 1 - slashes) == '\\' { slashes += 1 }
+        let want_seen = ty_lines("$before$typed$after")
+        let to_caret = ty_lines(ty_unescaped("${got[..caret]}").replace("\n\n", "\n")).replace("\n", "")
+        let ok = slashes % 2 == 0 && ty_seen(got) == want_seen && to_caret == ty_lines("$before$typed").replace("\n", "") && edits_in_place(got)
+        assert ok
+    }
+}
+
+fn ty_start(mut s: State, source: str, at: u64) {
+    let lines: Vec<str> = []
+    for l in source.split("\n") { lines.push(l.clone()) }
+    s.editing = .Some(Editing { id: "t", kind: .Text, lines: move lines, line: 0 })
+    s.tx_id = "t"
+    s.tx_at = at
+    s.tx_from = at
+}
+
+fn ty_source(s: State) -> str {
+    let .Some(ed) = s.editing else { return "" }
+    tx_source(ed.lines)
+}
+
+fn ty_op(mut s: State, op: TextOp) {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    tx_update(mut s, op, mut cmds)
+}
+
+/// The source without its escapes, list markers kept off.
+fn ty_unescaped(source: str) -> str { ty_body(source, true) }
+
+/// `whole`: the first line starts the source, so its markers are not text.
+fn ty_body(source: str, whole: bool) -> str {
+    let out = ""
+    let first = true
+    for l in source.split("\n") {
+        if !first { out.push("\n") }
+        let body: str = if first && !whole { "${l[..]}" } else { "${l[tx_prefix(l)..]}" }
+        first = false
+        let k: u64 = 0
+        while k < body.len() {
+            if body.byte(k) == '\\' && k + 1 < body.len() { k += 1 }
+            let n: u64 = 1
+            while k + n < body.len() && !boundary(body, k + n) { n += 1 }
+            out.push(body[k..k + n])
+            k += n
+        }
+    }
+    out
+}
+
+test "each start djot would read as a block is typed as words" {
+    for typed in ["- x", "-", "+", "* x", "1. x", "12.", "- - -", "# x", "## x", "> x", "| x |", "- [ ] x", "-- x", "***", "|---|", "[^1]: x", "```", "``` js", "1.x", "+x", "1) x", "(1) x", "a. x", "A) x", "iv. x", "(i) x", ":", ": x", "::: x", ":::", "---", "~~~", "{.a}", "^ x", "$$ x", "% x", "= x", "<a>", "a.b", "a -- b", "a...b", "it's \"so\"", "{= M}", ":smile: x"] {
+        for lead in ["", " ", "   "] {
+            let text: str = "$lead$typed"
+            ty_check("", 0, text)
+            ty_check("one two", 7, "\n$text")
+            ty_check("one two", 3, text)
+            ty_check("- ", 2, text)
+            ty_check("- one\n- two", 5, "\n$text")
+        }
+    }
+}
+
+test "random strings are typed as they are" {
+    let alphabet = "*_^~{}[]()|+-.#>:!\"'`$$\\<=1ax \n-. 1:"
+    let seed: u64 = 1
+    let total: u64 = 0
+    for round in 0u64..750 {
+        let text = ""
+        for _ in 0..30 {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            let k = (seed / 65536) % alphabet.len()
+            // a second dollar makes a formula (`parity_inline_math_tests`): one is a price
+            if alphabet.byte(k) == '$' && text.contains("$$") { continue }
+            text.push(alphabet[k..k + 1])
+        }
+        total += text.len()
+        if round % 3 == 0 { ty_check("", 0, text) }
+        else if round % 3 == 1 { ty_check("one two", 3, text) }
+        else { ty_check("- ", 2, text) }
+    }
+    assert total >= 20000
+}
