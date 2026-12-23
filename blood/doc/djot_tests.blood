@@ -85,6 +85,7 @@ test "block structure" {
     assert outline(parse("# Title\n\n{.center}\ntext\nmore\n")) == "h1(Title)pcenter(text more)"
     assert outline(parse("- a\n- b\n\n  - c\n\n1. d")) == "ul[p(a)][p(b)ul[p(c)]]ol[p(d)]"
     assert outline(parse("- a\n\n- b")) == "ul~[p(a)][p(b)]"
+    assert outline(parse("- a\n\n  - b\n\n- c")) == "ul[p(a)ul[p(b)]][p(c)]"
     assert outline(parse("> q\n> r\n\n***\n\n```\nx\n```")) == "q[p(q r)]hrcode(x\n)"
     assert outline(parse("| a | b |\n|---|--:|\n| 1 | 2 |\n\n^ cap\n")) == "table(2,cap)"
 }

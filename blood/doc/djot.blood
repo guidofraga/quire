@@ -522,11 +522,15 @@ fn list_at(lines: Vec<str>, mut i: u64, first: Marker, refs: Vec<Ref>, depth: u6
             }
             break
         }
+        let gap = false
         if blank && i < n && indent_of(lines[i]) == base {
             let t2: view str = lines[i].trim()
-            if marker(t2) is .Some(next) { if same_list(first, next) { list.tight = false } }
+            if marker(t2) is .Some(next) { if same_list(first, next) { gap = true } }
         }
-        list.items.push(Item { task: m.task, blocks: blocks(item, refs, depth + 1) })
+        let parsed = blocks(item, refs, depth + 1)
+        // blank lines after a sublist belong to it, not to this list
+        if gap && !(parsed.len() > 0 && parsed[parsed.len() - 1] is .Items(_)) { list.tight = false }
+        list.items.push(Item { task: m.task, blocks: move parsed })
     }
     list
 }
@@ -687,6 +691,7 @@ pub fn field_parts(source: str) -> FieldParts {
 // ---------------------------------------------------------------------------------------------
 // inlines
 
+@derive(Copy)
 struct Opener {
     /// `_ * ^ ~ + - =`, `[` or `!` (image).
     ch: u8

@@ -25,6 +25,7 @@ pub fn picture_kind(b: Vec<u8>) -> str {
 fn byte_at(b: Vec<u8>, at: u64) -> u64 { if at < b.len() { b[at].to_u64() } else { 0 } }
 fn be16(b: Vec<u8>, at: u64) -> u64 { byte_at(b, at) * 256 + byte_at(b, at + 1) }
 
+@derive(Copy)
 pub struct PixelSize { w: u64, h: u64 }
 
 pub fn dimensions(b: Vec<u8>) -> Option<PixelSize> {
