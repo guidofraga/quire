@@ -1406,16 +1406,34 @@ pub fn State.refresh(mut s: State) {
     s.pages = paginate(mut items, s.geom, !s.canvas)
     s.needed = s.pages
     if s.pages_wanted > s.pages { s.pages = s.pages_wanted }
+    // the last layout stays at hand: what changed since is flashed
+    let before = std.mem.replace(mut s.items, move items)
+    // `{title}`, `{page}` … in a text read as on the sheet it is on. A value can wrap, and so move
+    // what follows and change the page count: settle, in a bounded number of passes
+    for _ in 0..4 {
+        let changed = false
+        for i in 0..s.items.len() {
+            if s.items[i].kind != "text" || !s.items[i].source.contains("{") { continue }
+            let words = s.field_context((s.items[i].page_y / (s.geom.h + SHEET_GAP)).to_u64())
+            let _ = s.text.fields.insert(s.items[i].id.clone(), move words)
+            let size = quire.app.text_view.measure(s.items[i].id, s.items[i].w, s.text)
+            if std.f64.abs(size.1 - s.items[i].h) > 0.5 {
+                s.items[i].h = size.1
+                s.items[i].cuts = quire.app.text_view.line_cuts(s.items[i].id, s.items[i].w, s.text)
+                changed = true
+            }
+        }
+        if !changed { break }
+        let again = std.mem.replace(mut s.items, [])
+        s.needed = paginate(mut again, s.geom, !s.canvas)
+        s.pages = std.num.max<u64>(s.needed, s.pages_wanted)
+        s.items = move again
+    }
+    let items = std.mem.replace(mut s.items, move before)
     for it in items { s.text.set_page(it.id, (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
     align_notes(mut items, s.geom)
     dlg_flash(mut s, items)
     s.items = move items
-    // `{title}`, `{page}` … in a text read as on the sheet it is on
-    for i in 0..s.items.len() {
-        if s.items[i].kind != "text" || !s.items[i].source.contains("{") { continue }
-        let words = s.field_context((s.items[i].page_y / (s.geom.h + SHEET_GAP)).to_u64())
-        let _ = s.text.fields.insert(s.items[i].id.clone(), move words)
-    }
 }
 
 /// Shows `d` as the open document.
