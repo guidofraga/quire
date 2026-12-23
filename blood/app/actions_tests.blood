@@ -10,7 +10,7 @@ priv fn act_state() -> State {
     s
 }
 
-priv fn actp(mut s: State, cmd: str) needs { std.sys.Env, std.sys.Fs } {
+priv fn actp(mut s: State, cmd: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
     update(mut s, .MenuPick(cmd.clone()), mut cmds)
     let sent: Vec<Msg> = []
@@ -32,7 +32,7 @@ priv fn actc(s: State) -> Vec<Vec<str>> {
 }
 
 /// Runs `cmd` on region `id`, then checks one undo brings the document back.
-priv fn one_step(id: str, cmd: str, key: str) -> str needs { std.sys.Env, std.sys.Fs } {
+priv fn one_step(id: str, cmd: str, key: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let s = act_state()
     s.selected = id.clone()
     let before = actm(s, id, key)

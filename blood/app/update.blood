@@ -71,6 +71,10 @@ namespace quire.app
     MenuPick(str)
     /// The context menu of region `id` ("": of the page), where the click was.
     ContextAt(str)
+    /// Shift+click on a region.
+    SelectAlso(str)
+    /// The rubber band over the sheets.
+    Band { x0: f64, y0: f64, x1: f64, y1: f64, done: bool }
     Math(MathMsg)
 }
 
@@ -309,17 +313,20 @@ fn command_msg(id: u64) -> Msg {
     }
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if msg is .Autosave(generation) {
         if generation == s.edits { s.keep_recovery() }
         return
     }
+    // No window-focus event yet: a click in the page looks for changes made by others.
+    let look = msg is .Select(_) | .PageClick { .. }
     if msg is .MenuPick(cmd) && portal_message(mut s, cmd, mut cmds) {
         // fall through: what was chosen may have changed the document
     } else {
         apply(mut s, move msg, mut cmds)
     }
     portal_wait(mut s, mut cmds)
+    if look { disk_check(mut s) }
     math_settle(mut s)
     if s.dirty {
         s.edits += 1
@@ -329,10 +336,19 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
 }
 
-fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_)) { s.message = "" }
     match msg {
+        .SelectAlso(id) => {
+            s.select_also(id)
+            refocus(mut cmds)
+        }
+        .Band { x0, y0, x1, y1, done } => {
+            s.band_select(x0, y0, x1, y1, done)
+            if done { refocus(mut cmds) }
+        }
         .Select(id) => {
+            s.group = []
             if s.selected == id && s.editing.is_none() {
                 s.begin_edit()
                 focus_editor(s, mut cmds)
@@ -344,9 +360,10 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .Deselect => {
             s.commit()
+            s.group = []
             s.selected = ""
         }
-        .Move { dx, dy } => s.move_selected(dx, dy)
+        .Move { dx, dy } => s.move_selection(dx, dy)
         .Next(forward) => {
             let n = s.items.len()
             if n > 0 {
@@ -397,12 +414,12 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             focus_editor(s, mut cmds)
         }
         .Delete => {
-            s.delete_selected()
+            s.delete_selection()
             refocus(mut cmds)
         }
         .Duplicate => {
             s.commit()
-            s.duplicate()
+            s.duplicate_selection()
             refocus(mut cmds)
         }
         .Undo => {
@@ -495,7 +512,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             else if (std.num.parse_u64(n) ?? 99u64) <= 17 { s.set_display("decimals", n, true) }
         }
         .ToggleShow => s.toggle_show()
-        .Drag { id, dx, dy, done } => s.drag_region(id, dx, dy, done)
+        .Drag { id, dx, dy, done } => s.drag_selection(id, dx, dy, done)
         .Follow(href) => {
             if href.starts_with("#") {
                 s.commit()
@@ -512,6 +529,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             refocus(mut cmds)
         }
         .PageClick { x, y } => {
+            s.group = []
             // an added page goes when the insertion point leaves it
             if s.pages_wanted > 0 && y < (s.pages_wanted - 1).to_f64() * (s.geom.h - s.geom.top - s.geom.bottom) {
                 s.pages_wanted = 0

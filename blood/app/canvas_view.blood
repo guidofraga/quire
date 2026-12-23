@@ -106,7 +106,10 @@ fn canvas_ground(s: State, mut v: ui.View<Msg>) {
     dot_grid(s, mut v)
     catch_clicks(s, mut v, low)
     printable_column(s, mut v, column, column_h)
+    // a long document has hundreds of page breaks: only those near the window are declared
+    let (from, to) = in_view(s, v.height().to_f64())
     for i in 0..starts.len() {
+        if starts[i] < from || starts[i] > to { continue }
         page_start(s, mut v, i, starts[i], paper_geom.w, paper_geom.left, column)
     }
 }
@@ -140,11 +143,9 @@ fn catch_clicks(s: State, mut v: ui.View<Msg>, low: f64) {
     v.col("ground", ui.Box { w: .Hug }) { mut v =>
         v.rect("hit", ui.Box { w: .Fixed(px(s, s.geom.w + CANVAS_BEYOND)), h: .Fixed(px(s, low)) })
         v.on_drag({ ev =>
-            if ev.kind is .Start {
-                let x = (ev.x - ev.rect.x).to_f64() / s.zoom - s.geom.left
-                let y = (ev.y - ev.rect.y).to_f64() / s.zoom - s.geom.top
-                .Some(Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
-            } else { .None }
+            let x = (ev.start_x - ev.rect.x).to_f64() / s.zoom - s.geom.left
+            let y = (ev.start_y - ev.rect.y).to_f64() / s.zoom - s.geom.top
+            paper_drag(ev, s.zoom, 0.0, Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
         })
     }
 }

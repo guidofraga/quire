@@ -15,7 +15,7 @@ fn frame(mut w: ui.Scene<Msg>, run: Run) {
     let _ = w.step_with(run, mut sh, ui.OutlineText {}, { r, mut v => draw(r.s, mut v) })
 }
 
-fn step(mut w: ui.Scene<Msg>, mut run: Run, ev: ui.Input) needs { std.sys.Env, std.sys.Fs } {
+fn step(mut w: ui.Scene<Msg>, mut run: Run, ev: ui.Input) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     send(mut w, mut run, ev)
     // `update` needs the file system, which a callback may not use: run it here.
     let queue = move run.queue
@@ -24,7 +24,7 @@ fn step(mut w: ui.Scene<Msg>, mut run: Run, ev: ui.Input) needs { std.sys.Env, s
 }
 
 /// One message as the window's loop runs it: update, apply focus, redraw, then timers.
-fn turn(mut w: ui.Scene<Msg>, mut run: Run, move msg: Msg) needs { std.sys.Env, std.sys.Fs } {
+fn turn(mut w: ui.Scene<Msg>, mut run: Run, move msg: Msg) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
     update(mut run.s, move msg, mut cmds)
     let focus: Vec<ui.Id> = []
@@ -41,7 +41,7 @@ fn turn(mut w: ui.Scene<Msg>, mut run: Run, move msg: Msg) needs { std.sys.Env, 
     if refocus { turn(mut w, mut run, .Refocus) }
 }
 
-fn key(mut w: ui.Scene<Msg>, mut s: Run, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) needs { std.sys.Env, std.sys.Fs } {
+fn key(mut w: ui.Scene<Msg>, mut s: Run, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     step(mut w, mut s, .Key { key: k, mods })
 }
 
