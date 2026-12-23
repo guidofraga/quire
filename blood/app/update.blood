@@ -679,9 +679,10 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Plot(m) => update_plot(mut s, m, mut cmds)
         .SetMeta { json } => s.set_meta(json)
         .Hf(m) => {
-            let picked: Option<u64> = if m is .Pick(i) { .Some(i) } else { .None }
-            s.hf_message(m, (std.time.wall_ns() / 1_000_000).to_u64())
-            if picked is .Some(i) { cmds.focus(hf_slot_id(s, i)) }
+            // a click or a key leaves the focus where it is; a button took it, so it goes back
+            let back = m is .Open { header: _, page: _ } || m is .Field(_) || m is .Tool(_) || m is .Menu(_) || m is .Undo || m is .Redo
+            s.hf_message(m, (std.time.wall_ns()/1_000_000).to_u64())
+            if back && s.hf is .Some(e) { cmds.focus(hf_slot_id(s, e.slot)) }
         }
         .Dlg(m) => {
             update_dialogs(mut s, m.clone(), mut cmds)

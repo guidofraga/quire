@@ -114,6 +114,7 @@ fn act_copy(mut s: State) -> bool needs { std.sys.Fs } {
 /// Pastes what came from the system clipboard: the copied regions when it is still their text,
 /// else its lines as math or text (or into the line being typed).
 pub fn paste_text(mut s: State, text: str) {
+    if s.hf.is_some() { s.hf_message(.Text(text.clone()), 0); return }
     let beside = std.mem.replace(mut s.act.html_in, "")
     if s.editing is .Some(ed) && ed.kind is .Cell {
         // a table from Word or a web page may come without tabs in its text
