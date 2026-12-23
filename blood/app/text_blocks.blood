@@ -11,7 +11,7 @@ fn open_block(mut f: Flow, above: f64) {
 }
 
 /// The walk's counters: the region's result fields, numbered as the service numbers them.
-struct Walk { id: str, number: str, field: u64 = 0 }
+struct Walk { id: str, number: str, field: u64 = 0, hrefs: Vec<str> = [] }
 
 fn has(a: quire.doc.djot.Attrs, class: str) -> bool {
     for k in a.classes { if k == class { return true } }
@@ -117,7 +117,11 @@ fn atoms_of(c: Context, mut w: Walk, xs: Vec<quire.doc.djot.Inline>, l: Look, mu
                     let style = if has(attrs, "num") { "num" } else if has(attrs, "page") { "page" } else if has(attrs, "title") { "title" } else { "" }
                     let n = l
                     n.dotted = true
-                    if c.reference(target, style) is .Some(text) { words(text, n, mut out) }
+                    if c.reference(target, style) is .Some(text) {
+                        w.hrefs.push("#$target")
+                        n.link = w.hrefs.len()
+                        words(text, n, mut out)
+                    }
                     else {
                         n.color = 0xd1302au32
                         words("missing reference", n, mut out)
@@ -126,6 +130,10 @@ fn atoms_of(c: Context, mut w: Walk, xs: Vec<quire.doc.djot.Inline>, l: Look, mu
                     let n = styled(attrs, l)
                     n.under = true
                     n.color = 0x0000eeu32
+                    if quire.doc.djot.safe_link(url) {
+                        w.hrefs.push(url.clone())
+                        n.link = w.hrefs.len()
+                    }
                     atoms_of(c, mut w, children, n, mut out)
                 }
             },
@@ -141,7 +149,7 @@ fn atoms_of(c: Context, mut w: Walk, xs: Vec<quire.doc.djot.Inline>, l: Look, mu
 struct Box { left: f64, width: f64, align: u8 = 0u8, depth: u64 = 0, color: u32 = 0x1b1d22u32 }
 
 fn body_look(c: Context, size: f64, color: u32) -> Look {
-    let l = look(if c.typeset { SERIF } else { SANS }, size, if c.typeset { 1.3 } else { 1.12 })
+    let l = look(if c.font == "Quire Sans" { QSANS } else if c.typeset { SERIF } else { SANS }, size, if c.typeset { 1.3 } else { 1.12 })
     l.color = color
     l
 }
@@ -369,6 +377,11 @@ pub fn layout(c: Context, id: str, column: f64) -> Sheet {
         blocks_of(c, mut w, mut s, mut f, quire.doc.djot.parse(src.text), base, Box { left: 0.0, width })
         s.height = f.y
         if src.width > 0.0 { s.width = width }
+        for r in s.runs.clone() {
+            if r.look.link == 0 { continue }
+            let lb = line_box(r.look)
+            s.hits.push(Hit { x: r.x, y: r.base + r.look.shift - lb.0, w: r.w, h: lb.1, href: w.hrefs[r.look.link - 1].clone() })
+        }
         break
     }
     s
@@ -383,6 +396,27 @@ pub fn measure(id: str, column: f64, c: Context) -> (f64, f64) {
 pub fn draw<Msg>(mut v: ui.View<Msg>, id: str, column: f64, zoom: f64, c: Context) {
     let s = layout(c, id, column)
     paint(mut v, "text", s, column, zoom)
+}
+
+/// `draw`, with a click on a link or cross-reference sending `msg(href)` (see `Hit`).
+pub fn draw_linked<Msg>(mut v: ui.View<Msg>, id: str, column: f64, zoom: f64, c: Context, msg: |str| -> Msg) {
+    let s = layout(c, id, column)
+    let g = v.open_stack("linked", ui.Box.fixed((column * zoom).to_f32(), (s.height * zoom).to_f32()))
+    let hits = s.hits.clone()
+    paint(mut v, "text", s, column, zoom)
+    clicks(mut v, hits, zoom, msg)
+    v.end(move g)
+}
+
+/// Invisible boxes over `hits`, in the enclosing stack.
+pub fn clicks<Msg>(mut v: ui.View<Msg>, hits: Vec<Hit>, z: f64, msg: |str| -> Msg) {
+    for i in 0..hits.len() {
+        let h = hits[i].clone()
+        let hold = v.open_col_ix(1000000 + i, ui.Box { pad: ui.Insets { left: std.f32.max((h.x * z).to_f32(), 0.0), top: std.f32.max((h.y * z).to_f32(), 0.0), right: 0.0, bottom: 0.0, specified: true } })
+        v.rect("hit", ui.Box.fixed((h.w * z).to_f32(), (h.h * z).to_f32()))
+        v.on_click(msg(h.href.clone()))
+        v.end(move hold)
+    }
 }
 
 /// The words of a header or footer band: `left`, `center` and `right` of one line, `width` px.

@@ -15,6 +15,8 @@ pub struct Check { id: str, pass: bool, expr: Option<quire.ast.Expr> = .None, no
 
 pub struct Context {
     typeset: bool = false
+    /// The body face the document chose (`styles.body.font`); empty for the default.
+    font: str = ""
     lang: str = ""
     /// Body text size, px.
     body: f64 = 13.3333
@@ -160,6 +162,7 @@ pub fn context(d: quire.doc.Document, report: quire.service.Report) -> Context {
     let lang: str = if c.lang == "" { "en" } else { c.lang.clone() }
     c.typeset = num_of(styles, "typography") >= 2.0
     let pt = num_of(member(styles, "body"), "size")
+    c.font = text_of(member(styles, "body"), "font")
     c.body = (if pt > 0.0 { pt } else if c.typeset { 10.5 } else { 10.0 }) * 4.0 / 3.0
     c.page_view = text_of(page, "view") != "continuous"
     c.headings_numbered = !(numbering.get_view("headings") is .Some(h) && h.as_str() == .Some(""))
