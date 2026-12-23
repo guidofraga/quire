@@ -179,7 +179,8 @@ fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// Opens a `.quire` folder, a `.quirez` file or a `document.json`.
-pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
+pub fn State.open(mut s: State, asked: str) needs { std.sys.Env, std.sys.Fs } {
+    let path = document_path(asked)
     if open_folder(mut s, path) || s.read_from(path) { remember(mut s, path) }
 }
 

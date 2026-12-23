@@ -48,3 +48,29 @@ latest	drops an answer that arrives after the next call was scheduled	na		evalua
 latest	asks once for a burst of calls	na		no evaluation request to coalesce: typing is debounced by a timer generation and evaluated in place
 latest	reports only the latest call's failure	na		evaluation is a call, not a request that can fail later
 latest	doesn't report a mistake in using the answer as the request failing	na		no asynchronous request and no promise rejections
+shortcuts	finds the menu's shortcuts in main.rs	na		the check that the page's keys and the native menu's source agree: the rewrite declares its keys once
+shortcuts	reads the items that differ by platform: Find Next and Help	na		the check that the page's keys and the native menu's source agree: the rewrite declares its keys once
+shortcuts	runs every menu shortcut from the page (${mac ? "Mac" : "Windows and Linux"})	fixed	parity shortcuts: every menu shortcut runs its command	Ctrl+N, Ctrl+Alt+comma, Ctrl+Alt+R and F3/Shift+F3 did nothing; Linux keys only, macOS has no build (no Cmd+G)
+shortcuts	has the four Windows reported missing (#168)	ok	parity shortcuts: every menu shortcut runs its command	
+shortcuts	leaves Ctrl+G to math on Windows, and Ctrl+Y isn't Redo on a Mac	ok	parity shortcuts: typing, other modifiers and AltGr characters are no commands	Linux half; there is no Mac build
+shortcuts	makes Ctrl+Y Redo only off a Mac, and not with Shift or Alt	ok	parity shortcuts: typing, other modifiers and AltGr characters are no commands ;; parity shortcuts: every menu shortcut runs its command	Linux half
+shortcuts	ignores plain typing and the other modifier	ok	parity shortcuts: typing, other modifiers and AltGr characters are no commands	
+shortcuts	follows the keyboard's layout for letters	ok	parity shortcuts: every menu shortcut runs its command	bindings are by the character the layout types; the Mac ⌥F half does not apply
+shortcuts	takes Ctrl or ⌘ in a browser, but only ⌘ for the Mac desktop app	na		no browser
+shortcuts	types ${name} (identified by what the key typed)	ok	parity shortcuts: typing, other modifiers and AltGr characters are no commands	Latin characters of the table asserted as typed with Ctrl+Alt
+shortcuts	types ${name} (identified by AltGraph)	na		on X11 and Wayland AltGr is its own modifier and never arrives as Ctrl+Alt
+shortcuts	lets AltGraph alone decide even when the key is a letter	na		on X11 and Wayland AltGr is its own modifier and never arrives as Ctrl+Alt
+shortcuts	treats a dead key with Ctrl+Alt as typing	na		dead keys are composed by the system before the app sees them
+shortcuts	keeps the real Ctrl+Alt shortcuts on a US keyboard	fixed	parity shortcuts: every menu shortcut runs its command	Ctrl+Alt+comma did nothing
+shortcuts	keeps Ctrl+Alt+letter on a German keyboard (letters are not AltGr there)	ok	parity shortcuts: every menu shortcut runs its command	
+shortcuts	leaves plain Ctrl shortcuts on those layouts alone	differs	parity shortcuts: every menu shortcut runs its command	Ctrl+0 and Ctrl+N work; on a German keyboard Ctrl+ß (the key in the minus position) does not zoom out, keys go by the character
+shortcuts	never collide with a page or menu shortcut	ok	parity shortcuts: typing, other modifiers and AltGr characters are no commands	
+Updates	a quiet check answering late doesn't bring back a banner put off with Later	differs		this version does not update itself: Check for Updates says so; no banner
+api	resolves document.json inside a .quire bundle to the bundle folder	fixed	parity api: a document.json inside a .quire folder is the folder	opening it kept the file's path, so Save and the title went to document.json
+api	keeps standalone document.json paths untouched	ok	parity api: a document.json inside a .quire folder is the folder	
+e2e-paths	are found	na		checks the original's own browser test files
+e2e-paths	write nothing to a computer's own folders	na		checks the original's own browser test files
+phone	splits a definition into its name and value	na		the phone layout of the web build: there is no web or phone build
+phone	leaves formulas worked out from other values alone	na		the phone layout of the web build: there is no web or phone build
+phone	leaves functions, checks and plain expressions alone	na		the phone layout of the web build: there is no web or phone build
+welcomeWaits	waits for a dialog opened before it, then shows	na		no modal opens before the Welcome screen: it is a screen of its own, decided at launch before any dialog
