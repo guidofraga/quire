@@ -40,6 +40,9 @@ pub fn tex_box(c: TextCtx, tex: str, size: f64, color: u32, display: bool) -> Op
                     if t.starts_with("\u{2063}") {
                         let name: str = t[3..].clone()
                         let _ = shape(c.fonts, MATH_FONT, s.to_f64(), x.to_f64(), -y.to_f64(), name, UNIT, mut ops)
+                    } else if t.starts_with("\u{2064}") {
+                        let name: str = t[3..].clone()
+                        let _ = shape(c.fonts, MATH_FONT, s.to_f64(), x.to_f64(), -y.to_f64(), name, 0x7C3AED, mut ops)
                     } else {
                         let _ = shape(c.fonts, 0, s.to_f64(), x.to_f64(), -y.to_f64(), t, color, mut ops)
                     }
@@ -101,6 +104,17 @@ priv fn unit_tex(name: str) -> str {
 
 priv fn ident_tex(name: str, units: Vec<str>) -> str {
     for u in units { if u == name { return unit_tex(name) } }
+    let constant: str = ""
+    std.text.push_scalar(mut constant, 0x2064)
+    constant.push(name)
+    for u in units {
+        if u == constant {
+            let out: str = "\\text{"
+            out.push(constant.replace("{", "(").replace("}", ")"))
+            out.push("}")
+            return out
+        }
+    }
     if name == "∞" { return "\\infty " }
     let dot = try name.find(".")
     if dot is .Ok(at) && at > 0 && at + 1 < name.len() {
@@ -173,7 +187,7 @@ priv fn call_tex(name: str, args: Vec<quire.ast.Expr>, units: Vec<str>) -> str {
     if name == "diff" && n == 3 { return "\\frac{\\mathrm{d}^{${a[2]}}}{\\mathrm{d}${a[1]}^{${a[2]}}} ${a[0]}" }
     if (name == "lim" || name == "limit") && n == 3 { return "\\lim_{${a[1]}\\to ${a[2]}} ${a[0]}" }
     let head = if name == "sin" || name == "cos" || name == "tan" || name == "cot" || name == "sec" || name == "csc" || name == "sinh" || name == "cosh" || name == "tanh" || name == "coth" || name == "ln" || name == "log" || name == "lg" || name == "exp" || name == "det" || name == "max" || name == "min" { "\\$name " } else if name.contains(".") { ident_tex(name, units) } else { name_tex(name, false) }
-    "$head${fenced(list_tex(args, units))}"
+    "$head${fenced("\\,${list_tex(args, units)}\\,")}"
 }
 
 priv fn cmp_tex(op: quire.ast.CmpOp) -> str {
