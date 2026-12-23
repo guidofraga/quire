@@ -217,7 +217,11 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))
                 v.on_drag({ ev =>
-                    if ev.kind is .Start || std.f32.abs(ev.dx) + std.f32.abs(ev.dy) == 0.0 { .None }
+                    // a drag handler takes the pointer, so `on_click` only hears Enter and
+                    // assistive tools: a press released where it began is the click
+                    let still = std.f32.abs(ev.x - ev.start_x) + std.f32.abs(ev.y - ev.start_y) == 0.0
+                    if ev.kind is .End && still { .Some(Msg.Select(item.id.clone())) }
+                    else if ev.kind is .Start || std.f32.abs(ev.dx) + std.f32.abs(ev.dy) == 0.0 { .None }
                     else {
                         let done = !(ev.kind is .Move)
                         .Some(Msg.Drag { id: item.id.clone(), dx: (ev.x - ev.start_x).to_f64() / s.zoom, dy: (ev.y - ev.start_y).to_f64() / s.zoom, done })
