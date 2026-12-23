@@ -13,6 +13,7 @@ priv fn inlines(c: TextCtx, xs: Vec<quire.doc.djot.Inline>, st: Style, mut out: 
     for x in xs {
         match x {
             .Text(s) => words(c.fonts, st, s, mut out),
+            .Smart(s) => words(c.fonts, st, s, mut out),
             .Softbreak => words(c.fonts, st, " ", mut out),
             .Hardbreak => out.push(Piece { brk: true }),
             .Emph(k) => inlines(c, k, styled(st, "i"), mut out),
