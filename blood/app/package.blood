@@ -9,6 +9,8 @@ Package {
         Dep { name: "quire.doc" }
         Dep { name: "quire.service" }
         Dep { name: "quire.i18n" }
+        Dep { name: "quire.docx" }
+        Dep { name: "quire.pdf" }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }
         Dep { name: "ui.tokens" }

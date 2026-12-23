@@ -1,0 +1,177 @@
+/// Each command through the state, with no window.
+namespace quire.app
+
+/// A text region `t`, a definition `m`, its use `u`, a table `g`.
+priv fn act_state() -> State {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"t\",\"kind\":\"text\",\"at\":[0,0],\"text\":\"Hello\"},{\"id\":\"m\",\"kind\":\"math\",\"at\":[0,60],\"expr\":\"a := 2\"},{\"id\":\"u\",\"kind\":\"math\",\"at\":[0,90],\"expr\":\"a + 1\",\"show\":\"value\"},{\"id\":\"g\",\"kind\":\"table\",\"at\":[0,140],\"columns\":[{\"width\":120},{\"width\":120}],\"rows\":[[\"n\",\"v\"],[\"2\",\"b\"],[\"1\",\"a\"]]}]}") ?? empty_document()
+    s.show_document(move d, "")
+    s.private_run = true
+    s
+}
+
+priv fn actp(mut s: State, cmd: str) needs { std.sys.Env, std.sys.Fs } {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut s, .MenuPick(cmd.clone()), mut cmds)
+    let sent: Vec<Msg> = []
+    cmds.drain({ move e => if e is .Send { msg } { sent.push(msg.clone()) } })
+    for m in sent {
+        let more: ui.Cmds<Msg> = ui.Cmds.new()
+        update(mut s, m.clone(), mut more)
+    }
+}
+
+priv fn actm(s: State, id: str, key: str) -> str {
+    let .Some(r) = find_region(s.doc, id) else { return "gone" }
+    member_str(r.json, key)
+}
+
+priv fn actc(s: State) -> Vec<Vec<str>> {
+    let .Some(r) = find_region(s.doc, "g") else { return [] }
+    table_rows(r.json)
+}
+
+/// Runs `cmd` on region `id`, then checks one undo brings the document back.
+priv fn one_step(id: str, cmd: str, key: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let s = act_state()
+    s.selected = id.clone()
+    let before = actm(s, id, key)
+    actp(mut s, cmd)
+    let after = actm(s, id, key)
+    actp(mut s, "undo")
+    assert actm(s, id, key) == before
+    actp(mut s, "redo")
+    assert actm(s, id, key) == after
+    after
+}
+
+test "text formats wrap the words, each one undo step" {
+    provide { std.sys.Host } {
+        assert one_step("t", "fmt:bold", "text") == "*Hello*"
+        assert one_step("t", "fmt:italic", "text") == "_Hello_"
+        assert one_step("t", "fmt:underline", "text") == "[Hello]{.underline}"
+        assert one_step("t", "fmt:strikethrough", "text") == "{-Hello-}"
+        assert one_step("t", "fmt:superscript", "text") == "^Hello^"
+        assert one_step("t", "fmt:subscript", "text") == "~Hello~"
+        assert one_step("t", "fmt:code", "text") == "`Hello`"
+        assert one_step("t", "fmt:centre", "text") == "{.center}\nHello"
+        assert one_step("t", "fmt:bulleted_list", "text") == "- Hello"
+        assert one_step("t", "fmt:numbered_list", "text") == "1. Hello"
+        assert one_step("t", "style:h2", "text") == "## Hello"
+        assert one_step("t", "colour:2", "text") == "[Hello]{color=\"#d1302a\"}"
+        assert one_step("t", "font:serif", "text") == "[Hello]{font=serif}"
+        assert one_step("t", "size:14", "text") == "[Hello]{size=14}"
+    }
+}
+
+test "a link and a note ask first" {
+    provide { std.sys.Host } {
+        let s = act_state()
+        s.selected = "t"
+        actp(mut s, "fmt:link")
+        actp(mut s, "ask-type:https://example.org")
+        actp(mut s, "ask-ok")
+        assert actm(s, "t", "text") == "[Hello](https://example.org)"
+        actp(mut s, "add_note")
+        actp(mut s, "ask-type:why")
+        actp(mut s, "ask-ok")
+        assert actm(s, "t", "note") == "why"
+    }
+}
+
+test "copy, cut and paste a region" {
+    provide { std.sys.Host } {
+        let s = act_state()
+        s.selected = "m"
+        actp(mut s, "cut")
+        assert s.items.len() == 3
+        assert s.act.clip_text == "a := 2"
+        actp(mut s, "paste")
+        assert s.act.paste_wanted
+        actp(mut s, "paste-text:a := 2")
+        assert s.items.len() == 4
+        assert actm(s, s.selected, "expr") == "a := 2"
+        actp(mut s, "undo")
+        assert s.items.len() == 3
+        actp(mut s, "paste-text:plain words")
+        assert actm(s, s.selected, "text") == "plain words"
+    }
+}
+
+test "duplicate, delete and inserting each change one region in one step" {
+    provide { std.sys.Host } {
+        for cmd in ["duplicate", "insert_plot3d", "insert_area", "insert_solve", "insert_choice", "insert_pagebreak", "insert_toc", "insert_figures", "insert_tables", "insert_checks", "insert_math", "insert_text", "insert_table", "insert_plot"] {
+            let s = act_state()
+            s.selected = "g"
+            actp(mut s, cmd)
+            assert "$cmd ${s.doc.regions.len()}" == "$cmd 5"
+            actp(mut s, "undo")
+            assert s.doc.regions.len() == 4
+        }
+        let s = act_state()
+        s.selected = "g"
+        actp(mut s, "delete")
+        assert s.items.len() == 3
+    }
+}
+
+test "table rows and columns at the last cell" {
+    provide { std.sys.Host } {
+        let s = act_state()
+        s.selected = "g"
+        actp(mut s, "row_below")
+        assert actc(s).len() == 4
+        actp(mut s, "delete_rows")
+        assert actc(s).len() == 3
+        actp(mut s, "col_right")
+        assert actc(s)[0].len() == 3
+        actp(mut s, "delete_cols")
+        assert actc(s)[0].len() == 2
+        actp(mut s, "sort_asc")
+        assert actc(s)[1][1] == "a"
+        actp(mut s, "undo")
+        assert actc(s)[1][1] == "b"
+    }
+}
+
+test "page view, zoom, turning into text, renaming everywhere" {
+    provide { std.sys.Host } {
+        let s = act_state()
+        actp(mut s, "view_canvas")
+        assert s.doc.json.encode().contains("\"view\":\"canvas\"")
+        actp(mut s, "zoom_150")
+        assert s.zoom == 1.5
+        actp(mut s, "zoom_reset")
+        assert s.zoom == 1.0
+        s.selected = "m"
+        actp(mut s, "rename")
+        actp(mut s, "ask-type:width")
+        actp(mut s, "ask-ok")
+        assert actm(s, "m", "expr") == "width := 2"
+        assert actm(s, "u", "expr") == "width + 1"
+        actp(mut s, "undo")
+        assert actm(s, "u", "expr") == "a + 1"
+        actp(mut s, "to_text")
+        assert actm(s, "m", "text") == "a := 2"
+    }
+}
+
+test "what cannot work says so, and export writes the files" {
+    provide { std.sys.Host } {
+        let s = act_state()
+        actp(mut s, "share_link")
+        assert s.message.starts_with("The desktop app cannot make a link")
+        s.dlg.lang = .PtBr
+        actp(mut s, "check_updates")
+        assert s.message.starts_with("Esta versão")
+        s.dlg.lang = .En
+        let dir = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        for ext in ["docx", "pdf"] {
+            let path = "$dir/quire-actions-test.$ext"
+            actp(mut s, "export_$ext")
+            actp(mut s, "ask-type:$path")
+            actp(mut s, "ask-ok")
+            assert s.message == "Exported $path"
+        }
+    }
+}
