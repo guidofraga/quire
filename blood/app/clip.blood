@@ -261,7 +261,8 @@ fn act_plain(r: quire.doc.Region) -> str {
     if r.kind == "math" { return line_source(r) }
     if r.kind == "text" {
         let text = member_str(r.json, "text")
-        let seen = tc_piece(text, 0, text.len()).0.trim_end().clone()
+        // the visible text is only worked out for what the editor can show as such
+        let seen: str = if edits_in_place(text) { tc_piece(text, 0, text.len()).0.trim_end().clone() } else { "" }
         return if seen == "" { move text } else { move seen }
     }
     if r.kind == "table" {

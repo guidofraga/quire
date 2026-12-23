@@ -167,6 +167,13 @@ pub struct State {
     edits: u64 = 0
     /// A copy is already due at the latest moment (`RECOVERY_CAP_MS`).
     rescue_due: bool = false
+    /// A note's own save (note_save.blood): one is waiting, how often it failed, the edit it was
+    /// given up on, the path left unsaved after a changed-file question, and the edits so far.
+    note_due: bool = false
+    note_retries: u32 = 0
+    note_failed: Option<u64> = .None
+    note_held: str = ""
+    rev: u64 = 0
     /// The free canvas (`page.view` is not "pages"): no sheets, a dotted ground.
     canvas: bool = false
     /// Math size in px: 14 with the current typography, 16 without (the free canvas's).
@@ -176,6 +183,10 @@ pub struct State {
     /// The region being dragged and where it was.
     drag: Option<(str, f64, f64)> = Option.None
     geom: PageGeom = PageGeom {}
+    /// The zoom at which the page fills the view's width (0 before the first look, and for a
+    /// document just opened), and the zoom set to keep it whole.
+    fit_width_zoom: f64 = 0.0
+    fitted: Option<Fitted> = .None
     /// Today as YYYY-MM-DD, for the `{date}` of a header or footer.
     today: str = ""
     /// The time of day as HH:MM, for `{time}`.
@@ -439,6 +450,7 @@ pub fn State.checkpoint(mut s: State) {
         s.redo = []
     }
     s.dirty = true
+    s.rev += 1
     s.armed = ""
 }
 
@@ -458,6 +470,7 @@ pub fn State.undo_step(mut s: State) {
         break
     }
     s.dirty = true
+    s.rev += 1
     s.editing = .None
     s.refresh()
     s.nudge = ""
@@ -472,6 +485,7 @@ pub fn State.redo_step(mut s: State) {
         s.undo.push(std.mem.replace(mut s.doc, move d))
         s.shift_view(s.undo.len(), 1.0)
         s.dirty = true
+        s.rev += 1
         s.editing = .None
         s.refresh()
         s.nudge = ""
@@ -834,6 +848,11 @@ pub fn State.commit(mut s: State) {
     if edited_region(s.doc, ed) is .Some(r) {
         // a line just typed is one step with starting it
         if !ed.fresh { s.checkpoint() }
+        else {
+            // the note may have been written since the line was started
+            s.dirty = true
+            s.rev += 1
+        }
         let before = s.heights()
         let _ = replace_in(mut s.doc.regions, r)
         s.refresh()
@@ -957,8 +976,9 @@ pub fn length_px(v: std.json.Value, key: str, fallback: f64) -> f64 {
 }
 
 pub fn page_geom(d: quire.doc.Document) -> PageGeom {
-    let .Some(page) = d.json.get_view("page") else { return PageGeom {} }
-    let g = quire.pdf.geometry(page.to_owned())
+    let page = std.json.Value.Null
+    if d.json.get_view("page") is .Some(v) { page = v.to_owned() }
+    let g = quire.pdf.geometry(page)
     PageGeom { w: g.paper_w, h: g.paper_h, top: g.top, right: g.right, bottom: g.bottom, left: g.left }
 }
 
@@ -988,6 +1008,8 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         let display = if r.json.get_view("display") is .Some(d) { d.encode() } else { "" }
         it.input_key = "${it.source}|${member_str(r.json, "show")}|${display}"
         it.mode = if r.json.get_view("display") is .Some(d) { member_str(d.to_owned(), "mode") } else { "" }
+        // a name that is none of the five counts as no choice
+        if it.mode != "formula-result" && it.mode != "formula" && it.mode != "result" && it.mode != "name-result" && it.mode != "substituted" { it.mode = "" }
         if it.mode == "" && r.json.get_view("hideInput") is .Some(h) && (h.as_bool() ?? false) { it.mode = "result" }
         it.w = room
         it.h = 20.0
@@ -1386,6 +1408,7 @@ pub fn State.refresh(mut s: State) {
 /// Shows `d` as the open document.
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
     // another document's results are not changes of these
+    s.fit_width_zoom = 0.0
     s.items = []
     s.dlg.flash = []
     s.bundle = bundle_of(d)

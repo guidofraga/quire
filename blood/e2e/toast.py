@@ -31,7 +31,7 @@ def notice(s):
         return Image.open(os.path.join(s.out, path)).convert("L").crop((400, 740, 880, 815))
 
     def dark(im):
-        return sum(1 for v in im.getdata() if v < 90)
+        return sum(im.histogram()[:90])
     check(dark(foot("shown")) > 1500, "no notice after saving: %d dark points" % dark(foot("shown")))
     check(dark(foot("gone")) < 200, "the notice is still there: %d dark points" % dark(foot("gone")))
 
@@ -50,6 +50,16 @@ def notice_editing(s):
     s.key("s", ctrl=True)
     s.settle(0.6)
     s.shot("typing")
+    # in a formula that was there, nothing typed
+    s.click(110, 135)
+    s.settle(5)
+    s.key("Right")
+    s.key("s", ctrl=True)
+    s.settle(0.6)
+    shot = s.shot("inside")
+    from PIL import Image
+    foot = Image.open(shot).convert("L").crop((400, 740, 880, 815))
+    check(sum(foot.histogram()[:90]) > 1500, "no notice after a nudge and Ctrl+S")
     path = p if os.path.isfile(p) else os.path.join(p, "document.json")
     exprs = [r.get("expr") for r in json.load(open(path))["regions"]]
     check("c:=17" in "".join(e or "" for e in exprs).replace(" ", ""), "saved while typing: %r" % exprs)

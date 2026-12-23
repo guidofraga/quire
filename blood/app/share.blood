@@ -5,7 +5,7 @@ namespace quire.app
 const SHARE_PAGE: str = "https://guidofraga.github.io/quire/app/"
 
 /// The most a link may unpack to.
-const SHARE_LIMIT: u64 = 16_000_000
+const SHARE_LIMIT: u64 = 67_108_864
 
 pub enum ShareError { Damaged, TooLarge }
 
@@ -44,8 +44,7 @@ pub fn share_decode(encoded: str, limit: u64) -> quire.doc.Document fails { Shar
     let format = j.get_view("format")
     let .Some(f) = format else { fail .Damaged }
     if f.as_str() is .None { fail .Damaged }
-    let .Some(regions) = j.get_view("regions") else { fail .Damaged }
-    if !regions.is_array() { fail .Damaged }
+    if j.get_view("regions") is .Some(regions) { if !regions.is_array() { fail .Damaged } }
     let .Some(d) = parse_document(text) else { fail .Damaged }
     d
 }

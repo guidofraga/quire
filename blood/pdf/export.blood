@@ -105,7 +105,7 @@ pub fn pdf_meta(d: quire.doc.Document, fallback: str) -> Meta {
     let meta = member(d.json, "meta")
     let lang = text_of(meta, "lang")
     let title: str = (quire.service.localized(member(meta, "title"), lang) ?? "").trim().clone()
-    if title.is_empty() { title = fallback.clone() }
+    if title.is_empty() { title = fallback.replace(".quirez", "").replace(".quire", "") }
     Meta {
         title,
         author: joined(member(meta, "authors")),
@@ -356,7 +356,7 @@ priv fn build(document: quire.doc.Document, report: quire.service.Report, move f
         let k = list[i].parts[0].page
         for p in placed {
             let .Some(r) = document.at(p.path) else { continue }
-            if r.id != list[i].id || !(r.kind == "text" || r.kind == "table") || !r.json.encode().contains("{") { continue }
+            if r.id != list[i].id || !(r.kind == "text" || r.kind == "table") || !has_fields(r.json) { continue }
             let section: str = ""
             for h in headings { if h.level == 1 && h.at <= k + 1 { section = h.title.clone() } }
             sheet.text.here = .Some(FieldContext { page: page_label(page, k), pages, date: base.date.clone(), time: base.time.clone(), file: base.file.clone(), title: base.title.clone(), author: base.author.clone(), company: base.company.clone(), section })
@@ -430,6 +430,11 @@ priv fn backgrounds(page: std.json.Value, g: Geom, k: u64, by_name: Map<str, u64
         let whole = text_of(b, "fit") == "page"
         ops.push(Op.Image { image, x: if whole { 0.0 } else { g.left }, y: if whole { 0.0 } else { g.top }, w: if whole { g.paper_w } else { g.content_w }, h: if whole { g.paper_h } else { g.content_h } })
     }
+}
+
+/// Whether the text or the cells of a region may hold a `{field}`.
+priv fn has_fields(j: std.json.Value) -> bool {
+    localized(member(j, "text"), "en").contains("{") || member(j, "rows").encode().contains("{")
 }
 
 /// `{file}` is the document's file name.
@@ -515,7 +520,7 @@ priv fn align_notes(s: Sheet, d: quire.doc.Document, placed: Vec<quire.doc.Place
             page: if it.parts.is_empty() { 0 } else { it.parts[0].page },
             left: it.x,
             top: it.y,
-            right: if math.contains(it.id) { it.x + it.block.w } else { -1.0 },
+            right: if !math.contains(it.id) { -1.0 } else if it.block.line_w > 0.0 { it.x + it.block.line_w } else { it.x + it.block.w },
             member: it.block.line_w > 0.0,
         })
     }

@@ -220,7 +220,7 @@ pub fn band(s: Sheet, page: std.json.Value, g: Geom, top: bool, k: u64, pages: u
     let first_blank = !flag_of(member(page, "firstPage"), name, true)
     let content = content_on(hf, k, start_number(page), first_blank)
     if content.is_null() { return }
-    let color = color_of(text_of(hf, "color"), 0x6E737C)
+    let color = color_of(text_of(hf, "color"), HF_DEFAULT_COLOR)
     let room = if top { g.top } else { g.bottom }
     let at = band_layout(hf, content, room)
     let size = at.font_px
