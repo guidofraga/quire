@@ -407,3 +407,36 @@ test "a formula that explodes is refused" {
     assert sym_eval("diff(x^x^x^x^x^x, x, 6)").contains("too much to work out")
     assert sym_eval("expand((a + b + c + d)^12*(e + f + g)^12)").contains("too much to work out")
 }
+
+priv fn define_func(mut env: quire.eval.Env, name: str, params: Vec<str>, body: str) {
+    let parsed_body = quire.ast.parse(body) catch { quire.ast.ParseError { .. } => quire.ast.Expr.Placeholder }
+    let at = env.log.len()
+    let arity = params.len()
+    let key = quire.eval.func_key(name, arity)
+    env.bind(key, .Func(quire.eval.Func { name: name.clone(), params: params.clone(), body: move parsed_body, at }))
+}
+
+priv fn eval_in(env: quire.eval.Env, src: str) -> str {
+    let e = quire.ast.parse(src) catch { quire.ast.ParseError { message, .. } => return "error: $message" }
+    evaluate(env, e) catch { quire.eval.EvalError { message } => "error: $message" }
+}
+
+test "the document's functions are expanded into their bodies" {
+    let env = quire.eval.Env.new()
+    let one_param: Vec<str> = []
+    one_param.push("x")
+    define_func(mut env, "f", one_param, "x^2 + 1")
+    let two_params: Vec<str> = []
+    two_params.push("x")
+    two_params.push("y")
+    define_func(mut env, "g", two_params, "f(y) - x")
+    assert eval_in(env, "g(y, x) + f(f(a))") == "(a^2 + 1)^2 + x^2 - y + 2"
+    assert eval_in(env, "diff(g(1, x), x)") == "2*x"
+}
+
+test "exact past 64 bits, and units cancel in an equation" {
+    assert sym_eval("2^64") == "18446744073709551616"
+    assert sym_eval("100000000000000000000*x/100000000000000000000") == "x"
+    assert sym_eval("1/100000000003 + 1/100000000019") == "200000000022/10000000002200000000057"
+    assert sym_eval("solve(2 'm*x == 6 'm, x)") == "3"
+}

@@ -81,14 +81,23 @@ pub fn restore_local(mut it: Interp, name: str, move prev: Option<Binding>) {
     match move prev {
         .Some(b) => set_local(mut it, name, move b),
         .None => {
-            if local_at(it, name) is .Some(i) {
-                let t = it.frames.len() - 1
-                // keep the order of the others; a removed slot is matched by no name
-                it.frames[t].names[i] = ""
-                it.frames[t].vals[i] = Binding.Removed
-            }
+            // taken out, not blanked: a loop inside a loop binds its variable again and again,
+            // and every name lookup walks the frame
+            if local_at(it, name) is .Some(i) { remove_local(mut it, i) }
         },
     }
+}
+
+priv fn remove_local(mut it: Interp, i: u64) {
+    let t = it.frames.len() - 1
+    let last = it.frames[t].names.len() - 1
+    for k in i..last {
+        it.frames[t].names[k] = it.frames[t].names[k + 1].clone()
+        let next = std.mem.replace(mut it.frames[t].vals[k + 1], Binding.Removed)
+        it.frames[t].vals[k] = move next
+    }
+    let _ = it.frames[t].names.pop() ?? ""
+    let _ = it.frames[t].vals.pop() ?? Binding.Removed
 }
 
 /// The number a name holds here, if it holds one.
@@ -133,6 +142,14 @@ pub fn holds_matrix(env: Env, it: Interp, name: str) -> bool {
 priv fn constant_of(name: str) -> Option<Quantity> {
     let .Some(c) = quire.eval.constants.lookup(name) else { return .None }
     .Some(Quantity { v: c.value, dim: c.dim_of() })
+}
+
+/// The constants other than π, e and ∞, without building one: every variable read asks this.
+priv fn is_named_constant(name: str) -> bool {
+    match name {
+        "g" | "c" | "G" | "h" | "ħ" | "k.B" | "N.A" | "R" | "q.e" | "m.e" | "m.p" | "ε.0" | "μ.0" | "σ.SB" | "ρ.w" | "p.atm" => true,
+        _ => false,
+    }
 }
 
 priv fn predefined(name: str) -> bool {
@@ -195,7 +212,7 @@ priv fn lookup(env: Env, mut it: Interp, name: str) -> Value fails { EvalError }
 
 priv fn note_shadow(mut it: Interp, name: str) {
     // naming a variable like a unit (m, s) is normal; hiding a constant is worth a note
-    if constant_of(name).is_some() && !predefined(name) { note(mut it.shadowing, name) }
+    if is_named_constant(name) { note(mut it.shadowing, name) }
 }
 
 priv fn read_binding(b: Binding, name: str) -> Value fails { EvalError } {
@@ -341,6 +358,42 @@ priv fn compare_chain(env: Env, mut it: Interp, first: quire.ast.Expr, rest: Vec
     Value.bool(holds)
 }
 
+/// `builtins.index` without its copy of the whole matrix for each element read.
+priv fn index_borrowed(base: Value, ix: Vec<Value>) -> Value fails { EvalError } {
+    match base {
+        .Matrix(m) => {
+            let at: Vec<i64> = Vec.with_capacity(ix.len())
+            for v in ix { at.push(quire.eval.ops.as_int(v, "an index")?) }
+            element_of(m, at)?
+        },
+        // not a matrix: the builtin words the error
+        _ => quire.eval.builtins.index(base, ix)?,
+    }
+}
+
+/// Element (1-based) of a matrix.
+priv fn element_of(m: Matrix, idx: Vec<i64>) -> Value fails { EvalError } {
+    let r: i64 = 0
+    let c: i64 = 1
+    if idx.len() == 1 && m.cols == 1 {
+        r = idx[0]
+    } else if idx.len() == 1 && m.rows == 1 {
+        r = 1
+        c = idx[0]
+    } else if idx.len() == 1 {
+        fail ierr("a ${m.rows}×${m.cols} matrix needs two indices")
+    } else if idx.len() == 2 {
+        r = idx[0]
+        c = idx[1]
+    } else {
+        fail ierr("too many indices")
+    }
+    if r < 1 || c < 1 || r > m.rows.to_i64() || c > m.cols.to_i64() {
+        fail ierr("index ($r, $c) is outside the ${m.rows}×${m.cols} matrix (indices start at 1)")
+    }
+    m.data[(r - 1).to_u64() * m.cols + (c - 1).to_u64()].clone()
+}
+
 priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
     // `M[i, j]` reads the matrix where it is, without copying it
     if base is .Ident(name) && holds_matrix(env, it, name) {
@@ -348,13 +401,13 @@ priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.as
         let ix = eval_all(env, mut it, at)?
         if local_at(it, name) is .Some(i) {
             return match it.frames[it.frames.len() - 1].vals[i] {
-                .Val(v) => quire.eval.builtins.index(v, ix)?,
+                .Val(v) => index_borrowed(v, ix)?,
                 _ => fail ierr("$name has changed"),
             }
         }
         return match env.get_at(name, it.at) {
             .Some(b) => match b {
-                .Val(v) => quire.eval.builtins.index(v, ix)?,
+                .Val(v) => index_borrowed(v, ix)?,
                 _ => fail ierr("$name has changed"),
             },
             .None => fail ierr("$name has changed"),
@@ -364,7 +417,7 @@ priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.as
     let ix = eval_all(env, mut it, at)?
     // a formula with an index is a formula: x[2] for x with no value
     if b is .Sym(e) { return quire.eval.symbolic.element(e, ix)? }
-    quire.eval.builtins.index(b, ix)?
+    index_borrowed(b, ix)?
 }
 
 priv fn matrix(env: Env, mut it: Interp, rows: Vec<Vec<quire.ast.Expr>>) -> Value fails { EvalError } {
@@ -539,15 +592,23 @@ priv fn assign_local(env: Env, mut it: Interp, lhs: quire.ast.Expr, move v: Valu
             for i in at { idx.push(int_of(env, mut it, i, "an index")?) }
             // refuse a bad target before the matrix is taken out, so a failure leaves it as it was
             let _ = target_of(idx)?
-            // a matrix of this frame is changed where it is; one from outside is copied once
-            let current: Option<Value> = .None
+            // a matrix of this frame is changed where it is; anything else is built and bound
             if local_at(it, name) is .Some(i) {
                 let t = it.frames.len() - 1
-                check_growth(it.frames[t].vals[i], target_of(idx)?)?
-                match move std.mem.replace(mut it.frames[t].vals[i], Binding.Removed) {
-                    .Val(old) => { current = .Some(move old) },
-                    other => { it.frames[t].vals[i] = move other },
+                if holds_matrix(env, it, name) {
+                    let target = target_of(idx)?
+                    // moved out and back, never copied: a loop filling a vector stays linear
+                    let held = std.mem.replace(mut it.frames[t].vals[i], Binding.Removed)
+                    let .Val(value) = move held else { fail ierr("$name has changed") }
+                    let .Matrix(m) = move value else { fail ierr("$name has changed") }
+                    let r = try put(mut m, target, move v)
+                    it.frames[t].vals[i] = Binding.Val(.Matrix(move m))
+                    return r?
                 }
+            }
+            let current: Option<Value> = .None
+            if local_at(it, name) is .Some(i) {
+                if it.frames[it.frames.len() - 1].vals[i] is .Val(old) { current = .Some(old.clone()) }
             } else if env.get_at(name, it.at) is .Some(b) {
                 match b {
                     .Val(old) => { current = .Some(old.clone()) },
@@ -561,17 +622,6 @@ priv fn assign_local(env: Env, mut it: Interp, lhs: quire.ast.Expr, move v: Valu
 }
 
 priv struct Target { r: u64, c: u64 }
-
-priv fn check_growth(b: Binding, t: Target) fails { EvalError } {
-    let rows: u64 = 1
-    let cols: u64 = 1
-    if b is .Val(v) && v is .Matrix(m) {
-        rows = m.rows
-        cols = m.cols
-    }
-    if t.r <= rows && t.c <= cols { return }
-    quire.eval.ops.check_size(if t.r > rows { t.r } else { rows }, if t.c > cols { t.c } else { cols })?
-}
 
 priv fn target_of(idx: [i64]) -> Target fails { EvalError } {
     let r: i64 = 0
@@ -588,22 +638,11 @@ priv fn target_of(idx: [i64]) -> Target fails { EvalError } {
     Target { r: r.to_u64(), c: c.to_u64() }
 }
 
-/// `v[i] := x` / `M[i, j] := x`, growing the matrix (filled with 0) as needed.
-pub fn set_element(move current: Option<Value>, idx: [i64], move v: Value) -> Value fails { EvalError } {
-    let t = target_of(idx)?
-    let ru = t.r
-    let cu = t.c
-    let m = match move current {
-        .Some(old) => match move old {
-            .Matrix(x) => x,
-            other => {
-                let data: Vec<Value> = []
-                data.push(move other)
-                Matrix { rows: 1, cols: 1, data }
-            },
-        },
-        .None => Matrix { rows: 0, cols: 0, data: [] },
-    }
+/// Writes one element of `m`, growing it (filled with 0) as needed. It fails before changing
+/// anything.
+priv fn put(mut m: Matrix, target: Target, move v: Value) fails { EvalError } {
+    let ru = target.r
+    let cu = target.c
     if ru > m.rows || cu > m.cols {
         let rows = if ru > m.rows { ru } else { m.rows }
         let cols = if cu > m.cols { cu } else { m.cols }
@@ -620,11 +659,30 @@ pub fn set_element(move current: Option<Value>, idx: [i64], move v: Value) -> Va
                     data.push(if i < m.rows && j < m.cols { m.data[i * m.cols + j].clone() } else { Value.num(0.0) })
                 }
             }
-            m = Matrix { rows, cols, data }
+            m.data = move data
+            m.rows = rows
+            m.cols = cols
         }
     }
     let at = (ru - 1) * m.cols + (cu - 1)
     m.data[at] = move v
+}
+
+/// `v[i] := x` / `M[i, j] := x`, growing the matrix (filled with 0) as needed.
+pub fn set_element(move current: Option<Value>, idx: [i64], move v: Value) -> Value fails { EvalError } {
+    let target = target_of(idx)?
+    let m = match move current {
+        .Some(old) => match move old {
+            .Matrix(x) => x,
+            other => {
+                let data: Vec<Value> = []
+                data.push(move other)
+                Matrix { rows: 1, cols: 1, data }
+            },
+        },
+        .None => Matrix { rows: 0, cols: 0, data: [] },
+    }
+    put(mut m, target, move v)?
     .Matrix(move m)
 }
 
@@ -810,7 +868,7 @@ priv fn for_in(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value fai
     let v = eval(env, mut it, args[1])?
     let items: Vec<Value> = []
     match move v {
-        .Matrix(m) => { items = m.data.clone() },
+        .Matrix(m) => { items = std.mem.replace(mut m.data, []) },
         other => { items.push(move other) },
     }
     let last = Value.num(0.0)

@@ -3,60 +3,47 @@ namespace quire.eval.symbolic
 
 @derive(Copy, Eq)
 pub enum Num {
-    Rat(i64, i64)
+    Rat(I128, I128)
     Float(f64)
 }
 
-const MIN64: i64 = std.i64.MIN
-
-priv fn iabs(a: i64) -> i64 { if a < 0 && a != MIN64 { 0 - a } else { a } }
-
-priv fn gcd(a: i64, b: i64) -> i64 {
-    let x = iabs(a)
-    let y = iabs(b)
-    while y != 0 {
-        let t = x % y
+priv fn gcd(a: I128, b: I128) -> I128 {
+    let x = i_abs(a)
+    let y = i_abs(b)
+    while !i_is_zero(y) {
+        let t = i_rem(x, y)
         x = y
         y = t
     }
-    if x < 1 { 1 } else { x }
+    if i_is_zero(x) { iw(1) } else { x }
 }
 
-priv fn checked_mul(a: i64, b: i64) -> Option<i64> {
-    let r = std.i64.checked_mul(a, b) catch { std.Overflow {} => return .None }
-    if r == MIN64 { .None } else { .Some(r) }
-}
-
-priv fn checked_add(a: i64, b: i64) -> Option<i64> {
-    let r = std.i64.checked_add(a, b) catch { std.Overflow {} => return .None }
-    if r == MIN64 { .None } else { .Some(r) }
-}
-
-priv fn checked_pow(b: i64, e: u64) -> Option<i64> {
-    let out: i64 = 1
+priv fn checked_pow(b: I128, e: u64) -> Option<I128> {
+    let out = iw(1)
     for _ in 0..e {
-        let .Some(v) = checked_mul(out, b) else { return .None }
+        let .Some(v) = i_mul(out, b) else { return .None }
         out = v
     }
     .Some(out)
 }
 
-priv fn lcm(a: i64, b: i64) -> Option<i64> {
-    let .Some(v) = checked_mul(a / gcd(a, b), b) else { return .None }
-    .Some(iabs(v))
+priv fn lcm(a: I128, b: I128) -> Option<I128> {
+    let .Some(v) = i_mul(i_div(a, gcd(a, b)), b) else { return .None }
+    .Some(i_abs(v))
 }
 
 /// `n = a^q * r` with `a` as large as possible: 12 gives (2, 3) for square roots.
-priv fn perfect_part(n: i64, q: u64) -> (i64, i64) {
-    let a: i64 = 1
+priv fn perfect_part(n: I128, q: u64) -> (I128, I128) {
+    let a = iw(1)
     let r = n
     let p: i64 = 2
     while p <= 1_000_000 {
-        let .Some(pq) = checked_pow(p, q) else { break }
-        if pq > r { break }
-        if r % pq == 0 {
-            r /= pq
-            a *= p
+        let .Some(pq) = checked_pow(iw(p), q) else { break }
+        if !i_le(pq, r) { break }
+        let d = i_divrem(r, pq)
+        if i_is_zero(d.r) {
+            r = d.q
+            a = i_mul(a, iw(p)) ?? a
         } else {
             p += 1
         }
@@ -64,35 +51,37 @@ priv fn perfect_part(n: i64, q: u64) -> (i64, i64) {
     (a, r)
 }
 
-priv fn num_int(n: i64) -> Num { Num.Rat(n, 1) }
+priv fn num_int(n: i64) -> Num { Num.Rat(iw(n), iw(1)) }
 
-priv fn num_rat(n: i64, d: i64) -> Num {
-    if d == 0 { return Num.Float(std.f64.NAN) }
-    if n == MIN64 || d == MIN64 { return Num.Float(n.to_f64() / d.to_f64()) }
+priv fn num_whole(n: I128) -> Num { Num.Rat(n, iw(1)) }
+
+priv fn num_rat(n: I128, d: I128) -> Num {
+    if i_is_zero(d) { return Num.Float(std.f64.NAN) }
     let g = gcd(n, d)
-    if d < 0 { g = 0 - g }
-    Num.Rat(n / g, d / g)
+    if i_negative(d) { g = i_neg(g) }
+    Num.Rat(i_div(n, g), i_div(d, g))
 }
 
 priv fn num_f(x: Num) -> f64 {
     match x {
-        .Rat(n, d) => n.to_f64() / d.to_f64(),
+        .Rat(n, d) => i_f64(n) / i_f64(d),
         .Float(v) => v,
     }
 }
 
-priv fn num_is(x: Num, k: i64) -> bool { x is .Rat(a, 1) && a == k }
+priv fn num_is(x: Num, k: i64) -> bool { x is .Rat(a, b) && i_eq(a, k) && i_eq(b, 1) }
 priv fn num_is_zero(x: Num) -> bool { num_f(x) == 0.0 }
 
+/// The value of a whole number that fits 64 bits.
 priv fn num_integer(x: Num) -> Option<i64> {
     match x {
-        .Rat(n, 1) => .Some(n),
-        _ => .None,
+        .Rat(n, d) => if i_eq(d, 1) { i_small(n) } else { .None },
+        .Float(_) => .None,
     }
 }
 
 /// As an exact fraction; a typed decimal like 0.25 counts as 1/4.
-priv fn num_ratio(v: Num) -> Option<(i64, i64)> {
+priv fn num_ratio(v: Num) -> Option<(I128, I128)> {
     match v {
         .Rat(n, d) => .Some((n, d)),
         .Float(x) => {
@@ -101,8 +90,9 @@ priv fn num_ratio(v: Num) -> Option<(i64, i64)> {
             let den: i64 = 1
             for _ in 0..10u64 {
                 let n = std.f64.round(x * d)
-                if std.f64.abs(n - x * d) < 1e-9 * d && std.f64.abs(n) < 9e18 {
-                    if num_rat(n.to_i64(), den) is .Rat(a, b) { return .Some((a, b)) }
+                if std.f64.abs(n - x * d) < 1e-9 * d {
+                    let .Some(top) = i_from_f64(n) else { return .None }
+                    if num_rat(top, iw(den)) is .Rat(a, b) { return .Some((a, b)) }
                     return .None
                 }
                 d *= 10.0
@@ -113,11 +103,11 @@ priv fn num_ratio(v: Num) -> Option<(i64, i64)> {
     }
 }
 
-priv fn rat_sum(a: i64, b: i64, c: i64, d: i64) -> Option<Num> {
-    let .Some(x) = checked_mul(a, d) else { return .None }
-    let .Some(y) = checked_mul(c, b) else { return .None }
-    let .Some(z) = checked_mul(b, d) else { return .None }
-    let .Some(s) = checked_add(x, y) else { return .None }
+priv fn rat_sum(a: I128, b: I128, c: I128, d: I128) -> Option<Num> {
+    let .Some(x) = i_mul(a, d) else { return .None }
+    let .Some(y) = i_mul(c, b) else { return .None }
+    let .Some(z) = i_mul(b, d) else { return .None }
+    let .Some(s) = i_add(x, y) else { return .None }
     .Some(num_rat(s, z))
 }
 
@@ -130,7 +120,7 @@ priv fn num_add(s: Num, o: Num) -> Num {
 
 priv fn num_mul(s: Num, o: Num) -> Num {
     if s is .Rat(a, b) && o is .Rat(c, d) {
-        if checked_mul(a, c) is .Some(x) && checked_mul(b, d) is .Some(y) { return num_rat(x, y) }
+        if i_mul(a, c) is .Some(x) && i_mul(b, d) is .Some(y) { return num_rat(x, y) }
     }
     Num.Float(num_f(s) * num_f(o))
 }
@@ -147,7 +137,7 @@ priv fn num_recip(s: Num) -> Num {
 /// `x^k` by repeated squaring.
 priv fn powi(x: f64, k: i64) -> f64 {
     let b = x
-    let e = iabs(k)
+    let e = if k < 0 { 0 - k } else { k }
     let out: f64 = 1.0
     while e > 0 {
         if e % 2 == 1 { out *= b }
@@ -157,31 +147,35 @@ priv fn powi(x: f64, k: i64) -> f64 {
     if k < 0 { 1.0 / out } else { out }
 }
 
-priv fn perfect_root(x: i64, q: i64) -> Option<i64> {
-    let r = std.f64.round(std.f64.pow(x.to_f64(), 1.0 / q.to_f64())).to_i64()
+priv fn perfect_root(x: I128, q: i64) -> Option<I128> {
+    let .Some(r) = i_from_f64(std.f64.round(std.f64.pow(i_f64(x), 1.0 / q.to_f64()))) else { return .None }
     let .Some(p) = checked_pow(r, q.to_u64()) else { return .None }
     if p == x { .Some(r) } else { .None }
 }
 
 /// `s^e`, exactly where possible (integer powers, perfect roots).
 priv fn num_pow(s: Num, e: Num) -> Option<Num> {
-    if num_integer(e) is .Some(k) {
+    if e is .Rat(whole, one_d) && i_eq(one_d, 1) {
+        let .Some(k) = i_small(whole) else { return .None }
         if k < -2147483648 || k > 2147483647 { return .None }
-        if s is .Rat(n, d) && iabs(k) <= 64 {
+        if s is .Rat(n, d) && k >= -64 && k <= 64 {
             let top = if k < 0 { d } else { n }
             let bot = if k < 0 { n } else { d }
-            let m = iabs(k).to_u64()
+            let m = (if k < 0 { 0 - k } else { k }).to_u64()
             if checked_pow(top, m) is .Some(a) && checked_pow(bot, m) is .Some(b) { return .Some(num_rat(a, b)) }
         }
         return .Some(Num.Float(powi(num_f(s), k)))
     }
     // perfect roots: 4^(1/2) = 2, 27^(1/3) = 3
-    if s is .Rat(n, d) && e is .Rat(p, q) && n >= 0 && q > 1 && q <= 4 {
-        let .Some(rn) = perfect_root(n, q) else { return .None }
-        let .Some(rd) = perfect_root(d, q) else { return .None }
-        return num_pow(num_rat(rn, rd), num_int(p))
+    if s is .Rat(n, d) && e is .Rat(p, q) && !i_negative(n) && i_le(iw(2), q) && i_le(q, iw(4)) {
+        let .Some(qs) = i_small(q) else { return .None }
+        let .Some(rn) = perfect_root(n, qs) else { return .None }
+        let .Some(rd) = perfect_root(d, qs) else { return .None }
+        return num_pow(num_rat(rn, rd), num_whole(p))
     }
     if s is .Float(x) { return .Some(Num.Float(std.f64.pow(x, num_f(e)))) }
     if e is .Float(y) { return .Some(Num.Float(std.f64.pow(num_f(s), y))) }
     .None
 }
+
+priv fn rat_n(n: i64, d: i64) -> Num { num_rat(iw(n), iw(d)) }

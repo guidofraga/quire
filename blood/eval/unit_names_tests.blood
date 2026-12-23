@@ -10,9 +10,27 @@ priv fn expect_flagged(src: str, units: Vec<str>, want: str) {
     assert got == want
 }
 
-test "a name where a variable is more usual is flagged" {
-    expect_flagged("M/W", ["W"], "W,")
-    expect_flagged("5 W", ["W"], "")
-    expect_flagged("x := kN*m", ["kN", "m"], "")
-    expect_flagged("2*F/A", ["A"], "A,")
+test "a name where a variable is usual is flagged" {
+    expect_flagged("z := M/W", ["W"], "W,")
+    expect_flagged("W", ["W"], "W,")
+    expect_flagged("M*W", ["W"], "W,")
+    expect_flagged("sin(W)", ["W"], "W,")
+    expect_flagged("W^2", ["W"], "W,")
+    expect_flagged("M/W + W", ["W"], "W,")
+}
+
+test "a unit after a number or another unit is not" {
+    expect_flagged("P := 5 W", ["W"], "")
+    expect_flagged("5*W", ["W"], "")
+    expect_flagged("kN*m", ["kN", "m"], "")
+    expect_flagged("100 km/h", ["km", "h"], "")
+    expect_flagged("10 kg/W", ["kg", "W"], "")
+    expect_flagged("x*2*W", ["W"], "")
+    expect_flagged("m/s", ["m", "s"], "")
+}
+
+test "quoted units and names not read as units are not" {
+    let none: Vec<str> = []
+    expect_flagged("M/'W", none, "")
+    expect_flagged("M/W", none, "")
 }

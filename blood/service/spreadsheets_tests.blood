@@ -1,0 +1,167 @@
+/// The tests of `spreadsheets.rs`, with its expected values.
+namespace quire.service.spreadsheets
+
+priv fn archive(parts: Vec<(str, str)>) -> Vec<u8> {
+    let a = zip.Archive.new()
+    try {
+        for p in parts { a.put(p.0, std.bytes.of_str(p.1), zip.Method.Deflated)? }
+    } catch { _ => () }
+    a.to_bytes()
+}
+/// A small `.xlsx`: sheet `Bow` (shared strings and numbers), then `Pin`.
+priv fn workbook() -> Vec<u8> {
+    archive([
+        ("xl/workbook.xml", r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Bow" sheetId="1" r:id="rId1"/><sheet name="Pin" sheetId="2" r:id="rId2"/></sheets></workbook>"#),
+        ("xl/_rels/workbook.xml.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="/xl/worksheets/sheet2.xml"/></Relationships>"#),
+        ("xl/sharedStrings.xml", r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>WLL</t></si><si><r><t>G-</t></r><r><t>2130</t></r></si></sst>"#),
+        ("xl/worksheets/sheet1.xml", r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>13</v></c></row>
+<row r="4"><c r="A4" t="s"><v>1</v></c><c r="B4"><v>4.75</v></c><c r="C4" t="inlineStr"><is><t>bow</t></is></c></row>
+<row r="5"><c r="B5"><v>6.5</v></c></row>
+</sheetData></worksheet>"#),
+        ("xl/worksheets/sheet2.xml", r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>"#),
+    ])
+}
+priv fn put_file(path: str, bytes: [u8]) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.write_atomic(path, bytes)?
+    } catch { std.sys.IoError { .. } => () }
+}
+priv fn imported(exprs: Vec<str>) -> std.json.Value {
+    let parts: Vec<str> = []
+    for i in 0..exprs.len() {
+        let e = quire.doc.canonical.quote(exprs[i])
+        parts.push("{\"id\":\"r$i\",\"kind\":\"math\",\"at\":[0,${i * 30}],\"expr\":$e}")
+    }
+    let text = "{\"format\":\"quire/1\",\"regions\":[${std.text.join(parts, ",")}]}"
+    try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+priv fn data_of(a: Attached) -> str {
+    if a.document.get_view("data") is .Some(d) { d.encode() } else { "none" }
+}
+priv fn text_of(c: quire.eval.DataCell) -> str {
+    match c {
+        .Empty => "",
+        .Num(n) => "n$n",
+        .Text(s) => s.clone(),
+    }
+}
+
+test "reads xlsx and csv" {
+    let book = parse_xlsx(workbook())?
+    assert book.len() == 2
+    assert book[0].name == "Bow" && book[1].name == "Pin"
+    assert text_of(book[0].cell(0, 0)) == "WLL"
+    assert text_of(book[0].cell(3, 0)) == "G-2130"
+    assert book[0].cell(3, 1) is .Num(a) && a == 4.75
+    assert text_of(book[0].cell(3, 2)) == "bow"
+    assert book[0].cell(0, 1) is .Num(b) && b == 13.0
+    let csv = parse_csv(std.bytes.of_str("Code;WLL\nG-2130;4,75\n\"a;b\";\n"), "c")
+    assert csv.name == "c"
+    assert csv.cell(1, 1) is .Num(c) && c == 4.75
+    assert text_of(csv.cell(2, 0)) == "a;b"
+}
+
+test "carries only the ranges read" {
+    provide { std.sys.MemFs } {
+        put_file("/w/Tables.XLSX", workbook())
+        let doc = imported([
+            "T := importData(\"C:\\\\Calc\\\\tables.xlsx\", \"bow\", \"A4:B5\")",
+            "W := importData.XLSX(\"tables.xlsx\", \"Bow\", \"B4\")",
+            "P := importData(\"tables.xlsx\", \"Pin\", r)",
+        ])
+        let a = attach(doc, "/w")
+        assert data_of(a) == "{\"tables.xlsx\":{\"Bow\":{\"A4\":[[\"G-2130\",4.75],[null,6.5]]},\"Pin\":{\"A1\":[[7]]}}}"
+        assert a.warnings.len() == 1
+        assert a.warnings[0].contains("the range is not written out as text")
+        let parsed = quire.doc.Document.from_json(a.document.encode())?
+        let files = data_files(parsed)
+        assert files.len() == 2
+        assert files[0].top_row == 3 && files[0].top_col == 0 && files[0].sheet == "Bow"
+    }
+}
+
+test "warns about what it cannot carry" {
+    provide { std.sys.MemFs } {
+        put_file("/w/t.xlsx", workbook())
+        put_file("/w/old.xls", std.bytes.of_str("junk"))
+        let doc = imported([
+            "a := importData(name, \"Bow\")",
+            "b := importData(\"missing.xlsx\")",
+            "c := importData(\"old.xls\")",
+            "d := importData(\"t.xlsx\", \"Nope\", \"A1\")",
+        ])
+        let a = attach(doc, "/w")
+        let all = std.text.join(a.warnings, "\n")
+        assert all.contains("the file name is not written out as text")
+        assert all.contains("missing.xlsx is not next to the worksheet")
+        assert all.contains("cannot read old.xls: xls files are not read")
+        assert all.contains("t.xlsx has no sheet Nope")
+        assert data_of(a) == "none"
+    }
+}
+
+test "keeps a document small" {
+    provide { std.sys.MemFs } {
+        let rows = std.bytes.Bytes.new()
+        for i in 0..MAX_CELLS / 2 + 10 {
+            rows.push_u64(i)
+            rows.push_byte(',')
+            rows.push_u64(i)
+            rows.push_byte('\n')
+        }
+        put_file("/w/big.csv", rows.view_of())
+        let a = attach(imported(["a := importData(\"big.csv\")", "b := importData(\"big.csv\", \"big\", \"A1:B3\")"]), "/w")
+        let kept: u64 = 0
+        if a.document.get_view("data") is .Some(d) && d.get_view("big.csv") is .Some(f) && f.get_view("big") is .Some(s) && s.get_view("A1") is .Some(r) {
+            kept = r.len()
+        }
+        assert kept == MAX_CELLS / 2
+        assert a.warnings.any({ w => w.contains("only rows 1 to 50000 of sheet big are kept") })
+    }
+}
+
+test "a workbook too large as a whole is refused" {
+    let big = std.bytes.Bytes.new()
+    big.push_str("<sst><si><t>")
+    for i in 0..1048576u64 { big.push_byte('x') }
+    big.push_str("</t></si></sst>")
+    let cells = std.bytes.Bytes.new()
+    cells.push_str("<sheetData>")
+    for r in 1..=1000u64 {
+        cells.push_str("<c r=\"A")
+        cells.push_u64(r)
+        cells.push_str("\" t=\"s\"><v>0</v></c>")
+    }
+    cells.push_str("</sheetData>")
+    let shared = std.text.from_utf8_lossy(big.view_of())
+    let sheet = std.text.from_utf8_lossy(cells.view_of())
+    let book = archive([
+        ("xl/sharedStrings.xml", shared),
+        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="r1" Target="s.xml"/></Relationships>"#),
+        ("xl/workbook.xml", r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" r:id="r1"/></sheets></workbook>"#),
+        ("xl/s.xml", sheet),
+    ])
+    let why: str = "was read"
+    try { let _ = parse_xlsx(book)? } catch {
+        e => why = e.message.clone(),
+    }
+    assert why.contains("too large or damaged")
+}
+
+test "the engine reads what was attached" {
+    provide { std.sys.MemFs } {
+        put_file("/w/tables.xlsx", workbook())
+        let a = attach(imported(["T := importData(\"tables.xlsx\", \"Bow\", \"A4:B5\")"]), "/w")
+        let parsed = quire.doc.Document.from_json(a.document.encode())?
+        let w = quire.eval.Worksheet.new(quire.service.settings_of(parsed))
+        w.env.data = data_files(parsed)
+        let out = w.run([
+            quire.eval.MathInput { id: "a", expr: "T := importData(\"tables.xlsx\", \"Bow\", \"A4:B5\")" },
+            quire.eval.MathInput { id: "w", expr: "T[1, 2]", show: true },
+        ])
+        assert out[1].error.is_none()
+        assert (out[1].shown ?? "") == "4.75"
+    }
+}

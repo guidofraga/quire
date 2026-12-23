@@ -5,5 +5,7 @@ Package {
         Dep { name: "quire.units" }
         Dep { name: "quire.eval" }
         Dep { name: "quire.doc" }
+        Dep { name: "zip" }
+        Dep { name: "xml" }
     ]
 }
