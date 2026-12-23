@@ -107,7 +107,7 @@ pub fn State.disk_answer(mut s: State, what: str) needs { std.sys.Env, std.sys.F
     }
 }
 
-/// The question under the toolbar: a conflict on save, or work to recover.
+/// The question under the toolbar: work to recover. A conflict on save is a dialog (`dlg_conflict`).
 fn disk_bar(s: State, mut v: ui.View<Msg>, p: Palette) {
     let bar = v.style(ui.Style { bg: .Some(rgb(0xfff4d6)) })
     let ink = rgb(0x4a3a05)

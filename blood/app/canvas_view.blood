@@ -64,7 +64,7 @@ fn canvas_input(s: State, mut v: ui.View<Msg>) {
         let at = ((e.rect.x + e.x).to_f64(), (e.rect.y + e.y).to_f64())
         match e.kind {
             .Wheel { dx, dy, .. } => {
-                if e.mods.ctrl {
+                if e.mods.cmd || e.mods.ctrl {
                     let factor = std.f64.exp(-dy.to_f64() * 0.01)
                     .Send(Msg.CanvasZoom { factor, x: e.x.to_f64(), y: e.y.to_f64() })
                 } else if e.mods.shift && dx == 0.0 {
@@ -103,18 +103,21 @@ fn canvas_ground(s: State, mut v: ui.View<Msg>) {
     let last = starts[starts.len() - 1]
     let column_h = std.f64.max(bottom, last) + std.f64.max(room / 3.0, 160.0)
     let low = sheet_height(s)
-    dot_grid(s, mut v)
+    let pattern = dlg_pattern(s)
+    if pattern != "plain" { dot_grid(s, mut v, pattern != "lines" && pattern != "grid", pattern == "grid") }
     catch_clicks(s, mut v, low)
-    printable_column(s, mut v, column, column_h)
+    let guides = dlg_on(s, "pageBreaks")
+    if guides { printable_column(s, mut v, column, column_h) }
     // a long document has hundreds of page breaks: only those near the window are declared
     let (from, to) = in_view(s, v.height().to_f64())
     for i in 0..starts.len() {
-        if starts[i] < from || starts[i] > to { continue }
+        if !guides || starts[i] < from || starts[i] > to { continue }
         page_start(s, mut v, i, starts[i], paper_geom.w, paper_geom.left, column)
     }
 }
 
-fn dot_grid(s: State, mut v: ui.View<Msg>) {
+/// The canvas's background: dots, or ruled lines, with upright ones too for a grid.
+fn dot_grid(s: State, mut v: ui.View<Msg>, dots: bool, upright: bool) {
     let tile = px(s, TILE)
     // the tiles start at the view's corner as it opens; draw those a window can show
     let left = ((s.cam_x - CANVAS_MARGIN) / TILE).floor() * TILE + CANVAS_MARGIN - TILE
@@ -128,8 +131,11 @@ fn dot_grid(s: State, mut v: ui.View<Msg>) {
                 v.canvas_static("row", ui.Size { w: width, h: tile }) { c =>
                     let y = tile * (15.0 / 18.0)
                     let x = tile * (3.0 / 18.0)
+                    let rule = ui.canvas.StrokeStyle { width: px(s, 1.0), ink: grid_line(), caps: ui.CAP_ROUND }
+                    if !dots { c.line(ui.canvas.Pt.new(0.0, tile - 0.5), ui.canvas.Pt.new(width, tile - 0.5), rule) }
                     while x < width {
-                        c.line(ui.canvas.Pt.new(x - 0.05, y), ui.canvas.Pt.new(x + 0.05, y), dot)
+                        if dots { c.line(ui.canvas.Pt.new(x - 0.05, y), ui.canvas.Pt.new(x + 0.05, y), dot) }
+                        if upright { c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, tile), rule) }
                         x += tile
                     }
                 }
