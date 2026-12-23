@@ -559,10 +559,15 @@ priv fn act_rename(mut s: State, from: str, to: str) {
         s.checkpoint()
         for e in plan.edits { quire.service.rename.set_text(mut s.doc, e.region_id, e.pointer, e.text) }
         // the definition itself
-        if find_region(s.doc, id) is .Some(r) && r.kind == "math" {
-            let expr = member_str(r.json, "expr")
-            if expr.starts_with(from) {
-                quire.service.rename.set_text(mut s.doc, id, "/expr", "$to${expr[from.len()..]}")
+        if find_region(s.doc, id) is .Some(r) {
+            if r.kind == "math" {
+                let expr = member_str(r.json, "expr")
+                let lead = expr.len() - expr.trim_start().len()
+                if expr[lead..].starts_with(from) {
+                    quire.service.rename.set_text(mut s.doc, id, "/expr", "${expr[..lead]}$to${expr[lead + from.len()..]}")
+                }
+            } else if member_str(r.json, "name").trim() == from {
+                quire.service.rename.set_text(mut s.doc, id, "/name", to)
             }
         }
         s.refresh()
@@ -571,15 +576,11 @@ priv fn act_rename(mut s: State, from: str, to: str) {
     }
 }
 
-/// The name a math line defines, or "".
+/// The name a math line defines, or a named table or choice has; or "".
 priv fn act_defined(s: State) -> str {
     let .Some(r) = act_region(s) else { return "" }
-    let expr = member_str(r.json, "expr")
-    let at = expr.find(":=") ?? expr.len()
-    if at == expr.len() { return "" }
-    let name = expr[..at].trim()
-    let end = name.find("(") ?? name.len()
-    name[..end].clone()
+    if r.kind == "choice" || (r.kind == "table" && r.json.get_view("rows") is .Some(_)) { return member_str(r.json, "name").trim().clone() }
+    if quire.app.completion.defined_name(member_str(r.json, "expr")) is .Some(d) { d.0.clone() } else { "" }
 }
 
 /// A picture from a file is kept for the next save; `assets/…` names one the document has.
