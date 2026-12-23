@@ -109,6 +109,7 @@ typedef struct LinuxShell {
     bool          custom_headless;
     bool          headless_daemon;
     bool          no_script;
+    int32_t       scroll_pt;
     const char   *png_path;
     char          png_buf[1024];
     int           script_step;
