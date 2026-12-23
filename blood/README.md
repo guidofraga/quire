@@ -7,11 +7,11 @@ The engineering notebook rewritten in [Blood](https://github.com/anomalyco/blood
 
 - `blood` on `PATH` (tested with 0.0.19) and `lld` (`ld.lld` on `PATH`);
 - for the app also: the headers of FreeType, HarfBuzz, Fontconfig, Wayland, XCB and xkbcommon,
-  plus `curl`, `unzip` and `sha256sum`, and a Vulkan driver to run it.
+  plus `clang` (reads those headers), `curl`, `unzip` and `sha256sum`, and a Vulkan driver to run it.
 
 On Fedora:
 
-    sudo dnf install lld freetype-devel harfbuzz-devel fontconfig-devel wayland-devel libxcb-devel libxkbcommon-devel
+    sudo dnf install lld clang freetype-devel harfbuzz-devel fontconfig-devel wayland-devel libxcb-devel libxkbcommon-devel
 
 ## Build
 
@@ -52,6 +52,7 @@ Run these in `blood/`, after `build.sh` (the app's tests link wgpu):
 The app in a real window, on a private X server (needs Xvfb, python-xlib and ImageMagick), from
 the top of the repository:
 
+    python3 -I blood/e2e/run.py --app blood/build/quire-app       # every e2e file, one summary line
     python3 -I blood/e2e/drive.py --list
     python3 -I blood/e2e/drive.py --app blood/build/quire-app blank type-after-enter open-save
 
@@ -62,10 +63,14 @@ the top of the repository:
 - the command line: `eval` (also over a CSV of cases), `check`, `fmt --check`, `calc`, `import`,
   `export` (Word);
 - the app: math, text, tables, plots and controls; menus, command palette, dialogs, side panels;
-  autosave and recovery; system file dialogs; PDF and Word export.
+  autosave and recovery; PDF and Word export; file dialogs from the desktop portal (not tested
+  here), with the app's own file browser when there is no portal.
 
-On 3862 generated cases compared with the original engine, the outputs differed only in the last
-printed digit of 9.
+On 3871 generated cases compared with the original engine, 3862 outputs were identical and 9
+differed in the last printed digit.
+
+Measured on a private X server against the original app, the Blood app showed large documents far
+sooner and used about a third of the memory.
 
 ## What is missing or different
 
@@ -83,8 +88,5 @@ printed digit of 9.
 - Input methods (IME) and screen readers have not been verified.
 - Changes made to the open file by another program are noticed by polling, not at once.
 - The screens are close to the original's but not identical to the pixel.
-- Large documents open several times slower and use about three times the memory of the original
-  app (measured on documents of a few hundred to 2000 regions). The engine alone, from the command
-  line, is as fast or faster in most cases.
 - Saving through a symbolic link replaces the link with a file (the original does the same).
 - Only Linux x86_64 is supported.
