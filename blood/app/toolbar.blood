@@ -63,7 +63,8 @@ fn tool(mut v: ui.View<Msg>, key: str, name: str, label: str, menu: bool, p: Pal
 
 fn errors_pill(s: State, mut v: ui.View<Msg>, p: Palette) {
     let label = if s.errors == 1 { "1 error" } else { "${s.errors} errors" }
-    let style = button_style(mut v, p, rgba(0xd1302a, 0.12))
+    // opaque on the light theme: the renderer's blend is paler than the original's
+    let style = button_style(mut v, p, if s.dark { rgba(0xd1302a, 0.12) } else { rgb(0xeedcdd) })
     let ink = if s.dark { p.error_ink } else { rgb(0xa61f1f) }
     v.row("errors", ui.Box { w: .Hug, h: .Fixed(26.0), style, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
         text_in(mut v, "label", label, 13.0, 2, ink)
@@ -76,7 +77,7 @@ fn checks_pill(s: State, mut v: ui.View<Msg>, p: Palette) {
     let label = if failing { "✗ ${s.failing} of ${s.checks} failing" }
         else if s.checks == 1 { "✓ 1 check" }
         else { "✓ ${s.checks} checks" }
-    let style = button_style(mut v, p, if failing { rgba(0xd1302a, 0.12) } else { ui.Color.clear() })
+    let style = button_style(mut v, p, if !failing { ui.Color.clear() } else if s.dark { rgba(0xd1302a, 0.12) } else { rgb(0xeedcdd) })
     let ink = if failing { if s.dark { p.error_ink } else { rgb(0xa61f1f) } } else { p.ink }
     v.row("checks", ui.Box { w: .Hug, h: .Fixed(26.0), style, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
         text_in(mut v, "label", label, 13.0, 2, ink)

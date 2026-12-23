@@ -334,9 +334,9 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
         v.row("math", ui.Box { w: column, gap: px(s, 4.7) }) { mut v =>
             if item.input is .Some(e) {
                 let result = shown_result(item)
-                let m = quire.app.math_view.measure_line(e, result, item.symbolic, size, names_of(item))
+                let m = quire.app.math_view.measure_line(e, result, item.symbolic, size, names_of(item), item.substituted.clone())
                 lowered(mut v, "formula", asc - m.2) { mut v =>
-                    quire.app.math_view.draw_line(mut v, "m", e, shown_result(item), item.symbolic, size, page_ink(), names_of(item))
+                    quire.app.math_view.draw_line(mut v, "m", e, shown_result(item), item.symbolic, size, page_ink(), names_of(item), item.substituted.clone())
                 }
                 if item.show && !item.comparison && item.error == "" && item.result is .None && item.shown != "" {
                     word(mut v, "result", "= ${item.shown}", size, 0, result_ink(), asc, 1.07)

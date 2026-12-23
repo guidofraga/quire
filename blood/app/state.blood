@@ -74,6 +74,8 @@ pub struct Item {
     show: bool = false
     input: Option<quire.ast.Expr> = .None
     result: Option<quire.ast.Expr> = .None
+    /// The formula with its values put in, on a line shown "substituted".
+    substituted: Option<quire.ast.Expr> = .None
     units: Vec<str> = []
     constants: Vec<str> = []
     /// Unit fractions are stacked (the setting "units on one line" is off).
@@ -1182,6 +1184,7 @@ pub fn State.refresh(mut s: State) {
                 items[i].error = o.error.clone() ?? ""
                 items[i].input = view.input.clone()
                 items[i].result = view.result.clone()
+                items[i].substituted = o.substituted.clone()
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
                 items[i].cells = o.cells.clone()
@@ -1477,7 +1480,7 @@ fn align_notes(mut items: Vec<Item>) {
     for it in items {
         let w = 0.0
         if it.kind == "math" && it.note != "" && it.input is .Some(e) {
-            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it))
+            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it), it.substituted.clone())
             w = m.0.to_f64()
         }
         widths.push(w)
