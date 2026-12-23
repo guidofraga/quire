@@ -1,0 +1,146 @@
+namespace quire.eval.stats
+
+priv fn st_col(v: Vec<f64>, m: i32, s: i32) -> quire.eval.Value {
+    quire.eval.builtins.column(v, quire.units.Dim.ints([m, 0, s, 0, 0, 0, 0]))
+}
+
+priv fn st_plain(v: Vec<f64>) -> quire.eval.Value { st_col(v, 0, 0) }
+
+priv fn st_force(v: Vec<f64>) -> quire.eval.Value { quire.eval.builtins.column(v, quire.units.Dim.ints([1, 1, -2, 0, 0, 0, 0])) }
+
+priv fn st_num(x: f64) -> quire.eval.Value { quire.eval.Value.num(x) }
+
+priv fn st1(a: quire.eval.Value) -> Vec<quire.eval.Value> {
+    let out: Vec<quire.eval.Value> = []
+    out.push(a.clone())
+    out
+}
+
+priv fn st2(a: quire.eval.Value, b: quire.eval.Value) -> Vec<quire.eval.Value> {
+    let out = st1(a.clone())
+    out.push(b.clone())
+    out
+}
+
+priv fn st3(a: quire.eval.Value, b: quire.eval.Value, c: quire.eval.Value) -> Vec<quire.eval.Value> {
+    let out = st2(a.clone(), b.clone())
+    out.push(c.clone())
+    out
+}
+
+priv fn st4(a: quire.eval.Value, b: quire.eval.Value, c: quire.eval.Value, d: quire.eval.Value) -> Vec<quire.eval.Value> {
+    let out = st3(a.clone(), b.clone(), c.clone())
+    out.push(d.clone())
+    out
+}
+
+/// A value in linear syntax with 6 decimals, as the worksheet shows it.
+priv fn st_text(v: quire.eval.Value) -> str {
+    let out: str = ""
+    try {
+        out = quire.eval.format_value(v, quire.eval.DisplaySpec { decimals: .Some(6) }, quire.eval.DisplaySettings {}, quire.units.Registry {}, [])?
+    } catch { quire.eval.EvalError { message } => { out = message.clone() } }
+    out
+}
+
+priv fn st_run(name: str, args: Vec<quire.eval.Value>) -> str {
+    let out: str = "none"
+    try {
+        if call(name, args)? is .Some(v) { out = st_text(v) }
+    } catch { quire.eval.EvalError { message } => { out = message.clone() } }
+    out
+}
+
+test "statistics of known samples" {
+    let v = st_plain([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0])
+    assert st_run("median", st1(v.clone())) == "4.5"
+    assert st_run("median", st1(st_plain([3.0, 1.0, 2.0]))) == "2"
+    assert st_run("var", st1(v.clone())) == "4"
+    assert st_run("stdev", st1(v.clone())) == "2"
+    assert st_run("Var", st1(v.clone())) == "4.571429"
+    assert st_run("Stdev", st1(v.clone())) == "2.13809"
+    assert st_run("percentile", st2(v.clone(), st_num(0.5))) == "4.5"
+    assert st_run("percentile", st2(st_plain([10.0, 20.0, 30.0, 40.0, 50.0]), st_num(0.9))) == "46"
+    assert st_run("stdev", st1(st_col([1.0, 2.0, 3.0], 1, 0))) == "0.816497 'm"
+    assert st_run("var", st1(st_col([1.0, 2.0, 3.0], 1, 0))) == "0.666667 'm^2"
+    let mixed: Vec<quire.eval.Value> = []
+    mixed.push(quire.eval.Value.quantity(1.0, quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0])))
+    mixed.push(quire.eval.Value.quantity(2.0, quire.units.Dim.ints([0, 0, 1, 0, 0, 0, 0])))
+    assert st_run("median", mixed) == "cannot take median of values that mix a length (m) and a time (s)"
+    assert st_run("Var", st1(st_num(3.0))) == "Var (of a sample) needs at least 2 values"
+    assert st_run("percentile", st2(v.clone(), st_num(90.0))).starts_with("percentile needs p from 0 to 1")
+}
+
+test "regression on exact data" {
+    let x = st_col([1.0, 2.0, 3.0, 4.0], 1, 0)
+    let f = st_force([5000.0, 7000.0, 9000.0, 11000.0])
+    assert st_run("slope", st2(x.clone(), f.clone())) == "2000 'N/'m"
+    assert st_run("intercept", st2(x.clone(), f.clone())) == "3000 'N"
+    assert st_run("line", st2(x.clone(), f.clone())) == "[3000 'N; 2000 'N/'m]"
+    assert st_run("corr", st2(x.clone(), f.clone())) == "1"
+    assert st_run("corr", st2(st_plain([1.0, 2.0, 3.0]), st_plain([3.0, 1.0, 2.0]))) == "-0.5"
+    // y = 1 + x³
+    assert call("polyfit", st3(st_plain([0.0, 1.0, 2.0, 3.0]), st_plain([1.0, 2.0, 9.0, 28.0]), st_num(3.0)))? is .Some(.Matrix(p))
+        && std.f64.abs(quire.eval.ops.as_num(p.data[0], "p")?.v - 1.0) < 1.0e-9f64
+        && std.f64.abs(quire.eval.ops.as_num(p.data[3], "p")?.v - 1.0) < 1.0e-9f64
+        && std.f64.abs(quire.eval.ops.as_num(p.data[1], "p")?.v) + std.f64.abs(quire.eval.ops.as_num(p.data[2], "p")?.v) < 1.0e-12f64
+    // y = 2 m² + x² (x in m): a0 in m², a1 in m, a2 plain
+    assert st_run("polyfit", st3(x.clone(), st_col([3.0, 6.0, 11.0, 18.0], 2, 0), st_num(2.0))) == "[2 'm^2; 0 'm; 1]"
+    assert st_run("slope", st2(st_plain([1.0, 2.0]), st_plain([1.0, 2.0, 3.0]))) == "slope needs vx and vy of the same length, not 2 and 3"
+    assert st_run("slope", st2(st_plain([1.0, 1.0]), st_plain([1.0, 2.0]))) == "a line needs at least two different x values"
+    assert st_run("polyfit", st3(st_plain([1.0, 2.0]), st_plain([1.0, 2.0]), st_num(2.0))) == "polyfit needs at least 3 points"
+    let data: Vec<quire.eval.Value> = []
+    data.push(quire.eval.Value.quantity(1.0, quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0])))
+    data.push(quire.eval.Value.quantity(2.0, quire.units.Dim.ints([0, 0, 1, 0, 0, 0, 0])))
+    let vx = quire.eval.Value.Matrix(quire.eval.Matrix.column(move data))
+    assert st_run("slope", st2(vx, st_plain([1.0, 2.0]))) == "vx mixes a length (m) and a time (s)"
+    assert st_run("slope", st1(x.clone())) == "slope takes 2 arguments: (vx, vy), but got 1"
+}
+
+test "cinterp is the cubic spline at a point" {
+    let vx = st_plain([0.0, 1.0, 2.0, 3.0, 4.0])
+    let vy = st_plain([0.0, 1.0, 8.0, 27.0, 64.0])
+    assert st_run("cinterp", st3(vx.clone(), vy.clone(), st_num(2.0))) == "8"
+    assert st_run("cinterp", st3(vx.clone(), vy.clone(), st_num(2.5))) == "15.625"
+    assert st_run("cinterp", st3(vx.clone(), vy.clone(), st_plain([1.0, 3.0]))) == "[1; 27]"
+    assert st_run("cinterp", st2(vx.clone(), vy.clone())).contains("takes 3 arguments")
+    assert st_run("cinterp", st3(st_plain([0.0, 1.0, 1.0]), st_plain([0.0, 1.0, 2.0]), st_num(0.5))).contains("increasing order")
+}
+
+test "splines pass through their points" {
+    let vx = st_plain([0.0, 1.0, 2.0, 3.0, 4.0])
+    let vy = st_plain([0.0, 1.0, 8.0, 27.0, 64.0])
+    let got = call("cspline", st2(vx.clone(), vy.clone()))?
+    let vs: quire.eval.Value = got ?? st_num(0.0)
+    // not-a-knot ends reproduce a cubic exactly, inside and beyond the data
+    assert st_run("interp", st4(vs.clone(), vx.clone(), vy.clone(), st_num(2.5))) == "15.625"
+    assert st_run("interp", st4(vs.clone(), vx.clone(), vy.clone(), st_num(3.0))) == "27"
+    assert st_run("interp", st4(vs.clone(), vx.clone(), vy.clone(), st_plain([0.5, 5.0]))) == "[0.125; 125]"
+    let nat = call("lspline", st2(vx.clone(), vy.clone()))? ?? st_num(0.0)
+    assert st_run("interp", st4(nat, vx.clone(), vy.clone(), st_num(1.0))) == "1"
+    assert st_run("lspline", st2(st_plain([0.0, 1.0, 2.0]), st_plain([0.0, 1.0, 0.0]))) == "[0; -3; 0]"
+    assert st_run("pspline", st2(st_plain([0.0, 1.0, 2.0, 3.0]), st_plain([0.0, 1.0, 4.0, 9.0]))) == "[2; 2; 2; 2]"
+    let xs = st_col([0.0, 1.0, 2.0], 1, 0)
+    let ys = st_col([0.0, 0.002, 0.008], 1, 0)
+    assert st_run("cspline", st2(xs.clone(), ys.clone())) == "[0.004/'m; 0.004/'m; 0.004/'m]"
+    let c = call("cspline", st2(xs.clone(), ys.clone()))? ?? st_num(0.0)
+    let at: f64 = 1.5
+    assert st_run("interp", st4(c.clone(), xs.clone(), ys.clone(), quire.eval.Value.quantity(at, quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0])))) == "0.0045 'm"
+    assert st_run("interp", st4(c.clone(), xs.clone(), ys.clone(), quire.eval.Value.quantity(3.0, quire.units.Dim.ints([0, 0, 1, 0, 0, 0, 0])))) == "cannot interpolate between a length (m) and a time (s)"
+    assert st_run("cspline", st2(st_plain([0.0, 2.0, 1.0]), st_plain([0.0, 1.0, 2.0]))) == "cspline needs the x values in increasing order, without repeats"
+    assert st_run("interp", st4(st_plain([1.0, 2.0]), xs.clone(), ys.clone(), st_num(1.0))).starts_with("interp's first argument must come from cspline")
+}
+
+test "rounding to a multiple" {
+    let m = quire.units.Dim.ints([1, 0, 0, 0, 0, 0, 0])
+    let x = quire.eval.Value.quantity(1.23, m)
+    let step = quire.eval.Value.quantity(0.05, m)
+    assert st_run("Ceil", st2(x.clone(), step.clone())) == "1.25 'm"
+    assert st_run("Floor", st2(x.clone(), step.clone())) == "1.2 'm"
+    assert st_run("Round", st2(x.clone(), step.clone())) == "1.25 'm"
+    assert st_run("Trunc", st2(st_num(-1.23), st_num(0.5))) == "-1"
+    assert st_run("Floor", st2(st_num(0.3), st_num(0.1))) == "0.3"
+    let kn = quire.eval.Value.quantity(12100.0, quire.units.Dim.ints([1, 1, -2, 0, 0, 0, 0]))
+    assert st_run("Ceil", st2(kn, quire.eval.Value.quantity(1.0, m))) == "cannot take Ceil of a force (N) and a length (m)"
+    assert st_run("Ceil", st2(st_num(1.0), st_num(0.0))) == "Ceil needs a multiple other than zero"
+}
