@@ -12,7 +12,8 @@ const CACHE_PICTURES: u64 = 64
 
 pub fn decode_picture(d: [u8]) -> Option<Bitmap> {
     if decode_png(d) is .Some(map) { return .Some(map) }
-    decode_jpeg(d)
+    if decode_jpeg(d) is .Some(map) { return .Some(map) }
+    decode_gif(d)
 }
 
 priv fn asset_bytes(s: State, src: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
