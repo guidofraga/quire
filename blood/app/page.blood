@@ -48,7 +48,9 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             let top = if s.editing is .Some(ed) && ed.kind is .Cell { ed.id.clone() } else { "" }
             for item in s.items {
                 let seen = item.page_y + item.h >= from && item.page_y <= to
-                if !item.parts.is_empty() {
+                if item.kind == "area" {
+                    area_band(s, mut v, item)
+                } else if !item.parts.is_empty() {
                     for k in 0..item.parts.len() { table_part(s, mut v, item, p, k) }
                 } else if item.id != top && (seen || s.is_selected(item.id) || (s.editing is .Some(ed) && ed.id == item.id)) { region_view(s, mut v, item, p) }
             }

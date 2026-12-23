@@ -57,6 +57,9 @@ pub struct Item {
     rows: Vec<Vec<str>> = []
     /// The formula column its note lines up after; 0 when it stands alone.
     note_col: f64 = 0.0
+    /// An area's unfolded height, and whether it is folded.
+    area_h: f64 = 0.0
+    folded: bool = false
     /// A choice list's rows, their column headings and the column it reads.
     options: Vec<quire.eval.ChoiceOption> = []
     header: Vec<str> = []
@@ -965,7 +968,14 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
 fn collect(list: Vec<quire.doc.Region>, dx: f64, dy: f64, column: f64, mut out: Vec<Item>) {
     for r in list {
         if r.kind == "area" {
-            collect(r.regions, dx + r.x, dy + r.y, column, mut out)
+            let band = Item { id: r.id.clone(), kind: r.kind.clone(), x: dx + r.x, y: dy + r.y }
+            band.source = member_str(r.json, "title")
+            band.h = AREA_BAR
+            band.area_h = member_num(r.json, "height") ?? 90.0
+            if r.json.get_view("collapsed") is .Some(c) { band.folded = c.as_bool() ?? false }
+            let folded = band.folded
+            out.push(move band)
+            if !folded { collect(r.regions, dx + r.x, dy + r.y, column, mut out) }
         } else {
             out.push(item_of(r, dx + r.x, dy + r.y, column))
         }
@@ -1158,6 +1168,7 @@ pub fn State.refresh(mut s: State) {
         s.geom = PageGeom { w: CANVAS_MARGIN + 1280.0, h: 100000.0, top: CANVAS_MARGIN + 22.5, left: CANVAS_MARGIN + 47.0, right: 1280.0 - 47.0 - width, bottom: 0.0 }
     }
     collect(s.doc.regions, 0.0, 0.0, s.geom.w - s.geom.left - s.geom.right, mut items)
+    fold_up(mut items)
     for i in 0..items.len() {
         if items[i].kind == "table" && typography < 2.0 { set_table_rows(mut items[i], 24.0) }
         items[i].size = s.math_size

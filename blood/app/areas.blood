@@ -1,0 +1,66 @@
+namespace quire.app
+
+// Areas: a titled band that folds, hiding its regions and moving up what follows (they still
+// calculate). `AreaBody` in Region.tsx and the collapsed layout in store.ts.
+
+/// The height of a folded area, and of an area's header in pagination.
+pub const AREA_BAR: f64 = 18.0
+
+/// Lines of the page a region takes after the areas folded above it have closed up.
+fn fold_up(mut items: Vec<Item>) {
+    let folded: Vec<(str, f64, f64)> = []
+    for it in items {
+        if it.kind == "area" && it.folded { folded.push((it.id.clone(), it.y, it.area_h)) }
+    }
+    for i in 0..items.len() {
+        let shift = 0.0
+        for a in folded {
+            if a.0 != items[i].id && items[i].y >= a.1 + a.2 { shift += a.2 - AREA_BAR }
+        }
+        items[i].y -= shift
+    }
+}
+
+/// Folds or unfolds area `id`; one undo step.
+pub fn State.toggle_area(mut s: State, id: str) {
+    let .Some(r) = find_region(s.doc, id) else { return }
+    if r.kind != "area" { return }
+    s.commit()
+    s.checkpoint()
+    let folded = if r.json.get_view("collapsed") is .Some(c) { c.as_bool() ?? false } else { false }
+    r.json = if folded { without_member(r.json, "collapsed") } else { with_member(r.json, "collapsed", std.json.Value.Bool(true)) }
+    let _ = replace_in(mut s.doc.regions, r)
+    s.selected = ""
+    s.refresh()
+}
+
+/// The band of an area, under its regions: the header folds and unfolds it.
+fn area_band(s: State, mut v: ui.View<Msg>, item: Item) {
+    let g = s.geom
+    let width = px(s, g.w - g.left - g.right)
+    let tall = if item.folded { AREA_BAR } else { item.area_h }
+    let ground = v.style(ui.Style { bg: .Some(if item.folded { rgb(0xeef2f8) } else { rgba(0xf0f4fa, 0.45) }) })
+    let line = v.style(ui.Style { bg: .Some(rgb(0xb8c4d6)) })
+    let grey = rgb(0x475569)
+    v.col("area-${item.id}", ui.Box { pad: inset(px(s, g.left + item.x), px(s, item.page_y)) }) { mut v =>
+        v.col("band", ui.Box { w: .Fixed(width), h: .Fixed(px(s, tall + 2.0)), style: ground }) { mut v =>
+            v.rect("top", ui.Box { w: .Fixed(width), h: .Fixed(1.0), style: line })
+            v.row("header", ui.Box { w: .Fixed(width), h: .Fixed(px(s, 17.0)), gap: px(s, 8.0), align: .Center, pad: ui.Insets.xy(px(s, 6.0), 0.0) }) { mut v =>
+                v.on_click(.ToggleArea(item.id.clone()))
+                let size = ui.Size { w: px(s, 8.0), h: px(s, 8.0) }
+                let folded = item.folded
+                v.canvas_static("fold", size) { c =>
+                    let pen = ui.canvas.StrokeStyle { ink: grey, width: 1.5 }
+                    let a = if folded { ui.canvas.Pt.new(2.0, 0.5) } else { ui.canvas.Pt.new(0.5, 2.0) }
+                    let b = if folded { ui.canvas.Pt.new(6.0, 4.0) } else { ui.canvas.Pt.new(4.0, 6.0) }
+                    let d = if folded { ui.canvas.Pt.new(2.0, 7.5) } else { ui.canvas.Pt.new(7.5, 2.0) }
+                    c.line(a, b, pen)
+                    c.line(b, d, pen)
+                }
+                text_in(mut v, "title", item.source, px(s, 11.0), SANS_FACE, grey)
+            }
+            v.rect("room", ui.Box { w: .Fixed(width), h: .Fill })
+            v.rect("bottom", ui.Box { w: .Fixed(width), h: .Fixed(1.0), style: line })
+        }
+    }
+}
