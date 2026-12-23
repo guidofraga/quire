@@ -173,6 +173,8 @@ pub struct State {
     /// A note's own save (note_save.blood): one is waiting, how often it failed, the edit it was
     /// given up on, the path left unsaved after a changed-file question, and the edits so far.
     note_due: bool = false
+    note_gen: u64 = 0
+    note_rev: u64 = 0
     note_retries: u32 = 0
     note_failed: Option<u64> = .None
     note_held: str = ""
