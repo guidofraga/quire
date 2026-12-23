@@ -11,7 +11,12 @@ pub const MAX_STEPS: u64 = 20_000_000
 pub const MAX_CALLS: u64 = 256
 pub const MAX_NESTING: u64 = 1000
 
-pub struct Frame { names: Vec<str> = [], vals: Vec<Binding> = [] }
+pub struct Frame { names: Vec<str> = [], vals: Vec<Binding> = [], links: Vec<Link> = [] }
+
+/// A parameter given a matrix the worksheet holds reads it there, without a copy: `vals[slot]`
+/// is a placeholder and the value is `env.log[place]`, which no evaluation changes.
+@derive(Copy)
+pub struct Link { slot: u64, place: u64 }
 
 /// The changing state of one evaluation: local names, the step budget and the notes for display.
 pub struct Interp {
@@ -64,6 +69,7 @@ pub fn set_local(mut it: Interp, name: str, move b: Binding) {
     if it.frames.len() == 0 { it.frames.push(Frame {}) }
     let t = it.frames.len() - 1
     if local_at(it, name) is .Some(i) {
+        unlink(mut it, i)
         it.frames[t].vals[i] = move b
     } else {
         it.frames[t].names.push(name.clone())
@@ -72,9 +78,12 @@ pub fn set_local(mut it: Interp, name: str, move b: Binding) {
 }
 
 /// What the innermost frame itself holds for `name`, to put back with `restore_local`.
-pub fn save_local(it: Interp, name: str) -> Option<Binding> {
+pub fn save_local(env: Env, it: Interp, name: str) -> Option<Binding> {
     let .Some(i) = local_at(it, name) else { return .None }
-    .Some(it.frames[it.frames.len() - 1].vals[i].clone())
+    match local_binding(env, it, i) {
+        .Some(b) => .Some(b.to_owned()),
+        .None => .None,
+    }
 }
 
 pub fn restore_local(mut it: Interp, name: str, move prev: Option<Binding>) {
@@ -88,8 +97,40 @@ pub fn restore_local(mut it: Interp, name: str, move prev: Option<Binding>) {
     }
 }
 
-priv fn remove_local(mut it: Interp, i: u64) {
+priv fn link_of(it: Interp, slot: u64) -> Option<u64> {
     let t = it.frames.len() - 1
+    for k in 0..it.frames[t].links.len() {
+        if it.frames[t].links[k].slot == slot { return .Some(it.frames[t].links[k].place) }
+    }
+    .None
+}
+
+/// Forgets the link of a slot that is about to be written.
+priv fn unlink(mut it: Interp, slot: u64) {
+    let t = it.frames.len() - 1
+    let k: u64 = 0
+    while k < it.frames[t].links.len() {
+        if it.frames[t].links[k].slot == slot {
+            let _ = it.frames[t].links.swap_remove(k) ?? Link { slot: 0, place: 0 }
+        } else {
+            k += 1
+        }
+    }
+}
+
+/// What a slot of the innermost frame holds, wherever it is kept.
+priv fn local_binding(env: Env, it: Interp, i: u64) -> Option<view Binding> from { env, it } {
+    if link_of(it, i) is .Some(place) { return env.log.get_view(place) }
+    let t = it.frames.len() - 1
+    it.frames[t].vals.get_view(i)
+}
+
+priv fn remove_local(mut it: Interp, i: u64) {
+    unlink(mut it, i)
+    let t = it.frames.len() - 1
+    for k in 0..it.frames[t].links.len() {
+        if it.frames[t].links[k].slot > i { it.frames[t].links[k].slot -= 1 }
+    }
     let last = it.frames[t].names.len() - 1
     for k in i..last {
         it.frames[t].names[k] = it.frames[t].names[k + 1].clone()
@@ -103,9 +144,12 @@ priv fn remove_local(mut it: Interp, i: u64) {
 /// The number a name holds here, if it holds one.
 priv fn number_of(env: Env, it: Interp, name: str) -> Option<Quantity> {
     if local_at(it, name) is .Some(i) {
-        return match it.frames[it.frames.len() - 1].vals[i] {
-            .Val(v) => scalar_of(v),
-            _ => .None,
+        return match local_binding(env, it, i) {
+            .Some(b) => match b {
+                .Val(v) => scalar_of(v),
+                _ => .None,
+            },
+            .None => .None,
         }
     }
     match env.get_at(name, it.at) {
@@ -132,7 +176,10 @@ priv fn scalar_of(v: Value) -> Option<Quantity> {
 
 pub fn holds_matrix(env: Env, it: Interp, name: str) -> bool {
     if local_at(it, name) is .Some(i) {
-        return is_matrix_binding(it.frames[it.frames.len() - 1].vals[i])
+        return match local_binding(env, it, i) {
+            .Some(b) => is_matrix_binding(b),
+            .None => false,
+        }
     }
     match env.get_at(name, it.at) {
         .Some(b) => is_matrix_binding(b),
@@ -205,7 +252,8 @@ priv fn number(t: str) -> Value fails { EvalError } {
 /// `m` is defined at this point.
 priv fn lookup(env: Env, mut it: Interp, name: str) -> Value fails { EvalError } {
     if local_at(it, name) is .Some(i) {
-        let v = read_binding(it.frames[it.frames.len() - 1].vals[i], name)?
+        let .Some(b) = local_binding(env, it, i) else { fail ierr("$name is not defined") }
+        let v = read_binding(b, name)?
         note_shadow(mut it, name)
         return v
     }
@@ -426,7 +474,10 @@ priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.as
         note_shadow(mut it, name)
         let ix = eval_all(env, mut it, at)?
         if local_at(it, name) is .Some(i) {
-            return index_binding(it.frames[it.frames.len() - 1].vals[i], ix, name)?
+            return match local_binding(env, it, i) {
+                .Some(b) => index_binding(b, ix, name)?,
+                .None => fail ierr("$name has changed"),
+            }
         }
         return match env.get_at(name, it.at) {
             .Some(b) => index_binding(b, ix, name)?,
@@ -639,6 +690,11 @@ priv fn assign_local(env: Env, mut it: Interp, lhs: quire.ast.Expr, move v: Valu
                 let t = it.frames.len() - 1
                 if holds_matrix(env, it, name) {
                     let target = target_of(idx)?
+                    if link_of(it, i) is .Some(place) {
+                        let own = env.log[place].clone()
+                        unlink(mut it, i)
+                        it.frames[t].vals[i] = move own
+                    }
                     // moved out and back, never copied: a loop filling a vector stays linear
                     let held = std.mem.replace(mut it.frames[t].vals[i], Binding.Removed)
                     let .Val(value) = move held else { fail ierr("$name has changed") }
@@ -650,7 +706,7 @@ priv fn assign_local(env: Env, mut it: Interp, lhs: quire.ast.Expr, move v: Valu
             }
             let current: Option<Value> = .None
             if local_at(it, name) is .Some(i) {
-                if it.frames[it.frames.len() - 1].vals[i] is .Val(old) { current = .Some(old.clone()) }
+                if local_binding(env, it, i) is .Some(b) && b is .Val(old) { current = .Some(old.clone()) }
             } else if env.get_at(name, it.at) is .Some(b) {
                 match b {
                     .Val(old) => { current = .Some(old.clone()) },
@@ -737,11 +793,19 @@ priv fn call(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Expr>) -> 
     if env.get_at(key, at) is .Some(b) {
         match b {
             .Func(f) => {
-                let vals = eval_all(env, mut it, args)?
+                let links = linked_args(env, mut it, args)
+                let vals: Vec<Value> = Vec.with_capacity(args.len())
+                for i in 0..args.len() {
+                    if links.any({ l => l.slot == i }) {
+                        vals.push(Value.num(0.0))
+                    } else {
+                        vals.push(eval(env, mut it, args[i])?)
+                    }
+                }
                 // SMath mode: the body sees the worksheet as it is now, not as it was when the
                 // function was defined
                 let base = if env.marked_units { it.at } else { f.at }
-                return apply_in(env, mut it, f, move vals, base)?
+                return apply_in(env, mut it, f, move vals, move links, base)?
             },
             .Failed(_) => fail ierr("$name(…) has no value (its definition has an error)"),
             _ => {},
@@ -798,7 +862,33 @@ priv fn is_system(env: Env, it: Interp, args: Vec<quire.ast.Expr>) -> bool {
     }
 }
 
+/// `rows`, `cols` and `length` of a named matrix, without copying it.
+priv fn size_of(b: Binding, what: str) -> Option<u64> {
+    match b {
+        .Val(v) => match v {
+            .Matrix(m) => .Some(if what == "rows" { m.rows } else if what == "cols" { m.cols } else { m.rows * m.cols }),
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+priv fn named_size(env: Env, mut it: Interp, what: str, e: quire.ast.Expr) -> Option<u64> {
+    let .Ident(name) = e else { return .None }
+    let size: Option<u64> = .None
+    if local_at(it, name) is .Some(i) {
+        if local_binding(env, it, i) is .Some(b) { size = size_of(b, what) }
+    } else if env.get_at(name, it.at) is .Some(b) {
+        size = size_of(b, what)
+    }
+    if size.is_some() { note_shadow(mut it, name) }
+    size
+}
+
 priv fn call_builtin(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
+    if args.len() == 1 && (name == "length" || name == "rows" || name == "cols") {
+        if named_size(env, mut it, name, args[0]) is .Some(n) { return Value.num(n.to_f64()) }
+    }
     let vals = eval_all(env, mut it, args)?
     // elementary functions of a formula stay formulas
     let formula = quire.eval.symbolic.elementary_call(name, vals)?
@@ -836,10 +926,37 @@ priv fn took(move r: Option<Value>) -> Value fails { EvalError } {
 
 /// Calls a user function: its body sees the names bound where it was defined.
 pub fn apply(env: Env, mut it: Interp, f: Func, move args: Vec<Value>) -> Value fails { EvalError } {
-    apply_in(env, mut it, f, move args, f.at)?
+    apply_in(env, mut it, f, move args, [], f.at)?
 }
 
-priv fn apply_in(env: Env, mut it: Interp, f: Func, move args: Vec<Value>, base: u64) -> Value fails { EvalError } {
+/// The arguments that are names of matrices the worksheet holds, to be read where they are.
+/// Only when no argument can assign, so that the order of evaluation does not show.
+priv fn linked_args(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Vec<Link> {
+    let links: Vec<Link> = []
+    for a in args {
+        match a {
+            .Ident(_) | .Num(_) => {},
+            _ => return [],
+        }
+    }
+    for i in 0..args.len() {
+        if args[i] is .Ident(name) && holds_matrix(env, it, name) {
+            let place: Option<u64> = .None
+            if local_at(it, name) is .Some(k) {
+                place = link_of(it, k)
+            } else {
+                place = env.place_at(name, it.at)
+            }
+            if place is .Some(p) {
+                note_shadow(mut it, name)
+                links.push(Link { slot: i, place: p })
+            }
+        }
+    }
+    links
+}
+
+priv fn apply_in(env: Env, mut it: Interp, f: Func, move args: Vec<Value>, move links: Vec<Link>, base: u64) -> Value fails { EvalError } {
     if it.depth >= it.max_depth { fail ierr("${f.name} calls itself too deeply") }
     // the outermost frame holds the caller's writes: it must exist below the call's own
     if it.frames.len() == 0 { it.frames.push(Frame {}) }
@@ -849,6 +966,8 @@ priv fn apply_in(env: Env, mut it: Interp, f: Func, move args: Vec<Value>, base:
         frame.names.push(f.params[i].clone())
     }
     for v in move args { frame.vals.push(Binding.Val(move v)) }
+    for l in links { frame.vals[l.slot] = Binding.Removed }
+    frame.links = move links
     let old_at = it.at
     let old_self = it.self_key.clone()
     let old_self_at = it.self_at
@@ -885,7 +1004,7 @@ priv fn ident_of(e: quire.ast.Expr, what: str) -> str fails { EvalError } {
 priv fn is_defined(env: Env, it: Interp, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
     let name = ident_of(args[0], "the argument of IsDefined")?
     if local_at(it, name) is .Some(i) {
-        return Value.bool(it.frames[it.frames.len() - 1].vals[i] is .Val(_))
+        return Value.bool(local_binding(env, it, i) is .Some(b) && b is .Val(_))
     }
     if env.get_at(name, it.at) is .Some(b) { return Value.bool(b is .Val(_)) }
     // in SMath mode a name with no value is a symbol, also when it names a constant
@@ -947,7 +1066,7 @@ priv fn fold(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>, op: quire.ast.
     let var = ident_of(args[1], "the summation variable")?
     let a = int_of(env, mut it, args[2], "the lower limit")?
     let b = int_of(env, mut it, args[3], "the upper limit")?
-    let prev = save_local(it, var)
+    let prev = save_local(env, it, var)
     let r = try fold_run(env, mut it, args[0], var, a, b, op)
     restore_local(mut it, var, move prev)
     match move r {
@@ -1015,7 +1134,7 @@ priv fn integrate(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value 
         b = Quantity { v: b.v, dim: a.dim }
     }
     quire.eval.ops.same_dim(a.dim, b.dim, "integrate between")?
-    let prev = save_local(it, var)
+    let prev = save_local(env, it, var)
     let sm = Sampler { var: var.clone(), xdim: a.dim }
     let r = try integrate_run(env, mut it, mut sm, args[0], a.v, b.v)
     restore_local(mut it, var, move prev)
@@ -1234,7 +1353,7 @@ priv fn solve_in(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value f
     let dim = if a.v == 0.0 { b.dim } else { a.dim }
     quire.eval.ops.same_dim(dim, if b.v == 0.0 { dim } else { b.dim }, "search between")?
     let f = residual(args[0])
-    let prev = save_local(it, var)
+    let prev = save_local(env, it, var)
     let sm = Sampler { var: var.clone(), xdim: dim }
     let r = try solve_in_run(env, mut it, mut sm, f, a.v, b.v)
     restore_local(mut it, var, move prev)
@@ -1323,7 +1442,7 @@ priv fn solve_from(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Value
         fail ierr("give $var a starting value first (or search a range: solve(…, $var, a, b))")
     }
     let f = residual(args[0])
-    let prev = save_local(it, var)
+    let prev = save_local(env, it, var)
     let sm = Sampler { var: var.clone(), xdim: x0.dim }
     let r = try secant(env, mut it, mut sm, f, x0)
     restore_local(mut it, var, move prev)
@@ -1408,7 +1527,7 @@ priv fn symbolic_derivative(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>,
         },
         _ => fail ierr("the differentiation variable must be a name, like x"),
     }
-    let prev = save_local(it, var)
+    let prev = save_local(env, it, var)
     if bound { set_local(mut it, var, Binding.Val(.Sym(quire.ast.Expr.Ident(var.clone())))) }
     let r = try eval(env, mut it, args[0])
     if bound { restore_local(mut it, var, move prev) }
@@ -1423,7 +1542,7 @@ priv fn symbolic_derivative(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>,
 
 /// First or second numeric derivative of `f` at `x0`, by central differences.
 priv fn numeric_derivative(env: Env, mut it: Interp, f: quire.ast.Expr, var: str, order: i64, x0: Quantity) -> Value fails { EvalError } {
-    let prev = save_local(it, var)
+    let prev = save_local(env, it, var)
     let sm = Sampler { var: var.clone(), xdim: x0.dim }
     let r = try differences(env, mut it, mut sm, f, order, x0.v)
     restore_local(mut it, var, move prev)

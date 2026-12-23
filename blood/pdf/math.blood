@@ -79,7 +79,16 @@ priv fn escape(s: str) -> str {
 priv fn name_tex(s: str, upright: bool) -> str {
     let n: u64 = 0
     for _ in s.chars() { n += 1 }
-    if upright || n > 1 { "\\mathrm{${escape(s)}}" } else { escape(s) }
+    if upright || n > 1 { return "\\mathrm{${escape(s)}}" }
+    // the engine slants Latin letters only: a lone Greek variable is mapped to its italic form
+    for ch in s.chars() {
+        if ch >= 0x3B1 && ch <= 0x3C9 {
+            let out: str = ""
+            std.text.push_scalar(mut out, 0x1D6FC + (ch - 0x3B1))
+            return out
+        }
+    }
+    escape(s)
 }
 
 priv fn unit_tex(name: str) -> str {
@@ -187,8 +196,8 @@ pub fn to_tex(e: quire.ast.Expr, units: Vec<str>) -> str {
         },
         .Factorial(x) => "${to_tex(x, units)}!",
         .Binary { op, a, b } => match op {
-            .Juxt => "${to_tex(a, units)}\\,${to_tex(b, units)}",
-            .Mul => if is_unit(b, units) && !compound_left(a, units) { "${to_tex(a, units)}\\,${to_tex(b, units)}" } else { if is_unit(b, units) { "${to_tex(a, units)}{\\cdot}${to_tex(b, units)}" } else { "${to_tex(a, units)}\\cdot ${to_tex(b, units)}" } },
+            .Juxt => "${to_tex(a, units)}\\:${to_tex(b, units)}",
+            .Mul => if is_unit(b, units) && !compound_left(a, units) { "${to_tex(a, units)}\\:${to_tex(b, units)}" } else { if is_unit(b, units) { "${to_tex(a, units)}{\\cdot}${to_tex(b, units)}" } else { "${to_tex(a, units)}\\cdot ${to_tex(b, units)}" } },
             .Div => if units_only(b, units) && is_quantity(a, units) { "${to_tex(a, units)}{/}${to_tex(b, units)}" } else { "\\frac{${to_tex(unparen(a), units)}}{${to_tex(unparen(b), units)}}" },
             .Pow => "{${to_tex(a, units)}}^{${to_tex(unparen(b), units)}}",
             .Add => "${to_tex(a, units)}+${to_tex(b, units)}",

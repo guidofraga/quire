@@ -97,7 +97,7 @@ pub fn normalize(v: std.json.Value) -> std.json.Value {
 /// Parse and normalize; the failure is the reason in words.
 pub fn parse(bytes: [u8]) -> std.json.Value fails { quire.doc.DocError } {
     let v = try { std.json.Value.parse_bytes(bytes)? } catch {
-        b => fail quire.doc.DocError { message: b.format_in(bytes) },
+        b => fail quire.doc.DocError { message: serde_message(bytes) ?? b.format_in(bytes) },
     }
     normalize(v)
 }

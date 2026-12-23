@@ -3,27 +3,7 @@ namespace quire.cli
 
 const VERSION: str = "0.14.0-blood"
 
-const USAGE: str = """
-    quire — headless Quire worksheet engine
-
-    usage:
-      quire eval <doc.quire>          evaluate a worksheet and print a calculation listing
-      quire eval <doc.quire> [--cases <cases.csv>] [--set <name>=<value>]... [--show <names>]...
-             [--out <results.csv>]
-                                  run the worksheet once per row of cases.csv (a header row of
-                                  variable names, then their values: 6 m, 12 kN/m) and write a CSV
-                                  of the inputs, the variables shown (--show "M, sigma in MPa"),
-                                  and each design check; exit 1 when a check fails
-      quire check <doc.quire>         compare results with the bundle's reference.json, or else its
-                                      results.json (exit 1 on mismatch)
-      quire fmt --check <path>...     verify every expression round-trips through the parser
-      quire calc <expr> [--in <unit>] [--decimals <n>]
-                                      evaluate one expression, e.g. quire calc "2 'm + 30 'cm" --in mm
-      quire import <file.sm> [out.quire]
-                                      convert an SMath Studio worksheet into a .quire bundle
-      quire export <doc.quire> <out.docx>
-                                      write the report as an editable Word document
-    """
+const USAGE: str = "quire — headless Quire worksheet engine\n\nusage:\n  quire eval <doc.quire>          evaluate a worksheet and print a calculation listing\n  quire eval <doc.quire> [--cases <cases.csv>] [--set <name>=<value>]... [--show <names>]...\n             [--out <results.csv>]\n                                  run the worksheet once per row of cases.csv (a header row of\n                                  variable names, then their values: 6 m, 12 kN/m) and write a CSV\n                                  of the inputs, the variables shown (--show \"M, sigma in MPa\"),\n                                  and each design check; exit 1 when a check fails\n  quire check <doc.quire>         compare results with the bundle's reference.json, or else its\n                                  results.json (exit 1 on mismatch)\n  quire fmt --check <path>...     verify every expression round-trips through the parser\n  quire calc <expr> [--in <unit>] [--decimals <n>]\n                                  evaluate one expression, e.g. quire calc \"2 'm + 30 'cm\" --in mm\n  quire import <file.sm> [out.quire]\n                                  convert an SMath Studio worksheet into a .quire bundle\n  quire export <doc.quire> <out.docx>\n                                  write the report as an editable Word document (plots are\n                                  drawn by the app: here they are framed placeholders)\n"
 
 pub struct CliError { message: str }
 
@@ -287,6 +267,7 @@ priv fn cmd_calc(args: Vec<str>) -> bool needs { std.sys.Stdio } fails { CliErro
                 std.Malformed { .. } => fail cli_error("invalid digit found in string"),
                 std.Overflow { .. } => fail cli_error("number too large to fit in target type"),
             }
+            if n > 4_294_967_295 { fail cli_error("number too large to fit in target type") }
             display.decimals = .Some(n.to_u32())
             continue(i + 2)
         } else if expr.is_none() {
@@ -330,6 +311,13 @@ priv fn reference_text(results: Vec<quire.doc.Entry>) -> str {
     quire.doc.canonical.to_string(v)
 }
 
+/// The bundle's folder; the original names no path when it cannot be made.
+priv fn make_bundle(dest: str) needs { std.sys.Fs } fails { quire.doc.DocError } {
+    try { std.sys.Fs.make_dir_all(dest)? } catch {
+        e => fail quire.doc.DocError { message: quire.doc.single.reason(e) },
+    }
+}
+
 priv fn cmd_import(source: str, target: Option<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
     let name = base_name(source)
     let stem = name.clone()
@@ -357,7 +345,7 @@ priv fn cmd_import(source: str, target: Option<str>) -> bool needs { std.sys.Fs,
         let carried = quire.service.spreadsheets.attach(document.to_value(), if folder.is_empty() { "/" } else { folder })
         if carried.document.get_view("data") is .Some(data) { document.json = quire.doc.jsonx.with(document.json, "data", data.to_owned()) }
         for w in carried.warnings { attached.push(w.clone()) }
-        quire.doc.single.make_dir(dest)?
+        make_bundle(dest)?
         quire.doc.single.write_file("$dest/document.json", std.bytes.of_str(document.to_json()))?
         if !imported.results.is_empty() {
             quire.doc.single.write_file("$dest/reference.json", std.bytes.of_str(reference_text(imported.results)))?
@@ -383,44 +371,132 @@ priv fn cmd_import(source: str, target: Option<str>) -> bool needs { std.sys.Fs,
     true
 }
 
-priv fn cmd_export(input: str, output: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { CliError } {
-    let n = output.len()
-    if !(n > 5 && (output.ends_with(".docx") || output.ends_with(".DOCX"))) {
-        fail cli_error("quire export writes Word documents: name the output file .docx")
+/// What `quire export` writes: a document and the images it uses, named after its file.
+priv struct Source { document: quire.doc.Document, assets: Vec<quire.docx.Asset>, file: str }
+
+priv fn without_suffix(name: str, suffix: str) -> str {
+    if name.len() > suffix.len() && name.ends_with(suffix) { name[..name.len() - suffix.len()].clone() } else { name.clone() }
+}
+
+priv fn stem(name: str) -> str {
+    let at = name.len()
+    while at > 1 {
+        at -= 1
+        if name.byte(at) == '.' { return name[..at].clone() }
     }
-    // the original opens a bundle: a bare .json that is not a bundle's document.json is not one
-    if input.ends_with(".json") && input != "document.json" && !input.ends_with("/document.json") && quire.doc.single.exists(input) && !quire.doc.single.is_dir(input) {
-        fail cli_error("$input: Not a directory (os error 20)")
+    name.clone()
+}
+
+priv fn has_extension(path: str, ext: str) -> bool {
+    let name = base_name(path)
+    if name.len() <= ext.len() { return false }
+    let tail: str = name[name.len() - ext.len()..].clone()
+    let lower = std.bytes.Bytes.new()
+    for i in 0..tail.len() {
+        let c = tail.byte(i)
+        lower.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
     }
-    let bundle = try { quire.doc.load(input)? } catch {
+    std.slice.eq(lower.view_of(), std.bytes.of_str(ext))
+}
+
+/// An SMath worksheet, converted in memory.
+priv fn smath_source(input: str) -> Source needs { std.sys.Fs } fails { CliError } {
+    let name = base_name(input)
+    let data = try { quire.doc.single.read_file(input)? } catch {
+        e => fail cli_error("$input: ${missing(e.message)}"),
+    }
+    let text = try { std.text.from_utf8_slice(data)? } catch {
+        std.Malformed { .. } => fail cli_error("$input: not a readable SMath worksheet: invalid utf-8"),
+    }
+    let body: view str = if text.starts_with("\u{feff}") { text[3..] } else { text[0..] }
+    let imported = try { quire.smath.convert(body, name)? } catch {
         e => fail cli_error("$input: ${e.message}"),
     }
-    quire.service.upgrade_document(mut bundle.document)
-    let report = quire.service.report(bundle.document)
-    // the images the document uses come from its bundle
     let assets: Vec<quire.docx.Asset> = []
+    for a in imported.assets { assets.push(quire.docx.Asset { name: a.path.clone(), bytes: a.bytes.clone() }) }
     try {
+        let document = quire.doc.Document.from_json(imported.document_json)?
+        let folder: str = if name.len() < input.len() { input[..input.len() - name.len() - 1].clone() } else { "." }
+        let carried = quire.service.spreadsheets.attach(document.to_value(), if folder.is_empty() { "/" } else { folder })
+        if carried.document.get_view("data") is .Some(data) { document.json = quire.doc.jsonx.with(document.json, "data", data.to_owned()) }
+        Source { document: move document, assets: move assets, file: stem(name) }
+    } catch {
+        e => fail cli_error("$input: ${e.message}"),
+    }
+}
+
+/// `": reason"` of a "cannot read P: reason" message.
+priv fn missing(message: str) -> str {
+    let at: u64 = 0
+    while at + 1 < message.len() {
+        if message.byte(at) == ':' && message.byte(at + 1) == ' ' { return message[at + 2..].clone() }
+        at += 1
+    }
+    ""
+}
+
+/// A bundle, or a `.quire` folder zipped on its way here (Mail zips one it attaches).
+priv fn bundle_source(input: str) -> Source needs { std.sys.Fs } fails { CliError } {
+    let zipped = has_extension(input, ".zip")
+    let assets: Vec<quire.docx.Asset> = []
+    let file = base_name(if input.ends_with("/document.json") { folder_of(input) } else { input.clone() })
+    try {
+        if zipped {
+            let files = quire.doc.single.unzip(quire.doc.single.read_file(input)?)?
+            // at the top of the archive, or one folder down
+            let prefix: Option<str> = .None
+            for f in files {
+                if f.name.starts_with("__MACOSX/") || !f.name.ends_with("document.json") { continue }
+                let p: str = f.name[..f.name.len() - 13].clone()
+                if !p.is_empty() && !(p.ends_with("/") && p.split("/").len() == 2) { continue }
+                let better = if prefix is .Some(old) { p.len() < old.len() } else { true }
+                if better { prefix = .Some(p) }
+            }
+            let top: str = prefix ?? ""
+            let document: Option<quire.doc.Document> = .None
+            let under = "${top}assets/"
+            for f in files {
+                if f.name == "${top}document.json" {
+                    document = .Some(quire.doc.Document.from_json(std.text.from_utf8_lossy(f.bytes))?)
+                } else if f.name.starts_with(under) {
+                    assets.push(quire.docx.Asset { name: f.name[top.len()..].clone(), bytes: f.bytes.clone() })
+                }
+            }
+            let .Some(d) = move document else { fail cli_error("$input: not a Quire document: there is no document.json in it") }
+            quire.service.upgrade_document(mut d)
+            return Source { document: move d, assets: move assets, file: stem(file) }
+        }
+        let bundle = quire.doc.load(input)?
+        // the original opens a folder: another bare .json is not one
+        if input.ends_with(".json") && input != "document.json" && !input.ends_with("/document.json") && !quire.doc.single.is_dir(input) {
+            fail cli_error("$input: Not a directory (os error 20)")
+        }
         for f in quire.doc.single.files_of(bundle.path)? {
             if f.name.starts_with("assets/") { assets.push(quire.docx.Asset { name: f.name.clone(), bytes: f.bytes.clone() }) }
         }
+        quire.service.upgrade_document(mut bundle.document)
+        Source { document: bundle.document.clone(), assets: move assets, file: stem(base_name(bundle.path)) }
     } catch {
-        e => fail cli_error(e.message),
+        quire.doc.DocError { message } => fail cli_error("$input: ${message.clone()}"),
+        CliError { message } => fail cli_error(message.clone()),
     }
-    let file = base_name(bundle.path)
-    if file.ends_with(".quirez") {
-        file = file[..file.len() - 7].clone()
-    } else if file.ends_with(".quire") {
-        file = file[..file.len() - 6].clone()
+}
+
+priv fn cmd_export(input: str, output: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { CliError } {
+    if !has_extension(output, ".docx") {
+        fail cli_error("quire export writes Word documents: name the output file .docx")
     }
+    let source = if has_extension(input, ".sm") { smath_source(input)? } else { bundle_source(input)? }
+    let report = quire.service.report(source.document)
     let now: str = std.time.format_rfc3339(std.sys.Clock.wall())
     let opts = quire.docx.DocxOptions {
-        assets,
-        file,
+        assets: source.assets.clone(),
+        file: source.file.clone(),
         date: now[..10].clone(),
         time: now[11..16].clone(),
         flat_units: true,
     }
-    let bytes = try { quire.docx.export_with(bundle.document, report, opts)? } catch {
+    let bytes = try { quire.docx.export_with(source.document, report, opts)? } catch {
         e => fail cli_error("$output: ${e.message}"),
     }
     try { quire.doc.single.write_file(output, bytes)? } catch {
@@ -458,7 +534,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         out("quire $VERSION")
         true
     } else {
-        std.sys.Stdio.eprintln(USAGE)
+        try { std.sys.Stdio.write_err_bytes(std.bytes.of_str(USAGE))? } catch { std.sys.IoError { .. } => return 2 }
         return 2
     }
     if ok { 0 } else { 1 }
