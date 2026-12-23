@@ -19,6 +19,7 @@ pub struct TextCtx {
 }
 
 /// The counters and nesting while one text is written.
+@derive(Copy)
 struct Walk {
     math: u64 = 0
     field: u64 = 0
@@ -341,7 +342,6 @@ pub fn text_blocks(mut w: Writer, rep: quire.service.Report, src: str, ctx: Text
         out.push(.Para { p: PPr { ind_left: ctx.ind_left, ind_right: ctx.ind_right }, content: "" })
     }
     add_before(mut out, ctx.before)
-    let last = out.len() - 1
     match out.pop() catch { NotFound => Block.Raw("") } {
         .Para { p, content } => {
             let q = p.clone()
