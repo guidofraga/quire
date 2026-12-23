@@ -120,7 +120,7 @@ fn dlg_take_image(mut s: State, path: str) needs { std.sys.Fs } {
             }
             list.push("{\"pages\":\"1\",\"src\":$quoted,\"fit\":\"margins\"}]")
             put_field(mut s, "|$at|j", list)
-        } else {
+        } else if !((at.starts_with("page.header") || at.starts_with("page.footer")) && s.hf_picture(src, 0)) {
             put_field(mut s, "|$at|j", "{\"src\":$quoted}")
         }
     } catch { quire.doc.DocError { message } => { s.message = message.clone() } }

@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Headers and footers edited on the page, with real clicks and keys."""
+import base64
 import json
 import os
+import subprocess
 import sys
+import time
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drive
+from Xlib import X, XK
+from Xlib.ext import xtest
 from drive import check, read_doc, scenario
 
 
@@ -103,6 +108,91 @@ def hf_error_tooltip(s):
     s.settle()
     s.shot("hover")
     check(s.pixels() != before, "no tooltip")
+
+
+def stroke(s, keysym):
+    """Presses what gives `keysym` on the layout, without remapping a key."""
+    s.d._update_keymap(s.d.display.info.min_keycode,
+                       s.d.display.info.max_keycode - s.d.display.info.min_keycode + 1)
+    code, level = sorted(s.d.keysym_to_keycodes(keysym), key=lambda c: c[1])[0]
+    s._tap(code, [s.d.keysym_to_keycode(XK.XK_Shift_L)] if level == 1 else [])
+
+
+@scenario
+def hf_select_and_picture(s):
+    """Shift and drag select part of a slot; a dead key composes; a picture joins the session."""
+    p = s.write_doc("g.quire", [{"id": "t0", "kind": "text", "at": [0, 0], "text": "Body"}])
+    with open(os.path.join(p, "document.json")) as f:
+        doc = json.load(f)
+    doc["page"] = {"view": "pages"}
+    with open(os.path.join(p, "document.json"), "w") as f:
+        json.dump(doc, f)
+    # a 1x1 picture
+    with open(s.tmp + "/docs/logo.png", "wb") as f:
+        f.write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+    s.start(p)
+    s.click(640, 105, times=2)
+
+    def left(want, what):
+        got = band(s, p).get("header", {}).get("left", "")
+        check(got == want, "%s: %r" % (what, got))
+
+    s.type("abcdef")
+    s.key("Left", shift=True, times=3)
+    s.shot("selected")
+    s.type("X")
+    left("abcX", "typing replaces what Shift+arrows selected")
+    s.key("a", ctrl=True)
+    s.type("hello")
+    left("hello", "Ctrl+A")
+    s.key("Home", shift=True)
+    s.key("Delete")
+    left("", "delete acts on the selection")
+    s.type("abc")
+    shift = s.d.keysym_to_keycode(XK.XK_Shift_L)
+    xtest.fake_input(s.d, X.KeyPress, shift)
+    s.click(325, 101)
+    xtest.fake_input(s.d, X.KeyRelease, shift)
+    s.d.sync()
+    s.type("q")
+    left("q", "Shift+click selects up to the click")
+    s.type("abc")
+    s.drag(325, 101, 520, 101)
+    s.shot("dragged")
+    s.type("z")
+    left("z", "dragging selects")
+    s.key("a", ctrl=True)
+    s.key("x", ctrl=True)
+    left("", "cut")
+    s.key("v", ctrl=True)
+    s.settle()
+    left("z", "paste")
+    subprocess.run(["setxkbmap", "-display", s.display, "br"], check=True, timeout=20)
+    time.sleep(0.5)
+    stroke(s, 0xfe51)  # dead_acute
+    stroke(s, ord("e"))
+    s.settle()
+    left("z\u00e9", "a dead key composes")
+    subprocess.run(["setxkbmap", "-display", s.display, "us"], check=True, timeout=20)
+    time.sleep(0.5)
+    s.d._update_keymap(s.d.display.info.min_keycode,
+                       s.d.display.info.max_keycode - s.d.display.info.min_keycode + 1)
+    s.click(352, 207)  # Image...
+    s.shot("dialog")
+    s.click(378, 208)  # logo.png
+    s.settle()
+    s.shot("chosen")
+
+    def picture():
+        return band(s, p).get("header", {}).get("image", {}).get("src", "")
+
+    check(picture().endswith(".png"), "the picture is in the band: %r" % picture())
+    s.key("z", ctrl=True)
+    check(picture() == "", "undone inside the session: %r" % picture())
+    left("z\u00e9", "the session's undo takes the picture only")
+    s.key("y", ctrl=True)
+    check(picture().endswith(".png"), "redone: %r" % picture())
+    s.shot("picture")
 
 
 if __name__ == "__main__":
