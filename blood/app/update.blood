@@ -85,8 +85,9 @@ pub const DEBOUNCE_MS: i64 = 150
 /// The id of the field being typed in, as the views nest it.
 pub fn editor_id(s: State) -> Option<ui.Id> {
     let .Some(ed) = s.editing else { return .None }
-    let box = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("at-${ed.id}").child("box")
-    if ed.kind is .Cell { return .Some(quire.app.table_cell_id(box, ed.row, ed.col)) }
+    if ed.kind is .Cell {
+        let box = region_box(s, ed.id, ed.row)
+ return .Some(quire.app.table_cell_id(box, ed.row, ed.col)) }
     // The line editor is one node wherever it is, so it keeps the focus from line to line.
     let at = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("editor")
     .Some(if ed.kind is .Text { at.child("l${ed.line}") } else { at.child("ed") })
@@ -104,7 +105,20 @@ fn focus_editor(s: State, mut cmds: ui.Cmds<Msg>) {
 /// The id of the selected region's box, as the page nests it.
 pub fn region_id(s: State) -> ui.Id {
     if s.selected == "" { return ui.Id.none() }
-    ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("at-${s.selected}").child("box")
+    region_box(s, s.selected, 0)
+}
+
+/// The box of region `id`; of a split one, the piece that shows table row `row`.
+fn region_box(s: State, id: str, row: u64) -> ui.Id {
+    let name: str = "at-$id"
+    if s.item_index(id) is .Some(i) && !s.items[i].parts.is_empty() {
+        let at = s.items[i].lead + s.items[i].row_h * row.to_f64() + 1.0
+        let part: u64 = 0
+        for k in 0..s.items[i].parts.len() { if s.items[i].parts[k].from <= at { part = k } }
+        if row == 0 { part = 0 }
+        name = "at-$id-$part"
+    }
+    ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child(name).child("box")
 }
 
 pub fn path_field_id(s: State) -> ui.Id {
@@ -124,6 +138,7 @@ pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<str> = []
     let .Some(file) = recent_file() else { return out }
     let text = std.sys.Fs.read_text(file) catch {
+        // Harmless: an unreadable list is an empty one
         std.sys.IoError { .. } => ""
         std.Malformed { .. } => ""
     }

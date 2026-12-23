@@ -70,6 +70,28 @@ pub fn palette(dark: bool) -> Palette {
     }
 }
 
+/// The page on screen, dark (`dark-page.css`): Settings ▸ "Dark page in the dark theme". What is
+/// printed, exported and drawn as a thumbnail stays white.
+pub fn dark_page() -> ui.canvas.Recolor {
+    let r = ui.canvas.Recolor.off()
+    r.swap(paper(), rgb(0x1f1f22))
+    r.swap(page_ink(), rgb(0xe4e5e9))
+    r.swap(page_muted(), rgb(0xa9afb9))
+    r.swap(unit_ink(), rgb(0x82b4ff))
+    r.swap(constant_ink(), rgb(0xc4a5ff))
+    r.swap(page_error(), rgb(0xff7a70))
+    r.swap(error_ink(), rgb(0xff7a70))
+    r.swap(ok_ink(), rgb(0x6ed78a))
+    r.swap(grid_line(), rgb(0x3a3c42))
+    r.swap(rgb(0xf5f7fa), rgb(0x2a2b30))
+    r.swap(rgb(0xe4e6ea), rgb(0x131416))
+    r.swap(rgb(0x8ab4f8), rgb(0x82b4ff))
+    // highlighted text stays black on yellow (its black is 0x000001, `text_blocks.blood`)
+    r.swap(rgb(0xffff00), rgb(0xffff00))
+    r.swap(rgb(0x000001), rgb(0x000001))
+    r
+}
+
 pub fn text_in(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: ui.Color) {
     let style = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, face) })
     v.text(key, text, style)

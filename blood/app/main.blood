@@ -5,7 +5,7 @@ pub fn document_argument(args: Vec<str>) -> Option<str> {
     let skip = false
     for a in args {
         if skip { skip = false }
-        else if a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" || a == "--theme" || a == "--dump-texts" { skip = true }
+        else if a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" || a == "--theme" || a == "--dump-texts" || a == "--reveal-y" || a == "--plot" { skip = true }
         else if a == "--dark" || a == "--no-script" || a == "--bench" { continue }
         else if !a.starts_with("--") { return .Some(a.clone()) }
     }
@@ -28,10 +28,10 @@ fn text_fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     for dir in tries {
         if std.sys.Fs.exists("$dir/QuireText-Regular.woff") ?? false { return dir.clone() }
     }
-    "app/fonts"
+    ""
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     provide { ui.WindowHost, ui.FilePortal } {
         let args = std.os.args()
         let s = State.new()
@@ -58,6 +58,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 if z >= 0.3 && z <= 3.0 { s.zoom = z }
             }
             if a == "--dark" || (a == "--theme" && i + 1 < args.len() && args[i + 1] == "dark") { s.dark = true }
+            // the dark theme with "Dark page in the dark theme" ticked, for a picture
+            if a == "--theme" && i + 1 < args.len() && args[i + 1] == "dark-page" {
+                s.dark = true
+                s.dlg.prefs = "{\"darkPage\":true}"
+            }
         }
         let benching = false
         for a in args { if a == "--bench" { benching = true } }
@@ -67,6 +72,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         for i in 0..args.len() {
             if args[i] == "--show" && i + 1 < args.len() { s.show(args[i + 1]) }
         }
+        // `--plot ID`: a picture of one plot and nothing else (plot_pictures.blood)
+        let lone = ""
+        for i in 0..args.len() {
+            if args[i] == "--plot" && i + 1 < args.len() { lone = args[i + 1].clone() }
+        }
+        let win_w: f32 = 1280.0
+        let win_h: f32 = 820.0
+        if lone != "" && s.item_index(lone) is .Some(i) {
+            win_w = s.items[i].w.to_f32()
+            win_h = s.items[i].h.to_f32()
+        }
         let (math, italic) = quire.app.math_view.font_files()
         let r = if benching { ui.app.Runner.open_headless<ui.app.Main, Msg>() } else { ui.app.Runner.open<ui.app.Main, Msg>() }
         defer r.close()
@@ -74,14 +90,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         r.font(quire.app.math_view.ITALIC_FACE, italic)
         for f in quire.app.text_view.font_files() { r.font(f.0, f.1, f.2) }
         let fonts = text_fonts_dir()
-        r.font(TEXT_FACE, "$fonts/QuireText-Regular.woff")
-        r.font(TEXT_BOLD_FACE, "$fonts/QuireText-Bold.woff")
-        r.font(TEXT_ITALIC_FACE, "$fonts/QuireText-Italic.woff")
-        r.font(TEXT_BOLD_ITALIC_FACE, "$fonts/QuireText-BoldItalic.woff")
-        r.font(SANS_FACE, "$fonts/QuireSans-Regular.woff")
-        r.font(SANS_BOLD_FACE, "$fonts/QuireSans-Bold.woff")
-        r.font(SANS_ITALIC_FACE, "$fonts/QuireSans-Italic.woff")
-        r.font(SANS_BOLD_ITALIC_FACE, "$fonts/QuireSans-BoldItalic.woff")
+        let carried = if fonts == "" { quire.app.carried_text_fonts() } else { [] }
+        let faces = [(TEXT_FACE, "QuireText-Regular"), (TEXT_BOLD_FACE, "QuireText-Bold"), (TEXT_ITALIC_FACE, "QuireText-Italic"), (TEXT_BOLD_ITALIC_FACE, "QuireText-BoldItalic"),
+            (SANS_FACE, "QuireSans-Regular"), (SANS_BOLD_FACE, "QuireSans-Bold"), (SANS_ITALIC_FACE, "QuireSans-Italic"), (SANS_BOLD_ITALIC_FACE, "QuireSans-BoldItalic")]
+        for (face, name) in faces {
+            if fonts != "" {
+                r.font(face, "$fonts/$name.woff")
+                continue
+            }
+            for (written, path) in carried {
+                if written == name { r.font(face, path) }
+            }
+        }
         if benching {
             if document_argument(args) is .Some(path) { bench(mut r, mut s, path) }
             return 0u8
@@ -91,34 +111,38 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         for i in 0..args.len() {
             if args[i] == "--dump-texts" && i + 1 < args.len() { dump = args[i + 1].clone() }
         }
-        let reveal = s.inspector && s.selected != ""
+        // `--reveal-y Y`: the selected region's top at Y on the window, as the original's picture has it
+        let reveal: f64 = -1.0
+        for i in 0..args.len() {
+            if args[i] == "--reveal-y" && i + 1 < args.len() {
+                reveal = std.num.parse_f64(args[i + 1]) catch { std.Malformed { .. } => -1.0 }
+            }
+        }
         let revealed = false
-        // looks now and then whether the open file changed on disk; `update` re-arms it
-        let polling = s.private_run
         let headless = args.contains("--headless-render")
         // tests name a file here: addresses are written to it and nothing is opened
         let opened: str = std.sys.Env.var("QUIRE_OPENED") ?? ""
         while r.next(mut s, { _, mut sh =>
-            sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0)
+            sh.window(ui.app.MAIN, "Quire", win_w, win_h)
+            // attaches to the window just declared
+            sh.on_change({ info => Msg.Window(info.focused) })
             // a picture run has nothing to keep: closing it must not commit what is being typed
             if !headless {
                 sh.on_close(.Quit)
                 sh.on_quit(.Quit)
             }
-            sh.on_change({ info => Msg.Window(info.focused) })
         },
-            { _, state, mut v => draw(state, mut v) },
+            { _, state, mut v => if lone == "" { draw(state, mut v) } else { lone_plot(state, mut v, lone, palette(false)) } },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
             if dump != "" { write_texts(dump, r.texts(ui.app.MAIN)) }
             if s.load_pictures(r.window_handle(ui.app.MAIN)) { r.invalidate(ui.app.MAIN) }
             // the original's pictures of the inspector have the region in view
-            if reveal && !revealed {
+            if reveal >= 0.0 && !revealed {
                 revealed = true
-                // (the capture's click scrolls a region out of sight to the middle)
-                if s.item_index(s.selected) is .Some(i) && (s.items[i].page_y + s.items[i].h) * s.zoom + 64.0 > 820.0 {
-                    let at = (24.0 + (s.items[i].page_y + s.items[i].h / 2.0) * s.zoom).to_f32()
-                    let len = (s.items[i].h * s.zoom).to_f32()
-                    let _ = r.send(mut s, ui.app.MAIN, .Refocus, { _, move _, mut cmds => cmds.scroll_to(paper_id(), at, len, 0.5) })
+                if s.item_index(s.selected) is .Some(i) {
+                    let at = (24.0 + s.items[i].page_y * s.zoom).to_f32()
+                    let lead = ((reveal - 40.0) / 780.0).to_f32()
+                    let _ = r.send(mut s, ui.app.MAIN, .Refocus, { _, move _, mut cmds => cmds.scroll_to(paper_id(), at, 1.0, lead) })
                 }
                 r.wake_now()
             }
@@ -128,6 +152,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             }
             link_pump(mut s, opened)
             if s.follow_scroll(r.scroll_of(ui.app.MAIN, paper_id()).to_f64()) {
+                r.invalidate(ui.app.MAIN)
+                r.wake_now()
+            }
+            if s.act.word_path != "" {
+                let path: str = s.act.word_path.clone()
+                s.act.word_path = ""
+                let (pictures, wanted) = draw_plot_pictures(s)
+                s.write_word(path, move pictures, wanted)
                 r.invalidate(ui.app.MAIN)
                 r.wake_now()
             }
@@ -162,5 +194,6 @@ fn write_texts(path: str, texts: Vec<(str, ui.Rect)>) needs { std.sys.Fs } {
     for t in texts {
         out.push("${t.1.x}\t${t.1.y}\t${t.1.w}\t${t.1.h}\t${t.0.replace("\n", " ")}\n")
     }
+    // Harmless: a debugging dump, its reader sees there is no file
     std.sys.Fs.write(path, std.bytes.of_str(out)) catch { _ => () }
 }

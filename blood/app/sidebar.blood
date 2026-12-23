@@ -517,13 +517,24 @@ fn outline(s: State, mut v: ui.View<Msg>) {
             v.row("tabs", ui.Box { h: .Fixed(30.0), gap: 2.0, style: bar, pad: ui.Insets.all(2.0) }) { mut v =>
                 let names: Vec<str> = [tr(s, "outline.headings"), tr(s, "outline.figures"), tr(s, "outline.checks")]
                 let counts: Vec<str> = ["${heads.len()}", "${figs.len()}", if failing > 0 { "✗ $failing" } else { "${checks.len()}" }]
+                // equal thirds, unless a language's word does not fit in one
+                let needs: Vec<f32> = []
+                let sum: f32 = 0.0
+                let widest: f32 = 0.0
                 for i in 0..3u64 {
+                    let n = std.f32.ceil(v.measure_text(names[i], ui.Font.sized(12.0, 0))) + 5.0 + std.f32.ceil(v.measure_text(counts[i], ui.Font.sized(11.0, 0)))
+                    needs.push(n)
+                    sum = sum + n
+                    if n > widest { widest = n }
+                }
+                for i in 0..3u64 {
+                    let wide: ui.Sizing = if widest + 2.0 > 74.0 { ui.Sizing.Fixed(needs[i] + (223.0 - sum) / 3.0) } else { ui.Sizing.Fill }
                     let on = s.panel.tab == i
                     let style = v.style(ui.Style {
                         bg: .Some(if on { if s.dark { rgb(0x3a3b40) } else { rgb(0xffffff) } } else { ui.Color.clear() })
                         radius: 6.0, pad: ui.Insets.zero(), shadow_blur: if on { 3.0 } else { 0.0 }, shadow_alpha: if on { 0.12 } else { 0.0 }
                     })
-                    v.stack_ix(i, ui.Box { h: .Fixed(26.0) }) { mut v =>
+                    v.stack_ix(i, ui.Box { w: wide, h: .Fixed(26.0) }) { mut v =>
                         v.button_box("b", "", .Fill, .Fill, style, .Panel(.Tab(i)))
                         v.row("c", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 5.0 }) { mut v =>
                             v.decorative()
@@ -980,8 +991,11 @@ pub fn find_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                 v.row("two", ui.Box { h: .Fixed(24.0), gap: 3.0, align: .Center }) { mut v =>
                     v.spacer("lead", .Fixed(18.0), .Fixed(1.0))
                     find_field(s, mut v, "with", "find|with", s.panel.with, tr(s, "find.replaceWith"), .ReplaceOne)
-                    find_button(s, mut v, "one", tr(s, "find.replace"), "", 64.0, false, .Panel(.ReplaceOne))
-                    find_button(s, mut v, "all", tr(s, "find.all"), "", 32.0, false, .Panel(.ReplaceAll))
+                    // as wide as the language's words
+                    let one = std.f32.ceil(v.measure_text(tr(s, "find.replace"), ui.Font.sized(12.0, 0))) + 8.0
+                    let all = std.f32.ceil(v.measure_text(tr(s, "find.all"), ui.Font.sized(12.0, 0))) + 8.0
+                    find_button(s, mut v, "one", tr(s, "find.replace"), "", if one > 64.0 { one } else { 64.0 }, false, .Panel(.ReplaceOne))
+                    find_button(s, mut v, "all", tr(s, "find.all"), "", if all > 32.0 { all } else { 32.0 }, false, .Panel(.ReplaceAll))
                 }
             }
         }

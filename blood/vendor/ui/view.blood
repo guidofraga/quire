@@ -34,6 +34,7 @@ pub struct View<Msg> {
     /// last-node mutators and message slots against editing an enclosing scope's node.
     priv msg_floor: u64 = 0u64
     priv last_closed: u32 = ui.NO_NODE
+    priv remap: ui.canvas.Recolor = ui.canvas.Recolor {}
     /// Strict ancestor `Id`s of `hovered` in the prior committed `Decl` (nearest parent first).
     priv hover_trail: Vec<ui.Id> = []
     /// Lazily allocated cache of host single-line text widths resolved between draw passes.
@@ -1059,6 +1060,7 @@ priv fn scope_enter<Msg, Child>(mut v: ui.View<Msg>, key: str, start_open: u64, 
         scopes: std.mem.replace(mut v.scopes, [])
         msg_floor
         last_closed: ui.NO_NODE
+        remap: v.remap
         hover_trail: std.mem.replace(mut v.hover_trail, [])
         measure: std.mem.replace(mut v.measure, ui.engine.TextMeasureCache.empty())
         vw: v.vw
@@ -2386,9 +2388,33 @@ pub fn View.style<Msg>(mut v: ui.View<Msg>, s: ui.Style) -> ui.StyleId {
         opacity_window: s.opacity_window.normalize()
         ..s
     }
+    if v.remap.on { recolor_style(v.remap, mut clean) }
     let slot = v.decl.intern_style(ui.engine.NO_SLOT, clean)
     v.edit_gen = v.edit_gen.wrapping_add(1u64)
     style_id_from_raw(slot)
+}
+
+/// Every style and canvas declared from here on takes its colours through `r`, until called again
+/// with `ui.canvas.Recolor.off()`. Under a `View.memo` the colours are those of when it was built.
+pub fn View.set_recolor<Msg>(mut v: ui.View<Msg>, r: ui.canvas.Recolor) {
+    v.remap = r
+}
+
+fn recolor_one(r: ui.canvas.Recolor, c: Option<ui.Color>) -> Option<ui.Color> {
+    match c { .Some(x) => .Some(r.apply(x)), .None => .None }
+}
+
+fn recolor_style(r: ui.canvas.Recolor, mut s: ui.Style) {
+    s.bg = recolor_one(r, s.bg)
+    s.hover_bg = recolor_one(r, s.hover_bg)
+    s.pressed_bg = recolor_one(r, s.pressed_bg)
+    s.border = recolor_one(r, s.border)
+    s.hover_border = recolor_one(r, s.hover_border)
+    s.pressed_border = recolor_one(r, s.pressed_border)
+    s.color = recolor_one(r, s.color)
+    s.hover_color = recolor_one(r, s.hover_color)
+    s.pressed_color = recolor_one(r, s.pressed_color)
+    s.caret_ink = recolor_one(r, s.caret_ink)
 }
 
 /// Looks up `id` in this frame's style palette (`Style.plain()` when none or out of range).
@@ -2564,6 +2590,7 @@ pub fn View.canvas<Msg>(
     paint: |mut ui.canvas.Ctx, ui.Time| -> (),
 ) {
     let box = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, size.w, size.h), v.now_ns)
+    box.remap = v.remap
     paint(mut box, ui.Time.from_ns(v.now_ns))
     let (node, from) = ui.canvas_begin(mut v, key, size)
     ui.canvas_finish(mut v.decl, node, from, box)
@@ -2579,6 +2606,7 @@ pub fn View.canvas_styled<Msg>(
     paint: |mut ui.canvas.Ctx, ui.Time| -> (),
 ) {
     let box = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, size.w, size.h), v.now_ns)
+    box.remap = v.remap
     paint(mut box, ui.Time.from_ns(v.now_ns))
     let (node, from) = ui.canvas_begin_styled(mut v, key, size, style)
     ui.canvas_finish(mut v.decl, node, from, box)
@@ -2598,6 +2626,7 @@ pub fn View.canvas_static<Msg>(
     paint: |mut ui.canvas.Ctx| -> (),
 ) {
     let box = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, size.w, size.h), 0u64)
+    box.remap = v.remap
     if !v.is_probe { paint(mut box) }
     let (node, from) = ui.canvas_begin(mut v, key, size)
     let c0 = v.decl.canvases.len()
@@ -2615,6 +2644,7 @@ pub fn View.canvas_static_styled<Msg>(
     paint: |mut ui.canvas.Ctx| -> (),
 ) {
     let box = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, size.w, size.h), 0u64)
+    box.remap = v.remap
     if !v.is_probe { paint(mut box) }
     let (node, from) = ui.canvas_begin_styled(mut v, key, size, style)
     let c0 = v.decl.canvases.len()

@@ -12,6 +12,7 @@ priv fn read_field(id: str, source: str) -> Field {
         try {
             if quire.ast.parse(parts.name)? is .Ident(_) { name = parts.name.clone() }
         } catch {
+            // Ignored like the original: a field name that does not parse is no name
             quire.ast.ParseError { .. } => (),
         }
     }

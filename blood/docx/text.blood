@@ -52,6 +52,7 @@ fn apply_attrs(mut r: RPr, a: quire.doc.djot.Attrs) {
     let color = hex_color(a.color)
     if color != "" { r.color = move color }
     if a.size != "" {
+        // Ignored like the original: 0 means no size, the default is used
         let pt = std.num.parse_f64(a.size) catch { _ => 0.0 }
         if pt > 0.0 { r.size = half_points(pt) }
     }
