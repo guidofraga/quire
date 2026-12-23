@@ -127,6 +127,8 @@ pub struct State {
     /// Pictures put in the document and not saved yet.
     staged: quire.service.files.Staged = quire.service.files.Staged.new()
     pictures: Pictures = Pictures {}
+    /// The size a picture had when its handle was taken.
+    resizing: Option<(f64, f64)> = Option.None
     /// The path a save found changed by someone else; the disk bar asks what to do.
     conflict: str = ""
     confirm_load: bool = false

@@ -12,7 +12,8 @@ const CACHE_PICTURES: u64 = 64
 
 pub fn decode_picture(d: [u8]) -> Option<Bitmap> {
     if decode_png(d) is .Some(map) { return .Some(map) }
-    decode_jpeg(d)
+    if decode_jpeg(d) is .Some(map) { return .Some(map) }
+    decode_gif(d)
 }
 
 priv fn asset_bytes(s: State, src: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
@@ -110,4 +111,31 @@ priv fn source_of(regions: Vec<quire.doc.Region>, id: str) -> str {
         if inner != "" { return inner }
     }
     ""
+}
+
+/// Sets a picture's width from a drag of its corner handle, keeping its proportions.
+pub fn State.resize_picture(mut s: State, id: str, dx: f64, done: bool) {
+    if s.resizing is .None {
+        let from: Option<(f64, f64)> = .None
+        for it in s.items { if it.id == id && it.w > 0.0 { from = .Some((it.w, it.h)) } }
+        if from is .None { return }
+        s.commit()
+        s.checkpoint()
+        s.resizing = from
+    }
+    let (w0, h0) = s.resizing ?? (1.0, 1.0)
+    let w = std.f64.max(24.0, std.f64.round((w0 + dx) / 8.0) * 8.0)
+    set_size(mut s.doc.regions, id, "[${w},${std.f64.round(w * h0 / w0)}]")
+    s.refresh()
+    if done { s.resizing = .None }
+}
+
+priv fn set_size(mut regions: Vec<quire.doc.Region>, id: str, size: str) {
+    for i in 0..regions.len() {
+        if regions[i].id == id {
+            regions[i].json = with_member(regions[i].json, "size", json_of(size))
+        } else {
+            set_size(mut regions[i].regions, id, size)
+        }
+    }
 }

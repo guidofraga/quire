@@ -69,3 +69,17 @@ test "a picture inserted through the menu is kept for saving and shown at its si
         assert text.contains("\"size\"")
     }
 }
+
+test "dragging a picture's handle keeps its proportions, in one undo step" {
+    let s = State.new()
+    s.private_run = true
+    try {
+        s.show_document(quire.doc.Document.from_json("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"p\",\"kind\":\"image\",\"at\":[0,0],\"size\":[200,100],\"src\":\"assets/x.png\"}]}")?, "")
+    } catch {
+        _ => assert false,
+    }
+    s.resize_picture("p", 40.0, false)
+    s.resize_picture("p", 80.0, true)
+    assert s.items.len() == 1u64
+    for it in s.items { assert it.w == 280.0 && it.h == 140.0 }
+}
