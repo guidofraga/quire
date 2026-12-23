@@ -43,7 +43,7 @@ fn camera_box(s: State) -> ui.Box {
 fn pan(mut s: State, dx: f64, dy: f64) {
     let x = s.cam_x + dx / s.zoom
     let y = s.cam_y + dy / s.zoom
-    s.cam_x = std.f64.min(std.f64.max(x, 0.0), s.geom.w)
+    s.cam_x = std.f64.min(std.f64.max(x, 0.0), CANVAS_BEYOND)
     s.cam_y = std.f64.min(std.f64.max(y, 0.0), sheet_height(s) - 1000.0)
 }
 

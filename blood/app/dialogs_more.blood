@@ -28,10 +28,11 @@ fn dlg_body_close(mut v: ui.View<Msg>, move g: DlgBox) { dlg_close(mut v, move g
 
 pub fn dialog_view(s: State, mut v: ui.View<Msg>) {
     let open: view str = s.dlg.open
-    if open == "help" { dlg_help(s, mut v) }
+    if open == "page" { dlg_setup(s, mut v, true) }
+    else if open == "docprops" { dlg_setup(s, mut v, false) }
+    else if open == "help" { dlg_help(s, mut v) }
     else if open == "templates" { dlg_templates(s, mut v) }
     else if open == "settings" { dlg_settings(s, mut v) }
-    else if open == "docprops" { dlg_docprops(s, mut v) }
     else if open == "share" { dlg_share(s, mut v) }
     else if open == "open" || open == "save" { dlg_files(s, mut v) }
 }
@@ -131,41 +132,6 @@ fn dlg_select(s: State, mut v: ui.View<Msg>, key: str, label: str, options: Vec<
     labelled(mut v, "f-$key", label, s.dark) { mut v =>
         select_box(mut v, key, options.clone(), selected, s.dlg.select == key, s.dark, .Dlg(.Select(key.clone()))) { i => pick(i) }
     }
-}
-
-fn dlg_settings(s: State, mut v: ui.View<Msg>) {
-    let g4 = dlg_frame_open(s, mut v, 460.0, 420.0, dlg_t(s, "settings.title"))
-    let x = ((v.vp().w - 460.0) / 2.0).round()
-        let g5 = dlg_body_open(mut v, x, 460.0, 420.0, 16.0)
-            section(mut v, "general", dlg_t(s, "settings.general"), s.dark) { mut v =>
-                let lang: u64 = match s.dlg.lang { .En => 0, .PtBr => 1, .Es => 2 }
-                dlg_select(s, mut v, "lang", dlg_t(s, "settings.language"), ["English", "Português (Brasil)", "Español"], lang) { i => .Dlg(.Language(i)) }
-            }
-            section(mut v, "appearance", dlg_t(s, "settings.appearance"), s.dark) { mut v =>
-                let themes: Vec<str> = [dlg_t(s, "settings.themeSystem"), dlg_t(s, "settings.themeLight"), dlg_t(s, "settings.themeDark")]
-                dlg_select(s, mut v, "theme", dlg_t(s, "settings.theme"), themes, if s.dark { 2 } else { 1 }) { i => .Dlg(.Theme(i)) }
-            }
-            chrome_line(mut v, "rest", "The other settings are not ported yet", 11.0, 0, control_ink(s.dark).muted, 30.0)
-        dlg_body_close(mut v, move g5)
-    v.end(move g4)
-}
-
-fn dlg_docprops(s: State, mut v: ui.View<Msg>) {
-    let g6 = dlg_frame_open(s, mut v, 460.0, 400.0, dlg_t(s, "inspector.properties"))
-    let x = ((v.vp().w - 460.0) / 2.0).round()
-        let g7 = dlg_body_open(mut v, x, 460.0, 400.0, 16.0)
-            let keys = ["inspector.title", "inspector.authors", "inspector.company", "inspector.language"]
-            for i in 0..s.dlg.fields.len() {
-                v.col("p$i", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                    labelled(mut v, "f", dlg_t(s, keys[i]), s.dark) { mut v =>
-                        text_input(mut v, "in", "", s.dlg.fields[i], "", false, s.dark,
-                            { move t => .Dlg(.Field { at: i, text: move t }) }, .Dlg(.Nothing), .Dlg(.ApplyFields))
-                    }
-                }
-            }
-            chrome_line(mut v, "rest", "Typography, results and numbering are not ported yet", 11.0, 0, control_ink(s.dark).muted, 30.0)
-        dlg_body_close(mut v, move g7)
-    v.end(move g6)
 }
 
 fn dlg_share(s: State, mut v: ui.View<Msg>) {
