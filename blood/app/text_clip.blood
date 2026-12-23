@@ -214,6 +214,17 @@ fn tc_splice(source: str, at: u64, lines: Vec<str>) -> (str, u64) {
     }
     let caret = out.len()
     out.push(source[at..])
+    // what is left after the piece may now make a list of the line it is in
+    if lines.len() > 1 {
+        let made = tx_literal_line(out, tx_line_start(out, caret), following.len(), caret)
+        out = made.0.clone()
+        caret = made.1
+    }
+    let old: str = "${source[start..tx_line_end(source, at)]}"
+    if !tx_is_block("${old[tx_prefix(old)..]}") {
+        let made = tx_literal_line(out, start, std.num.min<u64>(tx_marks_len(old), at - start), caret)
+        return (made.0.clone(), made.1)
+    }
     (move out, caret)
 }
 

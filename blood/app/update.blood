@@ -747,7 +747,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .Math(m) => math_update(mut s, m.clone(), mut cmds)
         .TextEdit(op) => {
-            let typed = op is .Typed(_) || op is .Back
+            let typed = op is .Typed(_) || op is .Back || op is .Word
             tx_update(mut s, op, mut cmds)
             text_list_follow(mut s, typed)
         }

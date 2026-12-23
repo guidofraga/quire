@@ -19,6 +19,8 @@ namespace quire.app
     Typed(str)
     Back
     Del
+    /// Ctrl+Backspace (`back`) or Ctrl+Delete.
+    Word { back: bool }
     /// A locked block clicked: it is selected whole.
     Block { from: u64, to: u64 }
     Enter
@@ -126,6 +128,7 @@ fn tx_cut_line(source: str, from: u64, to: u64) -> (str, u64) {
 
 /// `tx_cut_line` on each end of the selection; the lines between go, and the two ends join.
 fn tx_cut(source: str, from: u64, to: u64) -> (str, u64) {
+    if tx_splice_out(source, from, to) is .Some(made) { return (made.0.clone(), made.1) }
     let s1 = from
     while s1 > 0 && source.byte(s1 - 1) != '\n' { s1 -= 1 }
     let e1 = from
@@ -192,12 +195,21 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
                 else { select = .Some((a, b)) }
                 next = .Some((move text, b))
             }
+            else if back && tx_back_plain(source, at) is .Some(made) { next = .Some((made.0.clone(), made.1)) }
             else if back { next = tx_back(source, at) }
+            else if tx_del_plain(source, at) is .Some(made) { next = .Some((made.0.clone(), made.1)) }
             else {
                 for (_, place) in caret_places(source) {
                     if place <= at { continue }
                     if tx_back(source, place) is .Some(cut) && cut.0.len() < source.len() { next = .Some((cut.0.clone(), at)); break }
                 }
+            }
+        }
+        .Word { back } => {
+            if hi > lo { removed = gone.clone(); next = .Some(lk_cut(source, lo, hi)) }
+            else if lk_key(source, at, back) is .None {
+                if tx_word(source, at, back) is .Some(made) { next = .Some((made.0.clone(), made.1)) }
+                else if back { next = tx_back(source, at) }
             }
         }
         .Enter => if gone.len() > 0 {
@@ -218,7 +230,8 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
                 next = .Some(("${base[..start]}\n${base[end..]}", start + 1))
             } else if mark != "" {
                 next = .Some(("${base[..here]}\n$following${base[here..]}", here + 1 + following.len()))
-            } else if line != "" {
+            } else {
+                // on an empty line too: one more empty paragraph
                 next = .Some(("${base[..here]}\n\n${base[here..]}", here + 2))
             }
             // a half that now starts its line must not turn into a list or a rule
@@ -229,7 +242,7 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
                 next = .Some(tx_literal_line(made.0, start, std.num.min<u64>(tx_prefix(line), here - start), made.1))
             }
             // splitting a span or an atom would leave its markup in the text
-            if next is .Some(n) && (inside_code(base, here) || !same_words(n.0, base)) { next = .None }
+            if next is .Some(n) && (inside_code(base, here) || (!tx_plain(line) && !same_words(n.0, base))) { next = .None }
         }
         .Redo | .Undo => {
             let back = op is .Undo
@@ -258,6 +271,10 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
             s.tx_redo = []
             s.tx_undo.push(TxStep { source: source.clone(), at, math: .None })
             tx_write(mut s, n.0, n.1)
+        } else {
+            // a selection typed over with itself: the caret still passes it
+            s.tx_at = n.1
+            s.tx_from = n.1
         }
     }
     if select is .Some(k) { s.tx_from = k.0; s.tx_at = k.1 }
@@ -521,7 +538,8 @@ pub fn text_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
                     ui.Reply.Send(Msg.TextEdit(.Nav { key, shift: ev.mods.shift, cmd, at: line }))
                 } else if (key == .Enter && cmd) || (inside && (key == .Escape || key == .Tab)) {
                     ui.Reply.Send(Msg.TextEdit(.Nav { key, shift: ev.mods.shift, cmd, at: TM_NONE }))
-                } else if key == .Backspace { ui.Reply.Send(Msg.TextEdit(.Back)) }
+                } else if cmd && (key == .Backspace || key == .Delete) { ui.Reply.Send(Msg.TextEdit(.Word { back: key == .Backspace })) }
+                else if key == .Backspace { ui.Reply.Send(Msg.TextEdit(.Back)) }
                 else if key == .Space && !cmd { ui.Reply.Send(Msg.TextEdit(.Typed(" "))) }
                 else if key == .Delete { ui.Reply.Send(Msg.TextEdit(.Del)) }
                 else if key == .Enter { ui.Reply.Send(Msg.TextEdit(.Enter)) }
