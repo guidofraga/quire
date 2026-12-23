@@ -5,11 +5,32 @@ pub fn document_argument(args: Vec<str>) -> Option<str> {
     let skip = false
     for a in args {
         if skip { skip = false }
-        else if a == "--headless-render" || a == "--frames" || a == "--zoom" { skip = true }
-        else if a == "--dark" || a == "--no-outline" { continue }
+        else if a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" { skip = true }
+        else if a == "--dark" || a == "--no-script" { continue }
         else if !a.starts_with("--") { return .Some(a.clone()) }
     }
     .None
+}
+
+/// The directory of the shipped text fonts: beside the binary's checkout, else under the
+/// current directory. `$QUIRE_FONTS` overrides.
+fn text_fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("QUIRE_FONTS") is .Some(dir) { return dir }
+    let tries: Vec<str> = ["app/fonts", "blood/app/fonts"]
+    let cmdline: Option<str> = try std.sys.Fs.read_text("/proc/self/cmdline")
+    if cmdline is .Some(line) {
+        let end = 0u64
+        let slash = 0u64
+        while end < line.len() && line.byte(end) != 0 {
+            if line.byte(end) == '/' { slash = end + 1 }
+            end += 1
+        }
+        if slash > 0 { tries = ["${line[..slash]}../app/fonts", "app/fonts", "blood/app/fonts"] }
+    }
+    for dir in tries {
+        if std.sys.Fs.exists("$dir/QuireText-Regular.woff") ?? false { return dir.clone() }
+    }
+    "app/fonts"
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
@@ -24,14 +45,25 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
                 if z >= 0.3 && z <= 3.0 { s.zoom = z }
             }
             if a == "--dark" { s.dark = true }
-            if a == "--no-outline" { s.outline = false }
         }
         if document_argument(args) is .Some(path) { s.open(path) }
+        for i in 0..args.len() {
+            if args[i] == "--show" && i + 1 < args.len() { s.show(args[i + 1]) }
+        }
         let (math, italic) = quire.app.math_view.font_files()
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         r.font(quire.app.math_view.MATH_FACE, math)
         r.font(quire.app.math_view.ITALIC_FACE, italic)
+        let fonts = text_fonts_dir()
+        r.font(TEXT_FACE, "$fonts/QuireText-Regular.woff")
+        r.font(TEXT_BOLD_FACE, "$fonts/QuireText-Bold.woff")
+        r.font(TEXT_ITALIC_FACE, "$fonts/QuireText-Italic.woff")
+        r.font(TEXT_BOLD_ITALIC_FACE, "$fonts/QuireText-BoldItalic.woff")
+        r.font(SANS_FACE, "$fonts/QuireSans-Regular.woff")
+        r.font(SANS_BOLD_FACE, "$fonts/QuireSans-Bold.woff")
+        r.font(SANS_ITALIC_FACE, "$fonts/QuireSans-Italic.woff")
+        r.font(SANS_BOLD_ITALIC_FACE, "$fonts/QuireSans-BoldItalic.woff")
         while r.next(mut s, { _, mut sh =>
             sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0)
             sh.on_close(.Quit)

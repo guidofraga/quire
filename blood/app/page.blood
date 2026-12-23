@@ -159,7 +159,10 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     if item.kind == "math" { math_line(s, mut v, item) }
     else if item.kind == "text" { djot_view(s, mut v, item.source, item.number) }
     else if item.kind == "toc" { contents_view(s, mut v, item) }
-    else if item.kind == "table" { table_view(s, mut v, item, p) }
+    else if item.kind == "table" { table_region(s, mut v, item, p) }
+    else if item.kind == "choice" { choice_region(s, mut v, item, p) }
+    else if item.kind == "values" { values_region(s, mut v, item, p) }
+    else if item.kind == "solve" { solve_region(s, mut v, item, p) }
     else if item.plot is .Some(plot) {
         let labels = quire.app.plot_view.Labels { series: item.series_labels.clone(), x: item.x_label.clone(), y: item.y_label.clone(), z: item.z_label.clone() }
         quire.app.plot_view.draw_labelled(mut v, "plot", plot, px(s, item.w), px(s, item.h), quire.app.plot_view.Theme.light(), labels)
