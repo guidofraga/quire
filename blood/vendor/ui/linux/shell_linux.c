@@ -2194,7 +2194,62 @@ UI_LINUX_INTERNAL uint64_t wayland_clipboard_read(LinuxShell *s, uint8_t *out, u
 UI_LINUX_INTERNAL uint64_t wayland_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
 UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint64_t cap);
 UI_LINUX_INTERNAL uint64_t x11_clipboard_write(LinuxShell *s, const uint8_t *text, size_t len);
+UI_LINUX_INTERNAL uint8_t *x11_clipboard_image(LinuxShell *s, size_t *len);
 #endif
+
+/* What was last dropped on the window, "x y\n" and the list of URIs, until the app takes it. */
+static uint8_t *g_drop;
+static size_t g_drop_len;
+
+UI_LINUX_INTERNAL void ui_linux_drop_put(double x, double y, const uint8_t *uris, size_t len);
+UI_LINUX_INTERNAL void ui_linux_drop_put(double x, double y, const uint8_t *uris, size_t len) {
+    char head[64];
+    int n = snprintf(head, sizeof(head), "%ld %ld\n", (long)x, (long)y);
+    if (n <= 0 || (size_t)n >= sizeof(head) || len == 0u || len > 64u * 1024u) return;
+    uint8_t *all = malloc((size_t)n + len);
+    if (!all) return;
+    memcpy(all, head, (size_t)n);
+    memcpy(all + n, uris, len);
+    free(g_drop);
+    g_drop = all;
+    g_drop_len = (size_t)n + len;
+}
+
+/* An empty `out` answers the length and keeps the drop; a call with room takes it. */
+uint64_t blood_ui_take_drop(uint64_t host, uint8_t *out, uint64_t cap) {
+    (void)host;
+    if (!g_drop) return 0uLL;
+    if (!out || cap == 0uLL) return (uint64_t)g_drop_len;
+    uint64_t n = (uint64_t)g_drop_len <= cap ? (uint64_t)g_drop_len : 0uLL;
+    if (n > 0uLL) memcpy(out, g_drop, g_drop_len);
+    free(g_drop);
+    g_drop = NULL;
+    g_drop_len = 0u;
+    return n;
+}
+
+/* The clipboard's picture, in two calls: an empty `out` fetches it and answers its length, the
+   next call copies it out and lets it go. */
+static uint8_t *g_picture;
+static size_t g_picture_len;
+
+uint64_t blood_ui_clipboard_read_image(uint64_t host, uint8_t *out, uint64_t cap) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead) return 0uLL;
+    if (!out || cap == 0uLL) {
+        free(g_picture);
+        g_picture = NULL;
+        g_picture_len = 0u;
+        if (s->kind == UI_SURFACE_XCB) g_picture = x11_clipboard_image(s, &g_picture_len);
+        return (uint64_t)g_picture_len;
+    }
+    uint64_t n = (g_picture && (uint64_t)g_picture_len <= cap) ? (uint64_t)g_picture_len : 0uLL;
+    if (n > 0uLL) memcpy(out, g_picture, g_picture_len);
+    free(g_picture);
+    g_picture = NULL;
+    g_picture_len = 0u;
+    return n;
+}
 
 // Windowed hosts delegate to Wayland wl_data_device or X11 CLIPBOARD (with a per-window local
 // buffer while owning the selection or when the protocol is unavailable). Headless shells return 0
@@ -2501,6 +2556,15 @@ void blood_ui_wait(uint64_t wait_ms) { (void)wait_ms; }
 uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
     (void)host; (void)out; (void)cap;
     errno = ENOSYS;
+    return 0uLL;
+}
+uint64_t blood_ui_clipboard_read_image(uint64_t host, uint8_t *out, uint64_t cap) {
+    (void)host; (void)out; (void)cap;
+    errno = ENOSYS;
+    return 0uLL;
+}
+uint64_t blood_ui_take_drop(uint64_t host, uint8_t *out, uint64_t cap) {
+    (void)host; (void)out; (void)cap;
     return 0uLL;
 }
 uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) {

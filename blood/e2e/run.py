@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every end to end test of the app, at most five at a time, and one line that says how it went.
+"""Every end to end test of the app, five at a time (at most twelve), and one line that says how it went.
 
     python3 -I blood/e2e/run.py --app PATH [--oracle PATH] [--out DIR] [--jobs N]
 
@@ -43,7 +43,10 @@ def plan():
         if name == ME or "__main__" not in text:
             continue
         if name != "drive.py" and "drive.main" not in text:
-            jobs.append((name[:-3], path, None))
+            if name == "monkey.py":
+                jobs += [("monkey %d" % seed, path, None) for seed in (1, 2, 3)]
+            else:
+                jobs.append((name[:-3], path, None))
             continue
         code, out = run([sys.executable, "-I", path, "--list"], 60)
         listed = [n for n in out.split() if n != "look"]
@@ -54,7 +57,8 @@ def plan():
             if n not in seen:
                 seen.add(n)
                 jobs.append((n, path, n))
-    return jobs
+    # the whole files take longest: first, so nothing waits for them at the end
+    return sorted(jobs, key=lambda job: job[2] is not None)
 
 
 def main():
@@ -71,28 +75,30 @@ def main():
 
     def one(job):
         label, path, scenario = job
+        monkey = label.startswith("monkey ")
         cmd = [sys.executable, "-I", path]
         if scenario:
             cmd += [scenario]
         cmd += ["--app", app, "--out", a.out]
-        if label == "monkey":
-            # fixed seeds, so a failure repeats; no run starts after --until seconds
-            cmd += ["--seeds", "1..3", "--steps", "20", "--until", "90"]
-        if a.oracle and (scenario or label == "monkey"):
+        if monkey:
+            # a fixed seed each, so a failure repeats; no run starts after --until seconds
+            seed = label.split()[1]
+            cmd += ["--seeds", seed + ".." + seed, "--steps", "20", "--until", "90"]
+        if a.oracle and (scenario or monkey):
             cmd += ["--oracle", a.oracle]
         code, out = run(cmd, 120 if scenario else 240)
         # monkey reports by seed, not with PASS lines
-        passed = " 0 failures" in out if label == "monkey" else "PASS " in out
+        passed = " 0 failures" in out if monkey else "PASS " in out
         ok = code == 0 and passed and "FAIL" not in out
         why = [line for line in out.splitlines() if line.startswith(("FAIL", "ERROR", "took"))]
         return label, ok, why or out.strip().splitlines()[-3:]
 
     jobs = plan()
-    if not a.oracle and any(job[0] == "monkey" for job in jobs):
+    if not a.oracle and any(job[0].startswith("monkey") for job in jobs):
         print("e2e: skipping monkey, it needs --oracle")
-        jobs = [job for job in jobs if job[0] != "monkey"]
+        jobs = [job for job in jobs if not job[0].startswith("monkey")]
     failed = []
-    with concurrent.futures.ThreadPoolExecutor(max(1, min(a.jobs, 5))) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max(1, min(a.jobs, 12))) as pool:
         for label, ok, why in pool.map(one, jobs):
             if not ok:
                 failed.append(label)

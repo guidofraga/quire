@@ -22,6 +22,7 @@ pub struct PanelState {
     hits: Vec<str> = []
     anchor: f32 = 0.0
     note_menu: str = ""
+    tm: TreeState = TreeState {}
     lang: quire.i18n.Lang = quire.i18n.Lang.En
     whole_word: bool = false
     /// The outline's tab: 0 headings, 1 figures, 2 checks.
@@ -54,6 +55,7 @@ pub struct PanelState {
     NoteMenu(str)
     NoteMove { rel: str, to: str }
     NoteTrash(str)
+    Tree(TreeMsg)
     ClosePage
     FindStep(bool)
     ReplaceOne
@@ -396,9 +398,10 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         }
         .Anchor(y) => if s.panel.open == "" { s.panel.anchor = y }
         .NoteMenu(rel) => s.panel.note_menu = if s.panel.note_menu == rel { "" } else { rel.clone() }
-        .NoteMove { rel, to } => move_note(mut s, rel, to)
+        .NoteMove { rel, to } => move_tree(mut s, rel, to)
         .NoteTrash(rel) => trash_note(mut s, rel)
         .Pick(m) => pick_update(mut s, m)
+        .Tree(m) => tree_update(mut s, m, mut cmds)
         .ClosePage => {
             s.panel.open = ""
             s.panel.focus = ""

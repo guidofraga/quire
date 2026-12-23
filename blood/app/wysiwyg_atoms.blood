@@ -1,0 +1,139 @@
+/// What a text holds that is edited as one character (inline math, value fields, cross
+/// references), and the guards that keep attributes where they are.
+namespace quire.app
+
+@derive(Copy)
+pub struct Atom1 { from: u64, to: u64 }
+
+fn wa_ticks(s: str, at: u64) -> u64 {
+    let n: u64 = 0
+    while at + n < s.len() && s.byte(at + n) == '`' { n += 1 }
+    n
+}
+
+/// Past the closing run of `ticks` backticks, for verbatim opened at `from`.
+fn wa_verbatim(s: str, from: u64, ticks: u64) -> u64 {
+    let i = from + ticks
+    while i < s.len() {
+        let n = wa_ticks(s, i)
+        if n == ticks { return i + n }
+        i += if n > 0 { n } else { 1 }
+    }
+    s.len()
+}
+
+fn wa_past(s: str, at: u64, close: u8) -> u64 {
+    let i = at
+    while i < s.len() && s.byte(i) != close && s.byte(i) != '\n' { i += 1 }
+    if i < s.len() && s.byte(i) == close { i + 1 } else { at }
+}
+
+/// The source ranges of the atoms, in order.
+pub fn atom_spans(s: str) -> Vec<Atom1> {
+    let out: Vec<Atom1> = []
+    let fields = quire.doc.djot.field_spans(s)
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        let c = s.byte(i)
+        if c == '\\' { i += 2; continue }
+        if c == '$' {
+            let d: u64 = if i + 1 < n && s.byte(i + 1) == '$' { 2 } else { 1 }
+            let t = wa_ticks(s, i + d)
+            if t > 0 {
+                let end = wa_verbatim(s, i + d, t)
+                out.push(Atom1 { from: i, to: end })
+                i = end
+                continue
+            }
+        }
+        if c == '`' {
+            let end = wa_verbatim(s, i, wa_ticks(s, i))
+            if s[end..].starts_with("{=qfield}") {
+                out.push(Atom1 { from: i, to: end + 9 })
+                i = end + 9
+                continue
+            }
+            i = end
+            continue
+        }
+        if c == '{' {
+            let found: u64 = 0
+            for f in fields { if f.from == i { found = f.to } }
+            if found > i {
+                out.push(Atom1 { from: i, to: found })
+                i = found
+                continue
+            }
+            // attributes: nothing inside them is an atom
+            let end = wa_past(s, i + 1, '}')
+            i = if end > i + 1 { end } else { i + 1 }
+            continue
+        }
+        if c == '[' && boundary(s, i) && s[i..].starts_with("[](#ref:") {
+            let end = wa_past(s, i + 3, ')')
+            if end > i + 3 {
+                if end < n && s.byte(end) == '{' { end = wa_past(s, end + 1, '}') }
+                out.push(Atom1 { from: i, to: end })
+                i = end
+                continue
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+/// Whether `at` lies strictly inside an atom.
+pub fn inside_atom(spans: Vec<Atom1>, at: u64) -> bool {
+    for a in spans { if at > a.from && at < a.to { return true } }
+    false
+}
+
+/// Whether every unit a reader sees is an atom whose source is known.
+pub fn atoms_known(source: str) -> bool {
+    let seen: str = shown(source).seen.clone()
+    let units: u64 = 0
+    for i in 0..seen.len() { if seen.byte(i) == 0x01u8 { units += 1 } }
+    units == atom_spans(source).len()
+}
+
+/// A line that only says what the next block is (`{.title}`).
+fn wa_attr_line(line: str) -> bool {
+    let t: str = "${line.trim()}"
+    t.starts_with("{") && !t.starts_with("{=") && t.ends_with("}") && !t.contains("]{")
+}
+
+/// The start of the line before the one starting at `start`, when that is an attribute line.
+pub fn attr_line_before(source: str, start: u64) -> Option<u64> {
+    if start == 0 || start > source.len() { return .None }
+    let end = start - 1
+    let from = end
+    while from > 0 && source.byte(from - 1) != '\n' { from -= 1 }
+    if wa_attr_line("${source[from..end]}") { .Some(from) } else { .None }
+}
+
+fn wa_words(seen: str) -> str {
+    let out = ""
+    for part in seen.split("\n") {
+        for w in part.split(" ") { out.push(w.clone()) }
+    }
+    out
+}
+
+/// Whether two sources show the same words: a break that leaves markup in the text does not.
+pub fn same_words(a: str, b: str) -> bool {
+    wa_words(shown(a).seen) == wa_words(shown(b).seen)
+}
+
+/// `next` without a span that lost its last character (`[]{color=red}`).
+pub fn without_empty_span(next: str) -> str {
+    for i in 0..next.len() {
+        if next.byte(i) != '[' || !boundary(next, i) || !next[i..].starts_with("[]{") { continue }
+        let end = wa_past(next, i + 3, '}')
+        if end <= i + 3 { continue }
+        let out: str = "${next[..i]}${next[end..]}"
+        if same_words(out, next) { return out }
+    }
+    "${next[..next.len()]}"
+}

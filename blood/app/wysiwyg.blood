@@ -27,6 +27,7 @@ fn show_inlines(mut s: Shown, list: Vec<quire.doc.djot.Inline>) {
             .Field(t) => { s.shape.push("<field>${t}</>"); s.seen.push("\u{1}") }
             .Link { url, email, children, attrs } => {
                 s.shape.push("<a $url $email ${attrs_text(attrs)}>")
+                if url.starts_with("#ref:") { s.seen.push("\u{1}") }
                 show_inlines(mut s, children)
                 s.shape.push("</>")
             }
@@ -114,8 +115,9 @@ fn boundary(s: str, i: u64) -> bool { i >= s.len() || (s.byte(i) & 0xc0u8) != 0x
 pub fn caret_places(source: str) -> Vec<(u64, u64)> {
     let before = shown(source)
     let out: Vec<(u64, u64)> = []
+    let spans = atom_spans(source)
     for i in 0..(source.len() + 1) {
-        if !boundary(source, i) { continue }
+        if !boundary(source, i) || inside_atom(spans, i) { continue }
         // a probe no document holds, so its place in the result is not ambiguous
         let after = shown("${source[..i]}\u{e000}${source[i..]}")
         let .Some(k) = added_at(before.seen, after.seen, "\u{e000}") else { continue }
@@ -128,6 +130,7 @@ pub fn caret_places(source: str) -> Vec<(u64, u64)> {
 /// The source with `text` typed at source offset `at`, or `.None` where that would change
 /// anything but the visible text at that place (typed markup included).
 pub fn type_at(source: str, at: u64, text: str) -> Option<str> {
+    if inside_atom(atom_spans(source), at) { return .None }
     let next: str = "${source[..at]}$text${source[at..]}"
     let before = shown(source)
     let after = shown(next)
@@ -139,9 +142,17 @@ pub fn type_at(source: str, at: u64, text: str) -> Option<str> {
 /// The source without the visible character that ends at source offset `end`.
 pub fn delete_before(source: str, end: u64) -> Option<str> {
     if end == 0 || end > source.len() { return .None }
+    // an atom goes whole
+    for a in atom_spans(source) {
+        if end > a.from && end <= a.to { return .Some("${source[..a.from]}${source[a.to..]}") }
+    }
     let from = end - 1
     while from > 0 && !boundary(source, from) { from -= 1 }
-    let next: str = "${source[..from]}${source[end..]}"
+    // an escaped character goes with its backslash
+    let slashes: u64 = 0
+    while slashes < from && source.byte(from - 1 - slashes) == '\\' { slashes += 1 }
+    let cut = from - slashes % 2
+    let next: str = "${source[..cut]}${source[end..]}"
     // the last character there is takes its paragraph with it
     if next == "" { return .Some(next) }
     let before = shown(source)
@@ -149,7 +160,7 @@ pub fn delete_before(source: str, end: u64) -> Option<str> {
     let gone: str = "${source[from..end]}"
     if added_at(after.seen, before.seen, gone) is .None { return emptied(source, from, end) }
     if added_at(after.shape, before.shape, gone) is .None { return emptied(source, from, end) }
-    .Some(next)
+    .Some(without_empty_span(next))
 }
 
 /// The last character of a marked run goes with its markers (`*b*`, `{=b=}`).
@@ -159,7 +170,7 @@ fn emptied(source: str, from: u64, end: u64) -> Option<str> {
     for w in [1u64, 2u64] {
         if from < w || end + w > source.len() { continue }
         let open = source.byte(from - w)
-        if !(open == '*' || open == '_' || open == '^' || open == '~' || open == '{') { continue }
+        if !(open == '*' || open == '_' || open == '^' || open == '~' || open == '{' || open == '`') { continue }
         if !boundary(source, end + w) { continue }
         let next: str = "${source[..from - w]}${source[end + w..]}"
         if added_at(shown(next).seen, before.seen, gone).is_some() { return .Some(next) }

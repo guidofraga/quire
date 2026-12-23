@@ -35,7 +35,6 @@ pub enum PickMsg {
     Release { rel: str, x: f32, y: f32 }
     Cancel
     Escape
-    Menu(str)
     MoveTo(str)
     NewSection
     AskTrash
@@ -55,7 +54,7 @@ fn shown_rows(s: State) -> Vec<BookRow> {
     out
 }
 
-fn open_rel(s: State) -> str {
+fn shown_open(s: State) -> str {
     for r in s.panel.notes {
         if !r.section && current_note(s, r.rel) { return r.rel.clone() }
     }
@@ -76,7 +75,7 @@ fn top_rows(s: State, rels: Vec<str>) -> Vec<str> {
 fn toggle_pick(mut s: State, rel: str) {
     let now: Vec<str> = []
     if s.panel.pick.picked.len() == 0 {
-        let open = open_rel(s)
+        let open = shown_open(s)
         if open != "" && open != rel { now.push(open) }
     } else {
         for r in s.panel.pick.picked {
@@ -90,7 +89,7 @@ fn toggle_pick(mut s: State, rel: str) {
 }
 
 fn range_pick(mut s: State, rel: str) {
-    let from = if s.panel.pick.from != "" { s.panel.pick.from.clone() } else { open_rel(s) }
+    let from = if s.panel.pick.from != "" { s.panel.pick.from.clone() } else { shown_open(s) }
     let rows = shown_rows(s)
     let a: u64 = rows.len()
     let b: u64 = rows.len()
@@ -172,8 +171,21 @@ fn changes_nothing(s: State, rels: Vec<str>, to: str, at: u64) -> bool {
 /// Moves `rels` to `to`; the open note is written first and followed to where it went.
 fn move_picked(mut s: State, rels: Vec<str>, to: str, at: Option<u64>) needs { std.sys.Fs } {
     if !saved_note(mut s) { return }
-    let open = open_rel(s)
+    let open = shown_open(s)
     let root = s.panel.book.clone()
+    // one item alone can be put back, as a move from the menu
+    let back: Vec<MoveUndo> = []
+    if rels.len() == 1 {
+        let dir = quire.service.notebook.parent_rel(rels[0])
+        let index: u64 = 0
+        for r in s.panel.notes {
+            if r.rel == rels[0] { break }
+            if quire.service.notebook.parent_rel(r.rel) == dir { index += 1 }
+        }
+        let name = quire.service.notebook.file_name(rels[0])
+        back.push(MoveUndo { now: quire.service.notebook.join_rel(to, name), dir: dir.clone(), index, what: row_name(s, rels[0]) })
+    }
+    let place: str = if to == "" { s.panel.book_name.clone() } else { row_name(s, to) }
     let done = try quire.service.notebook.move_items(root, rels.clone(), to, at)
     match done {
         .Ok(moved) => {
@@ -188,6 +200,12 @@ fn move_picked(mut s: State, rels: Vec<str>, to: str, at: Option<u64>) needs { s
             }
             end_pick(mut s)
             follow(mut s, was, now)
+            s.panel.tm.said = ""
+            if back.len() == 1 {
+                let what = back[0].what.clone()
+                s.panel.tm.undo.push(back[0].clone())
+                s.panel.tm.said = say(mut s, "notebook.moved", what, place)
+            }
         }
         .Err(e) => s.message = quire.i18n.tv(s.panel.lang, "notebook.couldNot.moveMany", [quire.i18n.Arg.of_str("error", e.message)])
     }
@@ -196,7 +214,7 @@ fn move_picked(mut s: State, rels: Vec<str>, to: str, at: Option<u64>) needs { s
 fn trash_picked(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if !saved_note(mut s) { return }
     let rels = top_rows(s, s.panel.pick.picked)
-    let open = open_rel(s)
+    let open = shown_open(s)
     let root = s.panel.book.clone()
     let was = false
     let failed = ""
@@ -360,10 +378,6 @@ fn pick_update(mut s: State, m: PickMsg) needs { std.sys.Fs, std.sys.Env, std.sy
         }
         .Cancel => end_drag(mut s)
         .Escape => { let _ = pick_escape(mut s) }
-        .Menu(rel) => {
-            s.panel.pick.menu = rel.clone()
-            s.panel.pick.asking = false
-        }
         .MoveTo(to) => {
             let rels = top_rows(s, s.panel.pick.picked)
             move_picked(mut s, rels, to, .None)
@@ -381,13 +395,10 @@ fn pick_update(mut s: State, m: PickMsg) needs { std.sys.Fs, std.sys.Env, std.sy
 /// The pointer and keys of one row of the tree.
 fn row_input(s: State, mut v: ui.View<Msg>, rel: str) {
     let row: str = rel.clone()
-    let many = is_picked(s, rel) && s.panel.pick.picked.len() > 1
     v.on_input({ move e =>
         match e.kind {
             .Down { button, .. } => {
-                if button == ui.Button.Right {
-                    if many { ui.Reply.Send(Msg.Panel(.Pick(.Menu(row.clone())))) } else { ui.Reply.Pass }
-                } else if button != ui.Button.Left { ui.Reply.Pass }
+                if button != ui.Button.Left { ui.Reply.Pass }
                 else if e.mods.shift { ui.Reply.Send(Msg.Panel(.Pick(.Range(row.clone())))) }
                 else if e.mods.ctrl || e.mods.cmd { ui.Reply.Send(Msg.Panel(.Pick(.Toggle(row.clone())))) }
                 else { ui.Reply.Send(Msg.Panel(.Pick(.Press { rel: row.clone(), x: e.x, y: e.y }))) }

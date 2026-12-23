@@ -1,0 +1,6 @@
+/// `color`: Blood's `pkg/color` (MIT), needed by `svg`.
+Package {
+    name: "color"
+    src: "."
+    caps: []
+}
