@@ -64,6 +64,8 @@ test "parity notebook: paths join and are recognised" {
     assert note_path(s, "Mechanics/Kinematics.quirez") == "/Users/ana/Physics/Mechanics/Kinematics.quirez"
     s.path = "/Users/ana/Physics/Mechanics/Kinematics.quirez"
     assert open_rel(s) == "Mechanics/Kinematics.quirez"
+    s.path = "/Users/ana/Physics/Mechanics"
+    assert open_rel(s) == ""
     s.path = "/Users/ana/Physics2/Note.quire"
     assert open_rel(s) == ""
     s.path = ""
@@ -209,5 +211,16 @@ test "parity notebook: a Trash that refuses leaves the note, with its edits save
         }
         let file = std.path.join(dir, "Syllabus.quire/document.json")
         assert std.sys.Fs.read_text(file)?.contains("2 'm") && !s.dirty && s.message != ""
+    }
+}
+
+test "parity notebook: the sections above the open note head the window" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-parity-trail")?
+        let dir: str = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = nb_book(dir)?
+        assert nb_said(note_trail(s, "Mechanics/Forces/Friction.quire")) == "Mechanics;Forces;"
+        assert nb_said(note_trail(s, "Syllabus.quire")) == ""
     }
 }

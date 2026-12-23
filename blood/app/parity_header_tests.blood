@@ -54,3 +54,73 @@ test "parity header: which pages an edit reaches" {
     assert scope_label(2, true, true, 1) == "Odd pages but the first"
     assert scope_label(1, true, true, 1) == "Even pages"
 }
+
+test "parity header: a slot splits into text and the fields it knows" {
+    let t = hf_tokens("Page {page} of {pages}")
+    assert t.len() == 4
+    assert !t[0].field && t[0].text == "Page " && t[1].field && t[1].text == "page"
+    assert !t[2].field && t[2].text == " of " && t[3].field && t[3].text == "pages"
+    assert hf_tokens("{date}").len() == 1 && hf_tokens("{date}")[0].field
+    assert hf_tokens("").len() == 0
+}
+
+test "parity header: braces that are not a field stay text" {
+    let t = hf_tokens("{nope} {page} {")
+    assert t.len() == 3
+    assert !t[0].field && t[0].text == "{nope} " && t[1].field && t[2].text == " {"
+}
+
+test "parity header: the tokens give back exactly the text" {
+    let texts: Vec<str> = ["{author} | {company}", "{page} / {pages}", "a{section}b", "{x}{title}{", "plain"]
+    for t in texts { assert hf_text(hf_tokens(t)) == t }
+}
+
+test "parity header: a slot is one line with ordinary spaces" {
+    assert hf_one_line("a\u{a0}b\nc") == "a b c"
+}
+
+test "parity header: a session that changes nothing adds no undo step" {
+    let s = State.new()
+    s.canvas = false
+    s.doc.json = json_of("{\"format\":\"quire/1\",\"page\":{}}")
+    let dirty = s.dirty
+    s.hf_message(.Open { header: true, page: 0 }, 0)
+    s.hf_message(.Done, 0)
+    assert s.dirty == dirty
+}
+
+test "parity header: each tool stores what the original stores" {
+    let d = json_of("{\"page\":{}}")
+    assert hf_tool(d, true, .Size(true)).encode() == "{\"page\":{\"header\":{\"size\":9}}}"
+    assert hf_tool(hf_tool(d, true, .Size(true)), true, .Size(false)).encode() == "{\"page\":{}}"
+    assert hf_tool(d, true, .Bold).encode() == "{\"page\":{\"header\":{\"bold\":true}}}"
+    assert hf_tool(d, false, .Rule).encode() == "{\"page\":{\"footer\":{\"rule\":{}}}}"
+    assert hf_tool(d, true, .Colour).encode() == "{\"page\":{\"header\":{\"color\":\"#1b1d22\"}}}"
+    assert hf_tool(d, true, .FirstPage).encode() == "{\"page\":{\"firstPage\":{\"header\":false}}}"
+    assert hf_tool(hf_tool(d, true, .FirstPage), true, .FirstPage).encode() == "{\"page\":{}}"
+    let both = hf_tool(json_of("{\"page\":{\"header\":{\"left\":\"a\"}}}"), true, .OddEven)
+    assert both.encode() == "{\"page\":{\"header\":{\"left\":\"a\",\"even\":{\"right\":\"a\"}}}}"
+}
+
+test "export: {date} and {time} are those of the export" {
+    let s = State.new()
+    s.doc.json = json_of("{\"format\":\"quire/1\",\"page\":{\"header\":{\"left\":\"{date} {time}\"}}}")
+    s.stamp_clock("2027-01-02", "03:04")
+    let first = s.field_context(1)
+    s.stamp_clock("2027-01-03", "05:06")
+    let second = s.field_context(1)
+    assert first.date != second.date && first.time != second.time
+}
+
+test "fields: a value that wraps does not run over the foot of the page, on screen and in the PDF" {
+    let title = "a very long title of the report ".repeat(6)
+    let text = "{\"format\":\"quire/1\",\"meta\":{\"title\":\"$title\"},\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"t\",\"kind\":\"text\",\"at\":[0,920],\"width\":120,\"text\":\"{title}\"}]}"
+    let d = parse_document(text) ?? empty_document()
+    let s = State.new()
+    s.show_document(d.clone(), "")
+    assert s.pages == 2
+    assert s.items[0].page_y > s.geom.h
+    let layout = quire.pdf.layout_of(d)?
+    assert layout.pages == 2
+    assert layout.regions[0].first == 2
+}

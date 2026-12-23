@@ -159,7 +159,7 @@ pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
         std.Malformed { .. } => ""
     }
     for line in text.lines() {
-        if line.trim() != "" && out.len() < 8 { out.push(line.trim().clone()) }
+        if line.trim() != "" && out.len() < 10 { out.push(line.trim().clone()) }
     }
     out
 }
@@ -167,7 +167,7 @@ pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
 fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
     let list: Vec<str> = [path.clone()]
     for p in s.recent {
-        if p != path && list.len() < 8 { list.push(p.clone()) }
+        if p != path && list.len() < 10 { list.push(p.clone()) }
     }
     s.recent = move list
     if s.private_run { return }
@@ -301,7 +301,7 @@ fn ascii(c: u8) -> str {
 }
 
 /// Menu rows, palette entries, buttons and shortcuts by command id (actions.blood).
-fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if cmd.starts_with("submenu:") {
         let name = s.menu.split(" ")[0].clone()
         s.menu = "$name $cmd"
@@ -324,7 +324,7 @@ fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env
 
 /// A gallery pick: at the caret of the formula.
 fn insert_snippet(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
-    math_insert(mut s, text)
+    if !tm_template(mut s, text, mut cmds) { math_insert(mut s, text) }
     focus_editor(s, mut cmds)
 }
 
@@ -351,6 +351,8 @@ fn command_msg(id: u64) -> Msg {
 }
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    // work elsewhere on the page ends a header or footer session
+    if s.hf.is_some() && (msg is .PageClick { x: _, y: _ } || msg is .Select(_) || msg is .BeginEdit) { s.end_hf() }
     if msg is .Autosave(generation) {
         if generation == 0 { s.rescue_due = false }
         if generation == 0 || generation == s.edits { s.keep_recovery() }
@@ -359,6 +361,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     if msg is .NoteSave {
         note_timer(mut s, mut cmds)
         if !s.dirty && s.kept { s.keep_recovery() }
+        toast_settle(mut s, mut cmds)
         return
     }
     if msg is .Window(focused) {
@@ -366,6 +369,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         if !focused && s.focused {
             note_save_now(mut s)
             if !s.dirty && s.kept { s.keep_recovery() }
+            toast_settle(mut s, mut cmds)
         }
         // As the original: files changed by others are looked for when the window is back.
         if focused && !s.focused {
@@ -673,7 +677,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .SetRegion { id, json } => s.set_region(id, json)
         .Plot(m) => update_plot(mut s, m, mut cmds)
         .SetMeta { json } => s.set_meta(json)
-        .Hf(m) => s.hf_message(m, (std.time.wall_ns() / 1_000_000).to_u64())
+        .Hf(m) => {
+            let picked: Option<u64> = if m is .Pick(i) { .Some(i) } else { .None }
+            s.hf_message(m, (std.time.wall_ns() / 1_000_000).to_u64())
+            if picked is .Some(i) { cmds.focus(hf_slot_id(s, i)) }
+        }
         .Dlg(m) => {
             update_dialogs(mut s, m.clone(), mut cmds)
             if s.dlg.open == "templates" && s.act.templates.len() == 0 { s.list_templates() }

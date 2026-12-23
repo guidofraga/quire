@@ -13,6 +13,8 @@ namespace quire.app
     Undo
     Redo
     Done
+    /// A slot shown as chips was clicked.
+    Pick(u64)
 }
 
 /// Undo inside one session: snapshots of the band, typing in one slot joined.
@@ -54,7 +56,8 @@ pub fn SlotHistory.redo(mut h: SlotHistory, state: str) -> Option<str> {
 pub struct HfEdit {
     header: bool
     page: u64
-    slot: u64 = 0
+    /// 3 until one is typed in or picked: a field then goes to the left one.
+    slot: u64 = 3
     history: SlotHistory = SlotHistory {}
 }
 
@@ -62,6 +65,54 @@ const HF_SLOTS: [str; 3] = ["left", "center", "right"]
 const HF_FIELDS: [str; 9] = ["page", "pages", "date", "time", "file", "title", "author", "company", "section"]
 const HF_COLOURS: [str; 7] = ["", "#1b1d22", "#555b65", "#a9a9a9", "#1d5fa8", "#b42318", "#1a7f37"]
 const HF_SIZES: [f64; 8] = [6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 14.0]
+
+/// A piece of a slot: text, or a field by its name.
+pub struct HfToken { field: bool, text: str }
+
+/// A slot's stored string as text and the fields it knows; other braces stay text.
+pub fn hf_tokens(text: str) -> Vec<HfToken> {
+    let out: Vec<HfToken> = []
+    let plain: str = ""
+    let first = true
+    for piece in text.split("{") {
+        if first {
+            plain.push(piece)
+            first = false
+            continue
+        }
+        let name = ""
+        for key in HF_FIELDS {
+            if piece.starts_with("$key}") { name = key.clone() }
+        }
+        if name == "" {
+            plain.push("{")
+            plain.push(piece)
+        } else {
+            if plain != "" { out.push(HfToken { field: false, text: plain.clone() }) }
+            plain = piece[name.len() + 1..].clone()
+            out.push(HfToken { field: true, text: name.clone() })
+        }
+    }
+    if plain != "" { out.push(HfToken { field: false, text: plain.clone() }) }
+    out
+}
+
+/// The tokens back as the text in the file.
+pub fn hf_text(tokens: Vec<HfToken>) -> str {
+    let out: str = ""
+    for t in tokens {
+        if t.field { out.push("{${t.text}}") } else { out.push(t.text) }
+    }
+    out
+}
+
+/// A slot is one line with ordinary spaces.
+pub fn hf_one_line(text: str) -> str { text.replace("\n", " ").replace("\r", "").replace("\u{a0}", " ") }
+
+fn hf_has_field(text: str) -> bool {
+    for t in hf_tokens(text) { if t.field { return true } }
+    false
+}
 
 fn hf_object(j: std.json.Value, key: str) -> std.json.Value {
     if j.get_view(key) is .Some(v) { return v.to_owned() }
@@ -163,9 +214,16 @@ fn hf_restore(mut s: State, header: bool, saved: str) {
 fn hf_change(mut s: State, next: std.json.Value, slot: u64, typing: bool, now_ms: u64) {
     let .Some(ed) = s.hf else { return }
     let header = ed.header
+    let first = ed.history.past.len() == 0 && ed.history.future.len() == 0
     let before = hf_band_json(s, header)
+    let old = s.doc.json.clone()
     s.doc.json = next.clone()
     if hf_band_json(s, header) == before { return }
+    if first {
+        s.doc.json = old.clone()
+        s.checkpoint()
+        s.doc.json = next.clone()
+    }
     let taken = std.mem.replace(mut s.hf, .None)
     if move taken is .Some(open) {
         open.history.before(before, slot, typing, now_ms)
@@ -189,19 +247,19 @@ pub fn State.hf_message(mut s: State, m: HfMsg, now_ms: u64) {
             s.commit()
             s.selected = ""
             s.end_hf()
-            s.checkpoint()
             s.hf = .Some(HfEdit { header, page })
         },
         .Type { slot, text } => {
             let .Some(ed) = s.hf else { return }
-            let next = hf_write(s.doc.json, ed.header, ed.page, HF_SLOTS[std.num.min<u64>(slot, 2)], text)
+            let next = hf_write(s.doc.json, ed.header, ed.page, HF_SLOTS[std.num.min<u64>(slot, 2)], hf_one_line(text))
             hf_change(mut s, next, slot, true, now_ms)
         },
         .Field(key) => {
             let .Some(ed) = s.hf else { return }
-            let at = HF_SLOTS[ed.slot]
+            let slot = if ed.slot > 2 { 0u64 } else { ed.slot }
+            let at = HF_SLOTS[slot]
             let next = hf_write(s.doc.json, ed.header, ed.page, at, "${hf_read(s.doc.json, ed.header, ed.page, at)}{$key}")
-            hf_change(mut s, next, ed.slot, false, now_ms)
+            hf_change(mut s, next, slot, false, now_ms)
         },
         .Tool(tool) => {
             let .Some(ed) = s.hf else { return }
@@ -242,6 +300,13 @@ pub fn State.hf_message(mut s: State, m: HfMsg, now_ms: u64) {
             }
         },
         .Done => s.end_hf(),
+        .Pick(slot) => {
+            let taken = std.mem.replace(mut s.hf, .None)
+            if move taken is .Some(open) {
+                open.slot = std.num.min<u64>(slot, 2)
+                s.hf = .Some(move open)
+            }
+        },
     }
 }
 
@@ -259,6 +324,15 @@ pub fn hf_sheet(s: State, mut v: ui.View<Msg>, page: u64) {
     if s.canvas { return }
     hf_margin(s, mut v, page, true)
     hf_margin(s, mut v, page, false)
+}
+
+/// The focus id of slot `i` of the open band.
+pub fn hf_slot_id(s: State, i: u64) -> ui.Id {
+    let .Some(e) = s.hf else { return ui.Id.none() }
+    let key = (if e.header { 5000000u64 } else { 6000000u64 }) + e.page + 100000
+    let at = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet")
+    let name: str = if i == 0 { "s0" } else if i == 1 { "s1" } else { "s2" }
+    at.index(key).child("band-slots").child(name).child(HF_SLOTS[std.num.min<u64>(i, 2)])
 }
 
 /// The open band, drawn over the page's regions.
@@ -297,7 +371,13 @@ fn hf_editor(s: State, mut v: ui.View<Msg>, page: u64, header: bool) {
                 let style = v.style(ui.Style { color: .Some(rgb(0x1b1d22)), bg: .Some(rgb(0xffffff)), border: .Some(rgb(0x9db4e0)), border_w: 1.0, radius: 4.0, pad: ui.Insets.xy(5.0, 2.0), font: ui.Font.sized(12.0, 0) })
                 let name = hf_band_name(s, header)
                 let slot = quire.i18n.t(s.dlg.lang, "header.slotName.${HF_SLOTS[i]}")
-                v.field(HF_SLOTS[i], "$name $slot", hf_read(s.doc.json, header, page, HF_SLOTS[i]), ui.FieldSpec { style, w: .Fixed(third), h: .Fixed(24.0) }) { move t => Msg.Hf(.Type { slot: i, text: move t }) }
+                let value = hf_read(s.doc.json, header, page, HF_SLOTS[i])
+                let active = if s.hf is .Some(e) { e.slot == i } else { false }
+                v.stack("s${i}", ui.Box { w: .Fixed(third), h: .Fixed(24.0) }) { mut v =>
+                    v.field(HF_SLOTS[i], "$name $slot", value.clone(), ui.FieldSpec { style, w: .Fixed(third), h: .Fixed(24.0) }) { move t => Msg.Hf(.Type { slot: i, text: move t }) }
+                    // the slot not in use takes the click here, so that a field button adds to it
+                    if !active { hf_idle(s, mut v, i, value.clone(), third) }
+                }
             }
         }
     }
@@ -324,6 +404,29 @@ fn hf_editor(s: State, mut v: ui.View<Msg>, page: u64, header: bool) {
                 hf_button(mut v, "oddeven", quire.i18n.t(s.dlg.lang, "header.differentOddEven"), odd_even, .Tool(.OddEven))
                 hf_button(mut v, "done", quire.i18n.t(s.dlg.lang, "header.done"), false, .Done)
             }
+        }
+    }
+}
+
+/// Over a slot not in use: a button that picks it, and its fields as chips named in words.
+fn hf_idle(s: State, mut v: ui.View<Msg>, i: u64, value: str, width: f32) {
+    let clear = v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, 0) })
+    v.button_box("pick", value.clone(), .Fixed(width), .Fixed(24.0), clear, .Hf(.Pick(i)))
+    if !hf_has_field(value) { return }
+    let back = v.style(ui.Style { bg: .Some(rgb(0xffffff)), border: .Some(rgb(0x9db4e0)), border_w: 1.0, radius: 4.0 })
+    v.row("chips", ui.Box { w: .Fixed(width), h: .Fixed(24.0), gap: 1.0, align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: back }) { mut v =>
+        v.decorative()
+        let n: u64 = 0
+        for t in hf_tokens(value) {
+            if t.field {
+                let chip = v.style(ui.Style { bg: .Some(rgb(0xdbe7fb)), radius: 4.0, pad: ui.Insets.xy(4.0, 1.0) })
+                v.row_ix(n, ui.Box { w: .Hug, h: .Hug, style: chip }) { mut v =>
+                    text_in(mut v, "n", quire.i18n.t(s.dlg.lang, "field.${t.text}"), 11.0, 1, rgb(0x1d3f7a))
+                }
+            } else {
+                v.row_ix(n, ui.Box { w: .Hug, h: .Hug }) { mut v => text_in(mut v, "n", t.text.clone(), 12.0, 0, rgb(0x1b1d22)) }
+            }
+            n += 1
         }
     }
 }

@@ -39,6 +39,7 @@ fn note_save_now(mut s: State) needs { std.sys.Fs } {
     let said = s.message.clone()
     // never written anew where the file has gone: that is a person's choice
     s.armed = ""
+    let failed = s.note_retries > 0
     if s.write_to(path) {
         s.note_retries = 0
         // a Save As box the person has open stays open
@@ -50,8 +51,8 @@ fn note_save_now(mut s: State) needs { std.sys.Fs } {
             next.was_dirty = true
             s.editing = .Some(move next)
         }
-        // saving by itself says nothing
-        s.message = said.clone()
+        // saving by itself says nothing, and what was said of an earlier failure no longer holds
+        s.message = if failed { "" } else { said.clone() }
     } else if s.conflict == "" {
         s.saving_as = asking
         s.path_field = field.clone()

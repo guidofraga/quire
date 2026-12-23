@@ -165,6 +165,32 @@ def warnings_banner(s):
     check(gone != up and gone != listed, "the banner was not dismissed")
 
 
+@mine
+def note_breadcrumb(s):
+    """The sections above the open note stand before its name; a click on the name renames it."""
+    book = s.path("Book")
+    os.makedirs(book)
+    s.write_doc("Book/Mechanics/Friction.quire", [math(0, "a := 1", 40, 60)], title="Friction")
+    s.start(book)
+    s.shot("crumbs")
+    plain = s.pixels()
+    s.click(440, 20)
+    s.shot("rename")
+    check(s.pixels() != plain, "a click on the name did nothing")
+
+
+@mine
+def welcome_with_recovery(s):
+    """Work left by a crash is offered at a start with no document, over or before Welcome."""
+    old = os.path.join(s.tmp, "config", "quire")
+    os.makedirs(old, exist_ok=True)
+    with open(os.path.join(old, "recovery-blood-2000-01-01.json"), "w") as f:
+        json.dump({"doc": {"format": "quire/1", "meta": {}, "regions": [math(0, "old := 1")]}}, f)
+    s.start()
+    s.settle(1.0)
+    s.shot("start")
+
+
 if __name__ == "__main__":
     for name in list(drive.SCENARIOS):
         if name not in MINE:
