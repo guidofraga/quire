@@ -740,7 +740,11 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "paste" => { s.act.paste_wanted = true }
         "duplicate" => cmds.send(.Duplicate)
         "delete" => cmds.send(.Delete)
-        "select_all" => s.select_all()
+        "select_all" => {
+            s.select_all()
+            // Delete and the arrows belong to the focused region
+            cmds.after(std.time.millis(1), .Refocus)
+        }
         // documents
         "new" => cmds.send(.New(0))
         "new_from_template" => {

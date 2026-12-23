@@ -61,3 +61,7 @@ pageFit	keeps the zoom chosen after it was made to fit	differs		opening a panel 
 thumbnail	draws the first page on paper of the document's size	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none
 thumbnail	keeps every shape inside the printable column	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none
 thumbnail	draws solve blocks and uncollapsed areas	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none
+warnings	are said in English as the backend words them	fixed	parity warnings: said in English as the backend words them	warnings were shown raw, always in English
+warnings	say what changed about rpm, in the backend's words	fixed	parity warnings: what changed about rpm	
+warnings	that nothing here fits are shown as they came	ok	parity warnings: one nothing fits is shown as it came	
+warnings	have every message in every language	ok	parity warnings: every message is in every language	
