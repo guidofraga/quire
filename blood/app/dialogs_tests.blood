@@ -1,0 +1,36 @@
+namespace quire.app
+
+// app/src/commands.test.ts: the ranking the palette shares with commands.ts.
+test "a prefix beats a word start, then anywhere, then letters in order" {
+    assert dlg_score("Insert Math", "ins") == .Some(0)
+    assert dlg_score("Insert Math", "math") == .Some(1)
+    assert dlg_score("Insert Math", "ert") == .Some(2)
+    assert dlg_score("Insert Math", "imh") == .Some(3)
+    assert dlg_score("Insert Math", "xyz") == .None
+}
+
+test "without a query the areas come in menu order, the notebook trailing" {
+    let s = State.new()
+    let rows = dlg_rows(s, "")
+    let groups: Vec<str> = []
+    for r in rows { if r.head { groups.push(r.group.clone()) } }
+    assert groups.len() == 6
+    assert groups[0] == "File" && groups[1] == "Edit" && groups[2] == "Insert"
+    assert groups[3] == "View" && groups[4] == "Help" && groups[5] == "Notebook"
+}
+
+test "a query leads with the best matching group" {
+    let s = State.new()
+    s.query = "zoom in"
+    assert dlg_command_at(s, 0) == "zoom_in"
+}
+
+test "a recent document is named without its folder and extension" {
+    assert dlg_name_of("/home/u/docs/Beam.quire") == "Beam"
+    assert dlg_name_of("/home/u/docs/Beam.quirez") == "Beam"
+    assert dlg_folder_of("/home/u/docs/Beam.quire") == "~/docs"
+}
+
+test "the built-in templates have their first pages" {
+    for i in 0..DLG_BUILTINS.len() { assert dlg_thumb_shapes(i) != "" }
+}

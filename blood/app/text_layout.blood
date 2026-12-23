@@ -1,0 +1,388 @@
+/// Line breaking and placing: everything the page's words are drawn from. Widths come from the
+/// fonts' own advances (`text_metrics.blood`), so no window is needed to measure.
+namespace quire.app.text_view
+
+/// Faces of `Look.face`.
+pub const SERIF: u8 = 0
+pub const SANS: u8 = 1
+pub const ARIAL: u8 = 2
+pub const MONO: u8 = 3
+/// Quire Sans, the bundled face of the "Sans" preset.
+pub const QSANS: u8 = 4
+
+/// The original's Quire Text is set with hinted advances, about this much wider than the font's.
+const SERIF_WIDE: f64 = 1.041
+const TITLE_WIDE: f64 = 1.028
+
+@derive(Copy, Eq)
+pub struct Look {
+    size: f64
+    face: u8 = 0u8
+    bold: bool = false
+    italic: bool = false
+    color: u32 = 0x1b1d22u32
+    under: bool = false
+    strike: bool = false
+    mark: bool = false
+    /// Dotted underline of a cross-reference.
+    dotted: bool = false
+    /// Baseline shift, px down.
+    shift: f64 = 0.0
+    /// Line height over size.
+    line: f64 = 1.3
+    wide: f64 = 1.0
+    /// 1-based index of the link this is part of, 0 for none.
+    link: u64 = 0
+}
+
+pub fn look(face: u8, size: f64, line: f64) -> Look {
+    Look { size, face, line, wide: if face == SERIF { SERIF_WIDE } else if face == QSANS { 1.013 } else { 1.0 } }
+}
+
+fn lookup(table: [u64], cp: u64) -> u64 {
+    let lo: u64 = 0
+    let hi: u64 = table.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let key = table[mid] >> 32
+        if key == cp { return table[mid] & 0xffffffff }
+        if key < cp { lo = mid + 1 } else { hi = mid }
+    }
+    560
+}
+
+pub fn text_width(s: str, l: Look) -> f64 {
+    let units: u64 = 0
+    let hinted = l.face == SERIF && std.f64.abs(l.size - 14.0) < 0.01 && !(l.bold && l.italic)
+    let i: u64 = 0
+    let n = s.len()
+    while i < n {
+        // one UTF-8 sequence
+        let first = s.byte(i).to_u32().to_u64()
+        let (cp0, more): (u64, u64) = if first < 0x80 { (first, 0u64) } else if first >= 0xf0 { (first & 0x07, 3u64) } else if first >= 0xe0 { (first & 0x0f, 2u64) } else { (first & 0x1f, 1u64) }
+        let cp = cp0
+        for k in 1..more + 1 { cp = (cp << 6) | (s.byte(i + k).to_u32().to_u64() & 0x3f) }
+        i += 1 + more
+        units += if hinted {
+            if l.bold { lookup(SERIF_BOLD_14_PX[0..SERIF_BOLD_14_PX.len()], cp) }
+            else if l.italic { lookup(SERIF_ITALIC_14_PX[0..SERIF_ITALIC_14_PX.len()], cp) }
+            else { lookup(SERIF_14_PX[0..SERIF_14_PX.len()], cp) }
+        } else if l.face == SERIF {
+            if l.bold && l.italic { lookup(SERIF_BOLD_ITALIC_ADV[0..SERIF_BOLD_ITALIC_ADV.len()], cp) }
+            else if l.bold { lookup(SERIF_BOLD_ADV[0..SERIF_BOLD_ADV.len()], cp) }
+            else if l.italic { lookup(SERIF_ITALIC_ADV[0..SERIF_ITALIC_ADV.len()], cp) }
+            else { lookup(SERIF_ADV[0..SERIF_ADV.len()], cp) }
+        } else if l.face == QSANS {
+            if l.bold { lookup(QSANS_BOLD_ADV[0..QSANS_BOLD_ADV.len()], cp) }
+            else if l.italic { lookup(QSANS_ITALIC_ADV[0..QSANS_ITALIC_ADV.len()], cp) }
+            else { lookup(QSANS_ADV[0..QSANS_ADV.len()], cp) }
+        } else if l.face == ARIAL {
+            if l.bold { lookup(ARIAL_BOLD_ADV[0..ARIAL_BOLD_ADV.len()], cp) } else { lookup(ARIAL_ADV[0..ARIAL_ADV.len()], cp) }
+        } else if l.face == MONO { lookup(MONO_ADV[0..MONO_ADV.len()], cp) }
+        else if l.bold { lookup(SANS_BOLD_ADV[0..SANS_BOLD_ADV.len()], cp) }
+        else if l.italic { lookup(SANS_ITALIC_ADV[0..SANS_ITALIC_ADV.len()], cp) }
+        else { lookup(SANS_ADV[0..SANS_ADV.len()], cp) }
+    }
+    if hinted { units.to_f64() / 1000.0 } else { units.to_f64() * l.size * l.wide / 1000.0 }
+}
+
+/// Ascent and descent over size.
+fn metrics(face: u8) -> (f64, f64) {
+    if face == SERIF { (0.762, 0.238) } else if face == QSANS { (1.024, 0.4) } else if face == ARIAL { (0.905, 0.212) } else { (1.069, 0.293) }
+}
+
+/// A line box of `l`: the baseline from its top, and its height.
+pub fn line_box(l: Look) -> (f64, f64) {
+    let m = metrics(l.face)
+    let h = l.size * l.line
+    ((h - (m.0 + m.1) * l.size) / 2.0 + m.0 * l.size, h)
+}
+
+pub struct Run { x: f64, base: f64, w: f64, text: str, look: Look }
+pub struct MathAt { x: f64, base: f64, size: f64, e: quire.ast.Expr, ink: u32, units: Vec<str> = [], constants: Vec<str> = [] }
+/// A list bullet: a disc, or a ring.
+@derive(Copy)
+pub struct Dot { x: f64, y: f64, ring: bool, color: u32 }
+/// A filled box, drawn behind the words; `dots` draws it dotted.
+@derive(Copy)
+pub struct Bar { x: f64, y: f64, w: f64, h: f64, color: u32, dots: bool = false }
+
+/// Where a click leads: `#<region id>`, or a web or mail address that passed `safe_link`.
+pub struct Hit { x: f64, y: f64, w: f64, h: f64, href: str }
+
+pub struct Sheet { hits: Vec<Hit> = [], runs: Vec<Run> = [], math: Vec<MathAt> = [], bars: Vec<Bar> = [], discs: Vec<Dot> = [], width: f64 = 0.0, height: f64 = 0.0 }
+
+pub enum Atom {
+    Word { text: str, look: Look }
+    Space(Look)
+    Break
+    Formula { e: quire.ast.Expr, size: f64, ink: u32, units: Vec<str>, constants: Vec<str> }
+}
+
+struct Piece { x: f64, w: f64, atom: u64 }
+
+fn atom_width(a: Atom) -> f64 {
+    match a {
+        .Word { text, look } => text_width(text, look),
+        .Space(l) => text_width(" ", l),
+        .Formula { e, size, units, constants, .. } => formula_size(e, size, units, constants).0,
+        .Break => 0.0,
+    }
+}
+
+/// `(width, height, baseline)` of a formula, as `paint` draws it.
+pub fn formula_size(e: quire.ast.Expr, size: f64, units: Vec<str>, constants: Vec<str>) -> (f64, f64, f64) {
+    let names = quire.app.math_view.Names { units: units.clone(), constants: constants.clone() }
+    let m = quire.app.math_view.measure_named(e, size.to_f32(), names)
+    (m.0.to_f64(), m.1.to_f64(), m.2.to_f64())
+}
+
+/// Sets `atoms` from `top` in the column `left ..= left + width`, breaking at spaces.
+/// `align`: 0 left, 1 centre, 2 right. Returns the bottom.
+pub fn set_lines(mut s: Sheet, atoms: Vec<Atom>, strut: Look, left: f64, top: f64, width: f64, align: u8) -> f64 {
+    let y: f64 = top
+    let line: Vec<Piece> = []
+    let x: f64 = 0.0
+    let gap: f64 = 0.0
+    let gaps: Vec<u64> = []
+    let i: u64 = 0
+    let n = atoms.len()
+    while i < n {
+        if atoms[i] is .Break {
+            y = flush(mut s, atoms, line, strut, left, y, width, x, align)
+            line.clear()
+            gaps.clear()
+            x = 0.0
+            gap = 0.0
+            i += 1
+            continue
+        }
+        if atoms[i] is .Space(l) {
+            if !line.is_empty() {
+                gap += text_width(" ", l)
+                gaps.push(i)
+            }
+            i += 1
+            continue
+        }
+        // a chunk runs to the next place a line may break
+        let j = i
+        let w = 0.0
+        while j < n && !(atoms[j] is .Space(_)) && !(atoms[j] is .Break) {
+            w += atom_width(atoms[j])
+            j += 1
+        }
+        if !line.is_empty() && x + gap + w > width + 0.5 {
+            y = flush(mut s, atoms, line, strut, left, y, width, x, align)
+            line.clear()
+            x = 0.0
+            gap = 0.0
+            gaps.clear()
+        }
+        for g in gaps {
+            if atoms[g] is .Space(l) {
+                let sw = text_width(" ", l)
+                line.push(Piece { x, w: sw, atom: g })
+                x += sw
+            }
+        }
+        gaps.clear()
+        gap = 0.0
+        for k in i..j {
+            let aw = atom_width(atoms[k])
+            line.push(Piece { x, w: aw, atom: k })
+            x += aw
+        }
+        i = j
+    }
+    if !line.is_empty() { y = flush(mut s, atoms, line, strut, left, y, width, x, align) }
+    y
+}
+
+fn flush(mut s: Sheet, atoms: Vec<Atom>, line: Vec<Piece>, strut: Look, left: f64, top: f64, width: f64, used: f64, align: u8) -> f64 {
+    let b = line_box(strut)
+    let asc = b.0
+    let desc = b.1 - b.0
+    for p in line {
+        match atoms[p.atom] {
+            .Word { look, .. } => {
+                let lb = line_box(look)
+                asc = std.f64.max(asc, lb.0 - look.shift)
+                desc = std.f64.max(desc, lb.1 - lb.0 + look.shift)
+            },
+            .Formula { e, size, units, constants, .. } => {
+                let m = formula_size(e, size, units, constants)
+                asc = std.f64.max(asc, m.2)
+                desc = std.f64.max(desc, m.1 - m.2)
+            },
+            _ => (),
+        }
+    }
+    let shift = if align == 1 { (width - used) / 2.0 } else if align == 2 { width - used } else { 0.0 }
+    let x0 = left + std.f64.max(shift, 0.0)
+    let base = top + asc
+    let open: Option<Run> = .None
+    for p in line {
+        let at = x0 + p.x
+        match atoms[p.atom] {
+            .Word { text, look } => {
+                decorate(mut s, look, at, base, p.w)
+                join(mut s, mut open, Run { x: at, base, w: p.w, text: text.clone(), look })
+            },
+            .Space(l) => {
+                if open is .Some(r) {
+                    // a space of the same look joins the run and is decorated with it
+                    if r.look == l {
+                        decorate(mut s, l, at, base, p.w)
+                        join(mut s, mut open, Run { x: at, base, w: p.w, text: " ", look: l })
+                    }
+                }
+            },
+            .Formula { e, size, ink, units, constants } => {
+                if open is .Some(r) { s.runs.push(move r) }
+                open = .None
+                s.math.push(MathAt { x: at, base, size, e: e.clone(), ink, units: units.clone(), constants: constants.clone() })
+            },
+            .Break => (),
+        }
+    }
+    if open is .Some(r) { s.runs.push(move r) }
+    s.width = std.f64.max(s.width, left + used)
+    top + asc + desc
+}
+
+fn join(mut s: Sheet, mut open: Option<Run>, move next: Run) {
+    if open is .Some(r) {
+        if r.look == next.look && std.f64.abs(r.x + r.w - next.x) < 0.01 {
+            let text = "${r.text}${next.text}"
+            open = .Some(Run { x: r.x, base: r.base, w: r.w + next.w, text, look: r.look })
+            return
+        }
+        s.runs.push(r.clone())
+    }
+    open = .Some(move next)
+}
+
+fn decorate(mut s: Sheet, l: Look, x: f64, base: f64, w: f64) {
+    let y = base + l.shift
+    let m = metrics(l.face)
+    let thick = std.f64.max(1.0, l.size / 14.0)
+    if l.mark { s.bars.push(Bar { x, y: y - m.0 * l.size, w, h: (m.0 + m.1) * l.size, color: 0xffff00u32 }) }
+    if l.under { s.bars.push(Bar { x, y: y + l.size * 0.1 - 1.0, w, h: thick, color: l.color }) }
+    if l.strike { s.bars.push(Bar { x, y: y - l.size * 0.27, w, h: thick, color: l.color }) }
+    if l.dotted { s.bars.push(Bar { x, y: y + m.1 * l.size + 0.5, w, h: 1.0, color: 0x82a9ecu32, dots: true }) }
+}
+
+// ───── drawing ─────
+
+fn ink(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+/// The registered face a look is drawn with.
+fn face_of(l: Look) -> u8 {
+    if l.face == SERIF {
+        if l.bold && l.italic { quire.app.TEXT_BOLD_ITALIC_FACE } else if l.bold { quire.app.TEXT_BOLD_FACE }
+        else if l.italic { quire.app.TEXT_ITALIC_FACE } else { quire.app.TEXT_FACE }
+    } else if l.face == QSANS {
+        if l.bold { quire.app.SANS_BOLD_FACE } else if l.italic { quire.app.SANS_ITALIC_FACE } else { quire.app.SANS_FACE }
+    } else if l.face == ARIAL {
+        if l.bold { ARIAL_BOLD_FACE } else { ARIAL_FACE }
+    } else if l.face == MONO { ui.FACE_MONO }
+    else if l.bold { ui.FACE_BOLD }
+    else if l.italic { SANS_UI_ITALIC_FACE }
+    else { ui.FACE_REGULAR }
+}
+
+pub const ARIAL_FACE: u8 = 214
+pub const ARIAL_BOLD_FACE: u8 = 215
+pub const SANS_UI_ITALIC_FACE: u8 = 216
+
+/// The system faces the original's style sheet names, asked of fontconfig by name (no paths):
+/// `(face, name, weight)` for `ui.app.Runner.font`. One the system lacks stays unregistered and
+/// draws in the system sans.
+pub fn font_files() -> Vec<(u8, str, u8)> {
+    [(ARIAL_FACE, "Arial", 0u8), (ARIAL_BOLD_FACE, "Arial", 3u8), (SANS_UI_ITALIC_FACE, "NotoSans-Italic", 0u8)]
+}
+
+/// The system's italic where fontconfig has one, else the bundled Quire Sans italic.
+fn italic_face<Msg>(mut v: ui.View<Msg>) -> u8 {
+    let probe = "Haftgum fjord"
+    let system = v.measure_text(probe, ui.Font.sized(20.0, SANS_UI_ITALIC_FACE))
+    let upright = v.measure_text(probe, ui.Font.sized(20.0, ui.FACE_REGULAR))
+    if std.f32.abs(system - upright) < 0.01 { quire.app.SANS_ITALIC_FACE } else { SANS_UI_ITALIC_FACE }
+}
+
+/// Paints a sheet in a box of its own size at zoom `z`.
+pub fn paint<Msg>(mut v: ui.View<Msg>, key: str, s: Sheet, width: f64, z: f64) {
+    let size = ui.Size { w: (width * z).to_f32(), h: (s.height * z).to_f32() }
+    let g = v.open_stack(key, ui.Box.fixed(size.w, size.h))
+    let n = s.bars.len()
+    let page: u64 = 0
+    while page * 64 < n {
+        let from = page * 64
+        let to = std.num.min<u64>(from + 64, n)
+        v.canvas_static("b$page", size) { c => paint_bars(mut c, s.bars, from, to, z) }
+        page += 1
+    }
+    if s.discs.len() > 0 { v.canvas_static("dots", size) { c => paint_discs(mut c, s.discs, z) } }
+    let k: u64 = 0
+    for r in s.runs {
+        let l = r.look
+        let face = face_of(l)
+        if face == SANS_UI_ITALIC_FACE { face = italic_face(mut v) }
+        // the face on screen sets the run to the width the lines were broken at, whatever
+        // font the system answered with
+        let want = r.w * z
+        let natural = v.measure_text(r.text, ui.Font.sized((l.size * z).to_f32(), face)).to_f64()
+        let factor: f64 = if natural > 0.0 && want > 0.0 { std.f64.min(std.f64.max(want / natural, 0.85), 1.15) } else { l.wide }
+        let style = v.style(ui.Style { color: .Some(ink(l.color)), font: ui.Font.sized((l.size * factor * z).to_f32(), face) })
+        let m = metrics(l.face)
+        let tall: f64 = (m.0 + m.1) * l.size * l.wide
+        // where the renderer's baseline falls against the original's
+        let nudge = if l.face == SERIF { 0.6 } else if l.face == ARIAL { -0.8 } else if l.face == SANS { -1.2 } else { 0.0 }
+        let y: f64 = r.base + l.shift - m.0 * l.size * l.wide + nudge
+        // a box cannot start above the sheet: shrink it about its centre instead
+        if y < 0.0 {
+            tall += 2.0 * y
+            y = 0.0
+        }
+        quire.app.math_view.place_text(mut v, k, r.text, (r.x * z).to_f32(), (y * z).to_f32(), (r.w * z).to_f32(), (tall * z).to_f32(), style)
+        k += 1
+    }
+    for f in s.math {
+        let m = quire.app.math_view.measure(f.e, (f.size * z).to_f32())
+        let hold = v.open_col_ix(k, ui.Box { pad: ui.Insets { left: std.f32.max((f.x * z).to_f32(), 0.0), top: std.f32.max((f.base * z).to_f32() - m.2, 0.0), right: 0.0, bottom: 0.0, specified: true } })
+        let names = quire.app.math_view.Names { units: f.units.clone(), constants: f.constants.clone() }
+        quire.app.math_view.draw_named(mut v, "m", f.e, (f.size * z).to_f32(), ink(f.ink), names)
+        v.end(move hold)
+        k += 1
+    }
+    v.end(move g)
+}
+
+fn paint_bars(mut c: ui.canvas.Ctx, bars: Vec<Bar>, from: u64, to: u64, z: f64) {
+    for i in from..to {
+        let b = bars[i]
+        let y = ((b.y + b.h / 2.0) * z).to_f32()
+        let st = ui.canvas.StrokeStyle { ink: ink(b.color), width: (b.h * z).to_f32() }
+        if b.dots {
+            st.dash_period = (2.0 * z).to_f32()
+            st.dash_duty = 0.5
+            st.caps = ui.CAP_DASH
+        }
+        c.line(ui.canvas.Pt.new((b.x * z).to_f32(), y), ui.canvas.Pt.new(((b.x + b.w) * z).to_f32(), y), st)
+    }
+}
+
+fn paint_discs(mut c: ui.canvas.Ctx, discs: Vec<Dot>, z: f64) {
+    for d in discs {
+        let r: f64 = if d.ring { 2.2 } else { 1.3 }
+        let st = ui.canvas.StrokeStyle { ink: ink(d.color), width: (if d.ring { 1.0 * z } else { 2.6 * z }).to_f32() }
+        let x = (d.x * z).to_f32()
+        let y = (d.y * z).to_f32()
+        let q = (r * z).to_f32()
+        c.quad_bezier(ui.canvas.Pt.new(x + q, y), ui.canvas.Pt.new(x + q, y + q), ui.canvas.Pt.new(x, y + q), st)
+        c.quad_bezier(ui.canvas.Pt.new(x, y + q), ui.canvas.Pt.new(x - q, y + q), ui.canvas.Pt.new(x - q, y), st)
+        c.quad_bezier(ui.canvas.Pt.new(x - q, y), ui.canvas.Pt.new(x - q, y - q), ui.canvas.Pt.new(x, y - q), st)
+        c.quad_bezier(ui.canvas.Pt.new(x, y - q), ui.canvas.Pt.new(x + q, y - q), ui.canvas.Pt.new(x + q, y), st)
+    }
+}

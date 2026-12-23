@@ -1,0 +1,37 @@
+/// Worksheets whose results are known independently (`reference.json`, or `results.json`) must
+/// keep reproducing them (crates/quire-cli/tests/check.rs).
+namespace quire.cli
+
+priv const FIXTURES: str = "../crates/quire-cli/tests/fixtures"
+
+priv fn failures_of(name: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let bundle = open("$FIXTURES/$name")?
+    let expected = if bundle.has_reference { bundle.reference.clone() } else { bundle.results.clone() }
+    if expected.is_empty() { return "no results to check against" }
+    let rows = compare(expected, quire.service.evaluate(bundle.document, false))
+    if rows.len() != expected.len() { return "a reference result has no region" }
+    let out: Vec<str> = []
+    for r in rows {
+        match r.verdict {
+            .Mismatch(m) => out.push("${r.expr}: $m"),
+            .Failed(m) => out.push("${r.expr}: $m"),
+            .Exact | .WithinRounding => (),
+        }
+    }
+    std.text.join(out, "; ")
+}
+
+test "reference results are reproduced" {
+    provide { std.sys.Host } {
+        let entries = std.sys.Fs.list(FIXTURES)?
+        let checked: u64 = 0
+        for e in entries {
+            if e.kind != std.sys.FileKind.Dir { continue }
+            let wrong = try { failures_of(e.name)? } catch { x => x.message.clone() }
+            if !wrong.is_empty() { std.sys.Stdio.eprintln("${e.name}: $wrong") }
+            assert wrong.is_empty()
+            checked += 1
+        }
+        assert checked >= 6
+    }
+}

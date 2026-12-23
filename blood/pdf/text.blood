@@ -57,7 +57,7 @@ pub fn shape(fonts: Vec<Font>, font: u64, size: f64, x: f64, y: f64, text: str, 
     for c in text.chars() {
         if c == 0x2713 || c == 0x2717 || c == 0x25BE || c == 0x2610 || c == 0x2612 {
             if !run.is_empty() {
-                ops.push(Op.Run { font: used, size, x: start, y, glyphs: run.clone(), color })
+                ops.push(Op.Run { font: used, size, x: start, y, glyphs: std.mem.take(mut run), color })
                 run.clear()
             }
             symbol(c, at, y, size, color, mut ops)
@@ -75,7 +75,7 @@ pub fn shape(fonts: Vec<Font>, font: u64, size: f64, x: f64, y: f64, text: str, 
             }
         }
         if f != used && !run.is_empty() {
-            ops.push(Op.Run { font: used, size, x: start, y, glyphs: run.clone(), color })
+            ops.push(Op.Run { font: used, size, x: start, y, glyphs: std.mem.take(mut run), color })
             run.clear()
         }
         if run.is_empty() { start = at }

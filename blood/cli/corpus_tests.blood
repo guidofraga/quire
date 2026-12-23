@@ -1,0 +1,59 @@
+/// Ratchet over a folder of SMath worksheets (crates/quire-cli/tests/smath_examples.rs): each
+/// imports and reproduces at least the recorded number of SMath's cached results. The corpus is
+/// not in the repository: set `QUIRE_SMATH_EXAMPLES`; without it there is nothing to check.
+namespace quire.cli
+
+priv struct Floor { name: str, matched: u64 }
+
+priv fn floors() -> Vec<Floor> {
+    let table: Vec<(str, u64)> = [("Beam.sm", 4), ("ChordMethod.sm", 3), ("Dichotomy.sm", 3), ("EuclideanGCD.sm", 3), ("GravitationAcceleration.sm", 1), ("HermitePolynomials.sm", 2), ("Hessian.sm", 4), ("Jacobian.sm", 4), ("LaguerrePolynomials.sm", 2), ("LegendrePolynomials.sm", 2), ("MaclaurinSeries.sm", 0), ("Newton.sm", 2), ("PlanetaryGear.sm", 0), ("RomanNumerals.sm", 1), ("RungeKutta5.sm", 2), ("Simpson.sm", 2), ("SylvesterFormula.sm", 3), ("Thomas.sm", 7)]
+    let out: Vec<Floor> = []
+    for t in table { out.push(Floor { name: t.0.clone(), matched: t.1 }) }
+    out
+}
+
+/// Results matched, as `quire check` counts them (exact and within rounding).
+priv fn score(path: str, name: str) -> u64 needs { std.sys.Fs } fails { CliError } {
+    let data = try { quire.doc.single.read_file(path)? } catch {
+        e => fail cli_error(e.message.clone()),
+    }
+    let text: str = std.text.from_utf8_lossy(data)
+    let imported = try { quire.smath.convert(text, name)? } catch {
+        e => fail cli_error("import failed: ${e.message}"),
+    }
+    let document = try { quire.doc.Document.from_json(imported.document_json)? } catch {
+        e => fail cli_error(e.message.clone()),
+    }
+    let n: u64 = 0
+    for r in compare(imported.results, quire.service.evaluate(document, false)) {
+        match r.verdict {
+            .Exact | .WithinRounding => n += 1,
+            .Mismatch(_) | .Failed(_) => (),
+        }
+    }
+    n
+}
+
+test "SMath examples meet their floors" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("QUIRE_SMATH_EXAMPLES") is .Some(dir) {
+            let problems: u64 = 0
+            for f in floors() {
+                let path = "$dir/${f.name}"
+                if !quire.doc.single.exists(path) { continue }
+                let matched = try { score(path, f.name)? } catch {
+                    e => {
+                        std.sys.Stdio.eprintln("${f.name}: ${e.message}")
+                        problems += 1
+                        0
+                    },
+                }
+                if matched < f.matched {
+                    std.sys.Stdio.eprintln("${f.name}: matched $matched, below the floor of ${f.matched}")
+                    problems += 1
+                }
+            }
+            assert problems == 0
+        }
+    }
+}

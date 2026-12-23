@@ -175,3 +175,23 @@ test "unsaved changes are asked about once before they are dropped" {
     assert !s.may_discard("x")
     assert s.may_discard("x")
 }
+
+test "a drag moves a region on the grid and one undo takes it back" {
+    let s = open_state()
+    s.drag_region("a", 20.0, 2.0, false)
+    s.drag_region("a", 40.0, 2.0, true)
+    assert s.items[s.item_index("a") ?? 0].x == 36.0
+    s.undo_step()
+    assert s.items[s.item_index("a") ?? 0].x == 0.0
+}
+
+test "a new document computes in working units" {
+    let s = State.new()
+    s.show_document(empty_document(), "")
+    for line in ["q := 12 'kN/'m", "L := 6 'm", "M := q*L^2/8 ="] {
+        s.start_line(0.0, 40.0 * s.items.len().to_f64())
+        s.type_line(0, line)
+        s.commit()
+    }
+    assert s.items[2].shown.contains("'kN")
+}

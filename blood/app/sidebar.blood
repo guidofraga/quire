@@ -1,0 +1,787 @@
+/// The left sidebar (app/src/Sidebar.tsx, Outline.tsx): a notebook's sections and notes, or,
+/// without a notebook, the outline of the document. And the find bar (FindBar.tsx, find.ts).
+namespace quire.app
+
+/// One line of the notebook tree, sections before what they hold.
+pub struct BookRow {
+    name: str
+    rel: str
+    section: bool
+    depth: u64
+}
+
+struct SideInk {
+    bg: ui.Color
+    border: ui.Color
+    tint: ui.Color
+    current: ui.Color
+}
+
+fn side_ink(dark: bool) -> SideInk {
+    if dark {
+        SideInk { bg: rgb(0x232427), border: rgb(0x34353a), tint: ui.Color.from_rgb(0xffffff, 0.06), current: ui.Color.from_rgb(0xffffff, 0.1) }
+    } else {
+        SideInk { bg: rgb(0xf7f7f5), border: rgb(0xe4e4e1), tint: ui.Color.from_rgb(0x000000, 0.043), current: ui.Color.from_rgb(0x000000, 0.075) }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The notebook
+// ---------------------------------------------------------------------------
+
+fn flatten(nodes: Vec<quire.service.notebook.Node>, depth: u64, mut out: Vec<BookRow>) {
+    for n in nodes {
+        let section = n.kind == quire.service.notebook.Kind.Section
+        out.push(BookRow { name: n.name.clone(), rel: n.rel.clone(), section, depth })
+        if section { flatten(n.children, depth + 1, mut out) }
+    }
+}
+
+/// Shows the notebook folder at `path` in the sidebar.
+pub fn open_book(mut s: State, path: str) needs { std.sys.Fs } {
+    let listed = try quire.service.notebook.list(path)
+    match listed {
+        .Ok(book) => {
+            let rows: Vec<BookRow> = []
+            flatten(book.children, 0, mut rows)
+            s.panel.book = path.clone()
+            s.panel.book_name = book.name.clone()
+            s.panel.notes = rows.clone()
+        }
+        .Err(e) => s.message = e.message.clone()
+    }
+}
+
+fn toggle_section(mut s: State, rel: str) {
+    let kept: Vec<str> = []
+    let was = false
+    for r in s.panel.closed {
+        if r == rel { was = true } else { kept.push(r.clone()) }
+    }
+    if !was { kept.push(rel.clone()) }
+    s.panel.closed = kept.clone()
+}
+
+fn note_path(s: State, rel: str) -> str { std.path.join(s.panel.book, rel) }
+
+/// The file of a note: its path in the tree carries no extension.
+fn note_file(s: State, rel: str) -> str needs { std.sys.Fs } {
+    let path = note_path(s, rel)
+    for ext in ["", ".quire", ".quirez"] {
+        let file = "$path$ext"
+        if std.sys.Fs.exists(file) ?? false { return file.clone() }
+    }
+    path
+}
+
+/// Notes save themselves: the open one is written before another takes its place.
+fn open_note(mut s: State, rel: str) needs { std.sys.Fs } {
+    s.commit()
+    if s.dirty && s.path != "" {
+        let path = s.path.clone()
+        if !s.write_to(path) { return }
+    }
+    if s.dirty {
+        s.message = "Save this document first, or its changes would be lost"
+        return
+    }
+    let _ = s.read_from(note_file(s, rel))
+}
+
+fn new_in_book(mut s: State, section: bool) needs { std.sys.Fs } {
+    if s.panel.book == "" { return }
+    let root = s.panel.book.clone()
+    let made: Result<str, quire.service.notebook.BookError> = if section {
+        try quire.service.notebook.create_section(root, "", "New section", .None)
+    } else {
+        try quire.service.notebook.create_note(root, "", "Untitled", "quire", .None)
+    }
+    match made {
+        .Ok(rel) => {
+            open_book(mut s, root)
+            if !section { open_note(mut s, rel) }
+        }
+        .Err(e) => s.message = e.message.clone()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The sidebar
+// ---------------------------------------------------------------------------
+
+fn side_icon(s: State, mut v: ui.View<Msg>, key: str, name: str, move msg: Msg) {
+    let k = control_ink(s.dark)
+    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(side_ink(s.dark).tint), radius: 6.0, pad: ui.Insets.zero() })
+    v.stack(key, ui.Box { w: .Fixed(28.0), h: .Fixed(26.0) }) { mut v =>
+        v.button_box("b", "", .Fill, .Fill, style, move msg)
+        v.row("i", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            v.decorative()
+            icon(mut v, "icon", name, 16.0, k.muted)
+        }
+    }
+}
+
+/// A clickable row `h` high: its background, and `body` laid over it from the left.
+fn side_row(s: State, mut v: ui.View<Msg>, key: str, h: f32, current: bool, left: f32, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let k = side_ink(s.dark)
+    let style = v.style(ui.Style {
+        bg: .Some(if current { k.current } else { ui.Color.clear() }), hover_bg: .Some(if current { k.current } else { k.tint })
+        radius: 8.0, pad: ui.Insets.zero()
+    })
+    v.stack(key, ui.Box { h: .Fixed(h) }) { mut v =>
+        v.button_box("b", "", .Fill, .Fill, style, move msg)
+        v.row("c", ui.Box { h: .Fill, align: .Center, gap: 5.0, pad: ui.Insets { left: left, top: 0.0, right: 4.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            body(mut v)
+        }
+    }
+}
+
+fn rule(s: State, mut v: ui.View<Msg>, key: str) {
+    let line = v.style(ui.Style { bg: .Some(side_ink(s.dark).border) })
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: line })
+}
+
+fn is_hidden(s: State, rel: str) -> bool {
+    for c in s.panel.closed {
+        if rel.starts_with("$c/") { return true }
+    }
+    false
+}
+
+fn current_note(s: State, rel: str) -> bool {
+    let path = note_path(s, rel)
+    s.path == path || s.path == "$path.quire" || s.path == "$path.quirez"
+}
+
+fn tree(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let blue = v.style(ui.Style { bg: .Some(accent()), radius: 5.0, pad: ui.Insets.all(4.0) })
+    v.row("switcher", ui.Box { h: .Fixed(30.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        v.col("book", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: blue }) { mut v =>
+            icon(mut v, "icon", "notebook", 12.0, rgb(0xffffff))
+        }
+        chrome_line(mut v, "name", s.panel.book_name, 13.0, ui.FACE_SEMIBOLD, k.ink, 18.0)
+        v.space()
+        chevron(mut v, "chevron", k.muted)
+    }
+    v.scroll("scroll", ui.Box { h: .Fill, pad: ui.Insets { left: 6.0, top: 6.0, right: 6.0, bottom: 12.0 } }) { mut v =>
+        for i in 0..s.panel.notes.len() {
+            let rel = s.panel.notes[i].rel.clone()
+            if is_hidden(s, rel) { continue }
+            let section = s.panel.notes[i].section
+            let depth = s.panel.notes[i].depth.to_u32().to_f32()
+            let current = !section && current_note(s, rel)
+            let left = 8.0 + 16.0 * depth + if section { 0.0 } else { 21.0 }
+            let msg = Msg.Panel(if section { .Section(rel.clone()) } else { .Note(rel.clone()) })
+            v.row_ix(i, ui.Box { h: .Hug }) { mut v =>
+                side_row(s, mut v, "row", 28.0, current, left, move msg) { mut v =>
+                    if section {
+                        let open = !s.panel.closed.contains(rel.clone())
+                        icon(mut v, "chevron", if open { "chevronDown" } else { "chevronRight" }, 16.0, k.muted)
+                        let dot = v.style(ui.Style { bg: .Some(rgb(0xb4b6bd)), radius: 3.0 })
+                        v.rect("dot", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: dot })
+                        v.spacer("gap", .Fixed(3.0), .Fixed(1.0))
+                    } else {
+                        icon(mut v, "icon", "doc", 14.0, if current { k.ink } else { k.muted })
+                        v.spacer("gap", .Fixed(1.0), .Fixed(1.0))
+                    }
+                    let face = if section { ui.FACE_SEMIBOLD } else if current { ui.FACE_MEDIUM } else { 0u8 }
+                    chrome_line(mut v, "name", s.panel.notes[i].name, 13.0, face, k.ink, 18.0)
+                }
+            }
+        }
+    }
+    rule(s, mut v, "rule")
+    v.row("foot", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        v.row("new", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            side_row(s, mut v, "note", 28.0, false, 8.0, .Panel(.NewNote)) { mut v =>
+                icon(mut v, "plus", "plus", 12.0, k.muted)
+                v.spacer("gap", .Fixed(1.0), .Fixed(1.0))
+                chrome_line(mut v, "t", tr(s, "sidebar.newNoteLower"), 13.0, 0, k.muted, 18.0)
+            }
+        }
+        side_icon(s, mut v, "section", "newFolder", .Panel(.NewSection))
+    }
+}
+
+/// One entry of the outline.
+struct Entry {
+    id: str
+    level: u64
+    number: str
+    label: str
+    checked: bool
+    failed: bool
+}
+
+/// A heading's number as the outline writes it: `1.1`, without a closing dot.
+fn plain_number(number: str) -> str {
+    if number.ends_with(".") { number[0..number.len() - 1].clone() } else { number.clone() }
+}
+
+fn headings(s: State) -> Vec<Entry> {
+    let numbered = false
+    for item in s.items {
+        if item.kind == "text" && item.number != "" { numbered = true }
+    }
+    let out: Vec<Entry> = []
+    for item in s.items {
+        if item.kind != "text" { continue }
+        let .Some(h) = heading(item.source) else { continue }
+        let number = plain_number(item.number)
+        // among numbered headings, the one without a number is the document's title
+        if numbered && number == "" && h.0 == 1 { continue }
+        let label = if h.1 == "" { tr(s, "outline.untitledHeading") } else { h.1.clone() }
+        let level = if number == "" { h.0 } else { number.split(".").len() }
+        out.push(Entry { id: item.id.clone(), level, number, label, checked: false, failed: false })
+    }
+    out
+}
+
+fn figures(s: State) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let figure: u64 = 0
+    let table: u64 = 0
+    for item in s.items {
+        let is_table = item.kind == "table"
+        if !is_table && item.kind != "plot2d" && item.kind != "plot3d" && item.kind != "image" { continue }
+        let .Some(r) = find_region(s.doc, item.id) else { continue }
+        let .Some(_) = r.json.get_view("caption") else { continue }
+        if is_table { table += 1 } else { figure += 1 }
+        let what = tr(s, if is_table { "inspector.kind.table" } else { "outline.figure" })
+        let n = if is_table { table } else { figure }
+        let text = localized(value_at(r.json, "caption.text"), lang_tag(s))
+        out.push(Entry { id: item.id.clone(), level: 1, number: "", label: "${if is_table { what } else { "Figure" }} $n – $text", checked: false, failed: false })
+    }
+    out
+}
+
+fn check_entries(s: State) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for item in s.items {
+        if !item.checked { continue }
+        let label = if item.note != "" { item.note.clone() } else if item.source != "" { item.source.clone() } else { tr(s, "outline.check") }
+        out.push(Entry { id: item.id.clone(), level: 1, number: "", label, checked: true, failed: item.failed })
+    }
+    out
+}
+
+fn outline(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let side = side_ink(s.dark)
+    let heads = headings(s)
+    let figs = figures(s)
+    let checks = check_entries(s)
+    let failing: u64 = 0
+    for c in checks {
+        if c.failed { failing += 1 }
+    }
+    v.col("ol", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        if heads.len() == 0 && figs.len() == 0 && checks.len() == 0 {
+            hint_line(s, mut v, "nothing", tr(s, "outline.nothing"))
+            return
+        }
+        v.row("pad", ui.Box { h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            let bar = v.style(ui.Style { bg: .Some(side.tint), radius: 8.0 })
+            v.row("tabs", ui.Box { h: .Fixed(30.0), gap: 2.0, style: bar, pad: ui.Insets.all(2.0) }) { mut v =>
+                let names: Vec<str> = [tr(s, "outline.headings"), tr(s, "outline.figures"), tr(s, "outline.checks")]
+                let counts: Vec<str> = ["${heads.len()}", "${figs.len()}", if failing > 0 { "✗ $failing" } else { "${checks.len()}" }]
+                for i in 0..3u64 {
+                    let on = s.panel.tab == i
+                    let style = v.style(ui.Style {
+                        bg: .Some(if on { if s.dark { rgb(0x3a3b40) } else { rgb(0xffffff) } } else { ui.Color.clear() })
+                        radius: 6.0, pad: ui.Insets.zero(), shadow_blur: if on { 3.0 } else { 0.0 }, shadow_alpha: if on { 0.12 } else { 0.0 }
+                    })
+                    v.stack_ix(i, ui.Box { h: .Fixed(26.0) }) { mut v =>
+                        v.button_box("b", "", .Fill, .Fill, style, .Panel(.Tab(i)))
+                        v.row("c", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 5.0 }) { mut v =>
+                            v.decorative()
+                            chrome_line(mut v, "t", names[i], 12.0, 0, if on { k.ink } else { k.muted }, 15.0)
+                            chrome_line(mut v, "n", counts[i], 11.0, if i == 2 && failing > 0 { ui.FACE_SEMIBOLD } else { 0u8 },
+                                if i == 2 && failing > 0 { k.error } else { k.muted }, 15.0)
+                        }
+                    }
+                }
+            }
+        }
+        let list = if s.panel.tab == 1 { figs.clone() } else if s.panel.tab == 2 { checks.clone() } else { heads.clone() }
+        v.scroll("panel", ui.Box { h: .Fill, pad: ui.Insets { left: 6.0, top: 5.0, right: 6.0, bottom: 8.0 } }) { mut v =>
+            if list.len() == 0 {
+                hint_line(s, mut v, "none", tr(s, if s.panel.tab == 1 { "outline.noFigures" } else if s.panel.tab == 2 { "outline.noChecks" } else { "outline.noHeadings" }))
+            }
+            for i in 0..list.len() {
+                let id = list[i].id.clone()
+                let indent = 14.0 * (list[i].level - 1).to_u32().to_f32()
+                v.row_ix(i, ui.Box { h: .Hug }) { mut v =>
+                    side_row(s, mut v, "row", 28.0, s.selected == id, 8.0 + indent, .Panel(.Reveal(id.clone()))) { mut v =>
+                        if list[i].checked {
+                            chrome_line(mut v, "v", if list[i].failed { "✗" } else { "✓" }, 13.0, ui.FACE_SEMIBOLD,
+                                if list[i].failed { k.error } else { ok_ink() }, 17.0)
+                        }
+                        if list[i].number != "" { chrome_line(mut v, "n", list[i].number, 13.0, 0, k.muted, 17.0) }
+                        chrome_line(mut v, "t", list[i].label, 13.0, 0, k.ink, 17.0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn hint_line(s: State, mut v: ui.View<Msg>, key: str, text: str) {
+    let k = control_ink(s.dark)
+    let style = v.style(ui.Style { color: .Some(k.muted), font: ui.Font.sized(13.0, 0) })
+    v.col(key, ui.Box { h: .Hug, pad: ui.Insets.xy(14.0, 8.0) }) { mut v =>
+        v.text_box("t", text, .Fill, .Hug, style)
+    }
+}
+
+fn foot_button(s: State, mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let k = control_ink(s.dark)
+    let style = v.style(ui.Style {
+        color: .Some(k.muted), bg: .Some(ui.Color.clear()), hover_bg: .Some(side_ink(s.dark).tint), radius: 8.0
+        pad: ui.Insets.zero(), font: ui.Font.sized(13.0, 0), text_align: .Some(.Center)
+    })
+    v.button_box(key, label, .Fill, .Fixed(28.0), style, move msg)
+}
+
+/// "Open Notebook…": the folder is typed, there being no system folder dialog.
+fn open_foot(s: State, mut v: ui.View<Msg>) {
+    let field = "nb|path|s"
+    v.col("foot", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+        foot_button(s, mut v, "new", tr(s, "outline.newNotebook"), .Panel(.Dialog("notebook")))
+        if s.panel.open == field {
+            let value = if s.panel.draft_field == field { s.panel.draft.clone() } else { "" }
+            text_input(mut v, "path", tr(s, "outline.openNotebook"), value, "/path/to/folder", false, s.dark,
+                { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) },
+                .Panel(.Focus(field.clone())), .Panel(.Commit(field.clone())))
+        } else {
+            foot_button(s, mut v, "open", tr(s, "outline.openNotebook"), .Panel(.Choose(field.clone())))
+        }
+    }
+}
+
+/// The left panel, 248 wide.
+pub fn sidebar_view(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let k = side_ink(s.dark)
+    let ground = v.style(ui.Style { bg: .Some(k.bg) })
+    let line = v.style(ui.Style { bg: .Some(k.border) })
+    v.row("sidebar", ui.Box { w: .Fixed(248.0), h: .Fill, style: ground }) { mut v =>
+        v.col("in", ui.Box { w: .Fixed(247.0), h: .Fill }) { mut v =>
+            v.row("top", ui.Box { h: .Fixed(40.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                v.space()
+                side_icon(s, mut v, "hide", "sidebar", .ToggleOutline)
+                if s.panel.book != "" { side_icon(s, mut v, "new", "newDoc", .Panel(.NewNote)) }
+            }
+            if s.panel.book != "" {
+                tree(s, mut v)
+            } else {
+                outline(s, mut v)
+                rule(s, mut v, "rule")
+                open_foot(s, mut v)
+            }
+        }
+        v.rect("border", ui.Box { w: .Fixed(1.0), h: .Fill, style: line })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Find and replace
+// ---------------------------------------------------------------------------
+
+fn is_word_byte(c: u8) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c >= 128
+}
+
+fn low(c: u8) -> u8 { if c >= 65 && c <= 90 { c + 32 } else { c } }
+
+/// Where `query` occurs in `text`, without overlaps.
+pub fn occurrences(text: str, query: str, match_case: bool, whole: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n = query.len()
+    if n == 0 || n > text.len() { return out }
+    let i: u64 = 0
+    while i + n <= text.len() {
+        let same = true
+        for k in 0..n {
+            let a: u8 = text.byte(i + k)
+            let b: u8 = query.byte(k)
+            if (match_case && a != b) || (!match_case && low(a) != low(b)) {
+                same = false
+                break
+            }
+        }
+        if same && whole {
+            if i > 0 && is_word_byte(text.byte(i - 1)) { same = false }
+            if i + n < text.len() && is_word_byte(text.byte(i + n)) { same = false }
+        }
+        if same {
+            out.push(i)
+            i += n
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+pub fn replaced(text: str, query: str, with: str, match_case: bool, whole: bool) -> str {
+    let out = ""
+    let from: u64 = 0
+    for at in occurrences(text, query, match_case, whole) {
+        out.push(text[from..at])
+        out.push(with)
+        from = at + query.len()
+    }
+    out.push(text[from..].clone())
+    out
+}
+
+fn member_at(json: std.json.Value, path: str) -> str {
+    value_at(json, path).as_str() ?? ""
+}
+
+fn add_localized(json: std.json.Value, path: str, mut out: Vec<str>) {
+    let v = value_at(json, path)
+    if v.as_str() is .Some(_) {
+        out.push(path.clone())
+    } else if v.is_object() {
+        for lang in ["en", "pt-BR", "es"] {
+            if member_str(v, lang) != "" { out.push("$path.$lang") }
+        }
+    }
+}
+
+/// Where the searched strings of a region are.
+fn text_paths(json: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for key in ["expr", "note", "find"] { add_localized(json, key, mut out) }
+    add_localized(json, "title", mut out)
+    add_localized(json, "caption.text", mut out)
+    add_localized(json, "text", mut out)
+    for key in ["guesses", "given"] {
+        if json.get_view(key) is .Some(list) {
+            for i in 0..list.len() { out.push("$key.$i") }
+        }
+    }
+    let rows = table_rows(json)
+    for i in 0..rows.len() {
+        for c in 0..rows[i].len() {
+            let cell = "rows.$i.$c"
+            out.push(if value_at(json, cell).is_object() { "$cell.v" } else { cell.clone() })
+        }
+    }
+    out
+}
+
+/// Djot source in pieces: the even ones are read, the odd ones are `{…}` attribute blocks.
+fn djot_pieces(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == 123u8 {
+            let end = i + 1
+            while end < text.len() && text.byte(end) != 125u8 && text.byte(end) != 10u8 { end += 1 }
+            if end < text.len() && text.byte(end) == 125u8 {
+                out.push(text[from..i].clone())
+                out.push(text[i..end + 1].clone())
+                from = end + 1
+                i = end + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(text[from..].clone())
+    out
+}
+
+/// Text put into djot source, escaped so that it reads as typed.
+fn escape_djot(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let special = c == 92u8 || c == 42u8 || c == 95u8 || c == 91u8 || c == 93u8 || c == 123u8 || c == 125u8 || c == 96u8
+            || c == 126u8 || c == 94u8 || c == 36u8 || c == 60u8 || c == 62u8 || c == 35u8 || c == 124u8 || c == 34u8
+        if special {
+            out.push(text[from..i].clone())
+            out.push("\\")
+            from = i
+        }
+    }
+    out.push(text[from..].clone())
+    out
+}
+
+/// What a reader sees of a djot paragraph: no attribute blocks, no escapes.
+fn djot_plain(text: str) -> str {
+    let out = ""
+    let pieces = djot_pieces(text)
+    for i in 0..pieces.len() {
+        if i % 2 == 0 { out.push(pieces[i]) }
+    }
+    out.replace("\\", "")
+}
+
+fn is_text_path(json: std.json.Value, path: str) -> bool {
+    member_str(json, "kind") == "text" && (path == "text" || path.starts_with("text."))
+}
+
+struct Hits {
+    ids: Vec<str>
+    count: u64
+}
+
+fn hits(s: State) -> Hits {
+    let ids: Vec<str> = []
+    let count: u64 = 0
+    if s.panel.find != "" {
+        for item in s.items {
+            let .Some(r) = find_region(s.doc, item.id) else { continue }
+            let here: u64 = 0
+            for path in text_paths(r.json) {
+                let t = member_at(r.json, path)
+                let seen = if is_text_path(r.json, path) { djot_plain(t) } else { t }
+                here += occurrences(seen, s.panel.find, s.panel.match_case, s.panel.whole_word).len()
+            }
+            // a result shown on the page is found, though never replaced
+            if item.show { here += occurrences(item.shown, s.panel.find, s.panel.match_case, s.panel.whole_word).len() }
+            if here > 0 {
+                ids.push(item.id.clone())
+                count += here
+            }
+        }
+    }
+    Hits { ids, count }
+}
+
+fn current_hit(s: State, h: Hits) -> Option<u64> {
+    for i in 0..h.ids.len() {
+        if h.ids[i] == s.selected { return .Some(i) }
+    }
+    .None
+}
+
+fn find_typed(mut s: State, field: str, text: str) {
+    if field == "find|query" {
+        s.panel.find = text.clone()
+    } else if field == "find|with" {
+        s.panel.with = text.clone()
+    }
+}
+
+fn find_step(mut s: State, forward: bool) {
+    let h = hits(s)
+    let n = h.ids.len()
+    if n == 0 { return }
+    let next = if current_hit(s, h) is .Some(i) {
+        if forward { (i + 1) % n } else { (i + n - 1) % n }
+    } else if forward { 0 } else { n - 1 }
+    s.selected = h.ids[next].clone()
+}
+
+/// Replaces in one region; how many were replaced.
+fn replace_in_region(mut s: State, id: str) -> u64 {
+    let .Some(r) = find_region(s.doc, id) else { return 0 }
+    let q = s.panel.find.clone()
+    let with = s.panel.with.clone()
+    let mc = s.panel.match_case
+    let whole = s.panel.whole_word
+    let n: u64 = 0
+    let json = r.json.clone()
+    for path in text_paths(r.json) {
+        let t = member_at(json, path)
+        let next = ""
+        let here: u64 = 0
+        if is_text_path(r.json, path) {
+            let pieces = djot_pieces(t)
+            for i in 0..pieces.len() {
+                if i % 2 == 0 {
+                    here += occurrences(pieces[i], q, mc, whole).len()
+                    next.push(replaced(pieces[i], q, escape_djot(with), mc, whole))
+                } else {
+                    next.push(pieces[i])
+                }
+            }
+        } else {
+            here = occurrences(t, q, mc, whole).len()
+            next = replaced(t, q, with, mc, whole)
+        }
+        if here == 0 { continue }
+        json = put_at(json, path, .Some(json_str(next)))
+        n += here
+    }
+    r.json = json.clone()
+    let _ = replace_in(mut s.doc.regions, r)
+    n
+}
+
+fn say_replaced(mut s: State, n: u64) {
+    s.message = if n == 0 { tr(s, "find.nothingToReplace") }
+        else { quire.i18n.plural(s.panel.lang, "find.replaced", n.to_i64(), []) }
+}
+
+fn replace_one(mut s: State) {
+    let h = hits(s)
+    let .Some(i) = current_hit(s, h) else {
+        find_step(mut s, true)
+        return
+    }
+    s.checkpoint()
+    let n = replace_in_region(mut s, h.ids[i])
+    s.refresh()
+    if h.ids.len() > 1 { s.selected = h.ids[(i + 1) % h.ids.len()].clone() }
+    say_replaced(mut s, n)
+}
+
+fn replace_all(mut s: State) {
+    let h = hits(s)
+    if h.ids.len() == 0 {
+        say_replaced(mut s, 0)
+        return
+    }
+    s.checkpoint()
+    let n: u64 = 0
+    for id in h.ids { n += replace_in_region(mut s, id) }
+    s.refresh()
+    say_replaced(mut s, n)
+}
+
+/// The id of the find field, as `draw` nests the bar.
+fn find_query_id() -> ui.Id {
+    ui.key("app").child("root").child("main").child("body").child("canvas").child("find").child("bar").child("one").child("query").child("in")
+}
+
+fn find_field(s: State, mut v: ui.View<Msg>, key: str, field: str, value: str, label: str, enter: PanelMsg) {
+    let k = control_ink(s.dark)
+    let style = v.style(ui.Style {
+        color: .Some(k.field_ink), bg: .Some(k.field), border: .Some(if s.panel.focus == field { accent() } else { k.border })
+        border_w: if s.panel.focus == field { 2.0 } else { 1.0 }, radius: 6.0, pad: ui.Insets.xy(9.0, 3.0), font: ui.Font.sized(12.0, 0), caret_ink: .Some(k.field_ink)
+    })
+    v.stack(key, ui.Box { w: .Fixed(214.0), h: .Fixed(24.0) }) { mut v =>
+        v.field("in", label, value, ui.FieldSpec { style, w: .Fixed(210.0), h: .Fixed(24.0) }) { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) }
+        v.on_input { move e =>
+            match e.kind {
+                .Focus => ui.Reply.Send(Msg.Panel(.Focus(field.clone())))
+                .Blur => ui.Reply.Send(Msg.Panel(.Commit(field.clone())))
+                .Key { key, repeat: _ } => match key {
+                    .Enter => ui.Reply.Send(Msg.Panel(if e.mods.shift { .FindStep(false) } else { enter.clone() }))
+                    .Escape => ui.Reply.Send(Msg.Panel(.FindClose))
+                    _ => ui.Reply.Pass
+                }
+                _ => ui.Reply.Pass
+            }
+        }
+        if value == "" {
+            v.row("hint", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                v.decorative()
+                text_in(mut v, "t", label, 12.0, 0, k.muted)
+            }
+        }
+    }
+}
+
+fn find_button(s: State, mut v: ui.View<Msg>, key: str, label: str, name: str, w: f32, on: bool, move msg: Msg) {
+    let k = control_ink(s.dark)
+    let style = v.style(ui.Style {
+        color: .Some(if on { accent() } else { k.ink }), bg: .Some(if on { ui.Color.from_rgb(0x2f6fdf, 0.12) } else { ui.Color.clear() })
+        hover_bg: .Some(k.hover), radius: 6.0, pad: ui.Insets.zero(), font: ui.Font.sized(12.0, 0), text_align: .Some(.Center)
+    })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(24.0) }) { mut v =>
+        v.button_box("b", label, .Fill, .Fill, style, move msg)
+        if label == "ab" {
+            v.col("u", ui.Box { h: .Fill, pad: ui.Insets { left: 6.5, top: 18.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.decorative()
+                let line = v.style(ui.Style { bg: .Some(k.ink) })
+                v.rect("line", ui.Box { w: .Fixed(12.0), h: .Fixed(1.0), style: line })
+            }
+        }
+        if name != "" {
+            v.row("i", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy((w - 14.0) / 2.0, 0.0) }) { mut v =>
+                v.decorative()
+                icon(mut v, "icon", name, 14.0, if key == "toggle" { k.muted } else { k.ink })
+            }
+        }
+    }
+}
+
+/// The bar over the top right of the page, while Find is open.
+pub fn find_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {
+    if !s.panel.find_open { return }
+    let k = control_ink(s.dark)
+    v.col("find", ui.Box { h: .Hug, align: .End, pad: ui.Insets { left: 0.0, top: 10.0, right: 18.0, bottom: 0.0 } }) { mut v =>
+        let card = v.style(ui.Style {
+            bg: .Some(k.chrome), border: .Some(k.border), border_w: 1.0, radius: 10.0
+            shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: 0.18
+        })
+        v.col("bar", ui.Box { w: .Fixed(472.0), gap: 6.0, style: card, pad: ui.Insets.xy(9.0, 8.0) }) { mut v =>
+            v.row("one", ui.Box { h: .Fixed(24.0), gap: 3.0, align: .Center }) { mut v =>
+                let h = hits(s)
+                let status = if s.panel.find == "" { "" }
+                    else if h.ids.len() == 0 { tr(s, "find.notFound") }
+                    else if current_hit(s, h) is .Some(i) {
+                        quire.i18n.tv(s.panel.lang, "find.position", [quire.i18n.Arg.of_int("current", (i + 1).to_i64()),
+                            quire.i18n.Arg.of_int("total", h.ids.len().to_i64())])
+                    } else { quire.i18n.plural(s.panel.lang, "find.regions", h.ids.len().to_i64(), []) }
+                find_button(s, mut v, "toggle", "", if s.panel.find_replace { "chevronDown" } else { "chevronRight" }, 18.0, false, .Panel(.ReplaceRow))
+                find_field(s, mut v, "query", "find|query", s.panel.find, tr(s, "find.placeholder"), .FindStep(true))
+                v.row("status", ui.Box { w: .Fixed(64.0), h: .Hug }) { mut v =>
+                    chrome_line(mut v, "t", status, 12.0, 0, k.muted, 17.0)
+                }
+                find_button(s, mut v, "case", "Aa", "", 26.0, s.panel.match_case, .Panel(.FindCase))
+                find_button(s, mut v, "word", "ab", "", 26.0, s.panel.whole_word, .Panel(.FindWord))
+                find_button(s, mut v, "prev", "", "chevronLeft", 28.0, false, .Panel(.FindStep(false)))
+                find_button(s, mut v, "next", "", "chevronRight", 28.0, false, .Panel(.FindStep(true)))
+                find_button(s, mut v, "close", "", "close", 28.0, false, .Panel(.FindClose))
+            }
+            if s.panel.find_replace {
+                v.row("two", ui.Box { h: .Fixed(24.0), gap: 3.0, align: .Center }) { mut v =>
+                    v.spacer("lead", .Fixed(18.0), .Fixed(1.0))
+                    find_field(s, mut v, "with", "find|with", s.panel.with, tr(s, "find.replaceWith"), .ReplaceOne)
+                    find_button(s, mut v, "one", tr(s, "find.replace"), "", 64.0, false, .Panel(.ReplaceOne))
+                    find_button(s, mut v, "all", tr(s, "find.all"), "", 32.0, false, .Panel(.ReplaceAll))
+                }
+            }
+        }
+    }
+}
+
+/// A folder given to open: its notebook in the sidebar, with the first note.
+pub fn open_folder(mut s: State, path: str) -> bool needs { std.sys.Fs } {
+    if std.sys.Fs.exists("$path/document.json") ?? true { return false }
+    s.message = ""
+    open_book(mut s, path)
+    if s.panel.book != path { return false }
+    for i in 0..s.panel.notes.len() {
+        if !s.panel.notes[i].section {
+            let rel = s.panel.notes[i].rel.clone()
+            open_note(mut s, rel)
+            break
+        }
+    }
+    true
+}
+
+/// The `--show` states of the side panels.
+pub fn show_panel(mut s: State, name: str) {
+    if name == "sidebar-outline" || name == "sidebar-notebook" { s.outline = true }
+    if name == "find-bar" || name == "find-replace" {
+        s.panel.find_open = true
+        s.panel.find_replace = name == "find-replace"
+        s.panel.find = "q"
+        s.panel.focus = "find|query"
+    }
+    if name.starts_with("inspector-") {
+        let kind = name["inspector-".len()..]
+        s.inspector = true
+        s.selected = ""
+        for item in s.items {
+            if item.kind == kind {
+                s.selected = item.id.clone()
+                break
+            }
+        }
+    }
+}

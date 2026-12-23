@@ -95,17 +95,18 @@ test "click, edit, type, commit, undo and delete through the window" {
     }
 }
 
-test "Backspace in an inspector field does not delete the region" {
+test "Backspace in a text field does not delete the selected region" {
     provide { std.sys.Host } {
         let run = Run { s: State.new(), queue: [] }
         let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\",\"display\":{\"unit\":\"m\"}}]}") ?? empty_document()
         run.s.show_document(move d, "")
         run.s.selected = "a"
-        run.s.inspector = true
+        run.s.saving_as = true
+        run.s.path_field = "/tmp/x"
         let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
-        let unit = ui.key("app").child("root").child("main").child("body").child("inspector").child("unit")
+        let unit = path_field_id(run.s)
         step(mut w, mut run, .Focus { id: unit })
         assert w.focused() == unit
         key(mut w, mut run, .Backspace)

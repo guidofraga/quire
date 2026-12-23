@@ -42,6 +42,9 @@ pub struct Item {
     failed: bool = false
     checked: bool = false
     rows: Vec<Vec<str>> = []
+    /// The formula column its note lines up after; 0 when it stands alone.
+    note_col: f64 = 0.0
+    symbolic: bool = false
     /// A table's first row and first column are headings.
     cells: Vec<Vec<quire.eval.sheet.CellOutcome>> = []
     head_row: bool = false
@@ -74,7 +77,15 @@ pub struct State {
     bundle: quire.doc.Bundle
     /// The action that would lose unsaved changes and was asked for once.
     armed: str = ""
+    /// A headless picture: the recent files are neither read nor written.
+    private_run: bool = false
+    /// The region being dragged and where it was.
+    drag: Option<(str, f64, f64)> = Option.None
     geom: PageGeom = PageGeom {}
+    /// Today as YYYY-MM-DD, for the `{date}` of a header or footer.
+    today: str = ""
+    /// Heading numbers, references and result fields of the text regions.
+    text: quire.app.text_view.Context = quire.app.text_view.Context {}
     /// The open menu or popover by name ("file-menu", "view-menu", "insert-menu", "context-menu",
     /// "checks"); "" when none.
     menu: str = ""
@@ -109,7 +120,7 @@ pub struct State {
 }
 
 pub fn empty_document() -> quire.doc.Document {
-    quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Untitled\"}}"), regions: [] }
+    quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Untitled\"},\"settings\":{\"display\":{\"decimals\":4,\"resultUnits\":\"working\"}},\"page\":{\"paper\":\"A4\",\"view\":\"pages\"}}"), regions: [] }
 }
 
 pub fn bundle_of(d: quire.doc.Document) -> quire.doc.Bundle {
@@ -454,6 +465,33 @@ pub fn State.type_line(mut s: State, line: u64, text: str) {
     }
 }
 
+/// Region `id` dragged by (dx, dy) from where the drag began, on the grid. One undo step.
+pub fn State.drag_region(mut s: State, id: str, dx: f64, dy: f64, done: bool) {
+    let origin: (f64, f64) = (0.0, 0.0)
+    let going = false
+    if s.drag is .Some(d) && d.0 == id {
+        origin = (d.1, d.2)
+        going = true
+    }
+    if !going {
+        let .Some(r) = find_region(s.doc, id) else { return }
+        s.commit()
+        s.checkpoint()
+        origin = (r.x, r.y)
+        s.drag = .Some((id.clone(), r.x, r.y))
+        s.selected = id.clone()
+    }
+    let .Some(r) = find_region(s.doc, id) else { return }
+    let x = std.f64.max(origin.0 + std.f64.round(dx / STEP) * STEP, 0.0)
+    let y = std.f64.max(origin.1 + std.f64.round(dy / STEP) * STEP, 0.0)
+    if x != r.x || y != r.y {
+        place(mut r, x, y)
+        let _ = replace_in(mut s.doc.regions, r)
+        s.refresh()
+    }
+    if done { s.drag = .None }
+}
+
 /// Starts an empty math line at document position (x, y) and edits it.
 pub fn State.start_line(mut s: State, x: f64, y: f64) {
     s.commit()
@@ -675,7 +713,7 @@ fn text_height(source: str, width: f64) -> f64 {
 }
 
 /// A length such as "24mm", "1in" or "12pt" in CSS pixels; `fallback` when it isn't one.
-fn length_px(v: std.json.Value, key: str, fallback: f64) -> f64 {
+pub fn length_px(v: std.json.Value, key: str, fallback: f64) -> f64 {
     let .Some(x) = v.get_view(key) else { return fallback }
     if x.as_f64() is .Some(n) { return n }
     let .Some(text) = x.as_str() else { return fallback }
@@ -723,6 +761,7 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
     let it = Item { id: r.id.clone(), kind: r.kind.clone(), x, y }
     let room = if column - x < 80.0 { 80.0 } else { column - x }
     it.note = member_str(r.json, "note")
+    it.symbolic = member_str(r.json, "show") == "symbolic"
     let size_w = 0.0
     let size_h = 0.0
     if r.json.get_view("size") is .Some(sz) {
@@ -798,11 +837,6 @@ fn paginate(mut items: Vec<Item>, g: PageGeom) -> u64 {
     let pages: u64 = 1
     for i in 0..items.len() {
         let y = items[i].y + shift
-        for j in 0..i {
-            let across = items[j].x < items[i].x + 40.0 && items[i].x < items[j].x + 200.0
-            let bottom = flow[j] + items[j].h
-            if across && bottom > y + 4.0 { y = bottom + 4.0 }
-        }
         let page = (y / room).to_u64()
         let inside = y - page.to_f64() * room
         if inside + items[i].h > room && items[i].h <= room {
@@ -840,6 +874,14 @@ pub fn State.refresh(mut s: State) {
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
                 items[i].cells = o.cells.clone()
+                for row in o.cells {
+                    for cell in row {
+                        if cell.verdict is .Some(ok) {
+                            s.checks += 1
+                            if !ok { s.failing += 1 }
+                        }
+                    }
+                }
                 for name in o.names_read_as_units { items[i].units.push(name.clone()) }
                 items[i].constants = o.constants.clone()
                 items[i].comparison = o.check.is_some() && is_comparison(view.input)
@@ -868,7 +910,18 @@ pub fn State.refresh(mut s: State) {
     for i in 0..items.len() {
         if items[i].error != "" { items[i].h += 15.0 }
     }
+    s.text = quire.app.text_view.context(s.doc, report)
+    for i in 0..items.len() {
+        if items[i].kind == "text" {
+            let size = quire.app.text_view.measure(items[i].id, items[i].w, s.text)
+            items[i].h = size.1
+        } else if items[i].kind == "toc" {
+            items[i].h = quire.app.summary_view.measure(items[i].id, items[i].w, s.text)
+        }
+    }
     s.pages = paginate(mut items, s.geom)
+    for it in items { s.text.set_page(it.id, (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
+    align_notes(mut items)
     s.items = move items
 }
 
@@ -891,6 +944,18 @@ pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) 
 }
 
 pub fn State.title(s: State) -> str {
+    // A file is known by its name (`fileName` in App.tsx); a template by its title.
+    let path = s.path.clone()
+    while path.ends_with("/") { path = path[..path.len() - 1].clone() }
+    for suffix in [".quire", ".quirez"] {
+        if path.ends_with(suffix) {
+            let stem = path[..path.len() - suffix.len()].clone()
+            let parts = stem.split("/")
+            let name = ""
+            for part in parts { name = part.clone() }
+            return name
+        }
+    }
     if s.doc.json.get_view("meta") is .Some(meta) {
         let t = member_str(meta.clone(), "title")
         if t != "" { return t }
@@ -1075,6 +1140,60 @@ pub fn contents_row_height(items: Vec<Item>, row: Vec<str>) -> f64 {
     22.0
 }
 
+/// Lines the notes of formulas one under another at the same left edge up into a column
+/// (`noteAlign.ts`): the widest formula sets it, unless that would reach a region beside.
+fn align_notes(mut items: Vec<Item>) {
+    let widths: Vec<f64> = []
+    for it in items {
+        let w = 0.0
+        if it.kind == "math" && it.note != "" && it.input is .Some(e) {
+            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, MATH_SIZE, names_of(it))
+            w = m.0.to_f64()
+        }
+        widths.push(w)
+    }
+    // Runs of noted formulas at one left edge, in page order; anything else starting at or left
+    // of that edge ends the run.
+    let order: Vec<u64> = []
+    for i in 0..items.len() { order.push(i) }
+    for i in 1..order.len() {
+        let k = i
+        while k > 0 && items[order[k - 1]].page_y > items[order[k]].page_y {
+            let moved = order[k - 1]
+            order[k - 1] = order[k]
+            order[k] = moved
+            k -= 1
+        }
+    }
+    let done: Vec<bool> = []
+    for _ in items { done.push(false) }
+    for start in 0..order.len() {
+        let i = order[start]
+        if widths[i] == 0.0 || done[i] { continue }
+        let run: Vec<u64> = []
+        for k in start..order.len() {
+            let j = order[k]
+            if std.f64.abs(items[j].x - items[i].x) <= 2.0 {
+                if widths[j] == 0.0 { break }
+                done[j] = true
+                run.push(j)
+            } else if items[j].x < items[i].x { break }
+        }
+        let col = 0.0
+        for j in run { col = std.f64.max(col, widths[j]) }
+        if run.len() > 1 {
+            for j in run { items[j].note_col = col }
+        }
+    }
+}
+
+/// The result a math line shows as part of its formula; a line in error still shows its `=`.
+pub fn shown_result(it: Item) -> Option<quire.ast.Expr> {
+    if !it.show || it.comparison { .None }
+    else if it.error != "" { .Some(quire.ast.Expr.Placeholder) }
+    else { it.result.clone() }
+}
+
 /// Every result the document shows, by region id: what `results.json` holds.
 pub fn results_of(d: quire.doc.Document) -> Vec<quire.doc.Entry> {
     let out: Vec<quire.doc.Entry> = []
@@ -1090,7 +1209,8 @@ pub fn results_of(d: quire.doc.Document) -> Vec<quire.doc.Entry> {
 pub fn State.bundle_to_save(s: State, path: str) -> quire.doc.Bundle {
     let b = s.bundle.clone()
     if b.path == "" { b.path = path.clone() }
-    b.document = s.doc.clone()
+    // A product with a variable is written out (`2*T`), as the original saves it.
+    b.document = quire.service.names.explicit_names(s.doc)
     b.results = results_of(s.doc)
     b
 }
@@ -1103,7 +1223,17 @@ pub fn State.show(mut s: State, name: str) {
         if it.kind == "math" && math == "" { math = it.id.clone() }
         if it.kind == "text" && text == "" { text = it.id.clone() }
     }
-    if name == "region-selected" || name == "context-menu" || name == "inspector" { s.selected = math.clone() }
+    if name == "region-selected" || name == "context-menu" || name == "inspector" {
+        // The original's picture selects the second line at the left margin.
+        let seen = 0u64
+        s.selected = math.clone()
+        for it in s.items {
+            if it.kind == "math" && it.x < 1.0 {
+                seen += 1
+                if seen == 2 { s.selected = it.id.clone() }
+            }
+        }
+    }
     if name == "math-editing" {
         s.selected = math.clone()
         s.begin_edit()
@@ -1122,6 +1252,7 @@ pub fn State.show(mut s: State, name: str) {
         show_dialog(mut s, name)
     }
     if name == "blank" || name == "blank-typing" { s.show_document(empty_document(), "") }
+    show_panel(mut s, name)
 }
 
 /// Choice region `id` picked the option whose key is `key`: the file keeps it as `value`.

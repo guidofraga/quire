@@ -40,6 +40,9 @@ pub fn tex_box(c: TextCtx, tex: str, size: f64, color: u32, display: bool) -> Op
                     if t.starts_with("\u{2063}") {
                         let name: str = t[3..].clone()
                         let _ = shape(c.fonts, MATH_FONT, s.to_f64(), x.to_f64(), -y.to_f64(), name, UNIT, mut ops)
+                    } else if t.starts_with("\u{2064}") {
+                        let name: str = t[3..].clone()
+                        let _ = shape(c.fonts, MATH_FONT, s.to_f64(), x.to_f64(), -y.to_f64(), name, 0x7C3AED, mut ops)
                     } else {
                         let _ = shape(c.fonts, 0, s.to_f64(), x.to_f64(), -y.to_f64(), t, color, mut ops)
                     }
@@ -101,6 +104,17 @@ priv fn unit_tex(name: str) -> str {
 
 priv fn ident_tex(name: str, units: Vec<str>) -> str {
     for u in units { if u == name { return unit_tex(name) } }
+    let constant: str = ""
+    std.text.push_scalar(mut constant, 0x2064)
+    constant.push(name)
+    for u in units {
+        if u == constant {
+            let out: str = "\\text{"
+            out.push(constant.replace("{", "(").replace("}", ")"))
+            out.push("}")
+            return out
+        }
+    }
     if name == "∞" { return "\\infty " }
     let dot = try name.find(".")
     if dot is .Ok(at) && at > 0 && at + 1 < name.len() {
@@ -320,20 +334,37 @@ pub fn expr_box(c: TextCtx, e: quire.ast.Expr, units: Vec<str>, size: f64, color
     }
     if is_program(e) {
         let lines: Vec<Line> = []
-        program(c, e, units, size, color, 0.0, mut lines)
+        // a name the program assigns is its own variable, not the unit it spells
+        let own: Vec<str> = []
+        assigned(e, mut own)
+        let local: Vec<str> = []
+        for u in units { if !own.contains(u) { local.push(u.clone()) } }
+        program(c, e, local, size, color, 0.0, mut lines)
         let total = 0.0
-        for l in lines { total += l.box.asc + l.box.desc + size * 0.25 }
+        for l in lines { total += std.f64.max(l.box.asc + l.box.desc, size * 1.12) }
         let top = -size * 0.3 - total / 2.0
         let out = MBox { asc: -top, desc: total + top }
         let y = top
         for l in lines {
-            put(mut out.ops, l.box.ops, size * 0.6 + l.indent, y + l.box.asc)
+            let step = std.f64.max(l.box.asc + l.box.desc, size * 1.12)
+            put(mut out.ops, l.box.ops, size * 0.6 + l.indent, y + (step - l.box.asc - l.box.desc) / 2.0 + l.box.asc)
             out.w = std.f64.max(out.w, size * 0.6 + l.indent + l.box.w)
-            y += l.box.asc + l.box.desc + size * 0.25
+            y += step
         }
         out.ops.push(Op.Rect { x: 0.0, y: top, w: 1.0, h: total, color })
         return out
     }
     if tex_box(c, to_tex(e, units), size, color, true) is .Some(m) { return MBox { ops: m.ops.clone(), w: m.w, asc: m.asc, desc: m.desc } }
     plain(c, quire.ast.print(e), size, color)
+}
+
+priv fn assigned(e: quire.ast.Expr, mut out: Vec<str>) {
+    match e {
+        .Define { lhs, .. } => if lhs is .Ident(n) { out.push(n.clone()) },
+        .Call { name, args } => {
+            if name == "for" && args.len() > 1 && args[0] is .Ident(n) { out.push(n.clone()) }
+            for a in args { assigned(a, mut out) }
+        },
+        _ => {},
+    }
 }

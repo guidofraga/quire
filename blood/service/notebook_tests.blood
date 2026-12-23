@@ -4,7 +4,7 @@ namespace quire.service.notebook
 priv const R: str = "/book"
 
 priv fn start() needs { std.sys.Fs } {
-    try { std.sys.Fs.make_dir_all(R)? } catch { std.sys.IoError { .. } => () }
+    try { std.sys.Fs.make_dir_all(R)? } catch { _ => assert false }
 }
 priv fn note(dir: str, title: str) -> str needs { std.sys.Fs } fails { BookError } {
     create_note(R, dir, title, "quire", .None)?
@@ -19,7 +19,7 @@ priv fn names(nodes: Vec<Node>) -> str {
 }
 priv fn top() -> str needs { std.sys.Fs } fails { BookError } { names(list(R)?.children) }
 priv fn put(path: str, text: str) needs { std.sys.Fs } {
-    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => () }
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { _ => assert false }
 }
 priv fn text_at(path: str) -> str needs { std.sys.Fs } {
     try { std.sys.Fs.read_text(path)? } catch { _ => "<missing>" }
@@ -67,7 +67,7 @@ test "lists sections first then notes in natural order" {
         let _ = sec("", "Mechanics")?
         put("/book/readme.txt", "not a note")
         let _ = sec("", "x")?
-        try { std.sys.Fs.rename("/book/x", "/book/.git")? } catch { std.sys.IoError { .. } => () }
+        try { std.sys.Fs.rename("/book/x", "/book/.git")? } catch { _ => assert false }
         assert top()? == "Mechanics, Ábaco, note 2, Note 10"
         let book = list(R)?
         assert book.children[1].rel == "Ábaco.quire"

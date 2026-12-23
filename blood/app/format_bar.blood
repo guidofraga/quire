@@ -19,7 +19,7 @@ priv fn fb_context(s: State) -> FbContext {
     c
 }
 
-priv const FB_TEXT_W: f32 = 610.0
+priv const FB_TEXT_W: f32 = 609.0
 priv const FB_MATH_W: f32 = 224.84
 priv const FB_PARA_W: f32 = 190.0
 
@@ -86,7 +86,7 @@ priv fn fb_path(mut v: ui.View<Msg>, key: str, d: str, p: Palette, disabled: boo
 priv fn fb_select(mut v: ui.View<Msg>, key: str, w: f32, kind: FbLabel, label: str, glyph: str, popup: str, s: State, p: Palette, disabled: bool) {
     let open = s.menu.starts_with(popup)
     let st = fb_btn_style(mut v, p, open, disabled, true)
-    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(24.0), align: .Center, gap: 5.0, style: st, pad: fb_pad(9.0, 0.0, 9.0, 0.0) }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(24.0), align: .Center, style: st, pad: fb_pad(9.0, 0.0, 8.0, 0.0) }) { mut v =>
         if kind is .Words {
             let t = fb_text_style(mut v, 13.0, 0, p.ink)
             v.text("t", label, t)
@@ -94,6 +94,7 @@ priv fn fb_select(mut v: ui.View<Msg>, key: str, w: f32, kind: FbLabel, label: s
             let g = fb_text_style(mut v, 14.0, quire.app.math_view.MATH_FACE, p.ink)
             let t = fb_text_style(mut v, 12.5, 0, p.ink)
             v.text("g", glyph, g)
+            v.spacer("gap", .Fixed { pt: 5.0 }, .Fixed { pt: 1.0 })
             v.text("t", label, t)
         } else if kind is .Link {
             icon(mut v, "i", "link", 16.0, p.ink)
@@ -161,7 +162,7 @@ pub fn format_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let w = inner + 6.0
     let left: f32 = if s.outline { 240.0 } else { 0.0 }
     let right: f32 = if s.inspector { 290.0 } else { 0.0 }
-    let x = left + (v.width() - left - right - w) * 0.5
+    let x = left + (v.width() - left - right - w) * 0.5 + 0.5
     let place = v.style(ui.Style { pad: fb_pad(std.f32.max(x, left + 16.0), 50.0, 0.0, 0.0) })
     let open = s.menu.starts_with("fb-")
     if open {
@@ -338,7 +339,8 @@ priv fn fb_tabs(mut v: ui.View<Msg>, p: Palette, tab: str, ids: Vec<str>, from: 
             let st = v.style(ui.Style { radius: 5.0, bg: .Some(if on { accent_soft() } else { ui.Color.clear() }) })
             let t = v.style(ui.Style { color: .Some(if on { accent() } else { p.muted }), font: ui.Font.sized(12.0, 0) })
             let label = if ids[i] == "constants" { fb_word("format.constants") } else if ids[i] == "units" { fb_word("format.units") } else { fb_word("symbols.cat.${ids[i]}") }
-            v.col_ix(i, ui.Box { w: .Hug, style: st, pad: ui.Insets.xy(8.0, 3.0) }) { mut v => v.text("t", label, t) }
+            let wide = std.f32.ceil(v.measure_text(label, ui.Font.sized(12.0, 0))) + 18.0
+            v.col_ix(i, ui.Box { w: .Fixed(wide), style: st, pad: ui.Insets.xy(8.0, 3.0) }) { mut v => v.text("t", label, t) }
             v.on_click(.MenuPick("tab:${ids[i]}"))
         }
     }
