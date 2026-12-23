@@ -47,7 +47,7 @@ priv fn plain_float(v: f64) -> str {
     let at = body.find("e") catch { NotFound {} => return "$neg_sign$body" }
     let mant = "${body[..at]}"
     let tail = "${body[at + 1..]}"
-    let exp = std.num.parse_i64(tail) catch { _ => return s.clone() }
+    let exp = std.num.parse_i64(tail) catch { std.Malformed { .. } => return s.clone(), std.Overflow { .. } => return s.clone() }
     let digits: str = ""
     let point: i64 = 0
     let dot: u64 = mant.find(".") ?? mant.len()
