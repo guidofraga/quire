@@ -576,7 +576,12 @@ fn mip_press_key(mut s: State, k: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
     match k {
         .Enter => {
             s.math.list = .None
-            if command { s.next_line(); math_settle(mut s) } else { mip_key(mut s, .Enter, false, false, mut cmds) }
+            if command && s.on_empty_line() {
+                // at the insertion point Ctrl+Enter is a page break, not another line
+                s.insert_page_break()
+                math_settle(mut s)
+                refocus(mut cmds)
+            } else if command { s.next_line(); math_settle(mut s) } else { mip_key(mut s, .Enter, false, false, mut cmds) }
         }
         .Escape => {
             let id = s.math.id.clone()

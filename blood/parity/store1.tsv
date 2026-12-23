@@ -20,8 +20,8 @@ store	lets an editor put what is half typed into the document first	ok	store1: a
 store	never shows the last document's results or held-back errors	ok	store1: nothing of the last document shows in the next	no held-back report here: results are recomputed for the document shown
 store	leaves nothing of itself for the next document	ok	store1: an edit left behind leaves nothing for the next document	
 store	leaves nothing of itself after undo	ok	store1: an edit left behind leaves nothing after undo	
-store	shows the last one asked for	na		opening reads the file within one step: two opens cannot overlap
-store	drops an open once another document was loaded meanwhile	na		opening reads the file within one step: nothing can load meanwhile
+store	shows the last one asked for	na		one file dialog at a time and the chosen file is read within one step: two opens cannot overlap
+store	drops an open once another document was loaded meanwhile	ok	store1: a late answer of the file dialog opens nothing over another document	
 store	is not an undo step, and leaves the document unedited	fixed	store1: laying out an import is no undo step and no edit	SMath worksheets open with their lines settled
 store	numbers headings by level, restarting below	ok	store1: headings are numbered by level	asserted on the numbers references and contents use
 store	does not number the title	ok	store1: the title is not numbered	

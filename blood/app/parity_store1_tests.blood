@@ -364,6 +364,8 @@ test "store1: blank pages are added on request, never needed ones" {
     s.pages_wanted = 3
     s.refresh()
     assert s.pages == 3 && s.needed == 1
+    let printed = quire.pdf.layout_of(s.doc)?
+    assert printed.pages == 1
 }
 
 test "store1: document points map to the sheets and back" {
@@ -640,4 +642,17 @@ test "store1: laying out an import is no undo step and no edit" {
     assert ps1_xy(s, "q") == (0.0, 54.0) && !s.dirty
     s.undo_step()
     assert ps1_xy(s, "q") == (0.0, 54.0)
+}
+
+test "store1: a late answer of the file dialog opens nothing over another document" {
+    provide { std.sys.Host } {
+        let s = ps1_a()
+        s.path = "/now/open.quire"
+        s.portal_doc = "/was/open.quire"
+        s.portal_kind = "open"
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        assert portal_message(mut s, "portal-got:/elsewhere/b.quire", mut cmds)
+        assert s.path == "/now/open.quire" && ps1_ids(s.doc.regions) == "a"
+        cmds.drain({ move e => })
+    }
 }
