@@ -5,7 +5,7 @@ priv fn archive(parts: Vec<(str, str)>) -> Vec<u8> {
     let a = zip.Archive.new()
     try {
         for p in parts { a.put(p.0, std.bytes.of_str(p.1), zip.Method.Deflated)? }
-    } catch { _ => () }
+    } catch { _ => assert false }
     a.to_bytes()
 }
 /// A small `.xlsx`: sheet `Bow` (shared strings and numbers), then `Pin`.
@@ -26,7 +26,7 @@ priv fn put_file(path: str, bytes: [u8]) needs { std.sys.Fs } {
     try {
         std.sys.Fs.make_dir_all("/w")?
         std.sys.Fs.write_atomic(path, bytes)?
-    } catch { std.sys.IoError { .. } => () }
+    } catch { _ => assert false }
 }
 priv fn imported(exprs: Vec<str>) -> std.json.Value {
     let parts: Vec<str> = []

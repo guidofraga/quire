@@ -1,0 +1,122 @@
+/// Choice regions, with the expected values of crates/quire-service/tests/choice.rs. The section
+/// table is made up for the tests.
+namespace quire.service
+
+const TABLE: str = "{\"id\":\"table1\",\"kind\":\"table\",\"at\":[0,0],\"name\":\"W\",\"header\":{\"row\":true},\"rows\":[[\"Section\",\"Mass\",\"A\",\"d\"],[\"W200×20\",\"20 kg/m\",\"2500 mm^2\",\"200 mm\"],[\"W310×52\",\"52 kg/m\",\"6600 mm^2\",\"317 mm\"],[\"W410×60\",\"60 kg/m\",\"7600 mm^2\",\"407 mm\"]]}"
+
+priv fn from_regions(regions: str) -> quire.doc.Document {
+    let text = "{\"format\":\"quire/1\",\"settings\":{\"display\":{\"decimals\":3}},\"regions\":[$regions]}"
+    try { quire.doc.Document.from_json(text)? } catch {
+        e => quire.doc.Document { json: .Null, regions: [], warnings: [e.message.clone()] },
+    }
+}
+
+/// The table, a choice from it (`rest` adds keys to the choice) and math that reads the row.
+priv fn sections(source: str, rest: str) -> quire.doc.Document {
+    let choice = "{\"id\":\"choose\",\"kind\":\"choice\",\"at\":[0,200],\"name\":\"sec\",\"source\":\"$source\",\"index\":\"i\"$rest}"
+    let area = "{\"id\":\"area01\",\"kind\":\"math\",\"at\":[0,300],\"expr\":\"A := sec[3]\",\"show\":\"value\",\"display\":{\"unit\":\"mm^2\"}}"
+    let cell = "{\"id\":\"cell01\",\"kind\":\"math\",\"at\":[0,330],\"expr\":\"W[i, 4]\",\"show\":\"value\",\"display\":{\"unit\":\"mm\"}}"
+    let key = "{\"id\":\"key001\",\"kind\":\"math\",\"at\":[0,360],\"expr\":\"sec[1]\",\"show\":\"value\"}"
+    let row = "{\"id\":\"row001\",\"kind\":\"math\",\"at\":[0,390],\"expr\":\"i\",\"show\":\"value\"}"
+    from_regions("$TABLE,$choice,$area,$cell,$key,$row")
+}
+
+priv fn at(text: str, part: str) -> u64 { try { text.find(part)? } catch { std.NotFound { .. } => 0 } }
+
+priv fn shown(r: Report, id: str) -> str {
+    for v in r.regions { if v.outcome.id == id { return v.outcome.shown.clone() ?? "" } }
+    ""
+}
+
+priv fn error(r: Report, id: str) -> str {
+    for v in r.regions { if v.outcome.id == id { return v.outcome.error.clone() ?? "" } }
+    ""
+}
+
+priv fn keys(r: Report, id: str) -> str {
+    let out: Vec<str> = []
+    for v in r.regions { if v.outcome.id == id { for o in v.outcome.options { out.push(o.key.clone()) } } }
+    std.text.join(out, ",")
+}
+
+priv fn picked(r: Report, id: str) -> i64 {
+    for v in r.regions {
+        if v.outcome.id == id && v.outcome.picked is .Some(k) { return k.to_i64() }
+    }
+    -1
+}
+
+test "a choice from a table holds the row picked" {
+    let r = report(sections("W", ",\"value\":\"W310×52\""))
+    assert keys(r, "choose") == "W200×20,W310×52,W410×60"
+    assert picked(r, "choose") == 1
+    assert shown(r, "area01") == "6600 'mm^2"
+    assert shown(r, "cell01") == "317 'mm"
+    assert shown(r, "key001") == "\"W310×52\""
+    assert shown(r, "row001") == "3"
+    for v in r.regions {
+        if v.outcome.id == "choose" {
+            assert v.outcome.defines is .Some(n) && n == "sec"
+            assert std.text.join(v.outcome.header.clone(), ",") == "Section,Mass,A,d"
+            assert v.input is .Some(e) && quire.ast.print(e) == "sec := \"W310×52\""
+        }
+    }
+}
+
+test "picking another option recomputes what is below" {
+    let r = report(sections("W", ",\"value\":\"W410×60\""))
+    assert shown(r, "area01") == "7600 'mm^2"
+    assert shown(r, "cell01") == "407 'mm"
+    let first = report(sections("W", ""))
+    assert picked(first, "choose") == 0
+    assert shown(first, "area01") == "2500 'mm^2"
+}
+
+test "an option no longer in the table is an error, not another option" {
+    let r = report(sections("W", ",\"value\":\"W250×33\""))
+    assert error(r, "choose") == "W250×33 is no longer in the list; choose again"
+    assert picked(r, "choose") == -1
+    assert error(r, "area01").contains("sec")
+}
+
+test "a written list holds the value picked with its units" {
+    let a = "{\"id\":\"choose\",\"kind\":\"choice\",\"at\":[0,0],\"name\":\"d\",\"options\":[\"10 mm\",\"12 mm\",\"16 mm\"],\"value\":\"12 mm\"}"
+    let b = "{\"id\":\"steel1\",\"kind\":\"choice\",\"at\":[0,40],\"name\":\"grade\",\"options\":[\"\\\"S235\\\"\",\"\\\"S355\\\"\"],\"value\":\"S355\",\"index\":\"k\"}"
+    let c = "{\"id\":\"area01\",\"kind\":\"math\",\"at\":[0,80],\"expr\":\"A := π*d^2/4\",\"show\":\"value\",\"display\":{\"unit\":\"mm^2\"}}"
+    let e = "{\"id\":\"grade1\",\"kind\":\"math\",\"at\":[0,110],\"expr\":\"grade\",\"show\":\"value\"}"
+    let f = "{\"id\":\"index1\",\"kind\":\"math\",\"at\":[0,140],\"expr\":\"k\",\"show\":\"value\"}"
+    let text = "{\"format\":\"quire/1\",\"regions\":[$a,$b,$c,$e,$f]}"
+    let d = try { quire.doc.Document.from_json(text)? } catch {
+        x => quire.doc.Document { json: .Null, regions: [], warnings: [x.message.clone()] },
+    }
+    let r = report(d)
+    assert shown(r, "area01") == "113.0973 'mm^2"
+    assert shown(r, "grade1") == "\"S355\""
+    assert shown(r, "index1") == "2"
+    assert keys(r, "steel1") == "S235,S355"
+    for v in r.regions { if v.outcome.id == "choose" { assert v.outcome.units.contains("mm") } }
+}
+
+test "a choice defines its variable where it sits" {
+    let r = report(from_regions("{\"id\":\"above1\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"d\",\"show\":\"value\"},{\"id\":\"choose\",\"kind\":\"choice\",\"at\":[0,40],\"name\":\"d\",\"options\":[\"10 mm\",\"12 mm\"]}"))
+    let e = error(r, "above1")
+    assert e.starts_with("d is defined further down") || e.contains("not defined")
+}
+
+test "a missing source or column says so" {
+    assert error(report(sections("X", "")), "choose") == "X is not defined above"
+    assert error(report(sections("W", ",\"column\":7")), "choose") == "W has 4 columns, not 7"
+    let r = report(sections("W", ",\"column\":4,\"value\":\"407 mm\""))
+    assert error(r, "choose") == ""
+    assert shown(r, "area01") == "7600 'mm^2"
+    assert shown(report(sections("W", ",\"column\":4,\"value\":\"0.407 m\"")), "area01") == "7600 'mm^2"
+}
+
+test "a choice round trips through a save" {
+    let text = sections("W", ",\"value\":\"W310×52\"").to_json()
+    let name = at(text, "\"name\": \"sec\"")
+    let source = at(text, "\"source\":")
+    let index = at(text, "\"index\":")
+    let value = at(text, "\"value\": \"W310×52\"")
+    assert name > 0 && name < source && source < index && index < value
+}

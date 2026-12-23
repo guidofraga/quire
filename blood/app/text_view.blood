@@ -29,6 +29,9 @@ pub struct Context {
     values: Vec<Value> = []
     tocs: Vec<Toc> = []
     checks: Vec<Check> = []
+    title: str = ""
+    author: str = ""
+    company: str = ""
 }
 
 fn member(j: std.json.Value, key: str) -> std.json.Value {
@@ -150,6 +153,10 @@ pub fn context(d: quire.doc.Document, report: quire.service.Report) -> Context {
     let page = member(d.json, "page")
     let c = Context {}
     c.lang = quire.service.language(d)
+    let meta = member(d.json, "meta")
+    c.title = text_of(meta, "title")
+    c.author = text_of(meta, "author")
+    c.company = text_of(meta, "company")
     let lang: str = if c.lang == "" { "en" } else { c.lang.clone() }
     c.typeset = num_of(styles, "typography") >= 2.0
     let pt = num_of(member(styles, "body"), "size")
@@ -268,6 +275,32 @@ pub fn Context.set_page(mut c: Context, id: str, page: u64) {
     let shown = page + c.page_start - 1
     for i in 0..c.targets.len() { if c.targets[i].id == id { c.targets[i].page = shown } }
     for i in 0..c.checks.len() { if c.checks[i].id == id { c.checks[i].page = shown } }
+}
+
+/// The heading a page runs under: the first on it, else the last before it.
+pub fn Context.section_on(c: Context, page: u64) -> str {
+    let last = ""
+    for t in c.targets {
+        if t.kind != "heading" || t.page == 0 || t.page > page { continue }
+        last = t.title.clone()
+        if t.page == page { break }
+    }
+    last
+}
+
+/// A header or footer slot with its `{fields}` filled; `date`, `time` and `file` as the app
+/// writes them.
+pub fn Context.fill_fields(c: Context, slot: str, page: u64, pages: u64, date: str, time: str, file: str) -> str {
+    let out = slot.replace("{page}", "${page + c.page_start - 1}")
+    out = out.replace("{pages}", "${pages + c.page_start - 1}")
+    out = out.replace("{date}", date)
+    out = out.replace("{time}", time)
+    out = out.replace("{file}", file)
+    out = out.replace("{title}", c.title)
+    out = out.replace("{author}", c.author)
+    out = out.replace("{company}", c.company)
+    if out.contains("{section}") { out = out.replace("{section}", c.section_on(page + c.page_start - 1)) }
+    out
 }
 
 /// The pattern without trailing punctuation: "Figure 3".
