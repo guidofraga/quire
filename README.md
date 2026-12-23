@@ -126,7 +126,7 @@ The engine also works on the command line:
 cargo run -q -p quire-cli -- calc "2 m + 30 cm" --in mm
 ```
 
-To have it as a program of its own, download `quire-cli` for your system from the [releases](https://github.com/guidofraga/quire/releases/latest) (those after 0.15.0) and unpack it.
+To have it as a program of its own, download `quire-cli` for your system from the [releases](https://github.com/guidofraga/quire/releases/latest) (0.15.1 or later) and unpack it.
 
 | Command | Does |
 |---|---|
