@@ -105,6 +105,9 @@ pub struct State {
     /// An external link waiting for the window to open it, and the request made for it.
     open_link: str = ""
     link_id: u64 = 0
+    /// Regions that read what the selected one defines, and what that was worked out for.
+    traced: Set<str> = Set.new()
+    traced_for: str = ""
     /// The window has the keyboard.
     focused: bool = false
     /// Use the system's file dialogs (never in a scripted or picture run).
@@ -1616,6 +1619,7 @@ pub fn State.show(mut s: State, name: str) {
     }
     show_keys(mut s, name)
     show_panel(mut s, name)
+    s.update_trace()
 }
 
 /// Choice region `id` picked the option whose key is `key`: the file keeps it as `value`.
