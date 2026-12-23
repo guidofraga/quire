@@ -356,6 +356,7 @@ fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {
 }
 
 fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
+    figure_caption(s, mut v, item, true)
     if item.kind == "math" { math_line(s, mut v, item) }
     else if item.kind == "text" { quire.app.text_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
     else if item.kind == "toc" { quire.app.summary_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
@@ -373,6 +374,7 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             line_text(mut v, "kind", "${item.kind} (not drawn yet)", px(s, 12.0), 0, page_muted())
         }
     }
+    figure_caption(s, mut v, item, false)
 }
 
 fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {

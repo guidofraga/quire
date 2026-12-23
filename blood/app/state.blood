@@ -1609,6 +1609,7 @@ pub fn State.show(mut s: State, name: str) {
         s.start_line(380.76, 110.4)
         s.type_line(0, "M := q*L^2/8 =")
     }
+    show_keys(mut s, name)
     show_panel(mut s, name)
 }
 
