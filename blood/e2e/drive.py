@@ -1,0 +1,545 @@
+#!/usr/bin/env python3
+"""Drives the built app in its real window, on a private X server, as a user would.
+
+    python3 -I blood/e2e/drive.py --app PATH [--oracle PATH] [--out DIR] SCENARIO...
+    python3 -I blood/e2e/drive.py --list
+
+Never touches the desktop session: it starts its own Xvfb, gives the app its own HOME and XDG
+folders, and stops only the processes it started. Documents are copies in a temporary folder.
+Needs Xvfb, python-xlib and ImageMagick's `import`.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+
+from Xlib import X, XK, display, protocol
+from Xlib.ext import xtest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+FIXTURES = os.path.join(REPO, "crates")
+
+
+class Failed(Exception):
+    pass
+
+
+def check(ok, what):
+    if not ok:
+        raise Failed(what)
+
+
+class Session:
+    """One X server and one app in it."""
+
+    def __init__(self, app, out, name):
+        self.app, self.out, self.name = app, out, name
+        self.tmp = tempfile.mkdtemp(prefix="quire-drive-")
+        self.xvfb = self.proc = self.d = self.win = None
+        self.log = open(os.path.join(out, name + ".log"), "w")
+        for d in ("home", "config", "data", "cache", "state", "run", "docs"):
+            os.makedirs(os.path.join(self.tmp, d), mode=0o700)
+
+    def __enter__(self):
+        r, w = os.pipe()
+        self.xvfb = subprocess.Popen(
+            ["Xvfb", "-displayfd", str(w), "-nolisten", "tcp", "-screen", "0", "1600x1000x24"],
+            pass_fds=(w,), stdout=self.log, stderr=self.log)
+        os.close(w)
+        with os.fdopen(r) as f:
+            number = f.readline().strip()
+        check(number, "Xvfb did not start")
+        self.display = ":" + number
+        self.d = display.Display(self.display)
+        return self
+
+    def env(self):
+        t = self.tmp
+        env = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH", "LANG") if k in os.environ}
+        env.update(DISPLAY=self.display, HOME=t + "/home", XDG_CONFIG_HOME=t + "/config",
+                   XDG_DATA_HOME=t + "/data", XDG_CACHE_HOME=t + "/cache",
+                   XDG_STATE_HOME=t + "/state", XDG_RUNTIME_DIR=t + "/run")
+        return env
+
+    def start(self, *args):
+        """Starts the app (again), and waits for its window."""
+        self.stop_app()
+        self.proc = subprocess.Popen([self.app, *args], env=self.env(), cwd=self.tmp + "/docs",
+                                     stdout=self.log, stderr=self.log)
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            check(self.proc.poll() is None, "the app exited at start with %s" % self.proc.returncode)
+            for w in self.d.screen().root.query_tree().children:
+                attrs = w.get_attributes()
+                if attrs.map_state == X.IsViewable and w.get_geometry().width > 200:
+                    self.win = w
+                    time.sleep(1.2)
+                    w.set_input_focus(X.RevertToParent, X.CurrentTime)
+                    g = w.get_geometry()
+                    self.move(g.x + 5, g.y + 5)
+                    return
+            time.sleep(0.2)
+        raise Failed("no window after 15 s")
+
+    def stop_app(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
+        self.proc = self.win = None
+
+    def __exit__(self, *exc):
+        self.stop_app()
+        if self.d:
+            self.d.close()
+        if self.xvfb:
+            self.xvfb.terminate()
+            try:
+                self.xvfb.wait(5)
+            except subprocess.TimeoutExpired:
+                self.xvfb.kill()
+                self.xvfb.wait()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.log.close()
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def must_live(self, after):
+        check(self.alive(), "the app died after %s (exit %s)" % (after, self.proc and self.proc.returncode))
+
+    # input
+
+    def settle(self, seconds=0.5):
+        self.d.sync()
+        time.sleep(seconds)
+
+    def move(self, x, y):
+        xtest.fake_input(self.d, X.MotionNotify, x=int(x), y=int(y))
+        self.d.sync()
+
+    def button(self, down, button=1):
+        xtest.fake_input(self.d, X.ButtonPress if down else X.ButtonRelease, button)
+        self.d.sync()
+        time.sleep(0.06)
+
+    def click(self, x, y, button=1, times=1):
+        self.move(x, y)
+        time.sleep(0.15)
+        for _ in range(times):
+            self.button(True, button)
+            self.button(False, button)
+        self.settle()
+
+    def drag(self, x0, y0, x1, y1):
+        self.move(x0, y0)
+        time.sleep(0.15)
+        self.button(True)
+        for i in range(1, 11):
+            self.move(x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10)
+            time.sleep(0.03)
+        self.button(False)
+        self.settle()
+
+    def wheel(self, x, y, notches):
+        self.move(x, y)
+        time.sleep(0.15)
+        for _ in range(abs(notches)):
+            self.button(True, 5 if notches > 0 else 4)
+            self.button(False, 5 if notches > 0 else 4)
+        self.settle()
+
+    def _code(self, keysym):
+        codes = list(self.d.keysym_to_keycodes(keysym))
+        for code, level in codes:
+            if level == 0:
+                return code, False
+        for code, level in codes:
+            if level == 1:
+                return code, True
+        # not on the keyboard: borrow a spare key
+        code = 200
+        self.d.change_keyboard_mapping(code, [(keysym, keysym)])
+        self.d.sync()
+        time.sleep(0.05)
+        return code, False
+
+    def _tap(self, code, mods):
+        for m in mods:
+            xtest.fake_input(self.d, X.KeyPress, m)
+        xtest.fake_input(self.d, X.KeyPress, code)
+        xtest.fake_input(self.d, X.KeyRelease, code)
+        for m in reversed(mods):
+            xtest.fake_input(self.d, X.KeyRelease, m)
+        self.d.sync()
+        time.sleep(0.035)
+
+    def key(self, name, ctrl=False, shift=False, times=1):
+        ks = XK.string_to_keysym(name)
+        check(ks, "unknown key " + name)
+        code, need = self._code(ks)
+        mods = []
+        if ctrl:
+            mods.append(self.d.keysym_to_keycode(XK.XK_Control_L))
+        if shift or need:
+            mods.append(self.d.keysym_to_keycode(XK.XK_Shift_L))
+        for _ in range(times):
+            self._tap(code, mods)
+        self.settle(0.4)
+
+    def type(self, text):
+        for ch in text:
+            code, shift = self._code(ord(ch) if ord(ch) < 256 else 0x01000000 + ord(ch))
+            self._tap(code, [self.d.keysym_to_keycode(XK.XK_Shift_L)] if shift else [])
+        self.settle()
+
+    # window
+
+    def resize(self, w, h):
+        self.win.configure(width=w, height=h)
+        self.settle(1.0)
+
+    def close_window(self):
+        """What a window manager's close button sends."""
+        atom = self.d.intern_atom
+        ev = protocol.event.ClientMessage(window=self.win, client_type=atom("WM_PROTOCOLS"),
+                                          data=(32, [atom("WM_DELETE_WINDOW"), X.CurrentTime, 0, 0, 0]))
+        self.win.send_event(ev, event_mask=X.NoEventMask)
+        self.settle(1.5)
+
+    def shot(self, tag):
+        path = os.path.join(self.out, "%s-%s.png" % (self.name, tag))
+        subprocess.run(["import", "-display", self.display, "-window", "root", path],
+                       check=True, timeout=20, env=self.env())
+        return path
+
+    def pixels(self):
+        """The window's pixels, to tell whether something changed."""
+        g = self.win.get_geometry()
+        return self.d.screen().root.get_image(0, 0, min(g.width, 1600), min(g.height, 1000), X.ZPixmap, 0xffffffff).data
+
+    # documents
+
+    def path(self, name):
+        return os.path.join(self.tmp, "docs", name)
+
+    def write_doc(self, name, regions, title="t"):
+        p = self.path(name)
+        os.makedirs(p, exist_ok=True)
+        with open(os.path.join(p, "document.json"), "w") as f:
+            json.dump({"format": "quire/1", "meta": {"title": title}, "regions": regions}, f)
+        return p
+
+
+def read_doc(path):
+    p = os.path.join(path, "document.json") if os.path.isdir(path) else path
+    with open(p) as f:
+        return json.load(f)
+
+
+def exprs(doc):
+    return [r.get("expr", "").replace(" ", "") for r in doc["regions"]]
+
+
+def math(i, expr, x=40, y=None):
+    """A math line as the original stores one: `a =` shows the value of a."""
+    r = {"id": "r%d" % i, "kind": "math", "at": [x, 40 + 60 * i if y is None else y], "expr": expr}
+    if expr.endswith("="):
+        r.update(expr=expr[:-1].rstrip(), show="value")
+    return r
+
+
+SCENARIOS = {}
+
+
+def scenario(f):
+    SCENARIOS[f.__name__.replace("_", "-")] = f
+    return f
+
+
+# Positions in the 1280x820 window, from the screens as built.
+BLANK = (447, 276)
+MATH = (451, 22)
+OUTSIDE = (600, 700)
+
+
+def saved_in(s, path, after="Ctrl+S"):
+    s.key("s", ctrl=True)
+    s.must_live(after)
+    return read_doc(path)
+
+
+def blank_document(s):
+    s.start()
+    s.click(*BLANK)
+
+
+def add_math(s, text):
+    s.click(*MATH)
+    s.type(text)
+    s.key("Return")
+
+
+def save_as(s, path):
+    s.key("s", ctrl=True, shift=True)
+    s.key("a", ctrl=True)
+    s.type(path)
+    s.key("Return")
+    s.must_live("Save as")
+    check(os.path.exists(path), "Save as wrote nothing at " + os.path.basename(path))
+
+
+@scenario
+def blank(s):
+    """A blank document, saved, is an empty quire/1 document."""
+    blank_document(s)
+    s.shot("blank")
+    p = s.path("new.quire")
+    save_as(s, p)
+    d = read_doc(p)
+    check(d["format"] == "quire/1" and d["regions"] == [], "saved %r" % d)
+
+
+@scenario
+def type_after_enter(s):
+    """smoke: three lines typed with Enter between them make three regions."""
+    blank_document(s)
+    s.click(*MATH)
+    for i, line in enumerate(["q:=12 kN/m", "L:=6 m", "M:=q*L^2/8="]):
+        if i:
+            s.key("Return")
+        s.type(line)
+    s.key("Escape")
+    s.shot("done")
+    p = s.path("t.quire")
+    save_as(s, p)
+    got = exprs(read_doc(p))
+    check(got == ["q:=12kN/m", "L:=6m", "M:=q*L^2/8="], "saved %r" % got)
+
+
+@scenario
+def calculate(s):
+    """The same three lines, one Math button each: 54 kN·m on screen and from the saved file."""
+    blank_document(s)
+    for line in ["q:=12 kN/m", "L:=6 m", "M:=q*L^2/8="]:
+        add_math(s, line)
+        s.must_live(line)
+    s.shot("done")
+    p = s.path("beam.quire")
+    save_as(s, p)
+    got = exprs(read_doc(p))
+    check(got == ["q:=12kN/m", "L:=6m", "M:=q*L^2/8="], "saved %r" % got)
+    if s.oracle:
+        out = subprocess.run([s.oracle, "eval", p], capture_output=True, text=True, timeout=20).stdout
+        check("54" in out, "the original evaluates the saved file as %r" % out)
+        return "(original: %s)" % " | ".join(out.split("\n")[-4:]).strip(" |")
+
+
+THREE = [math(0, "a := 2", 0, 40), math(1, "b := a*3 =", 0, 140), math(2, "c := b + 1 =", 0, 240)]
+
+
+@scenario
+def open_save(s):
+    """Saving what was opened changes nothing."""
+    out = []
+    found = []
+    for crate in sorted(os.listdir(FIXTURES)):
+        d = os.path.join(FIXTURES, crate, "tests", "fixtures")
+        if os.path.isdir(d):
+            found += [(n, os.path.join(d, n)) for n in sorted(os.listdir(d))
+                      if n.endswith(".quire") and os.path.isdir(os.path.join(d, n))]
+    check(found, "no fixtures")
+    bad = []
+    for name, src in found:
+        p = s.path(name)
+        shutil.copytree(src, p)
+        before = read_doc(p)
+        stamp = os.stat(p + "/document.json").st_mtime_ns
+        s.start(p)
+        s.shot(name)
+        s.key("s", ctrl=True)
+        s.must_live("saving " + name)
+        after = read_doc(p)
+        wrote = os.stat(p + "/document.json").st_mtime_ns != stamp
+        if before != after:
+            diff = [k for k in set(before) | set(after) if before.get(k) != after.get(k)]
+            ids = [x.get("id") for x, y in zip(before["regions"], after["regions"]) if x != y]
+            bad.append("%s changed %s %s" % (name, diff, ids[:4]))
+        out.append("%s%s" % (name, "" if wrote else " (not rewritten)"))
+    check(not bad, "; ".join(bad))
+    return ", ".join(out)
+
+
+@scenario
+def select_delete_undo(s):
+    """Click selects, arrows move (and are saved), Del removes, Ctrl+Z and Ctrl+Shift+Z undo and redo."""
+    p = s.write_doc("r.quire", THREE)
+    s.start(p)
+    s.shot("open")
+    s.click(340, 309)
+    s.shot("selected")
+    s.key("Right", times=3)
+    at = saved_in(s, p, "arrow keys")["regions"][1]["at"]
+    check(at != [0, 140], "the arrow keys did not move the region")
+    s.click(*OUTSIDE)
+    s.click(340 + 27, 309)
+    s.key("Delete")
+    s.shot("deleted")
+    got = [r["id"] for r in saved_in(s, p, "Delete")["regions"]]
+    check(got == ["r0", "r2"], "after Del the file has %r" % got)
+    s.key("z", ctrl=True)
+    got = sorted(r["id"] for r in saved_in(s, p, "undo")["regions"])
+    check(got == ["r0", "r1", "r2"], "after undo the file has %r" % got)
+    s.key("z", ctrl=True, shift=True)
+    got = [r["id"] for r in saved_in(s, p, "redo")["regions"]]
+    check(got == ["r0", "r2"], "after redo the file has %r" % got)
+    return "arrows moved it to %r" % at
+
+
+@scenario
+def drag(s):
+    """Dragging a region moves it, and the place is saved."""
+    p = s.write_doc("d.quire", THREE)
+    s.start(p)
+    s.drag(340, 309, 420, 359)
+    s.shot("dragged")
+    at = saved_in(s, p, "dragging")["regions"][1]["at"]
+    check(at != [0, 140], "dragging did not move the region (at %r)" % at)
+    return "moved to %r" % at
+
+
+@scenario
+def unsaved_close(s):
+    """Closing with unsaved changes asks first; the file is not touched."""
+    p = s.write_doc("u.quire", THREE)
+    s.start(p)
+    add_math(s, "z:=1")
+    s.close_window()
+    s.shot("asked")
+    check(s.alive(), "closed at once, losing the change")
+    check(len(read_doc(p)["regions"]) == 3, "closing saved without being asked")
+    s.close_window()
+    return "second close %s" % ("quit" if not s.alive() else "did not quit")
+
+
+@scenario
+def open_over_unsaved(s):
+    """unsaved-work: leaving an edited document by the palette does not drop it silently."""
+    blank_document(s)
+    add_math(s, "a:=2")
+    s.click(*OUTSIDE)
+    s.key("k", ctrl=True)
+    s.type("Open or new")
+    s.click(494, 149)
+    s.shot("welcome")
+    s.click(*BLANK)
+    s.shot("second")
+    p = s.path("kept.quire")
+    s.key("s", ctrl=True, shift=True)
+    s.key("a", ctrl=True)
+    s.type(p)
+    s.key("Return")
+    s.must_live("save")
+    got = exprs(read_doc(p)) if os.path.exists(p) else None
+    check(got == ["a:=2"], "the edited document was replaced without a second ask: saved %r" % got)
+
+
+@scenario
+def table_cell(s):
+    """Editing a table cell reaches the file and the results."""
+    p = s.write_doc("t.quire", [])
+    s.start(p)
+    s.click(670, 22)
+    s.shot("inserted")
+    s.type("Span")
+    s.key("Tab")
+    s.type("12 m")
+    s.shot("typed")
+    s.click(*OUTSIDE)
+    s.shot("after")
+    d = saved_in(s, p)
+    check(len(d["regions"]) == 1 and d["regions"][0]["kind"] == "table", "inserted %r" % d["regions"])
+    rows = d["regions"][0]["rows"]
+    check(rows[0][:2] == ["Span", "12 m"], "typed Span, Tab, 12 m; saved %r" % rows)
+
+
+@scenario
+def palette_enter(s):
+    """Ctrl+K, a name, Enter runs the first command."""
+    p = s.write_doc("p.quire", THREE)
+    s.start(p)
+    s.key("k", ctrl=True)
+    s.shot("open")
+    s.type("Add table")
+    s.key("Return")
+    s.shot("ran")
+    s.key("Escape")
+    s.click(*OUTSIDE)
+    kinds = [r["kind"] for r in saved_in(s, p, "palette")["regions"]]
+    check("table" in kinds, "Enter did not run the command: %r" % kinds)
+
+
+@scenario
+def resize(s):
+    """The window shrinks and grows without dying, and redraws."""
+    p = s.write_doc("z.quire", THREE)
+    s.start(p)
+    for w, h in [(700, 500), (400, 300), (1600, 1000), (1280, 820)]:
+        s.resize(w, h)
+        s.must_live("resizing to %dx%d" % (w, h))
+        s.shot("%dx%d" % (w, h))
+
+
+@scenario
+def scroll(s):
+    """The wheel reaches the last page."""
+    p = s.write_doc("s.quire", [math(i, "x%d := %d =" % (i, i), 0, 40 + 150 * i) for i in range(30)])
+    s.start(p)
+    before = s.pixels()
+    s.wheel(630, 500, 200)
+    s.must_live("scrolling")
+    s.shot("end")
+    check(s.pixels() != before, "the page did not scroll")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--app", default=os.path.join(HERE, "..", "build", "quire-app"))
+    ap.add_argument("--oracle", help="the original CLI, to re-evaluate saved documents")
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "quire-drive-out"))
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("names", nargs="*")
+    a = ap.parse_args()
+    if a.list:
+        print("\n".join(SCENARIOS))
+        return 0
+    os.environ.pop("WAYLAND_DISPLAY", None)
+    os.environ.pop("DISPLAY", None)
+    os.makedirs(a.out, exist_ok=True)
+    bad = 0
+    for name in a.names or list(SCENARIOS):
+        try:
+            with Session(os.path.abspath(a.app), a.out, name) as s:
+                s.oracle = a.oracle
+                try:
+                    note = SCENARIOS[name](s)
+                    print("PASS %s %s" % (name, note or ""))
+                except Exception:
+                    bad += 1
+                    if s.alive() and s.win:
+                        s.shot("failed")
+                    raise
+        except Failed as e:
+            print("FAIL %s: %s" % (name, e))
+        except Exception:
+            print("ERROR %s: %s" % (name, traceback.format_exc(limit=4)))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
