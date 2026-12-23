@@ -1,7 +1,7 @@
 /// Full reports against the original: `reports.jsonl` holds a document and what the original's
 /// `POST /api/report` returned for it (`compare_report.py --write`). Numbers may differ by
 /// 1e-12, relative (absolute 1e-14 near zero); nothing else may, but for
-/// two known gaps: `redefines` is not in our report yet, and failed plots differ below.
+/// the shape of a failed 3D series.
 namespace quire.difftest
 
 priv fn empty(v: std.json.Value) -> bool {
@@ -22,12 +22,9 @@ priv fn member(v: std.json.Value, key: str) -> std.json.Value {
     if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null }
 }
 
-/// What a plot that failed draws nothing with, and the original sets differently: reported
-/// to the plots, not visible.
-priv fn known(path: str) -> bool {
-    path.contains(".plot.") && (path.ends_with(".connect") || path.ends_with(".axes") || path.ends_with(".grid")
-        || path.ends_with(".shape") || path.ends_with(".xUnit") || path.ends_with(".yUnit"))
-}
+/// The shape of a 3D series that failed, which the original calls a surface and ours a curve:
+/// not visible, as nothing is drawn.
+priv fn known(path: str) -> bool { path.contains(".plot.three.series.") && path.ends_with(".shape") }
 
 priv fn differ(a: std.json.Value, b: std.json.Value, path: str, failed: bool, mut out: Vec<str>) {
     if empty(a) && empty(b) { return }
@@ -68,7 +65,7 @@ priv fn differ(a: std.json.Value, b: std.json.Value, path: str, failed: bool, mu
         .Bool { value } => if b is .Bool { value: other } { value == other } else { false },
         .Null => false,
     }
-    if !same && !path.ends_with(".redefines") && !(failed && known(path)) { out.push("$path: original ${a.encode()} | ours ${b.encode()}") }
+    if !same && !(failed && known(path)) { out.push("$path: original ${a.encode()} | ours ${b.encode()}") }
 }
 
 test "full reports agree with the original" {

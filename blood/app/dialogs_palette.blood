@@ -2,7 +2,7 @@
 namespace quire.app
 
 /// id, i18n key, shortcut, icon, area — in the menus' order.
-const DLG_COMMANDS: [(str, str, str, str, str); 55] = [
+const DLG_COMMANDS: [(str, str, str, str, str); 62] = [
     ("new", "command.new_document", "Ctrl+N", "newDoc", "File"),
     ("new_from_template", "native.new_from_template", "Shift+Ctrl+N", "template", "File"),
     ("open", "native.open", "Ctrl+O", "folder", "File"),
@@ -51,6 +51,12 @@ const DLG_COMMANDS: [(str, str, str, str, str); 55] = [
     ("zoom_fit_width", "native.zoom_fit_width", "", "fitWidth", "View"),
     ("zoom_fit_page", "native.zoom_fit_page", "", "fitPage", "View"),
     ("next_error", "native.next_error", "Ctrl+'", "error", "View"),
+    ("display_formula_result", "native.display_formula_result", "", "math", "Format"),
+    ("display_formula", "native.display_formula", "", "math", "Format"),
+    ("display_result", "native.display_result", "", "math", "Format"),
+    ("display_name_result", "native.display_name_result", "", "math", "Format"),
+    ("display_substituted", "native.display_substituted", "", "math", "Format"),
+    ("display_next", "native.display_next", "Alt+Ctrl+R", "math", "Format"),
     ("new_section", "native.new_section", "Alt+Ctrl+N", "newFolder", "Notebook"),
     ("new_notebook", "native.new_notebook", "", "notebook", "Notebook"),
     ("open_notebook", "native.open_notebook", "Shift+Ctrl+O", "notebook", "Notebook"),
@@ -58,83 +64,35 @@ const DLG_COMMANDS: [(str, str, str, str, str); 55] = [
     ("toggle_sidebar", "command.toggle_sidebar", "Ctrl+\\", "sidebar", "Notebook"),
     ("help", "native.help", "F1", "help", "Help"),
     ("welcome", "command.welcome", "", "home", "Help"),
+    ("check_updates", "native.check_updates", "", "update", "Help"),
 ]
 
 /// One row of the list: a group heading (`cmd` empty) or a command.
 pub struct DlgRow { group: str, cmd: u64, head: bool }
 
-fn dlg_area_rank(area: str) -> u64 {
-    // outside a notebook its commands trail the menus
-    match area {
-        "File" => 0
-        "Edit" => 1
-        "Insert" => 2
-        "View" => 3
-        "Help" => 5
-        _ => 6
-    }
+/// A command's words: the result displays read "Result Display: Hide Result".
+fn dlg_label(lang: quire.i18n.Lang, cmd: u64) -> str {
+    let (id, key, _, _, _) = DLG_COMMANDS[cmd]
+    let text = quire.i18n.t(lang, key)
+    if !id.starts_with("display_") || id == "display_next" { return text }
+    let args: Vec<quire.i18n.Arg> = [quire.i18n.Arg.of_str("display", text)]
+    quire.i18n.tv(lang, "palette.resultDisplay", args)
 }
 
-fn dlg_lower(text: str) -> str {
-    let out = std.bytes.Bytes.new()
-    for i in 0..text.len() {
-        let c = text.byte(i)
-        out.push_byte(if c >= 65 && c <= 90 { c + 32 } else { c })
-    }
-    out.to_str() ?? ""
-}
-
-/// Lower is better; `.None` when it doesn't match: prefix, word start, anywhere, letters in order.
-pub fn dlg_score(label: str, query: str) -> Option<u64> {
-    let l = dlg_lower(label)
-    if l.starts_with(query) { return .Some(0) }
-    for sep in [" ", "(", "—", "-"] { if l.contains("$sep$query") { return .Some(1) } }
-    if l.contains(query) { return .Some(2) }
-    let i = 0u64
-    for j in 0..l.len() {
-        if i < query.len() && l.byte(j) == query.byte(i) { i += 1 }
-    }
-    if i == query.len() { .Some(3) } else { .None }
-}
-
-/// The rows to show for `query`, grouped: the best-matching group leads.
+/// The rows to show for `query`, grouped and ordered by `quire.app.commands.arrange`.
 pub fn dlg_rows(s: State, query: str) -> Vec<DlgRow> {
-    let q = dlg_lower(query.trim())
-    let found: Vec<(u64, u64)> = []
-    let best: Vec<u64> = [9, 9, 9, 9, 9, 9, 9]
+    let all: Vec<quire.app.commands.Item> = []
     for i in 0..DLG_COMMANDS.len() {
-        let (_, key, _, _, area) = DLG_COMMANDS[i]
-        let score = 0u64
-        if q != "" {
-            let here = dlg_score(dlg_t(s, key), q)
-            let en = dlg_score(quire.i18n.t(quire.i18n.Lang.En, key), q)
-            let a = here ?? 9
-            let b = en ?? 9
-            score = std.num.min<u64>(a, b)
-            if score == 9 { continue }
-        }
-        let g = dlg_area_rank(area)
-        best[g] = std.num.min<u64>(best[g], score)
-        found.push((i, score))
+        let (id, _, keys, icon_name, area) = DLG_COMMANDS[i]
+        all.push(quire.app.commands.Item {
+            label: dlg_label(s.dlg.lang, i), english: dlg_label(quire.i18n.Lang.En, i)
+            hint: keys.clone(), group: area.clone(), icon: icon_name.clone(), command: id.clone()
+        })
     }
-    // group by (best score, menu order), then by score, then by table order
-    let keyed: Vec<(u64, u64)> = []
-    for f in found {
-        let area = DLG_COMMANDS[f.0].4
-        let g = dlg_area_rank(area)
-        let rank = (best[g] + (if g == 6 { 1u64 } else { 0 })) * 100 + g
-        keyed.push((rank * 10000 + f.1 * 1000 + f.0, f.0))
-    }
-    keyed.sort_by { a, b => a.0.cmp(b.0) }
     let out: Vec<DlgRow> = []
-    let last = ""
-    for k in keyed {
-        let area = DLG_COMMANDS[k.1].4
-        if area != last {
-            out.push(DlgRow { group: area.clone(), cmd: 0, head: true })
-            last = area.clone()
-        }
-        out.push(DlgRow { group: area.clone(), cmd: k.1, head: false })
+    for section in quire.app.commands.arrange(all, query, s.dlg.recent, false) {
+        out.push(DlgRow { group: section.group.clone(), cmd: 0, head: true })
+        for at in section.items { out.push(DlgRow { group: section.group.clone(), cmd: at, head: false }) }
     }
     out
 }
@@ -162,6 +120,8 @@ fn dlg_group_word(area: str) -> str {
         "Edit" => "native.menu_edit"
         "Insert" => "native.menu_insert"
         "View" => "native.menu_view"
+        "Format" => "native.menu_format"
+        "Recent" => "palette.groupRecent"
         "Help" => "native.menu_help"
         _ => "palette.groupNotebook"
     }
@@ -181,45 +141,44 @@ pub fn palette_view(s: State, mut v: ui.View<Msg>) {
     if rows.len() == 0 { high = 46.0 }
     let list_h: f32 = std.num.min<f32>(content + high, 443.0)
     let h = 48.0 + list_h + 1.0
-    v.stack("palette", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        let g1 = dlg_veil_open(mut v, 0.16)
-            dlg_card(mut v, k, s.dark, x, 98.4, 560.0, h, 10.0)
-            dlg_fill(mut v, 1, x + 1.0, 145.4, 558.0, 1.0, k.border)
-            dlg_fill(mut v, 2, x + 1.0, 143.4, 558.0, 2.0, rgb(0x1d5fd0))
-            dlg_icon(mut v, 1, x + 15.0, 114.4, 16.0, "find", k.muted)
-            let style = v.style(ui.Style {
-                color: .Some(k.ink), bg: .Some(k.chrome), border: .Some(ui.Color.clear()), border_w: 0.0, radius: 0.0
-                pad: ui.Insets { left: 8.0, top: 0.0, right: 14.0, bottom: 0.0 }, font: ui.Font.sized(15.0, 0), caret_ink: .Some(k.ink)
-            })
-            let pad = ui.Insets { left: x + 33.0, top: 107.0, right: 0.0, bottom: 0.0, specified: true }
-            v.col("card", ui.Box { w: .Fill, h: .Fixed(144.0), pad }) { mut v =>
-                v.field("query", dlg_t(s, "palette.placeholder"), s.query, ui.FieldSpec { style, w: .Fixed(520.0), h: .Fixed(32.0) }) { move t => Msg.Dlg(.Query(move t)) }
-            }
-            let listpad = ui.Insets { left: x + 1.0, top: 146.4, right: 0.0, bottom: 0.0, specified: true }
-            v.col("list-at", ui.Box { w: .Fixed(x + 559.0), h: .Fixed(146.4 + list_h), pad: listpad }) { mut v =>
-                v.scroll("list", ui.Box { w: .Fixed(558.0), h: .Fixed(list_h) }) { mut v =>
-                    v.col("top", ui.Box { w: .Fixed(558.0), h: .Fixed(4.0) }) { _ => }
-                    if rows.len() == 0 {
-                        v.row("empty", ui.Box { h: .Fixed(46.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
-                            text_in(mut v, "t", dlg_t(s, "palette.empty"), 13.0, 0, k.muted)
-                        }
-                    }
-                    let n = 0u64
-                    for i in 0..rows.len() {
-                        if rows[i].head {
-                            if i > 0 { v.col("gap$i", ui.Box { w: .Fixed(558.0), h: .Fixed(4.0) }) { _ => } }
-                            v.row("g$i", ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets { left: 14.0, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                                text_in(mut v, "t", dlg_t(s, dlg_group_word(rows[i].group)), 11.0, ui.FACE_SEMIBOLD, k.muted)
-                            }
-                            continue
-                        }
-                        dlg_palette_row(s, mut v, i, rows[i].cmd, n == s.dlg.sel)
-                        n += 1
+    // the app focuses palette/card/query
+    let g1 = dlg_veil_open(mut v, 0.16, "palette")
+        dlg_card(mut v, k, s.dark, x, 98.4, 560.0, h, 10.0)
+        dlg_fill(mut v, 1, x + 1.0, 145.4, 558.0, 1.0, k.border)
+        dlg_fill(mut v, 2, x + 1.0, 143.4, 558.0, 2.0, rgb(0x1d5fd0))
+        dlg_icon(mut v, 1, x + 15.0, 114.4, 16.0, "find", k.muted)
+        let style = v.style(ui.Style {
+            color: .Some(k.ink), bg: .Some(k.chrome), border: .Some(ui.Color.clear()), border_w: 0.0, radius: 0.0
+            pad: ui.Insets { left: 8.0, top: 0.0, right: 14.0, bottom: 0.0 }, font: ui.Font.sized(15.0, 0), caret_ink: .Some(k.ink)
+        })
+        let pad = ui.Insets { left: x + 33.0, top: 107.0, right: 0.0, bottom: 0.0, specified: true }
+        v.col("card", ui.Box { w: .Fill, h: .Fixed(144.0), pad }) { mut v =>
+            v.field("query", dlg_t(s, "palette.placeholder"), s.query, ui.FieldSpec { style, w: .Fixed(520.0), h: .Fixed(32.0) }) { move t => Msg.Dlg(.Query(move t)) }
+        }
+        let listpad = ui.Insets { left: x + 1.0, top: 146.4, right: 0.0, bottom: 0.0, specified: true }
+        v.col("list-at", ui.Box { w: .Fixed(x + 559.0), h: .Fixed(146.4 + list_h), pad: listpad }) { mut v =>
+            v.scroll("list", ui.Box { w: .Fixed(558.0), h: .Fixed(list_h) }) { mut v =>
+                v.col("top", ui.Box { w: .Fixed(558.0), h: .Fixed(4.0) }) { _ => }
+                if rows.len() == 0 {
+                    v.row("empty", ui.Box { h: .Fixed(46.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                        text_in(mut v, "t", dlg_t(s, "palette.empty"), 13.0, 0, k.muted)
                     }
                 }
+                let n = 0u64
+                for i in 0..rows.len() {
+                    if rows[i].head {
+                        if i > 0 { v.col("gap$i", ui.Box { w: .Fixed(558.0), h: .Fixed(4.0) }) { _ => } }
+                        v.row("g$i", ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets { left: 14.0, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                            text_in(mut v, "t", dlg_t(s, dlg_group_word(rows[i].group)), 11.0, ui.FACE_SEMIBOLD, k.muted)
+                        }
+                        continue
+                    }
+                    dlg_palette_row(s, mut v, i, rows[i].cmd, n == s.dlg.sel)
+                    n += 1
+                }
             }
-        v.end(move g1)
-    }
+        }
+    v.end(move g1)
 }
 
 fn dlg_palette_row(s: State, mut v: ui.View<Msg>, i: u64, cmd: u64, active: bool) {
@@ -242,7 +201,7 @@ fn dlg_palette_row(s: State, mut v: ui.View<Msg>, i: u64, cmd: u64, active: bool
                     }
                 }
                 let label = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(13.0, 0) })
-                v.text_box("l", dlg_t(s, key), .Fixed(398.0), .Hug, label)
+                v.text_box("l", dlg_label(s.dlg.lang, cmd), .Fixed(398.0), .Hug, label)
                 let hint = v.style(ui.Style { color: .Some(soft), font: ui.Font.aligned(12.0, 0, .Right) })
                 v.text_box("h", keys, .Fixed(90.0), .Hug, hint)
             }

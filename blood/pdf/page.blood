@@ -236,7 +236,7 @@ pub fn band(s: Sheet, page: std.json.Value, g: Geom, top: bool, k: u64, pages: u
     let offset = (room - row_h) / 2.0
     if !member(hf, "distance").is_null() { offset = std.f64.max(0.0, std.f64.min(length(member(hf, "distance"), offset), room - row_h)) }
     let y = if top { offset } else { g.paper_h - offset - row_h }
-    let base = y + row_h / 2.0 + size * 0.35
+    let base = y + row_h / 2.0 + size * 0.35 - (if top { 1.8 } else { 0.7 })
     let style = text_of(numbering, "style")
     let shown: str = if style == "roman" { roman(number, false) } else if style == "ROMAN" { roman(number, true) } else { "$number" }
     let style_base = Style { size, color, family: s.family, bold: flag_of(hf, "bold", false) }

@@ -165,7 +165,7 @@ pub fn solve_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
                     cv_math(s, mut v, "f", find, size, page_ink(), item)
                     if item.result is .Some(e) {
                         text_in(mut v, "eq", "=", size, quire.app.math_view.MATH_FACE, page_ink())
-                        quire.app.math_view.draw_named(mut v, "r", e, size, result_ink(), names_of(item))
+                        quire.app.math_view.draw_named(mut v, "r", e, size, page_ink(), names_of(item))
                     } else if item.shown != "" {
                         text_in(mut v, "shown", "= ${tv_pretty(item.shown)}", size, TEXT_FACE, result_ink())
                     }

@@ -430,3 +430,168 @@ pub fn draw_completion<Msg>(mut v: ui.View<Msg>, key: str, list: CompletionList,
         }
     }
 }
+
+// ---------------------------------------------------------------- result of a variable
+
+/// A variable the picker offers, with its last value when the document shows it.
+pub struct ResultVariable { name: str, value: str }
+
+/// Insert ▸ Result of a Variable… (ResultPicker.tsx): the search text, the unit typed, the row.
+pub struct ResultPickerState { query: str, unit: str, active: u64, all: Vec<ResultVariable> }
+
+/// The plain variables the document defines, in reading order, each with its last value.
+pub fn result_picker(d: quire.doc.Document) -> ResultPickerState {
+    let all: Vec<ResultVariable> = Vec.new()
+    for r in quire.service.report(d).regions {
+        let o = r.outcome.clone()
+        let .Some(name) = o.defines.clone() else { continue }
+        // a function (`f(x)`) or several names at once have no single value to show
+        if name.contains("(") || name.contains(",") || name.contains(" ") { continue }
+        let kept: Vec<ResultVariable> = Vec.new()
+        for v in all {
+            if v.name != name { kept.push(ResultVariable { name: v.name.clone(), value: v.value.clone() }) }
+        }
+        let value = match o.shown.clone() { .Some(s) => pretty_value(s), .None => "" }
+        kept.push(ResultVariable { name: name.clone(), value })
+        all = kept
+    }
+    ResultPickerState { query: "", unit: "", active: 0, all }
+}
+
+/// The variables the search text leaves.
+pub fn picker_results(s: ResultPickerState) -> Vec<ResultVariable> {
+    let q = quire.service.unit_search.lower(s.query.trim().clone())
+    let out: Vec<ResultVariable> = Vec.new()
+    for v in s.all {
+        if q.is_empty() || quire.service.unit_search.lower(v.name.clone()).contains(q) {
+            out.push(ResultVariable { name: v.name.clone(), value: v.value.clone() })
+        }
+    }
+    out
+}
+
+/// Arrows move the row, Enter takes it (`Pick`), Escape closes (`Closed`).
+pub fn picker_key(mut s: ResultPickerState, key: CompletionKey) -> CompletionOutcome {
+    let n = picker_results(s.clone()).len()
+    match key {
+        .Up | .Down => {
+            if n > 0 { s.active = (s.active + (if key is .Down { 1 } else { n - 1 })) % n }
+            .Moved
+        }
+        .Enter => if s.active < n { .Pick(s.active) } else { .Moved },
+        .Escape => .Closed,
+        .Tab => .Pass,
+    }
+}
+
+/// The result field row `i` writes: `{= M}` or `{= M in kN*m}`.
+pub fn picked_field(s: ResultPickerState, i: u64) -> Option<str> {
+    let found = picker_results(s.clone())
+    if i >= found.len() { return .None }
+    let name = found[i].name.clone()
+    let unit = s.unit.trim().clone()
+    .Some(if unit.is_empty() { "{= $name}" } else { "{= $name in $unit}" })
+}
+
+fn wrap_words<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> Vec<str> {
+    let lines: Vec<str> = Vec.new()
+    let line = ""
+    for word in text.split(" ") {
+        let longer = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && v.measure_text(longer.clone(), font) > width {
+            lines.push(line.clone())
+            line = word.clone()
+        } else {
+            line = longer
+        }
+    }
+    if !line.is_empty() { lines.push(line) }
+    lines
+}
+
+/// Draws the picker over the window: declare it last in the root stack.
+pub fn draw_result_picker<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: ResultPickerState, lang: quire.i18n.Lang, dark: bool, view_w: f32, view_h: f32, query: |move str| -> Msg, unit: |move str| -> Msg, pick: |u64| -> Msg, move close: Msg) {
+    let p = quire.app.palette(dark)
+    let muted = quire.app.rgb(if dark { 0x9a9ca3 } else { 0x5b616d })
+    let w = std.f32.min(560.0, view_w - 32.0)
+    let left = ((view_w - w) / 2.0).round()
+    let top = view_h * 0.12
+    let found = picker_results(s.clone())
+    let typed = "{= M}"
+    let in_unit = "{= M in kN*m}"
+    let foot_text = "${quire.i18n.t(lang, "resultPicker.foot")} $typed ${quire.i18n.t(lang, "resultPicker.or")} $in_unit."
+    let foot = wrap_words(mut v, foot_text, ui.Font.sized(12.0, 0), w - 30.0)
+    let foot_h = 17.0 + foot.len().to_u32().to_f32() * 17.0
+    let rows_h = if found.len() == 0 { 45.0 } else { found.len().to_u32().to_f32() * 28.0 }
+    let list_h = std.f32.min(10.0 + rows_h, view_h * 0.6 - 2.0 - 46.0 - 42.0 - foot_h)
+    let height = 2.0 + 46.0 + 42.0 + list_h + foot_h
+    v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // linear-light blending needs more alpha for the darkening the original shows
+        let shade = ui.Color.from_rgb(0, 0.32)
+        let veil = v.style(ui.Style { bg: .Some(shade), hover_bg: .Some(shade), pressed_bg: .Some(shade), overlay: true })
+        v.button_box("veil", "", .Fill, .Fill, veil, close.clone())
+        v.col("at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.stack("card", ui.Box { w: .Fixed(w), h: .Fixed(height) }) { mut v =>
+                let card = v.style(ui.Style {
+                    bg: .Some(p.chrome), hover_bg: .Some(p.chrome), pressed_bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0
+                    radius: 10.0, shadow_blur: 50.0, shadow_dy: 18.0, shadow_alpha: if dark { 0.55 } else { 0.28 }, overlay: true
+                })
+                // a click on the card itself stays in it: it repeats the search, which changes nothing
+                v.button_box("stay", "", .Fill, .Fill, card, query(s.query.clone()))
+                let above = v.style(ui.Style { overlay: true, blocks_input: false })
+                v.col("body", ui.Box { w: .Fill, h: .Fill, style: above, pad: ui.Insets { left: 1.0, top: 1.0, right: 1.0, bottom: 1.0, specified: true } }) { mut v =>
+                    let search = v.style(ui.Style {
+                        color: .Some(if s.query.is_empty() { quire.app.rgb(0x767981) } else { p.ink }), bg: .Some(p.chrome), border: .Some(ui.Color.clear()), border_w: 0.0, radius: 0.0
+                        pad: ui.Insets { left: 8.0, top: 0.0, right: 14.0, bottom: 0.0 }, font: ui.Font.sized(15.0, 0), caret_ink: .Some(p.ink), overlay: true
+                    })
+                    v.col("q", ui.Box { h: .Fixed(46.0), pad: ui.Insets { left: 0.0, top: 5.5, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                        v.field("in", quire.i18n.t(lang, "resultPicker.placeholder"), s.query, ui.FieldSpec { style: search, h: .Fixed(32.0) }) { move t => query(move t) }
+                    }
+                    v.row("unit", ui.Box { h: .Fixed(41.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 0.0, specified: true } }) { mut v =>
+                        line(mut v, "label", quire.i18n.t(lang, "resultPicker.showIn"), ui.Font.sized(12.0, 0), muted, 17.0)
+                        let small = v.style(ui.Style {
+                            color: .Some(if s.unit.is_empty() { quire.app.rgb(0x767981) } else { p.ink }), bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 5.0
+                            pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, font: ui.Font.sized(12.0, ui.FACE_MONO), caret_ink: .Some(p.ink), overlay: true
+                        })
+                        v.field("in", quire.i18n.t(lang, "resultPicker.ownUnit"), s.unit, ui.FieldSpec { style: small, h: .Fixed(25.0) }) { move t => unit(move t) }
+                    }
+                    let rule = v.style(ui.Style { bg: .Some(p.border) })
+                    v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
+                    v.scroll("list", ui.Box { h: .Fixed(list_h) }) { mut v =>
+                        v.col("in", ui.Box { h: .Hug, pad: ui.Insets { left: 6.0, top: 4.0, right: 6.0, bottom: 6.0, specified: true } }) { mut v =>
+                            if found.len() == 0 {
+                                let key = if s.all.is_empty() { "resultPicker.noVariables" } else { "resultPicker.nothingMatches" }
+                                v.row("empty", ui.Box { h: .Fixed(45.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                                    line(mut v, "t", quire.i18n.t(lang, key), ui.Font.sized(13.0, 0), muted, 18.0)
+                                }
+                            }
+                            for i in 0..found.len() {
+                                let on = i == s.active
+                                let ink = if on { quire.app.rgb(0xffffff) } else { p.ink }
+                                let fill = if on { quire.app.accent() } else { ui.Color.clear() }
+                                let back = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(if on { fill } else { p.hover }), pressed_bg: .Some(fill), radius: 6.0, overlay: true })
+                                v.stack_ix(i, ui.Box { h: .Fixed(28.0) }) { mut v =>
+                                    v.button_box("o", "", .Fill, .Fill, back, pick(i))
+                                    v.row("c", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0, specified: true } }) { mut v =>
+                                        v.decorative()
+                                        line(mut v, "name", found[i].name.clone(), ui.Font.sized(13.0, 0), ink, 18.0)
+                                        v.spacer("fill", .Fill, .Fixed(1.0))
+                                        line(mut v, "value", found[i].value.clone(), ui.Font.sized(12.0, 0), if on { quire.app.rgb(0xe6eefb) } else { muted }, 17.0)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    v.rect("rule2", ui.Box { h: .Fixed(1.0), style: rule })
+                    v.col("foot", ui.Box { h: .Fixed(foot_h - 1.0), pad: ui.Insets { left: 14.0, top: 8.0, right: 14.0, bottom: 0.0, specified: true } }) { mut v =>
+                        for i in 0..foot.len() {
+                            v.row_ix(i, ui.Box { h: .Fixed(17.0) }) { mut v =>
+                                line(mut v, "t", foot[i].clone(), ui.Font.sized(12.0, 0), muted, 17.0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
