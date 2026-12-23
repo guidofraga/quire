@@ -798,11 +798,6 @@ fn paginate(mut items: Vec<Item>, g: PageGeom) -> u64 {
     let pages: u64 = 1
     for i in 0..items.len() {
         let y = items[i].y + shift
-        for j in 0..i {
-            let across = items[j].x < items[i].x + 40.0 && items[i].x < items[j].x + 200.0
-            let bottom = flow[j] + items[j].h
-            if across && bottom > y + 4.0 { y = bottom + 4.0 }
-        }
         let page = (y / room).to_u64()
         let inside = y - page.to_f64() * room
         if inside + items[i].h > room && items[i].h <= room {
@@ -840,6 +835,14 @@ pub fn State.refresh(mut s: State) {
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
                 items[i].cells = o.cells.clone()
+                for row in o.cells {
+                    for cell in row {
+                        if cell.verdict is .Some(ok) {
+                            s.checks += 1
+                            if !ok { s.failing += 1 }
+                        }
+                    }
+                }
                 for name in o.names_read_as_units { items[i].units.push(name.clone()) }
                 items[i].constants = o.constants.clone()
                 items[i].comparison = o.check.is_some() && is_comparison(view.input)
@@ -891,6 +894,18 @@ pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) 
 }
 
 pub fn State.title(s: State) -> str {
+    // A file is known by its name (`fileName` in App.tsx); a template by its title.
+    let path = s.path.clone()
+    while path.ends_with("/") { path = path[..path.len() - 1].clone() }
+    for suffix in [".quire", ".quirez"] {
+        if path.ends_with(suffix) {
+            let stem = path[..path.len() - suffix.len()].clone()
+            let parts = stem.split("/")
+            let name = ""
+            for part in parts { name = part.clone() }
+            return name
+        }
+    }
     if s.doc.json.get_view("meta") is .Some(meta) {
         let t = member_str(meta.clone(), "title")
         if t != "" { return t }
