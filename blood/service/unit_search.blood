@@ -1,0 +1,308 @@
+/// Finding a unit by what you type: a ranked, fuzzy match over every unit's symbol, other
+/// spellings, full name and quantity. Port of crates/quire-service/src/unit_search.rs.
+namespace quire.service.unit_search
+
+/// How many rows a search returns.
+pub const LIMIT: u64 = 60
+
+/// A class of unit matched only as typed, or by name (a rare prefix).
+pub const RARE: u8 = 4
+
+/// A constant is as common as a unit with no prefix.
+pub const CONSTANT_CLASS: u8 = 2
+
+/// Something a typed name can be matched against.
+pub struct Candidate { symbol: str, aliases: Vec<str>, title: str, quantity: Option<str>, class: u8, quoted: bool, prefix: str, order: u64 }
+
+/// Where a candidate goes in the list: compared field by field, smallest first.
+pub struct Rank { quoted: bool, tier: u8, class: u8, len: u64, order: u64 }
+
+/// Whether `a` comes before `b` in the list.
+pub fn rank_before(a: Rank, b: Rank) -> bool {
+    if a.quoted != b.quoted { return !a.quoted }
+    if a.tier != b.tier { return a.tier < b.tier }
+    if a.class != b.class { return a.class < b.class }
+    if a.len != b.len { return a.len < b.len }
+    a.order < b.order
+}
+
+/// The number of characters in `s`.
+pub fn char_count(s: str) -> u64 {
+    let n: u64 = 0
+    for _c in std.text.chars(s) {
+        n += 1
+    }
+    n
+}
+
+/// Lower case, character by character (simple case folding).
+pub fn lower(s: str) -> str {
+    let out = ""
+    for c in std.text.chars(s) {
+        std.text.push_char(mut out, std.text.fold_char(c))
+    }
+    out
+}
+
+/// The symbol without its decorations: `°C` → `C`, `lb.m` → `lbm`.
+pub fn plain(s: str) -> str {
+    let out = ""
+    for c in std.text.chars(s) {
+        if std.text.is_alphanumeric(c) {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+/// `needle` appears in `hay` in order, not necessarily together (`kgf` in `kilogram-force`).
+pub fn subsequence(needle: str, hay: str) -> bool {
+    let hs = Vec.new()
+    for h in std.text.chars(hay) {
+        hs.push(h)
+    }
+    let i: u64 = 0
+    for n in std.text.chars(needle) {
+        while i < hs.len() && hs[i] != n {
+            i += 1
+        }
+        if i >= hs.len() {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+/// The words of `s`: runs of letters and digits.
+pub fn words(s: str) -> Vec<str> {
+    let out = Vec.new()
+    let cur = ""
+    for c in std.text.chars(s) {
+        if std.text.is_alphanumeric(c) {
+            std.text.push_char(mut cur, c)
+        } else if !cur.is_empty() {
+            out.push(cur.clone())
+            cur = ""
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur)
+    }
+    out
+}
+
+/// How well `query` matches `c`, or `None` when it does not.
+pub fn rank(query: str, c: Candidate) -> Option<Rank> {
+    let q = query.trim()
+    if q.is_empty() {
+        return .None
+    }
+    let lq = lower(q)
+    let names = Vec.new()
+    names.push(c.symbol.clone())
+    for a in c.aliases.clone() {
+        names.push(a.clone())
+    }
+    let plains = Vec.new()
+    for n in names.clone() {
+        let p = plain(n)
+        if !p.is_empty() {
+            plains.push(p)
+        }
+    }
+    let prefixed = !c.prefix.is_empty()
+    // a prefixed unit matches the start of a name, or one in another case, only once what is
+    // typed is more than its prefix
+    let typed = char_count(q)
+    let beyond = !prefixed || typed > char_count(c.prefix)
+    // a rare prefix is taken as typed: `pa` is not the petaampere
+    let any_case = beyond && c.class < RARE
+    // words are matched once they say something: `c` alone is not every "centi…" and "charge"
+    let wordy = typed >= (if prefixed { 3 } else { 2 })
+    let title = lower(c.title)
+    let tier: u8 = 0
+    if names.contains(q) {
+        tier = 0
+    } else if plains.contains(q) {
+        tier = 1
+    } else if any_case && (any_eq_lower(names.clone(), lq) || any_eq_lower(plains.clone(), lq)) {
+        tier = 2
+    } else if beyond && (any_starts(names.clone(), q) || any_starts(plains.clone(), q)) {
+        tier = 3
+    } else if any_case && (any_starts_lower(names.clone(), lq) || any_starts_lower(plains.clone(), lq)) {
+        tier = 4
+    } else if wordy && (title.starts_with(lq) || any_starts(words(title.clone()), lq)) {
+        tier = 5
+    } else if !prefixed && typed >= 2 && c.quantity.clone() is .Some(k) && any_starts(words(lower(k)), lq) {
+        tier = 6
+    } else if !prefixed && typed >= 2 && any_subsequence(names.clone(), lq) {
+        tier = 7
+    } else {
+        return .None
+    }
+    .Some(Rank { quoted: c.quoted, tier, class: c.class, len: char_count(c.symbol.clone()), order: c.order })
+}
+
+fn any_eq_lower(xs: Vec<str>, lq: str) -> bool {
+    for x in xs {
+        if lower(x) == lq {
+            return true
+        }
+    }
+    false
+}
+
+fn any_starts(xs: Vec<str>, p: str) -> bool {
+    for x in xs {
+        if x.starts_with(p) {
+            return true
+        }
+    }
+    false
+}
+
+fn any_starts_lower(xs: Vec<str>, lp: str) -> bool {
+    for x in xs {
+        if lower(x).starts_with(lp) {
+            return true
+        }
+    }
+    false
+}
+
+fn any_subsequence(xs: Vec<str>, lq: str) -> bool {
+    for x in xs {
+        if subsequence(lq, lower(x)) {
+            return true
+        }
+    }
+    false
+}
+
+/// How common a unit is in engineering, from the table alone, lower first: a coherent SI unit
+/// (`m`, `N`, `kg`), then units that take prefixes and those written with a common prefix
+/// (`L`, `bar`, `kN`, `mm`), then other units (`ft`, `psi`, `°C`), then those with a rare
+/// prefix (`hPa`, `dam`).
+pub fn unit_class(i: quire.units.UnitInfo) -> u8 {
+    let coherent = i.unit.factor == 1.0 && i.unit.offset == 0.0
+    if i.prefix is .Some(p) && !p.common {
+        return RARE
+    }
+    if coherent {
+        return 0
+    }
+    if i.prefix is .Some(_) {
+        return 1
+    }
+    if i.prefixable {
+        return 1
+    }
+    2
+}
+
+/// The search candidate for a built-in unit at position `order` of the catalog.
+pub fn unit_candidate(i: quire.units.UnitInfo, order: u64) -> Candidate {
+    let prefix = if i.prefix is .Some(p) { p.symbol.clone() } else { "" }
+    Candidate { symbol: i.symbol.clone(), aliases: i.aliases.clone(), title: i.title.clone(), quantity: i.quantity.clone(), class: unit_class(i.clone()), quoted: i.quoted, prefix, order }
+}
+
+/// What a unit is called: `tesla`, `kilonewton`, or its name when it is not a built-in.
+pub fn unit_title(name: str) -> str {
+    if quire.units.unit_info(name) is .Some(i) { i.title } else { name.clone() }
+}
+
+/// Splits `s` at every `*` and `/`, keeping the pieces in order.
+fn split_ops(s: str) -> Vec<str> {
+    let out = Vec.new()
+    for chunk in s.split("*") {
+        for p in chunk.split("/") {
+            out.push(p.clone())
+        }
+    }
+    out
+}
+
+/// `s` without its leading and trailing parentheses.
+fn trim_parens(s: str) -> str {
+    let a: u64 = 0
+    let b: u64 = s.len()
+    while a < b && (s.byte(a) == 40 || s.byte(a) == 41) {
+        a += 1
+    }
+    while b > a && (s.byte(b - 1) == 40 || s.byte(b - 1) == 41) {
+        b -= 1
+    }
+    s[a..b].clone()
+}
+
+/// What a unit written in linear syntax measures: a unit's own quantity (`Ci`: activity), a
+/// force times a length a moment (`kN*m`), else what its dimension measures.
+pub fn compound_quantity(spec: str, dim: quire.units.Dim) -> Option<str> {
+    if quire.units.unit_info(spec.trim()) is .Some(i) {
+        return i.quantity
+    }
+    let parts = Vec.new()
+    for p in split_ops(spec) {
+        let q: Option<str> = .None
+        if quire.units.unit_info(trim_parens(p).trim()) is .Some(i) {
+            q = i.quantity
+        }
+        parts.push(q)
+    }
+    let product = !spec.contains("/") && parts.len() == 2
+    if product && parts.contains(.Some("force")) && parts.contains(.Some("length")) {
+        return .Some("moment")
+    }
+    quire.units.quantity_of(dim)
+}
+
+/// The pieces of `parts` from index `from` on, joined by `sep`.
+fn join_from(parts: Vec<str>, from: u64, sep: str) -> str {
+    let rest = Vec.new()
+    let i: u64 = from
+    while i < parts.len() {
+        rest.push(parts[i].clone())
+        i += 1
+    }
+    std.text.join(rest, sep)
+}
+
+/// The name of one power of a unit: `metre`, `square metre`, `kilogram squared`.
+fn power_title(p: str) -> Option<str> {
+    let parts = p.split("^")
+    let name = parts[0].clone()
+    let power = if parts.len() >= 2 { join_from(parts.clone(), 1, "^") } else { "1" }
+    let info = quire.units.unit_info(name.trim())?
+    let t = info.title.clone()
+    let length = info.quantity == .Some("length")
+    match power.trim() {
+        "1" => .Some(t),
+        "2" if length => .Some("square ${t}"),
+        "3" if length => .Some("cubic ${t}"),
+        "2" => .Some("${t} squared"),
+        "3" => .Some("${t} cubed"),
+        "4" => .Some("${t} to the fourth power"),
+        _ => .None,
+    }
+}
+
+/// A product of unit powers, named: `kilonewton metre`.
+fn group_title(g: str) -> Option<str> {
+    let out = Vec.new()
+    for p in g.split("*") {
+        out.push(power_title(trim_parens(p))?)
+    }
+    .Some(std.text.join(out, " "))
+}
+
+/// What a unit written in linear syntax is called, from its parts: `kN*m` → `kilonewton
+/// metre`, `N/mm^2` → `newton per square millimetre`, `m/s^2` → `metre per second squared`.
+pub fn compound_title(spec: str) -> Option<str> {
+    let parts = spec.split("/")
+    if parts.len() >= 2 {
+        let den = join_from(parts.clone(), 1, "/")
+        return .Some("${group_title(parts[0].clone())?} per ${group_title(den)?}")
+    }
+    group_title(spec)
+}

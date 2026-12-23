@@ -1,0 +1,345 @@
+/// Messages and what they do. Files are read and written here.
+namespace quire.app
+
+@derive(Eq) pub enum Msg {
+    Select(str)
+    Deselect
+    Move { dx: f64, dy: f64 }
+    Next(bool)
+    BeginEdit
+    Cell { id: str, row: u64, col: u64 }
+    Type { line: u64, text: str }
+    Enter
+    Cancel
+    Tick(u64)
+    Insert(Add)
+    Delete
+    Duplicate
+    Undo
+    Redo
+    Save
+    SaveAs
+    PathTyped(str)
+    PathDone
+    Open(str)
+    New(u64)
+    Welcome
+    Back
+    Zoom(f64)
+    ToggleDark
+    ToggleOutline
+    ToggleInspector
+    Palette
+    Query(str)
+    Run(u64)
+    RunFirst
+    Unit(str)
+    Decimals(str)
+    ToggleShow
+    Quit
+}
+
+pub const DEBOUNCE_MS: i64 = 150
+
+/// The id of the field being typed in, as the views nest it.
+pub fn editor_id(s: State) -> Option<ui.Id> {
+    let .Some(ed) = s.editing else { return .None }
+    let box = ui.key("app").child("root").child("main").child("paper").child("center").child("sheet").child("at-${ed.id}").child("box")
+    .Some(if ed.kind is .Text { box.child("l${ed.line}") } else { box.child("ed") })
+}
+
+fn focus_editor(s: State, mut cmds: ui.Cmds<Msg>) {
+    if editor_id(s) is .Some(id) { cmds.focus(id) }
+}
+
+pub fn path_field_id(s: State) -> ui.Id {
+    if s.screen is .Welcome { ui.key("app").child("welcome").child("card").child("open").child("path") }
+    else { ui.key("app").child("root").child("saveas").child("path") }
+}
+
+fn recent_file() -> Option<str> needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME")?
+    .Some(std.path.join(home, ".config/quire/recent-blood"))
+}
+
+pub fn load_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    let .Some(file) = recent_file() else { return out }
+    let text = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { .. } => ""
+        std.Malformed { .. } => ""
+    }
+    for line in text.lines() {
+        if line.trim() != "" && out.len() < 8 { out.push(line.trim().clone()) }
+    }
+    out
+}
+
+fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
+    let list: Vec<str> = [path.clone()]
+    for p in s.recent {
+        if p != path && list.len() < 8 { list.push(p.clone()) }
+    }
+    s.recent = move list
+    let .Some(file) = recent_file() else { return }
+    let text = std.text.join(s.recent, "\n")
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(file)?)?
+        std.sys.write_text(file, text)?
+    } catch {
+        // A read-only home only loses the recent list.
+        std.sys.IoError { .. } => { s.message = "Could not write the recent files list" }
+        std.NotFound { .. } => {}
+    }
+}
+
+fn read_plain(path: str) -> Option<quire.doc.Document> needs { std.sys.Fs } {
+    let file = if path.ends_with(".json") { path.clone() } else { std.path.join(path, "document.json") }
+    let text = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { .. } => ""
+        std.Malformed { .. } => ""
+    }
+    parse_document(text)
+}
+
+/// Opens a `.quire` folder, a `.quirez` file or a `document.json`.
+pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
+    s.message = ""
+    let why = ""
+    let loaded = try quire.doc.load(path)
+    match loaded {
+        .Ok(bundle) => {
+            s.show_document(bundle.document.clone(), path)
+            s.message = std.text.join(bundle.warnings, "; ")
+            remember(mut s, path)
+            return
+        }
+        .Err(e) => why = e.message.clone()
+    }
+    if why == "not ported yet" {
+        if read_plain(path) is .Some(d) {
+            s.show_document(d.clone(), path)
+            remember(mut s, path)
+            return
+        }
+    }
+    s.message = "Cannot open ${path}: ${why}"
+}
+
+fn State.save_to(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
+    let bundle = quire.doc.Bundle { path: path.clone(), document: s.doc.clone() }
+    let saved = try quire.doc.save(bundle, path)
+    match saved {
+        .Ok(_) => {
+            s.path = path.clone()
+            s.dirty = false
+            s.message = "Saved ${path}"
+            remember(mut s, path)
+        }
+        .Err(e) => s.message = "Cannot save ${path}: ${e.message}"
+    }
+}
+
+/// The commands the palette offers, filtered by what is typed.
+pub fn commands(query: str) -> Vec<(str, str, u64)> {
+    let all = [
+        ("Add math line", "", 0u64), ("Add text", "", 1), ("Add heading", "", 2), ("Add table", "", 3), ("Add plot", "", 4),
+        ("Duplicate region", "Ctrl+D", 5), ("Delete region", "Del", 6), ("Undo", "Ctrl+Z", 7), ("Redo", "Ctrl+Shift+Z", 8),
+        ("Save", "Ctrl+S", 9), ("Save as…", "", 10), ("Open or new…", "", 11), ("Toggle dark chrome", "", 12),
+        ("Toggle outline", "", 13), ("Toggle inspector", "", 14), ("Zoom in", "Ctrl+=", 15), ("Zoom out", "Ctrl+-", 16),
+    ]
+    let q = lower(query)
+    let out: Vec<(str, str, u64)> = []
+    for c in all {
+        if q == "" || lower(c.0).contains(q) { out.push((c.0.clone(), c.1.clone(), c.2)) }
+    }
+    out
+}
+
+fn lower(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let c: u8 = text.byte(i)
+        let d: u8 = if c >= 65 && c <= 90 { c + 32 } else { c }
+        if d >= 32 && d < 127 { out.push(ascii(d)) }
+    }
+    out
+}
+
+fn ascii(c: u8) -> str {
+    let table = " !\"#$$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+    let at = c.to_u64() - 32
+    table[at..at + 1].clone()
+}
+
+fn command_msg(id: u64) -> Msg {
+    match id {
+        0 => .Insert(.Math)
+        1 => .Insert(.Text)
+        2 => .Insert(.Heading)
+        3 => .Insert(.Table)
+        4 => .Insert(.Plot)
+        5 => .Duplicate
+        6 => .Delete
+        7 => .Undo
+        8 => .Redo
+        9 => .Save
+        10 => .SaveAs
+        11 => .Welcome
+        12 => .ToggleDark
+        13 => .ToggleOutline
+        14 => .ToggleInspector
+        15 => .Zoom(1.25)
+        _ => .Zoom(0.8)
+    }
+}
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_)) { s.message = "" }
+    match msg {
+        .Select(id) => {
+            if s.selected == id && s.editing.is_none() {
+                s.begin_edit()
+                focus_editor(s, mut cmds)
+            } else {
+                s.commit()
+                s.selected = id.clone()
+            }
+        }
+        .Deselect => {
+            s.commit()
+            s.selected = ""
+        }
+        .Move { dx, dy } => s.move_selected(dx, dy)
+        .Next(forward) => {
+            let n = s.items.len()
+            if n > 0 {
+                let at = s.item_index(s.selected) ?? (if forward { n - 1 } else { 0 })
+                s.selected = s.items[if forward { (at + 1) % n } else { (at + n - 1) % n }].id.clone()
+            }
+        }
+        .BeginEdit => {
+            s.begin_edit()
+            focus_editor(s, mut cmds)
+        }
+        .Cell { id, row, col } => {
+            s.edit_cell(id, row, col)
+            focus_editor(s, mut cmds)
+        }
+        .Type { line, text } => {
+            s.type_line(line, text)
+            cmds.after(std.time.millis(DEBOUNCE_MS), .Tick(s.typed))
+        }
+        .Tick(generation) => {
+            if generation == s.typed { s.preview() }
+        }
+        .Enter => {
+            let text_edit = s.editing is .Some(ed) && ed.kind is .Text
+            if text_edit {
+                s.break_line()
+                focus_editor(s, mut cmds)
+            } else {
+                s.commit()
+                cmds.focus(ui.Id.none())
+            }
+        }
+        .Cancel => {
+            if s.palette { s.palette = false }
+            else if s.saving_as { s.saving_as = false }
+            else if s.editing.is_some() {
+                // A text edit is kept: there is no other way to leave it from the keyboard.
+                if s.editing is .Some(ed) && ed.kind is .Text { s.commit() }
+                else {
+                    let empty = s.editing is .Some(ed) && ed.kind is .Line && ed.lines[0].trim() == ""
+                    if empty { s.commit() } else { s.editing = .None }
+                }
+                cmds.focus(ui.Id.none())
+            } else { s.selected = "" }
+        }
+        .Insert(what) => {
+            s.commit()
+            s.palette = false
+            s.add(what)
+            focus_editor(s, mut cmds)
+        }
+        .Delete => s.delete_selected()
+        .Duplicate => {
+            s.commit()
+            s.duplicate()
+        }
+        .Undo => s.undo_step()
+        .Redo => s.redo_step()
+        .Save => {
+            s.commit()
+            if s.path == "" {
+                s.saving_as = true
+                cmds.focus(path_field_id(s))
+            } else {
+                let path = s.path.clone()
+                s.save_to(path)
+            }
+        }
+        .SaveAs => {
+            s.commit()
+            s.saving_as = true
+            s.path_field = s.path.clone()
+            cmds.focus(path_field_id(s))
+        }
+        .PathTyped(text) => s.path_field = text.clone()
+        .PathDone => {
+            let path = s.path_field.trim().clone()
+            if path == "" { s.message = "Type a path first" }
+            else if s.screen is .Welcome { s.open(path) }
+            else {
+                s.saving_as = false
+                s.save_to(path)
+            }
+        }
+        .Open(path) => s.open(path)
+        .New(i) => {
+            if parse_document(template_json(i)) is .Some(d) {
+                s.show_document(d.clone(), "")
+            } else {
+                s.message = "The template could not be read"
+            }
+        }
+        .Welcome => {
+            s.commit()
+            s.palette = false
+            s.screen = .Welcome
+            s.path_field = ""
+        }
+        .Back => s.screen = .Editor
+        .Zoom(factor) => {
+            let z = s.zoom * factor
+            s.zoom = if z < 0.5 { 0.5 } else if z > 2.5 { 2.5 } else { z }
+        }
+        .ToggleDark => s.dark = !s.dark
+        .ToggleOutline => s.outline = !s.outline
+        .ToggleInspector => s.inspector = !s.inspector
+        .Palette => {
+            s.commit()
+            s.palette = !s.palette
+            s.query = ""
+            if s.palette { cmds.focus(ui.key("app").child("palette").child("card").child("query")) }
+        }
+        .Query(text) => s.query = text.clone()
+        .Run(id) => {
+            s.palette = false
+            cmds.send(command_msg(id))
+        }
+        .RunFirst => {
+            let list = commands(s.query)
+            s.palette = false
+            if list.len() > 0 { cmds.send(command_msg(list[0].2)) }
+        }
+        .Unit(text) => s.set_display("unit", text.trim(), false)
+        .Decimals(text) => {
+            let n = text.trim()
+            if n == "" { s.set_display("decimals", "", true) }
+            else if (std.num.parse_u64(n) ?? 99u64) <= 17 { s.set_display("decimals", n, true) }
+        }
+        .ToggleShow => s.toggle_show()
+        .Quit => cmds.quit()
+    }
+}

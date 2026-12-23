@@ -1,9 +1,0 @@
-/// Parts not yet ported.
-namespace quire.eval.symbolic
-
-priv fn solve(_e: Sx, _x: str, mut _w: Work) -> Sx fails { quire.eval.EvalError } { fail oops("solve is not ported yet") }
-priv fn solve_system(_eqs: Vec<Sx>, _xs: Vec<str>, mut _w: Work) -> Sx fails { quire.eval.EvalError } { fail oops("solve is not ported yet") }
-priv fn integrate(_f: Sx, _x: str, mut _w: Work) -> Sx fails { quire.eval.EvalError } { fail oops("int is not ported yet") }
-priv fn definite(_f: Sx, _x: str, _a: Sx, _b: Sx, mut _w: Work) -> Sx fails { quire.eval.EvalError } { fail oops("int is not ported yet") }
-priv fn limit(_f: Sx, _x: str, _a: Sx, mut _w: Work) -> Sx fails { quire.eval.EvalError } { fail oops("lim is not ported yet") }
-priv fn series(_f: Sx, _x: str, _a: Sx, _n: u64, mut _w: Work) -> Vec<Sx> fails { quire.eval.EvalError } { fail oops("series is not ported yet") }

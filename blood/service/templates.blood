@@ -1,0 +1,1639 @@
+/// The built-in templates, their JSON embedded from `crates/quire-service/templates`
+/// (generated: Blood has no file embedding).
+namespace quire.service
+
+pub struct Template { id: str, name: str, description: str, category: str, featured: bool, json: str }
+priv const JSON_BEAM: str = r###"{
+  "format": "quire/1",
+  "meta": {
+    "title": "Simply supported beam",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {"display": {"decimals": 2, "resultUnits": "working"}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "regions": [
+    {"id": "bmfnru", "kind": "text", "text": "{.title}\n# Simply supported steel beam", "at": [0, 0]},
+    {"id": "bmawah", "kind": "text", "text": "IPE section in S355 under a uniform load · EN 1993-1-1", "at": [0, 36]},
+    {
+      "id": "bmhfkd",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Floor beam B1"],
+        ["Prepared by", "A. Engineer"]
+      ],
+      "at": [0, 74]
+    },
+    {
+      "id": "bmabaa",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Document no.", "CALC-STR-002"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ],
+      "at": [328, 74]
+    },
+    {"id": "bmbnvk", "kind": "toc", "of": "checks", "title": "Summary of checks", "at": [0, 195]},
+    {
+      "id": "bmnddm",
+      "kind": "text",
+      "text": "The total deflection check fails on purpose, to show a failing check. An IPE 330 (I~y~ = 11 770 cm⁴, W~pl,y~ = 804.3 cm³) passes them all.",
+      "at": [0, 457]
+    },
+    {"id": "bmgkvr", "kind": "text", "text": "# Design basis", "at": [0, 516]},
+    {
+      "id": "bmykug",
+      "kind": "text",
+      "text": "Steel beam, simply supported, with its compression flange restrained by the floor, so lateral-torsional buckling (6.3.2) does not govern. ULS to EN 1990 (6.10), SLS characteristic. Clauses refer to EN 1993-1-1. National annex values are taken as the recommended values.",
+      "at": [0, 564]
+    },
+    {"id": "bmgusd", "kind": "text", "text": "# Data", "at": [0, 638]},
+    {"id": "bmxman", "kind": "math", "expr": "L:=7 m", "note": "span", "at": [0, 686]},
+    {"id": "bmehaz", "kind": "math", "expr": "f.y:=355 MPa", "at": [220, 686]},
+    {"id": "bmzewn", "kind": "math", "expr": "E:=210 GPa", "at": [440, 686]},
+    {"id": "bmuxim", "kind": "math", "expr": "h:=300 mm", "note": "IPE 300", "at": [0, 728]},
+    {"id": "bmnash", "kind": "math", "expr": "b:=150 mm", "at": [220, 728]},
+    {"id": "bmrncc", "kind": "math", "expr": "t.w:=7.1 mm", "at": [440, 728]},
+    {"id": "bmutjn", "kind": "math", "expr": "t.f:=10.7 mm", "at": [0, 765]},
+    {"id": "bmhhim", "kind": "math", "expr": "r:=15 mm", "at": [220, 765]},
+    {"id": "bmqiuy", "kind": "math", "expr": "A:=53.81 cm^2", "at": [440, 765]},
+    {"id": "bmburh", "kind": "math", "expr": "I.y:=8356 cm^4", "at": [0, 802]},
+    {"id": "bmzfah", "kind": "math", "expr": "W.pl.y:=628.4 cm^3", "at": [220, 802]},
+    {"id": "bmqeab", "kind": "math", "expr": "γ.M0:=1.0", "at": [440, 802]},
+    {
+      "id": "bmyvup",
+      "kind": "table",
+      "name": "loads",
+      "header": {"row": true},
+      "caption": {"text": "Loads per metre, including self-weight", "position": "above"},
+      "display": {"decimals": 2},
+      "columns": [{"width": 130}, {"width": 120, "align": "right"}, {"width": 70, "align": "right"}, {"width": 120, "align": "right"}],
+      "rows": [
+        ["Load", "Characteristic", "γ", "Design"],
+        ["Permanent", "6 kN/m", "1.35", "=B2*C2"],
+        ["Variable", "8 kN/m", "1.5", "=B3*C3"],
+        ["Total", "=SUM(B2:B3)", "", "=SUM(D2:D3)"]
+      ],
+      "at": [0, 839]
+    },
+    {"id": "bmdcah", "kind": "math", "expr": "g.k:=loads[2, 2]", "show": "value", "at": [0, 974]},
+    {"id": "bmwryc", "kind": "math", "expr": "q.k:=loads[3, 2]", "show": "value", "at": [220, 974]},
+    {"id": "bmdfif", "kind": "math", "expr": "q.d:=loads[4, 4]", "show": "value", "at": [440, 974]},
+    {"id": "bmjyem", "kind": "text", "text": "# Internal forces", "at": [0, 1012]},
+    {
+      "id": "bmydwi",
+      "kind": "text",
+      "text": "Design bending moment and shear force along the span, drawn in [](#ref:bmmjdd) and [](#ref:bmxprt).",
+      "at": [0, 1060]
+    },
+    {"id": "bmckfv", "kind": "math", "expr": "M(x):=q.d*x*(L-x)/2", "at": [0, 1096]},
+    {"id": "bmidth", "kind": "math", "expr": "V(x):=q.d*(L/2-x)", "at": [330, 1096]},
+    {
+      "id": "bmmjdd",
+      "kind": "plot2d",
+      "size": [310, 190],
+      "series": [{"y": "M(x)", "x": "x", "range": "0 m..L", "label": "M.Ed"}],
+      "axes": {"x": {"unit": "m", "label": "x"}, "y": {"unit": "kN*m", "label": "M"}},
+      "grid": true,
+      "extrema": true,
+      "caption": {"text": "Design bending moment"},
+      "at": [0, 1146]
+    },
+    {
+      "id": "bmxprt",
+      "kind": "plot2d",
+      "size": [310, 190],
+      "series": [{"y": "V(x)", "x": "x", "range": "0 m..L", "label": "V.Ed"}],
+      "axes": {"x": {"unit": "m", "label": "x"}, "y": {"unit": "kN", "label": "V"}},
+      "grid": true,
+      "extrema": true,
+      "caption": {"text": "Design shear force"},
+      "at": [332, 1146]
+    },
+    {"id": "bmqyeu", "kind": "text", "text": "# Cross-section class", "at": [0, 1379]},
+    {
+      "id": "bmerbk",
+      "kind": "math",
+      "expr": "ε:=sqrt(235 MPa/f.y)",
+      "show": "value",
+      "display": {"decimals": 3},
+      "note": "Table 5.2",
+      "at": [0, 1427]
+    },
+    {
+      "id": "bmrizf",
+      "kind": "math",
+      "expr": "c.f:=(b-t.w-2*r)/2",
+      "show": "value",
+      "display": {"decimals": 1},
+      "note": "flange outstand",
+      "at": [0, 1488]
+    },
+    {"id": "bmzsyj", "kind": "math", "expr": "c.f/t.f<=9*ε", "note": "flange, Class 1", "at": [360, 1488]},
+    {"id": "bmaiab", "kind": "math", "expr": "c.w:=h-2*t.f-2*r", "show": "value", "display": {"decimals": 1}, "note": "web", "at": [0, 1534]},
+    {"id": "bmewuz", "kind": "math", "expr": "c.w/t.w<=72*ε", "note": "web in bending, Class 1", "at": [360, 1534]},
+    {"id": "bmkdfg", "kind": "text", "text": "# Ultimate limit state", "at": [0, 1587]},
+    {"id": "bmyyyq", "kind": "text", "text": "## Bending", "at": [0, 1630]},
+    {"id": "bmdnwh", "kind": "math", "expr": "M.Ed:=M(L/2)", "show": "value", "display": {"unit": "kN*m"}, "note": "midspan", "at": [0, 1670]},
+    {
+      "id": "bmqyvy",
+      "kind": "math",
+      "expr": "M.c.Rd:=W.pl.y*f.y/γ.M0",
+      "show": "value",
+      "display": {"unit": "kN*m"},
+      "note": "6.2.5 (6.13)",
+      "at": [0, 1719]
+    },
+    {"id": "bmcsxq", "kind": "math", "expr": "M.Ed<=M.c.Rd", "note": "bending, 6.2.5(1)", "at": [0, 1775]},
+    {"id": "bmxnya", "kind": "text", "text": "## Shear", "at": [0, 1806]},
+    {"id": "bmucqw", "kind": "math", "expr": "V.Ed:=V(0 m)", "show": "value", "display": {"unit": "kN"}, "note": "support", "at": [0, 1846]},
+    {"id": "bmujee", "kind": "math", "expr": "h.w:=h-2*t.f", "show": "value", "display": {"decimals": 1}, "at": [330, 1846]},
+    {"id": "bmxzen", "kind": "math", "expr": "η:=1.0", "note": "6.2.6(3), conservative", "at": [0, 1883]},
+    {
+      "id": "bmcxke",
+      "kind": "math",
+      "expr": "A.v:=max(A-2*b*t.f+(t.w+2*r)*t.f, η*h.w*t.w)",
+      "show": "value",
+      "display": {"unit": "cm^2"},
+      "note": "rolled I section, 6.2.6(3)a",
+      "at": [0, 1919]
+    },
+    {
+      "id": "bmkkvj",
+      "kind": "math",
+      "expr": "V.pl.Rd:=A.v*f.y/(sqrt(3)*γ.M0)",
+      "show": "value",
+      "display": {"unit": "kN"},
+      "note": "6.2.6 (6.18)",
+      "at": [0, 1955]
+    },
+    {"id": "bmpdpj", "kind": "math", "expr": "V.Ed<=V.pl.Rd", "note": "shear, 6.2.6(1)", "at": [0, 2014]},
+    {"id": "bmrfui", "kind": "math", "expr": "η.w:=1.2", "note": "EN 1993-1-5 5.1(2), steel up to S460", "at": [0, 2057]},
+    {"id": "bmdnmu", "kind": "math", "expr": "h.w/t.w<=72*ε/η.w", "note": "no shear buckling, 6.2.6(6)", "at": [330, 2057]},
+    {"id": "bmkimr", "kind": "math", "expr": "V.Ed<=0.5*V.pl.Rd", "note": "no reduction for shear, 6.2.8(2)", "at": [0, 2113]},
+    {"id": "bmqwpy", "kind": "text", "text": "# Serviceability limit state", "at": [0, 2150]},
+    {
+      "id": "bmenej",
+      "kind": "text",
+      "text": "Deflection under characteristic loads; the limits are project values (EN 1990, A1.4.3).",
+      "at": [0, 2198]
+    },
+    {"id": "bmuchz", "kind": "math", "expr": "δ.lim.tot:=L/300", "note": "total", "at": [0, 2234]},
+    {"id": "bmhagm", "kind": "math", "expr": "δ.lim.q:=L/360", "note": "variable action", "at": [330, 2234]},
+    {
+      "id": "bmvcgf",
+      "kind": "math",
+      "expr": "δ.tot:=5*(g.k+q.k)*L^4/(384*E*I.y)",
+      "show": "value",
+      "display": {"unit": "mm", "decimals": 1},
+      "at": [0, 2280]
+    },
+    {
+      "id": "bmfqhh",
+      "kind": "math",
+      "expr": "δ.q:=5*q.k*L^4/(384*E*I.y)",
+      "show": "value",
+      "display": {"unit": "mm", "decimals": 1},
+      "at": [0, 2339]
+    },
+    {"id": "bmtfxx", "kind": "math", "expr": "δ.tot<=δ.lim.tot", "note": "total deflection", "at": [0, 2407]},
+    {"id": "bmdphp", "kind": "math", "expr": "δ.q<=δ.lim.q", "note": "deflection from variable action", "at": [330, 2407]}
+  ]
+}
+"###
+priv const JSON_PROJECTILE: str = r##"{
+  "format": "quire/1",
+  "meta": {
+    "title": "Projectile motion",
+    "authors": ["A. Student"],
+    "lang": "en"
+  },
+  "settings": {"display": {"decimals": 2, "resultUnits": "working", "exponentialThreshold": 7}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "Physics", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "regions": [
+    {"id": "pmatbe", "kind": "text", "text": "{.title}\n# Projectile motion", "at": [0, 0]},
+    {"id": "pmbkqd", "kind": "text", "text": "Launch speed and angle determine the whole flight of a ball", "at": [0, 48]},
+    {"id": "pmcwre", "kind": "text", "text": "A ball is kicked from level ground. Ignoring air resistance it rises {= h in m} and lands {= R in m} away; [](#ref:pmvkfa) compares that path with one that includes air drag.", "at": [0, 93]},
+    {"id": "pmdhsv", "kind": "text", "text": "# Given", "at": [0, 183]},
+    {"id": "pmehkp", "kind": "text", "text": "Pick another angle and everything below updates.", "at": [0, 235]},
+    {"id": "pmfnyc", "kind": "choice", "name": "θ", "options": ["15 deg", "30 deg", "40 deg", "45 deg", "60 deg"], "value": "40 deg", "note": "launch angle", "at": [0, 277]},
+    {"id": "pmepxa", "kind": "math", "expr": "v.0 := 25 m/s", "note": "launch speed", "at": [330, 277]},
+    {"id": "pmgtkh", "kind": "math", "expr": "g := 9.81 m/s^2", "note": "gravitational acceleration", "at": [0, 322]},
+    {"id": "pmykbn", "kind": "math", "expr": "k.d := 0.005/m", "note": "drag per metre", "at": [330, 322]},
+    {"id": "pmhwqj", "kind": "text", "text": "# Velocity components", "at": [0, 376]},
+    {"id": "pmkmrn", "kind": "math", "expr": "v.x := v.0*cos(θ)", "show": "value", "display": {"unit": "m/s", "decimals": 2}, "note": "horizontal, constant", "at": [0, 428]},
+    {"id": "pmmcxt", "kind": "math", "expr": "v.y := v.0*sin(θ)", "show": "value", "display": {"unit": "m/s", "decimals": 2}, "note": "vertical at launch", "at": [330, 428]},
+    {"id": "pmnfta", "kind": "text", "text": "# Results", "at": [0, 479]},
+    {"id": "pmpqsd", "kind": "math", "expr": "t.f := 2*v.0*sin(θ)/g", "show": "value", "display": {"unit": "s", "decimals": 2, "mode": "substituted"}, "note": "time of flight", "at": [0, 531]},
+    {"id": "pmqvgw", "kind": "math", "expr": "h := v.0^2*sin(θ)^2/(2*g)", "show": "value", "display": {"unit": "m", "decimals": 2}, "note": "maximum height", "at": [0, 582]},
+    {"id": "pmrdkx", "kind": "math", "expr": "R := v.0^2*sin(2*θ)/g", "show": "value", "display": {"unit": "m", "decimals": 1}, "note": "range", "at": [0, 635]},
+    {"id": "pmsyhm", "kind": "text", "text": "# Trajectory", "at": [0, 692]},
+    {"id": "pmtbnq", "kind": "text", "text": "Eliminating time gives the height y at distance x, a parabola that returns to the ground at the range R.", "at": [0, 744]},
+    {"id": "pmuxcw", "kind": "math", "expr": "y(x) := x*tan(θ) - g*x^2/(2*v.0^2*cos(θ)^2)", "at": [0, 789]},
+    {"id": "pmzfqt", "kind": "text", "text": "# With air drag", "at": [0, 843]},
+    {"id": "pmwcnh", "kind": "text", "text": "Air drag pulls against the motion with a force that grows with the square of the speed. The state is position and velocity, and rkfixed steps it forward for the drag-free flight time.", "at": [0, 895]},
+    {"id": "pmbdrs", "kind": "math", "expr": "D(t, s) := [s[3]; s[4]; -k.d*sqrt(s[3]^2 + s[4]^2)*s[3]; -g - k.d*sqrt(s[3]^2 + s[4]^2)*s[4]]", "note": "state s = (x, y, v.x, v.y)", "at": [0, 964]},
+    {"id": "pmcgtv", "kind": "math", "expr": "S := rkfixed([0 m; 0 m; v.x; v.y], 0 s, t.f, 100, D)", "note": "columns: time, x, y, v.x, v.y", "at": [0, 1063]},
+    {"id": "pmdnjw", "kind": "text", "text": "A short program reads the landing point from the table, the first row where the ball is back on the ground, and labels the throw.", "at": [0, 1147]},
+    {"id": "pmesup", "kind": "math", "expr": "landing(T) := block(i := 2, while(T[i, 3] ≥ 0 m and i < rows(T), i := i + 1), T[i, 2])", "at": [0, 1201]},
+    {"id": "pmfxac", "kind": "math", "expr": "R.d := landing(S)", "show": "value", "display": {"unit": "m", "decimals": 1}, "note": "range with drag", "at": [0, 1299]},
+    {"id": "pmgyke", "kind": "math", "expr": "verdict(r) := if(r > 50 m, \"long\", \"short\")", "at": [0, 1347]},
+    {"id": "pmhmqa", "kind": "math", "expr": "verdict(R.d)", "show": "value", "note": "the throw with drag", "at": [330, 1347]},
+    {"id": "pmvkfa", "kind": "plot2d", "size": [480, 250], "series": [{"y": "y(x)", "x": "x", "range": "0 m..R", "label": "No drag"}, {"y": "col(S, 3)", "x": "col(S, 2)", "label": "With drag"}], "axes": {"x": {"unit": "m", "label": "Distance"}, "y": {"unit": "m", "label": "Height", "min": 0}}, "grid": true, "legend": "top-right", "caption": {"text": "Path of the ball without and with air drag"}, "at": [0, 1398]},
+    {"id": "pmwsrz", "kind": "text", "text": "# Notes", "at": [0, 1690]},
+    {"id": "pmxdhe", "kind": "text", "text": "On level ground the range is greatest at 45°, and two angles that add up to 90° give the same range. The first path neglects air resistance. With drag the ball lands shorter and its path is steeper on the way down, so the best angle falls below 45°.", "at": [0, 1742]}
+  ]
+}
+"##
+priv const JSON_CALCULUS: str = r##"{
+  "format": "quire/1",
+  "meta": {
+    "title": "Calculus and symbolic maths",
+    "authors": ["A. Author"],
+    "lang": "en"
+  },
+  "settings": {"display": {"decimals": 4}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "Calculus handout", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "requires": ["plot3d"],
+  "regions": [
+    {"id": "catitl", "kind": "text", "text": "{.title}\n# Stationary points of a cubic", "at": [0, 0]},
+    {"id": "cacdnt", "kind": "text", "width": 680, "text": "Worked the way you would on paper: the slope of a curve, where it flattens, the area beneath it, and a few shortcuts. Every line below is live, so change f and the whole page follows.", "at": [0, 48]},
+    {"id": "cafnhd", "kind": "text", "text": "# The function and its slope", "at": [0, 111]},
+    {"id": "cafnxp", "kind": "text", "width": 680, "text": "We study a cubic. Its derivative gives the slope at every point, written exactly with the arrow →.", "at": [0, 163]},
+    {"id": "cafdef", "kind": "math", "expr": "f(x) := x^3 - 3*x", "note": "the function", "at": [0, 208]},
+    {"id": "caddfx", "kind": "math", "expr": "g(x) := diff(f(x), x)", "show": "symbolic", "note": "its slope", "at": [340, 208]},
+    {"id": "carhdr", "kind": "text", "text": "# Roots and reshaping", "at": [0, 289]},
+    {"id": "cartxt", "kind": "text", "width": 680, "text": "Solving f(x) = 0 finds where the curve crosses the axis; solving for a zero slope finds where it turns. Expand, factor and simplify rewrite the same expression in different shapes.", "at": [0, 341]},
+    {"id": "carrts", "kind": "math", "expr": "solve(f(x) == 0, x)", "show": "symbolic", "note": "roots", "at": [0, 404]},
+    {"id": "carstp", "kind": "math", "expr": "solve(g(x) == 0, x)", "show": "symbolic", "note": "turning points", "at": [340, 404]},
+    {"id": "caexpd", "kind": "math", "expr": "expand((x + 1)^3)", "show": "symbolic", "at": [0, 486]},
+    {"id": "cafact", "kind": "math", "expr": "factor(x^3 + 3*x^2 + 3*x + 1)", "show": "symbolic", "at": [0, 524]},
+    {"id": "casimp", "kind": "math", "expr": "simplify((x^2 - 1)/(x - 1))", "show": "symbolic", "at": [0, 560]},
+    {"id": "canhdr", "kind": "text", "text": "# Newton's method", "at": [0, 632]},
+    {"id": "cantxt", "kind": "text", "width": 680, "text": "Newton's method homes in on a root by repeatedly sliding down the tangent line. Starting from a guess, a short loop does it, and the answer should match the exact root above.", "at": [0, 684]},
+    {"id": "canewt", "kind": "math", "expr": "newton(n) := block(z := n, k := 0, while(k < 8, block(z := z - f(z)/g(z), k := k + 1)), z)", "note": "eight tangent steps", "at": [0, 747]},
+    {"id": "canres", "kind": "math", "expr": "r.N := newton(2)", "show": "value", "note": "numeric", "at": [0, 889]},
+    {"id": "caexct", "kind": "math", "expr": "r.E := sqrt(3)", "show": "value", "note": "exact root, as a number", "at": [340, 889]},
+    {"id": "cansum", "kind": "text", "width": 680, "text": "From a start of 2, eight steps give {= r.N}, against the exact root {= r.E}.", "at": [0, 934]},
+    {"id": "caahdr", "kind": "text", "text": "# Area, limit and series", "at": [0, 979]},
+    {"id": "caatxt", "kind": "text", "width": 680, "text": "A definite integral is the signed area under the curve, a limit says what a value settles toward, and a series builds a function from a polynomial.", "at": [0, 1031]},
+    {"id": "caisym", "kind": "math", "expr": "int(f(x), x, 0, 2)", "show": "symbolic", "note": "exact area", "at": [0, 1085]},
+    {"id": "cainum", "kind": "math", "expr": "int(e^(-x^2), x, 0, 1)", "show": "value", "note": "numeric area", "at": [340, 1085]},
+    {"id": "callim", "kind": "math", "expr": "lim(sin(x)/x, x, 0)", "show": "symbolic", "at": [0, 1157]},
+    {"id": "catser", "kind": "math", "expr": "series(e^x, x, 0, 4)", "show": "symbolic", "note": "eˣ near 0", "at": [340, 1157]},
+    {"id": "caphdr", "kind": "text", "text": "# Pictures", "at": [0, 1238]},
+    {"id": "captxt", "kind": "text", "width": 680, "text": "[](#ref:caplot) shows f beside its slope, which crosses zero where f turns. [](#ref:ca3dpl) lifts the idea to two variables; drag the surface to turn it.", "at": [0, 1290]},
+    {"id": "caplot", "kind": "plot2d", "size": [330, 230], "series": [{"y": "f(x)", "x": "x", "range": "-2..2", "label": "f(x)"}, {"y": "g(x)", "x": "x", "range": "-2..2", "label": "f′(x)"}], "axes": {"x": {"label": "x"}, "y": {"label": "y"}}, "grid": true, "extrema": true, "legend": "top-right", "caption": {"text": "A cubic and its slope"}, "at": [0, 1353]},
+    {"id": "ca3dpl", "kind": "plot3d", "size": [330, 230], "series": [{"surface": "x^2 - y^2", "xrange": "-2..2", "yrange": "-2..2"}], "caption": {"text": "A saddle surface, z = x² − y²"}, "at": [350, 1353]}
+  ]
+}
+"##
+priv const JSON_REPORT: str = r###"{
+  "format": "quire/1",
+  "meta": {"title": "Calculation report", "authors": ["A. Engineer"], "company": "Your Company", "lang": "en"},
+  "settings": {"display": {"decimals": 2, "resultUnits": "working"}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "regions": [
+    {"id": "crmnxn", "kind": "text", "text": "{.title}\n# Steel hanger in tension", "at": [0, 0]},
+    {"id": "crbpwv", "kind": "text", "text": "Worked example in the report format · EN 1993-1-1", "at": [0, 36]},
+    {
+      "id": "crnzkk",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Hanger H1"],
+        ["Prepared by", "A. Engineer"]
+      ],
+      "at": [0, 74]
+    },
+    {
+      "id": "crjadm",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Document no.", "CALC-STR-001"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ],
+      "at": [328, 74]
+    },
+    {"id": "crumhg", "kind": "toc", "of": "checks", "title": "Summary of checks", "at": [0, 195]},
+    {
+      "id": "crkthf",
+      "kind": "text",
+      "text": "Make this report your own: replace the data and the text. Headings, captions, cross-references and the summary above number and update themselves.",
+      "at": [0, 282]
+    },
+    {
+      "id": "crpvwv",
+      "kind": "table",
+      "header": {"row": true},
+      "caption": {"text": "Revisions", "position": "above"},
+      "columns": [{"width": 50}, {"width": 110}, {"width": 300}, {"width": 80}, {"width": 80}],
+      "rows": [
+        ["Rev.", "Date", "Description", "By", "Checked"],
+        ["A", "YYYY-MM-DD", "First issue", "AE", "—"]
+      ],
+      "at": [0, 336]
+    },
+    {"id": "crneyh", "kind": "text", "text": "# Scope", "at": [0, 426]},
+    {
+      "id": "crbnay",
+      "kind": "text",
+      "text": "Check of a flat steel hanger that carries a suspended platform, in tension, at the ultimate limit state. Its end connections are checked separately.",
+      "at": [0, 474]
+    },
+    {"id": "cryyfy", "kind": "text", "text": "# Design basis", "at": [0, 529]},
+    {
+      "id": "crbjti",
+      "kind": "text",
+      "text": "- EN 1990:2002+A1:2005, Basis of structural design: combination (6.10).\n- EN 1993-1-1:2005, Design of steel structures, general rules: tension, 6.2.3.\n- National annex values are taken as the recommended values.\n- The hanger has one 22 mm bolt hole at each end and carries axial tension only.",
+      "at": [0, 577]
+    },
+    {"id": "crawxk", "kind": "text", "text": "# Data", "at": [0, 669]},
+    {"id": "crbvfq", "kind": "text", "text": "## Material and section", "at": [0, 712]},
+    {"id": "crqduw", "kind": "math", "expr": "f.y:=355 MPa", "note": "S355, t ≤ 40 mm", "at": [0, 752]},
+    {"id": "crztkb", "kind": "math", "expr": "f.u:=510 MPa", "note": "EN 1993-1-1, Table 3.1", "at": [330, 752]},
+    {"id": "crvuhg", "kind": "math", "expr": "γ.M0:=1.0", "note": "6.1(1)", "at": [0, 791]},
+    {"id": "crxzac", "kind": "math", "expr": "γ.M2:=1.25", "note": "6.1(1)", "at": [330, 791]},
+    {"id": "criuqq", "kind": "math", "expr": "b:=100 mm", "note": "flat 100 × 10", "at": [0, 828]},
+    {"id": "crwvks", "kind": "math", "expr": "t.p:=10 mm", "at": [220, 828]},
+    {"id": "crmmce", "kind": "math", "expr": "d.0:=22 mm", "note": "bolt hole", "at": [440, 828]},
+    {"id": "crsmac", "kind": "text", "text": "## Loads", "at": [0, 862]},
+    {
+      "id": "crhent",
+      "kind": "table",
+      "name": "loads",
+      "header": {"row": true},
+      "caption": {"text": "Hanger force", "position": "above"},
+      "columns": [{"width": 230}, {"width": 120, "align": "right"}, {"width": 70, "align": "right"}, {"width": 120, "align": "right"}],
+      "rows": [
+        ["Action", "Characteristic", "γ", "Design"],
+        ["Permanent: platform and plant", "80 kN", "1.35", "=B2*C2"],
+        ["Variable: imposed", "60 kN", "1.5", "=B3*C3"],
+        ["Total", "=SUM(B2:B3)", "", "=SUM(D2:D3)"]
+      ],
+      "at": [0, 902]
+    },
+    {"id": "crupkc", "kind": "math", "expr": "N.Ed:=loads[4, 4]", "show": "value", "note": "design tension, EN 1990 (6.10)", "at": [0, 1037]},
+    {"id": "crfcup", "kind": "text", "text": "# Calculations", "at": [0, 1074]},
+    {
+      "id": "crijpd",
+      "kind": "math",
+      "expr": "A:=b*t.p",
+      "show": "value",
+      "display": {"unit": "mm^2", "decimals": 0},
+      "note": "gross area",
+      "at": [0, 1122]
+    },
+    {
+      "id": "crbzkm",
+      "kind": "math",
+      "expr": "A.net:=(b-d.0)*t.p",
+      "show": "value",
+      "display": {"unit": "mm^2", "decimals": 0},
+      "note": "net area",
+      "at": [330, 1122]
+    },
+    {
+      "id": "crketf",
+      "kind": "math",
+      "expr": "N.pl.Rd:=A*f.y/γ.M0",
+      "show": "value",
+      "display": {"unit": "kN", "decimals": 1},
+      "note": "gross section yielding, (6.6)",
+      "at": [0, 1159]
+    },
+    {
+      "id": "crkhic",
+      "kind": "math",
+      "expr": "N.u.Rd:=0.9*A.net*f.u/γ.M2",
+      "show": "value",
+      "display": {"unit": "kN", "decimals": 1},
+      "note": "net section fracture, (6.7)",
+      "at": [0, 1215]
+    },
+    {
+      "id": "crwmya",
+      "kind": "math",
+      "expr": "N.t.Rd:=min(N.pl.Rd, N.u.Rd)",
+      "show": "value",
+      "display": {"unit": "kN", "decimals": 1},
+      "note": "6.2.3(2)",
+      "at": [0, 1269]
+    },
+    {"id": "crhhjf", "kind": "text", "text": "# Checks", "at": [0, 1308]},
+    {"id": "crcznv", "kind": "math", "expr": "N.Ed<=N.t.Rd", "note": "tension, 6.2.3 (6.5)", "at": [0, 1356]},
+    {
+      "id": "crbjmq",
+      "kind": "math",
+      "expr": "η:=N.Ed/N.t.Rd",
+      "show": "value",
+      "display": {"decimals": 2},
+      "note": "utilisation",
+      "at": [0, 1392]
+    },
+    {"id": "crumyz", "kind": "text", "text": "# Conclusion", "at": [0, 1441]},
+    {
+      "id": "craxzu",
+      "kind": "text",
+      "text": "The 100 × 10 flat in S355 is adequate in tension, with a utilisation of $`η =`; net section fracture governs.",
+      "at": [0, 1489]
+    }
+  ]
+}
+"###
+priv const JSON_LAB_REPORT: str = r##"{
+  "format": "quire/1",
+  "meta": {
+    "title": "Lab report: linear fit",
+    "authors": ["A. Student"],
+    "company": "Your Institution",
+    "lang": "en"
+  },
+  "settings": {"display": {"decimals": 2, "resultUnits": "working", "exponentialThreshold": 7}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "regions": [
+    {"id": "lbkdtq", "kind": "text", "text": "{.title}\n# Lab report: linear fit", "at": [0, 0]},
+    {"id": "lbmhvr", "kind": "text", "text": "Hooke's law: how far a spring stretches under a load", "at": [0, 36]},
+    {"id": "lbwcns", "kind": "table", "header": {"column": true}, "columns": [{"width": 104}, {"width": 206}], "rows": [["Course", "Course name"], ["Student", "Student name"], ["Experiment", "Spring stiffness"], ["Lab partner", "Partner name"]], "at": [0, 74]},
+    {"id": "lbzphe", "kind": "table", "header": {"column": true}, "columns": [{"width": 104}, {"width": 206}], "rows": [["Report no.", "LAB-01"], ["Session", "YYYY-MM-DD"], ["Date", "YYYY-MM-DD"], ["Marked by", "—"]], "at": [328, 74]},
+    {"id": "lbrbta", "kind": "toc", "of": "checks", "title": "Summary of checks", "at": [0, 195]},
+    {"id": "lbtpsa", "kind": "text", "text": "# Aim", "at": [0, 306]},
+    {"id": "lbfwqd", "kind": "text", "text": "To check that a spring obeys Hooke's law, F = k x, and to find its stiffness k from a straight line fitted through measured forces and extensions. The result is compared with the stiffness the supplier gives, using [](#ref:lbdfaz) and [](#ref:lbxhmd).", "at": [0, 354]},
+    {"id": "lbjemz", "kind": "text", "text": "# Method", "at": [0, 426]},
+    {"id": "lbcvun", "kind": "text", "text": "The spring hung from a fixed clamp with a pan at its lower end. Weights were added one at a time, 1 N to 8 N in steps of 1 N, and the position of a marker on the pan was read against a millimetre scale once the spring had settled. The extension x is that reading minus the reading at zero load. The room was kept at the temperature below. The springs on the bench are listed in [](#ref:lbsmpt).", "at": [0, 474]},
+    {"id": "lbsmpt", "kind": "table", "name": "springs", "header": {"row": true}, "caption": {"text": "Springs available", "position": "above"}, "columns": [{"width": 120}, {"width": 160, "align": "right"}], "rows": [["Spring", "Nominal stiffness"], ["Spring A", "0.40 N/mm"], ["Spring B", "0.80 N/mm"], ["Spring C", "1.60 N/mm"]], "at": [0, 570]},
+    {"id": "lbcnhd", "kind": "choice", "name": "spring", "source": "springs", "value": "Spring B", "note": "spring tested", "at": [330, 570]},
+    {"id": "lbbnzy", "kind": "math", "expr": "k.nom := spring[2]", "show": "value", "display": {"unit": "N/mm", "decimals": 2}, "note": "nominal stiffness of that spring", "at": [330, 618]},
+    {"id": "lbhcwa", "kind": "math", "expr": "tol := 0.05", "note": "accepted relative deviation", "at": [330, 666]},
+    {"id": "lbtlab", "kind": "math", "expr": "T.lab := 21 °C", "note": "laboratory temperature", "at": [330, 714]},
+    {"id": "lbmhbk", "kind": "pagebreak", "at": [0, 780]},
+    {"id": "lbpgsh", "kind": "text", "text": "# Data", "at": [0, 806]},
+    {"id": "lbhint", "kind": "text", "text": "Type your own readings into [](#ref:lbdfaz); the fit, the plot and the checks update.", "at": [0, 854]},
+    {"id": "lbdfaz", "kind": "table", "name": "trials", "header": {"row": true}, "caption": {"text": "Measured force and extension", "position": "above"}, "columns": [{"width": 80, "align": "right"}, {"width": 140, "align": "right"}, {"width": 140, "align": "right"}], "rows": [["No.", "Force F", "Extension x"], ["1", "1 N", "1.3 mm"], ["2", "2 N", "2.4 mm"], ["3", "3 N", "3.8 mm"], ["4", "4 N", "5.0 mm"], ["5", "5 N", "6.3 mm"], ["6", "6 N", "7.5 mm"], ["7", "7 N", "8.7 mm"], ["8", "8 N", "10.1 mm"]], "at": [0, 890]},
+    {"id": "lbmkre", "kind": "math", "expr": "F := col(submatrix(trials, 2, 9, 2, 2), 1)", "note": "applied forces", "at": [0, 1160]},
+    {"id": "lbxtqp", "kind": "math", "expr": "x := col(submatrix(trials, 2, 9, 3, 3), 1)", "note": "extensions", "at": [330, 1160]},
+    {"id": "lbsjde", "kind": "text", "text": "# Fit", "at": [0, 1208]},
+    {"id": "lbugfk", "kind": "math", "expr": "k := slope(x, F)", "show": "value", "display": {"unit": "N/mm", "decimals": 3}, "note": "fitted stiffness, the slope of F against x", "at": [0, 1256]},
+    {"id": "lbqeva", "kind": "math", "expr": "F.0 := intercept(x, F)", "show": "value", "display": {"unit": "N", "decimals": 3}, "note": "intercept, should be near zero", "at": [0, 1296]},
+    {"id": "lbhnyk", "kind": "math", "expr": "r := corr(x, F)", "show": "value", "display": {"decimals": 4}, "note": "correlation coefficient", "at": [0, 1376]},
+    {"id": "lbpwdc", "kind": "math", "expr": "F.fit(u) := F.0 + k*u", "note": "fitted line", "at": [0, 1336]},
+    {"id": "lbbzmt", "kind": "math", "expr": "e := F - F.fit(x)", "note": "residuals", "at": [0, 1416]},
+    {"id": "lbsdev", "kind": "math", "expr": "s.e := Stdev(e)", "show": "value", "display": {"unit": "N", "decimals": 3}, "note": "sample standard deviation of the residuals", "at": [0, 1456]},
+    {"id": "lbvqrg", "kind": "math", "expr": "r ≥ 0.99", "note": "linearity", "at": [0, 1500]},
+    {"id": "lbeasn", "kind": "math", "expr": "abs(k - k.nom) ≤ tol*k.nom", "note": "stiffness against nominal", "at": [0, 1540]},
+    {"id": "lbxhmd", "kind": "plot2d", "size": [500, 250], "series": [{"x": "x", "y": "F", "label": "Measured", "style": {"draw": "points"}}, {"y": "F.fit(u)", "x": "u", "range": "0 mm..11 mm", "label": "Fit"}], "axes": {"x": {"unit": "mm", "label": "x", "min": 0}, "y": {"unit": "N", "label": "F", "min": 0}}, "grid": true, "caption": {"text": "Force against extension, with the fitted line"}, "at": [90, 1590]},
+    {"id": "lbyswe", "kind": "text", "text": "# Discussion", "at": [0, 1908]},
+    {"id": "lbnrtp", "kind": "text", "text": "The points of [](#ref:lbxhmd) lie close to a straight line, with a correlation coefficient of {= r}, so the spring follows Hooke's law over this range. The fitted stiffness is {= k}, against {= k.nom} for the spring tested, and the residuals scatter about zero with a standard deviation of {= s.e}. A reading error of 0.1 mm matters most at the lightest loads, so those points carry the most relative scatter.", "at": [0, 1956]},
+    {"id": "lbcdhu", "kind": "text", "text": "# Conclusion", "at": [0, 2070]},
+    {"id": "lbgmaw", "kind": "text", "text": "Between 1 N and 8 N the spring is linear, with a stiffness of {= k} at {= T.lab in °C}. This agrees with the nominal value within the accepted deviation. Repeating the loading and unloading would show whether the spring returns to its zero reading.", "at": [0, 2118]}
+  ]
+}
+"##
+priv const JSON_RC_FILTER: str = r##"{
+  "format": "quire/1",
+  "meta": {
+    "title": "RC filter and divider",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {"display": {"decimals": 2, "resultUnits": "working", "exponentialThreshold": 7}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "regions": [
+    {"id": "rfr6u6", "kind": "text", "text": "{.title}\n# RC filter and divider", "at": [0, 0]},
+    {"id": "rf83rr", "kind": "text", "text": "A resistive divider feeding a first-order RC low-pass filter, sized for a target cutoff", "at": [0, 48]},
+    {"id": "rft6vg", "kind": "table", "header": {"column": true}, "columns": [{"width": 104}, {"width": 206}], "rows": [["Project", "Project name"], ["Client", "Client name"], ["Circuit", "Sensor input stage, board A1"], ["Prepared by", "A. Engineer"]], "at": [0, 86]},
+    {"id": "rff4ts", "kind": "table", "header": {"column": true}, "columns": [{"width": 104}, {"width": 206}], "rows": [["Document no.", "CALC-ELE-003"], ["Revision", "A"], ["Date", "YYYY-MM-DD"], ["Checked by", "—"]], "at": [328, 86]},
+    {"id": "rfxw4f", "kind": "toc", "of": "checks", "title": "Summary of checks", "at": [0, 207]},
+    {"id": "rfdrke", "kind": "text", "text": "The divider gives {= V.o} to the ADC and the filter cuts off at {= f.c}. The divider is in [](#ref:rfxjqu), the sizing in [](#ref:rfcvxg), the filter in [](#ref:rfpqga).", "at": [0, 371]},
+    {"id": "rfcu47", "kind": "text", "text": "# Design basis", "at": [0, 425]},
+    {"id": "rfzxbw", "kind": "text", "text": "A supply is divided by R1 and R2 to bring a signal into the range of an ADC input, then smoothed by a series resistor and a capacitor to ground. The ADC input is taken as unloaded, so the divider acts as a source with a voltage and a resistance (R1 and R2 in parallel) that adds to the filter resistor. Resistor tolerances are ignored.", "at": [0, 477]},
+    {"id": "rfp9rx", "kind": "text", "text": "# Data", "at": [0, 575]},
+    {"id": "rf2wxf", "kind": "math", "expr": "V.s := 12 V", "note": "supply", "at": [0, 627]},
+    {"id": "rfwa5t", "kind": "math", "expr": "R.1 := 10 kΩ", "note": "divider, upper", "at": [220, 627]},
+    {"id": "rfcbbg", "kind": "math", "expr": "R.2 := 3.3 kΩ", "note": "divider, lower", "at": [440, 627]},
+    {"id": "rf7hwa", "kind": "math", "expr": "R.f := 1 kΩ", "note": "filter resistor", "at": [0, 666]},
+    {"id": "rf3rmr", "kind": "math", "expr": "f.t := 1 kHz", "note": "target cutoff", "at": [330, 666]},
+    {"id": "rfv5gt", "kind": "math", "expr": "P.r := 125 mW", "note": "resistor rating", "at": [0, 705]},
+    {"id": "rfhxks", "kind": "math", "expr": "V.adc := 3.3 V", "note": "ADC full scale", "at": [330, 705]},
+    {"id": "rfaycr", "kind": "math", "expr": "tol := 0.05", "note": "cutoff tolerance, 5%", "at": [0, 744]},
+    {"id": "rfxjqu", "kind": "text", "text": "# Divider", "at": [0, 792]},
+    {"id": "rf85cz", "kind": "text", "text": "The divider output and the current it draws from the supply.", "at": [0, 844]},
+    {"id": "rfjm3h", "kind": "math", "expr": "V.o := V.s*R.2/(R.1 + R.2)", "show": "all", "display": {"unit": "V", "decimals": 3, "mode": "substituted"}, "note": "output voltage", "at": [0, 889]},
+    {"id": "rftkac", "kind": "math", "expr": "I.d := V.s/(R.1 + R.2)", "show": "value", "display": {"unit": "mA", "decimals": 3}, "note": "divider current", "at": [0, 961]},
+    {"id": "rfv3dp", "kind": "math", "expr": "P.1 := I.d^2*R.1", "show": "value", "display": {"unit": "mW", "decimals": 2}, "note": "dissipation in R1", "at": [0, 1009]},
+    {"id": "rfd6kp", "kind": "math", "expr": "P.2 := I.d^2*R.2", "show": "value", "display": {"unit": "mW", "decimals": 2}, "note": "dissipation in R2", "at": [330, 1009]},
+    {"id": "rfc9a6", "kind": "math", "expr": "R.th := R.1*R.2/(R.1 + R.2)", "show": "value", "display": {"unit": "kΩ", "decimals": 3}, "note": "resistance seen by the filter", "at": [0, 1051]},
+    {"id": "rfyagg", "kind": "math", "expr": "P.1 ≤ P.r", "note": "R1 power within rating", "at": [0, 1099]},
+    {"id": "rf88bs", "kind": "math", "expr": "P.2 ≤ P.r", "note": "R2 power within rating", "at": [0, 1135]},
+    {"id": "rfpzpq", "kind": "math", "expr": "V.o ≤ V.adc", "note": "output within ADC range", "at": [0, 1171]},
+    {"id": "rfcvxg", "kind": "text", "text": "# Capacitor sizing", "at": [0, 1219]},
+    {"id": "rf3yjm", "kind": "math", "expr": "R.tot := R.th + R.f", "show": "value", "display": {"unit": "kΩ", "decimals": 3}, "note": "total filter resistance", "at": [0, 1271]},
+    {"id": "rfckma", "kind": "text", "text": "The cutoff is where the gain falls by 3 dB. Given the target and the resistance, solve for the capacitance:", "at": [0, 1313]},
+    {"id": "rf9q38", "kind": "solve", "guesses": ["C.n := 50 nF"], "given": ["1/(2*π*R.tot*C.n) == f.t"], "find": "C.req := find(C.n)", "show": "value", "display": {"unit": "nF", "decimals": 2}, "at": [0, 1358]},
+    {"id": "rfdehz", "kind": "text", "text": "Pick the capacitor from the list below. The suggestion is the first standard value at or above the requirement.", "at": [0, 1498]},
+    {"id": "rfdabr", "kind": "table", "name": "E12", "header": {"row": true}, "caption": {"text": "Standard capacitor values", "position": "above"}, "columns": [{"width": 90}, {"width": 90}, {"width": 200}], "rows": [["Value", "Tolerance", "Note"], ["33 nF", "10%", "Cutoff too high"], ["39 nF", "10%", "Cutoff slightly high"], ["47 nF", "10%", "Close to the target"], ["56 nF", "10%", "Cutoff too low"], ["68 nF", "10%", "Cutoff much too low"]], "at": [0, 1546]},
+    {"id": "rf4sfy", "kind": "math", "expr": "C.up(x) := block(r := E12[6, 1], for(i, 0..4, if(E12[6 - i, 1] ≥ x, r := E12[6 - i, 1], r)), r)", "note": "next standard value up", "at": [0, 1748]},
+    {"id": "rfugrt", "kind": "math", "expr": "C.sug := C.up(C.req)", "show": "value", "display": {"unit": "nF", "decimals": 0}, "note": "suggested capacitor", "at": [0, 1900]},
+    {"id": "rfg23e", "kind": "choice", "name": "C.pick", "source": "E12", "value": "47 nF", "note": "chosen capacitor", "at": [0, 1942]},
+    {"id": "rfqxpd", "kind": "math", "expr": "C := C.pick[1]", "show": "value", "display": {"unit": "nF", "decimals": 0}, "note": "capacitance used below", "at": [0, 1984]},
+    {"id": "rfpqga", "kind": "text", "text": "# Filter", "at": [0, 2032]},
+    {"id": "rfj64v", "kind": "math", "expr": "f.c := 1/(2*π*R.tot*C)", "show": "all", "display": {"unit": "Hz", "decimals": 1, "mode": "substituted"}, "note": "cutoff frequency", "at": [0, 2084]},
+    {"id": "rfk7ag", "kind": "math", "expr": "τ := R.tot*C", "show": "value", "display": {"unit": "ms", "decimals": 3}, "note": "time constant", "at": [0, 2156]},
+    {"id": "rffp6w", "kind": "math", "expr": "G(f) := 20*log10(1/sqrt(1 + (f/f.c)^2))", "note": "gain in dB at frequency f", "at": [0, 2198]},
+    {"id": "rfxvdb", "kind": "math", "expr": "abs(f.c - f.t)/f.t ≤ tol", "note": "cutoff within tolerance of target", "at": [0, 2304]},
+    {"id": "rfegrj", "kind": "text", "text": "# Frequency response", "at": [0, 2355]},
+    {"id": "rf5kpc", "kind": "text", "text": "The gain falls 20 dB per decade above the cutoff; the circle in [](#ref:rfa3wm) marks the –3 dB point.", "at": [0, 2407]},
+    {"id": "rfa3wm", "kind": "plot2d", "size": [480, 260], "series": [{"y": "G(f)", "x": "f", "range": "10 Hz..100 kHz", "label": "Gain"}, {"y": "[f.c, G(f.c), \"o\"; f.c, G(f.c), \"Cutoff\"]", "label": "Cutoff"}], "axes": {"x": {"unit": "Hz", "label": "f", "log": true}, "y": {"unit": "1", "label": "G, dB", "min": -50, "max": 5}}, "grid": true, "caption": {"text": "Gain of the RC low-pass versus frequency"}, "at": [0, 2459]},
+    {"id": "rfccgv", "kind": "text", "text": "# Conclusion", "at": [0, 2761]},
+    {"id": "rfxhaw", "kind": "text", "text": "With the chosen capacitor of {= C} the circuit puts {= V.o} on the ADC input, within its {= V.adc} full scale, and cuts off at {= f.c} against a target of {= f.t}. The resistors dissipate far less than their rating.", "at": [0, 2813]}
+  ]
+}
+"##
+priv const JSON_PIPE: str = r##"{
+  "format": "quire/1",
+  "meta": {
+    "title": "Pipe flow head loss",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {"display": {"decimals": 2, "resultUnits": "working", "exponentialThreshold": 7}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "regions": [
+    {"id": "pppubt", "kind": "text", "text": "{.title}\n# Pipe flow head loss", "at": [0, 0]},
+    {"id": "pphvui", "kind": "text", "text": "Darcy–Weisbach with the Swamee–Jain friction factor, minor losses and pump duty", "at": [0, 36]},
+    {
+      "id": "ppivyb",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Cooling water line CW-01"],
+        ["Prepared by", "A. Engineer"]
+      ],
+      "at": [0, 74]
+    },
+    {
+      "id": "ppqrva",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Document no.", "CALC-MEC-007"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ],
+      "at": [328, 74]
+    },
+    {"id": "ppjnug", "kind": "toc", "of": "checks", "title": "Summary of checks", "at": [0, 195]},
+    {
+      "id": "pppwsi",
+      "kind": "text",
+      "text": "The pump duty, head and power, is in [](#ref:ppcyxk); [](#ref:ppsgkw) shows the system curve.",
+      "at": [0, 330]
+    },
+    {"id": "pprfug", "kind": "text", "text": "# Design basis", "at": [0, 367]},
+    {
+      "id": "pprgxv",
+      "kind": "text",
+      "text": "Steady, incompressible flow of water at 20 °C in a full circular pipe. Friction losses by Darcy–Weisbach, with the Swamee–Jain explicit approximation of the Colebrook equation for turbulent flow and 64/Re for laminar flow. Minor losses are velocity heads times the loss coefficients of [](#ref:ppeqsb), typical values to be replaced with the manufacturer's.",
+      "at": [0, 415]
+    },
+    {"id": "pphqmp", "kind": "text", "text": "# Data", "at": [0, 507]},
+    {"id": "ppkcyt", "kind": "math", "expr": "Q:=12 L/s", "note": "flow", "at": [0, 555]},
+    {"id": "ppqggt", "kind": "math", "expr": "D:=100 mm", "note": "internal diameter", "at": [220, 555]},
+    {"id": "ppqvvs", "kind": "math", "expr": "L.p:=250 m", "note": "length", "at": [440, 555]},
+    {"id": "ppxbag", "kind": "math", "expr": "ε.r:=0.045 mm", "note": "roughness, commercial steel", "at": [0, 594]},
+    {"id": "ppzrit", "kind": "math", "expr": "Δz:=12 m", "note": "static lift", "at": [330, 594]},
+    {"id": "ppsins", "kind": "math", "expr": "ρ:=998.2 kg/m^3", "note": "water, 20 °C", "at": [0, 631]},
+    {"id": "ppmnmd", "kind": "math", "expr": "ν:=1.004 mm^2/s", "note": "kinematic viscosity, 20 °C", "at": [330, 631]},
+    {"id": "ppjbaz", "kind": "math", "expr": "η.p:=0.70", "note": "pump efficiency", "at": [0, 668]},
+    {"id": "ppetvf", "kind": "math", "expr": "V.max:=2.5 m/s", "note": "velocity limit, project", "at": [330, 668]},
+    {
+      "id": "ppeqsb",
+      "kind": "table",
+      "name": "fittings",
+      "header": {"row": true},
+      "caption": {"text": "Minor loss coefficients", "position": "above"},
+      "columns": [{"width": 200}, {"width": 80, "align": "right"}, {"width": 80, "align": "right"}, {"width": 110, "align": "right"}],
+      "rows": [
+        ["Fitting", "K", "Number", "K × number"],
+        ["Entrance, sharp-edged", "0.5", "1", "=B2*C2"],
+        ["90° bend, flanged", "0.3", "6", "=B3*C3"],
+        ["Gate valve, fully open", "0.2", "2", "=B4*C4"],
+        ["Swing check valve", "2", "1", "=B5*C5"],
+        ["Exit", "1", "1", "=B6*C6"],
+        ["Total", "", "", "=SUM(D2:D6)"]
+      ],
+      "at": [0, 710]
+    },
+    {"id": "ppaudw", "kind": "math", "expr": "K.tot:=fittings[7, 4]", "show": "value", "at": [0, 914]},
+    {"id": "ppzaqc", "kind": "text", "text": "# Flow", "at": [0, 952]},
+    {"id": "pphvip", "kind": "math", "expr": "A:=π*D^2/4", "show": "value", "display": {"unit": "cm^2", "decimals": 1}, "at": [0, 1000]},
+    {"id": "pptcrq", "kind": "math", "expr": "V:=Q/A", "show": "value", "display": {"unit": "m/s", "decimals": 3}, "at": [0, 1050]},
+    {"id": "ppurcs", "kind": "math", "expr": "V<=V.max", "note": "velocity", "at": [330, 1050]},
+    {
+      "id": "ppsguc",
+      "kind": "math",
+      "expr": "Re:=V*D/ν",
+      "show": "value",
+      "display": {"decimals": 0},
+      "note": "Reynolds number",
+      "at": [0, 1096]
+    },
+    {"id": "ppxxxt", "kind": "math", "expr": "f.SJ(r):=0.25/log10(ε.r/(3.7*D)+5.74/r^0.9)^2", "note": "Swamee–Jain", "at": [0, 1142]},
+    {
+      "id": "ppujmh",
+      "kind": "math",
+      "expr": "f.D:=if(Re<2300, 64/Re, f.SJ(Re))",
+      "show": "value",
+      "display": {"decimals": 4},
+      "note": "Darcy friction factor",
+      "at": [0, 1224]
+    },
+    {"id": "ppzame", "kind": "math", "expr": "5000<=Re<=10^8", "note": "Swamee–Jain range, Reynolds number", "at": [0, 1273]},
+    {"id": "ppxpqb", "kind": "math", "expr": "10^-6<=ε.r/D<=10^-2", "note": "Swamee–Jain range, relative roughness", "at": [0, 1309]},
+    {"id": "ppdccz", "kind": "text", "text": "# Head loss", "at": [0, 1354]},
+    {
+      "id": "ppvbnu",
+      "kind": "math",
+      "expr": "h.v:=V^2/(2*g)",
+      "show": "value",
+      "display": {"unit": "m", "decimals": 3},
+      "note": "velocity head",
+      "at": [0, 1402]
+    },
+    {
+      "id": "ppcuku",
+      "kind": "math",
+      "expr": "h.f:=f.D*L.p/D*h.v",
+      "show": "value",
+      "display": {"unit": "m", "decimals": 2},
+      "note": "friction, Darcy–Weisbach",
+      "at": [0, 1454]
+    },
+    {
+      "id": "ppxhqa",
+      "kind": "math",
+      "expr": "h.m:=K.tot*h.v",
+      "show": "value",
+      "display": {"unit": "m", "decimals": 2},
+      "note": "minor losses",
+      "at": [0, 1502]
+    },
+    {"id": "ppcviw", "kind": "math", "expr": "h.L:=h.f+h.m", "show": "value", "display": {"unit": "m", "decimals": 2}, "at": [0, 1538]},
+    {
+      "id": "ppyqfc",
+      "kind": "math",
+      "expr": "Δp:=ρ*g*h.L",
+      "show": "value",
+      "display": {"unit": "kPa", "decimals": 1},
+      "note": "pressure drop",
+      "at": [330, 1538]
+    },
+    {"id": "ppcyxk", "kind": "text", "text": "# Pump duty", "at": [0, 1576]},
+    {
+      "id": "ppjbpt",
+      "kind": "math",
+      "expr": "H.p:=Δz+h.L",
+      "show": "value",
+      "display": {"unit": "m", "decimals": 2},
+      "note": "pump head",
+      "at": [0, 1624]
+    },
+    {
+      "id": "ppyzun",
+      "kind": "math",
+      "expr": "P.p:=ρ*g*Q*H.p/η.p",
+      "show": "value",
+      "display": {"unit": "kW", "decimals": 2},
+      "note": "shaft power",
+      "at": [0, 1660]
+    },
+    {"id": "ppmeuu", "kind": "pagebreak", "at": [0, 1716]},
+    {"id": "ppjfnf", "kind": "text", "text": "# System curve", "at": [0, 1742]},
+    {
+      "id": "ppmrcw",
+      "kind": "text",
+      "text": "The head the pump must deliver at any flow, with the same pipe and fittings, is drawn in [](#ref:ppsgkw); the circle marks the duty point.",
+      "at": [0, 1790]
+    },
+    {
+      "id": "ppmhqa",
+      "kind": "math",
+      "expr": "H.sys(q):=Δz+(f.SJ(q*D/(A*ν))*L.p/D+K.tot)*(q/A)^2/(2*g)",
+      "note": "system curve",
+      "at": [0, 1844]
+    },
+    {
+      "id": "ppsgkw",
+      "kind": "plot2d",
+      "size": [480, 260],
+      "series": [{"y": "H.sys(q)", "x": "q", "range": "2 L/s..20 L/s", "label": "System curve"}, {"y": "[Q, H.p, \"o\"; Q, H.p, \"Duty point\"]", "label": "Duty point"}],
+      "axes": {"x": {"unit": "L/s", "label": "Q"}, "y": {"unit": "m", "label": "H", "min": 0}},
+      "grid": true,
+      "caption": {"text": "System curve and duty point"},
+      "at": [0, 1924]
+    }
+  ]
+}
+"##
+priv const JSON_COMBINATIONS: str = r##"{
+  "format": "quire/1",
+  "meta": {"title": "Load combinations", "authors": ["A. Engineer"], "company": "Your Company", "lang": "en"},
+  "settings": {"display": {"decimals": 2, "resultUnits": "working"}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "regions": [
+    {"id": "lchgmh", "kind": "text", "text": "{.title}\n# Load combinations", "at": [0, 0]},
+    {"id": "lcpjis", "kind": "text", "text": "Ultimate and serviceability combinations · EN 1990, 6.4.3.2 and 6.5.3", "at": [0, 36]},
+    {
+      "id": "lcyhip",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Column C1, axial force"],
+        ["Prepared by", "A. Engineer"]
+      ],
+      "at": [0, 74]
+    },
+    {
+      "id": "lcgwtq",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Document no.", "CALC-STR-003"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ],
+      "at": [328, 74]
+    },
+    {
+      "id": "lcnabf",
+      "kind": "text",
+      "text": "The governing design values are in [](#ref:lcrfvs): the highest combination of each set is picked automatically, and _set_ chooses between expression (6.10) and expressions (6.10a) and (6.10b) as the national annex requires. Change the actions or the factors in [](#ref:lcwhfn) and every value follows.",
+      "at": [0, 195]
+    },
+    {"id": "lcgfvh", "kind": "text", "text": "# Design basis", "at": [0, 269]},
+    {
+      "id": "lcsbjr",
+      "kind": "text",
+      "text": "Effects of one permanent and two independent variable actions on one member, all of the same sign, so the permanent action is always unfavourable. Each variable action is taken as leading in turn. National annex values are taken as the recommended values (EN 1990, Tables A1.1 and A1.2(B)).",
+      "at": [0, 317]
+    },
+    {"id": "lcxwtf", "kind": "text", "text": "# Actions", "at": [0, 391]},
+    {
+      "id": "lcwhfn",
+      "kind": "table",
+      "name": "actions",
+      "header": {"row": true, "column": true},
+      "caption": {"text": "Characteristic actions and factors", "position": "above"},
+      "columns": [{"width": 170}, {"width": 150, "align": "right"}, {"width": 150, "align": "right"}, {"width": 150, "align": "right"}],
+      "rows": [
+        ["", "G", "Q1", "Q2"],
+        ["Action", "Permanent", "Imposed, cat. B", "Snow ¹"],
+        ["Characteristic effect", "120 kN", "80 kN", "30 kN"],
+        ["γ, unfavourable", "1.35", "1.5", "1.5"],
+        ["ψ0", "", "0.7", "0.5"],
+        ["ψ1", "", "0.5", "0.2"],
+        ["ψ2", "", "0.3", "0"]
+      ],
+      "at": [0, 439]
+    },
+    {
+      "id": "lcsrmd",
+      "kind": "text",
+      "text": "¹ Snow on sites at H ≤ 1000 m a.s.l., remainder of CEN member states (EN 1990, Table A1.1).",
+      "at": [0, 643]
+    },
+    {"id": "lcavyb", "kind": "math", "expr": "ξ:=0.85", "note": "reduction factor for permanent actions in (6.10b)", "at": [0, 673]},
+    {"id": "lcihbk", "kind": "text", "text": "# Ultimate limit state", "at": [0, 710]},
+    {
+      "id": "lcdpqp",
+      "kind": "table",
+      "name": "uls",
+      "header": {"row": true},
+      "caption": {"text": "ULS combinations, persistent and transient (6.4.3.2)", "position": "above"},
+      "columns": [{"width": 130}, {"width": 80}, {"width": 70, "align": "right", "decimals": 4}, {"width": 70, "align": "right", "decimals": 4}, {"width": 70, "align": "right", "decimals": 4}, {"width": 120, "align": "right", "decimals": 1}],
+      "rows": [
+        ["Combination", "Expression", "G", "Q1", "Q2", "Design effect"],
+        ["Q1 leading", "(6.10)", "=actions!B4", "=actions!C4", "=actions!D4*actions!D5", "=SUMPRODUCT(C2:E2, actions!B3:D3)"],
+        ["Q2 leading", "(6.10)", "=actions!B4", "=actions!C4*actions!C5", "=actions!D4", "=SUMPRODUCT(C3:E3, actions!B3:D3)"],
+        ["All accompanying", "(6.10a)", "=actions!B4", "=actions!C4*actions!C5", "=actions!D4*actions!D5", "=SUMPRODUCT(C4:E4, actions!B3:D3)"],
+        ["Q1 leading", "(6.10b)", "=ξ*actions!B4", "=actions!C4", "=actions!D4*actions!D5", "=SUMPRODUCT(C5:E5, actions!B3:D3)"],
+        ["Q2 leading", "(6.10b)", "=ξ*actions!B4", "=actions!C4*actions!C5", "=actions!D4", "=SUMPRODUCT(C6:E6, actions!B3:D3)"]
+      ],
+      "at": [0, 758]
+    },
+    {"id": "lcsgms", "kind": "text", "text": "# Governing design values", "at": [0, 940]},
+    {
+      "id": "lcrfvs",
+      "kind": "table",
+      "name": "gov",
+      "header": {"row": true},
+      "caption": {"text": "Governing ULS design effect of each set", "position": "above"},
+      "columns": [{"width": 170}, {"width": 120, "align": "right", "decimals": 1}, {"width": 250}],
+      "rows": [
+        ["Set", "Design effect", "Governing combination"],
+        ["(6.10)", "=MAX(uls!F2:F3)", "=INDEX(uls!A2:A3, MATCH(B2, uls!F2:F3, 0))&\" \"&INDEX(uls!B2:B3, MATCH(B2, uls!F2:F3, 0))"],
+        ["(6.10a) and (6.10b)", "=MAX(uls!F4:F6)", "=INDEX(uls!A4:A6, MATCH(B3, uls!F4:F6, 0))&\" \"&INDEX(uls!B4:B6, MATCH(B3, uls!F4:F6, 0))"]
+      ],
+      "at": [0, 988]
+    },
+    {"id": "lchvef", "kind": "math", "expr": "E.d.610:=gov[2, 2]", "show": "value", "display": {"decimals": 1}, "at": [0, 1100]},
+    {"id": "lcnxsi", "kind": "math", "expr": "E.d.610ab:=gov[3, 2]", "show": "value", "display": {"decimals": 1}, "at": [330, 1100]},
+    {
+      "id": "lcyrew",
+      "kind": "math",
+      "expr": "E.d.610ab<=E.d.610",
+      "note": "(6.10a) and (6.10b) are never more onerous than (6.10)",
+      "at": [0, 1137]
+    },
+    {"id": "lcevqf", "kind": "math", "expr": "set:=1", "note": "1: expression (6.10); 2: expressions (6.10a) and (6.10b)", "at": [0, 1173]},
+    {
+      "id": "lczvch",
+      "kind": "math",
+      "expr": "E.d:=if(set==1, E.d.610, E.d.610ab)",
+      "show": "value",
+      "display": {"decimals": 1},
+      "note": "design effect carried forward",
+      "at": [0, 1209]
+    },
+    {"id": "lcdhyd", "kind": "text", "text": "# Serviceability limit state", "at": [0, 1246]},
+    {
+      "id": "lcbigp",
+      "kind": "table",
+      "name": "sls",
+      "header": {"row": true},
+      "caption": {"text": "SLS combinations (6.5.3)", "position": "above"},
+      "columns": [{"width": 180}, {"width": 80}, {"width": 60, "align": "right", "decimals": 2}, {"width": 60, "align": "right", "decimals": 2}, {"width": 60, "align": "right", "decimals": 2}, {"width": 110, "align": "right", "decimals": 1}],
+      "rows": [
+        ["Combination", "Expression", "G", "Q1", "Q2", "Design effect"],
+        ["Characteristic, Q1 leading", "(6.14b)", "1", "1", "=actions!D5", "=SUMPRODUCT(C2:E2, actions!B3:D3)"],
+        ["Characteristic, Q2 leading", "(6.14b)", "1", "=actions!C5", "1", "=SUMPRODUCT(C3:E3, actions!B3:D3)"],
+        ["Frequent, Q1 leading", "(6.15b)", "1", "=actions!C6", "=actions!D7", "=SUMPRODUCT(C4:E4, actions!B3:D3)"],
+        ["Frequent, Q2 leading", "(6.15b)", "1", "=actions!C7", "=actions!D6", "=SUMPRODUCT(C5:E5, actions!B3:D3)"],
+        ["Quasi-permanent", "(6.16b)", "1", "=actions!C7", "=actions!D7", "=SUMPRODUCT(C6:E6, actions!B3:D3)"]
+      ],
+      "at": [0, 1294]
+    },
+    {
+      "id": "lcufue",
+      "kind": "math",
+      "expr": "E.d.char:=max(sls[2, 6], sls[3, 6])",
+      "show": "value",
+      "display": {"decimals": 1},
+      "note": "characteristic",
+      "at": [0, 1475]
+    },
+    {
+      "id": "lckqbs",
+      "kind": "math",
+      "expr": "E.d.freq:=max(sls[4, 6], sls[5, 6])",
+      "show": "value",
+      "display": {"decimals": 1},
+      "note": "frequent",
+      "at": [0, 1511]
+    },
+    {
+      "id": "lcvwrp",
+      "kind": "math",
+      "expr": "E.d.qp:=sls[6, 6]",
+      "show": "value",
+      "display": {"decimals": 1},
+      "note": "quasi-permanent",
+      "at": [0, 1548]
+    }
+  ]
+}
+"##
+priv const JSON_RC_SECTION: str = r##"{
+  "format": "quire/1",
+  "meta": {
+    "title": "Reinforced concrete section in bending",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {"display": {"decimals": 2, "resultUnits": "working"}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "regions": [
+    {"id": "rcddtz", "kind": "text", "text": "{.title}\n# RC rectangular section in bending", "at": [0, 0]},
+    {"id": "rcqymu", "kind": "text", "text": "Singly reinforced, simplified rectangular stress block · EN 1992-1-1", "at": [0, 36]},
+    {
+      "id": "rcmqqp",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Beam B2, midspan"],
+        ["Prepared by", "A. Engineer"]
+      ],
+      "at": [0, 74]
+    },
+    {
+      "id": "rcfvan",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Document no.", "CALC-STR-004"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ],
+      "at": [328, 74]
+    },
+    {"id": "rcphkn", "kind": "toc", "of": "checks", "title": "Summary of checks", "at": [0, 195]},
+    {"id": "rckqqp", "kind": "text", "text": "# Design basis", "at": [0, 396]},
+    {
+      "id": "rcpsjb",
+      "kind": "text",
+      "text": "Rectangular section with tension reinforcement only, at the ultimate limit state. The concrete stress block is rectangular (3.1.7(3)); the steel has a horizontal top branch (3.2.7(2)b), so its stress is f~yd~ once it yields. No moment redistribution. Clauses refer to EN 1992-1-1. National annex values are taken as the recommended values.",
+      "at": [0, 444]
+    },
+    {"id": "rcnaez", "kind": "text", "text": "# Data", "at": [0, 539]},
+    {"id": "rcwjbj", "kind": "math", "expr": "b:=300 mm", "note": "width", "at": [0, 587]},
+    {"id": "rcfbxv", "kind": "math", "expr": "h:=500 mm", "note": "depth", "at": [220, 587]},
+    {"id": "rcevry", "kind": "math", "expr": "c.nom:=30 mm", "note": "cover", "at": [440, 587]},
+    {"id": "rcnire", "kind": "math", "expr": "ϕ.l:=8 mm", "note": "link", "at": [0, 624]},
+    {"id": "rcffbc", "kind": "math", "expr": "ϕ:=20 mm", "note": "bar", "at": [220, 624]},
+    {"id": "rcchbd", "kind": "math", "expr": "n.b:=4", "note": "bars, one layer", "at": [440, 624]},
+    {"id": "rceqav", "kind": "math", "expr": "f.ck:=30 MPa", "note": "C30/37", "at": [0, 664]},
+    {"id": "rcauhw", "kind": "math", "expr": "f.yk:=500 MPa", "note": "B500", "at": [220, 664]},
+    {"id": "rcngni", "kind": "math", "expr": "d.g:=20 mm", "note": "aggregate", "at": [440, 664]},
+    {"id": "rczefs", "kind": "math", "expr": "γ.C:=1.5", "at": [0, 703]},
+    {"id": "rcaads", "kind": "math", "expr": "γ.S:=1.15", "at": [220, 703]},
+    {"id": "rcqtgt", "kind": "math", "expr": "α.cc:=1.0", "note": "3.1.6(1)", "at": [440, 703]},
+    {"id": "rcahnm", "kind": "math", "expr": "M.Ed:=180 kN*m", "note": "design moment", "at": [0, 740]},
+    {"id": "rcbakm", "kind": "text", "text": "# Materials", "at": [0, 778]},
+    {"id": "rcsryu", "kind": "math", "expr": "f.cd:=α.cc*f.ck/γ.C", "show": "value", "note": "3.1.6 (3.15)", "at": [0, 826]},
+    {"id": "rcazbs", "kind": "math", "expr": "f.yd:=f.yk/γ.S", "show": "value", "note": "3.2.7(2)", "at": [330, 826]},
+    {
+      "id": "rcandk",
+      "kind": "math",
+      "expr": "f.ctm:=0.30 MPa*(f.ck/(1 MPa))^(2/3)",
+      "show": "value",
+      "note": "Table 3.1, up to C50/60",
+      "at": [0, 883]
+    },
+    {"id": "rceerb", "kind": "math", "expr": "λ:=0.8", "note": "3.1.7 (3.19)", "at": [0, 951]},
+    {"id": "rcutjy", "kind": "math", "expr": "η:=1.0", "note": "(3.21)", "at": [220, 951]},
+    {"id": "rcmcud", "kind": "math", "expr": "ε.cu3:=0.0035", "note": "Table 3.1", "at": [440, 951]},
+    {"id": "rcpzvi", "kind": "math", "expr": "ε.cu2:=0.0035", "note": "Table 3.1", "at": [0, 988]},
+    {"id": "rcphzx", "kind": "math", "expr": "E.s:=200 GPa", "note": "3.2.7(4)", "at": [220, 988]},
+    {"id": "rcanua", "kind": "math", "expr": "ε.yd:=f.yd/E.s", "show": "value", "display": {"decimals": 5}, "at": [440, 988]},
+    {"id": "rcfrtt", "kind": "text", "text": "# Required reinforcement", "at": [0, 1049]},
+    {"id": "rcvmmh", "kind": "math", "expr": "d:=h-c.nom-ϕ.l-ϕ/2", "show": "value", "note": "effective depth", "at": [0, 1097]},
+    {
+      "id": "rcaywu",
+      "kind": "math",
+      "expr": "μ:=M.Ed/(b*d^2*η*f.cd)",
+      "show": "value",
+      "display": {"decimals": 4},
+      "note": "relative moment",
+      "at": [0, 1143]
+    },
+    {
+      "id": "rcmxgr",
+      "kind": "math",
+      "expr": "x:=d*(1-sqrt(1-2*μ))/λ",
+      "show": "value",
+      "display": {"unit": "mm", "decimals": 1},
+      "note": "neutral axis, from equilibrium of the block",
+      "at": [0, 1197]
+    },
+    {
+      "id": "rcpisn",
+      "kind": "math",
+      "expr": "z:=d-λ*x/2",
+      "show": "value",
+      "display": {"unit": "mm", "decimals": 1},
+      "note": "lever arm",
+      "at": [0, 1251]
+    },
+    {
+      "id": "rcsdxn",
+      "kind": "math",
+      "expr": "A.s.req:=M.Ed/(f.yd*z)",
+      "show": "value",
+      "display": {"unit": "mm^2", "decimals": 0},
+      "at": [0, 1297]
+    },
+    {
+      "id": "rcxtph",
+      "kind": "math",
+      "expr": "A.s.prov:=n.b*π*ϕ^2/4",
+      "show": "value",
+      "display": {"unit": "mm^2", "decimals": 0},
+      "note": "provided",
+      "at": [0, 1350]
+    },
+    {"id": "rcvqaq", "kind": "math", "expr": "A.s.req<=A.s.prov", "note": "reinforcement provided", "at": [0, 1400]},
+    {"id": "rcpdnz", "kind": "text", "text": "# Reinforcement limits", "at": [0, 1437]},
+    {
+      "id": "rckxfs",
+      "kind": "math",
+      "expr": "A.s.min:=max(0.26*f.ctm/f.yk, 0.0013)*b*d",
+      "show": "value",
+      "display": {"unit": "mm^2", "decimals": 0},
+      "note": "9.2.1.1 (9.1N)",
+      "at": [0, 1485]
+    },
+    {
+      "id": "rcrbze",
+      "kind": "math",
+      "expr": "A.s.max:=0.04*b*h",
+      "show": "value",
+      "display": {"unit": "mm^2", "decimals": 0},
+      "note": "9.2.1.1(3)",
+      "at": [0, 1546]
+    },
+    {"id": "rcbxpb", "kind": "math", "expr": "A.s.min<=A.s.prov<=A.s.max", "note": "minimum and maximum reinforcement", "at": [0, 1582]},
+    {
+      "id": "rcarnv",
+      "kind": "math",
+      "expr": "s.b:=(b-2*(c.nom+ϕ.l)-n.b*ϕ)/(n.b-1)",
+      "show": "value",
+      "display": {"unit": "mm", "decimals": 0},
+      "note": "clear spacing",
+      "at": [0, 1618]
+    },
+    {"id": "rcqxpy", "kind": "math", "expr": "s.b>=max(ϕ, d.g+5 mm, 20 mm)", "note": "bar spacing, 8.2(2)", "at": [0, 1674]},
+    {"id": "rchppy", "kind": "text", "text": "# Resistance and ductility", "at": [0, 1713]},
+    {"id": "rcqfpw", "kind": "text", "text": "With the reinforcement provided, assuming that it yields:", "at": [0, 1761]},
+    {
+      "id": "rcyxch",
+      "kind": "math",
+      "expr": "x.p:=A.s.prov*f.yd/(η*f.cd*b*λ)",
+      "show": "value",
+      "display": {"unit": "mm", "decimals": 1},
+      "note": "neutral axis",
+      "at": [0, 1797]
+    },
+    {
+      "id": "rcawiy",
+      "kind": "math",
+      "expr": "M.Rd:=A.s.prov*f.yd*(d-λ*x.p/2)",
+      "show": "value",
+      "display": {"unit": "kN*m", "decimals": 1},
+      "at": [0, 1853]
+    },
+    {"id": "rcdrcx", "kind": "math", "expr": "M.Ed<=M.Rd", "note": "bending resistance", "at": [0, 1908]},
+    {
+      "id": "rcpgum",
+      "kind": "math",
+      "expr": "ε.s:=ε.cu3*(d-x.p)/x.p",
+      "show": "value",
+      "display": {"decimals": 5},
+      "note": "steel strain at failure",
+      "at": [0, 1945]
+    },
+    {"id": "rcyipy", "kind": "math", "expr": "ε.s>=ε.yd", "note": "the reinforcement yields", "at": [0, 2003]},
+    {
+      "id": "rczzub",
+      "kind": "math",
+      "expr": "ξ.lim:=(1-0.44)/(1.25*(0.6+0.0014/ε.cu2))",
+      "show": "value",
+      "display": {"decimals": 3},
+      "note": "5.5(4) with δ = 1, k1 = 0.44, k2 = 1.25(0.6 + 0.0014/ε~cu2~)",
+      "at": [0, 2040]
+    },
+    {"id": "rcsfce", "kind": "math", "expr": "x.p/d<=ξ.lim", "note": "5.5(4) limit with δ = 1, as a ductility criterion", "at": [0, 2105]}
+  ]
+}
+"##
+priv const JSON_BOLTED: str = r###"{
+  "format": "quire/1",
+  "meta": {
+    "title": "Bolted connection in shear",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {"display": {"decimals": 2, "resultUnits": "working"}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "regions": [
+    {"id": "bcdgei", "kind": "text", "text": "{.title}\n# Bolted connection in shear", "at": [0, 0]},
+    {"id": "bcqvez", "kind": "text", "text": "Lap joint, non-preloaded bolts, category A · EN 1993-1-8", "at": [0, 36]},
+    {
+      "id": "bcdhcs",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Tie splice S1"],
+        ["Prepared by", "A. Engineer"]
+      ],
+      "at": [0, 74]
+    },
+    {
+      "id": "bcuqut",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Document no.", "CALC-STR-005"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ],
+      "at": [328, 74]
+    },
+    {"id": "bchshc", "kind": "toc", "of": "checks", "title": "Summary of checks", "at": [0, 195]},
+    {
+      "id": "bcqinf",
+      "kind": "text",
+      "text": "The bolt shear check fails on purpose, to show a failing check. With the shear plane through the unthreaded shank (A = π d²/4 = 314 mm² in place of A~s~) it passes.",
+      "at": [0, 446]
+    },
+    {"id": "bccmvw", "kind": "text", "text": "# Design basis", "at": [0, 505]},
+    {
+      "id": "bcwyxs",
+      "kind": "text",
+      "text": "Two plates lapped and joined by 2 × 2 bolts in one shear plane, carrying a design tension F~Ed~ in line with the bolt group. Each bolt carries an equal share; checking each bolt against its own resistances is never less safe than the group rule of 3.7(1). Bearing and spacing to Tables 3.3 and 3.4, block tearing to 3.10.2 of EN 1993-1-8; net section to 6.2.3 of EN 1993-1-1. National annex values are taken as the recommended values.",
+      "at": [0, 553]
+    },
+    {"id": "bctuzp", "kind": "text", "text": "# Data", "at": [0, 648]},
+    {"id": "bcgyfh", "kind": "math", "expr": "F.Ed:=400 kN", "note": "design tension", "at": [0, 696]},
+    {"id": "bcfese", "kind": "math", "expr": "d:=20 mm", "note": "M20, class 8.8", "at": [0, 733]},
+    {"id": "bcgbsg", "kind": "math", "expr": "d.0:=22 mm", "note": "hole", "at": [220, 733]},
+    {"id": "bciebv", "kind": "math", "expr": "A.s:=245 mm^2", "note": "stress area", "at": [440, 733]},
+    {"id": "bchzqb", "kind": "math", "expr": "f.ub:=800 MPa", "at": [0, 770]},
+    {"id": "bcdiav", "kind": "math", "expr": "α.v:=0.6", "note": "Table 3.4", "at": [220, 770]},
+    {"id": "bcvdva", "kind": "math", "expr": "γ.M2:=1.25", "at": [440, 770]},
+    {"id": "bcwise", "kind": "math", "expr": "t.p:=12 mm", "note": "thinner plate", "at": [0, 810]},
+    {"id": "bcinxs", "kind": "math", "expr": "f.y:=355 MPa", "note": "S355", "at": [220, 810]},
+    {"id": "bcqubk", "kind": "math", "expr": "f.u:=510 MPa", "note": "Table 3.1", "at": [440, 810]},
+    {"id": "bcdszm", "kind": "math", "expr": "n.1:=2", "note": "bolts along the force", "at": [0, 849]},
+    {"id": "bckhzx", "kind": "math", "expr": "n.2:=2", "note": "across it", "at": [220, 849]},
+    {"id": "bcwwpw", "kind": "math", "expr": "n:=n.1*n.2", "show": "value", "at": [440, 849]},
+    {"id": "bcxrqk", "kind": "math", "expr": "e.1:=45 mm", "at": [0, 886]},
+    {"id": "bcqvzp", "kind": "math", "expr": "p.1:=70 mm", "at": [160, 886]},
+    {"id": "bcgtyu", "kind": "math", "expr": "e.2:=45 mm", "at": [320, 886]},
+    {"id": "bcqttu", "kind": "math", "expr": "p.2:=70 mm", "at": [480, 886]},
+    {"id": "bcrnyz", "kind": "math", "expr": "γ.M0:=1.0", "at": [0, 926]},
+    {"id": "bcbxxc", "kind": "math", "expr": "b.p:=2*e.2+(n.2-1)*p.2", "show": "value", "note": "plate width", "at": [220, 926]},
+    {"id": "bcqtpn", "kind": "text", "text": "# Edge distances and spacing", "at": [0, 964]},
+    {"id": "bcghwd", "kind": "math", "expr": "e.1>=1.2*d.0", "note": "end distance", "at": [0, 1012]},
+    {"id": "bckkqj", "kind": "math", "expr": "e.2>=1.2*d.0", "note": "edge distance", "at": [330, 1012]},
+    {"id": "bctqjj", "kind": "math", "expr": "p.1>=2.2*d.0", "note": "spacing, in line", "at": [0, 1048]},
+    {"id": "bcyswp", "kind": "math", "expr": "p.2>=2.4*d.0", "note": "spacing, across", "at": [330, 1048]},
+    {"id": "bcvkeh", "kind": "text", "text": "Minimum values of Table 3.3.", "at": [0, 1085]},
+    {"id": "bcuktp", "kind": "text", "text": "# Resistance of one bolt", "at": [0, 1122]},
+    {
+      "id": "bcrvfw",
+      "kind": "math",
+      "expr": "F.v.Ed:=F.Ed/n",
+      "show": "value",
+      "display": {"unit": "kN"},
+      "note": "force on each bolt",
+      "at": [0, 1170]
+    },
+    {"id": "bcecsr", "kind": "text", "text": "## Shear", "at": [0, 1211]},
+    {
+      "id": "bccggn",
+      "kind": "math",
+      "expr": "F.v.Rd:=α.v*f.ub*A.s/γ.M2",
+      "show": "value",
+      "display": {"unit": "kN"},
+      "note": "Table 3.4, shear plane through the thread",
+      "at": [0, 1251]
+    },
+    {"id": "bcmqgz", "kind": "math", "expr": "F.v.Ed<=F.v.Rd", "note": "bolt shear", "at": [0, 1305]},
+    {"id": "bcjzsu", "kind": "text", "text": "## Bearing", "at": [0, 1337]},
+    {
+      "id": "bctqtp",
+      "kind": "math",
+      "expr": "k.1:=min(2.8*e.2/d.0-1.7, 1.4*p.2/d.0-1.7, 2.5)",
+      "show": "value",
+      "display": {"decimals": 2},
+      "note": "edge bolts, Table 3.4",
+      "at": [0, 1377]
+    },
+    {
+      "id": "bczpcs",
+      "kind": "math",
+      "expr": "α.d.end:=e.1/(3*d.0)",
+      "show": "value",
+      "display": {"decimals": 3},
+      "note": "end bolts",
+      "at": [0, 1432]
+    },
+    {
+      "id": "bckmwa",
+      "kind": "math",
+      "expr": "α.d.in:=p.1/(3*d.0)-1/4",
+      "show": "value",
+      "display": {"decimals": 3},
+      "note": "inner bolts",
+      "at": [330, 1432]
+    },
+    {
+      "id": "bcdrwc",
+      "kind": "math",
+      "expr": "α.b.end:=min(α.d.end, f.ub/f.u, 1.0)",
+      "show": "value",
+      "display": {"decimals": 3},
+      "at": [0, 1481]
+    },
+    {
+      "id": "bctvrq",
+      "kind": "math",
+      "expr": "α.b.in:=min(α.d.in, f.ub/f.u, 1.0)",
+      "show": "value",
+      "display": {"decimals": 3},
+      "at": [330, 1481]
+    },
+    {
+      "id": "bcyaak",
+      "kind": "math",
+      "expr": "F.b.Rd.end:=k.1*α.b.end*f.u*d*t.p/γ.M2",
+      "show": "value",
+      "display": {"unit": "kN"},
+      "at": [0, 1536]
+    },
+    {
+      "id": "bctqbe",
+      "kind": "math",
+      "expr": "F.b.Rd.in:=k.1*α.b.in*f.u*d*t.p/γ.M2",
+      "show": "value",
+      "display": {"unit": "kN"},
+      "note": "edge-line k1: exact for 2 bolt lines, conservative for more",
+      "at": [0, 1595]
+    },
+    {"id": "bcmtaz", "kind": "math", "expr": "F.v.Ed<=F.b.Rd.end", "note": "bearing, end bolts", "at": [0, 1649]},
+    {"id": "bcecxv", "kind": "math", "expr": "F.v.Ed<=F.b.Rd.in", "note": "bearing, inner bolts", "at": [330, 1649]},
+    {"id": "bcrdsw", "kind": "text", "text": "# Plate", "at": [0, 1686]},
+    {
+      "id": "bcmuwn",
+      "kind": "math",
+      "expr": "A.net:=(b.p-n.2*d.0)*t.p",
+      "show": "value",
+      "display": {"unit": "mm^2", "decimals": 0},
+      "note": "net section",
+      "at": [0, 1734]
+    },
+    {
+      "id": "bcasvs",
+      "kind": "math",
+      "expr": "N.pl.Rd:=b.p*t.p*f.y/γ.M0",
+      "show": "value",
+      "display": {"unit": "kN"},
+      "note": "EN 1993-1-1 (6.6)",
+      "at": [0, 1772]
+    },
+    {
+      "id": "bccgnx",
+      "kind": "math",
+      "expr": "N.u.Rd:=0.9*A.net*f.u/γ.M2",
+      "show": "value",
+      "display": {"unit": "kN"},
+      "note": "EN 1993-1-1 (6.7)",
+      "at": [0, 1828]
+    },
+    {"id": "bcrmkt", "kind": "math", "expr": "F.Ed<=min(N.pl.Rd, N.u.Rd)", "note": "plate in tension, EN 1993-1-1 6.2.3", "at": [0, 1882]},
+    {
+      "id": "bcfrqk",
+      "kind": "text",
+      "text": "Block tearing: the block between the bolt lines tears out in tension across them and in shear along them, from the end of the plate to the last bolt.",
+      "at": [0, 1920]
+    },
+    {
+      "id": "bcedvb",
+      "kind": "math",
+      "expr": "A.nt:=(n.2-1)*(p.2-d.0)*t.p",
+      "show": "value",
+      "display": {"unit": "mm^2", "decimals": 0},
+      "note": "net area in tension",
+      "at": [0, 1974]
+    },
+    {
+      "id": "bcyanx",
+      "kind": "math",
+      "expr": "A.nv:=2*(e.1+(n.1-1)*p.1-(n.1-0.5)*d.0)*t.p",
+      "show": "value",
+      "display": {"unit": "mm^2", "decimals": 0},
+      "note": "net area in shear, two faces",
+      "at": [0, 2012]
+    },
+    {
+      "id": "bcejsu",
+      "kind": "math",
+      "expr": "V.eff.1.Rd:=f.u*A.nt/γ.M2+f.y*A.nv/(sqrt(3)*γ.M0)",
+      "show": "value",
+      "display": {"unit": "kN"},
+      "note": "3.10.2 (3.9)",
+      "at": [0, 2050]
+    },
+    {"id": "bcuazd", "kind": "math", "expr": "F.Ed<=V.eff.1.Rd", "note": "block tearing", "at": [0, 2109]}
+  ]
+}
+"###
+priv const JSON_FOOTING: str = r##"{
+  "format": "quire/1",
+  "meta": {"title": "Pad footing", "authors": ["A. Engineer"], "company": "Your Company", "lang": "en"},
+  "settings": {"display": {"decimals": 2, "resultUnits": "working"}},
+  "styles": {"typography": 2, "numbering": {"headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –"}},
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {"top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm"},
+    "header": {"left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {}},
+    "footer": {"left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {}}
+  },
+  "regions": [
+    {"id": "pfisic", "kind": "text", "text": "{.title}\n# Pad footing", "at": [0, 0]},
+    {
+      "id": "pfaymx",
+      "kind": "text",
+      "text": "Bearing pressure, sliding and overturning under service loads · allowable stress method",
+      "at": [0, 36]
+    },
+    {
+      "id": "pfsigv",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Footing F1, column C1"],
+        ["Prepared by", "A. Engineer"]
+      ],
+      "at": [0, 74]
+    },
+    {
+      "id": "pfrhwb",
+      "kind": "table",
+      "header": {"column": true},
+      "columns": [{"width": 104}, {"width": 206}],
+      "rows": [
+        ["Document no.", "CALC-GEO-006"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ],
+      "at": [328, 74]
+    },
+    {"id": "pfyivt", "kind": "toc", "of": "checks", "title": "Summary of checks", "at": [0, 195]},
+    {"id": "pfuuib", "kind": "text", "text": "# Design basis", "at": [0, 353]},
+    {
+      "id": "pfgext",
+      "kind": "text",
+      "text": "Rectangular pad footing under a column, with characteristic (service) loads applied at ground level. The base pressure is linear, with no tension. The allowable bearing pressure and the base friction angle come from the site investigation; the factors of safety are the project's values, stated in [](#ref:pfqbxw). No code is used.",
+      "at": [0, 401]
+    },
+    {"id": "pfqbxw", "kind": "text", "text": "# Data", "at": [0, 475]},
+    {"id": "pfumjm", "kind": "math", "expr": "B:=2.0 m", "note": "width", "at": [0, 523]},
+    {"id": "pfusus", "kind": "math", "expr": "L.f:=2.6 m", "note": "length, along M", "at": [220, 523]},
+    {"id": "pfjxwk", "kind": "math", "expr": "h.f:=0.5 m", "note": "thickness", "at": [440, 523]},
+    {"id": "pfabuk", "kind": "math", "expr": "D.f:=1.0 m", "note": "depth of the base", "at": [0, 560]},
+    {"id": "pfrwgu", "kind": "math", "expr": "γ.c:=25 kN/m^3", "note": "concrete", "at": [220, 560]},
+    {"id": "pfqsqp", "kind": "math", "expr": "γ.s:=18 kN/m^3", "note": "backfill", "at": [440, 560]},
+    {"id": "pfrxyt", "kind": "math", "expr": "N.k:=600 kN", "note": "vertical", "at": [0, 600]},
+    {"id": "pfwxdt", "kind": "math", "expr": "H.k:=40 kN", "note": "horizontal", "at": [220, 600]},
+    {"id": "pfyfvv", "kind": "math", "expr": "M.k:=80 kN*m", "note": "moment", "at": [440, 600]},
+    {"id": "pfhwgh", "kind": "math", "expr": "q.a:=200 kPa", "note": "gross allowable pressure", "at": [0, 637]},
+    {"id": "pffjng", "kind": "math", "expr": "δ.b:=20 deg", "note": "base friction angle", "at": [330, 637]},
+    {"id": "pfgsyx", "kind": "math", "expr": "FS.s:=1.5", "note": "sliding", "at": [0, 676]},
+    {"id": "pfkprw", "kind": "math", "expr": "FS.o:=2.0", "note": "overturning", "at": [330, 676]},
+    {"id": "pfuigp", "kind": "text", "text": "The column is at the centre of the footing; $`H.k` and $`M.k` act along $`L.f`.", "at": [0, 712]},
+    {"id": "pftkft", "kind": "text", "text": "# Loads at the base", "at": [0, 749]},
+    {
+      "id": "pfmydn",
+      "kind": "math",
+      "expr": "W.f:=γ.c*B*L.f*h.f",
+      "show": "value",
+      "display": {"unit": "kN", "decimals": 1},
+      "note": "footing",
+      "at": [0, 797]
+    },
+    {
+      "id": "pfhajs",
+      "kind": "math",
+      "expr": "W.s:=γ.s*B*L.f*(D.f-h.f)",
+      "show": "value",
+      "display": {"unit": "kN", "decimals": 1},
+      "note": "soil on the footing",
+      "at": [0, 834]
+    },
+    {"id": "pfnasd", "kind": "math", "expr": "N.b:=N.k+W.f+W.s", "show": "value", "display": {"unit": "kN", "decimals": 1}, "at": [0, 870]},
+    {
+      "id": "pfpktc",
+      "kind": "math",
+      "expr": "M.b:=M.k+H.k*D.f",
+      "show": "value",
+      "display": {"unit": "kN*m", "decimals": 1},
+      "note": "moment about the base",
+      "at": [0, 906]
+    },
+    {
+      "id": "pfdhzx",
+      "kind": "math",
+      "expr": "e.b:=M.b/N.b",
+      "show": "value",
+      "display": {"unit": "m", "decimals": 3},
+      "note": "eccentricity",
+      "at": [0, 942]
+    },
+    {"id": "pfyjyz", "kind": "text", "text": "# Bearing pressure", "at": [0, 991]},
+    {"id": "pfrdke", "kind": "math", "expr": "q.avg:=N.b/(B*L.f)", "show": "value", "display": {"unit": "kPa", "decimals": 1}, "at": [0, 1039]},
+    {"id": "pfxezh", "kind": "math", "expr": "e.b<=L.f/6", "note": "middle third: full contact", "at": [330, 1039]},
+    {
+      "id": "pfykxe",
+      "kind": "math",
+      "expr": "q.tri:=if(e.b<L.f/2, 2*N.b/(3*B*(L.f/2-e.b)), error(\"the resultant is outside the base\"))",
+      "at": [0, 1088]
+    },
+    {
+      "id": "pfekpz",
+      "kind": "math",
+      "expr": "q.max:=if(e.b<=L.f/6, q.avg*(1+6*e.b/L.f), q.tri)",
+      "show": "value",
+      "display": {"unit": "kPa", "decimals": 1},
+      "at": [0, 1164]
+    },
+    {
+      "id": "pfvpek",
+      "kind": "math",
+      "expr": "q.min:=if(e.b<=L.f/6, q.avg*(1-6*e.b/L.f), 0 kPa)",
+      "show": "value",
+      "display": {"unit": "kPa", "decimals": 1},
+      "at": [0, 1215]
+    },
+    {"id": "pfxiqf", "kind": "math", "expr": "q.max<=q.a", "note": "bearing pressure", "at": [0, 1266]},
+    {
+      "id": "pfcqai",
+      "kind": "text",
+      "text": "Outside the middle third the pressure is triangular, peaking at $`q.tri`; see [](#ref:pfyzcz) and [](#ref:pfvcma).",
+      "at": [0, 1303]
+    },
+    {
+      "id": "pfmrxe",
+      "kind": "math",
+      "expr": "q(x):=if(e.b<=L.f/6, q.avg*(1+12*e.b*x/L.f^2), max(q.max*(1-(L.f/2-x)/(3*(L.f/2-e.b))), 0 kPa))",
+      "at": [0, 1339]
+    },
+    {
+      "id": "pfyzcz",
+      "kind": "plot2d",
+      "size": [310, 180],
+      "series": [{"y": "q(x)", "x": "x", "range": "-L.f/2..L.f/2", "label": "q"}],
+      "axes": {"x": {"unit": "m", "label": "x"}, "y": {"unit": "kPa", "label": "q", "min": 0}},
+      "grid": true,
+      "extrema": true,
+      "caption": {"text": "Bearing pressure along the footing"},
+      "at": [0, 1415]
+    },
+    {
+      "id": "pfvcma",
+      "kind": "plot3d",
+      "size": [310, 250],
+      "series": [{"surface": "q(x)", "xrange": "-L.f/2..L.f/2", "yrange": "-B/2..B/2", "label": "q"}],
+      "axes": {"x": {"unit": "m"}, "y": {"unit": "m"}, "z": {"unit": "kPa", "label": "q"}},
+      "camera": {"azimuth": -55, "elevation": 25, "distance": 3.4},
+      "caption": {"text": "Bearing pressure under the base"},
+      "at": [332, 1415]
+    },
+    {"id": "pfwpwz", "kind": "text", "text": "# Sliding and overturning", "at": [0, 1708]},
+    {
+      "id": "pfkgwf",
+      "kind": "math",
+      "expr": "R.s:=N.b*tan(δ.b)",
+      "show": "value",
+      "display": {"unit": "kN", "decimals": 1},
+      "note": "base friction",
+      "at": [0, 1756]
+    },
+    {
+      "id": "pftgfv",
+      "kind": "math",
+      "expr": "M.r:=N.b*L.f/2",
+      "show": "value",
+      "display": {"unit": "kN*m", "decimals": 1},
+      "note": "about the toe",
+      "at": [330, 1756]
+    },
+    {"id": "pfvpbx", "kind": "math", "expr": "F.s:=R.s/H.k", "show": "value", "display": {"decimals": 2}, "at": [0, 1805]},
+    {"id": "pfcbqt", "kind": "math", "expr": "F.o:=M.r/M.b", "show": "value", "display": {"decimals": 2}, "at": [330, 1805]},
+    {"id": "pftsus", "kind": "math", "expr": "F.s>=FS.s", "note": "sliding", "at": [0, 1853]},
+    {"id": "pfdpbc", "kind": "math", "expr": "F.o>=FS.o", "note": "overturning", "at": [330, 1853]}
+  ]
+}
+"##
+
+/// The built-in templates, in the order the app lists them.
+pub fn templates() -> Vec<Template> {
+    let out: Vec<Template> = []
+    out.push(Template { id: "builtin:beam", name: "Simply supported beam", description: "EN 1993-1-1: bending, shear, deflection", category: "structural", featured: true, json: JSON_BEAM })
+    out.push(Template { id: "builtin:projectile", name: "Projectile motion", description: "Course note: units, constants and a trajectory plot", category: "study", featured: true, json: JSON_PROJECTILE })
+    out.push(Template { id: "builtin:calculus", name: "Calculus and symbolic maths", description: "Derivatives, roots, integrals, limits and series", category: "study", featured: true, json: JSON_CALCULUS })
+    out.push(Template { id: "builtin:report", name: "Calculation report", description: "A worked example to copy and make your own", category: "study", featured: false, json: JSON_REPORT })
+    out.push(Template { id: "builtin:lab-report", name: "Lab report: linear fit", description: "Measured data, regression with units, data and fit plot", category: "lab", featured: true, json: JSON_LAB_REPORT })
+    out.push(Template { id: "builtin:rc-filter", name: "RC filter and divider", description: "Divider, resistor power, cutoff sizing, frequency response", category: "electrical", featured: true, json: JSON_RC_FILTER })
+    out.push(Template { id: "builtin:pipe", name: "Pipe flow head loss", description: "Darcy–Weisbach, minor losses, pump duty", category: "electrical", featured: false, json: JSON_PIPE })
+    out.push(Template { id: "builtin:combinations", name: "Load combinations", description: "EN 1990 (6.10) and (6.10a, b), ULS and SLS", category: "structural", featured: false, json: JSON_COMBINATIONS })
+    out.push(Template { id: "builtin:rc-section", name: "RC section in bending", description: "EN 1992-1-1: reinforcement, limits and ductility", category: "structural", featured: false, json: JSON_RC_SECTION })
+    out.push(Template { id: "builtin:bolted", name: "Bolted connection", description: "EN 1993-1-8: bolt shear, bearing, block tearing", category: "structural", featured: false, json: JSON_BOLTED })
+    out.push(Template { id: "builtin:footing", name: "Pad footing", description: "Bearing pressure, sliding and overturning", category: "structural", featured: false, json: JSON_FOOTING })
+    out
+}

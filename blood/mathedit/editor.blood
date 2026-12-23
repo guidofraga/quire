@@ -1,0 +1,17 @@
+/// The public editor: one formula, its keys, undo and what drawing needs.
+namespace quire.mathedit
+
+pub struct Editor {
+    s: State
+    steps: Vec<State>
+    at: u64 = 0
+}
+
+/// An empty formula, the caret in it.
+pub fn Editor.new() -> Editor {
+    let s = State.new()
+    Editor { s: s.dup(), steps: [move s] }
+}
+
+/// The formula being edited, for drawing.
+pub fn Editor.tree(e: Editor) -> view Doc { e.s.d }

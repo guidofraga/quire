@@ -3,5 +3,6 @@ Package {
     deps: [
         Dep { name: "quire.ast" }
         Dep { name: "quire.doc" }
+        Dep { name: "xml" }
     ]
 }

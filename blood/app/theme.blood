@@ -1,0 +1,42 @@
+/// Colours and the few styled controls every view shares. The page is always white.
+namespace quire.app
+
+@derive(Copy) pub struct Palette { canvas: ui.Color, chrome: ui.Color, border: ui.Color, ink: ui.Color, muted: ui.Color, hover: ui.Color, field: ui.Color }
+
+pub fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+pub fn accent() -> ui.Color { rgb(0x2f6fdf) }
+pub fn error_ink() -> ui.Color { rgb(0xc62828) }
+pub fn ok_ink() -> ui.Color { rgb(0x1d7a37) }
+pub fn page_ink() -> ui.Color { rgb(0x1d1e22) }
+pub fn page_muted() -> ui.Color { rgb(0x5f6670) }
+pub fn result_ink() -> ui.Color { rgb(0x1d5fa8) }
+pub fn paper() -> ui.Color { rgb(0xffffff) }
+
+pub fn palette(dark: bool) -> Palette {
+    if dark {
+        Palette { canvas: rgb(0x1f2023), chrome: rgb(0x2a2b2f), border: rgb(0x3b3c41), ink: rgb(0xe6e7ea), muted: rgb(0x9a9ca3), hover: rgb(0x383a40), field: rgb(0x1f2023) }
+    } else {
+        Palette { canvas: rgb(0xe5e7ea), chrome: rgb(0xf3f4f6), border: rgb(0xd7d9de), ink: rgb(0x1f2328), muted: rgb(0x666b73), hover: rgb(0xe4e6ea), field: rgb(0xffffff) }
+    }
+}
+
+pub fn text_in(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: ui.Color) {
+    let style = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, face) })
+    v.text(key, text, style)
+}
+
+pub fn flat_button(mut v: ui.View<Msg>, key: str, label: str, p: Palette, move msg: Msg) {
+    let style = v.style(ui.Style {
+        color: .Some(p.ink), bg: .Some(p.chrome), hover_bg: .Some(p.hover), radius: 6.0
+        pad: ui.Insets.xy(10.0, 5.0), font: ui.Font.sized(13.0, 0)
+    })
+    v.button_styled(key, label, style, move msg)
+}
+
+pub fn field_style(mut v: ui.View<Msg>, p: Palette, size: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        color: .Some(p.ink), bg: .Some(p.field), border: .Some(accent()), border_w: 1.0, radius: 4.0
+        pad: ui.Insets.xy(6.0, 2.0), font: ui.Font.sized(size, 0), caret_ink: .Some(p.ink)
+    })
+}

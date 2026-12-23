@@ -100,6 +100,7 @@ priv fn referenced(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, r: u64,
 
 /// The rows and columns of a range that lie inside a table of `rows` × `cols`, as half-open
 /// bounds. Cells past the table are blank, so `SUM(A2:ZZZ999999)` reads only the table.
+@derive(Copy)
 priv struct Clip { r0: u64, r1: u64, c0: u64, c1: u64 }
 
 priv fn clip(r0: u64, c0: u64, r1: u64, c1: u64, rows: u64, cols: u64) -> Option<Clip> {

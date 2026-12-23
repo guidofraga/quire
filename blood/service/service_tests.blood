@@ -1,0 +1,71 @@
+namespace quire.service
+
+priv fn doc(text: str) -> quire.doc.Document {
+    try { quire.doc.Document.from_json(text)? } catch {
+        e => quire.doc.Document { json: .Null, regions: [], warnings: [e.message.clone()] },
+    }
+}
+
+priv fn view(r: Report, id: str) -> Option<str> {
+    for v in r.regions {
+        if v.outcome.id == id { return v.outcome.shown.clone() }
+    }
+    .None
+}
+
+test "inline math and result fields are lines in reading order" {
+    let d = doc(r#"{ "format": "quire/1", "regions": [
+        { "id": "aaaaaa", "kind": "text", "at": [0, 0], "text": "Span $`L := 2 'm` and area $`L^2 =`, {= L in mm}" },
+        { "id": "bbbbbb", "kind": "math", "at": [0, 40], "expr": "M := L*3", "show": "value" },
+        { "id": "cccccc", "kind": "solve", "at": [0, 80], "guesses": ["x := 1"], "given": ["x + 1 = 2"], "find": "x", "show": "value" }
+    ] }"#)
+    let lines = math_inputs(d, false)
+    assert lines.len() == 6
+    assert lines[0].id == "aaaaaa:m0" && lines[0].expr == "L := 2 'm" && !lines[0].show
+    assert lines[1].id == "aaaaaa:m1" && lines[1].expr == "L^2" && lines[1].show
+    assert lines[2].id == "bbbbbb" && lines[3].id == "cccccc:g0"
+    assert lines[4].id == "cccccc:c0" && lines[4].expr == "x + 1 == 2"
+    assert lines[5].id == "cccccc:f" && lines[5].show
+    let fields = result_fields(d)
+    assert fields.len() == 1 && fields[0].id == "aaaaaa:v0" && fields[0].name == "L" && fields[0].unit == "mm"
+}
+
+test "inline math is evaluated" {
+    let d = doc(r#"{ "format": "quire/1", "regions": [
+        { "id": "aaaaaa", "kind": "text", "at": [0, 0], "text": "Span $`L := 2 'm` and area $`L^2 =`, {= L in mm}" },
+        { "id": "bbbbbb", "kind": "math", "at": [0, 40], "expr": "L*3", "show": "value" }
+    ] }"#)
+    let r = report(d)
+    assert view(r, "aaaaaa:m1") is .Some(a) && a == "4 'm^2"
+    assert view(r, "bbbbbb") is .Some(b) && b == "6 'm"
+    assert view(r, "aaaaaa:v0") is .Some(f) && f == "2000 'mm"
+    assert r.error_count == 0
+}
+
+test "settings are read" {
+    let d = doc(r#"{ "format": "quire/1", "settings": { "display": { "decimals": 2.0, "exponentialThreshold": 900, "resultUnits": "working", "notation": "prefix", "sigFigs": 0 }, "units": { "marked": true } }, "regions": [] }"#)
+    let s = settings_of(d)
+    assert s.decimals == 2 && s.exponential_threshold == 308 && s.working_units && s.marked_units
+    assert s.notation == quire.eval.Notation.Prefix && s.sig_figs.is_none()
+}
+
+test "a new document and every template open" {
+    assert new_document().warnings.is_empty()
+    assert new_document().to_json().contains("\"typography\": 2")
+    assert templates().len() == 11
+    for t in templates() {
+        let d = doc(t.json)
+        assert d.warnings.is_empty() && !d.regions.is_empty()
+    }
+}
+
+test "a stored product with a unit name under a variable keeps its meaning" {
+    let d = doc(r#"{ "format": "quire/1", "regions": [
+        { "id": "aaaaaa", "kind": "math", "at": [0, 0], "expr": "T := 5" },
+        { "id": "bbbbbb", "kind": "math", "at": [0, 40], "expr": "B := 2T", "show": "value" },
+        { "id": "cccccc", "kind": "text", "at": [0, 80], "text": "field $`2T =` here" }
+    ] }"#)
+    upgrade_document(mut d)
+    assert d.regions[1].text("expr") is .Some(e) && e == "B := 2 'T"
+    assert d.regions[2].text("text") is .Some(t) && t == "field $`2 'T =` here"
+}
