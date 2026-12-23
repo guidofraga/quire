@@ -1,0 +1,733 @@
+/// Renaming a variable or a function everywhere it is used.
+///
+/// The document is read in the order the worksheet runs it (`≡` definitions first, then from the
+/// top, then the result fields), following which definition each use of the name belongs to.
+/// Only the uses of the one being renamed change. Nothing is evaluated, and what is written is
+/// kept as typed but for the name itself.
+namespace quire.service.rename
+
+pub struct RenameError { message: str }
+
+/// The new text of one value of a region.
+pub struct RenameEdit {
+    region_id: str
+    /// Where the value is in the region, as a JSON pointer (`/expr`, `/rows/2/1`).
+    pointer: str
+    /// What it says now: the edit is for this text only.
+    was: str
+    text: str
+}
+
+/// Why a name can't be given.
+@derive(Eq)
+pub enum Taken {
+    /// Another region defines it.
+    Defined(str)
+    /// Where the variable is used, the name already means something else.
+    Local(str)
+}
+
+pub struct Rename {
+    /// How many times it is used, its definition not counted.
+    uses: u64 = 0
+    edits: Vec<RenameEdit> = []
+    taken: Option<Taken> = .None
+}
+
+// ---------------------------------------------------------------------------
+// JSON values of regions
+// ---------------------------------------------------------------------------
+
+/// The string under `key`.
+pub fn text_key(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_str()
+}
+
+priv fn value_key(v: std.json.Value, key: str) -> std.json.Value {
+    let .Some(x) = v.get_view(key) else { return .Null }
+    x.to_owned()
+}
+
+/// The elements of an array (nothing for any other value).
+pub fn elements(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if !v.is_array() { return out }
+    for i in 0..v.len() {
+        if v.at_view(i) is .Some(x) { out.push(x.to_owned()) }
+    }
+    out
+}
+
+pub fn pointer_part(key: str) -> str { key.replace("~", "~0").replace("/", "~1") }
+
+/// `v` with the string at `parts[from..]` replaced.
+priv fn set_at(v: std.json.Value, parts: Vec<str>, from: u64, text: str) -> std.json.Value {
+    if from >= parts.len() { return quire.doc.jsonx.string(text) }
+    let part: str = parts[from].clone()
+    if v.is_array() {
+        let items = elements(v)
+        let out: Vec<std.json.Value> = []
+        for i in 0..items.len() {
+            out.push(if "$i" == part { set_at(items[i], parts, from + 1, text) } else { items[i].clone() })
+        }
+        return quire.doc.jsonx.list(move out)
+    }
+    if v.get_view(part) is .None { return v.clone() }
+    let child = value_key(v, part)
+    quire.doc.jsonx.with(v, part, set_at(child, parts, from + 1, text))
+}
+
+priv fn set_in(mut regions: Vec<quire.doc.Region>, id: str, parts: Vec<str>, text: str) -> bool {
+    for i in 0..regions.len() {
+        if regions[i].id == id {
+            let new = set_at(regions[i].json, parts, 0, text)
+            regions[i].json = move new
+            return true
+        }
+        if set_in(mut regions[i].regions, id, parts, text) { return true }
+    }
+    false
+}
+
+/// Write `text` at `pointer` of region `id`.
+pub fn set_text(mut d: quire.doc.Document, id: str, pointer: str, text: str) {
+    let parts: Vec<str> = []
+    let first = true
+    for p in pointer.split("/") {
+        if first {
+            first = false
+            continue
+        }
+        parts.push(p.replace("~1", "/").replace("~0", "~"))
+    }
+    let _ = set_in(mut d.regions, id, parts, text)
+}
+
+/// The document with the edits made.
+pub fn apply(d: quire.doc.Document, r: Rename) -> quire.doc.Document {
+    let out = d.clone()
+    for e in r.edits { set_text(mut out, e.region_id, e.pointer, e.text) }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Where things are written in text
+// ---------------------------------------------------------------------------
+
+/// A stretch of a text region: where it starts, in bytes, and what it says.
+pub struct Written { at: u64, text: str }
+
+priv fn matches_at(s: str, at: u64, w: str) -> bool {
+    if at + w.len() > s.len() { return false }
+    let a: [u8] = s
+    let b: [u8] = w
+    std.slice.eq(a[at..at + w.len()], b)
+}
+
+priv fn splice(s: str, from: u64, len: u64, new: str) -> str {
+    let out: str = ""
+    let head: view str = s[0..from]
+    let tail: view str = s[from + len..]
+    out.push(head)
+    out.push(new)
+    out.push(tail)
+    out
+}
+
+/// Where each inline math of `src` is written, in the order `inline_math` lists them; `.None`
+/// for one whose source doesn't hold it exactly as it reads. A candidate place counts when
+/// changing it changes that inline math and no other.
+pub fn inline_math_spans(src: str) -> Vec<Option<Written>> {
+    let math = quire.doc.djot.inline_math(src)
+    let out: Vec<Option<Written>> = []
+    let cursor: u64 = 0
+    for i in 0..math.len() {
+        let tex: str = math[i].clone()
+        let found: Option<Written> = .None
+        if !tex.is_empty() {
+            let at = cursor
+            while at + tex.len() <= src.len() {
+                // after a `` $` `` (or more backticks, then perhaps a space)
+                let back = at
+                if back > 0 && src.byte(back - 1) == ' ' { back -= 1 }
+                if back > 1 && src.byte(back - 1) == '`' && matches_at(src, at, tex) {
+                    let changed = quire.doc.djot.inline_math(splice(src, at, tex.len(), "qqzz"))
+                    if changed.len() == math.len() && changed[i] == "qqzz" {
+                        found = .Some(Written { at, text: tex.clone() })
+                        cursor = at + tex.len()
+                        break
+                    }
+                }
+                at += 1
+            }
+        }
+        out.push(move found)
+    }
+    out
+}
+
+/// The result fields of a Djot text that the worksheet reads: not those inside code or math.
+priv fn text_fields(src: str) -> Vec<Written> {
+    let out: Vec<Written> = []
+    let typed = quire.doc.djot.result_fields(src)
+    if typed.is_empty() { return out }
+    for span in quire.doc.djot.field_spans(src) {
+        let piece: view str = src[span.from..span.to]
+        let source: str = piece.to_owned()
+        let changed = quire.doc.djot.result_fields(splice(src, span.from, span.to - span.from, "{= qqzz}"))
+        if changed.contains("{= qqzz}") { out.push(Written { at: span.from, text: move source }) }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Sites
+// ---------------------------------------------------------------------------
+
+priv enum Kind {
+    /// An expression, with where each plain name of it starts and the names given a value
+    /// around it. `defines`: what it assigns is there for the regions below.
+    Expr { expr: quire.ast.Expr, names: Vec<u64>, bound: Vec<str>, defines: bool }
+    /// A variable's name alone.
+    Whole { name: str, defines: bool }
+    /// A formula in a table of this many rows and columns.
+    Formula { text: str, rows: u64, cols: u64 }
+    /// `{= L}`.
+    Field { name: str }
+}
+
+/// One stretch of text that can use the name, in a value of a region.
+priv struct Site {
+    of: str
+    pointer: str
+    value: str
+    start: u64
+    /// Not worked out: its uses are renamed, but what it defines counts for nothing.
+    idle: bool
+    kind: Kind
+}
+
+priv struct Sites {
+    of: str = ""
+    idle: bool = false
+    out: Vec<Site> = []
+}
+
+priv fn push_site(mut s: Sites, pointer: str, value: str, start: u64, move kind: Kind) {
+    s.out.push(Site { of: s.of.clone(), pointer: pointer.clone(), value: value.clone(), start, idle: s.idle, kind })
+}
+
+/// The expression in `value` at `start`, read as `shape` (the same length, or a head of it).
+priv fn push_expr(mut s: Sites, pointer: str, value: str, start: u64, shape: str, bound: Vec<str>, defines: bool) {
+    try {
+        let expr = quire.ast.parse(shape)?
+        if quire.ast.identifiers(shape) is .Some(found) {
+            let names: Vec<u64> = []
+            for n in found { names.push(n.from) }
+            push_site(mut s, pointer, value, start, .Expr { expr: move expr, names: move names, bound: bound.clone(), defines })
+        }
+    } catch { quire.ast.ParseError { .. } => () }
+}
+
+/// An expression that defines nothing for the regions below.
+priv fn reads(mut s: Sites, pointer: str, value: Option<str>, bound: Vec<str>) {
+    let .Some(v) = value else { return }
+    push_expr(mut s, pointer, v, 0, v, bound, false)
+}
+
+priv fn whole(mut s: Sites, pointer: str, value: Option<str>, defines: bool) {
+    let .Some(v) = value else { return }
+    let name: str = v.trim()
+    if name.is_empty() { return }
+    let start: u64 = 0
+    while start < v.len() && (v.byte(start) == ' ' || v.byte(start) == '\t' || v.byte(start) == '\n' || v.byte(start) == '\r') { start += 1 }
+    push_site(mut s, pointer, v, start, .Whole { name: move name, defines })
+}
+
+priv fn field_site(mut s: Sites, pointer: str, value: str, at: u64, source: str) {
+    let name: str = quire.doc.djot.field_parts(source).name.clone()
+    if name.is_empty() { return }
+    let is_ident = try { quire.ast.parse(name)? is .Ident(_) } catch { quire.ast.ParseError { .. } => false }
+    if !is_ident { return }
+    try {
+        let offset = source.find(name)?
+        push_site(mut s, pointer, value, at + offset, .Field { name: name.clone() })
+    } catch { NotFound => () }
+}
+
+priv fn text_sites(mut s: Sites, pointer: str, value: str) {
+    let none: Vec<str> = []
+    for span in inline_math_spans(value) {
+        if span is .Some(m) {
+            push_expr(mut s, pointer, value, m.at, quire.service.names.inline_core(m.text), none, true)
+        }
+    }
+    for f in text_fields(value) { field_site(mut s, pointer, value, f.at, f.text) }
+}
+
+priv fn table_sites(mut s: Sites, json: std.json.Value) {
+    let none: Vec<str> = []
+    let rows_value = value_key(json, "rows")
+    if !rows_value.is_array() {
+        reads(mut s, "/source", text_key(json, "source"), none)
+        return
+    }
+    let rows: Vec<Vec<std.json.Value>> = []
+    let cols: u64 = 0
+    for row in elements(rows_value) {
+        if !row.is_array() { continue }
+        let cells = elements(row)
+        if cells.len() > cols { cols = cells.len() }
+        rows.push(move cells)
+    }
+    let size = rows.len()
+    for i in 0..rows.len() {
+        for j in 0..rows[i].len() {
+            let .Some(value) = rows[i][j].as_str() else { continue }
+            let pointer = "/rows/$i/$j"
+            let start: u64 = 0
+            while start < value.len() && (value.byte(start) == ' ' || value.byte(start) == '\t') { start += 1 }
+            if start < value.len() && value.byte(start) == '=' {
+                let text: view str = value[start + 1..]
+                push_site(mut s, pointer, value, start + 1, .Formula { text: text.to_owned(), rows: size, cols })
+            } else {
+                for span in quire.doc.djot.field_spans(value) {
+                    let piece: view str = value[span.from..span.to]
+                    let source: str = piece.to_owned()
+                    field_site(mut s, pointer, value, span.from, source)
+                }
+            }
+        }
+    }
+    whole(mut s, "/name", text_key(json, "name"), true)
+}
+
+priv fn trimmed(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(t) = text_key(v, key) else { return .None }
+    let out: str = t.trim()
+    if out.is_empty() { .None } else { .Some(move out) }
+}
+
+priv fn series3(mut s: Sites, base: str, get: std.json.Value) {
+    let none: Vec<str> = []
+    for key in ["xrange", "yrange", "range", "urange", "vrange"] {
+        reads(mut s, "$base/$key", text_key(get, key), none)
+    }
+    let xy: Vec<str> = ["x", "y"]
+    for key in ["surface", "y"] { reads(mut s, "$base/$key", text_key(get, key), xy) }
+    let tuv: Vec<str> = ["t", "u", "v"]
+    let parts = elements(value_key(get, "parametric"))
+    for k in 0..parts.len() { reads(mut s, "$base/parametric/$k", parts[k].as_str(), tuv) }
+}
+
+priv fn plot_sites(mut s: Sites, json: std.json.Value, three: bool) {
+    let animate = value_key(json, "animate")
+    let frame: Vec<str> = []
+    if trimmed(animate, "var") is .Some(v) { frame.push(move v) }
+    let none: Vec<str> = []
+    reads(mut s, "/animate/over", text_key(animate, "over"), none)
+    let series = elements(value_key(json, "series"))
+    for i in 0..series.len() {
+        let base = "/series/$i"
+        if three {
+            series3(mut s, base, series[i])
+            continue
+        }
+        let bound = frame.clone()
+        reads(mut s, "$base/range", text_key(series[i], "range"), bound)
+        if trimmed(series[i], "range") is .Some(_) {
+            bound.push(trimmed(series[i], "x") ?? "x")
+        } else {
+            // without a range, `x` is not the plotted variable but the values to plot against
+            reads(mut s, "$base/x", text_key(series[i], "x"), bound)
+        }
+        reads(mut s, "$base/y", text_key(series[i], "y"), bound)
+    }
+    if three && series.is_empty() { series3(mut s, "", json) }
+}
+
+/// Everything in `d` that can use a name, in reading order.
+priv fn sites(d: quire.doc.Document) -> Vec<Site> {
+    let lang = quire.service.language(d)
+    let s = Sites {}
+    let none: Vec<str> = []
+    for p in d.flatten() {
+        let .Some(r) = d.at(p.path) else { continue }
+        if r.kind == quire.doc.lenient.UNREADABLE { continue }
+        s.of = r.id.clone()
+        let disabled = if r.json.get_view("disabled") is .Some(x) { x.as_bool() ?? false } else { false }
+        s.idle = disabled
+        let kind: str = r.kind.clone()
+        if kind == "math" {
+            if text_key(r.json, "expr") is .Some(text) { push_expr(mut s, "/expr", text, 0, text, none, true) }
+        } else if kind == "text" {
+            let text = value_key(r.json, "text")
+            match text {
+                .Str { value } => text_sites(mut s, "/text", value),
+                .Object { keys, values } => {
+                    // the key the worksheet reads: the document's language, else English, else the first
+                    let shown: u64 = 0
+                    let found = false
+                    if !lang.is_empty() {
+                        for i in 0..keys.len() {
+                            if lang.starts_with(keys.get(i)) {
+                                shown = i
+                                found = true
+                                break
+                            }
+                        }
+                    }
+                    if !found {
+                        for i in 0..keys.len() {
+                            if keys.get(i) == "en" {
+                                shown = i
+                                break
+                            }
+                        }
+                    }
+                    for i in 0..keys.len() {
+                        let .Some(value) = values.get(i).as_str() else { continue }
+                        s.idle = disabled || i != shown
+                        text_sites(mut s, "/text/${pointer_part(keys.get(i))}", value)
+                    }
+                },
+                _ => (),
+            }
+        } else if kind == "table" {
+            table_sites(mut s, r.json)
+        } else if kind == "plot2d" || kind == "plot3d" {
+            plot_sites(mut s, r.json, kind == "plot3d")
+        } else if kind == "choice" {
+            let options = elements(value_key(r.json, "options"))
+            for i in 0..options.len() { reads(mut s, "/options/$i", options[i].as_str(), none) }
+            whole(mut s, "/source", text_key(r.json, "source"), false)
+            whole(mut s, "/name", text_key(r.json, "name"), true)
+            whole(mut s, "/index", text_key(r.json, "index"), true)
+        } else if kind == "solve" {
+            for key in ["guesses", "given"] {
+                let lines = elements(value_key(r.json, key))
+                for i in 0..lines.len() {
+                    let .Some(text) = lines[i].as_str() else { continue }
+                    let shape = if key == "given" { quire.eval.uses.constraint_shape(text) } else { text.clone() }
+                    push_expr(mut s, "/$key/$i", text, 0, shape, none, true)
+                }
+            }
+            if text_key(r.json, "find") is .Some(text) { push_expr(mut s, "/find", text, 0, text, none, true) }
+        }
+    }
+    std.mem.replace(mut s.out, [])
+}
+
+priv fn is_global(s: Site) -> bool {
+    if s.idle { return false }
+    match s.kind {
+        .Expr { expr, defines, .. } => defines && (expr is .Define { global, .. } && global),
+        _ => false,
+    }
+}
+
+/// What it defines whole.
+priv fn definition_of(s: Site) -> Option<quire.eval.uses.Name> {
+    match s.kind {
+        .Expr { expr, defines, .. } => if defines { quire.eval.uses.definition(expr) } else { .None },
+        .Whole { name, defines } => if defines { .Some(quire.eval.uses.Name.Variable(name.clone())) } else { .None },
+        _ => .None,
+    }
+}
+
+/// Whether it gives `name` a value for the regions below, whole or in part.
+priv fn gives(s: Site, name: quire.eval.uses.Name) -> bool {
+    if definition_of(s) is .Some(d) && d == name { return true }
+    match s.kind {
+        .Expr { expr, defines, .. } => {
+            if !defines { return false }
+            match name {
+                .Variable(n) => quire.eval.names.defined_names(expr).contains(n),
+                _ => false,
+            }
+        },
+        _ => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Following the name
+// ---------------------------------------------------------------------------
+
+/// A place the name is written, and the definition it belongs to (an index into the sites).
+priv struct Place {
+    site: u64
+    /// In bytes of the site's value.
+    at: u64
+    owner: u64
+    /// It is the name of the definition itself.
+    definition: bool
+    /// Names bound around it, which it can't be renamed to.
+    own: Vec<str>
+}
+
+priv struct Follow {
+    name: quire.eval.uses.Name
+    target: u64
+    /// Its line already says the new name.
+    already: bool
+    /// No other definition gives the name a value.
+    only: bool
+    /// Functions read the document as it is when they are called (SMath's rule).
+    late: bool
+    /// The definition the name belongs to, down to here.
+    owner: Option<u64> = .None
+    /// The definition the target belongs to.
+    root: Option<u64> = .None
+    places: Vec<Place> = []
+}
+
+priv fn add_place(mut f: Follow, site: u64, at: u64, owner: Option<u64>, own: Vec<str>) {
+    if owner is .Some(o) { f.places.push(Place { site, at, owner: o, definition: false, own: own.clone() }) }
+}
+
+priv fn define_here(mut f: Follow, site: u64, at: u64, written: bool) {
+    f.owner = .Some(site)
+    if written {
+        let own: Vec<str> = []
+        f.places.push(Place { site, at, owner: site, definition: true, own })
+    }
+}
+
+priv fn visit(mut f: Follow, sites: Vec<Site>, i: u64, units: quire.units.Registry) {
+    let before = f.owner
+    let renamed = i == f.target && f.already
+    let start = sites[i].start
+    let no_own: Vec<str> = []
+    match sites[i].kind {
+        .Expr { expr, names, bound, defines } => {
+            let line = quire.eval.uses.line(expr, f.name, bound)
+            let defined = renamed || (line.defines is .Some(d) && d == f.name)
+            let function = f.name is .Function { .. }
+            if defined && function { define_here(mut f, i, if names.is_empty() { 0 } else { start + names[0] }, !renamed) }
+            let owner = f.owner
+            if line.function {
+                if f.late && owner is .None && f.only { owner = .Some(f.target) }
+                if !line.body.outside { owner = .None } // a variable of the function's own
+            } else if line.body.written && ((line.body.replaced && !line.body.outside) || owner is .None) {
+                owner = .Some(i)
+            }
+            let own: Vec<str> = []
+            for n in line.body.own.items_view() { own.push(n.clone()) }
+            for p in line.body.places {
+                if p < names.len() { add_place(mut f, i, start + names[p], owner, own) }
+            }
+            if !line.function && line.body.written { f.owner = owner }
+            if defined && !function { define_here(mut f, i, if names.is_empty() { 0 } else { start + names[0] }, !renamed) }
+            if !defines { f.owner = before }
+        },
+        .Whole { name, defines } => {
+            let same = match f.name { .Variable(n) => n == name, _ => false }
+            if defines && (same || renamed) {
+                define_here(mut f, i, start, !renamed)
+            } else if same {
+                add_place(mut f, i, start, f.owner, no_own)
+            }
+        },
+        .Formula { text, rows, cols } => {
+            if quire.eval.sheet.formula_names(text, rows, cols, units) is .Some(found) {
+                for n in found {
+                    let hit = match f.name {
+                        .Variable(v) => n.arity is .None && n.name == v,
+                        .Function { name, arity } => (n.arity is .Some(a) && a == arity) && n.name == name,
+                    }
+                    if hit { add_place(mut f, i, start + n.start, f.owner, no_own) }
+                }
+            }
+        },
+        .Field { .. } => (),
+    }
+    if sites[i].idle && i != f.target { f.owner = before }
+    if i == f.target { f.root = f.owner }
+}
+
+/// `{= M}` shows the last value of `M`; `{= M_Ed}` that of `M.Ed`, unless there is an `M_Ed`.
+priv fn fields(mut f: Follow, sites: Vec<Site>) {
+    let n: str = match f.name { .Variable(v) => v.clone(), .Function { .. } => return }
+    let no_own: Vec<str> = []
+    for i in 0..sites.len() {
+        match sites[i].kind {
+            .Field { name } => {
+                let hit = name == n
+                if !hit && name.contains("_") && name.replace("_", ".") == n {
+                    let real = quire.eval.uses.Name.Variable(name.clone())
+                    let taken = false
+                    for s in sites { if !s.idle && gives(s, real) { taken = true } }
+                    hit = !taken
+                }
+                if hit { add_place(mut f, i, sites[i].start, f.owner, no_own) }
+            },
+            _ => (),
+        }
+    }
+}
+
+/// Whether `name` can be typed as a name.
+priv fn is_name(name: str) -> bool {
+    try {
+        match quire.ast.parse(name)? {
+            .Ident(n) => n == name,
+            _ => false,
+        }
+    } catch { quire.ast.ParseError { .. } => false }
+}
+
+priv struct Target { site: u64, name: quire.eval.uses.Name }
+
+priv fn defined_in(sites: Vec<Site>, id: str, name: str) -> Option<Target> {
+    for i in 0..sites.len() {
+        if sites[i].of != id { continue }
+        if definition_of(sites[i]) is .Some(d) {
+            if d.text() == name { return .Some(Target { site: i, name: move d }) }
+        }
+        let element = quire.eval.uses.Name.Variable(name.clone())
+        if gives(sites[i], element) { return .Some(Target { site: i, name: move element }) }
+    }
+    .None
+}
+
+/// `value` with `to` in each of `spans` (start and length).
+priv fn replaced(value: str, move spans: Vec<(u64, u64)>, to: str) -> str {
+    spans.sort_by { a, b => a.0.cmp(b.0) }
+    let out: str = ""
+    let at: u64 = 0
+    let last: u64 = std.u64.MAX
+    for span in spans {
+        if span.0 == last || span.0 < at { continue }
+        last = span.0
+        let head: view str = value[at..span.0]
+        out.push(head)
+        // `2L` as `2 e2`: together they would be the number 200
+        if !out.is_empty() && (to.starts_with("e") || to.starts_with("E")) {
+            let c = out.byte(out.len() - 1)
+            if (c >= '0' && c <= '9') || c == '.' { out.push(" ") }
+        }
+        out.push(to)
+        at = span.0 + span.1
+    }
+    let tail: view str = value[at..]
+    out.push(tail)
+    out
+}
+
+/// One value to write in.
+priv struct Group { first: u64, pointer: str, site: u64, spans: Vec<(u64, u64)> }
+
+/// What renaming `from`, defined by region `region_id`, to `to` changes. The region may already
+/// say `to` (its line was just edited): then only the uses are left to change.
+pub fn rename(d: quire.doc.Document, region_id: str, from: str, to: str) -> Rename fails { RenameError } {
+    let old: str = from.trim()
+    let new: str = to.trim()
+    if !is_name(new) { fail RenameError { message: "$new is not a name a variable can have" } }
+    let all = sites(d)
+    let target: u64 = 0
+    let name = quire.eval.uses.Name.Variable(old.clone())
+    let already = false
+    if defined_in(all, region_id, old) is .Some(t) {
+        target = t.site
+        name = t.name.clone()
+    } else {
+        // its line was edited: only a whole definition can have had another name
+        let edited = false
+        if defined_in(all, region_id, new) is .Some(t) {
+            if definition_of(all[t.site]) is .Some(found) && found == t.name {
+                target = t.site
+                name = t.name.renamed(old)
+                already = true
+                edited = true
+            }
+        }
+        if !edited { fail RenameError { message: "$old is not defined there" } }
+    }
+    if old == new { return Rename {} }
+    let only = true
+    for i in 0..all.len() { if i != target && !all[i].idle && gives(all[i], name) { only = false } }
+
+    let sheet = quire.eval.Worksheet.new(quire.service.settings_of(d))
+    for u in quire.service.names.custom_units(d) {
+        try { sheet.define_unit(u.0, u.1)? } catch { quire.eval.EvalError { .. } => () }
+    }
+    let units = sheet.env.units.clone()
+
+    let f = Follow { name: name.clone(), target, already, only, late: quire.service.settings_of(d).marked_units }
+    for i in 0..all.len() { if is_global(all[i]) { visit(mut f, all, i, units) } }
+    for i in 0..all.len() { if !is_global(all[i]) { visit(mut f, all, i, units) } }
+    fields(mut f, all)
+    let .Some(root) = f.root else { return Rename {} }
+    let places: Vec<Place> = []
+    for p in f.places {
+        if p.owner == root { places.push(Place { site: p.site, at: p.at, owner: p.owner, definition: p.definition, own: p.own.clone() }) }
+    }
+
+    let renamed = name.renamed(new)
+    let taken: Option<Taken> = .None
+    for i in 0..all.len() {
+        if all[i].idle || (already && i == target) { continue }
+        if gives(all[i], renamed) {
+            taken = .Some(.Defined(all[i].of.clone()))
+            break
+        }
+    }
+    if taken is .None && name is .Variable(_) {
+        for p in places {
+            let cell = match all[p.site].kind {
+                .Formula { rows, cols, .. } => if quire.eval.sheet.parse_ref(new) is .Some(c) { c.0 < rows && c.1 < cols } else { false },
+                _ => false,
+            }
+            if cell || p.own.contains(new) {
+                taken = .Some(.Local(all[p.site].of.clone()))
+                break
+            }
+        }
+    }
+
+    // where to write in each value: the start and length of the old name
+    let groups: Vec<Group> = []
+    for p in places {
+        // the sites of one value are listed together, in the order of the document
+        let first: u64 = 0
+        for i in 0..all.len() {
+            if all[i].of == all[p.site].of {
+                first = i
+                break
+            }
+        }
+        let written = match all[p.site].kind {
+            .Field { name } => name.len(),
+            _ => old.len(),
+        }
+        let found = false
+        for g in mut groups {
+            if g.first == first && g.pointer == all[p.site].pointer {
+                g.spans.push((p.at, written))
+                found = true
+                break
+            }
+        }
+        if !found {
+            let spans: Vec<(u64, u64)> = [(p.at, written)]
+            groups.push(Group { first, pointer: all[p.site].pointer.clone(), site: p.site, spans: move spans })
+        }
+    }
+    groups.sort_by { a, b => if a.first != b.first { a.first.cmp(b.first) } else { a.pointer.cmp(b.pointer) } }
+    let edits: Vec<RenameEdit> = []
+    for g in groups {
+        let s = g.site
+        let spans: Vec<(u64, u64)> = g.spans.clone()
+        edits.push(RenameEdit {
+            region_id: all[s].of.clone(),
+            pointer: all[s].pointer.clone(),
+            was: all[s].value.clone(),
+            text: replaced(all[s].value, move spans, new),
+        })
+    }
+    let uses: u64 = 0
+    for p in places { if !(p.definition && p.site == target) { uses += 1 } }
+    Rename { uses, edits, taken }
+}

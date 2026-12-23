@@ -1,0 +1,94 @@
+/// Keys as the spec writes them, for the tests.
+namespace quire.mathedit
+
+priv fn named_key(name: str) -> Key {
+    if name == "←" { .Left }
+    else if name == "→" { .Right }
+    else if name == "↑" { .Up }
+    else if name == "↓" { .Down }
+    else if name == "⌫" { .Backspace }
+    else if name == "⌦" { .Delete }
+    else if name == "⌥←" { .WordLeft }
+    else if name == "⌥→" { .WordRight }
+    else if name == "Home" { .Home }
+    else if name == "End" { .End }
+    else if name == "Tab" { .Tab }
+    else if name == "Enter" { .Enter }
+    else { .Char(name.clone()) }
+}
+
+/// Characters as typed (`␣` is Space), `{←}` `{⇧→}` `{⌫}` `{Ctrl+.}`; a leading `⟦text⟧`
+/// opens a formula already written, the caret at its end.
+priv fn run_from(mut e: Editor, keys: str) {
+    let cs = chars_of(keys)
+    let k: u64 = 0
+    if cs.len() > 0 && cs[0] == "⟦" {
+        let text: str = ""
+        k = 1
+        while k < cs.len() && cs[k] != "⟧" {
+            text.push(cs[k])
+            k += 1
+        }
+        k += 1
+        e = Editor.from_text(text)
+        e.key(.End, false)
+    }
+    while k < cs.len() {
+        if cs[k] == "{" {
+            let j = k + 1
+            let name: str = ""
+            while j < cs.len() && cs[j] != "}" {
+                name.push(cs[j])
+                j += 1
+            }
+            if j < cs.len() && name.len() > 0 {
+                if name == "Ctrl+." { e.symbolic() }
+                else if name == "Ctrl+G" { e.greek() }
+                else {
+                    let parts = chars_of(name)
+                    let shift = parts[0] == "⇧"
+                    let plain: str = ""
+                    let first: u64 = if shift { 1 } else { 0 }
+                    for n in first..parts.len() { plain.push(parts[n]) }
+                    e.key(named_key(plain), shift)
+                }
+                k = j + 1
+                continue
+            }
+        }
+        e.key(.Char(if cs[k] == "␣" { " " } else { cs[k].clone() }), false)
+        k += 1
+    }
+}
+
+priv fn run(keys: str) -> Editor {
+    let e = Editor.new()
+    run_from(mut e, keys)
+    e
+}
+
+/// The state as the spec's second column shows it, with what the editor is asked to do.
+priv fn shown(e: Editor) -> str {
+    let out = e.sketch()
+    match e.effect() {
+        .Leave(d) => out.push(match d { .Left => " ⟶ leave left", .Right => " ⟶ leave right", .Up => " ⟶ leave up", .Down => " ⟶ leave down" }),
+        .Command(c) => out.push(" ⟶ \\$c"),
+        .Finish => out.push(" ⟶ finish"),
+        _ => {}
+    }
+    out
+}
+
+priv fn spec_row(mut bad: Vec<str>, keys: str, tree: str, linear: str) {
+    let e = run(keys)
+    let got = shown(e)
+    let text = e.text()
+    if got != tree || text != linear {
+        bad.push("$keys: tree $got (want $tree), text $text (want $linear)")
+    }
+}
+
+priv fn assert_none(bad: Vec<str>) {
+    for b in bad { let _ = dbg(b.clone()) }
+    assert bad.len() == 0
+}

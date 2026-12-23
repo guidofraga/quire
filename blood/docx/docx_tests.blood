@@ -1,0 +1,174 @@
+namespace quire.docx
+
+priv fn doc_of(text: str) -> quire.doc.Document {
+    let json = std.json.Value.parse(text) catch { _ => std.json.Value.Null }
+    quire.doc.Document { json: json.clone(), regions: regions_of(json) }
+}
+
+priv fn regions_of(v: std.json.Value) -> Vec<quire.doc.Region> {
+    let list = j(v, "regions")
+    let out: Vec<quire.doc.Region> = []
+    for i in 0..jlen(list) {
+        let r = jat(list, i)
+        out.push(quire.doc.Region {
+            id: jstr(r, "id"),
+            kind: jstr(r, "kind"),
+            x: jat(j(r, "at"), 0).as_f64() ?? 0.0,
+            y: jat(j(r, "at"), 1).as_f64() ?? 0.0,
+            regions: regions_of(r),
+            json: move r,
+        })
+    }
+    out
+}
+
+priv fn parsed(src: str) -> quire.ast.Expr {
+    quire.ast.parse(src) catch { quire.ast.ParseError { .. } => quire.ast.Expr.Placeholder }
+}
+
+/// A region's evaluation as the engine would report it; "" is absent.
+priv fn view(id: str, input: str, result: str, units: str) -> quire.service.RegionView {
+    let names: Vec<str> = []
+    for u in units.split(" ") {
+        if u.len() > 0 { names.push(u.clone()) }
+    }
+    quire.service.RegionView {
+        outcome: quire.eval.Outcome { id: id.clone(), units: move names },
+        input: if input == "" { Option.None } else { Option.Some(parsed(input)) },
+        result: if result == "" { Option.None } else { Option.Some(parsed(result)) },
+    }
+}
+
+/// A part of the package as text; "" when it is missing.
+priv fn part(bytes: Vec<u8>, name: str) -> str {
+    let opts = zip.Options.default()
+    let archive = zip.Archive.from_bytes_with(bytes.clone(), opts) catch { _ => return "" }
+    let data = zip.Archive.bytes(archive, name, opts) catch { _ => return "" }
+    std.text.from_utf8(data) ?? ""
+}
+
+priv fn body_of(d: quire.doc.Document, rep: quire.service.Report) -> str {
+    let bytes = export(d, rep) catch { DocxError { message } => return message.clone() }
+    part(bytes, "word/document.xml")
+}
+
+/// The words of the XML, math included.
+priv fn words(xml: str) -> str {
+    let out: str = ""
+    let pieces = xml.split("<")
+    for p in pieces {
+        if p.starts_with("w:t ") || p.starts_with("m:t ") || p.starts_with("w:t>") {
+            let at = p.find(">") catch { NotFound => continue }
+            out.push("${p[at + 1..]}")
+        }
+    }
+    out
+}
+
+priv fn omml(src: str, units: str) -> str {
+    let names: Vec<str> = []
+    for u in units.split(" ") {
+        if u.len() > 0 { names.push(u.clone()) }
+    }
+    expression(parsed(src), MathStyle { units: move names, flat_units: true })
+}
+
+test "lengths, colours, text and bookmarks as Word expects them" {
+    assert twips(96.0) == 1440 && emu(96.0) == 914400
+    assert (length_px(std.json.Value.Null, 7.0) - 7.0).abs() < 1.0e-9
+    let mm = std.json.Value.parse("\"25.4mm\"") catch { _ => std.json.Value.Null }
+    assert (length_px(mm, 0.0) - 96.0).abs() < 1.0e-9
+    assert hex_color("#c00") == "CC0000" && hex_color("#1a7f37") == "1A7F37" && hex_color("red") == ""
+    assert esc("a < b & \"c\"\u{1}") == "a &lt; b &amp; &quot;c&quot;"
+    assert bookmark(REF, "ab:c") == "Ref_ab_c"
+}
+
+test "picture sizes are read from PNG and GIF" {
+    let png: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 1, 44, 0, 0, 0, 200]
+    assert dimensions(png) is .Some(a) && a.w == 300 && a.h == 200
+    let gif: Vec<u8> = [71, 73, 70, 56, 57, 97, 16, 0, 32, 0]
+    assert dimensions(gif) is .Some(b) && b.w == 16 && b.h == 32
+}
+
+test "headings and spreadsheet values are read as the page reads them" {
+    assert heading_level("# A") == 1
+    assert heading_level("### A\n\ntext") == 3
+    assert heading_level("{.title}\n# A") == 0
+    assert heading_level("{.center}\n## A") == 2
+    assert heading_level("#hashtag") == 0
+    assert pretty_value("9.80665 'm/'s^2") == "9.80665 m/s²"
+    assert pretty_value("1.5*10^-3 'm") == "1.5·10⁻³ m"
+    assert trim_label("Figure 3 –") == "Figure 3"
+    assert word_font("Quire Text") == "Cambria" && word_font("Arial") == "Arial"
+}
+
+test "math is written as Word equations" {
+    let x = omml("M := q*L^2/8", "")
+    assert x.contains("<m:f><m:num>") && x.contains("<m:sSup><m:e>")
+    assert words(x) == "M≔q·L28"
+    assert omml("sqrt(a+b)", "").contains("<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>")
+    let sub = omml("W.pl^2", "")
+    assert sub.contains("<m:sSubSup>") && words(sub) == "Wpl2"
+    let mat = omml("[1, 2; 3, 4]", "")
+    assert mat.contains("<m:begChr m:val=\"[\"/><m:endChr m:val=\"]\"/>") && mat.contains("<m:count m:val=\"2\"/>")
+    let u = omml("45 kN*m", "kN m")
+    assert words(u) == "45\u{2009}kN·m" && u.contains("1D5FA8")
+    let v = omml("80 km/h", "km h")
+    assert !v.contains("<m:f>") && words(v) == "80\u{2009}km/h"
+    assert words(omml("9.81 'm/'s^2", "")) == "9.81\u{2009}m/s2"
+    assert omml("max(a, b)", "").contains("<m:sepChr m:val=\",\"/>")
+    assert omml("sum(i^2, i, 1, n)", "").contains("<m:chr m:val=\"∑\"/><m:limLoc m:val=\"undOvr\"/>")
+    assert words(omml("diff(x^2, x)", "")).starts_with("ddx")
+    let p = omml("f(x) := block(y := x, y^2)", "")
+    assert p.contains("<m:eqArr>") && p.contains("m:val=\"│\"")
+}
+
+test "a note goes on the side of its formula that the document says" {
+    let rep = quire.service.Report { regions: [view("m", "a := 2", "", "")] }
+    let right = body_of(doc_of("{\"regions\": [{\"id\": \"m\", \"kind\": \"math\", \"expr\": \"a := 2\", \"note\": \"Side note\"}]}"), rep)
+    assert pos(right, "<m:oMath") < pos(right, "Side note")
+    let left = body_of(doc_of("{\"regions\": [{\"id\": \"m\", \"kind\": \"math\", \"note\": \"Side note\", \"notePosition\": \"left\"}]}"), rep)
+    assert pos(left, "Side note") < pos(left, "<m:oMath")
+}
+
+test "each result display comes out as the page draws it" {
+    let n: str = "\u{2009}"
+    let words_for = "formula result name-result formula-result"
+    for mode in words_for.split(" ") {
+        let doc = doc_of("{\"regions\": [{\"id\": \"c\", \"kind\": \"math\", \"show\": \"value\", \"display\": {\"mode\": \"${mode}\"}}]}")
+        let rep = quire.service.Report { regions: [view("c", "C := A*B", "400 'mm^2", "")] }
+        let got = words(body_of(doc, rep))
+        if mode == "formula" { assert got == "C≔A·B" }
+        else if mode == "result" { assert got == "400${n}mm2" }
+        else if mode == "name-result" { assert got == "C=400${n}mm2" }
+        else { assert got == "C≔A·B=400${n}mm2" }
+    }
+}
+
+test "checks show their verdict, utilisation and summary" {
+    let doc = doc_of("{\"settings\": {\"checks\": {\"utilisation\": true}}, \"regions\": [{\"id\": \"b\", \"kind\": \"math\", \"at\": [0, 0]}, {\"id\": \"s\", \"kind\": \"toc\", \"of\": \"checks\", \"at\": [0, 90]}]}")
+    let failing = view("b", "M <= 40 kN*m", "", "kN m")
+    failing.outcome.check = Option.Some(false)
+    failing.outcome.utilisation = Option.Some(1.35)
+    let got = words(body_of(doc, quire.service.Report { regions: [failing] }))
+    assert got.contains("M≤40\u{2009}kN·m\u{2003}✗ fails\u{2002}135%")
+    assert got.contains("1 of 1 failing")
+}
+
+test "text regions keep their formatting and result fields are their values" {
+    let doc = doc_of("{\"regions\": [{\"id\": \"s\", \"kind\": \"text\", \"text\": \"# Data\\n\\nPlain *bold* {= M_Ed} [x](javascript:alert(1)) [y](https://e.com)\\n\\n- one\\n\\n1. two\"}]}")
+    let field = view("s:v0", "", "24 'kN", "")
+    let body = body_of(doc, quire.service.Report { regions: [field] })
+    assert body.contains("<w:pStyle w:val=\"Heading1\"/>") && body.contains("w:name=\"Ref_s\"")
+    assert body.contains("<w:b/><w:bCs/>") && !body.contains("{=") && !body.contains("javascript")
+    assert words(body).contains("24\u{2009}kN")
+    assert body.contains("<w:hyperlink r:id=\"rId100\"") && body.contains("<w:numId w:val=\"2\"/>") && body.contains("<w:numId w:val=\"3\"/>")
+}
+
+test "a document of another language prints its own words" {
+    let doc = doc_of("{\"meta\": {\"lang\": \"pt-BR\"}, \"regions\": [{\"id\": \"toc\", \"kind\": \"toc\", \"of\": \"headings\"}]}")
+    let body = body_of(doc, quire.service.Report {})
+    assert body.contains(">Sumário<") && body.contains("Nada para listar ainda.")
+}
+
+priv fn pos(s: str, what: str) -> u64 { s.find(what) catch { NotFound => 999999999 } }

@@ -1,0 +1,159 @@
+/// Ported from the tests of crates/quire-eval/src/solvers.rs: the shown result of each line at 6
+/// decimals, "" for a definition, the message for an error.
+namespace quire.eval.solvers
+
+priv fn run_line(mut env: quire.eval.Env, src: str) -> str {
+    try {
+        let e = quire.ast.parse(src)?
+        if e is .Define { lhs, rhs, .. } {
+            match lhs {
+                .Call { name, args } => {
+                    let params: Vec<str> = []
+                    for a in args {
+                        if a is .Ident(n) { params.push(n.clone()) }
+                    }
+                    let at = env.log.len()
+                    env.bind(quire.eval.func_key(name, params.len()), quire.eval.Binding.Func(quire.eval.Func { name: name.clone(), params, body: rhs.clone(), at }))
+                },
+                .Ident(n) => {
+                    let it = quire.eval.Interp.new(env)
+                    let v = quire.eval.eval(env, mut it, rhs)?
+                    env.bind(n, quire.eval.Binding.Val(v.clone()))
+                },
+                _ => (),
+            }
+            return ""
+        }
+        let it = quire.eval.Interp.new(env)
+        let v = quire.eval.eval(env, mut it, e)?
+        quire.eval.format_shown(v, quire.eval.DisplaySpec {}, quire.eval.DisplaySettings { decimals: 6 }, env.units)?
+    } catch {
+        quire.eval.EvalError { message } => message.clone(),
+        quire.ast.ParseError { message, .. } => "parse: $message",
+    }
+}
+
+priv fn shown(lines: Vec<str>) -> Vec<str> {
+    let env = quire.eval.Env.new()
+    let out: Vec<str> = []
+    for l in lines { out.push(run_line(mut env, l)) }
+    move out
+}
+
+test "exponential decay" {
+    let r = shown([
+        "τ := 2 's",
+        "D(t, y) := -y/τ",
+        "Y := rkfixed(10 'mm, 0, 4 's, 40, D)",
+        "[rows(Y); cols(Y)]",
+        "Y[41, 1]",
+        "Y[41, 2]/(10 'mm*exp(-2))",
+        "Z := Rkadapt(10 'mm, 0, 4 's, 4, D(t, y))",
+        "Z[5, 2]/(10 'mm*exp(-2))",
+        "Z[3, 1]",
+    ])
+    assert r[3] == "[41; 2]"
+    assert r[4] == "4 's"
+    assert r[5] == "1"
+    assert r[7] == "1"
+    assert r[8] == "2 's"
+}
+
+test "harmonic oscillator keeps its energy" {
+    // ω = sqrt(k/m) = 5 rad/s; x = 0.1 m·cos(ωt), E = k·x0²/2 = 0.25 J
+    let r = shown([
+        "m := 2 'kg",
+        "k := 50 'N/'m",
+        "D(t, y) := [y[2]; -k/m*y[1]]",
+        "Y := rkfixed([0.1 'm; 0 'm/'s], 0 's, 2 's, 400, D)",
+        "Y[401, 2]",
+        "k*Y[401, 2]^2/2 + m*Y[401, 3]^2/2",
+        "A := Rkadapt([0.1 'm; 0 'm/'s], 0, 2 's, 10, D)",
+        "A[11, 2]",
+        "A[6, 3]",
+        "k*A[11, 2]^2/2 + m*A[11, 3]^2/2",
+    ])
+    assert r[4] == "-0.083907 'm"
+    assert r[5] == "0.25 'J"
+    assert r[7] == "-0.083907 'm"
+    // v = −0.5 m/s·sin(5 rad/s · 1 s)
+    assert r[8] == "0.479462 'm/'s"
+    assert r[9] == "0.25 'J"
+}
+
+test "ode mistakes explain themselves" {
+    let r = shown([
+        "S(t, y) := y[1]",
+        "D(t, y) := y",
+        "rkfixed(1 'm, 0, 1 's, 10, D)",
+        "E(t, y) := [y[2]; 0]",
+        "rkfixed([1 'm; 0 'm/'s], 0, 1 's, 10, E)",
+        "rkfixed([1; 2], 0, 1, 10, S(t, y))",
+        "rkfixed(1, 0, 1, 10, F)",
+        "rkfixed(1, 0, 1, 0, D)",
+        "rkfixed(1, 0, 1, 10)",
+        "rkfixed(1 'm, 0 's, 1 'kg, 10, D)",
+        "G(t, y) := [y[2]; -y[1]/'s]",
+        "rkfixed([1 'm; 0 'm/'s], 0, 1 's, 10, G)",
+        "rkfixed(1, 0, 1, 10, 2)",
+    ])
+    assert r[2] == "D(t, y) must return the rate of change of y: a speed (m/s), but it is a length (m)"
+    assert r[4].starts_with("[")
+    assert r[5] == "S(t, y) returned 1 values, but y has 2: it needs one rate for each"
+    assert r[6] == "F(t, y) is not defined; rkfixed calls it with (t, y), so define F(t, y) := … above"
+    assert r[7].starts_with("rkfixed needs from 1 to ")
+    assert r[8] == "rkfixed takes 5 arguments: rkfixed(y0, t0, t1, n, D)"
+    assert r[9] == "cannot integrate between a time (s) and a mass (kg)"
+    assert r[11] == "G(t, y) must return the rate of change of y (element 2): an acceleration (m/s^2), but it is a speed (m/s)"
+    assert r[12].starts_with("rkfixed needs the name of a function of (t, y)")
+}
+
+test "linfit on basis functions" {
+    let r = shown([
+        "F(x) := [1; x; x^2]",
+        "linfit([0; 1; 2; 3; 4], [2; 5.5; 10; 15.5; 22], F)",
+        "x := [0; 1; 2; 3] 'm",
+        "c := linfit(x, [1; 3; 5; 7] 'kN, F)",
+        "c[2]",
+        "G(x) := [1; 2]",
+        "linfit([0; 1; 2], [1; 2; 3], G)",
+        "linfit([0; 1], [1; 2], F)",
+        "linfit([0; 1; 2], [1; 2; 3], H)",
+    ])
+    // y = 2 + 3x + x²/2
+    assert r[1] == "[2; 3; 0.5]"
+    assert r[4] == "2000 'N/'m"
+    assert r[6] == "linfit: the functions in G(x) are not independent at these x values"
+    assert r[7] == "linfit needs at least as many points (2) as basis functions (3)"
+    assert r[8] == "H(x) is not defined; linfit calls it with (x), so define H(x) := … above"
+}
+
+test "systems of equations" {
+    let r = shown([
+        "x := 2 'm",
+        "y := 0.5 'm",
+        "solve([x^2 + y^2 == 4 'm^2; x*y == 1 'm^2], [x; y])",
+        "solve([a^2 == 4 'm^2; a*F == 10 'kN*'m], [a; F], [1 'm; 1 'kN])",
+        "v := [1; 1]",
+        "G(v) := [v[1]^2 + v[2]^2 - 4; v[1] - v[2]]",
+        "solve(G(v), v)",
+        "solve(cos(z) == z, z, 1)",
+        "solve([x + y == 1 'm; 2*x + 2*y == 2 'm], [x; y])",
+        "solve([x + y == 1 'm], [x; y])",
+        "solve([p + q == 1; p - q == 0], [p; q])",
+        "solve([u^2 + 1 == 0; w == 1], [u; w], [1; 0])",
+        "solve([x + y == 1 'm; x - y == 1], [x; y])",
+        "solve([2*x + y == 4 'm; x - y == -1 'm], [x; x])",
+    ])
+    // (x + y)² = 6 and (x − y)² = 2
+    assert r[2] == "[1.931852 'm; 0.517638 'm]"
+    assert r[3] == "[2 'm; 5000 'N]"
+    assert r[6] == "[1.414214; 1.414214]"
+    assert r[7] == "0.739085"
+    assert r[8].starts_with("the equations don't determine the unknowns here")
+    assert r[9] == "solve needs as many equations as unknowns, not 1 equations for 2 unknowns"
+    assert r[10].starts_with("give p a starting value first")
+    assert r[11].starts_with("no solution found near the starting values")
+    assert r[12] == "cannot subtract a length (m) and a plain number"
+    assert r[13] == "x appears twice among the unknowns"
+}

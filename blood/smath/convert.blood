@@ -1,0 +1,415 @@
+/// The converter: settings, metadata, page model and the document as a whole.
+namespace quire.smath
+
+const FORMAT: str = "quire/1"
+
+/// A JSON object in insertion order.
+struct JObj { keys: Vec<str> = [], vals: Vec<std.json.Value> = [] }
+
+priv fn jset(mut o: JObj, key: str, move v: std.json.Value) {
+    for i in 0..o.keys.len() {
+        if o.keys[i] == key {
+            o.vals[i] = v
+            return
+        }
+    }
+    o.keys.push(key.clone())
+    o.vals.push(v)
+}
+
+priv fn jhas(o: JObj, key: str) -> bool {
+    for k in o.keys {
+        if k == key { return true }
+    }
+    false
+}
+
+/// The string member `key`, when it is one.
+priv fn jtext(o: JObj, key: str) -> Option<str> {
+    for i in 0..o.keys.len() {
+        if o.keys[i] == key { return o.vals[i].as_str() }
+    }
+    .None
+}
+
+priv fn jobject(o: JObj) -> std.json.Value {
+    let b = std.json.object()
+    for i in 0..o.keys.len() { b.push(o.keys[i], o.vals[i]) }
+    b.finish()
+}
+
+priv fn jstr(s: str) -> std.json.Value { .Str { value: s.clone() } }
+priv fn jbool(v: bool) -> std.json.Value { .Bool { value: v } }
+priv fn jint(v: i64) -> std.json.Value { std.json.Value.from_i64(v) }
+
+priv fn jlist(values: Vec<std.json.Value>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for v in values { items.push(v.clone()) }
+    .List { items }
+}
+
+priv fn jstrs(values: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for v in values { out.push(jstr(v)) }
+    jlist(out)
+}
+
+/// A one-member object.
+priv fn jone(key: str, move v: std.json.Value) -> std.json.Value {
+    let o = JObj {}
+    jset(mut o, key, v)
+    jobject(o)
+}
+
+/// An integral number as an integer, otherwise the float.
+priv fn jnum(f: f64) -> std.json.Value {
+    if std.f64.floor(f) == f && std.f64.abs(f) < 9.0e15 { jint(f.to_i64()) } else { std.json.Value.from_f64(f) }
+}
+
+struct Converter {
+    ids: Set<str> = Set.new()
+    seq: u64 = 0
+    assets: Vec<Asset> = []
+    asset_shas: Set<str> = Set.new()
+    results: Vec<quire.doc.Entry> = []
+    warnings: Vec<str> = []
+    /// Sorted by name.
+    stats: Vec<Stat> = []
+    math_sizes: Tally = Tally {}
+    /// Current `<region>` nesting, bounded by `MAX_REGION_DEPTH`.
+    region_depth: u64 = 0
+    /// Keys are `family`, U+0001, `size`.
+    text_fonts: Tally = Tally {}
+    /// Shared on purpose: nested text regions reset it.
+    inline: InlineMath = InlineMath {}
+}
+
+priv fn warn(mut c: Converter, message: str) { c.warnings.push(message.clone()) }
+
+priv fn count(mut c: Converter, name: str, by: u64) {
+    let at: u64 = 0
+    while at < c.stats.len() {
+        if c.stats[at].name == name {
+            c.stats[at].count += by
+            return
+        }
+        if std.text.cmp(c.stats[at].name, name) is .Greater { break }
+        at += 1
+    }
+    let _ = try c.stats.insert(at, Stat { name: name.clone(), count: by })
+}
+
+priv fn set_result(mut c: Converter, id: str, text: str) {
+    c.results.push(quire.doc.Entry { id: id.clone(), text: text.clone() })
+}
+
+/// A decimal integer, or why it isn't one.
+priv fn pint(s: str) -> i64 fails { SmathError } {
+    let q = quoted(s)
+    std.num.parse_i64(py_strip(s)) catch {
+        std.Malformed { .. } => fail SmathError { message: "invalid literal for int() with base 10: $q" },
+        std.Overflow { .. } => fail SmathError { message: "invalid literal for int() with base 10: $q" },
+    }
+}
+
+/// The integer attribute `name`, `fallback` when absent.
+priv fn int_attr(d: Dom, n: u64, name: str, fallback: i64) -> i64 fails { SmathError } {
+    let .Some(s) = xattr(d, n, name) else { return fallback }
+    pint(s)?
+}
+
+priv fn req_int(d: Dom, n: u64, name: str) -> i64 fails { SmathError } {
+    let .Some(s) = xattr(d, n, name) else {
+        let q = quoted(name)
+        fail SmathError { message: "missing attribute $q" }
+    }
+    pint(s)?
+}
+
+/// A font size as a JSON number; a value that is not a number falls back to 10.
+priv fn font_number(mut c: Converter, s: str) -> std.json.Value {
+    let parsed = parsed_size(s)
+    if parsed is .Some(f) && std.f64.is_finite(f) { return jnum(f) }
+    let q = quoted(s)
+    warn(mut c, "font size $q is not a number; using 10")
+    jint(10)
+}
+
+priv fn lang_code(lang: str) -> str {
+    if lang == "eng" { return "en" }
+    if lang == "rus" { return "ru" }
+    if lang == "por" { return "pt" }
+    if lang == "deu" { return "de" }
+    if lang == "fra" { return "fr" }
+    if lang == "spa" { return "es" }
+    if lang == "ita" { return "it" }
+    lang.clone()
+}
+
+priv fn meta(d: Dom, settings: Option<u64>, file_name: str) -> std.json.Value {
+    let out = JObj {}
+    let authors: Vec<str> = []
+    let titles = JObj {}
+    let portuguese = false
+    if settings is .Some(s) {
+        for m in xchildren(d, s, "metadata") {
+            let lang = xattr(d, m, "lang")
+            let author = xchild(d, m, "author")
+            if author is .Some(a) {
+                let name = d.nodes[a].text
+                if !name.is_empty() && !authors.contains(name) { authors.push(name.clone()) }
+            }
+            let title = xchild(d, m, "title")
+            if title is .Some(t) {
+                let value = d.nodes[t].text
+                if !value.is_empty() {
+                    let key: str = if lang is .Some(l) { lang_code(l) } else { "null" }
+                    jset(mut titles, key, jstr(value))
+                }
+            }
+            if lang is .Some(l) && l == "por" { portuguese = true }
+        }
+    }
+    if titles.keys.len() == 1 {
+        jset(mut out, "title", titles.vals[0].clone())
+    } else if !titles.keys.is_empty() {
+        jset(mut out, "title", jobject(titles))
+    }
+    if !authors.is_empty() { jset(mut out, "authors", jstrs(authors)) }
+    if settings is .Some(s) {
+        let identity = xchild(d, s, "identity")
+        if identity is .Some(i) {
+            let id = xchild(d, i, "id")
+            if id is .Some(node) {
+                let value = d.nodes[node].text
+                jset(mut out, "id", if value.is_empty() { .Null } else { jstr(value) })
+            }
+        }
+    }
+    if portuguese { jset(mut out, "lang", jstr("pt-BR")) }
+    let source = JObj {}
+    jset(mut source, "app", jstr("SMath Studio"))
+    if !file_name.is_empty() { jset(mut source, "file", jstr(file_name)) }
+    jset(mut out, "source", jobject(source))
+    jobject(out)
+}
+
+/// The text of the child `name`, "" when absent.
+priv fn child_text(d: Dom, n: u64, name: str) -> str {
+    let found = xchild(d, n, name)
+    if found is .Some(k) { return d.nodes[k].text.clone() }
+    ""
+}
+
+priv fn int_setting(mut c: Converter, mut into: JObj, d: Dom, calc: u64, name: str, key: str) {
+    let value = child_text(d, calc, name)
+    if value.is_empty() { return }
+    try {
+        let n = pint(value)?
+        jset(mut into, key, jint(n))
+    } catch {
+        SmathError { message } => warn(mut c, "settings $name: $message")
+    }
+}
+
+priv fn calc_settings(mut c: Converter, d: Dom, settings: Option<u64>) -> std.json.Value {
+    let out = JObj {}
+    // SMath writes every unit quoted ('m), so a bare name is a variable, never a unit
+    jset(mut out, "units", jone("marked", jbool(true)))
+    let .Some(s) = settings else { return jobject(out) }
+    let found = xchild(d, s, "calculation")
+    let .Some(calc) = found else { return jobject(out) }
+    let display = JObj {}
+    int_setting(mut c, mut display, d, calc, "precision", "decimals")
+    int_setting(mut c, mut display, d, calc, "exponentialThreshold", "exponentialThreshold")
+    if child_text(d, calc, "trailingZeros") == "true" { jset(mut display, "trailingZeros", jbool(true)) }
+    let fractions = child_text(d, calc, "fractions")
+    if !fractions.is_empty() && fractions != "decimal" { jset(mut display, "fractions", jstr(fractions)) }
+    int_setting(mut c, mut display, d, calc, "approximateEqualAccuracy", "approxEqualDigits")
+    jset(mut out, "display", jobject(display))
+    jobject(out)
+}
+
+priv fn paper_name(id: i64) -> str {
+    if id == 9 { return "A4" }
+    if id == 1 { return "Letter" }
+    if id == 5 { return "Legal" }
+    if id == 8 { return "A3" }
+    if id == 11 { return "A5" }
+    ""
+}
+
+/// A header or footer split into its left/center/right slots.
+priv fn header_footer(d: Dom, h: u64) -> std.json.Value {
+    let text = expand_fields(d.nodes[h].text)
+    let parts: Vec<str> = []
+    for p in split_runs(text, 3) {
+        let t = py_strip(p)
+        if !t.is_empty() { parts.push(t) }
+    }
+    let align = lower(xattr_or(d, h, "alignment", "Center"))
+    let out = JObj {}
+    let count = parts.len()
+    if count == 1 {
+        jset(mut out, align, jstr(parts[0]))
+    } else if count >= 2 {
+        jset(mut out, "left", jstr(parts[0]))
+        if count > 2 {
+            let middle: Vec<str> = []
+            for i in 1..count - 1 { middle.push(parts[i].clone()) }
+            jset(mut out, "center", jstr(std.text.join(middle, " ")))
+        }
+        jset(mut out, "right", jstr(parts[count - 1]))
+    }
+    let color = xattr_or(d, h, "color", "")
+    if !color.is_empty() { jset(mut out, "color", jstr(lower(color))) }
+    jobject(out)
+}
+
+priv fn page(mut c: Converter, d: Dom, settings: Option<u64>) -> JObj {
+    let out = JObj {}
+    let .Some(s) = settings else { return out }
+    let model = xchild(d, s, "pageModel")
+    let .Some(pm) = model else { return out }
+    let view: str = if xattr_is(d, pm, "active", "true") { "pages" } else { "canvas" }
+    jset(mut out, "view", jstr(view))
+    let paper_el = xchild(d, pm, "paper")
+    if paper_el is .Some(paper) {
+        let pid: i64 = 0
+        let raw = xattr(d, paper, "id")
+        if raw is .Some(text) {
+            try { pid = pint(text)? } catch { SmathError { message } => warn(mut c, "page paper: $message") }
+        }
+        let name = paper_name(pid)
+        if !name.is_empty() {
+            jset(mut out, "paper", jstr(name))
+        } else {
+            try {
+                let w = req_int(d, paper, "width")?
+                let h = req_int(d, paper, "height")?
+                jset(mut out, "paper", jstrs([paper_mm(w), paper_mm(h)]))
+            } catch {
+                SmathError { message } => warn(mut c, "page paper: $message")
+            }
+        }
+        if lower(xattr_or(d, paper, "orientation", "Portrait")) != "portrait" {
+            jset(mut out, "orientation", jstr("landscape"))
+        }
+    }
+    let margins_el = xchild(d, pm, "margins")
+    if margins_el is .Some(mg) {
+        let m = JObj {}
+        let sides: Vec<str> = ["top", "right", "bottom", "left"]
+        for side in sides {
+            try {
+                let v = req_int(d, mg, side)?
+                jset(mut m, side, jstr(margin_mm(v)))
+            } catch {
+                SmathError { message } => warn(mut c, "page margins: $message")
+            }
+        }
+        jset(mut out, "margins", jobject(m))
+    }
+    let slots: Vec<str> = ["header", "footer"]
+    for which in slots {
+        let found = xchild(d, pm, which)
+        if found is .Some(h) && !py_strip(d.nodes[h].text).is_empty() {
+            jset(mut out, which, header_footer(d, h))
+        }
+    }
+    let backgrounds = xchild(d, pm, "backgrounds")
+    if backgrounds is .Some(bgs) {
+        let list: Vec<std.json.Value> = []
+        for img in xchildren(d, bgs, "image") {
+            let data = decode_b64(d.nodes[img].text)
+            let ext: str = if is_png_start(data.view_of()) { "png" } else { "jpg" }
+            let src = add_asset(mut c.assets, mut c.asset_shas, move data, ext)
+            let fit: str = if xattr_is(d, img, "fullPage", "true") { "page" } else { "margins" }
+            let bg = JObj {}
+            jset(mut bg, "pages", jstr(xattr_or(d, img, "page", "all")))
+            jset(mut bg, "src", jstr(src))
+            jset(mut bg, "fit", jstr(fit))
+            list.push(jobject(bg))
+            count(mut c, "background", 1)
+        }
+        if !list.is_empty() { jset(mut out, "backgrounds", jlist(list)) }
+    }
+    out
+}
+
+priv fn known_assembly(name: str) -> bool {
+    name == "SMath Core" || name == "MathRegion" || name == "TextRegion" || name == "PictureRegion" || name == "AreaRegion"
+}
+
+priv fn dependencies(d: Dom, settings: Option<u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(s) = settings else { return out }
+    let found = xchild(d, s, "dependencies")
+    let .Some(deps) = found else { return out }
+    for a in xchildren(d, deps, "assembly") {
+        let name = xattr(d, a, "name")
+        if name is .Some(n) && known_assembly(n) { continue }
+        let shown = xattr_or(d, a, "name", "None")
+        let version = xattr_or(d, a, "version", "None")
+        out.push("smath:$shown@$version")
+    }
+    out
+}
+
+/// The most used body font and math size, plus the numbering format.
+priv fn body_font(c: Converter) -> (str, str) {
+    let top = tally_top(c.text_fonts)
+    if top is .Some(key) {
+        let at = key.find("\u{1}") catch { std.NotFound { .. } => return (key.clone(), "10") }
+        return (sub(key, 0, at), sub(key, at + 1, key.len()))
+    }
+    ("Arial", "10")
+}
+
+priv fn convert_dom(d: Dom, file_name: str) -> Imported {
+    let c = Converter {}
+    let settings = xchild(d, 0, "settings")
+    let out = JObj {}
+    jset(mut out, "format", jstr(FORMAT))
+    jset(mut out, "meta", meta(d, settings, file_name))
+    jset(mut out, "settings", calc_settings(mut c, d, settings))
+    let pages = page(mut c, d, settings)
+    if !pages.keys.is_empty() { jset(mut out, "page", jobject(pages)) }
+    let regions_el: Option<u64> = if d.nodes[0].name == "regions" { .Some(0) } else { xchild(d, 0, "regions") }
+    let regions: Vec<Reg> = []
+    if regions_el is .Some(el) { regions = region_list(mut c, d, el, 0, 0) }
+    attach_captions(mut c, mut regions)
+    let fonts = body_font(c)
+    let msize = tally_top(c.math_sizes) ?? "10"
+    let body_size = font_number(mut c, fonts.1)
+    let math_size = font_number(mut c, msize)
+    let styles = JObj {}
+    let body = JObj {}
+    jset(mut body, "font", jstr(fonts.0))
+    jset(mut body, "size", body_size.clone())
+    jset(mut styles, "body", jobject(body))
+    let math = JObj {}
+    jset(mut math, "font", jstr("STIX Two Math"))
+    jset(mut math, "size", math_size)
+    jset(mut styles, "math", jobject(math))
+    let numbering = JObj {}
+    jset(mut numbering, "headings", jstr("1.1"))
+    jset(mut numbering, "figures", jstr("Figura {n} \u{2013}"))
+    jset(mut numbering, "tables", jstr("Tabela {n} \u{2013}"))
+    jset(mut styles, "numbering", jobject(numbering))
+    jset(mut out, "styles", jobject(styles))
+    strip_default_fonts(mut c, mut regions, fonts.0, body_size)
+    let list: Vec<std.json.Value> = []
+    for r in regions { list.push(region_json(r)) }
+    jset(mut out, "regions", jlist(list))
+    let deps = dependencies(d, settings)
+    if !deps.is_empty() { jset(mut out, "requires", jstrs(deps)) }
+    let document_json = std.json.Value.encode(jobject(out))
+    Imported {
+        document_json,
+        results: std.mem.take(mut c.results),
+        warnings: std.mem.take(mut c.warnings),
+        assets: std.mem.take(mut c.assets),
+        stats: std.mem.take(mut c.stats),
+    }
+}

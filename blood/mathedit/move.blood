@@ -1,0 +1,366 @@
+/// Moving the caret: reading order, words, ↑ ↓ and Tab.
+namespace quire.mathedit
+
+@derive(Copy)
+pub struct Stop { row: u64, i: u64, skip: bool }
+
+priv fn big_order(name: str, arity: u64) -> Vec<u64> {
+    if (name == "sum" || name == "prod" || name == "product") && arity == 4 { [1, 2, 3, 0] }
+    else if name == "int" && arity == 4 { [2, 3, 0, 1] }
+    else if name == "int" && arity == 2 { [0, 1] }
+    else if name == "diff" && arity == 2 { [1, 0] }
+    else if name == "diff" && arity == 3 { [2, 1, 0] }
+    else if (name == "lim" || name == "limit") && arity == 3 { [1, 2, 0] }
+    else { [] }
+}
+
+/// The order a structure's slots are walked in by ← and →.
+pub fn Doc.order_of(d: Doc, n: u64) -> Vec<u64> {
+    if d.nodes[n].kind == .Root { return [1, 0] }
+    let len = d.nodes[n].slots.len()
+    if d.nodes[n].kind == .Big {
+        let o = big_order(d.nodes[n].name, len)
+        if o.len() > 0 { return o }
+    }
+    let out: Vec<u64> = []
+    for k in 0..len { out.push(k) }
+    out
+}
+
+/// Every caret position in reading order; `skip` marks one ← → pass over.
+pub fn State.stops(s: State) -> Vec<Stop> {
+    let out: Vec<Stop> = []
+    walk_stops(s.d, s.d.main, mut out)
+    if s.d.show != .Plain { walk_stops(s.d, s.d.unit, mut out) }
+    out
+}
+
+priv fn walk_stops(d: Doc, row: u64, mut out: Vec<Stop>) {
+    out.push(Stop { row: row, i: 0, skip: false })
+    let len = d.rows[row].atoms.len()
+    for k in 0..len {
+        if d.node_at(row, k) is .Some(n) {
+            for j in d.order_of(n) { walk_stops(d, d.nodes[n].slots[j], mut out) }
+        }
+        let skip: bool = d.kind_at(row, k) is .Some(.Sub) && d.kind_at(row, k + 1) is .Some(.Sup)
+        out.push(Stop { row: row, i: k + 1, skip: skip })
+    }
+}
+
+priv fn stop_index(list: Vec<Stop>, p: Pos) -> u64 {
+    for k in 0..list.len() {
+        if list[k].row == p.row && list[k].i == p.i { return k }
+    }
+    NONE
+}
+
+/// ← →: one position in reading order.
+pub fn State.horizontal(mut s: State, right: bool, shift: bool) {
+    s.space = false
+    if shift {
+        s.extend(right)
+        return
+    }
+    let sel = s.selection()
+    s.anchor = .None
+    s.clear_born()
+    if sel is .Some(x) {
+        s.set_pos(x.row, if right { x.to } else { x.from })
+        return
+    }
+    let list = s.stops()
+    let k = stop_index(list, s.caret)
+    let leave: Effect = .Leave(if right { .Right } else { .Left })
+    if k == NONE {
+        s.effect = leave
+        return
+    }
+    loop {
+        if (right && k + 1 >= list.len()) || (!right && k == 0) {
+            s.effect = .Leave(if right { .Right } else { .Left })
+            return
+        }
+        if right { k += 1 } else { k -= 1 }
+        if !list[k].skip { break }
+    }
+    s.set_pos(list[k].row, list[k].i)
+}
+
+/// ⇧← ⇧→: the selection grows by one thing on its row, or to the structure around it.
+priv fn State.extend(mut s: State, right: bool) {
+    if s.anchor.is_none() { s.anchor = .Some(s.caret) }
+    let sel = s.selection()
+    let row: u64 = if sel is .Some(x) { x.row } else { s.caret.row }
+    let w = s.at_row(row)
+    // where the moving end is, on the selection's row
+    let f = s.caret.i
+    if sel is .Some(x) {
+        let caret_first = s.caret_before_anchor(row)
+        f = if caret_first { x.from } else { x.to }
+        s.anchor = .Some(Pos { row: row, i: if caret_first { x.to } else { x.from } })
+    }
+    let len = s.d.rows[row].atoms.len()
+    if right && f < len {
+        s.set_pos(row, f + 1)
+        return
+    }
+    if !right && f > 0 {
+        s.set_pos(row, f - 1)
+        return
+    }
+    if w.owner == NONE || w.parent == NONE {
+        s.effect = .Leave(if right { .Right } else { .Left })
+        return
+    }
+    // the whole structure, on the row above
+    s.anchor = .Some(Pos { row: w.parent, i: if right { w.at } else { w.at + 1 } })
+    s.set_pos(w.parent, if right { w.at + 1 } else { w.at })
+}
+
+/// Twice the position of `p` on row `row`, so a structure's inside falls between its sides.
+priv fn State.project(s: State, p: Pos, row: u64) -> u64 {
+    let chain = s.ancestry(p.row)
+    for k in 1..chain.len() {
+        if chain[k].row == row { return 2 * chain[k].i + 1 }
+    }
+    2 * p.i
+}
+
+priv fn State.caret_before_anchor(s: State, row: u64) -> bool {
+    let a = s.anchor ?? s.caret
+    s.project(s.caret, row) < s.project(a, row)
+}
+
+priv fn gap_at(d: Doc, row: u64, k: u64) -> bool {
+    let g = d.glyph_at(row, k)
+    is_op_glyph(g) || g == " " || g == "!"
+}
+
+priv fn wordy_at(d: Doc, row: u64, k: u64) -> bool {
+    let g = d.glyph_at(row, k)
+    is_name_cont(g) || g == "." || g == "?" || d.kind_at_safe(row, k) is .Some(.Sub)
+}
+
+priv fn Doc.kind_at_safe(d: Doc, row: u64, k: u64) -> Option<Kind> { d.kind_at(row, k) }
+
+priv fn script_at(d: Doc, row: u64, k: u64) -> bool {
+    match d.kind_at(row, k) { .Some(x) => x == .Sup || x == .Index, .None => false }
+}
+
+/// Where a word jump from `i` lands; `i` itself at the row's edge.
+priv fn word_stop(d: Doc, row: u64, i: u64, right: bool) -> u64 {
+    let n = d.rows[row].atoms.len()
+    let k = i
+    if right {
+        while k < n && gap_at(d, row, k) { k += 1 }
+        if k >= n { return k }
+        if wordy_at(d, row, k) {
+            while k < n && wordy_at(d, row, k) { k += 1 }
+            if d.kind_at(row, k) is .Some(.Paren) { k += 1 }
+        } else {
+            k += 1
+        }
+        while k < n && script_at(d, row, k) { k += 1 }
+        return k
+    }
+    while k > 0 && gap_at(d, row, k - 1) { k -= 1 }
+    if k == 0 { return k }
+    while k > 0 && script_at(d, row, k - 1) { k -= 1 }
+    if k > 0 && !wordy_at(d, row, k - 1) {
+        k -= 1
+        let paren: bool = d.kind_at(row, k) is .Some(.Paren)
+        if !paren || k == 0 || !wordy_at(d, row, k - 1) { return k }
+    }
+    while k > 0 && wordy_at(d, row, k - 1) { k -= 1 }
+    k
+}
+
+/// ⌥← ⌥→: by whole names, numbers and structures.
+pub fn State.word(mut s: State, right: bool, shift: bool) {
+    s.space = false
+    if shift {
+        if s.anchor.is_none() { s.anchor = .Some(s.caret) }
+        let sel = s.selection()
+        let row: u64 = if sel is .Some(x) { x.row } else { s.caret.row }
+        let before = s.caret_before_anchor(row)
+        let f = if sel is .Some(x) { if before { x.from } else { x.to } } else { s.caret.i }
+        let to = word_stop(s.d, row, f, right)
+        if to == f {
+            s.extend(right)
+            return
+        }
+        if sel is .Some(x) { s.anchor = .Some(Pos { row: row, i: if before { x.to } else { x.from } }) }
+        s.set_pos(row, to)
+        return
+    }
+    let sel = s.selection()
+    s.anchor = .None
+    s.clear_born()
+    if sel is .Some(x) {
+        s.set_pos(x.row, if right { x.to } else { x.from })
+        return
+    }
+    let to = word_stop(s.d, s.caret.row, s.caret.i, right)
+    if to == s.caret.i {
+        s.horizontal(right, false)
+        return
+    }
+    s.set_pos(s.caret.row, to)
+}
+
+// ---------------------------------------------------------------------------
+// ↑ ↓
+// ---------------------------------------------------------------------------
+
+/// An `if` drawn as rows rather than on one line as `if(c, a, b)`.
+priv fn if_in_rows(args: Vec<quire.ast.Expr>) -> bool {
+    if args.len() != 2 && args.len() != 3 { return false }
+    if args.len() == 3 && args[2] is .Call { name, args: inner } && name == "if" && (inner.len() == 2 || inner.len() == 3) {
+        return true
+    }
+    for k in 1..args.len() {
+        if is_program_value(args[k]) { return true }
+    }
+    false
+}
+
+priv fn is_program_value(e: quire.ast.Expr) -> bool {
+    match e {
+        .Define { .. } => true,
+        .Call { name, args } => if name == "if" { if_in_rows(args) } else { name == "block" || name == "for" || name == "while" },
+        _ => false,
+    }
+}
+
+/// Whether program `n` is drawn as rows.
+pub fn State.in_rows(mut s: State, n: u64) -> bool {
+    let k = s.d.nodes[n].kind
+    if k != .If { return is_program(k) }
+    let tmp = s.d.row_of([.N(n)])
+    if s.d.row_expr(tmp) is .Some(e) && e is .Call { args, .. } && if_in_rows(args) { return true }
+    let .Some(place) = s.place_of(n) else { return false }
+    if s.d.rows[place.row].atoms.len() != 1 { return false }
+    let w = s.at_row(place.row)
+    let o = w.owner
+    if o == NONE || !is_program(s.d.nodes[o].kind) { return false }
+    s.d.nodes[o].kind == .Block || (s.d.role(o, w.slot) == 1 && s.in_rows(o))
+}
+
+/// The slots reached from `slot` going up or down (more than one: a loop's header).
+priv fn vertical_slots(d: Doc, n: u64, slot: u64, down: bool, rows: bool) -> Vec<u64> {
+    let k = d.nodes[n].kind
+    let len = d.nodes[n].slots.len()
+    let last = len - 1
+    if is_program(k) {
+        if !rows { return [] }
+        if k == .For || k == .While {
+            if down { return if slot < last { [last] } else { [] } }
+            let out: Vec<u64> = []
+            if slot == last {
+                for j in 0..last { out.push(j) }
+            }
+            return out
+        }
+        if down { return if slot < last { [slot + 1] } else { [] } }
+        return if slot > 0 { [slot - 1] } else { [] }
+    }
+    if k == .Frac { return if down && slot == 0 { [1] } else if !down && slot == 1 { [0] } else { [] } }
+    if k == .Root { return if !down && slot == 0 { [1] } else if down && slot == 1 { [0] } else { [] } }
+    if k == .Matrix {
+        let cols = d.nodes[n].cols
+        if down { return if slot + cols < len { [slot + cols] } else { [] } }
+        return if slot >= cols { [slot - cols] } else { [] }
+    }
+    if k == .Big {
+        let name = d.nodes[n].name.clone()
+        let sum = (name == "sum" || name == "prod" || name == "product") && len == 4
+        if sum { return if !down && (slot == 1 || slot == 2) { [3] } else if down && slot == 3 { [2] } else { [] } }
+        if name == "int" && len == 4 { return if !down && slot == 2 { [3] } else if down && slot == 3 { [2] } else { [] } }
+        if name == "diff" && len == 3 { return if !down && slot == 1 { [2] } else if down && slot == 2 { [1] } else { [] } }
+    }
+    []
+}
+
+/// ↑ ↓: between a fraction's parts, a script and its base, limits, matrix rows.
+pub fn State.vertical(mut s: State, down: bool) {
+    s.space = false
+    s.anchor = .None
+    s.clear_born()
+    // a script next to the caret
+    let row = s.caret.row
+    for near in 0u64..2 {
+        if near == 1 && s.caret.i == 0 { break }
+        let at = if near == 0 { s.caret.i } else { s.caret.i - 1 }
+        let .Some(n) = s.d.node_at(row, at) else { continue }
+        let k = s.d.nodes[n].kind
+        if (!down && k == .Sup) || (down && (k == .Sub || k == .Index)) {
+            let inner = s.d.nodes[n].slots[0]
+            s.set_pos(inner, if near == 0 { 0 } else { s.d.rows[inner].atoms.len() })
+            return
+        }
+    }
+    let id = row
+    let len = std.num.max(1, s.len_here())
+    let num = s.caret.i
+    loop {
+        let w = s.at_row(id)
+        let n = w.owner
+        if n == NONE || w.parent == NONE {
+            s.effect = .Leave(if down { .Down } else { .Up })
+            return
+        }
+        let k = s.d.nodes[n].kind
+        let rows: bool = is_program(k) && s.in_rows(n)
+        let target = vertical_slots(s.d, n, w.slot, down, rows)
+        if target.len() > 0 {
+            let t = s.d.nodes[n].slots[target[0]]
+            // into a program drawn on the line reached: its first line going down, its last up
+            loop {
+                if s.d.rows[t].atoms.len() != 1 { break }
+                let .Some(m) = s.d.node_at(t, 0) else { break }
+                if !is_program(s.d.nodes[m].kind) || !s.in_rows(m) { break }
+                t = s.d.nodes[m].slots[if down { 0 } else { s.d.nodes[m].slots.len() - 1 }]
+            }
+            let m = s.d.rows[t].atoms.len()
+            let i = (2 * num * m + len) / (2 * len)
+            s.set_pos(t, std.num.min(m, i))
+            return
+        }
+        // out of a script, back to its base
+        let script = k == .Sub || k == .Index
+        if (k == .Sup && down) || (script && !down) {
+            if k == .Sup && w.at > 0 && s.d.node_at(w.parent, w.at - 1) is .Some(p) && s.d.nodes[p].kind == .Sub {
+                s.to_end(s.d.nodes[p].slots[0])
+                return
+            }
+            if k == .Sub && s.d.node_at(w.parent, w.at + 1) is .Some(p) && s.d.nodes[p].kind == .Sup {
+                s.set_pos(s.d.nodes[p].slots[0], 0)
+                return
+            }
+            s.set_pos(w.parent, if k == .Sup { w.at } else { w.at + 1 })
+            return
+        }
+        id = w.parent
+    }
+}
+
+/// The next empty slot after the caret (or before, going back), wrapping round.
+pub fn State.next_hole(s: State, forward: bool) -> Option<Pos> {
+    let list = s.stops()
+    let at = stop_index(list, s.caret)
+    let hs = s.holes()
+    if hs.len() == 0 { return .None }
+    if forward {
+        for h in hs {
+            if at == NONE || stop_index(list, h) > at { return .Some(h) }
+        }
+    } else {
+        let k = hs.len()
+        while k > 0 {
+            k -= 1
+            if stop_index(list, hs[k]) < at { return .Some(hs[k]) }
+        }
+    }
+    let wrap = hs[if forward { 0 } else { hs.len() - 1 }]
+    if stop_index(list, wrap) != at { .Some(wrap) } else { .None }
+}

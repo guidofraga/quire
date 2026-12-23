@@ -1,0 +1,805 @@
+/// Solve blocks (docs/02-file-format.md §4.10), Mathcad's "Given … Find": constraints on some
+/// unknowns and a closing `find(x, y)` or `minerr(x, y)` that looks for values meeting them,
+/// starting from the unknowns' guess values.
+///
+/// Every constraint becomes residuals: `a == b` is `a − b`, `a ≤ b` is `max(0, a − b)`. They are
+/// driven to zero by Levenberg–Marquardt with a numerical Jacobian. An inequality is a penalty,
+/// made heavier until it is met; one still unmet then becomes an equation (its bound), so a result
+/// that lies on a bound lies exactly on it.
+///
+/// For the worksheet: `find_line` takes apart the last line, `relations` each constraint (parsed
+/// from `constraint_text(line)`), then `solve` does the rest.
+namespace quire.eval.solveblock
+
+/// How close a constraint must come to count as met: its two sides' difference against the size
+/// of its terms at the guess values.
+const TOL: f64 = 1e-7
+const MAX_ITERATIONS: u64 = 500
+/// Roots of the equations tried for one that meets the inequalities too.
+const MAX_ROOTS: u64 = 6
+/// The weight of an inequality held to its bound, against an equation's 1.
+const BOUND: f64 = 1e7
+
+const FIND_FORM: str = "a solve block ends with find(x, y) or minerr(x, y), the unknowns as names: [x; y] := find(x, y)"
+
+/// `Find`: values at which every constraint holds, or an error. `Minerr`: the values that come
+/// closest.
+@derive(Copy, Eq)
+pub enum Mode { Find, Minerr }
+
+/// What the block's last line assigns.
+@derive(Eq)
+pub enum Target {
+    /// `find(x, y)`: the result is only shown.
+    Nothing
+    /// `s := find(x, y)`: a vector (a number for one unknown).
+    Name(str)
+    /// `[a; b] := find(x, y)`: one name per unknown.
+    Each(Vec<str>)
+}
+
+pub struct FindLine { mode: Mode, unknowns: Vec<str>, target: Target }
+
+/// One relation of a constraint: `lo == hi`, or `lo ≤ hi`. `line` is the constraint (0-based) it
+/// comes from: a chain gives several relations.
+pub struct Relation { line: u64, equal: bool, lo: quire.ast.Expr, hi: quire.ast.Expr }
+
+/// Why a block found nothing, and which constraint (0-based) the message is about.
+pub struct Failure { line: Option<u64>, message: str }
+
+/// What a block found.
+pub struct Solution {
+    /// The unknowns' values (SI), in the order given to find.
+    x: Vec<f64>
+    dims: Vec<quire.units.Dim>
+    /// Per constraint line: whether it holds at `x`.
+    holds: Vec<bool>
+    /// For find: why `x` is not a solution (it is then the closest point reached).
+    error: Option<str>
+}
+
+/// The block's result: a number for one unknown, else a column vector.
+pub fn Solution.value(s: Solution) -> quire.eval.Value {
+    if s.x.len() == 1 { return quire.eval.Value.quantity(s.x[0], s.dims[0]) }
+    let data: Vec<quire.eval.Value> = []
+    for i in 0..s.x.len() { data.push(quire.eval.Value.quantity(s.x[i], s.dims[i])) }
+    quire.eval.Value.Matrix(quire.eval.Matrix.column(move data))
+}
+
+priv fn bad(message: str) -> quire.eval.EvalError { quire.eval.EvalError { message: message.clone() } }
+
+priv fn strip(e: quire.ast.Expr) -> quire.ast.Expr {
+    match e {
+        .Paren(x) => strip(x),
+        _ => e.clone(),
+    }
+}
+
+/// Whether `name` is a solve block's closing function.
+pub fn is_find(name: str) -> bool { name == "find" || name == "Find" || name == "minerr" || name == "Minerr" }
+
+/// The block's last line, `[x; y] := find(x, y)`, taken apart.
+pub fn find_line(e: quire.ast.Expr) -> FindLine fails { quire.eval.EvalError } {
+    let whole = strip(e)
+    let lhs: Option<quire.ast.Expr> = .None
+    let call: quire.ast.Expr = whole.clone()
+    if whole is .Define { lhs: l, rhs, .. } {
+        lhs = .Some(strip(l))
+        call = strip(rhs)
+    }
+    match call {
+        .Call { name, args } => find_call(name, args, lhs)?,
+        _ => fail bad(FIND_FORM),
+    }
+}
+
+priv fn find_call(name: str, args: Vec<quire.ast.Expr>, lhs: Option<quire.ast.Expr>) -> FindLine fails { quire.eval.EvalError } {
+    if !is_find(name) { fail bad(FIND_FORM) }
+    let mode: Mode = if name == "find" || name == "Find" { Mode.Find } else { Mode.Minerr }
+    if args.len() == 0 { fail bad("$name needs the unknowns it looks for: $name(x, y)") }
+    let unknowns: Vec<str> = []
+    for a in args {
+        match strip(a) {
+            .Ident(n) => {
+                if listed(unknowns, n) { fail bad("$n appears twice among the unknowns") }
+                unknowns.push(n.clone())
+            },
+            _ => fail bad("$name takes the unknowns as names, like $name(x, y)"),
+        }
+    }
+    let target: Target = match lhs {
+        .None => Target.Nothing,
+        .Some(l) => target_of(l, unknowns.len())?,
+    }
+    FindLine { mode, unknowns, target }
+}
+
+priv fn target_of(l: quire.ast.Expr, count: u64) -> Target fails { quire.eval.EvalError } {
+    match l {
+        .Ident(n) => Target.Name(n.clone()),
+        .Matrix(rows) => {
+            let wide = false
+            for r in rows {
+                if r.len() > 1 { wide = true }
+            }
+            if rows.len() > 1 && wide { fail bad("the names a solve block defines are a vector, like [x; y]") }
+            let names: Vec<str> = []
+            for r in rows {
+                for c in r {
+                    match strip(c) {
+                        .Ident(n) => names.push(n.clone()),
+                        _ => fail bad("[x; y] := … takes names only"),
+                    }
+                }
+            }
+            if names.len() != count { fail bad("${names.len()} names on the left for $count unknowns: give one name to each") }
+            Target.Each(move names)
+        },
+        _ => fail bad("the left side of := is a name, or names for each unknown, like [x; y]"),
+    }
+}
+
+priv fn listed(names: Vec<str>, n: str) -> bool {
+    for x in names {
+        if x == n { return true }
+    }
+    false
+}
+
+/// The relations a constraint line states.
+pub fn relations(line: u64, e: quire.ast.Expr) -> Vec<Relation> fails { quire.eval.EvalError } {
+    match strip(e) {
+        .Compare { first, rest } => {
+            let out: Vec<Relation> = []
+            let prev: quire.ast.Expr = first.clone()
+            for link in rest {
+                let next: quire.ast.Expr = link.x.clone()
+                match link.op {
+                    .Eq => out.push(Relation { line, equal: true, lo: prev.clone(), hi: next.clone() }),
+                    .Lt | .Le => out.push(Relation { line, equal: false, lo: prev.clone(), hi: next.clone() }),
+                    .Gt | .Ge => out.push(Relation { line, equal: false, lo: next.clone(), hi: prev.clone() }),
+                    .Ne => fail bad("≠ can't be a constraint: write =, <, ≤, > or ≥"),
+                }
+                prev = move next
+            }
+            move out
+        },
+        .Define { .. } => fail bad("a constraint compares two sides, like x + y = 2; definitions (:=) go above Given"),
+        _ => fail bad("a constraint is an equation (=) or an inequality (<, ≤, >, ≥)"),
+    }
+}
+
+/// A constraint's text, written in the lines of a solve block: a lone `=` is the equation sign
+/// there (`x + y = 2` reads as `x + y == 2`).
+pub fn constraint_text(text: str) -> str { with_equation_sign(text, "==") }
+
+/// `text` with each lone `=` written as `sign`.
+pub fn with_equation_sign(text: str, sign: str) -> str {
+    let out: str = ""
+    let n = text.len()
+    let from: u64 = 0
+    for i in 0..n {
+        let c = byte_at(text, i)
+        if c != '=' || i + 1 >= n || byte_at(text, i + 1) == '=' { continue }
+        if i > 0 {
+            let b = byte_at(text, i - 1)
+            if b == '=' || b == ':' || b == '<' || b == '>' || b == '!' { continue }
+        }
+        out.push(text[from..i])
+        out.push(sign)
+        from = i + 1
+    }
+    out.push(text[from..n])
+    out
+}
+
+priv fn byte_at(bytes: [u8], i: u64) -> u8 { bytes[i] }
+
+/// Every name a formula mentions.
+priv fn mentioned(e: quire.ast.Expr, mut out: Vec<str>) {
+    match e {
+        .Ident(n) => out.push(n.clone()),
+        .Paren(x) => mentioned(x, mut out),
+        .Unary { x, .. } => mentioned(x, mut out),
+        .Factorial(x) => mentioned(x, mut out),
+        .Binary { a, b, .. } => {
+            mentioned(a, mut out)
+            mentioned(b, mut out)
+        },
+        .Range { from, to } => {
+            mentioned(from, mut out)
+            mentioned(to, mut out)
+        },
+        .Compare { first, rest } => {
+            mentioned(first, mut out)
+            for l in rest { mentioned(l.x, mut out) }
+        },
+        .Call { args, .. } => {
+            for a in args { mentioned(a, mut out) }
+        },
+        .Index { base, at } => {
+            mentioned(base, mut out)
+            for a in at { mentioned(a, mut out) }
+        },
+        .Matrix(rows) => {
+            for r in rows {
+                for c in r { mentioned(c, mut out) }
+            }
+        },
+        .Define { lhs, rhs, .. } => {
+            mentioned(lhs, mut out)
+            mentioned(rhs, mut out)
+        },
+        _ => (),
+    }
+}
+
+/// One residual's ingredients: the two sides (SI) and their units.
+struct Pair { lo: f64, hi: f64, dim: quire.units.Dim }
+
+/// What `residuals` works out: the plain differences, the weighted penalties, or the equations
+/// pushed away from the roots already found.
+@derive(Copy, Eq)
+enum Kind { Raw, Weighted, Deflated }
+
+/// The problem as the solver sees it.
+struct Problem {
+    names: Vec<str>
+    dims: Vec<quire.units.Dim>
+    relations: Vec<Relation>
+    typical: Vec<f64>
+    /// Per residual: the relation it belongs to (fixed by the first evaluation).
+    owner: Vec<u64> = []
+    equal: Vec<bool> = []
+    weight: Vec<f64> = []
+    active: Vec<bool> = []
+    mu: f64 = 1.0
+    kind: Kind = Kind.Raw
+    roots: Vec<Vec<f64>> = []
+}
+
+priv fn on(line: u64, message: str) -> Failure { Failure { line: .Some(line), message: message.clone() } }
+
+/// A plain 0 is comparable with anything (`x == 0` for a length).
+priv fn sides_dim(a: quire.eval.Quantity, b: quire.eval.Quantity) -> quire.units.Dim fails { quire.eval.EvalError } {
+    if a.dim == b.dim || quire.eval.ops.is_plain_zero(b) { return a.dim }
+    if quire.eval.ops.is_plain_zero(a) { return b.dim }
+    quire.eval.ops.same_dim(a.dim, b.dim, "compare")?
+    a.dim
+}
+
+priv fn elements(v: quire.eval.Value) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    let out: Vec<quire.eval.Quantity> = []
+    match v {
+        .Num(q) => out.push(q),
+        .Matrix(m) => {
+            for x in m.data { out.push(quire.eval.ops.as_num(x, "a constraint's element")?) }
+        },
+        .Str(_) => fail bad("a constraint compares numbers, not strings"),
+        .Sym(_) => fail bad("a constraint compares numbers, not formulas"),
+    }
+    move out
+}
+
+priv fn side(env: quire.eval.Env, mut it: quire.eval.Interp, e: quire.ast.Expr) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    let v = quire.eval.eval(env, mut it, e)?
+    elements(v)?
+}
+
+/// Both sides of relation `k` as pairs, appended to `out`.
+priv fn relation_pairs(env: quire.eval.Env, mut it: quire.eval.Interp, rel: Relation, mut out: Vec<Pair>) fails { quire.eval.EvalError } {
+    let lo = side(env, mut it, rel.lo)?
+    let hi = side(env, mut it, rel.hi)?
+    let n = if lo.len() == hi.len() || hi.len() == 1 {
+        lo.len()
+    } else if lo.len() == 1 {
+        hi.len()
+    } else {
+        fail bad("the two sides have ${lo.len()} and ${hi.len()} elements: they must match")
+    }
+    for i in 0..n {
+        let a = if lo.len() == n { lo[i] } else { lo[0] }
+        let b = if hi.len() == n { hi[i] } else { hi[0] }
+        let dim = sides_dim(a, b)?
+        if !a.v.is_finite() || !b.v.is_finite() { fail bad("it has no finite value here") }
+        out.push(Pair { lo: a.v, hi: b.v, dim })
+    }
+}
+
+/// Every relation's element pairs at `x`. A failure names the constraint it comes from.
+priv fn pairs(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, x: Vec<f64>) -> Vec<Pair> fails { Failure } {
+    for i in 0..x.len() {
+        quire.eval.set_local(mut it, p.names[i], quire.eval.Binding.Val(quire.eval.Value.quantity(x[i], p.dims[i])))
+    }
+    let out: Vec<Pair> = []
+    let owner: Vec<u64> = []
+    for k in 0..p.relations.len() {
+        let line = p.relations[k].line
+        let before = out.len()
+        let r = try relation_pairs(env, mut it, p.relations[k], mut out)
+        match move r {
+            .Ok(_) => (),
+            .Err(e) => fail on(line, e.message),
+        }
+        for _ in before..out.len() { owner.push(k) }
+    }
+    if p.owner.is_empty() {
+        p.owner = move owner
+    } else if p.owner != owner {
+        fail Failure { line: .None, message: "the constraints changed size while solving" }
+    }
+    move out
+}
+
+priv fn differences(found: Vec<Pair>) -> Vec<f64> {
+    let d: Vec<f64> = []
+    for q in found { d.push(q.lo - q.hi) }
+    move d
+}
+
+priv fn raw(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, x: Vec<f64>) -> Vec<f64> fails { quire.eval.EvalError } {
+    let r = try pairs(env, mut it, mut p, x)
+    match move r {
+        .Ok(v) => differences(v),
+        .Err(f) => fail bad(f.message),
+    }
+}
+
+/// The residuals the search drives to zero, of `p.kind`.
+priv fn residuals(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, x: Vec<f64>) -> Vec<f64> fails { quire.eval.EvalError } {
+    it.tick(1)?
+    let d = raw(env, mut it, mut p, x)?
+    if p.kind == .Raw { return move d }
+    let out: Vec<f64> = []
+    if p.kind == .Weighted {
+        for i in 0..d.len() {
+            let w = p.weight[i]
+            if p.equal[i] {
+                out.push(w * d[i])
+            } else if p.active[i] {
+                // held to its bound: heavier than any equation, so a best fit gives way to it
+                out.push(BOUND * w * d[i])
+            } else {
+                out.push(p.mu * w * (if d[i] > 0.0 || d[i].is_nan() { d[i] } else { 0.0 }))
+            }
+        }
+    } else {
+        let factor: f64 = 1.0
+        for r in p.roots {
+            let gap: f64 = 0.0
+            for j in 0..x.len() {
+                let g = (x[j] - r[j]) / p.typical[j]
+                gap += g * g
+            }
+            factor *= 1.0 / gap + 1.0
+        }
+        for i in 0..d.len() {
+            if p.equal[i] { out.push(factor * p.weight[i] * d[i]) }
+        }
+    }
+    move out
+}
+
+priv fn sum_sq(v: Vec<f64>) -> f64 {
+    let s: f64 = 0.0
+    for x in v { s += x * x }
+    s
+}
+
+priv fn moved(x: Vec<f64>, j: u64, d: f64) -> Vec<f64> {
+    let out = x.clone()
+    out[j] += d
+    move out
+}
+
+/// Derivatives of the residuals at `x` (row-major m×n) by central differences, or one-sided ones
+/// where they can't be worked out on one side.
+priv fn jacobian(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, x: Vec<f64>, r: Vec<f64>) -> Vec<f64> fails { quire.eval.EvalError } {
+    let m = r.len()
+    let n = x.len()
+    let jac: Vec<f64> = []
+    for _ in 0..(m * n) { jac.push(0.0) }
+    for j in 0..n {
+        let size = x[j].abs()
+        let h = 1e-6 * (if size > p.typical[j] { size } else { p.typical[j] })
+        let plus = try residuals(env, mut it, mut p, moved(x, j, h))
+        let minus = try residuals(env, mut it, mut p, moved(x, j, 0.0 - h))
+        match move plus {
+            .Ok(a) => match move minus {
+                .Ok(b) => {
+                    for i in 0..m { jac[i * n + j] = (a[i] - b[i]) / (2.0 * h) }
+                },
+                .Err(_) => {
+                    for i in 0..m { jac[i * n + j] = (a[i] - r[i]) / h }
+                },
+            },
+            .Err(e) => match move minus {
+                .Ok(b) => {
+                    for i in 0..m { jac[i * n + j] = (r[i] - b[i]) / h }
+                },
+                .Err(_) => fail e,
+            },
+        }
+    }
+    move jac
+}
+
+/// `JᵀJ` (n×n) and `Jᵀr`.
+priv fn normal_equations(jac: Vec<f64>, r: Vec<f64>, n: u64, mut a: Vec<f64>, mut g: Vec<f64>) fails { quire.eval.EvalError } {
+    quire.eval.ops.charge(r.len() * n * n, 64)?
+    for _ in 0..(n * n) { a.push(0.0) }
+    for _ in 0..n { g.push(0.0) }
+    for i in 0..r.len() {
+        for j in 0..n {
+            let rj = jac[i * n + j]
+            g[j] += rj * r[i]
+            for k in 0..n { a[j * n + k] += rj * jac[i * n + k] }
+        }
+    }
+}
+
+priv fn stationary(g: Vec<f64>, typical: Vec<f64>, limit: f64) -> bool {
+    for j in 0..g.len() {
+        if !((g[j] * typical[j]).abs() <= limit) { return false }
+    }
+    true
+}
+
+/// Whether nothing changes the residuals at `x`: the gradient of `|r|²` is zero there.
+priv fn flat(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, x: Vec<f64>) -> bool fails { quire.eval.EvalError } {
+    let r = residuals(env, mut it, mut p, x)?
+    let jac = jacobian(env, mut it, mut p, x, r)?
+    let a: Vec<f64> = []
+    let g: Vec<f64> = []
+    normal_equations(jac, r, p.typical.len(), mut a, mut g)?
+    let cost = sum_sq(r)
+    cost > 0.0 && stationary(g, p.typical, 1e-12 * cost)
+}
+
+/// Levenberg–Marquardt: the `x` near `x0` that makes the sum of the squared residuals least.
+priv fn levenberg_marquardt(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, x0: Vec<f64>) -> Vec<f64> fails { quire.eval.EvalError } {
+    let n = x0.len()
+    let x = x0.clone()
+    let r = residuals(env, mut it, mut p, x)?
+    let cost = sum_sq(r)
+    let lambda: f64 = 1e-3
+    for _ in 0..MAX_ITERATIONS {
+        if cost == 0.0 { break }
+        let jac = jacobian(env, mut it, mut p, x, r)?
+        let a: Vec<f64> = []
+        let g: Vec<f64> = []
+        normal_equations(jac, r, n, mut a, mut g)?
+        // stationary: no direction makes the residuals smaller
+        if stationary(g, p.typical, 1e-13 * cost) { break }
+        let top: f64 = 0.0
+        for j in 0..n {
+            if a[j * n + j] > top { top = a[j * n + j] }
+        }
+        let found = false
+        let dx: Vec<f64> = []
+        let xt: Vec<f64> = []
+        let rt: Vec<f64> = []
+        let ct: f64 = 0.0
+        while lambda < 1e16 {
+            let damped = a.clone()
+            for j in 0..n {
+                let d = damped[j * n + j]
+                if d < top * 1e-12 { d = top * 1e-12 }
+                if d < std.f64.MIN_POSITIVE { d = std.f64.MIN_POSITIVE }
+                damped[j * n + j] += lambda * d
+            }
+            let minus_g: Vec<f64> = []
+            for v in g { minus_g.push(0.0 - v) }
+            if quire.eval.numeric.solve(move damped, move minus_g) is .Some(step) {
+                let trial: Vec<f64> = []
+                for j in 0..n { trial.push(x[j] + step[j]) }
+                let tried = try residuals(env, mut it, mut p, trial)
+                if move tried is .Ok(v) {
+                    let c = sum_sq(v)
+                    if c.is_finite() && c < cost {
+                        found = true
+                        dx = step.clone()
+                        xt = move trial
+                        rt = v.clone()
+                        ct = c
+                        break
+                    }
+                }
+            }
+            lambda *= 4.0
+        }
+        if !found { break }
+        lambda /= 5.0
+        if lambda < 1e-15 { lambda = 1e-15 }
+        let tiny = true
+        for j in 0..n {
+            let size = xt[j].abs()
+            let least = p.typical[j] * 1e-9
+            if !(dx[j].abs() <= 1e-15 * (if size > least { size } else { least })) { tiny = false }
+        }
+        let stalled = cost - ct <= 1e-15 * cost
+        x = move xt
+        r = move rt
+        cost = ct
+        if tiny || stalled { break }
+    }
+    move x
+}
+
+/// The unknowns' guess values, after checking that each can be looked for.
+priv fn guesses(env: quire.eval.Env, it: quire.eval.Interp, line: FindLine, rels: Vec<Relation>, mut dims: Vec<quire.units.Dim>) -> Vec<f64> fails { Failure } {
+    let x0: Vec<f64> = []
+    for n in line.unknowns {
+        match env.get_at(n, it.at) {
+            .Some(b) => match b {
+                .Val(v) => match v {
+                    .Num(q) => {
+                        x0.push(q.v)
+                        dims.push(q.dim)
+                    },
+                    _ => fail Failure { line: .None, message: "$n is ${quire.eval.ops.kind(v)}: a solve block's unknowns are numbers" },
+                },
+                .Failed(_) => fail Failure { line: .None, message: "$n has no guess value (its definition has an error)" },
+                _ => fail Failure { line: .None, message: "give $n a guess value above Given, like $n := 1" },
+            },
+            .None => fail Failure { line: .None, message: "give $n a guess value above Given, like $n := 1" },
+        }
+    }
+    let seen: Vec<str> = []
+    for r in rels {
+        mentioned(r.lo, mut seen)
+        mentioned(r.hi, mut seen)
+    }
+    for n in line.unknowns {
+        if !listed(seen, n) {
+            fail Failure { line: .None, message: "$n doesn't appear in any constraint, so nothing decides its value" }
+        }
+    }
+    move x0
+}
+
+/// Solves a block: `line` is its last line, `rels` its constraints' relations (there are `lines`
+/// constraints). The guess values are the unknowns' values in `env`; `settings` words the amounts
+/// in messages. Check `error` on the result: for `find` it says why `x` is not a solution.
+pub fn solve(env: quire.eval.Env, mut it: quire.eval.Interp, line: FindLine, rels: Vec<Relation>, lines: u64, settings: quire.eval.DisplaySettings) -> Solution fails { Failure } {
+    if lines == 0 { fail Failure { line: .None, message: "write the constraints under Given, like x + y = 2" } }
+    let dims: Vec<quire.units.Dim> = []
+    let start = guesses(env, it, line, rels, mut dims)?
+    let kept: Vec<Option<quire.eval.Binding>> = []
+    for n in line.unknowns { kept.push(quire.eval.save_local(it, n)) }
+    let typical: Vec<f64> = []
+    for v in start { typical.push(if v != 0.0 { v.abs() } else { 1.0 }) }
+    let copies: Vec<Relation> = []
+    for r in rels { copies.push(Relation { line: r.line, equal: r.equal, lo: r.lo.clone(), hi: r.hi.clone() }) }
+    let p = Problem { names: line.unknowns.clone(), dims, relations: copies, typical }
+    let found = try search(env, mut it, mut p, line.mode, start, lines, settings)
+    for i in 0..line.unknowns.len() { quire.eval.restore_local(mut it, line.unknowns[i], kept[i].clone()) }
+    match move found {
+        .Ok(s) => s,
+        .Err(f) => fail f,
+    }
+}
+
+/// An `EvalError` from the search as a failure of the block as a whole.
+priv fn whole(e: quire.eval.EvalError) -> Failure { Failure { line: .None, message: e.message.clone() } }
+
+priv fn search(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, mode: Mode, start: Vec<f64>, lines: u64, settings: quire.eval.DisplaySettings) -> Solution fails { Failure } {
+    let first = pairs(env, mut it, mut p, start)?
+    for k in p.owner {
+        p.equal.push(p.relations[k].equal)
+        p.active.push(false)
+    }
+    let size = try sizes(env, mut it, mut p, first, start)
+    let size: Vec<f64> = match move size {
+        .Ok(v) => v.clone(),
+        .Err(e) => fail whole(e),
+    }
+    // minerr's best fit is the least sum of squares in SI; find only needs zero residuals, and
+    // reaches them more surely when each is relative
+    for s in size { p.weight.push(if mode == .Find { 1.0 / s } else { 1.0 }) }
+    let went = try approach(env, mut it, mut p, mode, start, size)
+    let x: Vec<f64> = match move went {
+        .Ok(v) => v.clone(),
+        .Err(e) => fail whole(e),
+    }
+    let last = pairs(env, mut it, mut p, x)?
+    let d = differences(last)
+    let holds: Vec<bool> = []
+    for _ in 0..lines { holds.push(true) }
+    for i in 0..d.len() {
+        let line = p.relations[p.owner[i]].line
+        if !met(p, size, d, i) && line < lines { holds[line] = false }
+    }
+    let broken = false
+    for h in holds {
+        if !h { broken = true }
+    }
+    let error: Option<str> = if mode == .Find && broken {
+        .Some(why_not(env, p, size, last, d, settings))
+    } else {
+        .None
+    }
+    Solution { x: x.clone(), dims: p.dims.clone(), holds, error }
+}
+
+/// Each residual's scale: the size of its terms at the guess values, so an equation in kN and one
+/// in mm count alike.
+priv fn sizes(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, first: Vec<Pair>, start: Vec<f64>) -> Vec<f64> fails { quire.eval.EvalError } {
+    let d0 = differences(first)
+    let jac = jacobian(env, mut it, mut p, start, d0)?
+    let n = start.len()
+    let size: Vec<f64> = []
+    for i in 0..first.len() {
+        let slope: f64 = 0.0
+        for j in 0..n { slope += jac[i * n + j].abs() * p.typical[j] }
+        let s = first[i].lo.abs()
+        if first[i].hi.abs() > s { s = first[i].hi.abs() }
+        if slope > s { s = slope }
+        size.push(if s.is_finite() && s > 0.0 { s } else { 1.0 })
+    }
+    move size
+}
+
+priv fn met(p: Problem, size: Vec<f64>, d: Vec<f64>, i: u64) -> bool {
+    if p.equal[i] { d[i].abs() <= TOL * size[i] } else { d[i] <= TOL * size[i] }
+}
+
+/// Whether residuals `d` meet every constraint.
+priv fn all_met(p: Problem, size: Vec<f64>, d: Vec<f64>) -> bool {
+    for i in 0..d.len() {
+        if !met(p, size, d, i) { return false }
+    }
+    true
+}
+
+priv fn inequalities_met(p: Problem, size: Vec<f64>, d: Vec<f64>) -> bool {
+    for i in 0..d.len() {
+        if !p.equal[i] && !met(p, size, d, i) { return false }
+    }
+    true
+}
+
+priv fn equations_met(p: Problem, size: Vec<f64>, d: Vec<f64>) -> bool {
+    for i in 0..d.len() {
+        if p.equal[i] && !met(p, size, d, i) { return false }
+    }
+    true
+}
+
+/// A point near the guess at which the residuals change, looking a little to either side.
+priv fn nudged(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, start: Vec<f64>) -> Option<Vec<f64>> {
+    let nudges: [f64; 4] = [1.0, -1.0, 0.6, -0.6]
+    let scales: [f64; 3] = [1e-2, 1e-1, 1.0]
+    for s in 0..3u64 {
+        for pass in 0..4u64 {
+            let trial: Vec<f64> = []
+            for j in 0..start.len() { trial.push(start[j] + p.typical[j] * scales[s] * nudges[(j + pass) % 4]) }
+            let r = try flat(env, mut it, mut p, trial)
+            if move r is .Ok(is_flat) && !is_flat { return .Some(move trial) }
+        }
+    }
+    .None
+}
+
+/// The search itself: penalties, then bounds, then other roots.
+priv fn approach(env: quire.eval.Env, mut it: quire.eval.Interp, mut p: Problem, mode: Mode, start: Vec<f64>, size: Vec<f64>) -> Vec<f64> fails { quire.eval.EvalError } {
+    p.kind = .Weighted
+    // a guess where nothing changes the residuals gives the search no direction
+    let x = start.clone()
+    let stuck = flat(env, mut it, mut p, start)?
+    if stuck && mode == .Find {
+        // the residuals have no slope at a guess such as w = 0 for w^2 == 2: look to either
+        // side, nearest first, for a point they do change at
+        if nudged(env, mut it, mut p, start) is .Some(trial) {
+            x = trial.clone()
+            stuck = false
+        }
+    }
+    let inequalities = false
+    let equations = false
+    for e in p.equal {
+        if e { equations = true } else { inequalities = true }
+    }
+    if stuck {
+        if mode == .Find {
+            fail bad("The constraints don't change near the guess values, so the search has no direction to go: try other guess values")
+        }
+    } else {
+        let penalties: [f64; 6] = [1.0, 10.0, 100.0, 1000.0, 10000.0, 1000000.0]
+        let tries: u64 = if inequalities { 6 } else { 1 }
+        for k in 0..tries {
+            p.mu = penalties[k]
+            x = levenberg_marquardt(env, mut it, mut p, x)?
+            let d = raw(env, mut it, mut p, x)?
+            if inequalities_met(p, size, d) { break }
+        }
+        // an inequality the penalty pushed against but couldn't quite meet: hold it to its bound
+        for _ in 0..p.active.len() {
+            let d = raw(env, mut it, mut p, x)?
+            let more = false
+            for i in 0..d.len() {
+                if !p.equal[i] && !p.active[i] && d[i] > 0.0 {
+                    p.active[i] = true
+                    more = true
+                }
+            }
+            if !more { break }
+            x = levenberg_marquardt(env, mut it, mut p, x)?
+        }
+    }
+    // find with inequalities: the penalty can stall against a bound that has the solution on its
+    // far side. Then the equations' roots near the guesses are tried in turn, each root found
+    // pushing the next search away from it (deflation), for one that meets the rest
+    if mode == .Find && inequalities && equations {
+        let d = raw(env, mut it, mut p, x)?
+        if !all_met(p, size, d) {
+            for _ in 0..MAX_ROOTS {
+                p.kind = .Deflated
+                let tried = try levenberg_marquardt(env, mut it, mut p, start)
+                let y: Vec<f64> = match move tried {
+                    .Ok(v) => v.clone(),
+                    .Err(_) => break,
+                }
+                let at = try raw(env, mut it, mut p, y)
+                let dy: Vec<f64> = match move at {
+                    .Ok(v) => v.clone(),
+                    .Err(_) => break,
+                }
+                if !equations_met(p, size, dy) { break }
+                if all_met(p, size, dy) {
+                    x = y.clone()
+                    break
+                }
+                p.roots.push(y.clone())
+            }
+        }
+    }
+    p.kind = .Weighted
+    move x
+}
+
+/// The message for the constraint left furthest from holding, measured against its own terms.
+priv fn why_not(env: quire.eval.Env, p: Problem, size: Vec<f64>, last: Vec<Pair>, d: Vec<f64>, settings: quire.eval.DisplaySettings) -> str {
+    let worst: u64 = 0
+    let far: f64 = std.f64.NEG_INFINITY
+    for i in 0..d.len() {
+        if met(p, size, d, i) { continue }
+        let v = if p.equal[i] { d[i].abs() } else { d[i] }
+        let off = v / size[i]
+        if off > far {
+            far = off
+            worst = i
+        }
+    }
+    let off = d[worst].abs()
+    let dim = last[worst].dim
+    // a plain number has no unit to take a prefix: "0.8", not "800·10^-3"
+    let amount: str = if dim.is_none() {
+        quire.eval.format_number(off, 4, quire.eval.DisplaySettings {})
+    } else {
+        amount_text(env, off, dim, settings)
+    }
+    let what = if p.equal[worst] { "is off by" } else { "is not met by" }
+    let line = p.relations[p.owner[worst]].line + 1
+    "No solution near the guess values: constraint $line $what $amount. Try other guess values, or minerr for the closest fit"
+}
+
+/// An amount with an SI prefix, as words read it (`14.8 MPa`, not `1.48*10^7 Pa`).
+priv fn amount_text(env: quire.eval.Env, v: f64, dim: quire.units.Dim, s: quire.eval.DisplaySettings) -> str {
+    let words = quire.eval.DisplaySettings {
+        notation: quire.eval.Notation.Prefix,
+        decimals: if s.decimals < 4 { s.decimals } else { 4 },
+        exponential_threshold: s.exponential_threshold,
+        trailing_zeros: s.trailing_zeros,
+        working_units: s.working_units,
+        sig_figs: s.sig_figs,
+        marked_units: s.marked_units,
+    }
+    let none: Vec<quire.eval.WorkingUnit> = []
+    try {
+        let t = quire.eval.format_value(quire.eval.Value.quantity(v, dim), quire.eval.DisplaySpec {}, words, env.units, none)?
+        std.text.replace(std.text.replace(t, "'", ""), "*", "·")
+    } catch {
+        quire.eval.EvalError { .. } => "$v",
+    }
+}

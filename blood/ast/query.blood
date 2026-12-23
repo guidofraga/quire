@@ -6,25 +6,33 @@ pub fn Expr.is_quantity(e: Expr) -> bool {
     match e { .Binary { op, .. } => op == .Juxt, _ => false }
 }
 
-/// Levels of nesting, a leaf being 1.
+/// Levels of nesting, a leaf being 1. Counting stops at `MAX_DEPTH + 1` ("too deep"), so it
+/// is safe on a tree of any depth.
 pub fn Expr.depth(e: Expr) -> u64 {
+    depth_within(e, MAX_DEPTH + 1)
+}
+
+/// The depth of `e`, looking no further down than `room` levels.
+priv fn depth_within(e: Expr, room: u64) -> u64 {
+    if room <= 1 { return room }
+    let r = room - 1
     let below: u64 = match e {
-        .Paren(x) => x.depth(),
-        .Unary { x, .. } => x.depth(),
-        .Factorial(x) => x.depth(),
-        .Binary { a, b, .. } => std.num.max(a.depth(), b.depth()),
-        .Range { from, to } => std.num.max(from.depth(), to.depth()),
-        .Define { lhs, rhs, .. } => std.num.max(lhs.depth(), rhs.depth()),
+        .Paren(x) => depth_within(x, r),
+        .Unary { x, .. } => depth_within(x, r),
+        .Factorial(x) => depth_within(x, r),
+        .Binary { a, b, .. } => std.num.max(depth_within(a, r), depth_within(b, r)),
+        .Range { from, to } => std.num.max(depth_within(from, r), depth_within(to, r)),
+        .Define { lhs, rhs, .. } => std.num.max(depth_within(lhs, r), depth_within(rhs, r)),
         .Compare { first, rest } => {
-            let d = first.depth()
-            for link in rest { d = std.num.max(d, link.x.depth()) }
+            let d = depth_within(first, r)
+            for link in rest { d = std.num.max(d, depth_within(link.x, r)) }
             d
         }
-        .Call { args, .. } => deepest(args),
-        .Index { base, at } => std.num.max(base.depth(), deepest(at)),
+        .Call { args, .. } => deepest(args, r),
+        .Index { base, at } => std.num.max(depth_within(base, r), deepest(at, r)),
         .Matrix(rows) => {
             let d: u64 = 0
-            for r in rows { d = std.num.max(d, deepest(r)) }
+            for row in rows { d = std.num.max(d, deepest(row, r)) }
             d
         }
         _ => 0,
@@ -32,8 +40,8 @@ pub fn Expr.depth(e: Expr) -> u64 {
     below + 1
 }
 
-priv fn deepest(xs: Vec<Expr>) -> u64 {
+priv fn deepest(xs: Vec<Expr>, room: u64) -> u64 {
     let d: u64 = 0
-    for x in xs { d = std.num.max(d, x.depth()) }
+    for x in xs { d = std.num.max(d, depth_within(x, room)) }
     d
 }

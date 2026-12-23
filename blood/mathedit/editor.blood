@@ -1,0 +1,370 @@
+/// The public editor: one formula, its keys and undo.
+namespace quire.mathedit
+
+pub struct Editor {
+    s: State
+    /// Undo steps: every key that changes the formula is one; at most 500.
+    steps: Vec<State>
+    at: u64 = 0
+}
+
+priv fn Editor.from_state(move s: State) -> Editor {
+    Editor { s: s.clone(), steps: [move s] }
+}
+
+/// An empty formula, the caret in it.
+pub fn Editor.new() -> Editor { Editor.from_state(State.new()) }
+
+/// An empty formula of a solve block's constraint: `=` types `==`.
+pub fn Editor.new_equation() -> Editor {
+    let s = State.new()
+    s.equation = true
+    Editor.from_state(move s)
+}
+
+/// The tree of a line of text, finished or not, as typing it would build it, the `=` or `→`
+/// and unit after it included. Nothing is left open for typing.
+pub fn Editor.from_text(text: str) -> Editor {
+    let parts = split_show(text)
+    let s = State.new()
+    s.type_text(parts.expr, true)
+    s.absorbed(parts.show != .Plain)
+    if parts.show != .Plain {
+        s.d.show = parts.show
+        if parts.show == .Value && parts.unit.len() > 0 {
+            s.set_pos(s.d.unit, 0)
+            s.type_text(parts.unit, true)
+        }
+        s.re()
+        let end = s.end_of()
+        s.caret = end
+    }
+    s.settle()
+    s.anchor = .None
+    s.effect = .Nothing
+    Editor.from_state(move s)
+}
+
+/// The tree of a parsed expression, the caret at its end.
+pub fn Editor.from_expr(e: quire.ast.Expr) -> Editor {
+    let s = State.new()
+    if !(e is .Placeholder) {
+        let atoms = atoms_of(mut s.d, e)
+        s.d.rows[s.d.main].atoms = atoms
+    }
+    s.re()
+    s.to_end(s.d.main)
+    Editor.from_state(move s)
+}
+
+/// The formula in linear syntax.
+pub fn Editor.text(e: Editor) -> str { e.s.d.to_linear() }
+
+/// The line's expression as the engine would parse its text; None when it isn't one yet.
+pub fn Editor.expr(e: Editor) -> Option<quire.ast.Expr> { e.s.d.row_expr(e.s.d.main) }
+
+/// The formula being edited, for drawing.
+pub fn Editor.tree(e: Editor) -> view Doc from { e } { e.s.d }
+
+pub fn Editor.caret(e: Editor) -> Pos { e.s.caret }
+
+/// The selection, always a slice of one row.
+pub fn Editor.selection(e: Editor) -> Option<Sel> { e.s.selection() }
+
+/// What the last key asks of the editor around the model.
+pub fn Editor.effect(e: Editor) -> view Effect from { e } { e.s.effect }
+
+pub fn Editor.space_typed(e: Editor) -> bool { e.s.space }
+
+/// One key. `shift` extends the selection (arrows, word jumps, Home, End) or goes back (Tab).
+pub fn Editor.key(mut e: Editor, k: Key, shift: bool) {
+    let s = e.s.clone()
+    s.effect = .Nothing
+    if !(k is .Char(_)) { s.end_modes() }
+    match k {
+        .Char(c) => s.type_char(c, false),
+        .Backspace => s.backspace(),
+        .Delete => s.del(),
+        .Left => s.horizontal(false, shift),
+        .Right => s.horizontal(true, shift),
+        .Up => s.vertical(false),
+        .Down => s.vertical(true),
+        .WordLeft => s.word(false, shift),
+        .WordRight => s.word(true, shift),
+        .Enter => s.enter(),
+        .Home => s.go_end(false, shift),
+        .End => s.go_end(true, shift),
+        .Tab => {
+            s.clear_born()
+            let next = s.next_hole(!shift)
+            match next {
+                .Some(p) => s.caret = p,
+                .None => s.effect = .Leave(if shift { .Left } else { .Right }),
+            }
+        }
+    }
+    e.done(move s)
+}
+
+priv fn State.go_end(mut s: State, end: bool, shift: bool) {
+    s.clear_born()
+    let to = if end { s.end_of() } else { Pos { row: s.d.main, i: 0 } }
+    if shift {
+        if s.anchor.is_none() { s.anchor = .Some(s.caret) }
+    } else {
+        s.anchor = .None
+    }
+    s.caret = to
+}
+
+/// After a change: chains joined, an empty selection dropped, the undo step recorded.
+priv fn Editor.done(mut e: Editor, move s: State) {
+    s.chains()
+    if s.anchor is .Some(a) && a == s.caret { s.anchor = .None }
+    let same = same_content(s.d, e.steps[e.at].d)
+    e.s = s.clone()
+    if same {
+        e.steps[e.at] = s
+    } else {
+        e.steps.truncate(e.at + 1)
+        e.steps.push(move s)
+        if e.steps.len() > 500 {
+            e.steps.reverse()
+            let _ = try e.steps.pop()
+            e.steps.reverse()
+        }
+        e.at = e.steps.len() - 1
+    }
+}
+
+/// Undo; false when there is nothing to undo.
+pub fn Editor.undo(mut e: Editor) -> bool {
+    if e.at == 0 { return false }
+    e.at -= 1
+    let s = e.steps[e.at].clone()
+    s.settle()
+    e.s = s
+    true
+}
+
+pub fn Editor.redo(mut e: Editor) -> bool {
+    if e.at + 1 >= e.steps.len() { return false }
+    e.at += 1
+    let s = e.steps[e.at].clone()
+    s.settle()
+    e.s = s
+    true
+}
+
+/// No slot left open for typing: what is typed next goes where the caret is.
+priv fn State.settle(mut s: State) {
+    s.clear_born()
+    s.space = false
+    s.assign = false
+    s.before_show = .None
+}
+
+priv fn State.type_text(mut s: State, text: str, literal: bool) {
+    let cs = chars_of(text)
+    let k: u64 = 0
+    while k < cs.len() {
+        // a string's escapes, as the text writes them
+        if literal && s.owner_kind() is .Some(.Str) && cs[k] == "\\" && k + 1 < cs.len() {
+            k += 1
+            let c = cs[k].clone()
+            s.put_glyph(if c == "n" { "\n" } else if c == "t" { "\t" } else if c == "r" { "\r" } else { c })
+        } else {
+            s.type_char(cs[k], literal)
+        }
+        k += 1
+    }
+}
+
+/// Brackets that fill a slot become the slot's, except where the caret still is (`everywhere`:
+/// there too).
+priv fn State.absorbed(mut s: State, everywhere: bool) {
+    let caret = s.caret
+    if everywhere { s.set_pos(s.d.main, 0) }
+    s.absorb_all()
+    if everywhere { s.caret = caret }
+    s.re()
+}
+
+/// Types each character of `text`: one undo step.
+pub fn Editor.type_string(mut e: Editor, text: str) {
+    let s = e.s.clone()
+    s.type_text(text, false)
+    e.done(move s)
+}
+
+/// Pastes linear text at the caret (over the selection), as one step.
+pub fn Editor.paste(mut e: Editor, text: str) {
+    let s = e.s.clone()
+    let flat: str = ""
+    for c in chars_of(text) { flat.push(if c == "\n" || c == "\t" || c == "\r" { " " } else { c }) }
+    s.type_text(squeeze(flat), true)
+    s.space = false
+    e.done(move s)
+}
+
+/// Inserts a gallery template (`sqrt(?)`) and puts the caret in its first slot.
+pub fn Editor.insert_template(mut e: Editor, template: str) {
+    let s = e.s.clone()
+    s.end_modes()
+    if s.selection() is .Some(sel) { let _ = s.cut(sel) }
+    s.insert_text_template(template)
+    e.done(move s)
+}
+
+/// Wraps the selection, or an empty slot at the caret, in `sqrt`, `abs`, `root`, `(`, `[`,
+/// `/` or `^`.
+pub fn Editor.wrap_in(mut e: Editor, how: str) {
+    let sel = e.s.selection()
+    if sel.is_none() && how.len() == 1 {
+        e.key(.Char(how.clone()), false)
+        return
+    }
+    let s = e.s.clone()
+    s.end_modes()
+    let at = sel ?? Sel { row: s.caret.row, from: s.caret.i, to: s.caret.i }
+    s.wrap(at, how)
+    e.done(move s)
+}
+
+/// Ctrl+.: show the result symbolically.
+pub fn Editor.symbolic(mut e: Editor) {
+    let s = e.s.clone()
+    s.end_modes()
+    s.to_symbolic()
+    e.done(move s)
+}
+
+priv fn greek_swap(c: str) -> str {
+    let latin = chars_of("abgdezhqiklmnxoprstufcywABGDEZHQIKLMNXOPRSTUFCYW")
+    let greek = chars_of("αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ")
+    for k in 0..latin.len() {
+        if latin[k] == c { return greek[k].clone() }
+    }
+    for k in 0..greek.len() {
+        if greek[k] == c { return latin[k].clone() }
+    }
+    ""
+}
+
+/// Ctrl+G: the letter before the caret becomes Greek, or back.
+pub fn Editor.greek(mut e: Editor) {
+    let s = e.s.clone()
+    let swap = greek_swap(s.prev_glyph())
+    if swap.len() > 0 { s.d.set_atom(s.caret.row, s.caret.i - 1, gl(swap)) }
+    e.done(move s)
+}
+
+/// Puts the caret at `pos` (a click), extending the selection with `shift`.
+pub fn Editor.set_caret(mut e: Editor, pos: Pos, shift: bool) {
+    let s = e.s.clone()
+    s.clear_born()
+    s.end_modes()
+    if shift {
+        if s.anchor.is_none() { s.anchor = .Some(s.caret) }
+    } else {
+        s.anchor = .None
+    }
+    if s.w.contains(pos.row) { s.caret = pos }
+    s.re()
+    e.done(move s)
+}
+
+/// Selects `[from, to)` of a row, the caret at `to`.
+pub fn Editor.select_range(mut e: Editor, row: u64, from: u64, to: u64) {
+    e.set_caret(Pos { row: row, i: from }, false)
+    e.set_caret(Pos { row: row, i: to }, true)
+}
+
+/// The selection as linear text, for the clipboard.
+pub fn Editor.selected_text(e: Editor) -> str {
+    let .Some(sel) = e.s.selection() else { return "" }
+    let d = e.s.d.clone()
+    let atoms: Vec<Atom> = []
+    for k in sel.from..sel.to { atoms.push(d.rows[sel.row].atoms[k].clone()) }
+    let r = d.row_of(move atoms)
+    d.row_linear(r)
+}
+
+/// Cut: removes the selection and returns its text.
+pub fn Editor.cut_selection(mut e: Editor) -> str {
+    let text = e.selected_text()
+    let .Some(sel) = e.s.selection() else { return "" }
+    let s = e.s.clone()
+    let _ = s.cut(sel)
+    e.done(move s)
+    text
+}
+
+/// Brackets filling a slot the caret is not in become the slot's, as they will be once the
+/// edit ends. The text is the same, so it is no new undo step.
+pub fn Editor.settle_slots(mut e: Editor) {
+    let inside: Set<u64> = []
+    for p in e.s.ancestry(e.s.caret.row) { let _ = inside.insert(p.row) }
+    if e.s.anchor is .Some(a) {
+        for p in e.s.ancestry(a.row) { let _ = inside.insert(p.row) }
+    }
+    let rows = e.s.d.rows_of()
+    let k = rows.len()
+    while k > 0 {
+        k -= 1
+        if !inside.contains(rows[k]) { e.s.absorb(rows[k]) }
+    }
+    e.s.re()
+    e.steps[e.at] = e.s.clone()
+}
+
+/// Every position the caret can be at, as ← → walk them.
+pub fn Editor.positions(e: Editor) -> Vec<Pos> {
+    let out: Vec<Pos> = []
+    for p in e.s.stops() {
+        if !p.skip { out.push(Pos { row: p.row, i: p.i }) }
+    }
+    out
+}
+
+/// Where a row is: the structure it is a slot of (`NONE` for the line's rows), and its place.
+pub fn Editor.where_is(e: Editor, row: u64) -> Where { e.s.at_row(row) }
+
+/// The caret in the first empty slot; false if there is none.
+pub fn Editor.to_first_hole(mut e: Editor) -> bool {
+    let hs = e.s.holes()
+    if hs.len() == 0 { return false }
+    e.set_caret(hs[0], false)
+    true
+}
+
+/// A line typed as words only (`A medida`), as prose detection reads it; None when it holds
+/// anything but names.
+pub fn Editor.plain_words(e: Editor) -> Option<str> {
+    let main = e.s.d.main
+    if e.s.d.show != .Plain || e.s.d.rows[main].atoms.len() == 0 { return .None }
+    let out: str = ""
+    for a in e.s.d.rows[main].atoms {
+        match a {
+            .G { s, .. } => {
+                if is_keyword(s) {
+                    out.push(" ")
+                    out.push(s)
+                    out.push(" ")
+                } else if is_name_cont(s) || is_name_start(s) || s == " " {
+                    out.push(s)
+                } else {
+                    return .None
+                }
+            }
+            .N(n) => {
+                if e.s.d.nodes[n].kind != .Sub { return .None }
+                out.push(".")
+                out.push(e.s.d.row_text(e.s.d.nodes[n].slots[0]))
+            }
+        }
+    }
+    let words = squeeze(out)
+    if e.s.space { words.push(" ") }
+    .Some(words)
+}
