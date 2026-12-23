@@ -438,7 +438,8 @@ priv fn pt_formulas(source: str) -> str {
 }
 
 /// What a reader sees of `source`, without the line ends and spaces a paragraph break moves.
-priv fn pt_words(source: str) -> str { shown(source).seen.replace("\n", "").replace(" ", "").clone() }
+// (a single quote curls by what stands beside it; the original stores it bare too)
+priv fn pt_words(source: str) -> str { shown(source).seen.replace("\n", "").replace(" ", "").replace("‘", "’").clone() }
 
 /// `after` is `before` with `c` put in somewhere, or `before` itself (a character refused).
 priv fn pt_one_more(before: str, after: str, c: str) -> bool {

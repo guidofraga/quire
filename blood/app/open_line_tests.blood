@@ -1,0 +1,25 @@
+/// A table's cell being typed is written with the note, and leaves it when given up.
+namespace quire.app
+
+test "a cell being typed is saved without closing it, and saved again when given up" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("quire-open-line")?
+        let dir = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let file = std.path.join(dir, "t.quire")
+        let s = State.new()
+        s.private_run = true
+        s.show_document(doc_of("{\"id\":\"t\",\"kind\":\"table\",\"at\":[0,0],\"rows\":[[\"a\",\"b\"],[\"1\",\"2\"]]}"), "")
+        assert s.write_to(file)
+        s.edit_cell("t", 1, 0)
+        s.type_line(0, "77")
+        open_typed(mut s)
+        assert s.dirty && s.write_to(file)
+        let saved = std.sys.Fs.read_text(std.path.join(file, "document.json"))?
+        assert saved.contains("77") && s.editing.is_some() && !s.dirty
+        s.editing = .None
+        open_typed(mut s)
+        assert s.dirty && s.write_to(file)
+        assert !std.sys.Fs.read_text(std.path.join(file, "document.json"))?.contains("77")
+    }
+}
