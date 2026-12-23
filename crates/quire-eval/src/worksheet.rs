@@ -132,7 +132,7 @@ impl Outcome {
 /// Every plain name in an expression (for function bodies, which run later).
 /// The defined name closest to a mistyped one: same letters in another case, `_` for `.`,
 /// or one edit away (two for longer names).
-fn nearest<'a>(name: &str, defined: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+pub(crate) fn nearest<'a>(name: &str, defined: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let fold = |s: &str| s.to_lowercase().replace('_', ".");
     let budget = if name.chars().count() > 4 { 2 } else { 1 };
     let mut best: Option<(usize, &str)> = None;
@@ -574,6 +574,28 @@ impl Worksheet {
         }
         for (i, o) in out.iter_mut().enumerate() {
             if looped.contains(&i) {
+                continue;
+            }
+            if let Some(name) = o.error.as_deref().and_then(|m| m.strip_suffix(" is not a known function")) {
+                let functions: Vec<(&str, usize, bool)> = defined
+                    .iter()
+                    .copied()
+                    .filter(|d| {
+                        matches!(parsed.get(d.1), Some(Ok(Expr::Define { lhs, .. })) if matches!(**lhs, Expr::Call(..)))
+                    })
+                    .collect();
+                if let Some(&(_, j, _)) = functions.iter().find(|&&(n, j, _)| n == name && j > i) {
+                    o.related = vec![j];
+                    o.fix = Some(Fix::DefinedBelow { index: j });
+                    o.error = Some(format!(
+                        "{name} is defined further down; move that definition above this one, or make it global with ~ (≡)"
+                    ));
+                } else if let Some(near) =
+                    crate::functions::closest(name, functions.iter().filter(|d| d.1 < i || d.2).map(|d| d.0))
+                {
+                    o.fix = Some(Fix::Rename { from: name.to_string(), to: near.to_string() });
+                    o.error = Some(format!("{name} is not a known function; did you mean {near}?"));
+                }
                 continue;
             }
             let Some(name) = o.error.as_deref().and_then(|m| m.strip_suffix(" is not defined")) else {
@@ -1654,7 +1676,10 @@ impl Worksheet {
                 // the body runs later; mark names that would resolve to constants or units now
                 let mut body_names = Vec::new();
                 names(rhs, &mut body_names);
-                for n in body_names {
+                // the body's own variables (`s := 0`, the `i` of a loop) are neither
+                let mut own = std::collections::HashSet::new();
+                crate::names::bound(rhs, &mut own);
+                for n in body_names.into_iter().filter(|n| !own.contains(n)) {
                     // marked documents read no bare name as a unit or a constant (π, e aside)
                     if params.contains(&n) || self.globals.contains_key(&n) || self.settings.marked_units {
                         continue;
@@ -2423,6 +2448,29 @@ mod tests {
         assert_eq!(out[2].fix, rename("KN", "kN"));
         assert_eq!(out[3].fix, Some(Fix::DefinedBelow { index: 4 }));
         assert_eq!(out[5].fix, None);
+    }
+
+    #[test]
+    fn a_variable_a_function_makes_for_itself_is_not_a_unit() {
+        let out = run(&["total(n) := block(s := 0, for(g, 1..n, s := s + g), s)", "f(x) := x*s", "total(4)"]);
+        assert!(out[0].units.is_empty() && out[0].constants.is_empty(), "{:?}", out[0].units);
+        assert!(out[0].names_read_as_units.is_empty());
+        assert_eq!(out[1].names_read_as_units, ["s"], "the second, where nothing defines s");
+        assert_eq!(out[2].shown.as_deref(), Some("10"));
+    }
+
+    #[test]
+    fn unknown_functions_come_with_a_fix() {
+        let out =
+            run(&["sqr(4)", "f(2)", "f(x) := x^2", "area(d) := d^2", "areaa(2)", "foo(1)", "sum(1, 2)"]);
+        let rename = |from: &str, to: &str| Some(Fix::Rename { from: from.into(), to: to.into() });
+        assert_eq!(out[0].fix, rename("sqr", "sqrt"));
+        assert_eq!(out[0].error.as_deref(), Some("sqr is not a known function; did you mean sqrt?"));
+        assert_eq!(out[1].fix, Some(Fix::DefinedBelow { index: 2 }));
+        assert_eq!(out[4].fix, rename("areaa", "area"));
+        assert_eq!(out[5].fix, None);
+        assert_eq!(out[5].error.as_deref(), Some("foo is not a known function"));
+        assert_eq!(out[6].error.as_deref(), Some("sum is written sum(v); sum(e, i, a, b)"));
     }
 
     #[test]

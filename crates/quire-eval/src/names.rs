@@ -285,7 +285,7 @@ fn bound_variable(name: &str, args: &[Expr]) -> Option<&'static [usize]> {
 
 /// Every name `e` binds while it is worked out: its assignments and the variables of its
 /// loops, sums, integrals and solvers.
-fn bound(e: &Expr, out: &mut HashSet<String>) {
+pub(crate) fn bound(e: &Expr, out: &mut HashSet<String>) {
     match e {
         Expr::Define { lhs, rhs, .. } => {
             match lhs.as_ref() {

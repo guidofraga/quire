@@ -682,6 +682,12 @@ impl<'u> Interp<'u> {
                             if k == 1 { "1 argument".to_string() } else { format!("{k} arguments") };
                         bail!("{name} takes {expected}, but got {}", args.len());
                     }
+                    if let Some(calls) = crate::functions::calls(name) {
+                        bail!("{name} is written {calls}");
+                    }
+                    if crate::functions::is_function(name) {
+                        bail!("{name} is symbolic: end the line with → instead of =");
+                    }
                     bail!("{name} is not a known function")
                 }
             },
