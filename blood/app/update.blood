@@ -327,6 +327,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         cmds.after(std.time.millis(DISK_POLL_MS), .DiskPoll)
         return
     }
+    math_elsewhere(mut s, msg is .Math(_) | .Tick(_) | .Refocus)
     apply(mut s, move msg, mut cmds)
     math_settle(mut s)
     // a save or a reload answers the banner at once
