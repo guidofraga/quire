@@ -25,7 +25,7 @@ pub fn editor_layout(d: quire.mathedit.Doc, size: f32, names: Names, state: Edit
     let ctx = Ctx { names: names.clone(), caret_row }
     let out = row_box(d, d.main, env, ctx, false, 0)
     if d.show != quire.mathedit.Mode.Plain {
-        operator(mut out, if d.show == quire.mathedit.Mode.Symbolic { "→" } else { "=" }, 0.26, env)
+        operator(mut out, if d.show == quire.mathedit.Mode.Symbolic { "→" } else { "=" }, 0.278, env)
         if state.result is .Some(r) {
             add(mut out, walk(r, env, ctx.names, 0))
             add(mut out, space(0.2, env))
@@ -73,7 +73,8 @@ pub fn draw_editor<Msg>(mut v: ui.View<Msg>, key: str, d: quire.mathedit.Doc, si
     for i in 0..b.runs.len() {
         let r = b.runs[i]
         let face = if r.face == ITALIC { ITALIC_FACE } else { MATH_FACE }
-        let ink = if r.faint { ui.Color.scale_alpha(inks.ink, 0.35) } else { inks.ink }
+        let tone = tone_ink(r.tone, inks.ink)
+        let ink = if r.faint { ui.Color.scale_alpha(tone, 0.35) } else { tone }
         let style = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(r.size, face) })
         place_text(mut v, i, r.text, r.x, asc + r.y - 0.762 * r.size, r.w, r.size, style)
     }
@@ -148,23 +149,23 @@ fn flush(mut out: Mbox, mut last: Mbox) {
 /// The display of an operator glyph and the space on each side of it, in ems.
 fn operator_look(s: str) -> (str, f32) {
     match s {
-        "+" => ("+", 0.22),
-        "-" => ("−", 0.22),
-        "±" => ("±", 0.22),
-        "*" => ("·", 0.14),
-        "%" => ("mod", 0.22),
-        "and" => ("∧", 0.22),
-        "or" => ("∨", 0.22),
+        "+" => ("+", 0.222),
+        "-" => ("−", 0.222),
+        "±" => ("±", 0.222),
+        "*" => ("·", 0.167),
+        "%" => ("mod", 0.278),
+        "and" => ("∧", 0.222),
+        "or" => ("∨", 0.222),
         "not" => ("¬", 0.04),
-        "=" => ("=", 0.26),
-        "==" => ("=", 0.26),
-        ":=" => ("≔", 0.26),
-        "≡" => ("≡", 0.26),
-        "<" => ("<", 0.26),
-        ">" => (">", 0.26),
-        "≤" => ("≤", 0.26),
-        "≥" => ("≥", 0.26),
-        "≠" => ("≠", 0.26),
+        "=" => ("=", 0.278),
+        "==" => ("=", 0.278),
+        ":=" => ("≔", 0.278),
+        "≡" => ("≡", 0.278),
+        "<" => ("<", 0.278),
+        ">" => (">", 0.278),
+        "≤" => ("≤", 0.278),
+        "≥" => ("≥", 0.278),
+        "≠" => ("≠", 0.278),
         ".." => ("..", 0.1),
         _ => (s.clone(), 0.0),
     }
@@ -232,12 +233,15 @@ fn row_box(d: quire.mathedit.Doc, row: u64, env: Env, ctx: Ctx, plain: bool, dep
             while end < n && quire.mathedit.is_name_cont(glyph_of(d.rows[row].atoms[end])) { end += 1 }
             let word = ""
             for k in i..end { word.push(glyph_of(d.rows[row].atoms[k])) }
-            let slanted = !plain && variable(word) && !ctx.names.units.contains(word) && !ctx.names.constants.contains(word)
+            let unit = ctx.names.units.contains(word)
+            let slanted = !plain && variable(word) && !unit && !ctx.names.constants.contains(word)
             for k in i..end {
                 last.stops.push(Stop { row, i: k, x: last.w, y: 0.0, asc, desc })
-                add(mut last, text(glyph_of(d.rows[row].atoms[k]), if slanted { ITALIC } else { UPRIGHT }, s))
+                let ch = glyph_of(d.rows[row].atoms[k])
+                let one = upright(if slanted { slant(ch) } else { ch }, env)
+                if unit { toned(mut one, UNIT_TONE) }
+                add(mut last, one)
             }
-            if slanted { last.w += 0.02 * s }
             i = end
             value = true
             continue
@@ -250,7 +254,7 @@ fn row_box(d: quire.mathedit.Doc, row: u64, env: Env, ctx: Ctx, plain: bool, dep
             add(mut last, space(HAIR_SPACE, env))
         } else if g == "," || g == ";" {
             add(mut last, upright(g, env))
-            add(mut last, space(if env.compact { 0.08 } else { 0.18 }, env))
+            add(mut last, space(0.167, env))
             value = false
         } else if g == "!" {
             add(mut last, upright(g, env))
@@ -376,7 +380,7 @@ fn loop_box(d: quire.mathedit.Doc, id: u64, word: str, env: Env, ctx: Ctx, depth
     add(mut head, space(0.3, env))
     for k in 0..(if count > 0 { count - 1 } else { 0 }) {
         if k > 0 {
-            if count == 3 { operator(mut head, "∈", 0.26, env) } else {
+            if count == 3 { operator(mut head, "∈", 0.278, env) } else {
                 add(mut head, upright(",", env))
                 add(mut head, space(0.18, env))
             }

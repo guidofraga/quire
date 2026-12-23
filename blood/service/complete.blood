@@ -23,16 +23,16 @@ pub fn quantity_text(v: f64, dim: quire.units.Dim, units: quire.units.Registry) 
 }
 
 /// What a unit previews as: its value in SI, or its name when the value is one of it.
-fn unit_preview(name: str, u: quire.units.Unit, title: str) -> str {
-    let value = quantity_text(u.factor, u.dim, quire.units.Registry.new())
+fn unit_preview(name: str, u: quire.units.Unit, title: str, units: quire.units.Registry) -> str {
+    let value = quantity_text(u.factor, u.dim, units)
     if value == "1 '${name}" { title.clone() } else { value }
 }
 
 /// The text that gives a unit its name there: `°C`, or `'%` where a plain name would not read
 /// as that unit (a variable of the same name, a quoted-only unit, or a name that is not one word).
-fn unit_insert(name: str, variable: bool) -> str {
+fn unit_insert(name: str, variable: bool, units: quire.units.Registry) -> str {
     let word = !name.is_empty() && !name.contains(".") && !name.contains("/") && !name.contains(" ") && !name.contains("%")
-    let bare = word && !variable && quire.units.Registry.lookup_bare(quire.units.Registry.new(), name.clone()).is_some()
+    let bare = word && !variable && quire.units.Registry.lookup_bare(units, name.clone()).is_some()
     if bare { name.clone() } else { "'${name}" }
 }
 
@@ -126,6 +126,7 @@ fn char_count(s: str) -> u64 { quire.service.unit_search.char_count(s) }
 /// own units (`custom`), its variables (`yours`, kind "variable") and the constants. A query
 /// starting with `'` also lists the units that are written only quoted.
 pub fn complete_units(query: str, h: Here) -> Vec<Completion> {
+    let units = h.units.clone()
     let yours = here_names(h.clone())
     let custom = h.custom.clone()
     let quoted = query.starts_with("'")
@@ -139,14 +140,14 @@ pub fn complete_units(query: str, h: Here) -> Vec<Completion> {
         if quoted || !i.quoted {
             let name = i.symbol.clone()
             let variable = yours.contains(name)
-            let quoted_only = i.quoted && quire.units.Registry.lookup_bare(quire.units.Registry.new(), name).is_none()
+            let quoted_only = i.quoted && quire.units.Registry.lookup_bare(units.clone(), name).is_none()
             let cand = quire.service.unit_search.unit_candidate(i.clone(), order)
             let title = i.title.clone()
             let quantity = i.quantity.clone()
             if quire.service.unit_search.rank(q, cand) is .Some(r) {
                 keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
-                let preview = unit_preview(name.clone(), i.unit, title)
-                rows.push(Completion { name: name.clone(), kind: "unit", insert: unit_insert(name, variable), preview, title: .Some(title), quantity, quoted_only })
+                let preview = unit_preview(name.clone(), i.unit, title, units.clone())
+                rows.push(Completion { name: name.clone(), kind: "unit", insert: unit_insert(name, variable, units.clone()), preview, title: .Some(title), quantity, quoted_only })
             }
         }
         order += 1
@@ -155,7 +156,10 @@ pub fn complete_units(query: str, h: Here) -> Vec<Completion> {
         let cand = quire.service.unit_search.Candidate { symbol: n.clone(), aliases: Vec.new(), title: "", quantity: .None, class: quire.service.unit_search.CONSTANT_CLASS, quoted: false, prefix: "", order: 0 }
         if quire.service.unit_search.rank(q, cand) is .Some(r) {
             keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
-            rows.push(Completion { name: n.clone(), kind: "unit", insert: unit_insert(n.clone(), false), preview: "", title: .None, quantity: .None, quoted_only: false })
+            // the document's own unit: its value in SI, as Rust's `Here::unit`
+            let preview = if quire.units.Registry.lookup(units.clone(), n.clone()) is .Some(u) { quantity_text(u.factor, u.dim, units.clone()) } else { "" }
+            let quantity: Option<str> = if quire.units.Registry.lookup(units.clone(), n.clone()) is .Some(u) { quire.units.quantity_of(u.dim) } else { Option.None }
+            rows.push(Completion { name: n.clone(), kind: "unit", insert: unit_insert(n.clone(), false, units.clone()), preview, title: .None, quantity, quoted_only: false })
         }
     }
     let yo: u64 = 0
@@ -172,10 +176,10 @@ pub fn complete_units(query: str, h: Here) -> Vec<Completion> {
         let quantity = quire.units.quantity_of(c.dim)
         let cand = quire.service.unit_search.Candidate { symbol: c.name.clone(), aliases: Vec.new(), title: c.title.clone(), quantity: quantity.clone(), class: quire.service.unit_search.CONSTANT_CLASS, quoted: false, prefix: "", order: co }
         if quire.service.unit_search.rank(q, cand) is .Some(r) {
-            let bare = quire.units.Registry.lookup_bare(quire.units.Registry.new(), c.name).is_none()
+            let bare = quire.units.Registry.lookup_bare(units.clone(), c.name).is_none()
             let insert = if bare { c.name.clone() } else { "#${c.name}" }
             keys.push(sort_key(r.quoted, r.tier, r.class, r.len, r.order))
-            rows.push(Completion { name: c.name.clone(), kind: "constant", insert, preview: quantity_text(c.value, c.dim, quire.units.Registry.new()), title: .Some(c.title.clone()), quantity, quoted_only: false })
+            rows.push(Completion { name: c.name.clone(), kind: "constant", insert, preview: quantity_text(c.value, c.dim, units.clone()), title: .Some(c.title.clone()), quantity, quoted_only: false })
         }
         co += 1
     }
@@ -337,6 +341,7 @@ fn builtin_names() -> Vec<str> {
 /// without repeats. A prefix that is a unit in full (`kN`) is listed too.
 pub fn complete(prefix: str, h: Here) -> Vec<Completion> {
     let out = Vec.new()
+    let units = h.units.clone()
     let yours = here_names(h.clone())
     let custom = h.custom.clone()
     for y in yours.clone() {
@@ -355,9 +360,9 @@ pub fn complete(prefix: str, h: Here) -> Vec<Completion> {
     for n in sort_names(cnames) {
         let c = find_const(consts.clone(), n.clone())
         let variable = yours.contains(n.clone())
-        let bare = !variable && quire.units.Registry.lookup_bare(quire.units.Registry.new(), n.clone()).is_none()
+        let bare = !variable && quire.units.Registry.lookup_bare(units.clone(), n.clone()).is_none()
         let insert = if bare { n.clone() } else { "#${n}" }
-        let preview = quantity_text(c.value, c.dim, quire.units.Registry.new())
+        let preview = quantity_text(c.value, c.dim, units.clone())
         out.push(Completion { name: n.clone(), kind: "constant", insert, preview, title: .Some(c.title.clone()), quantity: quire.units.quantity_of(c.dim), quoted_only: false })
     }
     let names = Vec.new()
@@ -371,13 +376,13 @@ pub fn complete(prefix: str, h: Here) -> Vec<Completion> {
             names.push(n.clone())
         }
     }
-    if !prefix.is_empty() && quire.units.Registry.lookup_bare(quire.units.Registry.new(), prefix).is_some() {
+    if !prefix.is_empty() && quire.units.Registry.lookup_bare(units.clone(), prefix).is_some() {
         names.push(prefix.clone())
     }
-    let units = sort_names(names)
+    let names_sorted = sort_names(names)
     let last = ""
-    for n in units {
-        if n == last || quire.units.Registry.lookup(quire.units.Registry.new(), n.clone()).is_none() {
+    for n in names_sorted {
+        if n == last || quire.units.Registry.lookup(units.clone(), n.clone()).is_none() {
             continue
         }
         last = n.clone()
@@ -385,8 +390,8 @@ pub fn complete(prefix: str, h: Here) -> Vec<Completion> {
         let info = quire.units.unit_info(n.clone())
         let quantity: Option<str> = if info is .Some(i) { i.quantity } else { Option.None }
         let title: Option<str> = if info is .Some(i) { .Some(i.title.clone()) } else { Option.None }
-        let quoted_only = info is .Some(i) && i.quoted && quire.units.Registry.lookup_bare(quire.units.Registry.new(), n.clone()).is_none()
-        out.push(Completion { name: n.clone(), kind: "unit", insert: unit_insert(n.clone(), variable), preview: "", title, quantity, quoted_only })
+        let quoted_only = info is .Some(i) && i.quoted && quire.units.Registry.lookup_bare(units.clone(), n.clone()).is_none()
+        out.push(Completion { name: n.clone(), kind: "unit", insert: unit_insert(n.clone(), variable, units.clone()), preview: "", title, quantity, quoted_only })
     }
     out
 }

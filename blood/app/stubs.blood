@@ -24,7 +24,6 @@ pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
 pub fn format_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
 
 // Tables and controls (table_view.blood, controls_view.blood).
-pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) { table_view(s, mut v, item, p) }
 pub fn choice_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) { content_placeholder(mut v, item) }
 pub fn solve_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) { content_placeholder(mut v, item) }
 pub fn values_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) { content_placeholder(mut v, item) }
