@@ -87,7 +87,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
     let typeset = (number_of(styles, "typography") ?? 0.0) >= 2.0
     let body_pt = number_of(member(styles, "body"), "size") ?? (if typeset { 10.5 } else { 10.0 })
     let math_pt = number_of(member(styles, "math"), "size") ?? (if typeset { body_pt } else { 12.0 })
-    let family: u64 = if !typeset || text_of(member(styles, "body"), "font") == "Quire Sans" { 4 } else { 0 }
+    let family: u64 = if text_of(member(styles, "body"), "font") == "Quire Sans" { 4 } else if !typeset { sans_of(fonts) } else { 0 }
     // `load_fonts` refused a math face without its table
     let .Some(table) = math_face(fonts) else { return [] }
     let math = MathFace { font: move table, data: fonts[MATH_FONT].data.clone() }

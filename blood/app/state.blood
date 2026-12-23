@@ -44,6 +44,8 @@ pub struct Item {
     rows: Vec<Vec<str>> = []
     /// The formula column its note lines up after; 0 when it stands alone.
     note_col: f64 = 0.0
+    /// Its math size in px.
+    size: f32 = 14.0
     symbolic: bool = false
     /// A table's first row and first column are headings.
     cells: Vec<Vec<quire.eval.sheet.CellOutcome>> = []
@@ -761,6 +763,12 @@ pub fn page_geom(d: quire.doc.Document) -> PageGeom {
 /// The space between two sheets.
 pub const SHEET_GAP: f64 = 28.0
 
+/// `styles.<kind>.size`, in points.
+fn style_size(doc: quire.doc.Document, kind: str) -> Option<f64> {
+    if doc.json.get_view("styles") is .Some(st) && st.get_view(kind) is .Some(k) && k.get_view("size") is .Some(v) { return v.as_f64() }
+    .None
+}
+
 fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
     let it = Item { id: r.id.clone(), kind: r.kind.clone(), x, y }
     let room = if column - x < 80.0 { 80.0 } else { column - x }
@@ -863,7 +871,11 @@ pub fn State.refresh(mut s: State) {
     let items: Vec<Item> = []
     s.geom = page_geom(s.doc)
     let typography = if s.doc.json.get_view("styles") is .Some(st) { member_num(st.to_owned(), "typography") ?? 0.0 } else { 0.0 }
-    s.math_size = if typography >= 2.0 { 14.0 } else { 16.0 }
+    // app/src/typography.ts: points from the style, else the body size of typeset documents,
+    // else 10; older typography draws 1.2 times larger.
+    let doc_pt = style_size(s.doc, "math") ?? (if typography >= 2.0 { style_size(s.doc, "body") ?? 10.5 } else { 10.0 })
+    let css = if typography >= 2.0 { 96.0 / 72.0 } else { 96.0 / 72.0 * 1.2 }
+    s.math_size = (doc_pt * css).to_f32()
     let view = if s.doc.json.get_view("page") is .Some(page) { member_str(page.to_owned(), "view") } else { "" }
     s.canvas = view != "pages"
     if s.canvas {
@@ -872,6 +884,12 @@ pub fn State.refresh(mut s: State) {
         s.geom = PageGeom { w: 1280.0, h: 100000.0, top: 23.0, left: 47.0, right: 1280.0 - 47.0 - width, bottom: 0.0 }
     }
     collect(s.doc.regions, 0.0, 0.0, s.geom.w - s.geom.left - s.geom.right, mut items)
+    for i in 0..items.len() {
+        items[i].size = s.math_size
+        if find_region(s.doc, items[i].id) is .Some(r) && r.json.get_view("style") is .Some(style) && style.get_view("size") is .Some(v) && v.as_f64() is .Some(pt) {
+            items[i].size = (pt * css).to_f32()
+        }
+    }
     items.sort_by({ a, b => reading_order(a, b) })
     s.checks = 0
     s.failing = 0
@@ -955,7 +973,7 @@ pub fn State.refresh(mut s: State) {
     }
     s.pages = paginate(mut items, s.geom)
     for it in items { s.text.set_page(it.id, (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
-    align_notes(mut items, s.math_size)
+    align_notes(mut items)
     s.items = move items
 }
 
@@ -1149,7 +1167,7 @@ pub fn baseline_of(item: Item, size: f32) -> (f32, f32) {
 }
 
 fn math_height(item: Item) -> f64 {
-    let (asc, desc) = baseline_of(item, MATH_SIZE)
+    let (asc, desc) = baseline_of(item, item.size)
     (asc + desc).to_f64() + 1.0
 }
 
@@ -1163,11 +1181,10 @@ pub fn State.may_discard(mut s: State, what: str) -> bool {
 
 /// The height of one row of a contents or summary list; a check is as tall as its formula.
 pub fn contents_row_height(items: Vec<Item>, row: Vec<str>) -> f64 {
-    let size = MATH_SIZE
     if row.len() > 2 {
         for it in items {
             if it.id == row[2] {
-                let (asc, desc) = baseline_of(it, size)
+                let (asc, desc) = baseline_of(it, it.size)
                 return std.f64.max((asc + desc).to_f64() + 4.0, 22.0)
             }
         }
@@ -1177,12 +1194,12 @@ pub fn contents_row_height(items: Vec<Item>, row: Vec<str>) -> f64 {
 
 /// Lines the notes of formulas one under another at the same left edge up into a column
 /// (`noteAlign.ts`): the widest formula sets it, unless that would reach a region beside.
-fn align_notes(mut items: Vec<Item>, size: f32) {
+fn align_notes(mut items: Vec<Item>) {
     let widths: Vec<f64> = []
     for it in items {
         let w = 0.0
         if it.kind == "math" && it.note != "" && it.input is .Some(e) {
-            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, size, names_of(it))
+            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it))
             w = m.0.to_f64()
         }
         widths.push(w)
