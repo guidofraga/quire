@@ -10,8 +10,8 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let ground = v.style(ui.Style { bg: .Some(if s.canvas { paper() } else { p.canvas }) })
     let g = s.geom
     v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, if s.canvas { 0.0 } else { 24.0 }) }) { mut v =>
-        v.col("center", ui.Box { align: .Center }) { mut v =>
-        v.stack("sheet", ui.Box { w: .Fixed(px(s, g.w)) }) { mut v =>
+        v.col("center", camera_box(s)) { mut v =>
+        v.stack("sheet", sheet_box(s)) { mut v =>
             let white = v.style(ui.Style {
                 bg: .Some(paper()), border: .Some(rgba(0x000000, 0.12)), border_w: 0.5
                 shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.14
@@ -38,12 +38,14 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             if s.items.len() == 0 { blank_hint(s, mut v) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
                 let item = s.items[i]
-                v.col("editor", ui.Box { w: .Hug, pad: inset(px(s, g.left + item.x), px(s, item.page_y)) }) { mut v =>
+                let at = if ed.kind is .Line { math_editor_inset(s, item) } else { inset(px(s, g.left + item.x), px(s, item.page_y)) }
+                v.col("editor", ui.Box { w: .Hug, pad: at }) { mut v =>
                     editor_view(s, mut v, item, p)
                 }
             }
         }
         }
+        if s.canvas { canvas_input(s, mut v) }
     }
 }
 
@@ -147,7 +149,7 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             bg: .Some(if selected && !editing { rgba(0x2f6fdf, 0.05) } else { ui.Color.clear() })
         })
         let inner = ui.Insets { left: 4.0, top: 2.5, right: 2.0, bottom: 1.5, specified: true }
-        let width = if item.kind == "math" && !cell { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: px(s, item.w + 6.0) } }
+        let width = if item.kind == "math" && !cell || item.kind == "table" && cell { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: px(s, item.w + 6.0) } }
         v.col("box", ui.Box { w: width, style: frame, pad: inner }) { mut v =>
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))
@@ -286,17 +288,7 @@ fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         }
         line_text(mut v, "hint", "Djot source · Enter: new line · Esc: done", px(s, 10.0), 0, page_muted())
     } else {
-        let field = field_style(mut v, p, px(s, 15.0))
-        v.field("ed", "Math line", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 28.0)) }) { move t => Msg.Type { line: 0, text: move t } }
-        let typed = quire.ast.parse_lenient(ed.lines[0])
-        v.row("preview", ui.Box { w: .Hug, gap: px(s, 8.0), align: .Center }) { mut v =>
-            if typed is .Some(e) { quire.app.math_view.draw(mut v, "expr", e, px(s, 15.0), page_ink()) }
-            if ed.preview_result is .Some(e) {
-                line_text(mut v, "eq", "=", px(s, 15.0), quire.app.math_view.MATH_FACE, page_ink())
-                quire.app.math_view.draw(mut v, "result", e, px(s, 15.0), result_ink())
-            } else if ed.preview != "" { line_text(mut v, "answer", "= ${ed.preview.replace("'", "")}", px(s, 15.0), 0, result_ink()) }
-        }
-        if ed.preview_error != "" { line_text(mut v, "error", ed.preview_error, px(s, 11.0), 0, error_ink()) }
+        math_editor_view(s, mut v, item)
     }
 }
 
