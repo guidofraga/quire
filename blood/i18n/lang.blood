@@ -11,14 +11,18 @@ pub enum Lang { En, PtBr, Es }
 
 /// A value put into a message's `{name}` placeholder. A number is written in the language's style
 /// (`1,234` in English, `1.234` in Portuguese and Spanish), so it is kept as a number until rendering.
-pub struct Arg { name: str, text: str, n: i64, is_num: bool }
+pub struct Arg { name: str, text: str, n: i64, x: f64, is_num: bool, is_float: bool }
 
 pub fn Arg.of_str(name: str, text: str) -> Arg {
-    Arg { name: name.clone(), text: text.clone(), n: 0, is_num: false }
+    Arg { name: name.clone(), text: text.clone(), n: 0, x: 0.0, is_num: false, is_float: false }
 }
 
 pub fn Arg.of_int(name: str, n: i64) -> Arg {
-    Arg { name: name.clone(), text: "", n: n, is_num: true }
+    Arg { name: name.clone(), text: "", n: n, x: 0.0, is_num: true, is_float: false }
+}
+
+pub fn Arg.of_f64(name: str, x: f64) -> Arg {
+    Arg { name: name.clone(), text: "", n: 0, x: x, is_num: true, is_float: true }
 }
 
 fn is_sep(c: u8) -> bool { c == 45 || c == 95 || c == 46 || c == 64 }
@@ -140,6 +144,28 @@ pub fn format_int(lang: Lang, n: i64) -> str {
     if neg { "-${out}" } else { out }
 }
 
+/// A number with up to 3 fraction digits, rounded half away from zero, as the interface writes it
+/// (`1.234,5` in Portuguese): Intl's default for formatNumber.
+pub fn format_f64(lang: Lang, x: f64) -> str {
+    let neg = x < 0.0
+    let a = if neg { 0.0 - x } else { x }
+    let m: u64 = (a * 1000.0 + 0.5).to_u64()
+    let whole = format_int(lang, (m / 1000).to_i64())
+    let frac = m % 1000
+    let dec = match lang {
+        .En => ".",
+        .PtBr => ",",
+        .Es => ",",
+    }
+    let body = if frac == 0 { whole } else {
+        let digits = if frac < 10 { "00${frac}" } else if frac < 100 { "0${frac}" } else { "${frac}" }
+        let end: u64 = 3
+        while end > 1 && digits.byte(end - 1) == 48 { end -= 1 }
+        "${whole}${dec}${digits[0..end]}"
+    }
+    if neg && m != 0 { "-${body}" } else { body }
+}
+
 /// Puts the values into a template: `{name}` takes the value named `name`; a name with no value
 /// stays as it is (`{b}`), so a missing value shows.
 fn render(lang: Lang, template: str, values: [Arg]) -> str {
@@ -158,7 +184,13 @@ fn render(lang: Lang, template: str, values: [Arg]) -> str {
                 while k < values.len() && !found {
                     if values[k].name == name {
                         found = true
-                        v = if values[k].is_num { format_int(lang, values[k].n) } else { values[k].text }
+                        v = if values[k].is_float {
+                            format_f64(lang, values[k].x)
+                        } else if values[k].is_num {
+                            format_int(lang, values[k].n)
+                        } else {
+                            values[k].text.clone()
+                        }
                     }
                     k += 1
                 }

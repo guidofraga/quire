@@ -4,7 +4,7 @@ priv fn show(xs: Vec<Inline>) -> str {
     let out: str = ""
     for x in xs {
         let part: str = match x {
-            .Text(s) => s.clone()
+            .Text(s) | .Smart(s) => s.clone()
             .Softbreak => " "
             .Hardbreak => "<br>"
             .Emph(k) => "<em>${show(k)}</em>"
