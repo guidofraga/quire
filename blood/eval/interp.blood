@@ -129,36 +129,10 @@ pub fn holds_matrix(env: Env, it: Interp, name: str) -> bool {
 
 // ---- constants and units ----
 
-priv fn si(m: i32, kg: i32, s: i32, a: i32, k: i32, mol: i32) -> quire.units.Dim {
-    quire.units.Dim.ints([m, kg, s, a, k, mol, 0])
-}
-
-priv fn plain(v: f64) -> Option<Quantity> { .Some(Quantity { v }) }
-
-/// The built-in constant of this name (CODATA 2018 / SI exact values).
+/// The built-in constant of this name.
 priv fn constant_of(name: str) -> Option<Quantity> {
-    match name {
-        "π" | "pi" => plain(std.f64.PI),
-        "e" => plain(std.f64.E),
-        "∞" => plain(std.f64.INFINITY),
-        "g" => .Some(Quantity { v: 9.80665, dim: si(1, 0, -2, 0, 0, 0) }),
-        "c" => .Some(Quantity { v: 299792458.0, dim: si(1, 0, -1, 0, 0, 0) }),
-        "G" => .Some(Quantity { v: 6.67430e-11, dim: si(3, -1, -2, 0, 0, 0) }),
-        "h" => .Some(Quantity { v: 6.62607015e-34, dim: si(2, 1, -1, 0, 0, 0) }),
-        "ħ" => .Some(Quantity { v: 1.054571817e-34, dim: si(2, 1, -1, 0, 0, 0) }),
-        "k.B" => .Some(Quantity { v: 1.380649e-23, dim: si(2, 1, -2, 0, -1, 0) }),
-        "N.A" => .Some(Quantity { v: 6.02214076e23, dim: si(0, 0, 0, 0, 0, -1) }),
-        "R" => .Some(Quantity { v: 8.314462618, dim: si(2, 1, -2, 0, -1, -1) }),
-        "q.e" => .Some(Quantity { v: 1.602176634e-19, dim: si(0, 0, 1, 1, 0, 0) }),
-        "m.e" => .Some(Quantity { v: 9.1093837015e-31, dim: si(0, 1, 0, 0, 0, 0) }),
-        "m.p" => .Some(Quantity { v: 1.67262192369e-27, dim: si(0, 1, 0, 0, 0, 0) }),
-        "ε.0" => .Some(Quantity { v: 8.8541878128e-12, dim: si(-3, -1, 4, 2, 0, 0) }),
-        "μ.0" => .Some(Quantity { v: 1.25663706212e-6, dim: si(1, 1, -2, -2, 0, 0) }),
-        "σ.SB" => .Some(Quantity { v: 5.670374419e-8, dim: si(0, 1, -3, 0, -4, 0) }),
-        "ρ.w" => .Some(Quantity { v: 999.97, dim: si(-3, 1, 0, 0, 0, 0) }),
-        "p.atm" => .Some(Quantity { v: 101325.0, dim: si(-1, 1, -2, 0, 0, 0) }),
-        _ => .None,
-    }
+    let .Some(c) = quire.eval.constants.lookup(name) else { return .None }
+    .Some(Quantity { v: c.value, dim: c.dim_of() })
 }
 
 priv fn predefined(name: str) -> bool {
@@ -367,62 +341,20 @@ priv fn compare_chain(env: Env, mut it: Interp, first: quire.ast.Expr, rest: Vec
     Value.bool(holds)
 }
 
-/// Element (1-based) of a matrix.
-priv fn element_of(m: Matrix, idx: [i64]) -> Value fails { EvalError } {
-    let r: i64 = 0
-    let c: i64 = 0
-    if idx.len() == 1 {
-        if m.cols == 1 {
-            r = idx[0]
-            c = 1
-        } else if m.rows == 1 {
-            r = 1
-            c = idx[0]
-        } else {
-            fail ierr("a ${m.rows}×${m.cols} matrix needs two indices")
-        }
-    } else if idx.len() == 2 {
-        r = idx[0]
-        c = idx[1]
-    } else {
-        fail ierr("too many indices")
-    }
-    if r < 1 || c < 1 || r > m.rows.to_i64() || c > m.cols.to_i64() {
-        fail ierr("index ($r, $c) is outside the ${m.rows}×${m.cols} matrix (indices start at 1)")
-    }
-    m.data[(r - 1).to_u64() * m.cols + (c - 1).to_u64()].clone()
-}
-
-priv fn indices(values: Vec<Value>) -> Vec<i64> fails { EvalError } {
-    let out: Vec<i64> = Vec.with_capacity(values.len())
-    for v in values { out.push(quire.eval.ops.as_int(v, "an index")?) }
-    out
-}
-
-priv fn element_value(base: Value, ix: Vec<Value>) -> Value fails { EvalError } {
-    match base {
-        .Matrix(m) => element_of(m, indices(ix)?)?,
-        // a formula with an index is a formula: x[2] for x with no value
-        .Sym(_) => fail ierr("formulas with symbols are not ported yet"),
-        _ => fail ierr("indexing needs a matrix, not ${quire.eval.ops.kind(base)}"),
-    }
-}
-
 priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
     // `M[i, j]` reads the matrix where it is, without copying it
     if base is .Ident(name) && holds_matrix(env, it, name) {
         note_shadow(mut it, name)
         let ix = eval_all(env, mut it, at)?
-        let idx = indices(ix)?
         if local_at(it, name) is .Some(i) {
             return match it.frames[it.frames.len() - 1].vals[i] {
-                .Val(v) => match v { .Matrix(m) => element_of(m, idx)?, _ => fail ierr("$name has changed") },
+                .Val(v) => quire.eval.builtins.index(v, ix)?,
                 _ => fail ierr("$name has changed"),
             }
         }
         return match env.get_at(name, it.at) {
             .Some(b) => match b {
-                .Val(v) => match v { .Matrix(m) => element_of(m, idx)?, _ => fail ierr("$name has changed") },
+                .Val(v) => quire.eval.builtins.index(v, ix)?,
                 _ => fail ierr("$name has changed"),
             },
             .None => fail ierr("$name has changed"),
@@ -430,7 +362,9 @@ priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.as
     }
     let b = eval(env, mut it, base)?
     let ix = eval_all(env, mut it, at)?
-    element_value(b, ix)?
+    // a formula with an index is a formula: x[2] for x with no value
+    if b is .Sym(e) { return quire.eval.symbolic.element(e, ix)? }
+    quire.eval.builtins.index(b, ix)?
 }
 
 priv fn matrix(env: Env, mut it: Interp, rows: Vec<Vec<quire.ast.Expr>>) -> Value fails { EvalError } {
@@ -603,10 +537,13 @@ priv fn assign_local(env: Env, mut it: Interp, lhs: quire.ast.Expr, move v: Valu
             let .Ident(name) = base else { fail ierr("the indexed target must be a variable name") }
             let idx: Vec<i64> = []
             for i in at { idx.push(int_of(env, mut it, i, "an index")?) }
+            // refuse a bad target before the matrix is taken out, so a failure leaves it as it was
+            let _ = target_of(idx)?
             // a matrix of this frame is changed where it is; one from outside is copied once
             let current: Option<Value> = .None
             if local_at(it, name) is .Some(i) {
                 let t = it.frames.len() - 1
+                check_growth(it.frames[t].vals[i], target_of(idx)?)?
                 match move std.mem.replace(mut it.frames[t].vals[i], Binding.Removed) {
                     .Val(old) => { current = .Some(move old) },
                     other => { it.frames[t].vals[i] = move other },
@@ -623,8 +560,20 @@ priv fn assign_local(env: Env, mut it: Interp, lhs: quire.ast.Expr, move v: Valu
     }
 }
 
-/// `v[i] := x` / `M[i, j] := x`, growing the matrix (filled with 0) as needed.
-pub fn set_element(move current: Option<Value>, idx: [i64], move v: Value) -> Value fails { EvalError } {
+priv struct Target { r: u64, c: u64 }
+
+priv fn check_growth(b: Binding, t: Target) fails { EvalError } {
+    let rows: u64 = 1
+    let cols: u64 = 1
+    if b is .Val(v) && v is .Matrix(m) {
+        rows = m.rows
+        cols = m.cols
+    }
+    if t.r <= rows && t.c <= cols { return }
+    quire.eval.ops.check_size(if t.r > rows { t.r } else { rows }, if t.c > cols { t.c } else { cols })?
+}
+
+priv fn target_of(idx: [i64]) -> Target fails { EvalError } {
     let r: i64 = 0
     let c: i64 = 1
     if idx.len() == 1 {
@@ -636,8 +585,14 @@ pub fn set_element(move current: Option<Value>, idx: [i64], move v: Value) -> Va
         fail ierr("assignment needs one or two indices")
     }
     if r < 1 || c < 1 || r > 100_000 || c > 100_000 { fail ierr("index ($r, $c) is out of range (indices start at 1)") }
-    let ru = r.to_u64()
-    let cu = c.to_u64()
+    Target { r: r.to_u64(), c: c.to_u64() }
+}
+
+/// `v[i] := x` / `M[i, j] := x`, growing the matrix (filled with 0) as needed.
+pub fn set_element(move current: Option<Value>, idx: [i64], move v: Value) -> Value fails { EvalError } {
+    let t = target_of(idx)?
+    let ru = t.r
+    let cu = t.c
     let m = match move current {
         .Some(old) => match move old {
             .Matrix(x) => x,
@@ -745,6 +700,9 @@ priv fn is_system(env: Env, it: Interp, args: Vec<quire.ast.Expr>) -> bool {
 
 priv fn call_builtin(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
     let vals = eval_all(env, mut it, args)?
+    // elementary functions of a formula stay formulas
+    let formula = quire.eval.symbolic.elementary_call(name, vals)?
+    if formula.is_some() { return took(move formula)? }
     // importData, importData.XLSX..: the spreadsheets carried in the document
     if name == "importData" || name.starts_with("importData.") {
         return import_data(env, name, vals)?
@@ -759,7 +717,7 @@ priv fn call_builtin(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Ex
     if r4.is_some() { return took(move r4)? }
     let r5 = quire.eval.extras.call(name, vals)?
     if r5.is_some() { return took(move r5)? }
-    if unsupported_why(name) is .Some(why) { fail ierr(why) }
+    if quire.eval.special.unsupported(name) is .Some(why) { fail ierr(why) }
     // one of the document's functions, called with another number of arguments
     for k in 0..17u64 {
         if k == args.len() { continue }
@@ -774,19 +732,6 @@ priv fn call_builtin(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Ex
 priv fn took(move r: Option<Value>) -> Value fails { EvalError } {
     let .Some(v) = move r else { fail ierr("no result") }
     v
-}
-
-/// Why `name` is not a function in Quire, when that deserves more than "not a known function".
-priv fn unsupported_why(name: str) -> Option<str> {
-    match name {
-        "random" => .Some("random is not supported: a worksheet gives the same results every time it is calculated"),
-        "eigenvals" | "numden" => .Some("$name is not supported yet"),
-        "wfile" | "rfile" | "dfile" | "ImportData" => .Some("$name reads or writes files, which worksheets in Quire don't do: for data, use Insert ▸ Table from CSV…"),
-        "last" => .Some("last is not a built-in function: write v[length(v)] for the last element"),
-        "lookup" => .Some("lookup is not a built-in function: findrows(M, x, j) picks the rows whose column j is x"),
-        "SetUnits" => .Some("SetUnits is not a built-in function: multiply by the unit instead (x*1 m)"),
-        _ => .None,
-    }
 }
 
 /// Calls a user function: its body sees the names bound where it was defined.
@@ -1176,7 +1121,7 @@ priv fn show_quantity(env: Env, q: Quantity) -> str {
     try {
         out = format_value(.Num(q), DisplaySpec {}, DisplaySettings {}, env.units, [])?
     } catch {
-        EvalError { .. } => { out = "${q.v}" },
+        EvalError { .. } => { out = quire.eval.builtins.num_text(q.v) },
     }
     out
 }
@@ -1326,13 +1271,54 @@ priv fn differentiate(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Va
     if args[1] is .Ident(var) && number_of(env, it, var) is .Some(x0) {
         if order <= 2 { return numeric_derivative(env, mut it, args[0], var, order, x0)? }
         if !x0.dim.is_none() { fail ierr("a derivative above the second order is not supported yet for a value with units") }
-        fail ierr("derivatives above the second order are not ported yet")
+        let d = symbolic_derivative(env, mut it, args, order)?
+        return quire.eval.symbolic.at_point(d.value, d.var, x0.v)?
     }
     if !env.marked_units {
         let var = ident_of(args[1], "the differentiation variable")?
         fail ierr("$var has no value here; give it one for a numeric derivative, or end the line with → for the derivative as a formula")
     }
-    fail ierr("a derivative as a formula is not ported yet")
+    let d = symbolic_derivative(env, mut it, args, order)?
+    d.value.clone()
+}
+
+priv struct Derivative { var: str, value: Value }
+
+/// `diff` worked out as a formula. The variable is a symbol while the expression is
+/// evaluated; a numbered element `x[k]` is a symbol of its own name.
+priv fn symbolic_derivative(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>, order: i64) -> Derivative fails { EvalError } {
+    if order < 1 || order > 12 {
+        fail ierr("a derivative of order $order is not supported; the order must be from 1 to 12")
+    }
+    let var: str = ""
+    let bound = false
+    match args[1] {
+        .Ident(name) => {
+            var = name.clone()
+            bound = true
+        },
+        .Index { base, at } => {
+            let .Ident(name) = base else { fail ierr("the differentiation variable must be a name, like x") }
+            let ix: Vec<quire.ast.Expr> = []
+            for i in at {
+                let v = eval(env, mut it, i)?
+                ix.push(quire.eval.symbolic.index_expr(v)?)
+            }
+            var = quire.eval.symbolic.element_name(name, ix)
+        },
+        _ => fail ierr("the differentiation variable must be a name, like x"),
+    }
+    let prev = save_local(it, var)
+    if bound { set_local(mut it, var, Binding.Val(.Sym(quire.ast.Expr.Ident(var.clone())))) }
+    let r = try eval(env, mut it, args[0])
+    if bound { restore_local(mut it, var, move prev) }
+    let v = Value.num(0.0)
+    match move r {
+        .Ok(x) => { v = x },
+        .Err(x) => fail x,
+    }
+    let value = quire.eval.symbolic.diff_value(v, var, order.to_u64())?
+    Derivative { var, value }
 }
 
 /// First or second numeric derivative of `f` at `x0`, by central differences.
@@ -1390,6 +1376,7 @@ priv fn base_name(name: str) -> str {
     out
 }
 
+@derive(Copy)
 priv struct CellPos { row: u64, col: u64 }
 
 /// `AB12` or `$AB$12`, zero-based.
@@ -1431,6 +1418,7 @@ priv fn cell_name(r: u64, c: u64) -> str {
     "$letters${r + 1}"
 }
 
+@derive(Copy)
 priv struct CellRange { r0: u64, c0: u64, r1: u64, c1: u64 }
 
 priv fn range_ref(s: str) -> Option<CellRange> {

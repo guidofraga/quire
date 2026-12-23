@@ -1,0 +1,220 @@
+/// The window around the page: toolbar, outline, inspector, palette and the welcome screen.
+namespace quire.app
+
+fn toolbar(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let bar = v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
+    v.row("toolbar", ui.Box { h: .Fixed(44.0), align: .Center, gap: 4.0, style: bar, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        flat_button(mut v, "outline", "☰", p, .ToggleOutline)
+        flat_button(mut v, "open", "Open", p, .Welcome)
+        flat_button(mut v, "save", "Save", p, .Save)
+        text_in(mut v, "title", "${s.title()}${if s.dirty { " •" } else { "" }}", 14.0, 2, p.ink)
+        v.space()
+        flat_button(mut v, "math", "∑ Math", p, .Insert(.Math))
+        flat_button(mut v, "text", "¶ Text", p, .Insert(.Text))
+        flat_button(mut v, "heading", "H Heading", p, .Insert(.Heading))
+        flat_button(mut v, "table", "▦ Table", p, .Insert(.Table))
+        flat_button(mut v, "plot", "∿ Plot", p, .Insert(.Plot))
+        v.space()
+        let (label, ink) = if s.errors > 0 { ("${s.errors} error${if s.errors == 1 { "" } else { "s" }}", error_ink()) }
+            else if s.failing > 0 { ("✗ ${s.failing} of ${s.checks} failing", error_ink()) }
+            else if s.checks > 0 { ("✓ ${s.checks} passing", ok_ink()) }
+            else { ("No checks", p.muted) }
+        text_in(mut v, "checks", label, 12.5, 2, ink)
+        flat_button(mut v, "zoomout", "−", p, .Zoom(0.8))
+        text_in(mut v, "zoom", "${(s.zoom * 100.0 + 0.5).to_u64()}%", 12.5, 0, p.muted)
+        flat_button(mut v, "zoomin", "+", p, .Zoom(1.25))
+        flat_button(mut v, "dark", if s.dark { "☀" } else { "☾" }, p, .ToggleDark)
+        flat_button(mut v, "palette", "⌘K", p, .Palette)
+        flat_button(mut v, "inspector", "◨", p, .ToggleInspector)
+    }
+}
+
+fn outline_panel(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let side = v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
+    v.col("outline", ui.Box { w: .Fixed(210.0), h: .Fill, gap: 2.0, style: side, pad: ui.Insets.all(10.0) }) { mut v =>
+        text_in(mut v, "caption", "OUTLINE", 11.0, 2, p.muted)
+        let found = false
+        for item in s.items {
+            if item.kind != "text" { continue }
+            let .Some(head) = heading(item.source) else { continue }
+            found = true
+            let indent = if head.0 > 1 { "    " } else { "" }
+            flat_button(mut v, "h-${item.id}", "${indent}${head.1}", p, .Select(item.id.clone()))
+        }
+        if !found { text_in(mut v, "none", "Headings appear here", 12.0, 0, p.muted) }
+    }
+}
+
+fn inspector_panel(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let side = v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
+    v.col("inspector", ui.Box { w: .Fixed(230.0), h: .Fill, gap: 8.0, style: side, pad: ui.Insets.all(12.0) }) { mut v =>
+        text_in(mut v, "caption", "INSPECTOR", 11.0, 2, p.muted)
+        let found = s.item_index(s.selected)
+        let .Some(i) = found else {
+            text_in(mut v, "none", "Select a region", 12.0, 0, p.muted)
+            text_in(mut v, "keys", "Arrows move · Enter edits\nDel removes · Ctrl+D copies\nCtrl+Z undoes · Ctrl+K commands", 11.5, 0, p.muted)
+            return
+        }
+        let item = s.items[i]
+        let kind = if item.kind == "math" { "Math line" } else if item.kind == "text" { "Text" }
+            else if item.kind == "table" { "Table" } else { item.kind.clone() }
+        text_in(mut v, "kind", kind, 15.0, 2, p.ink)
+        text_in(mut v, "at", "x ${item.x.to_u64()} · y ${item.y.to_u64()} px", 12.0, 0, p.muted)
+        if item.kind == "math" {
+            let r = find_region(s.doc, item.id)
+            let unit = ""
+            let decimals = ""
+            if r is .Some(found_region) {
+                if found_region.json.get_view("display") is .Some(d) {
+                    unit = member_str(d.clone(), "unit")
+                    if member_num(d.clone(), "decimals") is .Some(n) { decimals = "${n.to_u64()}" }
+                }
+            }
+            ui.kit.switch(mut v, "show", "Show result", item.show, .ToggleShow, if s.dark { .Dark } else { .Light })
+            text_in(mut v, "unit-label", "Display unit", 12.0, 0, p.muted)
+            let field = field_style(mut v, p, 13.0)
+            v.field("unit", "Display unit", unit, ui.FieldSpec { style: field, h: .Fixed(28.0) }) { move t => Msg.Unit(move t) }
+            text_in(mut v, "dec-label", "Decimals", 12.0, 0, p.muted)
+            v.field("decimals", "Decimals", decimals, ui.FieldSpec { style: field, h: .Fixed(28.0) }) { move t => Msg.Decimals(move t) }
+            if item.shown != "" { text_in(mut v, "value", "Value: ${item.shown}", 13.0, 0, p.ink) }
+            if item.error != "" { text_in(mut v, "error", item.error, 12.0, 0, error_ink()) }
+        }
+        flat_button(mut v, "edit", "Edit  (Enter)", p, .BeginEdit)
+        flat_button(mut v, "dup", "Duplicate  (Ctrl+D)", p, .Duplicate)
+        flat_button(mut v, "del", "Delete  (Del)", p, .Delete)
+    }
+}
+
+fn palette_overlay(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let veil = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, 0.25)), overlay: true })
+    v.col("palette", ui.Box { h: .Fill, align: .Center, style: veil, pad: ui.Insets { left: 0.0, top: 90.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+        let card = v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 10.0, shadow_blur: 24.0, shadow_alpha: 0.25 })
+        v.col("card", ui.Box { w: .Fixed(420.0), gap: 2.0, style: card, pad: ui.Insets.all(10.0) }) { mut v =>
+            let field = field_style(mut v, p, 14.0)
+            v.field("query", "Command", s.query, ui.FieldSpec { style: field, h: .Fixed(32.0) }) { move t => Msg.Query(move t) }
+            let list = commands(s.query)
+            for i in 0..list.len() {
+                v.row_ix(i, ui.Box { align: .Center }) { mut v =>
+                    flat_button(mut v, "run", list[i].0, p, .Run(list[i].2))
+                    v.space()
+                    text_in(mut v, "keys", list[i].1, 11.5, 0, p.muted)
+                }
+            }
+        }
+    }
+}
+
+fn welcome(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let bg = v.style(ui.Style { bg: .Some(p.canvas) })
+    v.col("welcome", ui.Box { h: .Fill, align: .Center, style: bg, pad: ui.Insets { left: 0.0, top: 60.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+        let card = v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: 12.0 })
+        v.col("card", ui.Box { w: .Fixed(560.0), gap: 10.0, style: card, pad: ui.Insets.all(28.0) }) { mut v =>
+            text_in(mut v, "name", "Quire", 30.0, 3, p.ink)
+            text_in(mut v, "what", "An engineering notebook with units and live results", 13.0, 0, p.muted)
+            text_in(mut v, "open-label", "Open a .quire folder, .quirez or document.json", 12.0, 2, p.ink)
+            v.row("open", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                let field = field_style(mut v, p, 13.0)
+                v.field("path", "Path to open", s.path_field, ui.FieldSpec { style: field, w: .Fixed(430.0), h: .Fixed(30.0) }) { move t => Msg.PathTyped(move t) }
+                flat_button(mut v, "go", "Open", p, .PathDone)
+            }
+            if s.message != "" { text_in(mut v, "message", s.message, 12.0, 0, error_ink()) }
+            text_in(mut v, "new-label", "New from a template", 12.0, 2, p.ink)
+            let names = template_names()
+            for line in 0..(names.len() + 2) / 3 {
+                v.row_ix(line, ui.Box { gap: 6.0 }) { mut v =>
+                    for i in line * 3..std.num.min<u64>(line * 3 + 3, names.len()) {
+                        flat_button(mut v, "t${i}", names[i], p, .New(i))
+                    }
+                }
+            }
+            if s.recent.len() > 0 {
+                text_in(mut v, "recent-label", "Recent", 12.0, 2, p.ink)
+                for i in 0..s.recent.len() {
+                    flat_button(mut v, "r${i}", s.recent[i], p, .Open(s.recent[i].clone()))
+                }
+            }
+            if s.items.len() > 0 { flat_button(mut v, "back", "← Back to the document", p, .Back) }
+        }
+    }
+}
+
+/// Window shortcuts. Plain keys are bound only while nothing is being typed, so fields keep them.
+fn shortcuts(s: State, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    let cmd_shift = ui.Mods { cmd: true, shift: true }
+    let none = ui.Mods {}
+    if s.screen is .Welcome {
+        v.key(ui.KeyIn.Enter, none, .PathDone)
+        return
+    }
+    v.key(ui.KeyIn.Char { ch: 's' }, cmd, .Save)
+    v.key(ui.KeyIn.Char { ch: 's' }, cmd_shift, .SaveAs)
+    v.key(ui.KeyIn.Char { ch: 'S' }, cmd_shift, .SaveAs)
+    v.key(ui.KeyIn.Char { ch: 'k' }, cmd, .Palette)
+    v.key(ui.KeyIn.Escape, none, .Cancel)
+    if s.palette {
+        v.key(ui.KeyIn.Enter, none, .RunFirst)
+        return
+    }
+    if s.saving_as {
+        v.key(ui.KeyIn.Enter, none, .PathDone)
+        return
+    }
+    if s.editing.is_some() {
+        v.key(ui.KeyIn.Enter, none, .Enter)
+        return
+    }
+    v.key(ui.KeyIn.Char { ch: 'z' }, cmd, .Undo)
+    v.key(ui.KeyIn.Char { ch: 'z' }, cmd_shift, .Redo)
+    v.key(ui.KeyIn.Char { ch: 'Z' }, cmd_shift, .Redo)
+    v.key(ui.KeyIn.Char { ch: 'y' }, cmd, .Redo)
+    v.key(ui.KeyIn.Char { ch: 'd' }, cmd, .Duplicate)
+    v.key(ui.KeyIn.Char { ch: '=' }, cmd, .Zoom(1.25))
+    v.key(ui.KeyIn.Char { ch: '-' }, cmd, .Zoom(0.8))
+    v.key(ui.KeyIn.Delete, none, .Delete)
+    v.key(ui.KeyIn.Backspace, none, .Delete)
+    v.key(ui.KeyIn.Enter, none, .BeginEdit)
+    v.key(ui.KeyIn.Left, none, .Move { dx: -STEP, dy: 0.0 })
+    v.key(ui.KeyIn.Right, none, .Move { dx: STEP, dy: 0.0 })
+    v.key(ui.KeyIn.Up, none, .Move { dx: 0.0, dy: -STEP })
+    v.key(ui.KeyIn.Down, none, .Move { dx: 0.0, dy: STEP })
+    v.key(ui.KeyIn.PageDown, none, .Next(true))
+    v.key(ui.KeyIn.PageUp, none, .Next(false))
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let p = palette(s.dark)
+    let ground = v.style(ui.Style { bg: .Some(p.canvas) })
+    v.stack("app", ui.Box { h: .Fill, style: ground }) { mut v =>
+        shortcuts(s, mut v)
+        if s.screen is .Welcome {
+            welcome(s, mut v, p)
+        } else {
+            v.col("root", ui.Box { h: .Fill }) { mut v =>
+                toolbar(s, mut v, p)
+                if s.saving_as {
+                    let bar = v.style(ui.Style { bg: .Some(p.chrome) })
+                    v.row("saveas", ui.Box { gap: 8.0, align: .Center, style: bar, pad: ui.Insets.xy(10.0, 6.0) }) { mut v =>
+                        text_in(mut v, "label", "Save as", 12.5, 2, p.ink)
+                        let field = field_style(mut v, p, 13.0)
+                        v.field("path", "Save path", s.path_field, ui.FieldSpec { style: field, w: .Fixed(520.0), h: .Fixed(28.0) }) { move t => Msg.PathTyped(move t) }
+                        flat_button(mut v, "ok", "Save", p, .PathDone)
+                        flat_button(mut v, "cancel", "Cancel", p, .Cancel)
+                    }
+                }
+                if s.message != "" {
+                    let bar = v.style(ui.Style { bg: .Some(p.chrome) })
+                    v.row("message", ui.Box { style: bar, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+                        text_in(mut v, "text", s.message, 12.0, 0, p.muted)
+                    }
+                }
+                v.row("main", ui.Box { h: .Fill }) { mut v =>
+                    if s.outline { outline_panel(s, mut v, p) }
+                    page_view(s, mut v, p)
+                    if s.inspector { inspector_panel(s, mut v, p) }
+                }
+            }
+            if s.palette { palette_overlay(s, mut v, p) }
+        }
+    }
+}

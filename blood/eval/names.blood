@@ -7,6 +7,35 @@
 /// a unit's place that names a variable defined above (`2 'T`).
 namespace quire.eval.names
 
+/// Which rewrite `map_children` is carrying down.
+@derive(Copy, Eq)
+priv enum Rewrite { Upgrade, Explicit, Cells }
+
+/// `e` with every unit name in a unit's place quoted, whatever variables are defined: `10 m`
+/// is `10 'm`, `9.81 m/s^2` is `9.81 'm/'s^2`. For table cells, which are data entry.
+pub fn quote_unit_places(e: quire.ast.Expr, units: quire.units.Registry) -> quire.ast.Expr {
+    cells_at(e, Names { variables: Set.new(), locals: Set.new() }, units, false)
+}
+
+priv fn cells_at(e: quire.ast.Expr, n: Names, units: quire.units.Registry, place: bool) -> quire.ast.Expr {
+    match e {
+        .Ident(x) => if place && units.lookup_bare(x).is_some() { .Unit(x.clone()) } else { e.clone() },
+        .Binary { op, a, b } => {
+            if op == .Juxt {
+                .Binary { op: .Juxt, a: cells_at(a, n, units, false), b: cells_at(b, n, units, true) }
+            } else if op == .Div {
+                .Binary { op: .Div, a: cells_at(a, n, units, false), b: cells_at(b, n, units, quantity_like(a)) }
+            } else if op == .Pow && place && a is .Ident(_) {
+                .Binary { op: .Pow, a: cells_at(a, n, units, true), b: cells_at(b, n, units, false) }
+            } else {
+                .Binary { op: op, a: cells_at(a, n, units, false), b: cells_at(b, n, units, false) }
+            }
+        }
+        .Paren(x) => .Paren(cells_at(x, n, units, place)),
+        _ => map_children(e, n, units, .Cells),
+    }
+}
+
 /// What a plain name in one stored expression can mean.
 pub struct Names {
     /// Your variables defined above the expression (and the global ones).
@@ -113,7 +142,7 @@ priv fn upgrade_at(e: quire.ast.Expr, n: Names, units: quire.units.Registry, pla
             }
         }
         .Paren(x) => .Paren(upgrade_at(x, n, units, place)),
-        _ => map_children(e, n, units, false),
+        _ => map_children(e, n, units, .Upgrade),
     }
 }
 
@@ -162,7 +191,7 @@ priv fn explicit_at(e: quire.ast.Expr, n: Names, units: quire.units.Registry, pl
             }
             .Unary { op: op, x: inner }
         }
-        _ => map_children(e, n, units, true),
+        _ => map_children(e, n, units, .Explicit),
     }
 }
 
@@ -187,37 +216,41 @@ priv fn quote_units(e: quire.ast.Expr, n: Names, units: quire.units.Registry) ->
 }
 
 /// One child, rewritten where no unit's place is inherited.
-priv fn child_at(e: quire.ast.Expr, n: Names, units: quire.units.Registry, saving: bool) -> quire.ast.Expr {
-    if saving { explicit_at(e, n, units, false) } else { upgrade_at(e, n, units, false) }
+priv fn child_at(e: quire.ast.Expr, n: Names, units: quire.units.Registry, how: Rewrite) -> quire.ast.Expr {
+    match how {
+        .Upgrade => upgrade_at(e, n, units, false),
+        .Explicit => explicit_at(e, n, units, false),
+        .Cells => cells_at(e, n, units, false),
+    }
 }
 
-priv fn all_at(xs: Vec<quire.ast.Expr>, n: Names, units: quire.units.Registry, saving: bool) -> Vec<quire.ast.Expr> {
+priv fn all_at(xs: Vec<quire.ast.Expr>, n: Names, units: quire.units.Registry, how: Rewrite) -> Vec<quire.ast.Expr> {
     let out: Vec<quire.ast.Expr> = []
-    for x in xs { out.push(child_at(x, n, units, saving)) }
+    for x in xs { out.push(child_at(x, n, units, how)) }
     out
 }
 
 /// `e` with each child rewritten.
-priv fn map_children(e: quire.ast.Expr, n: Names, units: quire.units.Registry, saving: bool) -> quire.ast.Expr {
+priv fn map_children(e: quire.ast.Expr, n: Names, units: quire.units.Registry, how: Rewrite) -> quire.ast.Expr {
     match e {
-        .Paren(x) => .Paren(child_at(x, n, units, saving)),
-        .Unary { op, x } => .Unary { op: op, x: child_at(x, n, units, saving) },
-        .Factorial(x) => .Factorial(child_at(x, n, units, saving)),
-        .Binary { op, a, b } => .Binary { op: op, a: child_at(a, n, units, saving), b: child_at(b, n, units, saving) },
-        .Range { from, to } => .Range { from: child_at(from, n, units, saving), to: child_at(to, n, units, saving) },
+        .Paren(x) => .Paren(child_at(x, n, units, how)),
+        .Unary { op, x } => .Unary { op: op, x: child_at(x, n, units, how) },
+        .Factorial(x) => .Factorial(child_at(x, n, units, how)),
+        .Binary { op, a, b } => .Binary { op: op, a: child_at(a, n, units, how), b: child_at(b, n, units, how) },
+        .Range { from, to } => .Range { from: child_at(from, n, units, how), to: child_at(to, n, units, how) },
         .Compare { first, rest } => {
             let links: Vec<quire.ast.CmpLink> = []
-            for l in rest { links.push(quire.ast.CmpLink { op: l.op, x: child_at(l.x, n, units, saving) }) }
-            .Compare { first: child_at(first, n, units, saving), rest: links }
+            for l in rest { links.push(quire.ast.CmpLink { op: l.op, x: child_at(l.x, n, units, how) }) }
+            .Compare { first: child_at(first, n, units, how), rest: links }
         }
-        .Call { name, args } => .Call { name: name.clone(), args: all_at(args, n, units, saving) },
-        .Index { base, at } => .Index { base: child_at(base, n, units, saving), at: all_at(at, n, units, saving) },
+        .Call { name, args } => .Call { name: name.clone(), args: all_at(args, n, units, how) },
+        .Index { base, at } => .Index { base: child_at(base, n, units, how), at: all_at(at, n, units, how) },
         .Matrix(rows) => {
             let out: Vec<Vec<quire.ast.Expr>> = []
-            for r in rows { out.push(all_at(r, n, units, saving)) }
+            for r in rows { out.push(all_at(r, n, units, how)) }
             .Matrix(out)
         }
-        .Define { lhs, rhs, global } => .Define { lhs: child_at(lhs, n, units, saving), rhs: child_at(rhs, n, units, saving), global: global },
+        .Define { lhs, rhs, global } => .Define { lhs: child_at(lhs, n, units, how), rhs: child_at(rhs, n, units, how), global: global },
         _ => e.clone(),
     }
 }

@@ -1,0 +1,341 @@
+/// 2D plots: each series is sampled where the plot sits in reading order, so it sees the
+/// definitions above it. A function of a variable over a range, or data.
+namespace quire.eval.plot
+
+/// Steps across each range of a surface (41 × 41 points).
+priv const GRID: u64 = 40
+
+/// One series' samples in SI, kept until the axis units are chosen.
+priv struct Sampled {
+    xs: Vec<quire.eval.Quantity> = []
+    ys: Vec<quire.eval.Quantity> = []
+    zs: Vec<quire.eval.Quantity> = []
+    connect: bool = true
+    cols: u64 = 0
+}
+
+priv enum Raw {
+    Line(Sampled)
+    Failed(str)
+}
+
+/// A plot worked out, with the units its expressions use and the constants.
+pub struct PlotResult { plot: PlotOutcome, units: Vec<str>, constants: Vec<str> }
+
+priv fn err(message: str) -> quire.eval.EvalError { quire.eval.fail_with(message) }
+
+priv fn once(names: Vec<str>) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for n in names {
+        if seen.insert(n.clone()) { out.push(n.clone()) }
+    }
+    out
+}
+
+priv fn given(o: Option<str>) -> Option<str> {
+    let .Some(s) = o else { return .None }
+    let t = s.trim().clone()
+    if t.is_empty() { .None } else { .Some(t) }
+}
+
+priv fn parse_part(text: str, what: str) -> quire.ast.Expr fails { quire.eval.EvalError } {
+    if text.trim().is_empty() { fail err("$what is empty") }
+    try { quire.ast.parse(text)? } catch {
+        quire.ast.ParseError { message, at } => fail err(quire.eval.ws_syntax_message(text, quire.ast.ParseError { message: message.clone(), at }))
+    }
+}
+
+priv fn quantity(v: quire.eval.Value, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
+    match v {
+        .Num(q) => q,
+        .Str(_) => fail err("$what must be a number, not a string"),
+        .Matrix(_) => fail err("$what must be a number, not a matrix"),
+        .Sym(_) => fail err("$what must be a number, not a formula"),
+    }
+}
+
+priv fn evaluated(env: quire.eval.Env, mut it: quire.eval.Interp, e: quire.ast.Expr, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
+    let v = quire.eval.eval(env, mut it, e)?
+    quantity(v, what)?
+}
+
+/// `e` with `names` bound to `vals` for this one evaluation.
+priv fn at_point(env: quire.eval.Env, mut it: quire.eval.Interp, names: Vec<str>, vals: Vec<quire.eval.Quantity>, e: quire.ast.Expr, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
+    let binds: Vec<quire.eval.Binding> = []
+    for q in vals { binds.push(.Val(.Num(q))) }
+    it.frames.push(quire.eval.Frame { names: names.clone(), vals: binds })
+    let out: Result<quire.eval.Quantity, str> = try {
+        Result<quire.eval.Quantity, str>.Ok(evaluated(env, mut it, e, what)?)
+    } catch {
+        quire.eval.EvalError { message } => Result<quire.eval.Quantity, str>.Err(message.clone())
+    }
+    let _ = try it.frames.pop()
+    match out {
+        .Ok(q) => q,
+        .Err(m) => fail err(m),
+    }
+}
+
+/// `a..b` evaluated, as `steps + 1` evenly spaced values.
+priv struct Ends { start: str, end: str }
+
+priv fn spaced(env: quire.eval.Env, mut it: quire.eval.Interp, src: str, what: str, ends: Ends, form: str, steps: u64) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    let e = parse_part(src, what)?
+    let .Range { from, to } = e else { fail err(form) }
+    let a = evaluated(env, mut it, from, ends.start)?
+    let b = evaluated(env, mut it, to, ends.end)?
+    if a.dim != b.dim {
+        fail err(if what == "the range" { "the start and end of the range have different units" } else { "the two ends of $what have different units" })
+    }
+    if !(std.f64.is_finite(a.v) && std.f64.is_finite(b.v)) || a.v == b.v { fail err("$what needs two different, finite ends") }
+    let out: Vec<quire.eval.Quantity> = []
+    for k in 0..steps + 1 {
+        out.push(quire.eval.Quantity { v: a.v + (b.v - a.v) * k.to_f64() / steps.to_f64(), dim: a.dim })
+    }
+    out
+}
+
+/// The points' common dimension; a gap takes it too. `.None` when the values change units.
+priv fn one_dim(values: Vec<quire.eval.Quantity>) -> Option<Vec<quire.eval.Quantity>> {
+    let dim = quire.units.Dim {}
+    for q in values {
+        if !std.f64.is_nan(q.v) {
+            dim = q.dim
+            break
+        }
+    }
+    let out: Vec<quire.eval.Quantity> = []
+    for q in values {
+        if !std.f64.is_nan(q.v) && q.dim != dim { return .None }
+        out.push(quire.eval.Quantity { v: q.v, dim })
+    }
+    .Some(out)
+}
+
+priv fn same_units(values: Vec<quire.eval.Quantity>, message: str) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    let .Some(out) = one_dim(values) else { fail err(message) }
+    out.clone()
+}
+
+/// Evaluate `e` at every point. A point that fails is a gap (NaN); when every point fails, the
+/// first error is the series' error. Out of steps is an error at once, not a gap.
+priv fn sample_at(env: quire.eval.Env, mut it: quire.eval.Interp, e: quire.ast.Expr, names: Vec<str>, points: Vec<Vec<quire.eval.Quantity>>, what: str) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    let out: Vec<quire.eval.Quantity> = []
+    let first = ""
+    let failed: u64 = 0
+    for p in points {
+        it.tick(1)?
+        try {
+            out.push(at_point(env, mut it, names, p, e, what)?)
+        } catch {
+            quire.eval.EvalError { message } => {
+                if it.steps > it.limit { fail err(message) }
+                if failed == 0 { first = message.clone() }
+                failed += 1
+                out.push(quire.eval.Quantity { v: std.f64.NAN })
+            }
+        }
+    }
+    let gaps: u64 = 0
+    for q in out { if std.f64.is_nan(q.v) { gaps += 1 } }
+    if gaps == out.len() && failed > 0 { fail err(first) }
+    out
+}
+
+priv fn sample_range(env: quire.eval.Env, mut it: quire.eval.Interp, s: SeriesInput, range: str, y: quire.ast.Expr) -> Sampled fails { quire.eval.EvalError } {
+    let name = given(s.x) ?? "x"
+    if !std.text.is_alphabetic(std.text.decode_char(name, 0).c) { fail err("the variable should be a name, like x") }
+    let xs = spaced(env, mut it, range, "the range", Ends { start: "the start of the range", end: "the end of the range" }, "write the range as start..end, like 0 m..L", SAMPLES)?
+    let points: Vec<Vec<quire.eval.Quantity>> = []
+    for x in xs { points.push([x]) }
+    let names: Vec<str> = [name]
+    let ys = sample_at(env, mut it, y, names, points, "the plotted expression")?
+    Sampled { xs, ys: same_units(ys, "the plotted values change units across the range")? }
+}
+
+/// A vector (or a single number) as quantities of one dimension.
+priv fn vector(v: quire.eval.Value, what: str) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    let list: Vec<quire.eval.Quantity> = []
+    match v {
+        .Num(q) => list.push(q),
+        .Matrix(m) => {
+            if !(m.rows == 1 || m.cols == 1) { fail err("$what should be a vector, not a ${m.rows}×${m.cols} matrix") }
+            for x in m.data { list.push(quantity(x, what)?) }
+        }
+        .Str(_) => fail err("$what should be numbers, not text"),
+        .Sym(_) => fail err("$what should be numbers, not a symbolic expression"),
+    }
+    for q in list { if q.dim != list[0].dim { fail err("$what mix different units") } }
+    list
+}
+
+/// A matrix drawn as a line through its rows: x, then y. A row whose x or y is not a number is
+/// a gap. A third column of text is SMath's marker style: the points are then not joined unless
+/// some row has no marker.
+priv fn points_of(m: quire.eval.Matrix) -> Sampled fails { quire.eval.EvalError } {
+    if m.cols < 2 { fail err("a matrix drawn as a line needs an x and a y column, but it has ${m.cols}") }
+    let styled = false
+    if m.cols >= 3 {
+        for r in 0..m.rows { if m.data[r * m.cols + 2] is .Str(_) { styled = true } }
+    }
+    let xs: Vec<quire.eval.Quantity> = []
+    let ys: Vec<quire.eval.Quantity> = []
+    let vertex = false
+    for r in 0..m.rows {
+        let x = quire.eval.Quantity { v: std.f64.NAN }
+        let y = quire.eval.Quantity { v: std.f64.NAN }
+        if m.data[r * m.cols] is .Num(q) { x = q }
+        if m.data[r * m.cols + 1] is .Num(q) { y = q }
+        xs.push(x)
+        ys.push(y)
+        if styled {
+            let cell = m.data[r * m.cols + 2]
+            if cell is .Str(word) {
+                let w = word.trim()
+                if w == "" || w == "-" { vertex = true }
+            } else {
+                vertex = true
+            }
+        }
+    }
+    Sampled {
+        xs: same_units(xs, "the x values mix different units")?
+        ys: same_units(ys, "the y values mix different units")?
+        connect: !styled || vertex
+    }
+}
+
+priv fn own_x(x_given: bool, message: str) fails { quire.eval.EvalError } {
+    if x_given { fail err(message) }
+}
+
+/// The lines of a series whose expression has been evaluated to `v`: a vector gives one, and a
+/// vector of matrices (SMath's `sys` block) one line per element.
+priv fn from_value(env: quire.eval.Env, mut it: quire.eval.Interp, s: SeriesInput, v: quire.eval.Value) -> Vec<Sampled> fails { quire.eval.EvalError } {
+    let x = given(s.x)
+    let x_given = x.is_some()
+    if v is .Matrix(m) {
+        let is_vector = m.rows == 1 || m.cols == 1
+        // one row with a marker is a single point, not a list of numbers
+        if !is_vector || (m.rows == 1 && m.cols >= 3 && m.data[2] is .Str(_)) {
+            own_x(x_given, "a matrix has its own x values, in its first column; leave out x")?
+            return [points_of(m)?]
+        }
+        let nested = false
+        for e in m.data { if e is .Matrix(_) { nested = true } }
+        if nested {
+            own_x(x_given, "a list of lines has its own x values; leave out x")?
+            let lines: Vec<Sampled> = []
+            for e in m.data {
+                let .Matrix(line) = e else { fail err("a list plotted as lines should hold only matrices, not numbers or text") }
+                lines.push(points_of(line)?)
+            }
+            return lines
+        }
+    }
+    let ys = vector(v, "the plotted values")?
+    let xs: Vec<quire.eval.Quantity> = []
+    if x is .Some(src) {
+        let e = parse_part(src, "the x values")?
+        let value = quire.eval.eval(env, mut it, e)?
+        xs = vector(value, "the x values")?
+        if xs.len() != ys.len() { fail err("${xs.len()} x values for ${ys.len()} y values") }
+    } else {
+        for i in 0..ys.len() { xs.push(quire.eval.Quantity { v: (i + 1).to_f64() }) }
+    }
+    let one: Vec<Sampled> = [Sampled { xs, ys }]
+    one
+}
+
+priv fn sample_series(env: quire.eval.Env, mut it: quire.eval.Interp, s: SeriesInput) -> Vec<Sampled> fails { quire.eval.EvalError } {
+    let y = parse_part(s.y, "the plotted expression")?
+    if given(s.range) is .Some(range) {
+        let one: Vec<Sampled> = [sample_range(env, mut it, s, range, y)?]
+        return one
+    }
+    let v = quire.eval.eval(env, mut it, y)?
+    from_value(env, mut it, s, v)?
+}
+
+/// Values in an axis unit: a display unit (`kN*m`), or empty for SI and plain numbers.
+priv fn in_unit(values: Vec<quire.eval.Quantity>, unit: str, units: quire.units.Registry) -> Vec<f64> fails { quire.eval.EvalError } {
+    let spec = quire.eval.parse_unit_spec(unit, units)?
+    if values.len() > 0 && values[0].dim != spec.dim {
+        let axis = if unit.trim().is_empty() { "plain numbers" } else { unit.trim().clone() }
+        fail err("these values are ${quire.eval.describe_dim(values[0].dim)}, but the axis is in $axis")
+    }
+    let out: Vec<f64> = []
+    for q in values { out.push(if std.f64.is_nan(q.v) { std.f64.NAN } else { (q.v - spec.offset) / spec.factor }) }
+    out
+}
+
+/// The unit of an axis: the one given, else the one the document works in, else SI.
+priv fn axis_unit(set: Option<str>, dim: Option<quire.units.Dim>, settings: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>) -> str {
+    if given(set) is .Some(u) { return u.clone() }
+    let .Some(d) = dim else { return "" }
+    if settings.working_units && quire.eval.working_unit(d, vocab) is .Some(w) { return w.text.replace("'", "") }
+    if d.is_none() { "" } else { quire.eval.si_unit(d).replace("'", "") }
+}
+
+/// The dimension of an axis (0 x, 1 y, 2 z): that of the first point any series computed.
+priv fn axis_dim(raws: Vec<Raw>, axis: u64) -> Option<quire.units.Dim> {
+    for raw in raws {
+        if raw is .Line(s) {
+            let n = if axis == 0 { s.xs.len() } else if axis == 1 { s.ys.len() } else { s.zs.len() }
+            for i in 0..n {
+                let q = if axis == 0 { s.xs[i] } else if axis == 1 { s.ys[i] } else { s.zs[i] }
+                if !std.f64.is_nan(q.v) { return .Some(q.dim) }
+            }
+        }
+    }
+    .None
+}
+
+priv fn convert(raw: Raw, xu: str, yu: str, zu: str, three: bool, units: quire.units.Registry) -> SeriesOutcome {
+    match raw {
+        .Failed(e) => SeriesOutcome { error: .Some(e.clone()) },
+        .Line(s) => {
+            let axis = "x axis: "
+            try {
+                let xs = in_unit(s.xs, xu, units)?
+                axis = if three { "y axis: " } else { "" }
+                let ys = in_unit(s.ys, yu, units)?
+                let zs: Vec<f64> = []
+                if three {
+                    axis = "z axis: "
+                    zs = in_unit(s.zs, zu, units)?
+                }
+                SeriesOutcome { xs, ys, zs, cols: s.cols, connect: s.connect }
+            } catch {
+                quire.eval.EvalError { message } => SeriesOutcome { error: .Some("$axis$message") }
+            }
+        }
+    }
+}
+
+pub fn sample_full(env: quire.eval.Env, p: PlotInput, settings: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>) -> PlotResult {
+    let it = quire.eval.Interp.new(env)
+    let raws: Vec<Raw> = []
+    for s in p.series {
+        try {
+            if p.three {
+                raws.push(.Line(sample_solid(env, mut it, s)?))
+            } else {
+                for line in sample_series(env, mut it, s)? { raws.push(.Line(line.clone())) }
+            }
+        } catch {
+            quire.eval.EvalError { message } => raws.push(.Failed(message.clone()))
+        }
+    }
+    let x_unit = axis_unit(p.x_unit, axis_dim(raws, 0), settings, vocab)
+    let y_unit = axis_unit(p.y_unit, axis_dim(raws, 1), settings, vocab)
+    let z_unit = if p.three { axis_unit(p.z_unit, axis_dim(raws, 2), settings, vocab) } else { "" }
+    let series: Vec<SeriesOutcome> = []
+    for raw in raws { series.push(convert(raw, x_unit, y_unit, z_unit, p.three, env.units)) }
+    PlotResult {
+        plot: PlotOutcome { x_unit, y_unit, z_unit, series, axes: p.axes, grid: p.grid, equal: p.equal, three: p.three }
+        units: once(it.unit_idents)
+        constants: once(it.constant_idents)
+    }
+}

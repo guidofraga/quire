@@ -1,0 +1,88 @@
+/// Bare names that were read as units where a variable is the more usual reading (`M/W` with no
+/// `W` defined): a forgotten definition would otherwise give a wrong number without a word.
+/// Names where the unit is plainly meant (`5 W`, `kN*m`) are left out.
+namespace quire.eval
+
+/// The names in `e` that are in `units` (what resolved to units), where a variable is more usual.
+pub fn read_as_units(e: quire.ast.Expr, units: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    // a definition's left side is the name being defined, not a use
+    match e {
+        .Define { rhs, .. } => rn_walk(rhs, units, mut out),
+        _ => rn_walk(e, units, mut out),
+    }
+    out
+}
+
+priv fn rn_has(xs: Vec<str>, n: str) -> bool {
+    for x in xs { if x == n { return true } }
+    false
+}
+
+/// Made only of units: `kN`, `m/s`, `'m`, `(m)^2`.
+priv fn rn_unit_expr(e: quire.ast.Expr, units: Vec<str>) -> bool {
+    match e {
+        .Unit(_) => true,
+        .Ident(n) => rn_has(units, n),
+        .Paren(x) => rn_unit_expr(x, units),
+        .Binary { op, a, b } => match op {
+            .Pow => rn_unit_expr(a, units),
+            .Mul | .Div | .Juxt => rn_unit_expr(a, units) && rn_unit_expr(b, units),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// `e` ends in a number or a unit, so a name right after it is read as a unit.
+priv fn rn_ends_in_quantity(e: quire.ast.Expr, units: Vec<str>) -> bool {
+    match e {
+        .Num(_) | .Unit(_) => true,
+        .Paren(x) => rn_ends_in_quantity(x, units),
+        .Binary { op, b, .. } => match op {
+            .Mul | .Div | .Juxt => rn_ends_in_quantity(b, units),
+            _ => rn_unit_expr(e, units),
+        },
+        _ => rn_unit_expr(e, units),
+    }
+}
+
+priv fn rn_walk(e: quire.ast.Expr, units: Vec<str>, mut out: Vec<str>) {
+    match e {
+        .Ident(n) => if rn_has(units, n) && !rn_has(out, n) { out.push(n.clone()) },
+        .Binary { op, a, b } => match op {
+            // implicit multiplication reads its right side as a unit
+            .Juxt => {
+                rn_walk(a, units, mut out)
+                if !rn_unit_expr(b, units) { rn_walk(b, units, mut out) }
+            }
+            .Mul | .Div => if !(rn_unit_expr(a, units) && rn_unit_expr(b, units)) {
+                rn_walk(a, units, mut out)
+                if !(rn_ends_in_quantity(a, units) && rn_unit_expr(b, units)) { rn_walk(b, units, mut out) }
+            },
+            _ => {
+                rn_walk(a, units, mut out)
+                rn_walk(b, units, mut out)
+            }
+        },
+        .Range { from, to } => {
+            rn_walk(from, units, mut out)
+            rn_walk(to, units, mut out)
+        }
+        .Paren(x) => rn_walk(x, units, mut out),
+        .Unary { x, .. } => rn_walk(x, units, mut out),
+        .Factorial(x) => rn_walk(x, units, mut out),
+        .Compare { first, rest } => {
+            rn_walk(first, units, mut out)
+            for l in rest { rn_walk(l.x, units, mut out) }
+        }
+        .Call { args, .. } => for a in args { rn_walk(a, units, mut out) },
+        .Index { base, at } => {
+            rn_walk(base, units, mut out)
+            for a in at { rn_walk(a, units, mut out) }
+        }
+        .Matrix(rows) => for r in rows { for x in r { rn_walk(x, units, mut out) } },
+        .Define { rhs, .. } => rn_walk(rhs, units, mut out),
+        _ => {}
+    }
+}
