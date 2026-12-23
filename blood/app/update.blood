@@ -198,7 +198,7 @@ pub fn State.read_from(mut s: State, path: str) -> bool needs { std.sys.Fs } {
             s.bundle = bundle.clone()
             s.bundle.path = path.clone()
             s.stamp = opened.stamp.clone()
-            s.message = std.text.join(bundle.warnings, "; ")
+            s.message = describe_warnings(s.dlg.lang, bundle.warnings.clone())
             true
         }
         .Err(e) => {
@@ -248,7 +248,7 @@ pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
             s.saving_as = false
             s.armed = ""
             s.dirty = false
-            s.message = if done.warnings.len() == 0 { "Saved ${path}" } else { std.text.join(done.warnings, "; ") }
+            s.message = if done.warnings.len() == 0 { "Saved ${path}" } else { describe_warnings(s.dlg.lang, done.warnings.clone()) }
             return true
         }
         .Err(e) => {
@@ -310,7 +310,7 @@ fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env
     else {
         run_action(mut s, cmd, mut cmds)
         // the question box takes the keys as soon as it is there
-        if s.act.ask != "" && !cmd.starts_with("ask-") { refocus(mut cmds) }
+        if (s.act.ask != "" && !cmd.starts_with("ask-")) || ((cmd == "ask-ok" || cmd == "ask-cancel") && s.editing.is_some()) { refocus(mut cmds) }
     }
 }
 

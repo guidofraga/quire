@@ -86,7 +86,7 @@ latex	matches case-insensitively after case-sensitive matches	ok	parity maths: s
 latex	respects the limit	ok	parity maths: symbols respect the limit	the limit does not count the commands, which come first
 latex	lists commands only where they apply	differs		typing \ in a text shows no list, so \math and \ref are not there; in a formula \te offers to_text as in the original
 latex	tells templates from plain symbols	ok	the list under a backslash: the exact name first ;; parity maths: symbols are found by their LaTeX name	
-rename	reads what a line defines	differs		a named table or choice has no rename, and there is no Rename Variable… in the context menu (definitions are read the same)
+rename	reads what a line defines	fixed	parity maths: rename reads what a line defines ;; parity maths: a named table is renamed from the menu ;; parity maths: Rename Variable from the menu rewrites the definition however it is written	Rename Variable… was missing for named tables and choices and, with ≔, ≡ or leading spaces, refused or renamed only the uses
 rename	offers the new name to the uses, and the whole change is one undo step	fixed	parity maths: rename offers the new name to the uses, and the whole change is one undo step	one undo used to leave the new definition with the old uses
 rename	asks nothing when the name stays, or it is another kind of definition	ok	parity maths: rename asks nothing when the name stays or the kind changes	
 rename	drops an answer that comes after more typing	na		the engine answers at once: no answer can arrive after more typing

@@ -158,7 +158,7 @@ pub fn State.selected_clip(s: State) -> (Vec<str>, Vec<(f64, f64)>) {
     let at: Vec<(f64, f64)> = []
     for id in s.selected_ids() {
         if find_region(s.doc, id) is .Some(r) {
-            json.push(r.json.encode())
+            json.push(r.to_value().encode())
             at.push((r.x, r.y))
         }
     }
@@ -187,7 +187,10 @@ pub fn State.place_copies(mut s: State, json: Vec<str>, at: Vec<(f64, f64)>) {
         let kind = member_str(value, "kind")
         let copy = with_member(value, "id", json_str(id))
         let (x, y) = if i < at.len() { (at[i].0, bottom + at[i].1 - top) } else { (left, bottom) }
-        s.insert(quire.doc.Region { id: id.clone(), kind, json: copy }, x, y)
+        // an area brings what is in it
+        let inside = object_list(copy)
+        clip_new_ids(mut s, mut inside, id)
+        s.insert(quire.doc.Region { id: id.clone(), kind, json: copy, regions: move inside }, x, y)
         made.push(id.clone())
     }
     s.refresh()

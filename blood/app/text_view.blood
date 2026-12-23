@@ -75,6 +75,7 @@ pub fn doc_word(lang: str, key: str) -> str {
         else if key == "allPass" { ["All {n} checks pass", "Todas as {n} verificações passam", "Las {n} comprobaciones cumplen"] }
         else if key == "someFailing" { ["{f} of {n} failing", "{f} de {n} não passam", "{f} de {n} no cumplen"] }
         else if key == "table" { ["Table", "Tabela", "Tabla"] }
+        else if key == "fails" { ["fails", "não passa", "no cumple"] }
         else if key == "row" { ["row {n}", "linha {n}", "fila {n}"] }
         else { ["", "", ""] }
     words[pick].clone()
