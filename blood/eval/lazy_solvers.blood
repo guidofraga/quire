@@ -1,4 +1,543 @@
-/// Built-ins that take expressions (`rkfixed`, `Rkadapt`, `linfit`, `solve` of a system).
+/// Built-ins that take expressions: the ODE solvers (`rkfixed`, `Rkadapt`), least squares on basis
+/// functions (`linfit`) and systems of equations (`solve` with a vector of unknowns). They call your
+/// functions or re-evaluate your equations.
 namespace quire.eval.solvers
 
-pub fn call(_env: quire.eval.Env, mut _it: quire.eval.Interp, _name: str, _args: Vec<quire.ast.Expr>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } { .None }
+const MAX_ODE_POINTS: u64 = 1_000_000
+const MAX_RK_STEPS: u64 = 200_000
+const RTOL: f64 = 1e-9
+const NO_SOLUTION: str = "no solution found near the starting values; try other starting values"
+
+priv fn bad(message: str) -> quire.eval.EvalError { quire.eval.EvalError { message: message.clone() } }
+
+pub fn call(env: quire.eval.Env, mut it: quire.eval.Interp, name: str, args: Vec<quire.ast.Expr>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } {
+    let v: quire.eval.Value = match name {
+        "rkfixed" => rkfixed(env, mut it, args)?,
+        "Rkadapt" => rkadapt(env, mut it, args)?,
+        "linfit" => linfit(env, mut it, args)?,
+        "solve" => solve_system(env, mut it, args)?,
+        _ => return .None,
+    }
+    .Some(move v)
+}
+
+// ---- shared ----
+
+/// A plain 0 fits any units (`[y[2]; 0]` as a rate), as it does for integration limits.
+priv fn fits(q: quire.eval.Quantity, dim: quire.units.Dim) -> bool { q.dim == dim || quire.eval.ops.is_plain_zero(q) }
+
+/// The numbers of a vector value (or of one number), each with its own units.
+priv fn quantities(v: quire.eval.Value, what: str) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    let out: Vec<quire.eval.Quantity> = []
+    match v {
+        .Num(q) => out.push(q),
+        .Matrix(m) => {
+            if m.rows != 1 && m.cols != 1 { fail bad("$what must be a vector, not a ${m.rows}×${m.cols} matrix") }
+            for x in m.data { out.push(quire.eval.ops.as_num(x, what)?) }
+        },
+        .Str(_) => fail bad("$what must be a number or a vector, not a string"),
+        .Sym(_) => fail bad("$what must be a number or a vector, not a formula"),
+    }
+    move out
+}
+
+priv fn evaluated(env: quire.eval.Env, mut it: quire.eval.Interp, e: quire.ast.Expr, what: str) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    let v = quire.eval.eval(env, mut it, e)?
+    quantities(v, what)?
+}
+
+priv fn number(env: quire.eval.Env, mut it: quire.eval.Interp, e: quire.ast.Expr, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
+    let v = quire.eval.eval(env, mut it, e)?
+    quire.eval.ops.as_num(v, what)?
+}
+
+priv fn column_of(values: Vec<f64>, dims: Vec<quire.units.Dim>) -> quire.eval.Value {
+    let data: Vec<quire.eval.Value> = []
+    for i in 0..values.len() { data.push(quire.eval.Value.quantity(values[i], dims[i])) }
+    quire.eval.Value.Matrix(quire.eval.Matrix.column(move data))
+}
+
+/// The function an argument names: `D`, or `D(t, y)` written out as SMath does.
+priv fn function_arg(env: quire.eval.Env, it: quire.eval.Interp, e: quire.ast.Expr, sig: str, arity: u64, who: str) -> quire.eval.Func fails { quire.eval.EvalError } {
+    let name: str = ""
+    match e {
+        .Ident(n) => name = n.clone(),
+        .Call { name: n, args } => {
+            let names = args.len() == arity
+            for x in args {
+                if !(x is .Ident(_)) { names = false }
+            }
+            if names { name = n.clone() }
+        },
+        _ => (),
+    }
+    if name == "" { fail bad("$who needs the name of a function of ($sig) here: define F($sig) := … above and pass F") }
+    if env.get_at(quire.eval.func_key(name, arity), it.at) is .Some(b) {
+        match b {
+            .Func(f) => return quire.eval.Func { name: f.name.clone(), params: f.params.clone(), body: f.body.clone(), at: f.at },
+            .Failed(_) => fail bad("$name(…) has no value (its definition has an error)"),
+            _ => (),
+        }
+    }
+    fail bad("$name($sig) is not defined; $who calls it with ($sig), so define $name($sig) := … above")
+}
+
+// ---- initial value problems ----
+
+/// An initial value problem as the solvers see it: SI magnitudes plus the units of t and y.
+struct Ode {
+    f: quire.eval.Func
+    tdim: quire.units.Dim
+    dims: Vec<quire.units.Dim>
+    /// y0 was a number, so D(t, y) gets a number rather than a 1-element vector.
+    scalar: bool
+    y0: Vec<f64>
+    t0: f64
+    t1: f64
+    n: u64
+}
+
+/// `rkfixed(y0, t0, t1, n, D)` / `Rkadapt(…)`: y0, the interval and the step count.
+priv fn ode_problem(env: quire.eval.Env, mut it: quire.eval.Interp, args: Vec<quire.ast.Expr>, who: str) -> Ode fails { quire.eval.EvalError } {
+    let first = quire.eval.eval(env, mut it, args[0])?
+    let scalar = first is .Num(_)
+    let start = quantities(first, "the initial value y0")?
+    if start.is_empty() { fail bad("$who needs at least one initial value") }
+    let t0 = number(env, mut it, args[1], "the start t0")?
+    let t1 = number(env, mut it, args[2], "the end t1")?
+    // a plain 0 start takes the end's units: `rkfixed(y0, 0, 10 s, …)`
+    let d0 = t0.dim
+    let d1 = t1.dim
+    if quire.eval.ops.is_plain_zero(t0) {
+        d0 = t1.dim
+    } else if quire.eval.ops.is_plain_zero(t1) {
+        d1 = t0.dim
+    }
+    quire.eval.ops.same_dim(d0, d1, "integrate between")?
+    if t0.v == t1.v || !t0.v.is_finite() || !t1.v.is_finite() { fail bad("$who needs a start t0 and a different, finite end t1") }
+    let count = quire.eval.eval(env, mut it, args[3])?
+    let n = quire.eval.ops.as_int(count, "the number of steps")?
+    let most = MAX_ODE_POINTS / (start.len() + 1)
+    if n < 1 || n.to_u64() > most { fail bad("$who needs from 1 to $most steps for this many equations, not $n") }
+    let f = function_arg(env, it, args[4], "t, y", 2, who)?
+    let dims: Vec<quire.units.Dim> = []
+    let y0: Vec<f64> = []
+    for q in start {
+        dims.push(q.dim)
+        y0.push(q.v)
+    }
+    Ode { f, tdim: d0, dims, scalar, y0, t0: t0.v, t1: t1.v, n: n.to_u64() }
+}
+
+/// D(t, y), checked to be the rate of change of each y.
+priv fn rate(env: quire.eval.Env, mut it: quire.eval.Interp, ode: Ode, t: f64, y: Vec<f64>) -> Vec<f64> fails { quire.eval.EvalError } {
+    it.tick(1)?
+    let yv = if ode.scalar { quire.eval.Value.quantity(y[0], ode.dims[0]) } else { column_of(y, ode.dims) }
+    let args: Vec<quire.eval.Value> = [quire.eval.Value.quantity(t, ode.tdim), move yv]
+    let value = quire.eval.apply(env, mut it, ode.f, move args)?
+    let name = ode.f.name.clone()
+    let r = quantities(value, "the result of $name(t, y)")?
+    if r.len() != y.len() { fail bad("$name(t, y) returned ${r.len()} values, but y has ${y.len()}: it needs one rate for each") }
+    let out: Vec<f64> = []
+    for j in 0..r.len() {
+        let want = quire.eval.ops.dim_div(ode.dims[j], ode.tdim)?
+        if !fits(r[j], want) {
+            let which: str = if y.len() == 1 { "" } else { " (element ${j + 1})" }
+            fail bad("$name(t, y) must return the rate of change of y$which: ${quire.eval.ops.describe_dim(want)}, but it is ${quire.eval.ops.describe_dim(r[j].dim)}")
+        }
+        if !r[j].v.is_finite() { fail bad("$name(t, y) is not finite at t = ${quire.eval.builtins.num_text(t)} (the solution may blow up there)") }
+        out.push(r[j].v)
+    }
+    move out
+}
+
+/// The (n+1)×(k+1) table [t, y1, …, yk] that both ODE solvers return.
+struct Table { data: Vec<quire.eval.Value> = [], rows: u64 = 0 }
+
+priv fn add_row(mut table: Table, ode: Ode, t: f64, y: Vec<f64>) {
+    table.data.push(quire.eval.Value.quantity(t, ode.tdim))
+    for j in 0..y.len() { table.data.push(quire.eval.Value.quantity(y[j], ode.dims[j])) }
+    table.rows += 1
+}
+
+priv fn table_value(move table: Table, ode: Ode) -> quire.eval.Value {
+    let rows = table.rows
+    quire.eval.Value.Matrix(quire.eval.Matrix { rows, cols: ode.dims.len() + 1, data: table.data.clone() })
+}
+
+/// `y + f·k`
+priv fn step_along(y: Vec<f64>, k: Vec<f64>, f: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..y.len() { out.push(y[i] + f * k[i]) }
+    move out
+}
+
+/// `rkfixed(y0, t0, t1, n, D)`: n classical Runge–Kutta steps from t0 to t1.
+priv fn rkfixed(env: quire.eval.Env, mut it: quire.eval.Interp, args: Vec<quire.ast.Expr>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let ode = ode_problem(env, mut it, args, "rkfixed")?
+    let y = ode.y0.clone()
+    let t0 = ode.t0
+    let n = ode.n
+    let h = (ode.t1 - t0) / n.to_f64()
+    let table = Table {}
+    add_row(mut table, ode, t0, y)
+    for i in 0..n {
+        let t = t0 + i.to_f64() * h
+        let k1 = rate(env, mut it, ode, t, y)?
+        let k2 = rate(env, mut it, ode, t + h / 2.0, step_along(y, k1, h / 2.0))?
+        let k3 = rate(env, mut it, ode, t + h / 2.0, step_along(y, k2, h / 2.0))?
+        let k4 = rate(env, mut it, ode, t + h, step_along(y, k3, h))?
+        for j in 0..y.len() { y[j] += h / 6.0 * (k1[j] + 2.0 * k2[j] + 2.0 * k3[j] + k4[j]) }
+        let next = if i + 1 == n { ode.t1 } else { t0 + (i + 1).to_f64() * h }
+        add_row(mut table, ode, next, y)
+    }
+    table_value(move table, ode)
+}
+
+/// The Dormand–Prince coefficients of stage `s` (0..6).
+priv fn stage(s: u64) -> Vec<f64> {
+    match s {
+        0 => [1.0 / 5.0],
+        1 => [3.0 / 40.0, 9.0 / 40.0],
+        2 => [44.0 / 45.0, -56.0 / 15.0, 32.0 / 9.0],
+        3 => [19372.0 / 6561.0, -25360.0 / 2187.0, 64448.0 / 6561.0, -212.0 / 729.0],
+        4 => [9017.0 / 3168.0, -355.0 / 33.0, 46732.0 / 5247.0, 49.0 / 176.0, -5103.0 / 18656.0],
+        _ => [35.0 / 384.0, 0.0, 500.0 / 1113.0, 125.0 / 192.0, -2187.0 / 6784.0, 11.0 / 84.0],
+    }
+}
+
+/// For each component i, Σₛ coef[s]·ks[s][i], the stages added in order.
+priv fn weighted_sum(coef: Vec<f64>, ks: Vec<Vec<f64>>, len: u64) -> Vec<f64> {
+    let sums: Vec<f64> = []
+    let zero: f64 = -0.0
+    for _ in 0..len { sums.push(zero) }
+    let stages = if coef.len() < ks.len() { coef.len() } else { ks.len() }
+    for s in 0..stages {
+        for i in 0..len { sums[i] += coef[s] * ks[s][i] }
+    }
+    move sums
+}
+
+/// `Rkadapt(y0, t0, t1, n, D)`: the same table as `rkfixed`, but each of the n intervals is crossed
+/// in as many Dormand–Prince 5(4) steps as an accuracy of about 1e-9 needs.
+priv fn rkadapt(env: quire.eval.Env, mut it: quire.eval.Interp, args: Vec<quire.ast.Expr>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let nodes: [f64; 6] = [1.0 / 5.0, 3.0 / 10.0, 4.0 / 5.0, 8.0 / 9.0, 1.0, 1.0]
+    // fifth-order weights minus the embedded fourth-order ones
+    let e_weights: Vec<f64> = [71.0 / 57600.0, 0.0, -71.0 / 16695.0, 71.0 / 1920.0, -17253.0 / 339200.0, 22.0 / 525.0, -1.0 / 40.0]
+    let ode = ode_problem(env, mut it, args, "Rkadapt")?
+    let y = ode.y0.clone()
+    let t0 = ode.t0
+    let t1 = ode.t1
+    let n = ode.n
+    let k = y.len()
+    let scale: Vec<f64> = []
+    for v in y { scale.push(v.abs()) }
+    let table = Table {}
+    add_row(mut table, ode, t0, y)
+    let h = (t1 - t0) / n.to_f64()
+    let t = t0
+    let k1 = rate(env, mut it, ode, t, y)?
+    let steps: u64 = 0
+    for i in 1..(n + 1) {
+        let target = if i == n { t1 } else { t0 + (t1 - t0) * i.to_f64() / n.to_f64() }
+        while (target - t) * std.f64.signum(h) > 0.0 {
+            steps += 1
+            if steps > MAX_RK_STEPS { fail bad("Rkadapt needed more than $MAX_RK_STEPS steps; the equations may be stiff") }
+            let last = (target - t).abs() <= h.abs()
+            let hs = if last { target - t } else { h }
+            let ks: Vec<Vec<f64>> = [k1.clone()]
+            let y5 = y.clone()
+            for s in 0..6u64 {
+                let sums = weighted_sum(stage(s), ks, k)
+                let yi = step_along(y, sums, hs)
+                ks.push(rate(env, mut it, ode, t + nodes[s] * hs, yi)?)
+                if s == 5 { y5 = move yi }
+            }
+            let err: f64 = 0.0
+            let e_sums = weighted_sum(e_weights, ks, k)
+            for j in 0..k {
+                let e = hs * e_sums[j]
+                let size = scale[j]
+                if y[j].abs() > size { size = y[j].abs() }
+                if y5[j].abs() > size { size = y5[j].abs() }
+                let sc = RTOL * size
+                let ratio = if e == 0.0 { 0.0 } else { e.abs() / (if sc > std.f64.MIN_POSITIVE { sc } else { std.f64.MIN_POSITIVE }) }
+                if ratio > err { err = ratio }
+            }
+            if err <= 1.0 {
+                t = if last { target } else { t + hs }
+                y = move y5
+                k1 = ks[ks.len() - 1].clone()
+                for j in 0..k {
+                    if y[j].abs() > scale[j] { scale[j] = y[j].abs() }
+                }
+            }
+            let grow = if err == 0.0 { 5.0 } else { std.f64.clamp(0.9 * std.f64.pow(err, -0.2), 0.2, 5.0) }
+            if !(last && err <= 1.0) { h = hs * grow }
+            let span = if t.abs() > (t1 - t0).abs() { t.abs() } else { (t1 - t0).abs() }
+            if h.abs() <= 1e-14 * span { fail bad("Rkadapt could not keep the error small near t = ${quire.eval.builtins.num_text(t)}: the solution may blow up there") }
+        }
+        add_row(mut table, ode, target, y)
+    }
+    table_value(move table, ode)
+}
+
+// ---- least squares on basis functions ----
+
+/// `linfit(vx, vy, F)`: the coefficients c minimising Σ(vy − c·F(vx))², where F(x) returns the
+/// vector of basis functions (Mathcad's linfit).
+priv fn linfit(env: quire.eval.Env, mut it: quire.eval.Interp, args: Vec<quire.ast.Expr>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let xs = evaluated(env, mut it, args[0], "vx")?
+    let ys = evaluated(env, mut it, args[1], "vy")?
+    let f = function_arg(env, it, args[2], "x", 1, "linfit")?
+    if xs.len() != ys.len() { fail bad("linfit needs vx and vy of the same length, not ${xs.len()} and ${ys.len()}") }
+    let ydim = if ys.is_empty() { quire.units.Dim.none() } else { ys[0].dim }
+    for q in ys { quire.eval.ops.same_dim(ydim, q.dim, "fit values that mix")? }
+    let dims: Vec<quire.units.Dim> = []
+    let a: Vec<f64> = []
+    let name = f.name.clone()
+    for i in 0..xs.len() {
+        it.tick(1)?
+        let one: Vec<quire.eval.Value> = [quire.eval.Value.Num(xs[i])]
+        let value = quire.eval.apply(env, mut it, f, move one)?
+        let row = quantities(value, "the result of $name(x)")?
+        if i == 0 {
+            for q in row { dims.push(q.dim) }
+        } else if dims.len() != row.len() {
+            fail bad("$name(x) returns a different number of values for different x")
+        } else {
+            for j in 0..row.len() {
+                if !fits(row[j], dims[j]) { quire.eval.ops.same_dim(dims[j], row[j].dim, "fit with an $name(x) whose element mixes")? }
+            }
+        }
+        for q in row { a.push(q.v) }
+    }
+    let m = dims.len()
+    if m == 0 || xs.len() < m { fail bad("linfit needs at least as many points (${xs.len()}) as basis functions ($m)") }
+    quire.eval.ops.charge(xs.len() * m * m, 64)?
+    let values: Vec<f64> = []
+    for q in ys { values.push(q.v) }
+    let .Some(c) = quire.eval.numeric.least_squares(move a, move values, m) else {
+        fail bad("linfit: the functions in $name(x) are not independent at these x values")
+    }
+    let out: Vec<quire.units.Dim> = []
+    for d in dims { out.push(quire.eval.ops.dim_div(ydim, d)?) }
+    column_of(c, out)
+}
+
+// ---- systems of equations ----
+
+/// The unknowns of a system: `[x; y]` (each a number), or one vector variable `v`.
+struct System {
+    names: Vec<str>
+    vector: bool
+    dims: Vec<quire.units.Dim> = []
+    /// The units of each equation's residual, fixed by the first evaluation.
+    rdims: Vec<quire.units.Dim> = []
+    eqs: quire.ast.Expr
+}
+
+priv fn unknown_names(e: quire.ast.Expr) -> Vec<str> fails { quire.eval.EvalError } {
+    let names: Vec<str> = []
+    match e {
+        .Matrix(rows) => {
+            if rows.len() != 1 && (rows.is_empty() || rows[0].len() != 1) { fail bad("solve needs the unknowns as a vector, like [x; y]") }
+            for r in rows {
+                for c in r {
+                    match c {
+                        .Ident(n) => {
+                            for seen in names {
+                                if seen == n { fail bad("$n appears twice among the unknowns") }
+                            }
+                            names.push(n.clone())
+                        },
+                        _ => fail bad("the unknowns [x; y] must be variable names"),
+                    }
+                }
+            }
+        },
+        .Ident(n) => names.push(n.clone()),
+        _ => fail bad("the unknowns must be variable names, like [x; y]"),
+    }
+    move names
+}
+
+/// The current value of `n`: a local, else the worksheet's.
+priv fn current(env: quire.eval.Env, it: quire.eval.Interp, n: str) -> Option<quire.eval.Value> {
+    if quire.eval.save_local(it, n) is .Some(b) {
+        if b is .Val(v) { return .Some(v.clone()) }
+        return .None
+    }
+    match env.get_at(n, it.at) {
+        .Some(b) => match b {
+            .Val(v) => .Some(v.clone()),
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn starting_values(env: quire.eval.Env, mut it: quire.eval.Interp, args: Vec<quire.ast.Expr>, names: Vec<str>, vector: bool) -> Vec<quire.eval.Quantity> fails { quire.eval.EvalError } {
+    if args.len() > 2 { return evaluated(env, mut it, args[2], "the starting values")? }
+    if vector {
+        let n = names[0].clone()
+        let .Some(v) = current(env, it, n) else { fail bad("give $n a starting value first") }
+        return quantities(v, "the starting value")?
+    }
+    let out: Vec<quire.eval.Quantity> = []
+    for n in names {
+        let found: Option<quire.eval.Quantity> = .None
+        if current(env, it, n) is .Some(v) && v is .Num(q) { found = .Some(q) }
+        let .Some(q) = found else {
+            let all: str = ""
+            for i in 0..names.len() {
+                if i > 0 { all.push("; ") }
+                all.push(names[i])
+            }
+            fail bad("give $n a starting value first, or pass them all: solve(…, [$all], [guesses])")
+        }
+        out.push(q)
+    }
+    move out
+}
+
+/// `a == b` as the residual `a − b`, in each equation of a vector of them.
+priv fn residual_of(e: quire.ast.Expr) -> quire.ast.Expr {
+    match e {
+        .Matrix(rows) => {
+            let out: Vec<Vec<quire.ast.Expr>> = []
+            for r in rows {
+                let line: Vec<quire.ast.Expr> = []
+                for c in r { line.push(quire.eval.residual(c)) }
+                out.push(move line)
+            }
+            quire.ast.Expr.Matrix(move out)
+        },
+        _ => quire.eval.residual(e),
+    }
+}
+
+/// `solve([f1 == g1; f2 == g2], [x; y])`: the x, y that satisfy every equation, found by damped
+/// Newton steps from their current values (or from `solve(…, [x; y], [x0; y0])`).
+priv fn solve_system(env: quire.eval.Env, mut it: quire.eval.Interp, args: Vec<quire.ast.Expr>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let vector = args[1] is .Ident(_)
+    let names = unknown_names(args[1])?
+    let start = starting_values(env, mut it, args, names, vector)?
+    let count = if vector { start.len() } else { names.len() }
+    if start.len() != count { fail bad("solve needs $count starting values, one for each unknown, not ${start.len()}") }
+    let sys = System { names, vector, eqs: residual_of(args[0]) }
+    let x0: Vec<f64> = []
+    for q in start {
+        sys.dims.push(q.dim)
+        x0.push(q.v)
+    }
+    let kept: Vec<Option<quire.eval.Binding>> = []
+    for n in sys.names { kept.push(quire.eval.save_local(it, n)) }
+    let r = try newton(env, mut it, mut sys, move x0)
+    for i in 0..sys.names.len() { quire.eval.restore_local(mut it, sys.names[i], kept[i].clone()) }
+    match move r {
+        .Ok(x) => column_of(x, sys.dims),
+        .Err(e) => fail e,
+    }
+}
+
+/// The equations' residuals with the unknowns set to x.
+priv fn residuals(env: quire.eval.Env, mut it: quire.eval.Interp, mut sys: System, x: Vec<f64>) -> Vec<f64> fails { quire.eval.EvalError } {
+    it.tick(1)?
+    if sys.vector {
+        quire.eval.set_local(mut it, sys.names[0], quire.eval.Binding.Val(column_of(x, sys.dims)))
+    } else {
+        for i in 0..x.len() {
+            quire.eval.set_local(mut it, sys.names[i], quire.eval.Binding.Val(quire.eval.Value.quantity(x[i], sys.dims[i])))
+        }
+    }
+    let r = evaluated(env, mut it, sys.eqs, "the equations")?
+    if r.len() != x.len() { fail bad("solve needs as many equations as unknowns, not ${r.len()} equations for ${x.len()} unknowns") }
+    if sys.rdims.is_empty() {
+        for q in r { sys.rdims.push(q.dim) }
+    } else {
+        for i in 0..r.len() {
+            if !fits(r[i], sys.rdims[i]) { quire.eval.ops.same_dim(sys.rdims[i], r[i].dim, "solve an equation that mixes")? }
+        }
+    }
+    let out: Vec<f64> = []
+    for q in r {
+        if !q.v.is_finite() { fail bad("the equations have no finite value at these values of the unknowns; try other starting values") }
+        out.push(q.v)
+    }
+    move out
+}
+
+priv fn merit(f: Vec<f64>, w: Vec<f64>) -> f64 {
+    let s: f64 = 0.0
+    for i in 0..f.len() {
+        let t = f[i] * w[i]
+        s += t * t
+    }
+    s
+}
+
+/// Newton's method with a numerical Jacobian, halving the step until the (scaled) residuals shrink.
+priv fn newton(env: quire.eval.Env, mut it: quire.eval.Interp, mut sys: System, move x: Vec<f64>) -> Vec<f64> fails { quire.eval.EvalError } {
+    let n = x.len()
+    let typical: Vec<f64> = []
+    for v in x { typical.push(if v.abs() > 1e-3 { v.abs() } else { 1e-3 }) }
+    let f = residuals(env, mut it, mut sys, x)?
+    let w: Vec<f64> = []
+    for _ in 0..100 {
+        let jac: Vec<f64> = []
+        for _ in 0..(n * n) { jac.push(0.0) }
+        for j in 0..n {
+            let size = x[j].abs()
+            let h = 1e-7 * (if size > typical[j] { size } else { typical[j] })
+            let xh = x.clone()
+            xh[j] += h
+            let fh = residuals(env, mut it, mut sys, xh)?
+            for i in 0..n { jac[i * n + j] = (fh[i] - f[i]) / h }
+        }
+        // each equation measured against the size of its own terms, so one in kN and one in mm
+        // count alike
+        if w.is_empty() {
+            for i in 0..n {
+                let size = f[i].abs()
+                for j in 0..n {
+                    let term = (jac[i * n + j] * typical[j]).abs()
+                    if term > size { size = term }
+                }
+                w.push(if size > 0.0 { 1.0 / size } else { 1.0 })
+            }
+        }
+        let phi = merit(f, w)
+        if std.f64.sqrt(phi) <= 1e-13 { return move x }
+        quire.eval.ops.charge(n * n * n, 64)?
+        let minus_f: Vec<f64> = []
+        for v in f { minus_f.push(0.0 - v) }
+        let .Some(dx) = quire.eval.numeric.solve(move jac, move minus_f) else {
+            fail bad("the equations don't determine the unknowns here (their Jacobian is singular); try other starting values")
+        }
+        let lambda: f64 = 1.0
+        loop {
+            let xt: Vec<f64> = []
+            for i in 0..n { xt.push(x[i] + lambda * dx[i]) }
+            let tried = try residuals(env, mut it, mut sys, xt)
+            if move tried is .Ok(ft) && (merit(ft, w) <= (1.0 - 1e-4 * lambda) * phi || lambda < 1e-3) {
+                let small = true
+                for i in 0..n {
+                    let size = xt[i].abs()
+                    if !((lambda * dx[i]).abs() <= 1e-14 * (if size > 1e-300 { size } else { 1e-300 })) { small = false }
+                }
+                x = move xt
+                f = ft.clone()
+                if small {
+                    if std.f64.sqrt(merit(f, w)) <= 1e-8 { return move x }
+                    fail bad(NO_SOLUTION)
+                }
+                break
+            }
+            lambda /= 2.0
+            if lambda < 1e-3 / 2.0 { fail bad(NO_SOLUTION) }
+        }
+    }
+    if !w.is_empty() && std.f64.sqrt(merit(f, w)) <= 1e-8 { return move x }
+    fail bad(NO_SOLUTION)
+}
