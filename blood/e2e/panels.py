@@ -261,6 +261,21 @@ def panel_options(s):
     check(got == ["clay", "sand", "silt", "loam"], "options: %r" % got)
 
 
+@scenario
+def panel_select_up(s):
+    """A list with no room below opens upwards, and its rows can still be picked."""
+    p = s.write_doc("up.quire", [math(0, "a := 2 m =", 40, 60)])
+    s.start(p, "--show", "inspector-math")
+    s.resize(1280, 300)
+    s.shot("short")
+    s.click(1135, 207)
+    s.shot("up")
+    # the second row, now above the button (the first is the document's default)
+    s.click(1100, 75)
+    d = saved(s, p)["regions"][0].get("display", {})
+    check("mode" in d, "no mode picked from the upward list: %r" % d)
+
+
 if __name__ == "__main__":
     for name in list(drive.SCENARIOS):
         if not name.startswith("panel-"):
