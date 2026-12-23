@@ -164,7 +164,7 @@ priv fn font_object(mut o: Out, id: u64, f: Font, glyphs: Map<u64, u32>) {
     let desc = reserve(mut o)
     let file = reserve(mut o)
     let uni = reserve(mut o)
-    let name = "Quire-${f.name}"
+    let name = "QUIREA+Quire-${f.name}"
     let widths = ""
     for g in glyphs.keys_view() { widths.push("$g [${num(f.advance1000(g.to_u32()))}] ") }
     object(mut o, id, "<< /Type /Font /Subtype /Type0 /BaseFont /$name /Encoding /Identity-H /DescendantFonts [$cid 0 R] /ToUnicode $uni 0 R >>")

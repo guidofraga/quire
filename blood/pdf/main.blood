@@ -18,14 +18,9 @@ priv fn base_of(path: str) -> str {
     path[i..end].clone()
 }
 
-/// The fonts' folder: `QUIRE_FONTS`, else `assets/fonts` here or under `blood/`.
-pub fn fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
-    if std.sys.Env.var("QUIRE_FONTS") is .Some(d) { return d }
-    for d in ["assets/fonts", "blood/assets/fonts"] {
-        let probe = try std.sys.Fs.exists("$d/QuireMath.ttf")
-        if probe is .Ok(true) { return d.clone() }
-    }
-    "assets/fonts"
+priv fn fonts_of() -> Vec<Font> needs { std.sys.Env, std.sys.Fs } fails { FontError } {
+    if std.sys.Env.var("QUIRE_FONTS") is .Some(dir) { return load_fonts(dir)? }
+    bundled_fonts()?
 }
 
 /// The pictures' bytes, from the document's folder or `.quirez` file. What is missing is left out.
@@ -53,13 +48,19 @@ pub fn read_assets(path: str, d: quire.doc.Document) -> Map<str, Vec<u8>> needs 
     out
 }
 
-priv fn run(input: str, output: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { FontError, quire.doc.DocError, std.sys.IoError } {
-    let fonts = load_fonts(fonts_dir())?
-    let bundle = quire.doc.load(input)?
-    let report = quire.service.report(bundle.document)
-    let assets = read_assets(input, bundle.document)
+/// The app's export: `path` is the document's file or folder (where its pictures are; `""` for one
+/// not yet saved). The fonts are in the program, or in `QUIRE_FONTS`.
+pub fn print_document(document: quire.doc.Document, path: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { FontError } {
+    let fonts = fonts_of()?
+    let report = quire.service.report(document)
+    let assets = read_assets(path, document)
     let date: str = std.sys.Env.var("QUIRE_DATE") ?? today()
-    let bytes = export_with(bundle.document, report, move fonts, assets, base_of(input), date)
+    export_with(document, report, move fonts, assets, base_of(path), date)
+}
+
+priv fn run(input: str, output: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { FontError, quire.doc.DocError, std.sys.IoError } {
+    let bundle = quire.doc.load(input)?
+    let bytes = print_document(bundle.document, input)?
     std.sys.Fs.write(output, bytes)?
 }
 
