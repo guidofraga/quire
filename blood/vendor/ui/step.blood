@@ -390,6 +390,22 @@ pub fn Scene.rect_of<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<ui.Rect> {
     .Some(w.slab.shown.presented[u])
 }
 
+/// Every text of the last presented frame with its box in the window, in declaration order: what a
+/// test or a picture comparison reads instead of pixels.
+pub fn Scene.texts<Msg>(w: ui.Scene<Msg>) -> Vec<(str, ui.Rect)> {
+    let out: Vec<(str, ui.Rect)> = []
+    let n = w.slab.v.decl.len()
+    for i in 0..n {
+        let len = w.slab.v.decl.text_len[i].to_u64()
+        let at = w.slab.v.decl.text_at[i].to_u64()
+        if len == 0 || at + len > w.slab.v.decl.bytes.len() || i >= w.slab.shown.presented.len() { continue }
+        if i >= w.slab.shown.id.len() || w.slab.shown.id[i] != w.slab.v.decl.id[i] { continue }
+        let bytes = w.slab.v.decl.bytes.view_of()
+        out.push((std.text.from_utf8_lossy(bytes[at..at + len]), w.slab.shown.presented[i]))
+    }
+    out
+}
+
 /// Returns the target vertical scroll offset (in logical points) for `id`, or `0.0` if never scrolled.
 @budget(max_heap_allocs: 0)
 pub fn Scene.scroll_of<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> f32 {
@@ -1466,6 +1482,21 @@ priv fn run_effect<Msg>(mut w: ui.Scene<Msg>, move effect: ui.Effect<Msg>) {
                     w.pending_focus = .Some(r.target)
                     w.pending = w.pending.join(.Paint)
                 } else if moved {
+                    w.pending = w.pending.join(.Paint)
+                }
+            }
+        }
+        ui.Effect.ScrollTo { key, at, len, lead } => {
+            if w.scroll_range_for(key.bits) is .Some(s) && s.most > 0.0 {
+                let now = w.eph.scroll_at(key, w.now_ns).x
+                let margin: f32 = 24.0
+                let want = if lead >= 0.0 { at - lead * s.height }
+                    else if at - margin < now { at - margin }
+                    else if at + len + margin > now + s.height { at + len + margin - s.height }
+                    else { now }
+                let to = std.f32.min(std.f32.max(want, 0.0), s.most)
+                if to != now && w.eph.scroll_by(key, to - now, s.most, w.now_ns) {
+                    w.scroll_moved = true
                     w.pending = w.pending.join(.Paint)
                 }
             }

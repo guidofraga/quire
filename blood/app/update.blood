@@ -331,7 +331,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     if msg is .MenuPick(cmd) && portal_message(mut s, cmd, mut cmds) {
         // fall through: what was chosen may have changed the document
     } else {
-        apply(mut s, move msg, mut cmds)
+        let how = follows(msg)
+    let again = msg is .Follow(_)
+    let before = s.selected.clone()
+    apply(mut s, move msg, mut cmds)
+    s.reveal(how, before, again, mut cmds)
     }
     portal_wait(mut s, mut cmds)
     math_settle(mut s)
@@ -526,10 +530,9 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             if href.starts_with("#") {
                 s.commit()
                 s.selected = href[1..].clone()
-                // focusing the region scrolls it into view
                 refocus(mut cmds)
             } else {
-                s.message = "Open in a browser: ${href}"
+                if opens_outside(href) { s.open_link = href.clone() }
             }
         }
         .NewPage => {
@@ -562,6 +565,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Dlg(m) => {
             let before = s.dlg.lang
             update_dialogs(mut s, m.clone(), mut cmds)
+            if s.dlg.open == "templates" && s.act.templates.len() == 0 { s.list_templates() }
             s.panel.lang = s.dlg.lang
             if quire.i18n.Lang.tag(s.dlg.lang) != quire.i18n.Lang.tag(before) && !s.private_run { save_language(s.dlg.lang) }
         }
