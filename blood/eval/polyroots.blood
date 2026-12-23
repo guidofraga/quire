@@ -1,0 +1,281 @@
+/// `polyroots`: all roots of a polynomial by Aberth–Ehrlich iteration; only the real ones are kept.
+namespace quire.eval.linalg
+
+/// Degrees above this are refused: Aberth–Ehrlich costs about n² per sweep.
+const MAX_DEGREE: u64 = 50
+/// Imaginary parts this small (relative to the root) count as zero, which absorbs the error a
+/// double root leaves behind.
+const REAL_TOLERANCE: f64 = 1e-9
+
+@derive(Copy)
+struct Cx { re: f64, im: f64 = 0.0 }
+
+priv fn cadd(a: Cx, b: Cx) -> Cx { Cx { re: a.re + b.re, im: a.im + b.im } }
+priv fn csub(a: Cx, b: Cx) -> Cx { Cx { re: a.re - b.re, im: a.im - b.im } }
+priv fn cmul(a: Cx, b: Cx) -> Cx { Cx { re: a.re * b.re - a.im * b.im, im: a.re * b.im + a.im * b.re } }
+priv fn cdiv(a: Cx, b: Cx) -> Cx {
+    let d = b.re * b.re + b.im * b.im
+    Cx { re: (a.re * b.re + a.im * b.im) / d, im: (a.im * b.re - a.re * b.im) / d }
+}
+priv fn cabs(a: Cx) -> f64 { std.f64.hypot(a.re, a.im) }
+priv fn cfinite(a: Cx) -> bool { a.re.is_finite() && a.im.is_finite() }
+
+priv fn larger(a: f64, b: f64) -> f64 { if b > a { b } else { a } }
+
+/// `polyroots(v)`: the roots of v[1] + v[2]·x + v[3]·x² + …, lowest power first, as a column vector
+/// ordered by size, a negative root before its positive twin. Coefficients may carry units.
+priv fn polyroots(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    if args.len() != 1 { fail bad("polyroots takes 1 argument: polyroots(v)") }
+    let m = matrix("polyroots", args[0])?
+    if m.rows != 1 && m.cols != 1 { fail bad("polyroots needs a vector of coefficients, not a ${m.rows}×${m.cols} matrix") }
+    let coeffs: Vec<quire.eval.Quantity> = []
+    for v in m.data { coeffs.push(quire.eval.ops.as_num(v, "a coefficient of polyroots")?) }
+    let low: Option<u64> = .None
+    let top: u64 = 0
+    for i in 0..coeffs.len() {
+        if coeffs[i].v != 0.0 {
+            if low.is_none() { low = .Some(i) }
+            top = i
+        }
+    }
+    let .Some(low) = low else { fail bad("polyroots needs at least one nonzero coefficient") }
+    if top == 0 { fail bad("polyroots needs a polynomial of degree 1 or more") }
+    // the zero roots of x^low · p(x) are exact, so they come first and the rest is solved
+    let roots: Vec<f64> = []
+    for _ in 0..low { roots.push(0.0) }
+    let unit = quire.units.Dim.none()
+    if top > low {
+        unit = quire.eval.ops.dim_div(coeffs[low].dim, coeffs[low + 1].dim)?
+        for k in 0..(top - low + 1) {
+            let power = quire.eval.ops.dim_pow(unit, 0i32 - k.to_i32())?
+            let want = quire.eval.ops.dim_mul(coeffs[low].dim, power)?
+            if coeffs[low + k].dim != want { fail bad("polyroots needs coefficients whose units fit one polynomial in x") }
+        }
+    }
+    let p: Vec<f64> = []
+    for i in low..(top + 1) { p.push(coeffs[i].v) }
+    solve_real(p, mut roots)?
+    if roots.is_empty() { fail bad("polyroots: the polynomial has no real roots (complex roots are not supported yet)") }
+    sort_by_size(mut roots)
+    quire.eval.builtins.column(roots, unit)
+}
+
+/// Order by absolute value, then negative before positive; sizes that agree to a relative 1e-9
+/// count as equal, so the pair ±r sorts the same way whatever the rounding.
+priv fn before(a: f64, b: f64) -> bool {
+    let scale = larger(larger(a.abs(), b.abs()), 1.0)
+    if (a.abs() - b.abs()).abs() <= 1e-9 * scale { a < b } else { a.abs() < b.abs() }
+}
+
+priv fn sort_by_size(mut r: Vec<f64>) {
+    for i in 1..r.len() {
+        let j = i
+        while j > 0 && before(r[j], r[j - 1]) {
+            let t = r[j]
+            r[j] = r[j - 1]
+            r[j - 1] = t
+            j -= 1
+        }
+    }
+}
+
+/// Appends the real roots of the polynomial `p` (lowest power first), a repeated root as many
+/// times as it repeats.
+priv fn solve_real(p: Vec<f64>, mut real: Vec<f64>) fails { quire.eval.EvalError } {
+    let degree = p.len() - 1
+    if degree > MAX_DEGREE { fail bad("polyroots handles polynomials up to degree $MAX_DEGREE, not $degree") }
+    if degree == 0 { return }
+    // monic: x^n + c[n-1]·x^(n-1) + … + c[0]
+    let monic: Vec<f64> = []
+    for x in p { monic.push(x / p[degree]) }
+    let z = aberth(monic)?
+    let found: Vec<Cx> = []
+    let times: Vec<u64> = []
+    let all: Vec<u64> = []
+    for i in 0..z.len() { all.push(i) }
+    split(monic, z, all, 1e-2, mut found, mut times)
+    for i in 0..found.len() {
+        let root = found[i]
+        if root.im.abs() <= REAL_TOLERANCE * larger(larger(root.re.abs(), root.im.abs()), std.f64.MIN_POSITIVE) {
+            let r = polish(monic, root.re)
+            for _ in 0..times[i] { real.push(r) }
+        }
+    }
+}
+
+/// p(x) and p′(x) by Horner.
+priv fn value_slope(c: Vec<f64>, x: f64) -> (f64, f64) {
+    let p: f64 = 0.0
+    let d: f64 = 0.0
+    let i = c.len()
+    while i > 0 {
+        i -= 1
+        d = d * x + p
+        p = p * x + c[i]
+    }
+    (p, d)
+}
+
+/// A real root improved by Newton steps on the real polynomial, while they help.
+priv fn polish(c: Vec<f64>, start: f64) -> f64 {
+    let x = start
+    let p = value_slope(c, x).0
+    for _ in 0..3 {
+        let d = value_slope(c, x).1
+        if d == 0.0 || p == 0.0 { break }
+        let next = x - p / d
+        let pn = value_slope(c, next).0
+        if !next.is_finite() || pn.abs() >= p.abs() { break }
+        x = next
+        p = pn
+    }
+    x
+}
+
+/// Merges the approximations that belong to one repeated root: near an m-fold root the iteration
+/// only gets within about ε^(1/m) of it, in m scattered points, but their mean is accurate. Points
+/// linked within `link` are one m-fold root when the polynomial and its first m − 1 derivatives
+/// vanish there; otherwise they are split at a shorter link.
+priv fn split(c: Vec<f64>, z: Vec<Cx>, idx: Vec<u64>, link: f64, mut found: Vec<Cx>, mut times: Vec<u64>) {
+    let seen: Vec<bool> = []
+    for _ in 0..z.len() { seen.push(false) }
+    for start in idx {
+        if seen[start] { continue }
+        let component: Vec<u64> = [start]
+        seen[start] = true
+        let k = 0
+        while k < component.len() {
+            let i = component[k]
+            k += 1
+            for j in idx {
+                if !seen[j] && cabs(csub(z[i], z[j])) <= link * larger(cabs(z[i]), cabs(z[j])) {
+                    seen[j] = true
+                    component.push(j)
+                }
+            }
+        }
+        if component.len() == 1 {
+            found.push(z[start])
+            times.push(1)
+            continue
+        }
+        let sum = Cx { re: 0.0 }
+        for i in component { sum = cadd(sum, z[i]) }
+        let count = component.len().to_f64()
+        let mean = Cx { re: sum.re / count, im: sum.im / count }
+        let root = refine_multiple(c, mean, component.len())
+        if vanishes_to_order(c, root, component.len()) {
+            found.push(root)
+            times.push(component.len())
+        } else if link > 1e-10 {
+            split(c, z, component, link / 8.0, mut found, mut times)
+        } else {
+            for i in component {
+                found.push(z[i])
+                times.push(1)
+            }
+        }
+    }
+}
+
+/// The Taylor coefficients of the polynomial at `x`, by repeated synthetic division, and for each
+/// the sum of the sizes of its terms (its rounding-error scale).
+priv fn taylor(c: Vec<f64>, x: Cx, mut t: Vec<Cx>, mut bound: Vec<f64>) {
+    let n = c.len() - 1
+    for k in c {
+        t.push(Cx { re: k })
+        bound.push(k.abs())
+    }
+    let ax = cabs(x)
+    for j in 0..(n + 1) {
+        let k = n
+        while k > j {
+            k -= 1
+            let hi = t[k + 1]
+            let hb = bound[k + 1]
+            t[k] = cadd(t[k], cmul(hi, x))
+            bound[k] += hb * ax
+        }
+    }
+}
+
+/// The m-fold root near `start`: a simple root of the (m − 1)th derivative, by Newton's method.
+priv fn refine_multiple(c: Vec<f64>, start: Cx, m: u64) -> Cx {
+    let x = start
+    for _ in 0..30 {
+        let t: Vec<Cx> = []
+        let bound: Vec<f64> = []
+        taylor(c, x, mut t, mut bound)
+        if m >= t.len() || cabs(t[m]) == 0.0 { break }
+        let step = cdiv(t[m - 1], cmul(t[m], Cx { re: m.to_f64() }))
+        if !cfinite(step) { break }
+        x = csub(x, step)
+        if cabs(step) <= 1e-16 * cabs(x) { break }
+    }
+    x
+}
+
+/// Whether the polynomial and its derivatives below order `m` are zero at `x`, to rounding.
+priv fn vanishes_to_order(c: Vec<f64>, x: Cx, m: u64) -> bool {
+    let t: Vec<Cx> = []
+    let bound: Vec<f64> = []
+    taylor(c, x, mut t, mut bound)
+    let tol = 64.0 * (c.len() - 1).to_f64() * std.f64.EPSILON
+    for j in 0..m {
+        if j >= t.len() || !(cabs(t[j]) <= tol * bound[j]) { return false }
+    }
+    true
+}
+
+/// p(x), p′(x) and the size of p's terms at a complex point.
+priv fn horner(c: Vec<f64>, x: Cx) -> (Cx, Cx, f64) {
+    let p = Cx { re: 0.0 }
+    let d = Cx { re: 0.0 }
+    let b: f64 = 0.0
+    let ax = cabs(x)
+    let i = c.len()
+    while i > 0 {
+        i -= 1
+        d = cadd(cmul(d, x), p)
+        p = cadd(cmul(p, x), Cx { re: c[i] })
+        b = b * ax + c[i].abs()
+    }
+    (p, d, b)
+}
+
+/// All roots of the monic polynomial `c` (x^n + … + c[0], with c[n] = 1): Newton's method for every
+/// root at once, each pushed away from the others.
+priv fn aberth(c: Vec<f64>) -> Vec<Cx> fails { quire.eval.EvalError } {
+    let n = c.len() - 1
+    // starting points on a circle of the roots' typical size (the geometric mean of their moduli)
+    let radius = larger(std.f64.pow(c[0].abs(), 1.0 / n.to_f64()), std.f64.MIN_POSITIVE)
+    let z: Vec<Cx> = []
+    for k in 0..n {
+        let angle = std.f64.TAU * k.to_f64() / n.to_f64() + 0.4
+        z.push(Cx { re: radius * std.f64.cos(angle), im: radius * std.f64.sin(angle) })
+    }
+    for _ in 0..500 {
+        let done = true
+        for k in 0..n {
+            let zk = z[k]
+            let (p, d, b) = horner(c, zk)
+            if cabs(p) <= 8.0 * std.f64.EPSILON * b { continue }
+            done = false
+            let w = cdiv(p, d)
+            let repel = Cx { re: 0.0 }
+            for j in 0..n {
+                if j != k { repel = cadd(repel, cdiv(Cx { re: 1.0 }, csub(zk, z[j]))) }
+            }
+            let next = csub(zk, cdiv(w, csub(Cx { re: 1.0 }, cmul(w, repel))))
+            if !cfinite(next) { fail bad("polyroots did not converge") }
+            z[k] = next
+        }
+        if done { return move z }
+    }
+    // not every point reached rounding level: acceptable only if each is at least close to a root
+    for zk in z {
+        let (p, _, b) = horner(c, zk)
+        if !(cabs(p) <= 1e-9 * b) { fail bad("polyroots did not converge") }
+    }
+    move z
+}

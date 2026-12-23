@@ -1,0 +1,345 @@
+/// Formulas as values (`Value.Sym`): the bridge between the evaluator and the symbolic module.
+/// In SMath, a name with no value is a symbol. An indexed name such as `x[2]` is one symbol
+/// inside the symbolic module and is turned back into an index expression on the way out.
+/// Port of crates/quire-eval/src/symbolic/bridge.rs.
+namespace quire.eval.symbolic
+
+/// The largest formula kept, in nodes of the symbolic tree.
+const BRIDGE_NODES: u64 = 4000
+
+/// Whether a value is or holds a formula.
+pub fn has_sym(v: quire.eval.Value) -> bool {
+    match v {
+        .Sym(_) => true,
+        .Matrix(m) => {
+            for x in m.data {
+                if has_sym(x) { return true }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// The first name left in a formula.
+pub fn free_name(v: quire.eval.Value) -> Option<str> {
+    let e = quire.ast.Expr.Placeholder
+    try { e = expr_of(v)? } catch { quire.eval.EvalError { .. } => return .None }
+    first_name(e)
+}
+
+priv fn first_name(e: quire.ast.Expr) -> Option<str> {
+    match e {
+        .Ident(n) => .Some(n.clone()),
+        .Paren(x) => first_name(x),
+        .Unary { x, .. } => first_name(x),
+        .Factorial(x) => first_name(x),
+        .Binary { a, b, .. } => first_of(a, b),
+        .Range { from, to } => first_of(from, to),
+        .Define { lhs, rhs, .. } => first_of(lhs, rhs),
+        .Compare { first, rest } => {
+            if first_name(first) is .Some(n) { return .Some(n.clone()) }
+            for l in rest {
+                if first_name(l.x) is .Some(n) { return .Some(n.clone()) }
+            }
+            .None
+        },
+        .Call { args, .. } => first_in(args),
+        .Index { base, at } => {
+            if first_name(base) is .Some(n) { return .Some(n.clone()) }
+            first_in(at)
+        },
+        .Matrix(rows) => {
+            for r in rows {
+                if first_in(r) is .Some(n) { return .Some(n.clone()) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+priv fn first_of(a: quire.ast.Expr, b: quire.ast.Expr) -> Option<str> {
+    if first_name(a) is .Some(n) { return .Some(n.clone()) }
+    first_name(b)
+}
+
+priv fn first_in(xs: Vec<quire.ast.Expr>) -> Option<str> {
+    for x in xs {
+        if first_name(x) is .Some(n) { return .Some(n.clone()) }
+    }
+    .None
+}
+
+/// The name of the element `base[idx]` as a symbol.
+pub fn element_name(base: str, idx: Vec<quire.ast.Expr>) -> str {
+    quire.ast.print(quire.ast.Expr.Index { base: quire.ast.Expr.Ident(base.clone()), at: idx.clone() })
+}
+
+priv fn literal(x: f64) -> quire.ast.Expr fails { quire.eval.EvalError } {
+    if !std.f64.is_finite(x) { fail oops("a formula cannot hold ${quire.eval.builtins.num_text(x)}") }
+    let magnitude = quire.ast.Expr.Num(quire.eval.builtins.num_text(std.f64.copysign(x, 1.0)))
+    if x < 0.0 { return .Unary { op: quire.ast.UnaryOp.Neg, x: magnitude } }
+    magnitude
+}
+
+/// An index as an expression: a whole number, or a formula that is itself an index.
+pub fn index_expr(v: quire.eval.Value) -> quire.ast.Expr fails { quire.eval.EvalError } {
+    match v {
+        .Num(_) => literal(quire.eval.ops.as_int(v, "an index")?.to_f64())?,
+        .Sym(e) => e.clone(),
+        _ => fail oops("an index must be a whole number, not ${quire.eval.ops.kind(v)}"),
+    }
+}
+
+/// Levels of nesting of an expression, a leaf being 1.
+priv fn bridge_depth(e: quire.ast.Expr) -> u64 {
+    match e {
+        .Paren(x) => 1 + bridge_depth(x),
+        .Unary { x, .. } => 1 + bridge_depth(x),
+        .Factorial(x) => 1 + bridge_depth(x),
+        .Binary { a, b, .. } => 1 + umax(bridge_depth(a), bridge_depth(b)),
+        .Range { from, to } => 1 + umax(bridge_depth(from), bridge_depth(to)),
+        .Define { lhs, rhs, .. } => 1 + umax(bridge_depth(lhs), bridge_depth(rhs)),
+        .Compare { first, rest } => {
+            let d = bridge_depth(first)
+            for l in rest { d = umax(d, bridge_depth(l.x)) }
+            1 + d
+        },
+        .Call { args, .. } => 1 + depth_of_all(args),
+        .Index { base, at } => 1 + umax(bridge_depth(base), depth_of_all(at)),
+        .Matrix(rows) => {
+            let d: u64 = 0
+            for r in rows { d = umax(d, depth_of_all(r)) }
+            1 + d
+        },
+        _ => 1,
+    }
+}
+
+priv fn depth_of_all(xs: Vec<quire.ast.Expr>) -> u64 {
+    let d: u64 = 0
+    for x in xs { d = umax(d, bridge_depth(x)) }
+    d
+}
+
+priv fn bounded(move e: quire.ast.Expr) -> quire.eval.Value fails { quire.eval.EvalError } {
+    if bridge_depth(e) > quire.ast.MAX_DEPTH { fail oops("the expression grew too large") }
+    .Sym(move e)
+}
+
+/// `x[i]` for a formula `x` that has no value: the element as a symbol.
+pub fn element(base: quire.ast.Expr, ix: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let .Ident(name) = base else { fail oops("only a named formula can be indexed") }
+    let idx: Vec<quire.ast.Expr> = []
+    for v in ix { idx.push(index_expr(v)?) }
+    bounded(quire.ast.Expr.Index { base: quire.ast.Expr.Ident(name.clone()), at: idx })?
+}
+
+/// The value as a formula expression, for writing into a function body.
+pub fn expr_of(v: quire.eval.Value) -> quire.ast.Expr fails { quire.eval.EvalError } {
+    match v {
+        .Sym(e) => e.clone(),
+        .Num(q) => {
+            if !q.dim.is_none() { fail oops("symbols with units are not supported yet") }
+            if q.v == std.f64.E { return .Ident("e") }
+            if q.v == std.f64.PI { return .Ident("pi") }
+            literal(q.v)?
+        },
+        .Matrix(m) => {
+            if m.rows == 0 || m.cols == 0 { fail oops("an empty matrix cannot be part of a formula") }
+            let rows: Vec<Vec<quire.ast.Expr>> = []
+            for i in 0..m.rows {
+                let row: Vec<quire.ast.Expr> = []
+                for j in 0..m.cols { row.push(expr_of(m.data[i * m.cols + j])?) }
+                rows.push(move row)
+            }
+            .Matrix(rows)
+        },
+        .Str(_) => fail oops("text cannot be part of a formula"),
+    }
+}
+
+/// A number as a symbolic constant: π and e stay symbols, whole numbers stay exact.
+priv fn bridge_num(x: f64) -> Sx {
+    if x == std.f64.E { return sym("e") }
+    if x == std.f64.PI { return sym("π") }
+    if std.f64.fract(x) == 0.0 && x < 1.0e15 && x > -1.0e15 { return int_s(x.to_i64()) }
+    Sx.N(Num.Float(x))
+}
+
+/// Rewrites the indexed names of `e` into symbols (`mangle`) or back.
+priv fn mangle(e: quire.ast.Expr, back: bool) -> quire.ast.Expr {
+    match e {
+        .Index { base, at } => {
+            if !back && base is .Ident(name) { return .Ident(element_name(name, at)) }
+            .Index { base: mangle(base, back), at: mangle_all(at, back) }
+        },
+        .Ident(name) => {
+            if back && name.contains("[") {
+                try {
+                    let out = quire.ast.parse(name)?
+                    return out
+                } catch {
+                    quire.ast.ParseError { .. } => {},
+                }
+            }
+            e.clone()
+        },
+        .Paren(x) => .Paren(mangle(x, back)),
+        .Unary { op, x } => .Unary { op, x: mangle(x, back) },
+        .Factorial(x) => .Factorial(mangle(x, back)),
+        .Binary { op, a, b } => .Binary { op, a: mangle(a, back), b: mangle(b, back) },
+        .Range { from, to } => .Range { from: mangle(from, back), to: mangle(to, back) },
+        .Compare { first, rest } => {
+            let links: Vec<quire.ast.CmpLink> = []
+            for l in rest { links.push(quire.ast.CmpLink { op: l.op, x: mangle(l.x, back) }) }
+            .Compare { first: mangle(first, back), rest: links }
+        },
+        .Call { name, args } => .Call { name: name.clone(), args: mangle_all(args, back) },
+        .Matrix(rows) => {
+            let out: Vec<Vec<quire.ast.Expr>> = []
+            for r in rows { out.push(mangle_all(r, back)) }
+            .Matrix(out)
+        },
+        .Define { lhs, rhs, global } => .Define { lhs: mangle(lhs, back), rhs: mangle(rhs, back), global },
+        _ => e.clone(),
+    }
+}
+
+priv fn mangle_all(xs: Vec<quire.ast.Expr>, back: bool) -> Vec<quire.ast.Expr> {
+    let out: Vec<quire.ast.Expr> = []
+    for x in xs { out.push(mangle(x, back)) }
+    out
+}
+
+/// Refuses a formula that has grown past `BRIDGE_NODES` or too deep to walk.
+priv fn bridge_check(s: Sx, mut w: Work) fails { quire.eval.EvalError } {
+    check_depth(s)?
+    if measure(s, mut w) > BRIDGE_NODES { fail oops("the expression grew too large") }
+}
+
+/// A value as a symbolic expression. Only plain numbers and formulas can take part.
+priv fn to_s(v: quire.eval.Value, mut w: Work) -> Sx fails { quire.eval.EvalError } {
+    match v {
+        .Num(q) => {
+            if !q.dim.is_none() { fail oops("symbols with units are not supported yet") }
+            bridge_num(q.v)
+        },
+        .Sym(e) => {
+            let env = quire.eval.Env.new()
+            let cx = Ctx {}
+            let m = mangle(e, false)
+            let s = from_expr(env, m, mut cx, mut w)?
+            bridge_check(s, mut w)?
+            s
+        },
+        .Matrix(_) => fail oops("a matrix cannot be used inside a formula"),
+        .Str(_) => fail oops("text cannot be part of a formula"),
+    }
+}
+
+priv fn no_value(_name: str) -> Option<f64> { .None }
+
+/// A symbolic result as a value: a number when nothing is left unknown, else a formula.
+priv fn from_s(s: Sx, mut w: Work) -> quire.eval.Value fails { quire.eval.EvalError } {
+    bridge_check(s, mut w)?
+    let simple = simplify(s, mut w)
+    let shown = tidy(simple, mut w)
+    if exhausted(w) { fail oops(TOO_MUCH_WORK) }
+    if shown_depth(shown) > MAX_SHOWN_DEPTH { fail oops("the expression grew too large") }
+    if approx(shown, no_value) is .Some(x) && std.f64.is_finite(x) { return quire.eval.Value.num(x) }
+    // -x and -sin(x) stay as they are; a negative product is bracketed: -(2*x)
+    let positive = neg(shown.clone(), mut w)
+    let e = quire.ast.Expr.Placeholder
+    if shown is .Mul(_) && positive is .Mul(_) && negative(shown) {
+        let inner = to_expr(positive, mut w)
+        e = .Unary { op: quire.ast.UnaryOp.Neg, x: quire.ast.Expr.Paren(inner) }
+    } else {
+        e = to_expr(shown, mut w)
+    }
+    bounded(mangle(e, true))?
+}
+
+/// `a op b` where at least one side is a formula.
+pub fn arith_sym(op: quire.ast.BinaryOp, a: quire.eval.Value, b: quire.eval.Value) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let w = fresh_work()
+    let x = to_s(a, mut w)?
+    let y = to_s(b, mut w)?
+    let s = match op {
+        .Add => add2(move x, move y, mut w),
+        .Sub => {
+            let m = neg(move y, mut w)
+            add2(move x, move m, mut w)
+        },
+        .Mul | .Juxt => mul2(move x, move y, mut w),
+        .Div => {
+            if y is .N(q) && num_f(q) == 0.0 { fail oops("division by zero") }
+            div(move x, move y, mut w)
+        },
+        .Pow => pow(move x, move y, mut w),
+        _ => fail oops("'${quire.eval.ops.symbol(op).trim()}' is not defined for a formula"),
+    }
+    from_s(s, mut w)?
+}
+
+priv fn elementary(name: str) -> bool {
+    match name {
+        "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "exp" | "ln" | "abs" => true,
+        _ => false,
+    }
+}
+
+/// Elementary functions of one formula. `.None` when the call is not one of these with a
+/// formula argument, so the usual builtins take it.
+pub fn elementary_call(name: str, args: Vec<quire.eval.Value>) -> Option<quire.eval.Value> fails { quire.eval.EvalError } {
+    if args.len() != 1 || !(args[0] is .Sym(_)) || !elementary(name) { return .None }
+    let w = fresh_work()
+    let s = to_s(args[0], mut w)?
+    let built = if name == "sqrt" {
+        pow(move s, rat_s(1, 2), mut w)
+    } else {
+        let one: Vec<Sx> = []
+        one.push(move s)
+        func(name, move one, mut w)
+    }
+    .Some(from_s(built, mut w)?)
+}
+
+/// The derivative of a value with respect to the symbol `var`, `order` times. A matrix is
+/// differentiated element by element.
+pub fn diff_value(v: quire.eval.Value, var: str, order: u64) -> quire.eval.Value fails { quire.eval.EvalError } {
+    match v {
+        .Matrix(m) => {
+            let data: Vec<quire.eval.Value> = []
+            for x in m.data { data.push(diff_value(x, var, order)?) }
+            .Matrix(quire.eval.Matrix { rows: m.rows, cols: m.cols, data })
+        },
+        _ => {
+            let w = fresh_work()
+            let s = to_s(v, mut w)?
+            for _ in 0..order {
+                bridge_check(s, mut w)?
+                s = diff(s, var, mut w)
+            }
+            from_s(s, mut w)?
+        },
+    }
+}
+
+/// The value with the symbol `var` replaced by the number `x`.
+pub fn at_point(v: quire.eval.Value, var: str, x: f64) -> quire.eval.Value fails { quire.eval.EvalError } {
+    match v {
+        .Matrix(m) => {
+            let data: Vec<quire.eval.Value> = []
+            for y in m.data { data.push(at_point(y, var, x)?) }
+            .Matrix(quire.eval.Matrix { rows: m.rows, cols: m.cols, data })
+        },
+        _ => {
+            let w = fresh_work()
+            let s = to_s(v, mut w)?
+            let replaced = subs(s, var, bridge_num(x), mut w)
+            from_s(replaced, mut w)?
+        },
+    }
+}

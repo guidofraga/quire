@@ -1,0 +1,509 @@
+/// Which shape each expression takes, after `app/src/math.ts`.
+namespace quire.app.math_view
+
+/// The layout of `e` at `size` points.
+pub fn layout(e: quire.ast.Expr, size: f32, names: Names) -> Mbox {
+    walk(e, Env { size, base: size, compact: false }, names, 0)
+}
+
+/// How tightly an expression holds together: a looser child of a tighter one needs brackets
+/// that a parsed tree carries as `Paren` but a computed one may not.
+fn binding(e: quire.ast.Expr) -> u8 {
+    match e {
+        .Define { .. } => 0,
+        .Range { .. } => 1,
+        .Compare { .. } => 2,
+        .Binary { op, .. } => match op {
+            .Or => 3,
+            .And => 4,
+            .Add => 5,
+            .Sub => 5,
+            .PlusMinus => 5,
+            .Mul => 6,
+            .Div => 6,
+            .Mod => 6,
+            .Juxt => 6,
+            .Pow => 8,
+        },
+        .Unary { .. } => 7,
+        _ => 10,
+    }
+}
+
+/// `e` drawn, in brackets when it binds looser than `need`.
+fn operand(e: quire.ast.Expr, need: u8, env: Env, names: Names, depth: u64) -> Mbox {
+    let b = walk(e, env, names, depth)
+    if binding(e) < need { fenced("(", b, env) } else { b }
+}
+
+/// Brackets around a whole slot (a numerator, an exponent) are the slot's, not drawn.
+fn slot(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
+    match e {
+        .Paren(x) => walk(x, env, names, depth),
+        _ => walk(e, env, names, depth),
+    }
+}
+
+/// `A.net` is A with literal subscript net.
+fn ident_parts(name: str) -> (str, str) {
+    let dot = name.find(".") catch { std.NotFound => 0 }
+    if dot > 0 && dot < name.len() - 1 {
+        (name[0..dot].clone(), name[dot + 1..name.len()].clone())
+    } else {
+        (name.clone(), "")
+    }
+}
+
+/// One Latin or lowercase Greek letter is a variable, set in italic.
+fn variable(s: str) -> bool {
+    let n: u64 = 0
+    let first: u32 = 0
+    for c: u32 in s.chars() {
+        if n == 0 { first = c }
+        n += 1
+    }
+    n == 1 && ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || (first >= 0x3b1 && first <= 0x3c9) || first == 0x3d1 || first == 0x3d5 || first == 0x3f5)
+}
+
+fn letters(s: str, env: Env) -> Mbox {
+    if variable(s) {
+        let b = text(s, ITALIC, env.size)
+        b.w += 0.02 * env.size
+        b
+    } else {
+        upright(s, env)
+    }
+}
+
+/// A name, upright when it is a unit or constant, with its subscript.
+fn name_box(name: str, env: Env, names: Names) -> Mbox {
+    if names.units.contains(name) { return upright(name, env) }
+    let (base, sub) = ident_parts(name)
+    let plain = names.constants.contains(name)
+    let head = if plain { upright(base, env) } else { letters(base, env) }
+    if sub.len() == 0 { return head }
+    scripts(head, Mbox {}, upright(sub, script(env)), env)
+}
+
+/// A thin space every three digits from five digits on.
+pub fn group_digits(n: str) -> str {
+    let sign = if n.starts_with("-") { 1 } else { 0 }
+    let whole: u64 = sign
+    let zero: u8 = '0'
+    let nine: u8 = '9'
+    while whole < n.len() && n.byte(whole) >= zero && n.byte(whole) <= nine { whole += 1 }
+    let count = whole - sign
+    if count < 5 { return n.clone() }
+    let out = n[0..sign].clone()
+    for i in sign..whole {
+        if i > sign && (whole - i) % 3 == 0 { out.push("\u{2009}") }
+        out.push(n[i..i + 1])
+    }
+    out.push(n[whole..n.len()])
+    out
+}
+
+fn is_unit_name(e: quire.ast.Expr, names: Names) -> bool {
+    match e {
+        .Unit(_) => true,
+        .Ident(n) => names.units.contains(n),
+        _ => false,
+    }
+}
+
+fn is_unit_term(e: quire.ast.Expr, names: Names) -> bool {
+    if is_unit_name(e, names) { return true }
+    match e {
+        .Binary { op: .Pow, b, .. } => is_unit_name(b, names),
+        _ => false,
+    }
+}
+
+/// Units alone: `km`, `s^2`, `kN*m`, `(kg*m)`.
+fn units_only(e: quire.ast.Expr, names: Names) -> bool {
+    match e {
+        .Unit(_) => true,
+        .Ident(n) => names.units.contains(n),
+        .Paren(x) => units_only(x, names),
+        .Binary { op, a, b } => match op {
+            .Pow => units_only(a, names) && (b is .Num(_)),
+            .Mul => units_only(a, names) && units_only(b, names),
+            .Juxt => units_only(a, names) && units_only(b, names),
+            .Div => units_only(a, names) && units_only(b, names),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// A quantity's value side: `80 km`, `5`, `kN`.
+fn quantity(e: quire.ast.Expr, names: Names) -> bool {
+    if (e is .Num(_)) || units_only(e, names) { return true }
+    match e {
+        .Binary { op, a, b } => (op == quire.ast.BinaryOp.Mul || op == quire.ast.BinaryOp.Juxt) && (a is .Num(_)) && units_only(b, names),
+        _ => false,
+    }
+}
+
+fn walk(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
+    if depth > 64 { return upright("…", env) }
+    let d = depth + 1
+    let s = env.size
+    match e {
+        .Num(n) => if names.group_digits { upright(group_digits(n), env) } else { upright(n, env) }
+        .Ident(n) => name_box(n, env, names)
+        .Unit(n) => upright(n, env)
+        .Const(n) => {
+            let (base, sub) = ident_parts(n)
+            if sub.len() == 0 { upright(base, env) } else { scripts(upright(base, env), Mbox {}, upright(sub, script(env)), env) }
+        }
+        .Str(t) => upright("\"$t\"", env)
+        .Placeholder => placeholder(env)
+        .Paren(x) => fenced("(", walk(x, env, names, d), env)
+        .Unary { op, x } => {
+            let sym = match op { .Neg => "−", .Pos => "+", .PlusMinus => "±", .Not => "¬" }
+            let b = upright(sym, env)
+            add(mut b, space(0.02, env))
+            add(mut b, operand(x, 6, env, names, d))
+            b
+        }
+        .Factorial(x) => {
+            let b = operand(x, 9, env, names, d)
+            add(mut b, upright("!", env))
+            b
+        }
+        .Binary { op, a, b } => binary(op, a, b, env, names, d)
+        .Compare { first, rest } => {
+            let out = walk(first, env, names, d)
+            for link in rest {
+                let sym = match link.op { .Eq => "=", .Ne => "≠", .Lt => "<", .Le => "≤", .Gt => ">", .Ge => "≥" }
+                operator(mut out, sym, 0.26, env)
+                add(mut out, walk(link.x, env, names, d))
+            }
+            out
+        }
+        .Call { name, args } => call(name, args, env, names, d)
+        .Index { base, at } => {
+            let head = operand(base, 9, env, names, d)
+            let low = comma_list(at, script(env), names, d)
+            scripts(head, Mbox {}, low, env)
+        }
+        .Matrix(rows) => {
+            let cells: Vec<Vec<Mbox>> = []
+            for row in rows {
+                let line_cells: Vec<Mbox> = []
+                for c in row { line_cells.push(walk(c, env, names, d)) }
+                cells.push(line_cells)
+            }
+            fenced("[", table(cells, env), env)
+        }
+        .Range { from, to } => {
+            let out = walk(from, env, names, d)
+            operator(mut out, "..", 0.1, env)
+            add(mut out, walk(to, env, names, d))
+            out
+        }
+        .Define { lhs, rhs, global } => {
+            let out = walk(lhs, env, names, d)
+            operator(mut out, if global { "≡" } else { "≔" }, 0.26, env)
+            add(mut out, walk(rhs, env, names, d))
+            out
+        }
+    }
+}
+
+fn placeholder(env: Env) -> Mbox {
+    let s = env.size
+    let w = 0.5 * s
+    let h = 0.56 * s
+    let b = Mbox { w: w + 0.1 * s, asc: h, desc: 0.0 }
+    let x = 0.05 * s
+    let y = 0.0 - 0.02 * s
+    line(mut b, x, y, x + w, y, 0.8)
+    line(mut b, x, y - h, x + w, y - h, 0.8)
+    line(mut b, x, y, x, y - h, 0.8)
+    line(mut b, x + w, y, x + w, y - h, 0.8)
+    b
+}
+
+fn binary(op: quire.ast.BinaryOp, a: quire.ast.Expr, b: quire.ast.Expr, env: Env, names: Names, d: u64) -> Mbox {
+    match op {
+        .Juxt => {
+            let out = operand(a, 6, env, names, d)
+            add(mut out, space(HAIR_SPACE, env))
+            add(mut out, operand(b, 7, env, names, d))
+            out
+        }
+        .Mul => {
+            let out = operand(a, 6, env, names, d)
+            let right = operand(b, 7, env, names, d)
+            let unit = is_unit_term(b, names)
+            if unit && !(a is .Num(_)) && quantity(a, names) {
+                add(mut out, upright("·", env))
+            } else if unit {
+                add(mut out, space(HAIR_SPACE, env))
+            } else {
+                operator(mut out, "·", 0.14, env)
+            }
+            add(mut out, right)
+            out
+        }
+        .Div => {
+            if names.flat_units && units_only(b, names) && quantity(a, names) {
+                let out = operand(a, 6, env, names, d)
+                add(mut out, upright("/", env))
+                add(mut out, operand(b, 7, env, names, d))
+                return out
+            }
+            let p = part(env)
+            fraction(slot(a, p, names, d), slot(b, p, names, d), env)
+        }
+        .Pow => {
+            let exp = slot(b, script(env), names, d)
+            if a is .Ident(n) {
+                let (base, sub) = ident_parts(n)
+                if sub.len() > 0 && !names.units.contains(n) {
+                    let head = if names.constants.contains(n) { upright(base, env) } else { letters(base, env) }
+                    return scripts(head, exp, upright(sub, script(env)), env)
+                }
+            }
+            scripts(operand(a, 9, env, names, d), exp, Mbox {}, env)
+        }
+        _ => {
+            let sym = match op {
+                .Add => "+",
+                .Sub => "−",
+                .PlusMinus => "±",
+                .Mod => "mod",
+                .And => "∧",
+                .Or => "∨",
+                _ => "?",
+            }
+            let need = binding(quire.ast.Expr.Binary { op, a: quire.ast.Expr.Placeholder, b: quire.ast.Expr.Placeholder })
+            let out = operand(a, need, env, names, d)
+            operator(mut out, sym, 0.22, env)
+            add(mut out, operand(b, need + 1, env, names, d))
+            out
+        }
+    }
+}
+
+fn comma_list(xs: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) -> Mbox {
+    let out = Mbox {}
+    for k in 0..xs.len() {
+        if k > 0 {
+            add(mut out, upright(",", env))
+            add(mut out, space(if env.compact { 0.08 } else { 0.18 }, env))
+        }
+        add(mut out, walk(xs[k], env, names, d))
+    }
+    out
+}
+
+fn call(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) -> Mbox {
+    let n = args.len()
+    let s = env.size
+    if name == "block" { return program(args, env, names, d) }
+    if name == "sys" && n >= 3 {
+        let rows: Vec<Mbox> = []
+        let none: Vec<f32> = []
+        for i in 0..n - 2 {
+            rows.push(walk(args[i], env, names, d))
+            none.push(0.0)
+        }
+        let body = column(rows, none, false, env)
+        let out = fence_side("{", true, body, env)
+        add(mut out, body)
+        return out
+    }
+    if (name == "for" && (n == 3 || n == 4)) || (name == "while" && n == 2) { return loop_rows(name, args, env, names, d) }
+    if name == "if" && if_in_rows(args) { return if_column(args, env, names, d) }
+    if name == "sqrt" && n == 1 { return radical(slot(args[0], env, names, d), Mbox {}, env) }
+    if name == "root" && n == 2 {
+        return radical(slot(args[0], env, names, d), walk(args[1], script(script(env)), names, d), env)
+    }
+    if name == "abs" && n == 1 { return fenced("|", slot(args[0], env, names, d), env) }
+    if (name == "sum" || name == "prod" || name == "product") && n == 4 {
+        let small = script(env)
+        let under = walk(args[1], small, names, d)
+        add(mut under, upright("=", small))
+        add(mut under, walk(args[2], small, names, d))
+        let out = limits(big(if name == "sum" { "∑" } else { "∏" }, 1.35, env), walk(args[3], small, names, d), under, env)
+        add(mut out, space(0.16, env))
+        add(mut out, operand(args[0], 6, env, names, d))
+        return out
+    }
+    if name == "int" && (n == 4 || n == 2) {
+        let sign = big("∫", 1.6, env)
+        let out = Mbox {}
+        if n == 4 {
+            let hi = walk(args[3], script(env), names, d)
+            let lo = walk(args[2], script(env), names, d)
+            add(mut out, sign)
+            let at = out.w
+            let up = 0.0 - out.asc + hi.asc * 0.7
+            let down = out.desc + lo.asc * 0.2
+            place(mut out, hi, at + 0.02 * s, up)
+            place(mut out, lo, at - 0.16 * s, down)
+        } else {
+            add(mut out, sign)
+        }
+        add(mut out, space(0.1, env))
+        add(mut out, walk(args[0], env, names, d))
+        add(mut out, space(0.17, env))
+        add(mut out, upright("d", env))
+        add(mut out, walk(args[1], env, names, d))
+        return out
+    }
+    if name == "diff" && (n == 2 || n == 3) {
+        let p = part(env)
+        let top = upright("d", p)
+        let low = upright("d", p)
+        if n == 3 {
+            top = scripts(top, walk(args[2], script(p), names, d), Mbox {}, p)
+            add(mut low, scripts(walk(args[1], p, names, d), walk(args[2], script(p), names, d), Mbox {}, p))
+        } else {
+            add(mut low, walk(args[1], p, names, d))
+        }
+        let out = fraction(top, low, env)
+        add(mut out, space(0.12, env))
+        add(mut out, operand(args[0], 6, env, names, d))
+        return out
+    }
+    if (name == "lim" || name == "limit") && n == 3 {
+        let small = script(env)
+        let under = walk(args[1], small, names, d)
+        add(mut under, upright("→", small))
+        add(mut under, walk(args[2], small, names, d))
+        let out = limits(upright("lim", env), Mbox {}, under, env)
+        add(mut out, space(0.18, env))
+        add(mut out, operand(args[0], 6, env, names, d))
+        return out
+    }
+    if (name == "series" || name == "taylor") && n == 4 {
+        let inner = walk(args[0], env, names, d)
+        add(mut inner, upright(";", env))
+        add(mut inner, space(0.2, env))
+        add(mut inner, walk(args[1], env, names, d))
+        operator(mut inner, "=", 0.26, env)
+        add(mut inner, walk(args[2], env, names, d))
+        add(mut inner, upright(",", env))
+        add(mut inner, space(0.18, env))
+        add(mut inner, walk(args[3], env, names, d))
+        let out = upright(name, env)
+        add(mut out, fenced("(", inner, env))
+        return out
+    }
+    if (name == "subs" || name == "substitute") && n == 3 {
+        let out = slot(args[0], env, names, d)
+        let bar = fence_side("|", false, out, env)
+        add(mut out, space(0.08, env))
+        add(mut out, bar)
+        let small = script(env)
+        let under = walk(args[1], small, names, d)
+        add(mut under, upright("=", small))
+        add(mut under, walk(args[2], small, names, d))
+        return scripts(out, Mbox {}, under, env)
+    }
+    let out = name_box(name, env, names)
+    add(mut out, fenced("(", comma_list(args, env, names, d), env))
+    out
+}
+
+// SMath's program constructs stand on rows of their own: a column of lines with a rule down its
+// left. An `if` is drawn so when it is a chain or holds a program; one with plain values stays on
+// one line.
+
+fn is_if(e: quire.ast.Expr) -> bool {
+    match e {
+        .Call { name, args } => name == "if" && (args.len() == 2 || args.len() == 3),
+        _ => false,
+    }
+}
+
+fn has_program(e: quire.ast.Expr) -> bool {
+    match e {
+        .Paren(x) => has_program(x),
+        .Call { name, .. } => name == "block" || name == "for" || name == "while",
+        _ => false,
+    }
+}
+
+fn if_in_rows(args: Vec<quire.ast.Expr>) -> bool {
+    let n = args.len()
+    if n != 2 && n != 3 { return false }
+    (n == 3 && is_if(args[2])) || has_program(args[1]) || (n == 3 && has_program(args[2]))
+}
+
+/// A block's line: its statements, and the body of an `if` or a loop one step in.
+struct Lines { boxes: Vec<Mbox> = [], indents: Vec<f32> = [] }
+
+fn put_line(mut out: Lines, move b: Mbox, indent: f32) {
+    out.boxes.push(b)
+    out.indents.push(indent)
+}
+
+/// A statement of a block: an `if` is drawn in rows even with plain values.
+fn statement(e: quire.ast.Expr, env: Env, names: Names, d: u64) -> Mbox {
+    match e {
+        .Call { name, args } => if name == "if" && (args.len() == 2 || args.len() == 3) {
+            if_column(args, env, names, d)
+        } else {
+            walk(e, env, names, d)
+        },
+        _ => walk(e, env, names, d),
+    }
+}
+
+fn program(args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) -> Mbox {
+    let out = Lines {}
+    for a in args { put_line(mut out, statement(a, env, names, d), 0.0) }
+    column(out.boxes, out.indents, true, env)
+}
+
+fn keyword_line(word: str, cond: quire.ast.Expr, env: Env, names: Names, d: u64) -> Mbox {
+    let head = upright(word, env)
+    add(mut head, space(0.3, env))
+    add(mut head, walk(cond, env, names, d))
+    head
+}
+
+fn if_column(args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) -> Mbox {
+    let out = Lines {}
+    if_lines(mut out, args, "if", env, names, d)
+    column(out.boxes, out.indents, true, env)
+}
+
+fn if_lines(mut out: Lines, args: Vec<quire.ast.Expr>, word: str, env: Env, names: Names, d: u64) {
+    put_line(mut out, keyword_line(word, args[0], env, names, d), 0.0)
+    put_line(mut out, statement(args[1], env, names, d), 1.5)
+    if args.len() < 3 || d > 64 { return }
+    if args[2] is .Call { name, args: next } {
+        if name == "if" && (next.len() == 2 || next.len() == 3) {
+            if_lines(mut out, next, "else if", env, names, d + 1)
+            return
+        }
+    }
+    put_line(mut out, upright("else", env), 0.0)
+    put_line(mut out, statement(args[2], env, names, d), 1.5)
+}
+
+fn loop_rows(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) -> Mbox {
+    let head = upright(if name == "while" { "while" } else { "for" }, env)
+    add(mut head, space(0.3, env))
+    add(mut head, walk(args[0], env, names, d))
+    if name == "for" && args.len() == 3 {
+        operator(mut head, "∈", 0.26, env)
+        add(mut head, walk(args[1], env, names, d))
+    } else if name == "for" {
+        for i in 1..3u64 {
+            add(mut head, upright(",", env))
+            add(mut head, space(0.18, env))
+            add(mut head, walk(args[i], env, names, d))
+        }
+    }
+    let out = Lines {}
+    put_line(mut out, head, 0.0)
+    put_line(mut out, statement(args[args.len() - 1], env, names, d), 1.5)
+    column(out.boxes, out.indents, true, env)
+}
