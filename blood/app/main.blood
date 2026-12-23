@@ -229,6 +229,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                     }
                 }
             }
+            if dropped_files(r.window_handle(ui.app.MAIN)) is .Some(drop) {
+                s.take_drop(drop, r.rect_of(ui.app.MAIN, paper_id().child("center").child("sheet")))
+                r.invalidate(ui.app.MAIN)
+                r.wake_now()
+            }
             // the system clipboard is the window's: `update` only asks for it
             if s.act.clip_out {
                 s.act.clip_out = false

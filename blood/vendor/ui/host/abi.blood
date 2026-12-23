@@ -465,6 +465,8 @@ pub extern service WindowHost {
     fn clipboard_write(host: u64, text: [u8]) -> u64 = "blood_ui_clipboard_write"
     /// The clipboard's PNG or JPEG: an empty `out` fetches it and answers its length, the next call fills `out`.
     fn clipboard_read_image(host: u64, mut out: [u8]) -> u64 = "blood_ui_clipboard_read_image"
+    /// Files dropped on the window, "x y\n" then their URIs: an empty `out` answers the length, the next call takes them.
+    fn take_drop(host: u64, mut out: [u8]) -> u64 = "blood_ui_take_drop"
     fn measure_text(host: u64, text: [u8], size_pt: f32, weight: u64, family: [u8]) -> f32 = "blood_ui_measure_text"
     /// Fills `out` with `ui.FONT_METRICS_LEN` points (ascent, descent, leading, cap height) of
     /// slot `face` at `size_pt`; returns how many it wrote, zero when the host has no metrics.
