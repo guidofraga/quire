@@ -179,24 +179,55 @@ pub fn literal_tolerance(e: quire.ast.Expr, value: f64) -> Option<f64> {
 pub fn sci(x: f64) -> str {
     if !std.f64.is_finite(x) { return "$x" }
     if x == 0.0 { return "0.000e0" }
-    let neg = x < 0.0
+    // the exact binary value, x = m * 2^e2 with m a whole number
     let m = x.abs()
-    let e: i64 = 0
-    while m >= 10.0 {
-        m /= 10.0
-        e += 1
+    let e2: i64 = 0
+    while m != m.floor() {
+        m *= 2.0
+        e2 -= 1
     }
-    while m < 1.0 {
-        m *= 10.0
-        e -= 1
+    while m > 9007199254740992.0 {
+        m /= 2.0
+        e2 += 1
     }
-    let t: u64 = (m * 1000.0 + 0.5).floor().to_u64()
+    // its decimal digits, least first: m * 2^e2, or (m * 5^-e2) / 10^-e2
+    let d: Vec<u64> = []
+    let whole = m.to_u64()
+    while whole > 0 {
+        d.push(whole % 10)
+        whole /= 10
+    }
+    let factor: u64 = if e2 < 0 { 5 } else { 2 }
+    let times = if e2 < 0 { -e2 } else { e2 }
+    for _ in 0..times {
+        let carry: u64 = 0
+        for i in 0..d.len() {
+            let v = d[i] * factor + carry
+            d[i] = v % 10
+            carry = v / 10
+        }
+        while carry > 0 {
+            d.push(carry % 10)
+            carry /= 10
+        }
+    }
+    let n = d.len()
+    let e: i64 = n.to_i64() - 1 + (if e2 < 0 { e2 } else { 0 })
+    // four figures, a true tie to the even one
+    let t: u64 = 0
+    for i in 0..4u64 { t = t * 10 + (if i < n { d[n - 1 - i] } else { 0 }) }
+    if n > 4 {
+        let next = d[n - 5]
+        let more = false
+        for i in 0..n - 5 { if d[i] != 0 { more = true } }
+        if next > 5 || (next == 5 && (more || t % 2 == 1)) { t += 1 }
+    }
     if t >= 10000 {
         t /= 10
         e += 1
     }
     let out = std.bytes.Bytes.new()
-    if neg { out.push_byte('-') }
+    if x < 0.0 { out.push_byte('-') }
     out.push_u64(t / 1000)
     out.push_byte('.')
     let f = t % 1000

@@ -6,8 +6,8 @@ pub const UPRIGHT: u8 = 0u8
 pub const ITALIC: u8 = 1u8
 
 /// Height of the middle of `+` and `−` above the baseline, and the thickness of a rule, in ems.
-const AXIS: f32 = 0.259
-const RULE: f32 = 0.066
+const AXIS: f32 = 0.258
+const RULE: f32 = 0.068
 const HAIR_SPACE: f32 = 0.2
 
 /// Which names are units or constants, and the two display settings math.ts reads.
@@ -18,7 +18,11 @@ pub struct Names {
     group_digits: bool = false
 }
 
-pub struct Run { x: f32, y: f32, text: str, face: u8, size: f32, w: f32, faint: bool = false }
+pub struct Run { x: f32, y: f32, text: str, face: u8, size: f32, w: f32, faint: bool = false, tone: u8 = 0u8 }
+
+/// Run tones besides the ink: a unit, and the □ of an empty slot.
+const UNIT_TONE: u8 = 1u8
+const HOLE_TONE: u8 = 2u8
 
 /// A straight stroke, or a quadratic curve through the control point when `curve`.
 @derive(Copy)
@@ -49,16 +53,20 @@ struct Env { size: f32, base: f32, compact: bool }
 // Glyphs
 // ------------------------------------------------------------------------------------------------
 
-fn glyph_in(table: [u64], cp: u64) -> u64 {
+fn glyph_index(table: [u64], cp: u64) -> Option<u64> {
     let lo: u64 = 0
     let hi: u64 = table.len()
     while lo < hi {
         let mid = (lo + hi) / 2
         let c = table[mid] >> 40
-        if c == cp { return table[mid] }
+        if c == cp { return .Some(mid) }
         if c < cp { lo = mid + 1 } else { hi = mid }
     }
-    0
+    .None
+}
+
+fn glyph_in(table: [u64], cp: u64) -> u64 {
+    if glyph_index(table, cp) is .Some(i) { table[i] } else { 0 }
 }
 
 /// `(advance, above, below)` of a character, in ems.
@@ -72,12 +80,27 @@ fn glyph(face: u8, cp: u64) -> (f32, f32, f32) {
     (adv / 1000.0, hi / 1000.0, 0.0 - lo / 1000.0)
 }
 
+/// The advance of a character on the page, in whole pixels: the original's browser hints them.
+fn pixels(face: u8, cp: u64, size: f32) -> f32 {
+    if face == UPRIGHT {
+        for k in 0..HINT_SIZES.len() {
+            if std.f32.abs(HINT_SIZES[k] - size) > 0.01 { continue }
+            let at = glyph_index(UPRIGHT_GLYPHS[0..UPRIGHT_GLYPHS.len()], cp)
+            if at is .Some(i) {
+                let per = HINTED.len() / HINT_SIZES.len()
+                return ((HINTED[k * per + i / 8] >> (8 * (i % 8))) & 255).to_f64().to_f32()
+            }
+        }
+    }
+    let (adv, _, _) = glyph(face, cp)
+    std.f32.round(adv * size)
+}
+
 /// The advance width of `s` at `size` points.
 pub fn text_width(s: str, face: u8, size: f32) -> f32 {
     let w: f32 = 0.0
     for c: u32 in s.chars() {
-        let (adv, _, _) = glyph(face, c.to_u64())
-        w += adv * size
+        w += pixels(face, c.to_u64(), size)
     }
     w
 }
@@ -88,12 +111,29 @@ fn text(s: str, face: u8, size: f32) -> Mbox {
     let desc: f32 = 0.0
     for c: u32 in s.chars() {
         let (adv, hi, lo) = glyph(face, c.to_u64())
-        w += adv * size
-        asc = std.f32.max(asc, hi * size)
-        desc = std.f32.max(desc, lo * size)
+        w += pixels(face, c.to_u64(), size)
+        asc = std.f32.max(asc, std.f32.ceil(hi * size - 0.25))
+        desc = std.f32.max(desc, std.f32.ceil(lo * size - 0.25))
     }
     let b = Mbox { w, asc, desc }
-    b.runs.push(Run { x: 0.0, y: 0.0, text: s.clone(), face, size, w })
+    // the font's own advances would drift from the pixel grid: then each glyph is placed by itself
+    let loose: f32 = 0.0
+    for c: u32 in s.chars() {
+        let (adv, _, _) = glyph(face, c.to_u64())
+        loose += adv * size
+    }
+    if std.f32.abs(loose - w) <= 0.4 {
+        b.runs.push(Run { x: 0.0, y: 0.0, text: s.clone(), face, size, w })
+        return b
+    }
+    let x: f32 = 0.0
+    for c: u32 in s.chars() {
+        let one: str = ""
+        std.text.push_scalar(mut one, c)
+        let wide = pixels(face, c.to_u64(), size)
+        b.runs.push(Run { x, y: 0.0, text: one, face, size, w: wide })
+        x += wide
+    }
     b
 }
 
@@ -103,7 +143,7 @@ fn space(em: f32, env: Env) -> Mbox { Mbox { w: em * env.size } }
 
 /// Draws `c` into `b` with its baseline origin at `(dx, dy)`, growing `b` to hold it.
 fn place(mut b: Mbox, c: Mbox, dx: f32, dy: f32) {
-    for r in c.runs { b.runs.push(Run { x: r.x + dx, y: r.y + dy, text: r.text.clone(), face: r.face, size: r.size, w: r.w, faint: r.faint }) }
+    for r in c.runs { b.runs.push(Run { x: r.x + dx, y: r.y + dy, text: r.text.clone(), face: r.face, size: r.size, w: r.w, faint: r.faint, tone: r.tone }) }
     for t in c.stops { b.stops.push(Stop { row: t.row, i: t.i, x: t.x + dx, y: t.y + dy, asc: t.asc, desc: t.desc }) }
     for a in c.areas { b.areas.push(Area { row: a.row, x0: a.x0 + dx, x1: a.x1 + dx, y: a.y + dy, asc: a.asc, desc: a.desc }) }
     for s in c.segs {
@@ -128,9 +168,9 @@ fn curve(mut b: Mbox, x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, widt
     b.segs.push(Seg { x0, y0, cx, cy, x1, y1, width, curve: true })
 }
 
-fn rule_width(env: Env) -> f32 { std.f32.max(RULE * env.size, 1.0) }
+fn rule_width(env: Env) -> f32 { std.f32.max(std.f32.round(RULE * env.size), 1.0) }
 
-/// Binary operators get a medium space, relations a thick one.
+/// MathML's operator spacing: `pad` ems on each side.
 fn operator(mut b: Mbox, op: str, pad: f32, env: Env) {
     add(mut b, space(pad, env))
     add(mut b, upright(op, env))
@@ -141,10 +181,10 @@ fn operator(mut b: Mbox, op: str, pad: f32, env: Env) {
 // Structures
 // ------------------------------------------------------------------------------------------------
 
-/// The environment of a script or a limit: smaller, never below 55% of the base or 7 pt.
+/// The environment of a script or a limit: 70% of the formula's size, then 55%.
 fn script(env: Env) -> Env {
-    let floor = std.f32.max(env.base * 0.55, 7.0)
-    Env { size: std.f32.max(env.size * 0.71, floor), base: env.base, compact: true }
+    let size = if env.size > env.base * 0.9 { env.base * 0.7 } else { env.base * 0.55 }
+    Env { size, base: env.base, compact: true }
 }
 
 /// The environment of a numerator or denominator: full size at the first level only.
@@ -155,18 +195,17 @@ fn part(env: Env) -> Env {
 fn fraction(num: Mbox, den: Mbox, env: Env) -> Mbox {
     let s = env.size
     let th = rule_width(env)
-    let gap = 0.13 * s
-    let pad = 0.12 * s
-    let outer = 0.07 * s
-    let inner = std.f32.max(num.w, den.w) + 2.0 * pad
-    let bar = 0.0 - AXIS * s
-    let up = bar - th / 2.0 - gap - std.f32.max(num.desc, 0.04 * s)
-    let down = bar + th / 2.0 + gap + std.f32.max(den.asc, 0.66 * num.runs_size(s))
+    let shift = if env.compact { 0.585 * s } else { 0.64 * s }
+    let gap = if env.compact { 0.068 * s } else { 0.15 * s }
+    let axis = AXIS * s
+    let up = std.f32.max(shift, axis + th / 2.0 + gap + num.desc)
+    let down = std.f32.max(shift, th / 2.0 + gap + den.asc - axis)
+    let inner = std.f32.max(num.w, den.w)
     let b = Mbox {}
-    place(mut b, num, outer + (inner - num.w) / 2.0, up)
-    place(mut b, den, outer + (inner - den.w) / 2.0, down)
-    line(mut b, outer, bar, outer + inner, bar, th)
-    b.w = inner + 2.0 * outer
+    place(mut b, num, 1.0 + (inner - num.w) / 2.0, 0.0 - up)
+    place(mut b, den, 1.0 + (inner - den.w) / 2.0, down)
+    line(mut b, 1.0, 0.0 - axis, 1.0 + inner, 0.0 - axis, th)
+    b.w = inner + 2.0
     b
 }
 
@@ -179,16 +218,20 @@ fn scripts(base: Mbox, sup: Mbox, sub: Mbox, env: Env) -> Mbox {
     let s = env.size
     let has_sup = sup.runs.len() > 0 || sup.segs.len() > 0
     let has_sub = sub.runs.len() > 0 || sub.segs.len() > 0
-    let italic = base.runs.len() > 0 && base.runs[base.runs.len() - 1].face == ITALIC
+    let up = std.f32.max(std.f32.max(0.36 * s, sup.desc + 0.12 * s), base.asc - 0.23 * s)
+    let down = std.f32.max(std.f32.max(0.21 * s, sub.asc - 0.368 * s), base.desc + 0.16 * s)
+    if has_sup && has_sub {
+        let gap = up - sup.desc - (sub.asc - down)
+        if gap < 0.15 * s { down += 0.15 * s - gap }
+        let lift = std.f32.max(0.0, 0.38 * s - (up - sup.desc))
+        up += lift
+        down -= lift
+    }
     let b = Mbox {}
     add(mut b, base)
     let at = b.w
-    let tall = base.asc > 0.85 * s
-    let up = if tall { base.asc - 0.3 * s } else { std.f32.max(0.38 * s, sup.desc + 0.22 * s) }
-    let down = std.f32.max(std.f32.max(0.16 * s, base.desc + 0.06 * s), sub.asc - 0.36 * s)
-    let up = if has_sup && has_sub { std.f32.max(up, sup.desc + sub.asc - down + 0.08 * s) } else { up }
-    if has_sup { place(mut b, sup, at + (if italic { 0.05 * s } else { 0.02 * s }), 0.0 - up) }
-    if has_sub { place(mut b, sub, at + 0.02 * s, down) }
+    if has_sup { place(mut b, sup, at, 0.0 - up) }
+    if has_sub { place(mut b, sub, at, down) }
     b.w += 0.04 * s
     b
 }

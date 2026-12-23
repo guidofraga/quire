@@ -11,6 +11,7 @@ pub struct Sheet {
     family: u64
     content_w: f64
     mode: str = "formula-result"
+    typeset: bool = false
 }
 
 pub fn Sheet.style(s: Sheet) -> Style { Style { size: s.body, family: s.family } }
@@ -141,6 +142,15 @@ pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.
     line.desc = std.f64.max(line.desc, size * 0.32)
     let block = mbox_block(line)
     let formula_w = block.w
+    // a definition that hides a unit or a constant carries a faint dotted mark under its name
+    if view is .Some(v) && !v.outcome.shadowing.is_empty() && v.input is .Some(e) && e is .Define { lhs, .. } {
+        let under = expr_box(s.text, lhs, units, size, INK).w
+        let at = 0.0
+        while at < under {
+            block.ops.push(Op.Rect { x: at, y: line.asc + size * 0.27, w: 1.0, h: 1.0, color: MUTED })
+            at += 3.0
+        }
+    }
     let note = localized(member(r.json, "note"), s.lang)
     if !note.is_empty() {
         block.w = std.f64.max(block.w, column)

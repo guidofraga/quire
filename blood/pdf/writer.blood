@@ -56,12 +56,13 @@ priv fn content(ops: Vec<Op>, height: f64, mut used: Vec<Map<u64, u32>>) -> str 
     for o in ops {
         match o {
             .Run { font, size, x, y, glyphs, color } => {
-                out.push("BT /F$font ${num(size)} Tf ${rgb(color)} rg 1 0 0 1 ${num(x)} ${num(height - y)} Tm <")
+                out.push("BT /F$font ${num(size)} Tf ${rgb(color)} rg 1 0 0 1 ${num(x)} ${num(height - y)} Tm [<")
                 for g in glyphs {
                     hex4(mut out, g.gid)
+                    if std.f64.abs(g.adj) >= 0.5 { out.push("> ${num(g.adj)} <") }
                     if !used[font].contains(g.gid.to_u64()) { used[font].insert(g.gid.to_u64(), g.cp) }
                 }
-                out.push("> Tj ET\n")
+                out.push(">] TJ ET\n")
             },
             .Rect { x, y, w, h, color } => out.push("${rgb(color)} rg ${num(x)} ${num(height - y - h)} ${num(w)} ${num(h)} re f\n"),
             .Path { pts, width, color, closed, fill } => {
