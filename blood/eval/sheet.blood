@@ -19,6 +19,8 @@ pub struct CellOutcome {
     error: Option<str> = Option.None
     formula: bool = false
     value: Option<quire.eval.Value> = Option.None
+    /// A cell that reads as pass or fail (`OK`, `FAIL`, …): whether it passes.
+    verdict: Option<bool> = Option.None
 }
 
 /// Every cell, row-major.

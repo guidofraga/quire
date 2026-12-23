@@ -151,3 +151,34 @@ test "axes take the units the document works in" {
     assert out.x_unit == "m" && out.y_unit == "" && out.z_unit == "kN"
     assert close(out.series[0].zs[41 * 41 - 1], 60.0)
 }
+
+test "marker columns style their rows" {
+    let env = quire.eval.Env.new()
+    define(mut env, "S", "[0, 0, \".\", 10, \"Red\"; 1, 2, \"\", 0, \"\"; 2, 4, \"o\", 185, \"Light Blue\"]")
+    let line = run(env, series_of(SeriesInput { y: "S" })).series[0].clone()
+    assert line.error.is_none() && line.marks.len() == 3 && line.connect
+    assert line.marks[0] is .Some(a) && a.shape == "." && a.size == 10.0 && a.color is .Some(red) && red == "#ff0000"
+    assert line.marks[1].is_none()
+    assert line.marks[2] is .Some(b) && b.shape == "o" && b.size == 185.0
+}
+
+test "other words in the marker column are labels" {
+    let env = quire.eval.Env.new()
+    define(mut env, "S", "[0, 0, \"RA\", 10, \"Green\"; 1, 1, \".\", 5, \"Red\"]")
+    let line = run(env, series_of(SeriesInput { y: "S" })).series[0].clone()
+    let .Some(m) = line.marks[0].clone() else { assert false }
+    assert m.shape == "text" && (m.text ?? "") == "RA" && (m.color ?? "") == "#008000"
+    assert colour_of("Red") is .Some(r) && r == "#ff0000"
+    assert colour_of(" light  BLUE ") is .Some(lb) && lb == "#add8e6"
+    assert colour_of("Mauve").is_none()
+}
+
+test "the view and each series' style are passed on" {
+    let env = quire.eval.Env.new()
+    let view = View { x_min: .Some(-1.0), y_log: true, extrema: true, legend: "none", palette: "smath" }
+    let style = SeriesStyle { label: .Some("M"), color: .Some("#0a6"), dash: "dashed" }
+    let out = run(env, PlotInput { series: [SeriesInput { y: "x", range: .Some("0..1"), style }], view })
+    assert out.view.x_min is .Some(lo) && lo == -1.0
+    assert out.view.y_log && out.view.extrema && out.view.legend == "none" && out.view.palette == "smath"
+    assert out.series[0].style.dash == "dashed" && out.series[0].style.label is .Some(l) && l == "M"
+}

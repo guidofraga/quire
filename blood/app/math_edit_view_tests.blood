@@ -1,0 +1,62 @@
+namespace quire.app.math_view
+
+fn g(s: str) -> quire.mathedit.Atom { quire.mathedit.Atom.G { s: s.clone(), made: false } }
+
+/// `ab+1` with a fraction `1/x` after it.
+fn sample() -> quire.mathedit.Doc {
+    let d = quire.mathedit.Doc.new()
+    let num: Vec<quire.mathedit.Atom> = []
+    num.push(g("1"))
+    let den: Vec<quire.mathedit.Atom> = []
+    den.push(g("x"))
+    let top = d.mk_row(move num, false, false)
+    let low = d.mk_row(move den, false, false)
+    let slots: Vec<u64> = []
+    slots.push(top)
+    slots.push(low)
+    let frac = d.mk_node(quire.mathedit.Node { kind: .Frac, slots })
+    for s in ["a", "b", "+"] { d.rows[d.main].atoms.push(g(s)) }
+    d.rows[d.main].atoms.push(quire.mathedit.Atom.N(frac))
+    d
+}
+
+test "every caret position of a row has one stop, left to right" {
+    let d = sample()
+    let b = editor_layout(d, 20.0, Names {}, EditState {})
+    let x: f32 = -1.0
+    for i in 0..5u64 {
+        let found: u64 = 0
+        for t in b.stops {
+            if t.row == d.main && t.i == i {
+                found += 1
+                assert t.x > x
+                x = t.x
+            }
+        }
+        assert found == 1
+    }
+}
+
+test "a click finds the row and the place in it" {
+    let d = sample()
+    let (w, h, base) = measure_editor(d, 20.0, Names {}, EditState {})
+    let left = hit_test(d, 20.0, Names {}, EditState {}, 0.0, base)
+    assert left.row == d.main && left.i == 0
+    let right = hit_test(d, 20.0, Names {}, EditState {}, w + 40.0, base)
+    assert right.row == d.main && right.i == 4
+    // the fraction's numerator is the upper row, its denominator the lower
+    let b = editor_layout(d, 20.0, Names {}, EditState {})
+    for a in b.areas {
+        if a.row == d.main { continue }
+        let mid = (a.x0 + a.x1) / 2.0
+        let p = hit_test(d, 20.0, Names {}, EditState {}, mid, base + a.y - a.asc / 2.0)
+        assert p.row == a.row
+    }
+    assert h > 20.0
+}
+
+test "an empty formula has its one stop" {
+    let d = quire.mathedit.Doc.new()
+    let p = hit_test(d, 20.0, Names {}, EditState {}, 100.0, 100.0)
+    assert p.row == d.main && p.i == 0
+}

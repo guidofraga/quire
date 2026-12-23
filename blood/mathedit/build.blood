@@ -1,0 +1,274 @@
+/// Building a tree from what the engine parsed.
+namespace quire.mathedit
+
+pub fn gl(s: str) -> Atom { .G { s: s.clone(), made: false } }
+
+/// The `·` the editor puts between two values the text can't write side by side.
+pub fn times_atom() -> Atom { .G { s: "*", made: true } }
+
+pub fn dup_atoms(xs: Vec<Atom>) -> Vec<Atom> {
+    let out: Vec<Atom> = []
+    for a in xs { out.push(a.clone()) }
+    out
+}
+
+pub fn Doc.node(mut d: Doc, kind: Kind, move slots: Vec<u64>) -> u64 {
+    d.mk_node(Node { kind: kind, slots: slots })
+}
+
+/// A new row holding `atoms`.
+pub fn Doc.row_of(mut d: Doc, move atoms: Vec<Atom>) -> u64 {
+    d.mk_row(move atoms, false, false)
+}
+
+pub fn Doc.empty_row(mut d: Doc) -> u64 {
+    d.mk_row([], false, false)
+}
+
+pub fn Doc.one(mut d: Doc, kind: Kind, move atoms: Vec<Atom>) -> Atom {
+    let r = d.row_of(move atoms)
+    .N(d.node(kind, [r]))
+}
+
+priv fn glyphs(s: str) -> Vec<Atom> {
+    let out: Vec<Atom> = []
+    for c in chars_of(s) { out.push(gl(c)) }
+    out
+}
+
+/// `A.net`: the name's letters, and its literal subscript.
+priv fn name_atoms(mut d: Doc, name: str) -> Vec<Atom> {
+    let cs = chars_of(name)
+    let dot: u64 = 0
+    for k in 0..cs.len() {
+        if cs[k] == "." {
+            dot = k
+            break
+        }
+    }
+    if dot == 0 { return glyphs(name) }
+    let out: Vec<Atom> = []
+    let sub: Vec<Atom> = []
+    for k in 0..cs.len() {
+        if k < dot { out.push(gl(cs[k])) }
+        if k > dot { sub.push(gl(cs[k])) }
+    }
+    out.push(d.one(.Sub, move sub))
+    out
+}
+
+priv fn append(mut to: Vec<Atom>, move more: Vec<Atom>) {
+    for a in more { to.push(a.clone()) }
+}
+
+/// `x`'s atoms, with brackets where it binds looser than `min`.
+priv fn child(mut d: Doc, x: quire.ast.Expr, min: u64) -> Vec<Atom> {
+    if prec_of(x) < min {
+        let inner = atoms_of(mut d, x)
+        [d.one(.Paren, move inner)]
+    } else {
+        atoms_of(mut d, x)
+    }
+}
+
+/// Two operands side by side (`2 m`): a space between them where the letters would run together.
+priv fn join_apart(d: Doc, move a: Vec<Atom>, move b: Vec<Atom>) -> Vec<Atom> {
+    let first: str = if b.len() > 0 { glyph(b[0]) } else { "" }
+    let merge = false
+    if a.len() > 0 {
+        let k = a.len() - 1
+        let last = glyph(a[k])
+        let word = is_name_cont(last) || (match a[k] { .N(n) => d.nodes[n].kind == .Sub || d.nodes[n].kind == .Const, _ => false })
+        merge = (word && is_name_cont(first)) || (is_digit_s(last) && (first == "e" || first == "E"))
+    }
+    let out = dup_atoms(a)
+    if merge { out.push(gl(" ")) }
+    append(mut out, move b)
+    out
+}
+
+priv fn list_atoms(mut d: Doc, xs: Vec<quire.ast.Expr>) -> Vec<Atom> {
+    let out: Vec<Atom> = []
+    for i in 0..xs.len() {
+        if i > 0 { out.push(gl(",")) }
+        append(mut out, atoms_of(mut d, xs[i]))
+    }
+    out
+}
+
+/// A slot holding `e`: empty for an empty slot.
+priv fn whole_slot(mut d: Doc, e: quire.ast.Expr) -> u64 {
+    if e is .Placeholder { return d.empty_row() }
+    let atoms = atoms_of(mut d, e)
+    d.row_of(move atoms)
+}
+
+/// 0 numerator, 1 denominator, 2 exponent, 3 radicand.
+pub fn needs_brackets(what: u64, e: quire.ast.Expr) -> bool {
+    if what == 0 { needs_numerator(e) }
+    else if what == 1 { needs_denominator(e) }
+    else if what == 2 { needs_exponent(e) }
+    else { false }
+}
+
+/// A slot that draws no brackets of its own: brackets around the whole of it are the slot's.
+priv fn slot_of(mut d: Doc, e: quire.ast.Expr, what: u64) -> u64 {
+    match e {
+        .Paren(inner) => {
+            if inner is .Placeholder { return d.mk_row([], false, !needs_brackets(what, inner)) }
+            let atoms = atoms_of(mut d, inner)
+            d.mk_row(move atoms, false, !needs_brackets(what, inner))
+        }
+        _ => whole_slot(mut d, e),
+    }
+}
+
+/// The calls that are programs, with the numbers of arguments each takes.
+pub fn program_kind(name: str, arity: u64) -> Option<Kind> {
+    if name == "if" && (arity == 2 || arity == 3) { .Some(.If) }
+    else if name == "block" && arity >= 1 { .Some(.Block) }
+    else if name == "for" && (arity == 3 || arity == 4) { .Some(.For) }
+    else if name == "while" && arity == 2 { .Some(.While) }
+    else { .None }
+}
+
+pub fn is_big(name: str, arity: u64) -> bool {
+    ((name == "sum" || name == "prod" || name == "product" || name == "int") && arity == 4)
+        || (name == "int" && arity == 2) || (name == "diff" && (arity == 2 || arity == 3))
+        || ((name == "lim" || name == "limit") && arity == 3)
+}
+
+/// The slots of an `if` built from its parts: an else that is itself an `if` joins the chain.
+pub fn if_slots(d: Doc, move slots: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for s in slots { out.push(s) }
+    loop {
+        if out.len() % 2 == 0 { break }
+        let last = out[out.len() - 1]
+        if d.rows[last].atoms.len() != 1 { break }
+        let found = d.node_at(last, 0)
+        if found is .Some(n) && d.nodes[n].kind == .If {
+            out.truncate(out.len() - 1)
+            for s in d.nodes[n].slots { out.push(s) }
+        } else {
+            break
+        }
+    }
+    out
+}
+
+/// `e`'s atoms on a row, with brackets wherever printing it would need them.
+pub fn atoms_of(mut d: Doc, e: quire.ast.Expr) -> Vec<Atom> {
+    match e {
+        .Num(s) => glyphs(s),
+        .Ident(s) => name_atoms(mut d, s),
+        .Unit(s) => [d.one(.Unit, glyphs(s))],
+        .Const(s) => {
+            let inner = name_atoms(mut d, s)
+            [d.one(.Const, move inner)]
+        }
+        .Str(s) => [d.one(.Str, glyphs(s))],
+        .Placeholder => [gl("?")],
+        .Paren(x) => {
+            let inner = atoms_of(mut d, x)
+            [d.one(.Paren, move inner)]
+        }
+        .Unary { op, x } => {
+            let out: Vec<Atom> = [gl(if op == .Not { "not" } else { op.symbol() })]
+            append(mut out, child(mut d, x, if op == .Not { 3 } else { 8 }))
+            out
+        }
+        .Factorial(x) => {
+            let out = child(mut d, x, 11)
+            out.push(gl("!"))
+            out
+        }
+        .Binary { op, a, b } => {
+            if op == .Div {
+                let num = slot_of(mut d, a, 0)
+                let den = slot_of(mut d, b, 1)
+                [.N(d.node(.Frac, [num, den]))]
+            } else if op == .Pow {
+                let out = child(mut d, a, 11)
+                let exp = slot_of(mut d, b, 2)
+                out.push(.N(d.node(.Sup, [exp])))
+                out
+            } else if op == .Juxt {
+                let x = atoms_of(mut d, a)
+                let y = atoms_of(mut d, b)
+                join_apart(d, move x, move y)
+            } else {
+                let p: u64 = prec_of(e)
+                let out = child(mut d, a, p)
+                out.push(gl(op.symbol()))
+                append(mut out, child(mut d, b, p + 1))
+                out
+            }
+        }
+        .Compare { first, rest } => {
+            let out = child(mut d, first, 5)
+            for link in rest {
+                out.push(gl(link.op.symbol()))
+                append(mut out, child(mut d, link.x, 5))
+            }
+            out
+        }
+        .Call { name, args } => call_atoms(mut d, name, args),
+        .Index { base, at } => {
+            let out = child(mut d, base, 11)
+            let inner = list_atoms(mut d, at)
+            out.push(d.one(.Index, move inner))
+            out
+        }
+        .Matrix(rows) => {
+            let slots: Vec<u64> = []
+            let cols: u64 = if rows.len() > 0 { rows[0].len() } else { 1 }
+            for r in rows {
+                for x in r { slots.push(whole_slot(mut d, x)) }
+            }
+            [.N(d.mk_node(Node { kind: .Matrix, slots: slots, cols: cols }))]
+        }
+        .Range { from, to } => {
+            let out = child(mut d, from, 6)
+            out.push(gl(".."))
+            append(mut out, child(mut d, to, 6))
+            out
+        }
+        .Define { lhs, rhs, global } => {
+            let out = child(mut d, lhs, 1)
+            out.push(gl(if global { "≡" } else { ":=" }))
+            append(mut out, atoms_of(mut d, rhs))
+            out
+        }
+    }
+}
+
+priv fn call_atoms(mut d: Doc, name: str, args: Vec<quire.ast.Expr>) -> Vec<Atom> {
+    let n = args.len()
+    let prog = program_kind(name, n)
+    if prog is .Some(kind) {
+        let slots: Vec<u64> = []
+        for x in args { slots.push(whole_slot(mut d, x)) }
+        if kind == .If { slots = if_slots(d, move slots) }
+        return [.N(d.node(kind, move slots))]
+    }
+    if (name == "sqrt" || name == "abs") && n == 1 {
+        let r = slot_of(mut d, args[0], 3)
+        return [.N(d.node(if name == "sqrt" { .Sqrt } else { .Abs }, [r]))]
+    }
+    if name == "root" && n == 2 {
+        let r = slot_of(mut d, args[0], 3)
+        let inner = atoms_of(mut d, args[1])
+        let k = d.row_of(move inner)
+        return [.N(d.node(.Root, [r, k]))]
+    }
+    if is_big(name, n) {
+        let slots: Vec<u64> = []
+        for x in args { slots.push(whole_slot(mut d, x)) }
+        return [.N(d.mk_node(Node { kind: .Big, slots: slots, name: name.clone() }))]
+    }
+    let out = name_atoms(mut d, name)
+    let inner = list_atoms(mut d, args)
+    out.push(d.one(.Paren, move inner))
+    out
+}

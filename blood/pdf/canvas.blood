@@ -1,0 +1,71 @@
+/// Drawing operations in points, origin at the top left, y down. A region is drawn into a list of
+/// them relative to its own corner and moved onto its page later.
+namespace quire.pdf
+
+/// A shown glyph: its number in the face and the text it stands for.
+@derive(Copy)
+pub struct Glyph { gid: u32, cp: u32 }
+
+pub enum Op {
+    /// A run set on the baseline at `(x, y)`.
+    Run { font: u64, size: f64, x: f64, y: f64, glyphs: Vec<Glyph>, color: u32 }
+    Rect { x: f64, y: f64, w: f64, h: f64, color: u32 }
+    /// A polyline through `pts` (x, y pairs).
+    Path { pts: Vec<f64>, width: f64, color: u32, closed: bool = false, fill: bool = false }
+    Image { image: u64, x: f64, y: f64, w: f64, h: f64 }
+    /// Cut everything until `Unclip` to a rectangle.
+    Clip { x: f64, y: f64, w: f64, h: f64 }
+    Unclip
+}
+
+pub fn moved(o: Op, dx: f64, dy: f64) -> Op {
+    match o {
+        .Run { font, size, x, y, glyphs, color } => Op.Run { font, size, x: x + dx, y: y + dy, glyphs: glyphs.clone(), color },
+        .Rect { x, y, w, h, color } => Op.Rect { x: x + dx, y: y + dy, w, h, color },
+        .Path { pts, width, color, closed, fill } => {
+            let out: Vec<f64> = []
+            for i in 0..pts.len() { out.push(pts[i] + (if i % 2 == 0 { dx } else { dy })) }
+            Op.Path { pts: move out, width, color, closed, fill }
+        },
+        .Image { image, x, y, w, h } => Op.Image { image, x: x + dx, y: y + dy, w, h },
+        .Clip { x, y, w, h } => Op.Clip { x: x + dx, y: y + dy, w, h },
+        .Unclip => Op.Unclip,
+    }
+}
+
+/// A drawn region: its operations relative to its top left corner, and its size.
+pub struct Block {
+    ops: Vec<Op> = []
+    w: f64 = 0.0
+    h: f64 = 0.0
+    /// Heights at which it may be split between pages, ascending.
+    cuts: Vec<f64> = []
+    /// Height of the top part repeated on every following page (a table's header).
+    head: f64 = 0.0
+    head_ops: u64 = 0
+}
+
+pub fn put(mut into: Vec<Op>, from: Vec<Op>, dx: f64, dy: f64) {
+    for o in from { into.push(moved(o, dx, dy)) }
+}
+
+/// The height an operation reaches from the top, used to deal a split block to its pages.
+pub fn anchor(o: Op) -> f64 {
+    match o {
+        .Run { y, size, .. } => y - size * 0.3,
+        .Rect { y, h, .. } => y + h / 2.0,
+        .Path { pts, .. } => {
+            if pts.len() < 2 { return 0.0 }
+            let lo = pts[1]
+            let hi = pts[1]
+            for i in 0..pts.len() / 2 {
+                lo = std.f64.min(lo, pts[i * 2 + 1])
+                hi = std.f64.max(hi, pts[i * 2 + 1])
+            }
+            (lo + hi) / 2.0
+        },
+        .Image { y, h, .. } => y + h / 2.0,
+        .Clip { y, .. } => y,
+        .Unclip => 0.0,
+    }
+}

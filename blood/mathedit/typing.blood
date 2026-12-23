@@ -1,0 +1,783 @@
+/// Typing: what each character does.
+namespace quire.mathedit
+
+priv fn normal_char(ch: str) -> str {
+    if ch == "\n" || ch == "\t" { " " }
+    else if ch == "·" || ch == "⋅" || ch == "×" { "*" }
+    else if ch == "−" { "-" }
+    else if ch == "÷" { "/" }
+    else if ch == "≔" { ":" }
+    else { ch.clone() }
+}
+
+priv fn is_ascii_letter(ch: str) -> bool {
+    let c = one_char(ch)
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+/// Operators looser than `*` and `/`: where a fraction's numerator starts.
+priv fn is_loose(s: str) -> bool {
+    s == "+" || s == "-" || s == "±" || s == "," || s == ";" || s == ":=" || s == "≡" || s == "=="
+        || s == "<" || s == ">" || s == "≤" || s == "≥" || s == "≠" || s == ".." || is_keyword(s)
+}
+
+pub fn is_sign(s: str) -> bool { s == "+" || s == "-" || s == "±" }
+
+/// An operator glyph that waits for a value.
+pub fn is_op_glyph(s: str) -> bool { is_op_text(s) && s != "!" }
+
+pub fn Doc.is_op_at(d: Doc, row: u64, i: u64) -> bool { is_op_glyph(d.glyph_at(row, i)) }
+
+pub fn Doc.is_word_at(d: Doc, row: u64, i: u64) -> bool { is_name_cont(d.glyph_at(row, i)) }
+
+/// The row holds a value just before `i` (not an operator still waiting for one).
+priv fn ends_value_at(d: Doc, row: u64, i: u64) -> bool {
+    if i == 0 { return false }
+    match d.rows[row].atoms[i - 1] {
+        .G { s, .. } => !is_op_glyph(s) && s != " ",
+        .N(n) => d.nodes[n].kind != .Cmd,
+    }
+}
+
+/// A `-` or `+` at `k` is a sign: at the start, or after an operator.
+pub fn Doc.is_unary_at(d: Doc, row: u64, k: u64) -> bool {
+    if k == 0 { return true }
+    let before = d.glyph_at(row, k - 1)
+    is_op_glyph(before) || before == " "
+}
+
+/// Where the value starting at `i` ends, as `/` or `^` would take it.
+priv fn operand_end(d: Doc, row: u64, i: u64) -> u64 {
+    let n = d.rows[row].atoms.len()
+    let k = i
+    while k < n && is_sign(d.glyph_at(row, k)) { k += 1 }
+    if k == i && k < n && d.is_op_at(row, i) { return i }
+    while k < n {
+        if d.is_op_at(row, k) || d.glyph_at(row, k) == " " { break }
+        k += 1
+    }
+    k
+}
+
+/// The exponent's last value would take a unit typed now (`10^-4` then `m`).
+priv fn holds_unit_now(d: Doc, row: u64) -> bool {
+    let n = d.rows[row].atoms.len()
+    if n == 0 { return false }
+    match d.rows[row].atoms[n - 1] {
+        .N(m) => {
+            if d.nodes[m].kind == .Paren { !d.nodes[m].ghost }
+            else if d.nodes[m].kind == .Sup { holds_unit_now(d, d.nodes[m].slots[0]) }
+            else { false }
+        }
+        .G { s, .. } => {
+            if !is_digit_s(s) { return false }
+            let k = n - 1
+            while k > 0 && d.is_word_at(row, k - 1) { k -= 1 }
+            !is_name_start(d.glyph_at(row, k))
+        }
+    }
+}
+
+/// `1e` with its exponent's sign still to come.
+priv fn number_exponent_open(d: Doc, row: u64) -> bool {
+    let n = d.rows[row].atoms.len()
+    if n < 2 { return false }
+    let e = d.glyph_at(row, n - 1)
+    (e == "e" || e == "E") && is_digit_s(d.glyph_at(row, n - 2))
+}
+
+/// A name ends just before `i` (not a number).
+pub fn Doc.ends_name(d: Doc, row: u64, i: u64) -> bool {
+    if i == 0 { return false }
+    if d.kind_at(row, i - 1) is .Some(k) && (k == .Sub || k == .Const) { return true }
+    if !d.is_word_at(row, i - 1) { return false }
+    let k = i - 1
+    while k > 0 && d.is_word_at(row, k - 1) { k -= 1 }
+    is_name_start(d.glyph_at(row, k))
+}
+
+/// A unit written after its number ends just before (`0 m`): a word typed after a space is a
+/// word of its own.
+priv fn ends_unit_after_number(d: Doc, row: u64, i: u64) -> bool {
+    if i == 0 || !d.is_word_at(row, i - 1) { return false }
+    let k = i - 1
+    while k > 0 && d.is_word_at(row, k - 1) { k -= 1 }
+    if !is_digit_s(d.glyph_at(row, k)) { return false }
+    while k < i && is_digit_s(d.glyph_at(row, k)) { k += 1 }
+    k < i && is_name_start(d.glyph_at(row, k))
+}
+
+/// A value ends just before: a `(` or `[` typed here is a product with it.
+priv fn ends_value_before(d: Doc, prev: Option<Atom>) -> bool {
+    let .Some(a) = prev else { return false }
+    match a {
+        .G { s, .. } => is_digit_s(s) || s == "!" || s == "?" || s == ".",
+        .N(n) => d.nodes[n].kind != .Sub && d.nodes[n].kind != .Cmd,
+    }
+}
+
+pub fn State.type_char(mut s: State, raw: str, literal: bool) {
+    let ch = normal_char(raw)
+    let assign = s.assign
+    s.assign = false
+    let before_show: Option<Before> = std.mem.replace(mut s.before_show, .None)
+    s.effect = .Nothing
+
+    if s.selection() is .Some(sel) {
+        if ch == "/" || ch == "^" || ch == "(" || ch == "[" {
+            s.wrap(sel, ch)
+            return
+        }
+        let _ = s.cut(sel)
+    }
+    s.anchor = .None
+
+    let here = s.here()
+    let owner = here.owner
+    let okind = s.owner_kind()
+    // `for i ∈` or `for i =`: on to the range
+    if (ch == "∈" || ch == "=") && okind is .Some(.For) && s.d.nodes[owner].slots.len() == 3 && here.slot == 0 {
+        s.set_pos(s.d.nodes[owner].slots[1], 0)
+        return
+    }
+    // a string takes everything as text, up to its closing quote
+    if okind is .Some(.Str) {
+        if ch == "\"" {
+            s.d.nodes[owner].ghost = false
+            s.after(owner)
+        } else {
+            s.put_glyph(ch)
+        }
+        return
+    }
+    // a `\name` ends at anything but a letter
+    if okind is .Some(.Cmd) {
+        if is_ascii_letter(ch) {
+            s.put_glyph(ch)
+            return
+        }
+        s.resolve(owner)
+        if ch == " " { return }
+    }
+    if ch == "." && s.dot_ends_name() { return }
+    s.leave_for(ch)
+    let space = s.space
+    s.space = false
+
+    if ch == " " {
+        s.keyword(true)
+        s.space = true
+        return
+    }
+    let word = is_name_cont(ch) || is_name_start(ch)
+    if !word { s.keyword(false) }
+    if is_digit_s(ch) || word {
+        s.operand(ch, space)
+        return
+    }
+    if ch == "." { s.dot() }
+    else if ch == "/" { s.slash() }
+    else if ch == "^" { s.power() }
+    else if ch == "(" { s.open_paren() }
+    else if ch == ")" || ch == "]" { s.close(ch) }
+    else if ch == "[" { s.bracket() }
+    else if ch == "," || ch == ";" { s.separator(ch) }
+    else if ch == "\"" { s.quote(.Str) }
+    else if ch == "'" { s.quote(.Unit) }
+    else if ch == "#" { s.quote(.Const) }
+    else if ch == "\\" { s.quote(.Cmd) }
+    else if ch == "?" { s.put_glyph("?") }
+    else if ch == ":" {
+        // `::=` is `≡`
+        if assign && s.prev_glyph() == ":=" {
+            s.d.set_atom(s.caret.row, s.caret.i - 1, gl("≡"))
+        } else {
+            s.put_glyph(":=")
+        }
+        s.assign = true
+    }
+    else if ch == "~" { s.put_glyph("≡") }
+    else if ch == "=" { s.equals(assign, literal, move before_show) }
+    else if ch == "<" || ch == ">" {
+        if ch == ">" && s.prev_glyph() == "-" && s.caret.row == s.d.main && s.caret.i == s.len_here() {
+            s.d.remove_atom(s.caret.row, s.caret.i - 1)
+            s.re()
+            s.to_symbolic()
+        } else {
+            s.put_glyph(ch)
+        }
+    }
+    else if ch == "→" { s.to_symbolic() }
+    else if ch == "+" || ch == "-" || ch == "*" || ch == "%" || ch == "±" || ch == "!" || ch == "≤"
+        || ch == "≥" || ch == "≠" || ch == "≡" { s.put_glyph(ch) }
+    // anything else has no meaning in math: nothing happens
+}
+
+/// Leaves the slots that `ch` can't continue, as the linear text would end them.
+priv fn State.leave_for(mut s: State, ch: str) {
+    loop {
+        let here = s.here()
+        let owner = here.owner
+        if owner == NONE { break }
+        let kind = s.d.nodes[owner].kind
+        let row = s.caret.row
+        let i = s.caret.i
+        let len = s.len_here()
+        if kind == .Sub || kind == .Unit || kind == .Const {
+            // what a name-only slot holds: name characters, and a dot
+            if ch == "." || (if kind == .Unit { is_unit_char_s(ch) } else { is_name_cont(ch) }) { break }
+            let tail = s.d.take_atoms(row, i, len)
+            let .Some(place) = s.place_of(owner) else { break }
+            s.d.insert_atoms(place.row, place.i + 1, move tail)
+            if s.d.rows[row].atoms.len() == 0 {
+                s.d.remove_atom(place.row, place.i)
+                s.re()
+                s.set_pos(place.row, place.i)
+            } else {
+                s.re()
+                s.set_pos(place.row, place.i + 1)
+            }
+            continue
+        }
+        if !s.d.rows[row].born || i != len || len == 0 || !ends_value_at(s.d, row, len) { break }
+        if kind == .Sup && continues_exponent(s.d, row, ch) { break }
+        if kind == .Frac && (here.slot == 0 || continues_denominator(s.d, row, ch)) { break }
+        if kind != .Sup && kind != .Frac { break }
+        s.absorb(row)
+        s.after(owner)
+    }
+}
+
+/// `x^2` then `ch`: still the exponent?
+priv fn continues_exponent(d: Doc, row: u64, ch: str) -> bool {
+    if is_digit_s(ch) || ch == "." || ch == "^" || ch == "!" || ch == "(" || ch == "[" || ch == "?" { return true }
+    if is_name_start(ch) || is_name_cont(ch) { return !holds_unit_now(d, row) }
+    if ch == "-" || ch == "+" { return number_exponent_open(d, row) }
+    false
+}
+
+/// `a/b` then `ch`: still the denominator?
+priv fn continues_denominator(d: Doc, row: u64, ch: str) -> bool {
+    if is_digit_s(ch) || is_name_start(ch) || is_name_cont(ch) || ch == "." || ch == "^" || ch == "!"
+        || ch == "(" || ch == "[" || ch == "?" || ch == "'" || ch == "#" || ch == " " { return true }
+    if ch == "-" || ch == "+" { return number_exponent_open(d, row) }
+    false
+}
+
+/// A letter or digit.
+priv fn State.operand(mut s: State, ch: str, space: bool) {
+    // typed over an empty slot `?`
+    if s.prev_glyph() == "?" {
+        s.d.remove_atom(s.caret.row, s.caret.i - 1)
+        s.caret.i -= 1
+    } else if s.d.glyph_at(s.caret.row, s.caret.i) == "?" {
+        s.d.remove_atom(s.caret.row, s.caret.i)
+    }
+    let row = s.caret.row
+    let i = s.caret.i
+    if space && (s.d.ends_name(row, i) || ends_unit_after_number(s.d, row, i)) && is_name_cont(ch) {
+        s.put_glyph(" ")
+    } else if space && is_digit_s(s.prev_glyph()) && (ch == "e" || ch == "E") {
+        s.put_glyph(" ")
+    } else if s.times_before(ch) {
+        s.put([times_atom()])
+    }
+    s.put_glyph(ch)
+}
+
+/// A value typed right after another that the text can't write side by side gets its `·`.
+priv fn State.times_before(s: State, ch: str) -> bool {
+    let .Some(prev) = s.prev() else { return false }
+    match prev {
+        .G { s: g, .. } => g == "!",
+        .N(n) => {
+            let k = s.d.nodes[n].kind
+            if k == .Sup { is_digit_s(ch) || ch == "(" || !holds_unit_now(s.d, s.d.nodes[n].slots[0]) }
+            else if k == .Matrix { is_digit_s(ch) || ch == "(" }
+            else { k != .Cmd }
+        }
+    }
+}
+
+/// Whether the glyph before the caret is part of a name (not of a number).
+priv fn State.in_name(s: State) -> bool {
+    let row = s.caret.row
+    let k = s.caret.i
+    if k == 0 { return false }
+    k -= 1
+    while k > 0 && s.d.is_word_at(row, k - 1) { k -= 1 }
+    is_name_start(s.d.glyph_at(row, k))
+}
+
+/// `.`: a subscript after a name, a decimal point after a digit, `..` after a value.
+priv fn State.dot(mut s: State) {
+    let prev = s.prev()
+    let okind = s.owner_kind()
+    if okind is .Some(.Sub) || okind is .Some(.Unit) {
+        s.put_glyph(".")
+        return
+    }
+    let p = s.prev_glyph()
+    if p == "." {
+        s.d.set_atom(s.caret.row, s.caret.i - 1, gl(".."))
+        s.re()
+        return
+    }
+    if p == ".." { return }
+    let sub_before: bool = s.caret.i > 0 && s.d.kind_at(s.caret.row, s.caret.i - 1) is .Some(.Sub)
+    if sub_before || (is_name_cont(p) && s.in_name()) {
+        // `A.` then the subscript; the name's letters after the caret go into it
+        if s.d.node_at(s.caret.row, s.caret.i) is .Some(m) && s.d.nodes[m].kind == .Sub {
+            s.set_pos(s.d.nodes[m].slots[0], 0)
+            return
+        }
+        if sub_before {
+            if s.d.node_at(s.caret.row, s.caret.i - 1) is .Some(m) {
+                s.to_end(s.d.nodes[m].slots[0])
+                s.put_glyph(".")
+            }
+            return
+        }
+        let row = s.caret.row
+        let end = s.caret.i
+        while s.d.is_word_at(row, end) { end += 1 }
+        let tail = s.d.take_atoms(row, s.caret.i, end)
+        let inner = s.d.mk_row(move tail, true, false)
+        let sub = s.d.node(.Sub, [inner])
+        s.d.insert_atoms(row, s.caret.i, [.N(sub)])
+        s.re()
+        s.set_pos(inner, 0)
+        return
+    }
+    if is_digit_s(p) {
+        s.put_glyph(".")
+        return
+    }
+    if prev.is_none() || is_op_glyph(p) || p == " " {
+        s.put_glyph(".")
+        return
+    }
+    s.put_glyph("..")
+}
+
+/// `.` right after a subscript's dot: the range `..`.
+priv fn State.dot_ends_name(mut s: State) -> bool {
+    if !(s.owner_kind() is .Some(.Sub)) { return false }
+    let row = s.caret.row
+    let n = s.len_here()
+    if n > 0 && s.prev_glyph() != "." { return false }
+    if n > 0 {
+        let i = s.caret.i
+        s.d.remove_atom(row, i - 1)
+        s.re()
+        s.set_pos(row, i - 1)
+    }
+    s.leave_for(" ")
+    s.put_glyph("..")
+    true
+}
+
+/// `/`: a fraction whose numerator is what the linear `/` would divide.
+pub fn State.slash(mut s: State) {
+    let row = s.caret.row
+    let i = s.caret.i
+    let end = operand_end(s.d, row, i)
+    let below: Vec<Atom> = []
+    for k in i..end { below.push(s.d.rows[row].atoms[k].clone()) }
+    let den = s.d.row_of(move below)
+    let start = i
+    if ends_value_at(s.d, row, i) {
+        while start > 0 {
+            let a = s.d.glyph_at(row, start - 1)
+            if is_loose(a) && !(is_sign(a) && s.d.is_unary_at(row, start - 1)) { break }
+            start -= 1
+        }
+    }
+    let above: Vec<Atom> = []
+    for k in start..i { above.push(s.d.rows[row].atoms[k].clone()) }
+    let num = s.slot_from(move above, 0)
+    let frac = s.d.node(.Frac, [num, den])
+    let _ = s.d.take_atoms(row, start, end)
+    s.d.insert_atoms(row, start, [.N(frac)])
+    s.re()
+    if start == i {
+        s.set_pos(num, 0)
+        return
+    }
+    s.d.rows[den].born = true
+    s.set_pos(den, 0)
+}
+
+/// Atoms going into a slot that draws no brackets: brackets around all of them become the
+/// slot's. `what` as in `needs_brackets`.
+pub fn State.slot_from(mut s: State, move atoms: Vec<Atom>, what: u64) -> u64 {
+    if atoms.len() == 1 && atoms[0] is .N(n) && s.d.nodes[n].kind == .Paren && !s.d.nodes[n].ghost {
+        let inner = s.d.nodes[n].slots[0]
+        let needed = what != 3 && match s.d.row_expr(inner) {
+            .Some(e) => needs_brackets(what, e),
+            .None => true,
+        }
+        let held = dup_atoms(s.d.rows[inner].atoms)
+        return s.d.mk_row(move held, false, !needed)
+    }
+    s.d.row_of(move atoms)
+}
+
+/// `^`: a superscript on what comes before, the caret in it.
+pub fn State.power(mut s: State) {
+    // `x^^`: nothing to raise
+    if s.owner_kind() is .Some(.Sup) && s.len_here() == 0 { return }
+    // `x^2^`: the power of the exponent
+    if s.caret.i > 0 && s.d.node_at(s.caret.row, s.caret.i - 1) is .Some(n) && s.d.nodes[n].kind == .Sup {
+        let exp = s.d.nodes[n].slots[0]
+        s.d.rows[exp].born = true
+        s.to_end(exp)
+        s.power()
+        return
+    }
+    let row = s.caret.row
+    // a fraction as a base keeps the brackets the text needs: (a/b)²
+    if s.caret.i > 0 && s.d.node_at(row, s.caret.i - 1) is .Some(n) && s.d.nodes[n].kind == .Frac {
+        let p = s.d.one(.Paren, [.N(n)])
+        s.d.set_atom(row, s.caret.i - 1, move p)
+    }
+    let end = operand_end(s.d, row, s.caret.i)
+    let taken = s.d.take_atoms(row, s.caret.i, end)
+    let exp = s.d.mk_row(move taken, true, false)
+    let sup = s.d.node(.Sup, [exp])
+    s.d.insert_atoms(row, s.caret.i, [.N(sup)])
+    s.re()
+    s.set_pos(exp, 0)
+}
+
+/// `(`: brackets, the `)` faint until typed; after `sqrt`, `abs` or `root`, the shape.
+pub fn State.open_paren(mut s: State) {
+    let row = s.caret.row
+    let start = s.caret.i
+    while start > 0 && s.d.is_word_at(row, start - 1) { start -= 1 }
+    let word: str = ""
+    for k in start..s.caret.i { word.push(s.d.glyph_at(row, k)) }
+    let shaped = word == "sqrt" || word == "abs" || word == "root"
+    if shaped && start < s.caret.i && is_name_start(s.d.glyph_at(row, start))
+        && !(start > 0 && s.d.is_word_at(row, start - 1)) {
+        let first = s.d.empty_row()
+        let n = if word == "root" {
+            let second = s.d.empty_row()
+            s.d.node(.Root, [first, second])
+        } else {
+            s.d.node(if word == "sqrt" { .Sqrt } else { .Abs }, [first])
+        }
+        let _ = s.d.take_atoms(row, start, s.caret.i)
+        s.d.insert_atoms(row, start, [.N(n)])
+        s.re()
+        s.set_pos(first, 0)
+        return
+    }
+    let prev = s.prev()
+    let sub = s.caret.i > 0 && s.d.kind_at(row, s.caret.i - 1) is .Some(.Sub)
+    let call = (is_name_cont(s.prev_glyph()) && s.in_name()) || sub
+    if !call && ends_value_before(s.d, prev) { s.put([times_atom()]) }
+    let len = s.len_here()
+    let tail: Vec<Atom> = []
+    if s.caret.i < len && !s.d.is_op_at(row, s.caret.i) { tail = s.d.take_atoms(row, s.caret.i, len) }
+    let inner = s.d.row_of(move tail)
+    let paren = s.d.mk_node(Node { kind: .Paren, slots: [inner], ghost: true })
+    s.put([.N(paren)])
+    s.set_pos(inner, 0)
+}
+
+/// `)` and `]`: the bracket around the caret closes there, and the caret steps past it.
+pub fn State.close(mut s: State, ch: str) {
+    let start = s.caret
+    loop {
+        let row = s.caret.row
+        let owner = s.here().owner
+        if owner == NONE { break }
+        let kind = s.d.nodes[owner].kind
+        if ch == ")" && kind == .Paren {
+            let len = s.len_here()
+            let tail = s.d.take_atoms(row, s.caret.i, len)
+            let .Some(place) = s.place_of(owner) else { break }
+            // what was left after the `)` is a value of its own: `(a)·b`
+            if tail.len() > 0 {
+                let first = glyph(tail[0])
+                if !is_op_glyph(first) && first != " " {
+                    let out: Vec<Atom> = [times_atom()]
+                    for a in tail { out.push(a.clone()) }
+                    tail = out
+                }
+            }
+            s.d.insert_atoms(place.row, place.i + 1, move tail)
+            s.d.nodes[owner].ghost = false
+            s.re()
+            s.set_pos(place.row, place.i + 1)
+            s.shape(owner)
+            return
+        }
+        let fname = kind == .Sqrt || kind == .Abs || kind == .Root || kind == .Big || is_program(kind)
+        let bracket = kind == .Index || kind == .Matrix
+        if (ch == ")" && fname) || (ch == "]" && bracket) {
+            s.d.nodes[owner].ghost = false
+            s.absorb(row)
+            s.after(owner)
+            return
+        }
+        if fname || bracket || kind == .Paren || s.caret.i != s.len_here() { break }
+        s.absorb(row)
+        s.after(owner)
+    }
+    s.caret = start
+}
+
+pub fn is_program(k: Kind) -> bool {
+    k == .If || k == .Block || k == .For || k == .While
+}
+
+/// A slot being left whose content is one pair of closed brackets, in a slot that draws none:
+/// the brackets become the slot's.
+pub fn State.absorb(mut s: State, on: u64) {
+    if !s.w.contains(on) { return }
+    let w = s.at_row(on)
+    if w.owner == NONE || s.d.rows[on].kept || s.d.rows[on].atoms.len() != 1 { return }
+    let .Some(p) = s.d.node_at(on, 0) else { return }
+    if s.d.nodes[p].kind != .Paren || s.d.nodes[p].ghost { return }
+    let k = s.d.nodes[w.owner].kind
+    let what: u64 = 3
+    if k == .Frac { what = w.slot }
+    else if k == .Sup { what = 2 }
+    else if !((k == .Sqrt || k == .Abs || k == .Root) && w.slot == 0) { return }
+    let inner = s.d.nodes[p].slots[0]
+    let e = s.d.row_expr(inner)
+    let held = dup_atoms(s.d.rows[inner].atoms)
+    s.d.rows[on].atoms = held
+    s.d.rows[on].kept = what == 3 || match e {
+        .Some(x) => !needs_brackets(what, x),
+        .None => false,
+    }
+    if s.caret.row == inner { s.caret.row = on }
+    s.re()
+}
+
+/// `absorb` in every slot but the one the caret is in.
+pub fn State.absorb_all(mut s: State) {
+    let rows = s.d.rows_of()
+    let k = rows.len()
+    while k > 0 {
+        k -= 1
+        if rows[k] != s.caret.row { s.absorb(rows[k]) }
+    }
+}
+
+/// `int(f, x, a, b)` with its `)` typed: the integral's shape.
+priv fn State.shape(mut s: State, paren: u64) {
+    let .Some(place) = s.place_of(paren) else { return }
+    let r = place.row
+    let start = place.i
+    while start > 0 && s.d.is_word_at(r, start - 1) { start -= 1 }
+    if start == place.i || !is_name_start(s.d.glyph_at(r, start)) { return }
+    let name: str = ""
+    for k in start..place.i { name.push(s.d.glyph_at(r, k)) }
+    let inner = s.d.nodes[paren].slots[0]
+    let parts: Vec<Vec<Atom>> = []
+    let part: Vec<Atom> = []
+    for a in s.d.rows[inner].atoms {
+        if glyph(a) == "," {
+            parts.push(std.mem.replace(mut part, []))
+        } else {
+            part.push(a.clone())
+        }
+    }
+    parts.push(move part)
+    let count = parts.len()
+    let prog = program_kind(name, count)
+    if prog.is_none() && !is_big(name, count) { return }
+    let slots: Vec<u64> = []
+    for q in parts {
+        if q.len() == 1 && glyph(q[0]) == "?" { slots.push(s.d.empty_row()) }
+        else { slots.push(s.d.row_of(dup_atoms(q))) }
+    }
+    let made = if prog is .Some(kind) {
+        if kind == .If { slots = if_slots(s.d, move slots) }
+        s.d.node(kind, move slots)
+    } else {
+        s.d.mk_node(Node { kind: .Big, slots: slots, name: name.clone() })
+    }
+    let _ = s.d.take_atoms(r, start, place.i + 1)
+    s.d.insert_atoms(r, start, [.N(made)])
+    s.re()
+    s.set_pos(r, start + 1)
+}
+
+/// `[`: an index after a name or a bracket, a matrix anywhere else.
+pub fn State.bracket(mut s: State) {
+    let row = s.caret.row
+    let indexable = (is_name_cont(s.prev_glyph()) && s.in_name()) || (s.caret.i > 0 && match s.d.kind_at(row, s.caret.i - 1) {
+        .Some(k) => k == .Sub || k == .Paren || k == .Index || k == .Matrix || k == .Const,
+        .None => false,
+    })
+    if indexable {
+        let inner = s.d.empty_row()
+        let n = s.d.node(.Index, [inner])
+        s.put([.N(n)])
+        s.set_pos(inner, 0)
+        return
+    }
+    let prev = s.prev()
+    if ends_value_before(s.d, prev) { s.put([times_atom()]) }
+    let cell = s.d.empty_row()
+    let m = s.d.node(.Matrix, [cell])
+    s.put([.N(m)])
+    s.set_pos(cell, 0)
+}
+
+/// `,` and `;`: in a matrix, the next column or row; in a shape, the next argument.
+pub fn State.separator(mut s: State, ch: str) {
+    let here = s.here()
+    let owner = here.owner
+    let row = s.caret.row
+    let slot = here.slot
+    let okind = s.owner_kind()
+    if okind is .Some(.Matrix) {
+        let cols = s.d.nodes[owner].cols
+        let rows = s.d.nodes[owner].slots.len() / cols
+        let r = slot / cols
+        let c = slot % cols
+        let len = s.len_here()
+        let at_end = s.caret.i == len
+        if ch == "," {
+            if at_end && c + 1 < cols {
+                let next_cell = s.d.nodes[owner].slots[slot + 1]
+                if s.d.rows[next_cell].atoms.len() == 0 {
+                    s.set_pos(next_cell, 0)
+                    return
+                }
+            }
+            let tail = s.d.take_atoms(row, s.caret.i, len)
+            let k = rows
+            while k > 0 {
+                k -= 1
+                let fresh = s.d.empty_row()
+                s.d.splice_slots(owner, k * cols + c + 1, 0, [fresh])
+            }
+            s.d.nodes[owner].cols = cols + 1
+            let cell = s.d.nodes[owner].slots[r * (cols + 1) + c + 1]
+            s.d.rows[cell].atoms = tail
+            s.re()
+            s.set_pos(cell, 0)
+            return
+        }
+        if at_end && (r + 1) * cols < s.d.nodes[owner].slots.len() {
+            let below = s.d.nodes[owner].slots[(r + 1) * cols]
+            if s.d.rows[below].atoms.len() == 0 {
+                s.set_pos(below, 0)
+                return
+            }
+        }
+        let tail = s.d.take_atoms(row, s.caret.i, len)
+        let fresh: Vec<u64> = []
+        for _ in 0..cols { fresh.push(s.d.empty_row()) }
+        let first = fresh[0]
+        s.d.rows[first].atoms = tail
+        s.d.splice_slots(owner, (r + 1) * cols, 0, fresh)
+        s.re()
+        s.set_pos(first, 0)
+        return
+    }
+    if ch == "," && okind is .Some(k) {
+        if is_program(k) {
+            s.next_slot(owner, slot, row)
+            return
+        }
+        if k == .Root || k == .Big {
+            if slot + 1 < s.d.nodes[owner].slots.len() {
+                let next = s.d.nodes[owner].slots[slot + 1]
+                s.absorb(row)
+                s.set_pos(next, 0)
+            }
+            return
+        }
+    }
+    s.put_glyph(ch)
+}
+
+/// `"`, `'`, `#`, `\`: a string, a quoted unit, a constant or a shortcut, the caret in it.
+pub fn State.quote(mut s: State, k: Kind) {
+    let row = s.caret.row
+    let end = s.caret.i
+    // `'|kN` → `'kN`: the name after the caret is the unit's
+    if k == .Unit { while is_unit_char_s(s.d.glyph_at(row, end)) { end += 1 } }
+    if k == .Const { while s.d.is_word_at(row, end) { end += 1 } }
+    let tail = s.d.take_atoms(row, s.caret.i, end)
+    let inside = s.d.mk_row(move tail, k != .Str, false)
+    let n = s.d.mk_node(Node { kind: k, slots: [inside], ghost: k == .Str })
+    s.put([.N(n)])
+    s.set_pos(inside, 0)
+}
+
+/// `=`: the result is shown, the caret goes to the unit after it.
+pub fn State.equals(mut s: State, assign: bool, literal: bool, move before_show: Option<Before>) {
+    let p = s.prev_glyph()
+    let swap = if p == "<" { "≤" } else if p == ">" { "≥" } else if p == "!" { "≠" } else { "" }
+    if swap.len() > 0 {
+        s.d.set_atom(s.caret.row, s.caret.i - 1, gl(swap))
+        s.re()
+        return
+    }
+    if assign || p == "==" { return }
+    match move before_show {
+        .Some(b) => {
+            s.d = b.d.dup()
+            s.caret = b.caret
+            s.re()
+            s.put_glyph("==")
+            return
+        }
+        .None => {}
+    }
+    if s.equation || literal {
+        s.put_glyph("==")
+        return
+    }
+    if s.caret.row == s.d.unit && s.d.show != .Plain { return }
+    s.before_show = .Some(Before { d: s.d.dup(), caret: s.caret })
+    s.d.show = .Value
+    s.re()
+    s.to_end(s.d.unit)
+}
+
+/// `->` or Ctrl+.: the result symbolically.
+pub fn State.to_symbolic(mut s: State) {
+    s.d.show = .Symbolic
+    s.d.rows[s.d.unit].atoms = []
+    s.re()
+    s.set_pos(s.d.unit, 0)
+}
+
+/// An `if` whose else holds only another `if` is one chain (`else if`).
+pub fn State.chains(mut s: State) {
+    let again = true
+    while again {
+        again = false
+        for r in s.d.rows_of() {
+            for k in 0..s.d.rows[r].atoms.len() {
+                let .Some(a) = s.d.node_at(r, k) else { continue }
+                if !s.d.has_else(a) { continue }
+                let last = s.d.nodes[a].slots[s.d.nodes[a].slots.len() - 1]
+                if s.d.rows[last].atoms.len() != 1 { continue }
+                let .Some(inner) = s.d.node_at(last, 0) else { continue }
+                if s.d.nodes[inner].kind != .If { continue }
+                let held: Vec<u64> = []
+                for x in s.d.nodes[inner].slots { held.push(x) }
+                if s.caret.row == last {
+                    let start = s.caret.i == 0
+                    let to = held[if start { 0 } else { held.len() - 1 }]
+                    s.caret = Pos { row: to, i: if start { 0 } else { s.d.rows[to].atoms.len() } }
+                }
+                if s.anchor is .Some(x) && x.row == last { s.anchor = .None }
+                s.d.splice_slots(a, s.d.nodes[a].slots.len() - 1, 1, held)
+                again = true
+            }
+        }
+        s.re()
+    }
+}
