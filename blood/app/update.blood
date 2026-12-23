@@ -353,6 +353,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     let before = s.selected.clone()
     apply(mut s, move msg, mut cmds)
     s.reveal(how, before, again, mut cmds)
+    s.update_trace()
     }
     portal_wait(mut s, mut cmds)
     math_settle(mut s)
@@ -586,12 +587,9 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Plot(m) => update_plot(mut s, m, mut cmds)
         .SetMeta { json } => s.set_meta(json)
         .Dlg(m) => {
-            let before = s.dlg.lang
             update_dialogs(mut s, m.clone(), mut cmds)
             if s.dlg.open == "templates" && s.act.templates.len() == 0 { s.list_templates() }
             s.panel.lang = s.dlg.lang
-            if quire.i18n.Lang.tag(s.dlg.lang) != quire.i18n.Lang.tag(before) { s.dlg.ui_choice = quire.i18n.Lang.tag(s.dlg.lang).clone() }
-            if quire.i18n.Lang.tag(s.dlg.lang) != quire.i18n.Lang.tag(before) && !s.private_run && !save_language(s.dlg.lang) { s.message = "Could not save the language choice" }
         }
         .Panel(m) => panel_update(mut s, m.clone(), mut cmds)
         .Menu(name) => {

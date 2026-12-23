@@ -45,10 +45,16 @@ pub fn draw_named<Msg>(mut v: ui.View<Msg>, key: str, e: quire.ast.Expr, size: f
 
 /// A whole line as one formula, as the original sets it: `e`, then `=` (`→` when `symbolic`) and
 /// the result.
-pub fn line_layout(e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: bool, size: f32, names: Names) -> Mbox {
+pub fn line_layout(e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: bool, size: f32, names: Names, substituted: Option<quire.ast.Expr> = .None) -> Mbox {
     let env = Env { size, base: size, compact: false }
     let b = walk(e, env, names, 0)
     if result is .Some(r) {
+        // `= formula with its values put in`, before the result
+        if !symbolic && substituted is .Some(sub) && !(r is .Placeholder) {
+            operator(mut b, "=", 0.278, env)
+            let values = walk(sub, env, names, 0)
+            add(mut b, values)
+        }
         operator(mut b, if symbolic { "→" } else { "=" }, 0.278, env)
         let shown = walk(r, env, names, 0)
         if r is .Str(word) {
@@ -66,15 +72,15 @@ pub fn line_layout(e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: 
 }
 
 /// `measure_named` for a line with its result.
-pub fn measure_line(e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: bool, size: f32, names: Names) -> (f32, f32, f32) {
-    let b = line_layout(e, result, symbolic, size, names)
+pub fn measure_line(e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: bool, size: f32, names: Names, substituted: Option<quire.ast.Expr> = .None) -> (f32, f32, f32) {
+    let b = line_layout(e, result, symbolic, size, names, substituted)
     let (asc, desc) = extent(b, size)
     (b.w, asc + desc, asc)
 }
 
 /// Draws a line with its result, as a box of `measure_line`'s size.
-pub fn draw_line<Msg>(mut v: ui.View<Msg>, key: str, e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: bool, size: f32, ink: ui.Color, names: Names) {
-    draw_box(mut v, key, line_layout(e, result, symbolic, size, names), size, ink)
+pub fn draw_line<Msg>(mut v: ui.View<Msg>, key: str, e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: bool, size: f32, ink: ui.Color, names: Names, substituted: Option<quire.ast.Expr> = .None) {
+    draw_box(mut v, key, line_layout(e, result, symbolic, size, names, substituted), size, ink)
 }
 
 fn draw_box<Msg>(mut v: ui.View<Msg>, key: str, b: Mbox, size: f32, ink: ui.Color) {
