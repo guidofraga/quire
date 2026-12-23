@@ -44,6 +44,13 @@ def hf_type_on_the_page(s):
     s.click(405, 181)  # Bold
     got = band(s, p)
     check(got.get("header") == {"left": "Report {page}", "bold": True}, "bold: %r" % got)
+    s.click(820, 101)  # typing in the right slot turns the left one's field into a chip
+    s.type("x")
+    s.shot("chips")
+    s.click(420, 101)  # the chips: back to the text of the file
+    s.type("!")
+    got = band(s, p)
+    check(got.get("header") == {"left": "Report {page}!", "bold": True, "right": "x"}, "after a chip: %r" % got)
     s.click(997, 181)  # Done
     s.shot("closed")
     s.key("z", ctrl=True)
