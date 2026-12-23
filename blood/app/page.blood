@@ -408,17 +408,14 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         let h = px(s, item.h)
         plot_body(s, mut v, item, plot, labels, w, h)
     }
+    else if item.kind == "plot2d" || item.kind == "plot3d" {
+        // nothing to plot: the empty frame, then why
+        v.rect("noplot", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)) })
+        plot_error(s, mut v, item)
+    }
     else if item.kind == "image" { picture_region(s, mut v, item) }
     else if item.kind == "pagebreak" { page_break_mark(s, mut v, item) }
-    else {
-        // a kind this version cannot draw, or a plot with nothing to plot
-        let key = if item.kind == "data" { "region.kindData" } else if item.kind == "legacy" { "region.kindLegacy" } else if item.kind == "unreadable" { "region.kindUnreadable" } else { "" }
-        let said = if key == "" { item.kind.clone() } else { quire.i18n.t(s.panel.lang, key) }
-        let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })
-        v.col("placeholder", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)), style: frame, align: .Center, justify: .Center }) { mut v =>
-            line_text(mut v, "kind", said, px(s, 12.0), 0, page_muted())
-        }
-    }
+    else { unread_region(s, mut v, item) }
     figure_caption(s, mut v, item, false)
 }
 
@@ -458,6 +455,62 @@ fn contents_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 }
                 line_text(mut v, "t", text, px(s, 12.0), 0, page_muted())
             }
+        }
+    }
+}
+
+priv fn plot_error(s: State, mut v: ui.View<Msg>, item: Item) {
+    if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
+}
+
+/// A region this version cannot read or draw: a dashed box saying what it is (`placeholder-box`).
+priv fn unread_region(s: State, mut v: ui.View<Msg>, item: Item) {
+    let key = if item.kind == "data" { "region.kindData" } else if item.kind == "legacy" { "region.kindLegacy" } else if item.kind == "unreadable" { "region.kindUnreadable" } else { "" }
+    let said = if key == "" { item.kind.clone() } else { quire.i18n.t(s.panel.lang, key) }
+    let room = std.f64.max((item.w - 18.0) / 5.8, 8.0)
+    let lines: Vec<str> = []
+    let line = ""
+    for word in said.split(" ") {
+        if line != "" && (line.len() + word.len()).to_f64() >= room {
+            lines.push(line.clone())
+            line = ""
+        }
+        if line != "" { line.push(" ") }
+        line.push(word)
+    }
+    lines.push(move line)
+    let w = px(s, item.w)
+    let h = px(s, item.h)
+    let across = ui.Size { w, h: 1.0 }
+    let down = ui.Size { w: 1.0, h: h - 2.0 }
+    let ground = v.style(ui.Style { bg: .Some(rgba(0xf3f4f6, 0.6)) })
+    v.col("unread", ui.Box { w: .Fixed(w), h: .Fixed(h), style: ground }) { mut v =>
+        frame_dashes(s, mut v, "top", across)
+        v.row("middle", ui.Box { w: .Fixed(w), h: .Fixed(down.h) }) { mut v =>
+            frame_dashes(s, mut v, "left", down)
+            v.col("said", ui.Box { w: .Fixed(w - 2.0), h: .Fill, gap: px(s, 2.0), align: .Center, justify: .Center }) { mut v =>
+                for i in 0..lines.len() { line_text(mut v, "line${i}", lines[i], px(s, 12.0), 0, rgb(0x6b7280)) }
+            }
+            frame_dashes(s, mut v, "right", down)
+        }
+        frame_dashes(s, mut v, "bottom", across)
+    }
+}
+
+/// One dashed side of that box: flat when `size` is wide, upright when it is tall.
+priv fn frame_dashes(s: State, mut v: ui.View<Msg>, key: str, size: ui.Size) {
+    let dash = px(s, 3.0)
+    v.canvas_static(key, size) { c =>
+        let pen = ui.canvas.StrokeStyle { ink: rgb(0xb9c0ca), width: 1.0 }
+        let flat = size.w > size.h
+        let long = if flat { size.w } else { size.h }
+        let at = 0.0f32
+        while at < long {
+            let end = std.f32.min(long, at + dash)
+            let a = if flat { ui.canvas.Pt.new(at, 0.5) } else { ui.canvas.Pt.new(0.5, at) }
+            let b = if flat { ui.canvas.Pt.new(end, 0.5) } else { ui.canvas.Pt.new(0.5, end) }
+            c.line(a, b, pen)
+            at += dash * 2.0
         }
     }
 }

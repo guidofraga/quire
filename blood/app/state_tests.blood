@@ -279,3 +279,12 @@ test "dragging a plot's handle sets its size as one undo step" {
     s.undo_step()
     assert s.items[0].w == 320.0 && s.items[0].h == 190.0
 }
+
+test "regions this version cannot draw or read are saved back as they were" {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"d\",\"kind\":\"data\",\"at\":[0,0]},{\"id\":\"l\",\"kind\":\"legacy\",\"at\":[0,90]},{\"id\":\"k\",\"kind\":\"sketch\",\"at\":[0,180],\"strokes\":[1]},{\"id\":\"odd\",\"kind\":\"math\",\"at\":{\"x\":0,\"y\":270},\"expr\":\"a := 100\"}]}") ?? empty_document()
+    let before = d.to_json()
+    s.show_document(move d, "")
+    assert s.items.len() == 4
+    assert s.doc.to_json() == before
+}
