@@ -114,6 +114,7 @@ fn act_copy(mut s: State) -> bool needs { std.sys.Fs } {
 /// Pastes what came from the system clipboard: the copied regions when it is still their text,
 /// else its lines as math or text (or into the line being typed).
 pub fn paste_text(mut s: State, text: str) {
+    if s.hf.is_some() { s.hf_message(.Text(text.clone()), 0); return }
     let beside = std.mem.replace(mut s.act.html_in, "")
     if s.editing is .Some(ed) && ed.kind is .Cell {
         // a table from Word or a web page may come without tabs in its text
@@ -228,21 +229,38 @@ priv fn act_inline(mut s: State, open: str, close: str) {
         s.text_sel = .Some((line, next.1, next.2))
         return
     }
-    act_lines(mut s) { l, _ => act_wrap(l, open, close) }
+    let held = lk_format(mut s) { line, a, b =>
+        let what: str = if open == "*" { "bold" } else if open == "_" { "italic" } else if open == "{-" { "strikethrough" } else if open == "^" { "superscript" }
+            else if open == "~" { "subscript" } else if open == "`" { "code" } else if close == "]{.underline}" { "underline" }
+            else if close.starts_with("]{color=") { "colour:${close[9..close.len() - 2]}" }
+            else if close.starts_with("]{font=") { "font:${close[7..close.len() - 1]}" }
+            else if close.starts_with("]{size=") { "size:${close[7..close.len() - 1]}" }
+            else { "" }
+        if what == "" { line.clone() } else { toggle_format(line, a, b, what).0.clone() }
+    }
+    if !held { act_lines(mut s) { l, _ => act_wrap(l, open, close) } }
 }
 
-priv fn act_block(mut s: State, mark: str) {
-    act_lines(mut s) { l, n =>
+priv fn act_blocked(l: str, n: u64, mark: str) -> str {
         let (had, body) = act_mark(l)
         if body.trim() == "" { l.clone() }
         else if mark == "1. " { if had.ends_with(". ") { body } else { "${n + 1}. $body" } }
         else if had == mark { body }
         else { "$mark$body" }
-    }
+}
+
+priv fn act_block(mut s: State, mark: str) {
+    if !lk_format(mut s, |line, _, _| act_blocked(line, 0, mark)) { act_lines(mut s) { l, n => act_blocked(l, n, mark) } }
 }
 
 /// Alignment is an attribute line before the text.
 priv fn act_align(mut s: State, how: str) {
+    if s.editing is .Some(ed) && ed.kind is .Text && locked_spans(tx_source(ed.lines)).len() > 0 {
+        let source = tx_source(ed.lines)
+        let (from, at) = tx_carets(s, ed.id, source)
+        tx_replace(mut s, source, lk_aligned(source, std.num.min<u64>(from, at), std.num.max<u64>(from, at), how))
+        return
+    }
     let .Some(r) = act_region(s) else { let _ = act_select_first(mut s); return }
     if r.kind != "text" { return }
     let text = member_str(r.json, "text")
@@ -274,6 +292,11 @@ priv fn act_format(mut s: State, what: str) {
     }
 }
 
+priv fn act_styled(l: str, mark: str) -> str {
+        let (_, body) = act_mark(l)
+        if body.trim() == "" || body.starts_with("{") { l.clone() } else { "$mark$body" }
+}
+
 priv fn act_style(mut s: State, id: str) {
     let mark: str = match id {
         "title" | "h1" => "# "
@@ -284,10 +307,7 @@ priv fn act_style(mut s: State, id: str) {
         "h6" => "###### "
         _ => ""
     }
-    act_lines(mut s) { l, _ =>
-        let (_, body) = act_mark(l)
-        if body.trim() == "" || body.starts_with("{") { l.clone() } else { "$mark$body" }
-    }
+    if !lk_format(mut s, |line, _, _| act_styled(line, mark)) { act_lines(mut s) { l, _ => act_styled(l, mark) } }
 }
 
 priv const ACT_INKS: [str; 10] = ["#1b1d22", "#6b7280", "#d1302a", "#e8730c", "#c79a00", "#2e8b3a", "#1d6fd1", "#6a3fc8", "#c2185b", "#0f766e"]
@@ -728,6 +748,7 @@ pub fn save_language(lang: quire.i18n.Lang) -> bool needs { std.sys.Env, std.sys
 pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     // in a text being edited, a formula goes into the sentence
     if (cmd == "fmt:inline_math" || cmd == "insert_math") && tm_template(mut s, "", mut cmds) { return }
+    if tm_around(mut s, cmd, mut cmds) { return }
     if cmd.starts_with("fmt:") { act_format(mut s, cmd[4..]); tx_adopt(mut s); return }
     if cmd.starts_with("style:") { act_style(mut s, cmd[6..]); return }
     if cmd.starts_with("colour:") {

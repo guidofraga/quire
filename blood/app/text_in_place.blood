@@ -19,6 +19,8 @@ namespace quire.app
     Typed(str)
     Back
     Del
+    /// A locked block clicked: it is selected whole.
+    Block { from: u64, to: u64 }
     Enter
     All
     Undo
@@ -30,14 +32,13 @@ namespace quire.app
 
 /// Whether `source` can be edited as shown.
 pub fn edits_in_place(source: str) -> bool {
-    // locked blocks are only shown; a text of nothing else is edited as source
+    // locked blocks are only shown
     let rest = lk_rest(source)
-    if "${rest.trim()}" == "" && "${source.trim()}" != "" { return false }
     let bare = tc_bare(rest)
     !bare.contains("$$$$") && !bare.contains("|") && atoms_known(rest)
 }
 
-fn tx_source(lines: Vec<str>) -> str {
+pub fn tx_source(lines: Vec<str>) -> str {
     let out = ""
     for i in 0..lines.len() {
         if i > 0 { out.push("\n") }
@@ -47,7 +48,7 @@ fn tx_source(lines: Vec<str>) -> str {
 }
 
 /// The session's caret, both ends; at the end of the text when the session is new.
-fn tx_carets(s: State, id: str, source: str) -> (u64, u64) {
+pub fn tx_carets(s: State, id: str, source: str) -> (u64, u64) {
     if s.tx_id != id { return (source.len(), source.len()) }
     (std.num.min<u64>(s.tx_from, source.len()), std.num.min<u64>(s.tx_at, source.len()))
 }
@@ -155,6 +156,11 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
     let lo = std.num.min<u64>(from, at)
     let hi = std.num.max<u64>(from, at)
     let next: Option<(str, u64)> = .None
+    // the locked blocks in the selection, which an edit of it takes along
+    let gone = lk_covered(source, lo, hi)
+    // a block to be selected once the text is written
+    let select: Option<(u64, u64)> = .None
+    let removed: Vec<Locked> = []
     if tm_update(mut s, op, source, lo, hi, mut cmds) {
         tx_sync_selection(mut s)
         refocus(mut cmds)
@@ -166,24 +172,37 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
         .Step { at, keep } => { s.tx_at = at; s.tx_from = if keep { from } else { at }; s.tx_drag = false }
         .Drag(to) => { if s.tx_drag { s.tx_at = to; s.tx_from = from } }
         .Release => s.tx_drag = false,
+        .Block { from, to } => { s.tx_from = from; s.tx_at = to; s.tx_drag = false }
         .Copy => tc_copy(mut s, source, lo, hi),
-        .Cut => if hi > lo { tc_copy(mut s, source, lo, hi); next = .Some(tx_cut(source, lo, hi)) },
+        .Cut => if hi > lo { tc_copy(mut s, source, lo, hi); removed = gone.clone(); next = .Some(lk_cut(source, lo, hi)) },
         .Paste { plain } => { s.act.paste_wanted = true; s.act.paste_plain = plain }
         .All => { s.tx_from = 0; s.tx_at = source.len() }
         .Typed(text) => {
-            let (base, here) = if hi > lo { tx_cut(source, lo, hi) } else { (source.clone(), at) }
-            next = tx_insert(base, here, text)
+            removed = gone.clone()
+            let (base, here) = if hi > lo { lk_cut(source, lo, hi) } else { (source.clone(), at) }
+            // over a block, the words are a paragraph in its place
+            next = if gone.len() > 0 && (here == 0 || base.byte(here - 1) == '\n') { .Some(lk_own(base, here, text)) } else { tx_insert(base, here, text) }
         }
-        .Back => next = if hi > lo { .Some(tx_cut(source, lo, hi)) } else { tx_back(source, at) },
-        .Del => {
-            if hi > lo { next = .Some(tx_cut(source, lo, hi)) } else {
+        .Back | .Del => {
+            let back = op is .Back
+            if hi > lo { removed = gone.clone(); next = .Some(lk_cut(source, lo, hi)) }
+            else if lk_key(source, at, back) is .Some(k) {
+                let (text, a, b) = (k.0.clone(), k.1, k.2)
+                if a == b { if lk_beside(source, at, back) is .Some(l) { removed.push(l) } }
+                else { select = .Some((a, b)) }
+                next = .Some((move text, b))
+            }
+            else if back { next = tx_back(source, at) }
+            else {
                 for (_, place) in caret_places(source) {
                     if place <= at { continue }
                     if tx_back(source, place) is .Some(cut) && cut.0.len() < source.len() { next = .Some((cut.0.clone(), at)); break }
                 }
             }
         }
-        .Enter => {
+        .Enter => if gone.len() > 0 {
+            next = .Some(("${source[..hi]}\n\n${source[hi..]}", hi + 2))
+        } else {
             let (base, here) = if hi > lo { tx_cut(source, lo, hi) } else { (source.clone(), at) }
             let start = here
             while start > 0 && base.byte(start - 1) != '\n' { start -= 1 }
@@ -234,18 +253,19 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
         }
         .Nav { .. } | .Open { .. } | .Point { .. } | .Math => {}
     }
-    if next is .Some(n) && lk_keeps(source, n.0) {
-        s.tx_redo = []
-        s.tx_undo.push(TxStep { source: source.clone(), at, math: .None })
-        tx_write(mut s, n.0, n.1)
+    if next is .Some(n) && lk_after(source, n.0, removed) {
+        if n.0 != source {
+            s.tx_redo = []
+            s.tx_undo.push(TxStep { source: source.clone(), at, math: .None })
+            tx_write(mut s, n.0, n.1)
+        }
     }
+    if select is .Some(k) { s.tx_from = k.0; s.tx_at = k.1 }
     tx_sync_selection(mut s)
     refocus(mut cmds)
 }
 
 fn tx_write(mut s: State, source: str, caret: u64) {
-    // a locked block stays as it is, whatever asked
-    if s.editing is .Some(now) && !lk_keeps(tx_source(now.lines), source) { return }
     let taken = std.mem.replace(mut s.editing, .None)
     let .Some(ed) = move taken else { return }
     let lines: Vec<str> = []
@@ -258,11 +278,25 @@ fn tx_write(mut s: State, source: str, caret: u64) {
     s.tx_from = caret
 }
 
+/// `next` in place of `source`, one step of the text's undo, the selection kept in bounds.
+pub fn tx_replace(mut s: State, source: str, next: str) {
+    if next == source { return }
+    let (from, at) = (s.tx_from, s.tx_at)
+    let all = std.num.min<u64>(from, at) == 0 && std.num.max<u64>(from, at) == source.len()
+    s.tx_redo = []
+    s.tx_undo.push(TxStep { source: source.clone(), at: std.num.min<u64>(at, source.len()), math: .None })
+    tx_write(mut s, next, std.num.min<u64>(at, next.len()))
+    if all { s.tx_from = 0; s.tx_at = next.len() } else { s.tx_from = std.num.min<u64>(from, next.len()) }
+    tx_sync_selection(mut s)
+}
+
 /// The selection as the format commands read it: within one line.
 fn tx_sync_selection(mut s: State) {
     let .Some(ed) = s.editing else { return }
     let lo = std.num.min<u64>(s.tx_from, s.tx_at)
     let hi = std.num.max<u64>(s.tx_from, s.tx_at)
+    // a selected block is not words to format
+    if lk_covered(tx_source(ed.lines), lo, hi).len() > 0 { s.text_sel = .None; return }
     let start: u64 = 0
     for i in 0..ed.lines.len() {
         let end = start + ed.lines[i].len()
@@ -435,9 +469,27 @@ pub fn text_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
         let inside = v.open_col_ix(200000, ui.Box { pad: ui.Insets { left: 4.0, top: 3.5, right: 0.0, bottom: 0.0, specified: true } })
         quire.app.text_view.paint(mut v, "text", sheet, item.w, z)
         v.end(move inside)
+        let held = locked_spans(source)
+        for i in 0..held.len() {
+            let l = held[i]
+            let (top, bottom) = lk_rect(s.text, ed.id, item.w, source, l)
+            let chosen = lo <= l.from && hi >= l.to && hi > lo
+            let at_top = v.open_col_ix(300000 + i, ui.Box { pad: ui.Insets { left: 2.0, top: (top * z + 3.5).to_f32(), right: 0.0, bottom: 0.0, specified: true } })
+            let face = v.style(ui.Style { border: .Some(if chosen { accent() } else { ui.Color.clear() }), border_w: 2.0, radius: 3.0 })
+            v.col("locked", ui.Box { w: .Fixed((item.w * z).to_f32()), h: .Fixed((std.f64.max(bottom - top, 14.0) * z).to_f32()), justify: .End, style: face }) { mut v =>
+                v.on_click(.TextEdit(.Block { from: l.from, to: l.to }))
+                if v.hover_within(v.scope_id()) {
+                    let card = v.style(ui.Style { bg: .Some(rgba(0x1e2026, 0.94)), radius: 6.0, pad: ui.Insets.xy(9.0, 4.0), overlay: true, blocks_input: false })
+                    v.row("kept", ui.Box { w: .Hug, h: .Hug, style: card }) { mut v =>
+                        text_in(mut v, "t", quire.i18n.t(s.dlg.lang, "text.kept"), 12.0, 0, rgb(0xffffff))
+                    }
+                }
+            }
+            v.end(move at_top)
+        }
         if open is .Some(m) {
             tm_draw(s, mut v, m.clone(), caret, sheet.math)
-        } else {
+        } else if lk_covered(source, lo, hi).len() == 0 {
             tx_box(mut v, 100000, caret.x * z, (caret.base - caret.size) * z, 1.5, caret.size * 1.3 * z, accent())
         }
     }

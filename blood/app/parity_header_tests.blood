@@ -29,7 +29,7 @@ test "parity header: whole bands, an absent one included" {
     s.doc.json = json_of("{\"format\":\"quire/1\",\"page\":{}}")
     s.hf_message(.Open { header: true, page: 0 }, 100000)
     s.hf_message(.Type { slot: 0, text: "a" }, 100000)
-    s.hf_message(.Tool(.Rule), 100010)
+    s.hf_message(.Tool(.Weight(1)), 100010)
     assert s.doc.json.encode().contains("\"header\":{\"left\":\"a\",\"rule\":{}}")
     s.hf_message(.Undo, 0)
     assert s.doc.json.encode().contains("\"header\":{\"left\":\"a\"}")
@@ -94,8 +94,12 @@ test "parity header: each tool stores what the original stores" {
     assert hf_tool(d, true, .Size(true)).encode() == "{\"page\":{\"header\":{\"size\":9}}}"
     assert hf_tool(hf_tool(d, true, .Size(true)), true, .Size(false)).encode() == "{\"page\":{}}"
     assert hf_tool(d, true, .Bold).encode() == "{\"page\":{\"header\":{\"bold\":true}}}"
-    assert hf_tool(d, false, .Rule).encode() == "{\"page\":{\"footer\":{\"rule\":{}}}}"
-    assert hf_tool(d, true, .Colour).encode() == "{\"page\":{\"header\":{\"color\":\"#1b1d22\"}}}"
+    assert hf_tool(d, false, .Weight(1)).encode() == "{\"page\":{\"footer\":{\"rule\":{}}}}"
+    assert hf_tool(d, false, .Weight(2)).encode() == "{\"page\":{\"footer\":{\"rule\":{\"width\":\"1pt\"}}}}"
+    assert hf_tool(d, false, .LineColour(5)).encode() == "{\"page\":{\"footer\":{\"rule\":{\"color\":\"#b42318\"}}}}"
+    assert hf_tool(hf_tool(d, false, .Weight(0)), false, .NoLine).encode() == "{\"page\":{}}"
+    assert hf_tool(d, true, .Colour(1)).encode() == "{\"page\":{\"header\":{\"color\":\"#1b1d22\"}}}"
+    assert hf_tool(hf_tool(d, true, .Colour(4)), true, .Colour(0)).encode() == "{\"page\":{}}"
     assert hf_tool(d, true, .FirstPage).encode() == "{\"page\":{\"firstPage\":{\"header\":false}}}"
     assert hf_tool(hf_tool(d, true, .FirstPage), true, .FirstPage).encode() == "{\"page\":{}}"
     let both = hf_tool(json_of("{\"page\":{\"header\":{\"left\":\"a\"}}}"), true, .OddEven)
@@ -123,4 +127,66 @@ test "fields: a value that wraps does not run over the foot of the page, on scre
     let layout = quire.pdf.layout_of(d)?
     assert layout.pages == 2
     assert layout.regions[0].first == 2
+}
+
+fn part_header(s: State) -> str {
+    hf_read(s.doc.json, true, 0, "left")
+}
+
+fn part_open(text: str) -> State {
+    let s = State.new()
+    s.canvas = false
+    s.doc.json = hf_write(json_of("{\"format\":\"quire/1\",\"page\":{}}"), true, 0, "left", text)
+    s.hf_message(.Open { header: true, page: 0 }, 0)
+    s
+}
+
+test "parity header: {page} typed by hand is a field at once, with the caret after it" {
+    let s = part_open("Page ")
+    for c in ["{", "p", "a", "g", "e", "}"] { s.hf_message(.Text(c.clone()), 0) }
+    assert part_header(s) == "Page {page}"
+    assert hf_tokens(part_header(s)).len() == 2
+    s.hf_message(.Text("!"), 0)
+    assert part_header(s) == "Page {page}!"
+    s.hf_message(.Key { key: .Left, command: false }, 0)
+    s.hf_message(.Key { key: .Backspace, command: false }, 0)
+    assert part_header(s) == "Page !"
+}
+
+test "parity header: the caret stays in the text when a field is closed before it" {
+    let s = part_open("{date – x")
+    for _ in 0..4 { s.hf_message(.Key { key: .Left, command: false }, 0) }
+    s.hf_message(.Text("}"), 0)
+    s.hf_message(.Text("|"), 0)
+    assert part_header(s) == "{date}| – x"
+}
+
+test "header: a field button inserts at the caret" {
+    let s = part_open("ab")
+    s.hf_message(.Key { key: .Left, command: false }, 0)
+    s.hf_message(.Field("title"), 0)
+    assert part_header(s) == "a{title}b"
+    s.hf_message(.Key { key: .Char { ch: 'a' }, command: true }, 0)
+    s.hf_message(.Text("z"), 0)
+    assert part_header(s) == "z"
+}
+
+test "header: the toolbar's picture is stored in the band, and removed from it" {
+    let s = State.new()
+    s.doc.json = json_of("{\"format\":\"quire/1\",\"page\":{}}")
+    put_field(mut s, "|page.header.image|j", "{\"src\":\"logo.png\"}")
+    assert s.doc.json.encode().contains("\"header\":{\"image\":{\"src\":\"logo.png\"}}")
+    assert hf_tool(s.doc.json, true, .RemoveImage).encode().contains("\"page\":{}")
+}
+
+test "header: undo never leaves the caret inside a character or a field" {
+    assert hf_snap("ç", 1) == 0
+    assert hf_snap("a{page}", 3) == 1
+    let s = part_open("ç")
+    s.hf_message(.Key { key: .Char { ch: 'a' }, command: true }, 5000)
+    s.hf_message(.Text("ab"), 5000)
+    s.hf_message(.Key { key: .Left, command: false }, 5000)
+    s.hf_message(.Undo, 5000)
+    s.hf_message(.Text("!"), 9000)
+    assert part_header(s) == "!ç"
 }
