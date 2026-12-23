@@ -139,6 +139,8 @@ pub struct State {
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
     zoom: f64 = 1.0
+    /// How far the page view is scrolled, in window points; the camera holds it on the canvas.
+    view_top: f64 = 0.0
     /// The free canvas: how far the view is into its sheet, and where a hand drag is.
     cam_x: f64 = 2000.0
     cam_y: f64 = 2000.0
