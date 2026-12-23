@@ -316,7 +316,8 @@ priv fn target_of(s: State) -> MenuTarget {
     t.has_note = member_str(r.json, "note") != ""
     t.note_side = member_str(r.json, "notePosition")
     t.has_caption = r.json.get_view("caption") is .Some(_)
-    t.renamable = t.kind == "math" && s.items[i].source.contains(":=")
+    t.renamable = if t.kind == "math" { quire.app.completion.defined_name(s.items[i].source).is_some() }
+        else { (t.kind == "choice" || (t.kind == "table" && r.json.get_view("rows") is .Some(_))) && member_str(r.json, "name").trim() != "" }
     t.display = "formula-result"
     t.sheet = t.kind == "table" && r.json.get_view("rows") is .Some(_)
     t

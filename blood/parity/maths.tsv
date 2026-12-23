@@ -1,0 +1,94 @@
+# mathTree.programs and mathTree.random have no cases of their own: holdsWhateverIsTyped (mathTree.testing.ts) is asserted by the Blood tests
+# 'whatever is typed, the caret moves and deletes soundly' and 'the same in programs' (mathedit/property_tests.blood).
+mathTree	has its tables	na		the tables are compiled into 372 spec_row calls (they match the document row for row); nothing is parsed at run time
+mathTree	dump	na		developer tool, run only with MATHTREE_DUMP set
+mathTree	$keys	ok	spec rows 0: `/` — fractions ;; spec rows 1: `/` — fractions ;; spec rows 2: `^` — powers ;; spec rows 3: `^` — powers ;; spec rows 4: `.` — subscripts, decimal points, ranges ;; spec rows 5: `(` `)` — brackets, calls and shapes ;; spec rows 6: `[` `]` `,` `;` — indices and matrices ;; spec rows 7: Arrows, Home, End ;; spec rows 8: Arrows, Home, End ;; spec rows 9: Word jumps ;; spec rows 10: Backspace and Delete ;; spec rows 11: Backspace and Delete ;; spec rows 12: What Quire already has ;; spec rows 13: What Quire already has ;; spec rows 14: What Quire already has ;; spec rows 15: What Quire already has ;; spec rows 16: Selection ;; spec rows 17: Programs: `if`, `else if`, `for`, `while`, `block` ;; spec rows 18: Programs: `if`, `else if`, `for`, `while`, `block` ;; spec rows 19: Programs: `if`, `else if`, `for`, `while`, `block` ;; spec rows 20: Programs: `if`, `else if`, `for`, `while`, `block` ;; spec rows 21: Typing programs ;; spec rows 22: Typing programs ;; spec rows 23: Typing fast	all 372 rows
+mathTree	fromLinear opens what MathEditor holds, the `=` and the unit included	ok	from_text opens what the editor holds, the = and the unit included	
+mathTree	a word after a unit and a space is a word of its own (#224)	ok	a word after a unit and a space is a word of its own (#224)	
+mathTree	fromExpr builds the tree the parser's tree describes	ok	from_expr builds the tree the parser's tree describes	
+mathTree	brackets around a whole slot are the slot's, kept in the text only where typed	ok	brackets around a whole slot are the slot's, kept in the text only where typed	
+mathTree	a fraction taken apart keeps the brackets its text needed	ok	a fraction taken apart keeps the brackets its text needed	
+mathTree	plainWords reads a line of words for prose detection	ok	plain words	
+mathTree	copy and cut give linear text; paste types it	ok	copy and cut give linear text; paste types it	
+mathTree	a gallery template goes in with the caret in its first slot	ok	a gallery template goes in with the caret in its first slot	
+mathTree	a selection is wrapped in a shape	ok	a selection is wrapped in a shape	
+mathTree	Tab goes to the next empty slot, then leaves	ok	Tab goes to the next empty slot, then leaves	
+mathTree	a click, a template or Ctrl+. between `=` and `=` keeps the result shown	ok	what one key begins, the next ends	
+mathTree	a click after `:` lets the `=` through, and ends a space	ok	what one key begins, the next ends	
+mathTree	every key that changes the formula is a step; moving the caret is none	ok	every key that changes the formula is a step; moving the caret is none	
+mathTree	a step brings back the caret it had, and nothing left open for typing	ok	a step brings back the caret it had, and nothing left open for typing	
+mathTree	a paste or a template is one step	ok	a paste or a template is one step	
+mathTree	empty slots, missing operands, faint brackets, bracketed fractions, bare scripts	ok	hints for drawing	
+mathTree	a click puts the caret, and ends typing into open slots	ok	a click puts the caret, and ends typing into open slots	
+mathTree.typed	keywords and Enter build the tree its linear text builds, and the same text	ok	keywords and Enter build the tree its linear text builds, and the same text	
+mathTree.engine	the TypeScript printer prints as the engine does	na		there is no second printer: the editor prints with the engine's own quire.ast.print
+mathTree.engine	every formula in the repository's documents survives the editor	ok	every formula in the repository's documents survives the editor	
+mathTree.engine	typing a formula with brackets around random parts of it builds that formula	ok	typing a formula with brackets around random parts of it builds that formula	
+mathTree.engine	a formula edited in place is drawn exactly as the view draws it, when the edit starts and ends	fixed	parity maths: a formula edited in place is drawn as the view draws it	a prefix sign had 0.4 px extra each side; box size compared for 19 formulas, not the repository corpus
+mathTree.engine	inline math is drawn in place exactly as the text draws it, with its result or without, opened and left	differs		a formula inside a line of text is not edited in place (its source is edited in the text), so there is no drawing to compare
+mathTree.engine	inline math in the documents' text survives the editor	ok	inline math in the documents' text survives the editor	
+mathTree.engine	text typed at a line's start that Djot would read as block syntax comes back as typed	differs		typing '- ', '1. ' or '# ' at a line's start in a text makes a list or heading; the original keeps the characters
+mathTree.engine	random keys across text and inline formulas always leave Djot the engine reads as the paragraphs say	differs		formulas in text are edited as source, not in place; no equivalent random test
+mathTree.engine	every prefix of a line typed previews as the engine previews that text	ok	every prefix of a line typed previews as the engine previews that text	
+mathTree.engine	random typing never breaks, and the engine reads what the editor drew	ok	random typing never breaks, and the engine reads what the editor drew	
+mathTree.engine	every program in the repository typed as written (keywords and Enter) is stored as its text	ok	every program in the repository typed as written is stored as its text	
+mathTree.engine	random typing in programs never breaks, and the engine reads what the editor drew	ok	random typing in programs never breaks, and the engine reads what the editor drew	
+mathPlace	a fraction's slots, with the fraction read out	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
+mathPlace	scripts, roots and the main line	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
+mathPlace	a long structure is not read out: where the caret is comes first	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
+mathPlace	the branches of an if, a block's lines, a loop's parts	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
+mathPlace	the key changes only when the caret goes to another slot, not as it is typed into	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
+mathPlace	characters, structures, lines and branches	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
+mathPlace	Spanish and Portuguese	differs		a screen reader is told nothing as the caret moves through a formula or a part is deleted: place_words and spoken math are not ported
+math	draws a block as a left-aligned column with a rule	ok	parity maths: a block is a left-aligned column with a rule	
+math	draws an if with assignments as if, indented body, else, indented body	fixed	parity maths: an if with assignments is drawn on rows	an if whose branches assign was drawn on one line
+math	draws a two-argument if without else	fixed	parity maths: a two-argument if has no else	an if whose branches assign was drawn on one line
+math	keeps a plain if inside arithmetic on one line	ok	parity maths: a plain if inside arithmetic stays on one line	
+math	draws a plain if as rows when it is a statement of a block	ok	parity maths: a plain if that is a statement of a block is drawn on rows	
+math	draws a for loop header with its body indented	ok	parity maths: a for loop has its body indented	
+math	draws a C-style for and a while loop	ok	parity maths: a C-style for and a while loop	
+math	draws a block body inside a loop as a nested column	ok	parity maths: a block body inside a loop is a nested column	
+math	draws a sys as its elements under a brace, without rows and cols	ok	parity maths: a sys is its elements under a brace, without rows and cols	
+math	puts the header beside a program, centred on it, for every kind	ok	parity maths: the header stands beside a program, centred on it	
+math	draws the rule down every program's lines: blocks, ifs on rows, loops	ok	parity maths: a rule runs down every program's lines	
+math	nests blocks	ok	parity maths: blocks nest	
+math	reads a block as first, then	differs		formulas are not read aloud to a screen reader (speech.ts is not ported to the math views)
+math	reads an if with its else	differs		formulas are not read aloud to a screen reader (speech.ts is not ported to the math views)
+math	reads loops and systems	differs		formulas are not read aloud to a screen reader (speech.ts is not ported to the math views)
+math	a formula that fails to draw doesn't draw the next one's names as units	na		drawing takes the names as arguments and cannot throw: there is no shared state to leave behind
+brackets	tells grouping brackets from a call's and an index's	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed
+brackets	finds the pair next to the caret, else the innermost one around it	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed
+brackets	knows which brackets are not closed yet	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed
+brackets	numbers the tree's brackets in the order their ( comes	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed
+names	finds the name the caret is in or right after	ok	name_span finds the name the caret is in or right after	
+names	takes a ' or # with the name	ok	name_span finds the name the caret is in or right after	
+names	is nothing on a number or an operator	ok	name_span finds the name the caret is in or right after	
+names	takes °C as one name	ok	name_span finds the name the caret is in or right after	
+names	visits yours, the unit, then the constant, only those that exist	ok	cycling a name visits yours, the unit, then the constant	
+names	knows what the name means as written	ok	cycling a name visits yours, the unit, then the constant	
+names	is right after a number, or after a unit that follows one	ok	a unit goes right after a number, or after a unit that follows one	
+names	narrows a shorter answer loosely while the engine is asked	ok	a unit goes right after a number, or after a unit that follows one	
+names	goes below the caret when it fits	ok	parity maths: the list is placed below, above or inside the window	
+names	goes above the caret's line near the bottom, so it never covers it	ok	parity maths: the list is placed below, above or inside the window	
+names	stays inside the window sideways	ok	parity maths: the list is placed below, above or inside the window	
+names	keeps the row chosen with the arrows while it stays in the list, else starts over	ok	parity maths: the row chosen with the arrows stays while it is in the list	
+names	Escape tells the editor that opened it, and only its own editor closes it	na		the app holds one list, owned by the one editor being typed in; there is no second editor to tell apart (Escape closing it is in 'the same list again keeps the chosen row, and Escape closes it')
+latex	writes a definition with a fraction and a power	ok	parity maths: latex writes a definition with a fraction and a power	
+latex	subscripts dotted names and spells out Greek letters	ok	parity maths: latex subscripts dotted names and spells out Greek letters	
+latex	sets units upright with a thin space	ok	parity maths: latex sets units upright with a thin space	
+latex	knows calculus and named functions	ok	parity maths: latex knows calculus and named functions	
+latex	writes symbolic series, substitutions and limits	ok	parity maths: latex writes symbolic series, substitutions and limits	
+latex	writes comparisons and matrices	ok	parity maths: latex writes comparisons and matrices	
+latex	does not leak units into the next call	ok	parity maths: latex does not leak units into the next call	
+latex	finds a symbol by its LaTeX name	ok	parity maths: symbols are found by their LaTeX name	
+latex	puts the exact match first, then shorter names	ok	parity maths: symbols put the exact match first, then shorter names	
+latex	matches case-insensitively after case-sensitive matches	ok	parity maths: symbols match any case after the same case	
+latex	respects the limit	ok	parity maths: symbols respect the limit	the limit does not count the commands, which come first
+latex	lists commands only where they apply	differs		typing \ in a text shows no list, so \math and \ref are not there; in a formula \te offers to_text as in the original
+latex	tells templates from plain symbols	ok	the list under a backslash: the exact name first ;; parity maths: symbols are found by their LaTeX name	
+rename	reads what a line defines	fixed	parity maths: rename reads what a line defines ;; parity maths: a named table is renamed from the menu ;; parity maths: Rename Variable from the menu rewrites the definition however it is written	Rename Variable… was missing for named tables and choices and, with ≔, ≡ or leading spaces, refused or renamed only the uses
+rename	offers the new name to the uses, and the whole change is one undo step	fixed	parity maths: rename offers the new name to the uses, and the whole change is one undo step	one undo used to leave the new definition with the old uses
+rename	asks nothing when the name stays, or it is another kind of definition	ok	parity maths: rename asks nothing when the name stays or the kind changes	
+rename	drops an answer that comes after more typing	na		the engine answers at once: no answer can arrive after more typing
+rename	writes only over what the engine read	ok	parity maths: rename writes over what the document says now	the edits are computed from the current document when accepted, so none is stale
+rename	does nothing with a name that is taken	ok	parity maths: rename does nothing with a name that is taken	

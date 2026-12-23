@@ -229,7 +229,7 @@ fn new_under(mut s: State, dir: str, section: bool) needs { std.sys.Fs } {
     let made: Result<str, quire.service.notebook.BookError> = if section {
         try quire.service.notebook.create_section(root, dir, tr(s, "sidebar.newSectionLower"), .None)
     } else {
-        try quire.service.notebook.create_note(root, dir, tr(s, "app.untitled"), "quire", .None)
+        try quire.service.notebook.create_note(root, dir, tr(s, "app.untitled"), note_ext(s), .None)
     }
     match made {
         .Ok(rel) => {

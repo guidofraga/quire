@@ -199,6 +199,51 @@ pub fn State.regroup(mut s: State, ids: Vec<str>) {
     if changed { s.refresh() }
 }
 
+/// The region's x as the page draws it: the page view pulls what runs off the paper back on.
+pub fn State.seen_x(s: State, r: quire.doc.Region) -> f64 {
+    if s.canvas { return r.x }
+    let .Some(i) = s.item_index(r.id) else { return r.x }
+    let at = absolute(s.doc.regions, r.id, 0.0, 0.0) ?? (r.x, r.y)
+    r.x - (at.0 - s.items[i].x)
+}
+
+/// A click in the page view (`y`: down the pages' content, page after page) as a document y:
+/// what pagination moved down to the next sheet is taken off again.
+pub fn State.from_flow(s: State, y: f64) -> f64 {
+    if s.canvas { return y }
+    let content_h = s.geom.h - s.geom.top - s.geom.bottom
+    let stride = s.geom.h + SHEET_GAP
+    let best = -1.0
+    let shift = 0.0
+    for it in s.items {
+        let page = std.f64.floor(it.page_y / stride)
+        let flow = page * content_h + (it.page_y - page * stride - s.geom.top)
+        if flow <= y + 0.5 && flow > best {
+            best = flow
+            shift = flow - it.y
+        }
+        // the later pieces of a split table or text: beside them, their own place in it
+        for part in it.parts {
+            let sheet = std.f64.floor(part.page_y / stride)
+            // its rows start under the repeated heading
+            let head = if part.from > 0.0 { it.repeat } else { 0.0 }
+            let at = sheet * content_h + (part.page_y - sheet * stride - s.geom.top) + head
+            if at <= y + 0.5 && at > best {
+                best = at
+                shift = at - (it.y + part.from)
+            }
+        }
+    }
+    // past a page break everything starts on the next page
+    for it in s.items {
+        if it.kind != "pagebreak" { continue }
+        let page = std.f64.floor(it.page_y / stride)
+        let flow = page * content_h + (it.page_y - page * stride - s.geom.top)
+        if flow == best && y >= (page + 1.0) * content_h - 0.5 { return it.y + it.h + (y - (page + 1.0) * content_h) }
+    }
+    std.f64.max(0.0, y - shift)
+}
+
 // Growth.
 
 /// A region's new place, or an area's new height.
@@ -361,7 +406,7 @@ pub fn State.apply_changes(mut s: State, changes: Vec<Change>) {
 }
 
 /// How wide the region is drawn: a formula's own width, not the column left for it.
-fn drawn_width(it: Item) -> f64 {
+fn Item.drawn_width(it: Item) -> f64 {
     if it.kind == "math" && it.input is .Some(e) {
         let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it), it.substituted.clone())
         return m.0.to_f64()
@@ -385,7 +430,7 @@ pub fn State.push_grown(mut s: State, before: Vec<(str, f64)>) {
     }
     if grown.is_empty() { return }
     let widths: Vec<(str, f64)> = []
-    for it in s.items { if it.kind != "area" { widths.push((it.id.clone(), drawn_width(it))) } }
+    for it in s.items { if it.kind != "area" { widths.push((it.id.clone(), it.drawn_width())) } }
     let changes = push_below(s.doc.regions, heights, widths, grown)
     if changes.is_empty() { return }
     s.apply_changes(changes)

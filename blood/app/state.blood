@@ -7,7 +7,6 @@ namespace quire.app
 @derive(Copy, Eq) pub enum EditKind { Line, Text, Cell }
 
 pub const STEP: f64 = 9.0
-const UNDO_DEPTH: u64 = 100
 
 pub struct Editing {
     id: str
@@ -51,6 +50,8 @@ pub struct Item {
     /// The pieces of a table split across sheets, top to bottom; empty when it is whole.
     parts: Vec<Part> = []
     source: str = ""
+    /// What a math line or a table says, to tell which ones were edited (changes.blood).
+    input_key: str = ""
     note: str = ""
     shown: str = ""
     error: str = ""
@@ -123,6 +124,7 @@ pub struct State {
     tx_from: u64 = 0
     tx_drag: bool = false
     tx_undo: Vec<(str, u64)> = []
+    tx_redo: Vec<(str, u64)> = []
     link_id: u64 = 0
     /// Regions that read what the selected one defines, and what that was worked out for.
     traced: Set<str> = Set.new()
@@ -209,6 +211,8 @@ pub struct State {
     pages: u64 = 1
     /// Pages asked for with + New page, beyond what the content needs.
     pages_wanted: u64 = 0
+    /// Sheets the content needs.
+    needed: u64 = 1
     /// "Page 2 of 5" shown while scrolling (0: none), the showing's number and the offset seen.
     hint_page: u64 = 0
     hint_seq: u64 = 0
@@ -409,35 +413,43 @@ fn place(mut r: quire.doc.Region, x: f64, y: f64) {
 
 pub fn State.checkpoint(mut s: State) {
     s.nudge = ""
-    s.undo.push(s.doc.clone())
-    if s.undo.len() > UNDO_DEPTH { drop_oldest(mut s.undo) }
-    s.redo = []
+    // an earlier step that changed nothing is not kept twice
+    if !(s.undo.len() > 0 && s1_same(s.undo[s.undo.len() - 1], s.doc)) {
+        s.undo.push(s.doc.clone())
+        let cap = s1_depth(s.doc)
+        while s.undo.len() > cap { drop_oldest(mut s.undo) }
+        s.redo = []
+    }
     s.dirty = true
     s.armed = ""
 }
 
 fn drop_oldest(mut v: Vec<quire.doc.Document>) {
-    let kept: Vec<quire.doc.Document> = []
-    for i in 1..v.len() { kept.push(v[i].clone()) }
-    v = move kept
+    let _ = try v.remove(0)
 }
 
 pub fn State.undo_step(mut s: State) {
-    let last = try s.undo.pop()
-    if move last is .Ok(d) {
+    loop {
+        let last = try s.undo.pop()
+        let .Ok(d) = move last else { return }
+        // a step that changed nothing is passed over
+        if s1_same(d, s.doc) { continue }
+        s1_keep_view(mut d, s.doc)
         s.redo.push(std.mem.replace(mut s.doc, move d))
-        s.dirty = true
-        s.editing = .None
-        s.refresh()
-        s.nudge = ""
-        // nothing that is gone stays selected
-        if s.item_index(s.selected).is_none() { s.selected = "" }
+        break
     }
+    s.dirty = true
+    s.editing = .None
+    s.refresh()
+    s.nudge = ""
+    // nothing that is gone stays selected
+    if s.item_index(s.selected).is_none() { s.selected = "" }
 }
 
 pub fn State.redo_step(mut s: State) {
     let last = try s.redo.pop()
     if move last is .Ok(d) {
+        s1_keep_view(mut d, s.doc)
         s.undo.push(std.mem.replace(mut s.doc, move d))
         s.dirty = true
         s.editing = .None
@@ -461,7 +473,7 @@ pub fn State.move_selected(mut s: State, dx: f64, dy: f64) {
     let .Some(r) = find_region(s.doc, s.selected) else { return }
     s.checkpoint()
     let top = s.top_room(r)
-    place(mut r, std.f64.max(r.x + dx, 0.0), std.f64.max(r.y + dy, 0.0 - top))
+    place(mut r, std.f64.max(s.seen_x(r) + dx, 0.0), std.f64.max(r.y + dy, 0.0 - top))
     let _ = replace_in(mut s.doc.regions, r)
     s.refresh()
     s.regroup([s.selected.clone()])
@@ -515,6 +527,7 @@ fn State.insert(mut s: State, move r: quire.doc.Region, x: f64, y: f64) {
     place(mut r, x, y)
     s.selected = r.id.clone()
     s.doc.regions.push(move r)
+    s.regroup([s.selected.clone()])
 }
 
 pub fn State.add(mut s: State, what: Add) {
@@ -557,10 +570,13 @@ pub fn State.begin_edit(mut s: State) {
         .Some(Editing { id: r.id.clone(), kind: .Line, lines: [line_source(r)] })
     } else if r.kind == "text" {
         let lines: Vec<str> = []
-        for l in member_str(r.json, "text").split("\n") { lines.push(l.clone()) }
+        let shown = ""
+        if r.json.get_view("text") is .Some(t) { shown = s1_shown(t.to_owned(), s1_lang(s.doc)) }
+        for l in shown.split("\n") { lines.push(l.clone()) }
         s.tx_id = ""
         s.tx_drag = false
         s.tx_undo = []
+        s.tx_redo = []
         .Some(Editing { id: r.id.clone(), kind: .Text, lines: move lines })
     } else if r.kind == "table" {
         let rows = table_rows(r.json)
@@ -605,14 +621,14 @@ pub fn State.drag_region(mut s: State, id: str, dx: f64, dy: f64, done: bool) {
         let .Some(r) = find_region(s.doc, id) else { return }
         s.commit()
         s.checkpoint()
-        origin = (r.x, r.y)
-        s.drag = .Some((id.clone(), r.x, r.y))
+        origin = (s.seen_x(r), r.y)
+        s.drag = .Some((id.clone(), origin.0, r.y))
         s.selected = id.clone()
     }
     let .Some(r) = find_region(s.doc, id) else { return }
     let x = std.f64.max(origin.0 + std.f64.round(dx / STEP) * STEP, 0.0)
     let y = std.f64.max(origin.1 + std.f64.round(dy / STEP) * STEP, 0.0 - s.top_room(r))
-    if x != r.x || y != r.y {
+    if (x != r.x || y != r.y) && !(x == origin.0 && y == origin.1 && r.x > x) {
         place(mut r, x, y)
         let _ = replace_in(mut s.doc.regions, r)
         s.refresh()
@@ -737,7 +753,9 @@ fn edited_region(d: quire.doc.Document, e: Editing) -> Option<quire.doc.Region> 
     if e.kind is .Line {
         set_line_expr(mut r, e.lines[0])
     } else if e.kind is .Text {
-        set_key(mut r, "text", json_str(std.text.join(e.lines, "\n")))
+        let old: std.json.Value = .Null
+        if r.json.get_view("text") is .Some(t) { old = t.to_owned() }
+        set_key(mut r, "text", s1_with(old, std.text.join(e.lines, "\n"), s1_lang(d)))
     } else {
         let rows = table_rows(r.json)
         if e.row >= rows.len() { return .None }
@@ -945,6 +963,8 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
     if r.kind == "math" {
         it.source = member_str(r.json, "expr")
         it.show = member_str(r.json, "show") != ""
+        let display = if r.json.get_view("display") is .Some(d) { d.encode() } else { "" }
+        it.input_key = "${it.source}|${member_str(r.json, "show")}|${display}"
         it.w = room
         it.h = 20.0
     } else if r.kind == "text" {
@@ -953,6 +973,7 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.h = text_height(it.source, it.w)
     } else if r.kind == "table" {
         it.rows = table_rows(r.json)
+        if r.json.get_view("rows") is .Some(rows) { it.input_key = rows.encode() }
         if r.json.get_view("header") is .Some(h) {
             if h.get_view("row") is .Some(b) { it.head_row = b.as_bool() ?? false }
             if h.get_view("column") is .Some(b) { it.head_col = b.as_bool() ?? false }
@@ -1118,6 +1139,8 @@ fn paginate(mut items: Vec<Item>, g: PageGeom, breaks: bool) -> u64 {
             shift = std.f64.max(shift, break_to.to_f64() * room - (base + items[i].h))
         }
         let last = ((y + h) / room).to_u64() + 1
+        // the page a final break starts is shown, to type on
+        if brk { last = page + 2 }
         if splits && inside + h > room {
             let head = items[i].repeat
             span_lo = base
@@ -1207,9 +1230,6 @@ pub fn State.refresh(mut s: State) {
         if items[i].kind == "text" && find_region(s.doc, items[i].id) is .Some(r) && member_num(r.json, "width").is_none() {
             items[i].w = available_width(items[i].x, column, s.canvas)
         }
-        if !s.canvas && items[i].kind != "area" && items[i].kind != "math" {
-            items[i].x = pull_on_paper(items[i].x, items[i].w, column, s.geom.right)
-        }
     }
     items.sort_by({ a, b => reading_order(a, b) })
     s.checks = 0
@@ -1286,6 +1306,12 @@ pub fn State.refresh(mut s: State) {
     for i in 0..items.len() {
         if items[i].kind == "math" { items[i].h = math_height(items[i]) }
     }
+    // text in several languages: the page shows one of them
+    for i in 0..items.len() {
+        if items[i].kind == "text" && items[i].source == "" && find_region(s.doc, items[i].id) is .Some(r) && r.json.get_view("text") is .Some(t) {
+            items[i].source = s1_shown(t.to_owned(), s1_lang(s.doc))
+        }
+    }
     number_headings(s.doc, mut items)
     fill_contents(s.doc, mut items, s.checks, s.failing)
     for i in 0..items.len() {
@@ -1301,7 +1327,13 @@ pub fn State.refresh(mut s: State) {
             items[i].h = quire.app.summary_view.measure(items[i].id, items[i].w, s.text)
         }
     }
+    if !s.canvas {
+        for i in 0..items.len() {
+            if items[i].kind != "area" { items[i].x = pull_on_paper(items[i].x, items[i].drawn_width(), column, s.geom.right) }
+        }
+    }
     s.pages = paginate(mut items, s.geom, !s.canvas)
+    s.needed = s.pages
     if s.pages_wanted > s.pages { s.pages = s.pages_wanted }
     for it in items { s.text.set_page(it.id, (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
     align_notes(mut items, s.geom)
@@ -1358,8 +1390,10 @@ pub fn State.title(s: State) -> str {
         }
     }
     if s.doc.json.get_view("meta") is .Some(meta) {
-        let t = member_str(meta.clone(), "title")
-        if t != "" { return t }
+        if meta.get_view("title") is .Some(v) {
+            let t = s1_shown(v.to_owned(), s1_lang(s.doc))
+            if t != "" { return t }
+        }
     }
     "Untitled"
 }
