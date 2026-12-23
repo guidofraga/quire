@@ -49,7 +49,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             s.dlg.lang = load_language()
             s.panel.lang = s.dlg.lang
         }
-        // the stored settings; `--dark` below still wins
+        // the desktop's theme, then the stored settings; `--dark` below still wins
+        if !s.private_run { follow_desktop(mut s) }
         load_dialog_prefs(mut s)
         for i in 0..args.len() {
             let a = args[i]
@@ -136,6 +137,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         },
             { _, state, mut v => if lone == "" { draw(state, mut v) } else { lone_plot(state, mut v, lone, palette(false)) } },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
+            // back at the window: the desktop may have changed its theme
+            if s.dlg.look {
+                s.dlg.look = false
+                let was = s.dark
+                follow_desktop(mut s)
+                if s.dark != was { r.invalidate(ui.app.MAIN) }
+            }
             if dump != "" { write_texts(dump, r.texts(ui.app.MAIN)) }
             if s.load_pictures(r.window_handle(ui.app.MAIN)) { r.invalidate(ui.app.MAIN) }
             // the original's pictures of the inspector have the region in view
