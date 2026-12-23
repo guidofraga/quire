@@ -1,0 +1,74 @@
+/// What opening or saving a document left out, as the backend words it in English, said in the
+/// interface's language (`warnings.ts`). One nothing here fits is shown as it came.
+namespace quire.app
+
+/// The pieces of `text` between the literals `parts`: the first opens it, the last closes it
+/// (an empty one: anything), and no piece is empty.
+priv fn captured(text: str, parts: Vec<str>) -> Option<Vec<str>> {
+    let n = parts.len()
+    if !text.starts_with(parts[0]) { return .None }
+    let rest: str = text[parts[0].len()..].clone()
+    let out: Vec<str> = []
+    for i in 1..n {
+        if i + 1 == n && !parts[i].is_empty() {
+            if !rest.ends_with(parts[i]) || rest.len() <= parts[i].len() { return .None }
+            out.push(rest[..rest.len() - parts[i].len()].clone())
+        } else if parts[i].is_empty() {
+            if rest.is_empty() { return .None }
+            out.push(rest.clone())
+        } else {
+            let pieces = rest.split(parts[i])
+            let first: str = ""
+            for p in pieces {
+                first = p.clone()
+                break
+            }
+            if first.is_empty() || first.len() >= rest.len() { return .None }
+            let after: str = rest[first.len() + parts[i].len()..].clone()
+            out.push(move first)
+            rest = move after
+        }
+    }
+    .Some(move out)
+}
+
+priv fn warning(lang: quire.i18n.Lang, key: str, names: Vec<str>, values: Vec<str>) -> str {
+    let args: Vec<quire.i18n.Arg> = []
+    for i in 0..names.len() { args.push(quire.i18n.Arg.of_str(names[i].clone(), values[i].clone())) }
+    quire.i18n.tv(lang, key, args)
+}
+
+/// One warning in the interface's language.
+pub fn describe_warning(lang: quire.i18n.Lang, text: str) -> str {
+    if captured(text, ["", ": \"", "\" isn't understood by this version of Quire; it is kept as it is"]) is .Some(c) { return warning(lang, "warn.keptField", ["where", "key"], c) }
+    if captured(text, ["", " could not be read and was ignored: ", ""]) is .Some(c) { return warning(lang, "warn.ignoredUnreadable", ["name", "error"], c) }
+    if captured(text, ["", " is damaged and was ignored: ", ""]) is .Some(c) { return warning(lang, "warn.ignoredDamaged", ["name", "error"], c) }
+    if captured(text, ["", " is a link and was not copied"]) is .Some(c) { return warning(lang, "warn.linkNotCopied", ["name"], c) }
+    if captured(text, ["", " is a link and cannot be used"]) is .Some(c) { return warning(lang, "warn.linkNotUsed", ["name"], c) }
+    if captured(text, ["", " is too large and was not copied"]) is .Some(c) { return warning(lang, "warn.tooLarge", ["name"], c) }
+    if captured(text, ["", " could not be read and was not copied: ", ""]) is .Some(c) { return warning(lang, "warn.notCopiedUnreadable", ["name", "error"], c) }
+    if captured(text, ["the reference results could not be copied: ", ""]) is .Some(c) { return warning(lang, "warn.referenceNotCopied", ["error"], c) }
+    if captured(text, ["", " could not be copied: ", ""]) is .Some(c) { return warning(lang, "warn.notCopied", ["name", "error"], c) }
+    if captured(text, ["region at top=", ": <", "> is not supported and is kept as a placeholder"]) is .Some(c) { return warning(lang, "warn.placeholder", ["top", "element"], c) }
+    if captured(text, ["region at top=", ": regions nested too deeply; kept as legacy XML"]) is .Some(c) { return warning(lang, "warn.nestedKept", ["top"], c) }
+    if captured(text, ["region at top=", ": ", ": XML nested too deeply; deeper elements dropped"]) is .Some(c) { return warning(lang, "warn.nestedDropped", ["top", "element"], c) }
+    if captured(text, ["region at top=", ": ", ": ", ""]) is .Some(c) { return warning(lang, "warn.regionKept", ["top", "element", "reason"], c) }
+    if captured(text, ["region dropped: ", ""]) is .Some(c) { return warning(lang, "warn.regionDropped", ["reason"], c) }
+    if captured(text, ["font size ", " is not a number; using 10"]) is .Some(c) { return warning(lang, "warn.fontSize", ["size"], c) }
+    if captured(text, ["page paper: ", ""]) is .Some(c) { return warning(lang, "warn.paper", ["reason"], c) }
+    if captured(text, ["page margins: ", ""]) is .Some(c) { return warning(lang, "warn.margins", ["reason"], c) }
+    if captured(text, ["importData: ", " is not next to the worksheet, so its tables are empty"]) is .Some(c) { return warning(lang, "warn.dataMissing", ["file"], c) }
+    if captured(text, ["importData: cannot read ", ": ", ""]) is .Some(c) { return warning(lang, "warn.dataUnreadable", ["file", "error"], c) }
+    if captured(text, ["importData: ", " is larger than a document carries; sheet ", " is left out"]) is .Some(c) { return warning(lang, "warn.dataSheetLeftOut", ["file", "sheet"], c) }
+    if captured(text, ["importData: ", " is larger than a document carries; only rows ", " to ", " of sheet ", " are kept"]) is .Some(c) { return warning(lang, "warn.dataRowsKept", ["file", "from", "to", "sheet"], c) }
+    if captured(text, ["importData: ", " has no sheet ", ""]) is .Some(c) { return warning(lang, "warn.dataNoSheet", ["file", "sheet"], c) }
+    if text.starts_with("this document was saved before Quire 0.14 and uses rpm, ") { return quire.i18n.t(lang, "warn.rpmChanged") }
+    text.clone()
+}
+
+/// Every warning of a list, said.
+pub fn describe_warnings(lang: quire.i18n.Lang, list: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for w in list { out.push(describe_warning(lang, w)) }
+    std.text.join(out, "; ")
+}
