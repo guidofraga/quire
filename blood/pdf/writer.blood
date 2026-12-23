@@ -94,6 +94,7 @@ priv fn content(ops: Vec<Op>, height: f64, mut used: Vec<Map<u64, u32>>) -> str 
             .Image { image, x, y, w, h } => out.push("q ${num(w)} 0 0 ${num(h)} ${num(x)} ${num(height - y - h)} cm /Im$image Do Q\n"),
             .Clip { x, y, w, h } => out.push("q ${num(x)} ${num(height - y - h)} ${num(w)} ${num(h)} re W n\n"),
             .Unclip => out.push("Q\n"),
+            .Link { .. } => (),
         }
     }
     out
@@ -179,7 +180,66 @@ priv fn font_object(mut o: Out, id: u64, f: Font, glyphs: Map<u64, u32>) {
 
 /// The whole file; `width`, `height` and every operation are in CSS pixels (96 per inch).
 /// Faces no page uses are left out.
-pub fn write_pdf(pages: Vec<Page>, width: f64, height: f64, fonts: Vec<Font>, pictures: Vec<Picture>, title: str) -> Vec<u8> {
+/// A PDF text string, in UTF-16.
+priv fn text_string(text: str) -> str {
+    let t: str = "<FEFF"
+    for c in text.chars() { utf16_hex(mut t, c) }
+    t.push(">")
+    t
+}
+
+/// The bookmarks: each heading under the last one of a higher level. Returns what the catalogue
+/// says of them.
+priv fn bookmarks_of(mut o: Out, outline: Vec<Mark>, pages: Vec<u64>, tall: f64) -> str {
+    let n = outline.len()
+    if n == 0 { return "" }
+    let root = reserve(mut o)
+    let ids: Vec<u64> = []
+    for _ in 0..n { ids.push(reserve(mut o)) }
+    // the parent of each: `n` is the root
+    let up: Vec<u64> = []
+    for i in 0..n {
+        let p = n
+        let j = i
+        while j > 0 {
+            j -= 1
+            if outline[j].level < outline[i].level { p = j; break }
+        }
+        up.push(p)
+    }
+    for i in 0..n {
+        let m = outline[i]
+        let more = ""
+        let prev = n
+        let next = n
+        for j in 0..n {
+            if up[j] != up[i] || j == i { continue }
+            if j < i { prev = j } else if next == n { next = j }
+        }
+        if prev < n { more.push(" /Prev ${ids[prev]} 0 R") }
+        if next < n { more.push(" /Next ${ids[next]} 0 R") }
+        more.push(children(up, ids, i))
+        let parent = if up[i] == n { root } else { ids[up[i]] }
+        object(mut o, ids[i], "<< /Title ${text_string(m.title)} /Parent $parent 0 R /Dest [${pages[m.page]} 0 R /XYZ 0 ${num(tall - m.top)} null]$more >>")
+    }
+    object(mut o, root, "<< /Type /Outlines${children(up, ids, n)} >>")
+    " /Outlines $root 0 R /PageMode /UseOutlines"
+}
+
+priv fn children(up: Vec<u64>, ids: Vec<u64>, of: u64) -> str {
+    let first: u64 = 0
+    let last: u64 = 0
+    let count: u64 = 0
+    for j in 0..up.len() {
+        if up[j] != of { continue }
+        if count == 0 { first = ids[j] }
+        last = ids[j]
+        count += 1
+    }
+    if count == 0 { "" } else { " /First $first 0 R /Last $last 0 R /Count $count" }
+}
+
+pub fn write_pdf(pages: Vec<Page>, width: f64, height: f64, fonts: Vec<Font>, pictures: Vec<Picture>, meta: Meta, outline: Vec<Mark>, links: Vec<Jump>, targets: Map<str, (u64, f64)>) -> Vec<u8> {
     let o = Out { bytes: std.bytes.Bytes.new(), offsets: [] }
     o.bytes.push_str("%PDF-1.7\n")
     o.bytes.push_bytes([37, 226, 227, 207, 211, 10])
@@ -190,16 +250,31 @@ pub fn write_pdf(pages: Vec<Page>, width: f64, height: f64, fonts: Vec<Font>, pi
     let used: Vec<Map<u64, u32>> = []
     for _ in 0..fonts.len() { used.push(Map.new()) }
     let kids = ""
+    // the pages' numbers first: a link may lead further on
+    let ids: Vec<u64> = []
+    for _ in pages { ids.push(reserve(mut o)) }
+    let tall = height * 0.75
+    let k: u64 = 0
     for p in pages {
-        let page = reserve(mut o)
+        let page = ids[k]
         let body = reserve(mut o)
         let text = "0.75 0 0 0.75 0 0 cm\n"
         text.push(content(p.ops, height, mut used))
         let text_bytes = std.bytes.of_str(text)
         packed(mut o, body, "", text_bytes.view_of())
-        object(mut o, page, "<< /Type /Page /Parent $tree 0 R /MediaBox [0 0 ${num(width * 0.75)} ${num(height * 0.75)}] /Resources $resources 0 R /Contents $body 0 R >>")
+        let annots = ""
+        for l in links {
+            if l.page != k { continue }
+            let .Some(at) = targets.lookup(l.to) else { continue }
+            let a = reserve(mut o)
+            object(mut o, a, "<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [${num(l.left)} ${num(tall - l.top - l.height)} ${num(l.left + l.width)} ${num(tall - l.top)}] /Dest [${ids[at.0]} 0 R /XYZ 0 ${num(tall - at.1)} null] >>")
+            annots.push("$a 0 R ")
+        }
+        object(mut o, page, "<< /Type /Page /Parent $tree 0 R /MediaBox [0 0 ${num(width * 0.75)} ${num(tall)}] /Resources $resources 0 R /Contents $body 0 R /Annots [$annots] >>")
         kids.push("$page 0 R ")
+        k += 1
     }
+    let bookmarks = bookmarks_of(mut o, outline, ids, tall)
     let faces = ""
     for i in 0..fonts.len() {
         if used[i].len() == 0 { continue }
@@ -219,13 +294,13 @@ pub fn write_pdf(pages: Vec<Page>, width: f64, height: f64, fonts: Vec<Font>, pi
         stream(mut o, id, "/Type /XObject /Subtype /Image /Width ${pictures[i].width} /Height ${pictures[i].height} /ColorSpace ${pictures[i].space} /BitsPerComponent ${pictures[i].bits} /Filter ${pictures[i].filter} ${pictures[i].parms} $smask", pictures[i].data.view_of())
         xobjects.push("/Im$i $id 0 R ")
     }
-    object(mut o, catalog, "<< /Type /Catalog /Pages $tree 0 R >>")
+    let extra = bookmarks.clone()
+    if !meta.lang.is_empty() { extra.push(" /Lang ${text_string(meta.lang)}") }
+    if meta.first_page != 1 { extra.push(" /PageLabels << /Nums [0 << /S /D /St ${meta.first_page} >>] >>") }
+    object(mut o, catalog, "<< /Type /Catalog /Pages $tree 0 R$extra >>")
     object(mut o, tree, "<< /Type /Pages /Count ${pages.len()} /Kids [$kids] >>")
     object(mut o, resources, "<< /ProcSet [/PDF /Text /ImageB /ImageC /ImageI] /Font << $faces >> /XObject << $xobjects >> >>")
-    let t: str = "<FEFF"
-    for c in title.chars() { utf16_hex(mut t, c) }
-    t.push(">")
-    object(mut o, info, "<< /Title $t /Producer (Quire) >>")
+    object(mut o, info, "<< /Title ${text_string(meta.title)} /Author ${text_string(meta.author)} /Subject ${text_string(meta.subject)} /Keywords ${text_string(meta.keywords)} /Company ${text_string(meta.company)} /Producer (Quire) >>")
     let start = o.bytes.len()
     let count = o.offsets.len() + 1
     o.bytes.push_str("xref\n0 $count\n0000000000 65535 f \n")
