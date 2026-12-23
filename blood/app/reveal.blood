@@ -1,0 +1,42 @@
+namespace quire.app
+
+// Keeping the region in hand on screen (`Canvas.tsx` reveal and caret following).
+
+/// How a message wants the view to follow: not at all, only if out of sight, or as a jump.
+@derive(Copy, Eq) enum Follows { Not, Near, Typing, Jump }
+
+fn follows(msg: Msg) -> Follows {
+    match msg {
+        .Follow(_) | .Panel(_) | .MenuPick(_) | .Dlg(_) => .Jump
+        .Move { .. } | .Next(_) | .Undo | .Redo | .Duplicate | .Insert(_) => .Near
+        .Type { .. } | .Enter | .Math(_) => .Typing
+        _ => .Not
+    }
+}
+
+/// Scrolls to what `how` calls for, after a message that left `before` selected.
+fn State.reveal(mut s: State, how: Follows, before: str, again: bool, mut cmds: ui.Cmds<Msg>) {
+    if how == .Not { return }
+    let target = if how == .Typing {
+        if s.editing is .Some(ed) { ed.id.clone() } else { s.selected.clone() }
+    } else { s.selected.clone() }
+    if target == "" || (how != .Typing && !again && target == before) { return }
+    let .Some(i) = s.item_index(target) else { return }
+    let top = s.items[i].page_y
+    let height = s.items[i].h
+    // the caret of a text being typed is taken to be at its end
+    let typing_text = how == .Typing && height > 60.0
+    let at = if typing_text { top + height - 24.0 } else { top }
+    let len = if typing_text { 24.0 } else { std.f64.min(height, 200.0) }
+    if s.canvas {
+        // The free canvas has a camera instead of a scroll view; about 600px of it is in sight.
+        let room = 600.0 / s.zoom
+        let seen = at - s.cam_y
+        if seen < 0.0 || seen + len > room || how == .Jump {
+            s.cam_y = std.f64.max(at - room / 3.0, 0.0)
+        }
+    } else {
+        let lead: f32 = if how == .Jump { 0.33 } else { -1.0 }
+        cmds.scroll_to(paper_id(), 24.0 + px(s, at), px(s, len), lead)
+    }
+}
