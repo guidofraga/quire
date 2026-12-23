@@ -1,0 +1,45 @@
+/// A right click through the window: the Linux shell sends a move to the point, then the chord.
+namespace quire.app
+
+test "a right click opens the context menu where it was, for the page" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\"}]}") ?? empty_document()
+        run.s.show_document(move d, "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+
+        step(mut w, mut run, .Move { x: 1100.0, y: 500.0 })
+        frame(mut w, run)
+        key(mut w, mut run, .F { n: 12 }, ui.Mods { cmd: true, shift: true, opt: true })
+        assert run.s.menu == "context-menu"
+        assert run.s.selected == ""
+        key(mut w, mut run, .Escape)
+        assert run.s.menu == ""
+    }
+}
+
+test "a right click on a region selects it and opens its menu" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\"}]}") ?? empty_document()
+        run.s.show_document(move d, "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+
+        // down the left of the page until the pointer is on the region
+        let y: f32 = 90.0
+        for i in 0..40u64 {
+            if run.s.selected != "" { break }
+            if run.s.menu != "" { key(mut w, mut run, .Escape) }
+            step(mut w, mut run, .Move { x: 345.0, y })
+            y += 6.0
+            frame(mut w, run)
+            key(mut w, mut run, .F { n: 12 }, ui.Mods { cmd: true, shift: true, opt: true })
+        }
+        assert run.s.selected == "a"
+        assert run.s.menu == "context-menu"
+    }
+}

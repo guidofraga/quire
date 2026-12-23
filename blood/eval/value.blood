@@ -44,6 +44,9 @@ pub struct Env {
     index: Map<str, Vec<u64>> = Map.new()
     /// What `importData` reads.
     data: Vec<DataFile> = []
+    /// Set by a program that has raised its stack limit: recursion may go as deep as in the
+    /// original (1000 calls) instead of what fits in 8 MB.
+    large_stack: bool = false
 }
 
 pub struct DataFile { file: str, sheet: str, top_row: u64 = 0, top_col: u64 = 0, rows: Vec<Vec<DataCell>> }
