@@ -52,6 +52,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
             }
             if a == "--dark" { s.dark = true }
         }
+        // the pictures are in English; a person gets their own language
+        if !s.private_run { s.dlg.lang = load_language() }
         if document_argument(args) is .Some(path) { s.open(path) }
         for i in 0..args.len() {
             if args[i] == "--show" && i + 1 < args.len() { s.show(args[i + 1]) }
@@ -77,7 +79,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
             sh.on_quit(.Quit)
         },
             { _, state, mut v => draw(state, mut v) },
-            { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {}
+            { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
+            // the system clipboard is the window's: `update` only asks for it
+            if s.act.clip_out {
+                s.act.clip_out = false
+                let _ = ui.engine.host_clipboard_write(r.window_handle(ui.app.MAIN), s.act.clip_text)
+            }
+            if s.act.paste_wanted {
+                s.act.paste_wanted = false
+                let text = ui.engine.host_clipboard_read(r.window_handle(ui.app.MAIN)) ?? ""
+                let _ = r.send(mut s, ui.app.MAIN, .MenuPick("paste-text:$text"), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
+            }
+        }
         if r.is_open(ui.app.MAIN) || r.open_error_count() == 0 { 0u8 } else { 2u8 }
     }
 }
