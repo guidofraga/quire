@@ -11,6 +11,9 @@ pub struct Sheet {
     family: u64
     content_w: f64
     mode: str = "formula-result"
+    typeset: bool = false
+    /// Whether checks say how much of their limit they use.
+    utilisation: bool = false
 }
 
 pub fn Sheet.style(s: Sheet) -> Style { Style { size: s.body, family: s.family } }
@@ -82,6 +85,13 @@ pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.
     let utilisation: Option<f64> = .None
     if view is .Some(v) {
         units = v.outcome.units.clone()
+        // constants are marked so that they take their own colour
+        for name in v.outcome.constants {
+            let marked: str = ""
+            std.text.push_scalar(mut marked, 0x2064)
+            marked.push(name)
+            units.push(marked)
+        }
         input = v.input.clone()
         result = v.result.clone()
         substituted = v.outcome.substituted.clone()
@@ -120,7 +130,9 @@ pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.
             }
             if head { hcat(mut line, expr_box_text(s, eq, INK), size * 0.3) }
             if result is .Some(res) {
-                hcat(mut line, expr_box(s.text, res, units, size, INK), size * 0.3)
+                let ink = INK
+                if res is .Str(t) && quire.eval.sheet.verdict_of(t) is .Some(ok) { ink = if ok { GREEN } else { RED } }
+                hcat(mut line, expr_box(s.text, res, units, size, ink), size * 0.3)
             } else if shown is .Some(t) {
                 hcat(mut line, plain(s.text, pretty(t), size, INK), size * 0.3)
             } else {
@@ -133,14 +145,44 @@ pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.
         if error is .None && !expr.is_empty() { error = .Some("cannot read this expression") }
     }
     if check is .Some(ok) {
-        let badge: str = if ok { "✓" } else { "✗" }
-        if utilisation is .Some(u) { badge.push(" ${std.f64.round(u * 100.0).to_i64()}%") }
-        hcat(mut line, plain(s.text, badge, size, if ok { GREEN } else { RED }), size * 0.8)
+        let label: str = if ok { "✓" } else { "✗ fails" }
+        if s.utilisation && utilisation is .Some(u) { label.push(" ${utilisation_text(u)}") }
+        let st = s.style()
+        st.size = 11.0
+        st.family = 4
+        st.color = if ok { GREEN } else { RED }
+        st.bold = true
+        let w = measure(s.text.fonts, face(st), st.size, label) + 12.0
+        let pill = MBox { w, asc: 11.0, desc: 3.0 }
+        let pts: Vec<f64> = []
+        // a box with round ends, 14 px high
+        for k in 0..19 {
+            let a = 1.5707963 + k.to_f64() * 0.1745329
+            pts.push(7.0 + 7.0 * std.f64.cos(a))
+            pts.push(-4.0 + 7.0 * std.f64.sin(a))
+        }
+        for k in 0..19 {
+            let a = -1.5707963 + k.to_f64() * 0.1745329
+            pts.push(w - 7.0 + 7.0 * std.f64.cos(a))
+            pts.push(-4.0 + 7.0 * std.f64.sin(a))
+        }
+        pill.ops.push(Op.Path { pts, width: 0.0, color: if ok { 0xE3F4E8 } else { 0xFDE7E7 }, closed: true, fill: true })
+        let _ = shape(s.text.fonts, face(st), st.size, 6.0, 0.0, label, st.color, mut pill.ops)
+        hcat(mut line, pill, 23.0)
     }
     line.asc = std.f64.max(line.asc, size * 0.96)
     line.desc = std.f64.max(line.desc, size * 0.32)
     let block = mbox_block(line)
     let formula_w = block.w
+    // a definition that hides a unit or a constant carries a faint dotted mark under its name
+    if view is .Some(v) && v.input is .Some(e) && e is .Define { lhs, .. } && lhs is .Ident(name) && quire.units.Registry.new().lookup_bare(name) is .Some(_) {
+        let under = expr_box(s.text, lhs, units, size, INK).w
+        let at = 0.0
+        while at < under {
+            block.ops.push(Op.Rect { x: at, y: line.asc + size * 0.27, w: 1.0, h: 1.0, color: MUTED })
+            at += 3.0
+        }
+    }
     let note = localized(member(r.json, "note"), s.lang)
     if !note.is_empty() {
         block.w = std.f64.max(block.w, column)
@@ -281,7 +323,7 @@ pub fn captioned(s: Sheet, r: quire.doc.Region, label: str, move inner: Block) -
         out.head_ops = inner.head_ops
         out.h = inner.h + 4.0 + fl.y
     } else {
-        let dy = fl.y + 4.0
+        let dy = fl.y + (if s.typeset { 8.0 } else { 6.0 })
         for i in 0..inner.head_ops { out.ops.push(moved(inner.ops[i], 0.0, dy)) }
         out.head_ops = inner.head_ops
         for i in inner.head_ops..inner.ops.len() { out.ops.push(moved(inner.ops[i], 0.0, dy)) }
@@ -291,4 +333,14 @@ pub fn captioned(s: Sheet, r: quire.doc.Region, label: str, move inner: Block) -
         out.h = inner.h + dy
     }
     out
+}
+
+/// A utilisation as a whole percentage. A check that passes never reads 100%, and one over its
+/// limit never reads 100% or less.
+pub fn utilisation_text(u: f64) -> str {
+    let p = std.f64.round(u * 100.0).to_i64()
+    if u < 1.0 && p > 99 { p = 99 }
+    if u > 1.0 && p < 101 { p = 101 }
+    if u == 1.0 { p = 100 }
+    "$p%"
 }

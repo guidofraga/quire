@@ -258,3 +258,64 @@ test "what is defined where a line sits" {
     let names = env.names()
     assert names.len() == 2 && names[0] == "a" && names[1] == "k"
 }
+
+// expected values from the oracle (`/api/report` and `quire eval`)
+test "a table choice lists its header, column and each row's cells" {
+    let rows: Vec<Vec<str>> = [["name", "A", "d"], ["W1", "10 cm^2", "5 mm"], ["W2", "20 cm^2", "8 mm"], ["", "", ""], ["W3", "1234.5 cm^2", "=B2*2"]]
+    let w = Worksheet.new(DisplaySettings { working_units: true })
+    let out = w.run([
+        MathInput { id: "t", source: .Table(quire.eval.sheet.TableInput { name: .Some("sec"), rows }) },
+        MathInput { id: "c", source: .Choice(ChoiceInput { name: "s", source: .Table { name: "sec", column: 1, header: true }, value: .Some("W2") }) },
+    ])
+    assert out[1].picked is .Some(k) && k == 1
+    assert out[1].column == 0 && out[1].header.len() == 3 && out[1].header[1] == "A"
+    assert out[1].options.len() == 3
+    assert out[1].options[2].cells[1] == "1234.5 'cm^2" && out[1].options[2].cells[2] == "20 'cm^2"
+}
+
+test "plot axes use working units written below the plot" {
+    let w = Worksheet.new(DisplaySettings { working_units: true })
+    let out = w.run([
+        MathInput { id: "q", expr: "q := 10000 'N/'m" },
+        MathInput { id: "L", expr: "L := 6 'm" },
+        MathInput { id: "M", expr: "M(x) := q*x*(L - x)/2" },
+        MathInput { id: "p", source: .Plot(quire.eval.plot.PlotInput { series: [quire.eval.plot.SeriesInput { y: "M(x)", x: .Some("x"), range: .Some("0 'm..L") }] }) },
+        MathInput { id: "a", expr: "a := 5 'kN*'m", show: true },
+        MathInput { id: "b", expr: "b := 2 'kN*'m", show: true },
+    ])
+    assert out[3].plot is .Some(p) && p.y_unit == "kN*m" && (p.series[0].ys[120] - 45.0).abs() < 1e-9
+}
+
+test "a plot's error keeps no hint under working units" {
+    let w = Worksheet.new(DisplaySettings { working_units: true })
+    let out = w.run([
+        MathInput { id: "m", expr: "m := 72 'K", show: true },
+        MathInput { id: "p", source: .Plot(quire.eval.plot.PlotInput { series: [quire.eval.plot.SeriesInput { y: "q*x", x: .Some("x"), range: .Some("-5..5") }] }) },
+        MathInput { id: "r", source: .Plot(quire.eval.plot.PlotInput { series: [quire.eval.plot.SeriesInput { y: "z*x", x: .Some("x"), range: .Some("-5..5") }] }) },
+        MathInput { id: "z", expr: "z := 1", show: true },
+    ])
+    assert out[1].error is .Some(a) && a == "q is not defined"
+    assert out[2].error is .Some(b) && b == "z is not defined"
+}
+
+test "the document keeps a bounded number of elements, and small lines still work" {
+    let inputs: Vec<MathInput> = []
+    for i in 0..12 { inputs.push(MathInput { id: "m$i", expr: "M := matrix(1000,1000)" }) }
+    inputs.push(MathInput { id: "k", expr: "k := 2", show: true })
+    let w = Worksheet.new(DisplaySettings {})
+    let out = w.run(inputs)
+    assert out[9].error.is_none()
+    assert out[10].error is .Some(e) && e == "the matrix is too large: the document would keep more than 10000000 elements"
+    assert out[10].value.is_none() && out[11].error.is_some()
+    assert out[12].shown is .Some(k) && k == "2"
+}
+
+test "ten vectors of a million values are kept" {
+    let inputs: Vec<MathInput> = []
+    for i in 0..10 { inputs.push(MathInput { id: "v$i", expr: "v$i := 1..1000000" }) }
+    inputs.push(MathInput { id: "z", expr: "v9[5] + 1", show: true })
+    let w = Worksheet.new(DisplaySettings {})
+    let out = w.run(inputs)
+    for i in 0..10 { assert out[i].error.is_none() }
+    assert out[10].shown is .Some(z) && z == "6"
+}

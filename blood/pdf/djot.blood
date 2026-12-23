@@ -9,6 +9,8 @@ pub struct TextCtx {
     labels: Map<str, str> = Map.new()
     /// A result field as typed to the value it shows.
     fields: Map<str, str> = Map.new()
+    /// A document without the typeset type scale keeps the plain rules of `.text-body`.
+    legacy: bool = false
 }
 
 priv fn inlines(c: TextCtx, xs: Vec<quire.doc.djot.Inline>, st: Style, mut out: Vec<Piece>) {
@@ -37,12 +39,21 @@ priv fn inlines(c: TextCtx, xs: Vec<quire.doc.djot.Inline>, st: Style, mut out: 
             },
             .Link { url, children, .. } => {
                 let link = st
-                link.color = LINK
                 if children.is_empty() && url.starts_with("#") {
                     let tail: str = url[1..].clone()
                     let id: str = tail.replace("ref:", "")
+                    let from = out.len()
                     words(c.fonts, link, c.labels.get(id) ?? "?", mut out)
+                    // a reference reads in the text's ink over a dotted line
+                    for i in from..out.len() {
+                        let at = 0.0
+                        while at < out[i].w {
+                            out[i].ops.push(Op.Rect { x: at, y: st.size * 0.2, w: 1.0, h: 1.0, color: 0x8FA8D0 })
+                            at += 3.0
+                        }
+                    }
                 } else {
+                    link.color = LINK
                     link.under = true
                     inlines(c, children, link, mut out)
                 }
@@ -120,18 +131,18 @@ pub fn blocks(c: TextCtx, bs: Vec<quire.doc.djot.Block>, st: Style, x: f64, widt
                 let s = with_attrs(st, attrs)
                 let pieces: Vec<Piece> = []
                 inlines(c, xs, s, mut pieces)
-                flow(mut fl, pieces, x, width, align_of(attrs, align), s.size * 1.3)
-                if i + 1 < bs.len() { fl.y += st.size * 0.45 }
+                flow(mut fl, pieces, x, width, align_of(attrs, align), s.size * (if c.legacy { 1.12 } else { 1.3 }))
+                if i + 1 < bs.len() { fl.y += st.size * (if c.legacy { 0.3 } else { 0.45 }) }
             },
             .Heading { level, inlines: xs, attrs } => {
                 let s = with_attrs(st, attrs)
                 s.bold = true
                 let is_title = title || has_class(attrs, "title")
-                let scale = if is_title && level == 1 { 1.9048 } else if level == 1 { 1.3333 } else if level == 2 { 1.1429 } else { 1.0 }
+                let scale = if c.legacy { if is_title && level == 1 { 1.8 } else { 1.0 } } else if is_title && level == 1 { 1.9048 } else if level == 1 { 1.3333 } else if level == 2 { 1.1429 } else { 1.0 }
                 s.size *= scale
-                if level > 3 { s.italic = true }
-                let above = if is_title && level == 1 { 0.0 } else if level == 1 { 0.6 } else if level == 2 { 0.55 } else if level == 3 { 0.5 } else { 0.4 }
-                let below = if is_title && level == 1 { 0.2 } else if level == 1 { 0.3 } else if level == 2 { 0.25 } else if level == 3 { 0.2 } else { 0.15 }
+                if level > 3 && !c.legacy { s.italic = true }
+                let above = if c.legacy || (is_title && level == 1) { 0.0 } else if level == 1 { 0.6 } else if level == 2 { 0.55 } else if level == 3 { 0.5 } else { 0.4 }
+                let below = if c.legacy { 0.0 } else if is_title && level == 1 { 0.2 } else if level == 1 { 0.3 } else if level == 2 { 0.25 } else if level == 3 { 0.2 } else { 0.15 }
                 fl.y += s.size * above
                 let pieces: Vec<Piece> = []
                 if !is_title && !n.is_empty() {
@@ -139,7 +150,7 @@ pub fn blocks(c: TextCtx, bs: Vec<quire.doc.djot.Block>, st: Style, x: f64, widt
                     n = ""
                 }
                 inlines(c, xs, s, mut pieces)
-                flow(mut fl, pieces, x, width, align_of(attrs, align), s.size * (if is_title && level == 1 { 1.12 } else { 1.2 }))
+                flow(mut fl, pieces, x, width, align_of(attrs, align), s.size * (if c.legacy { 1.36 } else if is_title && level == 1 { 1.12 } else { 1.2 }))
                 if i + 1 < bs.len() { fl.y += s.size * below }
             },
             .Items(list) => {

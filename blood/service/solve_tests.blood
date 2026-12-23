@@ -1,0 +1,142 @@
+/// Solve blocks through `report`, with the expected values of
+/// crates/quire-service/tests/solve_blocks.rs (computed with SciPy and NumPy, or in closed form).
+namespace quire.service
+
+priv fn parsed_text(text: str) -> quire.doc.Document {
+    try { quire.doc.Document.from_json(text)? } catch {
+        e => quire.doc.Document { json: .Null, regions: [], warnings: [e.message.clone()] },
+    }
+}
+
+priv fn quoted(items: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for i in items { out.push("\"$i\"") }
+    std.text.join(out, ",")
+}
+
+priv fn math_line(y: u64, e: str) -> str {
+    let pad = if y < 10 { "0000" } else if y < 100 { "000" } else if y < 1000 { "00" } else { "0" }
+    "{\"id\":\"m$pad$y\",\"kind\":\"math\",\"at\":[0,$y],\"expr\":\"$e\",\"show\":\"value\"}"
+}
+
+/// Math lines and one solve block in reading order; lines are `m00000`, `m00030`, ...
+priv fn solved(before: Vec<str>, guesses: Vec<str>, given: Vec<str>, find: str, after: Vec<str>) -> Report {
+    let regions: Vec<str> = []
+    let y: u64 = 0
+    for e in before {
+        regions.push(math_line(y, e))
+        y += 30
+    }
+    regions.push("{\"id\":\"solve1\",\"kind\":\"solve\",\"at\":[0,$y],\"guesses\":[${quoted(guesses)}],\"given\":[${quoted(given)}],\"find\":\"$find\",\"show\":\"value\"}")
+    y += 200
+    for e in after {
+        regions.push(math_line(y, e))
+        y += 30
+    }
+    report(parsed_text("{\"format\":\"quire/1\",\"settings\":{\"display\":{\"decimals\":12}},\"regions\":[${std.text.join(regions, ",")}]}"))
+}
+
+/// 1 holds, 0 fails, -1 no check.
+priv fn holds(r: Report, id: str) -> i64 {
+    for v in r.regions {
+        if v.outcome.id == id && v.outcome.check is .Some(c) { return if c { 1 } else { 0 } }
+    }
+    -1
+}
+
+/// Whether the numbers of a shown result are `want`, and the rest of it (the units) is `unit`.
+priv fn gives(text: str, want: Vec<f64>, unit: str) -> bool {
+    let cleaned = text.replace("[", " ").replace("]", " ").replace(";", " ").replace(",", " ")
+    let got: Vec<f64> = []
+    let units: Vec<str> = []
+    for part in cleaned.split(" ") {
+        let t: str = part.trim()
+        if t.is_empty() { continue }
+        try { got.push(std.num.parse_f64(t)?) } catch { std.Malformed { .. } => units.push(t.clone()) }
+    }
+    if got.len() != want.len() || std.text.join(units, " ") != unit { return false }
+    for i in 0..got.len() {
+        if (got[i] - want[i]).abs() > 1.0e-7 * std.f64.max(want[i].abs(), 1.0) { return false }
+    }
+    true
+}
+
+test "a nonlinear system of two equations" {
+    let r = solved([], ["x := 1", "y := -1"], ["x^2 + y^2 == 4", "exp(x) + y == 1"], "[x; y] := find(x, y)", ["x", "y", "x^2 + y^2"])
+    assert error(r, "solve1:f") == ""
+    assert gives(shown(r, "solve1:f"), [1.004168738475, -1.729637287026], "")
+    assert gives(shown(r, "m00200"), [1.004168738475], "")
+    assert gives(shown(r, "m00230"), [-1.729637287026], "")
+    assert gives(shown(r, "m00260"), [4.0], "")
+    assert holds(r, "solve1:c0") == 1 && holds(r, "solve1:c1") == 1
+}
+
+test "units on unknowns and constraints" {
+    let r = solved(["p := 2 MPa"], ["r := 400 mm", "t := 10 mm"], ["p*r/t == 150 MPa", "r == 500 mm + t/2"], "[r; t] := find(r, t)", ["r", "t"])
+    assert gives(shown(r, "solve1:f"), [0.503355704698, 0.006711409396], "'m 'm")
+    assert gives(shown(r, "m00230"), [0.503355704698], "'m")
+    assert gives(shown(r, "m00260"), [0.006711409396], "'m")
+    let mixed = solved([], ["F := 1 kN", "L := 1 m"], ["F*L == 50 kN*m", "F == 2 kN/m*L"], "s := find(F, L)", ["s[1]", "s[2]"])
+    assert gives(shown(mixed, "solve1:f"), [10000.0, 5.0], "'N 'm")
+    assert gives(shown(mixed, "m00200"), [10000.0], "'N")
+    let wrong = solved([], ["L := 1 m"], ["L == 5 kN"], "L := find(L)", [])
+    assert error(wrong, "solve1:c0").contains("length") && error(wrong, "solve1:c0").contains("force")
+    assert error(wrong, "solve1:f").contains("constraint 1")
+}
+
+test "an inequality picks the root" {
+    let a = 1.0 - 1.4142135623730951f64
+    let b = 1.0 + 1.4142135623730951f64
+    let free = solved([], ["x := 0", "y := 1"], ["x^2 + y^2 == 6", "x + y == 2"], "find(x, y)", [])
+    assert gives(shown(free, "solve1:f"), [a, b], "")
+    let limited = solved([], ["x := 0", "y := 1"], ["x^2 + y^2 == 6", "x + y == 2", "x > 1"], "find(x, y)", [])
+    assert gives(shown(limited, "solve1:f"), [b, a], "")
+    assert holds(limited, "solve1:c2") == 1
+    let chain = solved([], ["x := -1"], ["x^2 == 4", "0 < x ≤ 3"], "x := find(x)", ["x"])
+    assert gives(shown(chain, "m00200"), [2.0], "")
+    let bounded = solved([], ["x := 0", "y := 0"], ["x == 3", "y == x", "x ≤ 2"], "minerr(x, y)", [])
+    assert gives(shown(bounded, "solve1:f"), [2.0, 2.0], "")
+    assert holds(bounded, "solve1:c0") == 0 && holds(bounded, "solve1:c1") == 1 && holds(bounded, "solve1:c2") == 1
+}
+
+test "no solution is an error in plain words" {
+    let r = solved([], ["x := 0", "y := 0"], ["x + y == 1", "x + y == 2"], "[x; y] := find(x, y)", ["x"])
+    assert error(r, "solve1:f").starts_with("No solution near the guess values") && error(r, "solve1:f").contains("minerr")
+    assert !error(r, "m00200").is_empty()
+    assert holds(r, "solve1:c0") == 0 || holds(r, "solve1:c1") == 0
+    let none = solved([], ["x := 1"], ["x^2 + 1 == 0"], "x := find(x)", [])
+    assert error(none, "solve1:f").starts_with("No solution near the guess values: constraint 1 is off by 1")
+}
+
+test "a poor guess says so" {
+    assert gives(shown(solved([], ["x := 0"], ["x^2 == 4"], "x := find(x)", []), "solve1:f"), [2.0], "")
+    assert gives(shown(solved([], ["w := 0"], ["w^2 == 2", "w > 0"], "w := find(w)", []), "solve1:f"), [1.4142135623730951f64], "")
+    let flat = error(solved([], ["x := 0"], ["x*0 == 1"], "x := find(x)", []), "solve1:f")
+    assert flat.contains("don't change near the guess values") && flat.contains("other guess values")
+    assert gives(shown(solved([], ["x := -2"], ["x^3 - 2*x + 2 == 0"], "x := find(x)", []), "solve1:f"), [-1.769292354239], "")
+    let far = error(solved([], ["x := 0"], ["x^3 - 2*x + 2 == 0"], "x := find(x)", []), "solve1:f")
+    assert far.starts_with("No solution near the guess values") && far.contains("other guess values")
+    assert error(solved([], [], ["z == 4"], "z := find(z)", []), "solve1:f").contains("give z a guess value")
+    assert error(solved([], ["x := 1", "y := 1"], ["x == 4"], "find(x, y)", []), "solve1:f").contains("y doesn't appear in any constraint")
+}
+
+test "minerr returns the best fit" {
+    let fit = solved([], ["x := 0", "y := 0"], ["x + y == 3", "x - y == 1", "2*x + y == 7"], "[x; y] := minerr(x, y)", ["x"])
+    assert error(fit, "solve1:f") == ""
+    assert gives(shown(fit, "solve1:f"), [18.0 / 7.0, 9.0 / 7.0], "")
+    assert gives(shown(fit, "m00200"), [18.0 / 7.0], "")
+    assert holds(fit, "solve1:c0") == 0 && holds(fit, "solve1:c1") == 0 && holds(fit, "solve1:c2") == 0
+    let exact = solved([], ["x := 0", "y := 0"], ["x + y == 3", "x - y == 1", "2*x + y == 7"], "[x; y] := find(x, y)", [])
+    assert error(exact, "solve1:f").contains("minerr")
+}
+
+test "find outside a block says so" {
+    let d = parsed_text("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"aaaaaa\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\"},{\"id\":\"bbbbbb\",\"kind\":\"math\",\"at\":[0,30],\"expr\":\"find(x)\",\"show\":\"value\"}]}")
+    assert error(report(d), "bbbbbb").contains("solve block")
+}
+
+test "a solve block saves canonically" {
+    let d = parsed_text("{\"format\":\"quire/1\",\"regions\":[{\"display\":{\"decimals\":3},\"show\":\"value\",\"find\":\"[x; y] := find(x, y)\",\"given\":[\"x^2 + y^2 == 4\",\"exp(x) + y == 1\",\"x ≥ 0\"],\"guesses\":[\"x := 1\",\"y := -1\"],\"at\":[36,72],\"kind\":\"solve\",\"id\":\"k3p9qa\"}]}")
+    let want = "\"id\": \"k3p9qa\",\n      \"kind\": \"solve\",\n      \"at\": [36, 72],\n      \"guesses\": [\"x := 1\", \"y := -1\"],\n      \"given\": [\"x^2 + y^2 == 4\", \"exp(x) + y == 1\", \"x ≥ 0\"],\n      \"find\": \"[x; y] := find(x, y)\",\n      \"show\": \"value\",\n      \"display\": { \"decimals\": 3 }"
+    assert d.to_json().contains(want)
+}

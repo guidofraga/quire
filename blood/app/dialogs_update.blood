@@ -1,0 +1,253 @@
+/// What the dialogs' messages do, and their keys.
+namespace quire.app
+
+pub fn dialog_keys(s: State, mut v: ui.View<Msg>) -> bool {
+    let none = ui.Mods {}
+    let cmd = ui.Mods { cmd: true }
+    if s.dlg.open != "" {
+        v.key(ui.KeyIn.Escape, none, .Dlg(.Close))
+        if s.dlg.open == "save" { v.key(ui.KeyIn.Enter, none, .Dlg(.Accept)) }
+        return true
+    }
+    if s.palette {
+        v.key(ui.KeyIn.Escape, none, .Palette)
+        v.key(ui.KeyIn.Up, none, .Dlg(.Up))
+        v.key(ui.KeyIn.Down, none, .Dlg(.Down))
+        v.key(ui.KeyIn.Enter, none, .Dlg(.RunActive))
+        return true
+    }
+    if s.screen is .Welcome {
+        v.key(ui.KeyIn.Escape, none, .New(0))
+        v.key(ui.KeyIn.Char { ch: 'n' }, cmd, .New(0))
+        v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Dlg(.Show("open")))
+        v.key(ui.KeyIn.Char { ch: 'k' }, cmd, .Dlg(.Run("palette")))
+        v.key(ui.KeyIn.F { n: 1 }, none, .Dlg(.Show("help")))
+        return true
+    }
+    v.key(ui.KeyIn.F { n: 1 }, none, .Dlg(.Show("help")))
+    v.key(ui.KeyIn.Char { ch: ',' }, cmd, .Dlg(.Show("settings")))
+    v.key(ui.KeyIn.Char { ch: 'o' }, cmd, .Dlg(.Show("open")))
+    false
+}
+
+/// Opens a dialog without reading anything from disk (`--show`).
+pub fn show_dialog(mut s: State, name: str) {
+    if name == "welcome" || name == "welcome-dark" { s.screen = .Welcome }
+    else if name == "palette" {
+        s.palette = true
+        s.dlg.sel = 0
+    } else if name == "help" || name == "templates" || name == "settings" || name == "share" || name == "open" || name == "save" {
+        s.dlg.open = name.clone()
+    } else if name == "docprops" { dlg_open_props(mut s) }
+    else if name == "browse" { s.dlg.open = "open" }
+}
+
+fn dlg_meta(s: State) -> std.json.Value {
+    if s.doc.json.get_view("meta") is .Some(m) { m.to_owned() } else { json_of("{}") }
+}
+
+fn dlg_open_props(mut s: State) {
+    let meta = dlg_meta(s)
+    let authors = ""
+    if meta.get_view("authors") is .Some(list) {
+        for i in 0..list.len() {
+            let .Some(a) = list.at_view(i) else { continue }
+            if authors != "" { authors.push(", ") }
+            authors.push(a.as_str() ?? "")
+        }
+    }
+    s.dlg.fields = [member_str(meta, "title"), authors, member_str(meta, "company"), member_str(meta, "lang")]
+    s.dlg.open = "docprops"
+}
+
+fn dlg_apply_props(mut s: State) {
+    if s.dlg.fields.len() != 4 { return }
+    let meta = dlg_meta(s)
+    let before = meta.encode()
+    let keys = ["title", "authors", "company", "lang"]
+    for i in 0..4 {
+        let text: str = s.dlg.fields[i].trim().clone()
+        if text == "" { meta = without_member(meta, keys[i]) }
+        else if i == 1 {
+            let list = "["
+            for part in text.split(",") {
+                if part.trim() == "" { continue }
+                if list.len() > 1 { list.push(",") }
+                list.push(json_str(part.trim().clone()).encode())
+            }
+            list.push("]")
+            meta = with_member(meta, "authors", json_of(list))
+        } else { meta = with_member(meta, keys[i], json_str(text)) }
+    }
+    if meta.encode() != before { s.set_meta(meta.encode()) }
+}
+
+fn dlg_is_document(name: str) -> bool {
+    name.ends_with(".quire") || name.ends_with(".quirez") || name.ends_with("document.json")
+}
+
+/// Lists `dir`: folders, then the documents, hidden ones left out.
+fn dlg_list(mut s: State, dir: str) needs { std.sys.Fs } {
+    s.dlg.dir = dir.clone()
+    s.dlg.confirm = ""
+    s.dlg.error = ""
+    let folders: Vec<(str, bool)> = []
+    let files: Vec<(str, bool)> = []
+    try {
+        for e in std.sys.Fs.list(dir)? {
+            if e.name.starts_with(".") { continue }
+            if dlg_is_document(e.name) { files.push((e.name.clone(), false)) }
+            else if e.kind != .File { folders.push((e.name.clone(), true)) }
+        }
+    } catch { std.sys.IoError { .. } => { s.dlg.error = "Could not read this folder" } }
+    for f in files { folders.push((f.0.clone(), false)) }
+    s.dlg.entries = move folders
+}
+
+fn dlg_join(dir: str, name: str) -> str {
+    if name.starts_with("/") { name.clone() } else { std.path.join(dir, name) }
+}
+
+fn dlg_browse(mut s: State, save: bool) needs { std.sys.Env, std.sys.Fs } {
+    let dir: str = if s.path != "" { dlg_folder(s.path) } else { std.sys.Env.var("HOME") ?? "/" }
+    s.dlg.open = if save { "save" } else { "open" }
+    s.dlg.name = if !save { "" } else if s.path != "" { dlg_base(s.path) } else { "${s.title()}.quire" }
+    dlg_list(mut s, dir)
+}
+
+fn dlg_folder(path: str) -> str { std.path.parent(path) catch { std.NotFound { .. } => "." } }
+
+fn dlg_save_to(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) {
+    s.dlg.open = ""
+    s.dlg.confirm = ""
+    s.path_field = path.clone()
+    s.saving_as = true
+    cmds.send(.PathDone)
+}
+
+fn dlg_accept(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    let name: str = s.dlg.name.trim().clone()
+    if name == "" { return }
+    let path = dlg_join(s.dlg.dir, name)
+    if s.dlg.open == "open" {
+        if dlg_is_document(path) {
+            s.dlg.open = ""
+            cmds.send(.Open(path))
+        } else { dlg_list(mut s, path) }
+        return
+    }
+    if !path.ends_with(".quire") && !path.ends_with(".quirez") && !path.ends_with(".json") { path.push(".quire") }
+    // never write over a file without asking
+    if std.sys.Fs.exists(path) ?? true { s.dlg.confirm = path.clone() }
+    else { dlg_save_to(mut s, path, mut cmds) }
+}
+
+fn dlg_run(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    s.palette = false
+    s.dlg.open = ""
+    if (id == "palette" || id == "new") && s.screen is .Welcome {
+        cmds.send(.New(0))
+        if id == "palette" { cmds.send(.Palette) }
+        return
+    }
+    match id {
+        "new" => cmds.send(.New(0))
+        "new_from_template" => { s.dlg.open = "templates" }
+        "open" => dlg_browse(mut s, false)
+        "save" => { if s.path == "" { dlg_browse(mut s, true) } else { cmds.send(.Save) } }
+        "save_as" => dlg_browse(mut s, true)
+        "share_link" => { s.dlg.open = "share" }
+        "document_settings" => dlg_open_props(mut s)
+        "settings" => { s.dlg.open = "settings" }
+        "help" => { s.dlg.open = "help" }
+        "welcome" => cmds.send(.Welcome)
+        "undo" => cmds.send(.Undo)
+        "redo" => cmds.send(.Redo)
+        "duplicate" => cmds.send(.Duplicate)
+        "insert_math" => cmds.send(.Insert(.Math))
+        "insert_text" => cmds.send(.Insert(.Text))
+        "insert_table" => cmds.send(.Insert(.Table))
+        "insert_plot" => cmds.send(.Insert(.Plot))
+        "toggle_inspector" => cmds.send(.ToggleInspector)
+        "toggle_sidebar" => cmds.send(.ToggleOutline)
+        "zoom_in" => cmds.send(.Zoom(1.25))
+        "zoom_out" => cmds.send(.Zoom(0.8))
+        "zoom_reset" => { s.zoom = 1.0 }
+        _ => {
+            let key = ""
+            for c in DLG_COMMANDS { if c.0 == id { key = c.1.clone() } }
+            let what: str = if key == "" { id.clone() } else { dlg_t(s, key) }
+            s.message = "${what.replace("…", "")} is not ported yet"
+        }
+    }
+}
+
+pub fn update_dialogs(mut s: State, move msg: DialogMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    match msg {
+        .Close => {
+            if s.dlg.confirm != "" { s.dlg.confirm = "" }
+            else {
+                if s.dlg.open == "docprops" { dlg_apply_props(mut s) }
+                s.dlg.open = ""
+                s.dlg.select = ""
+                s.palette = false
+            }
+        }
+        .Show(name) => {
+            s.palette = false
+            s.dlg.select = ""
+            if name == "open" { dlg_browse(mut s, false) }
+            else if name == "save" { dlg_browse(mut s, true) }
+            else { show_dialog(mut s, name) }
+        }
+        .Run(id) => dlg_run(mut s, id, mut cmds)
+        .Query(text) => {
+            s.query = text.clone()
+            s.dlg.sel = 0
+        }
+        .Up => {
+            let n = dlg_command_count(s)
+            if n > 0 { s.dlg.sel = (s.dlg.sel + n - 1) % n }
+        }
+        .Down => {
+            let n = dlg_command_count(s)
+            if n > 0 { s.dlg.sel = (s.dlg.sel + 1) % n }
+        }
+        .RunActive => {
+            let id = dlg_command_at(s, s.dlg.sel)
+            if id != "" { dlg_run(mut s, id, mut cmds) }
+        }
+        .New(i) => {
+            s.dlg.open = ""
+            cmds.send(.New(i))
+        }
+        .Open(path) => {
+            s.dlg.open = ""
+            cmds.send(.Open(path.clone()))
+        }
+        .Dir(name) => dlg_list(mut s, dlg_join(s.dlg.dir, name))
+        .Parent => dlg_list(mut s, dlg_folder(s.dlg.dir))
+        .Name(text) => {
+            s.dlg.name = text.clone()
+            s.dlg.confirm = ""
+        }
+        .Accept => dlg_accept(mut s, mut cmds)
+        .Overwrite => {
+            let path: str = s.dlg.confirm.clone()
+            if path != "" { dlg_save_to(mut s, path, mut cmds) }
+        }
+        .Keep => { s.dlg.confirm = "" }
+        .Select(key) => { s.dlg.select = if s.dlg.select == key { "" } else { key.clone() } }
+        .Theme(i) => {
+            s.dark = i == 2
+            s.dlg.select = ""
+        }
+        .Language(i) => {
+            s.dlg.lang = if i == 1 { quire.i18n.Lang.PtBr } else if i == 2 { quire.i18n.Lang.Es } else { quire.i18n.Lang.En }
+            s.dlg.select = ""
+        }
+        .Field { at, text } => { if at < s.dlg.fields.len() { s.dlg.fields[at] = text.clone() } }
+        .ApplyFields => dlg_apply_props(mut s)
+        .Nothing => {}
+    }
+}

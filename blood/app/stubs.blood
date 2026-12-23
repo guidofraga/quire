@@ -1,0 +1,8 @@
+/// Placeholders for the parts other files are writing. Each owner deletes their stub here in
+/// the same commit that adds the real one.
+namespace quire.app
+
+// Tables and controls (table_view.blood, controls_view.blood).
+pub fn content_placeholder(mut v: ui.View<Msg>, item: Item) {
+    text_in(mut v, "todo", "${item.kind} is not ported yet", 11.0, 0, page_muted())
+}

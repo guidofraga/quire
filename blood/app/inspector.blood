@@ -1,0 +1,932 @@
+/// The Inspector (app/src/Inspector.tsx): properties of the selected region, or of the document
+/// when nothing is selected. Every change goes into the document as one undo step.
+namespace quire.app
+
+/// What the side panels keep between frames. Every field has a default.
+pub struct PanelState {
+    lang: quire.i18n.Lang = quire.i18n.Lang.En
+    /// The panel field that has the keyboard (`""`: none). While set, plain keys are its own.
+    focus: str = ""
+    draft_field: str = ""
+    draft: str = ""
+    /// The select whose list is open.
+    open: str = ""
+    position_open: bool = false
+    find_open: bool = false
+    find_replace: bool = false
+    find: str = ""
+    with: str = ""
+    /// Which match is current, from 0.
+    found: u64 = 0
+    match_case: bool = true
+    whole_word: bool = false
+    /// The outline's tab: 0 headings, 1 figures, 2 checks.
+    tab: u64 = 0
+    /// The notebook folder shown (`""`: none).
+    book: str = ""
+    book_name: str = ""
+    notes: Vec<BookRow> = []
+    closed: Vec<str> = []
+}
+
+@derive(Eq) pub enum PanelMsg {
+    Focus(str)
+    Draft { field: str, text: str }
+    Commit(str)
+    Put { field: str, value: str }
+    Choose(str)
+    TogglePosition
+    Source { id: str, list: bool }
+    AddSeries(str)
+    RemoveSeries { id: str, at: u64 }
+    Dialog(str)
+    FindOpen(bool)
+    FindClose
+    FindStep(bool)
+    ReplaceOne
+    ReplaceAll
+    FindCase
+    FindWord
+    ReplaceRow
+    Tab(u64)
+    Reveal(str)
+    Section(str)
+    Note(str)
+    NewNote
+    NewSection
+}
+
+fn tr(s: State, key: str) -> str { quire.i18n.t(s.panel.lang, key) }
+
+fn tr_with(s: State, key: str, name: str, value: str) -> str {
+    quire.i18n.tv(s.panel.lang, key, [quire.i18n.Arg.of_str(name, value)])
+}
+
+fn tr_int(s: State, key: str, name: str, n: u64) -> str {
+    quire.i18n.tv(s.panel.lang, key, [quire.i18n.Arg.of_int(name, n.to_i64())])
+}
+
+// ---------------------------------------------------------------------------
+// The document's JSON by path. A field is named `region id|dotted.path|type`, the id empty for
+// the document itself. Types: `s` text (empty removes), `n` number, `b` true or absent,
+// `B` true or false, `l` text in the document's language, `j` JSON as written.
+// ---------------------------------------------------------------------------
+
+fn region_json(s: State, id: str) -> std.json.Value {
+    if id == "" { return s.doc.json.clone() }
+    if find_region(s.doc, id) is .Some(r) { r.json.clone() } else { json_of("{}") }
+}
+
+fn is_index(seg: str) -> bool {
+    let n: Option<u64> = try std.num.parse_u64(seg)
+    n.is_some()
+}
+
+fn index_of(seg: str) -> u64 { std.num.parse_u64(seg) catch { std.Malformed { .. } => 0u64, std.Overflow { .. } => 0u64 } }
+
+pub fn value_at(v: std.json.Value, path: str) -> std.json.Value {
+    let at: std.json.Value = v.clone()
+    for seg in path.split(".") {
+        let next: std.json.Value = if is_index(seg) {
+            if at.at_view(index_of(seg)) is .Some(x) { x.to_owned() } else { .Null }
+        } else if at.get_view(seg) is .Some(x) { x.to_owned() } else { .Null }
+        at = next
+    }
+    at
+}
+
+pub fn number_text(x: f64) -> str {
+    if x == std.f64.floor(x) && x > -1.0e15 && x < 1.0e15 { "${x.to_i64()}" } else { "$x" }
+}
+
+fn shown_value(v: std.json.Value) -> str {
+    if v.as_str() is .Some(t) { return t.clone() }
+    if v.as_f64() is .Some(n) { return number_text(n) }
+    ""
+}
+
+/// Localised text: a plain string, or one per language.
+fn localized(v: std.json.Value, lang: str) -> str {
+    if v.as_str() is .Some(t) { return t.clone() }
+    if v.get_view(lang) is .Some(x) { return (x.as_str() ?? "").clone() }
+    if v is .Object { keys: _, values } {
+        if values.len() > 0 { return (values.get(0).as_str() ?? "").clone() }
+    }
+    ""
+}
+
+fn is_on(v: std.json.Value) -> bool { v.encode() == "true" }
+
+/// `v` with the value at `path[from..]` replaced, or removed when `val` is `.None`; objects the
+/// removal leaves empty go too, and missing objects and array places are made.
+pub fn put_path(v: std.json.Value, path: Vec<str>, from: u64, val: Option<std.json.Value>) -> std.json.Value {
+    let seg = path[from].clone()
+    let last = from + 1 == path.len()
+    if is_index(seg) {
+        let i = index_of(seg)
+        let next_array = !last && is_index(path[from + 1])
+        let count = if i + 1 > v.len() { i + 1 } else { v.len() }
+        let text = "["
+        for k in 0..count {
+            if k > 0 { text.push(",") }
+            let old: std.json.Value = if v.at_view(k) is .Some(x) { x.to_owned() }
+                else if next_array { json_of("[]") } else { json_of("{}") }
+            if k != i { text.push(old.encode()) }
+            else if last {
+                if val is .Some(x) { text.push(x.encode()) } else { text.push("null") }
+            } else {
+                text.push(put_path(old, path, from + 1, val.clone()).encode())
+            }
+        }
+        text.push("]")
+        return json_of(text)
+    }
+    if last {
+        return if val is .Some(x) { with_member(v, seg, x.clone()) } else { without_member(v, seg) }
+    }
+    let child: std.json.Value = if v.get_view(seg) is .Some(x) { x.to_owned() }
+        else if is_index(path[from + 1]) { json_of("[]") }
+        else { json_of("{}") }
+    let next = put_path(child, path, from + 1, val.clone())
+    if val.is_none() && next.encode() == "{}" { without_member(v, seg) } else { with_member(v, seg, next) }
+}
+
+fn put_at(json: std.json.Value, path: str, val: Option<std.json.Value>) -> std.json.Value {
+    let parts: Vec<str> = []
+    for p in path.split(".") { parts.push(p.clone()) }
+    put_path(json, parts, 0, val)
+}
+
+/// Puts an edited region or the document back, as one undo step, when something changed.
+fn store_json(mut s: State, id: str, json: std.json.Value) {
+    if id == "" {
+        if json.encode() == s.doc.json.encode() { return }
+        s.checkpoint()
+        s.doc.json = json.clone()
+    } else {
+        let .Some(r) = find_region(s.doc, id) else { return }
+        if json.encode() == r.json.encode() { return }
+        s.checkpoint()
+        r.json = json.clone()
+        if json.get_view("at") is .Some(at) {
+            if at.at_view(0) is .Some(x) { r.x = x.as_f64() ?? r.x }
+            if at.at_view(1) is .Some(y) { r.y = y.as_f64() ?? r.y }
+        }
+        let _ = replace_in(mut s.doc.regions, r)
+    }
+    s.refresh()
+}
+
+fn lang_tag(s: State) -> str {
+    let tag = shown_value(value_at(s.doc.json, "meta.lang"))
+    if tag == "" { "en-US" } else { tag }
+}
+
+/// A choice's written list: the blank lines go.
+fn options_json(lines: Vec<str>) -> std.json.Value {
+    let list = "["
+    for line in lines {
+        if line.trim() == "" { continue }
+        if list.len() > 1 { list.push(",") }
+        list.push(json_str(line.trim()).encode())
+    }
+    list.push("]")
+    json_of(list)
+}
+
+fn option_lines(json: std.json.Value) -> Vec<str> {
+    let lines: Vec<str> = []
+    if json.get_view("options") is .Some(o) {
+        for i in 0..o.len() {
+            if o.at_view(i) is .Some(x) { lines.push(shown_value(x.to_owned())) }
+        }
+    }
+    lines
+}
+
+/// Applies what was typed or picked to the field it names.
+pub fn put_field(mut s: State, field: str, typed: str) {
+    let parts: Vec<str> = []
+    for p in field.split("|") { parts.push(p.clone()) }
+    if parts.len() != 3 { return }
+    let id = parts[0].clone()
+    let path = parts[1].clone()
+    let kind = parts[2].clone()
+    let text: str = typed.trim().clone()
+    let json = region_json(s, id)
+    if path.starts_with("options.") {
+        let at = index_of(path["options.".len()..])
+        let lines = option_lines(json)
+        if at < lines.len() { lines[at] = text.clone() } else { lines.push(text.clone()) }
+        store_json(mut s, id, with_member(json, "options", options_json(lines)))
+        return
+    }
+    let val: Option<std.json.Value> = if kind == "n" {
+        if text == "" { .None }
+        else {
+            let n = try std.num.parse_f64(text)
+            if n is .Ok(x) { .Some(json_of(number_text(x))) } else { return }
+        }
+    } else if kind == "b" {
+        if text == "true" { .Some(json_of("true")) } else { .None }
+    } else if kind == "B" {
+        .Some(json_of(if text == "true" { "true" } else { "false" }))
+    } else if text == "" {
+        .None
+    } else if kind == "j" {
+        .Some(json_of(text))
+    } else if kind == "l" && value_at(json, path).is_object() {
+        .Some(with_member(value_at(json, path), lang_tag(s), json_str(text)))
+    } else {
+        .Some(json_str(text))
+    }
+    store_json(mut s, id, put_at(json, path, val))
+}
+
+/// A choice's options: from a table of the document, or a list written in the region.
+fn set_source(mut s: State, id: str, list: bool) {
+    let json = region_json(s, id)
+    let next = without_member(without_member(without_member(json, "options"), "value"), "source")
+    if list {
+        next = with_member(without_member(next, "column"), "options", json_of("[\"1\",\"2\",\"3\"]"))
+    } else {
+        let names = named_tables(s)
+        if names.len() > 0 { next = with_member(next, "source", json_str(names[0])) }
+    }
+    store_json(mut s, id, next)
+}
+
+fn series_count(s: State, id: str) -> u64 {
+    if region_json(s, id).get_view("series") is .Some(a) { a.len() } else { 0 }
+}
+
+/// A new series over the same range as the first function, ready to type in.
+fn add_series(mut s: State, id: str) {
+    let json = region_json(s, id)
+    let n = series_count(s, id)
+    let fresh = "{\"y\":\"\"}"
+    if member_str(json, "kind") == "plot3d" {
+        fresh = "{\"surface\":\"\"}"
+    } else {
+        for i in 0..n {
+            let range = shown_value(value_at(json, "series.$i.range"))
+            if range != "" {
+                let x = shown_value(value_at(json, "series.$i.x"))
+                fresh = "{\"y\":\"\",\"x\":${json_str(x).encode()},\"range\":${json_str(range).encode()}}"
+                break
+            }
+        }
+    }
+    store_json(mut s, id, put_at(json, "series.$n", .Some(json_of(fresh))))
+}
+
+fn remove_series(mut s: State, id: str, at: u64) {
+    let json = region_json(s, id)
+    let .Some(list) = json.get_view("series") else { return }
+    let text = "["
+    for i in 0..list.len() {
+        if i == at { continue }
+        if list.at_view(i) is .Some(x) {
+            if text.len() > 1 { text.push(",") }
+            text.push(x.encode())
+        }
+    }
+    text.push("]")
+    store_json(mut s, id, with_member(json, "series", json_of(text)))
+}
+
+/// Every panel message.
+pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    match msg {
+        .Focus(field) => {
+            s.commit()
+            s.panel.focus = field.clone()
+            s.panel.open = ""
+        }
+        .Draft { field, text } => {
+            s.panel.draft_field = field.clone()
+            s.panel.draft = text.clone()
+            find_typed(mut s, field, text)
+        }
+        .Commit(field) => {
+            if s.panel.focus == field { s.panel.focus = "" }
+            if s.panel.draft_field == field {
+                let text: str = s.panel.draft.clone()
+                s.panel.draft_field = ""
+                if field == "nb|path|s" {
+                    s.panel.open = ""
+                    if text.trim() != "" { open_book(mut s, text.trim()) }
+                } else {
+                    put_field(mut s, field, text)
+                }
+            }
+        }
+        .Put { field, value } => {
+            s.panel.open = ""
+            put_field(mut s, field, value)
+        }
+        .Choose(key) => s.panel.open = if s.panel.open == key { "" } else { key.clone() }
+        .TogglePosition => s.panel.position_open = !s.panel.position_open
+        .Source { id, list } => {
+            s.panel.open = ""
+            set_source(mut s, id, list)
+        }
+        .AddSeries(id) => add_series(mut s, id)
+        .RemoveSeries { id, at } => remove_series(mut s, id, at)
+        .Dialog(what) => s.message = if what == "notebook" { "New notebook is not ported yet" } else { "Document settings and page setup are not ported yet" }
+        .FindOpen(replace) => {
+            s.commit()
+            s.panel.find_open = true
+            s.panel.find_replace = replace
+            s.panel.found = 0
+            cmds.focus(find_query_id())
+        }
+        .FindClose => {
+            s.panel.find_open = false
+            s.panel.focus = ""
+        }
+        .FindStep(forward) => find_step(mut s, forward)
+        .ReplaceOne => replace_one(mut s)
+        .ReplaceAll => replace_all(mut s)
+        .FindCase => {
+            s.panel.match_case = !s.panel.match_case
+            s.panel.found = 0
+        }
+        .FindWord => {
+            s.panel.whole_word = !s.panel.whole_word
+            s.panel.found = 0
+        }
+        .ReplaceRow => s.panel.find_replace = !s.panel.find_replace
+        .Tab(n) => s.panel.tab = n
+        .Reveal(id) => {
+            s.commit()
+            s.selected = id.clone()
+        }
+        .Section(rel) => toggle_section(mut s, rel)
+        .Note(rel) => open_note(mut s, rel)
+        .NewNote => new_in_book(mut s, false)
+        .NewSection => new_in_book(mut s, true)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fields
+// ---------------------------------------------------------------------------
+
+/// A labelled text field over `id|path|kind`.
+fn input(s: State, mut v: ui.View<Msg>, key: str, label: str, id: str, path: str, kind: str, placeholder: str, mono: bool) {
+    let field = "$id|$path|$kind"
+    let json = region_json(s, id)
+    let value = if s.panel.draft_field == field { s.panel.draft.clone() }
+        else if kind == "l" { localized(value_at(json, path), lang_tag(s)) }
+        else { shown_value(value_at(json, path)) }
+    labelled(mut v, key, label, s.dark) { mut v =>
+        text_input(mut v, "in", label, value, placeholder, mono, s.dark,
+            { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) },
+            .Panel(.Focus(field.clone())), .Panel(.Commit(field.clone())))
+    }
+}
+
+/// A select over fixed `(value, label)` pairs, `current` being the value chosen now.
+fn choose(s: State, mut v: ui.View<Msg>, key: str, label: str, field: str, current: str, values: Vec<str>, labels: Vec<str>) {
+    let at: u64 = 0
+    for i in 0..values.len() {
+        if values[i] == current { at = i }
+    }
+    labelled(mut v, key, label, s.dark) { mut v =>
+        select_box(mut v, "sel", labels, at, s.panel.open == field, s.dark, .Panel(.Choose(field.clone()))) { i =>
+            Msg.Panel(.Put { field: field.clone(), value: values[i].clone() })
+        }
+    }
+}
+
+fn pick(s: State, mut v: ui.View<Msg>, key: str, label: str, id: str, path: str, kind: str, fallback: str, values: Vec<str>, labels: Vec<str>) {
+    let now = shown_value(value_at(region_json(s, id), path))
+    let current = if now == "" { fallback.clone() } else { now }
+    choose(s, mut v, key, label, "$id|$path|$kind", current, values, labels)
+}
+
+/// A checkbox over a boolean; `unset` is what an absent value means.
+fn tick(s: State, mut v: ui.View<Msg>, key: str, label: str, id: str, path: str, kind: str, unset: bool) {
+    let now = value_at(region_json(s, id), path)
+    let on = if now.is_null() { unset } else { is_on(now) }
+    check_box(mut v, key, label, on, s.dark,
+        .Panel(.Put { field: "$id|$path|$kind", value: if on { "false" } else { "true" } }))
+}
+
+fn hint(s: State, mut v: ui.View<Msg>, key: str, text: str) {
+    let k = control_ink(s.dark)
+    let style = v.style(ui.Style { color: .Some(k.muted), font: ui.Font.sized(11.0, 0) })
+    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+        v.text_box("t", text, .Fill, .Hug, style)
+    }
+}
+
+fn subtitle(s: State, mut v: ui.View<Msg>, key: str, text: str) {
+    let k = control_ink(s.dark)
+    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 6.0 } }) { mut v =>
+        chrome_line(mut v, "t", text, 12.0, ui.FACE_SEMIBOLD, k.ink, 16.0)
+    }
+}
+
+fn pair(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h: .Hug, gap: 8.0 }) { mut v => body(mut v) }
+}
+
+fn named_tables(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in s.items {
+        if item.kind != "table" { continue }
+        let .Some(r) = find_region(s.doc, item.id) else { continue }
+        let name: str = member_str(r.json, "name").trim().clone()
+        if name != "" && r.json.get_view("rows").is_some() { out.push(move name) }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// The sections of each kind of region
+// ---------------------------------------------------------------------------
+
+fn result_fields(s: State, mut v: ui.View<Msg>, id: str) {
+    pair(mut v, "display") { mut v =>
+        input(s, mut v, "unit", tr(s, "inspector.resultUnit"), id, "display.unit", "s", tr(s, "inspector.automaticLower"), true)
+        input(s, mut v, "dec", tr(s, "inspector.decimals"), id, "display.decimals", "n", tr(s, "inspector.documentLower"), false)
+    }
+}
+
+fn display_name(s: State, mode: str) -> str {
+    let key = if mode == "formula" { "display.formula" }
+        else if mode == "result" { "display.result" }
+        else if mode == "name-result" { "display.nameResult" }
+        else if mode == "substituted" { "display.substituted" }
+        else { "display.formulaResult" }
+    tr(s, key)
+}
+
+fn math_fields(s: State, mut v: ui.View<Msg>, id: str, shows: bool) {
+    input(s, mut v, "note", tr(s, "inspector.note"), id, "note", "s", "", false)
+    if member_str(region_json(s, id), "note") != "" {
+        let values: Vec<str> = ["right", "left", "above", "below"]
+        let labels: Vec<str> = []
+        for side in values { labels.push(tr(s, "notebook.noteSide.$side")) }
+        pick(s, mut v, "side", tr(s, "inspector.notePosition"), id, "notePosition", "s", "right", values, labels)
+    }
+    result_fields(s, mut v, id)
+    if shows {
+        let doc_mode = shown_value(value_at(s.doc.json, "settings.display.mode"))
+        let values: Vec<str> = [""]
+        let labels: Vec<str> = [tr_with(s, "inspector.documentDefault", "display", display_name(s, doc_mode))]
+        let modes: Vec<str> = ["formula-result", "formula", "result", "name-result", "substituted"]
+        let examples: Vec<str> = ["C ≔ A·B = 400 mm²", "C ≔ A·B", "400 mm²", "C = 400 mm²", "C ≔ A·B = (20 mm)·(20 mm) = 400 mm²"]
+        for i in 0..modes.len() {
+            values.push(modes[i].clone())
+            labels.push("${display_name(s, modes[i])}: ${examples[i]}")
+        }
+        pick(s, mut v, "mode", tr(s, "inspector.display"), id, "display.mode", "s", "", values, labels)
+    }
+    tick(s, mut v, "off", tr(s, "inspector.exclude"), id, "disabled", "b", false)
+}
+
+fn choice_fields(s: State, mut v: ui.View<Msg>, id: str) {
+    let json = region_json(s, id)
+    let list = json.get_view("options") is .Some(o) && o.is_array()
+    input(s, mut v, "name", tr(s, "inspector.name"), id, "name", "s", "", true)
+    labelled(mut v, "from", tr(s, "inspector.optionsFrom"), s.dark) { mut v =>
+        let field = "$id|optionsFrom|s"
+        let labels: Vec<str> = [tr(s, "inspector.optionsFromTable"), tr(s, "inspector.optionsFromList")]
+        select_box(mut v, "sel", labels, if list { 1u64 } else { 0u64 }, s.panel.open == field, s.dark, .Panel(.Choose(field.clone()))) { i =>
+            Msg.Panel(.Source { id: id.clone(), list: i == 1 })
+        }
+    }
+    let name = member_str(json, "name")
+    if !list {
+        let names = named_tables(s)
+        let source = member_str(json, "source")
+        let values: Vec<str> = [""]
+        let labels: Vec<str> = [if names.len() > 0 || source != "" { tr(s, "inspector.choose") } else { tr(s, "inspector.noNamedTables") }]
+        for n in names {
+            values.push(n.clone())
+            labels.push(n.clone())
+        }
+        if source != "" && !names.contains(source.clone()) {
+            values.push(source.clone())
+            labels.push(source.clone())
+        }
+        let header: Vec<str> = []
+        let width: u64 = 1
+        for item in s.items {
+            let .Some(t) = find_region(s.doc, item.id) else { continue }
+            if t.kind != "table" || source == "" || member_str(t.json, "name").trim() != source { continue }
+            let rows = table_rows(t.json)
+            for row in rows {
+                if row.len() > width { width = row.len() }
+            }
+            if rows.len() > 0 && is_on(value_at(t.json, "header.row")) { header = rows[0].clone() }
+        }
+        let columns: Vec<str> = []
+        let column_labels: Vec<str> = []
+        for c in 0..width {
+            columns.push("${c + 1}")
+            column_labels.push(if c < header.len() && header[c] != "" { "${c + 1} · ${header[c]}" }
+                else { tr_int(s, "inspector.columnNumber", "n", c + 1) })
+        }
+        pair(mut v, "source") { mut v =>
+            pick(s, mut v, "table", tr(s, "inspector.table"), id, "source", "s", "", values, labels)
+            pick(s, mut v, "column", tr(s, "inspector.showsColumn"), id, "column", "n", "1", columns, column_labels)
+        }
+        hint(s, mut v, "h1", tr_with(s, "inspector.choiceTableHint", "name", if name == "" { tr(s, "inspector.theVariable") } else { name.clone() }))
+    } else {
+        input_lines(s, mut v, "options", tr(s, "inspector.options"), id, option_lines(json))
+        hint(s, mut v, "h1", tr(s, "inspector.choiceListHint"))
+    }
+    input(s, mut v, "index", tr(s, "inspector.optionNumberAs"), id, "index", "s", tr(s, "inspector.none"), true)
+    hint(s, mut v, "h2", tr(s, if list { "inspector.optionNumberListHint" } else { "inspector.optionNumberTableHint" }))
+    input(s, mut v, "note", tr(s, "inspector.note"), id, "note", "s", "", false)
+    tick(s, mut v, "off", tr(s, "inspector.exclude"), id, "disabled", "b", false)
+}
+
+/// The list of a choice, one field per option and an empty one to add another.
+fn input_lines(s: State, mut v: ui.View<Msg>, key: str, label: str, id: str, lines: Vec<str>) {
+    labelled(mut v, key, label, s.dark) { mut v =>
+        for i in 0..lines.len() + 1 {
+            let value: str = if i < lines.len() { lines[i].clone() } else { "" }
+            option_line(s, mut v, i, label, "$id|options.$i|s", value)
+        }
+    }
+}
+
+fn option_line(s: State, mut v: ui.View<Msg>, i: u64, label: str, field: str, stored: str) {
+    let value: str = if s.panel.draft_field == field { s.panel.draft.clone() } else { stored.clone() }
+    v.row_ix(i, ui.Box { h: .Hug }) { mut v =>
+        text_input(mut v, "in", label, value, "", true, s.dark,
+            { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) },
+            .Panel(.Focus(field.clone())), .Panel(.Commit(field.clone())))
+    }
+}
+
+fn column_name(c: u64) -> str {
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    if c < 26 { return letters[c..c + 1].clone() }
+    "${column_name(c / 26 - 1)}${column_name(c % 26)}"
+}
+
+fn sheet_fields(s: State, mut v: ui.View<Msg>, id: str) {
+    input(s, mut v, "name", tr(s, "inspector.name"), id, "name", "s", tr(s, "inspector.none"), true)
+    tick(s, mut v, "hrow", tr(s, "inspector.headerRow"), id, "header.row", "B", false)
+    tick(s, mut v, "hcol", tr(s, "inspector.headerColumn"), id, "header.column", "B", false)
+    let c: u64 = if s.editing is .Some(ed) && ed.id == id { ed.col } else { 0 }
+    subtitle(s, mut v, "column", tr_with(s, "inspector.column", "name", column_name(c)))
+    let values: Vec<str> = ["", "left", "center", "right"]
+    let labels: Vec<str> = [tr(s, "inspector.automatic"), tr(s, "inspector.left"), tr(s, "inspector.centre"), tr(s, "inspector.right")]
+    pair(mut v, "c1") { mut v =>
+        pick(s, mut v, "align", tr(s, "inspector.align"), id, "columns.$c.align", "s", "", values, labels)
+        input(s, mut v, "width", tr(s, "inspector.width"), id, "columns.$c.width", "n", tr(s, "inspector.auto"), false)
+    }
+    pair(mut v, "c2") { mut v =>
+        input(s, mut v, "cunit", tr(s, "inspector.unit"), id, "columns.$c.unit", "s", tr(s, "inspector.automaticLower"), true)
+        input(s, mut v, "cdec", tr(s, "inspector.decimals"), id, "columns.$c.decimals", "n", tr(s, "inspector.tableLower"), false)
+    }
+    input(s, mut v, "dec", tr(s, "inspector.decimals"), id, "display.decimals", "n", tr(s, "inspector.documentLower"), false)
+}
+
+fn button_line(s: State, mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let k = control_ink(s.dark)
+    let style = v.style(ui.Style {
+        color: .Some(k.ink), bg: .Some(ui.Color.from_rgb(if s.dark { 0xffffff } else { 0x000000 }, if s.dark { 0.07 } else { 0.05 }))
+        hover_bg: .Some(k.hover), border: .Some(k.border), border_w: 1.0, radius: 6.0
+        pad: ui.Insets.xy(10.0, 0.0), font: ui.Font.sized(12.5, 0)
+    })
+    v.col(key, ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+        v.button_box("b", label, .Hug, .Fixed(28.0), style, move msg)
+    }
+}
+
+fn series_title(s: State, mut v: ui.View<Msg>, id: str, i: u64, title: str) {
+    let k = control_ink(s.dark)
+    let line = v.style(ui.Style { bg: .Some(k.border) })
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+    v.row("title", ui.Box { h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
+        if s.selected == id && region_json(s, id).get_view("series") is .Some(_) && region_json(s, id).get_view("z").is_none() {
+            let dash = v.style(ui.Style { bg: .Some(series_colour(s, id, i)), radius: 1.5 })
+            v.rect("dash", ui.Box { w: .Fixed(12.0), h: .Fixed(3.0), style: dash })
+        }
+        chrome_line(mut v, "t", title, 12.0, ui.FACE_SEMIBOLD, k.ink, 16.0)
+        v.space()
+        link_button(mut v, "x", "✕", 12.0, 0, k.muted, 18.0, .Panel(.RemoveSeries { id: id.clone(), at: i }))
+    }
+}
+
+fn hex_digit(c: u8) -> u32 {
+    if c >= 48 && c <= 57 { (c - 48).to_u32() }
+    else if c >= 97 && c <= 102 { (c - 87).to_u32() }
+    else if c >= 65 && c <= 70 { (c - 55).to_u32() }
+    else { 0 }
+}
+
+/// A series' own `#rrggbb`, else its place in the plot's palette.
+fn series_colour(s: State, id: str, i: u64) -> ui.Color {
+    let own = shown_value(value_at(region_json(s, id), "series.$i.style.color"))
+    if own.len() == 7 && own.starts_with("#") {
+        let n: u32 = 0
+        for at in 1..7u64 { n = n * 16 + hex_digit(own.byte(at)) }
+        return rgb(n)
+    }
+    let palette: Vec<u32> = [0x2a78d6, 0xd9622b, 0x1b9e77, 0x9c5bd6]
+    rgb(palette[i % 4])
+}
+
+/// The "Colour" of a series, shown; there is no colour picker to change it with.
+fn swatch(s: State, mut v: ui.View<Msg>, id: str, i: u64) {
+    labelled(mut v, "colour", tr(s, "plot.colour"), s.dark) { mut v => swatch_box(s, mut v, id, i) }
+}
+
+fn swatch_box(s: State, mut v: ui.View<Msg>, id: str, i: u64) {
+    let k = control_ink(s.dark)
+    let box = v.style(ui.Style { bg: .Some(k.field), border: .Some(k.border), border_w: 1.0, radius: 5.0 })
+    let fill = v.style(ui.Style { bg: .Some(series_colour(s, id, i)) })
+    v.col("box", ui.Box { h: .Fixed(24.0), style: box, pad: ui.Insets.xy(5.0, 4.0) }) { mut v =>
+        v.rect("fill", ui.Box { h: .Fill, style: fill })
+    }
+}
+
+fn axis_title(s: State, mut v: ui.View<Msg>, text: str) {
+    let k = control_ink(s.dark)
+    let line = v.style(ui.Style { bg: .Some(k.border) })
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+    v.col("h", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 6.0 } }) { mut v =>
+        chrome_line(mut v, "t", text, 12.0, ui.FACE_SEMIBOLD, k.muted, 16.0)
+    }
+}
+
+fn plot_fields(s: State, mut v: ui.View<Msg>, id: str) {
+    for i in 0..series_count(s, id) {
+        v.col_ix(i, ui.Box { h: .Hug }) { mut v =>
+            let p = "series.$i"
+            let json = region_json(s, id)
+            let range = shown_value(value_at(json, "$p.range"))
+            let y = shown_value(value_at(json, "$p.y"))
+            series_title(s, mut v, id, i, tr_int(s, "plot.series", "n", i + 1))
+            input(s, mut v, "y", tr(s, "plot.plot"), id, "$p.y", "s", "M(x)", true)
+            pair(mut v, "xr") { mut v =>
+                input(s, mut v, "x", tr(s, if range != "" { "plot.variable" } else { "plot.xValues" }), id, "$p.x", "s",
+                    if range != "" { "x" } else { "1, 2, 3…" }, true)
+                input(s, mut v, "range", tr(s, "plot.range"), id, "$p.range", "s", tr(s, "plot.data"), true)
+            }
+            pair(mut v, "lc") { mut v =>
+                input(s, mut v, "label", tr(s, "plot.label"), id, "$p.label", "s",
+                    if y != "" { y.clone() } else { tr(s, "plot.seriesPlaceholder") }, false)
+                swatch(s, mut v, id, i)
+            }
+            draw_as(s, mut v, id, i)
+        }
+    }
+    button_line(s, mut v, "add", tr(s, "plot.addSeries"), .Panel(.AddSeries(id.clone())))
+    v.spacer("axes", .Fixed(1.0), .Fixed(8.0))
+    for a in 0..2u64 {
+        let axis = if a == 0 { "x" } else { "y" }
+        v.col_at("axis", a, ui.Box { h: .Hug }) { mut v =>
+            axis_title(s, mut v, tr(s, if a == 0 { "plot.horizontalAxis" } else { "plot.verticalAxis" }))
+            pair(mut v, "tu") { mut v =>
+                input(s, mut v, "title", tr(s, "plot.title"), id, "axes.$axis.label", "s", tr(s, "plot.automatic"), false)
+                input(s, mut v, "unit", tr(s, "plot.unit"), id, "axes.$axis.unit", "s", tr(s, "plot.automatic"), true)
+            }
+            pair(mut v, "ft") { mut v =>
+                input(s, mut v, "from", tr(s, "plot.from"), id, "axes.$axis.min", "n", tr(s, "plot.auto"), false)
+                input(s, mut v, "to", tr(s, "plot.to"), id, "axes.$axis.max", "n", tr(s, "plot.auto"), false)
+            }
+            tick(s, mut v, "log", tr(s, "plot.log"), id, "axes.$axis.log", "b", false)
+        }
+    }
+    tick(s, mut v, "grid", tr(s, "plot.grid"), id, "grid", "B", true)
+    let values: Vec<str> = ["", "top-right", "bottom-left", "bottom-right", "none"]
+    let labels: Vec<str> = [tr(s, "plot.topLeft"), tr(s, "plot.topRight"), tr(s, "plot.bottomLeft"), tr(s, "plot.bottomRight"), tr(s, "plot.none")]
+    let now = shown_value(value_at(region_json(s, id), "legend"))
+    choose(s, mut v, "legend", tr(s, "plot.legend"), "$id|legend|s", if now == "top-left" { "" } else { now.clone() }, values, labels)
+    tick(s, mut v, "extrema", tr(s, "plot.extrema"), id, "extrema", "b", false)
+}
+
+/// "Draw as" sets the line's style and dash together.
+fn draw_as(s: State, mut v: ui.View<Msg>, id: str, i: u64) {
+    let json = region_json(s, id)
+    let draw = shown_value(value_at(json, "series.$i.style.draw"))
+    let dash = shown_value(value_at(json, "series.$i.style.dash"))
+    let base = if draw != "" { draw.clone() } else if value_at(json, "series.$i.range").is_null() { "line+points" } else { "line" }
+    let current = if dash == "" { base.clone() } else { "$base:$dash" }
+    let values: Vec<str> = ["line", "line:dashed", "line:dotted", "points", "line+points"]
+    let labels: Vec<str> = [tr(s, "plot.line"), tr(s, "plot.dashedLine"), tr(s, "plot.dottedLine"), tr(s, "plot.points"), tr(s, "plot.linePoints")]
+    let styles: Vec<str> = []
+    for value in values {
+        let parts = value.split(":")
+        let with_draw = with_member(value_at(json, "series.$i.style"), "draw", json_str(parts[0]))
+        styles.push(if parts.len() > 1 { with_member(with_draw, "dash", json_str(parts[1])).encode() }
+            else { without_member(with_draw, "dash").encode() })
+    }
+    let at: u64 = 0
+    for k in 0..values.len() {
+        if values[k] == current { at = k }
+    }
+    labelled(mut v, "draw", tr(s, "plot.drawAs"), s.dark) { mut v =>
+        let field = "$id|series.$i.style|j"
+        select_box(mut v, "sel", labels, at, s.panel.open == field, s.dark, .Panel(.Choose(field.clone()))) { k =>
+            Msg.Panel(.Put { field: field.clone(), value: styles[k].clone() })
+        }
+    }
+}
+
+fn plot3_fields(s: State, mut v: ui.View<Msg>, id: str) {
+    for i in 0..series_count(s, id) {
+        v.col_ix(i, ui.Box { h: .Hug }) { mut v =>
+            let p = "series.$i"
+            let json = region_json(s, id)
+            let parametric = !value_at(json, "$p.parametric").is_null()
+            let curve = parametric && value_at(json, "$p.urange").is_null()
+            series_title(s, mut v, id, i, tr_int(s, "plot3d.series", "n", i + 1))
+            if parametric {
+                let names: Vec<str> = ["x", "y", "z"]
+                for a in 0..names.len() {
+                    v.col_at("p", a, ui.Box { h: .Hug }) { mut v =>
+                        input(s, mut v, "in", "${names[a]}(${if curve { "t" } else { "u, v" }})", id, "$p.parametric.$a", "s", "", true)
+                    }
+                }
+                if curve {
+                    input(s, mut v, "range", tr(s, "plot3d.tRange"), id, "$p.range", "s", tr(s, "plot3d.data"), true)
+                } else {
+                    pair(mut v, "uv") { mut v =>
+                        input(s, mut v, "u", tr(s, "plot3d.uRange"), id, "$p.urange", "s", "0..2*π", true)
+                        input(s, mut v, "v", tr(s, "plot3d.vRange"), id, "$p.vrange", "s", "0..π", true)
+                    }
+                }
+            } else {
+                input(s, mut v, "z", "z(x, y)", id, "$p.surface", "s", "x^2 - y^2", true)
+                pair(mut v, "xy") { mut v =>
+                    input(s, mut v, "xr", tr(s, "plot3d.xRange"), id, "$p.xrange", "s", tr(s, "plot3d.matrix"), true)
+                    input(s, mut v, "yr", tr(s, "plot3d.yRange"), id, "$p.yrange", "s", tr(s, "plot3d.matrix"), true)
+                }
+            }
+            input(s, mut v, "label", tr(s, "plot3d.label"), id, "$p.label", "s", tr(s, "plot3d.seriesPlaceholder"), false)
+        }
+    }
+    button_line(s, mut v, "add", tr(s, "plot3d.addSeries"), .Panel(.AddSeries(id.clone())))
+}
+
+fn kind_fields(s: State, mut v: ui.View<Msg>, id: str, kind: str, shows: bool) {
+    let json = region_json(s, id)
+    if kind == "math" { math_fields(s, mut v, id, shows) }
+    else if kind == "choice" { choice_fields(s, mut v, id) }
+    else if kind == "solve" {
+        let on = member_str(json, "show") == "value"
+        check_box(mut v, "show", tr(s, "inspector.showResult"), on, s.dark,
+            .Panel(.Put { field: "$id|show|s", value: if on { "" } else { "value" } }))
+        result_fields(s, mut v, id)
+        tick(s, mut v, "off", tr(s, "inspector.exclude"), id, "disabled", "b", false)
+    } else if kind == "text" {
+        let size = if value_at(s.doc.json, "styles.body.size").as_f64() is .Some(n) { number_text(n) } else { "10.5" }
+        input(s, mut v, "size", tr(s, "inspector.fontSizePt"), id, "style.size", "n", size, false)
+    } else if kind == "table" && json.get_view("rows").is_some() {
+        sheet_fields(s, mut v, id)
+    } else if kind == "table" {
+        input(s, mut v, "source", tr(s, "inspector.matrixShown"), id, "source", "s", "", true)
+        tick(s, mut v, "hrow", tr(s, "inspector.headerRow"), id, "header.row", "B", false)
+        tick(s, mut v, "hcol", tr(s, "inspector.headerColumn"), id, "header.column", "B", false)
+    } else if kind == "area" {
+        input(s, mut v, "title", tr(s, "inspector.title"), id, "title", "l", "", false)
+        tick(s, mut v, "collapsed", tr(s, "inspector.collapsed"), id, "collapsed", "b", false)
+    } else if kind == "plot2d" { plot_fields(s, mut v, id) }
+    else if kind == "plot3d" { plot3_fields(s, mut v, id) }
+    else if kind == "toc" {
+        let values: Vec<str> = ["headings", "figures", "tables", "checks"]
+        let labels: Vec<str> = [tr(s, "inspector.listHeadings"), tr(s, "inspector.listFigures"), tr(s, "inspector.listTables"), tr(s, "inspector.listChecks")]
+        pick(s, mut v, "of", tr(s, "inspector.lists"), id, "of", "s", "headings", values, labels)
+        input(s, mut v, "title", tr(s, "inspector.title"), id, "title", "s", "", false)
+    }
+}
+
+fn caption_section(s: State, mut v: ui.View<Msg>, id: str) {
+    section(mut v, "caption", tr(s, "inspector.caption"), s.dark) { mut v =>
+        let on = !value_at(region_json(s, id), "caption").is_null()
+        check_box(mut v, "show", tr(s, "inspector.showCaption"), on, s.dark,
+            .Panel(.Put { field: "$id|caption|j", value: if on { "" } else { "{\"text\":\"Caption\",\"position\":\"below\"}" } }))
+        if on {
+            input(s, mut v, "text", tr(s, "inspector.text"), id, "caption.text", "l", "", false)
+            let values: Vec<str> = ["above", "below"]
+            let labels: Vec<str> = [tr(s, "inspector.above"), tr(s, "inspector.below")]
+            pick(s, mut v, "position", tr(s, "inspector.position"), id, "caption.position", "s", "below", values, labels)
+        }
+    }
+}
+
+fn position_fields(s: State, mut v: ui.View<Msg>, id: str, kind: str) {
+    v.col("position", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        pair(mut v, "at") { mut v =>
+            input(s, mut v, "x", "X", id, "at.0", "n", "", false)
+            input(s, mut v, "y", "Y", id, "at.1", "n", "", false)
+        }
+        if kind == "text" {
+            input(s, mut v, "width", tr(s, "inspector.width"), id, "width", "n", tr(s, "inspector.auto"), false)
+        } else if kind == "area" {
+            input(s, mut v, "height", tr(s, "inspector.height"), id, "height", "n", "", false)
+        } else if kind == "image" || kind == "plot2d" || kind == "plot3d" {
+            pair(mut v, "size") { mut v =>
+                input(s, mut v, "w", tr(s, "inspector.width"), id, "size.0", "n", if kind == "image" { "" } else { "440" }, false)
+                input(s, mut v, "h", tr(s, "inspector.height"), id, "size.1", "n", if kind == "image" { "" } else { "260" }, false)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Nothing selected: the document
+// ---------------------------------------------------------------------------
+
+fn stat(s: State, mut v: ui.View<Msg>, key: str, label: str, value: str, bad: bool) {
+    let k = control_ink(s.dark)
+    v.row(key, ui.Box { h: .Fixed(26.0), align: .Center }) { mut v =>
+        chrome_line(mut v, "l", label, 13.0, 0, k.ink, 15.0)
+        v.space()
+        chrome_line(mut v, "v", value, 13.0, if bad { ui.FACE_SEMIBOLD } else { 0u8 }, if bad { k.error } else { k.muted }, 15.0)
+    }
+}
+
+fn document_summary(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    section(mut v, "doc", tr(s, "status.document"), s.dark) { mut v =>
+        if s.checks > 0 {
+            let value = if s.failing > 0 {
+                quire.i18n.tv(s.panel.lang, "status.failing", [quire.i18n.Arg.of_int("failing", s.failing.to_i64()),
+                    quire.i18n.Arg.of_int("total", s.checks.to_i64())])
+            } else { quire.i18n.plural(s.panel.lang, "inspector.allPass", s.checks.to_i64(), []) }
+            stat(s, mut v, "checks", tr(s, "inspector.checks"), value, s.failing > 0)
+        }
+        stat(s, mut v, "errors", tr(s, "inspector.errors"), if s.errors > 0 { "${s.errors}" } else { tr(s, "inspector.noErrors") }, s.errors > 0)
+        let paper = value_at(s.doc.json, "page.paper")
+        let name = if paper.is_null() { "A4" } else { shown_value(paper) }
+        stat(s, mut v, "pages", tr(s, "inspector.pages"), if name == "" { "${s.pages}" } else { "${s.pages} · $name" }, false)
+    }
+    section(mut v, "results", tr(s, "inspector.results"), s.dark) { mut v =>
+        let values: Vec<str> = ["working", ""]
+        let labels: Vec<str> = [tr(s, "inspector.unitsWorking"), tr(s, "inspector.unitsSI")]
+        let now = shown_value(value_at(s.doc.json, "settings.display.resultUnits"))
+        choose(s, mut v, "units", tr(s, "inspector.units"), "|settings.display.resultUnits|s",
+            if now == "working" { "working" } else { "" }, values, labels)
+        input(s, mut v, "dec", tr(s, "inspector.decimals"), "", "settings.display.decimals", "n", "4", false)
+    }
+    v.col("setup", ui.Box { h: .Hug, gap: 6.0, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        underlined(s, mut v, "document", "${tr(s, "setup.documentTitle")}…", .Panel(.Dialog("document")))
+        underlined(s, mut v, "page", "${tr(s, "setup.pageTitle")}…", .Panel(.Dialog("page")))
+    }
+    empty_note(s, mut v, tr(s, "inspector.selectRegion"))
+}
+
+/// `.insp-link` in the summary: underlined text.
+fn underlined(s: State, mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let k = control_ink(s.dark)
+    let wide = v.measure_text(label, ui.Font.sized(12.0, 0))
+    v.col(key, ui.Box { h: .Hug }) { mut v =>
+        link_button(mut v, "b", label, 12.0, 0, k.ink, 16.0, move msg)
+        let line = v.style(ui.Style { bg: .Some(k.ink) })
+        v.rect("line", ui.Box { w: .Fixed(wide), h: .Fixed(1.0), style: line })
+    }
+}
+
+fn empty_note(s: State, mut v: ui.View<Msg>, text: str) {
+    let k = control_ink(s.dark)
+    let style = v.style(ui.Style { color: .Some(k.muted), font: ui.Font.sized(13.0, 0) })
+    v.col("empty", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 18.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.text_box("t", text, .Fill, .Hug, style)
+    }
+}
+
+fn kind_title(s: State, kind: str) -> str {
+    let known: Vec<str> = ["math", "text", "image", "table", "area", "toc", "solve", "choice", "pagebreak", "plot2d", "plot3d"]
+    if known.contains(kind.clone()) { tr(s, "inspector.kind.$kind") } else { kind.clone() }
+}
+
+/// The right panel, 290 wide.
+pub fn inspector_view(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let k = control_ink(s.dark)
+    let side = v.style(ui.Style { bg: .Some(k.chrome) })
+    let rule = v.style(ui.Style { bg: .Some(k.border) })
+    v.row("inspector", ui.Box { w: .Fixed(290.0), h: .Fill, style: side }) { mut v =>
+        v.rect("border", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule })
+        v.scroll("body", ui.Box { w: .Fixed(289.0), h: .Fill, pad: ui.Insets { left: 14.0, top: 3.0, right: 14.0, bottom: 24.0 } }) { mut v =>
+            if find_region(s.doc, s.selected) is .Some(r) {
+                let shows = if s.item_index(s.selected) is .Some(i) { s.items[i].show } else { false }
+                v.col(r.id, ui.Box { h: .Hug }) { mut v =>
+                    section(mut v, "kind", kind_title(s, r.kind), s.dark) { mut v =>
+                        kind_fields(s, mut v, r.id, r.kind, shows)
+                    }
+                    if r.kind == "image" || r.kind == "table" || r.kind == "plot2d" || r.kind == "plot3d" {
+                        caption_section(s, mut v, r.id)
+                    }
+                    section(mut v, "place", "", s.dark) { mut v =>
+                        disclosure(mut v, "toggle", tr(s, "inspector.position"), s.panel.position_open, s.dark, .Panel(.TogglePosition))
+                        if s.panel.position_open { position_fields(s, mut v, r.id, r.kind) }
+                    }
+                }
+            } else {
+                document_summary(s, mut v)
+            }
+        }
+    }
+}

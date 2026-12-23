@@ -4,7 +4,7 @@ namespace quire.service.notebook
 priv const R: str = "/book"
 
 priv fn start() needs { std.sys.Fs } {
-    try { std.sys.Fs.make_dir_all(R)? } catch { std.sys.IoError { .. } => () }
+    try { std.sys.Fs.make_dir_all(R)? } catch { _ => assert false }
 }
 priv fn note(dir: str, title: str) -> str needs { std.sys.Fs } fails { BookError } {
     create_note(R, dir, title, "quire", .None)?
@@ -19,7 +19,7 @@ priv fn names(nodes: Vec<Node>) -> str {
 }
 priv fn top() -> str needs { std.sys.Fs } fails { BookError } { names(list(R)?.children) }
 priv fn put(path: str, text: str) needs { std.sys.Fs } {
-    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => () }
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { _ => assert false }
 }
 priv fn text_at(path: str) -> str needs { std.sys.Fs } {
     try { std.sys.Fs.read_text(path)? } catch { _ => "<missing>" }
@@ -67,13 +67,13 @@ test "lists sections first then notes in natural order" {
         let _ = sec("", "Mechanics")?
         put("/book/readme.txt", "not a note")
         let _ = sec("", "x")?
-        try { std.sys.Fs.rename("/book/x", "/book/.git")? } catch { std.sys.IoError { .. } => () }
+        try { std.sys.Fs.rename("/book/x", "/book/.git")? } catch { _ => assert false }
         assert top()? == "Mechanics, Ábaco, note 2, Note 10"
         let book = list(R)?
         assert book.children[1].rel == "Ábaco.quire"
         assert book.children[1].kind == Kind.Note
         assert book.children[1].modified.is_some()
-        assert !exists("/book/.quire-notebook.json")
+        assert !exists("/book/.quire-notebook.json")?
     }
 }
 
@@ -130,7 +130,7 @@ test "a damaged settings file is not touched by a read" {
         let _ = note("", "A")?
         put("/book/.quire-notebook.json", "not json at all")
         assert top()? == "A"
-        assert !exists("/book/.quire-notebook.json.damaged")
+        assert !exists("/book/.quire-notebook.json.damaged")?
         assert text_at("/book/.quire-notebook.json") == "not json at all"
     }
 }
@@ -199,12 +199,12 @@ test "a new section leaves every note where it was" {
         let _ = sec("Mech", "Fluids")?
         let _ = sec("Optics", "Lenses")?
         assert orders()? == "/: Intro, Labs, Mech, Optics, Thermo | Labs:  | Mech: Hooke, Waves, Statics, Euler, Newton, Fluids | Mech/Waves: Light, Sound | Mech/Statics:  | Mech/Fluids:  | Optics: Lenses | Optics/Lenses:  | Thermo: "
-        assert exists("/book/Mech/Waves/Sound.quire") && exists("/book/Mech/Hooke.quire")
+        assert exists("/book/Mech/Waves/Sound.quire")? && exists("/book/Mech/Hooke.quire")?
     }
 }
 
 test "the order survives every operation" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("XDG_DATA_HOME", "/xdg")])?), std.sys.Clock.Fixed, std.sys.MemFs } {
         arranged()?
         let _ = create_note(R, "Mech", "Kepler", "quire", .Some(1))?
         assert orders()?.contains("Mech: Hooke, Kepler, Waves, Euler, Newton |")
@@ -214,8 +214,8 @@ test "the order survives every operation" {
         assert orders()?.starts_with("/: Intro, Mechanics, Optics | Mechanics: Hooke, Kepler, Waves, Bernoulli, Newton | Mechanics/Waves: Light, Sound")
         let _ = duplicate(R, "Mechanics/Kepler.quire")?
         assert orders()?.contains("Mechanics: Hooke, Kepler, Kepler copy, Waves, Bernoulli, Newton |")
-        assert trash(R, "Mechanics/Kepler copy.quire")? == ".trash/Kepler copy.quire"
-        assert exists("/book/.trash/Kepler copy.quire/document.json")
+        assert trash(R, "Mechanics/Kepler copy.quire")? == "/xdg/Trash/files/Kepler copy.quire"
+        assert exists("/xdg/Trash/files/Kepler copy.quire/document.json")?
         assert orders()?.contains("Mechanics: Hooke, Kepler, Waves, Bernoulli, Newton |")
         let _ = move_item(R, "Mechanics/Waves", "Optics", .None)?
         assert orders()? == "/: Intro, Mechanics, Optics | Mechanics: Hooke, Kepler, Bernoulli, Newton | Optics: Waves | Optics/Waves: Light, Sound"
@@ -224,17 +224,17 @@ test "the order survives every operation" {
         let _ = trash(R, "Mechanics/Waves")?
         let _ = sec("Mechanics", "Waves")?
         assert orders()?.contains("Mechanics/Waves:  |")
-        assert exists("/book/.trash/Waves/Sound.quire/document.json")
+        assert exists("/xdg/Trash/files/Waves/Sound.quire/document.json")?
     }
 }
 
 test "trashing two of one name keeps both" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("XDG_DATA_HOME", "/xdg")])?), std.sys.Clock.Fixed, std.sys.MemFs } {
         start()
         let _ = note("", "A")?
-        assert trash(R, "A.quire")? == ".trash/A.quire"
+        assert trash(R, "A.quire")? == "/xdg/Trash/files/A.quire"
         let _ = note("", "A")?
-        assert trash(R, "A.quire")? == ".trash/A 2.quire"
+        assert trash(R, "A.quire")? == "/xdg/Trash/files/A 2.quire"
         assert (try trash(R, "A.quire")).is_err()
         assert (try trash(R, "")).is_err()
         assert (try trash(R, "../book")).is_err()
@@ -278,7 +278,7 @@ test "a move of several checks everything before moving anything" {
         let _ = note("Optics/Inner", "Hooke")?
         let two: Vec<str> = ["Mech/Hooke.quire", "Optics/Inner/Hooke.quire"]
         assert refused_move(two, "")
-        assert exists("/book/Mech/Hooke.quire") && exists("/book/Optics/Inner/Hooke.quire")
+        assert exists("/book/Mech/Hooke.quire")? && exists("/book/Optics/Inner/Hooke.quire")?
     }
 }
 
@@ -302,7 +302,7 @@ test "styles are checked" {
         set_style(R, "A.quire", Style { icon: .Some("📐") })?
         assert (list(R)?.children[0].icon ?? "") == "📐"
         set_style(R, "A.quire", Style {})?
-        assert !exists("/book/.quire-notebook.json")
+        assert !exists("/book/.quire-notebook.json")?
     }
 }
 
@@ -338,7 +338,7 @@ test "plain djot drops markup" {
 }
 
 test "paths never leave the notebook" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("XDG_DATA_HOME", "/xdg")])?), std.sys.Clock.Fixed, std.sys.MemFs } {
         start()
         let _ = note("", "A")?
         assert (try create_note(R, "..", "x", "quire", .None)).is_err()

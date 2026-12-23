@@ -1,5 +1,5 @@
 /// Draws what the engine sampled for a plot: 2D curves and points, or an orthographic 3D view.
-/// Uses the fonts of `quire.app.math_view`.
+/// Sizes, places and colours are those of `app/src/Plot.tsx` and `styles.css`.
 namespace quire.app.plot_view
 
 /// The colours a plot is drawn in.
@@ -9,7 +9,7 @@ pub struct Theme { bg: ui.Color, ink: ui.Color, muted: ui.Color, grid: ui.Color,
 pub fn Theme.light() -> Theme {
     Theme {
         bg: ui.Color.from_rgb(0xffffff, 1.0)
-        ink: ui.Color.from_rgb(0x1c1c1a, 1.0)
+        ink: ui.Color.from_rgb(0x3d3d3a, 1.0)
         muted: ui.Color.from_rgb(0x52514e, 1.0)
         grid: ui.Color.from_rgb(0xe6e5e1, 1.0)
         axis: ui.Color.from_rgb(0x9b9a95, 1.0)
@@ -63,28 +63,21 @@ fn series_color(p: quire.eval.plot.PlotOutcome, k: u64) -> ui.Color {
     ui.Color.from_rgb(if p.view.palette == "smath" { SMATH_COLORS[k % 6] } else { SERIES_COLORS[k % 8] }, 1.0)
 }
 
-/// Text size of numbers and names.
-const SIZE: f32 = 11.5
+/// Text size of numbers, extrema and legend names; of the axis titles.
+const SIZE: f32 = 11.0
+const TITLE: f32 = 11.5
 
 /// Draws `p` in a box `width` by `height`.
 pub fn draw<Msg>(mut v: ui.View<Msg>, key: str, p: quire.eval.plot.PlotOutcome, width: f32, height: f32, theme: Theme) {
     draw_labelled(mut v, key, p, width, height, theme, Labels {})
 }
 
-fn corner_legend(where: str) -> bool { where.starts_with("top-") || where.starts_with("bottom-") }
-
 pub fn draw_labelled<Msg>(mut v: ui.View<Msg>, key: str, p: quire.eval.plot.PlotOutcome, width: f32, height: f32, theme: Theme, labels: Labels) {
     let back = v.style(ui.Style { bg: .Some(theme.bg) })
-    let outer = v.open_col(key, ui.Box { w: ui.Sizing.Fixed { pt: width }, h: ui.Sizing.Fixed { pt: height }, style: back })
-    // a legend the region places in a corner is drawn inside the 2D plot; else it is a row on top
-    let row = p.series.len() > 1 && p.view.legend != "none" && (p.three || !corner_legend(p.view.legend))
-    let head: f32 = if row { 20.0 } else { 0.0 }
-    if row { draw_legend(mut v, p, width, theme, labels) }
-    let area = v.open_stack("area", ui.Box.fixed(width, height - head))
-    let next: u64 = if p.three { draw_3d(mut v, p, width, height - head, theme, labels) } else { draw_2d(mut v, p, width, height - head, theme, labels) }
+    let area = v.open_stack(key, ui.Box { w: ui.Sizing.Fixed { pt: width }, h: ui.Sizing.Fixed { pt: height }, style: back })
+    let next: u64 = if p.three { draw_3d(mut v, p, width, height, theme, labels) } else { draw_2d(mut v, p, width, height, theme, labels) }
     draw_errors(mut v, p, next, width, theme)
     v.end(move area)
-    v.end(move outer)
 }
 
 fn series_name(p: quire.eval.plot.PlotOutcome, labels: Labels, k: u64) -> str {
@@ -94,41 +87,80 @@ fn series_name(p: quire.eval.plot.PlotOutcome, labels: Labels, k: u64) -> str {
     if k < labels.series.len() && labels.series[k].len() > 0 { labels.series[k].clone() } else { "Series ${k + 1}" }
 }
 
-fn text_style<Msg>(mut v: ui.View<Msg>, ink: ui.Color) -> ui.StyleId {
-    v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(SIZE, quire.app.math_view.MATH_FACE) })
-}
-
-fn width_of(s: str) -> f32 { quire.app.math_view.text_width(s, quire.app.math_view.UPRIGHT, SIZE) }
-
-/// `s` with its baseline at `y`, its left, middle or right at `x` as `anchor` is 0, 1 or 2; kept
-/// inside an area `w` wide.
-fn label<Msg>(mut v: ui.View<Msg>, i: u64, s: str, x: f32, y: f32, anchor: u8, w: f32, style: ui.StyleId) {
-    let len = width_of(s)
-    let at = match anchor { 0u8 => x, 1u8 => x - len / 2.0, _ => x - len }
-    let at = std.f32.max(0.0, std.f32.min(at, w - len))
-    quire.app.math_view.place_text(mut v, i, s, at, y - 0.762 * SIZE, len, SIZE, style)
-}
-
-fn draw_legend<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32, theme: Theme, labels: Labels) {
-    let g = v.open_row("legend", ui.Box { w: ui.Sizing.Fixed { pt: width }, h: ui.Sizing.Fixed { pt: 20.0 }, gap: 14.0, align: ui.Align.Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 } })
-    let style = text_style(mut v, theme.ink)
-    for k in 0..p.series.len() {
-        let name = series_name(p, labels, k)
-        let item = v.open_row_ix(k, ui.Box { w: ui.Sizing.Hug, h: ui.Sizing.Fixed { pt: 16.0 }, gap: 5.0, align: ui.Align.Center })
-        let dot = v.style(ui.Style { bg: .Some(series_color(p, k)), radius: 2.0 })
-        v.rect("dot", ui.Box { w: ui.Sizing.Fixed { pt: 12.0 }, h: ui.Sizing.Fixed { pt: 4.0 }, style: dot })
-        v.text_box("name", name, ui.Sizing.Fixed { pt: width_of(name) + 4.0 }, ui.Sizing.Fixed { pt: SIZE * 1.3 }, style)
-        v.end(move item)
+fn entry(table: [u64], cp: u64) -> Option<u64> {
+    let lo: u64 = 0
+    let hi: u64 = table.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let c = table[mid] >> 40
+        if c == cp { return .Some(table[mid]) }
+        if c < cp { lo = mid + 1 } else { hi = mid }
     }
-    v.end(move g)
+    .None
+}
+
+/// The width of `s` in the plot's face.
+fn sans_width(s: str, size: f32) -> f32 {
+    let w: f32 = 0.0
+    for c: u32 in s.chars() {
+        let em: u64 = if entry(SANS_ADVANCES[0..SANS_ADVANCES.len()], c.to_u64()) is .Some(e) { e & 0xffffff } else { 600 }
+        w += em.to_f64().to_f32() / 1000.0 * size
+    }
+    w
+}
+
+fn text_style<Msg>(mut v: ui.View<Msg>, ink: ui.Color, size: f32) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, 0u8) })
+}
+
+/// `s` with its baseline at `y`, its left, middle or right at `x` as `anchor` is 0, 1 or 2.
+fn label<Msg>(mut v: ui.View<Msg>, i: u64, s: str, x: f32, y: f32, anchor: u8, size: f32, style: ui.StyleId) {
+    let len = sans_width(s, size)
+    let at = match anchor { 0u8 => x, 1u8 => x - len / 2.0, _ => x - len }
+    let left = std.f32.max(at, 0.0)
+    let top = std.f32.max(y + 0.5 - BASELINE * size, 0.0)
+    let tall = size * 1.4
+    let hold = v.open_col_ix(i, ui.Box { w: ui.Sizing.Fixed { pt: left + len + 6.0 }, h: ui.Sizing.Fixed { pt: top + tall }, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } })
+    v.text_box("t", s, ui.Sizing.Fixed { pt: len + 6.0 }, ui.Sizing.Fixed { pt: tall }, style)
+    v.end(move hold)
+}
+
+/// Where the ui puts the baseline below the top of a line of the system face, in ems.
+const BASELINE: f32 = 1.069
+
+/// `s` reading upwards, its baseline at `x`, centred on `cy`, as runs of pixels.
+fn turned(mut t: Vec<ui.engine.TriInst>, s: str, x: f32, cy: f32, ink: ui.Color) {
+    let pen = cy + sans_width(s, TITLE) / 2.0
+    for c: u32 in s.chars() {
+        if entry(SANS_GLYPHS[0..SANS_GLYPHS.len()], c.to_u64()) is .Some(g) {
+            let start = (g >> 8) & 0xffffff
+            for k in start..start + (g & 0xff) {
+                let word = SANS_RUNS[k / 2]
+                let run = if k % 2 == 0 { word & 0xffffffff } else { word >> 32 }
+                let gx = (run & 0xff).to_f64().to_f32() - 8.0
+                let gy = ((run >> 8) & 0xff).to_f64().to_f32() - 28.0
+                let long = ((run >> 16) & 0xff).to_f64().to_f32()
+                let level = ((run >> 24) & 0xff).to_f64().to_f32() / 15.0
+                let left = x + gy / 2.0
+                let bottom = pen - gx / 2.0
+                let tone = ui.Color.scale_alpha(ink, level)
+                let top = bottom - long / 2.0
+                t.push(ui.engine.tri_inst(left, top, left + 0.5, top, left + 0.5, bottom, tone, tone, tone, 1.0, ui.engine.NO_CLIP, 0u32))
+                t.push(ui.engine.tri_inst(left, top, left + 0.5, bottom, left, bottom, tone, tone, tone, 1.0, ui.engine.NO_CLIP, 0u32))
+            }
+        }
+        let mut_one: str = ""
+        std.text.push_scalar(mut mut_one, c)
+        pen -= sans_width(mut_one, TITLE)
+    }
 }
 
 fn draw_errors<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, first: u64, width: f32, theme: Theme) {
-    let style = text_style(mut v, theme.error)
+    let style = text_style(mut v, theme.error, SIZE)
     let line: u64 = 0
     for k in 0..p.series.len() {
         if p.series[k].error is .Some(why) {
-            label(mut v, first + line, why, 8.0, 16.0 + 16.0 * line.to_f64().to_f32(), 0u8, width, style)
+            label(mut v, first + line, why, 8.0, 16.0 + 16.0 * line.to_f64().to_f32(), 0u8, SIZE, style)
             line += 1
         }
     }
@@ -155,7 +187,7 @@ fn named(of_region: Option<str>, given: str) -> str {
 fn number(v: f64, step: f64, group: bool) -> str {
     let s = fmt(v, step)
     let s = if group { quire.app.math_view.group_digits(s) } else { s }
-    s.replace("-", "−")
+    s
 }
 
 fn step_of(t: Vec<f64>) -> f64 { if t.len() > 1 { t[1] - t[0] } else { 1.0 } }
@@ -169,6 +201,11 @@ struct Stroke { x0: f32, y0: f32, x1: f32, y1: f32, width: f32, ink: ui.Color, k
 
 fn stroke(mut s: Strokes, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, ink: ui.Color) {
     s.at.push(Stroke { x0, y0, x1, y1, width, ink })
+}
+
+/// A series' line, with round ends.
+fn pen_line(mut s: Strokes, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, ink: ui.Color) {
+    s.at.push(Stroke { x0, y0, x1, y1, width, ink, kind: 3u8 })
 }
 
 fn dot(mut s: Strokes, x: f32, y: f32, diameter: f32, ink: ui.Color) {
@@ -195,6 +232,7 @@ fn paint_range(mut c: ui.canvas.Ctx, s: Vec<Stroke>, from: u64, to: u64) {
         match q.kind {
             1u8 => c.line(ui.canvas.Pt.new(q.x0 - 0.01, q.y0), ui.canvas.Pt.new(q.x0 + 0.01, q.y0), ui.canvas.StrokeStyle { ink: q.ink, width: q.width, caps: ui.CAP_ROUND }),
             2u8 => c.arc(ui.canvas.Pt.new(q.x0, q.y0), q.x1, 0.0, 6.2832, ui.canvas.StrokeStyle { ink: q.ink, width: q.width }),
+            3u8 => c.line(ui.canvas.Pt.new(q.x0, q.y0), ui.canvas.Pt.new(q.x1, q.y1), ui.canvas.StrokeStyle { ink: q.ink, width: q.width, caps: ui.CAP_ROUND }),
             _ => c.line(ui.canvas.Pt.new(q.x0, q.y0), ui.canvas.Pt.new(q.x1, q.y1), ui.canvas.StrokeStyle { ink: q.ink, width: q.width }),
         }
     }
@@ -234,8 +272,11 @@ fn axis_ticks(s: Scale, count: u64) -> Vec<f64> {
 }
 
 fn tick_text(s: Scale, t: Vec<f64>, v: f64, group: bool) -> str {
-    if s.log { log_label(v).replace("-", "−") } else { number(v, step_of(t), group) }
+    if s.log { log_label(v) } else { number(v, step_of(t), group) }
 }
+
+/// Grid lines, axes and dots sit on whole pixels of a 2x screen.
+fn crisp(v: f32) -> f32 { std.f32.round(v * 2.0) / 2.0 }
 
 /// Draws the 2D plot and returns the next free child index.
 fn draw_2d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32, height: f32, theme: Theme, labels: Labels) -> u64 {
@@ -246,14 +287,20 @@ fn draw_2d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
     let xcount = count_for(width, 90.0)
     let group = labels.group_digits
     let yfirst = axis_ticks(y, ycount)
-    let longest: f32 = 0.0
-    for t in yfirst { longest = std.f32.max(longest, width_of(tick_text(y, yfirst, t, group))) }
+    let longest: u64 = 0
+    for t in yfirst {
+        let n: u64 = 0
+        for _: u32 in tick_text(y, yfirst, t, group).chars() { n += 1 }
+        longest = std.num.max<u64>(longest, n)
+    }
     let xtitle = axis_title(named(spec.x_label, labels.x), p.x_unit)
-    let ytitle = axis_title(named(spec.y_label, labels.y), p.y_unit)
-    let left: f32 = if p.axes { longest + 14.0 } else { 6.0 }
-    let top: f32 = if p.axes && ytitle.len() > 0 { 24.0 } else { 9.0 }
-    let right: f32 = if p.axes { 16.0 } else { 6.0 }
-    let bottom: f32 = if !p.axes { 6.0 } else if xtitle.len() > 0 { 36.0 } else { 21.0 }
+    // one series gives its name to the y axis
+    let given: str = if labels.y.len() > 0 { labels.y.clone() } else if p.series.len() == 1 && labels.series.len() == 1 { labels.series[0].clone() } else { "" }
+    let ytitle = axis_title(named(spec.y_label, given), p.y_unit)
+    let left: f32 = if p.axes { 18.0 + longest.to_f64().to_f32() * 6.6 + 8.0 } else { 6.0 }
+    let top: f32 = if p.axes { 10.0 } else { 6.0 }
+    let right: f32 = if p.axes { 14.0 } else { 6.0 }
+    let bottom: f32 = if p.axes { 40.0 } else { 6.0 }
     let f = Frame { left, top, w: std.f32.max(width - left - right, 1.0), h: std.f32.max(height - top - bottom, 1.0), x, y }
     if p.equal && !spec.x_log && !spec.y_log {
         let (ex, ey) = equal_spans(Span { lo: f.x.lo, hi: f.x.hi }, Span { lo: f.y.lo, hi: f.y.hi }, f.w.to_f64(), f.h.to_f64())
@@ -264,15 +311,14 @@ fn draw_2d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
     let yt = axis_ticks(f.y, ycount)
     let s = Strokes {}
     if p.grid {
-        for t in xt { stroke(mut s, f.sx(t), f.top, f.sx(t), f.top + f.h, 1.0, theme.grid) }
-        for t in yt { stroke(mut s, f.left, f.sy(t), f.left + f.w, f.sy(t), 1.0, theme.grid) }
+        for t in yt { stroke(mut s, f.left, crisp(f.sy(t)), f.left + f.w, crisp(f.sy(t)), 1.0, theme.grid) }
+        for t in xt { stroke(mut s, crisp(f.sx(t)), f.top, crisp(f.sx(t)), f.top + f.h, 1.0, theme.grid) }
     }
     if p.axes {
-        // the zero lines where they fall inside, then the two edges the numbers sit on
-        if !f.y.log && f.y.lo < 0.0 && f.y.hi > 0.0 { stroke(mut s, f.left, f.sy(0.0), f.left + f.w, f.sy(0.0), 1.0, theme.axis) }
-        if !f.x.log && f.x.lo < 0.0 && f.x.hi > 0.0 { stroke(mut s, f.sx(0.0), f.top, f.sx(0.0), f.top + f.h, 1.0, theme.axis) }
-        stroke(mut s, f.left, f.top, f.left, f.top + f.h, 1.0, theme.axis)
-        stroke(mut s, f.left, f.top + f.h, f.left + f.w, f.top + f.h, 1.0, theme.axis)
+        stroke(mut s, f.left, crisp(f.top + f.h), f.left + f.w, crisp(f.top + f.h), 1.0, theme.axis)
+        stroke(mut s, crisp(f.left), f.top, crisp(f.left), f.top + f.h, 1.0, theme.axis)
+        // the zero line where it falls inside
+        if !f.y.log && f.y.lo < 0.0 && f.y.hi > 0.0 { stroke(mut s, f.left, crisp(f.sy(0.0)), f.left + f.w, crisp(f.sy(0.0)), 1.0, ui.Color.from_rgb(0xb9b8b3, 1.0)) }
     }
     for k in 0..p.series.len() {
         if p.series[k].error is .Some(_) { continue }
@@ -288,59 +334,77 @@ fn draw_2d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
                 let px = f.sx(p.series[k].xs[i])
                 let py = f.sy(p.series[k].ys[i])
                 if !f.holds(px, py) { continue }
-                dot(mut s, px, py, 8.0, series_color(p, k))
-                let value = sig4(p.series[k].ys[i]).replace("-", "−")
+                dot(mut s, px, py, 10.0, ui.Color.from_rgb(0xffffff, 1.0))
+                dot(mut s, px, py, 6.0, series_color(p, k))
+                let value = sig4(p.series[k].ys[i])
                 extrema.push((px, py, if unit.len() > 0 { "$value $unit" } else { value }))
             }
         }
     }
-    // the legend inside a corner of the plot
+    // the legend, inside a corner of the plot and over its lines
     let legend: Vec<(f32, f32, str)> = []
-    if p.series.len() > 1 && corner_legend(spec.legend) {
-        let wide: f32 = 0.0
-        for k in 0..p.series.len() { wide = std.f32.max(wide, width_of(series_name(p, labels, k))) }
-        let tall = 16.0 * p.series.len().to_f64().to_f32()
-        let lx = if spec.legend.ends_with("right") { f.left + f.w - wide - 28.0 } else { f.left + 8.0 }
-        let ly = if spec.legend.starts_with("bottom") { f.top + f.h - tall - 6.0 } else { f.top + 6.0 }
+    if p.series.len() > 1 && spec.legend != "none" {
+        let chars: u64 = 0
         for k in 0..p.series.len() {
-            let mid = ly + 8.0 + 16.0 * k.to_f64().to_f32()
+            let n: u64 = 0
+            for _: u32 in series_name(p, labels, k).chars() { n += 1 }
+            chars = std.num.max<u64>(chars, n)
+        }
+        let wide = 30.0 + chars.to_f64().to_f32() * 6.3
+        let tall = 16.0 * p.series.len().to_f64().to_f32() + 8.0
+        let lx = if spec.legend.ends_with("right") { width - right - wide - 8.0 } else { left + 8.0 }
+        let ly = if spec.legend.starts_with("bottom") { height - bottom - tall - 6.0 } else { top + 6.0 }
+        stroke(mut s, lx, ly + tall / 2.0, lx + wide, ly + tall / 2.0, tall, ui.Color.from_rgb(0xffffff, 0.88))
+        for edge in [ly, ly + tall] { stroke(mut s, lx, edge, lx + wide, edge, 1.0, theme.grid) }
+        for edge in [lx, lx + wide] { stroke(mut s, edge, ly, edge, ly + tall, 1.0, theme.grid) }
+        for k in 0..p.series.len() {
+            let mid = ly + 12.0 + 16.0 * k.to_f64().to_f32()
             if p.series[k].connect && p.series[k].style.draw != "points" {
-                stroke(mut s, lx, mid, lx + 14.0, mid, 2.5, series_color(p, k))
+                stroke(mut s, lx + 8.0, mid, lx + 22.0, mid, 2.5, series_color(p, k))
             } else {
-                dot(mut s, lx + 7.0, mid, 7.0, series_color(p, k))
+                dot(mut s, lx + 15.0, mid, 7.0, series_color(p, k))
             }
-            legend.push((lx + 20.0, mid + 4.0, series_name(p, labels, k)))
+            legend.push((lx + 28.0, mid + 4.0, series_name(p, labels, k)))
         }
     }
     paint(mut v, s, width, height)
     let i: u64 = 0
-    let muted = text_style(mut v, theme.muted)
-    let ink = text_style(mut v, theme.ink)
+    let muted = text_style(mut v, theme.muted, SIZE)
+    let dark = text_style(mut v, ui.Color.from_rgb(0x0b0b0b, 1.0), SIZE)
+    let halo = text_style(mut v, theme.bg, SIZE)
+    let title = text_style(mut v, theme.ink, TITLE)
     if p.axes {
         for t in yt {
-            label(mut v, i, tick_text(f.y, yt, t, group), f.left - 6.0, f.sy(t) + 0.33 * SIZE, 2u8, width, muted)
+            label(mut v, i, tick_text(f.y, yt, t, group), f.left - 6.0, f.sy(t) + 3.5, 2u8, SIZE, muted)
             i += 1
         }
         for t in xt {
-            label(mut v, i, tick_text(f.x, xt, t, group), f.sx(t), f.top + f.h + 14.0, 1u8, width, muted)
+            label(mut v, i, tick_text(f.x, xt, t, group), f.sx(t), f.top + f.h + 14.0, 1u8, SIZE, muted)
             i += 1
         }
         if xtitle.len() > 0 {
-            label(mut v, i, xtitle, f.left + f.w / 2.0, f.top + f.h + 30.0, 1u8, width, ink)
+            label(mut v, i, xtitle, f.left + f.w / 2.0, height - 6.0, 1u8, TITLE, title)
             i += 1
         }
         if ytitle.len() > 0 {
-            label(mut v, i, ytitle, 6.0, 12.0, 0u8, width, ink)
-            i += 1
+            let tris: Vec<ui.engine.TriInst> = []
+            turned(mut tris, ytitle, 11.0, f.top + f.h / 2.0 + 0.5, theme.ink)
+            v.tris(tris.view_of())
         }
     }
     for (px, py, value) in extrema {
-        let y = if py < f.top + 16.0 { py + 16.0 } else { py - 8.0 }
-        label(mut v, i, value, px, y, 1u8, width, ink)
+        let cx = std.f32.min(std.f32.max(px, left + 30.0), width - right - 30.0)
+        let y = if py < top + 16.0 { py + 16.0 } else { py - 8.0 }
+        // a white edge around the figures, to read them over the curve
+        for (dx, dy) in [(-1.0f32, 0.0f32), (1.0f32, 0.0f32), (0.0f32, -1.0f32), (0.0f32, 1.0f32)] {
+            label(mut v, i, value, cx + dx, y + dy, 1u8, SIZE, halo)
+            i += 1
+        }
+        label(mut v, i, value, cx, y, 1u8, SIZE, dark)
         i += 1
     }
     for (lx, ly, name) in legend {
-        label(mut v, i, name, lx, ly, 0u8, width, ink)
+        label(mut v, i, name, lx, ly, 0u8, SIZE, dark)
         i += 1
     }
     // marker labels start at their point and hang below and to the right of it
@@ -354,9 +418,8 @@ fn draw_2d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
                 let text: str = if mark.text is .Some(t) { t } else { "" }
                 let size = mark.size.to_f32()
                 let tone = if mark.color is .Some(c) { if css(c) is .Some(x) { x } else { series_color(p, k) } } else { series_color(p, k) }
-                let style = v.style(ui.Style { color: .Some(tone), font: ui.Font.sized(size, quire.app.math_view.MATH_FACE) })
-                let long = quire.app.math_view.text_width(text, quire.app.math_view.UPRIGHT, size)
-                quire.app.math_view.place_text(mut v, i, text, px + 2.0, py + size + 2.0 - 0.762 * size, long, size, style)
+                let style = text_style(mut v, tone, size)
+                label(mut v, i, text, px + 2.0, py + size + 2.0, 0u8, size, style)
                 i += 1
             }
         }
@@ -392,7 +455,7 @@ fn line_in(mut s: Strokes, f: Frame, x0: f32, y0: f32, x1: f32, y1: f32, width: 
     if clip(x0, y0, x1, y1, f.left, f.top, f.left + f.w, f.top + f.h) is .Some(c) {
         let (a, b, d, e) = c
         if !(on > 0.0) {
-            stroke(mut s, a, b, d, e, width, ink)
+            pen_line(mut s, a, b, d, e, width, ink)
             return
         }
         let len = std.f32.sqrt((d - a) * (d - a) + (e - b) * (e - b))
@@ -417,7 +480,7 @@ fn series_strokes(mut s: Strokes, f: Frame, p: quire.eval.plot.PlotOutcome, k: u
     let ink = series_color(p, k)
     let dash = p.series[k].style.dash.clone()
     let kind = p.series[k].style.draw.clone()
-    let width: f32 = if p.series[k].style.width is .Some(w) { w.to_f32() } else { 1.8 }
+    let width: f32 = if p.series[k].style.width is .Some(w) { w.to_f32() } else { 2.0 }
     let on: f32 = if dash == "dashed" { 7.0 } else if dash == "dotted" { 1.5 } else { 0.0 }
     let off: f32 = if dash == "dashed" { 5.0 } else { 4.0 }
     let phase: f32 = 0.0
@@ -462,11 +525,17 @@ fn series_strokes(mut s: Strokes, f: Frame, p: quire.eval.plot.PlotOutcome, k: u
     if p.series[k].connect && kind != "points" && kind != "line+points" { return }
     // every data point, but about 20 along a sampled function
     let step = if n >= quire.eval.plot.SAMPLES { std.num.max<u64>(n / 20, 1) } else { 1 }
-    let d: f32 = if n / step > 40 { 5.0 } else { 7.0 }
+    let dense = n / step > 40
     for i in 0..n {
         if i % step != 0 && i + 1 != n { continue }
         let x = f.sx(p.series[k].xs[i])
         let y = f.sy(p.series[k].ys[i])
-        if f.holds(x, y) { dot(mut s, x, y, d, ink) }
+        if !f.holds(x, y) { continue }
+        if dense {
+            dot(mut s, x, y, 5.0, ink)
+        } else {
+            dot(mut s, x, y, 8.25, ui.Color.from_rgb(0xffffff, 1.0))
+            dot(mut s, x, y, 5.75, ink)
+        }
     }
 }

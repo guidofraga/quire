@@ -62,25 +62,49 @@ fn variable(s: str) -> bool {
         if n == 0 { first = c }
         n += 1
     }
-    n == 1 && ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || (first >= 0x3b1 && first <= 0x3c9) || first == 0x3d1 || first == 0x3d5 || first == 0x3f5)
+    n == 1 && ((first >= 0x391 && first <= 0x3a9) || (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || (first >= 0x3b1 && first <= 0x3c9) || first == 0x3d1 || first == 0x3d5 || first == 0x3f5)
 }
 
-fn letters(s: str, env: Env) -> Mbox {
-    if variable(s) {
-        let b = text(s, ITALIC, env.size)
-        b.w += 0.02 * env.size
-        b
-    } else {
-        upright(s, env)
-    }
+/// The mathematical italic letter MathML draws a one-letter name with.
+fn italic_of(c: u32) -> u32 {
+    if c >= 'A' && c <= 'Z' { return 0x1d434 + (c - 'A') }
+    if c == 'h' { return 0x210e }
+    if c >= 'a' && c <= 'z' { return 0x1d44e + (c - 'a') }
+    if c >= 0x391 && c <= 0x3a9 && c != 0x3a2 { return 0x1d6e2 + (c - 0x391) }
+    if c >= 0x3b1 && c <= 0x3c9 { return 0x1d6fc + (c - 0x3b1) }
+    if c == 0x3d1 { return 0x1d717 }
+    if c == 0x3d5 { return 0x1d719 }
+    if c == 0x3f5 { return 0x1d716 }
+    if c == 0x3d6 { return 0x1d71b }
+    c
+}
+
+/// `s` with its italic letters when it is one letter.
+fn slant(s: str) -> str {
+    let out: str = ""
+    for c: u32 in s.chars() { std.text.push_scalar(mut out, if variable(s) { italic_of(c) } else { c }) }
+    out
+}
+
+fn letters(s: str, env: Env) -> Mbox { upright(slant(s), env) }
+
+fn toned(mut b: Mbox, tone: u8) {
+    for r in mut b.runs { r.tone = tone }
+}
+
+fn unit_box(name: str, env: Env) -> Mbox {
+    let b = upright(name, env)
+    toned(mut b, UNIT_TONE)
+    b
 }
 
 /// A name, upright when it is a unit or constant, with its subscript.
 fn name_box(name: str, env: Env, names: Names) -> Mbox {
-    if names.units.contains(name) { return upright(name, env) }
+    if names.units.contains(name) { return unit_box(name, env) }
     let (base, sub) = ident_parts(name)
     let plain = names.constants.contains(name)
     let head = if plain { upright(base, env) } else { letters(base, env) }
+    if plain { toned(mut head, CONST_TONE) }
     if sub.len() == 0 { return head }
     scripts(head, Mbox {}, upright(sub, script(env)), env)
 }
@@ -151,7 +175,7 @@ fn walk(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
     match e {
         .Num(n) => if names.group_digits { upright(group_digits(n), env) } else { upright(n, env) }
         .Ident(n) => name_box(n, env, names)
-        .Unit(n) => upright(n, env)
+        .Unit(n) => unit_box(n, env)
         .Const(n) => {
             let (base, sub) = ident_parts(n)
             if sub.len() == 0 { upright(base, env) } else { scripts(upright(base, env), Mbox {}, upright(sub, script(env)), env) }
@@ -162,7 +186,6 @@ fn walk(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
         .Unary { op, x } => {
             let sym = match op { .Neg => "−", .Pos => "+", .PlusMinus => "±", .Not => "¬" }
             let b = upright(sym, env)
-            add(mut b, space(0.02, env))
             add(mut b, operand(x, 6, env, names, d))
             b
         }
@@ -176,7 +199,16 @@ fn walk(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
             let out = walk(first, env, names, d)
             for link in rest {
                 let sym = match link.op { .Eq => "=", .Ne => "≠", .Lt => "<", .Le => "≤", .Gt => ">", .Ge => "≥" }
-                operator(mut out, sym, 0.26, env)
+                if link.op == quire.ast.CmpOp.Eq {
+                    // bold, as the original sets a comparison's `=`
+                    let eq = upright(sym, env)
+                    place(mut eq, upright(sym, env), 0.4, 0.0)
+                    add(mut out, space(0.278, env))
+                    add(mut out, eq)
+                    add(mut out, space(0.278, env))
+                } else {
+                    operator(mut out, sym, 0.278, env)
+                }
                 add(mut out, walk(link.x, env, names, d))
             }
             out
@@ -204,7 +236,16 @@ fn walk(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
         }
         .Define { lhs, rhs, global } => {
             let out = walk(lhs, env, names, d)
-            operator(mut out, if global { "≡" } else { "≔" }, 0.26, env)
+            if names.marked.len() > 0 {
+                if lhs is .Ident(n) && n == names.marked {
+                    let x: f32 = 1.0
+                    while x + 1.0 <= out.w {
+                        line(mut out, x, 3.5, x + 1.2, 3.5, 1.0)
+                        x += 3.0
+                    }
+                }
+            }
+            operator(mut out, if global { "≡" } else { "≔" }, 0.278, env)
             add(mut out, walk(rhs, env, names, d))
             out
         }
@@ -212,16 +253,8 @@ fn walk(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
 }
 
 fn placeholder(env: Env) -> Mbox {
-    let s = env.size
-    let w = 0.5 * s
-    let h = 0.56 * s
-    let b = Mbox { w: w + 0.1 * s, asc: h, desc: 0.0 }
-    let x = 0.05 * s
-    let y = 0.0 - 0.02 * s
-    line(mut b, x, y, x + w, y, 0.8)
-    line(mut b, x, y - h, x + w, y - h, 0.8)
-    line(mut b, x, y, x, y - h, 0.8)
-    line(mut b, x + w, y, x + w, y - h, 0.8)
+    let b = upright("□", env)
+    toned(mut b, HOLE_TONE)
     b
 }
 
@@ -242,7 +275,7 @@ fn binary(op: quire.ast.BinaryOp, a: quire.ast.Expr, b: quire.ast.Expr, env: Env
             } else if unit {
                 add(mut out, space(HAIR_SPACE, env))
             } else {
-                operator(mut out, "·", 0.14, env)
+                operator(mut out, "·", 0.167, env)
             }
             add(mut out, right)
             out
@@ -280,7 +313,7 @@ fn binary(op: quire.ast.BinaryOp, a: quire.ast.Expr, b: quire.ast.Expr, env: Env
             }
             let need = binding(quire.ast.Expr.Binary { op, a: quire.ast.Expr.Placeholder, b: quire.ast.Expr.Placeholder })
             let out = operand(a, need, env, names, d)
-            operator(mut out, sym, 0.22, env)
+            operator(mut out, sym, if op == quire.ast.BinaryOp.Mod { 0.278 } else { 0.222 }, env)
             add(mut out, operand(b, need + 1, env, names, d))
             out
         }
@@ -292,7 +325,7 @@ fn comma_list(xs: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) -> Mbox {
     for k in 0..xs.len() {
         if k > 0 {
             add(mut out, upright(",", env))
-            add(mut out, space(if env.compact { 0.08 } else { 0.18 }, env))
+            add(mut out, space(0.167, env))
         }
         add(mut out, walk(xs[k], env, names, d))
     }
@@ -325,11 +358,10 @@ fn call(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) ->
     if (name == "sum" || name == "prod" || name == "product") && n == 4 {
         let small = script(env)
         let under = walk(args[1], small, names, d)
-        add(mut under, upright("=", small))
+        operator(mut under, "=", 0.278, small)
         add(mut under, walk(args[2], small, names, d))
-        let out = limits(big(if name == "sum" { "∑" } else { "∏" }, 1.35, env), walk(args[3], small, names, d), under, env)
-        add(mut out, space(0.16, env))
-        add(mut out, operand(args[0], 6, env, names, d))
+        let out = limits(big(if name == "sum" { "∑" } else { "∏" }, 1.25, env), walk(args[3], small, names, d), under, env)
+                add(mut out, operand(args[0], 6, env, names, d))
         return out
     }
     if name == "int" && (n == 4 || n == 2) {
@@ -365,7 +397,6 @@ fn call(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) ->
             add(mut low, walk(args[1], p, names, d))
         }
         let out = fraction(top, low, env)
-        add(mut out, space(0.12, env))
         add(mut out, operand(args[0], 6, env, names, d))
         return out
     }
@@ -375,7 +406,6 @@ fn call(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) ->
         add(mut under, upright("→", small))
         add(mut under, walk(args[2], small, names, d))
         let out = limits(upright("lim", env), Mbox {}, under, env)
-        add(mut out, space(0.18, env))
         add(mut out, operand(args[0], 6, env, names, d))
         return out
     }

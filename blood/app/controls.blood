@@ -58,7 +58,7 @@ fn low_byte(c: u32) -> u8 { (c & 255).to_u64().to_u8() }
 
 /// One line of chrome text in a box of height `h`, centred vertically.
 pub fn chrome_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: ui.Color, h: f32) {
-    v.row(key, ui.Box { h: .Fixed(h), align: .Center }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(h), align: .Center }) { mut v =>
         text_in(mut v, "t", text, size, face, ink)
     }
 }
@@ -66,7 +66,7 @@ pub fn chrome_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8
 /// `.insp-field`: the label over its control, 3 apart, 8 below. Call `body` to declare the control.
 pub fn labelled(mut v: ui.View<Msg>, key: str, label: str, dark: bool, body: |mut ui.View<Msg>| -> ()) {
     let k = control_ink(dark)
-    v.col(key, ui.Box { h: .Hug, gap: 3.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+    v.col(key, ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 7.0 } }) { mut v =>
         chrome_line(mut v, "label", label, 11.5, 0, k.muted, 15.0)
         body(mut v)
     }
@@ -77,26 +77,21 @@ pub fn labelled(mut v: ui.View<Msg>, key: str, label: str, dark: bool, body: |mu
 pub fn text_input(mut v: ui.View<Msg>, key: str, label: str, value: str, placeholder: str, mono: bool, dark: bool,
     change: |move str| -> Msg, move focus: Msg, move commit: Msg) {
     let k = control_ink(dark)
-    let font = if mono { ui.Font.sized(12.0, ui.FACE_MONO) } else { ui.Font.sized(12.5, 0) }
+    // the hint of an empty field is not code, so it is set in the interface's face
+    let font = if mono && value != "" { ui.Font.sized(12.0, ui.FACE_MONO) } else { ui.Font.sized(12.5, 0) }
     let style = v.style(ui.Style {
-        color: .Some(k.field_ink), bg: .Some(k.field), border: .Some(k.field_border), border_w: 1.0, radius: 5.0
+        color: .Some(if value == "" { rgb(0x767981) } else { k.field_ink }), bg: .Some(k.field), border: .Some(k.field_border), border_w: 1.0, radius: 5.0
         pad: ui.Insets.xy(8.0, 3.0), font, caret_ink: .Some(k.field_ink)
     })
     v.stack(key, ui.Box { h: .Fixed(24.0) }) { mut v =>
-        v.field("in", label, value, ui.FieldSpec { style, h: .Fixed(24.0) }) { move t => change(move t) }
+        // the toolkit shows a field's label as its placeholder
+        v.field("in", placeholder, value, ui.FieldSpec { style, h: .Fixed(24.0) }) { move t => change(move t) }
         v.on_input { move e =>
             match e.kind {
                 .Focus => ui.Reply.Send(focus.clone())
                 .Blur => ui.Reply.Send(commit.clone())
                 .Key { key, repeat: _ } => if key is .Enter { ui.Reply.Send(commit.clone()) } else { ui.Reply.Pass }
                 _ => ui.Reply.Pass
-            }
-        }
-        if value == "" && placeholder != "" {
-            let over = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0) })
-            v.row("hint", ui.Box { h: .Fill, align: .Center, style: over }) { mut v =>
-                v.decorative()
-                text_in(mut v, "t", placeholder, 12.5, 0, k.muted)
             }
         }
     }
@@ -211,5 +206,9 @@ pub fn section(mut v: ui.View<Msg>, key: str, title: str, dark: bool, body: |mut
 pub fn disclosure(mut v: ui.View<Msg>, key: str, title: str, open: bool, dark: bool, move toggle: Msg) {
     let k = control_ink(dark)
     let mark = if open { "▾" } else { "▸" }
-    link_button(mut v, key, "${mark} ${upper(title)}", 11.0, ui.FACE_BOLD, k.muted, 15.0, move toggle)
+    v.row(key, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        // the toolkit's triangle is small at the title's size
+        link_button(mut v, "mark", mark, 14.0, 0, k.muted, 15.0, toggle.clone())
+        link_button(mut v, "title", upper(title), 11.0, ui.FACE_BOLD, k.muted, 15.0, move toggle)
+    }
 }

@@ -40,6 +40,9 @@ pub fn tex_box(c: TextCtx, tex: str, size: f64, color: u32, display: bool) -> Op
                     if t.starts_with("\u{2063}") {
                         let name: str = t[3..].clone()
                         let _ = shape(c.fonts, MATH_FONT, s.to_f64(), x.to_f64(), -y.to_f64(), name, UNIT, mut ops)
+                    } else if t.starts_with("\u{2064}") {
+                        let name: str = t[3..].clone()
+                        let _ = shape(c.fonts, MATH_FONT, s.to_f64(), x.to_f64(), -y.to_f64(), name, 0x7C3AED, mut ops)
                     } else {
                         let _ = shape(c.fonts, 0, s.to_f64(), x.to_f64(), -y.to_f64(), t, color, mut ops)
                     }
@@ -79,7 +82,16 @@ priv fn escape(s: str) -> str {
 priv fn name_tex(s: str, upright: bool) -> str {
     let n: u64 = 0
     for _ in s.chars() { n += 1 }
-    if upright || n > 1 { "\\mathrm{${escape(s)}}" } else { escape(s) }
+    if upright || n > 1 { return "\\mathrm{${escape(s)}}" }
+    // the engine slants Latin letters only: a lone Greek variable is mapped to its italic form
+    for ch in s.chars() {
+        if ch >= 0x3B1 && ch <= 0x3C9 {
+            let out: str = ""
+            std.text.push_scalar(mut out, 0x1D6FC + (ch - 0x3B1))
+            return out
+        }
+    }
+    escape(s)
 }
 
 priv fn unit_tex(name: str) -> str {
@@ -92,6 +104,17 @@ priv fn unit_tex(name: str) -> str {
 
 priv fn ident_tex(name: str, units: Vec<str>) -> str {
     for u in units { if u == name { return unit_tex(name) } }
+    let constant: str = ""
+    std.text.push_scalar(mut constant, 0x2064)
+    constant.push(name)
+    for u in units {
+        if u == constant {
+            let out: str = "\\text{"
+            out.push(constant.replace("{", "(").replace("}", ")"))
+            out.push("}")
+            return out
+        }
+    }
     if name == "∞" { return "\\infty " }
     let dot = try name.find(".")
     if dot is .Ok(at) && at > 0 && at + 1 < name.len() {
@@ -123,6 +146,23 @@ priv fn compound_left(a: quire.ast.Expr, units: Vec<str>) -> bool {
     }
 }
 
+priv fn units_only(e: quire.ast.Expr, units: Vec<str>) -> bool {
+    match e {
+        .Unit(_) => true,
+        .Ident(n) => units.contains(n),
+        .Paren(x) => units_only(x, units),
+        .Binary { op, a, b } => if op == .Pow { units_only(a, units) && b is .Num(_) } else { (op == .Mul || op == .Juxt || op == .Div) && units_only(a, units) && units_only(b, units) },
+        _ => false,
+    }
+}
+
+/// `80 km`, `5`, `kN`: what a flat unit divides.
+priv fn is_quantity(e: quire.ast.Expr, units: Vec<str>) -> bool {
+    if e is .Num(_) || units_only(e, units) { return true }
+    if e is .Binary { op, a, b } && (op == .Mul || op == .Juxt) { return a is .Num(_) && units_only(b, units) }
+    false
+}
+
 priv fn list_tex(xs: Vec<quire.ast.Expr>, units: Vec<str>) -> str {
     let out: str = ""
     for i in 0..xs.len() {
@@ -147,7 +187,7 @@ priv fn call_tex(name: str, args: Vec<quire.ast.Expr>, units: Vec<str>) -> str {
     if name == "diff" && n == 3 { return "\\frac{\\mathrm{d}^{${a[2]}}}{\\mathrm{d}${a[1]}^{${a[2]}}} ${a[0]}" }
     if (name == "lim" || name == "limit") && n == 3 { return "\\lim_{${a[1]}\\to ${a[2]}} ${a[0]}" }
     let head = if name == "sin" || name == "cos" || name == "tan" || name == "cot" || name == "sec" || name == "csc" || name == "sinh" || name == "cosh" || name == "tanh" || name == "coth" || name == "ln" || name == "log" || name == "lg" || name == "exp" || name == "det" || name == "max" || name == "min" { "\\$name " } else if name.contains(".") { ident_tex(name, units) } else { name_tex(name, false) }
-    "$head${fenced(list_tex(args, units))}"
+    "$head${fenced("\\,${list_tex(args, units)}\\,")}"
 }
 
 priv fn cmp_tex(op: quire.ast.CmpOp) -> str {
@@ -170,9 +210,9 @@ pub fn to_tex(e: quire.ast.Expr, units: Vec<str>) -> str {
         },
         .Factorial(x) => "${to_tex(x, units)}!",
         .Binary { op, a, b } => match op {
-            .Juxt => "${to_tex(a, units)}\\,${to_tex(b, units)}",
-            .Mul => if is_unit(b, units) && !compound_left(a, units) { "${to_tex(a, units)}\\,${to_tex(b, units)}" } else { "${to_tex(a, units)}\\cdot ${to_tex(b, units)}" },
-            .Div => "\\frac{${to_tex(unparen(a), units)}}{${to_tex(unparen(b), units)}}",
+            .Juxt => "${to_tex(a, units)}\\:${to_tex(b, units)}",
+            .Mul => if is_unit(b, units) && !compound_left(a, units) { "${to_tex(a, units)}\\:${to_tex(b, units)}" } else { if is_unit(b, units) { "${to_tex(a, units)}{\\cdot}${to_tex(b, units)}" } else { "${to_tex(a, units)}\\cdot ${to_tex(b, units)}" } },
+            .Div => if units_only(b, units) && is_quantity(a, units) { "${to_tex(a, units)}{/}${to_tex(b, units)}" } else { "\\frac{${to_tex(unparen(a), units)}}{${to_tex(unparen(b), units)}}" },
             .Pow => "{${to_tex(a, units)}}^{${to_tex(unparen(b), units)}}",
             .Add => "${to_tex(a, units)}+${to_tex(b, units)}",
             .Sub => "${to_tex(a, units)}-${to_tex(b, units)}",
@@ -294,20 +334,37 @@ pub fn expr_box(c: TextCtx, e: quire.ast.Expr, units: Vec<str>, size: f64, color
     }
     if is_program(e) {
         let lines: Vec<Line> = []
-        program(c, e, units, size, color, 0.0, mut lines)
+        // a name the program assigns is its own variable, not the unit it spells
+        let own: Vec<str> = []
+        assigned(e, mut own)
+        let local: Vec<str> = []
+        for u in units { if !own.contains(u) { local.push(u.clone()) } }
+        program(c, e, local, size, color, 0.0, mut lines)
         let total = 0.0
-        for l in lines { total += l.box.asc + l.box.desc + size * 0.25 }
+        for l in lines { total += std.f64.max(l.box.asc + l.box.desc, size * 1.12) }
         let top = -size * 0.3 - total / 2.0
         let out = MBox { asc: -top, desc: total + top }
         let y = top
         for l in lines {
-            put(mut out.ops, l.box.ops, size * 0.6 + l.indent, y + l.box.asc)
+            let step = std.f64.max(l.box.asc + l.box.desc, size * 1.12)
+            put(mut out.ops, l.box.ops, size * 0.6 + l.indent, y + (step - l.box.asc - l.box.desc) / 2.0 + l.box.asc)
             out.w = std.f64.max(out.w, size * 0.6 + l.indent + l.box.w)
-            y += l.box.asc + l.box.desc + size * 0.25
+            y += step
         }
         out.ops.push(Op.Rect { x: 0.0, y: top, w: 1.0, h: total, color })
         return out
     }
     if tex_box(c, to_tex(e, units), size, color, true) is .Some(m) { return MBox { ops: m.ops.clone(), w: m.w, asc: m.asc, desc: m.desc } }
     plain(c, quire.ast.print(e), size, color)
+}
+
+priv fn assigned(e: quire.ast.Expr, mut out: Vec<str>) {
+    match e {
+        .Define { lhs, .. } => if lhs is .Ident(n) { out.push(n.clone()) },
+        .Call { name, args } => {
+            if name == "for" && args.len() > 1 && args[0] is .Ident(n) { out.push(n.clone()) }
+            for a in args { assigned(a, mut out) }
+        },
+        _ => {},
+    }
 }

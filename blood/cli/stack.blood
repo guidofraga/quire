@@ -1,0 +1,26 @@
+namespace quire.cli
+
+/// `struct rlimit` is two 64-bit words: the soft and the hard limit. (The length a slice also
+/// passes is a third argument C never reads.)
+extern service Rlimit {
+    fn get(resource: i32, mut limit: [u64]) -> i32 = "getrlimit";
+    fn set(resource: i32, limit: [u64]) -> i32 = "setrlimit";
+}
+
+const RLIMIT_STACK: i32 = 3
+
+/// Room for the original's 1000 nested calls twice over (the hungriest takes 24 KB each). It
+/// stays under the 128 MB the kernel always leaves below the stack, so no restart is needed.
+const STACK_BYTES: u64 = 67_108_864
+
+/// Raises the main thread's stack limit; Linux grows that stack on demand up to the limit in
+/// force, so raising it here is enough. False when the hard limit does not allow it.
+fn raise_stack() -> bool needs { Rlimit } {
+    let limit: [u64; 2] = [0, 0]
+    if Rlimit.get(RLIMIT_STACK, mut limit) != 0 { return false }
+    if limit[0] >= STACK_BYTES { return true }
+    // unlimited is the largest number, so this also covers it
+    if limit[1] < STACK_BYTES { return false }
+    limit[0] = STACK_BYTES
+    Rlimit.set(RLIMIT_STACK, limit) == 0
+}
