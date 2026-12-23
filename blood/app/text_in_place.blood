@@ -13,11 +13,15 @@ namespace quire.app
     Enter
     All
     Undo
+    Copy
+    Cut
+    Paste { plain: bool }
 }
 
 /// Whether `source` can be edited as shown.
 pub fn edits_in_place(source: str) -> bool {
-    !source.contains("$$$$") && !source.contains("```") && !source.contains("~~~") && !source.contains("![") && !source.contains("|") && !source.contains("[^") && atoms_known(source)
+    let bare = tc_bare(source)
+    !bare.contains("$$$$") && !bare.contains("```") && !bare.contains("~~~") && !bare.contains("![") && !bare.contains("|") && !bare.contains("[^") && atoms_known(source)
 }
 
 fn tx_source(lines: Vec<str>) -> str {
@@ -112,8 +116,9 @@ fn tx_back(source: str, at: u64) -> Option<(str, u64)> {
 }
 
 /// Without the selected characters: the visible ones, one by one from the end.
-fn tx_cut(source: str, from: u64, to: u64) -> (str, u64) {
-    let out: str = source.clone()
+fn tx_cut_line(source: str, from: u64, to: u64) -> (str, u64) {
+    // something after the cut, or the parser drops the spaces before it from the comparison
+    let out: str = "${source[..to]}\u{e000}${source[to..]}"
     let end = to
     while end > from {
         match delete_before(out, end) {
@@ -126,15 +131,38 @@ fn tx_cut(source: str, from: u64, to: u64) -> (str, u64) {
                 if atom is .Some(first) { end = first; out = next.clone(); continue }
                 let gone = out.len() - next.len()
                 let width = end - from
-                let marks = if gone > width { (gone - width) / 2 } else { 0 }
+                let marks = if gone > width { (gone - width + 1) / 2 } else { 0 }
                 end = from - std.num.min<u64>(marks, from)
                 out = next.clone()
             }
             .None => end -= 1,
         }
     }
-    let caret = std.num.min<u64>(from, out.len())
-    (move out, caret)
+    let left: str = out.replace("\u{e000}", "")
+    let caret = std.num.min<u64>(from, left.len())
+    (move left, caret)
+}
+
+/// `tx_cut_line` on each end of the selection; the lines between go, and the two ends join.
+fn tx_cut(source: str, from: u64, to: u64) -> (str, u64) {
+    let s1 = from
+    while s1 > 0 && source.byte(s1 - 1) != '\n' { s1 -= 1 }
+    let e1 = from
+    while e1 < source.len() && source.byte(e1) != '\n' { e1 += 1 }
+    let s2 = to
+    while s2 > 0 && source.byte(s2 - 1) != '\n' { s2 -= 1 }
+    let e2 = to
+    while e2 < source.len() && source.byte(e2) != '\n' { e2 += 1 }
+    let first: str = "${source[s1..e1]}"
+    if s1 == s2 {
+        let (left, at) = tx_cut_line(first, from - s1, to - s1)
+        return ("${source[..s1]}$left${source[e2..]}", s1 + at)
+    }
+    let (head, _) = tx_cut_line(first, from - s1, first.len())
+    let (tail, _) = tx_cut_line("${source[s2..e2]}", 0, to - s2)
+    let mark = list_marker(tail).0
+    let caret = s1 + head.len()
+    ("${source[..s1]}$head${tail[mark.len()..]}${source[e2..]}", caret)
 }
 
 pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
@@ -151,6 +179,9 @@ pub fn tx_update(mut s: State, op: TextOp, mut cmds: ui.Cmds<Msg>) {
         .Put { at, keep } => { s.tx_at = at; s.tx_from = if keep { from } else { at }; s.tx_drag = true }
         .Drag(to) => { if s.tx_drag { s.tx_at = to; s.tx_from = from } }
         .Release => s.tx_drag = false,
+        .Copy => tc_copy(mut s, source, lo, hi),
+        .Cut => if hi > lo { tc_copy(mut s, source, lo, hi); next = .Some(tx_cut(source, lo, hi)) },
+        .Paste { plain } => { s.act.paste_wanted = true; s.act.paste_plain = plain }
         .All => { s.tx_from = 0; s.tx_at = source.len() }
         .Typed(text) => {
             let (base, here) = if hi > lo { tx_cut(source, lo, hi) } else { (source.clone(), at) }
@@ -401,6 +432,9 @@ pub fn text_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 else if key == .Delete { ui.Reply.Send(Msg.TextEdit(.Del)) }
                 else if key == .Enter { ui.Reply.Send(Msg.TextEdit(.Enter)) }
                 else if cmd && letter == 'z' { ui.Reply.Send(Msg.TextEdit(.Undo)) }
+                else if cmd && letter == 'c' { ui.Reply.Send(Msg.TextEdit(.Copy)) }
+                else if cmd && letter == 'x' { ui.Reply.Send(Msg.TextEdit(.Cut)) }
+                else if cmd && (letter == 'v' || letter == 'V') { ui.Reply.Send(Msg.TextEdit(.Paste { plain: ev.mods.shift })) }
                 else if cmd && letter == 'a' { ui.Reply.Send(Msg.TextEdit(.All)) }
                 else { ui.Reply.Pass }
             }

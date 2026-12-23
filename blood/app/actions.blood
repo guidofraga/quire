@@ -21,6 +21,11 @@ pub struct Act {
     cells_from: Option<(u64, u64)> = Option.None
     /// The window loop is to read the system clipboard and send it back.
     paste_wanted: bool = false
+    /// The piece last copied in the text editor, as djot, and its plain text.
+    rich: str = ""
+    rich_plain: str = ""
+    /// The paste asked for drops formatting.
+    paste_plain: bool = false
     /// The command waiting for an answer in the question box; "" when none.
     ask: str = ""
     answer: str = ""
@@ -131,6 +136,10 @@ pub fn paste_text(mut s: State, text: str) {
     }
     if s.editing is .Some(ed) && ed.kind is .Line {
         math_paste(mut s, text.replace("\n", " "))
+        return
+    }
+    if s.editing is .Some(ed) && ed.kind is .Text && edits_in_place(tx_source(ed.lines)) {
+        tc_paste(mut s, text)
         return
     }
     if s.editing is .Some(ed) && ed.line < ed.lines.len() {
@@ -745,10 +754,13 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "undo" => cmds.send(.Undo)
         "redo" => cmds.send(.Redo)
         "copy" => {
-            if s.editing is .Some(ed) && ed.kind is .Cell { cmds.send(.TableOp("copy")) } else { let _ = act_copy(mut s) }
+            if s.editing is .Some(ed) && ed.kind is .Cell { cmds.send(.TableOp("copy")) }
+            else if s.editing is .Some(ed) && ed.kind is .Text && edits_in_place(tx_source(ed.lines)) { cmds.send(.TextEdit(.Copy)) }
+            else { let _ = act_copy(mut s) }
         }
         "cut" => {
             if s.editing is .Some(ed) && ed.kind is .Cell { cmds.send(.TableOp("cut")) }
+            else if s.editing is .Some(ed) && ed.kind is .Text && edits_in_place(tx_source(ed.lines)) { cmds.send(.TextEdit(.Cut)) }
             else if act_copy(mut s) { s.delete_selection() }
         }
         "paste" => { s.act.paste_wanted = true }
