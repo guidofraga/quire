@@ -44,6 +44,7 @@ pub struct Item {
     checked: bool = false
     rows: Vec<Vec<str>> = []
     /// A table's first row and first column are headings.
+    cells: Vec<Vec<quire.eval.sheet.CellOutcome>> = []
     head_row: bool = false
     head_col: bool = false
     /// A heading's number, `1.2`.
@@ -707,6 +708,7 @@ pub fn State.refresh(mut s: State) {
                 items[i].result = view.result.clone()
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
+                items[i].cells = o.cells.clone()
                 for name in o.names_read_as_units { items[i].units.push(name.clone()) }
                 items[i].constants = o.constants.clone()
                 items[i].comparison = o.check.is_some() && is_comparison(view.input)
