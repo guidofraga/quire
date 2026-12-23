@@ -20,7 +20,6 @@ pub fn sidebar_view(s: State, mut v: ui.View<Msg>, p: Palette) { outline_panel(s
 pub fn find_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
 
 // Menus and the format bar (menus.blood, format_bar.blood).
-pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
 pub fn format_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {}
 
 // Tables and controls (table_view.blood, controls_view.blood).
