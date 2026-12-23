@@ -13,6 +13,9 @@ pub struct MoveUndo {
 pub struct TreeState {
     /// The row whose menu is open (`""`: none).
     menu: str = ""
+    /// Where the "⋯" that opened it was (0: a right click, which has its own point).
+    at_x: f32 = 0.0
+    at_y: f32 = 0.0
     /// The item Move to… is choosing a section for.
     moving: str = ""
     query: str = ""
@@ -212,6 +215,14 @@ fn trash_item(mut s: State, rel: str) needs { std.sys.Fs, std.sys.Env, std.sys.C
 
 fn move_query_id() -> ui.Id { ui.key("app").child("treedlg").child("place").child("card").child("q") }
 
+fn open_menu(mut s: State, rel: str, x: f32, y: f32) {
+    s.commit()
+    s.panel.note_menu = ""
+    s.panel.tm.menu = rel.clone()
+    s.panel.tm.at_x = x
+    s.panel.tm.at_y = y
+}
+
 pub fn tree_update(mut s: State, move msg: TreeMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     // the right click also asked for a page menu, which is not one here
     if s.menu == "context-menu" { s.menu = "" }
@@ -225,6 +236,8 @@ pub fn tree_update(mut s: State, move msg: TreeMsg, mut cmds: ui.Cmds<Msg>) need
                 s.panel.pick.asking = false
             } else {
                 end_pick(mut s)
+                s.panel.note_menu = ""
+                s.panel.tm.at_x = 0.0
                 s.panel.tm.menu = rel.clone()
             }
         }
@@ -234,10 +247,7 @@ pub fn tree_update(mut s: State, move msg: TreeMsg, mut cmds: ui.Cmds<Msg>) need
             s.panel.focus = ""
         }
         .Open(rel) => open_note(mut s, rel)
-        .Rename(rel) => {
-            open_note(mut s, rel)
-            s.panel.note_menu = rel.clone()
-        }
+        .Rename(rel) => s.panel.note_menu = rel.clone()
         .Duplicate(rel) => duplicate_note(mut s, rel)
         .Colour { rel, color } => colour_item(mut s, rel, color)
         .NewNote(dir) => new_under(mut s, dir, false)
@@ -352,8 +362,8 @@ fn menu_card(s: State, mut v: ui.View<Msg>, rel: str) {
     let k = control_ink(s.dark)
     let section = if row_of(s, rel) is .Some(i) { s.panel.notes[i].section } else { false }
     let w: f32 = 220.0
-    let at = v.context_point()
-    let h: f32 = if section { 213.0 } else { 159.0 }
+    let at = if s.panel.tm.at_x > 0.0 { (s.panel.tm.at_x, s.panel.tm.at_y) } else { v.context_point() }
+    let h: f32 = if section { 241.0 } else { 159.0 }
     let x = std.f32.max(4.0, std.f32.min(at.0, v.width() - w - 4.0))
     let y = std.f32.max(4.0, std.f32.min(at.1, v.height() - h - 4.0))
     let card = v.style(ui.Style { bg: .Some(k.field), border: .Some(side_ink(s.dark).border), border_w: 1.0, radius: 8.0 })
@@ -363,6 +373,7 @@ fn menu_card(s: State, mut v: ui.View<Msg>, rel: str) {
                 entry(s, mut v, "note", tr(s, "sidebar.newNoteInSection"), k.ink, .NewNote(rel.clone()))
                 entry(s, mut v, "inner", tr(s, "sidebar.newSectionInside"), k.ink, .NewSection(rel.clone()))
                 rule(s, mut v, "r1")
+                entry(s, mut v, "rename", tr(s, "sidebar.rename"), k.ink, .Rename(rel.clone()))
                 entry(s, mut v, "move", tr(s, "sidebar.moveTo"), k.ink, .AskMove(rel.clone()))
                 rule(s, mut v, "r2")
                 colour_choices(s, mut v, rel)

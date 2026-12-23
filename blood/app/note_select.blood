@@ -32,7 +32,7 @@ pub enum PickMsg {
     Range(str)
     Press { rel: str, x: f32, y: f32 }
     Drag { rel: str, x: f32, y: f32, win_x: f32, win_y: f32 }
-    Release { rel: str, x: f32, y: f32 }
+    Release { rel: str, x: f32, y: f32, win_x: f32, win_y: f32 }
     Cancel
     Escape
     MoveTo(str)
@@ -355,7 +355,7 @@ fn pick_update(mut s: State, m: PickMsg) needs { std.sys.Fs, std.sys.Env, std.sy
             s.panel.pick.ghost_y = win_y
             drag_over(mut s, x, y)
         }
-        .Release { rel, x, y } => {
+        .Release { rel, x, y, win_x, win_y } => {
             if s.panel.pick.press != rel { return }
             let rels = s.panel.pick.moving.clone()
             let onto = s.panel.pick.onto.clone()
@@ -373,7 +373,10 @@ fn pick_update(mut s: State, m: PickMsg) needs { std.sys.Fs, std.sys.Env, std.sy
             s.panel.pick.from = rel.clone()
             let section = s.panel.notes.any({ n => n.rel == rel && n.section })
             if section { toggle_section(mut s, rel) }
-            else if current_note(s, rel) { s.panel.note_menu = if s.panel.note_menu == rel { "" } else { rel.clone() } }
+            else if current_note(s, rel) {
+                // its "⋯", at the end of the row, opens the menu under itself
+                if x >= 200.0 { open_menu(mut s, rel, win_x, win_y + 10.0) }
+            }
             else { open_note(mut s, rel) }
         }
         .Cancel => end_drag(mut s)
@@ -404,7 +407,7 @@ fn row_input(s: State, mut v: ui.View<Msg>, rel: str) {
                 else { ui.Reply.Send(Msg.Panel(.Pick(.Press { rel: row.clone(), x: e.x, y: e.y }))) }
             }
             .Move => ui.Reply.Send(Msg.Panel(.Pick(.Drag { rel: row.clone(), x: e.x, y: e.y, win_x: e.rect.x + e.x, win_y: e.rect.y + e.y })))
-            .Up { .. } => ui.Reply.Send(Msg.Panel(.Pick(.Release { rel: row.clone(), x: e.x, y: e.y })))
+            .Up { .. } => ui.Reply.Send(Msg.Panel(.Pick(.Release { rel: row.clone(), x: e.x, y: e.y, win_x: e.rect.x + e.x, win_y: e.rect.y + e.y })))
             .Cancel => ui.Reply.Send(Msg.Panel(.Pick(.Cancel)))
             .Key { key, .. } => {
                 if key == ui.KeyIn.Escape { ui.Reply.Send(Msg.Panel(.Pick(.Escape))) }
