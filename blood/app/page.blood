@@ -384,6 +384,12 @@ fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {
 fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     figure_caption(s, mut v, item, true)
     if item.kind == "math" { math_line(s, mut v, item) }
+    else if item.kind == "text" && has_handle(s, item) {
+        v.stack("sized", ui.Box { w: .Fixed(px(s, item.w)) }) { mut v =>
+            quire.app.text_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) })
+            size_handle(s, mut v, item, false, px(s, item.w - 4.0), px(s, std.f64.max(0.0, item.h / 2.0 - 9.0)))
+        }
+    }
     else if item.kind == "text" { quire.app.text_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
     else if item.kind == "toc" { quire.app.summary_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
     else if item.kind == "table" { table_region(s, mut v, item, p) }
@@ -392,7 +398,14 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     else if item.kind == "solve" { solve_region(s, mut v, item, p) }
     else if item.plot is .Some(plot) {
         let labels = quire.app.plot_view.Labels { series: item.series_labels.clone(), x: item.x_label.clone(), y: item.y_label.clone(), z: item.z_label.clone() }
-        plot_body(s, mut v, item, plot, labels, px(s, item.w), px(s, item.h))
+        let w = px(s, item.w)
+        let h = px(s, item.h)
+        if has_handle(s, item) {
+            v.stack("sized", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                plot_body(s, mut v, item, plot, labels, w, h)
+                size_handle(s, mut v, item, true, w - px(s, 17.0), h - px(s, 5.0))
+            }
+        } else { plot_body(s, mut v, item, plot, labels, w, h) }
     }
     else if item.kind == "image" { picture_region(s, mut v, item) }
     else {

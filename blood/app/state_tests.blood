@@ -267,3 +267,15 @@ test "a folded area hides its regions, which still calculate, and stays folded i
     assert again.item_index("a").is_some() && again.items[again.item_index("b") ?? 0].y == 117.0
     assert !again.doc.to_json().contains("collapsed")
 }
+
+test "dragging a plot's handle sets its size as one undo step" {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"p\",\"kind\":\"plot2d\",\"at\":[0,0],\"size\":[320,190],\"series\":[{\"y\":\"x\",\"x\":\"x\",\"range\":\"0..1\"}]}]}") ?? empty_document()
+    s.show_document(move d, "")
+    s.resize_box("p", 0.0, 0.0, true)
+    s.resize_box("p", 41.0, 30.0, false)
+    s.resize_box("p", 80.0, 10.0, true)
+    assert s.items[0].w == 400.0 && s.items[0].h == 200.0
+    s.undo_step()
+    assert s.items[0].w == 320.0 && s.items[0].h == 190.0
+}

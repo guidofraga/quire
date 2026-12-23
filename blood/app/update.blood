@@ -44,6 +44,8 @@ namespace quire.app
     ToggleShow
     Quit
     Refocus
+    /// The handle of a plot or text being dragged.
+    ResizeBox { id: str, dx: f64, dy: f64, done: bool }
     /// Fold or unfold an area.
     ToggleArea(str)
     /// An answer of the disk bar.
@@ -585,6 +587,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .Autosave(_) | .Window(_) => {}
         .ToggleArea(id) => s.toggle_area(id)
+        .ResizeBox { id, dx, dy, done } => s.resize_box(id, dx, dy, done)
         .Disk(what) => s.disk_answer(what)
         .Pick { id, key } => {
             s.menu = ""
