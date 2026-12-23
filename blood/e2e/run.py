@@ -75,14 +75,22 @@ def main():
         if scenario:
             cmd += [scenario]
         cmd += ["--app", app, "--out", a.out]
-        if a.oracle and scenario:
+        if label == "monkey":
+            # fixed seeds, so a failure repeats; no run starts after --until seconds
+            cmd += ["--seeds", "1..3", "--steps", "20", "--until", "90"]
+        if a.oracle and (scenario or label == "monkey"):
             cmd += ["--oracle", a.oracle]
         code, out = run(cmd, 120 if scenario else 240)
-        ok = code == 0 and "PASS " in out and "FAIL" not in out
+        # monkey reports by seed, not with PASS lines
+        passed = " 0 failures" in out if label == "monkey" else "PASS " in out
+        ok = code == 0 and passed and "FAIL" not in out
         why = [line for line in out.splitlines() if line.startswith(("FAIL", "ERROR", "took"))]
         return label, ok, why or out.strip().splitlines()[-3:]
 
     jobs = plan()
+    if not a.oracle and any(job[0] == "monkey" for job in jobs):
+        print("e2e: skipping monkey, it needs --oracle")
+        jobs = [job for job in jobs if job[0] != "monkey"]
     failed = []
     with concurrent.futures.ThreadPoolExecutor(max(1, min(a.jobs, 5))) as pool:
         for label, ok, why in pool.map(one, jobs):

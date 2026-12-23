@@ -279,3 +279,10 @@ test "dragging a plot's handle sets its size as one undo step" {
     s.undo_step()
     assert s.items[0].w == 320.0 && s.items[0].h == 190.0
 }
+
+test "help, version and unknown options answer without a window" {
+    assert command_line(["--help"]) is .Some(h) && h.0 == 0u8
+    assert command_line(["--version"]) is .Some(v) && v.0 == 0u8
+    assert command_line(["d.quire", "--nope"]) is .Some(n) && n.0 == 2u8
+    assert command_line(["--headless-render", "o.png", "--frames", "5", "--dark", "d.quire"]).is_none()
+}

@@ -1,11 +1,43 @@
 namespace quire.app
 
+const USAGE: str = "Usage: quire-app [options] [file.quire]
+
+  --dark                    start in the dark theme
+  --theme NAME              light, dark or dark-page
+  --zoom FACTOR             page zoom, 0.3 to 3
+  --help, --version
+
+For pictures and tests:
+  --headless-render PNG     draw one picture and leave
+  --frames N                frames to draw first
+  --png                     no file dialogs
+  --show NAME, --plot ID, --reveal-y Y, --dump-texts FILE,
+  --no-script, --bench, --headless-daemon"
+
+/// What the command line asks for in place of a window: the text to print and the exit code.
+pub fn command_line(args: Vec<str>) -> Option<(u8, str)> {
+    let skip = false
+    for a in args {
+        if skip { skip = false }
+        else if takes_value(a) { skip = true }
+        else if a == "--help" || a == "-h" { return .Some((0u8, USAGE.clone())) }
+        else if a == "--version" { return .Some((0u8, "quire 0.14.0-blood")) }
+        else if a == "--dark" || a == "--no-script" || a == "--bench" || a == "--png" || a == "--headless-daemon" { continue }
+        else if a.starts_with("--") { return .Some((2u8, "quire: unknown option $a\n$USAGE")) }
+    }
+    .None
+}
+
+priv fn takes_value(a: str) -> bool {
+    a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" || a == "--theme" || a == "--dump-texts" || a == "--reveal-y" || a == "--plot"
+}
+
 /// The document to open: the first argument that is neither a UI flag nor the value of one.
 pub fn document_argument(args: Vec<str>) -> Option<str> {
     let skip = false
     for a in args {
         if skip { skip = false }
-        else if a == "--headless-render" || a == "--frames" || a == "--zoom" || a == "--show" || a == "--theme" || a == "--dump-texts" || a == "--reveal-y" || a == "--plot" { skip = true }
+        else if takes_value(a) { skip = true }
         else if a == "--dark" || a == "--no-script" || a == "--bench" { continue }
         else if !a.starts_with("--") { return .Some(a.clone()) }
     }
@@ -32,6 +64,15 @@ fn text_fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    // answered before any window or setting is touched
+    if command_line(std.os.args()) is .Some(said) {
+        if said.0 == 0u8 {
+            try { std.sys.Stdio.write_out(std.bytes.of_str("${said.1}\n"))? } catch { std.sys.IoError { .. } => return 1u8 }
+        } else {
+            std.sys.Stdio.eprintln(said.1)
+        }
+        return said.0
+    }
     provide { ui.WindowHost, ui.FilePortal } {
         let args = std.os.args()
         let s = State.new()
