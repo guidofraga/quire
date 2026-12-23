@@ -715,6 +715,7 @@ pub fn save_language(lang: quire.i18n.Lang) -> bool needs { std.sys.Env, std.sys
 pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
     // in a text being edited, a formula goes into the sentence
     if (cmd == "fmt:inline_math" || cmd == "insert_math") && tm_template(mut s, "", mut cmds) { return }
+    if tm_around(mut s, cmd, mut cmds) { return }
     if cmd.starts_with("fmt:") { act_format(mut s, cmd[4..]); tx_adopt(mut s); return }
     if cmd.starts_with("style:") { act_style(mut s, cmd[6..]); return }
     if cmd.starts_with("colour:") {
