@@ -37,8 +37,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
     provide { ui.WindowHost } {
         let args = std.os.args()
         let s = State.new()
-        let now: str = std.time.format_rfc3339(std.sys.Clock.wall())
-        s.today = now[..10].clone()
+        s.today = quire.pdf.today()
         // A run for a picture reads and writes nothing of the user's.
         for a in args {
             if a == "--headless-render" || a == "--show" || a == "--no-script" || a == "--bench" { s.private_run = true }
