@@ -1,0 +1,437 @@
+/// Polynomials in one variable whose coefficients may hold other names, and factoring.
+namespace quire.eval.symbolic
+
+struct PowerOf { k: u64, rest: Sx }
+
+/// A term as `rest*x^k` with `rest` free of `x`.
+priv fn power_of(t: Sx, x: str, mut w: Work) -> Option<PowerOf> {
+    if !depends(t, x, mut w) { return .Some(PowerOf { k: 0, rest: t.clone() }) }
+    let k: u64 = 0
+    let rest: Vec<Sx> = []
+    for f in factors_or_self(t) {
+        if !depends(f, x, mut w) {
+            rest.push(f.clone())
+            continue
+        }
+        let (b, e) = base_exp(f)
+        if !(b is .Sym(s) && s == x) { return .None }
+        let .Some(n) = num_of(e) else { return .None }
+        let .Some(i) = num_integer(n) else { return .None }
+        if i < 0 || i > 1_000_000 { return .None }
+        k += i.to_u64()
+    }
+    let r = mul(move rest, mut w)
+    .Some(PowerOf { k, rest: move r })
+}
+
+/// The coefficients of `e` as a polynomial in `x`, lowest power first.
+priv fn coeffs(e: Sx, x: str, mut w: Work) -> Option<Vec<Sx>> {
+    let c = one_of(zero())
+    let ex = expand(e, mut w)
+    for t in terms_of(ex) {
+        let .Some(p) = power_of(t, x, mut w) else { return .None }
+        // a degree this high cannot come out of a budgeted evaluation
+        if p.k > 10_000 { return .None }
+        while c.len() <= p.k { c.push(zero()) }
+        let cur = c[p.k].clone()
+        c[p.k] = add2(move cur, p.rest.clone(), mut w)
+    }
+    while c.len() > 1 && c[c.len() - 1] == zero() { c.truncate(c.len() - 1) }
+    .Some(move c)
+}
+
+priv fn from_coeffs(c: Vec<Sx>, x: str, mut w: Work) -> Sx {
+    let out: Vec<Sx> = []
+    for k in 0..c.len() {
+        let power = pow(sym(x), int_s(k.to_i64()), mut w)
+        out.push(mul2(c[k].clone(), move power, mut w))
+    }
+    add(move out, mut w)
+}
+
+priv fn small(s: Sx) -> bool { s == zero() || (s is .N(v) && std.f64.abs(num_f(v)) < 1e-12) }
+
+/// Whether `e` is zero, once multiplied out over one denominator.
+priv fn is_zero(e: Sx, mut w: Work) -> bool {
+    let ex = expand(e, mut w)
+    if small(ex) { return true }
+    let (num, _) = together(ex, mut w)
+    let n = expand(num, mut w)
+    small(n)
+}
+
+struct Division { q: Vec<Sx>, r: Vec<Sx> }
+
+/// `a = q*b + r`, coefficient lists lowest power first; None when `b` is zero.
+priv fn divide_poly(a: Vec<Sx>, b: Vec<Sx>, mut w: Work) -> Option<Division> {
+    if b.len() == 0 || is_zero(b[b.len() - 1], mut w) { return .None }
+    let lead = b[b.len() - 1].clone()
+    let r = a.clone()
+    if r.len() < b.len() { return .Some(Division { q: one_of(zero()), r: move r }) }
+    let q: Vec<Sx> = []
+    for _ in 0..(r.len() - b.len() + 1) { q.push(zero()) }
+    let i = q.len()
+    while i > 0 {
+        i -= 1
+        let top = r[i + b.len() - 1].clone()
+        if is_zero(top, mut w) { continue }
+        let ratio = div(move top, lead.clone(), mut w)
+        let t = simplify(ratio, mut w)
+        for j in 0..b.len() {
+            let cur = r[i + j].clone()
+            let product = mul2(t.clone(), b[j].clone(), mut w)
+            let minus_it = neg(move product, mut w)
+            let sum = add2(move cur, move minus_it, mut w)
+            let ex = expand(sum, mut w)
+            r[i + j] = simplify(ex, mut w)
+        }
+        r[i + b.len() - 1] = zero()
+        q[i] = move t
+    }
+    r.truncate(b.len() - 1)
+    while r.len() > 1 && is_zero(r[r.len() - 1], mut w) { r.truncate(r.len() - 1) }
+    if r.len() == 0 { r.push(zero()) }
+    .Some(Division { q: move q, r: move r })
+}
+
+/// `factor(e)`: a product of the simplest pieces it splits into.
+priv fn factor(e: Sx, mut w: Work) -> Sx { factor_by(e, "", 0, mut w) }
+
+/// Split only along `x`: the pieces partial fractions are built from.
+priv fn factor_in(e: Sx, x: str, mut w: Work) -> Sx { factor_by(e, x, 0, mut w) }
+
+/// `var` is empty to factor along any name.
+priv fn factor_by(e: Sx, var: str, depth: u64, mut w: Work) -> Sx {
+    match e {
+        .Mul(fs) => {
+            let out: Vec<Sx> = []
+            for f in fs { out.push(factor_by(f, var, depth, mut w)) }
+            return mul(move out, mut w)
+        },
+        .Pow(b, k) => {
+            if k is .N(x) && num_integer(x).is_some() {
+                let base = factor_by(b, var, depth, mut w)
+                return pow(move base, k.clone(), mut w)
+            }
+        },
+        _ => {},
+    }
+    let (num, den) = together(e, mut w)
+    if den != one() {
+        let top = factor_by(num, var, depth, mut w)
+        let bot = factor_by(den, var, depth, mut w)
+        let inv = pow(move bot, int_s(-1), mut w)
+        return mul2(move top, move inv, mut w)
+    }
+    let p = expand(e, mut w)
+    if !(p is .Add(_)) { return p }
+    let (c, prim) = content(p, mut w)
+    let out = one_of(move c)
+    for piece in split(prim, var, depth, mut w) { out.push(piece.clone()) }
+    mul(move out, mut w)
+}
+
+/// The names and functions of a term with a positive numeric power.
+priv fn shared_powers(t: Sx) -> Vec<Pw> {
+    let out: Vec<Pw> = []
+    let (_, rest) = coef(t)
+    for f in factors_or_self(rest) {
+        let (b, k) = base_exp(f)
+        let .N(x) = k else { continue }
+        if num_f(x) > 0.0 && (b is .Sym(_) | .Unit(_) | .Fn(_, _)) { out.push(Pw { base: move b, exp: x }) }
+    }
+    out
+}
+
+/// `e` as `content * primitive`: the numeric factor and the powers of names every term
+/// shares, with the first term of what is left positive.
+priv fn content(e: Sx, mut w: Work) -> (Sx, Sx) {
+    let ts = terms_of(e)
+    let c = num_int(1)
+    let g: i64 = 0
+    let l: i64 = 1
+    let exact = true
+    for t in ts {
+        match coef_num(t) {
+            .Rat(p, q) => {
+                g = gcd(g, p)
+                // an overflowing common denominator counts as 1, as the original does
+                l = lcm(l, q) ?? 1
+            },
+            .Float(_) => { exact = false },
+        }
+    }
+    if exact { c = num_rat(g, l) }
+    if ts.len() > 0 && num_f(coef_num(ts[0])) < 0.0 { c = num_neg(c) }
+    // names (and functions) in every term, to their lowest power
+    let shared: Vec<Sx> = []
+    if ts.len() > 0 {
+        for first in shared_powers(ts[0]) {
+            let k = first.exp
+            let in_all = true
+            for i in 1..ts.len() {
+                let found = false
+                for other in shared_powers(ts[i]) {
+                    if other.base != first.base { continue }
+                    if num_f(other.exp) < num_f(k) { k = other.exp }
+                    found = true
+                    break
+                }
+                if !found {
+                    in_all = false
+                    break
+                }
+            }
+            if in_all { shared.push(pow(first.base.clone(), Sx.N(k), mut w)) }
+        }
+    }
+    let whole_parts = one_of(Sx.N(c))
+    for s in shared { whole_parts.push(s.clone()) }
+    let whole = mul(move whole_parts, mut w)
+    let rest: Vec<Sx> = []
+    for t in ts { rest.push(div(t.clone(), whole.clone(), mut w)) }
+    let prim = add(move rest, mut w)
+    (move whole, move prim)
+}
+
+/// The irreducible pieces of a primitive polynomial.
+priv fn split(p: Sx, var: str, depth: u64, mut w: Work) -> Vec<Sx> {
+    if depth < 12 {
+        for x in variables(p, var, mut w) {
+            let .Some(c) = coeffs(p, x, mut w) else { continue }
+            if c.len() < 3 { continue }
+            if split_once(c, x, mut w) is .Some(found) {
+                let (k, rest) = content(found.rest, mut w)
+                let out = one_of(move k)
+                for q in split(found.factor, var, depth + 1, mut w) { out.push(q.clone()) }
+                for q in split(rest, var, depth + 1, mut w) { out.push(q.clone()) }
+                return out
+            }
+        }
+    }
+    // the sign goes in front, so x - 1 and 1 - x are the same piece
+    let (k, prim) = content(p, mut w)
+    two_of(move k, move prim)
+}
+
+struct Named { name: str, degree: u64 }
+
+/// The names to factor along: the one given, or those of highest degree first.
+priv fn variables(p: Sx, var: str, mut w: Work) -> Vec<str> {
+    let out: Vec<str> = []
+    if var.len() > 0 {
+        out.push(var.clone())
+        return out
+    }
+    let names: Vec<str> = []
+    collect_names(p, mut names)
+    let ranked: Vec<Named> = []
+    for x in names {
+        let degree: u64 = 0
+        if coeffs(p, x, mut w) is .Some(c) { degree = c.len() }
+        ranked.push(Named { name: x.clone(), degree })
+    }
+    ranked.sort_by { a, b => if a.degree == b.degree { a.name.cmp(b.name) } else { b.degree.cmp(a.degree) } }
+    for r in ranked { out.push(r.name.clone()) }
+    out
+}
+
+priv fn collect_names(e: Sx, mut out: Vec<str>) {
+    match e {
+        .Sym(s) => {
+            if s == "π" || s == "e" || s == "∞" { return }
+            for o in out {
+                if o == s { return }
+            }
+            out.push(s.clone())
+        },
+        .Add(xs) => for t in xs { collect_names(t, mut out) },
+        .Mul(xs) => for t in xs { collect_names(t, mut out) },
+        .Fn(_, xs) => for t in xs { collect_names(t, mut out) },
+        .Vector(xs) => for t in xs { collect_names(t, mut out) },
+        .Pow(b, p) => {
+            collect_names(b, mut out)
+            collect_names(p, mut out)
+        },
+        _ => {},
+    }
+}
+
+struct Split { factor: Sx, rest: Sx }
+
+/// `f` as a factor of the polynomial with coefficients `c` in `x`, and what is left.
+priv fn try_factor(c: Vec<Sx>, x: str, f: Sx, mut w: Work) -> Option<Split> {
+    let (num, _) = together(f, mut w)
+    let ex = expand(num, mut w)
+    let (_, prim) = content(ex, mut w)
+    let .Some(fc) = coeffs(prim, x, mut w) else { return .None }
+    let .Some(d) = divide_poly(c, fc, mut w) else { return .None }
+    for r in d.r {
+        if !is_zero(r, mut w) { return .None }
+    }
+    if d.q.len() <= 1 { return .None }
+    let rest = from_coeffs(d.q, x, mut w)
+    .Some(Split { factor: move prim, rest: move rest })
+}
+
+priv fn linear_factor(c: Vec<Sx>, x: str, r: Sx, mut w: Work) -> Option<Split> {
+    let m = neg(r.clone(), mut w)
+    let f = add2(sym(x), move m, mut w)
+    try_factor(c, x, f, mut w)
+}
+
+/// One factor of a polynomial (coefficients `c` in `x`) and what is left, if it splits.
+priv fn split_once(c: Vec<Sx>, x: str, mut w: Work) -> Option<Split> {
+    let p = from_coeffs(c, x, mut w)
+    let roots = rational_roots(c)
+    for r in name_roots(c, x, mut w) { roots.push(r.clone()) }
+    for r in roots {
+        let at = subs(p, x, r, mut w)
+        if is_zero(at, mut w) {
+            if linear_factor(c, x, r, mut w) is .Some(found) { return .Some(move found) }
+        }
+    }
+    if c.len() == 3 {
+        // a quadratic whose discriminant is a perfect square
+        let square = pow(c[1].clone(), int_s(2), mut w)
+        let product = mul3(int_s(-4), c[2].clone(), c[0].clone(), mut w)
+        let disc = add2(move square, move product, mut w)
+        if disc is .N(d) && num_f(d) < 0.0 { return .None }
+        let .Some(root) = exact_sqrt(disc, mut w) else { return .None }
+        let minus_b = neg(c[1].clone(), mut w)
+        let top = add2(move minus_b, root.clone(), mut w)
+        let bottom = mul2(int_s(2), c[2].clone(), mut w)
+        let ratio = div(move top, move bottom, mut w)
+        let r = simplify(ratio, mut w)
+        return linear_factor(c, x, r, mut w)
+    }
+    if c.len() == 5 && is_zero(c[1], mut w) && is_zero(c[3], mut w) {
+        // a quadratic in x^2
+        let y = "§y"
+        let q = two_of(c[0].clone(), c[2].clone())
+        q.push(c[4].clone())
+        let .Some(found) = split_once(q, y, mut w) else { return .None }
+        let square = pow(sym(x), int_s(2), mut w)
+        let f = subs(found.factor, y, square, mut w)
+        return try_factor(c, x, f, mut w)
+    }
+    .None
+}
+
+/// Rational roots of a polynomial with numeric coefficients (none if any is a name).
+priv fn rational_roots(c: Vec<Sx>) -> Vec<Sx> {
+    let nums: Vec<i64> = []
+    let dens: Vec<i64> = []
+    for k in c {
+        let .Some(v) = num_of(k) else { return [] }
+        let .Some(r) = num_ratio(v) else { return [] }
+        nums.push(r.0)
+        dens.push(r.1)
+    }
+    let l: i64 = 1
+    for q in dens {
+        let .Some(next) = lcm(l, q) else { return [] }
+        l = next
+    }
+    let ints: Vec<i64> = []
+    for i in 0..nums.len() {
+        let .Some(v) = checked_mul(nums[i], l / dens[i]) else { return [] }
+        ints.push(v)
+    }
+    let first_nonzero: u64 = ints.len()
+    for i in 0..ints.len() {
+        if ints[i] != 0 {
+            first_nonzero = i
+            break
+        }
+    }
+    if first_nonzero == ints.len() { return [] }
+    if first_nonzero > 0 { return one_of(zero()) }
+    let .Some(ps) = divisors(ints[0]) else { return [] }
+    let .Some(qs) = divisors(ints[ints.len() - 1]) else { return [] }
+    let out: Vec<Sx> = []
+    for p in ps {
+        for q in qs {
+            for k in 0..2u64 {
+                let s: i64 = if k == 0 { 1 } else { -1 }
+                let r = num_rat(s * p, q)
+                let value = num_int(0)
+                let i = ints.len()
+                while i > 0 {
+                    i -= 1
+                    value = num_add(num_mul(value, r), num_int(ints[i]))
+                }
+                if num_is(value, 0) {
+                    let found = Sx.N(r)
+                    if !has_item(out, found) { out.push(move found) }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn has_item(xs: Vec<Sx>, e: Sx) -> bool {
+    for x in xs {
+        if x == e { return true }
+    }
+    false
+}
+
+priv fn divisors(value: i64) -> Option<Vec<i64>> {
+    let n = iabs(value)
+    if n > 1_000_000_000_000 || n < 0 { return .None }
+    let out: Vec<i64> = []
+    let d: i64 = 1
+    while d * d <= n {
+        if n % d == 0 {
+            out.push(d)
+            if d * d != n { out.push(n / d) }
+        }
+        d += 1
+    }
+    .Some(move out)
+}
+
+/// Roots worth trying when the coefficients hold names: ±a, ±2a, ±a/2 for each name a.
+priv fn name_roots(c: Vec<Sx>, x: str, mut w: Work) -> Vec<Sx> {
+    let names: Vec<str> = []
+    for k in c { collect_names(k, mut names) }
+    let out: Vec<Sx> = []
+    for s in names {
+        if s == x { continue }
+        out.push(mul2(int_s(1), sym(s), mut w))
+        out.push(mul2(int_s(-1), sym(s), mut w))
+        out.push(mul2(int_s(2), sym(s), mut w))
+        out.push(mul2(int_s(-2), sym(s), mut w))
+        out.push(mul2(rat_s(1, 2), sym(s), mut w))
+        out.push(mul2(rat_s(-1, 2), sym(s), mut w))
+    }
+    out
+}
+
+/// `sqrt(e)` when it has no root left in it: `4*a^2` gives `2*a`.
+priv fn exact_sqrt(e: Sx, mut w: Work) -> Option<Sx> {
+    if e is .N(k) {
+        let .Some(v) = num_pow(k, num_rat(1, 2)) else { return .None }
+        return .Some(Sx.N(v))
+    }
+    let f = factor(e, mut w)
+    let out: Vec<Sx> = []
+    for g in factors_or_self(f) {
+        match g {
+            .N(k) => {
+                let .Some(v) = num_pow(k, num_rat(1, 2)) else { return .None }
+                out.push(Sx.N(v))
+            },
+            _ => {
+                let (b, k) = base_exp(g)
+                let .Some(n) = num_of(k) else { return .None }
+                let .Some(i) = num_integer(n) else { return .None }
+                if i % 2 != 0 { return .None }
+                out.push(pow(move b, int_s(i / 2), mut w))
+            },
+        }
+    }
+    .Some(mul(move out, mut w))
+}
