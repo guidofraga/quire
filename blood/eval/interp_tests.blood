@@ -310,3 +310,8 @@ test "eliminations in a loop count against the whole evaluation" {
     let_(mut env, "M", "identity(500)")
     assert error(env, "sum(rank(M), k, 1, 100000)") == "evaluation stopped after 20000000 steps: this takes too long (an endless loop, or a matrix too large?)"
 }
+
+test "long text counts toward the size of a matrix holding it" {
+    let env = Env.new()
+    assert error(env, "block(s := \"a\", for(i, 1..19, s := concat(s, s)), v := [s; s], for(i, 1..30, v := [v; v]), v)") == "a 2×1 matrix is too large (at most 1000000 elements)"
+}
