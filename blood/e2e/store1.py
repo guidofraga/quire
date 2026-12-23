@@ -63,7 +63,7 @@ def burst(s, at, text, gap=0.0):
     xtest.fake_input(s.d, X.ButtonPress, 1)
     xtest.fake_input(s.d, X.ButtonRelease, 1)
     for ch in text:
-        code, shift = s._code(ord(ch))
+        code, shift = s._code(XK.XK_Return if ch == "\r" else ord(ch))
         mods = [s.d.keysym_to_keycode(XK.XK_Shift_L)] if shift else []
         for m in mods:
             xtest.fake_input(s.d, X.KeyPress, m)
@@ -120,6 +120,16 @@ def store1_typing_into_an_empty_document(s):
     s.type("b:=3")
     got = typed(s, p)
     check(got == [("math", "b:=3")], "typed: %r" % got)
+
+
+@scenario
+def store1_burst_across_enter(s):
+    """Line, Enter, and the next line typed with no pause: it goes through the insertion point."""
+    p = s.write_doc("n.quire", [math(0, "z := 1", 0, 0)])
+    s.start(p)
+    burst(s, (300, 300), "a:=1\rb:=2")
+    got = typed(s, p)
+    check(("math", "a:=1") in got and ("math", "b:=2") in got, "lost keys: %r" % got)
 
 
 def accented(s, layout, keys):

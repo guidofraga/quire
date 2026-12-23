@@ -53,9 +53,13 @@ pub fn State.caret_key(mut s: State, key: ui.KeyIn, shift: bool) {
         }
         .Enter | .Backspace | .Delete => {
             // SMath: on empty space Enter opens a line and Backspace or Delete close one
+            // where nothing moves, what was undone can still be redone
+            let undone = s.redo.clone()
+            let steps = s.undo.len()
             s.from_caret()
             let _ = dlg_shift(mut s, key is .Enter, shift)
             s.to_caret()
+            if s.undo.len() == steps { s.redo = undone }
             return
         }
         .Up => {

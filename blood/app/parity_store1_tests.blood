@@ -707,3 +707,46 @@ test "store1: a quotation mark at the insertion point starts a text there" {
         assert ps1_member(s, id, "text") == "hi"
     }
 }
+
+test "store1: a line that grew moves the insertion point under it" {
+    provide { std.sys.Host } {
+        let s = ps1_a()
+        s.put_caret(0.0, 27.0)
+        let before: Vec<(str, f64)> = [("a", 18.0)]
+        s.items[0].h = 40.0
+        s.push_grown(before)
+        assert s.caret == .Some((0.0, 54.0))
+    }
+}
+
+test "store1: the arrows keep the insertion point on the paper, not on the free canvas" {
+    provide { std.sys.Host } {
+        let s = ps1_a()
+        s.canvas = false
+        s.put_caret(0.0, 0.0)
+        s.caret_key(.Left, false)
+        s.caret_key(.Up, true)
+        assert s.caret == .Some((0.0, 0.0))
+        s.canvas = true
+        s.caret_key(.Left, false)
+        s.caret_key(.Up, false)
+        assert s.caret == .Some((-STEP, -STEP))
+    }
+}
+
+test "store1: Enter and Backspace at the insertion point move what is below, one undo step each" {
+    provide { std.sys.Host } {
+        let s = ps1_a()
+        let y0 = ps1_xy(s, "a").1
+        s.put_caret(0.0, 0.0)
+        ps1_send(mut s, .Math(.Key { key: .Enter, mods: ui.Mods {}, x: 0.0, y: 0.0 }))
+        assert ps1_near(ps1_xy(s, "a").1, y0 + 2.0 * STEP)
+        assert s.standing() == .Some((0.0, 0.0)) && s.undo.len() == 1 && s.doc.regions.len() == 1
+        s.undo_step()
+        assert ps1_near(ps1_xy(s, "a").1, y0)
+        // nothing to move up: the history, what was undone included, stays as it was
+        s.put_caret(0.0, 180.0)
+        ps1_send(mut s, .Math(.Key { key: .Delete, mods: ui.Mods {}, x: 0.0, y: 0.0 }))
+        assert s.standing() == .Some((0.0, 180.0)) && s.undo.len() == 0 && s.redo.len() == 1
+    }
+}
