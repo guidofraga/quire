@@ -52,6 +52,8 @@ pub struct Item {
     source: str = ""
     /// What a math line or a table says, to tell which ones were edited (changes.blood).
     input_key: str = ""
+    /// How a math line shows its result: its own choice, else the document's (result_display).
+    mode: str = ""
     note: str = ""
     shown: str = ""
     error: str = ""
@@ -963,6 +965,8 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.show = member_str(r.json, "show") != ""
         let display = if r.json.get_view("display") is .Some(d) { d.encode() } else { "" }
         it.input_key = "${it.source}|${member_str(r.json, "show")}|${display}"
+        it.mode = if r.json.get_view("display") is .Some(d) { member_str(d.to_owned(), "mode") } else { "" }
+        if it.mode == "" && r.json.get_view("hideInput") is .Some(h) && (h.as_bool() ?? false) { it.mode = "result" }
         it.w = room
         it.h = 20.0
     } else if r.kind == "text" {
@@ -1301,8 +1305,12 @@ pub fn State.refresh(mut s: State) {
             }
         }
     }
+    let shown_mode = document_display(s.doc)
     for i in 0..items.len() {
-        if items[i].kind == "math" { items[i].h = math_height(items[i]) }
+        if items[i].kind == "math" {
+            if items[i].mode == "" { items[i].mode = shown_mode.clone() }
+            items[i].h = math_height(items[i])
+        }
     }
     // text in several languages: the page shows one of them
     for i in 0..items.len() {
@@ -1426,6 +1434,16 @@ pub fn parse_document(text: str) -> Option<quire.doc.Document> {
 /// Changes one `display` member of the selected region; an empty `text` removes it.
 pub fn State.set_display(mut s: State, key: str, text: str, number: bool) {
     let .Some(r) = find_region(s.doc, s.selected) else { return }
+    if key == "mode" {
+        let json = write_display(s.doc, r.json, text)
+        if json.encode() == r.json.encode() { return }
+        s.commit()
+        s.checkpoint()
+        r.json = json.clone()
+        let _ = replace_in(mut s.doc.regions, r)
+        s.refresh()
+        return
+    }
     let display: std.json.Value = json_of("{}")
     if r.json.get_view("display") is .Some(d) { display = d.to_owned() }
     let next = if text == "" { without_member(display, key) }
@@ -1584,7 +1602,7 @@ fn align_notes(mut items: Vec<Item>, g: PageGeom) {
     for it in items {
         let w = 0.0
         if it.kind == "math" && it.input is .Some(e) {
-            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it), it.substituted.clone())
+            let m = quire.app.math_view.measure_line(line_parts(it, e).0, line_parts(it, e).1, it.symbolic, it.size, names_of(it), line_parts(it, e).2)
             w = m.0.to_f64()
         }
         widths.push(w)
@@ -1615,6 +1633,11 @@ fn align_notes(mut items: Vec<Item>, g: PageGeom) {
         let given = quire.pdf.run_widths(lines)
         for n in 0..run.len() { items[run[n]].note_col = given[n] }
     }
+}
+
+/// What a math line draws of `e`, in its result display.
+pub fn line_parts(it: Item, e: quire.ast.Expr) -> (quire.ast.Expr, Option<quire.ast.Expr>, Option<quire.ast.Expr>) {
+    drawn_parts(it.mode, e, shown_result(it), it.symbolic, it.substituted.clone())
 }
 
 /// The result a math line shows as part of its formula; a line in error still shows its `=`.
