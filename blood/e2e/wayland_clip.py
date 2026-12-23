@@ -439,6 +439,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--app", required=True)
     ap.add_argument("--work", default=None)
+    ap.add_argument("--out", default=None, help="kept for e2e/run.py")
     ap.add_argument("--only", default="")
     a = ap.parse_args()
     failed = 0
