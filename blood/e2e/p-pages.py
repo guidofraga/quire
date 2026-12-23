@@ -92,6 +92,19 @@ def hf_template_thumb(s):
     s.shot("listed")
 
 
+@scenario
+def hf_error_tooltip(s):
+    """The pointer on an unknown name in a value field says what is wrong."""
+    p = s.write_doc("e.quire", [{"id": "t", "kind": "text", "at": [0, 0], "text": "Value {= Mx}"}])
+    s.start(p)
+    s.shot("plain")
+    before = s.pixels()
+    s.move(97, 75)
+    s.settle()
+    s.shot("hover")
+    check(s.pixels() != before, "no tooltip")
+
+
 if __name__ == "__main__":
     for name in list(drive.SCENARIOS):
         if not name.startswith("hf-"):
