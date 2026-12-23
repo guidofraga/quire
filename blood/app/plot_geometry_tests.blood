@@ -1,0 +1,95 @@
+namespace quire.app.plot_view
+
+fn labels(lo: f64, hi: f64, count: u64) -> str {
+    let t = ticks(lo, hi, count)
+    let out: Vec<str> = []
+    for v in t { out.push(fmt(v, t[1] - t[0])) }
+    std.text.join(out, " ")
+}
+
+fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1e-9 }
+
+test "ticks give up on a range they can't divide" {
+    assert ticks(0.0, 0.0, 5).len() == 1
+    assert ticks(std.f64.NAN, 1.0, 5).len() == 0
+    assert ticks(0.0, std.f64.INFINITY, 5).len() == 1
+    let back = ticks(3.0, 1.0, 5)
+    assert back.len() == 1 && back[0] == 3.0
+}
+
+test "ticks step a 0 to 7 span evenly" {
+    assert labels(0.0, 7.0, 3) == "0 2 4 6"
+    assert labels(0.0, 7.0, 7) == "0 1 2 3 4 5 6 7"
+}
+
+test "ticks label their own values" {
+    assert labels(-1.0, 1.0, 4) == "-1 -0.5 0 0.5 1"
+    assert labels(0.0, 0.7, 3) == "0 0.2 0.4 0.6"
+    assert labels(0.0, 1000.0, 5) == "0 200 400 600 800 1000"
+    assert fmt(0.30000000000000004, 0.1) == "0.3"
+    assert fmt(1.05, 0.05) == "1.05"
+    assert fmt(-0.0, 1.0) == "0"
+    assert labels(0.0, 4.0e-11, 4) == "0 1e-11 2e-11 3e-11 4e-11"
+}
+
+test "equal spans" {
+    // 100 per unit of x, 10 per unit of y: y keeps its span, x grows
+    let (x, y) = equal_spans(Span { lo: 0.0, hi: 2.0 }, Span { lo: 0.0, hi: 10.0 }, 200.0, 100.0)
+    assert near((x.hi - x.lo) / 200.0, (y.hi - y.lo) / 100.0)
+    assert y.lo == 0.0 && y.hi == 10.0
+    let (x2, y2) = equal_spans(Span { lo: 0.0, hi: 10.0 }, Span { lo: 0.0, hi: 1.0 }, 100.0, 100.0)
+    assert x2.lo == 0.0 && x2.hi == 10.0
+    assert near(y2.lo + y2.hi, 1.0) && near(y2.hi - y2.lo, 10.0)
+    let (x3, _) = equal_spans(Span { lo: 1.0, hi: 1.0 }, Span { lo: 0.0, hi: 1.0 }, 100.0, 100.0)
+    assert x3.lo == 1.0 && x3.hi == 1.0
+}
+
+test "extent widens a flat or empty span" {
+    let none: Vec<f64> = []
+    assert extent(none).hi == 1.0
+    let flat: Vec<f64> = [4.0, 4.0]
+    let s = extent(flat)
+    assert s.lo == 2.0 && s.hi == 6.0
+}
+
+test "3D box and camera" {
+    let xs: Vec<f64> = [0.0, 2.0, std.f64.NAN]
+    let b = bounds(xs)
+    assert b.lo == 0.0 && b.hi == 2.0
+    let flat: Vec<f64> = [5.0, 5.0]
+    assert bounds(flat).lo == 4.5 && bounds(flat).hi == 5.5
+    let front = Camera { azimuth: 0.0, elevation: 0.0 }
+    let up = project(Vec3 { x: 0.0, y: 0.0, z: 1.0 }, front)
+    assert near(up.x, 0.0) && near(up.y, 1.0) && near(up.z, 0.0)
+    assert project(Vec3 { x: 0.0, y: 1.0, z: 0.0 }, front).z > project(Vec3 { x: 0.0, y: -1.0, z: 0.0 }, front).z
+    let above = Camera { azimuth: -50.0, elevation: 60.0 }
+    assert project(Vec3 { x: 0.0, y: 0.0, z: 1.0 }, above).z < project(Vec3 { x: 0.0, y: 0.0, z: -1.0 }, above).z
+}
+
+test "faces leave out gaps" {
+    let xs: Vec<f64> = [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]
+    let ys: Vec<f64> = [1.0, 1.0, 1.0, 2.0, 2.0, 2.0]
+    let zs: Vec<f64> = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+    let f = faces(xs, ys, zs, 3, 1)
+    assert f.len() == 2
+    assert f[0].a.z == 0.0 && f[0].b.z == 1.0 && f[0].c.z == 4.0 && f[0].d.z == 3.0
+    let gap: Vec<f64> = [0.0, 1.0, 2.0, 3.0, 4.0, std.f64.NAN]
+    assert faces(xs, ys, gap, 3, 1).len() == 1
+    assert faces(xs, ys, zs, 0, 1).len() == 0
+}
+
+test "heat, round 3D ticks, thinning" {
+    let (r, g, b) = heat(0.0)
+    assert r == 49 && g == 54 && b == 149
+    let (r1, g1, b1) = heat(1.0)
+    assert r1 == 215 && g1 == 48 && b1 == 39
+    let (rn, _, _) = heat(std.f64.NAN)
+    assert rn == 49
+    let t = ticks3(-2.0, 2.0, 4)
+    assert t.len() == 5 && t[0] == -2.0 && t[4] == 2.0
+    let u = ticks3(0.0, 37.0, 4)
+    assert u.len() == 4 && u[3] == 30.0
+    let e = every(11, 3)
+    assert e.len() == 5 && e[4] == 10
+    assert every(10, 3).len() == 4
+}

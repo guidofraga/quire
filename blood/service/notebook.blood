@@ -1,0 +1,1050 @@
+/// Notebooks: an ordinary folder of notes. Sections are subfolders and notes are `.quire` /
+/// `.quirez` documents. `.quire-notebook.json` at the root keeps a manual order, colours and
+/// icons; without it sections sort first, then notes, by name. Everything is addressed by its
+/// `/`-separated path from the notebook's root.
+namespace quire.service.notebook
+
+/// The optional settings file at the notebook's root.
+pub const META_FILE: str = ".quire-notebook.json"
+/// Where deleted items go, inside the notebook. Hidden, so it is never listed or searched.
+pub const TRASH_DIR: str = ".trash"
+const FORMAT: str = "quire/1"
+
+/// A user-visible message.
+pub struct BookError { message: str }
+
+pub fn error(message: str) -> BookError { BookError { message: message.clone() } }
+
+@derive(Copy, Eq)
+pub enum Kind { Section, Note }
+
+/// A section or a note.
+pub struct Node {
+    kind: Kind
+    /// A section's folder name, a note's file name without extension.
+    name: str
+    rel: str
+    /// Last change, in milliseconds since 1970.
+    modified: Option<u64> = .None
+    color: Option<str> = .None
+    icon: Option<str> = .None
+    children: Vec<Node> = []
+}
+
+pub struct Notebook { name: str, path: str, children: Vec<Node> }
+
+pub struct Style { color: Option<str> = .None, icon: Option<str> = .None }
+
+/// A note that matches a search.
+pub struct Hit {
+    rel: str
+    title: str
+    /// The section it is in ("Mechanics › Forces").
+    section: str
+    /// A line around the first match; empty when only the title matched.
+    snippet: str = ""
+    /// Where the match starts and ends in `snippet`, in characters.
+    mark: Option<(u64, u64)> = .None
+    title_match: bool = false
+    r#region: Option<str> = .None
+}
+
+// ---------------------------------------------------------------------------
+// Paths and names
+// ---------------------------------------------------------------------------
+
+priv fn lower_ascii(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        std.text.push_scalar(mut out, if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    out
+}
+
+priv fn last_byte_of(s: str, b: u8) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..s.len() {
+        if s.byte(i) == b { found = .Some(i) }
+    }
+    found
+}
+
+pub fn parent_rel(rel: str) -> str {
+    let .Some(i) = last_byte_of(rel, '/') else { return "" }
+    rel[0..i].clone()
+}
+
+pub fn file_name(rel: str) -> str {
+    let .Some(i) = last_byte_of(rel, '/') else { return rel.clone() }
+    rel[i + 1..].clone()
+}
+
+pub fn join_rel(dir: str, name: str) -> str {
+    if dir.is_empty() { name.clone() } else if name.is_empty() { dir.clone() } else { "$dir/$name" }
+}
+
+/// The extension of a file name (without the dot), if it has one.
+priv fn extension(name: str) -> str {
+    let f = file_name(name)
+    let .Some(i) = last_byte_of(f, '.') else { return "" }
+    if i == 0 { return "" }
+    f[i + 1..].clone()
+}
+
+/// The file name without its last extension.
+pub fn stem(name: str) -> str {
+    let f = file_name(name)
+    let .Some(i) = last_byte_of(f, '.') else { return f }
+    if i == 0 { return f }
+    f[0..i].clone()
+}
+
+/// Whether a path is a note (a `.quire` package or a `.quirez` file).
+pub fn is_note(path: str) -> bool {
+    let e = lower_ascii(extension(path))
+    e == "quire" || e == "quirez"
+}
+
+/// `rel` as clean segments that stay inside the notebook.
+pub fn clean_rel(rel: str) -> str fails { BookError } {
+    let out: str = ""
+    for part in rel.split("/") {
+        if part.is_empty() { continue }
+        if part == "." || part == ".." || part.contains("\0") { fail error("$rel is not inside the notebook") }
+        if !out.is_empty() { out.push("/") }
+        out.push(part)
+    }
+    out
+}
+
+/// `root` joined with a relative path that must stay inside it.
+pub fn inside(root: str, rel: str) -> str fails { BookError } {
+    let clean = clean_rel(rel)?
+    join_rel(root, clean)
+}
+
+/// A title as a file name: trimmed, and refused when it can't be one on every system.
+pub fn clean_name(name: str) -> str fails { BookError } {
+    let n: str = name.trim()
+    if n.is_empty() { fail error("a name can't be empty") }
+    if n.starts_with(".") { fail error("a name can't start with a full stop") }
+    let count: u64 = 0
+    for c in n.chars() {
+        count += 1
+        let bad = c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'
+        if bad || c < 32 || (c >= 127 && c <= 159) {
+            let shown: str = ""
+            std.text.push_scalar(mut shown, c)
+            fail error("a name can't contain $shown")
+        }
+    }
+    if count > 120 { fail error("a name can be at most 120 characters long") }
+    n
+}
+
+// ---------------------------------------------------------------------------
+// The file system
+// ---------------------------------------------------------------------------
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn move_path(from: str, to: str) needs { std.sys.Fs } fails { BookError } {
+    try { std.sys.Fs.rename(from, to)? } catch {
+        e => fail error("could not move $from to $to: ${e}"),
+    }
+}
+
+priv fn make_dirs(path: str) needs { std.sys.Fs } fails { BookError } {
+    try { std.sys.Fs.make_dir_all(path)? } catch {
+        e => fail error("$path: ${e}"),
+    }
+}
+
+priv fn entries_of(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { BookError } {
+    try { std.sys.Fs.list(path)? } catch {
+        e => fail error("$path: ${e}"),
+    }
+}
+
+/// `name` + `.ext` in `dir`, numbered (`Untitled 2`) if that is taken.
+priv fn unique(dir: str, name: str, ext: str) -> str needs { std.sys.Fs } {
+    loop (n: u64 = 1) {
+        let title = if n == 1 { name.clone() } else { "$name $n" }
+        let path = join_rel(dir, if ext.is_empty() { title.clone() } else { "$title.$ext" })
+        // a note and its other format share a title: `Beam.quire` blocks `Beam.quirez`
+        let taken = exists(path) || (!ext.is_empty() && (exists(join_rel(dir, "$title.quire")) || exists(join_rel(dir, "$title.quirez"))))
+        if !taken { break path }
+        continue(n + 1)
+    }
+}
+
+priv fn modified(path: str) -> Option<u64> needs { std.sys.Fs } {
+    // a package's document.json changes when the note does; the folder itself may not
+    let p = if is_note(path) && is_dir(path) { "$path/document.json" } else { path.clone() }
+    try {
+        let ns = std.sys.Fs.stat(p)?.modified.ns
+        if ns < 0 { Option<u64>.None } else { .Some(ns.to_u64() / 1_000_000) }
+    } catch { std.sys.IoError { .. } => Option<u64>.None }
+}
+
+// ---------------------------------------------------------------------------
+// Order and search text
+// ---------------------------------------------------------------------------
+
+/// A character without case or accents, for sorting and search (`É` → `e`).
+priv fn fold(c: u32) -> u32 {
+    let l = if c >= 65 && c <= 90 { c + 32 }
+        else if c >= 192 && c <= 222 && c != 215 { c + 32 }
+        else if c >= 913 && c <= 937 && c != 930 { c + 32 }
+        else if c >= 1040 && c <= 1071 { c + 32 }
+        else { c }
+    if l >= 224 && l <= 229 { 'a' }
+    else if l == 231 { 'c' }
+    else if l >= 232 && l <= 235 { 'e' }
+    else if l >= 236 && l <= 239 { 'i' }
+    else if l == 241 { 'n' }
+    else if l >= 242 && l <= 246 { 'o' }
+    else if l >= 249 && l <= 252 { 'u' }
+    else if l == 253 || l == 255 { 'y' }
+    else { l }
+}
+
+priv fn folded(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() { std.text.push_scalar(mut out, fold(c)) }
+    out
+}
+
+priv fn scalars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let u: u32 = c
+        out.push(u) }
+    out
+}
+
+priv fn is_digit(c: u32) -> bool { c >= 48 && c <= 57 }
+
+/// Natural order, ignoring case: `Note 2` before `Note 10`, `apple` beside `Apple`.
+pub fn natural_cmp(a: str, b: str) -> Ordering {
+    let x = scalars(a)
+    let y = scalars(b)
+    let i: u64 = 0
+    let j: u64 = 0
+    loop {
+        if i >= x.len() && j >= y.len() { return Ordering.Equal }
+        if i >= x.len() { return Ordering.Less }
+        if j >= y.len() { return Ordering.Greater }
+        if is_digit(x[i]) && is_digit(y[j]) {
+            let e = i
+            while e < x.len() && is_digit(x[e]) { e += 1 }
+            let f = j
+            while f < y.len() && is_digit(y[f]) { f += 1 }
+            let s = i
+            while s < e && x[s] == 48 { s += 1 }
+            let t = j
+            while t < f && y[t] == 48 { t += 1 }
+            let by_len = (e - s).cmp(f - t)
+            if by_len != Ordering.Equal { return by_len }
+            for k in 0..e - s {
+                let o = x[s + k].cmp(y[t + k])
+                if o != Ordering.Equal { return o }
+            }
+            i = e
+            j = f
+        } else {
+            let o = fold(x[i]).cmp(fold(y[j]))
+            if o != Ordering.Equal { return o }
+            i += 1
+            j += 1
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+priv struct Meta {
+    order: Map<str, Vec<str>>
+    style: Map<str, Style>
+    /// Unknown keys are kept, so later versions can add their own.
+    rest: Vec<(str, std.json.Value)>
+}
+
+priv fn empty_meta() -> Meta { Meta { order: Map.new(), style: Map.new(), rest: [] } }
+
+priv enum OnDisk { Missing, Good(Meta), Damaged }
+
+priv struct Bad {}
+
+priv fn optional_text(v: std.json.Value, key: str) -> Option<str> fails { Bad } {
+    let .Some(x) = v.get_view(key) else { return .None }
+    if x.is_null() { return .None }
+    let .Some(s) = x.as_str() else { fail Bad {} }
+    .Some(s)
+}
+
+priv fn parse_meta(v: std.json.Value) -> Meta fails { Bad } {
+    let meta = empty_meta()
+    match v {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let key: str = keys.get(i).clone()
+                if key == "order" {
+                    match values.get(i) {
+                        .Object { keys: ks, values: vs } => {
+                            for j in 0..ks.len() {
+                                let names: Vec<str> = []
+                                match vs.get(j) {
+                                    .List { items } => {
+                                        for k in 0..items.len() {
+                                            let .Some(s) = items.get(k).as_str() else { fail Bad {} }
+                                            names.push(s)
+                                        }
+                                    },
+                                    _ => fail Bad {},
+                                }
+                                meta.order.insert(ks.get(j).clone(), move names)
+                            }
+                        },
+                        _ => fail Bad {},
+                    }
+                } else if key == "style" {
+                    match values.get(i) {
+                        .Object { keys: ks, values: vs } => {
+                            for j in 0..ks.len() {
+                                if !vs.get(j).is_object() { fail Bad {} }
+                                let color = optional_text(vs.get(j), "color")?
+                                let icon = optional_text(vs.get(j), "icon")?
+                                meta.style.insert(ks.get(j).clone(), Style { color, icon })
+                            }
+                        },
+                        _ => fail Bad {},
+                    }
+                } else {
+                    meta.rest.push((move key, values.get(i).clone()))
+                }
+            }
+        },
+        _ => fail Bad {},
+    }
+    meta
+}
+
+priv fn meta_on_disk(root: str) -> OnDisk needs { std.sys.Fs } {
+    let path = join_rel(root, META_FILE)
+    if !exists(path) { return .Missing }
+    try {
+        let bytes = std.sys.Fs.read(path)?
+        .Good(parse_meta(std.json.Value.parse_bytes(bytes)?)?)
+    } catch { _ => OnDisk.Damaged }
+}
+
+/// The settings for listing. A damaged file is read as no settings, so the notebook still lists.
+priv fn read_meta(root: str) -> Meta needs { std.sys.Fs } {
+    match move meta_on_disk(root) {
+        .Good(meta) => meta,
+        .Missing => empty_meta(),
+        .Damaged => empty_meta(),
+    }
+}
+
+/// Move a damaged settings file aside, so the user's order, colours and keys are kept.
+priv fn set_damaged_meta_aside(root: str) needs { std.sys.Fs } fails { BookError } {
+    let base = join_rel(root, META_FILE)
+    let aside = loop (n: u64 = 0) {
+        let p = if n == 0 { "$base.damaged" } else { "$base.damaged-$n" }
+        if !exists(p) { break p }
+        continue(n + 1)
+    }
+    move_path(base, aside)?
+}
+
+priv fn sorted_keys<V>(m: Map<str, V>) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in m.keys_view() { out.push(k.clone()) }
+    out.sort()
+    out
+}
+
+priv fn object(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let keys: buf<str> = std.buf.new<str>()
+    let values: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for p in pairs {
+        keys.push(p.0.clone())
+        values.push(p.1.clone())
+    }
+    .Object { keys: move keys, values: move values }
+}
+
+priv fn write_meta(root: str, meta: Meta) needs { std.sys.Fs } fails { BookError } {
+    if meta_on_disk(root) is .Damaged { set_damaged_meta_aside(root)? }
+    let path = join_rel(root, META_FILE)
+    if meta.order.is_empty() && meta.style.is_empty() && meta.rest.is_empty() {
+        // nothing to keep: no file, so a plain folder stays a plain folder
+        if exists(path) {
+            try { std.sys.Fs.remove(path)? } catch {
+                e => fail error("$path: ${e}"),
+            }
+        }
+        return
+    }
+    let top: Vec<(str, std.json.Value)> = []
+    if !meta.order.is_empty() {
+        let order: Vec<(str, std.json.Value)> = []
+        for k in sorted_keys(meta.order) {
+            let items: Vec<std.json.Value> = []
+            if meta.order.lookup(k) is .Some(names) {
+                for n in names { items.push(quire.doc.jsonx.string(n)) }
+            }
+            order.push((k.clone(), quire.doc.jsonx.list(move items)))
+        }
+        top.push(("order", object(order)))
+    }
+    if !meta.style.is_empty() {
+        let style: Vec<(str, std.json.Value)> = []
+        for k in sorted_keys(meta.style) {
+            let fields: Vec<(str, std.json.Value)> = []
+            if meta.style.lookup(k) is .Some(s) {
+                if s.color is .Some(c) { fields.push(("color", quire.doc.jsonx.string(c))) }
+                if s.icon is .Some(c) { fields.push(("icon", quire.doc.jsonx.string(c))) }
+            }
+            style.push((k.clone(), object(fields)))
+        }
+        top.push(("style", object(style)))
+    }
+    for p in meta.rest { top.push((p.0.clone(), p.1.clone())) }
+    let text = try { std.json.format_pretty(object(top).encode())? } catch {
+        std.json.Bad { .. } => fail error("cannot write the notebook settings"),
+    }
+    let out = "$text\n"
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(out))? } catch {
+        e => fail error("$path: ${e}"),
+    }
+}
+
+/// `rel` is `of` or lies inside it.
+priv fn within(rel: str, of: str) -> bool {
+    if rel == of { return true }
+    let prefix = "$of/"
+    rel.starts_with(prefix)
+}
+
+/// `k` renamed along with `from` → `to`.
+priv fn follow(k: str, from: str, to: str) -> str {
+    if !within(k, from) { return k.clone() }
+    "$to${k[from.len()..]}"
+}
+
+/// After `from` became `to` (renamed or moved), keys that named it or lay under it follow.
+priv fn rekey(mut meta: Meta, from: str, to: str) {
+    let order: Map<str, Vec<str>> = Map.new()
+    for k in meta.order.keys_view() {
+        if meta.order.get_view(k) is .Some(v) { order.insert(follow(k, from, to), v.to_owned()) }
+    }
+    let style: Map<str, Style> = Map.new()
+    for k in meta.style.keys_view() {
+        if meta.style.get_view(k) is .Some(v) { style.insert(follow(k, from, to), v.to_owned()) }
+    }
+    meta.order = move order
+    meta.style = move style
+}
+
+priv fn drop_name(mut meta: Meta, dir: str, name: str) {
+    let kept: Vec<str> = []
+    let .Some(list) = meta.order.lookup(dir) else { return }
+    for n in list { if n != name { kept.push(n.clone()) } }
+    meta.order.insert(dir.clone(), move kept)
+}
+
+/// Forget what lay at or under `rel`.
+priv fn forget(mut meta: Meta, rel: str) {
+    let order: Map<str, Vec<str>> = Map.new()
+    for k in meta.order.keys_view() {
+        if within(k, rel) { continue }
+        if meta.order.get_view(k) is .Some(v) { order.insert(k.clone(), v.to_owned()) }
+    }
+    let style: Map<str, Style> = Map.new()
+    for k in meta.style.keys_view() {
+        if within(k, rel) { continue }
+        if meta.style.get_view(k) is .Some(v) { style.insert(k.clone(), v.to_owned()) }
+    }
+    meta.order = move order
+    meta.style = move style
+    drop_name(mut meta, parent_rel(rel), file_name(rel))
+}
+
+// ---------------------------------------------------------------------------
+// Listing
+// ---------------------------------------------------------------------------
+
+/// The notebook at `root`: its sections and notes, in order.
+pub fn list(root: str) -> Notebook needs { std.sys.Fs } fails { BookError } {
+    if !is_dir(root) { fail error("$root is not a folder") }
+    if is_note(root) { fail error("a document can't be opened as a notebook") }
+    let meta = read_meta(root)
+    let children = list_dir(root, "", meta, 0)?
+    Notebook { name: file_name(root), path: root.clone(), children }
+}
+
+priv fn rank(order: Vec<str>, name: str) -> u64 {
+    for i in 0..order.len() { if order[i] == name { return i } }
+    order.len()
+}
+
+priv fn list_dir(root: str, dir: str, meta: Meta, depth: u64) -> Vec<Node> needs { std.sys.Fs } fails { BookError } {
+    let nodes: Vec<Node> = []
+    if depth > 16 { return nodes } // a link loop, or a folder nobody means as a notebook
+    for entry in entries_of(join_rel(root, dir))? {
+        let name: str = entry.name.clone()
+        if name.starts_with(".") { continue }
+        let rel = join_rel(dir, name)
+        let full = join_rel(root, rel)
+        let style = if meta.style.get_view(rel) is .Some(s) { s.to_owned() } else { Style {} }
+        if is_note(name) {
+            nodes.push(Node { kind: .Note, name: stem(name), modified: modified(full), rel: rel.clone(), color: style.color.clone(), icon: style.icon.clone() })
+        } else if is_dir(full) {
+            let children = list_dir(root, rel, meta, depth + 1)?
+            nodes.push(Node { kind: .Section, name: name.clone(), modified: modified(full), rel: rel.clone(), color: style.color.clone(), icon: style.icon.clone(), children })
+        }
+    }
+    let order: Vec<str> = if meta.order.get_view(dir) is .Some(o) { o.to_owned() } else { [] }
+    nodes.sort_by { a, b =>
+        let x = rank(order, file_name(a.rel))
+        let y = rank(order, file_name(b.rel))
+        // what the order doesn't know yet comes after what it does
+        if x != y { x.cmp(y) }
+        else if a.kind != b.kind { if a.kind == Kind.Section { Ordering.Less } else { Ordering.Greater } }
+        else { natural_cmp(a.name, b.name) }
+    }
+    nodes
+}
+
+/// The file names in `dir`, as the sidebar shows them.
+priv fn ordered_names(root: str, dir: str) -> Vec<str> needs { std.sys.Fs } fails { BookError } {
+    let meta = read_meta(root)
+    let out: Vec<str> = []
+    for n in list_dir(root, dir, meta, 0)? { out.push(file_name(n.rel)) }
+    out
+}
+
+/// Put `names` side by side at `at` among the items of `dir` and remember the order.
+priv fn keep_order(root: str, dir: str, names: Vec<str>, at: u64) needs { std.sys.Fs } fails { BookError } {
+    let others: Vec<str> = []
+    for n in ordered_names(root, dir)? {
+        if !names.contains(n) { others.push(n.clone()) }
+    }
+    let pos = if at < others.len() { at } else { others.len() }
+    let list: Vec<str> = []
+    for i in 0..pos { list.push(others[i].clone()) }
+    for n in names { list.push(n.clone()) }
+    for i in pos..others.len() { list.push(others[i].clone()) }
+    let meta = read_meta(root)
+    meta.order.insert(dir.clone(), move list)
+    write_meta(root, meta)?
+}
+
+/// Put `rel` at `index` among the items of its folder (the end by default).
+priv fn place(root: str, rel: str, index: Option<u64>) needs { std.sys.Fs } fails { BookError } {
+    let dir = parent_rel(rel)
+    // the end of an unordered folder is where sorting puts it anyway
+    if index is .None && !read_meta(root).order.contains(dir) { return }
+    let names: Vec<str> = [file_name(rel)]
+    keep_order(root, dir, names, index ?? std.u64.MAX)?
+}
+
+// ---------------------------------------------------------------------------
+// Documents
+// ---------------------------------------------------------------------------
+
+/// The JSON of a new note titled `title`.
+priv fn blank_json(title: str) -> str {
+    let t = quire.doc.canonical.quote(title)
+    "{\"format\":\"$FORMAT\",\"meta\":{\"title\":$t},\"settings\":{\"display\":{\"decimals\":4}},\"styles\":{\"typography\":2},\"page\":{\"view\":\"pages\",\"paper\":\"A4\",\"margins\":{\"top\":\"20mm\",\"right\":\"20mm\",\"bottom\":\"20mm\",\"left\":\"20mm\"},\"footer\":{\"right\":\"{page} / {pages}\"}},\"regions\":[]}"
+}
+
+priv fn doc_failed(e: quire.doc.DocError) -> BookError { error(e.message) }
+
+priv fn write_note(path: str, title: str) needs { std.sys.Fs } fails { BookError } {
+    try {
+        let text = blank_json(title)
+        let document = quire.doc.Document.from_json(text)?
+        quire.doc.save(quire.doc.Bundle { path: path.clone(), document }, path)?
+    } catch {
+        e => fail doc_failed(e.clone()),
+    }
+}
+
+/// Make a notebook: the folder, and a first note to write in. Returns the note.
+pub fn create_notebook(path: str, ext: str) -> str needs { std.sys.Fs } fails { BookError } {
+    if exists(path) {
+        if !is_dir(path) || !entries_of(path)?.is_empty() { fail error("$path already exists and isn't empty") }
+    }
+    make_dirs(path)?
+    create_note(path, "", "Untitled", ext, .None)?
+}
+
+/// A new note in section `dir`, titled `title` (numbered if taken), at `index` among its
+/// neighbours. Returns its path from the root.
+pub fn create_note(root: str, dir: str, title: str, ext: str, index: Option<u64>) -> str needs { std.sys.Fs } fails { BookError } {
+    let title2 = clean_name(title)?
+    if ext != "quire" && ext != "quirez" { fail error("a note is a .quire or .quirez document, not .$ext") }
+    let section = clean_rel(dir)?
+    let folder = join_rel(root, section)
+    if !is_dir(folder) { fail error("there is no section $dir") }
+    let path = unique(folder, title2, ext)
+    write_note(path, stem(path))?
+    let rel = join_rel(section, file_name(path))
+    place(root, rel, index)?
+    rel
+}
+
+/// A new section (folder) in `dir`. Returns its path from the root.
+pub fn create_section(root: str, dir: str, name: str, index: Option<u64>) -> str needs { std.sys.Fs } fails { BookError } {
+    let name2 = clean_name(name)?
+    let section = clean_rel(dir)?
+    let folder = join_rel(root, section)
+    let path = unique(folder, name2, "")
+    try { std.sys.Fs.create_dir(path)? } catch {
+        e => fail error("$path: ${e}"),
+    }
+    let rel = join_rel(section, file_name(path))
+    place(root, rel, index)?
+    rel
+}
+
+/// Rename a section or a note (its title; a note keeps its format). Returns the new path.
+pub fn rename(root: str, rel: str, name: str) -> str needs { std.sys.Fs } fails { BookError } {
+    let name2 = clean_name(name)?
+    let item = clean_rel(rel)?
+    let from = join_rel(root, item)
+    if item.is_empty() || !exists(from) { fail error("there is no $rel in the notebook") }
+    let ext = if is_note(item) { extension(item) } else { "" }
+    let file = if ext.is_empty() { name2.clone() } else { "$name2.$ext" }
+    let old = file_name(item)
+    if file == old { return item }
+    let dir = parent_rel(item)
+    let folder = join_rel(root, dir)
+    let to = join_rel(folder, file)
+    // a change of case only ("beam" → "Beam") is a rename on systems that ignore case
+    let case_only = exists(to) && lower_ascii(file) == lower_ascii(old)
+    let clash = if ext.is_empty() { exists(to) } else { exists(join_rel(folder, "$name2.quire")) || exists(join_rel(folder, "$name2.quirez")) }
+    if clash && !case_only { fail error("there is already something called $name2 here") }
+    if case_only {
+        let tmp = join_rel(folder, ".$file.renaming")
+        move_path(from, tmp)?
+        move_path(tmp, to)?
+    } else {
+        move_path(from, to)?
+    }
+    let new_rel = join_rel(dir, file)
+    let meta = read_meta(root)
+    let renamed: Vec<str> = []
+    if meta.order.lookup(dir) is .Some(list) {
+        for n in list { renamed.push(if n == old { file.clone() } else { n.clone() }) }
+        meta.order.insert(dir.clone(), move renamed)
+    }
+    rekey(mut meta, item, new_rel)
+    write_meta(root, meta)?
+    new_rel
+}
+
+/// Move a section or note into section `to` (the root is `""`), at `index` there (the end by
+/// default). Also reorders within one section. Returns the new path.
+pub fn move_item(root: str, rel: str, to: str, index: Option<u64>) -> str needs { std.sys.Fs } fails { BookError } {
+    let rels: Vec<str> = [rel.clone()]
+    let moved = move_items(root, rels, to, index)?
+    if moved.is_empty() { fail error("there is no $rel in the notebook") }
+    moved[0].clone()
+}
+
+/// The title two items would share.
+priv fn shared_title(name: str) -> str {
+    lower_ascii(if is_note(name) { stem(name) } else { name.clone() })
+}
+
+/// Move several sections and notes into section `to`, side by side at `index`, in the order
+/// given. An item inside another one being moved stays where it is in that one. Everything is
+/// checked before anything moves. Returns the new paths, in the order given.
+pub fn move_items(root: str, rels: Vec<str>, to: str, index: Option<u64>) -> Vec<str> needs { std.sys.Fs } fails { BookError } {
+    let target = clean_rel(to)?
+    let dest = join_rel(root, target)
+    if !is_dir(dest) || is_note(target) { fail error("there is no section $to") }
+    let all: Vec<str> = []
+    let items: Vec<str> = []
+    for rel in rels {
+        let item = clean_rel(rel)?
+        if item.is_empty() || !exists(join_rel(root, item)) { fail error("there is no $rel in the notebook") }
+        if within(target, item) { fail error("a section can't go inside itself") }
+        all.push(item.clone())
+        if !items.contains(item) { items.push(item.clone()) }
+    }
+    // what lies inside another moved section goes along with it
+    let tops: Vec<str> = []
+    for r in items {
+        if !items.any({ o => o != r && within(r, o) }) { tops.push(r.clone()) }
+    }
+    let names: Vec<str> = []
+    for rel in tops {
+        let name = file_name(rel)
+        // a note and its other format share a title: `Beam.quire` can't join `Beam.quirez`
+        let title = stem(name)
+        let taken = exists(join_rel(dest, name)) || (is_note(name) && (exists(join_rel(dest, "$title.quire")) || exists(join_rel(dest, "$title.quirez"))))
+        let shared = shared_title(name)
+        let clash = names.any({ n => shared_title(n) == shared }) || (parent_rel(rel) != target && taken)
+        if clash {
+            let what = if is_note(name) { title } else { name.clone() }
+            let place_name = if target.is_empty() { "the notebook" } else { target.clone() }
+            fail error("there is already something called $what in $place_name")
+        }
+        names.push(move name)
+    }
+    // all of them or none: when one can't go, those that went go back
+    let meta = read_meta(root)
+    let failed: Option<str> = .None
+    let gone: Vec<str> = []
+    for rel in tops {
+        if parent_rel(rel) == target { continue }
+        let went = try {
+            move_path(join_rel(root, rel), join_rel(dest, file_name(rel)))?
+            true
+        } catch {
+            e => {
+                failed = .Some(e.message.clone())
+                false
+            },
+        }
+        if !went { break }
+        gone.push(rel.clone())
+    }
+    if failed is .Some(_) {
+        // one that can't even go back stays where it went, and its settings follow it
+        let stuck: Vec<str> = []
+        for rel in gone {
+            try { move_path(join_rel(dest, file_name(rel)), join_rel(root, rel))? } catch {
+                BookError { .. } => stuck.push(rel.clone()),
+            }
+        }
+        gone = move stuck
+    }
+    for rel in gone {
+        let name = file_name(rel)
+        drop_name(mut meta, parent_rel(rel), name)
+        rekey(mut meta, rel, join_rel(target, name))
+    }
+    write_meta(root, meta)?
+    if failed is .Some(message) { fail error(message) }
+    // an unordered folder sorts one newcomer by name anyway, but keeps several, or a chosen
+    // place, in a remembered order
+    let ordered = read_meta(root).order.contains(target)
+    if index is .Some(_) || ordered || tops.len() > 1 {
+        keep_order(root, target, names, index ?? std.u64.MAX)?
+    }
+    let moved: Vec<str> = []
+    for rel in all {
+        let out = rel.clone()
+        for top in tops {
+            if within(rel, top) {
+                out = "${join_rel(target, file_name(top))}${rel[top.len()..]}"
+                break
+            }
+        }
+        moved.push(move out)
+    }
+    moved
+}
+
+/// Copy a note beside itself ("Kinematics copy"). Returns the copy.
+pub fn duplicate(root: str, rel: str) -> str needs { std.sys.Fs } fails { BookError } {
+    let item = clean_rel(rel)?
+    let from = join_rel(root, item)
+    if !is_note(item) { fail error("only notes can be duplicated") }
+    let dir = parent_rel(item)
+    let to = unique(join_rel(root, dir), "${stem(item)} copy", extension(item))
+    try {
+        let b = quire.doc.load(from)?
+        let v = b.document.to_value()
+        let meta: std.json.Value = if v.get_view("meta") is .Some(m) { m.to_owned() } else { .Null }
+        if meta.is_null() {
+            let none: Vec<(str, std.json.Value)> = []
+            meta = object(none)
+        }
+        if !meta.is_object() { fail quire.doc.DocError { message: "the document's meta is not an object" } }
+        let titled = quire.doc.jsonx.with(meta, "title", quire.doc.jsonx.string(stem(to)))
+        let text = quire.doc.jsonx.with(v, "meta", move titled).encode()
+        let document = quire.doc.Document.from_json(text)?
+        let copy = quire.doc.Bundle { path: from.clone(), document, results: b.results.clone() }
+        quire.doc.save(copy, to)?
+    } catch {
+        e => fail doc_failed(e.clone()),
+    }
+    let new_rel = join_rel(dir, file_name(to))
+    let names = ordered_names(root, dir)?
+    let at: Option<u64> = .None
+    let original = file_name(item)
+    for i in 0..names.len() { if names[i] == original { at = .Some(i + 1) } }
+    place(root, new_rel, at)?
+    new_rel
+}
+
+/// Delete a section or note: it moves to the notebook's `.trash` folder, from where it can be
+/// put back. Nothing is ever removed for good. Returns where it went.
+pub fn trash(root: str, rel: str) -> str needs { std.sys.Fs } fails { BookError } {
+    let item = clean_rel(rel)?
+    let path = join_rel(root, item)
+    if item.is_empty() || !exists(path) { fail error("there is no $rel in the notebook") }
+    let bin = join_rel(root, TRASH_DIR)
+    make_dirs(bin)?
+    let name = file_name(item)
+    let ext = extension(name)
+    let base = if ext.is_empty() { name.clone() } else { stem(name) }
+    let to = loop (n: u64 = 1) {
+        let title = if n == 1 { base.clone() } else { "$base $n" }
+        let p = join_rel(bin, if ext.is_empty() { title } else { "$title.$ext" })
+        if !exists(p) { break p }
+        continue(n + 1)
+    }
+    try { std.sys.Fs.rename(path, to)? } catch {
+        e => fail error("could not move $name to the Trash: ${e}"),
+    }
+    let meta = read_meta(root)
+    forget(mut meta, item)
+    write_meta(root, meta)?
+    join_rel(TRASH_DIR, file_name(to))
+}
+
+priv fn is_hex_colour(c: str) -> bool {
+    if !c.starts_with("#") || (c.len() != 4 && c.len() != 7) { return false }
+    for i in 1..c.len() {
+        let b = c.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')) { return false }
+    }
+    true
+}
+
+/// Give a section or note a colour (`#3b82f6`) and/or an icon (an emoji); `.None` clears.
+pub fn set_style(root: str, rel: str, style: Style) needs { std.sys.Fs } fails { BookError } {
+    let item = clean_rel(rel)?
+    if !exists(join_rel(root, item)) { fail error("there is no $rel in the notebook") }
+    if style.color is .Some(c) {
+        if !is_hex_colour(c) { fail error("$c is not a colour") }
+    }
+    if style.icon is .Some(i) {
+        if scalars(i).len() > 8 { fail error("an icon is a single emoji") }
+    }
+    let meta = read_meta(root)
+    if style.color is .None && style.icon is .None {
+        let _ = meta.style.remove(item)
+    } else {
+        meta.style.insert(item.clone(), style.clone())
+    }
+    write_meta(root, meta)?
+}
+
+// ---------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------
+
+priv struct Line { id: str, text: str }
+
+priv fn push_lines(id: str, s: str, mut out: Vec<Line>) {
+    for line in s.lines() {
+        let t: str = line.trim()
+        if !t.is_empty() { out.push(Line { id: id.clone(), text: move t }) }
+    }
+}
+
+priv fn text_of(v: Option<view std.json.Value>) -> str {
+    let out: str = ""
+    let .Some(x) = v else { return out }
+    match x {
+        .Str { value } => out.push(value),
+        .Object { values, .. } => {
+            for i in 0..values.len() {
+                if values.get(i).as_str() is .Some(s) {
+                    if !out.is_empty() { out.push("\n") }
+                    out.push(s)
+                }
+            }
+        },
+        _ => (),
+    }
+    out
+}
+
+/// A document's searchable text, line by line, with the region each line comes from.
+priv fn walk_regions(regions: std.json.Value, depth: u64, mut out: Vec<Line>) {
+    if depth > 16 { return }
+    for i in 0..regions.len() {
+        let .Some(r) = regions.at_view(i) else { continue }
+        let id: str = if r.get_view("id") is .Some(x) { x.as_str() ?? "" } else { "" }
+        if r.get_view("expr") is .Some(e) {
+            if e.as_str() is .Some(s) { push_lines(id, s.replace("'", ""), mut out) }
+        }
+        push_lines(id, plain_djot(text_of(r.get_view("text"))), mut out)
+        push_lines(id, text_of(r.get_view("title")), mut out)
+        if r.get_view("caption") is .Some(c) { push_lines(id, text_of(c.get_view("text")), mut out) }
+        if r.get_view("note") is .Some(n) {
+            if n.as_str() is .Some(s) { push_lines(id, s, mut out) }
+        }
+        if r.get_view("rows") is .Some(rows) {
+            for j in 0..rows.len() {
+                let .Some(row) = rows.at_view(j) else { continue }
+                if !row.is_array() { continue }
+                let line: str = ""
+                for k in 0..row.len() {
+                    let .Some(cell) = row.at_view(k) else { continue }
+                    if cell.as_str() is .Some(s) {
+                        if !line.is_empty() { line.push("  ") }
+                        line.push(s)
+                    }
+                }
+                push_lines(id, line, mut out)
+            }
+        }
+        if r.get_view("regions") is .Some(children) { walk_regions(children, depth + 1, mut out) }
+    }
+}
+
+priv fn text_lines(path: str) -> Vec<Line> needs { std.sys.Fs } {
+    let out: Vec<Line> = []
+    try {
+        let v = quire.doc.load(path)?.document.to_value()
+        if v.get_view("regions") is .Some(regions) { walk_regions(regions, 0, mut out) }
+    } catch { quire.doc.DocError { .. } => () }
+    out
+}
+
+/// Djot without its markup, near enough for searching: `*bold* [x]{.u}` → `bold x`.
+pub fn plain_djot(src: str) -> str {
+    let out: str = ""
+    for line in src.lines() {
+        // attribute lines and heading/list markers
+        if line.starts_with("{") && line.ends_with("}") { continue }
+        let depth: u64 = 0
+        let prev: u32 = ' '
+        let leading = true
+        for c in line.chars() {
+            if leading && (c == '#' || c == '-' || c == ' ') { continue }
+            leading = false
+            if c == '{' { depth += 1 }
+            else if c == '}' && depth > 0 { depth -= 1 }
+            else if depth > 0 {}
+            else if c == '\\' && prev != '\\' {}
+            else if (c == '*' || c == '_' || c == '[' || c == ']' || c == '`' || c == '^' || c == '~' || c == '$') && prev != '\\' {}
+            else { std.text.push_scalar(mut out, c) }
+            let now: u32 = c
+            prev = now
+        }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn collect_notes(nodes: Vec<Node>, mut out: Vec<(str, str, u64)>) {
+    for n in nodes {
+        if n.kind == Kind.Note {
+            out.push((n.rel.clone(), n.name.clone(), n.modified ?? 0))
+        } else {
+            collect_notes(n.children, mut out)
+        }
+    }
+}
+
+priv fn has_all(text: str, words: Vec<str>) -> bool {
+    for w in words { if !text.contains(w) { return false } }
+    true
+}
+
+priv fn find_at(s: str, w: str) -> Option<u64> {
+    let n = w.len()
+    if n > s.len() { return .None }
+    let sb: [u8] = s
+    let wb: [u8] = w
+    for i in 0..s.len() - n + 1 {
+        if std.slice.eq(sb[i..i + n], wb) { return .Some(i) }
+    }
+    .None
+}
+
+priv struct Found { hit: Hit, time: u64 }
+
+/// Notes whose title or content contains every word of `query`, ignoring case and accents.
+/// Title matches first, then the most recently changed.
+pub fn search(root: str, query: str, limit: u64) -> Vec<Hit> needs { std.sys.Fs } fails { BookError } {
+    let words: Vec<str> = []
+    let q = folded(query).replace("\t", " ").replace("\n", " ")
+    for w in q.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    let hits: Vec<Hit> = []
+    if words.is_empty() { return hits }
+    let book = list(root)?
+    let notes: Vec<(str, str, u64)> = []
+    collect_notes(book.children, mut notes)
+    let found: Vec<Found> = []
+    for note in notes {
+        let title_f = folded(note.1)
+        let lines = text_lines(join_rel(root, note.0))
+        let all = title_f.clone()
+        for l in lines {
+            all.push("\n")
+            all.push(folded(l.text))
+        }
+        if !has_all(all, words) { continue }
+        let title_match = has_all(title_f, words)
+        // the first line holding any of the words, cut to a readable window around it
+        let snippet: str = ""
+        let mark: Option<(u64, u64)> = .None
+        let at_region: Option<str> = .None
+        for line in lines {
+            let f = folded(line.text)
+            let at: u64 = std.u64.MAX
+            let len: u64 = 0
+            for w in words {
+                if find_at(f, w) is .Some(i) {
+                    if i < at {
+                        at = i
+                        len = scalars(w).len()
+                    }
+                }
+            }
+            if at == std.u64.MAX { continue }
+            let start = scalars(f[0..at].clone()).len()
+            let chars = scalars(line.text)
+            let from = if start > 40 { start - 40 } else { 0 }
+            let to = if start + len + 80 < chars.len() { start + len + 80 } else { chars.len() }
+            let offset = start - from
+            if from > 0 {
+                snippet.push("…")
+                offset += 1
+            }
+            for i in from..to { std.text.push_scalar(mut snippet, chars[i]) }
+            if to < chars.len() { snippet.push("…") }
+            mark = .Some((offset, offset + len))
+            at_region = .Some(line.id.clone())
+            break
+        }
+        let section: str = ""
+        for part in parent_rel(note.0).split("/") {
+            if part.is_empty() { continue }
+            if !section.is_empty() { section.push(" › ") }
+            section.push(part)
+        }
+        found.push(Found { hit: Hit { rel: note.0.clone(), title: note.1.clone(), section, snippet, mark, title_match, r#region: at_region }, time: note.2 })
+    }
+    found.sort_by { a, b =>
+        if a.hit.title_match != b.hit.title_match { if a.hit.title_match { Ordering.Less } else { Ordering.Greater } }
+        else { b.time.cmp(a.time) }
+    }
+    for f in found {
+        if hits.len() >= limit { break }
+        hits.push(f.hit.clone())
+    }
+    hits
+}

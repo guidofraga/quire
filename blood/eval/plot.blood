@@ -1,4 +1,10 @@
 /// Plots: the engine samples, the app draws. FROZEN types and signatures.
+///
+/// A 2D series is a function of `x` (a name) over `range`, or data: `y` a vector or a matrix of
+/// points, `x` an optional vector. In a 3D plot (`three`) a series with both `x` and `z` given is
+/// parametric, `[x, y, z]`: of `t` over `range`, of `u` and `v` over `range` × `y_range`, or three
+/// vectors of points. Any other 3D series is a surface: the height `z` (else `y`) over
+/// `range` × `y_range`, or a matrix of heights.
 namespace quire.eval.plot
 
 pub const SAMPLES: u64 = 240
@@ -18,4 +24,7 @@ pub struct PlotInput {
 pub struct SeriesOutcome { xs: Vec<f64> = [], ys: Vec<f64> = [], zs: Vec<f64> = [], cols: u64 = 0, connect: bool = true, error: Option<str> = Option.None }
 pub struct PlotOutcome { x_unit: str = "", y_unit: str = "", z_unit: str = "", series: Vec<SeriesOutcome> = [], axes: bool = true, grid: bool = true, equal: bool = false, three: bool = false }
 
-pub fn sample(_env: quire.eval.Env, _p: PlotInput, _s: quire.eval.DisplaySettings, _vocab: Vec<quire.eval.WorkingUnit>) -> PlotOutcome { PlotOutcome {} }
+pub fn sample(env: quire.eval.Env, p: PlotInput, s: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>) -> PlotOutcome {
+    let out = sample_full(env, p, s, vocab)
+    out.plot.clone()
+}
