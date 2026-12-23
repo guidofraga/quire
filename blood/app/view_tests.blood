@@ -74,13 +74,17 @@ test "click, edit, type, commit, undo and delete through the window" {
         assert run.s.items.len() == 2
         step(mut w, mut run, .Commit { text: "5" })
         key(mut w, mut run, .Enter)
-        assert run.s.editing.is_none()
+        // Enter starts the next line; Escape on it, still empty, leaves no region behind.
+        assert run.s.editing.is_some() && run.s.items.len() == 3
+        key(mut w, mut run, .Escape)
+        assert run.s.editing.is_none() && run.s.items.len() == 2
         assert expr_in(run.s, "a") == "x := 15"
         assert run.s.items[1].shown == "16"
 
         key(mut w, mut run, .Char { ch: 'z' }, ui.Mods { cmd: true })
         assert expr_in(run.s, "a") == "x := 1"
-        assert w.focused() == region_id(run.s)
+        step(mut w, mut run, .Activate { id: ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("at-a").child("box") })
+        assert run.s.selected == "a"
 
         key(mut w, mut run, .Right)
         assert run.s.items[0].x == 9.0
@@ -97,6 +101,7 @@ test "Backspace in an inspector field does not delete the region" {
         let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\",\"display\":{\"unit\":\"m\"}}]}") ?? empty_document()
         run.s.show_document(move d, "")
         run.s.selected = "a"
+        run.s.inspector = true
         let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
@@ -105,5 +110,45 @@ test "Backspace in an inspector field does not delete the region" {
         assert w.focused() == unit
         key(mut w, mut run, .Backspace)
         assert run.s.items.len() == 1
+    }
+}
+
+test "lines typed one after another with Enter all arrive, and a trailing = shows the result" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.show_document(empty_document(), "")
+        let w = ui.Scene.open<Msg>(1024, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        turn(mut w, mut run, .Insert(.Math))
+        for line in ["q := 12 'kN/'m", "L := 6 'm", "M := q*L^2/8 ="] {
+            assert editor_id(run.s) is .Some(field) && w.focused() == field
+            step(mut w, mut run, .Commit { text: line.clone() })
+            key(mut w, mut run, .Enter)
+        }
+        key(mut w, mut run, .Escape)
+        assert run.s.items.len() == 3
+        let text = run.s.doc.to_json()
+        assert text.contains("\"M := q*L^2/8\"") && text.contains("\"show\": \"value\"") || text.contains("\"show\":\"value\"")
+        assert run.s.items[2].shown.contains("54")
+    }
+}
+
+test "Escape keeps what was typed, and a click on empty paper starts a line there" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.show_document(empty_document(), "")
+        let w = ui.Scene.open<Msg>(1024, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        turn(mut w, mut run, .PageClick { x: 100.0, y: 90.0 })
+        step(mut w, mut run, .Commit { text: "a := 2" })
+        key(mut w, mut run, .Escape)
+        assert run.s.items.len() == 1 && run.s.items[0].x == 100.0 && run.s.items[0].y == 90.0
+        assert expr_in(run.s, run.s.items[0].id.clone()) == "a := 2"
+        turn(mut w, mut run, .PageClick { x: 0.0, y: 300.0 })
+        step(mut w, mut run, .Commit { text: "\"Notes" })
+        key(mut w, mut run, .Escape)
+        assert run.s.items.len() == 2 && run.s.items[1].kind == "text"
     }
 }

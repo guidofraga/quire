@@ -266,3 +266,20 @@ test "a cell that reads as pass or fail has a verdict" {
     assert verdict_of("pass") is .Some(true)
     assert verdict_of("1.5").is_none()
 }
+
+test "a text doubled cell after cell stops at the size limit" {
+    for concat in [true, false] {
+        let rows: Vec<Vec<str>> = [["abcdefghijklmnop"]]
+        for i in 2..41u64 {
+            let above = "A${i - 1}"
+            rows.push([if concat { "=CONCAT($above,$above,$above,$above)" } else { "=$above&$above" }])
+        }
+        let cells = table_of(quire.eval.Env.new(), rows)
+        let first = ""
+        for r in cells {
+            if first == "" && r[0].error is .Some(message) { first = message.clone() }
+        }
+        assert first.contains("the result is too large")
+        assert cells[39][0].error.is_some()
+    }
+}

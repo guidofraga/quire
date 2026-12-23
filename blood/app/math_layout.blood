@@ -23,6 +23,8 @@ pub struct Run { x: f32, y: f32, text: str, face: u8, size: f32, w: f32, faint: 
 /// Run tones besides the ink: a unit, and the □ of an empty slot.
 const UNIT_TONE: u8 = 1u8
 const HOLE_TONE: u8 = 2u8
+/// The empty slot the caret is in.
+const CARET_TONE: u8 = 3u8
 
 /// A straight stroke, or a quadratic curve through the control point when `curve`.
 @derive(Copy)

@@ -8,7 +8,7 @@ pub struct Glyph { gid: u32, cp: u32, adj: f64 = 0.0 }
 
 pub enum Op {
     /// A run set on the baseline at `(x, y)`.
-    Run { font: u64, size: f64, x: f64, y: f64, glyphs: Vec<Glyph>, color: u32 }
+    Run { font: u64, size: f64, x: f64, y: f64, glyphs: Vec<Glyph>, color: u32, turn: bool = false }
     Rect { x: f64, y: f64, w: f64, h: f64, color: u32 }
     /// A polyline through `pts` (x, y pairs).
     Path { pts: Vec<f64>, width: f64, color: u32, closed: bool = false, fill: bool = false }
@@ -20,7 +20,7 @@ pub enum Op {
 
 pub fn moved(o: Op, dx: f64, dy: f64) -> Op {
     match o {
-        .Run { font, size, x, y, glyphs, color } => Op.Run { font, size, x: x + dx, y: y + dy, glyphs: glyphs.clone(), color },
+        .Run { font, size, x, y, glyphs, color, turn } => Op.Run { font, size, x: x + dx, y: y + dy, glyphs: glyphs.clone(), color, turn },
         .Rect { x, y, w, h, color } => Op.Rect { x: x + dx, y: y + dy, w, h, color },
         .Path { pts, width, color, closed, fill } => {
             let out: Vec<f64> = []

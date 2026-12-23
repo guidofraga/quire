@@ -85,6 +85,13 @@ pub fn math_line(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.
     let utilisation: Option<f64> = .None
     if view is .Some(v) {
         units = v.outcome.units.clone()
+        // constants are marked so that they take their own colour
+        for name in v.outcome.constants {
+            let marked: str = ""
+            std.text.push_scalar(mut marked, 0x2064)
+            marked.push(name)
+            units.push(marked)
+        }
         input = v.input.clone()
         result = v.result.clone()
         substituted = v.outcome.substituted.clone()
@@ -316,7 +323,7 @@ pub fn captioned(s: Sheet, r: quire.doc.Region, label: str, move inner: Block) -
         out.head_ops = inner.head_ops
         out.h = inner.h + 4.0 + fl.y
     } else {
-        let dy = fl.y + 4.0
+        let dy = fl.y + (if s.typeset { 8.0 } else { 6.0 })
         for i in 0..inner.head_ops { out.ops.push(moved(inner.ops[i], 0.0, dy)) }
         out.head_ops = inner.head_ops
         for i in inner.head_ops..inner.ops.len() { out.ops.push(moved(inner.ops[i], 0.0, dy)) }

@@ -65,7 +65,8 @@ fn tv_split(s: str) -> (str, str) {
 }
 
 fn tv_cell(item: Item, r: u64, c: u64, align: str) -> TvCell {
-    let raw = item.rows[r][c]
+    // a table bound to a matrix has outcomes and no written cells
+    let raw = if r < item.rows.len() && c < item.rows[r].len() { item.rows[r][c] } else { "" }
     let cell = TvCell { text: if raw.starts_with("=") { "" } else { raw.clone() } }
     if r < item.cells.len() && c < item.cells[r].len() {
         let o = item.cells[r][c]
@@ -99,7 +100,9 @@ fn tv_columns(s: State, id: str) -> (Vec<f64>, Vec<str>, str) {
     let aligns: Vec<str> = []
     let caption = ""
     if find_region(s.doc, id) is .Some(found) {
-        caption = member_str(found.json, "caption")
+        if found.json.get_view("caption") is .Some(cap) {
+            caption = if cap.as_str() is .Some(text) { text.clone() } else { member_str(cap.clone(), "text") }
+        }
         if found.json.get_view("columns") is .Some(cols) {
             for c in 0..cols.len() {
                 if cols.at_view(c) is .Some(col) {
@@ -112,15 +115,35 @@ fn tv_columns(s: State, id: str) -> (Vec<f64>, Vec<str>, str) {
     (widths, aligns, caption)
 }
 
+/// `Table 3 –`: the document's numbering of its captioned tables, in reading order.
+fn tv_label(s: State, id: str) -> str {
+    let n: u64 = 0
+    for item in s.items {
+        if item.kind != "table" { continue }
+        let (_, _, caption) = tv_columns(s, item.id)
+        if caption != "" { n += 1 }
+        if item.id == id { break }
+    }
+    let pattern = "Table {n} –"
+    if s.doc.json.get_view("styles") is .Some(styles) && styles.get_view("numbering") is .Some(numbering) {
+        let own = member_str(numbering.clone(), "tables")
+        if own != "" { pattern = own }
+    }
+    pattern.replace("{n}", "$n")
+}
+
 pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let (widths, aligns, caption) = tv_columns(s, item.id)
     let doc_font = tv_document_font(s)
     let columns: u64 = 0
     for row in item.rows { if row.len() > columns { columns = row.len() } }
+    for row in item.cells { if row.len() > columns { columns = row.len() } }
+    let rows = if item.cells.len() > item.rows.len() { item.cells.len() } else { item.rows.len() }
     let editing: Option<(u64, u64)> = if s.editing is .Some(ed) && ed.id == item.id { .Some((ed.row, ed.col)) } else { .None }
     if caption != "" {
-        v.col("caption", ui.Box { w: .Fixed(px(s, item.w + 1.0)), h: .Fixed(px(s, 23.6)), align: .Center, pad: tv_inset(0.0, px(s, 3.0), 0.0) }) { mut v =>
-            text_in(mut v, "t", caption, px(s, 12.0), if doc_font { TEXT_FACE } else { 0u8 }, page_ink())
+        let size = px(s, if doc_font { 12.0 } else { 10.2 })
+        v.col("caption", ui.Box { w: .Fixed(px(s, item.w + 1.0)), h: .Fixed(px(s, if doc_font { 23.6 } else { 20.0 })), align: .Center, pad: tv_inset(0.0, px(s, if doc_font { 3.0 } else { 6.5 }), 0.0) }) { mut v =>
+            text_in(mut v, "t", "${tv_label(s, item.id)} $caption", size, if doc_font { TEXT_FACE } else { SANS_FACE }, page_ink())
         }
     }
     let ring = v.style(ui.Style {
@@ -128,14 +151,14 @@ pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     })
     // the borders are the ground showing through one point between the cells
     v.row("grid", ui.Box { w: .Hug, gap: px(s, 1.0), style: ring, pad: ui.Insets.xy(px(s, 1.0), px(s, 1.0)) }) { mut v =>
-        if editing is .Some(_) { tv_row_heads(s, mut v, item.rows.len(), doc_font, editing) }
+        if editing is .Some(_) { tv_row_heads(s, mut v, rows, doc_font, editing) }
         for c in 0..columns {
             let width = if c < widths.len() { widths[c] } else { 0.0 }
             let align = if c < aligns.len() { aligns[c].clone() } else { "" }
             let w: ui.Sizing = if width > 0.0 { .Fixed(px(s, width - 1.0)) } else { .Hug }
             v.col_ix(c, ui.Box { w, gap: px(s, 1.0), min_w: px(s, 60.0) }) { mut v =>
                 if editing is .Some(at) { tv_head(s, mut v, "col", quire.eval.sheet.column_name(c), 0.0, at.1 == c) }
-                for r in 0..item.rows.len() {
+                for r in 0..rows {
                     tv_draw_cell(s, mut v, item, r, c, align, doc_font, editing, p)
                 }
             }
@@ -145,7 +168,7 @@ pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
 }
 
 fn tv_draw_cell(s: State, mut v: ui.View<Msg>, item: Item, r: u64, c: u64, align: str, doc_font: bool, editing: Option<(u64, u64)>, p: Palette) {
-    let cell = if c < item.rows[r].len() { tv_cell(item, r, c, align) } else { TvCell { text: "" } }
+    let cell = tv_cell(item, r, c, align)
     let head = (item.head_row && r == 0) || (item.head_col && c == 0)
     let bg = if head { rgb(0xf5f7fa) } else { paper() }
     let ink = page_ink()
@@ -167,7 +190,7 @@ fn tv_draw_cell(s: State, mut v: ui.View<Msg>, item: Item, r: u64, c: u64, align
         clip_children: true
     })
     let h = px(s, if doc_font { 22.0 } else { 23.0 })
-    let top = px(s, if doc_font { 4.0 } else { 3.0 })
+    let top = px(s, 3.0)
     let size = px(s, if cell.error { 10.8 } else if doc_font { 12.6672 } else { 12.0 })
     let face: u8 = if doc_font { if bold { TEXT_BOLD_FACE } else { TEXT_FACE } } else { if bold { 2u8 } else { 0u8 } }
     v.col_ix(r, ui.Box { w: .Fill, h: .Fixed(h), style, align: if cell.right { .End } else { .Start }, pad: tv_inset(px(s, 8.0), top, px(s, 8.0)) }) { mut v =>
