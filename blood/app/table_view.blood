@@ -141,8 +141,8 @@ pub fn table_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let rows = if item.cells.len() > item.rows.len() { item.cells.len() } else { item.rows.len() }
     let editing: Option<(u64, u64)> = if s.editing is .Some(ed) && ed.id == item.id { .Some((ed.row, ed.col)) } else { .None }
     if caption != "" {
-        let size = px(s, if doc_font { 12.0 } else { 10.667 })
-        v.col("caption", ui.Box { w: .Fixed(px(s, item.w + 1.0)), h: .Fixed(px(s, if doc_font { 23.6 } else { 20.0 })), align: .Center, pad: tv_inset(0.0, px(s, if doc_font { 3.0 } else { 4.0 }), 0.0) }) { mut v =>
+        let size = px(s, if doc_font { 12.0 } else { 10.2 })
+        v.col("caption", ui.Box { w: .Fixed(px(s, item.w + 1.0)), h: .Fixed(px(s, if doc_font { 23.6 } else { 20.0 })), align: .Center, pad: tv_inset(0.0, px(s, if doc_font { 3.0 } else { 6.5 }), 0.0) }) { mut v =>
             text_in(mut v, "t", "${tv_label(s, item.id)} $caption", size, if doc_font { TEXT_FACE } else { SANS_FACE }, page_ink())
         }
     }
