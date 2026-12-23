@@ -385,6 +385,7 @@ priv fn xorshift(x: u64) -> u64 {
 
 test "prefixes and mutations of a worksheet never trap" {
     let n = SAMPLE.len()
+    assert failure_of(SAMPLE) == ""
     for i in 0..=64u64 {
         let cut = SAMPLE.floor_char_boundary(n * i / 64)
         let head: view str = SAMPLE[0..cut]
