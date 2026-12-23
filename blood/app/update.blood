@@ -186,6 +186,7 @@ pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
 /// Loads `path` as the open document; false, with the reason in `message`, when it cannot.
 pub fn State.read_from(mut s: State, path: str) -> bool needs { std.sys.Fs } {
     s.message = ""
+    if path.ends_with(".sm") { return s.read_smath(path) }
     let loaded = try quire.service.files.open(path)
     match loaded {
         .Ok(opened) => {

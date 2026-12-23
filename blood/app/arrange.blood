@@ -361,7 +361,7 @@ pub fn State.apply_changes(mut s: State, changes: Vec<Change>) {
 }
 
 /// How wide the region is drawn: a formula's own width, not the column left for it.
-fn drawn_width(it: Item) -> f64 {
+fn Item.drawn_width(it: Item) -> f64 {
     if it.kind == "math" && it.input is .Some(e) {
         let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it), it.substituted.clone())
         return m.0.to_f64()
@@ -385,7 +385,7 @@ pub fn State.push_grown(mut s: State, before: Vec<(str, f64)>) {
     }
     if grown.is_empty() { return }
     let widths: Vec<(str, f64)> = []
-    for it in s.items { if it.kind != "area" { widths.push((it.id.clone(), drawn_width(it))) } }
+    for it in s.items { if it.kind != "area" { widths.push((it.id.clone(), it.drawn_width())) } }
     let changes = push_below(s.doc.regions, heights, widths, grown)
     if changes.is_empty() { return }
     s.apply_changes(changes)

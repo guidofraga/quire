@@ -413,3 +413,21 @@ test "a nudge after another change is a new step" {
     let _ = s.nudge_selection(18.0, 0.0)
     assert s.undo.len() == 3
 }
+
+fn p2_smath(name: str, top: u64) -> str {
+    "<region left=\"9\" top=\"${top}\" width=\"60\" height=\"24\"><math><input><e type=\"operand\">${name}</e><e type=\"operand\">1</e><e type=\"operator\" args=\"2\">:</e></input></math></region>"
+}
+
+test "an imported worksheet's overlapping lines are settled without an edit" {
+    let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><worksheet xmlns=\"http://smath.info/schemas/worksheet/1.0\"><regions>${p2_smath("a", 9)}${p2_smath("b", 18)}</regions></worksheet>"
+    let converted = try quire.smath.convert(xml, "w.sm")
+    let .Ok(imported) = converted else { assert false; return }
+    let d = parse_document(imported.document_json) ?? empty_document()
+    let s = State.new()
+    s.show_document(move d, "")
+    assert s.doc.regions.len() == 2
+    let before = s.doc.regions[1].y - s.doc.regions[0].y
+    s.settle_import()
+    assert s.doc.regions[1].y - s.doc.regions[0].y > before
+    assert !s.dirty && s.undo.len() == 0
+}
