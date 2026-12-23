@@ -954,8 +954,9 @@ pub fn length_px(v: std.json.Value, key: str, fallback: f64) -> f64 {
 }
 
 pub fn page_geom(d: quire.doc.Document) -> PageGeom {
-    let .Some(page) = d.json.get_view("page") else { return PageGeom {} }
-    let g = quire.pdf.geometry(page.to_owned())
+    let page = std.json.Value.Null
+    if d.json.get_view("page") is .Some(v) { page = v.to_owned() }
+    let g = quire.pdf.geometry(page)
     PageGeom { w: g.paper_w, h: g.paper_h, top: g.top, right: g.right, bottom: g.bottom, left: g.left }
 }
 
