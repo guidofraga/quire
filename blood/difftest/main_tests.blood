@@ -1,0 +1,62 @@
+/// The original's answers (`cases.tsv`: expr, unit, decimals, status, text), made with
+/// `gen.py` and `compare.py` from `quire calc`, so the comparison runs without the Rust binary.
+namespace quire.difftest
+
+/// Lazy solvers the port does not have yet: each must still say so (take it off this list when it lands).
+priv fn missing(expr: str) -> bool {
+    expr.starts_with("linfit(") || expr.starts_with("rkfixed(") || expr.starts_with("Rkadapt(") || expr.starts_with("solve([")
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// Equal but for the last digits of a number (std.f64 and the C library differ by an ulp or two).
+pub fn same_but_noise(a: str, b: str) -> bool {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && j < b.len() {
+        if is_digit(a.byte(i)) && is_digit(b.byte(j)) {
+            let x = i
+            let y = j
+            while x < a.len() && (is_digit(a.byte(x)) || a.byte(x) == '.') { x += 1 }
+            while y < b.len() && (is_digit(b.byte(y)) || b.byte(y) == '.') { y += 1 }
+            let none = std.f64.NAN
+            let p = std.num.parse_f64(a[i..x].clone()) ?? none
+            let q = std.num.parse_f64(b[j..y].clone()) ?? none
+            if !(std.f64.abs(p - q) <= 1.0e-14f64 * std.f64.abs(p)) { return false }
+            i = x
+            j = y
+        } else {
+            if a.byte(i) != b.byte(j) { return false }
+            i += 1
+            j += 1
+        }
+    }
+    i == a.len() && j == b.len()
+}
+
+test "calc agrees with the original" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("difftest/cases.tsv")?
+        let count: u64 = 0
+        let wrong: Vec<str> = []
+        for line in text.lines() {
+            let f = line.split("\t")
+            count += 1
+            let got = calc_line("${f[0]}\t${f[1]}\t${f[2]}")
+            let want = "${f[3]}\t${f[4]}"
+            if got == want { continue }
+            if missing(f[0]) && got.contains("is not ported yet") { continue }
+            if same_but_noise(want, got) { continue }
+            wrong.push("${f[0]} | original: $want | ours: $got")
+        }
+        for w in wrong { let _ = dbg(w.clone()) }
+        assert count > 2000
+        assert wrong.is_empty()
+    }
+}
+
+test "noise is only the last digits" {
+    assert same_but_noise("ok\t-0.552856557272017", "ok\t-0.552856557272018")
+    assert !same_but_noise("ok\t1.2345", "ok\t1.2346")
+    assert !same_but_noise("ok\t2 'm", "ok\t2 'mm")
+}
