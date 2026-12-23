@@ -1,6 +1,6 @@
 /// The full report of a document as JSON in the original's shape (`POST /api/report`), to
-/// compare what `quire eval` does not print. Left out: `html`, `glossary`, `redefines`,
-/// `warnings` and timings, which this report does not have.
+/// compare what `quire eval` does not print. Left out: `html`, `warnings` and timings, which
+/// this report does not have.
 namespace quire.difftest
 
 priv fn obj(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
@@ -197,6 +197,8 @@ pub fn report_json(d: quire.doc.Document, thin: bool) -> str {
     let report = quire.service.report(d.clone())
     let quiet = quiet_names(d)
     let candidates = unit_candidates(ev.units)
+    let marked = d.json.get_view("settings") is .Some(st) && st.get_view("units") is .Some(u)
+        && u.get_view("marked") is .Some(m) && m.to_owned() is .Bool { value: true }
     let regions: Vec<std.json.Value> = []
     for i in 0..std.num.min<u64>(inputs.len(), report.regions.len()) {
         let o = report.regions[i].outcome.clone()
@@ -267,6 +269,13 @@ pub fn report_json(d: quire.doc.Document, thin: bool) -> str {
                 },
             }
         }
+        let redefined: std.json.Value = .Null
+        let is_plot = inputs[i].source is .Plot(_)
+        if !is_plot && o.defines is .Some(n) {
+            if quire.service.redefines(n, marked, ev.units) is .Some(r) {
+                redefined = obj([("name", text(r.name)), ("kind", text(r.kind)), ("title", text(r.title))])
+            }
+        }
         let related: Vec<str> = []
         for k in o.related {
             if k < inputs.len() {
@@ -277,13 +286,17 @@ pub fn report_json(d: quire.doc.Document, thin: bool) -> str {
         regions.push(obj([("id", text(inputs[i].id)), ("input", line), ("preview", preview), ("result", maybe_expr(report.regions[i].result.clone())), ("resultText", result_text),
             ("check", check), ("utilisation", utilisation), ("error", maybe(o.error.clone())), ("syntaxError", flag(syntax_error)),
             ("units", texts(o.units.clone())), ("constants", texts(o.constants.clone())), ("shadowing", texts(o.shadowing.clone())),
-            ("namesReadAsUnits", list(move names)), ("defines", maybe(o.defines.clone())), ("cells", cells),
+            ("namesReadAsUnits", list(move names)), ("defines", maybe(o.defines.clone())), ("redefines", redefined), ("cells", cells),
             ("unitChoices", list(move choices)), ("fix", fix), ("related", texts(related)), ("plot", plotted),
             ("symbolic", flag(symbolic)), ("substituted", substituted), ("choice", choice)]))
     }
     let document_errors: Vec<str> = []
     for e in report.document_errors { document_errors.push("unit $e") }
-    obj([("regions", list(move regions)), ("errorCount", count(report.error_count)), ("documentErrors", texts(document_errors))]).encode()
+    let keys: Vec<(str, std.json.Value)> = []
+    for g in quire.service.glossary(d, report) {
+        keys.push((g.key.clone(), obj([("title", text(g.title)), ("value", text(g.value)), ("meanings", texts(g.meanings.clone()))])))
+    }
+    obj([("glossary", obj(keys)), ("regions", list(move regions)), ("errorCount", count(report.error_count)), ("documentErrors", texts(document_errors))]).encode()
 }
 
 /// A line of `quire.difftest.main report`: a document in JSON.

@@ -4,7 +4,7 @@ document.json or a docs.jsonl; `--write OUT DOC...` writes the fixture for repor
 import json, os, re, socket, subprocess, sys, time, urllib.request, urllib.error
 
 TOL = 1e-12
-SKIP = {"html", "glossary", "redefines", "warnings", "elapsedMs"}
+SKIP = {"html", "warnings", "elapsedMs"}
 
 
 def thin(v):
