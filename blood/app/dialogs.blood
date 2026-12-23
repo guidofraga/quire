@@ -28,6 +28,9 @@ pub struct Dialogs {
     error: str = ""
     /// Which select is open, by key.
     select: str = ""
+    /// Where a picture being chosen goes, and the dialog to come back to.
+    image_for: str = ""
+    back: str = ""
 }
 
 @derive(Eq) pub enum DialogMsg {
@@ -36,6 +39,8 @@ pub struct Dialogs {
     /// A command of the palette or a welcome row, by the original's id.
     Run(str)
     Query(str)
+    /// Choose a picture for `page.header.image` (and its kind) or `page.backgrounds`.
+    Image(str)
     Up
     Down
     RunActive

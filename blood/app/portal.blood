@@ -59,7 +59,7 @@ priv fn portal_dialog(s: State) -> ui.FileDialog needs { std.sys.Env } {
         },
         "export_csv" => ui.FileDialog { mode: .Save, name: portal_suggested(s, "csv"), filters: [portal_named("CSV", "*.csv")] },
         "import_csv" => ui.FileDialog { mode: .Open, filters: [portal_named("CSV", "*.csv")] },
-        "insert_image" => ui.FileDialog {
+        "insert_image" | "doc_image" => ui.FileDialog {
             mode: .Open,
             title: quire.i18n.t(lang, "native.dialog_insert_image"),
             filters: [portal_filter(s, "native.filter_images", ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.svg", "*.webp"])],
@@ -99,6 +99,7 @@ priv fn portal_fallback(mut s: State, kind: str, mut cmds: ui.Cmds<Msg>) needs {
         "open" | "open_notebook" => dlg_browse_here(mut s, false)
         "save" => dlg_browse_here(mut s, true)
         "new_notebook" => cmds.send(.Panel(.Dialog("notebook")))
+        "doc_image" => dlg_browse_image(mut s)
         _ => {
             s.act.ask = kind.clone()
             s.act.answer = if kind == "insert_image" { "assets/" }
@@ -109,6 +110,11 @@ priv fn portal_fallback(mut s: State, kind: str, mut cmds: ui.Cmds<Msg>) needs {
 }
 
 priv fn portal_chosen(mut s: State, kind: str, chosen: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    // a picture for the page goes back to the dialog that asked
+    if kind == "doc_image" {
+        dlg_take_image(mut s, chosen)
+        return
+    }
     s.dlg.open = ""
     let path: str = chosen.clone()
     match kind {

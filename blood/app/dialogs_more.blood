@@ -44,7 +44,7 @@ pub fn dialog_view(s: State, mut v: ui.View<Msg>) {
     else if open == "templates" { dlg_templates(s, mut v) }
     else if open == "settings" { dlg_settings(s, mut v) }
     else if open == "share" { dlg_share(s, mut v) }
-    else if open == "open" || open == "save" { dlg_files(s, mut v) }
+    else if open == "open" || open == "save" || open == "image" { dlg_files(s, mut v) }
 }
 
 fn dlg_templates(s: State, mut v: ui.View<Msg>) {
@@ -191,6 +191,7 @@ fn dlg_files(s: State, mut v: ui.View<Msg>) {
                         pad: ui.Insets.xy(8.0, 0.0), font: ui.Font.sized(13.0, 0), text_align: .Some(.Left)
                     })
                     let label: str = if folder { "${name}/" } else { name.clone() }
+                    // a picture is taken by clicking it: `.Open` knows what the browser is for
                     let msg: Msg = if folder { .Dlg(.Dir(move name)) } else if save { .Dlg(.Name(move name)) }
                         else { .Dlg(.Open(dlg_join(s.dlg.dir, name))) }
                     v.stack("e$i", ui.Box { w: .Fixed(592.0), h: .Fixed(26.0) }) { mut v =>
@@ -213,7 +214,7 @@ fn dlg_files(s: State, mut v: ui.View<Msg>) {
                     dlg_button(mut v, "no", dlg_t(s, "app.cancel"), false, s.dark, .Dlg(.Keep))
                 }
             } else {
-                let note: str = if s.dlg.error != "" { dlg_word(s, s.dlg.error) } else { dlg_word(s, "filter") }
+                let note: str = if s.dlg.error != "" { dlg_word(s, s.dlg.error) } else { dlg_word(s, if s.dlg.open == "image" { "pictures" } else { "filter" }) }
                 chrome_line(mut v, "filter", note, 11.0, 0, if s.dlg.error != "" { k.error } else { k.muted }, 28.0)
             }
         }

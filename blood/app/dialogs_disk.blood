@@ -100,7 +100,8 @@ fn dlg_reload(mut s: State) needs { std.sys.Fs } {
 
 /// The file browser's own words; the catalogues have none for them.
 pub fn dlg_word(s: State, key: str) -> str {
-    let words: [(str, str, str, str); 8] = [
+    let words: [(str, str, str, str); 9] = [
+        ("pictures", "Folders and pictures", "Pastas e imagens", "Carpetas e imágenes"),
         ("fileName", "File name", "Nome do arquivo", "Nombre del archivo"),
         ("path", "Path", "Caminho", "Ruta"),
         ("save", "Save", "Salvar", "Guardar"),
