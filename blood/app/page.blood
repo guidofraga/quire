@@ -7,42 +7,97 @@ fn px(s: State, v: f64) -> f32 { (v * s.zoom).to_f32() }
 fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0.0, bottom: 0.0, specified: true } }
 
 pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
-    let scroll = v.style(ui.Style { bg: .Some(p.canvas) })
-    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: scroll, pad: ui.Insets.xy(0.0, 20.0) }) { mut v =>
+    let ground = v.style(ui.Style { bg: .Some(p.canvas) })
+    let g = s.geom
+    v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, 24.0) }) { mut v =>
         v.col("center", ui.Box { align: .Center }) { mut v =>
-        v.stack("sheet", ui.Box { w: .Fixed(px(s, PAPER_W)) }) { mut v =>
-            let white = v.style(ui.Style { bg: .Some(paper()), border: .Some(p.border), border_w: 1.0 })
+        v.stack("sheet", ui.Box { w: .Fixed(px(s, g.w)) }) { mut v =>
+            let white = v.style(ui.Style {
+                bg: .Some(paper()), border: .Some(rgba(0x000000, 0.12)), border_w: 0.5
+                shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.14
+            })
             for page in 0..s.pages {
-                v.col_ix(page, ui.Box { pad: inset(0.0, px(s, page.to_f64() * (PAPER_H + SHEET_GAP))) }) { mut v =>
-                    v.rect("sheet", ui.Box { w: .Fixed(px(s, PAPER_W)), h: .Fixed(px(s, PAPER_H)), style: white })
-                    v.on_click(.Deselect)
+                let top = page.to_f64() * (g.h + SHEET_GAP)
+                v.col_ix(page, ui.Box { pad: inset(0.0, px(s, top)) }) { mut v =>
+                    v.rect("sheet", ui.Box { w: .Fixed(px(s, g.w)), h: .Fixed(px(s, g.h)), style: white })
+                    v.on_drag({ ev =>
+                        if ev.kind is .Start {
+                            let x = (ev.x - ev.rect.x).to_f64() / s.zoom - g.left
+                            let y = (ev.y - ev.rect.y).to_f64() / s.zoom - g.top + page.to_f64() * (g.h - g.top - g.bottom)
+                            .Some(Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
+                        } else { .None }
+                    })
                 }
+                margin_guide(s, mut v, page)
             }
             for item in s.items { region_view(s, mut v, item, p) }
+            if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
+                let item = s.items[i]
+                v.col("editor", ui.Box { w: .Hug, pad: inset(px(s, g.left + item.x), px(s, item.page_y)) }) { mut v =>
+                    editor_view(s, mut v, item, p)
+                }
+            }
         }
         }
     }
 }
 
+/// The dashed outline of the area inside the margins (`.content-box`).
+fn margin_guide(s: State, mut v: ui.View<Msg>, page: u64) {
+    let g = s.geom
+    let top = page.to_f64() * (g.h + SHEET_GAP) + g.top - 1.0
+    let w = px(s, g.w - g.left - g.right + 2.0)
+    let h = px(s, g.h - g.top - g.bottom + 2.0)
+    let dash = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.13)) })
+    v.col_ix(1000000 + page, ui.Box { w: .Hug, pad: inset(px(s, g.left - 1.0), px(s, top)) }) { mut v =>
+        v.col("guide", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            dashes_across(mut v, "top", w, dash)
+            v.row("sides", ui.Box { h: .Fill }) { mut v =>
+                dashes_down(mut v, "left", h - 2.0, dash)
+                v.rect("gap", ui.Box { w: .Fill, h: .Fixed(1.0) })
+                dashes_down(mut v, "right", h - 2.0, dash)
+            }
+            dashes_across(mut v, "bottom", w, dash)
+        }
+    }
+}
+
+fn dashes_across(mut v: ui.View<Msg>, key: str, w: f32, dash: ui.StyleId) {
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(1.0), gap: 3.0 }) { mut v =>
+        for i in 0..(w / 6.0).to_u64() { v.col_ix(i, ui.Box { w: .Fixed(3.0), h: .Fixed(1.0), style: dash }) { mut v => } }
+    }
+}
+
+fn dashes_down(mut v: ui.View<Msg>, key: str, h: f32, dash: ui.StyleId) {
+    v.col(key, ui.Box { w: .Fixed(1.0), h: .Fixed(h), gap: 3.0 }) { mut v =>
+        for i in 0..(h / 6.0).to_u64() { v.col_ix(i, ui.Box { w: .Fixed(1.0), h: .Fixed(3.0), style: dash }) { mut v => } }
+    }
+}
+
+/// A region's content sits 3px right and 2px down of its position (`.region` padding).
 fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let editing = s.editing is .Some(ed) && ed.id == item.id
+    let cell = s.editing is .Some(ed) && ed.id == item.id && ed.kind is .Cell
     let selected = s.selected == item.id
-    let pad = inset(px(s, MARGIN_X + item.x), px(s, item.page_y))
+    let pad = inset(px(s, s.geom.left + item.x), px(s, item.page_y))
     v.col("at-${item.id}", ui.Box { pad }) { mut v =>
         let frame = v.style(ui.Style {
             radius: 3.0
-            border: .Some(if selected { accent() } else { ui.Color.clear() })
-            border_w: 1.0
-            bg: .Some(if editing { paper() } else { ui.Color.clear() })
+            border: .Some(if selected && !editing { accent() } else { ui.Color.clear() })
+            hover_border: .Some(rgba(0x2f6fdf, 0.25))
+            border_w: 1.5
+            bg: .Some(if selected && !editing { rgba(0x2f6fdf, 0.05) } else { ui.Color.clear() })
         })
-        let width = if editing && item.w < 340.0 { 340.0 } else { item.w }
-        v.col("box", ui.Box { w: .Fixed(px(s, width)), style: frame }) { mut v =>
+        let inner = ui.Insets { left: 3.0, top: 2.0, right: 3.0, bottom: 2.0, specified: true }
+        v.col("box", ui.Box { w: .Fixed(px(s, item.w + 6.0)), style: frame, pad: inner }) { mut v =>
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))
                 region_keys(mut v)
             }
-            if editing { editor_view(s, mut v, item, p) }
-            else { content_view(s, mut v, item, p) }
+            if cell { editor_view(s, mut v, item, p) }
+            else if editing {
+                v.rect("room", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)) })
+            } else { content_view(s, mut v, item, p) }
         }
     }
 }
