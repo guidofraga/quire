@@ -407,3 +407,90 @@ test "an empty formula is not written while it is typed" {
     assert shown == "x ⟨‸⟩ y"
     assert source == "x  y"
 }
+
+test "a format bar command on an open formula marks the formula and leaves the words byte for byte" {
+    provide { std.sys.Host } {
+    let before = "a *b*  $$`x^2` c\\$$ d"
+    for (cmd, marked) in [("fmt:bold", "*$$`x^2`*"), ("fmt:italic", "_$$`x^2`_"), ("fmt:underline", "[$$`x^2`]{.underline}"), ("colour:2", "[$$`x^2`]{color="), ("font:sans", "[$$`x^2`]{font=\"Quire Sans\"}"), ("size:18", "[$$`x^2`]{size=18}")] {
+        let s = pt_doc(before, "")
+        s.selected = "t"
+        s.begin_edit()
+        s.tx_id = "t"
+        s.tx_from = 7
+        s.tx_at = 7
+        im_key(mut s, "{→}")
+        assert s.tm is .Some(_)
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        run_action(mut s, cmd, mut cmds)
+        let now = tx_now(s)
+        assert now.starts_with("a *b*  $marked")
+        assert now.ends_with(" c\\$$ d")
+        assert tm_open_formula(s, now) is .Some(_)
+    }
+    }
+}
+
+/// The formulas of `source`, as a reader of the djot finds them.
+priv fn pt_formulas(source: str) -> str {
+    let out = ""
+    for f in tm_spans(source) { out.push("${f.expr};") }
+    out
+}
+
+/// What a reader sees of `source`, without the line ends and spaces a paragraph break moves.
+priv fn pt_words(source: str) -> str { shown(source).seen.replace("\n", "").replace(" ", "").clone() }
+
+/// `after` is `before` with `c` put in somewhere, or `before` itself (a character refused).
+priv fn pt_one_more(before: str, after: str, c: str) -> bool {
+    if before == after { return true }
+    if after.len() != before.len() + c.len() { return false }
+    let head: u64 = 0
+    while head < before.len() && before.byte(head) == after.byte(head) { head += 1 }
+    let tail: u64 = 0
+    while tail < before.len() - head && before.byte(before.len() - 1 - tail) == after.byte(after.len() - 1 - tail) { tail += 1 }
+    // one run of the new length covers every difference
+    if head + tail >= before.len() { return after.contains(c) }
+    false
+}
+
+test "random keys across text and inline formulas: the djot always reads as what is shown" {
+    let keys = ["a", "b", "1", "2", "␣", "␣", ".", "+", "-", "*", "_", "[", "]", "(", ")", "^", "~", "#", ":", "<", ">", "=", "'", "\"", "!", "&", "%", "/", "{←}", "{→}", "{←}", "{→}", "{⌫}", "{⌦}", "{Home}", "{End}", "{Enter}", "$$", "{⌘Z}", "{⌘⇧Z}", "{Inline math}"]
+    let starts = ["x $$`a/b` y", "The moment $$`q*L^2/8` at *mid* span.", "costs \\$$5 ", ""]
+    let seed: u64 = 7
+    for run in 0..80 {
+        let s = pt_doc(starts[run % starts.len()], "")
+        s.selected = "t"
+        s.begin_edit()
+        s.tx_id = "t"
+        s.tx_from = tx_now(s).len()
+        s.tx_at = s.tx_from
+        let log = ""
+        for _ in 0..30 {
+            seed = (seed * 1103515245u64 + 12345u64) % 2147483648u64
+            let k = keys[(seed / 65536u64) % keys.len()]
+            let before = tx_now(s)
+            let inside = s.tm is .Some(_)
+            log.push("$k ")
+            im_key(mut s, k)
+            if s.editing is .None { break }
+            let now = tx_now(s)
+            let ok = true
+            // the text stays a text edited as shown
+            // (a text of nothing but spaces is shown as source)
+            if now.trim() != "" && !edits_in_place(now) { ok = false }
+            if let_open(s) && tm_open_formula(s, now) is .None { ok = false }
+            let typed = !k.starts_with("{") || k.len() == 1
+            // (dashes, dots and quotes are typography: `--` reads as one dash)
+            if typed && !inside && !(pt_words(before) == "" && before != "") && k != "$$" && k != "␣" && !"-.\"'".contains(k) && s.tm is .None {
+                if pt_formulas(before) != pt_formulas(now) { ok = false }
+                if !pt_one_more(pt_words(before), pt_words(now), k) { ok = false }
+            }
+            if !ok {
+                // shown by the failing comparison
+                assert "$before => $now" == "run ${run}: $log"
+            }
+        }
+    }
+}
+
+priv fn let_open(s: State) -> bool { s.tm is .Some(_) }

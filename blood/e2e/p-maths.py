@@ -33,8 +33,41 @@ def text_backslash_list(s):
     check("α" in got and "alp" not in got, "the text is %r" % got)
 
 
+TYPED = [
+    ("+x", "\\+x"),
+    ("1.x", "1\\.x"),
+    ("***", "\\*\\*\\*"),
+    ("``` a", "\\`\\`\\` a"),
+    ("- x", "\\- x"),
+    ("1. x", "1\\. x"),
+    ("# x", "\\# x"),
+    ("> x", "\\> x"),
+    ("| x |", "\\| x \\|"),
+    ("[^1]: x", "\\[\\^1\\]: x"),
+]
+
+
+@scenario
+def text_typed_stays(s):
+    """What would start a block or mark words is stored escaped: nothing typed is lost."""
+    for n, (typed, stored) in enumerate(TYPED):
+        p = s.write_doc("k%d.quire" % n, [{"id": "t", "kind": "text", "at": [0, 0], "width": 640, "text": "start"}])
+        s.start(p)
+        s.click(LEFT + 200, TOP)
+        s.key("Return")
+        s.key("a", ctrl=True)
+        s.type(typed)
+        s.settle(0.4)
+        if n == 0:
+            s.shot("typed")
+        s.key("s", ctrl=True)
+        s.settle(0.8)
+        got = read_doc(p)["regions"][0]["text"]
+        check(got == stored, "typed %r, saved %r" % (typed, got))
+
+
 if __name__ == "__main__":
     for name in list(drive.SCENARIOS):
-        if name != "text-backslash-list":
+        if name not in ("text-backslash-list", "text-typed-stays"):
             del drive.SCENARIOS[name]
     sys.exit(drive.main())
