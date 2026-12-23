@@ -244,7 +244,7 @@ fn blocks_of(c: Context, mut w: Walk, mut s: Sheet, mut f: Flow, bs: Vec<quire.d
                     let gap = if list.ordered { text_width(" ", tight) } else { 0.55 * base }
                     let mw = text_width(mark, tight)
                     if !list.ordered && item.task.is_none() {
-                        s.discs.push(Dot { x: inner.left - 0.75 * base - 3.5, y: f.y + lb.0 - 0.32 * base, ring: at.depth > 0, color: at.color })
+                        s.discs.push(Dot { x: inner.left - 0.75 * base - 3.5, y: f.y + lb.0 - 0.32 * base - 1.8, ring: at.depth > 0, color: at.color })
                     } else {
                         s.runs.push(Run { x: std.f64.max(inner.left - gap - mw, 0.0), base: f.y + lb.0, w: mw, text: move mark, look: tight })
                     }
@@ -390,14 +390,14 @@ pub fn draw_band<Msg>(mut v: ui.View<Msg>, left: str, center: str, right: str, w
     let s = Sheet {}
     let l = look(if c.typeset { SERIF } else { ARIAL }, 10.6667, 1.3)
     l.color = color
-    l.wide = 1.0
+    l.wide = if c.typeset { 0.965 } else { 1.0 }
     let lb = line_box(l)
     for k in 0..3u64 {
         let text: str = if k == 0 { left.clone() } else if k == 1 { center.clone() } else { right.clone() }
         if text == "" { continue }
         let w = text_width(text, l)
         let x = if k == 0 { 0.0 } else if k == 1 { (width - w) / 2.0 } else { width - w }
-        s.runs.push(Run { x: std.f64.max(x, 0.0), base: lb.0, w, text: move text, look: l })
+        s.runs.push(Run { x: std.f64.max(x, 0.0), base: lb.0 - 1.2, w, text: move text, look: l })
     }
     s.height = lb.1
     paint(mut v, "band", s, width, zoom)
