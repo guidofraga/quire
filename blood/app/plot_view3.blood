@@ -4,6 +4,7 @@ namespace quire.app.plot_view
 /// Most faces one plot draws; the window holds 4096 triangles.
 const MAX_FACES: u64 = 480
 
+@derive(Copy)
 struct Box3 { x: Span, y: Span, z: Span }
 
 /// The projection into the area: cube coordinates to points.
@@ -89,7 +90,7 @@ fn draw_3d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
     let ys = values(p, 1u8)
     let zs = values(p, 2u8)
     let box = Box3 { x: bounds(xs), y: bounds(ys), z: bounds(zs) }
-    let view = fit(Camera {}, width.to_f64(), height.to_f64())
+    let view = fit(labels.camera, width.to_f64(), height.to_f64())
     let tris: Vec<ui.engine.TriInst> = []
     // the floor's grid and the box, behind everything
     if p.grid {

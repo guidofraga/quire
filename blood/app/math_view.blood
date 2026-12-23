@@ -59,11 +59,11 @@ pub fn draw_named<Msg>(mut v: ui.View<Msg>, key: str, e: quire.ast.Expr, size: f
 /// enclosing stack (neither negative); its baseline is `0.762 * size` below `y`. `i` must differ
 /// between the siblings.
 pub fn place_text<Msg>(mut v: ui.View<Msg>, i: u64, s: str, x: f32, y: f32, w: f32, size: f32, style: ui.StyleId) {
-    let x = std.f32.max(x, 0.0)
-    let y = std.f32.max(y, 0.0)
+    let left = std.f32.max(x, 0.0)
+    let top = std.f32.max(y, 0.0)
     // the slack keeps a fallback font's wider glyphs from being cut to an ellipsis
     let wide = w + 4.0
-    let hold = v.open_col_ix(i, ui.Box { w: ui.Sizing.Fixed { pt: x + wide }, h: ui.Sizing.Fixed { pt: y + size }, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } })
+    let hold = v.open_col_ix(i, ui.Box { w: ui.Sizing.Fixed { pt: left + wide }, h: ui.Sizing.Fixed { pt: top + size }, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } })
     v.text_box("t", s, ui.Sizing.Fixed { pt: wide }, ui.Sizing.Fixed { pt: size }, style)
     v.end(move hold)
 }

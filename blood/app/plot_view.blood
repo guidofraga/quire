@@ -29,8 +29,8 @@ pub fn Theme.dark() -> Theme {
 }
 
 /// Names from the plot's definition, which the sampled outcome does not carry. An empty series
-/// name reads `Series k`; an empty axis title shows the unit alone.
-pub struct Labels { series: Vec<str> = [], x: str = "", y: str = "", z: str = "" }
+/// name reads `Series k`; an empty axis title shows the unit alone. `camera` turns a 3D plot.
+pub struct Labels { series: Vec<str> = [], x: str = "", y: str = "", z: str = "", camera: Camera = Camera {} }
 
 const SERIES_COLORS: [u32; 8] = [0x2a78d6, 0xeb6834, 0x1baf7a, 0xeda100, 0xe87ba4, 0x008300, 0x6250d6, 0xe34948]
 
@@ -242,7 +242,6 @@ fn series_strokes(mut s: Strokes, f: Frame, xs: Vec<f64>, ys: Vec<f64>, connect:
     let pen = false
     let px: f32 = 0.0
     let py: f32 = 0.0
-    let drawn = false
     for i in 0..n {
         if !(std.f64.is_finite(xs[i]) && std.f64.is_finite(ys[i])) {
             pen = false
@@ -259,7 +258,6 @@ fn series_strokes(mut s: Strokes, f: Frame, xs: Vec<f64>, ys: Vec<f64>, connect:
             // points closer than two apart add strokes and no shape
             if !ends && (x - px) * (x - px) + (y - py) * (y - py) < 4.0 { continue }
             stroke(mut s, px, py, x, y, 1.8, ink)
-            drawn = true
         } else if ends {
             // a lone point between two gaps still shows
             stroke(mut s, x - 1.5, y, x + 1.5, y, 3.0, ink)
