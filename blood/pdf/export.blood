@@ -89,7 +89,8 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
     let math_pt = number_of(member(styles, "math"), "size") ?? (if typeset { body_pt } else { 12.0 })
     let family: u64 = if text_of(member(styles, "body"), "font") == "Quire Sans" { 4 } else { 0 }
     // `load_fonts` refused a math face without its table
-    let .Some(math) = math_face(fonts) else { return [] }
+    let .Some(table) = math_face(fonts) else { return [] }
+    let math = MathFace { font: move table, data: fonts[MATH_FONT].data.clone() }
     let body = std.f64.clamp(body_pt, 4.0, 72.0) * 4.0 / 3.0
     let numbered = if member(styles, "numbering").get_view("headings") is .Some(h) { !(h.as_str() ?? "x").is_empty() } else { true }
     let mode = text_of(member(member(json, "settings"), "display"), "mode")
@@ -144,8 +145,17 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
         }
     }
 
+    let views: Map<str, u64> = Map.new()
+    for i in 0..report.regions.len() { views.insert(report.regions[i].outcome.id.clone(), i) }
+    let fields: Map<str, str> = Map.new()
+    for f in quire.service.result_fields(document) {
+        let .Some(i) = views.lookup(f.id) else { continue }
+        if report.regions[i].outcome.error.is_some() { continue }
+        if report.regions[i].outcome.shown is .Some(t) { fields.insert(f.source.clone(), pretty(t)) }
+    }
+
     let sheet = Sheet {
-        text: TextCtx { fonts: move fonts, math: move math, labels: move labels },
+        text: TextCtx { fonts: move fonts, math: move math, labels: move labels, fields: move fields },
         lang: lang.clone(),
         body,
         math_size: std.f64.clamp(math_pt, 4.0, 72.0) * 4.0 / 3.0,
@@ -155,16 +165,14 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
         mode,
     }
 
-    let views: Map<str, u64> = Map.new()
-    for i in 0..report.regions.len() { views.insert(report.regions[i].outcome.id.clone(), i) }
-
     let list: Vec<Item> = []
     let tocs: Vec<u64> = []
     for p in placed {
         let .Some(r) = document.at(p.path) else { continue }
         let block = Block {}
         let view: Option<view quire.service.RegionView> = .None
-        if views.lookup(r.id) is .Some(i) { view = report.regions.get_view(i) }
+        let key = if r.kind == "solve" { "${r.id}:f" } else { r.id.clone() }
+        if views.lookup(key) is .Some(i) { view = report.regions.get_view(i) }
         let width = std.f64.max(g.content_w - p.x, 120.0)
         if r.kind == "text" {
             let text = localized(member(r.json, "text"), lang)
@@ -180,6 +188,15 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
             block = math_line(sheet, r, view, text_of(r.json, "expr"), text_of(r.json, "show"))
         } else if r.kind == "solve" {
             block = solve_block(sheet, r, view)
+            // what went wrong in a guess or a constraint is said under the block
+            for v in report.regions {
+                if !v.outcome.id.starts_with("${r.id}:") || v.outcome.id.ends_with(":f") { continue }
+                if v.outcome.error is .Some(message) {
+                    let n = note_block(sheet, message, width)
+                    put(mut block.ops, n.ops, 0.0, block.h + 2.0)
+                    block.h += n.h + 2.0
+                }
+            }
         } else if r.kind == "choice" {
             block = choice_block(sheet, r, view)
         } else if r.kind == "table" {

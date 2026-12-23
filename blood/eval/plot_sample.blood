@@ -21,7 +21,7 @@ priv enum Raw {
 }
 
 /// A plot worked out, with the units its expressions use and the constants.
-pub struct PlotResult { plot: PlotOutcome, units: Vec<str>, constants: Vec<str> }
+pub struct PlotResult { plot: PlotOutcome, units: Vec<str>, constants: Vec<str>, steps: u64 }
 
 priv fn err(message: str) -> quire.eval.EvalError { quire.eval.fail_with(message) }
 
@@ -65,8 +65,19 @@ priv fn evaluated(env: quire.eval.Env, mut it: quire.eval.Interp, e: quire.ast.E
 priv fn at_point(env: quire.eval.Env, mut it: quire.eval.Interp, names: Vec<str>, vals: Vec<quire.eval.Quantity>, e: quire.ast.Expr, what: str) -> quire.eval.Quantity fails { quire.eval.EvalError } {
     let binds: Vec<quire.eval.Binding> = []
     for q in vals { binds.push(.Val(.Num(q))) }
+    let all = names.clone()
     let depth = it.frames.len()
-    it.frames.push(quire.eval.Frame { names: names.clone(), vals: binds })
+    if depth > 0 {
+        for k in 0..it.frames[depth - 1].names.len() {
+            let name = it.frames[depth - 1].names[k].clone()
+            if names.contains(name) { continue }
+            if it.frames[depth - 1].vals[k] is .Val(v) {
+                all.push(name.clone())
+                binds.push(.Val(v.clone()))
+            }
+        }
+    }
+    it.frames.push(quire.eval.Frame { names: all, vals: binds })
     let out: Result<quire.eval.Quantity, str> = try {
         Result<quire.eval.Quantity, str>.Ok(evaluated(env, mut it, e, what)?)
     } catch {
@@ -329,13 +340,15 @@ priv fn axis_unit(set: Option<str>, dim: Option<quire.units.Dim>, settings: quir
 }
 
 /// The dimension of an axis (0 x, 1 y, 2 z): that of the first point any series computed.
-priv fn axis_dim(raws: Vec<Raw>, axis: u64) -> Option<quire.units.Dim> {
-    for raw in raws {
-        if raw is .Line { s, .. } {
-            let n = if axis == 0 { s.xs.len() } else if axis == 1 { s.ys.len() } else { s.zs.len() }
-            for i in 0..n {
-                let q = if axis == 0 { s.xs[i] } else if axis == 1 { s.ys[i] } else { s.zs[i] }
-                if !std.f64.is_nan(q.v) { return .Some(q.dim) }
+priv fn axis_dim(frames: Vec<Vec<Raw>>, axis: u64) -> Option<quire.units.Dim> {
+    for raws in frames {
+        for raw in raws {
+            if raw is .Line { s, .. } {
+                let n = if axis == 0 { s.xs.len() } else if axis == 1 { s.ys.len() } else { s.zs.len() }
+                for i in 0..n {
+                    let q = if axis == 0 { s.xs[i] } else if axis == 1 { s.ys[i] } else { s.zs[i] }
+                    if !std.f64.is_nan(q.v) { return .Some(q.dim) }
+                }
             }
         }
     }
@@ -364,28 +377,94 @@ priv fn convert(raw: Raw, xu: str, yu: str, zu: str, three: bool, units: quire.u
     }
 }
 
-pub fn sample_full(env: quire.eval.Env, p: PlotInput, settings: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>) -> PlotResult {
-    let it = quire.eval.Interp.new(env)
-    let raws: Vec<Raw> = []
-    for s in p.series {
-        try {
-            if p.three {
-                raws.push(.Line { s: sample_solid(env, mut it, s)?, style: s.style.clone() })
-            } else {
-                for line in sample_series(env, mut it, s)? { raws.push(.Line { s: line.clone(), style: s.style.clone() }) }
+priv fn sample_one(env: quire.eval.Env, mut it: quire.eval.Interp, p: PlotInput, s: SeriesInput, mut raws: Vec<Raw>) {
+    try {
+        if p.three {
+            raws.push(.Line { s: sample_solid(env, mut it, s)?, style: s.style.clone() })
+        } else {
+            for line in sample_series(env, mut it, s)? { raws.push(.Line { s: line.clone(), style: s.style.clone() }) }
+        }
+    } catch {
+        quire.eval.EvalError { message } => raws.push(.Failed { why: message.clone(), style: s.style.clone() })
+    }
+}
+
+/// The frames of a plot: one, or one per element of the animation's list.
+priv fn sample_frames(env: quire.eval.Env, mut it: quire.eval.Interp, p: PlotInput) -> Vec<Vec<Raw>> {
+    if p.animate is .Some(a) && !p.three {
+        return try { animation(env, mut it, p, a)? } catch {
+            quire.eval.EvalError { message } => {
+                let one: Vec<Raw> = [.Failed { why: message.clone(), style: SeriesStyle {} }]
+                let failed: Vec<Vec<Raw>> = [move one]
+                failed
             }
-        } catch {
-            quire.eval.EvalError { message } => raws.push(.Failed { why: message.clone(), style: s.style.clone() })
         }
     }
+    let raws: Vec<Raw> = []
+    for s in p.series { sample_one(env, mut it, p, s, mut raws) }
+    let frames: Vec<Vec<Raw>> = [move raws]
+    frames
+}
+
+/// The plot within `limit` steps.
+priv fn sample_limited(env: quire.eval.Env, p: PlotInput, settings: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>, limit: u64) -> PlotResult {
+    let it = quire.eval.Interp.new(env)
+    it.limit = limit
+    let raws = sample_frames(env, mut it, p)
+    // every frame shares the axes, so the view does not jump from one frame to the next
     let x_unit = axis_unit(p.x_unit, axis_dim(raws, 0), settings, vocab)
     let y_unit = axis_unit(p.y_unit, axis_dim(raws, 1), settings, vocab)
     let z_unit = if p.three { axis_unit(p.z_unit, axis_dim(raws, 2), settings, vocab) } else { "" }
+    let frames: Vec<Vec<SeriesOutcome>> = []
+    for frame in raws {
+        let out: Vec<SeriesOutcome> = []
+        for raw in frame { out.push(convert(raw, x_unit, y_unit, z_unit, p.three, env.units)) }
+        frames.push(out)
+    }
     let series: Vec<SeriesOutcome> = []
-    for raw in raws { series.push(convert(raw, x_unit, y_unit, z_unit, p.three, env.units)) }
+    if frames.len() > 0 { series = frames[frames.len() - 1].clone() }
+    let fps: f64 = 0.0
+    if p.animate is .Some(a) && !p.three { fps = a.fps }
+    if fps == 0.0 { frames.clear() }
     PlotResult {
-        plot: PlotOutcome { x_unit, y_unit, z_unit, series, axes: p.axes, grid: p.grid, equal: p.equal, three: p.three, view: p.view.clone() }
+        plot: PlotOutcome { x_unit, y_unit, z_unit, series, axes: p.axes, grid: p.grid, equal: p.equal, three: p.three, view: p.view.clone(), frames, fps }
         units: once(it.unit_idents)
         constants: once(it.constant_idents)
+        steps: it.steps
     }
+}
+
+pub fn sample_full(env: quire.eval.Env, p: PlotInput, settings: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>) -> PlotResult {
+    sample_limited(env, p, settings, vocab, quire.eval.MAX_STEPS)
+}
+
+/// What the plots of one worksheet may still take together, so that a document of many heavy
+/// plots cannot multiply the step limit by their number.
+pub struct PlotBudget { left: u64 = 60_000_000 }
+
+priv const SHARED: str = "the plots in this document have used up their share of the calculation time: plot fewer points, or fewer or simpler plots"
+
+priv fn say_shared(mut series: Vec<SeriesOutcome>) {
+    for i in 0..series.len() {
+        if series[i].error is .Some(e) && e.contains("evaluation stopped after") { series[i].error = .Some(SHARED) }
+    }
+}
+
+/// `sample_full` within what is left of the worksheet's plot budget.
+pub fn sample_shared(env: quire.eval.Env, p: PlotInput, settings: quire.eval.DisplaySettings, vocab: Vec<quire.eval.WorkingUnit>, mut budget: PlotBudget) -> PlotResult {
+    if budget.left == 0 {
+        let series: Vec<SeriesOutcome> = [SeriesOutcome { error: .Some(SHARED) }]
+        let units: Vec<str> = []
+        let constants: Vec<str> = []
+        return PlotResult { plot: PlotOutcome { series, three: p.three }, units, constants, steps: 0 }
+    }
+    let allowed = std.num.min(budget.left, quire.eval.MAX_STEPS)
+    let out = sample_limited(env, p, settings, vocab, allowed)
+    budget.left -= std.num.min(out.steps, budget.left)
+    // the plot stopped at the shared limit, not at its own: say which
+    if allowed < quire.eval.MAX_STEPS && out.steps >= allowed {
+        say_shared(mut out.plot.series)
+        for i in 0..out.plot.frames.len() { say_shared(mut out.plot.frames[i]) }
+    }
+    out
 }

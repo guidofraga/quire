@@ -2,7 +2,7 @@
 ///
 /// A 2D series is a function of `x` (a name) over `range`, or data: `y` a vector or a matrix of
 /// points, `x` an optional vector. In a 3D plot (`three`) a series with both `x` and `z` given is
-/// parametric, `[x, y, z]`: of `t` over `range`, of `u` and `v` over `range` × `y_range`, or three
+/// parametric, `[x, y, z]`: of `t` over `range`, of `u` and `v` over `u_range` × `y_range`, or three
 /// vectors of points. Any other 3D series is a surface: the height `z` (else `y`) over
 /// `range` × `y_range`, or a matrix of heights.
 namespace quire.eval.plot
@@ -20,7 +20,7 @@ pub struct SeriesStyle {
     draw: str = ""
 }
 
-pub struct SeriesInput { y: str, x: Option<str> = Option.None, z: Option<str> = Option.None, range: Option<str> = Option.None, y_range: Option<str> = Option.None, style: SeriesStyle = SeriesStyle {} }
+pub struct SeriesInput { y: str, x: Option<str> = Option.None, z: Option<str> = Option.None, range: Option<str> = Option.None, y_range: Option<str> = Option.None, style: SeriesStyle = SeriesStyle {}, u_range: Option<str> = Option.None }
 
 /// What the plot's region says about drawing it; the engine only passes it on.
 pub struct View {

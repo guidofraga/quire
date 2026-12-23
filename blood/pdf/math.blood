@@ -99,6 +99,14 @@ priv fn is_unit(e: quire.ast.Expr, units: Vec<str>) -> bool {
     }
 }
 
+/// A quantity ending in a unit: a unit after it makes a compound unit (kN·m).
+priv fn compound_left(a: quire.ast.Expr, units: Vec<str>) -> bool {
+    match a {
+        .Binary { op, b, .. } => (op == .Mul || op == .Juxt) && is_unit(b, units),
+        _ => is_unit(a, units),
+    }
+}
+
 priv fn list_tex(xs: Vec<quire.ast.Expr>, units: Vec<str>) -> str {
     let out: str = ""
     for i in 0..xs.len() {
@@ -123,7 +131,7 @@ priv fn call_tex(name: str, args: Vec<quire.ast.Expr>, units: Vec<str>) -> str {
     if name == "diff" && n == 3 { return "\\frac{\\mathrm{d}^{${a[2]}}}{\\mathrm{d}${a[1]}^{${a[2]}}} ${a[0]}" }
     if (name == "lim" || name == "limit") && n == 3 { return "\\lim_{${a[1]}\\to ${a[2]}} ${a[0]}" }
     let head = if name == "sin" || name == "cos" || name == "tan" || name == "cot" || name == "sec" || name == "csc" || name == "sinh" || name == "cosh" || name == "tanh" || name == "coth" || name == "ln" || name == "log" || name == "lg" || name == "exp" || name == "det" || name == "max" || name == "min" { "\\$name " } else if name.contains(".") { ident_tex(name, units) } else { name_tex(name, false) }
-    "$head\\left(${list_tex(args, units)}\\right)"
+    "$head${fenced(list_tex(args, units))}"
 }
 
 priv fn cmp_tex(op: quire.ast.CmpOp) -> str {
@@ -139,7 +147,7 @@ pub fn to_tex(e: quire.ast.Expr, units: Vec<str>) -> str {
         .Const(n) => ident_tex(n, units),
         .Str(s) => "\\text{“${s.replace("{", "(").replace("}", ")").replace("\\", "/")}”}",
         .Placeholder => "\\square ",
-        .Paren(inner) => "\\left(${to_tex(inner, units)}\\right)",
+        .Paren(inner) => fenced(to_tex(inner, units)),
         .Unary { op, x } => {
             let sign = match op { .Neg => "-", .Pos => "+", .PlusMinus => "\\pm ", .Not => "\\lnot " }
             "$sign${to_tex(x, units)}"
@@ -147,7 +155,7 @@ pub fn to_tex(e: quire.ast.Expr, units: Vec<str>) -> str {
         .Factorial(x) => "${to_tex(x, units)}!",
         .Binary { op, a, b } => match op {
             .Juxt => "${to_tex(a, units)}\\,${to_tex(b, units)}",
-            .Mul => if is_unit(b, units) { "${to_tex(a, units)}\\,${to_tex(b, units)}" } else { "${to_tex(a, units)}\\cdot ${to_tex(b, units)}" },
+            .Mul => if is_unit(b, units) && !compound_left(a, units) { "${to_tex(a, units)}\\,${to_tex(b, units)}" } else { "${to_tex(a, units)}\\cdot ${to_tex(b, units)}" },
             .Div => "\\frac{${to_tex(unparen(a), units)}}{${to_tex(unparen(b), units)}}",
             .Pow => "{${to_tex(a, units)}}^{${to_tex(unparen(b), units)}}",
             .Add => "${to_tex(a, units)}+${to_tex(b, units)}",
@@ -246,12 +254,26 @@ priv fn program(c: TextCtx, e: quire.ast.Expr, units: Vec<str>, size: f64, color
     lines.push(Line { indent, box: expr_box(c, e, units, size, color) })
 }
 
+priv fn plain_math(c: TextCtx, tex: str, size: f64, color: u32) -> MBox {
+    if tex_box(c, tex, size, color, true) is .Some(m) { return MBox { ops: m.ops.clone(), w: m.w, asc: m.asc, desc: m.desc } }
+    plain(c, tex, size, color)
+}
+
+/// Whether brackets around it must grow.
+priv fn tall(tex: str) -> bool {
+    tex.contains("\\frac") || tex.contains("\\sqrt") || tex.contains("\\begin") || tex.contains("\\sum") || tex.contains("\\int") || tex.contains("\\prod")
+}
+
+priv fn fenced(inner: str) -> str {
+    if tall(inner) { "\\left($inner\\right)" } else { "($inner)" }
+}
+
 /// An expression as a box; one the engine cannot set is shown as its linear text.
 pub fn expr_box(c: TextCtx, e: quire.ast.Expr, units: Vec<str>, size: f64, color: u32) -> MBox {
-    if e is .Define { lhs, rhs, global } && is_program(rhs) {
+    if e is .Define { lhs, rhs, global } {
         let out = expr_box(c, lhs, units, size, color)
-        hcat(mut out, plain(c, if global { "≡" } else { "≔" }, size, color), size * 0.3)
-        hcat(mut out, expr_box(c, rhs, units, size, color), size * 0.3)
+        hcat(mut out, plain_math(c, if global { "\\equiv " } else { "≔" }, size, color), size * 0.28)
+        hcat(mut out, expr_box(c, rhs, units, size, color), size * 0.28)
         return out
     }
     if is_program(e) {

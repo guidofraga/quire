@@ -21,7 +21,7 @@ pub fn table_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.servic
         if w <= 0.0 {
             w = 60.0
             for i in 0..rows.len() {
-                let text = cell_text(rows[i], view, i, j)
+                let text = cell_text(s, rows[i], view, i, j)
                 w = std.f64.max(w, measure(s.text.fonts, s.family, st.size, text) + 18.0)
             }
             w = std.f64.min(w, 320.0)
@@ -55,7 +55,7 @@ pub fn table_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.servic
                 }
             }
             let fl = Flow { y: 3.0 }
-            let text = cell_text(rows[i], view, i, j)
+            let text = cell_text(s, rows[i], view, i, j)
             if !text.is_empty() {
                 let pieces: Vec<Piece> = []
                 words(s.text.fonts, cs, text, mut pieces)
@@ -89,7 +89,13 @@ pub fn table_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.servic
     block
 }
 
-priv fn cell_text(row: std.json.Value, view: Option<view quire.service.RegionView>, i: u64, j: u64) -> str {
+priv fn cell_text(s: Sheet, row: std.json.Value, view: Option<view quire.service.RegionView>, i: u64, j: u64) -> str {
+    // a typed text with result fields shows their values
+    if row.at_view(j) is .Some(x) && x.as_str() is .Some(t) && !t.starts_with("=") && t.contains("{=") {
+        let out: str = t.clone()
+        for source in s.text.fields.keys_view() { out = out.replace(source, s.text.fields.get(source) ?? source) }
+        return out
+    }
     if view is .Some(v) && i < v.outcome.cells.len() && j < v.outcome.cells[i].len() {
         if v.outcome.cells[i][j].shown is .Some(t) { return pretty(t) }
         if v.outcome.cells[i][j].error is .Some(e) { return e.clone() }
