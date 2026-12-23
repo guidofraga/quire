@@ -189,12 +189,17 @@ fn dlg_folder_of(path: str) -> str {
 }
 
 /// A template's first page at `w` wide (TemplateThumb.tsx).
-fn dlg_thumb(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, which: u64) {
+fn dlg_thumb(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, which: u64, dark: bool) {
     let h = (w * 1122.52 / 793.7).round()
-    let paper_style = v.style(ui.Style { bg: .Some(paper()), border: .Some(ui.Color.from_rgb(0, 0.22)), border_w: 0.5, radius: 2.0, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.14 })
+    // the original's 0.5 px ring of 22% black, made solid over the chrome, and its shadow
+    let edge = if dark { rgb(0x222326) } else { rgb(0xbdbec1) }
+    let paper_style = v.style(ui.Style { bg: .Some(paper()), border: .Some(edge), border_w: 0.5, radius: 2.5, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.28 })
+    let g8 = dlg_at_open(mut v, "edge", i, x - 0.5, y - 0.5, w + 1.0, h + 1.0)
+        v.decorative()
+        v.rect("p", ui.Box { w: .Fixed(w + 1.0), h: .Fixed(h + 1.0), style: paper_style })
+    dlg_close(mut v, move g8)
     let g7 = dlg_at_open(mut v, "th", i, x, y, w, h)
         v.decorative()
-        v.rect("p", ui.Box { w: .Fixed(w), h: .Fixed(h), style: paper_style })
         v.canvas("c", ui.Size { w, h }) { mut c, _ =>
             c.set_overlay(true)
             dlg_paint_thumb(mut c, dlg_thumb_shapes(which), w / 793.7)
@@ -285,10 +290,10 @@ fn dlg_start_row(s: State, mut v: ui.View<Msg>, i: u64, x: f32, y: f32, icon_nam
     let tint = dlg_tint(s.dark, false)
     if primary {
         dlg_rect(mut v, 900, x, y, 337.0, 52.0, dlg_tint(s.dark, true), k.border, 8.0)
-        let ring = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(rgb(0x1d5fd0)), border_w: 2.0, radius: 10.0 })
-        let g9 = dlg_at_open(mut v, "ring", 0, x - 2.0, y - 2.0, 341.0, 56.0)
+        let ring = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(rgb(0x1d5fd0)), border_w: 2.0, radius: 11.0 })
+        let g9 = dlg_at_open(mut v, "ring", 0, x - 3.0, y - 2.5, 343.0, 58.0)
             v.decorative()
-            v.rect("q", ui.Box { w: .Fixed(341.0), h: .Fixed(56.0), style: ring })
+            v.rect("q", ui.Box { w: .Fixed(343.0), h: .Fixed(58.0), style: ring })
         dlg_close(mut v, move g9)
     }
     dlg_hit(mut v, i, x, y, 337.0, 52.0, if primary { ui.Color.clear() } else { k.hover }, 8.0, move msg)
@@ -299,7 +304,18 @@ fn dlg_start_row(s: State, mut v: ui.View<Msg>, i: u64, x: f32, y: f32, icon_nam
 }
 
 fn dlg_heading(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, text: str, ink: ui.Color) {
-    dlg_text(mut v, i, x, y, 320.0, 15.0, upper(text), 11.0, ui.FACE_SEMIBOLD, ink, .Left)
+    // letter-spacing 0.04em: each letter is placed where the tracked line puts it
+    let caps = upper(text)
+    let font = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+    let start = 0u64
+    let n = 0u64
+    for end in 1..caps.len() + 1 {
+        if caps.floor_char_boundary(end) != end { continue }
+        let at = x + v.measure_text(caps[..start], font) + 0.44 * dlg_f(n)
+        dlg_text(mut v, i * 100 + n, at, y, 14.0, 15.0, caps[start..end], 11.0, ui.FACE_SEMIBOLD, ink, .Left)
+        start = end
+        n += 1
+    }
 }
 
 /// The welcome screen: a dialog over a blank page.
@@ -347,7 +363,7 @@ pub fn welcome_view(s: State, mut v: ui.View<Msg>) {
             let y = y0 + 228.5 + dlg_f(n) * 71.0
             let (key, template, _) = DLG_BUILTINS[b]
             dlg_hit(mut v, 200 + n, right, y, 337.0, 71.0, k.hover, 8.0, .New(template))
-            dlg_thumb(mut v, n, right + 8.0, y + 7.0, 40.0, b)
+            dlg_thumb(mut v, n, right + 8.0, y + 7.0, 40.0, b, s.dark)
             dlg_text(mut v, 210 + n, right + 57.0, y + 19.0, 270.0, 18.0, dlg_t(s, "templates.builtin.$key"), 13.0, ui.FACE_SEMIBOLD, k.ink, .Left)
             dlg_text(mut v, 220 + n, right + 57.0, y + 37.0, 270.0, 15.0, dlg_ellipsis(mut v, dlg_t(s, "templates.builtin.${key}Desc"), 10.833, 269.0), 10.833, 0, k.muted, .Left)
         }
