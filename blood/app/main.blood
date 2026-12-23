@@ -61,7 +61,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
         defer r.close()
         r.font(quire.app.math_view.MATH_FACE, math)
         r.font(quire.app.math_view.ITALIC_FACE, italic)
-        for f in quire.app.text_view.font_files() { r.font(f.0, f.1) }
+        for f in quire.app.text_view.font_files() { r.font(f.0, f.1, f.2) }
         let fonts = text_fonts_dir()
         r.font(TEXT_FACE, "$fonts/QuireText-Regular.woff")
         r.font(TEXT_BOLD_FACE, "$fonts/QuireText-Bold.woff")

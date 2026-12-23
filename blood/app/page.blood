@@ -7,7 +7,7 @@ fn px(s: State, v: f64) -> f32 { (v * s.zoom).to_f32() }
 pub fn inset(left: f32, top: f32) -> ui.Insets { ui.Insets { left, top, right: 0.0, bottom: 0.0, specified: true } }
 
 pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
-    let ground = v.style(ui.Style { bg: .Some(p.canvas) })
+    let ground = v.style(ui.Style { bg: .Some(if s.canvas { paper() } else { p.canvas }) })
     let g = s.geom
     v.scroll("paper", ui.Box { w: .Fill, h: .Fill, style: ground, pad: ui.Insets.xy(0.0, 24.0) }) { mut v =>
         v.col("center", ui.Box { align: .Center }) { mut v =>
@@ -16,7 +16,9 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                 bg: .Some(paper()), border: .Some(rgba(0x000000, 0.12)), border_w: 0.5
                 shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.14
             })
-            for page in 0..s.pages {
+            if s.canvas { canvas_ground(s, mut v) }
+            let sheets = if s.canvas { 0u64 } else { s.pages }
+            for page in 0..sheets {
                 let top = page.to_f64() * (g.h + SHEET_GAP)
                 v.col_ix(page, ui.Box { pad: inset(0.0, px(s, top)) }) { mut v =>
                     v.rect("sheet", ui.Box { w: .Fixed(px(s, g.w)), h: .Fixed(px(s, g.h)), style: white })
@@ -96,6 +98,41 @@ fn link(s: State, mut v: ui.View<Msg>, key: str, label: str, w: f64) {
         v.rect("underline", ui.Box { w: .Fixed(px(s, w)), h: .Fixed(px(s, 1.0)), style: line })
     }
     v.on_click(.Welcome)
+}
+
+/// The free canvas: dots every 18px, the printable column and where its first page begins.
+fn canvas_ground(s: State, mut v: ui.View<Msg>) {
+    let low = 900.0
+    for it in s.items {
+        if it.page_y + it.h + 300.0 > low { low = it.page_y + it.h + 300.0 }
+    }
+    let width = px(s, s.geom.w)
+    let gap = px(s, 18.0)
+    let dots = ui.canvas.StrokeStyle { width: px(s, 2.0), ink: grid_line(), dash_period: gap, dash_duty: 0.11 }
+    v.col("dots", ui.Box { w: .Hug }) { mut v =>
+        for row in 0..(low / 18.0).to_u64() {
+            v.col_ix(row, ui.Box { w: .Hug }) { mut v =>
+                v.canvas_static("row", ui.Size { w: width, h: gap }) { c =>
+                    c.line(ui.canvas.Pt.new(1.75, gap / 2.0), ui.canvas.Pt.new(width, gap / 2.0), dots)
+                }
+            }
+        }
+    }
+    let column = px(s, s.geom.w - s.geom.left - s.geom.right)
+    let tint = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.025)), border: .Some(rgba(0x2f6fdf, 0.18)), border_w: 1.0 })
+    v.col("column", ui.Box { w: .Hug, pad: inset(px(s, s.geom.left), 0.0) }) { mut v =>
+        v.rect("tint", ui.Box { w: .Fixed(column), h: .Fixed(px(s, 885.77)), style: tint })
+    }
+    let line = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, 0.25)) })
+    v.col("break", ui.Box { w: .Hug }) { mut v =>
+        v.rect("line", ui.Box { w: .Fixed(px(s, 766.0)), h: .Fixed(1.0), style: line })
+    }
+    let pill = v.style(ui.Style { bg: .Some(rgb(0xeef3fc)), radius: 8.0 })
+    v.col("tag", ui.Box { w: .Hug, pad: inset(px(s, 702.5), 0.0) }) { mut v =>
+        v.row("page", ui.Box { w: .Fixed(px(s, 47.3)), h: .Fixed(px(s, 16.0)), style: pill, align: .Center, justify: .Center }) { mut v =>
+            line_text(mut v, "label", "Page 1", px(s, 10.0), 0, rgb(0x2f5aa8))
+        }
+    }
 }
 
 /// The dashed outline of the area inside the margins (`.content-box`).
@@ -249,8 +286,8 @@ fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {
 
 fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     if item.kind == "math" { math_line(s, mut v, item) }
-    else if item.kind == "text" { quire.app.text_view.draw(mut v, item.id, item.w, s.zoom, s.text) }
-    else if item.kind == "toc" { quire.app.summary_view.draw(mut v, item.id, item.w, s.zoom, s.text) }
+    else if item.kind == "text" { quire.app.text_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
+    else if item.kind == "toc" { quire.app.summary_view.draw_linked(mut v, item.id, item.w, s.zoom, s.text, { href => Msg.Follow(href.clone()) }) }
     else if item.kind == "table" { table_region(s, mut v, item, p) }
     else if item.kind == "choice" { choice_region(s, mut v, item, p) }
     else if item.kind == "values" { values_region(s, mut v, item, p) }
