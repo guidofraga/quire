@@ -1,0 +1,31 @@
+/// What the window shell gives beyond text: pictures on the clipboard (ui/linux).
+namespace quire.app
+
+/// The picture on the system clipboard, when there is one.
+pub fn clipboard_picture(host: u64) -> Option<Vec<u8>> needs { ui.WindowHost } {
+    if host == 0 { return .None }
+    provide { std.mem.Arena } {
+        let empty: [u8] = std.slice.new<u8>(0, 0)
+        let n = ui.WindowHost.clipboard_read_image(host, mut empty)
+        if n == 0 { return .None }
+        let out: [u8] = std.slice.new<u8>(n, 0)
+        if ui.WindowHost.clipboard_read_image(host, mut out) != n { return .None }
+        let bytes: Vec<u8> = []
+        for b in out[0..n] { bytes.push(b) }
+        .Some(bytes)
+    }
+}
+
+/// A pasted picture joins the document's assets and becomes a region, as a picture from a file does.
+pub fn State.paste_picture(mut s: State, bytes: Vec<u8>) {
+    let ext: str = if bytes.len() > 3 && bytes[0] == 0x89 && bytes[1] == 'P' { "png" } else { "jpg" }
+    if decode_picture(bytes.view_of()) is .None {
+        s.message = act_say(s, "The picture on the clipboard cannot be read", "Não foi possível ler a imagem da área de transferência",
+            "No se puede leer la imagen del portapapeles")
+        return
+    }
+    try {
+        let src = s.staged.stage(bytes.view_of(), ext)?
+        s.place_picture(src)
+    } catch { quire.doc.DocError { message } => { s.message = message.clone() } }
+}

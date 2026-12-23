@@ -577,11 +577,19 @@ priv fn act_image(mut s: State, text: str) needs { std.sys.Env, std.sys.Fs } {
                 return
             },
         }
-        if s.staged.bytes(src) is .Some(bytes) {
-            if decode_picture(bytes.view_of()) is .Some(map) {
-                let w = std.f64.min(map.w.to_f64(), 480.0)
-                size = "${w},${(w * map.h.to_f64() / map.w.to_f64()).round()}"
-            }
+        s.place_picture(src)
+        return
+    }
+    act_add(mut s, "image", "\"size\":[$size],\"src\":${json_str(src).encode()}")
+}
+
+/// A staged picture as a new region, at its own size, at most 480 wide.
+pub fn State.place_picture(mut s: State, src: str) {
+    let size = "320,240"
+    if s.staged.bytes(src) is .Some(bytes) {
+        if decode_picture(bytes.view_of()) is .Some(map) {
+            let w = std.f64.min(map.w.to_f64(), 480.0)
+            size = "${w},${(w * map.h.to_f64() / map.w.to_f64()).round()}"
         }
     }
     act_add(mut s, "image", "\"size\":[$size],\"src\":${json_str(src).encode()}")
