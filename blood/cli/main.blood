@@ -224,7 +224,7 @@ priv fn find_documents(path: str, mut found: Vec<str>) needs { std.sys.Fs } {
 }
 
 priv fn folder_of(path: str) -> str {
-    try { std.path.parent(path) } catch { std.NotFound { .. } => path.clone() }
+    std.path.parent(path) ?? path.clone()
 }
 
 priv fn cmd_fmt_check(paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
