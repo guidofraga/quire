@@ -264,8 +264,10 @@ def scenario(f):
 
 # Positions in the 1280x820 window, from the screens as built.
 BLANK = (447, 276)
-MATH = (451, 22)
+MATH = (403, 20)
 OUTSIDE = (600, 700)
+CELL_A1 = (410, 182)
+MENUS = {"file": (72, 20), "insert": (560, 20), "share": (1096, 20), "zoom": (1202, 20), "help": (1256, 20)}
 
 
 def saved_in(s, path, after="Ctrl+S"):
@@ -285,8 +287,10 @@ def add_math(s, text):
     s.key("Return")
 
 
-def save_as(s, path):
+def save_as(s, path, click=True):
     s.key("s", ctrl=True, shift=True)
+    if click:
+        s.click(330, 68)
     s.key("a", ctrl=True)
     s.type(path)
     s.key("Return")
@@ -319,7 +323,16 @@ def type_after_enter(s):
     p = s.path("t.quire")
     save_as(s, p)
     got = exprs(read_doc(p))
-    check(got == ["q:=12kN/m", "L:=6m", "M:=q*L^2/8="], "saved %r" % got)
+    check(got == ["q:=12kN/m", "L:=6m", "M:=q*L^2/8"], "saved %r" % got)
+    check(read_doc(p)["regions"][2].get("show") == "value", "M has no show:value")
+
+
+@scenario
+def save_as_focus(s):
+    """Save as takes what is typed without a click first."""
+    blank_document(s)
+    add_math(s, "a:=2")
+    save_as(s, s.path("f.quire"), click=False)
 
 
 @scenario
@@ -333,10 +346,13 @@ def calculate(s):
     p = s.path("beam.quire")
     save_as(s, p)
     got = exprs(read_doc(p))
-    check(got == ["q:=12kN/m", "L:=6m", "M:=q*L^2/8="], "saved %r" % got)
+    check(got == ["q:=12kN/m", "L:=6m", "M:=q*L^2/8"], "saved %r" % got)
+    check(read_doc(p)["regions"][2].get("show") == "value", "M has no show:value")
+    units = read_doc(p).get("settings", {}).get("display", {}).get("resultUnits")
+    check(units == "working", "a new document has resultUnits %r, so M shows in J, not kN·m" % units)
     if s.oracle:
         out = subprocess.run([s.oracle, "eval", p], capture_output=True, text=True, timeout=20).stdout
-        check("54" in out, "the original evaluates the saved file as %r" % out)
+        check("54" in out and "kN" in out, "the original evaluates the saved file as %r" % out)
         return "(original: %s)" % " | ".join(out.split("\n")[-4:]).strip(" |")
 
 
@@ -381,13 +397,13 @@ def select_delete_undo(s):
     p = s.write_doc("r.quire", THREE)
     s.start(p)
     s.shot("open")
-    s.click(340, 309)
+    s.click(350, 290)
     s.shot("selected")
     s.key("Right", times=3)
     at = saved_in(s, p, "arrow keys")["regions"][1]["at"]
     check(at != [0, 140], "the arrow keys did not move the region")
     s.click(*OUTSIDE)
-    s.click(340 + 27, 309)
+    s.click(350 + 27, 290)
     s.key("Delete")
     s.shot("deleted")
     got = [r["id"] for r in saved_in(s, p, "Delete")["regions"]]
@@ -406,7 +422,7 @@ def drag(s):
     """Dragging a region moves it, and the place is saved."""
     p = s.write_doc("d.quire", THREE)
     s.start(p)
-    s.drag(340, 309, 420, 359)
+    s.drag(350, 290, 420, 340)
     s.shot("dragged")
     at = saved_in(s, p, "dragging")["regions"][1]["at"]
     check(at != [0, 140], "dragging did not move the region (at %r)" % at)
@@ -439,23 +455,31 @@ def open_over_unsaved(s):
     s.shot("welcome")
     s.click(*BLANK)
     s.shot("second")
+    s.click(472, 454)
+    s.shot("back")
     p = s.path("kept.quire")
-    s.key("s", ctrl=True, shift=True)
-    s.key("a", ctrl=True)
-    s.type(p)
-    s.key("Return")
-    s.must_live("save")
-    got = exprs(read_doc(p)) if os.path.exists(p) else None
+    save_as(s, p)
+    got = exprs(read_doc(p))
     check(got == ["a:=2"], "the edited document was replaced without a second ask: saved %r" % got)
 
 
 @scenario
-def table_cell(s):
-    """Editing a table cell reaches the file and the results."""
+def table_focus(s):
+    """A new table takes what is typed without a click first."""
+    table_cell(s, click=False)
+
+
+@scenario
+def table_cell(s, click=True):
+    """Editing a table cell reaches the file."""
     p = s.write_doc("t.quire", [])
     s.start(p)
-    s.click(670, 22)
+    s.key("k", ctrl=True)
+    s.type("Add table")
+    s.click(494, 149)
     s.shot("inserted")
+    if click:
+        s.click(*CELL_A1)
     s.type("Span")
     s.key("Tab")
     s.type("12 m")
@@ -482,6 +506,28 @@ def palette_enter(s):
     s.click(*OUTSIDE)
     kinds = [r["kind"] for r in saved_in(s, p, "palette")["regions"]]
     check("table" in kinds, "Enter did not run the command: %r" % kinds)
+
+
+@scenario
+def menus(s):
+    """Each toolbar menu opens and closes again with Escape; nothing is changed or saved."""
+    p = s.write_doc("m.quire", THREE)
+    s.start(p)
+    before = read_doc(p)
+    dead = []
+    for name, at in MENUS.items():
+        s.click(*OUTSIDE)
+        s.key("Escape")
+        closed = s.pixels()
+        s.click(*at)
+        s.shot(name)
+        s.must_live(name + " menu")
+        if s.pixels() == closed:
+            dead.append(name)
+        s.key("Escape")
+        s.must_live("Escape in " + name)
+    check(read_doc(p) == before, "opening menus changed the file")
+    check(not dead, "nothing opened for: " + ", ".join(dead))
 
 
 @scenario
