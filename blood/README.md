@@ -52,6 +52,7 @@ Run these in `blood/`, after `build.sh` (the app's tests link wgpu):
 The app in a real window, on a private X server (needs Xvfb, python-xlib and ImageMagick), from
 the top of the repository:
 
+    python3 -I blood/e2e/run.py --app blood/build/quire-app       # every e2e file, one summary line
     python3 -I blood/e2e/drive.py --list
     python3 -I blood/e2e/drive.py --app blood/build/quire-app blank type-after-enter open-save
 
