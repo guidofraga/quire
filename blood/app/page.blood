@@ -363,7 +363,7 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
                 lowered(mut v, "formula", asc - m.2) { mut v =>
                     quire.app.math_view.draw_line(mut v, "m", drawn, result.clone(), item.symbolic, size, page_ink(), names_of(item), step.clone())
                     // the formula in words, for assistive tools (speech.blood)
-                    v.describe(0u8, spoken_line(s.dlg.lang, e, shown_result(item), item.units, item.constants, item.symbolic, item.mode, item.substituted.clone()))
+                    v.name_node(spoken_line(s.dlg.lang, e, shown_result(item), item.units, item.constants, item.symbolic, item.mode, item.substituted.clone()))
                 }
                 if item.show && !item.comparison && item.error == "" && item.result is .None && item.shown != "" {
                     word(mut v, "result", "= ${item.shown}", size, 0, result_ink(), asc, 1.07)

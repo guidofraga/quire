@@ -74,6 +74,7 @@ test "parity shortcuts: every menu shortcut runs its command" {
     assert sc_char(mut w, mut run, 'R', cs) == "insert_ref"
     assert sc_char(mut w, mut run, 'r', ca) == "display_next"
     assert sc_char(mut w, mut run, 'f', cs) == "search_notebook"
+    assert sc_char(mut w, mut run, 'F', cs) == "search_notebook"
     assert sc_char(mut w, mut run, '\\', c) == "toggle_sidebar"
     assert sc_char(mut w, mut run, 'P', cs) == "page_view"
     assert sc_char(mut w, mut run, 'i', ca) == "toggle_inspector"

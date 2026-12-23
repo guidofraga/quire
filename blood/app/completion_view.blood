@@ -63,7 +63,7 @@ pub fn category_title(lang: quire.i18n.Lang, id: str) -> str {
 }
 
 fn command_glyph(name: str) -> str {
-    if name == "text" { "¶" } else if name == "plot" { "∿" } else { "▦" }
+    if name == "text" { "¶" } else if name == "plot" { "∿" } else if name == "math" { "x²" } else if name == "ref" { "§" } else { "▦" }
 }
 
 /// The row of a `\` command or symbol.

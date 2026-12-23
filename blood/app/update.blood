@@ -69,6 +69,8 @@ namespace quire.app
     /// The page view scrolled to page `n`: say so for a moment.
     PageHint(u64)
     PageHintOff(u64)
+    ToastOff(u64)
+    ToastHold
     NudgeRest(u64)
     /// A choice control picked its option.
     Pick { id: str, key: str }
@@ -253,7 +255,7 @@ pub fn State.write_to(mut s: State, path: str) -> bool needs { std.sys.Fs } {
             s.armed = ""
             s.note_held = ""
             s.dirty = false
-            s.message = if done.warnings.len() == 0 { "Saved ${path}" } else { describe_warnings(s.dlg.lang, done.warnings.clone()) }
+            s.message = if done.warnings.len() == 0 { quire.i18n.tv(s.dlg.lang, "app.saved", [quire.i18n.Arg.of_str("name", toast_name(path))]) } else { describe_warnings(s.dlg.lang, done.warnings.clone()) }
             return true
         }
         .Err(e) => {
@@ -386,6 +388,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     }
     portal_wait(mut s, mut cmds)
     math_settle(mut s)
+    toast_settle(mut s, mut cmds)
     // what an edit changed flashes for a moment
     if s.dlg.flash_new {
         s.dlg.flash_new = false
@@ -425,7 +428,6 @@ fn discard_and_go(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std
 }
 
 fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_) | .Dlg(.Unflash(_)) | .Dlg(.Unsay(_))) { s.message = "" }
     // a note is written before another document takes its place or the window closes
     if (msg is .Quit | .Open(_) | .New(_)) && s.path != "" && open_rel(s) != "" {
         s.commit()
@@ -631,6 +633,8 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.hint_seq += 1
             cmds.after(std.time.millis(1200), .PageHintOff(s.hint_seq))
         }
+        .ToastOff(seq) => toast_off(mut s, seq)
+        .ToastHold => toast_hold(mut s, mut cmds)
         .PageHintOff(seq) => if seq == s.hint_seq { s.hint_page = 0 }
         .NewPage => {
             let k = s.pages
@@ -688,7 +692,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.menu = "context-menu"
         }
         .Math(m) => math_update(mut s, m.clone(), mut cmds)
-        .TextEdit(op) => tx_update(mut s, op, mut cmds)
+        .TextEdit(op) => {
+            let typed = op is .Typed(_) || op is .Back
+            tx_update(mut s, op, mut cmds)
+            text_list_follow(mut s, typed)
+        }
         .Refocus => cmds.focus(if s.act.ask != "" { ask_field_id() } else if s.saving_as { path_field_id(s) } else { editor_id(s) ?? region_id(s) })
         .Quit => {
             s.commit()

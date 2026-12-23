@@ -282,7 +282,11 @@ def panel_select_up(s):
     d = saved(s, p)["regions"][0].get("display", {})
     check(d.get("mode") == "formula", "picked from the upward list: %r" % d)
     # the second row is what the document does anyway: written as no mode, as the original (writeDisplay)
+    # started again, so that the "Saved" bar does not move the field under the click
+    s.start(p, "--show", "inspector-math")
+    s.resize(1280, 300)
     s.click(1135, 207)
+    s.shot("again")
     s.click(1100, 75)
     d = saved(s, p)["regions"][0].get("display", {})
     check("mode" not in d, "the document's own display is written: %r" % d)

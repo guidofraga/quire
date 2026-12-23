@@ -571,6 +571,13 @@ pub fn Scene.a11y_count<Msg>(w: ui.Scene<Msg>) -> u64 {
     w.a11y.curr.nodes.len()
 }
 
+/// What a screen reader says on each node of the latest frame, in order, for tests.
+pub fn Scene.a11y_said<Msg>(w: ui.Scene<Msg>) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in w.a11y.curr.ids { out.push(w.a11y.speak(id)) }
+    out
+}
+
 /// True when logical focus should render visible focus chrome (keyboard or programmatic
 /// focus, or a pointer-focused enabled editable field).
 @budget(max_heap_allocs: 0)

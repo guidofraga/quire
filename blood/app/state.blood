@@ -235,6 +235,9 @@ pub struct State {
     /// "Page 2 of 5" shown while scrolling (0: none), the showing's number and the offset seen.
     hint_page: u64 = 0
     hint_seq: u64 = 0
+    // the notice whose time runs (toast.blood)
+    toast_said: str = ""
+    toast_seq: u64 = 0
     hint_at: f64 = 0.0
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
@@ -1007,6 +1010,8 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         let display = if r.json.get_view("display") is .Some(d) { d.encode() } else { "" }
         it.input_key = "${it.source}|${member_str(r.json, "show")}|${display}"
         it.mode = if r.json.get_view("display") is .Some(d) { member_str(d.to_owned(), "mode") } else { "" }
+        // a name that is none of the five counts as no choice
+        if it.mode != "formula-result" && it.mode != "formula" && it.mode != "result" && it.mode != "name-result" && it.mode != "substituted" { it.mode = "" }
         if it.mode == "" && r.json.get_view("hideInput") is .Some(h) && (h.as_bool() ?? false) { it.mode = "result" }
         it.w = room
         it.h = 20.0

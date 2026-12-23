@@ -204,3 +204,20 @@ test "parity maths: the name under the caret is framed where it is defined and u
         assert run.s.traced.contains("a") && run.s.traced.contains("e") && !run.s.traced.contains("c")
     }
 }
+
+// ---------------------------------------------------------------- brackets.test.ts
+
+/// How many `)` the edited formula draws faint: the ones not typed yet.
+fn pp_unclosed(text: str) -> u64 {
+    let e = quire.mathedit.Editor.from_text(text)
+    let b = quire.app.math_view.editor_layout(e.tree(), 20.0, quire.app.math_view.Names {}, quire.app.math_view.EditState {})
+    let n = 0u64
+    for r in b.runs { if r.text == ")" && r.faint { n += 1 } }
+    n
+}
+
+test "parity maths: brackets not closed yet are drawn faint" {
+    assert pp_unclosed("q*(L - (x") == 2
+    assert pp_unclosed("q*(L - (x)") == 1
+    assert pp_unclosed("q*(L - x)") == 0
+}
