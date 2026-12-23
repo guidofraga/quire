@@ -86,3 +86,324 @@ test "substitutes, divides by zero and keeps units" {
     assert sym_eval("sqrt(4 'm^2)") == "2*'m"
     assert sym_eval("diff(q*'kN*x^2, x)") == "2*q*x*'kN"
 }
+
+test "solving polynomials" {
+    assert sym_eval("solve(2*x + 4 == 0, x)") == "-2"
+    assert sym_eval("solve(a*x == b, x)") == "b/a"
+    assert sym_eval("solve(x^2 - 5*x + 6, x)") == "[2; 3]"
+    assert sym_eval("solve(a*x^2 + b*x + c, x)") == "[(-b - sqrt(b^2 - 4*a*c))/(2*a); (-b + sqrt(b^2 - 4*a*c))/(2*a)]"
+    assert sym_eval("solve(x^2 + 1, x)").contains("no real solutions")
+    assert sym_eval("solve(x^2 == 4, x)") == "[-2; 2]"
+    assert sym_eval("solve(x^2 == a^2, x)") == "[-a; a]"
+}
+
+test "solving higher degrees and fractions" {
+    assert sym_eval("solve(x^3 - 6*x^2 + 11*x - 6 == 0, x)") == "[1; 2; 3]"
+    assert sym_eval("solve(x^4 - 5*x^2 + 4 == 0, x)") == "[-2; -1; 1; 2]"
+    assert sym_eval("solve(2*x^3 - x^2 - 2*x + 1 == 0, x)") == "[-1; 1/2; 1]"
+    assert sym_eval("solve(x^3 - x^2 - 2*x + 2 == 0, x)") == "[-sqrt(2); 1; sqrt(2)]"
+    assert sym_eval("solve(x^3 == 2, x)") == "2^(1/3)"
+    assert sym_eval("solve(x^3 == -8, x)") == "-2"
+    assert sym_eval("solve(x^4 == 16, x)") == "[-2; 2]"
+    assert sym_eval("solve(x^3 - a^2*x == 0, x)") == "[-a; 0; a]"
+    assert sym_eval("solve(1/x + 1/(x + 1) == 1, x)") == "[(1 - sqrt(5))/2; (sqrt(5) + 1)/2]"
+    assert sym_eval("solve(x/(x - 1) == 0, x)") == "0"
+    assert sym_eval("solve((x^2 - 1)/(x - 1) == 0, x)") == "-1"
+}
+
+test "solving by isolation" {
+    assert sym_eval("solve(exp(k*t) == 2, t)") == "ln(2)/k"
+    assert sym_eval("solve(sin(x) == a, x)") == "asin(a)"
+    assert sym_eval("solve(ln(x) == 2, x)") == "exp(2)"
+    assert sym_eval("solve(10^x == 1000, x)") == "ln(1000)/ln(10)"
+    assert sym_eval("solve(sqrt(x) == 3, x)") == "9"
+    assert sym_eval("solve(x*exp(x) == 0, x)") == "0"
+    assert sym_eval("solve(P*L^3/(3*E*I) == d, L)") == "(3*E*I*d/P)^(1/3)"
+}
+
+test "says when it cannot solve" {
+    assert sym_eval("solve(x^3 + x + 1, x)").contains("cannot find the roots of this degree-3 equation")
+    assert sym_eval("solve(x^5 + x + 3, x)").contains("solve(f(x) == 0, x, a, b)")
+    assert sym_eval("solve(x*exp(x) == 1, x)").contains("cannot isolate x")
+    assert sym_eval("solve(exp(x) == -1, x)") == "error: no real solutions"
+    assert sym_eval("solve(sin(x) == 2, x)") == "error: no real solutions"
+    assert sym_eval("solve(x^4 + 1, x)") == "error: no real solutions"
+    assert sym_eval("solve(a == 2, x)") == "error: there is no x to solve for"
+}
+
+test "solving linear systems" {
+    assert sym_eval("solve([x + y == 3; x - y == 1], [x; y])") == "[2; 1]"
+    assert sym_eval("solve([a*x + y == 1; x - y == b], [x; y])") == "[(b + 1)/(a + 1); (1 - a*b)/(a + 1)]"
+    assert sym_eval("solve([x + y + z == 6; x - y == 0; x + 2*y + 3*z == 12], [x; y; z])") == "[2; 2; 2]"
+    assert sym_eval("solve([A + B == P; B*L == P*a], [A; B])") == "[P*(L - a)/L; P*a/L]"
+    assert sym_eval("solve([x + y == 1; 2*x + 2*y == 2], [x; y])").contains("say the same thing")
+    assert sym_eval("solve([x*y == 1; x - y == 0], [x; y])").contains("not linear")
+    assert sym_eval("solve([x + y == 1], [x; y])").contains("as many equations as unknowns")
+}
+
+test "taylor series" {
+    assert sym_eval("series(exp(x), x, 0, 4)") == "1 + x + x^2/2 + x^3/6 + x^4/24"
+    assert sym_eval("series(ln(x), x, 1, 3)") == "(x - 1) - (x - 1)^2/2 + (x - 1)^3/3"
+    assert sym_eval("series(sin(x)/x, x, 0, 4)") == "1 - x^2/6 + x^4/120"
+    assert sym_eval("taylor(cos(a*x), x, 0, 4)") == "1 - a^2*x^2/2 + a^4*x^4/24"
+    assert sym_eval("series(sqrt(1 + x), x, 0, 2)") == "1 + x/2 - x^2/8"
+    assert sym_eval("series(x^2 + 1, x, 0, 5)") == "1 + x^2"
+    assert sym_eval("series(ln(x), x, 0, 3)").starts_with("error: no series at x = 0")
+    assert sym_eval("series(exp(x), x, 0)").contains("series(f, x, x0, n)")
+    assert sym_eval("diff(series(exp(x), x, 0, 3), x)") == "(x^2 + 2*x + 2)/2"
+}
+
+test "limits of functions" {
+    assert sym_eval("lim(sin(x)/x, x, 0)") == "1"
+    assert sym_eval("lim((x^2 - 1)/(x - 1), x, 1)") == "2"
+    assert sym_eval("lim((1 - cos(x))/x^2, x, 0)") == "1/2"
+    assert sym_eval("lim((1 + 1/n)^n, n, ∞)") == "e"
+    assert sym_eval("lim(x*ln(x), x, 0)") == "0"
+    assert sym_eval("lim((3*x^2 + 1)/(x^2 - 5), x, ∞)") == "3"
+    assert sym_eval("lim(exp(-x), x, ∞)") == "0"
+    assert sym_eval("lim(x^2, x, -∞)") == "∞"
+    assert sym_eval("lim(exp(x)/x^2, x, ∞)") == "∞"
+    assert sym_eval("lim(atan(x), x, ∞)") == "π/2"
+    assert sym_eval("lim(1/x^2, x, 0)") == "∞"
+    assert sym_eval("lim(a*x + b, x, L)") == "L*a + b"
+    assert sym_eval("lim(1/x, x, 0)").contains("from the left differs")
+    assert sym_eval("lim(sin(x), x, ∞)").contains("oscillating")
+}
+
+test "limits from the two sides must agree" {
+    let differs = "error: the limit from the left differs from the limit from the right"
+    assert sym_eval("lim(abs(x)/x, x, 0)") == differs
+    assert sym_eval("lim(x/abs(x), x, 0)") == differs
+    assert sym_eval("lim(sign(x), x, 0)") == differs
+    assert sym_eval("lim(1/x, x, 0)") == "error: the limit from the left differs from the limit from the right (±∞)"
+    assert sym_eval("lim(abs(x), x, 0)") == "0"
+    assert sym_eval("lim(sign(x), x, 2)") == "1"
+    assert sym_eval("lim((1 + 1/x)^x, x, inf)") == "e"
+    assert sym_eval("lim(exp(x), x, -inf)") == "0"
+    assert sym_eval("inf") == "∞"
+    assert sym_eval("-infinity") == "-∞"
+}
+
+/// Values for names when results are checked by numbers.
+priv fn test_values(name: str) -> Option<f64> {
+    let v = if name == "a" { 1.7 } else if name == "b" { 0.6 } else if name == "c" { -2.3 } else if name == "k" { 0.8 } else { 1.3 }
+    .Some(v)
+}
+
+priv fn parsed(src: str, mut w: Work) -> Sx {
+    let env = quire.eval.Env.new()
+    let cx = Ctx {}
+    try {
+        let e = quire.ast.parse(src)?
+        from_expr(env, e, mut cx, mut w)?
+    } catch {
+        quire.ast.ParseError { .. } => sym("parse error"),
+        quire.eval.EvalError { .. } => sym("eval error"),
+    }
+}
+
+priv fn check_at(e: Sx, x: str, v: f64) -> f64 {
+    approx(e, { n => if n == x { .Some(v) } else { test_values(n) } }) ?? std.f64.NAN
+}
+
+/// The derivative of what `int(f, x)` gives is `f` again, at a few points.
+priv fn check_antiderivative(src: str) -> bool {
+    let w = Work {}
+    let f = parsed(src, mut w)
+    let r = try integrate(f, "x", mut w)
+    let big_f = match r {
+        .Ok(v) => v.clone(),
+        .Err(_) => return false,
+    }
+    let df = diff(big_f, "x", mut w)
+    let points: [f64; 4] = [0.3, 0.7, 1.9, 2.6]
+    for i in 0..4u64 {
+        let want = check_at(f, "x", points[i])
+        let got = check_at(df, "x", points[i])
+        if std.f64.is_nan(want) { continue }
+        if !(std.f64.abs(want - got) < 1e-9 * (1.0 + std.f64.abs(want))) { return false }
+    }
+    true
+}
+
+priv fn check_integral(f: str, want: str) {
+    let got = sym_eval("int($f, x)")
+    assert got == want
+    assert check_antiderivative(f)
+}
+
+test "integrals by table" {
+    assert sym_eval("int(x^2, x)") == "x^3/3"
+    assert sym_eval("int(q, x)") == "q*x"
+    assert sym_eval("int(cos(3*x), x)") == "sin(3*x)/3"
+    assert sym_eval("int(1/x, x)") == "ln(x)"
+    assert sym_eval("int(x^2, x, 0, L)") == "L^3/3"
+    assert sym_eval("int(q*x*(L - x)/2, x, 0, L)") == "L^3*q/12"
+    assert sym_eval("int(int(q*x*(L - x)/2, x), x)") == "q*x^3*(2*L - x)/24"
+    assert sym_eval("int(5 'kN/'m*x, x)") == "5*x^2*'kN/(2*'m)"
+    check_integral("exp(2*x + 1)", "exp(2*x + 1)/2")
+    check_integral("sqrt(x)", "2*x^(3/2)/3")
+    check_integral("x*exp(x^2)", "exp(x^2)/2")
+    check_integral("x*(x^2 + 1)^3", "(x^2 + 1)^4/8")
+    check_integral("ln(x)/x", "ln(x)^2/2")
+}
+
+test "integrals by parts and of waves" {
+    check_integral("x*exp(x)", "exp(x)*(x - 1)")
+    check_integral("x^2*exp(x)", "exp(x)*(x^2 - 2*x + 2)")
+    check_integral("x*sin(x)", "-x*cos(x) + sin(x)")
+    check_integral("x*ln(x)", "x^2*(2*ln(x) - 1)/4")
+    check_integral("ln(x^2 + 1)", "x*ln(x^2 + 1) - 2*x + 2*atan(x)")
+    check_integral("exp(x)*sin(x)", "exp(x)*(sin(x) - cos(x))/2")
+    check_integral("sin(x)*cos(x)", "-cos(x)^2/2")
+    check_integral("sin(x)^2", "(2*x - sin(2*x))/4")
+    check_integral("sin(3*x)*sin(x)", "(2*sin(2*x) - sin(4*x))/8")
+}
+
+test "integrals of rational functions" {
+    check_integral("1/(x^2 + a^2)", "atan(x/a)/a")
+    check_integral("1/(x^2 - 1)", "(ln(x - 1) - ln(x + 1))/2")
+    check_integral("1/((x + 1)*(x + 2))", "ln(x + 1) - ln(x + 2)")
+    check_integral("(x + 1)/(x^2 + 2*x + 5)", "ln(x^2 + 2*x + 5)/2")
+    check_integral("x^3/(x^2 + 1)", "(x^2 - ln(x^2 + 1))/2")
+    check_integral("1/(x*(x + 1)^2)", "ln(x) - ln(x + 1) + 1/(x + 1)")
+    check_integral("1/(x^2 - 2)", "ln((x - sqrt(2))/(x + sqrt(2)))/(2*sqrt(2))")
+    check_integral("1/(x^2 + x + 1)", "2*atan((2*x + 1)/sqrt(3))/sqrt(3)")
+    check_integral("1/sqrt(1 - x^2)", "asin(x)")
+}
+
+test "definite integrals use limits at the ends" {
+    assert sym_eval("int(1/(x^2 + 1), x, 0, 1)") == "π/4"
+    assert sym_eval("int(sin(x), x, 0, π)") == "2"
+    assert sym_eval("int(ln(x), x, 0, 1)") == "-1"
+    assert sym_eval("int(exp(-x), x, 0, ∞)") == "1"
+    assert sym_eval("int(1/x^2, x, 1, ∞)") == "1"
+    assert sym_eval("int(1/x^2, x, 1, inf)") == "1"
+    assert sym_eval("int(q*x/24*(L^3 - 2*L*x^2 + x^3), x, 0, L)") == "L^5*q/120"
+    assert sym_eval("int(1/x, x, 0, 1)") == "error: the integral diverges: 1/x has a pole at x = 0"
+}
+
+priv fn check_diverges(src: str, at: str) {
+    let got = sym_eval(src)
+    assert got == "error: the integral diverges: $at"
+}
+
+test "a definite integral across a pole diverges" {
+    check_diverges("int(1/x^2, x, -1, 1)", "1/x^2 has a pole at x = 0")
+    check_diverges("int(1/(x-1)^2, x, 0, 2)", "1/(x - 1)^2 has a pole at x = 1")
+    check_diverges("int(1/x, x, -1, 1)", "1/x has a pole at x = 0")
+    check_diverges("int(tan(x), x, 0, pi)", "tan(x) has a pole at x = π/2")
+    check_diverges("int(1/x^2, x, 0, 1)", "1/x^2 has a pole at x = 0")
+    check_diverges("int(1/x, x, 0, ∞)", "1/x has a pole at x = 0")
+    check_diverges("int(1/(x^2 - 2*x + 1), x, 0, 3)", "1/(x^2 - 2*x + 1) has a pole at x = 1")
+}
+
+priv fn check_near(src: str, want: f64) {
+    let r = sym_eval(src)
+    let v = std.num.parse_f64(r) ?? std.f64.NAN
+    assert std.f64.abs(v - want) <= 1e-9 * std.f64.abs(want)
+}
+
+test "an integrable singularity is not a pole that diverges" {
+    check_near("int(x^(-3/4), x, 0, 1)", 4.0)
+    check_near("int(x^(-9/10), x, 0, 1)", 10.0)
+    check_near("int(x^(-2/3), x, 0, 8)", 6.0)
+    check_near("int((x-2)^(-3/4), x, 2, 3)", 4.0)
+    check_near("int(1/sqrt(x), x, 0, 1)", 2.0)
+    assert sym_eval("int(x^(-1), x, 0, 1)").starts_with("error: the integral diverges")
+    assert sym_eval("int(x^(-5/4), x, 0, 1)").starts_with("error: the integral diverges")
+    assert sym_eval("int((x-2)^(-1), x, 2, 3)").starts_with("error: the integral diverges")
+}
+
+priv fn check_pole(src: str, at: str) {
+    let r = sym_eval(src)
+    assert r.starts_with("error: the integral diverges")
+    assert r.ends_with("x = $at")
+}
+
+test "poles far out or close together are found" {
+    check_pole("int(1/(x-2000000)^2, x, 0, ∞)", "2000000")
+    check_pole("int(1/(x+3000000)^2, x, -∞, 0)", "-3000000")
+    check_pole("int(1/(x-2000000)^2, x, -∞, ∞)", "2000000")
+    check_pole("int(1/(x^2 - 4000000*x + 4000000000000), x, 0, ∞)", "2000000")
+    check_pole("int(1/(x-1/3)^2, x, 0, 10000000)", "1/3")
+    check_pole("int(1/((x-3)*(x-5)), x, 0, 100000000)", "3")
+    check_pole("int(1/(x^2 - 8*x + 15), x, 0, 100000000)", "3")
+    assert sym_eval("int(1/(x+2000000)^2, x, 0, ∞)") == "1/2000000"
+    assert sym_eval("int(1/(x-2)^2, x, 3, ∞)") == "1"
+}
+
+priv fn check_not_negative(src: str) {
+    let r = sym_eval(src)
+    assert r.starts_with("error") || !r.starts_with("-")
+}
+
+test "a positive integrand never gives a negative integral" {
+    let gs: [str; 8] = ["x^2", "(x-7)^2", "(x+1/7)^2", "(x-12345)^2", "x^4", "(x^2-9)^2", "sin(x)^2", "cos(x)^2"]
+    let ranges: [str; 6] = ["0, 1", "-1, 1", "0, ∞", "-∞, ∞", "1, 20000", "-10, 4"]
+    for i in 0..8u64 {
+        for j in 0..6u64 {
+            let g = gs[i].clone()
+            let range = ranges[j].clone()
+            check_not_negative("int(1/$g, x, $range)")
+        }
+    }
+}
+
+priv fn check_real(src: str) {
+    let r = sym_eval(src)
+    assert !r.contains("ln(-") && !r.contains("(-1)^") && !r.starts_with("error")
+}
+
+test "a definite integral is never not real" {
+    assert sym_eval("int(sqrt(x), x, -1, 1)").starts_with("error: the integrand is not real")
+    check_near("int(1/x, x, -2, -1)", -0.6931471805599453)
+    check_real("int(1/x, x, -2, -1)")
+    check_real("int(tan(x), x, 0, 1)")
+    check_real("int(sqrt(x), x, 0, 4)")
+    check_real("int(1/(x^2+1), x, -3, 3)")
+    assert sym_eval("int(sqrt(x), x, 0, 4)") == "16/3"
+    assert sym_eval("int(1/sqrt(x), x, 0, 1)") == "2"
+    assert sym_eval("int(1/sqrt(1 - x^2), x, -1, 1)") == "π"
+    assert sym_eval("int(1/x^2, x, 1, 2)") == "1/2"
+    assert sym_eval("int(1/x^2, x, 2, 1)") == "-1/2"
+    assert sym_eval("int(1/(x^2+1), x, -∞, ∞)") == "π"
+    assert sym_eval("int(1/x, x, 1, a)") == "ln(a)"
+}
+
+test "says when it cannot integrate" {
+    assert sym_eval("int(exp(x^2), x)") == "error: cannot integrate exp(x^2) symbolically"
+    assert sym_eval("int(sin(x)/x, x)") == "error: cannot integrate sin(x)/x symbolically"
+    assert sym_eval("int(1/(x^3 + x + 1), x)").starts_with("error: cannot integrate")
+}
+
+priv fn check_roots(src: str, x: str) {
+    let w = Work {}
+    let e = parsed(src, mut w)
+    let r = try solve(e, x, mut w)
+    assert r.is_ok()
+    if r is .Ok(found) {
+        let list = match found {
+            .Vector(rs) => rs.clone(),
+            _ => one_of(found.clone()),
+        }
+        for root in list {
+            let v = approx(root, { n => test_values(n) }) ?? std.f64.NAN
+            assert std.f64.abs(check_at(e, x, v)) < 1e-9
+        }
+    }
+}
+
+test "roots satisfy their equations" {
+    check_roots("x^3 - 6*x^2 + 11*x - 6", "x")
+    check_roots("x^3 - x^2 - 2*x + 2", "x")
+    check_roots("1/x + 1/(x + 1) - 1", "x")
+    check_roots("a*x^2 + b*x + c", "x")
+    check_roots("exp(k*x) - 2", "x")
+    check_roots("x^4 - 5*x^2 + 4", "x")
+}
+
+test "a formula that explodes is refused" {
+    assert sym_eval("diff(x^x^x^x^x^x, x, 6)").contains("too much to work out")
+    assert sym_eval("expand((a + b + c + d)^12*(e + f + g)^12)").contains("too much to work out")
+}

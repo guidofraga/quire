@@ -778,7 +778,7 @@ priv fn attach_captions(mut c: Converter, mut regions: Vec<Reg>) {
         if strip_attr_line(source).contains("\n") { continue }
         let found = caption(plain(source))
         let .Some(cap) = found else { continue }
-        let want_table = cap.label.starts_with("tab")
+        let want_table = lower(cap.label).starts_with("tab")
         let ty = regions[at].y
         let best_gap: i64 = 61
         let best: Option<u64> = .None

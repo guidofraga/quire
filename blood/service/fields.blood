@@ -1,0 +1,101 @@
+/// Result fields (`{= M}`, `{= M in kN*m}`) in text and table cells: the value a variable has at
+/// the end of the document, shown as its own result shows it. Each runs as a line `M =` after
+/// everything else, as `<region id>:v<n>`.
+namespace quire.service
+
+pub struct Field { id: str, source: str, name: str = "", unit: str = "", defined: bool = false }
+
+priv fn read_field(id: str, source: str) -> Field {
+    let parts = quire.doc.djot.field_parts(source)
+    let name = ""
+    if !parts.name.is_empty() {
+        try {
+            if quire.ast.parse(parts.name)? is .Ident(_) { name = parts.name.clone() }
+        } catch {
+            quire.ast.ParseError { .. } => (),
+        }
+    }
+    Field { id: id.clone(), source: source.clone(), name, unit: parts.unit.clone() }
+}
+
+/// Every result field in the document, in reading order.
+pub fn result_fields(d: quire.doc.Document) -> Vec<Field> {
+    let lang = language(d)
+    let out: Vec<Field> = []
+    for p in d.flatten() {
+        let .Some(r) = d.at(p.path) else { continue }
+        if r.json.get_view("disabled") is .Some(x) && (x.as_bool() ?? false) { continue }
+        if r.kind == "text" {
+            if r.json.get_view("text") is .Some(t) && localized(t, lang) is .Some(text) && text.contains("{=") {
+                let found = quire.doc.djot.result_fields(text)
+                for n in 0..found.len() { out.push(read_field("${r.id}:v$n", found[n])) }
+            }
+        } else if r.kind == "table" {
+            let .Some(rows) = r.json.get_view("rows") else { continue }
+            let n: u64 = 0
+            for i in 0..rows.len() {
+                let .Some(row) = rows.at_view(i) else { continue }
+                if !row.is_array() { continue }
+                for k in 0..row.len() {
+                    let .Some(cell) = row.at_view(k) else { continue }
+                    let text: str = cell.as_str() ?? ""
+                    if text.starts_with("=") { continue }
+                    for span in quire.doc.djot.field_spans(text) {
+                        let piece: view str = text[span.from..span.to]
+                        let source: str = piece.to_owned()
+                        out.push(read_field("${r.id}:v$n", source))
+                        n += 1
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn defines(o: quire.eval.Outcome, name: str) -> bool {
+    if o.defines is .Some(n) { return n == name }
+    false
+}
+
+/// The field as a line: its name shown with `=`, as the region that last defines it shows it.
+pub fn field_input(mut f: Field, inputs: Vec<quire.eval.MathInput>, outcomes: Vec<quire.eval.Outcome>) -> quire.eval.MathInput {
+    let known = false
+    for o in outcomes { if defines(o, f.name) { known = true } }
+    // `M_Ed` as typed in text is the `M.Ed` the math stores, unless the document has its own `M_Ed`
+    if !known && f.name.contains("_") {
+        let sub = f.name.replace("_", ".")
+        for o in outcomes { if defines(o, sub) { f.name = sub.clone() } }
+    }
+    let display = quire.eval.DisplaySpec {}
+    let n = std.num.min<u64>(inputs.len(), outcomes.len())
+    let i = n
+    while i > 0 && !f.name.is_empty() {
+        i -= 1
+        if defines(outcomes[i], f.name) {
+            display.unit = inputs[i].display.unit.clone()
+            display.decimals = inputs[i].display.decimals
+            f.defined = true
+            break
+        }
+    }
+    if !f.unit.is_empty() { display.unit = .Some(f.unit.clone()) }
+    quire.eval.MathInput { id: f.id.clone(), expr: f.name.clone(), show: true, display: move display }
+}
+
+/// Says the outcome of a field's line in the field's terms.
+pub fn settle(f: Field, mut o: quire.eval.Outcome) {
+    let error: Option<str> = .None
+    if f.name.is_empty() {
+        error = .Some("${f.source} doesn't name a variable: write {= M}, or {= M in kN*m} for a unit")
+    } else if !f.defined && o.error.is_none() && !o.constants.contains(f.name) {
+        error = .Some("${f.name} is not defined in this document")
+    }
+    // a repair would edit the field as if it were a formula
+    o.fix = .None
+    if error is .Some(e) {
+        o.error = .Some(e.clone())
+        o.shown = .None
+        o.value = .None
+    }
+}

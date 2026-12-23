@@ -1,0 +1,133 @@
+namespace quire.eval.bessel
+
+/// scipy.special.jv, yv, iv, kv.
+priv fn bessel_row(kind: str, n: i64, x: f64, want: f64) fails { quire.eval.EvalError } {
+    let got: f64 = match kind {
+        "J" => bessel_j(n, x)?,
+        "Y" => bessel_y(n, x)?,
+        "I" => bessel_i(n, x)?,
+        _ => bessel_k(n, x)?,
+    }
+    // absolute near the zeros of J and Y, relative elsewhere
+    let floor: f64 = if kind == "J" || kind == "Y" { 1.0 } else { 0.0 }
+    let tol = 2.0e-14f64 * std.f64.max(std.f64.abs(want), floor)
+    if !(std.f64.abs(got - want) <= tol) { fail quire.eval.builtins.bad("$kind($n, $x) = $got, want $want") }
+}
+
+test "bessel J matches scipy" {
+    bessel_row("J", 0, 0.1f64, 0.9975015620660401f64)?
+    bessel_row("J", 1, 0.1f64, 0.049937526036242005f64)?
+    bessel_row("J", 0, 1.0f64, 0.7651976865579666f64)?
+    bessel_row("J", 1, 1.0f64, 0.44005058574493355f64)?
+    bessel_row("J", 2, 1.0f64, 0.1149034849319005f64)?
+    bessel_row("J", 2, 5.0f64, 0.04656511627775229f64)?
+    bessel_row("J", 0, 10.0f64, -0.24593576445134832f64)?
+    bessel_row("J", 1, 10.0f64, 0.0434727461688616f64)?
+    bessel_row("J", 5, 10.0f64, -0.2340615281867936f64)?
+    bessel_row("J", 3, 2.5f64, 0.21660039103911358f64)?
+    bessel_row("J", 10, 1.0f64, 2.630615123687454e-10f64)?
+    bessel_row("J", 0, 50.0f64, 0.0558123276692518f64)?
+    bessel_row("J", 2, 100.0f64, -0.02152875734450536f64)?
+    bessel_row("J", 7, 30.0f64, 0.14518518957232832f64)?
+    bessel_row("J", -2, 3.0f64, 0.4860912605858912f64)?
+    bessel_row("J", 0, 0.001f64, 0.9999997500000156f64)?
+    bessel_row("J", 20, 15.0f64, 0.007360234079223488f64)?
+    bessel_row("J", 1, 300.0f64, -0.03188743137749994f64)?
+}
+
+test "bessel Y matches scipy" {
+    bessel_row("Y", 0, 0.1f64, -1.5342386513503667f64)?
+    bessel_row("Y", 1, 0.1f64, -6.458951094702026f64)?
+    bessel_row("Y", 0, 1.0f64, 0.088256964215677f64)?
+    bessel_row("Y", 1, 1.0f64, -0.7812128213002889f64)?
+    bessel_row("Y", 2, 1.0f64, -1.6506826068162548f64)?
+    bessel_row("Y", 2, 5.0f64, 0.3676628826055246f64)?
+    bessel_row("Y", 0, 10.0f64, 0.05567116728359935f64)?
+    bessel_row("Y", 1, 10.0f64, 0.2490154242069538f64)?
+    bessel_row("Y", 5, 10.0f64, 0.13540304768936218f64)?
+    bessel_row("Y", 3, 2.5f64, -0.7560554967536707f64)?
+    bessel_row("Y", 10, 1.0f64, -121618014.27868922f64)?
+    bessel_row("Y", 0, 50.0f64, -0.09806499547007709f64)?
+    bessel_row("Y", 2, 100.0f64, 0.07683686712502798f64)?
+    bessel_row("Y", 7, 30.0f64, 0.027202118395205598f64)?
+    bessel_row("Y", -2, 3.0f64, -0.1604003934849238f64)?
+    bessel_row("Y", 0, 0.001f64, -4.471416611375924f64)?
+    bessel_row("Y", 20, 15.0f64, -3.308733092473761f64)?
+    bessel_row("Y", 1, 300.0f64, 0.03324554812131022f64)?
+}
+
+test "bessel I matches scipy" {
+    bessel_row("I", 0, 0.1f64, 1.0025015629340956f64)?
+    bessel_row("I", 1, 0.1f64, 0.0500625260470927f64)?
+    bessel_row("I", 0, 1.0f64, 1.2660658777520084f64)?
+    bessel_row("I", 1, 1.0f64, 0.565159103992485f64)?
+    bessel_row("I", 2, 1.0f64, 0.1357476697670383f64)?
+    bessel_row("I", 2, 5.0f64, 17.505614966624236f64)?
+    bessel_row("I", 0, 10.0f64, 2815.7166284662544f64)?
+    bessel_row("I", 1, 10.0f64, 2670.9883037012546f64)?
+    bessel_row("I", 5, 10.0f64, 777.1882864032599f64)?
+    bessel_row("I", 3, 2.5f64, 0.4743704087780359f64)?
+    bessel_row("I", 10, 1.0f64, 2.7529480398368737e-10f64)?
+    bessel_row("I", 0, 50.0f64, 2.9325537838493355e+20f64)?
+    bessel_row("I", 2, 100.0f64, 1.0523843193243101e+42f64)?
+    bessel_row("I", 7, 30.0f64, 341954833059.7694f64)?
+    bessel_row("I", -2, 3.0f64, 2.2452124409299516f64)?
+    bessel_row("I", 0, 0.001f64, 1.0000002500000158f64)?
+    bessel_row("I", 20, 15.0f64, 1.647015253501583f64)?
+    bessel_row("I", 1, 300.0f64, 4.468381385036955e+128f64)?
+}
+
+test "bessel K matches scipy" {
+    bessel_row("K", 0, 0.1f64, 2.427069024702017f64)?
+    bessel_row("K", 1, 0.1f64, 9.853844780870604f64)?
+    bessel_row("K", 0, 1.0f64, 0.42102443824070834f64)?
+    bessel_row("K", 1, 1.0f64, 0.6019072301972346f64)?
+    bessel_row("K", 2, 1.0f64, 1.6248388986351774f64)?
+    bessel_row("K", 2, 5.0f64, 0.005308943712223459f64)?
+    bessel_row("K", 0, 10.0f64, 1.778006231616765e-05f64)?
+    bessel_row("K", 1, 10.0f64, 1.8648773453825585e-05f64)?
+    bessel_row("K", 5, 10.0f64, 5.754184998531228e-05f64)?
+    bessel_row("K", 3, 2.5f64, 0.26822714639344925f64)?
+    bessel_row("K", 10, 1.0f64, 180713289.90102947f64)?
+    bessel_row("K", 0, 50.0f64, 3.4101677497894956e-23f64)?
+    bessel_row("K", 2, 100.0f64, 4.750225303888641e-45f64)?
+    bessel_row("K", 7, 30.0f64, 4.7468816490626124e-14f64)?
+    bessel_row("K", -2, 3.0f64, 0.06151045847174205f64)?
+    bessel_row("K", 0, 0.001f64, 7.023688800562382f64)?
+    bessel_row("K", 20, 15.0f64, 0.012141257729731141f64)?
+    bessel_row("K", 1, 300.0f64, 3.7298958583323724e-132f64)?
+}
+
+priv fn bessel_close(got: f64, want: f64, tol: f64) -> bool { std.f64.abs(got - want) <= tol * std.f64.max(std.f64.abs(want), 1.0) }
+
+test "large and small arguments" {
+    assert bessel_close(bessel_j(0, 1.0e4f64)?, -0.0070961603533888015, 1.0e-12f64)
+    assert bessel_close(bessel_y(0, 1.0e5f64)?, 0.0018467661588650647, 1.0e-12f64)
+    assert bessel_close(bessel_j(0, 1.0e6f64)?, 0.00033104301373987376, 1.0e-10f64)
+    assert bessel_close(bessel_y(1, 2.0e5f64)?, -0.0011682029849219488, 1.0e-11f64)
+    assert bessel_close(bessel_y(0, 1.0e-8f64)?, -11.800773877179532, 1.0e-14f64)
+    assert bessel_close(bessel_k(0, 1.0e-5f64)?, 11.628856980944361, 1.0e-13f64)
+    assert bessel_close(bessel_k(1, 1.0e-300f64)? * 1.0e-300f64, 1.0, 1.0e-12f64)
+    assert bessel_close(bessel_k(2, 100.0)? / 4.750225303888641e-45f64, 1.0, 1.0e-12f64)
+    assert bessel_close(bessel_i(3, 500.0)? / 2.4823450100727286e215f64, 1.0, 1.0e-12f64)
+    // J₅₀(10) is 1.8·10⁻³⁰: small values are right in relative terms
+    assert bessel_close(bessel_j(50, 10.0)? / 1.784513607871612e-30f64, 1.0, 1.0e-12f64)
+}
+
+test "refuses what has no real value" {
+    assert (try bessel_y(0, 0.0)).is_err()
+    assert (try bessel_y(1, -1.0)).is_err()
+    assert (try bessel_k(0, -2.0)).is_err()
+    assert (try bessel_i(0, 800.0)).is_err()
+    assert (try bessel_j(0, 1.0e7f64)).is_err()
+    assert (try bessel_j(0, std.f64.INFINITY)).is_err()
+}
+
+test "negative order and argument" {
+    assert std.f64.abs(bessel_j(-3, 2.0)? + bessel_j(3, 2.0)?) < 1.0e-15f64
+    assert std.f64.abs(bessel_j(3, -2.0)? + bessel_j(3, 2.0)?) < 1.0e-15f64
+    assert std.f64.abs(bessel_j(2, -2.0)? - bessel_j(2, 2.0)?) < 1.0e-15f64
+    assert std.f64.abs(bessel_i(-3, 2.0)? - bessel_i(3, 2.0)?) < 1.0e-15f64
+    assert bessel_j(0, 0.0)? == 1.0
+    assert bessel_j(2, 0.0)? == 0.0
+}
