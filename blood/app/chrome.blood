@@ -182,6 +182,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             text_in(mut v, "text", s.message, 12.0, 0, p.muted)
                         }
                     }
+                    disk_bar(s, mut v, p)
                     v.row("body", ui.Box { h: .Fill }) { mut v =>
                         v.stack("canvas", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             page_view(s, mut v, p)
@@ -196,5 +197,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             if s.palette { palette_view(s, mut v) }
         }
         dialog_view(s, mut v)
+        math_overlay(s, mut v)
     }
 }

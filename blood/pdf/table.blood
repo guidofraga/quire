@@ -11,6 +11,7 @@ pub fn table_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.servic
     let head_col = flag_of(header, "column", false)
     let count = columns.len()
     for row in rows { count = std.num.max<u64>(count, row.len()) }
+    if count == 0 && !text_of(r.json, "source").is_empty() { return bound_table(s, r, view) }
     if count == 0 { return note_block(s, "[empty table]", 200.0) }
     let st = s.style()
     st.size = s.table_size
@@ -113,4 +114,47 @@ priv fn cell_text(s: Sheet, row: std.json.Value, view: Option<view quire.service
         if !x.is_null() { return std.json.Value.encode(x.clone()) }
     }
     ""
+}
+
+/// A table bound to a matrix (`source`): its cells typeset, columns as wide as they need.
+priv fn bound_table(s: Sheet, r: quire.doc.Region, view: Option<view quire.service.RegionView>) -> Block {
+    let source = text_of(r.json, "source")
+    if view is .Some(v) && v.result is .Some(x) && x is .Matrix(rows) && !rows.is_empty() {
+        let header = member(r.json, "header")
+        let head_row = flag_of(header, "row", false)
+        let head_col = flag_of(header, "column", false)
+        let cells: Vec<MBox> = []
+        let widths: Vec<f64> = []
+        for row in rows {
+            for j in 0..row.len() {
+                let box = expr_box(s.text, row[j], v.outcome.units, s.table_size, INK)
+                if j == widths.len() { widths.push(24.0) }
+                widths[j] = std.f64.max(widths[j], box.w + 18.0)
+                cells.push(move box)
+            }
+        }
+        let block = Block {}
+        let y = 0.0
+        let k: u64 = 0
+        for i in 0..rows.len() {
+            let height = if s.typeset { 23.0 } else { 24.0 }
+            for j in 0..rows[i].len() { height = std.f64.max(height, cells[k + j].asc + cells[k + j].desc + 8.0) }
+            let x = 0.0
+            for j in 0..rows[i].len() {
+                if (head_row && i == 0) || (head_col && j == 0) { block.ops.push(Op.Rect { x, y, w: widths[j], h: height, color: 0xF5F7FA }) }
+                put(mut block.ops, cells[k].ops, x + 8.0, y + (height + cells[k].asc - cells[k].desc) / 2.0)
+                block.ops.push(box_path(x, y, widths[j], height, GRID))
+                x += widths[j]
+                k += 1
+            }
+            block.w = std.f64.max(block.w, x)
+            y += height
+            block.cuts.push(y)
+        }
+        block.h = y
+        return block
+    }
+    let message: str = "Table of $source"
+    if view is .Some(v) && v.outcome.error is .Some(e) { message = "$message: $e" }
+    note_block(s, message, 300.0)
 }
