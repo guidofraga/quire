@@ -56,10 +56,10 @@ math	reads a block as first, then	ok	parity maths: a block is read as first, the
 math	reads an if with its else	ok	parity maths: an if is read with its else	
 math	reads loops and systems	ok	parity maths: loops and systems are read	
 math	a formula that fails to draw doesn't draw the next one's names as units	na		drawing takes the names as arguments and cannot throw: there is no shared state to leave behind
-brackets	tells grouping brackets from a call's and an index's	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed
-brackets	finds the pair next to the caret, else the innermost one around it	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed
-brackets	knows which brackets are not closed yet	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed
-brackets	numbers the tree's brackets in the order their ( comes	differs		the pair of brackets at the caret is not highlighted in the preview while a line is typed
+brackets	tells grouping brackets from a call's and an index's	differs		no highlight: the original highlights the pair in the preview of its classic (linear) math editor; this app has no classic editor (the Settings choice for it does nothing)
+brackets	finds the pair next to the caret, else the innermost one around it	differs		the pair at the caret is not highlighted: the original highlights the pair in the preview of its classic (linear) math editor; this app has no classic editor (the Settings choice for it does nothing)
+brackets	knows which brackets are not closed yet	ok	parity maths: brackets not closed yet are drawn faint	as the formula edited in place; a stored formula with a missing ) is not drawn so in the view
+brackets	numbers the tree's brackets in the order their ( comes	differs		no highlight: the original highlights the pair in the preview of its classic (linear) math editor; this app has no classic editor (the Settings choice for it does nothing)
 names	finds the name the caret is in or right after	ok	name_span finds the name the caret is in or right after	
 names	takes a ' or # with the name	ok	name_span finds the name the caret is in or right after	
 names	is nothing on a number or an operator	ok	name_span finds the name the caret is in or right after	
@@ -84,7 +84,7 @@ latex	finds a symbol by its LaTeX name	ok	parity maths: symbols are found by the
 latex	puts the exact match first, then shorter names	ok	parity maths: symbols put the exact match first, then shorter names	
 latex	matches case-insensitively after case-sensitive matches	ok	parity maths: symbols match any case after the same case	
 latex	respects the limit	fixed	parity maths: symbols respect the limit	without a place the commands were still listed
-latex	lists commands only where they apply	differs		typing \ in a text shows no list, so \math and \ref are not there; in a formula \te offers to_text as in the original
+latex	lists commands only where they apply	fixed	parity maths: symbols list commands only where they apply ;; parity maths: a backslash in a text lists symbols with math and ref ;; e2e:text-backslash-list	typing \ in a text showed no list; \math does what Insert Math does in a text today (a math region), not a formula in the sentence
 latex	tells templates from plain symbols	ok	parity maths: a structure goes in as a template, a plain symbol as its character	
 rename	reads what a line defines	fixed	parity maths: rename reads what a line defines ;; parity maths: a named table is renamed from the menu ;; parity maths: Rename Variable from the menu rewrites the definition however it is written	Rename Variable… was missing for named tables and choices and, with ≔, ≡ or leading spaces, refused or renamed only the uses
 rename	offers the new name to the uses, and the whole change is one undo step	fixed	parity maths: rename offers the new name to the uses, and the whole change is one undo step	one undo used to leave the new definition with the old uses
