@@ -51,6 +51,15 @@ def hf_type_on_the_page(s):
     s.type("!")
     got = band(s, p)
     check(got.get("header") == {"left": "Report {page}!", "bold": True, "right": "x"}, "after a chip: %r" % got)
+    s.click(640, 101)  # a plain slot: the field button adds to it
+    s.click(452, 155)  # Page
+    got = band(s, p)
+    check(got.get("header", {}).get("center") == "{page}", "field in the clicked slot: %r" % got)
+    s.click(820, 101)
+    s.type("y")
+    s.key("z", ctrl=True)  # undo with the caret in a slot
+    got = band(s, p)
+    check(got.get("header", {}).get("right") == "x", "undo in a slot: %r" % got)
     s.click(997, 181)  # Done
     s.shot("closed")
     s.key("z", ctrl=True)

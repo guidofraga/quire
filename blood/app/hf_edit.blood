@@ -375,7 +375,8 @@ fn hf_editor(s: State, mut v: ui.View<Msg>, page: u64, header: bool) {
                 let active = if s.hf is .Some(e) { e.slot == i } else { false }
                 v.stack("s${i}", ui.Box { w: .Fixed(third), h: .Fixed(24.0) }) { mut v =>
                     v.field(HF_SLOTS[i], "$name $slot", value.clone(), ui.FieldSpec { style, w: .Fixed(third), h: .Fixed(24.0) }) { move t => Msg.Hf(.Type { slot: i, text: move t }) }
-                    if !active && hf_has_field(value) { hf_chips(s, mut v, i, value.clone(), third) }
+                    // the slot not in use takes the click here, so that a field button adds to it
+                    if !active { hf_idle(s, mut v, i, value.clone(), third) }
                 }
             }
         }
@@ -407,10 +408,12 @@ fn hf_editor(s: State, mut v: ui.View<Msg>, page: u64, header: bool) {
     }
 }
 
-/// The slot's fields as chips named in words, over its box until it is clicked.
-fn hf_chips(s: State, mut v: ui.View<Msg>, i: u64, value: str, width: f32) {
+/// Over a slot not in use: a button that picks it, and its fields as chips named in words.
+fn hf_idle(s: State, mut v: ui.View<Msg>, i: u64, value: str, width: f32) {
+    let clear = v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, 0) })
+    v.button_box("pick", value.clone(), .Fixed(width), .Fixed(24.0), clear, .Hf(.Pick(i)))
+    if !hf_has_field(value) { return }
     let back = v.style(ui.Style { bg: .Some(rgb(0xffffff)), border: .Some(rgb(0x9db4e0)), border_w: 1.0, radius: 4.0 })
-    v.button_box("pick", value.clone(), .Fixed(width), .Fixed(24.0), v.style(ui.Style { color: .Some(rgb(0xffffff)), bg: .Some(rgb(0xffffff)), font: ui.Font.sized(1.0, 0) }), .Hf(.Pick(i)))
     v.row("chips", ui.Box { w: .Fixed(width), h: .Fixed(24.0), gap: 1.0, align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: back }) { mut v =>
         v.decorative()
         let n: u64 = 0
