@@ -268,6 +268,11 @@ fn merged(old: &Json, new: &Json, whole: bool) -> Json {
 /// The parts of fields that hold more than plain text says: `display.unit` beside its decimals,
 /// a caption's text beside its position, a column's alignment beside its width.
 fn details(r: &mut Map<String, Json>, old: &Json, new: &Json) {
+    // shown in one line, a note of several keeps its lines while its words are the same
+    let words = |r: &Json| r["note"].as_str().map(|n| n.split_whitespace().collect::<Vec<_>>().join(" "));
+    if words(old).is_some() && words(old) == words(new) {
+        r.insert("note".into(), old["note"].clone());
+    }
     let mut part = |field: &str, key: &str, value: Option<&Json>| {
         let mut whole = old[field].as_object().cloned().unwrap_or_default();
         match value {
@@ -283,13 +288,6 @@ fn details(r: &mut Map<String, Json>, old: &Json, new: &Json) {
     let kind = new["kind"].as_str().unwrap_or_default();
     if kind == "math" {
         part("display", "unit", new["display"].get("unit"));
-        // shown in one line, a note of several keeps its lines while its words are the same
-        let words = |r: &Json| {
-            r["note"].as_str().map(|n| n.split_whitespace().map(str::to_string).collect::<Vec<_>>())
-        };
-        if words(old).is_some() && words(old) == words(new) {
-            r.insert("note".into(), old["note"].clone());
-        }
     }
     if kind == "table" {
         part("header", "row", new["header"].get("row"));
