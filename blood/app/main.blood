@@ -34,7 +34,7 @@ fn text_fonts_dir() -> str needs { std.sys.Env, std.sys.Fs } {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
-    provide { ui.WindowHost } {
+    provide { ui.WindowHost, ui.FilePortal } {
         let args = std.os.args()
         let s = State.new()
         s.today = quire.pdf.today()
@@ -42,6 +42,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         for a in args {
             if a == "--headless-render" || a == "--show" || a == "--no-script" || a == "--bench" { s.private_run = true }
         }
+        // a scripted or picture run must never put a dialog on the screen
+        s.portal_on = !s.private_run && std.sys.Env.var("UI_NO_PORTAL") is .None
+        for a in args { if a == "--png" { s.portal_on = false } }
         if !s.private_run { s.recent = load_recent() }
         for i in 0..args.len() {
             let a = args[i]
@@ -89,6 +92,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         },
             { _, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {
+            // the file dialogs, like the clipboard, are the host's: `update` only asks
+            if portal_pump(mut s) is .Some(answer) {
+                let _ = r.send(mut s, ui.app.MAIN, .MenuPick(answer), { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) })
+            }
             // the system clipboard is the window's: `update` only asks for it
             if s.act.clip_out {
                 s.act.clip_out = false

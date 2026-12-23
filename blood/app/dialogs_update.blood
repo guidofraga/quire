@@ -75,6 +75,12 @@ fn dlg_join(dir: str, name: str) -> str {
 }
 
 fn dlg_browse(mut s: State, save: bool) needs { std.sys.Env, std.sys.Fs } {
+    if portal_request(mut s, if save { "save" } else { "open" }) { return }
+    dlg_browse_here(mut s, save)
+}
+
+/// The in-app browser.
+fn dlg_browse_here(mut s: State, save: bool) needs { std.sys.Env, std.sys.Fs } {
     let dir: str = if s.path != "" { dlg_folder(s.path) } else { std.sys.Env.var("HOME") ?? "/" }
     s.dlg.open = if save { "save" } else { "open" }
     s.dlg.name = if !save { "" } else if s.path != "" { dlg_base(s.path) } else { "${s.title()}.quire" }
