@@ -1,0 +1,458 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Bolted connection in shear",
+    "authors": ["A. Engineer"],
+    "company": "Your Company",
+    "lang": "en"
+  },
+  "settings": {
+    "display": { "decimals": 2, "resultUnits": "working" }
+  },
+  "styles": {
+    "typography": 2,
+    "numbering": { "headings": "1.1", "figures": "Figure {n} –", "tables": "Table {n} –" }
+  },
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": { "top": "24mm", "right": "20mm", "bottom": "22mm", "left": "20mm" },
+    "header": { "left": "{company}", "right": "{title}", "color": "#5f6670", "rule": {} },
+    "footer": { "left": "{date}", "right": "Page {page} of {pages}", "color": "#5f6670", "rule": {} }
+  },
+  "regions": [
+    {
+      "id": "bcdgei",
+      "kind": "text",
+      "at": [0, 0],
+      "text": "{.title}\n# Bolted connection in shear"
+    },
+    {
+      "id": "bcqvez",
+      "kind": "text",
+      "at": [0, 36],
+      "text": "Lap joint, non-preloaded bolts, category A · EN 1993-1-8"
+    },
+    {
+      "id": "bcdhcs",
+      "kind": "table",
+      "at": [0, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Project", "Project name"],
+        ["Client", "Client name"],
+        ["Element", "Tie splice S1"],
+        ["Prepared by", "A. Engineer"]
+      ]
+    },
+    {
+      "id": "bcuqut",
+      "kind": "table",
+      "at": [328, 74],
+      "header": { "column": true },
+      "columns": [{ "width": 104 }, { "width": 206 }],
+      "rows": [
+        ["Document no.", "CALC-STR-005"],
+        ["Revision", "A"],
+        ["Date", "YYYY-MM-DD"],
+        ["Checked by", "—"]
+      ]
+    },
+    {
+      "id": "bchshc",
+      "kind": "toc",
+      "at": [0, 195],
+      "of": "checks",
+      "title": "Summary of checks"
+    },
+    {
+      "id": "bcqinf",
+      "kind": "text",
+      "at": [0, 446],
+      "text": "The bolt shear check fails on purpose, to show a failing check. With the shear plane through the unthreaded shank (A = π d²/4 = 314 mm² in place of A~s~) it passes."
+    },
+    {
+      "id": "bccmvw",
+      "kind": "text",
+      "at": [0, 505],
+      "text": "# Design basis"
+    },
+    {
+      "id": "bcwyxs",
+      "kind": "text",
+      "at": [0, 553],
+      "text": "Two plates lapped and joined by 2 × 2 bolts in one shear plane, carrying a design tension F~Ed~ in line with the bolt group. Each bolt carries an equal share; checking each bolt against its own resistances is never less safe than the group rule of 3.7(1). Bearing and spacing to Tables 3.3 and 3.4, block tearing to 3.10.2 of EN 1993-1-8; net section to 6.2.3 of EN 1993-1-1. National annex values are taken as the recommended values."
+    },
+    {
+      "id": "bctuzp",
+      "kind": "text",
+      "at": [0, 648],
+      "text": "# Data"
+    },
+    {
+      "id": "bcgyfh",
+      "kind": "math",
+      "at": [0, 696],
+      "expr": "F.Ed:=400 kN",
+      "note": "design tension"
+    },
+    {
+      "id": "bcfese",
+      "kind": "math",
+      "at": [0, 733],
+      "expr": "d:=20 mm",
+      "note": "M20, class 8.8"
+    },
+    {
+      "id": "bcgbsg",
+      "kind": "math",
+      "at": [220, 733],
+      "expr": "d.0:=22 mm",
+      "note": "hole"
+    },
+    {
+      "id": "bciebv",
+      "kind": "math",
+      "at": [440, 733],
+      "expr": "A.s:=245 mm^2",
+      "note": "stress area"
+    },
+    {
+      "id": "bchzqb",
+      "kind": "math",
+      "at": [0, 770],
+      "expr": "f.ub:=800 MPa"
+    },
+    {
+      "id": "bcdiav",
+      "kind": "math",
+      "at": [220, 770],
+      "expr": "α.v:=0.6",
+      "note": "Table 3.4"
+    },
+    {
+      "id": "bcvdva",
+      "kind": "math",
+      "at": [440, 770],
+      "expr": "γ.M2:=1.25"
+    },
+    {
+      "id": "bcwise",
+      "kind": "math",
+      "at": [0, 810],
+      "expr": "t.p:=12 mm",
+      "note": "thinner plate"
+    },
+    {
+      "id": "bcinxs",
+      "kind": "math",
+      "at": [220, 810],
+      "expr": "f.y:=355 MPa",
+      "note": "S355"
+    },
+    {
+      "id": "bcqubk",
+      "kind": "math",
+      "at": [440, 810],
+      "expr": "f.u:=510 MPa",
+      "note": "Table 3.1"
+    },
+    {
+      "id": "bcdszm",
+      "kind": "math",
+      "at": [0, 849],
+      "expr": "n.1:=2",
+      "note": "bolts along the force"
+    },
+    {
+      "id": "bckhzx",
+      "kind": "math",
+      "at": [220, 849],
+      "expr": "n.2:=2",
+      "note": "across it"
+    },
+    {
+      "id": "bcwwpw",
+      "kind": "math",
+      "at": [440, 849],
+      "expr": "n:=n.1*n.2",
+      "show": "value"
+    },
+    {
+      "id": "bcxrqk",
+      "kind": "math",
+      "at": [0, 886],
+      "expr": "e.1:=45 mm"
+    },
+    {
+      "id": "bcqvzp",
+      "kind": "math",
+      "at": [160, 886],
+      "expr": "p.1:=70 mm"
+    },
+    {
+      "id": "bcgtyu",
+      "kind": "math",
+      "at": [320, 886],
+      "expr": "e.2:=45 mm"
+    },
+    {
+      "id": "bcqttu",
+      "kind": "math",
+      "at": [480, 886],
+      "expr": "p.2:=70 mm"
+    },
+    {
+      "id": "bcrnyz",
+      "kind": "math",
+      "at": [0, 926],
+      "expr": "γ.M0:=1.0"
+    },
+    {
+      "id": "bcbxxc",
+      "kind": "math",
+      "at": [220, 926],
+      "expr": "b.p:=2*e.2+(n.2-1)*p.2",
+      "show": "value",
+      "note": "plate width"
+    },
+    {
+      "id": "bcqtpn",
+      "kind": "text",
+      "at": [0, 964],
+      "text": "# Edge distances and spacing"
+    },
+    {
+      "id": "bcghwd",
+      "kind": "math",
+      "at": [0, 1012],
+      "expr": "e.1>=1.2*d.0",
+      "note": "end distance"
+    },
+    {
+      "id": "bckkqj",
+      "kind": "math",
+      "at": [330, 1012],
+      "expr": "e.2>=1.2*d.0",
+      "note": "edge distance"
+    },
+    {
+      "id": "bctqjj",
+      "kind": "math",
+      "at": [0, 1048],
+      "expr": "p.1>=2.2*d.0",
+      "note": "spacing, in line"
+    },
+    {
+      "id": "bcyswp",
+      "kind": "math",
+      "at": [330, 1048],
+      "expr": "p.2>=2.4*d.0",
+      "note": "spacing, across"
+    },
+    {
+      "id": "bcvkeh",
+      "kind": "text",
+      "at": [0, 1085],
+      "text": "Minimum values of Table 3.3."
+    },
+    {
+      "id": "bcuktp",
+      "kind": "text",
+      "at": [0, 1122],
+      "text": "# Resistance of one bolt"
+    },
+    {
+      "id": "bcrvfw",
+      "kind": "math",
+      "at": [0, 1170],
+      "expr": "F.v.Ed:=F.Ed/n",
+      "show": "value",
+      "display": { "unit": "kN" },
+      "note": "force on each bolt"
+    },
+    {
+      "id": "bcecsr",
+      "kind": "text",
+      "at": [0, 1211],
+      "text": "## Shear"
+    },
+    {
+      "id": "bccggn",
+      "kind": "math",
+      "at": [0, 1251],
+      "expr": "F.v.Rd:=α.v*f.ub*A.s/γ.M2",
+      "show": "value",
+      "display": { "unit": "kN" },
+      "note": "Table 3.4, shear plane through the thread"
+    },
+    {
+      "id": "bcmqgz",
+      "kind": "math",
+      "at": [0, 1305],
+      "expr": "F.v.Ed<=F.v.Rd",
+      "note": "bolt shear"
+    },
+    {
+      "id": "bcjzsu",
+      "kind": "text",
+      "at": [0, 1337],
+      "text": "## Bearing"
+    },
+    {
+      "id": "bctqtp",
+      "kind": "math",
+      "at": [0, 1377],
+      "expr": "k.1:=min(2.8*e.2/d.0-1.7, 1.4*p.2/d.0-1.7, 2.5)",
+      "show": "value",
+      "display": { "decimals": 2 },
+      "note": "edge bolts, Table 3.4"
+    },
+    {
+      "id": "bczpcs",
+      "kind": "math",
+      "at": [0, 1432],
+      "expr": "α.d.end:=e.1/(3*d.0)",
+      "show": "value",
+      "display": { "decimals": 3 },
+      "note": "end bolts"
+    },
+    {
+      "id": "bckmwa",
+      "kind": "math",
+      "at": [330, 1432],
+      "expr": "α.d.in:=p.1/(3*d.0)-1/4",
+      "show": "value",
+      "display": { "decimals": 3 },
+      "note": "inner bolts"
+    },
+    {
+      "id": "bcdrwc",
+      "kind": "math",
+      "at": [0, 1481],
+      "expr": "α.b.end:=min(α.d.end, f.ub/f.u, 1.0)",
+      "show": "value",
+      "display": { "decimals": 3 }
+    },
+    {
+      "id": "bctvrq",
+      "kind": "math",
+      "at": [330, 1481],
+      "expr": "α.b.in:=min(α.d.in, f.ub/f.u, 1.0)",
+      "show": "value",
+      "display": { "decimals": 3 }
+    },
+    {
+      "id": "bcyaak",
+      "kind": "math",
+      "at": [0, 1536],
+      "expr": "F.b.Rd.end:=k.1*α.b.end*f.u*d*t.p/γ.M2",
+      "show": "value",
+      "display": { "unit": "kN" }
+    },
+    {
+      "id": "bctqbe",
+      "kind": "math",
+      "at": [0, 1595],
+      "expr": "F.b.Rd.in:=k.1*α.b.in*f.u*d*t.p/γ.M2",
+      "show": "value",
+      "display": { "unit": "kN" },
+      "note": "edge-line k1: exact for 2 bolt lines, conservative for more"
+    },
+    {
+      "id": "bcmtaz",
+      "kind": "math",
+      "at": [0, 1649],
+      "expr": "F.v.Ed<=F.b.Rd.end",
+      "note": "bearing, end bolts"
+    },
+    {
+      "id": "bcecxv",
+      "kind": "math",
+      "at": [330, 1649],
+      "expr": "F.v.Ed<=F.b.Rd.in",
+      "note": "bearing, inner bolts"
+    },
+    {
+      "id": "bcrdsw",
+      "kind": "text",
+      "at": [0, 1686],
+      "text": "# Plate"
+    },
+    {
+      "id": "bcmuwn",
+      "kind": "math",
+      "at": [0, 1734],
+      "expr": "A.net:=(b.p-n.2*d.0)*t.p",
+      "show": "value",
+      "display": { "unit": "mm^2", "decimals": 0 },
+      "note": "net section"
+    },
+    {
+      "id": "bcasvs",
+      "kind": "math",
+      "at": [0, 1772],
+      "expr": "N.pl.Rd:=b.p*t.p*f.y/γ.M0",
+      "show": "value",
+      "display": { "unit": "kN" },
+      "note": "EN 1993-1-1 (6.6)"
+    },
+    {
+      "id": "bccgnx",
+      "kind": "math",
+      "at": [0, 1828],
+      "expr": "N.u.Rd:=0.9*A.net*f.u/γ.M2",
+      "show": "value",
+      "display": { "unit": "kN" },
+      "note": "EN 1993-1-1 (6.7)"
+    },
+    {
+      "id": "bcrmkt",
+      "kind": "math",
+      "at": [0, 1882],
+      "expr": "F.Ed<=min(N.pl.Rd, N.u.Rd)",
+      "note": "plate in tension, EN 1993-1-1 6.2.3"
+    },
+    {
+      "id": "bcfrqk",
+      "kind": "text",
+      "at": [0, 1920],
+      "text": "Block tearing: the block between the bolt lines tears out in tension across them and in shear along them, from the end of the plate to the last bolt."
+    },
+    {
+      "id": "bcedvb",
+      "kind": "math",
+      "at": [0, 1974],
+      "expr": "A.nt:=(n.2-1)*(p.2-d.0)*t.p",
+      "show": "value",
+      "display": { "unit": "mm^2", "decimals": 0 },
+      "note": "net area in tension"
+    },
+    {
+      "id": "bcyanx",
+      "kind": "math",
+      "at": [0, 2012],
+      "expr": "A.nv:=2*(e.1+(n.1-1)*p.1-(n.1-0.5)*d.0)*t.p",
+      "show": "value",
+      "display": { "unit": "mm^2", "decimals": 0 },
+      "note": "net area in shear, two faces"
+    },
+    {
+      "id": "bcejsu",
+      "kind": "math",
+      "at": [0, 2050],
+      "expr": "V.eff.1.Rd:=f.u*A.nt/γ.M2+f.y*A.nv/(sqrt(3)*γ.M0)",
+      "show": "value",
+      "display": { "unit": "kN" },
+      "note": "3.10.2 (3.9)"
+    },
+    {
+      "id": "bcuazd",
+      "kind": "math",
+      "at": [0, 2109],
+      "expr": "F.Ed<=V.eff.1.Rd",
+      "note": "block tearing"
+    }
+  ]
+}

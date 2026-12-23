@@ -1,0 +1,196 @@
+/// Back to the syntax tree, the way people write it.
+namespace quire.eval.symbolic
+
+priv fn num_text(t: str) -> quire.ast.Expr { quire.ast.Expr.Num(t.clone()) }
+
+priv fn minus(move x: quire.ast.Expr) -> quire.ast.Expr { quire.ast.Expr.Unary { op: .Neg, x: move x } }
+
+priv fn bin(op: quire.ast.BinaryOp, move a: quire.ast.Expr, move b: quire.ast.Expr) -> quire.ast.Expr {
+    quire.ast.Expr.Binary { op, a: move a, b: move b }
+}
+
+/// The digits of `a` without its sign.
+priv fn int_text(a: i64) -> str {
+    if a >= 0 { return "$a" }
+    let t = "$a"
+    "${t[1..]}"
+}
+
+priv fn num_expr(x: Num) -> quire.ast.Expr {
+    match x {
+        .Rat(a, 1) => if a < 0 { minus(num_text(int_text(a))) } else { num_text(int_text(a)) },
+        .Rat(a, b) => {
+            // -1/2 rather than -(1/2)
+            let top = num_text(int_text(a))
+            if a < 0 { top = minus(move top) }
+            bin(.Div, move top, num_text("$b"))
+        },
+        .Float(f) => if f < 0.0 { minus(num_text(format_float(0.0 - f))) } else { num_text(format_float(f)) },
+    }
+}
+
+/// The float rounded to 12 decimals, written without an exponent.
+priv fn format_float(f: f64) -> str {
+    let r = std.f64.round(f * 1e12) / 1e12
+    plain_float(r)
+}
+
+priv fn plain_float(v: f64) -> str {
+    let s = "$v"
+    let neg_sign: str = ""
+    let body = s.clone()
+    if body.starts_with("-") {
+        neg_sign = "-"
+        body = "${body[1..]}"
+    }
+    if body.ends_with(".0") { body = "${body[..body.len() - 2]}" }
+    let at = body.find("e") catch { NotFound {} => return "$neg_sign$body" }
+    let mant = "${body[..at]}"
+    let tail = "${body[at + 1..]}"
+    let exp = std.num.parse_i64(tail) catch { _ => return s.clone() }
+    let digits: str = ""
+    let point: i64 = 0
+    let dot: u64 = mant.find(".") ?? mant.len()
+    digits.push(mant[..dot])
+    if dot < mant.len() { digits.push(mant[dot + 1..]) }
+    point = dot.to_i64() + exp
+    let out = neg_sign.clone()
+    if point <= 0 {
+        out.push("0.")
+        for _ in 0..(0 - point).to_u64() { out.push("0") }
+        out.push(digits)
+    } else if point.to_u64() >= digits.len() {
+        out.push(digits)
+        for _ in 0..(point.to_u64() - digits.len()) { out.push("0") }
+    } else {
+        out.push(digits[..point.to_u64()])
+        out.push(".")
+        out.push(digits[point.to_u64()..])
+    }
+    out
+}
+
+priv fn product_expr(move fs: Vec<quire.ast.Expr>) -> quire.ast.Expr {
+    if fs.len() == 0 { return num_text("1") }
+    let out = fs[0].clone()
+    for i in 1..fs.len() { out = bin(.Mul, move out, fs[i].clone()) }
+    out
+}
+
+/// `-2*x` rather than `-(2*x)`: the minus goes on the first factor.
+priv fn negate_leading(move e: quire.ast.Expr) -> quire.ast.Expr {
+    match e {
+        .Binary { op, a, b } => {
+            if op is .Mul | .Div { return bin(op, negate_leading(a.clone()), b.clone()) }
+        },
+        _ => {},
+    }
+    minus(move e)
+}
+
+priv fn term_expr(t: Sx, mut w: Work) -> quire.ast.Expr {
+    let e = to_expr(t, mut w)
+    // a bare sum as a term of another, as in a series in (x - 1): keep its brackets
+    if e is .Binary { op, .. } && (op is .Add | .Sub) { return quire.ast.Expr.Paren(move e) }
+    e
+}
+
+/// Terms written one after another, in the order given: `a - b + c`.
+priv fn sum_expr(ts: Vec<Sx>, mut w: Work) -> quire.ast.Expr {
+    if ts.len() == 0 { return num_text("0") }
+    let order: Vec<u64> = []
+    // 1 - sqrt(5) rather than -sqrt(5) + 1
+    let rotate = ts.len() > 1 && negative(ts[0]) && ts[ts.len() - 1] is .N(_) && !negative(ts[ts.len() - 1])
+    if rotate { order.push(ts.len() - 1) }
+    for i in 0..ts.len() {
+        if rotate && i == ts.len() - 1 { continue }
+        order.push(i)
+    }
+    let out = term_expr(ts[order[0]], mut w)
+    for k in 1..order.len() {
+        let i = order[k]
+        if negative(ts[i]) {
+            let flipped = neg(ts[i].clone(), mut w)
+            let right = term_expr(flipped, mut w)
+            out = bin(.Sub, move out, move right)
+        } else {
+            let right = term_expr(ts[i], mut w)
+            out = bin(.Add, move out, move right)
+        }
+    }
+    out
+}
+
+priv fn to_exprs(xs: Vec<Sx>, mut w: Work) -> Vec<quire.ast.Expr> {
+    let out: Vec<quire.ast.Expr> = []
+    for x in xs { out.push(to_expr(x, mut w)) }
+    out
+}
+
+priv fn to_expr(e: Sx, mut w: Work) -> quire.ast.Expr {
+    match e {
+        .N(x) => num_expr(x),
+        .Sym(s) => quire.ast.Expr.Ident(s.clone()),
+        .Unit(u) => quire.ast.Expr.Unit(u.clone()),
+        .Add(ts) => sum_expr(ts, mut w),
+        .Mul(_) => mul_expr(e, mut w),
+        .Pow(b, p) => {
+            if num_of(p) is .Some(k) {
+                if k is .Rat(1, 2) {
+                    let args: Vec<quire.ast.Expr> = []
+                    args.push(to_expr(b, mut w))
+                    return quire.ast.Expr.Call { name: "sqrt", args: move args }
+                }
+                if num_f(k) < 0.0 {
+                    let below = pow(b.clone(), Sx.N(num_neg(k)), mut w)
+                    let bottom = to_expr(below, mut w)
+                    return bin(.Div, num_text("1"), move bottom)
+                }
+            }
+            let base = to_expr(b, mut w)
+            let exp = to_expr(p, mut w)
+            bin(.Pow, move base, move exp)
+        },
+        .Fn(f, xs) => quire.ast.Expr.Call { name: f.clone(), args: to_exprs(xs, mut w) },
+        .Vector(xs) => {
+            let rows: Vec<Vec<quire.ast.Expr>> = []
+            for x in xs {
+                let row: Vec<quire.ast.Expr> = []
+                row.push(to_expr(x, mut w))
+                rows.push(move row)
+            }
+            quire.ast.Expr.Matrix(move rows)
+        },
+    }
+}
+
+priv fn mul_expr(e: Sx, mut w: Work) -> quire.ast.Expr {
+    let (c, rest) = coef(e)
+    if num_f(c) < 0.0 {
+        let flipped = mul2(Sx.N(num_neg(c)), move rest, mut w)
+        let inner = to_expr(flipped, mut w)
+        return negate_leading(move inner)
+    }
+    let factors = factors_of(rest)
+    let top: Vec<quire.ast.Expr> = []
+    let bottom: Vec<quire.ast.Expr> = []
+    if c is .Rat(a, b) {
+        if a != 1 { top.push(num_text("$a")) }
+        if b != 1 { bottom.push(num_text("$b")) }
+    } else {
+        top.push(num_expr(c))
+    }
+    for f in factors {
+        let (b, p) = base_exp(f)
+        if num_of(p) is .Some(k) && num_f(k) < 0.0 {
+            let flipped = pow(move b, Sx.N(num_neg(k)), mut w)
+            bottom.push(to_expr(flipped, mut w))
+        } else {
+            top.push(to_expr(f, mut w))
+        }
+    }
+    let above = product_expr(move top)
+    if bottom.len() == 0 { return above }
+    let below = product_expr(move bottom)
+    bin(.Div, move above, move below)
+}

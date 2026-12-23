@@ -1,0 +1,566 @@
+/// Spreadsheet functions: SUM, IF, VLOOKUP, INDEX/MATCH and the rest.
+namespace quire.eval.sheet
+
+priv fn arity(up: str, n: u64, lo: u64, hi: u64, want: str) fails { quire.eval.EvalError } {
+    if n < lo || n > hi { fail err("$up takes $want") }
+}
+
+/// An argument as rows of values (a single value is a 1×1 range; matrices spread out).
+priv fn rows_of(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, f: F) -> Vec<Vec<CV>> fails { quire.eval.EvalError } {
+    let got = eval_any(env, cells, mut sh, f)?
+    match got {
+        .Many(rows) => rows.clone(),
+        .One(x) => {
+            if x is .V(v) && v is .Matrix(m) {
+                if m.data.len() < m.rows * m.cols { fail err("internal error: a matrix element") }
+                let out: Vec<Vec<CV>> = []
+                for r in 0..m.rows {
+                    let row: Vec<CV> = []
+                    for c in 0..m.cols { row.push(.V(m.data[r * m.cols + c].clone())) }
+                    out.push(row)
+                }
+                return out
+            }
+            let row: Vec<CV> = [x.clone()]
+            let out: Vec<Vec<CV>> = [move row]
+            out
+        }
+    }
+}
+
+priv fn flat(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, f: F) -> Vec<CV> fails { quire.eval.EvalError } {
+    let out: Vec<CV> = []
+    for row in rows_of(env, cells, mut sh, f)? {
+        for v in row { out.push(v.clone()) }
+    }
+    out
+}
+
+/// A value of an argument; `ranged` marks values reached through references.
+priv struct Spread { v: CV, ranged: bool }
+
+priv fn spread(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, args: Vec<F>) -> Vec<Spread> fails { quire.eval.EvalError } {
+    let out: Vec<Spread> = []
+    for a in args {
+        // values reached through references are skipped when they are text, as
+        // spreadsheets do; only what is typed into the call itself must be a number
+        let ranged = a is .Area { .. } | .Ext { .. } | .Cell { .. } | .Math(_)
+        for row in rows_of(env, cells, mut sh, a)? {
+            for v in row { out.push(Spread { v: v.clone(), ranged }) }
+        }
+    }
+    out
+}
+
+/// The numbers among the arguments, as spreadsheets count them: text and blanks in ranges are
+/// skipped, true/false typed directly count as 1/0.
+priv fn numbers(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, name: str, args: Vec<F>) -> Vec<quire.eval.Value> fails { quire.eval.EvalError } {
+    let out: Vec<quire.eval.Value> = []
+    for s in spread(env, cells, mut sh, args)? {
+        match s.v {
+            .Blank => {}
+            .Bool(b) => if !s.ranged { out.push(quire.eval.Value.bool(b)) },
+            .V(v) => match v {
+                .Str(t) => {
+                    if !(s.ranged || t.is_empty()) { fail err("$name: \"$t\" is text, not a number") }
+                }
+                .Matrix(_) => fail err("$name: nested matrices are not supported"),
+                _ => out.push(v.clone()),
+            },
+        }
+    }
+    out
+}
+
+priv fn arg(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, args: Vec<F>, k: u64) -> CV fails { quire.eval.EvalError } {
+    if k >= args.len() { fail err("missing argument ${k + 1}") }
+    eval_one(env, cells, mut sh, args[k])?
+}
+
+priv fn one(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, up: str, args: Vec<F>, k: u64) -> quire.eval.Quantity fails { quire.eval.EvalError } {
+    let x = arg(env, cells, mut sh, args, k)?
+    as_num(val(x), "the argument of $up")?
+}
+
+priv fn scalar(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, up: str, args: Vec<F>, k: u64) -> f64 fails { quire.eval.EvalError } {
+    let x = arg(env, cells, mut sh, args, k)?
+    as_scalar(val(x), "the argument of $up")?
+}
+
+priv fn int_arg(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, args: Vec<F>, k: u64, what: str) -> i64 fails { quire.eval.EvalError } {
+    let x = arg(env, cells, mut sh, args, k)?
+    as_int(val(x), what)?
+}
+
+priv fn number(x: f64) -> CV { .V(quire.eval.Value.num(x)) }
+priv fn with_dim(x: f64, q: quire.eval.Quantity) -> CV { .V(quire.eval.Value.quantity(x, q.dim)) }
+priv fn text_value(s: str) -> CV { .V(.Str(s.clone())) }
+
+priv fn call(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, name: str, args: Vec<F>) -> CV fails { quire.eval.EvalError } {
+    let up = std.text.upper(name)
+    let n = args.len()
+    match up {
+        "IF" => {
+            arity(up, n, 2, 3, "a condition and one or two values")?
+            let cond = arg(env, cells, mut sh, args, 0)?
+            if truthy(cond)? {
+                arg(env, cells, mut sh, args, 1)?
+            } else if n == 3 {
+                arg(env, cells, mut sh, args, 2)?
+            } else {
+                .Bool(false)
+            }
+        }
+        "IFS" => {
+            if n == 0 || n % 2 == 1 { fail err("$up takes pairs of a condition and a value") }
+            loop (i: u64 = 0) {
+                if i >= n { fail err("IFS: no condition holds") }
+                let cond = arg(env, cells, mut sh, args, i)?
+                if truthy(cond)? { break arg(env, cells, mut sh, args, i + 1)? }
+                continue(i + 2)
+            }
+        }
+        "IFERROR" => {
+            arity(up, n, 2, 2, "a value and what to show on an error")?
+            try { arg(env, cells, mut sh, args, 0)? } catch {
+                quire.eval.EvalError { .. } => arg(env, cells, mut sh, args, 1)?
+            }
+        }
+        "AND" | "OR" | "XOR" => {
+            let total: u64 = 0
+            let hits: u64 = 0
+            for s in spread(env, cells, mut sh, args)? {
+                if !is_blank(s.v) {
+                    total += 1
+                    if truthy(s.v)? { hits += 1 }
+                }
+            }
+            .Bool(if up == "AND" { hits == total } else if up == "OR" { hits > 0 } else { hits % 2 == 1 })
+        }
+        "NOT" => {
+            arity(up, n, 1, 1, "one value")?
+            let x = arg(env, cells, mut sh, args, 0)?
+            .Bool(!truthy(x)?)
+        }
+        "TRUE" | "FALSE" if n == 0 => .Bool(up == "TRUE"),
+        "CHOOSE" => {
+            if n < 2 { fail err("$up takes an index and the values to choose from") }
+            let i = int_arg(env, cells, mut sh, args, 0, "the index of CHOOSE")?
+            if i < 1 || i.to_u64() >= n { fail err("CHOOSE: the index $i is not between 1 and ${n - 1}") }
+            arg(env, cells, mut sh, args, i.to_u64())?
+        }
+        "SUM" | "PRODUCT" | "AVERAGE" | "MIN" | "MAX" | "MEDIAN" => {
+            let vals = numbers(env, cells, mut sh, up, args)?
+            .V(aggregate(up, vals)?)
+        }
+        "COUNT" => {
+            let vals = numbers(env, cells, mut sh, up, args)?
+            number(vals.len().to_f64())
+        }
+        "COUNTA" | "COUNTBLANK" => {
+            let blank: u64 = 0
+            let all = spread(env, cells, mut sh, args)?
+            for s in all { if is_blank(s.v) { blank += 1 } }
+            number(if up == "COUNTA" { (all.len() - blank).to_f64() } else { blank.to_f64() })
+        }
+        "SUMPRODUCT" => sumproduct(env, cells, mut sh, args)?,
+        "SUMIF" | "COUNTIF" | "AVERAGEIF" => conditional(env, cells, mut sh, up, args)?,
+        "ROUND" | "ROUNDUP" | "ROUNDDOWN" => {
+            arity(up, n, 1, 2, "a number and the decimals to keep")?
+            let q = one(env, cells, mut sh, up, args, 0)?
+            let d: f64 = if n == 2 { std.f64.trunc(scalar(env, cells, mut sh, up, args, 1)?) } else { 0.0 }
+            let scale = std.f64.pow(10.0, d)
+            let x = q.v * scale
+            let r = if up == "ROUND" {
+                std.f64.round(x)
+            } else if up == "ROUNDUP" {
+                std.f64.ceil(std.f64.abs(x)) * std.f64.signum(x)
+            } else {
+                std.f64.trunc(x)
+            }
+            with_dim(r / scale, q)
+        }
+        "INT" | "TRUNC" => {
+            arity(up, n, 1, 1, "one number")?
+            let q = one(env, cells, mut sh, up, args, 0)?
+            with_dim(if up == "INT" { std.f64.floor(q.v) } else { std.f64.trunc(q.v) }, q)
+        }
+        "CEILING" | "FLOOR" => {
+            arity(up, n, 1, 2, "a number and the step to round to")?
+            let q = one(env, cells, mut sh, up, args, 0)?
+            let step = if n == 2 { one(env, cells, mut sh, up, args, 1)? } else { quire.eval.Quantity { v: 1.0, dim: q.dim } }
+            if step.dim != q.dim { fail err("$up: the step must be in the same kind of unit as the number") }
+            if step.v == 0.0 { return with_dim(0.0, q) }
+            let k = q.v / step.v
+            // nudge away floating-point noise so 0.3/0.1 rounds to 3, not 4
+            if std.f64.abs(k - std.f64.round(k)) < 1.0e-9 { k = std.f64.round(k) }
+            k = if up == "CEILING" { std.f64.ceil(k) } else { std.f64.floor(k) }
+            with_dim(k * step.v, q)
+        }
+        "MOD" => {
+            arity(up, n, 2, 2, "a number and a divisor")?
+            let a = one(env, cells, mut sh, up, args, 0)?
+            let b = one(env, cells, mut sh, up, args, 1)?
+            if a.dim != b.dim && !b.dim.is_none() { fail err("MOD: the divisor must be in the same kind of unit") }
+            if b.v == 0.0 { fail err("MOD: division by zero") }
+            with_dim(a.v - b.v * std.f64.floor(a.v / b.v), a)
+        }
+        "POWER" => {
+            arity(up, n, 2, 2, "a number and an exponent")?
+            let a = arg(env, cells, mut sh, args, 0)?
+            let b = arg(env, cells, mut sh, args, 1)?
+            .V(quire.eval.ops.arith(.Pow, val(a), val(b))?)
+        }
+        "PI" if n == 0 => number(std.f64.PI),
+        "RADIANS" => {
+            arity(up, n, 1, 1, "an angle in degrees")?
+            number(scalar(env, cells, mut sh, up, args, 0)? * (std.f64.PI / 180.0))
+        }
+        "DEGREES" => {
+            arity(up, n, 1, 1, "an angle in radians")?
+            number(scalar(env, cells, mut sh, up, args, 0)? * (180.0 / std.f64.PI))
+        }
+        "LOG" if n == 2 => {
+            let x = scalar(env, cells, mut sh, up, args, 0)?
+            let b = scalar(env, cells, mut sh, up, args, 1)?
+            number(std.f64.ln(x) / std.f64.ln(b))
+        }
+        "LOG" if n == 1 => number(std.f64.log10(scalar(env, cells, mut sh, up, args, 0)?)),
+        "SIGN" => {
+            arity(up, n, 1, 1, "one number")?
+            let q = one(env, cells, mut sh, up, args, 0)?
+            number(if q.v == 0.0 { 0.0 } else { std.f64.signum(q.v) })
+        }
+        "CONCAT" | "CONCATENATE" => {
+            let out = ""
+            for s in spread(env, cells, mut sh, args)? { out.push(show_text(env, sh.settings, s.v)) }
+            text_value(out)
+        }
+        "LEN" | "UPPER" | "LOWER" | "TRIM" => {
+            arity(up, n, 1, 1, "one text")?
+            let x = arg(env, cells, mut sh, args, 0)?
+            let t = show_text(env, sh.settings, x)
+            if up == "LEN" {
+                number(char_count(t).to_f64())
+            } else if up == "UPPER" {
+                text_value(std.text.upper(t))
+            } else if up == "LOWER" {
+                text_value(std.text.lower(t))
+            } else {
+                text_value(squeeze(t))
+            }
+        }
+        "LEFT" | "RIGHT" => {
+            arity(up, n, 1, 2, "a text and how many characters")?
+            let x = arg(env, cells, mut sh, args, 0)?
+            let t = show_text(env, sh.settings, x)
+            let want: u64 = if n == 2 { std.f64.max(scalar(env, cells, mut sh, up, args, 1)?, 0.0).to_u64() } else { 1 }
+            let total = char_count(t)
+            let k = std.num.min(want, total)
+            let skip = if up == "LEFT" { 0 } else { total - k }
+            let from = byte_of(t, skip)
+            let to = byte_of(t, skip + k)
+            text_value(t[from..to].clone())
+        }
+        "VLOOKUP" | "HLOOKUP" => vlookup(env, cells, mut sh, up, args)?,
+        "MATCH" => {
+            arity(up, n, 2, 3, "a value, a row or column and optionally the match type")?
+            let key = arg(env, cells, mut sh, args, 0)?
+            if args.len() < 2 { fail err("missing argument 2") }
+            let list = flat(env, cells, mut sh, args[1])?
+            let kind: f64 = if n == 3 { std.f64.trunc(scalar(env, cells, mut sh, up, args, 2)?) } else { 1.0 }
+            let .Some(at) = lookup_at(list, key, kind)? else {
+                fail err("MATCH: ${show_text(env, sh.settings, key)} is not found")
+            }
+            number((at + 1).to_f64())
+        }
+        "INDEX" => index_of(env, cells, mut sh, up, args)?,
+        _ => through_worksheet(env, cells, mut sh, name, args)?,
+    }
+}
+
+priv fn char_count(t: str) -> u64 {
+    let k: u64 = 0
+    for _c in t.chars() { k += 1 }
+    k
+}
+
+/// The byte where the `k`-th character starts (the length past the last).
+priv fn byte_of(t: str, k: u64) -> u64 {
+    let at: u64 = 0
+    for _i in 0..k {
+        if at >= t.len() { break }
+        at += std.text.decode_char(t, at).len
+    }
+    at
+}
+
+/// The words of `t` with one space between them.
+priv fn squeeze(t: str) -> str {
+    let out = ""
+    let pending = false
+    let at: u64 = 0
+    while at < t.len() {
+        let d = std.text.decode_char(t, at)
+        if std.text.is_whitespace(d.c) {
+            pending = !out.is_empty()
+        } else {
+            if pending { out.push(" ") }
+            pending = false
+            std.text.push_char(mut out, d.c)
+        }
+        at += d.len
+    }
+    out
+}
+
+priv fn sumproduct(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, args: Vec<F>) -> CV fails { quire.eval.EvalError } {
+    if args.is_empty() { fail err("SUMPRODUCT takes one or more ranges of the same size") }
+    let ranges: Vec<Vec<Vec<CV>>> = []
+    for a in args { ranges.push(rows_of(env, cells, mut sh, a)?) }
+    let h = ranges[0].len()
+    let w = if h == 0 { 0 } else { ranges[0][0].len() }
+    for r in ranges {
+        let rw = if r.len() == 0 { 0 } else { r[0].len() }
+        if r.len() != h || rw != w { fail err("SUMPRODUCT: the ranges must have the same size") }
+    }
+    let total = quire.eval.Value.num(0.0)
+    let first = true
+    for r in 0..h {
+        for c in 0..w {
+            let p = quire.eval.Value.num(1.0)
+            for range in ranges { p = quire.eval.ops.arith(.Mul, p, val(range[r][c]))? }
+            total = if first { p } else { quire.eval.ops.arith(.Add, total, p)? }
+            first = false
+        }
+    }
+    .V(total)
+}
+
+priv fn conditional(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, up: str, args: Vec<F>) -> CV fails { quire.eval.EvalError } {
+    let n = args.len()
+    let hi: u64 = if up == "COUNTIF" { 2 } else { 3 }
+    arity(up, n, 2, hi, "a range, a criterion and optionally the range to add up")?
+    let tested = flat(env, cells, mut sh, args[0])?
+    let crit = arg(env, cells, mut sh, args, 1)?
+    let values = if n == 3 { flat(env, cells, mut sh, args[2])? } else { tested.clone() }
+    let count: u64 = 0
+    let picked: Vec<quire.eval.Value> = []
+    for i in 0..tested.len() {
+        if criterion(env, mut sh, crit, tested[i])? {
+            count += 1
+            if i < values.len() && values[i] is .V(v) && v is .Num(_) { picked.push(v.clone()) }
+        }
+    }
+    if up == "COUNTIF" { return number(count.to_f64()) }
+    let what = if up == "SUMIF" { "SUM" } else { "AVERAGE" }
+    .V(aggregate(what, picked)?)
+}
+
+/// SUMIF/COUNTIF criteria: a value (`5`, `"Steel"`) or text with a comparison (`">10"`,
+/// `"<>0"`, `">=12 kN"`).
+priv fn criterion(env: quire.eval.Env, mut sh: Sheet, crit: CV, v: CV) -> bool fails { quire.eval.EvalError } {
+    let .Some(s) = text_of(crit) else {
+        return try { compare_cells(.Eq, v, crit)? } catch { quire.eval.EvalError { .. } => false }
+    }
+    let op: quire.ast.CmpOp = .Eq
+    let skip: u64 = 0
+    if s.starts_with("<=") {
+        op = .Le
+        skip = 2
+    } else if s.starts_with(">=") {
+        op = .Ge
+        skip = 2
+    } else if s.starts_with("<>") {
+        op = .Ne
+        skip = 2
+    } else if s.starts_with("<") {
+        op = .Lt
+        skip = 1
+    } else if s.starts_with(">") {
+        op = .Gt
+        skip = 1
+    } else if s.starts_with("=") {
+        skip = 1
+    }
+    let rest = s[skip..s.len()].trim().clone()
+    let target: CV = if literal(rest, env.units, !env.marked_units) is .Some(e) {
+        .V(quire.eval.eval(env, mut sh.it, e)?)
+    } else if rest.is_empty() {
+        .Blank
+    } else {
+        .V(.Str(rest))
+    }
+    if v is .Blank && !(target is .Blank) && op != quire.ast.CmpOp.Ne { return false }
+    try { compare_cells(op, v, target)? } catch { quire.eval.EvalError { .. } => op == quire.ast.CmpOp.Ne }
+}
+
+/// Position of `key` in `list`: kind 0 exact, positive the last one ≤ key (sorted ascending),
+/// negative the last one ≥ key (sorted descending).
+priv fn lookup_at(list: Vec<CV>, key: CV, kind: f64) -> Option<u64> fails { quire.eval.EvalError } {
+    if kind == 0.0 {
+        for i in 0..list.len() {
+            if !is_blank(list[i]) {
+                let hit = try { compare_cells(.Eq, list[i], key)? } catch { quire.eval.EvalError { .. } => false }
+                if hit { return .Some(i) }
+            }
+        }
+        return .None
+    }
+    let op: quire.ast.CmpOp = if kind > 0.0 { .Le } else { .Ge }
+    let found: Option<u64> = .None
+    for i in 0..list.len() {
+        if is_blank(list[i]) { continue }
+        if !compare_cells(op, list[i], key)? { break }
+        found = .Some(i)
+    }
+    found
+}
+
+priv fn vlookup(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, up: str, args: Vec<F>) -> CV fails { quire.eval.EvalError } {
+    let n = args.len()
+    arity(up, n, 3, 4, "a value, a range, a column (row) number and optionally FALSE for an exact match")?
+    let key = arg(env, cells, mut sh, args, 0)?
+    let table = rows_of(env, cells, mut sh, args[1])?
+    if up == "HLOOKUP" { table = transpose(table) }
+    let k = int_arg(env, cells, mut sh, args, 2, "the column number")?
+    let exact = false
+    if n == 4 {
+        let flag = arg(env, cells, mut sh, args, 3)?
+        exact = !truthy(flag)?
+    }
+    let width = if table.len() == 0 { 0 } else { table[0].len() }
+    if k < 1 || k.to_u64() > width { fail err("$up: $k is outside the range, which has $width") }
+    let keys: Vec<CV> = []
+    for r in table { keys.push(if r.len() > 0 { r[0].clone() } else { .Blank }) }
+    let .Some(at) = lookup_at(keys, key, if exact { 0.0 } else { 1.0 })? else {
+        fail err("$up: ${show_text(env, sh.settings, key)} is not in the table")
+    }
+    table[at][k.to_u64() - 1].clone()
+}
+
+priv fn index_of(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, up: str, args: Vec<F>) -> CV fails { quire.eval.EvalError } {
+    let n = args.len()
+    arity(up, n, 2, 3, "a range, a row and optionally a column")?
+    let table = rows_of(env, cells, mut sh, args[0])?
+    let i = int_arg(env, cells, mut sh, args, 1, "the row")?
+    let h = table.len()
+    let w = if h == 0 { 0 } else { table[0].len() }
+    // INDEX(row or column, k) picks along it
+    let r = i
+    let c: i64 = 1
+    if n == 3 {
+        c = int_arg(env, cells, mut sh, args, 2, "the column")?
+    } else if h == 1 {
+        r = 1
+        c = i
+    }
+    if r < 1 || c < 1 || r.to_u64() > h || c.to_u64() > w { fail err("INDEX: ($r, $c) is outside the range ($h × $w)") }
+    table[r.to_u64() - 1][c.to_u64() - 1].clone()
+}
+
+priv fn transpose(rows: Vec<Vec<CV>>) -> Vec<Vec<CV>> {
+    let w = if rows.len() == 0 { 0 } else { rows[0].len() }
+    let out: Vec<Vec<CV>> = []
+    for c in 0..w {
+        let col: Vec<CV> = []
+        for r in rows { col.push(if c < r.len() { r[c].clone() } else { .Blank }) }
+        out.push(col)
+    }
+    out
+}
+
+priv fn magnitude(v: quire.eval.Value) -> f64 {
+    match v {
+        .Num(q) => q.v,
+        _ => 0.0,
+    }
+}
+
+priv fn aggregate(name: str, vals: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let k = vals.len()
+    if k == 0 {
+        if name == "SUM" { return quire.eval.Value.num(0.0) }
+        if name == "PRODUCT" { return quire.eval.Value.num(1.0) }
+        fail err("$name: there are no numbers")
+    }
+    if name == "MIN" || name == "MAX" {
+        let op: quire.ast.CmpOp = if name == "MIN" { .Lt } else { .Gt }
+        let best: u64 = 0
+        for i in 1..k { if compare_values(op, vals[i], vals[best])? { best = i } }
+        return vals[best].clone()
+    }
+    if name == "MEDIAN" {
+        for i in 1..k { let _ = compare_values(.Lt, vals[i], vals[0])? }
+        let sorted = vals.clone()
+        sorted.sort_by { a, b => if magnitude(a) < magnitude(b) { Ordering.Less } else if magnitude(a) > magnitude(b) { Ordering.Greater } else { Ordering.Equal } }
+        if k % 2 == 1 { return sorted[k / 2].clone() }
+        let both = quire.eval.ops.arith(.Add, sorted[k / 2 - 1], sorted[k / 2])?
+        return quire.eval.ops.arith(.Div, both, quire.eval.Value.num(2.0))?
+    }
+    let op: quire.ast.BinaryOp = if name == "PRODUCT" { .Mul } else { .Add }
+    let acc = vals[0].clone()
+    for i in 1..k { acc = quire.eval.ops.arith(op, acc, vals[i])? }
+    if name == "AVERAGE" { return quire.eval.ops.arith(.Div, acc, quire.eval.Value.num(k.to_f64()))? }
+    acc
+}
+
+/// Calls `name(__arg0, …)` in the worksheet, with those names bound for the length of the call.
+priv fn call_named(env: quire.eval.Env, mut sh: Sheet, name: str, vals: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
+    let names: Vec<str> = []
+    let binds: Vec<quire.eval.Binding> = []
+    let args: Vec<quire.ast.Expr> = []
+    for i in 0..vals.len() {
+        let local = "__arg$i"
+        args.push(.Ident(local.clone()))
+        names.push(move local)
+        binds.push(.Val(vals[i].clone()))
+    }
+    sh.it.frames.push(quire.eval.Frame { names, vals: binds })
+    let call: quire.ast.Expr = .Call { name: name.clone(), args }
+    let out: Result<quire.eval.Value, str> = try {
+        Result<quire.eval.Value, str>.Ok(quire.eval.eval(env, mut sh.it, call)?)
+    } catch {
+        quire.eval.EvalError { message } => Result<quire.eval.Value, str>.Err(message.clone())
+    }
+    let _ = try sh.it.frames.pop()
+    match out {
+        .Ok(v) => v.clone(),
+        .Err(e) => fail err(e),
+    }
+}
+
+/// Anything else: your functions (`f(x) := …`) and Quire's (`sqrt`, `linterp`, …), with
+/// spreadsheet names (`SQRT`, `ABS`, `EXP`, `LN`) mapped to Quire's.
+priv fn through_worksheet(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, name: str, args: Vec<F>) -> CV fails { quire.eval.EvalError } {
+    let vals: Vec<quire.eval.Value> = []
+    for a in args {
+        let got = eval_any(env, cells, mut sh, a)?
+        match got {
+            .One(v) => vals.push(val(v)),
+            .Many(rows) => {
+                let h = rows.len()
+                let w = if h == 0 { 0 } else { rows[0].len() }
+                let data: Vec<quire.eval.Value> = []
+                for row in rows { for v in row { data.push(val(v)) } }
+                vals.push(.Matrix(quire.eval.Matrix { rows: h, cols: w, data }))
+            }
+        }
+    }
+    let lower = std.text.lower(name)
+    try {
+        CV.V(call_named(env, mut sh, name, vals)?)
+    } catch {
+        quire.eval.EvalError { message } => {
+            if !(message.ends_with("is not a known function") && lower != name) { fail err(message) }
+            try {
+                CV.V(call_named(env, mut sh, lower, vals)?)
+            } catch {
+                quire.eval.EvalError { message: again } => {
+                    if again.ends_with("is not a known function") { fail err("$name is not a known function") }
+                    fail err(again)
+                }
+            }
+        }
+    }
+}
