@@ -436,15 +436,37 @@ priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.as
     let b = eval(env, mut it, base)?
     let ix = eval_all(env, mut it, at)?
     // a formula with an index is a formula: x[2] for x with no value
-    if b is .Sym(e) { return quire.eval.symbolic.element(e, ix)? }
+    if b is .Sym(_) { return quire.eval.symbolic.element(base, ix)? }
     index_borrowed(b, ix)?
+}
+
+/// The values a matrix holds, those of the matrices in it included.
+priv fn elements_in(v: Value) -> u64 {
+    match v {
+        .Matrix(m) => {
+            let n: u64 = 0
+            for e in m.data { n += elements_in(e) }
+            n
+        },
+        _ => 1,
+    }
 }
 
 priv fn matrix(env: Env, mut it: Interp, rows: Vec<Vec<quire.ast.Expr>>) -> Value fails { EvalError } {
     let cols = if rows.len() == 0 { 0 } else { rows[0].len() }
     let data: Vec<Value> = Vec.with_capacity(rows.len() * cols)
+    // matrices inside matrices are copied whole, so `M := [M, M]` again and again is bounded
+    // by everything it holds
+    let held: u64 = 0
     for row in rows {
-        for cell in row { data.push(eval(env, mut it, cell)?) }
+        for cell in row {
+            let v = eval(env, mut it, cell)?
+            held += elements_in(v)
+            if held > quire.eval.ops.MAX_ELEMENTS {
+                fail ierr("a ${rows.len()}×$cols matrix is too large (at most ${quire.eval.ops.MAX_ELEMENTS} elements)")
+            }
+            data.push(move v)
+        }
     }
     .Matrix(Matrix { rows: rows.len(), cols, data })
 }
