@@ -74,6 +74,8 @@ pub struct Item {
     show: bool = false
     input: Option<quire.ast.Expr> = .None
     result: Option<quire.ast.Expr> = .None
+    /// The formula with its values put in, on a line shown "substituted".
+    substituted: Option<quire.ast.Expr> = .None
     units: Vec<str> = []
     constants: Vec<str> = []
     /// Unit fractions are stacked (the setting "units on one line" is off).
@@ -105,6 +107,9 @@ pub struct State {
     /// An external link waiting for the window to open it, and the request made for it.
     open_link: str = ""
     link_id: u64 = 0
+    /// Regions that read what the selected one defines, and what that was worked out for.
+    traced: Set<str> = Set.new()
+    traced_for: str = ""
     /// The window has the keyboard.
     focused: bool = false
     /// Use the system's file dialogs (never in a scripted or picture run).
@@ -121,6 +126,7 @@ pub struct State {
     stamp: Option<str> = Option.None
     /// Pictures put in the document and not saved yet.
     staged: quire.service.files.Staged = quire.service.files.Staged.new()
+    pictures: Pictures = Pictures {}
     /// The path a save found changed by someone else; the disk bar asks what to do.
     conflict: str = ""
     confirm_load: bool = false
@@ -177,6 +183,10 @@ pub struct State {
     pages: u64 = 1
     /// Pages asked for with + New page, beyond what the content needs.
     pages_wanted: u64 = 0
+    /// "Page 2 of 5" shown while scrolling (0: none), the showing's number and the offset seen.
+    hint_page: u64 = 0
+    hint_seq: u64 = 0
+    hint_at: f64 = 0.0
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
     zoom: f64 = 1.0
@@ -1177,6 +1187,7 @@ pub fn State.refresh(mut s: State) {
                 items[i].error = o.error.clone() ?? ""
                 items[i].input = view.input.clone()
                 items[i].result = view.result.clone()
+                items[i].substituted = o.substituted.clone()
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
                 items[i].cells = o.cells.clone()
@@ -1472,7 +1483,7 @@ fn align_notes(mut items: Vec<Item>) {
     for it in items {
         let w = 0.0
         if it.kind == "math" && it.note != "" && it.input is .Some(e) {
-            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it))
+            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it), it.substituted.clone())
             w = m.0.to_f64()
         }
         widths.push(w)
@@ -1609,7 +1620,9 @@ pub fn State.show(mut s: State, name: str) {
         s.start_line(380.76, 110.4)
         s.type_line(0, "M := q*L^2/8 =")
     }
+    show_keys(mut s, name)
     show_panel(mut s, name)
+    s.update_trace()
 }
 
 /// Choice region `id` picked the option whose key is `key`: the file keeps it as `value`.
