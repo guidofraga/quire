@@ -342,7 +342,8 @@ fn command_msg(id: u64) -> Msg {
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if msg is .Autosave(generation) {
-        if generation == s.edits { s.keep_recovery() }
+        if generation == 0 { s.rescue_due = false }
+        if generation == 0 || generation == s.edits { s.keep_recovery() }
         return
     }
     if msg is .Window(focused) {
@@ -377,6 +378,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     if s.dirty {
         s.edits += 1
         cmds.after(std.time.millis(RECOVERY_MS), .Autosave(s.edits))
+        if !s.rescue_due {
+            s.rescue_due = true
+            cmds.after(std.time.millis(RECOVERY_CAP_MS), .Autosave(0))
+        }
     } else if s.kept {
         s.keep_recovery()
     }
