@@ -9,6 +9,8 @@ pub struct Dialogs {
     lang: quire.i18n.Lang = quire.i18n.Lang.En
     /// Highlighted palette row.
     sel: u64 = 0
+    /// Commands run lately, newest first.
+    recent: Vec<str> = []
     /// File browser: the folder listed, its rows (name, is a folder), the name typed.
     dir: str = ""
     entries: Vec<(str, bool)> = []
@@ -122,11 +124,11 @@ fn dlg_hit(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, h: f32, hover: u
 }
 
 /// Opens the veil that blocks what is behind a dialog. Close with `v.end()`.
-fn dlg_veil_open(mut v: ui.View<Msg>, alpha: f32) -> ui.Group {
+fn dlg_veil_open(mut v: ui.View<Msg>, alpha: f32, key: str = "veil") -> ui.Group {
     // Blood blends in linear light and the original in sRGB: the same darkening needs more alpha.
     let linear = 1.0f32 - std.f32.pow(1.0 - alpha, 2.2)
     let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, linear)), overlay: true })
-    v.open_stack("veil", ui.Box { w: .Fill, h: .Fill, style: veil })
+    v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style: veil })
 }
 
 fn dlg_card(mut v: ui.View<Msg>, k: Ink, dark: bool, x: f32, y: f32, w: f32, h: f32, radius: f32) {
@@ -189,12 +191,17 @@ fn dlg_folder_of(path: str) -> str {
 }
 
 /// A template's first page at `w` wide (TemplateThumb.tsx).
-fn dlg_thumb(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, which: u64) {
+fn dlg_thumb(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, w: f32, which: u64, dark: bool) {
     let h = (w * 1122.52 / 793.7).round()
-    let paper_style = v.style(ui.Style { bg: .Some(paper()), border: .Some(ui.Color.from_rgb(0, 0.22)), border_w: 0.5, radius: 2.0, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.14 })
+    // the original's 0.5 px ring of 22% black, made solid over the chrome, and its shadow
+    let edge = if dark { rgb(0x222326) } else { rgb(0xbdbec1) }
+    let paper_style = v.style(ui.Style { bg: .Some(paper()), border: .Some(edge), border_w: 0.5, radius: 2.5, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.28 })
+    let g8 = dlg_at_open(mut v, "edge", i, x - 0.5, y - 0.5, w + 1.0, h + 1.0)
+        v.decorative()
+        v.rect("p", ui.Box { w: .Fixed(w + 1.0), h: .Fixed(h + 1.0), style: paper_style })
+    dlg_close(mut v, move g8)
     let g7 = dlg_at_open(mut v, "th", i, x, y, w, h)
         v.decorative()
-        v.rect("p", ui.Box { w: .Fixed(w), h: .Fixed(h), style: paper_style })
         v.canvas("c", ui.Size { w, h }) { mut c, _ =>
             c.set_overlay(true)
             dlg_paint_thumb(mut c, dlg_thumb_shapes(which), w / 793.7)
@@ -243,15 +250,15 @@ fn dlg_paint_thumb(mut c: ui.canvas.Ctx, shapes: str, k: f32) {
 }
 
 /// The app's mark, 40 points: the 80 px picture, two source pixels a point. A canvas holds few
-/// triangles, so it is painted in bands of 4 rows.
+/// triangles, so it is painted in bands of 2 rows.
 fn dlg_logo(mut v: ui.View<Msg>, x: f32, y: f32) {
     let px = logo_rgba()
-    for band in 0..LOGO_PX / 4 {
-        let g = dlg_at_open(mut v, "logo", band, x, y + dlg_f(band) * 2.0, 40.0, 2.0)
+    for band in 0..LOGO_PX / 2 {
+        let g = dlg_at_open(mut v, "logo", band, x, y + dlg_f(band), 40.0, 1.0)
         v.decorative()
-        v.canvas("c", ui.Size { w: 40.0, h: 2.0 }) { mut c, _ =>
+        v.canvas("c", ui.Size { w: 40.0, h: 1.0 }) { mut c, _ =>
             c.set_overlay(true)
-            for r in 0u64..4 { dlg_logo_row(mut c, px, band * 4 + r, dlg_f(r) * 0.5) }
+            for r in 0u64..2 { dlg_logo_row(mut c, px, band * 2 + r, dlg_f(r) * 0.5) }
         }
         dlg_close(mut v, move g)
     }
@@ -276,7 +283,7 @@ fn dlg_logo_row(mut c: ui.canvas.Ctx, px: Vec<u8>, row: u64, y: f32) {
 
 fn dlg_near(a: u8, b: u8) -> bool {
     let d = if a > b { a - b } else { b - a }
-    d <= 6
+    d <= 10
 }
 
 /// One of the left column's rows: icon tile, label, shortcut.
@@ -285,10 +292,10 @@ fn dlg_start_row(s: State, mut v: ui.View<Msg>, i: u64, x: f32, y: f32, icon_nam
     let tint = dlg_tint(s.dark, false)
     if primary {
         dlg_rect(mut v, 900, x, y, 337.0, 52.0, dlg_tint(s.dark, true), k.border, 8.0)
-        let ring = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(rgb(0x1d5fd0)), border_w: 2.0, radius: 10.0 })
-        let g9 = dlg_at_open(mut v, "ring", 0, x - 2.0, y - 2.0, 341.0, 56.0)
+        let ring = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(rgb(0x1d5fd0)), border_w: 2.0, radius: 11.0 })
+        let g9 = dlg_at_open(mut v, "ring", 0, x - 3.0, y - 2.5, 343.0, 58.0)
             v.decorative()
-            v.rect("q", ui.Box { w: .Fixed(341.0), h: .Fixed(56.0), style: ring })
+            v.rect("q", ui.Box { w: .Fixed(343.0), h: .Fixed(58.0), style: ring })
         dlg_close(mut v, move g9)
     }
     dlg_hit(mut v, i, x, y, 337.0, 52.0, if primary { ui.Color.clear() } else { k.hover }, 8.0, move msg)
@@ -299,7 +306,18 @@ fn dlg_start_row(s: State, mut v: ui.View<Msg>, i: u64, x: f32, y: f32, icon_nam
 }
 
 fn dlg_heading(mut v: ui.View<Msg>, i: u64, x: f32, y: f32, text: str, ink: ui.Color) {
-    dlg_text(mut v, i, x, y, 320.0, 15.0, upper(text), 11.0, ui.FACE_SEMIBOLD, ink, .Left)
+    // letter-spacing 0.04em: each letter is placed where the tracked line puts it
+    let caps = upper(text)
+    let font = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+    let start = 0u64
+    let n = 0u64
+    for end in 1..caps.len() + 1 {
+        if caps.floor_char_boundary(end) != end { continue }
+        let at = x + v.measure_text(caps[..start], font) + 0.44 * dlg_f(n)
+        dlg_text(mut v, i * 100 + n, at, y, 14.0, 15.0, caps[start..end], 11.0, ui.FACE_SEMIBOLD, ink, .Left)
+        start = end
+        n += 1
+    }
 }
 
 /// The welcome screen: a dialog over a blank page.
@@ -325,7 +343,7 @@ pub fn welcome_view(s: State, mut v: ui.View<Msg>) {
         dlg_logo(mut v, left, y0 + 139.5)
         dlg_text(mut v, 1, x0 + 81.0, y0 + 143.0, 120.0, 33.0, "Quire", 24.0, ui.FACE_BOLD, k.ink, .Left)
         dlg_heading(mut v, 2, left, y0 + 207.5, dlg_t(s, "welcome.start"), k.muted)
-        dlg_start_row(s, mut v, 10, left, y0 + 228.5, "newDoc", dlg_t(s, "welcome.blank"), "Ctrl+N", true, .New(0))
+        dlg_start_row(s, mut v, 10, left, y0 + 228.5, "newDoc", dlg_t(s, "welcome.blank"), "Ctrl+N", true, .Back)
         dlg_start_row(s, mut v, 20, left, y0 + 280.5, "newFolder", dlg_t(s, "welcome.newNotebook"), "", false, .Dlg(.Run("new_notebook")))
         dlg_start_row(s, mut v, 30, left, y0 + 332.5, "folder", dlg_t(s, "welcome.open"), "Ctrl+O", false, .Dlg(.Show("open")))
         dlg_start_row(s, mut v, 40, left, y0 + 384.5, "notebook", dlg_t(s, "welcome.openNotebook"), "Shift+Ctrl+O", false, .Dlg(.Run("open_notebook")))
@@ -347,7 +365,7 @@ pub fn welcome_view(s: State, mut v: ui.View<Msg>) {
             let y = y0 + 228.5 + dlg_f(n) * 71.0
             let (key, template, _) = DLG_BUILTINS[b]
             dlg_hit(mut v, 200 + n, right, y, 337.0, 71.0, k.hover, 8.0, .New(template))
-            dlg_thumb(mut v, n, right + 8.0, y + 7.0, 40.0, b)
+            dlg_thumb(mut v, n, right + 8.0, y + 7.0, 40.0, b, s.dark)
             dlg_text(mut v, 210 + n, right + 57.0, y + 19.0, 270.0, 18.0, dlg_t(s, "templates.builtin.$key"), 13.0, ui.FACE_SEMIBOLD, k.ink, .Left)
             dlg_text(mut v, 220 + n, right + 57.0, y + 37.0, 270.0, 15.0, dlg_ellipsis(mut v, dlg_t(s, "templates.builtin.${key}Desc"), 10.833, 269.0), 10.833, 0, k.muted, .Left)
         }

@@ -38,6 +38,8 @@ namespace quire.app
     ToggleShow
     Quit
     Refocus
+    /// A link in a text region: "#<region id>" or a web or mail address.
+    Follow(str)
     /// A region dragged this far, in document px, from where it was picked up.
     Drag { id: str, dx: f64, dy: f64, done: bool }
     /// A click on empty paper, at document coordinates.
@@ -63,7 +65,7 @@ pub const DEBOUNCE_MS: i64 = 150
 pub fn editor_id(s: State) -> Option<ui.Id> {
     let .Some(ed) = s.editing else { return .None }
     let box = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("at-${ed.id}").child("box")
-    if ed.kind is .Cell { return .Some(box.child("ed")) }
+    if ed.kind is .Cell { return .Some(quire.app.table_cell_id(box, ed.row, ed.col)) }
     // The line editor is one node wherever it is, so it keeps the focus from line to line.
     let at = ui.key("app").child("root").child("main").child("body").child("canvas").child("paper").child("center").child("sheet").child("editor")
     .Some(if ed.kind is .Text { at.child("l${ed.line}") } else { at.child("ed") })
@@ -454,6 +456,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         }
         .ToggleShow => s.toggle_show()
         .Drag { id, dx, dy, done } => s.drag_region(id, dx, dy, done)
+        .Follow(href) => {
+            if href.starts_with("#") {
+                s.commit()
+                s.selected = href[1..].clone()
+            } else {
+                s.message = "Open in a browser: ${href}"
+            }
+        }
         .PageClick { x, y } => {
             s.start_line(x, y)
             refocus(mut cmds)

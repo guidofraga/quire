@@ -271,19 +271,19 @@ priv fn keyword(c: TextCtx, word: str, move rest: Option<MBox>, size: f64, color
     k
 }
 
-priv fn program(c: TextCtx, e: quire.ast.Expr, units: Vec<str>, size: f64, color: u32, indent: f64, mut lines: Vec<Line>) {
+priv fn program(c: TextCtx, e: quire.ast.Expr, units: Vec<str>, size: f64, color: u32, indent: f64, mut lines: Vec<Line>, chain: bool = false) {
     if e is .Call { name, args } {
         if name == "block" {
             for s in args { program(c, s, units, size, color, indent, mut lines) }
             return
         }
-        if name == "if" && args.len() >= 2 && (args.len() != 3 || is_program(e)) {
+        if name == "if" && args.len() >= 2 && (args.len() != 3 || chain || is_program(e)) {
             lines.push(Line { indent, box: keyword(c, "if", .Some(expr_box(c, args[0], units, size, color)), size, color) })
             program(c, args[1], units, size, color, indent + size * 1.5, mut lines)
             if args.len() > 2 {
                 if is_if(args[2]) {
                     let at = lines.len()
-                    program(c, args[2], units, size, color, indent, mut lines)
+                    program(c, args[2], units, size, color, indent, mut lines, true)
                     if at < lines.len() {
                         let k = keyword(c, "else", .None, size, color)
                         hcat(mut k, MBox { ops: lines[at].box.ops.clone(), w: lines[at].box.w, asc: lines[at].box.asc, desc: lines[at].box.desc }, size * 0.3)
