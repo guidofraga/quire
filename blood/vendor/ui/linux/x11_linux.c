@@ -1142,7 +1142,10 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                     ui_linux_push(s, (HostEvent){ .kind = EV_KEY, .mods = MOD_PRIMARY | MOD_SHIFT | MOD_ALT, .a = 0xF70F, .t_ns = mono_ns() });
                 }
                 if (bp->detail == 1) {
-                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+                    // with the keys held, so that Shift+click is one
+                    ui_linux_push(s, (HostEvent){ .kind = type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP,
+                        .mods = ((bp->state & XCB_MOD_MASK_SHIFT) ? MOD_SHIFT : 0u) | ((bp->state & XCB_MOD_MASK_CONTROL) ? MOD_PRIMARY : 0u),
+                        .a = clamp_fp16(bp->event_x / effective_scale(s)), .b = clamp_fp16(bp->event_y / effective_scale(s)), .t_ns = mono_ns() });
                 } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });
                 }

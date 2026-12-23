@@ -23,11 +23,9 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                 v.col_ix(page, ui.Box { pad: inset(0.0, px(s, top)) }) { mut v =>
                     v.rect("sheet", ui.Box { w: .Fixed(px(s, g.w)), h: .Fixed(px(s, g.h)), style: white })
                     v.on_drag({ ev =>
-                        if ev.kind is .Start {
-                            let x = (ev.x - ev.rect.x).to_f64() / s.zoom - g.left
-                            let y = (ev.y - ev.rect.y).to_f64() / s.zoom - g.top + page.to_f64() * (g.h - g.top - g.bottom)
-                            .Some(Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
-                        } else { .None }
+                        let x = (ev.start_x - ev.rect.x).to_f64() / s.zoom - g.left
+                        let y = (ev.start_y - ev.rect.y).to_f64() / s.zoom - g.top + page.to_f64() * (g.h - g.top - g.bottom)
+                        paper_drag(ev, s.zoom, top, Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
                     })
                 }
                 margin_guide(s, mut v, page)
@@ -36,6 +34,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             if !s.canvas { new_page_button(s, mut v) }
             for item in s.items { region_view(s, mut v, item, p) }
             trace(s, mut v)
+            band_view(s, mut v)
             if s.items.len() == 0 { blank_hint(s, mut v) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
                 let item = s.items[i]
@@ -168,7 +167,7 @@ fn dashes_down(mut v: ui.View<Msg>, key: str, h: f32, dash: ui.StyleId) {
 fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let editing = s.editing is .Some(ed) && ed.id == item.id
     let cell = s.editing is .Some(ed) && ed.id == item.id && ed.kind is .Cell
-    let selected = s.selected == item.id
+    let selected = s.is_selected(item.id)
     let pad = inset(px(s, s.geom.left + item.x), px(s, item.page_y))
     v.col("at-${item.id}", ui.Box { pad }) { mut v =>
         let frame = v.style(ui.Style {
@@ -183,6 +182,9 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
         v.col("box", ui.Box { w: width, style: frame, pad: inner }) { mut v =>
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))
+                v.on_input({ move e =>
+                    if e.kind is .Down { .. } && e.mods.shift { .Send(Msg.SelectAlso(item.id.clone())) } else { .Pass }
+                })
                 v.on_drag({ ev =>
                     if ev.kind is .Start || std.f32.abs(ev.dx) + std.f32.abs(ev.dy) == 0.0 { .None }
                     else {

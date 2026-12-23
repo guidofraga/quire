@@ -1,0 +1,98 @@
+/// Several regions: each command through the state, and the band and Shift+click through the window.
+namespace quire.app
+
+priv fn sel_state() -> State {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"a := 1\"},{\"id\":\"b\",\"kind\":\"math\",\"at\":[200,100],\"expr\":\"b := 2\"},{\"id\":\"c\",\"kind\":\"math\",\"at\":[100,300],\"expr\":\"c := 3\"}]}") ?? empty_document()
+    s.show_document(move d, "")
+    s.private_run = true
+    s
+}
+
+priv fn selp(mut s: State, cmd: str) needs { std.sys.Env, std.sys.Fs } {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut s, .MenuPick(cmd.clone()), mut cmds)
+    let sent: Vec<Msg> = []
+    cmds.drain({ move e => if e is .Send { msg } { sent.push(msg.clone()) } })
+    for m in sent {
+        let more: ui.Cmds<Msg> = ui.Cmds.new()
+        update(mut s, m.clone(), mut more)
+    }
+}
+
+priv fn at_of(s: State, id: str) -> str {
+    let .Some(r) = find_region(s.doc, id) else { return "gone" }
+    "${r.x},${r.y}"
+}
+
+priv fn places(s: State) -> str { "${at_of(s, "a")} ${at_of(s, "b")} ${at_of(s, "c")}" }
+
+test "select all, then move, arrange, delete, duplicate, cut and paste, each one step" {
+    provide { std.sys.Host } {
+        let s = sel_state()
+        selp(mut s, "select_all")
+        assert s.selected_ids().len() == 3
+        let start = places(s)
+        s.move_selection(10.0, 10.0)
+        assert places(s) == "10.0,10.0 210.0,110.0 110.0,310.0"
+        selp(mut s, "undo")
+        assert places(s) == start
+        for cmd in ["arrange_left", "arrange_top", "arrange_hcenter", "distribute_x", "distribute_y", "delete", "duplicate", "cut"] {
+            let s = sel_state()
+            selp(mut s, "select_all")
+            selp(mut s, cmd)
+            assert "$cmd ${s.undo.len()}" == "$cmd 1"
+            selp(mut s, "undo")
+            assert places(s) == start
+            assert s.doc.regions.len() == 3
+        }
+        let t = sel_state()
+        selp(mut t, "select_all")
+        selp(mut t, "arrange_left")
+        assert places(t) == "0.0,0.0 0.0,100.0 0.0,300.0"
+        selp(mut t, "duplicate")
+        assert t.doc.regions.len() == 6
+        assert t.selected_ids().len() == 3
+        selp(mut t, "cut")
+        assert t.doc.regions.len() == 3
+        selp(mut t, "paste-text:${t.act.clip_text}")
+        assert t.doc.regions.len() == 6
+    }
+}
+
+test "the band takes what it touches and a group drag is one step" {
+    provide { std.sys.Host } {
+        let s = sel_state()
+        let first = s.items[0]
+        s.band_select(0.0, 0.0, 2000.0, first.page_y + 150.0, true)
+        assert s.selected_ids().len() == 2
+        s.drag_selection("b", 20.0, 0.0, false)
+        s.drag_selection("b", 40.0, 0.0, true)
+        assert places(s) == "36.0,0.0 236.0,100.0 100.0,300.0"
+        s.undo_step()
+        assert places(s) == "0.0,0.0 200.0,100.0 100.0,300.0"
+        s.select_also("c")
+        assert s.selected_ids().len() == 3
+        s.select_also("a")
+        assert s.selected_ids().len() == 2
+    }
+}
+
+test "dragging over empty paper draws the band and a click there still starts a line" {
+    provide { std.sys.Host } {
+        let run = Run { s: sel_state(), queue: [] }
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        step(mut w, mut run, .Down { x: 1000.0, y: 80.0 })
+        step(mut w, mut run, .Move { x: 300.0, y: 500.0 })
+        step(mut w, mut run, .Up { x: 300.0, y: 500.0 })
+        assert run.s.selected_ids().len() == 3
+        assert run.s.band.is_none()
+        step(mut w, mut run, .Down { x: 1000.0, y: 700.0 })
+        step(mut w, mut run, .Up { x: 1000.0, y: 700.0 })
+        assert run.s.editing.is_some()
+        assert run.s.selected_ids().len() == 1
+    }
+}
+
