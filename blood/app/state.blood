@@ -1,0 +1,698 @@
+/// The app's state and the pure functions over it: no window, no files.
+namespace quire.app
+
+@derive(Copy, Eq) pub enum Screen { Welcome, Editor }
+@derive(Copy, Eq) pub enum Add { Math, Text, Heading, Table, Plot }
+/// What is being edited in place: a math line, the lines of a text region, or one table cell.
+@derive(Copy, Eq) pub enum EditKind { Line, Text, Cell }
+
+pub const STEP: f64 = 9.0
+pub const PAPER_W: f64 = 794.0
+pub const PAPER_H: f64 = 1123.0
+pub const SHEET_GAP: f64 = 20.0
+const UNDO_DEPTH: u64 = 100
+
+pub struct Editing {
+    id: str
+    kind: EditKind
+    lines: Vec<str>
+    line: u64 = 0
+    row: u64 = 0
+    col: u64 = 0
+    /// The result of the text as typed, refreshed after typing stops.
+    preview: str = ""
+    preview_error: str = ""
+}
+
+/// One region as the page draws it, computed after every change.
+pub struct Item {
+    id: str
+    kind: str
+    /// Place in the printable column, px.
+    x: f64
+    y: f64
+    /// Place on the column of sheets, px from the top of the first one.
+    page_y: f64 = 0.0
+    w: f64 = 0.0
+    h: f64 = 0.0
+    source: str = ""
+    note: str = ""
+    shown: str = ""
+    error: str = ""
+    failed: bool = false
+    checked: bool = false
+    rows: Vec<Vec<str>> = []
+    /// The math line shows its result.
+    show: bool = false
+    input: Option<quire.ast.Expr> = .None
+}
+
+pub struct State {
+    screen: Screen = Screen.Welcome
+    doc: quire.doc.Document
+    path: str = ""
+    dirty: bool = false
+    selected: str = ""
+    editing: Option<Editing> = .None
+    items: Vec<Item> = []
+    checks: u64 = 0
+    failing: u64 = 0
+    errors: u64 = 0
+    pages: u64 = 1
+    undo: Vec<quire.doc.Document> = []
+    redo: Vec<quire.doc.Document> = []
+    zoom: f64 = 1.0
+    dark: bool = false
+    outline: bool = true
+    inspector: bool = true
+    palette: bool = false
+    query: str = ""
+    path_field: str = ""
+    saving_as: bool = false
+    message: str = ""
+    recent: Vec<str> = []
+    /// Bumped on each keystroke, so only the last pause evaluates.
+    typed: u64 = 0
+    serial: u64 = 0
+}
+
+pub fn empty_document() -> quire.doc.Document {
+    quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Untitled\"}}"), regions: [] }
+}
+
+pub fn State.new() -> State { State { doc: empty_document() } }
+
+// JSON helpers: a region keeps its whole JSON, so edits rewrite one member of it.
+
+pub fn json_of(text: str) -> std.json.Value {
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => .Null }
+}
+
+pub fn json_str(s: str) -> std.json.Value {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+    json_of(out.to_str() catch { std.Malformed { .. } => "\"\"" })
+}
+
+/// `v` with `key` set to `val`, keeping the order of the other members.
+pub fn with_member(v: std.json.Value, key: str, val: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    let put = false
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) == key {
+                o.push(key, val)
+                put = true
+            } else {
+                o.push(keys.get(i), values.get(i))
+            }
+        }
+    }
+    if !put { o.push(key, val) }
+    o.finish()
+}
+
+pub fn without_member(v: std.json.Value, key: str) -> std.json.Value {
+    let o = std.json.object()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != key { o.push(keys.get(i), values.get(i)) }
+        }
+    }
+    o.finish()
+}
+
+pub fn member_str(v: std.json.Value, key: str) -> str {
+    let .Some(m) = v.get_view(key) else { return "" }
+    m.as_str() ?? ""
+}
+
+pub fn member_num(v: std.json.Value, key: str) -> Option<f64> {
+    let .Some(m) = v.get_view(key) else { return .None }
+    m.as_f64()
+}
+
+fn json_list(items: Vec<str>) -> std.json.Value {
+    let text = "["
+    for i in 0..items.len() {
+        if i > 0 { text.push(",") }
+        text.push(items[i])
+    }
+    text.push("]")
+    json_of(text)
+}
+
+fn cell_text(v: std.json.Value) -> str {
+    if v.as_str() is .Some(s) { return s }
+    if v.is_object() { return member_str(v, "v") }
+    if v.is_null() { "" } else { v.encode() }
+}
+
+pub fn table_rows(j: std.json.Value) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let .Some(rows) = j.get_view("rows") else { return out }
+    for r in 0..rows.len() {
+        let line: Vec<str> = []
+        if rows.at_view(r) is .Some(row) {
+            for c in 0..row.len() {
+                if row.at_view(c) is .Some(cell) { line.push(cell_text(cell.clone())) }
+            }
+        }
+        out.push(line)
+    }
+    out
+}
+
+fn rows_json(rows: Vec<Vec<str>>) -> std.json.Value {
+    let lines: Vec<str> = []
+    for row in rows {
+        let cells: Vec<str> = []
+        for c in row { cells.push(json_str(c).encode()) }
+        lines.push(json_list(cells).encode())
+    }
+    json_list(lines)
+}
+
+// Finding and changing regions, areas included.
+
+fn find_in(list: Vec<quire.doc.Region>, id: str) -> Option<quire.doc.Region> {
+    for r in list {
+        if r.id == id { return .Some(r.clone()) }
+        if find_in(r.regions, id) is .Some(found) { return .Some(move found) }
+    }
+    .None
+}
+
+pub fn find_region(d: quire.doc.Document, id: str) -> Option<quire.doc.Region> { find_in(d.regions, id) }
+
+fn replace_in(mut list: Vec<quire.doc.Region>, with: quire.doc.Region) -> bool {
+    for i in 0..list.len() {
+        if list[i].id == with.id {
+            list[i] = with.clone()
+            return true
+        }
+        if replace_in(mut list[i].regions, with) { return true }
+    }
+    false
+}
+
+fn remove_in(mut list: Vec<quire.doc.Region>, id: str) -> bool {
+    let kept: Vec<quire.doc.Region> = []
+    let found = false
+    for r in list {
+        if r.id == id { found = true } else { kept.push(r.clone()) }
+    }
+    if found {
+        list = move kept
+        return true
+    }
+    for i in 0..list.len() {
+        if remove_in(mut list[i].regions, id) { return true }
+    }
+    false
+}
+
+fn Region.set(mut r: quire.doc.Region, key: str, val: std.json.Value) {
+    r.json = with_member(r.json, key, val)
+}
+
+fn Region.place(mut r: quire.doc.Region, x: f64, y: f64) {
+    r.x = x
+    r.y = y
+    r.set("at", json_of("[${x},${y}]"))
+}
+
+// History.
+
+pub fn State.checkpoint(mut s: State) {
+    s.undo.push(s.doc.clone())
+    if s.undo.len() > UNDO_DEPTH { drop_oldest(mut s.undo) }
+    s.redo = []
+    s.dirty = true
+}
+
+fn drop_oldest(mut v: Vec<quire.doc.Document>) {
+    let kept: Vec<quire.doc.Document> = []
+    for i in 1..v.len() { kept.push(v[i].clone()) }
+    v = move kept
+}
+
+pub fn State.undo_step(mut s: State) {
+    let last = try s.undo.pop()
+    if move last is .Ok(d) {
+        s.redo.push(std.mem.replace(mut s.doc, move d))
+        s.dirty = true
+        s.editing = .None
+        s.refresh()
+    }
+}
+
+pub fn State.redo_step(mut s: State) {
+    let last = try s.redo.pop()
+    if move last is .Ok(d) {
+        s.undo.push(std.mem.replace(mut s.doc, move d))
+        s.dirty = true
+        s.editing = .None
+        s.refresh()
+    }
+}
+
+// Selection, moving, adding and removing.
+
+pub fn State.item_index(s: State, id: str) -> Option<u64> {
+    for i in 0..s.items.len() {
+        if s.items[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn State.move_selected(mut s: State, dx: f64, dy: f64) {
+    let .Some(r) = find_region(s.doc, s.selected) else { return }
+    s.checkpoint()
+    let x = r.x + dx
+    let y = r.y + dy
+    r.place(if x < 0.0 { 0.0 } else { x }, if y < 0.0 { 0.0 } else { y })
+    let _ = replace_in(mut s.doc.regions, r)
+    s.refresh()
+}
+
+pub fn State.delete_selected(mut s: State) {
+    let .Some(at) = s.item_index(s.selected) else { return }
+    s.checkpoint()
+    let _ = remove_in(mut s.doc.regions, s.selected)
+    s.editing = .None
+    s.refresh()
+    s.selected = if s.items.len() == 0 { "" }
+        else if at < s.items.len() { s.items[at].id.clone() }
+        else { s.items[s.items.len() - 1].id.clone() }
+}
+
+/// A six-letter id no region has yet.
+pub fn State.fresh_id(mut s: State) -> str {
+    let letters = "abcdefghijkmnpqrstuvwxyz23456789"
+    loop (tries: u64 = 0) {
+        s.serial += 1
+        let n = s.serial * 7919
+        let id = "r"
+        for k in 0..5u64 {
+            let at = (n >> (k * 5)) & 31
+            id.push(letters[at..at + 1])
+        }
+        if find_region(s.doc, id).is_none() || tries > 1000 { break id }
+        continue(tries + 1)
+    }
+}
+
+/// The free line under the selected region, or under everything.
+fn State.next_spot(s: State) -> (f64, f64) {
+    if s.item_index(s.selected) is .Some(i) {
+        return (s.items[i].x, s.items[i].y + s.items[i].h + STEP)
+    }
+    let bottom = 0.0
+    for it in s.items {
+        if it.y + it.h + STEP > bottom { bottom = it.y + it.h + STEP }
+    }
+    (0.0, bottom)
+}
+
+fn new_region(id: str, kind: str, body: str) -> quire.doc.Region {
+    let json = json_of("{\"id\":\"${id}\",\"kind\":\"${kind}\",${body}}")
+    quire.doc.Region { id: id.clone(), kind: kind.clone(), json }
+}
+
+fn State.insert(mut s: State, move r: quire.doc.Region, x: f64, y: f64) {
+    r.place(x, y)
+    s.selected = r.id.clone()
+    s.doc.regions.push(move r)
+}
+
+pub fn State.add(mut s: State, what: Add) {
+    let (x, y) = s.next_spot()
+    s.checkpoint()
+    let id = s.fresh_id()
+    let r = match what {
+        .Math => new_region(id, "math", "\"expr\":\"\"")
+        .Text => new_region(id, "text", "\"text\":\"Text\"")
+        .Heading => new_region(id, "text", "\"text\":\"## Heading\"")
+        .Table => new_region(id, "table", "\"columns\":[{\"width\":120},{\"width\":120},{\"width\":120}],\"rows\":[[\"\",\"\",\"\"],[\"\",\"\",\"\"]]")
+        .Plot => new_region(id, "plot2d", "\"size\":[320,190],\"series\":[{\"y\":\"sin(x)\",\"x\":\"x\",\"range\":\"0..10\"}]")
+    }
+    s.insert(move r, x, y)
+    s.refresh()
+    s.begin_edit()
+}
+
+pub fn State.duplicate(mut s: State) {
+    let .Some(r) = find_region(s.doc, s.selected) else { return }
+    let .Some(at) = s.item_index(s.selected) else { return }
+    let x = s.items[at].x
+    let y = s.items[at].y + s.items[at].h + STEP
+    s.checkpoint()
+    r.id = s.fresh_id()
+    r.set("id", json_str(r.id))
+    s.insert(move r, x, y)
+    s.refresh()
+}
+
+// Editing in place.
+
+pub fn State.begin_edit(mut s: State) {
+    let .Some(r) = find_region(s.doc, s.selected) else { return }
+    s.editing = if r.kind == "math" {
+        .Some(Editing { id: r.id.clone(), kind: .Line, lines: [member_str(r.json, "expr")] })
+    } else if r.kind == "text" {
+        let lines: Vec<str> = []
+        for l in member_str(r.json, "text").split("\n") { lines.push(l.clone()) }
+        .Some(Editing { id: r.id.clone(), kind: .Text, lines: move lines })
+    } else if r.kind == "table" {
+        let rows = table_rows(r.json)
+        if rows.len() == 0 || rows[0].len() == 0 { .None }
+        else { .Some(Editing { id: r.id.clone(), kind: .Cell, lines: [rows[0][0].clone()] }) }
+    } else {
+        s.message = "Editing ${r.kind} regions is not ported yet"
+        .None
+    }
+}
+
+pub fn State.edit_cell(mut s: State, id: str, row: u64, col: u64) {
+    s.commit()
+    let .Some(r) = find_region(s.doc, id) else { return }
+    let rows = table_rows(r.json)
+    if row >= rows.len() { return }
+    let text = if col < rows[row].len() { rows[row][col].clone() } else { "" }
+    s.selected = id.clone()
+    s.editing = .Some(Editing { id: id.clone(), kind: .Cell, lines: [move text], row, col })
+}
+
+pub fn State.type_line(mut s: State, line: u64, text: str) {
+    if s.editing is .Some(_) {
+        s.typed += 1
+        set_line(mut s.editing, line, text)
+    }
+}
+
+fn set_line(mut e: Option<Editing>, line: u64, text: str) {
+    let taken = std.mem.replace(mut e, .None)
+    if move taken is .Some(ed) {
+        if line < ed.lines.len() { ed.lines[line] = text.clone() }
+        ed.line = line
+        e = .Some(move ed)
+    }
+}
+
+/// A new source line under the one being typed (text regions only).
+pub fn State.break_line(mut s: State) {
+    let taken = std.mem.replace(mut s.editing, .None)
+    let .Some(ed) = move taken else { return }
+    let lines: Vec<str> = []
+    for i in 0..ed.lines.len() {
+        lines.push(ed.lines[i].clone())
+        if i == ed.line { lines.push("") }
+    }
+    ed.lines = move lines
+    ed.line += 1
+    s.editing = .Some(move ed)
+}
+
+/// The document as it would be if the edit were committed, or `.None` when nothing changes.
+fn edited_region(d: quire.doc.Document, e: Editing) -> Option<quire.doc.Region> {
+    let r = find_region(d, e.id)?
+    let before = r.json.encode()
+    if e.kind is .Line {
+        r.set("expr", json_str(e.lines[0]))
+    } else if e.kind is .Text {
+        r.set("text", json_str(std.text.join(e.lines, "\n")))
+    } else {
+        let rows = table_rows(r.json)
+        if e.row >= rows.len() { return .None }
+        while rows[e.row].len() <= e.col { rows[e.row].push("") }
+        if rows[e.row][e.col] == e.lines[0] { return .None }
+        r.set("rows", rows_json(rows))
+    }
+    if r.json.encode() == before { .None } else { .Some(move r) }
+}
+
+/// Writes the edit into the document (one undo step) and evaluates.
+pub fn State.commit(mut s: State) {
+    let taken = std.mem.replace(mut s.editing, .None)
+    let .Some(ed) = move taken else { return }
+    if edited_region(s.doc, ed) is .Some(r) {
+        s.checkpoint()
+        let _ = replace_in(mut s.doc.regions, r)
+        s.refresh()
+    }
+    // A math line left empty is no region.
+    if ed.kind is .Line && ed.lines[0].trim() == "" {
+        let _ = remove_in(mut s.doc.regions, ed.id)
+        s.selected = ""
+        s.refresh()
+    }
+}
+
+/// Evaluates the text being typed without committing it.
+pub fn State.preview(mut s: State) {
+    let taken = std.mem.replace(mut s.editing, .None)
+    let .Some(ed) = move taken else { return }
+    let doc = s.doc.clone()
+    if edited_region(s.doc, ed) is .Some(r) { let _ = replace_in(mut doc.regions, r) }
+    let report = quire.service.report(doc)
+    ed.preview = ""
+    ed.preview_error = ""
+    for view in report.regions {
+        if view.outcome.id == ed.id {
+            ed.preview = view.outcome.shown.clone() ?? ""
+            ed.preview_error = view.outcome.error.clone() ?? ""
+        }
+    }
+    s.editing = .Some(move ed)
+}
+
+// The page model.
+
+/// The title of a text region, when it is a heading: `(level, words)`.
+pub fn heading(source: str) -> Option<(u64, str)> {
+    for line in source.split("\n") {
+        if line.starts_with("{") || line.trim() == "" { continue }
+        if line.starts_with("# ") { return .Some((1, plain(line[2..]))) }
+        if line.starts_with("## ") { return .Some((2, plain(line[3..]))) }
+        if line.starts_with("### ") { return .Some((3, plain(line[4..]))) }
+        return .None
+    }
+    .None
+}
+
+/// Djot inline markup removed.
+pub fn plain(text: str) -> str {
+    text.replace("$$`", "").replace("$`", "").replace("`", "").replace("**", "").replace("*", "").replace("~", "").replace("^", "")
+}
+
+fn wrap_count(line: str, width: f64, char_w: f64) -> u64 {
+    let per = (width / char_w).to_u64()
+    let chars: u64 = 0
+    for _ in line.chars() { chars += 1 }
+    if per == 0 || chars <= per { 1 } else { (chars + per - 1) / per }
+}
+
+fn text_height(source: str, width: f64) -> f64 {
+    let h = 0.0
+    for line in source.split("\n") {
+        if line.starts_with("{") || line.trim() == "" { continue }
+        let (line_h, char_w) = if line.starts_with("# ") { (36.0, 13.0) }
+            else if line.starts_with("#") { (28.0, 10.0) }
+            else { (21.0, 7.0) }
+        h += line_h * wrap_count(line, width, char_w).to_f64()
+    }
+    if h == 0.0 { 21.0 } else { h }
+}
+
+fn column_width(d: quire.doc.Document) -> f64 {
+    let _ = d
+    PAPER_W - 2.0 * MARGIN_X
+}
+
+pub const MARGIN_X: f64 = 76.0
+pub const MARGIN_TOP: f64 = 91.0
+pub const MARGIN_BOTTOM: f64 = 83.0
+
+fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
+    let it = Item { id: r.id.clone(), kind: r.kind.clone(), x, y }
+    let room = if column - x < 80.0 { 80.0 } else { column - x }
+    it.note = member_str(r.json, "note")
+    let size_w = 0.0
+    let size_h = 0.0
+    if r.json.get_view("size") is .Some(sz) {
+        if sz.at_view(0) is .Some(w) { size_w = w.as_f64() ?? 0.0 }
+        if sz.at_view(1) is .Some(h) { size_h = h.as_f64() ?? 0.0 }
+    }
+    if r.kind == "math" {
+        it.source = member_str(r.json, "expr")
+        it.show = member_str(r.json, "show") != ""
+        it.w = room
+        it.h = if it.source.contains("/") { 36.0 } else { 22.0 }
+    } else if r.kind == "text" {
+        it.source = member_str(r.json, "text")
+        it.w = member_num(r.json, "width") ?? room
+        it.h = text_height(it.source, it.w)
+    } else if r.kind == "table" {
+        it.rows = table_rows(r.json)
+        let total = 0.0
+        if r.json.get_view("columns") is .Some(cols) {
+            for c in 0..cols.len() {
+                if cols.at_view(c) is .Some(col) { total += member_num(col.clone(), "width") ?? 96.0 }
+            }
+        }
+        it.w = if total > 0.0 { total } else { room }
+        it.h = 27.0 * it.rows.len().to_f64()
+    } else if r.kind == "plot2d" || r.kind == "plot3d" || r.kind == "image" {
+        it.w = if size_w > 0.0 { size_w } else { 320.0 }
+        it.h = if size_h > 0.0 { size_h } else { 190.0 }
+    } else {
+        it.w = room
+        it.h = 24.0
+    }
+    it
+}
+
+fn collect(list: Vec<quire.doc.Region>, dx: f64, dy: f64, column: f64, mut out: Vec<Item>) {
+    for r in list {
+        if r.kind == "area" {
+            collect(r.regions, dx + r.x, dy + r.y, column, mut out)
+        } else {
+            out.push(item_of(r, dx + r.x, dy + r.y, column))
+        }
+    }
+}
+
+fn reading_order(a: Item, b: Item) -> Ordering {
+    if a.y < b.y { .Less } else if b.y < a.y { .Greater }
+    else if a.x < b.x { .Less } else if b.x < a.x { .Greater }
+    else { .Equal }
+}
+
+/// Places items on sheets: one that would cross a break starts on the next sheet, with all after it.
+fn paginate(mut items: Vec<Item>) -> u64 {
+    let room = PAPER_H - MARGIN_TOP - MARGIN_BOTTOM
+    let shift = 0.0
+    let pages: u64 = 1
+    for i in 0..items.len() {
+        let y = items[i].y + shift
+        let page = (y / room).to_u64()
+        let inside = y - page.to_f64() * room
+        if inside + items[i].h > room && items[i].h <= room {
+            shift += room - inside
+            page += 1
+            inside = 0.0
+        }
+        items[i].page_y = page.to_f64() * (PAPER_H + SHEET_GAP) + MARGIN_TOP + inside
+        let last = ((items[i].y + shift + items[i].h) / room).to_u64() + 1
+        if last > pages { pages = last }
+    }
+    pages
+}
+
+/// Evaluates the document and rebuilds what the page shows.
+pub fn State.refresh(mut s: State) {
+    let report = quire.service.report(s.doc)
+    let items: Vec<Item> = []
+    collect(s.doc.regions, 0.0, 0.0, column_width(s.doc), mut items)
+    items.sort_by({ a, b => reading_order(a, b) })
+    s.checks = 0
+    s.failing = 0
+    s.errors = report.error_count
+    for view in report.regions {
+        let o = view.outcome
+        for i in 0..items.len() {
+            if items[i].id == o.id {
+                items[i].shown = o.shown.clone() ?? ""
+                items[i].error = o.error.clone() ?? ""
+                items[i].input = view.input.clone()
+                if o.check is .Some(ok) {
+                    items[i].checked = true
+                    items[i].failed = !ok
+                    s.checks += 1
+                    if !ok { s.failing += 1 }
+                }
+                for r in 0..o.cells.len() {
+                    for c in 0..o.cells[r].len() {
+                        if r < items[i].rows.len() && c < items[i].rows[r].len() {
+                            if o.cells[r][c].shown is .Some(text) { items[i].rows[r][c] = text.clone() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    s.pages = paginate(mut items)
+    s.items = move items
+}
+
+/// Shows `d` as the open document.
+pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
+    s.doc = move d
+    s.path = path.clone()
+    s.screen = .Editor
+    s.selected = ""
+    s.editing = .None
+    s.undo = []
+    s.redo = []
+    s.dirty = false
+    s.palette = false
+    s.saving_as = false
+    s.refresh()
+}
+
+pub fn State.title(s: State) -> str {
+    if s.doc.json.get_view("meta") is .Some(meta) {
+        let t = member_str(meta.clone(), "title")
+        if t != "" { return t }
+    }
+    "Untitled"
+}
+
+fn object_list(j: std.json.Value) -> Vec<quire.doc.Region> {
+    let out: Vec<quire.doc.Region> = []
+    let .Some(list) = j.get_view("regions") else { return out }
+    for i in 0..list.len() {
+        let .Some(v) = list.at_view(i) else { continue }
+        let j = v.clone()
+        let r = quire.doc.Region { id: member_str(j, "id"), kind: member_str(j, "kind"), json: j.clone() }
+        if r.id == "" { r.id = "x${i}" }
+        if j.get_view("at") is .Some(at) {
+            if at.at_view(0) is .Some(x) { r.x = x.as_f64() ?? 0.0 }
+            if at.at_view(1) is .Some(y) { r.y = y.as_f64() ?? 0.0 }
+        }
+        r.regions = object_list(j)
+        out.push(move r)
+    }
+    out
+}
+
+/// The document of a `document.json` text. The templates use it until `quire.doc` reads them.
+pub fn parse_document(text: str) -> Option<quire.doc.Document> {
+    if try quire.doc.Document.from_json(text) is .Ok(d) { return .Some(d.clone()) }
+    let j = json_of(text)
+    if !j.is_object() { return .None }
+    .Some(quire.doc.Document { json: without_member(j, "regions"), regions: object_list(j) })
+}
+
+/// Changes one `display` member of the selected region; an empty `text` removes it.
+pub fn State.set_display(mut s: State, key: str, text: str, number: bool) {
+    let .Some(r) = find_region(s.doc, s.selected) else { return }
+    let display = if r.json.get_view("display") is .Some(d) { d.clone() } else { json_of("{}") }
+    let next = if text == "" { without_member(display, key) }
+        else { with_member(display, key, if number { json_of(text) } else { json_str(text) }) }
+    if next.encode() == display.encode() { return }
+    s.checkpoint()
+    if next.len() == 0 { r.json = without_member(r.json, "display") } else { r.set("display", next) }
+    let _ = replace_in(mut s.doc.regions, r)
+    s.refresh()
+}
+
+pub fn State.toggle_show(mut s: State) {
+    let .Some(r) = find_region(s.doc, s.selected) else { return }
+    s.checkpoint()
+    if member_str(r.json, "show") == "" { r.set("show", json_str("value")) }
+    else { r.json = without_member(r.json, "show") }
+    let _ = replace_in(mut s.doc.regions, r)
+    s.refresh()
+}
