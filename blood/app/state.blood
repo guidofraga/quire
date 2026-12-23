@@ -93,6 +93,9 @@ pub struct State {
     armed: str = ""
     /// A headless picture: the recent files are neither read nor written.
     private_run: bool = false
+    /// An external link waiting for the window to open it, and the request made for it.
+    open_link: str = ""
+    link_id: u64 = 0
     /// Use the system's file dialogs (never in a scripted or picture run).
     portal_on: bool = false
     /// The dialog wanted or open: its command id, and the service's id once asked.
