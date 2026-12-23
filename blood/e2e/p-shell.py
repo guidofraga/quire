@@ -141,6 +141,30 @@ def note_save_refused(s):
     check(not copies(s), "the copy outlived the save: %r" % copies(s))
 
 
+@mine
+def warnings_banner(s):
+    """A document opened with a damaged part: the banner, its Details, Esc, and dismissing it."""
+    p = s.write_doc("w.quire", [math(0, "a := 2", 40, 60)])
+    with open(os.path.join(p, "results.json"), "w") as f:
+        f.write("{")
+    s.start(p)
+    # still there after a while, and after something else is done
+    s.settle(5.0)
+    s.click(*drive.OUTSIDE)
+    s.shot("banner")
+    up = s.pixels()
+    s.click(704, 73)
+    s.shot("details")
+    listed = s.pixels()
+    check(listed != up, "Details opened nothing")
+    s.key("Escape")
+    s.click(*drive.OUTSIDE)
+    s.click(759, 73)
+    s.shot("dismissed")
+    gone = s.pixels()
+    check(gone != up and gone != listed, "the banner was not dismissed")
+
+
 if __name__ == "__main__":
     for name in list(drive.SCENARIOS):
         if name not in MINE:

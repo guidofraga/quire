@@ -3,7 +3,7 @@ disk	expects nothing of a place nothing was seen of (Save As, a new file)	ok	par
 disk	writes nothing more when the file changed and the person walks away	ok	parity disk: walking away from a changed file writes nothing, and each answer does what it says	
 disk	does what '%s' says	fixed	parity disk: walking away from a changed file writes nothing, and each answer does what it says ;; parity disk: keeping mine that cannot be written still remembers what was seen	keep/theirs/copy; a failed 'keep mine' no longer forgets the stamp
 disk	follows a file that was renamed	ok	parity disk: a renamed note keeps its stamp	the note is read again from its new place; the stamp is by content
-disk	are kept for the banner after an open, and cleared by the next clean open	differs		warnings show joined in the status message, gone at the next action; no banner with Details
+disk	are kept for the banner after an open, and cleared by the next clean open	fixed	parity disk: warnings stay in the banner after an open, until the next clean open ;; parity disk: opening a document with something left out puts the banner up ;; e2e:warnings-banner	standing banner with Details and dismiss; the Details list is cut after 16 lines with a count, not scrolled
 recovery	keeps the latest edits, not only the first	ok	e2e:recovery-keeps-latest	
 recovery	waits for a pause in typing, and drops the copy once saved	ok	e2e:recovery-waits-for-a-pause ;; e2e:recovery-keeps-latest	
 recovery	drops the copy only after a copy still being written has landed	na		copies are written synchronously: there is never one still on its way when the document is saved
