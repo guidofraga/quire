@@ -58,6 +58,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 if z >= 0.3 && z <= 3.0 { s.zoom = z }
             }
             if a == "--dark" || (a == "--theme" && i + 1 < args.len() && args[i + 1] == "dark") { s.dark = true }
+            // the dark theme with "Dark page in the dark theme" ticked, for a picture
+            if a == "--theme" && i + 1 < args.len() && args[i + 1] == "dark-page" {
+                s.dark = true
+                s.dlg.prefs = "{\"darkPage\":true}"
+            }
         }
         let benching = false
         for a in args { if a == "--bench" { benching = true } }
