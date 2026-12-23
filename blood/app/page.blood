@@ -127,7 +127,7 @@ fn margin_guide(s: State, mut v: ui.View<Msg>, page: u64) {
 /// "+ New page" under the last sheet (`.new-page`).
 fn new_page_button(s: State, mut v: ui.View<Msg>) {
     let top = s.pages.to_f64() * (s.geom.h + SHEET_GAP)
-    let grey: u32 = if s.dark { 0x9aa0aa } else { 0x6b7280 }
+    let grey: u32 = if s.dark { 0xb8bec7 } else { 0x5b616d }
     let dash = v.style(ui.Style { bg: .Some(rgba(grey, 0.45)) })
     let hit = v.style(ui.Style { bg: .Some(rgba(grey, 0.0)), hover_bg: .Some(rgba(0x2f6fdf, 0.06)), radius: 6.0 })
     let w = px(s, s.geom.w)

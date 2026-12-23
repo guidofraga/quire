@@ -22,6 +22,7 @@ pub struct PanelState {
     query: str = ""
     hits: Vec<str> = []
     anchor: f32 = 0.0
+    note_menu: str = ""
     whole_word: bool = false
     /// The outline's tab: 0 headings, 1 figures, 2 checks.
     tab: u64 = 0
@@ -47,6 +48,9 @@ pub struct PanelState {
     FindClose
     SearchNotes
     Anchor(f32)
+    NoteMenu(str)
+    NoteMove { rel: str, to: str }
+    NoteTrash(str)
     FindStep(bool)
     ReplaceOne
     ReplaceAll
@@ -321,7 +325,7 @@ fn remove_series(mut s: State, id: str, at: u64) {
 }
 
 /// Every panel message.
-pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     match msg {
         .Focus(field) => {
             s.commit()
@@ -339,7 +343,9 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
             if s.panel.draft_field == field {
                 let text: str = s.panel.draft.clone()
                 s.panel.draft_field = ""
-                if field == "nb|path|s" {
+                if field.starts_with("ren|") {
+                    rename_note(mut s, field, text.trim())
+                } else if field == "nb|path|s" {
                     s.panel.open = ""
                     if text.trim() != "" { open_book(mut s, text.trim()) }
                 } else {
@@ -369,6 +375,9 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
             cmds.focus(find_query_id())
         }
         .Anchor(y) => if s.panel.open == "" { s.panel.anchor = y }
+        .NoteMenu(rel) => s.panel.note_menu = if s.panel.note_menu == rel { "" } else { rel.clone() }
+        .NoteMove { rel, to } => move_note(mut s, rel, to)
+        .NoteTrash(rel) => trash_note(mut s, rel)
         .SearchNotes => {
             if s.panel.book != "" {
                 s.outline = true
@@ -396,7 +405,7 @@ pub fn panel_update(mut s: State, move msg: PanelMsg, mut cmds: ui.Cmds<Msg>) ne
         .Reveal(id) => {
             s.commit()
             s.selected = id.clone()
-            cmds.focus(region_id(s))
+            refocus(mut cmds)
         }
         .Section(rel) => toggle_section(mut s, rel)
         .Note(rel) => open_note(mut s, rel)

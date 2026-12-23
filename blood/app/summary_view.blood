@@ -11,6 +11,7 @@ pub fn layout(c: quire.app.text_view.Context, id: str, width: f64) -> quire.app.
         s.width = wide
         break
     }
+    quire.app.text_view.settle(mut s)
     s
 }
 
