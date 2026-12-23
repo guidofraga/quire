@@ -33,7 +33,7 @@ pub fn face(s: Style) -> u64 { s.family + (if s.italic { 1u64 } else { 0u64 }) +
 priv fn symbol(c: u32, x: f64, y: f64, s: f64, color: u32, mut ops: Vec<Op>) {
     if c == 0x2713 {
         let pts: Vec<f64> = [x + s * 0.08, y - s * 0.32, x + s * 0.27, y - s * 0.08, x + s * 0.65, y - s * 0.6]
-        ops.push(Op.Path { pts: move pts, width: s * 0.1, color })
+        ops.push(Op.Path { pts: move pts, width: s * 0.13, color })
     } else if c == 0x25BE {
         let pts: Vec<f64> = [x + s * 0.1, y - s * 0.45, x + s * 0.6, y - s * 0.45, x + s * 0.35, y - s * 0.15]
         ops.push(Op.Path { pts: move pts, width: 0.0, color, closed: true, fill: true })
@@ -42,7 +42,7 @@ priv fn symbol(c: u32, x: f64, y: f64, s: f64, color: u32, mut ops: Vec<Op>) {
         if c != 0x2610 {
             let a: Vec<f64> = [x + s * 0.14, y - s * 0.56, x + s * 0.58, y - s * 0.12]
             let b: Vec<f64> = [x + s * 0.58, y - s * 0.56, x + s * 0.14, y - s * 0.12]
-            ops.push(Op.Path { pts: move a, width: s * 0.09, color })
+            ops.push(Op.Path { pts: move a, width: s * 0.13, color })
             ops.push(Op.Path { pts: move b, width: s * 0.09, color })
         }
     }
@@ -80,8 +80,9 @@ pub fn shape(fonts: Vec<Font>, font: u64, size: f64, x: f64, y: f64, text: str, 
         }
         if run.is_empty() { start = at }
         used = f
-        run.push(Glyph { gid: g, cp: c })
-        at += fonts[f].advance1000(g) * size / 1000.0
+        let w = fonts[f].width(c, g, size)
+        run.push(Glyph { gid: g, cp: c, adj: fonts[f].advance1000(g) - w * 1000.0 / size })
+        at += w
     }
     if !run.is_empty() { ops.push(Op.Run { font: used, size, x: start, y, glyphs: move run, color }) }
     at - x

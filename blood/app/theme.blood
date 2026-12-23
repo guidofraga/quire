@@ -1,23 +1,72 @@
-/// Colours and the few styled controls every view shares. The page is always white.
+/// The colours of `app/src/styles.css`, light and dark, and the fonts every view shares.
+/// The page is white in either theme.
 namespace quire.app
 
-@derive(Copy) pub struct Palette { canvas: ui.Color, chrome: ui.Color, border: ui.Color, ink: ui.Color, muted: ui.Color, hover: ui.Color, field: ui.Color }
+/// Interface palette. `canvas` is the ground behind the pages; `ink` is `--chrome-ink`.
+@derive(Copy) pub struct Palette {
+    canvas: ui.Color, chrome: ui.Color, border: ui.Color, ink: ui.Color, muted: ui.Color, hover: ui.Color, field: ui.Color
+    field_border: ui.Color, field_ink: ui.Color, button: ui.Color, button_hover: ui.Color
+    error_ink: ui.Color, ok_ink: ui.Color, unit_chrome: ui.Color, constant_chrome: ui.Color
+    trace_name: ui.Color, trace_def: ui.Color, trace_use: ui.Color
+    shadow_menu: f32, shadow_dialog: f32
+}
+
+/// `rgba(r, g, b, a)` with the colour as 0xRRGGBB.
+pub fn rgba(hex: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(hex, alpha) }
+
+// Variables that only apply on the white page.
+pub fn accent_soft() -> ui.Color { rgba(0x2f6fdf, 0.12) }
+pub fn page_error() -> ui.Color { rgb(0xd1302a) }
+pub fn unit_ink() -> ui.Color { rgb(0x1d5fa8) }
+pub fn constant_ink() -> ui.Color { rgb(0x7c3aed) }
+pub fn name_mark() -> ui.Color { rgba(0x4b5563, 0.75) }
+pub fn grid_line() -> ui.Color { rgb(0xd9dde4) }
+
+/// Corner radii of menus and popovers, panels and dialogs.
+pub const RADIUS_MENU: f32 = 8.0
+pub const RADIUS_PANEL: f32 = 10.0
+pub const RADIUS_DIALOG: f32 = 12.0
+
+// Font faces, registered by `main`: pass to `ui.Font.sized(size, face)`. Face 0 is the system
+// font of the interface.
+pub const TEXT_FACE: u8 = 210
+pub const TEXT_BOLD_FACE: u8 = 211
+pub const TEXT_ITALIC_FACE: u8 = 212
+pub const TEXT_BOLD_ITALIC_FACE: u8 = 213
+pub const SANS_FACE: u8 = 220
+pub const SANS_BOLD_FACE: u8 = 221
+pub const SANS_ITALIC_FACE: u8 = 222
+pub const SANS_BOLD_ITALIC_FACE: u8 = 223
 
 pub fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 
 pub fn accent() -> ui.Color { rgb(0x2f6fdf) }
 pub fn error_ink() -> ui.Color { rgb(0xc62828) }
-pub fn ok_ink() -> ui.Color { rgb(0x1d7a37) }
-pub fn page_ink() -> ui.Color { rgb(0x1d1e22) }
-pub fn page_muted() -> ui.Color { rgb(0x5f6670) }
+pub fn ok_ink() -> ui.Color { rgb(0x1a7f37) }
+pub fn page_ink() -> ui.Color { rgb(0x1b1d22) }
+pub fn page_muted() -> ui.Color { rgb(0x6b7280) }
 pub fn result_ink() -> ui.Color { rgb(0x1d5fa8) }
 pub fn paper() -> ui.Color { rgb(0xffffff) }
 
 pub fn palette(dark: bool) -> Palette {
     if dark {
-        Palette { canvas: rgb(0x1f2023), chrome: rgb(0x2a2b2f), border: rgb(0x3b3c41), ink: rgb(0xe6e7ea), muted: rgb(0x9a9ca3), hover: rgb(0x383a40), field: rgb(0x1f2023) }
+        Palette {
+            canvas: rgb(0x1f2023), chrome: rgb(0x2a2b2f), border: rgb(0x3b3c41), ink: rgb(0xe6e7ea), muted: rgb(0x9aa0aa)
+            hover: rgba(0xffffff, 0.13), field: rgb(0x1f2023), field_border: rgb(0x72757c), field_ink: rgb(0xe6e7ea)
+            button: rgba(0xffffff, 0.07), button_hover: rgba(0xffffff, 0.13)
+            error_ink: rgb(0xff7a70), ok_ink: rgb(0x5fd17a), unit_chrome: rgb(0x78aefc), constant_chrome: rgb(0xc4a5ff)
+            trace_name: rgba(0xfacc15, 0.25), trace_def: rgba(0xfacc15, 0.85), trace_use: rgba(0xfacc15, 0.4)
+            shadow_menu: 0.45, shadow_dialog: 0.55
+        }
     } else {
-        Palette { canvas: rgb(0xe5e7ea), chrome: rgb(0xf3f4f6), border: rgb(0xd7d9de), ink: rgb(0x1f2328), muted: rgb(0x666b73), hover: rgb(0xe4e6ea), field: rgb(0xffffff) }
+        Palette {
+            canvas: rgb(0xe5e7ea), chrome: rgb(0xf3f4f6), border: rgb(0xd7d9de), ink: rgb(0x1f2328), muted: rgb(0x6b7280)
+            hover: rgba(0x000000, 0.09), field: rgb(0xffffff), field_border: rgb(0x8a8d94), field_ink: rgb(0x1b1d22)
+            button: rgba(0x000000, 0.05), button_hover: rgba(0x000000, 0.09)
+            error_ink: rgb(0xc62828), ok_ink: rgb(0x1a7f37), unit_chrome: rgb(0x1d5fa8), constant_chrome: rgb(0x7c3aed)
+            trace_name: rgba(0xeab308, 0.28), trace_def: rgba(0xeab308, 0.9), trace_use: rgba(0xeab308, 0.45)
+            shadow_menu: 0.18, shadow_dialog: 0.28
+        }
     }
 }
 

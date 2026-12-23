@@ -1,0 +1,122 @@
+/// Whole documents against the original: `docs.jsonl` holds each generated document, its
+/// reference values and what the original's `eval` and `check` printed (written by
+/// `gen_docs.py` and `compare_docs.py --write`), so this runs without the Rust binary.
+namespace quire.difftest
+
+priv fn member_text(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    x.as_str() ?? ""
+}
+
+/// The original's output: the second of a `[exit code, text]` pair.
+priv fn output_of(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    match x {
+        .List { items } => items.get(1).as_str() ?? "",
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => "",
+    }
+}
+
+priv fn entries_of(v: std.json.Value) -> Vec<quire.doc.Entry> {
+    let out: Vec<quire.doc.Entry> = []
+    let .Some(r) = v.get_view("reference") else { return out }
+    match r {
+        .Object { keys, values } => {
+            for i in 0..keys.len() { out.push(quire.doc.Entry { id: keys.get(i).clone(), text: values.get(i).as_str() ?? "" }) }
+        },
+        .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => (),
+    }
+    out
+}
+
+/// The lines of one document that differ, at most one for `eval` and one for `check`.
+priv fn differences(v: std.json.Value) -> Vec<str> {
+    let wrong: Vec<str> = []
+    let .Some(doc) = v.get_view("doc") else { return wrong }
+    let text = quire.doc.canonical.to_string(doc.clone())
+    let d = try { quire.doc.Document.from_json(text)? } catch {
+        e => {
+            wrong.push("unreadable: ${e.message}")
+            return wrong
+        },
+    }
+    quire.service.upgrade_document(mut d)
+    let ev = quire.service.evaluate(d, false)
+
+    // eval: a line per unit error, then a line per outcome
+    let listing = output_of(v, "eval").split("\n")
+    let at = ev.unit_errors.len()
+    for i in 0..ev.outcomes.len() {
+        let line = if at + i < listing.len() { listing[at + i].clone() } else { "" }
+        let same = if ev.outcomes[i].error is .Some(e) {
+            line.starts_with("✗ ") && same_end(line, "⟶ $e")
+        } else if ev.outcomes[i].shown is .Some(s) {
+            line.starts_with("  ") && same_end(line, "= $s")
+        } else {
+            line.starts_with("  ") && !line.contains("  = ")
+        }
+        if !same {
+            wrong.push("eval ${ev.inputs[i].id}: original: $line | ours: ${ev.outcomes[i].error ?? ev.outcomes[i].shown ?? ""}")
+            break
+        }
+    }
+
+    // check: a header, then a line per region that has a reference value
+    let table = output_of(v, "check").split("\n")
+    let rows = quire.cli.compare(entries_of(v), ev)
+    for i in 0..rows.len() {
+        let line = if i + 1 < table.len() { table[i + 1].clone() } else { "" }
+        let mark = "✗"
+        let note = ""
+        match rows[i].verdict {
+            .Exact => mark = "✓",
+            .WithinRounding => {
+                mark = "≈"
+                note = "  (equal within displayed precision)"
+            },
+            .Mismatch(m) => note = "  ⟶ $m",
+            .Failed(m) => note = "  ⟶ $m",
+        }
+        let ours = rows[i].ours.clone() ?? "—"
+        if !line.starts_with(mark) || !same_end(line, "$ours$note") {
+            wrong.push("check ${rows[i].id}: original: $line | ours: $mark $ours$note")
+            break
+        }
+    }
+    let next = if rows.len() + 1 < table.len() { table[rows.len() + 1].clone() } else { "" }
+    if rows.len() + 1 < table.len() && !next.is_empty() && !next.starts_with("error: ") {
+        wrong.push("check: the original compares more lines: $next")
+    }
+    wrong
+}
+
+/// `line` ends with `tail`, but for the last digits of a number.
+priv fn same_end(line: str, tail: str) -> bool {
+    if line.ends_with(tail) { return true }
+    // noise: compare from the same marker in the original's line
+    let n: u64 = 0
+    for i in 0..line.len() {
+        if line.byte(i) == tail.byte(0) && i + tail.len() <= line.len() + 2 {
+            n += 1
+            if n > 8 { break }
+            if same_but_noise(line[i..], tail) { return true }
+        }
+    }
+    false
+}
+
+test "documents agree with the original" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("difftest/docs.jsonl")?
+        let count: u64 = 0
+        let wrong: Vec<str> = []
+        for line in text.lines() {
+            let v = quire.doc.jsonx.parse(std.bytes.of_str(line))?
+            for w in differences(v) { wrong.push("document $count: $w") }
+            count += 1
+        }
+        for w in wrong { let _ = dbg(w.clone()) }
+        assert count >= 200
+        assert wrong.is_empty()
+    }
+}

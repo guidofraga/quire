@@ -37,12 +37,21 @@ priv fn inlines(c: TextCtx, xs: Vec<quire.doc.djot.Inline>, st: Style, mut out: 
             },
             .Link { url, children, .. } => {
                 let link = st
-                link.color = LINK
                 if children.is_empty() && url.starts_with("#") {
                     let tail: str = url[1..].clone()
                     let id: str = tail.replace("ref:", "")
+                    let from = out.len()
                     words(c.fonts, link, c.labels.get(id) ?? "?", mut out)
+                    // a reference reads in the text's ink over a dotted line
+                    for i in from..out.len() {
+                        let at = 0.0
+                        while at < out[i].w {
+                            out[i].ops.push(Op.Rect { x: at, y: st.size * 0.2, w: 1.0, h: 1.0, color: 0x8FA8D0 })
+                            at += 3.0
+                        }
+                    }
                 } else {
+                    link.color = LINK
                     link.under = true
                     inlines(c, children, link, mut out)
                 }

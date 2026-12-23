@@ -10,7 +10,10 @@ pub fn load_fonts(dir: str) -> Vec<Font> needs { std.sys.Fs } fails { FontError 
         let path = "$dir/${FACES[i]}.ttf"
         let read = try std.sys.Fs.read(path)
         let .Ok(data) = move read else { fail FontError { message: "cannot read $path (set QUIRE_FONTS to the folder of the fonts)" } }
-        out.push(Font.load(FACES[i], move data)?)
+        let face = Font.load(FACES[i], move data)?
+        let hints = try std.sys.Fs.read("$dir/${FACES[i]}.hint")
+        if move hints is .Ok(h) { face.hint(h.view_of()) }
+        out.push(move face)
     }
     if math_face(out) is .None { fail FontError { message: "QuireMath has no MATH table" } }
     out

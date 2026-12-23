@@ -123,6 +123,23 @@ priv fn compound_left(a: quire.ast.Expr, units: Vec<str>) -> bool {
     }
 }
 
+priv fn units_only(e: quire.ast.Expr, units: Vec<str>) -> bool {
+    match e {
+        .Unit(_) => true,
+        .Ident(n) => units.contains(n),
+        .Paren(x) => units_only(x, units),
+        .Binary { op, a, b } => if op == .Pow { units_only(a, units) && b is .Num(_) } else { (op == .Mul || op == .Juxt || op == .Div) && units_only(a, units) && units_only(b, units) },
+        _ => false,
+    }
+}
+
+/// `80 km`, `5`, `kN`: what a flat unit divides.
+priv fn is_quantity(e: quire.ast.Expr, units: Vec<str>) -> bool {
+    if e is .Num(_) || units_only(e, units) { return true }
+    if e is .Binary { op, a, b } && (op == .Mul || op == .Juxt) { return a is .Num(_) && units_only(b, units) }
+    false
+}
+
 priv fn list_tex(xs: Vec<quire.ast.Expr>, units: Vec<str>) -> str {
     let out: str = ""
     for i in 0..xs.len() {
@@ -171,8 +188,8 @@ pub fn to_tex(e: quire.ast.Expr, units: Vec<str>) -> str {
         .Factorial(x) => "${to_tex(x, units)}!",
         .Binary { op, a, b } => match op {
             .Juxt => "${to_tex(a, units)}\\,${to_tex(b, units)}",
-            .Mul => if is_unit(b, units) && !compound_left(a, units) { "${to_tex(a, units)}\\,${to_tex(b, units)}" } else { "${to_tex(a, units)}\\cdot ${to_tex(b, units)}" },
-            .Div => "\\frac{${to_tex(unparen(a), units)}}{${to_tex(unparen(b), units)}}",
+            .Mul => if is_unit(b, units) && !compound_left(a, units) { "${to_tex(a, units)}\\,${to_tex(b, units)}" } else { if is_unit(b, units) { "${to_tex(a, units)}{\\cdot}${to_tex(b, units)}" } else { "${to_tex(a, units)}\\cdot ${to_tex(b, units)}" } },
+            .Div => if units_only(b, units) && is_quantity(a, units) { "${to_tex(a, units)}{/}${to_tex(b, units)}" } else { "\\frac{${to_tex(unparen(a), units)}}{${to_tex(unparen(b), units)}}" },
             .Pow => "{${to_tex(a, units)}}^{${to_tex(unparen(b), units)}}",
             .Add => "${to_tex(a, units)}+${to_tex(b, units)}",
             .Sub => "${to_tex(a, units)}-${to_tex(b, units)}",

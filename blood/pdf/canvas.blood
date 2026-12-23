@@ -4,7 +4,7 @@ namespace quire.pdf
 
 /// A shown glyph: its number in the face and the text it stands for.
 @derive(Copy)
-pub struct Glyph { gid: u32, cp: u32 }
+pub struct Glyph { gid: u32, cp: u32, adj: f64 = 0.0 }
 
 pub enum Op {
     /// A run set on the baseline at `(x, y)`.
