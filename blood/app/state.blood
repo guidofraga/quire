@@ -965,8 +965,9 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.h = if size_h > 0.0 { size_h } else { 190.0 }
         if r.json.get_view("caption") is .Some(_) { it.below = 23.6 }
     } else {
-        it.w = room
-        it.h = 24.0
+        // the placeholder of a kind that cannot be drawn
+        it.w = if r.kind == "pagebreak" { room } else if size_w > 0.0 { size_w } else { 240.0 }
+        it.h = if r.kind == "pagebreak" { 18.0 } else if size_h > 0.0 { size_h } else { 60.0 }
     }
     it
 }
