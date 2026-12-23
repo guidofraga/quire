@@ -1,0 +1,160 @@
+/// The CSV of `quire eval --cases`: read as spreadsheets write it, written so they read it back.
+///
+/// The separator is a comma, or a semicolon when the header row has semicolons and no commas,
+/// as spreadsheets write CSV where the comma is the decimal mark (`6,5 m`). In those files a
+/// number's decimal comma is read as a point, and numbers are written back with a comma.
+namespace quire.cli.csv
+
+/// A row and the line it starts on (from 1).
+pub struct Row { line: u64, fields: Vec<str> }
+pub struct Csv { sep: u8, rows: Vec<Row> }
+
+priv fn blank(row: Vec<str>) -> bool {
+    for f in row {
+        let t: str = f.trim()
+        if !t.is_empty() { return false }
+    }
+    true
+}
+
+/// Quoted fields (`"a, b"`, `""` for a quote), CRLF or LF, an optional BOM; blank lines are
+/// skipped.
+pub fn read(input: str) -> Result<Csv, str> {
+    let text: view str = if input.starts_with("\u{feff}") { input[3..] } else { input[0..] }
+    let n = text.len()
+    let comma = false
+    let semi = false
+    let h: u64 = 0
+    while h < n && text.byte(h) != '\n' {
+        if text.byte(h) == ',' { comma = true }
+        if text.byte(h) == ';' { semi = true }
+        h += 1
+    }
+    let sep: u8 = if semi && !comma { ';' } else { ',' }
+    let rows: Vec<Row> = []
+    let row: Vec<str> = []
+    let field = std.bytes.Bytes.new()
+    // whether the field so far is only spaces, where a quote opens a quoted field
+    let bare = true
+    let quoted = false
+    let line: u64 = 1
+    let start: u64 = 1
+    let i: u64 = 0
+    while i < n {
+        let c = text.byte(i)
+        if c == '"' && quoted && i + 1 < n && text.byte(i + 1) == '"' {
+            field.push_byte('"')
+            i += 1
+        } else if c == '"' && quoted {
+            quoted = false
+        } else if c == '"' && bare {
+            field = std.bytes.Bytes.new()
+            quoted = true
+        } else if c == '\n' && quoted {
+            line += 1
+            field.push_byte('\n')
+        } else if c == sep && !quoted {
+            row.push(std.text.from_utf8_lossy(field.view_of()))
+            field = std.bytes.Bytes.new()
+            bare = true
+        } else if c == '\r' && !quoted {
+            ()
+        } else if c == '\n' {
+            row.push(std.text.from_utf8_lossy(field.view_of()))
+            field = std.bytes.Bytes.new()
+            bare = true
+            if !blank(row) { rows.push(Row { line: start, fields: row.clone() }) }
+            row.clear()
+            line += 1
+            start = line
+        } else {
+            field.push_byte(c)
+            if c != ' ' && c != '\t' && c != '\r' && c != '\n' { bare = false }
+        }
+        i += 1
+    }
+    if quoted { return .Err("line $start: a quote is never closed") }
+    row.push(std.text.from_utf8_lossy(field.view_of()))
+    if !blank(row) { rows.push(Row { line: start, fields: row.clone() }) }
+    if sep == ';' {
+        for k in 0..rows.len() {
+            let fixed: Vec<str> = []
+            for f in rows[k].fields { fixed.push(decimal_point(f)) }
+            rows[k] = Row { line: rows[k].line, fields: move fixed }
+        }
+    }
+    .Ok(Csv { sep, rows })
+}
+
+priv fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+/// `6,5 m` → `6.5 m`: a number with a decimal comma at the start of a value, and only there
+/// (`max(1, 2)` is left alone).
+priv fn decimal_point(f: str) -> str {
+    let t: str = f.trim()
+    let end: u64 = 0
+    while end < t.len() && !is_space(t.byte(end)) { end += 1 }
+    let num: str = t[0..end].clone()
+    let from: u64 = if num.starts_with("-") { 1 } else { 0 }
+    let at = from
+    while at < num.len() && num.byte(at) != ',' { at += 1 }
+    if at == num.len() { return t }
+    let a: str = num[from..at].clone()
+    let b: str = num[at + 1..].clone()
+    let e: u64 = 0
+    while e < b.len() && b.byte(e) != 'e' && b.byte(e) != 'E' { e += 1 }
+    let head: str = b[0..e].clone()
+    if !digits(a) || !digits(head) { return t }
+    let fixed = "${num[0..at]}.$b"
+    if end >= t.len() { return fixed }
+    let rest: str = t[end + 1..].clone()
+    "$fixed $rest"
+}
+
+/// `54.2 kN*m` → `54,2 kN*m`: the leading number of a value, for a `;` file.
+priv fn decimal_comma(f: str) -> str {
+    let end: u64 = 0
+    while end < f.len() && f.byte(end) != ' ' { end += 1 }
+    let num: str = f[0..end].clone()
+    let number = try { let _ = std.num.parse_f64(num)?; true } catch { std.Malformed { .. } => false }
+    if !number { return f.clone() }
+    let at: u64 = 0
+    while at < num.len() && num.byte(at) != '.' { at += 1 }
+    if at == num.len() { return f.clone() }
+    let rest: str = f[end..].clone()
+    "${num[0..at]},${num[at + 1..]}$rest"
+}
+
+/// Rows as CSV with `sep`, quoting what needs it.
+pub fn write(sep: u8, rows: Vec<Vec<str>>) -> str {
+    let out = std.bytes.Bytes.new()
+    for row in rows {
+        for i in 0..row.len() {
+            if i > 0 { out.push_byte(sep) }
+            let f: str = if sep == ';' { decimal_comma(row[i]) } else { row[i].clone() }
+            let quote = f.starts_with(" ") || f.ends_with(" ")
+            for k in 0..f.len() {
+                let c = f.byte(k)
+                if c == sep || c == '"' || c == '\n' || c == '\r' { quote = true }
+            }
+            if quote {
+                out.push_byte('"')
+                out.push_str(f.replace("\"", "\"\""))
+                out.push_byte('"')
+            } else {
+                out.push_str(f)
+            }
+        }
+        out.push_byte('\n')
+    }
+    out.to_str() ?? ""
+}
