@@ -57,6 +57,9 @@ pub struct Item {
     rows: Vec<Vec<str>> = []
     /// The formula column its note lines up after; 0 when it stands alone.
     note_col: f64 = 0.0
+    /// An area's unfolded height, and whether it is folded.
+    area_h: f64 = 0.0
+    folded: bool = false
     /// A choice list's rows, their column headings and the column it reads.
     options: Vec<quire.eval.ChoiceOption> = []
     header: Vec<str> = []
@@ -127,6 +130,8 @@ pub struct State {
     /// Pictures put in the document and not saved yet.
     staged: quire.service.files.Staged = quire.service.files.Staged.new()
     pictures: Pictures = Pictures {}
+    /// The size a picture had when its handle was taken.
+    resizing: Option<(f64, f64)> = Option.None
     /// The path a save found changed by someone else; the disk bar asks what to do.
     conflict: str = ""
     confirm_load: bool = false
@@ -783,6 +788,12 @@ pub fn State.preview(mut s: State) {
             ed.preview_error = view.outcome.error.clone() ?? ""
         }
     }
+    // the pill counts what is typed, as the original's live document does
+    if ed.kind is .Line {
+        let before = false
+        if s.item_index(ed.id) is .Some(i) { before = s.items[i].error != "" }
+        s.errors = quire.service.report(s.doc).error_count + (if ed.preview_error != "" && !before { 1 } else { 0 })
+    }
     s.editing = .Some(move ed)
 }
 
@@ -963,7 +974,14 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
 fn collect(list: Vec<quire.doc.Region>, dx: f64, dy: f64, column: f64, mut out: Vec<Item>) {
     for r in list {
         if r.kind == "area" {
-            collect(r.regions, dx + r.x, dy + r.y, column, mut out)
+            let band = Item { id: r.id.clone(), kind: r.kind.clone(), x: dx + r.x, y: dy + r.y }
+            band.source = member_str(r.json, "title")
+            band.h = AREA_BAR
+            band.area_h = member_num(r.json, "height") ?? 90.0
+            if r.json.get_view("collapsed") is .Some(c) { band.folded = c.as_bool() ?? false }
+            let folded = band.folded
+            out.push(move band)
+            if !folded { collect(r.regions, dx + r.x, dy + r.y, column, mut out) }
         } else {
             out.push(item_of(r, dx + r.x, dy + r.y, column))
         }
@@ -1156,6 +1174,7 @@ pub fn State.refresh(mut s: State) {
         s.geom = PageGeom { w: CANVAS_MARGIN + 1280.0, h: 100000.0, top: CANVAS_MARGIN + 22.5, left: CANVAS_MARGIN + 47.0, right: 1280.0 - 47.0 - width, bottom: 0.0 }
     }
     collect(s.doc.regions, 0.0, 0.0, s.geom.w - s.geom.left - s.geom.right, mut items)
+    fold_up(mut items)
     for i in 0..items.len() {
         if items[i].kind == "table" && typography < 2.0 { set_table_rows(mut items[i], 24.0) }
         items[i].size = s.math_size
@@ -1167,6 +1186,12 @@ pub fn State.refresh(mut s: State) {
     s.checks = 0
     s.failing = 0
     s.errors = report.error_count
+    // the new line waiting to be typed is not yet a line with an error
+    if s.editing is .Some(ed) && ed.fresh && ed.lines.len() == 1 && ed.lines[0] == "" {
+        for view in report.regions {
+            if view.outcome.id == ed.id && view.outcome.error.is_some() && s.errors > 0 { s.errors -= 1 }
+        }
+    }
     for view in report.regions {
         let o = view.outcome
         // A solve block reports "<id>:f" (what it finds) and "<id>:cN" (its constraints).
@@ -1586,6 +1611,17 @@ pub fn State.show(mut s: State, name: str) {
         s.begin_edit()
     }
     if name == "text-selected" { s.selected = text.clone() }
+    if name == "choice-open" || name == "table-editing" {
+        // the first choice control with its list open; the first table with B1 being edited
+        let want = if name == "choice-open" { "choice" } else { "table" }
+        let id = ""
+        for it in s.items { if it.kind == want && id == "" { id = it.id.clone() } }
+        if want == "table" { s.edit_cell(id, 0, 1) }
+        else {
+            s.selected = id.clone()
+            s.menu = "choice:$id"
+        }
+    }
     if name == "inspector" { s.inspector = true }
     if name == "file-menu" || name == "view-menu" || name == "insert-menu" || name == "context-menu" || name == "checks" {
         s.menu = name.clone()

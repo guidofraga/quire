@@ -48,7 +48,9 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             let top = if s.editing is .Some(ed) && ed.kind is .Cell { ed.id.clone() } else { "" }
             for item in s.items {
                 let seen = item.page_y + item.h >= from && item.page_y <= to
-                if !item.parts.is_empty() {
+                if item.kind == "area" {
+                    area_band(s, mut v, item)
+                } else if !item.parts.is_empty() {
                     for k in 0..item.parts.len() { table_part(s, mut v, item, p, k) }
                 } else if item.id != top && (seen || s.is_selected(item.id) || (s.editing is .Some(ed) && ed.id == item.id)) { region_view(s, mut v, item, p) }
             }
@@ -451,6 +453,20 @@ priv fn picture_region(s: State, mut v: ui.View<Msg>, item: Item) {
         let fill = v.style(ui.Style { bg: .Some(rgb(0xf3f4f6)) })
         v.col("img-missing", ui.Box { w: .Fixed(w), h: .Fixed(h), style: fill }) { mut v => }
     } else {
-        v.image("img", ui.Size { w, h }, id)
+        if s.selected != item.id {
+            v.image("img", ui.Size { w, h }, id)
+            return
+        }
+        v.stack("picture", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            v.image("img", ui.Size { w, h }, id)
+            v.col("corner", ui.Box { pad: inset(w - 10.0, h - 10.0) }) { mut v =>
+                v.col("handle", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: v.style(ui.Style { bg: .Some(rgb(0x3371e3)) }) }) { mut v =>
+                    v.on_drag({ ev =>
+                        if ev.kind is .Start || std.f32.abs(ev.x - ev.start_x) < 3.0 && ev.kind is .Move { .None }
+                        else { .Some(Msg.ResizePicture { id: item.id.clone(), dx: (ev.x - ev.start_x).to_f64() / s.zoom, done: !(ev.kind is .Move) }) }
+                    })
+                }
+            }
+        }
     }
 }

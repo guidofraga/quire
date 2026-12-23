@@ -779,6 +779,10 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "find_next" => cmds.send(.Panel(.FindStep(true)))
         "find_prev" => cmds.send(.Panel(.FindStep(false)))
         "recent_clear" => { s.recent = [] }
+        "share_copy" => {
+            s.act.clip_text = share_link(s)
+            s.act.clip_out = true
+        }
         "check_updates" => {
             s.message = act_say(s, "This version does not update itself", "Esta versão não se atualiza sozinha", "Esta versión no se actualiza sola")
         }

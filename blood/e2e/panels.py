@@ -342,6 +342,20 @@ def panel_language_switch(s):
         check(s.pixels_in(1000, 44, 270, 400) != before, "the inspector kept its language")
 
 
+@scenario
+def panel_share(s):
+    """Copy link says it has copied."""
+    p = s.write_doc("sh.quire", [math(0, "a := 2", 40, 60)])
+    s.start(p, "--show", "share")
+    s.settle()
+    before = s.pixels_in(730, 180, 180, 32)
+    s.click(833, 196)
+    s.move(5, 5)
+    s.settle()
+    s.shot("copied")
+    check(s.pixels_in(730, 180, 180, 32) != before, "Copy link did nothing")
+
+
 if __name__ == "__main__":
     for name in list(drive.SCENARIOS):
         if not name.startswith("panel-"):

@@ -250,3 +250,20 @@ test "only web and mail addresses are handed to the desktop" {
     assert !opens_outside("file:///etc/passwd") && !opens_outside("javascript:alert(1)")
     assert !opens_outside("#a")
 }
+
+test "a folded area hides its regions, which still calculate, and stays folded in the file" {
+    let s = State.new()
+    let d = parse_document("{\"format\":\"quire/1\",\"page\":{\"view\":\"pages\"},\"regions\":[{\"id\":\"w\",\"kind\":\"area\",\"at\":[0,0],\"height\":90,\"title\":\"Working\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,27],\"expr\":\"a := 2\"}]},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,117],\"expr\":\"a*3\",\"show\":\"value\"}]}") ?? empty_document()
+    s.show_document(move d, "")
+    s.toggle_area("w")
+    assert s.item_index("a").is_none()
+    assert s.items[s.item_index("b") ?? 0].y == 45.0 && s.items[s.item_index("b") ?? 0].shown == "6"
+    let saved = s.doc.to_json()
+    assert saved.contains("\"collapsed\": true")
+    let again = State.new()
+    again.show_document(parse_document(saved) ?? empty_document(), "")
+    assert again.item_index("a").is_none()
+    again.toggle_area("w")
+    assert again.item_index("a").is_some() && again.items[again.item_index("b") ?? 0].y == 117.0
+    assert !again.doc.to_json().contains("collapsed")
+}

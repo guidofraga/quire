@@ -1,0 +1,171 @@
+/// The first frame of a GIF that may come from anyone: bounded in pixels, `.None` when damaged.
+namespace quire.app
+
+priv fn le16(d: [u8], at: u64) -> u64 { d[at].to_u64() + d[at + 1].to_u64() * 256 }
+
+/// The colour indices of an LZW stream, exactly `count` of them.
+priv fn unpack(data: [u8], min: u64, count: u64) -> Option<Vec<u8>> {
+    if min < 2 || min > 8 { return .None }
+    let clear: u64 = 1
+    for _ in 0..min { clear *= 2 }
+    let prefix: Vec<u16> = []
+    let suffix: Vec<u8> = []
+    for i in 0..4096u64 {
+        prefix.push(0u16)
+        suffix.push((i % 256).to_u8())
+    }
+    let out: Vec<u8> = []
+    let chain: Vec<u8> = []
+    for _ in 0..4097 { chain.push(0u8) }
+    let width: u64 = min + 1
+    let limit: u64 = clear * 2
+    let next: u64 = clear + 2
+    let old: u64 = 4096
+    let first = 0u8
+    let acc: u64 = 0
+    let held: u64 = 0
+    let unit: u64 = 1
+    let at: u64 = 0
+    while out.len() < count {
+        while held < width {
+            if at >= data.len() { return .None }
+            acc += data[at].to_u64() * unit
+            unit *= 256
+            held += 8
+            at += 1
+        }
+        let code = acc % limit
+        acc /= limit
+        unit /= limit
+        held -= width
+        if code == clear {
+            width = min + 1
+            limit = clear * 2
+            next = clear + 2
+            old = 4096
+            continue
+        }
+        if code == clear + 1 || code > next { return .None }
+        if old == 4096 {
+            if code >= clear { return .None }
+            old = code
+            first = code.to_u8()
+            out.push(first)
+            continue
+        }
+        let n: u64 = 0
+        let c = code
+        if code == next {
+            chain[n] = first
+            n += 1
+            c = old
+        }
+        while c >= clear {
+            if n >= 4096 { return .None }
+            chain[n] = suffix[c]
+            n += 1
+            c = prefix[c].to_u64()
+        }
+        first = c.to_u8()
+        out.push(first)
+        while n > 0 && out.len() < count {
+            n -= 1
+            out.push(chain[n])
+        }
+        if next < 4096 {
+            prefix[next] = old.to_u16()
+            suffix[next] = first
+            next += 1
+            if next == limit && width < 12 {
+                width += 1
+                limit *= 2
+            }
+        }
+        old = code
+    }
+    .Some(out)
+}
+
+pub fn decode_gif(d: [u8]) -> Option<Bitmap> {
+    if d.len() < 13 || d[0] != 'G' || d[1] != 'I' || d[2] != 'F' || d[3] != '8' { return .None }
+    let w = le16(d, 6)
+    let h = le16(d, 8)
+    if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 8_000_000 { return .None }
+    let at: u64 = 13
+    let global: u64 = 0
+    let global_n: u64 = 0
+    if d[10] >= 128 {
+        global = at
+        global_n = 2
+        for _ in 0..(d[10] % 8).to_u64() { global_n *= 2 }
+        at += global_n * 3
+    }
+    let clear: u64 = 256
+    while at < d.len() {
+        if d[at] == 0x21 {
+            if at + 7 < d.len() && d[at + 1] == 0xF9 && d[at + 2] == 4 && d[at + 3] % 2 == 1 { clear = d[at + 6].to_u64() }
+            at += 2
+            while at < d.len() && d[at] != 0 { at += d[at].to_u64() + 1 }
+            at += 1
+            continue
+        }
+        if d[at] != 0x2C || at + 10 > d.len() { return .None }
+        let x0 = le16(d, at + 1)
+        let y0 = le16(d, at + 3)
+        let fw = le16(d, at + 5)
+        let fh = le16(d, at + 7)
+        let flags = d[at + 9]
+        at += 10
+        if fw == 0 || fh == 0 || x0 + fw > w || y0 + fh > h { return .None }
+        let colours = global
+        let n = global_n
+        if flags >= 128 {
+            colours = at
+            n = 2
+            for _ in 0..(flags % 8).to_u64() { n *= 2 }
+            at += n * 3
+        }
+        if n == 0 || at >= d.len() || colours + n * 3 > d.len() { return .None }
+        let min = d[at].to_u64()
+        at += 1
+        let data: Vec<u8> = []
+        while at < d.len() && d[at] != 0 {
+            let len = d[at].to_u64()
+            if at + 1 + len > d.len() { return .None }
+            for i in at + 1..at + 1 + len { data.push(d[i]) }
+            at += len + 1
+        }
+        let .Some(indices) = unpack(data.view_of(), min, fw * fh) else { return .None }
+        let rgba: Vec<u8> = []
+        for _ in 0..w * h * 4 { rgba.push(0u8) }
+        // interlaced rows come every 8th, then 8th from 4, 4th from 2, 2nd from 1
+        let rows: Vec<u64> = []
+        if (flags / 64) % 2 == 1 {
+            let starts = [0u64, 4, 2, 1]
+            let steps = [8u64, 8, 4, 2]
+            for pass in 0..4u64 {
+                let y = starts[pass]
+                while y < fh {
+                    rows.push(y)
+                    y += steps[pass]
+                }
+            }
+        } else {
+            for y in 0..fh { rows.push(y) }
+        }
+        for line in 0..fh {
+            for x in 0..fw {
+                let k = indices[line * fw + x].to_u64()
+                if k == clear { continue }
+                if k >= n { return .None }
+                let to = ((y0 + rows[line]) * w + x0 + x) * 4
+                rgba[to] = d[colours + k * 3]
+                rgba[to + 1] = d[colours + k * 3 + 1]
+                rgba[to + 2] = d[colours + k * 3 + 2]
+                rgba[to + 3] = 255u8
+            }
+        }
+        return .Some(Bitmap { w, h, rgba })
+    }
+    .None
+}

@@ -1,0 +1,21 @@
+namespace quire.app
+
+test "a gif is decoded, and a damaged one does no harm" {
+    let file: Vec<u8> = [71u8, 73, 70, 56, 57, 97, 16, 0, 12, 0, 243, 0, 0, 255, 0, 0, 232, 0, 23, 209, 0, 46, 185, 0, 70, 162, 0, 93, 139, 0, 116, 116, 0, 139, 93, 0, 162, 70, 0, 185, 46, 0, 209, 23, 0, 232, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 33, 249, 4, 0, 0, 0, 0, 0, 44, 0, 0, 0, 0, 16, 0, 12, 0, 0, 4, 57, 16, 200, 73, 43, 8, 56, 235, 29, 132, 255, 96, 40, 12, 100, 105, 158, 3, 161, 174, 108, 75, 20, 112, 44, 207, 133, 97, 223, 120, 110, 28, 124, 239, 255, 7, 132, 112, 72, 44, 34, 18, 200, 164, 114, 153, 80, 56, 159, 208, 168, 98, 65, 173, 90, 175, 139, 8, 0, 59]
+    match decode_gif(file.view_of()) {
+        .Some(map) => assert map.w == 16u64 && map.h == 12u64 && map.rgba.len() == 768u64 && map.rgba[0] > 180u8,
+        .None => assert false,
+    }
+    for n in 0..file.len() {
+        let cut: Vec<u8> = []
+        for i in 0..n { cut.push(file[i]) }
+        let _ = decode_gif(cut.view_of())
+    }
+    for at in 0..file.len() {
+        for v in [0u8, 1, 33, 44, 127, 255] {
+            let bad = file.clone()
+            bad[at] = v
+            let _ = decode_gif(bad.view_of())
+        }
+    }
+}
