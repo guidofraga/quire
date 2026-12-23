@@ -1,0 +1,222 @@
+/// The free canvas (`Canvas.tsx` without pages): a dot grid with the printable column, where
+/// each page starts and its "Page n" tag, all scrolling with the content.
+namespace quire.app
+
+/// `.viewport.pattern-dots`: one dot in the middle of every 18px tile; the tiles start at the
+/// view's origin (48, 24).
+const TILE: f64 = 18.0
+/// Where the document's (0, 0) is drawn (`view: { x: 48, y: 24 }`). Regions are placed 1px
+/// before it (`s.geom`), which is what their own padding adds.
+const ORIGIN_X: f64 = CANVAS_MARGIN + 48.0
+const ORIGIN_Y: f64 = CANVAS_MARGIN + 24.0
+/// Blank sheet above and left of the document, to pan into.
+const CANVAS_MARGIN: f64 = 2000.0
+/// Blank sheet right of the document and below it.
+const CANVAS_BEYOND: f64 = 4000.0
+/// The column fades out over its last 120px (`.page-column` mask).
+const FADE_OUT: f64 = 120.0
+const FADE_STEPS: u64 = 12
+
+/// The height of the sheet: the margin, the document and blank room below it.
+priv fn sheet_height(s: State) -> f64 {
+    let bottom = 0.0
+    for it in s.items {
+        if it.page_y + it.h > bottom { bottom = it.page_y + it.h }
+    }
+    std.f64.max(bottom, CANVAS_MARGIN) + CANVAS_BEYOND
+}
+
+fn sheet_box(s: State) -> ui.Box {
+    if !s.canvas { return ui.Box { w: .Fixed(px(s, s.geom.w)) } }
+    ui.Box { w: .Fixed(px(s, s.geom.w + CANVAS_BEYOND)), h: .Fixed(px(s, sheet_height(s))) }
+}
+
+/// A box smaller than the sheet by the camera's offset, which holds it by its far corner: the
+/// sheet then starts that far above and left of the view.
+fn camera_box(s: State) -> ui.Box {
+    if !s.canvas { return ui.Box { align: .Center } }
+    let w = px(s, s.geom.w + CANVAS_BEYOND - s.cam_x)
+    let h = px(s, sheet_height(s) - s.cam_y)
+    ui.Box { w: .Fixed(w), h: .Fixed(h), align: .End, justify: .End }
+}
+
+fn pan(mut s: State, dx: f64, dy: f64) {
+    let x = s.cam_x + dx / s.zoom
+    let y = s.cam_y + dy / s.zoom
+    s.cam_x = std.f64.min(std.f64.max(x, 0.0), CANVAS_BEYOND)
+    s.cam_y = std.f64.min(std.f64.max(y, 0.0), sheet_height(s) - 1000.0)
+}
+
+/// `zoomAt`: the point under the pointer stays where it is.
+fn canvas_zoom(mut s: State, factor: f64, x: f64, y: f64) {
+    let z = std.f64.min(std.f64.max(s.zoom * factor, 0.25), 4.0)
+    let old = s.zoom
+    s.zoom = z
+    // `pan` takes view pixels at the new zoom
+    pan(mut s, x * (z / old - 1.0), y * (z / old - 1.0))
+}
+
+/// The wheel pans (with Ctrl it zooms; with Shift it goes sideways), and the middle button drags.
+fn canvas_input(s: State, mut v: ui.View<Msg>) {
+    let grabbed = s.grab.is_some()
+    v.on_input({ move e =>
+        // the pointer in the window; this box does not move, so `e.x` is also where it is in the view
+        let at = ((e.rect.x + e.x).to_f64(), (e.rect.y + e.y).to_f64())
+        match e.kind {
+            .Wheel { dx, dy, .. } => {
+                if e.mods.ctrl {
+                    let factor = std.f64.exp(-dy.to_f64() * 0.01)
+                    .Send(Msg.CanvasZoom { factor, x: e.x.to_f64(), y: e.y.to_f64() })
+                } else if e.mods.shift && dx == 0.0 {
+                    .Send(Msg.Pan { dx: dy.to_f64(), dy: 0.0 })
+                } else {
+                    .Send(Msg.Pan { dx: dx.to_f64(), dy: dy.to_f64() })
+                }
+            },
+            .Down { button, .. } => if button == ui.Button.Middle { .Send(Msg.Grab(.Some(at))) } else { .Pass },
+            .Move => if grabbed { .Send(Msg.Grab(.Some(at))) } else { .Pass },
+            .Up { .. } => if grabbed { .Send(Msg.Grab(.None)) } else { .Pass },
+            _ => .Pass,
+        }
+    })
+}
+
+fn canvas_ground(s: State, mut v: ui.View<Msg>) {
+    let paper_geom = page_geom(s.doc)
+    let column = paper_geom.w - paper_geom.left - paper_geom.right
+    let room = std.f64.max(paper_geom.h - paper_geom.top - paper_geom.bottom, 100.0)
+    let bottom = 0.0
+    let start = 0.0
+    let starts: Vec<f64> = [0.0]
+    for it in s.items {
+        if it.y + it.h > bottom { bottom = it.y + it.h }
+        while it.y >= start + room {
+            start += room
+            starts.push(start)
+        }
+        // a region that would cross the break takes it up to its own top
+        if it.y + it.h > start + room && it.h <= room && it.y > start {
+            start = it.y
+            starts.push(start)
+        }
+    }
+    let last = starts[starts.len() - 1]
+    let column_h = std.f64.max(bottom, last) + std.f64.max(room / 3.0, 160.0)
+    let low = sheet_height(s)
+    dot_grid(s, mut v)
+    catch_clicks(s, mut v, low)
+    printable_column(s, mut v, column, column_h)
+    for i in 0..starts.len() {
+        page_start(s, mut v, i, starts[i], paper_geom.w, paper_geom.left, column)
+    }
+}
+
+fn dot_grid(s: State, mut v: ui.View<Msg>) {
+    let tile = px(s, TILE)
+    // the tiles start at the view's corner as it opens; draw those a window can show
+    let left = ((s.cam_x - CANVAS_MARGIN) / TILE).floor() * TILE + CANVAS_MARGIN - TILE
+    let top = ((s.cam_y - CANVAS_MARGIN) / TILE).floor() * TILE + CANVAS_MARGIN - TILE
+    let width = px(s, 1980.0 / s.zoom)
+    let dot = ui.canvas.StrokeStyle { width: px(s, 2.0), ink: grid_line(), caps: ui.CAP_ROUND }
+    let pad = inset(px(s, std.f64.max(left, 0.0)), px(s, std.f64.max(top, 0.0)))
+    v.col("dots", ui.Box { w: .Hug, pad }) { mut v =>
+        for row in 0..(1240.0 / s.zoom / TILE).to_u64() {
+            v.col_ix(row, ui.Box { w: .Hug }) { mut v =>
+                v.canvas_static("row", ui.Size { w: width, h: tile }) { c =>
+                    let y = tile * (15.0 / 18.0)
+                    let x = tile * (3.0 / 18.0)
+                    while x < width {
+                        c.line(ui.canvas.Pt.new(x - 0.05, y), ui.canvas.Pt.new(x + 0.05, y), dot)
+                        x += tile
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A click on the empty canvas puts the insertion point there.
+fn catch_clicks(s: State, mut v: ui.View<Msg>, low: f64) {
+    v.col("ground", ui.Box { w: .Hug }) { mut v =>
+        v.rect("hit", ui.Box { w: .Fixed(px(s, s.geom.w + CANVAS_BEYOND)), h: .Fixed(px(s, low)) })
+        v.on_drag({ ev =>
+            if ev.kind is .Start {
+                let x = (ev.x - ev.rect.x).to_f64() / s.zoom - s.geom.left
+                let y = (ev.y - ev.rect.y).to_f64() / s.zoom - s.geom.top
+                .Some(Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
+            } else { .None }
+        })
+    }
+}
+
+/// `--guide-line` on paper, faded toward it by `alpha`. Opaque, as the engine blends in linear
+/// light and the browser does not.
+priv fn guide(alpha: f64) -> ui.Color {
+    let a = std.f64.max(std.f64.min(alpha, 1.0), 0.0)
+    rgb(channel(a, 197.0) * 65536 + channel(a, 216.0) * 256 + channel(a, 246.0))
+}
+
+priv fn channel(a: f64, full: f64) -> u32 { (255.0 - a * (255.0 - full)).to_u32() }
+
+/// `.page-column`: the accent at 2.5% with 26% edges, fading out below the content.
+fn printable_column(s: State, mut v: ui.View<Msg>, width: f64, height: f64) {
+    let solid = std.f64.max(height - FADE_OUT, 0.0)
+    column_slice(s, mut v, 0, 0.0, solid, width, 1.0)
+    let step = (height - solid) / FADE_STEPS.to_f64()
+    for i in 0..FADE_STEPS {
+        let alpha = 1.0 - (i.to_f64() + 0.5) / FADE_STEPS.to_f64()
+        column_slice(s, mut v, i + 1, solid + i.to_f64() * step, step, width, alpha)
+    }
+}
+
+fn column_slice(s: State, mut v: ui.View<Msg>, key: u64, top: f64, height: f64, width: f64, alpha: f64) {
+    let fill = v.style(ui.Style { bg: .Some(rgba(0x2f6fdf, (0.045 * alpha).to_f32())) })
+    let edge = v.style(ui.Style { bg: .Some(guide(alpha)) })
+    v.col_ix(2000000 + key, ui.Box { w: .Hug, pad: inset(px(s, ORIGIN_X), px(s, ORIGIN_Y + top)) }) { mut v =>
+        v.row("slice", ui.Box { w: .Fixed(px(s, width.floor() + 1.0)), h: .Fixed(px(s, height)), style: fill }) { mut v =>
+            v.rect("left", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
+            v.rect("gap", ui.Box { w: .Fill, h: .Fixed(1.0) })
+            v.rect("right", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
+        }
+    }
+}
+
+/// `.page-break` across the paper's width, fading into the margins, and `.page-label` beside
+/// the column.
+fn page_start(s: State, mut v: ui.View<Msg>, page: u64, at: f64, paper_w: f64, margin: f64, column: f64) {
+    let y = ORIGIN_Y + at
+    let fade = margin * 0.75
+    let from = ORIGIN_X - margin
+    v.col_ix(3000000 + page, ui.Box { w: .Hug }) { mut v =>
+        v.stack("parts", ui.Box { w: .Hug }) { mut v =>
+        line_part(s, mut v, 0, from + fade, y, paper_w - 2.0 * fade, 1.0)
+        let step = fade / 8.0
+        for i in 0..8u64 {
+            let alpha = (i.to_f64() + 0.5) / 8.0
+            line_part(s, mut v, i + 1, from + i.to_f64() * step, y, step, alpha)
+            line_part(s, mut v, i + 9, from + paper_w - (i.to_f64() + 1.0) * step, y, step, alpha)
+        }
+        let pill = v.style(ui.Style { bg: .Some(rgb(0xeef3fc)), radius: px(s, 8.0) })
+        v.col("tag", ui.Box { w: .Hug, pad: inset(px(s, ORIGIN_X + column + 12.0), px(s, y - 8.0)) }) { mut v =>
+            v.row("page", ui.Box { w: .Fixed(px(s, 47.3)), h: .Fixed(px(s, 16.0)), style: pill, align: .Center, justify: .Center }) { mut v =>
+                line_text(mut v, "label", page_label(s, page), px(s, 10.0), 2, rgb(0x1c4386))
+            }
+        }
+        }
+    }
+}
+
+priv fn page_label(s: State, page: u64) -> str {
+    quire.i18n.tv(s.dlg.lang, "canvas.page", [quire.i18n.Arg.of_str("n", "${page + 1}")])
+}
+
+/// A piece of a break line; what lies left of the view is cut off.
+fn line_part(s: State, mut v: ui.View<Msg>, key: u64, x: f64, y: f64, width: f64, alpha: f64) {
+    let left = std.f64.max(x, 0.0)
+    let w = x + width - left
+    if w <= 0.0 { return }
+    let ink = v.style(ui.Style { bg: .Some(guide(alpha)) })
+    v.col_ix(key, ui.Box { w: .Hug, pad: inset(px(s, left), px(s, y)) }) { mut v =>
+        v.rect("line", ui.Box { w: .Fixed(px(s, w)), h: .Fixed(1.0), style: ink })
+    }
+}

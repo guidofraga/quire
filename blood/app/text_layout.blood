@@ -314,7 +314,8 @@ fn italic_face<Msg>(mut v: ui.View<Msg>) -> u8 {
 /// Paints a sheet in a box of its own size at zoom `z`.
 pub fn paint<Msg>(mut v: ui.View<Msg>, key: str, s: Sheet, width: f64, z: f64) {
     let size = ui.Size { w: (width * z).to_f32(), h: (s.height * z).to_f32() }
-    let g = v.open_stack(key, ui.Box.fixed(size.w, size.h))
+    // room below the last line: its descenders reach past a tight line box
+    let g = v.open_stack(key, ui.Box.fixed(size.w, size.h + (6.0 * z).to_f32()))
     let n = s.bars.len()
     let page: u64 = 0
     while page * 64 < n {
@@ -325,6 +326,8 @@ pub fn paint<Msg>(mut v: ui.View<Msg>, key: str, s: Sheet, width: f64, z: f64) {
     }
     if s.discs.len() > 0 { v.canvas_static("dots", size) { c => paint_discs(mut c, s.discs, z) } }
     let k: u64 = 0
+    // baselines moved down below, for the formulas on the same line
+    let moved: Vec<(f64, f64)> = []
     for r in s.runs {
         let l = r.look
         let face = face_of(l)
@@ -333,24 +336,37 @@ pub fn paint<Msg>(mut v: ui.View<Msg>, key: str, s: Sheet, width: f64, z: f64) {
         // font the system answered with
         let want = r.w * z
         let natural = v.measure_text(r.text, ui.Font.sized((l.size * z).to_f32(), face)).to_f64()
-        let factor: f64 = if natural > 0.0 && want > 0.0 { std.f64.min(std.f64.max(want / natural, 0.85), 1.15) } else { l.wide }
+        // the check marks are not in the face their width was taken from
+        let mark = r.text == "✓" || r.text == "✗"
+        // (the original's marks come out about 1.4 times the size of this face's)
+        let factor: f64 = if mark { l.wide * 1.2 } else if natural > 0.0 && want > 0.0 { std.f64.min(std.f64.max(want / natural, 0.85), 1.15) } else { l.wide }
+        // the window shapes Quire Text a little wider than measure_text says
+        if l.face == SERIF && !mark { factor *= 0.9935 }
         let style = v.style(ui.Style { color: .Some(ink(l.color)), font: ui.Font.sized((l.size * factor * z).to_f32(), face) })
         let m = metrics(l.face)
-        let tall: f64 = (m.0 + m.1) * l.size * l.wide
+        // a little over the face's own height, centred, so descenders are never cut
+        let tall: f64 = (m.0 + m.1) * l.size * factor + 12.0
         // where the renderer's baseline falls against the original's
         let nudge = if l.face == SERIF { 0.6 } else if l.face == ARIAL { -0.8 } else if l.face == SANS { -1.2 } else { 0.0 }
-        let y: f64 = r.base + l.shift - m.0 * l.size * l.wide + nudge
-        // a box cannot start above the sheet: shrink it about its centre instead
+        let y: f64 = r.base + l.shift - m.0 * l.size * factor - 6.0 + nudge
+        let y_wanted = y
+        // a box cannot start above the sheet: shrink it about its centre instead, moving the
+        // centre down just as far as the descenders (the box clips them) need
         if y < 0.0 {
-            tall += 2.0 * y
+            let size = l.size * factor
+            let centre = std.f64.max(y + tall / 2.0, ((m.0 - m.1) / 2.0 + 0.29) * size)
+            moved.push((r.base, centre - (y_wanted + tall / 2.0)))
+            tall = 2.0 * centre
             y = 0.0
         }
-        quire.app.math_view.place_text(mut v, k, r.text, (r.x * z).to_f32(), (y * z).to_f32(), (r.w * z).to_f32(), (tall * z).to_f32(), style)
+        quire.app.math_view.place_text(mut v, k, r.text, (r.x * z).to_f32(), (y * z).to_f32(), ((if mark { r.w * 1.2 } else { r.w }) * z).to_f32(), (tall * z).to_f32(), style)
         k += 1
     }
     for f in s.math {
+        let drop: f64 = 0.0
+        for d in moved { if d.0 == f.base { drop = d.1 } }
         let m = quire.app.math_view.measure(f.e, (f.size * z).to_f32())
-        let hold = v.open_col_ix(k, ui.Box { pad: ui.Insets { left: std.f32.max((f.x * z).to_f32(), 0.0), top: std.f32.max((f.base * z).to_f32() - m.2, 0.0), right: 0.0, bottom: 0.0, specified: true } })
+        let hold = v.open_col_ix(k, ui.Box { pad: ui.Insets { left: std.f32.max((f.x * z).to_f32(), 0.0), top: std.f32.max(((f.base + drop) * z).to_f32() - m.2, 0.0), right: 0.0, bottom: 0.0, specified: true } })
         let names = quire.app.math_view.Names { units: f.units.clone(), constants: f.constants.clone() }
         quire.app.math_view.draw_named(mut v, "m", f.e, (f.size * z).to_f32(), ink(f.ink), names)
         v.end(move hold)
