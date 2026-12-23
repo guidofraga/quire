@@ -37,8 +37,9 @@ priv fn custom_units(d: quire.doc.Document) -> Vec<UnitDef> {
     out
 }
 
-priv fn fresh(d: quire.doc.Document, mut errors: Vec<str>) -> quire.eval.Worksheet {
+priv fn fresh(d: quire.doc.Document, mut errors: Vec<str>, large_stack: bool) -> quire.eval.Worksheet {
     let w = quire.eval.Worksheet.new(settings_of(d))
+    w.env.large_stack = large_stack
     w.env.data = quire.service.spreadsheets.data_files(d)
     errors.clear()
     for u in custom_units(d) {
@@ -49,9 +50,9 @@ priv fn fresh(d: quire.doc.Document, mut errors: Vec<str>) -> quire.eval.Workshe
     w
 }
 
-pub fn evaluate(d: quire.doc.Document, tables: bool) -> Evaluated {
+pub fn evaluate(d: quire.doc.Document, tables: bool, large_stack: bool = false) -> Evaluated {
     let unit_errors: Vec<str> = []
-    let w = fresh(d, mut unit_errors)
+    let w = fresh(d, mut unit_errors, large_stack)
     let inputs = math_inputs(d, tables)
     let outcomes = w.run(inputs)
     let units = w.env.units.clone()
@@ -63,7 +64,7 @@ pub fn evaluate(d: quire.doc.Document, tables: bool) -> Evaluated {
         let lines: Vec<quire.eval.MathInput> = []
         for i in 0..fields.len() { lines.push(field_input(mut fields[i], inputs, outcomes)) }
         for line in move lines { inputs.push(move line) }
-        let again = fresh(d, mut unit_errors)
+        let again = fresh(d, mut unit_errors, large_stack)
         outcomes = again.run(inputs)
         for i in 0..fields.len() {
             if first + i < outcomes.len() { settle(fields[i], mut outcomes[first + i]) }
@@ -76,8 +77,8 @@ priv fn parsed(text: str) -> Option<quire.ast.Expr> {
     try { .Some(quire.ast.parse(text)?) } catch { quire.ast.ParseError { .. } => .None }
 }
 
-pub fn report(d: quire.doc.Document) -> Report {
-    let ev = evaluate(d, true)
+pub fn report(d: quire.doc.Document, large_stack: bool = false) -> Report {
+    let ev = evaluate(d, true, large_stack)
     let regions: Vec<RegionView> = []
     let error_count: u64 = 0
     let n = std.num.min<u64>(ev.inputs.len(), ev.outcomes.len())

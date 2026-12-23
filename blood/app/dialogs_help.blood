@@ -1,0 +1,158 @@
+/// Help: a one-page quick reference (app/src/HelpDialog.tsx). Rows generated from it.
+namespace quire.app
+
+/// kind (0 heading, 1 prose keys, 2 code), then key and value: an i18n key with `name=value` arguments, or a literal when the key is empty.
+priv const DLG_HELP: [(u64, str, str, str, str); 103] = [
+    (0, "help.writing", "", "", ""),
+    (1, "help.writing.click.keys", "", "help.writing.click", ""),
+    (1, "help.writing.word.keys", "", "help.writing.word", ""),
+    (1, "", "\"", "help.writing.quote", ""),
+    (1, "help.writing.inline.keys", "keys=Shift+Ctrl+M", "help.writing.inline", ""),
+    (1, "", "Return", "help.writing.return", ""),
+    (1, "", "Tab / ⇧Tab", "help.writing.tab", ""),
+    (1, "", "Ctrl+G", "help.writing.greek", ""),
+    (1, "", "\\alpha, \\sqrt, \\int…", "help.writing.latex", ""),
+    (1, "", "\\text, \\plot, \\table", "help.writing.mathCommands", ""),
+    (1, "", "\\math, \\ref", "help.writing.textCommands", ""),
+    (1, "help.writing.toText.keys", "keys=Shift+Ctrl+T", "help.writing.toText", ""),
+    (0, "help.math", "", "", ""),
+    (2, "", "L : 6 m", "help.math.define", ""),
+    (2, "", "g ~ 9.81 m/s^2", "help.math.global", ""),
+    (2, "", "M =", "help.math.result", ""),
+    (2, "", "M = kN*m", "help.math.unit", ""),
+    (2, "", "diff(M(x), x) →", "help.math.symbolic", ""),
+    (2, "", "int(f, x, a, b) →, solve(a == b, x) →", "help.math.integrals", ""),
+    (2, "", "factor(e) →, expand(e) →, simplify(e) →", "help.math.factor", ""),
+    (2, "", "series(f, x, x0, n) →, lim(f, x, a) →", "help.math.series", ""),
+    (2, "help.math.pickUnit.keys", "", "help.math.pickUnit", ""),
+    (2, "", "A_net, L.span", "help.math.subscripts", ""),
+    (2, "", "f(x) := x^2", "help.math.function", ""),
+    (2, "", "[1, 2; 3, 4]", "help.math.matrix", ""),
+    (2, "", "1..10, range(0, 1, 0.1)", "help.math.ranges", ""),
+    (2, "", "a == b, a <= b", "help.math.comparisons", ""),
+    (2, "", "if(σ <= f, \"OK\", \"NO\")", "help.math.choice", ""),
+    (0, "help.units", "", "", ""),
+    (2, "", "2 m + 30 cm", "help.units.noMarker", ""),
+    (2, "help.units.variable.keys", "", "help.units.variable", ""),
+    (2, "", "500 g, m*g", "help.units.grams", ""),
+    (2, "help.units.constant.keys", "", "help.units.constant", ""),
+    (2, "help.units.complete.keys", "", "help.units.complete", ""),
+    (2, "help.units.cycle.keys", "keys=Alt+", "help.units.cycle", ""),
+    (2, "help.units.dotted.keys", "", "help.units.dotted", ""),
+    (2, "", "kN, MPa, kgf, tonnef, psi, ksi, ft, in, °C", "help.units.systems", ""),
+    (2, "help.units.results.keys", "", "help.units.results", ""),
+    (0, "help.functions", "", "", ""),
+    (2, "", "sqrt, root(x, n), exp, ln, log, abs, sign", "help.functions.basics", ""),
+    (2, "", "sin, cos, tan, asin…, sinh…, atan2", "help.functions.trig", ""),
+    (2, "", "round(x, n), floor, ceil, trunc, mod, min, max", "help.functions.rounding", ""),
+    (2, "", "sum(e, i, 1, n), prod(…), int(f, x, a, b), diff(f, x)", "help.functions.calculus", ""),
+    (2, "", "solve(k*x == F, x, a, b), solve(e, x)", "help.functions.root", ""),
+    (2, "", "solve([e1; e2], [x; y]), solve(e, x, x0)", "help.functions.systems", ""),
+    (2, "", "lsolve(A, b), linterp(xs, ys, x)", "help.functions.linear", ""),
+    (2, "", "rkfixed(y0, t0, t1, n, D), Rkadapt(…)", "help.functions.odes", ""),
+    (2, "", "slope, intercept, line, corr (vx, vy)", "help.functions.lineFit", ""),
+    (2, "", "polyfit(vx, vy, k), linfit(vx, vy, F)", "help.functions.leastSquares", ""),
+    (2, "", "interp(cspline(vx, vy), vx, vy, x)", "help.functions.spline", ""),
+    (2, "", "median, percentile(v, p), var, stdev", "help.functions.statistics", ""),
+    (2, "", "Ceil(x, y), Floor, Round, Trunc", "help.functions.multiple", ""),
+    (2, "", "det, inverse, transpose, identity, rows, cols", "help.functions.matrices", ""),
+    (2, "", "matrix(r, c), diag(v), submatrix(M, r1, r2, c1, c2)", "help.functions.building", ""),
+    (2, "", "minor, alg, rank, norm1, normi, norme, reverse", "help.functions.moreMatrix", ""),
+    (2, "", "findrows(M, x, j), strlen, str2num, UnitsOf", "help.functions.finding", ""),
+    (2, "", "Gamma, lgamma, erf, erfc, besselJ/Y/I/K(n, x), sinc, hypot, cbrt, log2, nCr, nPr, gcd, lcm, IsDefined(x)", "help.functions.special", ""),
+    (2, "", "mean, mode, prod, cumsum, linspace, clamp, sort, norm, dot, cross, length, stack, augment", "help.functions.vectors", ""),
+    (0, "help.tables", "", "", ""),
+    (2, "", "12 kN, 1,5, 15%, Dead", "help.tables.values", ""),
+    (2, "", "=B2*C2, =SUM(D2:D4)", "help.tables.formulas", ""),
+    (2, "", "=IF(B5<=C5, \"OK\", \"FAIL\")", "help.tables.compare", ""),
+    (2, "", "SUMIF, COUNTIF, VLOOKUP, INDEX, MATCH", "help.tables.more", ""),
+    (2, "", "=σ, =B2 + 5 kN", "help.tables.variables", ""),
+    (2, "help.tables.name.keys", "", "help.tables.name", ""),
+    (0, "help.notebook", "", "", ""),
+    (1, "help.notebook.drag.keys", "", "help.notebook.drag", ""),
+    (1, "help.notebook.pick.keys", "mod=Ctrl+|shift=Shift+", "help.notebook.pick", ""),
+    (1, "", "↑ ↓, ← →", "help.notebook.arrows", ""),
+    (1, "", "Alt+↑ / Alt+↓", "help.notebook.reorder", ""),
+    (1, "", "Enter, F2", "help.notebook.open", ""),
+    (1, "", "Delete", "help.notebook.trash", ""),
+    (1, "help.notebook.undo.keys", "keys=Ctrl+Z", "help.notebook.undo", ""),
+    (0, "help.keyboard", "", "", ""),
+    (1, "", "Ctrl+K", "help.keys.palette", ""),
+    (1, "", "Tab / ⇧Tab", "help.keys.tab", ""),
+    (1, "help.keys.select.keys", "keys=Alt+", "help.keys.select", ""),
+    (1, "", "F6 / ⇧F6", "help.keys.panes", ""),
+    (1, "", "Shift+F10", "help.keys.contextMenu", ""),
+    (1, "help.keys.definition.keys", "keys=Ctrl+", "help.keys.definition", ""),
+    (1, "", "Ctrl+F / Alt+Ctrl+F", "help.keys.find", ""),
+    (1, "", "F3 / Shift+F3", "help.keys.findNext", ""),
+    (1, "", "Ctrl+'", "help.keys.nextError", ""),
+    (1, "", "Alt+Ctrl+R", "help.keys.display", ""),
+    (1, "", "Ctrl+D", "help.keys.duplicate", ""),
+    (1, "", "Alt+Ctrl+T", "help.keys.table", ""),
+    (1, "", "Alt+Ctrl+P", "help.keys.plot", ""),
+    (1, "help.keys.ref.keys", "keys=Shift+Ctrl+R", "help.keys.ref", ""),
+    (1, "", "Enter / F2, Esc", "help.keys.cell", ""),
+    (1, "", "Shift+Ctrl+N", "help.keys.template", ""),
+    (1, "", "Shift+Ctrl+M / Shift+Ctrl+T", "help.keys.insert", ""),
+    (1, "", "Shift+Ctrl+P", "help.keys.view", ""),
+    (1, "help.keys.text.keys", "mod=Ctrl+|shift=Shift+|alt=Alt+", "help.keys.text", ""),
+    (1, "help.keys.grid.keys", "mod=Ctrl+", "help.keys.grid", ""),
+    (1, "", "Alt+Ctrl+I", "help.keys.inspector", ""),
+    (1, "", "Ctrl+E", "help.keys.pdf", ""),
+    (1, "", "Shift+Ctrl+I", "help.keys.image", ""),
+    (1, "", "Ctrl+P", "help.keys.print", ""),
+    (1, "help.keys.move.keys", "", "help.keys.move", ""),
+    (1, "help.keys.resize.keys", "mod=Ctrl+|shift=Shift+", "help.keys.resize", ""),
+    (1, "help.keys.plot3d.keys", "", "help.keys.plot3d", ""),
+    (1, "help.keys.pan.keys", "", "help.keys.pan", "mod=Ctrl+"),
+    (1, "help.keys.free.keys", "mod=Ctrl+", "help.keys.free", ""),
+]
+
+fn dlg_help_text(s: State, key: str, arg: str) -> str {
+    if key == "" { return arg.clone() }
+    let args: Vec<quire.i18n.Arg> = []
+    if arg != "" {
+        for pair in arg.split("|") {
+            let p = pair.split("=")
+            if p.len() >= 2 { args.push(quire.i18n.Arg.of_str(p[0], pair[p[0].len() + 1..].clone())) }
+        }
+    }
+    quire.i18n.tv(s.dlg.lang, key, args)
+}
+
+fn dlg_help(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let g1 = dlg_frame_open(s, mut v, 680.0, 700.0, dlg_t(s, "help.heading"))
+    let x = ((v.vp().w - 680.0) / 2.0).round()
+        let g2 = dlg_body_open(mut v, x, 680.0, 700.0, 18.0)
+            for i in 0..DLG_HELP.len() {
+                let (kind, a, aa, b, ba) = DLG_HELP[i]
+                if kind == 0 {
+                    v.col("h$i", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 13.0, right: 0.0, bottom: 7.0 } }) { mut v =>
+                        chrome_line(mut v, "t", upper(dlg_t(s, a)), 11.0, ui.FACE_SEMIBOLD, k.muted, 15.0)
+                    }
+                    continue
+                }
+                let kf = if kind == 2 { ui.Font.sized(12.0, ui.FACE_MONO) } else { ui.Font.sized(12.0, ui.FACE_MEDIUM) }
+                let keys = dlg_wrap(mut v, dlg_help_text(s, a, aa), kf, 295.0)
+                let text = dlg_wrap(mut v, dlg_help_text(s, b, ba), ui.Font.sized(13.0, 0), 346.0)
+                let lines: u64 = std.num.max<u64>(keys.len(), text.len())
+                let high = dlg_f(lines) * 18.25 + 9.0
+                v.col("r$i", ui.Box { w: .Fixed(642.0), h: .Fixed(high) }) { mut v =>
+                    let rule = v.style(ui.Style { bg: .Some(k.border) })
+                    v.rect("rule", ui.Box { w: .Fixed(642.0), h: .Fixed(1.0), style: rule })
+                    v.row("cells", ui.Box { w: .Fixed(642.0), h: .Fixed(high - 1.0), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+                        v.col("k", ui.Box { w: .Fixed(295.3), h: .Hug }) { mut v =>
+                            let st = v.style(ui.Style { color: .Some(k.ink), font: kf })
+                            for j in 0..keys.len() { v.text_box("l$j", keys[j], .Fixed(295.0), .Fixed(18.25), st) }
+                        }
+                        v.col("v", ui.Box { w: .Fixed(346.0), h: .Hug }) { mut v =>
+                            let st = v.style(ui.Style { color: .Some(k.ink), font: ui.Font.sized(13.0, 0) })
+                            for j in 0..text.len() { v.text_box("l$j", text[j], .Fixed(346.0), .Fixed(18.25), st) }
+                        }
+                    }
+                }
+            }
+        dlg_body_close(mut v, move g2)
+    v.end(move g1)
+}

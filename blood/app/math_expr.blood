@@ -235,6 +235,15 @@ fn walk(e: quire.ast.Expr, env: Env, names: Names, depth: u64) -> Mbox {
         }
         .Define { lhs, rhs, global } => {
             let out = walk(lhs, env, names, d)
+            if names.marked.len() > 0 {
+                if lhs is .Ident(n) && n == names.marked {
+                    let x: f32 = 1.0
+                    while x + 1.0 <= out.w {
+                        line(mut out, x, 3.5, x + 1.2, 3.5, 1.0)
+                        x += 3.0
+                    }
+                }
+            }
             operator(mut out, if global { "≡" } else { "≔" }, 0.278, env)
             add(mut out, walk(rhs, env, names, d))
             out
@@ -348,11 +357,10 @@ fn call(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) ->
     if (name == "sum" || name == "prod" || name == "product") && n == 4 {
         let small = script(env)
         let under = walk(args[1], small, names, d)
-        add(mut under, upright("=", small))
+        operator(mut under, "=", 0.278, small)
         add(mut under, walk(args[2], small, names, d))
-        let out = limits(big(if name == "sum" { "∑" } else { "∏" }, 1.35, env), walk(args[3], small, names, d), under, env)
-        add(mut out, space(0.16, env))
-        add(mut out, operand(args[0], 6, env, names, d))
+        let out = limits(big(if name == "sum" { "∑" } else { "∏" }, 1.25, env), walk(args[3], small, names, d), under, env)
+                add(mut out, operand(args[0], 6, env, names, d))
         return out
     }
     if name == "int" && (n == 4 || n == 2) {

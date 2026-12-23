@@ -44,6 +44,9 @@ pub struct View<Msg> {
     now_ns: u64
     /// Control `Id` hovered when this `View` began drawing (`ui.Id.none()` when none).
     priv hovered: ui.Id = ui.Id.none()
+    /// Where the last secondary click was (-1: none yet), read with `View.context_point`.
+    context_x: f32 = -1.0
+    context_y: f32 = -1.0
     /// Set when `draw` read the viewport, so a resize rebuilds instead of relaying out.
     reads_viewport: bool
     /// Set when `draw` queried hover state, so hover changes rebuild instead of painting in place.
@@ -218,6 +221,9 @@ pub fn View.is_hovered<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool {
     v.reads_hover = true
     !id.is_none() && v.hovered == id
 }
+
+/// The point of the last secondary (right) click in window points, (-1, -1) before the first.
+pub fn View.context_point<Msg>(v: ui.View<Msg>) -> (f32, f32) { (v.context_x, v.context_y) }
 
 /// Whether `id` is the hovered control or an ancestor container of it in the previously committed
 /// declaration (`false` for `ui.Id.none()`); marks the frame hover-dependent so hover changes
