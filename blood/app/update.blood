@@ -38,6 +38,8 @@ namespace quire.app
     ToggleShow
     Quit
     Refocus
+    /// A region dragged this far, in document px, from where it was picked up.
+    Drag { id: str, dx: f64, dy: f64, done: bool }
     /// A click on empty paper, at document coordinates.
     PageClick { x: f64, y: f64 }
     /// A choice control picked its option.
@@ -84,10 +86,13 @@ pub fn region_id(s: State) -> ui.Id {
 
 pub fn path_field_id(s: State) -> ui.Id {
     if s.screen is .Welcome { ui.key("app").child("welcome").child("card").child("open").child("path") }
-    else { ui.key("app").child("root").child("saveas").child("path") }
+    else { ui.key("app").child("root").child("main").child("saveas").child("path") }
 }
 
 fn recent_file() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(dir) && dir != "" {
+        return .Some(std.path.join(dir, "quire/recent-blood"))
+    }
     let home = std.sys.Env.var("HOME")?
     .Some(std.path.join(home, ".config/quire/recent-blood"))
 }
@@ -111,6 +116,7 @@ fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
         if p != path && list.len() < 8 { list.push(p.clone()) }
     }
     s.recent = move list
+    if s.private_run { return }
     let .Some(file) = recent_file() else { return }
     let text = std.text.join(s.recent, "\n")
     try {
@@ -377,7 +383,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             s.commit()
             if s.path == "" {
                 s.saving_as = true
-                cmds.focus(path_field_id(s))
+                refocus(mut cmds)
             } else {
                 let path = s.path.clone()
                 s.save_to(path)
@@ -387,7 +393,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             s.commit()
             s.saving_as = true
             s.path_field = s.path.clone()
-            cmds.focus(path_field_id(s))
+            refocus(mut cmds)
         }
         .PathTyped(text) => s.path_field = text.clone()
         .PathDone => {
@@ -447,6 +453,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             else if (std.num.parse_u64(n) ?? 99u64) <= 17 { s.set_display("decimals", n, true) }
         }
         .ToggleShow => s.toggle_show()
+        .Drag { id, dx, dy, done } => s.drag_region(id, dx, dy, done)
         .PageClick { x, y } => {
             s.start_line(x, y)
             refocus(mut cmds)
@@ -466,7 +473,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             s.selected = id.clone()
             s.menu = "context-menu"
         }
-        .Refocus => cmds.focus(editor_id(s) ?? region_id(s))
+        .Refocus => cmds.focus(if s.saving_as { path_field_id(s) } else { editor_id(s) ?? region_id(s) })
         .Quit => {
             s.commit()
             if s.may_discard("quit") { cmds.quit() }

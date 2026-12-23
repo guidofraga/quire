@@ -1,0 +1,53 @@
+/// Port of the placement and list tests of app/src/names.test.ts and of symbols.test.ts.
+namespace quire.app.completion
+
+fn demo_rows(a: str, b: str) -> Vec<CompletionRow> {
+    let out: Vec<CompletionRow> = Vec.new()
+    for n in [a.clone(), b.clone()] {
+        out.push(CompletionRow { name: n.clone(), insert: n.clone(), glyph: "", note: "", detail: "", kind: "", quoted_only: false, text_only: false })
+    }
+    out
+}
+
+test "the list goes below the caret, above its line near the bottom, and inside sideways" {
+    let (x, y) = place_list(100.0, 200.0, .Some(170.0), 300.0, 250.0, 1000.0, 800.0)
+    assert x == 100.0 && y == 200.0
+    let (_x2, y2) = place_list(100.0, 700.0, .Some(670.0), 300.0, 250.0, 1000.0, 800.0)
+    assert y2 == 420.0
+    let (x3, _y3) = place_list(900.0, 200.0, .None, 300.0, 250.0, 1000.0, 800.0)
+    assert x3 == 692.0
+}
+
+test "the same list again keeps the chosen row, and Escape closes it" {
+    let l: Option<CompletionList> = .None
+    show_list(mut l, demo_rows("a", "b"), .Units, true, 0.0, 0.0, .None)
+    // Enter on a suggestion never looked at finishes the line
+    assert completion_key(mut l, .Enter) == CompletionOutcome.PassClosed
+    show_list(mut l, demo_rows("a", "b"), .Units, true, 0.0, 0.0, .None)
+    assert completion_key(mut l, .Up) == CompletionOutcome.Moved
+    show_list(mut l, demo_rows("x", "b"), .Units, true, 0.0, 0.0, .None)
+    assert completion_key(mut l, .Enter) == CompletionOutcome.PickAndPass(1)
+    show_list(mut l, demo_rows("a", "b"), .Symbols, false, 0.0, 0.0, .None)
+    assert completion_key(mut l, .Down) == CompletionOutcome.Moved
+    assert completion_key(mut l, .Tab) == CompletionOutcome.Pick(1)
+    show_list(mut l, demo_rows("a", "b"), .Symbols, false, 0.0, 0.0, .None)
+    assert completion_key(mut l, .Escape) == CompletionOutcome.Closed
+    assert l.is_none()
+}
+
+test "symbol names follow the interface's language" {
+    assert symbol_label(.Es, "sqrt", "Square root") == "Raíz cuadrada"
+    assert symbol_label(.PtBr, "sqrt", "Square root") == "Raiz quadrada"
+    assert symbol_label(.En, "sqrt", "Square root") == "Square root"
+    assert symbol_label(.Es, "matrix", "2 × 2") == "2 × 2"
+    let sq = symbol_rows(.Es, quire.mathedit.completions("sq", 8))
+    assert sq[0].glyph == "Cuadrado"
+    assert category_title(.Es, "fraction") == "Fracción"
+    let table = popular_rows(.Es)[2].note.clone()
+    assert table == "\\table  insertar una tabla"
+}
+
+test "values are shown as the interface writes them" {
+    assert pretty_value("1*10^-3 'km") == "1·10⁻³ km"
+    assert pretty_value("25 'kN/'m^(3)") == "25 kN/m³"
+}

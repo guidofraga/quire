@@ -187,7 +187,7 @@ fn named(of_region: Option<str>, given: str) -> str {
 fn number(v: f64, step: f64, group: bool) -> str {
     let s = fmt(v, step)
     let s = if group { quire.app.math_view.group_digits(s) } else { s }
-    s.replace("-", "−")
+    s
 }
 
 fn step_of(t: Vec<f64>) -> f64 { if t.len() > 1 { t[1] - t[0] } else { 1.0 } }
@@ -272,7 +272,7 @@ fn axis_ticks(s: Scale, count: u64) -> Vec<f64> {
 }
 
 fn tick_text(s: Scale, t: Vec<f64>, v: f64, group: bool) -> str {
-    if s.log { log_label(v).replace("-", "−") } else { number(v, step_of(t), group) }
+    if s.log { log_label(v) } else { number(v, step_of(t), group) }
 }
 
 /// Grid lines, axes and dots sit on whole pixels of a 2x screen.
@@ -336,7 +336,7 @@ fn draw_2d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
                 if !f.holds(px, py) { continue }
                 dot(mut s, px, py, 10.0, ui.Color.from_rgb(0xffffff, 1.0))
                 dot(mut s, px, py, 6.0, series_color(p, k))
-                let value = sig4(p.series[k].ys[i]).replace("-", "−")
+                let value = sig4(p.series[k].ys[i])
                 extrema.push((px, py, if unit.len() > 0 { "$value $unit" } else { value }))
             }
         }
