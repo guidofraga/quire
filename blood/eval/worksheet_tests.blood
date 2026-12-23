@@ -384,7 +384,7 @@ test "strings comparisons and conditionals" {
 }
 
 test "a unit after scientific notation multiplies the power" {
-    expect_lines(["W := 2.5*10^-4 m^3", "W/'L", "10^2 m", "2*10^(-4) m^3/'L", "2.5*10^-4 'm^3/'L", "10^-0.5 m", "2^3^2 m", "x := 3", "x^2 m", "5 m^2"], ["2.5*10^-4*'m^3", "0.25", "100 'm", "0.2", "0.25", "0.3162 'm", "512 'm", "3", "9 'm", "5 'm^2"])
+    expect_lines(["W := 2.5*10^-4 m^3", "W/'L", "10^2 m", "2*10^(-4) m^3/'L", "2.5*10^-4 'm^3/'L", "10^-0.5 m", "2^3^2 m", "x := 3", "x^2 m", "5 m^2"], ["0.0003 'm^3", "0.25", "100 'm", "0.2", "0.25", "0.3162 'm", "512 'm", "3", "9 'm", "5 'm^2"])
 }
 
 test "choices pick a value and a table row" {

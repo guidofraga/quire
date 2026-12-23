@@ -1,8 +1,0 @@
-namespace quire.eval
-
-test "zz" {
-    let w = Worksheet.new(DisplaySettings {})
-    let got: str = ""
-    for o in w.run([MathInput { id: "0", expr: "W := 2.5*10^-4 m^3", show: true }, MathInput { id: "1", expr: "W/'L", show: true }, MathInput { id: "2", expr: "10^-0.5 m", show: true }, MathInput { id: "3", expr: "2^3^2 m", show: true }, MathInput { id: "4", expr: "10^2 m", show: true }, MathInput { id: "5", expr: "2*10^(-4) m^3/'L", show: true }]) { got = "$got${o.shown ?? ""}${o.error ?? ""} | " }
-    assert got == ""
-}
