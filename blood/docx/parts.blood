@@ -1,0 +1,295 @@
+/// The parts of the package around the body: styles, numbering, relationships, headers and
+/// footers' section, and the ZIP (the Rust `package.rs`).
+namespace quire.docx
+
+pub const NAMESPACES: str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\""
+
+const REL: str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+const XML_DECL: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+
+/// One relationship; `kind` is the last word of its type (`image`, `hyperlink`, `header`…).
+pub struct Rel { id: str, kind: str, target: str, external: bool = false }
+
+pub struct Media { name: str, bytes: Vec<u8> }
+
+/// An ordered list's number format, level text (`%.`) and start.
+pub struct Ordered { format: str, text: str, start: u64 }
+
+fn rels_xml(rels: Vec<Rel>) -> str {
+    let s: str = "$XML_DECL<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+    for r in rels {
+        let mode: str = if r.external { " TargetMode=\"External\"" } else { "" }
+        s.push("<Relationship Id=\"${r.id}\" Type=\"$REL/${r.kind}\" Target=\"${esc(r.target)}\"$mode/>")
+    }
+    s.push("</Relationships>")
+    s
+}
+
+/// The typeset heading scale of the body size, and space before and after (twips at 10.5 pt).
+fn typeset_heading(level: u64) -> Option<f64> {
+    if level == 1 { .Some(14.0 / 10.5) } else if level == 2 { .Some(12.0 / 10.5) } else if level == 3 { .Some(1.0) } else { .None }
+}
+
+const TYPESET_TITLE: f64 = 20.0 / 10.5
+
+fn scaled(size: u32, k: f64) -> u32 { (size.to_f64() * k).round().to_i64().to_u32() }
+
+fn sz(hp: u32) -> str { "<w:sz w:val=\"$hp\"/><w:szCs w:val=\"$hp\"/>" }
+
+fn whole(x: f64) -> i64 { x.round().to_i64() }
+
+fn table_borders_style() -> str { all_borders("single", 4, "9AA3AF") }
+
+fn styles_xml(font_name: str, size: u32, typeset: bool) -> str {
+    let font = esc(font_name)
+    let line: u64 = if typeset && font == "Calibri" { 256 } else if typeset { 266 } else { 269 }
+    let s: str = "$XML_DECL<w:styles $NAMESPACES><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"$font\" w:hAnsi=\"$font\" w:eastAsia=\"$font\" w:cs=\"$font\"/>${sz(size)}<w:lang w:val=\"en-GB\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"0\" w:line=\"$line\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>"
+    s.push("<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style>")
+    s.push("<w:style w:type=\"character\" w:default=\"1\" w:styleId=\"DefaultParagraphFont\"><w:name w:val=\"Default Paragraph Font\"/><w:uiPriority w:val=\"1\"/><w:semiHidden/><w:unhideWhenUsed/></w:style>")
+    s.push("<w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/><w:semiHidden/><w:unhideWhenUsed/><w:tblPr><w:tblInd w:w=\"0\" w:type=\"dxa\"/><w:tblCellMar><w:top w:w=\"0\" w:type=\"dxa\"/><w:left w:w=\"108\" w:type=\"dxa\"/><w:bottom w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr></w:style>")
+    s.push("<w:style w:type=\"numbering\" w:default=\"1\" w:styleId=\"NoList\"><w:name w:val=\"No List\"/><w:semiHidden/><w:unhideWhenUsed/></w:style>")
+    let body = size.to_f64() / 21.0
+    for n in 0..6u64 {
+        let level = n + 1
+        let spacing: str = ""
+        let r: str = ""
+        if typeset {
+            if typeset_heading(level) is .Some(k) {
+                let before: f64 = if level == 1 { 170.0 } else if level == 2 { 140.0 } else { 110.0 }
+                let after: f64 = if level == 1 { 80.0 } else if level == 2 { 60.0 } else { 40.0 }
+                spacing = "<w:spacing w:before=\"${whole(before * body)}\" w:after=\"${whole(after * body)}\"/>"
+                r = sz(scaled(size, k))
+            } else {
+                spacing = "<w:spacing w:before=\"80\" w:after=\"30\"/>"
+                r = "<w:i/><w:iCs/>"
+            }
+        }
+        s.push("<w:style w:type=\"paragraph\" w:styleId=\"Heading$level\"><w:name w:val=\"heading $level\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:uiPriority w:val=\"9\"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/>$spacing<w:outlineLvl w:val=\"$n\"/></w:pPr><w:rPr><w:b/><w:bCs/>$r</w:rPr></w:style>")
+    }
+    let title_size: u32 = if typeset { scaled(size, TYPESET_TITLE) } else { size * 9 / 5 }
+    s.push("<w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:uiPriority w:val=\"10\"/><w:qFormat/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:b/><w:bCs/>${sz(title_size)}</w:rPr></w:style>")
+    let caption: str = if typeset {
+        sz(scaled(size, 9.0 / 10.5))
+    } else {
+        "<w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\" w:cs=\"Arial\"/>${sz(16)}"
+    }
+    s.push("<w:style w:type=\"paragraph\" w:styleId=\"Caption\"><w:name w:val=\"caption\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:uiPriority w:val=\"35\"/><w:unhideWhenUsed/><w:qFormat/><w:pPr><w:spacing w:before=\"60\" w:after=\"120\"/><w:jc w:val=\"center\"/></w:pPr><w:rPr>$caption</w:rPr></w:style>")
+    s.push("<w:style w:type=\"paragraph\" w:styleId=\"TOCHeading\"><w:name w:val=\"TOC Heading\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:uiPriority w:val=\"39\"/><w:unhideWhenUsed/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:after=\"80\"/></w:pPr><w:rPr><w:b/><w:bCs/></w:rPr></w:style>")
+    for n in 0..6u64 {
+        let level = n + 1
+        s.push("<w:style w:type=\"paragraph\" w:styleId=\"TOC$level\"><w:name w:val=\"toc $level\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:uiPriority w:val=\"39\"/><w:unhideWhenUsed/><w:pPr><w:spacing w:after=\"30\"/></w:pPr></w:style>")
+    }
+    s.push("<w:style w:type=\"paragraph\" w:styleId=\"TableofFigures\"><w:name w:val=\"table of figures\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:uiPriority w:val=\"99\"/><w:unhideWhenUsed/><w:pPr><w:spacing w:after=\"30\"/></w:pPr></w:style>")
+    s.push("<w:style w:type=\"character\" w:styleId=\"Hyperlink\"><w:name w:val=\"Hyperlink\"/><w:basedOn w:val=\"DefaultParagraphFont\"/><w:uiPriority w:val=\"99\"/><w:unhideWhenUsed/><w:rPr><w:color w:val=\"2F6FDF\"/><w:u w:val=\"single\"/></w:rPr></w:style>")
+    s.push("<w:style w:type=\"table\" w:styleId=\"QuireTable\"><w:name w:val=\"Quire Table\"/><w:basedOn w:val=\"TableNormal\"/><w:uiPriority w:val=\"59\"/><w:tblPr><w:tblBorders>${table_borders_style()}</w:tblBorders></w:tblPr></w:style>")
+    s.push("</w:styles>")
+    s
+}
+
+fn numbering_xml(ordered: Vec<Ordered>) -> str {
+    let s: str = "$XML_DECL<w:numbering $NAMESPACES>"
+    s.push("<w:abstractNum w:abstractNumId=\"0\"><w:multiLevelType w:val=\"multilevel\"/>")
+    let pattern: str = ""
+    for l in 0..9u64 {
+        if l > 0 { pattern.push(".") }
+        pattern.push("%${l + 1}")
+        s.push("<w:lvl w:ilvl=\"$l\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:suff w:val=\"space\"/><w:lvlText w:val=\"$pattern.\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"0\" w:firstLine=\"0\"/></w:pPr></w:lvl>")
+    }
+    s.push("</w:abstractNum>")
+    s.push("<w:abstractNum w:abstractNumId=\"1\"><w:multiLevelType w:val=\"hybridMultilevel\"/>")
+    for l in 0..9u64 {
+        let bullet: str = if l % 3 == 0 { "•" } else if l % 3 == 1 { "◦" } else { "▪" }
+        s.push("<w:lvl w:ilvl=\"$l\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"$bullet\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"${360 * (l + 1)}\" w:hanging=\"300\"/></w:pPr></w:lvl>")
+    }
+    s.push("</w:abstractNum>")
+    for i in 0..ordered.len() {
+        s.push("<w:abstractNum w:abstractNumId=\"${i + 2}\"><w:multiLevelType w:val=\"hybridMultilevel\"/>")
+        for l in 0..9u64 {
+            let level: str = "%${l + 1}"
+            let text = ordered[i].text.replace("%", level)
+            s.push("<w:lvl w:ilvl=\"$l\"><w:start w:val=\"${ordered[i].start}\"/><w:numFmt w:val=\"${ordered[i].format}\"/><w:lvlText w:val=\"$text\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"${360 * (l + 1)}\" w:hanging=\"360\"/></w:pPr></w:lvl>")
+        }
+        s.push("</w:abstractNum>")
+    }
+    s.push("<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>")
+    s.push("<w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>")
+    for i in 0..ordered.len() {
+        s.push("<w:num w:numId=\"${i + 3}\"><w:abstractNumId w:val=\"${i + 2}\"/></w:num>")
+    }
+    s.push("</w:numbering>")
+    s
+}
+
+fn settings_xml(even_odd: bool) -> str {
+    let eo: str = if even_odd { "<w:evenAndOddHeaders/>" } else { "" }
+    "$XML_DECL<w:settings $NAMESPACES><w:defaultTabStop w:val=\"720\"/>$eo<w:characterSpacingControl w:val=\"doNotCompress\"/><w:updateFields w:val=\"true\"/><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat><m:mathPr><m:mathFont m:val=\"Cambria Math\"/><m:brkBin m:val=\"before\"/><m:smallFrac m:val=\"0\"/><m:dispDef/><m:lMargin m:val=\"0\"/><m:rMargin m:val=\"0\"/><m:defJc m:val=\"left\"/><m:wrapIndent m:val=\"1440\"/><m:intLim m:val=\"subSup\"/><m:naryLim m:val=\"undOvr\"/></m:mathPr></w:settings>"
+}
+
+/// Which pages a page background goes on: `all`, `first`, `odd`, `even`; "" for none we know.
+fn background_pages(spec: str) -> str {
+    let t: str = "${spec.trim()}"
+    if t == "" || t == "all" || t == "All" || t == "ALL" { "all" }
+    else if t == "1" { "first" }
+    else if t == "odd" || t == "Odd" { "odd" }
+    else if t == "even" || t == "Even" { "even" }
+    else { "" }
+}
+
+fn has_on(backgrounds: Vec<std.json.Value>, on: str) -> bool {
+    for b in backgrounds {
+        let spec: str = if b.get_view("pages").is_some() { jstr(b, "pages") } else { "" }
+        if background_pages(spec) == on { return true }
+    }
+    false
+}
+
+/// The backgrounds that go on a header of `kind` (`default`, `even`, `first`).
+fn backgrounds_on(backgrounds: Vec<std.json.Value>, kinds: Vec<str>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for b in backgrounds {
+        let on = background_pages(jstr(b, "pages"))
+        for k in kinds {
+            if k == on { out.push(b.clone()) }
+        }
+    }
+    out
+}
+
+struct Part { name: str, xml: str, rels: Vec<Rel> }
+
+struct File { name: str, bytes: Vec<u8> }
+
+fn file(name: str, text: str) -> File { File { name: name.clone(), bytes: std.bytes.of_str(text) } }
+
+/// Every part around `body`, zipped.
+pub fn assemble(mut w: Writer, d: quire.doc.Document, body: str) -> Vec<u8> fails { DocxError } {
+    let doc_rels: Vec<Rel> = std.mem.replace(mut w.rels, [])
+    let page = j(d.json, "page")
+    let header = j(page, "header")
+    let footer = j(page, "footer")
+    let first = j(page, "firstPage")
+    let list = j(page, "backgrounds")
+    let backgrounds: Vec<std.json.Value> = []
+    for i in 0..jlen(list) {
+        let b = jat(list, i)
+        if background_pages(jstr(b, "pages")) != "" { backgrounds.push(move b) }
+    }
+    let even_odd = j(header, "even").is_object() || j(footer, "even").is_object()
+        || has_on(backgrounds, "odd") || has_on(backgrounds, "even")
+    let blank_header = j(first, "header").as_bool() == Option.Some(false)
+    let blank_footer = j(first, "footer").as_bool() == Option.Some(false)
+    let title_pg = blank_header || blank_footer || has_on(backgrounds, "first")
+
+    let parts: Vec<Part> = []
+    let refs: str = ""
+    for which in 0..2u64 {
+        let is_header = which == 0
+        let band = if is_header { header.clone() } else { footer.clone() }
+        if !band.is_object() && !(is_header && backgrounds.len() > 0) { continue }
+        let blank = if is_header { blank_header } else { blank_footer }
+        let kinds: Vec<str> = ["default"]
+        if even_odd { kinds.push("even") }
+        if title_pg { kinds.push("first") }
+        for kind in kinds {
+            let content = band.clone()
+            let on: Vec<str> = ["all"]
+            if kind == "default" {
+                if even_odd { on.push("odd") }
+            } else if kind == "even" {
+                if j(band, "even").is_object() { content = j(band, "even") }
+                on.push("even")
+            } else {
+                if blank { content = .Null }
+                on.push("first")
+                if even_odd { on.push("odd") }
+            }
+            let bgs: Vec<std.json.Value> = []
+            if is_header { bgs = backgrounds_on(backgrounds, on) }
+            let xml = w.band_part(d, is_header, band, content, bgs)
+            let rels = std.mem.replace(mut w.rels, [])
+            let n = parts.len() + 1
+            let tag: str = if is_header { "header" } else { "footer" }
+            let name: str = "$tag$n.xml"
+            refs.push("<w:${tag}Reference w:type=\"$kind\" r:id=\"rIdPart$n\"/>")
+            doc_rels.push(Rel { id: "rIdPart$n", kind: tag.clone(), target: name.clone() })
+            parts.push(Part { name: move name, xml: "$XML_DECL$xml", rels: move rels })
+        }
+    }
+    let g = w.geom
+    let orient: str = if g.paper_w > g.paper_h { " w:orient=\"landscape\"" } else { "" }
+    let numbering = j(page, "pageNumber")
+    let style = jstr(numbering, "style")
+    let fmt: str = if style == "roman" { "lowerRoman" } else if style == "ROMAN" || style == "Roman" { "upperRoman" } else { "" }
+    let start = j(numbering, "start").as_u64()
+    let pg_num: str = ""
+    if start.is_some() || fmt != "" {
+        pg_num.push("<w:pgNumType")
+        if fmt != "" { pg_num.push(" w:fmt=\"$fmt\"") }
+        if start is .Some(n) { pg_num.push(" w:start=\"$n\"") }
+        pg_num.push("/>")
+    }
+    let title_tag: str = if title_pg { "<w:titlePg/>" } else { "" }
+    let sect: str = "<w:sectPr>$refs<w:pgSz w:w=\"${twips(g.paper_w)}\" w:h=\"${twips(g.paper_h)}\"$orient/><w:pgMar w:top=\"${twips(g.top)}\" w:right=\"${twips(g.right)}\" w:bottom=\"${twips(g.bottom)}\" w:left=\"${twips(g.left)}\" w:header=\"${twips(w.band_offset(true, header))}\" w:footer=\"${twips(w.band_offset(false, footer))}\" w:gutter=\"0\"/>$pg_num<w:cols w:space=\"720\"/>$title_tag</w:sectPr>"
+    let document: str = "$XML_DECL<w:document $NAMESPACES><w:body>$body$sect</w:body></w:document>"
+
+    let named = jstr(j(j(d.json, "styles"), "body"), "font")
+    let font: str = if named != "" { word_font(named) } else if w.typeset { "Cambria" } else { "Arial" }
+    doc_rels.push(Rel { id: "rIdStyles", kind: "styles", target: "styles.xml" })
+    doc_rels.push(Rel { id: "rIdNumbering", kind: "numbering", target: "numbering.xml" })
+    doc_rels.push(Rel { id: "rIdSettings", kind: "settings", target: "settings.xml" })
+
+    let meta = j(d.json, "meta")
+    let title = document_title(meta, w.lang, w.file)
+    let author = authors(meta, "; ")
+    let language: str = if w.lang == "" { "" } else { "<dc:language>${esc(w.lang)}</dc:language>" }
+    let core: str = "$XML_DECL<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><dc:title>${esc(title)}</dc:title><dc:creator>${esc(author)}</dc:creator>$language</cp:coreProperties>"
+    let app: str = "$XML_DECL<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>Quire</Application><Company>${esc(jstr(meta, "company"))}</Company></Properties>"
+
+    let types: str = "$XML_DECL<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpg\" ContentType=\"image/jpeg\"/><Default Extension=\"gif\" ContentType=\"image/gif\"/>"
+    types.push(override_of("word/document.xml", "wordprocessingml.document.main+xml"))
+    types.push(override_of("word/styles.xml", "wordprocessingml.styles+xml"))
+    types.push(override_of("word/numbering.xml", "wordprocessingml.numbering+xml"))
+    types.push(override_of("word/settings.xml", "wordprocessingml.settings+xml"))
+    for p in parts {
+        let ct: str = if p.name.starts_with("header") { "wordprocessingml.header+xml" } else { "wordprocessingml.footer+xml" }
+        types.push(override_of("word/${p.name}", ct))
+    }
+    types.push("<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>")
+    types.push(override_of("docProps/app.xml", "extended-properties+xml"))
+    types.push("</Types>")
+
+    let package_rels: str = "$XML_DECL<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"$REL/officeDocument\" Target=\"word/document.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/><Relationship Id=\"rId3\" Type=\"$REL/extended-properties\" Target=\"docProps/app.xml\"/></Relationships>"
+
+    let files: Vec<File> = [
+        file("[Content_Types].xml", types),
+        file("_rels/.rels", package_rels),
+        file("docProps/core.xml", core),
+        file("docProps/app.xml", app),
+        file("word/document.xml", document),
+        file("word/_rels/document.xml.rels", rels_xml(doc_rels)),
+        file("word/styles.xml", styles_xml(font, w.body_size, w.typeset)),
+        file("word/numbering.xml", numbering_xml(w.ordered)),
+        file("word/settings.xml", settings_xml(even_odd)),
+    ]
+    for p in parts {
+        if p.rels.len() > 0 { files.push(file("word/_rels/${p.name}.rels", rels_xml(p.rels))) }
+        files.push(file("word/${p.name}", p.xml))
+    }
+    for m in w.media { files.push(File { name: "word/${m.name}", bytes: m.bytes.clone() }) }
+    zip_files(files)?
+}
+
+fn override_of(name: str, content_type: str) -> str {
+    "<Override PartName=\"/$name\" ContentType=\"application/vnd.openxmlformats-officedocument.$content_type\"/>"
+}
+
+fn zip_files(files: Vec<File>) -> Vec<u8> fails { DocxError } {
+    let archive = zip.Archive.new()
+    for f in files {
+        let method = if f.name.starts_with("word/media/") { zip.Method.Stored } else { zip.Method.Deflated }
+        archive.put(f.name, f.bytes, method) catch {
+            _ => fail DocxError { message: "could not write the Word file: ${f.name}" }
+        }
+    }
+    zip.Archive.to_bytes(archive)
+}
