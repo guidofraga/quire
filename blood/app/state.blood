@@ -157,6 +157,8 @@ pub struct State {
     kept: bool = false
     /// Counts messages while unsaved, to keep a recovery copy once they stop.
     edits: u64 = 0
+    /// A copy is already due at the latest moment (`RECOVERY_CAP_MS`).
+    rescue_due: bool = false
     /// The free canvas (`page.view` is not "pages"): no sheets, a dotted ground.
     canvas: bool = false
     /// Math size in px: 14 with the current typography, 16 without (the free canvas's).
