@@ -11,3 +11,20 @@ speech	names Greek letters and subscripts	fixed	names Greek letters and subscrip
 speech	expands SI prefixes and leaves unknown units alone	fixed	expands SI prefixes and leaves unknown units alone	
 speech	Spanish	fixed	math in words in Spanish	
 speech	Brazilian Portuguese	fixed	math in words in Brazilian Portuguese	
+plotGeometry	draws a dot of size 125 about 50 px across, and an open circle wider than a dot	ok	a dot of size 125 is about 50 px across, and an open circle wider than a dot	
+plotGeometry	builds arms for +, x and *, and nothing for the circles	ok	plus, x and star have arms, and the circles none	asserted as line segments, not SVG path text
+plotGeometry	makes one unit of x as long on the page as one unit of y	ok	equal spans	
+plotGeometry	grows y about its middle when x has more units per pixel	ok	equal spans	
+plotGeometry	leaves unmeasurable spans alone	ok	unmeasurable spans are left alone	
+plotGeometry	counts whole frames and keeps the rest	differs		an animated plot advances one frame per timer tick of 1000/fps ms; a late tick is not caught up, so a slow machine plays the animation slower
+plotGeometry	does nothing for a zero rate or a negative time	differs		a rate of 0 or less plays at 20 frames a second (frame_delay); there is no elapsed-time accumulator
+plotGeometry	gives up on a range it can't divide instead of looping	ok	ticks give up on a range they can't divide	
+plotGeometry	steps a 0 to 7 span evenly, as 0, 2, 4, 6 (it was 0, 3, 5)	ok	ticks step a 0 to 7 span evenly	
+plotGeometry	keeps to steps of 1, 2 and 5, and labels every tick with its own value	ok	steps keep to 1, 2 and 5 and every tick is labelled with its value	
+geom3d	boxes the data, giving a flat axis some room	ok	the data is boxed, a flat axis given some room	
+geom3d	looks from the front: up is z, depth grows away from the viewer	ok	3D box and camera	
+geom3d	turns the front of the box to the right as the azimuth grows, as a drag to the right does	ok	the front of the box turns right as the azimuth grows	
+geom3d	reads a saved camera, keeping what is missing or wrong at the defaults	ok	a saved camera keeps what is missing or wrong at the defaults	
+geom3d	makes faces of a grid, leaving out those with a gap	ok	a grid makes faces, leaving out those with a gap	
+geom3d	colours heights and rounds tick values	ok	heights are coloured and tick values rounded	
+geom3d	thins a large surface to every few rows and columns, keeping its edges	ok	a large surface is thinned to every few rows and columns, keeping its edges	

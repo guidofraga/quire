@@ -50,10 +50,14 @@ fn plot_index(mut s: State, id: str) -> u64 {
 
 /// The camera the document saved for a 3D plot.
 pub fn saved_camera(s: State, id: str) -> quire.app.plot_view.Camera {
+    let .Some(r) = find_region(s.doc, id) else { return quire.app.plot_view.Camera {} }
+    let .Some(saved) = r.json.get_view("camera") else { return quire.app.plot_view.Camera {} }
+    camera_of(saved.to_owned())
+}
+
+/// A saved camera as read: what is missing or wrong stays at the defaults.
+pub fn camera_of(c: std.json.Value) -> quire.app.plot_view.Camera {
     let cam = quire.app.plot_view.Camera {}
-    let .Some(r) = find_region(s.doc, id) else { return cam }
-    let .Some(saved) = r.json.get_view("camera") else { return cam }
-    let c = saved.to_owned()
     if member_num(c, "azimuth") is .Some(a) { cam.azimuth = a }
     if member_num(c, "elevation") is .Some(e) { cam.elevation = std.f64.max(-89.0, std.f64.min(89.0, e)) }
     if member_num(c, "distance") is .Some(d) { cam.distance = std.f64.max(0.75, std.f64.min(10.0, d)) }

@@ -456,26 +456,36 @@ fn draw_2d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
     i
 }
 
+/// How wide SMath's marker is drawn: a ring is wider than a dot of the same size.
+pub fn marker_diameter(shape: str, size: f64) -> f64 {
+    if !(size > 0.0 && std.f64.is_finite(size)) { return 0.0 }
+    size * if shape == "o" { 0.6 } else { 0.4 }
+}
+
+/// The arms of a `+`, `x` or `*` of radius `r` about (x, y), as (x0, y0, x1, y1); a `.` or an
+/// `o` is a circle and has none.
+pub fn marker_arms(shape: str, x: f32, y: f32, r: f32) -> Vec<(f32, f32, f32, f32)> {
+    let out: Vec<(f32, f32, f32, f32)> = []
+    if shape == "+" || shape == "*" {
+        out.push((x - r, y, x + r, y))
+        out.push((x, y - r, x, y + r))
+    }
+    if shape == "x" || shape == "*" {
+        out.push((x - r, y - r, x + r, y + r))
+        out.push((x - r, y + r, x + r, y - r))
+    }
+    out
+}
+
 /// SMath's marker: `.` and `o` are a disc and a ring whose size is in its own units, `+`, `x`
 /// and `*` are arms of the disc's radius.
 fn marker(mut s: Strokes, shape: str, size: f64, x: f32, y: f32, ink: ui.Color) {
-    if !(size > 0.0 && std.f64.is_finite(size)) { return }
-    if shape == "o" {
-        ring(mut s, x, y, (size * 0.6 / 2.0).to_f32(), ink)
-        return
-    }
-    let r = (size * 0.4 / 2.0).to_f32()
-    if shape == "." {
-        dot(mut s, x, y, 2.0 * r, ink)
-        return
-    }
-    if shape == "+" || shape == "*" {
-        stroke(mut s, x - r, y, x + r, y, 1.4, ink)
-        stroke(mut s, x, y - r, x, y + r, 1.4, ink)
-    }
-    if shape == "x" || shape == "*" {
-        stroke(mut s, x - r, y - r, x + r, y + r, 1.4, ink)
-        stroke(mut s, x - r, y + r, x + r, y - r, 1.4, ink)
+    let r = (marker_diameter(shape, size) / 2.0).to_f32()
+    if !(r > 0.0) { return }
+    if shape == "o" { ring(mut s, x, y, r, ink) }
+    else if shape == "." { dot(mut s, x, y, 2.0 * r, ink) }
+    else {
+        for a in marker_arms(shape, x, y, r) { stroke(mut s, a.0, a.1, a.2, a.3, 1.4, ink) }
     }
 }
 
