@@ -968,6 +968,8 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         let display = if r.json.get_view("display") is .Some(d) { d.encode() } else { "" }
         it.input_key = "${it.source}|${member_str(r.json, "show")}|${display}"
         it.mode = if r.json.get_view("display") is .Some(d) { member_str(d.to_owned(), "mode") } else { "" }
+        // a name that is none of the five counts as no choice
+        if it.mode != "formula-result" && it.mode != "formula" && it.mode != "result" && it.mode != "name-result" && it.mode != "substituted" { it.mode = "" }
         if it.mode == "" && r.json.get_view("hideInput") is .Some(h) && (h.as_bool() ?? false) { it.mode = "result" }
         it.w = room
         it.h = 20.0

@@ -10,9 +10,9 @@ fn labels(lo: f64, hi: f64, count: u64) -> str {
 fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1e-9 }
 
 test "ticks give up on a range they can't divide" {
-    assert ticks(0.0, 0.0, 5).len() == 1
+    assert ticks(0.0, 0.0, 5) == [0.0f64].to_vec()
     assert ticks(std.f64.NAN, 1.0, 5).len() == 0
-    assert ticks(0.0, std.f64.INFINITY, 5).len() == 1
+    assert ticks(0.0, std.f64.INFINITY, 5) == [0.0f64].to_vec()
     let back = ticks(3.0, 1.0, 5)
     assert back.len() == 1 && back[0] == 3.0
 }

@@ -277,10 +277,11 @@ def panel_select_up(s):
     s.shot("short")
     s.click(1135, 207)
     s.shot("up")
-    # the second row, now above the button (the first is the document's default)
-    s.click(1100, 75)
+    # the third row, now above the button (the first is the document's default, the second is that
+    # default by name, which is written as no mode, as in the original)
+    s.click(1100, 101)
     d = saved(s, p)["regions"][0].get("display", {})
-    check("mode" in d, "no mode picked from the upward list: %r" % d)
+    check(d.get("mode") == "formula", "no mode picked from the upward list: %r" % d)
 
 
 def speak(s, locale):

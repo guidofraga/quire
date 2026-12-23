@@ -1,5 +1,5 @@
 changes	measures from the first report, so opening a document says nothing	fixed	the first report measures, so opening a document says nothing	
-changes	names the definition and counts the results that moved	fixed	names the definition and counts the results that moved, with the check that now fails ;; an edit says in the status line what it changed, and the check that now fails	the tint holds for 1.6 s instead of fading; the message is in the status line, not sent to a screen reader
+changes	names the definition and counts the results that moved	fixed	names the definition and counts the results that moved, with the check that now fails ;; an edit says in the status line what it changed, and the check that now fails ;; e2e:changes-said	the tint holds for 1.6 s instead of fading; the message is in the status line, not sent to a screen reader
 changes	gives only the count when several definitions changed, and says how many are off screen	fixed	only the count when several definitions changed, and how many are off screen	off screen is measured from the page view's scroll and height, vertically only
 changes	says nothing when no result moved, or when an error replaced it	fixed	nothing is said when no result moved, or when an error replaced it	
 changes	reads the name a definition defines	fixed	the name a definition defines	
@@ -24,12 +24,12 @@ plotGeometry	keeps to steps of 1, 2 and 5, and labels every tick with its own va
 geom3d	boxes the data, giving a flat axis some room	ok	the data is boxed, a flat axis given some room	
 geom3d	looks from the front: up is z, depth grows away from the viewer	ok	3D box and camera	
 geom3d	turns the front of the box to the right as the azimuth grows, as a drag to the right does	ok	the front of the box turns right as the azimuth grows	
-geom3d	reads a saved camera, keeping what is missing or wrong at the defaults	ok	a saved camera keeps what is missing or wrong at the defaults	
+geom3d	reads a saved camera, keeping what is missing or wrong at the defaults	ok	a saved camera keeps what is missing or wrong at the defaults	zoom asserted as the default distance over 1.5
 geom3d	makes faces of a grid, leaving out those with a gap	ok	a grid makes faces, leaving out those with a gap	
-geom3d	colours heights and rounds tick values	ok	heights are coloured and tick values rounded	
+geom3d	colours heights and rounds tick values	ok	heights are coloured and tick values rounded	heat compared as red, green, blue numbers
 geom3d	thins a large surface to every few rows and columns, keeping its edges	ok	a large surface is thinned to every few rows and columns, keeping its edges	
 resultDisplay	draws the five as the menus name them	fixed	the five displays draw what the menus name	the screen drew formula and result for formula, result and name-result; asserts the formula, result and substituted step each display draws, not glyph text
-resultDisplay	marks the result and the substituted step for styling	na		MathML class names that no stylesheet rule uses; there is no HTML here
+resultDisplay	marks the result and the substituted step for styling	differs		the drawn formula has no separate marks for the result and the substituted step; in the original they are what a click on the result's unit and the dark page's verdict colours look for
 resultDisplay	draws a line with no result as typed, whatever its display	fixed	a line with no result is drawn as typed, and hiding the result hides its box	asserts the formula, result and substituted step each display draws, not glyph text
 resultDisplay	falls back to formula and result while the substituted step isn't in	fixed	substituted falls back to formula and result while the step isn't in	asserts the formula, result and substituted step each display draws, not glyph text
 resultDisplay	omits the formula of a line that defines nothing to the result alone	fixed	name and result of a line that defines nothing is the result alone	asserts the formula, result and substituted step each display draws, not glyph text
