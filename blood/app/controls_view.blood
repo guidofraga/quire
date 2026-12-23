@@ -1,0 +1,147 @@
+/// Choices and solve blocks, as `Choice.tsx`, `SolveBlock.tsx` and `styles.css` draw them.
+namespace quire.app
+
+fn cv_inset(left: f32, top: f32, right: f32, bottom: f32) -> ui.Insets { ui.Insets { left, top, right, bottom, specified: true } }
+
+/// Mathematics typed as text; text that does not parse is shown as written.
+fn cv_math(s: State, mut v: ui.View<Msg>, key: str, source: str, size: f32, ink: ui.Color, item: Item) {
+    v.col(key, ui.Box { w: .Hug }) { mut v =>
+        if quire.ast.parse_lenient(source) is .Some(e) { quire.app.math_view.draw_named(mut v, "m", e, size, ink, names_of(item)) }
+        else { text_in(mut v, "t", source, size, TEXT_FACE, ink) }
+    }
+}
+
+/// The option keys a choice offers: its own list, else the first column of the table it names
+/// (the header row left out).
+fn cv_options(s: State, id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(found) = find_region(s.doc, id) else { return out }
+    if found.json.get_view("options") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(one) && one.as_str() is .Some(text) { out.push(text.clone()) }
+        }
+        return out
+    }
+    let source = member_str(found.json, "source")
+    if source == "" { return out }
+    for item in s.items {
+        if item.kind != "table" { continue }
+        let .Some(table) = find_region(s.doc, item.id) else { continue }
+        if member_str(table.json, "name") != source { continue }
+        let first: u64 = if item.head_row { 1 } else { 0 }
+        for r in first..item.rows.len() {
+            if item.rows[r].len() > 0 && item.rows[r][0] != "" { out.push(item.rows[r][0].clone()) }
+        }
+    }
+    out
+}
+
+fn cv_member(s: State, id: str, key: str) -> str {
+    if find_region(s.doc, id) is .Some(found) { member_str(found.json, key) } else { "" }
+}
+
+pub fn choice_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
+    let name = cv_member(s, item.id, "name")
+    let value = cv_member(s, item.id, "value")
+    let open = s.selected == item.id
+    let size = px(s, MATH_SIZE.to_f64())
+    let small = px(s, 14.0)
+    v.row("choice", ui.Box { w: .Hug, gap: px(s, 6.0), align: .Center }) { mut v =>
+        if name == "" { text_in(mut v, "unnamed", "?", size, quire.app.math_view.MATH_FACE, page_error()) }
+        else { cv_math(s, mut v, "name", name, size, page_ink(), item) }
+        text_in(mut v, "define", "≔", size, quire.app.math_view.MATH_FACE, page_ink())
+        let field = v.style(ui.Style {
+            bg: .Some(rgb(0xfafbfc)), radius: px(s, 6.0), border_w: 1.0
+            border: .Some(if open { accent() } else { rgb(0xc8cdd6) })
+            shadow_blur: px(s, 1.5), shadow_dy: px(s, 1.0), shadow_alpha: 0.07
+        })
+        v.row("field", ui.Box { w: .Hug, gap: px(s, 8.0), align: .Center, style: field, pad: cv_inset(px(s, 9.0), px(s, 2.0), px(s, 8.0), px(s, 3.0)) }) { mut v =>
+            cv_math(s, mut v, "value", if value == "" { "?" } else { value }, size, if value == "" { rgb(0x6b7280) } else { page_ink() }, item)
+            let caret = ui.Size { w: small * 0.62, h: small * 0.4 }
+            v.canvas_static("caret", caret) { c =>
+                let pen = ui.canvas.StrokeStyle { ink: rgb(0x6b7280), width: 1.5 }
+                let mid = ui.canvas.Pt.new(caret.w / 2.0, caret.h - 1.0)
+                c.line(ui.canvas.Pt.new(1.0, 1.0), mid, pen)
+                c.line(mid, ui.canvas.Pt.new(caret.w - 1.0, 1.0), pen)
+            }
+        }
+        if item.note != "" { text_in(mut v, "note", item.note, px(s, 11.5), 0, page_muted()) }
+    }
+    if open { cv_list(s, mut v, item, value, p) }
+    if item.error != "" { text_in(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
+}
+
+fn cv_list(s: State, mut v: ui.View<Msg>, item: Item, value: str, p: Palette) {
+    let options = cv_options(s, item.id)
+    let list = v.style(ui.Style {
+        bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: px(s, RADIUS_MENU.to_f64())
+        shadow_blur: px(s, 24.0), shadow_dy: px(s, 8.0), shadow_alpha: p.shadow_menu
+    })
+    v.col("list", ui.Box { w: .Fixed(px(s, 180.0)), style: list, pad: ui.Insets.xy(px(s, 4.0), px(s, 4.0)) }) { mut v =>
+        if options.len() == 0 { text_in(mut v, "none", "No options", px(s, 12.5), 0, p.muted) }
+        for i in 0..options.len() {
+            let row = v.style(ui.Style { radius: px(s, 5.0), hover_bg: .Some(p.hover) })
+            v.row_ix(i, ui.Box { w: .Fill, gap: px(s, 12.0), style: row, pad: cv_inset(px(s, 6.0), px(s, 4.0), px(s, 10.0), px(s, 4.0)) }) { mut v =>
+                v.on_click(.Pick { id: item.id.clone(), key: options[i].clone() })
+                v.col("check", ui.Box { w: .Fixed(px(s, 12.0)), align: .Center }) { mut v =>
+                    text_in(mut v, "t", if options[i] == value { "✓" } else { "" }, px(s, 11.0), 2, accent())
+                }
+                text_in(mut v, "key", tv_pretty(options[i]), px(s, 12.5), 0, p.ink)
+            }
+        }
+    }
+}
+
+/// The text lines of a solve block's `guesses` or `given`.
+fn cv_lines(s: State, id: str, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(found) = find_region(s.doc, id) else { return out }
+    let .Some(list) = found.json.get_view(key) else { return out }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(one) && one.as_str() is .Some(text) { out.push(text.clone()) }
+    }
+    out
+}
+
+pub fn solve_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
+    let size = px(s, MATH_SIZE.to_f64())
+    let guesses = cv_lines(s, item.id, "guesses")
+    let given = cv_lines(s, item.id, "given")
+    let find = cv_member(s, item.id, "find")
+    // the left bar is the frame showing through beside the body
+    let bar = v.style(ui.Style { bg: .Some(rgb(0x7f9cc9)), radius: px(s, 4.0) })
+    v.col("solve", ui.Box { w: .Hug, style: bar, pad: cv_inset(px(s, 3.0), 0.0, 0.0, 0.0) }) { mut v =>
+        let body = v.style(ui.Style { bg: .Some(rgb(0xfafbfd)), border: .Some(rgb(0xc5cad3)), border_w: 1.0 })
+        v.col("body", ui.Box { w: .Hug, min_w: px(s, 180.0), gap: px(s, 3.0), style: body, pad: cv_inset(px(s, 13.0), px(s, 7.0), px(s, 15.0), px(s, 9.0)) }) { mut v =>
+            for i in 0..guesses.len() {
+                v.col_ix(i, ui.Box { w: .Hug, min_h: px(s, 19.6) }) { mut v => cv_math(s, mut v, "g", guesses[i], size, page_ink(), item) }
+            }
+            v.col("word", ui.Box { w: .Hug, pad: cv_inset(0.0, px(s, 3.0), 0.0, px(s, 1.0)) }) { mut v =>
+                text_in(mut v, "t", "Given", px(s, 12.0), 2, rgb(0x1f2937))
+            }
+            v.col("given", ui.Box { w: .Hug, gap: px(s, 3.0) }) { mut v =>
+                for i in 0..given.len() {
+                    v.col_ix(i, ui.Box { w: .Hug, min_h: px(s, 19.6) }) { mut v => cv_math(s, mut v, "c", given[i], size, page_ink(), item) }
+                }
+            }
+            let rule = v.style(ui.Style { bg: .Some(rgb(0xd3d7de)) })
+            v.col("find", ui.Box { w: .Hug, pad: cv_inset(0.0, px(s, 4.0), 0.0, 0.0) }) { mut v =>
+                v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule })
+                v.row("line", ui.Box { w: .Hug, gap: px(s, 6.0), align: .Center, pad: cv_inset(0.0, px(s, 5.0), 0.0, 0.0) }) { mut v =>
+                    cv_math(s, mut v, "f", find, size, page_ink(), item)
+                    if item.result is .Some(e) {
+                        text_in(mut v, "eq", "=", size, quire.app.math_view.MATH_FACE, page_ink())
+                        quire.app.math_view.draw_named(mut v, "r", e, size, result_ink(), names_of(item))
+                    } else if item.shown != "" {
+                        text_in(mut v, "shown", "= ${tv_pretty(item.shown)}", size, TEXT_FACE, result_ink())
+                    }
+                }
+            }
+        }
+    }
+    if item.error != "" { text_in(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
+}
+
+/// The value sheet is the phone's editor over an on-screen keyboard; a window on a desk has none,
+/// and no region kind draws as one.
+pub fn values_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) { content_placeholder(mut v, item) }

@@ -1,0 +1,127 @@
+/// Deleting a section or note: it goes to the user's Trash, as the freedesktop.org Trash
+/// specification lays it out (the home trash, `$XDG_DATA_HOME/Trash`), so the file manager can
+/// put it back. Nothing is ever removed for good: when it can't be moved (the notebook is on
+/// another disk, no permission) it stays where it is and the reason is returned.
+namespace quire.service.notebook
+
+/// The home trash: `$XDG_DATA_HOME/Trash`, by default `~/.local/share/Trash`.
+priv fn trash_home() -> str needs { std.sys.Env } fails { BookError } {
+    if std.sys.Env.var("XDG_DATA_HOME") is .Some(d) {
+        if d.starts_with("/") { return "$d/Trash" }
+    }
+    if std.sys.Env.var("HOME") is .Some(h) {
+        if h.starts_with("/") { return "$h/.local/share/Trash" }
+    }
+    fail error("there is no Trash here: neither XDG_DATA_HOME nor HOME is set")
+}
+
+/// A path as `.trashinfo` writes it (percent-encoded, `/` kept).
+priv fn uri_path(path: str) -> str {
+    let hex: str = "0123456789ABCDEF"
+    let out: str = ""
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '-' || c == '_' || c == '.' || c == '~' {
+            std.text.push_scalar(mut out, c.to_u32())
+        } else {
+            let hi = (c / 16).to_u64()
+            let lo = (c % 16).to_u64()
+            let a: view str = hex[hi..hi + 1]
+            let b: view str = hex[lo..lo + 1]
+            out.push("%")
+            out.push(a)
+            out.push(b)
+        }
+    }
+    out
+}
+
+priv fn deletion_date() -> str needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    let local = try { std.time.local(now)? } catch {
+        // no time zone: the date in UTC
+        std.sys.IoError { .. } => std.time.at_offset(now, 0),
+    }
+    std.time.format_civil(local, "%Y-%m-%dT%H:%M:%S")
+}
+
+/// A name taken in the Trash for one item: its `.trashinfo`, already written.
+priv struct Reserved { file: str, info: str }
+
+priv fn discard(info: str) needs { std.sys.Fs } fails { BookError } {
+    try { std.sys.Fs.remove(info)? } catch {
+        e => fail error("could not remove $info: ${e}"),
+    }
+}
+
+/// Take a free name under `bin` for `name`. The `.trashinfo` is created exclusively, so two
+/// deletions never share one, and nothing already in the Trash is written over.
+priv fn reserve(bin: str, name: str, text: str) -> Reserved needs { std.sys.Fs } fails { BookError } {
+    let ext = extension(name)
+    let base = if ext.is_empty() { name.clone() } else { stem(name) }
+    loop (n: u64 = 1) {
+        if n > 10_000 { fail error("the Trash has too many items called $name") }
+        let title = if n == 1 { base.clone() } else { "$base $n" }
+        let free = if ext.is_empty() { title } else { "$title.$ext" }
+        let file = "$bin/files/$free"
+        let info = "$bin/info/$free.trashinfo"
+        if exists(file)? || exists(info)? { continue(n + 1) }
+        let taken = false
+        let failed: Option<str> = .None
+        try {
+            let fd = std.sys.Fs.open(info, std.sys.OpenHow.CreateNew)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+        } catch {
+            e => {
+                if e.kind is .Exists { taken = true } else { failed = .Some("${e}") }
+            },
+        }
+        if taken { continue(n + 1) }
+        if failed is .Some(why) {
+            if exists(info)? { discard(info)? }
+            fail error("$info: $why")
+        }
+        break Reserved { file, info }
+    }
+}
+
+/// Move a section or note to the Trash and forget its place and style. A link goes itself; what
+/// it points at stays. Returns where it is now.
+pub fn trash(root: str, rel: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { BookError } {
+    let item = clean_rel(rel)?
+    let path = join_rel(root, item)
+    if item.is_empty() || !exists(path)? { fail error("there is no $rel in the notebook") }
+    let name = file_name(item)
+    // the Trash remembers the whole path, to put it back
+    let whole: str = if root.starts_with("/") { path.clone() } else {
+        let full = try { std.sys.Fs.resolve(root)? } catch {
+            e => fail error("$root: ${e}"),
+        }
+        join_rel(full, item)
+    }
+    let bin = trash_home()?
+    make_dirs("$bin/files")?
+    make_dirs("$bin/info")?
+    let text = "[Trash Info]\nPath=${uri_path(whole)}\nDeletionDate=${deletion_date()}\n"
+    let slot = reserve(bin, name, text)?
+    let failed: Option<str> = .None
+    try { std.sys.Fs.rename(path, slot.file)? } catch {
+        e => failed = .Some("${e}"),
+    }
+    if failed is .Some(why) {
+        discard(slot.info)?
+        fail error("could not move $name to the Trash: $why")
+    }
+    let meta = read_meta(root)
+    forget(mut meta, item)
+    try { write_meta(root, meta)? } catch {
+        e => {
+            // not deleted after all: back where it was
+            move_path(slot.file, path)?
+            discard(slot.info)?
+            fail error(e.message)
+        },
+    }
+    slot.file.clone()
+}

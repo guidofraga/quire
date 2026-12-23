@@ -35,7 +35,15 @@ pub fn tex_box(c: TextCtx, tex: str, size: f64, color: u32, display: bool) -> Op
             },
             .Rule { x, y, width, height } => ops.push(Op.Rect { x: x.to_f64(), y: -(y.to_f64() + height.to_f64()), w: width.to_f64(), h: height.to_f64(), color }),
             .Text { x, y, size: s, byte_off, byte_len } => {
-                if b.text_at(byte_off, byte_len) is .Some(t) { shape(c.fonts, 0, s.to_f64(), x.to_f64(), -y.to_f64(), t, color, mut ops) }
+                if b.text_at(byte_off, byte_len) is .Some(t) {
+                    // a unit is marked with an invisible separator: math's letters, the unit colour
+                    if t.starts_with("\u{2063}") {
+                        let name: str = t[3..].clone()
+                        let _ = shape(c.fonts, MATH_FONT, s.to_f64(), x.to_f64(), -y.to_f64(), name, UNIT, mut ops)
+                    } else {
+                        let _ = shape(c.fonts, 0, s.to_f64(), x.to_f64(), -y.to_f64(), t, color, mut ops)
+                    }
+                }
             },
         }
     }
@@ -71,17 +79,34 @@ priv fn escape(s: str) -> str {
 priv fn name_tex(s: str, upright: bool) -> str {
     let n: u64 = 0
     for _ in s.chars() { n += 1 }
-    if upright || n > 1 { "\\mathrm{${escape(s)}}" } else { escape(s) }
+    if upright || n > 1 { return "\\mathrm{${escape(s)}}" }
+    // the engine slants Latin letters only: a lone Greek variable is mapped to its italic form
+    for ch in s.chars() {
+        if ch >= 0x3B1 && ch <= 0x3C9 {
+            let out: str = ""
+            std.text.push_scalar(mut out, 0x1D6FC + (ch - 0x3B1))
+            return out
+        }
+    }
+    escape(s)
+}
+
+priv fn unit_tex(name: str) -> str {
+    let out: str = "\\text{"
+    std.text.push_scalar(mut out, 0x2063)
+    out.push(name.replace("{", "(").replace("}", ")"))
+    out.push("}")
+    out
 }
 
 priv fn ident_tex(name: str, units: Vec<str>) -> str {
-    for u in units { if u == name { return "\\mathrm{${escape(name)}}" } }
+    for u in units { if u == name { return unit_tex(name) } }
     if name == "∞" { return "\\infty " }
     let dot = try name.find(".")
     if dot is .Ok(at) && at > 0 && at + 1 < name.len() {
         let base: str = name[..at].clone()
         let sub: str = name[at + 1..].clone()
-        return "${name_tex(base, false)}_{${name_tex(sub, false)}}"
+        return "${name_tex(base, false)}_{${name_tex(sub, true)}}"
     }
     name_tex(name, false)
 }
@@ -105,6 +130,23 @@ priv fn compound_left(a: quire.ast.Expr, units: Vec<str>) -> bool {
         .Binary { op, b, .. } => (op == .Mul || op == .Juxt) && is_unit(b, units),
         _ => is_unit(a, units),
     }
+}
+
+priv fn units_only(e: quire.ast.Expr, units: Vec<str>) -> bool {
+    match e {
+        .Unit(_) => true,
+        .Ident(n) => units.contains(n),
+        .Paren(x) => units_only(x, units),
+        .Binary { op, a, b } => if op == .Pow { units_only(a, units) && b is .Num(_) } else { (op == .Mul || op == .Juxt || op == .Div) && units_only(a, units) && units_only(b, units) },
+        _ => false,
+    }
+}
+
+/// `80 km`, `5`, `kN`: what a flat unit divides.
+priv fn is_quantity(e: quire.ast.Expr, units: Vec<str>) -> bool {
+    if e is .Num(_) || units_only(e, units) { return true }
+    if e is .Binary { op, a, b } && (op == .Mul || op == .Juxt) { return a is .Num(_) && units_only(b, units) }
+    false
 }
 
 priv fn list_tex(xs: Vec<quire.ast.Expr>, units: Vec<str>) -> str {
@@ -131,7 +173,7 @@ priv fn call_tex(name: str, args: Vec<quire.ast.Expr>, units: Vec<str>) -> str {
     if name == "diff" && n == 3 { return "\\frac{\\mathrm{d}^{${a[2]}}}{\\mathrm{d}${a[1]}^{${a[2]}}} ${a[0]}" }
     if (name == "lim" || name == "limit") && n == 3 { return "\\lim_{${a[1]}\\to ${a[2]}} ${a[0]}" }
     let head = if name == "sin" || name == "cos" || name == "tan" || name == "cot" || name == "sec" || name == "csc" || name == "sinh" || name == "cosh" || name == "tanh" || name == "coth" || name == "ln" || name == "log" || name == "lg" || name == "exp" || name == "det" || name == "max" || name == "min" { "\\$name " } else if name.contains(".") { ident_tex(name, units) } else { name_tex(name, false) }
-    "$head${fenced(list_tex(args, units))}"
+    "$head${fenced("\\,${list_tex(args, units)}\\,")}"
 }
 
 priv fn cmp_tex(op: quire.ast.CmpOp) -> str {
@@ -143,7 +185,7 @@ pub fn to_tex(e: quire.ast.Expr, units: Vec<str>) -> str {
     match e {
         .Num(n) => n.clone(),
         .Ident(n) => ident_tex(n, units),
-        .Unit(n) => "\\mathrm{${escape(n)}}",
+        .Unit(n) => unit_tex(n),
         .Const(n) => ident_tex(n, units),
         .Str(s) => "\\text{“${s.replace("{", "(").replace("}", ")").replace("\\", "/")}”}",
         .Placeholder => "\\square ",
@@ -154,9 +196,9 @@ pub fn to_tex(e: quire.ast.Expr, units: Vec<str>) -> str {
         },
         .Factorial(x) => "${to_tex(x, units)}!",
         .Binary { op, a, b } => match op {
-            .Juxt => "${to_tex(a, units)}\\,${to_tex(b, units)}",
-            .Mul => if is_unit(b, units) && !compound_left(a, units) { "${to_tex(a, units)}\\,${to_tex(b, units)}" } else { "${to_tex(a, units)}\\cdot ${to_tex(b, units)}" },
-            .Div => "\\frac{${to_tex(unparen(a), units)}}{${to_tex(unparen(b), units)}}",
+            .Juxt => "${to_tex(a, units)}\\:${to_tex(b, units)}",
+            .Mul => if is_unit(b, units) && !compound_left(a, units) { "${to_tex(a, units)}\\:${to_tex(b, units)}" } else { if is_unit(b, units) { "${to_tex(a, units)}{\\cdot}${to_tex(b, units)}" } else { "${to_tex(a, units)}\\cdot ${to_tex(b, units)}" } },
+            .Div => if units_only(b, units) && is_quantity(a, units) { "${to_tex(a, units)}{/}${to_tex(b, units)}" } else { "\\frac{${to_tex(unparen(a), units)}}{${to_tex(unparen(b), units)}}" },
             .Pow => "{${to_tex(a, units)}}^{${to_tex(unparen(b), units)}}",
             .Add => "${to_tex(a, units)}+${to_tex(b, units)}",
             .Sub => "${to_tex(a, units)}-${to_tex(b, units)}",

@@ -272,3 +272,41 @@ test "huge and long work is refused, not run" {
     assert error(env, "1..2000000").starts_with("the range has too many elements")
     assert error(env, "(1..2000)*(1..2000)").starts_with("cannot multiply")
 }
+
+test "a formula with an index stays a formula under its name" {
+    let env = Env.new()
+    env.bind("a", .Val(.Sym(.Ident("q"))))
+    let out = try run(env, "a[0]")
+    assert out is .Ok(.Sym(_))
+}
+
+test "matrices nested in matrices are bounded by all they hold" {
+    let env = Env.new()
+    assert error(env, "block(x := 1, for(i, 1..30, x := [x; x]), x)") == "a 2×1 matrix is too large (at most 1000000 elements)"
+}
+
+test "the float route of a matrix product gives the general route's numbers and errors" {
+    let env = Env.new()
+    assert num(env, "([1.5, 2; 3, 4]*[5, 6; 7, 0.1])[2, 2]") == 3.0 * 6.0 + 4.0 * 0.1
+    assert error(env, "[10^200]*[10^200]") == error(env, "10^200*10^200")
+}
+
+test "a matrix argument is read where the worksheet holds it, and copied when written" {
+    let env = Env.new()
+    let_(mut env, "v", "[1; 2; 3]")
+    def(mut env, "f", ["u"], "block(u[1] := 10, u[1] + length(u))")
+    def(mut env, "g", ["u", "k"], "u[k] + rows(u)")
+    def(mut env, "h", ["u"], "g(u, 2)")
+    def(mut env, "r", ["u"], "block(s := 0, for(u, 1..3, s := s + u), s + u[1])")
+    assert num(env, "f(v)") == 13.0
+    assert num(env, "v[1]") == 1.0
+    assert num(env, "h(v)") == 5.0
+    // as in the original, the loop variable keeps its last value
+    assert error(env, "r(v)") == "indexing needs a matrix, not a number"
+}
+
+test "eliminations in a loop count against the whole evaluation" {
+    let env = Env.new()
+    let_(mut env, "M", "identity(500)")
+    assert error(env, "sum(rank(M), k, 1, 100000)") == "evaluation stopped after 20000000 steps: this takes too long (an endless loop, or a matrix too large?)"
+}
