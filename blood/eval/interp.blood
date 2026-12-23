@@ -491,7 +491,7 @@ priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.as
     index_borrowed(b, ix)?
 }
 
-/// The values a matrix holds, those of the matrices in it included.
+/// What a matrix holds, the matrices and the text in it included, in numbers.
 priv fn elements_in(v: Value) -> u64 {
     match v {
         .Matrix(m) => {
@@ -499,6 +499,8 @@ priv fn elements_in(v: Value) -> u64 {
             for e in m.data { n += elements_in(e) }
             n
         },
+        // long text weighs like the numbers that would take its room
+        .Str(text) => 1 + text.len() / 64,
         _ => 1,
     }
 }
