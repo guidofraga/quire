@@ -4,7 +4,28 @@ disk	writes nothing more when the file changed and the person walks away	ok	pari
 disk	does what '%s' says	fixed	parity disk: walking away from a changed file writes nothing, and each answer does what it says ;; parity disk: keeping mine that cannot be written still remembers what was seen	keep/theirs/copy; a failed 'keep mine' no longer forgets the stamp
 disk	follows a file that was renamed	ok	parity disk: a renamed note keeps its stamp	the note is read again from its new place; the stamp is by content
 disk	are kept for the banner after an open, and cleared by the next clean open	differs		warnings show joined in the status message, gone at the next action; no banner with Details
-recovery	keeps the latest edits, not only the first	fixed	e2e:recovery-keeps-latest	a playing plot or steady events no longer put the copy off forever (10 s at most)
+recovery	keeps the latest edits, not only the first	ok	e2e:recovery-keeps-latest	
 recovery	waits for a pause in typing, and drops the copy once saved	ok	e2e:recovery-waits-for-a-pause ;; e2e:recovery-keeps-latest	
 recovery	drops the copy only after a copy still being written has landed	na		copies are written synchronously: there is never one still on its way when the document is saved
-recoveryKept	is not cleared by a clean document, only replaced once there is work to keep	ok	e2e:recovery-old-copy-kept	each run writes its own file; an earlier one goes only on Restore or Discard
+recoveryKept	is not cleared by a clean document, only replaced once there is work to keep	ok	e2e:recovery-old-copy-kept ;; the recovery copy is offered back, and a damaged one is put aside	each run writes its own file; an earlier one goes only on Restore or Discard
+notebook	splits relative paths	ok	parity notebook: relative paths split	
+notebook	joins and recognises paths on macOS and Linux	fixed	parity notebook: paths join and are recognised ;; parity notebook: organising moves sections whole, finds drops and picks ranges	a notebook folder given with a trailing slash is now recognised
+notebook	joins and recognises paths on Windows	differs		backslash paths are not handled: there is no Windows build of the rewrite
+notebook	walks the tree in sidebar order and finds the sections above a note	differs	parity notebook: organising moves sections whole, finds drops and picks ranges	the tree order is the same; no breadcrumb of the sections above the open note at the top of the window, nor the section beside a note in the palette
+notebook	moves a section without what is inside it, in sidebar order	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	
+notebook	finds where a drop lands among the items that stay	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	
+notebook	knows a drop that changes nothing	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	
+notebook	picks a Shift range over the rows on screen	ok	parity notebook: organising moves sections whole, finds drops and picks ranges	
+notebook	keeps unsaved edits marked, and saves them, when the Trash refuses	ok	parity notebook: a Trash that refuses leaves the note, with its edits saved	the note is saved before the Trash is asked
+notebook	shows the note clicked last, whichever is read first	ok	parity notebook: opening another note keeps what was typed, and the last asked for shows	a note is read to completion before the next can be asked for
+notebook	saves what was typed in the note while the next one was being read	ok	parity notebook: opening another note keeps what was typed, and the last asked for shows	reading is synchronous: all typing precedes it and is saved
+notebook	is saved again by itself, a few times	differs		no retry: a note that could not be saved stays unsaved until Ctrl+S or the next note switch; notes are not autosaved after a pause either
+notebook	run one at a time	na		moves run to completion inside one update: none can overlap
+notebook	renames first, and puts the section after the renamed note	fixed	parity notebook: a name typed then New section renames first and places it after the note	new sections went to the end of the list
+notebook	both happen, the second under the name the first gave	na		a rename is done before the next can be asked for: the old name is no longer on screen
+notebook	is a single file, unless the notebook only has folders (kept in Git)	fixed	parity notebook: new notes are single files unless the notebook only has folders	new notes and notebooks were always .quire folders
+notebook	are not written to the old path, which would make a second copy, but to the new one	ok	parity notebook: edits around a rename land in the new file and never the old one	a rename runs to completion, so no save can happen during it
+notebook	are saved to the new place before another note opens	ok	parity notebook: edits around a rename land in the new file and never the old one	a rename runs to completion, so no save can happen during it
+notebook	what was typed before the rename, behind a slow save, goes to the old file first, then nothing writes it again	na		saves are synchronous: there is never a slow save still in flight
+notebook	is not written over: the person is asked, and 'keep mine' writes it	ok	parity notebook: a changed note is not written over, and walking away asks again	the question comes when the note is left or saved, as there is no autosave
+notebook	stays unsaved and is left alone by autosave when the question is walked away from	ok	parity notebook: a changed note is not written over, and walking away asks again	there is no autosave to leave it alone

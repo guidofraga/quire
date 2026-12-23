@@ -311,6 +311,18 @@ pub fn dlg_shift(mut s: State, down: bool, big: bool) -> bool {
     let .Some(at) = find_region(s.doc, id) else { return false }
     let (x, y) = (at.x, at.y)
     s.commit()
+    if !down {
+        // a blank page added at the end goes; what starts a page comes back onto the one before
+        if s.remove_blank_page(y) is .Some(to) {
+            s.start_line(to.0, to.1)
+            return true
+        }
+        if s.at_page_top(y) {
+            let to = s.pull_to_previous_page(y) ?? y
+            s.start_line(x, to)
+            return true
+        }
+    }
     let line = 2.0 * STEP
     let dy = if big { 5.0 * line } else { line }
     if !down {

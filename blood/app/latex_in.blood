@@ -1,0 +1,736 @@
+/// Pasted text as regions, and LaTeX as linear math (`clipboard.ts`): `\frac{q L^2}{8}` is
+/// `q*L^2/8`, `A_{net}` is `A.net`.
+namespace quire.app
+
+struct LxTok { kind: str, v: str }
+
+/// An operator (`op` not ""), or a converted operand: its text and how tightly it binds
+/// (3 atom, 2 product, 1 sum, 0 relation).
+struct LxItem {
+    op: str = ""
+    s: str = ""
+    p: u64 = 3
+    kind: str = "ident"
+    big: str = ""
+    lower: Option<str> = Option.None
+    upper: Option<str> = Option.None
+    spaced: bool = false
+}
+
+struct LxParser { toks: Vec<LxTok>, i: u64 = 0 }
+
+fn lx_atom(s: str, kind: str) -> LxItem { LxItem { s: s.clone(), kind: kind.clone() } }
+fn lx_op(op: str) -> LxItem { LxItem { op: op.clone() } }
+
+fn lx_chars(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 1..s.len() + 1 {
+        if i == s.len() || s.byte(i) < 0x80u8 || s.byte(i) >= 0xC0u8 {
+            out.push("${s[from..i]}")
+            from = i
+        }
+    }
+    out
+}
+
+fn lx_letter(c: str) -> bool {
+    for (_, ch) in c.char_indices() { return std.text.is_alphabetic(ch) }
+    false
+}
+fn lx_digit(c: str) -> bool { c.len() == 1 && c.byte(0) >= '0' && c.byte(0) <= '9' }
+fn lx_alnum(c: str) -> bool { lx_letter(c) || lx_digit(c) }
+fn lx_space(c: str) -> bool { c == " " || c == "\n" || c == "\t" || c == "\r" || c == "~" || c == "\u{a0}" }
+fn lx_ascii_letter(c: str) -> bool { c.len() == 1 && ((c.byte(0) >= 'a' && c.byte(0) <= 'z') || (c.byte(0) >= 'A' && c.byte(0) <= 'Z')) }
+
+fn lx_word(s: str) -> bool {
+    let chars = lx_chars(s)
+    if chars.len() == 0 || !lx_letter(chars[0]) { return false }
+    for c in chars { if !lx_alnum(c) { return false } }
+    true
+}
+
+fn lx_at(c: Vec<str>, i: u64) -> str { if i < c.len() { c[i].clone() } else { "" } }
+
+fn lx_tokens(source: str) -> Vec<LxTok> {
+    let c = lx_chars(source)
+    let out: Vec<LxTok> = []
+    let i: u64 = 0
+    while i < c.len() {
+        let ch: str = c[i].clone()
+        if ch == "\\" {
+            if i + 1 >= c.len() { break }
+            let name: str = c[i + 1].clone()
+            i += 2
+            if lx_ascii_letter(name) {
+                while i < c.len() && lx_ascii_letter(c[i]) { name.push(c[i]); i += 1 }
+                out.push(LxTok { kind: "cmd", v: move name })
+                while i < c.len() && c[i] == " " { i += 1 }
+            } else {
+                out.push(LxTok { kind: "cmd", v: move name })
+            }
+        } else if lx_space(ch) {
+            while i < c.len() && lx_space(c[i]) { i += 1 }
+            out.push(LxTok { kind: "sp", v: "" })
+        } else if lx_digit(ch) || (ch == "." && lx_digit(lx_at(c, i + 1))) {
+            let n = ""
+            while i < c.len() && lx_digit(c[i]) { n.push(c[i]); i += 1 }
+            if lx_at(c, i) == "." && lx_digit(lx_at(c, i + 1)) {
+                n.push(".")
+                i += 1
+                while i < c.len() && lx_digit(c[i]) { n.push(c[i]); i += 1 }
+            }
+            if lx_at(c, i) == "{" && lx_at(c, i + 1) == "," && lx_at(c, i + 2) == "}" && lx_digit(lx_at(c, i + 3)) {
+                n.push(".")
+                i += 3
+                while i < c.len() && lx_digit(c[i]) { n.push(c[i]); i += 1 }
+            }
+            out.push(LxTok { kind: "num", v: move n })
+        } else if lx_letter(ch) {
+            let w = ""
+            while i < c.len() && lx_alnum(c[i]) { w.push(c[i]); i += 1 }
+            out.push(LxTok { kind: "word", v: move w })
+        } else {
+            out.push(LxTok { kind: "ch", v: move ch })
+            i += 1
+        }
+    }
+    out
+}
+
+fn lx_in(list: Vec<str>, x: str) -> bool {
+    for l in list { if l == x { return true } }
+    false
+}
+
+fn lx_func(name: str) -> bool {
+    lx_in(["sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "coth", "arcsin", "arccos", "arctan", "ln", "log", "lg", "exp", "det", "min", "max"], name)
+}
+
+fn lx_func_name(name: str) -> str {
+    if name == "arcsin" { "asin" } else if name == "arccos" { "acos" } else if name == "arctan" { "atan" } else if name == "lg" { "log10" } else { name.clone() }
+}
+
+fn lx_font(name: str) -> bool {
+    lx_in(["mathrm", "mathit", "mathbf", "mathsf", "mathtt", "mathnormal", "boldsymbol", "bm", "mathbb", "mathcal", "operatorname", "textnormal"], name)
+}
+fn lx_text_cmd(name: str) -> bool { lx_in(["text", "textrm", "textit", "textbf", "mbox", "textsf"], name) }
+fn lx_ignored(name: str) -> bool {
+    lx_in(["displaystyle", "textstyle", "scriptstyle", "limits", "nolimits", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr", "middle", "nonumber", "notag", "label"], name)
+}
+fn lx_spacing(name: str) -> bool { lx_in([",", ";", ":", "!", " ", "quad", "qquad", "enspace", "thinspace"], name) }
+fn lx_matrix(name: str) -> bool { lx_in(["matrix", "bmatrix", "pmatrix", "vmatrix", "Bmatrix", "Vmatrix", "smallmatrix", "array"], name) }
+
+fn lx_cmd_op(name: str) -> Option<str> {
+    let table: Vec<(str, str)> = [("cdot", "*"), ("times", "*"), ("ast", "*"), ("div", "/"), ("pm", "±"), ("le", "≤"), ("leq", "≤"), ("ge", "≥"), ("geq", "≥"),
+        ("ne", "≠"), ("neq", "≠"), ("lt", "<"), ("gt", ">"), ("coloneqq", ":="), ("coloneq", ":="), ("equiv", "≡"), ("to", "→"), ("rightarrow", "→"),
+        ("approx", "="), ("cdots", ""), ("ldots", ""), ("dots", "")]
+    for t in table { if t.0 == name { return .Some(t.1.clone()) } }
+    .None
+}
+
+fn lx_is(p: LxParser, at: u64, kind: str, v: str) -> bool { at < p.toks.len() && p.toks[at].kind == kind && p.toks[at].v == v }
+
+/// Whether the token at `at` ends the run that `stop` names.
+fn lx_stops(p: LxParser, stop: str) -> bool {
+    let i = p.i
+    if stop == "}" { return lx_is(p, i, "ch", "}") }
+    if stop == ")" { return lx_is(p, i, "ch", ")") || lx_is(p, i, "cmd", "right") }
+    if stop == "]" { return lx_is(p, i, "ch", "]") || lx_is(p, i, "cmd", "right") }
+    if stop == "|" { return lx_is(p, i, "ch", "|") || lx_is(p, i, "cmd", "right") }
+    if stop == "sqrt]" { return lx_is(p, i, "ch", "]") }
+    if stop == "right" { return lx_is(p, i, "cmd", "right") }
+    if stop == "end" { return lx_is(p, i, "cmd", "end") }
+    if stop == "cell" { return lx_is(p, i, "cmd", "end") || lx_is(p, i, "ch", "&") || lx_is(p, i, "cmd", "\\") }
+    false
+}
+
+/// Items up to what `stop` names, which is not consumed.
+fn lx_items(mut p: LxParser, stop: str) -> Vec<LxItem> {
+    let out: Vec<LxItem> = []
+    let spaced = false
+    while p.i < p.toks.len() && !lx_stops(p, stop) {
+        let kind: str = p.toks[p.i].kind.clone()
+        let v: str = p.toks[p.i].v.clone()
+        if kind == "sp" {
+            p.i += 1
+            spaced = true
+            continue
+        }
+        let operand = out.len() > 0 && out[out.len() - 1].op == ""
+        if kind == "ch" && (v == "^" || v == "_") {
+            p.i += 1
+            let arg = lx_arg(mut p)
+            if operand {
+                let last = out.len() - 1
+                out[last] = if v == "^" { lx_power(out[last].clone(), arg) } else { lx_subscript(out[last].clone(), arg) }
+            }
+            continue
+        }
+        if kind == "ch" && v == "'" && operand {
+            p.i += 1
+            let last = out.len() - 1
+            out[last].s.push("'")
+            continue
+        }
+        if kind == "ch" && v == "!" && operand {
+            p.i += 1
+            let last = out.len() - 1
+            out[last] = lx_atom("${lx_wrap(out[last], 3)}!", "group")
+            continue
+        }
+        let got = lx_item(mut p)
+        if got is .Some(it) {
+            let next = it.clone()
+            next.spaced = spaced
+            out.push(move next)
+        }
+        spaced = false
+    }
+    out
+}
+
+/// One argument: a `{group}` or a single token.
+fn lx_arg(mut p: LxParser) -> LxItem {
+    while p.i < p.toks.len() && p.toks[p.i].kind == "sp" { p.i += 1 }
+    if lx_is(p, p.i, "ch", "{") {
+        p.i += 1
+        let items = lx_items(mut p, "}")
+        p.i += 1
+        return lx_join(items)
+    }
+    if p.i >= p.toks.len() { return lx_atom("?", "ident") }
+    let kind: str = p.toks[p.i].kind.clone()
+    let v: str = p.toks[p.i].v.clone()
+    // `x^23` is x to the 23 in linear text but x² then 3 in LaTeX
+    if (kind == "num" || kind == "word") && lx_chars(v).len() > 1 {
+        let c = lx_chars(v)
+        let whole = true
+        if kind == "num" { for d in c { if !lx_digit(d) { whole = false } } }
+        if whole {
+            let first: str = c[0].clone()
+            p.toks[p.i].v = "${v[first.len()..]}"
+            return lx_atom(first, if kind == "num" { "num" } else { "ident" })
+        }
+    }
+    if kind == "num" {
+        p.i += 1
+        return lx_atom(v, "num")
+    }
+    let got = lx_item(mut p)
+    let .Some(it) = got else { return lx_atom("?", "ident") }
+    if it.op == "" { it.clone() } else { lx_atom(it.op, "ident") }
+}
+
+/// The raw text of a `{group}` (for `\text`, environment names).
+fn lx_raw(mut p: LxParser) -> str {
+    while p.i < p.toks.len() && p.toks[p.i].kind == "sp" { p.i += 1 }
+    if !lx_is(p, p.i, "ch", "{") {
+        if p.i >= p.toks.len() { return "" }
+        let v: str = p.toks[p.i].v.clone()
+        p.i += 1
+        return v
+    }
+    p.i += 1
+    let depth: u64 = 1
+    let s = ""
+    while p.i < p.toks.len() {
+        let kind: str = p.toks[p.i].kind.clone()
+        let v: str = p.toks[p.i].v.clone()
+        p.i += 1
+        if kind == "ch" && v == "{" { depth += 1 }
+        if kind == "ch" && v == "}" {
+            depth -= 1
+            if depth == 0 { break }
+        }
+        if kind == "sp" { s.push(" ") }
+        else if kind == "cmd" { s.push(if lx_spacing(v) { " " } else { quire.mathedit.symbol_insert(v) ?? v.clone() }) }
+        else { s.push(v) }
+    }
+    s.trim().clone()
+}
+
+fn lx_wrap(o: LxItem, min: u64) -> str { if o.p < min { "(${o.s})" } else { o.s.clone() } }
+
+fn lx_power(base: LxItem, exp: LxItem) -> LxItem {
+    if base.kind == "big" {
+        let out = base.clone()
+        out.upper = .Some(exp.s.clone())
+        return out
+    }
+    if exp.s == "°" || exp.s == "circ" { return LxItem { s: "${base.s} °", p: 2, kind: "group" } }
+    let e: str = if exp.p < 3 || exp.s.starts_with("-") { "(${exp.s})" } else { exp.s.clone() }
+    let out = base.clone()
+    out.s = "${lx_wrap(base, 3)}^$e"
+    out.p = 3
+    out.kind = if base.kind == "fn" { "fn" } else { "group" }
+    out
+}
+
+fn lx_subscript(base: LxItem, sub: LxItem) -> LxItem {
+    if base.kind == "big" {
+        let out = base.clone()
+        out.lower = .Some(sub.s.clone())
+        return out
+    }
+    let plain = sub.s != ""
+    for c in lx_chars(sub.s) { if !lx_alnum(c) { plain = false } }
+    if base.kind == "ident" && plain {
+        let out = base.clone()
+        out.s = "${base.s}.${sub.s}"
+        return out
+    }
+    lx_atom("${lx_wrap(base, 3)}[${sub.s}]", "group")
+}
+
+fn lx_item(mut p: LxParser) -> Option<LxItem> {
+    let kind: str = p.toks[p.i].kind.clone()
+    let v: str = p.toks[p.i].v.clone()
+    p.i += 1
+    if kind == "num" { return .Some(lx_atom(v, "num")) }
+    if kind == "word" { return .Some(if lx_func(v) { lx_atom(lx_func_name(v), "fn") } else { lx_atom(v, "ident") }) }
+    if kind == "sp" { return .None }
+    if kind == "ch" { return lx_char(mut p, v) }
+    lx_command(mut p, v)
+}
+
+fn lx_close(mut p: LxParser, close: str) {
+    if lx_is(p, p.i, "cmd", "right") { p.i += 2; return }
+    if lx_is(p, p.i, "ch", close) { p.i += 1 }
+}
+
+fn lx_char(mut p: LxParser, c: str) -> Option<LxItem> {
+    if c == "{" {
+        let items = lx_items(mut p, "}")
+        p.i += 1
+        return .Some(lx_join(items))
+    }
+    if c == "(" || c == "[" {
+        let close: str = if c == "(" { ")" } else { "]" }
+        let items = lx_items(mut p, close)
+        lx_close(mut p, close)
+        return .Some(lx_atom("$c${lx_join(items).s}$close", "paren"))
+    }
+    if c == "|" {
+        let items = lx_items(mut p, "|")
+        lx_close(mut p, "|")
+        return .Some(lx_atom("abs(${lx_join(items).s})", "group"))
+    }
+    if c == "}" || c == ")" || c == "]" || c == "&" { return .None }
+    if c == ":" {
+        if lx_is(p, p.i, "ch", "=") { p.i += 1; return .Some(lx_op(":=")) }
+        return .Some(lx_op(":"))
+    }
+    if c == "−" { return .Some(lx_op("-")) }
+    if c == "·" || c == "×" { return .Some(lx_op("*")) }
+    if c == "=" {
+        if lx_is(p, p.i, "ch", "=") { p.i += 1; return .Some(lx_op("==")) }
+        return .Some(lx_op("="))
+    }
+    if c == "<" || c == ">" {
+        if lx_is(p, p.i, "ch", "=") { p.i += 1; return .Some(lx_op(if c == "<" { "≤" } else { "≥" })) }
+        return .Some(lx_op(c))
+    }
+    if lx_in(["+", "-", "*", "/", ",", ";", "±", "≤", "≥", "≠", "≔", "≡", "→"], c) { return .Some(lx_op(if c == "≔" { ":=" } else { c.clone() })) }
+    .Some(if lx_letter(c) || c == "∞" || c == "°" { lx_atom(c, "ident") } else { lx_op(c) })
+}
+
+fn lx_big(name: str) -> LxItem { LxItem { kind: "big", big: name.clone() } }
+
+fn lx_command(mut p: LxParser, name: str) -> Option<LxItem> {
+    if lx_ignored(name) {
+        if name == "label" { let _ = lx_raw(mut p) }
+        return .None
+    }
+    if lx_spacing(name) { return .None }
+    if lx_cmd_op(name) is .Some(op) { return if op == "" { .None } else { .Some(lx_op(op)) } }
+    if name == "frac" || name == "dfrac" || name == "tfrac" || name == "cfrac" {
+        let num = lx_arg(mut p)
+        let den = lx_arg(mut p)
+        // d/dx f and ∂/∂x f: a derivative of what follows
+        if lx_derivative(num.s, den.s) is .Some(d) { return .Some(d) }
+        return .Some(LxItem { s: "${lx_wrap(num, 2)}/${lx_wrap(den, 3)}", p: 2, kind: "group" })
+    }
+    if name == "sqrt" {
+        while p.i < p.toks.len() && p.toks[p.i].kind == "sp" { p.i += 1 }
+        let n = ""
+        if lx_is(p, p.i, "ch", "[") {
+            p.i += 1
+            let items = lx_items(mut p, "sqrt]")
+            n = lx_join(items).s.clone()
+            p.i += 1
+        }
+        let x = lx_arg(mut p)
+        return .Some(lx_atom(if n != "" { "root(${x.s}, $n)" } else { "sqrt(${x.s})" }, "group"))
+    }
+    if name == "left" {
+        let kind: str = if p.i < p.toks.len() { p.toks[p.i].kind.clone() } else { "" }
+        let v: str = if p.i < p.toks.len() { p.toks[p.i].v.clone() } else { "" }
+        p.i += 1
+        let open: str = if kind == "cmd" {
+            if v == "lvert" || v == "vert" || v == "|" { "|" } else { "(" }
+        } else if v == "" { "(" } else { v.clone() }
+        if open == "|" { return lx_char(mut p, "|") }
+        if open == "." {
+            let items = lx_items(mut p, "right")
+            lx_close(mut p, ")")
+            return .Some(lx_join(items))
+        }
+        return lx_char(mut p, if open == "[" { "[" } else { "(" })
+    }
+    if name == "right" { p.i += 1; return .None }
+    if name == "lvert" || name == "vert" { return lx_char(mut p, "|") }
+    if name == "{" { return lx_char(mut p, "(") }
+    if name == "}" { return .None }
+    if name == "%" { return .Some(lx_atom("%", "ident")) }
+    if name == "\\" { return .Some(lx_op("\n")) }
+    if name == "circ" { return .Some(lx_atom("°", "ident")) }
+    if name == "sum" || name == "prod" || name == "int" || name == "lim" { return .Some(lx_big(name)) }
+    if name == "begin" {
+        let env = lx_raw(mut p)
+        return .Some(lx_environment(mut p, env))
+    }
+    if name == "end" { let _ = lx_raw(mut p); return .None }
+    if name == "partial" { return .Some(lx_atom("∂", "ident")) }
+    if lx_font(name) {
+        let a = lx_arg(mut p)
+        let out = a.clone()
+        if name == "operatorname" { out.kind = if lx_func(a.s) { "fn" } else { "ident" } }
+        else if a.kind != "num" && a.p == 3 { out.kind = "ident" }
+        return .Some(move out)
+    }
+    if lx_text_cmd(name) {
+        let raw = lx_raw(mut p)
+        let c = lx_chars(raw)
+        let quoted = c.len() >= 2 && (c[0] == "“" || c[0] == "\"") && (c[c.len() - 1] == "”" || c[c.len() - 1] == "\"")
+        // a quoted text is a string; a word, a unit
+        if !quoted && lx_word(raw) { return .Some(lx_atom(raw, "ident")) }
+        let inner: str = if quoted { "${raw[c[0].len()..raw.len() - c[c.len() - 1].len()]}" } else { raw.clone() }
+        return .Some(lx_atom(json_str(inner).encode(), "str"))
+    }
+    // `\Delta L`, `\delta x`: one name, as engineers write a change in L
+    if (name == "Delta" || name == "delta") && p.i < p.toks.len() && p.toks[p.i].kind == "word" {
+        let w: str = p.toks[p.i].v.clone()
+        p.i += 1
+        let d: str = if name == "Delta" { "Δ" } else { "δ" }
+        return .Some(lx_atom("$d$w", "ident"))
+    }
+    if lx_func(name) { return .Some(lx_atom(lx_func_name(name), "fn")) }
+    if quire.mathedit.symbol_insert(name) is .Some(ch) {
+        if !ch.contains("?") && ch != "" {
+            let c = lx_chars(ch)
+            if lx_letter(c[0]) || ch == "∞" || ch == "∂" || ch == "∇" || ch == "ħ" { return .Some(lx_atom(ch, "ident")) }
+            return .Some(lx_op(if ch == "×" || ch == "·" { "*" } else if ch == "÷" { "/" } else { ch.clone() }))
+        }
+    }
+    .Some(lx_atom(name, "ident"))
+}
+
+/// `d/dx` (or `d²/dx²`) as the start of a derivative.
+fn lx_derivative(num: str, den: str) -> Option<LxItem> {
+    let n = lx_chars(num)
+    if n.len() == 0 || !(n[0] == "d" || n[0] == "∂") { return .None }
+    let order: Option<str> = .None
+    if n.len() > 1 {
+        if n[1] != "^" || n.len() < 3 { return .None }
+        for k in 2..n.len() { if !lx_digit(n[k]) { return .None } }
+        order = .Some("${num[n[0].len() + 1..]}")
+    }
+    let d = lx_chars(den.replace(" ", ""))
+    if d.len() < 2 || !(d[0] == "d" || d[0] == "∂") { return .None }
+    let k: u64 = 1
+    if d[k] == "*" { k += 1 }
+    if k >= d.len() || !lx_letter(d[k]) { return .None }
+    let name = ""
+    while k < d.len() && (lx_alnum(d[k]) || d[k] == ".") { name.push(d[k]); k += 1 }
+    if k < d.len() {
+        if d[k] != "^" || k + 1 >= d.len() { return .None }
+        for j in k + 1..d.len() { if !lx_digit(d[j]) { return .None } }
+    }
+    .Some(LxItem { kind: "big", big: "diff", lower: .Some(move name), upper: move order })
+}
+
+fn lx_environment(mut p: LxParser, env: str) -> LxItem {
+    let name: str = if env.ends_with("*") { env[..env.len() - 1].clone() } else { env.clone() }
+    if name == "array" { let _ = lx_raw(mut p) }
+    if lx_matrix(name) {
+        let rows: Vec<Vec<str>> = [[]]
+        loop {
+            let items = lx_items(mut p, "cell")
+            let cell: str = lx_join(items).s.clone()
+            let last = rows.len() - 1
+            rows[last].push(move cell)
+            if p.i >= p.toks.len() || lx_is(p, p.i, "cmd", "end") { p.i += 1; break }
+            if lx_is(p, p.i, "cmd", "\\") { rows.push([]) }
+            p.i += 1
+        }
+        let _ = lx_raw(mut p)
+        let lines: Vec<str> = []
+        for r in rows {
+            let any = false
+            for c in r { if c != "" { any = true } }
+            if any { lines.push(std.text.join(r.clone(), ", ")) }
+        }
+        let body = std.text.join(lines, "; ")
+        return if name == "vmatrix" || name == "Vmatrix" { lx_atom("det([$body])", "group") } else { lx_atom("[$body]", "paren") }
+    }
+    // equation, align, gather…: the lines become separate equations; `&` only aligns
+    let items = lx_items(mut p, "end")
+    p.i += 1
+    let _ = lx_raw(mut p)
+    LxItem { s: lx_join(items).s.clone(), p: 0, kind: "group" }
+}
+
+fn lx_prec(op: str) -> u64 { if op == "+" || op == "-" || op == "±" { 1 } else if op == "*" || op == "/" { 2 } else { 0 } }
+
+/// Items as linear text: operators spaced as Quire prints them, juxtaposition made explicit.
+fn lx_join(given: Vec<LxItem>) -> LxItem {
+    // a name and parentheses right after it: a call (`f(x)`, `M(x)`)
+    let input: Vec<LxItem> = []
+    for it in given {
+        let n = input.len()
+        if n > 0 && input[n - 1].op == "" && input[n - 1].kind == "ident" && it.op == "" && it.kind == "paren" && it.s.starts_with("(") && !it.spaced {
+            input[n - 1] = LxItem { s: "${input[n - 1].s}${it.s}", kind: "group", spaced: input[n - 1].spaced }
+        } else {
+            input.push(it.clone())
+        }
+    }
+    // functions take the operand after them; big operators take what follows up to + or −
+    let items: Vec<LxItem> = []
+    let k: u64 = 0
+    while k < input.len() {
+        let it = input[k].clone()
+        if it.op != "" || (it.kind != "fn" && it.kind != "big") {
+            items.push(move it)
+            k += 1
+            continue
+        }
+        if it.kind == "fn" {
+            if k + 1 < input.len() && input[k + 1].op == "" {
+                let next = input[k + 1].clone()
+                let arg: str = if next.kind == "paren" && next.s.starts_with("(") { next.s[1..next.s.len() - 1].clone() } else { next.s.clone() }
+                let at = it.s.find("^") ?? it.s.len()
+                let s: str = if at < it.s.len() { "${it.s[..at]}($arg)${it.s[at..]}" } else { "${it.s}($arg)" }
+                items.push(LxItem { s: move s, kind: "group", spaced: it.spaced })
+                k += 2
+            } else {
+                let plain = it.clone()
+                plain.kind = "ident"
+                items.push(move plain)
+                k += 1
+            }
+            continue
+        }
+        let body: Vec<LxItem> = []
+        let k2 = k + 1
+        let dx: Option<str> = .None
+        while k2 < input.len() {
+            let x = input[k2].clone()
+            if x.op != "" && x.op != "*" && x.op != "/" { break }
+            if it.big == "int" && x.op == "" && (x.s == "d" || x.s == "∂") && k2 + 1 < input.len() && input[k2 + 1].op == "" {
+                dx = .Some(input[k2 + 1].s.clone())
+                k2 += 2
+                break
+            }
+            // `dx` typed as one word
+            let c = lx_chars(x.s)
+            if it.big == "int" && x.op == "" && x.kind == "ident" && c.len() == 2 && c[0] == "d" && lx_letter(c[1]) && (k2 + 1 == input.len() || input[k2 + 1].op != "") {
+                dx = .Some(c[1].clone())
+                k2 += 1
+                break
+            }
+            // d/dx applies to one factor (`d/dx f(x)`)
+            if it.big == "diff" && body.len() > 0 { break }
+            body.push(move x)
+            k2 += 1
+        }
+        k = k2
+        let b: str = lx_join(body).s.clone()
+        if b == "" { b = "?" }
+        let s = ""
+        if it.big == "diff" {
+            let var: str = it.lower ?? ""
+            let order: str = it.upper ?? "1"
+            s = if order != "1" { "diff($b, $var, $order)" } else { "diff($b, $var)" }
+        } else if it.big == "int" {
+            let var: str = dx ?? "x"
+            s = if it.lower is .Some(lo) && it.upper is .Some(hi) { "int($b, $var, $lo, $hi)" } else { "int($b, $var)" }
+        } else if it.big == "lim" {
+            let under: str = it.lower ?? "x→0"
+            let at = under.find("→") ?? under.len()
+            let var: str = under[..at].trim().clone()
+            let to: str = if at < under.len() { under[at + "→".len()..].trim().clone() } else { "0" }
+            s = "lim($b, $var, $to)"
+        } else {
+            let under: str = it.lower ?? ""
+            let at = under.find("=") ?? under.len()
+            let var: str = under[..at].trim().clone()
+            let from: str = if at < under.len() { under[at + 1..].trim().clone() } else { "" }
+            let name: str = it.big.clone()
+            let top: str = it.upper ?? "?"
+            s = if var != "" && from != "" { "$name($b, $var, $from, $top)" } else { "$name($b, ?, ?, ?)" }
+        }
+        items.push(LxItem { s: move s, kind: "group", spaced: it.spaced })
+    }
+    let s = ""
+    let p: u64 = 3
+    let kind = "group"
+    let operands: u64 = 0
+    for j in 0..items.len() {
+        let it = items[j].clone()
+        if it.op != "" {
+            let op: str = it.op.clone()
+            let unary = (op == "-" || op == "+") && (j == 0 || items[j - 1].op != "")
+            if op == "\n" { s = "${s.trim_end()}\n" }
+            else if op == "," || op == ";" { s.push("$op ") }
+            else if op == "*" || op == "/" || op == "^" || unary { s.push(op) }
+            else { s.push(" $op ") }
+            p = std.num.min<u64>(p, lx_prec(op))
+            if (op == "-" || op == "+") && j == 0 { p = std.num.min<u64>(p, 1) }
+            continue
+        }
+        if j > 0 && items[j - 1].op == "" {
+            // a number and a name: implicit multiplication (`2 x`, `5 kN`)
+            if items[j - 1].kind == "num" && it.kind != "num" && it.kind != "paren" { s.push(" ") } else { s.push("*") }
+            p = std.num.min<u64>(p, 2)
+        }
+        s.push(it.s)
+        kind = it.kind.clone()
+        operands += 1
+    }
+    while s.contains("  ") { s = s.replace("  ", " ") }
+    if operands == 1 && items.len() == 1 { return items[0].clone() }
+    LxItem { s: s.trim().clone(), p: p, kind: if operands == 1 && p == 3 { move kind } else { "group" } }
+}
+
+/// Is this LaTeX (rather than linear math, which also has `^` and `_`)?
+pub fn is_latex(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if i + 1 >= s.len() { break }
+        let n = s.byte(i + 1)
+        if c == '\\' && ((n >= 'a' && n <= 'z') || (n >= 'A' && n <= 'Z') || n == ',' || n == ';' || n == ':' || n == '!') { return true }
+        if (c == '_' || c == '^') && n == '{' { return true }
+    }
+    let t: str = s.trim().clone()
+    (t.len() >= 2 && t.starts_with("$") && t.ends_with("$")) || t.starts_with("\\[") || t.starts_with("\\(")
+}
+
+fn lx_unwrap(s: str, open: str, close: str) -> str {
+    if s.len() >= open.len() + close.len() && s.starts_with(open) && s.ends_with(close) { "${s[open.len()..s.len() - close.len()]}" } else { s.clone() }
+}
+
+/// `F = m a` in a paper defines F; `= …` only evaluates when nothing follows it.
+fn lx_define(l: str) -> str {
+    if l.contains(":=") { return l.clone() }
+    let at = l.find(" = ") ?? l.len()
+    if at == l.len() || at + 3 >= l.len() { return l.clone() }
+    let lhs: str = l[..at].clone()
+    let rhs: str = l[at + 3..].clone()
+    if rhs.contains(" = ") { return l.clone() }
+    let open = lhs.find("(") ?? lhs.len()
+    if open < lhs.len() && !(lhs.ends_with(")") && !lhs[open + 1..lhs.len() - 1].contains("(") && !lhs[open + 1..lhs.len() - 1].contains(")")) { return l.clone() }
+    if !lx_name(lhs[..open]) { return l.clone() }
+    "$lhs := $rhs"
+}
+
+/// A letter, then letters, digits, `_`, `.` and `'`.
+fn lx_name(s: str) -> bool {
+    let c = lx_chars(s)
+    if c.len() == 0 || !lx_letter(c[0]) { return false }
+    for x in c { if !(lx_alnum(x) || x == "_" || x == "." || x == "'") { return false } }
+    true
+}
+
+/// LaTeX (from a paper, Overleaf, Word, Copy as LaTeX) as linear syntax; several lines come back
+/// separated by newlines. `.None` when it isn't LaTeX.
+pub fn latex_to_linear(src: str) -> Option<str> {
+    if !is_latex(src) { return .None }
+    let s: str = src.trim().clone()
+    s = lx_unwrap(lx_unwrap(s, "$$$$", "$$$$"), "$$", "$$")
+    s = lx_unwrap(lx_unwrap(s, "\\[", "\\]"), "\\(", "\\)")
+    let kept: Vec<str> = []
+    for line in s.split("\n") {
+        let end = line.len()
+        for i in 0..line.len() {
+            if line.byte(i) == '%' && (i == 0 || line.byte(i - 1) != '\\') { end = i; break }
+        }
+        kept.push("${line[..end]}")
+    }
+    let parser = LxParser { toks: lx_tokens(std.text.join(kept, "\n")) }
+    let lines: Vec<str> = []
+    loop {
+        let items = lx_items(mut parser, "")
+        let text: str = lx_join(items).s.clone()
+        for l in text.split("\n") { if l.trim() != "" { lines.push(lx_define(l.trim())) } }
+        if parser.i >= parser.toks.len() { break }
+        parser.i += 1
+    }
+    .Some(std.text.join(lines, "\n"))
+}
+
+// Pasted lines: math or words
+
+/// Starts as a definition does: `E = 210 GPa`, `f(x) := x^2`.
+fn lx_definition(t: str) -> bool {
+    let c = lx_chars(t)
+    if c.len() == 0 || !lx_letter(c[0]) { return false }
+    let i: u64 = 1
+    while i < c.len() && (lx_alnum(c[i]) || c[i] == "_" || c[i] == "." || c[i] == "'") { i += 1 }
+    if i < c.len() && c[i] == "(" {
+        let j = i + 1
+        while j < c.len() && c[j] != "(" && c[j] != ")" { j += 1 }
+        if j < c.len() && c[j] == ")" { i = j + 1 }
+    }
+    while i < c.len() && lx_space(c[i]) { i += 1 }
+    let next = lx_at(c, i)
+    next == "=" || next == "≔" || next == "≡" || next == "←" || (next == ":" && (lx_at(c, i + 1) == "=" || (lx_at(c, i + 1) == ":" && lx_at(c, i + 2) == "=")))
+}
+
+fn lx_mathy(t: str) -> bool {
+    for m in ["=", "+", "-", "*", "/", "^", "<", ">", "≤", "≥", "≠", "→"] { if t.contains(m) { return true } }
+    for i in 0..t.len() { if t.byte(i) >= '0' && t.byte(i) <= '9' { return true } }
+    false
+}
+
+/// Math or text, by the rules for typing: a word followed by a space starts text, unless the
+/// line is plainly a definition or an evaluation. `prose` says whether words read as prose.
+/// The first of the pair is true for text.
+pub fn classify_line(line: str, prose: |str| -> bool) -> (bool, str) {
+    let t: str = line.trim().clone()
+    let marked = (t.len() >= 2 && t.starts_with("$") && t.ends_with("$")) || (t.starts_with("\\[") && t.ends_with("\\]")) || (t.starts_with("\\(") && t.ends_with("\\)"))
+    let math = marked || lx_definition(t)
+    if !math {
+        let space = t.find(" ") ?? t.len()
+        let first: str = t[..space].clone()
+        if space < t.len() && lx_name(first) && prose(first) { return (true, t) }
+        if prose(t) { return (true, t) }
+    }
+    if math || is_latex(t) {
+        let linear: str = latex_to_linear(t) ?? t.clone()
+        let end = linear.find("\n") ?? linear.len()
+        return (false, "${linear[..end]}")
+    }
+    let words: u64 = 0
+    for w in t.split(" ") { if w.trim() != "" { words += 1 } }
+    if words == 1 || (lx_mathy(t) && words <= 6) { return (false, t) }
+    (true, t)
+}
+
+/// Pasted text as regions: a LaTeX display block as its equations, otherwise one per line.
+pub fn pieces_from_text(text: str, prose: |str| -> bool) -> Vec<(bool, str)> {
+    let src: str = text.replace("\r\n", "\n").replace("\r", "\n").trim().clone()
+    let out: Vec<(bool, str)> = []
+    if src == "" { return out }
+    if src.starts_with("$$$$") || src.starts_with("\\[") || src.starts_with("\\begin{") {
+        if latex_to_linear(src) is .Some(block) {
+            for l in block.split("\n") { if l.trim() != "" { out.push((false, "${l.trim()}")) } }
+            return out
+        }
+    }
+    for l in src.split("\n") {
+        if l.trim() == "" { continue }
+        out.push(classify_line(l, prose))
+    }
+    out
+}

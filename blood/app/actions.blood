@@ -19,6 +19,9 @@ pub struct Act {
     clip_out: bool = false
     /// Where copied table cells came from, so that pasted formulas move with them.
     cells_from: Option<(u64, u64)> = Option.None
+    /// What the system clipboard said when the regions in `clip` were copied, and their pictures.
+    clip_of: str = ""
+    clip_assets: Vec<ClipAsset> = []
     /// The plot the window loop is to draw and put on the clipboard; "" when none.
     image_of: str = "",
     /// The window loop is to read the system clipboard and send it back.
@@ -87,7 +90,7 @@ priv fn act_plain(r: quire.doc.Region) -> str {
     member_str(r.json, "title")
 }
 
-priv fn act_copy(mut s: State) -> bool {
+fn act_copy(mut s: State) -> bool needs { std.sys.Fs } {
     s.commit()
     let (json, at) = s.selected_clip()
     if json.len() == 0 { return act_select_first(mut s) }
@@ -98,35 +101,13 @@ priv fn act_copy(mut s: State) -> bool {
     s.act.clip = move json
     s.act.clip_at = move at
     s.act.clip_text = std.text.join(words, "\n")
+    s.act.clip_of = s.act.clip_text.clone()
+    s.act.clip_assets = []
+    for src in clip_asset_refs(s.clip_held().regions) {
+        if asset_bytes(s, src) is .Some(bytes) { s.act.clip_assets.push(ClipAsset { src: src.clone(), bytes: bytes.clone() }) }
+    }
     s.act.clip_out = true
     true
-}
-
-/// Lines of text: one region each, math or text as if typed (`pasteLines`). One undo step.
-priv fn act_paste_lines(mut s: State, text: str) {
-    s.commit()
-    let (x, y) = s.next_spot()
-    s.checkpoint()
-    let at = y
-    let made: Vec<str> = []
-    for raw in text.split("\n") {
-        let line = raw.trim().clone()
-        if line == "" { continue }
-        let prose = line.starts_with("#") || line.starts_with("- ") || mip_prose(s, line)
-        let id = s.fresh_id()
-        let kind: str = if prose { "text" } else { "math" }
-        let body: str = if prose { "\"text\":${json_str(line).encode()}" } else { "\"expr\":\"\"" }
-        let r = quire.doc.Region { id: id.clone(), kind: kind.clone(), json: json_of("{\"id\":\"$id\",\"kind\":\"$kind\",$body}") }
-        if !prose { set_line_expr(mut r, line) }
-        s.insert(r, x, at)
-        at += 3.0 * STEP
-        made.push(id.clone())
-    }
-    s.refresh()
-    if made.len() > 0 {
-        s.selected = made[0].clone()
-        s.group = made
-    }
 }
 
 /// Pastes what came from the system clipboard: the copied regions when it is still their text,
@@ -137,7 +118,7 @@ pub fn paste_text(mut s: State, text: str) {
         return
     }
     if s.editing is .Some(ed) && ed.kind is .Line {
-        math_paste(mut s, text.replace("\n", " "))
+        clip_into_line(mut s, text)
         return
     }
     if s.editing is .Some(ed) && ed.kind is .Text && edits_in_place(tx_source(ed.lines)) {
@@ -151,17 +132,20 @@ pub fn paste_text(mut s: State, text: str) {
         return
     }
     if s.open_link(text) { return }
-    if s.act.clip.len() > 0 && (text == "" || text == s.act.clip_text) {
-        s.commit()
-        s.checkpoint()
-        s.place_copies(s.act.clip.clone(), s.act.clip_at.clone())
+    if s.act.clip.len() > 0 && (text == "" || text == s.act.clip_of) {
+        s.paste_clip()
         return
     }
     if text.trim() == "" {
         s.message = act_say(s, "There is nothing to paste", "Não há nada para colar", "No hay nada que pegar")
         return
     }
-    act_paste_lines(mut s, text)
+    let trimmed: str = text.trim().clone()
+    if trimmed.contains("\t") {
+        clip_table(mut s, parse_cells(trimmed))
+        return
+    }
+    let _ = clip_lines(mut s, text, .None)
 }
 
 // Text formatting
@@ -373,13 +357,14 @@ priv fn act_order(a: str, b: str) -> Ordering {
 
 // Pages and view
 
-priv fn act_page(mut s: State, key: str, val: str) {
+fn act_page(mut s: State, key: str, val: str) {
     s.commit()
     let page: std.json.Value = json_of("{}")
     if s.doc.json.get_view("page") is .Some(p) { page = p.to_owned() }
     let next = with_member(page, key, json_str(val))
     if next.encode() == page.encode() { return }
-    s.checkpoint()
+    // switching the view is not an edit
+    if key != "view" { s.checkpoint() }
     s.doc.json = with_member(s.doc.json, "page", next)
     s.refresh()
 }
@@ -824,7 +809,7 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "insert_area" => act_add(mut s, "area", "\"height\":90,\"title\":\"Area\",\"regions\":[]")
         "insert_solve" => act_add(mut s, "solve", "\"guesses\":[\"x := 1\",\"y := 1\"],\"given\":[\"x^2 + y^2 == 4\",\"y == 2*x\"],\"find\":\"[x; y] := find(x, y)\",\"show\":\"value\"")
         "insert_choice" => act_add(mut s, "choice", "\"name\":\"d\",\"options\":[\"10 mm\",\"12 mm\",\"16 mm\",\"20 mm\"]")
-        "insert_pagebreak" => act_add(mut s, "pagebreak", "")
+        "insert_pagebreak" => s.insert_page_break()
         "insert_toc" => act_contents(mut s, "headings", "Contents")
         "insert_figures" => act_contents(mut s, "figures", "List of Figures")
         "insert_tables" => act_contents(mut s, "tables", "List of Tables")

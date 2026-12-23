@@ -1,0 +1,87 @@
+/// The original's speech.test.ts.
+namespace quire.app
+
+fn sn(c: str) -> quire.ast.Expr { .Num(c.clone()) }
+fn si(c: str) -> quire.ast.Expr { .Ident(c.clone()) }
+fn su(c: str) -> quire.ast.Expr { .Unit(c.clone()) }
+fn sb(op: quire.ast.BinaryOp, a: quire.ast.Expr, b: quire.ast.Expr) -> quire.ast.Expr { .Binary { op, a: a.clone(), b: b.clone() } }
+fn sdef(a: quire.ast.Expr, b: quire.ast.Expr) -> quire.ast.Expr { .Define { lhs: a.clone(), rhs: b.clone(), global: false } }
+fn scall(name: str, args: Vec<quire.ast.Expr>) -> quire.ast.Expr { .Call { name: name.clone(), args: args.clone() } }
+fn scmp(a: quire.ast.Expr, op: quire.ast.CmpOp, b: quire.ast.Expr) -> quire.ast.Expr { .Compare { first: a.clone(), rest: [quire.ast.CmpLink { op, x: b.clone() }].to_vec() } }
+fn smoment() -> quire.ast.Expr { sdef(si("M"), sb(.Div, sb(.Mul, si("q"), sb(.Pow, si("L"), sn("2"))), sn("8"))) }
+fn sknm() -> quire.ast.Expr { sb(.Juxt, sn("54"), sb(.Mul, su("kN"), su("m"))) }
+fn sgrav() -> quire.ast.Expr { sb(.Div, sb(.Juxt, sn("9.81"), su("m")), sb(.Pow, su("s"), sn("2"))) }
+fn smath(l: quire.i18n.Lang, e: quire.ast.Expr, r: Option<quire.ast.Expr> = .None) -> str { spoken_math(l, e, r, Vec.new(), Vec.new(), false) }
+
+test "reads a definition with its result in units" {
+    assert smath(.En, smoment(), .Some(sknm())) == "M is defined as q times L squared over 8, equals 54 kilonewton metres"
+}
+
+test "reads plain names as units where the engine says they are" {
+    let q = sdef(si("q"), sb(.Div, sb(.Juxt, sn("12"), si("kN")), si("m")))
+    assert spoken_math(.En, q, .None, ["kN", "m"].to_vec(), Vec.new(), false) == "q is defined as 12 kilonewtons per metre"
+    assert spoken_math(.En, sb(.Mul, si("m"), si("g")), .None, Vec.new(), ["g"].to_vec(), false) == "m times g"
+}
+
+test "reads per and powers of units" {
+    assert smath(.En, si("a"), .Some(sgrav())) == "a, equals 9.81 metres per second squared"
+    assert smath(.En, sb(.Juxt, sn("1"), su("m"))) == "1 metre"
+    assert smath(.En, sb(.Mul, sb(.Juxt, sn("54"), su("kN")), su("m"))) == "54 kilonewton metres"
+}
+
+test "reads functions, comparisons and symbolic results" {
+    assert smath(.En, scmp(si("σ"), .Le, si("f.y"))) == "sigma is less than or equal to f y"
+    assert smath(.En, scall("sqrt", [sb(.Add, si("a"), si("b"))].to_vec())) == "square root of a plus b"
+    let d = scall("diff", [scall("M", [si("x")].to_vec()), si("x")].to_vec())
+    assert spoken_math(.En, d, .Some(si("V")), Vec.new(), Vec.new(), true) == "derivative of M of (x) with respect to x, gives V"
+}
+
+test "names Greek letters and subscripts" {
+    assert spoken_name(.En, "Δx") == "capital delta x"
+    assert spoken_name(.En, "A.net") == "A net"
+    assert spoken_name(.En, "ε_cu") == "epsilon cu"
+}
+
+test "expands SI prefixes and leaves unknown units alone" {
+    assert spoken_unit(.En, "MPa", false) == "megapascal"
+    assert spoken_unit(.En, "mm", true) == "millimetres"
+    assert spoken_unit(.En, "kgf", false) == "kilogram-force"
+    assert spoken_unit(.En, "ft", true) == "feet"
+    assert spoken_unit(.En, "xyz", false) == "xyz"
+}
+
+test "math in words in Spanish" {
+    let l = quire.i18n.Lang.Es
+    assert smath(l, smoment(), .Some(sknm())) == "M se define como q por L al cuadrado sobre 8, igual a 54 kilonewtons metro"
+    assert smath(l, si("a"), .Some(sgrav())) == "a, igual a 9.81 metros por segundo al cuadrado"
+    assert smath(l, sb(.Juxt, sn("1"), su("m"))) == "1 metro"
+    assert smath(l, scall("int", [sb(.Pow, si("x"), sn("2")), si("x"), sn("0"), sn("1")].to_vec())) == "integral de x al cuadrado d x desde 0 hasta 1"
+    assert smath(l, scmp(si("σ"), .Le, si("f.y"))) == "sigma es menor o igual que f y"
+    assert smath(l, scall("sqrt", [sb(.Add, si("a"), si("b"))].to_vec())) == "raíz cuadrada de a más b"
+    assert smath(l, scall("if", [scmp(si("x"), .Gt, sn("0")), sn("1"), sn("-1")].to_vec())) == "si x es mayor que 0, entonces 1, si no, menos 1"
+    assert spoken_line(l, smoment(), .Some(sknm()), Vec.new(), Vec.new(), false, "name-result") == "M es igual a 54 kilonewtons metro"
+    assert spoken_name(l, "Δx") == "delta mayúscula x"
+    assert spoken_unit(l, "in", true) == "pulgadas"
+    assert spoken_unit(l, "lbf", true) == "libras-fuerza"
+    assert spoken_unit(l, "Pa", true) == "pascales"
+    assert spoken_unit(l, "km", true) == "kilómetros"
+    assert spoken_unit(l, "°C", true) == "grados Celsius"
+    assert spoken_unit(l, "%", true) == "por ciento"
+    assert spoken_unit(l, "xyz", true) == "xyz"
+}
+
+test "math in words in Brazilian Portuguese" {
+    let l = quire.i18n.Lang.PtBr
+    assert smath(l, smoment(), .Some(sknm())) == "M é definido como q vezes L ao quadrado sobre 8, igual a 54 quilonewtons metro"
+    assert smath(l, si("a"), .Some(sgrav())) == "a, igual a 9.81 metros por segundo ao quadrado"
+    assert smath(l, scall("int", [sb(.Pow, si("x"), sn("2")), si("x"), sn("0"), sn("1")].to_vec())) == "integral de x ao quadrado d x de 0 até 1"
+    assert smath(l, scmp(si("σ"), .Le, si("f.y"))) == "sigma é menor ou igual a f y"
+    assert smath(l, scall("sqrt", [sb(.Add, si("a"), si("b"))].to_vec())) == "raiz quadrada de a mais b"
+    assert smath(l, scall("if", [scmp(si("x"), .Gt, sn("0")), sn("1"), sn("-1")].to_vec())) == "se x é maior que 0, então 1, senão menos 1"
+    assert spoken_name(l, "Δx") == "delta maiúsculo x"
+    assert spoken_unit(l, "in", true) == "polegadas"
+    assert spoken_unit(l, "Pa", true) == "pascais"
+    assert spoken_unit(l, "mol", true) == "mols"
+    assert spoken_unit(l, "bar", true) == "bares"
+    assert spoken_unit(l, "kN", true) == "quilonewtons"
+}
