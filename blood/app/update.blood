@@ -400,6 +400,8 @@ fn discard_and_go(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std
     else if what.starts_with("open ") { apply(mut s, .Open(what[5..].clone()), mut cmds) }
     else if what.starts_with("mine ") { s.open_template(what[5..].clone()) }
     else if what.starts_with("new ") { apply(mut s, .New(what[4..].parse_u64() ?? 0), mut cmds) }
+    // a link pasted over unsaved work
+    else if what.starts_with("paste-text:") { paste_text(mut s, what[11..]) }
     s.armed = ""
 }
 
