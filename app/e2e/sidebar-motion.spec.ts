@@ -42,14 +42,8 @@ test("the Inspector slides like the notebook sidebar", async ({ page }) => {
 test("with Reduce motion on, neither sidebar animates", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page);
-  for (const [sel, side] of [
-    [".sidebar", "left"],
-    [".inspector", "right"],
-  ] as const) {
-    const t = await slide(page.locator(sel), side);
-    expect(t, sel).not.toBeNull();
-    expect(Number.parseFloat(t!.duration) * (t!.duration.endsWith("ms") ? 1 : 1000), sel).toBeLessThan(1);
-  }
+  for (const sel of [".sidebar", ".inspector"])
+    expect(await page.locator(sel).evaluate((n) => getComputedStyle(n).transitionProperty), sel).toBe("none");
 });
 
 test("the Inspector slides, then can't be reached, and gives the page its room back", async ({ page }) => {
