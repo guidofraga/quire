@@ -1,0 +1,135 @@
+/// Files dropped on the window: pictures join the page where they fell, a document is opened
+/// (after the question about unsaved changes), anything else is refused with a message.
+namespace quire.app
+
+/// What was dropped on the window since the last call: "x y\n" and the list of URIs.
+pub fn dropped_files(host: u64) -> Option<str> needs { ui.WindowHost } {
+    if host == 0 { return .None }
+    provide { std.mem.Arena } {
+        let empty: [u8] = std.slice.new<u8>(0, 0)
+        let n = ui.WindowHost.take_drop(host, mut empty)
+        if n == 0 { return .None }
+        let out: [u8] = std.slice.new<u8>(n, 0)
+        if ui.WindowHost.take_drop(host, mut out) != n { return .None }
+        .Some(std.text.from_utf8_lossy(out[0..n]))
+    }
+}
+
+priv fn hex_of(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { .Some(c - '0') }
+    else if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) }
+    else if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) }
+    else { .None }
+}
+
+/// The path a `file:` URI of this machine names; none for another scheme or machine, a broken
+/// escape, a zero byte or a name that is not UTF-8.
+pub fn drop_path(uri: str, host: str) -> Option<str> {
+    if !uri.starts_with("file://") { return .None }
+    let rest = uri[7..]
+    let found: Option<u64> = try rest.find("/")
+    let .Some(slash) = found else { return .None }
+    let at = rest[..slash]
+    if at != "" && at != "localhost" && at != host { return .None }
+    let raw = rest[slash..]
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < raw.len() {
+        let c = raw.byte(i)
+        if c == '%' {
+            if i + 2 >= raw.len() { return .None }
+            let .Some(high) = hex_of(raw.byte(i + 1)) else { return .None }
+            let .Some(low) = hex_of(raw.byte(i + 2)) else { return .None }
+            let b = high * 16 + low
+            if b == 0 { return .None }
+            out.push(b)
+            i += 3
+        } else {
+            out.push(c)
+            i += 1
+        }
+    }
+    let path: Option<str> = try std.text.from_utf8(out)
+    path
+}
+
+priv fn drop_is_document(path: str) -> bool {
+    path.ends_with(".quire") || path.ends_with(".quirez") || path.ends_with(".sm")
+}
+
+priv fn drop_snap(v: f64) -> f64 { std.f64.max(0.0, std.f64.round(v / 8.0) * 8.0) }
+
+/// The document position under the point (`x`, `y`) of the sheet, undoing the pagination.
+priv fn drop_spot(s: State, x: f64, y: f64) -> (f64, f64) {
+    let best: f64 = -1.0
+    let at: f64 = 0.0
+    for it in s.items {
+        if it.page_y <= y && it.page_y > best {
+            best = it.page_y
+            at = it.y + (y - it.page_y)
+        }
+    }
+    if best < 0.0 { at = y - s.geom.top }
+    (drop_snap(x - s.geom.left), drop_snap(at))
+}
+
+/// `sheet` is where the sheet lies on the window.
+pub fn State.take_drop(mut s: State, drop: str, sheet: Option<ui.Rect>) needs { std.sys.Env, std.sys.Fs } {
+    let host: Option<str> = try std.sys.Fs.read_text("/proc/sys/kernel/hostname")
+    let me = (host ?? "").trim().clone()
+    let spot: Option<(f64, f64)> = .None
+    let paths: Vec<str> = []
+    let refused: u64 = 0
+    let first = true
+    for line in drop.lines() {
+        if first {
+            first = false
+            let parts = line.split(" ")
+            let n: Vec<f64> = []
+            for p in parts { n.push(std.num.parse_f64(p) catch { std.Malformed { .. } => 0.0 }) }
+            if n.len() == 2 && sheet is .Some(r) {
+                spot = .Some(((n[0] - r.x.to_f64()) / s.zoom, (n[1] - r.y.to_f64()) / s.zoom))
+            }
+            continue
+        }
+        let uri = line.trim().clone()
+        if uri == "" || uri.starts_with("#") { continue }
+        if drop_path(uri, me) is .Some(path) { paths.push(path) } else { refused += 1 }
+    }
+    for path in paths {
+        if drop_is_document(path) {
+            if s.may_discard("open ${path}") { s.open(path) }
+            return
+        }
+    }
+    let placed: u64 = 0
+    for path in paths {
+        if !quire.service.files.is_image(path) || s.screen is .Welcome {
+            refused += 1
+            continue
+        }
+        try {
+            let src = s.staged.stage_file(path)?
+            s.place_picture(src)
+            // the new picture is the selected region: move it to where it was dropped
+            if spot is .Some((x, y)) {
+                let (dx, dy) = drop_spot(s, x, y + placed.to_f64() * 16.0)
+                s.move_new_region(dx, dy)
+            }
+            placed += 1
+        } catch { e => { s.message = e.message.clone() } }
+    }
+    if refused > 0 {
+        s.message = act_say(s, "Only pictures and Quire or SMath documents can be dropped here",
+            "Só é possível soltar aqui imagens e documentos do Quire ou do SMath",
+            "Aquí solo se pueden soltar imágenes y documentos de Quire o SMath")
+    }
+}
+
+/// Moves the region just added (the selected one) to (`x`, `y`); part of the same undo step.
+priv fn State.move_new_region(mut s: State, x: f64, y: f64) {
+    for i in 0..s.doc.regions.len() {
+        if s.doc.regions[i].id == s.selected { place(mut s.doc.regions[i], x, y) }
+    }
+    s.refresh()
+}

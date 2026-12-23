@@ -1,0 +1,39 @@
+/// SVG pictures in the PDF and Word exports, which take bitmaps: each is drawn to a PNG first.
+namespace quire.app
+
+priv fn png_chunk(mut out: std.bytes.Bytes, kind: str, data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    let body = std.bytes.Bytes.with_capacity(data.len() + 4)
+    body.push_str(kind)
+    body.push_bytes(data)
+    out.push_bytes(body.view_of())
+    out.push_u32_be(std.hash.crc32_from(0, body.view_of()))
+}
+
+/// An 8-bit RGBA PNG of the bitmap.
+pub fn png_of(map: Bitmap) -> Vec<u8> {
+    let raw = std.bytes.Bytes.with_capacity((map.w * 4 + 1) * map.h)
+    for y in 0..map.h {
+        raw.push_byte(0)
+        raw.push_bytes(map.rgba.view_of()[y * map.w * 4..(y + 1) * map.w * 4])
+    }
+    let head = std.bytes.Bytes.with_capacity(13)
+    head.push_u32_be(map.w.to_u32())
+    head.push_u32_be(map.h.to_u32())
+    head.push_bytes([8, 6, 0, 0, 0])
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'])
+    png_chunk(mut out, "IHDR", head.view_of())
+    let packed = std.compress.deflate.deflate_zlib(raw.view_of())
+    png_chunk(mut out, "IDAT", packed.view_of())
+    let none: Vec<u8> = []
+    png_chunk(mut out, "IEND", none.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// The PNG standing for `data` when it is an SVG that can be drawn.
+pub fn svg_png(data: [u8]) -> Option<Vec<u8>> {
+    if !is_svg(data) { return .None }
+    let map = decode_svg(data)?
+    .Some(png_of(map))
+}

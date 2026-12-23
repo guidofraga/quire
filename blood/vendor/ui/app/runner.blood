@@ -559,6 +559,11 @@ pub fn Runner.scroll_of<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id: Wi
     if find_live(r, id) is .Some(ix) { r.live[ix].session.scene.scroll_of(key) } else { 0.0 }
 }
 
+/// See `Scene.rect_of`.
+pub fn Runner.rect_of<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id: WinId, key: ui.Id) -> Option<ui.Rect> {
+    if find_live(r, id) is .Some(ix) { r.live[ix].session.scene.rect_of(key) } else { .None }
+}
+
 /// See `Scene.selection_of`.
 pub fn Runner.selection_of<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id: WinId, key: ui.Id) -> Option<(u32, u32)> {
     if find_live(r, id) is .Some(ix) { r.live[ix].session.scene.selection_of(key) } else { .None }
