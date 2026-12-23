@@ -155,7 +155,7 @@ pub fn export_with(document: quire.doc.Document, report: quire.service.Report, m
     }
 
     let sheet = Sheet {
-        text: TextCtx { fonts: move fonts, math: move math, labels: move labels, fields: move fields },
+        text: TextCtx { fonts: move fonts, math: move math, labels: move labels, fields: move fields, legacy: !typeset },
         lang: lang.clone(),
         body,
         math_size: std.f64.clamp(math_pt, 4.0, 72.0) * 4.0 / 3.0,
