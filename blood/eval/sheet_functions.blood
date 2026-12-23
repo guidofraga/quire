@@ -241,7 +241,7 @@ priv fn call(env: quire.eval.Env, cells: Vec<Cell>, mut sh: Sheet, name: str, ar
         }
         "CONCAT" | "CONCATENATE" => {
             let out = ""
-            for s in spread(env, cells, mut sh, args)? { out.push(show_text(env, sh.settings, s.v)) }
+            for s in spread(env, cells, mut sh, args)? { push_capped(mut out, show_text(env, sh.settings, s.v))? }
             text_value(out)
         }
         "LEN" | "UPPER" | "LOWER" | "TRIM" => {

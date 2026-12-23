@@ -1,0 +1,91 @@
+/// Full reports against the original: `reports.jsonl` holds a document and what the original's
+/// `POST /api/report` returned for it (`compare_report.py --write`). Numbers may differ by
+/// 1e-12, relative (absolute 1e-14 near zero); nothing else may, but for
+/// two known gaps: `redefines` is not in our report yet, and failed plots differ below.
+namespace quire.difftest
+
+priv fn empty(v: std.json.Value) -> bool {
+    match v {
+        .Null => true,
+        .Bool { value } => !value,
+        .List { items } => items.len() == 0,
+        .Object { keys, values } => keys.len() == 0 && values.len() == 0,
+        .Number { .. } | .Str { .. } => false,
+    }
+}
+
+priv fn close(a: f64, b: f64) -> bool {
+    a == b || std.f64.abs(a - b) <= 1.0e-12f64 * std.f64.max(std.f64.max(std.f64.abs(a), std.f64.abs(b)), 0.01)
+}
+
+priv fn member(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null }
+}
+
+/// What a plot that failed draws nothing with, and the original sets differently: reported
+/// to the plots, not visible.
+priv fn known(path: str) -> bool {
+    path.contains(".plot.") && (path.ends_with(".connect") || path.ends_with(".axes") || path.ends_with(".grid")
+        || path.ends_with(".shape") || path.ends_with(".xUnit") || path.ends_with(".yUnit"))
+}
+
+priv fn differ(a: std.json.Value, b: std.json.Value, path: str, failed: bool, mut out: Vec<str>) {
+    if empty(a) && empty(b) { return }
+    let same = match a {
+        .Number { .. } => if a.as_f64() is .Some(x) && b.as_f64() is .Some(y) { close(x, y) } else { false },
+        .Str { .. } => if a.as_str() is .Some(x) && b.as_str() is .Some(y) { x == y || same_but_noise(x, y) } else { false },
+        .Object { keys, values } => {
+            match b {
+                .Object { keys: other, .. } => {
+                    let broken = failed || !empty(member(b, "error"))
+                    for i in 0..keys.len() {
+                        let k = keys.get(i).clone()
+                        // the original's `axes` and `grid` are unused (and false) on a 3D plot
+                        let unused = (k == "axes" || k == "grid") && !empty(member(b, "three"))
+                        if !unused { differ(values.get(i), member(b, k), "$path.$k", broken, mut out) }
+                    }
+                    for i in 0..other.len() {
+                        let k = other.get(i).clone()
+                        if a.get_view(k).is_none() { differ(.Null, member(b, k), "$path.$k", broken, mut out) }
+                    }
+                    return
+                },
+                .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .List { .. } => false,
+            }
+        },
+        .List { items } => {
+            match b {
+                .List { items: other } => {
+                    if items.len() == other.len() {
+                        for i in 0..items.len() { differ(items.get(i), other.get(i), "$path.$i", failed, mut out) }
+                        return
+                    }
+                    false
+                },
+                .Null | .Bool { .. } | .Number { .. } | .Str { .. } | .Object { .. } => false,
+            }
+        },
+        .Bool { value } => if b is .Bool { value: other } { value == other } else { false },
+        .Null => false,
+    }
+    if !same && !path.ends_with(".redefines") && !(failed && known(path)) { out.push("$path: original ${a.encode()} | ours ${b.encode()}") }
+}
+
+test "full reports agree with the original" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("difftest/reports.jsonl")?
+        let count: u64 = 0
+        let wrong: Vec<str> = []
+        for line in text.lines() {
+            let v = std.json.Value.parse_bytes(std.bytes.of_str(line))?
+            let ours = std.json.Value.parse_bytes(std.bytes.of_str(report_line(member(v, "doc").encode(), true)))?
+            let found: Vec<str> = []
+            differ(member(v, "report"), ours, "", false, mut found)
+            if !found.is_empty() { wrong.push("document $count (${found.len()}): ${found[0]}") }
+            count += 1
+        }
+        for w in wrong { let _ = dbg(w.clone()) }
+        assert count >= 50
+        assert wrong.is_empty()
+    }
+}

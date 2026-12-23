@@ -132,6 +132,10 @@ fn shortcuts(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Enter, none, .PathDone)
         return
     }
+    v.key(ui.KeyIn.Char { ch: 'f' }, cmd, .Panel(.FindOpen(false)))
+    v.key(ui.KeyIn.Char { ch: 'h' }, cmd, .Panel(.FindOpen(true)))
+    // a field of the side panels keeps its plain keys
+    if s.panel.focus != "" { return }
     if s.editing.is_some() {
         v.key(ui.KeyIn.Enter, none, .Enter)
         return
