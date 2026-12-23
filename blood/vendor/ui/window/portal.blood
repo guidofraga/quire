@@ -2,7 +2,7 @@
 ///
 /// `ui.file_dialog_start` asks for one and returns at once; the answer is read with
 /// `ui.file_dialog_poll`, typically from a timer message (`cmds.after`) until it is no longer
-/// `Pending`. `Unavailable` (no session bus or portal, or it failed) is the cue to show the
+/// `Pending`. Set `UI_NO_PORTAL` in scripted runs. `Unavailable` (no bus or portal, or it failed) is the cue to show the
 /// program's own browser; `Cancelled` is the user's choice and needs nothing.
 namespace ui
 
