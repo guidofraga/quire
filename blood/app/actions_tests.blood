@@ -59,7 +59,7 @@ test "text formats wrap the words, each one undo step" {
         assert one_step("t", "fmt:numbered_list", "text") == "1. Hello"
         assert one_step("t", "style:h2", "text") == "## Hello"
         assert one_step("t", "colour:2", "text") == "[Hello]{color=\"#d1302a\"}"
-        assert one_step("t", "font:serif", "text") == "[Hello]{font=serif}"
+        assert one_step("t", "font:serif", "text") == "[Hello]{font=\"Quire Text\"}"
         assert one_step("t", "size:14", "text") == "[Hello]{size=14}"
     }
 }

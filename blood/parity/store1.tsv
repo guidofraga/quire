@@ -45,7 +45,7 @@ store	puts it at the insertion point, makes room, and starts the next page	fixed
 store	leaves the area when dragged below it, keeping its place on the page	fixed	store1: a region dragged below its area leaves it	moved regions never changed area
 store	joins an open area when dropped in its band, at the same place on the page	fixed	store1: a region dropped in an open area joins it where it was	
 store	stays put when moved within its area, and takes the innermost of nested areas	fixed	store1: a move within an area stays, into a nested one goes deeper	
-store	puts a region typed or inserted in an area's band into the area, as one undo step	fixed	store1: a region typed or inserted in an area goes into it	a typed new line takes two undo steps (line, then text); insertion asserted with a table
+store	puts a region typed or inserted in an area's band into the area, as one undo step	fixed	store1: a region typed or inserted in an area goes into it	one-step undo asserted with an inserted table
 store	never drops a region into a collapsed area, and undoes as one step with the move	fixed	store1: nothing drops into a collapsed area, and leaving one undoes as one step	
 store	deletes a collapsed area and its content, and keeps what is below where it was seen (#8)	fixed	store1: deleting a collapsed area keeps what is below where it was seen	
 store	closes an open area's band too, and leaves what is above or beside it	fixed	store1: deleting an open area closes its band	

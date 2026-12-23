@@ -1,0 +1,126 @@
+/// The original's resultDisplay.test.ts.
+namespace quire.app
+
+// C := A*B with A = B = 20 mm
+fn rn(c: str) -> quire.ast.Expr { .Num(c.clone()) }
+fn ri(c: str) -> quire.ast.Expr { .Ident(c.clone()) }
+fn rqty(n: str, u: str) -> quire.ast.Expr { .Binary { op: .Juxt, a: rn(n), b: .Unit(u.clone()) } }
+fn rmul() -> quire.ast.Expr { .Binary { op: .Mul, a: ri("A"), b: ri("B") } }
+fn rinput() -> quire.ast.Expr { .Define { lhs: ri("C"), rhs: rmul(), global: false } }
+fn rarea() -> quire.ast.Expr { .Binary { op: .Juxt, a: rn("400"), b: .Binary { op: .Pow, a: .Unit("mm"), b: rn("2") } } }
+fn rsub() -> quire.ast.Expr { .Binary { op: .Mul, a: .Paren(rqty("20", "mm")), b: .Paren(rqty("20", "mm")) } }
+
+fn rdraw(mode: str, result: Option<quire.ast.Expr>, sub: Option<quire.ast.Expr>) -> (quire.ast.Expr, Option<quire.ast.Expr>, Option<quire.ast.Expr>) {
+    drawn_parts(mode, rinput(), result, false, sub)
+}
+
+test "the five displays draw what the menus name" {
+    let a = rdraw("formula-result", .Some(rarea()), .Some(rsub()))
+    assert a.0 == rinput() && a.1 == .Some(rarea()) && a.2.is_none()
+    let f = rdraw("formula", .Some(rarea()), .Some(rsub()))
+    assert f.0 == rinput() && f.1.is_none() && f.2.is_none()
+    let r = rdraw("result", .Some(rarea()), .Some(rsub()))
+    assert r.0 == rarea() && r.1.is_none() && r.2.is_none()
+    let n = rdraw("name-result", .Some(rarea()), .Some(rsub()))
+    assert n.0 == ri("C") && n.1 == .Some(rarea()) && n.2.is_none()
+    let s = rdraw("substituted", .Some(rarea()), .Some(rsub()))
+    assert s.0 == rinput() && s.1 == .Some(rarea()) && s.2 == .Some(rsub())
+}
+
+test "a line with no result is drawn as typed, and hiding the result hides its box" {
+    for mode in ["result", "name-result", "substituted", "formula-result"] {
+        let p = rdraw(mode, .Some(quire.ast.Expr.Placeholder), .None)
+        assert p.0 == rinput() && p.1 == .Some(quire.ast.Expr.Placeholder) && p.2.is_none()
+    }
+    assert rdraw("formula", .Some(quire.ast.Expr.Placeholder), .None).1.is_none()
+}
+
+test "substituted falls back to formula and result while the step isn't in" {
+    let p = rdraw("substituted", .Some(rarea()), .None)
+    assert p.0 == rinput() && p.1 == .Some(rarea()) && p.2.is_none()
+}
+
+test "name and result of a line that defines nothing is the result alone" {
+    let p = drawn_parts("name-result", rmul(), .Some(rarea()), false, .None)
+    assert p.0 == rarea() && p.1.is_none()
+}
+
+test "a symbolic line keeps its arrow and is never substituted" {
+    let n = drawn_parts("name-result", rinput(), .Some(ri("x")), true, .Some(rsub()))
+    assert n.0 == ri("C") && n.1 == .Some(ri("x"))
+    let s = drawn_parts("substituted", rinput(), .Some(ri("x")), true, .Some(rsub()))
+    assert s.0 == rinput() && s.1 == .Some(ri("x")) && s.2.is_none()
+}
+
+fn rsay(mode: str) -> str { spoken_line(.En, rinput(), .Some(rqty("400", "mm")), Vec.new(), Vec.new(), false, mode, .Some(rsub())) }
+
+test "each display is read aloud as it is drawn" {
+    assert rsay("formula") == "C is defined as A times B"
+    assert rsay("result") == "400 millimetres"
+    assert rsay("name-result") == "C equals 400 millimetres"
+    assert rsay("substituted") == "C is defined as A times B, equals (20 millimetres) times (20 millimetres), equals 400 millimetres"
+}
+
+fn rdoc(mode: str) -> quire.doc.Document {
+    let settings = if mode == "" { "{\"display\":{}}" } else { "{\"display\":{\"mode\":\"${mode}\"}}" }
+    quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"settings\":${settings}}"), regions: [] }
+}
+
+fn rregion(kind: str, extra: str) -> quire.doc.Region {
+    quire.doc.Region { id: "c", kind: kind.clone(), json: json_of("{\"id\":\"c\",\"kind\":\"${kind}\",\"show\":\"value\"${extra}}") }
+}
+
+test "a line takes its own display, then hideInput, then the document's" {
+    assert quire.service.result_display(rdoc(""), rregion("math", "")) == "formula-result"
+    assert quire.service.result_display(rdoc("substituted"), rregion("math", "")) == "substituted"
+    assert quire.service.result_display(rdoc("substituted"), rregion("math", ",\"display\":{\"mode\":\"formula\"}")) == "formula"
+    assert quire.service.result_display(rdoc("substituted"), rregion("math", ",\"hideInput\":true")) == "result"
+    assert quire.service.result_display(rdoc(""), rregion("math", ",\"display\":{\"mode\":\"sideways\"}")) == "formula-result"
+    assert quire.service.result_display(rdoc("substituted"), rregion("solve", "")) == "formula-result"
+    assert document_display(rdoc("nonsense")) == "formula-result"
+}
+
+test "the next display steps round the five" {
+    let order = ["formula-result", "formula", "result", "name-result", "substituted"]
+    for i in 0..5u64 { assert next_display(order[i]) == order[(i + 1) % 5] }
+}
+
+test "the document's default is written as no mode, last in display, and hideInput goes" {
+    let d = rdoc("substituted")
+    let r = json_of("{\"id\":\"c\",\"hideInput\":true,\"display\":{\"decimals\":2}}")
+    let own = write_display(d, r, "formula")
+    assert own.encode() == "{\"id\":\"c\",\"display\":{\"decimals\":2,\"mode\":\"formula\"}}"
+    assert write_display(d, own, "substituted").encode() == "{\"id\":\"c\",\"display\":{\"decimals\":2}}"
+    assert write_display(d, write_display(d, own, "substituted"), "").encode() == "{\"id\":\"c\",\"display\":{\"decimals\":2}}"
+    assert write_display(d, json_of("{\"id\":\"c\",\"display\":{\"mode\":\"result\"}}"), "").encode() == "{\"id\":\"c\"}"
+}
+
+test "choosing a display in the menu drops hideInput, and the document's default writes no mode" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.private_run = true
+        s.show_document(rdoc("substituted"), "")
+        s.insert(quire.doc.Region { id: "a", kind: "math", json: json_of("{\"id\":\"a\",\"kind\":\"math\",\"expr\":\"a := 1\",\"hideInput\":true}") }, 40.0, 40.0)
+        s.refresh()
+        assert s.items[0].mode == "result"
+        s.set_display("mode", "formula-result", false)
+        assert s.items[0].mode == "formula-result"
+        s.set_display("mode", "substituted", false)
+        assert s.items[0].mode == "substituted"
+        assert s.doc.regions[0].json.get_view("display").is_none()
+    }
+}
+
+test "formula and result as the document's default is written as no mode" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.private_run = true
+        s.show_document(rdoc("result"), "")
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        update_dialogs(mut s, .DocSet { path: "settings.display.mode", value: "" }, mut cmds)
+        assert document_display(s.doc) == "formula-result"
+        assert value_at(s.doc.json, "settings.display.mode").encode() == "null"
+        update_dialogs(mut s, .DocSet { path: "settings.display.mode", value: "\"substituted\"" }, mut cmds)
+        assert document_display(s.doc) == "substituted"
+    }
+}

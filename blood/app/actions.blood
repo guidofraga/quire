@@ -251,7 +251,7 @@ priv fn act_format(mut s: State, what: str) {
         "justify" => act_align(mut s, "justify")
         "bulleted_list" => act_block(mut s, "- ")
         "numbered_list" => act_block(mut s, "1. ")
-        _ => act_ask(mut s, "link", "")
+        _ => act_ask(mut s, "link", tl_current(s))
     }
 }
 
@@ -432,18 +432,15 @@ priv fn act_decimals(mut s: State, more: bool) {
     s.set_display("decimals", "$next", true)
 }
 
-priv const ACT_MODES: [str; 5] = ["formula-result", "formula", "result", "name-result", "substituted"]
 
 priv fn act_mode(mut s: State, mode: str) {
     if act_region(s) is .None { let _ = act_select_first(mut s); return }
     if mode == "next" {
-        let now = member_str(act_display(s), "mode")
-        let at: u64 = 0
-        for i in 0..5u64 { if ACT_MODES[i] == now { at = i } }
-        act_mode(mut s, ACT_MODES[(at + 1) % 5])
+        let now = if find_region(s.doc, s.selected) is .Some(r) { quire.service.result_display(s.doc, r) } else { "formula-result" }
+        act_mode(mut s, next_display(now))
         return
     }
-    s.set_display("mode", if mode == "formula-result" { "" } else { mode }, false)
+    s.set_display("mode", mode, false)
 }
 
 /// A reference to the region that is selected, or a result field for the name it defines.
@@ -463,7 +460,8 @@ priv fn act_insert_ref(mut s: State, result: bool) {
 
 /// Opens the question box for `cmd` with `answer` filled in.
 priv fn act_ask(mut s: State, cmd: str, answer: str) {
-    s.commit()
+    // the link goes on the words selected, so the text stays open behind the box
+    if !(cmd == "link" && s.editing is .Some(ed) && ed.kind is .Text) { s.commit() }
     if (cmd.starts_with("export_") || cmd == "insert_image" || cmd == "import_csv") && portal_request(mut s, cmd) { return }
     s.act.ask = cmd.clone()
     s.act.answer = answer.clone()
@@ -544,10 +542,15 @@ priv fn act_rename(mut s: State, from: str, to: str) {
         s.checkpoint()
         for e in plan.edits { quire.service.rename.set_text(mut s.doc, e.region_id, e.pointer, e.text) }
         // the definition itself
-        if find_region(s.doc, id) is .Some(r) && r.kind == "math" {
-            let expr = member_str(r.json, "expr")
-            if expr.starts_with(from) {
-                quire.service.rename.set_text(mut s.doc, id, "/expr", "$to${expr[from.len()..]}")
+        if find_region(s.doc, id) is .Some(r) {
+            if r.kind == "math" {
+                let expr = member_str(r.json, "expr")
+                let lead = expr.len() - expr.trim_start().len()
+                if expr[lead..].starts_with(from) {
+                    quire.service.rename.set_text(mut s.doc, id, "/expr", "${expr[..lead]}$to${expr[lead + from.len()..]}")
+                }
+            } else if member_str(r.json, "name").trim() == from {
+                quire.service.rename.set_text(mut s.doc, id, "/name", to)
             }
         }
         s.refresh()
@@ -556,15 +559,11 @@ priv fn act_rename(mut s: State, from: str, to: str) {
     }
 }
 
-/// The name a math line defines, or "".
+/// The name a math line defines, or a named table or choice has; or "".
 priv fn act_defined(s: State) -> str {
     let .Some(r) = act_region(s) else { return "" }
-    let expr = member_str(r.json, "expr")
-    let at = expr.find(":=") ?? expr.len()
-    if at == expr.len() { return "" }
-    let name = expr[..at].trim()
-    let end = name.find("(") ?? name.len()
-    name[..end].clone()
+    if r.kind == "choice" || (r.kind == "table" && r.json.get_view("rows") is .Some(_)) { return member_str(r.json, "name").trim().clone() }
+    if quire.app.completion.defined_name(member_str(r.json, "expr")) is .Some(d) { d.0.clone() } else { "" }
 }
 
 /// A picture from a file is kept for the next save; `assets/…` names one the document has.
@@ -614,7 +613,8 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     let cmd: str = s.act.ask.clone()
     let text: str = s.act.answer.trim().clone()
     s.act.ask = ""
-    if text == "" { return }
+    // an emptied address takes the link away
+    if text == "" && cmd != "link" { return }
     if (cmd == "export_pdf" || cmd == "export_docx" || cmd == "export_csv") && !act_may_write(mut s, cmd, text) { return }
     match cmd {
         "export_csv" => act_export_csv(mut s, text)
@@ -625,7 +625,7 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
             let from = act_defined(s)
             if from != "" && from != text { act_rename(mut s, from, text) }
         }
-        "link" => act_inline(mut s, "[", "]($text)")
+        "link" => if !tl_link(mut s, text) && text != "" { act_inline(mut s, "[", "](${normalize_href(text)})") }
         "insert_image" => act_image(mut s, text)
         "add_note" => act_set(mut s, "note", json_str(text))
         "edit_header" => act_band(mut s, "header", text)
@@ -702,7 +702,9 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         return
     }
     if cmd.starts_with("font:") {
-        if cmd != "font:default" { act_inline(mut s, "[", "]{font=${cmd[5..]}}") }
+        let row: str = "${cmd[5..]}"
+        let family = font_named(row)
+        if !tl_font(mut s, family) && family != "" { act_inline(mut s, "[", "]{font=\"$family\"}") }
         return
     }
     if cmd.starts_with("size:") {
@@ -735,7 +737,11 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "paste" => { s.act.paste_wanted = true }
         "duplicate" => cmds.send(.Duplicate)
         "delete" => cmds.send(.Delete)
-        "select_all" => s.select_all()
+        "select_all" => {
+            s.select_all()
+            // Delete and the arrows belong to the focused region
+            cmds.after(std.time.millis(1), .Refocus)
+        }
         // documents
         "new" => cmds.send(.New(0))
         "new_from_template" => {

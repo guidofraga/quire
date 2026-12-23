@@ -357,3 +357,31 @@ test "parity maths: rename offers the new name to the uses, and the whole change
         assert back.contains("\"L*3\"") && back.contains("\"=L\"") && back.contains("\"L := 2 'm\"")
     }
 }
+
+fn pm_renamed(mut s: State, id: str, to: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    s.selected = id.clone()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut s, .MenuPick("rename"), mut cmds)
+    s.act.answer = to.clone()
+    update(mut s, .MenuPick("ask-ok"), mut cmds)
+}
+
+test "parity maths: Rename Variable from the menu rewrites the definition however it is written" {
+    provide { std.sys.Host } {
+    let s = State.new()
+    let d = doc_of("${pm_region("a", 0, "  L ≔ 2 'm")},${pm_region("b", 40, "L*3")}")
+    s.show_document(move d, "")
+    pm_renamed(mut s, "a", "W")
+    let after = s.doc.to_json()
+    assert after.contains("\"W*3\"") && after.contains("\"  W ≔ 2 'm\"")
+    }
+}
+
+test "parity maths: a named table is renamed from the menu" {
+    provide { std.sys.Host } {
+    let s = pm_doc(",${pm_region("u", 120, "T[1,1]+1")}")
+    pm_renamed(mut s, "t", "U")
+    let after = s.doc.to_json()
+    assert after.contains("\"name\": \"U\"") && after.contains("\"U[1,1]+1\"")
+    }
+}

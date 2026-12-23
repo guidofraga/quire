@@ -1,0 +1,43 @@
+/// How a math line shows its result (app/src/resultDisplay.ts, #188): which of the five a line
+/// has is `quire.service.result_display`; here is what each draws and what choosing one writes.
+namespace quire.app
+
+/// The formula, result and substituted step a line draws in `mode`, from what it says. A line
+/// with no result (or one in error, whose result is the □) is drawn as typed.
+pub fn drawn_parts(mode: str, e: quire.ast.Expr, result: Option<quire.ast.Expr>, symbolic: bool, substituted: Option<quire.ast.Expr>) -> (quire.ast.Expr, Option<quire.ast.Expr>, Option<quire.ast.Expr>) {
+    let sub = if mode == "substituted" && !symbolic { substituted.clone() } else { Option<quire.ast.Expr>.None }
+    // hiding the result hides its □ too
+    if mode == "formula" { return (e.clone(), Option<quire.ast.Expr>.None, Option<quire.ast.Expr>.None) }
+    if result is .Some(r) && !(r is .Placeholder) {
+        if mode == "result" { return (r.clone(), Option<quire.ast.Expr>.None, Option<quire.ast.Expr>.None) }
+        if mode == "name-result" {
+            if e is .Define { lhs, .. } { return (lhs.clone(), result.clone(), Option<quire.ast.Expr>.None) }
+            return (r.clone(), Option<quire.ast.Expr>.None, Option<quire.ast.Expr>.None)
+        }
+    }
+    (e.clone(), result.clone(), sub)
+}
+
+/// The display after `mode`, round the five.
+pub fn next_display(mode: str) -> str {
+    let all: [str; 5] = ["formula-result", "formula", "result", "name-result", "substituted"]
+    for i in 0..5u64 { if all[i] == mode { return all[(i + 1) % 5].clone() } }
+    "formula"
+}
+
+/// The document's default: `settings.display.mode`, else formula and result.
+pub fn document_display(d: quire.doc.Document) -> str {
+    quire.service.result_display(d, quire.doc.Region { id: "", kind: "math", json: json_of("{}") })
+}
+
+/// A region's JSON with its display set to `mode` ("" follows the document). The document's
+/// default is written as no mode, so changing it later changes the region too; `hideInput` gives
+/// way to the mode, and an emptied `display` goes. `mode` is written last in `display`.
+pub fn write_display(d: quire.doc.Document, json: std.json.Value, mode: str) -> std.json.Value {
+    let out = without_member(json, "hideInput")
+    let old: std.json.Value = json_of("{}")
+    if out.get_view("display") is .Some(x) { old = x.to_owned() }
+    let next = without_member(old, "mode")
+    if mode != "" && mode != document_display(d) { next = with_member(next, "mode", json_str(mode)) }
+    if next.len() == 0 { without_member(out, "display") } else { with_member(out, "display", next) }
+}

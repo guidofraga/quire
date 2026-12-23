@@ -1,0 +1,74 @@
+richtext	%j comes back byte for byte	ok	a text opened and closed is stored byte for byte, every example of the original	
+richtext	%j is rewritten as Djot that reads the same	na		there is no HTML-to-Djot writer: the source is edited in place and never regenerated
+richtext	keeps what it can't edit as uneditable blocks	differs		a text holding a table, code, footnote or image opens whole as Djot source, not as shown with that block locked
+richtext	rewrites only that block	ok	typing in the whole document changes only what was typed	the text has a table so it is edited as source; unlike the original, the double blank line after the paragraph is kept
+richtext	keeps the link when typing inside it	ok	typing in the whole document changes only what was typed	edited as source; the double blank line is kept
+richtext	writes a block typed in and undone as it was	ok	typing in the whole document changes only what was typed	
+richtext	keeps a table that is moved	differs		no block can be moved by the editor; in the source editor the user moves the lines
+richtext	finds the whole link around the caret	fixed	the whole link around the caret is found	
+richtext	changes and removes a link	fixed	a link is changed and removed ;; e2e:texts-link-field	an emptied address in the link box removes the link
+richtext	links the selection	fixed	the selection is linked, marks inside the link ;; e2e:texts-link-field	
+richtext	reads a typed address as a web address unless it says otherwise	fixed	a typed address is a web address unless it says otherwise ;; e2e:texts-link-field	
+richtext	encodes parentheses so Djot doesn't end the address early	fixed	parentheses in an address are encoded	
+richtext	sets the selected words in a family as a span, and back in the document's	fixed	the selected words take a family as a span, and go back	
+richtext	sets the paragraph's font with only a caret, keeping a span inside it	fixed	with only a caret the paragraph takes the font, a span inside it kept	fonts of the bundled faces are now drawn for spans and paragraphs; system families are stored but drawn in the default face
+richtext	puts the whole paragraph back in the document font with only a caret, spans and all	fixed	the paragraph goes back to the document font, spans and all, the other kept	
+richtext	sets everything selected as its paragraphs, clearing the spans in them	fixed	everything selected is set as its paragraphs, their spans cleared	
+richtext	is one step to undo	fixed	a font from the format bar is one step of the text's undo	
+richtext	reads a span's font back from the editor's HTML, quotes and all	na		reads the editor's HTML: there is none
+richtext	%j	na		legacy HTML without block sources: there is no HTML import into the editor
+richtext	drops empty paragraphs	na		reads the editor's HTML: there is none
+richtext	ignores colours and sizes that are not plain values	na		reads the editor's HTML: there is none
+richtext	keeps text that looks like the start of a list, a div or a rule literal	fixed	text that looks like a list, a div or a rule stays literal as it is typed	checked as typed; typing `- ` still starts a list, as before
+richtext	is true only when writing the text back changes nothing	na		isLiteral decides whether the HTML editor may open text without the parser; the rewrite has one editor on the source
+richtext	escapes everything Djot would read as markup	ok	everything djot reads as markup is escaped	
+text	%j passes	ok	a result that reads as pass or fail is a verdict, anything else is not	
+text	%j fails	ok	a result that reads as pass or fail is a verdict, anything else is not	
+text	%j is no verdict	ok	a result that reads as pass or fail is a verdict, anything else is not	
+text	recognises plain and defined comparisons	ok	what counts as a comparison	
+text	rejects everything else	ok	what counts as a comparison	
+text	a comparison without = passes or fails by what the engine says	ok	a comparison passes or fails as the engine says, with or without =	
+text	a comparison with = still reads its shown result	ok	a comparison passes or fails as the engine says, with or without =	
+text	a line the engine reports no verdict for is no check	ok	a comparison passes or fails as the engine says, with or without =	
+text	finds the dotted name around the caret	differs		typing in a math line does not highlight the name under the caret
+text	ignores numbers, operators and unit marks	differs		typing in a math line does not highlight the name under the caret
+text	reads non-Latin names	differs		typing in a math line does not highlight the name under the caret
+text	groups from five digits on	ok	digit groups from five digits on	
+text	drops unit marks and writes powers and products	ok	pretty values drop unit marks and write powers and products	
+text	writes compound units with a dot, as unit lists and plots do	ok	compound units are written with a dot, a number and its unit side by side	
+text	keeps a number and its unit side by side	ok	compound units are written with a dot, a number and its unit side by side	
+text	splits rows and cells	ok	pasted cells: rows, Excel quotes, empty cells, a stray quote, nothing	
+text	unquotes Excel-quoted cells	ok	pasted cells: rows, Excel quotes, empty cells, a stray quote, nothing	
+text	keeps empty cells	ok	pasted cells: rows, Excel quotes, empty cells, a stray quote, nothing	
+text	reads what copying cells writes	ok	pasted cells: rows, Excel quotes, empty cells, a stray quote, nothing	
+text	keeps a stray quote that does not close a cell as text	fixed	pasted cells: rows, Excel quotes, empty cells, a stray quote, nothing	
+text	reads an empty clipboard as one empty cell	ok	pasted cells: rows, Excel quotes, empty cells, a stray quote, nothing	
+typography	leaves documents without a typography as they were: 10 pt text and math	ok	typography: untypeset documents keep 10 pt, typeset ones 10.5, set sizes kept	
+typography	typesets text at 10.5 pt with math at the text's size	ok	typography: untypeset documents keep 10 pt, typeset ones 10.5, set sizes kept	
+typography	keeps sizes a document sets, in either typography	ok	typography: untypeset documents keep 10 pt, typeset ones 10.5, set sizes kept	
+typography	reads a later typography it doesn't know as its highest	ok	typography: untypeset documents keep 10 pt, typeset ones 10.5, set sizes kept	
+typography	names the presets by what the document stores	fixed	the font presets are named by what the document stores	
+typography	leaves the stylesheet's stack for the default face	ok	the default face is the serif, the sans is used when the document names it	native drawing has no CSS stacks: asserted as the face text is drawn in
+typography	sets the sans beside Quire Math, which draws the symbols it lacks	differs		the sans is used for text, but plot labels keep the built-in face
+typography	falls back from a system font to the bundled faces, and keeps a family name inside its quotes	differs		a system font named in the document is stored but not used: text is drawn in Quire Text
+typography	draws math in a face a typeset document names, but Quire Math's own names stay the default	differs		a math face named in the document is stored but math is always drawn in Quire Math
+typography	leaves documents of the first typography as they were, SMath imports with their fonts included	ok	the default face is the serif, the sans is used when the document names it	math and plots are not restyled in any document
+typography	writes a font into the styles and prunes what is left empty on the way back	fixed	a font is written into the styles, and what is left empty is pruned	typing Quire Text now stores nothing
+labels	follow the document's language, not the interface's	ok	a document prints its words in its own language, English where it has none	
+labels	fall back to English for a language without them	fixed	a document prints its words in its own language, English where it has none	the word for a failing check was missing
+fieldKeys	is kept from the browser on a toolbar button, a link and the body	na		no browser history to go back in
+fieldKeys	still deletes in a text field, a text area and editable text	ok	e2e:texts-link-field	asserted on the link box's field
+fieldKeys	leaves other keys alone	na		no browser default to prevent
+fieldKeys	selects the text of the focused search field	ok	e2e:texts-link-field	asserted on the link box's field, not the search field: the same field widget
+fieldKeys	is not taken when a button, or the page's own hidden field, has focus	ok	e2e:texts-select-all-outside-a-field	Ctrl+A goes to the page; the hidden key field does not exist natively
+inlineMath	has its table	na		checks that the specification file has its table
+inlineMath	dump	na		a dump helper for writing that table
+inlineMath	$before: $keys	differs		arrows, Backspace and Delete do not enter a formula in text: it is stepped over, or deleted whole; it cannot be edited as math inside the text
+inlineMath	← → Backspace Delete next to a formula go into it; with a selection, or apart from one, they don't	differs		arrows, Backspace and Delete do not enter a formula in text: it is stepped over, or deleted whole; it cannot be edited as math inside the text
+inlineMath	Backspace at a formula's first position and Delete at its last belong to the text	differs		arrows, Backspace and Delete do not enter a formula in text: it is stepped over, or deleted whole; it cannot be edited as math inside the text
+inlineMath	$$ opens a formula; a dollar alone, a price, stays text	differs		typing $$ in a text does not open a formula; one is added from the format bar and edited as Djot
+inlineMath	a formula's number is its place among the text's inline math, empty ones and kept blocks considered	na		numbering of ProseMirror nodes
+inlineMath	an empty formula isn't written to the Djot while it is typed	differs		there is no formula editor inside a text
+inlineMath	never throw, never trap the caret, and keep the Djot what the paragraphs say (${RUNS} runs)	differs		no formula can be open inside a text, so the property has nothing to run on
+inlineMath	undo all the way back gives the text it started from; redo all the way, the text it ended with	fixed	undo all the way back gives the text it started from, redo all the way the text it ended with ;; e2e:texts-redo	the text editor had no redo (Ctrl+Shift+Z, Ctrl+Y); run without the formula keys
+inlineMath	paragraphs() reads the spec's notation	na		checks the test's own notation

@@ -28,3 +28,14 @@ geom3d	reads a saved camera, keeping what is missing or wrong at the defaults	ok
 geom3d	makes faces of a grid, leaving out those with a gap	ok	a grid makes faces, leaving out those with a gap	
 geom3d	colours heights and rounds tick values	ok	heights are coloured and tick values rounded	
 geom3d	thins a large surface to every few rows and columns, keeping its edges	ok	a large surface is thinned to every few rows and columns, keeping its edges	
+resultDisplay	draws the five as the menus name them	fixed	the five displays draw what the menus name	the screen drew formula and result for formula, result and name-result; asserts the formula, result and substituted step each display draws, not glyph text
+resultDisplay	marks the result and the substituted step for styling	na		MathML class names that no stylesheet rule uses; there is no HTML here
+resultDisplay	draws a line with no result as typed, whatever its display	fixed	a line with no result is drawn as typed, and hiding the result hides its box	asserts the formula, result and substituted step each display draws, not glyph text
+resultDisplay	falls back to formula and result while the substituted step isn't in	fixed	substituted falls back to formula and result while the step isn't in	asserts the formula, result and substituted step each display draws, not glyph text
+resultDisplay	omits the formula of a line that defines nothing to the result alone	fixed	name and result of a line that defines nothing is the result alone	asserts the formula, result and substituted step each display draws, not glyph text
+resultDisplay	keeps → for a symbolic line, and never substitutes it	fixed	a symbolic line keeps its arrow and is never substituted	asserts the formula, result and substituted step each display draws, not glyph text
+resultDisplay	reads each aloud as it is drawn	fixed	each display is read aloud as it is drawn	
+resultDisplay	takes the region's own, then hideInput, then the document's	ok	a line takes its own display, then hideInput, then the document's	
+resultDisplay	steps round the five	fixed	the next display steps round the five	
+resultDisplay	writes the document's default as no mode, last in display, and drops hideInput	fixed	the document's default is written as no mode, last in display, and hideInput goes ;; choosing a display in the menu drops hideInput, and the document's default writes no mode	choosing formula and result under another document default now sticks
+resultDisplay	writes formula and result as the document's default as no mode	ok	formula and result as the document's default is written as no mode	
