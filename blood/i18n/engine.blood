@@ -122,9 +122,9 @@ fn known(text: str, depth: u64) -> u64 {
     let i: u64 = 0
     while i < ENGINE_TEMPLATES.len() {
         let t = parse_template(ENGINE_TEMPLATES[i])
-        let ways = splits(text, t.clone())
+        let ways = splits(text, t)
         if ways.len() > 0 {
-            let n = fixed_len(t.clone())
+            let n = fixed_len(t)
             let w = ways[0].view_of()
             let k: u64 = 0
             while k < w.len() {
@@ -154,7 +154,7 @@ fn translate(tr: [str], text: str, depth: u64) -> str {
     while i < ENGINE_TEMPLATES.len() {
         let t = ENGINE_TEMPLATES[i]
         let parsed = parse_template(t)
-        let ways = splits(text, parsed.clone())
+        let ways = splits(text, parsed)
         if ways.len() > 0 {
             // the split whose values the catalogs know most of: "integrate between" | "a time (s)",
             // not "integrate" | "between a time (s)"; the first of equal ones wins, as in engine.ts

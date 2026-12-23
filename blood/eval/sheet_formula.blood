@@ -438,7 +438,7 @@ priv fn leaf(mut p: Parser, units: quire.units.Registry, at: u64) -> F fails { q
             }
             let quantity: quire.ast.Expr = .Binary { op: .Juxt, a: .Num(text), b: unit }
             if p.quote {
-                return .Math(quote_unit_places(quantity, units))
+                return .Math(quire.eval.names.quote_unit_places(quantity, units))
             }
             .Math(quantity)
         }

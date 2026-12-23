@@ -43,6 +43,7 @@ fn chars_of(s: str) -> u64 {
 fn fmin(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
 fn fmax(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
 
+@derive(Copy)
 struct Size { w: f64, h: f64 }
 
 /// A region's width and height as the page would draw it, estimated from its content.
