@@ -104,13 +104,13 @@ priv fn remove_local(mut it: Interp, i: u64) {
 priv fn number_of(env: Env, it: Interp, name: str) -> Option<Quantity> {
     if local_at(it, name) is .Some(i) {
         return match it.frames[it.frames.len() - 1].vals[i] {
-            .Val(v) => match v { .Num(q) => .Some(q), _ => .None },
+            .Val(v) => scalar_of(v),
             _ => .None,
         }
     }
     match env.get_at(name, it.at) {
         .Some(b) => match b {
-            .Val(v) => match v { .Num(q) => .Some(q), _ => .None },
+            .Val(v) => scalar_of(v),
             _ => .None,
         },
         .None => .None,
@@ -123,16 +123,35 @@ pub fn is_bound(env: Env, it: Interp, name: str) -> bool {
 }
 
 /// Whether `name` holds a matrix here.
+priv fn scalar_of(v: Value) -> Option<Quantity> {
+    match v {
+        .Num(q) => .Some(q),
+        _ => .None,
+    }
+}
+
 pub fn holds_matrix(env: Env, it: Interp, name: str) -> bool {
     if local_at(it, name) is .Some(i) {
-        return match it.frames[it.frames.len() - 1].vals[i] {
-            .Val(v) => v is .Matrix(_),
-            _ => false,
-        }
+        return is_matrix_binding(it.frames[it.frames.len() - 1].vals[i])
     }
     match env.get_at(name, it.at) {
-        .Some(b) => match b { .Val(v) => v is .Matrix(_), _ => false },
+        .Some(b) => is_matrix_binding(b),
         .None => false,
+    }
+}
+
+/// Looks without copying: matching the value inside a binding by name would copy the matrix.
+priv fn is_matrix_binding(b: Binding) -> bool {
+    match b {
+        .Val(v) => is_matrix(v),
+        _ => false,
+    }
+}
+
+priv fn is_matrix(v: Value) -> bool {
+    match v {
+        .Matrix(_) => true,
+        _ => false,
     }
 }
 
@@ -394,22 +413,23 @@ priv fn element_of(m: Matrix, idx: Vec<i64>) -> Value fails { EvalError } {
     m.data[(r - 1).to_u64() * m.cols + (c - 1).to_u64()].clone()
 }
 
+priv fn index_binding(b: Binding, ix: Vec<Value>, name: str) -> Value fails { EvalError } {
+    match b {
+        .Val(v) => index_borrowed(v, ix)?,
+        _ => fail ierr("$name has changed"),
+    }
+}
+
 priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
     // `M[i, j]` reads the matrix where it is, without copying it
     if base is .Ident(name) && holds_matrix(env, it, name) {
         note_shadow(mut it, name)
         let ix = eval_all(env, mut it, at)?
         if local_at(it, name) is .Some(i) {
-            return match it.frames[it.frames.len() - 1].vals[i] {
-                .Val(v) => index_borrowed(v, ix)?,
-                _ => fail ierr("$name has changed"),
-            }
+            return index_binding(it.frames[it.frames.len() - 1].vals[i], ix, name)?
         }
         return match env.get_at(name, it.at) {
-            .Some(b) => match b {
-                .Val(v) => index_borrowed(v, ix)?,
-                _ => fail ierr("$name has changed"),
-            },
+            .Some(b) => index_binding(b, ix, name)?,
             .None => fail ierr("$name has changed"),
         }
     }
