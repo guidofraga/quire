@@ -1,0 +1,162 @@
+/// The keys that type a program as a person writes it, with keywords and Enter (port of
+/// app/src/naturalKeys.ts), and the test that every program typed so is stored as its text.
+namespace quire.mathedit
+
+priv fn call_args(e: quire.ast.Expr, name: str) -> u64 {
+    match e { .Call { name: n, args } => if n == name { args.len() } else { 0 }, _ => 0 }
+}
+
+priv fn args_of(e: quire.ast.Expr) -> Vec<quire.ast.Expr> {
+    let out: Vec<quire.ast.Expr> = []
+    if e is .Call { args, .. } {
+        for a in args { out.push(a.clone()) }
+    }
+    out
+}
+
+priv fn if_args(e: quire.ast.Expr) -> bool { call_args(e, "if") == 2 || call_args(e, "if") == 3 }
+
+/// A block typed line by line.
+priv fn many_lines(e: quire.ast.Expr) -> bool {
+    call_args(e, "block") >= 2 && call_args(args_of(e)[0], "block") == 0
+}
+
+/// A program with a keyword form.
+priv fn typable(e: quire.ast.Expr) -> bool {
+    if if_args(e) { return true }
+    if call_args(e, "for") == 3 { return args_of(e)[0] is .Ident(_) }
+    call_args(e, "while") == 2
+}
+
+priv fn last_of(e: quire.ast.Expr) -> quire.ast.Expr {
+    let a = args_of(e)
+    a[a.len() - 1].clone()
+}
+
+/// The values of an `if` chain: the last branch's value or its else, and whether it is an else.
+priv fn chain_end(e: quire.ast.Expr) -> (quire.ast.Expr, bool) {
+    let a = args_of(e)
+    if a.len() == 3 && if_args(a[2]) { return chain_end(a[2]) }
+    if a.len() == 3 { (a[2].clone(), true) } else { (a[1].clone(), false) }
+}
+
+/// How many levels below its own line the caret ends after typing `e`.
+priv fn depth(e: quire.ast.Expr) -> u64 {
+    if e is .Define { rhs, .. } { return if typable(rhs) { depth(rhs) } else { 0 } }
+    if !typable(e) { return 0 }
+    if call_args(e, "if") > 0 {
+        let end = chain_end(e)
+        if end.1 && many_lines(end.0) && if_args(args_of(end.0)[0]) { return 1 }
+        return 1 + body_depth(end.0)
+    }
+    1 + body_depth(last_of(e))
+}
+
+priv fn body_depth(v: quire.ast.Expr) -> u64 {
+    if many_lines(v) { depth(last_of(v)) } else { depth(v) }
+}
+
+priv fn chars_into(e: quire.ast.Expr, mut out: Vec<str>) {
+    for c in chars_of(quire.ast.print(e)) { out.push(c.clone()) }
+}
+
+priv fn word(w: str, mut out: Vec<str>) {
+    for c in chars_of(w) { out.push(c.clone()) }
+}
+
+priv fn enters(n: u64, mut out: Vec<str>) {
+    for _ in 0..n { out.push("Enter") }
+}
+
+/// A line: a program by its keywords, a definition of one after its `:=`, anything else as text.
+priv fn item(e: quire.ast.Expr, mut out: Vec<str>) {
+    if e is .Define { lhs, rhs, global } && typable(rhs) {
+        chars_into(lhs, mut out)
+        out.push(if global { "~" } else { ":" })
+        program(rhs, mut out)
+        return
+    }
+    if typable(e) { program(e, mut out) } else { chars_into(e, mut out) }
+}
+
+priv fn body(v: quire.ast.Expr, mut out: Vec<str>) {
+    if !many_lines(v) {
+        item(v, mut out)
+        return
+    }
+    let ss = args_of(v)
+    for k in 0..ss.len() {
+        if k > 0 { enters(1 + depth(ss[k - 1]), mut out) }
+        item(ss[k], mut out)
+    }
+}
+
+priv fn branches(e: quire.ast.Expr, first: bool, mut out: Vec<str>) {
+    let a = args_of(e)
+    if first { word("if ", mut out) } else { word("else if ", mut out) }
+    chars_into(a[0], mut out)
+    out.push("Enter")
+    body(a[1], mut out)
+    if a.len() < 3 { return }
+    enters(1 + body_depth(a[1]), mut out)
+    if if_args(a[2]) {
+        branches(a[2], false, mut out)
+        return
+    }
+    word("else ", mut out)
+    // an else whose lines start with an `if` is typed as its text
+    if many_lines(a[2]) && if_args(args_of(a[2])[0]) { chars_into(a[2], mut out) } else { body(a[2], mut out) }
+}
+
+priv fn program(e: quire.ast.Expr, mut out: Vec<str>) {
+    let a = args_of(e)
+    if call_args(e, "while") > 0 {
+        word("while ", mut out)
+        chars_into(a[0], mut out)
+        out.push("Enter")
+        body(a[1], mut out)
+        return
+    }
+    if call_args(e, "for") > 0 {
+        word("for ", mut out)
+        chars_into(a[0], mut out)
+        word(" in ", mut out)
+        chars_into(a[1], mut out)
+        out.push("Enter")
+        body(a[2], mut out)
+        return
+    }
+    branches(e, true, mut out)
+}
+
+priv fn natural_keys(e: quire.ast.Expr) -> Option<Vec<str>> {
+    let keyword = typable(e) || (e is .Define { rhs, .. } && (typable(rhs) || many_lines(rhs)))
+    if !keyword { return .None }
+    let out: Vec<str> = []
+    if e is .Define { lhs, rhs, global } && many_lines(rhs) {
+        chars_into(lhs, mut out)
+        out.push(if global { "~" } else { ":" })
+        out.push("Enter")
+        body(rhs, mut out)
+        return .Some(out)
+    }
+    item(e, mut out)
+    .Some(out)
+}
+
+test "every program in the repository typed as written is stored as its text" {
+    let typed: u64 = 0
+    let bad: Vec<str> = []
+    for s in corpus() {
+        let .Some(e) = parsed(s) else { continue }
+        let .Some(keys) = natural_keys(e) else { continue }
+        typed += 1
+        let ed = Editor.new()
+        for k in keys { ed.key(named_key(k), false) }
+        let text = ed.text()
+        let printed = quire.ast.print(e)
+        if text != printed { bad.push("$printed -> $text") }
+    }
+    assert typed > 15
+    assert_none(bad)
+}
