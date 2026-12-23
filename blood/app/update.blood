@@ -37,6 +37,7 @@ namespace quire.app
     Decimals(str)
     ToggleShow
     Quit
+    Refocus
 }
 
 pub const DEBOUNCE_MS: i64 = 150
@@ -48,8 +49,19 @@ pub fn editor_id(s: State) -> Option<ui.Id> {
     .Some(if ed.kind is .Text { box.child("l${ed.line}") } else { box.child("ed") })
 }
 
+/// Focus follows the next redraw: a field that has just appeared cannot take focus before it.
+fn refocus(mut cmds: ui.Cmds<Msg>) {
+    cmds.after(std.time.millis(1), .Refocus)
+}
+
 fn focus_editor(s: State, mut cmds: ui.Cmds<Msg>) {
-    if editor_id(s) is .Some(id) { cmds.focus(id) }
+    refocus(mut cmds)
+}
+
+/// The id of the selected region's box, as the page nests it.
+pub fn region_id(s: State) -> ui.Id {
+    if s.selected == "" { return ui.Id.none() }
+    ui.key("app").child("root").child("main").child("paper").child("center").child("sheet").child("at-${s.selected}").child("box")
 }
 
 pub fn path_field_id(s: State) -> ui.Id {
@@ -220,6 +232,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             } else {
                 s.commit()
                 s.selected = id.clone()
+                refocus(mut cmds)
             }
         }
         .Deselect => {
@@ -256,7 +269,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
                 focus_editor(s, mut cmds)
             } else {
                 s.commit()
-                cmds.focus(ui.Id.none())
+                refocus(mut cmds)
             }
         }
         .Cancel => {
@@ -269,7 +282,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
                     let empty = s.editing is .Some(ed) && ed.kind is .Line && ed.lines[0].trim() == ""
                     if empty { s.commit() } else { s.editing = .None }
                 }
-                cmds.focus(ui.Id.none())
+                refocus(mut cmds)
             } else { s.selected = "" }
         }
         .Insert(what) => {
@@ -278,13 +291,23 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             s.add(what)
             focus_editor(s, mut cmds)
         }
-        .Delete => s.delete_selected()
+        .Delete => {
+            s.delete_selected()
+            refocus(mut cmds)
+        }
         .Duplicate => {
             s.commit()
             s.duplicate()
+            refocus(mut cmds)
         }
-        .Undo => s.undo_step()
-        .Redo => s.redo_step()
+        .Undo => {
+            s.undo_step()
+            refocus(mut cmds)
+        }
+        .Redo => {
+            s.redo_step()
+            refocus(mut cmds)
+        }
         .Save => {
             s.commit()
             if s.path == "" {
@@ -359,6 +382,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             else if (std.num.parse_u64(n) ?? 99u64) <= 17 { s.set_display("decimals", n, true) }
         }
         .ToggleShow => s.toggle_show()
+        .Refocus => cmds.focus(editor_id(s) ?? region_id(s))
         .Quit => {
             s.commit()
             if s.may_discard("quit") { cmds.quit() }

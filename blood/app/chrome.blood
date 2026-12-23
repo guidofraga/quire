@@ -171,13 +171,7 @@ fn shortcuts(s: State, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Char { ch: 'd' }, cmd, .Duplicate)
     v.key(ui.KeyIn.Char { ch: '=' }, cmd, .Zoom(1.25))
     v.key(ui.KeyIn.Char { ch: '-' }, cmd, .Zoom(0.8))
-    v.key(ui.KeyIn.Delete, none, .Delete)
-    v.key(ui.KeyIn.Backspace, none, .Delete)
     v.key(ui.KeyIn.Enter, none, .BeginEdit)
-    v.key(ui.KeyIn.Left, none, .Move { dx: -STEP, dy: 0.0 })
-    v.key(ui.KeyIn.Right, none, .Move { dx: STEP, dy: 0.0 })
-    v.key(ui.KeyIn.Up, none, .Move { dx: 0.0, dy: -STEP })
-    v.key(ui.KeyIn.Down, none, .Move { dx: 0.0, dy: STEP })
     v.key(ui.KeyIn.PageDown, none, .Next(true))
     v.key(ui.KeyIn.PageUp, none, .Next(false))
 }

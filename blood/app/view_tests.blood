@@ -1,0 +1,109 @@
+/// The window driven by events, with no screen.
+namespace quire.app
+
+struct Run { s: State, queue: Vec<Msg>, focus: Vec<ui.Id> = [] }
+
+fn send(mut w: ui.Scene<Msg>, mut run: Run, ev: ui.Input) {
+    w.input_with(mut run, ev, { r, mut v => draw(r.s, mut v) }, { mut r, move msg, move cmds =>
+        r.queue.push(move msg)
+        move cmds
+    })
+}
+
+fn frame(mut w: ui.Scene<Msg>, run: Run) {
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(run, mut sh, ui.OutlineText {}, { r, mut v => draw(r.s, mut v) })
+}
+
+fn step(mut w: ui.Scene<Msg>, mut run: Run, ev: ui.Input) needs { std.sys.Env, std.sys.Fs } {
+    send(mut w, mut run, ev)
+    // `update` needs the file system, which a callback may not use: run it here.
+    let queue = move run.queue
+    run.queue = []
+    for msg in queue { turn(mut w, mut run, msg.clone()) }
+}
+
+/// One message as the window's loop runs it: update, apply focus, redraw, then timers.
+fn turn(mut w: ui.Scene<Msg>, mut run: Run, move msg: Msg) needs { std.sys.Env, std.sys.Fs } {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut run.s, move msg, mut cmds)
+    let focus: Vec<ui.Id> = []
+    let refocus = false
+    cmds.drain({ move e =>
+        if e is .Focus { key } { focus.push(key) }
+        else if e is .After { delay_ns, msg } { if msg is .Refocus { refocus = true } }
+    })
+    for id in focus {
+        send(mut w, mut run, .Focus { id })
+    }
+    w.invalidate()
+    frame(mut w, run)
+    if refocus { turn(mut w, mut run, .Refocus) }
+}
+
+fn key(mut w: ui.Scene<Msg>, mut s: Run, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) needs { std.sys.Env, std.sys.Fs } {
+    step(mut w, mut s, .Key { key: k, mods })
+}
+
+fn expr_in(s: State, id: str) -> str {
+    let .Some(r) = find_region(s.doc, id) else { return "gone" }
+    member_str(r.json, "expr")
+}
+
+test "click, edit, type, commit, undo and delete through the window" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\"},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,40],\"expr\":\"x + 1\",\"show\":\"value\"}]}") ?? empty_document()
+        run.s.show_document(move d, "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+
+        run.s.selected = "a"
+        step(mut w, mut run, .Activate { id: region_id(run.s) })
+        assert run.s.editing.is_some()
+        let .Some(field) = editor_id(run.s) else { assert false; return }
+        assert w.focused() == field
+
+        step(mut w, mut run, .Commit { text: "0" })
+        let typed = if run.s.editing is .Some(ed) { ed.lines[0].clone() } else { "" }
+        assert typed == "x := 10"
+
+        // Backspace belongs to the field while typing.
+        key(mut w, mut run, .Backspace)
+        assert run.s.items.len() == 2
+        step(mut w, mut run, .Commit { text: "5" })
+        key(mut w, mut run, .Enter)
+        assert run.s.editing.is_none()
+        assert expr_in(run.s, "a") == "x := 15"
+        assert run.s.items[1].shown == "16"
+
+        key(mut w, mut run, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert expr_in(run.s, "a") == "x := 1"
+        assert w.focused() == region_id(run.s)
+
+        key(mut w, mut run, .Right)
+        assert run.s.items[0].x == 9.0
+        key(mut w, mut run, .Delete)
+        assert expr_in(run.s, "a") == "gone"
+        key(mut w, mut run, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert expr_in(run.s, "a") == "x := 1"
+    }
+}
+
+test "Backspace in an inspector field does not delete the region" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        let d = parse_document("{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"x := 1\",\"display\":{\"unit\":\"m\"}}]}") ?? empty_document()
+        run.s.show_document(move d, "")
+        run.s.selected = "a"
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        let unit = ui.key("app").child("root").child("main").child("inspector").child("unit")
+        step(mut w, mut run, .Focus { id: unit })
+        assert w.focused() == unit
+        key(mut w, mut run, .Backspace)
+        assert run.s.items.len() == 1
+    }
+}
