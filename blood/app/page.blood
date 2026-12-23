@@ -147,7 +147,7 @@ fn region_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             bg: .Some(if selected && !editing { rgba(0x2f6fdf, 0.05) } else { ui.Color.clear() })
         })
         let inner = ui.Insets { left: 4.0, top: 2.5, right: 2.0, bottom: 1.5, specified: true }
-        let width = if item.kind == "math" && !cell { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: px(s, item.w + 6.0) } }
+        let width = if item.kind == "math" && !cell || item.kind == "table" && cell { ui.Sizing.Hug } else { ui.Sizing.Fixed { pt: px(s, item.w + 6.0) } }
         v.col("box", ui.Box { w: width, style: frame, pad: inner }) { mut v =>
             if !editing && item.kind != "table" {
                 v.on_click(.Select(item.id.clone()))

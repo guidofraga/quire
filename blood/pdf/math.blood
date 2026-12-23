@@ -228,7 +228,7 @@ pub fn to_tex(e: quire.ast.Expr, units: Vec<str>) -> str {
             .Juxt => "${to_tex(a, units)}\\:${to_tex(b, units)}",
             .Mul => if is_unit(b, units) && !compound_left(a, units) { "${to_tex(a, units)}\\:${to_tex(b, units)}" } else { if is_unit(b, units) { "${to_tex(a, units)}{\\cdot}${to_tex(b, units)}" } else { "${to_tex(a, units)}\\cdot ${to_tex(b, units)}" } },
             .Div => if units_only(b, units) && is_quantity(a, units) { "${to_tex(a, units)}{/}${to_tex(b, units)}" } else { "\\frac{${to_tex(unparen(a), units)}}{${to_tex(unparen(b), units)}}" },
-            .Pow => "{${to_tex(a, units)}}^{${to_tex(unparen(b), units)}}",
+            .Pow => if a is .Ident(_) { "${to_tex(a, units)}^{${to_tex(unparen(b), units)}}" } else { "{${to_tex(a, units)}}^{${to_tex(unparen(b), units)}}" },
             .Add => "${to_tex(a, units)}+${to_tex(b, units)}",
             .Sub => "${to_tex(a, units)}-${to_tex(b, units)}",
             .PlusMinus => "${to_tex(a, units)}\\pm ${to_tex(b, units)}",
