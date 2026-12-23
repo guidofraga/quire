@@ -44,10 +44,26 @@ pub fn decode_svg(d: [u8]) -> Option<Bitmap> {
         rh = std.num.max(1, (rh.to_f64() * fit).to_u64())
     }
     try {
-        let surface = svg.render(d, rw, rh)?
+        // text is set as outlines first: the renderer draws shapes only
+        let surface = if svg_text_as_paths(d) is .Some(set) {
+            let bytes = std.bytes.of_str(set)
+            svg.render(bytes.view_of(), rw, rh)?
+        } else {
+            svg.render(d, rw, rh)?
+        }
         .Some(Bitmap { w: surface.width, h: surface.height, rgba: surface.pixels.clone() })
     } catch {
         svg.Error.CanvasTooLarge { width: _, height: _ } => .None,
         svg.Error.InvalidDimension => .None,
+    }
+}
+
+/// Whether drawing it runs out of the painting budget, so that shapes are missing.
+pub fn svg_cut_short(d: [u8]) -> bool {
+    let (w, h) = svg_size(d) ?? (0, 0)
+    if w == 0 || w > 4000 || h > 4000 { return false }
+    try { svg.cut_short(d, w * SVG_SCALE, h * SVG_SCALE)? } catch {
+        svg.Error.CanvasTooLarge { width: _, height: _ } => false,
+        svg.Error.InvalidDimension => false,
     }
 }
