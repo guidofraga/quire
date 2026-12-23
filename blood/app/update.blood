@@ -47,7 +47,7 @@ namespace quire.app
     /// Replace the document's "meta": one undo step.
     SetMeta { json: str }
     Dlg(DialogMsg)
-    Panel(str)
+    Panel(PanelMsg)
     Menu(str)
     /// A row of the open menu, by its command id.
     MenuPick(str)
@@ -123,7 +123,7 @@ fn remember(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
 
 /// Opens a `.quire` folder, a `.quirez` file or a `document.json`.
 pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
-    if s.read_from(path) { remember(mut s, path) }
+    if open_folder(mut s, path) || s.read_from(path) { remember(mut s, path) }
 }
 
 /// Loads `path` as the open document; false, with the reason in `message`, when it cannot.
@@ -435,7 +435,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         .SetRegion { id, json } => s.set_region(id, json)
         .SetMeta { json } => s.set_meta(json)
         .Dlg(m) => update_dialogs(mut s, m.clone(), mut cmds)
-        .Panel(m) => panel_update(mut s, m, mut cmds)
+        .Panel(m) => panel_update(mut s, m.clone(), mut cmds)
         .Menu(name) => {
             if name == "help" || name == "share" { show_dialog(mut s, name) }
             else { s.menu = if s.menu == name { "" } else { name.clone() } }
