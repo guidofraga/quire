@@ -182,6 +182,7 @@ test "unit names are translated, else kept" {
 }
 
 test "engine messages match the TypeScript engine on the real catalogs" {
+    assert ENGINE_EXPECT_ES.len() > 0 && ENGINE_EXPECT_PT_BR.len() > 0
     let i: u64 = 0
     while i < ENGINE_EXPECT_ES.len() {
         assert engine_message(.Es, ENGINE_EXPECT_ES[i]) == ENGINE_EXPECT_ES[i + 1]
