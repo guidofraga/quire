@@ -56,6 +56,7 @@ pub fn panel_typing(s: State) -> bool {
     if f == "" { return false }
     if f.starts_with("find|") { return s.panel.find_open }
     if f == "side|query" { return s.outline && s.panel.book != "" }
+    if f.starts_with("ren|") { return s.outline && s.panel.note_menu != "" }
     if f.starts_with("nb|") { return s.outline && s.panel.book == "" }
     s.inspector && (f.starts_with("|") || f.starts_with("${s.selected}|"))
 }
@@ -159,6 +160,113 @@ fn open_note(mut s: State, rel: str) needs { std.sys.Fs } {
     let _ = s.read_from(note_file(s, rel))
 }
 
+/// Writes the open note before the notebook changes under it; false when it could not.
+fn saved_note(mut s: State) -> bool needs { std.sys.Fs } {
+    s.commit()
+    if !s.dirty || s.path == "" { return true }
+    let path = s.path.clone()
+    s.write_to(path)
+}
+
+/// The notebook listed again; the open note followed from `rel` to `now`.
+fn follow(mut s: State, was: bool, now: str) needs { std.sys.Fs } {
+    s.panel.note_menu = ""
+    let root = s.panel.book.clone()
+    open_book(mut s, root)
+    if was {
+        s.dirty = false
+        let _ = s.read_from(note_file(s, now))
+    }
+}
+
+/// The last part of a path of the notebook tree.
+fn last_name(rel: str) -> str {
+    let out = rel.clone()
+    for p in rel.split("/") { out = p.clone() }
+    if out.ends_with(".quirez") { return out[0..out.len() - 7].clone() }
+    if out.ends_with(".quire") { return out[0..out.len() - 6].clone() }
+    out
+}
+
+fn rename_note(mut s: State, field: str, name: str) needs { std.sys.Fs } {
+    let parts: Vec<str> = []
+    for p in field.split("|") { parts.push(p.clone()) }
+    if parts.len() != 3 || name == "" { return }
+    let rel = parts[1].clone()
+    let old = last_name(rel)
+    if name == old || !saved_note(mut s) { return }
+    let was = current_note(s, rel)
+    let done = try quire.service.notebook.rename(s.panel.book, rel, name)
+    match done {
+        .Ok(now) => follow(mut s, was, now)
+        .Err(e) => s.message = e.message.clone()
+    }
+}
+
+fn move_note(mut s: State, rel: str, to: str) needs { std.sys.Fs } {
+    if !saved_note(mut s) { return }
+    let was = current_note(s, rel)
+    let done = try quire.service.notebook.move_item(s.panel.book, rel, to, .None)
+    match done {
+        .Ok(now) => follow(mut s, was, now)
+        .Err(e) => s.message = e.message.clone()
+    }
+}
+
+fn trash_note(mut s: State, rel: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if !saved_note(mut s) { return }
+    let was = current_note(s, rel)
+    let done = try quire.service.notebook.trash(s.panel.book, rel)
+    match done {
+        .Ok(_) => {
+            follow(mut s, false, "")
+            if was {
+                s.show_document(empty_document(), "")
+                for i in 0..s.panel.notes.len() {
+                    if !s.panel.notes[i].section {
+                        let next = s.panel.notes[i].rel.clone()
+                        open_note(mut s, next)
+                        break
+                    }
+                }
+            }
+        }
+        .Err(e) => s.message = e.message.clone()
+    }
+}
+
+/// What the current note's "⋯" opens under it: its name, where it can go, the Trash.
+fn note_actions(s: State, mut v: ui.View<Msg>, rel: str) {
+    let k = control_ink(s.dark)
+    let box = v.style(ui.Style { bg: .Some(side_ink(s.dark).tint), radius: 8.0 })
+    v.col("actions", ui.Box { h: .Hug, style: box, pad: ui.Insets.all(8.0) }) { mut v =>
+        rename_field(s, mut v, rel)
+        move_row(s, mut v, 0u64, "↑ /", rel, "")
+        for i in 0..s.panel.notes.len() {
+            if s.panel.notes[i].section {
+                move_row(s, mut v, i + 1, "→ ${s.panel.notes[i].name}", rel, s.panel.notes[i].rel)
+            }
+        }
+        link_button(mut v, "trash", tr(s, "sidebar.moveToTrash"), 12.5, 0, k.error, 24.0, .Panel(.NoteTrash(rel.clone())))
+    }
+}
+
+fn move_row(s: State, mut v: ui.View<Msg>, i: u64, label: str, rel: str, to: str) {
+    let k = control_ink(s.dark)
+    v.row_ix(i, ui.Box { h: .Hug }) { mut v =>
+        link_button(mut v, "to", label, 12.5, 0, k.ink, 24.0, .Panel(.NoteMove { rel: rel.clone(), to: to.clone() }))
+    }
+}
+
+fn rename_field(s: State, mut v: ui.View<Msg>, rel: str) {
+    let field = "ren|$rel|s"
+    let old = last_name(rel)
+    let value: str = if s.panel.draft_field == field { s.panel.draft.clone() } else { old }
+    text_input(mut v, "name", tr(s, "sidebar.rename"), value, "", false, s.dark,
+        { move t => Msg.Panel(.Draft { field: field.clone(), text: move t }) },
+        .Panel(.Focus(field.clone())), .Panel(.Commit(field.clone())))
+}
+
 fn new_in_book(mut s: State, section: bool) needs { std.sys.Fs } {
     if s.panel.book == "" { return }
     let root = s.panel.book.clone()
@@ -225,6 +333,15 @@ fn current_note(s: State, rel: str) -> bool {
     s.path == path || s.path == "$path.quire" || s.path == "$path.quirez"
 }
 
+fn more_mark(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    v.row("more", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+        v.decorative()
+        v.spacer("lead", .Fill, .Fixed(1.0))
+        chrome_line(mut v, "b", "⋯", 14.0, 0, k.muted, 18.0)
+    }
+}
+
 fn section_dot(mut v: ui.View<Msg>) {
     let dot = v.style(ui.Style { bg: .Some(rgb(0xb4b6bd)), radius: 3.0 })
     v.col("dot", ui.Box { w: .Fixed(11.0), h: .Fixed(9.0) }) { mut v =>
@@ -262,8 +379,10 @@ fn tree(s: State, mut v: ui.View<Msg>) {
             let depth = s.panel.notes[i].depth.to_u32().to_f32()
             let current = !section && current_note(s, rel)
             let left = 8.0 + 16.0 * depth + if section { 0.0 } else { 21.0 }
-            let msg = Msg.Panel(if section { .Section(rel.clone()) } else { .Note(rel.clone()) })
-            v.row_ix(i, ui.Box { h: .Hug }) { mut v =>
+            // the open note has nowhere to go: a click on it opens what can be done with it
+            let msg = Msg.Panel(if section { .Section(rel.clone()) } else if current { .NoteMenu(rel.clone()) } else { .Note(rel.clone()) })
+            v.col_ix(i, ui.Box { h: .Hug }) { mut v =>
+              v.stack("line", ui.Box { h: .Fixed(28.0) }) { mut v =>
                 side_row(s, mut v, "row", 28.0, current, left, move msg) { mut v =>
                     if section {
                         let open = !s.panel.closed.contains(rel.clone())
@@ -276,6 +395,9 @@ fn tree(s: State, mut v: ui.View<Msg>) {
                     let face = if section { ui.FACE_SEMIBOLD } else if current { ui.FACE_MEDIUM } else { 0u8 }
                     chrome_line(mut v, "name", s.panel.notes[i].name, 13.0, face, k.ink, 18.0)
                 }
+                if current { more_mark(s, mut v) }
+              }
+              if current && s.panel.note_menu == rel { note_actions(s, mut v, rel) }
             }
         }
     }

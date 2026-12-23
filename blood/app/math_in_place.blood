@@ -681,6 +681,8 @@ pub fn math_editor_view(s: State, mut v: ui.View<Msg>, item: Item) {
                 // plain characters also arrive as text
                 if key is .Char { ch } && !((ev.mods.cmd || ev.mods.ctrl) && mip_own(ch)) { ui.Reply.Pass }
                 else if key is .Space && !ev.mods.ctrl { ui.Reply.Pass }
+                // F keys are the window's (the Linux right click is one)
+                else if key is .F { n: _ } { ui.Reply.Pass }
                 else { ui.Reply.Send(Msg.Math(.Key { key, mods: ev.mods, x, y })) }
             }
             .Text { text } => ui.Reply.Send(Msg.Math(.Text { text: text.clone(), x, y }))

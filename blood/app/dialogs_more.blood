@@ -36,7 +36,9 @@ fn dlg_body_close(mut v: ui.View<Msg>, move g: DlgBox) { dlg_close(mut v, move g
 
 pub fn dialog_view(s: State, mut v: ui.View<Msg>) {
     let open: view str = s.dlg.open
-    if open == "page" { dlg_setup(s, mut v, true) }
+    if s.conflict != "" { dlg_conflict(s, mut v) }
+    else if s.dlg.outside != "" && open == "" && !s.palette { dlg_banner(s, mut v) }
+    else if open == "page" { dlg_setup(s, mut v, true) }
     else if open == "docprops" { dlg_setup(s, mut v, false) }
     else if open == "help" { dlg_help(s, mut v) }
     else if open == "templates" { dlg_templates(s, mut v) }
@@ -200,17 +202,17 @@ fn dlg_files(s: State, mut v: ui.View<Msg>) {
                 pad: ui.Insets.xy(8.0, 3.0), font: ui.Font.sized(12.5, 0), caret_ink: .Some(k.field_ink)
             })
             v.row("name", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
-                v.field("in", if save { "File name" } else { "Path" }, s.dlg.name, ui.FieldSpec { style: field, w: .Fixed(500.0), h: .Fixed(28.0) }) { move t => Msg.Dlg(.Name(move t)) }
-                dlg_button(mut v, "ok", if save { "Save" } else { "Open" }, true, s.dark, .Dlg(.Accept))
+                v.field("in", dlg_word(s, if save { "fileName" } else { "path" }), s.dlg.name, ui.FieldSpec { style: field, w: .Fixed(500.0), h: .Fixed(28.0) }) { move t => Msg.Dlg(.Name(move t)) }
+                dlg_button(mut v, "ok", dlg_word(s, if save { "save" } else { "open" }), true, s.dark, .Dlg(.Accept))
             }
             if s.dlg.confirm != "" {
                 v.row("ask", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
-                    chrome_line(mut v, "q", "“${dlg_base(s.dlg.confirm)}” already exists. Replace it?", 13.0, ui.FACE_SEMIBOLD, k.error, 28.0)
-                    dlg_button(mut v, "yes", "Replace", false, s.dark, .Dlg(.Overwrite))
+                    chrome_line(mut v, "q", "“${dlg_base(s.dlg.confirm)}” ${dlg_word(s, "exists")}", 13.0, ui.FACE_SEMIBOLD, k.error, 28.0)
+                    dlg_button(mut v, "yes", dlg_word(s, "replace"), false, s.dark, .Dlg(.Overwrite))
                     dlg_button(mut v, "no", dlg_t(s, "app.cancel"), false, s.dark, .Dlg(.Keep))
                 }
             } else {
-                let note: str = if s.dlg.error != "" { s.dlg.error.clone() } else { "Folders, .quire and .quirez documents" }
+                let note: str = if s.dlg.error != "" { dlg_word(s, s.dlg.error) } else { dlg_word(s, "filter") }
                 chrome_line(mut v, "filter", note, 11.0, 0, if s.dlg.error != "" { k.error } else { k.muted }, 28.0)
             }
         }

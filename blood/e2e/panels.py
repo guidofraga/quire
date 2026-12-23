@@ -18,6 +18,12 @@ UNIT = (1070, 207)
 DECIMALS = (1200, 207)
 EXCLUDE = (1013, 285)
 PAGE = (300, 700)
+MORE = (100, 184)
+RENAME = (123, 220)
+MORE_AFTER = (100, 184)
+MOVE_LOADS = (50, 270)
+MORE_MOVED = (100, 160)
+TRASH = (60, 260)
 
 
 def fill(s, at, text):
@@ -92,6 +98,13 @@ def panel_select_closes(s):
     check(s.pixels() == before, "the list stayed open after a click elsewhere")
 
 
+def pixels_in(s, x, y, w, h):
+    return s.d.screen().root.get_image(x, y, w, h, drive.X.ZPixmap, 0xffffffff).data
+
+
+drive.Session.pixels_in = pixels_in
+
+
 def text(i, t, y):
     return {"id": "t%d" % i, "kind": "text", "at": [0, y], "text": t}
 
@@ -102,10 +115,10 @@ def panel_outline(s):
     p = s.write_doc("o.quire", [text(0, "## Alpha", 40), text(1, "## Omega", 1500)])
     s.start(p, "--show", "sidebar-outline")
     s.shot("open")
-    before = s.pixels()
-    s.click(100, 120)
+    blank_area = s.pixels_in(290, 104, 90, 22)
+    s.click(100, 119)
     s.shot("jumped")
-    check(s.pixels() != before, "nothing moved")
+    check(s.pixels_in(290, 104, 90, 22) != blank_area, "the page did not move")
 
 
 @scenario
@@ -162,6 +175,33 @@ def panel_notebook(s):
     s.click(100, 90)
     s.type("zebra")
     s.shot("search")
+
+
+@scenario
+def panel_notebook_files(s):
+    """The open note renamed, moved into a section and sent to a Trash of its own."""
+    book = notebook(s)
+    os.makedirs(os.path.join(book, "Loads"))
+    s.start(book)
+    s.shot("open")
+    s.click(100, 184)
+    s.click(*MORE)
+    s.shot("menu")
+    fill(s, RENAME, "Gamma")
+    s.shot("renamed")
+    check(os.path.exists(book + "/Gamma.quire"), "not renamed: %r" % sorted(os.listdir(book)))
+    s.click(*MORE_AFTER)
+    s.shot("menu2")
+    s.click(*MOVE_LOADS)
+    s.shot("moved")
+    check(os.path.exists(book + "/Loads/Gamma.quire"), "not moved: %r" % sorted(os.listdir(book + "/Loads")))
+    s.click(*MORE_MOVED)
+    s.shot("menu3")
+    s.click(*TRASH)
+    s.shot("trashed")
+    check(not os.path.exists(book + "/Loads/Gamma.quire"), "still there")
+    trash = os.path.join(s.tmp, "data", "Trash", "files")
+    check(os.path.isdir(trash) and os.listdir(trash), "nothing in the Trash")
 
 
 if __name__ == "__main__":

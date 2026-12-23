@@ -317,6 +317,35 @@ priv fn act_page(mut s: State, key: str, val: str) {
     s.refresh()
 }
 
+/// The middle words of the header or footer; its other slots stay.
+priv fn act_band(mut s: State, which: str, text: str) {
+    s.commit()
+    let page: std.json.Value = json_of("{}")
+    if s.doc.json.get_view("page") is .Some(p) { page = p.to_owned() }
+    let band: std.json.Value = json_of("{}")
+    if page.get_view(which) is .Some(b) { band = b.to_owned() }
+    let next = with_member(page, which, with_member(band, "center", json_str(text)))
+    if next.encode() == page.encode() { return }
+    s.checkpoint()
+    s.doc.json = with_member(s.doc.json, "page", next)
+    s.refresh()
+}
+
+/// Writes over a file only when asked twice: false, and the question stays, the first time.
+priv fn act_may_write(mut s: State, cmd: str, path: str) -> bool needs { std.sys.Fs } {
+    let what = "overwrite $path"
+    if s.armed == what || !(std.sys.Fs.exists(path) ?? false) {
+        s.armed = ""
+        return true
+    }
+    s.armed = what
+    s.act.ask = cmd.clone()
+    s.act.answer = path.clone()
+    s.message = act_say(s, "$path already exists. Press OK again to overwrite it.",
+        "$path já existe. Pressione OK de novo para substituir.", "$path ya existe. Pulse OK otra vez para sobrescribirlo.")
+    false
+}
+
 priv fn act_zoom(mut s: State, z: f64) {
     s.zoom = if z < 0.5 { 0.5 } else if z > 2.5 { 2.5 } else { z }
 }
@@ -387,8 +416,8 @@ priv fn act_ask(mut s: State, cmd: str, answer: str) {
     s.act.answer = answer.clone()
 }
 
-priv fn act_file(s: State, ext: str) -> str {
-    let name = if s.path != "" { s.path.clone() } else { s.title() }
+priv fn act_file(s: State, ext: str) -> str needs { std.sys.Env } {
+    let name = if s.path != "" { s.path.clone() } else { "${std.sys.Env.var("HOME") ?? "."}/${s.title()}" }
     for suffix in [".quire", ".quirez", ".json"] {
         if name.ends_with(suffix) { name = name[..name.len() - suffix.len()].clone() }
     }
@@ -404,7 +433,7 @@ priv fn act_export_docx(mut s: State, path: str) needs { std.sys.Fs } {
     }
     try {
         let bytes = quire.docx.export_with(s.doc, report, quire.docx.DocxOptions { assets: move assets, file: s.title(), date: s.today.clone() })?
-        std.sys.Fs.write(path, bytes)?
+        std.sys.Fs.write_atomic(path, bytes)?
         s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
     } catch {
         quire.docx.DocxError { message } => { s.message = message.clone() }
@@ -412,13 +441,15 @@ priv fn act_export_docx(mut s: State, path: str) needs { std.sys.Fs } {
     }
 }
 
+/// What `quire.pdf.print_document` does, with today's date from the state: that function wants the
+/// clock, which `update` does not hold.
 priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Fs } {
     let report = quire.service.report(s.doc)
     let assets = quire.pdf.read_assets(s.path, s.doc)
     try {
         let fonts = quire.pdf.bundled_fonts()?
         let bytes = quire.pdf.export_with(s.doc, report, move fonts, assets, s.title(), s.today)
-        std.sys.Fs.write(path, bytes)?
+        std.sys.Fs.write_atomic(path, bytes)?
         s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
     } catch {
         quire.pdf.FontError { message } => { s.message = message.clone() }
@@ -465,7 +496,9 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     let text: str = s.act.answer.trim().clone()
     s.act.ask = ""
     if text == "" { return }
+    if (cmd == "export_pdf" || cmd == "export_docx" || cmd == "export_csv") && !act_may_write(mut s, cmd, text) { return }
     match cmd {
+        "export_csv" => act_export_csv(mut s, text)
         "export_pdf" => act_export_pdf(mut s, text)
         "export_docx" => act_export_docx(mut s, text)
         "rename" => {
@@ -475,8 +508,8 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
         "link" => act_inline(mut s, "[", "]($text)")
         "insert_image" => act_add(mut s, "image", "\"size\":[320,240],\"src\":${json_str(text).encode()}")
         "add_note" => act_set(mut s, "note", json_str(text))
-        "edit_header" => act_page(mut s, "header", text)
-        "edit_footer" => act_page(mut s, "footer", text)
+        "edit_header" => act_band(mut s, "header", text)
+        "edit_footer" => act_band(mut s, "footer", text)
         "import_csv" => {
             let csv = std.sys.Fs.read_text(text) catch {
                 std.sys.IoError { .. } => ""
@@ -500,14 +533,13 @@ priv fn act_answer(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     }
 }
 
-priv fn act_export_csv(mut s: State) needs { std.sys.Fs } {
+priv fn act_export_csv(mut s: State, path: str) needs { std.sys.Fs } {
     let .Some(r) = act_region(s) else { let _ = act_select_first(mut s); return }
     if r.kind != "table" { return }
-    let path = act_file(s, "csv")
     let lines: Vec<str> = []
     for row in table_rows(r.json) { lines.push(std.text.join(row, ",")) }
     try {
-        std.sys.write_text(path, std.text.join(lines, "\n"))?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(std.text.join(lines, "\n")))?
         s.message = act_say(s, "Exported $path", "Exportado: $path", "Exportado: $path")
     } catch {
         std.sys.IoError { .. } => { s.message = act_say(s, "Cannot write $path", "Não foi possível gravar $path", "No se puede escribir $path") }
@@ -541,7 +573,7 @@ pub fn save_language(lang: quire.i18n.Lang) needs { std.sys.Env, std.sys.Fs } {
     let .Some(file) = act_language_file() else { return }
     try {
         std.sys.Fs.make_dir_all(std.path.parent(file)?)?
-        std.sys.write_text(file, quire.i18n.Lang.tag(lang))?
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(quire.i18n.Lang.tag(lang)))?
     } catch {
         // a read-only home only loses the choice
         std.sys.IoError { .. } => {}
@@ -600,6 +632,33 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
                 "O aplicativo de desktop não cria link para a versão web. Exporte o documento e envie o arquivo.",
                 "La aplicación de escritorio no crea enlaces a la versión web. Exporte el documento y envíe el archivo.")
         }
+        "save_template" => {
+            s.message = act_say(s, "The templates here are the built-in ones. Save the document and open it to start from it.",
+                "Os modelos aqui são os que vêm no programa. Salve o documento e abra-o para partir dele.",
+                "Las plantillas aquí son las incluidas. Guarde el documento y ábralo para partir de él.")
+        }
+        "toggle_page_guides" => {
+            s.message = act_say(s, "Page guides always show in the page view; choose Canvas to work without them.",
+                "As guias de página sempre aparecem na visão de páginas; escolha a tela livre para trabalhar sem elas.",
+                "Las guías de página siempre se ven en la vista de páginas; elija el lienzo para trabajar sin ellas.")
+        }
+        "copy_latex" => {
+            s.message = act_say(s, "The desktop app has no LaTeX writer. Copy the line as text instead.",
+                "O aplicativo de desktop não gera LaTeX. Copie a linha como texto.",
+                "La aplicación de escritorio no genera LaTeX. Copie la línea como texto.")
+        }
+        "toggle_caption" => {
+            if act_region(s) is .Some(r) {
+                let on = r.json.get_view("caption").is_some()
+                act_store(mut s, r, if on { without_member(r.json, "caption") } else { with_member(r.json, "caption", json_of("{\"text\":\"Caption\"}")) })
+            } else { let _ = act_select_first(mut s) }
+        }
+        "new_notebook" => cmds.send(.Panel(.Dialog("notebook")))
+        "open_notebook" => cmds.send(.Dlg(.Show("open")))
+        "new_document" => cmds.send(.New(0))
+        "find_next" => cmds.send(.Panel(.FindStep(true)))
+        "find_prev" => cmds.send(.Panel(.FindStep(false)))
+        "recent_clear" => { s.recent = [] }
         "check_updates" => {
             s.message = act_say(s, "This version does not update itself", "Esta versão não se atualiza sozinha", "Esta versión no se actualiza sola")
         }
@@ -622,9 +681,9 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "insert_plot" => cmds.send(.Insert(.Plot))
         "insert_image" => act_ask(mut s, cmd, "assets/")
         "import_csv" => act_ask(mut s, cmd, "")
-        "insert_plot3d" => act_add(mut s, "plot3d", "\"size\":[320,240],\"series\":[{\"z\":\"sin(x)*cos(y)\",\"x\":\"x\",\"y\":\"y\",\"xRange\":\"-3..3\",\"yRange\":\"-3..3\"}]")
+        "insert_plot3d" => act_add(mut s, "plot3d", "\"size\":[320,240],\"series\":[{\"surface\":\"sin(x)*cos(y)\",\"xrange\":\"-π..π\",\"yrange\":\"-π..π\"}]")
         "insert_area" => act_add(mut s, "area", "\"height\":90,\"title\":\"Area\",\"regions\":[]")
-        "insert_solve" => act_add(mut s, "solve", "\"unknowns\":[\"x\"],\"guesses\":[\"1\"],\"equations\":[\"x^2 = 2\"]")
+        "insert_solve" => act_add(mut s, "solve", "\"guesses\":[\"x := 1\",\"y := 1\"],\"given\":[\"x^2 + y^2 == 4\",\"y == 2*x\"],\"find\":\"[x; y] := find(x, y)\",\"show\":\"value\"")
         "insert_choice" => act_add(mut s, "choice", "\"name\":\"d\",\"options\":[\"10 mm\",\"12 mm\",\"16 mm\",\"20 mm\"]")
         "insert_pagebreak" => act_add(mut s, "pagebreak", "")
         "insert_toc" => act_contents(mut s, "headings", "Contents")
@@ -660,13 +719,12 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
             }
         }
         "row_above" | "row_below" | "col_left" | "col_right" | "delete_rows" | "delete_cols" | "sort_asc" | "sort_desc" | "fill_down" | "fill_right" | "clear_cells" => act_table(mut s, cmd)
-        "export_csv" => act_export_csv(mut s)
+        "export_csv" => act_ask(mut s, cmd, act_file(s, "csv"))
         // view
         "view_canvas" => act_page(mut s, "view", "canvas")
         "view_pages" => act_page(mut s, "view", "pages")
         "page_view" => {
-            let view = if s.doc.json.get_view("page") is .Some(p) { member_str(p.to_owned(), "view") } else { "" }
-            act_page(mut s, "view", if view == "canvas" { "pages" } else { "canvas" })
+            act_page(mut s, "view", if s.canvas { "pages" } else { "canvas" })
         }
         "zoom_in" => act_zoom(mut s, s.zoom * 1.2)
         "zoom_out" => act_zoom(mut s, s.zoom / 1.2)
@@ -730,14 +788,31 @@ pub fn action_keys(s: State, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Char { ch: '\'' }, cmd, .MenuPick("next_error"))
     v.key(ui.KeyIn.Char { ch: '0' }, cmd, .MenuPick("zoom_reset"))
     v.key(ui.KeyIn.Char { ch: 'i' }, shift, .MenuPick("insert_image"))
+    v.key(ui.KeyIn.Char { ch: 'I' }, shift, .MenuPick("insert_image"))
+    v.key(ui.KeyIn.Char { ch: 'n' }, shift, .MenuPick("new_from_template"))
+    v.key(ui.KeyIn.Char { ch: 'N' }, shift, .MenuPick("new_from_template"))
+    v.key(ui.KeyIn.Char { ch: 'm' }, shift, .MenuPick("insert_math"))
+    v.key(ui.KeyIn.Char { ch: 'M' }, shift, .MenuPick("insert_math"))
+    v.key(ui.KeyIn.Char { ch: 't' }, shift, .MenuPick("insert_text"))
+    v.key(ui.KeyIn.Char { ch: 'T' }, shift, .MenuPick("insert_text"))
+    v.key(ui.KeyIn.Char { ch: 'p' }, shift, .MenuPick("page_view"))
+    v.key(ui.KeyIn.Char { ch: 'P' }, shift, .MenuPick("page_view"))
+    v.key(ui.KeyIn.Char { ch: 'r' }, shift, .MenuPick("insert_ref"))
+    v.key(ui.KeyIn.Char { ch: 'R' }, shift, .MenuPick("insert_ref"))
+    v.key(ui.KeyIn.Char { ch: 'o' }, shift, .MenuPick("open_notebook"))
+    v.key(ui.KeyIn.Char { ch: 'O' }, shift, .MenuPick("open_notebook"))
     v.key(ui.KeyIn.Char { ch: 't' }, alt, .MenuPick("insert_table"))
     v.key(ui.KeyIn.Char { ch: 'p' }, alt, .MenuPick("insert_plot"))
+    v.key(ui.KeyIn.Char { ch: 'i' }, alt, .MenuPick("toggle_inspector"))
+    v.key(ui.KeyIn.Char { ch: 'n' }, alt, .MenuPick("new_section"))
+    v.key(ui.KeyIn.Char { ch: '\\' }, cmd, .MenuPick("toggle_sidebar"))
+    if s.editing.is_none() { v.key(ui.KeyIn.Enter, cmd, .MenuPick("insert_pagebreak")) }
     // a field being typed in keeps the clipboard keys for its own text
-    if s.editing.is_none() && !s.inspector && !s.outline && s.selected != "" {
-        v.key(ui.KeyIn.Char { ch: 'c' }, cmd, .MenuPick("copy"))
-        v.key(ui.KeyIn.Char { ch: 'x' }, cmd, .MenuPick("cut"))
-    }
-    if s.editing.is_none() && !s.inspector && !s.outline {
+    if s.editing.is_none() && !s.saving_as && !panel_typing(s) {
+        if s.selected != "" {
+            v.key(ui.KeyIn.Char { ch: 'c' }, cmd, .MenuPick("copy"))
+            v.key(ui.KeyIn.Char { ch: 'x' }, cmd, .MenuPick("cut"))
+        }
         v.key(ui.KeyIn.Char { ch: 'v' }, cmd, .MenuPick("paste"))
     }
 }
@@ -750,6 +825,7 @@ pub fn ask_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     let title = match s.act.ask {
         "export_pdf" => act_say(s, "Export to PDF as", "Exportar para PDF como", "Exportar a PDF como")
         "export_docx" => act_say(s, "Export to Word as", "Exportar para Word como", "Exportar a Word como")
+        "export_csv" => act_say(s, "Export to CSV as", "Exportar para CSV como", "Exportar a CSV como")
         "rename" => act_say(s, "New name", "Novo nome", "Nuevo nombre")
         "link" => act_say(s, "Link address", "Endereço do link", "Dirección del enlace")
         "insert_image" => act_say(s, "Picture file, in the document's folder", "Arquivo da imagem, na pasta do documento", "Archivo de imagen, en la carpeta del documento")
@@ -773,6 +849,10 @@ pub fn ask_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                 v.text("title", title, head)
                 let field = v.style(ui.Style { color: .Some(p.ink), bg: .Some(p.field), border: .Some(p.border), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(13.0, 0) })
                 v.field("answer", title, s.act.answer, ui.FieldSpec { style: field, h: .Fixed(30.0) }, { move t => .MenuPick("ask-type:$t") })
+                if s.message != "" {
+                    let why = v.style(ui.Style { color: .Some(p.error_ink), font: ui.Font.sized(12.0, 0) })
+                    v.text("why", s.message, why)
+                }
                 v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
                     v.space()
                     flat_button(mut v, "cancel", cancel, p, .MenuPick("ask-cancel"))
