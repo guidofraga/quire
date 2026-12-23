@@ -223,6 +223,12 @@ def drop(s):
     got = owner.read_text()
     check(got is not None and "beta" in got, "after dropping a document the copy read %r" % got)
     owner.d.close()
+    # over unsaved work the drop asks first: nothing is replaced and nothing is written
+    drag_files(s, [pic], 700, 500)
+    before = drive.read_doc(here), drive.read_doc(other)
+    drag_files(s, [here], 700, 500)
+    s.shot("asked")
+    check((drive.read_doc(here), drive.read_doc(other)) == before, "a drop wrote a file")
     s.must_live("dropping files")
     return "picture placed at %r; text file refused; document opened" % at
 
