@@ -183,6 +183,10 @@ pub struct State {
     /// The region being dragged and where it was.
     drag: Option<(str, f64, f64)> = Option.None
     geom: PageGeom = PageGeom {}
+    /// The zoom at which the page fills the view's width (0 before the first look, and for a
+    /// document just opened), and the zoom set to keep it whole.
+    fit_width_zoom: f64 = 0.0
+    fitted: Option<Fitted> = .None
     /// Today as YYYY-MM-DD, for the `{date}` of a header or footer.
     today: str = ""
     /// The time of day as HH:MM, for `{time}`.
@@ -1001,6 +1005,8 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         let display = if r.json.get_view("display") is .Some(d) { d.encode() } else { "" }
         it.input_key = "${it.source}|${member_str(r.json, "show")}|${display}"
         it.mode = if r.json.get_view("display") is .Some(d) { member_str(d.to_owned(), "mode") } else { "" }
+        // a name that is none of the five counts as no choice
+        if it.mode != "formula-result" && it.mode != "formula" && it.mode != "result" && it.mode != "name-result" && it.mode != "substituted" { it.mode = "" }
         if it.mode == "" && r.json.get_view("hideInput") is .Some(h) && (h.as_bool() ?? false) { it.mode = "result" }
         it.w = room
         it.h = 20.0
@@ -1399,6 +1405,7 @@ pub fn State.refresh(mut s: State) {
 /// Shows `d` as the open document.
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
     // another document's results are not changes of these
+    s.fit_width_zoom = 0.0
     s.items = []
     s.dlg.flash = []
     s.bundle = bundle_of(d)

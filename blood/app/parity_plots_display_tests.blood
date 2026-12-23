@@ -119,8 +119,8 @@ test "formula and result as the document's default is written as no mode" {
         let cmds: ui.Cmds<Msg> = ui.Cmds.new()
         update_dialogs(mut s, .DocSet { path: "settings.display.mode", value: "" }, mut cmds)
         assert document_display(s.doc) == "formula-result"
-        assert value_at(s.doc.json, "settings.display.mode").encode() == "null"
+        assert value_at(s.doc.json, "settings.display").encode() == "null"
         update_dialogs(mut s, .DocSet { path: "settings.display.mode", value: "\"substituted\"" }, mut cmds)
-        assert document_display(s.doc) == "substituted"
+        assert value_at(s.doc.json, "settings.display").encode() == "{\"mode\":\"substituted\"}"
     }
 }

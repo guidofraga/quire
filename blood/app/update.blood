@@ -424,7 +424,7 @@ fn discard_and_go(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std
 }
 
 fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_) | .Dlg(.Unflash(_)) | .Dlg(.Unsay(_))) { s.message = "" }
+    if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_) | .Dlg(.Unflash(_)) | .Dlg(.Unsay(_))) && s.message != s.dlg.said { s.message = "" }
     // a note is written before another document takes its place or the window closes
     if (msg is .Quit | .Open(_) | .New(_)) && s.path != "" && open_rel(s) != "" {
         s.commit()

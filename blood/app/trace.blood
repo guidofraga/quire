@@ -4,10 +4,16 @@ namespace quire.app
 
 /// Works out the traced regions again when the selection or the document has changed.
 pub fn State.update_trace(mut s: State) {
-    let key = "${s.selected} ${s.undo.len()} ${s.redo.len()}"
+    // the name under the caret of the formula being edited comes before the selection's
+    let at_caret = math_caret_name(s)
+    let key = "${s.selected} ${s.undo.len()} ${s.redo.len()} $at_caret"
     if key == s.traced_for { return }
     s.traced_for = key.clone()
     s.traced = Set.new()
+    if at_caret != "" {
+        trace_name(mut s, at_caret)
+        return
+    }
     let .Some(r) = find_region(s.doc, s.selected) else { return }
     let name = ""
     if r.kind == "choice" {
@@ -28,4 +34,30 @@ pub fn State.update_trace(mut s: State) {
     for edit in renaming.edits {
         if edit.region_id != s.selected { let _ = s.traced.insert(edit.region_id.clone()) }
     }
+}
+
+/// Frames every line that defines `name` or reads one of its definitions.
+fn trace_name(mut s: State, name: str) {
+    let defining: Vec<str> = []
+    for i in 0..s.items.len() {
+        let .Some(r) = find_region(s.doc, s.items[i].id) else { continue }
+        let made = if r.kind == "choice" { member_str(r.json, "name") }
+            else if quire.app.completion.defined_name(member_str(r.json, "expr")) is .Some(d) { d.0.clone() }
+            else { "" }
+        if made == name { defining.push(r.id.clone()) }
+    }
+    for id in defining {
+        let _ = s.traced.insert(id.clone())
+        let found = try quire.service.rename.rename(s.doc, id.clone(), name, "zzTraced")
+        let .Ok(renaming) = found else { continue }
+        for edit in renaming.edits { let _ = s.traced.insert(edit.region_id.clone()) }
+    }
+}
+
+/// The name the caret is on in linear math (`L.span` in `M := q*L.span^2/8`), if any: not a
+/// number, an operator or a unit written with its mark.
+pub fn name_at(text: str, at: u64) -> Option<str> {
+    let .Some(span) = quire.mathedit.name_span(text, at) else { return .None }
+    if span.marker == "'" { return .None }
+    .Some(span.name.clone())
 }

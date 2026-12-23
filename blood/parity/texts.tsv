@@ -30,9 +30,9 @@ text	rejects everything else	ok	what counts as a comparison
 text	a comparison without = passes or fails by what the engine says	ok	a comparison passes or fails as the engine says, with or without =	
 text	a comparison with = still reads its shown result	ok	a comparison passes or fails as the engine says, with or without =	
 text	a line the engine reports no verdict for is no check	ok	a comparison passes or fails as the engine says, with or without =	
-text	finds the dotted name around the caret	differs		typing in a math line does not highlight the name under the caret
-text	ignores numbers, operators and unit marks	differs		typing in a math line does not highlight the name under the caret
-text	reads non-Latin names	differs		typing in a math line does not highlight the name under the caret
+text	finds the dotted name around the caret	fixed	parity maths: the dotted name around the caret is found ;; parity maths: the name under the caret is framed where it is defined and used	the lines that define or use the name are framed; the name itself is not tinted inside the formulas as the original also does
+text	ignores numbers, operators and unit marks	fixed	parity maths: numbers, operators and unit marks are no name	the lines that define or use the name are framed; the name itself is not tinted inside the formulas as the original also does
+text	reads non-Latin names	fixed	parity maths: non-Latin names are read	the lines that define or use the name are framed; the name itself is not tinted inside the formulas as the original also does
 text	groups from five digits on	ok	digit groups from five digits on	
 text	drops unit marks and writes powers and products	ok	pretty values drop unit marks and write powers and products	
 text	writes compound units with a dot, as unit lists and plots do	ok	compound units are written with a dot, a number and its unit side by side	
