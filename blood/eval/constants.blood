@@ -38,3 +38,15 @@ fn k(name: str, title: str, value: f64, dim: [i32; 7]) -> Constant {
 
 /// The dimension of a built-in constant.
 pub fn Constant.dim_of(c: Constant) -> quire.units.Dim { c.dim }
+
+/// Every built-in constant, in the order of the Rust table.
+pub fn all() -> Vec<Constant> {
+    let names = ["π", "pi", "e", "∞", "g", "c", "G", "h", "ħ", "k.B", "N.A", "R", "q.e", "m.e", "m.p", "ε.0", "μ.0", "σ.SB", "ρ.w", "p.atm"]
+    let out = Vec.new()
+    for n in names {
+        if lookup(n) is .Some(c) {
+            out.push(c)
+        }
+    }
+    out
+}
