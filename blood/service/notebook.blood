@@ -8,7 +8,6 @@ namespace quire.service.notebook
 pub const META_FILE: str = ".quire-notebook.json"
 /// Where deleted items go, inside the notebook. Hidden, so it is never listed or searched.
 pub const TRASH_DIR: str = ".trash"
-const FORMAT: str = "quire/1"
 
 /// A user-visible message.
 pub struct BookError { message: str }
@@ -564,17 +563,13 @@ priv fn place(root: str, rel: str, index: Option<u64>) needs { std.sys.Fs } fail
 // Documents
 // ---------------------------------------------------------------------------
 
-/// The JSON of a new note titled `title`.
-priv fn blank_json(title: str) -> str {
-    let t = quire.doc.canonical.quote(title)
-    "{\"format\":\"$FORMAT\",\"meta\":{\"title\":$t},\"settings\":{\"display\":{\"decimals\":4}},\"styles\":{\"typography\":2},\"page\":{\"view\":\"pages\",\"paper\":\"A4\",\"margins\":{\"top\":\"20mm\",\"right\":\"20mm\",\"bottom\":\"20mm\",\"left\":\"20mm\"},\"footer\":{\"right\":\"{page} / {pages}\"}},\"regions\":[]}"
-}
-
 priv fn doc_failed(e: quire.doc.DocError) -> BookError { error(e.message) }
 
 priv fn write_note(path: str, title: str) needs { std.sys.Fs } fails { BookError } {
+    let blank = quire.service.new_document().to_value()
+    let meta: Vec<(str, std.json.Value)> = [("title", quire.doc.jsonx.string(title))]
+    let text = quire.doc.jsonx.with(blank, "meta", object(meta)).encode()
     try {
-        let text = blank_json(title)
         let document = quire.doc.Document.from_json(text)?
         quire.doc.save(quire.doc.Bundle { path: path.clone(), document }, path)?
     } catch {
