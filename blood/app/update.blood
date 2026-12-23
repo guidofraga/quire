@@ -186,6 +186,7 @@ pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
 /// Loads `path` as the open document; false, with the reason in `message`, when it cannot.
 pub fn State.read_from(mut s: State, path: str) -> bool needs { std.sys.Fs } {
     s.message = ""
+    if path.ends_with(".sm") { return s.read_smath(path) }
     let loaded = try quire.service.files.open(path)
     match loaded {
         .Ok(opened) => {
@@ -606,17 +607,17 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             let k = s.pages
             s.pages_wanted = k + 1
             s.refresh()
-            s.start_line(0.0, k.to_f64() * (s.geom.h - s.geom.top - s.geom.bottom))
+            s.start_line(0.0, s.from_flow(k.to_f64() * (s.geom.h - s.geom.top - s.geom.bottom)))
             refocus(mut cmds)
         }
         .PageClick { x, y } => {
             s.group = []
             // an added page goes when the insertion point leaves it
-            if s.pages_wanted > 0 && y < (s.pages_wanted - 1).to_f64() * (s.geom.h - s.geom.top - s.geom.bottom) {
-                s.pages_wanted = 0
+            if s.pages_wanted > 0 && s.kept_pages(.Some(s.from_flow(y))) != s.pages_wanted {
+                s.pages_wanted = s.kept_pages(.Some(s.from_flow(y)))
                 s.refresh()
             }
-            s.start_line(x, y)
+            s.start_line(x, s.from_flow(y))
             refocus(mut cmds)
         }
         .Autosave(_) | .Window(_) => {}

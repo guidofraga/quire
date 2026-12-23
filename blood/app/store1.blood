@@ -1,0 +1,228 @@
+/// What `store.ts` does to a document as it flows over pages: Backspace brings a page back, page
+/// breaks make room, and text in several languages changes only the translation shown.
+namespace quire.app
+
+/// The document's language (`meta.lang`), "" when it has none.
+pub fn s1_lang(d: quire.doc.Document) -> str {
+    let .Some(meta) = d.json.get_view("meta") else { return "" }
+    member_str(meta.to_owned(), "lang")
+}
+
+/// The translation of `v` that is shown: the document's language, else English, else the first.
+pub fn s1_shown(v: std.json.Value, lang: str) -> str { quire.service.localized(v, lang) ?? "" }
+
+fn s1_member(v: std.json.Value, key: str) -> std.json.Value {
+    let .Some(m) = v.get_view(key) else { return .Null }
+    m.to_owned()
+}
+
+/// `v` with the shown translation replaced by `text`; the other translations are kept
+/// (`withLocalized`). A plain string, or nothing, becomes `text`.
+pub fn s1_with(v: std.json.Value, text: str, lang: str) -> std.json.Value {
+    if v is .Object { keys, values: _ } {
+        if keys.len() > 0 {
+            let pick = keys.get(0).clone()
+            let found = false
+            for i in 0..keys.len() {
+                if !lang.is_empty() && lang.starts_with(keys.get(i)) {
+                    pick = keys.get(i).clone()
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                for i in 0..keys.len() { if keys.get(i) == "en" { pick = "en" } }
+            }
+            return with_member(v, pick, json_str(text))
+        }
+    }
+    json_str(text)
+}
+
+// History.
+
+fn s1_same_regions(a: Vec<quire.doc.Region>, b: Vec<quire.doc.Region>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].json.encode() != b[i].json.encode() || !s1_same_regions(a[i].regions, b[i].regions) { return false }
+    }
+    true
+}
+
+pub fn s1_same(a: quire.doc.Document, b: quire.doc.Document) -> bool {
+    s1_same_regions(a.regions, b.regions) && a.json.encode() == b.json.encode()
+}
+
+fn s1_size(list: Vec<quire.doc.Region>) -> u64 {
+    let n: u64 = 0
+    for r in list { n += r.json.encode().len() + s1_size(r.regions) }
+    n
+}
+
+/// How many undo steps to keep: 300, fewer of a long document so that they hold about 20 M
+/// characters, but at least 20.
+pub fn s1_depth(d: quire.doc.Document) -> u64 {
+    let size = d.json.encode().len() + s1_size(d.regions) + 1
+    let fit = 20_000_000u64 / size
+    if fit > 300 { 300 } else if fit < 20 { 20 } else { fit }
+}
+
+/// Undo and redo leave the view (pages or canvas) as it is.
+pub fn s1_keep_view(mut d: quire.doc.Document, from: quire.doc.Document) {
+    let .Some(page) = from.json.get_view("page") else { return }
+    let view = member_str(page.to_owned(), "view")
+    if view == "" { return }
+    let now: std.json.Value = json_of("{}")
+    if d.json.get_view("page") is .Some(p) { now = p.to_owned() }
+    d.json = with_member(d.json, "page", with_member(now, "view", json_str(view)))
+}
+
+// Moving what a page holds.
+
+fn s1_snap(v: f64) -> f64 { std.f64.round(v / STEP) * STEP }
+fn s1_up(v: f64) -> f64 { std.f64.ceil(v / STEP) * STEP }
+
+/// How tall region `r` is on the page.
+fn s1_height(s: State, r: quire.doc.Region) -> f64 {
+    if r.kind == "area" || r.kind == "pagebreak" { return AREA_BAR }
+    if s.item_index(r.id) is .Some(i) { s.items[i].h } else { 22.0 }
+}
+
+/// Moves up by `dy` what starts at or below `from` at the top level.
+fn s1_lift(mut list: Vec<quire.doc.Region>, from: f64, dy: f64) {
+    for i in 0..list.len() {
+        if list[i].y >= from {
+            let r = list[i].clone()
+            place(mut r, r.x, r.y - dy)
+            list[i] = move r
+        }
+    }
+}
+
+// Pages. A document height `y` is placed by the region above it, as the pages were laid out.
+
+fn s1_room(s: State) -> f64 { std.f64.max(s.geom.h - s.geom.top - s.geom.bottom, 100.0) }
+
+fn s1_item_page(s: State, it: Item) -> u64 { (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() }
+
+fn s1_flow(s: State, it: Item) -> f64 {
+    let page = s1_item_page(s, it).to_f64()
+    page * s1_room(s) + (it.page_y - page * (s.geom.h + SHEET_GAP) - s.geom.top)
+}
+
+/// Where a document height falls on the column of printable areas (`toScene`): page times the
+/// printable height, plus how far down the page.
+pub fn State.flow_of(s: State, y: f64) -> f64 {
+    let flow = y
+    let above = -1.0
+    for it in s.items {
+        if it.y > y || it.y < above { continue }
+        above = it.y
+        flow = if it.kind == "pagebreak" && y >= it.y + it.h && !s.canvas {
+            (s1_item_page(s, it) + 1).to_f64() * s1_room(s) + (y - it.y - it.h)
+        } else {
+            s1_flow(s, it) + (y - it.y)
+        }
+    }
+    if s.canvas { y } else { flow }
+}
+
+/// The page (from 0) a document height is on.
+pub fn State.page_at(s: State, y: f64) -> u64 {
+    let page = (std.f64.max(s.flow_of(y), 0.0) / s1_room(s)).to_u64()
+    if s.pages > 0 && page > s.pages - 1 { s.pages - 1 } else { page }
+}
+
+pub fn State.at_page_top(s: State, y: f64) -> bool {
+    if s.canvas { return false }
+    let k = s.page_at(y)
+    if k < 1 { return false }
+    let any = false
+    for it in s.items {
+        if s1_item_page(s, it) != k { continue }
+        if y > it.y { return false }
+        any = true
+    }
+    any
+}
+
+/// Backspace at the top of a page: what starts at `y` flows back as far as there is room, never
+/// over what is above. Where it now starts, or `.None` when nothing moved. One undo step.
+pub fn State.pull_to_previous_page(mut s: State, y: f64) -> Option<f64> {
+    let highest = 1.0e300
+    let floor = 0.0
+    for r in s.doc.regions {
+        if r.y >= y { highest = std.f64.min(highest, r.y) }
+        else { floor = std.f64.max(floor, r.y + s1_height(s, r) + STEP) }
+    }
+    if highest > 1.0e299 { return .None }
+    let dy = std.f64.floor((highest - floor) / STEP) * STEP
+    if dy <= 0.0 { return .None }
+    s.checkpoint()
+    s1_lift(mut s.doc.regions, y, dy)
+    s.refresh()
+    .Some(std.f64.max(std.f64.min(y, highest - dy), 0.0))
+}
+
+/// How many pages to show once the insertion point is at `y`: blank pages added with
+/// + New page last only while it is on one.
+pub fn State.kept_pages(s: State, y: Option<f64>) -> u64 {
+    if s.canvas || s.pages <= s.needed { return 0 }
+    let .Some(at) = y else { return 0 }
+    let k = s.page_at(at)
+    if k >= s.needed { k + 1 } else { 0 }
+}
+
+/// Backspace on the blank last page: it goes, and the insertion point moves after what ends the
+/// page before. Never a page that holds a region. The new place, or `.None`.
+pub fn State.remove_blank_page(mut s: State, y: f64) -> Option<(f64, f64)> {
+    if s.canvas { return .None }
+    let k = s.page_at(y)
+    if k < 1 || k != s.pages - 1 || k < s.needed { return .None }
+    let bottom = -1.0
+    let x = 0.0
+    for it in s.items {
+        if s1_item_page(s, it) == k - 1 && it.y + it.h > bottom {
+            bottom = it.y + it.h
+            x = it.x
+        }
+    }
+    let to: (f64, f64) = if bottom >= 0.0 { (x, s1_up(bottom) + STEP) } else { (0.0, s1_snap(s.from_flow((k - 1).to_f64() * s1_room(s)))) }
+    s.pages_wanted = k
+    s.refresh()
+    .Some(to)
+}
+
+/// A page break at the insertion point (the new line being typed), else below the selection,
+/// else at the end; what is at or below it moves down to make room. One undo step.
+pub fn State.insert_page_break(mut s: State) {
+    let caret: Option<(f64, f64)> = .None
+    if s.editing is .Some(ed) && ed.fresh && ed.lines[0].trim() == "" && find_region(s.doc, ed.id) is .Some(r) {
+        caret = .Some((r.x, r.y))
+    }
+    s.commit()
+    let y = 0.0
+    if caret is .Some(at) {
+        y = at.1
+    } else {
+        let bottom = -1.0
+        for it in s.items { if s.is_selected(it.id) { bottom = std.f64.max(bottom, it.y + it.h) } }
+        if bottom < 0.0 {
+            bottom = 0.0
+            for it in s.items { bottom = std.f64.max(bottom, it.y + it.h) }
+        }
+        y = s1_snap(bottom + STEP)
+    }
+    let highest = 1.0e300
+    for r in s.doc.regions { if r.y >= y { highest = std.f64.min(highest, r.y) } }
+    let room = if highest > 1.0e299 { 0.0 } else { std.f64.max(s1_up(y + 2.0 * STEP - highest), 0.0) }
+    s.checkpoint()
+    if room > 0.0 { s1_lift(mut s.doc.regions, y, -room) }
+    let id = s.fresh_id()
+    let mark = quire.doc.Region { id: id.clone(), kind: "pagebreak", json: json_of("{\"id\":\"$id\",\"kind\":\"pagebreak\"}") }
+    place(mut mark, 0.0, y)
+    s.doc.regions.push(move mark)
+    s.selected = id.clone()
+    s.refresh()
+    if caret is .Some(at) { s.start_line(at.0, y + 2.0 * STEP) }
+}

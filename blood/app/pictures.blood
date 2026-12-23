@@ -18,7 +18,7 @@ pub fn decode_picture(d: [u8]) -> Option<Bitmap> {
     decode_svg(d)
 }
 
-priv fn asset_bytes(s: State, src: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+fn asset_bytes(s: State, src: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     if s.staged.bytes(src) is .Some(b) { return .Some(b.clone()) }
     if !src.starts_with("assets/") || src.contains("..") || s.bundle.path == "" { return .None }
     try {
