@@ -1,0 +1,64 @@
+/// find.test.ts, and the inspector's writes.
+namespace quire.app
+
+fn said(s: State, id: str, path: str) -> str {
+    let .Some(r) = find_region(s.doc, id) else { return "?" }
+    value_at(r.json, path).as_str() ?? "?"
+}
+
+test "finds and replaces in math, solve blocks and spreadsheet tables as one undo step" {
+    let s = State.new()
+    let d = doc_of("{\"id\":\"m1\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"L := 6 m\"},{\"id\":\"s1\",\"kind\":\"solve\",\"at\":[0,40],\"guesses\":[\"L := 5 m\"],\"given\":[\"L > 0 m\"],\"find\":\"L := find(L)\"},{\"id\":\"t1\",\"kind\":\"table\",\"at\":[0,160],\"rows\":[[\"Span L\",\"=L*2\"],[\"Half\",\"=L/2\"]]}")
+    s.show_document(move d, "")
+    s.panel.find = "L"
+    s.panel.with = "span"
+    let h = hits(s)
+    assert h.ids.len() == 3
+    assert h.count == 8
+    replace_all(mut s)
+    assert said(s, "m1", "expr") == "span := 6 m"
+    assert said(s, "s1", "guesses.0") == "span := 5 m"
+    assert said(s, "s1", "given.0") == "span > 0 m"
+    assert said(s, "s1", "find") == "span := find(span)"
+    assert said(s, "t1", "rows.0.0") == "Span span"
+    assert said(s, "t1", "rows.0.1") == "=span*2"
+    assert said(s, "t1", "rows.1.0") == "Half"
+    assert said(s, "t1", "rows.1.1") == "=span/2"
+    s.undo_step()
+    assert said(s, "m1", "expr") == "L := 6 m"
+    assert said(s, "s1", "find") == "L := find(L)"
+    assert said(s, "t1", "rows.0.0") == "Span L"
+    assert said(s, "t1", "rows.0.1") == "=L*2"
+}
+
+test "matching may ignore case and may want whole words" {
+    assert occurrences("M m Mm", "m", true, false).len() == 2
+    assert occurrences("M m Mm", "m", false, false).len() == 4
+    assert occurrences("M m Mm", "m", false, true).len() == 2
+    assert replaced("q*qa + q", "q", "w", true, true) == "w*qa + w"
+}
+
+test "replacing in text leaves attribute blocks alone and escapes what is put in" {
+    let pieces = djot_pieces("a {.red} b")
+    assert pieces.len() == 3
+    assert pieces[1] == "{.red}"
+    assert escape_djot("2*x") == "2\\*x"
+    assert djot_plain("a{.red} \\*b") == "a *b"
+}
+
+test "a field of the inspector writes its value, and an empty one removes it" {
+    let s = State.new()
+    let d = doc_of("{\"id\":\"m\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"a := 1\",\"note\":\"old\"}")
+    s.show_document(move d, "")
+    put_field(mut s, "m|note|s", "  new  ")
+    assert said(s, "m", "note") == "new"
+    put_field(mut s, "m|display.decimals|n", "3")
+    let .Some(r) = find_region(s.doc, "m") else { assert false; return }
+    assert value_at(r.json, "display.decimals").encode() == "3"
+    put_field(mut s, "m|display.decimals|n", "three")
+    let .Some(r2) = find_region(s.doc, "m") else { assert false; return }
+    assert value_at(r2.json, "display.decimals").encode() == "3"
+    put_field(mut s, "m|note|s", "")
+    let .Some(r3) = find_region(s.doc, "m") else { assert false; return }
+    assert value_at(r3.json, "note").is_null()
+}
