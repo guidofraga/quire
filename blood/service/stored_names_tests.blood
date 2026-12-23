@@ -1,0 +1,101 @@
+/// A stored `2T` is always the unit, so earlier documents open with their numbers unchanged and
+/// saving writes `2*T`; with the expected values of crates/quire-service/tests/names.rs.
+namespace quire.service
+
+priv fn parsed_doc(regions: Vec<str>) -> quire.doc.Document {
+    let text = "{\"format\":\"quire/1\",\"meta\":{\"title\":\"Names\"},\"regions\":[${std.text.join(regions, ",")}]}"
+    try { quire.doc.Document.from_json(text)? } catch {
+        e => quire.doc.Document { json: .Null, regions: [], warnings: [e.message.clone()] },
+    }
+}
+
+priv fn line(i: u64, expr: str) -> str {
+    "{\"id\":\"r0000$i\",\"kind\":\"math\",\"at\":[0,${40 * i}],\"expr\":\"$expr\",\"show\":\"value\"}"
+}
+
+priv fn lines(exprs: Vec<str>) -> quire.doc.Document {
+    let regions: Vec<str> = []
+    for i in 0..exprs.len() { regions.push(line(i, exprs[i])) }
+    parsed_doc(regions)
+}
+
+priv fn opened(d: quire.doc.Document) -> quire.doc.Document {
+    let out = d.clone()
+    upgrade_document(mut out)
+    out
+}
+
+/// The `document.json` a save writes.
+priv fn saved(d: quire.doc.Document) -> str { quire.service.names.explicit_names(d).to_json() }
+
+priv fn reread(text: str) -> quire.doc.Document {
+    let d = try { quire.doc.Document.from_json(text)? } catch {
+        e => quire.doc.Document { json: .Null, regions: [], warnings: [e.message.clone()] },
+    }
+    opened(d)
+}
+
+priv fn result_at(r: Report, i: u64) -> str { r.regions[i].outcome.shown.clone() ?? "" }
+
+priv fn expr_at(d: quire.doc.Document, i: u64) -> str { d.regions[i].text("expr") ?? "" }
+
+test "a document written with the old rule opens with its numbers unchanged" {
+    let d = opened(lines(["T := 300", "x := 2T", "s := 3 m", "v := 1 m/s^2", "y := 2*T", "f(T) := 2 T"]))
+    let want: Vec<str> = ["T := 300", "x := 2 'T", "s := 3 m", "v := 1 m/'s^2", "y := 2*T", "f(T) := 2 T"]
+    for i in 0..want.len() { assert expr_at(d, i) == want[i] }
+    let r = report(d)
+    assert result_at(r, 1) == "2 'T"
+    assert result_at(r, 3) == "1 'm/'s^2"
+    assert result_at(r, 4) == "600"
+}
+
+test "inline math and plots open with their numbers unchanged" {
+    let d = opened(parsed_doc([
+        line(0, "T := 300"),
+        "{\"id\":\"text01\",\"kind\":\"text\",\"at\":[0,40],\"text\":\"So $`y := 3 T =`, *red*{color=#c00}.\"}",
+        "{\"id\":\"plot01\",\"kind\":\"plot2d\",\"at\":[0,80],\"series\":[{\"y\":\"x*2 T\",\"range\":\"0..1\"}]}",
+    ]))
+    assert d.regions[1].text("text") is .Some(t) && t == "So $`y := 3 'T =`, *red*{color=#c00}."
+    assert d.to_json().contains("\"x*2 'T\"")
+    // and saved as opened
+    assert reread(saved(d)).to_json() == d.to_json()
+}
+
+test "saving writes a product with your variable explicitly" {
+    let typed = lines(["T := 300", "x := 2T", "h := 2 m", "v := 100 km/h", "w := -3 T^2", "z := 2 m"])
+    assert result_at(report(typed), 1) == "600"
+    let text = saved(typed)
+    for expected in ["\"x := 2*T\"", "\"v := (100 km)/h\"", "\"w := -3*T^2\"", "\"z := 2 m\""] {
+        assert text.contains(expected)
+    }
+    let again = reread(text)
+    assert saved(again) == text
+    let r = report(again)
+    assert result_at(r, 1) == "600"
+    assert result_at(r, 3) == "50000"
+}
+
+test "the constant marker sits next to a variable of the same name" {
+    let d = lines(["G := 5", "F := G*#G"])
+    let text = saved(d)
+    assert text.contains("\"F := G*#G\"")
+    assert result_at(report(reread(text)), 1).starts_with("3.3")
+}
+
+test "a definition says which built-in it hides" {
+    let units = quire.units.Registry {}
+    assert redefines("T", false, units) is .Some(a) && a.kind == "unit" && a.title == "tesla"
+    assert redefines("G", false, units) is .Some(b) && b.kind == "constant" && b.title == "gravitational constant"
+    assert redefines("L.span", false, units) is .None
+    assert redefines("x", false, units) is .None
+}
+
+test "the glossary explains the units and constants a report names" {
+    let d = lines(["a := 2 kN", "h := #g*2"])
+    let got: Vec<str> = []
+    for g in glossary(d, report(d)) { got.push("${g.key}|${g.title}|${g.value}") }
+    assert got.contains("constant:g|standard gravity|9.80665 'm/'s^2")
+    // `1 'kN` is how 1000 N is written, so the original calls kN an SI unit and gives no value
+    assert got.contains("constant:g|standard gravity|9.80665 'm/'s^2")
+    assert got.contains("unit:kN|unit|1000 'N")
+}

@@ -3,7 +3,7 @@ namespace quire.cli
 
 priv struct Set { name: str, value: str }
 
-priv fn cmd_cases(path: str, opts: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
+priv fn cmd_cases(path: str, opts: Vec<str>, large: bool) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CliError } {
     let cases_file: Option<str> = .None
     let target: Option<str> = .None
     let sets: Vec<Set> = []
@@ -74,7 +74,7 @@ priv fn cmd_cases(path: str, opts: Vec<str>) -> bool needs { std.sys.Fs, std.sys
         names.push(s.name.clone())
         for k in 0..rows.len() { rows[k].push(s.value.clone()) }
     }
-    let report = try { quire.service.cases.run_cases(bundle.document, names, rows, show)? } catch {
+    let report = try { quire.service.cases.run_cases(bundle.document, names, rows, show, large)? } catch {
         e => {
             let column: str = e.name.clone()
             let set = false
@@ -100,7 +100,7 @@ priv fn cmd_cases(path: str, opts: Vec<str>) -> bool needs { std.sys.Fs, std.sys
         }
         out("$summary → $file")
     } else {
-        try { std.sys.Stdio.write_out(std.bytes.of_str(text))? } catch { std.sys.IoError { .. } => () }
+        write_stdout(std.bytes.of_str(text))
         std.sys.Stdio.eprintln(summary)
     }
     report.failing == 0 && report.with_errors == 0

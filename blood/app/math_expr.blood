@@ -104,6 +104,7 @@ fn name_box(name: str, env: Env, names: Names) -> Mbox {
     let (base, sub) = ident_parts(name)
     let plain = names.constants.contains(name)
     let head = if plain { upright(base, env) } else { letters(base, env) }
+    if plain { toned(mut head, CONST_TONE) }
     if sub.len() == 0 { return head }
     scripts(head, Mbox {}, upright(sub, script(env)), env)
 }
@@ -396,7 +397,6 @@ fn call(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) ->
             add(mut low, walk(args[1], p, names, d))
         }
         let out = fraction(top, low, env)
-        add(mut out, space(0.12, env))
         add(mut out, operand(args[0], 6, env, names, d))
         return out
     }
@@ -406,7 +406,6 @@ fn call(name: str, args: Vec<quire.ast.Expr>, env: Env, names: Names, d: u64) ->
         add(mut under, upright("→", small))
         add(mut under, walk(args[2], small, names, d))
         let out = limits(upright("lim", env), Mbox {}, under, env)
-        add(mut out, space(0.18, env))
         add(mut out, operand(args[0], 6, env, names, d))
         return out
     }

@@ -58,7 +58,7 @@ priv fn run(input: str, output: str) needs { std.sys.Env, std.sys.Fs, std.sys.Cl
     let bundle = quire.doc.load(input)?
     let report = quire.service.report(bundle.document)
     let assets = read_assets(input, bundle.document)
-    let date: str = std.sys.Env.var("QUIRE_DATE") ?? std.time.format_date(std.time.civil_from_days(std.time.wall_ns() / 86_400_000_000_000))
+    let date: str = std.sys.Env.var("QUIRE_DATE") ?? today()
     let bytes = export_with(bundle.document, report, move fonts, assets, base_of(input), date)
     std.sys.Fs.write(output, bytes)?
 }
@@ -84,4 +84,34 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         },
     }
     0
+}
+
+/// Today's date where the machine is, as the app's footer says it (`YYYY-MM-DD`).
+priv fn today() -> str needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.time.wall_ns() / 1_000_000_000
+    let zone = try std.sys.Fs.read("/etc/localtime")
+    let offset: i64 = 0
+    if move zone is .Ok(data) { offset = zone_offset(data.view_of(), now) }
+    std.time.format_date(std.time.civil_from_days((now + offset) / 86_400))
+}
+
+priv fn be_i32(d: [u8], at: u64) -> i64 {
+    let v: i64 = 0
+    for k in 0..4 { v = v * 256 + d[at + k].to_i64() }
+    if v >= 2_147_483_648 { v - 4_294_967_296 } else { v }
+}
+
+/// Seconds east of UTC at `now`, from a TZif file's first data block (UTC when it cannot say).
+pub fn zone_offset(d: [u8], now: i64) -> i64 {
+    if d.len() < 44 || d[0] != 84 || d[1] != 90 || d[2] != 105 || d[3] != 102 { return 0 }
+    let times = be_i32(d, 32).to_u64()
+    let types = be_i32(d, 36).to_u64()
+    if times > 10_000 || types == 0 || types > 256 || 44 + times * 5 + types * 6 > d.len() { return 0 }
+    let kind: u64 = 0
+    for i in 0..times {
+        if be_i32(d, 44 + i * 4) > now { break }
+        kind = d[44 + times * 4 + i].to_u64()
+    }
+    if kind >= types { return 0 }
+    be_i32(d, 44 + times * 5 + kind * 6)
 }

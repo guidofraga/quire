@@ -10,6 +10,9 @@ pub const MAX_STEPS: u64 = 20_000_000
 /// fields of `Interp`.
 pub const MAX_CALLS: u64 = 256
 pub const MAX_NESTING: u64 = 1000
+/// The same two on a stack of 64 MB, as the original's command line has them.
+pub const LARGE_CALLS: u64 = 1000
+pub const LARGE_NESTING: u64 = 4000
 
 pub struct Frame { names: Vec<str> = [], vals: Vec<Binding> = [], links: Vec<Link> = [] }
 
@@ -42,7 +45,14 @@ pub struct Interp {
     compared: Option<(Quantity, Quantity)> = Option.None
 }
 
-pub fn Interp.new(env: Env) -> Interp { Interp { at: env.log.len() } }
+pub fn Interp.new(env: Env) -> Interp {
+    let it = Interp { at: env.log.len() }
+    if env.large_stack {
+        it.max_depth = LARGE_CALLS
+        it.max_nest = LARGE_NESTING
+    }
+    it
+}
 
 priv fn ierr(message: str) -> EvalError { EvalError { message: message.clone() } }
 
@@ -788,30 +798,37 @@ pub fn set_element(move current: Option<Value>, idx: [i64], move v: Value) -> Va
 
 // ---- calls ----
 
+/// The call of the worksheet's function `b` holds; None when it holds something else. (Matching
+/// the parameter borrows the function; matching the looked-up view would copy its body.)
+priv fn call_function(env: Env, mut it: Interp, b: Binding, name: str, args: Vec<quire.ast.Expr>, move key: str) -> Option<Value> fails { EvalError } {
+    match b {
+        .Func(f) => {
+            let links = linked_args(env, mut it, args)
+            let vals: Vec<Value> = Vec.with_capacity(args.len())
+            for i in 0..args.len() {
+                if links.any({ l => l.slot == i }) {
+                    vals.push(Value.num(0.0))
+                } else {
+                    vals.push(eval(env, mut it, args[i])?)
+                }
+            }
+            // SMath mode: the body sees the worksheet as it is now, not as it was when the
+            // function was defined
+            let base = if env.marked_units { it.at } else { f.at }
+            .Some(apply_in(env, mut it, f, move vals, move links, base, move key)?)
+        },
+        .Failed(_) => fail ierr("$name(…) has no value (its definition has an error)"),
+        _ => .None,
+    }
+}
+
 priv fn call(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
     it.tick(1)?
     let key = func_key(name, args.len())
     let at = if key == it.self_key { it.self_at + 1 } else { it.at }
     if env.get_at(key, at) is .Some(b) {
-        match b {
-            .Func(f) => {
-                let links = linked_args(env, mut it, args)
-                let vals: Vec<Value> = Vec.with_capacity(args.len())
-                for i in 0..args.len() {
-                    if links.any({ l => l.slot == i }) {
-                        vals.push(Value.num(0.0))
-                    } else {
-                        vals.push(eval(env, mut it, args[i])?)
-                    }
-                }
-                // SMath mode: the body sees the worksheet as it is now, not as it was when the
-                // function was defined
-                let base = if env.marked_units { it.at } else { f.at }
-                return apply_in(env, mut it, f, move vals, move links, base)?
-            },
-            .Failed(_) => fail ierr("$name(…) has no value (its definition has an error)"),
-            _ => {},
-        }
+        let r = call_function(env, mut it, b, name, args, move key)?
+        if r.is_some() { return took(move r)? }
     }
     let n = args.len()
     match name {
@@ -943,7 +960,7 @@ priv fn took(move r: Option<Value>) -> Value fails { EvalError } {
 
 /// Calls a user function: its body sees the names bound where it was defined.
 pub fn apply(env: Env, mut it: Interp, f: Func, move args: Vec<Value>) -> Value fails { EvalError } {
-    apply_in(env, mut it, f, move args, [], f.at)?
+    apply_in(env, mut it, f, move args, [], f.at, func_key(f.name, f.params.len()))?
 }
 
 /// The arguments that are names of matrices the worksheet holds, to be read where they are.
@@ -973,7 +990,7 @@ priv fn linked_args(env: Env, mut it: Interp, args: Vec<quire.ast.Expr>) -> Vec<
     links
 }
 
-priv fn apply_in(env: Env, mut it: Interp, f: Func, move args: Vec<Value>, move links: Vec<Link>, base: u64) -> Value fails { EvalError } {
+priv fn apply_in(env: Env, mut it: Interp, f: Func, move args: Vec<Value>, move links: Vec<Link>, base: u64, move key: str) -> Value fails { EvalError } {
     if it.depth >= it.max_depth { fail ierr("${f.name} calls itself too deeply") }
     // the outermost frame holds the caller's writes: it must exist below the call's own
     if it.frames.len() == 0 { it.frames.push(Frame {}) }
@@ -986,12 +1003,11 @@ priv fn apply_in(env: Env, mut it: Interp, f: Func, move args: Vec<Value>, move 
     for l in links { frame.vals[l.slot] = Binding.Removed }
     frame.links = move links
     let old_at = it.at
-    let old_self = it.self_key.clone()
+    let old_self = std.mem.replace(mut it.self_key, move key)
     let old_self_at = it.self_at
     let frames = it.frames.len()
     it.frames.push(move frame)
     it.at = base
-    it.self_key = func_key(f.name, n)
     it.self_at = f.at
     it.depth += 1
     let r = try eval(env, mut it, f.body)
