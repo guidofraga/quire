@@ -54,27 +54,17 @@ fn rank_key(r: quire.service.unit_search.Rank) -> u64 {
     ((q * 8 + r.tier.to_u64()) * 8 + r.class.to_u64()) * 256 * 65536 + l * 65536 + o
 }
 
-/// The units of the document: its own units defined in order (a definition that does not
-/// evaluate is left out, as Rust's `let _ = ws.define_unit`), on top of the built-in ones.
-fn document_units(d: quire.doc.Document) -> quire.units.Registry {
-    let units = quire.units.Registry.new()
-    for (name, def) in quire.service.names.custom_units(d) {
-        let parsed = try quire.eval.parse_unit_spec(def.clone(), units.clone())
-        if parsed is .Ok(s) {
-            units.define(name.clone(), quire.units.Unit { factor: s.factor, dim: s.dim, offset: s.offset })
-        }
-    }
-    units
-}
-
 /// The units a result of region `region_id` can be shown in that `query` matches, best first,
 /// each with the result in it: the usual ones for its kind, then every unit of that kind.
 /// Nothing typed lists the usual ones.
 pub fn show_in(d: quire.doc.Document, region_id: str, query: str) -> Vec<UnitChoice> {
     let settings = quire.service.settings_of(d.clone())
-    let units = document_units(d.clone())
-    let inputs = quire.service.math_inputs(d, false)
+    let inputs = quire.service.math_inputs(d.clone(), false)
     let w = quire.eval.Worksheet.new(settings.clone())
+    for (name, def) in quire.service.names.custom_units(d) {
+        let _defined = try quire.eval.Worksheet.define_unit(mut w, name, def)
+    }
+    let units = quire.eval.Worksheet.units(w.clone())
     let outcomes = quire.eval.Worksheet.run(mut w, inputs.clone())
     let k: u64 = 0
     let found: Option<u64> = Option.None

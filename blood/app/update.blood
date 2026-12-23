@@ -396,7 +396,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         .SetMeta { json } => s.set_meta(json)
         .Dlg(m) => update_dialogs(mut s, m.clone(), mut cmds)
         .Panel(m) => panel_update(mut s, m, mut cmds)
-        .Menu(name) => { s.menu = if s.menu == name { "" } else { name.clone() } }
+        .Menu(name) => {
+            if name == "help" || name == "share" { show_dialog(mut s, name) }
+            else { s.menu = if s.menu == name { "" } else { name.clone() } }
+        }
         .Refocus => cmds.focus(editor_id(s) ?? region_id(s))
         .Quit => {
             s.commit()

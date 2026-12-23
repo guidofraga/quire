@@ -126,35 +126,6 @@ fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {
     }
 }
 
-fn table_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
-    let columns = if item.rows.len() == 0 { 1.0 } else { item.rows[0].len().to_f64() }
-    let cell_w = item.w / columns
-    let editing_at: Option<(u64, u64)> = if s.editing is .Some(ed) && ed.id == item.id { .Some((ed.row, ed.col)) } else { .None }
-    for r in 0..item.rows.len() {
-        v.row_ix(r, ui.Box { w: .Hug }) { mut v =>
-            for c in 0..item.rows[r].len() {
-                let style = v.style(ui.Style {
-                    border: .Some(rgb(0x9aa0aa)), border_w: 0.5, clip_children: true
-                    bg: .Some(if (item.head_row && r == 0) || (item.head_col && c == 0) { rgb(0xf4f5f7) } else { paper() })
-                })
-                v.col_ix(c, ui.Box { w: .Fixed(px(s, cell_w)), h: .Fixed(px(s, 27.0)), style, pad: ui.Insets.xy(px(s, 6.0), px(s, 4.0)) }) { mut v =>
-                    if editing_at is .Some(at) && at.0 == r && at.1 == c {
-                        if s.editing is .Some(ed) {
-                            let field = field_style(mut v, p, px(s, 12.0))
-                            v.field("ed", "Table cell", ed.lines[0], ui.FieldSpec { style: field, h: .Fixed(px(s, 20.0)) }) { move t => Msg.Type { line: 0, text: move t } }
-                        }
-                    } else {
-                        v.on_click(.Cell { id: item.id.clone(), row: r, col: c })
-                        region_keys(mut v)
-                        line_text(mut v, "t", item.rows[r][c], px(s, 12.5), if (item.head_row && r == 0) || (item.head_col && c == 0) { 2u8 } else { 0u8 }, page_ink())
-                    }
-                }
-            }
-        }
-    }
-    if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
-}
-
 fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     if item.kind == "math" { math_line(s, mut v, item) }
     else if item.kind == "text" { djot_view(s, mut v, item.source, item.number) }
@@ -178,7 +149,7 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
 fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     let .Some(ed) = s.editing else { return }
     if ed.kind is .Cell {
-        table_view(s, mut v, item, p)
+        table_region(s, mut v, item, p)
     } else if ed.kind is .Text {
         for i in 0..ed.lines.len() {
             let field = field_style(mut v, p, px(s, 13.5))

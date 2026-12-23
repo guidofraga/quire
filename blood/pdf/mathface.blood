@@ -34,7 +34,12 @@ impl math.tex.MathMetrics for MathFace {
     fn constants(m: MathFace) -> math.tex.MathConstants { math.tex.MathMetrics.constants(m.font) }
     fn glyph_metrics(m: MathFace, codepoint: u32) -> math.tex.GlyphMetrics { exact(m, math.tex.MathMetrics.glyph_metrics(m.font, codepoint)) }
     fn glyph_metrics_by_id(m: MathFace, glyph_id: u16, fallback_cp: u32) -> math.tex.GlyphMetrics { exact(m, math.tex.MathMetrics.glyph_metrics_by_id(m.font, glyph_id, fallback_cp)) }
-    fn text_metrics(m: MathFace, text: str) -> math.tex.TextMetrics { math.tex.MathMetrics.text_metrics(m.font, text) }
+    fn text_metrics(m: MathFace, text: str) -> math.tex.TextMetrics {
+        let t = math.tex.MathMetrics.text_metrics(m.font, text)
+        // units are set as text runs: scripts sit on their letters, not on a generic box
+        if text.starts_with("\u{2063}") { t.ascent = 0.55 }
+        t
+    }
     fn min_connector_overlap(m: MathFace) -> f32 { math.tex.MathMetrics.min_connector_overlap(m.font) }
     fn vert_variant_count(m: MathFace, glyph_id: u16) -> u64 { math.tex.MathMetrics.vert_variant_count(m.font, glyph_id) }
     fn vert_variant(m: MathFace, glyph_id: u16, index: u64) -> Option<math.tex.GlyphVariantRecord> { math.tex.MathMetrics.vert_variant(m.font, glyph_id, index) }
