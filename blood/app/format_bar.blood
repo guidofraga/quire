@@ -113,9 +113,9 @@ priv fn fb_select(mut v: ui.View<Msg>, key: str, w: f32, kind: FbLabel, label: s
     else { v.on_click(.Menu(if open { s.menu.clone() } else { popup.clone() })) }
 }
 
-priv fn fb_text_group(s: State, mut v: ui.View<Msg>, p: Palette, editing: bool) {
+priv fn fb_text_group(lang: quire.i18n.Lang, s: State, mut v: ui.View<Msg>, p: Palette, editing: bool) {
     v.row("text", ui.Box { w: .Fixed(FB_TEXT_W), h: .Fixed(26.0), align: .Center, gap: 1.0, pad: fb_pad(8.0, 0.0, 8.0, 0.0) }) { mut v =>
-        fb_select(mut v, "style", 101.0, .Words, fb_word("format.style"), "", "fb-style", s, p, false)
+        fb_select(mut v, "style", 101.0, .Words, fb_word(lang, "format.style"), "", "fb-style", s, p, false)
         fb_letter(mut v, "b", "B", 2, 0.0, p, .MenuPick("fmt:bold"))
         fb_letter(mut v, "i", "I", TEXT_ITALIC_FACE, 0.0, p, .MenuPick("fmt:italic"))
         fb_letter(mut v, "u", "U", 0, 19.5, p, .MenuPick("fmt:underline"))
@@ -132,8 +132,8 @@ priv fn fb_text_group(s: State, mut v: ui.View<Msg>, p: Palette, editing: bool) 
         if editing { v.on_click(.MenuPick("fmt:inline_math")) }
         fb_path(mut v, "ref", "M3 6h10M3 10h10M6.5 3L5.5 13M10.5 3l-1 10", p, !editing, .MenuPick("insert_ref"))
         fb_select(mut v, "colour", 52.0, .Swatch, "", "", "fb-colour", s, p, false)
-        fb_select(mut v, "font", 65.0, .Words, fb_word("format.font"), "", "fb-font", s, p, false)
-        fb_select(mut v, "size", 57.0, .Words, fb_word("format.size"), "", "fb-size", s, p, false)
+        fb_select(mut v, "font", 65.0, .Words, fb_word(lang, "format.font"), "", "fb-font", s, p, false)
+        fb_select(mut v, "size", 57.0, .Words, fb_word(lang, "format.size"), "", "fb-size", s, p, false)
     }
 }
 
@@ -148,17 +148,18 @@ priv fn fb_para_group(mut v: ui.View<Msg>, p: Palette) {
     }
 }
 
-priv fn fb_math_group(s: State, mut v: ui.View<Msg>, p: Palette) {
+priv fn fb_math_group(lang: quire.i18n.Lang, s: State, mut v: ui.View<Msg>, p: Palette) {
     v.row("math", ui.Box { w: .Fixed(FB_MATH_W), h: .Fixed(24.0), align: .Center, gap: 1.0, pad: fb_pad(8.0, 0.0, 8.0, 0.0) }) { mut v =>
-        fb_select(mut v, "structures", 110.45, .Math, fb_word("format.structures"), "∑", "fb-structures", s, p, false)
-        fb_select(mut v, "symbols", 97.39, .Math, fb_word("format.symbols"), "Ω", "fb-symbols", s, p, false)
+        fb_select(mut v, "structures", 110.45, .Math, fb_word(lang, "format.structures"), "∑", "fb-structures", s, p, false)
+        fb_select(mut v, "symbols", 97.39, .Math, fb_word(lang, "format.symbols"), "Ω", "fb-symbols", s, p, false)
     }
 }
 
-priv fn fb_word(key: str) -> str { quire.i18n.t(quire.i18n.Lang.En, key) }
+priv fn fb_word(lang: quire.i18n.Lang, key: str) -> str { quire.i18n.t(lang, key) }
 
 /// The bar and, when one is open (`State.menu` is "fb-…"), its popover.
 pub fn format_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {
+    let lang = s.dlg.lang
     let c = fb_context(s)
     if !c.text && !c.math { return }
     let inner = (if c.text { FB_TEXT_W + FB_PARA_W } else { 0.0 }) + (if c.math { FB_MATH_W } else { 0.0 }) + (if c.text && c.math { 1.0 } else { 0.0 })
@@ -184,7 +185,7 @@ pub fn format_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {
         })
         v.row("bar", ui.Box { w: .Fixed(w), h: .Fixed(38.0), align: .Center, style: bar, pad: fb_pad(3.0, 0.0, 3.0, 0.0) }) { mut v =>
             if c.text {
-                fb_text_group(s, mut v, p, c.editing_text)
+                fb_text_group(lang, s, mut v, p, c.editing_text)
                 let rule = v.style(ui.Style { bg: .Some(p.border) })
                 v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(26.0), style: rule })
                 fb_para_group(mut v, p)
@@ -194,11 +195,12 @@ pub fn format_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {
                     let rule = v.style(ui.Style { bg: .Some(p.border) })
                     v.rect("rule2", ui.Box { w: .Fixed(1.0), h: .Fixed(26.0), style: rule })
                 }
-                fb_math_group(s, mut v, p)
+                fb_math_group(lang, s, mut v, p)
             }
         }
     }
     if !open { return }
+    let tall = v.height()
     let parts = s.menu.split(" ")
     let name = parts[0]
     let arg = if parts.len() > 1 { parts[1].clone() } else { "" }
@@ -206,19 +208,19 @@ pub fn format_bar_view(s: State, mut v: ui.View<Msg>, p: Palette) {
     // the left edges of the dropdown buttons, from the group's layout
     let math_at = start + (if c.text { FB_TEXT_W + FB_PARA_W + 1.0 } else { 0.0 }) + 8.0
     if name == "fb-structures" {
-        fb_structures(mut v, p, s.dark, std.f32.max(8.0, math_at + 110.45 - 442.0), v.height())
+        fb_structures(lang, mut v, p, s.dark, std.f32.max(8.0, math_at + 110.45 - 442.0), tall)
     } else if name == "fb-symbols" {
         let tab = if arg == "" { "greek" } else { arg.clone() }
-        fb_symbols(mut v, p, s.dark, std.f32.max(8.0, math_at + 111.45 + 97.39 - 382.0), v.height(), tab)
+        fb_symbols(lang, mut v, p, s.dark, std.f32.max(8.0, math_at + 111.45 + 97.39 - 382.0), tall, tab)
     } else if name == "fb-style" {
         let rows: Vec<str> = ["body", "title", "h1", "h2", "h3", "h4", "h5", "h6"]
-        fb_list(mut v, p, start + 8.0, "style", rows)
+        fb_list(lang, mut v, p, start + 8.0, "style", rows)
     } else if name == "fb-font" {
         let rows: Vec<str> = ["default", "serif", "sans", "mono"]
-        fb_list(mut v, p, start + 8.0 + 488.0, "font", rows)
+        fb_list(lang, mut v, p, start + 8.0 + 488.0, "font", rows)
     } else if name == "fb-size" {
         let rows: Vec<str> = ["default", "7", "8", "9", "10", "11", "12", "14", "16", "18", "24", "32"]
-        fb_list(mut v, p, start + 8.0 + 554.0, "size", rows)
+        fb_list(lang, mut v, p, start + 8.0 + 554.0, "size", rows)
     } else if name == "fb-colour" {
         fb_colours(mut v, p, start + 8.0 + 436.0)
     }
@@ -236,16 +238,16 @@ priv fn fb_card(mut v: ui.View<Msg>, p: Palette, pad: f32) -> ui.StyleId {
     })
 }
 
-priv fn fb_row_label(kind: str, id: str) -> str {
-    if kind == "style" { fb_word("format.style.$id") }
-    else if kind == "size" { if id == "default" { fb_word("format.default") } else { quire.i18n.tv(quire.i18n.Lang.En, "format.points", [quire.i18n.Arg.of_str("size", id)]) } }
-    else if id == "default" { fb_word("format.documentFont") }
+priv fn fb_row_label(lang: quire.i18n.Lang, kind: str, id: str) -> str {
+    if kind == "style" { fb_word(lang, "format.style.$id") }
+    else if kind == "size" { if id == "default" { fb_word(lang, "format.default") } else { quire.i18n.tv(lang, "format.points", [quire.i18n.Arg.of_str("size", id)]) } }
+    else if id == "default" { fb_word(lang, "format.documentFont") }
     else if id == "serif" { "Serif (Quire Text)" }
     else if id == "sans" { "Sans (Quire Sans)" }
     else { "Monospace" }
 }
 
-priv fn fb_list(mut v: ui.View<Msg>, p: Palette, x: f32, kind: str, ids: Vec<str>) {
+priv fn fb_list(lang: quire.i18n.Lang, mut v: ui.View<Msg>, p: Palette, x: f32, kind: str, ids: Vec<str>) {
     let place = fb_place(mut v, x)
     v.col("fb-pop", ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
         let card = fb_card(mut v, p, 5.0)
@@ -256,7 +258,7 @@ priv fn fb_list(mut v: ui.View<Msg>, p: Palette, x: f32, kind: str, ids: Vec<str
                 let face: u8 = if kind == "style" && ids[i] != "body" { 2 } else { 0 }
                 let t = v.style(ui.Style { color: .Some(p.ink), hover_color: .Some(rgb(0xffffff)), inherit_hover: true, font: ui.Font.sized(size, face) })
                 v.row_ix(i, ui.Box { align: .Center, style: row, pad: ui.Insets.xy(10.0, 5.0) }) { mut v =>
-                    v.text("t", fb_row_label(kind, ids[i]), t)
+                    v.text("t", fb_row_label(lang, kind, ids[i]), t)
                 }
                 v.on_click(.MenuPick("$kind:${ids[i]}"))
             }
@@ -293,7 +295,7 @@ priv fn fb_tile_style(mut v: ui.View<Msg>, dark: bool) -> ui.StyleId {
     })
 }
 
-priv fn fb_structures(mut v: ui.View<Msg>, p: Palette, dark: bool, x: f32, vh: f32) {
+priv fn fb_structures(lang: quire.i18n.Lang, mut v: ui.View<Msg>, p: Palette, dark: bool, x: f32, vh: f32) {
     let all = quire.mathedit.symbol_table()
     let ids: Vec<str> = ["fraction", "script", "radical", "integral", "largeop", "calculus", "solve", "data", "matrix", "vector", "function", "programming"]
     let ink = if dark { p.ink } else { page_ink() }
@@ -310,7 +312,7 @@ priv fn fb_structures(mut v: ui.View<Msg>, p: Palette, dark: bool, x: f32, vh: f
                     }
                     let head = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(11.0, 2) })
                     v.col_ix(c, ui.Box { w: .Fixed(420.0), gap: 4.0 }) { mut v =>
-                        v.col("h", ui.Box { pad: fb_pad(2.0, 8.0, 2.0, 2.0) }) { mut v => v.text("t", fb_word("symbols.cat.${ids[c]}"), head) }
+                        v.col("h", ui.Box { pad: fb_pad(2.0, 8.0, 2.0, 2.0) }) { mut v => v.text("t", fb_word(lang, "symbols.cat.${ids[c]}"), head) }
                         for line in 0..(items.len() + 3) / 4 {
                             v.row_ix(line, ui.Box { gap: 4.0 }) { mut v =>
                                 for k in line * 4..std.num.min<u64>(line * 4 + 4, items.len()) {
@@ -335,13 +337,13 @@ priv fn fb_structures(mut v: ui.View<Msg>, p: Palette, dark: bool, x: f32, vh: f
     }
 }
 
-priv fn fb_tabs(mut v: ui.View<Msg>, p: Palette, tab: str, ids: Vec<str>, from: u64, to: u64) {
+priv fn fb_tabs(lang: quire.i18n.Lang, mut v: ui.View<Msg>, p: Palette, tab: str, ids: Vec<str>, from: u64, to: u64) {
     v.row_ix(from, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
         for i in from..to {
             let on = ids[i] == tab
             let st = v.style(ui.Style { radius: 5.0, bg: .Some(if on { accent_soft() } else { ui.Color.clear() }) })
             let t = v.style(ui.Style { color: .Some(if on { accent() } else { p.muted }), font: ui.Font.sized(12.0, 0) })
-            let label = if ids[i] == "constants" { fb_word("format.constants") } else if ids[i] == "units" { fb_word("format.units") } else { fb_word("symbols.cat.${ids[i]}") }
+            let label = if ids[i] == "constants" { fb_word(lang, "format.constants") } else if ids[i] == "units" { fb_word(lang, "format.units") } else { fb_word(lang, "symbols.cat.${ids[i]}") }
             let wide = std.f32.ceil(v.measure_text(label, ui.Font.sized(12.0, 0))) + 18.0
             v.col_ix(i, ui.Box { w: .Fixed(wide), style: st, pad: ui.Insets.xy(8.0, 3.0) }) { mut v => v.text("t", label, t) }
             v.on_click(.MenuPick("tab:${ids[i]}"))
@@ -349,7 +351,7 @@ priv fn fb_tabs(mut v: ui.View<Msg>, p: Palette, tab: str, ids: Vec<str>, from: 
     }
 }
 
-priv fn fb_symbols(mut v: ui.View<Msg>, p: Palette, dark: bool, x: f32, vh: f32, tab: str) {
+priv fn fb_symbols(lang: quire.i18n.Lang, mut v: ui.View<Msg>, p: Palette, dark: bool, x: f32, vh: f32, tab: str) {
     let ids: Vec<str> = ["greek", "Greek", "operators", "arrows", "logic", "misc", "constants", "units"]
     let ink = if dark { p.ink } else { page_ink() }
     let tall = std.f32.min(400.0, vh - 160.0)
@@ -358,8 +360,8 @@ priv fn fb_symbols(mut v: ui.View<Msg>, p: Palette, dark: bool, x: f32, vh: f32,
         let card = fb_card(mut v, p, 0.0)
         v.col("card", ui.Box { w: .Fixed(382.0), style: card }) { mut v =>
             v.col("tabs", ui.Box { w: .Fill, gap: 2.0, pad: fb_pad(10.0, 8.0, 10.0, 6.0) }) { mut v =>
-                fb_tabs(mut v, p, tab, ids, 0, 5)
-                fb_tabs(mut v, p, tab, ids, 5, 8)
+                fb_tabs(lang, mut v, p, tab, ids, 0, 5)
+                fb_tabs(lang, mut v, p, tab, ids, 5, 8)
             }
             let rule = v.style(ui.Style { bg: .Some(p.border) })
             v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule })

@@ -241,8 +241,8 @@ fn ascii(c: u8) -> str {
     table[at..at + 1].clone()
 }
 
-/// Runs a menu row: the commands this port has send their message; the rest say so.
-fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) {
+/// Menu rows, palette entries, buttons and shortcuts by command id (actions.blood).
+fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
     if cmd.starts_with("submenu:") {
         let name = s.menu.split(" ")[0].clone()
         s.menu = "$name $cmd"
@@ -255,27 +255,11 @@ fn menu_pick(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) {
     s.menu = ""
     if cmd.starts_with("snippet:") { insert_snippet(mut s, cmd[8..], mut cmds) }
     else if cmd.starts_with("reveal:") { s.selected = cmd[7..].clone() }
-    else if cmd.starts_with("zoom_") && cmd != "zoom_in" && cmd != "zoom_out" { s.zoom = (std.num.parse_f64(cmd[5..]) catch { std.Malformed { .. } => 100.0 }) / 100.0 }
-    else if cmd == "new_from_template" { show_dialog(mut s, "templates") }
-    else if cmd == "settings" || cmd == "help" || cmd == "share" { show_dialog(mut s, cmd) }
-    else if cmd == "share_link" { show_dialog(mut s, "share") }
-    else if cmd == "document_settings" || cmd == "page_setup" { show_dialog(mut s, "docprops") }
-    else if cmd == "region_properties" { s.inspector = true }
-    else if cmd == "new" { cmds.send(.New(0)) }
-    else if cmd == "open" { cmds.send(.Welcome) }
-    else if cmd == "save" { cmds.send(.Save) }
-    else if cmd == "command_palette" { cmds.send(.Palette) }
-    else if cmd == "insert_math" { cmds.send(.Insert(.Math)) }
-    else if cmd == "insert_text" { cmds.send(.Insert(.Text)) }
-    else if cmd == "insert_table" { cmds.send(.Insert(.Table)) }
-    else if cmd == "insert_plot" { cmds.send(.Insert(.Plot)) }
-    else if cmd == "duplicate" { cmds.send(.Duplicate) }
-    else if cmd == "delete" { cmds.send(.Delete) }
-    else if cmd == "edit" { cmds.send(.BeginEdit) }
-    else if cmd == "show_result" { cmds.send(.ToggleShow) }
-    else if cmd == "zoom_in" { cmds.send(.Zoom(1.2)) }
-    else if cmd == "zoom_out" { cmds.send(.Zoom(1.0 / 1.2)) }
-    else { s.message = "${cmd.replace("_", " ")} is not ported yet" }
+    else {
+        run_action(mut s, cmd, mut cmds)
+        // the question box takes the keys as soon as it is there
+        if s.act.ask != "" && !cmd.starts_with("ask-") { refocus(mut cmds) }
+    }
 }
 
 /// A gallery pick: at the end of the line of math being typed, or of the selected math.
@@ -506,7 +490,12 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         }
         .SetRegion { id, json } => s.set_region(id, json)
         .SetMeta { json } => s.set_meta(json)
-        .Dlg(m) => update_dialogs(mut s, m.clone(), mut cmds)
+        .Dlg(m) => {
+            let before = s.dlg.lang
+            update_dialogs(mut s, m.clone(), mut cmds)
+            s.panel.lang = s.dlg.lang
+            if quire.i18n.Lang.tag(s.dlg.lang) != quire.i18n.Lang.tag(before) && !s.private_run { save_language(s.dlg.lang) }
+        }
         .Panel(m) => panel_update(mut s, m.clone(), mut cmds)
         .Menu(name) => {
             if name == "help" || name == "share" { show_dialog(mut s, name) }
@@ -521,7 +510,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.selected = id.clone()
             s.menu = "context-menu"
         }
-        .Refocus => cmds.focus(if s.saving_as { path_field_id(s) } else { editor_id(s) ?? region_id(s) })
+        .Refocus => cmds.focus(if s.act.ask != "" { ask_field_id() } else if s.saving_as { path_field_id(s) } else { editor_id(s) ?? region_id(s) })
         .Quit => {
             s.commit()
             if s.may_discard("quit") { cmds.quit() }

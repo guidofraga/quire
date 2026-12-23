@@ -128,15 +128,15 @@ pub fn plot_block(s: Sheet, r: quire.doc.Region, view: Option<view quire.service
 
 /// Text in the plot's face, `align` of its width left of `x`.
 priv fn label_at(s: Sheet, text: str, size: f64, x: f64, y: f64, align: f64, color: u32, mut ops: Vec<Op>) {
-    let width = measure(s.text.fonts, 4, size, text)
-    let _ = shape(s.text.fonts, 4, size, x - width * align, y, text, color, mut ops)
+    let width = measure(s.text.fonts, sans_of(s.text.fonts), size, text)
+    let _ = shape(s.text.fonts, sans_of(s.text.fonts), size, x - width * align, y, text, color, mut ops)
 }
 
 /// An axis title read bottom to top, centred on `y`.
 priv fn turned(s: Sheet, text: str, size: f64, x: f64, y: f64, color: u32, mut ops: Vec<Op>) {
     let line: Vec<Op> = []
-    let width = measure(s.text.fonts, 4, size, text)
-    let _ = shape(s.text.fonts, 4, size, 0.0, 0.0, text, color, mut line)
+    let width = measure(s.text.fonts, sans_of(s.text.fonts), size, text)
+    let _ = shape(s.text.fonts, sans_of(s.text.fonts), size, 0.0, 0.0, text, color, mut line)
     for o in line {
         if o is .Run { font, size: px, x: left, glyphs, color: ink, .. } {
             ops.push(Op.Run { font, size: px, x, y: y + width / 2.0 - left, glyphs: glyphs.clone(), color: ink, turn: true })
@@ -224,7 +224,7 @@ priv fn point(mut ops: Vec<Op>, x: f64, y: f64, r: f64, color: u32, ring: f64) {
 priv fn mark(s: Sheet, mut ops: Vec<Op>, m: quire.eval.plot.Marker, x: f64, y: f64, color: u32) {
     if m.shape == "text" {
         if m.text is .Some(t) {
-            let _ = shape(s.text.fonts, 4, m.size, x + 2.0, y + m.size + 2.0, t, color, mut ops)
+            let _ = shape(s.text.fonts, sans_of(s.text.fonts), m.size, x + 2.0, y + m.size + 2.0, t, color, mut ops)
         }
         return
     }
@@ -435,7 +435,7 @@ priv fn draw_plot(s: Sheet, r: quire.doc.Region, p: quire.eval.plot.PlotOutcome,
                     }
                     let tx = std.f64.min(std.f64.max(cx, left + 30.0), w - right - 30.0)
                     let ty = if cy < top + 16.0 { cy + 16.0 } else { cy - 8.0 }
-                    let width = measure(s.text.fonts, 4, 11.0, text)
+                    let width = measure(s.text.fonts, sans_of(s.text.fonts), 11.0, text)
                     ops.push(Op.Rect { x: tx - width / 2.0 - 1.5, y: ty - 9.0, w: width + 3.0, h: 11.0, color: 0xFFFFFF })
                     label_at(s, text, 11.0, tx, ty, 0.5, 0x0B0B0B, mut ops)
                 }
