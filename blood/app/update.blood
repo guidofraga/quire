@@ -532,7 +532,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
                 s.selected = href[1..].clone()
                 refocus(mut cmds)
             } else {
-                s.message = "Open in a browser: ${href}"
+                if opens_outside(href) { s.open_link = href.clone() }
             }
         }
         .NewPage => {
@@ -565,6 +565,7 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
         .Dlg(m) => {
             let before = s.dlg.lang
             update_dialogs(mut s, m.clone(), mut cmds)
+            if s.dlg.open == "templates" && s.act.templates.len() == 0 { s.list_templates() }
             s.panel.lang = s.dlg.lang
             if quire.i18n.Lang.tag(s.dlg.lang) != quire.i18n.Lang.tag(before) && !s.private_run { save_language(s.dlg.lang) }
         }

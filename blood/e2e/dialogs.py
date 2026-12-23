@@ -8,8 +8,10 @@ Also registers its scenarios into drive.py's table when imported.
 """
 import json
 import os
+import struct
 import sys
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drive
@@ -144,6 +146,41 @@ def dialog_disk_reload(s):
     s.must_live("saving after a reload")
     got = "".join(exprs(read_doc(p)))
     check("theirs" in got and "z:=1" not in got, "after Reload a save wrote %r" % got)
+
+
+ADD_HEADER_IMAGE = (461, 695)
+PICTURE = (378, 208)
+
+
+def png(path):
+    """A small red picture."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + b"\xc0\x20\x20" * 40 for _ in range(20))
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 40, 20, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+@scenario
+def dialog_header_image(s):
+    """A header picture picked in Page setup is saved with the document, and one undo takes it out."""
+    p = s.write_doc("h.quire", [math(0, "a := 2", 40, 60)])
+    png(s.path("logo.png"))
+    s.start(p, "--show", "page")
+    s.click(*ADD_HEADER_IMAGE)
+    s.shot("browser")
+    s.click(*PICTURE)
+    s.shot("placed")
+    s.key("Escape")
+    s.key("s", ctrl=True)
+    s.must_live("saving a picture")
+    image = read_doc(p).get("page", {}).get("header", {}).get("image", {})
+    check(image.get("src", "").startswith("assets/"), "header image %r" % image)
+    check(os.path.getsize(os.path.join(p, image["src"])) > 0, "the picture was not saved with the document")
+    s.key("z", ctrl=True)
+    s.key("s", ctrl=True)
+    check("image" not in read_doc(p).get("page", {}).get("header", {}), "one undo left the picture")
 
 
 if __name__ == "__main__":

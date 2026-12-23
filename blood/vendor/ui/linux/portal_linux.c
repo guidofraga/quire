@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 enum { PORTAL_PENDING = 0, PORTAL_CHOSEN = 1, PORTAL_CANCELLED = 2, PORTAL_UNAVAILABLE = 3 };
-enum { PORTAL_OPEN = 0, PORTAL_SAVE = 1, PORTAL_FOLDER = 2 };
+enum { PORTAL_OPEN = 0, PORTAL_SAVE = 1, PORTAL_FOLDER = 2, PORTAL_OPEN_URI = 3 };
 
 #if defined(__linux__)
 #include <dlfcn.h>
@@ -77,6 +77,7 @@ typedef struct {
     time_t deadline; // for the portal's first reply only; the user may take any time
     char request[256];
     char path[4096];
+    int link; // an OpenURI request: it answers with no file
 } Dialog;
 
 static Dialog dialogs[4];
@@ -184,16 +185,17 @@ static int send_request(Dialog *d, uint64_t mode, const char *title, const char 
                   "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',"
                   "arg0='org.freedesktop.portal.Desktop'", NULL);
 
+    const int link = mode == PORTAL_OPEN_URI;
     DBusMessage *m = message_new_method_call("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
-                                             "org.freedesktop.portal.FileChooser",
-                                             mode == PORTAL_SAVE ? "SaveFile" : "OpenFile");
+                                             link ? "org.freedesktop.portal.OpenURI" : "org.freedesktop.portal.FileChooser",
+                                             link ? "OpenURI" : mode == PORTAL_SAVE ? "SaveFile" : "OpenFile");
     if (!m) return 0;
     Iter args, options, entry, value, bytes;
     const char *parent = "";
     const char *handle_token = token;
     message_iter_init_append(m, &args);
     message_iter_append_basic(&args, 's', &parent);
-    message_iter_append_basic(&args, 's', &title);
+    message_iter_append_basic(&args, 's', link ? &name : &title);
     message_iter_open_container(&args, 'a', "{sv}", &options);
     open_entry(&options, &entry, &value, "handle_token", "s");
     message_iter_append_basic(&value, 's', &handle_token);
@@ -229,7 +231,7 @@ uint64_t blood_ui_file_dialog_start(uint64_t mode, const uint8_t *title, size_t 
                                     const uint8_t *name, size_t name_len, const uint8_t *folder,
                                     size_t folder_len, const uint8_t *filters, size_t filters_len) {
     // UI_NO_PORTAL is for scripted runs, which must never put a dialog on the user's screen
-    if (getenv("UI_NO_PORTAL") || mode > PORTAL_FOLDER || !load_dbus() || !has_session_bus()) return 0;
+    if (getenv("UI_NO_PORTAL") || mode > PORTAL_OPEN_URI || !load_dbus() || !has_session_bus()) return 0;
     Dialog *d = NULL;
     for (size_t i = 0; i < sizeof dialogs / sizeof dialogs[0] && !d; i++)
         if (!dialogs[i].id) d = &dialogs[i];
@@ -245,7 +247,12 @@ uint64_t blood_ui_file_dialog_start(uint64_t mode, const uint8_t *title, size_t 
     int ok = t && n && f && l;
     if (ok) {
         const char *shown = t[0] ? t : mode == PORTAL_SAVE ? "Save File" : mode == PORTAL_FOLDER ? "Select Folder" : "Open File";
-        ok = send_request(d, mode, shown, n, f, l);
+        // only addresses a browser or mail program takes: never a file or a program
+        d->link = mode == PORTAL_OPEN_URI;
+        if (!d->link || !strncmp(n, "https://", 8) || !strncmp(n, "http://", 7) || !strncmp(n, "mailto:", 7))
+            ok = send_request(d, mode, shown, n, f, l);
+        else
+            ok = 0;
     }
     free(t);
     free(n);
@@ -300,6 +307,10 @@ static void read_response(Dialog *d, DBusMessage *m) {
     message_iter_get_basic(&args, &code);
     if (code == 1) {
         finish(d, PORTAL_CANCELLED);
+        return;
+    }
+    if (code == 0 && d->link) {
+        finish(d, PORTAL_CHOSEN);
         return;
     }
     if (code == 0 && message_iter_next(&args) && message_iter_get_arg_type(&args) == 'a') {
