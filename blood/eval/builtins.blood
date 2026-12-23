@@ -692,11 +692,18 @@ fn num2str(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.E
     quire.eval.Value.Str(quire.eval.format_number(x, 4, quire.eval.DisplaySettings {}))
 }
 
+/// The longest text a formula may build. The original has no limit and aborts when memory runs
+/// out, taking unsaved work with it; an error is returned instead, on purpose.
+pub const MAX_TEXT_BYTES: u64 = 1_000_000
+
 fn concat(args: Vec<quire.eval.Value>) -> quire.eval.Value fails { quire.eval.EvalError } {
     let s: str = ""
     for a in args {
         match a {
-            .Str(t) => s.push(t),
+            .Str(t) => {
+                if s.len() + t.len() > MAX_TEXT_BYTES { fail bad("the result is too large") }
+                s.push(t)
+            },
             _ => fail bad("concat joins strings, not ${quire.eval.ops.kind(a)}"),
         }
     }
