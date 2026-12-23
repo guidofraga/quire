@@ -921,6 +921,7 @@ pub fn action_keys(s: State, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Char { ch: 'o' }, shift, .MenuPick("open_notebook"))
     v.key(ui.KeyIn.Char { ch: 'O' }, shift, .MenuPick("open_notebook"))
     v.key(ui.KeyIn.Char { ch: 't' }, alt, .MenuPick("insert_table"))
+    v.key(ui.KeyIn.Char { ch: 'T' }, alt, .MenuPick("insert_table"))
     v.key(ui.KeyIn.Char { ch: 'p' }, alt, .MenuPick("insert_plot"))
     v.key(ui.KeyIn.Char { ch: 'i' }, alt, .MenuPick("toggle_inspector"))
     v.key(ui.KeyIn.Char { ch: 'n' }, alt, .MenuPick("new_section"))
