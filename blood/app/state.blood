@@ -908,7 +908,7 @@ pub fn State.refresh(mut s: State) {
     if s.canvas {
         // The canvas starts at (48, 24) in the viewport and keeps the paper's printable width.
         let width = s.geom.w - s.geom.left - s.geom.right
-        s.geom = PageGeom { w: CANVAS_MARGIN + 1280.0, h: 100000.0, top: CANVAS_MARGIN + 23.0, left: CANVAS_MARGIN + 47.0, right: 1280.0 - 47.0 - width, bottom: 0.0 }
+        s.geom = PageGeom { w: CANVAS_MARGIN + 1280.0, h: 100000.0, top: CANVAS_MARGIN + 22.5, left: CANVAS_MARGIN + 47.0, right: 1280.0 - 47.0 - width, bottom: 0.0 }
     }
     collect(s.doc.regions, 0.0, 0.0, s.geom.w - s.geom.left - s.geom.right, mut items)
     for i in 0..items.len() {

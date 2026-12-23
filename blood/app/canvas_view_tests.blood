@@ -1,0 +1,20 @@
+/// The free canvas's camera.
+namespace quire.app
+
+test "a new view sits at the sheet's margin and panning moves it, never past the sheet" {
+    let s = State.new()
+    let x = s.cam_x
+    let y = s.cam_y
+    pan(mut s, 30.0, 40.0)
+    assert s.cam_x == x + 30.0 && s.cam_y == y + 40.0
+    pan(mut s, -100000.0, -100000.0)
+    assert s.cam_x == 0.0 && s.cam_y == 0.0
+}
+
+test "zooming keeps the point under the pointer" {
+    let s = State.new()
+    let before = s.cam_x + 300.0 / s.zoom
+    canvas_zoom(mut s, 2.0, 300.0, 200.0)
+    assert s.zoom == 2.0
+    assert std.f64.abs(s.cam_x + 300.0 / s.zoom - before) < 1.0e-9f64
+}
