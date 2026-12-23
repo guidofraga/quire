@@ -22,6 +22,7 @@ pub struct Editing {
     /// The result of the text as typed, refreshed after typing stops.
     preview: str = ""
     preview_error: str = ""
+    preview_result: Option<quire.ast.Expr> = .None
 }
 
 /// One region as the page draws it, computed after every change.
@@ -50,12 +51,29 @@ pub struct Item {
     /// The math line shows its result.
     show: bool = false
     input: Option<quire.ast.Expr> = .None
+    result: Option<quire.ast.Expr> = .None
+    units: Vec<str> = []
+    constants: Vec<str> = []
+    /// A check written as a comparison: ✓ or ✗ stands where `= 1` would.
+    comparison: bool = false
+    /// `87%` of the limit, when the document shows it.
+    used: str = ""
+    plot: Option<quire.eval.plot.PlotOutcome> = .None
+    series_labels: Vec<str> = []
+    x_label: str = ""
+    y_label: str = ""
+    z_label: str = ""
 }
 
 pub struct State {
     screen: Screen = Screen.Welcome
     doc: quire.doc.Document
     path: str = ""
+    /// The bundle the document was read from, kept whole: saving writes it back with the document
+    /// and its results replaced. Its `path` is where its pictures and other files are.
+    bundle: quire.doc.Bundle
+    /// The action that would lose unsaved changes and was asked for once.
+    armed: str = ""
     dirty: bool = false
     selected: str = ""
     editing: Option<Editing> = .None
@@ -85,7 +103,11 @@ pub fn empty_document() -> quire.doc.Document {
     quire.doc.Document { json: json_of("{\"format\":\"quire/1\",\"meta\":{\"title\":\"Untitled\"}}"), regions: [] }
 }
 
-pub fn State.new() -> State { State { doc: empty_document() } }
+pub fn bundle_of(d: quire.doc.Document) -> quire.doc.Bundle {
+    quire.doc.Bundle { path: "", document: d.clone() }
+}
+
+pub fn State.new() -> State { State { doc: empty_document(), bundle: bundle_of(empty_document()) } }
 
 // JSON helpers: a region keeps its whole JSON, so edits rewrite one member of it.
 
@@ -168,11 +190,30 @@ pub fn table_rows(j: std.json.Value) -> Vec<Vec<str>> {
     out
 }
 
-fn rows_json(rows: Vec<Vec<str>>) -> std.json.Value {
+/// The table's `rows` with one cell's text replaced; every other cell, and whatever else the edited
+/// one holds, stays as written.
+fn rows_with(j: std.json.Value, row: u64, col: u64, text: str) -> std.json.Value {
     let lines: Vec<str> = []
-    for row in rows {
+    let .Some(rows) = j.get_view("rows") else { return json_of("[]") }
+    for r in 0..rows.len() {
         let cells: Vec<str> = []
-        for c in row { cells.push(json_str(c).encode()) }
+        if rows.at_view(r) is .Some(line) {
+            for c in 0..line.len() {
+                if line.at_view(c) is .Some(cell) {
+                    if r == row && c == col {
+                        let old: std.json.Value = cell.to_owned()
+                        let next = if old.is_object() { with_member(old, "v", json_str(text)) } else { json_str(text) }
+                        cells.push(next.encode())
+                    } else {
+                        cells.push(cell.encode())
+                    }
+                }
+            }
+        }
+        if r == row && col >= cells.len() {
+            while cells.len() < col { cells.push("\"\"") }
+            cells.push(json_str(text).encode())
+        }
         lines.push(json_list(cells).encode())
     }
     json_list(lines)
@@ -430,9 +471,9 @@ fn edited_region(d: quire.doc.Document, e: Editing) -> Option<quire.doc.Region> 
     } else {
         let rows = table_rows(r.json)
         if e.row >= rows.len() { return .None }
-        while rows[e.row].len() <= e.col { rows[e.row].push("") }
-        if rows[e.row][e.col] == e.lines[0] { return .None }
-        set_key(mut r, "rows", rows_json(rows))
+        let old = if e.col < rows[e.row].len() { rows[e.row][e.col].clone() } else { "" }
+        if old == e.lines[0] { return .None }
+        set_key(mut r, "rows", rows_with(r.json, e.row, e.col, e.lines[0]))
     }
     if r.json.encode() == before { .None } else { .Some(move r) }
 }
@@ -463,9 +504,11 @@ pub fn State.preview(mut s: State) {
     let report = quire.service.report(doc)
     ed.preview = ""
     ed.preview_error = ""
+    ed.preview_result = .None
     for view in report.regions {
         if view.outcome.id == ed.id {
             ed.preview = view.outcome.shown.clone() ?? ""
+            if !is_comparison(view.input) { ed.preview_result = view.result.clone() }
             ed.preview_error = view.outcome.error.clone() ?? ""
         }
     }
@@ -488,7 +531,29 @@ pub fn heading(source: str) -> Option<(u64, str)> {
 
 /// Djot inline markup removed.
 pub fn plain(text: str) -> str {
-    text.replace("$$`", "").replace("$`", "").replace("`", "").replace("**", "").replace("*", "").replace("~", "").replace("^", "")
+    without_links(text).replace("$$`", "").replace("$`", "").replace("`", "").replace("**", "").replace("*", "").replace("~", "").replace("^", "")
+}
+
+/// `[words](target)` reads as its words; a cross-reference without words as `(ref)`.
+fn without_links(text: str) -> str {
+    let out = ""
+    let rest: str = text.clone()
+    loop (turns: u64 = 0) {
+        let open = try rest.find("[")
+        let .Ok(a) = open else { break }
+        let mid = try rest.find_from("](", a)
+        let .Ok(b) = mid else { break }
+        let end = try rest.find_from(")", b)
+        let .Ok(c) = end else { break }
+        out.push(rest[0..a])
+        let words: str = rest[a + 1..b].clone()
+        out.push(if words == "" { "(ref)" } else { words })
+        rest = rest[c + 1..].clone()
+        if turns > 200 { break }
+        continue(turns + 1)
+    }
+    out.push(rest)
+    out
 }
 
 fn wrap_count(line: str, width: f64, char_w: f64) -> u64 {
@@ -533,11 +598,7 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.source = member_str(r.json, "expr")
         it.show = member_str(r.json, "show") != ""
         it.w = room
-        it.h = 22.0
-        if quire.ast.parse_lenient(it.source) is .Some(e) {
-            let size = quire.app.math_view.measure(e, 15.0)
-            it.h = size.1.to_f64() + 4.0
-        }
+        it.h = 20.0
     } else if r.kind == "text" {
         it.source = member_str(r.json, "text")
         it.w = member_num(r.json, "width") ?? room
@@ -557,6 +618,16 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.w = if total > 0.0 { total } else { room }
         it.h = 27.0 * it.rows.len().to_f64()
     } else if r.kind == "plot2d" || r.kind == "plot3d" || r.kind == "image" {
+        if r.json.get_view("series") is .Some(series) {
+            for k in 0..series.len() {
+                if series.at_view(k) is .Some(one) { it.series_labels.push(member_str(one.clone(), "label")) }
+            }
+        }
+        if r.json.get_view("axes") is .Some(axes) {
+            if axes.get_view("x") is .Some(a) { it.x_label = member_str(a.clone(), "label") }
+            if axes.get_view("y") is .Some(a) { it.y_label = member_str(a.clone(), "label") }
+            if axes.get_view("z") is .Some(a) { it.z_label = member_str(a.clone(), "label") }
+        }
         it.w = if size_w > 0.0 { size_w } else { 320.0 }
         it.h = if size_h > 0.0 { size_h } else { 190.0 }
     } else {
@@ -594,7 +665,7 @@ fn paginate(mut items: Vec<Item>) -> u64 {
         for j in 0..i {
             let across = items[j].x < items[i].x + 40.0 && items[i].x < items[j].x + 200.0
             let bottom = flow[j] + items[j].h
-            if across && bottom > y { y = bottom }
+            if across && bottom > y + 4.0 { y = bottom + 4.0 }
         }
         let page = (y / room).to_u64()
         let inside = y - page.to_f64() * room
@@ -628,6 +699,13 @@ pub fn State.refresh(mut s: State) {
                 items[i].shown = o.shown.clone() ?? ""
                 items[i].error = o.error.clone() ?? ""
                 items[i].input = view.input.clone()
+                items[i].result = view.result.clone()
+                items[i].plot = o.plot.clone()
+                items[i].units = o.units.clone()
+                for name in o.names_read_as_units { items[i].units.push(name.clone()) }
+                items[i].constants = o.constants.clone()
+                items[i].comparison = o.check.is_some() && is_comparison(view.input)
+                if utilisation_shown(s.doc) && o.utilisation is .Some(u) { items[i].used = percent(u) }
                 if o.check is .Some(ok) {
                     items[i].checked = true
                     items[i].failed = !ok
@@ -637,12 +715,15 @@ pub fn State.refresh(mut s: State) {
                 for r in 0..o.cells.len() {
                     for c in 0..o.cells[r].len() {
                         if r < items[i].rows.len() && c < items[i].rows[r].len() {
-                            if o.cells[r][c].shown is .Some(text) { items[i].rows[r][c] = text.clone() }
+                            if o.cells[r][c].shown is .Some(text) { items[i].rows[r][c] = text.replace("'", "") }
                         }
                     }
                 }
             }
         }
+    }
+    for i in 0..items.len() {
+        if items[i].kind == "math" { items[i].h = math_height(items[i]) }
     }
     number_headings(s.doc, mut items)
     fill_contents(s.doc, mut items, s.checks, s.failing)
@@ -655,8 +736,11 @@ pub fn State.refresh(mut s: State) {
 
 /// Shows `d` as the open document.
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
+    s.bundle = bundle_of(d)
+    s.bundle.path = path.clone()
     s.doc = move d
     s.path = path.clone()
+    s.armed = ""
     s.screen = .Editor
     s.selected = ""
     s.editing = .None
@@ -764,8 +848,7 @@ fn fill_contents(d: quire.doc.Document, mut items: Vec<Item>, checks: u64, faili
             rows.push([if failing > 0 { "bad" } else { "good" }, if failing > 0 { "${failing} of ${checks} failing" } else { "All ${checks} passing" }])
             for it in items {
                 if !it.checked { continue }
-                let line = if it.note == "" { it.source.clone() } else { "${it.source}   ${it.note}" }
-                rows.push([if it.failed { "✗" } else { "✓" }, move line])
+                rows.push([if it.failed { "✗" } else { "✓" }, it.note.clone(), it.id.clone()])
             }
         } else {
             rows.push(["title", if title == "" { "Contents" } else { title.clone() }])
@@ -775,7 +858,101 @@ fn fill_contents(d: quire.doc.Document, mut items: Vec<Item>, checks: u64, faili
                 rows.push(["", "${it.number} ${head.1}"])
             }
         }
-        items[i].h = 8.0 + 22.0 * rows.len().to_f64()
+        let total = 8.0
+        for row in rows { total += contents_row_height(items, row) }
+        items[i].h = total
         items[i].rows = move rows
     }
+}
+
+pub const MATH_SIZE: f32 = 14.0
+
+pub fn is_comparison(e: Option<quire.ast.Expr>) -> bool {
+    let .Some(x) = e else { return false }
+    match x {
+        .Compare { .. } => true
+        .Define { rhs, .. } => rhs is .Compare { .. }
+        _ => false
+    }
+}
+
+fn utilisation_shown(d: quire.doc.Document) -> bool {
+    let .Some(settings) = d.json.get_view("settings") else { return false }
+    let .Some(checks) = settings.get_view("checks") else { return false }
+    let .Some(flag) = checks.get_view("utilisation") else { return false }
+    flag.as_bool() ?? false
+}
+
+/// A utilisation as a whole percentage that never contradicts the ✓ or ✗ beside it.
+pub fn percent(u: f64) -> str {
+    let n = std.f64.round(u * 100.0)
+    let shown = if u < 1.0 && n > 99.0 { 99.0 } else if u > 1.0 && n < 101.0 { 101.0 } else if u == 1.0 { 100.0 } else { n }
+    "${shown.to_u64()}%"
+}
+
+pub fn names_of(item: Item) -> quire.app.math_view.Names {
+    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone() }
+}
+
+/// How far the formula and its result reach above and below the shared baseline, at `size`.
+pub fn baseline_of(item: Item, size: f32) -> (f32, f32) {
+    let asc: f32 = 0.762 * size
+    let desc: f32 = 0.238 * size
+    if item.input is .Some(e) {
+        let m = quire.app.math_view.measure_named(e, size, names_of(item))
+        asc = std.f32.max(asc, m.2)
+        desc = std.f32.max(desc, m.1 - m.2)
+    }
+    if item.show && !item.comparison && item.result is .Some(e) {
+        let m = quire.app.math_view.measure_named(e, size, names_of(item))
+        asc = std.f32.max(asc, m.2)
+        desc = std.f32.max(desc, m.1 - m.2)
+    }
+    (asc, desc)
+}
+
+fn math_height(item: Item) -> f64 {
+    let (asc, desc) = baseline_of(item, MATH_SIZE)
+    (asc + desc).to_f64() + 1.0
+}
+
+/// True when the open document may be dropped: it has no unsaved changes, or `what` was asked twice.
+pub fn State.may_discard(mut s: State, what: str) -> bool {
+    if !s.dirty || s.armed == what { return true }
+    s.armed = what.clone()
+    s.message = "There are unsaved changes. Do that again to discard them, or save with Ctrl+S."
+    false
+}
+
+/// The height of one row of a contents or summary list; a check is as tall as its formula.
+pub fn contents_row_height(items: Vec<Item>, row: Vec<str>) -> f64 {
+    if row.len() > 2 {
+        for it in items {
+            if it.id == row[2] {
+                let (asc, desc) = baseline_of(it, MATH_SIZE)
+                return std.f64.max((asc + desc).to_f64() + 4.0, 22.0)
+            }
+        }
+    }
+    22.0
+}
+
+/// Every result the document shows, by region id: what `results.json` holds.
+pub fn results_of(d: quire.doc.Document) -> Vec<quire.doc.Entry> {
+    let out: Vec<quire.doc.Entry> = []
+    for view in quire.service.report(d).regions {
+        if view.outcome.shown is .Some(text) {
+            out.push(quire.doc.Entry { id: view.outcome.id.clone(), text: text.clone() })
+        }
+    }
+    out
+}
+
+/// The bundle as it is to be saved: the one that was opened, with the document and its results.
+pub fn State.bundle_to_save(s: State, path: str) -> quire.doc.Bundle {
+    let b = s.bundle.clone()
+    if b.path == "" { b.path = path.clone() }
+    b.document = s.doc.clone()
+    b.results = results_of(s.doc)
+    b
 }

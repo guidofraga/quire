@@ -452,7 +452,7 @@ priv fn take(mut room: u64, n: u64) fails { SheetError } {
 priv fn part(a: zip.Archive, name: str, mut room: u64) -> Option<Vec<Node>> fails { SheetError } {
     let .Some(i) = a.find(name) else { return .None }
     let bytes = try { a.bytes_at(i, options())? } catch {
-        e => fail zip_failure(e.clone()),
+        e => fail zip_failure(e),
     }
     if bytes.len() > MAX_PART_BYTES { fail err(TOO_LARGE) }
     take(mut room, bytes.len())?
@@ -561,7 +561,7 @@ priv fn grid(nodes: Vec<Node>, name: str, shared: Vec<str>, mut room: u64) -> Sh
 /// An `.xlsx` workbook's sheets, in its order: the values Excel last calculated.
 pub fn parse_xlsx(bytes: [u8]) -> Vec<Sheet> fails { SheetError } {
     let a = try { zip.Archive.from_bytes_with(bytes, options())? } catch {
-        e => fail zip_failure(e.clone()),
+        e => fail zip_failure(e),
     }
     if a.entries().len > MAX_PARTS { fail err(TOO_LARGE) }
     let room: u64 = MAX_BOOK_BYTES
