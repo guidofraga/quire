@@ -118,6 +118,8 @@ pub fn open_book(mut s: State, path: str) needs { std.sys.Fs } {
         .Ok(book) => {
             let rows: Vec<BookRow> = []
             flatten(book.children, 0, mut rows)
+            // another notebook's paths are not this one's to put back
+            if s.panel.book != path { s.panel.tm = TreeState {} }
             s.panel.book = path.clone()
             s.panel.book_name = book.name.clone()
             s.panel.notes = rows.clone()
@@ -201,7 +203,10 @@ fn rename_note(mut s: State, field: str, name: str) needs { std.sys.Fs } {
     let was = current_note(s, rel)
     let done = try quire.service.notebook.rename(s.panel.book, rel, name)
     match done {
-        .Ok(now) => follow(mut s, was, now)
+        .Ok(now) => {
+            follow(mut s, was, now)
+            follow_undos(mut s, rel, now)
+        }
         .Err(e) => s.message = e.message.clone()
     }
 }
