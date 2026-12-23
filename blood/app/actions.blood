@@ -23,6 +23,11 @@ pub struct Act {
     image_of: str = "",
     /// The window loop is to read the system clipboard and send it back.
     paste_wanted: bool = false
+    /// The piece last copied in the text editor, as djot, and its plain text.
+    rich: str = ""
+    rich_plain: str = ""
+    /// The paste asked for drops formatting.
+    paste_plain: bool = false
     /// The command waiting for an answer in the question box; "" when none.
     ask: str = ""
     answer: str = ""
@@ -133,6 +138,10 @@ pub fn paste_text(mut s: State, text: str) {
     }
     if s.editing is .Some(ed) && ed.kind is .Line {
         math_paste(mut s, text.replace("\n", " "))
+        return
+    }
+    if s.editing is .Some(ed) && ed.kind is .Text && edits_in_place(tx_source(ed.lines)) {
+        tc_paste(mut s, text)
         return
     }
     if s.editing is .Some(ed) && ed.line < ed.lines.len() {
@@ -499,7 +508,11 @@ pub fn State.write_word(mut s: State, path: str, move pictures: Vec<quire.docx.A
     let assets: Vec<quire.docx.Asset> = []
     let found = quire.pdf.read_assets(s.path, s.doc)
     for name in quire.pdf.asset_names(s.doc) {
-        if found.contains(name) { assets.push(quire.docx.Asset { name: name.clone(), bytes: (found.get(name) catch { std.NotFound { .. } => [] }).clone() }) }
+        if found.contains(name) {
+            let bytes: Vec<u8> = (found.get(name) catch { std.NotFound { .. } => [] }).clone()
+            if picture_png(bytes.view_of()) is .Some(drawn) { bytes = drawn.clone() }
+            assets.push(quire.docx.Asset { name: name.clone(), bytes: move bytes })
+        }
     }
     try {
         let bytes = quire.docx.export_with(s.doc, report, quire.docx.DocxOptions { assets: move assets, pictures: move pictures, file: s.title(), date: s.today.clone() })?
@@ -520,6 +533,9 @@ pub fn State.write_word(mut s: State, path: str, move pictures: Vec<quire.docx.A
 priv fn act_export_pdf(mut s: State, path: str) needs { std.sys.Fs } {
     let report = quire.service.report(s.doc)
     let assets = quire.pdf.read_assets(s.path, s.doc)
+    for name in quire.pdf.asset_names(s.doc) {
+        if assets.lookup(name) is .Some(data) && pdf_picture_png(data.view_of()) is .Some(drawn) { assets.insert(name.clone(), drawn.clone()) }
+    }
     try {
         let fonts = quire.pdf.bundled_fonts()?
         let bytes = quire.pdf.export_with(s.doc, report, move fonts, assets, s.title(), s.today)
@@ -740,10 +756,13 @@ pub fn run_action(mut s: State, cmd: str, mut cmds: ui.Cmds<Msg>) needs { std.sy
         "undo" => cmds.send(.Undo)
         "redo" => cmds.send(.Redo)
         "copy" => {
-            if s.editing is .Some(ed) && ed.kind is .Cell { cmds.send(.TableOp("copy")) } else { let _ = act_copy(mut s) }
+            if s.editing is .Some(ed) && ed.kind is .Cell { cmds.send(.TableOp("copy")) }
+            else if s.editing is .Some(ed) && ed.kind is .Text && edits_in_place(tx_source(ed.lines)) { cmds.send(.TextEdit(.Copy)) }
+            else { let _ = act_copy(mut s) }
         }
         "cut" => {
             if s.editing is .Some(ed) && ed.kind is .Cell { cmds.send(.TableOp("cut")) }
+            else if s.editing is .Some(ed) && ed.kind is .Text && edits_in_place(tx_source(ed.lines)) { cmds.send(.TextEdit(.Cut)) }
             else if act_copy(mut s) { s.delete_selection() }
         }
         "paste" => { s.act.paste_wanted = true }

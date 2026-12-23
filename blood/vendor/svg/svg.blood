@@ -11,6 +11,8 @@ priv const MAX_RENDER_LAYER_ALLOC_BYTES: u64 = 536_870_912
 priv const MAX_GRAD_HREF_DEPTH: u64 = 64
 priv const MAX_TOTAL_GRAD_STOPS: u64 = 65_536
 priv const MAX_ELEMENT_VISITS: u64 = 1_000_000
+// pixels of rows painted, plus 64 for each path command: past this the rest is left undrawn
+priv const MAX_PAINT_WORK: u64 = 3_000_000_000
 
 pub struct RenderState {
     pub transform: Transform,
@@ -107,6 +109,7 @@ pub struct Context {
     priv css: Vec<CssRule> = [],
     priv clip_skip: u64 = 0,
     priv masked: u64 = 0,
+    priv work: u64 = 0,
     pub stats: RenderStats,
 }
 
@@ -839,7 +842,8 @@ priv fn paint_path(
     if op <= 1e-6 { return }
     let rule: FillRule = if is_fill { st.fill_rule } else { FillRule.NonZero }
     let track = ctx.layers.len() > 0
-    if track { ctx.raster_sc.min_y = canvas.height; ctx.raster_sc.max_y = 0 }
+    ctx.raster_sc.min_y = canvas.height
+    ctx.raster_sc.max_y = 0
     match paint {
         .None => {}
         .Color(c) => paint_solid(mut canvas, mut ctx, st.transform, rule, pack_premul(c, op), is_fill)
@@ -860,6 +864,9 @@ priv fn paint_path(
             }
         }
     }
+    let rows = if ctx.raster_sc.min_y < ctx.raster_sc.max_y { ctx.raster_sc.max_y - ctx.raster_sc.min_y } else { 0 }
+    ctx.work += rows * canvas.width + 64 * (ctx.path.cmds.len() + 1)
+    if ctx.work > MAX_PAINT_WORK { ctx.visit_count = MAX_ELEMENT_VISITS }
     if track && ctx.raster_sc.min_y < ctx.raster_sc.max_y {
         if ctx.raster_sc.min_y < ctx.dirty_min { ctx.dirty_min = ctx.raster_sc.min_y }
         if ctx.raster_sc.max_y > ctx.dirty_max { ctx.dirty_max = ctx.raster_sc.max_y }
@@ -1259,6 +1266,7 @@ pub fn render_svg_into(
     ctx.stats = RenderStats { fills: 0, strokes: 0 }
     ctx.visit_count = 0
     ctx.masked = 0
+    ctx.work = 0
     ctx.clip_skip = std.u64.MAX
     parse_stylesheets(data, mut ctx.css)
     ancestor_clear(mut ctx)

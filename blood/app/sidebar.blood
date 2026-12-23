@@ -8,6 +8,8 @@ pub struct BookRow {
     rel: str
     section: bool
     depth: u64
+    color: str = ""
+    icon: str = ""
 }
 
 struct SideInk {
@@ -32,7 +34,7 @@ fn side_ink(dark: bool) -> SideInk {
 fn flatten(nodes: Vec<quire.service.notebook.Node>, depth: u64, mut out: Vec<BookRow>) {
     for n in nodes {
         let section = n.kind == quire.service.notebook.Kind.Section
-        out.push(BookRow { name: n.name.clone(), rel: n.rel.clone(), section, depth })
+        out.push(BookRow { name: n.name.clone(), rel: n.rel.clone(), section, depth, color: n.color.clone() ?? "", icon: n.icon.clone() ?? "" })
         if section { flatten(n.children, depth + 1, mut out) }
     }
 }
@@ -55,6 +57,7 @@ pub fn panel_typing(s: State) -> bool {
     let f = s.panel.focus
     if f == "" { return false }
     if f.starts_with("find|") { return s.panel.find_open }
+    if f == "tree|q" { return s.panel.tm.moving != "" }
     if f == "side|query" { return s.outline && s.panel.book != "" }
     if f.starts_with("ren|") { return s.outline && s.panel.note_menu != "" }
     if f.starts_with("nb|") { return s.outline && s.panel.book == "" }
@@ -115,6 +118,8 @@ pub fn open_book(mut s: State, path: str) needs { std.sys.Fs } {
         .Ok(book) => {
             let rows: Vec<BookRow> = []
             flatten(book.children, 0, mut rows)
+            // another notebook's paths are not this one's to put back
+            if s.panel.book != path { s.panel.tm = TreeState {} }
             s.panel.book = path.clone()
             s.panel.book_name = book.name.clone()
             s.panel.notes = rows.clone()
@@ -198,17 +203,10 @@ fn rename_note(mut s: State, field: str, name: str) needs { std.sys.Fs } {
     let was = current_note(s, rel)
     let done = try quire.service.notebook.rename(s.panel.book, rel, name)
     match done {
-        .Ok(now) => follow(mut s, was, now)
-        .Err(e) => s.message = e.message.clone()
-    }
-}
-
-fn move_note(mut s: State, rel: str, to: str) needs { std.sys.Fs } {
-    if !saved_note(mut s) { return }
-    let was = current_note(s, rel)
-    let done = try quire.service.notebook.move_item(s.panel.book, rel, to, .None)
-    match done {
-        .Ok(now) => follow(mut s, was, now)
+        .Ok(now) => {
+            follow(mut s, was, now)
+            follow_undos(mut s, rel, now)
+        }
         .Err(e) => s.message = e.message.clone()
     }
 }
@@ -390,13 +388,14 @@ fn tree(s: State, mut v: ui.View<Msg>) {
             // the open note has nowhere to go: a click on it opens what can be done with it
             let msg = Msg.Panel(if section { .Section(rel.clone()) } else if current { .NoteMenu(rel.clone()) } else { .Note(rel.clone()) })
             v.col_ix(i, ui.Box { h: .Hug }) { mut v =>
+              row_menu(mut v, rel)
               v.stack("line", ui.Box { h: .Fixed(28.0) }) { mut v =>
                 side_row(s, mut v, "row", 28.0, current, left, move msg) { mut v =>
                     if section {
                         let open = !s.panel.closed.contains(rel.clone())
                         icon(mut v, "chevron", if open { "chevronDown" } else { "chevronRight" }, 16.0, k.muted)
                         v.spacer("lead", .Fixed(0.0), .Fixed(1.0))
-                        section_dot(mut v)
+                        colour_dot(mut v, s.panel.notes[i].color)
                     } else {
                         note_icon(s, mut v, current)
                     }
@@ -409,6 +408,7 @@ fn tree(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
+    undo_row(s, mut v)
     rule(s, mut v, "rule")
     v.row("foot", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         v.row("new", ui.Box { w: .Fill, h: .Hug }) { mut v =>
