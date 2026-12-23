@@ -94,7 +94,6 @@ test "a symbol by its shortcut, a gallery template, a name from the list and the
         key(mut w, mut run, .Delete)
         mip_typed(mut w, mut run, "W")
         key(mut w, mut run, .Escape)
-        key(mut w, mut run, .Escape)
         assert run.s.math.rename is .Some(o) && o.from == "width" && o.to == "Width"
         key(mut w, mut run, .Tab)
         assert run.s.math.rename.is_none() && run.s.items[3].source == "Width"
@@ -133,5 +132,46 @@ test "a click in the formula puts the caret there, a click on empty paper ends t
         step(mut w, mut run, .Up { x: 700.0, y: 500.0 })
         // the formula was written, and the click began a new line there
         assert run.s.items[0].source.starts_with("z") && mip_line_now(run.s) == ""
+    }
+}
+
+// only the formula's own chords stay in it: Save as, the palette and the rest are the window's
+test "window shortcuts work while a formula is edited" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.show_document(empty_document(), "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        mip_started(mut w, mut run)
+        mip_typed(mut w, mut run, "a:=2")
+        key(mut w, mut run, .Char { ch: 's' }, ui.Mods { cmd: true, shift: true })
+        assert run.s.saving_as && run.s.editing.is_none() && run.s.items[0].source == "a := 2"
+    }
+}
+
+test "hovering a completion chooses it; a number with a unit is not prose" {
+    provide { std.sys.Host } {
+        let run = Run { s: State.new(), queue: [] }
+        run.s.show_document(empty_document(), "")
+        let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(run.s, mut sh, ui.OutlineText {}, draw)
+        mip_started(mut w, mut run)
+        mip_typed(mut w, mut run, "\\")
+        assert run.s.math.list is .Some(list) && list.index == 0
+        // the second row of the list that opened under the caret
+        let y = run.s.math.y + 30.0
+        let found = false
+        for dy in 0..30 {
+            step(mut w, mut run, .Move { x: run.s.math.x + 40.0, y: y + (dy * 4).to_f32() })
+            if run.s.math.list is .Some(l) && l.index == 1 { found = true }
+        }
+        assert found
+        key(mut w, mut run, .Escape)
+        key(mut w, mut run, .Escape)
+        turn(mut w, mut run, .PageClick { x: 100.0, y: 300.0 })
+        mip_typed(mut w, mut run, "200 kPa ")
+        assert run.s.editing is .Some(ed) && ed.kind is .Line
     }
 }

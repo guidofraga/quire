@@ -56,14 +56,27 @@ pub fn choice_region(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             let caret = ui.Size { w: small * 0.62, h: small * 0.4 }
             v.canvas_static("caret", caret) { c =>
                 let pen = ui.canvas.StrokeStyle { ink: rgb(0x6b7280), width: 1.5 }
-                let mid = ui.canvas.Pt.new(caret.w / 2.0, caret.h - 1.0)
-                c.line(ui.canvas.Pt.new(1.0, 1.0), mid, pen)
-                c.line(mid, ui.canvas.Pt.new(caret.w - 1.0, 1.0), pen)
+                // it points up while the list is open
+                let tip: f32 = if open { 1.0 } else { caret.h - 1.0 }
+                let foot: f32 = if open { caret.h - 1.0 } else { 1.0 }
+                let mid = ui.canvas.Pt.new(caret.w / 2.0, tip)
+                c.line(ui.canvas.Pt.new(1.0, foot), mid, pen)
+                c.line(mid, ui.canvas.Pt.new(caret.w - 1.0, foot), pen)
             }
         }
         if item.note != "" { text_in(mut v, "note", item.note, px(s, 11.5), 0, page_muted()) }
     }
-    if open { cv_list(s, mut v, item, value, p) }
+    if open {
+        // the list hangs under the field: an unseen copy of what precedes it sets it across
+        v.row("under", ui.Box { w: .Hug, gap: px(s, 2.0) }) { mut v =>
+            v.row("ghost", ui.Box { w: .Hug, h: .Fixed(0.0), gap: px(s, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                if name == "" { text_in(mut v, "unnamed", "?", size, quire.app.math_view.MATH_FACE, page_error()) }
+                else { cv_math(s, mut v, "name", name, size, page_ink(), item) }
+                text_in(mut v, "define", "≔", size, quire.app.math_view.MATH_FACE, page_ink())
+            }
+            cv_list(s, mut v, item, value, p)
+        }
+    }
     if item.error != "" { text_in(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
 }
 
@@ -83,18 +96,35 @@ fn cv_list(s: State, mut v: ui.View<Msg>, item: Item, value: str, p: Palette) {
         bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0, radius: px(s, RADIUS_MENU.to_f64())
         shadow_blur: px(s, 24.0), shadow_dy: px(s, 8.0), shadow_alpha: p.shadow_menu, overlay: true, blocks_input: true
     })
-    v.col("list", ui.Box { w: .Hug, min_w: px(s, 180.0), style: list }) { mut v =>
+    let across = std.f64.max(236.0, 50.0 + (key_w / px(s, 1.0)).to_f64() + columns.len().to_f64() * 100.0)
+    v.col("list", ui.Box { w: .Fixed(px(s, across)), style: list }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, .Menu("choice:${item.id}"))
-        v.col("search", ui.Box { w: .Fill, pad: ui.Insets.xy(px(s, 10.0), px(s, 5.0)) }) { mut v =>
+        v.row("search", ui.Box { w: .Fill, gap: px(s, 6.0), align: .Center, pad: ui.Insets.xy(px(s, 10.0), px(s, 7.0)) }) { mut v =>
+            let glass = px(s, 13.0)
+            let muted = p.muted
+            v.canvas_static("glass", ui.Size { w: glass, h: glass }) { c =>
+                let pen = ui.canvas.StrokeStyle { ink: muted, width: 1.4 }
+                let mid = ui.canvas.Pt.new(glass * 0.42, glass * 0.42)
+                let r = glass * 0.32
+                c.line(ui.canvas.Pt.new(mid.x - r, mid.y), ui.canvas.Pt.new(mid.x - r * 0.5, mid.y - r * 0.87), pen)
+                c.line(ui.canvas.Pt.new(mid.x - r * 0.5, mid.y - r * 0.87), ui.canvas.Pt.new(mid.x + r * 0.5, mid.y - r * 0.87), pen)
+                c.line(ui.canvas.Pt.new(mid.x + r * 0.5, mid.y - r * 0.87), ui.canvas.Pt.new(mid.x + r, mid.y), pen)
+                c.line(ui.canvas.Pt.new(mid.x + r, mid.y), ui.canvas.Pt.new(mid.x + r * 0.5, mid.y + r * 0.87), pen)
+                c.line(ui.canvas.Pt.new(mid.x + r * 0.5, mid.y + r * 0.87), ui.canvas.Pt.new(mid.x - r * 0.5, mid.y + r * 0.87), pen)
+                c.line(ui.canvas.Pt.new(mid.x - r * 0.5, mid.y + r * 0.87), ui.canvas.Pt.new(mid.x - r, mid.y), pen)
+                c.line(ui.canvas.Pt.new(glass * 0.66, glass * 0.66), ui.canvas.Pt.new(glass - 1.0, glass - 1.0), pen)
+            }
             let field = v.style(ui.Style { color: .Some(p.ink), bg: .Some(p.chrome), font: ui.Font.sized(px(s, 13.0), 0), caret_ink: .Some(p.ink) })
-            v.field("q", "Filter", s.query, ui.FieldSpec { style: field, h: .Fixed(px(s, 20.0)) }) { move t => Msg.Query(move t) }
+            v.field("q", if item.options.len() > 8 { "Filter options" } else { "Type to filter" }, s.query, ui.FieldSpec { style: field, h: .Fixed(px(s, 20.0)) }) { move t => Msg.Query(move t) }
             if shown.len() > 0 { v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Pick { id: item.id.clone(), key: item.options[shown[0]].key.clone() }) }
         }
+        let under = v.style(ui.Style { bg: .Some(accent()) })
+        v.rect("under", ui.Box { w: .Fill, h: .Fixed(px(s, 2.0)), style: under })
         let rule = v.style(ui.Style { bg: .Some(p.border) })
         v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule })
-        v.col("options", ui.Box { w: .Hug, pad: ui.Insets.xy(px(s, 4.0), px(s, 4.0)) }) { mut v =>
+        v.col("options", ui.Box { w: .Fill, pad: ui.Insets.xy(px(s, 4.0), px(s, 4.0)) }) { mut v =>
             if columns.len() > 0 && item.header.len() > 0 {
-                v.row("head", ui.Box { w: .Hug, gap: px(s, 12.0), pad: cv_inset(px(s, 6.0), px(s, 2.0), px(s, 10.0), px(s, 5.0)) }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, gap: px(s, 12.0), pad: cv_inset(px(s, 6.0), px(s, 2.0), px(s, 10.0), px(s, 5.0)) }) { mut v =>
                     v.col("check", ui.Box { w: .Fixed(px(s, 12.0)) }) { _ => }
                     v.col("key", ui.Box { w: .Fixed(key_w) }) { mut v =>
                         text_in(mut v, "t", if item.column < item.header.len() { item.header[item.column] } else { "" }, px(s, 10.5), 2, p.muted)
@@ -123,7 +153,11 @@ fn cv_list(s: State, mut v: ui.View<Msg>, item: Item, value: str, p: Palette) {
                     v.col("check", ui.Box { w: .Fixed(px(s, 12.0)), align: .Center }) { mut v =>
                         text_in(mut v, "t", if on { "✓" } else { "" }, px(s, 11.0), 2, ink)
                     }
-                    v.col("key", ui.Box { w: .Fixed(key_w) }) { mut v => text_in(mut v, "t", tv_pretty(option.key), px(s, 12.5), 0, ink) }
+                    v.row("key", ui.Box { w: .Fixed(key_w), gap: px(s, 3.0) }) { mut v =>
+                        let (number, unit) = tv_split(tv_pretty(option.key))
+                        text_in(mut v, "t", number, px(s, 13.6), quire.app.math_view.MATH_FACE, ink)
+                        if unit != "" { text_in(mut v, "u", unit, px(s, 13.6), quire.app.math_view.MATH_FACE, if on { paper() } else { result_ink() }) }
+                    }
                     for c in columns {
                         v.col_ix(c, ui.Box { w: .Fixed(px(s, 88.0)), align: .End }) { mut v =>
                             text_in(mut v, "t", if c < option.cells.len() { tv_pretty(option.cells[c]) } else { "" }, px(s, 12.5), 0, quiet)
