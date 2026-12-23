@@ -14,7 +14,8 @@ pub fn decode_picture(d: [u8]) -> Option<Bitmap> {
     if decode_png(d) is .Some(map) { return .Some(map) }
     if decode_jpeg(d) is .Some(map) { return .Some(map) }
     if decode_gif(d) is .Some(map) { return .Some(map) }
-    decode_webp(d)
+    if decode_webp(d) is .Some(map) { return .Some(map) }
+    decode_svg(d)
 }
 
 priv fn asset_bytes(s: State, src: str) -> Option<Vec<u8>> needs { std.sys.Fs } {

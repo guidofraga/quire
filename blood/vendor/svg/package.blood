@@ -1,0 +1,8 @@
+/// `svg`: Blood's own pure SVG rasteriser (`pkg/svg`, MIT), copied here without its tests and
+/// extended for what Inkscape, matplotlib and draw.io write. No capabilities, no FFI.
+Package {
+    name: "svg"
+    deps: [Dep { name: "color" }, Dep { name: "xml" }]
+    src: "."
+    caps: []
+}
