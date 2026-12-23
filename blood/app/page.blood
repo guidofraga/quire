@@ -362,23 +362,12 @@ fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     else if item.plot is .Some(plot) {
         let labels = quire.app.plot_view.Labels { series: item.series_labels.clone(), x: item.x_label.clone(), y: item.y_label.clone(), z: item.z_label.clone() }
         plot_body(s, mut v, item, plot, labels, px(s, item.w), px(s, item.h))
-        figure_caption(s, mut v, item)
     }
     else {
         let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })
         v.col("placeholder", ui.Box { w: .Fixed(px(s, item.w)), h: .Fixed(px(s, item.h)), style: frame, align: .Center, justify: .Center }) { mut v =>
             line_text(mut v, "kind", "${item.kind} (not drawn yet)", px(s, 12.0), 0, page_muted())
         }
-    }
-}
-
-/// "Figure 1 – title" under a captioned plot.
-fn figure_caption(s: State, mut v: ui.View<Msg>, item: Item) {
-    let .Some(label) = s.text.reference(item.id, "") else { return }
-    let title = s.text.reference(item.id, "title") ?? ""
-    let words = if title == "" || title == label { label.clone() } else { "${label} – ${title}" }
-    v.col("caption", ui.Box { w: .Fixed(px(s, item.w)), align: .Center, pad: inset(0.0, px(s, 4.0)) }) { mut v =>
-        text_in(mut v, "t", words, px(s, if s.typeset { 12.6672 } else { 12.0 }), if s.typeset { TEXT_FACE } else { SANS_FACE }, page_ink())
     }
 }
 
