@@ -1,0 +1,425 @@
+/// Djot (text regions, captions, notes) as WordprocessingML paragraphs (the Rust `djot.rs`).
+/// Inline math is an equation with its current result; a cross-reference (`[](#ref:id)`) is a
+/// Word field; only http(s), mailto and in-document links become links.
+namespace quire.docx
+
+/// Where a text region's paragraphs sit.
+pub struct TextCtx {
+    /// The region, for its inline math (`<id>:m<n>`) and its heading's bookmark.
+    rid: str
+    /// The region's own font, size and colour.
+    base: RPr
+    ind_left: i64 = 0
+    ind_right: i64 = 0
+    before: i64 = 0
+    /// The region's heading number, when it is numbered: its level from 1.
+    numbered: Option<u32> = Option.None
+    /// Paragraph spacing after, in twips.
+    after: i64 = 0
+}
+
+/// The counters and nesting while one text is written.
+struct Walk {
+    math: u64 = 0
+    field: u64 = 0
+    heading_done: bool = false
+    quote: u32 = 0
+    in_table: bool = false
+    /// The innermost list: numbering instance, level, tight, and whether the next paragraph
+    /// starts an item.
+    lists: u32 = 0
+    num: u32 = 0
+    tight: bool = true
+    item_start: bool = false
+}
+
+fn jc_of(classes: Vec<str>) -> str {
+    for c in classes {
+        if c == "center" { return "center" }
+        if c == "right" { return "right" }
+        if c == "justify" { return "both" }
+    }
+    ""
+}
+
+/// A span's attributes on its runs: `.underline`, `.strike`, `color`, `size` (pt), `font`.
+fn apply_attrs(mut r: RPr, a: quire.doc.djot.Attrs) {
+    for c in a.classes {
+        if c == "underline" { r.underline = true }
+        if c == "strike" { r.strike = true }
+    }
+    let color = hex_color(a.color)
+    if color != "" { r.color = move color }
+    if a.size != "" {
+        let pt = std.num.parse_f64(a.size) catch { _ => 0.0 }
+        if pt > 0.0 { r.size = half_points(pt) }
+    }
+    if a.font != "" && !a.font.contains("\"") { r.font = word_font(a.font) }
+}
+
+fn para_props(ctx: TextCtx, mut st: Walk, move p: PPr) -> PPr {
+    if !st.in_table {
+        p.ind_left += ctx.ind_left
+        p.ind_right += ctx.ind_right
+    }
+    p.ind_left += st.quote.to_i64() * 240
+    if st.quote > 0 { p.border_left = true }
+    if p.after.is_none() { p.after = Option.Some(ctx.after) }
+    if st.lists > 0 {
+        let level: u32 = if st.lists > 9 { 8 } else { st.lists - 1 }
+        if st.item_start {
+            p.num = Option.Some(NumRef { id: st.num, level: level })
+            st.item_start = false
+        } else {
+            p.ind_left += 360 * (level + 1).to_i64()
+        }
+        if st.tight { p.after = Option.Some(0) }
+    }
+    p
+}
+
+/// A code span or block's text, keeping its lines.
+fn code_runs(r: RPr, s: str) -> str {
+    let out: str = ""
+    let first = true
+    for line in s.split("\n") {
+        if !first { out.push(r.raw("<w:br/>")) }
+        out.push(r.text(line))
+        first = false
+    }
+    out
+}
+
+fn inline_runs(mut w: Writer, rep: quire.service.Report, ctx: TextCtx, mut st: Walk, xs: Vec<quire.doc.djot.Inline>, rpr: RPr) -> str {
+    let out: str = ""
+    for x in xs {
+        match x {
+            .Text(s) => out.push(rpr.text(s))
+            .Softbreak => out.push(rpr.text(" "))
+            .Hardbreak => out.push(rpr.raw("<w:br/>"))
+            .Emph(k) => {
+                let r = rpr.clone()
+                r.italic = true
+                out.push(inline_runs(mut w, rep, ctx, mut st, k, r))
+            }
+            .Strong(k) => {
+                let r = rpr.clone()
+                r.bold = true
+                out.push(inline_runs(mut w, rep, ctx, mut st, k, r))
+            }
+            .Delete(k) => {
+                let r = rpr.clone()
+                r.strike = true
+                out.push(inline_runs(mut w, rep, ctx, mut st, k, r))
+            }
+            .Insert(k) => {
+                let r = rpr.clone()
+                r.underline = true
+                out.push(inline_runs(mut w, rep, ctx, mut st, k, r))
+            }
+            .Mark(k) => {
+                let r = rpr.clone()
+                r.highlight = true
+                out.push(inline_runs(mut w, rep, ctx, mut st, k, r))
+            }
+            .Sup(k) => {
+                let r = rpr.clone()
+                r.vert = "superscript"
+                out.push(inline_runs(mut w, rep, ctx, mut st, k, r))
+            }
+            .Sub(k) => {
+                let r = rpr.clone()
+                r.vert = "subscript"
+                out.push(inline_runs(mut w, rep, ctx, mut st, k, r))
+            }
+            .Code(s) => {
+                let r = rpr.clone()
+                r.font = "Courier New"
+                out.push(r.text(s))
+            }
+            .Math { tex, .. } => {
+                let id: str = "${ctx.rid}:m${st.math}"
+                st.math += 1
+                let t: str = "${tex.trim()}"
+                out.push(w.inline_math(rep, id, rpr, t.ends_with("→") || t.ends_with("->")))
+            }
+            .Field(_) => {
+                let id: str = "${ctx.rid}:v${st.field}"
+                st.field += 1
+                out.push(w.result_field(rep, id, rpr))
+            }
+            .Link { url, email, children, attrs } => {
+                if url.starts_with("#ref:") {
+                    let target: str = "${url[5..]}"
+                    let style: str = ""
+                    for c in attrs.classes {
+                        if style == "" && (c == "num" || c == "page" || c == "title") { style = c.clone() }
+                    }
+                    out.push(w.cross_ref(target, style, rpr))
+                } else {
+                    let full: str = if email { "mailto:$url" } else { url.clone() }
+                    let ok = quire.doc.djot.safe_link(full) && !full.starts_with("#")
+                    if ok {
+                        let rel = w.rel("hyperlink", full, true)
+                        out.push("<w:hyperlink r:id=\"$rel\" w:history=\"1\">")
+                        let r = rpr.clone()
+                        r.style = "Hyperlink"
+                        out.push(inline_runs(mut w, rep, ctx, mut st, children, r))
+                        out.push("</w:hyperlink>")
+                    } else {
+                        out.push(inline_runs(mut w, rep, ctx, mut st, children, rpr))
+                    }
+                }
+            }
+            .Image { alt, .. } => {
+                let r = rpr.clone()
+                r.italic = true
+                out.push(inline_runs(mut w, rep, ctx, mut st, alt, r))
+            }
+            .Span { attrs, children } => {
+                let r = rpr.clone()
+                apply_attrs(mut r, attrs)
+                out.push(inline_runs(mut w, rep, ctx, mut st, children, r))
+            }
+            .FootnoteRef(label) => {
+                let r = rpr.clone()
+                r.vert = "superscript"
+                out.push(r.text(label))
+            }
+        }
+    }
+    out
+}
+
+fn heading(mut w: Writer, rep: quire.service.Report, ctx: TextCtx, mut st: Walk, level: u64, inlines: Vec<quire.doc.djot.Inline>, attrs: quire.doc.djot.Attrs, mut out: Vec<Block>) {
+    let title = false
+    for c in attrs.classes {
+        if c == "title" { title = true }
+    }
+    let p = PPr { keep_next: true, jc: jc_of(attrs.classes), after: Option.Some(0) }
+    // a region numbers its first heading only, as the page does
+    let first = !st.heading_done && !title
+    let clamped: u64 = if level > 6 { 6 } else if level < 1 { 1 } else { level }
+    if title {
+        p.style = "Title"
+    } else {
+        p.style = "Heading$clamped"
+        if first && ctx.numbered is .Some(n) {
+            p.num = Option.Some(NumRef { id: 1, level: if n > 0 { n - 1 } else { 0 } })
+        }
+    }
+    p = para_props(ctx, mut st, move p)
+    if first { st.heading_done = true }
+    let rpr = ctx.base.clone()
+    let size: u32 = if rpr.size > 0 { rpr.size } else { w.body_size }
+    // the title's size; typeset, also a heading's in a region with a size of its own
+    let scale: f64 = 0.0
+    if title {
+        scale = if w.typeset { TYPESET_TITLE } else { 1.8 }
+    } else if w.typeset && rpr.size > 0 {
+        scale = typeset_heading(level) ?? 1.0
+    }
+    rpr.bold = true
+    if scale > 0.0 { rpr.size = scaled(size, scale) }
+    // the heading's number is set in the paragraph mark's font
+    p.mark = Option.Some(rpr.clone())
+    let content: str = ""
+    let ids: str = ""
+    if first {
+        // two bookmarks: one for references, one for the contents list's links (Word deletes
+        // the bookmarks a contents list linked to when it rebuilds the list)
+        let id = w.next_bookmark()
+        let toc = w.next_bookmark()
+        content.push("<w:bookmarkStart w:id=\"$id\" w:name=\"${bookmark(REF, ctx.rid)}\"/><w:bookmarkStart w:id=\"$toc\" w:name=\"${bookmark(TOC, ctx.rid)}\"/>")
+        ids = "<w:bookmarkEnd w:id=\"$toc\"/><w:bookmarkEnd w:id=\"$id\"/>"
+    }
+    content.push(inline_runs(mut w, rep, ctx, mut st, inlines, rpr))
+    content.push(ids)
+    out.push(.Para { p: move p, content: move content })
+}
+
+fn emit(mut w: Writer, rep: quire.service.Report, ctx: TextCtx, mut st: Walk, bs: Vec<quire.doc.djot.Block>, mut out: Vec<Block>) {
+    for b in bs {
+        match b {
+            .Para { inlines, attrs } => {
+                let p = para_props(ctx, mut st, PPr { jc: jc_of(attrs.classes) })
+                let rpr = ctx.base.clone()
+                apply_attrs(mut rpr, attrs)
+                let content = inline_runs(mut w, rep, ctx, mut st, inlines, rpr)
+                out.push(.Para { p: move p, content: move content })
+            }
+            .Heading { level, inlines, attrs } => heading(mut w, rep, ctx, mut st, level, inlines, attrs, mut out)
+            .Items(list) => {
+                let outer_num = st.num
+                let outer_tight = st.tight
+                let num: u32 = 2
+                if list.ordered {
+                    let text: str = if list.style == ")" { "%)" } else if list.style == "()" { "(%)" } else { "%." }
+                    w.ordered.push(Ordered { format: list.numbering.clone(), text: text, start: if list.start > 0 { list.start } else { 1 } })
+                    num = 2 + w.ordered.len().to_u32()
+                }
+                st.lists += 1
+                st.num = num
+                st.tight = list.tight
+                for item in list.items {
+                    st.num = num
+                    st.tight = list.tight
+                    st.item_start = true
+                    if item.task is .Some(checked) {
+                        let p = para_props(ctx, mut st, PPr {})
+                        let mark: str = if checked { "☒ " } else { "☐ " }
+                        let content = ctx.base.text(mark)
+                        if item.blocks.len() > 0 && item.blocks[0] is .Para { inlines, .. } {
+                            content.push(inline_runs(mut w, rep, ctx, mut st, inlines, ctx.base))
+                            out.push(.Para { p: move p, content: move content })
+                            let rest = item.blocks.clone()
+                            let _ = rest.remove(0) catch { NotFound => .Rule }
+                            emit(mut w, rep, ctx, mut st, rest, mut out)
+                            continue
+                        }
+                        out.push(.Para { p: move p, content: move content })
+                    }
+                    emit(mut w, rep, ctx, mut st, item.blocks, mut out)
+                    st.item_start = false
+                }
+                st.lists -= 1
+                st.num = outer_num
+                st.tight = outer_tight
+            }
+            .Quote(k) => {
+                st.quote += 1
+                emit(mut w, rep, ctx, mut st, k, mut out)
+                st.quote -= 1
+            }
+            .CodeBlock(code) => {
+                let p = para_props(ctx, mut st, PPr {})
+                let rpr = ctx.base.clone()
+                rpr.font = "Courier New"
+                let body: str = if code.ends_with("\n") { "${code[0..code.len() - 1]}" } else { code.clone() }
+                out.push(.Para { p: move p, content: code_runs(rpr, body) })
+            }
+            .Table { rows, caption } => {
+                let made: Vec<TextRow> = []
+                let was = st.in_table
+                st.in_table = true
+                for row in rows {
+                    let cells: Vec<str> = []
+                    for c in row.cells {
+                        let jc: str = if c.align == "center" || c.align == "right" { c.align.clone() } else { "" }
+                        let p = para_props(ctx, mut st, PPr { jc: jc, after: Option.Some(0) })
+                        let rpr = ctx.base.clone()
+                        if row.head { rpr.bold = true }
+                        let content = inline_runs(mut w, rep, ctx, mut st, c.inlines, rpr)
+                        cells.push("<w:p>${p.xml()}$content</w:p>")
+                    }
+                    made.push(TextRow { cells: move cells, head: row.head })
+                }
+                st.in_table = was
+                out.push(.Raw(w.simple_table(made, ctx.ind_left)))
+                // a table's caption follows it
+                if caption.len() > 0 {
+                    let p = para_props(ctx, mut st, PPr { style: "Caption" })
+                    let content = inline_runs(mut w, rep, ctx, mut st, caption, ctx.base)
+                    out.push(.Para { p: move p, content: move content })
+                }
+            }
+            .Div { blocks, .. } => emit(mut w, rep, ctx, mut st, blocks, mut out)
+            .Rule => {
+                let p = para_props(ctx, mut st, PPr { border_bottom: true })
+                out.push(.Para { p: move p, content: "" })
+            }
+        }
+    }
+}
+
+/// A text region's blocks. The first block gets `ctx.before`, the last no space after.
+pub fn text_blocks(mut w: Writer, rep: quire.service.Report, src: str, ctx: TextCtx) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let st = Walk {}
+    emit(mut w, rep, ctx, mut st, quire.doc.djot.parse(src), mut out)
+    if out.len() == 0 {
+        out.push(.Para { p: PPr { ind_left: ctx.ind_left, ind_right: ctx.ind_right }, content: "" })
+    }
+    add_before(mut out, ctx.before)
+    let last = out.len() - 1
+    match out.pop() catch { NotFound => Block.Raw("") } {
+        .Para { p, content } => {
+            let q = p.clone()
+            q.after = Option.Some(0)
+            out.push(.Para { p: move q, content: content.clone() })
+        }
+        .Raw(s) => out.push(.Raw(s.clone()))
+    }
+    out
+}
+
+/// Djot as the runs of one paragraph (captions, notes, area titles): block structure is
+/// flattened, paragraphs joined by a space.
+pub fn text_runs(mut w: Writer, rep: quire.service.Report, src: str, base: RPr, rid: str) -> str {
+    let ctx = TextCtx { rid: rid.clone(), base: base.clone() }
+    let out: str = ""
+    for b in text_blocks(mut w, rep, src, ctx) {
+        if b is .Para { content, .. } {
+            if out.len() > 0 && content.len() > 0 { out.push(base.text(" ")) }
+            out.push(content)
+        }
+    }
+    out
+}
+
+fn words_of(xs: Vec<quire.doc.djot.Inline>, mut out: str) {
+    for x in xs {
+        match x {
+            .Text(s) => out.push(s)
+            .Code(s) => out.push(s)
+            .Softbreak | .Hardbreak => out.push(" ")
+            .Emph(k) | .Strong(k) | .Sup(k) | .Sub(k) | .Delete(k) | .Insert(k) | .Mark(k) => words_of(k, mut out)
+            .Link { children, .. } => words_of(children, mut out)
+            .Image { alt, .. } => words_of(alt, mut out)
+            .Span { children, .. } => words_of(children, mut out)
+            .Math { .. } | .Field(_) | .FootnoteRef(_) => {}
+        }
+    }
+}
+
+/// Words of `bs` until the first heading ends; `true` once it has.
+fn words_in(bs: Vec<quire.doc.djot.Block>, mut out: str) -> bool {
+    for b in bs {
+        match b {
+            .Heading { inlines, .. } => {
+                if out.len() == 0 { words_of(inlines, mut out) }
+                return true
+            }
+            .Para { inlines, .. } => {
+                words_of(inlines, mut out)
+                out.push(" ")
+            }
+            .Items(list) => {
+                for item in list.items {
+                    if words_in(item.blocks, mut out) { return true }
+                }
+            }
+            .Quote(k) => { if words_in(k, mut out) { return true } }
+            .Div { blocks, .. } => { if words_in(blocks, mut out) { return true } }
+            .CodeBlock(c) => out.push(c)
+            .Table { .. } | .Rule => {}
+        }
+    }
+    false
+}
+
+/// Djot as plain words, for bookmarks' cached text and the contents list.
+pub fn plain_words(src: str) -> str {
+    let raw: str = ""
+    let _ = words_in(quire.doc.djot.parse(src), mut raw)
+    let out: str = ""
+    for word in raw.replace("\n", " ").replace("\t", " ").split(" ") {
+        if word.len() == 0 { continue }
+        if out.len() > 0 { out.push(" ") }
+        out.push(word)
+    }
+    out
+}
+
+/// Spacing after a paragraph of a region set in `size` half-points: 0.3em.
+pub fn spacing_after(size: u32) -> i64 { twips(size.to_f64() / 2.0 * 0.3 * 96.0 / 72.0) }
