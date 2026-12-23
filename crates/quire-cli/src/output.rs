@@ -200,6 +200,21 @@ pub fn comparison(producer: &str, rows: &[Comparison]) -> Json {
     Json::Object(m)
 }
 
+/// `quire show --json`: every region as text, with its id.
+pub fn regions(list: &[quire_service::edit::Source]) -> Json {
+    let mut m = envelope(true);
+    m.insert("regions".into(), json!(list));
+    Json::Object(m)
+}
+
+/// `quire set`, `insert` and `remove` with `--json`: what is wrong with the document now, and the
+/// ids of the regions written.
+pub fn edited(found: &[Problem], written: &str, changed: &[String]) -> Json {
+    let mut out = problems(found, Some(written));
+    out["changed"] = json!(changed);
+    out
+}
+
 /// `quire validate --json`: what is wrong with a document, in one list. With `written`, the file
 /// `quire new --json` made.
 pub fn problems(found: &[Problem], written: Option<&str>) -> Json {

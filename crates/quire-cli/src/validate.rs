@@ -101,6 +101,7 @@ pub fn validate(path: &Path) -> Result<Vec<Problem>, Box<dyn std::error::Error>>
     let sound = out.is_empty();
     ids(&doc, &mut out);
     assets(&doc, &source, &mut out);
+    references(&doc, &mut out);
     match crate::load(path) {
         Ok(bundle) => {
             // what the reader ignored, unless the checks above have said it better
@@ -199,6 +200,34 @@ fn assets(doc: &Json, source: &Source, out: &mut Vec<Problem>) {
             p.region = r.get("id").and_then(Json::as_str).map(str::to_string);
             p.path = Some(format!("{path}/src"));
             out.push(p);
+        }
+    });
+}
+
+/// Links to a region that isn't there (any more): `[](#ref:k3m9qa)`.
+fn references(doc: &Json, out: &mut Vec<Problem>) {
+    fn texts<'a>(v: &'a Json, f: &mut impl FnMut(&'a str)) {
+        match v {
+            Json::String(s) => f(s),
+            // a text or a caption in several languages
+            Json::Object(o) => o.values().for_each(|v| texts(v, f)),
+            _ => {}
+        }
+    }
+    let mut ids = HashSet::new();
+    each_region(doc, "", &mut |r, _| ids.extend(r.get("id").and_then(Json::as_str)));
+    each_region(doc, "", &mut |r, _| {
+        for field in ["text", "caption"].iter().filter_map(|k| r.get(k)) {
+            texts(field, &mut |s| {
+                for target in s.split("(#ref:").skip(1).filter_map(|t| t.split(')').next()) {
+                    if !ids.contains(target) {
+                        let message = format!("refers to the region {target}, which is not in the document");
+                        let mut p = Problem::new(Severity::Warning, message);
+                        p.region = r.get("id").and_then(Json::as_str).map(str::to_string);
+                        out.push(p);
+                    }
+                }
+            });
         }
     });
 }

@@ -47,24 +47,22 @@ fn fail<T>(line: usize, message: impl Into<String>) -> Result<T> {
 /// A document from `text`.
 pub fn read(text: &str) -> Result<Plain> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut reader = Reader {
-        lines: text.lines().collect(),
-        at: 0,
-        doc: crate::blank_document(),
-        y: 0.0,
-        regions: Vec::new(),
-        lines_of: Vec::new(),
-        seen: HashMap::new(),
-        used: HashSet::new(),
-        units: UnitRegistry::new(),
-        raise: 0,
-    };
+    let mut reader = Reader::new(text);
     let title = reader.front_matter()?;
     reader.title(title);
     reader.raise = reader.top_level().saturating_sub(1);
     reader.body()?;
     reader.doc["regions"] = Json::Array(reader.regions);
     Ok(Plain { doc: reader.doc, lines: reader.lines_of })
+}
+
+/// The regions `text` describes, for a document whose ids are `used`: placed from the top left,
+/// and how tall they are together. Headings keep their level, and there is no title or settings.
+pub(crate) fn regions(text: &str, used: HashSet<String>) -> Result<(Vec<Json>, f64)> {
+    let mut reader = Reader::new(text);
+    reader.used = used;
+    reader.body()?;
+    Ok((reader.regions, reader.y))
 }
 
 struct Reader<'a> {
@@ -124,6 +122,128 @@ fn command(line: &str) -> Option<Json> {
         "\\pagebreak" => json!({ "kind": "pagebreak" }),
         _ => return None,
     })
+}
+
+/// The language of the fenced block `text` starts with.
+pub(crate) fn opens_with(text: &str) -> Option<&str> {
+    fence(text.trim_start().lines().next()?).map(|(_, language)| language)
+}
+
+/// A region as `quire new` reads it: a line of math alone (without its block), Djot, a table, a
+/// command, or for what plain text can't say in full, a `region` block. Reading it back gives the
+/// same region, but for the details listed in docs/10-plain-text.md, which `edit::set` keeps.
+pub(crate) fn write(r: &Json) -> String {
+    let said = match r["kind"].as_str() {
+        Some("math") => write_math(r),
+        Some("text") => r["text"].as_str().map(str::to_string),
+        Some("table") => write_table(r),
+        Some("plot2d") => write_plot(r),
+        Some("toc" | "pagebreak") => write_command(r),
+        _ => None,
+    };
+    said.unwrap_or_else(|| {
+        let mut r = r.clone();
+        if let Json::Object(m) = &mut r {
+            m.retain(|k, _| !matches!(k.as_str(), "id" | "at" | "regions"));
+        }
+        format!("```region\n{r:#}\n```")
+    })
+}
+
+fn write_math(r: &Json) -> Option<String> {
+    let mut line = r["expr"].as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+    match (r["show"].as_str(), r["display"]["unit"].as_str()) {
+        (Some("symbolic"), _) => line.push_str(" ->"),
+        (Some(_), Some(unit)) => line = format!("{line} = {unit}"),
+        (Some(_), None) => line.push_str(" ="),
+        _ => {}
+    }
+    if let Some(note) = r["note"].as_str().filter(|n| !n.trim().is_empty()) {
+        line = format!("{line} // {}", note.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    Some(line)
+}
+
+fn write_command(r: &Json) -> Option<String> {
+    ["\\contents", "\\figures", "\\tables", "\\checks", "\\revisions", "\\pagebreak"]
+        .iter()
+        .find(|c| {
+            command(c).is_some_and(|like| {
+                let fields = r.as_object().into_iter().flatten().filter(|(k, _)| *k != "id" && *k != "at");
+                fields.clone().count() == like.as_object().map_or(0, Map::len)
+                    && fields.clone().all(|(k, v)| like.get(k) == Some(v))
+            })
+        })
+        .map(ToString::to_string)
+}
+
+fn write_table(r: &Json) -> Option<String> {
+    let rows = r["rows"].as_array()?;
+    let mut out = Vec::new();
+    if let Some(name) = r["name"].as_str() {
+        out.push(format!("{{name={name}}}"));
+    }
+    for (i, row) in rows.iter().enumerate() {
+        let row = row.as_array()?;
+        // a cell that isn't one line of text has no place in a Markdown table
+        let cells: Option<Vec<String>> = row
+            .iter()
+            .map(|c| c.as_str().filter(|c| !c.contains('\n')).map(|c| c.replace('|', "\\|")))
+            .collect();
+        out.push(format!("| {} |", cells?.join(" | ")));
+        if i == 0 && r["header"]["row"] == true {
+            let rule = (0..row.len()).map(|c| match r["columns"][c]["align"].as_str() {
+                Some("right") => "---:",
+                Some("center") => ":---:",
+                _ => "---",
+            });
+            out.push(format!("| {} |", rule.collect::<Vec<_>>().join(" | ")));
+        }
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    match &r["caption"] {
+        Json::Null => {}
+        c => out.push(format!("\n^ {}", c["text"].as_str()?)),
+    }
+    Some(out.join("\n"))
+}
+
+fn write_plot(r: &Json) -> Option<String> {
+    let only =
+        |v: &Json, keys: &[&str]| v.as_object().is_some_and(|m| m.keys().all(|k| keys.contains(&k.as_str())));
+    if !only(r, &["id", "kind", "at", "size", "series", "axes", "caption"]) {
+        return None;
+    }
+    let mut out = vec!["```plot".to_string()];
+    for s in r["series"].as_array().filter(|s| !s.is_empty())? {
+        if !only(s, &["y", "x", "range", "label"]) {
+            return None;
+        }
+        let x = s["x"].as_str().unwrap_or("x");
+        let mut line = format!("{} for {x} = {}", s["y"].as_str()?, s["range"].as_str()?);
+        if let Some(label) = s["label"].as_str() {
+            line = format!("{line} // {label}");
+        }
+        out.push(line);
+    }
+    if let Some(axes) = r.get("axes") {
+        for (axis, v) in axes.as_object()?.iter() {
+            if !matches!(axis.as_str(), "x" | "y") || !only(v, &["unit"]) {
+                return None;
+            }
+            out.push(format!("{axis}: {}", v["unit"].as_str()?));
+        }
+    }
+    if let Some(caption) = r.get("caption") {
+        if !only(caption, &["text"]) {
+            return None;
+        }
+        out.push(format!("caption: {}", caption["text"].as_str()?));
+    }
+    out.push("```".into());
+    Some(out.join("\n"))
 }
 
 /// Where `line`'s `//` starts, outside texts in quotes.
@@ -193,7 +313,22 @@ fn height(e: &Expr) -> f64 {
     }
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    fn new(text: &'a str) -> Self {
+        Reader {
+            lines: text.lines().collect(),
+            at: 0,
+            doc: crate::blank_document(),
+            y: 0.0,
+            regions: Vec::new(),
+            lines_of: Vec::new(),
+            seen: HashMap::new(),
+            used: HashSet::new(),
+            units: UnitRegistry::new(),
+            raise: 0,
+        }
+    }
+
     fn peek(&self) -> Option<&str> {
         self.lines.get(self.at).copied()
     }

@@ -6,6 +6,7 @@ use quire_cli::validate::{Severity, validate};
 use quire_cli::{Verdict, compare, evaluate, load, output};
 use quire_eval::functions::functions;
 use quire_eval::{DisplaySettings, DisplaySpec, MathInput, Worksheet};
+use quire_service::edit::{Change, Place};
 use quire_smath::Imported;
 use serde_json::json;
 
@@ -30,6 +31,15 @@ usage:
                                   make a document from plain text (- reads standard input) and
                                   list what is wrong with it (docs/10-plain-text.md); --force
                                   writes over a document that is there
+  quire show <doc.quire> [--json] list a document's regions as text, each with its id
+  quire set <doc.quire> <id> <text> [--json]
+                                  write one region again: quire set beam.quire k3m9qa \"L := 7 m\"
+  quire insert <doc.quire> [--after <id> | --before <id>] [--math] <text> [--json]
+                                  add regions, at the end unless said where; --math takes the text
+                                  as lines of math. The text of set and insert is written as for
+                                  quire new, and - reads it from standard input
+  quire remove <doc.quire> <id>... [--json]
+                                  take regions out (an area with everything in it)
   quire validate <doc.quire> [--json]
                                   list what is wrong with a document, where, and what to write
                                   instead (exit 1 on an error)
@@ -69,8 +79,9 @@ fn run() -> ExitCode {
     let command = args.first().map(String::as_str);
     let rest = args.get(1..).unwrap_or_default();
     // where it is an option, --json may stand anywhere after the command
-    let json = matches!(command, Some("eval" | "check" | "calc" | "validate" | "functions" | "new"))
-        && rest.iter().any(|a| a == "--json");
+    const WITH_JSON: &[&str] =
+        &["eval", "check", "calc", "validate", "functions", "new", "show", "set", "insert", "remove"];
+    let json = command.is_some_and(|c| WITH_JSON.contains(&c)) && rest.iter().any(|a| a == "--json");
     let rest: &[String] =
         if json { &rest.iter().filter(|a| *a != "--json").cloned().collect::<Vec<_>>() } else { rest };
     let result = match (command, rest) {
@@ -79,6 +90,12 @@ fn run() -> ExitCode {
         (Some("eval"), [file, opts @ ..]) => cmd_cases(file, opts),
         (Some("check"), [file]) => cmd_check(file, json),
         (Some("new"), [_, ..]) => cmd_new(rest, json),
+        (Some("show"), [file]) => cmd_show(file, json),
+        (Some("set"), [file, id, text]) => cmd_set(file, id, text, json),
+        (Some("insert"), [file, opts @ ..]) if !opts.is_empty() => cmd_insert(file, opts, json),
+        (Some("remove"), [file, ids @ ..]) if !ids.is_empty() => {
+            edit(file, &ids.iter().map(|id| Change::Remove { id: id.clone() }).collect::<Vec<_>>(), json)
+        }
         (Some("validate"), [file]) => cmd_validate(file, json),
         (Some("functions"), []) => cmd_functions(json),
         (Some("fmt"), [flag, paths @ ..]) if flag == "--check" && !paths.is_empty() => cmd_fmt_check(paths),
@@ -377,6 +394,63 @@ fn cmd_new(args: &[String], json: bool) -> CmdResult {
     } else {
         println!("{input} -> {name}  ({} regions)", plain.lines.len());
         print_problems(&found, Some(input));
+    }
+    Ok(!found.iter().any(|p| p.severity == Severity::Error))
+}
+
+fn cmd_show(path: &str, json: bool) -> CmdResult {
+    let list = quire_service::edit::sources(&quire_service::open(Path::new(path))?);
+    if json {
+        println!("{:#}", output::regions(&list));
+        return Ok(true);
+    }
+    for r in &list {
+        let indent = if r.area.is_some() { "    " } else { "" };
+        for (i, line) in r.text.lines().enumerate() {
+            let id = if i == 0 { r.id.as_str() } else { "" };
+            println!("{indent}{}  {line}", pad(id, 6));
+        }
+    }
+    Ok(true)
+}
+
+/// A text given on the command line, or standard input for `-`.
+fn text_argument(text: &str) -> Result<String, std::io::Error> {
+    if text == "-" { std::io::read_to_string(std::io::stdin()) } else { Ok(text.to_string()) }
+}
+
+fn cmd_set(path: &str, id: &str, text: &str, json: bool) -> CmdResult {
+    edit(path, &[Change::Set { id: id.into(), text: text_argument(text)? }], json)
+}
+
+fn cmd_insert(path: &str, opts: &[String], json: bool) -> CmdResult {
+    let (mut at, mut math, mut text) = (Place::End, false, None);
+    let mut it = opts.iter();
+    while let Some(a) = it.next() {
+        let mut id = || it.next().cloned().ok_or_else(|| format!("{a} needs a region's id"));
+        match a.as_str() {
+            "--after" => at = Place::After(id()?),
+            "--before" => at = Place::Before(id()?),
+            "--math" => math = true,
+            _ if text.is_none() => text = Some(text_argument(a)?),
+            _ => return Err(format!("unexpected argument {a}: put the text in quotes").into()),
+        }
+    }
+    let text = text.ok_or("what goes in? quire insert beam.quire --math \"L := 6 m\"")?;
+    let text = if math { format!("```math\n{text}\n```") } else { text };
+    edit(path, &[Change::Insert { at, text }], json)
+}
+
+/// Changes a document's regions, saves it and says what is wrong with it now.
+fn edit(path: &str, changes: &[Change], json: bool) -> CmdResult {
+    let (changed, found) = quire_cli::edit(Path::new(path), changes)?;
+    if json {
+        println!("{:#}", output::edited(&found, path, &changed));
+    } else {
+        if !changed.is_empty() {
+            println!("written: {}", changed.join(" "));
+        }
+        print_problems(&found, None);
     }
     Ok(!found.iter().any(|p| p.severity == Severity::Error))
 }

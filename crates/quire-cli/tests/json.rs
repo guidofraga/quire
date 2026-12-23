@@ -235,3 +235,47 @@ fn new_makes_the_document_in_the_docs() {
     let (code, _) = quire(&["new", source, "-o", "/nowhere/out.txt"]);
     assert_eq!(code, 2);
 }
+
+#[test]
+fn regions_are_shown_and_changed_by_id() {
+    let doc = Doc::math("edit", &["L := 6 m", "q := 12 kN/m", "M := q*L^2/8"]);
+    let (_, v) = quire_json(&["show", doc.path(), "--json"]);
+    assert_eq!(v["regions"][2], json!({ "id": "r2", "kind": "math", "text": "M := q*L^2/8 =" }));
+    let (code, v) = quire_json(&["set", doc.path(), "r0", "L := 8 m", "--json"]);
+    assert_eq!((code, &v["changed"], &v["errors"]), (0, &json!(["r0"]), &json!(0)));
+    let (code, v) =
+        quire_json(&["insert", doc.path(), "--after", "r1", "--math", "g := 2 kN/m // more", "--json"]);
+    assert_eq!(code, 0);
+    let new = v["changed"][0].as_str().unwrap().to_string();
+    assert_eq!(quire_json(&["set", doc.path(), "r2", "M := (q + g)*L^2/8 = kN*m", "--json"]).0, 0);
+    let (_, v) = quire_json(&["eval", doc.path(), "--json"]);
+    assert_eq!((&v["regions"][2]["id"], &v["regions"][3]["result"]), (&json!(new), &json!("112 'kN*'m")));
+
+    // taking out what a line uses is done, and says what it broke
+    let (code, v) = quire_json(&["remove", doc.path(), &new, "--json"]);
+    assert_eq!((code, &v["changed"]), (1, &json!([])));
+    let broken = v["problems"].as_array().unwrap().iter().find(|p| p["severity"] == "error").unwrap();
+    assert_eq!(broken["region"], "r2");
+
+    let before = std::fs::read(doc.0.join("document.json")).unwrap();
+    for args in [
+        &["set", doc.path(), "nope", "x"][..],
+        &["insert", doc.path(), "--after"],
+        &["set", doc.path(), "r0", ""],
+    ] {
+        assert_eq!(quire(args).0, 2, "{args:?}");
+    }
+    assert_eq!(std::fs::read(doc.0.join("document.json")).unwrap(), before);
+}
+
+#[test]
+fn validate_finds_a_reference_to_nothing() {
+    let doc = Doc::new(
+        "refs",
+        &json!({ "format": "quire/1", "meta": {}, "regions": [
+            { "id": "aaaaaa", "kind": "text", "at": [0, 0], "text": "See [](#ref:bbbbbb) and [](#ref:aaaaaa){.page}" } ] }),
+    );
+    let (code, v) = quire_json(&["validate", doc.path(), "--json"]);
+    assert_eq!((code, v["warnings"].as_u64(), &v["problems"][0]["region"]), (0, Some(1), &json!("aaaaaa")));
+    assert!(v["problems"][0]["message"].as_str().unwrap().contains("bbbbbb"));
+}
