@@ -54,11 +54,16 @@ priv fn parametric(env: quire.eval.Env, mut it: quire.eval.Interp, s: SeriesInpu
     let ze = parse_part(z, "z")?
     let range = given(s.range)
     let second = given(s.y_range)
+    let first = given(s.u_range)
+    // a `range` beside a `y_range` is read as the u range too
+    if first.is_none() && second.is_some() { first = range.clone() }
     let points: Vec<Vec<quire.eval.Quantity>> = []
     let names: Vec<str> = []
     let cols: u64 = 0
-    if second is .Some(vr) {
-        let .Some(ur) = range else { fail err("a parametric surface needs both a u range and a v range") }
+    if first.is_some() || second.is_some() {
+        let both = "a parametric surface needs both a u range and a v range"
+        let .Some(ur) = first else { fail err(both) }
+        let .Some(vr) = second else { fail err(both) }
         let us = solid_range(env, mut it, ur, "the u range", GRID)?
         let vs = solid_range(env, mut it, vr, "the v range", GRID)?
         cols = us.len()

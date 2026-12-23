@@ -1,0 +1,166 @@
+/// The units a result can be shown in, found by what you type. Port of `show_in`, `UNIT_CHOICES`
+/// and `unit_choices` in crates/quire-service/src/lib.rs and unit_search.rs.
+namespace quire.service.show_in
+
+/// Units offered for a result, smallest first within each kind; only those of the result's kind
+/// are shown.
+pub fn unit_choice_names() -> Vec<str> {
+    [
+        "mm", "cm", "m", "km", "in", "ft", "mm^2", "cm^2", "m^2", "ft^2", "mm^3", "cm^3", "L", "m^3", "mm^4",
+        "cm^4", "m^4", "g", "kg", "t", "lb", "N", "kN", "MN", "kgf", "tf", "lbf", "kip", "N/m", "kN/m", "kgf/m",
+        "tf/m", "N/m^2", "kN/m^2", "kgf/m^2", "tf/m^2", "Pa", "kPa", "MPa", "GPa", "N/mm^2", "kgf/cm^2", "bar",
+        "psi", "ksi", "N/m^3", "kN/m^3", "kgf/m^3", "kg/m^3", "t/m^3", "N*m", "kN*m", "kgf*m", "tf*m", "kN*cm",
+        "J", "kJ", "kW*h", "W", "kW", "hp", "s", "min", "h", "day", "m/s", "km/h", "m/s^2", "Hz", "K", "°C",
+        "°F",
+    ]
+}
+
+/// What to type after `=` (`kN*m`), the result in it, what the unit is called and measures.
+pub struct UnitChoice { unit: str, text: str, title: str, quantity: Option<str> }
+
+/// The unit choices for a value: each candidate of the value's dimension, with the value text in
+/// it. Dimensionless values and non-numbers have none.
+pub fn unit_choices(value: Option<quire.eval.Value>, spec: quire.eval.DisplaySpec, settings: quire.eval.DisplaySettings, units: quire.units.Registry, candidates: Vec<(str, quire.units.Dim)>) -> Vec<UnitChoice> {
+    let out = Vec.new()
+    let v = match value {
+        .Some(x) => x,
+        .None => return out,
+    }
+    let dim = match v {
+        quire.eval.Value.Num(q) => q.dim,
+        _ => return out,
+    }
+    if dim.is_none() {
+        return out
+    }
+    for (u, d) in candidates {
+        if d != dim {
+            continue
+        }
+        let one = quire.eval.DisplaySpec { unit: Option.Some(u.clone()), decimals: spec.decimals, substitute: false }
+        let text = try quire.eval.format_value(v.clone(), one, settings, units.clone(), Vec.new())
+        if text.is_ok() {
+            out.push(UnitChoice { unit: u.clone(), text: text.ok().unwrap_or(""), title: quire.service.unit_search.compound_title(u.clone()).unwrap_or(""), quantity: quire.service.unit_search.compound_quantity(u, dim) })
+        }
+    }
+    out
+}
+
+/// The sort key of a rank: smaller first (quoted, tier, class, length, catalog order).
+fn rank_key(r: quire.service.unit_search.Rank) -> u64 {
+    let q: u64 = if r.quoted { 1 } else { 0 }
+    let l = if r.len > 255 { 255 } else { r.len }
+    let o = if r.order > 65535 { 65535 } else { r.order }
+    ((q * 8 + r.tier.to_u64()) * 8 + r.class.to_u64()) * 256 * 65536 + l * 65536 + o
+}
+
+/// The units of the document: its own units defined in order (a definition that does not
+/// evaluate is left out, as Rust's `let _ = ws.define_unit`), on top of the built-in ones.
+fn document_units(d: quire.doc.Document) -> quire.units.Registry {
+    let units = quire.units.Registry.new()
+    for (name, def) in quire.service.names.custom_units(d) {
+        let parsed = try quire.eval.parse_unit_spec(def.clone(), units.clone())
+        if parsed is .Ok(s) {
+            units.define(name.clone(), quire.units.Unit { factor: s.factor, dim: s.dim, offset: s.offset })
+        }
+    }
+    units
+}
+
+/// The units a result of region `region_id` can be shown in that `query` matches, best first,
+/// each with the result in it: the usual ones for its kind, then every unit of that kind.
+/// Nothing typed lists the usual ones.
+pub fn show_in(d: quire.doc.Document, region_id: str, query: str) -> Vec<UnitChoice> {
+    let settings = quire.service.settings_of(d.clone())
+    let units = document_units(d.clone())
+    let inputs = quire.service.math_inputs(d, false)
+    let w = quire.eval.Worksheet.new(settings.clone())
+    let outcomes = quire.eval.Worksheet.run(mut w, inputs.clone())
+    let k: u64 = 0
+    let found: Option<u64> = Option.None
+    while k < inputs.len() {
+        if found.is_none() && inputs[k].id == region_id {
+            found = Option.Some(k)
+        }
+        k += 1
+    }
+    let at = match found {
+        .Some(i) => i,
+        .None => return Vec.new(),
+    }
+    if !inputs[at].show || outcomes[at].error.is_some() {
+        return Vec.new()
+    }
+    let value = outcomes[at].value.clone()
+    let dim = match value {
+        .Some(quire.eval.Value.Num(q)) => q.dim,
+        _ => return Vec.new(),
+    }
+    let usual: Vec<str> = Vec.new()
+    for u in unit_choice_names() {
+        let parsed = try quire.eval.parse_unit_spec(u.clone(), units.clone())
+        if parsed is .Ok(s) && s.dim == dim {
+            usual.push(u.clone())
+        }
+    }
+    let picked: Vec<str> = Vec.new()
+    if query.trim().is_empty() {
+        picked = usual.clone()
+    } else {
+        let keys: Vec<u64> = Vec.new()
+        let names: Vec<str> = Vec.new()
+        let order: u64 = 0
+        for u in usual.clone() {
+            let title = quire.service.unit_search.compound_title(u.clone()).unwrap_or("")
+            let c = quire.service.unit_search.Candidate { symbol: u.clone(), aliases: Vec.new(), title, quantity: quire.service.unit_search.compound_quantity(u.clone(), dim), class: 0, quoted: false, prefix: "", order }
+            if quire.service.unit_search.rank(query, c) is .Some(r) {
+                keys.push(rank_key(r))
+                names.push(u.clone())
+            }
+            order += 1
+        }
+        let n_cat = quire.units.catalog_len()
+        let idx: u64 = 0
+        while idx < n_cat {
+            let i = quire.units.catalog_entry(idx)
+            if !(i.quoted || i.unit.dim != dim || usual.contains(i.symbol.clone())) {
+                let c = quire.service.unit_search.unit_candidate(i.clone(), idx)
+                let cls = if c.class > 1 { c.class } else { 1 }
+                let c2 = quire.service.unit_search.Candidate { symbol: c.symbol.clone(), aliases: c.aliases.clone(), title: c.title.clone(), quantity: c.quantity.clone(), class: cls, quoted: c.quoted, prefix: c.prefix.clone(), order: c.order }
+                if quire.service.unit_search.rank(query, c2) is .Some(r) {
+                    keys.push(rank_key(r))
+                    names.push(i.symbol.clone())
+                }
+            }
+            idx += 1
+        }
+        // insertion sort of the indices by key, then the first LIMIT names
+        let ord: Vec<u64> = Vec.new()
+        let m: u64 = 0
+        while m < names.len() {
+            ord.push(m.clone())
+            m += 1
+        }
+        let p: u64 = 1
+        while p < ord.len() {
+            let cur = ord[p]
+            let j = p
+            while j > 0 && keys[ord[j - 1]] > keys[cur] {
+                ord[j] = ord[j - 1]
+                j -= 1
+            }
+            ord[j] = cur
+            p += 1
+        }
+        for x in ord {
+            if picked.len() < quire.service.unit_search.LIMIT {
+                picked.push(names[x].clone())
+            }
+        }
+    }
+    let candidates: Vec<(str, quire.units.Dim)> = Vec.new()
+    for u in picked {
+        candidates.push((u.clone(), dim))
+    }
+    unit_choices(value, inputs[at].display.clone(), settings, units, candidates)
+}

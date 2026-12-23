@@ -1,0 +1,359 @@
+/// Loading then saving keeps everything; a damaged or hostile file is an error, never part of a
+/// document; a failed save leaves what was there. `testdata/messy.expected.json` is what the
+/// original writes for `testdata/messy.json` (its editor's `save_document`).
+namespace quire.roundtrip
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn put_bytes(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let copy: Vec<u8> = []
+    for b in data { copy.push(b) }
+    std.sys.Fs.write(path, copy)?
+}
+
+/// The file's text, or a marker when it can't be read.
+priv fn get(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => "<missing>",
+        std.Malformed { .. } => "<not utf-8>",
+    }
+}
+
+priv fn raw(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read(path)?
+}
+
+priv fn same_bytes(a: [u8], b: [u8]) -> bool {
+    std.slice.eq(a, b)
+}
+
+/// Why loading fails, or "" when it loads.
+priv fn refusal(path: str) -> str needs { std.sys.Fs } {
+    try {
+        let _ = quire.doc.load(path)?
+    } catch {
+        quire.doc.DocError { message } => return message
+    }
+    ""
+}
+
+priv fn save_error(b: quire.doc.Bundle, path: str) -> str needs { std.sys.Fs } {
+    try {
+        quire.doc.save(b.clone(), path)?
+    } catch {
+        quire.doc.DocError { message } => return message
+    }
+    ""
+}
+
+priv fn asset_bytes() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..10240u64 { out.push((i % 256).to_u8()) }
+    out
+}
+
+const RESULTS: str = "{\"format\":\"quire-results/1\",\"producer\":\"quire 0.1\",\"results\":{\"aaaaaa\":\"a = 1 é\",\"e\":\"2\",\"zzzzzz\":\"1\"},\"later\":{\"k\":1}}"
+const REFERENCE: str = "{\"format\":\"quire-results/1\",\"producer\":\"SMath\",\"results\":{\"zzzzzz\":\"1\"},\"extra\":5}"
+const SNAPSHOT: str = "{\"old\":1}"
+const NOTES: str = "notes-ção 😀.txt"
+
+/// A bundle folder holding every kind of file a document may carry.
+priv fn make_input(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
+    std.sys.Fs.make_dir_all("$dir/assets")?
+    std.sys.Fs.make_dir_all("$dir/snapshots")?
+    put("$dir/document.json", std.sys.Fs.read_text("roundtrip/testdata/messy.json")?)?
+    std.sys.Fs.write("$dir/assets/abc.png", asset_bytes())?
+    put("$dir/snapshots/2026-12-22.json", SNAPSHOT)?
+    put("$dir/$NOTES", "keep me")?
+    put("$dir/results.json", RESULTS)?
+    put("$dir/reference.json", REFERENCE)?
+}
+
+priv fn results_of(dir: str) -> str needs { std.sys.Fs } {
+    let out: str = ""
+    try {
+        let b = quire.doc.load(dir)?
+        for e in b.results {
+            let id = e.id
+            let text = e.text
+            out.push("$id=$text;")
+        }
+    } catch {
+        quire.doc.DocError { message } => return message
+    }
+    out
+}
+
+/// Every file of a saved folder is as in the input, and `document.json` as the original writes it.
+priv fn kept(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
+    let want = std.sys.Fs.read_text("roundtrip/testdata/messy.expected.json")?
+    if get("$dir/document.json") != want { return "document.json differs" }
+    if !same_bytes(raw("$dir/assets/abc.png")?.view_of(), asset_bytes().view_of()) { return "asset differs" }
+    if get("$dir/snapshots/2026-12-22.json") != SNAPSHOT { return "snapshot lost" }
+    if get("$dir/$NOTES") != "keep me" { return "unknown file lost" }
+    // a save to another place writes results.json afresh: the same results. (The original's
+    // editor writes only results it has computed; in place, Blood keeps the file byte for byte.)
+    let loaded = results_of(dir)
+    if loaded != "aaaaaa=a = 1 é;e=2;zzzzzz=1;" { return "results lost: $loaded" }
+    if get("$dir/reference.json") != REFERENCE { return "reference.json differs" }
+    ""
+}
+
+test "a folder saved in place, elsewhere and through .quirez keeps every file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        make_input("$root/in.quire")?
+        let b = quire.doc.load("$root/in.quire")?
+        assert b.results.len() == 3
+        assert b.has_reference
+
+        // elsewhere, as a folder
+        std.sys.Fs.make_dir_all("$root/copy.quire")?
+        quire.doc.save(b.clone(), "$root/copy.quire")?
+        assert kept("$root/copy.quire")? == ""
+
+        // to a single file, then back to a folder
+        quire.doc.save(b.clone(), "$root/one.quirez")?
+        let z = quire.doc.load("$root/one.quirez")?
+        assert z.results.len() == 3 && z.has_reference
+        quire.doc.save(z.clone(), "$root/back.quire")?
+        assert kept("$root/back.quire")? == ""
+
+        // saving again changes nothing
+        let first = raw("$root/one.quirez")?
+        quire.doc.save(z.clone(), "$root/one.quirez")?
+        assert same_bytes(raw("$root/one.quirez")?.view_of(), first.view_of())
+
+        // in place
+        quire.doc.save(b.clone(), "$root/in.quire")?
+        assert kept("$root/in.quire")? == ""
+        assert get("$root/in.quire/results.json") == RESULTS
+        let again = quire.doc.load("$root/in.quire")?
+        quire.doc.save(again, "$root/in.quire")?
+        assert kept("$root/in.quire")? == ""
+    }
+}
+
+priv fn region_text(i: u64) -> str {
+    let y = 20000 - i
+    "{\"id\":\"r$i\",\"kind\":\"math\",\"at\":[0,$y],\"expr\":\"v$i := $i\",\"mark$i\":true}"
+}
+
+test "a very long document keeps every region, in reading order" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-long")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let text: str = "{\"format\":\"quire/1\",\"regions\":["
+        for i in 0..5000u64 {
+            if i > 0 { text.push(",") }
+            text.push(region_text(i))
+        }
+        text.push("]}")
+        put("$root/long.json", text)?
+        let b = quire.doc.load("$root/long.json")?
+        assert b.document.regions.len() == 5000
+        quire.doc.save(b, "$root/long.quirez")?
+        let z = quire.doc.load("$root/long.quirez")?
+        assert z.document.regions.len() == 5000
+        assert z.document.regions[0].id == "r4999"
+        assert z.document.regions[4999].id == "r0"
+        assert z.document.regions[4999].json.get_view("mark0").is_some()
+    }
+}
+
+const SMALL: str = "{\"format\":\"quire/1\",\"regions\":[{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"a := 1\"},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,9],\"expr\":\"b := a\"}]}"
+
+test "a truncated document.json is refused at every length" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-cut")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bytes = std.bytes.of_str(SMALL)
+        for n in 0..bytes.len() {
+            put_bytes("$root/cut.json", bytes.view_of()[0..n])?
+            assert !refusal("$root/cut.json").is_empty()
+        }
+        put("$root/bad.json", "{\"format\":\"quire/1\",\"regions\":[]} trailing")?
+        assert !refusal("$root/bad.json").is_empty()
+        let latin: Vec<u8> = std.bytes.of_str(SMALL)
+        latin[latin.len() - 6] = 0xFF
+        std.sys.Fs.write("$root/latin.json", latin)?
+        assert !refusal("$root/latin.json").is_empty()
+    }
+}
+
+test "a truncated or altered .quirez is refused, never read in part" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-zip")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        put("$root/small.json", SMALL)?
+        let b = quire.doc.load("$root/small.json")?
+        std.sys.Fs.make_dir_all("$root/src")?
+        put("$root/src/document.json", SMALL)?
+        quire.doc.save(quire.doc.load("$root/src")?, "$root/ok.quirez")?
+        let good = raw("$root/ok.quirez")?
+        let want = b.document.to_json()
+        for n in 0..good.len() {
+            put_bytes("$root/cut.quirez", good.view_of()[0..n])?
+            assert !refusal("$root/cut.quirez").is_empty()
+        }
+        // one byte changed anywhere: refused, or exactly the same document
+        for at in 0..good.len() {
+            let bad = good.clone()
+            bad[at] = bad[at] ^ 0x55
+            std.sys.Fs.write("$root/flip.quirez", bad)?
+            try {
+                let got = quire.doc.load("$root/flip.quirez")?
+                assert got.document.to_json() == want
+            } catch {
+                quire.doc.DocError { .. } => {}
+            }
+        }
+    }
+}
+
+/// A `.quirez` with a second entry whose name is `evil` (same length as `stand_in`), written by
+/// patching the bytes, since a ZIP writer may refuse the name itself.
+priv fn zip_with_name(stand_in: str, evil: str) -> Vec<u8> fails { zip.Error } {
+    let a = zip.Archive.new()
+    a.put("document.json", std.bytes.of_str(SMALL), zip.Method.Stored)?
+    a.put(stand_in, std.bytes.of_str("boo"), zip.Method.Stored)?
+    let data = a.to_bytes()
+    let from = std.bytes.of_str(stand_in)
+    let to = std.bytes.of_str(evil)
+    let n = from.len()
+    for i in 0..data.len() {
+        if i + n <= data.len() && std.slice.eq(data.view_of()[i..i + n], from.view_of()) {
+            for k in 0..n { data[i + k] = to[k] }
+        }
+    }
+    data
+}
+
+test "entry names that leave the document are refused and write nothing" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-path")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all("$root/deep/er")?
+        std.sys.Fs.write("$root/deep/er/up.quirez", zip_with_name("xx/evil.txt", "../evil.txt")?)?
+        assert !refusal("$root/deep/er/up.quirez").is_empty()
+        std.sys.Fs.write("$root/deep/er/mid.quirez", zip_with_name("a/xx/xx/e.txt", "a/../../e.txt")?)?
+        assert !refusal("$root/deep/er/mid.quirez").is_empty()
+        std.sys.Fs.write("$root/deep/er/abs.quirez", zip_with_name("xtmp/evil.txt", "/tmp/evil.txt")?)?
+        assert !refusal("$root/deep/er/abs.quirez").is_empty()
+        std.sys.Fs.write("$root/deep/er/win.quirez", zip_with_name("xx/evil.txt", "..\\evil.txt")?)?
+        assert !refusal("$root/deep/er/win.quirez").is_empty()
+        assert get("$root/deep/evil.txt") == "<missing>"
+        assert get("$root/deep/e.txt") == "<missing>"
+    }
+}
+
+test "a ZIP bomb is refused" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-bomb")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let big: Vec<u8> = []
+        for _ in 0..268_435_457u64 { big.push(0) }
+        let a = zip.Archive.new()
+        a.put("document.json", std.bytes.of_str(SMALL), zip.Method.Deflated)?
+        a.put("assets/bomb.png", big.view_of(), zip.Method.Deflated)?
+        std.sys.Fs.write("$root/bomb.quirez", a.to_bytes())?
+        assert refusal("$root/bomb.quirez").contains("too large")
+    }
+}
+
+priv fn repeat(piece: str, n: u64) -> str {
+    let out: str = ""
+    for _ in 0..n { out.push(piece) }
+    out
+}
+
+test "deep nesting is an error, not a crash" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-deep")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let open = repeat("[", 100_000)
+        let close = repeat("]", 100_000)
+        put("$root/a.json", "{\"format\":\"quire/1\",\"x\":$open$close}")?
+        assert !refusal("$root/a.json").is_empty()
+        let areas = repeat("{\"id\":\"a\",\"kind\":\"area\",\"at\":[0,0],\"regions\":[", 100_000)
+        let ends = repeat("]}", 100_000)
+        put("$root/b.json", "{\"format\":\"quire/1\",\"regions\":[$areas$ends]}")?
+        assert !refusal("$root/b.json").is_empty()
+    }
+}
+
+test "a lone surrogate never turns a save into an empty file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-sur")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        put("$root/s.json", r#"{"format":"quire/1","x":"a\ud800b","regions":[{"id":"a","kind":"math","at":[0,0],"expr":"1"}]}"#)?
+        try {
+            let b = quire.doc.load("$root/s.json")?
+            quire.doc.save(b, "$root/out.json")?
+            assert get("$root/out.json").contains("\"expr\": \"1\"")
+        } catch {
+            quire.doc.DocError { .. } => {}
+        }
+    }
+}
+
+test "a save that cannot be written leaves the old files as they were" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-fail")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all("$root/src")?
+        put("$root/src/document.json", SMALL)?
+        let b = quire.doc.load("$root/src")?
+
+        // a folder whose document.json cannot be replaced: its results must survive too
+        std.sys.Fs.make_dir_all("$root/old.quire/document.json")?
+        put("$root/old.quire/document.json/keep", "x")?
+        put("$root/old.quire/results.json", RESULTS)?
+        assert !save_error(b, "$root/old.quire").is_empty()
+        assert get("$root/old.quire/document.json/keep") == "x"
+        assert get("$root/old.quire/results.json") == RESULTS
+    }
+}
+
+test "a single file that cannot be replaced is left as it was" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-fail-z")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all("$root/src")?
+        put("$root/src/document.json", SMALL)?
+        let b = quire.doc.load("$root/src")?
+        std.sys.Fs.make_dir_all("$root/dir.quirez")?
+        put("$root/dir.quirez/keep", "x")?
+        assert !save_error(b, "$root/dir.quirez").is_empty()
+        assert get("$root/dir.quirez/keep") == "x"
+    }
+}
+
+test "a source that has vanished never becomes a copy without its images" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("rt-gone")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        make_input("$root/in.quire")?
+        quire.doc.save(quire.doc.load("$root/in.quire")?, "$root/one.quirez")?
+        let z = quire.doc.load("$root/one.quirez")?
+        std.sys.Fs.rename("$root/one.quirez", "$root/moved.quirez")?
+        std.sys.Fs.make_dir_all("$root/later.quire")?
+        if save_error(z, "$root/later.quire").is_empty() {
+            assert get("$root/later.quire/$NOTES") == "keep me"
+        }
+    }
+}

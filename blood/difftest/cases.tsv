@@ -2351,3 +2351,21 @@ T := 20 °C			ok	293.15 'K
 2 m * 3 m * 4 m			ok	24 'm^3
 2 s / 4 s			ok	0.5
 1 Hz * 1 s			ok	1
+block(F(t, y) := -2*y, rkfixed(1, 0, 1, 10, F))			err	y is not defined
+block(F(t, y) := t*y, Rkadapt(1, 0, 2, 8, F))			err	y is not defined
+block(F(t, y) := [y[2]; -y[1]], rkfixed([0; 1], 0, 3, 12, F))			err	y is not defined
+block(F(t, y) := -y/(2 s), rkfixed(1 m, 0 s, 4 s, 8, F))			err	y is not defined
+block(F(t, y) := y^2, rkfixed(1, 0, 2, 20, F))			err	y is not defined
+block(f(x) := 1, g(x) := x, linfit([1; 2; 3], [2; 4; 7], [1; x]))			err	cannot assign to this expression
+block(F(x) := [1; x; x^2], linfit([1; 2; 3; 4], [2; 5; 10; 17], F))			err	x is not defined
+block(f(x) := sin(x), linfit([1; 2; 3], [2; 1; 0.3], f))			err	x is not defined
+solve([x + y == 3, x - y == 1], [x, y], [1; 1])			ok	[2; 1]
+block(x := 1, y := 1, solve([x^2 + y^2 == 25, x - y == 1], [x, y]))			ok	[4; 3]
+block(x := 1 m, solve(x^2 == 4 m^2, x))			ok	2 'm
+block(x := 1, solve(x^2 + 1, x))			err	no root found near x = 1; try a range: solve(…, x, a, b)
+solve(x == 2*pi, x, 0)			ok	6.2832
+solve(cos(x), x, 1)			ok	1.5708
+solve(1/x, x, 1)			err	no root found near x = 1; try a range: solve(…, x, a, b)
+solve(x^2, x, 3)			err	no root found near x = 3; try a range: solve(…, x, a, b)
+root(tan(x), x, 1, 2)			err	no root between the limits: the expression changes sign at x = 1.5708 by going through infinity (a pole), not through zero
+root(x - 1, x, 2, 3)			err	no root between the limits: the expression doesn't change sign there

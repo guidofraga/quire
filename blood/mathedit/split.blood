@@ -1,0 +1,53 @@
+/// Splitting a line into its expression and the `=` or `→` with the unit after it.
+namespace quire.mathedit
+
+pub struct Split { expr: str, show: Mode, unit: str = "" }
+
+priv fn join_range(cs: Vec<str>, from: u64, to: u64) -> str {
+    let out: str = ""
+    for k in from..to { out.push(cs[k]) }
+    out
+}
+
+priv fn is_unit_text_char(c: str) -> bool {
+    let ch = one_char(c)
+    c == "_" || c == "*" || c == "/" || c == "^" || c == "(" || c == ")" || c == "·" || c == "." || c == "'"
+        || c == "°" || c == "%" || c == "-" || c.trim().len() == 0 || (ch != 0 && std.text.is_alphanumeric(ch))
+}
+
+pub fn split_show(text: str) -> Split {
+    let t = text.trim()
+    let cs = chars_of(t)
+    let n = cs.len()
+    if n > 0 && cs[n - 1] == "→" { return Split { expr: join_range(cs, 0, n - 1).trim().clone(), show: .Symbolic } }
+    if t.ends_with("->") { return Split { expr: join_range(cs, 0, n - 2).trim().clone(), show: .Symbolic } }
+    if t.ends_with("=") && !(t.ends_with("==") || t.ends_with(":=") || t.ends_with("<=") || t.ends_with(">=")
+        || t.ends_with("!=") || t.ends_with("≠=")) {
+        return Split { expr: join_range(cs, 0, n - 1).trim().clone(), show: .Value }
+    }
+    // the last `=` not part of a comparison, with a unit after it
+    let k = n
+    while k > 0 {
+        k -= 1
+        if cs[k] == "=" { break }
+    }
+    if n > 0 && cs[k] == "=" {
+        let head = k
+        while head > 0 && cs[head - 1].trim().len() == 0 { head -= 1 }
+        let ok = head > 0
+        if ok {
+            let b = cs[head - 1].clone()
+            ok = !(b == "=" || b == "<" || b == ">" || b == "!" || b == ":" || b == "≠")
+        }
+        let letter = false
+        for j in k + 1..n {
+            if !is_unit_text_char(cs[j]) { ok = false }
+            let ch = one_char(cs[j])
+            if ch != 0 && std.text.is_alphabetic(ch) { letter = true }
+        }
+        if ok && letter {
+            return Split { expr: join_range(cs, 0, head), show: .Value, unit: join_range(cs, k + 1, n).trim().clone() }
+        }
+    }
+    Split { expr: text.clone(), show: .Plain }
+}

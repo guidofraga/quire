@@ -1,0 +1,54 @@
+/// Reading the keys of a region's and the document's JSON.
+namespace quire.pdf
+
+pub fn member(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { return x.to_owned() }
+    std.json.Value.Null
+}
+
+pub fn text_of(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { return x.as_str() ?? "" }
+    ""
+}
+
+pub fn number_of(v: std.json.Value, key: str) -> Option<f64> {
+    if v.get_view(key) is .Some(x) { return x.as_f64() }
+    .None
+}
+
+pub fn flag_of(v: std.json.Value, key: str, or: bool) -> bool {
+    if v.get_view(key) is .Some(x) { return x.as_bool() ?? or }
+    or
+}
+
+pub fn items(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for i in 0..v.len() { if v.at_view(i) is .Some(x) { out.push(x.to_owned()) } }
+    out
+}
+
+/// A text that may be given per language: `{"en": .., "pt": ..}`.
+pub fn localized(v: std.json.Value, lang: str) -> str {
+    if v.as_str() is .Some(s) { return s }
+    let own = text_of(v, lang)
+    if !own.is_empty() { return own }
+    text_of(v, "en")
+}
+
+/// A length in pixels: a number, or `12mm`, `1cm`, `0.5in`, `8pt`, `10px`.
+pub fn length(v: std.json.Value, or: f64) -> f64 {
+    if v.as_f64() is .Some(n) { return n }
+    let .Some(s) = v.as_str() else { return or }
+    let t: str = s.trim().clone()
+    let scale: f64 = 1.0
+    let digits: str = t.clone()
+    let mm: f64 = 96.0 / 25.4
+    if t.ends_with("mm") { scale = mm } else if t.ends_with("cm") { scale = mm * 10.0 } else if t.ends_with("in") { scale = 96.0 } else if t.ends_with("pt") { scale = 96.0 / 72.0 }
+    if t.ends_with("mm") || t.ends_with("cm") || t.ends_with("in") || t.ends_with("pt") || t.ends_with("px") {
+        let cut: str = t[..t.len() - 2].trim().clone()
+        digits = cut
+    }
+    let n = try std.num.parse_f64(digits)
+    if n is .Ok(x) && x >= 0.0 { return x * scale }
+    or
+}

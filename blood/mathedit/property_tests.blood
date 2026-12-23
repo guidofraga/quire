@@ -1,0 +1,120 @@
+/// What holds whatever is typed (port of app/src/mathTree.testing.ts).
+namespace quire.mathedit
+
+priv fn random_states(count: u64, programs: bool) -> Vec<Editor> {
+    let seed: u64 = if programs { 175 } else { 1650 }
+    let keys = chars_of("abxyLMq0123456789+-*/^().,;[]=:' !#\"<>~%α°\\")
+    for k in ["⌫", "⌦", "←", "→", "↑", "↓", "Home", "End", "Tab"] { keys.push(k.clone()) }
+    if programs {
+        for k in ["Enter", "Enter", "Enter", ",", "⌥←", "⌥→", "else if ", "else ", "if ", "for i in ", "while "] {
+            keys.push(k.clone())
+        }
+    }
+    let templates = program_templates()
+    let texts = program_texts()
+    let out: Vec<Editor> = []
+    for r in 0..count {
+        let e = Editor.new()
+        if programs {
+            if r % 2 == 1 {
+                e.insert_template(templates[random(mut seed, templates.len())])
+            } else {
+                e = Editor.from_text(texts[random(mut seed, texts.len())])
+                e.key(.End, false)
+            }
+            for _ in 0u64..random(mut seed, 12) { e.key(.Left, false) }
+        }
+        for _ in 0u64..30 {
+            let k = random(mut seed, keys.len())
+            let shift = random(mut seed, 7) == 0
+            press(mut e, keys[k], shift)
+        }
+        out.push(move e)
+    }
+    out
+}
+
+priv fn walk(mut e: Editor, right: bool) -> Vec<Pos> {
+    e.key(if right { .Home } else { .End }, false)
+    let seen: Vec<Pos> = [e.caret()]
+    for _ in 0u64..2000 {
+        e.key(if right { .Right } else { .Left }, false)
+        if e.effect() is .Leave(_) { return seen }
+        seen.push(e.caret())
+    }
+    assert false
+    seen
+}
+
+priv fn check_states(programs: bool) {
+    let states = random_states(400, programs)
+    let bad: Vec<str> = []
+    for e in mut states {
+        let what = e.sketch()
+        let text = e.text()
+        let _ = e.hints()
+        if e.selection() is .Some(sel) && sel.from >= sel.to { bad.push("selection: $what") }
+        // → visits every position once, ← the same backwards
+        let right = walk(mut e, true)
+        let left = walk(mut e, false)
+        if right.len() != left.len() {
+            bad.push("walks differ: $what")
+        } else {
+            for k in 0..right.len() {
+                if right[k] != left[left.len() - 1 - k] {
+                    bad.push("walks differ: $what")
+                    break
+                }
+                for j in k + 1..right.len() {
+                    if right[j] == right[k] { bad.push("position twice: $what") }
+                }
+            }
+        }
+        // ↑ never traps the caret
+        let trapped = true
+        for _ in 0u64..50 {
+            let before = e.caret()
+            e.key(.Up, false)
+            if e.effect() is .Leave(_) {
+                trapped = false
+                break
+            }
+            if e.caret() == before { break }
+        }
+        if trapped { bad.push("up trapped: $what") }
+        for k in [0u64, 1, 2, 3, 4, 5] {
+            e.key(if k == 0 { .Left } else if k == 1 { .WordLeft } else if k == 2 { .Up } else if k == 4 { .WordRight } else { .Right }, true)
+            if e.selection() is .Some(sel) && sel.from >= sel.to { bad.push("shift selection: $what") }
+        }
+        // Backspace from the end, or Delete from the start, empties any formula
+        for way in 0u64..2 {
+            let back = way == 0
+            e.key(if back { .End } else { .Home }, false)
+            let n: u64 = 0
+            while e.text().len() > 0 && n < 600 {
+                n += 1
+                let was = e.text()
+                let caret = e.caret()
+                e.key(if back { .Backspace } else { .Delete }, false)
+                if e.selection().is_none() && e.text() == was && e.caret() == caret {
+                    e.key(if back { .Left } else { .Right }, false)
+                    if e.effect() is .Leave(_) { e.key(if back { .End } else { .Home }, false) }
+                }
+            }
+            if e.text().len() > 0 { bad.push("not emptied: $what, left ${e.text()}") }
+            while e.undo() {
+                if e.text() == text { break }
+            }
+        }
+        if bad.len() > 8 { break }
+    }
+    assert_none(bad)
+}
+
+test "whatever is typed, the caret moves and deletes soundly" {
+    check_states(false)
+}
+
+test "the same in programs" {
+    check_states(true)
+}

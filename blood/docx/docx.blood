@@ -103,6 +103,7 @@ pub fn RPr.field(r: RPr, instr: str, cached: str) -> str {
 /// A paragraph border: eighths of a point, colour, points from the text.
 pub struct Border { size: u32, color: str, space: u32 }
 
+@derive(Copy)
 pub struct NumRef { id: u32, level: u32 }
 
 pub struct Tab { kind: str, pos: i64, leader: str = "" }
@@ -218,6 +219,7 @@ pub enum Num {
 }
 
 /// Paper and margins in px.
+@derive(Copy)
 pub struct Geom { paper_w: f64, paper_h: f64, top: f64, right: f64, bottom: f64, left: f64 }
 
 fn Geom.content_w(g: Geom) -> f64 { fmax(g.paper_w - g.left - g.right, 100.0) }
