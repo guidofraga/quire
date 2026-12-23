@@ -296,6 +296,7 @@ priv fn target_of(s: State) -> MenuTarget {
     t.kind = s.items[i].kind.clone()
     t.editing = s.editing is .Some(ed) && ed.id == s.selected
     t.selected = s.selected_ids().len()
+    t.guides = !s.no_guides
     t.has_result = s.items[i].result.is_some() && s.items[i].error == ""
     t.has_input = s.items[i].input.is_some()
     t.show = member_str(r.json, "show")
@@ -449,7 +450,7 @@ pub fn menu_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             if at.0 >= 0.0 { at } else { (s.menu_x, s.menu_y) }
         }
     let items = if name == "file-menu" { file_menu() }
-        else if name == "view-menu" { zoom_menu(!s.canvas, true, (s.zoom * 100.0 + 0.5).to_u64()) }
+        else if name == "view-menu" { zoom_menu(!s.canvas, !s.no_guides, (s.zoom * 100.0 + 0.5).to_u64()) }
         else if name == "insert-menu" { insert_menu() }
         else if name == "checks" { checks_menu(s) }
         else if name == "context-menu" { context_menu(target_of(s)) }

@@ -70,6 +70,7 @@ fn dlg_templates(s: State, mut v: ui.View<Msg>) {
                     }
                 }
             }
+            mine_view(s, mut v)
         dlg_body_close(mut v, move g3)
     v.end(move g2)
 }
