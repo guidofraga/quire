@@ -194,7 +194,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
             format_bar_view(s, mut v, p)
             menu_view(s, mut v, p)
-            page_setup_view(s, mut v)
             if s.palette { palette_view(s, mut v) }
         }
         dialog_view(s, mut v)

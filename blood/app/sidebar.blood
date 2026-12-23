@@ -53,7 +53,6 @@ fn search_notes(mut s: State) needs { std.sys.Fs } {
 /// losing focus first no longer does.
 pub fn panel_typing(s: State) -> bool {
     let f = s.panel.focus
-    if s.panel.page_open { return true }
     if f == "" { return false }
     if f.starts_with("find|") { return s.panel.find_open }
     if f == "side|query" { return s.outline && s.panel.book != "" }
@@ -65,7 +64,7 @@ pub fn panel_typing(s: State) -> bool {
 /// Under an open list of the inspector: a click anywhere else closes it.
 pub fn panel_cover(s: State, mut v: ui.View<Msg>) {
     let open = s.panel.open
-    if open == "" || s.panel.page_open || !s.inspector || !open.contains("|") || open.starts_with("nb|") { return }
+    if open == "" || !s.inspector || !open.contains("|") || open.starts_with("nb|") { return }
     let cover = v.style(ui.Style { bg: .Some(ui.Color.clear()), overlay: true, blocks_input: true })
     v.stack("select-cover", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
         v.rect("in", ui.Box { w: .Fill, h: .Fill })

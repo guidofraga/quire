@@ -214,14 +214,14 @@ def panel_page_setup(s):
     s.start(p, "--show", "inspector-document")
     s.click(1040, 326)
     s.shot("open")
-    s.click(640, 157)
+    s.click(530, 219)
     s.shot("list")
-    s.click(640, 260)
+    s.click(480, 320)
     s.shot("letter")
-    fill(s, (456, 257), "15")
-    fill(s, (476, 307), "Acme")
+    fill(s, (530, 269), "15")
+    fill(s, (640, 413), "Acme")
     s.shot("filled")
-    s.click(416, 389)
+    s.click(842, 97)
     page = saved(s, p).get("page", {})
     check(page.get("paper") == "Letter", "paper: %r" % page)
     check(page.get("margins", {}).get("top") == "15mm", "margin: %r" % page)
@@ -240,6 +240,25 @@ def panel_colour(s):
     s.shot("orange")
     series = saved(s, p)["regions"][0]["series"][0]
     check(series.get("style", {}).get("color") == "#d9622b", "colour: %r" % series)
+
+
+@scenario
+def panel_options(s):
+    """A choice's options typed in one box, a line each, Enter going to the next."""
+    p = s.write_doc("c.quire", [{"id": "c1", "kind": "choice", "at": [0, 0], "name": "soil",
+                                 "options": ["clay", "sand"], "value": "clay"}])
+    s.start(p, "--show", "inspector-choice")
+    s.shot("open")
+    s.click(1100, 225)
+    s.key("End")
+    s.key("Return")
+    s.type("silt")
+    s.key("Return")
+    s.type("loam")
+    s.click(1135, 107)
+    s.shot("typed")
+    got = saved(s, p)["regions"][0]["options"]
+    check(got == ["clay", "sand", "silt", "loam"], "options: %r" % got)
 
 
 if __name__ == "__main__":
