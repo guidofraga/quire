@@ -1029,12 +1029,12 @@ pub fn percent(u: f64) -> str {
 }
 
 pub fn names_of(item: Item) -> quire.app.math_view.Names {
-    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone() }
+    quire.app.math_view.Names { units: item.units.clone(), constants: item.constants.clone(), flat_units: true }
 }
 
 /// How far the formula and its result reach above and below the shared baseline, at `size`.
 pub fn baseline_of(item: Item, size: f32) -> (f32, f32) {
-    let asc: f32 = 0.762 * size
+    let asc: f32 = 0.945 * size
     let desc: f32 = 0.238 * size
     if item.input is .Some(e) {
         let m = quire.app.math_view.measure_named(e, size, names_of(item))
