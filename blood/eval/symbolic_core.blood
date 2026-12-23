@@ -356,10 +356,12 @@ priv fn term_cmp(a: TermKey, b: TermKey) -> Ordering {
 /// polynomial terms before others, positive before negative, then higher powers of the first name.
 priv fn sort_terms(move ts: Vec<Sx>, mut w: Work) -> Vec<Sx> {
     if ts.len() < 2 { return move ts }
+    // names only break ties, so building them is not charged to the budget
+    let free = Work {}
     let keys: Vec<TermKey> = []
     for i in 0..ts.len() {
         let (c, rest) = coef(ts[i])
-        let name = lower(key_of(rest, mut w))
+        let name = lower(key_of(rest, mut free))
         let negative = num_f(c) < 0.0
         let d = degree(ts[i])
         match monomial(ts[i]) {
@@ -422,6 +424,7 @@ priv fn mul(move factors: Vec<Sx>, mut w: Work) -> Sx {
         }
     }
     // symbols first, then functions, units last (5*x*'m reads "5 x m")
+    let free = Work {}
     let ranks: Vec<Ranked> = []
     for i in 0..out.len() {
         let (b, _) = base_exp(out[i])
@@ -431,7 +434,7 @@ priv fn mul(move factors: Vec<Sx>, mut w: Work) -> Sx {
             .Add(_) => 2,
             _ => 0,
         }
-        ranks.push(Ranked { at: i, rank, name: key_of(b, mut w) })
+        ranks.push(Ranked { at: i, rank, name: key_of(b, mut free) })
     }
     ranks.sort_by { a, b => if a.rank == b.rank { a.name.cmp(b.name) } else { a.rank.cmp(b.rank) } }
     let sorted: Vec<Sx> = []

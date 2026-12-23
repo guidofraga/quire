@@ -1,0 +1,419 @@
+/// Port of crates/quire-eval/tests/numerics.rs, through `Worksheet.run`.
+namespace quire.eval
+
+fn ws_outcomes(decimals: u32, lines: [str]) -> Vec<Outcome> {
+    let inputs: Vec<MathInput> = []
+    for i in 0..lines.len() {
+        inputs.push(MathInput { id: "r$i", expr: lines[i].clone(), show: true })
+    }
+    let w = Worksheet.new(DisplaySettings { decimals })
+    w.run(inputs)
+}
+
+/// Each line worked out and shown with `decimals` decimals; an error is its message.
+fn calc_at(decimals: u32, lines: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in ws_outcomes(decimals, lines) {
+        out.push(match o.error {
+            .Some(e) => e.clone(),
+            .None => match o.shown { .Some(s) => s.clone(), .None => "" },
+        })
+    }
+    out
+}
+
+fn calc(lines: [str]) -> Vec<str> { calc_at(4, lines) }
+
+fn one_at(decimals: u32, e: str) -> str {
+    let lines: Vec<str> = []
+    lines.push(e.clone())
+    calc_at(decimals, lines)[0].clone()
+}
+
+fn one_line(e: str) -> str { one_at(4, e) }
+
+fn says(e: str, want: str) -> bool {
+    let got = one_line(e)
+    let ok = got == want
+    if !ok { let _ = dbg("$e: got '$got', want '$want'") }
+    ok
+}
+
+fn has(e: str, part: str) -> bool {
+    let got = one_line(e)
+    let ok = got.contains(part)
+    if !ok { let _ = dbg("$e: got '$got', want it to contain '$part'") }
+    ok
+}
+
+fn all_say(got: Vec<str>, want: [str]) -> bool {
+    let ok = got.len() == want.len()
+    if !ok { let _ = dbg("${got.len()} lines, want ${want.len()}") }
+    for i in 0..want.len() {
+        if i < got.len() && got[i] != want[i] {
+            let _ = dbg("line $i: got '${got[i]}', want '${want[i]}'")
+            ok = false
+        }
+    }
+    ok
+}
+
+/// The number a line gives, or NaN.
+fn value_of(e: str) -> f64 {
+    let lines: Vec<str> = []
+    lines.push(e.clone())
+    let out = ws_outcomes(4, lines)
+    match out[0].value {
+        .Some(v) => match v { .Num(q) => q.v, _ => std.f64.NAN },
+        .None => std.f64.NAN,
+    }
+}
+
+fn near(e: str, want: f64, rel: f64) -> bool {
+    let got = value_of(e)
+    let ok = std.f64.copysign(got - want, 1.0) <= rel * std.f64.max(std.f64.copysign(want, 1.0), 1.0e-300)
+    if !ok { let _ = dbg("$e = $got, want $want") }
+    ok
+}
+
+test "e5 tiny numbers do not show inf" {
+    assert says("1e-320", "1*10^-320")
+    assert says("5e-324", "5*10^-324")
+    assert says("1.5e-310", "1.5*10^-310")
+    assert says("1.7e308", "1.7*10^308")
+    assert one_line("solve(x^2 + 1 == 0, x, 1e300)").len() < 120
+    assert one_line("solve(x^2 + 1 == 0, x, 1000)").starts_with("no root found near x = 1000;")
+}
+
+test "e6 display and round agree" {
+    assert one_at(2, "0.125") == "0.13"
+    assert one_at(2, "round(0.125, 2)") == "0.13"
+    assert one_at(0, "2.5") == "3"
+    assert one_at(0, "3.5") == "4"
+    assert one_at(2, "-0.125") == "-0.13"
+    assert all_say(calc_at(2, ["round(1.005, 2)", "round(2.675, 2)", "1.005", "2.675"]), ["1.01", "2.68", "1.01", "2.68"])
+    assert all_say(calc_at(1, ["round(0.05, 1)", "0.05", "round(-2.5)", "round(1234.5, -2)"]), ["0.1", "0.1", "-3", "1200"])
+    assert all_say(calc_at(2, ["9.995", "0.999", "round(9.995, 2)"]), ["10", "1", "10"])
+    assert one_at(1, "2.25 m") == "2.3 'm"
+}
+
+test "e7 norm det mean survive big and small values" {
+    assert near("norm([3e200; 4e200])", 5.0e200, 1.0e-14)
+    assert near("norm([1e-200; 1e-200])", std.f64.pow(2.0, 0.5) * 1.0e-200, 1.0e-14)
+    assert near("abs([3e200; 4e200])", 5.0e200, 1.0e-14)
+    assert near("hypot(3e200, 4e200)", 5.0e200, 1.0e-14)
+    assert has("det([1e200, 0; 0, 1e200])", "too large")
+    assert has("dot([1e200; 1e200], [1e200; 1e200])", "too large")
+    assert near("mean([1e308; 1e308])", 1.0e308, 1.0e-14)
+    assert near("mean([1e308; 1e308; -1e308])", 1.0e308 / 3.0, 1.0e-14)
+    assert says("mean([1; 2; 3; 4])", "2.5")
+    assert says("norm([3; 4])", "5")
+}
+
+test "e8 exact angles" {
+    let out = calc(["cos(90 'deg)", "sin(180 'deg)", "sin(pi)", "cos(pi/2)", "sin(270 'deg)", "cos(360 'deg)", "tan(180 'deg)", "tan(45 'deg)", "sin(30 'deg)", "cot(90 'deg)"])
+    assert all_say(out, ["0", "0", "0", "0", "-1", "1", "0", "1", "0.5", "0"])
+    assert value_of("sin(1e-10)") == std.f64.sin(1.0e-10)
+    assert std.f64.copysign(value_of("sin(3.14159265)"), 1.0) > 1.0e-9
+    assert says("tan(90 'deg)", "tan is infinite at 90°")
+    assert says("tan(270 'deg)", "tan is infinite at 270°")
+    assert says("sec(90 'deg)", "sec is infinite at 90°")
+    assert says("csc(180 'deg)", "csc is infinite at 180°")
+}
+
+test "e9 a plain zero fits any units" {
+    let out = calc(["1 'm > 0", "if(1 'm > 0, 1, 2)", "max(0, -1 'm)", "min(0, -1 'm)", "1 'm + 0", "0 - 1 'm", "0 == 0 'm"])
+    assert all_say(out, ["1", "1", "0 'm", "-1 'm", "1 'm", "-1 'm", "1"])
+    assert one_line("1 'm > 1").starts_with("cannot ")
+    assert one_line("max(1, 2 'm)").starts_with("cannot ")
+    assert one_line("1 'm + 1").starts_with("cannot ")
+    assert one_line("1 + 2 'm").starts_with("cannot ")
+    let r = calc(["F := -3 kN", "if(F > 0, 1, 2)", "clamp(F, 0, 5 kN)"])
+    assert r[1] == "2"
+    assert r[2] == "0 'N"
+}
+
+test "e10 polyroots repeated and partly complex" {
+    assert says("polyroots([1; -3; 3; -1])", "[1; 1; 1]")
+    assert says("polyroots([2; 0; 0; 1])", "[-1.2599]")
+    assert says("polyroots([-1; 0; 0; 0; 0; 0; 1])", "[-1; 1]")
+    assert says("polyroots([1; -4; 6; -4; 1])", "[1; 1; 1; 1]")
+    assert says("polyroots([-6; 11; -6; 1])", "[1; 2; 3]")
+    assert has("polyroots([1; 0; 1])", "no real roots")
+}
+
+test "e11 odd roots of negative numbers" {
+    assert all_say(calc(["(-8)^(1/3)", "(-1)^(1/3)", "root(-8, 3)", "(-8)^(2/3)", "(-32)^(1/5)", "(-8)^(-1/3)"]), ["-2", "-1", "-2", "4", "-2", "-0.5"])
+    assert has("sqrt(-4)", "negative")
+    assert has("(-8)^(1/2)", "no real result")
+    assert has("(-8)^0.333", "no real result")
+    assert says("(-8 'm^3)^(1/3)", "-2 'm")
+}
+
+test "e12 nearly singular matrices" {
+    assert has("inverse([1, 1; 1, 1 + 1e-15])", "nearly singular (condition number ≈")
+    assert has("inverse([1, 1; 1, 1 + 1e-15])", "not be reliable")
+    assert has("lsolve([1, 2, 3; 4, 5, 6; 7, 8, 9.0000000001], [1; 2; 3])", "nearly singular (condition number ≈")
+    assert has("lsolve([1, 2, 3; 4, 5, 6; 7, 8, 9.0000000001], [1; 2; 3])", "not be reliable")
+    assert says("inverse([2, 0; 0, 4])", "[0.5, 0; 0, 0.25]")
+    assert says("lsolve([2, 1; 1, 3], [3; 5])", "[0.8; 1.4]")
+    assert !one_line("inverse([1e9, 1; 1, 1e-3])").contains("singular")
+    assert says("rank([1, 1; 1, 1 + 1e-15])", "1")
+    assert says("rank([1, 2, 3; 4, 5, 6; 7, 8, 9])", "2")
+}
+
+test "e13 rpm is two pi radians a minute" {
+    assert near("1 'rpm", 2.0 * std.f64.PI / 60.0, 1.0e-15)
+    assert near("3000 'rpm", 314.1592653589793, 1.0e-14)
+    assert says("3000 'rpm / (2*pi)", "50/'s")
+    assert near("1 'rpm", value_of("1 'rev/'min"), 1.0e-15)
+    assert near("1 'ton", 907.18474, 1.0e-12)
+    assert near("1 'tonne", 1000.0, 1.0e-15)
+    assert near("1 tonUK", 1016.0469088, 1.0e-12)
+}
+
+test "e14 units match NIST" {
+    assert near("1 turn", 2.0 * std.f64.PI, 1.0e-15)
+    assert near("1 St", 1.0e-4, 1.0e-15)
+    assert near("1 cSt", 1.0e-6, 1.0e-15)
+    assert near("1 therm", 1.05505585262e8, 1.0e-10)
+    assert near("1 thermUS", 1.054804e8, 1.0e-10)
+    assert near("1 galUK", 4.54609e-3, 1.0e-12)
+    assert near("1 gal", 3.785411784e-3, 1.0e-12)
+    assert near("1 cmH2O", 98.0638, 1.0e-6)
+    assert near("1 mmH2O", 9.80638, 1.0e-6)
+    assert near("1 inH2O", 249.082, 1.0e-6)
+    assert near("1 gr", 6.479891e-5, 1.0e-12)
+    assert near("1 tonref", 3516.852842, 1.0e-9)
+    assert near("1 quad", 1.05505585262e18, 1.0e-10)
+    assert near("1 ftlbf", 1.3558179483314004, 1.0e-12)
+    assert near("1 lbfft", 1.3558179483314004, 1.0e-12)
+    assert near("1 Btu", 1055.05585262, 1.0e-12)
+    assert near("1 btu", 1055.05585262, 1.0e-12)
+    assert near("1 BTU", 1055.05585262, 1.0e-12)
+    assert has("1 bTU", "not defined")
+}
+
+test "e14 functions match references" {
+    assert near("erfc(0.5)", 0.4795001221869535, 1.0e-14)
+    assert near("erfc(1)", 0.15729920705028516, 1.0e-14)
+    assert near("erfc(3)", 2.2090496998585445e-5, 1.0e-13)
+    assert near("erfc(10)", 2.0884875837625446e-45, 1.0e-13)
+    assert near("erfc(-1)", 1.8427007929497148, 1.0e-14)
+    assert near("lgamma(0.5)", 0.5723649429247001, 1.0e-13)
+    assert near("lgamma(10)", 12.801827480081469, 1.0e-14)
+    assert near("gammaln(100)", 359.1342053695754, 1.0e-14)
+    assert near("lgamma(1000)", 5905.220423209181, 1.0e-14)
+    assert all_say(calc(["nCr(5, 2)", "combin(52, 5)", "nPr(5, 2)", "permut(10, 10)", "nCr(10, 0)"]), ["10", "2.599*10^6", "20", "3.6288*10^6", "1"])
+    assert near("nCr(100, 50)", 1.008913445455642e29, 1.0e-14)
+    assert near("nPr(20, 15)", 2.0274183401472e16, 1.0e-14)
+    assert has("nCr(3, 5)", "0 ≤ k ≤ n")
+    assert all_say(calc(["gcd(12, 18)", "lcm(4, 6)", "gcd([12; 18; 27])", "lcm(4, 6, 10)"]), ["6", "12", "3", "60"])
+    assert all_say(calc(["cbrt(27)", "cbrt(-8)", "cbrt(8 'm^3)", "hypot(3, 4)", "hypot(3 'm, 4 'm)", "log2(8)", "log2(0.5)"]), ["3", "-2", "2 'm", "5", "5 'm", "3", "-1"])
+    assert all_say(calc(["prod([1; 2; 3; 4])", "cumsum([1; 2; 3; 4])", "linspace(0, 1, 5)", "mode([1; 2; 2; 3])", "clamp(5, 0, 3)", "sinc(0)", "sinc(pi)"]), ["24", "[1; 3; 6; 10]", "[0; 0.25; 0.5; 0.75; 1]", "2", "3", "1", "0"])
+    assert says("linspace(1 'm, 2 'm, 3)", "[1 'm; 1.5 'm; 2 'm]")
+    assert has("mode([1; 2; 3])", "no value occurs")
+    assert has("log2(0)", "positive")
+}
+
+test "e14 bessel functions match references" {
+    assert near("besselJ(0, 1)", 0.7651976865579666, 1.0e-14)
+    assert near("besselJ(2, 5)", 0.04656511627775222, 1.0e-13)
+    assert near("besselY(0, 1)", 0.08825696421567696, 1.0e-13)
+    assert near("besselY(1, 10)", 0.2490154242069539, 1.0e-13)
+    assert near("besselI(0, 1)", 1.2660658777520082, 1.0e-14)
+    assert near("besselI(2, 3)", 2.245212440929951, 1.0e-14)
+    assert near("besselK(0, 1)", 0.42102443824070834, 1.0e-13)
+    assert near("besselK(2, 2)", 0.2537597545660559, 1.0e-13)
+    assert has("besselY(0, 0)", "x > 0")
+    assert has("besselJ(0.5, 1)", "whole number")
+}
+
+test "e15 mod keeps the sign of the dividend" {
+    assert all_say(calc(["mod(-30, 360)", "mod(390, 360)", "mod(mod(-30, 360) + 360, 360)"]), ["-30", "30", "330"])
+}
+
+/// A number or an error in words: never NaN, never ∞ from finite numbers.
+fn tame(src: str) -> bool {
+    let lines: Vec<str> = []
+    lines.push(src.clone())
+    let out = ws_outcomes(4, lines)
+    if out[0].error.is_some() { return true }
+    let ok = match out[0].value {
+        .Some(v) => match v {
+            .Num(q) => q.v == q.v && (src.contains("inf") || std.f64.is_finite(q.v)),
+            _ => true,
+        },
+        .None => true,
+    }
+    if !ok { let _ = dbg("$src is NaN or ∞") }
+    ok
+}
+
+const ODD: [str; 9] = ["0", "-1", "1e308", "-1e308", "1e-320", "inf", "-inf", "stdev([1e200;-1e200])", "2.5"]
+
+test "extreme arguments never panic or overflow in silence, two arguments" {
+    let two: [str; 18] = ["hypot", "mode", "median", "stdev", "Var", "mean", "min", "max", "nCr", "nPr", "gcd", "lcm", "besselJ", "besselY", "besselI", "besselK", "mod", "atan2"]
+    let bad: u64 = 0
+    for i in 0..9u64 {
+        for j in 0..9u64 {
+            let a = ODD[i]
+            let b = ODD[j]
+            for k in 0..18u64 {
+                let f = two[k]
+                if !tame("$f($a, $b)") { bad += 1 }
+            }
+        }
+    }
+    assert bad == 0
+}
+
+test "extreme arguments never panic or overflow in silence, three arguments" {
+    let bad: u64 = 0
+    for i in 0..9u64 {
+        for j in 0..9u64 {
+            for k in 0..9u64 {
+                let a = ODD[i]
+                let b = ODD[j]
+                let c = ODD[k]
+                if !tame("clamp($a, $b, $c)") { bad += 1 }
+                if !tame("mean(linspace($a, $b, 3))") { bad += 1 }
+                if !tame("norme([$a; $b; $c])") { bad += 1 }
+                if !tame("percentile([$a; $b; $c], 0.3)") { bad += 1 }
+                if !tame("median($a, $b, $c, $a)") { bad += 1 }
+            }
+        }
+    }
+    assert bad == 0
+}
+
+test "large values that fit come out" {
+    assert near("linspace(-1e308, 1e308, 3)[2]", 0.0, 1.0e-9)
+    assert near("linspace(-1e308, 1e308, 5)[4]", 5.0e307, 1.0e-9)
+    assert near("norme([3e200; 4e200])", 5.0e200, 1.0e-9)
+    assert near("median(1.5e308, 1.7e308)", 1.6e308, 1.0e-9)
+    assert near("percentile([-1.5e308; 1.7e308], 0.5)", 1.0e307, 1.0e-9)
+    assert near("besselK(0, 1e-320)", 736.9431724066324, 1.0e-9)
+    assert near("besselK(1, 1e-300)", 1.0e300, 1.0e-9)
+    assert near("besselI(0, 713)", 6.705128263670996e307, 1.0e-9)
+    assert near("besselI(1000, 800)", 1.7850006513554681e99, 1.0e-9)
+}
+
+fn close_value(src: str, want: f64) -> bool {
+    let got = value_of(src)
+    let ok = std.f64.copysign(got - want, 1.0) < 1.0e-6
+    if !ok { let _ = dbg("$src = $got (${one_line(src)}), want $want") }
+    ok
+}
+
+test "a plain zero fits everywhere" {
+    assert close_value("hypot(0, 3 'm)/(1 'm)", 3.0)
+    assert close_value("hypot(3 'm, 0)/(1 'm)", 3.0)
+    assert close_value("norm([0; 3 'm; 4 'm])/(1 'm)", 5.0)
+    assert close_value("norme([0; 3 'm; 4 'm])/(1 'm)", 5.0)
+    assert close_value("mean([0; 3 'm])/(1 'm)", 1.5)
+    assert close_value("median(0, 3 'm, 4 'm)/(1 'm)", 3.0)
+    assert close_value("stdev(0, 2 'm)/(1 'm)", 1.0)
+    assert close_value("mode(0, 0, 2 'm)/(1 'm)", 0.0)
+    assert close_value("dot([0; 2 'm], [1 'N; 3 'N])/(1 'N*'m)", 6.0)
+    assert close_value("det([2 'm, 0; 0, 3 'm])/(1 'm^2)", 6.0)
+    assert close_value("int(if(x < 1, 0, 2 'm), x, 0, 2)/(1 'm)", 2.0)
+    assert close_value("int(if(x < 1, 2 'm, 0), x, 0, 2)/(1 'm)", 2.0)
+    assert close_value("clamp(3 'm, 0, 5 'm)/(1 'm)", 3.0)
+    assert close_value("max(0, 3 'm)/(1 'm)", 3.0)
+    for src in ["hypot(1, 3 'm)", "norm([1; 3 'm])", "median(1, 3 'm)", "int(if(x<1, 1, 1 'm), x, 0, 2)"] {
+        assert value_of(src) != value_of(src)
+    }
+}
+
+// ---- integrals.rs ----
+
+test "known integrals, as integrals.rs" {
+    let e = std.f64.E
+    let pi = std.f64.PI
+    assert integral("int(x^2, x, 0, 3)", 9.0)
+    assert integral("int(exp(x), x, 0, 1)", e - 1.0)
+    assert integral("int(cos(x), x, 0, pi/2)", 1.0)
+    assert integral("int(1/(1+x^2), x, 0, 1)", pi / 4.0)
+    assert integral("int(x*exp(-x), x, 0, 5)", 1.0 - 6.0 * std.f64.exp(-5.0))
+    assert integral("int(sqrt(1-x^2), x, -1, 1)", pi / 2.0)
+    assert integral("int(x^10, x, -1, 2)", 2049.0 / 11.0)
+    assert integral("int(sin(4*x)^2, x, 0, pi)", pi / 2.0)
+    assert integral("int(sin(8*x)^2, x, 0, 2*pi)", pi)
+    assert integral("int(cos(50*x), x, 0, pi/10)", 0.0)
+    assert integral("int(sin(x)^2*cos(x)^2, x, 0, 2*pi)", pi / 4.0)
+    assert integral("int(x*sin(30*x), x, 0, pi)", -pi / 30.0)
+    assert integral("int(sin(x), x, 0, 2*pi)", 0.0)
+    assert integral("int(x^3, x, -2, 2)", 0.0)
+    assert integral("int(sin(x)^3, x, -pi, pi)", 0.0)
+    assert integral("int(exp(-1e6*(x-0.3)^2), x, 0, 1)", std.f64.pow(pi / 1.0e6, 0.5))
+    assert integral("int(exp(-1e4*(x-0.5)^2), x, 0, 1)", std.f64.pow(pi / 1.0e4, 0.5))
+    assert integral("int(1/(1+1e6*(x-0.7)^2), x, 0, 1)", (std.f64.atan(1.0e3 * 0.3) + std.f64.atan(1.0e3 * 0.7)) / 1.0e3)
+    assert integral("int(1/sqrt(x), x, 0, 1)", 2.0)
+    assert integral("int(ln(x), x, 0, 1)", -1.0)
+    assert integral("int(x^(-0.9), x, 0, 1)", 10.0)
+    assert integral("int(ln(x)^2, x, 0, 1)", 2.0)
+    assert integral("int(1/sqrt(x*(1-x)), x, 0, 1)", pi)
+    assert integral("int(x, x, 3, 0)", -4.5)
+    assert integral("int(x, x, 2, 2)", 0.0)
+    assert integral("int(exp(-x), x, 0, inf)", 1.0)
+    assert integral("int(exp(-x^2), x, -inf, inf)", std.f64.pow(pi, 0.5))
+    assert integral("int(1/x^2, x, 1, inf)", 1.0)
+    assert integral("int(1/(1+x^2), x, -∞, ∞)", pi)
+    assert integral("int(exp(x), x, -inf, 0)", 1.0)
+    assert integral("int(x*exp(-x), x, 0, ∞)", 1.0)
+}
+
+fn integral(src: str, want: f64) -> bool {
+    let got = value_of(src)
+    let ok = std.f64.copysign(got - want, 1.0) <= 1.0e-8 * std.f64.max(std.f64.copysign(want, 1.0), 1.0e-3)
+    if !ok { let _ = dbg("$src = $got (${one_line(src)}), want $want") }
+    ok
+}
+
+test "a singular upper end is good to a millionth" {
+    assert std.f64.copysign(value_of("int(1/sqrt(1-x), x, 0, 1)") - 2.0, 1.0) <= 2.0e-6
+    assert std.f64.copysign(value_of("int(1/sqrt(x-1), x, 1, 2)") - 2.0, 1.0) <= 2.0e-6
+    assert has("int(1/(1-x), x, 0, 1)", "diverge")
+}
+
+fn value_in_dim(src: str, want: f64, m: i32, kg: i32, s: i32) -> bool {
+    let lines: Vec<str> = []
+    lines.push(src.clone())
+    let out = ws_outcomes(4, lines)
+    let ok = match out[0].value {
+        .Some(v) => match v {
+            .Num(q) => std.f64.copysign(q.v - want, 1.0) < 1.0e-8 && q.dim == quire.units.Dim.ints([m, kg, s, 0, 0, 0, 0]),
+            _ => false,
+        },
+        .None => false,
+    }
+    if !ok { let _ = dbg("$src: wrong value or units") }
+    ok
+}
+
+test "integrals keep units" {
+    assert value_in_dim("int(x^2, x, 0, 3 'm)", 9.0, 3, 0, 0)
+    assert value_in_dim("int(2 'N/'m, x, 0 'm, 5 'm)", 10.0, 1, 1, -2)
+    assert value_in_dim("int(exp(-x/(1 'm)), x, 0 'm, inf)", 1.0, 1, 0, 0)
+}
+
+test "a divergent integral says so" {
+    for src in ["int(1/x, x, 0, 1)", "int(1/x^2, x, 0, 1)", "int(1/x, x, 1, inf)"] {
+        assert has(src, "diverge")
+        assert !one_line(src).contains("division by zero")
+    }
+}
+
+test "inf is infinity unless defined" {
+    assert std.f64.is_infinite(value_of("inf"))
+    assert value_of("-infinity") < 0.0
+    let out = ws_outcomes(4, ["inf:=3", "inf+1"])
+    assert out[1].value is .Some(v) && v is .Num(q) && q.v == 4.0
+}
+
+test "recursion through the worksheet stops with a message, not a crash" {
+    let got = calc(["g(n) := if(n < 1, 0, 1 + g(n - 1))", "g(250)", "g(300)"])
+    assert got[1] == "250"
+    assert got[2] == "g calls itself too deeply"
+}

@@ -341,62 +341,20 @@ priv fn compare_chain(env: Env, mut it: Interp, first: quire.ast.Expr, rest: Vec
     Value.bool(holds)
 }
 
-/// Element (1-based) of a matrix.
-priv fn element_of(m: Matrix, idx: [i64]) -> Value fails { EvalError } {
-    let r: i64 = 0
-    let c: i64 = 0
-    if idx.len() == 1 {
-        if m.cols == 1 {
-            r = idx[0]
-            c = 1
-        } else if m.rows == 1 {
-            r = 1
-            c = idx[0]
-        } else {
-            fail ierr("a ${m.rows}×${m.cols} matrix needs two indices")
-        }
-    } else if idx.len() == 2 {
-        r = idx[0]
-        c = idx[1]
-    } else {
-        fail ierr("too many indices")
-    }
-    if r < 1 || c < 1 || r > m.rows.to_i64() || c > m.cols.to_i64() {
-        fail ierr("index ($r, $c) is outside the ${m.rows}×${m.cols} matrix (indices start at 1)")
-    }
-    m.data[(r - 1).to_u64() * m.cols + (c - 1).to_u64()].clone()
-}
-
-priv fn indices(values: Vec<Value>) -> Vec<i64> fails { EvalError } {
-    let out: Vec<i64> = Vec.with_capacity(values.len())
-    for v in values { out.push(quire.eval.ops.as_int(v, "an index")?) }
-    out
-}
-
-priv fn element_value(base: Value, ix: Vec<Value>) -> Value fails { EvalError } {
-    match base {
-        .Matrix(m) => element_of(m, indices(ix)?)?,
-        // a formula with an index is a formula: x[2] for x with no value
-        .Sym(e) => quire.eval.symbolic.element(e, ix)?,
-        _ => fail ierr("indexing needs a matrix, not ${quire.eval.ops.kind(base)}"),
-    }
-}
-
 priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.ast.Expr>) -> Value fails { EvalError } {
     // `M[i, j]` reads the matrix where it is, without copying it
     if base is .Ident(name) && holds_matrix(env, it, name) {
         note_shadow(mut it, name)
         let ix = eval_all(env, mut it, at)?
-        let idx = indices(ix)?
         if local_at(it, name) is .Some(i) {
             return match it.frames[it.frames.len() - 1].vals[i] {
-                .Val(v) => match v { .Matrix(m) => element_of(m, idx)?, _ => fail ierr("$name has changed") },
+                .Val(v) => quire.eval.builtins.index(v, ix)?,
                 _ => fail ierr("$name has changed"),
             }
         }
         return match env.get_at(name, it.at) {
             .Some(b) => match b {
-                .Val(v) => match v { .Matrix(m) => element_of(m, idx)?, _ => fail ierr("$name has changed") },
+                .Val(v) => quire.eval.builtins.index(v, ix)?,
                 _ => fail ierr("$name has changed"),
             },
             .None => fail ierr("$name has changed"),
@@ -404,7 +362,9 @@ priv fn element(env: Env, mut it: Interp, base: quire.ast.Expr, at: Vec<quire.as
     }
     let b = eval(env, mut it, base)?
     let ix = eval_all(env, mut it, at)?
-    element_value(b, ix)?
+    // a formula with an index is a formula: x[2] for x with no value
+    if b is .Sym(e) { return quire.eval.symbolic.element(e, ix)? }
+    quire.eval.builtins.index(b, ix)?
 }
 
 priv fn matrix(env: Env, mut it: Interp, rows: Vec<Vec<quire.ast.Expr>>) -> Value fails { EvalError } {
@@ -757,7 +717,7 @@ priv fn call_builtin(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Ex
     if r4.is_some() { return took(move r4)? }
     let r5 = quire.eval.extras.call(name, vals)?
     if r5.is_some() { return took(move r5)? }
-    if unsupported_why(name) is .Some(why) { fail ierr(why) }
+    if quire.eval.special.unsupported(name) is .Some(why) { fail ierr(why) }
     // one of the document's functions, called with another number of arguments
     for k in 0..17u64 {
         if k == args.len() { continue }
@@ -772,19 +732,6 @@ priv fn call_builtin(env: Env, mut it: Interp, name: str, args: Vec<quire.ast.Ex
 priv fn took(move r: Option<Value>) -> Value fails { EvalError } {
     let .Some(v) = move r else { fail ierr("no result") }
     v
-}
-
-/// Why `name` is not a function in Quire, when that deserves more than "not a known function".
-priv fn unsupported_why(name: str) -> Option<str> {
-    match name {
-        "random" => .Some("random is not supported: a worksheet gives the same results every time it is calculated"),
-        "eigenvals" | "numden" => .Some("$name is not supported yet"),
-        "wfile" | "rfile" | "dfile" | "ImportData" => .Some("$name reads or writes files, which worksheets in Quire don't do: for data, use Insert ▸ Table from CSV…"),
-        "last" => .Some("last is not a built-in function: write v[length(v)] for the last element"),
-        "lookup" => .Some("lookup is not a built-in function: findrows(M, x, j) picks the rows whose column j is x"),
-        "SetUnits" => .Some("SetUnits is not a built-in function: multiply by the unit instead (x*1 m)"),
-        _ => .None,
-    }
 }
 
 /// Calls a user function: its body sees the names bound where it was defined.
@@ -1174,7 +1121,7 @@ priv fn show_quantity(env: Env, q: Quantity) -> str {
     try {
         out = format_value(.Num(q), DisplaySpec {}, DisplaySettings {}, env.units, [])?
     } catch {
-        EvalError { .. } => { out = "${q.v}" },
+        EvalError { .. } => { out = quire.eval.builtins.num_text(q.v) },
     }
     out
 }

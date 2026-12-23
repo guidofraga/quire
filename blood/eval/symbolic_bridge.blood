@@ -168,49 +168,92 @@ priv fn bridge_num(x: f64) -> Sx {
     Sx.N(Num.Float(x))
 }
 
-/// Rewrites the indexed names of `e` into symbols (`mangle`) or back.
-priv fn mangle(e: quire.ast.Expr, back: bool) -> quire.ast.Expr {
+/// `e` rebuilt: where `f` gives a replacement for a node, that replaces the node.
+priv fn rewrite(e: quire.ast.Expr, f: quire.ast.Expr -> Option<quire.ast.Expr>) -> quire.ast.Expr {
+    if f(e) is .Some(r) { return r.clone() }
     match e {
-        .Index { base, at } => {
-            if !back && base is .Ident(name) { return .Ident(element_name(name, at)) }
-            .Index { base: mangle(base, back), at: mangle_all(at, back) }
-        },
-        .Ident(name) => {
-            if back && name.contains("[") {
-                try {
-                    let out = quire.ast.parse(name)?
-                    return out
-                } catch {
-                    quire.ast.ParseError { .. } => {},
-                }
-            }
-            e.clone()
-        },
-        .Paren(x) => .Paren(mangle(x, back)),
-        .Unary { op, x } => .Unary { op, x: mangle(x, back) },
-        .Factorial(x) => .Factorial(mangle(x, back)),
-        .Binary { op, a, b } => .Binary { op, a: mangle(a, back), b: mangle(b, back) },
-        .Range { from, to } => .Range { from: mangle(from, back), to: mangle(to, back) },
+        .Paren(x) => .Paren(rewrite(x, f)),
+        .Unary { op, x } => .Unary { op, x: rewrite(x, f) },
+        .Factorial(x) => .Factorial(rewrite(x, f)),
+        .Binary { op, a, b } => .Binary { op, a: rewrite(a, f), b: rewrite(b, f) },
+        .Range { from, to } => .Range { from: rewrite(from, f), to: rewrite(to, f) },
         .Compare { first, rest } => {
             let links: Vec<quire.ast.CmpLink> = []
-            for l in rest { links.push(quire.ast.CmpLink { op: l.op, x: mangle(l.x, back) }) }
-            .Compare { first: mangle(first, back), rest: links }
+            for l in rest { links.push(quire.ast.CmpLink { op: l.op, x: rewrite(l.x, f) }) }
+            .Compare { first: rewrite(first, f), rest: links }
         },
-        .Call { name, args } => .Call { name: name.clone(), args: mangle_all(args, back) },
+        .Call { name, args } => .Call { name: name.clone(), args: rewrite_all(args, f) },
+        .Index { base, at } => .Index { base: rewrite(base, f), at: rewrite_all(at, f) },
         .Matrix(rows) => {
             let out: Vec<Vec<quire.ast.Expr>> = []
-            for r in rows { out.push(mangle_all(r, back)) }
+            for r in rows { out.push(rewrite_all(r, f)) }
             .Matrix(out)
         },
-        .Define { lhs, rhs, global } => .Define { lhs: mangle(lhs, back), rhs: mangle(rhs, back), global },
+        .Define { lhs, rhs, global } => .Define { lhs: rewrite(lhs, f), rhs: rewrite(rhs, f), global },
         _ => e.clone(),
     }
 }
 
-priv fn mangle_all(xs: Vec<quire.ast.Expr>, back: bool) -> Vec<quire.ast.Expr> {
+priv fn rewrite_all(xs: Vec<quire.ast.Expr>, f: quire.ast.Expr -> Option<quire.ast.Expr>) -> Vec<quire.ast.Expr> {
     let out: Vec<quire.ast.Expr> = []
-    for x in xs { out.push(mangle(x, back)) }
+    for x in xs { out.push(rewrite(x, f)) }
     out
+}
+
+/// Indexed names are symbols with the index in their name (`x[2]`) inside the symbolic module.
+priv fn mangled_node(e: quire.ast.Expr) -> Option<quire.ast.Expr> {
+    if e is .Index { base, at } && base is .Ident(name) { return .Some(.Ident(element_name(name, at))) }
+    .None
+}
+
+/// Undoes `mangled_node`: a symbol named `x[2]` becomes the index node `x[2]`.
+priv fn remangled_node(e: quire.ast.Expr) -> Option<quire.ast.Expr> {
+    if e is .Ident(name) && name.contains("[") {
+        try {
+            let out = quire.ast.parse(name)?
+            return .Some(out)
+        } catch {
+            quire.ast.ParseError { .. } => {},
+        }
+    }
+    .None
+}
+
+priv fn mangle(e: quire.ast.Expr) -> quire.ast.Expr { rewrite(e, { x => mangled_node(x) }) }
+priv fn remangle(e: quire.ast.Expr) -> quire.ast.Expr { rewrite(e, { x => remangled_node(x) }) }
+
+/// Writes the formulas of globals into a function body, so that each call works them out
+/// again with its own arguments. `lookup` gives the replacement for a name, if any.
+pub fn inline(body: quire.ast.Expr, lookup: str -> Option<quire.ast.Expr>) -> quire.ast.Expr {
+    rewrite(body, { x => inline_node(x, lookup) })
+}
+
+priv fn inline_node(e: quire.ast.Expr, lookup: str -> Option<quire.ast.Expr>) -> Option<quire.ast.Expr> {
+    if e is .Ident(name) { return lookup(name) }
+    .None
+}
+
+/// The formula a global holds under `name`, to write into a function body.
+priv fn global_formula(env: quire.eval.Env, name: str, params: Vec<str>) -> Option<quire.ast.Expr> {
+    for p in params {
+        if p == name { return .None }
+    }
+    let .Some(b) = env.get(name) else { return .None }
+    if b is .Val(v) && has_sym(v) {
+        try {
+            let e = expr_of(v)?
+            return .Some(e)
+        } catch {
+            quire.eval.EvalError { .. } => {},
+        }
+    }
+    .None
+}
+
+/// SMath mode: a function body that names a global formula (or a matrix holding formulas) gets
+/// the formula written into it. The caller applies this only to marked-units documents.
+pub fn inline_formulas(env: quire.eval.Env, body: quire.ast.Expr, params: Vec<str>) -> quire.ast.Expr {
+    inline(body, { name => global_formula(env, name, params) })
 }
 
 /// Refuses a formula that has grown past `BRIDGE_NODES` or too deep to walk.
@@ -229,7 +272,7 @@ priv fn to_s(v: quire.eval.Value, mut w: Work) -> Sx fails { quire.eval.EvalErro
         .Sym(e) => {
             let env = quire.eval.Env.new()
             let cx = Ctx {}
-            let m = mangle(e, false)
+            let m = mangle(e)
             let s = from_expr(env, m, mut cx, mut w)?
             bridge_check(s, mut w)?
             s
@@ -258,7 +301,7 @@ priv fn from_s(s: Sx, mut w: Work) -> quire.eval.Value fails { quire.eval.EvalEr
     } else {
         e = to_expr(shown, mut w)
     }
-    bounded(mangle(e, true))?
+    bounded(remangle(e))?
 }
 
 /// `a op b` where at least one side is a formula.

@@ -10,11 +10,13 @@ namespace quire.smath
 pub struct SmathError { message: str }
 /// A binary embedded in the worksheet; `path` is `assets/<first 16 hex of sha256>.<ext>`.
 pub struct Asset { path: str, bytes: Vec<u8> }
-pub struct Imported { document_json: str, results: Vec<quire.doc.Entry> = [], warnings: Vec<str> = [], assets: Vec<Asset> = [] }
+/// How many regions of one kind were converted (`math`, `text`, `legacy:plot`, ...).
+pub struct Stat { name: str, count: u64 }
+pub struct Imported { document_json: str, results: Vec<quire.doc.Entry> = [], warnings: Vec<str> = [], assets: Vec<Asset> = [], stats: Vec<Stat> = [] }
 
 /// Convert the XML text of a `.sm` worksheet; a non-empty `file_name` is recorded in
 /// `meta.source.file`. FROZEN signature.
 pub fn convert(xml: str, file_name: str) -> Imported fails { SmathError } {
     let d = dom_parse(xml)?
-    convert_dom(d, file_name)?
+    convert_dom(d, file_name)
 }

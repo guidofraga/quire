@@ -4,7 +4,7 @@ namespace quire.app
 pub struct Template { name: str, json: str }
 
 pub fn template_names() -> Vec<str> {
-    ["Blank document", "Steel beam", "Bolted connection", "Calculus", "Load combinations", "Footing", "Lab report", "pipe", "projectile", "rc-filter", "rc-section", "report"]
+    ["Blank document", "Steel beam", "Bolted connection", "Calculus", "Load combinations", "Footing", "Lab report", "Pipe flow", "Projectile", "RC filter", "RC section", "Report"]
 }
 
 pub fn template_json(i: u64) -> str {

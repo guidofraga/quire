@@ -73,6 +73,8 @@ struct Converter {
     asset_shas: Set<str> = Set.new()
     results: Vec<quire.doc.Entry> = []
     warnings: Vec<str> = []
+    /// Sorted by name.
+    stats: Vec<Stat> = []
     math_sizes: Tally = Tally {}
     /// Current `<region>` nesting, bounded by `MAX_REGION_DEPTH`.
     region_depth: u64 = 0
@@ -83,6 +85,19 @@ struct Converter {
 }
 
 priv fn warn(mut c: Converter, message: str) { c.warnings.push(message.clone()) }
+
+priv fn count(mut c: Converter, name: str, by: u64) {
+    let at: u64 = 0
+    while at < c.stats.len() {
+        if c.stats[at].name == name {
+            c.stats[at].count += by
+            return
+        }
+        if std.text.cmp(c.stats[at].name, name) is .Greater { break }
+        at += 1
+    }
+    let _ = try c.stats.insert(at, Stat { name: name.clone(), count: by })
+}
 
 priv fn set_result(mut c: Converter, id: str, text: str) {
     c.results.push(quire.doc.Entry { id: id.clone(), text: text.clone() })
@@ -315,6 +330,7 @@ priv fn page(mut c: Converter, d: Dom, settings: Option<u64>) -> JObj {
             jset(mut bg, "src", jstr(src))
             jset(mut bg, "fit", jstr(fit))
             list.push(jobject(bg))
+            count(mut c, "background", 1)
         }
         if !list.is_empty() { jset(mut out, "backgrounds", jlist(list)) }
     }
@@ -350,7 +366,7 @@ priv fn body_font(c: Converter) -> (str, str) {
     ("Arial", "10")
 }
 
-priv fn convert_dom(d: Dom, file_name: str) -> Imported fails { SmathError } {
+priv fn convert_dom(d: Dom, file_name: str) -> Imported {
     let c = Converter {}
     let settings = xchild(d, 0, "settings")
     let out = JObj {}
@@ -394,5 +410,6 @@ priv fn convert_dom(d: Dom, file_name: str) -> Imported fails { SmathError } {
         results: std.mem.take(mut c.results),
         warnings: std.mem.take(mut c.warnings),
         assets: std.mem.take(mut c.assets),
+        stats: std.mem.take(mut c.stats),
     }
 }

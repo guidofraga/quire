@@ -71,7 +71,7 @@ fn math_line(s: State, mut v: ui.View<Msg>, item: Item) {
     if item.error != "" { line_text(mut v, "error", item.error, px(s, 11.0), 0, error_ink()) }
 }
 
-fn djot_view(s: State, mut v: ui.View<Msg>, source: str) {
+fn djot_view(s: State, mut v: ui.View<Msg>, source: str, number: str) {
     let i: u64 = 0
     for line in source.split("\n") {
         i += 1
@@ -82,7 +82,8 @@ fn djot_view(s: State, mut v: ui.View<Msg>, source: str) {
             else if text.starts_with("### ") { (16.0, 2u8, plain(text[4..].clone())) }
             else if text.starts_with("- ") { (13.5, 0u8, "• ${plain(text[2..].clone())}") }
             else { (13.5, 0u8, plain(text)) }
-        line_text(mut v, "l${i}", body, px(s, size), face, page_ink())
+        let shown = if number != "" && text.starts_with("#") { "${number} ${body}" } else { body.clone() }
+        line_text(mut v, "l${i}", shown, px(s, size), face, page_ink())
     }
 }
 
@@ -95,7 +96,7 @@ fn table_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             for c in 0..item.rows[r].len() {
                 let style = v.style(ui.Style {
                     border: .Some(rgb(0x9aa0aa)), border_w: 0.5, clip_children: true
-                    bg: .Some(if r == 0 { rgb(0xf4f5f7) } else { paper() })
+                    bg: .Some(if (item.head_row && r == 0) || (item.head_col && c == 0) { rgb(0xf4f5f7) } else { paper() })
                 })
                 v.col_ix(c, ui.Box { w: .Fixed(px(s, cell_w)), h: .Fixed(px(s, 27.0)), style, pad: ui.Insets.xy(px(s, 6.0), px(s, 4.0)) }) { mut v =>
                     if editing_at is .Some(at) && at.0 == r && at.1 == c {
@@ -105,7 +106,7 @@ fn table_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
                         }
                     } else {
                         v.on_click(.Cell { id: item.id.clone(), row: r, col: c })
-                        line_text(mut v, "t", item.rows[r][c], px(s, 12.5), if r == 0 { 2u8 } else { 0u8 }, page_ink())
+                        line_text(mut v, "t", item.rows[r][c], px(s, 12.5), if (item.head_row && r == 0) || (item.head_col && c == 0) { 2u8 } else { 0u8 }, page_ink())
                     }
                 }
             }
@@ -116,7 +117,8 @@ fn table_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
 
 fn content_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
     if item.kind == "math" { math_line(s, mut v, item) }
-    else if item.kind == "text" { djot_view(s, mut v, item.source) }
+    else if item.kind == "text" { djot_view(s, mut v, item.source, item.number) }
+    else if item.kind == "toc" { contents_view(s, mut v, item) }
     else if item.kind == "table" { table_view(s, mut v, item, p) }
     else {
         let frame = v.style(ui.Style { bg: .Some(rgb(0xf6f7f9)), border: .Some(rgb(0xd7d9de)), border_w: 1.0 })
@@ -145,5 +147,21 @@ fn editor_view(s: State, mut v: ui.View<Msg>, item: Item, p: Palette) {
             if ed.preview != "" { line_text(mut v, "result", "= ${ed.preview}", px(s, 15.0), 0, result_ink()) }
         }
         if ed.preview_error != "" { line_text(mut v, "error", ed.preview_error, px(s, 11.0), 0, error_ink()) }
+    }
+}
+
+fn contents_view(s: State, mut v: ui.View<Msg>, item: Item) {
+    for r in 0..item.rows.len() {
+        let mark = item.rows[r][0]
+        let text = item.rows[r][1]
+        v.row_ix(r, ui.Box { h: .Fixed(px(s, 22.0)), gap: px(s, 8.0), align: .Center }) { mut v =>
+            if mark == "title" { line_text(mut v, "t", text, px(s, 17.0), 2, page_ink()) }
+            else if mark == "bad" { line_text(mut v, "t", text, px(s, 13.0), 2, error_ink()) }
+            else if mark == "good" { line_text(mut v, "t", text, px(s, 13.0), 2, ok_ink()) }
+            else {
+                if mark != "" { line_text(mut v, "m", mark, px(s, 13.0), 2, if mark == "✗" { error_ink() } else { ok_ink() }) }
+                line_text(mut v, "t", text, px(s, 13.0), 0, page_ink())
+            }
+        }
     }
 }
