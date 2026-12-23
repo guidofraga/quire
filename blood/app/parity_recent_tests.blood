@@ -1,0 +1,24 @@
+/// app/src/recent.test.ts: the lists of the desktop app Quire was are carried over once.
+namespace quire.app
+
+test "parity recent: the desktop app's lists are carried over once and only read" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("quire-recent")?
+        let home = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let env = std.sys.EnvMap.from([("HOME", home.clone())])?
+        provide { std.sys.Env.Fixed(env) } {
+            let theirs = std.path.join(home, ".local/share/org.quire.desktop")
+            std.sys.Fs.make_dir_all(theirs)?
+            let saved = "{\"documents\":[\"/d/A.quire\",\"relative\",\"/d/B.quirez\"],\"notebooks\":[\"/n/Book\"]}"
+            std.sys.Fs.write_atomic(std.path.join(theirs, "recent.json"), std.bytes.of_str(saved))?
+            let first = load_recent()
+            assert first.len() == 3 && first[0] == "/d/A.quire" && first[1] == "/d/B.quirez" && first[2] == "/n/Book"
+            assert std.sys.Fs.read_text(std.path.join(theirs, "recent.json"))? == saved
+            // once: ours is the list from then on, also after it is cleared
+            let s = State.new()
+            store_recent(mut s)
+            assert load_recent().is_empty()
+        }
+    }
+}
