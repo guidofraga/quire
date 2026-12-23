@@ -81,6 +81,8 @@ pub struct State {
     private_run: bool = false
     /// The free canvas (`page.view` is not "pages"): no sheets, a dotted ground.
     canvas: bool = false
+    /// Math size in px: 14 with the current typography, 16 without (the free canvas's).
+    math_size: f32 = 14.0
     /// The region being dragged and where it was.
     drag: Option<(str, f64, f64)> = Option.None
     geom: PageGeom = PageGeom {}
@@ -860,6 +862,8 @@ pub fn State.refresh(mut s: State) {
     let report = quire.service.report(s.doc)
     let items: Vec<Item> = []
     s.geom = page_geom(s.doc)
+    let typography = if s.doc.json.get_view("styles") is .Some(st) { member_num(st.to_owned(), "typography") ?? 0.0 } else { 0.0 }
+    s.math_size = if typography >= 2.0 { 14.0 } else { 16.0 }
     let view = if s.doc.json.get_view("page") is .Some(page) { member_str(page.to_owned(), "view") } else { "" }
     s.canvas = view != "pages"
     if s.canvas {
@@ -951,7 +955,7 @@ pub fn State.refresh(mut s: State) {
     }
     s.pages = paginate(mut items, s.geom)
     for it in items { s.text.set_page(it.id, (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
-    align_notes(mut items)
+    align_notes(mut items, s.math_size)
     s.items = move items
 }
 
@@ -1159,10 +1163,11 @@ pub fn State.may_discard(mut s: State, what: str) -> bool {
 
 /// The height of one row of a contents or summary list; a check is as tall as its formula.
 pub fn contents_row_height(items: Vec<Item>, row: Vec<str>) -> f64 {
+    let size = MATH_SIZE
     if row.len() > 2 {
         for it in items {
             if it.id == row[2] {
-                let (asc, desc) = baseline_of(it, MATH_SIZE)
+                let (asc, desc) = baseline_of(it, size)
                 return std.f64.max((asc + desc).to_f64() + 4.0, 22.0)
             }
         }
@@ -1172,12 +1177,12 @@ pub fn contents_row_height(items: Vec<Item>, row: Vec<str>) -> f64 {
 
 /// Lines the notes of formulas one under another at the same left edge up into a column
 /// (`noteAlign.ts`): the widest formula sets it, unless that would reach a region beside.
-fn align_notes(mut items: Vec<Item>) {
+fn align_notes(mut items: Vec<Item>, size: f32) {
     let widths: Vec<f64> = []
     for it in items {
         let w = 0.0
         if it.kind == "math" && it.note != "" && it.input is .Some(e) {
-            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, MATH_SIZE, names_of(it))
+            let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, size, names_of(it))
             w = m.0.to_f64()
         }
         widths.push(w)
@@ -1207,7 +1212,11 @@ fn align_notes(mut items: Vec<Item>) {
                 if widths[j] == 0.0 { break }
                 done[j] = true
                 run.push(j)
-            } else if items[j].x < items[i].x { break }
+            } else if items[j].x < items[i].x {
+                // Only a region that reaches into the column ends it.
+                let wide = if widths[j] > 0.0 { widths[j] } else { items[j].w }
+                if items[j].x + wide > items[i].x { break }
+            }
         }
         let col = 0.0
         for j in run { col = std.f64.max(col, widths[j]) }
