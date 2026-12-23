@@ -1,0 +1,625 @@
+/// VP8 key frames, the lossy WebP bit stream, reconstructed as libwebp does (RFC 6386), for data
+/// that may come from anyone: bounded in pixels, `.None` when damaged.
+namespace quire.app
+
+/// The arithmetic decoder over `at..end`; zeros past the end.
+priv struct Coder { at: u64, end: u64, value: u64 = 0, range: u64 = 255, count: u64 = 0, past: u64 = 0 }
+
+priv fn feed(d: [u8], mut c: Coder) -> u64 {
+    if c.at < c.end {
+        c.at += 1
+        return d[c.at - 1].to_u64()
+    }
+    c.past += 1
+    0u64
+}
+
+priv fn coder(d: [u8], at: u64, end: u64) -> Coder {
+    let c = Coder { at, end }
+    let high = feed(d, mut c)
+    let low = feed(d, mut c)
+    c.value = high * 256 + low
+    c
+}
+
+priv fn flag(d: [u8], mut c: Coder, p: u64) -> bool {
+    let split = 1 + (((c.range - 1) * p) >> 8)
+    let big = split << 8
+    let one = c.value >= big
+    if one {
+        c.range -= split
+        c.value -= big
+    } else {
+        c.range = split
+    }
+    while c.range < 128 {
+        c.value = c.value << 1
+        c.range = c.range << 1
+        c.count += 1
+        if c.count == 8 {
+            c.count = 0
+            c.value += feed(d, mut c)
+        }
+    }
+    one
+}
+
+priv fn literal(d: [u8], mut c: Coder, n: u64) -> u64 {
+    let v: u64 = 0
+    for _ in 0..n { v = v * 2 + (if flag(d, mut c, 128) { 1u64 } else { 0u64 }) }
+    v
+}
+
+/// A flag, then `n` bits and a sign; zero when the flag is off.
+priv fn signed(d: [u8], mut c: Coder, n: u64) -> i64 {
+    if !flag(d, mut c, 128) { return 0i64 }
+    let v = literal(d, mut c, n).to_i64()
+    if flag(d, mut c, 128) { -v } else { v }
+}
+
+priv fn within(v: i64, low: i64, high: i64) -> i64 { if v < low { low } else if v > high { high } else { v } }
+
+priv fn vp8_pixel(v: i64) -> u8 { within(v, 0i64, 255i64).to_u8() }
+
+priv struct Plane { wide: u64, data: Vec<u8> }
+
+/// `w` by `h` samples behind a border: 127 above, 129 to the left.
+priv fn plane(w: u64, h: u64) -> Plane {
+    let wide = w + 5
+    let data: Vec<u8> = []
+    for y in 0..h + 1 {
+        for x in 0..wide { data.push(if y == 0 { 127u8 } else if x == 0 { 129u8 } else { 0u8 }) }
+    }
+    Plane { wide, data }
+}
+
+/// A whole-macroblock prediction of `size` square at `at` (mode: DC, V, H, TM).
+priv fn predict(mut p: Plane, at: u64, size: u64, mode: u64, up: bool, left: bool) {
+    let s = p.wide
+    let dc: u64 = 128
+    if mode == 0 {
+        let sum: u64 = 0
+        let half: u64 = if size == 16 { 4 } else { 3 }
+        if up { for i in 0..size { sum += p.data[at - s + i].to_u64() } }
+        if left { for i in 0..size { sum += p.data[at + i * s - 1].to_u64() } }
+        if up && left { dc = (sum + size) >> (half + 1) }
+        else if up || left { dc = (sum + size / 2) >> half }
+    }
+    for y in 0..size {
+        for x in 0..size {
+            let v = if mode == 0 { dc.to_u8() }
+                else if mode == 1 { p.data[at - s + x] }
+                else if mode == 2 { p.data[at + y * s - 1] }
+                else { vp8_pixel(p.data[at + y * s - 1].to_i64() + p.data[at - s + x].to_i64() - p.data[at - s - 1].to_i64()) }
+            p.data[at + y * s + x] = v
+        }
+    }
+}
+
+priv fn avg2(a: u64, b: u64) -> u64 { (a + b + 1) >> 1 }
+
+priv fn avg3(a: u64, b: u64, c: u64) -> u64 { (a + 2 * b + c + 2) >> 2 }
+
+/// A 4x4 luma prediction; `above` is the eight samples over the block and to its right.
+priv fn predict4(mut p: Plane, at: u64, mode: u64, above: [u64; 8]) {
+    let s = p.wide
+    let a = above
+    let x = p.data[at - s - 1].to_u64()
+    let i = p.data[at - 1].to_u64()
+    let j = p.data[at + s - 1].to_u64()
+    let k = p.data[at + 2 * s - 1].to_u64()
+    let l = p.data[at + 3 * s - 1].to_u64()
+    let e: [u64; 9] = [l, k, j, i, x, a[0], a[1], a[2], a[3]]
+    let out: [u64; 16] = [0u64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    if mode == 0 {
+        let v = (a[0] + a[1] + a[2] + a[3] + i + j + k + l + 4) >> 3
+        for n in 0..16u64 { out[n] = v }
+    } else if mode == 1 {
+        let left = [i, j, k, l]
+        for r in 0..4u64 { for c in 0..4u64 { out[r * 4 + c] = within(left[r].to_i64() + a[c].to_i64() - x.to_i64(), 0i64, 255i64).to_u64() } }
+    } else if mode == 2 {
+        for r in 0..4u64 {
+            out[r * 4] = avg3(x, a[0], a[1])
+            for c in 1..4u64 { out[r * 4 + c] = avg3(a[c - 1], a[c], a[c + 1]) }
+        }
+    } else if mode == 3 {
+        let rows = [avg3(x, i, j), avg3(i, j, k), avg3(j, k, l), avg3(k, l, l)]
+        for r in 0..4u64 { for c in 0..4u64 { out[r * 4 + c] = rows[r] } }
+    } else if mode == 4 {
+        for r in 0..4u64 {
+            for c in 0..4u64 {
+                let n = r + c
+                out[r * 4 + c] = if n < 6 { avg3(a[n], a[n + 1], a[n + 2]) } else { avg3(a[6], a[7], a[7]) }
+            }
+        }
+    } else if mode == 5 {
+        for r in 0..4u64 { for c in 0..4u64 { out[r * 4 + c] = avg3(e[3 + c - r], e[4 + c - r], e[5 + c - r]) } }
+    } else if mode == 6 {
+        out = [avg2(x, a[0]), avg2(a[0], a[1]), avg2(a[1], a[2]), avg2(a[2], a[3]),
+            avg3(i, x, a[0]), avg3(x, a[0], a[1]), avg3(a[0], a[1], a[2]), avg3(a[1], a[2], a[3]),
+            avg3(j, i, x), avg2(x, a[0]), avg2(a[0], a[1]), avg2(a[1], a[2]),
+            avg3(k, j, i), avg3(i, x, a[0]), avg3(x, a[0], a[1]), avg3(a[0], a[1], a[2])]
+    } else if mode == 7 {
+        out = [avg2(a[0], a[1]), avg2(a[1], a[2]), avg2(a[2], a[3]), avg2(a[3], a[4]),
+            avg3(a[0], a[1], a[2]), avg3(a[1], a[2], a[3]), avg3(a[2], a[3], a[4]), avg3(a[3], a[4], a[5]),
+            avg2(a[1], a[2]), avg2(a[2], a[3]), avg2(a[3], a[4]), avg3(a[4], a[5], a[6]),
+            avg3(a[1], a[2], a[3]), avg3(a[2], a[3], a[4]), avg3(a[3], a[4], a[5]), avg3(a[5], a[6], a[7])]
+    } else if mode == 8 {
+        out = [avg2(i, x), avg3(i, x, a[0]), avg3(x, a[0], a[1]), avg3(a[0], a[1], a[2]),
+            avg2(j, i), avg3(j, i, x), avg2(i, x), avg3(i, x, a[0]),
+            avg2(k, j), avg3(k, j, i), avg2(j, i), avg3(j, i, x),
+            avg2(l, k), avg3(l, k, j), avg2(k, j), avg3(k, j, i)]
+    } else {
+        out = [avg2(i, j), avg3(i, j, k), avg2(j, k), avg3(j, k, l),
+            avg2(j, k), avg3(j, k, l), avg2(k, l), avg3(k, l, l),
+            avg2(k, l), avg3(k, l, l), l, l,
+            l, l, l, l]
+    }
+    for r in 0..4u64 { for c in 0..4u64 { p.data[at + r * s + c] = out[r * 4 + c].to_u8() } }
+}
+
+priv fn mul1(a: i64) -> i64 { ((a * 20091) >> 16) + a }
+
+priv fn mul2(a: i64) -> i64 { (a * 35468) >> 16 }
+
+/// The inverse transform of the block at `from`, added onto the prediction at `at`.
+priv fn inverse(mut p: Plane, at: u64, coef: [i64; 400], from: u64) {
+    let tmp: [i64; 16] = [0i64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..4u64 {
+        let a = coef[from + i] + coef[from + 8 + i]
+        let b = coef[from + i] - coef[from + 8 + i]
+        let c = mul2(coef[from + 4 + i]) - mul1(coef[from + 12 + i])
+        let e = mul1(coef[from + 4 + i]) + mul2(coef[from + 12 + i])
+        tmp[i * 4] = a + e
+        tmp[i * 4 + 1] = b + c
+        tmp[i * 4 + 2] = b - c
+        tmp[i * 4 + 3] = a - e
+    }
+    for i in 0..4u64 {
+        let dc = tmp[i] + 4
+        let a = dc + tmp[8 + i]
+        let b = dc - tmp[8 + i]
+        let c = mul2(tmp[4 + i]) - mul1(tmp[12 + i])
+        let e = mul1(tmp[4 + i]) + mul2(tmp[12 + i])
+        let row = at + i * p.wide
+        p.data[row] = vp8_pixel(p.data[row].to_i64() + ((a + e) >> 3))
+        p.data[row + 1] = vp8_pixel(p.data[row + 1].to_i64() + ((b + c) >> 3))
+        p.data[row + 2] = vp8_pixel(p.data[row + 2].to_i64() + ((b - c) >> 3))
+        p.data[row + 3] = vp8_pixel(p.data[row + 3].to_i64() + ((a - e) >> 3))
+    }
+}
+
+/// The second-order transform: the DC of each of the sixteen luma blocks, from block 24.
+priv fn hadamard(mut coef: [i64; 400]) {
+    let tmp: [i64; 16] = [0i64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..4u64 {
+        let a0 = coef[384 + i] + coef[396 + i]
+        let a1 = coef[388 + i] + coef[392 + i]
+        let a2 = coef[388 + i] - coef[392 + i]
+        let a3 = coef[384 + i] - coef[396 + i]
+        tmp[i] = a0 + a1
+        tmp[8 + i] = a0 - a1
+        tmp[4 + i] = a3 + a2
+        tmp[12 + i] = a3 - a2
+    }
+    for i in 0..4u64 {
+        let dc = tmp[i * 4] + 3
+        let a0 = dc + tmp[i * 4 + 3]
+        let a1 = tmp[i * 4 + 1] + tmp[i * 4 + 2]
+        let a2 = tmp[i * 4 + 1] - tmp[i * 4 + 2]
+        let a3 = dc - tmp[i * 4 + 3]
+        coef[i * 64] = (a0 + a1) >> 3
+        coef[i * 64 + 16] = (a3 + a2) >> 3
+        coef[i * 64 + 32] = (a0 - a1) >> 3
+        coef[i * 64 + 48] = (a3 - a2) >> 3
+    }
+}
+
+priv fn large(d: [u8], mut c: Coder, probs: Vec<u8>, p: u64) -> u64 {
+    if !flag(d, mut c, probs[p + 3].to_u64()) {
+        if !flag(d, mut c, probs[p + 4].to_u64()) { return 2u64 }
+        return 3 + (if flag(d, mut c, probs[p + 5].to_u64()) { 1u64 } else { 0u64 })
+    }
+    if !flag(d, mut c, probs[p + 6].to_u64()) {
+        if !flag(d, mut c, probs[p + 7].to_u64()) { return 5 + (if flag(d, mut c, 159) { 1u64 } else { 0u64 }) }
+        let high: u64 = if flag(d, mut c, 165) { 2 } else { 0 }
+        return 7 + high + (if flag(d, mut c, 145) { 1u64 } else { 0u64 })
+    }
+    let one: u64 = if flag(d, mut c, probs[p + 8].to_u64()) { 1 } else { 0 }
+    let zero: u64 = if flag(d, mut c, probs[p + 9 + one].to_u64()) { 1 } else { 0 }
+    let cat = 2 * one + zero
+    let extra: [u64; 44] = [173u64, 148, 140, 0, 0, 0, 0, 0, 0, 0, 0, 176, 155, 140, 135, 0, 0, 0, 0, 0, 0, 0, 180, 157, 141, 134, 130, 0, 0, 0, 0, 0, 0, 254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129]
+    let v: u64 = 0
+    for n in 0..11u64 {
+        let q = extra[cat * 11 + n]
+        if q == 0 { break }
+        v = v * 2 + (if flag(d, mut c, q) { 1u64 } else { 0u64 })
+    }
+    v + 3 + (8u64 << cat)
+}
+
+/// One block's tokens into `coef` at `from`; true unless it ended at once.
+priv fn tokens(d: [u8], mut c: Coder, probs: Vec<u8>, kind: u64, ctx: u64, first: u64, dc: i64, ac: i64, mut coef: [i64; 400], from: u64) -> bool {
+    let bands: [u64; 16] = [0u64, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7]
+    let zigzag: [u64; 16] = [0u64, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15]
+    let n = first
+    let p = ((kind * 8 + bands[n]) * 3 + ctx) * 11
+    if !flag(d, mut c, probs[p].to_u64()) { return false }
+    while n < 16 {
+        if !flag(d, mut c, probs[p + 1].to_u64()) {
+            n += 1
+            if n < 16 { p = (kind * 8 + bands[n]) * 33 }
+            continue
+        }
+        let v: u64 = 1
+        let after: u64 = 1
+        if flag(d, mut c, probs[p + 2].to_u64()) {
+            v = large(d, mut c, probs, p)
+            after = 2
+        }
+        let value = v.to_i64() * (if n == 0 { dc } else { ac })
+        coef[from + zigzag[n]] = if flag(d, mut c, 128) { -value } else { value }
+        n += 1
+        if n >= 16 { break }
+        p = ((kind * 8 + bands[n]) * 3 + after) * 11
+        if !flag(d, mut c, probs[p].to_u64()) { break }
+    }
+    true
+}
+
+priv fn bmode(d: [u8], mut c: Coder, at: u64) -> u64 {
+    if !flag(d, mut c, VP8_BMODE_PROBS[at].to_u64()) { return 0u64 }
+    if !flag(d, mut c, VP8_BMODE_PROBS[at + 1].to_u64()) { return 1u64 }
+    if !flag(d, mut c, VP8_BMODE_PROBS[at + 2].to_u64()) { return 2u64 }
+    if !flag(d, mut c, VP8_BMODE_PROBS[at + 3].to_u64()) {
+        if !flag(d, mut c, VP8_BMODE_PROBS[at + 4].to_u64()) { return 3u64 }
+        return if flag(d, mut c, VP8_BMODE_PROBS[at + 5].to_u64()) { 6u64 } else { 5u64 }
+    }
+    if !flag(d, mut c, VP8_BMODE_PROBS[at + 6].to_u64()) { return 4u64 }
+    if !flag(d, mut c, VP8_BMODE_PROBS[at + 7].to_u64()) { return 7u64 }
+    if flag(d, mut c, VP8_BMODE_PROBS[at + 8].to_u64()) { 9u64 } else { 8u64 }
+}
+
+priv struct Edge { level: i64, inner: i64, hev: i64 }
+
+
+/// Filters `n` positions across one edge: `at` is the first sample after it, `step` crosses the
+/// edge and `next` runs along it.
+priv fn smooth(mut p: Plane, at: u64, step: u64, next: u64, n: u64, limit: i64, e: Edge, outer: bool, simple: bool) {
+    for i in 0..n {
+        let q = at + i * next
+        let p1 = p.data[q - 2 * step].to_i64()
+        let p0 = p.data[q - step].to_i64()
+        let q0 = p.data[q].to_i64()
+        let q1 = p.data[q + step].to_i64()
+        if 4 * gap(p0, q0) + gap(p1, q1) > 2 * limit + 1 { continue }
+        let sharp = simple
+        let p2: i64 = 0
+        let q2: i64 = 0
+        if !simple {
+            p2 = p.data[q - 3 * step].to_i64()
+            q2 = p.data[q + 2 * step].to_i64()
+            let p3 = p.data[q - 4 * step].to_i64()
+            let q3 = p.data[q + 3 * step].to_i64()
+            if gap(p3, p2) > e.inner || gap(p2, p1) > e.inner || gap(p1, p0) > e.inner || gap(q3, q2) > e.inner || gap(q2, q1) > e.inner || gap(q1, q0) > e.inner { continue }
+            sharp = gap(p1, p0) > e.hev || gap(q1, q0) > e.hev
+        }
+        if sharp {
+            let a = 3 * (q0 - p0) + within(p1 - q1, -128i64, 127i64)
+            p.data[q - step] = vp8_pixel(p0 + within((a + 3) >> 3, -16i64, 15i64))
+            p.data[q] = vp8_pixel(q0 - within((a + 4) >> 3, -16i64, 15i64))
+        } else if outer {
+            let a = within(3 * (q0 - p0) + within(p1 - q1, -128i64, 127i64), -128i64, 127i64)
+            let a1 = (27 * a + 63) >> 7
+            let a2 = (18 * a + 63) >> 7
+            let a3 = (9 * a + 63) >> 7
+            p.data[q - 3 * step] = vp8_pixel(p2 + a3)
+            p.data[q - 2 * step] = vp8_pixel(p1 + a2)
+            p.data[q - step] = vp8_pixel(p0 + a1)
+            p.data[q] = vp8_pixel(q0 - a1)
+            p.data[q + step] = vp8_pixel(q1 - a2)
+            p.data[q + 2 * step] = vp8_pixel(q2 - a3)
+        } else {
+            let a = 3 * (q0 - p0)
+            let a1 = within((a + 4) >> 3, -16i64, 15i64)
+            let a2 = within((a + 3) >> 3, -16i64, 15i64)
+            let a3 = (a1 + 1) >> 1
+            p.data[q - 2 * step] = vp8_pixel(p1 + a3)
+            p.data[q - step] = vp8_pixel(p0 + a2)
+            p.data[q] = vp8_pixel(q0 - a1)
+            p.data[q + step] = vp8_pixel(q1 - a3)
+        }
+    }
+}
+
+/// The edges of one macroblock of `size` square at `at`, in libwebp's order.
+priv fn filter_block(mut p: Plane, at: u64, size: u64, e: Edge, left: bool, up: bool, inside: bool, simple: bool) {
+    let s = p.wide
+    let edge = e.level * 2 + e.inner
+    if left { smooth(mut p, at, 1, s, size, edge + 4, e, true, simple) }
+    if inside {
+        let x: u64 = 4
+        while x < size {
+            smooth(mut p, at + x, 1, s, size, edge, e, false, simple)
+            x += 4
+        }
+    }
+    if up { smooth(mut p, at, s, 1, size, edge + 4, e, true, simple) }
+    if inside {
+        let y: u64 = 4
+        while y < size {
+            smooth(mut p, at + y * s, s, 1, size, edge, e, false, simple)
+            y += 4
+        }
+    }
+}
+
+/// One row of one chroma plane brought to full width: libwebp's fancy upsampling.
+priv fn upsample(p: Plane, near: u64, far: u64, w: u64, mut out: Vec<u8>) {
+    let n = (near + 1) * p.wide + 1
+    let f = (far + 1) * p.wide + 1
+    out[0] = ((3 * p.data[n].to_u64() + p.data[f].to_u64() + 2) >> 2).to_u8()
+    let pairs = (w - 1) >> 1
+    for x in 1..pairs + 1 {
+        let a = p.data[n + x - 1].to_u64()
+        let b = p.data[n + x].to_u64()
+        let c = p.data[f + x - 1].to_u64()
+        let e = p.data[f + x].to_u64()
+        let sum = a + b + c + e + 8
+        out[2 * x - 1] = ((((sum + 2 * (b + c)) >> 3) + a) >> 1).to_u8()
+        out[2 * x] = ((((sum + 2 * (a + e)) >> 3) + b) >> 1).to_u8()
+    }
+    if w % 2 == 0 { out[w - 1] = ((3 * p.data[n + pairs].to_u64() + p.data[f + pairs].to_u64() + 2) >> 2).to_u8() }
+}
+
+pub fn decode_vp8(d: [u8]) -> Option<Bitmap> {
+    if d.len() < 10 || (d[0] & 1) != 0 || d[3] != 0x9D || d[4] != 0x01 || d[5] != 0x2A { return .None }
+    let first = (d[0].to_u64() + d[1].to_u64() * 256 + d[2].to_u64() * 65536) >> 5
+    let w = (d[6].to_u64() + d[7].to_u64() * 256) & 0x3FFF
+    let h = (d[8].to_u64() + d[9].to_u64() * 256) & 0x3FFF
+    if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 8_000_000 || 10 + first > d.len() { return .None }
+    let c = coder(d, 10, 10 + first)
+    let _ = literal(d, mut c, 2)
+    let segmented = flag(d, mut c, 128)
+    let map = false
+    let absolute = false
+    let seg_q: [i64; 4] = [0i64, 0, 0, 0]
+    let seg_f: [i64; 4] = [0i64, 0, 0, 0]
+    let seg_p: [u64; 3] = [255u64, 255, 255]
+    if segmented {
+        map = flag(d, mut c, 128)
+        if flag(d, mut c, 128) {
+            absolute = flag(d, mut c, 128)
+            for i in 0..4u64 { seg_q[i] = signed(d, mut c, 7) }
+            for i in 0..4u64 { seg_f[i] = signed(d, mut c, 6) }
+        }
+        if map { for i in 0..3u64 { if flag(d, mut c, 128) { seg_p[i] = literal(d, mut c, 8) } } }
+    }
+    let simple = flag(d, mut c, 128)
+    let strength = literal(d, mut c, 6).to_i64()
+    let sharpness = literal(d, mut c, 3)
+    let intra_delta: i64 = 0
+    let b_delta: i64 = 0
+    if flag(d, mut c, 128) && flag(d, mut c, 128) {
+        for i in 0..8u64 {
+            if !flag(d, mut c, 128) { continue }
+            let v = literal(d, mut c, 6).to_i64()
+            let delta = if flag(d, mut c, 128) { -v } else { v }
+            if i == 0 { intra_delta = delta }
+            if i == 4 { b_delta = delta }
+        }
+    }
+    let parts = 1u64 << literal(d, mut c, 2)
+    let at = 10 + first
+    if at + 3 * (parts - 1) > d.len() { return .None }
+    let start = at + 3 * (parts - 1)
+    let coders: Vec<Coder> = []
+    for i in 0..parts {
+        let len = if i + 1 < parts { d[at + i * 3].to_u64() + d[at + i * 3 + 1].to_u64() * 256 + d[at + i * 3 + 2].to_u64() * 65536 } else { d.len() - start }
+        if len > d.len() - start { return .None }
+        coders.push(coder(d, start, start + len))
+        start += len
+    }
+    let base = literal(d, mut c, 7).to_i64()
+    let dq: [i64; 5] = [0i64, 0, 0, 0, 0]
+    for i in 0..5u64 { dq[i] = signed(d, mut c, 4) }
+    let _ = flag(d, mut c, 128)
+    let probs: Vec<u8> = []
+    for i in 0..1056u64 {
+        let v = VP8_COEFF_PROBS[i]
+        if flag(d, mut c, VP8_UPDATE_PROBS[i].to_u64()) { v = literal(d, mut c, 8).to_u8() }
+        probs.push(v)
+    }
+    let skipping = flag(d, mut c, 128)
+    let skip_p: u64 = if skipping { literal(d, mut c, 8) } else { 0u64 }
+
+    let across = (w + 15) / 16
+    let down = (h + 15) / 16
+    let luma = plane(across * 16, down * 16)
+    let cb = plane(across * 8, down * 8)
+    let cr = plane(across * 8, down * 8)
+    let edges: Vec<Edge> = []
+    let insides: Vec<bool> = []
+    // per column: the sub-block modes above, and which blocks above had tokens (4 Y, 2 U, 2 V, Y2)
+    let top_modes: Vec<u64> = []
+    for _ in 0..across * 4 { top_modes.push(0u64) }
+    let top_nz: Vec<u64> = []
+    for _ in 0..across * 9 { top_nz.push(0u64) }
+    for my in 0..down {
+        let left_modes: [u64; 4] = [0u64, 0, 0, 0]
+        let left_nz: [u64; 9] = [0u64, 0, 0, 0, 0, 0, 0, 0, 0]
+        let part = my % parts
+        for mx in 0..across {
+            let segment: u64 = 0
+            if map {
+                if flag(d, mut c, seg_p[0]) { segment = if flag(d, mut c, seg_p[2]) { 3u64 } else { 2u64 } }
+                else if flag(d, mut c, seg_p[1]) { segment = 1 }
+            }
+            let skip = skipping && flag(d, mut c, skip_p)
+            let ymode: u64 = 4
+            if flag(d, mut c, 145) {
+                if !flag(d, mut c, 156) { ymode = if flag(d, mut c, 163) { 1u64 } else { 0u64 } }
+                else { ymode = if flag(d, mut c, 128) { 3u64 } else { 2u64 } }
+            }
+            let modes: [u64; 16] = [0u64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            // the same mode in the numbering of the sub-blocks
+            let same: u64 = if ymode == 1 { 2 } else if ymode == 2 { 3 } else if ymode == 3 { 1 } else { 0 }
+            for i in 0..16u64 {
+                let x = i % 4
+                let y = i / 4
+                let m = same
+                if ymode == 4 { m = bmode(d, mut c, (top_modes[mx * 4 + x] * 10 + left_modes[y]) * 9) }
+                modes[i] = m
+                top_modes[mx * 4 + x] = m
+                left_modes[y] = m
+            }
+            let uvmode: u64 = 0
+            if flag(d, mut c, 142) {
+                if !flag(d, mut c, 114) { uvmode = 1 }
+                else { uvmode = if flag(d, mut c, 183) { 3u64 } else { 2u64 } }
+            }
+
+            let q = base
+            let level = strength
+            if segmented {
+                q = if absolute { seg_q[segment] } else { base + seg_q[segment] }
+                level = if absolute { seg_f[segment] } else { strength + seg_f[segment] }
+            }
+            let coef: [i64; 400] = [0i64; 400]
+            let top = mx * 9
+            if skip {
+                for i in 0..8u64 {
+                    top_nz[top + i] = 0u64
+                    left_nz[i] = 0u64
+                }
+                if ymode != 4 {
+                    top_nz[top + 8] = 0u64
+                    left_nz[8] = 0u64
+                }
+            } else {
+                let y1dc = VP8_DC_QUANT[within(q + dq[0], 0i64, 127i64).to_u64()]
+                let y1ac = VP8_AC_QUANT[within(q, 0i64, 127i64).to_u64()]
+                let kind: u64 = 3
+                let from: u64 = 0
+                if ymode != 4 {
+                    let y2dc = VP8_DC_QUANT[within(q + dq[1], 0i64, 127i64).to_u64()] * 2
+                    let y2ac = within(VP8_AC_QUANT[within(q + dq[2], 0i64, 127i64).to_u64()] * 155 / 100, 8i64, 1000i64)
+                    let had = tokens(d, mut coders[part], probs, 1, top_nz[top + 8] + left_nz[8], 0, y2dc, y2ac, mut coef, 384)
+                    let nz: u64 = if had { 1 } else { 0 }
+                    top_nz[top + 8] = nz
+                    left_nz[8] = nz
+                    kind = 0
+                    from = 1
+                }
+                for i in 0..16u64 {
+                    let x = i % 4
+                    let y = i / 4
+                    let had = tokens(d, mut coders[part], probs, kind, top_nz[top + x] + left_nz[y], from, y1dc, y1ac, mut coef, i * 16)
+                    let nz: u64 = if had { 1 } else { 0 }
+                    top_nz[top + x] = nz
+                    left_nz[y] = nz
+                }
+                let uvdc = within(VP8_DC_QUANT[within(q + dq[3], 0i64, 127i64).to_u64()], 0i64, 132i64)
+                let uvac = VP8_AC_QUANT[within(q + dq[4], 0i64, 127i64).to_u64()]
+                for i in 0..8u64 {
+                    let t = top + 4 + (i / 4) * 2 + i % 2
+                    let l = 4 + (i / 4) * 2 + (i / 2) % 2
+                    let had = tokens(d, mut coders[part], probs, 2, top_nz[t] + left_nz[l], 0, uvdc, uvac, mut coef, 256 + i * 16)
+                    let nz: u64 = if had { 1 } else { 0 }
+                    top_nz[t] = nz
+                    left_nz[l] = nz
+                }
+                if ymode != 4 { hadamard(mut coef) }
+            }
+
+            let s = luma.wide
+            let origin = 1 + s + my * 16 * s + mx * 16
+            if ymode != 4 {
+                predict(mut luma, origin, 16, ymode, my > 0, mx > 0)
+                for i in 0..16u64 { inverse(mut luma, origin + (i / 4) * 4 * s + (i % 4) * 4, coef, i * 16) }
+            } else {
+                // the four samples above and to the right serve the whole right-hand column
+                let corner: [u64; 4] = [127u64, 127, 127, 127]
+                if my > 0 {
+                    for i in 0..4u64 { corner[i] = luma.data[origin - s + (if mx + 1 < across { 16 + i } else { 15u64 })].to_u64() }
+                }
+                for i in 0..16u64 {
+                    let x = i % 4
+                    let y = i / 4
+                    let at4 = origin + y * 4 * s + x * 4
+                    let above: [u64; 8] = [0u64, 0, 0, 0, 0, 0, 0, 0]
+                    for k in 0..8u64 { above[k] = if x == 3 && k >= 4 { corner[k - 4] } else { luma.data[at4 - s + k].to_u64() } }
+                    predict4(mut luma, at4, modes[i], above)
+                    inverse(mut luma, at4, coef, i * 16)
+                }
+            }
+            let cs = cb.wide
+            let chroma = 1 + cs + my * 8 * cs + mx * 8
+            predict(mut cb, chroma, 8, uvmode, my > 0, mx > 0)
+            predict(mut cr, chroma, 8, uvmode, my > 0, mx > 0)
+            for i in 0..4u64 {
+                let to = chroma + (i / 2) * 4 * cs + (i % 2) * 4
+                inverse(mut cb, to, coef, 256 + i * 16)
+                inverse(mut cr, to, coef, 320 + i * 16)
+            }
+
+            level = within(level, 0i64, 63i64) + intra_delta
+            if ymode == 4 { level += b_delta }
+            level = within(level, 0i64, 63i64)
+            let inner = level
+            if sharpness > 0 {
+                inner = inner >> (if sharpness > 4 { 2u64 } else { 1u64 }).to_i64()
+                inner = within(inner, 0i64, 9 - sharpness.to_i64())
+            }
+            inner = within(inner, 1i64, 64i64)
+            edges.push(Edge { level, inner, hev: if level >= 40 { 2i64 } else if level >= 15 { 1i64 } else { 0i64 } })
+            let any = ymode == 4
+            for i in 0..384u64 { if coef[i] != 0 { any = true } }
+            insides.push(any)
+        }
+        if c.past > 8 || coders[part].past > 8 { return .None }
+    }
+    if strength > 0 || segmented {
+        for my in 0..down {
+            for mx in 0..across {
+                let n = my * across + mx
+                if edges[n].level == 0 { continue }
+                let e = Edge { level: edges[n].level, inner: edges[n].inner, hev: edges[n].hev }
+                let s = luma.wide
+                filter_block(mut luma, 1 + s + my * 16 * s + mx * 16, 16, e, mx > 0, my > 0, insides[n], simple)
+                if !simple {
+                    let cs = cb.wide
+                    let chroma = 1 + cs + my * 8 * cs + mx * 8
+                    filter_block(mut cb, chroma, 8, e, mx > 0, my > 0, insides[n], false)
+                    filter_block(mut cr, chroma, 8, e, mx > 0, my > 0, insides[n], false)
+                }
+            }
+        }
+    }
+
+    let rgba: Vec<u8> = []
+    let u: Vec<u8> = []
+    let v: Vec<u8> = []
+    for _ in 0..w {
+        u.push(0u8)
+        v.push(0u8)
+    }
+    let last = (h + 1) / 2 - 1
+    for y in 0..h {
+        let near = y / 2
+        let far = if y % 2 == 1 { (if near < last { near + 1 } else { last }) } else if near > 0 { near - 1 } else { 0u64 }
+        upsample(cb, near, far, w, mut u)
+        upsample(cr, near, far, w, mut v)
+        let row = 1 + (y + 1) * luma.wide
+        for x in 0..w {
+            let l = (luma.data[row + x].to_i64() * 19077) >> 8
+            let cu = u[x].to_i64()
+            let cv = v[x].to_i64()
+            rgba.push(vp8_pixel((l + ((cv * 26149) >> 8) - 14234) >> 6))
+            rgba.push(vp8_pixel((l - ((cu * 6419) >> 8) - ((cv * 13320) >> 8) + 8708) >> 6))
+            rgba.push(vp8_pixel((l + ((cu * 33050) >> 8) - 17685) >> 6))
+            rgba.push(255u8)
+        }
+    }
+    .Some(Bitmap { w, h, rgba })
+}
