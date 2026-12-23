@@ -389,6 +389,7 @@ pub fn dlg_flash(mut s: State, now: Vec<Item>) {
         let all = c.results.clone()
         for id in c.causes { all.push(id.clone()) }
         s.dlg.flash = move all
+        s.dlg.faded = []
         s.dlg.flash_cause = c.causes.clone()
         s.dlg.flash_fail = c.now_fail.clone()
         s.dlg.flash_pass = c.now_pass.clone()

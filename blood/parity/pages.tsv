@@ -16,8 +16,8 @@ pages	centres the row in the margin by default, as before these settings	ok	pari
 pages	puts the row its distance from the paper's edge, but keeps it inside the margin	fixed	parity pages: the row's distance from the edge stays inside the margin	
 pages	sizes an image to half the band by default and never taller than the band	fixed	parity pages: a band's image	
 pages	draws the rule 0.5 pt by default, or as wide as set	ok	parity pages: the rule's width and the text size	
-pages	follows the band's text size	ok	parity pages: the rule's width and the text size	PDF only: the on-screen band draws at one text size
-pages	names which pages an edit reaches	differs		no editing of header/footer on the page, so nothing says which pages an edit reaches
+pages	follows the band's text size	ok	parity pages: the rule's width and the text size	
+pages	names which pages an edit reaches	fixed	parity header: which pages an edit reaches	
 pages	lists the images headers and footers use with the backgrounds	fixed	parity pages: the pictures of backgrounds, headers and footers are all carried	page backgrounds were not in the PDF at all
 pages	clears WCAG AA (4.5:1) on white paper with room to spare	ok	parity pages: the default header colour is readable on white	
 noteAlign	groups stacked members at the same left edge	ok	parity notes: stacked formulas at one left edge	
@@ -37,30 +37,30 @@ checks	is coloured by how close it is	fixed	parity checks: coloured by how close
 fields	fills the header and footer fields as on the page the text is on	fixed	parity fields: a text reads the header fields of its sheet	texts and table cells showed {title} etc. literally, on screen and in the PDF
 fields	leaves other braces and plain text as they are	ok	parity fields: other braces and plain text stay	
 fields	fills the text of rendered Djot, but not code	fixed	parity fields: rendered text is filled, code is not	
-fields	finds fields as the engine does	differs		spans are found alike (test 'parity fields: found as the engine finds them'); there is no separate resultField(name, unit) helper to assert, the pickers build the same text
+fields	finds fields as the engine does	ok	parity fields: found as the engine finds them ;; parity fields: the field a picked variable writes	
 fields	draws the value as math, read as words	differs		value is drawn as math, but has no spoken label for screen readers
 fields	marks an unknown name as an error with the message as its tooltip, never throws	differs		shown as typed in red; no tooltip with the message
-fields	fills the placeholders of rendered text and keeps them live	ok	parity fields: a result field takes its value, and follows it	
+fields	fills the placeholders of rendered text and keeps them live	ok	parity fields: the fields of a text are filled and follow their variable	
 fields	numbers table cells' fields row by row, skipping formulas	fixed	parity fields: table cells' fields are numbered row by row, formulas skipped ;; parity fields: a result field takes its value, and follows it	table cells showed {= M} on screen
-fields	are written to Djot as typed, everything else escaped	differs		there is no rich-text editor that writes Djot from styled text; the user edits the source
-headerFooter	splits a slot into text and the fields it knows	differs		headers and footers are typed as {page} text in inspector fields; no editing on the page and no field chips
-headerFooter	leaves braces that are not a field as text	differs		headers and footers are typed as {page} text in inspector fields; no editing on the page and no field chips
-headerFooter	gives back exactly the text it was made from	differs		headers and footers are typed as {page} text in inspector fields; no editing on the page and no field chips
-headerFooter	shows fields as chips named in words, and reads back as the text in the file	differs		headers and footers are typed as {page} text in inspector fields; no editing on the page and no field chips
-headerFooter	reads a slot on one line, with ordinary spaces	differs		headers and footers are typed as {page} text in inspector fields; no editing on the page and no field chips
-headerFooter	turns {page} typed by hand into a chip and keeps the caret after it	differs		headers and footers are typed as {page} text in inspector fields; no editing on the page and no field chips
-headerFooter	keeps the caret in the text when a field is closed before it	differs		headers and footers are typed as {page} text in inspector fields; no editing on the page and no field chips
-headerFooter	leaves text without fields alone	differs		headers and footers are typed as {page} text in inspector fields; no editing on the page and no field chips
-headerFooter	joins typing in one slot into one step, and keeps a field inserted as its own	differs		no header/footer editing session with its own undo; changes go through the document's undo
-headerFooter	starts a new step after a pause or in another slot	differs		no header/footer editing session with its own undo; changes go through the document's undo
-headerFooter	keeps whole bands, an absent one included, apart from later changes	differs		no header/footer editing session with its own undo; changes go through the document's undo
-pageFit	is made to fit, and goes back to its zoom when the room returns	differs		opening a panel does not refit the zoom: the page can end up wider than the room and must be zoomed by hand
-pageFit	is left alone while it still fits	differs		opening a panel does not refit the zoom: the page can end up wider than the room and must be zoomed by hand
-pageFit	is left alone when zoomed in past the width on purpose	differs		opening a panel does not refit the zoom: the page can end up wider than the room and must be zoomed by hand
-pageFit	keeps the zoom chosen after it was made to fit	differs		opening a panel does not refit the zoom: the page can end up wider than the room and must be zoomed by hand
-thumbnail	draws the first page on paper of the document's size	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none
-thumbnail	keeps every shape inside the printable column	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none
-thumbnail	draws solve blocks and uncollapsed areas	differs		only the built-in templates have thumbnails (fixed shapes); a user's own template shows none
+fields	are written to Djot as typed, everything else escaped	ok	parity fields: written to Djot as typed, everything else escaped	
+headerFooter	splits a slot into text and the fields it knows	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
+headerFooter	leaves braces that are not a field as text	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
+headerFooter	gives back exactly the text it was made from	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
+headerFooter	shows fields as chips named in words, and reads back as the text in the file	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
+headerFooter	reads a slot on one line, with ordinary spaces	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
+headerFooter	turns {page} typed by hand into a chip and keeps the caret after it	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
+headerFooter	keeps the caret in the text when a field is closed before it	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
+headerFooter	leaves text without fields alone	differs		headers and footers are now edited on the page (double click), but a field shows as its {page} text in the slot, not as a chip with its name
+headerFooter	joins typing in one slot into one step, and keeps a field inserted as its own	fixed	parity header: typing in one slot is one step, a field inserted is its own	
+headerFooter	starts a new step after a pause or in another slot	fixed	parity header: a pause or another slot starts a step	
+headerFooter	keeps whole bands, an absent one included, apart from later changes	fixed	parity header: whole bands, an absent one included ;; e2e:hf-type-on-the-page	
+pageFit	is made to fit, and goes back to its zoom when the room returns	fixed	parity fit: a page is made to fit, and goes back when the room returns ;; parity fit: opening a panel refits the page view	
+pageFit	is left alone while it still fits	fixed	parity fit: a page that still fits is left alone	
+pageFit	is left alone when zoomed in past the width on purpose	fixed	parity fit: zoomed in past the width on purpose it is left alone	
+pageFit	keeps the zoom chosen after it was made to fit	fixed	parity fit: the zoom chosen after it was made to fit is kept	
+thumbnail	draws the first page on paper of the document's size	fixed	parity thumbnail: the first page on paper of the document's size	your own templates now show their first page
+thumbnail	keeps every shape inside the printable column	fixed	parity thumbnail: every shape stays inside the printable column	your own templates now show their first page
+thumbnail	draws solve blocks and uncollapsed areas	fixed	parity thumbnail: solve blocks and uncollapsed areas	your own templates now show their first page
 warnings	are said in English as the backend words them	fixed	parity warnings: said in English as the backend words them	warnings were shown raw, always in English
 warnings	say what changed about rpm, in the backend's words	fixed	parity warnings: what changed about rpm	
 warnings	that nothing here fits are shown as they came	ok	parity warnings: one nothing fits is shown as it came	

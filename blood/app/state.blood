@@ -57,6 +57,8 @@ pub struct Item {
     note: str = ""
     shown: str = ""
     error: str = ""
+    /// A math line's error, wrapped to the room beside it.
+    error_lines: Vec<str> = []
     failed: bool = false
     checked: bool = false
     /// The check passes at 90 % of its limit or more.
@@ -168,6 +170,18 @@ pub struct State {
     edits: u64 = 0
     /// A copy is already due at the latest moment (`RECOVERY_CAP_MS`).
     rescue_due: bool = false
+    /// A note's own save (note_save.blood): one is waiting, how often it failed, the edit it was
+    /// given up on, the path left unsaved after a changed-file question, and the edits so far.
+    note_due: bool = false
+    note_retries: u32 = 0
+    note_failed: Option<u64> = .None
+    note_held: str = ""
+    /// The warnings banner (notes_banner.blood).
+    notes_kind: str = ""
+    notes_name: str = ""
+    notes_items: Vec<str> = []
+    notes_open: bool = false
+    rev: u64 = 0
     /// The free canvas (`page.view` is not "pages"): no sheets, a dotted ground.
     canvas: bool = false
     /// Math size in px: 14 with the current typography, 16 without (the free canvas's).
@@ -177,6 +191,12 @@ pub struct State {
     /// The region being dragged and where it was.
     drag: Option<(str, f64, f64)> = Option.None
     geom: PageGeom = PageGeom {}
+    /// The zoom at which the page fills the view's width (0 before the first look, and for a
+    /// document just opened), and the zoom set to keep it whole.
+    fit_width_zoom: f64 = 0.0
+    /// The header or footer being edited on the page.
+    hf: Option<HfEdit> = .None
+    fitted: Option<Fitted> = .None
     /// Today as YYYY-MM-DD, for the `{date}` of a header or footer.
     today: str = ""
     /// The time of day as HH:MM, for `{time}`.
@@ -204,6 +224,8 @@ pub struct State {
     /// The regions the last arrow keys moved, while their undo step still takes more.
     nudge: str = ""
     nudge_round: u64 = 0
+    /// Shifts of the free canvas's origin, by the undo step that made them.
+    shifts: Vec<(u64, f64, f64)> = []
     band: Option<(f64, f64, f64, f64)> = .None
     panel: PanelState = PanelState {}
     dirty: bool = false
@@ -221,6 +243,9 @@ pub struct State {
     /// "Page 2 of 5" shown while scrolling (0: none), the showing's number and the offset seen.
     hint_page: u64 = 0
     hint_seq: u64 = 0
+    // the notice whose time runs (toast.blood)
+    toast_said: str = ""
+    toast_seq: u64 = 0
     hint_at: f64 = 0.0
     undo: Vec<quire.doc.Document> = []
     redo: Vec<quire.doc.Document> = []
@@ -421,11 +446,21 @@ pub fn State.checkpoint(mut s: State) {
     // an earlier step that changed nothing is not kept twice
     if !(s.undo.len() > 0 && s1_same(s.undo[s.undo.len() - 1], s.doc)) {
         s.undo.push(s.doc.clone())
+        // the steps that could have been redone are gone, and their shifts
+        let kept: Vec<(u64, f64, f64)> = []
+        for e in s.shifts { if e.0 < s.undo.len() { kept.push(e) } }
+        s.shifts = kept
         let cap = s1_depth(s.doc)
-        while s.undo.len() > cap { drop_oldest(mut s.undo) }
+        while s.undo.len() > cap {
+            drop_oldest(mut s.undo)
+            let older: Vec<(u64, f64, f64)> = []
+            for e in s.shifts { if e.0 > 1 { older.push((e.0 - 1, e.1, e.2)) } }
+            s.shifts = older
+        }
         s.redo = []
     }
     s.dirty = true
+    s.rev += 1
     s.armed = ""
 }
 
@@ -439,11 +474,13 @@ pub fn State.undo_step(mut s: State) {
         let .Ok(d) = move last else { return }
         // a step that changed nothing is passed over
         if s1_same(d, s.doc) { continue }
+        s.shift_view(s.undo.len() + 1, -1.0)
         s1_keep_view(mut d, s.doc)
         s.redo.push(std.mem.replace(mut s.doc, move d))
         break
     }
     s.dirty = true
+    s.rev += 1
     s.editing = .None
     s.refresh()
     s.nudge = ""
@@ -456,7 +493,9 @@ pub fn State.redo_step(mut s: State) {
     if move last is .Ok(d) {
         s1_keep_view(mut d, s.doc)
         s.undo.push(std.mem.replace(mut s.doc, move d))
+        s.shift_view(s.undo.len(), 1.0)
         s.dirty = true
+        s.rev += 1
         s.editing = .None
         s.refresh()
         s.nudge = ""
@@ -477,8 +516,8 @@ pub fn State.item_index(s: State, id: str) -> Option<u64> {
 pub fn State.move_selected(mut s: State, dx: f64, dy: f64) {
     let .Some(r) = find_region(s.doc, s.selected) else { return }
     s.checkpoint()
-    let top = s.top_room(r)
-    place(mut r, std.f64.max(s.seen_x(r) + dx, 0.0), std.f64.max(r.y + dy, 0.0 - top))
+    let floor = s.floor_of(r)
+    place(mut r, std.f64.max(s.seen_x(r) + dx, floor.0), std.f64.max(r.y + dy, floor.1))
     let _ = replace_in(mut s.doc.regions, r)
     s.refresh()
     s.regroup([s.selected.clone()])
@@ -632,8 +671,9 @@ pub fn State.drag_region(mut s: State, id: str, dx: f64, dy: f64, done: bool) {
         s.selected = id.clone()
     }
     let .Some(r) = find_region(s.doc, id) else { return }
-    let x = std.f64.max(origin.0 + std.f64.round(dx / STEP) * STEP, 0.0)
-    let y = std.f64.max(origin.1 + std.f64.round(dy / STEP) * STEP, 0.0 - s.top_room(r))
+    let floor = s.floor_of(r)
+    let x = std.f64.max(origin.0 + std.f64.round(dx / STEP) * STEP, floor.0)
+    let y = std.f64.max(origin.1 + std.f64.round(dy / STEP) * STEP, floor.1)
     if (x != r.x || y != r.y) && !(x == origin.0 && y == origin.1 && r.x > x) {
         place(mut r, x, y)
         let _ = replace_in(mut s.doc.regions, r)
@@ -819,10 +859,16 @@ pub fn State.commit(mut s: State) {
     if edited_region(s.doc, ed) is .Some(r) {
         // a line just typed is one step with starting it
         if !ed.fresh { s.checkpoint() }
+        else {
+            // the note may have been written since the line was started
+            s.dirty = true
+            s.rev += 1
+        }
         let before = s.heights()
         let _ = replace_in(mut s.doc.regions, r)
         s.refresh()
         s.push_grown(before)
+        if ed.fresh && ed.lines[0].trim() != "" { s.normalize_origin() }
     }
     // A math line left empty is no region.
     if ed.kind is .Line && ed.lines[0].trim() == "" {
@@ -941,8 +987,9 @@ pub fn length_px(v: std.json.Value, key: str, fallback: f64) -> f64 {
 }
 
 pub fn page_geom(d: quire.doc.Document) -> PageGeom {
-    let .Some(page) = d.json.get_view("page") else { return PageGeom {} }
-    let g = quire.pdf.geometry(page.to_owned())
+    let page = std.json.Value.Null
+    if d.json.get_view("page") is .Some(v) { page = v.to_owned() }
+    let g = quire.pdf.geometry(page)
     PageGeom { w: g.paper_w, h: g.paper_h, top: g.top, right: g.right, bottom: g.bottom, left: g.left }
 }
 
@@ -972,6 +1019,8 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         let display = if r.json.get_view("display") is .Some(d) { d.encode() } else { "" }
         it.input_key = "${it.source}|${member_str(r.json, "show")}|${display}"
         it.mode = if r.json.get_view("display") is .Some(d) { member_str(d.to_owned(), "mode") } else { "" }
+        // a name that is none of the five counts as no choice
+        if it.mode != "formula-result" && it.mode != "formula" && it.mode != "result" && it.mode != "name-result" && it.mode != "substituted" { it.mode = "" }
         if it.mode == "" && r.json.get_view("hideInput") is .Some(h) && (h.as_bool() ?? false) { it.mode = "result" }
         it.w = room
         it.h = 20.0
@@ -1339,6 +1388,14 @@ pub fn State.refresh(mut s: State) {
             items[i].h = quire.app.summary_view.measure(items[i].id, items[i].w, s.text)
         }
     }
+    // a long message wraps before it runs into what is beside it
+    let room = s.geom.w - s.geom.left - s.geom.right
+    for i in 0..items.len() {
+        if items[i].kind != "math" || items[i].error == "" { continue }
+        let lines = note_lines(items[i].error, note_room(items, i, available_width(items[i].x, room, s.canvas)))
+        items[i].h += 15.0 * (lines.len().to_f64() - 1.0)
+        items[i].error_lines = lines
+    }
     if !s.canvas {
         for i in 0..items.len() {
             if items[i].kind != "area" { items[i].x = pull_on_paper(items[i].x, items[i].drawn_width(), column, s.geom.right) }
@@ -1362,8 +1419,11 @@ pub fn State.refresh(mut s: State) {
 /// Shows `d` as the open document.
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
     // another document's results are not changes of these
+    s.fit_width_zoom = 0.0
+    s.hf = .None
     s.items = []
     s.dlg.flash = []
+    s.dlg.faded = []
     s.bundle = bundle_of(d)
     s.bundle.path = path.clone()
     s.stamp = .None

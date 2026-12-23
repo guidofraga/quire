@@ -73,9 +73,12 @@ fn State.drop_recovered(mut s: State) needs { std.sys.Fs } {
 /// The answers of the disk bar.
 pub fn State.disk_answer(mut s: State, what: str) needs { std.sys.Env, std.sys.Fs } {
     if what == "cancel" {
+        // a note left unsaved here is not written by itself until Save asks again
+        s.note_held = s.conflict.clone()
         s.conflict = ""
         s.confirm_load = false
     } else if what == "copy" {
+        s.note_held = s.conflict.clone()
         s.conflict = ""
         s.saving_as = true
         s.path_field = s.path.clone()

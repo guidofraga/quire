@@ -1,0 +1,91 @@
+/// Notes of a notebook save themselves (app/src/notebook.ts `flushSave`, `installAutosave`):
+/// shortly after a change, when the window loses the keyboard, and before the note is left or the
+/// window closed. A save that fails is tried again a few times, waiting longer each time; a file
+/// changed by someone else is asked about and, when the question is walked away from, left alone.
+namespace quire.app
+
+const NOTE_SAVE_MS: i64 = 600
+const NOTE_RETRY_MS: i64 = 2000
+const NOTE_RETRIES: u32 = 4
+
+/// A pointer is in the middle of moving or sizing something: the document is not settled.
+fn note_gesture(s: State) -> bool { s.drag.is_some() || s.resizing.is_some() || s.group_origin.len() > 0 }
+
+/// A click on empty paper of an unchanged note: the empty line it starts is no change.
+fn note_blank_line(s: State) -> bool {
+    s.editing is .Some(ed) && ed.fresh && !ed.was_dirty
+}
+
+/// Whether the open note has a change that may be written now. What is being typed is not in the
+/// document until it ends; what was there before it is written.
+fn note_pending(s: State) -> bool {
+    s.dirty && s.path != "" && open_rel(s) != "" && s.note_held != s.path && s.conflict == "" && !note_gesture(s) && !note_blank_line(s)
+}
+
+/// Why a write failed, without the words that say it did.
+fn note_reason(said: str, path: str) -> str {
+    let lead = "Cannot save ${path}: "
+    if said.starts_with(lead) { said[lead.len()..].clone() } else { said.clone() }
+}
+
+/// Writes the open note if it may be, leaving a Save As box and the last message as they were.
+/// A failure says so and keeps the document unsaved.
+fn note_save_now(mut s: State) needs { std.sys.Fs } {
+    if !note_pending(s) { return }
+    let path = s.path.clone()
+    let asking = s.saving_as
+    let field = s.path_field.clone()
+    let armed = s.armed.clone()
+    let said = s.message.clone()
+    // never written anew where the file has gone: that is a person's choice
+    s.armed = ""
+    if s.write_to(path) {
+        s.note_retries = 0
+        // a Save As box the person has open stays open
+        s.saving_as = asking
+        s.path_field = field.clone()
+        // written with a line open: giving that line up empty is a change from what is on disk
+        if s.editing is .Some(ed) {
+            let next = ed.clone()
+            next.was_dirty = true
+            s.editing = .Some(move next)
+        }
+        // saving by itself says nothing
+        s.message = said.clone()
+    } else if s.conflict == "" {
+        s.saving_as = asking
+        s.path_field = field.clone()
+        s.message = quire.i18n.tv(s.panel.lang, "notebook.couldNotSave",
+            [quire.i18n.Arg.of_str("name", last_name(path)), quire.i18n.Arg.of_str("error", note_reason(s.message, path))].to_vec())
+    }
+    s.armed = armed.clone()
+}
+
+/// After a message: arms the save of a note that has changed.
+fn note_schedule(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.note_due || !note_pending(s) { return }
+    if s.note_failed is .Some(at) {
+        // given up on until something else is typed
+        if at == s.rev { return }
+        s.note_failed = .None
+        s.note_retries = 0
+    }
+    s.note_due = true
+    cmds.after(std.time.millis(NOTE_SAVE_MS), .NoteSave)
+}
+
+/// The wait is over.
+fn note_timer(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    s.note_due = false
+    if !note_pending(s) { return }
+    note_save_now(mut s)
+    if !s.dirty || s.conflict != "" { return }
+    if s.note_retries < NOTE_RETRIES {
+        let wait = NOTE_RETRY_MS * (1i64 << s.note_retries.to_i64())
+        s.note_retries += 1
+        s.note_due = true
+        cmds.after(std.time.millis(wait), .NoteSave)
+    } else {
+        s.note_failed = .Some(s.rev)
+    }
+}

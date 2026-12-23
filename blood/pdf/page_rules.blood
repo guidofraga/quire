@@ -27,6 +27,9 @@ pub fn page_matches(spec: str, n: u64) -> bool {
     false
 }
 
+/// Header and footer text when no colour is set: 4.5:1 on white paper.
+pub const HF_DEFAULT_COLOR: u32 = 0x6E737C
+
 /// What the `{fields}` of a header or footer read on one page.
 pub struct FieldContext {
     page: str = ""

@@ -193,6 +193,12 @@ pub fn State.remove_blank_page(mut s: State, y: f64) -> Option<(f64, f64)> {
     .Some(to)
 }
 
+/// The insertion point: a new line with nothing typed in it yet.
+pub fn State.on_empty_line(s: State) -> bool {
+    let .Some(ed) = s.editing else { return false }
+    ed.fresh && ed.lines.len() == 1 && ed.lines[0].trim() == ""
+}
+
 /// A page break at the insertion point (the new line being typed), else below the selection,
 /// else at the end; what is at or below it moves down to make room. One undo step.
 pub fn State.insert_page_break(mut s: State) {

@@ -23,7 +23,7 @@ pub fn available_width(x: f64, content_w: f64, canvas: bool) -> f64 {
 /// A click on the sheets (px from the first one's corner) as a place in the document, on the
 /// grid; the page view pulls it into the printable area of the nearer sheet.
 pub fn place_at(g: PageGeom, canvas: bool, pages: u64, sx: f64, sy: f64) -> (f64, f64) {
-    if canvas { return (std.f64.max(0.0, grid_near(sx - g.left)), std.f64.max(0.0, grid_near(sy - g.top))) }
+    if canvas { return (grid_near(sx - g.left), grid_near(sy - g.top)) }
     let content_w = g.w - g.left - g.right
     let content_h = g.h - g.top - g.bottom
     let stride = g.h + SHEET_GAP
@@ -160,10 +160,13 @@ fn open_areas(list: Vec<quire.doc.Region>, x: f64, y: f64, moving: Vec<str>, mut
     }
 }
 
-/// How far up a region may go: to the top of the sheet, also out of its area.
-fn State.top_room(s: State, r: quire.doc.Region) -> f64 {
+/// How far left and up a moved region may go. The free canvas has no edge; a region in an area
+/// stays within its left one. On paper nothing passes the sheet's left and top.
+pub fn State.floor_of(s: State, r: quire.doc.Region) -> (f64, f64) {
+    let free: f64 = -1.0e300
     let at = absolute(s.doc.regions, r.id, 0.0, 0.0) ?? (r.x, r.y)
-    at.1 - r.y
+    let top = region_parent(s.doc.regions, r.id, "") ?? ""
+    if s.canvas { (if top == "" { free } else { 0.0 }, free) } else { (0.0, r.y - at.1) }
 }
 
 /// Each moved region belongs where it now is: in the innermost open area whose band holds its
@@ -188,7 +191,8 @@ pub fn State.regroup(mut s: State, ids: Vec<str>) {
         if to == parent { continue }
         let .Some(r) = find_region(s.doc, id) else { continue }
         let _ = remove_in(mut s.doc.regions, id)
-        place(mut r, std.f64.max(0.0, at.0 - origin.0), std.f64.max(0.0, at.1 - origin.1))
+        let free = to == "" && s.canvas
+        place(mut r, if free { at.0 - origin.0 } else { std.f64.max(0.0, at.0 - origin.0) }, if free { at.1 - origin.1 } else { std.f64.max(0.0, at.1 - origin.1) })
         if to == "" { s.doc.regions.push(move r) }
         else if find_region(s.doc, to) is .Some(a) {
             a.regions.push(move r)
@@ -197,6 +201,7 @@ pub fn State.regroup(mut s: State, ids: Vec<str>) {
         changed = true
     }
     if changed { s.refresh() }
+    s.normalize_origin()
 }
 
 /// The region's x as the page draws it: the page view pulls what runs off the paper back on.
@@ -435,4 +440,79 @@ pub fn State.push_grown(mut s: State, before: Vec<(str, f64)>) {
     if changes.is_empty() { return }
     s.apply_changes(changes)
     s.refresh()
+}
+
+// Room for an error message.
+
+/// How wide the note under region `i` may be: up to the next region to its right whose rows it
+/// shares, within `available`, and never under a readable width.
+pub fn note_room(items: Vec<Item>, i: u64, available: f64) -> f64 {
+    let p = items[i].clone()
+    let room = available
+    for k in 0..items.len() {
+        if k == i || items[k].x <= p.x || items[k].kind == "area" { continue }
+        if items[k].y < p.y + p.h && items[k].y + items[k].h > p.y { room = std.f64.min(room, items[k].x - p.x - 12.0) }
+    }
+    std.f64.max(MIN_ROOM, room)
+}
+
+/// The message in lines no wider than `room` (at least a word each).
+pub fn note_lines(text: str, room: f64) -> Vec<str> {
+    let look = quire.app.text_view.Look { size: 11.0, face: quire.app.text_view.SANS }
+    let lines: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        let longer = if line == "" { word.clone() } else { "${line} ${word}" }
+        if line != "" && quire.app.text_view.text_width(longer, look) > room {
+            lines.push(line.clone())
+            line = word.clone()
+        } else {
+            line = longer
+        }
+    }
+    if line != "" { lines.push(line) }
+    lines
+}
+
+// The free canvas goes on above and left of its start.
+
+fn back_by(v: f64) -> f64 { if v < 0.0 { std.f64.ceil((0.0 - v) / STEP - 0.000000001) * STEP } else { 0.0 } }
+
+/// The grid steps that bring the topmost and leftmost regions back to the start.
+pub fn origin_shift(regions: Vec<quire.doc.Region>) -> (f64, f64) {
+    let x = 0.0
+    let y = 0.0
+    for r in regions {
+        x = std.f64.min(x, r.x)
+        y = std.f64.min(y, r.y)
+    }
+    (back_by(x), back_by(y))
+}
+
+/// Something was moved or typed above or left of the start: the document shifts back and the
+/// view with it, so nothing moves on screen. Part of the step that caused it.
+pub fn State.normalize_origin(mut s: State) {
+    if !s.canvas { return }
+    let (dx, dy) = origin_shift(s.doc.regions)
+    if dx == 0.0 && dy == 0.0 { return }
+    for i in 0..s.doc.regions.len() {
+        let r = s.doc.regions[i].clone()
+        place(mut r, r.x + dx, r.y + dy)
+        s.doc.regions[i] = move r
+    }
+    s.cam_x += dx
+    s.cam_y += dy
+    s.shifts.push((s.undo.len(), dx, dy))
+    s.dirty = true
+    s.refresh()
+}
+
+/// The view moves back (`sign` -1) or forth (1) with the step at `depth`.
+pub fn State.shift_view(mut s: State, depth: u64, sign: f64) {
+    for e in s.shifts {
+        if e.0 == depth {
+            s.cam_x += sign * e.1
+            s.cam_y += sign * e.2
+        }
+    }
 }

@@ -1,0 +1,56 @@
+/// The cases of headerFooter.test.ts that have a place here, and the scope of an edit
+/// (pages.test.ts).
+namespace quire.app
+
+test "parity header: typing in one slot is one step, a field inserted is its own" {
+    let h = SlotHistory {}
+    h.before("", 0, true, 100000)
+    h.before("a", 0, true, 100100)
+    h.before("ab", 0, false, 100200)
+    assert h.undo("ab{page}") is .Some(a) && a == "ab"
+    assert h.undo("ab") is .Some(b) && b == ""
+    assert h.undo("").is_none()
+    assert h.redo("") is .Some(c) && c == "ab"
+}
+
+test "parity header: a pause or another slot starts a step" {
+    let h = SlotHistory {}
+    h.before("", 0, true, 100000)
+    h.before("a", 0, true, 105000)
+    h.before("ab|", 2, true, 105100)
+    assert h.undo("ab|x") is .Some(a) && a == "ab|"
+    assert h.undo("ab|") is .Some(b) && b == "a"
+    assert h.undo("a") is .Some(c) && c == ""
+}
+
+test "parity header: whole bands, an absent one included" {
+    let s = State.new()
+    s.canvas = false
+    s.doc.json = json_of("{\"format\":\"quire/1\",\"page\":{}}")
+    s.hf_message(.Open { header: true, page: 0 }, 100000)
+    s.hf_message(.Type { slot: 0, text: "a" }, 100000)
+    s.hf_message(.Tool(.Rule), 100010)
+    assert s.doc.json.encode().contains("\"header\":{\"left\":\"a\",\"rule\":{}}")
+    s.hf_message(.Undo, 0)
+    assert s.doc.json.encode().contains("\"header\":{\"left\":\"a\"}")
+    s.hf_message(.Undo, 0)
+    assert !s.doc.json.encode().contains("header")
+    s.hf_message(.Redo, 0)
+    assert s.doc.json.encode().contains("\"header\":{\"left\":\"a\"}")
+}
+
+test "parity header: the text is stored as typed, what is empty is dropped" {
+    let d = json_of("{\"page\":{}}")
+    d = hf_write(d, false, 0, "right", "{page} / {pages}")
+    assert d.encode() == "{\"page\":{\"footer\":{\"right\":\"{page} / {pages}\"}}}"
+    assert hf_write(d, false, 0, "right", "").encode() == "{\"page\":{}}"
+}
+
+test "parity header: which pages an edit reaches" {
+    assert scope_label(3, false, false, 1) == "All pages"
+    assert scope_label(0, true, false, 1) == "First page"
+    assert scope_label(1, true, false, 1) == "All pages but the first"
+    assert scope_label(1, false, true, 1) == "Even pages"
+    assert scope_label(2, true, true, 1) == "Odd pages but the first"
+    assert scope_label(1, true, true, 1) == "Even pages"
+}

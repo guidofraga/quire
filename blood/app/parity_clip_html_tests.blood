@@ -1,0 +1,90 @@
+/// The HTML flavour of the clipboard (`clipboard.test.ts`), and damaged HTML.
+namespace quire.app
+
+test "html: a copy carries its regions and comes back from it" {
+    let c = Clip { regions: [doc_region("a")], assets: [] }
+    let html = html_of_clip("<p>Ação: σ ≤ f.y</p>", c)
+    assert html.contains("<p>Ação: σ ≤ f.y</p>")
+    let .Some(back) = html_clip(html) else { assert(false); return }
+    assert clip_encode(back) == clip_encode(c)
+    assert html_clip("<p>from a web page</p>") is .None
+    assert html_clip("<div data-quire-clip=\"!!!\">x</div>") is .None
+    assert html_clip("<div data-quire-clip=\"bm90IGpzb24=\">x</div>") is .None
+    assert html_clip("<div data-quire-clip=\"") is .None
+}
+
+fn doc_region(id: str) -> quire.doc.Region {
+    let .Some(c) = clip_decode("[{\"id\":\"$id\",\"kind\":\"math\",\"at\":[36,36],\"expr\":\"L:=6 m\"}]") else { assert(false); return doc_region(id) }
+    c.regions[0].clone()
+}
+
+test "html: Djot attributes become styles and the app's markup is dropped" {
+    let html = portable_html("<p><span color=\"#c00\" size=\"14\" class=\"x\">red</span> see <a href=\"#ref:fig1\" class=\"xref\">Figure 1</a></p>")
+    assert html == "<p><span style=\"font-size: 14pt; color: rgb(204, 0, 0);\">red</span> see <span>Figure 1</span></p>"
+    assert html_of_djot("see [web](https://a.example) and [bad](javascript:alert)").contains("<a href=\"https://a.example\">web</a> and bad")
+}
+
+test "html: math has its MathML namespace and the linear text" {
+    let p = html_math_paragraph("<math><mrow><mi data-v=\"M\">M</mi><mo>=</mo><mrow class=\"res\"><mn>54</mn></mrow></mrow></math>", "M:=q*L^2/8 =")
+    assert p == "<p><math xmlns=\"http://www.w3.org/1998/Math/MathML\" alttext=\"M:=q*L^2/8 =\"><mrow><mi>M</mi><mo>=</mo><mrow><mn>54</mn></mrow></mrow></math></p>"
+}
+
+test "html: tables have header cells and alignment" {
+    let html = html_table_of([["Load", "q"], ["Dead", "4.5 kN/m"]], true, false, ["", "right"])
+    assert html.contains("<th style=\"border:1px solid #999;padding:2px 6px\">Load</th>")
+    assert html.contains("text-align:right\">4.5 kN/m</td>")
+}
+
+test "html: rendered text reads as lines" {
+    assert html_text("<h1>Loads</h1><p>Dead <b>load</b><br>and live</p>") == "Loads\nDead load\nand live"
+    assert html_text("<p>a &amp; b &#955; &#x3c3; &bogus; &</p><script>bad()</script>") == "a & b λ σ &bogus; &"
+}
+
+test "html: a table copied from a spreadsheet is read" {
+    let html = "<meta charset=\"utf-8\"><google-sheets-html-origin><style>td { border: 1px }</style><table><tbody><tr><th>Load</th><th>q</th></tr><tr><td>Dead</td><td>4.5 kN/m</td></tr><tr><td colspan=2>Total</td></tr></tbody></table></google-sheets-html-origin>"
+    let .Some(t) = html_table(html) else { assert(false); return }
+    assert t.rows == [["Load", "q"], ["Dead", "4.5 kN/m"], ["Total", ""]]
+    assert t.header
+}
+
+test "html: merged rows are spread and line breaks stay in cells" {
+    let .Some(t) = html_table("<table><tr><td rowspan=2>A</td><td>1<br>2</td></tr><tr><td>3</td></tr></table>") else { assert(false); return }
+    assert t.rows == [["A", "1\n2"], ["", "3"]]
+    assert !t.header
+}
+
+test "html: a document with a table in it is left to the text" {
+    assert html_table("<p>Intro</p><table><tr><td>1</td></tr></table>") is .None
+    assert html_table("<p>No table</p>") is .None
+}
+
+test "html: damaged and hostile HTML is read within bounds" {
+    assert html_table("<table><tr><td") is .None
+    assert html_table("<table><tr><td>a") is .None
+    assert html_table("<<<<table>>><tr =\"'><td x='>1</td></tr></table>").is_none()
+    let .Some(t) = html_table("<table><tr><td colspan=999999999 rowspan=abc>a</td></tr></table>") else { assert(false); return }
+    assert t.rows.len() == 1 && t.rows[0].len() == 50
+    assert html_table("<table><tr><td rowspan=999999999 colspan=999>a</td><td colspan=50>b</td><td colspan=50>c</td><td colspan=50>d</td><td colspan=50>e</td></tr></table>") is .None
+    let deep = "<div>".repeat(5000)
+    assert html_text("${deep}x") == "x"
+    assert portable_html("<a><b c=\"d").len() > 0
+    let _ = html_scan("<!-- <p")
+    let _ = html_scan("</")
+    let _ = html_scan("<p a='")
+}
+
+test "html: copying regions offers formulas, tables and Given and find lines" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.show_document(empty_document(), "")
+        paste_text(mut s, "Load\tq\nDead\t4.5 kN/m")
+        s.selected = s.doc.regions[0].id.clone()
+        assert act_copy(mut s)
+        assert s.act.html.contains("data-quire-clip=\"") && s.act.html.contains("<th style=")
+        assert s.act.html_for == s.act.clip_text
+        let c = clip_decode("[{\"id\":\"s1\",\"kind\":\"solve\",\"at\":[0,0],\"guesses\":[\"x := 1\"],\"given\":[\"x^2 == 4\"],\"find\":\"x := find(x)\",\"show\":\"value\"}]")
+        let .Some(clip) = c else { assert(false); return }
+        let html = html_of_region(s, clip.regions[0])
+        assert html.contains("<p><b>Given</b></p>") && html.contains("<mn>2</mn>") && html.contains("<msup>")
+    }
+}

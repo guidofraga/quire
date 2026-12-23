@@ -1,0 +1,88 @@
+/// What the last open or save left out (app/src/disk.ts `reportNotes`, DiskDialogs.tsx): a banner
+/// that stays until dismissed, and the list behind its Details button.
+namespace quire.app
+
+/// `kind` is "opened" or "saved". A clean open clears the banner; a clean save only one an earlier
+/// save put up, so that what opening left out is not lost.
+fn report_notes(mut s: State, kind: str, path: str, items: Vec<str>) {
+    if items.len() > 0 {
+        s.notes_kind = kind.clone()
+        s.notes_name = last_name(path)
+        s.notes_items = items.clone()
+    } else if kind == "opened" || s.notes_kind == "saved" {
+        dismiss_notes(mut s)
+    }
+}
+
+fn dismiss_notes(mut s: State) {
+    s.notes_kind = ""
+    s.notes_items = Vec.new()
+    s.notes_open = false
+}
+
+/// The banner's and the list's answers, which come with the disk's (`Msg.Disk`).
+fn notes_answer(mut s: State, what: str) -> bool {
+    if what == "notes-details" { s.notes_open = true }
+    else if what == "notes-close" { s.notes_open = false }
+    else if what == "notes-dismiss" { dismiss_notes(mut s) }
+    else { return false }
+    true
+}
+
+/// "Opened with 2 warnings", as warnings.ts `summarise`.
+fn notes_summary(s: State) -> str {
+    let key = if s.notes_kind == "saved" { "warn.saved" } else { "warn.opened" }
+    quire.i18n.plural(s.dlg.lang, key, s.notes_items.len().to_i64(), [])
+}
+
+fn notes_banner(s: State, mut v: ui.View<Msg>, y: f32) {
+    let k = control_ink(s.dark)
+    let text = notes_summary(s)
+    let words = std.f32.ceil(v.measure_text(text, ui.Font.sized(13.0, 0)))
+    let button = std.f32.ceil(v.measure_text(dlg_t(s, "warn.details"), ui.Font.sized(13.0, 0))) + 28.0
+    let w = 14.0 + words + 10.0 + button + 10.0 + 22.0 + 8.0
+    let x = ((v.vp().w - w) / 2.0).round()
+    let style = v.style(ui.Style {
+        bg: .Some(k.chrome), border: .Some(k.border), border_w: 1.0, radius: 8.0
+        shadow_blur: 50.0, shadow_dy: 18.0, shadow_alpha: if s.dark { 0.55 } else { 0.28 }
+    })
+    let card = dlg_at_open(mut v, "notes-card", 0, x, y, w, 42.0)
+        v.rect("q", ui.Box { w: .Fixed(w), h: .Fixed(42.0), style })
+    dlg_close(mut v, move card)
+    dlg_text(mut v, 600, x + 14.0, y + 12.0, words + 2.0, 18.0, text, 13.0, 0, k.ink, .Left)
+    dlg_push(s, mut v, 20, x + 24.0 + words, y + 7.0, button, dlg_t(s, "warn.details"), false, .Disk("notes-details"))
+    dlg_hit(mut v, 600, x + w - 30.0, y + 11.0, 22.0, 20.0, k.hover, 5.0, .Disk("notes-dismiss"))
+    dlg_text(mut v, 601, x + w - 30.0, y + 12.0, 22.0, 18.0, "×", 16.0, 0, k.muted, .Center)
+}
+
+fn notes_dialog(s: State, mut v: ui.View<Msg>) {
+    let k = control_ink(s.dark)
+    let x = ((v.vp().w - 520.0) / 2.0).round()
+    let title = dlg_t1(s, "warn.dialogTitle", "name", s.notes_name.clone())
+    let intro = dlg_t(s, if s.notes_kind == "saved" { "warn.intro.saved" } else { "warn.intro.opened" })
+    let veil = dlg_veil_open(mut v, 0.28)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Disk("notes-close"))
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .Disk("notes-close"))
+        let lines = dlg_wrap(mut v, intro, ui.Font.sized(13.0, 0), 484.0)
+        for w in s.notes_items {
+            let item = dlg_wrap(mut v, describe_warning(s.dlg.lang, w), ui.Font.sized(13.0, 0), 470.0)
+            for i in 0..item.len() { lines.push(if i == 0 { "• ${item[i]}" } else { "   ${item[i]}" }) }
+        }
+        // a list longer than the box says how much more there is
+        let room: u64 = 16
+        if lines.len() > room {
+            let more = lines.len() - room
+            let cut: Vec<str> = []
+            for i in 0..room { cut.push(lines[i].clone()) }
+            cut.push("… +$more")
+            lines = move cut
+        }
+        let top = 128.0 + 19.0 * dlg_f(lines.len()) + 13.0
+        dlg_card(mut v, k, s.dark, x, 72.0, 520.0, top + 46.0 - 72.0, 12.0)
+        dlg_text(mut v, 1, x + 21.0, 92.0, 480.0, 20.0, title, 14.0, ui.FACE_SEMIBOLD, k.ink, .Left)
+        for j in 0..lines.len() { dlg_text(mut v, 10 + j, x + 21.0, 119.0 + dlg_f(j) * 19.0, 482.0, 19.0, lines[j], 13.0, 0, k.muted, .Left) }
+        let close = dlg_t(s, "app.close")
+        let w = std.f32.ceil(v.measure_text(close, ui.Font.sized(13.0, 0))) + 30.0
+        dlg_push(s, mut v, 0, x + 499.0 - w, top, w, close, true, .Disk("notes-close"))
+    v.end(move veil)
+}

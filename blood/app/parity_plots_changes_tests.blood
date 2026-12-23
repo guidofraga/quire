@@ -78,3 +78,17 @@ test "an edit says in the status line what it changed, and the check that now fa
         assert s.dlg.flash_fail == ["c"].to_vec() && s.dlg.flash_cause == ["a"].to_vec()
     }
 }
+
+test "a result that changes out of view is said to be off screen" {
+    provide { std.sys.Host } {
+        let s = State.new()
+        s.private_run = true
+        s.show_document(empty_document(), "")
+        s.insert(quire.doc.Region { id: "a", kind: "math", json: json_of("{\"id\":\"a\",\"kind\":\"math\",\"expr\":\"a := 1\"}") }, 40.0, 40.0)
+        s.insert(quire.doc.Region { id: "b", kind: "math", json: json_of("{\"id\":\"b\",\"kind\":\"math\",\"expr\":\"a * 2\",\"show\":\"value\"}") }, 40.0, 1900.0)
+        s.refresh()
+        s.dlg.view_h = 600.0
+        s.set_region("a", "{\"id\":\"a\",\"kind\":\"math\",\"expr\":\"a := 3\",\"at\":[40,40]}")
+        assert s.message == "a changed, 1 result updated, 1 off screen"
+    }
+}

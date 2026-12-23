@@ -133,7 +133,7 @@ pub fn State.paste_clip(mut s: State) {
 }
 
 /// Cells from elsewhere as a new table, with a header row when labels sit over numbers.
-fn clip_table(mut s: State, rows: Vec<Vec<str>>) {
+fn clip_table(mut s: State, rows: Vec<Vec<str>>, marked: bool) {
     let labels = rows.len() > 1
     if labels {
         for c in rows[0] { if clip_numeric(c) { labels = false } }
@@ -147,7 +147,7 @@ fn clip_table(mut s: State, rows: Vec<Vec<str>>) {
     for i in 0..square.len() { while square[i].len() < width { square[i].push("") } }
     let cols: Vec<str> = []
     for _ in 0..width { cols.push("{\"width\":120}") }
-    let header: str = if labels { ",\"header\":{\"row\":true}" } else { "" }
+    let header: str = if labels || marked { ",\"header\":{\"row\":true}" } else { "" }
     act_add(mut s, "table", "\"columns\":[${std.text.join(cols, ",")}],\"rows\":${act_rows_json(square).encode()}$header")
 }
 
@@ -261,7 +261,8 @@ fn act_plain(r: quire.doc.Region) -> str {
     if r.kind == "math" { return line_source(r) }
     if r.kind == "text" {
         let text = member_str(r.json, "text")
-        let seen = tc_piece(text, 0, text.len()).0.trim_end().clone()
+        // the visible text is only worked out for what the editor can show as such
+        let seen: str = if edits_in_place(text) { tc_piece(text, 0, text.len()).0.trim_end().clone() } else { "" }
         return if seen == "" { move text } else { move seen }
     }
     if r.kind == "table" {
@@ -298,4 +299,26 @@ fn clip_strings(j: std.json.Value, key: str, mut out: Vec<str>) {
     for i in 0..list.len() {
         if list.at_view(i) is .Some(v) { out.push(v.as_str() ?? "") }
     }
+}
+
+/// Cells as tab separated text, quoted as spreadsheets read it.
+fn clip_tsv(rows: Vec<Vec<str>>) -> str {
+    let lines: Vec<str> = []
+    for row in rows {
+        let cells: Vec<str> = []
+        for c in row { cells.push(to_tsv(c)) }
+        lines.push(std.text.join(cells, "\t"))
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Called by the window's loop with the clipboard's text and HTML before it pastes: regions
+/// carried in the HTML become this window's own copy; else another window's session file.
+pub fn State.clip_arrive(mut s: State, text: str, html: str) needs { std.sys.Env, std.sys.Fs } {
+    s.act.html_in = ""
+    if s.editing is .None {
+        if html_clip(html) is .Some(c) { s.clip_take(c, text); return }
+        s.clip_receive(text)
+    }
+    s.act.html_in = html.clone()
 }
