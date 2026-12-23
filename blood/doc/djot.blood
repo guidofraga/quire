@@ -1,0 +1,1237 @@
+/// Djot (text regions, captions, notes) read into a small tree of blocks and inlines. Documents
+/// are untrusted: raw HTML and raw blocks are dropped here; consumers must still check link URLs
+/// (`safe_link`).
+namespace quire.doc.djot
+
+/// The attributes Quire keeps: classes, `color`, `size` (pt), `font`.
+pub struct Attrs {
+    classes: Vec<str> = []
+    color: str = ""
+    size: str = ""
+    font: str = ""
+}
+
+pub enum Inline {
+    Text(str)
+    Softbreak
+    Hardbreak
+    Emph(Vec<Inline>)
+    Strong(Vec<Inline>)
+    Sup(Vec<Inline>)
+    Sub(Vec<Inline>)
+    Delete(Vec<Inline>)
+    Insert(Vec<Inline>)
+    Mark(Vec<Inline>)
+    /// Code span.
+    Code(str)
+    /// Inline math `` $`expr` ``; `display` for `$$`.
+    Math { tex: str, display: bool }
+    /// A result field as typed, braces included (`{= M in kN*m}`).
+    Field(str)
+    /// `email` is an autolinked address (the URL has no `mailto:`).
+    Link { url: str, email: bool, children: Vec<Inline>, attrs: Attrs }
+    Image { url: str, alt: Vec<Inline> }
+    Span { attrs: Attrs, children: Vec<Inline> }
+    FootnoteRef(str)
+}
+
+pub struct Item {
+    /// A task item (`- [x]`): whether it is checked.
+    task: Option<bool> = Option.None
+    blocks: Vec<Block> = []
+}
+
+pub struct List {
+    ordered: bool
+    /// Word's words: `decimal`, `lowerLetter`, `upperLetter`, `lowerRoman`, `upperRoman`.
+    numbering: str = "decimal"
+    /// The text after the number: `.`, `)` or `()` for `(1)`.
+    style: str = "."
+    start: u64 = 1
+    tight: bool = true
+    items: Vec<Item> = []
+}
+
+/// A table cell; `align` is "", `left`, `center` or `right`.
+pub struct Cell { align: str = "", inlines: Vec<Inline> = [] }
+
+pub struct Row { head: bool = false, cells: Vec<Cell> = [] }
+
+pub enum Block {
+    Para { inlines: Vec<Inline>, attrs: Attrs }
+    Heading { level: u64, inlines: Vec<Inline>, attrs: Attrs }
+    Items(List)
+    Quote(Vec<Block>)
+    CodeBlock(str)
+    Table { rows: Vec<Row>, caption: Vec<Inline> }
+    Div { attrs: Attrs, blocks: Vec<Block> }
+    Rule
+}
+
+struct Ref { label: str, url: str }
+
+const MAX_DEPTH: u64 = 32
+
+pub fn parse(src: str) -> Vec<Block> {
+    let lines: Vec<str> = []
+    for l in src.split("\n") {
+        let line: view str = if l.ends_with("\r") { l[0..l.len() - 1] } else { l }
+        lines.push(line.to_owned())
+    }
+    let refs: Vec<Ref> = []
+    for l in lines {
+        if ref_definition(l.trim()) is .Some(r) { refs.push(move r) }
+    }
+    blocks(lines, refs, 0)
+}
+
+/// `[label]: url`
+fn ref_definition(t: str) -> Option<Ref> {
+    if !t.starts_with("[") || t.starts_with("[^") { return .None }
+    let close = t.find("]:") catch { NotFound => return .None }
+    let label: view str = t[1..close]
+    let url: view str = t[close + 2..]
+    .Some(Ref { label: label.to_owned(), url: url.trim() })
+}
+
+fn indent_of(l: str) -> u64 {
+    let i: u64 = 0
+    while i < l.len() && (l.byte(i) == ' ' || l.byte(i) == '\t') { i += 1 }
+    i
+}
+
+fn is_blank(l: str) -> bool { indent_of(l) == l.len() }
+
+fn run_of(t: str, c: u8) -> u64 {
+    let i: u64 = 0
+    while i < t.len() && t.byte(i) == c { i += 1 }
+    i
+}
+
+fn is_rule(t: str) -> bool {
+    let n: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c == '*' || c == '-' { n += 1 } else if c != ' ' && c != '\t' { return false }
+    }
+    n >= 3
+}
+
+/// How many `#` open a heading; 0 when the line is not one.
+fn heading_level(t: str) -> u64 {
+    let n = run_of(t, '#')
+    if n == 0 || (n < t.len() && t.byte(n) != ' ' && t.byte(n) != '\t') { return 0 }
+    n
+}
+
+struct Marker {
+    ordered: bool
+    numbering: str = "decimal"
+    style: str = "."
+    start: u64 = 1
+    /// Bytes of the marker and its space.
+    width: u64
+    task: Option<bool> = Option.None
+}
+
+fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+fn roman_value(c: u8) -> u64 {
+    let l = c | 32
+    if l == 'i' { 1 } else if l == 'v' { 5 } else if l == 'x' { 10 } else if l == 'l' { 50 }
+    else if l == 'c' { 100 } else if l == 'd' { 500 } else if l == 'm' { 1000 } else { 0 }
+}
+
+/// A list marker at the start of `t` (already without indent).
+fn marker(t: str) -> Option<Marker> {
+    let n = t.len()
+    if n == 0 { return .None }
+    let c = t.byte(0)
+    if (c == '-' || c == '*' || c == '+') && (n == 1 || t.byte(1) == ' ') {
+        let width: u64 = if n == 1 { 1 } else { 2 }
+        let m = Marker { ordered: false, width: width }
+        if c == '-' && n >= 5 && t.byte(2) == '[' && t.byte(4) == ']' && (n == 5 || t.byte(5) == ' ') {
+            let x = t.byte(3)
+            if x == ' ' || x == 'x' || x == 'X' {
+                m.task = .Some(x != ' ')
+                m.width = if n == 5 { 5 } else { 6 }
+            }
+        }
+        return .Some(move m)
+    }
+    let open: u64 = if c == '(' { 1 } else { 0 }
+    let i = open
+    let digits = i < n && is_digit(t.byte(i))
+    let start: u64 = 0
+    let numbering = "decimal"
+    if digits {
+        while i < n && is_digit(t.byte(i)) && i < 9 + open {
+            start = start * 10 + (t.byte(i) - '0').to_u64()
+            i += 1
+        }
+    } else {
+        while i < n && (t.byte(i) | 32) >= 'a' && (t.byte(i) | 32) <= 'z' { i += 1 }
+        let len = i - open
+        if len == 0 || len > 8 { return .None }
+        let first = t.byte(open)
+        let upper = first < 'a'
+        let roman = len > 1 || first == 'i' || first == 'I' || first == 'v' || first == 'x'
+        if roman {
+            let total: u64 = 0
+            let prev: u64 = 0
+            for k in 0..len {
+                let v = roman_value(t.byte(i - 1 - k))
+                if v == 0 { return .None }
+                if v < prev { total = if total > v { total - v } else { 0 } } else { total += v }
+                prev = v
+            }
+            start = total
+            numbering = if upper { "upperRoman" } else { "lowerRoman" }
+        } else {
+            start = ((first | 32) - 'a').to_u64() + 1
+            numbering = if upper { "upperLetter" } else { "lowerLetter" }
+        }
+    }
+    if i >= n || (t.byte(i) != '.' && t.byte(i) != ')') { return .None }
+    if open == 1 && t.byte(i) != ')' { return .None }
+    if i + 1 < n && t.byte(i + 1) != ' ' { return .None }
+    let style: str = if open == 1 { "()" } else if t.byte(i) == ')' { ")" } else { "." }
+    let width = if i + 1 < n { i + 2 } else { i + 1 }
+    .Some(Marker { ordered: true, numbering: numbering.clone(), style: style, start: start, width: width })
+}
+
+fn same_list(a: Marker, b: Marker) -> bool {
+    if a.ordered != b.ordered { return false }
+    if !a.ordered { return a.task.is_some() == b.task.is_some() }
+    a.style == b.style && a.numbering == b.numbering
+}
+
+fn is_table_row(t: str) -> bool { t.len() >= 2 && t.starts_with("|") && t.ends_with("|") }
+
+/// The cells of a `| a | b |` row, split at unescaped `|` outside backticks.
+fn split_row(t: str) -> Vec<str> {
+    let cells: Vec<str> = []
+    let from: u64 = 1
+    let i: u64 = 1
+    let ticks: u64 = 0
+    while i < t.len() {
+        let c = t.byte(i)
+        if c == '\\' && ticks == 0 {
+            i += 2
+            continue
+        }
+        if c == '`' {
+            let r = run_from(t, i, '`')
+            if ticks == 0 { ticks = r } else if ticks == r { ticks = 0 }
+            i += r
+            continue
+        }
+        if c == '|' && ticks == 0 {
+            let cell: view str = t[from..i]
+            cells.push(cell.trim().clone())
+            from = i + 1
+        }
+        i += 1
+    }
+    cells
+}
+
+fn run_from(s: str, at: u64, c: u8) -> u64 {
+    let i = at
+    while i < s.len() && s.byte(i) == c { i += 1 }
+    i - at
+}
+
+/// A separator cell (`---`, `:--`, `--:`, `:-:`): its alignment.
+fn separator_cell(c: str) -> Option<str> {
+    let n = c.len()
+    if n == 0 { return .None }
+    let left = c.byte(0) == ':'
+    let right = c.byte(n - 1) == ':'
+    let dashes: u64 = 0
+    for i in 0..n {
+        let b = c.byte(i)
+        if b == '-' { dashes += 1 } else if b != ':' || (i != 0 && i != n - 1) { return .None }
+    }
+    if dashes == 0 { return .None }
+    let a: str = if left && right { "center" } else if right { "right" } else if left { "left" } else { "" }
+    .Some(a)
+}
+
+fn drop_indent(l: str, most: u64) -> str {
+    let i: u64 = 0
+    while i < most && i < l.len() && (l.byte(i) == ' ' || l.byte(i) == '\t') { i += 1 }
+    let rest: view str = l[i..]
+    rest.to_owned()
+}
+
+fn blocks(lines: Vec<str>, refs: Vec<Ref>, depth: u64) -> Vec<Block> {
+    let out: Vec<Block> = []
+    if depth > MAX_DEPTH {
+        let joined = std.text.join(lines.view_of().to_vec(), " ")
+        out.push(.Para { inlines: [.Text(move joined)], attrs: Attrs {} })
+        return out
+    }
+    let attrs = Attrs {}
+    let i: u64 = 0
+    let n = lines.len()
+    while i < n {
+        let line: view str = lines[i]
+        if is_blank(line) {
+            i += 1
+            continue
+        }
+        let ind = indent_of(line)
+        let t: view str = line[ind..]
+        let tt: view str = t.trim()
+        // block attributes on a line of their own
+        if tt.starts_with("{") && tt.ends_with("}") {
+            if attributes(tt, 0) is .Some(a) {
+                if a.end == tt.len() {
+                    merge_attrs(mut attrs, a.attrs)
+                    i += 1
+                    continue
+                }
+            }
+        }
+        let ticks = run_of(tt, '`')
+        let tildes = run_of(tt, '~')
+        if ticks >= 3 || tildes >= 3 {
+            let fence_char: u8 = if ticks >= 3 { '`' } else { '~' }
+            let width = if ticks >= 3 { ticks } else { tildes }
+            let info: view str = tt[width..]
+            // a backtick in the info means it was inline code after all
+            if !info.contains("`") {
+                let code: str = ""
+                i += 1
+                while i < n {
+                    let l: view str = lines[i]
+                    let lt: view str = l.trim()
+                    if run_of(lt, fence_char) >= width && run_of(lt, fence_char) == lt.len() {
+                        i += 1
+                        break
+                    }
+                    let body = drop_indent(l, ind)
+                    code.push(body)
+                    code.push("\n")
+                    i += 1
+                }
+                // raw blocks (```=html) are dropped
+                if !info.trim().starts_with("=") { out.push(.CodeBlock(move code)) }
+                attrs = Attrs {}
+                continue
+            }
+        }
+        let colons = run_of(tt, ':')
+        if colons >= 3 {
+            let name: view str = tt[colons..]
+            let inner: Vec<str> = []
+            i += 1
+            let level: u64 = 0
+            while i < n {
+                let lt: view str = lines[i].trim()
+                let c = run_of(lt, ':')
+                if c >= colons && c == lt.len() && level == 0 {
+                    i += 1
+                    break
+                }
+                if c >= 3 { if c == lt.len() { if level > 0 { level -= 1 } } else { level += 1 } }
+                inner.push(lines[i].clone())
+                i += 1
+            }
+            let a = take_attrs(mut attrs)
+            if name.trim().len() > 0 { a.classes.push(name.trim()) }
+            out.push(.Div { attrs: move a, blocks: blocks(inner, refs, depth + 1) })
+            continue
+        }
+        let level = heading_level(tt)
+        if level > 0 {
+            let text: str = ""
+            let first: view str = tt[level..]
+            text.push(first.trim())
+            i += 1
+            // a heading goes on to the next blank line
+            while i < n && !is_blank(lines[i]) {
+                let l: view str = lines[i].trim()
+                let lv = heading_level(l)
+                if lv > 0 && lv != level { break }
+                let more: view str = if lv > 0 { l[lv..] } else { l }
+                text.push("\n")
+                text.push(more.trim())
+                i += 1
+            }
+            out.push(.Heading { level: level, inlines: inlines_with(text.trim(), refs), attrs: take_attrs(mut attrs) })
+            continue
+        }
+        if tt.starts_with(">") && (tt.len() == 1 || tt.byte(1) == ' ') {
+            let inner: Vec<str> = []
+            while i < n && !is_blank(lines[i]) {
+                let l: view str = lines[i].trim()
+                if l.starts_with(">") {
+                    let skip: u64 = if l.len() > 1 && l.byte(1) == ' ' { 2 } else { 1 }
+                    let body: view str = l[skip..]
+                    inner.push(body.to_owned())
+                } else {
+                    inner.push(l.to_owned())
+                }
+                i += 1
+            }
+            attrs = Attrs {}
+            out.push(.Quote(blocks(inner, refs, depth + 1)))
+            continue
+        }
+        if is_rule(tt) {
+            out.push(.Rule)
+            attrs = Attrs {}
+            i += 1
+            continue
+        }
+        if marker(t) is .Some(first) {
+            attrs = Attrs {}
+            let list = list_at(lines, mut i, first, refs, depth)
+            out.push(.Items(move list))
+            continue
+        }
+        if is_table_row(tt) {
+            let rows: Vec<Row> = []
+            let aligns: Vec<str> = []
+            while i < n && is_table_row(lines[i].trim()) {
+                let cells = split_row(lines[i].trim())
+                i += 1
+                let seps: Vec<str> = []
+                for c in cells {
+                    if separator_cell(c) is .Some(a) { seps.push(move a) }
+                }
+                if seps.len() == cells.len() && cells.len() > 0 {
+                    let last = rows.len()
+                    if last > 0 {
+                        rows[last - 1].head = true
+                        for k in 0..rows[last - 1].cells.len() {
+                            if k < seps.len() { rows[last - 1].cells[k].align = seps[k].clone() }
+                        }
+                    }
+                    aligns = move seps
+                    continue
+                }
+                let row = Row {}
+                for k in 0..cells.len() {
+                    let align = if k < aligns.len() { aligns[k].clone() } else { "" }
+                    row.cells.push(Cell { align: align, inlines: inlines_with(cells[k], refs) })
+                }
+                rows.push(move row)
+            }
+            let j = i
+            while j < n && is_blank(lines[j]) { j += 1 }
+            let caption: Vec<Inline> = []
+            if j < n && lines[j].trim().starts_with("^ ") {
+                let text: str = ""
+                let head: view str = lines[j].trim()
+                let first: view str = head[2..]
+                text.push(first)
+                j += 1
+                while j < n && !is_blank(lines[j]) {
+                    text.push("\n")
+                    text.push(lines[j].trim())
+                    j += 1
+                }
+                caption = inlines_with(text.trim(), refs)
+                i = j
+            }
+            attrs = Attrs {}
+            out.push(.Table { rows: move rows, caption: move caption })
+            continue
+        }
+        if ref_definition(tt).is_some() {
+            i += 1
+            continue
+        }
+        // a footnote definition's text is kept, without its label
+        if tt.starts_with("[^") && tt.contains("]:") {
+            let close = tt.find("]:") catch { NotFound => 0 }
+            let body: view str = tt[close + 2..]
+            if body.trim().len() > 0 {
+                out.push(.Para { inlines: inlines_with(body.trim(), refs), attrs: Attrs {} })
+            }
+            i += 1
+            continue
+        }
+        let text: str = ""
+        text.push(t)
+        i += 1
+        while i < n && !is_blank(lines[i]) {
+            text.push("\n")
+            let l: view str = lines[i]
+            let k = indent_of(l)
+            let body: view str = l[k..]
+            text.push(body)
+            i += 1
+        }
+        out.push(.Para { inlines: inlines_with(text.trim(), refs), attrs: take_attrs(mut attrs) })
+    }
+    out
+}
+
+fn take_attrs(mut a: Attrs) -> Attrs { std.mem.replace(mut a, Attrs {}) }
+
+/// The list that starts at `lines[i]`; `i` is left after it.
+fn list_at(lines: Vec<str>, mut i: u64, first: Marker, refs: Vec<Ref>, depth: u64) -> List {
+    let list = List {
+        ordered: first.ordered,
+        numbering: first.numbering.clone(),
+        style: first.style.clone(),
+        start: first.start,
+    }
+    let base = indent_of(lines[i])
+    let n = lines.len()
+    while i < n {
+        let line: view str = lines[i]
+        let ind = indent_of(line)
+        if ind != base { break }
+        let t: view str = line[ind..]
+        if is_rule(t) { break }
+        let .Some(m) = marker(t) else { break }
+        if !same_list(first, m) { break }
+        let item: Vec<str> = []
+        let head: view str = if m.width < t.len() { t[m.width..] } else { "" }
+        item.push(head.to_owned())
+        i += 1
+        let blank = false
+        while i < n {
+            let l: view str = lines[i]
+            if is_blank(l) {
+                blank = true
+                item.push("")
+                i += 1
+                continue
+            }
+            let li = indent_of(l)
+            let lt: view str = l[li..]
+            if li > base {
+                // a blank line inside an item makes the list loose, unless a sublist follows
+                if blank && marker(lt).is_none() { list.tight = false }
+                blank = false
+                item.push(drop_indent(l, base + 2))
+                i += 1
+                continue
+            }
+            // a lazy continuation of the item's paragraph
+            if !blank && marker(lt).is_none() && heading_level(lt) == 0 {
+                item.push(lt.to_owned())
+                i += 1
+                continue
+            }
+            break
+        }
+        if blank && i < n && indent_of(lines[i]) == base {
+            let t2: view str = lines[i].trim()
+            if marker(t2) is .Some(next) { if same_list(first, next) { list.tight = false } }
+        }
+        list.items.push(Item { task: m.task, blocks: blocks(item, refs, depth + 1) })
+    }
+    list
+}
+
+// ---------------------------------------------------------------------------------------------
+// attributes
+
+struct Parsed { attrs: Attrs, end: u64 }
+
+fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+fn merge_attrs(mut into: Attrs, from: Attrs) {
+    for c in from.classes { into.classes.push(c.clone()) }
+    if from.color.len() > 0 { into.color = from.color.clone() }
+    if from.size.len() > 0 { into.size = from.size.clone() }
+    if from.font.len() > 0 { into.font = from.font.clone() }
+}
+
+fn set_pair(mut a: Attrs, key: str, value: str) {
+    if key == "color" { a.color = value.clone() }
+    if key == "size" { a.size = value.clone() }
+    if key == "font" { a.font = value.clone() }
+}
+
+fn is_name_byte(c: u8) -> bool {
+    ((c | 32) >= 'a' && (c | 32) <= 'z') || is_digit(c) || c == '-' || c == '_' || c == ':' || c >= 128
+}
+
+/// `{.class #id key=value key="value" %comment%}` at `at`; `.None` when it is not one. Unquoted
+/// hex colours (`color=#c00`, written by early versions) are read too.
+fn attributes(s: str, at: u64) -> Option<Parsed> {
+    let n = s.len()
+    if at >= n || s.byte(at) != '{' { return .None }
+    let a = Attrs {}
+    let i = at + 1
+    loop {
+        while i < n && is_space(s.byte(i)) { i += 1 }
+        if i >= n { return .None }
+        let c = s.byte(i)
+        if c == '}' { return .Some(Parsed { attrs: move a, end: i + 1 }) }
+        if c == '%' {
+            i += 1
+            while i < n && s.byte(i) != '%' && s.byte(i) != '}' { i += 1 }
+            if i < n && s.byte(i) == '%' { i += 1 }
+            continue()
+        }
+        if c == '.' || c == '#' {
+            let from = i + 1
+            i = from
+            while i < n && is_name_byte(s.byte(i)) { i += 1 }
+            if i == from { return .None }
+            let name: view str = s[from..i]
+            if c == '.' { a.classes.push(name.to_owned()) }
+            continue()
+        }
+        let from = i
+        while i < n && is_name_byte(s.byte(i)) { i += 1 }
+        if i == from || i >= n || s.byte(i) != '=' { return .None }
+        let key: view str = s[from..i]
+        i += 1
+        if i >= n { return .None }
+        if s.byte(i) == '"' {
+            i += 1
+            let value = std.bytes.Bytes.new()
+            while i < n && s.byte(i) != '"' {
+                if s.byte(i) == '\\' && i + 1 < n { i += 1 }
+                value.push_byte(s.byte(i))
+                i += 1
+            }
+            if i >= n { return .None }
+            i += 1
+            let text = value.to_str() ?? ""
+            set_pair(mut a, key, text)
+        } else {
+            let vfrom = i
+            if s.byte(i) == '#' { i += 1 }
+            while i < n && is_name_byte(s.byte(i)) { i += 1 }
+            if i == vfrom { return .None }
+            let raw: view str = s[vfrom..i]
+            let value: str = "$raw"
+            set_pair(mut a, key, value)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// result fields
+
+/// A byte range of a string.
+@derive(Copy)
+pub struct Span { from: u64, to: u64 }
+
+/// The end of the result field that starts at `at` (`{=`, then anything but braces, backticks,
+/// backslashes and line breaks, then `}`); not Djot's highlight (`{=text=}`).
+fn field_end(s: str, at: u64) -> Option<u64> {
+    let n = s.len()
+    if at + 2 > n || s.byte(at) != '{' || s.byte(at + 1) != '=' { return .None }
+    let i = at + 2
+    while i < n {
+        let c = s.byte(i)
+        if c == '{' || c == '`' || c == '\\' || c == '\n' || c == '\r' { return .None }
+        if c == '}' { break }
+        i += 1
+    }
+    if i >= n { return .None }
+    let inner: view str = s[at + 2..i]
+    let t: view str = inner.trim()
+    if t.len() == 0 || t.ends_with("=") { return .None }
+    .Some(i + 1)
+}
+
+/// Result fields (`{= M}`, `{= M in kN*m}`) in plain text (a table's text cell), as byte ranges.
+pub fn field_spans(s: str) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let i: u64 = 0
+    while i + 1 < s.len() {
+        if s.byte(i) != '{' || s.byte(i + 1) != '=' {
+            i += 1
+            continue
+        }
+        let back: u64 = 0
+        while back < i && s.byte(i - 1 - back) == '\\' { back += 1 }
+        if back % 2 == 0 {
+            if field_end(s, i) is .Some(end) {
+                out.push(Span { from: i, to: end })
+                i = end
+                continue
+            }
+        }
+        i += 2
+    }
+    out
+}
+
+/// A result field's variable and unit; both empty when it isn't a name with an optional unit.
+/// The caller still has to check that `name` parses as an identifier.
+pub struct FieldParts { name: str = "", unit: str = "" }
+
+/// `{= M in kN*m}` → name `M`, unit `kN*m`.
+pub fn field_parts(source: str) -> FieldParts {
+    let from: u64 = if source.starts_with("{=") { 2 } else { 0 }
+    let to = if source.ends_with("}") { source.len() - 1 } else { source.len() }
+    let cut: view str = source[from..to]
+    let inner: view str = cut.trim()
+    let k: u64 = 0
+    while k < inner.len() && !is_space(inner.byte(k)) { k += 1 }
+    let name: view str = inner[0..k]
+    let tail: view str = inner[k..]
+    let rest: view str = tail.trim()
+    if rest.len() == 0 { return FieldParts { name: name.to_owned() } }
+    if rest.len() > 3 && rest.starts_with("in") && is_space(rest.byte(2)) {
+        let u: view str = rest[2..]
+        return FieldParts { name: name.to_owned(), unit: u.trim() }
+    }
+    FieldParts {}
+}
+
+// ---------------------------------------------------------------------------------------------
+// inlines
+
+struct Opener {
+    /// `_ * ^ ~ + - =`, `[` or `!` (image).
+    ch: u8
+    node: u64
+    braced: bool
+    /// Where its content starts in the source.
+    at: u64
+}
+
+struct Scan {
+    nodes: Vec<Inline> = []
+    openers: Vec<Opener> = []
+    text: std.bytes.Bytes
+}
+
+fn flush(mut sc: Scan) {
+    if sc.text.len() == 0 { return }
+    let t = sc.text.view_of().to_vec()
+    sc.text.clear()
+    sc.nodes.push(.Text(std.text.from_utf8(t) ?? "\u{fffd}"))
+}
+
+/// Joins neighbouring texts (left by delimiters that stayed literal).
+fn merged(move nodes: Vec<Inline>) -> Vec<Inline> {
+    let out: Vec<Inline> = []
+    let pending: str = ""
+    for x in move nodes {
+        match move x {
+            .Text(s) => pending.push(s)
+            other => {
+                if pending.len() > 0 { out.push(.Text(std.mem.replace(mut pending, ""))) }
+                out.push(move other)
+            }
+        }
+    }
+    if pending.len() > 0 { out.push(.Text(move pending)) }
+    out
+}
+
+/// The nodes after `from`, taken out in order.
+fn split_after(mut nodes: Vec<Inline>, from: u64) -> Vec<Inline> {
+    let kids: Vec<Inline> = []
+    while nodes.len() > from {
+        let x = nodes.pop() ?? .Softbreak
+        kids.push(move x)
+    }
+    kids.reverse()
+    kids
+}
+
+fn find_opener(openers: Vec<Opener>, ch: u8, braced: bool) -> Option<u64> {
+    let i = openers.len()
+    while i > 0 {
+        i -= 1
+        if openers[i].ch == ch && openers[i].braced == braced { return .Some(i) }
+    }
+    .None
+}
+
+fn wrap(ch: u8, move kids: Vec<Inline>) -> Inline {
+    if ch == '_' { .Emph(move kids) }
+    else if ch == '*' { .Strong(move kids) }
+    else if ch == '^' { .Sup(move kids) }
+    else if ch == '~' { .Sub(move kids) }
+    else if ch == '+' { .Insert(move kids) }
+    else if ch == '-' { .Delete(move kids) }
+    else { .Mark(move kids) }
+}
+
+/// Closes the opener `k`: what followed it becomes one node.
+fn close_delimiter(mut sc: Scan, k: u64) {
+    let node = sc.openers[k].node
+    let ch = sc.openers[k].ch
+    let kids = merged(split_after(mut sc.nodes, node + 1))
+    sc.nodes.truncate(node)
+    sc.openers.truncate(k)
+    sc.nodes.push(wrap(ch, move kids))
+}
+
+fn push_opener(mut sc: Scan, ch: u8, braced: bool, literal: str, at: u64) {
+    flush(mut sc)
+    sc.openers.push(Opener { ch: ch, node: sc.nodes.len(), braced: braced, at: at })
+    sc.nodes.push(.Text(literal.clone()))
+}
+
+fn is_punct(c: u8) -> bool {
+    (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~')
+}
+
+/// Where the verbatim opened by `ticks` backticks at `from` closes: the content's end.
+fn verbatim_end(s: str, from: u64, ticks: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        if s.byte(i) == '`' {
+            let r = run_from(s, i, '`')
+            if r == ticks { return i }
+            i += r
+        } else {
+            i += 1
+        }
+    }
+    s.len()
+}
+
+/// Verbatim content: one space next to a backtick at either end is not part of it.
+fn verbatim_text(body: str) -> str {
+    let from: u64 = 0
+    let to = body.len()
+    if to > 1 && body.byte(0) == ' ' && body.byte(1) == '`' { from = 1 }
+    if to > from + 1 && body.byte(to - 1) == ' ' && body.byte(to - 2) == '`' { to -= 1 }
+    let out: view str = body[from..to]
+    out.to_owned()
+}
+
+/// The end of a `(url)` whose `(` is at `at`.
+fn url_end(s: str, at: u64) -> Option<u64> {
+    let i = at + 1
+    let depth: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '(' { depth += 1 }
+        if c == ')' {
+            if depth == 0 { return .Some(i) }
+            depth -= 1
+        }
+        i += 1
+    }
+    .None
+}
+
+fn clean_url(u: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < u.len() {
+        let c = u.byte(i)
+        if c == '\\' && i + 1 < u.len() && is_punct(u.byte(i + 1)) {
+            i += 1
+            continue
+        }
+        if c != '\n' && c != '\r' { out.push_byte(c) }
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// The inlines of one paragraph's text.
+pub fn inlines(src: str) -> Vec<Inline> {
+    let refs: Vec<Ref> = []
+    inlines_with(src, refs)
+}
+
+fn inlines_with(s: str, refs: Vec<Ref>) -> Vec<Inline> {
+    let sc = Scan { text: std.bytes.Bytes.new() }
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        let c = s.byte(i)
+        if c == '\\' && i + 1 < n {
+            let d = s.byte(i + 1)
+            if d == '\n' {
+                flush(mut sc)
+                sc.nodes.push(.Hardbreak)
+                i += 2
+                continue
+            }
+            if d == ' ' {
+                sc.text.push_str("\u{a0}")
+                i += 2
+                continue
+            }
+            if is_punct(d) {
+                sc.text.push_byte(d)
+                i += 2
+                continue
+            }
+            sc.text.push_byte(c)
+            i += 1
+            continue
+        }
+        if c == '\n' {
+            flush(mut sc)
+            sc.nodes.push(.Softbreak)
+            i += 1
+            continue
+        }
+        if c == '`' || c == '$' {
+            let dollars = run_from(s, i, '$')
+            let at = i + dollars
+            let ticks = run_from(s, at, '`')
+            if ticks > 0 {
+                // of `$$$`, only the last two belong to the math
+                for k in 2..dollars { sc.text.push_byte('$') }
+                flush(mut sc)
+                let from = at + ticks
+                let to = verbatim_end(s, from, ticks)
+                let body: view str = s[from..to]
+                let next = if to < n { to + ticks } else { n }
+                if dollars > 0 {
+                    sc.nodes.push(.Math { tex: verbatim_text(body), display: dollars > 1 })
+                } else if next + 1 < n && s.byte(next) == '{' && s.byte(next + 1) == '=' {
+                    // raw inline (`x`{=html}): dropped
+                    let close = s.find_from("}", next) catch { NotFound => n }
+                    let format: view str = if close < n { s[next + 2..close] } else { "" }
+                    if close < n && format.len() > 0 && !format.contains("=") && !format.contains(" ") {
+                        if format == "qfield" { sc.nodes.push(.Field(verbatim_text(body))) }
+                        next = close + 1
+                    } else {
+                        sc.nodes.push(.Code(verbatim_text(body)))
+                    }
+                } else {
+                    sc.nodes.push(.Code(verbatim_text(body)))
+                }
+                i = next
+                continue
+            }
+            for k in 0..dollars { sc.text.push_byte('$') }
+            i = at
+            continue
+        }
+        if c == '{' {
+            if field_end(s, i) is .Some(end) {
+                flush(mut sc)
+                let field: view str = s[i..end]
+                sc.nodes.push(.Field(field.to_owned()))
+                i = end
+                continue
+            }
+            if i + 1 < n && is_delimiter(s.byte(i + 1)) {
+                let d = s.byte(i + 1)
+                let lit: str = "${s[i..i + 2]}"
+                push_opener(mut sc, d, true, lit, i + 2)
+                i += 2
+                continue
+            }
+            if attributes(s, i) is .Some(a) {
+                attach(mut sc, a.attrs)
+                i = a.end
+                continue
+            }
+            sc.text.push_byte(c)
+            i += 1
+            continue
+        }
+        if is_delimiter(c) {
+            let closes_brace = i + 1 < n && s.byte(i + 1) == '}'
+            if closes_brace && find_opener(sc.openers, c, true) is .Some(k) {
+                flush(mut sc)
+                close_delimiter(mut sc, k)
+                i += 2
+                continue
+            }
+            // `+ - =` only work in braces
+            if c == '_' || c == '*' || c == '^' || c == '~' {
+                if i > 0 && !is_space(s.byte(i - 1)) && find_opener(sc.openers, c, false) is .Some(k) {
+                    flush(mut sc)
+                    if sc.nodes.len() > sc.openers[k].node + 1 {
+                        close_delimiter(mut sc, k)
+                        i += 1
+                        continue
+                    }
+                }
+                if i + 1 < n && !is_space(s.byte(i + 1)) {
+                    let lit: str = "${s[i..i + 1]}"
+                    push_opener(mut sc, c, false, lit, i + 1)
+                    i += 1
+                    continue
+                }
+                sc.text.push_byte(c)
+                i += 1
+                continue
+            }
+        }
+        if c == '-' {
+            let r = run_from(s, i, '-')
+            // leave the last one to a `-}`
+            if i + r < n && s.byte(i + r) == '}' && find_opener(sc.openers, '-', true).is_some() { r -= 1 }
+            dashes(mut sc.text, r)
+            i += if r == 0 { 1 } else { r }
+            continue
+        }
+        if c == '.' && i + 2 < n && s.byte(i + 1) == '.' && s.byte(i + 2) == '.' {
+            sc.text.push_str("…")
+            i += 3
+            continue
+        }
+        if c == '"' || c == '\'' {
+            let before_open = i == 0 || is_space(s.byte(i - 1)) || s.byte(i - 1) == '(' || s.byte(i - 1) == '['
+                || s.byte(i - 1) == '-' || s.byte(i - 1) == '"' || s.byte(i - 1) == '\''
+            let opening = before_open && i + 1 < n && !is_space(s.byte(i + 1))
+            let q: str = if c == '"' { if opening { "“" } else { "”" } } else if opening { "‘" } else { "’" }
+            sc.text.push_str(q)
+            i += 1
+            continue
+        }
+        if c == '<' {
+            let close = s.find_from(">", i) catch { NotFound => n }
+            if close < n {
+                let body: view str = s[i + 1..close]
+                let email = body.contains("@") && !body.contains(":")
+                let url = body.contains("://") || body.starts_with("mailto:")
+                if (email || url) && !body.contains(" ") && !body.contains("<") && !body.contains("\n") {
+                    flush(mut sc)
+                    let kids: Vec<Inline> = [.Text(body.to_owned())]
+                    sc.nodes.push(.Link { url: body.to_owned(), email: email, children: move kids, attrs: Attrs {} })
+                    i = close + 1
+                    continue
+                }
+            }
+            sc.text.push_byte(c)
+            i += 1
+            continue
+        }
+        if c == '!' && i + 1 < n && s.byte(i + 1) == '[' {
+            push_opener(mut sc, '!', false, "![", i + 2)
+            i += 2
+            continue
+        }
+        if c == '[' {
+            if i + 1 < n && s.byte(i + 1) == '^' {
+                let close = s.find_from("]", i) catch { NotFound => n }
+                if close < n && close > i + 2 {
+                    flush(mut sc)
+                    let label: view str = s[i + 2..close]
+                    sc.nodes.push(.FootnoteRef(label.to_owned()))
+                    i = close + 1
+                    continue
+                }
+            }
+            push_opener(mut sc, '[', false, "[", i + 1)
+            i += 1
+            continue
+        }
+        if c == ']' {
+            if close_bracket(mut sc, s, i, refs) is .Some(next) {
+                i = next
+                continue
+            }
+        }
+        sc.text.push_byte(c)
+        i += 1
+    }
+    flush(mut sc)
+    let nodes = std.mem.replace(mut sc.nodes, [])
+    merged(move nodes)
+}
+
+fn is_delimiter(c: u8) -> bool {
+    c == '_' || c == '*' || c == '^' || c == '~' || c == '+' || c == '-' || c == '='
+}
+
+/// `--` is an en dash and `---` an em dash; longer runs split into them as Djot does.
+fn dashes(mut out: std.bytes.Bytes, n: u64) {
+    if n == 1 {
+        out.push_byte('-')
+        return
+    }
+    let em: u64 = 0
+    let en: u64 = 0
+    if n % 3 == 0 { em = n / 3 }
+    else if n % 2 == 0 { en = n / 2 }
+    else if n % 3 == 2 {
+        em = (n - 2) / 3
+        en = 1
+    } else {
+        em = (n - 4) / 3
+        en = 2
+    }
+    for k in 0..em { out.push_str("—") }
+    for k in 0..en { out.push_str("–") }
+}
+
+/// Handles the `]` at `i`: a link, image or span. Returns where to go on, or `.None` when the
+/// bracket is plain text.
+fn close_bracket(mut sc: Scan, s: str, i: u64, refs: Vec<Ref>) -> Option<u64> {
+    let found: Option<u64> = .None
+    let k = sc.openers.len()
+    while k > 0 {
+        k -= 1
+        if sc.openers[k].ch == '[' || sc.openers[k].ch == '!' {
+            found = .Some(k)
+            break
+        }
+    }
+    let .Some(o) = found else { return .None }
+    let n = s.len()
+    let j = i + 1
+    let url: str = ""
+    let span = Attrs {}
+    let is_link = false
+    if j < n && s.byte(j) == '(' {
+        let .Some(close) = url_end(s, j) else { return .None }
+        let raw: view str = s[j + 1..close]
+        url = clean_url(raw.trim())
+        is_link = true
+        j = close + 1
+    } else if j < n && s.byte(j) == '[' {
+        let close = s.find_from("]", j) catch { NotFound => return .None }
+        let label: view str = s[j + 1..close]
+        let start = sc.openers[o].at
+        let text: view str = s[start..i]
+        let key: view str = if label.len() == 0 { text } else { label }
+        for r in refs {
+            if r.label == key { url = r.url.clone() }
+        }
+        is_link = true
+        j = close + 1
+    } else {
+        let .Some(a) = attributes(s, j) else {
+            sc.openers.truncate(o)
+            return .None
+        }
+        merge_attrs(mut span, a.attrs)
+        j = a.end
+    }
+    flush(mut sc)
+    let node = sc.openers[o].node
+    let image = sc.openers[o].ch == '!'
+    let kids = merged(split_after(mut sc.nodes, node + 1))
+    sc.nodes.truncate(node)
+    sc.openers.truncate(o)
+    if image {
+        sc.nodes.push(.Image { url: move url, alt: move kids })
+    } else if is_link {
+        let attrs = Attrs {}
+        if attributes(s, j) is .Some(a) {
+            if !s[j..].starts_with("{=") {
+                merge_attrs(mut attrs, a.attrs)
+                j = a.end
+            }
+        }
+        sc.nodes.push(.Link { url: move url, email: false, children: move kids, attrs: move attrs })
+    } else {
+        sc.nodes.push(.Span { attrs: move span, children: move kids })
+    }
+    .Some(j)
+}
+
+fn has_attrs(a: Attrs) -> bool {
+    a.classes.len() > 0 || a.color.len() > 0 || a.size.len() > 0 || a.font.len() > 0
+}
+
+/// Attributes after an element apply to it; after a word, to the word.
+fn attach(mut sc: Scan, a: Attrs) {
+    if !has_attrs(a) {
+        // `{}` still ends what came before
+        flush(mut sc)
+        return
+    }
+    let attrs = Attrs {}
+    merge_attrs(mut attrs, a)
+    let len = sc.text.len()
+    if len > 0 {
+        let from = len
+        while from > 0 && !is_space(sc.text.view_of()[from - 1]) { from -= 1 }
+        if from == len { return }
+        let word = sc.text.view_of()[from..len].to_vec()
+        sc.text.truncate(from)
+        flush(mut sc)
+        let kids: Vec<Inline> = [.Text(std.text.from_utf8(word) ?? "\u{fffd}")]
+        sc.nodes.push(.Span { attrs: move attrs, children: move kids })
+        return
+    }
+    let last = sc.nodes.pop() catch { NotFound => return }
+    match move last {
+        .Softbreak => sc.nodes.push(.Softbreak)
+        .Text(t) => sc.nodes.push(.Text(move t))
+        other => {
+            let kids: Vec<Inline> = []
+            kids.push(move other)
+            sc.nodes.push(.Span { attrs: move attrs, children: move kids })
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// questions about a whole text
+
+/// Only http(s), mailto and in-document links may be followed.
+pub fn safe_link(url: str) -> bool {
+    let t: view str = url.trim()
+    starts_ci(t, "http://") || starts_ci(t, "https://") || starts_ci(t, "mailto:") || t.starts_with("#")
+}
+
+fn starts_ci(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() { return false }
+    for i in 0..prefix.len() {
+        let c = s.byte(i)
+        let low = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if low != prefix.byte(i) { return false }
+    }
+    true
+}
+
+struct Found { math: Vec<str> = [], fields: Vec<str> = [] }
+
+fn collect(xs: Vec<Inline>, mut out: Found) {
+    for x in xs {
+        match x {
+            .Math { tex, .. } => out.math.push(tex.clone())
+            .Field(f) => out.fields.push(f.clone())
+            .Emph(k) | .Strong(k) | .Sup(k) | .Sub(k) | .Delete(k) | .Insert(k) | .Mark(k) => collect(k, mut out)
+            .Link { children, .. } => collect(children, mut out)
+            .Image { alt, .. } => collect(alt, mut out)
+            .Span { children, .. } => collect(children, mut out)
+            _ => {}
+        }
+    }
+}
+
+fn collect_blocks(bs: Vec<Block>, mut out: Found) {
+    for b in bs {
+        match b {
+            .Para { inlines, .. } => collect(inlines, mut out)
+            .Heading { inlines, .. } => collect(inlines, mut out)
+            .Items(list) => {
+                for item in list.items { collect_blocks(item.blocks, mut out) }
+            }
+            .Quote(k) => collect_blocks(k, mut out)
+            .Div { blocks, .. } => collect_blocks(blocks, mut out)
+            .Table { rows, caption } => {
+                for r in rows {
+                    for c in r.cells { collect(c.inlines, mut out) }
+                }
+                collect(caption, mut out)
+            }
+            .CodeBlock(_) => {}
+            .Rule => {}
+        }
+    }
+}
+
+/// The inline math of a text region, in reading order: evaluated as `<region id>:m<n>`.
+pub fn inline_math(src: str) -> Vec<str> {
+    let out = Found {}
+    collect_blocks(parse(src), mut out)
+    std.mem.replace(mut out.math, [])
+}
+
+/// The result fields of a text region as typed, in reading order: `<region id>:v<n>`.
+pub fn result_fields(src: str) -> Vec<str> {
+    let out = Found {}
+    collect_blocks(parse(src), mut out)
+    std.mem.replace(mut out.fields, [])
+}
