@@ -59,12 +59,22 @@ pub struct Item {
     /// `87%` of the limit, when the document shows it.
     used: str = ""
     plot: Option<quire.eval.plot.PlotOutcome> = .None
+    series_labels: Vec<str> = []
+    x_label: str = ""
+    y_label: str = ""
+    z_label: str = ""
 }
 
 pub struct State {
     screen: Screen = Screen.Welcome
     doc: quire.doc.Document
     path: str = ""
+    /// Where the open document was read from: saving copies its pictures and other files from here.
+    origin: str = ""
+    reference: Vec<quire.doc.Entry> = []
+    has_reference: bool = false
+    /// The action that would lose unsaved changes and was asked for once.
+    armed: str = ""
     dirty: bool = false
     selected: str = ""
     editing: Option<Editing> = .None
@@ -177,11 +187,30 @@ pub fn table_rows(j: std.json.Value) -> Vec<Vec<str>> {
     out
 }
 
-fn rows_json(rows: Vec<Vec<str>>) -> std.json.Value {
+/// The table's `rows` with one cell's text replaced; every other cell, and whatever else the edited
+/// one holds, stays as written.
+fn rows_with(j: std.json.Value, row: u64, col: u64, text: str) -> std.json.Value {
     let lines: Vec<str> = []
-    for row in rows {
+    let .Some(rows) = j.get_view("rows") else { return json_of("[]") }
+    for r in 0..rows.len() {
         let cells: Vec<str> = []
-        for c in row { cells.push(json_str(c).encode()) }
+        if rows.at_view(r) is .Some(line) {
+            for c in 0..line.len() {
+                if line.at_view(c) is .Some(cell) {
+                    if r == row && c == col {
+                        let old: std.json.Value = cell.to_owned()
+                        let next = if old.is_object() { with_member(old, "v", json_str(text)) } else { json_str(text) }
+                        cells.push(next.encode())
+                    } else {
+                        cells.push(cell.encode())
+                    }
+                }
+            }
+        }
+        if r == row && col >= cells.len() {
+            while cells.len() < col { cells.push("\"\"") }
+            cells.push(json_str(text).encode())
+        }
         lines.push(json_list(cells).encode())
     }
     json_list(lines)
@@ -439,9 +468,9 @@ fn edited_region(d: quire.doc.Document, e: Editing) -> Option<quire.doc.Region> 
     } else {
         let rows = table_rows(r.json)
         if e.row >= rows.len() { return .None }
-        while rows[e.row].len() <= e.col { rows[e.row].push("") }
-        if rows[e.row][e.col] == e.lines[0] { return .None }
-        set_key(mut r, "rows", rows_json(rows))
+        let old = if e.col < rows[e.row].len() { rows[e.row][e.col].clone() } else { "" }
+        if old == e.lines[0] { return .None }
+        set_key(mut r, "rows", rows_with(r.json, e.row, e.col, e.lines[0]))
     }
     if r.json.encode() == before { .None } else { .Some(move r) }
 }
@@ -499,7 +528,29 @@ pub fn heading(source: str) -> Option<(u64, str)> {
 
 /// Djot inline markup removed.
 pub fn plain(text: str) -> str {
-    text.replace("$$`", "").replace("$`", "").replace("`", "").replace("**", "").replace("*", "").replace("~", "").replace("^", "")
+    without_links(text).replace("$$`", "").replace("$`", "").replace("`", "").replace("**", "").replace("*", "").replace("~", "").replace("^", "")
+}
+
+/// `[words](target)` reads as its words; a cross-reference without words as `(ref)`.
+fn without_links(text: str) -> str {
+    let out = ""
+    let rest: str = text.clone()
+    loop (turns: u64 = 0) {
+        let open = try rest.find("[")
+        let .Ok(a) = open else { break }
+        let mid = try rest.find_from("](", a)
+        let .Ok(b) = mid else { break }
+        let end = try rest.find_from(")", b)
+        let .Ok(c) = end else { break }
+        out.push(rest[0..a])
+        let words: str = rest[a + 1..b].clone()
+        out.push(if words == "" { "(ref)" } else { words })
+        rest = rest[c + 1..].clone()
+        if turns > 200 { break }
+        continue(turns + 1)
+    }
+    out.push(rest)
+    out
 }
 
 fn wrap_count(line: str, width: f64, char_w: f64) -> u64 {
@@ -564,6 +615,16 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.w = if total > 0.0 { total } else { room }
         it.h = 27.0 * it.rows.len().to_f64()
     } else if r.kind == "plot2d" || r.kind == "plot3d" || r.kind == "image" {
+        if r.json.get_view("series") is .Some(series) {
+            for k in 0..series.len() {
+                if series.at_view(k) is .Some(one) { it.series_labels.push(member_str(one.clone(), "label")) }
+            }
+        }
+        if r.json.get_view("axes") is .Some(axes) {
+            if axes.get_view("x") is .Some(a) { it.x_label = member_str(a.clone(), "label") }
+            if axes.get_view("y") is .Some(a) { it.y_label = member_str(a.clone(), "label") }
+            if axes.get_view("z") is .Some(a) { it.z_label = member_str(a.clone(), "label") }
+        }
         it.w = if size_w > 0.0 { size_w } else { 320.0 }
         it.h = if size_h > 0.0 { size_h } else { 190.0 }
     } else {
@@ -639,7 +700,7 @@ pub fn State.refresh(mut s: State) {
                 items[i].plot = o.plot.clone()
                 items[i].units = o.units.clone()
                 items[i].constants = o.constants.clone()
-                items[i].comparison = items[i].checked && is_comparison(view.input)
+                items[i].comparison = o.check.is_some() && is_comparison(view.input)
                 if utilisation_shown(s.doc) && o.utilisation is .Some(u) { items[i].used = percent(u) }
                 if o.check is .Some(ok) {
                     items[i].checked = true
@@ -673,6 +734,10 @@ pub fn State.refresh(mut s: State) {
 pub fn State.show_document(mut s: State, move d: quire.doc.Document, path: str) {
     s.doc = move d
     s.path = path.clone()
+    s.origin = path.clone()
+    s.reference = []
+    s.has_reference = false
+    s.armed = ""
     s.screen = .Editor
     s.selected = ""
     s.editing = .None
@@ -845,4 +910,12 @@ pub fn baseline_of(item: Item, size: f32) -> (f32, f32) {
 fn math_height(item: Item) -> f64 {
     let (asc, desc) = baseline_of(item, MATH_SIZE)
     (asc + desc).to_f64() + 1.0
+}
+
+/// True when the open document may be dropped: it has no unsaved changes, or `what` was asked twice.
+pub fn State.may_discard(mut s: State, what: str) -> bool {
+    if !s.dirty || s.armed == what { return true }
+    s.armed = what.clone()
+    s.message = "There are unsaved changes. Do that again to discard them, or save with Ctrl+S."
+    false
 }

@@ -1,0 +1,154 @@
+namespace quire.app
+
+fn doc_of(regions: str) -> quire.doc.Document {
+    let text = "{\"format\":\"quire/1\",\"meta\":{\"title\":\"T\"},\"regions\":[${regions}]}"
+    parse_document(text) ?? empty_document()
+}
+
+fn open_state() -> State {
+    let s = State.new()
+    let d = doc_of("{\"id\":\"a\",\"kind\":\"math\",\"at\":[0,0],\"expr\":\"L := 6 'm\",\"extra\":7},{\"id\":\"b\",\"kind\":\"math\",\"at\":[0,27],\"expr\":\"L*2\",\"show\":\"value\"}")
+    s.show_document(move d, "")
+    s
+}
+
+fn expr_of(s: State, id: str) -> str {
+    let .Some(r) = find_region(s.doc, id) else { return "?" }
+    member_str(r.json, "expr")
+}
+
+test "a document shows its results" {
+    let s = open_state()
+    assert s.items.len() == 2
+    assert s.items[1].shown.replace("'", "") == "12 m"
+}
+
+test "typing previews without changing the document, committing does, undo takes it back" {
+    let s = open_state()
+    s.selected = "a"
+    s.begin_edit()
+    s.type_line(0, "L := 9 'm")
+    s.preview()
+    assert expr_of(s, "a") == "L := 6 'm"
+    assert !s.dirty
+    s.commit()
+    assert expr_of(s, "a") == "L := 9 'm"
+    assert s.items[1].shown.replace("'", "") == "18 m"
+    assert s.dirty
+    s.undo_step()
+    assert expr_of(s, "a") == "L := 6 'm"
+    s.redo_step()
+    assert expr_of(s, "a") == "L := 9 'm"
+}
+
+test "an edit keeps the members this app knows nothing about" {
+    let s = open_state()
+    s.selected = "a"
+    s.begin_edit()
+    s.type_line(0, "L := 7 'm")
+    s.commit()
+    s.move_selected(9.0, 0.0)
+    let .Some(r) = find_region(s.doc, "a") else { assert false; return }
+    assert member_num(r.json, "extra") == .Some(7.0)
+    assert r.x == 9.0
+}
+
+test "committing an unchanged line records no undo step" {
+    let s = open_state()
+    s.selected = "a"
+    s.begin_edit()
+    s.commit()
+    assert s.undo.len() == 0 && !s.dirty
+}
+
+test "delete, duplicate and add, each undone in one step" {
+    let s = open_state()
+    s.selected = "a"
+    s.delete_selected()
+    assert s.items.len() == 1
+    assert s.selected == "b"
+    s.undo_step()
+    assert s.items.len() == 2
+    s.selected = "b"
+    s.duplicate()
+    assert s.items.len() == 3
+    assert s.selected != "b"
+    assert expr_of(s, s.selected) == "L*2"
+    s.undo_step()
+    assert s.items.len() == 2
+    s.add(.Math)
+    assert s.editing.is_some() && s.items.len() == 3
+    s.commit()
+    assert s.items.len() == 2
+}
+
+test "a text region is edited line by line and keeps its lines" {
+    let s = State.new()
+    let d = doc_of("{\"id\":\"t\",\"kind\":\"text\",\"at\":[0,0],\"text\":\"# Head\\nbody\"}")
+    s.show_document(move d, "")
+    s.selected = "t"
+    s.begin_edit()
+    s.type_line(1, "body text")
+    s.break_line()
+    s.type_line(2, "more")
+    s.commit()
+    let .Some(r) = find_region(s.doc, "t") else { assert false; return }
+    assert member_str(r.json, "text") == "# Head\nbody text\nmore"
+}
+
+test "a table cell is edited without touching the others" {
+    let s = State.new()
+    let d = doc_of("{\"id\":\"t\",\"kind\":\"table\",\"at\":[0,0],\"rows\":[[\"a\",{\"v\":\"1\",\"note\":\"n\"}],[\"c\",\"d\"]]}")
+    s.show_document(move d, "")
+    s.edit_cell("t", 1, 1)
+    s.type_line(0, "z")
+    s.commit()
+    let .Some(r) = find_region(s.doc, "t") else { assert false; return }
+    assert r.json.get_view("rows").is_some()
+    let rows = table_rows(r.json)
+    assert rows[1][1] == "z" && rows[0][0] == "a"
+    let kept = r.json.get_view("rows")
+    assert kept is .Some(k) && k.encode().contains("note")
+}
+
+test "utilisation never contradicts its mark" {
+    assert percent(0.87) == "87%"
+    assert percent(0.999) == "99%"
+    assert percent(1.001) == "101%"
+}
+
+test "the document is the first argument that no flag takes" {
+    assert document_argument(["--headless-render", "o.png", "--frames", "5", "d.quire"]) is .Some(d) && d == "d.quire"
+    assert document_argument(["--frames", "5"]).is_none()
+}
+
+test "save as keeps the reference values and the other members, and never silently overwrites" {
+    provide { std.sys.Env, std.sys.Fs } {
+        let dir = std.r#test.TempDir.with_prefix("quire-app")?
+        let s = open_state()
+        let first = std.path.join(dir.path, "one.quire")
+        let second = std.path.join(dir.path, "two.quire")
+        s.save_to(first)
+        assert !s.dirty
+        s.selected = "a"
+        s.begin_edit()
+        s.type_line(0, "L := 8 'm")
+        s.commit()
+        s.save_to(second)
+        assert !s.dirty && s.path == second
+        s.save_to(first)
+        assert s.path == second && s.message.contains("already exists")
+        s.open(second)
+        assert expr_of(s, "a") == "L := 8 'm"
+        std.r#test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "unsaved changes are asked about once before they are dropped" {
+    let s = open_state()
+    assert s.may_discard("x")
+    s.selected = "a"
+    s.delete_selected()
+    assert !s.may_discard("x")
+    assert s.may_discard("x")
+}

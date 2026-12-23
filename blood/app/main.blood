@@ -55,7 +55,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
         defer r.close()
         r.font(quire.app.math_view.MATH_FACE, std.path.join(fonts, "QuireMath.woff"))
         r.font(quire.app.math_view.ITALIC_FACE, std.path.join(fonts, "QuireText-Italic.woff"))
-        while r.next(mut s, { _, mut sh => sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0) },
+        while r.next(mut s, { _, mut sh =>
+            sh.window(ui.app.MAIN, "Quire", 1280.0, 820.0)
+            sh.on_close(.Quit)
+            sh.on_quit(.Quit)
+        },
             { _, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds => update(mut state, move msg, mut cmds) }) {}
         if r.is_open(ui.app.MAIN) || r.open_error_count() == 0 { 0u8 } else { 2u8 }

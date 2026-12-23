@@ -110,6 +110,8 @@ pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
     match loaded {
         .Ok(bundle) => {
             s.show_document(bundle.document.clone(), path)
+            s.reference = bundle.reference.clone()
+            s.has_reference = bundle.has_reference
             s.message = std.text.join(bundle.warnings, "; ")
             remember(mut s, path)
             return
@@ -127,16 +129,36 @@ pub fn State.open(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
 }
 
 fn State.save_to(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
-    let bundle = quire.doc.Bundle { path: path.clone(), document: s.doc.clone() }
+    let what = "overwrite ${path}"
+    if path != s.path && s.armed != what && (std.sys.Fs.exists(path) ?? false) {
+        s.armed = what
+        s.saving_as = true
+        s.path_field = path.clone()
+        s.message = "${path} already exists. Save again to overwrite it."
+        return
+    }
+    let bundle = quire.doc.Bundle {
+        path: if s.origin == "" { path.clone() } else { s.origin.clone() }
+        document: s.doc.clone()
+        reference: s.reference.clone()
+        has_reference: s.has_reference
+    }
     let saved = try quire.doc.save(bundle, path)
     match saved {
         .Ok(_) => {
             s.path = path.clone()
+            s.origin = path.clone()
+            s.saving_as = false
+            s.armed = ""
             s.dirty = false
             s.message = "Saved ${path}"
             remember(mut s, path)
         }
-        .Err(e) => s.message = "Cannot save ${path}: ${e.message}"
+        .Err(e) => {
+            s.saving_as = true
+            s.path_field = path.clone()
+            s.message = "Cannot save ${path}: ${e.message}"
+        }
     }
 }
 
@@ -289,15 +311,18 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         .PathDone => {
             let path = s.path_field.trim().clone()
             if path == "" { s.message = "Type a path first" }
-            else if s.screen is .Welcome { s.open(path) }
-            else {
-                s.saving_as = false
+            else if s.screen is .Welcome {
+                if s.may_discard(path) { s.open(path) }
+            } else {
                 s.save_to(path)
             }
         }
-        .Open(path) => s.open(path)
+        .Open(path) => {
+            if s.may_discard(path) { s.open(path) }
+        }
         .New(i) => {
-            if parse_document(template_json(i)) is .Some(d) {
+            if !s.may_discard("new ${i}") {}
+            else if parse_document(template_json(i)) is .Some(d) {
                 s.show_document(d.clone(), "")
             } else {
                 s.message = "The template could not be read"
@@ -340,6 +365,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             else if (std.num.parse_u64(n) ?? 99u64) <= 17 { s.set_display("decimals", n, true) }
         }
         .ToggleShow => s.toggle_show()
-        .Quit => cmds.quit()
+        .Quit => {
+            s.commit()
+            if s.may_discard("quit") { cmds.quit() }
+        }
     }
 }
