@@ -63,30 +63,42 @@ the top of the repository:
 - the command line: `eval` (also over a CSV of cases), `check`, `fmt --check`, `calc`, `import`,
   `export` (Word);
 - the app: math, text, tables, plots and controls; menus, command palette, dialogs, side panels;
-  autosave and recovery; PDF and Word export; file dialogs from the desktop portal (not tested
-  here), with the app's own file browser when there is no portal.
+  autosave and recovery; PDF and Word export; file dialogs from the desktop portal (tested with
+  a simulated one), with the app's own file browser when there is no portal.
 
 On 3871 generated cases compared with the original engine, 3862 outputs were identical and 9
 differed in the last printed digit.
 
-Measured on a private X server against the original app, the Blood app showed large documents far
-sooner and used about a third of the memory.
+Measured on 2026-12-22 on a private X server against Quire 0.14.0 (one run each, NVIDIA driver):
+
+| | original | Blood |
+|---|--:|--:|
+| open the footing template | 2.29 s | 0.42 s |
+| memory with it open (PSS) | 674 MB | 161 MB |
+| open 2000 regions | over 60 s | 0.43 s |
+| program size | 29.7 MB + WebKitGTK | 17.8 MB |
+
+Calculation is about as fast as the original's on ordinary documents (0.8 to 1.4 times its time) and
+far faster on large matrices (50 ms against 3.6 s for 200 x 200), where it uses more memory (37 MB
+against 24 MB). The 72 compared screens differ from the original in 2.8% of the pixels on average,
+4.9% at most, mostly in the edges of letters.
 
 ## What is missing or different
 
-- `quire serve` and shareable web links are not ported; export a file instead.
-- No self-update ("Check for Updates" says so).
-- There is no system print dialog: Print opens "Export as PDF".
-- Word export leaves plots as framed placeholders.
-- "Copy Image" does not work: the clipboard carries text only.
-- Copied regions can be pasted as regions only inside the same running Quire; other programs get
-  plain text.
-- Web links show their address instead of opening it.
-- Page Guides on/off is not remembered between sessions.
-- Saved templates can be opened but not renamed or deleted from the templates window.
+- `quire serve` is not ported. Share links work, but are not compressed, so they are longer.
+- No self-update ("Check for Updates" says so), and no system print dialog: Print exports a PDF.
+- Text is edited as shown in paragraphs, headings and lists, without copy and paste there yet; text
+  with attributes, inline math or code opens its source (djot) instead.
+- Settings shown disabled: the classic math editor, tooltips, and the image resolution of PDFs.
+- Pictures: PNG, JPEG and GIF; WebP and SVG are not drawn on screen.
+- Word export draws plots at twice the screen size, not at 300 dpi.
+- "Copy Image" does not work: the clipboard carries text only. Copied regions paste as regions only
+  inside the same running Quire.
+- Saved templates cannot be renamed or deleted from the templates window.
 - Dropping files on the window is not supported.
-- Input methods (IME) and screen readers have not been verified.
-- Changes made to the open file by another program are noticed by polling, not at once.
-- The screens are close to the original's but not identical to the pixel.
+- A plot's error is written inside the plot, not below it.
+- Text results are cut at 1 MB, and a document may hold 10 million matrix elements.
+- Tested by hand-like scripts on X11 only. Not verified: typing accents and the system's file
+  dialogs in a real Wayland session, input methods (none on Wayland), screen readers.
 - Saving through a symbolic link replaces the link with a file (the original does the same).
 - Only Linux x86_64 is supported.
