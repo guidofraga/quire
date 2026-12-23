@@ -38,6 +38,19 @@ fn tc_escape(text: str) -> str {
 
 fn tc_gap(s: str, i: u64) -> bool { i >= s.len() || s.byte(i) == ' ' || s.byte(i) == '\t' }
 
+/// `tc_escape` around the result fields, which stay as written.
+fn tc_escape_text(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    for f in quire.doc.djot.field_spans(text) {
+        out.push(tc_escape("${text[at..f.from]}"))
+        out.push(text[f.from..f.to])
+        at = f.to
+    }
+    out.push(tc_escape("${text[at..]}"))
+    out
+}
+
 /// Makes literal what would start a list or a rule at the start of a line.
 fn tc_literal_start(line: str) -> str {
     let i: u64 = 0
@@ -113,7 +126,7 @@ fn tc_spelled(source: str, lo: u64, hi: u64, seen: str) -> str {
 fn tc_lines(text: str) -> Vec<str> {
     let out: Vec<str> = []
     for l in text.replace("\r", "\n").split("\n") {
-        if l.trim() != "" { out.push(tc_literal_start(tc_escape(l))) }
+        if l.trim() != "" { out.push(tc_literal_start(tc_escape_text(l))) }
     }
     out
 }

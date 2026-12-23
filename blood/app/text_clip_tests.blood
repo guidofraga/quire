@@ -37,3 +37,9 @@ test "a copied formula reaches the clipboard as written and pastes back as a for
     let .Some(n) = tc_pasted("", 0, 0, kept.0, kept) else { assert(false); return }
     assert(n.0 == source)
 }
+
+test "a pasted result field stays a field" {
+    let .Some(n) = tc_pasted("", 0, 0, "M {= M_Ed} *", ("", "")) else { assert(false); return }
+    assert(n.0 == "M {= M_Ed} \\*")
+    assert(edits_in_place(n.0))
+}
