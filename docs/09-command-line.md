@@ -2,7 +2,7 @@
 
 `quire` runs the engine without the app: for scripts, CI and programs that write calculations. `quire` with no arguments lists every command.
 
-To get it, download `quire-cli` for your system from the [releases](https://github.com/guidofraga/quire/releases/latest) (those after 0.15.0): a `.zip` for Windows, a `.tar.gz` for macOS and Linux (glibc 2.35 or later). Unpack it and put `quire` in a folder on your `PATH`. It isn't code-signed yet: macOS stops one that a browser downloaded until you run `xattr -d com.apple.quarantine quire`, and Windows may ask before the first run. From the repository, `cargo run -q -p quire-cli --` stands for `quire`.
+To get it, download `quire-cli` for your system from the [releases](https://github.com/guidofraga/quire/releases/latest) (0.15.1 or later): a `.zip` for Windows, a `.tar.gz` for macOS and Linux (glibc 2.35 or later). Unpack it and put `quire` in a folder on your `PATH`. It isn't code-signed yet: macOS stops one that a browser downloaded until you run `xattr -d com.apple.quarantine quire`, and Windows may ask before the first run. From the repository, `cargo run -q -p quire-cli --` stands for `quire`.
 
 ## Exit codes
 
