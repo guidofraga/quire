@@ -1,9 +1,225 @@
+/// Canonical linear-syntax printer. It adds parentheses only where the grammar needs them;
+/// parentheses the user typed survive as `Expr.Paren`.
 namespace quire.ast
 
 /// Canonical text: `print(parse(s))` reproduces it.
 pub fn print(e: Expr) -> str {
-    match e { .Num(s) => s.clone(), _ => "" }
+    let out: str = ""
+    write(mut out, e)
+    out
 }
 
-/// `s` as a string literal, with its quotes.
-pub fn quote_str(s: str) -> str { "\"$s\"" }
+/// `s` as a JSON-compatible string literal, with its quotes.
+pub fn quote_str(s: str) -> str {
+    let out: str = "\""
+    for c in s.chars() {
+        if c == '"' { out.push("\\\"") }
+        else if c == '\\' { out.push("\\\\") }
+        else if c == '\n' { out.push("\\n") }
+        else if c == '\r' { out.push("\\r") }
+        else if c == '\t' { out.push("\\t") }
+        else if c == 8 { out.push("\\b") }
+        else if c == 12 { out.push("\\f") }
+        else if c < 32 {
+            out.push(if c < 16 { "\\u000" } else { "\\u001" })
+            let low = c % 16
+            std.text.push_scalar(mut out, if low < 10 { '0' + low } else { 'a' + (low - 10) })
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+const P_ADDITIVE: u64 = 6
+const P_MULTIPLICATIVE: u64 = 7
+const P_UNARY: u64 = 8
+const P_POWER: u64 = 10
+const P_POSTFIX: u64 = 11
+
+pub fn UnaryOp.symbol(op: UnaryOp) -> str {
+    match op { .Neg => "-", .Pos => "+", .PlusMinus => "±", .Not => "not " }
+}
+
+pub fn BinaryOp.symbol(op: BinaryOp) -> str {
+    match op {
+        .Or => "or",
+        .And => "and",
+        .Add => "+",
+        .Sub => "-",
+        .PlusMinus => "±",
+        .Mul => "*",
+        .Div => "/",
+        .Mod => "%",
+        .Pow => "^",
+        .Juxt => " ",
+    }
+}
+
+pub fn CmpOp.symbol(op: CmpOp) -> str {
+    match op { .Eq => "==", .Ne => "≠", .Lt => "<", .Le => "≤", .Gt => ">", .Ge => "≥" }
+}
+
+priv fn level(op: BinaryOp) -> u64 {
+    match op {
+        .Or => 1,
+        .And => 2,
+        .Add => P_ADDITIVE,
+        .Sub => P_ADDITIVE,
+        .PlusMinus => P_ADDITIVE,
+        .Mul => P_MULTIPLICATIVE,
+        .Div => P_MULTIPLICATIVE,
+        .Mod => P_MULTIPLICATIVE,
+        .Pow => P_POWER,
+        .Juxt => 9,
+    }
+}
+
+/// Binding strength of an expression as it would print, loosest = 0.
+priv fn prec(e: Expr) -> u64 {
+    match e {
+        .Define { .. } => 0,
+        .Unary { op, .. } => if op == .Not { 3 } else { P_UNARY },
+        .Compare { .. } => 4,
+        .Range { .. } => 5,
+        // a quantity binds tighter than * and unary minus, looser than ^: (5 'm)^2
+        .Binary { op, .. } => level(op),
+        .Factorial(_) => P_POSTFIX,
+        .Index { .. } => P_POSTFIX,
+        _ => 12,
+    }
+}
+
+priv fn child(mut out: str, e: Expr, min: u64) {
+    if prec(e) < min {
+        out.push("(")
+        write(mut out, e)
+        out.push(")")
+    } else {
+        write(mut out, e)
+    }
+}
+
+priv fn write(mut out: str, e: Expr) {
+    match e {
+        .Num(t) => out.push(t),
+        .Ident(t) => out.push(t),
+        .Unit(u) => {
+            out.push("'")
+            out.push(u)
+        }
+        .Const(c) => {
+            out.push("#")
+            out.push(c)
+        }
+        .Str(s) => out.push(quote_str(s)),
+        .Placeholder => out.push("?"),
+        .Paren(x) => {
+            out.push("(")
+            write(mut out, x)
+            out.push(")")
+        }
+        .Unary { op, x } => {
+            out.push(op.symbol())
+            child(mut out, x, if op == .Not { 3 } else { P_UNARY })
+        }
+        .Factorial(x) => {
+            child(mut out, x, P_POSTFIX)
+            out.push("!")
+        }
+        .Binary { op, a, b } => write_binary(mut out, op, a, b),
+        .Compare { first, rest } => {
+            child(mut out, first, 5)
+            for link in rest {
+                out.push(" ")
+                out.push(link.op.symbol())
+                out.push(" ")
+                child(mut out, link.x, 5)
+            }
+        }
+        .Call { name, args } => {
+            out.push(name)
+            out.push("(")
+            list(mut out, args)
+            out.push(")")
+        }
+        .Index { base, at } => {
+            child(mut out, base, P_POSTFIX)
+            out.push("[")
+            list(mut out, at)
+            out.push("]")
+        }
+        .Matrix(rows) => write_matrix(mut out, rows),
+        .Range { from, to } => {
+            child(mut out, from, P_ADDITIVE)
+            out.push("..")
+            child(mut out, to, P_ADDITIVE)
+        }
+        .Define { lhs, rhs, global } => {
+            child(mut out, lhs, 1)
+            out.push(if global { " ≡ " } else { " := " })
+            write(mut out, rhs)
+        }
+    }
+}
+
+priv fn write_binary(mut out: str, op: BinaryOp, a: Expr, b: Expr) {
+    if op == .Juxt {
+        write(mut out, a)
+        out.push(" ")
+        write(mut out, b)
+        return
+    }
+    if op == .Pow {
+        child(mut out, a, P_POSTFIX)
+        out.push("^")
+        // a unit after an exponent multiplies the power: `10^(2 m)` keeps its parentheses
+        if ends_in_quantity(b) {
+            out.push("(")
+            write(mut out, b)
+            out.push(")")
+        } else {
+            child(mut out, b, P_UNARY)
+        }
+        return
+    }
+    let p = level(op)
+    child(mut out, a, p)
+    if op == .Mul || op == .Div {
+        out.push(op.symbol())
+    } else {
+        out.push(" ")
+        out.push(op.symbol())
+        out.push(" ")
+    }
+    child(mut out, b, p + 1)
+}
+
+priv fn write_matrix(mut out: str, rows: Vec<Vec<Expr>>) {
+    let cells: u64 = 0
+    for r in rows { cells += r.len() }
+    let small = cells <= 6
+    out.push(if small { "[" } else { "[\n" })
+    for i in 0..rows.len() {
+        if i > 0 { out.push(if small { "; " } else { ";\n" }) }
+        if !small { out.push("  ") }
+        list(mut out, rows[i])
+    }
+    out.push(if small { "]" } else { "\n]" })
+}
+
+/// `e` printed without parentheses would end in a unit taken by a value (`2 m`, `-4 'm`).
+priv fn ends_in_quantity(e: Expr) -> bool {
+    match e {
+        .Unary { op, x } => if op == .Not { false } else { ends_in_quantity(x) },
+        _ => e.is_quantity(),
+    }
+}
+
+priv fn list(mut out: str, args: Vec<Expr>) {
+    for i in 0..args.len() {
+        if i > 0 { out.push(", ") }
+        write(mut out, args[i])
+    }
+}

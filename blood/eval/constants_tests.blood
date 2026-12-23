@@ -1,0 +1,8 @@
+namespace quire.eval.constants
+
+test "lookup finds built-in constants" {
+    assert lookup("g") is .Some(gg) && gg.value == 9.80665
+    assert lookup("c") is .Some(cc) && cc.value == 299792458.0
+    assert lookup("π") is .Some(pp) && pp.value == std.f64.PI
+    assert lookup("nope").is_none()
+}
