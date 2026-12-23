@@ -126,7 +126,19 @@ The engine also works on the command line:
 cargo run -q -p quire-cli -- calc "2 m + 30 cm" --in mm
 ```
 
-`quire eval <doc>` prints a document's calculations, `quire check <doc>` compares them with known results, `quire import file.sm out.quire` converts an SMath worksheet, and `quire export doc.quire out.docx` writes the report as an editable Word document. For scripts and other programs, `eval`, `check` and `calc` take `--json`, and exit with 1 when something is wrong; `quire validate <doc>` lists every problem in a document with what to write instead, and `quire functions` the built-in functions, constants and units ([docs/09-command-line.md](docs/09-command-line.md)). `quire new calc.md` makes a document from plain text: Markdown with the calculations in `math` blocks ([docs/10-plain-text.md](docs/10-plain-text.md)). `quire show`, `set`, `insert` and `remove` read and change single regions of one. `quire mcp <folder>` gives an AI assistant these as tools, limited to that folder ([docs/09-command-line.md](docs/09-command-line.md#quire-mcp-tools-for-an-ai-assistant)).
+To have it as a program of its own, download `quire-cli` for your system from the [releases](https://github.com/guidofraga/quire/releases/latest) (those after 0.15.0) and unpack it.
+
+| Command | Does |
+|---|---|
+| `quire calc`, `quire functions` | Works out one line; lists the functions, constants and units |
+| `quire new calc.md` | Makes a document from plain text: Markdown with the calculations in `math` blocks ([docs/10-plain-text.md](docs/10-plain-text.md)) |
+| `quire eval`, `quire validate` | A document's results; everything wrong in it, with what to write instead |
+| `quire show`, `set`, `insert`, `remove` | Read and change single regions of a document |
+| `quire mcp <folder>` | Gives an AI assistant these as tools, limited to that folder ([how to set it up](docs/09-command-line.md#quire-mcp-tools-for-an-ai-assistant)) |
+| `quire check` | Compares a document with known results |
+| `quire import file.sm`, `quire export doc.quire out.docx` | Converts an SMath worksheet; writes an editable Word document |
+
+For scripts and other programs, most take `--json`, and exit with 1 when something is wrong ([docs/09-command-line.md](docs/09-command-line.md)).
 
 `quire eval` also runs one document over many cases, such as a beam check for every span and load in a table:
 

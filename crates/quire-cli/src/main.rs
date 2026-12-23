@@ -430,6 +430,10 @@ fn cmd_insert(path: &str, opts: &[String], json: bool) -> CmdResult {
             "--after" => at = Place::After(id()?),
             "--before" => at = Place::Before(id()?),
             "--math" => math = true,
+            // an option with a typo is not the text (one that starts this way has more words)
+            _ if a.starts_with("--") && !a.contains(char::is_whitespace) => {
+                return Err(format!("unknown option {a}").into());
+            }
             _ if text.is_none() => text = Some(text_argument(a)?),
             _ => return Err(format!("unexpected argument {a}: put the text in quotes").into()),
         }

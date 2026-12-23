@@ -26,7 +26,7 @@ If something here is unclear or out of date, fixing it is a welcome first contri
 | `docs/` | Architecture, file format, math syntax, code map, guidelines, testing, releasing |
 | `schema/` | JSON Schema for `document.json` |
 | `site/` | The product page, and `llms.txt`, the guide for programs and AI assistants that write calculations |
-| `tools/` | Build scripts for the bundled `QuireMath` and `QuireText` fonts |
+| `tools/` | Build scripts for the bundled `QuireMath` and `QuireText` fonts, and for the `quire` command in releases |
 
 ## Getting set up
 
