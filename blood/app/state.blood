@@ -51,11 +51,15 @@ pub struct Item {
     /// The pieces of a table split across sheets, top to bottom; empty when it is whole.
     parts: Vec<Part> = []
     source: str = ""
+    /// What a math line or a table says, to tell which ones were edited (changes.blood).
+    input_key: str = ""
     note: str = ""
     shown: str = ""
     error: str = ""
     failed: bool = false
     checked: bool = false
+    /// The check passes at 90 % of its limit or more.
+    near: bool = false
     rows: Vec<Vec<str>> = []
     /// The formula column its note lines up after; 0 when it stands alone.
     note_col: f64 = 0.0
@@ -170,6 +174,8 @@ pub struct State {
     geom: PageGeom = PageGeom {}
     /// Today as YYYY-MM-DD, for the `{date}` of a header or footer.
     today: str = ""
+    /// The time of day as HH:MM, for `{time}`.
+    clock: str = ""
     /// Heading numbers, references and result fields of the text regions.
     text: quire.app.text_view.Context = quire.app.text_view.Context {}
     /// The open menu or popover by name ("file-menu", "view-menu", "insert-menu", "context-menu",
@@ -190,6 +196,9 @@ pub struct State {
     no_guides: bool = false
     group: Vec<str> = []
     group_origin: Vec<(str, f64, f64)> = []
+    /// The regions the last arrow keys moved, while their undo step still takes more.
+    nudge: str = ""
+    nudge_round: u64 = 0
     band: Option<(f64, f64, f64, f64)> = .None
     panel: PanelState = PanelState {}
     dirty: bool = false
@@ -401,6 +410,7 @@ fn place(mut r: quire.doc.Region, x: f64, y: f64) {
 // History.
 
 pub fn State.checkpoint(mut s: State) {
+    s.nudge = ""
     s.undo.push(s.doc.clone())
     if s.undo.len() > UNDO_DEPTH { drop_oldest(mut s.undo) }
     s.redo = []
@@ -421,6 +431,9 @@ pub fn State.undo_step(mut s: State) {
         s.dirty = true
         s.editing = .None
         s.refresh()
+        s.nudge = ""
+        // nothing that is gone stays selected
+        if s.item_index(s.selected).is_none() { s.selected = "" }
     }
 }
 
@@ -431,6 +444,9 @@ pub fn State.redo_step(mut s: State) {
         s.dirty = true
         s.editing = .None
         s.refresh()
+        s.nudge = ""
+        // nothing that is gone stays selected
+        if s.item_index(s.selected).is_none() { s.selected = "" }
     }
 }
 
@@ -446,17 +462,17 @@ pub fn State.item_index(s: State, id: str) -> Option<u64> {
 pub fn State.move_selected(mut s: State, dx: f64, dy: f64) {
     let .Some(r) = find_region(s.doc, s.selected) else { return }
     s.checkpoint()
-    let x = r.x + dx
-    let y = r.y + dy
-    place(mut r, if x < 0.0 { 0.0 } else { x }, if y < 0.0 { 0.0 } else { y })
+    let top = s.top_room(r)
+    place(mut r, std.f64.max(r.x + dx, 0.0), std.f64.max(r.y + dy, 0.0 - top))
     let _ = replace_in(mut s.doc.regions, r)
     s.refresh()
+    s.regroup([s.selected.clone()])
 }
 
 pub fn State.delete_selected(mut s: State) {
     let .Some(at) = s.item_index(s.selected) else { return }
     s.checkpoint()
-    let _ = remove_in(mut s.doc.regions, s.selected)
+    s.remove_regions([s.selected.clone()])
     s.editing = .None
     s.refresh()
     s.selected = if s.items.len() == 0 { "" }
@@ -597,13 +613,13 @@ pub fn State.drag_region(mut s: State, id: str, dx: f64, dy: f64, done: bool) {
     }
     let .Some(r) = find_region(s.doc, id) else { return }
     let x = std.f64.max(origin.0 + std.f64.round(dx / STEP) * STEP, 0.0)
-    let y = std.f64.max(origin.1 + std.f64.round(dy / STEP) * STEP, 0.0)
+    let y = std.f64.max(origin.1 + std.f64.round(dy / STEP) * STEP, 0.0 - s.top_room(r))
     if x != r.x || y != r.y {
         place(mut r, x, y)
         let _ = replace_in(mut s.doc.regions, r)
         s.refresh()
     }
-    if done { s.drag = .None }
+    if done { s.drag = .None; s.regroup([id.clone()]) }
 }
 
 /// Starts an empty math line at document position (x, y) and edits it.
@@ -779,9 +795,12 @@ pub fn State.commit(mut s: State) {
         return
     }
     if edited_region(s.doc, ed) is .Some(r) {
-        s.checkpoint()
+        // a line just typed is one step with starting it
+        if !ed.fresh { s.checkpoint() }
+        let before = s.heights()
         let _ = replace_in(mut s.doc.regions, r)
         s.refresh()
+        s.push_grown(before)
     }
     // A math line left empty is no region.
     if ed.kind is .Line && ed.lines[0].trim() == "" {
@@ -900,29 +919,9 @@ pub fn length_px(v: std.json.Value, key: str, fallback: f64) -> f64 {
 }
 
 pub fn page_geom(d: quire.doc.Document) -> PageGeom {
-    let g = PageGeom {}
-    let .Some(page) = d.json.get_view("page") else { return g }
-    let page: std.json.Value = page.to_owned()
-    let paper = member_str(page, "paper")
-    let mm = 96.0 / 25.4
-    let size: (f64, f64) = if paper == "A3" { (297.0f64, 420.0f64) } else if paper == "A5" { (148.0f64, 210.0f64) }
-        else if paper == "Letter" { (215.9f64, 279.4f64) } else if paper == "Legal" { (215.9f64, 355.6f64) }
-        else { (210.0f64, 297.0f64) }
-    let (w, h) = size
-    g.w = w * mm
-    g.h = h * mm
-    if member_str(page, "orientation") == "landscape" {
-        g.w = h * mm
-        g.h = w * mm
-    }
-    if page.get_view("margins") is .Some(m) {
-        let m: std.json.Value = m.to_owned()
-        g.top = length_px(m, "top", g.top)
-        g.right = length_px(m, "right", g.right)
-        g.bottom = length_px(m, "bottom", g.bottom)
-        g.left = length_px(m, "left", g.left)
-    }
-    g
+    let .Some(page) = d.json.get_view("page") else { return PageGeom {} }
+    let g = quire.pdf.geometry(page.to_owned())
+    PageGeom { w: g.paper_w, h: g.paper_h, top: g.top, right: g.right, bottom: g.bottom, left: g.left }
 }
 
 /// The space between two sheets.
@@ -948,6 +947,8 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
     if r.kind == "math" {
         it.source = member_str(r.json, "expr")
         it.show = member_str(r.json, "show") != ""
+        let display = if r.json.get_view("display") is .Some(d) { d.encode() } else { "" }
+        it.input_key = "${it.source}|${member_str(r.json, "show")}|${display}"
         it.w = room
         it.h = 20.0
     } else if r.kind == "text" {
@@ -956,6 +957,7 @@ fn item_of(r: quire.doc.Region, x: f64, y: f64, column: f64) -> Item {
         it.h = text_height(it.source, it.w)
     } else if r.kind == "table" {
         it.rows = table_rows(r.json)
+        if r.json.get_view("rows") is .Some(rows) { it.input_key = rows.encode() }
         if r.json.get_view("header") is .Some(h) {
             if h.get_view("row") is .Some(b) { it.head_row = b.as_bool() ?? false }
             if h.get_view("column") is .Some(b) { it.head_col = b.as_bool() ?? false }
@@ -1204,6 +1206,16 @@ pub fn State.refresh(mut s: State) {
             items[i].size = (pt * css).to_f32()
         }
     }
+    // text wraps at what is left of the column; on the paper, what would run off is drawn pulled in
+    let column = s.geom.w - s.geom.left - s.geom.right
+    for i in 0..items.len() {
+        if items[i].kind == "text" && find_region(s.doc, items[i].id) is .Some(r) && member_num(r.json, "width").is_none() {
+            items[i].w = available_width(items[i].x, column, s.canvas)
+        }
+        if !s.canvas && items[i].kind != "area" && items[i].kind != "math" {
+            items[i].x = pull_on_paper(items[i].x, items[i].w, column, s.geom.right)
+        }
+    }
     items.sort_by({ a, b => reading_order(a, b) })
     s.checks = 0
     s.failing = 0
@@ -1259,7 +1271,7 @@ pub fn State.refresh(mut s: State) {
                 items[i].stacked = !dlg_on(s, "flatUnits")
                 if dlg_on(s, "nameNotes") && o.defines is .Some(n) && o.plot is .None && quire.service.redefines(n, false, quire.units.Registry.new()) is .Some(r) { items[i].marked = r.name.clone() }
                 items[i].comparison = o.check.is_some() && is_comparison(view.input)
-                if utilisation_shown(s.doc) && o.utilisation is .Some(u) { items[i].used = percent(u) }
+                if utilisation_shown(s.doc) && o.utilisation is .Some(u) { items[i].used = percent(u); items[i].near = check_level(u) == "near" }
                 if o.check is .Some(ok) {
                     items[i].checked = true
                     items[i].failed = !ok
@@ -1297,9 +1309,15 @@ pub fn State.refresh(mut s: State) {
     s.pages = paginate(mut items, s.geom, !s.canvas)
     if s.pages_wanted > s.pages { s.pages = s.pages_wanted }
     for it in items { s.text.set_page(it.id, (it.page_y / (s.geom.h + SHEET_GAP)).to_u64() + 1) }
-    align_notes(mut items)
+    align_notes(mut items, s.geom)
     dlg_flash(mut s, items)
     s.items = move items
+    // `{title}`, `{page}` … in a text read as on the sheet it is on
+    for i in 0..s.items.len() {
+        if s.items[i].kind != "text" || !s.items[i].source.contains("{") { continue }
+        let words = s.field_context((s.items[i].page_y / (s.geom.h + SHEET_GAP)).to_u64())
+        let _ = s.text.fields.insert(s.items[i].id.clone(), move words)
+    }
 }
 
 /// Shows `d` as the open document.
@@ -1474,6 +1492,9 @@ fn utilisation_shown(d: quire.doc.Document) -> bool {
     flag.as_bool() ?? false
 }
 
+/// How close a check is to its limit: "ok", "near" (90 % and up) or "over".
+pub fn check_level(u: f64) -> str { if u > 1.0 { "over" } else if u >= 0.9 { "near" } else { "ok" } }
+
 /// A utilisation as a whole percentage that never contradicts the ✓ or ✗ beside it.
 pub fn percent(u: f64) -> str {
     let n = std.f64.round(u * 100.0)
@@ -1531,52 +1552,41 @@ pub fn contents_row_height(items: Vec<Item>, row: Vec<str>) -> f64 {
 
 /// Lines the notes of formulas one under another at the same left edge up into a column
 /// (`noteAlign.ts`): the widest formula sets it, unless that would reach a region beside.
-fn align_notes(mut items: Vec<Item>) {
+fn align_notes(mut items: Vec<Item>, g: PageGeom) {
     let widths: Vec<f64> = []
     for it in items {
         let w = 0.0
-        if it.kind == "math" && it.note != "" && it.input is .Some(e) {
+        if it.kind == "math" && it.input is .Some(e) {
             let m = quire.app.math_view.measure_line(e, shown_result(it), it.symbolic, it.size, names_of(it), it.substituted.clone())
             w = m.0.to_f64()
         }
         widths.push(w)
     }
-    // Runs of noted formulas at one left edge, in page order; anything else starting at or left
-    // of that edge ends the run.
-    let order: Vec<u64> = []
-    for i in 0..items.len() { order.push(i) }
-    for i in 1..order.len() {
-        let k = i
-        while k > 0 && items[order[k - 1]].page_y > items[order[k]].page_y {
-            let moved = order[k - 1]
-            order[k - 1] = order[k]
-            order[k] = moved
-            k -= 1
-        }
+    let runs: Vec<quire.pdf.RunItem> = []
+    for i in 0..items.len() {
+        runs.push(quire.pdf.RunItem {
+            id: items[i].id.clone(),
+            page: (items[i].page_y / (g.h + SHEET_GAP)).to_u64(),
+            left: items[i].x,
+            top: items[i].page_y,
+            right: if widths[i] > 0.0 { items[i].x + widths[i] } else { -1.0 },
+            member: widths[i] > 0.0 && items[i].note != "",
+        })
     }
-    let done: Vec<bool> = []
-    for _ in items { done.push(false) }
-    for start in 0..order.len() {
-        let i = order[start]
-        if widths[i] == 0.0 || done[i] { continue }
-        let run: Vec<u64> = []
-        for k in start..order.len() {
-            let j = order[k]
-            if std.f64.abs(items[j].x - items[i].x) <= 2.0 {
-                if widths[j] == 0.0 { break }
-                done[j] = true
-                run.push(j)
-            } else if items[j].x < items[i].x {
-                // Only a region that reaches into the column ends it.
-                let wide = if widths[j] > 0.0 { widths[j] } else { items[j].w }
-                if items[j].x + wide > items[i].x { break }
+    let note_look = quire.app.text_view.look(quire.app.text_view.ARIAL, 13.3, 1.0)
+    for run in quire.pdf.note_runs(runs) {
+        let lines: Vec<quire.pdf.RunLine> = []
+        for i in run {
+            // where the nearest region on the same rows starts, right of the formula
+            let room: f64 = -1.0
+            for q in items {
+                if q.x <= items[i].x + widths[i] { continue }
+                if q.page_y < items[i].page_y + items[i].h && items[i].page_y < q.page_y + q.h && (room < 0.0 || q.x < room) { room = q.x }
             }
+            lines.push(quire.pdf.RunLine { left: items[i].x, width: widths[i], note: quire.app.text_view.text_width(items[i].note, note_look) + 14.0, room })
         }
-        let col = 0.0
-        for j in run { col = std.f64.max(col, widths[j]) }
-        if run.len() > 1 {
-            for j in run { items[j].note_col = col }
-        }
+        let given = quire.pdf.run_widths(lines)
+        for n in 0..run.len() { items[run[n]].note_col = given[n] }
     }
 }
 

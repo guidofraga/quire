@@ -1,0 +1,79 @@
+/// Which results an edit changed (app/src/changes.ts, #238): what each region said and showed
+/// when last settled is kept, and compared with what the next settled report shows.
+namespace quire.app
+
+/// One region as last settled. `result` is none for one with nothing to compare, `input` for one
+/// that is neither a math line nor a table.
+pub struct Seen {
+    id: str
+    result: Option<str> = Option.None
+    verdict: Option<bool> = Option.None
+    input: Option<str> = Option.None
+    expr: str = ""
+}
+
+pub struct Changes {
+    /// Regions whose result changed, and the definitions whose edit caused it.
+    results: Vec<str> = []
+    causes: Vec<str> = []
+    /// Checks that now fail, or now pass, having done the opposite.
+    now_fail: Vec<str> = []
+    now_pass: Vec<str> = []
+}
+
+/// The name a definition defines: `L` in `L := 6 m`.
+pub fn changed_name(expr: str) -> Option<str> {
+    let head = ""
+    for op in [":=", "≔", "≡"] {
+        let n: u64 = 0
+        let first = ""
+        for part in expr.split(op) {
+            if n == 0 { first = part.clone() }
+            n += 1
+        }
+        if n > 1 && (head == "" || first.len() < head.len()) { head = first }
+    }
+    let name = head.trim().clone()
+    if name == "" { .None } else { .Some(name) }
+}
+
+fn seen_of(list: Vec<Seen>, id: str) -> Option<u64> {
+    for i in 0..list.len() { if list[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// What differs between the last settled report and this one; none when no result moved.
+pub fn changes_between(before: Vec<Seen>, now: Vec<Seen>) -> Option<Changes> {
+    let c = Changes {}
+    for r in now {
+        if r.input.is_none() { continue }
+        let .Some(i) = seen_of(before, r.id) else { continue }
+        if before[i].input.is_some() && before[i].input != r.input { c.causes.push(r.id.clone()) }
+    }
+    for r in now {
+        let .Some(i) = seen_of(before, r.id) else { continue }
+        if c.causes.contains(r.id) { continue }
+        if r.result.is_some() && before[i].result.is_some() && before[i].result != r.result {
+            c.results.push(r.id.clone())
+        }
+        if r.verdict is .Some(ok) && before[i].verdict is .Some(was) && was != ok {
+            if ok { c.now_pass.push(r.id.clone()) } else { c.now_fail.push(r.id.clone()) }
+        }
+    }
+    if c.results.len() == 0 { return .None }
+    .Some(move c)
+}
+
+/// "L changed, 2 results updated, 1 off screen, 1 check now fails".
+pub fn changes_text(lang: quire.i18n.Lang, c: Changes, now: Vec<Seen>, hidden: u64) -> str {
+    let count = c.results.len().to_i64()
+    let name = ""
+    if c.causes.len() == 1 && seen_of(now, c.causes[0]) is .Some(i) { name = changed_name(now[i].expr) ?? "" }
+    let text = if name != "" {
+        quire.i18n.plural(lang, "changes.named", count, [quire.i18n.Arg.of_str("name", name.clone())].to_vec())
+    } else { quire.i18n.plural(lang, "changes.count", count, Vec.new()) }
+    if hidden > 0 { text = "${text}, ${quire.i18n.plural(lang, "changes.offScreen", hidden.to_i64(), Vec.new())}" }
+    if c.now_fail.len() > 0 { text = "${text}, ${quire.i18n.plural(lang, "changes.nowFail", c.now_fail.len().to_i64(), Vec.new())}" }
+    if c.now_pass.len() > 0 { text = "${text}, ${quire.i18n.plural(lang, "changes.nowPass", c.now_pass.len().to_i64(), Vec.new())}" }
+    text
+}

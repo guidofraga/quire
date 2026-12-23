@@ -67,6 +67,7 @@ namespace quire.app
     /// The page view scrolled to page `n`: say so for a moment.
     PageHint(u64)
     PageHintOff(u64)
+    NudgeRest(u64)
     /// A choice control picked its option.
     Pick { id: str, key: str }
     /// Replace one region's whole JSON: one undo step.
@@ -372,6 +373,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     if s.dlg.flash_new {
         s.dlg.flash_new = false
         cmds.after(std.time.millis(1600), .Dlg(.Unflash(s.dlg.flash_round)))
+        cmds.after(std.time.millis(4000), .Dlg(.Unsay(s.dlg.flash_round)))
     }
     // a save or a reload answers the banner at once
     if s.dlg.outside != "" { disk_check(mut s) }
@@ -401,7 +403,7 @@ fn discard_and_go(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std
 }
 
 fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_)) { s.message = "" }
+    if !(msg is .Tick(_) | .Type { .. } | .Query(_) | .PathTyped(_) | .Dlg(.Unflash(_)) | .Dlg(.Unsay(_))) { s.message = "" }
     match msg {
         .SelectAlso(id) => {
             s.select_also(id)
@@ -427,7 +429,11 @@ fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.En
             s.group = []
             s.selected = ""
         }
-        .Move { dx, dy } => s.move_selection(dx, dy)
+        .Move { dx, dy } => {
+            let round = s.nudge_selection(dx, dy)
+            cmds.after(std.time.millis(600), .NudgeRest(round))
+        }
+        .NudgeRest(round) => s.nudge_rested(round)
         .Next(forward) => {
             let n = s.items.len()
             if n > 0 {

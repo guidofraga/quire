@@ -151,7 +151,8 @@ fn catch_clicks(s: State, mut v: ui.View<Msg>, low: f64) {
         v.on_drag({ ev =>
             let x = (ev.start_x - ev.rect.x).to_f64() / s.zoom - s.geom.left
             let y = (ev.start_y - ev.rect.y).to_f64() / s.zoom - s.geom.top
-            paper_drag(ev, s.zoom, 0.0, Msg.PageClick { x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0) })
+            let at = place_at(s.geom, true, 1, x + s.geom.left, y + s.geom.top)
+            paper_drag(ev, s.zoom, 0.0, Msg.PageClick { x: at.0, y: at.1 })
         })
     }
 }
