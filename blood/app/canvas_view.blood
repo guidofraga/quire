@@ -64,7 +64,7 @@ fn canvas_input(s: State, mut v: ui.View<Msg>) {
         let at = ((e.rect.x + e.x).to_f64(), (e.rect.y + e.y).to_f64())
         match e.kind {
             .Wheel { dx, dy, .. } => {
-                if e.mods.ctrl {
+                if e.mods.cmd || e.mods.ctrl {
                     let factor = std.f64.exp(-dy.to_f64() * 0.01)
                     .Send(Msg.CanvasZoom { factor, x: e.x.to_f64(), y: e.y.to_f64() })
                 } else if e.mods.shift && dx == 0.0 {
