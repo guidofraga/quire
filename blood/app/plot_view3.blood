@@ -127,7 +127,7 @@ fn draw_3d<Msg>(mut v: ui.View<Msg>, p: quire.eval.plot.PlotOutcome, width: f32,
     v.tris(tris.view_of())
     let i: u64 = 0
     let ink = text_style(mut v, ui.Color.from_rgb(0x52514e, 1.0), 10.0)
-    let title_ink = text_style(mut v, ui.Color.from_rgb(0x52514e, 1.0), 11.0)
+    let title_ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x52514e, 1.0)), font: ui.Font.sized(11.0, quire.app.math_view.ITALIC_FACE) })
     if p.axes {
         // tick numbers are placed first, then each title beyond them
         let taken: Vec<Lab> = []
