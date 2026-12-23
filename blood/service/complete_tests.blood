@@ -181,3 +181,16 @@ test "a variable of the document is listed first with its value as the preview" 
     assert list[0].kind == "variable" && list[0].name == "C"
     assert list[0].preview == "4"
 }
+
+test "a document's own unit is previewed with its registry (oracle: 1 wk = 2000 'N)" {
+    let text = "{\"format\":\"quire/1\",\"units\":{\"wk\":\"2 'kN\"},\"regions\":[]}"
+    let d = quire.doc.Document.from_json(text) catch { e => quire.doc.Document { json: .Null, regions: [], warnings: [] } }
+    let list = complete_units("wk", here_at(d, "new"))
+    let preview = "none"
+    for c in list {
+        if c.name == "wk" {
+            preview = c.preview.clone()
+        }
+    }
+    assert preview == "2000 'N"
+}
