@@ -53,7 +53,7 @@ pub fn page_view(s: State, mut v: ui.View<Msg>, p: Palette) {
             }
             for item in s.items { if item.id == top && item.parts.is_empty() { region_view(s, mut v, item, p) } }
             band_view(s, mut v)
-            if s.items.len() == 0 { blank_hint(s, mut v) }
+            if s.items.len() == 0 && !(s.screen is .Welcome) { blank_hint(s, mut v) }
             if s.editing is .Some(ed) && !(ed.kind is .Cell) && s.item_index(ed.id) is .Some(i) {
                 let item = s.items[i]
                 let at = if ed.kind is .Line { math_editor_inset(s, item) } else { inset(px(s, g.left + item.x), px(s, item.page_y)) }
