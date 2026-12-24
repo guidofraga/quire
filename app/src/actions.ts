@@ -32,7 +32,8 @@ import {
   tableHtml,
   tsv,
 } from "./clipboard";
-import { cellName, edges } from "./formats";
+import { cellName, outline, type Range } from "./formats";
+import { mergeAt, mergesOf } from "./merges";
 import { closeMenu, type MenuItems, setRegionMenuBuilder } from "./menu";
 import type { Background } from "./pages";
 import {
@@ -243,12 +244,22 @@ export function exportRegion(shown: Shown, r: Region): { html: string; text: str
   }
   if (isSheet(r)) {
     const cells = shownCells(shown, r);
+    const merges = mergesOf(r);
     const table = tableHtml(cells, {
       headerRow: r.header?.row,
       headerColumn: r.header?.column,
       align: columnsOf(r).map((c) => c.align),
       lines: r.lines,
-      look: r.formats ? (i, j) => ({ ...r.formats![cellName(i, j)], edges: edges(r.formats!, i, j) }) : undefined,
+      look: (i, j) => {
+        const m = mergeAt(merges, i, j);
+        if (m && (m.r0 !== i || m.c0 !== j)) return null;
+        return {
+          ...r.formats?.[cellName(i, j)],
+          edges: outline(r.formats ?? {}, m ?? { r0: i, r1: i, c0: j, c1: j }),
+          rows: m ? m.r1 - m.r0 + 1 : 1,
+          cols: m ? m.c1 - m.c0 + 1 : 1,
+        };
+      },
     });
     const caption = captionHtml(shown, r);
     return { html: r.caption?.position === "below" ? table + caption : caption + table, text: tsv(cells) };
@@ -396,13 +407,13 @@ function escapeDjot(t: string) {
 }
 
 /** Cells as a new table; a header row when marked so, or when labels sit over numbers. */
-function pasteTable(rows: string[][], header: boolean) {
+function pasteTable(rows: string[][], header: boolean, merged?: Range[]) {
   commitEditing();
   const numeric = (s: string) => /^[-+]?[\d.,]+/.test(s.trim());
   const withHeader =
     header || (rows.length > 1 && rows[0].every((c) => !numeric(c)) && rows.slice(1).some((r) => r.some(numeric)));
   // the header is part of the table as it is made: one undo step
-  insertTable(rows, undefined, withHeader);
+  insertTable(rows, undefined, withHeader, merged);
 }
 
 /** Lines of text: one region each, math or text as if typed; LaTeX becomes linear math. */
@@ -510,11 +521,11 @@ async function pasteOffer(o: Offer): Promise<boolean> {
   // cells copied in Quire carry their formulas in the text; from elsewhere the HTML table
   // is the better copy (cells with line breaks, merged cells)
   if (table && !(tsvRows && tsvRows.length === table.rows.length)) {
-    pasteTable(table.rows, table.header);
+    pasteTable(table.rows, table.header, table.merged);
     return true;
   }
   if (tsvRows) {
-    pasteTable(tsvRows, !!table?.header);
+    pasteTable(tsvRows, !!table?.header, table?.rows.length === tsvRows.length ? table.merged : undefined);
     return true;
   }
   if (o.image) {

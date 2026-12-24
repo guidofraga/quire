@@ -264,6 +264,82 @@ impl<'a> Formats<'a> {
     }
 }
 
+impl Formats<'_> {
+    /// How a cell is aligned, over its column.
+    pub(crate) fn align(&self, row: usize, col: usize) -> Option<&str> {
+        self.get(row, col, "align")?.as_str()
+    }
+}
+
+/// Cells drawn as one: the first and last row and column.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Merge {
+    pub rows: (usize, usize),
+    pub cols: (usize, usize),
+}
+
+impl Merge {
+    pub(crate) fn has(&self, row: usize, col: usize) -> bool {
+        (self.rows.0..=self.rows.1).contains(&row) && (self.cols.0..=self.cols.1).contains(&col)
+    }
+
+    fn cells(self) -> impl Iterator<Item = (usize, usize)> {
+        (self.rows.0..=self.rows.1).flat_map(move |r| (self.cols.0..=self.cols.1).map(move |c| (r, c)))
+    }
+}
+
+/// The merges a table draws (`merged: ["A1:C1"]`), as `app/src/merges.ts` reads them: inside it,
+/// apart from one another, and with nothing in their other cells, so that no number is hidden.
+pub(crate) fn merges(r: &Region) -> Vec<Merge> {
+    let mut out: Vec<Merge> = Vec::new();
+    let Some(names) = r.extra.get("merged").and_then(Json::as_array) else { return out };
+    let rows: Vec<&Vec<Json>> = r
+        .extra
+        .get("rows")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Json::as_array)
+        .collect();
+    let width = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let filled = |(row, col): (usize, usize)| {
+        rows.get(row)
+            .and_then(|r| r.get(col))
+            .is_some_and(|v| v.as_str().is_none_or(|s| !s.trim().is_empty()))
+    };
+    for name in names {
+        let read = || {
+            let (a, b) = name.as_str()?.split_once(':')?;
+            Some((cell_at(a)?, cell_at(b)?))
+        };
+        let Some(((r0, c0), (r1, c1))) = read() else { continue };
+        if r1 < r0 || c1 < c0 || r0 >= rows.len() || c0 >= width {
+            continue;
+        }
+        let m = Merge { rows: (r0, r1.min(rows.len() - 1)), cols: (c0, c1.min(width - 1)) };
+        if m.cells().count() > 1
+            && !m.cells().skip(1).any(filled)
+            && !m.cells().any(|(r, c)| out.iter().any(|o| o.has(r, c)))
+        {
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// The row and column of `B2`.
+fn cell_at(name: &str) -> Option<(usize, usize)> {
+    let digits = name.find(|c: char| c.is_ascii_digit())?;
+    let (letters, row) = name.split_at(digits);
+    if !(1..=3).contains(&letters.len()) || row.starts_with('0') || !row.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let col = letters
+        .bytes()
+        .try_fold(0, |n, b| b.is_ascii_uppercase().then(|| n * 26 + usize::from(b - b'A') + 1))?;
+    Some((row.parse::<usize>().ok()?.checked_sub(1)?, col - 1))
+}
+
 /// `B2`, for the second row and column.
 fn cell_name(row: usize, col: usize) -> String {
     let mut letters = Vec::new();
@@ -347,6 +423,33 @@ mod tests {
         assert_eq!(lines(1, 0), [Some(Line::Thin), None, None, None]);
         assert_eq!(lines(1, 1), [None; 4]);
         assert!(f.is(0, 1, "bold") && !f.is(0, 1, "italic") && !f.is(5, 5, "bold"));
+        Ok(())
+    }
+
+    #[test]
+    fn merges_never_hide_what_is_in_a_cell() -> Result<(), Box<dyn std::error::Error>> {
+        // the same cases are in app/src/merges.test.ts
+        let read = |merged: Json, fill: &[(&str, &str)]| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+            let mut rows = vec![vec![String::new(); 3]; 4];
+            for (name, text) in fill {
+                let (r, c) = cell_at(name).ok_or("name")?;
+                rows[r][c] = (*text).to_string();
+            }
+            let doc = Document::from_json(serde_json::json!({ "format": "quire/1", "regions": [
+                { "id": "t", "kind": "table", "at": [0, 0], "rows": rows, "merged": merged }
+            ] }))?;
+            let name =
+                |m: &Merge| format!("{}:{}", cell_name(m.rows.0, m.cols.0), cell_name(m.rows.1, m.cols.1));
+            Ok(merges(&doc.regions[0]).iter().map(name).collect())
+        };
+        let both = [("A1", "Title"), ("A2", "5 kN")];
+        assert_eq!(read(serde_json::json!(["A1:C1", "A2:A3"]), &both)?, ["A1:C1", "A2:A3"]);
+        assert!(read(serde_json::json!(["A1:C1"]), &[("B1", "5 kN")])?.is_empty());
+        assert_eq!(read(serde_json::json!(["A1:B2", "B2:C3"]), &[])?, ["A1:B2"]);
+        let odd =
+            serde_json::json!(["C3:F9", "D1:E1", "B2:B2", "C1:A1", "x", 3, "A1:ZZZ99999999999999999999"]);
+        assert_eq!(read(odd, &[])?, ["C3:C4"]);
+        assert!(read(serde_json::json!("A1:C1"), &[])?.is_empty());
         Ok(())
     }
 }

@@ -398,9 +398,15 @@
                     "top": { "enum": ["none", "thin", "thick"] },
                     "right": { "enum": ["none", "thin", "thick"] },
                     "bottom": { "enum": ["none", "thin", "thick"] },
-                    "left": { "enum": ["none", "thin", "thick"] }
+                    "left": { "enum": ["none", "thin", "thick"] },
+                    "align": { "enum": ["left", "center", "right"] }
                   }
                 }
+              },
+              "merged": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "cells drawn as one ('A1:C1'): the first holds what is shown, the others are empty"
               },
               "lines": { "enum": ["grid", "rows", "none"], "description": "lines drawn: all (default), only the horizontal ones, or none" },
               "name": { "type": "string", "description": "variable the table defines for the math below it: name[row, column]; other tables read name!B2" },

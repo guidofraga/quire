@@ -2,6 +2,7 @@
 // as a custom type and inside the HTML (the async clipboard API and some systems keep only
 // the standard types). Other apps get HTML (formatted text, MathML, tables) and plain text.
 // What other apps paste in becomes regions: lines of text, LaTeX as linear math, HTML tables.
+import type { Range } from "./formats";
 import { exact } from "./symbols";
 import type { Region } from "./types";
 
@@ -136,6 +137,15 @@ export function mathParagraph(mathml: string, linear: string): string {
   return `<p>${portableHtml(withAlt)}</p>`;
 }
 
+export interface CellLook {
+  bold?: boolean;
+  italic?: boolean;
+  align?: string;
+  edges: Partial<Record<string, string>>;
+  rows: number;
+  cols: number;
+}
+
 export function tableHtml(
   rows: string[][],
   opts: {
@@ -143,8 +153,8 @@ export function tableHtml(
     headerColumn?: boolean;
     align?: (string | undefined)[];
     lines?: string;
-    /** The own look of a cell, by row and column. */
-    look?: (r: number, c: number) => { bold?: boolean; italic?: boolean; edges: Partial<Record<string, string>> };
+    /** The own look of a cell, and how many it is merged of; null for one under a merge. */
+    look?: (r: number, c: number) => CellLook | null;
   } = {},
 ): string {
   const border =
@@ -159,8 +169,9 @@ export function tableHtml(
       const cells = row.map((text, c) => {
         const head = (r === 0 && opts.headerRow) || (c === 0 && opts.headerColumn);
         const tag = head ? "th" : "td";
-        const align = opts.align?.[c];
         const look = opts.look?.(r, c);
+        if (look === null) return "";
+        const align = look?.align ?? opts.align?.[c];
         const lines = Object.entries(look?.edges ?? {}).map(
           ([side, l]) =>
             `;border-${side}:${l === "none" ? "none" : l === "thick" ? "2px solid #333" : "1px solid #999"}`,
@@ -168,7 +179,8 @@ export function tableHtml(
         const style = `${cell}${align && align !== "left" ? `;text-align:${align}` : ""}${lines.join("")}${
           look?.bold ? ";font-weight:bold" : ""
         }${look?.italic ? ";font-style:italic" : ""}`;
-        return `<${tag} style="${style}">${escapeHtml(text).replace(/\n/g, "<br>")}</${tag}>`;
+        const span = `${look && look.cols > 1 ? ` colspan="${look.cols}"` : ""}${look && look.rows > 1 ? ` rowspan="${look.rows}"` : ""}`;
+        return `<${tag}${span} style="${style}">${escapeHtml(text).replace(/\n/g, "<br>")}</${tag}>`;
       });
       return `<tr>${cells.join("")}</tr>`;
     })
@@ -216,7 +228,9 @@ function cellText(cell: Element): string {
  * in a spreadsheet, a table copied from Word or a web page). Merged cells are spread over
  * the cells they cover, the text going in the first.
  */
-export function tableFromHtml(html: string | null | undefined): { rows: string[][]; header: boolean } | null {
+export function tableFromHtml(
+  html: string | null | undefined,
+): { rows: string[][]; header: boolean; merged: Range[] } | null {
   if (!html || !/<table/i.test(html)) return null;
   const doc = new DOMParser().parseFromString(html, "text/html");
   const table = doc.querySelector("table");
@@ -228,6 +242,7 @@ export function tableFromHtml(html: string | null | undefined): { rows: string[]
 
   const rows: string[][] = [];
   const taken: boolean[][] = [];
+  const merged: Range[] = [];
   const trs = [...table.querySelectorAll("tr")].filter((tr) => tr.closest("table") === table);
   trs.forEach((tr, r) => {
     rows[r] ??= [];
@@ -238,6 +253,7 @@ export function tableFromHtml(html: string | null | undefined): { rows: string[]
       while (taken[r][c]) c++;
       const span = Math.max(1, Math.min(50, Number(cell.getAttribute("colspan")) || 1));
       const down = Math.max(1, Math.min(500, Number(cell.getAttribute("rowspan")) || 1));
+      if (span > 1 || down > 1) merged.push({ r0: r, r1: r + down - 1, c0: c, c1: c + span - 1 });
       for (let dr = 0; dr < down; dr++) {
         rows[r + dr] ??= [];
         taken[r + dr] ??= [];
@@ -255,7 +271,9 @@ export function tableFromHtml(html: string | null | undefined): { rows: string[]
   const first = trs[0];
   const header =
     !!first && (first.parentElement?.tagName === "THEAD" || [...first.children].some((c) => c.tagName === "TH"));
-  return { rows: grid, header };
+  // a cell said to reach past the table ends with it
+  for (const m of merged) m.r1 = Math.min(m.r1, grid.length - 1);
+  return { rows: grid, header, merged: merged.filter((m) => m.r1 > m.r0 || m.c1 > m.c0) };
 }
 
 // ---------------------------------------------------------------------------

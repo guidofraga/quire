@@ -119,7 +119,7 @@
         .table.head-row:not(.lines-rows, .lines-none) tr:first-child td,
         .table.head-col:not(.lines-rows, .lines-none) td:first-child,
         .sheet.head-row:not(.lines-rows, .lines-none) tbody tr:first-of-type td,
-        .sheet.head-col:not(.lines-rows, .lines-none) tbody td:first-of-type,
+        .sheet.head-col:not(.lines-rows, .lines-none) tbody td[data-c="0"],
         .sheet th,
         .sheet-bar,
         .choice-field,

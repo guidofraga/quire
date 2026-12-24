@@ -22,8 +22,8 @@ use crate::{Here, Report};
 
 /// Keys that only say where a region is drawn or how it looks. The engine reads none of them
 /// (the position matters through the order, which the fingerprint takes as it is evaluated).
-const LAYOUT: [&str; 9] =
-    ["at", "size", "style", "keep", "color", "background", "border", "lines", "formats"];
+const LAYOUT: [&str; 10] =
+    ["at", "size", "style", "keep", "color", "background", "border", "lines", "formats", "merged"];
 
 /// Keys of the document that only say how it is laid out and typeset.
 const LAYOUT_ROOT: [&str; 2] = ["styles", "page"];

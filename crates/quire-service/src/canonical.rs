@@ -48,6 +48,7 @@ const REGION_ORDER: &[&str] = &[
     "columns",
     "rows",
     "formats",
+    "merged",
     "series",
     "surface",
     "parametric",

@@ -285,6 +285,8 @@ export interface CellFormat {
   right?: Line;
   bottom?: Line;
   left?: Line;
+  /** Over the column's. */
+  align?: "left" | "center" | "right";
 }
 
 /** A region of document.json (docs/02-file-format.md §4). Unknown keys are preserved. */
@@ -331,6 +333,8 @@ export interface Region {
   lines?: "grid" | "rows" | "none";
   /** How single cells look, by their names (`B2`); see formats.ts. */
   formats?: Record<string, CellFormat>;
+  /** Merged cells, `A1:C1`; see merges.ts. */
+  merged?: string[];
   series?: PlotSeries[];
   surface?: string;
   parametric?: [string, string, string];

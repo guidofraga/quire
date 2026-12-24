@@ -1328,6 +1328,7 @@ impl<'a> Writer<'a> {
         let sheet = r.extra.get("rows").is_some_and(Json::is_array);
         let marked = highlight(r);
         let formats = cells::Formats::of(r);
+        let merges = cells::merges(r);
         let lines = r.extra.get("lines").and_then(Json::as_str).unwrap_or("grid");
         // without a grid the header is told apart by its bold alone, as on the page
         let head_fill = !matches!(lines, "rows" | "none");
@@ -1368,15 +1369,13 @@ impl<'a> Writer<'a> {
                 for (j, text) in row.iter().enumerate() {
                     let c = cells.and_then(|c| c.get(i)).and_then(|r| r.get(j));
                     let head = (head_row && i == 0) || (head_col && j == 0);
-                    let align =
-                        columns.get(j).and_then(|c| c.get("align")).and_then(Json::as_str).and_then(|a| {
-                            match a {
-                                "right" => Some("right"),
-                                "center" => Some("center"),
-                                "left" => Some("left"),
-                                _ => None,
-                            }
-                        });
+                    let column = columns.get(j).and_then(|c| c.get("align")).and_then(Json::as_str);
+                    let align = formats.align(i, j).or(column).and_then(|a| match a {
+                        "right" => Some("right"),
+                        "center" => Some("center"),
+                        "left" => Some("left"),
+                        _ => None,
+                    });
                     let numeric =
                         c.and_then(|c| c.result.as_ref()).is_some_and(|e| !matches!(e, Expr::Str(_)));
                     let align = align.or(if numeric { Some("right") } else { None });
@@ -1474,6 +1473,10 @@ impl<'a> Writer<'a> {
                 }
                 t.push_str("</w:trPr>");
                 for j in 0..ncols {
+                    let merge = merges.iter().find(|m| m.has(i, j));
+                    if merge.is_some_and(|m| j > m.cols.0) {
+                        continue;
+                    }
                     let (content, align, verdict) = row.get(j).cloned().unwrap_or_default();
                     let head = header || (head_col && j == 0);
                     let shade = if head && head_fill {
@@ -1485,10 +1488,18 @@ impl<'a> Writer<'a> {
                             None => marked.as_deref(),
                         }
                     };
-                    let w = widths.get(j).copied().unwrap_or(fill);
+                    let last = merge.map_or(j, |m| m.cols.1);
+                    let w: f64 = (j..=last).map(|j| widths.get(j).copied().unwrap_or(fill)).sum();
                     t.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{}\" w:type=\"dxa\"/>", twips(w)));
+                    if last > j {
+                        t.push_str(&format!("<w:gridSpan w:val=\"{}\"/>", last - j + 1));
+                    }
+                    if let Some(m) = merge.filter(|m| m.rows.1 > m.rows.0) {
+                        let first = if i == m.rows.0 { " w:val=\"restart\"" } else { "" };
+                        t.push_str(&format!("<w:vMerge{first}/>"));
+                    }
                     if sheet {
-                        t.push_str(&cell_borders(&formats, i, j));
+                        t.push_str(&cell_borders(&formats, i, (j, last), merge));
                     }
                     if let Some(f) = shade {
                         t.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{f}\"/>"));
@@ -2220,11 +2231,25 @@ fn table_borders(lines: &str, boxed: bool) -> String {
 }
 
 /// The lines a cell has of its own, over the table's.
-fn cell_borders(formats: &cells::Formats, row: usize, col: usize) -> String {
+/// `cols`: the first and last column it takes up.
+fn cell_borders(
+    formats: &cells::Formats,
+    row: usize,
+    cols: (usize, usize),
+    merge: Option<&cells::Merge>,
+) -> String {
     let sides: String = cells::SIDES
         .iter()
         .filter_map(|side| {
-            let (val, size, color) = match formats.line(row, col, side)? {
+            // no line runs through merged cells
+            let inside = match *side {
+                "top" => merge.is_some_and(|m| row > m.rows.0),
+                "bottom" => merge.is_some_and(|m| row < m.rows.1),
+                _ => false,
+            };
+            let col = if *side == "right" { cols.1 } else { cols.0 };
+            let line = if inside { None } else { formats.line(row, col, side) };
+            let (val, size, color) = match line? {
                 cells::Line::None => ("nil", 0, "auto"),
                 cells::Line::Thin => ("single", 4, TABLE_BORDER),
                 cells::Line::Thick => ("single", 12, THICK_BORDER),

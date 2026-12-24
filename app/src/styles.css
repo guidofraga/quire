@@ -3954,7 +3954,7 @@ table.sheet {
 }
 
 .sheet.head-row tbody tr:first-child td,
-.sheet.head-col tbody td:first-of-type {
+.sheet.head-col tbody td[data-c="0"] {
   font-weight: 600;
   background: #f5f7fa;
 }

@@ -31,10 +31,10 @@ const cell = (page: Page, r: number, c: number) => table(page).locator(`td[data-
 
 const stored = (page: Page) =>
   page.evaluate(() => {
-    type Doc = { regions: { id: string; rows?: string[][]; lines?: string; formats?: unknown }[] };
+    type Doc = { regions: { id: string; rows?: string[][]; lines?: string; formats?: unknown; merged?: string[] }[] };
     const q = (window as unknown as { __quire: { state: { doc: Doc } } }).__quire;
     const t = q.state.doc.regions.find((r) => r.id === "t")!;
-    return { rows: t.rows!, lines: t.lines, formats: t.formats };
+    return { rows: t.rows!, lines: t.lines, formats: t.formats, merged: t.merged };
   });
 
 test("cells hold variables, symbols and bold, and the lines can be only across", async ({ page }) => {
@@ -157,4 +157,57 @@ test("borders on single cells follow them, and paste with them", async ({ page }
   await expect
     .poll(async () => (await stored(page)).formats)
     .toEqual({ A2: { top: "none", right: "none", bottom: "none", left: "none" }, B1: { bottom: "thick" } });
+});
+
+test("cells merge without hiding a number, and follow rows", async ({ page }) => {
+  await openDoc(page);
+  await cell(page, 0, 0).dblclick();
+  for (const line of ["Forces", "10 kN", "20 kN", "=SUM(A2:A3)"]) {
+    await page.keyboard.type(line);
+    await page.keyboard.press("Enter");
+  }
+  const merged = async () => (await stored(page)).merged;
+  const merge = async (name = "Merge Cells") => page.locator(".inspector").getByRole("button", { name }).click();
+  await cell(page, 0, 0).click();
+  await cell(page, 0, 1).click({ modifiers: ["Shift"] });
+  if (!(await page.locator(".inspector").isVisible())) await page.keyboard.press("Meta+Alt+i");
+  await merge();
+  await expect.poll(merged).toEqual(["A1:B1"]);
+  await expect(cell(page, 0, 0)).toHaveAttribute("colspan", "2");
+  await expect(cell(page, 0, 1)).toHaveCount(0);
+
+  // down from the merge and back up to it
+  await page.keyboard.press("ArrowDown");
+  await expect(cell(page, 1, 0)).toHaveClass(/active/);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowUp");
+  await expect(cell(page, 0, 0)).toHaveClass(/active/);
+
+  // two numbers don't become one
+  await cell(page, 1, 0).click();
+  await cell(page, 2, 0).click({ modifiers: ["Shift"] });
+  await merge();
+  await expect(page.getByText("A merged cell keeps one content")).toBeVisible();
+  expect(await merged()).toEqual(["A1:B1"]);
+  await expect(cell(page, 3, 0)).toContainText("30 kN");
+
+  // a column put in the middle widens it; separated again, the text stays in the first cell
+  await cell(page, 1, 0).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Insert Column Right" }).click();
+  await expect.poll(merged).toEqual(["A1:C1"]);
+  await cell(page, 0, 0).click();
+  await merge("Unmerge Cells");
+  await expect.poll(merged).toBeUndefined();
+  expect((await stored(page)).rows[0]).toEqual(["Forces", "", ""]);
+
+  // the first row of a merge deleted: what it shows stays
+  await cell(page, 2, 0).click();
+  await page.keyboard.press("Delete");
+  await cell(page, 1, 0).click({ modifiers: ["Shift"] });
+  await merge();
+  await expect.poll(merged).toEqual(["A2:A3"]);
+  await cell(page, 1, 1).click({ button: "right" });
+  await page.getByRole("menuitem", { name: /^Delete Row/ }).click();
+  await expect.poll(async () => (await stored(page)).rows.slice(0, 2).map((r) => r[0])).toEqual(["Forces", "10 kN"]);
+  expect(await merged()).toBeUndefined();
 });
