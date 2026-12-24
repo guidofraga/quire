@@ -806,6 +806,10 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                     &item(app, &l, "display_next", Some("CmdOrCtrl+Alt+R"))?,
                 ],
             )?,
+            &sep()?,
+            // the selected regions set apart (app/src/highlight.ts)
+            &item(app, &l, "region_highlight", None)?,
+            &item(app, &l, "region_border", None)?,
         ],
     )?;
     let arrange = Submenu::with_items(

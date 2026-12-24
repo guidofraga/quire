@@ -157,6 +157,12 @@ const DISPLAY_COMMANDS: Command[] = area("Format", [
   [NEXT_DISPLAY, "native.display_next", `${alt}${mod}R`, "math"],
 ]);
 
+/** The selected regions set apart (highlight.ts). */
+const MARK_COMMANDS: Command[] = area("Format", [
+  ["region_highlight", "native.region_highlight", "", "format"],
+  ["region_border", "native.region_border", "", "format"],
+]);
+
 const ARRANGE_COMMANDS: Command[] = area("Format", [
   ["arrange_left", "native.arrange_left", "", "arrange"],
   ["arrange_hcenter", "native.arrange_hcenter", "", "arrange"],
@@ -179,6 +185,7 @@ function items(runCommand: (id: string) => void): Item[] {
     ...COMMANDS.filter(({ id }) => !(isWeb && WEB_HIDDEN.has(id)) && !(id === "new_document" && !book)),
     ...(activeView() ? TEXT_COMMANDS : []),
     ...DISPLAY_COMMANDS,
+    ...MARK_COMMANDS,
     ...(state.selection.length > 1 ? ARRANGE_COMMANDS : []),
   ];
   const out: Item[] = cmds.map((c) => ({

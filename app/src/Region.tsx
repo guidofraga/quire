@@ -57,6 +57,7 @@ import { regionDisplay } from "./resultDisplay";
 import { mathWords, nameMarks } from "./describe";
 import { spokenMath } from "./speech";
 import { closeMenu, type MenuItems, openRegionMenu, setMenu } from "./menu";
+import { highlightColor } from "./highlight";
 import { createEditor, isLiteral, placeCaret, plainText, releaseEditor } from "./richtext";
 import { dragSelect, PartMirror, placeAtStart, registerEditor } from "./splitEdit";
 import {
@@ -1229,6 +1230,9 @@ function sameCuts(a: Cuts | undefined, b: Cuts | undefined): boolean {
  * under its header row, or a window onto the lines of text that fall on this page. The first
  * part is the region's own element (`RegionBox`), clipped.
  */
+/** Whether a region is set apart, by a highlight or a box (styles.css `.region.marked`). */
+const marked = (r: Region) => r.kind !== "pagebreak" && (!!r.border || !!highlightColor(r.background));
+
 export function RegionPart(props: { id: string; part: number; onDragStart: (id: string, e: PointerEvent) => void }) {
   const placed = () => layout().byId.get(props.id);
   const part = () => placed()?.parts?.[props.part];
@@ -1241,9 +1245,17 @@ export function RegionPart(props: { id: string; part: number; onDragStart: (id: 
         return (
           <div
             class={`region part ${r().kind}`}
-            classList={{ selected: state.selection.includes(r().id), editing: editing() }}
+            classList={{
+              selected: state.selection.includes(r().id),
+              editing: editing(),
+              marked: marked(r()),
+              boxed: !!r().border,
+              "cut-above": true,
+              "cut-below": props.part < p().parts!.length - 1,
+            }}
             data-part-of={r().id}
             style={{
+              "--highlight": highlightColor(r().background),
               left: `${p().left}px`,
               top: `${part()!.top}px`,
             }}
@@ -1497,6 +1509,9 @@ export function RegionBox(props: RegionProps) {
         "changed-pass": changed().nowPass.has(r().id),
         related: relatedMarked().has(r().id),
         "trace-use": !!trace()?.uses.has(r().id) && !trace()?.defs.has(r().id),
+        marked: marked(r()),
+        boxed: !!r().border,
+        "cut-below": !!placed().parts,
       }}
       data-region={r().id}
       style={{
@@ -1506,6 +1521,7 @@ export function RegionBox(props: RegionProps) {
         "font-size":
           r().kind === "math" || r().kind === "choice" ? pt(r().style?.size, mathSize(state.doc)) : undefined,
         "clip-path": clip(),
+        "--highlight": highlightColor(r().background),
         ...printedHeight(),
       }}
       onPointerOver={(e) => {

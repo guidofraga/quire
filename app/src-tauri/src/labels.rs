@@ -114,6 +114,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("display_name_result", "Omit Formula"),
     ("display_substituted", "Show All with Values"),
     ("display_next", "Next Result Display"),
+    ("region_highlight", "Highlight"),
+    ("region_border", "Border"),
     // Arrange
     ("arrange_left", "Align Left Edges"),
     ("arrange_hcenter", "Align Centres"),

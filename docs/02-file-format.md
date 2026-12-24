@@ -191,7 +191,9 @@ Lengths: bare numbers are **layout px (1/96 in)**, which is identical to SMath's
 | `style` | object | Overrides of the named style (`{ "font": "Arial Black", "size": 12 }`) or `{ "ref": "h1" }` |
 | `keep` | bool | Don't split across a page break (SMath `isBreakable=false`). Only tables and text are ever split, and only when they are at least half a page tall; the split is drawn, never stored |
 | `disabled` | bool | Excluded from evaluation |
-| `color`, `background`, `border` | | Defaults omitted |
+| `background` | color | A highlight behind the region (`"#fff3bf"`). Drawn lighter when text couldn't be read on it; stored as given |
+| `border` | bool | A box round the region. Like `background`, it is only drawn: it takes no room |
+| `color` | color | Kept from an imported document; not drawn |
 
 **Evaluation order = array order = reading order `(y, x)`.** The writer always sorts, so the file order is meaningful and a moved region shows up in a diff as a moved line block.
 

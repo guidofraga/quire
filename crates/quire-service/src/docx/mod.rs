@@ -65,6 +65,8 @@ pub(crate) fn word_font(name: &str) -> &str {
     }
 }
 const NOTE_COLOR: &str = "6B7280";
+/// The box round a region (`--box` in styles.css).
+const BOX_COLOR: &str = "4B5563";
 const ERROR_COLOR: &str = "D1302A";
 const TABLE_BORDER: &str = "9AA3AF";
 const HEAD_FILL: &str = "F5F7FA";
@@ -235,6 +237,8 @@ pub(crate) struct PPr {
     pub border_bottom_rule: Option<Border>,
     pub border_bottom: bool,
     pub border_left: bool,
+    /// A box round the paragraph; paragraphs in a row with the same one share it.
+    pub boxed: bool,
     pub shading: Option<String>,
     /// (alignment, position in twips, leader).
     pub tabs: Vec<(&'static str, i64, Option<&'static str>)>,
@@ -245,6 +249,32 @@ pub(crate) struct PPr {
     pub jc: Option<&'static str>,
     /// Properties of the paragraph mark (and of the number, for a heading).
     pub mark: Option<RPr>,
+}
+
+/// The fill of a region's highlight: its `background` on white paper, made light enough to read
+/// on, as the page draws it (`highlightColor` in app/src/highlight.ts).
+fn highlight(r: &Region) -> Option<String> {
+    let hex = r.extra.get("background")?.as_str()?.strip_prefix('#')?;
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let hex = match hex.len() {
+        3 => hex.chars().flat_map(|c| [c, c]).collect(),
+        6 | 8 => hex.to_string(),
+        _ => return None,
+    };
+    let at = |i: usize| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok()).map(f64::from);
+    let alpha = if hex.len() == 8 { at(6)? / 255.0 } else { 1.0 };
+    let rgb = [at(0)?, at(2)?, at(4)?].map(|c| 255.0 + (c - 255.0) * alpha);
+    let linear = |v: f64| {
+        let c = v / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    (0..=10).find_map(|step| {
+        let [r, g, b] = rgb.map(|c| (c + (255.0 - c) * f64::from(step) / 10.0).round());
+        let light = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+        (light >= 0.7).then(|| format!("{:02X}{:02X}{:02X}", r as u8, g as u8, b as u8))
+    })
 }
 
 fn border_xml(side: &str, b: &Border, style: &str) -> String {
@@ -271,13 +301,19 @@ impl PPr {
         }
         let quiet = Border { size: 8, color: "C5CAD3".into(), space: 1 };
         let mut bdr = String::new();
-        if let Some(b) = &self.border_top {
+        if self.boxed {
+            let line = Border { size: 6, color: BOX_COLOR.into(), space: 2 };
+            for (side, space) in [("top", 2), ("left", 4), ("bottom", 2), ("right", 4)] {
+                bdr.push_str(&border_xml(side, &Border { space, ..line.clone() }, "single"));
+            }
+        } else if let Some(b) = &self.border_top {
             bdr.push_str(&border_xml("top", b, "single"));
         }
-        if self.border_left {
+        if self.border_left && !self.boxed {
             bdr.push_str(&border_xml("left", &Border { size: 12, space: 6, ..quiet.clone() }, "single"));
         }
-        if let Some(b) = &self.border_bottom_rule {
+        if self.boxed {
+        } else if let Some(b) = &self.border_bottom_rule {
             bdr.push_str(&border_xml("bottom", b, "single"));
         } else if self.border_bottom {
             bdr.push_str(&border_xml("bottom", &quiet, "single"));
@@ -951,10 +987,35 @@ impl<'a> Writer<'a> {
             "area" => self.area(r),
             _ => Vec::new(),
         };
+        self.set_apart(r, it.w, room, &mut blocks);
         if let Some(Block::Para(p, _)) = blocks.first_mut() {
             p.before = Some(p.before.unwrap_or(0) + before);
         }
         blocks
+    }
+
+    /// The region's highlight and box (`background`, `border`), as wide as what is in it. A table
+    /// has lines of its own, and colours its cells itself.
+    fn set_apart(&self, r: &Region, w: f64, room: f64, blocks: &mut [Block]) {
+        let fill = highlight(r);
+        let boxed = r.kind != "area" && r.extra.get("border").and_then(Json::as_bool) == Some(true);
+        if fill.is_none() && !boxed {
+            return;
+        }
+        // Word sets a little wider than the page: room to spare, or the last word would wrap
+        let spare = twips((room - w * 1.25 - 16.0).max(0.0));
+        for b in blocks {
+            if let Block::Para(p, _) = b {
+                p.boxed = boxed;
+                if fill.is_some() {
+                    p.shading.clone_from(&fill);
+                }
+                // a tab at the right edge (a contents list) needs the whole width
+                if p.tabs.is_empty() {
+                    p.ind_right = p.ind_right.max(spare);
+                }
+            }
+        }
     }
 
     fn math(&mut self, r: &Region, ind: i64) -> Vec<Block> {
@@ -1240,6 +1301,7 @@ impl<'a> Writer<'a> {
         let columns: Vec<&Json> =
             r.extra.get("columns").and_then(Json::as_array).map(|c| c.iter().collect()).unwrap_or_default();
         let sheet = r.extra.get("rows").is_some_and(Json::is_array);
+        let marked = highlight(r);
         // rows of (cell content, alignment, verdict)
         let mut rows: Vec<Vec<Cell>> = Vec::new();
         // typeset: 9.5 pt of a 10.5 pt body, as on the page (styles.css `.typeset .region .sheet`)
@@ -1384,7 +1446,7 @@ impl<'a> Writer<'a> {
                         match verdict {
                             Some(true) => Some("EEF7F0"),
                             Some(false) => Some("FBEDED"),
-                            None => None,
+                            None => marked.as_deref(),
                         }
                     };
                     let w = widths.get(j).copied().unwrap_or(fill);
