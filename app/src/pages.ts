@@ -1,6 +1,7 @@
 // Page geometry and page decorations (docs/02-file-format.md §3 "page").
 // Document coordinates are content coordinates: page k shows the content band
 // [k·H, (k+1)·H) inside the margins, where H is the content height.
+import { t } from "./i18n";
 import type { Doc } from "./types";
 
 export const PX_PER_MM = 96 / 25.4;
@@ -164,12 +165,12 @@ export function bandLayout(hf: HeaderFooter | undefined, content: BandContent | 
 
 /** Which pages an edit on page `k` reaches, in words. */
 export function scopeLabel(k: number, o: { firstBlank: boolean; oddEven: boolean; start?: number }): string {
-  if (k === 0 && o.firstBlank) return "First page";
-  const butFirst = (group: boolean) => (o.firstBlank && group ? " but the first" : "");
-  if (!o.oddEven) return `All pages${butFirst(true)}`;
+  if (k === 0 && o.firstBlank) return t("header.pages.first");
+  if (!o.oddEven) return t(o.firstBlank ? "header.pages.allButFirst" : "header.pages.all");
   const even = evenPage(k, o.start);
-  const firstInGroup = evenPage(0, o.start) === even;
-  return `${even ? "Even" : "Odd"} pages${butFirst(firstInGroup)}`;
+  const butFirst = o.firstBlank && evenPage(0, o.start) === even;
+  if (even) return t(butFirst ? "header.pages.evenButFirst" : "header.pages.even");
+  return t(butFirst ? "header.pages.oddButFirst" : "header.pages.odd");
 }
 
 /** The images the page decorations use: backgrounds, and pictures in headers and footers. */
