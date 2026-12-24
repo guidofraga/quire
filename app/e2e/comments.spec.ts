@@ -74,7 +74,7 @@ test("a half-written comment survives a click outside", async ({ page }) => {
   await panel(page).getByLabel("Write a comment…").fill("Not finis");
   await page.mouse.click(700, 600);
   await expect(panel(page)).toHaveCount(0);
-  await page.locator('[data-region="a"]').click();
+  // the region is still selected
   await page.keyboard.press("Meta+Alt+m");
   await expect(panel(page).getByLabel("Write a comment…")).toHaveValue("Not finis");
 });

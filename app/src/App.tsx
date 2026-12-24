@@ -1149,10 +1149,26 @@ function runOnce(id: string, from: "page" | "menu") {
 
 /** In a plain browser there is no native menu: the page runs the same shortcuts. */
 function browserShortcuts(e: KeyboardEvent) {
+  if (e === ranWhileEditing) return;
   const id = shortcutCommand(e, isMac, true);
   if (!id) return;
   // a header or footer being edited has no undo of its own: runCommand does it
   if (EDITOR_KEYS.has(id) && (state.editing || focusedTextField())) return;
+  e.preventDefault();
+  runCommand(id);
+}
+
+let ranWhileEditing: KeyboardEvent | null = null;
+
+/**
+ * The same while a formula is edited, which keeps its keys to itself: ⌘S would save the web page
+ * and not the document. Only with the system's own key: Ctrl+E in a field on a Mac is the end of the line.
+ */
+function editingShortcuts(e: KeyboardEvent) {
+  if (!state.editing || !(isMac ? e.metaKey : e.ctrlKey)) return;
+  const id = shortcutCommand(e, isMac);
+  if (!id || EDITOR_KEYS.has(id)) return;
+  ranWhileEditing = e;
   e.preventDefault();
   runCommand(id);
 }
@@ -1300,7 +1316,10 @@ export function App() {
     // a file that Dropbox, iCloud or Git changed while the window was away
     window.addEventListener("focus", () => void checkOutside());
     if (isTauri) window.addEventListener("keydown", desktopShortcuts, { capture: true });
-    else window.addEventListener("keydown", browserShortcuts);
+    else {
+      window.addEventListener("keydown", editingShortcuts, { capture: true });
+      window.addEventListener("keydown", browserShortcuts);
+    }
     window.addEventListener("keydown", keepBackspaceFromHistory);
     // another document's link pasted into the address bar
     window.addEventListener("hashchange", () => {
