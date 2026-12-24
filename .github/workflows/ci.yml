@@ -3,11 +3,13 @@
 # the desktop app itself built, linted and unit-tested on Linux, macOS and Windows, with a real
 # PDF export on Linux, so platform code is checked before a release.
 #
-# Every push to main runs all of it (Pages and the Release workflow depend on that run). A pull
-# request runs only what its changes can break: the desktop builds when Rust, Tauri, dependencies
-# or CI change; nothing when only documentation changes. A new push to a pull request cancels its
-# previous run. On pull requests the Linux PDF export doesn't block (it is flaky on some runners,
-# #93), but a failure shows as a warning and in the run's summary; on main it blocks.
+# A pull request runs only what its changes can break: the desktop builds when Rust, Tauri,
+# dependencies or CI change; nothing when only documentation changes. A push to main always runs
+# the engine, web and end-to-end tests (Pages publishes after that run), and the desktop builds by
+# the same rule; the Release workflow refuses a commit whose desktop builds didn't run. A new push
+# to a pull request cancels its previous run. On pull requests the Linux PDF export doesn't block
+# (it is flaky on some runners, #93), but a failure shows as a warning and in the run's summary; on
+# main it blocks.
 #
 # Rust comes from rust-toolchain.toml; `--locked` keeps Cargo.lock as committed. Third-party
 # actions are pinned by commit (Dependabot proposes updates, .github/dependabot.yml).
@@ -27,7 +29,7 @@ concurrency:
 
 jobs:
   # what a pull request changes: `code` unless it only touches documentation, `desktop` when it
-  # touches what the desktop builds compile or depend on. A push to main sets both.
+  # touches what the desktop builds compile or depend on. A push to main always sets `code`.
   changes:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -40,14 +42,16 @@ jobs:
           fetch-depth: 0
       - id: paths
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+          # a branch's first push has no commit before it, and a rewritten one may be gone
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "code=true" >> "$GITHUB_OUTPUT"; echo "desktop=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           files=$(git diff --name-only "$BASE"...HEAD)
           printf '%s\n' "$files"
           code=false; desktop=false
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then code=true; fi
           if printf '%s\n' "$files" | grep -qvE '^(docs/.*|[^/]*\.md|LICENSE.*|schema/LICENSE.*)$'; then code=true; fi
           if printf '%s\n' "$files" | grep -qE '^(app/src-tauri/|crates/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|app/package(-lock)?\.json$|\.github/)'; then desktop=true; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"; echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
@@ -254,7 +258,9 @@ jobs:
           - system: windows
             platform: windows-latest
     runs-on: ${{ matrix.platform }}
-    timeout-minutes: 45
+    # usually 5 to 10 minutes, 23 at the slowest. A hosted Mac sometimes dies halfway, and then only
+    # the job's own limit ends it: a step's is kept by the machine that died
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust (rust-toolchain.toml)
