@@ -34,6 +34,7 @@ import {
 import { covered, expand, mergeAt, mergesOf, sameRange, shiftMerges, without, writeMerges } from "./merges";
 import { decimalComma, parseCsv, tableNameFrom, toCsv, withDecimalComma } from "./csv";
 import { escapeHtml, tableFromHtml } from "./clipboard";
+import { evaluationOrder } from "./evalKey";
 import {
   commitEditing,
   contentBottom,
@@ -43,6 +44,7 @@ import {
   layout,
   type Placed,
   LINE,
+  mutate,
   onCommitEditing,
   redo,
   setState,
@@ -176,21 +178,23 @@ export function readsCells(formula: string, cells: [number, number][], table = "
 
 /**
  * Rows or columns inserted (delta > 0) or deleted (delta < 0) at `at`: references follow. A range
- * that loses an end closes on what is left of it; one deleted whole is an error.
+ * that loses an end closes on what is left of it; one deleted whole is an error. `table`: follow the
+ * references to that one, in a formula of another table.
  */
-export function shiftRefs(formula: string, axis: "row" | "col", at: number, delta: number): string {
+export function shiftRefs(formula: string, axis: "row" | "col", at: number, delta: number, table = ""): string {
   const gone = (i: number) => delta < 0 && i >= at && i < at - delta;
   const move = (i: number) => (i < at ? i : i + delta);
-  return mapRefs(formula, (text, table, a, b, sep) => {
-    if (table) return text;
+  return mapRefs(formula, (text, read, a, b, sep) => {
+    if (read !== table) return text;
+    const prefix = table && `${table}!`;
     const of = (x: Ref) => (axis === "row" ? x.r : x.c);
     const put = (x: Ref, k: number) => writeRef(x, axis === "row" ? [k, x.c] : [x.r, k]);
-    if (!b) return gone(of(a)) ? "#REF!" : put(a, move(of(a)));
+    if (!b) return gone(of(a)) ? "#REF!" : prefix + put(a, move(of(a)));
     const [lo, hi] = of(a) <= of(b) ? [of(a), of(b)] : [of(b), of(a)];
     if (gone(lo) && gone(hi)) return "#REF!";
     const first = gone(lo) ? at : move(lo);
     const last = gone(hi) ? at - 1 : move(hi);
-    return of(a) <= of(b) ? put(a, first) + sep + put(b, last) : put(a, last) + sep + put(b, first);
+    return prefix + (of(a) <= of(b) ? put(a, first) + sep + put(b, last) : put(a, last) + sep + put(b, first));
   });
 }
 
@@ -414,17 +418,37 @@ export function mergedNow(): boolean {
   return mergesOf(t).some((m) => sameRange(m, box));
 }
 
+/** The regions that read a table by its name: those after it, up to one that defines the name again. */
+export function readersOf(regions: Region[], t: Region): Region[] {
+  if (!t.name) return [];
+  const order = evaluationOrder(regions);
+  const after = order.slice(order.findIndex((r) => r.id === t.id) + 1);
+  const defines = (r: Region) => {
+    if (r.kind !== "math") return r.name === t.name;
+    const expr = (r.expr ?? "").trimStart();
+    return expr.startsWith(t.name!) && /^\s*:=/.test(expr.slice(t.name!.length));
+  };
+  const next = after.findIndex(defines);
+  // a region that defines the name again may still read it
+  return next < 0 ? after : after.slice(0, next + 1);
+}
+
+/** Whether something in a region has `loads[2, 3]`. */
+function readsByPosition(r: Region, name: string): boolean {
+  const { regions: _, ...own } = r;
+  const text = JSON.stringify(own);
+  for (let i = text.indexOf(`${name}[`); i >= 0; i = text.indexOf(`${name}[`, i + 1))
+    if (i === 0 || !/[\p{L}\p{N}_.]/u.test(text[i - 1])) return true;
+  return false;
+}
+
 /** The first cell whose formula reads one of these: `B4`, or `loads!B4` in another table. */
 function readerOf(t: Region, cells: [number, number][]): string | undefined {
-  const all = (list: Region[]): Region[] => list.flatMap((r) => [r, ...all(r.regions ?? [])]);
-  for (const other of all(state.doc.regions)) {
-    if (!isSheet(other) || (other.id !== t.id && !t.name)) continue;
+  for (const other of [t, ...readersOf(state.doc.regions, t)]) {
+    if (!isSheet(other)) continue;
     for (const [i, row] of rowsOf(other).entries())
       for (const [j, text] of row.entries())
-        if (
-          text.startsWith("=") &&
-          ((other.id === t.id && readsCells(text, cells)) || (t.name && readsCells(text, cells, String(t.name))))
-        )
+        if (text.startsWith("=") && readsCells(text, cells, other.id === t.id ? "" : t.name))
           return other.id !== t.id && other.name ? `${other.name}!${cellName(i, j)}` : cellName(i, j);
   }
   return undefined;
@@ -645,6 +669,7 @@ export function structure(op: "row_above" | "row_below" | "col_left" | "col_righ
       [at, delta] = [c0, -(c1 - c0 + 1)];
       break;
   }
+  const readers = readersOf(state.doc.regions, t);
   editRows(t.id, (rows, r) => {
     normalize(rows);
     for (const row of rows)
@@ -679,6 +704,26 @@ export function structure(op: "row_above" | "row_below" | "col_left" | "col_righ
       }
     }
   });
+  // the formulas of other tables that read this one follow, in the same undo step
+  const ids = new Set(readers.filter(isSheet).map((r) => r.id));
+  if (ids.size)
+    mutate((d) => {
+      const visit = (list: Region[]) => {
+        for (const r of list) {
+          if (r.regions) visit(r.regions);
+          if (!ids.has(r.id)) continue;
+          const rows = rowsOf(r);
+          const next = rows.map((row) =>
+            row.map((c) => (c.startsWith("=") ? `=${shiftRefs(c.slice(1), axis, at, delta, t.name)}` : c)),
+          );
+          if (next.some((row, i) => row.some((c, j) => c !== rows[i][j]))) r.rows = next;
+        }
+      };
+      visit(d.regions);
+    }, false);
+  // math reads a table by position, as any matrix: say so when the positions change
+  if (at < (axis === "row" ? h : w) && readers.some((r) => readsByPosition(r, t.name!)))
+    flash(tr("table.positions", { name: t.name! }));
   if (delta < 0)
     select(axis === "row" ? Math.min(r0, h + delta - 1) : r0, axis === "col" ? Math.min(c0, w + delta - 1) : c0);
   else if (op === "row_below") select(r1 + 1, c0);

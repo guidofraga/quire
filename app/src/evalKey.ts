@@ -2,7 +2,7 @@
 // drawn. Two documents with the same key have the same report, so a move, a resize, a font or
 // a page setting needs no new one. The twin of `evaluation_key` in crates/quire-service/src/memo.rs:
 // keep the two lists of layout keys the same.
-import type { Doc } from "./types";
+import type { Doc, Region } from "./types";
 
 type Json = unknown;
 type Obj = Record<string, Json>;
@@ -29,12 +29,20 @@ function inReadingOrder(regions: Obj[], ox: number, oy: number, out: [number, nu
   }
 }
 
+function evaluated(regions: Obj[]): [number, number, Obj][] {
+  const placed: [number, number, Obj][] = [];
+  inReadingOrder(regions, 0, 0, placed);
+  // a stable sort, as the engine's
+  return placed.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+}
+
+/** The regions, those in areas included, in the order the engine reads them. */
+export const evaluationOrder = (regions: Region[]): Region[] =>
+  evaluated(regions as unknown as Obj[]).map(([, , r]) => r as unknown as Region);
+
 export function evaluationKey(doc: Doc): string {
   const root = doc as unknown as Obj;
-  const placed: [number, number, Obj][] = [];
-  if (Array.isArray(root.regions)) inReadingOrder(root.regions as Obj[], 0, 0, placed);
-  // a stable sort, as the engine's
-  placed.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  const placed = Array.isArray(root.regions) ? evaluated(root.regions as Obj[]) : [];
   const rest: Obj = {};
   for (const k of Object.keys(root)) if (k !== "regions" && !LAYOUT_ROOT.has(k)) rest[k] = root[k];
   const regions = placed.map(([, , r]) => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { edgeJump, moveRefs, readsCells, shiftRefs } from "./TableEditor";
+import type { Region } from "./types";
+import { edgeJump, moveRefs, readersOf, readsCells, shiftRefs } from "./TableEditor";
 import { pastedLines } from "./pasteBelow";
 
 describe("Ctrl+Arrow in a table (U8)", () => {
@@ -51,6 +52,30 @@ describe("references when rows and columns come and go", () => {
 
   it("what is gone whole is an error", () => {
     expect(shiftRefs("SUM(A2:A3)+A3+A4", "row", 1, -2)).toBe("SUM(#REF!)+#REF!+A2");
+  });
+
+  it("follows another table's cells in the formulas that read it", () => {
+    const f = "SUM(loads!A2:A3)+loads!$B$4+A3+other!A3";
+    expect(shiftRefs(f, "row", 0, 1, "loads")).toBe("SUM(loads!A3:A4)+loads!$B$5+A3+other!A3");
+    expect(shiftRefs("loads!A3+loads!A5", "row", 2, -1, "loads")).toBe("#REF!+loads!A4");
+  });
+
+  it("finds what reads a table: from it down to the next one of its name", () => {
+    const at = (id: string, y: number, more: object) => ({ id, kind: "table", at: [0, y], ...more }) as Region;
+    const t = at("t", 100, { name: "loads" });
+    const list = [
+      at("d", 300, {}),
+      at("again", 400, { name: "loads" }),
+      at("e", 500, {}),
+      at("above", 0, {}),
+      at("area", 150, { kind: "area", regions: [at("in", 20, {})] }),
+      t,
+    ];
+    const ids = (regions: Region[]) => readersOf(regions, t).map((r) => r.id);
+    expect(ids(list)).toEqual(["area", "in", "d", "again"]);
+    expect(ids([...list, at("m", 200, { kind: "math", expr: "loads := [1; 2]" })])).toEqual(["area", "in", "m"]);
+    expect(ids([t, at("m", 200, { kind: "math", expr: "loads2 := 1" }), at("x", 300, {})])).toEqual(["m", "x"]);
+    expect(readersOf(list, at("t", 100, {}))).toEqual([]);
   });
 
   it("knows which cells a formula reads", () => {
