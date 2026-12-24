@@ -13,8 +13,23 @@ import {
   hasMark,
   isMarkedUp,
   toTyped,
-  withMark,
+  withoutMark,
 } from "./cells";
+import {
+  type Borders,
+  cellName,
+  colIndex,
+  colName,
+  edges as cellEdges,
+  formatsOf,
+  pasteFormats,
+  shiftFormats,
+  SIDES,
+  sortFormats,
+  tidy,
+  withBorders,
+  withStyle,
+} from "./formats";
 import { decimalComma, parseCsv, tableNameFrom, toCsv, withDecimalComma } from "./csv";
 import { escapeHtml, tableFromHtml } from "./clipboard";
 import {
@@ -35,7 +50,7 @@ import {
   undo,
   updateRegion,
 } from "./store";
-import type { Region } from "./types";
+import type { CellFormat, Region } from "./types";
 import { t as tr } from "./i18n";
 import { engineText } from "./i18n/engine";
 import { downloadBlob } from "./downloadBlob";
@@ -104,10 +119,7 @@ const sizeOf = (r: Region): [number, number] => {
 // References
 // ---------------------------------------------------------------------------
 
-export const colName = (c: number): string =>
-  (c < 26 ? "" : colName(Math.floor(c / 26) - 1)) + String.fromCharCode(65 + (c % 26));
-export const cellName = (r: number, c: number) => `${colName(c)}${r + 1}`;
-const colIndex = (letters: string) => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+export { cellName, colName };
 
 // a reference not inside a name (M.B2), not another table's (loads!B2), not a function (LOG10()
 const REF = /(?<![\p{L}\p{N}_.!$])(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)(?![\p{L}\p{N}_(])/gu;
@@ -168,8 +180,9 @@ function editRows(id: string, fn: (rows: string[][], r: Region) => void) {
   });
 }
 
-function setCells(id: string, at: [number, number], block: string[][]) {
-  editRows(id, (rows) => {
+function setCells(id: string, at: [number, number], block: string[][], also?: (r: Region) => void) {
+  editRows(id, (rows, reg) => {
+    also?.(reg);
     block.forEach((line, i) =>
       line.forEach((v, j) => {
         const r = at[0] + i;
@@ -281,22 +294,51 @@ export function forwardTypingToTable(text: string): boolean {
 const namedWithUnderscore = (name: string) =>
   name.includes("_") && Object.values(state.views).some((v) => v.defines === name);
 
+/** Whether all the selected cells are bold (italic), the empty ones aside. */
+export function cellsAre(mark: "bold" | "italic"): boolean {
+  const t = editingTable();
+  if (!t) return false;
+  const { r0, r1, c0, c1 } = range(sel());
+  let [any, filled] = [false, false];
+  for (let r = r0; r <= r1; r++)
+    for (let c = c0; c <= c1; c++) {
+      const text = rowsOf(t)[r]?.[c] ?? "";
+      const has = !!formatsOf(t)[cellName(r, c)]?.[mark] || hasMark(text, mark);
+      if (text.trim() && !has) return false;
+      filled ||= !!text.trim();
+      any ||= has;
+    }
+  return any || filled;
+}
+
 /** Bold or italic on the selected cells, or off when all of them have it. */
-function markCells(mark: "bold" | "italic") {
+export function markCells(mark: "bold" | "italic") {
   const t = editingTable();
   if (!t) return;
+  const box = range(sel());
+  const on = !cellsAre(mark);
+  editRows(t.id, (rows, r) => {
+    r.formats = withStyle(formatsOf(r), box, mark, on);
+    if (on) return;
+    // off, for words made bold inside the cell too
+    for (let i = box.r0; i <= box.r1; i++)
+      for (let j = box.c0; j <= box.c1; j++) if (rows[i]?.[j]) rows[i][j] = withoutMark(rows[i][j], mark);
+  });
+}
+
+/** The weight of the lines the border commands draw. */
+export const [lineWeight, setLineWeight] = createSignal<"thin" | "thick">("thin");
+
+/** Lines on the selected cells. */
+export function borderCells(what: Borders) {
+  const t = editingTable();
+  if (t) updateRegion(t.id, (r) => void (r.formats = withBorders(formatsOf(r), range(sel()), what, lineWeight())));
+}
+
+/** The selected cells by name: `B2`, `B2:C4`. */
+export function selectedName(): string {
   const { r0, r1, c0, c1 } = range(sel());
-  const block = Array.from({ length: r1 - r0 + 1 }, (_, i) =>
-    Array.from({ length: c1 - c0 + 1 }, (_, j) => rowsOf(t)[r0 + i]?.[c0 + j] ?? ""),
-  );
-  const texts = block.flat().filter((s) => withMark(s, mark, true) !== s || hasMark(s, mark));
-  if (!texts.length) return flash(tr("table.markText"));
-  const on = !texts.every((s) => hasMark(s, mark));
-  setCells(
-    t.id,
-    [r0, c0],
-    block.map((row) => row.map((s) => withMark(s, mark, on))),
-  );
+  return r0 === r1 && c0 === c1 ? cellName(r0, c0) : `${cellName(r0, c0)}:${cellName(r1, c1)}`;
 }
 
 /** ⌘B and ⌘I while typing in a cell: round the selected text. */
@@ -359,14 +401,20 @@ function fill(dir: "down" | "right") {
   // a single cell fills from the one above (left of) it
   if (dir === "down" && r0 === r1) r0 = Math.max(0, r0 - 1);
   if (dir === "right" && c0 === c1) c0 = Math.max(0, c0 - 1);
-  editRows(t.id, (rows) => {
+  editRows(t.id, (rows, reg) => {
+    const formats = { ...formatsOf(reg) };
     for (let r = r0; r <= r1; r++)
       for (let c = c0; c <= c1; c++) {
         const [sr, sc] = dir === "down" ? [r0, c] : [r, c0];
         if (r === sr && c === sc) continue;
         const src = rows[sr]?.[sc] ?? "";
         rows[r][c] = src.startsWith("=") ? `=${moveRefs(src.slice(1), r - sr, c - sc)}` : src;
+        // bold and italic go with it; the lines of each cell stay
+        const { bold: _b, italic: _i, ...lines } = formats[cellName(r, c)] ?? {};
+        const { bold, italic } = formats[cellName(sr, sc)] ?? {};
+        formats[cellName(r, c)] = { ...lines, ...(bold && { bold }), ...(italic && { italic }) };
       }
+    reg.formats = tidy(formats);
   });
 }
 
@@ -388,7 +436,7 @@ function sortRows(descending: boolean) {
     const n = parseFloat(text);
     return Number.isFinite(n) && !text.startsWith('"') ? n : text.replace(/^"|"$/g, "").toLowerCase();
   };
-  editRows(t.id, (rows) => {
+  editRows(t.id, (rows, reg) => {
     const sums = (i: number) =>
       rows[i].some((cell) => cell.startsWith("=") && /[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+/i.test(cell));
     const movable = rows.map((_, i) => i).filter((i) => i >= first && !sums(i));
@@ -417,6 +465,7 @@ function sortRows(descending: boolean) {
     const result = next.map((row) => [...row]);
     sorted.forEach((from, k) => (result[movable[k]] = next[from]));
     rows.splice(0, rows.length, ...result);
+    reg.formats = sortFormats(formatsOf(reg), new Map(sorted.map((from, k) => [from, movable[k]])));
   });
 }
 
@@ -452,6 +501,7 @@ export function structure(op: "row_above" | "row_below" | "col_left" | "col_righ
       break;
   }
   editRows(t.id, (rows, r) => {
+    r.formats = shiftFormats(formatsOf(r), axis, at, delta, [h, w]);
     for (const row of rows)
       for (let c = 0; c < row.length; c++)
         if (row[c].startsWith("=")) row[c] = `=${shiftRefs(row[c].slice(1), axis, at, delta)}`;
@@ -511,6 +561,8 @@ interface CellsClip {
   text: string;
   /** A cut moves its cells: their references stay as they are. */
   cut: boolean;
+  /** How the cells look, row by row. */
+  formats?: (CellFormat | null)[][];
 }
 
 const htmlTable = (block: string[][]) =>
@@ -524,13 +576,18 @@ function copyCells(e: ClipboardEvent, cut: boolean) {
   const raw: string[][] = [];
   for (let r = r0; r <= r1; r++) raw.push(Array.from({ length: c1 - c0 + 1 }, (_, j) => rows[r]?.[c0 + j] ?? ""));
   const text = raw.map((line) => line.map(tsvCell).join("\t")).join("\n");
+  const formats = raw.map((line, i) => line.map((_, j) => formatsOf(t)[cellName(r0 + i, c0 + j)] ?? null));
   e.clipboardData?.setData("text/plain", text);
   // a table for Word and Excel, and the origin for pasting into Quire
   e.clipboardData?.setData("text/html", htmlTable(raw));
-  e.clipboardData?.setData(CELLS_TYPE, JSON.stringify({ r: r0, c: c0, text, cut } satisfies CellsClip));
+  e.clipboardData?.setData(CELLS_TYPE, JSON.stringify({ r: r0, c: c0, text, cut, formats } satisfies CellsClip));
   e.preventDefault();
   e.stopPropagation();
-  if (cut) clearSelection();
+  if (!cut) return;
+  editRows(t.id, (rows, reg) => {
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (rows[r]?.[c]) rows[r][c] = "";
+    reg.formats = pasteFormats(formatsOf(reg), [r0, c0], [raw.length, raw[0].length], () => undefined);
+  });
 }
 
 function pasteCells(e: ClipboardEvent) {
@@ -559,7 +616,12 @@ function pasteCells(e: ClipboardEvent) {
           if (v.startsWith("=")) row[j] = `=${moveRefs(v.slice(1), dr, dc)}`;
         });
   }
-  setCells(t.id, [r, c], block);
+  const looks = clip && clip.text === text ? clip.formats : undefined;
+  setCells(t.id, [r, c], block, (reg) => {
+    if (!Array.isArray(looks)) return;
+    const size: [number, number] = [block.length, block[0].length];
+    reg.formats = pasteFormats(formatsOf(reg), [r, c], size, (i, j) => looks[i]?.[j] ?? undefined);
+  });
   setSel({ r, c, r2: r + block.length - 1, c2: c + Math.max(...block.map((b) => b.length)) - 1 });
 }
 
@@ -582,6 +644,19 @@ export function tableCommand(id: string): boolean {
   return false;
 }
 
+/** The border commands, in the order they are offered. */
+export const BORDERS = [
+  "all",
+  "outside",
+  "inside",
+  "top",
+  "bottom",
+  "left",
+  "right",
+  "none",
+  "table",
+] as const satisfies readonly Borders[];
+
 export function tableMenuItems(run: (fn: () => void) => () => void) {
   return [
     { label: tr("table.menu.rowAbove"), run: run(() => structure("row_above")) },
@@ -597,6 +672,10 @@ export function tableMenuItems(run: (fn: () => void) => () => void) {
     null,
     { label: tr("format.bold"), shortcut: "⌘B", run: run(() => markCells("bold")) },
     { label: tr("format.italic"), shortcut: "⌘I", run: run(() => markCells("italic")) },
+    {
+      label: tr("table.borders"),
+      submenu: BORDERS.map((what) => ({ label: tr(`table.border.${what}`), run: run(() => borderCells(what)) })),
+    },
     null,
     { label: tr("table.menu.fillDown"), shortcut: "⌘D", run: run(() => fill("down")) },
     { label: tr("table.menu.fillRight"), run: run(() => fill("right")) },
@@ -728,6 +807,16 @@ export async function exportCsv(id: string) {
 
 /** The class of a table's lines, `grid` when it says nothing (or something newer). */
 export const lineClass = (r: Region) => ({ "lines-rows": r.lines === "rows", "lines-none": r.lines === "none" });
+
+/** The classes of a cell's own look: `b`, `i`, and `top-thick` for each side given a line. */
+function lookClasses(r: Region, i: number, j: number): string {
+  if (!r.formats) return "";
+  const f = r.formats[cellName(i, j)];
+  const lines = cellEdges(r.formats, i, j);
+  return [f?.bold && "b", f?.italic && "i", ...SIDES.map((s) => lines[s] && `${s}-${lines[s]}`)]
+    .filter(Boolean)
+    .join(" ");
+}
 
 const isNumeric = (e: { t: string } | null | undefined) => !!e && e.t !== "Str";
 
@@ -1070,6 +1159,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       <For each={colIdx()}>
         {(j) => (
           <td
+            class={lookClasses(r(), p.i, j)}
             classList={{ err: !!view(p.i, j)?.error, formula: !!view(p.i, j)?.formula }}
             style={{ "text-align": align(p.i, j) }}
           >
@@ -1098,14 +1188,9 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     >
       <Show when={editing() && !later}>
         <div class="sheet-bar" aria-hidden="true" onPointerDown={(e) => e.stopPropagation()}>
-          <span class="sheet-ref">
-            {(() => {
-              const { r0, r1, c0, c1 } = range(sel());
-              return r0 === r1 && c0 === c1 ? cellName(r0, c0) : `${cellName(r0, c0)}:${cellName(r1, c1)}`;
-            })()}
-          </span>
+          <span class="sheet-ref">{selectedName()}</span>
           <span class="sheet-raw" classList={{ error: !!view(sel().r, sel().c)?.error }}>
-            {engineText(view(sel().r, sel().c)?.error) ?? (raw(sel().r, sel().c) || " ")}
+            {engineText(view(sel().r, sel().c)?.error) ?? (toTyped(raw(sel().r, sel().c)) || " ")}
           </span>
         </div>
       </Show>
@@ -1116,6 +1201,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
           "head-row": !!r().header?.row,
           "head-col": !!r().header?.column,
           editing: editing(),
+          formatted: !!r().formats,
           ...lineClass(r()),
         }}
         role={editing() ? "grid" : undefined}
@@ -1212,6 +1298,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                         aria-selected={editing() ? inSel(i, j) : undefined}
                         data-r={i}
                         data-c={j}
+                        class={lookClasses(r(), i, j)}
                         classList={{
                           sel: inSel(i, j),
                           active: active(i, j),

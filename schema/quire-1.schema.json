@@ -387,6 +387,21 @@
                 "items": { "type": "array", "items": { "type": "string" } },
                 "description": "cells: text, a value with units ('12 kN', '1,5', '15%') or a spreadsheet formula starting with '=' ('=SUM(B2:B4)'). Text may hold live math ('$`M.Sd =`', '$`q := 5 kN/m`'), result fields ('{= M}'), bold ('{*x*}') and italic ('{_x_}')"
               },
+              "formats": {
+                "type": "object",
+                "description": "how single cells look, by name ('B2'); a side left out follows 'lines', and of two cells the heavier line between them is drawn",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "bold": { "type": "boolean" },
+                    "italic": { "type": "boolean" },
+                    "top": { "enum": ["none", "thin", "thick"] },
+                    "right": { "enum": ["none", "thin", "thick"] },
+                    "bottom": { "enum": ["none", "thin", "thick"] },
+                    "left": { "enum": ["none", "thin", "thick"] }
+                  }
+                }
+              },
               "lines": { "enum": ["grid", "rows", "none"], "description": "lines drawn: all (default), only the horizontal ones, or none" },
               "name": { "type": "string", "description": "variable the table defines for the math below it: name[row, column]; other tables read name!B2" },
               "columns": {

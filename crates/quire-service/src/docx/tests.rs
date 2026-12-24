@@ -1062,3 +1062,27 @@ fn table_cells_keep_their_math_bold_and_lines() -> TestResult {
     assert_eq!(xml.descendants().filter(|n| is(n, W, "shd")).count(), 0);
     Ok(())
 }
+
+#[test]
+fn table_cells_keep_their_own_lines_and_bold_results() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "regions": [{"id": "t", "kind": "table", "at": [0, 0], "lines": "none", "rows": [["2", "3"], ["", "=A1+B1"]],
+            "formats": { "B2": { "bold": true, "top": "thick" }, "A1": { "right": "none" } }}]
+    });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    // the cell above has the line too: Word draws what either says
+    let borders: Vec<Vec<(&str, &str)>> = xml
+        .descendants()
+        .filter(|n| is(n, W, "tcBorders"))
+        .map(|b| b.children().filter_map(|c| Some((c.tag_name().name(), attr(&c, "val")?))).collect())
+        .collect();
+    assert_eq!(
+        borders,
+        [vec![("right", "nil")], vec![("left", "nil"), ("bottom", "single")], vec![("top", "single")]]
+    );
+    let sum = xml.descendants().find(|n| is(n, W, "r") && words(n) == "5").ok_or("no sum")?;
+    assert!(sum.descendants().any(|b| is(&b, W, "b")));
+    Ok(())
+}

@@ -32,6 +32,7 @@ import {
   tableHtml,
   tsv,
 } from "./clipboard";
+import { cellName, edges } from "./formats";
 import { closeMenu, type MenuItems, setRegionMenuBuilder } from "./menu";
 import type { Background } from "./pages";
 import {
@@ -247,6 +248,7 @@ export function exportRegion(shown: Shown, r: Region): { html: string; text: str
       headerColumn: r.header?.column,
       align: columnsOf(r).map((c) => c.align),
       lines: r.lines,
+      look: r.formats ? (i, j) => ({ ...r.formats![cellName(i, j)], edges: edges(r.formats!, i, j) }) : undefined,
     });
     const caption = captionHtml(shown, r);
     return { html: r.caption?.position === "below" ? table + caption : caption + table, text: tsv(cells) };

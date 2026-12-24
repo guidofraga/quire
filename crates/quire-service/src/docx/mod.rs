@@ -70,6 +70,8 @@ const NOTE_COLOR: &str = "6B7280";
 const BOX_COLOR: &str = "4B5563";
 const ERROR_COLOR: &str = "D1302A";
 const TABLE_BORDER: &str = "9AA3AF";
+/// A thick line of a table's cell.
+const THICK_BORDER: &str = "374151";
 const HEAD_FILL: &str = "F5F7FA";
 
 /// What the app knows about the page that the engine doesn't, all optional: the CLI has none
@@ -1325,6 +1327,7 @@ impl<'a> Writer<'a> {
             r.extra.get("columns").and_then(Json::as_array).map(|c| c.iter().collect()).unwrap_or_default();
         let sheet = r.extra.get("rows").is_some_and(Json::is_array);
         let marked = highlight(r);
+        let formats = cells::Formats::of(r);
         let lines = r.extra.get("lines").and_then(Json::as_str).unwrap_or("grid");
         // without a grid the header is told apart by its bold alone, as on the page
         let head_fill = !matches!(lines, "rows" | "none");
@@ -1381,7 +1384,8 @@ impl<'a> Writer<'a> {
                     // a header cell is bold; a pass or fail is bold in its colour, as on the page
                     let base = RPr {
                         size: Some(size),
-                        bold: head || verdict.is_some(),
+                        bold: head || verdict.is_some() || formats.is(i, j, "bold"),
+                        italic: formats.is(i, j, "italic"),
                         color: verdict.map(|pass| if pass { PASS_COLOR } else { FAIL_COLOR }.to_string()),
                         ..RPr::default()
                     };
@@ -1483,6 +1487,9 @@ impl<'a> Writer<'a> {
                     };
                     let w = widths.get(j).copied().unwrap_or(fill);
                     t.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{}\" w:type=\"dxa\"/>", twips(w)));
+                    if sheet {
+                        t.push_str(&cell_borders(&formats, i, j));
+                    }
                     if let Some(f) = shade {
                         t.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{f}\"/>"));
                     }
@@ -2210,6 +2217,22 @@ fn table_borders(lines: &str, boxed: bool) -> String {
             format!("<w:{side} w:val=\"{val}\" w:sz=\"{size}\" w:space=\"0\" w:color=\"{color}\"/>")
         })
         .collect()
+}
+
+/// The lines a cell has of its own, over the table's.
+fn cell_borders(formats: &cells::Formats, row: usize, col: usize) -> String {
+    let sides: String = cells::SIDES
+        .iter()
+        .filter_map(|side| {
+            let (val, size, color) = match formats.line(row, col, side)? {
+                cells::Line::None => ("nil", 0, "auto"),
+                cells::Line::Thin => ("single", 4, TABLE_BORDER),
+                cells::Line::Thick => ("single", 12, THICK_BORDER),
+            };
+            Some(format!("<w:{side} w:val=\"{val}\" w:sz=\"{size}\" w:space=\"0\" w:color=\"{color}\"/>"))
+        })
+        .collect();
+    if sides.is_empty() { sides } else { format!("<w:tcBorders>{sides}</w:tcBorders>") }
 }
 
 fn all_borders(style: &str, size: u32, color: &str) -> String {

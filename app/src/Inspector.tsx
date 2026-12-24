@@ -1,6 +1,20 @@
 // Inspector: properties of the selected region, the document and its pages.
 import { NOTE_SIDES, type NoteSide, noteSide, setNotePosition } from "./notePosition";
-import { activeCell, colName, type Column, columnsOf, isSheet } from "./TableEditor";
+import {
+  activeCell,
+  colName,
+  type Column,
+  columnsOf,
+  isSheet,
+  BORDERS,
+  borderCells,
+  cellsAre,
+  lineWeight,
+  markCells,
+  selectedName,
+  setLineWeight,
+} from "./TableEditor";
+import type { Borders } from "./formats";
 import { createComputed, createSignal, For, type JSX, Match, on, Show, Switch, onCleanup } from "solid-js";
 import { DecimalsField, openDocumentSettings, openPageSetup, UnitsField } from "./DocumentDialog";
 import { checks, failing } from "./checks";
@@ -262,7 +276,6 @@ function ChoiceFields(props: { r: Region }) {
   );
 }
 
-/** The selected column of a table being edited (or the first one). */
 /** Which lines a table draws. */
 function LinesField(props: { r: Region }) {
   return (
@@ -280,6 +293,82 @@ function LinesField(props: { r: Region }) {
   );
 }
 
+/** A border command as a picture: the lines it draws strong, the rest of a 2 by 2 block faint. */
+function BorderIcon(props: { what: Borders }) {
+  const strong: Record<Borders, string> = {
+    all: "M2 2h12v12H2zM8 2v12M2 8h12",
+    outside: "M2 2h12v12H2z",
+    inside: "M8 2v12M2 8h12",
+    top: "M2 2h12",
+    bottom: "M2 14h12",
+    left: "M2 2v12",
+    right: "M14 2v12",
+    none: "",
+    table: "M3 6h7a3 3 0 0 1 0 6H6M5.5 3.5L3 6l2.5 2.5",
+  };
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+      <Show when={props.what !== "table"}>
+        <path d="M2 2h12v12H2zM8 2v12M2 8h12" stroke-dasharray="1 2" opacity="0.55" />
+      </Show>
+      <path d={strong[props.what]} stroke-width="1.5" />
+    </svg>
+  );
+}
+
+/** The selected cells of the table being edited: bold, italic and the lines round them. */
+function CellFields() {
+  const Press = (p: { label: string; pressed?: boolean; run: () => void; children: JSX.Element }) => (
+    <button
+      type="button"
+      class="cell-tool"
+      aria-label={p.label}
+      title={p.label}
+      aria-pressed={p.pressed}
+      // the table keeps the focus
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => p.run()}
+    >
+      {p.children}
+    </button>
+  );
+  return (
+    <div class="insp-sub">
+      <div class="insp-subtitle">{t("inspector.cell", { name: selectedName() })}</div>
+      <div class="cell-tools">
+        <Press label={t("format.bold")} pressed={cellsAre("bold")} run={() => markCells("bold")}>
+          <b>B</b>
+        </Press>
+        <Press label={t("format.italic")} pressed={cellsAre("italic")} run={() => markCells("italic")}>
+          <i>I</i>
+        </Press>
+      </div>
+      <span class="insp-label">{t("table.borders")}</span>
+      <div class="cell-tools" role="group" aria-label={t("table.borders")}>
+        <For each={BORDERS}>
+          {(what) => (
+            <Press label={t(`table.border.${what}`)} run={() => borderCells(what)}>
+              <BorderIcon what={what} />
+            </Press>
+          )}
+        </For>
+      </div>
+      <Field label={t("inspector.lineWeight")}>
+        <Select<"thin" | "thick">
+          value={lineWeight()}
+          options={[
+            ["thin", t("inspector.lineThin")],
+            ["thick", t("inspector.lineThick")],
+          ]}
+          onChange={setLineWeight}
+        />
+      </Field>
+    </div>
+  );
+}
+
+/** The selected column of a table being edited (or the first one). */
 function ColumnFields(props: { r: Region }) {
   const c = () => (state.editing === props.r.id ? activeCell().c : 0);
   const col = (): Column => columnsOf(props.r)[c()] ?? {};
@@ -728,6 +817,9 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
                   onChange={(on) => updateRegion(r().id, { header: { ...r().header, column: on } })}
                 />
                 <LinesField r={r()} />
+                <Show when={state.editing === r().id}>
+                  <CellFields />
+                </Show>
                 <ColumnFields r={r()} />
                 <div class="insp-row">
                   <Field label={t("inspector.decimals")} hint={t("inspector.decimalsTableHint")}>

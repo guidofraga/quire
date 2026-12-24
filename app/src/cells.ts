@@ -198,16 +198,13 @@ export function toTyped(raw: string): string {
   return fromTyped(typed, () => true) === raw ? typed : raw;
 }
 
-/** A cell with bold or italic put on or taken off; formulas and empty cells stay as they are. */
-export function withMark(raw: string, mark: "bold" | "italic", on: boolean): string {
-  if (!raw.trim() || isFormula(raw)) return raw;
+/** A cell's text without its bold (or italic) words marked. */
+export function withoutMark(raw: string, mark: "bold" | "italic"): string {
   const c = mark === "bold" ? "*" : "_";
-  const bare = cellParts(raw).some((p) => p.t === "text" && p[mark])
-    ? raw.replaceAll(`{${c}`, "").replaceAll(`${c}}`, "")
-    : raw;
+  if (!cellParts(raw).some((p) => p.t === "text" && p[mark])) return raw;
+  const bare = raw.replaceAll(`{${c}`, "").replaceAll(`${c}}`, "");
   // text that would become a formula without its marks keeps them
-  if (!on) return isFormula(bare) ? raw : bare;
-  return `{${c}${bare}${c}}`;
+  return isFormula(bare) ? raw : bare;
 }
 
 /** Whether all the text of a cell is bold, or italic. */

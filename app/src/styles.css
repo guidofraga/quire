@@ -3981,8 +3981,70 @@ table.sheet {
 }
 
 /* the cells still show while the table is edited */
-.sheet.editing:is(.lines-rows, .lines-none) td {
+.sheet.editing:is(.lines-rows, .lines-none, .formatted) td {
   box-shadow: inset 0 0 0 0.5px #d7d9de;
+}
+
+/* a cell's own look (formats.ts), over the table's lines */
+table.sheet {
+  --cell-line: #9aa3af;
+  --cell-line-thick: #374151;
+}
+
+.sheet td.b {
+  font-weight: 700;
+}
+
+.sheet td.i {
+  font-style: italic;
+}
+
+table.sheet.formatted td.top-none {
+  border-top-color: transparent;
+}
+
+table.sheet.formatted td.top-thin {
+  border-top: 1px solid var(--cell-line);
+}
+
+table.sheet.formatted td.top-thick {
+  border-top: 2px solid var(--cell-line-thick);
+}
+
+table.sheet.formatted td.right-none {
+  border-right-color: transparent;
+}
+
+table.sheet.formatted td.right-thin {
+  border-right: 1px solid var(--cell-line);
+}
+
+table.sheet.formatted td.right-thick {
+  border-right: 2px solid var(--cell-line-thick);
+}
+
+table.sheet.formatted td.bottom-none {
+  border-bottom-color: transparent;
+}
+
+table.sheet.formatted td.bottom-thin {
+  border-bottom: 1px solid var(--cell-line);
+}
+
+table.sheet.formatted td.bottom-thick {
+  border-bottom: 2px solid var(--cell-line-thick);
+}
+
+table.sheet.formatted td.left-none {
+  border-left-color: transparent;
+}
+
+table.sheet.formatted td.left-thin {
+  border-left: 1px solid var(--cell-line);
+}
+
+table.sheet.formatted td.left-thick {
+  border-left: 2px solid var(--cell-line-thick);
 }
 
 .sheet .cell-math-error {
@@ -4106,6 +4168,35 @@ table.sheet {
   margin-top: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--chrome-border);
+}
+
+.cell-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.cell-tool {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--chrome-ink);
+  font-size: 13px;
+}
+
+.cell-tool:hover {
+  background: var(--button-hover);
+}
+
+.cell-tool[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .insp-subtitle {

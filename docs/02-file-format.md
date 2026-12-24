@@ -363,6 +363,7 @@ A spreadsheet table runs in reading order with the math regions:
   - live math, `` $`M.Sd =` ``, evaluated as in a text region (§4.4) just before the table, row by row, as `<region id>:m<n>`. It may define variables (`` $`q.d := 5 kN/m` ``). A symbol alone is a label, and no error when nothing defines it.
   - bold `{*…*}` and italic `{_…_}`. The short forms are plain text here (`5*3*2`), and so is a mark without its other half.
   - Formulas and the table's matrix see the text without its marks (`{*5 kN*}` is 5 kN), and for a cell holding one definition or result and nothing else, its value.
+- **`formats`** says how single cells look, by their names: `"formats": { "B4": { "bold": true, "top": "thick" } }`. `bold` and `italic` hold for the whole cell, whatever is in it, a formula's result too. `top`, `right`, `bottom` and `left` are `"thin"`, `"thick"` or `"none"`; a side left out follows `lines`. Two cells share the line between them: the heavier of what they say is drawn. It is for a table with `rows` only.
 - **`lines`** says which lines are drawn: `"grid"` (all, the default), `"rows"` (only the horizontal ones) or `"none"`. It holds for a bound table too.
 - **Formulas** use spreadsheet syntax:
   - A1 references and ranges (`$A$1`, `B2:D4`).
