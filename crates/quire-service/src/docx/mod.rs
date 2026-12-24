@@ -829,17 +829,17 @@ impl<'a> Writer<'a> {
     fn cell_text(&self, text: &str, base: &RPr, region: &str, next: &mut usize) -> String {
         let spans = crate::text::field_spans(text);
         if spans.is_empty() {
-            return base.text(text);
+            return field_runs(text, base, self);
         }
         let mut out = String::new();
         let mut at = 0;
         for (a, b) in spans {
-            out.push_str(&base.text(&text[at..a]));
+            out.push_str(&field_runs(&text[at..a], base, self));
             out.push_str(&self.result_field(&format!("{region}:v{next}"), base));
             *next += 1;
             at = b;
         }
-        out.push_str(&base.text(&text[at..]));
+        out.push_str(&field_runs(&text[at..], base, self));
         out
     }
 
@@ -1135,6 +1135,7 @@ impl<'a> Writer<'a> {
         let ctx = TextCtx {
             region: r.id.clone(),
             base: RPr { font: self.region_font(r), size, ..RPr::default() },
+            fields: true,
             ind_left: ind,
             ind_right,
             before: 0,
@@ -1376,13 +1377,13 @@ impl<'a> Writer<'a> {
                             RPr { color: Some(ERROR_COLOR.into()), bold: true, ..base }.text("#ERROR")
                         }
                         Some(c) => match (&c.result, &c.text) {
-                            (Some(Expr::Str(s)), _) => base.text(s),
+                            (Some(Expr::Str(s)), _) => field_runs(s, &base, self),
                             (_, Some(t)) => cell_value(t, &base),
                             _ if text.starts_with('=') => String::new(),
-                            _ => base.text(text),
+                            _ => field_runs(text, &base, self),
                         },
                         None if text.starts_with('=') => String::new(),
-                        None => base.text(text),
+                        None => field_runs(text, &base, self),
                     };
                     out.push((content, align, verdict));
                 }
@@ -2139,7 +2140,8 @@ fn cell_value(linear: &str, base: &RPr) -> String {
     }
 }
 
-/// Header and footer fields: `{page}`, `{pages}`, `{date}`, … as Word fields or text.
+/// `text` with its fields (`{page}`, `{pages}`, `{date}`, …) as Word fields or text: in headers and
+/// footers, text regions and table cells.
 fn field_runs(text: &str, rpr: &RPr, w: &Writer) -> String {
     let meta = &w.doc.meta;
     let lang = w.lang.as_deref();

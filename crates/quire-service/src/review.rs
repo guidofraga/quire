@@ -138,6 +138,10 @@ mod tests {
             Ok(content_mark(&d, None)? != mark)
         };
         assert!(!with(&|d| d["meta"]["review"] = json!({ "checked": { "name": "B" } }))?);
+        assert!(!with(&|d| {
+            d["meta"]["review"] =
+                json!({ "comments": [{ "id": "c", "region": "a", "by": "B", "text": "Why 3?" }] });
+        })?);
         assert!(!with(&|d| d["meta"]["id"] = json!("x"))?);
         assert!(!with(&|d| d["meta"]["title"] = json!("Other"))?);
         assert!(!with(&|d| d["page"] = json!({}))?);

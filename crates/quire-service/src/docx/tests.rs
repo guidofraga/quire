@@ -944,3 +944,27 @@ fn a_cover_page_keeps_its_space_in_word() -> TestResult {
     assert_eq!(spaces("# Roof beam")?, [0_i64; 0]);
     Ok(())
 }
+
+#[test]
+fn text_and_cells_take_the_documents_fields_as_the_page_does() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "meta": {"title": "Roof & beam", "authors": ["Ana", "Bruno"], "company": "ACME"},
+        "regions": [
+            {"id": "t", "kind": "text", "text": "{.title .center}\n# {title}", "at": [0, 0]},
+            {"id": "c", "kind": "text", "text": "By {company}, `{title}`, {other}", "at": [0, 60]},
+            {"id": "a", "kind": "table", "rows": [["Author", "{author}"]], "at": [0, 120]},
+            {"id": "m", "kind": "math", "expr": "L := 6 m", "note": "of {company}", "at": [0, 200]}
+        ]
+    });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    let said: String =
+        xml.descendants().filter(|n| is(n, W, "t")).filter_map(|n| n.text()).collect::<Vec<_>>().join("");
+    assert!(said.starts_with("Roof & beam"), "{said}");
+    // code, notes and names that are no field stay as written
+    assert!(said.contains("By ACME, {title}, {other}"), "{said}");
+    assert!(said.contains("AuthorAna, Bruno"), "{said}");
+    assert!(said.contains("of {company}"), "{said}");
+    Ok(())
+}

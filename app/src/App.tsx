@@ -34,6 +34,8 @@ import {
   runDisplayCommand,
 } from "./actions";
 import { runMarkCommand } from "./highlight";
+import { commentOnSelection, showComments } from "./CommentPanel";
+import { openConversations } from "./comments";
 import { coverCommand, COVERS, insertCover } from "./covers";
 import { announce, cyclePanes, fromKeyboard, spoken, spokenNow, toolbarKeys } from "./a11y";
 import { Canvas, clientToDoc, focusCanvas, reveal, zoomCenter, zoomToFit } from "./Canvas";
@@ -684,6 +686,7 @@ function openInsertMenu(e: MouseEvent) {
       item("toolbar.insert.area", "insert_area"),
       item("toolbar.insert.solve", "insert_solve"),
       item("toolbar.insert.choice", "insert_choice"),
+      item("toolbar.insert.comment", "insert_comment", "⌥⌘M"),
       item("toolbar.insert.pagebreak", "insert_pagebreak", "⌘↩"),
       {
         label: t("toolbar.insert.cover"),
@@ -883,6 +886,23 @@ function openChecksMenu(e: MouseEvent) {
   });
 }
 
+/** The toolbar's open comments, in reading order; click one to go there and answer. */
+function openCommentsMenu(e: MouseEvent) {
+  const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  setMenu({
+    x: box.left,
+    y: box.bottom + 4,
+    items: openConversations().map(({ region, comments }) => {
+      const last = comments.at(-1)!;
+      const text = last.text.replace(/\s+/g, " ");
+      return {
+        label: `${last.by}: ${text.length > 60 ? `${text.slice(0, 59)}…` : text}`,
+        run: () => (closeMenu(), showComments(region)),
+      };
+    }),
+  });
+}
+
 function nextError() {
   // in reading order; a region with errors in several parts is one stop
   const errors = [...new Set(errorList().map((e) => e.region))];
@@ -994,6 +1014,8 @@ function runCommand(id: string) {
       return insertCover("academic");
     case "insert_cover_simple":
       return insertCover("simple");
+    case "insert_comment":
+      return commentOnSelection();
     case "insert_inputs":
       return insertContents("inputs");
     case "insert_revisions":
@@ -1127,10 +1149,26 @@ function runOnce(id: string, from: "page" | "menu") {
 
 /** In a plain browser there is no native menu: the page runs the same shortcuts. */
 function browserShortcuts(e: KeyboardEvent) {
+  if (e === ranWhileEditing) return;
   const id = shortcutCommand(e, isMac, true);
   if (!id) return;
   // a header or footer being edited has no undo of its own: runCommand does it
   if (EDITOR_KEYS.has(id) && (state.editing || focusedTextField())) return;
+  e.preventDefault();
+  runCommand(id);
+}
+
+let ranWhileEditing: KeyboardEvent | null = null;
+
+/**
+ * The same while a formula is edited, which keeps its keys to itself: ⌘S would save the web page
+ * and not the document. Only with the system's own key: Ctrl+E in a field on a Mac is the end of the line.
+ */
+function editingShortcuts(e: KeyboardEvent) {
+  if (!state.editing || !(isMac ? e.metaKey : e.ctrlKey)) return;
+  const id = shortcutCommand(e, isMac);
+  if (!id || EDITOR_KEYS.has(id)) return;
+  ranWhileEditing = e;
   e.preventDefault();
   runCommand(id);
 }
@@ -1278,7 +1316,10 @@ export function App() {
     // a file that Dropbox, iCloud or Git changed while the window was away
     window.addEventListener("focus", () => void checkOutside());
     if (isTauri) window.addEventListener("keydown", desktopShortcuts, { capture: true });
-    else window.addEventListener("keydown", browserShortcuts);
+    else {
+      window.addEventListener("keydown", editingShortcuts, { capture: true });
+      window.addEventListener("keydown", browserShortcuts);
+    }
     window.addEventListener("keydown", keepBackspaceFromHistory);
     // another document's link pasted into the address bar
     window.addEventListener("hashchange", () => {
@@ -1461,6 +1502,18 @@ export function App() {
                 </button>
               )}
             </Show>
+            <Show when={openConversations().length}>
+              <button
+                class="checks-pill comments-pill"
+                onClick={openCommentsMenu}
+                title={t("comments.pillTitle")}
+                aria-label={t("comments.open", { count: openConversations().length })}
+                aria-haspopup="menu"
+              >
+                <Icon name="comment" size={13} />
+                {openConversations().length}
+              </button>
+            </Show>
             <Show when={checks().length}>
               <button
                 class="checks-pill"
@@ -1469,9 +1522,15 @@ export function App() {
                 title={t("status.checksTitle")}
                 aria-haspopup="menu"
               >
-                {failing().length
-                  ? `✗ ${t("status.failing", { failing: failing().length, total: checks().length })}`
-                  : `✓ ${t("status.checks", { count: checks().length })}`}
+                <span class="pill-words">
+                  {failing().length
+                    ? `✗ ${t("status.failing", { failing: failing().length, total: checks().length })}`
+                    : `✓ ${t("status.checks", { count: checks().length })}`}
+                </span>
+                {/* on a phone, beside the comments and Share */}
+                <span class="pill-short" aria-hidden="true">
+                  {failing().length ? `✗ ${failing().length}/${checks().length}` : `✓ ${checks().length}`}
+                </span>
               </button>
             </Show>
             <button class="share-btn" onClick={() => runCommand("share_link")} title={t("toolbar.shareTitle")}>

@@ -761,6 +761,9 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &item(app, &l, "insert_solve", None)?,
             &item(app, &l, "insert_choice", None)?,
             // ⌘↩ (on the page only, Canvas.tsx): as a menu accelerator it would take ⌘↩ from text
+            // AltGr+M types µ on a German keyboard, and Windows and Linux see it as Ctrl+Alt+M:
+            // there the page reads the key itself (shortcuts.ts)
+            &item(app, &l, "insert_comment", mac.then_some("Cmd+Alt+M"))?,
             &item(app, &l, "insert_pagebreak", None)?,
             // a first page to fill in (app/src/covers.ts)
             &Submenu::with_items(

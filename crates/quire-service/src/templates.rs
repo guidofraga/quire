@@ -197,8 +197,9 @@ pub fn document(dir: &Path, id: &str) -> Result<TemplateDocument> {
     let path = yours(dir, id)?;
     let mut doc = open(&path)?;
     if let Some(meta) = doc.get_mut("meta").and_then(Json::as_object_mut) {
-        meta.remove("templateDescription");
-        meta.remove("id");
+        for key in ["templateDescription", "id", "review"] {
+            meta.remove(key);
+        }
     }
     Ok(TemplateDocument { doc, origin: Some(path) })
 }
@@ -225,6 +226,8 @@ pub fn save_as(dir: &Path, name: &str, description: &str, doc: &Json, from: Opti
     let mut doc = doc.clone();
     if let Some(meta) = doc.get_mut("meta").and_then(Json::as_object_mut) {
         meta.remove("id");
+        // who signed and commented on the document it was made from is not the template's
+        meta.remove("review");
         if description.trim().is_empty() {
             meta.remove("templateDescription");
         } else {

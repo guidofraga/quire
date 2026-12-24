@@ -17,13 +17,17 @@ import {
   revisionVersions,
   ROLES,
   setReviewOpen,
+  setSigner,
   sign,
   signatureOf,
+  signer,
   unsign,
   versionName,
   withdraw,
 } from "./review";
-import { commitEditing, flash, insertContents, state } from "./store";
+import { showComments } from "./CommentPanel";
+import { conversations, removeConversation } from "./comments";
+import { commitEditing, flash, insertContents, layout, state } from "./store";
 import type { Role } from "./types";
 
 export function ReviewDialog() {
@@ -34,12 +38,9 @@ export function ReviewDialog() {
   );
 }
 
-/** The name last signed with, on this computer. */
-const SIGNER = "quire.signer";
-
 function Dialog() {
   commitEditing();
-  const [name, setName] = createSignal(localStorage.getItem(SIGNER) ?? "");
+  const [name, setName] = createSignal(signer());
   const [rev, setRev] = createSignal(nextRev(revisionsOf(state.doc).at(-1)?.rev));
   const [description, setDescription] = createSignal("");
   const [busy, setBusy] = createSignal(false);
@@ -65,7 +66,7 @@ function Dialog() {
       return announce(t("review.nameFirst"), true);
     }
     if (busy()) return;
-    localStorage.setItem(SIGNER, who);
+    setSigner(who);
     setBusy(true);
     try {
       await act(who);
@@ -150,6 +151,59 @@ function Dialog() {
             </For>
           </ul>
           <p class="settings-note">{t("review.note")}</p>
+          <Show when={conversations().length}>
+            <h3>{t("comments.title")}</h3>
+            <ul class="review-list" aria-label={t("comments.title")}>
+              <For each={conversations()}>
+                {(c) => {
+                  const last = () => c.comments.at(-1)!;
+                  const there = () => layout().byId.has(c.region);
+                  const about = () => `${last().by}: ${last().text.slice(0, 40)}`;
+                  return (
+                    <li class="review-row">
+                      <span class="review-who">
+                        <span class="review-said">{last().text}</span>
+                        <span class="review-when">
+                          {[
+                            last().by,
+                            writtenDate(last().date ?? ""),
+                            c.comments.length > 1 && t("comments.count", { count: c.comments.length }),
+                            !c.open && t("comments.isResolved"),
+                            !there() && t("comments.orphan"),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      </span>
+                      <Show
+                        when={there()}
+                        fallback={
+                          <button
+                            class="btn"
+                            aria-label={`${t("review.remove")}: ${about()}`}
+                            onClick={() => removeConversation(c.region)}
+                          >
+                            {t("review.remove")}
+                          </button>
+                        }
+                      >
+                        <button
+                          class="btn"
+                          aria-label={`${t("comments.show")}: ${about()}`}
+                          onClick={() => {
+                            close();
+                            showComments(c.region);
+                          }}
+                        >
+                          {t("comments.show")}
+                        </button>
+                      </Show>
+                    </li>
+                  );
+                }}
+              </For>
+            </ul>
+          </Show>
           <h3>{t("review.revisions")}</h3>
           <ul class="review-list" aria-label={t("review.revisions")}>
             <For each={revisionsOf(state.doc)} fallback={<li class="review-row none">{t("review.noRevisions")}</li>}>

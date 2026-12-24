@@ -141,6 +141,17 @@ Opening an `.sm` worksheet from disk, or `quire import`, fills `data`: each file
 
 The roles are `prepared`, `checked` and `approved`; one with no `name` is not signed. `mark` is the first 12 bytes, in hexadecimal, of the SHA-256 of the canonical document (§5) without `meta.id`, `meta.title`, `meta.review` and `page.view`, without each region's `at`, `size`, `width`, `height` and `collapsed`, and without the `toc` regions that print the review. An image counts by its name, which is made from its content (§1); when one holds something else than its name says (its file was replaced), the document is hashed with one more key, `alteredImages`: each such image's path and the first 8 bytes, in hexadecimal, of the SHA-256 of what it holds. An image that is missing doesn't count. When it differs from the document's mark now, the document changed after it was signed. It is a record, not a digital signature: anyone who can edit the file can write one. Readers that don't know `review` keep it and ignore it.
 
+`review.comments` holds what was said about regions, oldest first:
+
+```json
+"comments": [
+  { "id": "k3v9qx", "region": "rbbbbb", "by": "Bruno Lima", "date": "2026-12-22", "text": "Is this the span between axes?" },
+  { "id": "p7d2mw", "region": "rbbbbb", "by": "Ana Souza", "date": "2026-12-23", "text": "Yes.", "resolved": true }
+]
+```
+
+`region` is the id of the region it is about, and `text` is plain text. The comments on one region are one conversation: it is open while any of them isn't `resolved`. A comment stays when its region is deleted, until someone removes it. Comments don't change the document's mark, and are not printed or exported to PDF or Word; they are in the file, so whoever gets the document, or a link to it, can read them.
+
 `styles` sets the document's type. `body` and `math` take a `font` (a family name) and a `size` in points; `h1` and the other heading keys are kept for readers that use them. What a document doesn't set comes from its **typography**, `styles.typography`, so a change of defaults never changes how an existing document looks:
 
 | `typography` | Text | Math | Headings |

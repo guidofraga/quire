@@ -42,6 +42,21 @@
                   "mark": { "type": "string" }
                 }
               }
+            },
+            "comments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "region", "text"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "region": { "type": "string" },
+                  "by": { "type": "string" },
+                  "date": { "type": "string" },
+                  "text": { "type": "string" },
+                  "resolved": { "type": "boolean" }
+                }
+              }
             }
           }
         }

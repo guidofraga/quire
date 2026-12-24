@@ -87,7 +87,7 @@ export function shortcutCommand(e: Keys, mac: boolean, either = false): string {
     case "t":
       return alt ? "insert_table" : shift ? "insert_text" : "";
     case "m":
-      return shift && !alt ? "insert_math" : "";
+      return alt ? (shift ? "" : "insert_comment") : shift ? "insert_math" : "";
     case "r":
       return alt ? (shift ? "" : "display_next") : shift ? "insert_ref" : "";
     case "f":

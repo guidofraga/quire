@@ -493,6 +493,10 @@ export function Canvas() {
     if (at) tabFrom = at;
   });
 
+  /** The click that opened a selected region for editing. */
+  let openedBy: { id: string; x: number; y: number; when: number } | null = null;
+  const DOUBLE_CLICK = 500;
+
   function onBackgroundDown(e: PointerEvent) {
     if (e.button === 1 || spaceDown) {
       e.preventDefault();
@@ -500,6 +504,15 @@ export function Canvas() {
       return;
     }
     if (e.button !== 0) return;
+    // the rest of a double-click on a selected region: its first click opened it, and an open formula
+    // is narrower than it was with its result and note, so this one can land beside it
+    if (
+      openedBy &&
+      state.editing === openedBy.id &&
+      performance.now() - openedBy.when < DOUBLE_CLICK &&
+      Math.hypot(e.clientX - openedBy.x, e.clientY - openedBy.y) < 4
+    )
+      return e.preventDefault();
     commitEditing();
     const start = { x: e.clientX, y: e.clientY };
     let dragging = false;
@@ -617,6 +630,7 @@ export function Canvas() {
       // a second click on a selected box edits it, with the caret where it was clicked
       if (!moved && wasOnlySelection && ["text", "math"].includes(layout().byId.get(id)?.region.kind ?? "")) {
         startEditing(id, [ev.clientX, ev.clientY]);
+        openedBy = { id, x: ev.clientX, y: ev.clientY, when: performance.now() };
       }
     };
     window.addEventListener("pointermove", move);

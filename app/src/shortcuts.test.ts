@@ -161,6 +161,10 @@ describe("shortcutCommand", () => {
       expect(shortcutCommand(altGr("i", "KeyI"), false)).toBe("toggle_inspector");
       expect(shortcutCommand(altGr(",", "Comma"), false)).toBe("document_settings");
     });
+    it("comments with Ctrl+Alt+M, and types µ on a German keyboard", () => {
+      expect(shortcutCommand(altGr("m", "KeyM"), false)).toBe("insert_comment");
+      expect(shortcutCommand(altGr("µ", "KeyM"), false)).toBe("");
+    });
     it("keeps Ctrl+Alt+letter on a German keyboard (letters are not AltGr there)", () => {
       expect(shortcutCommand(altGr("t", "KeyT"), false)).toBe("insert_table");
     });

@@ -40,6 +40,7 @@ const PATHS = {
   pageBreak: "M3.5 2v4h9V2M3.5 14v-4h9v4M1.5 8h2M6.5 8h3M12.5 8h2",
   ref: "M6.2 2.5l-1.4 11M11.2 2.5l-1.4 11M3 6h10.5M2.5 10H13",
   list: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01",
+  comment: "M2.5 3h11v7.5H8l-3 3v-3H2.5zM5.2 6h5.6M5.2 8h3.6",
   check: "M3 8.5l3 3 7-7",
   guides: "M2 5.5h12M2 10.5h12M5.5 2v12M10.5 2v12",
   sidebar: "M2.5 3h11v10h-11zM6 3v10",
