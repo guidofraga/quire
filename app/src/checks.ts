@@ -1,6 +1,7 @@
 // Design checks: a comparison (`σ ≤ f.y`, with or without `=`), or a result that reads as
 // pass or fail (`if(…, "OK", "FAIL")`), in math or in a table cell. They are marked ✓ / ✗,
 // counted in the status bar and listed by Insert ▸ Summary of Checks.
+import { cellLabel } from "./cells";
 import { createMemo, createRoot } from "solid-js";
 import { t } from "./i18n";
 import { layout, localized, pageOf, state } from "./store";
@@ -79,7 +80,7 @@ export const checks = createRoot(() =>
           row.forEach((cell, j) => {
             const c = cell.verdict ?? null;
             const rows = Array.isArray(r.rows) ? (r.rows as string[][]) : [];
-            if (c !== null) out.push({ id: r.id, pass: c, cell: [i, j], row: rows[i]?.[0] ?? "", page });
+            if (c !== null) out.push({ id: r.id, pass: c, cell: [i, j], row: cellLabel(rows[i]?.[0] ?? ""), page });
           }),
         );
       }

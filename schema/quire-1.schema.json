@@ -385,8 +385,9 @@
               "rows": {
                 "type": "array",
                 "items": { "type": "array", "items": { "type": "string" } },
-                "description": "cells: text, a value with units ('12 kN', '1,5', '15%') or a spreadsheet formula starting with '=' ('=SUM(B2:B4)')"
+                "description": "cells: text, a value with units ('12 kN', '1,5', '15%') or a spreadsheet formula starting with '=' ('=SUM(B2:B4)'). Text may hold live math ('$`M.Sd =`', '$`q := 5 kN/m`'), result fields ('{= M}'), bold ('{*x*}') and italic ('{_x_}')"
               },
+              "lines": { "enum": ["grid", "rows", "none"], "description": "lines drawn: all (default), only the horizontal ones, or none" },
               "name": { "type": "string", "description": "variable the table defines for the math below it: name[row, column]; other tables read name!B2" },
               "columns": {
                 "type": "array",

@@ -1032,3 +1032,33 @@ fn text_and_cells_take_the_documents_fields_as_the_page_does() -> TestResult {
     assert!(said.contains("of {company}"), "{said}");
     Ok(())
 }
+
+#[test]
+fn table_cells_keep_their_math_bold_and_lines() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "regions": [
+            {"id": "t", "kind": "table", "at": [0, 0], "lines": "rows", "header": {"row": true}, "rows": [
+                ["Forces", ""], ["Moment {*about x*}", "$`M.x := 5 kN*m`"], ["{_Again_}", "{= M.x}"]
+            ]},
+            {"id": "u", "kind": "table", "at": [0, 200], "lines": "none", "border": true, "rows": [["1", "2"]]}
+        ]
+    });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    let sides = |n: usize| -> Vec<&str> {
+        let borders = xml.descendants().filter(|x| is(x, W, "tblBorders")).nth(n);
+        borders.into_iter().flat_map(|b| b.children()).filter_map(|c| attr(&c, "val")).collect()
+    };
+    assert_eq!(sides(0), ["single", "nil", "single", "nil", "single", "nil"]);
+    assert_eq!(sides(1), ["single", "single", "single", "single", "nil", "nil"]);
+    let bold = |s: &str| {
+        xml.descendants()
+            .filter(|n| is(n, W, "r") && words(n) == s)
+            .any(|n| n.descendants().any(|b| is(&b, W, "b")))
+    };
+    assert!(bold("about x") && !bold("Moment "));
+    assert_eq!(xml.descendants().filter(|n| is(n, M, "oMath")).count(), 2);
+    assert_eq!(xml.descendants().filter(|n| is(n, W, "shd")).count(), 0);
+    Ok(())
+}

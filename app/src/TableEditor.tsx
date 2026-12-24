@@ -3,7 +3,18 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import { api, isTauri } from "./api";
 import { esc, prettyValue } from "./math";
-import { cellWithFields, fieldNumbers, fieldSpans, fillOnPage } from "./fields";
+import { fillOnPage } from "./fields";
+import {
+  cellNumbers,
+  cellParts,
+  cellPartsHtml,
+  cellPlain,
+  fromTyped,
+  hasMark,
+  isMarkedUp,
+  toTyped,
+  withMark,
+} from "./cells";
 import { decimalComma, parseCsv, tableNameFrom, toCsv, withDecimalComma } from "./csv";
 import { escapeHtml, tableFromHtml } from "./clipboard";
 import {
@@ -227,14 +238,25 @@ function beginEdit(text: string | null, typed: boolean) {
   if (!t) return;
   const { r, c } = sel();
   typedOver = typed;
-  setDraft(text ?? rowsOf(t)[r]?.[c] ?? "");
+  setDraft(text ?? toTyped(rowsOf(t)[r]?.[c] ?? ""));
   setSel((s) => ({ ...s, r2: s.r, c2: s.c }));
+  queueMicrotask(focusInput);
+}
+
+/** The caret at the end of the cell being typed, wherever the table's parts draw it now. */
+function focusInput() {
+  const input = document.querySelector<HTMLInputElement>(".region.editing .cell-input");
+  if (!input || document.activeElement === input) return;
+  input.focus();
+  const end = input.value.length;
+  input.setSelectionRange(end, end);
+}
+
+/** A cell's field drawn anew (its part of a split table moved to another page) takes the focus back. */
+function keepFocus() {
   queueMicrotask(() => {
-    const input = document.querySelector<HTMLInputElement>(".region.editing .cell-input");
-    if (!input) return;
-    input.focus();
-    const end = input.value.length;
-    input.setSelectionRange(end, end);
+    const at = document.activeElement;
+    if (draft() !== null && (!at || at === document.body || at.matches(".region.editing .sheet-wrap"))) focusInput();
   });
 }
 
@@ -255,6 +277,38 @@ export function forwardTypingToTable(text: string): boolean {
   return true;
 }
 
+/** Whether the document defines this very name, underscore and all (a table called `loads_2`). */
+const namedWithUnderscore = (name: string) =>
+  name.includes("_") && Object.values(state.views).some((v) => v.defines === name);
+
+/** Bold or italic on the selected cells, or off when all of them have it. */
+function markCells(mark: "bold" | "italic") {
+  const t = editingTable();
+  if (!t) return;
+  const { r0, r1, c0, c1 } = range(sel());
+  const block = Array.from({ length: r1 - r0 + 1 }, (_, i) =>
+    Array.from({ length: c1 - c0 + 1 }, (_, j) => rowsOf(t)[r0 + i]?.[c0 + j] ?? ""),
+  );
+  const texts = block.flat().filter((s) => withMark(s, mark, true) !== s || hasMark(s, mark));
+  if (!texts.length) return flash(tr("table.markText"));
+  const on = !texts.every((s) => hasMark(s, mark));
+  setCells(
+    t.id,
+    [r0, c0],
+    block.map((row) => row.map((s) => withMark(s, mark, on))),
+  );
+}
+
+/** ⌘B and ⌘I while typing in a cell: round the selected text. */
+function markDraft(input: HTMLInputElement, mark: "bold" | "italic") {
+  const [a, b] = [input.selectionStart ?? 0, input.selectionEnd ?? 0];
+  const text = input.value;
+  if (text.trimStart().startsWith("=")) return;
+  const c = mark === "bold" ? "*" : "_";
+  setDraft(`${text.slice(0, a)}{${c}${text.slice(a, b)}${c}}${text.slice(b)}`);
+  queueMicrotask(() => input.setSelectionRange(a + 2, b + 2));
+}
+
 /** Put the cell being typed into the table; false when nothing was being typed. */
 function writeDraft(): boolean {
   const t = editingTable();
@@ -262,7 +316,9 @@ function writeDraft(): boolean {
   if (!t || text === null) return false;
   const { r, c } = sel();
   setDraft(null);
-  if ((rowsOf(t)[r]?.[c] ?? "") !== text) setCells(t.id, [r, c], [[text]]);
+  const was = rowsOf(t)[r]?.[c] ?? "";
+  // left as it was: a cell from before math in cells is not read as typed now
+  if (text !== was && text !== toTyped(was)) setCells(t.id, [r, c], [[fromTyped(text, namedWithUnderscore)]]);
   return true;
 }
 
@@ -539,6 +595,9 @@ export function tableMenuItems(run: (fn: () => void) => () => void) {
     { label: tr("table.menu.sortAsc"), run: run(() => sortRows(false)) },
     { label: tr("table.menu.sortDesc"), run: run(() => sortRows(true)) },
     null,
+    { label: tr("format.bold"), shortcut: "⌘B", run: run(() => markCells("bold")) },
+    { label: tr("format.italic"), shortcut: "⌘I", run: run(() => markCells("italic")) },
+    null,
     { label: tr("table.menu.fillDown"), shortcut: "⌘D", run: run(() => fill("down")) },
     { label: tr("table.menu.fillRight"), run: run(() => fill("right")) },
     { label: tr("table.menu.clearCells"), shortcut: "⌫", run: run(clearSelection) },
@@ -580,10 +639,23 @@ export function cellText(
   raw: string,
   v: { result: { t: string; c?: unknown } | null; text: string | null; error: string | null } | undefined,
 ): string {
+  // (cells with math, fields or marks are read by `shownText`)
   if (v?.error) return "#ERROR";
   if (v?.result?.t === "Str") return String(v.result.c);
   if (v?.text) return prettyValue(v.text);
   return raw.startsWith("=") ? "" : raw;
+}
+
+/** The cells of a table as they read on the page, as plain text. */
+export function shownText(r: Region, views = state.views): string[][] {
+  const cells = views[r.id]?.cells;
+  const first = cellNumbers(rowsOf(r));
+  return rowsOf(r).map((row, i) =>
+    row.map((raw, j) => {
+      const parts = cellParts(raw);
+      return isMarkedUp(parts) ? cellPlain(parts, r.id, first[i][j], views) : cellText(raw, cells?.[i]?.[j]);
+    }),
+  );
 }
 
 function pickCsv(): Promise<File | null> {
@@ -629,9 +701,8 @@ export async function exportCsv(id: string) {
   if (!t || !isSheet(t)) return;
   const comma = decimalComma(state.doc.meta?.lang);
   const cells = state.views[id]?.cells ?? [];
-  const rows = rowsOf(t).map((row, i) =>
-    row.map((raw, j) => {
-      const text = cellText(raw, cells[i]?.[j]);
+  const rows = shownText(t).map((row, i) =>
+    row.map((text, j) => {
       return comma && cells[i]?.[j]?.result && cells[i][j]!.result!.t !== "Str" ? withDecimalComma(text) : text;
     }),
   );
@@ -654,6 +725,9 @@ export async function exportCsv(id: string) {
 // ---------------------------------------------------------------------------
 // The grid
 // ---------------------------------------------------------------------------
+
+/** The class of a table's lines, `grid` when it says nothing (or something newer). */
+export const lineClass = (r: Region) => ({ "lines-rows": r.lines === "rows", "lines-none": r.lines === "none" });
 
 const isNumeric = (e: { t: string } | null | undefined) => !!e && e.t !== "Str";
 
@@ -782,7 +856,18 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
   };
 
   const onGridKey = (e: KeyboardEvent) => {
-    if (!editing() || draft() !== null) return;
+    if (!editing()) return;
+    if (draft() !== null) {
+      // a cell is open and the focus is still on the table: the key is the cell's
+      if (e.target !== e.currentTarget) return;
+      focusInput();
+      if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        document.execCommand("insertText", false, e.key);
+        e.stopPropagation();
+      } else onInputKey(e);
+      return;
+    }
     const { r: i, c: j, r2, c2 } = sel();
     const mod = e.metaKey || e.ctrlKey;
     const arrows: Record<string, [number, number]> = {
@@ -834,6 +919,9 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     } else if (mod && e.key.toLowerCase() === "r" && e.shiftKey) {
       e.preventDefault();
       fill("right");
+    } else if (mod && !e.altKey && !e.shiftKey && /^[bi]$/i.test(e.key)) {
+      e.preventDefault();
+      markCells(e.key.toLowerCase() === "b" ? "bold" : "italic");
     } else if (mod && e.key.toLowerCase() === "a") {
       e.preventDefault();
       tableCommand("select_all");
@@ -850,6 +938,9 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     if ((e.metaKey || e.ctrlKey) && !e.altKey && (k === "z" || (k === "y" && !e.metaKey))) {
       e.preventDefault();
       undoInCell(k === "y" || e.shiftKey);
+    } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (k === "b" || k === "i")) {
+      e.preventDefault();
+      markDraft(formulaInput()!, k === "b" ? "bold" : "italic");
     } else if (e.key === "Enter") {
       e.preventDefault();
       commitDraft(e.shiftKey ? -1 : 1, 0);
@@ -925,16 +1016,28 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     dragWidth(e, j, th.getBoundingClientRect().width / state.view.zoom, (w) => (th.style.width = `${w}px`));
   };
 
-  const align = (i: number, j: number) => cols()[j]?.align ?? (isNumeric(view(i, j)?.result) ? "right" : "left");
+  // math reads from the left, as text does; numbers line up on the right
+  const align = (i: number, j: number) =>
+    cols()[j]?.align ??
+    (isNumeric(view(i, j)?.result) && !markup(i, j)?.some((p) => p.t === "math") ? "right" : "left");
 
   const page = () => layout().byId.get(r().id)?.page ?? 0;
-  const fieldsFrom = createMemo(() => fieldNumbers(rowsOf(r())));
+  const numbered = createMemo(() => cellNumbers(rowsOf(r())));
+  /** The parts of a cell that holds more than plain text. */
+  const markup = (i: number, j: number) => {
+    const parts = cellParts(String(raw(i, j)));
+    return isMarkedUp(parts) ? parts : null;
+  };
   const cellContent = (i: number, j: number) => {
     const v = view(i, j);
-    // result fields (`{= M}`): the variable's last value, as math
-    const typed = raw(i, j);
-    if (typeof typed === "string" && !typed.startsWith("=") && fieldSpans(typed).length)
-      return cellWithFields(typed, r().id, fieldsFrom()[i]?.[j] ?? 0, (s) => esc(fillOnPage(s, page())));
+    // math, result fields (`{= M}`: the variable's last value), bold and italic
+    const parts = markup(i, j);
+    if (parts) {
+      // a value in bold reads as any other value
+      const only = parts.length === 1 && v?.text && v.result?.t !== "Str";
+      const text = (s: string) => (only ? cellValueHtml(v.text!) : esc(fillOnPage(s, page())));
+      return cellPartsHtml(parts, r().id, numbered()[i]?.[j] ?? { math: 0, field: 0 }, text);
+    }
     if (v?.error) return `<span class="cell-err">#ERROR</span>`;
     // compact like a spreadsheet: 4.5 kN/m on one line, units in their colour
     // text can hold the fields of a header, `{page}` or `{date}`, filled in as on its page
@@ -1009,7 +1112,12 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       <table
         ref={tableEl}
         class="sheet"
-        classList={{ "head-row": !!r().header?.row, "head-col": !!r().header?.column, editing: editing() }}
+        classList={{
+          "head-row": !!r().header?.row,
+          "head-col": !!r().header?.column,
+          editing: editing(),
+          ...lineClass(r()),
+        }}
         role={editing() ? "grid" : undefined}
         aria-label={(r().name as string | undefined) ?? tr("table.table")}
         aria-multiselectable={editing() || undefined}
@@ -1136,6 +1244,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                           fallback={<span class="cell" innerHTML={cellContent(i, j)} />}
                         >
                           <input
+                            ref={keepFocus}
                             class="cell-input"
                             aria-label={tr("table.cell", { cell: cellName(i, j) })}
                             value={draft() ?? ""}

@@ -17,8 +17,9 @@ use quire_units::UnitRegistry;
 use serde::Serialize;
 use serde_json::Value as Json;
 
+use crate::cells::{self, Part};
 use crate::names::{inline_core, localized_key};
-use crate::text::{ResultField, field_spans, fields_in_djot, inline_math_spans};
+use crate::text::{ResultField, fields_in_djot, inline_math_spans};
 use crate::{Result, ServiceError, engine, marked_units};
 
 /// The new text of one value of a region.
@@ -154,6 +155,15 @@ impl<'a> Sites<'a> {
         };
         let rows: Vec<&Vec<Json>> = rows.iter().filter_map(Json::as_array).collect();
         let size = (rows.len(), rows.iter().map(|r| r.len()).max().unwrap_or(0));
+        // the math in its cells runs before the table does
+        for (i, j, value) in cells::text_cells(r) {
+            for p in cells::parts(value) {
+                if let Part::Math(at) = p {
+                    let math = value.get(at.clone()).unwrap_or_default();
+                    self.expr(&format!("/rows/{i}/{j}"), value, at.start, inline_core(math), &[]);
+                }
+            }
+        }
         for (i, row) in rows.iter().enumerate() {
             for (j, value) in row.iter().enumerate() {
                 let Some(value) = value.as_str() else { continue };
@@ -162,8 +172,10 @@ impl<'a> Sites<'a> {
                 if let Some(text) = value.trim_start().strip_prefix('=') {
                     self.push(&pointer, value, start + 1, Kind::Formula { text: text.to_string(), size });
                 } else {
-                    for (a, b) in field_spans(value) {
-                        self.field(&pointer, value, a..b);
+                    for p in cells::parts(value) {
+                        if let Part::Field(at) = p {
+                            self.field(&pointer, value, at);
+                        }
                     }
                 }
             }
@@ -677,7 +689,7 @@ mod tests {
     fn tables_plots_blocks_choices_and_text_are_followed() -> TestResult {
         let d = doc(&[
             json!("L := 2 m"),
-            json!({ "kind": "table", "name": "T", "rows": [["L", "{= L in cm}", "=2*L + A1 + SUM(L)", "3 L"]] }),
+            json!({ "kind": "table", "name": "T", "rows": [["L", "{= L in cm}", "=2*L + A1 + SUM(L)", "3 L", "{*L*} $`M := L^2`"]] }),
             json!({ "kind": "plot2d", "series": [
                 { "y": "x*L", "x": "x", "range": "0 m..L" }, { "y": "L^2", "x": "L", "range": "0..L" },
                 { "y": "[1; 2]", "x": "[0 m; L]" } ] }),
@@ -691,7 +703,13 @@ mod tests {
         let at = |p: &str| now.pointer(p).cloned().unwrap_or_default();
         assert_eq!(
             at("/regions/1/rows/0"),
-            json!(["L", "{= L.total in cm}", "=2*L.total + A1 + SUM(L.total)", "3 L"])
+            json!([
+                "L",
+                "{= L.total in cm}",
+                "=2*L.total + A1 + SUM(L.total)",
+                "3 L",
+                "{*L*} $`M := L.total^2`"
+            ])
         );
         assert_eq!(at("/regions/2/series/0/y"), json!("x*L.total"));
         assert_eq!(at("/regions/2/series/0/range"), json!("0 m..L.total"));
@@ -706,7 +724,7 @@ mod tests {
             json!("Vão L de $`L.total/2 =` e *{= L.total}*, `{= L}`, {= L.vao}")
         );
         assert_eq!(at("/regions/6/expr"), json!("L.total + 1 m"));
-        assert_eq!(r.uses, 14);
+        assert_eq!(r.uses, 15);
 
         // a table is a variable too, read by other tables and by choices
         let d = doc(&[

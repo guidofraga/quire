@@ -6,7 +6,7 @@ import { setCaptionToEdit } from "./Region";
 import { unwrap } from "solid-js/store";
 import { api, isTauri } from "./api";
 import { latex } from "./latex";
-import { cellText, columnsOf, exportCsv, insertTable, isSheet, parseTsv, rowsOf, tableMenuItems } from "./TableEditor";
+import { shownText, columnsOf, exportCsv, insertTable, isSheet, parseTsv, tableMenuItems } from "./TableEditor";
 import { mathml, prettyValue } from "./math";
 import { looksLikeProse } from "./MathEditor";
 import { setPasteBelowHandler } from "./pasteBelow";
@@ -144,8 +144,7 @@ function renderedHtml(shown: Shown, key: string, number?: string): string | null
 
 /** A spreadsheet table's cells as they read on the page. */
 function shownCells(shown: Shown, r: Region): string[][] {
-  const cells = shown.views[r.id]?.cells;
-  return rowsOf(r).map((row, i) => row.map((raw, j) => cellText(raw, cells?.[i]?.[j])));
+  return shownText(r, shown.views);
 }
 
 function captionHtml(shown: Shown, r: Region): string {
@@ -247,6 +246,7 @@ export function exportRegion(shown: Shown, r: Region): { html: string; text: str
       headerRow: r.header?.row,
       headerColumn: r.header?.column,
       align: columnsOf(r).map((c) => c.align),
+      lines: r.lines,
     });
     const caption = captionHtml(shown, r);
     return { html: r.caption?.position === "below" ? table + caption : caption + table, text: tsv(cells) };

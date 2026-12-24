@@ -67,6 +67,9 @@ function inputOf(r: Region): string | null {
   return null;
 }
 
+/** The region a result is in: `t` for `t:m0`, the math in a text or a table's cell. */
+const regionOf = (id: string) => id.split(":")[0];
+
 /** The name a definition defines: `L` in `L := 6 m`. */
 export const definedName = (expr: string | undefined) => /^\s*(.+?)\s*(?::=|≔|≡)/.exec(expr ?? "")?.[1] ?? null;
 
@@ -104,13 +107,13 @@ export function noteReport(
     [...nowInputs].filter(([id, i]) => beforeInputs.has(id) && beforeInputs.get(id) !== i).map(([id]) => id),
   );
   const moved = new Set(
-    [...now].filter(([id, r]) => before.has(id) && before.get(id) !== r && !causes.has(id)).map(([id]) => id),
+    [...now].filter(([id, r]) => before.has(id) && before.get(id) !== r && !causes.has(regionOf(id))).map(([id]) => id),
   );
   const nowFail = new Set<string>();
   const nowPass = new Set<string>();
   for (const [id, ok] of nowVerdicts) {
     const was = beforeVerdicts.get(id);
-    if (was === undefined || was === ok || causes.has(id)) continue;
+    if (was === undefined || was === ok || causes.has(regionOf(id))) continue;
     (ok ? nowPass : nowFail).add(id);
   }
   if (!moved.size) return null;
@@ -126,7 +129,7 @@ export function noteReport(
   const parts = [
     causes.size === 1 && names[0] ? t("changes.named", { name: names[0], count }) : t("changes.count", { count }),
   ];
-  const hidden = [...moved].filter((id) => !where(id)).length;
+  const hidden = [...moved].filter((id) => !where(regionOf(id))).length;
   if (hidden) parts.push(t("changes.offScreen", { count: hidden }));
   if (nowFail.size) parts.push(t("changes.nowFail", { count: nowFail.size }));
   if (nowPass.size) parts.push(t("changes.nowPass", { count: nowPass.size }));

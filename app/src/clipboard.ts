@@ -138,9 +138,15 @@ export function mathParagraph(mathml: string, linear: string): string {
 
 export function tableHtml(
   rows: string[][],
-  opts: { headerRow?: boolean; headerColumn?: boolean; align?: (string | undefined)[] } = {},
+  opts: { headerRow?: boolean; headerColumn?: boolean; align?: (string | undefined)[]; lines?: string } = {},
 ): string {
-  const cell = "border:1px solid #999;padding:2px 6px";
+  const border =
+    opts.lines === "none"
+      ? ""
+      : opts.lines === "rows"
+        ? "border-top:1px solid #999;border-bottom:1px solid #999;"
+        : "border:1px solid #999;";
+  const cell = `${border}padding:2px 6px`;
   const body = rows
     .map((row, r) => {
       const cells = row.map((text, c) => {

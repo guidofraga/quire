@@ -29,7 +29,7 @@ import { Field } from "./controls";
 import { Text as InspText } from "./Inspector";
 import { DEFAULT_SIZE, editPlot, insertPlot, PlotBody } from "./Plot";
 import { DEFAULT_SIZE_3D, editPlot3d, Plot3DBody } from "./Plot3D";
-import { editTableAt, isSheet, SheetGrid } from "./TableEditor";
+import { editTableAt, isSheet, SheetGrid, lineClass } from "./TableEditor";
 import { SolveBody } from "./SolveBlock";
 import {
   batch,
@@ -735,7 +735,7 @@ function TableBody(props: { p: Placed; part?: number }) {
     >
       <table
         class="table"
-        classList={{ "head-row": !!r().header?.row, "head-col": !!r().header?.column }}
+        classList={{ "head-row": !!r().header?.row, "head-col": !!r().header?.column, ...lineClass(r()) }}
         style={
           later && cuts[r().id]?.cols?.length
             ? { "table-layout": "fixed", width: `${cuts[r().id]!.cols!.reduce((a, b) => a + b, 0)}px` }

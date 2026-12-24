@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  cellWithFields,
-  fieldNumbers,
   fieldSpans,
   fillOnPage,
   fillResultFields,
@@ -103,21 +101,6 @@ describe("result fields", () => {
     expect(bad.className).toBe("qfield");
     expect(bad.hasAttribute("title")).toBe(false);
     expect(bad.textContent).toBe("2");
-  });
-
-  it("numbers table cells' fields row by row, skipping formulas", () => {
-    expect(
-      fieldNumbers([
-        ["{= a} {= b}", "=A1", "x"],
-        ["{= c}", "{= d}"],
-      ]),
-    ).toEqual([
-      [0, 2, 2],
-      [2, 3],
-    ]);
-    const html = cellWithFields("M <{= M}> ok", "t", 0, (s) => s.replace(/</g, "&lt;"));
-    expect(html.startsWith("M &lt;<span")).toBe(true);
-    expect(html.endsWith("</span>> ok")).toBe(true);
   });
 
   it("are written to Djot as typed, everything else escaped", () => {

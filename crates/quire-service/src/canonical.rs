@@ -43,6 +43,7 @@ const REGION_ORDER: &[&str] = &[
     "options",
     "index",
     "value",
+    "lines",
     "header",
     "columns",
     "rows",

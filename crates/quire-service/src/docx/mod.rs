@@ -35,6 +35,7 @@ use quire_ast::Expr;
 use quire_doc::{Document, Region};
 use serde_json::Value as Json;
 
+use crate::cells::{self, Part};
 use crate::{RegionView, Report, Result, ResultDisplay, ServiceError, localized, review, verdict_of};
 use djot::TextCtx;
 use layout::{Flow, Item};
@@ -827,22 +828,26 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// A table's text cell with its result fields (`{= M}`) as equations; `next` numbers them
-    /// across the table, as the engine does.
-    fn cell_text(&self, text: &str, base: &RPr, region: &str, next: &mut usize) -> String {
-        let spans = crate::text::field_spans(text);
-        if spans.is_empty() {
-            return field_runs(text, base, self);
-        }
+    /// A table's text cell: its math and result fields (`{= M}`) as equations, its bold and
+    /// italic. `next` numbers the math and the fields across the table, as the engine does.
+    fn cell_text(&mut self, text: &str, base: &RPr, region: &str, next: &mut (usize, usize)) -> String {
         let mut out = String::new();
-        let mut at = 0;
-        for (a, b) in spans {
-            out.push_str(&field_runs(&text[at..a], base, self));
-            out.push_str(&self.result_field(&format!("{region}:v{next}"), base));
-            *next += 1;
-            at = b;
+        for part in cells::parts(text) {
+            match part {
+                Part::Text { text, bold, italic } => {
+                    let run = RPr { bold: base.bold || bold, italic: base.italic || italic, ..base.clone() };
+                    out.push_str(&field_runs(&text, &run, self));
+                }
+                Part::Math(_) => {
+                    out.push_str(&self.inline_math(&format!("{region}:m{}", next.0), base));
+                    next.0 += 1;
+                }
+                Part::Field(_) => {
+                    out.push_str(&self.result_field(&format!("{region}:v{}", next.1), base));
+                    next.1 += 1;
+                }
+            }
         }
-        out.push_str(&field_runs(&text[at..], base, self));
         out
     }
 
@@ -1320,6 +1325,9 @@ impl<'a> Writer<'a> {
             r.extra.get("columns").and_then(Json::as_array).map(|c| c.iter().collect()).unwrap_or_default();
         let sheet = r.extra.get("rows").is_some_and(Json::is_array);
         let marked = highlight(r);
+        let lines = r.extra.get("lines").and_then(Json::as_str).unwrap_or("grid");
+        // without a grid the header is told apart by its bold alone, as on the page
+        let head_fill = !matches!(lines, "rows" | "none");
         // rows of (cell content, alignment, verdict)
         let mut rows: Vec<Vec<Cell>> = Vec::new();
         // typeset: 9.5 pt of a 10.5 pt body, as on the page (styles.css `.typeset .region .sheet`)
@@ -1351,7 +1359,7 @@ impl<'a> Writer<'a> {
                 .unwrap_or_default();
             let cells = view.and_then(|v| v.cells.as_ref());
             // result fields in text cells, numbered across the table (`<id>:v<n>`)
-            let mut next_field = 0;
+            let mut next = (0, 0);
             for (i, row) in raw.iter().enumerate() {
                 let mut out = Vec::new();
                 for (j, text) in row.iter().enumerate() {
@@ -1377,9 +1385,15 @@ impl<'a> Writer<'a> {
                         color: verdict.map(|pass| if pass { PASS_COLOR } else { FAIL_COLOR }.to_string()),
                         ..RPr::default()
                     };
-                    let fields = !text.starts_with('=') && !crate::text::field_spans(text).is_empty();
+                    let marked_up = cells::parts(text);
+                    // plain text goes the way of any value; one that is all bold is a value too
+                    let live = marked_up.iter().any(|p| !matches!(p, Part::Text { .. }));
+                    let styled = !live
+                        && marked_up
+                            .iter()
+                            .any(|p| matches!(p, Part::Text { bold, italic, .. } if *bold || *italic));
                     let content = match c {
-                        _ if fields => self.cell_text(text, &base, &r.id, &mut next_field),
+                        _ if live || styled => self.cell_text(text, &base, &r.id, &mut next),
                         Some(c) if c.error.is_some() => {
                             RPr { color: Some(ERROR_COLOR.into()), bold: true, ..base }.text("#ERROR")
                         }
@@ -1443,11 +1457,7 @@ impl<'a> Writer<'a> {
             let grid: String = widths.iter().map(|w| format!("<w:gridCol w:w=\"{}\"/>", twips(*w))).collect();
             let mut t = format!(
                 "<w:tbl><w:tblPr><w:tblStyle w:val=\"QuireTable\"/><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/><w:tblBorders>{}</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"120\" w:type=\"dxa\"/><w:right w:w=\"120\" w:type=\"dxa\"/></w:tblCellMar><w:tblLook w:val=\"04A0\" w:firstRow=\"{}\" w:lastRow=\"0\" w:firstColumn=\"{}\" w:lastColumn=\"0\" w:noHBand=\"1\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>{grid}</w:tblGrid>",
-                if bordered(r) {
-                    outer_borders(BOX_COLOR) + &inner_borders(TABLE_BORDER)
-                } else {
-                    all_borders("single", 4, TABLE_BORDER)
-                },
+                table_borders(lines, bordered(r)),
                 u8::from(head_row),
                 u8::from(head_col)
             );
@@ -1462,7 +1472,7 @@ impl<'a> Writer<'a> {
                 for j in 0..ncols {
                     let (content, align, verdict) = row.get(j).cloned().unwrap_or_default();
                     let head = header || (head_col && j == 0);
-                    let shade = if head {
+                    let shade = if head && head_fill {
                         Some(HEAD_FILL)
                     } else {
                         match verdict {
@@ -1829,11 +1839,9 @@ impl<'a> Writer<'a> {
                                 .and_then(|rows| rows.get(i))
                                 .and_then(|r| r.get(0))
                                 .and_then(Json::as_str)
+                                .map(cells::plain)
                                 .filter(|s| !s.is_empty())
-                                .map_or_else(
-                                    || doc_word_n(self.lang.as_deref(), "row", i + 1, 0),
-                                    str::to_string,
-                                );
+                                .unwrap_or_else(|| doc_word_n(self.lang.as_deref(), "row", i + 1, 0));
                             rows.push((
                                 id.clone(),
                                 at.clone(),
@@ -2182,10 +2190,25 @@ fn outer_borders(color: &str) -> String {
         .collect()
 }
 
-fn inner_borders(color: &str) -> String {
-    ["insideH", "insideV"]
+/// The lines of a table (`lines`: `grid`, `rows` or `none`), and the region's box round it.
+fn table_borders(lines: &str, boxed: bool) -> String {
+    ["top", "left", "bottom", "right", "insideH", "insideV"]
         .iter()
-        .map(|s| format!("<w:{s} w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{color}\"/>"))
+        .map(|side| {
+            let inside = side.starts_with("inside");
+            let across = matches!(*side, "top" | "bottom" | "insideH");
+            let drawn = match lines {
+                "none" => false,
+                "rows" => across,
+                _ => true,
+            };
+            let (val, size, color) = match (boxed && !inside, drawn) {
+                (true, _) => ("single", 6, BOX_COLOR),
+                (false, true) => ("single", 4, TABLE_BORDER),
+                (false, false) => ("nil", 0, "auto"),
+            };
+            format!("<w:{side} w:val=\"{val}\" w:sz=\"{size}\" w:space=\"0\" w:color=\"{color}\"/>")
+        })
         .collect()
 }
 

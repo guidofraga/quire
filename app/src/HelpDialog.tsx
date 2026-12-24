@@ -26,6 +26,7 @@ const writing = (): Row[] => [
   ["\\text, \\plot, \\table", t("help.writing.mathCommands")],
   ["\\math, \\ref", t("help.writing.textCommands")],
   [t("help.writing.toText.keys", { keys: `${shift}${mod}T` }), t("help.writing.toText")],
+  [t("help.writing.cellMath.keys"), t("help.writing.cellMath")],
 ];
 
 const syntax = (): Row[] => [

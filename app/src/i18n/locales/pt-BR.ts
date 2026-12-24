@@ -384,6 +384,8 @@ export default {
     "help.writing.textCommands": "no texto: fórmula viva, referência cruzada",
     "help.writing.toText.keys": "{keys} ao digitar uma fórmula",
     "help.writing.toText": "transforma a linha em texto; o clique direito converte qualquer região",
+    "help.writing.cellMath.keys": "$M =$ ou q := 5 kN/m",
+    "help.writing.cellMath": "numa célula de tabela: fórmula, ou uma variável definida ali",
     "help.math.define": "definição, exibida como L ≔ 6 m (: digita :=)",
     "help.math.global": "definição global, exibida como ≡ e visível em todo o documento",
     "help.math.result": "mostra o resultado",
@@ -754,6 +756,8 @@ export default {
     "table.menu.fillDown": "Preencher para baixo",
     "table.menu.fillRight": "Preencher à direita",
     "table.menu.clearCells": "Limpar células",
+    "table.markText":
+      "Selecione células com texto: o resultado de uma fórmula ainda não pode ficar em negrito ou itálico",
     "table.noCells": "{file} não tem células para importar",
     "table.imported": { one: "{count} linha importada de {file}", other: "{count} linhas importadas de {file}" },
     "table.importedAs": {
@@ -831,6 +835,10 @@ export default {
     "inspector.none": "nenhum",
     "inspector.headerRow": "A primeira linha é cabeçalho",
     "inspector.headerColumn": "A primeira coluna é cabeçalho",
+    "inspector.lines": "Linhas",
+    "inspector.linesGrid": "Todas",
+    "inspector.linesRows": "Só horizontais",
+    "inspector.linesNone": "Nenhuma",
     "inspector.decimals": "Casas decimais",
     "inspector.decimalsTableHint": "Para a tabela inteira",
     "inspector.matrixShown": "Matriz exibida",

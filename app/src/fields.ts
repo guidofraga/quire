@@ -137,29 +137,3 @@ export function fillResultFields(root: HTMLElement) {
     span.innerHTML = drawn.innerHTML;
   }
 }
-
-/**
- * The HTML of a table's text cell with its result fields drawn; `first` is the number of the
- * cell's first field in the table (`<table id>:v<n>`, counted row by row over text cells).
- */
-export function cellWithFields(text: string, tableId: string, first: number, plain: (s: string) => string): string {
-  let out = "";
-  let at = 0;
-  fieldSpans(text).forEach(([a, b], k) => {
-    out += plain(text.slice(at, a)) + resultFieldHtml(`${tableId}:v${first + k}`, text.slice(a, b));
-    at = b;
-  });
-  return out + plain(text.slice(at));
-}
-
-/** The number of each text cell's first result field in a table's rows (`=` formulas have none). */
-export function fieldNumbers(rows: readonly (readonly unknown[])[]): number[][] {
-  let n = 0;
-  return rows.map((row) =>
-    row.map((cell) => {
-      const first = n;
-      if (typeof cell === "string" && !cell.startsWith("=")) n += fieldSpans(cell).length;
-      return first;
-    }),
-  );
-}

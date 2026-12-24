@@ -315,6 +315,8 @@ export interface Region {
   header?: { row?: boolean; column?: boolean };
   columns?: { width?: number; align?: "left" | "center" | "right" | "decimal"; unit?: string; decimals?: number }[];
   rows?: string[][];
+  /** The lines a table draws: all of them (default), only across, or none. */
+  lines?: "grid" | "rows" | "none";
   series?: PlotSeries[];
   surface?: string;
   parametric?: [string, string, string];
