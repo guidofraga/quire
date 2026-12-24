@@ -143,9 +143,9 @@ test("borders on single cells follow them, and paste with them", async ({ page }
 
   // copied to another place, the cell takes its line along
   await cell(page, 0, 0).click();
-  await page.keyboard.press("Meta+c");
+  await page.keyboard.press("ControlOrMeta+c");
   await cell(page, 3, 1).click();
-  await page.keyboard.press("Meta+v");
+  await page.keyboard.press("ControlOrMeta+v");
   await expect.poll(async () => (await stored(page)).formats).toEqual({ ...thick, B4: { bottom: "thick" } });
   expect((await stored(page)).rows[3][1]).toBe("a");
   await page.keyboard.press("Meta+z");
