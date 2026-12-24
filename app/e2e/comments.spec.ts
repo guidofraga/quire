@@ -3,6 +3,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { devices } from "@playwright/test";
 import { audit } from "./axe";
 import { idle } from "./idle";
 import { expect, type Page, test } from "./test";
@@ -107,4 +108,33 @@ test("the review lists every comment, of deleted regions too, and none prints", 
   await page.keyboard.press("Escape");
   await expect(mark(page, "a")).toBeVisible();
   await idle(page);
+});
+
+test.describe("on a phone", () => {
+  const { defaultBrowserType: _, ...phone } = devices["iPhone 13"];
+  // the longest words of the three languages
+  test.use({ ...phone, locale: "pt-BR" });
+  test("the count leaves room for the rest of the toolbar", async ({ page }) => {
+    mkdirSync(join(dir, "Beam.quire"), { recursive: true });
+    const comments = [{ id: "1", region: "a", by: "Ana", date: "2026-12-20", text: "Conferir no desenho." }];
+    const regions = [
+      { id: "a", kind: "math", at: [0, 0], expr: "L := 6" },
+      { id: "b", kind: "math", at: [0, 60], expr: "L < 2", show: "value" },
+    ];
+    writeFileSync(file(), JSON.stringify({ format: "quire/1", meta: { review: { comments } }, regions }));
+    await page.goto(`/?open=${encodeURIComponent(join(dir, "Beam.quire"))}`);
+    await expect(page.getByRole("button", { name: "1 de 1 com falha" })).toBeVisible();
+    const boxes = await page.locator(".toolbar button:visible").evaluateAll((all) =>
+      all.map((b) => {
+        const { left, right } = b.getBoundingClientRect();
+        return { left, right };
+      }),
+    );
+    boxes.sort((a, b) => a.left - b.left);
+    for (let i = 1; i < boxes.length; i++) expect(boxes[i].left).toBeGreaterThanOrEqual(boxes[i - 1].right - 1);
+    expect(boxes.at(-1)!.right).toBeLessThanOrEqual(390);
+    await page.getByRole("button", { name: "1 comentário em aberto" }).tap();
+    await page.getByRole("menuitem", { name: /Conferir no desenho/ }).tap();
+    await expect(page.getByRole("dialog", { name: "Comentários" })).toContainText("Conferir no desenho.");
+  });
 });

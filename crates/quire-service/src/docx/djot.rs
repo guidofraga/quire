@@ -17,6 +17,8 @@ pub(super) struct TextCtx {
     pub region: String,
     /// The region's own font, size and colour.
     pub base: RPr,
+    /// Fill `{title}`, `{date}`…: on the page a text region does, a note or a caption doesn't.
+    pub fields: bool,
     /// Left and right indent (twips): the region's place across the column.
     pub ind_left: i64,
     pub ind_right: i64,
@@ -196,6 +198,8 @@ impl Conv<'_, '_> {
             // a code block keeps its lines
             let lines: Vec<String> = s.split('\n').map(|l| r.text(l)).collect();
             lines.join(&r.raw("<w:br/>"))
+        } else if self.ctx.fields && r.font.as_deref() != Some(super::MONO_FONT) {
+            super::field_runs(s, &r, self.w)
         } else {
             r.text(s)
         };

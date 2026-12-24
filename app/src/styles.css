@@ -4345,6 +4345,25 @@ button.diff-row:hover {
   }
 }
 
+.pill-short {
+  display: none;
+}
+
+/* the words stay for a screen reader */
+@container main (max-width: 480px) {
+  .pill-short {
+    display: inline;
+  }
+
+  .pill-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 @container main (max-width: 640px) {
   .status .zoom {
     display: none;

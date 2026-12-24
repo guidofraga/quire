@@ -1522,9 +1522,15 @@ export function App() {
                 title={t("status.checksTitle")}
                 aria-haspopup="menu"
               >
-                {failing().length
-                  ? `✗ ${t("status.failing", { failing: failing().length, total: checks().length })}`
-                  : `✓ ${t("status.checks", { count: checks().length })}`}
+                <span class="pill-words">
+                  {failing().length
+                    ? `✗ ${t("status.failing", { failing: failing().length, total: checks().length })}`
+                    : `✓ ${t("status.checks", { count: checks().length })}`}
+                </span>
+                {/* on a phone, beside the comments and Share */}
+                <span class="pill-short" aria-hidden="true">
+                  {failing().length ? `✗ ${failing().length}/${checks().length}` : `✓ ${checks().length}`}
+                </span>
               </button>
             </Show>
             <button class="share-btn" onClick={() => runCommand("share_link")} title={t("toolbar.shareTitle")}>

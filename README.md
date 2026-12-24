@@ -86,11 +86,11 @@ Every picture is a real document, photographed by the app's own test setup (`npm
 |---|---|
 | **Maths** | Units without markers, functions, matrices, `sum`, `int`, `diff`, `solve` (roots, systems), `Given … find` solve blocks, ODEs (`rkfixed`), fitting and statistics, built-in constants, errors that say what is wrong |
 | **Symbolic** | `→` for derivatives, integrals (substitution, by parts, partial fractions), `solve` up to degree four and linear systems, limits, series, `factor`, `expand`, `simplify`, `subs` |
-| **Documents** | Rich text with live maths in sentences, spreadsheet tables, 2D and 3D plots, images, numbered headings and captions, cross-references, contents lists, summary of checks |
+| **Documents** | Rich text with live maths in sentences, spreadsheet tables, 2D and 3D plots, images, numbered headings and captions, cross-references, contents lists, summaries of inputs and checks, cover pages, highlights |
 | **Pages** | A free canvas or A4/Letter pages with headers and footers, PDF export with bookmarks and links, editable Word (`.docx`) export, templates |
 | **Notes** | Notebooks of sections and notes, search across notes, autosave (desktop app) |
 | **History** | Every save keeps a version: see which lines and results changed since, name one, put one back (desktop app) |
-| **Review** | Sign as prepared, checked or approved, and see when the document changed afterwards; numbered revisions, printed as a block |
+| **Review** | Sign as prepared, checked or approved, and see when the document changed afterwards; numbered revisions, printed as a block; comments on any line, answered and resolved |
 | **Sharing** | The web version, documents in links, copy and paste to Word and Google Docs as equations, LaTeX, CSV |
 | **Accessibility** | The whole app works from the keyboard and with VoiceOver; maths is read as words |
 
