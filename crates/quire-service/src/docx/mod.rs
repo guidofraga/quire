@@ -2052,14 +2052,7 @@ impl<'a> Writer<'a> {
         let Some((area, inside)) = items.split_first() else { return };
         // a table takes no space above it, and would join one it follows: an empty line does both
         let gap = bottom.map_or(0.0, |b| area.y - b).clamp(1.0, 36.0);
-        let line = |h: f64, page: bool| {
-            format!(
-                "<w:p><w:pPr>{}<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"{}\" w:lineRule=\"exact\"/></w:pPr></w:p>",
-                if page { "<w:pageBreakBefore/>" } else { "" },
-                twips(h).max(20)
-            )
-        };
-        out.push_str(&line(gap, std::mem::take(&mut self.pending_break)));
+        out.push_str(&empty_line(gap, std::mem::take(&mut self.pending_break)));
         let fill = highlight(area.region);
         let mut cell = String::new();
         for mut b in self.area(area.region) {
@@ -2072,7 +2065,7 @@ impl<'a> Writer<'a> {
         self.write(inside, None, bottom, &mut cell);
         *bottom = Some(bottom.unwrap_or(0.0).max(area.y + area.h));
         if !cell.ends_with("</w:p>") {
-            cell.push_str(&line(1.0, false));
+            cell.push_str(&empty_line(1.0, false));
         }
         // the frame stands a little outside, so what is in it stays where it is
         let pad = 80;
@@ -2085,7 +2078,7 @@ impl<'a> Writer<'a> {
         out.push_str(&format!(
             "<w:tbl><w:tblPr><w:tblW w:w=\"{w}\" w:type=\"dxa\"/><w:tblInd w:w=\"-{pad}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"{pad}\" w:type=\"dxa\"/><w:right w:w=\"{pad}\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"{w}\"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{shade}</w:tcPr>{cell}</w:tc></w:tr></w:tbl>"
         ));
-        out.push_str(&line(1.0, false));
+        out.push_str(&empty_line(1.0, false));
     }
 
     fn steps(&mut self, items: &[Item<'a>], cover: Option<f64>, bottom: &mut Option<f64>, out: &mut String) {
@@ -2093,7 +2086,19 @@ impl<'a> Writer<'a> {
         for it in items {
             *bottom = Some(bottom.map_or(it.y + it.h, |b| b.max(it.y + it.h)));
         }
+        // Word joins a table to the one it follows: an empty line keeps them apart, as far as they are
+        let put = |out: &mut String, b: &Block, gap: f64| {
+            let xml = b.xml();
+            if xml.starts_with("<w:tbl>") && out.ends_with("</w:tbl>") {
+                out.push_str(&empty_line(gap.clamp(1.0, 36.0), false));
+            }
+            out.push_str(&xml);
+        };
         for step in layout::flow(items.to_vec(), above) {
+            let space = match &step {
+                Flow::Single { gap, .. } => *gap,
+                Flow::Grid { .. } => 12.0,
+            };
             let blocks = match step {
                 Flow::Single { item, gap } => {
                     if item.region.kind == "pagebreak" {
@@ -2132,13 +2137,22 @@ impl<'a> Writer<'a> {
                     (b, false) => b,
                 };
                 self.pending_break = false;
-                out.push_str(&first.xml());
+                put(out, &first, space);
             }
             for b in blocks {
-                out.push_str(&b.xml());
+                put(out, &b, 1.0);
             }
         }
     }
+}
+
+/// An empty paragraph this tall.
+fn empty_line(h: f64, page_break: bool) -> String {
+    format!(
+        "<w:p><w:pPr>{}<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"{}\" w:lineRule=\"exact\"/></w:pPr></w:p>",
+        if page_break { "<w:pageBreakBefore/>" } else { "" },
+        twips(h).max(20)
+    )
 }
 
 /// How many of the regions `after` an area are in it, when it is framed with them: it has a

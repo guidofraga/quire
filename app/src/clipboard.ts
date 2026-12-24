@@ -178,7 +178,7 @@ export function tableHtml(
         );
         const style = `${cell}${align && align !== "left" ? `;text-align:${align}` : ""}${lines.join("")}${
           look?.bold ? ";font-weight:bold" : ""
-        }${look?.italic ? ";font-style:italic" : ""}`;
+        }${look?.italic ? ";font-style:italic" : ""}${look && look.rows > 1 ? ";vertical-align:middle" : ""}`;
         const span = `${look && look.cols > 1 ? ` colspan="${look.cols}"` : ""}${look && look.rows > 1 ? ` rowspan="${look.rows}"` : ""}`;
         return `<${tag}${span} style="${style}">${escapeHtml(text).replace(/\n/g, "<br>")}</${tag}>`;
       });
@@ -213,6 +213,13 @@ export function htmlText(html: string): string {
 
 function cellText(cell: Element): string {
   const c = cell.cloneNode(true) as Element;
+  // Word and Excel wrap the lines of their HTML anywhere, inside a cell's text too: a line break
+  // there is a space, as it is on a web page
+  const texts = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+  for (let n = texts.nextNode(); n; n = texts.nextNode()) {
+    const kept = n.parentElement?.closest('pre, [style*="white-space:pre"], [style*="white-space: pre"]');
+    if (!kept) n.nodeValue = (n.nodeValue ?? "").replace(/[\t\r\n ]+/g, " ");
+  }
   for (const br of c.querySelectorAll("br")) br.replaceWith("\n");
   for (const p of c.querySelectorAll("p, div, li")) p.append("\n");
   return (c.textContent ?? "")
@@ -244,6 +251,12 @@ export function tableFromHtml(
   const taken: boolean[][] = [];
   const merged: Range[] = [];
   const trs = [...table.querySelectorAll("tr")].filter((tr) => tr.closest("table") === table);
+  // Word and Excel end a table with merged cells with a hidden row, only to give the columns' widths
+  const widthsOnly = (tr: Element | undefined) =>
+    !!tr &&
+    (tr.getAttribute("height") === "0" || /display:\s*none/i.test(tr.getAttribute("style") ?? "")) &&
+    !(tr.textContent ?? "").trim();
+  while (trs.length > 1 && widthsOnly(trs.at(-1))) trs.pop();
   trs.forEach((tr, r) => {
     rows[r] ??= [];
     taken[r] ??= [];

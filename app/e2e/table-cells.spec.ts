@@ -12,16 +12,16 @@ test.beforeEach(() => {
 });
 test.afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-async function openDoc(page: Page) {
+async function openDoc(page: Page, table: object = {}, view = "canvas") {
   const doc = join(dir, "Cells.quire");
   mkdirSync(doc, { recursive: true });
   const blank = () => ["", ""];
   const regions = [
-    { id: "t", kind: "table", at: [36, 36], rows: Array.from({ length: 5 }, blank) },
+    { id: "t", kind: "table", at: [36, 36], rows: Array.from({ length: 5 }, blank), ...table },
     { id: "r", kind: "math", at: [36, 252], expr: "R := M.Sd/2", show: "value" },
   ];
   const settings = { display: { resultUnits: "working" } };
-  writeFileSync(join(doc, "document.json"), JSON.stringify({ format: "quire/1", settings, regions }));
+  writeFileSync(join(doc, "document.json"), JSON.stringify({ format: "quire/1", settings, page: { view }, regions }));
   await page.goto(`/?open=${encodeURIComponent(doc)}`);
   await expect(page.locator('[data-region="t"] td').first()).toBeVisible();
 }
@@ -210,4 +210,41 @@ test("cells merge without hiding a number, and follow rows", async ({ page }) =>
   await page.getByRole("menuitem", { name: /^Delete Row/ }).click();
   await expect.poll(async () => (await stored(page)).rows.slice(0, 2).map((r) => r[0])).toEqual(["Forces", "10 kN"]);
   expect(await merged()).toBeUndefined();
+  // the sum closed on the row that is left
+  expect((await stored(page)).rows[2][0]).toBe("=SUM(A2:A2)");
+  await expect(cell(page, 2, 0)).toContainText("10 kN");
+
+  // a text that a formula reads isn't joined with another
+  for (const [r, text] of [
+    [0, "kN"],
+    [1, '=IF(A1="Forces", 1, 2)'],
+  ] as const) {
+    await cell(page, r, 1).click();
+    await page.keyboard.type(text);
+    await page.keyboard.press("Enter");
+  }
+  await cell(page, 0, 0).click();
+  await cell(page, 0, 1).click({ modifiers: ["Shift"] });
+  await merge();
+  await expect(page.getByText("The formula in B2 reads one of these texts")).toBeVisible();
+  expect((await stored(page)).rows[0].slice(0, 2)).toEqual(["Forces", "kN"]);
+});
+
+test("merged cells taller than a page close on each one", async ({ page }) => {
+  await openDoc(
+    page,
+    {
+      merged: ["A2:A71"],
+      header: { row: true },
+      rows: [["Group", "Value"], ...Array.from({ length: 70 }, (_, i) => [i ? "" : "All of them", `${i}`])],
+    },
+    "pages",
+  );
+  const heads = page.locator('tr:not(.ghost, .repeat) > td[data-c="0"][rowspan]:not([rowspan="1"])');
+  await expect(heads).toHaveCount(2);
+  const spans = await heads.evaluateAll((all) => all.map((td) => (td as HTMLTableCellElement).rowSpan));
+  expect(spans[0] + spans[1]).toBe(70);
+  // the text is on the first page, above its foot
+  const [cellBox, text] = await Promise.all([heads.first().boundingBox(), page.getByText("All of them").boundingBox()]);
+  expect(text!.y + text!.height).toBeLessThan(cellBox!.y + cellBox!.height);
 });

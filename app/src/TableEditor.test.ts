@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { edgeJump, moveRefs } from "./TableEditor";
+import { edgeJump, moveRefs, readsCells, shiftRefs } from "./TableEditor";
 import { pastedLines } from "./pasteBelow";
 
 describe("Ctrl+Arrow in a table (U8)", () => {
@@ -23,6 +23,41 @@ describe("Ctrl+Arrow in a table (U8)", () => {
 describe("references shifted on paste (U7)", () => {
   it("moves relative references and keeps absolute ones", () => {
     expect(moveRefs("B2*$C$1+C$3", 2, 1)).toBe("C4*$C$1+D$3");
+    expect(moveRefs("SUM(A2:B$3)+A1", 1, 0)).toBe("SUM(A3:B$3)+A2");
+    expect(moveRefs("A1+A2", -1, 0)).toBe("#REF!+A1");
+  });
+
+  it("leaves another table's cells alone, the whole of a range", () => {
+    expect(moveRefs("SUM(loads!A2:A3)+A2", 1, 0)).toBe("SUM(loads!A2:A3)+A3");
+    expect(shiftRefs("SUM(loads!A2:A3)+A2", "row", 0, 1)).toBe("SUM(loads!A2:A3)+A3");
+  });
+
+  it("leaves names, functions and quoted text alone", () => {
+    const formula = 'LOG10(M.B2)+LOG10(5)&"A2:A3"';
+    expect(moveRefs(formula, 1, 1)).toBe(formula);
+  });
+});
+
+describe("references when rows and columns come and go", () => {
+  it("a range closes on what is left of it", () => {
+    expect(shiftRefs("SUM(A2:A5)", "row", 1, -1)).toBe("SUM(A2:A4)");
+    expect(shiftRefs("SUM(A2:A5)", "row", 4, -1)).toBe("SUM(A2:A4)");
+    expect(shiftRefs("SUM(A2:A5)", "row", 3, -4)).toBe("SUM(A2:A3)");
+    expect(shiftRefs("SUM($A$2:A$5)", "row", 0, -3)).toBe("SUM($A$1:A$2)");
+    expect(shiftRefs("SUM(A5:A2)", "row", 1, -1)).toBe("SUM(A4:A2)");
+    expect(shiftRefs("SUM(B1:D1)", "col", 1, -1)).toBe("SUM(B1:C1)");
+    expect(shiftRefs("SUM(A2:A5)", "row", 2, 1)).toBe("SUM(A2:A6)");
+  });
+
+  it("what is gone whole is an error", () => {
+    expect(shiftRefs("SUM(A2:A3)+A3+A4", "row", 1, -2)).toBe("SUM(#REF!)+#REF!+A2");
+  });
+
+  it("knows which cells a formula reads", () => {
+    expect(readsCells('IF(B1="x", 1, 2)', [[0, 1]])).toBe(true);
+    expect(readsCells("SUM($A$1:C3)", [[1, 1]])).toBe(true);
+    expect(readsCells('A2&"B1"+loads!B1', [[0, 1]])).toBe(false);
+    expect(readsCells("SUM(loads!A1:B4)", [[2, 1]], "loads")).toBe(true);
   });
 });
 

@@ -1115,3 +1115,15 @@ fn merged_table_cells_are_merged_in_word() -> TestResult {
     assert!(xml.descendants().any(|n| is(&n, W, "jc") && attr(&n, "val") == Some("center")));
     Ok(())
 }
+
+#[test]
+fn a_table_after_another_stays_a_table_of_its_own() -> TestResult {
+    let table =
+        |id: &str, y: i64| serde_json::json!({"id": id, "kind": "table", "at": [0, y], "rows": [["1", "2"]]});
+    let doc = serde_json::json!({ "format": "quire/1", "regions": [table("a", 0), table("b", 60)] });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let document = text(&files, "word/document.xml")?;
+    assert_eq!(document.matches("<w:tbl>").count(), 2);
+    assert!(!document.contains("</w:tbl><w:tbl>"));
+    Ok(())
+}
