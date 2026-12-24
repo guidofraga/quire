@@ -96,10 +96,19 @@ jobs:
           done
           for _ in $(seq 1 120); do
             run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
-              --event push --limit 1 --json status,conclusion --jq '.[0] // {} | "\(.status) \(.conclusion)"')
+              --event push --limit 1 --json status,conclusion,databaseId \
+              --jq '.[0] // {} | "\(.status) \(.conclusion) \(.databaseId)"')
             echo "CI on $GITHUB_SHA: ${run:-not started}"
             case "$run" in
-              "completed success") exit 0 ;;
+              "completed success "*)
+                # CI on main skips the desktop jobs when a push doesn't touch what they build
+                if [ "$(gh run view "${run##* }" --repo "$GITHUB_REPOSITORY" --json jobs --jq "
+                    $need - [.jobs[] | select(.conclusion == \"success\") | .name] | length == 0")" = true ]; then
+                  exit 0
+                fi
+                echo "::error::CI on $GITHUB_SHA skipped the desktop builds; tag the commit that sets the version"
+                exit 1
+                ;;
               completed*)
                 echo "::error::CI did not pass on $GITHUB_SHA"
                 exit 1
