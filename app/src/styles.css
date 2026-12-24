@@ -638,10 +638,18 @@ body {
   border-radius: 3px;
   background: var(--highlight, transparent);
   pointer-events: none;
+  /* a print leaves backgrounds out unless asked: this one is said by the document */
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }
 
 .region.boxed::before {
   border: 1px solid var(--box);
+}
+
+.region mark {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }
 
 /* split across pages, the box is open where it goes on */

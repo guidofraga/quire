@@ -614,3 +614,39 @@ fn a_sans_document_is_set_in_small_embedded_quire_sans() -> TestResult {
     assert!(!fonts.iter().any(|f| f.0.starts_with("QuireText")), "no serif text: {fonts:?}");
     Ok(())
 }
+
+/// A print leaves backgrounds out unless the page asks for them: a highlight is part of the document.
+#[test]
+#[ignore = "drives the desktop app; see the module comment"]
+fn a_highlighted_region_is_highlighted_in_the_pdf() -> TestResult {
+    let dir = std::env::temp_dir().join(format!("quire-highlight-{}", std::process::id()));
+    let input = dir.join("highlight.quire");
+    std::fs::create_dir_all(&input)?;
+    std::fs::write(
+        input.join("document.json"),
+        r##"{"format":"quire/1","page":{"view":"pages"},"regions":[
+            {"id":"a","kind":"math","at":[0,0],"expr":"L := 6 m","background":"#fff3bf"},
+            {"id":"b","kind":"text","at":[0,60],"text":"A {=marked=} word"}]}"##,
+    )?;
+    let doc = export(&input, "highlight");
+    std::fs::remove_dir_all(&dir).ok();
+    let doc = doc?;
+
+    // the colours anything is painted with, on the page and in what it draws
+    let mut colours = Vec::new();
+    for object in doc.objects.values() {
+        let Ok(stream) = object.as_stream() else { continue };
+        let bytes = stream.decompressed_content().unwrap_or_else(|_| stream.content.clone());
+        let Ok(content) = Content::decode(&bytes) else { continue };
+        for op in content.operations {
+            if matches!(op.operator.as_str(), "rg" | "sc" | "scn") && op.operands.len() == 3 {
+                colours.push(op.operands.iter().filter_map(|o| o.as_float().ok()).collect::<Vec<_>>());
+            }
+        }
+    }
+    let near = |want: [f32; 3]| {
+        colours.iter().any(|c| c.len() == 3 && c.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.02))
+    };
+    assert!(near([1.0, 0.953, 0.749]), "no highlight behind the formula: {colours:?}");
+    Ok(())
+}
