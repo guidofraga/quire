@@ -110,6 +110,27 @@ test("the review lists every comment, of deleted regions too, and none prints", 
   await idle(page);
 });
 
+test("comments go along with a region cut and pasted, and stay with one copied", async ({ page }) => {
+  await openDoc(page, { comments: [{ id: "1", region: "b", by: "Ana", text: "Check this." }] });
+  const marks = page.locator(".comment-mark");
+  const line = page.locator('[data-region="b"]');
+  await line.click();
+  await page.keyboard.press("ControlOrMeta+c");
+  await page.mouse.click(300, 500);
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(page.locator(".region.math")).toHaveCount(3);
+  await expect(marks).toHaveCount(1);
+  await expect(mark(page, "b")).toBeVisible();
+
+  await line.click();
+  await page.keyboard.press("ControlOrMeta+x");
+  await expect(marks).toHaveCount(0);
+  await page.mouse.click(300, 600);
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(page.locator(".region.math.selected .comment-mark")).toBeVisible();
+  await expect(marks).toHaveCount(1);
+});
+
 test.describe("on a phone", () => {
   const { defaultBrowserType: _, ...phone } = devices["iPhone 13"];
   // the longest words of the three languages

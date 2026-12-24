@@ -75,7 +75,7 @@ import {
   updateRegion,
 } from "./store";
 import { openComments } from "./CommentPanel";
-import { conversationOn } from "./comments";
+import { conversationOn, moveComments } from "./comments";
 import { allBordered, HIGHLIGHTS, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
 import type { Region, RegionView } from "./types";
 
@@ -88,10 +88,13 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|svg|webp)$/i;
 /** What was copied last in this window: the fallback when the system clipboard can't be read. */
 let internalClipboard: Clip | null = null;
 
-function cloneWithNewIds(r: Region): Region {
+/** `renamed` takes each region's id and its copy's. */
+function cloneWithNewIds(r: Region, renamed: Map<string, string>): Region {
   const copy = structuredClone(unwrap(r)) as Region;
   const renew = (x: Region) => {
-    x.id = newId();
+    const id = newId();
+    renamed.set(x.id, id);
+    x.id = id;
     x.regions?.forEach(renew);
   };
   renew(copy);
@@ -325,14 +328,17 @@ export function pasteRegions(regions: Region[], nearOriginal = false) {
   }
   // page view: the group moves left as a whole until it starts on the paper
   const shift = Math.min(0, maxContentX() - Math.max(...regions.map((r) => r.at[0] - minX + tx)));
+  const renamed = new Map<string, string>();
   const pasted = regions.map((r) => {
-    const c = cloneWithNewIds(r);
+    const c = cloneWithNewIds(r, renamed);
     // on the free canvas a caret above or left of the start is kept: `regroup` shifts the document
     const at: [number, number] = [snap(c.at[0] - minX + tx + shift), snap(c.at[1] - minY + ty)];
     c.at = layout().pageView ? [Math.max(0, at[0]), Math.max(0, at[1])] : at;
     return c;
   });
   mutate((d) => {
+    // cut and pasted, a region was moved: what was said about it goes along; a copy's stays
+    moveComments(d, renamed);
     d.regions.push(...pasted);
   });
   regroup(pasted.map((r) => r.id));

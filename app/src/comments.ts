@@ -4,7 +4,7 @@
 // the document says: they never print or export, and don't put a signature out of date.
 import { createMemo, createRoot } from "solid-js";
 import { changeReview, reviewOf, today } from "./review";
-import { layout, newId, state } from "./store";
+import { findDraft, layout, newId, state } from "./store";
 import type { Comment, Doc } from "./types";
 
 /** The document's comments, oldest first; anything in the file that isn't one is not shown. */
@@ -64,6 +64,14 @@ export const addComment = (region: string, by: string, text: string) =>
 export const removeComment = (id: string) => change((all) => all.filter((c) => c?.id !== id));
 
 export const removeConversation = (region: string) => change((all) => all.filter((c) => c?.region !== region));
+
+/** Comments on regions no longer in `d` go to the region each came back as (`renamed`, old id to new). */
+export function moveComments(d: Doc, renamed: ReadonlyMap<string, string>) {
+  for (const c of commentsOf(d)) {
+    const to = renamed.get(c.region);
+    if (to && !findDraft(d, c.region)) c.region = to;
+  }
+}
 
 export const resolveConversation = (region: string, resolved: boolean) =>
   change((all) =>
