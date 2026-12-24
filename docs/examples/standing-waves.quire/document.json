@@ -1,0 +1,141 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Standing waves",
+    "authors": [
+      "Physics 101"
+    ],
+    "lang": "en"
+  },
+  "settings": {
+    "display": {
+      "decimals": 1,
+      "resultUnits": "working"
+    }
+  },
+  "styles": {
+    "numbering": {
+      "headings": "1.1"
+    },
+    "typography": 2
+  },
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {
+      "top": "14mm",
+      "right": "17mm",
+      "bottom": "14mm",
+      "left": "17mm"
+    }
+  },
+  "regions": [
+    {
+      "id": "title3",
+      "kind": "text",
+      "at": [
+        0,
+        0
+      ],
+      "text": "{.title}\n# Standing waves on a drum"
+    },
+    {
+      "id": "introb",
+      "kind": "text",
+      "at": [
+        0,
+        54
+      ],
+      "text": "A square membrane fixed at its edges. Change the mode numbers and watch the shape and the pitch follow.",
+      "width": 640
+    },
+    {
+      "id": "modena",
+      "kind": "math",
+      "at": [
+        0,
+        117
+      ],
+      "expr": "n := 2",
+      "note": "waves along x"
+    },
+    {
+      "id": "modemb",
+      "kind": "math",
+      "at": [
+        324,
+        117
+      ],
+      "expr": "m := 2",
+      "note": "waves along y"
+    },
+    {
+      "id": "sideaa",
+      "kind": "math",
+      "at": [
+        0,
+        153
+      ],
+      "expr": "a := 40 cm",
+      "note": "side"
+    },
+    {
+      "id": "speeda",
+      "kind": "math",
+      "at": [
+        324,
+        153
+      ],
+      "expr": "c := 60 m/s",
+      "note": "wave speed"
+    },
+    {
+      "id": "freqaa",
+      "kind": "math",
+      "at": [
+        0,
+        198
+      ],
+      "expr": "f := c/(2*a)*sqrt(n^2 + m^2)",
+      "show": "value",
+      "display": {
+        "unit": "Hz"
+      },
+      "note": "pitch"
+    },
+    {
+      "id": "shapea",
+      "kind": "math",
+      "at": [
+        0,
+        261
+      ],
+      "expr": "z(x, y) := sin(n*π*x)*sin(m*π*y)",
+      "note": "shape"
+    },
+    {
+      "id": "plotza",
+      "kind": "plot3d",
+      "at": [
+        0,
+        306
+      ],
+      "size": [
+        648,
+        360
+      ],
+      "series": [
+        {
+          "surface": "z(x, y)",
+          "xrange": "0..1",
+          "yrange": "0..1"
+        }
+      ],
+      "camera": {
+        "azimuth": -55,
+        "elevation": 32,
+        "distance": 3
+      }
+    }
+  ]
+}

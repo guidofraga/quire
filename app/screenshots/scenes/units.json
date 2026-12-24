@@ -1,0 +1,99 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Units",
+    "lang": "en"
+  },
+  "settings": {
+    "display": {
+      "decimals": 2,
+      "resultUnits": "working"
+    }
+  },
+  "styles": {
+    "numbering": {
+      "headings": "1.1"
+    },
+    "typography": 2
+  },
+  "page": {
+    "view": "pages",
+    "paper": "A5",
+    "margins": {
+      "top": "14mm",
+      "right": "14mm",
+      "bottom": "14mm",
+      "left": "14mm"
+    }
+  },
+  "regions": [
+    {
+      "id": "title4",
+      "kind": "text",
+      "at": [0, 0],
+      "text": "{.title}\n# Units, checked as you type"
+    },
+    {
+      "id": "d2len2",
+      "kind": "math",
+      "at": [0, 63],
+      "expr": "d := 2 m + 30 cm",
+      "show": "value",
+      "display": {
+        "unit": "m"
+      },
+      "note": "mixed units add up"
+    },
+    {
+      "id": "vspeed",
+      "kind": "math",
+      "at": [0, 108],
+      "expr": "v := 90 km/h",
+      "show": "value",
+      "display": {
+        "unit": "m/s"
+      },
+      "note": "converted"
+    },
+    {
+      "id": "fweigh",
+      "kind": "math",
+      "at": [0, 153],
+      "expr": "F := 1200 kg*g",
+      "show": "value",
+      "display": {
+        "unit": "kN"
+      },
+      "note": "weight of a car"
+    },
+    {
+      "id": "ptyres",
+      "kind": "math",
+      "at": [0, 198],
+      "expr": "p := F/(4*180 cm^2)",
+      "show": "value",
+      "display": {
+        "unit": "kPa"
+      },
+      "note": "under its tyres"
+    },
+    {
+      "id": "wstops",
+      "kind": "math",
+      "at": [0, 261],
+      "expr": "W := 1/2*1200 kg*v^2",
+      "show": "value",
+      "display": {
+        "unit": "kJ"
+      },
+      "note": "energy to stop it"
+    },
+    {
+      "id": "adderr",
+      "kind": "math",
+      "at": [0, 333],
+      "expr": "d + F",
+      "show": "value"
+    }
+  ]
+}

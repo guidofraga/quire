@@ -1,0 +1,148 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Loads on a floor beam",
+    "lang": "en"
+  },
+  "settings": {
+    "display": {
+      "decimals": 2,
+      "resultUnits": "working"
+    }
+  },
+  "styles": {
+    "typography": 2
+  },
+  "page": {
+    "view": "pages",
+    "paper": "A5",
+    "margins": {
+      "top": "14mm",
+      "right": "14mm",
+      "bottom": "14mm",
+      "left": "14mm"
+    },
+    "footer": {
+      "right": "{page} / {pages}"
+    }
+  },
+  "regions": [
+    {
+      "id": "on299o",
+      "kind": "text",
+      "at": [
+        0,
+        0
+      ],
+      "text": "{.title}\n# Loads on a floor beam"
+    },
+    {
+      "id": "6qz2hb",
+      "kind": "text",
+      "at": [
+        0,
+        48
+      ],
+      "text": "What the beam carries, with the partial factors applied."
+    },
+    {
+      "id": "fmbq8d",
+      "kind": "table",
+      "at": [
+        0,
+        111
+      ],
+      "name": "loads",
+      "header": {
+        "row": true
+      },
+      "columns": [
+        {
+          "width": 116
+        },
+        {
+          "width": 124,
+          "align": "right"
+        },
+        {
+          "width": 72,
+          "align": "right"
+        },
+        {
+          "width": 120,
+          "align": "right"
+        }
+      ],
+      "rows": [
+        [
+          "Load",
+          "Characteristic",
+          "γ",
+          "Design"
+        ],
+        [
+          "Floor slab",
+          "7.2 kN/m",
+          "1.35",
+          "=B2*C2"
+        ],
+        [
+          "Finishes",
+          "2.4 kN/m",
+          "1.35",
+          "=B3*C3"
+        ],
+        [
+          "People",
+          "6 kN/m",
+          "1.5",
+          "=B4*C4"
+        ],
+        [
+          "Total",
+          "=SUM(B2:B4)",
+          "",
+          "=SUM(D2:D4)"
+        ]
+      ]
+    },
+    {
+      "id": "34wrjo",
+      "kind": "math",
+      "at": [
+        0,
+        294
+      ],
+      "expr": "q := loads[5, 4]",
+      "show": "value",
+      "note": "read from the table",
+      "display": {
+        "unit": "kN/m"
+      }
+    },
+    {
+      "id": "ot9ik3",
+      "kind": "math",
+      "at": [
+        0,
+        338
+      ],
+      "expr": "L := 6 m",
+      "note": "span"
+    },
+    {
+      "id": "7fss6m",
+      "kind": "math",
+      "at": [
+        0,
+        376
+      ],
+      "expr": "M := q*L^2/8",
+      "show": "value",
+      "display": {
+        "unit": "kN*m"
+      },
+      "note": "design moment"
+    }
+  ]
+}

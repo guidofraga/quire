@@ -18,6 +18,6 @@
     { "id": "c05", "kind": "math", "at": [0, 261], "expr": "int(f(x), x, 0, 2)", "show": "symbolic", "note": "signed area from 0 to 2" },
     { "id": "c06", "kind": "math", "at": [0, 324], "expr": "lim(sin(x)/x, x, 0)", "show": "symbolic" },
     { "id": "c07", "kind": "math", "at": [306, 324], "expr": "series(e^x, x, 0, 4)", "show": "symbolic" },
-    { "id": "c08", "kind": "plot2d", "at": [0, 396], "size": [520, 250], "series": [{ "y": "f(x)", "x": "x", "range": "-2..2", "label": "f(x)" }, { "y": "3*x^2-3", "x": "x", "range": "-2..2", "label": "f′(x)" }], "grid": true, "extrema": true, "caption": { "text": "The cubic and its derivative" } }
+    { "id": "c08", "kind": "plot2d", "at": [0, 396], "size": [520, 250], "series": [{ "y": "f(x)", "x": "x", "range": "-2..2", "label": "f(x)" }, { "y": "3*x^2-3", "x": "x", "range": "-2..2", "label": "f′(x)" }], "grid": true, "extrema": true, "legend": "bottom-right", "caption": { "text": "The cubic and its derivative" } }
   ]
 }

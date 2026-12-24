@@ -1,0 +1,303 @@
+{
+  "format": "quire/1",
+  "meta": {
+    "title": "Footbridge girder",
+    "authors": [
+      "A. Engineer"
+    ],
+    "lang": "en"
+  },
+  "settings": {
+    "display": {
+      "decimals": 1,
+      "resultUnits": "working"
+    }
+  },
+  "styles": {
+    "numbering": {
+      "headings": "1.1"
+    },
+    "typography": 2
+  },
+  "page": {
+    "view": "pages",
+    "paper": "A4",
+    "margins": {
+      "top": "14mm",
+      "right": "17mm",
+      "bottom": "14mm",
+      "left": "17mm"
+    },
+    "orientation": "landscape",
+    "footer": {
+      "left": "{title}",
+      "right": "{page} / {pages}",
+      "color": "#6e737c"
+    }
+  },
+  "regions": [
+    {
+      "id": "title2",
+      "kind": "text",
+      "at": [
+        0,
+        0
+      ],
+      "text": "{.title}\n# Footbridge girder"
+    },
+    {
+      "id": "introa",
+      "kind": "text",
+      "at": [
+        0,
+        54
+      ],
+      "text": "Two IPE 500 girders in S275 steel carry a 14 m footbridge. This page checks one of them at midspan.",
+      "width": 980
+    },
+    {
+      "id": "dataaa",
+      "kind": "text",
+      "at": [
+        0,
+        99
+      ],
+      "text": "# Data"
+    },
+    {
+      "id": "spanaa",
+      "kind": "math",
+      "at": [
+        0,
+        144
+      ],
+      "expr": "L := 14 m",
+      "note": "span"
+    },
+    {
+      "id": "loadda",
+      "kind": "math",
+      "at": [
+        243,
+        144
+      ],
+      "expr": "q.d := 18 kN/m",
+      "note": "design load"
+    },
+    {
+      "id": "steela",
+      "kind": "math",
+      "at": [
+        513,
+        144
+      ],
+      "expr": "f.y := 275 MPa",
+      "note": "S275"
+    },
+    {
+      "id": "modula",
+      "kind": "math",
+      "at": [
+        765,
+        144
+      ],
+      "expr": "W.pl := 2194 cm^3",
+      "note": "IPE 500"
+    },
+    {
+      "id": "youngs",
+      "kind": "math",
+      "at": [
+        0,
+        180
+      ],
+      "expr": "E := 210 GPa",
+      "note": "steel"
+    },
+    {
+      "id": "loadka",
+      "kind": "math",
+      "at": [
+        243,
+        180
+      ],
+      "expr": "q.k := 8 kN/m",
+      "note": "service load"
+    },
+    {
+      "id": "inerti",
+      "kind": "math",
+      "at": [
+        765,
+        180
+      ],
+      "expr": "I := 48200 cm^4",
+      "note": "IPE 500"
+    },
+    {
+      "id": "bendin",
+      "kind": "text",
+      "at": [
+        0,
+        225
+      ],
+      "text": "# Bending"
+    },
+    {
+      "id": "momenx",
+      "kind": "math",
+      "at": [
+        0,
+        270
+      ],
+      "expr": "M(x) := q.d*x*(L - x)/2"
+    },
+    {
+      "id": "plotma",
+      "kind": "plot2d",
+      "at": [
+        477,
+        279
+      ],
+      "size": [
+        513,
+        180
+      ],
+      "series": [
+        {
+          "y": "M(x)",
+          "x": "x",
+          "range": "0 m..L",
+          "style": {
+            "width": 2.5
+          }
+        }
+      ],
+      "axes": {
+        "x": {
+          "unit": "m"
+        },
+        "y": {
+          "unit": "kN*m",
+          "label": "Moment",
+          "max": 600
+        }
+      },
+      "grid": true,
+      "extrema": true
+    },
+    {
+      "id": "moment",
+      "kind": "math",
+      "at": [
+        0,
+        324
+      ],
+      "expr": "M.Ed := M(L/2)",
+      "show": "value",
+      "display": {
+        "unit": "kN*m"
+      },
+      "background": "#fff3bf"
+    },
+    {
+      "id": "resist",
+      "kind": "math",
+      "at": [
+        0,
+        378
+      ],
+      "expr": "M.Rd := W.pl*f.y",
+      "show": "value",
+      "display": {
+        "unit": "kN*m"
+      }
+    },
+    {
+      "id": "checkm",
+      "kind": "math",
+      "at": [
+        0,
+        414
+      ],
+      "expr": "M.Ed <= M.Rd",
+      "show": "value",
+      "note": "bending"
+    },
+    {
+      "id": "deflec",
+      "kind": "text",
+      "at": [
+        0,
+        459
+      ],
+      "text": "# Deflection"
+    },
+    {
+      "id": "deltax",
+      "kind": "math",
+      "at": [
+        0,
+        504
+      ],
+      "expr": "δ(x) := q.k*x*(L^3 - 2*L*x^2 + x^3)/(24*E*I)"
+    },
+    {
+      "id": "plotda",
+      "kind": "plot2d",
+      "at": [
+        477,
+        513
+      ],
+      "size": [
+        513,
+        162
+      ],
+      "series": [
+        {
+          "y": "-δ(x)",
+          "x": "x",
+          "range": "0 m..L",
+          "style": {
+            "width": 2.5,
+            "color": "#e8590c"
+          }
+        }
+      ],
+      "axes": {
+        "x": {
+          "unit": "m"
+        },
+        "y": {
+          "unit": "mm",
+          "label": "Deflection"
+        }
+      },
+      "grid": true
+    },
+    {
+      "id": "deltam",
+      "kind": "math",
+      "at": [
+        0,
+        567
+      ],
+      "expr": "δ.max := δ(L/2)",
+      "show": "value",
+      "display": {
+        "unit": "mm"
+      }
+    },
+    {
+      "id": "checkd",
+      "kind": "math",
+      "at": [
+        0,
+        621
+      ],
+      "expr": "δ.max <= L/350",
+      "show": "value",
+      "note": "deflection"
+    }
+  ]
+}
