@@ -1,17 +1,19 @@
 // A region's comments (comments.ts): the mark beside it, and the panel that shows and answers them.
 import { createSignal, For, Show } from "solid-js";
 import { announce } from "./a11y";
-import { addComment, conversationOn, removeComment, resolveConversation } from "./comments";
+import { addComment, conversationOn, removeComment, resolveConversation, writer } from "./comments";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { writtenDate } from "./labels";
 import { markTargets } from "./highlight";
 import { closePopover, openPopoverAt } from "./Popover";
 import { setSigner, signer } from "./review";
-import { commitEditing, flash, revealRegion } from "./store";
+import { commitEditing, flash, loadCount, revealRegion } from "./store";
 
 /** Said but not sent, by region: a click outside the panel closes it, and must not lose this. */
 const drafts = new Map<string, string>();
+/** A copy of a document has the same region ids: what was begun in one must not show in the other. */
+const draftOf = (region: string) => `${loadCount()}:${region}`;
 
 /** The mark beside a region somebody commented on; one with nothing open shows none. */
 export function CommentMark(props: { region: string }) {
@@ -60,8 +62,9 @@ export function commentOnSelection() {
 }
 
 function Panel(props: { region: string }) {
+  const draftKey = draftOf(props.region);
   const [name, setName] = createSignal(signer());
-  const [text, setText] = createSignal(drafts.get(props.region) ?? "");
+  const [text, setText] = createSignal(drafts.get(draftKey) ?? "");
   const known = !!signer();
   let nameInput!: HTMLInputElement;
   let list: HTMLUListElement | undefined;
@@ -77,7 +80,7 @@ function Panel(props: { region: string }) {
     setSigner(who);
     // an answer opens a resolved conversation again: the new comment is not resolved
     addComment(props.region, who, said);
-    drafts.delete(props.region);
+    drafts.delete(draftKey);
     setText("");
     announce(t("comments.added"));
     list?.lastElementChild?.scrollIntoView({ block: "nearest" });
@@ -92,8 +95,8 @@ function Panel(props: { region: string }) {
                 {(one) => (
                   <li classList={{ resolved: !!one.resolved }}>
                     <div class="comment-head">
-                      <strong>{one.by}</strong>
-                      <span>{writtenDate(one.date ?? "")}</span>
+                      <strong>{writer(one)}</strong>
+                      <span>{writtenDate(one.date)}</span>
                       <button
                         class="insp-mini"
                         title={t("comments.delete")}
@@ -145,7 +148,7 @@ function Panel(props: { region: string }) {
           value={text()}
           onInput={(e) => {
             setText(e.currentTarget.value);
-            drafts.set(props.region, e.currentTarget.value);
+            drafts.set(draftKey, e.currentTarget.value);
           }}
         />
         <div class="comment-send">

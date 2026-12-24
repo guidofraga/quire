@@ -55,7 +55,7 @@ const regions = (ids: string[]) => ids.flatMap((id) => layout().byId.get(id)?.re
 
 /** The highlight these regions share: a colour, `null` for none, `undefined` when they differ. */
 export function sharedHighlight(ids: string[]): string | null | undefined {
-  const all = new Set(regions(ids).map((r) => r.background?.toLowerCase() ?? null));
+  const all = new Set(regions(ids).map((r) => (typeof r.background === "string" ? r.background.toLowerCase() : null)));
   return all.size === 1 ? [...all][0] : undefined;
 }
 

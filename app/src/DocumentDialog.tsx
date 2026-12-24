@@ -3,6 +3,7 @@ import { createSignal, For, type JSX, onCleanup, onMount, Show } from "solid-js"
 import { useModal } from "./a11y";
 import { addBackground, pickAsset, setDocumentDisplay } from "./actions";
 import { documentDisplay, type ResultDisplay } from "./resultDisplay";
+import { joined } from "./fields";
 import { defaultLabel } from "./labels";
 import { defaultBodySize, typeset, withTextStyle } from "./typography";
 import { Check, Field, Select } from "./controls";
@@ -91,7 +92,7 @@ export function DocumentTab() {
         </Field>
         <Field label={t("inspector.authors")} hint={t("inspector.authorsHint")}>
           <Text
-            value={((meta().authors as string[] | undefined) ?? []).join(", ")}
+            value={joined(meta().authors)}
             onCommit={(v) =>
               set(["meta", "authors"])(
                 v

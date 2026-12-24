@@ -915,6 +915,70 @@ fn the_summary_of_inputs_lists_what_the_document_is_given() -> TestResult {
 }
 
 #[test]
+fn the_summaries_list_what_a_collapsed_area_hides() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "regions": [
+            {"id": "s", "kind": "toc", "of": "inputs", "at": [0, 0]},
+            {"id": "c", "kind": "toc", "of": "checks", "at": [0, 100]},
+            {"id": "ar", "kind": "area", "title": "Data", "height": 120, "collapsed": true, "at": [0, 200], "regions": [
+                {"id": "a", "kind": "math", "expr": "L := 6 m", "at": [0, 30]},
+                {"id": "f", "kind": "math", "expr": "L < 5 m", "show": "value", "at": [0, 60]}
+            ]}
+        ]
+    });
+    let pages = [("ar".to_string(), 3)].into();
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions { pages, ..DocxOptions::default() }, None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    let paras: Vec<String> = xml.descendants().filter(|n| is(n, W, "p")).map(|p| words(&p)).collect();
+    assert_eq!(paras[1], "L≔6\u{2009}m4", "the value, and the page of the area: {paras:?}");
+    assert_eq!(paras[3], "1 of 1 failing", "{paras:?}");
+    // the lines are not in the file, so no row leads to one
+    assert_eq!(xml.descendants().filter(|n| is(n, W, "hyperlink")).count(), 0);
+    Ok(())
+}
+
+#[test]
+fn tables_solve_blocks_and_areas_are_set_apart_in_word_too() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "regions": [
+            {"id": "t", "kind": "table", "rows": [["1", "2"]], "caption": {"text": "Loads"}, "at": [0, 0], "border": true},
+            {"id": "s", "kind": "solve", "guesses": ["x := 1"], "given": ["x^2 = 4"], "find": "r := find(x)",
+             "at": [0, 90], "border": true, "background": "#d8f5dc"},
+            {"id": "ar", "kind": "area", "title": "Result", "height": 100, "at": [0, 250], "border": true,
+             "background": "#fff3bf", "regions": [
+                {"id": "a", "kind": "math", "expr": "A := 2 m", "at": [0, 30]},
+                {"id": "b", "kind": "math", "expr": "B := 3 m", "at": [200, 30]}
+            ]},
+            {"id": "z", "kind": "math", "expr": "Z := 9 m", "at": [0, 400]}
+        ]
+    });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    // the boxes: tables with the box's colour on their four sides, and no box round the caption
+    let boxed: Vec<String> = xml
+        .descendants()
+        .filter(|n| is(n, W, "tblBorders"))
+        .filter(|n| n.children().filter(|c| attr(c, "color") == Some(super::BOX_COLOR)).count() == 4)
+        .filter_map(|n| n.ancestors().find(|a| is(a, W, "tbl")).map(|t| words(&t)))
+        .collect();
+    assert_eq!(boxed.len(), 3, "{boxed:?}");
+    assert!(boxed[2].contains("Result") && boxed[2].contains("A≔") && boxed[2].contains("B≔"), "{boxed:?}");
+    assert!(!boxed[2].contains('Z'), "{boxed:?}");
+    assert_eq!(xml.descendants().filter(|n| is(n, W, "pBdr") && n.children().count() == 4).count(), 0);
+    let filled = |c: &str| {
+        xml.descendants().any(|n| is(&n, W, "tcPr") && n.children().any(|s| attr(&s, "fill") == Some(c)))
+    };
+    assert!(filled("D8F5DC") && filled("FFF3BF"));
+    // a cell ends in a paragraph, or Word calls the file damaged
+    for cell in xml.descendants().filter(|n| is(n, W, "tc")) {
+        assert!(cell.children().rfind(|c| c.is_element()).is_some_and(|c| is(&c, W, "p")));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_cover_page_keeps_its_space_in_word() -> TestResult {
     let doc = |title: &str| {
         serde_json::json!({

@@ -41,7 +41,7 @@ SwiftUI gives the most native feel, but:
 |---|---|
 | WebKitGTK on Linux is the weakest webview. | macOS-first anyway; Linux is "works", not "flagship". Keep rendering on boring, well-supported primitives (absolutely positioned DOM, Canvas2D, WebGL2). |
 | WebView feels "webby". | No web-style scrollbars or hover effects. Use SF Pro / system font, native menus, native context menus (Tauri `Menu::popup`), ⌘-shortcuts registered on the native side, respect `prefers-reduced-motion` and accent color. |
-| IPC overhead per keystroke. | Math editing state lives in the frontend. Only *committed* edits cross IPC, as small patches. Layout results come back as compact binary (MessagePack) glyph lists. **What was built:** the whole document crosses as JSON after every edit (Tauri's `invoke`), and the evaluated report comes back as JSON. Evaluating a typical document takes well under a millisecond, so patches and a binary format would add complexity without a measurable gain. |
+| IPC overhead per keystroke. | Math editing state lives in the frontend. Only *committed* edits cross IPC, as small patches. Layout results come back as compact binary (MessagePack) glyph lists. **What was built:** the whole document crosses as JSON after every edit (Tauri's `invoke`), and the evaluated report comes back as JSON. Evaluating a typical document takes about a millisecond, so patches and a binary format would add complexity without a measurable gain. |
 
 ## 2. Computation engine
 

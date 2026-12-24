@@ -3,7 +3,7 @@
 // counted in the status bar and listed by Insert ▸ Summary of Checks.
 import { createMemo, createRoot } from "solid-js";
 import { t } from "./i18n";
-import { layout, localized, state } from "./store";
+import { layout, localized, pageOf, state } from "./store";
 import type { Expr, Region, RegionView } from "./types";
 
 const PASS = /^(ok|pass(es|ed)?|yes|safe|satisfied|sim|atende|ok!|conforme|cumple|si|sí|erfüllt|ja)$/i;
@@ -64,22 +64,22 @@ export interface Check {
 const sameCheck = (a: Check, b: Check) =>
   a.id === b.id && a.pass === b.pass && a.page === b.page && a.row === b.row && a.cell?.join() === b.cell?.join();
 
-/** Every check in reading order; unchanged by a layout change that moves no check. */
+/** Every check in reading order, those in a collapsed area too: one that fails there still fails; unchanged by a layout change that moves no check. */
 export const checks = createRoot(() =>
   createMemo(
     (): Check[] => {
       const out: Check[] = [];
       for (const p of layout().list) {
-        if (p.hidden) continue;
+        const page = pageOf(p);
         const r = p.region;
         const v = state.views[r.id];
         const m = mathCheck(r, v);
-        if (m !== null) out.push({ id: r.id, pass: m, page: p.page });
+        if (m !== null) out.push({ id: r.id, pass: m, page });
         v?.cells?.forEach((row, i) =>
           row.forEach((cell, j) => {
             const c = cell.verdict ?? null;
             const rows = Array.isArray(r.rows) ? (r.rows as string[][]) : [];
-            if (c !== null) out.push({ id: r.id, pass: c, cell: [i, j], row: rows[i]?.[0] ?? "", page: p.page });
+            if (c !== null) out.push({ id: r.id, pass: c, cell: [i, j], row: rows[i]?.[0] ?? "", page });
           }),
         );
       }

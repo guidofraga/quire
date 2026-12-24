@@ -3,6 +3,7 @@
 // headings and link targets from the page view.
 
 import { directPdf, isMac } from "./api";
+import { joined } from "./fields";
 import { layout, localized, type Placed, state } from "./store";
 import type { Doc, Localized } from "./types";
 
@@ -111,8 +112,6 @@ export interface PdfInfo {
   /** How many sheets the page view prints. */
   pages: number;
 }
-
-const joined = (v: unknown) => (Array.isArray(v) ? v.map(String).join(", ") : typeof v === "string" ? v : "");
 
 /** The document's details, as the PDF's properties show them. */
 export function pdfMeta(doc: Doc, fallbackTitle: string): Omit<PdfInfo, "outline" | "targets" | "links" | "pages"> {

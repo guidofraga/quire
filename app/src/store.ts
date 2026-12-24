@@ -287,6 +287,9 @@ let loads = 0;
  */
 export const loadCount = () => loads;
 
+/** The same for what is on screen: an effect that reads it runs again when another document opens. */
+export const [documentShown, setDocumentShown] = createSignal(0);
+
 let opens = 0;
 
 /**
@@ -304,6 +307,7 @@ export function startOpen(): () => boolean {
 export function loadDoc(doc: Doc, path: string | null, origin: string | null = null) {
   importSettle = null;
   loads++;
+  setDocumentShown(loads);
   edited = false;
   settled.clear();
   // nothing of the last document's edit carries over
@@ -369,6 +373,17 @@ export interface Placed {
    * page, the first on `page`. Unset when the region is drawn whole.
    */
   parts?: Part[];
+}
+
+/** The page a region is found on: that of the collapsed area it is in, when it isn't shown. */
+export function pageOf(p: Placed): number {
+  let at = p;
+  while (at.hidden) {
+    const up = at.parent && layout().byId.get(at.parent.id);
+    if (!up) break;
+    at = up;
+  }
+  return at.page;
 }
 
 /** One page's share of a split region: its content from `from` to `to` px below the region's top. */

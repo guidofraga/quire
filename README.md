@@ -73,7 +73,7 @@ Every picture is a real document, photographed by the app's own test setup (`npm
 ## Why Quire
 
 - **Units everywhere.** Type `12 kN/m` and `6 m`, and the moment comes out in kN·m. A wrong unit is an error, not a wrong answer.
-- **Results you can trust.** Every change re-evaluates the whole document in well under a millisecond, and the test suite checks real reports against results worked out independently.
+- **Results you can trust.** Every change re-evaluates the whole document, in about a millisecond for a typical one, and the test suite checks real reports against results worked out independently.
 - **It reads like paper.** Fractions, roots and matrices are typeset as you type, next to text, tables and plots, on pages that print and export to PDF with bookmarks and links.
 - **Your files.** Documents are readable JSON that diffs well in Git; a notebook is an ordinary folder. Nothing is locked in, and every document opens in later versions.
 - **Opens SMath Studio worksheets.** `.sm` files open as Quire documents and compute the same results, with the spreadsheets they read through `importData` carried inside.

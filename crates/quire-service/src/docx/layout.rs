@@ -29,25 +29,25 @@ pub(super) enum Flow<'a> {
     Grid { cols: Vec<f64>, rows: Vec<(f64, Vec<Vec<Item<'a>>>)> },
 }
 
-/// Regions with absolute positions, areas expanded, in reading order; with whether each is
-/// hidden by a collapsed area above it.
-pub(super) fn placed(doc: &Document) -> Vec<(&Region, f64, f64, bool)> {
+/// Regions with absolute positions, areas expanded, in reading order; with the collapsed area
+/// each is hidden in, the outermost one, if any.
+pub(super) fn placed(doc: &Document) -> Vec<(&Region, f64, f64, Option<&Region>)> {
     fn walk<'a>(
         regions: &'a [Region],
         ox: f64,
         oy: f64,
-        hidden: bool,
-        out: &mut Vec<(&'a Region, f64, f64, bool)>,
+        hidden: Option<&'a Region>,
+        out: &mut Vec<(&'a Region, f64, f64, Option<&'a Region>)>,
     ) {
         for r in regions {
             let (x, y) = (ox + r.at[0], oy + r.at[1]);
             out.push((r, x, y, hidden));
             let collapsed = r.extra.get("collapsed").and_then(Json::as_bool).unwrap_or(false);
-            walk(&r.regions, x, y, hidden || collapsed, out);
+            walk(&r.regions, x, y, hidden.or(collapsed.then_some(r)), out);
         }
     }
     let mut out = Vec::new();
-    walk(&doc.regions, 0.0, 0.0, false, &mut out);
+    walk(&doc.regions, 0.0, 0.0, None, &mut out);
     out.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.1.total_cmp(&b.1)));
     out
 }
@@ -133,7 +133,8 @@ pub(super) fn size(
 /// The page's flow: bands of regions that overlap vertically become rows of a grid when they
 /// stand in more than one column. Consecutive rows with the same columns share one grid, so a
 /// block of `a := 1   b := 2` lines is one table, as it reads on the page.
-pub(super) fn flow(items: Vec<Item<'_>>) -> Vec<Flow<'_>> {
+/// `above`: where the regions written before these end, if there are any.
+pub(super) fn flow(items: Vec<Item<'_>>, above: Option<f64>) -> Vec<Flow<'_>> {
     // bands: regions that overlap in height
     let mut bands: Vec<(f64, f64, Vec<Item>)> = Vec::new();
     for it in items {
@@ -151,7 +152,7 @@ pub(super) fn flow(items: Vec<Item<'_>>) -> Vec<Flow<'_>> {
         }
     }
     let mut out: Vec<Flow> = Vec::new();
-    let mut prev_bottom: Option<f64> = None;
+    let mut prev_bottom = above;
     for (top, bottom, list) in bands {
         let gap = prev_bottom.map_or(0.0, |b| (top - b).max(0.0));
         prev_bottom = Some(prev_bottom.map_or(bottom, |b| b.max(bottom)));
@@ -262,7 +263,7 @@ mod tests {
     fn items(d: &Document) -> Vec<Item<'_>> {
         placed(d)
             .into_iter()
-            .filter(|p| !p.3)
+            .filter(|p| p.3.is_none())
             .map(|(r, x, y, _)| {
                 let (w, h) = size(r, x, 680.0, &BTreeMap::new(), &BTreeMap::new(), None);
                 Item { region: r, x, y, w, h }
@@ -283,7 +284,7 @@ mod tests {
                 { "id": "h", "kind": "math", "at": [0, 30], "expr": "h := 1" } ] }
         ]))
         .ok_or("document")?;
-        assert_eq!(shape(&flow(items(&d))), ["t", "grid[a|b/c|d]", "e", "z"]);
+        assert_eq!(shape(&flow(items(&d), None)), ["t", "grid[a|b/c|d]", "e", "z"]);
         Ok(())
     }
 
@@ -303,7 +304,7 @@ mod tests {
             { "id": "h", "kind": "math", "at": [0, 300], "expr": "h := 8" }
         ]))
         .ok_or("document")?;
-        assert_eq!(shape(&flow(items(&d))), ["grid[a|b/c|d/e|/f|/|g]", "t", "h"]);
+        assert_eq!(shape(&flow(items(&d), None)), ["grid[a|b/c|d/e|/f|/|g]", "t", "h"]);
         Ok(())
     }
 
@@ -315,7 +316,7 @@ mod tests {
             { "id": "b", "kind": "math", "at": [0, 40], "expr": "b := 2" }
         ]))
         .ok_or("document")?;
-        assert_eq!(shape(&flow(items(&d))), ["grid[a+b|p]"]);
+        assert_eq!(shape(&flow(items(&d), None)), ["grid[a+b|p]"]);
         Ok(())
     }
 }

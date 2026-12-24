@@ -7,6 +7,9 @@ import { changeReview, reviewOf, today } from "./review";
 import { findDraft, layout, newId, state } from "./store";
 import type { Comment, Doc } from "./types";
 
+/** Who wrote a comment, as the file has it: nothing when that isn't a name. */
+export const writer = (c: Comment): string => (typeof c.by === "string" ? c.by : "");
+
 /** The document's comments, oldest first; anything in the file that isn't one is not shown. */
 export function commentsOf(doc: Doc): Comment[] {
   const all = reviewOf(doc).comments;

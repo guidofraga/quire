@@ -35,7 +35,7 @@ import {
 } from "./actions";
 import { runMarkCommand } from "./highlight";
 import { commentOnSelection, showComments } from "./CommentPanel";
-import { openConversations } from "./comments";
+import { openConversations, writer } from "./comments";
 import { coverCommand, COVERS, insertCover } from "./covers";
 import { announce, cyclePanes, fromKeyboard, spoken, spokenNow, toolbarKeys } from "./a11y";
 import { Canvas, clientToDoc, focusCanvas, reveal, zoomCenter, zoomToFit } from "./Canvas";
@@ -896,7 +896,7 @@ function openCommentsMenu(e: MouseEvent) {
       const last = comments.at(-1)!;
       const text = last.text.replace(/\s+/g, " ");
       return {
-        label: `${last.by}: ${text.length > 60 ? `${text.slice(0, 59)}…` : text}`,
+        label: `${writer(last)}: ${text.length > 60 ? `${text.slice(0, 59)}…` : text}`,
         run: () => (closeMenu(), showComments(region)),
       };
     }),

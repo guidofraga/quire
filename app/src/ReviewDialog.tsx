@@ -26,7 +26,7 @@ import {
   withdraw,
 } from "./review";
 import { showComments } from "./CommentPanel";
-import { conversations, removeConversation } from "./comments";
+import { conversations, removeConversation, writer } from "./comments";
 import { commitEditing, flash, insertContents, layout, state } from "./store";
 import type { Role } from "./types";
 
@@ -158,15 +158,15 @@ function Dialog() {
                 {(c) => {
                   const last = () => c.comments.at(-1)!;
                   const there = () => layout().byId.has(c.region);
-                  const about = () => `${last().by}: ${last().text.slice(0, 40)}`;
+                  const about = () => `${writer(last())}: ${last().text.slice(0, 40)}`;
                   return (
                     <li class="review-row">
                       <span class="review-who">
                         <span class="review-said">{last().text}</span>
                         <span class="review-when">
                           {[
-                            last().by,
-                            writtenDate(last().date ?? ""),
+                            writer(last()),
+                            writtenDate(last().date),
                             c.comments.length > 1 && t("comments.count", { count: c.comments.length }),
                             !c.open && t("comments.isResolved"),
                             !there() && t("comments.orphan"),
