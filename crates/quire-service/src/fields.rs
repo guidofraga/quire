@@ -7,6 +7,7 @@ use quire_doc::Document;
 use quire_eval::{DisplaySpec, MathInput, Outcome};
 use serde_json::Value as Json;
 
+use crate::cells::{self, Part};
 use crate::localized;
 use crate::text::{self, ResultField};
 
@@ -82,13 +83,14 @@ fn result_fields(doc: &Document) -> Vec<(String, ResultField)> {
 
 /// The result fields in a table's text cells (not its `=` formulas), row by row.
 fn table_fields(r: &quire_doc::Region) -> Vec<ResultField> {
-    let Some(rows) = r.extra.get("rows").and_then(Json::as_array) else { return Vec::new() };
-    rows.iter()
-        .filter_map(Json::as_array)
-        .flatten()
-        .filter_map(Json::as_str)
-        .filter(|s| !s.starts_with('='))
-        .flat_map(|s| text::field_spans(s).into_iter().map(|(a, b)| ResultField::read(&s[a..b])))
+    cells::text_cells(r)
+        .filter(|(_, _, s)| s.contains("{="))
+        .flat_map(|(_, _, s)| {
+            cells::parts(s).into_iter().filter_map(move |p| match p {
+                Part::Field(at) => s.get(at).map(ResultField::read),
+                _ => None,
+            })
+        })
         .collect()
 }
 

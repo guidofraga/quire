@@ -81,7 +81,7 @@ A line with a bracket still open goes on in the next one. An empty line leaves m
 
 ## Tables
 
-A table is written as in Markdown, and works as a spreadsheet: `=B2*C2` is a formula, and `:` in the rule aligns a column. `{name=loads}` above it makes it a variable for the math below, and a line `^ Loads per metre` after it is its caption. `\|` is a bar inside a cell.
+A table is written as in Markdown, and works as a spreadsheet: `=B2*C2` is a formula, and `:` in the rule aligns a column. `{name=loads}` above it makes it a variable for the math below, and a line `^ Loads per metre` after it is its caption. `\|` is a bar inside a cell. A cell can hold math, between a dollar and backticks: `` $`q.d := 5 kN/m` `` defines a variable there, and `` $`M.Sd =` `` shows one; `{*bold*}` and `{_italic_}` mark its text.
 
 ## Plots
 

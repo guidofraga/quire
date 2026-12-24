@@ -38,6 +38,19 @@ describe("which results an edit changed (#238)", () => {
     expect(noteReport([view("s", "5")], now, () => false)).toBe("1 result updated, 1 off screen");
   });
 
+  it("looks for math in a text or a cell where its region is", () => {
+    const table = (cell: string) => ({ id: "t", kind: "table", rows: [[cell]] }) as unknown as Region;
+    const regions = [table("a"), math("s", "s := a")];
+    noteReport([view("t:m0", "1"), view("x:m0", "1"), view("s", "1")], regions);
+    // the table was edited: its own math is the change, not a result of it
+    const said = noteReport(
+      [view("t:m0", "2"), view("x:m0", "2"), view("s", "2")],
+      [table("b"), regions[1]],
+      (id) => id === "x" || id === "s",
+    );
+    expect(said).toBe("2 results updated");
+  });
+
   it("says nothing when no result moved, or when an error replaced it", () => {
     const regions = [math("a", "a := 1"), math("s", "s := a")];
     noteReport([view("s", "1")], regions);

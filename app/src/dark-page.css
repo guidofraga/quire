@@ -87,6 +87,16 @@
       border-color: var(--line);
     }
 
+    .dark-page :is(.table, .sheet):is(.lines-rows, .lines-none) td {
+      border-right-color: transparent;
+      border-left-color: transparent;
+    }
+
+    .dark-page :is(.table, .sheet).lines-none td {
+      border-top-color: transparent;
+      border-bottom-color: transparent;
+    }
+
     .dark-page .solve-block {
       border-left-color: #5f7fb3;
     }
@@ -101,10 +111,10 @@
 
     .dark-page
       :is(
-        .table.head-row tr:first-child td,
-        .table.head-col td:first-child,
-        .sheet.head-row tbody tr:first-of-type td,
-        .sheet.head-col tbody td:first-of-type,
+        .table.head-row:not(.lines-rows, .lines-none) tr:first-child td,
+        .table.head-col:not(.lines-rows, .lines-none) td:first-child,
+        .sheet.head-row:not(.lines-rows, .lines-none) tbody tr:first-of-type td,
+        .sheet.head-col:not(.lines-rows, .lines-none) tbody td:first-of-type,
         .sheet th,
         .sheet-bar,
         .choice-field,

@@ -10,7 +10,7 @@
 mod formula;
 mod functions;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use quire_ast::{BinaryOp, CmpOp, Expr, parse};
 use quire_units::UnitRegistry;
@@ -31,6 +31,9 @@ pub struct TableInput {
     /// Per-column display (unit, decimals); overrides `display`.
     pub columns: Vec<DisplaySpec>,
     pub display: DisplaySpec,
+    /// Cells holding one piece of math, evaluated on its own before the table: what the formulas
+    /// that read the cell get, by (row, column).
+    pub math: BTreeMap<(usize, usize), String>,
 }
 
 /// What one cell shows.
@@ -252,6 +255,8 @@ pub(crate) fn evaluate(
                             formula_units(f, &mut written);
                         }
                         Cell::Formula(parsed)
+                    } else if let Some(e) = t.math.get(&(r, c)).and_then(|m| parse(m).ok()) {
+                        Cell::Value(e)
                     } else if trimmed.is_empty() {
                         Cell::Blank
                     } else if let Some(e) = literal(trimmed, interp.units, !interp.marked_units) {
@@ -331,7 +336,8 @@ pub(crate) fn evaluate(
                 }
                 Err(e) => {
                     data.push(Value::Str("#ERROR".into()));
-                    out.error = Some(e);
+                    // math in a cell says what is wrong itself
+                    out.error = (!t.math.contains_key(&(r, c))).then_some(e);
                 }
             }
             row.push(out);
@@ -415,6 +421,9 @@ pub(crate) fn reads(t: &TableInput, units: &UnitRegistry) -> Vec<String> {
         {
             walk(&f, &mut out);
         }
+    }
+    for m in t.math.values() {
+        out.extend(quire_ast::identifiers(m).into_iter().flatten().map(|(name, _)| name));
     }
     out
 }

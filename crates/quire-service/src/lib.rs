@@ -7,6 +7,7 @@
 pub mod assets;
 pub mod canonical;
 pub mod cases;
+mod cells;
 mod docx;
 pub mod edit;
 pub mod engine;
@@ -222,7 +223,11 @@ fn table_input(r: &quire_doc::Region) -> TableInput {
         .and_then(Json::as_array)
         .map(|rows| {
             rows.iter()
-                .map(|row| row.as_array().map(|c| c.iter().map(cell).collect()).unwrap_or_default())
+                .map(|row| {
+                    row.as_array()
+                        .map(|c| c.iter().map(|v| cells::plain(&cell(v))).collect())
+                        .unwrap_or_default()
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -249,6 +254,10 @@ fn table_input(r: &quire_doc::Region) -> TableInput {
         rows,
         columns,
         display: display_of(r),
+        math: cells::text_cells(r)
+            .filter(|(_, _, s)| s.contains("$`"))
+            .filter_map(|(i, j, s)| Some(((i, j), cells::value_expr(s)?)))
+            .collect(),
     }
 }
 
@@ -359,7 +368,27 @@ pub(crate) fn inline_show(m: &str) -> Option<&'static str> {
     }
 }
 
-/// Math in evaluation order: math regions, inline math inside text (`<id>:m<n>`) and,
+/// Inline math `n` of a text region or a table.
+fn inline_input(region: &str, n: usize, m: &str) -> MathInput {
+    let symbolic = split_symbolic(m);
+    let (expr, show) = match &symbolic {
+        Some(e) => (e.clone(), false),
+        None => split_show(m),
+    };
+    MathInput {
+        id: format!("{region}:m{n}"),
+        expr,
+        show,
+        display: DisplaySpec::default(),
+        table: None,
+        plot: None,
+        symbolic: symbolic.is_some(),
+        solve: None,
+        choice: None,
+    }
+}
+
+/// Math in evaluation order: math regions, inline math inside text and table cells (`<id>:m<n>`) and,
 /// with `tables`, bound tables (`"source"`), so the editor can show their matrix.
 pub fn math_inputs(doc: &Document, tables: bool) -> Vec<MathInput> {
     let lang = doc.meta.get("lang").and_then(Json::as_str);
@@ -390,28 +419,16 @@ pub fn math_inputs(doc: &Document, tables: bool) -> Vec<MathInput> {
             }
             "text" => {
                 let Some(text) = r.extra.get("text").and_then(|t| localized(t, lang)) else { continue };
-                for (n, m) in inline_math(text).into_iter().enumerate() {
-                    let symbolic = split_symbolic(&m);
-                    let (expr, show) = match &symbolic {
-                        Some(e) => (e.clone(), false),
-                        None => split_show(&m),
-                    };
-                    let symbolic = symbolic.is_some();
-                    out.push(MathInput {
-                        id: format!("{}:m{n}", r.id),
-                        expr,
-                        show,
-                        display: DisplaySpec::default(),
-                        table: None,
-                        plot: None,
-                        symbolic,
-                        solve: None,
-                        choice: None,
-                    });
+                for (n, m) in inline_math(text).iter().enumerate() {
+                    out.push(inline_input(&r.id, n, m));
                 }
             }
             // a spreadsheet table always runs: it may define a variable for the math below
             "table" if r.extra.get("rows").is_some_and(Json::is_array) => {
+                // the math in its cells first, so its formulas can read what they define
+                for (n, m) in cells::table_math(r).into_iter().enumerate() {
+                    out.push(inline_input(&r.id, n, m));
+                }
                 out.push(MathInput {
                     id: r.id.clone(),
                     expr: String::new(),
@@ -586,6 +603,7 @@ pub(crate) fn run(doc: &Document, tables: bool) -> Evaluated {
         outcomes = worksheet.run(&inputs);
         fields::settle(&plan.fields, outcomes.get_mut(first..).unwrap_or_default());
     }
+    cells::settle_labels(doc, &mut outcomes);
     Evaluated { inputs, outcomes, worksheet, elapsed_ms: now_ms() - start, unit_errors }
 }
 
@@ -2789,6 +2807,52 @@ mod tests {
         assert_eq!(split_show("a ≤ b ="), ("a ≤ b".to_string(), true));
         assert_eq!(split_show("x := 1"), ("x := 1".to_string(), false));
         assert_eq!(split_show("a <="), ("a <=".to_string(), false));
+        Ok(())
+    }
+
+    #[test]
+    fn math_in_table_cells_defines_and_shows() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let doc = serde_json::json!({
+            "format": "quire/1",
+            "settings": { "display": { "resultUnits": "working" } },
+            "regions": [
+                { "id": "aaaaaa", "kind": "math", "at": [0, 0], "expr": "L := 6 m" },
+                { "id": "bbbbbb", "kind": "table", "at": [0, 40], "name": "T", "rows": [
+                    ["{*Internal forces*}", ""],
+                    ["Load $`q.d`", "$`q.d := 10 kN/m`"],
+                    ["Moment", "$`M.Sd := q.d*L^2/8 =`"],
+                    ["Twice", "=2*B3"],
+                    ["Sum", "=SUM(B3:B4)"],
+                    ["{*5 kN*}", "=A6*2"],
+                    ["=A1", "$`zz =`"],
+                    ["$`I.x`", "$`later`"],
+                    ["5*3*2", "$5 and `x`"]
+                ] },
+                { "id": "cccccc", "kind": "math", "at": [0, 400], "expr": "M.Sd/L", "show": "value" },
+                { "id": "dddddd", "kind": "math", "at": [0, 440], "expr": "T[3, 2]", "show": "value" }
+            ]
+        });
+        let r = report(&doc)?;
+        let by_id = |id: &str| r.regions.iter().find(|v| v.id == id).ok_or_else(|| format!("no region {id}"));
+        assert_eq!(by_id("bbbbbb:m2")?.result_text.as_deref(), Some("45 'kN*'m"));
+        assert_eq!(by_id("cccccc")?.result_text.as_deref(), Some("7.5 'kN"));
+        assert_eq!(by_id("dddddd")?.result_text.as_deref(), Some("45 'kN*'m"));
+        let table = by_id("bbbbbb")?;
+        let cells = table.cells.as_ref().ok_or("no cells")?;
+        let text = |i: usize, j: usize| cells[i][j].text.as_deref();
+        assert_eq!(text(3, 1), Some("90 'kN*'m"));
+        assert_eq!(text(4, 1), Some("135 'kN*'m"));
+        assert_eq!(text(5, 1), Some("10 'kN"));
+        assert_eq!(text(6, 0), Some("\"Internal forces\""));
+        // plain text is as it was
+        assert_eq!((text(8, 0), text(8, 1)), (None, None));
+        // the math says what is wrong with it, once
+        assert!(by_id("bbbbbb:m3")?.error.is_some());
+        assert_eq!(table.error, None);
+        // a symbol on its own is a label: it may come before its definition, or have none
+        for n in [0, 4, 5] {
+            assert_eq!(by_id(&format!("bbbbbb:m{n}"))?.error, None);
+        }
         Ok(())
     }
 

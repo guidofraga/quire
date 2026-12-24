@@ -263,6 +263,23 @@ function ChoiceFields(props: { r: Region }) {
 }
 
 /** The selected column of a table being edited (or the first one). */
+/** Which lines a table draws. */
+function LinesField(props: { r: Region }) {
+  return (
+    <Field label={t("inspector.lines")}>
+      <Select<NonNullable<Region["lines"]>>
+        value={props.r.lines ?? "grid"}
+        options={[
+          ["grid", t("inspector.linesGrid")],
+          ["rows", t("inspector.linesRows")],
+          ["none", t("inspector.linesNone")],
+        ]}
+        onChange={(v) => updateRegion(props.r.id, { lines: v === "grid" ? undefined : v })}
+      />
+    </Field>
+  );
+}
+
 function ColumnFields(props: { r: Region }) {
   const c = () => (state.editing === props.r.id ? activeCell().c : 0);
   const col = (): Column => columnsOf(props.r)[c()] ?? {};
@@ -710,6 +727,7 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
                   label={t("inspector.headerColumn")}
                   onChange={(on) => updateRegion(r().id, { header: { ...r().header, column: on } })}
                 />
+                <LinesField r={r()} />
                 <ColumnFields r={r()} />
                 <div class="insp-row">
                   <Field label={t("inspector.decimals")} hint={t("inspector.decimalsTableHint")}>
@@ -741,6 +759,7 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
                   label={t("inspector.headerColumn")}
                   onChange={(on) => updateRegion(r().id, { header: { ...r().header, column: on } })}
                 />
+                <LinesField r={r()} />
               </Match>
               <Match when={r().kind === "area"}>
                 <Field label={t("inspector.title")}>
