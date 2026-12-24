@@ -819,7 +819,7 @@ fn revisions_and_signatures_are_written_and_a_change_since_is_said() -> TestResu
             {"id": "a", "kind": "math", "expr": "L := 6", "at": [0, 90]}
         ]
     });
-    let mark = crate::review::content_mark(&doc)?;
+    let mark = crate::review::content_mark(&doc, None)?;
     doc["meta"]["review"] = serde_json::json!({
         "prepared": {"name": "Ana <A>", "date": "2026-12-20", "mark": mark},
         "revisions": [{"rev": "A", "date": "2026-12-20", "description": "Emissão inicial", "by": "Ana", "mark": mark}]

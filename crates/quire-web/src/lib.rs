@@ -39,7 +39,7 @@ pub fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
             quire_service::complete(doc()?, arg(body, "regionId")?, arg(body, "prefix")?).map_err(err)?,
         )
         .map_err(|e| e.to_string()),
-        "content_mark" => quire_service::review::content_mark(doc()?).map(Json::String).map_err(err),
+        "content_mark" => quire_service::review::content_mark(doc()?, None).map(Json::String).map_err(err),
         "rename" => serde_json::to_value(
             quire_service::rename(doc()?, arg(body, "regionId")?, arg(body, "from")?, arg(body, "to")?)
                 .map_err(err)?,
@@ -91,7 +91,10 @@ pub fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
                 .map_err(|e| e.to_string())
         }
         "save_bytes" => {
-            quire_service::save_bytes(doc()?).map(|b| Json::String(BASE64.encode(b))).map_err(err)
+            let from = body.get("from").and_then(Json::as_str).and_then(|f| BASE64.decode(f).ok());
+            quire_service::save_bytes(doc()?, from.as_deref())
+                .map(|b| Json::String(BASE64.encode(b)))
+                .map_err(err)
         }
         // Export as Word: the images are staged, as everything is here
         "docx_bytes" => {
@@ -234,6 +237,44 @@ mod tests {
         assert!(count(&doc).is_some_and(|n| n > 0));
         assert_eq!(count(&back), count(&doc));
         assert_eq!(back["regions"].as_array().map(Vec::len), doc["regions"].as_array().map(Vec::len));
+        Ok(())
+    }
+
+    /// What a file holds besides the document (reference results, files of a newer version) is
+    /// still there after it is opened and saved in the browser.
+    #[test]
+    fn the_rest_of_a_file_travels_with_the_document() -> Result<(), Box<dyn std::error::Error>> {
+        type Files = Vec<(String, Vec<u8>)>;
+        let doc = r#"{"format":"quire/1","regions":[{"id":"a","kind":"math","at":[0,0],"expr":"1+1","show":"value"}]}"#;
+        let smath = r#"{"format":"quire-results/1","producer":"SMath Studio","results":{"a":"2"}}"#;
+        let file = |entries: &[(&str, &str)]| {
+            let entries = entries.iter().map(|(n, t)| (n.to_string(), t.as_bytes().to_vec())).collect();
+            quire_doc::write_bytes(entries).map(|b| BASE64.encode(b))
+        };
+        let saved = |from: &str| -> Result<Files, Box<dyn std::error::Error>> {
+            let doc = dispatch("open_bytes", &json!({ "data": from }))?["doc"].clone();
+            let data = dispatch("save_bytes", &json!({ "doc": doc, "from": from }))?;
+            Ok(quire_doc::read_bytes(&BASE64.decode(data.as_str().ok_or("not text")?)?)?)
+        };
+        let names = |e: &[(String, Vec<u8>)]| e.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+        let from = file(&[
+            ("document.json", doc),
+            ("reference.json", smath),
+            ("future/notes.txt", "kept"),
+            ("assets/0123456789abcdef.png", "used by nothing"),
+        ])?;
+        let back = saved(&from)?;
+        assert_eq!(names(&back), ["document.json", "future/notes.txt", "reference.json", "results.json"]);
+        assert_eq!(back[2].1, smath.as_bytes());
+        // results from elsewhere under the old name become the reference, as on disk
+        let back = saved(&file(&[("document.json", doc), ("results.json", smath)])?)?;
+        assert_eq!(names(&back), ["document.json", "reference.json", "results.json"]);
+        assert_eq!(back[1].1, smath.as_bytes());
+        assert_ne!(back[2].1, smath.as_bytes());
+        // Quire's own results are never a reference
+        let own = dispatch("save_bytes", &json!({ "doc": serde_json::from_str::<Json>(doc)? }))?;
+        let back = saved(own.as_str().ok_or("not text")?)?;
+        assert_eq!(names(&back), ["document.json", "results.json"]);
         Ok(())
     }
 

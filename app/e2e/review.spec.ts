@@ -1,5 +1,6 @@
 // End to end: File ▸ Review and Sign-Off… signs a document, says when it changes afterwards, and
 // issues revisions that can be compared with later.
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,4 +90,35 @@ test("signing, a change afterwards, and a revision to compare with", async ({ pa
   await pill(page).click();
   await dialog(page).getByRole("button", { name: "Sign Again: Checked" }).click();
   await expect(pill(page)).toHaveCount(0);
+});
+
+test("an image swapped in the file after signing shows as a change", async ({ page }) => {
+  const path = join(dir, "drawing.quire");
+  mkdirSync(join(path, "assets"), { recursive: true });
+  const svg = (colour: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="${colour}"/></svg>`;
+  const src = `assets/${createHash("sha256").update(svg("teal")).digest("hex").slice(0, 16)}.svg`;
+  writeFileSync(join(path, src), svg("teal"));
+  const regions = [
+    { id: "raaaaa", kind: "math", at: [40, 40], expr: "L:=6" },
+    { id: "rbbbbb", kind: "image", at: [40, 80], size: [80, 40], src },
+  ];
+  writeFileSync(join(path, "document.json"), JSON.stringify({ format: "quire/1", regions }));
+  const url = `/?open=${encodeURIComponent(path)}`;
+  await page.goto(url);
+  await command(page, "Review and Sign");
+  await dialog(page).getByLabel("Your name").fill("Ana");
+  await dialog(page).getByRole("button", { name: "Sign: Checked" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Meta+s");
+  const saved = () => readFileSync(join(path, "document.json"), "utf8");
+  await expect.poll(saved).toContain('"checked"');
+  await page.waitForTimeout(500);
+  await idle(page);
+  await expect(pill(page)).toHaveCount(0);
+
+  writeFileSync(join(path, src), svg("crimson"));
+  await page.goto("about:blank");
+  await page.goto(url);
+  await expect(pill(page)).toBeVisible();
 });

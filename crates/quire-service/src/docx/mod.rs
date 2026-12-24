@@ -28,6 +28,7 @@ mod package;
 mod xml;
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 use base64::Engine;
 use quire_ast::Expr;
@@ -2168,6 +2169,7 @@ pub(crate) fn write(
     report: &Report,
     opts: &DocxOptions,
     asset: &dyn Fn(&str) -> Option<Vec<u8>>,
+    bundle: Option<&Path>,
 ) -> Result<Vec<u8>> {
     let doc: Document = serde_json::from_value(doc_json.clone())?;
     let views: HashMap<&str, &RegionView> = report.regions.iter().map(|v| (v.id.as_str(), v)).collect();
@@ -2202,7 +2204,7 @@ pub(crate) fn write(
         })),
         typeset,
         group_digits,
-        mark: review::content_mark(doc_json).ok(),
+        mark: review::content_mark(doc_json, bundle).ok(),
         headings_numbered: numbering.and_then(|n| n.get("headings")).and_then(Json::as_str) != Some(""),
         patterns: [pattern("figures", "figure"), pattern("tables", "table"), pattern("sections", "section")],
         numbers: HashMap::new(),

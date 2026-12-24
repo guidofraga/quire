@@ -1881,9 +1881,13 @@ fn is_reference(results: &Path) -> bool {
     if !assets::is_regular(results) {
         return false;
     }
-    let Ok(bytes) = quire_doc::read_file(results) else { return false };
-    let Ok(json) = serde_json::from_slice::<Json>(&bytes) else { return false };
-    if !json.get("results").is_some_and(Json::is_object) || quire_doc::Results::from_slice(&bytes).is_err() {
+    quire_doc::read_file(results).is_ok_and(|bytes| results_from_elsewhere(&bytes))
+}
+
+/// [`is_reference`] of a file's content.
+fn results_from_elsewhere(bytes: &[u8]) -> bool {
+    let Ok(json) = serde_json::from_slice::<Json>(bytes) else { return false };
+    if !json.get("results").is_some_and(Json::is_object) || quire_doc::Results::from_slice(bytes).is_err() {
         return false;
     }
     let producer = json.get("producer").and_then(Json::as_str).map(str::to_lowercase);
@@ -2034,15 +2038,7 @@ fn load_bytes(bytes: &[u8]) -> Result<(Json, Vec<String>)> {
         let entries = quire_doc::read_bytes(bytes)?;
         // a .quirez has document.json at the top; a zipped .quire folder has it one folder down
         // (`Report.quire/document.json`), next to what the Mac adds (`__MACOSX/…`)
-        let prefix = entries
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .filter(|name| !name.starts_with("__MACOSX/"))
-            .filter_map(|name| name.strip_suffix("document.json"))
-            .filter(|p| p.is_empty() || (p.ends_with('/') && p.matches('/').count() == 1))
-            .min_by_key(|p| p.len())
-            .unwrap_or("")
-            .to_string();
+        let prefix = document_folder(&entries);
         let mut doc = None;
         let mut producer = None;
         for (name, data) in entries {
@@ -2130,10 +2126,52 @@ fn open_imported(imported: quire_smath::Imported) -> Result<Json> {
     Ok(imported.document)
 }
 
-/// A document as `.quirez` bytes, with the images it uses (they must have been staged).
-pub fn save_bytes(doc: &Json) -> Result<Vec<u8>> {
+/// Where the document is among the files of a ZIP: at the top, or one folder down.
+fn document_folder(entries: &[(String, Vec<u8>)]) -> String {
+    entries
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !name.starts_with("__MACOSX/"))
+        .filter_map(|name| name.strip_suffix("document.json"))
+        .filter(|p| p.is_empty() || (p.ends_with('/') && p.matches('/').count() == 1))
+        .min_by_key(|p| p.len())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// What the `.quirez` in `from` holds that Quire doesn't write, which travels with the document as
+/// it does on disk (see [`carry_over`] and [`write_results`]): the reference results and files
+/// this version doesn't know. Nothing when `from` is another kind of file.
+fn travelling(from: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let Ok(entries) = quire_doc::read_bytes(from) else { return Vec::new() };
+    let prefix = document_folder(&entries);
+    let mut out = Vec::new();
+    let mut elsewhere = None;
+    for (name, bytes) in entries {
+        let Some(name) = name.strip_prefix(&prefix) else { continue };
+        if name == "results.json" {
+            // worked out by something else, in a document from before references had their file
+            elsewhere = Some(bytes).filter(|b| results_from_elsewhere(b));
+        } else if name != "document.json"
+            && !name.starts_with("assets/")
+            && !name.starts_with("__MACOSX/")
+            && !name.split('/').any(|part| part.starts_with('.'))
+        {
+            out.push((name.to_string(), bytes));
+        }
+    }
+    if let Some(bytes) = elsewhere.filter(|_| !out.iter().any(|(name, _)| name == "reference.json")) {
+        out.push(("reference.json".into(), bytes));
+    }
+    out
+}
+
+/// A document as `.quirez` bytes, with the images it uses (they must have been staged). `from` is
+/// the file it was opened from, if any: what else is in it goes along ([`travelling`]).
+pub fn save_bytes(doc: &Json, from: Option<&[u8]>) -> Result<Vec<u8>> {
     let _: Document = serde_json::from_value(doc.clone())?;
-    let mut entries = vec![("document.json".to_string(), canonical_text(doc).into_bytes())];
+    let mut entries = from.map(travelling).unwrap_or_default();
+    entries.extend([("document.json".to_string(), canonical_text(doc).into_bytes())]);
     if let Some(results) = results_text(doc) {
         entries.push(("results.json".to_string(), results.into_bytes()));
     }
@@ -2194,7 +2232,7 @@ pub fn export_docx(doc: &Json, opts: &DocxOptions, bundle: Option<&Path>) -> Res
             read_bundle_asset(bundle, src).ok()
         }
     };
-    docx::write(doc, &report, opts, &read)
+    docx::write(doc, &report, opts, &read, bundle)
 }
 
 /// [`export_docx`] written to `path` (replaced whole: a reader never sees half a file).
@@ -2531,7 +2569,7 @@ mod tests {
         let src = assets::stage(vec![0x89, b'P', b'N', b'G', 1], "png")?;
         let mut doc = blank_document();
         doc["regions"] = json!([{ "id": "a", "kind": "image", "at": [0, 0], "src": src }]);
-        let saved = quire_doc::read_bytes(&save_bytes(&doc)?)?;
+        let saved = quire_doc::read_bytes(&save_bytes(&doc, None)?)?;
         assert_eq!(
             saved.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
             ["document.json", src.as_str()]
@@ -2869,7 +2907,7 @@ mod tests {
         save(&file, &two_lines(3, true), None)?;
         let inside = quire_doc::read_bytes(&std::fs::read(&file)?)?;
         std::fs::remove_file(&file)?;
-        let bytes = quire_doc::read_bytes(&save_bytes(&two_lines(3, true))?)?;
+        let bytes = quire_doc::read_bytes(&save_bytes(&two_lines(3, true), None)?)?;
         for entries in [inside, bytes] {
             let results = entries.iter().find(|(name, _)| name == "results.json").map(|(_, b)| b.clone());
             let results: Json = serde_json::from_slice(&results.ok_or("no results.json")?)?;
@@ -2919,7 +2957,7 @@ mod tests {
         let written = std::fs::read_to_string(out.join("document.json"));
         std::fs::remove_dir_all(&out)?;
         assert_eq!(written?, original, "{name}: saved to a folder");
-        let in_memory = quire_doc::read_bytes(&save_bytes(&doc)?)?;
+        let in_memory = quire_doc::read_bytes(&save_bytes(&doc, None)?)?;
         let first = in_memory.first().map(|(_, b)| String::from_utf8_lossy(b).into_owned());
         assert_eq!(first.as_deref(), Some(original.as_str()), "{name}: saved as bytes");
         Ok((doc, rep))

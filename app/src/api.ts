@@ -79,8 +79,11 @@ export const api = {
   complete: (doc: Doc, regionId: string, prefix: string) => call<Completion[]>("complete", { doc, regionId, prefix }),
   /** What changes when `from`, defined by region `regionId`, is called `to` everywhere it is used. */
   rename: (doc: Doc, regionId: string, from: string, to: string) => call<Rename>("rename", { doc, regionId, from, to }),
-  /** A mark of what the document says, the same until it says something else (review.ts). */
-  contentMark: (doc: Doc) => call<string>("content_mark", { doc }),
+  /**
+   * A mark of what the document says, the same until it says something else (review.ts). `bundle`
+   * is the file it is in, whose images are looked at too.
+   */
+  contentMark: (doc: Doc, bundle: string | null) => call<string>("content_mark", { doc, bundle }),
   /** What can go where a unit is being typed (`20 C|`), best first: a fuzzy search of the units. */
   completeUnits: (doc: Doc, regionId: string, query: string) =>
     call<Completion[]>("complete_units", { doc, regionId, query }),
@@ -109,7 +112,8 @@ export const api = {
   docxBytes: (doc: Doc, bundle: string, options: DocxOptions) => call<string>("docx_bytes", { doc, bundle, options }),
   /** The web version's files, which travel as base64: a `.quirez` (or `document.json`) in, a `.quirez` out. */
   openBytes: (data: string) => call<Opened>("open_bytes", { data }),
-  saveBytes: (doc: Doc) => call<string>("save_bytes", { doc }),
+  /** `from`: the file the document was opened from, whose other contents go along. */
+  saveBytes: (doc: Doc, from: string | null) => call<string>("save_bytes", { doc, from }),
   /** A document from a link (`#doc=`), read as a file is: one made by an earlier version keeps its numbers. */
   openJson: (doc: Doc) => call<Doc>("open_json", { doc }),
   /** A document's math as a file stores it (`2*T` for your variable T), for a link. */

@@ -46,11 +46,19 @@ export function parseCsv(text: string, delimiter: Delimiter = detectDelimiter(te
   return rows.map((r) => (r.length < width ? [...r, ...Array<string>(width - r.length).fill("")] : r));
 }
 
+/**
+ * A cell a spreadsheet would run as a formula (`=…`, `@…`, `+…`, `-…`), kept as text with the
+ * apostrophe spreadsheets use for that: a table may come from anyone. Numbers with a sign and
+ * values with a unit are left alone, unless they go on to call something (`-1+cmd|…`, `+1*f(…)`).
+ */
+const asText = (s: string) =>
+  /^[=@\t\r]/.test(s) || /^[+-](?!\s*[\d.,∞])/.test(s) || /^[+-].*(?:[|!]|[A-Za-z]\()/s.test(s) ? `'${s}` : s;
+
 /** CSV text, quoting only cells that need it. Starts with a BOM so Excel reads it as UTF-8. */
 export function toCsv(rows: string[][], delimiter: Delimiter = ","): string {
   const quote = (s: string) =>
     s.includes(delimiter) || /["\n\r]/.test(s) || /^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  return "﻿" + rows.map((r) => r.map(quote).join(delimiter)).join("\r\n") + "\r\n";
+  return "﻿" + rows.map((r) => r.map((c) => quote(asText(c))).join(delimiter)).join("\r\n") + "\r\n";
 }
 
 /** Whether a language writes 1,5 for one and a half (and so `;` between CSV fields). */

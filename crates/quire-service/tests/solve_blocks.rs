@@ -36,7 +36,7 @@ fn document(before: &[&str], guesses: &[&str], given: &[&str], find: &str, after
 
 /// The `document.json` a save writes.
 fn saved(doc: &Json) -> Result<String, Box<dyn std::error::Error>> {
-    let bytes = quire_service::save_bytes(doc)?;
+    let bytes = quire_service::save_bytes(doc, None)?;
     let entries = quire_doc::read_bytes(&bytes)?;
     let (_, text) = entries.into_iter().find(|(n, _)| n == "document.json").ok_or("no document.json")?;
     Ok(String::from_utf8(text)?)

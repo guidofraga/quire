@@ -2,7 +2,8 @@
 //! from a native dialog, an OS open request (Finder, Explorer, the command line), a dropped file,
 //! or the recent lists, which this module keeps rather than the webview. Every command that
 //! reads or writes a path the webview passes checks it here first, so a document that managed to
-//! run script in the webview still couldn't reach the rest of the disk.
+//! run script in the webview still couldn't reach the rest of the disk. Links are followed first:
+//! one in a chosen folder that leads out of it is refused.
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -50,6 +51,15 @@ pub fn normal(path: &Path) -> Option<PathBuf> {
         }
     }
     Some(out)
+}
+
+/// `path` with every link followed. What isn't there yet is added to the nearest folder that is.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    let there = path.ancestors().find(|p| p.symlink_metadata().is_ok())?;
+    let mut real = there.canonicalize().ok()?;
+    // piece by piece: Windows takes no `/` in the paths canonicalize gives
+    real.extend(path.strip_prefix(there).ok()?.components());
+    Some(real)
 }
 
 fn ext_is(path: &Path, exts: &[&str]) -> bool {
@@ -130,9 +140,25 @@ impl Scope {
 
     pub fn allows(&self, path: &Path) -> bool {
         let Some(p) = normal(path) else { return false };
-        self.files.contains(&p)
-            || self.remembered.documents.contains(&p)
-            || self.folders.iter().chain(&self.remembered.notebooks).any(|f| p.starts_with(f))
+        self.files.contains(&p) || self.remembered.documents.contains(&p) || self.in_a_folder(&p)
+    }
+
+    /// Whether `path` is in a folder the user chose, and still is once links are followed: a link in
+    /// a notebook someone shared must not lead to the rest of the disk. Links that stay inside, and
+    /// a chosen folder that is a link itself, are fine.
+    fn in_a_folder(&self, path: &Path) -> bool {
+        let mut folders =
+            self.folders.iter().chain(&self.remembered.notebooks).filter(|f| path.starts_with(f)).peekable();
+        folders.peek().is_some()
+            && resolved(path).is_some_and(|real| {
+                folders.any(|f| resolved(f).is_some_and(|folder| real.starts_with(folder)))
+            })
+    }
+
+    /// Whether `path` is in a chosen folder by name, but a link in it leads out.
+    fn leads_out(&self, path: &Path) -> bool {
+        normal(path)
+            .is_some_and(|p| self.folders.iter().chain(&self.remembered.notebooks).any(|f| p.starts_with(f)))
     }
 
     /// `Ok` when the app may touch `path`; otherwise an error that says why it won't.
@@ -140,19 +166,23 @@ impl Scope {
         if self.allows(path) {
             Ok(())
         } else {
-            Err(format!(
-                "Quire only opens and saves files you chose; choose {} with File ▸ Open or Save As",
-                path.file_name()
-                    .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
-            ))
+            let name = path
+                .file_name()
+                .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+            Err(if self.leads_out(path) {
+                format!("{name} is a link to outside this notebook; choose it with File ▸ Open")
+            } else {
+                format!(
+                    "Quire only opens and saves files you chose; choose {name} with File ▸ Open or Save As"
+                )
+            })
         }
     }
 
     /// Whether `path` is one of the notebooks the user chose, or inside one (notebook operations
     /// act on a whole folder, so a single granted file doesn't make one).
     pub fn check_notebook(&self, path: &Path) -> Result<(), String> {
-        let inside = normal(path)
-            .is_some_and(|p| self.folders.iter().chain(&self.remembered.notebooks).any(|f| p.starts_with(f)));
+        let inside = normal(path).is_some_and(|p| self.in_a_folder(&p));
         if inside {
             Ok(())
         } else {
@@ -248,6 +278,43 @@ mod tests {
         assert!(!scope.allows(&abs("Physics 101 (old)/x.quire")), "a name that only starts the same");
         assert!(!scope.allows(&abs("Physics 101/../secrets.txt")), "climbing out is refused");
         assert!(scope.check_notebook(&abs("Physics 101")).is_ok());
+    }
+
+    /// A notebook from someone else may hold links: those that leave it are refused, for reading,
+    /// for a new file behind one and for the notebook's own operations.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_a_chosen_folder_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("quire-scope-{}", std::process::id()));
+        let (book, outside) = (dir.join("Book"), dir.join("Private"));
+        std::fs::create_dir_all(book.join("Mechanics"))?;
+        std::fs::create_dir_all(&outside)?;
+        std::fs::write(outside.join("Secret.quirez"), "x")?;
+        symlink(&outside, book.join("Out"))?;
+        symlink(outside.join("Secret.quirez"), book.join("Note.quirez"))?;
+        symlink(book.join("Mechanics"), book.join("In"))?;
+        symlink(outside.join("Gone.quirez"), book.join("Nowhere.quirez"))?;
+        symlink(&book, dir.join("Shortcut"))?;
+        let mut scope = Scope::new(None);
+        scope.grant_folder(&book);
+        for out in ["Out", "Out/Secret.quirez", "Out/New.quirez", "Note.quirez", "Nowhere.quirez"] {
+            assert!(!scope.allows(&book.join(out)), "{out}");
+            assert!(scope.check_notebook(&book.join(out)).is_err(), "{out}");
+        }
+        let e = scope.check(&book.join("Note.quirez")).err().unwrap_or_default();
+        assert!(e.contains("Note.quirez is a link"), "{e}");
+        for inside in ["", "New.quirez", "Mechanics/New/Deep.quirez", "In/New.quirez"] {
+            assert!(scope.allows(&book.join(inside)), "{inside}");
+        }
+        // chosen by the user as it is: the link itself, or a folder reached through one
+        scope.grant_file(&book.join("Note.quirez"));
+        assert!(scope.allows(&book.join("Note.quirez")));
+        let mut linked = Scope::new(None);
+        linked.grant_folder(&dir.join("Shortcut"));
+        assert!(linked.allows(&dir.join("Shortcut/Mechanics/New.quirez")));
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 
     #[test]
