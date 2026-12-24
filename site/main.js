@@ -77,7 +77,10 @@ async function downloads() {
     if (!res.ok) return;
     const release = await res.json();
     const version = String(release.tag_name || "").replace(/^v/, "");
-    if (version) for (const v of $$("[data-version]")) v.textContent = version;
+    if (version) {
+      for (const v of $$("[data-version]")) v.textContent = version;
+      for (const v of $$("[data-versioned]")) v.hidden = false;
+    }
     const assets = (release.assets || []).filter(
       (a) => !a.name.endsWith(".sig"),
     );

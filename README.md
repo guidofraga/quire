@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  Quire is an independent, open-source alternative to SMath Studio. It is not affiliated with,
+  Quire is an independent, source-available alternative to SMath Studio. It is not affiliated with,
   endorsed by, or sponsored by SMath Studio or its developers. SMath Studio is a trademark of its
   respective owner.
 </p>

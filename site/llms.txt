@@ -1,6 +1,6 @@
 # Quire
 
-> Quire is a free, open-source calculation editor: live formulas with units, text, tables and plots on one page. This guide is for programs and AI assistants that write calculations for it: the plain text a document can be made from, the math syntax, the mistakes that are easy to make, and complete examples.
+> Quire is a source-available calculation editor, free for noncommercial use: live formulas with units, text, tables and plots on one page. This guide is for programs and AI assistants that write calculations for it: the plain text a document can be made from, the math syntax, the mistakes that are easy to make, and complete examples.
 
 Never work out a result yourself: write the formula and let Quire calculate it, with its units. A result that is needed in a sentence is quoted from the calculation (`{= M.Ed}`), not typed.
 
