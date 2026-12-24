@@ -37,7 +37,7 @@ fn open(doc: &Json) -> Result<Json, Box<dyn std::error::Error>> {
 
 /// The `document.json` a save writes.
 fn saved(doc: &Json) -> Result<String, Box<dyn std::error::Error>> {
-    let bytes = quire_service::save_bytes(doc)?;
+    let bytes = quire_service::save_bytes(doc, None)?;
     let entries = quire_doc::read_bytes(&bytes)?;
     let (_, text) = entries.into_iter().find(|(n, _)| n == "document.json").ok_or("no document.json")?;
     Ok(String::from_utf8(text)?)
@@ -68,7 +68,7 @@ fn inline_math_and_plots_open_with_their_numbers_unchanged() -> TestResult {
     assert_eq!(opened["regions"][1]["text"], "So $`y := 3 'T =`, *red*{color=#c00}.");
     assert_eq!(opened["regions"][2]["series"][0]["y"], "x*2 'T");
     // and saved as opened
-    let reopened = quire_service::open_bytes(&quire_service::save_bytes(&opened)?)?;
+    let reopened = quire_service::open_bytes(&quire_service::save_bytes(&opened, None)?)?;
     assert_eq!(reopened["regions"], opened["regions"]);
     Ok(())
 }
@@ -83,7 +83,7 @@ fn saving_writes_a_product_with_your_variable_explicitly() -> TestResult {
         assert!(text.contains(expected), "{expected} in\n{text}");
     }
     // the saved form opens as it was typed, and saves again byte for byte
-    let reopened = quire_service::open_bytes(&quire_service::save_bytes(&typed)?)?;
+    let reopened = quire_service::open_bytes(&quire_service::save_bytes(&typed, None)?)?;
     assert_eq!(saved(&reopened)?, text);
     let r = report(&reopened)?;
     assert_eq!(shown(&r, 1), Some("600"));

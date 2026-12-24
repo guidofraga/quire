@@ -408,8 +408,11 @@ fn rename(doc: Json, region_id: String, from: String, to: String) -> CmdResult<q
 
 /// A mark of what the document says, which a signature keeps to tell whether it changed since.
 #[tauri::command(async)]
-fn content_mark(doc: Json) -> CmdResult<String> {
-    quire_service::review::content_mark(&doc).map_err(err)
+fn content_mark(chosen: State<'_, Chosen>, doc: Json, bundle: Option<PathBuf>) -> CmdResult<String> {
+    if let Some(bundle) = &bundle {
+        allowed(&chosen, bundle)?;
+    }
+    quire_service::review::content_mark(&doc, bundle.as_deref()).map_err(err)
 }
 
 /// What can go where a unit is being typed (`20 C|`), best first.

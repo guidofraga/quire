@@ -140,7 +140,8 @@ fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
         }
         "content_mark" => {
             let doc = body.get("doc").ok_or("missing \"doc\"")?;
-            quire_service::review::content_mark(doc).map(Json::String).map_err(err)
+            let bundle = body.get("bundle").and_then(Json::as_str).map(Path::new);
+            quire_service::review::content_mark(doc, bundle).map(Json::String).map_err(err)
         }
         "rename" => {
             let doc = body.get("doc").ok_or("missing \"doc\"")?;

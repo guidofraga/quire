@@ -374,6 +374,9 @@ async function save(as = false) {
 // The web version: no files, only what the visitor picks, downloads or opens from a link
 // ---------------------------------------------------------------------------
 
+/** The file the open document came from, in a browser: what else is in it goes into the download. */
+let openedFile: { data: string; load: number } | null = null;
+
 /** A document the visitor picked: a .quirez, a zipped .quire folder, a document.json from a .quire
  *  folder, or an SMath .sm. */
 async function openFile() {
@@ -387,12 +390,14 @@ async function openFile() {
   if (!file) return;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const opened = await api.openBytes(base64(bytes));
+    const data = base64(bytes);
+    const opened = await api.openBytes(data);
     const doc = opened.doc;
     reportOpened(file.name, opened);
     if (isSmathPath(file.name)) openImported(doc, file.name);
     else if (isZipPath(file.name)) openCopy(doc, file.name);
     else loadDoc(doc, null);
+    openedFile = { data, load: loadCount() };
   } catch (e) {
     flash(t("errors.open", { name: file.name, error: (e as Error).message }));
   }
@@ -403,7 +408,8 @@ async function openUrl(url: string) {
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(t("errors.serverAnswered", { status: String(res.status) }));
-    const opened = await api.openBytes(base64(new Uint8Array(await res.arrayBuffer())));
+    const data = base64(new Uint8Array(await res.arrayBuffer()));
+    const opened = await api.openBytes(data);
     const doc = opened.doc;
     // an SMath worksheet opens as an import: titled after the file, its regions settled
     const file = new URL(url, location.href).pathname.split("/").pop() ?? url;
@@ -411,6 +417,7 @@ async function openUrl(url: string) {
     if (isSmathPath(file)) openImported(doc, file);
     else if (isZipPath(file)) openCopy(doc, file);
     else loadDoc(doc, null);
+    openedFile = { data, load: loadCount() };
   } catch (e) {
     flash(t("errors.open", { name: url, error: (e as Error).message }));
   }
@@ -428,8 +435,9 @@ async function openLinked(encoded: string) {
 /** Save in a browser: download the document as one .quirez file, images included. */
 async function download() {
   const rev = state.rev;
+  const from = openedFile?.load === loadCount() ? openedFile.data : null;
   try {
-    const bytes = Uint8Array.from(atob(await api.saveBytes(unwrap(state.doc))), (c) => c.charCodeAt(0));
+    const bytes = Uint8Array.from(atob(await api.saveBytes(unwrap(state.doc), from)), (c) => c.charCodeAt(0));
     const name = `${fileName(null).replace(/[\\/:*?"<>|]/g, "-")}.quirez`;
     downloadBlob(new Blob([bytes], { type: "application/zip" }), name);
     markSaved(rev);

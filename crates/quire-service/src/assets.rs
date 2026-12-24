@@ -13,7 +13,13 @@ use sha2::{Digest, Sha256};
 
 use crate::{Result, ServiceError};
 
-static STAGED: Mutex<BTreeMap<String, Vec<u8>>> = Mutex::new(BTreeMap::new());
+/// An image in memory, and its hash when that isn't the one it is named after.
+struct Staged {
+    bytes: Vec<u8>,
+    altered: Option<String>,
+}
+
+static STAGED: Mutex<BTreeMap<String, Staged>> = Mutex::new(BTreeMap::new());
 
 /// Set by a process that serves several editors at once (`quire serve`, one per browser tab):
 /// there, one editor opening a document must not drop the images another has staged but not
@@ -27,7 +33,7 @@ pub fn serve_many_editors() {
 
 /// The staging area. A poisoned lock (a panic while another thread held it) still holds
 /// complete map entries, so its data is recovered rather than crashing the caller.
-fn staging() -> std::sync::MutexGuard<'static, BTreeMap<String, Vec<u8>>> {
+fn staging() -> std::sync::MutexGuard<'static, BTreeMap<String, Staged>> {
     STAGED.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -57,17 +63,65 @@ pub fn stage(bytes: Vec<u8>, ext: &str) -> Result<String> {
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
         return Err(ServiceError("the image is empty or larger than 50 MB".into()));
     }
-    let hash = Sha256::digest(&bytes);
-    let name =
-        format!("assets/{}.{ext}", hash.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>());
-    staging().insert(name.clone(), bytes);
+    let name = format!("assets/{}.{ext}", short_hash(&bytes));
+    staging().insert(name.clone(), Staged { bytes, altered: None });
     Ok(name)
+}
+
+/// What an image is called after: the first 8 bytes of its SHA-256.
+fn short_hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The hash of an image that isn't the one its name was made from (someone put another picture
+/// in its place), `None` when it is.
+fn altered(src: &str, bytes: &[u8]) -> Option<String> {
+    let named = src.strip_prefix("assets/").and_then(|f| f.split_once('.')).map(|(hash, _)| hash);
+    Some(short_hash(bytes)).filter(|hash| !named.is_some_and(|n| n.eq_ignore_ascii_case(hash)))
+}
+
+/// The images of `doc` whose content isn't what their name says, with the hash of what they hold.
+/// Images that can't be read (a link leaves them out) are not among them: the page shows they
+/// are missing. Those on disk, in the document at `bundle`, are read once until they change.
+pub(crate) fn altered_in(doc: &Json, bundle: Option<&Path>) -> BTreeMap<String, String> {
+    type Read = BTreeMap<(std::path::PathBuf, String), (String, Option<String>)>;
+    static READ: Mutex<Read> = Mutex::new(BTreeMap::new());
+    let bundle = bundle.filter(|b| !b.as_os_str().is_empty());
+    let one = |src: &str| -> Option<String> {
+        if let Some(staged) = staging().get(src) {
+            return staged.altered.clone();
+        }
+        let bundle = bundle?;
+        let file = if quire_doc::is_single_file(bundle) {
+            bundle.into()
+        } else {
+            crate::bundle_dir(bundle).join(src)
+        };
+        let meta = std::fs::metadata(&file).ok()?;
+        let stamp = format!("{:?} {}", meta.modified().ok(), meta.len());
+        let key = (bundle.to_path_buf(), src.to_string());
+        let mut read = READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((_, found)) = read.get(&key).filter(|(s, _)| *s == stamp) {
+            return found.clone();
+        }
+        let found = altered(src, &crate::asset_bytes(bundle, src).ok()?);
+        // another document's images are not asked about again
+        read.retain(|(b, _), _| b == bundle);
+        read.insert(key, (stamp, found.clone()));
+        found
+    };
+    referenced(doc)
+        .into_iter()
+        .filter(|src| crate::checked_asset(src).is_ok())
+        .filter_map(|src| one(&src).map(|hash| (src, hash)))
+        .collect()
 }
 
 /// Stage an asset under the name it already has inside a bundle (a `.quirez` opened in memory).
 pub(crate) fn stage_named(name: &str, bytes: Vec<u8>) -> Result<()> {
     crate::checked_asset(name)?;
-    staging().insert(name.to_string(), bytes);
+    let altered = altered(name, &bytes);
+    staging().insert(name.to_string(), Staged { bytes, altered });
     Ok(())
 }
 
@@ -84,7 +138,7 @@ pub fn stage_base64(data: &str, ext: &str) -> Result<String> {
 }
 
 pub(crate) fn staged(src: &str) -> Option<Vec<u8>> {
-    staging().get(src).cloned()
+    staging().get(src).map(|s| s.bytes.clone())
 }
 
 /// Whether `src` is an image added since the document was opened (it has no bundle yet).

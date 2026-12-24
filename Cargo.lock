@@ -2692,6 +2692,7 @@ version = "0.15.1"
 dependencies = [
  "base64 0.23.1",
  "quire-ast",
+ "quire-doc",
  "quire-service",
  "serde_json",
 ]

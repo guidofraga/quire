@@ -18,3 +18,6 @@ base64 = "0.23"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+quire-doc = { path = "../quire-doc" }

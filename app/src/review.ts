@@ -48,7 +48,7 @@ createRoot(() =>
       setDue(any);
       if (!any) return void setMark(null);
       timer = setTimeout(async () => {
-        const now = await api.contentMark(unwrap(state.doc)).catch(() => null);
+        const now = await api.contentMark(unwrap(state.doc), state.path).catch(() => null);
         if (turn !== asked) return;
         setMark(now);
         setDue(false);
@@ -104,7 +104,7 @@ function change(fn: (r: Review) => void) {
 /** The mark of the document as it is on screen. */
 async function markNow(): Promise<string> {
   commitEditing();
-  return api.contentMark(unwrap(state.doc));
+  return api.contentMark(unwrap(state.doc), state.path);
 }
 
 export async function sign(role: Role, name: string) {

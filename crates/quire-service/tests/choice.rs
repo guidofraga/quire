@@ -152,7 +152,7 @@ fn a_missing_source_or_column_says_so() -> TestResult {
 #[test]
 fn a_choice_round_trips_through_a_save() -> TestResult {
     let doc = sections(Some("W310×52"));
-    let bytes = quire_service::save_bytes(&doc)?;
+    let bytes = quire_service::save_bytes(&doc, None)?;
     let reopened = quire_service::open_bytes(&bytes)?;
     let choice = reopened["regions"]
         .as_array()
