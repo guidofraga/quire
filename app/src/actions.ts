@@ -74,6 +74,7 @@ import {
   state,
   updateRegion,
 } from "./store";
+import { allBordered, HIGHLIGHTS, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
 import type { Region, RegionView } from "./types";
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|svg|webp)$/i;
@@ -743,6 +744,33 @@ function displayItems(ids: string[]): MenuItems {
   }));
 }
 
+/** The highlights as a row of dots, and the box round the regions. */
+function markItems(ids: string[]): MenuItems {
+  const current = sharedHighlight(ids);
+  const bordered = allBordered(ids);
+  return [
+    {
+      label: t("menu.highlight"),
+      dots: [
+        {
+          label: t("menu.noHighlight"),
+          color: null,
+          checked: current === null,
+          run: () => (closeMenu(), setHighlight(ids, null)),
+        },
+        ...HIGHLIGHTS.map(([color, name]) => ({
+          label: t(name),
+          color,
+          checked: current === color,
+          run: () => (closeMenu(), setHighlight(ids, color)),
+        })),
+      ],
+    },
+    { label: t("menu.border"), checked: bordered, run: () => (closeMenu(), setBorder(ids, !bordered)) },
+    null,
+  ];
+}
+
 function decimalsItems(id: string, r: Region): MenuItems {
   const docDecimals = (state.doc.settings as { display?: { decimals?: number } } | undefined)?.display?.decimals ?? 4;
   const current = r.display?.decimals ?? docDecimals;
@@ -923,6 +951,8 @@ export function installContextMenus(run: (command: string) => void) {
         null,
       );
     }
+    const marked = markTargets();
+    if (marked.length) items.push(...markItems(marked));
     if (!many && renamable(r)) items.push({ label: t("menu.rename"), run: () => (closeMenu(), askRename(id)) });
     items.push({ label: t("menu.properties"), run: go("region_properties") });
     return items;

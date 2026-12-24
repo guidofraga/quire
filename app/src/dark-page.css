@@ -175,6 +175,11 @@
       filter: invert(0.88) hue-rotate(180deg);
     }
 
+    /* a highlight and its box the same way, and stronger: they were chosen pale */
+    .dark-page .region.marked::before {
+      filter: invert(0.88) hue-rotate(180deg) saturate(1.6) brightness(1.25);
+    }
+
     .dark-page :is(.region.image img, .page-hf img) {
       background: #fff;
     }

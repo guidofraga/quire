@@ -1,10 +1,12 @@
 // Inspector: properties of the selected region, the document and its pages.
 import { NOTE_SIDES, type NoteSide, noteSide, setNotePosition } from "./notePosition";
 import { activeCell, colName, type Column, columnsOf, isSheet } from "./TableEditor";
-import { createComputed, createSignal, type JSX, Match, on, Show, Switch, onCleanup } from "solid-js";
+import { createComputed, createSignal, For, type JSX, Match, on, Show, Switch, onCleanup } from "solid-js";
 import { DecimalsField, openDocumentSettings, openPageSetup, UnitsField } from "./DocumentDialog";
 import { checks, failing } from "./checks";
+import { arrowFocus } from "./a11y";
 import { setResultDisplay } from "./actions";
+import { allBordered, HIGHLIGHTS, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
 import { displayLabel, documentDisplay, ownDisplay, RESULT_DISPLAYS, type ResultDisplay } from "./resultDisplay";
 import { commitEditing, layout, localized, state, updateRegion, withLocalized } from "./store";
 import { renamed } from "./rename";
@@ -415,6 +417,47 @@ function ResultDisplayField(props: { r: Region }) {
   );
 }
 
+/** A highlight behind the regions and a box round them (highlight.ts). */
+function AppearanceFields(props: { ids: string[] }) {
+  const current = () => sharedHighlight(props.ids);
+  const colors: [string | null, Key][] = [[null, "menu.noHighlight"], ...HIGHLIGHTS];
+  let row!: HTMLDivElement;
+  return (
+    <Section title={t("inspector.appearance")}>
+      <div class="insp-field">
+        <span class="insp-label" id="insp-highlight">
+          {t("menu.highlight")}
+        </span>
+        <div
+          class="mark-swatches"
+          role="radiogroup"
+          aria-labelledby="insp-highlight"
+          ref={row}
+          onKeyDown={(e) => arrowFocus(e, [...row.querySelectorAll<HTMLElement>("button")], "horizontal")}
+        >
+          <For each={colors}>
+            {([color, name], i) => (
+              <button
+                class="fb-swatch big"
+                classList={{ none: color === null }}
+                style={color ? { background: color } : undefined}
+                title={t(name)}
+                role="radio"
+                aria-label={t(name)}
+                aria-checked={current() === color}
+                // one stop for Tab: the colour in use, or the first when it is none of these
+                tabIndex={current() === color || (i() === 0 && !colors.some(([c]) => c === current())) ? 0 : -1}
+                onClick={() => setHighlight(props.ids, color)}
+              />
+            )}
+          </For>
+        </div>
+      </div>
+      <Check checked={allBordered(props.ids)} label={t("menu.border")} onChange={(on) => setBorder(props.ids, on)} />
+    </Section>
+  );
+}
+
 /** The Region tab's heading for each kind of region. */
 const KIND_TITLES: Record<string, Key> = {
   math: "inspector.kind.math",
@@ -583,6 +626,9 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
       fallback={
         <Show when={state.selection.length > 1} fallback={<DocumentSummary {...props} />}>
           <p class="insp-empty">{t("inspector.manySelected", { count: state.selection.length })}</p>
+          <Show when={markTargets().length}>
+            <AppearanceFields ids={markTargets()} />
+          </Show>
         </Show>
       }
     >
@@ -737,6 +783,9 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
           </Section>
           <Show when={["image", "table", "plot2d", "plot3d"].includes(r().kind)}>
             <CaptionFields r={r()} />
+          </Show>
+          <Show when={r().kind !== "pagebreak"}>
+            <AppearanceFields ids={[r().id]} />
           </Show>
           <PositionFields r={r()} />
         </>

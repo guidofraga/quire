@@ -75,6 +75,8 @@
   --constant: #7c3aed;
   --name-mark: rgba(75, 85, 99, 0.75);
   --ink: #1b1d22;
+  /* the box round a region */
+  --box: #4b5563;
   --muted: #6b7280;
   --trace-name: rgba(234, 179, 8, 0.28);
   --trace-def: rgba(234, 179, 8, 0.9);
@@ -618,6 +620,49 @@ body {
   background: #fff;
   box-shadow: 0 2px 10px rgba(30, 50, 90, 0.12);
   z-index: 10;
+}
+
+/* set apart by the document: a highlight and a box (highlight.ts), drawn behind the content. They
+   take no room, so nothing around the region moves; and they are apart from the region's own
+   background, which shows a selection, a search hit or a change over them. */
+.region.marked {
+  isolation: isolate;
+}
+
+.region.marked::before {
+  content: "";
+  position: absolute;
+  inset: -2px -4px;
+  z-index: -1;
+  box-sizing: border-box;
+  border-radius: 3px;
+  background: var(--highlight, transparent);
+  pointer-events: none;
+}
+
+.region.boxed::before {
+  border: 1px solid var(--box);
+}
+
+/* split across pages, the box is open where it goes on */
+.region.cut-above::before {
+  top: 0;
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.region.cut-below::before {
+  bottom: 0;
+  border-bottom: 0;
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+/* its own layer would leave what hangs out of the region (the Plot button, a resize handle) under
+   the next one */
+.region.marked:not(.area):is(:hover, .selected) {
+  z-index: 1;
 }
 
 .region.error:not(.editing) .math-line {
@@ -1678,8 +1723,25 @@ ms.str {
   grid-template-columns: repeat(7, 22px);
 }
 
+/* the Inspector's highlights */
+.mark-swatches {
+  display: flex;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.fb-swatch.none {
+  background: linear-gradient(
+    to top right,
+    #fff calc(50% - 1px),
+    #c62828 calc(50% - 1px) calc(50% + 1px),
+    #fff calc(50% + 1px)
+  );
+}
+
 /* the colour in use */
-.hf-swatches [aria-checked="true"] {
+.hf-swatches [aria-checked="true"],
+.mark-swatches [aria-checked="true"] {
   box-shadow:
     0 0 0 2px var(--chrome),
     0 0 0 3.5px var(--accent);

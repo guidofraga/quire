@@ -838,3 +838,50 @@ fn revisions_and_signatures_are_written_and_a_change_since_is_said() -> TestResu
     assert!(body(&doc)?.contains("Alterado desde a assinatura"));
     Ok(())
 }
+
+#[test]
+fn highlights_are_drawn_light_enough_to_read_on() -> TestResult {
+    // the same colours as app/src/highlight.test.ts
+    for (background, fill) in [
+        ("#fff3bf", Some("FFF3BF")),
+        ("#FF0", Some("FFFF00")),
+        ("#ffff0080", Some("FFFF7F")),
+        ("#000080", Some("E6E6F2")),
+        ("#000000", Some("E6E6E6")),
+        ("yellow", None),
+        ("#ggg", None),
+    ] {
+        let doc = serde_json::json!({
+            "format": "quire/1",
+            "regions": [{"id": "a", "kind": "math", "expr": "A := 2 m", "at": [0, 0], "background": background}]
+        });
+        let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+        let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+        let found = xml.descendants().find(|n| is(n, W, "shd")).and_then(|n| attr(&n, "fill"));
+        assert_eq!(found, fill, "{background}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_boxed_region_has_a_border_on_every_side_in_word() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "regions": [
+            {"id": "a", "kind": "math", "expr": "A := 2 m", "at": [0, 0]},
+            {"id": "b", "kind": "text", "text": "The width governs.", "at": [0, 40], "border": true},
+            {"id": "c", "kind": "table", "rows": [["1", "2"]], "at": [0, 90], "background": "#d8f5dc"}
+        ]
+    });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    let sides: Vec<Vec<&str>> = xml
+        .descendants()
+        .filter(|n| is(n, W, "pBdr"))
+        .map(|n| n.children().map(|c| c.tag_name().name()).collect())
+        .collect();
+    assert_eq!(sides, [["top", "left", "bottom", "right"]]);
+    let filled = xml.descendants().filter(|n| is(n, W, "shd") && attr(n, "fill") == Some("D8F5DC")).count();
+    assert_eq!(filled, 2, "each cell of the highlighted table");
+    Ok(())
+}
