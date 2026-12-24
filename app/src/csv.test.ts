@@ -60,6 +60,22 @@ describe("toCsv", () => {
     ).toBe('\uFEFFa,"b,c","x""y"\r\n"two\nlines"," pad",σ = 3 kN·m\r\n');
   });
 
+  it("writes what a spreadsheet would run as text, and leaves numbers alone", () => {
+    const cells = (...row: string[]) => toCsv([row], ";").slice(1, -2).split(";");
+    const formulas = [
+      "=1+1",
+      '=HYPERLINK("x")',
+      "@SUM(A1)",
+      "+cmd|' /C calc'!A0",
+      "-2+3+cmd|' /C calc'!A0",
+      "-A1",
+      "- item",
+    ];
+    for (const f of formulas) expect(cells(f)[0].replace(/^"/, "")[0], f).toBe("'");
+    const values = ["-5", "+3", "-0,5", "-.5", "- 5", "-∞", "-5 kN·m", "-1.2·10⁻³ m", "-5 m^(1/2)", "a=b", "3-2", ""];
+    expect(cells(...values)).toEqual(values);
+  });
+
   it("round-trips through parseCsv", () => {
     const rows = [
       ["Load", "q; per m", "note"],
