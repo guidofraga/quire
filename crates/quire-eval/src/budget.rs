@@ -108,10 +108,10 @@ pub(crate) fn check_size(rows: usize, cols: usize) -> Result<()> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    /// What counts as a hang. Each case here takes well under a second when it works and ran
-    /// for minutes before the limits; the bound is generous so a slow, shared test runner
-    /// (an unoptimised build on CI is several times slower than a laptop) can't fail it.
-    const HANG: Duration = Duration::from_secs(30);
+    /// What counts as a hang. Unoptimised, the slowest case here takes 6 s on a laptop, as it
+    /// spends the whole budget; before the limits these ran for many minutes or never ended. The
+    /// bound is for the machine, not the code: 30 s failed on a slow one shared with other work.
+    const HANG: Duration = Duration::from_secs(180);
 
     use crate::{DisplaySettings, DisplaySpec, MathInput, TableInput, Worksheet};
 
