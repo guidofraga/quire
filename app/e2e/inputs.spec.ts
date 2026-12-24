@@ -49,6 +49,31 @@ test("the list has every value given, and follows an edit", async ({ page }) => 
   await expect(page.locator('[data-region="c"]')).toHaveClass(/selected/);
 });
 
+test("what is given or checked in a collapsed area is listed too, and a click opens the area", async ({ page }) => {
+  await openDoc(page, [
+    {
+      id: "ar",
+      kind: "area",
+      at: [0, 36],
+      height: 120,
+      title: "Data",
+      collapsed: true,
+      regions: [
+        { id: "a", kind: "math", at: [36, 30], expr: "L := 6 m" },
+        { id: "f", kind: "math", at: [36, 70], expr: "L < 5 m", show: "value" },
+      ],
+    },
+    { id: "m", kind: "math", at: [36, 180], expr: "B := 2*L", show: "value" },
+    { id: "s", kind: "toc", of: "inputs", at: [36, 220] },
+    { id: "c", kind: "toc", of: "checks", at: [36, 320] },
+  ]);
+  await expect.poll(() => read(page)).toEqual(["L≔6m"]);
+  await expect(page.locator(".checks-summary .checks-total")).toHaveClass(/failing/);
+  await expect(page.locator('[data-region="a"]')).toBeHidden();
+  await rows(page).first().click();
+  await expect(page.locator('[data-region="a"]')).toBeVisible();
+});
+
 test("an empty list says what to write, in the document's language", async ({ page }) => {
   await openDoc(page, [{ id: "s", kind: "toc", of: "inputs", at: [36, 36] }], { meta: { lang: "pt-BR" } });
   await expect(page.locator(".inputs-summary")).toContainText("Resumo dos dados de entrada");

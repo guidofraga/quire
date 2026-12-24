@@ -741,6 +741,9 @@ pub(crate) struct Writer<'a> {
     pending_break: bool,
     /// Every region not hidden by a collapsed area, in reading order.
     order: Vec<String>,
+    /// Those a collapsed area hides too, each with the region it is found at: itself, or that area.
+    /// The summaries list them: what is given or checked there still counts.
+    found: Vec<(String, String)>,
 }
 
 impl<'a> Writer<'a> {
@@ -1005,10 +1008,14 @@ impl<'a> Writer<'a> {
     }
 
     /// The region's highlight and box (`background`, `border`), as wide as what is in it. A table
-    /// has lines of its own, and colours its cells itself.
+    /// or a solve block has lines of its own, and draws both itself; what is in an area is framed
+    /// with it (`frame`).
     fn set_apart(&self, r: &Region, w: f64, room: f64, blocks: &mut [Block]) {
         let fill = highlight(r);
-        let boxed = r.kind != "area" && r.extra.get("border").and_then(Json::as_bool) == Some(true);
+        // the box is round the table then, not round its caption
+        let table =
+            blocks.iter().any(|b| matches!(b, Block::Raw(_))) && matches!(r.kind.as_str(), "table" | "solve");
+        let boxed = bordered(r) && !table;
         if fill.is_none() && !boxed {
             return;
         }
@@ -1436,7 +1443,11 @@ impl<'a> Writer<'a> {
             let grid: String = widths.iter().map(|w| format!("<w:gridCol w:w=\"{}\"/>", twips(*w))).collect();
             let mut t = format!(
                 "<w:tbl><w:tblPr><w:tblStyle w:val=\"QuireTable\"/><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/><w:tblBorders>{}</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"120\" w:type=\"dxa\"/><w:right w:w=\"120\" w:type=\"dxa\"/></w:tblCellMar><w:tblLook w:val=\"04A0\" w:firstRow=\"{}\" w:lastRow=\"0\" w:firstColumn=\"{}\" w:lastColumn=\"0\" w:noHBand=\"1\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>{grid}</w:tblGrid>",
-                all_borders("single", 4, TABLE_BORDER),
+                if bordered(r) {
+                    outer_borders(BOX_COLOR) + &inner_borders(TABLE_BORDER)
+                } else {
+                    all_borders("single", 4, TABLE_BORDER)
+                },
                 u8::from(head_row),
                 u8::from(head_col)
             );
@@ -1545,9 +1556,14 @@ impl<'a> Writer<'a> {
         }
         cell.push_str(&line(self, format!("{}:f", r.id), false, r.show.as_deref() == Some("value"), true));
         // a quiet frame with a blue rule down its left, as on the page
-        let borders = "<w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"C5CAD3\"/><w:left w:val=\"single\" w:sz=\"18\" w:space=\"0\" w:color=\"7F9CC9\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"C5CAD3\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"C5CAD3\"/>";
+        let borders = if bordered(r) {
+            outer_borders(BOX_COLOR)
+        } else {
+            "<w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"C5CAD3\"/><w:left w:val=\"single\" w:sz=\"18\" w:space=\"0\" w:color=\"7F9CC9\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"C5CAD3\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"C5CAD3\"/>".into()
+        };
+        let fill = highlight(r).unwrap_or_else(|| "FAFBFD".into());
         vec![Block::Raw(format!(
-            "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders><w:tblCellMar><w:top w:w=\"90\" w:type=\"dxa\"/><w:left w:w=\"180\" w:type=\"dxa\"/><w:bottom w:w=\"120\" w:type=\"dxa\"/><w:right w:w=\"210\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"4800\"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FAFBFD\"/></w:tcPr>{cell}</w:tc></w:tr></w:tbl>"
+            "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders><w:tblCellMar><w:top w:w=\"90\" w:type=\"dxa\"/><w:left w:w=\"180\" w:type=\"dxa\"/><w:bottom w:w=\"120\" w:type=\"dxa\"/><w:right w:w=\"210\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"4800\"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{fill}\"/></w:tcPr>{cell}</w:tc></w:tr></w:tbl>"
         ))]
     }
 
@@ -1744,7 +1760,7 @@ impl<'a> Writer<'a> {
     /// Insert ▸ Summary of Inputs: every value given, with its note, as written now.
     fn inputs_list(&mut self, ind: i64, tab: i64) -> Vec<Block> {
         let mut out = Vec::new();
-        for id in self.order.clone() {
+        for (id, at) in self.found.clone() {
             let (Some(r), Some(v)) = (self.region_by_id(&id), self.view(&id)) else { continue };
             let Some(input) = v.input.as_ref().filter(|_| v.given) else { continue };
             // a choice's option may be text, drawn bare as its region draws it
@@ -1754,13 +1770,15 @@ impl<'a> Writer<'a> {
                 label.push_str(&quiet_note(note));
             }
             let page =
-                self.opts.pages.get(&id).map(|p| (p + self.page_start()).to_string()).unwrap_or_default();
-            let anchor = bookmark(REF, &id);
-            let content = format!(
-                "<w:hyperlink w:anchor=\"{anchor}\" w:history=\"1\">{label}</w:hyperlink>{}{}",
-                RPr::default().raw("<w:tab/>"),
-                RPr::default().text(&page)
-            );
+                self.opts.pages.get(&at).map(|p| (p + self.page_start()).to_string()).unwrap_or_default();
+            // a line a collapsed area hides is not in the file: there is nothing to lead to
+            let label = if at == id {
+                let anchor = bookmark(REF, &id);
+                format!("<w:hyperlink w:anchor=\"{anchor}\" w:history=\"1\">{label}</w:hyperlink>")
+            } else {
+                label
+            };
+            let content = format!("{label}{}{}", RPr::default().raw("<w:tab/>"), RPr::default().text(&page));
             out.push(list_row(ind, tab, content));
         }
         if out.is_empty() {
@@ -1773,9 +1791,9 @@ impl<'a> Writer<'a> {
 
     /// Insert ▸ Summary of Checks: every check with ✓ or ✗, as written now.
     fn checks_list(&mut self, ind: i64, tab: i64) -> Vec<Block> {
-        let mut rows: Vec<(String, bool, String)> = Vec::new();
-        let order = self.order.clone();
-        for id in &order {
+        let mut rows: Vec<(String, String, bool, String)> = Vec::new();
+        let found = self.found.clone();
+        for (id, at) in &found {
             let Some(r) = self.region_by_id(id) else { continue };
             let Some(v) = self.view(id) else { continue };
             if let Some(pass) = math_check(r, v) {
@@ -1792,7 +1810,7 @@ impl<'a> Writer<'a> {
                 if let Some(u) = self.utilisation(v) {
                     label.push_str(&utilisation_run(u));
                 }
-                rows.push((id.clone(), pass, label));
+                rows.push((id.clone(), at.clone(), pass, label));
             }
             if let Some(cells) = &v.cells {
                 let raw = r.extra.get("rows").and_then(Json::as_array);
@@ -1816,13 +1834,18 @@ impl<'a> Writer<'a> {
                                     || doc_word_n(self.lang.as_deref(), "row", i + 1, 0),
                                     str::to_string,
                                 );
-                            rows.push((id.clone(), pass, RPr::default().text(&format!("{name} · {first}"))));
+                            rows.push((
+                                id.clone(),
+                                at.clone(),
+                                pass,
+                                RPr::default().text(&format!("{name} · {first}")),
+                            ));
                         }
                     }
                 }
             }
         }
-        let failing = rows.iter().filter(|r| !r.1).count();
+        let failing = rows.iter().filter(|r| !r.2).count();
         let lang = self.lang.as_deref();
         let total = if rows.is_empty() {
             doc_word(lang, "noChecks").to_string()
@@ -1842,9 +1865,9 @@ impl<'a> Writer<'a> {
             PPr { ind_left: ind, after: Some(60), ..PPr::default() },
             total_rpr.text(&total),
         )];
-        for (id, pass, label) in rows {
+        for (id, at, pass, label) in rows {
             let page =
-                self.opts.pages.get(&id).map(|p| (p + self.page_start()).to_string()).unwrap_or_default();
+                self.opts.pages.get(&at).map(|p| (p + self.page_start()).to_string()).unwrap_or_default();
             let mark = RPr {
                 bold: true,
                 color: Some(if pass { PASS_COLOR } else { FAIL_COLOR }.into()),
@@ -1853,8 +1876,9 @@ impl<'a> Writer<'a> {
             let mut c = mark.text(if pass { "✓\u{2002}" } else { "✗\u{2002}" });
             // a check line is bookmarked, and so is a table with a caption; a link elsewhere
             // would point at nothing
-            let target =
-                self.region_by_id(&id).is_some_and(|r| r.kind == "math") || self.numbers.contains_key(&id);
+            let target = at == id
+                && (self.region_by_id(&id).is_some_and(|r| r.kind == "math")
+                    || self.numbers.contains_key(&id));
             if target {
                 c.push_str(&format!(
                     "<w:hyperlink w:anchor=\"{}\" w:history=\"1\">{label}</w:hyperlink>",
@@ -1976,7 +2000,74 @@ impl<'a> Writer<'a> {
     fn body(&mut self, items: Vec<Item<'a>>) -> String {
         let mut out = String::new();
         let cover = self.cover_end(&items);
-        for step in layout::flow(items) {
+        self.write(&items, cover, &mut None, &mut out);
+        out
+    }
+
+    /// Regions one after the other, an area set apart in a frame round what is in it. `bottom`:
+    /// where what is written so far ends, on the page.
+    fn write(&mut self, items: &[Item<'a>], cover: Option<f64>, bottom: &mut Option<f64>, out: &mut String) {
+        let mut rest = items;
+        while let Some((at, inside)) =
+            rest.iter().enumerate().find_map(|(i, it)| framed(it.region, &rest[i + 1..]).map(|n| (i, n)))
+        {
+            let (before, area) = rest.split_at(at);
+            self.steps(before, cover, bottom, out);
+            let (area, after) = area.split_at(inside + 1);
+            self.frame(area, bottom, out);
+            rest = after;
+        }
+        self.steps(rest, cover, bottom, out);
+    }
+
+    /// An area with a highlight or a border and what is in it: a table of one cell, which runs on to
+    /// the next page as the area does.
+    fn frame(&mut self, items: &[Item<'a>], bottom: &mut Option<f64>, out: &mut String) {
+        let Some((area, inside)) = items.split_first() else { return };
+        // a table takes no space above it, and would join one it follows: an empty line does both
+        let gap = bottom.map_or(0.0, |b| area.y - b).clamp(1.0, 36.0);
+        let line = |h: f64, page: bool| {
+            format!(
+                "<w:p><w:pPr>{}<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"{}\" w:lineRule=\"exact\"/></w:pPr></w:p>",
+                if page { "<w:pageBreakBefore/>" } else { "" },
+                twips(h).max(20)
+            )
+        };
+        out.push_str(&line(gap, std::mem::take(&mut self.pending_break)));
+        let fill = highlight(area.region);
+        let mut cell = String::new();
+        for mut b in self.area(area.region) {
+            if let (Block::Para(p, _), Some(_)) = (&mut b, &fill) {
+                p.shading.clone_from(&fill);
+            }
+            cell.push_str(&b.xml());
+        }
+        *bottom = Some(bottom.unwrap_or(0.0).max(area.y + area.h.min(17.0)));
+        self.write(inside, None, bottom, &mut cell);
+        *bottom = Some(bottom.unwrap_or(0.0).max(area.y + area.h));
+        if !cell.ends_with("</w:p>") {
+            cell.push_str(&line(1.0, false));
+        }
+        // the frame stands a little outside, so what is in it stays where it is
+        let pad = 80;
+        let w = twips(self.geom.content_w()) + 2 * pad;
+        let borders =
+            if bordered(area.region) { outer_borders(BOX_COLOR) } else { all_borders("nil", 0, "auto") };
+        let shade = fill
+            .map(|f| format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{f}\"/>"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "<w:tbl><w:tblPr><w:tblW w:w=\"{w}\" w:type=\"dxa\"/><w:tblInd w:w=\"-{pad}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:left w:w=\"{pad}\" w:type=\"dxa\"/><w:right w:w=\"{pad}\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"{w}\"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{shade}</w:tcPr>{cell}</w:tc></w:tr></w:tbl>"
+        ));
+        out.push_str(&line(1.0, false));
+    }
+
+    fn steps(&mut self, items: &[Item<'a>], cover: Option<f64>, bottom: &mut Option<f64>, out: &mut String) {
+        let above = *bottom;
+        for it in items {
+            *bottom = Some(bottom.map_or(it.y + it.h, |b| b.max(it.y + it.h)));
+        }
+        for step in layout::flow(items.to_vec(), above) {
             let blocks = match step {
                 Flow::Single { item, gap } => {
                     if item.region.kind == "pagebreak" {
@@ -2021,8 +2112,28 @@ impl<'a> Writer<'a> {
                 out.push_str(&b.xml());
             }
         }
-        out
     }
+}
+
+/// How many of the regions `after` an area are in it, when it is framed with them: it has a
+/// highlight or a border, and they follow it with no page break among them.
+fn framed(area: &Region, after: &[Item]) -> Option<usize> {
+    fn count(r: &Region, after: &[Item], n: &mut usize) {
+        for x in &r.regions {
+            *n += usize::from(after.iter().any(|it| std::ptr::eq(it.region, x)));
+            count(x, after, n);
+        }
+    }
+    fn holds(r: &Region, x: &Region) -> bool {
+        r.regions.iter().any(|c| std::ptr::eq(c, x) || holds(c, x))
+    }
+    if area.kind != "area" || !(bordered(area) || highlight(area).is_some()) {
+        return None;
+    }
+    let mut n = 0;
+    count(area, after, &mut n);
+    let inside = after.get(..n)?;
+    (n > 0 && inside.iter().all(|it| it.region.kind != "pagebreak" && holds(area, it.region))).then_some(n)
 }
 
 /// Word's math font sets a little wider than the page's, so a formula that only just fits its
@@ -2056,6 +2167,26 @@ fn graphic(id: u32, rel: &str, cx: i64, cy: i64) -> String {
     format!(
         "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"{rel}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>"
     )
+}
+
+/// Whether a region has a box round it.
+fn bordered(r: &Region) -> bool {
+    r.extra.get("border").and_then(Json::as_bool) == Some(true)
+}
+
+/// The four sides of a table, as a region's box.
+fn outer_borders(color: &str) -> String {
+    ["top", "left", "bottom", "right"]
+        .iter()
+        .map(|s| format!("<w:{s} w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"{color}\"/>"))
+        .collect()
+}
+
+fn inner_borders(color: &str) -> String {
+    ["insideH", "insideV"]
+        .iter()
+        .map(|s| format!("<w:{s} w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{color}\"/>"))
+        .collect()
 }
 
 fn all_borders(style: &str, size: u32, color: &str) -> String {
@@ -2357,6 +2488,7 @@ pub(crate) fn write(
         drawings: 0,
         pending_break: false,
         order: Vec::new(),
+        found: Vec::new(),
     };
 
     // numbering, as the page counts it: headings, then figures and tables with a caption
@@ -2392,14 +2524,15 @@ pub(crate) fn write(
                 .unwrap_or_default();
             w.titles.insert(r.id.clone(), djot::plain(text));
         }
-        if !hidden {
+        w.found.push((r.id.clone(), hidden.unwrap_or(r).id.clone()));
+        if hidden.is_none() {
             w.order.push(r.id.clone());
         }
     }
     let content_w = w.geom.content_w();
     let items: Vec<Item> = placed
         .iter()
-        .filter(|p| !p.3)
+        .filter(|p| p.3.is_none())
         .map(|&(r, x, y, _)| {
             let (iw, ih) = layout::size(r, x, content_w, &opts.heights, &opts.widths, lang.as_deref());
             Item { region: r, x, y, w: iw, h: ih }
