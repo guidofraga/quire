@@ -112,6 +112,27 @@ describe("pasting tables", () => {
     });
   });
 
+  it("reads the HTML Excel and Word write: wrapped lines, and a hidden last row of widths", () => {
+    const html = `<html><body><table>
+ <tr height=20>
+  <td colspan=2 height=20>Loads on
+  the slab</td>
+ </tr>
+ <tr><td><p>Self<o:p></o:p>
+  weight</p></td><td>3.5<br>kN</td></tr>
+ <![if supportMisalignedColumns]>
+ <tr height=0 style='display:none'>
+  <td width=71></td>
+  <td width=71></td>
+ </tr>
+ <![endif]>
+</table></body></html>`;
+    expect(tableFromHtml(html)?.rows).toEqual([
+      ["Loads on the slab", ""],
+      ["Self weight", "3.5\nkN"],
+    ]);
+  });
+
   it("spreads merged rows and keeps line breaks in cells", () => {
     const html = "<table><tr><td rowspan=2>A</td><td>1<br>2</td></tr><tr><td>3</td></tr></table>";
     expect(tableFromHtml(html)).toEqual({

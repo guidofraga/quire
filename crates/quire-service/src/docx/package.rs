@@ -162,10 +162,23 @@ fn numbering_xml(ordered: &[(&str, &str, u64)]) -> String {
     s
 }
 
-fn settings_xml(even_odd: bool) -> String {
+/// Whether the body shows something only Word's own pages can tell: a table of contents, a page
+/// number or count. References and caption numbers are written with their final text, and headers
+/// and footers follow by themselves.
+fn waits_for_pages(document: &str) -> bool {
+    document
+        .split("<w:instrText")
+        .skip(1)
+        .filter_map(|s| s.split_once('>')?.1.split_whitespace().next())
+        .any(|field| matches!(field, "TOC" | "PAGE" | "PAGEREF" | "NUMPAGES" | "STYLEREF"))
+}
+
+/// `update`: fill in the fields as the document opens. Word asks first, so only when needed.
+fn settings_xml(even_odd: bool, update: bool) -> String {
     format!(
-        "{XML_DECL}<w:settings {NAMESPACES}><w:defaultTabStop w:val=\"720\"/>{}<w:characterSpacingControl w:val=\"doNotCompress\"/><w:updateFields w:val=\"true\"/><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat><m:mathPr><m:mathFont m:val=\"Cambria Math\"/><m:brkBin m:val=\"before\"/><m:smallFrac m:val=\"0\"/><m:dispDef/><m:lMargin m:val=\"0\"/><m:rMargin m:val=\"0\"/><m:defJc m:val=\"left\"/><m:wrapIndent m:val=\"1440\"/><m:intLim m:val=\"subSup\"/><m:naryLim m:val=\"undOvr\"/></m:mathPr></w:settings>",
-        if even_odd { "<w:evenAndOddHeaders/>" } else { "" }
+        "{XML_DECL}<w:settings {NAMESPACES}><w:defaultTabStop w:val=\"720\"/>{}<w:characterSpacingControl w:val=\"doNotCompress\"/>{}<w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat><m:mathPr><m:mathFont m:val=\"Cambria Math\"/><m:brkBin m:val=\"before\"/><m:smallFrac m:val=\"0\"/><m:dispDef/><m:lMargin m:val=\"0\"/><m:rMargin m:val=\"0\"/><m:defJc m:val=\"left\"/><m:wrapIndent m:val=\"1440\"/><m:intLim m:val=\"subSup\"/><m:naryLim m:val=\"undOvr\"/></m:mathPr></w:settings>",
+        if even_odd { "<w:evenAndOddHeaders/>" } else { "" },
+        if update { "<w:updateFields w:val=\"true\"/>" } else { "" }
     )
 }
 
@@ -373,6 +386,7 @@ pub(super) fn assemble(w: &mut Writer, body: String) -> Result<Vec<u8>> {
         "{XML_DECL}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"word/document.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/><Relationship Id=\"rId3\" Type=\"{REL}/extended-properties\" Target=\"docProps/app.xml\"/></Relationships>"
     );
 
+    let update = waits_for_pages(&document);
     let mut files: Vec<(String, Vec<u8>)> = vec![
         ("[Content_Types].xml".into(), types.into_bytes()),
         ("_rels/.rels".into(), package_rels.into_bytes()),
@@ -382,7 +396,7 @@ pub(super) fn assemble(w: &mut Writer, body: String) -> Result<Vec<u8>> {
         ("word/_rels/document.xml.rels".into(), rels_xml(&doc_rels).into_bytes()),
         ("word/styles.xml".into(), styles_xml(&font, w.body_size, w.typeset).into_bytes()),
         ("word/numbering.xml".into(), numbering_xml(&w.ordered).into_bytes()),
-        ("word/settings.xml".into(), settings_xml(even_odd).into_bytes()),
+        ("word/settings.xml".into(), settings_xml(even_odd, update).into_bytes()),
     ];
     for p in parts {
         if !p.rels.is_empty() {

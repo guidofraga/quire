@@ -761,6 +761,7 @@ export default {
     "table.mergeOne": "Selecione as células a mesclar",
     "table.mergeFilled":
       "Uma célula mesclada guarda um só conteúdo: apague antes os números e fórmulas das outras células",
+    "table.mergeRead": "A fórmula em {cell} lê um destes textos: mesclar poderia mudar o resultado dela",
     "table.sortMerged": "Separe as células mescladas entre linhas antes de ordenar",
     "table.align.left": "Alinhar à esquerda",
     "table.align.center": "Centralizar",

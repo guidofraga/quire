@@ -776,6 +776,7 @@ export default {
     "table.mergeOne": "Selecciona las celdas que quieres combinar",
     "table.mergeFilled":
       "Una celda combinada guarda un solo contenido: borra antes los números y fórmulas de las otras celdas",
+    "table.mergeRead": "La fórmula en {cell} lee uno de estos textos: combinarlos podría cambiar su resultado",
     "table.sortMerged": "Separa las celdas combinadas entre filas antes de ordenar",
     "table.align.left": "Alinear a la izquierda",
     "table.align.center": "Centrar",

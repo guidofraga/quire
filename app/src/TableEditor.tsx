@@ -123,43 +123,84 @@ const sizeOf = (r: Region): [number, number] => {
 
 export { cellName, colName };
 
-// a reference not inside a name (M.B2), not another table's (loads!B2), not a function (LOG10()
-const REF = /(?<![\p{L}\p{N}_.!$])(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)(?![\p{L}\p{N}_(])/gu;
+const CELL = String.raw`(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)`;
+// a reference (B2) or a range (B2:B4), not inside a name (M.B2) and not a function (LOG10();
+// another table's (loads!B2:B4) is found whole, so that its last cell isn't taken for one of this table
+const REF = new RegExp(
+  String.raw`([\p{L}\p{N}_.]+\s*!\s*)?(?<![\p{L}\p{N}_.$])${CELL}(?:(\s*:\s*)${CELL})?(?![\p{L}\p{N}_(])`,
+  "gu",
+);
 
-/** Rewrite the references of a formula, leaving quoted text alone. */
-function mapRefs(
-  formula: string,
-  fn: (r: number, c: number, absR: boolean, absC: boolean) => [number, number] | null,
-): string {
+interface Ref {
+  r: number;
+  c: number;
+  absR: boolean;
+  absC: boolean;
+}
+
+const writeRef = (x: Ref, to: [number, number]) =>
+  `${x.absC ? "$" : ""}${colName(to[1])}${x.absR ? "$" : ""}${to[0] + 1}`;
+
+/** Go through the references of a formula, leaving quoted text alone; `fn` gives what to write. */
+function mapRefs(formula: string, fn: (text: string, table: string, from: Ref, to?: Ref, sep?: string) => string) {
   return formula
     .split(/("(?:[^"]|"")*")/)
     .map((part, i) =>
       i % 2
         ? part
-        : part.replace(REF, (_m, ac: string, col: string, ar: string, row: string) => {
-            const to = fn(Number(row) - 1, colIndex(col), ar === "$", ac === "$");
-            return to ? `${ac}${colName(to[1])}${ar}${to[0] + 1}` : "#REF!";
+        : part.replace(REF, (text: string, table: string | undefined, ...g: (string | undefined)[]) => {
+            const ref = (k: number): Ref | undefined =>
+              g[k + 1]
+                ? { r: Number(g[k + 3]) - 1, c: colIndex(g[k + 1]!), absR: g[k + 2] === "$", absC: g[k] === "$" }
+                : undefined;
+            return fn(text, table?.replace(/\s*!\s*$/, "") ?? "", ref(0)!, ref(5), g[4]);
           }),
     )
     .join("");
 }
 
-/** Rows or columns inserted (delta > 0) or deleted (delta < 0) at `at`: references follow. */
+/** Whether a formula reads one of the cells: of its own table, or of the one named. */
+export function readsCells(formula: string, cells: [number, number][], table = ""): boolean {
+  let hit = false;
+  mapRefs(formula, (text, of, a, b = a) => {
+    hit ||=
+      of === table &&
+      cells.some(
+        ([r, c]) =>
+          r >= Math.min(a.r, b.r) && r <= Math.max(a.r, b.r) && c >= Math.min(a.c, b.c) && c <= Math.max(a.c, b.c),
+      );
+    return text;
+  });
+  return hit;
+}
+
+/**
+ * Rows or columns inserted (delta > 0) or deleted (delta < 0) at `at`: references follow. A range
+ * that loses an end closes on what is left of it; one deleted whole is an error.
+ */
 export function shiftRefs(formula: string, axis: "row" | "col", at: number, delta: number): string {
-  const move = (i: number) => (i < at ? i : delta < 0 && i < at - delta ? null : i + delta);
-  return mapRefs(formula, (r, c) => {
-    const k = move(axis === "row" ? r : c);
-    if (k === null) return null;
-    return axis === "row" ? [k, c] : [r, k];
+  const gone = (i: number) => delta < 0 && i >= at && i < at - delta;
+  const move = (i: number) => (i < at ? i : i + delta);
+  return mapRefs(formula, (text, table, a, b, sep) => {
+    if (table) return text;
+    const of = (x: Ref) => (axis === "row" ? x.r : x.c);
+    const put = (x: Ref, k: number) => writeRef(x, axis === "row" ? [k, x.c] : [x.r, k]);
+    if (!b) return gone(of(a)) ? "#REF!" : put(a, move(of(a)));
+    const [lo, hi] = of(a) <= of(b) ? [of(a), of(b)] : [of(b), of(a)];
+    if (gone(lo) && gone(hi)) return "#REF!";
+    const first = gone(lo) ? at : move(lo);
+    const last = gone(hi) ? at - 1 : move(hi);
+    return of(a) <= of(b) ? put(a, first) + sep + put(b, last) : put(a, last) + sep + put(b, first);
   });
 }
 
 /** A formula copied dr rows down and dc columns right: relative references move with it. */
 export function moveRefs(formula: string, dr: number, dc: number): string {
-  return mapRefs(formula, (r, c, absR, absC) => {
-    const to: [number, number] = [absR ? r : r + dr, absC ? c : c + dc];
-    return to[0] < 0 || to[1] < 0 ? null : to;
-  });
+  const move = (x: Ref) => {
+    const to: [number, number] = [x.absR ? x.r : x.r + dr, x.absC ? x.c : x.c + dc];
+    return to[0] < 0 || to[1] < 0 ? "#REF!" : writeRef(x, to);
+  };
+  return mapRefs(formula, (text, table, a, b, sep) => (table ? text : move(a) + (b ? sep + move(b) : "")));
 }
 
 // ---------------------------------------------------------------------------
@@ -373,6 +414,22 @@ export function mergedNow(): boolean {
   return mergesOf(t).some((m) => sameRange(m, box));
 }
 
+/** The first cell whose formula reads one of these: `B4`, or `loads!B4` in another table. */
+function readerOf(t: Region, cells: [number, number][]): string | undefined {
+  const all = (list: Region[]): Region[] => list.flatMap((r) => [r, ...all(r.regions ?? [])]);
+  for (const other of all(state.doc.regions)) {
+    if (!isSheet(other) || (other.id !== t.id && !t.name)) continue;
+    for (const [i, row] of rowsOf(other).entries())
+      for (const [j, text] of row.entries())
+        if (
+          text.startsWith("=") &&
+          ((other.id === t.id && readsCells(text, cells)) || (t.name && readsCells(text, cells, String(t.name))))
+        )
+          return other.id !== t.id && other.name ? `${other.name}!${cellName(i, j)}` : cellName(i, j);
+  }
+  return undefined;
+}
+
 /** Merge the selected cells into one, or separate a merged one. */
 export function mergeCells() {
   const t = editingTable();
@@ -392,6 +449,11 @@ export function mergeCells() {
     rows[i][j].trimStart().startsWith("=") || isNumeric(state.views[t.id]?.cells?.[i]?.[j]?.result);
   const first = filled.length > 0 && filled[0][0] === box.r0 && filled[0][1] === box.c0;
   if (filled.some(counts) && !(first && filled.length === 1)) return flash(tr("table.mergeFilled"));
+  // nor is a text joined or moved when a formula reads it: its result could change
+  if (filled.length > 1 || (filled.length === 1 && !first)) {
+    const reader = readerOf(t, filled);
+    if (reader) return flash(tr("table.mergeRead", { cell: reader }));
+  }
   const text = filled.map(([i, j]) => rows[i][j]).join(" ");
   editRows(t.id, (all, r) => {
     for (const [i, j] of filled) all[i][j] = "";
@@ -1292,14 +1354,19 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     return span ? rowIdx().slice(span[0], span[1]) : rowIdx();
   });
   const widthsOf = () => cuts[r().id]?.cols ?? [];
-  /** A cell under a merge, drawn by its first cell; or by its first row here, the merge begun on the page before. */
+  /**
+   * A cell under a merge, drawn by its first cell. A merge that a page break cuts is drawn on each
+   * page by its first row there, closed at the foot, so that its text shows whole on the first.
+   */
   const hidden = (i: number, j: number) => {
     const m = mergeAt(merges(), i, j);
-    return !!m && !(j === m.c0 && (i === m.r0 || i === props.rows?.[0]));
+    return !!m && !(j === m.c0 && (i === m.r0 || i === props.rows?.[0] || i === props.ghostFrom));
   };
   const spans = (i: number, j: number) => {
     const m = mergeAt(merges(), i, j);
-    return m ? { rows: m.r1 - i + 1, cols: m.c1 - m.c0 + 1 } : { rows: 1, cols: 1 };
+    if (!m) return { rows: 1, cols: 1 };
+    const end = ghost(i) ? m.r1 : Math.min(m.r1, (props.ghostFrom ?? Infinity) - 1);
+    return { rows: end - i + 1, cols: m.c1 - m.c0 + 1 };
   };
   /** A row drawn only to be seen (a repeated header) or to keep the table's size (hidden). */
   const StaticRow = (p: { i: number; class: string }) => (

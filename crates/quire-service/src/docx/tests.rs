@@ -1115,3 +1115,29 @@ fn merged_table_cells_are_merged_in_word() -> TestResult {
     assert!(xml.descendants().any(|n| is(&n, W, "jc") && attr(&n, "val") == Some("center")));
     Ok(())
 }
+
+#[test]
+fn a_table_after_another_stays_a_table_of_its_own() -> TestResult {
+    let table =
+        |id: &str, y: i64| serde_json::json!({"id": id, "kind": "table", "at": [0, y], "rows": [["1", "2"]]});
+    let doc = serde_json::json!({ "format": "quire/1", "regions": [table("a", 0), table("b", 60)] });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let document = text(&files, "word/document.xml")?;
+    assert_eq!(document.matches("<w:tbl>").count(), 2);
+    assert!(!document.contains("</w:tbl><w:tbl>"));
+    Ok(())
+}
+
+#[test]
+fn word_asks_to_update_fields_only_when_its_pages_matter() -> TestResult {
+    let asks = |region: Json| -> std::result::Result<bool, Box<dyn std::error::Error>> {
+        let doc = serde_json::json!({ "format": "quire/1", "regions": [
+            { "id": "h", "kind": "text", "at": [0, 0], "text": "# Loads" }, region
+        ] });
+        let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+        Ok(text(&files, "word/settings.xml")?.contains("updateFields"))
+    };
+    assert!(!asks(serde_json::json!({ "id": "a", "kind": "text", "at": [0, 60], "text": "Plain" }))?);
+    assert!(asks(serde_json::json!({ "id": "a", "kind": "toc", "at": [0, 60] }))?);
+    Ok(())
+}
