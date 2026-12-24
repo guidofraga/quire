@@ -8,6 +8,7 @@ import {
   fillTextFields,
   resultField,
   resultFieldHtml,
+  joined,
 } from "./fields";
 import { escapeText } from "./richtext";
 import { loadDoc, setState } from "./store";
@@ -125,4 +126,10 @@ describe("result fields", () => {
       "{= M_Ed} is \\*max\\* {= V in kN*m} \\{date\\} \\\\\\{= x\\}",
     );
   });
+});
+
+it("reads a list of names, a single one, and nothing from anything else", () => {
+  expect(joined(["Ana", "Bruno"])).toBe("Ana, Bruno");
+  expect(joined("Ana")).toBe("Ana");
+  for (const odd of [undefined, null, 3, {}]) expect(joined(odd)).toBe("");
 });

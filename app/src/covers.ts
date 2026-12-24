@@ -15,6 +15,7 @@ import {
   state,
 } from "./store";
 import { t } from "./i18n";
+import { joined } from "./fields";
 import { writtenDate } from "./labels";
 import { today } from "./review";
 import type { Region } from "./types";
@@ -153,8 +154,8 @@ export function insertCover(kind: CoverKind) {
     lang: meta?.lang,
     has: {
       title: !!localized(meta?.title, meta?.lang).trim(),
-      author: !!meta?.authors?.length,
-      company: !!meta?.company?.trim(),
+      author: !!joined(meta?.authors).trim(),
+      company: !!String(meta?.company ?? "").trim(),
     },
     date: writtenDate(today()),
   });

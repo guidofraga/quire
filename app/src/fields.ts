@@ -14,6 +14,10 @@ function fileLabel(): string {
   return state.path?.replace(/\/+$/, "").split("/").pop() ?? "Untitled.quire";
 }
 
+/** A list of names or words as it reads; a file may hold one text, or anything else (nothing). */
+export const joined = (v: unknown): string =>
+  Array.isArray(v) ? v.map(String).join(", ") : typeof v === "string" ? v : "";
+
 /** The values fields take on page `k` (0-based). */
 export function fieldContext(k: number, pages: number): FieldContext {
   const meta = state.doc.meta ?? {};
@@ -22,7 +26,7 @@ export function fieldContext(k: number, pages: number): FieldContext {
     pages,
     file: fileLabel(),
     title: localized(meta.title, meta.lang),
-    author: ((meta.authors as string[] | undefined) ?? []).join(", "),
+    author: joined(meta.authors),
     company: String(meta.company ?? ""),
     lang: meta.lang,
     now: new Date(),

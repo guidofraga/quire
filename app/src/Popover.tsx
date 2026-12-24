@@ -1,10 +1,11 @@
 // A small panel at the pointer for editing something on the page in place: a plot's
 // axis or series, a caption's label. Closes on Escape, a click outside, or Done.
-import { createSignal, type JSX, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, type JSX, on, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { useModal } from "./a11y";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { documentShown } from "./store";
 
 interface Open {
   x: number;
@@ -63,6 +64,8 @@ function Panel(props: Open) {
     window.removeEventListener("pointerdown", onDown, true);
   });
   useModal(() => el);
+  // another document in its place: the panel is about something in the one before
+  createEffect(on(documentShown, closePopover, { defer: true }));
   return (
     <Portal>
       <div

@@ -159,3 +159,53 @@ test.describe("on a phone", () => {
     await expect(page.getByRole("dialog", { name: "Comentários" })).toContainText("Conferir no desenho.");
   });
 });
+
+test("what was begun in one document does not show in a copy of it", async ({ page }) => {
+  await openDoc(page);
+  await page.locator('[data-region="a"]').click();
+  await page.keyboard.press("Meta+Alt+m");
+  await panel(page).getByLabel("Write a comment…").fill("Only for this one");
+  // the copy, with the same region ids, takes its place with the panel still open
+  await page.evaluate(async () => {
+    const store = await import(/* @vite-ignore */ `/src/${"store"}.ts`);
+    store.loadDoc(JSON.parse(JSON.stringify(store.state.doc)), null);
+  });
+  await expect(panel(page)).toHaveCount(0);
+  await page.locator('[data-region="a"]').click();
+  await page.keyboard.press("Meta+Alt+m");
+  await expect(panel(page).getByLabel("Write a comment…")).toHaveValue("");
+});
+
+test("a file with odd values where words should be still opens everything", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  mkdirSync(join(dir, "Beam.quire"), { recursive: true });
+  const odd = {
+    format: "quire/1",
+    meta: {
+      lang: "pt-BR",
+      authors: "Ana",
+      company: 7,
+      review: {
+        comments: [{ id: "1", region: "a", by: { a: 1 }, date: 20261222, text: "Why 6 m?" }],
+        revisions: [{ rev: "A", date: 20261222, by: "Ana" }],
+      },
+    },
+    regions: [{ id: "a", kind: "math", at: [36, 36], expr: "L := 6 m", background: 123 }],
+  };
+  writeFileSync(file(), JSON.stringify(odd));
+  await page.goto(`/?open=${encodeURIComponent(join(dir, "Beam.quire"))}`);
+  await mark(page, "a").click();
+  await expect(panel(page).getByRole("listitem")).toContainText("Why 6 m?");
+  await page.keyboard.press("Escape");
+  await page.locator('[data-region="a"]').click({ button: "right" });
+  expect(errors).toEqual([]);
+  await expect(page.getByRole("menuitem", { name: "Comments…" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  for (const command of ["insert_cover_report", "review"])
+    await page.evaluate((c) => (window as any).__quire.runCommand(c), command);
+  await expect(page.getByRole("list", { name: "Comments" })).toContainText("Why 6 m?");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".region.table")).toContainText("Ana");
+  expect(errors).toEqual([]);
+});

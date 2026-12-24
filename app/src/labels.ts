@@ -178,8 +178,10 @@ export function docWord(key: keyof DocWords, params?: { n?: number; f?: number }
 }
 
 /** `2026-12-22` as the document's language writes it: 22/12/2026 in Portuguese and Spanish. */
-export function writtenDate(iso: string | undefined): string {
+export function writtenDate(iso: unknown): string {
+  // a file may hold anything here
+  if (typeof iso !== "string") return "";
   const lang = ((state.doc.meta?.lang as string | undefined) ?? "en").split("-")[0];
-  const [y, m, d, more] = (iso ?? "").split("-");
-  return d && more === undefined && (lang === "pt" || lang === "es") ? `${d}/${m}/${y}` : (iso ?? "");
+  const [y, m, d, more] = iso.split("-");
+  return d && more === undefined && (lang === "pt" || lang === "es") ? `${d}/${m}/${y}` : iso;
 }
