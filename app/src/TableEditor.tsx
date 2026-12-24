@@ -20,9 +20,10 @@ import {
   cellName,
   colIndex,
   colName,
-  edges as cellEdges,
   formatsOf,
+  outline,
   pasteFormats,
+  type Range,
   shiftFormats,
   SIDES,
   sortFormats,
@@ -30,6 +31,7 @@ import {
   withBorders,
   withStyle,
 } from "./formats";
+import { covered, expand, mergeAt, mergesOf, sameRange, shiftMerges, without, writeMerges } from "./merges";
 import { decimalComma, parseCsv, tableNameFrom, toCsv, withDecimalComma } from "./csv";
 import { escapeHtml, tableFromHtml } from "./clipboard";
 import {
@@ -177,6 +179,8 @@ function editRows(id: string, fn: (rows: string[][], r: Region) => void) {
     fn(rows, r);
     normalize(rows);
     r.rows = rows;
+    // a merge something was put under, or left outside the table, is one no more
+    if (r.merged) r.merged = writeMerges(mergesOf(r));
   });
 }
 
@@ -213,12 +217,30 @@ function focusGrid() {
   );
 }
 
+/** The selected cells: whole merges, unless whole rows or columns are selected. */
+function selected(t: Region): Range {
+  const box = range(sel());
+  const [h, w] = sizeOf(t);
+  if (sel().r === sel().r2 && sel().c === sel().c2) return mergeAt(mergesOf(t), sel().r, sel().c) ?? box;
+  if ((box.r0 === 0 && box.r1 === h - 1) || (box.c0 === 0 && box.c1 === w - 1)) return box;
+  return expand(box, mergesOf(t));
+}
+
+/** The cell beside this one, past the merge it is in. */
+function beside(t: Region, r: number, c: number, dr: number, dc: number): [number, number] {
+  const m = mergeAt(mergesOf(t), r, c);
+  if (!m) return [r + dr, c + dc];
+  return [dr > 0 ? m.r1 + dr : dr < 0 ? m.r0 + dr : r, dc > 0 ? m.c1 + dc : dc < 0 ? m.c0 + dc : c];
+}
+
 function select(r: number, c: number, extend = false) {
   const t = editingTable();
   if (!t) return;
   const [h, w] = sizeOf(t);
   r = Math.max(0, Math.min(h - 1, r));
   c = Math.max(0, Math.min(w - 1, c));
+  const m = extend ? undefined : mergeAt(mergesOf(t), r, c);
+  if (m) [r, c] = [m.r0, m.c0];
   setSel((s) => (extend ? { ...s, r2: r, c2: c } : { r, c, r2: r, c2: c }));
 }
 
@@ -298,7 +320,7 @@ const namedWithUnderscore = (name: string) =>
 export function cellsAre(mark: "bold" | "italic"): boolean {
   const t = editingTable();
   if (!t) return false;
-  const { r0, r1, c0, c1 } = range(sel());
+  const { r0, r1, c0, c1 } = selected(t);
   let [any, filled] = [false, false];
   for (let r = r0; r <= r1; r++)
     for (let c = c0; c <= c1; c++) {
@@ -315,15 +337,68 @@ export function cellsAre(mark: "bold" | "italic"): boolean {
 export function markCells(mark: "bold" | "italic") {
   const t = editingTable();
   if (!t) return;
-  const box = range(sel());
+  const box = selected(t);
   const on = !cellsAre(mark);
   editRows(t.id, (rows, r) => {
-    r.formats = withStyle(formatsOf(r), box, mark, on);
+    r.formats = withStyle(formatsOf(r), box, mark, on || undefined);
     if (on) return;
     // off, for words made bold inside the cell too
     for (let i = box.r0; i <= box.r1; i++)
       for (let j = box.c0; j <= box.c1; j++) if (rows[i]?.[j]) rows[i][j] = withoutMark(rows[i][j], mark);
   });
+}
+
+/** Align the selected cells, over their column; the same again leaves it to the column. */
+export function alignCells(to: "left" | "center" | "right") {
+  const t = editingTable();
+  if (!t) return;
+  const now = formatsOf(t)[cellName(sel().r, sel().c)]?.align;
+  updateRegion(
+    t.id,
+    (r) => void (r.formats = withStyle(formatsOf(r), selected(r), "align", now === to ? undefined : to)),
+  );
+}
+
+/** The alignment the active cell has of its own. */
+export const cellAlign = () => {
+  const t = editingTable();
+  return t && formatsOf(t)[cellName(sel().r, sel().c)]?.align;
+};
+
+/** Whether the selection is one merged cell, to be separated. */
+export function mergedNow(): boolean {
+  const t = editingTable();
+  if (!t) return false;
+  const box = selected(t);
+  return mergesOf(t).some((m) => sameRange(m, box));
+}
+
+/** Merge the selected cells into one, or separate a merged one. */
+export function mergeCells() {
+  const t = editingTable();
+  if (!t) return;
+  const merges = mergesOf(t);
+  if (mergedNow()) {
+    const box = selected(t);
+    updateRegion(t.id, (r) => void (r.merged = writeMerges(without(merges, box))));
+    return;
+  }
+  const box = expand(range(sel()), merges);
+  if (box.r0 === box.r1 && box.c0 === box.c1) return flash(tr("table.mergeOne"));
+  const rows = rowsOf(t);
+  const filled = [[box.r0, box.c0] as [number, number], ...covered(box)].filter(([i, j]) => rows[i]?.[j]?.trim());
+  // texts are joined; a number or a formula stays in its cell, where other formulas read it
+  const counts = ([i, j]: [number, number]) =>
+    rows[i][j].trimStart().startsWith("=") || isNumeric(state.views[t.id]?.cells?.[i]?.[j]?.result);
+  const first = filled.length > 0 && filled[0][0] === box.r0 && filled[0][1] === box.c0;
+  if (filled.some(counts) && !(first && filled.length === 1)) return flash(tr("table.mergeFilled"));
+  const text = filled.map(([i, j]) => rows[i][j]).join(" ");
+  editRows(t.id, (all, r) => {
+    for (const [i, j] of filled) all[i][j] = "";
+    if (filled.length) all[box.r0][box.c0] = text;
+    r.merged = writeMerges([...without(merges, box), box]);
+  });
+  select(box.r0, box.c0);
 }
 
 /** The weight of the lines the border commands draw. */
@@ -332,12 +407,13 @@ export const [lineWeight, setLineWeight] = createSignal<"thin" | "thick">("thin"
 /** Lines on the selected cells. */
 export function borderCells(what: Borders) {
   const t = editingTable();
-  if (t) updateRegion(t.id, (r) => void (r.formats = withBorders(formatsOf(r), range(sel()), what, lineWeight())));
+  if (t) updateRegion(t.id, (r) => void (r.formats = withBorders(formatsOf(r), selected(r), what, lineWeight())));
 }
 
 /** The selected cells by name: `B2`, `B2:C4`. */
 export function selectedName(): string {
-  const { r0, r1, c0, c1 } = range(sel());
+  const t = editingTable();
+  const { r0, r1, c0, c1 } = t && !mergedNow() ? selected(t) : { ...range(sel()) };
   return r0 === r1 && c0 === c1 ? cellName(r0, c0) : `${cellName(r0, c0)}:${cellName(r1, c1)}`;
 }
 
@@ -371,9 +447,9 @@ onCommitEditing(writeDraft);
 function commitDraft(dr = 0, dc = 0) {
   const t = editingTable();
   if (!t || !writeDraft()) return;
-  const { r, c } = sel();
-  if (dr > 0 && r + dr >= sizeOf(t)[0]) editRows(t.id, (rows) => rows.push([]));
-  if (dr || dc) select(r + dr, c + dc);
+  const [r, c] = beside(editingTable() ?? t, sel().r, sel().c, dr, dc);
+  if (dr > 0 && r >= sizeOf(t)[0]) editRows(t.id, (rows) => rows.push([]));
+  if (dr || dc) select(r, c);
   focusGrid();
 }
 
@@ -385,7 +461,7 @@ function cancelDraft() {
 function clearSelection() {
   const t = editingTable();
   if (!t) return;
-  const { r0, r1, c0, c1 } = range(sel());
+  const { r0, r1, c0, c1 } = selected(t);
   setCells(
     t.id,
     [r0, c0],
@@ -397,16 +473,19 @@ function clearSelection() {
 function fill(dir: "down" | "right") {
   const t = editingTable();
   if (!t) return;
-  let { r0, r1, c0, c1 } = range(sel());
+  let { r0, r1, c0, c1 } = selected(t);
   // a single cell fills from the one above (left of) it
   if (dir === "down" && r0 === r1) r0 = Math.max(0, r0 - 1);
   if (dir === "right" && c0 === c1) c0 = Math.max(0, c0 - 1);
   editRows(t.id, (rows, reg) => {
     const formats = { ...formatsOf(reg) };
+    const under = mergesOf(reg).flatMap(covered);
     for (let r = r0; r <= r1; r++)
       for (let c = c0; c <= c1; c++) {
         const [sr, sc] = dir === "down" ? [r0, c] : [r, c0];
         if (r === sr && c === sc) continue;
+        // nothing goes under a merge
+        if (under.some(([i, j]) => i === r && j === c)) continue;
         const src = rows[sr]?.[sc] ?? "";
         rows[r][c] = src.startsWith("=") ? `=${moveRefs(src.slice(1), r - sr, c - sc)}` : src;
         // bold and italic go with it; the lines of each cell stay
@@ -429,6 +508,8 @@ function sortRows(descending: boolean) {
   if (!t) return;
   const c = sel().c;
   const first = t.header?.row ? 1 : 0;
+  const merges = mergesOf(t);
+  if (merges.some((m) => m.r1 > m.r0 && m.r1 >= first)) return flash(tr("table.sortMerged"));
   const cells = state.views[t.id]?.cells ?? [];
   const key = (i: number): number | string | null => {
     const text = cells[i]?.[c]?.text ?? null;
@@ -465,7 +546,9 @@ function sortRows(descending: boolean) {
     const result = next.map((row) => [...row]);
     sorted.forEach((from, k) => (result[movable[k]] = next[from]));
     rows.splice(0, rows.length, ...result);
-    reg.formats = sortFormats(formatsOf(reg), new Map(sorted.map((from, k) => [from, movable[k]])));
+    const to = new Map(sorted.map((from, k) => [from, movable[k]]));
+    reg.formats = sortFormats(formatsOf(reg), to);
+    reg.merged = writeMerges(merges.map((m) => ({ ...m, r0: to.get(m.r0) ?? m.r0, r1: to.get(m.r1) ?? m.r1 })));
   });
 }
 
@@ -473,7 +556,7 @@ function sortRows(descending: boolean) {
 export function structure(op: "row_above" | "row_below" | "col_left" | "col_right" | "delete_rows" | "delete_cols") {
   const t = editingTable();
   if (!t) return;
-  const { r0, r1, c0, c1 } = range(sel());
+  const { r0, r1, c0, c1 } = selected(t);
   const [h, w] = sizeOf(t);
   const axis = op.includes("row") ? "row" : "col";
   let at: number;
@@ -501,10 +584,23 @@ export function structure(op: "row_above" | "row_below" | "col_left" | "col_righ
       break;
   }
   editRows(t.id, (rows, r) => {
-    r.formats = shiftFormats(formatsOf(r), axis, at, delta, [h, w]);
+    normalize(rows);
     for (const row of rows)
       for (let c = 0; c < row.length; c++)
         if (row[c].startsWith("=")) row[c] = `=${shiftRefs(row[c].slice(1), axis, at, delta)}`;
+    const merges = mergesOf(r);
+    const formats = { ...formatsOf(r) };
+    if (delta < 0)
+      for (const m of merges) {
+        // the first cell of a merge goes, and not all of it: what it shows moves to the next one
+        const [a, b] = axis === "row" ? [m.r0, m.r1] : [m.c0, m.c1];
+        if (a < at || a >= at - delta || b < at - delta) continue;
+        const [i, j] = axis === "row" ? [at - delta, m.c0] : [m.r0, at - delta];
+        rows[i][j] = rows[m.r0][m.c0];
+        formats[cellName(i, j)] = { ...formats[cellName(m.r0, m.c0)], ...formats[cellName(i, j)] };
+      }
+    r.formats = shiftFormats(formats, axis, at, delta, [h, w]);
+    r.merged = writeMerges(shiftMerges(merges, axis, at, delta));
     if (axis === "row") {
       if (delta > 0) rows.splice(at, 0, ...Array.from({ length: delta }, () => Array(w).fill("")));
       else rows.splice(at, -delta);
@@ -563,6 +659,8 @@ interface CellsClip {
   cut: boolean;
   /** How the cells look, row by row. */
   formats?: (CellFormat | null)[][];
+  /** Merges inside the block, from its first cell. */
+  merged?: Range[];
 }
 
 const htmlTable = (block: string[][]) =>
@@ -571,22 +669,29 @@ const htmlTable = (block: string[][]) =>
 function copyCells(e: ClipboardEvent, cut: boolean) {
   const t = editingTable();
   if (!t || draft() !== null) return;
-  const { r0, r1, c0, c1 } = range(sel());
+  const { r0, r1, c0, c1 } = selected(t);
   const rows = rowsOf(t);
   const raw: string[][] = [];
   for (let r = r0; r <= r1; r++) raw.push(Array.from({ length: c1 - c0 + 1 }, (_, j) => rows[r]?.[c0 + j] ?? ""));
   const text = raw.map((line) => line.map(tsvCell).join("\t")).join("\n");
+  const merged = mergesOf(t)
+    .filter((m) => m.r0 >= r0 && m.r1 <= r1 && m.c0 >= c0 && m.c1 <= c1)
+    .map((m) => ({ r0: m.r0 - r0, r1: m.r1 - r0, c0: m.c0 - c0, c1: m.c1 - c0 }));
   const formats = raw.map((line, i) => line.map((_, j) => formatsOf(t)[cellName(r0 + i, c0 + j)] ?? null));
   e.clipboardData?.setData("text/plain", text);
   // a table for Word and Excel, and the origin for pasting into Quire
   e.clipboardData?.setData("text/html", htmlTable(raw));
-  e.clipboardData?.setData(CELLS_TYPE, JSON.stringify({ r: r0, c: c0, text, cut, formats } satisfies CellsClip));
+  e.clipboardData?.setData(
+    CELLS_TYPE,
+    JSON.stringify({ r: r0, c: c0, text, cut, formats, merged } satisfies CellsClip),
+  );
   e.preventDefault();
   e.stopPropagation();
   if (!cut) return;
   editRows(t.id, (rows, reg) => {
     for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (rows[r]?.[c]) rows[r][c] = "";
     reg.formats = pasteFormats(formatsOf(reg), [r0, c0], [raw.length, raw[0].length], () => undefined);
+    reg.merged = writeMerges(without(mergesOf(reg), { r0, r1, c0, c1 }));
   });
 }
 
@@ -616,8 +721,17 @@ function pasteCells(e: ClipboardEvent) {
           if (v.startsWith("=")) row[j] = `=${moveRefs(v.slice(1), dr, dc)}`;
         });
   }
-  const looks = clip && clip.text === text ? clip.formats : undefined;
+  const own = clip && clip.text === text ? clip : undefined;
+  const looks = own?.formats;
+  const merged = own?.merged ?? html?.merged ?? [];
   setCells(t.id, [r, c], block, (reg) => {
+    const box = { r0: r, r1: r + block.length - 1, c0: c, c1: c + Math.max(...block.map((b) => b.length)) - 1 };
+    // one cell goes into a merge; a block takes the place of those it touches
+    if (block.length > 1 || block[0].length > 1)
+      reg.merged = writeMerges([
+        ...without(mergesOf(reg), box),
+        ...merged.map((m) => ({ r0: m.r0 + r, r1: m.r1 + r, c0: m.c0 + c, c1: m.c1 + c })),
+      ]);
     if (!Array.isArray(looks)) return;
     const size: [number, number] = [block.length, block[0].length];
     reg.formats = pasteFormats(formatsOf(reg), [r, c], size, (i, j) => looks[i]?.[j] ?? undefined);
@@ -672,6 +786,7 @@ export function tableMenuItems(run: (fn: () => void) => () => void) {
     null,
     { label: tr("format.bold"), shortcut: "⌘B", run: run(() => markCells("bold")) },
     { label: tr("format.italic"), shortcut: "⌘I", run: run(() => markCells("italic")) },
+    { label: tr(mergedNow() ? "table.unmerge" : "table.merge"), run: run(mergeCells) },
     {
       label: tr("table.borders"),
       submenu: BORDERS.map((what) => ({ label: tr(`table.border.${what}`), run: run(() => borderCells(what)) })),
@@ -685,7 +800,7 @@ export function tableMenuItems(run: (fn: () => void) => () => void) {
 }
 
 /** Insert ▸ Table: a small table with a header row, ready to type into. */
-export function insertTable(rows?: string[][], name?: string, header = true) {
+export function insertTable(rows?: string[][], name?: string, header = true, merged: Range[] = []) {
   commitEditing();
   // without an insertion point, below everything
   const at = state.caret ?? [36, snap(contentBottom() + LINE)];
@@ -701,6 +816,7 @@ export function insertTable(rows?: string[][], name?: string, header = true) {
     rows: data,
     ...(header ? { header: { row: true } } : {}),
     ...(name ? { name } : {}),
+    ...(merged.length ? { merged: writeMerges(merged) } : {}),
   });
   setState({ caret: null });
   startEditing(id);
@@ -805,14 +921,42 @@ export async function exportCsv(id: string) {
 // The grid
 // ---------------------------------------------------------------------------
 
+/** The width of each column as drawn, at zoom 1: a merged cell says nothing of the columns in it. */
+export function columnWidths(table: HTMLTableElement, zoom: number): number[] {
+  const rows = [...(table.tBodies[0]?.rows ?? [])];
+  const first = [...(rows[0]?.cells ?? [])];
+  const width = (e: Element) => e.getBoundingClientRect().width / zoom;
+  if (rows.every((tr) => [...tr.cells].every((td) => td.colSpan === 1 && td.rowSpan === 1))) return first.map(width);
+  // the place of each column's right edge, where some row has a cell ending there
+  const heads = first.filter((c) => c.tagName === "TH").length;
+  const n = first.reduce((sum, c) => sum + c.colSpan, 0) - heads;
+  const left = table.getBoundingClientRect().left;
+  const right: (number | undefined)[] = Array(n);
+  for (const tr of rows)
+    for (const td of tr.cells)
+      if (td.dataset.c !== undefined)
+        right[Number(td.dataset.c) + td.colSpan - 1] ??= (td.getBoundingClientRect().right - left) / zoom;
+  const out = first.slice(0, heads).map(width);
+  let from = out.reduce((a, b) => a + b, 0);
+  for (let j = 0; j < n;) {
+    let k = j;
+    while (k < n - 1 && right[k] === undefined) k++;
+    // columns only ever merged with the next share the room
+    const each = ((right[k] ?? from) - from) / (k - j + 1);
+    for (; j <= k; j++) out.push(each);
+    from = right[k] ?? from;
+  }
+  return out;
+}
+
 /** The class of a table's lines, `grid` when it says nothing (or something newer). */
 export const lineClass = (r: Region) => ({ "lines-rows": r.lines === "rows", "lines-none": r.lines === "none" });
 
 /** The classes of a cell's own look: `b`, `i`, and `top-thick` for each side given a line. */
-function lookClasses(r: Region, i: number, j: number): string {
+function lookClasses(r: Region, i: number, j: number, m: Range = { r0: i, r1: i, c0: j, c1: j }): string {
   if (!r.formats) return "";
   const f = r.formats[cellName(i, j)];
-  const lines = cellEdges(r.formats, i, j);
+  const lines = outline(r.formats, m);
   return [f?.bold && "b", f?.italic && "i", ...SIDES.map((s) => lines[s] && `${s}-${lines[s]}`)]
     .filter(Boolean)
     .join(" ");
@@ -843,13 +987,15 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
   const editing = createMemo(() => state.editing === r().id);
   const size = createMemo(() => sizeOf(r()));
   const rowIdx = createMemo(() => Array.from({ length: size()[0] }, (_, i) => i));
+  const merges = createMemo(() => mergesOf(r()));
   const colIdx = createMemo(() => Array.from({ length: size()[1] }, (_, i) => i));
   const cols = () => columnsOf(r());
   const view = (i: number, j: number) => state.views[r().id]?.cells?.[i]?.[j];
   const raw = (i: number, j: number) => rowsOf(r())[i]?.[j] ?? "";
+  const box = createMemo(() => selected(r()));
   const inSel = (i: number, j: number) => {
     if (!editing()) return false;
-    const { r0, r1, c0, c1 } = range(sel());
+    const { r0, r1, c0, c1 } = box();
     return i >= r0 && i <= r1 && j >= c0 && j <= c1;
   };
   const active = (i: number, j: number) => editing() && sel().r === i && sel().c === j;
@@ -979,7 +1125,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       nav(r, c);
     } else if (arrows[e.key] && !mod) {
       const [dr, dc] = arrows[e.key];
-      nav(fr + dr, fc + dc);
+      nav(...beside(editingTable()!, fr, fc, dr, dc));
     } else if (e.key === "Home") {
       nav(mod ? 0 : fr, 0);
     } else if (e.key === "End") {
@@ -988,7 +1134,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       nav(fr + (e.key === "PageUp" ? -1 : 1) * pageRows(), fc);
     } else if (e.key === "Tab") {
       e.preventDefault();
-      select(i, j + (e.shiftKey ? -1 : 1));
+      select(...beside(editingTable()!, i, j, 0, e.shiftKey ? -1 : 1));
     } else if (e.key === "Enter" || e.key === "F2") {
       e.preventDefault();
       beginEdit(null, false);
@@ -1058,13 +1204,8 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     if (editing() || !tableEl.rows[0]) return;
     const box = tableEl.getBoundingClientRect();
     const z = state.view.zoom;
-    setEdges(
-      [...tableEl.rows[0].cells].map((td, j) => ({
-        j,
-        x: (td.getBoundingClientRect().right - box.left) / z,
-        h: box.height / z,
-      })),
-    );
+    let x = 0;
+    setEdges(columnWidths(tableEl, z).map((w, j) => ({ j, x: (x += w), h: box.height / z })));
   };
   const setColumnWidth = (j: number, w: number | undefined) =>
     updateRegion(r().id, (reg) => {
@@ -1091,9 +1232,9 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
   };
   const dragEdge = (e: PointerEvent, j: number) => {
     const col = tableEl.querySelectorAll("col")[j] as HTMLTableColElement | undefined;
-    const cell = tableEl.rows[0]?.cells[j];
-    if (!col || !cell) return;
-    dragWidth(e, j, cell.getBoundingClientRect().width / state.view.zoom, (w) => {
+    const now = columnWidths(tableEl, state.view.zoom)[j];
+    if (!col || !now) return;
+    dragWidth(e, j, now, (w) => {
       col.style.width = `${w}px`;
       measureEdges();
     });
@@ -1107,6 +1248,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
 
   // math reads from the left, as text does; numbers line up on the right
   const align = (i: number, j: number) =>
+    formatsOf(r())[cellName(i, j)]?.align ??
     cols()[j]?.align ??
     (isNumeric(view(i, j)?.result) && !markup(i, j)?.some((p) => p.t === "math") ? "right" : "left");
 
@@ -1150,6 +1292,15 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     return span ? rowIdx().slice(span[0], span[1]) : rowIdx();
   });
   const widthsOf = () => cuts[r().id]?.cols ?? [];
+  /** A cell under a merge, drawn by its first cell; or by its first row here, the merge begun on the page before. */
+  const hidden = (i: number, j: number) => {
+    const m = mergeAt(merges(), i, j);
+    return !!m && !(j === m.c0 && (i === m.r0 || i === props.rows?.[0]));
+  };
+  const spans = (i: number, j: number) => {
+    const m = mergeAt(merges(), i, j);
+    return m ? { rows: m.r1 - i + 1, cols: m.c1 - m.c0 + 1 } : { rows: 1, cols: 1 };
+  };
   /** A row drawn only to be seen (a repeated header) or to keep the table's size (hidden). */
   const StaticRow = (p: { i: number; class: string }) => (
     <tr class={p.class} aria-hidden="true">
@@ -1158,13 +1309,19 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       </Show>
       <For each={colIdx()}>
         {(j) => (
-          <td
-            class={lookClasses(r(), p.i, j)}
-            classList={{ err: !!view(p.i, j)?.error, formula: !!view(p.i, j)?.formula }}
-            style={{ "text-align": align(p.i, j) }}
-          >
-            <span class="cell" innerHTML={cellContent(p.i, j)} />
-          </td>
+          <Show when={!hidden(p.i, j)}>
+            <td
+              data-c={j}
+              // a header row repeated stands alone
+              rowSpan={p.class === "repeat" ? 1 : spans(p.i, j).rows}
+              colSpan={spans(p.i, j).cols}
+              class={lookClasses(r(), p.i, j, mergeAt(merges(), p.i, j))}
+              classList={{ err: !!view(p.i, j)?.error, formula: !!view(p.i, j)?.formula }}
+              style={{ "text-align": align(p.i, j) }}
+            >
+              <span class="cell" innerHTML={cellContent(p.i, j)} />
+            </td>
+          </Show>
         )}
       </For>
     </tr>
@@ -1243,7 +1400,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                 {(j) => (
                   <th
                     class="col-head"
-                    classList={{ on: j >= range(sel()).c0 && j <= range(sel()).c1 }}
+                    classList={{ on: j >= box().c0 && j <= box().c1 }}
                     style={{ width: cols()[j]?.width ? `${cols()[j]!.width}px` : undefined }}
                     onPointerDown={(e) => {
                       e.preventDefault();
@@ -1277,7 +1434,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                   <Show when={editing()}>
                     <th
                       class="row-head"
-                      classList={{ on: i >= range(sel()).r0 && i <= range(sel()).r1 }}
+                      classList={{ on: i >= box().r0 && i <= box().r1 }}
                       onPointerDown={(e) => {
                         e.preventDefault();
                         if (draft() !== null) commitDraft();
@@ -1292,63 +1449,67 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                   </Show>
                   <For each={colIdx()}>
                     {(j) => (
-                      <td
-                        id={`${r().id}-cell-${i}-${j}`}
-                        role={editing() ? "gridcell" : undefined}
-                        aria-selected={editing() ? inSel(i, j) : undefined}
-                        data-r={i}
-                        data-c={j}
-                        class={lookClasses(r(), i, j)}
-                        classList={{
-                          sel: inSel(i, j),
-                          active: active(i, j),
-                          err: !!view(i, j)?.error,
-                          formula: !!view(i, j)?.formula,
-                          "check-pass": !view(i, j)?.error && view(i, j)?.verdict === true,
-                          "check-fail": !view(i, j)?.error && view(i, j)?.verdict === false,
-                        }}
-                        style={{ "text-align": align(i, j) }}
-                        title={view(i, j)?.error ?? undefined}
-                        onPointerDown={(e) => onCellDown(e, i, j)}
-                        onDblClick={(e) => {
-                          if (!editing()) return;
-                          e.stopPropagation();
-                          select(i, j);
-                          beginEdit(null, false);
-                        }}
-                        onContextMenu={() => {
-                          if (!editing() || inSel(i, j)) return;
-                          // the cell being typed goes into its own cell before the selection moves
-                          if (draft() !== null) commitDraft();
-                          select(i, j);
-                        }}
-                      >
-                        <Show when={editing()}>
-                          <span class="sr-only">{cellName(i, j)} </span>
-                        </Show>
-                        <Show
-                          when={active(i, j) && draft() !== null}
-                          fallback={<span class="cell" innerHTML={cellContent(i, j)} />}
+                      <Show when={!hidden(i, j)}>
+                        <td
+                          id={`${r().id}-cell-${i}-${j}`}
+                          role={editing() ? "gridcell" : undefined}
+                          aria-selected={editing() ? inSel(i, j) : undefined}
+                          data-r={i}
+                          data-c={j}
+                          rowSpan={spans(i, j).rows}
+                          colSpan={spans(i, j).cols}
+                          class={lookClasses(r(), i, j, mergeAt(merges(), i, j))}
+                          classList={{
+                            sel: inSel(i, j),
+                            active: active(i, j),
+                            err: !!view(i, j)?.error,
+                            formula: !!view(i, j)?.formula,
+                            "check-pass": !view(i, j)?.error && view(i, j)?.verdict === true,
+                            "check-fail": !view(i, j)?.error && view(i, j)?.verdict === false,
+                          }}
+                          style={{ "text-align": align(i, j) }}
+                          title={view(i, j)?.error ?? undefined}
+                          onPointerDown={(e) => onCellDown(e, i, j)}
+                          onDblClick={(e) => {
+                            if (!editing()) return;
+                            e.stopPropagation();
+                            select(i, j);
+                            beginEdit(null, false);
+                          }}
+                          onContextMenu={() => {
+                            if (!editing() || inSel(i, j)) return;
+                            // the cell being typed goes into its own cell before the selection moves
+                            if (draft() !== null) commitDraft();
+                            select(i, j);
+                          }}
                         >
-                          <input
-                            ref={keepFocus}
-                            class="cell-input"
-                            aria-label={tr("table.cell", { cell: cellName(i, j) })}
-                            value={draft() ?? ""}
-                            spellcheck={false}
-                            autocomplete="off"
-                            onInput={(e) => setDraft(e.currentTarget.value)}
-                            onBeforeInput={(e) => {
-                              // the edit menu and the context menu undo through here
-                              if (e.inputType !== "historyUndo" && e.inputType !== "historyRedo") return;
-                              e.preventDefault();
-                              undoInCell(e.inputType === "historyRedo");
-                            }}
-                            onKeyDown={onInputKey}
-                            onPointerDown={(e) => e.stopPropagation()}
-                          />
-                        </Show>
-                      </td>
+                          <Show when={editing()}>
+                            <span class="sr-only">{cellName(i, j)} </span>
+                          </Show>
+                          <Show
+                            when={active(i, j) && draft() !== null}
+                            fallback={<span class="cell" innerHTML={cellContent(i, j)} />}
+                          >
+                            <input
+                              ref={keepFocus}
+                              class="cell-input"
+                              aria-label={tr("table.cell", { cell: cellName(i, j) })}
+                              value={draft() ?? ""}
+                              spellcheck={false}
+                              autocomplete="off"
+                              onInput={(e) => setDraft(e.currentTarget.value)}
+                              onBeforeInput={(e) => {
+                                // the edit menu and the context menu undo through here
+                                if (e.inputType !== "historyUndo" && e.inputType !== "historyRedo") return;
+                                e.preventDefault();
+                                undoInCell(e.inputType === "historyRedo");
+                              }}
+                              onKeyDown={onInputKey}
+                              onPointerDown={(e) => e.stopPropagation()}
+                            />
+                          </Show>
+                        </td>
+                      </Show>
                     )}
                   </For>
                 </tr>

@@ -29,7 +29,8 @@ import { Field } from "./controls";
 import { Text as InspText } from "./Inspector";
 import { DEFAULT_SIZE, editPlot, insertPlot, PlotBody } from "./Plot";
 import { DEFAULT_SIZE_3D, editPlot3d, Plot3DBody } from "./Plot3D";
-import { editTableAt, isSheet, SheetGrid, lineClass } from "./TableEditor";
+import { columnWidths, editTableAt, isSheet, SheetGrid, lineClass } from "./TableEditor";
+import { mergesOf } from "./merges";
 import { SolveBody } from "./SolveBlock";
 import {
   batch,
@@ -1203,7 +1204,11 @@ function measureCuts(el: HTMLElement, r: Region): Cuts | undefined {
     const at: number[] = [];
     const starts: number[] = [];
     // below the last row on each page, its border included
+    const merges = mergesOf(r);
     for (let i = header ? 2 : 1; i < rows.length; i++) {
+      // never through merged cells, unless they are taller than they can be kept whole
+      const m = merges.find((m) => m.r0 < i && i <= m.r1);
+      if (m && rows[m.r1].getBoundingClientRect().bottom - rows[m.r0].getBoundingClientRect().top < 300 * z) continue;
       at.push(Math.ceil(y(rows[i - 1].getBoundingClientRect().bottom)));
       starts.push(i);
     }
@@ -1216,7 +1221,7 @@ function measureCuts(el: HTMLElement, r: Region): Cuts | undefined {
       at,
       rows: starts,
       head: Math.ceil(pad + (headEnd - top) / z + continuedHeight(el, r)),
-      cols: [...rows[0].cells].map((td) => td.getBoundingClientRect().width / z),
+      cols: columnWidths(table, z),
     };
   }
   const root = el.querySelector(".ProseMirror") ?? el.querySelector(".text-body");

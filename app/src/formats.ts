@@ -50,6 +50,14 @@ export function edges(formats: Formats, r: number, c: number): Partial<Record<Si
   return out;
 }
 
+/** The lines round a block of cells drawn as one. */
+export function outline(formats: Formats, m: Range): Partial<Record<Side, Line>> {
+  const { top, left } = edges(formats, m.r0, m.c0);
+  const { right } = edges(formats, m.r0, m.c1);
+  const { bottom } = edges(formats, m.r1, m.c0);
+  return { ...(top && { top }), ...(right && { right }), ...(bottom && { bottom }), ...(left && { left }) };
+}
+
 export interface Range {
   r0: number;
   r1: number;
@@ -82,13 +90,18 @@ export function withBorders(formats: Formats, sel: Range, what: Borders, line: L
   return tidy(next);
 }
 
-/** Bold or italic on the cells of a selection, or off. */
-export function withStyle(formats: Formats, sel: Range, style: "bold" | "italic", on: boolean): Formats | undefined {
+/** Bold, italic or an alignment on the cells of a selection; undefined takes it off. */
+export function withStyle<K extends "bold" | "italic" | "align">(
+  formats: Formats,
+  sel: Range,
+  style: K,
+  value: CellFormat[K],
+): Formats | undefined {
   const next: Formats = { ...formats };
   for (let r = sel.r0; r <= sel.r1; r++)
     for (let c = sel.c0; c <= sel.c1; c++) {
       const { [style]: _, ...rest } = next[cellName(r, c)] ?? {};
-      next[cellName(r, c)] = on ? { ...rest, [style]: true } : rest;
+      next[cellName(r, c)] = value ? { ...rest, [style]: value } : rest;
     }
   return tidy(next);
 }
@@ -129,17 +142,18 @@ export function shiftFormats(
   return tidy(next);
 }
 
-/** Rows put in another order (`to[from]`): bold and italic go with them, the lines stay where they are. */
+/** Rows put in another order (`to[from]`): bold, italic and alignment go with them, the lines stay where they are. */
 export function sortFormats(formats: Formats, to: ReadonlyMap<number, number>): Formats | undefined {
   const next: Formats = {};
   const add = (name: string, f: CellFormat) => (next[name] = { ...next[name], ...f });
   for (const [name, f] of Object.entries(formats)) {
     const cell = at(name);
-    const { bold, italic, ...rest } = f;
+    const { bold, italic, align, ...rest } = f;
     add(name, rest);
     const moved = cell ? cellName(to.get(cell[0]) ?? cell[0], cell[1]) : name;
     if (bold !== undefined) add(moved, { bold });
     if (italic !== undefined) add(moved, { italic });
+    if (align !== undefined) add(moved, { align });
   }
   return tidy(next);
 }

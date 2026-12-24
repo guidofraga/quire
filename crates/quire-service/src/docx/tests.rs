@@ -1086,3 +1086,32 @@ fn table_cells_keep_their_own_lines_and_bold_results() -> TestResult {
     assert!(sum.descendants().any(|b| is(&b, W, "b")));
     Ok(())
 }
+
+#[test]
+fn merged_table_cells_are_merged_in_word() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "regions": [{"id": "t", "kind": "table", "at": [0, 0], "merged": ["A1:C1", "A2:A3"],
+            "columns": [{"width": 60}, {"width": 60}, {"width": 60}],
+            "rows": [["Title", "", ""], ["Left", "1", "2"], ["", "3", "4"]],
+            "formats": { "A1": { "align": "center" }, "C1": { "right": "thick" } }}]
+    });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    let rows: Vec<usize> = xml
+        .descendants()
+        .filter(|n| is(n, W, "tr"))
+        .map(|r| r.children().filter(|c| is(c, W, "tc")).count())
+        .collect();
+    assert_eq!(rows, [1, 3, 3]);
+    let span = xml.descendants().find(|n| is(n, W, "gridSpan")).ok_or("no span")?;
+    assert_eq!(attr(&span, "val"), Some("3"));
+    let down: Vec<Option<&str>> =
+        xml.descendants().filter(|n| is(n, W, "vMerge")).map(|n| attr(&n, "val")).collect();
+    assert_eq!(down, [Some("restart"), None]);
+    // the right line of the last cell under the merge is the merge's
+    let line = xml.descendants().find(|n| is(n, W, "tcBorders")).ok_or("no line")?;
+    assert_eq!(line.children().filter(|c| is(c, W, "right")).count(), 1);
+    assert!(xml.descendants().any(|n| is(&n, W, "jc") && attr(&n, "val") == Some("center")));
+    Ok(())
+}

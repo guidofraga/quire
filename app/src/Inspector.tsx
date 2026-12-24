@@ -6,7 +6,11 @@ import {
   type Column,
   columnsOf,
   isSheet,
+  alignCells,
   BORDERS,
+  cellAlign,
+  mergeCells,
+  mergedNow,
   borderCells,
   cellsAre,
   lineWeight,
@@ -342,6 +346,36 @@ function CellFields() {
         </Press>
         <Press label={t("format.italic")} pressed={cellsAre("italic")} run={() => markCells("italic")}>
           <i>I</i>
+        </Press>
+        <For each={["left", "center", "right"] as const}>
+          {(to) => (
+            <Press label={t(`table.align.${to}`)} pressed={cellAlign() === to} run={() => alignCells(to)}>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                stroke="currentColor"
+                stroke-width="1.5"
+                aria-hidden="true"
+              >
+                <path
+                  d={
+                    {
+                      left: "M2 4h12M2 8h7M2 12h10",
+                      center: "M2 4h12M4.5 8h7M3 12h10",
+                      right: "M2 4h12M7 8h7M4 12h10",
+                    }[to]
+                  }
+                />
+              </svg>
+            </Press>
+          )}
+        </For>
+        <Press label={t(mergedNow() ? "table.unmerge" : "table.merge")} pressed={mergedNow()} run={mergeCells}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+            <path d="M2 2.5h12v11H2zM8 2.5V5M8 11v2.5" />
+            <path d="M3.5 8h9M5.5 6l-2 2 2 2M10.5 6l2 2-2 2" stroke-width="1.3" />
+          </svg>
         </Press>
       </div>
       <span class="insp-label">{t("table.borders")}</span>

@@ -108,6 +108,7 @@ describe("pasting tables", () => {
         ["Total", ""],
       ],
       header: true,
+      merged: [{ r0: 2, r1: 2, c0: 0, c1: 1 }],
     });
   });
 
@@ -119,6 +120,7 @@ describe("pasting tables", () => {
         ["", "3"],
       ],
       header: false,
+      merged: [{ r0: 0, r1: 1, c0: 0, c1: 0 }],
     });
   });
 
