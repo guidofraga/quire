@@ -34,6 +34,8 @@ export interface RegionView {
   check?: boolean;
   /** Other regions `error` is about: the definition further down, the function called (#239). */
   related?: string[];
+  /** A value given, not worked out (`L := 6 m`, a choice): listed by the Summary of Inputs. */
+  given?: boolean;
   /** For a check, how much of its limit it uses (`0.87`); shown when the document asks for it. */
   utilisation?: number;
   error: string | null;
@@ -286,7 +288,7 @@ export interface Region {
   disabled?: boolean;
   locked?: boolean;
   collapsed?: boolean;
-  of?: "headings" | "figures" | "tables" | "checks" | "revisions";
+  of?: "headings" | "figures" | "tables" | "checks" | "inputs" | "revisions";
   title?: Localized;
   name?: string;
   expr?: string;

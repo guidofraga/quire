@@ -767,6 +767,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &item(app, &l, "insert_figures", None)?,
             &item(app, &l, "insert_tables", None)?,
             &item(app, &l, "insert_checks", None)?,
+            &item(app, &l, "insert_inputs", None)?,
             &item(app, &l, "insert_revisions", None)?,
             &sep()?,
             &item(app, &l, "insert_ref", Some("CmdOrCtrl+Shift+R"))?,

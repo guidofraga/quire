@@ -140,7 +140,15 @@ export function describeRegion(id: string): string {
     case "toc":
       return String(
         r.title ??
-          t(r.of === "checks" ? "describe.checks" : r.of === "revisions" ? "describe.revisions" : "describe.contents"),
+          t(
+            r.of === "checks"
+              ? "describe.checks"
+              : r.of === "inputs"
+                ? "describe.inputs"
+                : r.of === "revisions"
+                  ? "describe.revisions"
+                  : "describe.contents",
+          ),
       );
     case "solve":
       return solveWords(id);

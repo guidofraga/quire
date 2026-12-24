@@ -85,6 +85,7 @@ const COMMANDS: Command[] = [
     ["insert_figures", "command.insert_figures", "", "list"],
     ["insert_tables", "command.insert_tables", "", "list"],
     ["insert_checks", "command.insert_checks", "", "check"],
+    ["insert_inputs", "command.insert_inputs", "", "list"],
     ["insert_revisions", "command.insert_revisions", "", "list"],
   ]),
   ...area("View", [

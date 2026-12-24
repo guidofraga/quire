@@ -2091,7 +2091,7 @@ export function distributeRegions(ids: string[], axis: "x" | "y") {
 // Inserting structure
 // ---------------------------------------------------------------------------
 
-export type ContentsKind = "headings" | "figures" | "tables" | "checks" | "revisions";
+export type ContentsKind = "headings" | "figures" | "tables" | "checks" | "inputs" | "revisions";
 
 export function insertContents(of: ContentsKind) {
   commitEditing();
@@ -2102,7 +2102,8 @@ export function insertContents(of: ContentsKind) {
     figures: "List of Figures",
     tables: "List of Tables",
     checks: "Summary of Checks",
-    // left out: the page prints it in the document's language
+    // left out: the page prints them in the document's language
+    inputs: undefined,
     revisions: undefined,
   }[of];
   const id = newId();

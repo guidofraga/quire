@@ -91,6 +91,18 @@ export function filterOptions(options: ChoiceOptionView[], query: string): numbe
 const optionHtml = (o: ChoiceOptionView | undefined, units: readonly string[]) =>
   o?.label ? valueHtml(o.label, units) : esc(o?.key ?? "");
 
+const headHtml = (r: Region) => {
+  const name = nameOf(r);
+  return name ? nameHtml(name, "variable").replace(/<\/math>$/, "<mo>≔</mo></math>") : "";
+};
+
+/** A choice as its line in the Summary of Inputs: `name ≔` and the option picked, as it prints. */
+export function choiceHtml(r: Region): string {
+  const view = state.views[r.id];
+  const c = view?.choice;
+  return `${headHtml(r)} ${optionHtml(c?.selected != null ? c.options[c.selected] : undefined, view?.units ?? [])}`;
+}
+
 /** The choice on the page: `name ≔` and the option picked in a field with a ▾. Printed, the field is plain text. */
 export function ChoiceBody(props: { r: Region }) {
   const view = () => state.views[props.r.id];
@@ -99,10 +111,7 @@ export function ChoiceBody(props: { r: Region }) {
     const c = choice();
     return c?.selected != null ? c.options[c.selected] : undefined;
   };
-  const head = () => {
-    const name = nameOf(props.r);
-    return name ? nameHtml(name, "variable").replace(/<\/math>$/, "<mo>≔</mo></math>") : "";
-  };
+  const head = () => headHtml(props.r);
   const open = () => openId() === props.r.id;
   return (
     <>

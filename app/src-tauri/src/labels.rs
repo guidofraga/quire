@@ -94,6 +94,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("insert_figures", "List of Figures"),
     ("insert_tables", "List of Tables"),
     ("insert_checks", "Summary of Checks"),
+    ("insert_inputs", "Summary of Inputs"),
     ("insert_revisions", "Revisions and Signatures"),
     ("insert_ref", "Cross-Reference…"),
     ("insert_result_field", "Result of a Variable…"),

@@ -689,6 +689,7 @@ function openInsertMenu(e: MouseEvent) {
       item("toolbar.insert.figures", "insert_figures"),
       item("toolbar.insert.tables", "insert_tables"),
       item("toolbar.insert.checks", "insert_checks"),
+      item("toolbar.insert.inputs", "insert_inputs"),
       item("toolbar.insert.revisions", "insert_revisions"),
       null,
       item("toolbar.insert.resultField", "insert_result_field"),
@@ -982,6 +983,8 @@ function runCommand(id: string) {
       return insertContents("tables");
     case "insert_checks":
       return insertContents("checks");
+    case "insert_inputs":
+      return insertContents("inputs");
     case "insert_revisions":
       return insertContents("revisions");
     case "toggle_inspector":

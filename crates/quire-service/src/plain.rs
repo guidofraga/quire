@@ -118,6 +118,7 @@ fn command(line: &str) -> Option<Json> {
         "\\figures" => json!({ "kind": "toc", "of": "figures", "title": "Figures" }),
         "\\tables" => json!({ "kind": "toc", "of": "tables", "title": "Tables" }),
         "\\checks" => json!({ "kind": "toc", "of": "checks", "title": "Summary of checks" }),
+        "\\inputs" => json!({ "kind": "toc", "of": "inputs", "title": "Summary of inputs" }),
         "\\revisions" => json!({ "kind": "toc", "of": "revisions", "title": "Revisions" }),
         "\\pagebreak" => json!({ "kind": "pagebreak" }),
         _ => return None,
@@ -165,7 +166,7 @@ fn write_math(r: &Json) -> Option<String> {
 }
 
 fn write_command(r: &Json) -> Option<String> {
-    ["\\contents", "\\figures", "\\tables", "\\checks", "\\revisions", "\\pagebreak"]
+    ["\\contents", "\\figures", "\\tables", "\\checks", "\\inputs", "\\revisions", "\\pagebreak"]
         .iter()
         .find(|c| {
             command(c).is_some_and(|like| {

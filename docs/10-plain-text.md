@@ -61,7 +61,7 @@ The document is then checked as [`quire validate`](09-command-line.md#validate) 
 - **The title.** The text's only `#` heading is the document's title when it comes first, or `title:` in the settings gives it. The sections below then go up as many levels as needed for the first to be numbered 1.
 - **Math in a sentence** is `` $`A.net` ``; `` $`A.net =` `` shows its value. `{= M.Ed}` and `{= M.Ed in kN*m}` write a result, from anywhere in the document.
 - **Attributes** go on the line above: `{.center}`.
-- **A line of its own** with `\contents`, `\figures`, `\tables`, `\checks` or `\revisions` puts that list there, and `\pagebreak` starts a page.
+- **A line of its own** with `\contents`, `\figures`, `\tables`, `\checks`, `\inputs` or `\revisions` puts that list there, and `\pagebreak` starts a page.
 - Any other fenced block is shown as code.
 
 ## Math
