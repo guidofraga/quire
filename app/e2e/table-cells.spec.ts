@@ -31,10 +31,10 @@ const cell = (page: Page, r: number, c: number) => table(page).locator(`td[data-
 
 const stored = (page: Page) =>
   page.evaluate(() => {
-    type Doc = { regions: { id: string; rows?: string[][]; lines?: string }[] };
+    type Doc = { regions: { id: string; rows?: string[][]; lines?: string; formats?: unknown }[] };
     const q = (window as unknown as { __quire: { state: { doc: Doc } } }).__quire;
     const t = q.state.doc.regions.find((r) => r.id === "t")!;
-    return { rows: t.rows!, lines: t.lines };
+    return { rows: t.rows!, lines: t.lines, formats: t.formats };
   });
 
 test("cells hold variables, symbols and bold, and the lines can be only across", async ({ page }) => {
@@ -70,13 +70,14 @@ test("cells hold variables, symbols and bold, and the lines can be only across",
   // the symbol is a label, with nothing wrong
   await expect(table(page).locator(".inline-error")).toHaveCount(0);
 
-  // bold on and off
-  await cell(page, 0, 0).click();
+  // bold on and off, on a formula's result too
+  const weight = (r: number, c: number) => cell(page, r, c).evaluate((td) => getComputedStyle(td).fontWeight);
+  await cell(page, 4, 0).click();
+  await cell(page, 4, 1).click({ modifiers: ["Shift"] });
   await page.keyboard.press("Meta+b");
-  await expect(cell(page, 0, 0).locator("strong")).toHaveText("Design forces");
+  await expect.poll(() => weight(4, 1)).toBe("700");
   await page.keyboard.press("Meta+b");
-  await expect(cell(page, 0, 0).locator("strong")).toHaveCount(0);
-  await page.keyboard.press("Meta+b");
+  await expect.poll(() => weight(4, 1)).toBe("400");
 
   // opened again, a cell reads as it was typed, and changing it changes the results
   await cell(page, 2, 1).dblclick();
@@ -109,4 +110,51 @@ test("cells hold variables, symbols and bold, and the lines can be only across",
   expect(left).toBe("rgba(0, 0, 0, 0)");
   expect(top).not.toBe(left);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+});
+
+test("borders on single cells follow them, and paste with them", async ({ page }) => {
+  await openDoc(page);
+  await cell(page, 0, 0).dblclick();
+  await page.keyboard.type("a");
+  await page.keyboard.press("Enter");
+  // a thick line under the first row, from the Inspector
+  await cell(page, 0, 0).click();
+  await cell(page, 0, 1).click({ modifiers: ["Shift"] });
+  const inspector = page.locator(".inspector");
+  if (!(await inspector.isVisible())) await page.keyboard.press("Meta+Alt+i");
+  await expect(inspector).toContainText("Selection A1:B1");
+  await inspector.getByLabel("Line", { exact: true }).click();
+  await page.getByRole("option", { name: "Thick" }).click();
+  await inspector.getByRole("button", { name: "Bottom" }).click();
+  const thick = { A1: { bottom: "thick" }, B1: { bottom: "thick" } };
+  await expect.poll(async () => (await stored(page)).formats).toEqual(thick);
+  const under = (r: number) => cell(page, r, 0).evaluate((td) => getComputedStyle(td).borderBottomWidth);
+  expect(await under(0)).toBe("2px");
+  expect(await under(1)).toBe("1px");
+
+  // a row above moves it down, and undo takes it back
+  await cell(page, 0, 0).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Insert Row Above" }).click();
+  await expect
+    .poll(async () => (await stored(page)).formats)
+    .toEqual({ A2: { bottom: "thick" }, B2: { bottom: "thick" } });
+  await page.keyboard.press("Meta+z");
+  await expect.poll(async () => (await stored(page)).formats).toEqual(thick);
+
+  // copied to another place, the cell takes its line along
+  await cell(page, 0, 0).click();
+  await page.keyboard.press("ControlOrMeta+c");
+  await cell(page, 3, 1).click();
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect.poll(async () => (await stored(page)).formats).toEqual({ ...thick, B4: { bottom: "thick" } });
+  expect((await stored(page)).rows[3][1]).toBe("a");
+  await page.keyboard.press("Meta+z");
+
+  // from the right-click menu: no lines on a cell, over the thick one beside it
+  await cell(page, 1, 0).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Borders" }).click();
+  await page.getByRole("menuitem", { name: "None", exact: true }).click();
+  await expect
+    .poll(async () => (await stored(page)).formats)
+    .toEqual({ A2: { top: "none", right: "none", bottom: "none", left: "none" }, B1: { bottom: "thick" } });
 });

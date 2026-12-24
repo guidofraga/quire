@@ -138,7 +138,14 @@ export function mathParagraph(mathml: string, linear: string): string {
 
 export function tableHtml(
   rows: string[][],
-  opts: { headerRow?: boolean; headerColumn?: boolean; align?: (string | undefined)[]; lines?: string } = {},
+  opts: {
+    headerRow?: boolean;
+    headerColumn?: boolean;
+    align?: (string | undefined)[];
+    lines?: string;
+    /** The own look of a cell, by row and column. */
+    look?: (r: number, c: number) => { bold?: boolean; italic?: boolean; edges: Partial<Record<string, string>> };
+  } = {},
 ): string {
   const border =
     opts.lines === "none"
@@ -153,7 +160,14 @@ export function tableHtml(
         const head = (r === 0 && opts.headerRow) || (c === 0 && opts.headerColumn);
         const tag = head ? "th" : "td";
         const align = opts.align?.[c];
-        const style = align && align !== "left" ? `${cell};text-align:${align}` : cell;
+        const look = opts.look?.(r, c);
+        const lines = Object.entries(look?.edges ?? {}).map(
+          ([side, l]) =>
+            `;border-${side}:${l === "none" ? "none" : l === "thick" ? "2px solid #333" : "1px solid #999"}`,
+        );
+        const style = `${cell}${align && align !== "left" ? `;text-align:${align}` : ""}${lines.join("")}${
+          look?.bold ? ";font-weight:bold" : ""
+        }${look?.italic ? ";font-style:italic" : ""}`;
         return `<${tag} style="${style}">${escapeHtml(text).replace(/\n/g, "<br>")}</${tag}>`;
       });
       return `<tr>${cells.join("")}</tr>`;

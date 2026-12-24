@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { cellLabel, cellNumbers, cellParts, cellPlain, fromTyped, hasMark, toTyped, withMark } from "./cells";
+import { cellLabel, cellNumbers, cellParts, cellPlain, fromTyped, hasMark, toTyped, withoutMark } from "./cells";
 import { setState } from "./store";
 import type { RegionView } from "./types";
 
@@ -72,13 +72,10 @@ describe("typing in a cell", () => {
     expect(toTyped("$` q `")).toBe("$` q `");
   });
 
-  it("puts bold and italic on and takes them off", () => {
-    expect(withMark("Total", "bold", true)).toBe("{*Total*}");
-    expect(withMark("{*To*}tal", "bold", true)).toBe("{*Total*}");
-    expect(withMark("{_{*Total*}_}", "bold", false)).toBe("{_Total_}");
-    expect(withMark("=A1", "bold", true)).toBe("=A1");
-    expect(withMark("", "bold", true)).toBe("");
-    expect(withMark("{*=A1*}", "bold", false)).toBe("{*=A1*}");
+  it("takes bold and italic off", () => {
+    expect(withoutMark("{_{*Total*}_}", "bold")).toBe("{_Total_}");
+    expect(withoutMark("{*open", "bold")).toBe("{*open");
+    expect(withoutMark("{*=A1*}", "bold")).toBe("{*=A1*}");
     expect(hasMark("{*Total $`q`*}", "bold")).toBe(true);
     expect(hasMark("{*To*}tal", "bold")).toBe(false);
     expect(hasMark("$`q`", "bold")).toBe(false);

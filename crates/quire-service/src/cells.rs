@@ -217,6 +217,65 @@ pub(crate) fn settle_labels(doc: &Document, outcomes: &mut [Outcome]) {
     }
 }
 
+/// A line on a side of a cell, the lighter first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Line {
+    None,
+    Thin,
+    Thick,
+}
+
+/// The sides of a cell, in the order Word writes them.
+pub(crate) const SIDES: [&str; 4] = ["top", "left", "bottom", "right"];
+
+/// How single cells of a table look (`formats`), as `app/src/formats.ts` reads them.
+pub(crate) struct Formats<'a>(Option<&'a serde_json::Map<String, Json>>);
+
+impl<'a> Formats<'a> {
+    pub(crate) fn of(r: &'a Region) -> Self {
+        Self(r.extra.get("formats").and_then(Json::as_object))
+    }
+
+    fn get(&self, row: usize, col: usize, key: &str) -> Option<&Json> {
+        self.0?.get(&cell_name(row, col))?.get(key)
+    }
+
+    /// Whether a cell is `bold` or `italic`.
+    pub(crate) fn is(&self, row: usize, col: usize, style: &str) -> bool {
+        self.get(row, col, style) == Some(&Json::Bool(true))
+    }
+
+    /// The line a side of a cell is given, by it or by the cell beside it, the heavier first;
+    /// nothing when the table's own lines hold.
+    pub(crate) fn line(&self, row: usize, col: usize, side: &str) -> Option<Line> {
+        let read = |row, col, side| match self.get(row, col, side)?.as_str()? {
+            "none" => Some(Line::None),
+            "thin" => Some(Line::Thin),
+            "thick" => Some(Line::Thick),
+            _ => None,
+        };
+        let beside = match side {
+            "top" => row.checked_sub(1).and_then(|r| read(r, col, "bottom")),
+            "left" => col.checked_sub(1).and_then(|c| read(row, c, "right")),
+            "bottom" => read(row + 1, col, "top"),
+            _ => read(row, col + 1, "left"),
+        };
+        read(row, col, side).max(beside)
+    }
+}
+
+/// `B2`, for the second row and column.
+fn cell_name(row: usize, col: usize) -> String {
+    let mut letters = Vec::new();
+    let mut n = col + 1;
+    while n > 0 {
+        n -= 1;
+        letters.push(char::from(b'A' + (n % 26) as u8));
+        n /= 26;
+    }
+    letters.iter().rev().collect::<String>() + &(row + 1).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +323,30 @@ mod tests {
         assert_eq!(value_expr("$`q`"), None);
         assert_eq!(value_expr("$`f(x) := x^2`"), None);
         assert_eq!(value_expr("about $`q =`"), None);
+    }
+
+    #[test]
+    fn cells_share_the_line_between_them() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(
+            [cell_name(0, 0), cell_name(1, 25), cell_name(9, 26), cell_name(0, 702)],
+            ["A1", "Z2", "AA10", "AAA1"]
+        );
+        // the same case is in app/src/formats.test.ts
+        let doc = Document::from_json(serde_json::json!({ "format": "quire/1", "regions": [{
+            "id": "t", "kind": "table", "at": [0, 0], "rows": [["", ""], ["", ""]],
+            "formats": {
+                "A1": { "right": "thin", "bottom": "none", "top": "dotted" },
+                "B1": { "left": "thick", "bold": true },
+                "A2": { "top": "thin" }
+            }
+        }] }))?;
+        let f = Formats::of(&doc.regions[0]);
+        let lines = |row, col| SIDES.map(|s| f.line(row, col, s));
+        assert_eq!(lines(0, 0), [None, None, Some(Line::Thin), Some(Line::Thick)]);
+        assert_eq!(lines(0, 1), [None, Some(Line::Thick), None, None]);
+        assert_eq!(lines(1, 0), [Some(Line::Thin), None, None, None]);
+        assert_eq!(lines(1, 1), [None; 4]);
+        assert!(f.is(0, 1, "bold") && !f.is(0, 1, "italic") && !f.is(5, 5, "bold"));
+        Ok(())
     }
 }

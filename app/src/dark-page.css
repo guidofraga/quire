@@ -87,6 +87,11 @@
       border-color: var(--line);
     }
 
+    .dark-page table.sheet {
+      --cell-line: var(--line);
+      --cell-line-thick: var(--soft);
+    }
+
     .dark-page :is(.table, .sheet):is(.lines-rows, .lines-none) td {
       border-right-color: transparent;
       border-left-color: transparent;

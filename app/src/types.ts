@@ -275,6 +275,18 @@ export interface PlotAxes {
   z?: PlotAxis;
 }
 
+/** A line on a side of a table's cell. */
+export type Line = "none" | "thin" | "thick";
+
+export interface CellFormat {
+  bold?: boolean;
+  italic?: boolean;
+  top?: Line;
+  right?: Line;
+  bottom?: Line;
+  left?: Line;
+}
+
 /** A region of document.json (docs/02-file-format.md §4). Unknown keys are preserved. */
 export interface Region {
   id: string;
@@ -317,6 +329,8 @@ export interface Region {
   rows?: string[][];
   /** The lines a table draws: all of them (default), only across, or none. */
   lines?: "grid" | "rows" | "none";
+  /** How single cells look, by their names (`B2`); see formats.ts. */
+  formats?: Record<string, CellFormat>;
   series?: PlotSeries[];
   surface?: string;
   parametric?: [string, string, string];
