@@ -34,6 +34,7 @@ import {
   runDisplayCommand,
 } from "./actions";
 import { runMarkCommand } from "./highlight";
+import { coverCommand, COVERS, insertCover } from "./covers";
 import { announce, cyclePanes, fromKeyboard, spoken, spokenNow, toolbarKeys } from "./a11y";
 import { Canvas, clientToDoc, focusCanvas, reveal, zoomCenter, zoomToFit } from "./Canvas";
 import { describeRegion } from "./describe";
@@ -684,11 +685,16 @@ function openInsertMenu(e: MouseEvent) {
       item("toolbar.insert.solve", "insert_solve"),
       item("toolbar.insert.choice", "insert_choice"),
       item("toolbar.insert.pagebreak", "insert_pagebreak", "⌘↩"),
+      {
+        label: t("toolbar.insert.cover"),
+        submenu: COVERS.map((kind) => item(`cover.${kind}`, coverCommand(kind))),
+      },
       null,
       item("toolbar.insert.toc", "insert_toc"),
       item("toolbar.insert.figures", "insert_figures"),
       item("toolbar.insert.tables", "insert_tables"),
       item("toolbar.insert.checks", "insert_checks"),
+      item("toolbar.insert.inputs", "insert_inputs"),
       item("toolbar.insert.revisions", "insert_revisions"),
       null,
       item("toolbar.insert.resultField", "insert_result_field"),
@@ -982,6 +988,14 @@ function runCommand(id: string) {
       return insertContents("tables");
     case "insert_checks":
       return insertContents("checks");
+    case "insert_cover_report":
+      return insertCover("report");
+    case "insert_cover_academic":
+      return insertCover("academic");
+    case "insert_cover_simple":
+      return insertCover("simple");
+    case "insert_inputs":
+      return insertContents("inputs");
     case "insert_revisions":
       return insertContents("revisions");
     case "toggle_inspector":

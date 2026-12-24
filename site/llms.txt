@@ -21,7 +21,7 @@ Markdown, with calculations in `math` blocks:
 - A `math` block has one calculation per line.
 - A table is written as in Markdown and works as a spreadsheet: a cell `=B2*C2` is a formula, and the header is row 1. `{name=loads}` on the line above makes it a variable: `loads[4, 4]` is row 4, column 4. A line `^ Text` after it is its caption.
 - A `plot` block has one curve per line: `M(x) for x = 0 m..L // label`. `x: m` and `y: kN*m` set the axis units, and `caption: Text` the caption.
-- `\contents`, `\checks` or `\pagebreak`, alone on a line, puts a table of contents, a summary of the design checks or a page break there.
+- `\contents`, `\inputs`, `\checks` or `\pagebreak`, alone on a line, puts a table of contents, a summary of the values given, a summary of the design checks or a page break there.
 - Settings may go first, between two `---` lines: `title`, `authors`, `company`, `lang` (`en`, `pt-BR`), `decimals`, `paper` (`A4`, `Letter`).
 
 ## Math

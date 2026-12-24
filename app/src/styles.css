@@ -2362,7 +2362,7 @@ ms.str {
 
 /* math at the region's size: the math style's size is the size its letters print at */
 .typeset math,
-.typeset .checks-summary .contents-label math,
+.typeset :is(.checks-summary, .inputs-summary) .contents-label math,
 .typeset .sheet td math {
   font-size: 1em;
 }
@@ -5922,7 +5922,19 @@ a.xref-missing {
   color: #c62828;
 }
 
-.checks-summary .contents-label math {
+/* the notes line up, however long the values beside them */
+.inputs-value {
+  display: inline-block;
+  min-width: 13em;
+  margin-right: 0.6em;
+}
+
+.checks-note p {
+  display: inline;
+  margin: 0;
+}
+
+:is(.checks-summary, .inputs-summary) .contents-label math {
   font-size: 1.05em;
 }
 

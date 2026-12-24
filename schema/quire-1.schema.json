@@ -503,7 +503,7 @@
           "if": { "properties": { "kind": { "const": "toc" } } },
           "then": {
             "properties": {
-              "of": { "enum": ["headings", "figures", "tables", "checks", "revisions"] },
+              "of": { "enum": ["headings", "figures", "tables", "checks", "inputs", "revisions"] },
               "title": { "$ref": "#/$defs/localized" }
             }
           }

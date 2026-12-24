@@ -821,6 +821,7 @@ export function installContextMenus(run: (command: string) => void) {
             { label: t("menu.insertFigures"), run: go("insert_figures") },
             { label: t("menu.insertTables"), run: go("insert_tables") },
             { label: t("menu.insertChecks"), run: go("insert_checks") },
+            { label: t("menu.insertInputs"), run: go("insert_inputs") },
             { label: t("menu.insertRevisions"), run: go("insert_revisions") },
           ],
         },

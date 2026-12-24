@@ -885,3 +885,62 @@ fn a_boxed_region_has_a_border_on_every_side_in_word() -> TestResult {
     assert_eq!(filled, 2, "each cell of the highlighted table");
     Ok(())
 }
+
+#[test]
+fn the_summary_of_inputs_lists_what_the_document_is_given() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "meta": {"lang": "pt-BR"},
+        "regions": [
+            {"id": "s", "kind": "toc", "of": "inputs", "at": [0, 0]},
+            {"id": "a", "kind": "math", "expr": "L := 6 m", "note": "_Clear_ span", "at": [0, 100]},
+            {"id": "b", "kind": "math", "expr": "M := 2 kN*L", "show": "value", "at": [0, 130]},
+            {"id": "c", "kind": "choice", "name": "sec", "options": ["\"IPE 200\"", "\"IPE 300\""], "value": "IPE 300", "at": [0, 160]}
+        ]
+    });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    let paras: Vec<String> = xml.descendants().filter(|n| is(n, W, "p")).map(|p| words(&p)).collect();
+    assert_eq!(paras[0], "Resumo dos dados de entrada");
+    assert_eq!(paras[1], "L≔6\u{2009}m  Clear span");
+    assert_eq!(paras[2], "sec≔IPE 300");
+    // each row leads to its line
+    let anchors: Vec<_> =
+        xml.descendants().filter(|n| is(n, W, "hyperlink")).filter_map(|n| attr(&n, "anchor")).collect();
+    let marks: Vec<_> =
+        xml.descendants().filter(|n| is(n, W, "bookmarkStart")).filter_map(|n| attr(&n, "name")).collect();
+    assert_eq!(anchors.len(), 2);
+    assert!(anchors.iter().all(|a| marks.contains(a)), "{anchors:?} {marks:?}");
+    Ok(())
+}
+
+#[test]
+fn a_cover_page_keeps_its_space_in_word() -> TestResult {
+    let doc = |title: &str| {
+        serde_json::json!({
+            "format": "quire/1",
+            "regions": [
+                {"id": "t", "kind": "text", "text": title, "at": [0, 300]},
+                {"id": "a", "kind": "table", "rows": [["Client", "Name"]], "at": [0, 500]},
+                {"id": "p", "kind": "pagebreak", "at": [0, 850]},
+                {"id": "m", "kind": "math", "expr": "L := 6 m", "at": [0, 1000]}
+            ]
+        })
+    };
+    let spaces = |title: &str| -> std::result::Result<Vec<i64>, Box<dyn std::error::Error>> {
+        let files = unpack(&crate::export_docx(&doc(title), &DocxOptions::default(), None)?)?;
+        let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+        Ok(xml
+            .descendants()
+            .filter(|n| is(n, W, "spacing"))
+            .filter_map(|n| attr(&n, "before")?.parse().ok())
+            .filter(|b| *b > 1000)
+            .collect())
+    };
+    let cover = spaces("{.title .center}\n# Roof beam")?;
+    assert_eq!(cover.len(), 2, "above the title and above the table: {cover:?}");
+    assert_eq!(cover[0], 3825);
+    // anywhere else the space is closed up
+    assert_eq!(spaces("# Roof beam")?, [0_i64; 0]);
+    Ok(())
+}

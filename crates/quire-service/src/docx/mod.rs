@@ -419,6 +419,10 @@ impl Geom {
     fn content_w(&self) -> f64 {
         (self.paper_w - self.left - self.right).max(100.0)
     }
+
+    fn content_h(&self) -> f64 {
+        (self.paper_h - self.top - self.bottom).max(100.0)
+    }
 }
 
 fn geometry(page: Option<&Json>) -> Geom {
@@ -468,6 +472,8 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
         Some(match (l, key) {
             ("en", "contentsTitle") => "Contents",
             ("en", "noChecks") => "No checks yet: write a comparison, like σ ≤ f.y.",
+            ("en", "inputsTitle") => "Summary of Inputs",
+            ("en", "noInputs") => "No inputs yet: define a value, like L := 6 m.",
             ("en", "nothingToList") => "Nothing to list yet.",
             ("en", "fails") => "fails",
             ("en", "oneCheckPassing") => "1 check, passing",
@@ -488,6 +494,8 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("en", "changedSince") => "Changed since signed",
             ("pt", "contentsTitle") => "Sumário",
             ("pt", "noChecks") => "Nenhuma verificação ainda: escreva uma comparação, como σ ≤ f.y.",
+            ("pt", "inputsTitle") => "Resumo dos dados de entrada",
+            ("pt", "noInputs") => "Nenhum dado de entrada ainda: defina um valor, como L := 6 m.",
             ("pt", "nothingToList") => "Nada para listar ainda.",
             ("pt", "fails") => "não passa",
             ("pt", "oneCheckPassing") => "1 verificação, atendida",
@@ -508,6 +516,8 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("pt", "changedSince") => "Alterado desde a assinatura",
             ("es", "contentsTitle") => "Contenido",
             ("es", "noChecks") => "Aún no hay comprobaciones: escribe una comparación, como σ ≤ f.y.",
+            ("es", "inputsTitle") => "Resumen de datos de entrada",
+            ("es", "noInputs") => "Aún no hay datos de entrada: define un valor, como L := 6 m.",
             ("es", "nothingToList") => "Aún no hay nada que listar.",
             ("es", "fails") => "no cumple",
             ("es", "oneCheckPassing") => "1 comprobación, cumple",
@@ -1071,8 +1081,8 @@ impl<'a> Writer<'a> {
                 }
             }
         }
-        // a check is a target of the Summary of Checks
-        if view.and_then(|v| math_check(r, v)).is_some() {
+        // a check is a target of the Summary of Checks, a value given of the Summary of Inputs
+        if view.is_some_and(|v| v.given || math_check(r, v).is_some()) {
             let id = self.next_bookmark();
             content = format!(
                 "<w:bookmarkStart w:id=\"{id}\" w:name=\"{}\"/>{content}<w:bookmarkEnd w:id=\"{id}\"/>",
@@ -1565,7 +1575,11 @@ impl<'a> Writer<'a> {
             .and_then(Json::as_str)
             .unwrap_or(doc_word(
                 self.lang.as_deref(),
-                if of == "revisions" { "revisionsTitle" } else { "contentsTitle" },
+                match of.as_str() {
+                    "revisions" => "revisionsTitle",
+                    "inputs" => "inputsTitle",
+                    _ => "contentsTitle",
+                },
             ))
             .to_string();
         let width = room.min(640.0);
@@ -1580,6 +1594,10 @@ impl<'a> Writer<'a> {
         }
         if of == "checks" {
             out.extend(self.checks_list(ind, tab));
+            return out;
+        }
+        if of == "inputs" {
+            out.extend(self.inputs_list(ind, tab));
             return out;
         }
         // the entries as Word would write them, so the list reads right before Word updates it
@@ -1722,6 +1740,36 @@ impl<'a> Writer<'a> {
         out
     }
 
+    /// Insert ▸ Summary of Inputs: every value given, with its note, as written now.
+    fn inputs_list(&mut self, ind: i64, tab: i64) -> Vec<Block> {
+        let mut out = Vec::new();
+        for id in self.order.clone() {
+            let (Some(r), Some(v)) = (self.region_by_id(&id), self.view(&id)) else { continue };
+            let Some(input) = v.input.as_ref().filter(|_| v.given) else { continue };
+            // a choice's option may be text, drawn bare as its region draws it
+            let style = MathStyle { bare_strings: r.kind == "choice", ..self.math_style(v, self.body_size) };
+            let mut label = omml::expression(input, &style);
+            if let Some(note) = r.extra.get("note").and_then(Json::as_str) {
+                label.push_str(&quiet_note(note));
+            }
+            let page =
+                self.opts.pages.get(&id).map(|p| (p + self.page_start()).to_string()).unwrap_or_default();
+            let anchor = bookmark(REF, &id);
+            let content = format!(
+                "<w:hyperlink w:anchor=\"{anchor}\" w:history=\"1\">{label}</w:hyperlink>{}{}",
+                RPr::default().raw("<w:tab/>"),
+                RPr::default().text(&page)
+            );
+            out.push(list_row(ind, tab, content));
+        }
+        if out.is_empty() {
+            let none = doc_word(self.lang.as_deref(), "noInputs");
+            let quiet = RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() };
+            out.push(Block::Para(PPr { ind_left: ind, ..PPr::default() }, quiet.text(none)));
+        }
+        out
+    }
+
     /// Insert ▸ Summary of Checks: every check with ✓ or ✗, as written now.
     fn checks_list(&mut self, ind: i64, tab: i64) -> Vec<Block> {
         let mut rows: Vec<(String, bool, String)> = Vec::new();
@@ -1738,10 +1786,7 @@ impl<'a> Writer<'a> {
                     .map(|e| omml::expression(e, &self.math_style(v, self.body_size)))
                     .unwrap_or_default();
                 if let Some(note) = r.extra.get("note").and_then(Json::as_str) {
-                    label.push_str(
-                        &RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() }
-                            .text(&format!("  {}", djot::plain(note))),
-                    );
+                    label.push_str(&quiet_note(note));
                 }
                 if let Some(u) = self.utilisation(v) {
                     label.push_str(&utilisation_run(u));
@@ -1819,15 +1864,7 @@ impl<'a> Writer<'a> {
             }
             c.push_str(&RPr::default().raw("<w:tab/>"));
             c.push_str(&RPr::default().text(&page));
-            out.push(Block::Para(
-                PPr {
-                    ind_left: ind,
-                    tabs: vec![("right", tab, Some("dot"))],
-                    after: Some(30),
-                    ..PPr::default()
-                },
-                c,
-            ));
+            out.push(list_row(ind, tab, c));
         }
         out
     }
@@ -1919,8 +1956,25 @@ impl<'a> Writer<'a> {
     // The body
     // -----------------------------------------------------------------------------------------
 
+    /// Where the cover page ends, if the document has one: a Title, and a page break further down
+    /// the same page. The space on it is there on purpose (app/src/covers.ts).
+    fn cover_end(&self, items: &[Item]) -> Option<f64> {
+        let end = items.iter().position(|it| it.region.kind == "pagebreak")?;
+        let y = items.get(end)?.y;
+        let titled = items.iter().take(end).any(|it| {
+            it.region.kind == "text"
+                && self.text_of(it.region, "text").is_some_and(|t| {
+                    t.split_once('\n').is_some_and(|(attrs, _)| {
+                        attrs.starts_with('{') && attrs.split([' ', '{', '}']).any(|w| w == ".title")
+                    })
+                })
+        });
+        (titled && y <= self.geom.content_h()).then_some(y)
+    }
+
     fn body(&mut self, items: Vec<Item<'a>>) -> String {
         let mut out = String::new();
+        let cover = self.cover_end(&items);
         for step in layout::flow(items) {
             let blocks = match step {
                 Flow::Single { item, gap } => {
@@ -1930,7 +1984,19 @@ impl<'a> Writer<'a> {
                     }
                     let ind = twips(item.x.max(0.0));
                     let room = (self.geom.content_w() - item.x).max(60.0);
-                    self.region(&item, ind, room, twips(gap.min(36.0)))
+                    if cover.is_some_and(|end| item.y < end) {
+                        // Word sets text a little taller: less space, so the page still fits
+                        let gap = if out.is_empty() { item.y } else { gap } * 0.85;
+                        let mut blocks = self.region(&item, ind, room, twips(gap));
+                        // a table takes no space above it: an empty line does
+                        if let Some(Block::Raw(_)) = blocks.first() {
+                            let above = PPr { before: Some(twips(gap)), ..PPr::default() };
+                            blocks.insert(0, Block::Para(above, String::new()));
+                        }
+                        blocks
+                    } else {
+                        self.region(&item, ind, room, twips(gap.min(36.0)))
+                    }
                 }
                 Flow::Grid { cols, rows } => vec![Block::Raw(self.grid(&cols, &rows))],
             };
@@ -1996,6 +2062,17 @@ fn all_borders(style: &str, size: u32, color: &str) -> String {
         .iter()
         .map(|s| format!("<w:{s} w:val=\"{style}\" w:sz=\"{size}\" w:space=\"0\" w:color=\"{color}\"/>"))
         .collect()
+}
+
+/// A line of the Summary of Checks or of Inputs: dots, then its page.
+fn list_row(ind: i64, tab: i64, content: String) -> Block {
+    let tabs = vec![("right", tab, Some("dot"))];
+    Block::Para(PPr { ind_left: ind, tabs, after: Some(30), ..PPr::default() }, content)
+}
+
+/// A line's note beside it in a summary.
+fn quiet_note(note: &str) -> String {
+    RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() }.text(&format!("  {}", djot::plain(note)))
 }
 
 /// ✓ / ✗ after a check, coloured as on the page.

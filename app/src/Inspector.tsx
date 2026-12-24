@@ -764,12 +764,15 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
               <Match when={r().kind === "toc"}>
                 <Field label={t("inspector.lists")}>
                   <Select
-                    value={(r().of as "headings" | "figures" | "tables" | "checks" | "revisions") ?? "headings"}
+                    value={
+                      (r().of as "headings" | "figures" | "tables" | "checks" | "inputs" | "revisions") ?? "headings"
+                    }
                     options={[
                       ["headings", t("inspector.listHeadings")],
                       ["figures", t("inspector.listFigures")],
                       ["tables", t("inspector.listTables")],
                       ["checks", t("inspector.listChecks")],
+                      ["inputs", t("inspector.listInputs")],
                       ["revisions", t("inspector.listRevisions")],
                     ]}
                     onChange={(v) => updateRegion(r().id, { of: v })}

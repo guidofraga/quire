@@ -25,6 +25,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("menu_window", "Window"),
     ("menu_help", "Help"),
     ("menu_result_display", "Result Display"),
+    ("menu_cover", "Cover Page"),
     // the app menu (macOS) and Help
     ("about", "About Quire"),
     ("about_comments", "Free-form math notebook"),
@@ -94,6 +95,10 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("insert_figures", "List of Figures"),
     ("insert_tables", "List of Tables"),
     ("insert_checks", "Summary of Checks"),
+    ("insert_cover_report", "Calculation Report"),
+    ("insert_cover_academic", "School Work"),
+    ("insert_cover_simple", "Title Only"),
+    ("insert_inputs", "Summary of Inputs"),
     ("insert_revisions", "Revisions and Signatures"),
     ("insert_ref", "Cross-Reference…"),
     ("insert_result_field", "Result of a Variable…"),

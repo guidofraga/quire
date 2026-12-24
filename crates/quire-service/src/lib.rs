@@ -26,7 +26,7 @@ pub use spreadsheets::attach as attach_spreadsheets;
 mod text;
 mod unit_search;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -610,6 +610,10 @@ pub struct RegionView {
     /// Pass or fail of a line that is only a comparison, shown with or without `=`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<bool>,
+    /// A value given, not worked out: a definition by a number written there (`L := 6 m`), or a
+    /// choice. Listed by the Summary of Inputs.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub given: bool,
     /// For a check, how much of its limit it uses (`0.87`); shown when the document asks for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utilisation: Option<f64>,
@@ -659,6 +663,50 @@ pub struct RegionView {
     /// A choice region's options and the one picked (`input` then draws `name := picked`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub choice: Option<ChoiceView>,
+}
+
+/// Whether a region gives a value rather than working one out: `name := …` with nothing in it but
+/// numbers, text, units and built-in constants, or a choice made. A part of a solve block (its
+/// guesses) is no input of the document. `defined`: every name the document defines, since an `e` of
+/// yours is not the constant.
+fn is_given(v: &RegionView, defined: &HashSet<String>) -> bool {
+    /// Only written values, and the names of units and constants.
+    fn written(e: &Expr, v: &RegionView, defined: &HashSet<String>) -> bool {
+        match e {
+            Expr::Num(_) | Expr::Str(_) | Expr::Unit(_) | Expr::Const(_) => true,
+            Expr::Ident(n) => {
+                v.units.contains(n)
+                    || v.constants.contains(n)
+                    || (matches!(n.as_str(), "π" | "pi" | "e" | "∞") && !defined.contains(n))
+            }
+            Expr::Paren(x) | Expr::Unary(_, x) => written(x, v, defined),
+            Expr::Binary(_, a, b) => written(a, v, defined) && written(b, v, defined),
+            Expr::Matrix(rows) => rows.iter().flatten().all(|c| written(c, v, defined)),
+            _ => false,
+        }
+    }
+    /// A value of its own in it: `p := π` is only another name for the constant.
+    fn valued(e: &Expr) -> bool {
+        match e {
+            Expr::Num(_) | Expr::Str(_) => true,
+            Expr::Paren(x) | Expr::Unary(_, x) => valued(x),
+            Expr::Binary(_, a, b) => valued(a) || valued(b),
+            Expr::Matrix(rows) => rows.iter().flatten().any(valued),
+            _ => false,
+        }
+    }
+    if v.error.is_some() || v.id.contains(':') {
+        return false;
+    }
+    if let Some(c) = &v.choice {
+        return c.selected.is_some();
+    }
+    match &v.input {
+        Some(Expr::Define { lhs, rhs, .. }) => {
+            matches!(**lhs, Expr::Ident(_)) && written(rhs, v, defined) && valued(rhs)
+        }
+        _ => false,
+    }
 }
 
 /// A choice region's list, for the page's dropdown (docs/02-file-format.md §4.12).
@@ -1332,6 +1380,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                 result: None,
                 result_text: None,
                 check: None,
+                given: false,
                 utilisation: None,
                 error: o.error.clone(),
                 syntax_error: false,
@@ -1369,6 +1418,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                 result: None,
                 result_text: None,
                 check: None,
+                given: false,
                 utilisation: None,
                 error: o.error.clone(),
                 syntax_error: false,
@@ -1432,6 +1482,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                 result: None,
                 result_text: None,
                 check: None,
+                given: false,
                 utilisation: None,
                 error: o.error.clone(),
                 syntax_error: false,
@@ -1465,6 +1516,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
             result: o.shown.as_deref().and_then(|s| parse(s).ok()),
             result_text: o.shown.clone(),
             check: o.check,
+            given: false,
             utilisation: o.utilisation,
             error: o.error.clone(),
             syntax_error,
@@ -1495,6 +1547,11 @@ fn report_of(doc_json: &Json) -> Result<Report> {
             substituted: o.substituted.clone(),
             choice: None,
         });
+    }
+
+    let defined: HashSet<String> = regions.iter().filter_map(|v| v.defines.clone()).collect();
+    for v in &mut regions {
+        v.given = is_given(v, &defined);
     }
 
     let lang = doc.meta.get("lang").and_then(Json::as_str);

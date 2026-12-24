@@ -70,6 +70,8 @@ interface DocWords {
   checksTitle: string;
   contentsTitle: string;
   noChecks: string;
+  inputsTitle: string;
+  noInputs: string;
   nothingToList: string;
   fails: string;
   oneCheckPassing: string;
@@ -95,6 +97,8 @@ const DOC_WORDS: Record<string, DocWords> = {
     checksTitle: "Summary of Checks",
     contentsTitle: "Contents",
     noChecks: "No checks yet: write a comparison, like σ ≤ f.y.",
+    inputsTitle: "Summary of Inputs",
+    noInputs: "No inputs yet: define a value, like L := 6 m.",
     nothingToList: "Nothing to list yet.",
     fails: "fails",
     oneCheckPassing: "1 check, passing",
@@ -118,6 +122,8 @@ const DOC_WORDS: Record<string, DocWords> = {
     checksTitle: "Resumo das verificações",
     contentsTitle: "Sumário",
     noChecks: "Nenhuma verificação ainda: escreva uma comparação, como σ ≤ f.y.",
+    inputsTitle: "Resumo dos dados de entrada",
+    noInputs: "Nenhum dado de entrada ainda: defina um valor, como L := 6 m.",
     nothingToList: "Nada para listar ainda.",
     fails: "não passa",
     oneCheckPassing: "1 verificação, atendida",
@@ -141,6 +147,8 @@ const DOC_WORDS: Record<string, DocWords> = {
     checksTitle: "Resumen de comprobaciones",
     contentsTitle: "Contenido",
     noChecks: "Aún no hay comprobaciones: escribe una comparación, como σ ≤ f.y.",
+    inputsTitle: "Resumen de datos de entrada",
+    noInputs: "Aún no hay datos de entrada: define un valor, como L := 6 m.",
     nothingToList: "Aún no hay nada que listar.",
     fails: "no cumple",
     oneCheckPassing: "1 comprobación, cumple",

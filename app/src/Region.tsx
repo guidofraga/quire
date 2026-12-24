@@ -1,4 +1,4 @@
-import { ChoiceBody, openChoice } from "./Choice";
+import { ChoiceBody, choiceHtml, openChoice } from "./Choice";
 import { MathEditor } from "./MathEditor";
 import { MathInPlace } from "./MathInPlace";
 import { MathInText } from "./MathInText";
@@ -58,6 +58,7 @@ import { mathWords, nameMarks } from "./describe";
 import { spokenMath } from "./speech";
 import { closeMenu, type MenuItems, openRegionMenu, setMenu } from "./menu";
 import { highlightColor } from "./highlight";
+import { type Input, inputs } from "./inputs";
 import { createEditor, isLiteral, placeCaret, plainText, releaseEditor } from "./richtext";
 import { dragSelect, PartMirror, placeAtStart, registerEditor } from "./splitEdit";
 import {
@@ -817,6 +818,12 @@ function ChecksBody(props: { p: Placed }) {
   );
 }
 
+/** A line's note as its row in a summary has it, beside the math. */
+function noteBeside(id: string): string {
+  const note = state.report?.html[`${id}:note`];
+  return note ? ` <span class="checks-note">${note}</span>` : "";
+}
+
 function CheckRow(props: { c: Check; start: number }) {
   // regions keep their identity across layouts, so this changes only when the row shows another region
   const region = createMemo(() => regionOf(props.c.id));
@@ -835,8 +842,7 @@ function CheckRow(props: { c: Check; start: number }) {
     // the comparison itself, typeset, and its note if it has one
     const input = v?.input?.t === "Define" ? v.input.c.rhs : v?.input;
     const math = input ? mathml(input, null, v!.units, v!.constants) : esc(r?.expr ?? "");
-    const note = r?.note ? ` <span class="checks-note">${esc(String(r.note))}</span>` : "";
-    return math + note;
+    return math + noteBeside(props.c.id);
   });
   return (
     <div
@@ -856,6 +862,43 @@ function CheckRow(props: { c: Check; start: number }) {
       </Show>
       <Show when={layout().pageView}>
         <span class="contents-page">{props.c.page + props.start}</span>
+      </Show>
+    </div>
+  );
+}
+
+/** Insert ▸ Summary of Inputs: every value given, with its note, kept current. */
+function InputsBody(props: { p: Placed }) {
+  const start = () => (state.doc.page?.pageNumber as { start?: number } | undefined)?.start ?? 1;
+  return (
+    <div class="contents inputs-summary" style={{ width: `${Math.min(availableWidth(props.p.x), 640)}px` }}>
+      <div class="contents-title">{String(props.p.region.title ?? docWord("inputsTitle"))}</div>
+      <Show when={inputs().length} fallback={<div class="contents-empty">{docWord("noInputs")}</div>}>
+        <Index each={inputs()}>{(input) => <InputRow input={input()} start={start()} />}</Index>
+      </Show>
+    </div>
+  );
+}
+
+function InputRow(props: { input: Input; start: number }) {
+  const label = createMemo(() => {
+    const v = state.views[props.input.id];
+    const r = regionOf(props.input.id);
+    const value = r?.kind === "choice" ? choiceHtml(r) : v?.input ? mathml(v.input, null, v.units, v.constants) : "";
+    return `<span class="inputs-value">${value}</span>${noteBeside(props.input.id)}`;
+  });
+  return (
+    <div
+      class="contents-row"
+      data-ref={props.input.id}
+      onPointerDown={(ev) => ev.stopPropagation()}
+      onClick={() => revealRegion(props.input.id)}
+      title={t("region.goTo")}
+    >
+      <span class="contents-label" innerHTML={label()} />
+      <span class="contents-dots" />
+      <Show when={layout().pageView}>
+        <span class="contents-page">{props.input.page + props.start}</span>
       </Show>
     </div>
   );
@@ -1598,6 +1641,9 @@ export function RegionBox(props: RegionProps) {
         </Match>
         <Match when={r().kind === "toc" && r().of === "checks"}>
           <ChecksBody p={placed()} />
+        </Match>
+        <Match when={r().kind === "toc" && r().of === "inputs"}>
+          <InputsBody p={placed()} />
         </Match>
         <Match when={r().kind === "toc" && r().of === "revisions"}>
           <RevisionsBody p={placed()} />
