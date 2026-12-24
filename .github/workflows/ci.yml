@@ -258,7 +258,9 @@ jobs:
           - system: windows
             platform: windows-latest
     runs-on: ${{ matrix.platform }}
-    timeout-minutes: 45
+    # usually 5 to 10 minutes, 23 at the slowest. A hosted Mac sometimes dies halfway, and then only
+    # the job's own limit ends it: a step's is kept by the machine that died
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust (rust-toolchain.toml)
@@ -275,8 +277,6 @@ jobs:
       - name: Lint the desktop app
         run: cargo clippy -p quire-app --all-targets --locked -- -D warnings
       - name: Test the desktop app
-        # it takes a few minutes; a hung one shouldn't hold the run for the job's 45
-        timeout-minutes: 20
         run: cargo test -p quire-app --locked
       # the PDF export on macOS (WKWebView printing). A hosted runner may lack the window-server
       # session it needs, so this never blocks: a failure shows as a warning and in the summary
