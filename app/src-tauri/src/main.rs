@@ -762,6 +762,17 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &item(app, &l, "insert_choice", None)?,
             // ⌘↩ (on the page only, Canvas.tsx): as a menu accelerator it would take ⌘↩ from text
             &item(app, &l, "insert_pagebreak", None)?,
+            // a first page to fill in (app/src/covers.ts)
+            &Submenu::with_items(
+                app,
+                l.get("menu_cover"),
+                true,
+                &[
+                    &item(app, &l, "insert_cover_report", None)?,
+                    &item(app, &l, "insert_cover_academic", None)?,
+                    &item(app, &l, "insert_cover_simple", None)?,
+                ],
+            )?,
             &sep()?,
             &item(app, &l, "insert_toc", None)?,
             &item(app, &l, "insert_figures", None)?,

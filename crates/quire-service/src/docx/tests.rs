@@ -913,3 +913,34 @@ fn the_summary_of_inputs_lists_what_the_document_is_given() -> TestResult {
     assert!(anchors.iter().all(|a| marks.contains(a)), "{anchors:?} {marks:?}");
     Ok(())
 }
+
+#[test]
+fn a_cover_page_keeps_its_space_in_word() -> TestResult {
+    let doc = |title: &str| {
+        serde_json::json!({
+            "format": "quire/1",
+            "regions": [
+                {"id": "t", "kind": "text", "text": title, "at": [0, 300]},
+                {"id": "a", "kind": "table", "rows": [["Client", "Name"]], "at": [0, 500]},
+                {"id": "p", "kind": "pagebreak", "at": [0, 850]},
+                {"id": "m", "kind": "math", "expr": "L := 6 m", "at": [0, 1000]}
+            ]
+        })
+    };
+    let spaces = |title: &str| -> std::result::Result<Vec<i64>, Box<dyn std::error::Error>> {
+        let files = unpack(&crate::export_docx(&doc(title), &DocxOptions::default(), None)?)?;
+        let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+        Ok(xml
+            .descendants()
+            .filter(|n| is(n, W, "spacing"))
+            .filter_map(|n| attr(&n, "before")?.parse().ok())
+            .filter(|b| *b > 1000)
+            .collect())
+    };
+    let cover = spaces("{.title .center}\n# Roof beam")?;
+    assert_eq!(cover.len(), 2, "above the title and above the table: {cover:?}");
+    assert_eq!(cover[0], 3825);
+    // anywhere else the space is closed up
+    assert_eq!(spaces("# Roof beam")?, [0_i64; 0]);
+    Ok(())
+}

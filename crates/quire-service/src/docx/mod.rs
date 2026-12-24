@@ -419,6 +419,10 @@ impl Geom {
     fn content_w(&self) -> f64 {
         (self.paper_w - self.left - self.right).max(100.0)
     }
+
+    fn content_h(&self) -> f64 {
+        (self.paper_h - self.top - self.bottom).max(100.0)
+    }
 }
 
 fn geometry(page: Option<&Json>) -> Geom {
@@ -1952,8 +1956,25 @@ impl<'a> Writer<'a> {
     // The body
     // -----------------------------------------------------------------------------------------
 
+    /// Where the cover page ends, if the document has one: a Title, and a page break further down
+    /// the same page. The space on it is there on purpose (app/src/covers.ts).
+    fn cover_end(&self, items: &[Item]) -> Option<f64> {
+        let end = items.iter().position(|it| it.region.kind == "pagebreak")?;
+        let y = items.get(end)?.y;
+        let titled = items.iter().take(end).any(|it| {
+            it.region.kind == "text"
+                && self.text_of(it.region, "text").is_some_and(|t| {
+                    t.split_once('\n').is_some_and(|(attrs, _)| {
+                        attrs.starts_with('{') && attrs.split([' ', '{', '}']).any(|w| w == ".title")
+                    })
+                })
+        });
+        (titled && y <= self.geom.content_h()).then_some(y)
+    }
+
     fn body(&mut self, items: Vec<Item<'a>>) -> String {
         let mut out = String::new();
+        let cover = self.cover_end(&items);
         for step in layout::flow(items) {
             let blocks = match step {
                 Flow::Single { item, gap } => {
@@ -1963,7 +1984,19 @@ impl<'a> Writer<'a> {
                     }
                     let ind = twips(item.x.max(0.0));
                     let room = (self.geom.content_w() - item.x).max(60.0);
-                    self.region(&item, ind, room, twips(gap.min(36.0)))
+                    if cover.is_some_and(|end| item.y < end) {
+                        // Word sets text a little taller: less space, so the page still fits
+                        let gap = if out.is_empty() { item.y } else { gap } * 0.85;
+                        let mut blocks = self.region(&item, ind, room, twips(gap));
+                        // a table takes no space above it: an empty line does
+                        if let Some(Block::Raw(_)) = blocks.first() {
+                            let above = PPr { before: Some(twips(gap)), ..PPr::default() };
+                            blocks.insert(0, Block::Para(above, String::new()));
+                        }
+                        blocks
+                    } else {
+                        self.region(&item, ind, room, twips(gap.min(36.0)))
+                    }
                 }
                 Flow::Grid { cols, rows } => vec![Block::Raw(self.grid(&cols, &rows))],
             };
