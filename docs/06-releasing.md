@@ -59,12 +59,10 @@ The web version is separate: `.github/workflows/pages.yml` publishes it to https
 
 ## 3. Release notes
 
-Written for users, not developers: what they can do now, in their words. Lead with the headline feature in one sentence.
+Written for users, not developers: what they can do now, in their words. Lead with the headline feature in one sentence. Don't present updating as news: the app already tells people about it.
 
 ```markdown
 Quire 0.1.12 brings …: one sentence on what's new and why it matters.
-
-If you're on 0.1.11, Quire offers this update by itself: choose **Update and Restart** on the banner.
 
 ## What's new
 - **Feature.** What it does, how to reach it (menu path, shortcut).

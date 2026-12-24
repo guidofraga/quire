@@ -156,7 +156,7 @@ function nav() {
 function reveal() {
   if (!("IntersectionObserver" in window)) return;
   const items = $$(
-    ".section__head, .feature, .card, .audience, .templates li, .plan, .dl, .facts, .window",
+    ".section__head, .feature, .tile, .pages, .card, .audience, .templates li, .plan, .dl",
   );
   const io = new IntersectionObserver(
     (entries) => {

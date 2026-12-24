@@ -23,7 +23,7 @@ CI runs the PDF test on Linux (`ubuntu-24.04` for headless WebKitGTK, while `.gi
 
 ## 2. The README's pictures
 
-`npm --prefix app run screenshots` (`app/screenshots/`) opens the documents in `docs/examples/` and the built-in templates in the real app, in WebKit against `quire serve`, and writes `docs/images/` (the README's tour) and `site/shots/` (the product page's close-ups, light and dark). It isn't part of `npm run e2e`. Run it after a visible change to the app, then `site/build-images.sh` to make the page's pictures, and commit the pictures that changed (`site/shots/` itself is not committed).
+`npm --prefix app run screenshots` (`app/screenshots/`) opens the documents in `docs/examples/`, `app/screenshots/scenes/` and the built-in templates in the real app, in WebKit against `quire serve`, and writes `site/shots/`: each scene in light and dark, as it is for the product page and on a backdrop for the README. It isn't part of `npm run e2e`. Run it after a visible change to the app, then `site/build-images.sh` (which needs `cwebp`, and macOS for the social card) to make `docs/images/` and `site/img/`, and commit the pictures that changed (`site/shots/` itself is not committed).
 
 ## 3. Writing tests
 
