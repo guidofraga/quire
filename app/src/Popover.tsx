@@ -11,6 +11,8 @@ interface Open {
   y: number;
   title: string;
   body: () => JSX.Element;
+  /** With a Done button; a panel with its own buttons has none. */
+  done: boolean;
 }
 
 const [popover, setPopover] = createSignal<Open | null>(null);
@@ -18,7 +20,12 @@ const [popover, setPopover] = createSignal<Open | null>(null);
 export function openPopover(e: MouseEvent, title: string, body: () => JSX.Element) {
   e.preventDefault();
   e.stopPropagation();
-  setPopover({ x: e.clientX, y: e.clientY, title, body });
+  openPopoverAt(e.clientX, e.clientY, title, body);
+}
+
+/** The same, at a place of the window. */
+export function openPopoverAt(x: number, y: number, title: string, body: () => JSX.Element, done = true) {
+  setPopover({ x, y, title, body, done });
 }
 
 export const closePopover = () => setPopover(null);
@@ -47,7 +54,7 @@ function Panel(props: Open) {
     const r = el.getBoundingClientRect();
     el.style.left = `${Math.max(8, Math.min(props.x, window.innerWidth - r.width - 8))}px`;
     el.style.top = `${Math.max(8, Math.min(props.y + 8, window.innerHeight - r.height - 8))}px`;
-    el.querySelector<HTMLInputElement>("input, select")?.focus();
+    (el.querySelector<HTMLElement>("[data-autofocus]") ?? el.querySelector<HTMLElement>("input, select"))?.focus();
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("pointerdown", onDown, true);
   });
@@ -73,11 +80,13 @@ function Panel(props: Open) {
           </button>
         </div>
         {props.body()}
-        <div class="page-popover-foot">
-          <button class="btn" onClick={closePopover}>
-            {t("page.done")}
-          </button>
-        </div>
+        <Show when={props.done}>
+          <div class="page-popover-foot">
+            <button class="btn" onClick={closePopover}>
+              {t("page.done")}
+            </button>
+          </div>
+        </Show>
       </div>
     </Portal>
   );

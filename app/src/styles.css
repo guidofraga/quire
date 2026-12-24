@@ -5061,6 +5061,120 @@ a.xref-missing {
   cursor: pointer;
 }
 
+/* comments: a mark beside the region, on screen only */
+.comment-mark {
+  position: absolute;
+  top: -5px;
+  left: calc(100% + 5px);
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: #ffe9a8;
+  color: #6b4e00;
+  cursor: pointer;
+}
+
+.comment-mark:hover {
+  background: #ffdc7a;
+}
+
+.comment-mark + .plot-this {
+  left: calc(100% + 28px);
+}
+
+.toolbar button.comments-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #ffe9a8;
+  color: #6b4e00;
+}
+
+.toolbar button.comments-pill:hover {
+  background: #ffdc7a;
+}
+
+.comment-list {
+  max-height: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.comment-list li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--chrome-border);
+}
+
+.comment-list li.resolved p {
+  color: var(--muted);
+}
+
+.comment-list p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.comment-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.comment-head span {
+  flex: 1;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.comment-head .insp-mini {
+  display: inline-grid;
+  place-items: center;
+}
+
+.comment-resolve {
+  margin: 8px 0 0;
+}
+
+.comments textarea {
+  height: auto;
+  margin-top: 8px;
+  padding: 5px 7px;
+  resize: vertical;
+}
+
+.comment-send {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.comment-send .insp-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.review-said {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+@media print {
+  .comment-mark {
+    display: none;
+  }
+}
+
 .plot-this > span {
   display: flex;
   align-items: center;

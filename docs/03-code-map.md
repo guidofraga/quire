@@ -135,6 +135,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `history.ts`, `VersionHistory.tsx` | File ▸ Version History…: the versions of the open document, what changed since each, naming one, putting one back in one undo step. |
 | `compare.ts`, `Differences.tsx` | What differs between two states of a document: lines added, removed or changed, and results that moved; drawn as a list. |
 | `review.ts`, `ReviewDialog.tsx` | File ▸ Review and Sign-Off…: signatures and revisions (`meta.review`), whether the document changed since each, and the version kept of each revision. The block they print as is `RevisionsBody` in `Region.tsx`. |
+| `comments.ts`, `CommentPanel.tsx` | Comments on regions (`meta.review.comments`): the conversations, the mark beside a region, the panel to answer in, and the toolbar's count. |
 | `notebook.ts` | Notebook state and logic (open, autosave, rename, move, search), the sidebar's selection, where a drop lands (`dropPlace`), undo for moves, path helpers. |
 
 **The page**

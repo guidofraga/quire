@@ -24,6 +24,7 @@ import {
 import { captionLabel, continuedLabel, defaultLabel, docWord, labelKey, labelPattern, writtenDate } from "./labels";
 import { changedSince, revisionsOf, ROLES, signatureOf } from "./review";
 import { openPopover } from "./Popover";
+import { CommentMark } from "./CommentPanel";
 import { Field } from "./controls";
 import { Text as InspText } from "./Inspector";
 import { DEFAULT_SIZE, editPlot, insertPlot, PlotBody } from "./Plot";
@@ -1671,6 +1672,9 @@ export function RegionBox(props: RegionProps) {
         }
       >
         <ResizeHandle p={placed()} />
+      </Show>
+      <Show when={!state.printing}>
+        <CommentMark region={r().id} />
       </Show>
       {/* a function definition can be plotted in one click (shown on hover or when selected) */}
       <Show

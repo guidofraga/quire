@@ -34,6 +34,8 @@ import {
   runDisplayCommand,
 } from "./actions";
 import { runMarkCommand } from "./highlight";
+import { commentOnSelection, showComments } from "./CommentPanel";
+import { openConversations } from "./comments";
 import { coverCommand, COVERS, insertCover } from "./covers";
 import { announce, cyclePanes, fromKeyboard, spoken, spokenNow, toolbarKeys } from "./a11y";
 import { Canvas, clientToDoc, focusCanvas, reveal, zoomCenter, zoomToFit } from "./Canvas";
@@ -684,6 +686,7 @@ function openInsertMenu(e: MouseEvent) {
       item("toolbar.insert.area", "insert_area"),
       item("toolbar.insert.solve", "insert_solve"),
       item("toolbar.insert.choice", "insert_choice"),
+      item("toolbar.insert.comment", "insert_comment", "⌥⌘M"),
       item("toolbar.insert.pagebreak", "insert_pagebreak", "⌘↩"),
       {
         label: t("toolbar.insert.cover"),
@@ -883,6 +886,23 @@ function openChecksMenu(e: MouseEvent) {
   });
 }
 
+/** The toolbar's open comments, in reading order; click one to go there and answer. */
+function openCommentsMenu(e: MouseEvent) {
+  const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  setMenu({
+    x: box.left,
+    y: box.bottom + 4,
+    items: openConversations().map(({ region, comments }) => {
+      const last = comments.at(-1)!;
+      const text = last.text.replace(/\s+/g, " ");
+      return {
+        label: `${last.by}: ${text.length > 60 ? `${text.slice(0, 59)}…` : text}`,
+        run: () => (closeMenu(), showComments(region)),
+      };
+    }),
+  });
+}
+
 function nextError() {
   // in reading order; a region with errors in several parts is one stop
   const errors = [...new Set(errorList().map((e) => e.region))];
@@ -994,6 +1014,8 @@ function runCommand(id: string) {
       return insertCover("academic");
     case "insert_cover_simple":
       return insertCover("simple");
+    case "insert_comment":
+      return commentOnSelection();
     case "insert_inputs":
       return insertContents("inputs");
     case "insert_revisions":
@@ -1460,6 +1482,18 @@ export function App() {
                   {t(`status.outdated.${role()}`)}
                 </button>
               )}
+            </Show>
+            <Show when={openConversations().length}>
+              <button
+                class="checks-pill comments-pill"
+                onClick={openCommentsMenu}
+                title={t("comments.pillTitle")}
+                aria-label={t("comments.open", { count: openConversations().length })}
+                aria-haspopup="menu"
+              >
+                <Icon name="comment" size={13} />
+                {openConversations().length}
+              </button>
             </Show>
             <Show when={checks().length}>
               <button

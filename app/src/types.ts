@@ -404,8 +404,20 @@ export interface Revision {
   mark?: string;
 }
 
+/** Something said about a region (comments.ts). */
+export interface Comment {
+  id: string;
+  /** The region's id. */
+  region: string;
+  by: string;
+  date?: string;
+  text: string;
+  resolved?: boolean;
+}
+
 export interface Review extends Partial<Record<Role, Signature>> {
   revisions?: Revision[];
+  comments?: Comment[];
 }
 
 export interface Doc {

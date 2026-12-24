@@ -9,6 +9,11 @@ import { ensureDocId } from "./history";
 import { commitEditing, state, updateDoc } from "./store";
 import type { Doc, Review, Revision, Role } from "./types";
 
+/** The name last signed or commented with, on this computer. */
+const SIGNER = "quire.signer";
+export const signer = () => localStorage.getItem(SIGNER) ?? "";
+export const setSigner = (name: string) => localStorage.setItem(SIGNER, name);
+
 export const ROLES: Role[] = ["prepared", "checked", "approved"];
 
 export const [reviewOpen, setReviewOpen] = createSignal(false);
@@ -90,7 +95,8 @@ export function nextRev(last: string | undefined): string {
   return `${letters[1]}A${out.join("")}`;
 }
 
-function change(fn: (r: Review) => void) {
+/** Change the document's review, as one undo step. */
+export function changeReview(fn: (r: Review) => void) {
   updateDoc((d) => {
     const meta = (d.meta ??= {});
     const review = { ...reviewOf(d) };
@@ -109,10 +115,10 @@ async function markNow(): Promise<string> {
 
 export async function sign(role: Role, name: string) {
   const now = await markNow();
-  change((r) => (r[role] = { name, date: today(), mark: now }));
+  changeReview((r) => (r[role] = { name, date: today(), mark: now }));
 }
 
-export const unsign = (role: Role) => change((r) => delete r[role]);
+export const unsign = (role: Role) => changeReview((r) => delete r[role]);
 
 /** What the version of revision `rev` is called in the version history, in every language. */
 export const versionName = (rev: string) => `Rev. ${rev}`;
@@ -123,7 +129,7 @@ export const versionName = (rev: string) => `Rev. ${rev}`;
  */
 export async function issue(rev: string, description: string, by: string) {
   const now = await markNow();
-  change((r) => {
+  changeReview((r) => {
     const last: Revision = { rev, date: today(), description, by, mark: now };
     r.revisions = [...revisionsOf(state.doc).map((x) => ({ ...x })), last];
   });
@@ -137,7 +143,7 @@ export async function issue(rev: string, description: string, by: string) {
 }
 
 /** Take back the last revision: only it can go, so the ones before stay as they were issued. */
-export const withdraw = () => change((r) => (r.revisions = revisionsOf(state.doc).slice(0, -1)));
+export const withdraw = () => changeReview((r) => (r.revisions = revisionsOf(state.doc).slice(0, -1)));
 
 /** The versions kept of the open document's revisions, by revision. */
 export async function revisionVersions(): Promise<Map<string, Version>> {

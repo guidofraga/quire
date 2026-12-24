@@ -79,6 +79,7 @@ const COMMANDS: Command[] = [
     ["insert_solve", "command.insert_solve", "", "solve"],
     ["insert_choice", "command.insert_choice", "", "choice"],
     ["insert_pagebreak", "command.insert_pagebreak", `${mod}↩`, "pageBreak"],
+    ["insert_comment", "command.insert_comment", `${alt}${mod}M`, "comment"],
     ["insert_cover_report", "command.insert_cover_report", "", "page"],
     ["insert_cover_academic", "command.insert_cover_academic", "", "page"],
     ["insert_cover_simple", "command.insert_cover_simple", "", "page"],

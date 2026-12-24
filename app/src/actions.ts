@@ -74,6 +74,8 @@ import {
   state,
   updateRegion,
 } from "./store";
+import { openComments } from "./CommentPanel";
+import { conversationOn } from "./comments";
 import { allBordered, HIGHLIGHTS, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
 import type { Region, RegionView } from "./types";
 
@@ -954,6 +956,12 @@ export function installContextMenus(run: (command: string) => void) {
     }
     const marked = markTargets();
     if (marked.length) items.push(...markItems(marked));
+    if (!many && marked.length)
+      items.push({
+        label: t(conversationOn(id) ? "menu.comments" : "menu.comment"),
+        shortcut: "⌥⌘M",
+        run: () => (closeMenu(), openComments(id)),
+      });
     if (!many && renamable(r)) items.push({ label: t("menu.rename"), run: () => (closeMenu(), askRename(id)) });
     items.push({ label: t("menu.properties"), run: go("region_properties") });
     return items;

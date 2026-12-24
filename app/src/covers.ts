@@ -16,6 +16,7 @@ import {
 } from "./store";
 import { t } from "./i18n";
 import { writtenDate } from "./labels";
+import { today } from "./review";
 import type { Region } from "./types";
 
 export type CoverKind = "report" | "academic" | "simple";
@@ -137,12 +138,6 @@ export function coverRegions(kind: CoverKind, c: CoverSetting): { regions: Omit<
     end,
   };
 }
-
-/** Today, `2026-12-24`, by the clock on the wall. */
-const today = () => {
-  const d = new Date();
-  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-};
 
 /**
  * Put a cover before the document, as one undo step: what is there starts on the next page, and
