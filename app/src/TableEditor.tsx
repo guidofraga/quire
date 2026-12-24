@@ -240,12 +240,23 @@ function beginEdit(text: string | null, typed: boolean) {
   typedOver = typed;
   setDraft(text ?? toTyped(rowsOf(t)[r]?.[c] ?? ""));
   setSel((s) => ({ ...s, r2: s.r, c2: s.c }));
+  queueMicrotask(focusInput);
+}
+
+/** The caret at the end of the cell being typed, wherever the table's parts draw it now. */
+function focusInput() {
+  const input = document.querySelector<HTMLInputElement>(".region.editing .cell-input");
+  if (!input || document.activeElement === input) return;
+  input.focus();
+  const end = input.value.length;
+  input.setSelectionRange(end, end);
+}
+
+/** A cell's field drawn anew (its part of a split table moved to another page) takes the focus back. */
+function keepFocus() {
   queueMicrotask(() => {
-    const input = document.querySelector<HTMLInputElement>(".region.editing .cell-input");
-    if (!input) return;
-    input.focus();
-    const end = input.value.length;
-    input.setSelectionRange(end, end);
+    const at = document.activeElement;
+    if (draft() !== null && (!at || at === document.body || at.matches(".region.editing .sheet-wrap"))) focusInput();
   });
 }
 
@@ -845,7 +856,18 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
   };
 
   const onGridKey = (e: KeyboardEvent) => {
-    if (!editing() || draft() !== null) return;
+    if (!editing()) return;
+    if (draft() !== null) {
+      // a cell is open and the focus is still on the table: the key is the cell's
+      if (e.target !== e.currentTarget) return;
+      focusInput();
+      if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        document.execCommand("insertText", false, e.key);
+        e.stopPropagation();
+      } else onInputKey(e);
+      return;
+    }
     const { r: i, c: j, r2, c2 } = sel();
     const mod = e.metaKey || e.ctrlKey;
     const arrows: Record<string, [number, number]> = {
@@ -918,7 +940,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       undoInCell(k === "y" || e.shiftKey);
     } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (k === "b" || k === "i")) {
       e.preventDefault();
-      markDraft(e.currentTarget as HTMLInputElement, k === "b" ? "bold" : "italic");
+      markDraft(formulaInput()!, k === "b" ? "bold" : "italic");
     } else if (e.key === "Enter") {
       e.preventDefault();
       commitDraft(e.shiftKey ? -1 : 1, 0);
@@ -1222,6 +1244,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                           fallback={<span class="cell" innerHTML={cellContent(i, j)} />}
                         >
                           <input
+                            ref={keepFocus}
                             class="cell-input"
                             aria-label={tr("table.cell", { cell: cellName(i, j) })}
                             value={draft() ?? ""}

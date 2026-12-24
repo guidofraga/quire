@@ -86,6 +86,15 @@ test("cells hold variables, symbols and bold, and the lines can be only across",
   await page.keyboard.press("Enter");
   await expect(page.locator('[data-region="r"]')).toContainText("3000");
 
+  // the focus left on the table while a cell is open (a slow machine): the keys are the cell's
+  await cell(page, 4, 0).dblclick();
+  await expect(input).toBeFocused();
+  await page.evaluate(() => document.querySelector<HTMLElement>(".region.editing .sheet-wrap")!.focus());
+  await page.keyboard.type(" it");
+  await page.evaluate(() => document.querySelector<HTMLElement>(".region.editing .sheet-wrap")!.focus());
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await stored(page)).rows[4][0]).toBe("Twice it");
+
   // only the lines across
   await page.keyboard.press("Escape");
   await table(page).locator("td").first().click();
