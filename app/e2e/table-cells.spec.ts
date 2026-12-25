@@ -248,3 +248,34 @@ test("merged cells taller than a page close on each one", async ({ page }) => {
   const [cellBox, text] = await Promise.all([heads.first().boundingBox(), page.getByText("All of them").boundingBox()]);
   expect(text!.y + text!.height).toBeLessThan(cellBox!.y + cellBox!.height);
 });
+
+test("the formulas of another table follow the rows of the one they read", async ({ page }) => {
+  const path = join(dir, "Two.quire");
+  mkdirSync(path, { recursive: true });
+  const regions = [
+    { id: "t", kind: "table", at: [36, 36], name: "loads", rows: [["Load"], ["10 kN"], ["20 kN"]] },
+    { id: "s", kind: "table", at: [36, 252], rows: [["=SUM(loads!A2:A3)"], ["=loads!A3"]] },
+    { id: "m", kind: "math", at: [36, 360], expr: "P := loads[3, 1]", show: "value" },
+  ];
+  const settings = { display: { resultUnits: "working" } };
+  writeFileSync(join(path, "document.json"), JSON.stringify({ format: "quire/1", settings, regions }));
+  await page.goto(`/?open=${encodeURIComponent(path)}`);
+  const other = page.locator('[data-region="s"]');
+  await expect(other).toContainText("30 kN");
+  const formulas = () =>
+    page.evaluate(() => {
+      type Doc = { regions: { id: string; rows?: string[][] }[] };
+      const q = (window as unknown as { __quire: { state: { doc: Doc } } }).__quire;
+      return q.state.doc.regions.find((r) => r.id === "s")!.rows!.flat();
+    });
+  await cell(page, 0, 0).dblclick();
+  await cell(page, 1, 0).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Insert Row Above" }).click();
+  await expect.poll(formulas).toEqual(["=SUM(loads!A3:A4)", "=loads!A4"]);
+  await expect(other).toContainText("30 kN");
+  await expect(page.getByText("Math reads loads by position")).toBeVisible();
+  // one undo step for both tables
+  await page.keyboard.press("Meta+z");
+  await expect.poll(formulas).toEqual(["=SUM(loads!A2:A3)", "=loads!A3"]);
+  expect((await stored(page)).rows).toHaveLength(3);
+});

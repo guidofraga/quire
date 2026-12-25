@@ -371,7 +371,7 @@ A spreadsheet table runs in reading order with the math regions:
   - `=` and `<>` compare; `&` joins text; `,` or `;` separates arguments; function names in any case.
   - Functions: `IF`, `IFS`, `IFERROR`, `AND`, `OR`, `NOT`, `SUM`, `AVERAGE`, `MIN`, `MAX`, `MEDIAN`, `COUNT`, `COUNTA`, `SUMIF`, `COUNTIF`, `SUMPRODUCT`, `ROUND`, `CEILING`, `MOD`, `VLOOKUP`, `HLOOKUP`, `INDEX`, `MATCH`, `CHOOSE`, `CONCAT` and others.
   - Formulas also reach the worksheet: variables defined above (`=M.max`), units (`=B2 + 5 kN`), your functions and Quire's built-ins.
-- **References:** an uppercase letters-and-digits name inside the table's bounds is a cell; outside them it is a variable (`F1`). Another table's cells are `name!B2`.
+- **References:** an uppercase letters-and-digits name inside the table's bounds is a cell; outside them it is a variable (`F1`). Another table's cells are `name!B2`. They are stored as written: when the app inserts or deletes rows or columns it rewrites the formulas that read the table, in other tables too, but not matrix indices in math (`loads[4, 4]`).
 - **Limits:** a formula may nest up to 200 levels of operators and brackets, and a cell may read a chain of up to 250 cells that come after it (more on systems that give the program a larger stack); past that the cell shows an error saying so.
 - **`name`** makes the table a matrix variable for the math below it: `loads[4, 4]`, 1-based, header row included.
 - **Display:** numbers are shown in the units the table and the variables it reads are written in, or in the column's `unit`.

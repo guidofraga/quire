@@ -777,6 +777,7 @@ export default {
     "table.mergeFilled":
       "Una celda combinada guarda un solo contenido: borra antes los números y fórmulas de las otras celdas",
     "table.mergeRead": "La fórmula en {cell} lee uno de estos textos: combinarlos podría cambiar su resultado",
+    "table.positions": "La matemática lee {name} por posición: revisa dónde aparece {name}[…]",
     "table.sortMerged": "Separa las celdas combinadas entre filas antes de ordenar",
     "table.align.left": "Alinear a la izquierda",
     "table.align.center": "Centrar",

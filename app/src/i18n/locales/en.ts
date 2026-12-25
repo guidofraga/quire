@@ -768,6 +768,7 @@ const messages = {
   "table.mergeOne": "Select the cells to merge",
   "table.mergeFilled": "A merged cell keeps one content: clear the numbers and formulas of the other cells first",
   "table.mergeRead": "The formula in {cell} reads one of these texts: merging them could change its result",
+  "table.positions": "Math reads {name} by position: check the places that use {name}[…]",
   "table.sortMerged": "Unmerge the cells that take up more than one row before sorting",
   "table.align.left": "Align Left",
   "table.align.center": "Center",
