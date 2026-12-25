@@ -4,7 +4,7 @@
 import { createMemo, createRoot } from "solid-js";
 import { createStore } from "solid-js/store";
 import { noteSide } from "./notePosition";
-import { heights, layout, state } from "./store";
+import { heights, layout } from "./store";
 
 export interface RunItem {
   id: string;
@@ -13,7 +13,7 @@ export interface RunItem {
   top: number;
   /** Where it ends on the right, when known (a formula's measured width); unknown = it may reach any column. */
   right?: number;
-  /** A math region with a note on its right (and not being edited). */
+  /** A math region with a note on its right; one being edited keeps its place, so the other notes stay put. */
   member: boolean;
 }
 
@@ -111,7 +111,6 @@ const alignedWidths = createRoot(() =>
         p.region.kind === "math" &&
         !!p.region.note &&
         noteSide(p.region.notePosition) === "right" &&
-        state.editing !== p.region.id &&
         widths[p.region.id] !== undefined,
     }));
     const placed = layout().list.filter((p) => !p.hidden);

@@ -42,6 +42,14 @@ test("notes beside stacked formulas start at the same x; a formula elsewhere kee
       Math.max(Math.abs((await noteX(a)) - (await noteX(b))), Math.abs((await noteX(c)) - (await noteX(b)))),
     )
     .toBeLessThan(1);
+  // editing the widest one doesn't move the others' notes
+  const before = await noteX(a);
+  await b.locator(".math-line").dblclick();
+  await expect(b.locator(".note")).toHaveCount(0);
+  expect(Math.abs((await noteX(a)) - before)).toBeLessThan(1);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(b.locator(".note")).toBeVisible();
   // the usual 14px gap after the widest formula
   const fb = await box(b.locator(".math-line > .m"));
   expect(Math.abs((await noteX(b)) - (fb.x + fb.width) - 14)).toBeLessThan(1.5);
