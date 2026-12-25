@@ -290,10 +290,16 @@ fn value_text(ev: &Evaluated, i: usize) -> String {
         .replace('\'', "")
 }
 
-/// A number as spreadsheets read it: `5.4*10^7` → `5.4E7`.
+/// A number as spreadsheets read it: `5.4*10^7` → `5.4E7`, and without the unit that follows the
+/// power (`5.4*10^7*'N`).
 fn number(s: &str) -> String {
     match s.split_once("*10^") {
-        Some((m, e)) => format!("{m}E{}", e.trim_start_matches('+').trim_matches(|c| c == '(' || c == ')')),
+        Some((m, e)) => {
+            let e = e.trim_start_matches(['(', '+']);
+            let digits =
+                e.char_indices().take_while(|(k, c)| c.is_ascii_digit() || (*k == 0 && *c == '-')).count();
+            format!("{m}E{}", &e[..digits])
+        }
         None => s.to_string(),
     }
 }
@@ -434,6 +440,8 @@ mod tests {
     fn spreadsheet_numbers() {
         assert_eq!(number("5.4*10^7"), "5.4E7");
         assert_eq!(number("5.4*10^(-7)"), "5.4E-7");
+        assert_eq!(number("2.87*10^5*'N"), "2.87E5");
+        assert_eq!(number("2.87*10^-5*'m^2"), "2.87E-5");
         assert_eq!(number("54"), "54");
     }
 }
