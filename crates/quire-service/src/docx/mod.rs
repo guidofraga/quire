@@ -476,6 +476,7 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("en", "contentsTitle") => "Contents",
             ("en", "noChecks") => "No checks yet: write a comparison, like σ ≤ f.y.",
             ("en", "inputsTitle") => "Summary of Inputs",
+            ("en", "checksTitle") => "Summary of Checks",
             ("en", "noInputs") => "No inputs yet: define a value, like L := 6 m.",
             ("en", "nothingToList") => "Nothing to list yet.",
             ("en", "fails") => "fails",
@@ -498,6 +499,7 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("pt", "contentsTitle") => "Sumário",
             ("pt", "noChecks") => "Nenhuma verificação ainda: escreva uma comparação, como σ ≤ f.y.",
             ("pt", "inputsTitle") => "Resumo dos dados de entrada",
+            ("pt", "checksTitle") => "Resumo das verificações",
             ("pt", "noInputs") => "Nenhum dado de entrada ainda: defina um valor, como L := 6 m.",
             ("pt", "nothingToList") => "Nada para listar ainda.",
             ("pt", "fails") => "não passa",
@@ -520,6 +522,7 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("es", "contentsTitle") => "Contenido",
             ("es", "noChecks") => "Aún no hay comprobaciones: escribe una comparación, como σ ≤ f.y.",
             ("es", "inputsTitle") => "Resumen de datos de entrada",
+            ("es", "checksTitle") => "Resumen de comprobaciones",
             ("es", "noInputs") => "Aún no hay datos de entrada: define un valor, como L := 6 m.",
             ("es", "nothingToList") => "Aún no hay nada que listar.",
             ("es", "fails") => "no cumple",
@@ -1647,6 +1650,7 @@ impl<'a> Writer<'a> {
                 match of.as_str() {
                     "revisions" => "revisionsTitle",
                     "inputs" => "inputsTitle",
+                    "checks" => "checksTitle",
                     _ => "contentsTitle",
                 },
             ))

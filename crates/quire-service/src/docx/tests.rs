@@ -802,6 +802,7 @@ fn the_words_a_document_prints_for_itself_are_in_its_language() -> TestResult {
     // the contents title and its empty list, then the summary of the one failing check
     assert!(body.contains(">Sumário<"), "{body}");
     assert!(body.contains("Nada para listar ainda."), "{body}");
+    assert!(body.contains(">Resumo das verificações<"), "{body}");
     assert!(body.contains("1 de 1 não passam"), "{body}");
     for english in ["Contents", "Nothing to list yet", "failing", "fails"] {
         assert!(!body.contains(english), "{english} in a Portuguese document: {body}");
@@ -935,7 +936,7 @@ fn the_summaries_list_what_a_collapsed_area_hides() -> TestResult {
     let xml = Xml::parse(text(&files, "word/document.xml")?)?;
     let paras: Vec<String> = xml.descendants().filter(|n| is(n, W, "p")).map(|p| words(&p)).collect();
     assert_eq!(paras[1], "L≔6\u{2009}m4", "the value, and the page of the area: {paras:?}");
-    assert_eq!(paras[3], "1 of 1 failing", "{paras:?}");
+    assert_eq!(paras[2..4], ["Summary of Checks", "1 of 1 failing"], "{paras:?}");
     // the lines are not in the file, so no row leads to one
     assert_eq!(xml.descendants().filter(|n| is(n, W, "hyperlink")).count(), 0);
     Ok(())
