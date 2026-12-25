@@ -1294,8 +1294,9 @@ export function RegionPart(props: { id: string; part: number; onDragStart: (id: 
         const height = () => part()!.to - part()!.from;
         return (
           <div
-            class={`region part ${r().kind}`}
+            class="region part"
             classList={{
+              [r().kind]: true,
               selected: state.selection.includes(r().id),
               editing: editing(),
               marked: marked(r()),
@@ -1546,8 +1547,9 @@ export function RegionBox(props: RegionProps) {
   return (
     <div
       ref={el}
-      class={`region ${r().kind}`}
+      class="region"
       classList={{
+        [r().kind]: true,
         selected: selected(),
         editing: editing(),
         error: !!state.views[r().id]?.error,
