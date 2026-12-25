@@ -851,12 +851,8 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
                   onChange={(on) => updateRegion(r().id, { header: { ...r().header, column: on } })}
                 />
                 <LinesField r={r()} />
-                <Show when={state.editing === r().id}>
-                  <CellFields />
-                </Show>
-                <ColumnFields r={r()} />
                 <div class="insp-row">
-                  <Field label={t("inspector.decimals")} hint={t("inspector.decimalsTableHint")}>
+                  <Field label={t("inspector.tableDecimals")} hint={t("inspector.decimalsTableHint")}>
                     <Num
                       value={r().display?.decimals}
                       placeholder={t("inspector.documentLower")}
@@ -870,6 +866,10 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
                     />
                   </Field>
                 </div>
+                <Show when={state.editing === r().id}>
+                  <CellFields />
+                </Show>
+                <ColumnFields r={r()} />
               </Match>
               <Match when={r().kind === "table"}>
                 <Field label={t("inspector.matrixShown")} hint={t("inspector.matrixShownHint")}>

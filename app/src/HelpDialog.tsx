@@ -147,7 +147,7 @@ function Table(props: { rows: Row[]; code?: boolean }) {
         <For each={props.rows}>
           {([k, v]) => (
             <tr>
-              <td>{props.code ? <code>{k}</code> : <kbd>{k}</kbd>}</td>
+              <td>{props.code ? <code>{k.replaceAll(" →", "\u00a0→")}</code> : <kbd>{k}</kbd>}</td>
               <td>{v}</td>
             </tr>
           )}

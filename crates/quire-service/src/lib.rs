@@ -1076,8 +1076,11 @@ fn constant_gloss(name: &str, units: &quire_units::UnitRegistry) -> Option<Gloss
 fn unit_gloss(name: &str, units: &quire_units::UnitRegistry) -> Option<Gloss> {
     let u = units.lookup(name)?;
     let value = quantity_text(u.factor, u.dim, units);
-    let (title, value) =
-        if value == format!("1 '{name}") { ("SI unit", String::new()) } else { ("unit", value) };
+    let value = if value == format!("1 '{name}") { String::new() } else { value };
+    // called by its name (`millimetre`), unless the document gave the symbol another size
+    let title = quire_units::unit_info(name)
+        .filter(|i| i.unit.factor == u.factor && i.unit.dim == u.dim)
+        .map_or("unit", |i| i.title.as_str());
     Some(Gloss { title: title.to_string(), value, meanings: meanings(name, units) })
 }
 
@@ -2891,6 +2894,7 @@ mod tests {
         });
         let r = report(&doc)?;
         assert_eq!(r.glossary["unit:g"].value, "0.001 'kg");
+        assert_eq!(r.glossary["unit:g"].title, "gram");
         assert_eq!(r.glossary["constant:g"].title, "standard gravity");
         assert_eq!(r.glossary["constant:g"].meanings, ["constant", "unit"]);
         let lib = library();

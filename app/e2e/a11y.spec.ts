@@ -241,6 +241,33 @@ test.describe("keyboard", () => {
     await expect(page.getByRole("status")).toHaveText("Math: b is defined as 2");
   });
 
+  test("a line reached before its result is in is read in words, not in code", async ({ page }) => {
+    await classicMath(page);
+    await page.reload();
+    await expect(blankButton(page)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.mouse.click(700, 250);
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.route(/\/api\/(eval|report)/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    for (const line of ["a:=1", "b:=2"]) {
+      await page.keyboard.type(line);
+      await page.keyboard.press("Enter");
+    }
+    await page.keyboard.press("Escape");
+    // past the line just typed, to the one before it
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.locator(".region.math").first()).toHaveClass(/\bselected\b/);
+    await page.waitForTimeout(200); // an announcement is made 30 ms after its cause
+    await expect(page.getByRole("status")).toHaveText("");
+    release();
+    await expect(page.getByRole("status")).toHaveText("Math: a is defined as 1");
+  });
+
   test("the selected plot resizes with ⌘ and the arrows, one undo step each", async ({ page }) => {
     await page.keyboard.press("ControlOrMeta+Alt+p");
     const plot = page.locator(".region.plot2d");

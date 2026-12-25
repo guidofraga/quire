@@ -4,6 +4,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { idle } from "./idle";
 import { expect, type Page, test } from "./test";
 
 let dir = "";
@@ -273,7 +274,9 @@ test("the formulas of another table follow the rows of the one they read", async
   await page.getByRole("menuitem", { name: "Insert Row Above" }).click();
   await expect.poll(formulas).toEqual(["=SUM(loads!A3:A4)", "=loads!A4"]);
   await expect(other).toContainText("30 kN");
-  await expect(page.getByText("Math reads loads by position")).toBeVisible();
+  // the count of results it changed doesn't take the warning's place
+  await idle(page);
+  await expect(page.locator(".toast")).toContainText("Math reads loads by position");
   // one undo step for both tables
   await page.keyboard.press("Meta+z");
   await expect.poll(formulas).toEqual(["=SUM(loads!A2:A3)", "=loads!A3"]);

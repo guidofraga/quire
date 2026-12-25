@@ -112,7 +112,7 @@ import { installRefs } from "./xref";
 import { setTemplates, TemplatesDialog } from "./TemplatesDialog";
 import { VersionHistory } from "./VersionHistory";
 import { ReviewDialog } from "./ReviewDialog";
-import { markPending, outdated, setReviewOpen } from "./review";
+import { markPending, outdated, setReviewOpen, signing } from "./review";
 import { ensureDocId, setHistoryOpen } from "./history";
 import { setShareOpen, ShareDialog } from "./ShareDialog";
 import { ADDRESS_LINK_LIMIT, addressLinkStopped, decodeDoc, docInHash, linkFor, setAddressLinkStopped } from "./share";
@@ -335,6 +335,9 @@ async function openDocument() {
 }
 
 async function save(as = false) {
+  // signed just now: the signature goes into this save
+  const pending = signing();
+  if (pending) await pending;
   // ⌘S in a notebook just makes sure the note is on disk now
   if (nb.current && !as) return void flushSave(true);
   commitEditing();
@@ -1223,8 +1226,15 @@ function speakChanges() {
         if (n === 1 && state.selection[0] === resultDue) return;
         // moved on before it was: the region now selected is what matters (an error still speaks)
         resultDue = null;
-        if (n === 1) announce(describeRegion(state.selection[0]));
-        else if (n > 1) announce(t("app.regionsSelected", { count: n }));
+        if (n === 1) {
+          const id = state.selection[0];
+          const math = layout().byId.get(id)?.region.kind === "math";
+          // a line not worked out yet has no words, only its code: heard once it is
+          if (!math || state.views[id]?.input) return announce(describeRegion(id));
+          afterEvaluation(() => {
+            if (state.selection.join() === id && !state.editing) announce(describeRegion(id));
+          });
+        } else if (n > 1) announce(t("app.regionsSelected", { count: n }));
       },
       { defer: true },
     ),
@@ -1426,12 +1436,12 @@ export function App() {
                 <Icon name="menu" />
               </button>
             </Show>
-            <h1 class="title" data-tauri-drag-region>
+            <h1 class="title" classList={{ fits: !nb.current }} data-tauri-drag-region>
               <Show
                 when={nb.current}
                 fallback={
                   <>
-                    {fileName(state.path)}
+                    <span class="name">{fileName(state.path)}</span>
                     <Show when={state.dirty}>
                       <span class="edited"> — {t("app.edited")}</span>
                     </Show>

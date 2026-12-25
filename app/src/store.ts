@@ -74,8 +74,11 @@ export function holdToast(held: boolean) {
   toastHeld = held;
 }
 
+let warning: string | null = null;
+
 /** A short notice at the bottom of the window that goes away by itself. */
 export function flash(message: string) {
+  warning = null;
   setState({ message });
   const later = () => {
     if (state.message !== message) return;
@@ -83,6 +86,12 @@ export function flash(message: string) {
     else setState({ message: null });
   };
   setTimeout(later, 4000);
+}
+
+/** A notice that asks for something to be checked: the count of results updated doesn't take its place. */
+export function flashWarning(message: string) {
+  flash(message);
+  warning = message;
 }
 
 /** Measured region heights (layout px), reported by the rendered regions. */
@@ -1716,7 +1725,7 @@ export function showReport(report: Report, fresh = false) {
       layout().list.map((p) => p.region),
       inView,
     );
-    if (said) flash(said);
+    if (said && (!warning || state.message !== warning)) flash(said);
   }
 }
 

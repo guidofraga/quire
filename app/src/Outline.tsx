@@ -280,7 +280,9 @@ export function DocumentOutline(props: {
                 tabindex={tab() === id ? 0 : -1}
                 onClick={() => setTab(id)}
               >
-                {t(name)}
+                <span class="ol-tab-name" title={t(name)}>
+                  {t(name)}
+                </span>
                 <span class="ol-count" classList={{ fail: id === "checks" && failing().length > 0 }}>
                   {id === "checks" && failing().length ? `✗ ${failing().length}` : countOf(id)}
                 </span>

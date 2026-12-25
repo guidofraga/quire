@@ -44,7 +44,7 @@ test("the Welcome screen lists a few templates and reaches the rest", async ({ p
 test("the full list shows each template's first page, and Esc goes back to the Welcome screen", async ({ page }) => {
   const dialog = await allTemplates(page);
   // a page in miniature beside every built-in template, as on the Welcome screen
-  await expect(dialog.locator(".template-card .welcome-thumb")).toHaveCount(BUILTIN.length);
+  await expect(dialog.locator(".template-card svg.welcome-thumb")).toHaveCount(BUILTIN.length);
   await expect(dialog.locator(".welcome-thumb .t-title").first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

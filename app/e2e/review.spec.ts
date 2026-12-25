@@ -122,3 +122,33 @@ test("an image swapped in the file after signing shows as a change", async ({ pa
   await page.goto(url);
   await expect(pill(page)).toBeVisible();
 });
+
+test("a save right after signing keeps the signature, however slow its mark is", async ({ page }) => {
+  const path = join(dir, "quick.quire");
+  mkdirSync(path);
+  const file = join(path, "document.json");
+  writeFileSync(
+    file,
+    JSON.stringify({ format: "quire/1", regions: [{ id: "raaaaa", kind: "math", at: [40, 40], expr: "L:=6" }] }),
+  );
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/api/content_mark", async (route) => {
+    await held;
+    await route.continue();
+  });
+  let saves = 0;
+  page.on("request", (r) => void (/\/api\/save/.test(r.url()) && saves++));
+  await page.goto(`/?open=${encodeURIComponent(path)}`);
+  await command(page, "Review and Sign");
+  await dialog(page).getByLabel("Your name").fill("Ana");
+  const asked = page.waitForRequest("**/api/content_mark");
+  await dialog(page).getByRole("button", { name: "Sign: Checked" }).click();
+  await asked;
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Meta+s");
+  await page.waitForTimeout(300);
+  expect(saves).toBe(0);
+  release();
+  await expect.poll(() => readFileSync(file, "utf8")).toContain('"checked"');
+});

@@ -557,7 +557,7 @@ export function PageSetupDialog() {
     <Show when={pageDialogOpen()}>
       <SetupDialog id="page-setup-title" title={t("setup.pageTitle")} close={close}>
         <button
-          class="insp-button"
+          class="insp-button setup-first"
           onClick={() => {
             close();
             // once the dialog has given the page back

@@ -6,7 +6,7 @@ import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { unwrap } from "solid-js/store";
 import { api, isWeb, type Version } from "./api";
 import { ensureDocId } from "./history";
-import { commitEditing, state, updateDoc } from "./store";
+import { commitEditing, loadCount, state, updateDoc } from "./store";
 import type { Doc, Review, Revision, Role } from "./types";
 
 /** The name last signed or commented with, on this computer. */
@@ -107,16 +107,34 @@ export function changeReview(fn: (r: Review) => void) {
   });
 }
 
-/** The mark of the document as it is on screen. */
-async function markNow(): Promise<string> {
+let stamping: Promise<unknown> | null = null;
+
+/** A signature or revision whose mark is still being worked out, if any: a save waits for it. */
+export const signing = () => stamping;
+
+/**
+ * Change the review with the mark of the document as it is on screen. False when another
+ * document was opened meanwhile: that one isn't what was signed, so it is left alone.
+ */
+async function stamp(fn: (r: Review, mark: string) => void): Promise<boolean> {
   commitEditing();
-  return api.contentMark(unwrap(state.doc), state.path);
+  const loaded = loadCount();
+  const work = api.contentMark(unwrap(state.doc), state.path).then((now) => {
+    if (loadCount() !== loaded) return false;
+    changeReview((r) => fn(r, now));
+    return true;
+  });
+  // what failed is told to the person who signed, not to the save that waits
+  const settled = work.catch(() => {});
+  stamping = settled;
+  try {
+    return await work;
+  } finally {
+    if (stamping === settled) stamping = null;
+  }
 }
 
-export async function sign(role: Role, name: string) {
-  const now = await markNow();
-  changeReview((r) => (r[role] = { name, date: today(), mark: now }));
-}
+export const sign = (role: Role, name: string) => stamp((r, now) => (r[role] = { name, date: today(), mark: now }));
 
 export const unsign = (role: Role) => changeReview((r) => delete r[role]);
 
@@ -128,12 +146,11 @@ export const versionName = (rev: string) => `Rev. ${rev}`;
  * is kept there under the revision's name, so what changed since can be read later.
  */
 export async function issue(rev: string, description: string, by: string) {
-  const now = await markNow();
-  changeReview((r) => {
+  const done = await stamp((r, now) => {
     const last: Revision = { rev, date: today(), description, by, mark: now };
     r.revisions = [...revisionsOf(state.doc).map((x) => ({ ...x })), last];
   });
-  if (isWeb || !state.path) return;
+  if (!done || isWeb || !state.path) return;
   ensureDocId();
   const [path, doc] = [state.path, structuredClone(unwrap(state.doc))];
   await api.keepVersion(path, doc, "revision");
