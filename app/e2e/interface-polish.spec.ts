@@ -236,3 +236,16 @@ test("hovering a unit names it in the interface's language", async ({ page }) =>
   await page.locator('.region.math [data-k="unit:mm"]').first().hover();
   await expect(page.locator(".name-tooltip")).toContainText("milímetro");
 });
+
+test("a narrow window keeps the style, bold and italic in the text bar", async ({ page }) => {
+  await beamWith(page, "es", 1024);
+  await command(page, "toggle_sidebar");
+  await command(page, "toggle_inspector");
+  await page.locator(".region.text").first().dblclick();
+  await expect(bar(page).locator('[data-group="text"]')).toBeVisible();
+  await expect(bar(page).getByRole("button", { name: "Más formato" })).toBeVisible();
+  const b = (await bar(page).boundingBox())!;
+  const v = (await page.locator(".canvas-pane").boundingBox())!;
+  expect(b.x).toBeGreaterThanOrEqual(v.x);
+  expect(b.x + b.width).toBeLessThanOrEqual(v.x + v.width);
+});

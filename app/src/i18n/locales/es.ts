@@ -514,6 +514,7 @@ export default {
     "format.toolbar": "Formato",
     "format.more": "Más formato",
     "format.group.text": "Texto",
+    "format.group.textMore": "Insertar y fuente",
     "format.group.paragraph": "Párrafo",
     "format.group.equation": "Ecuación",
     "format.group.arrange": "Organizar",

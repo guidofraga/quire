@@ -506,6 +506,7 @@ const messages = {
   "format.toolbar": "Format",
   "format.more": "More formatting",
   "format.group.text": "Text",
+  "format.group.textMore": "Insert and font",
   "format.group.paragraph": "Paragraph",
   "format.group.equation": "Equation",
   "format.group.arrange": "Arrange",
