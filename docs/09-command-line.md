@@ -25,7 +25,7 @@ quire eval beam.quire --json
 ```json
 {
   "format": "quire-output/1",
-  "quire": "0.16.0",
+  "quire": "0.17.0",
   "ok": false,
   "errors": 1,
   "failingChecks": 0,
@@ -85,7 +85,7 @@ quire validate beam.quire --json
 
 ```json
 {
-  "format": "quire-output/1", "quire": "0.16.0", "ok": false, "errors": 2, "warnings": 1,
+  "format": "quire-output/1", "quire": "0.17.0", "ok": false, "errors": 2, "warnings": 1,
   "problems": [
     { "severity": "error", "message": "\"expr\" is missing", "region": "k3m9qa", "path": "/regions/4" },
     { "severity": "error", "message": "syntax error: use := to define or == to compare (at character 3)",
