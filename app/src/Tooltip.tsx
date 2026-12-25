@@ -1,5 +1,6 @@
 // Hover explanations for names in typeset math: what `g` or `kN` means here, and why a name is marked.
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { t } from "./i18n";
 import { unitName } from "./i18n/units";
 import { valueText } from "./insert";
 import { prefs } from "./settings";
@@ -27,10 +28,9 @@ export function NameTooltip() {
     if (!g) return setTip(null);
     const rect = el.getBoundingClientRect();
     const name = key.split(":").slice(1).join(":");
-    timer = setTimeout(
-      () => setTip({ x: rect.left, y: rect.bottom + 6, name, title: unitName(g.title), value: valueText(g.value) }),
-      350,
-    );
+    // a unit the document defines has no name of its own
+    const title = g.title === "unit" ? t("math.kindUnit") : unitName(g.title); // i18n-ignore: the engine's word
+    timer = setTimeout(() => setTip({ x: rect.left, y: rect.bottom + 6, name, title, value: valueText(g.value) }), 350);
   };
   const hide = () => {
     clearTimeout(timer);
@@ -46,11 +46,11 @@ export function NameTooltip() {
   });
   return (
     <Show when={tip()}>
-      {(t) => (
-        <div class="name-tooltip" role="tooltip" style={{ left: `${t().x}px`, top: `${t().y}px` }}>
-          <b>{t().name.replace(".", "")}</b> {t().title}
-          <Show when={t().value}>
-            <span class="tip-value">= {t().value}</span>
+      {(shown) => (
+        <div class="name-tooltip" role="tooltip" style={{ left: `${shown().x}px`, top: `${shown().y}px` }}>
+          <b>{shown().name.replace(".", "")}</b> {shown().title}
+          <Show when={shown().value}>
+            <span class="tip-value">= {shown().value}</span>
           </Show>
         </div>
       )}
