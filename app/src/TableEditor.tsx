@@ -871,11 +871,13 @@ export const BORDERS = [
   "all",
   "outside",
   "inside",
+  "insideRows",
+  "insideColumns",
+  "none",
   "top",
   "bottom",
   "left",
   "right",
-  "none",
   "table",
 ] as const satisfies readonly Borders[];
 
@@ -1428,8 +1430,12 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
               // a header row repeated stands alone
               rowSpan={p.class === "repeat" ? 1 : spans(p.i, j).rows}
               colSpan={spans(p.i, j).cols}
-              class={lookClasses(r(), p.i, j, mergeAt(merges(), p.i, j))}
-              classList={{ err: !!view(p.i, j)?.error, formula: !!view(p.i, j)?.formula }}
+              // all in one: a class that changes would drop those of classList
+              classList={{
+                [lookClasses(r(), p.i, j, mergeAt(merges(), p.i, j))]: true,
+                err: !!view(p.i, j)?.error,
+                formula: !!view(p.i, j)?.formula,
+              }}
               style={{ "text-align": align(p.i, j) }}
             >
               <span class="cell" innerHTML={cellContent(p.i, j)} />
@@ -1571,8 +1577,9 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                           data-c={j}
                           rowSpan={spans(i, j).rows}
                           colSpan={spans(i, j).cols}
-                          class={lookClasses(r(), i, j, mergeAt(merges(), i, j))}
+                          // all in one: a class that changes would drop those of classList
                           classList={{
+                            [lookClasses(r(), i, j, mergeAt(merges(), i, j))]: true,
                             sel: inSel(i, j),
                             active: active(i, j),
                             err: !!view(i, j)?.error,

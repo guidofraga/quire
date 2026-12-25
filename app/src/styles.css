@@ -4241,6 +4241,11 @@ table.sheet.formatted td.left-thick {
   margin-bottom: 8px;
 }
 
+/* the whole selection in the first row, one side of it in the second */
+.cell-tools.borders {
+  max-width: 168px;
+}
+
 .cell-tool {
   display: grid;
   place-items: center;

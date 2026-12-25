@@ -778,6 +778,8 @@ const messages = {
   "table.border.all": "All",
   "table.border.outside": "Outside",
   "table.border.inside": "Inside",
+  "table.border.insideRows": "Inside Horizontal",
+  "table.border.insideColumns": "Inside Vertical",
   "table.border.top": "Top",
   "table.border.bottom": "Bottom",
   "table.border.left": "Left",

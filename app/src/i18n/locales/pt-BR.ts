@@ -772,6 +772,8 @@ export default {
     "table.border.all": "Todas",
     "table.border.outside": "Externas",
     "table.border.inside": "Internas",
+    "table.border.insideRows": "Horizontais internas",
+    "table.border.insideColumns": "Verticais internas",
     "table.border.top": "Superior",
     "table.border.bottom": "Inferior",
     "table.border.left": "Esquerda",

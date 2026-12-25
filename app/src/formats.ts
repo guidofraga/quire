@@ -66,7 +66,7 @@ export interface Range {
 }
 
 /** What to draw on a selection: `table` goes back to the table's own lines. */
-export type Borders = "all" | "outside" | "inside" | Side | "none" | "table";
+export type Borders = "all" | "outside" | "inside" | "insideRows" | "insideColumns" | Side | "none" | "table";
 
 export function withBorders(formats: Formats, sel: Range, what: Borders, line: Line): Formats | undefined {
   const next: Formats = { ...formats };
@@ -82,8 +82,8 @@ export function withBorders(formats: Formats, sel: Range, what: Borders, line: L
         const [nr, nc] = [r + dr, c + dc];
         const outer = nr < sel.r0 || nr > sel.r1 || nc < sel.c0 || nc > sel.c1;
         const every = what === "all" || what === "none" || what === "table";
-        if (!(every || (what === "outside" && outer) || (what === "inside" && !outer) || (what === side && outer)))
-          continue;
+        const inner = what === "inside" || what === (dr ? "insideRows" : "insideColumns");
+        if (!(every || (what === "outside" && outer) || (inner && !outer) || (what === side && outer))) continue;
         set(r, c, side, what === "table" ? undefined : what === "none" ? "none" : line);
         if (outer) set(nr, nc, OPPOSITE[side], undefined);
       }
