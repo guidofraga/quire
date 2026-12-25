@@ -4199,7 +4199,9 @@ table.sheet.formatted td.left-thick {
 .sheet-bar {
   display: flex;
   gap: 10px;
-  max-width: 560px;
+  /* as wide as the table, which a long formula doesn't widen */
+  width: 0;
+  min-width: 100%;
   margin-bottom: 4px;
   padding: 3px 8px;
   border: 1px solid #d7d9de;
