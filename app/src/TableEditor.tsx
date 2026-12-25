@@ -40,6 +40,7 @@ import {
   contentBottom,
   cuts,
   flash,
+  flashWarning,
   insertRegion,
   layout,
   type Placed,
@@ -723,7 +724,7 @@ export function structure(op: "row_above" | "row_below" | "col_left" | "col_righ
     }, false);
   // math reads a table by position, as any matrix: say so when the positions change
   if (at < (axis === "row" ? h : w) && readers.some((r) => readsByPosition(r, t.name!)))
-    flash(tr("table.positions", { name: t.name! }));
+    flashWarning(tr("table.positions", { name: t.name! }));
   if (delta < 0)
     select(axis === "row" ? Math.min(r0, h + delta - 1) : r0, axis === "col" ? Math.min(c0, w + delta - 1) : c0);
   else if (op === "row_below") select(r1 + 1, c0);
