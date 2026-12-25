@@ -137,8 +137,7 @@ function Dialog() {
                         aria-label={`${t(s() ? "review.signAgain" : "review.sign")}: ${role(r)}`}
                         onClick={() =>
                           void as(async (who) => {
-                            await sign(r, who);
-                            announce(t("review.signed", { role: role(r), name: who }));
+                            if (await sign(r, who)) announce(t("review.signed", { role: role(r), name: who }));
                           })
                         }
                       >

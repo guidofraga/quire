@@ -112,7 +112,7 @@ import { installRefs } from "./xref";
 import { setTemplates, TemplatesDialog } from "./TemplatesDialog";
 import { VersionHistory } from "./VersionHistory";
 import { ReviewDialog } from "./ReviewDialog";
-import { markPending, outdated, setReviewOpen } from "./review";
+import { markPending, outdated, setReviewOpen, signing } from "./review";
 import { ensureDocId, setHistoryOpen } from "./history";
 import { setShareOpen, ShareDialog } from "./ShareDialog";
 import { ADDRESS_LINK_LIMIT, addressLinkStopped, decodeDoc, docInHash, linkFor, setAddressLinkStopped } from "./share";
@@ -335,6 +335,9 @@ async function openDocument() {
 }
 
 async function save(as = false) {
+  // signed just now: the signature goes into this save
+  const pending = signing();
+  if (pending) await pending;
   // ⌘S in a notebook just makes sure the note is on disk now
   if (nb.current && !as) return void flushSave(true);
   commitEditing();
