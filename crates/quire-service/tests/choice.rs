@@ -168,3 +168,53 @@ fn a_choice_round_trips_through_a_save() -> TestResult {
     assert!(at("name") < at("source") && at("source") < at("index") && at("index") < at("value"), "{text}");
     Ok(())
 }
+
+/// A table whose cells hold a choice from the table W, one from a written list and math with a
+/// unit, decimals and a display of its own (#302).
+fn in_cells(steel: &str) -> Json {
+    json!({ "format": "quire/1", "regions": [
+        { "id": "w", "kind": "table", "at": [0, 0], "name": "W", "header": { "row": true },
+          "rows": [["Steel", "fy"], ["Soft", "200 MPa"], ["Hard", "400 MPa"]] },
+        { "id": "t", "kind": "table", "at": [0, 200], "rows": [
+            ["Steel", format!("$`mat := choice(W, \"{steel}\")`"), "=B1"],
+            ["Bolt", "$`d := choice([10 mm; 20 mm], \"20 mm\")`", "=2*B2"],
+            ["Force", "$`N := 5 cm^2*mat[2] =`", "=B3"],
+            ["Twice", "$`e := 2*d =`", ""]],
+          "formats": { "B3": { "unit": "kN", "decimals": 1 }, "B4": { "display": "substituted" },
+                       "C3": { "unit": "N", "decimals": 0 }, "C2": { "unit": "cm" } } },
+        { "id": "below", "kind": "math", "at": [0, 400], "expr": "mat[2]*d^2", "show": "value",
+          "display": { "unit": "kN" } }
+    ]})
+}
+
+#[test]
+fn a_cell_holds_a_choice_and_shows_its_math_as_asked() -> TestResult {
+    let r = report(&in_cells("Hard"))?;
+    let c = view(&r, "t:m0");
+    assert_eq!((&c["defines"], &c["given"], &c["rowLabel"]), (&json!("mat"), &json!(true), &json!("Steel")));
+    assert_eq!((&c["choice"]["selected"], &c["choice"]["header"]), (&json!(1), &json!(["Steel", "fy"])));
+    assert_eq!(view(&r, "t:m1")["choice"]["selected"], json!(1));
+    // 400 MPa on 5 cm² is 200 kN, and on (20 mm)² is 160 kN
+    assert_eq!(shown(&r, "t:m2"), "200 'kN");
+    assert!(!view(&r, "t:m3")["substituted"].is_null());
+    assert_eq!(shown(&r, "below"), "160 'kN");
+    // formulas read the option picked, not its row, and have units of their own
+    let cell = |i: usize| view(&r, "t")["cells"][i][2]["text"].clone();
+    assert_eq!([cell(0), cell(1), cell(2)], [json!("\"Hard\""), json!("4 'cm"), json!("200000 'N")]);
+
+    // an option that is gone is an error, here and below
+    let r = report(&in_cells("Medium"))?;
+    assert!(error(&r, "t:m0").contains("no longer in the list"));
+    assert!(!error(&r, "below").is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_function_called_choice_stays_a_function() -> TestResult {
+    let r = report(&json!({ "format": "quire/1", "regions": [
+        { "id": "f", "kind": "math", "at": [0, 0], "expr": "choice(a, b) := a + b" },
+        { "id": "t", "kind": "table", "at": [0, 60], "rows": [["$`c := choice(1, 2) =`"]] }
+    ]}))?;
+    assert_eq!(shown(&r, "t:m0"), "3");
+    Ok(())
+}

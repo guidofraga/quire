@@ -8,7 +8,9 @@ type Json = unknown;
 type Obj = Record<string, Json>;
 
 /** Region keys that only say where it is drawn or how it looks; the position counts through the order. */
-const LAYOUT = new Set(["at", "size", "style", "keep", "color", "background", "border"]);
+const LAYOUT = new Set(["at", "size", "style", "keep", "color", "background", "border", "lines", "formats", "merged"]);
+/** What a cell's format says about its result; the rest of `formats` is its looks. */
+const CELL_RESULT = ["unit", "decimals", "display"] as const;
 /** Keys of the document that only say how it is laid out and typeset. */
 const LAYOUT_ROOT = new Set(["styles", "page"]);
 
@@ -18,6 +20,12 @@ function position(r: Obj): [number, number] | null {
     return [at[0], at[1]];
   return null;
 }
+
+/** The unit, decimals and display the cells of a table give their results. */
+const resultFormats = (formats: Json): Json[] =>
+  Object.entries((formats ?? {}) as Record<string, Obj>).flatMap(([cell, f]) =>
+    CELL_RESULT.filter((k) => f?.[k] !== undefined).map((k) => [cell, k, f[k]]),
+  );
 
 /** The regions with areas expanded, in the order they are evaluated: `(y, x)` on the page. */
 function inReadingOrder(regions: Obj[], ox: number, oy: number, out: [number, number, Obj][]) {
@@ -52,6 +60,10 @@ export function evaluationKey(doc: Doc): string {
       if (LAYOUT.has(k)) {
         // a position that is not a plain pair is read some other way: keep it
         if (k === "at" && !position(r)) o[k] = r[k];
+        if (k === "formats") {
+          const own = resultFormats(r[k]);
+          if (own.length) o[k] = own;
+        }
         continue;
       }
       o[k] = r[k];

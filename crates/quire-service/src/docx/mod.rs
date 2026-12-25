@@ -820,6 +820,27 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// Math in a table's cell, drawn as its cell says; a choice as the page prints it (`sec ≔ W310×52`,
+    /// or only the option).
+    fn cell_math(&mut self, id: &str, rpr: &RPr, display: ResultDisplay) -> String {
+        let Some(v) = self.view(id) else { return String::new() };
+        let size = rpr.size.unwrap_or(self.body_size);
+        let style = MathStyle { bare_strings: v.choice.is_some(), ..self.math_style(v, size) };
+        let Some(input) = &v.input else { return rpr.text("?") };
+        let define = match input {
+            Expr::Define { lhs, rhs, .. } => Some((&**lhs, &**rhs)),
+            _ => None,
+        };
+        if v.choice.is_some() {
+            return match (display, define) {
+                (ResultDisplay::Result, Some((_, picked))) => omml::expression(picked, &style),
+                _ => omml::equation(input, None, &style),
+            };
+        }
+        let shown = v.result.as_ref().map(|r| Shown { result: r, symbolic: v.symbolic, verdict: None });
+        display_line(display, input, v, shown, &style)
+    }
+
     /// A result field (`<region>:v<n>`, `{= M}` in text): the variable's last value as an
     /// equation, as the page shows it; on an error, the field as typed in the error colour.
     pub(crate) fn result_field(&self, id: &str, rpr: &RPr) -> String {
@@ -840,16 +861,28 @@ impl<'a> Writer<'a> {
 
     /// A table's text cell: its math and result fields (`{= M}`) as equations, its bold and
     /// italic. `next` numbers the math and the fields across the table, as the engine does.
-    fn cell_text(&mut self, text: &str, base: &RPr, region: &str, next: &mut (usize, usize)) -> String {
+    fn cell_text(
+        &mut self,
+        text: &str,
+        base: &RPr,
+        region: &str,
+        display: ResultDisplay,
+        next: &mut (usize, usize),
+    ) -> String {
         let mut out = String::new();
         for part in cells::parts(text) {
             match part {
-                Part::Text { text, bold, italic } => {
-                    let run = RPr { bold: base.bold || bold, italic: base.italic || italic, ..base.clone() };
+                Part::Text { text, style } => {
+                    let run = RPr {
+                        bold: base.bold || style.bold,
+                        italic: base.italic || style.italic,
+                        vert: style.vert,
+                        ..base.clone()
+                    };
                     out.push_str(&field_runs(&text, &run, self));
                 }
                 Part::Math(_) => {
-                    out.push_str(&self.inline_math(&format!("{region}:m{}", next.0), base));
+                    out.push_str(&self.cell_math(&format!("{region}:m{}", next.0), base, display));
                     next.0 += 1;
                 }
                 Part::Field(_) => {
@@ -1072,24 +1105,8 @@ impl<'a> Writer<'a> {
                     // the region's result display, as the page draws it (math.ts `mathml`); a
                     // line with no result to show (an error) is drawn as typed
                     let style = MathStyle { bare_strings: r.kind == "choice", ..self.math_style(v, size) };
-                    let eq = match (crate::result_display(self.doc, r), shown) {
-                        (ResultDisplay::Formula, _) if r.show.is_some() => {
-                            omml::equation(input, None, &style)
-                        }
-                        (ResultDisplay::Result, Some(s)) => omml::line(None, None, Some(s), &style),
-                        (ResultDisplay::NameResult, Some(s)) => {
-                            let name = match input {
-                                Expr::Define { lhs, .. } => Some(&**lhs),
-                                _ => None,
-                            };
-                            omml::line(name, None, Some(s), &style)
-                        }
-                        (ResultDisplay::Substituted, Some(s)) if !s.symbolic => {
-                            omml::line(Some(input), v.substituted.as_ref(), Some(s), &style)
-                        }
-                        (_, shown) => omml::equation(input, shown, &style),
-                    };
-                    content.push_str(&eq);
+                    let display = crate::result_display(self.doc, r);
+                    content.push_str(&display_line(display, input, v, shown, &style));
                     if comparison {
                         content.push_str(&badge(check == Some(true), true, self.lang.as_deref()));
                         if let Some(u) = self.utilisation(v) {
@@ -1401,7 +1418,7 @@ impl<'a> Writer<'a> {
                     let verdict = c.filter(|c| c.error.is_none()).and_then(|c| c.verdict);
                     // a header cell is bold; a pass or fail is bold in its colour, as on the page
                     let base = RPr {
-                        size: Some(size),
+                        size: Some(formats.size(i, j).map_or(size, |pt| (pt * 2.0).round() as u32)),
                         bold: head || verdict.is_some() || formats.is(i, j, "bold"),
                         italic: formats.is(i, j, "italic"),
                         color: verdict.map(|pass| if pass { PASS_COLOR } else { FAIL_COLOR }.to_string()),
@@ -1411,11 +1428,13 @@ impl<'a> Writer<'a> {
                     // plain text goes the way of any value; one that is all bold is a value too
                     let live = marked_up.iter().any(|p| !matches!(p, Part::Text { .. }));
                     let styled = !live
-                        && marked_up
-                            .iter()
-                            .any(|p| matches!(p, Part::Text { bold, italic, .. } if *bold || *italic));
+                        && marked_up.iter().any(
+                            |p| matches!(p, Part::Text { style, .. } if *style != cells::Style::default()),
+                        );
                     let content = match c {
-                        _ if live || styled => self.cell_text(text, &base, &r.id, &mut next),
+                        _ if live || styled => {
+                            self.cell_text(text, &base, &r.id, formats.display(i, j), &mut next)
+                        }
                         Some(c) if c.error.is_some() => {
                             RPr { color: Some(ERROR_COLOR.into()), bold: true, ..base }.text("#ERROR")
                         }
@@ -1536,7 +1555,9 @@ impl<'a> Writer<'a> {
                     if let Some(f) = shade {
                         t.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{f}\"/>"));
                     }
-                    t.push_str("<w:vAlign w:val=\"center\"/></w:tcPr>");
+                    // a merge stands as its first cell says
+                    let (top, left) = merge.map_or((i, j), |m| (m.rows.0, m.cols.0));
+                    t.push_str(&format!("<w:vAlign w:val=\"{}\"/></w:tcPr>", formats.valign(top, left)));
                     let jc = align.map(|a| format!("<w:jc w:val=\"{a}\"/>")).unwrap_or_default();
                     t.push_str(&format!("<w:p><w:pPr><w:spacing w:before=\"40\" w:after=\"40\"/>{jc}</w:pPr>{content}</w:p></w:tc>"));
                 }
@@ -1833,7 +1854,7 @@ impl<'a> Writer<'a> {
             let (Some(r), Some(v)) = (self.region_by_id(&id), self.view(&part)) else { continue };
             let Some(input) = v.input.as_ref().filter(|_| v.given) else { continue };
             // a choice's option may be text, drawn bare as its region draws it
-            let style = MathStyle { bare_strings: r.kind == "choice", ..self.math_style(v, self.body_size) };
+            let style = MathStyle { bare_strings: v.choice.is_some(), ..self.math_style(v, self.body_size) };
             let mut label = omml::expression(input, &style);
             if let Some(row) = &v.row_label {
                 let quiet = RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() };
@@ -2252,6 +2273,31 @@ fn graphic(id: u32, rel: &str, cx: i64, cy: i64) -> String {
 /// Whether a region has a box round it.
 fn bordered(r: &Region) -> bool {
     r.extra.get("border").and_then(Json::as_bool) == Some(true)
+}
+
+/// A line of math drawn with its result display (`display.mode`), as the page draws it.
+fn display_line(
+    display: ResultDisplay,
+    input: &Expr,
+    v: &RegionView,
+    shown: Option<Shown>,
+    style: &MathStyle,
+) -> String {
+    match (display, shown) {
+        (ResultDisplay::Formula, _) => omml::equation(input, None, style),
+        (ResultDisplay::Result, Some(s)) => omml::line(None, None, Some(s), style),
+        (ResultDisplay::NameResult, Some(s)) => {
+            let name = match input {
+                Expr::Define { lhs, .. } => Some(&**lhs),
+                _ => None,
+            };
+            omml::line(name, None, Some(s), style)
+        }
+        (ResultDisplay::Substituted, Some(s)) if !s.symbolic => {
+            omml::line(Some(input), v.substituted.as_ref(), Some(s), style)
+        }
+        (_, shown) => omml::equation(input, shown, style),
+    }
 }
 
 /// The four sides of a table, as a region's box.

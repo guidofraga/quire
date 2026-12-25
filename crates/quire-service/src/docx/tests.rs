@@ -1147,3 +1147,29 @@ fn word_asks_to_update_fields_only_when_its_pages_matter() -> TestResult {
     assert!(asks(serde_json::json!({ "id": "a", "kind": "toc", "at": [0, 60] }))?);
     Ok(())
 }
+
+#[test]
+fn table_cells_keep_their_height_size_and_choices_in_word() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "regions": [{"id": "t", "kind": "table", "at": [0, 0],
+            "rows": [["Area m{^2^}", "$`d := choice([1; 2], \"2\")`"], ["", "$`e := choice([\"S1\"; \"S2\"], \"S2\")`"],
+                     ["low", "$`f := 2*d =`"]],
+            "merged": ["A1:A2"],
+            "formats": { "A1": { "valign": "top", "size": 14 }, "A3": { "valign": "bottom" },
+                         "B2": { "display": "result" }, "B3": { "display": "name-result" } }}]
+    });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    let stands: Vec<_> =
+        xml.descendants().filter(|n| is(n, W, "vAlign")).filter_map(|n| attr(&n, "val")).collect();
+    assert_eq!(stands, ["top", "center", "top", "center", "bottom", "center"]);
+    let run = |s: &str| xml.descendants().find(|n| is(n, W, "r") && words(n) == s);
+    let has = |s: &str, prop: &str, val: &str| {
+        run(s).is_some_and(|r| r.descendants().any(|p| is(&p, W, prop) && attr(&p, "val") == Some(val)))
+    };
+    assert!(has("2", "vertAlign", "superscript") && has("2", "sz", "28"));
+    let math: Vec<String> = xml.descendants().filter(|n| is(n, M, "oMath")).map(|n| words(&n)).collect();
+    assert_eq!(math, ["d≔2", "S2", "f=4"]);
+    Ok(())
+}

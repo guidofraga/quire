@@ -1,36 +1,74 @@
 //! What the text cells of a spreadsheet table may hold besides plain text: live math
 //! (`` $`M.Sd =` ``, `` $`q := 5 kN/m` ``), result fields (`{= M}`), bold (`{*…*}`) and italic
-//! (`{_…_}`). These are Djot's explicit forms: its short ones (`*x*`) would change cells that
+//! (`{_…_}`), subscript (`{~…~}`) and superscript (`{^…^}`). These are Djot's explicit forms: its short ones (`*x*`) would change cells that
 //! already hold `5*3*2` or `a_b_c`, which stay as written. `app/src/cells.ts` reads them alike.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
+use quire_ast::Expr;
 use quire_doc::{Document, Region};
-use quire_eval::Outcome;
+use quire_eval::{ChoiceInput, ChoiceSource, DisplaySpec, Outcome};
 use serde_json::Value as Json;
 
+use crate::ResultDisplay;
 use crate::text::field_spans;
 
 /// A piece of a text cell, in reading order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Part {
     /// Plain text (a mark without its other half is text too).
-    Text { text: String, bold: bool, italic: bool },
+    Text { text: String, style: Style },
     /// Live math: where its source is in the cell, without `` $` `` and `` ` ``.
     Math(Range<usize>),
     /// A result field, braces included.
     Field(Range<usize>),
 }
 
+/// How a piece of a cell's text is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Style {
+    pub bold: bool,
+    pub italic: bool,
+    /// `superscript` or `subscript`, as Word calls them.
+    pub vert: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Bold,
+    Italic,
+    Sub,
+    Sup,
+}
+
+impl Mark {
+    /// The mark `{*` opens or `*}` shuts, and whether it opens.
+    fn read(two: &str) -> Option<(Mark, bool)> {
+        let mark = |c| match c {
+            '*' => Some(Mark::Bold),
+            '_' => Some(Mark::Italic),
+            '~' => Some(Mark::Sub),
+            '^' => Some(Mark::Sup),
+            _ => None,
+        };
+        let mut chars = two.chars();
+        match (chars.next()?, chars.next()?) {
+            ('{', c) => Some((mark(c)?, true)),
+            (c, '}') => Some((mark(c)?, false)),
+            _ => None,
+        }
+    }
+}
+
 enum Token {
     Text(usize, usize),
     Math(Range<usize>),
     Field(Range<usize>),
-    /// `{*` or `{_` (open) and `*}` or `_}`, at this offset.
+    /// `{*` (open) or `*}`, at this offset.
     Mark {
         at: usize,
-        italic: bool,
+        mark: Mark,
         open: bool,
     },
 }
@@ -59,14 +97,8 @@ pub(crate) fn parts(src: &str) -> Vec<Part> {
             .filter(|inner| !inner.trim().is_empty())
         {
             (Token::Math(at + 2..at + 2 + inner.len()), inner.len() + 3)
-        } else if let Some((italic, open)) = match rest.get(..2) {
-            Some("{*") => Some((false, true)),
-            Some("*}") => Some((false, false)),
-            Some("{_") => Some((true, true)),
-            Some("_}") => Some((true, false)),
-            _ => None,
-        } {
-            (Token::Mark { at, italic, open }, 2)
+        } else if let Some((mark, open)) = rest.get(..2).and_then(Mark::read) {
+            (Token::Mark { at, mark, open }, 2)
         } else {
             at += rest.chars().next().map_or(1, char::len_utf8);
             continue;
@@ -84,14 +116,12 @@ pub(crate) fn parts(src: &str) -> Vec<Part> {
 
     // a mark counts only with its other half
     let mut paired = vec![false; tokens.len()];
-    for kind in [false, true] {
+    for kind in [Mark::Bold, Mark::Italic, Mark::Sub, Mark::Sup] {
         let mut opened: Option<usize> = None;
         for (i, t) in tokens.iter().enumerate() {
             match t {
-                Token::Mark { italic, open: true, .. } if *italic == kind && opened.is_none() => {
-                    opened = Some(i)
-                }
-                Token::Mark { italic, open: false, .. } if *italic == kind => {
+                Token::Mark { mark, open: true, .. } if *mark == kind && opened.is_none() => opened = Some(i),
+                Token::Mark { mark, open: false, .. } if *mark == kind => {
                     if let Some(o) = opened.take() {
                         for k in [o, i] {
                             if let Some(p) = paired.get_mut(k) {
@@ -105,7 +135,7 @@ pub(crate) fn parts(src: &str) -> Vec<Part> {
         }
     }
 
-    let (mut bold, mut italic) = (false, false);
+    let mut style = Style::default();
     let mut out: Vec<Part> = Vec::new();
     for (t, paired) in tokens.into_iter().zip(paired) {
         let (a, b) = match t {
@@ -117,8 +147,13 @@ pub(crate) fn parts(src: &str) -> Vec<Part> {
                 out.push(Part::Field(r));
                 continue;
             }
-            Token::Mark { italic: slanted, open, .. } if paired => {
-                *(if slanted { &mut italic } else { &mut bold }) = open;
+            Token::Mark { mark, open, .. } if paired => {
+                match mark {
+                    Mark::Bold => style.bold = open,
+                    Mark::Italic => style.italic = open,
+                    Mark::Sub => style.vert = open.then_some("subscript"),
+                    Mark::Sup => style.vert = open.then_some("superscript"),
+                }
                 continue;
             }
             Token::Mark { at, .. } => (at, at + 2),
@@ -126,23 +161,31 @@ pub(crate) fn parts(src: &str) -> Vec<Part> {
         };
         let s = src.get(a..b).unwrap_or_default();
         match out.last_mut() {
-            Some(Part::Text { text, bold: b0, italic: i0 }) if *b0 == bold && *i0 == italic => {
-                text.push_str(s)
-            }
-            _ => out.push(Part::Text { text: s.to_string(), bold, italic }),
+            Some(Part::Text { text, style: last }) if *last == style => text.push_str(s),
+            _ => out.push(Part::Text { text: s.to_string(), style }),
         }
     }
     out
 }
 
 /// A cell as formulas and matrices see it: without its marks, and math as its source. A cell
-/// without any is itself.
+/// without any is itself. A raised or lowered part keeps a sign of it (`m^2`, `x_1`): `10{^3^}` is
+/// never 103.
 pub(crate) fn plain(src: &str) -> String {
     let parts = parts(src);
     let mut out = String::with_capacity(src.len());
     for p in &parts {
         match p {
-            Part::Text { text, .. } => out.push_str(text),
+            Part::Text { text, style } => {
+                if !out.trim().is_empty() && !text.trim().is_empty() {
+                    out.push_str(match style.vert {
+                        Some("superscript") => "^",
+                        Some(_) => "_",
+                        None => "",
+                    });
+                }
+                out.push_str(text);
+            }
             Part::Math(r) => out.push_str(crate::names::inline_core(src.get(r.clone()).unwrap_or_default())),
             Part::Field(r) => out.push_str(src.get(r.clone()).unwrap_or_default()),
         }
@@ -153,8 +196,8 @@ pub(crate) fn plain(src: &str) -> String {
 
 /// What a cell is worth to the formulas that read it when it holds one piece of math and nothing
 /// else: the variable it defines (`q := 5 kN/m`) or the result it shows (`2*q =`). A symbol alone
-/// (`q`) is a label, so it is text.
-pub(crate) fn value_expr(src: &str) -> Option<String> {
+/// (`q`) is a label, so it is text. A choice from a table is worth the option picked, not its row.
+pub(crate) fn value_expr(doc: &Document, src: &str) -> Option<String> {
     let mut math = None;
     for p in parts(src) {
         match p {
@@ -164,6 +207,14 @@ pub(crate) fn value_expr(src: &str) -> Option<String> {
         }
     }
     let math = math?;
+    if let Some(c) = choice(doc, math) {
+        if let ChoiceSource::Table { name, column, .. } = &c.source
+            && table_named(doc, name).is_some_and(|t| text_rows(t).any(|row| row.len() > 1))
+        {
+            return Some(format!("{}[{column}]", c.name));
+        }
+        return Some(c.name);
+    }
     let core = crate::names::inline_core(math);
     if let Some((name, _)) = core.split_once(":=") {
         // a function (`f(x) := …`) has no value of its own
@@ -180,14 +231,66 @@ pub(crate) fn text_cells(r: &Region) -> impl Iterator<Item = (usize, usize, &str
     })
 }
 
-/// The live math in a table's cells, row by row: each is evaluated just before the table, as
-/// `<region id>:m<n>`.
-pub(crate) fn table_math(r: &Region) -> Vec<&str> {
+/// The rows of a table, as arrays.
+fn text_rows(r: &Region) -> impl Iterator<Item = &Vec<Json>> {
+    r.extra.get("rows").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_array)
+}
+
+/// The spreadsheet table with this name.
+fn table_named<'a>(doc: &'a Document, name: &str) -> Option<&'a Region> {
+    doc.flatten().iter().map(|p| p.region).find(|r| {
+        r.kind == "table"
+            && r.extra.get("rows").is_some_and(Json::is_array)
+            && r.extra.get("name").and_then(Json::as_str).map(str::trim) == Some(name)
+    })
+}
+
+/// A choice in a cell (docs/02-file-format.md §4.6): `d := choice([10 mm; 12 mm], "12 mm")` picks
+/// from a list, and `sec := choice(W, "W310×52", 2)` from the rows of a table, by its column 2.
+/// Nothing for other math, or when the document has a function `choice` of its own.
+pub(crate) fn choice(doc: &Document, math: &str) -> Option<ChoiceInput> {
+    if !math.contains("choice") {
+        return None;
+    }
+    let Ok(Expr::Define { lhs, rhs, .. }) = quire_ast::parse(math) else { return None };
+    let (Expr::Ident(name), Expr::Call(function, args)) = (*lhs, *rhs) else { return None };
+    let own = |r: &Region| {
+        r.expr.as_deref().is_some_and(|e| {
+            e.trim_start().starts_with("choice")
+                && matches!(quire_ast::parse(e), Ok(Expr::Define { lhs, .. }) if matches!(&*lhs, Expr::Call(..)))
+        })
+    };
+    if function != "choice" || doc.flatten().iter().any(|p| own(p.region)) {
+        return None;
+    }
+    let source = match args.first() {
+        None => ChoiceSource::List(Vec::new()),
+        Some(Expr::Matrix(rows)) => ChoiceSource::List(rows.iter().flatten().map(quire_ast::print).collect()),
+        Some(table) => {
+            let name = quire_ast::print(table);
+            let column = match args.get(2) {
+                Some(Expr::Num(n)) => n.parse().unwrap_or(1).max(1),
+                _ => 1,
+            };
+            let header = crate::has_header(doc, &name);
+            ChoiceSource::Table { name, column, header }
+        }
+    };
+    let value = args.get(1).map(|v| match v {
+        Expr::Str(s) => s.clone(),
+        other => quire_ast::print(other).replace('\'', ""),
+    });
+    Some(ChoiceInput { name, index: None, source, value })
+}
+
+/// The live math in a table's cells, row by row, each with its cell: evaluated just before the
+/// table, as `<region id>:m<n>`.
+pub(crate) fn table_math(r: &Region) -> Vec<(usize, usize, &str)> {
     text_cells(r)
         .filter(|(_, _, s)| s.contains("$`"))
-        .flat_map(|(_, _, s)| {
+        .flat_map(|(i, j, s)| {
             parts(s).into_iter().filter_map(move |p| match p {
-                Part::Math(at) => s.get(at),
+                Part::Math(at) => s.get(at).map(|m| (i, j, m)),
                 _ => None,
             })
         })
@@ -237,7 +340,7 @@ pub(crate) fn settle_labels(doc: &Document, outcomes: &mut [Outcome]) {
         if p.region.disabled || p.region.kind != "table" {
             continue;
         }
-        for (n, m) in table_math(p.region).into_iter().enumerate() {
+        for (n, (_, _, m)) in table_math(p.region).into_iter().enumerate() {
             if matches!(quire_ast::parse(m), Ok(quire_ast::Expr::Ident(_))) {
                 labels.insert(format!("{}:m{n}", p.region.id));
             }
@@ -303,6 +406,52 @@ impl Formats<'_> {
     /// How a cell is aligned, over its column.
     pub(crate) fn align(&self, row: usize, col: usize) -> Option<&str> {
         self.get(row, col, "align")?.as_str()
+    }
+
+    /// Where a cell's content stands in its height, as Word calls it.
+    pub(crate) fn valign(&self, row: usize, col: usize) -> &'static str {
+        match self.get(row, col, "valign").and_then(Json::as_str) {
+            Some("top") => "top",
+            Some("bottom") => "bottom",
+            _ => "center",
+        }
+    }
+
+    /// The size of a cell's text, in points.
+    pub(crate) fn size(&self, row: usize, col: usize) -> Option<f64> {
+        self.get(row, col, "size")?.as_f64().filter(|s| (1.0..=200.0).contains(s))
+    }
+
+    /// The unit and decimals a cell's result is shown with, over its column's.
+    pub(crate) fn spec(&self, row: usize, col: usize) -> DisplaySpec {
+        let unit = self.get(row, col, "unit").and_then(Json::as_str).map(str::trim);
+        DisplaySpec {
+            unit: unit.filter(|u| !u.is_empty()).map(String::from),
+            decimals: self
+                .get(row, col, "decimals")
+                .and_then(Json::as_u64)
+                .and_then(|d| u32::try_from(d).ok()),
+            substitute: self.display(row, col) == ResultDisplay::Substituted,
+        }
+    }
+
+    /// How the math in a cell is drawn; formula and result when it doesn't say.
+    pub(crate) fn display(&self, row: usize, col: usize) -> ResultDisplay {
+        self.get(row, col, "display")
+            .and_then(Json::as_str)
+            .and_then(ResultDisplay::parse)
+            .unwrap_or_default()
+    }
+
+    /// The cells with a unit or decimals of their own, by row and column.
+    pub(crate) fn specs(&self) -> BTreeMap<(usize, usize), DisplaySpec> {
+        self.0
+            .into_iter()
+            .flat_map(|m| m.keys())
+            .filter_map(|name| cell_at(name))
+            .map(|(r, c)| ((r, c), DisplaySpec { substitute: false, ..self.spec(r, c) }))
+            .filter(|(_, s)| s.unit.is_some() || s.decimals.is_some())
+            .collect()
     }
 }
 
@@ -395,9 +544,12 @@ mod tests {
         parts(src)
             .into_iter()
             .map(|p| match p {
-                Part::Text { text, bold, italic } => {
-                    format!("{}{}[{text}]", if bold { "b" } else { "" }, if italic { "i" } else { "" })
-                }
+                Part::Text { text, style } => format!(
+                    "{}{}{}[{text}]",
+                    if style.bold { "b" } else { "" },
+                    if style.italic { "i" } else { "" },
+                    style.vert.unwrap_or_default().replace("script", "")
+                ),
                 Part::Math(r) => format!("m[{}]", &src[r]),
                 Part::Field(r) => format!("f[{}]", &src[r]),
             })
@@ -413,6 +565,7 @@ mod tests {
             ("$`M.Sd =`", "m[M.Sd =]"),
             ("{*Load*} on $`L`, {_say_} {= M in kN*m}", "b[Load][ on ]m[L][, ]i[say][ ]f[{= M in kN*m}]"),
             ("{*a {_b_}*}", "b[a ]bi[b]"),
+            ("H{~2~}O, {*m{^2^}*}", "[H]sub[2][O, ]b[m]bsuper[2]"),
             ("{*open", "[{*open]"),
             ("shut*} {*x*}", "[shut*} ]b[x]"),
             ("$`` $`x", "[$`` $`x]"),
@@ -424,16 +577,26 @@ mod tests {
     }
 
     #[test]
-    fn plain_text_and_values() {
+    fn plain_text_and_values() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(plain("{*12 kN*}"), "12 kN");
         assert_eq!(plain("Span $`L.x =` {*max*}"), "Span L.x max");
         assert_eq!(plain("{*=1+1*}"), "{*=1+1*}");
         assert_eq!(plain("a {= M} \\"), "a {= M} \\");
-        assert_eq!(value_expr("$`q.d := 5 kN/m`").as_deref(), Some("q.d"));
-        assert_eq!(value_expr(" $`2*q =` ").as_deref(), Some("2*q"));
-        assert_eq!(value_expr("$`q`"), None);
-        assert_eq!(value_expr("$`f(x) := x^2`"), None);
-        assert_eq!(value_expr("about $`q =`"), None);
+        // a power is never read as more digits
+        assert_eq!(plain("10{^3^}"), "10^3");
+        assert_eq!(plain("5 kN/m{^2^}"), "5 kN/m^2");
+        assert_eq!(plain("10{~2~}"), "10_2");
+        assert_eq!(plain("{^12^}"), "12");
+        let doc = Document::from_json(serde_json::json!({ "format": "quire/1", "regions": [{
+            "id": "w", "kind": "table", "at": [0, 0], "name": "W", "rows": [["a", "1"]] }] }))?;
+        assert_eq!(value_expr(&doc, "$`s := choice(W, \"a\")`").as_deref(), Some("s[1]"));
+        assert_eq!(value_expr(&doc, "$`d := choice([1; 2])`").as_deref(), Some("d"));
+        assert_eq!(value_expr(&doc, "$`q.d := 5 kN/m`").as_deref(), Some("q.d"));
+        assert_eq!(value_expr(&doc, " $`2*q =` ").as_deref(), Some("2*q"));
+        assert_eq!(value_expr(&doc, "$`q`"), None);
+        assert_eq!(value_expr(&doc, "$`f(x) := x^2`"), None);
+        assert_eq!(value_expr(&doc, "about $`q =`"), None);
+        Ok(())
     }
 
     #[test]

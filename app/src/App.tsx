@@ -935,7 +935,10 @@ function showInspector() {
 }
 
 function runCommand(id: string) {
-  if (tableCommand(id)) return;
+  if (tableCommand(id)) {
+    if (id === "insert_choice") showInspector();
+    return;
+  }
   // Format ▸ Result Display (#188): the selected formulas
   if (runDisplayCommand(id) || runMarkCommand(id)) return;
   // a table being edited (not a cell being typed in) undoes like the canvas

@@ -34,6 +34,8 @@ pub struct TableInput {
     /// Cells holding one piece of math, evaluated on its own before the table: what the formulas
     /// that read the cell get, by (row, column).
     pub math: BTreeMap<(usize, usize), String>,
+    /// The display of single cells, by (row, column); overrides `columns`.
+    pub cells: BTreeMap<(usize, usize), DisplaySpec>,
 }
 
 /// What one cell shows.
@@ -289,7 +291,7 @@ pub(crate) fn evaluate(
         let mut row = Vec::with_capacity(ncols);
         for c in 0..ncols {
             let formula = matches!(sheet.cells.get(r).and_then(|row| row.get(c)), Some(Cell::Formula(_)));
-            let spec = cell_spec(t, c);
+            let spec = cell_spec(t, r, c);
             let mut out = CellOutcome { formula, ..Default::default() };
             match sheet.cell(r, c) {
                 Ok(v) => {
@@ -365,11 +367,12 @@ fn typed_units(t: &TableInput, r: usize, c: usize, units: &UnitRegistry) -> Opti
     Some(out)
 }
 
-/// How column `c` is shown: its own unit and decimals, else the table's.
-fn cell_spec(t: &TableInput, c: usize) -> DisplaySpec {
+/// How cell (r, c) is shown: its own unit and decimals, else its column's, else the table's.
+fn cell_spec(t: &TableInput, r: usize, c: usize) -> DisplaySpec {
+    let specs = [t.cells.get(&(r, c)), t.columns.get(c), Some(&t.display)];
     DisplaySpec {
-        unit: t.columns.get(c).and_then(|s| s.unit.clone()).or_else(|| t.display.unit.clone()),
-        decimals: t.columns.get(c).and_then(|s| s.decimals).or(t.display.decimals),
+        unit: specs.iter().flatten().find_map(|s| s.unit.clone()),
+        decimals: specs.iter().flatten().find_map(|s| s.decimals),
         substitute: false,
     }
 }
@@ -384,7 +387,7 @@ pub(crate) fn reformat(
 ) {
     for (r, row) in cells.iter_mut().enumerate() {
         for (c, cell) in row.iter_mut().enumerate() {
-            let spec = cell_spec(t, c);
+            let spec = cell_spec(t, r, c);
             // values stay as typed
             if spec.unit.is_some() || cell.error.is_some() || typed_units(t, r, c, units).is_some() {
                 continue;

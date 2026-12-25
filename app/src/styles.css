@@ -4109,6 +4109,28 @@ table.sheet.formatted td.left-thick {
   border-left: 2px solid var(--cell-line-thick);
 }
 
+/* raised and lowered text doesn't push the lines apart */
+.sheet td :is(sup, sub) {
+  font-size: 0.72em;
+  line-height: 0;
+}
+
+/* a choice in a cell takes the cell's own height */
+.sheet .choice-line {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.sheet .choice-field {
+  gap: 6px;
+  padding: 0 5px 1px 6px;
+  border-radius: 5px;
+}
+
+.sheet .choice-line.inline-error .choice-field {
+  border-color: var(--error);
+}
+
 .sheet .cell-math-error {
   color: var(--error);
 }
@@ -4242,6 +4264,15 @@ table.sheet.formatted td.left-thick {
 }
 
 /* the whole selection in the first row, one side of it in the second */
+.cell-tool :is(sup, sub) {
+  font-size: 0.7em;
+  line-height: 0;
+}
+
+.cell-tool-small {
+  font-size: 0.82em;
+}
+
 .cell-tools.borders {
   max-width: 168px;
 }
@@ -5922,7 +5953,7 @@ a.xref-missing {
 }
 
 .choice-field.open,
-.region.selected .choice-field {
+.region.selected > .choice-line .choice-field {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }

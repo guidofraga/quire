@@ -126,7 +126,7 @@ test("borders on single cells follow them, and paste with them", async ({ page }
   await expect(inspector).toContainText("Selection A1:B1");
   await inspector.getByLabel("Line", { exact: true }).click();
   await page.getByRole("option", { name: "Thick" }).click();
-  await inspector.getByRole("button", { name: "Bottom" }).click();
+  await inspector.getByRole("button", { name: "Bottom", exact: true }).click();
   const thick = { A1: { bottom: "thick" }, B1: { bottom: "thick" } };
   await expect.poll(async () => (await stored(page)).formats).toEqual(thick);
   const under = (r: number) => cell(page, r, 0).evaluate((td) => getComputedStyle(td).borderBottomWidth);
@@ -327,4 +327,181 @@ test("borders apply to the whole of a dragged selection, as in a spreadsheet", a
   await border("Inside Vertical");
   const down = { B3: { right: "thin" }, B4: { right: "thin" }, C3: { left: "thin" }, C4: { left: "thin" } };
   await expect.poll(formats).toEqual({ ...row, ...down });
+});
+
+/** The table of #302: a merged number, names on the left and what they hold on the right. */
+const STEEL = {
+  at: [36, 144],
+  merged: ["A1:A5"],
+  columns: [{ width: 60 }, { width: 190 }, { width: 230 }],
+  rows: [
+    ["1.4", "Steel", ""],
+    ["", "Yield strength", "$`f.y := mat[2]`"],
+    ["", "Gross area", "$`A.g := 20 cm^2`"],
+    ["", "Axial force", "$`N.t := f.y*A.g/1.1 =`"],
+    ["", "Area of a hole", "12"],
+  ],
+};
+const GRADES = {
+  id: "g",
+  kind: "table",
+  at: [36, 36],
+  name: "Steels",
+  header: { row: true },
+  rows: [
+    ["Steel", "fy"],
+    ["Soft", "200 MPa"],
+    ["Hard", "330 MPa"],
+  ],
+};
+
+async function openSteel(page: Page, view = "canvas") {
+  const doc = join(dir, "Steel.quire");
+  mkdirSync(doc, { recursive: true });
+  const regions = [
+    GRADES,
+    { id: "t", kind: "table", ...STEEL },
+    { id: "r", kind: "math", at: [36, 320], expr: "R := N.t/2", show: "value", display: { unit: "kN" } },
+  ];
+  writeFileSync(join(doc, "document.json"), JSON.stringify({ format: "quire/1", page: { view }, regions }));
+  await page.goto(`/?open=${encodeURIComponent(doc)}`);
+  await expect(cell(page, 0, 0)).toBeVisible();
+  const inspector = page.locator(".inspector");
+  if (!(await inspector.isVisible())) await page.keyboard.press("Meta+Alt+i");
+  return inspector;
+}
+
+test("a cell holds a choice, inserted, picked and changed without leaving the table", async ({ page }) => {
+  const inspector = await openSteel(page);
+  await cell(page, 0, 2).dblclick();
+  await cell(page, 0, 2).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Insert Choice" }).click();
+  await expect.poll(async () => (await stored(page)).rows[0][2]).toBe("$`sel := choice(Steels)`");
+  await expect(cell(page, 0, 2).locator(".choice-value")).toHaveText("Soft");
+  const name = inspector.getByLabel("Name").last();
+  await name.fill("mat");
+  await name.press("Enter");
+  await expect(cell(page, 0, 2).locator(".choice-value")).toHaveText("Soft");
+  // 200 MPa on 20 cm² over 1.1, halved
+  await expect(page.locator('[data-region="r"]')).toContainText("181.8182");
+
+  // with the keyboard, as in a spreadsheet
+  await page.keyboard.press("Alt+ArrowDown");
+  const list = page.locator(".choice-list");
+  await expect(list).toBeVisible();
+  await page.keyboard.type("ha");
+  await page.keyboard.press("Enter");
+  await expect(list).toHaveCount(0);
+  await expect.poll(async () => (await stored(page)).rows[0][2]).toBe('$`mat := choice(Steels, "Hard")`');
+  await expect(page.locator('[data-region="r"]')).toContainText("300kN");
+  // the table is still being edited, with the keys its own
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".sheet-ref")).toHaveText("C2");
+  await page.keyboard.press("Escape");
+
+  // and with a click, on the page
+  await cell(page, 0, 2).locator(".choice-field").click();
+  await expect(list).toBeVisible();
+  await list.getByRole("option", { name: /Soft/ }).click();
+  await expect(page.locator('[data-region="r"]')).toContainText("181.8182");
+  await page.keyboard.press("Meta+z");
+  await expect(cell(page, 0, 2).locator(".choice-value")).toHaveText("Hard");
+});
+
+test("a cell's math takes a unit, decimals and a display of its own", async ({ page }) => {
+  const inspector = await openSteel(page);
+  await cell(page, 0, 2).dblclick();
+  await page.keyboard.type('mat := choice(Steels, "Hard")');
+  await page.keyboard.press("Enter");
+  // typed after the =, as in a line of math
+  await cell(page, 3, 2).dblclick();
+  const input = page.locator(".cell-input");
+  await expect(input).toHaveValue("N.t := f.y*A.g/1.1 =");
+  await input.press("End");
+  await page.keyboard.type(" kN");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 3, 2)).toContainText("600kN");
+  await expect.poll(async () => (await stored(page)).formats).toEqual({ C4: { unit: "kN" } });
+
+  // from the cell's menu, in the Inspector, and drawn another way
+  await cell(page, 3, 2).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Show Result In" }).click();
+  await page.getByText("6·10⁵ N", { exact: true }).click();
+  await expect(cell(page, 3, 2)).toContainText("6·105N");
+  const unit = inspector.getByLabel("Unit").first();
+  await unit.fill("MN");
+  await unit.press("Enter");
+  await expect(cell(page, 3, 2)).toContainText("0.6MN");
+  await inspector.getByLabel("Display", { exact: true }).click();
+  await page.getByRole("option", { name: /^Omit Formula/ }).click();
+  await expect(cell(page, 3, 2)).not.toContainText("1.1");
+  await expect(cell(page, 3, 2)).toContainText("0.6MN");
+
+  // a definition shows a result once it is asked for in a unit
+  await cell(page, 2, 2).click();
+  await unit.fill("mm^2");
+  // left by a click on another cell, it is still the first cell's
+  await cell(page, 1, 1).click();
+  await expect.poll(async () => (await stored(page)).rows[2][2]).toBe("$`A.g := 20 cm^2 =`");
+  expect((await stored(page)).formats).toMatchObject({ C3: { unit: "mm^2" }, C4: { display: "name-result" } });
+  expect(Object.keys((await stored(page)).formats as object)).toEqual(["C3", "C4"]);
+  await expect(cell(page, 2, 2)).toContainText("2000mm");
+});
+
+test("the unit of a column goes to that column", async ({ page }) => {
+  const inspector = await openSteel(page);
+  await cell(page, 4, 1).dblclick();
+  const unit = inspector.getByLabel("Unit").last();
+  await unit.click();
+  await expect(inspector.getByText("Column B")).toBeVisible();
+  await unit.fill("cm");
+  await unit.press("Enter");
+  const columns = () =>
+    page.evaluate(() => {
+      type Doc = { regions: { id: string; columns?: { unit?: string }[] }[] };
+      const q = (window as unknown as { __quire: { state: { doc: Doc } } }).__quire;
+      return q.state.doc.regions.find((r) => r.id === "t")!.columns!.map((c) => c.unit ?? "");
+    });
+  await expect.poll(columns).toEqual(["", "cm", ""]);
+});
+
+test("cells stand at the top or bottom, in other sizes, with raised and lowered text", async ({ page }) => {
+  const inspector = await openSteel(page);
+  await cell(page, 0, 0).dblclick();
+  const css = (r: number, c: number, prop: string) =>
+    cell(page, r, c).evaluate((td, p) => getComputedStyle(td).getPropertyValue(p), prop);
+  await inspector.getByRole("button", { name: "Align Top" }).click();
+  await expect.poll(() => css(0, 0, "vertical-align")).toBe("top");
+  await inspector.getByRole("button", { name: "Align Bottom" }).click();
+  await expect.poll(() => css(0, 0, "vertical-align")).toBe("bottom");
+  await expect(inspector.getByRole("button", { name: "Align Bottom" })).toHaveAttribute("aria-pressed", "true");
+
+  // larger and smaller, from each cell's own size, and back to the table's
+  const before = parseFloat(await css(0, 0, "font-size"));
+  await inspector.getByRole("button", { name: "Larger Text" }).click();
+  await inspector.getByRole("button", { name: "Larger Text" }).click();
+  await expect.poll(async () => parseFloat(await css(0, 0, "font-size"))).toBeGreaterThan(before + 2);
+  await inspector.getByRole("button", { name: "Smaller Text" }).click();
+  await inspector.getByRole("button", { name: "Smaller Text" }).click();
+  await expect
+    .poll(async () => (await stored(page)).formats)
+    .toEqual(Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`A${n}`, { valign: "bottom" }])));
+
+  // on the letters selected while typing, from the Inspector and the keyboard
+  await cell(page, 4, 1).dblclick();
+  await page.keyboard.press("End");
+  await page.keyboard.type(", cm2");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await inspector.getByRole("button", { name: "Superscript" }).click();
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 4, 1).locator("sup")).toHaveText("2");
+  await cell(page, 1, 1).click();
+  await page.keyboard.press("Meta+Alt+Period");
+  await expect(cell(page, 1, 1).locator("sub")).toHaveText("Yield strength");
+  await page.keyboard.press("Meta+Alt+Period");
+  await expect(cell(page, 1, 1).locator("sub")).toHaveCount(0);
+  // a cell of math has no text to raise
+  await cell(page, 2, 2).click();
+  await page.keyboard.press("Meta+Period");
+  await expect.poll(async () => (await stored(page)).rows[2][2]).toBe("$`A.g := 20 cm^2`");
 });

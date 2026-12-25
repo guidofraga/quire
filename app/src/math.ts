@@ -639,6 +639,9 @@ const SUPERSCRIPT: Record<string, string> = {
   "9": "⁹",
 };
 
+/** `-3` as `⁻³`. */
+export const superscript = (digits: string) => [...digits].map((c) => SUPERSCRIPT[c] ?? c).join("");
+
 /** A linear-syntax value as readable text: `9.80665 'm/'s^2` → `9.80665 m/s²`. */
 export function prettyValue(v: string): string {
   const grouped = (state.doc.settings as { display?: { groupDigits?: boolean } } | undefined)?.display?.groupDigits;

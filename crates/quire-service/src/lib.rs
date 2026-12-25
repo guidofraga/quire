@@ -211,7 +211,7 @@ pub fn result_display(doc: &Document, r: &quire_doc::Region) -> ResultDisplay {
 }
 
 /// A literal table (`"rows"`): cells are text, values or `=` formulas.
-fn table_input(r: &quire_doc::Region) -> TableInput {
+fn table_input(doc: &Document, r: &quire_doc::Region) -> TableInput {
     let cell = |v: &Json| match v {
         Json::String(s) => s.clone(),
         Json::Null => String::new(),
@@ -256,8 +256,9 @@ fn table_input(r: &quire_doc::Region) -> TableInput {
         display: display_of(r),
         math: cells::text_cells(r)
             .filter(|(_, _, s)| s.contains("$`"))
-            .filter_map(|(i, j, s)| Some(((i, j), cells::value_expr(s)?)))
+            .filter_map(|(i, j, s)| Some(((i, j), cells::value_expr(doc, s)?)))
             .collect(),
+        cells: cells::Formats::of(r).specs(),
     }
 }
 
@@ -426,15 +427,24 @@ pub fn math_inputs(doc: &Document, tables: bool) -> Vec<MathInput> {
             // a spreadsheet table always runs: it may define a variable for the math below
             "table" if r.extra.get("rows").is_some_and(Json::is_array) => {
                 // the math in its cells first, so its formulas can read what they define
-                for (n, m) in cells::table_math(r).into_iter().enumerate() {
-                    out.push(inline_input(&r.id, n, m));
+                let formats = cells::Formats::of(r);
+                for (n, (row, col, m)) in cells::table_math(r).into_iter().enumerate() {
+                    let input = inline_input(&r.id, n, m);
+                    out.push(match cells::choice(doc, m) {
+                        Some(c) => MathInput { expr: String::new(), choice: Some(c), ..input },
+                        None => {
+                            let spec = formats.spec(row, col);
+                            let substitute = spec.substitute && input.show;
+                            MathInput { display: DisplaySpec { substitute, ..spec }, ..input }
+                        }
+                    });
                 }
                 out.push(MathInput {
                     id: r.id.clone(),
                     expr: String::new(),
                     show: false,
                     display: display_of(r),
-                    table: Some(table_input(r)),
+                    table: Some(table_input(doc, r)),
                     plot: None,
                     symbolic: false,
                     solve: None,
@@ -504,13 +514,7 @@ fn choice_input(doc: &Document, r: &quire_doc::Region) -> ChoiceInput {
         ),
         None => {
             let name = text("source").unwrap_or_default();
-            // a table's header row titles its columns; it is not an option
-            let header = doc.flatten().iter().any(|p| {
-                p.region.kind == "table"
-                    && p.region.extra.get("name").and_then(Json::as_str).map(str::trim) == Some(name.trim())
-                    && p.region.extra.get("header").and_then(|h| h.get("row")).and_then(Json::as_bool)
-                        == Some(true)
-            });
+            let header = has_header(doc, &name);
             let column = r.extra.get("column").and_then(Json::as_u64).unwrap_or(1).max(1) as usize;
             ChoiceSource::Table { name, column, header }
         }
@@ -524,6 +528,15 @@ fn choice_input(doc: &Document, r: &quire_doc::Region) -> ChoiceInput {
             other => other.to_string(),
         }),
     }
+}
+
+/// Whether the table `name` has a header row: it titles the columns, and is not an option.
+fn has_header(doc: &Document, name: &str) -> bool {
+    doc.flatten().iter().any(|p| {
+        p.region.kind == "table"
+            && p.region.extra.get("name").and_then(Json::as_str).map(str::trim) == Some(name.trim())
+            && p.region.extra.get("header").and_then(|h| h.get("row")).and_then(Json::as_bool) == Some(true)
+    })
 }
 
 /// The lines of a solve block's list (`guesses`, `given`), as written.

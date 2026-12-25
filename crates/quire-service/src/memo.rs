@@ -25,6 +25,9 @@ use crate::{Here, Report};
 const LAYOUT: [&str; 10] =
     ["at", "size", "style", "keep", "color", "background", "border", "lines", "formats", "merged"];
 
+/// What a cell's format says about its result; the rest of `formats` is its looks.
+const CELL_RESULT: [&str; 3] = ["unit", "decimals", "display"];
+
 /// Keys of the document that only say how it is laid out and typeset.
 const LAYOUT_ROOT: [&str; 2] = ["styles", "page"];
 
@@ -43,6 +46,18 @@ fn feed(v: &Json, h: &mut DefaultHasher) {
             for (k, x) in o {
                 k.hash(h);
                 feed(x, h);
+            }
+        }
+    }
+}
+
+/// The unit, decimals and display the cells of a table give their results.
+fn feed_formats(formats: &Json, h: &mut DefaultHasher) {
+    for (cell, format) in formats.as_object().into_iter().flatten() {
+        for key in CELL_RESULT {
+            if let Some(v) = format.get(key) {
+                (6u8, cell, key).hash(h);
+                feed(v, h);
             }
         }
     }
@@ -104,6 +119,9 @@ pub(crate) fn evaluation_key(doc: &Json) -> u64 {
                 // a position that is not a plain pair is read some other way: keep it
                 if k == "at" && position(r).is_none() {
                     feed(v, &mut h);
+                }
+                if k == "formats" {
+                    feed_formats(v, &mut h);
                 }
                 continue;
             }
@@ -193,6 +211,23 @@ mod tests {
         let mut other = before.clone();
         other["settings"] = json!({"display": {"decimals": 3}});
         assert_ne!(evaluation_key(&before), evaluation_key(&other));
+    }
+
+    #[test]
+    fn the_format_of_a_cell_counts_when_it_changes_a_result() {
+        let table = |formats: Json| {
+            json!({"format": "quire/1", "regions": [
+                {"id": "t", "kind": "table", "rows": [["$`N := 5 kN =`"]], "formats": formats}
+            ]})
+        };
+        let key = |formats: Json| evaluation_key(&table(formats));
+        let plain = key(json!({}));
+        assert_eq!(plain, key(json!({"A1": {"bold": true, "top": "thick", "valign": "top", "size": 12}})));
+        let own = [json!({"unit": "N"}), json!({"decimals": 1}), json!({"display": "substituted"})];
+        for format in own {
+            assert_ne!(plain, key(json!({"A1": format})), "{format}");
+        }
+        assert_ne!(key(json!({"A1": {"unit": "N"}})), key(json!({"A2": {"unit": "N"}})));
     }
 
     #[test]
