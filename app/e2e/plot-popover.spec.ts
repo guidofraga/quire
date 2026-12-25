@@ -56,6 +56,14 @@ test("inserting a plot opens its popover, not the sidebar; a double-click opens 
   await plot.dblclick();
   await popover.getByRole("button", { name: "Add series" }).click();
   await expect(popover.getByRole("textbox", { name: "Plot", exact: true })).toHaveCount(2);
+  // ready to type in, and in view
+  await expect(popover.getByRole("textbox", { name: "Plot", exact: true }).last()).toBeFocused();
+  await expect(popover.getByRole("textbox", { name: "Plot", exact: true }).last()).toBeInViewport({ ratio: 1 });
+  // the plot says what is missing, which makes it taller: the panel stays on its side of it
+  const side = async () => (await popover.boundingBox())!.y > (await plot.boundingBox())!.y;
+  const before = await side();
+  await expect(plot.locator(".err")).toBeVisible();
+  expect(await side()).toBe(before);
   await popover.getByRole("button", { name: "Remove this series" }).last().click();
   await expect(popover.getByRole("textbox", { name: "Plot", exact: true })).toHaveCount(1);
 

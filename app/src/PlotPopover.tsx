@@ -31,11 +31,17 @@ function Panel(props: { id: string }) {
     if (restoreFocus) focusCanvas();
   };
 
+  /** The side it opened on: it stays there, so a plot that grows (an error under it) doesn't send it across. */
+  let under: boolean | undefined;
+  /** Pressed inside: moved now, the click would land on nothing. */
+  let pressed = false;
   /** Under the plot, or above it when it would run off the canvas; kept inside the canvas (never over the toolbar). */
   const place = () => {
+    if (pressed) return;
     const plot = document.querySelector<HTMLElement>(`[data-region="${CSS.escape(props.id)}"]`);
     if (!plot || !el) return;
     const at = plot.getBoundingClientRect();
+    const scrolled = el.scrollTop;
     el.style.maxHeight = "";
     const { width, height } = el.getBoundingClientRect();
     const pane = document.querySelector(".canvas-pane")?.getBoundingClientRect();
@@ -44,9 +50,11 @@ function Panel(props: { id: string }) {
     const roomBelow = paneBottom - at.bottom - 16;
     const roomAbove = at.top - paneTop - 16;
     // below if it fits, else above if it fits, else the side with more room, scrolling
-    const under = height <= roomBelow || (height > roomAbove && roomBelow >= roomAbove);
+    if (under === undefined || (under ? roomBelow : roomAbove) < 120)
+      under = height <= roomBelow || (height > roomAbove && roomBelow >= roomAbove);
     const room = Math.max(120, under ? roomBelow : roomAbove);
     if (height > room) el.style.maxHeight = `${room}px`;
+    el.scrollTop = scrolled;
     const used = Math.min(height, room);
     const top = under ? at.bottom + 8 : at.top - used - 8;
     el.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - width - 8))}px`;
@@ -78,25 +86,54 @@ function Panel(props: { id: string }) {
   const onScroll = (e: Event) => {
     if (!el.contains(e.target as Node)) place();
   };
+  const onUp = () => {
+    if (!pressed) return;
+    // after the click that follows
+    setTimeout(() => {
+      pressed = false;
+      place();
+    });
+  };
   const onDown = (e: PointerEvent) => {
-    if (!el.contains(e.target as Node) && !(e.target as Element).closest?.("[data-select-list]")) closePlotPopover();
+    pressed = el.contains(e.target as Node);
+    if (!pressed && !(e.target as Element).closest?.("[data-select-list]")) closePlotPopover();
   };
   onMount(() => {
     place();
-    setTimeout(place, 60);
+    // with the plot drawn, its side is chosen for good
+    setTimeout(() => {
+      under = undefined;
+      place();
+    }, 60);
     // the first series field, where the formula goes
     setTimeout(() => el.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true }), 30);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onUp, true);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", onScroll, true);
   });
   onCleanup(() => {
     window.removeEventListener("keydown", onKey, true);
     window.removeEventListener("pointerdown", onDown, true);
+    window.removeEventListener("pointerup", onUp, true);
+    window.removeEventListener("pointercancel", onUp, true);
     window.removeEventListener("resize", place);
     window.removeEventListener("scroll", onScroll, true);
   });
+
+  /** A series more, ready to type in. */
+  const add = () => {
+    const n = el.querySelectorAll("input").length;
+    addSeries(props.id);
+    // once the panel has its new height
+    setTimeout(() => {
+      const field = el.querySelectorAll<HTMLInputElement>("input")[n];
+      field?.focus({ preventScroll: true });
+      field?.closest(".plot-series")?.scrollIntoView({ block: "nearest" });
+    }, 30);
+  };
 
   const more = () => {
     closePlotPopover();
@@ -116,7 +153,7 @@ function Panel(props: { id: string }) {
         >
           <Show when={r().kind === "plot2d"} fallback={<Plot3DFields r={r()} compact />}>
             <Index each={seriesOf(r())}>{(_, i) => <SeriesEditor id={props.id} i={i} compact />}</Index>
-            <button class="btn insp-add" onClick={() => addSeries(props.id)}>
+            <button class="btn insp-add" onClick={add}>
               {t("plot.addSeries")}
             </button>
           </Show>
