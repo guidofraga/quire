@@ -1,5 +1,6 @@
 // A document opened on a phone (#76): read, not edited. The page fits the screen, a swipe
 // scrolls it, and a tap on a definition changes its value so the results below recompute.
+import { deflateRawSync } from "node:zlib";
 import { expect, type Page, test } from "./test";
 
 /** Nothing on the page is wider than the screen (the page itself is drawn inside the canvas). */
@@ -83,6 +84,20 @@ test("a swipe scrolls the page instead of selecting", async ({ page }) => {
   expect(before - after).toBeGreaterThan(250);
   await expect(page.locator(".region.selected")).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: /^Change/ })).toHaveCount(0);
+});
+
+test("a choice in a table's cell opens from a tap on its field", async ({ page }) => {
+  const regions = [
+    { id: "t", kind: "table", at: [36, 36], rows: [["Bolt", '$`d := choice([10 mm; 12 mm], "10 mm")`']] },
+    { id: "r", kind: "math", at: [36, 90], expr: "r := d/2", show: "value", display: { unit: "mm" } },
+  ];
+  const link = deflateRawSync(JSON.stringify({ format: "quire/1", regions })).toString("base64url");
+  await page.goto(`/#doc=${link}`);
+  await page.locator('[data-region="t"] .choice-field').tap();
+  await page.getByRole("option", { name: /12 mm/ }).tap();
+  await expect(page.locator('[data-region="t"] .choice-value')).toContainText("12");
+  await expect(page.locator('[data-region="r"]')).toContainText("6mm");
+  await noSidewaysScroll(page);
 });
 
 test("a choice opens from a tap and its pick recomputes the page", async ({ page }) => {
