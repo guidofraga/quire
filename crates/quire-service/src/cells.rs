@@ -194,6 +194,41 @@ pub(crate) fn table_math(r: &Region) -> Vec<&str> {
         .collect()
 }
 
+/// Each piece of [`table_math`] by its id, with what its row calls it: the words beside the math in
+/// its cell, else the first other cell of the row with words in it.
+pub(crate) fn row_labels(r: &Region) -> Vec<(String, Option<String>)> {
+    let words = |s: &str| -> Option<String> {
+        if is_formula(s) {
+            return None;
+        }
+        let text: String = parts(s)
+            .into_iter()
+            .filter_map(|p| match p {
+                Part::Text { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        let text = text.trim().trim_end_matches([':', '=']).trim_end();
+        text.chars().any(char::is_alphabetic).then(|| text.to_string())
+    };
+    let mut out = Vec::new();
+    for (i, j, s) in text_cells(r).filter(|(_, _, s)| s.contains("$`")) {
+        let count = parts(s).iter().filter(|p| matches!(p, Part::Math(_))).count();
+        if count == 0 {
+            continue;
+        }
+        let label = words(s).or_else(|| {
+            text_cells(r)
+                .filter(|(row, col, _)| *row == i && *col != j)
+                .find_map(|(_, _, other)| words(other))
+        });
+        for _ in 0..count {
+            out.push((format!("{}:m{}", r.id, out.len()), label.clone()));
+        }
+    }
+    out
+}
+
 /// A symbol alone in a cell (`$`q.d``, beside its value in the next one) labels a row: it may come
 /// before its definition or have none, which is no error there.
 pub(crate) fn settle_labels(doc: &Document, outcomes: &mut [Outcome]) {

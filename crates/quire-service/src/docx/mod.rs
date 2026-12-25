@@ -476,6 +476,7 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("en", "contentsTitle") => "Contents",
             ("en", "noChecks") => "No checks yet: write a comparison, like σ ≤ f.y.",
             ("en", "inputsTitle") => "Summary of Inputs",
+            ("en", "checksTitle") => "Summary of Checks",
             ("en", "noInputs") => "No inputs yet: define a value, like L := 6 m.",
             ("en", "nothingToList") => "Nothing to list yet.",
             ("en", "fails") => "fails",
@@ -498,6 +499,7 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("pt", "contentsTitle") => "Sumário",
             ("pt", "noChecks") => "Nenhuma verificação ainda: escreva uma comparação, como σ ≤ f.y.",
             ("pt", "inputsTitle") => "Resumo dos dados de entrada",
+            ("pt", "checksTitle") => "Resumo das verificações",
             ("pt", "noInputs") => "Nenhum dado de entrada ainda: defina um valor, como L := 6 m.",
             ("pt", "nothingToList") => "Nada para listar ainda.",
             ("pt", "fails") => "não passa",
@@ -520,6 +522,7 @@ fn doc_word(lang: Option<&str>, key: &str) -> &'static str {
             ("es", "contentsTitle") => "Contenido",
             ("es", "noChecks") => "Aún no hay comprobaciones: escribe una comparación, como σ ≤ f.y.",
             ("es", "inputsTitle") => "Resumen de datos de entrada",
+            ("es", "checksTitle") => "Resumen de comprobaciones",
             ("es", "noInputs") => "Aún no hay datos de entrada: define un valor, como L := 6 m.",
             ("es", "nothingToList") => "Aún no hay nada que listar.",
             ("es", "fails") => "no cumple",
@@ -1317,6 +1320,17 @@ impl<'a> Writer<'a> {
         )
     }
 
+    /// Whether a summary lists something of this table: a check, or a value given in a cell.
+    fn table_listed(&self, r: &Region) -> bool {
+        let checked = self
+            .view(&r.id)
+            .and_then(|v| v.cells.as_ref())
+            .is_some_and(|rows| rows.iter().flatten().any(|c| c.verdict.is_some()));
+        checked
+            || (0..cells::table_math(r).len())
+                .any(|n| self.view(&format!("{}:m{n}", r.id)).is_some_and(|v| v.given))
+    }
+
     fn table(&mut self, r: &Region, ind: i64, room: f64) -> Vec<Block> {
         let head_row =
             r.extra.get("header").and_then(|h| h.get("row")).and_then(Json::as_bool).unwrap_or(false);
@@ -1432,6 +1446,19 @@ impl<'a> Writer<'a> {
                             (content, Some("center"), None)
                         })
                         .collect(),
+                );
+            }
+        }
+        // the summaries lead to a caption, which has a bookmark of its own, or else to the first cell
+        if !self.numbers.contains_key(&r.id) && self.table_listed(r) {
+            let id = self.next_bookmark();
+            if let Some(first) = rows.first_mut().and_then(|row| row.first_mut()) {
+                first.0.insert_str(
+                    0,
+                    &format!(
+                        "<w:bookmarkStart w:id=\"{id}\" w:name=\"{}\"/><w:bookmarkEnd w:id=\"{id}\"/>",
+                        bookmark(REF, &r.id)
+                    ),
                 );
             }
         }
@@ -1623,6 +1650,7 @@ impl<'a> Writer<'a> {
                 match of.as_str() {
                     "revisions" => "revisionsTitle",
                     "inputs" => "inputsTitle",
+                    "checks" => "checksTitle",
                     _ => "contentsTitle",
                 },
             ))
@@ -1788,13 +1816,24 @@ impl<'a> Writer<'a> {
     /// Insert ▸ Summary of Inputs: every value given, with its note, as written now.
     fn inputs_list(&mut self, ind: i64, tab: i64) -> Vec<Block> {
         let mut out = Vec::new();
+        let mut listed = Vec::new();
         for (id, at) in self.found.clone() {
-            let (Some(r), Some(v)) = (self.region_by_id(&id), self.view(&id)) else { continue };
+            // the values given in a table's cells, each a row of its own
+            let table = self.region_by_id(&id).filter(|r| r.kind == "table");
+            let cells = table.map_or(0, |r| cells::table_math(r).len());
+            listed.push((id.clone(), id.clone(), at.clone()));
+            listed.extend((0..cells).map(|n| (id.clone(), format!("{id}:m{n}"), at.clone())));
+        }
+        for (id, part, at) in listed {
+            let (Some(r), Some(v)) = (self.region_by_id(&id), self.view(&part)) else { continue };
             let Some(input) = v.input.as_ref().filter(|_| v.given) else { continue };
             // a choice's option may be text, drawn bare as its region draws it
             let style = MathStyle { bare_strings: r.kind == "choice", ..self.math_style(v, self.body_size) };
             let mut label = omml::expression(input, &style);
-            if let Some(note) = r.extra.get("note").and_then(Json::as_str) {
+            if let Some(row) = &v.row_label {
+                let quiet = RPr { color: Some(NOTE_COLOR.into()), ..RPr::default() };
+                label.push_str(&quiet.text(&format!("  {row}")));
+            } else if let Some(note) = r.extra.get("note").and_then(Json::as_str) {
                 label.push_str(&quiet_note(note));
             }
             let page =
@@ -1900,12 +1939,8 @@ impl<'a> Writer<'a> {
                 ..RPr::default()
             };
             let mut c = mark.text(if pass { "✓\u{2002}" } else { "✗\u{2002}" });
-            // a check line is bookmarked, and so is a table with a caption; a link elsewhere
-            // would point at nothing
-            let target = at == id
-                && (self.region_by_id(&id).is_some_and(|r| r.kind == "math")
-                    || self.numbers.contains_key(&id));
-            if target {
+            // a check line is bookmarked, and so is a table with a check in it
+            if at == id {
                 c.push_str(&format!(
                     "<w:hyperlink w:anchor=\"{}\" w:history=\"1\">{label}</w:hyperlink>",
                     bookmark(REF, &id)

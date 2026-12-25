@@ -32,6 +32,16 @@ describe("the formats of a table's cells", () => {
       B2: { right: "thick", bottom: "thick" },
     });
     expect(withBorders({}, block, "inside", "thin")!.A1).toEqual({ right: "thin", bottom: "thin" });
+    expect(withBorders({}, block, "insideRows", "thin")).toEqual({
+      A1: { bottom: "thin" },
+      B1: { bottom: "thin" },
+      A2: { top: "thin" },
+      B2: { top: "thin" },
+    });
+    expect(withBorders({}, { ...block, r1: 0 }, "insideColumns", "thin")).toEqual({
+      A1: { right: "thin" },
+      B1: { left: "thin" },
+    });
     expect(Object.keys(withBorders({}, block, "all", "thin")!.B2)).toHaveLength(4);
   });
 

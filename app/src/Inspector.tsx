@@ -303,6 +303,8 @@ function BorderIcon(props: { what: Borders }) {
     all: "M2 2h12v12H2zM8 2v12M2 8h12",
     outside: "M2 2h12v12H2z",
     inside: "M8 2v12M2 8h12",
+    insideRows: "M2 8h12",
+    insideColumns: "M8 2v12",
     top: "M2 2h12",
     bottom: "M2 14h12",
     left: "M2 2v12",
@@ -379,7 +381,7 @@ function CellFields() {
         </Press>
       </div>
       <span class="insp-label">{t("table.borders")}</span>
-      <div class="cell-tools" role="group" aria-label={t("table.borders")}>
+      <div class="cell-tools borders" role="group" aria-label={t("table.borders")}>
         <For each={BORDERS}>
           {(what) => (
             <Press label={t(`table.border.${what}`)} run={() => borderCells(what)}>

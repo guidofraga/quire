@@ -282,3 +282,49 @@ test("the formulas of another table follow the rows of the one they read", async
   await expect.poll(formulas).toEqual(["=SUM(loads!A2:A3)", "=loads!A3"]);
   expect((await stored(page)).rows).toHaveLength(3);
 });
+
+test("borders apply to the whole of a dragged selection, as in a spreadsheet", async ({ page }) => {
+  const path = join(dir, "Lines.quire");
+  mkdirSync(path, { recursive: true });
+  const rows = ["a", "b", "c", "d"].map((r) => [1, 2, 3, 4].map((c) => `${r}${c}`));
+  const regions = [{ id: "t", kind: "table", at: [36, 36], lines: "none", rows }];
+  writeFileSync(join(path, "document.json"), JSON.stringify({ format: "quire/1", regions }));
+  await page.goto(`/?open=${encodeURIComponent(path)}`);
+  await cell(page, 0, 0).dblclick();
+  const inspector = page.locator(".inspector");
+  if (!(await inspector.isVisible())) await page.keyboard.press("Meta+Alt+i");
+  const drag = async (from: [number, number], to: [number, number]) => {
+    const [a, b] = [(await cell(page, ...from).boundingBox())!, (await cell(page, ...to).boundingBox())!];
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 });
+    await page.mouse.up();
+  };
+  const border = (name: string) => inspector.getByRole("button", { name, exact: true }).click();
+  const formats = async () => (await stored(page)).formats;
+
+  // three cells in a row, a line round the three and none between them
+  await drag([0, 0], [0, 2]);
+  await expect(inspector).toContainText("Selection A1:C1");
+  await border("Outside");
+  const row = {
+    A1: { top: "thin", bottom: "thin", left: "thin" },
+    B1: { top: "thin", bottom: "thin" },
+    C1: { top: "thin", right: "thin", bottom: "thin" },
+  };
+  await expect.poll(formats).toEqual(row);
+  // the cells stay selected, to the eye too
+  await expect(page.locator("table.sheet td.sel")).toHaveCount(3);
+
+  // two by two: only the line across the middle, then only the one down it
+  await drag([2, 1], [3, 2]);
+  await expect(inspector).toContainText("Selection B3:C4");
+  await border("Inside Horizontal");
+  const across = { B3: { bottom: "thin" }, C3: { bottom: "thin" }, B4: { top: "thin" }, C4: { top: "thin" } };
+  await expect.poll(formats).toEqual({ ...row, ...across });
+  await page.keyboard.press("Meta+z");
+  await expect.poll(formats).toEqual(row);
+  await border("Inside Vertical");
+  const down = { B3: { right: "thin" }, B4: { right: "thin" }, C3: { left: "thin" }, C4: { left: "thin" } };
+  await expect.poll(formats).toEqual({ ...row, ...down });
+});

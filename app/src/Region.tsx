@@ -885,16 +885,17 @@ function InputsBody(props: { p: Placed }) {
 function InputRow(props: { input: Input; start: number }) {
   const label = createMemo(() => {
     const v = state.views[props.input.id];
-    const r = regionOf(props.input.id);
+    const r = regionOf(props.input.region);
     const value = r?.kind === "choice" ? choiceHtml(r) : v?.input ? mathml(v.input, null, v.units, v.constants) : "";
-    return `<span class="inputs-value">${value}</span>${noteBeside(props.input.id)}`;
+    const note = v?.rowLabel ? ` <span class="checks-note">${esc(v.rowLabel)}</span>` : noteBeside(props.input.region);
+    return `<span class="inputs-value">${value}</span>${note}`;
   });
   return (
     <div
       class="contents-row"
-      data-ref={props.input.id}
+      data-ref={props.input.region}
       onPointerDown={(ev) => ev.stopPropagation()}
-      onClick={() => revealRegion(props.input.id)}
+      onClick={() => revealRegion(props.input.region)}
       title={t("region.goTo")}
     >
       <span class="contents-label" innerHTML={label()} />
@@ -1293,8 +1294,9 @@ export function RegionPart(props: { id: string; part: number; onDragStart: (id: 
         const height = () => part()!.to - part()!.from;
         return (
           <div
-            class={`region part ${r().kind}`}
+            class="region part"
             classList={{
+              [r().kind]: true,
               selected: state.selection.includes(r().id),
               editing: editing(),
               marked: marked(r()),
@@ -1545,8 +1547,9 @@ export function RegionBox(props: RegionProps) {
   return (
     <div
       ref={el}
-      class={`region ${r().kind}`}
+      class="region"
       classList={{
+        [r().kind]: true,
         selected: selected(),
         editing: editing(),
         error: !!state.views[r().id]?.error,

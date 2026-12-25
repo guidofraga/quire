@@ -454,6 +454,15 @@ function TextGroup() {
           x<sub>2</sub>
         </span>
       </Btn>
+    </div>
+  );
+}
+
+/** The rest of what text takes, a group of its own so that a narrow window keeps the first in the bar. */
+function TextMoreGroup() {
+  const editing = () => !!activeView();
+  return (
+    <div class="fb-group">
       <Btn title={t("format.code")} active={markActive("code")} onClick={() => applyText(commands.code)}>
         {icon("M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5")}
       </Btn>
@@ -983,12 +992,13 @@ function ArrangeGroup() {
 
 const GROUPS: { id: string; name: Key; when: keyof ReturnType<typeof context>; Group: () => JSX.Element }[] = [
   { id: "text", name: "format.group.text", when: "text", Group: TextGroup },
+  { id: "textMore", name: "format.group.textMore", when: "text", Group: TextMoreGroup },
   { id: "paragraph", name: "format.group.paragraph", when: "text", Group: ParagraphGroup },
   { id: "equation", name: "format.group.equation", when: "math", Group: EquationGroup },
   { id: "arrange", name: "format.group.arrange", when: "arrange", Group: ArrangeGroup },
 ];
 /** When the window is too narrow, groups move into the ⋯ menu in this order. */
-const OVERFLOW_ORDER = ["arrange", "paragraph", "equation", "text"];
+const OVERFLOW_ORDER = ["arrange", "paragraph", "equation", "textMore", "text"];
 const MORE_WIDTH = 44;
 
 export function FormatBar() {
