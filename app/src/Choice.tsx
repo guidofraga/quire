@@ -5,15 +5,16 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { announce } from "./a11y";
+import { definedIn, mathCell, optionHtml, readChoice, replaceMath, writeChoice } from "./cells";
 import { choiceWords } from "./describe";
 import { focusCanvas } from "./Canvas";
-import { esc, nameHtml, prettyValue, valueHtml } from "./math";
+import { esc, nameHtml, prettyValue } from "./math";
 import { contentBottom, layout, LINE, snap, state, setState, updateRegion, insertRegion, commitEditing } from "./store";
 import type { ChoiceOptionView, Expr, Region } from "./types";
 import { t } from "./i18n";
 import { engineText } from "./i18n/engine";
 
-/** The choice whose list is open, by region id. */
+/** The choice whose list is open: its region's id, or `<table>:m<n>` for one in a table's cell. */
 const [openId, setOpenId] = createSignal<string | null>(null);
 export const choiceOpen = openId;
 
@@ -22,27 +23,57 @@ const MAX_COLUMNS = 6;
 
 const nameOf = (r: Region) => String(r.name ?? "").trim();
 
+/** The region a choice is in: its own, or the table whose cell holds it. */
+const holderOf = (id: string): Region | undefined => layout().byId.get(id.split(":")[0])?.region;
+
+const choiceName = (id: string): string => {
+  const r = holderOf(id);
+  return r?.kind === "choice" ? nameOf(r) : definedIn(state.views[id]);
+};
+
 /** Open the list of choice `id` (click, Enter, Space or ⌥↓ on it). */
 export function openChoice(id: string) {
-  const r = layout().byId.get(id)?.region;
-  if (r?.kind !== "choice" || state.printing) return;
-  commitEditing();
-  setState({ selection: [id], caret: null });
+  const r = holderOf(id);
+  if (!r || !(r.kind === "choice" || state.views[id]?.choice) || state.printing) return;
+  // a table being edited stays so, with the list over its cell
+  if (state.editing !== r.id) {
+    commitEditing();
+    setState({ selection: [r.id], caret: null });
+  }
   setOpenId(id);
 }
 
 export function closeChoice(refocus = true) {
   if (!openId()) return;
   setOpenId(null);
-  if (refocus) focusCanvas();
+  if (!refocus) return;
+  const table = document.querySelector<HTMLElement>(".region.editing .sheet-wrap");
+  if (table) table.focus({ preventScroll: true });
+  else focusCanvas();
 }
 
 /** Pick option `key` for choice `id`: one undo step; everything below works itself out again. */
 export function pickChoice(id: string, key: string) {
-  const r = layout().byId.get(id)?.region;
+  const r = holderOf(id);
   if (!r) return;
-  if (r.value !== key) updateRegion(id, { value: key });
-  announce(t("choice.picked", { name: nameOf(r), key }));
+  const name = choiceName(id);
+  if (r.kind === "choice") {
+    if (r.value !== key) updateRegion(id, { value: key });
+  } else {
+    const rows = r.rows as string[][];
+    const at = mathCell(rows, Number(id.split(":m")[1]));
+    if (!at) return;
+    const was = rows[at.r][at.c];
+    const next = replaceMath(was, at.k, (math) => {
+      const c = readChoice(math);
+      return c ? writeChoice({ ...c, value: key }) : math;
+    });
+    if (next !== was)
+      updateRegion(r.id, (d) => {
+        d.rows = rows.map((row, i) => (i === at.r ? row.map((cell, j) => (j === at.c ? next : cell)) : row));
+      });
+  }
+  announce(t("choice.picked", { name, key }));
 }
 
 /** A table's cell as the list shows it: `52 'kg/'m` → `52 kg/m`, a string without its quotes. */
@@ -87,20 +118,15 @@ export function filterOptions(options: ChoiceOptionView[], query: string): numbe
   return ranked.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, i]) => i);
 }
 
-/** An option drawn: math, or a string as text. */
-const optionHtml = (o: ChoiceOptionView | undefined, units: readonly string[]) =>
-  o?.label ? valueHtml(o.label, units) : esc(o?.key ?? "");
-
-const headHtml = (r: Region) => {
-  const name = nameOf(r);
+const headHtml = (name: string) => {
   return name ? nameHtml(name, "variable").replace(/<\/math>$/, "<mo>≔</mo></math>") : "";
 };
 
 /** A choice as its line in the Summary of Inputs: `name ≔` and the option picked, as it prints. */
-export function choiceHtml(r: Region): string {
-  const view = state.views[r.id];
+export function choiceHtml(r: Region, id = r.id): string {
+  const view = state.views[id];
   const c = view?.choice;
-  return `${headHtml(r)} ${optionHtml(c?.selected != null ? c.options[c.selected] : undefined, view?.units ?? [])}`;
+  return `${headHtml(choiceName(id))} ${optionHtml(c?.selected != null ? c.options[c.selected] : undefined, view?.units ?? [])}`;
 }
 
 /** The choice on the page: `name ≔` and the option picked in a field with a ▾. Printed, the field is plain text. */
@@ -111,7 +137,7 @@ export function ChoiceBody(props: { r: Region }) {
     const c = choice();
     return c?.selected != null ? c.options[c.selected] : undefined;
   };
-  const head = () => headHtml(props.r);
+  const head = () => headHtml(nameOf(props.r));
   const open = () => openId() === props.r.id;
   return (
     <>
@@ -178,7 +204,11 @@ function ListPanel(props: { id: string }) {
   let panel!: HTMLDivElement;
   let input!: HTMLInputElement;
   let list!: HTMLDivElement;
-  const region = () => layout().byId.get(props.id)?.region;
+  const region = () => holderOf(props.id);
+  // its field on the page: a choice's own, or the one in its cell (not a copy a split table draws)
+  const FIELD = props.id.includes(":")
+    ? `td[data-r] [data-choice="${props.id}"]`
+    : `[data-region="${props.id}"] .choice-field`;
   const view = () => state.views[props.id];
   const options = () => view()?.choice?.options ?? [];
   const header = () => view()?.choice?.header ?? [];
@@ -201,7 +231,7 @@ function ListPanel(props: { id: string }) {
   // an option in words: its key, then each column shown with its title ("W310×52, A 6600 mm²")
   const spoken = (o: ChoiceOptionView) =>
     [o.key, ...columns().map((c) => `${header()[c] ?? ""} ${cellText(o.cells[c] ?? "")}`.trim())].join(", ");
-  const optionId = (i: number) => `choice-${props.id}-opt-${i}`;
+  const optionId = (i: number) => `choice-${props.id.replace(":", "-")}-opt-${i}`;
   const close = () => closeChoice();
   const pick = (i: number | undefined) => {
     const o = i === undefined ? undefined : options()[i];
@@ -211,7 +241,7 @@ function ListPanel(props: { id: string }) {
 
   // place it under the field, or above it when there's no room below; keep it in the window
   const place = () => {
-    const field = document.querySelector<HTMLElement>(`[data-region="${props.id}"] .choice-field`);
+    const field = document.querySelector<HTMLElement>(FIELD);
     if (!field || !panel) return;
     const f = field.getBoundingClientRect();
     const p = panel.getBoundingClientRect();
@@ -233,7 +263,19 @@ function ListPanel(props: { id: string }) {
   });
   // the region went away (undo, delete) or the page is printed: nothing to choose from
   createEffect(() => {
-    if (!region() || state.printing) closeChoice(false);
+    if (!region() || state.printing || (props.id.includes(":") && view() && !view()!.choice)) closeChoice(false);
+  });
+  // a cell's field is drawn as markup: it says here that its list is open
+  createEffect(() => {
+    if (!props.id.includes(":")) return;
+    void view();
+    const mark = (open: boolean) => {
+      const field = document.querySelector<HTMLElement>(FIELD);
+      field?.classList.toggle("open", open);
+      field?.setAttribute("aria-expanded", String(open));
+    };
+    queueMicrotask(() => openId() === props.id && mark(true));
+    onCleanup(() => mark(false));
   });
 
   const onKey = (e: KeyboardEvent) => {
@@ -278,7 +320,7 @@ function ListPanel(props: { id: string }) {
   const onDown = (e: PointerEvent) => {
     if (panel.contains(e.target as Node)) return;
     // a click on its own field closes it there (ChoiceBody)
-    if ((e.target as Element).closest?.(`[data-region="${props.id}"] .choice-field`)) return;
+    if ((e.target as Element).closest?.(FIELD)) return;
     closeChoice(false);
   };
   onMount(() => {
@@ -292,7 +334,7 @@ function ListPanel(props: { id: string }) {
     window.removeEventListener("resize", place);
   });
 
-  const name = () => (region() ? nameOf(region()!) : "");
+  const name = () => (region() ? choiceName(props.id) : "");
   const units = () => view()?.units ?? [];
   const cellHtml = (o: ChoiceOptionView, c: number) => esc(cellText(o.cells[c] ?? ""));
   const keyHtml = (o: ChoiceOptionView) => {

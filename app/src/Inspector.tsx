@@ -17,15 +17,33 @@ import {
   markCells,
   selectedName,
   setLineWeight,
+  activeChoice,
+  activeFormat,
+  focusTable,
+  mathSelected,
+  resizeCells,
+  setActiveChoice,
+  styleCells,
+  tableTextSize,
+  VALIGNS,
+  writeDraft,
 } from "./TableEditor";
 import type { Borders } from "./formats";
-import { createComputed, createSignal, For, type JSX, Match, on, Show, Switch, onCleanup } from "solid-js";
+import type { CellChoice } from "./cells";
+import { createComputed, createSignal, For, type JSX, Match, on, Show, Switch, onCleanup, onMount } from "solid-js";
 import { DecimalsField, openDocumentSettings, openPageSetup, UnitsField } from "./DocumentDialog";
 import { checks, failing } from "./checks";
 import { arrowFocus } from "./a11y";
 import { setResultDisplay } from "./actions";
 import { allBordered, HIGHLIGHTS, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
-import { displayLabel, documentDisplay, ownDisplay, RESULT_DISPLAYS, type ResultDisplay } from "./resultDisplay";
+import {
+  displayLabel,
+  documentDisplay,
+  ownDisplay,
+  parseDisplay,
+  RESULT_DISPLAYS,
+  type ResultDisplay,
+} from "./resultDisplay";
 import { commitEditing, layout, localized, state, updateRegion, withLocalized } from "./store";
 import { renamed } from "./rename";
 import { DEFAULT_SIZE, PlotFields } from "./Plot";
@@ -36,6 +54,7 @@ import { Check, Field, Select } from "./controls";
 import { bodySize, type FontPreset, PRESETS, type PresetInfo, presetOf, SERIF_FONT } from "./typography";
 
 const lang = () => state.doc.meta?.lang;
+const regionById = (id: string) => layout().byId.get(id)?.region;
 
 /** Text field that commits on Enter or when it loses focus. */
 export function Text(props: {
@@ -44,6 +63,8 @@ export function Text(props: {
   mono?: boolean;
   /** For code that focuses this field (Add Note…). */
   name?: string;
+  /** About the cells of the table being edited: it stays so, with its selection, and takes the focus back on Enter. */
+  inCell?: boolean;
   onCommit: (v: string) => void;
 }) {
   return (
@@ -54,9 +75,12 @@ export function Text(props: {
       value={props.value ?? ""}
       placeholder={props.placeholder}
       spellcheck={false}
-      onFocus={() => commitEditing()}
+      onFocus={() => (props.inCell ? writeDraft() : commitEditing())}
       onKeyDown={(e) => {
-        if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
+        if (e.key === "Enter") {
+          (e.currentTarget as HTMLInputElement).blur();
+          if (props.inCell) focusTable();
+        }
         e.stopPropagation();
       }}
       onChange={(e) => props.onCommit(e.currentTarget.value.trim())}
@@ -75,6 +99,9 @@ export function Num(props: {
   value: number | undefined;
   placeholder?: string;
   step?: number;
+  min?: number;
+  max?: number;
+  inCell?: boolean;
   onCommit: (v: number | undefined) => void;
 }) {
   return (
@@ -82,15 +109,24 @@ export function Num(props: {
       class="insp-input num"
       type="number"
       step={props.step ?? 1}
+      min={props.min}
+      max={props.max}
       value={props.value ?? ""}
       placeholder={props.placeholder}
+      onFocus={() => props.inCell && writeDraft()}
       onKeyDown={(e) => {
-        if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
+        if (e.key === "Enter") {
+          (e.currentTarget as HTMLInputElement).blur();
+          if (props.inCell) focusTable();
+        }
         e.stopPropagation();
       }}
       onChange={(e) => {
         const v = e.currentTarget.value.trim();
-        props.onCommit(v === "" ? undefined : Number(v));
+        if (v === "") return props.onCommit(undefined);
+        const n = Math.max(props.min ?? -Infinity, Math.min(props.max ?? Infinity, Number(v)));
+        e.currentTarget.value = String(n);
+        props.onCommit(n);
       }}
     />
   );
@@ -160,13 +196,20 @@ const namedTables = () =>
  * A choice (Choice.tsx): its variable, where its options come from (a table, or a list written
  * here, one per line) and, if wanted, a second variable for the number of the option picked.
  */
-function ChoiceFields(props: { r: Region }) {
-  const id = () => props.r.id;
-  const fromList = () => Array.isArray(props.r.options);
-  const view = () => state.views[id()]?.choice;
+function ChoiceFields(props: {
+  /** Its view: the region's, or `<table>:m<n>` for one in a table's cell. */
+  id: string;
+  c: CellChoice;
+  /** Its fields leave the table being edited as it is. */
+  inCell?: boolean;
+  set: (patch: Partial<CellChoice>) => void;
+  onName: (name: string) => void;
+}) {
+  const fromList = () => Array.isArray(props.c.options);
+  const view = () => state.views[props.id]?.choice;
   const tables = () => {
     const names = namedTables();
-    const source = String(props.r.source ?? "").trim();
+    const source = String(props.c.source ?? "").trim();
     return source && !names.includes(source) ? [...names, source] : names;
   };
   const columns = (): [string, string][] => {
@@ -177,25 +220,17 @@ function ChoiceFields(props: { r: Region }) {
       v?.header[c] ? `${c + 1} · ${v.header[c]}` : t("inspector.columnNumber", { n: c + 1 }),
     ]);
   };
-  const setSource = (kind: "table" | "list") =>
-    updateRegion(id(), (d) => {
-      if (kind === "list") {
-        const keys = view()?.options.map((o) => (o.label?.t === "Str" ? JSON.stringify(o.key) : o.key)) ?? [];
-        d.options = keys.length ? keys : ["1", "2", "3"];
-        delete d.source;
-        delete d.column;
-      } else {
-        delete d.options;
-        const first = namedTables()[0];
-        if (first) d.source = first;
-        else delete d.source;
-      }
-      delete d.value;
-    });
+  const setSource = (kind: "table" | "list") => {
+    if (kind === "table")
+      return props.set({ options: undefined, source: namedTables()[0], column: undefined, value: undefined });
+    const keys = view()?.options.map((o) => (o.label?.t === "Str" ? JSON.stringify(o.key) : o.key)) ?? [];
+    const options = keys.length ? keys : ["1", "2", "3"];
+    props.set({ options, source: undefined, column: undefined, value: undefined });
+  };
   return (
     <>
       <Field label={t("inspector.name")}>
-        <Text value={props.r.name as string | undefined} mono onCommit={(v) => rename(id(), v)} />
+        <Text value={props.c.name} mono inCell={props.inCell} onCommit={props.onName} />
       </Field>
       <Field label={t("inspector.optionsFrom")}>
         <Select<"table" | "list">
@@ -214,24 +249,24 @@ function ChoiceFields(props: { r: Region }) {
             <div class="insp-row">
               <Field label={t("inspector.table")}>
                 <Select<string>
-                  value={String(props.r.source ?? "")}
+                  value={props.c.source ?? ""}
                   options={[
                     ["", tables().length ? t("inspector.choose") : t("inspector.noNamedTables")],
                     ...tables().map((t): [string, string] => [t, t]),
                   ]}
-                  onChange={(t) => updateRegion(id(), { source: t || undefined, value: undefined })}
+                  onChange={(t) => props.set({ source: t || undefined, value: undefined })}
                 />
               </Field>
               <Field label={t("inspector.showsColumn")}>
                 <Select<string>
-                  value={String(props.r.column ?? 1)}
+                  value={String(props.c.column ?? 1)}
                   options={columns()}
-                  onChange={(c) => updateRegion(id(), { column: c === "1" ? undefined : Number(c), value: undefined })}
+                  onChange={(c) => props.set({ column: c === "1" ? undefined : Number(c), value: undefined })}
                 />
               </Field>
             </div>
             <div class="insp-hint choice-hint">
-              {t("inspector.choiceTableHint", { name: String(props.r.name ?? "") || t("inspector.theVariable") })}
+              {t("inspector.choiceTableHint", { name: props.c.name || t("inspector.theVariable") })}
             </div>
           </>
         }
@@ -239,35 +274,66 @@ function ChoiceFields(props: { r: Region }) {
         <Field label={t("inspector.options")}>
           <textarea
             class="insp-input mono choice-options-field"
-            rows={Math.min(8, Math.max(3, (props.r.options as string[]).length + 1))}
+            rows={Math.min(8, Math.max(3, props.c.options!.length + 1))}
             spellcheck={false}
-            value={(props.r.options as string[]).join("\n")}
-            onFocus={() => commitEditing()}
+            value={props.c.options!.join("\n")}
+            onFocus={() => (props.inCell ? writeDraft() : commitEditing())}
             onKeyDown={(e) => e.stopPropagation()}
             onChange={(e) => {
               const lines = e.currentTarget.value
                 .split("\n")
                 .map((l) => l.trim())
                 .filter(Boolean);
-              updateRegion(id(), (d) => {
-                d.options = lines;
-              });
+              props.set({ options: lines });
             }}
           />
         </Field>
         <div class="insp-hint choice-hint">{t("inspector.choiceListHint")}</div>
       </Show>
+      <Show when={!props.inCell}>
+        <ChoiceIndexField id={props.id} fromList={fromList()} />
+      </Show>
+    </>
+  );
+}
+
+/** The second variable of a choice: the number of the option picked. */
+function ChoiceIndexField(props: { id: string; fromList: boolean }) {
+  return (
+    <>
       <Field label={t("inspector.optionNumberAs")}>
         <Text
-          value={props.r.index as string | undefined}
+          value={regionById(props.id)?.index as string | undefined}
           mono
           placeholder={t("inspector.none")}
-          onCommit={(v) => updateRegion(id(), { index: v || undefined })}
+          onCommit={(v) => updateRegion(props.id, { index: v || undefined })}
         />
       </Field>
       <div class="insp-hint choice-hint">
-        {fromList() ? t("inspector.optionNumberListHint") : t("inspector.optionNumberTableHint")}
+        {props.fromList ? t("inspector.optionNumberListHint") : t("inspector.optionNumberTableHint")}
       </div>
+    </>
+  );
+}
+
+/** A choice region: its list, then what any line has. */
+function ChoiceRegionFields(props: { r: Region }) {
+  const id = () => props.r.id;
+  return (
+    <>
+      <ChoiceFields
+        id={id()}
+        c={props.r as unknown as CellChoice}
+        set={(patch) =>
+          updateRegion(id(), (d) => {
+            const own = d as Record<string, unknown>;
+            for (const [k, v] of Object.entries(patch))
+              if (v === undefined) delete own[k];
+              else own[k] = v;
+          })
+        }
+        onName={(v) => rename(id(), v)}
+      />
       <Field label={t("inspector.note")}>
         <Text value={props.r.note} name="note" onCommit={(v) => updateRegion(id(), { note: v || undefined })} />
       </Field>
@@ -322,7 +388,7 @@ function BorderIcon(props: { what: Borders }) {
   );
 }
 
-/** The selected cells of the table being edited: bold, italic and the lines round them. */
+/** The selected cells of the table being edited: how they look, what they show, and the lines round them. */
 function CellFields() {
   const Press = (p: { label: string; pressed?: boolean; run: () => void; children: JSX.Element }) => (
     <button
@@ -349,6 +415,24 @@ function CellFields() {
         <Press label={t("format.italic")} pressed={cellsAre("italic")} run={() => markCells("italic")}>
           <i>I</i>
         </Press>
+        <Press label={t("format.superscript")} pressed={cellsAre("sup")} run={() => markCells("sup")}>
+          <span>
+            x<sup>2</sup>
+          </span>
+        </Press>
+        <Press label={t("format.subscript")} pressed={cellsAre("sub")} run={() => markCells("sub")}>
+          <span>
+            x<sub>2</sub>
+          </span>
+        </Press>
+        <Press label={t("table.smaller")} run={() => resizeCells(-1)}>
+          <span class="cell-tool-small">A−</span>
+        </Press>
+        <Press label={t("table.larger")} run={() => resizeCells(1)}>
+          <span>A+</span>
+        </Press>
+      </div>
+      <div class="cell-tools">
         <For each={["left", "center", "right"] as const}>
           {(to) => (
             <Press label={t(`table.align.${to}`)} pressed={cellAlign() === to} run={() => alignCells(to)}>
@@ -373,6 +457,23 @@ function CellFields() {
             </Press>
           )}
         </For>
+        <For each={VALIGNS}>
+          {(to) => (
+            <Press
+              label={t(`table.valign.${to}`)}
+              pressed={(activeFormat().valign ?? "middle") === to}
+              run={() => styleCells("valign", to === "middle" ? undefined : to)}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+                <path d="M2 2h12M2 14h12" opacity="0.45" />
+                <path
+                  d={{ top: "M4 5h8M4 7.5h5", middle: "M4 6.75h8M4 9.25h5", bottom: "M4 8.5h8M4 11h5" }[to]}
+                  stroke-width="1.5"
+                />
+              </svg>
+            </Press>
+          )}
+        </For>
         <Press label={t(mergedNow() ? "table.unmerge" : "table.merge")} pressed={mergedNow()} run={mergeCells}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
             <path d="M2 2.5h12v11H2zM8 2.5V5M8 11v2.5" />
@@ -380,6 +481,60 @@ function CellFields() {
           </svg>
         </Press>
       </div>
+      <div class="insp-row">
+        <Field label={t("inspector.fontSizePt")}>
+          <Num
+            value={activeFormat().size}
+            placeholder={String(tableTextSize())}
+            step={0.5}
+            min={4}
+            max={72}
+            inCell
+            onCommit={(v) => styleCells("size", v)}
+          />
+        </Field>
+      </div>
+      <div class="insp-row">
+        <Field label={t("inspector.unit")} hint={t("inspector.unitHint")}>
+          <Text
+            value={activeFormat().unit}
+            mono
+            inCell
+            placeholder={t("inspector.columnLower")}
+            onCommit={(v) => styleCells("unit", v || undefined)}
+          />
+        </Field>
+        <Field label={t("inspector.decimals")}>
+          <Num
+            value={activeFormat().decimals}
+            placeholder={t("inspector.columnLower")}
+            min={0}
+            max={15}
+            inCell
+            onCommit={(v) => styleCells("decimals", v === undefined ? undefined : Math.round(v))}
+          />
+        </Field>
+      </div>
+      <Show when={mathSelected()}>
+        <Field label={t("inspector.display")} hint={t("inspector.cellDisplayHint")}>
+          <Select<ResultDisplay>
+            value={parseDisplay(activeFormat().display) ?? "formula-result"}
+            options={displayOptions()}
+            onChange={(v) => styleCells("display", v === "formula-result" ? undefined : v)}
+          />
+        </Field>
+      </Show>
+      <Show when={activeChoice()}>
+        {(c) => (
+          <ChoiceFields
+            id={c().id}
+            c={c().choice}
+            inCell
+            set={setActiveChoice}
+            onName={(v) => /^\p{L}[\p{L}\p{N}_.]*$/u.test(v) && setActiveChoice({ name: v.replace(/_(?=.)/g, ".") })}
+          />
+        )}
+      </Show>
       <span class="insp-label">{t("table.borders")}</span>
       <div class="cell-tools borders" role="group" aria-label={t("table.borders")}>
         <For each={BORDERS}>
@@ -435,7 +590,7 @@ function ColumnFields(props: { r: Region }) {
           />
         </Field>
         <Field label={t("inspector.width")}>
-          <Num value={col().width} placeholder={t("inspector.auto")} onCommit={(v) => set({ width: v })} />
+          <Num value={col().width} min={28} placeholder={t("inspector.auto")} onCommit={(v) => set({ width: v })} />
         </Field>
       </div>
       <div class="insp-row">
@@ -443,6 +598,7 @@ function ColumnFields(props: { r: Region }) {
           <Text
             value={col().unit}
             mono
+            inCell={state.editing === props.r.id}
             placeholder={t("inspector.automaticLower")}
             onCommit={(v) => set({ unit: v.trim() || undefined })}
           />
@@ -802,7 +958,7 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
                 />
               </Match>
               <Match when={r().kind === "choice"}>
-                <ChoiceFields r={r()} />
+                <ChoiceRegionFields r={r()} />
               </Match>
               <Match when={r().kind === "solve"}>
                 <Check
@@ -957,6 +1113,15 @@ export const LANGS: [string, string][] = [
 ];
 
 export function Inspector(props: { collapsed?: boolean; onErrors: OpenMenu; onChecks: OpenMenu }) {
+  // a field left by a click on the page keeps what was typed for the region or cells it was typed
+  // for: it is committed before the click selects others
+  const commitField = (e: PointerEvent) => {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLElement) || !field.matches(".insp-input")) return;
+    if (!(e.target as Element).closest?.(".inspector")) field.blur();
+  };
+  onMount(() => window.addEventListener("pointerdown", commitField, true));
+  onCleanup(() => window.removeEventListener("pointerdown", commitField, true));
   // the shell stays for the slide; what is inside is built only while open or sliding shut,
   // so a closed inspector doesn't follow every keystroke and selection
   const [rendered, setRendered] = createSignal(!props.collapsed);

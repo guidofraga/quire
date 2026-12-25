@@ -919,6 +919,11 @@ export function Canvas() {
     const target = tapTarget;
     tapTarget = null;
     if (moved || !target || e.type === "pointercancel") return;
+    const inCell = target.closest<HTMLElement>("[data-choice]")?.dataset.choice;
+    if (inCell) {
+      lastTap = null;
+      return openChoice(inCell);
+    }
     const id = target.closest<HTMLElement>(".region[data-region]")?.dataset.region;
     if (id && layout().byId.get(id)?.region.kind === "choice") {
       lastTap = null;

@@ -103,7 +103,11 @@ const lines = createRoot(() =>
   createMemo((): Line[] =>
     layout().list.flatMap((p) => {
       if (p.region.kind === "math" || p.region.kind === "table" || p.region.kind === "choice") {
-        return linesFor(p.region.id, state.views[p.region.id]);
+        const own = linesFor(p.region.id, state.views[p.region.id]);
+        // the math in a table's cells, which runs before it
+        for (let n = 0, v; p.region.kind === "table" && (v = state.views[`${p.region.id}:m${n}`]); n++)
+          own.push(...linesFor(p.region.id, v));
+        return own;
       }
       if (p.region.kind === "solve") {
         return solveSubIds(p.region).flatMap((sub) => linesFor(p.region.id, state.views[sub]));

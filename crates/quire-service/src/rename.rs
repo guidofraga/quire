@@ -729,12 +729,13 @@ mod tests {
         // a table is a variable too, read by other tables and by choices
         let d = doc(&[
             json!({ "kind": "table", "name": "loads", "rows": [["1"], ["2"]] }),
-            json!({ "kind": "table", "rows": [["=loads!A2 + SUM(loads!A1:A2)"]] }),
+            json!({ "kind": "table", "rows": [["=loads!A2 + SUM(loads!A1:A2)", "$`s := choice(loads, \"loads\")`"]] }),
             json!({ "kind": "choice", "name": "c", "source": "loads" }),
         ]);
         let r = rename(&d, "r0", "loads", "q")?;
         let now = applied(&d, &r);
-        assert_eq!((r.uses, now.pointer("/regions/0/name")), (3, Some(&json!("q"))));
+        assert_eq!((r.uses, now.pointer("/regions/0/name")), (4, Some(&json!("q"))));
+        assert_eq!(now.pointer("/regions/1/rows/0/1"), Some(&json!("$`s := choice(q, \"loads\")`")));
         assert_eq!(now.pointer("/regions/1/rows/0/0"), Some(&json!("=q!A2 + SUM(q!A1:A2)")));
         assert_eq!(now.pointer("/regions/2/source"), Some(&json!("q")));
         Ok(())

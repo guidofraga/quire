@@ -1,5 +1,6 @@
 // How single cells of a spreadsheet table look (`formats`, by the cell's name: `"B2": { "bold":
-// true, "top": "thick" }`): bold, italic, and the lines on each side. Word reads them alike
+// true, "top": "thick" }`): bold, italic, alignment, size, how its result is shown, and the lines
+// on each side. Word reads them alike
 // (crates/quire-service/src/cells.rs).
 //
 // Two cells share the line between them. What either says of it counts, the heavier first;
@@ -90,8 +91,18 @@ export function withBorders(formats: Formats, sel: Range, what: Borders, line: L
   return tidy(next);
 }
 
-/** Bold, italic or an alignment on the cells of a selection; undefined takes it off. */
-export function withStyle<K extends "bold" | "italic" | "align">(
+/** What a cell's format says apart from its lines: it goes with the cell's content. */
+export function styleOf(f: CellFormat | undefined): CellFormat {
+  const { top: _t, right: _r, bottom: _b, left: _l, ...style } = f ?? {};
+  return style;
+}
+
+/** A cell's own lines, which stay where they are when its content moves. */
+export const linesOf = (f: CellFormat | undefined): CellFormat =>
+  Object.fromEntries(SIDES.flatMap((s) => (f?.[s] ? [[s, f[s]]] : [])));
+
+/** A style on the cells of a selection; undefined takes it off. */
+export function withStyle<K extends Exclude<keyof CellFormat, Side>>(
   formats: Formats,
   sel: Range,
   style: K,
@@ -101,7 +112,7 @@ export function withStyle<K extends "bold" | "italic" | "align">(
   for (let r = sel.r0; r <= sel.r1; r++)
     for (let c = sel.c0; c <= sel.c1; c++) {
       const { [style]: _, ...rest } = next[cellName(r, c)] ?? {};
-      next[cellName(r, c)] = value ? { ...rest, [style]: value } : rest;
+      next[cellName(r, c)] = value === undefined || value === false ? rest : { ...rest, [style]: value };
     }
   return tidy(next);
 }
@@ -142,18 +153,15 @@ export function shiftFormats(
   return tidy(next);
 }
 
-/** Rows put in another order (`to[from]`): bold, italic and alignment go with them, the lines stay where they are. */
+/** Rows put in another order (`to[from]`): each cell's style goes with it, the lines stay where they are. */
 export function sortFormats(formats: Formats, to: ReadonlyMap<number, number>): Formats | undefined {
   const next: Formats = {};
   const add = (name: string, f: CellFormat) => (next[name] = { ...next[name], ...f });
   for (const [name, f] of Object.entries(formats)) {
     const cell = at(name);
-    const { bold, italic, align, ...rest } = f;
-    add(name, rest);
+    add(name, linesOf(f));
     const moved = cell ? cellName(to.get(cell[0]) ?? cell[0], cell[1]) : name;
-    if (bold !== undefined) add(moved, { bold });
-    if (italic !== undefined) add(moved, { italic });
-    if (align !== undefined) add(moved, { align });
+    add(moved, styleOf(f));
   }
   return tidy(next);
 }

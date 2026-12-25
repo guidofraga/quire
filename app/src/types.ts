@@ -289,6 +289,15 @@ export interface CellFormat {
   left?: Line;
   /** Over the column's. */
   align?: "left" | "center" | "right";
+  /** Where the content stands in the cell's height; `middle` when absent. */
+  valign?: "top" | "middle" | "bottom";
+  /** Of the text, in points. */
+  size?: number;
+  /** Of the cell's result, over the column's. */
+  unit?: string;
+  decimals?: number;
+  /** How the cell's math is drawn (resultDisplay.ts); formula and result when absent. */
+  display?: string;
 }
 
 /** A region of document.json (docs/02-file-format.md §4). Unknown keys are preserved. */

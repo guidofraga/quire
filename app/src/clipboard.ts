@@ -141,6 +141,9 @@ export interface CellLook {
   bold?: boolean;
   italic?: boolean;
   align?: string;
+  valign?: string;
+  /** In points. */
+  size?: number;
   edges: Partial<Record<string, string>>;
   rows: number;
   cols: number;
@@ -178,7 +181,9 @@ export function tableHtml(
         );
         const style = `${cell}${align && align !== "left" ? `;text-align:${align}` : ""}${lines.join("")}${
           look?.bold ? ";font-weight:bold" : ""
-        }${look?.italic ? ";font-style:italic" : ""}${look && look.rows > 1 ? ";vertical-align:middle" : ""}`;
+        }${look?.italic ? ";font-style:italic" : ""}${
+          look?.valign ? `;vertical-align:${look.valign}` : look && look.rows > 1 ? ";vertical-align:middle" : ""
+        }${look?.size ? `;font-size:${look.size}pt` : ""}`;
         const span = `${look && look.cols > 1 ? ` colspan="${look.cols}"` : ""}${look && look.rows > 1 ? ` rowspan="${look.rows}"` : ""}`;
         return `<${tag}${span} style="${style}">${escapeHtml(text).replace(/\n/g, "<br>")}</${tag}>`;
       });
@@ -220,6 +225,15 @@ function cellText(cell: Element): string {
     const kept = n.parentElement?.closest('pre, [style*="white-space:pre"], [style*="white-space: pre"]');
     if (!kept) n.nodeValue = (n.nodeValue ?? "").replace(/[\t\r\n ]+/g, " ");
   }
+  // raised and lowered text keeps its place: 10³ is not 103
+  for (const [mark, tag, align] of [
+    ["^", "sup", "super"],
+    ["~", "sub", "sub"],
+  ])
+    for (const e of c.querySelectorAll(
+      `${tag}, [style*="vertical-align:${align}"], [style*="vertical-align: ${align}"]`,
+    ))
+      if (e.textContent?.trim() && !e.querySelector("sup, sub")) e.replaceWith(`{${mark}${e.textContent}${mark}}`);
   for (const br of c.querySelectorAll("br")) br.replaceWith("\n");
   for (const p of c.querySelectorAll("p, div, li")) p.append("\n");
   return (c.textContent ?? "")

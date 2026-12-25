@@ -1,6 +1,7 @@
 // Edit ▸ Find (⌘F): search math, text, notes, captions and area titles, and the results shown on
 // the page; replace in place, in what was typed only.
 import { createMemo, createRoot, createSignal } from "solid-js";
+import { pickedOption } from "./cells";
 import { prettyValue } from "./math";
 import { escapeText } from "./richtext";
 import { findDraft, layout, localized, mutate, revealRegion, state } from "./store";
@@ -48,6 +49,9 @@ function shown(r: Region): string[] {
   // a choice: the option picked, as the page shows it
   const choice = r.kind === "choice" ? state.views[r.id]?.choice : undefined;
   if (choice && choice.selected !== null) result(choice.options[choice.selected]?.key);
+  // math and choices in a table's cells
+  if (r.kind === "table")
+    for (let n = 0, v; (v = state.views[`${r.id}:m${n}`]); n++) result(pickedOption(v)?.key ?? v.resultText);
   for (const row of state.views[r.id]?.cells ?? []) for (const cell of row) if (cell.formula) result(cell.text);
   return out;
 }

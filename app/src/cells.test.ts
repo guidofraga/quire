@@ -1,5 +1,22 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { cellLabel, cellNumbers, cellParts, cellPlain, fromTyped, hasMark, toTyped, withoutMark } from "./cells";
+import {
+  askingResult,
+  cellLabel,
+  cellNumbers,
+  cellParts,
+  cellPlain,
+  fromTyped,
+  hasMark,
+  mathCell,
+  readChoice,
+  replaceMath,
+  splitTypedUnit,
+  toTyped,
+  withScript,
+  withTypedUnit,
+  withoutMark,
+  writeChoice,
+} from "./cells";
 import { setState } from "./store";
 import type { RegionView } from "./types";
 
@@ -92,5 +109,72 @@ describe("a cell as plain text", () => {
     expect(text("{*Moment*} $`M.Sd =`")).toMatch(/^Moment M\S*Sd = 45 kN·m$/);
     expect(text("{= L}")).toBe("2 m");
     expect(cellLabel("{*Moment*} x")).toBe("Moment x");
+  });
+});
+
+describe("subscript, superscript, units and choices in cells", () => {
+  it("reads raised and lowered text as the engine does", () => {
+    const said = cellParts("H{~2~}O, {*m{^2^}*}").map((p) => p.t === "text" && [p.text, p.bold, p.sub, p.sup]);
+    expect(said).toEqual([
+      ["H", false, false, false],
+      ["2", false, true, false],
+      ["O, ", false, false, false],
+      ["m", true, false, false],
+      ["2", true, false, true],
+    ]);
+  });
+
+  it("writes a power for other apps so that it never reads as more digits", () => {
+    const plain = (s: string) => cellPlain(cellParts(s), "t", { math: 0, field: 0 }, {});
+    expect(plain("10{^3^} mm{^-1^}")).toBe("10³ mm⁻¹");
+    expect(plain("x{^n^} H{~2~}O")).toBe("x^n H₂O");
+  });
+
+  it("raises a whole cell, and lowers it instead", () => {
+    expect(withScript("ab", "sup")).toBe("{^ab^}");
+    expect(withScript("{^ab^}", "sub")).toBe("{~ab~}");
+    expect(withoutMark("{~ab~}", "sub")).toBe("ab");
+    expect(withScript("=A1", "sup")).toBe("=A1");
+    expect(withScript("$`q`", "sup")).toBe("$`q`");
+  });
+
+  it("takes the unit typed after the =", () => {
+    expect(splitTypedUnit("N := q*L = kN/m^2")).toEqual({ typed: "N := q*L =", unit: "kN/m^2" });
+    expect(splitTypedUnit("$q*L = kN$")).toEqual({ typed: "$q*L =$", unit: "kN" });
+    for (const same of ["N := q*L =", "N := q*L", "x = kN", "a $q = kN$ b", "$a == b$", "=A1", 's := "a = b"'])
+      expect(splitTypedUnit(same)).toEqual({ typed: same });
+    expect(withTypedUnit("N := q*L =", "$`N := q*L =`", "kN")).toBe("N := q*L = kN");
+    expect(withTypedUnit("$q =$", "$`q =`", "kN")).toBe("$q = kN$");
+    expect(withTypedUnit("N := 5 kN", "$`N := 5 kN`", "N")).toBe("N := 5 kN");
+  });
+
+  it("asks a definition for its result, and nothing else", () => {
+    expect(askingResult("$`N := 5 kN`")).toBe("$`N := 5 kN =`");
+    for (const same of ["$`N := 5 kN =`", "$`q`", "$`f(x) := x`", "$`d := choice([1; 2])`", "=A1", "N := 5"])
+      expect(askingResult(same)).toBe(same);
+  });
+
+  it("reads and writes a choice", () => {
+    const list = { name: "d", options: ["10 mm", "max(1, 2) mm", '"a; b"'], value: "10 mm" };
+    expect(writeChoice(list)).toBe('d := choice([10 mm; max(1, 2) mm; "a; b"], "10 mm")');
+    expect(readChoice(writeChoice(list))).toEqual(list);
+    const table = { name: "sec", source: "W", value: 'the "big" \\ one', column: 2 };
+    expect(readChoice(writeChoice(table))).toEqual(table);
+    expect(writeChoice({ name: "s", source: "W", column: 2 })).toBe('s := choice(W, "", 2)');
+    expect(readChoice("s := choices(W)")).toBeNull();
+  });
+
+  it("finds a piece of math by its number in the table", () => {
+    const rows = [
+      ["a", "$`x` and $`y`"],
+      ["=B1", "$`z`"],
+    ];
+    expect([0, 1, 2, 3].map((n) => mathCell(rows, n))).toEqual([
+      { r: 0, c: 1, k: 0 },
+      { r: 0, c: 1, k: 1 },
+      { r: 1, c: 1, k: 0 },
+      null,
+    ]);
+    expect(replaceMath(rows[0][1], 1, (m) => `${m}2`)).toBe("$`x` and $`y2`");
   });
 });

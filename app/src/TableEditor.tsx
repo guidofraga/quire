@@ -5,6 +5,8 @@ import { api, isTauri } from "./api";
 import { esc, prettyValue } from "./math";
 import { fillOnPage } from "./fields";
 import {
+  askingResult,
+  type CellChoice,
   cellNumbers,
   cellParts,
   cellPartsHtml,
@@ -12,21 +14,34 @@ import {
   fromTyped,
   hasMark,
   isMarkedUp,
+  type Mark,
+  MARK_CHARS,
+  onlyMath,
+  readChoice,
+  splitTypedUnit,
   toTyped,
   withoutMark,
+  withScript,
+  withTypedUnit,
+  writeChoice,
 } from "./cells";
+import { closeChoice, openChoice } from "./Choice";
+import { parseDisplay, type ResultDisplay } from "./resultDisplay";
+import { bodySize, typeset } from "./typography";
 import {
   type Borders,
   cellName,
   colIndex,
   colName,
   formatsOf,
+  linesOf,
   outline,
   pasteFormats,
   type Range,
   shiftFormats,
   SIDES,
   sortFormats,
+  styleOf,
   tidy,
   withBorders,
   withStyle,
@@ -55,7 +70,7 @@ import {
   undo,
   updateRegion,
 } from "./store";
-import type { CellFormat, Region } from "./types";
+import type { CellFormat, Region, UnitChoice } from "./types";
 import { t as tr } from "./i18n";
 import { engineText } from "./i18n/engine";
 import { downloadBlob } from "./downloadBlob";
@@ -314,12 +329,18 @@ function pageRows(): number {
   return row?.offsetHeight && view ? Math.max(1, Math.floor(view / row.offsetHeight) - 1) : 10;
 }
 
+/** A cell as it is typed, with the unit after its `=` as in a line of math. */
+const typedText = (t: Region, r: number, c: number): string => {
+  const raw = rowsOf(t)[r]?.[c] ?? "";
+  return withTypedUnit(toTyped(raw), raw, formatsOf(t)[cellName(r, c)]?.unit);
+};
+
 function beginEdit(text: string | null, typed: boolean) {
   const t = editingTable();
   if (!t) return;
   const { r, c } = sel();
   typedOver = typed;
-  setDraft(text ?? toTyped(rowsOf(t)[r]?.[c] ?? ""));
+  setDraft(text ?? typedText(t, r, c));
   setSel((s) => ({ ...s, r2: s.r, c2: s.c }));
   queueMicrotask(focusInput);
 }
@@ -362,8 +383,8 @@ export function forwardTypingToTable(text: string): boolean {
 const namedWithUnderscore = (name: string) =>
   name.includes("_") && Object.values(state.views).some((v) => v.defines === name);
 
-/** Whether all the selected cells are bold (italic), the empty ones aside. */
-export function cellsAre(mark: "bold" | "italic"): boolean {
+/** Whether all the selected cells are bold (italic, raised, lowered), the empty ones aside. */
+export function cellsAre(mark: Mark): boolean {
   const t = editingTable();
   if (!t) return false;
   const { r0, r1, c0, c1 } = selected(t);
@@ -371,7 +392,8 @@ export function cellsAre(mark: "bold" | "italic"): boolean {
   for (let r = r0; r <= r1; r++)
     for (let c = c0; c <= c1; c++) {
       const text = rowsOf(t)[r]?.[c] ?? "";
-      const has = !!formatsOf(t)[cellName(r, c)]?.[mark] || hasMark(text, mark);
+      const f = formatsOf(t)[cellName(r, c)];
+      const has = (mark === "bold" || mark === "italic" ? !!f?.[mark] : false) || hasMark(text, mark);
       if (text.trim() && !has) return false;
       filled ||= !!text.trim();
       any ||= has;
@@ -379,12 +401,30 @@ export function cellsAre(mark: "bold" | "italic"): boolean {
   return any || filled;
 }
 
-/** Bold or italic on the selected cells, or off when all of them have it. */
-export function markCells(mark: "bold" | "italic") {
+/**
+ * Bold, italic, superscript or subscript on the selected cells, or off when all of them have it. In
+ * a cell being typed in, on the text selected there.
+ */
+export function markCells(mark: Mark) {
   const t = editingTable();
   if (!t) return;
+  const input = draft() === null ? null : document.querySelector<HTMLInputElement>(".region.editing .cell-input");
+  const script = mark === "sub" || mark === "sup";
+  if (input && (script || input.selectionStart !== input.selectionEnd)) return markDraft(input, mark);
   const box = selected(t);
   const on = !cellsAre(mark);
+  if (script) {
+    const rows = rowsOf(t);
+    const next = rows.map((row, i) =>
+      row.map((text, j) => {
+        if (i < box.r0 || i > box.r1 || j < box.c0 || j > box.c1) return text;
+        return on ? withScript(text, mark) : withoutMark(text, mark);
+      }),
+    );
+    // numbers written by a formula, symbols and empty cells have no text to raise
+    if (next.every((row, i) => row.every((text, j) => text === rows[i][j]))) return flash(tr("table.scriptText"));
+    return updateRegion(t.id, (r) => void (r.rows = next));
+  }
   editRows(t.id, (rows, r) => {
     r.formats = withStyle(formatsOf(r), box, mark, on || undefined);
     if (on) return;
@@ -404,6 +444,117 @@ export function alignCells(to: "left" | "center" | "right") {
     (r) => void (r.formats = withStyle(formatsOf(r), selected(r), "align", now === to ? undefined : to)),
   );
 }
+
+/** A style on the selected cells; undefined takes it off. */
+export function styleCells<K extends keyof ReturnType<typeof styleOf>>(style: K, value: CellFormat[K]) {
+  const t = editingTable();
+  if (!t) return;
+  const box = selected(t);
+  const asks = value !== undefined && (style === "unit" || (style === "display" && value !== "formula"));
+  editRows(t.id, (rows, r) => {
+    r.formats = withStyle(formatsOf(r), box, style as "size", value as number | undefined);
+    if (!asks) return;
+    // a definition shows a result for them to act on: `N := 5 kN` becomes `N := 5 kN =`
+    for (let i = box.r0; i <= box.r1; i++)
+      for (let j = box.c0; j <= box.c1; j++) if (rows[i]?.[j]) rows[i][j] = askingResult(rows[i][j]);
+  });
+}
+
+/** What the active cell's format says. */
+export const activeFormat = (): CellFormat => {
+  const t = editingTable();
+  return (t && formatsOf(t)[cellName(sel().r, sel().c)]) || {};
+};
+
+/** The size of a table's text, in points (styles.css `.sheet`). */
+export const tableTextSize = () => (typeset(state.doc) ? Math.round(bodySize(state.doc) * 0.9048 * 2) / 2 : 9);
+
+/** The selected cells' text a point larger or smaller, each from its own size. */
+export function resizeCells(by: 1 | -1) {
+  const t = editingTable();
+  if (!t) return;
+  const { r0, r1, c0, c1 } = selected(t);
+  updateRegion(t.id, (r) => {
+    let next = formatsOf(r);
+    for (let i = r0; i <= r1; i++)
+      for (let j = c0; j <= c1; j++) {
+        const size = Math.max(4, Math.min(72, (next[cellName(i, j)]?.size ?? tableTextSize()) + by));
+        const own = size === tableTextSize() ? undefined : size;
+        next = withStyle(next, { r0: i, r1: i, c0: j, c1: j }, "size", own) ?? {};
+      }
+    r.formats = tidy(next);
+  });
+}
+
+/** The math the active cell holds, by its number in the table; null when it holds none, or several. */
+function activeMath(): { id: string; src: string } | null {
+  const t = editingTable();
+  if (!t) return null;
+  const { r, c } = sel();
+  const src = onlyMath(rowsOf(t)[r]?.[c] ?? "");
+  return src === null ? null : { id: `${t.id}:m${cellNumbers(rowsOf(t))[r][c].math}`, src };
+}
+
+/** The units the active cell's result can be shown in. */
+export const activeUnits = (): UnitChoice[] => state.views[activeMath()?.id ?? ""]?.unitChoices ?? [];
+
+/** Whether the selection has math, drawn as its cells' `display` says. */
+export function mathSelected(): boolean {
+  const t = editingTable();
+  if (!t) return false;
+  const { r0, r1, c0, c1 } = selected(t);
+  return rowsOf(t)
+    .slice(r0, r1 + 1)
+    .some((row) => row.slice(c0, c1 + 1).some((text) => cellParts(text).some((p) => p.t === "math")));
+}
+
+/** The choice in the active cell, with its view's id. */
+export function activeChoice(): { id: string; choice: CellChoice } | null {
+  const m = activeMath();
+  const choice = m && state.views[m.id]?.choice ? readChoice(m.src) : null;
+  return m && choice ? { id: m.id, choice } : null;
+}
+
+/** Change the choice in the active cell. */
+export function setActiveChoice(patch: Partial<CellChoice>) {
+  const t = editingTable();
+  const now = activeChoice();
+  if (!t || !now) return;
+  const next = { ...now.choice, ...patch };
+  setCells(t.id, [sel().r, sel().c], [[`$\`${writeChoice(next)}\``]]);
+}
+
+/** Insert ▸ Choice with a table being edited: a list in the active cell, from a table above or written out. */
+export function insertCellChoice() {
+  if (draft() !== null) commitDraft();
+  const t = editingTable();
+  if (!t) return;
+  const { r, c } = sel();
+  if ((rowsOf(t)[r]?.[c] ?? "").trim()) return flash(tr("table.choiceEmpty"));
+  const order = evaluationOrder(state.doc.regions);
+  const tables = order.slice(
+    0,
+    Math.max(
+      0,
+      order.findIndex((x) => x.id === t.id),
+    ),
+  );
+  const source = tables
+    .filter((x) => isSheet(x) && x.name?.trim())
+    .at(-1)
+    ?.name?.trim();
+  const base = source ? "sel" : "d";
+  const taken = new Set(Object.values(state.views).map((v) => v.defines));
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base}.${n}`;
+  const choice = source ? { name, source } : { name, options: ["10 mm", "12 mm", "16 mm", "20 mm"] };
+  setCells(t.id, [r, c], [[`$\`${writeChoice(choice)}\``]]);
+  flash(source ? tr("choice.insertedFromTable", { table: source }) : tr("choice.inserted"));
+  focusGrid();
+}
+
+/** Where a field of the Inspector about the cells leaves the focus: back on the table. */
+export const focusTable = focusGrid;
 
 /** The alignment the active cell has of its own. */
 export const cellAlign = () => {
@@ -504,18 +655,23 @@ export function selectedName(): string {
   return r0 === r1 && c0 === c1 ? cellName(r0, c0) : `${cellName(r0, c0)}:${cellName(r1, c1)}`;
 }
 
-/** ⌘B and ⌘I while typing in a cell: round the selected text. */
-function markDraft(input: HTMLInputElement, mark: "bold" | "italic") {
+/** ⌘B, ⌘I, ⌘. and ⌥⌘. while typing in a cell: round the selected text, or off it. */
+function markDraft(input: HTMLInputElement, mark: Mark) {
   const [a, b] = [input.selectionStart ?? 0, input.selectionEnd ?? 0];
   const text = input.value;
   if (text.trimStart().startsWith("=")) return;
-  const c = mark === "bold" ? "*" : "_";
+  const c = MARK_CHARS[mark];
+  if (text.slice(a - 2, a) === `{${c}` && text.slice(b, b + 2) === `${c}}`) {
+    setDraft(text.slice(0, a - 2) + text.slice(a, b) + text.slice(b + 2));
+    queueMicrotask(() => input.setSelectionRange(a - 2, b - 2));
+    return;
+  }
   setDraft(`${text.slice(0, a)}{${c}${text.slice(a, b)}${c}}${text.slice(b)}`);
   queueMicrotask(() => input.setSelectionRange(a + 2, b + 2));
 }
 
 /** Put the cell being typed into the table; false when nothing was being typed. */
-function writeDraft(): boolean {
+export function writeDraft(): boolean {
   const t = editingTable();
   const text = draft();
   if (!t || text === null) return false;
@@ -523,7 +679,14 @@ function writeDraft(): boolean {
   setDraft(null);
   const was = rowsOf(t)[r]?.[c] ?? "";
   // left as it was: a cell from before math in cells is not read as typed now
-  if (text !== was && text !== toTyped(was)) setCells(t.id, [r, c], [[fromTyped(text, namedWithUnderscore)]]);
+  if (text === was || text === typedText(t, r, c)) return true;
+  // a unit after `=` (`N := q*L = kN`) is the one the result is shown in; without it, automatic again
+  const { typed, unit } = splitTypedUnit(text);
+  const next = fromTyped(typed, namedWithUnderscore);
+  const shown = onlyMath(was) !== null || onlyMath(next) !== null;
+  setCells(t.id, [r, c], [[next]], (reg) => {
+    if (shown) reg.formats = withStyle(formatsOf(reg), { r0: r, r1: r, c0: c, c1: c }, "unit", unit);
+  });
   return true;
 }
 
@@ -575,10 +738,8 @@ function fill(dir: "down" | "right") {
         if (under.some(([i, j]) => i === r && j === c)) continue;
         const src = rows[sr]?.[sc] ?? "";
         rows[r][c] = src.startsWith("=") ? `=${moveRefs(src.slice(1), r - sr, c - sc)}` : src;
-        // bold and italic go with it; the lines of each cell stay
-        const { bold: _b, italic: _i, ...lines } = formats[cellName(r, c)] ?? {};
-        const { bold, italic } = formats[cellName(sr, sc)] ?? {};
-        formats[cellName(r, c)] = { ...lines, ...(bold && { bold }), ...(italic && { italic }) };
+        // its style goes with it; the lines of each cell stay
+        formats[cellName(r, c)] = { ...linesOf(formats[cellName(r, c)]), ...styleOf(formats[cellName(sr, sc)]) };
       }
     reg.formats = tidy(formats);
   });
@@ -849,6 +1010,10 @@ function pasteCells(e: ClipboardEvent) {
 
 /** Menu commands while a table is being edited; true when handled. */
 export function tableCommand(id: string): boolean {
+  if (id === "insert_choice" && editingTable()) {
+    insertCellChoice();
+    return true;
+  }
   if (!editingTable() || draft() !== null) return false;
   switch (id) {
     case "duplicate":
@@ -881,8 +1046,30 @@ export const BORDERS = [
   "table",
 ] as const satisfies readonly Borders[];
 
+export const VALIGNS = ["top", "middle", "bottom"] as const;
+
 export function tableMenuItems(run: (fn: () => void) => () => void) {
+  const units = activeUnits();
+  const unit = activeFormat().unit;
+  const valign = activeFormat().valign ?? "middle";
   return [
+    ...(units.length
+      ? [
+          {
+            label: tr("table.showIn"),
+            submenu: [
+              ...units.map((u) => ({
+                label: prettyValue(u.text),
+                checked: u.unit === unit,
+                run: run(() => styleCells("unit", u.unit)),
+              })),
+              null,
+              { label: tr("region.unitAutomatic"), checked: !unit, run: run(() => styleCells("unit", undefined)) },
+            ],
+          },
+          null,
+        ]
+      : []),
     { label: tr("table.menu.rowAbove"), run: run(() => structure("row_above")) },
     { label: tr("table.menu.rowBelow"), run: run(() => structure("row_below")) },
     { label: tr("table.menu.colLeft"), run: run(() => structure("col_left")) },
@@ -894,13 +1081,27 @@ export function tableMenuItems(run: (fn: () => void) => () => void) {
     { label: tr("table.menu.sortAsc"), run: run(() => sortRows(false)) },
     { label: tr("table.menu.sortDesc"), run: run(() => sortRows(true)) },
     null,
-    { label: tr("format.bold"), shortcut: "⌘B", run: run(() => markCells("bold")) },
-    { label: tr("format.italic"), shortcut: "⌘I", run: run(() => markCells("italic")) },
+    {
+      label: tr("table.format"),
+      submenu: [
+        { label: tr("format.bold"), shortcut: "⌘B", run: run(() => markCells("bold")) },
+        { label: tr("format.italic"), shortcut: "⌘I", run: run(() => markCells("italic")) },
+        { label: tr("format.superscript"), shortcut: "⌘.", run: run(() => markCells("sup")) },
+        { label: tr("format.subscript"), shortcut: "⌥⌘.", run: run(() => markCells("sub")) },
+        null,
+        ...VALIGNS.map((to) => ({
+          label: tr(`table.valign.${to}`),
+          checked: valign === to,
+          run: run(() => styleCells("valign", to === "middle" ? undefined : to)),
+        })),
+      ],
+    },
     { label: tr(mergedNow() ? "table.unmerge" : "table.merge"), run: run(mergeCells) },
     {
       label: tr("table.borders"),
       submenu: BORDERS.map((what) => ({ label: tr(`table.border.${what}`), run: run(() => borderCells(what)) })),
     },
+    { label: tr("table.insertChoice"), run: run(insertCellChoice) },
     null,
     { label: tr("table.menu.fillDown"), shortcut: "⌘D", run: run(() => fill("down")) },
     { label: tr("table.menu.fillRight"), run: run(() => fill("right")) },
@@ -1133,7 +1334,26 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
   let refInsert: { start: number; end: number; from: [number, number] } | null = null;
   const formulaInput = () => document.querySelector<HTMLInputElement>(".region.editing .cell-input");
 
+  /** The field of a choice in a cell opens its list, whether or not the table is being edited. */
+  const onChoiceDown = (e: PointerEvent, i: number, j: number): boolean => {
+    const field = (e.target as Element).closest<HTMLElement>("[data-choice]");
+    if (!field || e.button !== 0 || e.shiftKey || (draft() ?? "").startsWith("=")) return false;
+    e.stopPropagation();
+    e.preventDefault();
+    if (field.classList.contains("open")) {
+      closeChoice();
+      return true;
+    }
+    if (editing()) {
+      if (draft() !== null) commitDraft();
+      select(i, j);
+    }
+    openChoice(field.dataset.choice!);
+    return true;
+  };
+
   const onCellDown = (e: PointerEvent, i: number, j: number) => {
+    if (onChoiceDown(e, i, j)) return;
     if (!editing() || e.button !== 0) return;
     const d = draft();
     if (d !== null && d.startsWith("=") && !(sel().r === i && sel().c === j)) {
@@ -1229,7 +1449,12 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       if (e.shiftKey) select(r, c, true);
       else select(r, c);
     };
-    if (arrows[e.key] && mod && !e.altKey) {
+    const choice = e.altKey && e.key === "ArrowDown" ? activeChoice() : null;
+    if (choice) {
+      // as in a spreadsheet's list
+      e.preventDefault();
+      openChoice(choice.id);
+    } else if (arrows[e.key] && mod && !e.altKey) {
       const [dr, dc] = arrows[e.key];
       const [r, c] = edgeJump(rowsOf(editingTable()!), fr, fc, dr, dc);
       nav(r, c);
@@ -1267,6 +1492,9 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     } else if (mod && !e.altKey && !e.shiftKey && /^[bi]$/i.test(e.key)) {
       e.preventDefault();
       markCells(e.key.toLowerCase() === "b" ? "bold" : "italic");
+    } else if (mod && !e.shiftKey && e.code === "Period") {
+      e.preventDefault();
+      markCells(e.altKey ? "sub" : "sup");
     } else if (mod && e.key.toLowerCase() === "a") {
       e.preventDefault();
       tableCommand("select_all");
@@ -1286,6 +1514,9 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (k === "b" || k === "i")) {
       e.preventDefault();
       markDraft(formulaInput()!, k === "b" ? "bold" : "italic");
+    } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.code === "Period") {
+      e.preventDefault();
+      markDraft(formulaInput()!, e.altKey ? "sub" : "sup");
     } else if (e.key === "Enter") {
       e.preventDefault();
       commitDraft(e.shiftKey ? -1 : 1, 0);
@@ -1362,6 +1593,18 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     cols()[j]?.align ??
     (isNumeric(view(i, j)?.result) && !markup(i, j)?.some((p) => p.t === "math") ? "right" : "left");
 
+  /** How a cell's content is set: its alignment both ways, and its size. */
+  const cellStyle = (i: number, j: number) => {
+    const f = formatsOf(r())[cellName(i, j)];
+    return {
+      "text-align": align(i, j),
+      "vertical-align": f?.valign,
+      "font-size": f?.size ? `${f.size}pt` : undefined,
+    };
+  };
+  const display = (i: number, j: number): ResultDisplay =>
+    parseDisplay(formatsOf(r())[cellName(i, j)]?.display) ?? "formula-result";
+
   const page = () => layout().byId.get(r().id)?.page ?? 0;
   const numbered = createMemo(() => cellNumbers(rowsOf(r())));
   /** The parts of a cell that holds more than plain text. */
@@ -1377,7 +1620,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       // a value in bold reads as any other value
       const only = parts.length === 1 && v?.text && v.result?.t !== "Str";
       const text = (s: string) => (only ? cellValueHtml(v.text!) : esc(fillOnPage(s, page())));
-      return cellPartsHtml(parts, r().id, numbered()[i]?.[j] ?? { math: 0, field: 0 }, text);
+      return cellPartsHtml(parts, r().id, numbered()[i]?.[j] ?? { math: 0, field: 0 }, text, display(i, j));
     }
     if (v?.error) return `<span class="cell-err">#ERROR</span>`;
     // compact like a spreadsheet: 4.5 kN/m on one line, units in their colour
@@ -1436,7 +1679,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                 err: !!view(p.i, j)?.error,
                 formula: !!view(p.i, j)?.formula,
               }}
-              style={{ "text-align": align(p.i, j) }}
+              style={cellStyle(p.i, j)}
             >
               <span class="cell" innerHTML={cellContent(p.i, j)} />
             </td>
@@ -1466,7 +1709,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
         <div class="sheet-bar" aria-hidden="true" onPointerDown={(e) => e.stopPropagation()}>
           <span class="sheet-ref">{selectedName()}</span>
           <span class="sheet-raw" classList={{ error: !!view(sel().r, sel().c)?.error }}>
-            {engineText(view(sel().r, sel().c)?.error) ?? (toTyped(raw(sel().r, sel().c)) || " ")}
+            {engineText(view(sel().r, sel().c)?.error) ?? (typedText(r(), sel().r, sel().c) || " ")}
           </span>
         </div>
       </Show>
@@ -1587,10 +1830,12 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                             "check-pass": !view(i, j)?.error && view(i, j)?.verdict === true,
                             "check-fail": !view(i, j)?.error && view(i, j)?.verdict === false,
                           }}
-                          style={{ "text-align": align(i, j) }}
+                          style={cellStyle(i, j)}
                           title={view(i, j)?.error ?? undefined}
                           onPointerDown={(e) => onCellDown(e, i, j)}
                           onDblClick={(e) => {
+                            // its first click opened the list
+                            if ((e.target as Element).closest("[data-choice]")) return e.stopPropagation();
                             if (!editing()) return;
                             e.stopPropagation();
                             select(i, j);
