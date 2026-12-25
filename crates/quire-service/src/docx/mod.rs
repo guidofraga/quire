@@ -691,9 +691,8 @@ fn pretty_value(v: &str) -> String {
     ];
     let sup =
         |s: &str| -> String { s.chars().map(|c| SUP.iter().find(|p| p.0 == c).map_or(c, |p| p.1)).collect() };
-    let v = v.replace('\'', "");
     let mut out = String::new();
-    let mut rest = v.as_str();
+    let mut rest = v;
     while let Some(i) = rest.find('^') {
         let (head, tail) = rest.split_at(i);
         let tail = &tail[1..];
@@ -706,16 +705,22 @@ fn pretty_value(v: &str) -> String {
             rest = tail;
             continue;
         }
-        let head = head.strip_suffix("*10").map_or(head.to_string(), |h| format!("{h}·10"));
+        let ten = head.strip_suffix("*10");
+        let head = ten.map_or(head.to_string(), |h| format!("{h}·10"));
         out.push_str(&head);
         out.push_str(&sup(&body[..n]));
         rest = &body[n..];
         if paren {
             rest = rest.strip_prefix(')').unwrap_or(rest);
         }
+        // `2.87*10^5*'N`: a space before the unit, as after any other number
+        if let Some(unit) = rest.strip_prefix("*'").filter(|_| ten.is_some()) {
+            out.push(' ');
+            rest = unit;
+        }
     }
     out.push_str(rest);
-    out.replace('*', "·")
+    out.replace('\'', "").replace('*', "·")
 }
 
 /// Writes one document; holds what the parts share (relationships, numbering, bookmarks).

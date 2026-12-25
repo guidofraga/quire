@@ -642,9 +642,13 @@ const SUPERSCRIPT: Record<string, string> = {
 /** A linear-syntax value as readable text: `9.80665 'm/'s^2` → `9.80665 m/s²`. */
 export function prettyValue(v: string): string {
   const grouped = (state.doc.settings as { display?: { groupDigits?: boolean } } | undefined)?.display?.groupDigits;
-  return (grouped ? v.replace(/(^|[^\d.])(\d{5,})/g, (_, pre: string, n: string) => pre + groupDigits(n)) : v)
-    .replace(/'/g, "")
-    .replace(/\*10\^(-?\d+)/g, (_, e: string) => `·10${[...e].map((c) => SUPERSCRIPT[c]).join("")}`)
-    .replace(/\^\(?(-?\d+)\)?/g, (_, e: string) => [...e].map((c) => SUPERSCRIPT[c]).join(""))
-    .replace(/\*/g, "·");
+  return (
+    (grouped ? v.replace(/(^|[^\d.])(\d{5,})/g, (_, pre: string, n: string) => pre + groupDigits(n)) : v)
+      // `2.87*10^5*'N`: a space before the unit, as after any other number
+      .replace(/(\*10\^\(?-?\d+\)?)\*'/g, "$1 ")
+      .replace(/'/g, "")
+      .replace(/\*10\^(-?\d+)/g, (_, e: string) => `·10${[...e].map((c) => SUPERSCRIPT[c]).join("")}`)
+      .replace(/\^\(?(-?\d+)\)?/g, (_, e: string) => [...e].map((c) => SUPERSCRIPT[c]).join(""))
+      .replace(/\*/g, "·")
+  );
 }

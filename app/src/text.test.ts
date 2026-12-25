@@ -82,6 +82,8 @@ describe("prettyValue", () => {
     expect(prettyValue("9.80665 'm/'s^2")).toBe("9.80665 m/s²");
     expect(prettyValue("54 'kN*'m")).toBe("54 kN·m");
     expect(prettyValue("1.5*10^-3 'm^(-1)")).toBe("1.5·10⁻³ m⁻¹");
+    expect(prettyValue("2.87*10^5*'N")).toBe("2.87·10⁵ N");
+    expect(prettyValue("3 'm^2*'kN")).toBe("3 m²·kN");
   });
 });
 

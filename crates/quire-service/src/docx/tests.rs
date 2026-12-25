@@ -456,6 +456,8 @@ fn headings_are_read_as_the_page_reads_them() {
     assert_eq!(heading_level("#hashtag"), 0);
     assert_eq!(pretty_value("9.80665 'm/'s^2"), "9.80665 m/s²");
     assert_eq!(pretty_value("1.5*10^-3 'm"), "1.5·10⁻³ m");
+    assert_eq!(pretty_value("2.87*10^5*'N"), "2.87·10⁵ N");
+    assert_eq!(pretty_value("3 'm^2*'kN"), "3 m²·kN");
     assert_eq!(trim_label("Figure 3 –"), "Figure 3");
 }
 
