@@ -79,3 +79,21 @@ test("an empty list says what to write, in the document's language", async ({ pa
   await expect(page.locator(".inputs-summary")).toContainText("Resumo dos dados de entrada");
   await expect(page.locator(".inputs-summary")).toContainText("defina um valor, como L := 6 m");
 });
+
+test("a value given in a table's cell is listed by the name its row has", async ({ page }) => {
+  await openDoc(page, [
+    { id: "s", kind: "toc", of: "inputs", at: [36, 36] },
+    {
+      id: "t",
+      kind: "table",
+      at: [36, 160],
+      rows: [
+        ["Clear span", "$`L := 6 m`"],
+        ["Moment", "$`M := 2 kN*L =`"],
+      ],
+    },
+  ]);
+  await expect.poll(() => read(page)).toEqual(["L≔6mClearspan"]);
+  await rows(page).first().click();
+  await expect(page.locator('[data-region="t"]')).toHaveClass(/selected/);
+});

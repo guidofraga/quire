@@ -36,6 +36,8 @@ export interface RegionView {
   related?: string[];
   /** A value given, not worked out (`L := 6 m`, a choice): listed by the Summary of Inputs. */
   given?: boolean;
+  /** For a value given in a table's cell: what its row calls it ("Span"). */
+  rowLabel?: string;
   /** For a check, how much of its limit it uses (`0.87`); shown when the document asks for it. */
   utilisation?: number;
   error: string | null;

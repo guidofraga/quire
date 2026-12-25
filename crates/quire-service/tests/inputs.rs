@@ -56,3 +56,28 @@ fn a_value_worked_out_is_not() -> Res {
     assert_eq!(given(&["e := 5 mm", "d := 2*e"])?, [true, false]);
     Ok(())
 }
+
+#[test]
+fn a_value_written_in_a_table_cell_is_given_and_named_by_its_row() -> Res {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "regions": [
+            {"id": "t", "kind": "table", "at": [0, 0], "rows": [
+                ["Span", "$`L := 6 m`"],
+                ["1", "$`q`", "$`q := 5 kN/m`", "{*Wind*} load"],
+                ["Depth: $`h := 300 mm`", "Width: $`b := h/2`"],
+                ["", "$`E := 210 GPa`"],
+                ["Moment", "$`M := q*L^2/8 =`"]
+            ]},
+            {"id": "p", "kind": "text", "at": [0, 300], "text": "With $`k := 2`."}
+        ]
+    });
+    let report = quire_service::report(&doc)?;
+    let given: Vec<_> =
+        report.regions.iter().filter(|v| v.given).map(|v| (v.id.as_str(), v.row_label.as_deref())).collect();
+    assert_eq!(
+        given,
+        [("t:m0", Some("Span")), ("t:m2", Some("Wind load")), ("t:m3", Some("Depth")), ("t:m5", None)]
+    );
+    Ok(())
+}

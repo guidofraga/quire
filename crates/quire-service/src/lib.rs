@@ -27,7 +27,7 @@ pub use spreadsheets::attach as attach_spreadsheets;
 mod text;
 mod unit_search;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -632,6 +632,9 @@ pub struct RegionView {
     /// choice. Listed by the Summary of Inputs.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub given: bool,
+    /// For a value given in a table's cell: what its row calls it ("Span"), as a line's note does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_label: Option<String>,
     /// For a check, how much of its limit it uses (`0.87`); shown when the document asks for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utilisation: Option<f64>,
@@ -685,9 +688,9 @@ pub struct RegionView {
 
 /// Whether a region gives a value rather than working one out: `name := …` with nothing in it but
 /// numbers, text, units and built-in constants, or a choice made. A part of a solve block (its
-/// guesses) is no input of the document. `defined`: every name the document defines, since an `e` of
-/// yours is not the constant.
-fn is_given(v: &RegionView, defined: &HashSet<String>) -> bool {
+/// guesses) or of a text is no input of the document; one of a table (`in_table`) is. `defined`:
+/// every name the document defines, since an `e` of yours is not the constant.
+fn is_given(v: &RegionView, defined: &HashSet<String>, in_table: bool) -> bool {
     /// Only written values, and the names of units and constants.
     fn written(e: &Expr, v: &RegionView, defined: &HashSet<String>) -> bool {
         match e {
@@ -713,7 +716,7 @@ fn is_given(v: &RegionView, defined: &HashSet<String>) -> bool {
             _ => false,
         }
     }
-    if v.error.is_some() || v.id.contains(':') {
+    if v.error.is_some() || (v.id.contains(':') && !in_table) {
         return false;
     }
     if let Some(c) = &v.choice {
@@ -1402,6 +1405,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                 result_text: None,
                 check: None,
                 given: false,
+                row_label: None,
                 utilisation: None,
                 error: o.error.clone(),
                 syntax_error: false,
@@ -1440,6 +1444,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                 result_text: None,
                 check: None,
                 given: false,
+                row_label: None,
                 utilisation: None,
                 error: o.error.clone(),
                 syntax_error: false,
@@ -1504,6 +1509,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                 result_text: None,
                 check: None,
                 given: false,
+                row_label: None,
                 utilisation: None,
                 error: o.error.clone(),
                 syntax_error: false,
@@ -1538,6 +1544,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
             result_text: o.shown.clone(),
             check: o.check,
             given: false,
+            row_label: None,
             utilisation: o.utilisation,
             error: o.error.clone(),
             syntax_error,
@@ -1571,8 +1578,16 @@ fn report_of(doc_json: &Json) -> Result<Report> {
     }
 
     let defined: HashSet<String> = regions.iter().filter_map(|v| v.defines.clone()).collect();
+    let mut row_labels: HashMap<String, Option<String>> = doc
+        .flatten()
+        .iter()
+        .filter(|p| p.region.kind == "table")
+        .flat_map(|p| cells::row_labels(p.region))
+        .collect();
     for v in &mut regions {
-        v.given = is_given(v, &defined);
+        let label = row_labels.remove(&v.id);
+        v.given = is_given(v, &defined, label.is_some());
+        v.row_label = label.flatten().filter(|_| v.given);
     }
 
     let lang = doc.meta.get("lang").and_then(Json::as_str);
