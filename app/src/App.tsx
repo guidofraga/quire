@@ -1226,8 +1226,15 @@ function speakChanges() {
         if (n === 1 && state.selection[0] === resultDue) return;
         // moved on before it was: the region now selected is what matters (an error still speaks)
         resultDue = null;
-        if (n === 1) announce(describeRegion(state.selection[0]));
-        else if (n > 1) announce(t("app.regionsSelected", { count: n }));
+        if (n === 1) {
+          const id = state.selection[0];
+          const math = layout().byId.get(id)?.region.kind === "math";
+          // a line not worked out yet has no words, only its code: heard once it is
+          if (!math || state.views[id]?.input) return announce(describeRegion(id));
+          afterEvaluation(() => {
+            if (state.selection.join() === id && !state.editing) announce(describeRegion(id));
+          });
+        } else if (n > 1) announce(t("app.regionsSelected", { count: n }));
       },
       { defer: true },
     ),
