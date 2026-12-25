@@ -108,7 +108,14 @@ function Dialog(props: { onCopy: (doc: Doc) => Promise<boolean> }) {
 
   return (
     <div class="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div class="settings history" role="dialog" aria-modal="true" aria-label={t("history.title")} ref={el}>
+      <div
+        class="settings history"
+        classList={{ none: !versions.loading && !kept().length }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("history.title")}
+        ref={el}
+      >
         <header role="none">
           <h2>{t("history.title")}</h2>
           <button class="settings-close" onClick={close} aria-label={t("app.close")}>

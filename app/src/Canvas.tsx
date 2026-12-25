@@ -1,3 +1,4 @@
+import { headerRoom } from "./HeaderFooterBand";
 import { goToRelated } from "./related";
 import { openChoice } from "./Choice";
 import { t } from "./i18n";
@@ -105,11 +106,12 @@ function clampView(v: { x: number; y: number; zoom: number }) {
   const e = pagesExtent();
   const sw = e.w * v.zoom;
   const sh = e.h * v.zoom;
+  const top = Math.max(pagePad(), headerRoom());
   const within = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
   return {
     ...v,
     x: sw + 2 * pagePad() <= w ? (w - sw) / 2 : within(v.x, w - sw - pagePad(), pagePad()),
-    y: sh + 2 * pagePad() <= h ? pagePad() : within(v.y, h - sh - pagePad(), pagePad()),
+    y: sh + 2 * pagePad() <= h ? top : within(v.y, h - sh - pagePad(), top),
   };
 }
 

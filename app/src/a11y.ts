@@ -99,7 +99,11 @@ export function useModal(root: () => HTMLElement | undefined) {
       }
     }
     if (el && !el.contains(document.activeElement)) {
-      (el.querySelector<HTMLElement>("[autofocus]") ?? focusables(el)[0] ?? el).focus({ preventScroll: true });
+      const first = el.querySelector<HTMLElement>("[autofocus]") ?? focusables(el)[0];
+      // a dialog that starts with its × opens on the dialog itself: Return must not close it
+      if (first && !first.matches(".settings-close")) return first.focus({ preventScroll: true });
+      if (el.tabIndex < 0) el.tabIndex = -1;
+      el.focus({ preventScroll: true });
     }
   });
   onCleanup(() => {

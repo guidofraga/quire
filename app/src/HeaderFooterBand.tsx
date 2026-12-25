@@ -735,6 +735,9 @@ export function HeaderFooterToolbar() {
 
 const ptOf = (w: string | number | undefined) => Math.round((toPx(w ?? HF_DEFAULT_RULE, 0.5) * 72) / 96 / 0.25) * 0.25;
 
+/** Room (px) the header's toolbar needs over the first page: the page view scrolls down that far (Canvas.tsx). */
+export const [headerRoom, setHeaderRoom] = createSignal(0);
+
 function Toolbar(props: { anchor: HTMLElement }) {
   let bar!: HTMLDivElement;
   const now = () => state.hfEditing!;
@@ -762,6 +765,7 @@ function Toolbar(props: { anchor: HTMLElement }) {
     const h = bar.offsetHeight;
     const header = band() === "header";
     const ideal = header ? a.top - h - gap : a.bottom + gap;
+    setHeaderRoom(header ? h + 2 * gap : 0);
     if (first) {
       first = false;
       const short = header ? pane.top + gap - ideal : ideal + h + gap - pane.bottom;
@@ -788,6 +792,7 @@ function Toolbar(props: { anchor: HTMLElement }) {
     onCleanup(() => {
       ro.disconnect();
       window.removeEventListener("resize", place);
+      setHeaderRoom(0);
     });
   });
 

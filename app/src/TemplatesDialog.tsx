@@ -61,6 +61,7 @@ function Dialog(props: Props & { mode: "new" | "save" }) {
     <div class="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
       <div
         class="settings templates"
+        classList={{ saving: props.mode !== "new" }}
         role="dialog"
         aria-modal="true"
         aria-label={tr(props.mode === "new" ? "templates.new" : "templates.save")}
@@ -111,14 +112,17 @@ function Chooser(props: Props & { close: () => void }) {
             <div class="template-grid">
               <Show when={c === "study"}>
                 <button
-                  class="template-card"
+                  class="template-card with-thumb"
                   onClick={() => {
                     props.close();
                     props.onBlank();
                   }}
                 >
-                  <span class="template-name">{tr("templates.blank")}</span>
-                  <span class="template-desc">{tr("templates.blankDesc")}</span>
+                  <span class="welcome-thumb blank" aria-hidden="true" />
+                  <span class="template-text">
+                    <span class="template-name">{tr("templates.blank")}</span>
+                    <span class="template-desc">{tr("templates.blankDesc")}</span>
+                  </span>
                 </button>
               </Show>
               <For each={section(c)}>

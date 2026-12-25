@@ -1,5 +1,8 @@
 // The chrome in context: the format bar shows what applies, the palette groups its commands
 // with recent ones first, and the Welcome screen previews each template.
+import { cpSync, mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, type Page, test } from "./test";
 import { audit } from "./axe";
 import { classicMath } from "./prefs";
@@ -76,9 +79,13 @@ test("the format bar moves out of the way of the caret", async ({ page }) => {
   expect(b.y).toBeGreaterThan(caret.y + caret.height);
   // its galleries open upwards there, inside the window
   await bar(page).getByRole("button", { name: "Symbols" }).click();
-  const pop = (await page.getByRole("dialog", { name: "Symbols" }).boundingBox())!;
-  expect(pop.y).toBeGreaterThanOrEqual(0);
-  expect(pop.y + pop.height).toBeLessThanOrEqual(b.y + 1);
+  // (measured until the bar and the gallery have finished sliding in)
+  const inside = async () => {
+    const pop = (await page.getByRole("dialog", { name: "Symbols" }).boundingBox())!;
+    const now = (await bar(page).boundingBox())!;
+    return pop.y >= 0 && pop.y + pop.height <= now.y + 1;
+  };
+  await expect.poll(inside).toBe(true);
 });
 
 test("the galleries insert into the selected math", async ({ page }) => {
@@ -159,4 +166,73 @@ test("in a narrow window the floating bar keeps inside the page area, the rest u
   await more.click();
   const pop = page.getByRole("dialog", { name: "More formatting" });
   await expect(pop.getByRole("button", { name: "Align left" })).toBeVisible();
+});
+
+/** The beam template, opened with preferences and a window of its own. */
+async function beamWith(page: Page, uiLang: string, width: number) {
+  await page.setViewportSize({ width, height: 700 });
+  await page.addInitScript((l) => localStorage.setItem("quire.prefs", JSON.stringify({ uiLang: l })), uiLang);
+  const path = join(mkdtempSync(join(tmpdir(), "quire-words-")), "Beam.quire");
+  mkdirSync(path);
+  cpSync(join("..", "crates", "quire-service", "templates", "beam.json"), join(path, "document.json"));
+  await page.goto(`/?open=${encodeURIComponent(path)}`);
+  await expect(page.locator(".region.math").first()).toBeVisible();
+}
+const command = (page: Page, name: string) =>
+  page.evaluate((c) => {
+    (window as unknown as { __quire: { runCommand(c: string): void } }).__quire.runCommand(c);
+  }, name);
+
+for (const lang of ["en", "pt-BR", "es"])
+  test(`the outline's tabs fit the sidebar in ${lang}`, async ({ page }) => {
+    await beamWith(page, lang, 1024);
+    await command(page, "toggle_sidebar");
+    await expect(page.locator(".ol-tab")).toHaveCount(3);
+    const cut = () =>
+      page.evaluate(() => {
+        const box = document.querySelector(".ol-tabs")!.getBoundingClientRect();
+        return [...document.querySelectorAll(".ol-tab-name, .ol-count")].filter(
+          (e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > box.right,
+        ).length;
+      });
+    await expect.poll(cut).toBe(0);
+  });
+
+test("the header's toolbar never covers the header, on two lines too", async ({ page }) => {
+  await beamWith(page, "pt-BR", 860);
+  await command(page, "edit_header");
+  const clear = () =>
+    page.evaluate(() => {
+      const bar = document.querySelector(".hf-toolbar")?.getBoundingClientRect();
+      const slot = document.querySelector(".hf-band.editing")?.getBoundingClientRect();
+      return !!bar && !!slot && bar.bottom <= slot.top;
+    });
+  await expect.poll(clear).toBe(true);
+  // and the page goes back up when it is done
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".hf-toolbar")).toHaveCount(0);
+  const gap = () =>
+    page.evaluate(
+      () =>
+        document.querySelector(".sheet[data-page]")!.getBoundingClientRect().top -
+        document.querySelector(".viewport")!.getBoundingClientRect().top,
+    );
+  await expect.poll(gap).toBeLessThanOrEqual(33);
+});
+
+test("a dialog opens on itself, not on its ×: Return doesn't close it", async ({ page }) => {
+  await beamWith(page, "en", 1280);
+  await command(page, "settings");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(dialog.locator(".settings-close")).toBeFocused();
+});
+
+test("hovering a unit names it in the interface's language", async ({ page }) => {
+  await beamWith(page, "pt-BR", 1280);
+  await page.locator('.region.math [data-k="unit:mm"]').first().hover();
+  await expect(page.locator(".name-tooltip")).toContainText("milímetro");
 });

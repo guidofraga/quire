@@ -1436,12 +1436,12 @@ export function App() {
                 <Icon name="menu" />
               </button>
             </Show>
-            <h1 class="title" data-tauri-drag-region>
+            <h1 class="title" classList={{ fits: !nb.current }} data-tauri-drag-region>
               <Show
                 when={nb.current}
                 fallback={
                   <>
-                    {fileName(state.path)}
+                    <span class="name">{fileName(state.path)}</span>
                     <Show when={state.dirty}>
                       <span class="edited"> — {t("app.edited")}</span>
                     </Show>
