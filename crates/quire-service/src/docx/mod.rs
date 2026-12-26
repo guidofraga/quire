@@ -846,7 +846,7 @@ impl<'a> Writer<'a> {
 
     /// Math in a table's cell, drawn as its cell says; a choice as the page prints it (`sec ≔ W310×52`,
     /// or only the option).
-    fn cell_math(&mut self, id: &str, rpr: &RPr, display: ResultDisplay) -> String {
+    fn cell_math(&mut self, id: &str, rpr: &RPr, display: ResultDisplay, check: Option<bool>) -> String {
         let Some(v) = self.view(id) else { return String::new() };
         let size = rpr.size.unwrap_or(self.body_size);
         let style = MathStyle { bare_strings: v.choice.is_some(), ..self.math_style(v, size) };
@@ -855,7 +855,12 @@ impl<'a> Writer<'a> {
             Expr::Define { lhs, rhs, .. } => Some((&**lhs, &**rhs)),
             _ => None,
         };
-        let shown = v.result.as_ref().map(|r| Shown { result: r, symbolic: v.symbolic, verdict: None });
+        // a check says ✓ or ✗ for its result
+        let shown = v.result.as_ref().filter(|_| check.is_none()).map(|r| Shown {
+            result: r,
+            symbolic: v.symbolic,
+            verdict: None,
+        });
         let mut line = match (display, define) {
             (ResultDisplay::Result, Some((_, picked))) if v.choice.is_some() => {
                 omml::expression(picked, &style)
@@ -867,6 +872,12 @@ impl<'a> Writer<'a> {
             // as a formula with an error says
             let mark = RPr { color: Some(ERROR_COLOR.into()), bold: true, ..rpr.clone() };
             line.push_str(&mark.text(" #ERROR"));
+        }
+        if let Some(pass) = check {
+            line.push_str(&badge(pass, true, self.lang.as_deref()));
+            if let Some(u) = self.utilisation(v) {
+                line.push_str(&utilisation_run(u));
+            }
         }
         line
     }
@@ -897,6 +908,7 @@ impl<'a> Writer<'a> {
         base: &RPr,
         region: &str,
         display: ResultDisplay,
+        check: Option<bool>,
         next: &mut (usize, usize),
     ) -> String {
         let mut out = String::new();
@@ -912,7 +924,7 @@ impl<'a> Writer<'a> {
                     out.push_str(&field_runs(&text, &run, self));
                 }
                 Part::Math(_) => {
-                    out.push_str(&self.cell_math(&format!("{region}:m{}", next.0), base, display));
+                    out.push_str(&self.cell_math(&format!("{region}:m{}", next.0), base, display, check));
                     next.0 += 1;
                 }
                 Part::Field(_) => {
@@ -1470,7 +1482,8 @@ impl<'a> Writer<'a> {
                         );
                     let content = match c {
                         _ if live || styled => {
-                            self.cell_text(text, &base, &r.id, formats.display(i, j), &mut next)
+                            let check = c.filter(|c| c.check.is_some()).and_then(|c| c.verdict);
+                            self.cell_text(text, &base, &r.id, formats.display(i, j), check, &mut next)
                         }
                         Some(c) if c.error.is_some() => {
                             RPr { color: Some(ERROR_COLOR.into()), bold: true, ..base }.text("#ERROR")
@@ -1957,7 +1970,20 @@ impl<'a> Writer<'a> {
                     .unwrap_or_else(|| doc_word(self.lang.as_deref(), "table").into());
                 for (i, row) in cells.iter().enumerate() {
                     for c in row {
-                        if let Some(pass) = c.verdict {
+                        // a comparison is listed as itself, as one on the page is
+                        if let (Some(pass), Some(v)) =
+                            (c.verdict, c.check.as_deref().and_then(|m| self.view(m)))
+                        {
+                            let mut label = v
+                                .input
+                                .as_ref()
+                                .map(|e| omml::expression(e, &self.math_style(v, self.body_size)))
+                                .unwrap_or_default();
+                            if let Some(u) = self.utilisation(v) {
+                                label.push_str(&utilisation_run(u));
+                            }
+                            rows.push((id.clone(), at.clone(), pass, label));
+                        } else if let Some(pass) = c.verdict {
                             let first = raw
                                 .and_then(|rows| rows.get(i))
                                 .and_then(|r| r.get(0))

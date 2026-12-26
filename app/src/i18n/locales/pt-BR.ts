@@ -395,8 +395,9 @@ export default {
     "help.writing.textCommands": "no texto: fórmula viva, referência cruzada",
     "help.writing.toText.keys": "{keys} ao digitar uma fórmula",
     "help.writing.toText": "transforma a linha em texto; o clique direito converte qualquer região",
-    "help.writing.cellMath.keys": "$M =$, q := 5 kN/m, N := q*L = kN",
-    "help.writing.cellMath": "numa célula de tabela: fórmula, variável definida ali, resultado numa unidade",
+    "help.writing.cellMath.keys": "M =, q := 5 kN/m, N := q*L = kN, M <= M_Rd",
+    "help.writing.cellMath":
+      "numa célula de tabela: resultado, variável definida ali, resultado numa unidade, verificação",
     "help.math.define": "definição, exibida como L ≔ 6 m (: digita :=)",
     "help.math.global": "definição global, exibida como ≡ e visível em todo o documento",
     "help.math.result": "mostra o resultado",

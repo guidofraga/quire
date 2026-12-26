@@ -82,6 +82,47 @@ describe("typing in a cell", () => {
     expect(fromTyped(toTyped(kept))).toBe(kept);
   });
 
+  const known = (n: string) => ["N.ez", "N.tSd", "N.tRd", "L", "B2", "f_y"].includes(n);
+  it.each([
+    ["N.ez=", "$`N.ez=`"],
+    ["N_ez =", "$`N.ez =`"],
+    ["N.tSd ≤ N.tRd", "$`N.tSd ≤ N.tRd`"],
+    ["N_tSd<=N_tRd", "$`N.tSd<=N.tRd`"],
+    ["N.tSd/N.tRd < 1", "$`N.tSd/N.tRd < 1`"],
+    ["0 < L <= 6 m", "$`0 < L <= 6 m`"],
+    ["max(N.tSd, 5 kN) <= N.tRd", "$`max(N.tSd, 5 kN) <= N.tRd`"],
+    ["2*(N.tSd + 3 kN/m*L) =", "$`2*(N.tSd + 3 kN/m*L) =`"],
+    ["N.tSd ≤ N.tRd =", "$`N.tSd ≤ N.tRd =`"],
+  ])("reads %s as math when the document has its names", (typed, kept) => {
+    expect(fromTyped(typed, () => false, known)).toBe(kept);
+    expect(fromTyped(toTyped(kept), () => false, known)).toBe(kept);
+    // the same words in a document without those names are a label
+    expect(fromTyped(typed)).toBe(typed);
+  });
+
+  it.each([
+    "Total =",
+    "L",
+    "L = 6 m",
+    "L > ",
+    "> 5",
+    "5 < 6",
+    "2 + 3 =",
+    "L of the beam =",
+    "N.tSd ≤ N.xx",
+    "Beams with L > 6 m",
+    "L: 6 <= 7",
+    "L -> 5",
+    "L => 5",
+    "=L<5",
+    "<L>",
+    "L <",
+    "L (m) =",
+    "xL =",
+  ])("leaves %s as the text it is", (typed) => {
+    expect(fromTyped(typed, () => false, known)).toBe(typed);
+  });
+
   it("keeps a name the document has with its underscore", () => {
     expect(fromTyped("$loads_2[1, 1] =$", (n) => n === "loads_2")).toBe("$`loads_2[1, 1] =`");
     expect(toTyped("$`q.d := 5 kN/m`")).toBe("q.d := 5 kN/m");

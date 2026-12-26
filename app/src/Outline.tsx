@@ -103,9 +103,9 @@ const checkEntries = createRoot(() =>
     (): Entry[] =>
       checks().map((c) => {
         const r = regionOf(c.id);
-        const v = state.views[c.id];
+        const v = state.views[c.math ?? c.id];
         const note = !c.cell && r?.note ? String(r.note).trim() : "";
-        if (c.cell && r) {
+        if (c.cell && !c.math && r) {
           return {
             id: c.id,
             label: `${tableName(r)} · ${c.row || t("outline.row", { n: c.cell[0] + 1 })}`,
@@ -118,7 +118,7 @@ const checkEntries = createRoot(() =>
         const input = v?.input?.t === "Define" ? v.input.c.rhs : v?.input;
         const math = input ? mathml(input, null, v!.units, v!.constants) : undefined;
         const spoken = input ? spokenExpr(input, v!.units, v!.constants) : undefined;
-        const expr = String(r?.expr ?? "").trim();
+        const expr = c.cell ? "" : String(r?.expr ?? "").trim();
         return {
           id: c.id,
           label: note || (math ? "" : expr || t("outline.check")),

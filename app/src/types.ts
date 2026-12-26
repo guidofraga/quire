@@ -208,6 +208,8 @@ export interface CellView {
   si?: number;
   /** Pass or fail, for a cell that reads as one (`OK`, `FAIL`); absent for any other. */
   verdict?: boolean;
+  /** The math (`<table>:m<n>`) whose pass or fail `verdict` is, for a cell that is a comparison. */
+  check?: string;
 }
 
 /** quire_service::Gloss */

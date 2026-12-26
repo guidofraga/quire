@@ -26,6 +26,8 @@ import {
   writeChoice,
 } from "./cells";
 import { defined, renamed } from "./rename";
+import { shownUtilisation, utilisationLevel, utilisationText } from "./checks";
+import { docWord } from "./labels";
 import { closeChoice, openChoice } from "./Choice";
 import { parseDisplay, type ResultDisplay } from "./resultDisplay";
 import { bodySize, typeset } from "./typography";
@@ -419,6 +421,9 @@ export function forwardTypingToTable(text: string): boolean {
 const namedWithUnderscore = (name: string) =>
   name.includes("_") && Object.values(state.views).some((v) => v.defines === name);
 
+/** Whether the document gives this name a value somewhere. */
+const hasValue = (name: string) => Object.values(state.views).some((v) => v.defines === name);
+
 /** Whether all the selected cells are bold (italic, raised, lowered), the empty ones aside. */
 export function cellsAre(mark: Mark): boolean {
   const t = editingTable();
@@ -747,7 +752,7 @@ export function writeDraft(): boolean {
   if (text === was || text === typedText(t, r, c)) return true;
   // a unit after `=` (`N := q*L = kN`) is the one the result is shown in; without it, automatic again
   const { typed, unit } = splitTypedUnit(text);
-  const next = fromTyped(typed, namedWithUnderscore);
+  const next = fromTyped(typed, namedWithUnderscore, hasValue);
   const math = onlyMath(next);
   // one that shows no result (`N := 5 kN`) has no unit to type, and keeps the one it was given
   const shown = math !== null ? !!unit || SHOWS.test(math) : onlyMath(was) !== null;
@@ -1297,7 +1302,9 @@ export function shownText(r: Region, views = state.views): string[][] {
   return rowsOf(r).map((row, i) =>
     row.map((raw, j) => {
       const parts = cellParts(raw);
-      return isMarkedUp(parts) ? cellPlain(parts, r.id, first[i][j], views) : cellText(raw, cells?.[i]?.[j]);
+      return isMarkedUp(parts)
+        ? cellPlain(parts, r.id, first[i][j], views, cells?.[i]?.[j]?.check ? cells[i][j].verdict : undefined)
+        : cellText(raw, cells?.[i]?.[j]);
     }),
   );
 }
@@ -1696,7 +1703,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       "vertical-align": f.valign,
       "font-size": f.size ? `${f.size}pt` : undefined,
       // a pass or a fail keeps the colour that says so
-      color: typeof view(i, j)?.verdict === "boolean" ? undefined : f.color,
+      color: typeof view(i, j)?.verdict === "boolean" && !view(i, j)?.check ? undefined : f.color,
       "--fill": f.fill,
     };
   };
@@ -1710,6 +1717,15 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     const parts = cellParts(String(raw(i, j)));
     return isMarkedUp(parts) ? parts : null;
   };
+  /** ✓ or ✗ after a cell that is a comparison, as after one on the page. */
+  const badge = (v: ReturnType<typeof view>) => {
+    if (!v?.check || v.verdict === undefined) return undefined;
+    const used = shownUtilisation(v.check);
+    const level =
+      used === undefined ? "" : `<span class="utilisation ${utilisationLevel(used)}">${utilisationText(used)}</span>`;
+    // printed: the document's words, not the interface's
+    return `<span class="check-badge ${v.verdict ? "pass" : "fail"}" title="${esc(tr(v.verdict ? "region.checkPasses" : "region.checkFails"))}">${v.verdict ? "✓" : `✗ ${esc(docWord("fails"))}`}${level}</span>`;
+  };
   const cellContent = (i: number, j: number) => {
     const v = view(i, j);
     // math, result fields (`{= M}`: the variable's last value), bold and italic
@@ -1718,7 +1734,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       // a value in bold reads as any other value
       const only = parts.length === 1 && v?.text && v.result?.t !== "Str";
       const text = (s: string) => (only ? cellValueHtml(v.text!) : esc(fillOnPage(s, page())));
-      return cellPartsHtml(parts, r().id, numbered()[i]?.[j] ?? { math: 0, field: 0 }, text, display(i, j));
+      return cellPartsHtml(parts, r().id, numbered()[i]?.[j] ?? { math: 0, field: 0 }, text, display(i, j), badge(v));
     }
     if (v?.error) return `<span class="cell-err">#ERROR</span>`;
     // compact like a spreadsheet: 4.5 kN/m on one line, units in their colour
@@ -1925,6 +1941,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                             active: active(i, j),
                             err: !!view(i, j)?.error,
                             formula: !!view(i, j)?.formula,
+                            compares: !!view(i, j)?.check,
                             "check-pass": !view(i, j)?.error && view(i, j)?.verdict === true,
                             "check-fail": !view(i, j)?.error && view(i, j)?.verdict === false,
                           }}

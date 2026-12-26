@@ -6385,15 +6385,22 @@ a.xref-missing {
 }
 
 .sheet td.check-pass {
-  color: #1a7f37;
-  font-weight: 600;
   background: rgba(26, 127, 55, 0.07);
 }
 
+/* a comparison has a badge, and stays in the ink of math */
+.sheet td.check-pass:not(.compares) {
+  color: #1a7f37;
+  font-weight: 600;
+}
+
 .sheet td.check-fail {
+  background: rgba(198, 40, 40, 0.08);
+}
+
+.sheet td.check-fail:not(.compares) {
   color: #c62828;
   font-weight: 600;
-  background: rgba(198, 40, 40, 0.08);
 }
 
 .checks-pill {

@@ -888,10 +888,10 @@ function openChecksMenu(e: MouseEvent) {
       // the note says what is checked ("total deflection"), as the page's summary of checks does (#156)
       const note = c.cell ? undefined : layout().byId.get(c.id)?.region.note;
       // the comparison typeset, as on the page, rather than as it is typed (`δ.tot<=δ.lim`)
-      const v = state.views[c.id];
+      const v = state.views[c.math ?? c.id];
       const input = v?.input?.t === "Define" ? v.input.c.rhs : v?.input;
       const html =
-        !c.cell && input
+        (!c.cell || c.math) && input
           ? mathml(input, null, v!.units, v!.constants) +
             (note ? `<span class="cm-note">${esc(String(note))}</span>` : "")
           : undefined;

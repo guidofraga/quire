@@ -718,3 +718,40 @@ test("numbers show as money, percentages and dates, and cells take colours", asy
     B5: { number: "dd/mm/yyyy" },
   });
 });
+
+test("a comparison in a cell is a check, and a name with = shows its value", async ({ page }) => {
+  const defined = [
+    ["N.tSd := 5 kN", "N.tRd := 9 kN"],
+    ["", ""],
+    ["", ""],
+    ["", ""],
+    ["Total =", ""],
+  ].map((row) => row.map((c) => (c.includes(":=") ? `$\`${c}\`` : c)));
+  await openDoc(page, { rows: defined, header: { row: false } });
+  await cell(page, 1, 0).dblclick();
+  const put = async (r: number, c: number, text: string) => {
+    await cell(page, r, c).click();
+    await page.keyboard.type(text);
+    await page.keyboard.press("Enter");
+  };
+  await put(1, 0, "N_tSd <= N_tRd");
+  await put(1, 1, "N.tSd=");
+  await put(2, 0, "N.tSd > N.tRd");
+  await put(3, 0, "Beams < 6 m");
+  await idle(page);
+  expect((await stored(page)).rows).toEqual([
+    defined[0],
+    ["$`N.tSd <= N.tRd`", "$`N.tSd=`"],
+    ["$`N.tSd > N.tRd`", ""],
+    ["Beams < 6 m", ""],
+    ["Total =", ""],
+  ]);
+  await expect(cell(page, 1, 0).locator(".check-badge.pass")).toHaveText("✓");
+  await expect(cell(page, 2, 0).locator(".check-badge.fail")).toContainText("✗");
+  await expect(cell(page, 1, 1)).toContainText("kN");
+  await expect(cell(page, 3, 0).locator(".check-badge")).toHaveCount(0);
+  // counted with the document's checks, each by what it compares
+  await page.locator(".checks-pill").click();
+  await expect(page.locator(".context-menu .qmath, .context-menu math")).toHaveCount(2);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+});

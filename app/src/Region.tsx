@@ -864,9 +864,9 @@ function CheckRow(props: { c: Check; start: number }) {
   const region = createMemo(() => regionOf(props.c.id));
   const label = createMemo(() => {
     const c = props.c;
-    const v = state.views[c.id];
+    const v = state.views[c.math ?? c.id];
     const r = region();
-    if (c.cell && r) {
+    if (c.cell && !c.math && r) {
       // printed with the document: its own name, or "Table" and "row 3" in the document's language
       const name =
         (r.caption ? localized(r.caption.text, state.doc.meta?.lang) : "") ||
@@ -877,7 +877,7 @@ function CheckRow(props: { c: Check; start: number }) {
     // the comparison itself, typeset, and its note if it has one
     const input = v?.input?.t === "Define" ? v.input.c.rhs : v?.input;
     const math = input ? mathml(input, null, v!.units, v!.constants) : esc(r?.expr ?? "");
-    return math + noteBeside(props.c.id);
+    return math + (c.cell ? "" : noteBeside(c.id));
   });
   return (
     <div class="contents-row" data-ref={props.c.id} {...goesTo(() => props.c.id)} title={t("region.goTo")}>
@@ -886,7 +886,7 @@ function CheckRow(props: { c: Check; start: number }) {
       </span>
       <span class="contents-label" innerHTML={label()} />
       <span class="contents-dots" />
-      <Show when={!props.c.cell && shownUtilisation(props.c.id)}>
+      <Show when={props.c.math === undefined ? undefined : shownUtilisation(props.c.math)}>
         {(u) => <span class={`checks-utilisation ${utilisationLevel(u())}`}>{utilisationText(u())}</span>}
       </Show>
       <Show when={layout().pageView}>
