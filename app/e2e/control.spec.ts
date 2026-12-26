@@ -190,3 +190,49 @@ test("controls read well with a screen reader, and print as the definition", asy
   await expect(slider(page)).toBeHidden();
   await expect(field(page)).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
 });
+
+test("a slider sizes a beam again: the least section, and the checks of it in a table", async ({ page }) => {
+  const m = (s: string) => `$\`${s}\``;
+  await open(page, [
+    {
+      id: "l",
+      kind: "math",
+      at: [36, 36],
+      expr: "M := 20 kN*m",
+      control: { type: "slider", min: 5, max: 80, step: 5, unit: "kN*m" },
+    },
+    {
+      id: "s",
+      kind: "solve",
+      at: [36, 90],
+      guesses: ["b := 100 mm", "h := 100 mm"],
+      given: ["M/(b*h^2/6) <= 10 MPa", "h <= 3*b", "b > 0 m", "h > 0 m"],
+      find: "[b; h] := minimize(b*h, b, h)",
+      show: "value",
+    },
+    {
+      id: "t",
+      kind: "table",
+      at: [36, 420],
+      header: { row: true },
+      rows: [
+        ["Size", "Value", "Fits"],
+        ["b", m("b ="), m("b <= 400 mm")],
+        ["h", m("h ="), m("h <= 400 mm")],
+      ],
+    },
+  ]);
+  const table = region(page, "t");
+  await expect(table).toContainText("0.3302");
+  await expect(table.locator(".check-badge.pass")).toHaveCount(2);
+  const slider = region(page, "l").getByRole("slider");
+  await slider.focus();
+  await page.keyboard.press("End");
+  // b³ = 2M/(3σ), h = 3b
+  await expect(table).toContainText("0.5241");
+  await expect(table.locator(".check-badge.fail")).toHaveCount(1);
+  await expect(region(page, "s").locator(".solve-check.pass")).toHaveCount(4);
+  await page.keyboard.press("Home");
+  await expect(table).toContainText("0.208");
+  await expect(table.locator(".check-badge.fail")).toHaveCount(0);
+});

@@ -1,5 +1,5 @@
 // Solve blocks (docs/02-file-format.md §4.10): guess values, Given, the constraints, and a
-// closing `find(x, y)` or `minerr(x, y)`, as one framed region. Each line is edited like a
+// closing `find(x, y)`, `minerr(x, y)` or `minimize(f, x, y)`, as one framed region. Each line is edited like a
 // math region; the engine reports each as `<id>:g<n>`, `<id>:c<n>` and `<id>:f`.
 import { bracketsOf, highlightPair, mathCaret } from "./brackets";
 import { createEffect, createMemo, createRoot, createSignal, Index, on, Show, untrack } from "solid-js";
