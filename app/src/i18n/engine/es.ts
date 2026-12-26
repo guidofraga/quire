@@ -592,6 +592,7 @@ export default {
   "unknown unit '{name}": "unidad desconocida '{name}",
   "unterminated string": "cadena de texto sin cerrar",
   "use := to define or == to compare": "usa := para definir o == para comparar",
+  "write decimals with a point, as in 1.5": "escribe los decimales con punto, como en 1.5",
   "use a step for": "usar un paso para",
   "write the constraints under Given, like x + y = 2": "escribe las restricciones debajo de Given, como x + y = 2",
   "write the range as start..end, like 0 m..L": "escribe el rango como inicio..fin, como 0 m..L",

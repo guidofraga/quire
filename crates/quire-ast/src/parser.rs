@@ -55,6 +55,10 @@ pub fn parse(src: &str) -> Result<Expr> {
     let (e, _) = p.expr(DEFINE)?;
     match p.peek() {
         Tok::Eof => Ok(e),
+        // `1,5`: outside brackets a comma after a number can only be meant for the decimals
+        Tok::Sym(",") if p.i > 0 && matches!(p.tokens.get(p.i - 1).map(|t| &t.tok), Some(Tok::Num(_))) => {
+            Err(p.error("write decimals with a point, as in 1.5".to_string()))
+        }
         t => Err(p.error(format!("unexpected {}", describe(t)))),
     }
 }
@@ -758,6 +762,17 @@ mod lenient {
         assert_eq!(preview("2*#").as_deref(), Some("2*?"));
         assert_eq!(preview("s := \"O").as_deref(), Some("s := \"O\""));
         assert_eq!(preview("A.").as_deref(), Some("A"));
+    }
+
+    #[test]
+    fn a_decimal_comma_says_what_to_write() {
+        let said = |src: &str| parse(src).map_err(|e| e.message);
+        for src in ["1,5", "w := 1,5 kN/m", "2,5*3", "w := 1, (5 kN)/(m)"] {
+            assert_eq!(said(src), Err("write decimals with a point, as in 1.5".into()), "{src}");
+        }
+        assert_eq!(said("a, 5"), Err("unexpected ','".into()));
+        assert!(parse("max(1,5)").is_ok());
+        assert!(parse("[1,5]").is_ok());
     }
 
     #[test]
