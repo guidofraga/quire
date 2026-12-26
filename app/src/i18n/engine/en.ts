@@ -511,6 +511,7 @@ export default [
   "unknown unit '{name}",
   "unterminated string",
   "use := to define or == to compare",
+  "write decimals with a point, as in 1.5",
   "use a step for",
   "write the constraints under Given, like x + y = 2",
   "write the range as start..end, like 0 m..L",
