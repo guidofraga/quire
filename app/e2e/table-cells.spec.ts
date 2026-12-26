@@ -744,7 +744,7 @@ test("a comparison in a cell is a check, and a name with = shows its value", asy
   await idle(page);
   expect((await stored(page)).rows).toEqual([
     defined[0],
-    ["$`N.tSd <= N.tRd`", "$`N.tSd=`"],
+    ["$`N.tSd ≤ N.tRd`", "$`N.tSd=`"],
     ["$`N.tSd > N.tRd`", ""],
     ["Beams < 6 m", ""],
     ["Total =", ""],
@@ -852,12 +852,13 @@ test("a click puts the caret in a cell's formula, and labels stay text", async (
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await stored(page)).rows[0]).toEqual(["Item:3", "a = 2*3"]);
 
-  // taken for a formula: undo gives the text back, and it stays text
+  // taken for a formula: undone to its `:`, it is text again, and stays text
   await cell(page, 1, 0).click();
   await page.keyboard.type("H:1");
   await expect(table(page).locator(".cell-formula")).toBeVisible();
   await page.keyboard.press("Meta+z");
-  await page.keyboard.type("0");
+  await page.keyboard.press("Meta+z");
+  await page.keyboard.type("10");
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await stored(page)).rows[1][0]).toBe("H:10");
 });
@@ -869,4 +870,130 @@ test("an empty table says how math is written in it", async ({ page }) => {
   await page.keyboard.type("Load");
   await page.keyboard.press("Enter");
   await expect(table(page).locator(".sheet-tip")).toHaveCount(0);
+});
+
+test("a symbol's colon starts a formula at once, and what follows goes where it is typed", async ({ page }) => {
+  await openDoc(page);
+  await cell(page, 0, 0).dblclick();
+  const put = async (r: number, c: number, text: string) => {
+    await cell(page, r, c).click();
+    await page.keyboard.type(text);
+  };
+  await put(0, 0, "L:");
+  await expect(table(page).locator(".cell-formula")).toBeVisible();
+  await page.keyboard.type("2 m");
+  await page.keyboard.press("Enter");
+  // typed fast, before the engine knows L: the 3 is the power, and the 4 under the bar
+  await put(1, 0, "V:L^3/4");
+  await page.keyboard.press("Enter");
+  await put(2, 0, "q:L/2");
+  await page.keyboard.press("Enter");
+  // labels: a space after the colon, or nothing
+  await put(0, 1, "N: axial force");
+  await page.keyboard.press("Enter");
+  await put(1, 1, "M:");
+  await page.keyboard.press("Enter");
+  await put(2, 1, "Phase:final");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () => (await stored(page)).rows.slice(0, 3))
+    .toEqual([
+      ["$`L := 2 m`", "N: axial force"],
+      ["$`V := L^3/4`", "M:"],
+      ["$`q := L/2`", "Phase:final"],
+    ]);
+});
+
+test("a date typed in a cell is a day, shown as the cell's format says", async ({ page }) => {
+  await openDoc(page);
+  await cell(page, 0, 0).dblclick();
+  await page.keyboard.type("26/12/2026");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("=A1+7");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 0, 0)).toContainText("26/12/2026");
+  await expect(cell(page, 1, 0)).toContainText("46389");
+  const inspector = page.locator(".inspector");
+  if (!(await inspector.isVisible())) await page.keyboard.press("Meta+Alt+i");
+  await cell(page, 0, 0).click();
+  await choose(page, inspector.getByLabel("Number Format", { exact: true }), "yyyy-mm-dd");
+  await expect(cell(page, 0, 0).locator(".cell")).toHaveText("2026-12-26");
+  expect((await stored(page)).rows[0][0]).toBe("2026-12-26");
+  await choose(page, inspector.getByLabel("Number Format", { exact: true }), "mm/dd/yyyy");
+  await expect(cell(page, 0, 0).locator(".cell")).toHaveText("12/26/2026");
+  // opened, it reads as it shows
+  await cell(page, 0, 0).dblclick();
+  await expect(page.locator(".cell-input")).toHaveValue("12/26/2026");
+  await page.keyboard.press("Escape");
+});
+
+test("cells go into a formula with the arrows and the mouse, and functions are offered", async ({ page }) => {
+  await openDoc(page, {
+    rows: [
+      ["1", "10"],
+      ["2", "20"],
+      ["3", "30"],
+      ["", ""],
+      ["", ""],
+    ],
+  });
+  await cell(page, 3, 0).dblclick();
+  const input = page.locator(".cell-input");
+  await page.keyboard.type("=su");
+  const list = page.locator(".completion.names");
+  await expect(list).toContainText("SUM");
+  await page.keyboard.press("Tab");
+  await expect(input).toHaveValue("=SUM(");
+  // up three times with ⇧ on the way: the range
+  await page.keyboard.press("ArrowUp");
+  await expect(input).toHaveValue("=SUM(A3");
+  await page.keyboard.press("Shift+ArrowUp");
+  await page.keyboard.press("Shift+ArrowUp");
+  await expect(input).toHaveValue("=SUM(A1:A3");
+  await expect(table(page).locator("td.read")).toHaveCount(3);
+  await page.keyboard.type(")*");
+  await cell(page, 0, 1).click();
+  await cell(page, 1, 1).click();
+  await expect(input).toHaveValue("=SUM(A1:A3)*B2");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 3, 0)).toContainText("120");
+  // dragged over, and named as another language's spreadsheet does
+  await cell(page, 3, 1).click();
+  await page.keyboard.type("=SOMA(");
+  const [a, b] = [await cell(page, 0, 1).boundingBox(), await cell(page, 2, 1).boundingBox()];
+  await page.mouse.move(a!.x + 10, a!.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(b!.x + 10, b!.y + 10, { steps: 4 });
+  await page.mouse.up();
+  await expect(input).toHaveValue("=SOMA(B1:B3");
+  // the bracket left open is closed
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 3, 1)).toContainText("60");
+  expect((await stored(page)).rows[3]).toEqual(["=SUM(A1:A3)*B2", "=SUM(B1:B3)"]);
+  // a function picked with the mouse; at the edge there is no cell to point at
+  await cell(page, 4, 0).click();
+  await page.keyboard.type("=med");
+  await list.getByRole("option", { name: /^AVERAGE\b/ }).click();
+  await expect(input).toHaveValue("=AVERAGE(");
+  await page.keyboard.press("ArrowLeft");
+  await expect(input).toHaveValue("=AVERAGE(");
+  await page.keyboard.press("Escape");
+});
+
+test("an error in a cell is said whole, with its units as they are read", async ({ page }) => {
+  await openDoc(page, {
+    rows: [
+      ["2 m", "3 m^2"],
+      ["=A1+B1", ""],
+    ],
+  });
+  const said = table(page).locator(".sheet-error");
+  await cell(page, 1, 0).hover();
+  await expect(said).toHaveText("cannot add a length (m) and an area (m²)");
+  await cell(page, 0, 1).hover();
+  await expect(said).toHaveCount(0);
+  await cell(page, 1, 0).dblclick();
+  await expect(said).toBeVisible();
+  const fits = await said.evaluate((e) => e.scrollWidth <= e.clientWidth + 1);
+  expect(fits).toBe(true);
 });

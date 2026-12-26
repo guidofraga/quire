@@ -200,6 +200,12 @@ export interface InlineHost {
   /** Where the caret starts, and a key to give the formula once it is open. */
   start: Start;
   then?: string;
+  /** Characters typed before the editor was here, given to it as if typed in it. */
+  typed?: string;
+  /** A space with `rest` after it: true when it makes the formula text again. */
+  prose?(rest: string): boolean;
+  /** Enter: true when it ends the edit whatever the caret is in. */
+  enter?(): boolean;
   /** Out of the formula, into the text (`at`: where the caret was on screen, for ↑ ↓). */
   exit(how: Exit, at: Spot | null): void;
   /** The history it goes by; without it, one of its own. */
@@ -241,7 +247,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     return settleSlots(key(s, "End"));
   };
   let s = begin();
-  const history = new History(s);
+  let history = new History(s);
   const initialTree = toLinear(s);
   /** What was last written to the document: nothing until the formula changes. */
   let sent = initialText;
@@ -339,7 +345,8 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
 
   const type = (text: string) => {
     const chars = [...text.replace(/\r\n?/g, "\n")];
-    for (const ch of chars) {
+    for (const [k, ch] of chars.entries()) {
+      if (ch === " " && inline?.prose?.(chars.slice(k + 1).join(""))) return;
       // a word and a space at the start of a new region: prose, not math (as in the linear editor)
       if (ch === " " && proseHere()) {
         convertEditing("text", `${plainWords(s) ?? ""} `);
@@ -1132,6 +1139,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
       case "Enter":
         e.preventDefault();
         hideCompletions();
+        if (inline?.enter?.()) return;
         // in a program Enter adds a line (docs/07-math-editing.md); ⌘Enter ends the edit from anywhere
         if ((e.metaKey || e.ctrlKey) && inline) inline.exit({ finish: true }, null);
         else if (e.metaKey || e.ctrlKey) finish();
@@ -1288,6 +1296,11 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     forgetMeanings(viewId);
     traceName();
     inline?.bind?.({ reload, focus: () => sink.focus({ preventScroll: true }) });
+    if (inline?.typed) {
+      type(inline.typed);
+      // one step: undone, it is the text it was
+      history = new History(s);
+    }
     // Backspace into the formula from the text after it: its last character goes
     if (inline?.then) press(inline.then);
   });
