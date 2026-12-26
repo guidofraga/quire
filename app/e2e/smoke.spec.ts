@@ -406,14 +406,14 @@ test("a region drag the system cancels keeps where it got to and stops following
   const box = (await region.boundingBox())!;
   const [x, y] = [box.x + 8, box.y + box.height / 2];
   await page.mouse.move(x, y);
-  const pressed = page.evaluate(
-    () =>
-      new Promise<number>((done) =>
-        window.addEventListener("pointerdown", (e) => done(e.pointerId), { once: true, capture: true }),
-      ),
-  );
+  // listening before the press, which would otherwise sometimes get there first
+  const pressed = await page.evaluateHandle(() => {
+    const seen = { pointer: 0 };
+    window.addEventListener("pointerdown", (e) => (seen.pointer = e.pointerId), { once: true, capture: true });
+    return seen;
+  });
   await page.mouse.down();
-  const pointer = await pressed;
+  const pointer = await pressed.evaluate((seen) => seen.pointer);
   await page.mouse.move(x + 90, y, { steps: 5 });
   const reached = await left();
   expect(reached).toBeGreaterThan(box.x);

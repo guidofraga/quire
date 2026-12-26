@@ -255,8 +255,9 @@ function lines(id: string) {
   for (const [root, top, bottom] of windows) {
     const tops = new Set<number>();
     for (const r of rects(root)) {
-      if (r.bottom <= top + 0.5 || r.top >= bottom - 0.5) continue;
-      if (r.top < top - 0.5 || r.bottom > bottom + 0.5) cut.push(`${Math.round(r.top)}..${Math.round(r.bottom)}`);
+      if (r.bottom <= top + 1.1 || r.top >= bottom - 1.1) continue;
+      // the font's box is taller than the line, by up to 1 px a side in Chromium, with nothing drawn there
+      if (r.top < top - 1.1 || r.bottom > bottom + 1.1) cut.push(`${Math.round(r.top)}..${Math.round(r.bottom)}`);
       tops.add(Math.round(r.top));
     }
     drawn += tops.size;

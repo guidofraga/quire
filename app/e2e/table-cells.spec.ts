@@ -613,10 +613,17 @@ test("what can't be drawn says so in its place, and the rest of the document goe
   const doc = join(dir, "Failing.quire");
   mkdirSync(doc, { recursive: true });
   const regions = [
-    { id: "p", kind: "plot2d", at: [36, 36], series: [null] },
+    { id: "p", kind: "plot2d", at: [36, 36], size: [300, 200], series: [{ y: "x" }] },
     { id: "r", kind: "math", at: [36, 400], expr: "1 + 1", show: "value" },
   ];
   writeFileSync(join(doc, "document.json"), JSON.stringify({ format: "quire/1", page: { view: "canvas" }, regions }));
+  // a file's own mistakes are mended as it opens: this one is in what the engine says to draw
+  await page.route("**/api/report", async (route) => {
+    const response = await route.fetch();
+    const report = (await response.json()) as { regions: { id: string; plot?: unknown }[] };
+    for (const r of report.regions) if (r.plot) r.plot = { series: [null], errors: [] };
+    await route.fulfill({ response, json: report });
+  });
   await page.goto(`/?open=${encodeURIComponent(doc)}`);
   await expect(page.locator('[data-region="p"] .draw-failed')).toContainText("This can't be drawn");
   await expect(page.locator('[data-region="r"]')).toContainText("2");
