@@ -9,6 +9,7 @@ const messages = {
   "app.untitled": "Untitled",
   "app.edited": "Edited",
   "app.saved": "Saved {name}",
+  "app.imagesNotInLink": "Reloading this page would lose the images: save the document to keep them",
   "app.downloaded": "Downloaded {name}",
   "app.exported": "Exported {name}",
   "app.cursorInText": "Put the cursor in text first",
@@ -358,6 +359,7 @@ const messages = {
   "share.send": "Share…",
   "share.failed": "Could not make a link: {error}",
   "share.noImages": "Links leave out images. Send the .quirez file to include them.",
+  "share.comments": "Comments go with the link: whoever opens it can read them.",
   "share.long": "Long link ({k}k characters): some chat apps cut it short.",
   "share.addressStopped":
     "The address bar no longer follows this document: it grew too long for a link. Save it as a file to keep your work.",

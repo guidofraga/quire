@@ -5,7 +5,7 @@
 import { createMemo, createRoot } from "solid-js";
 import { changeReview, reviewOf, today } from "./review";
 import { findDraft, layout, newId, state } from "./store";
-import type { Comment, Doc } from "./types";
+import type { Comment, Doc, Region } from "./types";
 
 /** Who wrote a comment, as the file has it: nothing when that isn't a name. */
 export const writer = (c: Comment): string => (typeof c.by === "string" ? c.by : "");
@@ -15,6 +15,22 @@ export function commentsOf(doc: Doc): Comment[] {
   const all = reviewOf(doc).comments;
   const text = (v: unknown) => typeof v === "string" && !!v;
   return Array.isArray(all) ? all.filter((c) => c && text(c.id) && text(c.region) && text(c.text)) : [];
+}
+
+/** A comment as the clipboard has it: whose it is, and what it says only for regions that were cut. */
+export type CarriedComment = Pick<Comment, "id" | "region"> & Partial<Comment>;
+
+/** What goes on the clipboard with these regions (areas with what is in them) for `bringComments`. */
+export function carriedComments(doc: Doc, regions: readonly Region[], cut: boolean): CarriedComment[] {
+  const ids = new Set<string>();
+  const walk = (r: Region) => {
+    ids.add(r.id);
+    if (Array.isArray(r.regions)) r.regions.forEach(walk);
+  };
+  regions.forEach(walk);
+  return commentsOf(doc)
+    .filter((c) => ids.has(c.region))
+    .map((c) => (cut ? { ...c } : { id: c.id, region: c.region }));
 }
 
 export interface Conversation {
@@ -64,16 +80,37 @@ const change = (fn: (all: Comment[]) => Comment[]) =>
 export const addComment = (region: string, by: string, text: string) =>
   change((all) => [...all, { id: newId(), region, by, date: today(), text }]);
 
-export const removeComment = (id: string) => change((all) => all.filter((c) => c?.id !== id));
+/** Takes out this one: a file may hold two with the same id. */
+export const removeComment = (one: Comment) =>
+  change((all) => {
+    const same = (c: Comment) => c?.id === one.id && c.region === one.region && c.text === one.text;
+    const at = all.findIndex(same);
+    return all.filter((_, i) => i !== at);
+  });
 
 export const removeConversation = (region: string) => change((all) => all.filter((c) => c?.region !== region));
 
-/** Comments on regions no longer in `d` go to the region each came back as (`renamed`, old id to new). */
-export function moveComments(d: Doc, renamed: ReadonlyMap<string, string>) {
-  for (const c of commentsOf(d)) {
+/**
+ * What was said about regions being pasted goes to the region each came back as (`renamed`, old id
+ * to new): the comments still in `d` whose region is gone, and those of regions cut from another
+ * document. Any other comment stays where it is, even on a region that had the same id.
+ */
+export function bringComments(d: Doc, carried: readonly CarriedComment[], renamed: ReadonlyMap<string, string>) {
+  const here = new Map(commentsOf(d).map((c) => [c.id, c]));
+  const arrived: Comment[] = [];
+  for (const c of carried) {
     const to = renamed.get(c.region);
-    if (to && !findDraft(d, c.region)) c.region = to;
+    const own = here.get(c.id);
+    if (!to) continue;
+    if (own) {
+      if (own.region === c.region && !findDraft(d, c.region)) own.region = to;
+    } else if (typeof c.text === "string" && c.text)
+      arrived.push({ ...c, by: writer(c as Comment), text: c.text, region: to });
   }
+  if (!arrived.length) return;
+  const review = reviewOf(d);
+  const all = Array.isArray(review.comments) ? review.comments : [];
+  d.meta = { ...d.meta, review: { ...review, comments: [...all, ...arrived] } };
 }
 
 export const resolveConversation = (region: string, resolved: boolean) =>

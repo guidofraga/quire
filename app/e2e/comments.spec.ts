@@ -209,3 +209,22 @@ test("a file with odd values where words should be still opens everything", asyn
   await expect(page.locator(".region.table")).toContainText("Ana");
   expect(errors).toEqual([]);
 });
+
+test("comments go with a region cut into another document, and the link says it carries them", async ({ page }) => {
+  await openDoc(page, { comments: [{ id: "1", region: "b", by: "Ana", text: "Check this." }] });
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("Comments go with the link");
+  await page.keyboard.press("Escape");
+  await page.locator('[data-region="b"]').click();
+  await page.keyboard.press("ControlOrMeta+x");
+  await expect(mark(page, "b")).toHaveCount(0);
+  await page.evaluate(async () => {
+    const store = await import(/* @vite-ignore */ `/src/${"store"}.ts`);
+    store.loadDoc({ format: "quire/1", regions: [] }, null);
+  });
+  await expect(page.locator(".region.math")).toHaveCount(0);
+  await page.mouse.click(300, 400);
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(page.locator(".region.math .comment-mark")).toHaveAccessibleName("1 comment");
+  await expect(page.locator(".region.math .comment-mark")).toHaveAttribute("title", /Ana: Check this\./);
+});

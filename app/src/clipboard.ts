@@ -2,6 +2,7 @@
 // as a custom type and inside the HTML (the async clipboard API and some systems keep only
 // the standard types). Other apps get HTML (formatted text, MathML, tables) and plain text.
 // What other apps paste in becomes regions: lines of text, LaTeX as linear math, HTML tables.
+import type { CarriedComment } from "./comments";
 import type { Range } from "./formats";
 import { exact } from "./symbols";
 import type { Region } from "./types";
@@ -12,6 +13,8 @@ export const REGIONS_TYPE = "application/x-quire-regions";
 export interface Clip {
   regions: Region[];
   assets: Record<string, string>;
+  /** What was said about the regions (comments.ts). */
+  comments?: CarriedComment[];
 }
 
 // ---------------------------------------------------------------------------
@@ -34,7 +37,7 @@ export function assetRefs(regions: Region[]): Set<string> {
 }
 
 export function encodeClip(clip: Clip): string {
-  return JSON.stringify({ quire: 1, regions: clip.regions, assets: clip.assets });
+  return JSON.stringify({ quire: 1, regions: clip.regions, assets: clip.assets, comments: clip.comments });
 }
 
 export function decodeClip(json: string | null | undefined): Clip | null {
@@ -45,8 +48,11 @@ export function decodeClip(json: string | null | undefined): Clip | null {
     if (Array.isArray(v)) return validRegions(v) ? { regions: v, assets: {} } : null;
     if (!v || !validRegions(v.regions)) return null;
     const assets = v.assets && typeof v.assets === "object" ? v.assets : {};
+    const id = (x: unknown) => typeof x === "string" && !!x;
+    const comments = Array.isArray(v.comments) ? v.comments.filter((c) => c && id(c.id) && id(c.region)) : [];
     return {
       regions: v.regions,
+      ...(comments.length && { comments }),
       assets: Object.fromEntries(Object.entries(assets).filter(([, u]) => typeof u === "string")),
     };
   } catch {
@@ -76,7 +82,9 @@ function fromBase64(b64: string): string {
 }
 
 /** The HTML put on the clipboard: what other apps show, carrying the regions for Quire. */
-export function clipHtml(body: string, clip: Clip): string {
+export function clipHtml(body: string, { comments, ...rest }: Clip): string {
+  // it may be pasted in a message: what was said about the regions stays out of it
+  const clip = { ...rest, ...(comments && { comments: comments.map(({ id, region }) => ({ id, region })) }) };
   return `<meta charset="utf-8"><div ${CLIP_ATTR}="${toBase64(encodeClip(clip))}">${body}</div>`;
 }
 
@@ -244,6 +252,9 @@ function cellText(cell: Element): string {
     .join("\n");
 }
 
+/** The most cells a pasted table may take, merged ones counted whole. */
+const MAX_PASTED = 200_000;
+
 /**
  * The table in pasted HTML, when the HTML is essentially that table (a selection of cells
  * in a spreadsheet, a table copied from Word or a web page). Merged cells are spread over
@@ -271,6 +282,8 @@ export function tableFromHtml(
     (tr.getAttribute("height") === "0" || /display:\s*none/i.test(tr.getAttribute("style") ?? "")) &&
     !(tr.textContent ?? "").trim();
   while (trs.length > 1 && widthsOnly(trs.at(-1))) trs.pop();
+  // spans are only what the page says they are: a small one can ask for millions of cells
+  let room = MAX_PASTED;
   trs.forEach((tr, r) => {
     rows[r] ??= [];
     taken[r] ??= [];
@@ -280,6 +293,7 @@ export function tableFromHtml(
       while (taken[r][c]) c++;
       const span = Math.max(1, Math.min(50, Number(cell.getAttribute("colspan")) || 1));
       const down = Math.max(1, Math.min(500, Number(cell.getAttribute("rowspan")) || 1));
+      if ((room -= span * down) < 0) return;
       if (span > 1 || down > 1) merged.push({ r0: r, r1: r + down - 1, c0: c, c1: c + span - 1 });
       for (let dr = 0; dr < down; dr++) {
         rows[r + dr] ??= [];
