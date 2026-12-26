@@ -1012,6 +1012,14 @@ fn a_cover_page_keeps_its_space_in_word() -> TestResult {
     assert_eq!(cover[0], 3825);
     // anywhere else the space is closed up
     assert_eq!(spaces("# Roof beam")?, [0_i64; 0]);
+    // a title over the calculation itself is no cover, though a page break follows
+    let mut page = doc("{.title .center}\n# Roof beam");
+    let line = serde_json::json!({"id": "x", "kind": "math", "expr": "q := 3 kN", "at": [0, 700]});
+    page["regions"].as_array_mut().ok_or("regions")?.push(line);
+    let files = unpack(&crate::export_docx(&page, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    let wide = |n: &roxmltree::Node| attr(n, "before").and_then(|b| b.parse::<i64>().ok()) > Some(1000);
+    assert!(!xml.descendants().any(|n| is(&n, W, "spacing") && wide(&n)));
     Ok(())
 }
 

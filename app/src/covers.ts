@@ -167,7 +167,8 @@ export function insertCover(kind: CoverKind) {
     for (const r of d.regions) r.at = [r.at[0], r.at[1] + move];
     d.regions.push(...made, { id: newId(), kind: "pagebreak", at: [0, end] });
     const page = (d.page ??= {});
-    if (page.header || page.footer) page.firstPage = { ...page.firstPage, header: false, footer: false };
+    // one added later stays off the cover too
+    page.firstPage = { ...page.firstPage, header: false, footer: false };
   });
   const first = made.find((r) => r.text?.toString().startsWith("{.title"))!;
   setState({ selection: [first.id], caret: null });

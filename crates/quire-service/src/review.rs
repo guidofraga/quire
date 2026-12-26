@@ -14,7 +14,8 @@ use crate::{Result, assets, canonical, store_json};
 pub(crate) const ROLES: [&str; 3] = ["prepared", "checked", "approved"];
 
 /// A mark of what the document says: the same after it is saved and opened again, another once a
-/// line, a value, the text, an image or a setting changes. Where regions sit doesn't count unless
+/// line, a value, the text, an image or a setting changes. A highlight or a box counts too: it says
+/// what to look at, and whoever signed didn't see it. Where regions sit doesn't count unless
 /// their order changes, nor do the title (a note's is its file's name), the signatures themselves
 /// and the block that prints them.
 ///
