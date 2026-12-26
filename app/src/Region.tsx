@@ -824,8 +824,23 @@ function ChecksBody(props: { p: Placed }) {
 /** A line's note as its row in a summary has it, beside the math. */
 function noteBeside(id: string): string {
   const note = state.report?.html[`${id}:note`];
-  return note ? ` <span class="checks-note">${note}</span>` : "";
+  // the row goes to the line: a link in its note is only words here
+  return note ? ` <span class="checks-note">${note.replace(/<\/?a\b[^>]*>/gi, "")}</span>` : "";
 }
+
+/** A row of a contents list or a summary goes to its region, by a click or by the keyboard. */
+const goesTo = (id: () => string) => ({
+  role: "link" as const,
+  tabIndex: 0,
+  onPointerDown: (ev: PointerEvent) => ev.stopPropagation(),
+  onClick: () => revealRegion(id()),
+  onKeyDown: (ev: KeyboardEvent) => {
+    if (ev.key !== "Enter" || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    revealRegion(id());
+  },
+});
 
 function CheckRow(props: { c: Check; start: number }) {
   // regions keep their identity across layouts, so this changes only when the row shows another region
@@ -848,13 +863,7 @@ function CheckRow(props: { c: Check; start: number }) {
     return math + noteBeside(props.c.id);
   });
   return (
-    <div
-      class="contents-row"
-      data-ref={props.c.id}
-      onPointerDown={(ev) => ev.stopPropagation()}
-      onClick={() => revealRegion(props.c.id)}
-      title={t("region.goTo")}
-    >
+    <div class="contents-row" data-ref={props.c.id} {...goesTo(() => props.c.id)} title={t("region.goTo")}>
       <span class="checks-mark" classList={{ pass: props.c.pass, fail: !props.c.pass }}>
         {props.c.pass ? "✓" : "✗"}
       </span>
@@ -896,8 +905,7 @@ function InputRow(props: { input: Input; start: number }) {
     <div
       class="contents-row"
       data-ref={props.input.region}
-      onPointerDown={(ev) => ev.stopPropagation()}
-      onClick={() => revealRegion(props.input.region)}
+      {...goesTo(() => props.input.region)}
       title={t("region.goTo")}
     >
       <span class="contents-label" innerHTML={label()} />
@@ -1042,8 +1050,7 @@ function ContentsBody(props: { p: Placed }) {
             <div
               class={`contents-row lvl-${e().level}`}
               data-ref={e().id}
-              onPointerDown={(ev) => ev.stopPropagation()}
-              onClick={() => revealRegion(e().id)}
+              {...goesTo(() => e().id)}
               title={t("region.goTo")}
             >
               <Show when={e().number}>

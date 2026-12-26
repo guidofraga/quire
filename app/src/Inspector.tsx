@@ -502,27 +502,30 @@ function CellFields() {
           />
         </Field>
       </div>
-      <div class="insp-row">
-        <Field label={t("inspector.unit")} hint={t("inspector.unitHint")}>
-          <Text
-            value={activeFormat().unit}
-            mono
-            inCell
-            placeholder={t("inspector.columnLower")}
-            onCommit={(v) => styleCells("unit", v || undefined)}
-          />
-        </Field>
-        <Field label={t("inspector.decimals")}>
-          <Num
-            value={activeFormat().decimals}
-            placeholder={t("inspector.columnLower")}
-            min={0}
-            max={15}
-            inCell
-            onCommit={(v) => styleCells("decimals", v === undefined ? undefined : Math.round(v))}
-          />
-        </Field>
-      </div>
+      {/* a choice shows its options as they are written */}
+      <Show when={!activeChoice()}>
+        <div class="insp-row">
+          <Field label={t("inspector.unit")} hint={t("inspector.unitHint")}>
+            <Text
+              value={activeFormat().unit}
+              mono
+              inCell
+              placeholder={t("inspector.columnLower")}
+              onCommit={(v) => styleCells("unit", v || undefined)}
+            />
+          </Field>
+          <Field label={t("inspector.decimals")}>
+            <Num
+              value={activeFormat().decimals}
+              placeholder={t("inspector.columnLower")}
+              min={0}
+              max={15}
+              inCell
+              onCommit={(v) => styleCells("decimals", v === undefined ? undefined : Math.round(v))}
+            />
+          </Field>
+        </div>
+      </Show>
       <Show when={mathSelected()}>
         <Field label={t("inspector.display")} hint={t("inspector.cellDisplayHint")}>
           <Select<ResultDisplay>
@@ -739,7 +742,12 @@ function AppearanceFields(props: { ids: string[] }) {
           role="radiogroup"
           aria-labelledby="insp-highlight"
           ref={row}
-          onKeyDown={(e) => arrowFocus(e, [...row.querySelectorAll<HTMLElement>("button")], "horizontal")}
+          onKeyDown={(e) => {
+            const was = document.activeElement;
+            arrowFocus(e, [...row.querySelectorAll<HTMLElement>("button")], "horizontal");
+            // in a radio group the arrows choose, and not only move
+            if (document.activeElement !== was) (document.activeElement as HTMLElement).click();
+          }}
         >
           <For each={colors}>
             {([color, name], i) => (

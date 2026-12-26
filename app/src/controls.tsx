@@ -127,8 +127,12 @@ export function Select<T extends string>(props: {
         const at = e.target as Node;
         if (!list?.contains(at) && !button.contains(at)) close();
       };
-      const scrolled = (e: Event) => {
-        if (!list?.contains(e.target as Node)) close();
+      const opened = button.getBoundingClientRect();
+      const scrolled = () => {
+        // a scroll that ended as the list opened is told only now (Chromium): the list closes when
+        // its button has moved away from it
+        const now = button.getBoundingClientRect();
+        if (Math.abs(now.top - opened.top) > 1 || Math.abs(now.left - opened.left) > 1) close();
       };
       queueMicrotask(place);
       window.addEventListener("pointerdown", down, true);
