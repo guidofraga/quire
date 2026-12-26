@@ -1,6 +1,7 @@
 // What ⌘K offers and in what order: the commands by area (as the menus group them), the ones
 // used lately first, and the notebook's commands first in a notebook and last outside one.
 // No UI here, so the order can be tested; Palette.tsx draws it.
+import { fold } from "./fold";
 import type { Key } from "./i18n";
 import type { IconName } from "./icons";
 
@@ -77,9 +78,9 @@ export function rememberCommand(id: string) {
 // Ranking
 // ---------------------------------------------------------------------------
 
-/** Lower is better; null when it doesn't match. Prefix, word start, anywhere, then letters in order. */
+/** Lower is better; null when it doesn't match; `query` is folded (fold.ts). Prefix, word start, anywhere, then letters in order. */
 export function score(label: string, query: string): number | null {
-  const l = label.toLowerCase();
+  const l = fold(label);
   if (l.startsWith(query)) return 0;
   if (new RegExp(`(^|[\\s(—-])${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(l)) return 1;
   if (l.includes(query)) return 2;
@@ -107,7 +108,7 @@ export interface Section {
  */
 export function arrange(all: Item[], query: string, recent: string[], inNotebook: boolean, limit = 150): Section[] {
   const order = groupOrder(inNotebook);
-  const q = query.trim().toLowerCase();
+  const q = fold(query.trim());
   const recentAt = (it: Item) => (it.command ? recent.indexOf(it.command) : -1);
   // the few most recent commands that are on offer now
   const offered = new Set(

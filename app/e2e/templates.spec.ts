@@ -1,4 +1,5 @@
 // End to end: the built-in templates, from the Welcome screen and the Templates dialog.
+import { idle } from "./idle";
 import { expect, type Page, test } from "./test";
 
 /** Each built-in template, and what its status bar says about its checks (none for a note). */
@@ -63,3 +64,71 @@ for (const [name, checks] of BUILTIN) {
     await expect(page.locator(".region.error, .inline-error")).toHaveCount(0);
   });
 }
+
+/** Pairs of regions that lie over each other, and regions past the text's right edge. */
+const collisions = (page: Page) =>
+  page.evaluate(() => {
+    const boxes = [...document.querySelectorAll<HTMLElement>(".region[data-region]")].map((el) => {
+      const sheet = el.closest(".sheet")?.getBoundingClientRect();
+      return {
+        id: el.dataset.region ?? "",
+        box: el.getBoundingClientRect(),
+        edge: sheet ? sheet.right - 76 : Infinity,
+      };
+    });
+    const out = boxes.filter((b) => b.box.right > b.edge + 16).map((b) => `${b.id} past the margin`);
+    boxes.forEach((a, i) => {
+      for (const b of boxes.slice(i + 1)) {
+        const w = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+        const h = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+        if (w > 1 && h > 1) out.push(`${a.id} over ${b.id}`);
+      }
+    });
+    return out;
+  });
+
+// longer words than in English, in the same places
+for (const [lang, all] of [
+  ["pt-BR", "Todos os modelos"],
+  ["es", "Todas las plantillas"],
+])
+  for (const part of [0, 1, 2])
+    test(`the templates in ${lang} have room for their words, ${part + 1} of 3`, async ({ page, browserName }) => {
+      test.skip(browserName !== "webkit", "the same fonts and words: one browser is enough");
+      await page.addInitScript((uiLang) => localStorage.setItem("quire.prefs", JSON.stringify({ uiLang })), lang);
+      for (let i = part; i < BUILTIN.length; i += 3) {
+        await page.goto("/");
+        await page.getByRole("button", { name: new RegExp(all) }).click();
+        await page.locator(".template-card:has(svg.welcome-thumb)").nth(i).click();
+        await expect(page.locator(".region.math").first()).toBeVisible();
+        await idle(page);
+        await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 400))));
+        expect.soft(await collisions(page), `template ${i + 1}`).toEqual([]);
+        await expect(page.locator(".region.error, .inline-error")).toHaveCount(0);
+      }
+    });
+
+test("your name and company go into a template, and its words can be found without accents", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "quire.prefs",
+      JSON.stringify({ uiLang: "pt-BR", author: "Ana Souza", company: "Pontes Ltda." }),
+    ),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: /Viga biapoiada/ }).click();
+  await expect(page.locator(".region.table").first()).toContainText("Ana Souza");
+  await expect(page.locator(".sheet").first()).toContainText("Pontes Ltda.");
+  // ⌘K, without the accents
+  await page.keyboard.press("Meta+k");
+  await page.keyboard.type("configuracoes");
+  await expect(page.getByRole("option", { name: /Configurações…/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  // the help is searched the same way
+  await page.keyboard.press("F1");
+  const help = page.getByRole("dialog", { name: "Ajuda do Quire" });
+  await help.getByRole("searchbox").fill("funcoes ajuste unidades");
+  await expect(help.locator("tr")).toHaveCount(1);
+  await expect(help.getByRole("link", { name: "Relatar um problema" })).toBeVisible();
+  await expect(help).toContainText(/Quire \d+\.\d+\.\d+/);
+});

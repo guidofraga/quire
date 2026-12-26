@@ -1,6 +1,7 @@
 // A template's first page in miniature, for the Welcome screen and the templates dialog.
 import { createResource, For } from "solid-js";
-import { api, type TemplateInfo } from "./api";
+import type { TemplateInfo } from "./api";
+import { openTemplate, templateLang } from "./openTemplate";
 import { type Shape, thumbnail, type Thumbnail } from "./thumbnail";
 
 /** First pages of the templates, drawn once per session (a template rarely changes meanwhile). */
@@ -33,7 +34,7 @@ export function cancelThumbs() {
 }
 
 const thumbOf = (t: TemplateInfo) => {
-  const key = `${t.id}\n${t.name}`;
+  const key = `${t.id}\n${t.name}\n${templateLang()}`;
   const known = thumbs.get(key);
   if (known) return known;
   const made = new Promise<Thumbnail | null>((resolve) => {
@@ -44,8 +45,7 @@ const thumbOf = (t: TemplateInfo) => {
     queue.push({
       key,
       start: () =>
-        void api
-          .openTemplate(t.id)
+        void openTemplate(t)
           .then(
             ({ doc }) => thumbnail(doc),
             () => null,

@@ -178,7 +178,12 @@ fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
             serde_json::to_value(quire_service::templates::list(&templates_dir())).map_err(|e| e.to_string())
         }
         "open_template" => serde_json::to_value(
-            quire_service::templates::document(&templates_dir(), arg(body, "id")?).map_err(err)?,
+            quire_service::templates::document_in(
+                &templates_dir(),
+                arg(body, "id")?,
+                body["lang"].as_str().unwrap_or_default(),
+            )
+            .map_err(err)?,
         )
         .map_err(|e| e.to_string()),
         "save_template" => {

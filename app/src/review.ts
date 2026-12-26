@@ -7,11 +7,12 @@ import { unwrap } from "solid-js/store";
 import { api, isWeb, type Version } from "./api";
 import { ensureDocId } from "./history";
 import { commitEditing, loadCount, state, updateDoc } from "./store";
+import { prefs } from "./settings";
 import type { Doc, Review, Revision, Role } from "./types";
 
-/** The name last signed or commented with, on this computer. */
+/** The name last signed or commented with, on this computer; before that, the author in Settings. */
 const SIGNER = "quire.signer";
-export const signer = () => localStorage.getItem(SIGNER) ?? "";
+export const signer = () => localStorage.getItem(SIGNER) || prefs.author.trim();
 export const setSigner = (name: string) => localStorage.setItem(SIGNER, name);
 
 export const ROLES: Role[] = ["prepared", "checked", "approved"];

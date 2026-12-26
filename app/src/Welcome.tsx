@@ -18,6 +18,7 @@ import { Icon, type IconName } from "./icons";
 import logoUrl from "./assets/logo-mark.png";
 import { recentList } from "./recent";
 import { openTemplatesFrom } from "./TemplatesDialog";
+import { openTemplate as fromTemplate } from "./openTemplate";
 import { cancelThumbs, TemplateThumb } from "./TemplateThumb";
 import { templateDescription, templateName } from "./templateNames";
 import { Select } from "./controls";
@@ -132,7 +133,7 @@ function Screen(props: Props) {
     // the document being opened comes first: the miniatures wait
     cancelThumbs();
     try {
-      const { doc, origin } = await api.openTemplate(t.id);
+      const { doc, origin } = await fromTemplate(t);
       if (await props.openTemplate(doc, origin)) close();
     } catch (e) {
       flash(tr("errors.openTemplate", { error: (e as Error).message }));
@@ -190,6 +191,7 @@ function Screen(props: Props) {
               {tile("folder")}
               <span>
                 <b>{tr("welcome.open")}</b>
+                <small>{tr("welcome.openKinds")}</small>
               </span>
               {key(`${mod}O`)}
             </button>

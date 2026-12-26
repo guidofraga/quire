@@ -3,6 +3,8 @@
 // side of this plain interface is in crates/quire-web/src/lib.rs. It runs in a Web Worker
 // (engine.worker.ts), so the page stays responsive while a document is worked out.
 
+import { t } from "./i18n";
+
 type Answer = { id: number; ok?: boolean; text?: string; ms?: number; error?: string };
 
 let worker: Worker | null = null;
@@ -22,7 +24,7 @@ function keepWatch() {
   if (!waiting.size) return;
   // a computer that slept wakes with the time already up: the engine gets a moment more
   watch = setTimeout(
-    () => (watch = setTimeout(() => stop("the Quire engine took too long to answer"), 5_000)),
+    () => (watch = setTimeout(() => stop(t("errors.engineSlow")), 5_000)),
     answered ? STUCK_AFTER : DOWNLOAD_WITHIN,
   );
 }
@@ -46,7 +48,7 @@ function start(): Worker {
     keepWatch();
     w?.resolve(e.data);
   };
-  w.onerror = (e) => stop(e.message || "the Quire engine stopped");
+  w.onerror = (e) => stop(e.message || t("errors.engineStopped"));
   // relative to the page, not to the worker's script: the download starts now, beside the app's own
   w.postMessage({ id: 0, url: new URL(`${import.meta.env.BASE_URL}quire_web.wasm`, document.baseURI).href });
   return (worker = w);

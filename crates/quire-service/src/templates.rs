@@ -189,8 +189,15 @@ fn yours(dir: &Path, id: &str) -> Result<PathBuf> {
 }
 
 pub fn document(dir: &Path, id: &str) -> Result<TemplateDocument> {
+    document_in(dir, id, "en")
+}
+
+/// A new document from a template, a built-in one with its words in `lang` (a tag such as
+/// `pt-BR`) when it is translated. Yours keep the words you wrote.
+pub fn document_in(dir: &Path, id: &str, lang: &str) -> Result<TemplateDocument> {
     if let Some(b) = BUILTIN.iter().find(|b| b.id == id) {
         let mut doc = serde_json::from_str(b.json)?;
+        crate::template_lang::translate(&mut doc, lang);
         crate::upgrade_names(&mut doc);
         return Ok(TemplateDocument { doc, origin: None });
     }
