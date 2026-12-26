@@ -79,6 +79,8 @@ import {
 import { openComments } from "./CommentPanel";
 import { bringComments, type CarriedComment, carriedComments, conversationOn } from "./comments";
 import { HIGHLIGHTS } from "./colors";
+import { setControl } from "./Control";
+import { controlOf, settingOf } from "./setting";
 import { allBordered, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
 import type { Region, RegionView } from "./types";
 
@@ -687,6 +689,23 @@ export const isImagePath = (p: string) => IMAGE_EXT.test(p);
 
 /** More / Fewer Decimals for one result, as in a spreadsheet. */
 /** Where the note goes: one of four sides, or a note to add (it opens in the Inspector). */
+/** A slider or a field on a line that gives a number. */
+function controlItems(id: string, r: Region): MenuItems {
+  const now = controlOf(r)?.type ?? null;
+  if (!now && !settingOf(r.expr)) return [];
+  const item = (label: Key, type: "slider" | "field" | null) => ({
+    label: t(label),
+    checked: now === type,
+    run: () => (closeMenu(), setControl(id, type)),
+  });
+  return [
+    {
+      label: t("control.control"),
+      submenu: [item("control.none", null), item("control.slider", "slider"), item("control.field", "field")],
+    },
+  ];
+}
+
 function noteItems(id: string, r: Region, addNote: () => void): MenuItems {
   if (!r.note) return [{ label: t("menu.addNote"), run: addNote }, null];
   const side = noteSide(r.notePosition);
@@ -837,6 +856,8 @@ export function installContextMenus(run: (command: string) => void) {
             { label: t("menu.insertPlot3d"), run: go("insert_plot3d") },
             { label: t("menu.insertSolve"), run: go("insert_solve") },
             { label: t("menu.insertChoice"), run: go("insert_choice") },
+            { label: t("menu.insertSlider"), run: go("insert_slider") },
+            { label: t("menu.insertField"), run: go("insert_field") },
             { label: t("menu.insertArea"), run: go("insert_area") },
             { label: t("menu.insertPageBreak"), shortcut: "⌘↩", run: go("insert_pagebreak") },
             null,
@@ -937,6 +958,7 @@ export function installContextMenus(run: (command: string) => void) {
         // how the result shows: only for a line that shows one
         ...(r.show ? [{ label: t("menu.display"), submenu: displayItems([id]) }] : []),
         ...(r.show === "value" ? decimalsItems(id, r) : []),
+        ...controlItems(id, r),
         {
           label: t("menu.exclude"),
           checked: !!r.disabled,

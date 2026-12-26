@@ -90,6 +90,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("insert_area", "Area"),
     ("insert_solve", "Solve Block"),
     ("insert_choice", "Choice"),
+    ("insert_slider", "Slider"),
+    ("insert_field", "Number Field"),
     ("insert_pagebreak", "Page Break"),
     ("insert_toc", "Table of Contents"),
     ("insert_figures", "List of Figures"),

@@ -2152,19 +2152,23 @@ export function insertRegion(region: Omit<Region, "id">) {
   return id;
 }
 
-export function updateRegion(id: string, patch: Partial<Region> | ((r: Region) => void), joinKind?: string) {
-  // a burst of the same keyboard change (`joinKind`) is one undo step
+export function updateRegion(id: string, patch: Partial<Region> | ((r: Region) => void), joinKind?: string | null) {
+  // a burst of the same keyboard change (`joinKind`) is one undo step; `null`: part of a step
+  // the caller keeps (`undoSession`, or the one just taken)
   if (joinKind) checkpointJoining(joinKind, [id]);
-  mutate((d) => {
-    const r = findDraft(d, id);
-    if (!r) return;
-    if (typeof patch === "function") patch(r);
-    else
-      for (const [k, v] of Object.entries(patch)) {
-        if (v === undefined || v === null || v === "") delete (r as Record<string, unknown>)[k];
-        else (r as Record<string, unknown>)[k] = v;
-      }
-  }, !joinKind);
+  mutate(
+    (d) => {
+      const r = findDraft(d, id);
+      if (!r) return;
+      if (typeof patch === "function") patch(r);
+      else
+        for (const [k, v] of Object.entries(patch)) {
+          if (v === undefined || v === null || v === "") delete (r as Record<string, unknown>)[k];
+          else (r as Record<string, unknown>)[k] = v;
+        }
+    },
+    joinKind === undefined || joinKind === "",
+  );
 }
 
 export function updateDoc(fn: (d: Doc) => void) {

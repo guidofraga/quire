@@ -22,8 +22,8 @@ use crate::{Here, Report};
 
 /// Keys that only say where a region is drawn or how it looks. The engine reads none of them
 /// (the position matters through the order, which the fingerprint takes as it is evaluated).
-const LAYOUT: [&str; 10] =
-    ["at", "size", "style", "keep", "color", "background", "border", "lines", "formats", "merged"];
+const LAYOUT: [&str; 11] =
+    ["at", "size", "style", "keep", "color", "background", "border", "lines", "formats", "merged", "control"];
 
 /// What a cell's format says about its result; the rest of `formats` is its looks.
 const CELL_RESULT: [&str; 4] = ["unit", "decimals", "display", "number"];

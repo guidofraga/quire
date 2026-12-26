@@ -1,6 +1,7 @@
 import { headerRoom } from "./HeaderFooterBand";
 import { goToRelated } from "./related";
 import { openChoice } from "./Choice";
+import { focusControl } from "./Control";
 import { t } from "./i18n";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import { focusedTextField } from "./fieldKeys";
@@ -730,6 +731,17 @@ export function Canvas() {
     ) {
       e.preventDefault();
       openChoice(sel[0]);
+      return;
+    }
+    // a slider or a field on the selected line: Space or ⌥↓ takes the keyboard to it (Control.tsx)
+    if (
+      sel.length === 1 &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      ((e.key === " " && !e.altKey) || (e.key === "ArrowDown" && e.altKey)) &&
+      focusControl(sel[0])
+    ) {
+      e.preventDefault();
       return;
     }
     if (e.key === " " && !e.repeat) {

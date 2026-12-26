@@ -309,6 +309,15 @@ export interface CellFormat {
 }
 
 /** A region of document.json (docs/02-file-format.md §4). Unknown keys are preserved. */
+export interface Control {
+  type: "slider" | "field";
+  /** Numbers in the unit the line was written in when they were set, which is `unit`. */
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+}
+
 export interface Region {
   id: string;
   kind: string;
@@ -331,6 +340,8 @@ export interface Region {
   show?: "value" | "symbolic";
   mode?: "numeric" | "symbolic";
   hideInput?: boolean;
+  /** How the page lets a reader change the number of `name := number unit`; see setting.ts. */
+  control?: Control;
   display?: {
     unit?: string;
     decimals?: number;

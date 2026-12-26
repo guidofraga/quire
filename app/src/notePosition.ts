@@ -28,7 +28,8 @@ export function noteSide(position: string | undefined): NoteSide {
 }
 
 const regionEl = (id: string) => document.querySelector<HTMLElement>(`[data-region="${CSS.escape(id)}"]`);
-const formulaEl = (el: HTMLElement) => el.querySelector<HTMLElement>(".math-line > .m, .math-line > .raw");
+const formulaEl = (el: HTMLElement) =>
+  el.querySelector<HTMLElement>(".math-line > .m, .math-line > .math-set, .math-line > .raw");
 
 /** Screen pixels per document unit: the canvas is zoomed, and the page view scaled. */
 function scaleOf(el: HTMLElement): number {

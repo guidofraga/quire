@@ -36,6 +36,8 @@ const PATHS = {
   plot3d: "M8 2l5.5 3v6L8 14l-5.5-3V5zM2.5 5L8 8l5.5-3M8 8v6",
   area: "M2.5 3h11v3h-11zM4.5 9h9M4.5 12h9M2.5 8v5",
   solve: "M3 4.5h10M3 8h10M3 11.5h5.5M10 11.2l1.4 1.4 2.6-3",
+  slider: "M1.5 8h4.5M10 8h4.5M10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0z",
+  field: "M1.5 5h13v6h-13zM4.5 6.7v2.6",
   choice: "M2.5 5h11v6h-11zM10 7.4l1.2 1.2 1.2-1.2M4.5 8h3.5",
   pageBreak: "M3.5 2v4h9V2M3.5 14v-4h9v4M1.5 8h2M6.5 8h3M12.5 8h2",
   ref: "M6.2 2.5l-1.4 11M11.2 2.5l-1.4 11M3 6h10.5M2.5 10H13",
