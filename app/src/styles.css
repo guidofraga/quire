@@ -77,7 +77,7 @@
   --ink: #1b1d22;
   /* the box round a region */
   --box: #4b5563;
-  --muted: #6b7280;
+  --muted: #636a77;
   --trace-name: rgba(234, 179, 8, 0.28);
   --trace-def: rgba(234, 179, 8, 0.9);
   --trace-use: rgba(234, 179, 8, 0.45);
@@ -3948,6 +3948,31 @@ button.diff-row:hover {
 
 .help-body {
   padding: 4px 18px 18px;
+}
+
+.help-search {
+  padding: 10px 18px 0;
+}
+
+.help-search .insp-input {
+  width: 100%;
+}
+
+.help-none {
+  margin: 18px 0;
+  color: var(--muted);
+}
+
+.help-foot {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 18px;
+  border-top: 1px solid var(--chrome-border);
+  color: var(--muted);
+}
+
+.help-foot a {
+  color: var(--chrome-ink);
 }
 
 .help-part h3 {

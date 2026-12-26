@@ -2,6 +2,7 @@
 // drawn `sec ≔ [W310×52 ▾]`. The engine lists the options and defines the variable
 // (quire-eval `choice.rs`); this file draws the choice on the page, opens its list (type to
 // filter, ↑↓ and Enter to pick, Esc to close) and keeps the pick in the file as `value`.
+import { fold as foldText } from "./fold";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { announce } from "./a11y";
@@ -96,8 +97,7 @@ function cellText(linear: string): string {
 }
 
 /** For type-ahead: no case, accents or spaces, and `×` typed as `x`. */
-const fold = (s: string) =>
-  s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/×/g, "x").replace(/\s+/g, "");
+const fold = (s: string) => foldText(s).replace(/×/g, "x").replace(/\s+/g, "");
 
 /** The options that match what is typed, best first: those that start with it, then those that contain it, then rows with a cell that does. */
 export function filterOptions(options: ChoiceOptionView[], query: string): number[] {

@@ -1,9 +1,11 @@
 // Help ▸ Quire Help: a one-page quick reference.
-import { createSignal, For, type JSX, onCleanup, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { useModal } from "./a11y";
-import { isMac, isWeb } from "./api";
+import { api, isMac, isTauri, isWeb } from "./api";
+import { fold } from "./fold";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { flash } from "./store";
 
 export const [helpOpen, setHelpOpen] = createSignal(false);
 
@@ -140,30 +142,31 @@ const notebook = (): Row[] => [
   [t("help.notebook.undo.keys", { keys: `${mod}Z` }), t("help.notebook.undo")],
 ];
 
-function Table(props: { rows: Row[]; code?: boolean }) {
-  return (
-    <table class="help-table">
-      <tbody>
-        <For each={props.rows}>
-          {([k, v]) => (
-            <tr>
-              <td>{props.code ? <code>{k.replaceAll(" →", "\u00a0→")}</code> : <kbd>{k}</kbd>}</td>
-              <td>{v}</td>
-            </tr>
-          )}
-        </For>
-      </tbody>
-    </table>
-  );
-}
-
-function Part(props: { title: string; children: JSX.Element }) {
+function Part(props: { title: string; rows: Row[]; code?: boolean }) {
   return (
     <section class="help-part">
       <h3>{props.title}</h3>
-      {props.children}
+      <table class="help-table">
+        <tbody>
+          <For each={props.rows}>
+            {([k, v]) => (
+              <tr>
+                <td>{props.code ? <code>{k.replaceAll(" →", "\u00a0→")}</code> : <kbd>{k}</kbd>}</td>
+                <td>{v}</td>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
     </section>
   );
+}
+
+/** The rows with every word of `query` in them; all of them under a title that has the words itself. */
+export function helpRows(title: string, rows: Row[], query: string): Row[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const has = (text: string) => words.every((w) => fold(text).includes(w));
+  return has(title) ? rows : rows.filter(([k, v]) => has(`${title} ${k} ${v}`));
 }
 
 export function HelpDialog() {
@@ -185,6 +188,21 @@ function Dialog() {
   };
   onMount(() => window.addEventListener("keydown", onKey, true));
   onCleanup(() => window.removeEventListener("keydown", onKey, true));
+  const [query, setQuery] = createSignal("");
+  const parts = () => [
+    { title: t("help.writing"), rows: writing() },
+    { title: t("help.math"), rows: syntax(), code: true },
+    { title: t("help.units"), rows: units(), code: true },
+    { title: t("help.functions"), rows: functions(), code: true },
+    { title: t("help.tables"), rows: tables(), code: true },
+    { title: t("help.notebook"), rows: notebook() },
+    { title: t("help.keyboard"), rows: keys() },
+  ];
+  const found = createMemo(() =>
+    parts()
+      .map((p) => ({ ...p, rows: helpRows(p.title, p.rows, query()) }))
+      .filter((p) => p.rows.length),
+  );
   let el!: HTMLDivElement;
   useModal(() => el);
   return (
@@ -196,29 +214,39 @@ function Dialog() {
             <Icon name="close" />
           </button>
         </header>
-        <div class="settings-body help-body" tabIndex={0} aria-label={t("help.heading")}>
-          <Part title={t("help.writing")}>
-            <Table rows={writing()} />
-          </Part>
-          <Part title={t("help.math")}>
-            <Table rows={syntax()} code />
-          </Part>
-          <Part title={t("help.units")}>
-            <Table rows={units()} code />
-          </Part>
-          <Part title={t("help.functions")}>
-            <Table rows={functions()} code />
-          </Part>
-          <Part title={t("help.tables")}>
-            <Table rows={tables()} code />
-          </Part>
-          <Part title={t("help.notebook")}>
-            <Table rows={notebook()} />
-          </Part>
-          <Part title={t("help.keyboard")}>
-            <Table rows={keys()} />
-          </Part>
+        <div class="help-search">
+          <input
+            type="search"
+            class="insp-input"
+            placeholder={t("help.search")}
+            aria-label={t("help.search")}
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            autofocus
+            spellcheck={false}
+          />
         </div>
+        <div class="settings-body help-body" tabIndex={0} aria-label={t("help.heading")}>
+          <For each={found()} fallback={<p class="help-none">{t("help.nothing", { query: query().trim() })}</p>}>
+            {(p) => <Part title={p.title} rows={p.rows} code={p.code} />}
+          </For>
+        </div>
+        <footer class="help-foot">
+          <span>{t("help.version", { version: __QUIRE_VERSION__ })}</span>
+          <a
+            href="https://github.com/guidofraga/quire/issues"
+            target="_blank"
+            rel="noopener"
+            onClick={(e) => {
+              // the desktop app's window opens no pages: the system's browser does
+              if (!isTauri) return;
+              e.preventDefault();
+              void api.openIssues().catch((e) => flash(String(e)));
+            }}
+          >
+            {t("help.report")}
+          </a>
+        </footer>
       </div>
     </div>
   );

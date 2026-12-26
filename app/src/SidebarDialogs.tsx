@@ -1,5 +1,6 @@
 // The notebook sidebar's two dialogs: the confirmation before items go to the Trash, and
 // Move to…, a picker of sections for when dragging is awkward (long trees, the keyboard).
+import { fold } from "./fold";
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { useModal } from "./a11y";
@@ -202,7 +203,6 @@ function MovePicker(props: { items: string[] }) {
         })),
     ];
   };
-  const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const choices = createMemo(() => {
     const q = fold(query().trim());
     return all().filter((c) => !c.blocked && (!q || fold(c.name).includes(q) || fold(c.rel).includes(q)));
