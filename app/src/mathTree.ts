@@ -525,7 +525,9 @@ export function selectedText(s: EditState): string {
   const sel = selection(s);
   if (!sel) return "";
   const r = locate(s.line).get(sel.row)?.row;
-  return r ? rowLinear(mkRow(r.atoms.slice(sel.from, sel.to))) : "";
+  if (!r) return "";
+  const main = mkRow(r.atoms.slice(sel.from, sel.to));
+  return sel.tail ? toLinear({ ...s.line, main }) : rowLinear(main);
 }
 
 /**
@@ -563,14 +565,28 @@ function ancestry(w: Map<string, Where>, id: string): { row: string; at: number 
   return out;
 }
 
+/** A slice of one row; with `tail`, on from there over the `= unit` after the formula. */
+export interface Selected {
+  row: string;
+  from: number;
+  to: number;
+  tail?: boolean;
+}
+
 /** The selection as a slice of one row: anchor and caret lifted to the row holding both. */
-export function selection(s: EditState): { row: string; from: number; to: number } | null {
+export function selection(s: EditState): Selected | null {
   if (!s.anchor) return null;
   const w = locate(s.line);
   const a = ancestry(w, s.anchor.row);
   const c = ancestry(w, s.caret.row);
   const common = a.find((x) => c.some((y) => y.row === x.row));
-  if (!common) return null;
+  if (!common) {
+    // from the formula into the unit of its result (⌘A): all that is between goes with it
+    const main = [a, c].find((x) => x.at(-1)?.row === s.line.main.id);
+    if (!main || !s.line.show) return null;
+    const from = main.length > 1 ? main[main.length - 1].at : (main === a ? s.anchor : s.caret).i;
+    return { row: s.line.main.id, from, to: s.line.main.atoms.length, tail: true };
+  }
   const span = (chain: { row: string; at: number }[], p: Pos): [number, number] => {
     const k = chain.findIndex((x) => x.row === common.row);
     return k === 0 ? [p.i, p.i] : [chain[k].at, chain[k].at + 1];
@@ -1670,9 +1686,13 @@ class Ed {
   // Wrapping a selection, deleting
   // -------------------------------------------------------------------------
 
-  cut(sel: { row: string; from: number; to: number }): Atom[] {
+  cut(sel: Selected): Atom[] {
     const r = this.w.get(sel.row)!.row;
     const out = r.atoms.splice(sel.from, sel.to - sel.from);
+    if (sel.tail) {
+      this.line.show = null;
+      this.line.unit.atoms = [];
+    }
     this.anchor = null;
     this.re();
     this.set(r, sel.from);
@@ -1680,14 +1700,15 @@ class Ed {
   }
 
   /** The selection deleted, and said so. */
-  cutSaying(sel: { row: string; from: number; to: number }) {
+  cutSaying(sel: Selected) {
     const atoms = this.cut(sel);
     this.effect = { deleted: { text: rowLinear(mkRow(atoms)) } };
   }
 
   /** A selection typed over with `/`, `^`, `(` or `[`, or given a shape: it goes inside. */
-  wrap(sel: { row: string; from: number; to: number }, how: string) {
-    const atoms = this.cut(sel);
+  wrap(sel: Selected, how: string) {
+    // the formula goes inside; its result is shown as it was
+    const atoms = this.cut({ ...sel, tail: false });
     if (how === "/") {
       const frac = mkNode("frac", [this.slotFrom(atoms, "numerator"), mkRow([], { born: true })]);
       this.put(frac);

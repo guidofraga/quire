@@ -297,3 +297,38 @@ describe("hints for drawing", () => {
     expect(hints(clicked).open).toEqual([]);
   });
 });
+
+describe("⌘A in a line that shows its result", () => {
+  /** All of it selected, as the editor does. */
+  const all = (text: string) => {
+    const s = fromLinear(text);
+    const end = s.line.show ? { row: s.line.unit.id, i: s.line.unit.atoms.length } : key(s, "End").caret;
+    return setCaret(setCaret(s, { row: s.line.main.id, i: 0 }), end, true);
+  };
+  const typed = (s: EditState, keys: string) => toLinear(run(keys, s));
+
+  test("what is typed takes the place of it all, the result too", () => {
+    for (const line of ["2 + 3 =", "x := 2 + 3 =", "F := 3 m + 2 m = cm", "2*x →", "x := 2"]) {
+      expect(typed(all(line), "7"), line).toBe("7");
+      expect(typed(all(line), "{⌫}"), line).toBe("");
+      expect(typed(all(line), "{⌦}y:3"), line).toBe("y := 3");
+      expect(selectedText(all(line)), line).toBe(line);
+      expect(toLinear(paste(all(line), "a := 1")), line).toBe("a := 1");
+    }
+  });
+
+  test("a column of names typed over it, as in a solve block's last line", () => {
+    const s = all("[x; y] := find(x, y) =");
+    expect(typed(s, "[b;h]:minimize(b*h,b,h)=")).toBe("[b; h] := minimize(b*h, b, h) =");
+  });
+
+  test("brackets go around the formula and leave its result shown", () => {
+    expect(typed(all("2 + 3 = "), "(")).toBe("(2 + 3) =");
+    expect(typed(all("3 m = cm"), "/2")).toBe("3 m/2 = cm");
+  });
+
+  test("the arrows and more ⇧ steps go on from it", () => {
+    expect(typed(all("2 + 3 ="), "{←}1")).toBe("12 + 3 =");
+    expect(typed(all("2 + 3 = m"), "{⇧←}{⌫}9")).toMatch(/9/);
+  });
+});

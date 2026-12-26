@@ -54,7 +54,7 @@ import {
   type Pos,
   type Row,
 } from "./mathTree";
-import { editNext, endInPlace, type InPlace, looksLikeProse, type MathLine, setInPlace } from "./MathEditor";
+import { erases, editNext, endInPlace, type InPlace, looksLikeProse, type MathLine, setInPlace } from "./MathEditor";
 import { stepRegion } from "./nav";
 import { edgeKey, type Exit, exitOf, type Start } from "./inlineMath";
 import {
@@ -230,9 +230,9 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     // the tree of what the engine read, when it read this very text; else as typing it builds it
     const typed = () => fromLinear(initialText, { equation });
     let s = v?.input ? fromExpr(v.input, show || null, unit ?? "", { equation }) : typed();
-    // inline math is numbered by its place in the text: until the engine has read the text as it
-    // is now, the result at that number may be another formula's
-    if (inline && v?.input && toLinear(s) !== toLinear(typed())) s = typed();
+    // inline math is numbered by its place in the text, and a solve block's lines by theirs in it:
+    // until the engine has read them as they are now, the result at that number may be another's
+    if ((inline || props.line) && v?.input && toLinear(s) !== toLinear(typed())) s = typed();
     return settleSlots(key(s, "End"));
   };
   let s = begin();
@@ -658,6 +658,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
       const z = spot({ row: sel.row, i: sel.to });
       if (a && z)
         box = box ? { ...box, l: Math.min(box.l, a.x), r: Math.max(box.r, z.x) } : { l: a.x, r: z.x, t: a.t, b: a.b };
+      if (box && sel.tail) box.r = Math.max(box.r, mathEl.getBoundingClientRect().right);
       if (box) {
         Object.assign(selEl.style, {
           display: "block",
@@ -1160,10 +1161,13 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
       case "Home":
       case "End":
       case "Backspace":
-      case "Delete":
+      case "Delete": {
         e.preventDefault();
+        const erase = props.line && erases(e, toLinear(s));
+        if (erase && props.line!.onErase?.(erase)) return hideCompletions();
         press(k, { shift: e.shiftKey });
         return;
+      }
     }
     if (e.metaKey || e.ctrlKey) return;
     // characters arrive through the field as text (`input`), composed by the keyboard and the IME
@@ -1190,6 +1194,14 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     s = setCaret(s, p, e.shiftKey);
     dragging = true;
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    changed({ record: true });
+  };
+  const caretTo = (x: number, y: number) => {
+    sink.focus({ preventScroll: true });
+    const p = hit(x, y);
+    if (!p) return;
+    hideCompletions();
+    s = setCaret(s, p);
     changed({ record: true });
   };
   const onPointerMove = (e: PointerEvent) => {
@@ -1271,7 +1283,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     // Backspace into the formula from the text after it: its last character goes
     if (inline?.then) press(inline.then);
   });
-  const me: InPlace = { type, insert: (template) => insert(template), undo: travel };
+  const me: InPlace = { type, insert: (template) => insert(template), undo: travel, caretTo };
   onCleanup(() => {
     endInPlace(me);
     setCaretName(null);

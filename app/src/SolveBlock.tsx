@@ -3,7 +3,7 @@
 // math region; the engine reports each as `<id>:g<n>`, `<id>:c<n>` and `<id>:f`.
 import { bracketsOf, highlightPair, mathCaret } from "./brackets";
 import { createEffect, createMemo, createRoot, createSignal, Index, on, Show, untrack } from "solid-js";
-import { type MathLine, MathEditor } from "./MathEditor";
+import { type MathLine, MathEditor, mathCaretTo } from "./MathEditor";
 import { MathInPlace } from "./MathInPlace";
 import { prefs } from "./settings";
 import { mathml } from "./math";
@@ -21,12 +21,15 @@ import {
   mutate,
   noteTyping,
   onCommitEditing,
+  setEditClickPoint,
   setState,
   snap,
   splitShow,
   startEditing,
   state,
 } from "./store";
+import type { MenuItems } from "./menu";
+import { closeMenu, setLineItems } from "./menu";
 import type { Region } from "./types";
 import { t } from "./i18n";
 import { engineText } from "./i18n/engine";
@@ -85,10 +88,18 @@ const blockOf = (id: string) => {
   return r?.kind === "solve" ? r : undefined;
 };
 
+/** Go to line `l` of the block being edited, with the caret at `point` when a click asked for it. */
+function goTo(id: string, l: LineRef, point: [number, number] | null = null) {
+  setEditClickPoint(point);
+  setActive({ id, key: l.key, index: l.index });
+}
+
 /** Edit line `l` of block `id` (starting to edit the block if it isn't already). */
-export function editLine(id: string, l: LineRef) {
-  setActive({ id, ...l });
-  if (state.editing !== id) startEditing(id);
+export function editLine(id: string, l: LineRef, point?: [number, number]) {
+  if (state.editing !== id) {
+    setActive({ id, key: l.key, index: l.index });
+    startEditing(id, point);
+  } else goTo(id, l, point);
 }
 
 /** Typing in a line: the block changes as typing goes (one undo step for the whole edit). */
@@ -124,8 +135,72 @@ function addLine(id: string, key: "guesses" | "given", at: number) {
     list.splice(at, 0, "");
     r[key] = list;
   }, false);
-  setActive({ id, key, index: at });
+  goTo(id, { key, index: at });
 }
+
+/** Line `l` goes; `edit` keeps the change in the edit under way, else it is an undo step of its own. */
+function removeLine(id: string, l: LineRef, edit: boolean) {
+  const { key, index } = l;
+  if (key === "find") return;
+  mutate((d) => {
+    const r = findDraft(d, id);
+    if (!r) return;
+    const list = lines(r, key);
+    list.splice(index, 1);
+    if (list.length) r[key] = list;
+    else delete r[key];
+  }, !edit);
+}
+
+/** Backspace (or Delete) in an empty line: it goes, and the edit goes on in the one before (or after). */
+function erase(id: string, l: LineRef, by: 1 | -1): boolean {
+  const r = blockOf(id);
+  if (!r || l.key === "find") return false;
+  const all = order(r);
+  const at = all.findIndex((x) => x.key === l.key && x.index === l.index);
+  const next = all[at + by] ?? all[at + 1];
+  // closed first: the line after may take its place, and has an editor of its own to open
+  setActive(null);
+  removeLine(id, l, true);
+  // the lines after the one gone moved up by one
+  goTo(id, next.key === l.key && next.index > l.index ? { key: next.key, index: next.index - 1 } : next);
+  return true;
+}
+
+/** The line a right-click on a block landed on, for its menu. */
+let menuLine: ({ id: string } & LineRef) | null = null;
+
+/** The items for the line under the pointer in the menu of block `id`. */
+setLineItems((id): MenuItems => {
+  const r = blockOf(id);
+  if (!r) return [];
+  const all = order(r);
+  const l =
+    (menuLine?.id === id ? menuLine : active()?.id === id ? active() : null) ?? all.find((x) => x.key !== "guesses")!;
+  menuLine = null;
+  const { key, index } = l;
+  const items: MenuItems = [{ label: t("menu.edit"), shortcut: "↩", run: () => (closeMenu(), editLine(id, l)) }];
+  if (key !== "find")
+    items.push(
+      {
+        label: t("solve.lineBelow"),
+        run: () => {
+          closeMenu();
+          if (state.editing !== id) editLine(id, l);
+          addLine(id, key, index + 1);
+        },
+      },
+      {
+        label: t("solve.deleteLine"),
+        run: () => {
+          closeMenu();
+          if (state.editing === id) commitEditing();
+          removeLine(id, l, false);
+        },
+      },
+    );
+  return [...items, null];
+});
 
 /** Empty guess and constraint lines go when the edit ends (or the line is left with Enter). */
 function dropEmpty(id: string, keep?: LineRef) {
@@ -166,7 +241,7 @@ function enter(id: string, l: LineRef) {
   dropEmpty(id);
   const after = blockOf(id);
   if (nextKey === "given" && after && !lines(after, "given").length) return addLine(id, "given", 0);
-  setActive({ id, ...next });
+  goTo(id, next);
 }
 
 /** Tab: the next line of the block (⇧Tab the one before); false past its ends. */
@@ -177,7 +252,7 @@ function tab(id: string, l: LineRef, by: 1 | -1): boolean {
   const at = all.findIndex((x) => x.key === l.key && x.index === l.index);
   const next = all[at + by];
   if (!next) return false;
-  setActive({ id, ...next });
+  goTo(id, next);
   return true;
 }
 
@@ -243,35 +318,22 @@ function Line(props: { r: Region; at: LineRef; text: string }) {
   const line: MathLine = {
     view: lineId(id(), props.at),
     owner: id(),
-    text: props.at.key === "find" ? findText(props.r) : props.text,
+    // as it is now, each time the line is opened: one read once would undo the edits before
+    get text() {
+      return props.at.key === "find" ? findText(props.r) : props.text;
+    },
     equation: props.at.key === "given",
     active: () => isActive(id(), props.at),
     onInput: (text) => setLine(id(), props.at, text),
     onEnter: () => enter(id(), props.at),
     onTab: (by) => tab(id(), props.at, by),
+    onErase: (by) => erase(id(), props.at, by),
   };
   return (
     <div
       class="solve-line"
       classList={{ find: props.at.key === "find", editing: editing() }}
       data-line={lineId(id(), props.at)}
-      onPointerDown={(e) => {
-        // while the block is edited, a click moves between its lines without leaving the edit
-        if (state.editing === id() && !editing()) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      }}
-      onClick={(e) => {
-        if (state.editing !== id() || editing()) return;
-        e.stopPropagation();
-        setActive({ id: id(), ...props.at });
-      }}
-      onDblClick={(e) => {
-        if (editing()) return;
-        e.stopPropagation();
-        editLine(id(), props.at);
-      }}
     >
       <Show when={editing() && !inPlace()}>
         <MathEditor r={{ id: line.view, kind: "math", at: [0, 0], expr: line.text }} line={line} />
@@ -313,17 +375,32 @@ function Line(props: { r: Region; at: LineRef; text: string }) {
   );
 }
 
-/** A small button that adds a line while the block is edited (not printed). */
-function AddLine(props: { r: Region; key: "guesses" | "given"; label: string }) {
+/** Under the frame, over the page, so that the lines stay where they are when they come: not printed. */
+function Tools(props: { r: Region }) {
+  const id = () => props.r.id;
+  const shown = () =>
+    !state.printing && (state.editing === id() || (state.selection.length === 1 && state.selection[0] === id()));
+  const add = (key: "guesses" | "given") => {
+    const at = lines(props.r, key).length;
+    if (state.editing !== id()) editLine(id(), { key: "find", index: 0 });
+    addLine(id(), key, at);
+  };
+  const button = (key: "guesses" | "given", label: string) => (
+    <button class="solve-add" onClick={(e) => (e.stopPropagation(), add(key))}>
+      {label}
+    </button>
+  );
   return (
-    <Show when={state.editing === props.r.id && !state.printing}>
-      <button
-        class="solve-add"
+    <Show when={shown()}>
+      <div
+        class="solve-tools"
         onPointerDown={(e) => (e.preventDefault(), e.stopPropagation())}
-        onClick={(e) => (e.stopPropagation(), addLine(props.r.id, props.key, lines(props.r, props.key).length))}
+        onClick={(e) => e.stopPropagation()}
+        onDblClick={(e) => e.stopPropagation()}
       >
-        {props.label}
-      </button>
+        {button("guesses", t("solve.addGuess"))}
+        {button("given", t("solve.addConstraint"))}
+      </div>
     </Show>
   );
 }
@@ -331,15 +408,25 @@ function AddLine(props: { r: Region; key: "guesses" | "given"; label: string }) 
 export function SolveBody(props: { r: Region }) {
   const r = () => props.r;
   const editing = () => state.editing === r().id;
+  let frame!: HTMLDivElement;
+  /** The line at a height of the window, or the nearest: the whole width of the block is its lines'. */
+  const lineAt = (y: number): LineRef | undefined => {
+    const off = (el: Element) => {
+      const b = el.getBoundingClientRect();
+      return Math.max(b.top - y, y - b.bottom, 0);
+    };
+    const drawn = [...frame.querySelectorAll<HTMLElement>("[data-line]")];
+    const near = drawn.reduce<HTMLElement | null>((a, el) => (a && off(a) <= off(el) ? a : el), null);
+    return order(r()).find((l) => lineId(r().id, l) === near?.dataset.line);
+  };
   // editing started from outside (a double-click on the frame, Enter on the selected block):
   // the line under the click, else the first constraint
   createEffect(
     on(editing, (now) => {
       if (!now || active()?.id === r().id) return;
-      const hit = editClickPoint && document.elementFromPoint(...editClickPoint)?.closest<HTMLElement>("[data-line]");
       const all = order(r());
-      const picked = hit ? all.find((l) => lineId(r().id, l) === hit.dataset.line) : undefined;
-      setActive({ id: r().id, ...(picked ?? all.find((l) => l.key === "given") ?? all[0]) });
+      const picked = editClickPoint && lineAt(editClickPoint[1]);
+      setActive({ id: r().id, ...(picked || (all.find((l) => l.key === "given") ?? all[0])) });
     }),
   );
   // the names at the end of the last line's call: `minimize(b*h, b, h)` has what it makes least first
@@ -349,14 +436,39 @@ export function SolveBody(props: { r: Region }) {
   const status = () => (editing() ? "" : solveWords(r().id));
   return (
     <div
+      ref={frame}
       class="solve-block"
+      classList={{ open: editing() }}
       role="group"
+      // while the block is edited, a click moves between its lines without leaving the edit; what
+      // the open line's own editor takes doesn't come here
+      onPointerDown={(e) => {
+        if (!editing()) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onClick={(e) => {
+        if (!editing() || (e.target as Element).closest(".solve-line.editing .m, input")) return;
+        e.stopPropagation();
+        const l = lineAt(e.clientY);
+        if (!l) return;
+        if (isActive(r().id, l)) mathCaretTo(e.clientX, e.clientY);
+        else goTo(r().id, l, [e.clientX, e.clientY]);
+      }}
+      onDblClick={(e) => {
+        e.stopPropagation();
+        const l = lineAt(e.clientY);
+        if (!editing() && l) editLine(r().id, l, [e.clientX, e.clientY]);
+      }}
+      onContextMenu={(e) => {
+        const l = lineAt(e.clientY);
+        menuLine = l ? { id: r().id, ...l } : null;
+      }}
       aria-label={unknowns() ? t("solve.blockFor", { unknowns: unknowns() }) : t("solve.block")}
     >
       <Index each={lines(r(), "guesses")}>
         {(text, index) => <Line r={r()} at={{ key: "guesses", index }} text={text()} />}
       </Index>
-      <AddLine r={r()} key="guesses" label={t("solve.addGuess")} />
       {/* printed: the document's word, as SMath writes it (#11, phase 2); i18n-ignore-next */}
       <div class="solve-given" aria-hidden="true">
         Given
@@ -364,11 +476,11 @@ export function SolveBody(props: { r: Region }) {
       <Index each={lines(r(), "given")}>
         {(text, index) => <Line r={r()} at={{ key: "given", index }} text={text()} />}
       </Index>
-      <AddLine r={r()} key="given" label={t("solve.addConstraint")} />
       <Line r={r()} at={{ key: "find", index: 0 }} text={String(r().find ?? "")} />
       <div class="sr-only" aria-live="polite">
         {status()}
       </div>
+      <Tools r={r()} />
     </div>
   );
 }

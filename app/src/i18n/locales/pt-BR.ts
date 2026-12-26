@@ -1477,6 +1477,8 @@ export default {
     "solve.blockFor": "Bloco de solução para {unknowns}",
     "solve.addGuess": "+ Valor inicial",
     "solve.addConstraint": "+ Restrição",
+    "solve.lineBelow": "Nova linha abaixo",
+    "solve.deleteLine": "Excluir linha",
     "solve.holds": "Satisfeita nos valores encontrados",
     "solve.doesNotHold": "Não satisfeita nos valores encontrados",
 

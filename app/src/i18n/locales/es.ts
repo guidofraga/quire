@@ -1525,6 +1525,8 @@ export default {
     "solve.blockFor": "Bloque de resolución para {unknowns}",
     "solve.addGuess": "+ Valor inicial",
     "solve.addConstraint": "+ Restricción",
+    "solve.lineBelow": "Nueva línea debajo",
+    "solve.deleteLine": "Eliminar línea",
     "solve.holds": "Se cumple en los valores hallados",
     "solve.doesNotHold": "No se cumple en los valores hallados",
 

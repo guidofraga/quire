@@ -36,6 +36,10 @@ export type MenuItems = (MenuItem | null)[];
 
 export const [menu, setMenu] = createSignal<{ x: number; y: number; items: MenuItems } | null>(null);
 
+/** The items for the line of a solve block under the pointer; the block sets it, as it is drawn by what builds the menus. */
+export let lineItems: (id: string) => MenuItems = () => [];
+export const setLineItems = (build: typeof lineItems) => (lineItems = build);
+
 let regionMenuBuilder: (id: string | null) => MenuItems = () => [];
 
 /** The app supplies the items (it owns the commands). */
