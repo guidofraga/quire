@@ -329,7 +329,7 @@ function beside(t: Region, r: number, c: number, dr: number, dc: number): [numbe
   return [dr > 0 ? m.r1 + dr : dr < 0 ? m.r0 + dr : r, dc > 0 ? m.c1 + dc : dc < 0 ? m.c0 + dc : c];
 }
 
-function select(r: number, c: number, extend = false) {
+export function select(r: number, c: number, extend = false) {
   const t = editingTable();
   if (!t) return;
   const [h, w] = sizeOf(t);
@@ -806,7 +806,7 @@ function fill(dir: "down" | "right") {
  * stay where they are; the other rows are reordered among themselves, and every reference
  * in the table follows the row it pointed at, so =B2*C2 and the totals stay right.
  */
-function sortRows(descending: boolean) {
+export function sortRows(descending: boolean) {
   const t = editingTable();
   if (!t) return;
   const c = sel().c;
