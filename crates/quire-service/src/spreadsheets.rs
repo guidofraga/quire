@@ -56,20 +56,10 @@ mod native {
     use quire_ast::Expr;
     use serde_json::{Map, Value as Json};
 
+    use crate::xlsx::{MAX_PART_BYTES, TOO_LARGE, cell_value};
+
     /// The most cells a document carries, over all its spreadsheets (a few megabytes of JSON).
     pub const MAX_CELLS: usize = 100_000;
-    /// The most one workbook part (or CSV file) may hold, uncompressed: a damaged or hostile file
-    /// is refused by what it actually holds, never by the size it declares.
-    pub const MAX_PART_BYTES: u64 = 64 << 20;
-    /// The most parts a workbook may have.
-    pub const MAX_PARTS: usize = 10_000;
-    /// The most a whole workbook may hold: its parts uncompressed, and its cells (a text many cells
-    /// share counts for each of them, as each gets its own copy).
-    pub const MAX_BOOK_BYTES: u64 = 256 << 20;
-    /// What a cell takes besides its text.
-    const CELL_BYTES: u64 = 64;
-    const TOO_LARGE: &str = "this file is too large or damaged";
-
     /// A sheet's cells by (row, column), zero-based.
     type Grid = BTreeMap<(usize, usize), Json>;
 
@@ -348,116 +338,16 @@ mod native {
         }
     }
 
-    /// A number when the text reads as one (whole numbers stay whole), the text otherwise.
-    fn cell_value(text: &str) -> Json {
-        match text.trim().parse::<f64>() {
-            Ok(v) if v.is_finite() => {
-                if v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 {
-                    Json::from(v as i64)
-                } else {
-                    Json::from(v)
-                }
-            }
-            _ => Json::String(text.to_string()),
-        }
-    }
-
-    /// Takes `n` bytes of what a workbook may still hold.
-    fn take(room: &mut u64, n: u64) -> Result<(), String> {
-        *room = room.checked_sub(n).ok_or(TOO_LARGE)?;
-        Ok(())
-    }
-
-    fn entry(
-        z: &mut zip::ZipArchive<std::fs::File>,
-        name: &str,
-        room: &mut u64,
-    ) -> Result<Option<String>, String> {
-        let Ok(f) = z.by_name(name) else { return Ok(None) };
-        let mut bytes = Vec::new();
-        f.take(MAX_PART_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > MAX_PART_BYTES {
-            return Err(TOO_LARGE.to_string());
-        }
-        take(room, bytes.len() as u64)?;
-        String::from_utf8(bytes).map(Some).map_err(|e| e.to_string())
-    }
-
-    /// The `<t>` texts below a node, joined (shared strings with runs, inline strings).
-    fn texts(n: roxmltree::Node) -> String {
-        n.descendants().filter(|d| d.tag_name().name() == "t").filter_map(|d| d.text()).collect()
-    }
-
     /// An `.xlsx` workbook's sheets, in its order: the values Excel last calculated.
     pub(super) fn read_xlsx(path: &Path) -> Result<Vec<(String, Grid)>, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut z = zip::ZipArchive::new(file).map_err(|_| "not an .xlsx workbook".to_string())?;
-        if z.len() > MAX_PARTS {
-            return Err(TOO_LARGE.to_string());
-        }
-        let mut room = MAX_BOOK_BYTES;
-        let mut shared = Vec::new();
-        if let Some(xml) = entry(&mut z, "xl/sharedStrings.xml", &mut room)? {
-            let doc = roxmltree::Document::parse(&xml).map_err(|e| e.to_string())?;
-            shared =
-                doc.root_element().children().filter(|n| n.tag_name().name() == "si").map(texts).collect();
-        }
-        let rels_xml =
-            entry(&mut z, "xl/_rels/workbook.xml.rels", &mut room)?.ok_or("no workbook relationships")?;
-        let rels_doc = roxmltree::Document::parse(&rels_xml).map_err(|e| e.to_string())?;
-        let rels: BTreeMap<String, String> = rels_doc
-            .root_element()
-            .children()
-            .filter(|n| n.is_element())
-            .filter_map(|r| {
-                let target = r.attribute("Target")?;
-                let full = match target.strip_prefix('/') {
-                    Some(abs) => abs.to_string(),
-                    None => format!("xl/{target}"),
-                };
-                Some((r.attribute("Id")?.to_string(), full))
-            })
-            .collect();
-        let wb_xml = entry(&mut z, "xl/workbook.xml", &mut room)?.ok_or("no workbook")?;
-        let wb = roxmltree::Document::parse(&wb_xml).map_err(|e| e.to_string())?;
-        const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-        let mut sheets = Vec::new();
-        for sh in wb.descendants().filter(|n| n.tag_name().name() == "sheet") {
-            let name = sh.attribute("name").unwrap_or("Sheet").to_string();
-            let target = sh
-                .attribute((REL, "id"))
-                .and_then(|id| rels.get(id))
-                .ok_or(format!("sheet {name} has no part"))?;
-            let xml = entry(&mut z, target, &mut room)?.ok_or(format!("sheet {name} is missing"))?;
-            let doc = roxmltree::Document::parse(&xml).map_err(|e| e.to_string())?;
-            let mut grid = Grid::new();
-            for c in doc.descendants().filter(|n| n.tag_name().name() == "c") {
-                let Some(at) = c.attribute("r").and_then(quire_eval::range_ref).map(|r| r.0) else {
-                    continue;
-                };
-                let v = c.children().find(|n| n.tag_name().name() == "v").and_then(|n| n.text());
-                let value = match (c.attribute("t"), v) {
-                    (Some("s"), Some(i)) => {
-                        i.parse::<usize>().ok().and_then(|i| shared.get(i).cloned()).map(Json::String)
-                    }
-                    (Some("inlineStr"), _) => Some(Json::String(texts(c))),
-                    (Some("str" | "e"), v) => v.map(|v| Json::String(v.to_string())),
-                    (Some("b"), Some(v)) => v.parse::<i64>().ok().map(Json::from),
-                    (_, Some(v)) => Some(cell_value(v)),
-                    _ => None,
-                };
-                match value {
-                    Some(Json::String(s)) if s.is_empty() => {}
-                    Some(v) => {
-                        take(&mut room, CELL_BYTES + v.as_str().map_or(0, |s| s.len() as u64))?;
-                        grid.insert(at, v);
-                    }
-                    None => {}
-                }
-            }
-            sheets.push((name, grid));
-        }
-        Ok(sheets)
+        let values = |cells: BTreeMap<_, crate::xlsx::RawCell>| {
+            cells
+                .into_iter()
+                .filter_map(|(at, c)| Some((at, c.value.filter(|v| v.as_str() != Some(""))?)))
+                .collect()
+        };
+        Ok(crate::xlsx::open(file)?.sheets.into_iter().map(|s| (s.name, values(s.cells))).collect())
     }
 
     /// A CSV file (comma, semicolon or tab) as one sheet named after the file: numbers with a

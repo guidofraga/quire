@@ -168,6 +168,25 @@ fn dispatch(command: &str, body: &Json) -> Result<Json, String> {
             let options = body.get("options").cloned().unwrap_or(Json::Null);
             quire_service::export_docx_base64(doc, &options, bundle).map(Json::String).map_err(err)
         }
+        // a table from an Excel file, and one as an Excel file
+        "read_xlsx" => {
+            let manner = quire_service::xlsx::Manner {
+                comma: body["comma"].as_bool().unwrap_or(false),
+                day: arg(body, "day")?.to_string(),
+            };
+            let sheets = quire_service::xlsx::read_base64(arg(body, "data")?, &manner).map_err(err)?;
+            serde_json::to_value(sheets).map_err(|e| e.to_string())
+        }
+        "table_xlsx" => {
+            let texts: Vec<Vec<String>> = serde_json::from_value(body["texts"].clone()).unwrap_or_default();
+            quire_service::xlsx::table_xlsx_base64(
+                body.get("doc").ok_or("missing \"doc\"")?,
+                arg(body, "regionId")?,
+                &texts,
+            )
+            .map(Json::String)
+            .map_err(err)
+        }
         "import_image" => {
             quire_service::assets::stage_file(Path::new(arg(body, "path")?)).map(Json::String).map_err(err)
         }

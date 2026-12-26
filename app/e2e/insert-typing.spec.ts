@@ -84,11 +84,11 @@ test("typing right after Insert ▸ Table reaches the table's first cell", async
   await focusIsOffTheSink(page);
 });
 
-test("typing right after Insert ▸ Table from CSV reaches the new table", async ({ page }) => {
+test("typing right after Insert ▸ Table from Excel or CSV reaches the new table", async ({ page }) => {
   await blank(page);
   await page.getByRole("button", { name: "Insert" }).click();
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("menuitem", { name: /Table from CSV/ }).click();
+  await page.getByRole("menuitem", { name: /Table from Excel or CSV/ }).click();
   await (await chooser).setFiles({ name: "loads.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
   // the file is read after the menu closes, so the table appears later than the click; typed the
   // moment it is there, before its first cell has the keyboard

@@ -69,7 +69,7 @@ impl Pattern {
         }
     }
 
-    pub(crate) fn percent(&self) -> bool {
+    pub fn percent(&self) -> bool {
         matches!(self, Pattern::Number(p) if p.percent)
     }
 
@@ -101,6 +101,109 @@ impl Pattern {
         let Pattern::Date(parts) = self else { return None };
         let text = text.trim();
         read_day(text, parts).or_else(|| iso_day(text))
+    }
+}
+
+/// How a number is written with the decimals it has, up to those a pattern writes.
+const ANY_DECIMALS: &str = "0.##########";
+
+/// Excel's code for a text it writes as it is.
+fn quoted(s: &str) -> String {
+    if s.is_empty() || s == "%" { s.to_string() } else { format!("\"{}\"", s.replace('"', "")) }
+}
+
+impl Pattern {
+    /// The format code Excel files have for it, with `places` decimals instead of its own if given.
+    /// The separators of an Excel file are always `.` and `,`: Excel shows those of its language.
+    pub fn excel(&self, places: Option<u32>) -> String {
+        match self {
+            Pattern::Date(parts) => parts
+                .iter()
+                .map(|p| match p {
+                    DatePart::Day(n) => "d".repeat(*n),
+                    DatePart::Month(n) => "m".repeat(*n),
+                    DatePart::Year(n) => "y".repeat(*n),
+                    DatePart::Text(s) => s.clone(),
+                })
+                .collect(),
+            Pattern::Number(p) => {
+                let (least, most) =
+                    places.map_or(p.places, |n| ((n as usize).min(MAX_PLACES), (n as usize).min(MAX_PLACES)));
+                let whole = "0".repeat(p.whole.max(1));
+                let whole = if p.group.is_some() { format!("#,##{whole}") } else { whole };
+                let point = if most == 0 { "" } else { "." };
+                let power = p.exponent.map_or(String::new(), |n| format!("E+{}", "0".repeat(n)));
+                let around = |s: &str| match s.split_once('%') {
+                    Some((a, b)) => format!("{}%{}", quoted(a), quoted(b)),
+                    None => quoted(s),
+                };
+                // Excel would write a whole number as `6.`
+                if least == 0 && most >= 10 && p.whole <= 1 && p.group.is_none() && p.exponent.is_none() {
+                    return format!("{}General{}", around(&p.prefix), around(&p.suffix));
+                }
+                format!(
+                    "{}{whole}{point}{}{}{power}{}",
+                    around(&p.prefix),
+                    "0".repeat(least),
+                    "#".repeat(most - least),
+                    around(&p.suffix)
+                )
+            }
+        }
+    }
+
+    /// The pattern that writes numbers as an Excel format code does, with a decimal comma if
+    /// `comma`. `None` for one that writes them in no way of its own, or in one Quire hasn't.
+    pub fn from_excel(code: &str, comma: bool) -> Option<String> {
+        // `General" kN"`: as many decimals as the number has, and a text
+        let any = code.replacen("General", ANY_DECIMALS, 1);
+        let code = if code == "General" { code } else { any.as_str() };
+        // positive;negative;zero;text: the first is for all of them, as Quire writes the sign itself
+        let mut out = String::new();
+        let mut literal = String::new();
+        let mut core = false;
+        let mut chars = code.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                ';' => break,
+                '"' => literal.extend(chars.by_ref().take_while(|c| *c != '"')),
+                '\\' => literal.extend(chars.next()),
+                // the width of a character, and one that fills the cell
+                '_' | '*' => {
+                    chars.next();
+                }
+                '[' => {
+                    let inside: String = chars.by_ref().take_while(|c| *c != ']').collect();
+                    // `[$R$-416]` is R$; `[Red]` and `[$-409]` say nothing of the number
+                    if let Some(money) = inside.strip_prefix('$') {
+                        literal.push_str(money.rsplit_once('-').map_or(money, |(m, _)| m));
+                    }
+                }
+                '0' | '#' | '?' | '.' | ',' | 'E' if core || c != 'E' => {
+                    out.push_str(&std::mem::take(&mut literal));
+                    core = true;
+                    match (c, comma) {
+                        ('E', _) => {
+                            out.push('E');
+                            out.extend(chars.next_if(|c| matches!(c, '+' | '-')).map(|_| '+'));
+                        }
+                        ('?', _) => out.push('#'),
+                        ('.', true) => out.push(','),
+                        (',', true) => out.push('.'),
+                        (c, _) => out.push(c),
+                    }
+                }
+                c => literal.push(c),
+            }
+        }
+        out.push_str(&literal);
+        let out = out.trim().to_string();
+        // a comma after the digits divides by a thousand
+        let digits = out.trim_end_matches(|c: char| !matches!(c, '0' | '#' | '.' | ','));
+        if !core || digits.ends_with(['.', ',']) {
+            return None;
+        }
+        Pattern::parse(&out).filter(|p| !p.is_date()).map(|_| out)
     }
 }
 
@@ -412,6 +515,45 @@ mod tests {
         assert_eq!(write("0.00", f64::NAN), "—");
         assert_eq!(write("dd/mm/yyyy", -1.0), "—");
         assert_eq!(write("dd/mm/yyyy", 1e300), "—");
+    }
+
+    #[test]
+    fn codes_of_excel_files() {
+        for (code, comma, want) in [
+            ("0.00", false, Some("0.00")),
+            ("#,##0.00", false, Some("#,##0.00")),
+            ("#,##0.00", true, Some("#.##0,00")),
+            ("0%", true, Some("0%")),
+            ("0.0%", true, Some("0,0%")),
+            ("0.00E+00", false, Some("0.00E+00")),
+            ("\"R$\"\\ #,##0.00;[Red]\\-\"R$\"\\ #,##0.00", true, Some("R$ #.##0,00")),
+            ("[$R$-416]\\ #,##0.00", true, Some("R$ #.##0,00")),
+            ("_-* #,##0.00\\ [$€-407]_-;\\-* #,##0.00_-", true, Some("#.##0,00 €")),
+            ("_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\)", false, Some("$#,##0.00")),
+            ("0.0\" kN\"", false, Some("0.0 kN")),
+            ("000", false, Some("000")),
+            ("General", false, None),
+            ("@", false, None),
+            ("General\" kN\"", true, Some("0,########## kN")),
+            ("#,##0,", false, None),
+            ("# ?/?", false, None),
+            ("dd/mm/yyyy", false, None),
+            ("", false, None),
+        ] {
+            assert_eq!(Pattern::from_excel(code, comma).as_deref(), want, "{code}");
+        }
+        for (p, places, want) in [
+            ("R$ #.##0,00", None, "\"R$ \"#,##0.00"),
+            ("#.##0,00 €", Some(0), "#,##0\" €\""),
+            ("0,0%", None, "0.0%"),
+            ("0.0 %", None, "0.0\" \"%"),
+            ("0.0##", None, "0.0##"),
+            ("0,########## kN", None, "General\" kN\""),
+            ("0.00E+00", None, "0.00E+00"),
+            ("dd/mm/aaaa", None, "dd/mm/yyyy"),
+        ] {
+            assert_eq!(Pattern::parse(p).map(|p| p.excel(places)).as_deref(), Some(want), "{p}");
+        }
     }
 
     #[test]

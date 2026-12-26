@@ -6,7 +6,8 @@ import { setCaptionToEdit } from "./Region";
 import { unwrap } from "solid-js/store";
 import { api, isTauri } from "./api";
 import { latex } from "./latex";
-import { shownText, columnsOf, exportCsv, insertTable, isSheet, parseTsv, tableMenuItems } from "./TableEditor";
+import { shownText, columnsOf, insertTable, isSheet, parseTsv, tableMenuItems } from "./TableEditor";
+import { exportCsv, exportXlsx } from "./TableFiles";
 import { mathml, prettyValue } from "./math";
 import { looksLikeProse } from "./MathEditor";
 import { setPasteBelowHandler } from "./pasteBelow";
@@ -905,7 +906,11 @@ export function installContextMenus(run: (command: string) => void) {
         run: () => (closeMenu(), startEditing(id)),
       });
     if (!many && r && isSheet(r))
-      items.push({ label: t("menu.exportCsv"), run: () => (closeMenu(), void exportCsv(id)) }, null);
+      items.push(
+        { label: t("menu.exportXlsx"), run: () => (closeMenu(), void exportXlsx(id)) },
+        { label: t("menu.exportCsv"), run: () => (closeMenu(), void exportCsv(id)) },
+        null,
+      );
     items.push(
       {
         label: t("menu.cut"),

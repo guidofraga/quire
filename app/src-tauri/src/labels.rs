@@ -84,7 +84,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("insert_text", "Text Region"),
     ("insert_image", "Image…"),
     ("insert_table", "Table"),
-    ("import_csv", "Table from CSV…"),
+    ("import_csv", "Table from Excel or CSV…"),
     ("insert_plot", "Plot"),
     ("insert_plot3d", "3D Plot"),
     ("insert_area", "Area"),

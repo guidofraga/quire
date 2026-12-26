@@ -4,7 +4,7 @@ import { callEngine, warmEngine } from "./engine";
 import { t } from "./i18n";
 import type { DocxOptions } from "./docx";
 import type { PdfInfo } from "./export";
-import type { Completion, Doc, Library, Rename, Report, UnitChoice } from "./types";
+import type { CellFormat, Completion, Doc, Library, Rename, Report, UnitChoice } from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -105,6 +105,12 @@ export const api = {
   finishExport: (error: string | null) => call<null>("finish_export", { error }),
   /** A headless export's progress, for the app's watchdog (it ends a run that stops moving). */
   exportStep: (step: string) => call<null>("export_step", { step }),
+  /** The sheets of an Excel file (base64) as tables; `day` is the pattern of the document's dates. */
+  readXlsx: (data: string, comma: boolean, day: string) => call<SheetTable[]>("read_xlsx", { data, comma, day }),
+  /** Table `regionId` as an Excel file; `texts` is what each cell reads as on the page. */
+  tableXlsx: (doc: Doc, regionId: string, texts: string[][]) => call<string>("table_xlsx", { doc, regionId, texts }),
+  exportXlsx: (path: string, doc: Doc, regionId: string, texts: string[][]) =>
+    call<null>("export_xlsx", { path, doc, regionId, texts }),
   exportCsv: (path: string, contents: string) => call<null>("export_csv", { path, contents }),
   /** Export as Word, in the desktop app: written to `path`, which the user picked. */
   exportDocx: (path: string, doc: Doc, bundle: string, options: DocxOptions) =>
@@ -147,6 +153,20 @@ export const api = {
   takeOpenRequests: () => (isTauri ? call<string[]>("take_open_requests") : Promise.resolve([] as string[])),
 };
 
+/** A sheet of an Excel file as a table (crates/quire-service/src/xlsx). */
+export interface SheetTable {
+  name: string;
+  rows: string[][];
+  formats: Record<string, CellFormat>;
+  merged: string[];
+  lines?: "none";
+  header: boolean;
+  /** Formulas that came in as the value Excel had calculated. */
+  asValues: number;
+  /** The rows and columns of the sheet, when some were left out. */
+  cutFrom?: [number, number];
+}
+
 export interface Opened {
   doc: Doc;
   stamp: string | null;
@@ -168,7 +188,7 @@ export interface Saved {
   conflict: boolean;
 }
 
-export type PickKind = "open" | "save" | "pdf" | "docx" | "csv" | "image" | "notebook" | "new_notebook";
+export type PickKind = "open" | "save" | "pdf" | "docx" | "csv" | "xlsx" | "image" | "notebook" | "new_notebook";
 
 /** The Templates dialog's sections, in the order it shows them. */
 export const TEMPLATE_CATEGORIES = ["study", "lab", "electrical", "structural"] as const;

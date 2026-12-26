@@ -40,7 +40,7 @@ test.describe("canvas menu", () => {
     const names = await sub.getByRole("menuitem").allTextContents();
     expect(names.map((n) => n.replace(/[▸⌘↩]/g, "").trim())).toEqual([
       "Table",
-      "Table from CSV…",
+      "Table from Excel or CSV…",
       "Image…",
       "Plot",
       "3D Plot",
@@ -67,7 +67,7 @@ test.describe("canvas menu", () => {
     const sub = menus(page).nth(1);
     await expect(sub.getByRole("menuitem", { name: "Table", exact: true })).toBeFocused();
     await page.keyboard.press("ArrowDown");
-    await expect(sub.getByRole("menuitem", { name: "Table from CSV…" })).toBeFocused();
+    await expect(sub.getByRole("menuitem", { name: "Table from Excel or CSV…" })).toBeFocused();
     await page.keyboard.press("ArrowLeft");
     await expect(insertRow(page)).toBeFocused();
     await expect(menus(page)).toHaveCount(1);

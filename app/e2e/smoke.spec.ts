@@ -187,7 +187,7 @@ test("imports a CSV file as a table and exports its values", async ({ page }) =>
   await page.mouse.click(700, 250, { button: "right" });
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("menuitem", { name: "Insert", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Table from CSV…" }).click();
+  await page.getByRole("menuitem", { name: "Table from Excel or CSV…" }).click();
   await (
     await chooser
   ).setFiles({
@@ -442,7 +442,7 @@ test("an export right after an edit waits for the computed cells", async ({ page
   await page.mouse.click(700, 250, { button: "right" });
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("menuitem", { name: "Insert", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Table from CSV…" }).click();
+  await page.getByRole("menuitem", { name: "Table from Excel or CSV…" }).click();
   await (
     await chooser
   ).setFiles({

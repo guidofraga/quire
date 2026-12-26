@@ -27,6 +27,7 @@ pub mod templates;
 pub use spreadsheets::attach as attach_spreadsheets;
 mod text;
 mod unit_search;
+pub mod xlsx;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -981,6 +982,9 @@ pub struct CellView {
     /// `None` for any other cell, and for one with an error.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<bool>,
+    /// The number in the unit it is shown in, and that unit (`'kN`); for exports.
+    #[serde(skip)]
+    pub(crate) number: Option<(f64, String)>,
 }
 
 /// "OK" → pass, "FAIL" → fail, anything else → `None`. The words are the ones the editor reads
@@ -1505,6 +1509,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                             text: c.shown.clone(),
                             error: c.error.clone(),
                             formula: c.formula,
+                            number: c.number.clone().filter(|_| c.error.is_none()),
                             si: match &c.value {
                                 Some(quire_eval::Value::Num(q)) if c.error.is_none() => Some(q.v),
                                 _ => None,
