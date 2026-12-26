@@ -1179,5 +1179,11 @@ fn table_cells_keep_their_height_size_and_choices_in_word() -> TestResult {
     assert!(has("2", "vertAlign", "superscript") && has("2", "sz", "28"));
     let math: Vec<String> = xml.descendants().filter(|n| is(n, M, "oMath")).map(|n| words(&n)).collect();
     assert_eq!(math, ["d≔2", "S2", "f=4"]);
+    // a choice that can't be worked out says so, however the cell shows it
+    let doc = serde_json::json!({ "format": "quire/1", "regions": [{"id": "t", "kind": "table", "at": [0, 0],
+        "rows": [["$`g := choice([1; 2], \"9\")`", "$`h := choice([1; 2], \"9\")`"]],
+        "formats": { "B1": { "display": "result" } }}] });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    assert_eq!(text(&files, "word/document.xml")?.matches("#ERROR").count(), 2);
     Ok(())
 }

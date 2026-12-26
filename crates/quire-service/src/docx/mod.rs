@@ -831,14 +831,14 @@ impl<'a> Writer<'a> {
             Expr::Define { lhs, rhs, .. } => Some((&**lhs, &**rhs)),
             _ => None,
         };
-        if v.choice.is_some() {
-            return match (display, define) {
-                (ResultDisplay::Result, Some((_, picked))) => omml::expression(picked, &style),
-                _ => omml::equation(input, None, &style),
-            };
-        }
         let shown = v.result.as_ref().map(|r| Shown { result: r, symbolic: v.symbolic, verdict: None });
-        let mut line = display_line(display, input, v, shown, &style);
+        let mut line = match (display, define) {
+            (ResultDisplay::Result, Some((_, picked))) if v.choice.is_some() => {
+                omml::expression(picked, &style)
+            }
+            _ if v.choice.is_some() => omml::equation(input, None, &style),
+            _ => display_line(display, input, v, shown, &style),
+        };
         if v.error.is_some() {
             // as a formula with an error says
             let mark = RPr { color: Some(ERROR_COLOR.into()), bold: true, ..rpr.clone() };
