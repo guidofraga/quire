@@ -643,9 +643,17 @@ export function Canvas() {
 
   function onWheel(e: WheelEvent) {
     e.preventDefault();
-    if (e.ctrlKey || e.metaKey) zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.01));
-    else if (e.shiftKey && !e.deltaX) setState("view", { x: state.view.x - e.deltaY, y: state.view.y });
-    else setState("view", { x: state.view.x - e.deltaX, y: state.view.y - e.deltaY });
+    // a mouse wheel may count in lines or pages (Firefox) rather than pixels
+    const unit =
+      e.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? 16
+        : e.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? viewportSize().h || 1
+          : 1;
+    const [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
+    if (e.ctrlKey || e.metaKey) zoomAt(e.clientX, e.clientY, Math.exp(-dy * 0.01));
+    else if (e.shiftKey && !dx) setState("view", { x: state.view.x - dy, y: state.view.y });
+    else setState("view", { x: state.view.x - dx, y: state.view.y - dy });
     flashScrollbar();
   }
 

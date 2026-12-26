@@ -139,14 +139,35 @@ fn drop_blank_tail(doc: &mut Document, sheets: usize) {
     }
 }
 
-/// No text shown and no image or form drawn on the page.
+/// No text shown, no image or form drawn, and nothing filled or stroked but white (WebKit paints
+/// the paper of every page, a blank one too).
 fn draws_nothing(doc: &Document, page: ObjectId) -> bool {
     let bytes = doc.get_page_content(page);
     let Ok(content) = lopdf::content::Content::decode(&bytes) else { return false };
-    !content
-        .operations
-        .iter()
-        .any(|op| matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"" | "Do" | "BI" | "sh"))
+    // whether the fill and the stroke are white; both start black
+    let mut paint = (false, false);
+    let mut saved = Vec::new();
+    let all = |op: &lopdf::content::Operation, v: f32| {
+        !op.operands.is_empty() && op.operands.iter().all(|x| x.as_float().is_ok_and(|x| x == v))
+    };
+    for op in &content.operations {
+        match op.operator.as_str() {
+            "q" => saved.push(paint),
+            "Q" => paint = saved.pop().unwrap_or_default(),
+            "g" | "rg" | "sc" | "scn" => paint.0 = all(op, 1.0),
+            "G" | "RG" | "SC" | "SCN" => paint.1 = all(op, 1.0),
+            "k" => paint.0 = all(op, 0.0),
+            "K" => paint.1 = all(op, 0.0),
+            "cs" => paint.0 = false,
+            "CS" => paint.1 = false,
+            "f" | "F" | "f*" if !paint.0 => return false,
+            "S" | "s" if !paint.1 => return false,
+            "B" | "B*" | "b" | "b*" if !(paint.0 && paint.1) => return false,
+            "Tj" | "TJ" | "'" | "\"" | "Do" | "BI" | "sh" => return false,
+            _ => {}
+        }
+    }
+    true
 }
 
 /// Everything but the images.
@@ -453,6 +474,12 @@ mod tests {
         drop_blank_tail(&mut doc, 2);
         // the image page stays, and so does nothing before it
         assert_eq!(doc.get_pages().len(), 3);
+        // so does one with only lines or shapes: a plot's frame, a table's borders
+        for drawn in ["0 0 m 100 100 l S", "q 1 1 1 rg 0 0 595 842 re f Q 10 10 50 50 re f"] {
+            let mut doc = with_pages(&[TEXT, TEXT, drawn, BLANK]);
+            drop_blank_tail(&mut doc, 2);
+            assert_eq!(doc.get_pages().len(), 3, "{drawn}");
+        }
         let mut doc = with_pages(&[TEXT, BLANK]);
         drop_blank_tail(&mut doc, 2);
         assert_eq!(doc.get_pages().len(), 2, "a blank sheet the document has is not past the sheets");
