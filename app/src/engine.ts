@@ -9,7 +9,27 @@ let worker: Worker | null = null;
 let next = 1;
 const waiting = new Map<number, { resolve: (a: Answer) => void; reject: (e: Error) => void }>();
 
+/** How long one answer may take before the engine is taken as stuck: its own limits stop a
+ *  calculation well before this. The download may take longer, on a slow connection. */
+const STUCK_AFTER = 90_000;
+const DOWNLOAD_WITHIN = 300_000;
+let answered = false;
+let watch: ReturnType<typeof setTimeout> | undefined;
+
+/** Starts counting again; nothing to count when no answer is awaited. */
+function keepWatch() {
+  clearTimeout(watch);
+  if (!waiting.size) return;
+  // a computer that slept wakes with the time already up: the engine gets a moment more
+  watch = setTimeout(
+    () => (watch = setTimeout(() => stop("the Quire engine took too long to answer"), 5_000)),
+    answered ? STUCK_AFTER : DOWNLOAD_WITHIN,
+  );
+}
+
 function stop(reason: string) {
+  clearTimeout(watch);
+  answered = false;
   worker?.terminate();
   worker = null; // the next call starts a new one (a dropped connection, say)
   for (const w of waiting.values()) w.reject(new Error(reason));
@@ -22,6 +42,8 @@ function start(): Worker {
   w.onmessage = (e: MessageEvent<Answer>) => {
     const w = waiting.get(e.data.id);
     waiting.delete(e.data.id);
+    answered = true;
+    keepWatch();
     w?.resolve(e.data);
   };
   w.onerror = (e) => stop(e.message || "the Quire engine stopped");
@@ -40,6 +62,8 @@ export async function callEngine<T>(cmd: string, args: Record<string, unknown>):
   const id = next++;
   const answer = await new Promise<Answer>((resolve, reject) => {
     waiting.set(id, { resolve, reject });
+    // calls are answered in turn: the time counts from the last answer
+    if (waiting.size === 1) keepWatch();
     w.postMessage({ id, cmd, body: JSON.stringify(args) });
   });
   if (answer.error !== undefined) {

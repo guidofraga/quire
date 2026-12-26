@@ -215,13 +215,22 @@ export interface FieldContext {
   now: Date;
 }
 
+/** A document's language as dates take it; the computer's own when it isn't one. */
+export function languageTag(lang: unknown): string | undefined {
+  try {
+    return typeof lang === "string" ? Intl.getCanonicalLocales(lang)[0] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Replace {page} {pages} {date} {time} {file} {title} {author} {company} {section}. */
 export function fillFields(text: string, c: FieldContext): string {
   const values: Record<string, string> = {
     page: String(c.page),
     pages: String(c.pages),
-    date: c.now.toLocaleDateString(c.lang),
-    time: c.now.toLocaleTimeString(c.lang, { hour: "2-digit", minute: "2-digit" }),
+    date: c.now.toLocaleDateString(languageTag(c.lang)),
+    time: c.now.toLocaleTimeString(languageTag(c.lang), { hour: "2-digit", minute: "2-digit" }),
     file: c.file,
     title: c.title,
     author: c.author,

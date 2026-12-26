@@ -5,6 +5,7 @@ import { unwrap } from "solid-js/store";
 import { useModal } from "./a11y";
 import { api, isTauri } from "./api";
 import { addressLinkStopped, hasImages, linkFor, WEB_URL } from "./share";
+import { commentsOf } from "./comments";
 import { commitEditing, localized, state } from "./store";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -97,6 +98,9 @@ function Dialog() {
           </Show>
           <Show when={hasImages(doc)}>
             <p class="share-note">{t("share.noImages")}</p>
+          </Show>
+          <Show when={commentsOf(doc).length}>
+            <p class="share-note">{t("share.comments")}</p>
           </Show>
           <Show when={addressLinkStopped()}>
             <p class="share-note">{t("share.addressStopped")}</p>

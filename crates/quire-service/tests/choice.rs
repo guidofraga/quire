@@ -218,3 +218,37 @@ fn a_function_called_choice_stays_a_function() -> TestResult {
     assert_eq!(shown(&r, "t:m0"), "3");
     Ok(())
 }
+
+#[test]
+fn a_choice_reads_the_table_above_it_and_says_what_it_takes() -> TestResult {
+    // two tables called W: the choice reads the one above it, the last, and so does its header row
+    let r = report(&json!({ "format": "quire/1", "regions": [
+        { "id": "w1", "kind": "table", "at": [0, 0], "name": "W", "header": { "row": true }, "rows": [["a", "b"], ["1", "2"]] },
+        { "id": "w2", "kind": "table", "at": [0, 60], "name": "W", "rows": [["8 m", "9 m"], ["5 m", "6 m"]] },
+        { "id": "t", "kind": "table", "at": [0, 120], "name": "T", "rows": [
+            ["$`x := choice(W, \"5 m\")`", "=A1"],
+            ["$`y := choice(W, \"5 m\", 1, 2)`", "$`z := choice([1; 2], \"2\", 1)`"],
+            ["=W!A2", "=W!C1+1 m"]
+        ] },
+        { "id": "w3", "kind": "table", "at": [0, 200], "name": "W", "header": { "row": true }, "rows": [["c"], ["3"]] }
+    ] }))?;
+    let x = &view(&r, "t:m0")["choice"];
+    assert_eq!((&x["selected"], x["options"].as_array().map(Vec::len)), (&json!(1), Some(2)));
+    let cells = &view(&r, "t")["cells"];
+    assert_eq!(cells[0][1]["text"], json!("5 'm"));
+    assert!(error(&r, "t:m1").contains("choice(W, "), "{}", view(&r, "t:m1"));
+    assert!(error(&r, "t:m2").contains("choice([10; 12]"), "{}", view(&r, "t:m2"));
+    // a cell that isn't in the other table is a mistake, not a zero
+    assert_eq!(cells[2][0]["text"], json!("5 'm"));
+    assert_eq!(cells[2][1]["error"], "W has no cell C1: its last one is B2");
+    Ok(())
+}
+
+#[test]
+fn a_function_called_choice_in_a_cell_is_a_function_too() -> TestResult {
+    let r = report(&json!({ "format": "quire/1", "regions": [
+        { "id": "t", "kind": "table", "at": [0, 0], "rows": [["$`choice(a, b) := a + b`", "$`c := choice(1, 2) =`"]] }
+    ] }))?;
+    assert_eq!(view(&r, "t:m1")["resultText"], json!("3"));
+    Ok(())
+}

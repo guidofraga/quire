@@ -100,6 +100,8 @@ fn eval_exits_1_when_anything_has_an_error() {
     let (code, v) = quire_json(&["eval", table.path(), "--json"]);
     assert_eq!(code, 1, "{v}");
     assert!(v["regions"][0]["error"].as_str().unwrap().starts_with("B1: "), "{v}");
+    // said once, by its cell
+    assert_eq!(v["regions"][0]["error"].as_str().unwrap().matches("B1: ").count(), 1, "{v}");
     assert_eq!(quire(&["eval", table.path()]).0, 1);
 }
 

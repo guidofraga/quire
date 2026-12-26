@@ -18,6 +18,7 @@ import {
   MARK_CHARS,
   onlyMath,
   readChoice,
+  SHOWS,
   splitTypedUnit,
   toTyped,
   withoutMark,
@@ -329,7 +330,7 @@ function beside(t: Region, r: number, c: number, dr: number, dc: number): [numbe
   return [dr > 0 ? m.r1 + dr : dr < 0 ? m.r0 + dr : r, dc > 0 ? m.c1 + dc : dc < 0 ? m.c0 + dc : c];
 }
 
-function select(r: number, c: number, extend = false) {
+export function select(r: number, c: number, extend = false) {
   const t = editingTable();
   if (!t) return;
   const [h, w] = sizeOf(t);
@@ -485,7 +486,8 @@ export function styleCells<K extends keyof ReturnType<typeof styleOf>>(style: K,
   const t = editingTable();
   if (!t) return;
   const box = selected(t);
-  const asks = value !== undefined && (style === "unit" || (style === "display" && value !== "formula"));
+  const asks =
+    value !== undefined && (style === "unit" || style === "decimals" || (style === "display" && value !== "formula"));
   editRows(t.id, (rows, r) => {
     r.formats = withStyle(formatsOf(r), box, style as "size", value as number | undefined);
     if (!asks) return;
@@ -736,7 +738,9 @@ export function writeDraft(): boolean {
   // a unit after `=` (`N := q*L = kN`) is the one the result is shown in; without it, automatic again
   const { typed, unit } = splitTypedUnit(text);
   const next = fromTyped(typed, namedWithUnderscore);
-  const shown = onlyMath(was) !== null || onlyMath(next) !== null;
+  const math = onlyMath(next);
+  // one that shows no result (`N := 5 kN`) has no unit to type, and keeps the one it was given
+  const shown = math !== null ? !!unit || SHOWS.test(math) : onlyMath(was) !== null;
   setCells(t.id, [r, c], [[next]], (reg) => {
     if (shown) reg.formats = withStyle(formatsOf(reg), { r0: r, r1: r, c0: c, c1: c }, "unit", unit);
   });
@@ -806,7 +810,7 @@ function fill(dir: "down" | "right") {
  * stay where they are; the other rows are reordered among themselves, and every reference
  * in the table follows the row it pointed at, so =B2*C2 and the totals stay right.
  */
-function sortRows(descending: boolean) {
+export function sortRows(descending: boolean) {
   const t = editingTable();
   if (!t) return;
   const c = sel().c;
@@ -857,6 +861,20 @@ function sortRows(descending: boolean) {
   followIn(readers, (cell) => follow(cell, t.name));
   if (split) flashWarning(tr("table.sortSplit"));
   else if (readers.some((r) => readsByPosition(r, t.name!))) flashWarning(tr("table.positions", { name: t.name! }));
+}
+
+/**
+ * Sort once the results are those of the table as it is now: right after an edit, or another sort,
+ * a row would be put in its place by what its formula gave before.
+ */
+async function sortWhenReady(descending: boolean) {
+  const [id, c] = [editingTable()?.id, sel().c];
+  while (evaluationPending()) {
+    await new Promise((r) => setTimeout(r, 20));
+    // gone on to something else meanwhile
+    if (editingTable()?.id !== id || sel().c !== c) return;
+  }
+  sortRows(descending);
 }
 
 /** Write anew the cells of the other tables that read one that changed, in the same undo step. */
@@ -1036,6 +1054,9 @@ function pasteCells(e: ClipboardEvent) {
   e.stopPropagation();
   if (!text && !html) return;
   const block = (html?.rows ?? parseTsv(text!)).map((row) => [...row]);
+  // Excel says which cells are merged only in its HTML, of the same cells
+  const beside = text && !html ? tableFromHtml(e.clipboardData?.getData("text/html")) : null;
+  const same = beside?.rows.length === block.length && beside.rows[0].length === block[0].length;
   const { r, c } = sel();
   // copied in Quire: relative references move by the distance the block moved, as a fill does
   let clip: CellsClip | null = null;
@@ -1054,7 +1075,7 @@ function pasteCells(e: ClipboardEvent) {
   }
   const own = clip && clip.text === text ? clip : undefined;
   const looks = own?.formats;
-  const merged = own?.merged ?? html?.merged ?? [];
+  const merged = own ? (own.merged ?? []) : (html?.merged ?? (same ? beside!.merged : []));
   setCells(t.id, [r, c], block, (reg) => {
     const box = { r0: r, r1: r + block.length - 1, c0: c, c1: c + Math.max(...block.map((b) => b.length)) - 1 };
     // one cell goes into a merge; a block takes the place of those it touches
@@ -1140,8 +1161,8 @@ export function tableMenuItems(run: (fn: () => void) => () => void) {
     { label: tr("table.menu.deleteRows"), run: run(() => structure("delete_rows")) },
     { label: tr("table.menu.deleteCols"), run: run(() => structure("delete_cols")) },
     null,
-    { label: tr("table.menu.sortAsc"), run: run(() => sortRows(false)) },
-    { label: tr("table.menu.sortDesc"), run: run(() => sortRows(true)) },
+    { label: tr("table.menu.sortAsc"), run: run(() => void sortWhenReady(false)) },
+    { label: tr("table.menu.sortDesc"), run: run(() => void sortWhenReady(true)) },
     null,
     {
       label: tr("table.format"),

@@ -831,14 +831,20 @@ impl<'a> Writer<'a> {
             Expr::Define { lhs, rhs, .. } => Some((&**lhs, &**rhs)),
             _ => None,
         };
-        if v.choice.is_some() {
-            return match (display, define) {
-                (ResultDisplay::Result, Some((_, picked))) => omml::expression(picked, &style),
-                _ => omml::equation(input, None, &style),
-            };
-        }
         let shown = v.result.as_ref().map(|r| Shown { result: r, symbolic: v.symbolic, verdict: None });
-        display_line(display, input, v, shown, &style)
+        let mut line = match (display, define) {
+            (ResultDisplay::Result, Some((_, picked))) if v.choice.is_some() => {
+                omml::expression(picked, &style)
+            }
+            _ if v.choice.is_some() => omml::equation(input, None, &style),
+            _ => display_line(display, input, v, shown, &style),
+        };
+        if v.error.is_some() {
+            // as a formula with an error says
+            let mark = RPr { color: Some(ERROR_COLOR.into()), bold: true, ..rpr.clone() };
+            line.push_str(&mark.text(" #ERROR"));
+        }
+        line
     }
 
     /// A result field (`<region>:v<n>`, `{= M}` in text): the variable's last value as an
@@ -1389,7 +1395,11 @@ impl<'a> Writer<'a> {
                             row.as_array()
                                 .map(|c| {
                                     c.iter()
-                                        .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+                                        .map(|v| match v {
+                                            Json::String(s) => s.clone(),
+                                            Json::Null => String::new(),
+                                            v => v.to_string(),
+                                        })
                                         .collect()
                                 })
                                 .unwrap_or_default()
@@ -2069,7 +2079,8 @@ impl<'a> Writer<'a> {
     // -----------------------------------------------------------------------------------------
 
     /// Where the cover page ends, if the document has one: a Title, and a page break further down
-    /// the same page. The space on it is there on purpose (app/src/covers.ts).
+    /// the same page, with nothing between them that a report's own pages have (a heading, math, a
+    /// plot). The space on it is there on purpose (app/src/covers.ts).
     fn cover_end(&self, items: &[Item]) -> Option<f64> {
         let end = items.iter().position(|it| it.region.kind == "pagebreak")?;
         let y = items.get(end)?.y;
@@ -2081,7 +2092,12 @@ impl<'a> Writer<'a> {
                     })
                 })
         });
-        (titled && y <= self.geom.content_h()).then_some(y)
+        let cover_only = items.iter().take(end).all(|it| match it.region.kind.as_str() {
+            "text" => self.text_of(it.region, "text").is_none_or(|t| heading_level(&t) == 0),
+            "image" | "table" | "toc" => true,
+            _ => false,
+        });
+        (titled && cover_only && y <= self.geom.content_h()).then_some(y)
     }
 
     fn body(&mut self, items: Vec<Item<'a>>) -> String {
@@ -2234,7 +2250,7 @@ fn framed(area: &Region, after: &[Item]) -> Option<usize> {
     let mut n = 0;
     count(area, after, &mut n);
     let inside = after.get(..n)?;
-    (n > 0 && inside.iter().all(|it| it.region.kind != "pagebreak" && holds(area, it.region))).then_some(n)
+    (inside.iter().all(|it| it.region.kind != "pagebreak" && holds(area, it.region))).then_some(n)
 }
 
 /// Word's math font sets a little wider than the page's, so a formula that only just fits its

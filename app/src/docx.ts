@@ -3,6 +3,7 @@
 // plot goes along drawn to PNG at print resolution, as do images Word can't show as they are
 // (SVG, WebP). The page also knows where things landed: heights for the reading order, and pages
 // for the contents list.
+import { languageTag } from "./pages";
 import { localized, pagedLayout, state, heights, widths } from "./store";
 import { prefs } from "./settings";
 import { downloadBlob } from "./downloadBlob";
@@ -138,6 +139,7 @@ export async function docxOptions(file: string): Promise<DocxOptions> {
   for (const p of l.list) if (!p.hidden) pages[p.region.id] = p.page;
   const lang = state.doc.meta?.lang;
   const now = new Date();
+  const tag = languageTag(lang);
   return {
     pictures: await pictures(),
     heights: { ...heights },
@@ -145,8 +147,8 @@ export async function docxOptions(file: string): Promise<DocxOptions> {
     pages,
     pageCount: l.contentPages,
     file: file || localized(state.doc.meta?.title, lang) || "Untitled",
-    date: now.toLocaleDateString(lang),
-    time: now.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }),
+    date: now.toLocaleDateString(tag),
+    time: now.toLocaleTimeString(tag, { hour: "2-digit", minute: "2-digit" }),
     flatUnits: prefs.flatUnits,
   };
 }

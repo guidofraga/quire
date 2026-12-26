@@ -19,5 +19,7 @@ if (exportJob) void api.exportStep("starting the page").catch(() => {});
 // the theme chosen in Settings before the first paint, so a forced Dark doesn't flash light
 void applyTheme();
 
-// the interface's language, if it is not English, arrives before the first paint (so nothing shows in English first)
-void loadLanguage(locale()).then(() => render(() => <App />, document.getElementById("root")!));
+// the interface's language, if it is not English, arrives before the first paint (so nothing shows
+// in English first); on a connection that hangs, the page starts in English and changes when it does
+const waited = new Promise<void>((resolve) => setTimeout(resolve, 5_000));
+void Promise.race([loadLanguage(locale()), waited]).then(() => render(() => <App />, document.getElementById("root")!));

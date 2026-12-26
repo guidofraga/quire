@@ -115,6 +115,18 @@ mod tests {
 
     use crate::{DisplaySettings, DisplaySpec, MathInput, TableInput, Worksheet};
 
+    /// What `work` gives on a thread with this much stack. One that never ends fails here once
+    /// [`HANG`] has passed, rather than keep the tests waiting for it.
+    fn within<T: Send + 'static>(stack: usize, work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (send, receive) = std::sync::mpsc::channel();
+        let run = std::thread::Builder::new().stack_size(stack).spawn(move || send.send(work()));
+        assert!(run.is_ok(), "no thread to run on");
+        let got = receive.recv_timeout(HANG);
+        assert!(got.is_ok(), "nothing within {HANG:?}: it hangs, or it crashed");
+        let Ok(out) = got else { std::process::abort() };
+        out
+    }
+
     /// Runs `lines` (a line ending in ` →` is symbolic) on a thread with the web version's
     /// stack, 1 MB; unoptimised builds use several times more stack per call, so they get 8 MB.
     /// Returns what each line shows, or `!` and its error. Fails if it takes over [`HANG`].
@@ -135,14 +147,10 @@ mod tests {
             })
             .collect();
         let size = if cfg!(debug_assertions) { 8 << 20 } else { 1 << 20 };
-        let start = Instant::now();
-        let run = std::thread::Builder::new().stack_size(size).spawn(move || {
+        let out = within(size, move || {
             let settings = DisplaySettings { marked_units: marked, ..Default::default() };
             Worksheet::new(settings).run(&regions)
         });
-        let Ok(Ok(out)) = run.map(|h| h.join()) else { std::process::abort() };
-        let took = start.elapsed();
-        assert!(took < HANG, "took {took:?}");
         out.into_iter()
             .map(|o| match (o.error, o.shown) {
                 (Some(e), _) => format!("!{e}"),
@@ -287,8 +295,7 @@ mod tests {
             choice: None,
         };
         let size = if cfg!(debug_assertions) { 8 << 20 } else { 1 << 20 };
-        let start = Instant::now();
-        let run = std::thread::Builder::new().stack_size(size).spawn(move || {
+        within(size, move || {
             let cells = Worksheet::new(DisplaySettings::default()).run(&[input]).remove(0).cells;
             cells
                 .into_iter()
@@ -298,10 +305,7 @@ mod tests {
                         .collect()
                 })
                 .collect()
-        });
-        let Ok(Ok(out)) = run.map(|h| h.join()) else { std::process::abort() };
-        assert!(start.elapsed() < HANG);
-        out
+        })
     }
 
     #[test]

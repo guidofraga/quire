@@ -1012,6 +1012,14 @@ fn a_cover_page_keeps_its_space_in_word() -> TestResult {
     assert_eq!(cover[0], 3825);
     // anywhere else the space is closed up
     assert_eq!(spaces("# Roof beam")?, [0_i64; 0]);
+    // a title over the calculation itself is no cover, though a page break follows
+    let mut page = doc("{.title .center}\n# Roof beam");
+    let line = serde_json::json!({"id": "x", "kind": "math", "expr": "q := 3 kN", "at": [0, 700]});
+    page["regions"].as_array_mut().ok_or("regions")?.push(line);
+    let files = unpack(&crate::export_docx(&page, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    let wide = |n: &roxmltree::Node| attr(n, "before").and_then(|b| b.parse::<i64>().ok()) > Some(1000);
+    assert!(!xml.descendants().any(|n| is(&n, W, "spacing") && wide(&n)));
     Ok(())
 }
 
@@ -1171,5 +1179,11 @@ fn table_cells_keep_their_height_size_and_choices_in_word() -> TestResult {
     assert!(has("2", "vertAlign", "superscript") && has("2", "sz", "28"));
     let math: Vec<String> = xml.descendants().filter(|n| is(n, M, "oMath")).map(|n| words(&n)).collect();
     assert_eq!(math, ["d≔2", "S2", "f=4"]);
+    // a choice that can't be worked out says so, however the cell shows it
+    let doc = serde_json::json!({ "format": "quire/1", "regions": [{"id": "t", "kind": "table", "at": [0, 0],
+        "rows": [["$`g := choice([1; 2], \"9\")`", "$`h := choice([1; 2], \"9\")`"]],
+        "formats": { "B1": { "display": "result" } }}] });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    assert_eq!(text(&files, "word/document.xml")?.matches("#ERROR").count(), 2);
     Ok(())
 }

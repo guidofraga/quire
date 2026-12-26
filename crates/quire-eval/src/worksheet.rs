@@ -1015,6 +1015,7 @@ impl Worksheet {
                     )
                 })
                 .collect()),
+            ChoiceSource::Wrong(why) => Err((*why).to_string()),
             ChoiceSource::Table { name: source, column, header } => {
                 let source = source.trim();
                 match self.globals.get(source) {
@@ -1135,6 +1136,8 @@ impl Worksheet {
                 units.dedup();
                 out.units = units;
             }
+            // stopped above, with its error
+            ChoiceSource::Wrong(_) => {}
             ChoiceSource::Table { name: source, .. } => {
                 if let Some(Binding::Val(Value::Matrix(m))) = self.globals.get(source.trim()) {
                     let v = crate::choice::row_value(m, row);

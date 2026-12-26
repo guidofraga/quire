@@ -97,3 +97,16 @@ test("a value given in a table's cell is listed by the name its row has", async 
   await rows(page).first().click();
   await expect(page.locator('[data-region="t"]')).toHaveClass(/selected/);
 });
+
+test("a row is reached and opened from the keyboard, and a link in its note is only words", async ({ page }) => {
+  await openDoc(page, [
+    { id: "a", kind: "math", at: [36, 36], expr: "L := 6 m", note: "see [the drawing](https://example.com)" },
+    { id: "s", kind: "toc", of: "inputs", at: [36, 108] },
+  ]);
+  const row = page.locator(".inputs-summary").getByRole("link");
+  await expect(row).toContainText("see the drawing");
+  await expect(row.locator("a")).toHaveCount(0);
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-region="a"]')).toHaveClass(/selected/);
+});

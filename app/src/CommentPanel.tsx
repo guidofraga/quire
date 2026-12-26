@@ -13,17 +13,28 @@ import { commitEditing, flash, loadCount, revealRegion } from "./store";
 /** Said but not sent, by region: a click outside the panel closes it, and must not lose this. */
 const drafts = new Map<string, string>();
 /** A copy of a document has the same region ids: what was begun in one must not show in the other. */
-const draftOf = (region: string) => `${loadCount()}:${region}`;
+const draftOf = (region: string) => {
+  const load = `${loadCount()}:`;
+  // those of documents closed since are never asked for again
+  for (const key of drafts.keys()) if (!key.startsWith(load)) drafts.delete(key);
+  return load + region;
+};
 
 /** The mark beside a region somebody commented on; one with nothing open shows none. */
 export function CommentMark(props: { region: string }) {
   const talk = () => conversationOn(props.region);
   const label = () => t("comments.count", { count: talk()?.comments.length ?? 0 });
+  /** The last thing said, to know what it is about without opening it. */
+  const last = () => {
+    const c = talk()?.comments.at(-1);
+    if (!c) return "";
+    return `${writer(c)}: ${c.text.length > 120 ? `${c.text.slice(0, 120)}…` : c.text}`;
+  };
   return (
     <Show when={talk()?.open}>
       <button
         class="comment-mark"
-        title={label()}
+        title={`${label()}\n${last()}`}
         aria-label={label()}
         aria-haspopup="dialog"
         onPointerDown={(e) => e.stopPropagation()}
@@ -101,7 +112,7 @@ function Panel(props: { region: string }) {
                         class="insp-mini"
                         title={t("comments.delete")}
                         aria-label={`${t("comments.delete")}: ${one.text.slice(0, 40)}`}
-                        onClick={() => removeComment(one.id)}
+                        onClick={() => removeComment(one)}
                       >
                         <Icon name="close" size={12} />
                       </button>

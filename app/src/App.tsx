@@ -116,7 +116,15 @@ import { ReviewDialog } from "./ReviewDialog";
 import { markPending, outdated, setReviewOpen, signing } from "./review";
 import { ensureDocId, setHistoryOpen } from "./history";
 import { setShareOpen, ShareDialog } from "./ShareDialog";
-import { ADDRESS_LINK_LIMIT, addressLinkStopped, decodeDoc, docInHash, linkFor, setAddressLinkStopped } from "./share";
+import {
+  ADDRESS_LINK_LIMIT,
+  addressLinkStopped,
+  decodeDoc,
+  docInHash,
+  hasImages,
+  linkFor,
+  setAddressLinkStopped,
+} from "./share";
 import { addRecent, clearRecent, forgetRecent, recentList, syncRecent } from "./recent";
 import { applyTheme, prefs, setPref, setSettingsOpen, withDefaults } from "./settings";
 import { EDITOR_KEYS, shortcutCommand } from "./shortcuts";
@@ -131,6 +139,7 @@ import {
   editText,
   setAppCommand,
   flash,
+  flashWarning,
   insertArea,
   insertPageBreak,
   insertAtCaret,
@@ -467,6 +476,8 @@ function base64(bytes: Uint8Array): string {
  */
 function keepLinkCurrent() {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The document (its load) already told that its images are not in the link. */
+  let told = -1;
   createRoot(() =>
     createEffect(
       on(
@@ -489,6 +500,11 @@ function keepLinkCurrent() {
               return;
             }
             history.replaceState(history.state, "", link);
+            // reloading would lose them: say so once, while they can still be saved
+            if (told !== loaded && hasImages(state.doc)) {
+              told = loaded;
+              flashWarning(t("app.imagesNotInLink"));
+            }
           }, 2500);
         },
         { defer: true },

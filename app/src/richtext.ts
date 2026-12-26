@@ -1076,9 +1076,28 @@ export interface EditorHooks {
 /** Text editors whose formulas are typed in place, and those formulas' node views. */
 const inPlace = new WeakMap<EditorView, Set<FormulaView>>();
 
+/**
+ * Tells the editor where the caret is on the page. Chromium says that it moved only a frame later,
+ * and a second key pressed before that would act on where the caret was.
+ */
+function catchUp(view: EditorView) {
+  const dom = document.getSelection();
+  if (!dom?.isCollapsed || !dom.focusNode || !view.hasFocus() || !view.dom.contains(dom.focusNode)) return;
+  const { selection, doc } = view.state;
+  if (!(selection instanceof TextSelection) || !selection.empty) return;
+  const at = doc.resolve(view.posAtDOM(dom.focusNode, dom.focusOffset));
+  if (at.pos !== selection.head && at.parent.inlineContent)
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, at.pos)));
+}
+
+/** The keys that go into a formula next to the caret. */
+const INTO = new Set(["ArrowLeft", "ArrowRight", "Backspace", "Delete"]);
+
 /** A key in the text that goes into a formula next to the caret (inlineMath.ts `enterFromText`). */
 function intoFormula(view: EditorView, e: KeyboardEvent): boolean {
   if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return false;
+  if (!INTO.has(e.key)) return false;
+  catchUp(view);
   const into = enterFromText(view.state, e.key);
   if (!into) return false;
   openMath(view, into);

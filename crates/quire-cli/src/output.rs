@@ -50,13 +50,17 @@ fn value(v: &Value) -> Option<Json> {
 
 /// Everything that went wrong in a region: its own error, its table's cells and its plot's series.
 pub fn errors(o: &Outcome) -> Vec<String> {
-    let mut found: Vec<String> = o.error.iter().cloned().collect();
+    let mut found = Vec::new();
     for (r, row) in o.cells.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {
             if let Some(e) = &cell.error {
                 found.push(format!("{}: {e}", quire_eval::cell_label(r, c)));
             }
         }
+    }
+    // a table's own error only sums up those of its cells
+    if found.is_empty() {
+        found.extend(o.error.iter().cloned());
     }
     if let Some(p) = &o.plot {
         found.extend(p.series.iter().filter_map(|s| s.error.clone()));

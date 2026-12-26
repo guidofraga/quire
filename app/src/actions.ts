@@ -77,7 +77,7 @@ import {
   updateRegion,
 } from "./store";
 import { openComments } from "./CommentPanel";
-import { conversationOn, moveComments } from "./comments";
+import { bringComments, type CarriedComment, carriedComments, conversationOn } from "./comments";
 import { allBordered, HIGHLIGHTS, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
 import type { Region, RegionView } from "./types";
 
@@ -111,11 +111,12 @@ function selectedRegions(): Region[] {
     .map((p: Placed) => ({ ...structuredClone(unwrap(p.region)), at: [p.x, p.y] as [number, number] }));
 }
 
-/** Regions with the images they show, so they paste into another document too. */
-function clipOf(regions: Region[]): Clip {
+/** Regions with the images they show and what was said about them, so they paste into another document too. */
+function clipOf(regions: Region[], cut = false): Clip {
   const assets: Record<string, string> = {};
   for (const src of assetRefs(regions)) if (state.assets[src]) assets[src] = state.assets[src];
-  return { regions, assets };
+  const comments = carriedComments(state.doc, regions, cut);
+  return { regions, assets, ...(comments.length && { comments }) };
 }
 
 /**
@@ -297,7 +298,7 @@ export function onCopy(e: ClipboardEvent, cut: boolean, current: boolean) {
   }
   if (state.editing || isTextField(e.target) || !state.selection.length) return;
   const regions = selectedRegions();
-  const clip = clipOf(regions);
+  const clip = clipOf(regions, cut);
   internalClipboard = clip;
   const shown: Shown = current ? { html: state.report?.html ?? {}, views: state.views } : { html: {}, views: {} };
   const parts = regions.map((r) => exportRegion(shown, r));
@@ -319,7 +320,7 @@ function isTextField(t: EventTarget | null): boolean {
   return !!el?.closest?.("input:not(.key-sink), textarea:not(.key-sink), [contenteditable=true], .inspector");
 }
 
-export function pasteRegions(regions: Region[], nearOriginal = false) {
+export function pasteRegions(regions: Region[], nearOriginal = false, comments: readonly CarriedComment[] = []) {
   if (!regions.length) return;
   commitEditing();
   const minX = Math.min(...regions.map((r) => r.at[0]));
@@ -351,7 +352,7 @@ export function pasteRegions(regions: Region[], nearOriginal = false) {
   });
   mutate((d) => {
     // cut and pasted, a region was moved: what was said about it goes along; a copy's stays
-    moveComments(d, renamed);
+    bringComments(d, comments, renamed);
     d.regions.push(...pasted);
   });
   regroup(pasted.map((r) => r.id));
@@ -399,7 +400,7 @@ async function pasteClip(clip: Clip) {
   };
   const regions = structuredClone(clip.regions);
   regions.forEach(relink);
-  pasteRegions(regions);
+  pasteRegions(regions, false, clip.comments);
 }
 
 function escapeDjot(t: string) {

@@ -9,6 +9,7 @@ export default {
     "app.untitled": "Sem título",
     "app.edited": "Editado",
     "app.saved": "{name} salvo",
+    "app.imagesNotInLink": "Recarregar esta página perderia as imagens: salve o documento para mantê-las",
     "app.downloaded": "{name} baixado",
     "app.exported": "{name} exportado",
     "app.cursorInText": "Coloque o cursor em um texto primeiro",
@@ -354,6 +355,7 @@ export default {
     "share.send": "Compartilhar…",
     "share.failed": "Não foi possível gerar o link: {error}",
     "share.noImages": "Os links não levam as imagens. Envie o arquivo .quirez para incluí-las.",
+    "share.comments": "Os comentários vão junto com o link: quem o abrir pode lê-los.",
     "share.long": "Link longo ({k} mil caracteres): alguns aplicativos de conversa o cortam.",
     "share.addressStopped":
       "A barra de endereços não acompanha mais este documento: ele ficou grande demais para um link. Salve-o como arquivo para guardar seu trabalho.",

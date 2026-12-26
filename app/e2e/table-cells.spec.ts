@@ -413,7 +413,8 @@ test("a cell's math takes a unit, decimals and a display of its own", async ({ p
   await cell(page, 0, 2).dblclick();
   await page.keyboard.type('mat := choice(Steels, "Hard")');
   await page.keyboard.press("Enter");
-  // typed after the =, as in a line of math
+  // typed after the =, as in a line of math; its result drawn first, not between the two clicks
+  await idle(page);
   await cell(page, 3, 2).dblclick();
   const input = page.locator(".cell-input");
   await expect(input).toHaveValue("N.t := f.y*A.g/1.1 =");
@@ -552,6 +553,20 @@ test("sorting goes by the size of a quantity, whatever its unit, and by the lett
   await expect.poll(now).toEqual(["=20 cm", "900 mm", "1 m", "2.5*10^6 mm", "Bolt", "steel", ""]);
   await sort("Descending");
   await expect.poll(now).toEqual(["steel", "Bolt", "2.5*10^6 mm", "1 m", "900 mm", "=20 cm", ""]);
+  // sorted again before the engine has answered: by the results to come, not those of the rows before
+  await idle(page);
+  const held: (() => void)[] = [];
+  let hold = true;
+  await page.route("**/api/report", (route) => {
+    if (hold) held.push(() => void route.continue().catch(() => {}));
+    else void route.continue();
+  });
+  await sort("Ascending");
+  await sort("Descending");
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  hold = false;
+  for (const release of held) release();
+  await expect.poll(now).toEqual(["steel", "Bolt", "2.5*10^6 mm", "1 m", "900 mm", "=20 cm", ""]);
 });
 
 test("a choice in a cell given another name is offered to what reads it", async ({ page }) => {
@@ -613,10 +628,17 @@ test("what can't be drawn says so in its place, and the rest of the document goe
   const doc = join(dir, "Failing.quire");
   mkdirSync(doc, { recursive: true });
   const regions = [
-    { id: "p", kind: "plot2d", at: [36, 36], series: [null] },
+    { id: "p", kind: "plot2d", at: [36, 36], size: [300, 200], series: [{ y: "x" }] },
     { id: "r", kind: "math", at: [36, 400], expr: "1 + 1", show: "value" },
   ];
   writeFileSync(join(doc, "document.json"), JSON.stringify({ format: "quire/1", page: { view: "canvas" }, regions }));
+  // a file's own mistakes are mended as it opens: this one is in what the engine says to draw
+  await page.route("**/api/report", async (route) => {
+    const response = await route.fetch();
+    const report = (await response.json()) as { regions: { id: string; plot?: unknown }[] };
+    for (const r of report.regions) if (r.plot) r.plot = { series: [null], errors: [] };
+    await route.fulfill({ response, json: report });
+  });
   await page.goto(`/?open=${encodeURIComponent(doc)}`);
   await expect(page.locator('[data-region="p"] .draw-failed')).toContainText("This can't be drawn");
   await expect(page.locator('[data-region="r"]')).toContainText("2");

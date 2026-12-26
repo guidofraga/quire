@@ -198,7 +198,8 @@ pub(crate) fn plain(src: &str) -> String {
 /// else: the variable it defines (`q := 5 kN/m`) or the result it shows (`2*q =`), as the math
 /// `id` works it out. A symbol alone (`q`) is a label, so it is text. A choice from a table is
 /// worth the option picked, not its row.
-fn cell_math(doc: &Document, id: String, src: &str) -> Option<CellMath> {
+fn cell_math(doc: &Document, region: &str, n: usize, src: &str) -> Option<CellMath> {
+    let id = format!("{region}:m{n}");
     let mut math = None;
     for p in parts(src) {
         match p {
@@ -208,12 +209,12 @@ fn cell_math(doc: &Document, id: String, src: &str) -> Option<CellMath> {
         }
     }
     let math = math?;
-    if let Some(c) = choice(doc, math) {
+    if let Some(c) = choice(doc, math, region) {
         let column = match &c.source {
-            ChoiceSource::Table { name, column, .. } => table_named(doc, name)
+            ChoiceSource::Table { name, column, .. } => table_above(doc, name, region)
                 .is_some_and(|t| text_rows(t).any(|row| row.len() > 1))
                 .then_some(*column),
-            ChoiceSource::List(_) => None,
+            ChoiceSource::List(_) | ChoiceSource::Wrong(_) => None,
         };
         return Some(CellMath { id, expr: c.name, column });
     }
@@ -233,7 +234,7 @@ pub(crate) fn math_cells(doc: &Document, r: &Region) -> BTreeMap<(usize, usize),
     let mut out = BTreeMap::new();
     let mut n = 0;
     for (i, j, s) in text_cells(r).filter(|(_, _, s)| s.contains("$`")) {
-        if let Some(m) = cell_math(doc, format!("{}:m{n}", r.id), s) {
+        if let Some(m) = cell_math(doc, &r.id, n, s) {
             out.insert((i, j), m);
         }
         n += parts(s).iter().filter(|p| matches!(p, Part::Math(_))).count();
@@ -254,35 +255,47 @@ fn text_rows(r: &Region) -> impl Iterator<Item = &Vec<Json>> {
     r.extra.get("rows").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_array)
 }
 
-/// The spreadsheet table with this name.
-fn table_named<'a>(doc: &'a Document, name: &str) -> Option<&'a Region> {
-    doc.flatten().iter().map(|p| p.region).find(|r| {
-        r.kind == "table"
-            && r.extra.get("rows").is_some_and(Json::is_array)
-            && r.extra.get("name").and_then(Json::as_str).map(str::trim) == Some(name)
-    })
+/// The spreadsheet table a region (`at`) reads by this name: the last one above it, as with any
+/// name defined twice.
+pub(crate) fn table_above<'a>(doc: &'a Document, name: &str, at: &str) -> Option<&'a Region> {
+    let above = doc.flatten().into_iter().map(|p| p.region).take_while(|r| r.id != at);
+    above
+        .filter(|r| !r.disabled)
+        .filter(|r| {
+            r.kind == "table"
+                && r.extra.get("rows").is_some_and(Json::is_array)
+                && r.extra.get("name").and_then(Json::as_str).map(str::trim) == Some(name.trim())
+        })
+        .last()
 }
 
 /// A choice in a cell (docs/02-file-format.md §4.6): `d := choice([10 mm; 12 mm], "12 mm")` picks
 /// from a list, and `sec := choice(W, "W310×52", 2)` from the rows of a table, by its column 2.
 /// Nothing for other math, or when the document has a function `choice` of its own.
-pub(crate) fn choice(doc: &Document, math: &str) -> Option<ChoiceInput> {
+pub(crate) fn choice(doc: &Document, math: &str, at: &str) -> Option<ChoiceInput> {
     if !math.contains("choice") {
         return None;
     }
     let Ok(Expr::Define { lhs, rhs, .. }) = quire_ast::parse(math) else { return None };
     let (Expr::Ident(name), Expr::Call(function, args)) = (*lhs, *rhs) else { return None };
+    let defines = |e: &str| {
+        e.trim_start().starts_with("choice")
+            && matches!(quire_ast::parse(crate::names::inline_core(e)), Ok(Expr::Define { lhs, .. }) if matches!(&*lhs, Expr::Call(..)))
+    };
     let own = |r: &Region| {
-        r.expr.as_deref().is_some_and(|e| {
-            e.trim_start().starts_with("choice")
-                && matches!(quire_ast::parse(e), Ok(Expr::Define { lhs, .. }) if matches!(&*lhs, Expr::Call(..)))
-        })
+        r.expr.as_deref().is_some_and(defines)
+            || r.kind == "table"
+                && text_cells(r)
+                    .flat_map(|(_, _, s)| s.split("$`").skip(1))
+                    .any(|m| m.split('`').next().is_some_and(defines))
     };
     if function != "choice" || doc.flatten().iter().any(|p| own(p.region)) {
         return None;
     }
     let source = match args.first() {
         None => ChoiceSource::List(Vec::new()),
+        Some(Expr::Matrix(_)) if args.len() > 2 => ChoiceSource::Wrong(quire_eval::LIST_TAKES),
+        Some(_) if args.len() > 3 => ChoiceSource::Wrong(quire_eval::TABLE_TAKES),
         Some(Expr::Matrix(rows)) => ChoiceSource::List(rows.iter().flatten().map(quire_ast::print).collect()),
         Some(table) => {
             let name = quire_ast::print(table);
@@ -292,7 +305,7 @@ pub(crate) fn choice(doc: &Document, math: &str) -> Option<ChoiceInput> {
                 Some(Expr::Num(n)) => n.parse().unwrap_or(0),
                 Some(_) => 0,
             };
-            let header = crate::has_header(doc, &name);
+            let header = crate::has_header(doc, &name, at);
             ChoiceSource::Table { name, column, header }
         }
     };
@@ -622,7 +635,7 @@ mod tests {
         assert_eq!(plain("{^12^}"), "12");
         let doc = Document::from_json(serde_json::json!({ "format": "quire/1", "regions": [{
             "id": "w", "kind": "table", "at": [0, 0], "name": "W", "rows": [["a", "1"]] }] }))?;
-        let worth = |src: &str| cell_math(&doc, "t:m0".into(), src).map(|m| (m.expr, m.column));
+        let worth = |src: &str| cell_math(&doc, "t", 0, src).map(|m| (m.expr, m.column));
         assert_eq!(worth("$`s := choice(W, \"a\")`"), Some(("s".into(), Some(1))));
         assert_eq!(worth("$`d := choice([1; 2])`"), Some(("d".into(), None)));
         assert_eq!(worth("$`q.d := 5 kN/m`"), Some(("q.d".into(), None)));
