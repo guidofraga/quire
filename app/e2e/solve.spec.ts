@@ -109,6 +109,9 @@ const given = (page: Page) =>
     return { guesses: r.guesses ?? [], given: r.given ?? [], find: r.find };
   });
 
+// the test browser says it is a Mac, also on the Linux CI; the classic editor is a field of the browser's own
+const all = (editor: string) => (editor === "classic" ? "ControlOrMeta+a" : "Meta+a");
+
 for (const editor of ["in place", "classic"]) {
   test(`the mouse goes to the line and the place clicked, ${editor}`, async ({ page }) => {
     if (editor === "classic") await classicMath(page);
@@ -158,7 +161,7 @@ for (const editor of ["in place", "classic"]) {
     await insertBlock(page);
     const block = page.locator(".solve-block"); // its name follows what it finds
     const over = async (text: string) => {
-      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.press(all(editor));
       await page.keyboard.type(text);
     };
     await block.locator('[data-line$=":g0"]').click();
@@ -198,7 +201,7 @@ for (const editor of ["in place", "classic"]) {
     await expect.poll(async () => (await given(page)).given).toEqual(["x^2 + y^2 == 4", "y == 2*x", "x > 0"]);
 
     // Backspace in an empty line takes it out and goes on in the one before
-    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press(all(editor));
     await page.keyboard.press("Backspace");
     await page.keyboard.press("Backspace");
     await expect(line("c1")).toHaveClass(/editing/);
@@ -206,7 +209,7 @@ for (const editor of ["in place", "classic"]) {
 
     // the first line of all: the one after takes its place, with its own text
     await line("g0").click();
-    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press(all(editor));
     await page.keyboard.press("Backspace");
     await page.keyboard.press("Backspace");
     await page.keyboard.press("End");
