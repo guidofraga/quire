@@ -982,6 +982,9 @@ pub struct CellView {
     /// `None` for any other cell, and for one with an error.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<bool>,
+    /// The math (`<table>:m<n>`) whose pass or fail `verdict` is, for a cell that is a comparison.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
     /// The number in the unit it is shown in, and that unit (`'kN`); for exports.
     #[serde(skip)]
     pub(crate) number: Option<(f64, String)>,
@@ -1519,6 +1522,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                             } else {
                                 c.shown.as_deref().and_then(verdict_of)
                             },
+                            check: None,
                         })
                         .collect()
                 })
@@ -1600,6 +1604,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
     }
 
     let defined: HashSet<String> = regions.iter().filter_map(|v| v.defines.clone()).collect();
+    cells::judge(&doc, &mut regions);
     let mut row_labels: HashMap<String, Option<String>> = doc
         .flatten()
         .iter()
@@ -2590,6 +2595,47 @@ mod tests {
         // a unit of another kind keeps the rest in SI
         assert_eq!(view("e")?.result_text.as_deref(), Some("10 'kg*'m/'s^2"));
         assert!(view("e")?.unit_choices.iter().any(|c| c.unit == "kN"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_cell_that_is_a_comparison_is_a_check() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let table = |settings: Json| {
+            serde_json::json!({
+                "format": "quire/1",
+                "settings": settings,
+                "regions": [
+                    { "id": "s", "kind": "math", "at": [0, 0], "expr": "s := 3 'm" },
+                    { "id": "t", "kind": "table", "at": [0, 30], "header": { "row": true }, "rows": [
+                        ["$`s < 4 'm`", "Total $`s`"],
+                        ["$`s =`", " $`s < 4 'm` "],
+                        ["$`s > 4 'm =`", "$`s < 4 'm` and more"],
+                        ["$`s < zz`", "$`s < 4 'kN`"],
+                        ["$`ok := s < 4 'm`", "s < 4 m"]
+                    ] }
+                ]
+            })
+        };
+        let r = report(&table(serde_json::json!({})))?;
+        let t = r.regions.iter().find(|v| v.id == "t").ok_or("no table")?;
+        let found: Vec<(Option<bool>, Option<&str>)> =
+            t.cells.iter().flatten().flatten().map(|c| (c.verdict, c.check.as_deref())).collect();
+        let none = (None, None);
+        let want = [
+            // the header row names what is under it
+            none,
+            none,
+            none,
+            (Some(true), Some("t:m3")),
+            (Some(false), Some("t:m4")),
+            none,
+            // errors, a definition and a text are no checks
+            none,
+            none,
+            none,
+            none,
+        ];
+        assert_eq!(found, want);
         Ok(())
     }
 

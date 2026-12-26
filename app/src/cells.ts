@@ -156,7 +156,7 @@ function choiceCellHtml(id: string, v: RegionView, display: ResultDisplay): stri
 }
 
 /** Live math in a cell, drawn as in text, or as its cell says (`display`). */
-function mathHtml(id: string, src: string, display: ResultDisplay): string {
+function mathHtml(id: string, src: string, display: ResultDisplay, badge?: string): string {
   const v = state.views[id];
   if (!v?.input) {
     const said = engineText(v?.error);
@@ -164,8 +164,10 @@ function mathHtml(id: string, src: string, display: ResultDisplay): string {
   }
   if (v.choice) return choiceCellHtml(id, v, display);
   const message = engineText(v.error);
-  const said = esc(spokenMath(v.input, v.result, v.units, v.constants, v.symbolic) + (message ? `: ${message}` : ""));
-  return `<span class="qmath${message ? " inline-error" : ""}" role="img" aria-label="${said}"${message ? ` title="${esc(message)}"` : ""}>${mathml(v.input, v.result, v.units, v.constants, v.symbolic, {}, undefined, undefined, { mode: display, substituted: v.substituted })}</span>`;
+  // a check says ✓ or ✗ for its result
+  const result = badge ? null : v.result;
+  const said = esc(spokenMath(v.input, result, v.units, v.constants, v.symbolic) + (message ? `: ${message}` : ""));
+  return `<span class="qmath${message ? " inline-error" : ""}" role="img" aria-label="${said}"${message ? ` title="${esc(message)}"` : ""}>${mathml(v.input, result, v.units, v.constants, v.symbolic, {}, undefined, undefined, { mode: display, substituted: v.substituted })}</span>${badge ?? ""}`;
 }
 
 /** The HTML of a cell with its marks, math and fields drawn; `plain` draws its text. */
@@ -175,11 +177,12 @@ export function cellPartsHtml(
   first: First,
   plain: (s: string) => string,
   display: ResultDisplay = "formula-result",
+  badge?: string,
 ): string {
   let { math, field } = first;
   return parts
     .map((p) => {
-      if (p.t === "math") return mathHtml(`${table}:m${math++}`, p.src, display);
+      if (p.t === "math") return mathHtml(`${table}:m${math++}`, p.src, display, badge);
       if (p.t !== "text") return resultFieldHtml(`${table}:v${field++}`, p.src);
       const set = p.sup ? `<sup>${plain(p.text)}</sup>` : p.sub ? `<sub>${plain(p.text)}</sub>` : plain(p.text);
       const text = p.italic ? `<em>${set}</em>` : set;
@@ -197,7 +200,7 @@ function scriptText(text: string, sup: boolean, after: boolean): string {
 }
 
 /** A cell as plain text, for other apps and CSV: its values worked out, its marks left out. */
-export function cellPlain(parts: Part[], table: string, first: First, views = state.views): string {
+export function cellPlain(parts: Part[], table: string, first: First, views = state.views, pass?: boolean): string {
   let { math, field } = first;
   return parts
     .map((p, i) => {
@@ -209,6 +212,7 @@ export function cellPlain(parts: Part[], table: string, first: First, views = st
       const core = p.src.replace(/\s*(?:→|->|(?<![=:<>!≠])=)\s*$/, "").trim();
       const shown = prettyValue(core);
       if (v?.error) return `${shown} #ERROR`;
+      if (pass !== undefined) return `${shown} ${pass ? "✓" : "✗"}`;
       return value && core !== p.src.trim() ? `${shown} = ${value}` : shown;
     })
     .join("");
@@ -237,14 +241,42 @@ const subscripts = (math: string, kept: (name: string) => boolean) =>
 
 const DEFINITION = /^\s*\p{L}[\p{L}\p{N}_.]*\s*(?:\([^()]*\)\s*)?:=\s*\S/u;
 
+const COMPARES = /<=|>=|[<>≤≥]/;
+/** A number with its unit, `4.5 kN/m^2`. */
+const AMOUNT = /\d\s*'?[\p{L}°%‰]+(?:\^-?\d+)?(?:\s*[*·/]\s*'?[\p{L}°]+(?:\^-?\d+)?)*/gu;
+
+/**
+ * Whether a whole cell asks for a result (`N.ez =`) or compares (`N.Sd <= N.Rd`). A table is full of
+ * labels (`Total =`, `L > 6 m`), so only when the document defines (`known`) every name in it.
+ */
+function asks(typed: string, known: (name: string) => boolean): boolean {
+  if (/["'`$@{}[\]:;!?→]|->|=>/.test(typed.replace(/\d\s*'/g, "0"))) return false;
+  const math = typed.replace(SHOWS, "").trim();
+  const sides = math.split(COMPARES).map((s) => s.trim());
+  if ((sides.length === 1 && math === typed.trim()) || sides.some((s) => !s || s.includes("="))) return false;
+  const bare = math.replace(AMOUNT, "0");
+  // two words side by side are a sentence
+  if (/[\p{L}\p{N})]\s+[\p{L}\p{N}(]/u.test(bare)) return false;
+  const names = [...bare.matchAll(/\p{L}[\p{L}\p{N}_.]*(?!\()/gu)]
+    .filter((m) => bare[m.index + m[0].length] !== "(" && !/[\p{L}\p{N}_.]/u.test(bare[m.index - 1] ?? ""))
+    .filter((m) => !/^\p{L}[\p{L}\p{N}_.]*\(/u.test(bare.slice(m.index)))
+    .map((m) => m[0]);
+  return names.length > 0 && names.every((n) => known(n) || known(n.replace(/_(?=[\p{L}\p{N}])/gu, ".")));
+}
+
 /**
  * What is typed in a cell as it is kept: `$M_Sd =$` is math, and so is a whole cell that defines
- * something (`q := 5 kN/m`). Money and single dollars stay text: math has no space just inside its
+ * something (`q := 5 kN/m`), or that asks for a result or compares, by names the document has. Money and single dollars stay text: math has no space just inside its
  * dollars, and no digit after them.
  */
-export function fromTyped(typed: string, kept: (name: string) => boolean = () => false): string {
+export function fromTyped(
+  typed: string,
+  kept: (name: string) => boolean = () => false,
+  known: (name: string) => boolean = () => false,
+): string {
   if (isFormula(typed) || typed.includes("`")) return typed;
-  if (DEFINITION.test(typed) && !typed.includes("$")) return `$\`${subscripts(typed.trim(), kept)}\``;
+  if ((DEFINITION.test(typed) && !typed.includes("$")) || asks(typed, known))
+    return `$\`${subscripts(typed.trim(), kept)}\``;
   return typed.replace(/\$(?=[^\s$])([^$]*[^\s$])\$(?!\d)/g, (_, math: string) => `$\`${subscripts(math, kept)}\``);
 }
 

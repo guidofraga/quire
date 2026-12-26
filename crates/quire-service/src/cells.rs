@@ -3,7 +3,7 @@
 //! (`{_…_}`), subscript (`{~…~}`) and superscript (`{^…^}`). These are Djot's explicit forms: its short ones (`*x*`) would change cells that
 //! already hold `5*3*2` or `a_b_c`, which stay as written. `app/src/cells.ts` reads them alike.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 use quire_ast::Expr;
@@ -11,8 +11,8 @@ use quire_doc::{Document, Region};
 use quire_eval::{CellMath, ChoiceInput, ChoiceSource, DisplaySpec, Outcome, Pattern};
 use serde_json::Value as Json;
 
-use crate::ResultDisplay;
 use crate::text::field_spans;
+use crate::{RegionView, ResultDisplay};
 
 /// A piece of a text cell, in reading order.
 #[derive(Debug, Clone, PartialEq)]
@@ -240,6 +240,55 @@ pub(crate) fn math_cells(doc: &Document, r: &Region) -> BTreeMap<(usize, usize),
         n += parts(s).iter().filter(|p| matches!(p, Part::Math(_))).count();
     }
     out
+}
+
+/// A cell that is only a comparison (`$`N.Sd <= N.Rd``) is a design check, as such a line of the
+/// page is: it takes the pass or fail of its math. The header row names what is under it.
+pub(crate) fn judge(doc: &Document, views: &mut [RegionView]) {
+    let mut found: Vec<(&str, usize, usize, String)> = Vec::new();
+    for r in doc.flatten().into_iter().map(|p| p.region).filter(|r| r.kind == "table" && !r.disabled) {
+        let titled = r.extra.get("header").and_then(|h| h.get("row")).and_then(Json::as_bool) == Some(true);
+        let mut n = 0;
+        for (i, j, s) in text_cells(r).filter(|(_, _, s)| s.contains("$`")) {
+            let parts = parts(s);
+            let math = parts.iter().filter(|p| matches!(p, Part::Math(_))).count();
+            let alone = parts.iter().all(|p| match p {
+                Part::Math(_) => true,
+                Part::Text { text, .. } => text.trim().is_empty(),
+                Part::Field(_) => false,
+            });
+            if math == 1 && alone && !(titled && i == 0) {
+                found.push((&r.id, i, j, format!("{}:m{n}", r.id)));
+            }
+            n += math;
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    let passes: HashMap<String, bool> = views
+        .iter()
+        .filter(|v| v.error.is_none())
+        .filter_map(|v| {
+            let compares = matches!(v.input, Some(quire_ast::Expr::Compare(..)));
+            v.check.filter(|_| compares).map(|pass| (v.id.clone(), pass))
+        })
+        .collect();
+    let at: HashMap<String, usize> =
+        views.iter().enumerate().filter(|(_, v)| v.cells.is_some()).map(|(k, v)| (v.id.clone(), k)).collect();
+    for (table, i, j, id) in found {
+        let Some(pass) = passes.get(&id) else { continue };
+        let cell = at
+            .get(table)
+            .and_then(|k| views.get_mut(*k))
+            .and_then(|v| v.cells.as_mut())
+            .and_then(|c| c.get_mut(i))
+            .and_then(|row| row.get_mut(j));
+        if let Some(c) = cell {
+            c.verdict = Some(*pass);
+            c.check = Some(id);
+        }
+    }
 }
 
 /// The text of a table's cells, row by row, as `(row, column, text)`.

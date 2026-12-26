@@ -55,6 +55,8 @@ export function shownUtilisation(id: string): number | undefined {
 
 export interface Check {
   id: string;
+  /** The view that compares: the region's own, or the math of the cell that is a comparison. */
+  math?: string;
   pass: boolean;
   /** For tables: the cell, and the row's first cell as its name. */
   cell?: [number, number];
@@ -63,7 +65,12 @@ export interface Check {
 }
 
 const sameCheck = (a: Check, b: Check) =>
-  a.id === b.id && a.pass === b.pass && a.page === b.page && a.row === b.row && a.cell?.join() === b.cell?.join();
+  a.id === b.id &&
+  a.math === b.math &&
+  a.pass === b.pass &&
+  a.page === b.page &&
+  a.row === b.row &&
+  a.cell?.join() === b.cell?.join();
 
 /** Every check in reading order, those in a collapsed area too: one that fails there still fails; unchanged by a layout change that moves no check. */
 export const checks = createRoot(() =>
@@ -75,12 +82,13 @@ export const checks = createRoot(() =>
         const r = p.region;
         const v = state.views[r.id];
         const m = mathCheck(r, v);
-        if (m !== null) out.push({ id: r.id, pass: m, page });
+        if (m !== null) out.push({ id: r.id, math: r.id, pass: m, page });
         v?.cells?.forEach((row, i) =>
           row.forEach((cell, j) => {
             const c = cell.verdict ?? null;
             const rows = Array.isArray(r.rows) ? (r.rows as string[][]) : [];
-            if (c !== null) out.push({ id: r.id, pass: c, cell: [i, j], row: cellLabel(rows[i]?.[0] ?? ""), page });
+            if (c !== null)
+              out.push({ id: r.id, math: cell.check, pass: c, cell: [i, j], row: cellLabel(rows[i]?.[0] ?? ""), page });
           }),
         );
       }

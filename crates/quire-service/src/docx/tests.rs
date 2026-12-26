@@ -1226,3 +1226,26 @@ fn table_cells_keep_their_height_size_and_choices_in_word() -> TestResult {
     assert_eq!(text(&files, "word/document.xml")?.matches("#ERROR").count(), 2);
     Ok(())
 }
+
+/// A cell that is a comparison has its ✓ or ✗, and the summary lists it as itself.
+#[test]
+fn a_check_in_a_cell_is_marked_and_listed() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "settings": {"checks": {"utilisation": true}},
+        "regions": [
+            {"id": "a", "kind": "math", "expr": "N := 5 kN", "at": [0, 0]},
+            {"id": "t", "kind": "table", "rows": [["Tension", "$`N <= 10 kN`"], ["Again", "$`N > 10 kN =`"]], "at": [0, 60]},
+            {"id": "c", "kind": "toc", "of": "checks", "at": [0, 200]}
+        ]
+    });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    let cells: Vec<String> = xml.descendants().filter(|n| is(n, W, "tc")).map(|c| words(&c)).collect();
+    assert_eq!(cells[1], "N≤10\u{2009}kN\u{2003}✓\u{2002}50%");
+    assert_eq!(cells[3], "N>10\u{2009}kN\u{2003}✗ fails\u{2002}200%", "no result after it");
+    let paras: Vec<String> = xml.descendants().filter(|n| is(n, W, "p")).map(|p| words(&p)).collect();
+    let listed = paras.iter().skip_while(|p| *p != "Summary of Checks").nth(2).ok_or("no list")?;
+    assert!(listed.contains("N≤10\u{2009}kN") && listed.contains("50%"), "{listed}");
+    Ok(())
+}
