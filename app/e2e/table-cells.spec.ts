@@ -994,6 +994,10 @@ test("an error in a cell is said whole, with its units as they are read", async 
   await expect(said).toHaveCount(0);
   await cell(page, 1, 0).dblclick();
   await expect(said).toBeVisible();
+  // the cell fills its place in the row, so its borders lie on its neighbours'
+  const place = (r: number, c: number) =>
+    cell(page, r, c).evaluate((td) => [getComputedStyle(td).display, td.offsetTop, td.offsetHeight]);
+  expect(await place(1, 0)).toEqual(await place(1, 1));
   const fits = await said.evaluate((e) => e.scrollWidth <= e.clientWidth + 1);
   expect(fits).toBe(true);
 });

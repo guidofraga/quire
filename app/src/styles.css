@@ -4166,7 +4166,7 @@ table.sheet.formatted td.left-thick {
   font-weight: 600;
 }
 
-.sheet td.err {
+.sheet td.has-error {
   background: rgba(209, 48, 42, 0.06);
 }
 

@@ -2226,7 +2226,7 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                             [lookClasses(r(), i, j, mergeAt(merges(), i, j))]: true,
                             sel: inSel(i, j),
                             active: active(i, j),
-                            err: !!view(i, j)?.error,
+                            "has-error": !!view(i, j)?.error,
                             read: isRead(i, j),
                             formula: !!view(i, j)?.formula,
                             compares: !!view(i, j)?.check,
