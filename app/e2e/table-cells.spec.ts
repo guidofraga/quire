@@ -413,7 +413,8 @@ test("a cell's math takes a unit, decimals and a display of its own", async ({ p
   await cell(page, 0, 2).dblclick();
   await page.keyboard.type('mat := choice(Steels, "Hard")');
   await page.keyboard.press("Enter");
-  // typed after the =, as in a line of math
+  // typed after the =, as in a line of math; its result drawn first, not between the two clicks
+  await idle(page);
   await cell(page, 3, 2).dblclick();
   const input = page.locator(".cell-input");
   await expect(input).toHaveValue("N.t := f.y*A.g/1.1 =");
