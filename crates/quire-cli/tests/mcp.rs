@@ -296,3 +296,16 @@ fn the_guide_is_right() {
     }
     assert!(mistakes > 8);
 }
+
+#[test]
+fn a_message_too_large_is_refused_and_the_next_one_answered() {
+    let many = format!("[{}]", vec![request(1, "ping", json!({})); 200].join(","));
+    let long = " ".repeat((64 << 20) + 10);
+    let answers = talk(&[], &[many, long, request(7, "tools/list", json!({}))]);
+    assert_eq!(answers.len(), 3);
+    assert_eq!(
+        (&answers[0]["error"]["code"], &answers[1]["error"]["code"]),
+        (&json!(-32600), &json!(-32600))
+    );
+    assert_eq!(answers[2]["id"], 7);
+}

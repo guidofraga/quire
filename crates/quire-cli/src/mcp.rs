@@ -6,7 +6,7 @@
 //! What an assistant asks for may come from a text it read, so files are opened and written only
 //! inside the folders named on the command line, whatever a path or a link says.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use quire_doc::Document;
@@ -33,6 +33,10 @@ pub const GUIDE: &str = include_str!("../../../site/llms.txt");
 
 /// How many documents `list_documents` names.
 const MAX_LISTED: usize = 500;
+/// The longest message read: more than any document, and little enough to hold.
+const MAX_LINE: u64 = 64 << 20;
+/// The most requests in one message.
+const MAX_BATCH: usize = 100;
 
 type Answer = Result<Json, Box<dyn std::error::Error>>;
 
@@ -67,13 +71,25 @@ impl Server {
         Ok(Server { folders: folders.collect::<Result<_, _>>()?, read_only, earlier: false })
     }
 
-    /// Answers until the input ends.
+    /// Answers until the input ends. A line too long for any document is skipped, with an error.
     pub fn run(&mut self, mut input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
         let mut line = Vec::new();
         loop {
             line.clear();
-            if input.read_until(b'\n', &mut line)? == 0 {
+            if input.by_ref().take(MAX_LINE + 1).read_until(b'\n', &mut line)? == 0 {
                 return Ok(());
+            }
+            if line.len() as u64 > MAX_LINE {
+                while line.last() != Some(&b'\n') {
+                    line.clear();
+                    if input.by_ref().take(1 << 20).read_until(b'\n', &mut line)? == 0 {
+                        break;
+                    }
+                }
+                let why = format!("a message has at most {} MB", MAX_LINE >> 20);
+                writeln!(output, "{}", error(&Json::Null, -32600, &why))?;
+                output.flush()?;
+                continue;
             }
             if line.trim_ascii().is_empty() {
                 continue;
@@ -89,6 +105,9 @@ impl Server {
         match serde_json::from_slice(line) {
             Err(e) => Some(error(&Json::Null, -32700, &format!("not JSON: {e}"))),
             // 2025-03-26 clients may send several at once
+            Ok(Json::Array(all)) if all.len() > MAX_BATCH => {
+                Some(error(&Json::Null, -32600, &format!("at most {MAX_BATCH} requests at once")))
+            }
             Ok(Json::Array(all)) if !all.is_empty() => {
                 let answers: Vec<Json> = all.iter().filter_map(|m| self.request(m)).collect();
                 (!answers.is_empty()).then_some(Json::Array(answers))

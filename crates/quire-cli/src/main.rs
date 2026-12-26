@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -227,7 +228,7 @@ fn cmd_cases(path: &str, opts: &[String]) -> CmdResult {
     let (sep, mut names, mut lines, mut rows) = (',', Vec::new(), Vec::new(), Vec::new());
     let sep = match &cases_file {
         Some(file) => {
-            let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read {file}: {e}"))?;
+            let text = text_file(file)?;
             let (sep, mut read) = csv::read(&text).map_err(|e| format!("{file}: {e}"))?;
             if read.is_empty() {
                 return Err(format!("{file} is empty: it needs a header row of variable names").into());
@@ -369,11 +370,7 @@ fn cmd_new(args: &[String], json: bool) -> CmdResult {
         }
     }
     let input = input.ok_or("which text? quire new calc.md -o beam.quire")?;
-    let text = if input == "-" {
-        std::io::read_to_string(std::io::stdin())?
-    } else {
-        std::fs::read_to_string(input).map_err(|e| format!("cannot read {input}: {e}"))?
-    };
+    let text = if input == "-" { standard_input()? } else { text_file(input)? };
     let out = match out {
         Some(out) => out,
         None if input == "-" => return Err("-o is needed to say where the document goes".into()),
@@ -412,9 +409,28 @@ fn cmd_show(path: &str, json: bool) -> CmdResult {
     Ok(true)
 }
 
+/// The longest text read, far more than any document: what is piped in by mistake stops there.
+const MAX_TEXT: u64 = 64 << 20;
+
+fn standard_input() -> Result<String, std::io::Error> {
+    let mut text = String::new();
+    std::io::stdin().lock().take(MAX_TEXT + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_TEXT {
+        return Err(std::io::Error::other(format!("the text is over {} MB", MAX_TEXT >> 20)));
+    }
+    Ok(text)
+}
+
+fn text_file(path: &str) -> Result<String, String> {
+    let read = quire_doc::read_file_with(Path::new(path), MAX_TEXT).and_then(|bytes| {
+        String::from_utf8(bytes).map_err(|_| std::io::Error::other("it is not UTF-8 text"))
+    });
+    read.map_err(|e| format!("cannot read {path}: {e}"))
+}
+
 /// A text given on the command line, or standard input for `-`.
 fn text_argument(text: &str) -> Result<String, std::io::Error> {
-    if text == "-" { std::io::read_to_string(std::io::stdin()) } else { Ok(text.to_string()) }
+    if text == "-" { standard_input() } else { Ok(text.to_string()) }
 }
 
 fn cmd_set(path: &str, id: &str, text: &str, json: bool) -> CmdResult {

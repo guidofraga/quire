@@ -127,7 +127,22 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf> {
         }
         out.push(part);
     }
+    if leads_out(root, &out) {
+        return Err(err(format!("{rel} is not inside the notebook")));
+    }
     Ok(out)
+}
+
+/// Whether the folder at `path` (a note's own folder, for a note) is somewhere else than in the
+/// notebook: a link in a notebook someone shared must not have files outside it listed, moved or
+/// deleted. The app opens none of those either (app/src-tauri/src/scope.rs).
+fn leads_out(root: &Path, path: &Path) -> bool {
+    let folder = if is_note(path) || !path.is_dir() { path.parent().unwrap_or(root) } else { path };
+    match (root.canonicalize(), folder.canonicalize()) {
+        (Ok(root), Ok(real)) => !real.starts_with(root),
+        // what isn't there leads nowhere: whoever asks says so
+        _ => false,
+    }
 }
 
 fn rel_of(root: &Path, path: &Path) -> String {
@@ -385,6 +400,9 @@ fn list_dir(root: &Path, dir: &Path, meta: &Meta, depth: usize) -> Result<Vec<No
                 children: vec![],
             });
         } else if path.is_dir() {
+            if entry.file_type().is_ok_and(|t| t.is_symlink()) && leads_out(root, &path) {
+                continue;
+            }
             let children = list_dir(root, &path, meta, depth + 1)?;
             nodes.push(Node {
                 kind: Kind::Section,
@@ -595,36 +613,41 @@ pub fn move_items(root: &Path, rels: &[String], to: &str, index: Option<usize>) 
     // went go back, so nobody is left looking for a note where it no longer is
     let mut meta = read_meta(root);
     let mut failed = None;
-    let mut gone: Vec<&str> = Vec::new();
-    for rel in &tops {
-        if parent_rel(rel) == to {
-            continue;
-        }
-        let name = file_name(rel);
-        if let Err(e) = std::fs::rename(inside(root, rel)?, dest.join(name)) {
+    let moving = tops
+        .iter()
+        .filter(|rel| parent_rel(rel) != to)
+        .map(|rel| Ok((*rel, inside(root, rel)?)))
+        .collect::<Result<Vec<_>>>()?;
+    let mut gone: Vec<(&str, &Path)> = Vec::new();
+    for (rel, from) in &moving {
+        if let Err(e) = std::fs::rename(from, dest.join(file_name(rel))) {
             failed = Some(e);
             break;
         }
-        gone.push(rel);
+        gone.push((rel, from));
     }
     if failed.is_some() {
         // one that can't even go back stays where it went, and its settings follow it
-        gone.retain(|rel| match inside(root, rel) {
-            Ok(old) => std::fs::rename(dest.join(file_name(rel)), old).is_err(),
-            Err(_) => true,
-        });
+        gone.retain(|(rel, from)| std::fs::rename(dest.join(file_name(rel)), from).is_err());
     }
-    for rel in &gone {
+    for (rel, _) in &gone {
         let name = file_name(rel);
         if let Some(list) = meta.order.get_mut(parent_rel(rel)) {
             list.retain(|n| n != name);
         }
         rekey(&mut meta, rel, &join_rel(to, name));
     }
-    write_meta(root, &meta)?;
+    let kept = write_meta(root, &meta);
     if let Some(e) = failed {
-        return Err(e.into());
+        // what stopped it is what to say, and where to look for any that couldn't go back
+        if gone.is_empty() {
+            return Err(e.into());
+        }
+        let names: Vec<&str> = gone.iter().map(|(rel, _)| file_name(rel)).collect();
+        let place = if to.is_empty() { "the notebook" } else { to };
+        return Err(err(format!("{e}; {} could not be put back, and is now in {place}", names.join(", "))));
     }
+    kept?;
     // their place among the items of `to`: an unordered folder sorts one newcomer by name
     // anyway, but keeps several, or a chosen place, in a remembered order
     let ordered = read_meta(root).order.contains_key(to);
@@ -1234,6 +1257,27 @@ mod tests {
         remove(&b.0, "Mechanics/Waves", |p| std::fs::remove_dir_all(p).map_err(|e| e.to_string()))?;
         create_section(&b.0, "Mechanics", "Waves", None)?;
         assert_eq!(orders(&b)?[2], "Mechanics/Waves: ", "a deleted section's order isn't inherited");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_notebook_is_not_followed() -> TestResult {
+        use std::os::unix::fs::symlink;
+        let (book, other) = (Book::new("link")?, Book::new("link-other")?);
+        create_note(&other.0, "", "Secret", "quirez", None)?;
+        create_section(&book.0, "", "Own", None)?;
+        create_note(&book.0, "Own", "Beam", "quirez", None)?;
+        symlink(&other.0, book.0.join("Out"))?;
+        symlink(book.0.join("Own"), book.0.join("Same"))?;
+        // one that stays in the notebook is a section as any other
+        assert_eq!(book.top()?, ["Own", "Same"]);
+        assert!(create_note(&book.0, "Out", "New", "quirez", None).is_err());
+        assert!(move_item(&book.0, "Out/Secret.quirez", "", None).is_err());
+        assert!(move_item(&book.0, "Own/Beam.quirez", "Out", None).is_err());
+        assert!(rename(&book.0, "Out/Secret.quirez", "Found").is_err());
+        assert!(trash(&book.0, "Out/Secret.quirez").is_err());
+        assert!(other.0.join("Secret.quirez").exists());
         Ok(())
     }
 
