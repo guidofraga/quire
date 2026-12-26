@@ -235,3 +235,21 @@ for (const editor of ["in place", "classic"]) {
     await expect(page.getByRole("menuitem", { name: "Delete Line" })).toHaveCount(0);
   });
 }
+
+test("a guess is solved for too, with a click", async ({ page }) => {
+  const block = await insertBlock(page);
+  await block.getByRole("button", { name: "+ Guess value" }).click();
+  await page.keyboard.type("z:1");
+  await block.getByRole("button", { name: "+ Constraint" }).click();
+  await page.keyboard.type("z = 2*x + y");
+  await block.getByRole("button", { name: "+ z in the solution" }).click();
+  await page.keyboard.press("Escape");
+  const find = await page.evaluate(() => {
+    const q = (window as unknown as { __quire: { state: { doc: { regions: { find: string }[] } } } }).__quire;
+    return q.state.doc.regions[0].find;
+  });
+  expect(find).toBe("[x; y; z] := find(x, y, z)");
+  await expect(page.locator('[data-line$=":f"] .res')).toContainText("3.5777");
+  await expect(page.locator(".solve-check.pass")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: /in the solution/ })).toHaveCount(0);
+});

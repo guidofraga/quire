@@ -140,8 +140,22 @@ export function engineText(message: string | undefined | null): string | undefin
   return engineTextIn(message, locale());
 }
 
+/** `an area (m^2)` as `an area (m²)`: the unit of a quantity as it is read; what is to be typed stays as it is. */
+export const raisedUnits = (message: string) =>
+  message.replace(
+    /([a-z] )\(((?:[\p{L}°%'·*/^\d-]|\([\p{L}°%'·*/^\d-]+\))+)\)/gu,
+    (all, before: string, unit: string) =>
+      /[*^]/.test(unit) && /^['\p{L}°%]/u.test(unit) ? `${before}(${prettyUnit(unit)})` : all,
+  );
+const prettyUnit = (unit: string) =>
+  unit
+    .replace(/'/g, "")
+    .replace(/\^\(?(-?\d+)\)?/g, (_, e: string) => [...e].map((c) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(c)] ?? "⁻").join(""))
+    .replace(/\*/g, "·");
+
 /** `message` in the language `loc`, whatever the interface's language is. */
 export function engineTextIn(message: string, loc: string): string {
+  message = raisedUnits(message);
   const catalog = engineCatalogs()[loc];
   if (!catalog) return message;
   let memo = memos.get(loc);

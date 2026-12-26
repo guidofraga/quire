@@ -160,7 +160,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `CellFormula.tsx`, `cellEditor.ts` | A cell's formula while it is written: `MathInPlace` with the keys of a cell, and what the grid and it know of each other. |
 | `Control.tsx`, `setting.ts` | A slider or a field on a definition (`control`): how they are drawn and used, and the rules for reading `name := number unit`, its limits and its steps. The engine knows nothing of them. |
 | `Choice.tsx` | Choices (#166): `name ≔` and the option picked in a field on the page, the list that opens from it (type-ahead, the table's columns, keyboard), Insert ▸ Choice. Evaluation is in `quire-eval/src/choice.rs`; the Inspector's fields are `ChoiceFields` in `Inspector.tsx`. |
-| `SolveBlock.tsx` | Solve blocks (Given … find): the framed block, its lines edited with `MathEditor` (a `MathLine`), Insert ▸ Solve Block. Solving is in `quire-eval/src/solveblock.rs`. |
+| `SolveBlock.tsx`, `solveFind.ts` | Solve blocks (Given … find): the framed block, its lines edited with `MathEditor` (a `MathLine`), Insert ▸ Solve Block. Solving is in `quire-eval/src/solveblock.rs`. |
 | `Plot.tsx` | 2D plots as SVG; the engine samples, this file lays out, plays animation frames. |
 | `plotGeometry.ts` | Plot geometry without the DOM: SMath marker sizes and shapes, equal scales, frame timing. |
 | `Plot3D.tsx` | 3D plots on a canvas: faces painted farthest first, curves, the box with its numbers; turning and zooming the saved camera; Inspector ▸ 3D Plot. |
@@ -169,6 +169,8 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `resultDisplay.ts` | Result display per formula (#188): which one a line has (its own, `hideInput`, the document's), the five with their menu names, what is written when one is chosen. The menus, the Inspector and the commands are in `actions.ts`, `Inspector.tsx` and `Palette.tsx`. |
 | `highlight.ts` | A region's highlight and border (`background`, `border`): the commands. |
 | `colors.ts` | The colours offered for highlights, fills and text, and the one drawn: light enough to read on, or dark enough to read (the Word export has the same rule). |
+| `dates.ts` | Days typed in cells: kept as `2026-12-26`, shown and typed back in the cell's pattern. |
+| `sheetFunctions.ts` | What is offered while a table's formula is typed, and where a cell's reference goes in it. |
 | `numberFormats.ts` | The number formats offered for a cell, in the document's language. What a pattern means is in `sheet/pattern.rs`. |
 | `inputs.ts` | The values a document is given (`L := 6 m`, a choice), as the engine marks them (`given` in a region's view): what the Summary of Inputs lists. |
 | `covers.ts` | The cover pages of Insert ▸ Cover Page: the regions of each, sized to the page, and putting one before the document. |

@@ -4166,7 +4166,7 @@ table.sheet.formatted td.left-thick {
   font-weight: 600;
 }
 
-.sheet td.err {
+.sheet td.has-error {
   background: rgba(209, 48, 42, 0.06);
 }
 
@@ -4283,6 +4283,19 @@ table.sheet.formatted tbody td.filled.filled {
     sans-serif;
   box-shadow: 0 2px 8px rgba(30, 50, 90, 0.14);
   pointer-events: none;
+}
+
+/* what is wrong in a cell, whole, under it */
+.sheet-tip.sheet-error {
+  z-index: 3;
+  border-color: rgba(209, 48, 42, 0.45);
+  color: var(--error);
+}
+
+/* the cells a formula being typed reads */
+.sheet td.read {
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -2px;
 }
 
 .sheet-bar {
@@ -4796,6 +4809,10 @@ table.sheet.formatted tbody td.filled.filled {
 
 .completion.names .k {
   color: var(--constant-chrome);
+}
+
+.completion.names .fn-name {
+  font: 12px var(--mono);
 }
 
 .completion-preview {

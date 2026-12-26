@@ -2,7 +2,7 @@
 // closing `find(x, y)`, `minerr(x, y)` or `minimize(f, x, y)`, as one framed region. Each line is edited like a
 // math region; the engine reports each as `<id>:g<n>`, `<id>:c<n>` and `<id>:f`.
 import { bracketsOf, highlightPair, mathCaret } from "./brackets";
-import { createEffect, createMemo, createRoot, createSignal, Index, on, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createRoot, createSignal, For, Index, on, Show, untrack } from "solid-js";
 import { type MathLine, MathEditor, mathCaretTo } from "./MathEditor";
 import { MathInPlace } from "./MathInPlace";
 import { prefs } from "./settings";
@@ -33,6 +33,7 @@ import { closeMenu, setLineItems } from "./menu";
 import type { Region } from "./types";
 import { t } from "./i18n";
 import { engineText } from "./i18n/engine";
+import { unsolved, withUnknown } from "./solveFind";
 
 export type LineKey = "guesses" | "given" | "find";
 
@@ -136,6 +137,21 @@ function addLine(id: string, key: "guesses" | "given", at: number) {
     r[key] = list;
   }, false);
   goTo(id, { key, index: at });
+}
+
+/** Solve for `name` too, with the closing line as it then reads. */
+function addUnknown(id: string, name: string) {
+  const r = blockOf(id);
+  const find = r && withUnknown(String(r.find ?? ""), name);
+  if (!find) return;
+  // the open line keeps what it was opened with: closed first, and the edit goes on in the one that changed
+  const open = state.editing === id;
+  if (open) setActive(null);
+  mutate((d) => {
+    const draft = findDraft(d, id);
+    if (draft) draft.find = find;
+  }, !open);
+  if (open) goTo(id, { key: "find", index: 0 });
 }
 
 /** Line `l` goes; `edit` keeps the change in the edit under way, else it is an undo step of its own. */
@@ -390,6 +406,9 @@ function Tools(props: { r: Region }) {
       {label}
     </button>
   );
+  const left = createMemo(() => unsolved(lines(props.r, "guesses"), String(props.r.find ?? "")).slice(0, 3), [], {
+    equals: (a, b) => a.join() === b.join(),
+  });
   return (
     <Show when={shown()}>
       <div
@@ -400,6 +419,13 @@ function Tools(props: { r: Region }) {
       >
         {button("guesses", t("solve.addGuess"))}
         {button("given", t("solve.addConstraint"))}
+        <For each={left()}>
+          {(name) => (
+            <button class="solve-add" onClick={(e) => (e.stopPropagation(), addUnknown(id(), name))}>
+              {t("solve.addUnknown", { name })}
+            </button>
+          )}
+        </For>
       </div>
     </Show>
   );

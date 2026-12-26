@@ -101,6 +101,15 @@ export function announceFirst() {
   if (p) announce(t("math.firstOf", { item: spoken(p.items[0]), total: p.items.length }));
 }
 
+/** Take the row chosen, or the first of a list that opened by itself; false when none is open. */
+export function pickFirst(): boolean {
+  const p = popup();
+  if (!p) return false;
+  p.pick(p.items[p.index]);
+  hideCompletions();
+  return true;
+}
+
 /** Arrow keys, Enter/Tab and Escape while the list is open. Returns true when handled. */
 export function completionKey(e: KeyboardEvent): boolean {
   const p = popup();

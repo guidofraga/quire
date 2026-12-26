@@ -2,7 +2,7 @@
 // source writes, each language translates all of them keeping their placeholders, and a message is
 // read back into its template and worded in the chosen language.
 import { describe, expect, test } from "vitest";
-import { engineCatalogs, engineTemplate, engineTranslate, type EngineTranslation } from "./engine";
+import { engineCatalogs, engineTemplate, engineTranslate, type EngineTranslation, raisedUnits } from "./engine";
 import english from "./engine/en";
 import { engineTemplates, isProse, normalise, stringLiterals } from "./engineSource";
 
@@ -23,6 +23,16 @@ const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1
 const keys = new Set<string>(english);
 
 describe("engine messages", () => {
+  test("writes the unit of a quantity as it is read", () => {
+    expect(raisedUnits("cannot add a length (m) and an area (m^2)")).toBe("cannot add a length (m) and an area (m²)");
+    expect(raisedUnits("a moment (kN*m) and a force per volume (N/m^3)")).toBe(
+      "a moment (kN·m) and a force per volume (N/m³)",
+    );
+    expect(raisedUnits("a conductivity (W/(m*K))")).toBe("a conductivity (W/(m·K))");
+    // what is to be typed stays as it is typed
+    for (const same of ["write x^2", "write (a + b)^2", "sum(x^2)", "use f(x*y)"]) expect(raisedUnits(same)).toBe(same);
+  });
+
   test("engine/en.ts lists what the engine writes, no more and no less", () => {
     const written = engineTemplates(sources);
     // run engine.test.ts again after changing a message in crates/, and add or remove it in engine/en.ts
