@@ -553,6 +553,20 @@ test("sorting goes by the size of a quantity, whatever its unit, and by the lett
   await expect.poll(now).toEqual(["=20 cm", "900 mm", "1 m", "2.5*10^6 mm", "Bolt", "steel", ""]);
   await sort("Descending");
   await expect.poll(now).toEqual(["steel", "Bolt", "2.5*10^6 mm", "1 m", "900 mm", "=20 cm", ""]);
+  // sorted again before the engine has answered: by the results to come, not those of the rows before
+  await idle(page);
+  const held: (() => void)[] = [];
+  let hold = true;
+  await page.route("**/api/report", (route) => {
+    if (hold) held.push(() => void route.continue().catch(() => {}));
+    else void route.continue();
+  });
+  await sort("Ascending");
+  await sort("Descending");
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  hold = false;
+  for (const release of held) release();
+  await expect.poll(now).toEqual(["steel", "Bolt", "2.5*10^6 mm", "1 m", "900 mm", "=20 cm", ""]);
 });
 
 test("a choice in a cell given another name is offered to what reads it", async ({ page }) => {

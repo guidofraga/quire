@@ -863,6 +863,20 @@ export function sortRows(descending: boolean) {
   else if (readers.some((r) => readsByPosition(r, t.name!))) flashWarning(tr("table.positions", { name: t.name! }));
 }
 
+/**
+ * Sort once the results are those of the table as it is now: right after an edit, or another sort,
+ * a row would be put in its place by what its formula gave before.
+ */
+async function sortWhenReady(descending: boolean) {
+  const [id, c] = [editingTable()?.id, sel().c];
+  while (evaluationPending()) {
+    await new Promise((r) => setTimeout(r, 20));
+    // gone on to something else meanwhile
+    if (editingTable()?.id !== id || sel().c !== c) return;
+  }
+  sortRows(descending);
+}
+
 /** Write anew the cells of the other tables that read one that changed, in the same undo step. */
 function followIn(readers: Region[], write: (cell: string) => string) {
   const ids = new Set(readers.filter(isSheet).map((r) => r.id));
@@ -1147,8 +1161,8 @@ export function tableMenuItems(run: (fn: () => void) => () => void) {
     { label: tr("table.menu.deleteRows"), run: run(() => structure("delete_rows")) },
     { label: tr("table.menu.deleteCols"), run: run(() => structure("delete_cols")) },
     null,
-    { label: tr("table.menu.sortAsc"), run: run(() => sortRows(false)) },
-    { label: tr("table.menu.sortDesc"), run: run(() => sortRows(true)) },
+    { label: tr("table.menu.sortAsc"), run: run(() => void sortWhenReady(false)) },
+    { label: tr("table.menu.sortDesc"), run: run(() => void sortWhenReady(true)) },
     null,
     {
       label: tr("table.format"),
