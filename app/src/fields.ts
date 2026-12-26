@@ -35,7 +35,8 @@ export function fieldContext(k: number, pages: number): FieldContext {
 
 /** `text` with its fields filled in as on page `k` (0-based), of `pages`. */
 export function fill(text: string | undefined, k: number, pages: number): string {
-  if (!text) return "";
+  // a file may hold anything here
+  if (typeof text !== "string" || !text) return "";
   const c = fieldContext(k, pages);
   if (text.includes("{section}")) c.section = sectionOn(layout(), k, c.lang);
   return fillFields(text, c);

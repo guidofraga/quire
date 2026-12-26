@@ -1,6 +1,6 @@
 // Editor state: the document (as the JSON it is on disk), evaluation results,
 // selection/editing, viewport, and undo history.
-import { mendTables } from "./mendTables";
+import { mendDoc } from "./mend";
 import { createEffect, createMemo, createRoot, createSignal } from "solid-js";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import { pageGeom, type PageGeom, SHEET_GAP } from "./pages";
@@ -315,7 +315,7 @@ export function startOpen(): () => boolean {
 
 /** `origin`: where images come from until the first save (a template's file). */
 export function loadDoc(doc: Doc, path: string | null, origin: string | null = null) {
-  mendTables(doc.regions);
+  mendDoc(doc);
   importSettle = null;
   loads++;
   setDocumentShown(loads);

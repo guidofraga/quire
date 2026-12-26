@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mendTables } from "./mendTables";
+import { mend } from "./mend";
 
 describe("a table written by hand or by another program", () => {
   it("has cells of text, and formats, columns and a name of the right kind", () => {
@@ -11,7 +11,7 @@ describe("a table written by hand or by another program", () => {
       name: 7,
     };
     const regions = [{ kind: "area", regions: [table] }];
-    mendTables(regions);
+    mend(regions);
     expect(table).toEqual({
       kind: "table",
       rows: [["Title", "5", "", "true"], []],
@@ -30,9 +30,25 @@ describe("a table written by hand or by another program", () => {
     };
     const rows = table.rows;
     const before = structuredClone(table);
-    mendTables([table, null, { kind: "table", source: "M" }]);
+    mend([table, null, { kind: "table", source: "M" }]);
     expect(table).toEqual(before);
     expect(table.rows).toBe(rows);
-    expect(() => mendTables("nothing")).not.toThrow();
+    expect(() => mend("nothing")).not.toThrow();
+  });
+});
+
+describe("a region with a place or a size nobody gives", () => {
+  it("stays where it can be shown, without asking for a million pages", () => {
+    const regions = [
+      { kind: "area", at: [0, 1e12], height: 1e9, regions: 3 },
+      { kind: "plot2d", at: [36, 36], size: [320, 1e9], series: [null, { y: "x", parametric: "x" }] },
+      { kind: "image", at: [36, 36], size: ["x", 7], width: "wide" },
+    ];
+    mend(regions);
+    expect(regions).toEqual([
+      { kind: "area", at: [0, 1e6], height: 1e6 },
+      { kind: "plot2d", at: [36, 36], size: [320, 20000], series: [{ y: "x" }] },
+      { kind: "image", at: [36, 36] },
+    ]);
   });
 });
