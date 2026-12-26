@@ -811,4 +811,59 @@ export default {
     "{name} necesita números enteros con 0 ≤ k ≤ n, no n = {n} y k = {k}",
   "{name}: the order must be between -{MAX_ORDER} and {MAX_ORDER}, not {n}":
     "{name}: el orden debe estar entre -{MAX_ORDER} y {MAX_ORDER}, no {n}",
+  " is not found": " no se encontró",
+  " is not in the table": " no está en la tabla",
+  '"{s}" is text: give its cell a date format to count with it':
+    '"{s}" es texto: da a su celda un formato de fecha para calcular con ella',
+  "DATE: the year must be from 1900 to 9999": "DATE: el año debe ser de 1900 a 9999",
+  "MID: the start must be 1 or more, not {from}": "MID: el inicio debe ser 1 o más, no {from}",
+  "SWITCH: no case is {1}": "SWITCH: ningún caso es {1}",
+  "TEXT writes a number without a unit: divide it by one first, as in B2/(1 kN)":
+    "TEXT escribe un número sin unidad: divídelo antes por una, como en B2/(1 kN)",
+  'TEXT: "{how}" is not understood; write it as "0.00", "#,##0.00", "0%" or "dd/mm/yyyy"':
+    'TEXT: no se entiende "{how}"; escríbelo como "0,00", "#.##0,00", "0%" o "dd/mm/aaaa"',
+  'TEXT: {1} can\'t be written as "{how}"': 'TEXT: {1} no se puede escribir como "{how}"',
+  "XLOOKUP: the match is 0, -1, 1 or 2, and the order 1 or -1":
+    "XLOOKUP: la coincidencia es 0, -1, 1 o 2, y el orden, 1 o -1",
+  "XLOOKUP: where to look and what to return must be a row or a column each, of the same size":
+    "XLOOKUP: dónde buscar y qué devolver deben ser cada uno una fila o una columna, del mismo tamaño",
+  "XLOOKUP: {1} is not found": "XLOOKUP: no se encontró {1}",
+  "a criterion": "un criterio",
+  "a date and how many months": "una fecha y cuántos meses",
+  "a lookup and what to show when it finds nothing": "una búsqueda y qué mostrar cuando no encuentra nada",
+  'a number and how to write it, as in "0.00"': 'un número y cómo escribirlo, como en "0,00"',
+  "a range and then pairs of a range and a criterion": "un rango y después pares de un rango y un criterio",
+  "a range and which one of its values": "un rango y cuál de sus valores",
+  "a text, where to start and how many characters": "un texto, dónde empezar y cuántos caracteres",
+  "a value, a range and optionally 1 to count from the smallest":
+    "un valor, un rango y, opcionalmente, 1 para contar desde el menor",
+  "a value, then pairs of a case and what it gives": "un valor y después pares de un caso y lo que da",
+  "a value, where to look, what to return, and optionally what to show if it isn't there, the match and the order":
+    "un valor, dónde buscar, qué devolver y, opcionalmente, qué mostrar si no está, la coincidencia y el orden",
+  "a year, a month and a day": "un año, un mes y un día",
+  "one date": "una fecha",
+  "one range": "un rango",
+  "pairs of a range and a criterion": "pares de un rango y un criterio",
+  "the argument of TEXT": "el argumento de TEXT",
+  "the day": "el día",
+  "the last day and the first": "el último día y el primero",
+  "the lookup range": "el rango de la búsqueda",
+  "the month": "el mes",
+  "the position": "la posición",
+  "the y values and the x values": "los valores de y y los valores de x",
+  "the year": "el año",
+  "two ranges of the same size": "dos rangos del mismo tamaño",
+  "what goes between, whether to skip blanks, and the texts":
+    "qué va entre ellos, si se omiten las celdas vacías y los textos",
+  '{name}: "{s}" is not a date': '{name}: "{s}" no es una fecha',
+  "{name}: a cell of the range is empty": "{name}: una celda del rango está vacía",
+  "{name}: the ranges must have the same size": "{name}: los rangos deben tener el mismo tamaño",
+  "{up} would give another result on another day: write the date, as in DATE(2026, 12, 25)":
+    "{up} daría otro resultado otro día: escribe la fecha, como en DATE(2026; 12; 25)",
+  "{up}: the date is outside the years 1900 to 9999": "{up}: la fecha está fuera de los años 1900 a 9999",
+  "{up}: the range to add up is smaller than the one it goes with":
+    "{up}: el rango que se suma es menor que el del criterio",
+  "{up}: {1} is not found": "{up}: no se encontró {1}",
+  "{up}: {day} is not the number of a day": "{up}: {day} no es el número de un día",
+  "{up}: {k} is not between 1 and {1}": "{up}: {k} no está entre 1 y {1}",
 } satisfies EngineTranslation;

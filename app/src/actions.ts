@@ -78,7 +78,8 @@ import {
 } from "./store";
 import { openComments } from "./CommentPanel";
 import { bringComments, type CarriedComment, carriedComments, conversationOn } from "./comments";
-import { allBordered, HIGHLIGHTS, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
+import { HIGHLIGHTS } from "./colors";
+import { allBordered, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
 import type { Region, RegionView } from "./types";
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|svg|webp)$/i;

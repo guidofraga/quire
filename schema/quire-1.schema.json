@@ -404,7 +404,10 @@
                     "size": { "type": "number", "minimum": 1, "maximum": 200, "description": "of the text, in points" },
                     "unit": { "type": "string", "description": "unit the cell's result is shown in, over the column's" },
                     "decimals": { "type": "integer", "minimum": 0, "description": "of the cell's result, over the column's" },
-                    "display": { "$ref": "#/$defs/resultDisplay" }
+                    "display": { "$ref": "#/$defs/resultDisplay" },
+                    "number": { "type": "string", "description": "how the cell's number is written, as spreadsheets do: '#,##0.00', 'R$ #.##0,00', '0.0%', '0.00E+00', 'dd/mm/yyyy'" },
+                    "fill": { "$ref": "#/$defs/color" },
+                    "color": { "$ref": "#/$defs/color" }
                   }
                 }
               },

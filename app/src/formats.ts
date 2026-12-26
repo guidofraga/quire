@@ -1,10 +1,11 @@
 // How single cells of a spreadsheet table look (`formats`, by the cell's name: `"B2": { "bold":
-// true, "top": "thick" }`): bold, italic, alignment, size, how its result is shown, and the lines
-// on each side. Word reads them alike
+// true, "top": "thick" }`): bold, italic, alignment, size, colours, how its result is shown, and
+// the lines on each side. Word reads them alike
 // (crates/quire-service/src/cells.rs).
 //
 // Two cells share the line between them. What either says of it counts, the heavier first;
 // setting a line here clears what the other cell said, so the last choice always wins.
+import { highlightColor, inkColor } from "./colors";
 import type { CellFormat, Line, Region } from "./types";
 
 export const colName = (c: number): string =>
@@ -39,6 +40,8 @@ export function lookOf(formats: Formats | undefined, r: number, c: number): Cell
     align: one(f.align, ["left", "center", "right"] as const),
     valign: one(f.valign, ["top", "middle", "bottom"] as const),
     size,
+    color: inkColor(f.color),
+    fill: highlightColor(f.fill),
   };
 }
 

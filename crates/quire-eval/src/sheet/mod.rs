@@ -9,6 +9,7 @@
 
 mod formula;
 mod functions;
+mod pattern;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,7 +17,7 @@ use quire_ast::{BinaryOp, CmpOp, Expr, parse};
 use quire_units::UnitRegistry;
 
 use crate::error::{EvalError, Result, bail};
-use crate::format::{DisplaySettings, DisplaySpec, WorkingUnit, format_value_in};
+use crate::format::{DisplaySettings, DisplaySpec, Notation, WorkingUnit, format_value_in, in_unit, join};
 use crate::interp::{Binding, Interp, Scope};
 use crate::ops::{arith, compare, negate};
 use crate::value::{Matrix, Quantity, Value};
@@ -35,6 +36,8 @@ pub struct TableInput {
     pub math: BTreeMap<(usize, usize), CellMath>,
     /// The display of single cells, by (row, column); overrides `columns`.
     pub cells: BTreeMap<(usize, usize), DisplaySpec>,
+    /// How the numbers of single cells are written (`R$ #.##0,00`), by (row, column).
+    pub numbers: BTreeMap<(usize, usize), Pattern>,
 }
 
 /// The math a cell holds. The formulas that read the cell get the value that math had where it
@@ -103,6 +106,7 @@ pub fn cell_label(r: usize, c: usize) -> String {
 
 use formula::*;
 pub use formula::{FormulaName, formula_names};
+pub use pattern::Pattern;
 
 // ---------------------------------------------------------------------------
 // Values
@@ -278,6 +282,9 @@ pub(crate) fn evaluate(
                         Cell::Math(v)
                     } else if trimmed.is_empty() {
                         Cell::Blank
+                    } else if let Some(day) = t.numbers.get(&(r, c)).and_then(|p| p.day(trimmed)) {
+                        // a date typed in a cell that shows dates is a day, for formulas to count with
+                        Cell::Math(Ok(Value::num(day)))
                     } else if let Some(e) = literal(trimmed, interp.units, !interp.marked_units) {
                         unit_names(&e, &mut written);
                         Cell::Value(e)
@@ -336,11 +343,11 @@ pub(crate) fn evaluate(
                                 };
                                 // a unit set on the column that doesn't fit (a text column, a
                                 // count) is ignored rather than turning the cell into an error
-                                let shown = format_value_in(v, &spec, settings, sheet.interp.units, vocab)
-                                    .or_else(|_| {
-                                        let plain = DisplaySpec { unit: None, ..spec.clone() };
-                                        format_value_in(v, &plain, settings, sheet.interp.units, vocab)
-                                    });
+                                let pattern = cell_pattern(t, r, c);
+                                let show =
+                                    |spec: &_| show(v, spec, pattern, settings, sheet.interp.units, vocab);
+                                let shown = show(&spec)
+                                    .or_else(|_| show(&DisplaySpec { unit: None, ..spec.clone() }));
                                 out.value = Some(v.clone());
                                 match shown {
                                     Ok(s) => Some(s),
@@ -405,6 +412,64 @@ fn cell_spec(t: &TableInput, r: usize, c: usize) -> DisplaySpec {
     }
 }
 
+/// The pattern of cell (r, c), with the decimals the cell itself asks for.
+fn cell_pattern(t: &TableInput, r: usize, c: usize) -> Option<(&Pattern, Option<u32>)> {
+    Some((t.numbers.get(&(r, c))?, t.cells.get(&(r, c)).and_then(|s| s.decimals)))
+}
+
+/// A cell's value as it reads, in linear syntax; written by a pattern, it is a text.
+fn show(
+    v: &Value,
+    spec: &DisplaySpec,
+    pattern: Option<(&Pattern, Option<u32>)>,
+    settings: &DisplaySettings,
+    units: &UnitRegistry,
+    vocab: &[WorkingUnit],
+) -> Result<String> {
+    if let (Value::Num(q), Some((pattern, decimals))) = (v, pattern) {
+        if let Some(places) = pattern.scientific() {
+            let settings = DisplaySettings {
+                exponential_threshold: 0,
+                sig_figs: Some(decimals.unwrap_or(places as u32).min(15) + 1),
+                trailing_zeros: true,
+                notation: Notation::Auto,
+                ..settings.clone()
+            };
+            return format_value_in(v, spec, &settings, units, vocab);
+        }
+        let (x, unit) = in_unit(*q, spec, settings, units, vocab)?;
+        // a length is no date and no percentage
+        let fits = unit.is_empty() || !(pattern.is_date() || pattern.percent());
+        if let Some(text) = pattern.write(x, decimals).filter(|_| fits) {
+            return Ok(quire_ast::quote_str(&join(text, &pretty_unit(&unit))));
+        }
+    }
+    format_value_in(v, spec, settings, units, vocab)
+}
+
+/// `'kN*'m^2` as plain text: `kN·m²`.
+fn pretty_unit(unit: &str) -> String {
+    let mut out = String::new();
+    let mut raised = false;
+    for c in unit.chars() {
+        match c {
+            '\'' => {}
+            '^' => raised = true,
+            '(' | ')' if raised => {}
+            '-' if raised => out.push('⁻'),
+            '0'..='9' if raised => {
+                let digits = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+                out.extend(c.to_digit(10).and_then(|d| digits.get(d as usize)));
+            }
+            c => {
+                raised = false;
+                out.push(if c == '*' { '·' } else { c });
+            }
+        }
+    }
+    out
+}
+
 /// Show the numbers again with a fuller list of preferred units (the document's).
 pub(crate) fn reformat(
     t: &TableInput,
@@ -421,7 +486,7 @@ pub(crate) fn reformat(
                 continue;
             }
             if let Some(v @ Value::Num(_)) = &cell.value
-                && let Ok(s) = format_value_in(v, &spec, settings, units, vocab)
+                && let Ok(s) = show(v, &spec, cell_pattern(t, r, c), settings, units, vocab)
             {
                 cell.shown = Some(s);
             }
@@ -631,6 +696,9 @@ impl Sheet<'_, '_, '_> {
                 }
                 for v in [&x, &y] {
                     if let CV::V(Value::Str(s)) = v {
+                        if reads_as_date(s) {
+                            bail!("\"{s}\" is text: give its cell a date format to count with it");
+                        }
                         bail!("\"{s}\" is text, not a number");
                     }
                 }
@@ -638,6 +706,13 @@ impl Sheet<'_, '_, '_> {
             }
         }
     }
+}
+
+/// `25/12/2026` or `2026-12-25`, in a cell that doesn't say it holds a date.
+fn reads_as_date(s: &str) -> bool {
+    ["dd/mm/yyyy", "mm/dd/yyyy", "dd.mm.yyyy"]
+        .iter()
+        .any(|p| Pattern::parse(p).is_some_and(|p| p.day(s).is_some()))
 }
 
 enum Got {
@@ -770,6 +845,218 @@ mod tests {
         assert_eq!(r[2][0], "!VLOOKUP: 2 is not in the table");
         assert_eq!(r[2][1..], ["3", "3", "\"TRUE\"", "\"n/a\"", "\"a2\""]);
         assert_eq!(r[3], ["14", "2.5", "2.5", "1", "4", "\"b\""]);
+    }
+
+    /// The results of formulas under these rows.
+    fn results(rows: &[&[&str]], formulas: &[&str]) -> Vec<String> {
+        let singles: Vec<[&str; 1]> = formulas.iter().map(|f| [*f]).collect();
+        let all: Vec<&[&str]> = rows.iter().copied().chain(singles.iter().map(|f| f.as_slice())).collect();
+        shown(&all).into_iter().skip(rows.len()).map(|r| r[0].clone()).collect()
+    }
+
+    fn check(rows: &[&[&str]], cases: &[(&str, &str)]) {
+        let formulas: Vec<&str> = cases.iter().map(|c| c.0).collect();
+        for (got, (formula, want)) in results(rows, &formulas).iter().zip(cases) {
+            assert_eq!(got, want, "{formula}");
+        }
+    }
+
+    const BARS: [&[&str]; 6] = [
+        &["Steel A", "Beam", "150000", "2 kN"],
+        &["Steel B", "Beam", "250000", "3 kN"],
+        &["Wood", "Beam", "1.00004", "5 kN"],
+        &["Steel A", "Column", "10", "7 kN"],
+        &["", "Column", "", ""],
+        &["5*3", "", "20", "11 kN"],
+    ];
+
+    #[test]
+    fn sums_and_counts_by_criteria() {
+        check(
+            &BARS,
+            &[
+                ("=SUMIFS(D1:D6, A1:A6, \"Steel*\", B1:B6, \"Beam\")", "5 'kN"),
+                ("=SUMIFS(D1:D6, D1:D6, \">2.5 kN\", D1:D6, \"<=7 kN\")", "15 'kN"),
+                ("=COUNTIFS(A1:A6, \"steel a\", B1:B6, \"<>Beam\")", "1"),
+                ("=COUNTIFS(A1:A6, \"\")", "1"),
+                ("=AVERAGEIFS(D1:D6, B1:B6, \"Beam\")", "3.3333 'kN"),
+                ("=MAXIFS(D1:D6, B1:B6, \"Beam\")", "5 'kN"),
+                ("=MINIFS(D1:D6, B1:B6, \"Beam\", C1:C6, \">200000\")", "3 'kN"),
+                ("=MAXIFS(D1:D6, B1:B6, \"Slab\")", "0"),
+                ("=AVERAGEIFS(D1:D6, B1:B6, \"Slab\")", "!AVERAGE: there are no numbers"),
+                ("=SUMIFS(D1:D6, A1:A5, \"x\")", "!SUMIFS: the ranges must have the same size"),
+                ("=SUMIFS(D1:D6, A1:A6)", "!SUMIFS takes a range and then pairs of a range and a criterion"),
+                // past the table, cells are blank on both sides
+                ("=SUMIFS(D1:D900, B1:B900, \"Beam\")", "10 'kN"),
+                // a number joined to a comparison is that number, not the few digits it shows
+                ("=COUNTIF(C1:C2, \">\"&C1)", "1"),
+                ("=COUNTIF(C1:C6, \"=\"&C3)", "1"),
+                ("=COUNTIF(C1:C6, \">=\"&C1)", "2"),
+                ("=COUNTIF(D1:D6, \">\"&D2)", "3"),
+                // wildcards, and the signs themselves
+                ("=COUNTIF(A1:A6, \"Steel*\")", "3"),
+                ("=COUNTIF(A1:A6, \"steel ?\")", "3"),
+                ("=COUNTIF(A1:A6, \"<>Steel*\")", "3"),
+                ("=COUNTIF(A1:A6, \"5~*3\")", "1"),
+                ("=COUNTIF(A1:A6, \"*oo*\")", "1"),
+            ],
+        );
+        // the cells added stand where the ones that meet the criterion do
+        check(
+            &[&["1", "1", "10"], &["2", "2", "20"], &["3", "3", "30"]],
+            &[
+                ("=SUMIF(A1:A3, \">1\", B1:C3)", "5"),
+                (
+                    "=SUMIF(A1:A3, \">1\", B1:B2)",
+                    "!SUMIF: the range to add up is smaller than the one it goes with",
+                ),
+                ("=SUMIF(A1:A3, \">1\")", "5"),
+            ],
+        );
+    }
+
+    #[test]
+    fn xlookup_finds() {
+        check(
+            &BARS,
+            &[
+                ("=XLOOKUP(\"wood\", A1:A6, D1:D6)", "5 'kN"),
+                ("=XLOOKUP(\"Steel A\", A1:A6, D1:D6, \"none\", 0, -1)", "7 'kN"),
+                ("=XLOOKUP(\"Tin\", A1:A6, D1:D6)", "!XLOOKUP: Tin is not found"),
+                ("=XLOOKUP(\"Tin\", A1:A6, D1:D6, \"none\")", "\"none\""),
+                ("=XLOOKUP(\"Tin\", A1:A6, D1:D6, \"\")", "\"\""),
+                ("=XLOOKUP(\"*B\", A1:A6, D1:D6, \"none\", 2)", "3 'kN"),
+                ("=XLOOKUP(\"*B\", A1:A6, D1:D6, \"none\")", "\"none\""),
+                ("=XLOOKUP(4 kN, D1:D6, A1:A6, \"none\", 1)", "\"Wood\""),
+                ("=XLOOKUP(4 kN, D1:D6, A1:A6, \"none\", -1)", "\"Steel B\""),
+                ("=XLOOKUP(1 kN, D1:D6, A1:A6, \"none\", -1)", "\"none\""),
+                (
+                    "=XLOOKUP(1, A1:B6, C1:D6)",
+                    "!XLOOKUP: where to look and what to return must be a row or a column each, of the same size",
+                ),
+                ("=IFNA(VLOOKUP(\"Tin\", A1:D6, 4, FALSE), \"—\")", "\"—\""),
+                ("=IFNA(MATCH(\"Wood\", A1:A6, 0), 0)", "3"),
+                // an error of another kind is not hidden
+                ("=IFNA(1/0, 0)", "!division by zero"),
+            ],
+        );
+    }
+
+    // the numbers Excel gives for x = 1…4 and y = 2, 4, 5, 9
+    #[test]
+    fn statistics_as_a_spreadsheet_has_them() {
+        let points: [&[&str]; 5] = [&["1", "2"], &["2", "4"], &["3", "5"], &["", ""], &["4", "9"]];
+        check(
+            &points,
+            &[
+                ("=STDEV(A1:A5)", "1.291"),
+                ("=STDEV.P(A1:A5)", "1.118"),
+                ("=VAR(A1:A5)", "1.6667"),
+                ("=VARP(A1:A5)", "1.25"),
+                ("=SLOPE(B1:B5, A1:A5)", "2.2"),
+                ("=INTERCEPT(B1:B5, A1:A5)", "-0.5"),
+                ("=CORREL(A1:A5, B1:B5)", "0.9648"),
+                ("=ATAN2(1, 2)", "1.1071"),
+                ("=LARGE(A1:A5, 2)", "3"),
+                ("=SMALL(A1:A5, 1)", "1"),
+                ("=SMALL(A1:A5, 5)", "!SMALL: 5 is not between 1 and 4"),
+                ("=RANK(3, A1:A5)", "2"),
+                ("=RANK(3, A1:A5, 1)", "3"),
+                ("=RANK(8, A1:A5)", "!RANK: 8 is not found"),
+                ("=SUMSQ(A1:A5)", "30"),
+                // in small letters they are the worksheet's; a blank cell is no value to either
+                ("=stdev(A1:A5)", "1.118"),
+                ("=mean(A1:A5)", "2.5"),
+                ("=percentile(A1:A5, 0.5)", "2.5"),
+                ("=slope(A1:A3, B1:B3)", "1.5"),
+                ("=slope(A1:A5, B1:B5)", "!slope: a cell of the range is empty"),
+                ("=atan2(1, 2)", "0.4636"),
+                ("=COLUMNS(A1:B5)", "2"),
+            ],
+        );
+    }
+
+    #[test]
+    fn dates_and_text() {
+        check(
+            &[&["12.5", "2026-12-25", "", "3 kN", "=1/0"]],
+            &[
+                ("=DATE(2026, 12, 25)", "46381"),
+                ("=DATE(2026, 12, 25)-DATE(2026, 1, 1)", "358"),
+                ("=YEAR(46381)", "2026"),
+                ("=MONTH(B1)", "12"),
+                ("=DAY(DATE(2026, 2, 31))", "3"),
+                ("=DAYS(B1, \"2026-12-01\")", "24"),
+                ("=TEXT(EDATE(DATE(2026, 1, 31), 1), \"dd/mm/yyyy\")", "\"28/02/2026\""),
+                ("=TEXT(EDATE(DATE(2026, 1, 31), -11), \"dd/mm/yyyy\")", "\"28/02/2025\""),
+                ("=TEXT(EOMONTH(DATE(2026, 1, 5), 0), \"d/m/yy\")", "\"31/1/26\""),
+                ("=DATE(12, 1, 1)", "!DATE: the year must be from 1900 to 9999"),
+                ("=B1+30", "!\"2026-12-25\" is text: give its cell a date format to count with it"),
+                ("=TEXT(A1, \"0.00\")&\" m\"", "\"12.50 m\""),
+                ("=TEXT(1234.5, \"#.##0,00\")", "\"1.234,50\""),
+                (
+                    "=TEXT(D1, \"0.0\")",
+                    "!TEXT writes a number without a unit: divide it by one first, as in B2/(1 kN)",
+                ),
+                ("=TEXT(D1/(1 kN), \"0.0\")", "\"3.0\""),
+                ("=TEXTJOIN(\", \", TRUE, A1:C1, \"x\")", "\"12.5, 2026-12-25, x\""),
+                ("=TEXTJOIN(\"-\", FALSE, C1, \"x\")", "\"-x\""),
+                ("=MID(\"W310x52\", 2, 3)", "\"310\""),
+                ("=MID(\"ação\", 9, 3)", "\"\""),
+                ("=SWITCH(2, 1, \"a\", 2, \"b\", \"c\")", "\"b\""),
+                ("=SWITCH(9, 1, \"a\", 2, \"b\", \"c\")", "\"c\""),
+                ("=SWITCH(9, 1, \"a\")", "!SWITCH: no case is 9"),
+                (
+                    "=AND(ISBLANK(C1), ISNUMBER(A1), ISTEXT(B1), ISERROR(E1), NOT(ISERROR(A1)), NOT(ISNA(E1)))",
+                    "\"TRUE\"",
+                ),
+            ],
+        );
+        assert!(results(&[], &["=TODAY()"])[0].starts_with("!TODAY would give another result"));
+    }
+
+    #[test]
+    fn numbers_written_by_a_pattern() {
+        let units = UnitRegistry::new();
+        let env = Env::new();
+        let mut interp = Interp::new(&units);
+        let mut scope = Scope::new(&env);
+        let row = |cells: &[&str]| cells.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let rows = vec![
+            row(&["1234.5", "15%", "03/04/2026", "2.5 m", "=A1*1 kN/m^2", "text", "12345"]),
+            row(&["=A1*2", "=B1/2", "=C1+30", "=C1", "=D1*2", "=1/0", "=G1*1 kN"]),
+        ];
+        let patterns = ["R$ #.##0,00", "0.0%", "dd/mm/yyyy", "0%", "#,##0.00", "0.00", "0.00E+00"];
+        let mut t = TableInput { rows, ..Default::default() };
+        for (c, p) in patterns.iter().enumerate() {
+            let Some(p) = Pattern::parse(p) else { continue };
+            t.numbers.insert((0, c), p.clone());
+            t.numbers.insert((1, c), p);
+        }
+        t.cells.insert((1, 0), DisplaySpec { decimals: Some(0), ..Default::default() });
+        let settings = DisplaySettings { working_units: true, ..Default::default() };
+        let (cells, value, _) = evaluate(&t, &MathValues::new(), &mut interp, &mut scope, &settings);
+        let text =
+            |r: usize| cells[r].iter().map(|c| c.shown.clone().unwrap_or_default()).collect::<Vec<_>>();
+        assert_eq!(
+            text(0),
+            [
+                "\"R$ 1.234,50\"",
+                "\"15.0%\"",
+                "\"03/04/2026\"",
+                "2.5 'm",
+                "\"1,234.50 kN/m²\"",
+                "",
+                "1.23*10^4"
+            ]
+        );
+        assert_eq!(
+            text(1),
+            ["\"R$ 2.469\"", "\"7.5%\"", "\"03/05/2026\"", "\"4611500%\"", "\"5.00 m\"", "", "1.23*10^4*'kN"]
+        );
+        // what is written changes nothing in what is worked out
+        let at = |c| if let Value::Matrix(m) = &value { m.get(0, c).cloned() } else { None };
+        assert_eq!((at(0), at(2)), (Some(Value::num(1234.5)), Some(Value::num(46115.0))));
     }
 
     #[test]

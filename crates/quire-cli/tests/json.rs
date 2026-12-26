@@ -199,7 +199,8 @@ fn validate_knows_the_formats_of_cells() {
         }] })
     };
     let good = json!({ "bold": true, "align": "center", "valign": "top", "size": 12, "unit": "kN",
-        "decimals": 2, "display": "substituted", "top": "thick" });
+        "decimals": 2, "display": "substituted", "top": "thick",
+        "number": "R$ #.##0,00", "fill": "#fff3bf", "color": "#d1302a" });
     assert_eq!(quire_cli::schema::check(&doc(good)).unwrap(), []);
     for bad in [
         json!({ "valign": "high" }),
@@ -207,6 +208,8 @@ fn validate_knows_the_formats_of_cells() {
         json!({ "unit": 5 }),
         json!({ "decimals": -1 }),
         json!({ "display": "all" }),
+        json!({ "number": 2 }),
+        json!({ "fill": "yellow" }),
     ] {
         assert_eq!(quire_cli::schema::check(&doc(bad.clone())).unwrap().len(), 1, "{bad}");
     }

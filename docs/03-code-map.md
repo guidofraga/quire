@@ -66,7 +66,7 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 | | `uses.rs` | Which places in an expression are the variable (or function) of a name, as opposed to a parameter, the index of a sum or a program's own variable: what renaming changes. |
 | | `format.rs` | Result display: rounding, notation, which unit a result is shown in. |
 | | `substitute.rs` | Show All with Values (#188): the formula again with each variable's value put in, brackets where needed; `worksheet.rs` (`substitute_values`) picks the unit each value is shown in. |
-| | `sheet/` | Spreadsheet tables: `formula.rs` (A1 syntax), `functions.rs` (SUM, IF, VLOOKUP…), `mod.rs` (evaluating a table, named tables as matrices). |
+| | `sheet/` | Spreadsheet tables: `formula.rs` (A1 syntax), `functions.rs` (SUM, IF, VLOOKUP…), `pattern.rs` (how a cell's number is written: `#,##0.00`, `dd/mm/yyyy`), `mod.rs` (evaluating a table, named tables as matrices). |
 | | `plot.rs` | Sampling plot series where the plot sits in reading order; SMath systems (`sys`), marker rows and animation frames. |
 | | `plot3d.rs` | 3D plots: surfaces `z(x, y)` on a grid, parametric curves and surfaces, matrices of heights and point data, in the axis units. |
 | | `symbolic/` | `→`: `mod.rs` (the expression tree and rewriting), `simplify.rs`, `poly.rs` (factoring), `solve.rs`, `integrate.rs`, `limit.rs` (limits and series), `work.rs` (the work budget and depth limits), `tests.rs`. `bridge.rs`: formulas as values (`Value::Sym`) in SMath documents, where a name with no value is a symbol. |
@@ -164,7 +164,9 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `geom3d.ts` | 3D plot geometry without the DOM: the data's box, the orthographic camera, faces of a grid, height colours, round ticks. |
 | `math.ts` | AST → MathML; a line as its result display draws it (`Shape`). |
 | `resultDisplay.ts` | Result display per formula (#188): which one a line has (its own, `hideInput`, the document's), the five with their menu names, what is written when one is chosen. The menus, the Inspector and the commands are in `actions.ts`, `Inspector.tsx` and `Palette.tsx`. |
-| `highlight.ts` | A region's highlight and border (`background`, `border`): the colours offered, the colour drawn (light enough to read on; the Word export has the same rule), and the commands. |
+| `highlight.ts` | A region's highlight and border (`background`, `border`): the commands. |
+| `colors.ts` | The colours offered for highlights, fills and text, and the one drawn: light enough to read on, or dark enough to read (the Word export has the same rule). |
+| `numberFormats.ts` | The number formats offered for a cell, in the document's language. What a pattern means is in `sheet/pattern.rs`. |
 | `inputs.ts` | The values a document is given (`L := 6 m`, a choice), as the engine marks them (`given` in a region's view): what the Summary of Inputs lists. |
 | `covers.ts` | The cover pages of Insert ▸ Cover Page: the regions of each, sized to the page, and putting one before the document. |
 | `mathTree.ts`, `mathLinear.ts` | The structural editor's model (#165, no DOM): a formula as a tree with a caret, what each key does to it ([07 — Editing math in 2D](07-math-editing.md)), and the tree back to linear syntax through ports of the engine's parser and printer. |

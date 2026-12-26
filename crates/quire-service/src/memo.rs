@@ -26,7 +26,7 @@ const LAYOUT: [&str; 10] =
     ["at", "size", "style", "keep", "color", "background", "border", "lines", "formats", "merged"];
 
 /// What a cell's format says about its result; the rest of `formats` is its looks.
-const CELL_RESULT: [&str; 3] = ["unit", "decimals", "display"];
+const CELL_RESULT: [&str; 4] = ["unit", "decimals", "display", "number"];
 
 /// Keys of the document that only say how it is laid out and typeset.
 const LAYOUT_ROOT: [&str; 2] = ["styles", "page"];
@@ -222,7 +222,13 @@ mod tests {
         };
         let key = |formats: Json| evaluation_key(&table(formats));
         let plain = key(json!({}));
-        assert_eq!(plain, key(json!({"A1": {"bold": true, "top": "thick", "valign": "top", "size": 12}})));
+        assert_eq!(
+            plain,
+            key(
+                json!({"A1": {"bold": true, "top": "thick", "valign": "top", "size": 12, "fill": "#fff3bf", "color": "#d1302a"}})
+            )
+        );
+        assert_ne!(plain, key(json!({"A1": {"number": "0.00"}})));
         let own = [json!({"unit": "N"}), json!({"decimals": 1}), json!({"display": "substituted"})];
         for format in own {
             assert_ne!(plain, key(json!({"A1": format})), "{format}");

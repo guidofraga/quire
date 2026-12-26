@@ -152,6 +152,8 @@ export interface CellLook {
   valign?: string;
   /** In points. */
   size?: number;
+  color?: string;
+  fill?: string;
   edges: Partial<Record<string, string>>;
   rows: number;
   cols: number;
@@ -191,7 +193,9 @@ export function tableHtml(
           look?.bold ? ";font-weight:bold" : ""
         }${look?.italic ? ";font-style:italic" : ""}${
           look?.valign ? `;vertical-align:${look.valign}` : look && look.rows > 1 ? ";vertical-align:middle" : ""
-        }${look?.size ? `;font-size:${look.size}pt` : ""}`;
+        }${look?.size ? `;font-size:${look.size}pt` : ""}${look?.color ? `;color:${look.color}` : ""}${
+          look?.fill ? `;background-color:${look.fill}` : ""
+        }`;
         const span = `${look && look.cols > 1 ? ` colspan="${look.cols}"` : ""}${look && look.rows > 1 ? ` rowspan="${look.rows}"` : ""}`;
         return `<${tag}${span} style="${style}">${escapeHtml(text).replace(/\n/g, "<br>")}</${tag}>`;
       });

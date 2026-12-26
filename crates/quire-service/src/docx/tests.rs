@@ -1157,6 +1157,45 @@ fn word_asks_to_update_fields_only_when_its_pages_matter() -> TestResult {
 }
 
 #[test]
+fn table_cells_keep_their_colours_and_number_formats_in_word() -> TestResult {
+    let doc = serde_json::json!({
+        "format": "quire/1",
+        "regions": [{"id": "t", "kind": "table", "at": [0, 0], "header": { "row": true },
+            "rows": [["Item", "Cost", ""], ["Steel", "1234.5", "=IF(1<2, \"OK\", \"FAIL\")"], ["5 kN", "=B2*0.1", "Wood"]],
+            "merged": ["B1:C1"],
+            "formats": { "A1": { "fill": "#1d6fd1" }, "B1": { "fill": "#d8f5dc" },
+                         "B2": { "number": "R$ #.##0,00", "color": "#d1302a" }, "B3": { "number": "R$ #.##0,00" },
+                         "C2": { "color": "#1b1d22", "fill": "#fff3bf" }, "C3": { "color": "#ffffff", "fill": "red" },
+                         "A3": { "color": "#2e8b3a" } }}]
+    });
+    let files = unpack(&crate::export_docx(&doc, &DocxOptions::default(), None)?)?;
+    let xml = Xml::parse(text(&files, "word/document.xml")?)?;
+    let cells: Vec<_> = xml.descendants().filter(|n| is(n, W, "tc")).collect();
+    let fills: Vec<_> = cells
+        .iter()
+        .map(|c| c.descendants().find(|n| is(n, W, "shd")).and_then(|n| attr(&n, "fill")).unwrap_or("-"))
+        .collect();
+    // a dark fill is made light enough to read on, one that is no colour is not drawn
+    assert_eq!(fills[1..], ["D8F5DC", "-", "-", "FFF3BF", "-", "-", "-"]);
+    assert_ne!(fills[0], "1D6FD1");
+    let find = |s: &str| cells.iter().find(|c| words(c) == s);
+    let ink = |s: &str| {
+        find(s).and_then(|c| c.descendants().find(|n| is(n, W, "color"))).and_then(|n| attr(&n, "val"))
+    };
+    assert_eq!(ink("R$ 1.234,50"), Some("D1302A"));
+    // a pass stays green, and white on paper is not drawn
+    assert_eq!(ink("OK"), Some(PASS_COLOR));
+    assert_eq!(ink("Wood"), None);
+    assert_eq!(ink("5 kN"), Some("2E8B3A"));
+    // a number stands on the right however it is written
+    let right = |s: &str| {
+        find(s).is_some_and(|c| c.descendants().any(|n| is(&n, W, "jc") && attr(&n, "val") == Some("right")))
+    };
+    assert!(right("R$ 123,45") && !right("Wood"));
+    Ok(())
+}
+
+#[test]
 fn table_cells_keep_their_height_size_and_choices_in_word() -> TestResult {
     let doc = serde_json::json!({
         "format": "quire/1",

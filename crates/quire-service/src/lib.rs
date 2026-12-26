@@ -257,6 +257,7 @@ fn table_input(doc: &Document, r: &quire_doc::Region) -> TableInput {
         display: display_of(r),
         math: cells::math_cells(doc, r),
         cells: cells::Formats::of(r).specs(),
+        numbers: cells::Formats::of(r).numbers(),
     }
 }
 
