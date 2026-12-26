@@ -65,6 +65,8 @@ pub struct CellOutcome {
     pub formula: bool,
     /// The number behind `shown`, for showing it again in other units.
     pub value: Option<Value>,
+    /// That number in the unit it is shown in, and the unit in linear syntax (`'kN`).
+    pub number: Option<(f64, String)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -348,6 +350,13 @@ pub(crate) fn evaluate(
                                     |spec: &_| show(v, spec, pattern, settings, sheet.interp.units, vocab);
                                 let shown = show(&spec)
                                     .or_else(|_| show(&DisplaySpec { unit: None, ..spec.clone() }));
+                                if let Value::Num(q) = v {
+                                    let read =
+                                        |spec: &_| in_unit(*q, spec, settings, sheet.interp.units, vocab);
+                                    out.number = read(&spec)
+                                        .or_else(|_| read(&DisplaySpec { unit: None, ..spec.clone() }))
+                                        .ok();
+                                }
                                 out.value = Some(v.clone());
                                 match shown {
                                     Ok(s) => Some(s),
@@ -448,7 +457,7 @@ fn show(
 }
 
 /// `'kN*'m^2` as plain text: `kN·m²`.
-fn pretty_unit(unit: &str) -> String {
+pub fn pretty_unit(unit: &str) -> String {
     let mut out = String::new();
     let mut raised = false;
     for c in unit.chars() {
@@ -899,6 +908,28 @@ mod tests {
                 ("=COUNTIF(A1:A6, \"<>Steel*\")", "3"),
                 ("=COUNTIF(A1:A6, \"5~*3\")", "1"),
                 ("=COUNTIF(A1:A6, \"*oo*\")", "1"),
+            ],
+        );
+        // 0 is a number and not an empty cell, for the criteria that ask for one
+        check(
+            &[&["0", "", "abc", "=\"\"", "5"]],
+            &[
+                ("=COUNTIF(A1:E1, \"\")", "2"),
+                ("=COUNTIF(A1:E1, \"=\")", "2"),
+                ("=COUNTIF(A1:E1, \"<>\")", "3"),
+                ("=COUNTIF(A1:E1, 0)", "1"),
+            ],
+        );
+        // rounding goes by the digits as written, as `round` does
+        check(
+            &[&["1.005", "1.1", "1.15", "-2.5", "12.345 kN"]],
+            &[
+                ("=ROUND(A1, 2)", "1.01"),
+                ("=ROUNDUP(B1, 2)", "1.1"),
+                ("=ROUNDDOWN(C1, 2)", "1.15"),
+                ("=ROUND(D1)", "-3"),
+                ("=ROUNDUP(3, -2)", "100"),
+                ("=ROUND(A1, 99999)", "1.005"),
             ],
         );
         // the cells added stand where the ones that meet the criterion do

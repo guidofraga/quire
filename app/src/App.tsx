@@ -48,7 +48,9 @@ import { CompletionPopup } from "./Completion";
 import { undoInMath } from "./MathEditor";
 import { ContextMenu } from "./ContextMenu";
 import { FindBar } from "./FindBar";
-import { importCsv, insertTable, isSheet, tableCommand, trackEvaluation, undoInCell } from "./TableEditor";
+import { importTable, SheetPicker } from "./TableFiles";
+import { base64, bytesOf } from "./base64";
+import { insertTable, isSheet, tableCommand, trackEvaluation, undoInCell } from "./TableEditor";
 import { insertPlot } from "./Plot";
 import { insertSolveBlock } from "./SolveBlock";
 import { ChoiceList, insertChoice } from "./Choice";
@@ -455,7 +457,7 @@ async function download() {
   const rev = state.rev;
   const from = openedFile?.load === loadCount() ? openedFile.data : null;
   try {
-    const bytes = Uint8Array.from(atob(await api.saveBytes(unwrap(state.doc), from)), (c) => c.charCodeAt(0));
+    const bytes = bytesOf(await api.saveBytes(unwrap(state.doc), from));
     const name = `${fileName(null).replace(/[\\/:*?"<>|]/g, "-")}.quirez`;
     downloadBlob(new Blob([bytes], { type: "application/zip" }), name);
     markSaved(rev);
@@ -463,12 +465,6 @@ async function download() {
   } catch (e) {
     flash(t("errors.save", { error: (e as Error).message }));
   }
-}
-
-function base64(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
 }
 
 /**
@@ -1011,7 +1007,7 @@ function runCommand(id: string) {
     case "insert_table":
       return insertTable();
     case "import_csv":
-      return void importCsv();
+      return void importTable();
     case "insert_plot":
       return insertPlot();
     case "insert_plot3d":
@@ -1646,6 +1642,7 @@ export function App() {
       <Palette runCommand={runCommand} />
       <RefPicker />
       <ResultPicker />
+      <SheetPicker />
       <ShareDialog />
       <PagePopover />
       <PlotPopover />

@@ -50,7 +50,7 @@ pub use plot::{
 pub use plot3d::{Plot3Input, Plot3Outcome, Series3Input, Series3Outcome, Shape};
 pub use sheet::{
     CellMath, CellOutcome, FormulaName, Pattern, TableInput, cell_label, column_name, formula_names,
-    parse_ref,
+    parse_ref, pretty_unit,
 };
 pub use solveblock::constraint_text;
 pub use value::{Matrix, Quantity, Value};

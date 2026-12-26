@@ -79,6 +79,7 @@ enum Pick {
     Pdf,
     Docx,
     Csv,
+    Xlsx,
     Image,
     Notebook,
     NewNotebook,
@@ -122,6 +123,7 @@ async fn pick(window: WebviewWindow, kind: Pick, suggested: Option<String>) -> C
         Pick::Pdf => dialog.add_filter("PDF", &["pdf"]).blocking_save_file(),
         Pick::Docx => dialog.add_filter(w("filter_word"), &["docx"]).blocking_save_file(),
         Pick::Csv => dialog.add_filter("CSV", &["csv"]).blocking_save_file(),
+        Pick::Xlsx => dialog.add_filter("Excel", &["xlsx"]).blocking_save_file(),
         Pick::Image => dialog
             .set_title(w("dialog_insert_image"))
             .add_filter(w("filter_images"), &["png", "jpg", "jpeg", "gif", "svg", "webp"])
@@ -137,6 +139,7 @@ async fn pick(window: WebviewWindow, kind: Pick, suggested: Option<String>) -> C
         Pick::Pdf => scope::with_ext(path, &["pdf"], "pdf"),
         Pick::Docx => scope::with_ext(path, &["docx"], "docx"),
         Pick::Csv => scope::with_ext(path, &["csv"], "csv"),
+        Pick::Xlsx => scope::with_ext(path, &["xlsx"], "xlsx"),
         Pick::Image | Pick::Notebook | Pick::NewNotebook => path,
     };
     let remembered = {
@@ -450,6 +453,29 @@ fn export_csv(chosen: State<'_, Chosen>, path: PathBuf, contents: String) -> Cmd
         return Err("a table can only be exported to a .csv file".into());
     }
     std::fs::write(&path, contents).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Insert ▸ Table from Excel or CSV…: the sheets of a workbook the user picked, whose contents
+/// the page sends.
+#[tauri::command(async)]
+fn read_xlsx(data: String, comma: bool, day: String) -> CmdResult<Vec<quire_service::xlsx::SheetTable>> {
+    quire_service::xlsx::read_base64(&data, &quire_service::xlsx::Manner { comma, day }).map_err(err)
+}
+
+/// A table's Export to Excel…: only ever writes an `.xlsx` file the user picked.
+#[tauri::command(async)]
+fn export_xlsx(
+    chosen: State<'_, Chosen>,
+    path: PathBuf,
+    doc: Json,
+    region_id: String,
+    texts: Vec<Vec<String>>,
+) -> CmdResult<()> {
+    allowed(&chosen, &path)?;
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xlsx")) {
+        return Err("a table can only be exported to an .xlsx file".into());
+    }
+    quire_service::xlsx::table_xlsx_file(&path, &doc, &region_id, &texts).map_err(err)
 }
 
 /// File ▸ Export as Word…: only ever writes a `.docx` file the user picked. Images come from
@@ -1148,6 +1174,8 @@ fn main() {
             headless::export_step,
             headless::page_error,
             export_csv,
+            read_xlsx,
+            export_xlsx,
             export_docx,
             notebook,
             take_open_requests,

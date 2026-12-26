@@ -1,7 +1,6 @@
 // Spreadsheet tables: cells hold text, values (12 kN) or formulas (=SUM(B2:B4)).
 // The engine evaluates them (crates/quire-eval/src/sheet/); this is the grid you edit.
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
-import { api, isTauri } from "./api";
 import { esc, prettyValue } from "./math";
 import { fillOnPage } from "./fields";
 import {
@@ -53,7 +52,6 @@ import { covered, expand, mergeAt, mergesOf, sameRange, shiftMerges, without, wr
 import { HIGHLIGHTS, INKS } from "./colors";
 import { dateFormat, formatLabel, givesDate, isDatePattern, numberFormats } from "./numberFormats";
 import { languageTag } from "./pages";
-import { decimalComma, parseCsv, tableNameFrom, toCsv, withDecimalComma } from "./csv";
 import { escapeHtml, tableFromHtml } from "./clipboard";
 import { evaluationOrder } from "./evalKey";
 import {
@@ -79,7 +77,6 @@ import {
 import type { CellFormat, Region, UnitChoice } from "./types";
 import { type Key, t as tr } from "./i18n";
 import { engineText } from "./i18n/engine";
-import { downloadBlob } from "./downloadBlob";
 
 export interface Column {
   width?: number;
@@ -500,7 +497,7 @@ export function styleCells<K extends keyof ReturnType<typeof styleOf>>(style: K,
   });
 }
 
-const docLang = () => languageTag(state.doc.meta?.lang);
+export const docLang = () => languageTag(state.doc.meta?.lang);
 
 /** The ways to write a number that are offered, in the document's language. */
 export const offeredFormats = () => numberFormats(docLang());
@@ -1245,7 +1242,13 @@ export function tableMenuItems(run: (fn: () => void) => () => void) {
 }
 
 /** Insert ▸ Table: a small table with a header row, ready to type into. */
-export function insertTable(rows?: string[][], name?: string, header = true, merged: Range[] = []) {
+export function insertTable(
+  rows?: string[][],
+  name?: string,
+  header = true,
+  merged: Range[] = [],
+  looks: Pick<Region, "formats" | "lines"> = {},
+) {
   commitEditing();
   // without an insertion point, below everything
   const at = state.caret ?? [36, snap(contentBottom() + LINE)];
@@ -1262,6 +1265,7 @@ export function insertTable(rows?: string[][], name?: string, header = true, mer
     ...(header ? { header: { row: true } } : {}),
     ...(name ? { name } : {}),
     ...(merged.length ? { merged: writeMerges(merged) } : {}),
+    ...looks,
   });
   setState({ caret: null });
   startEditing(id);
@@ -1271,7 +1275,7 @@ export function insertTable(rows?: string[][], name?: string, header = true, mer
 }
 
 // ---------------------------------------------------------------------------
-// CSV files
+// The cells as text (files of tables are in TableFiles.tsx)
 // ---------------------------------------------------------------------------
 
 /** A cell as it reads on the page: the value of a formula, `#ERROR`, or what was typed. */
@@ -1298,34 +1302,6 @@ export function shownText(r: Region, views = state.views): string[][] {
   );
 }
 
-function pickCsv(): Promise<File | null> {
-  return new Promise((resolve) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".csv,.tsv,.txt,text/csv,text/tab-separated-values";
-    input.onchange = () => resolve(input.files?.[0] ?? null);
-    input.click();
-  });
-}
-
-/** Insert ▸ Table from CSV…: a table of the file's cells, named after the file. */
-export async function importCsv() {
-  const file = await pickCsv();
-  if (!file) return;
-  const rows = parseCsv(await file.text());
-  if (!rows.length) return flash(tr("table.noCells", { file: file.name }));
-  const taken = new Set(layout().list.map((p) => p.region.name));
-  const base = tableNameFrom(file.name);
-  let name = base;
-  for (let n = 2; name && taken.has(name); n++) name = `${base}_${n}`;
-  insertTable(rows, name);
-  flash(
-    name
-      ? tr("table.importedAs", { count: rows.length, file: file.name, name })
-      : tr("table.imported", { count: rows.length, file: file.name }),
-  );
-}
-
 /** Whether the results on screen are still to be replaced by those of the document as it is now. */
 let evaluationPending: () => boolean = () => false;
 
@@ -1333,33 +1309,9 @@ export function trackEvaluation(pending: () => boolean) {
   evaluationPending = pending;
 }
 
-/** Export as CSV…: the values as shown, in the document language's number format. */
-export async function exportCsv(id: string) {
-  // an export right after an edit would leave out the computed cells: wait for their results
+/** An export right after an edit would leave out the computed cells: wait for their results. */
+export async function evaluated() {
   for (let i = 0; i < 100 && evaluationPending(); i++) await new Promise((r) => setTimeout(r, 50));
-  const t = layout().byId.get(id)?.region;
-  if (!t || !isSheet(t)) return;
-  const comma = decimalComma(state.doc.meta?.lang);
-  const cells = state.views[id]?.cells ?? [];
-  const rows = shownText(t).map((row, i) =>
-    row.map((text, j) => {
-      return comma && cells[i]?.[j]?.result && cells[i][j]!.result!.t !== "Str" ? withDecimalComma(text) : text;
-    }),
-  );
-  const csv = toCsv(rows, comma ? ";" : ",");
-  const suggested = `${(t.name as string | undefined) ?? "table"}.csv`;
-  if (!isTauri) {
-    downloadBlob(new Blob([csv], { type: "text/csv" }), suggested);
-    return;
-  }
-  const path = await api.pick("csv", suggested);
-  if (!path) return;
-  try {
-    await api.exportCsv(path, csv);
-    flash(tr("table.exported", { count: rows.length }));
-  } catch (e) {
-    flash(tr("table.exportFailed", { error: (e as Error).message }));
-  }
 }
 
 // ---------------------------------------------------------------------------

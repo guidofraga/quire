@@ -75,6 +75,7 @@ Saving is the same path in reverse: `api.save` → `quire_service::save`, which 
 | `quire-service` | `lib.rs` | `report`, `open`, `save`, `export_docx`, `new_document`, `library` (units and constants for the galleries), `complete` (what a name can mean where it is typed), `complete_units` / `show_in`, `open_bytes` / `save_bytes`, `open_json` and `store_json` (a document in a link, read and kept as a file is), `result_display` (how a formula shows its result, #188; the Word export draws by it). |
 | | `cases.rs` | Batch runs (#244): `run_cases` evaluates a document once per case, each case's values replacing the first definition of each named variable, and returns a table of the values asked for and every check's verdict and utilisation. |
 | | `spreadsheets.rs` | The document's `data` for `importData`, and, when an `.sm` is opened from disk, reading the `.xlsx` and `.csv` files it names into it (native builds only). |
+| | `xlsx/` | Tables from and to Excel files. `mod.rs` (`open`: a workbook's cells and styles, within limits of size; `read`: each sheet as a table, keeping the formulas that give what Excel had calculated), `formula.rs` (references moved, which formulas mean the same on both sides), `write.rs` (`table_xlsx`: a table as a workbook), `tests.rs`. |
 | | `unit_search.rs` | Fuzzy unit completion while typing after a number or `=`, and what each unit measures. |
 | | `names.rs` | Applies `quire-eval`'s `names.rs` to every stored expression of a document, in the order the worksheet runs them: on open (`2 'T`) and on save (`2*T`). |
 | | `rename.rs` | Renaming a variable everywhere it is used (`rename`): follows which definition each use belongs to, in the order the worksheet runs, and returns the new text of each value. A test renames every variable of the templates and examples and checks that no result changes. |
@@ -207,6 +208,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `actions.ts` | Clipboard actions, images, duplicate, context menus. |
 | `clipboard.ts` | Clipboard formats: Quire regions as JSON, HTML/MathML and plain text for other apps, and turning pasted content into regions. |
 | `latex.ts` | AST → LaTeX (Copy as LaTeX). |
+| `TableFiles.tsx` | Tables from and to files: Insert ▸ Table from Excel or CSV…, choosing a sheet, Export to Excel… and as CSV…. |
 | `csv.ts` | CSV in and out of tables. |
 | `export.ts` | PDF details, image downsampling, link targets for `pdf.rs`. |
 | `docx.ts` | Export as Word: each plot drawn to PNG at 300 dpi (the SVG with its stylesheet written in, the 3D canvas), images Word can't show (SVG, WebP) likewise, and the measured heights and pages, for `quire-service`'s `docx/`. |

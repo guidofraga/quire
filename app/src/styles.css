@@ -4909,6 +4909,16 @@ table.sheet.formatted tbody td.filled.filled {
   color: var(--muted);
 }
 
+/* the chosen row shows where the focus is */
+.palette-list:focus-visible {
+  outline: none;
+}
+
+.sheet-picker-title {
+  padding: 12px 14px 6px;
+  font-weight: 600;
+}
+
 /* 2D plots: drawn on the page, so ink colours stay those of paper in either theme */
 .plot {
   position: relative;

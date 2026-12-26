@@ -160,6 +160,8 @@ impl Sheet<'_, '_, '_> {
                 let F::Str(s) = a.as_ref() else { return Err(crate::error::internal("a criterion")) };
                 (comparison(s).0, self.eval(b)?)
             }
+            // an empty text written out asks for empty cells; an empty cell stands for 0
+            F::Str(s) if s.trim().is_empty() => (CmpOp::Eq, CV::V(Value::Str(String::new()))),
             f => match self.eval(f)? {
                 CV::V(Value::Str(s)) => {
                     let (op, rest) = comparison(&s);
@@ -173,7 +175,8 @@ impl Sheet<'_, '_, '_> {
         let mut like = None;
         let target = match literal(s, self.interp.units, !self.interp.marked_units) {
             Some(e) => CV::V(self.interp.eval(self.scope, &e)?),
-            None if s.is_empty() => CV::Blank,
+            // `""`, `"="` and `"<>"` ask for cells that are empty, or not
+            None if s.is_empty() => CV::V(Value::Str(String::new())),
             None => {
                 like = wildcards(s).filter(|_| matches!(op, CmpOp::Eq | CmpOp::Ne));
                 CV::V(Value::Str(s.to_string()))
@@ -411,15 +414,13 @@ impl Sheet<'_, '_, '_> {
             "ROUND" | "ROUNDUP" | "ROUNDDOWN" => {
                 arity(1, 2, "a number and the decimals to keep")?;
                 let q = self.one(&up, args, 0)?;
-                let d = if n == 2 { self.scalar(&up, args, 1)? as i32 } else { 0 };
-                let f = 10f64.powi(d);
-                let x = q.v * f;
+                let d = if n == 2 { self.scalar(&up, args, 1)?.clamp(-300.0, 300.0) as i64 } else { 0 };
+                // on the digits as written, as `round` does: 1.005 is 1.01, and 1.1 stays 1.1
                 let r = match up.as_str() {
-                    "ROUND" => x.round(),
-                    "ROUNDUP" => x.abs().ceil() * x.signum(),
-                    _ => x.trunc(),
+                    "ROUND" => crate::format::round_decimal(q.v, d),
+                    way => crate::format::round_away(q.v, d, way == "ROUNDUP"),
                 };
-                return with_dim(r / f, q);
+                return with_dim(r, q);
             }
             "INT" => {
                 arity(1, 1, "one number")?;
@@ -1146,6 +1147,15 @@ fn comparison(s: &str) -> (CmpOp, &str) {
 
 impl Criterion {
     fn holds(&self, v: &CV) -> bool {
+        if matches!(&self.target, CV::V(Value::Str(s)) if s.is_empty()) {
+            // 0 is a number, and not an empty cell
+            let empty = matches!(v, CV::Blank) || matches!(v, CV::V(Value::Str(s)) if s.is_empty());
+            return match self.op {
+                CmpOp::Eq => empty,
+                CmpOp::Ne => !empty,
+                _ => false,
+            };
+        }
         if let Some(like) = &self.like {
             let same = matches!(v, CV::V(Value::Str(s)) if matches_like(like, s));
             return same == (self.op == CmpOp::Eq);

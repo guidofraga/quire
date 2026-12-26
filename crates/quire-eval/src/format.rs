@@ -185,8 +185,11 @@ impl Decimal {
         if keep < 0 {
             return zero;
         }
-        let keep = keep as usize;
-        let up = self.digits.get(keep).is_some_and(|&d| d >= 5);
+        self.cut(keep as usize, self.digits.get(keep as usize).is_some_and(|&d| d >= 5))
+    }
+
+    /// Its first `keep` digits, the last of them one more if `up`.
+    fn cut(&self, keep: usize, up: bool) -> Decimal {
         let mut digits: Vec<u8> = self.digits.iter().take(keep).copied().collect();
         let mut point = self.point;
         if up {
@@ -206,7 +209,7 @@ impl Decimal {
             }
         }
         if digits.iter().all(|&d| d == 0) {
-            return zero;
+            return Decimal { digits: vec![0], point: 1 };
         }
         Decimal { digits, point }
     }
@@ -259,6 +262,31 @@ pub(crate) fn round_decimal(x: f64, places: i64) -> f64 {
     }
     let r = Decimal::of(x).round_at(places).to_f64();
     if x < 0.0 { -r } else { r }
+}
+
+/// `x` with `places` decimals, away from zero if `up` and towards it otherwise. The last digits of a
+/// double are the noise of arithmetic, not something to round up: 1.1 and 0.1 · 3 / 3 stay.
+pub(crate) fn round_away(x: f64, places: i64, up: bool) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    let d = Decimal::of(x);
+    let d = d.round_at(15 - i64::from(d.point));
+    let keep = i64::from(d.point) + places;
+    let r = if keep >= d.digits.len() as i64 {
+        d
+    } else if keep < 0 {
+        // 3 up to hundreds is 100, and 0.0004 to hundredths 0.01
+        if up {
+            Decimal { digits: vec![1], point: 1 }.shifted(-(places as i32))
+        } else {
+            return 0.0;
+        }
+    } else {
+        let rest = d.digits.iter().skip(keep as usize).any(|&d| d > 0);
+        d.cut(keep as usize, up && rest)
+    };
+    if x < 0.0 { -r.to_f64() } else { r.to_f64() }
 }
 
 pub fn format_number(x: f64, decimals: u32, settings: &DisplaySettings) -> String {
@@ -562,6 +590,27 @@ mod tests {
     use super::*;
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn rounding_up_and_down_ignores_noise() {
+        for (x, places, up, down) in [
+            (1.1, 2, 1.1, 1.1),
+            (0.1 * 3.0, 1, 0.3, 0.3),
+            (1.15, 2, 1.15, 1.15),
+            (-2.31, 1, -2.4, -2.3),
+            (2.000_001, 2, 2.01, 2.0),
+            (9.99, 1, 10.0, 9.9),
+            (3.0, -2, 100.0, 0.0),
+            (1234.0, -2, 1300.0, 1200.0),
+            (0.004, 2, 0.01, 0.0),
+            (0.0004, 2, 0.01, 0.0),
+            (-0.0004, 2, -0.01, 0.0),
+            (0.0, 2, 0.0, 0.0),
+        ] {
+            assert_eq!(round_away(x, places, true), up, "{x} up to {places}");
+            assert_eq!(round_away(x, places, false), down, "{x} down to {places}");
+        }
+    }
 
     #[test]
     fn numbers() {

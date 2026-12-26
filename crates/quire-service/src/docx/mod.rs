@@ -40,7 +40,8 @@ use crate::{RegionView, Report, Result, ResultDisplay, ServiceError, localized, 
 use djot::TextCtx;
 use layout::{Flow, Item};
 use omml::{FAIL_COLOR, MathStyle, NEAR_COLOR, PASS_COLOR, Shown};
-use xml::{NUM, REF, TITLE, TOC, bookmark, emu, esc, half_points, hex_color, length_px, twips};
+pub(crate) use xml::esc;
+use xml::{NUM, REF, TITLE, TOC, bookmark, emu, half_points, hex_color, length_px, twips};
 
 /// Numbering instances in `numbering.xml`: headings, bullets; ordered lists follow.
 pub(crate) const HEADING_NUM: u32 = 1;
@@ -69,10 +70,10 @@ const NOTE_COLOR: &str = "6B7280";
 /// The box round a region (`--box` in styles.css).
 const BOX_COLOR: &str = "4B5563";
 const ERROR_COLOR: &str = "D1302A";
-const TABLE_BORDER: &str = "9AA3AF";
+pub(crate) const TABLE_BORDER: &str = "9AA3AF";
 /// A thick line of a table's cell.
-const THICK_BORDER: &str = "374151";
-const HEAD_FILL: &str = "F5F7FA";
+pub(crate) const THICK_BORDER: &str = "374151";
+pub(crate) const HEAD_FILL: &str = "F5F7FA";
 
 /// What the app knows about the page that the engine doesn't, all optional: the CLI has none
 /// of it.
@@ -289,7 +290,7 @@ fn written_color([r, g, b]: [f64; 3]) -> String {
 }
 
 /// A fill made light enough to read on, as the page draws it (`highlightColor` in app/src/highlight.ts).
-fn fill_color(color: &str) -> Option<String> {
+pub(crate) fn fill_color(color: &str) -> Option<String> {
     let rgb = on_paper(color)?;
     (0..=10).find_map(|step| {
         let rgb = rgb.map(|c| (c + (255.0 - c) * f64::from(step) / 10.0).round());
@@ -297,8 +298,8 @@ fn fill_color(color: &str) -> Option<String> {
     })
 }
 
-/// The colour of a text, unless it is too light to be read on paper (`inkColor` in app/src/highlight.ts).
-fn ink_color(color: &str) -> Option<String> {
+/// The colour of a text, unless it is too light to be read on paper (`inkColor` in app/src/colors.ts).
+pub(crate) fn ink_color(color: &str) -> Option<String> {
     let rgb = on_paper(color)?.map(f64::round);
     (luminance(rgb) <= 0.5).then(|| written_color(rgb))
 }

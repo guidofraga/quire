@@ -3,6 +3,7 @@
 // plot goes along drawn to PNG at print resolution, as do images Word can't show as they are
 // (SVG, WebP). The page also knows where things landed: heights for the reading order, and pages
 // for the contents list.
+import { bytesOf } from "./base64";
 import { languageTag } from "./pages";
 import { localized, pagedLayout, state, heights, widths } from "./store";
 import { prefs } from "./settings";
@@ -155,7 +156,7 @@ export async function docxOptions(file: string): Promise<DocxOptions> {
 
 /** A Word file's bytes (base64) as a download, in a browser. */
 export function downloadDocx(base64: string, name: string) {
-  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const bytes = bytesOf(base64);
   downloadBlob(
     new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }),
     name,
