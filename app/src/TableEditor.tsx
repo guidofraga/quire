@@ -50,6 +50,9 @@ import {
   withStyle,
 } from "./formats";
 import { covered, expand, mergeAt, mergesOf, sameRange, shiftMerges, without, writeMerges } from "./merges";
+import { HIGHLIGHTS, INKS } from "./colors";
+import { dateFormat, formatLabel, givesDate, isDatePattern, numberFormats } from "./numberFormats";
+import { languageTag } from "./pages";
 import { decimalComma, parseCsv, tableNameFrom, toCsv, withDecimalComma } from "./csv";
 import { escapeHtml, tableFromHtml } from "./clipboard";
 import { evaluationOrder } from "./evalKey";
@@ -74,7 +77,7 @@ import {
   updateRegion,
 } from "./store";
 import type { CellFormat, Region, UnitChoice } from "./types";
-import { t as tr } from "./i18n";
+import { type Key, t as tr } from "./i18n";
 import { engineText } from "./i18n/engine";
 import { downloadBlob } from "./downloadBlob";
 
@@ -497,6 +500,16 @@ export function styleCells<K extends keyof ReturnType<typeof styleOf>>(style: K,
   });
 }
 
+const docLang = () => languageTag(state.doc.meta?.lang);
+
+/** The ways to write a number that are offered, in the document's language. */
+export const offeredFormats = () => numberFormats(docLang());
+
+/** How a table shows its dates already, else as the document's language writes them. */
+const dateHere = (t: Region) =>
+  Object.values(formatsOf(t)).find((f) => typeof f?.number === "string" && isDatePattern(f.number))?.number ??
+  dateFormat(docLang());
+
 /** What the active cell's format says. */
 export const activeFormat = (): CellFormat => {
   const t = editingTable();
@@ -742,6 +755,9 @@ export function writeDraft(): boolean {
   // one that shows no result (`N := 5 kN`) has no unit to type, and keeps the one it was given
   const shown = math !== null ? !!unit || SHOWS.test(math) : onlyMath(was) !== null;
   setCells(t.id, [r, c], [[next]], (reg) => {
+    // a day would read as 46381
+    if (givesDate(next) && !formatsOf(reg)[cellName(r, c)]?.number)
+      reg.formats = withStyle(formatsOf(reg), { r0: r, r1: r, c0: c, c1: c }, "number", dateHere(reg));
     if (shown) reg.formats = withStyle(formatsOf(reg), { r0: r, r1: r, c0: c, c1: c }, "unit", unit);
   });
   const [had, has] = [was, next].map((s) => defined(onlyMath(s) ?? undefined));
@@ -1131,10 +1147,19 @@ export const BORDERS = [
 
 export const VALIGNS = ["top", "middle", "bottom"] as const;
 
+/** Colours by name, the one in use checked; an empty one takes it off. */
+const colourItems = (colours: [string, Key][], now: string | undefined, pick: (c: string | undefined) => void) =>
+  colours.map(([color, name]) => ({
+    label: tr(name),
+    checked: (now ?? "") === color,
+    run: () => pick(color || undefined),
+  }));
+
 export function tableMenuItems(run: (fn: () => void) => () => void) {
   const units = activeUnits();
   const unit = activeFormat().unit;
   const valign = activeFormat().valign ?? "middle";
+  const number = activeFormat().number;
   return [
     ...(units.length
       ? [
@@ -1178,6 +1203,32 @@ export function tableMenuItems(run: (fn: () => void) => () => void) {
           run: run(() => styleCells("valign", to === "middle" ? undefined : to)),
         })),
       ],
+    },
+    {
+      label: tr("table.number"),
+      submenu: [
+        { label: tr("region.unitAutomatic"), checked: !number, run: run(() => styleCells("number", undefined)) },
+        ...offeredFormats().flatMap((group) => [
+          null,
+          ...group.formats.map((f) => ({
+            label: formatLabel(group, f),
+            checked: f.pattern === number,
+            run: run(() => styleCells("number", f.pattern)),
+          })),
+        ]),
+      ],
+    },
+    {
+      label: tr("table.fill"),
+      submenu: colourItems([["", "menu.noHighlight"], ...HIGHLIGHTS], activeFormat().fill, (c) =>
+        run(() => styleCells("fill", c))(),
+      ),
+    },
+    {
+      label: tr("table.textColour"),
+      submenu: colourItems([["", INKS[0][1]], ...INKS.slice(1)], activeFormat().color, (c) =>
+        run(() => styleCells("color", c))(),
+      ),
     },
     { label: tr(mergedNow() ? "table.unmerge" : "table.merge"), run: run(mergeCells) },
     {
@@ -1351,7 +1402,13 @@ function lookClasses(r: Region, i: number, j: number, m: Range = { r0: i, r1: i,
   if (!r.formats) return "";
   const f = lookOf(r.formats, i, j);
   const lines = outline(r.formats, m);
-  return [f.bold && "b", f.italic && "i", ...SIDES.map((s) => lines[s] && `${s}-${lines[s]}`)]
+  return [
+    f.bold && "b",
+    f.italic && "i",
+    f.color && "inked",
+    f.fill && "filled",
+    ...SIDES.map((s) => lines[s] && `${s}-${lines[s]}`),
+  ]
     .filter(Boolean)
     .join(" ");
 }
@@ -1674,7 +1731,10 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
   const align = (i: number, j: number) =>
     lookOf(r().formats, i, j).align ??
     cols()[j]?.align ??
-    (isNumeric(view(i, j)?.result) && !markup(i, j)?.some((p) => p.t === "math") ? "right" : "left");
+    // a number written by a pattern (`R$ 1.234,50`) comes as text, with its value in `si`
+    ((isNumeric(view(i, j)?.result) || view(i, j)?.si !== undefined) && !markup(i, j)?.some((p) => p.t === "math")
+      ? "right"
+      : "left");
 
   /** How a cell's content is set: its alignment both ways, and its size. */
   const cellStyle = (i: number, j: number) => {
@@ -1683,6 +1743,9 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       "text-align": align(i, j),
       "vertical-align": f.valign,
       "font-size": f.size ? `${f.size}pt` : undefined,
+      // a pass or a fail keeps the colour that says so
+      color: typeof view(i, j)?.verdict === "boolean" ? undefined : f.color,
+      "--fill": f.fill,
     };
   };
   const display = (i: number, j: number): ResultDisplay =>

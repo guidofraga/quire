@@ -295,6 +295,12 @@ export interface CellFormat {
   valign?: "top" | "middle" | "bottom";
   /** Of the text, in points. */
   size?: number;
+  /** Of the text, as `#d1302a`. */
+  color?: string;
+  /** Behind the content. */
+  fill?: string;
+  /** How the number is written, as spreadsheets do: `R$ #.##0,00`, `0.0%`, `dd/mm/yyyy`. */
+  number?: string;
   /** Of the cell's result, over the column's. */
   unit?: string;
   decimals?: number;

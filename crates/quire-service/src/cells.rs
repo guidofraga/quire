@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use quire_ast::Expr;
 use quire_doc::{Document, Region};
-use quire_eval::{CellMath, ChoiceInput, ChoiceSource, DisplaySpec, Outcome};
+use quire_eval::{CellMath, ChoiceInput, ChoiceSource, DisplaySpec, Outcome, Pattern};
 use serde_json::Value as Json;
 
 use crate::ResultDisplay;
@@ -449,6 +449,21 @@ impl Formats<'_> {
             Some("bottom") => "bottom",
             _ => "center",
         }
+    }
+
+    /// What a cell says as text: its `fill`, its `color`.
+    pub(crate) fn text(&self, row: usize, col: usize, key: &str) -> Option<&str> {
+        self.get(row, col, key)?.as_str()
+    }
+
+    /// How the numbers of cells are written, by row and column. A pattern this version can't read
+    /// leaves the number as it is.
+    pub(crate) fn numbers(&self) -> BTreeMap<(usize, usize), Pattern> {
+        self.0
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, f)| Some((cell_at(name)?, Pattern::parse(f.get("number")?.as_str()?)?)))
+            .collect()
     }
 
     /// The size of a cell's text, in points.

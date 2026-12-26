@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { idle } from "./idle";
+import { choose } from "./select";
 import { expect, type Page, test } from "./test";
 
 let dir = "";
@@ -604,7 +605,7 @@ test("a table with odd values where text should be opens, and the rest of the do
       ],
       merged: ["A1:B1", 3],
       columns: [null],
-      formats: { A1: null, B2: { size: 1e9, valign: 7, bold: "yes" } },
+      formats: { A1: null, B1: { number: 5, fill: 7, color: {} }, B2: { size: 1e9, valign: 7, bold: "yes" } },
     },
     { id: "r", kind: "math", at: [36, 252], expr: "1 + 1", show: "value" },
   ];
@@ -621,6 +622,9 @@ test("a table with odd values where text should be opens, and the rest of the do
   await cell(page, 0, 0).dblclick();
   await page.keyboard.press("Meta+b");
   await expect.poll(async () => (await stored(page)).formats).toMatchObject({ A1: { bold: true } });
+  await cell(page, 1, 0).click();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowRight");
   await expect(page.locator(".draw-failed")).toHaveCount(0);
 });
 
@@ -642,4 +646,75 @@ test("what can't be drawn says so in its place, and the rest of the document goe
   await page.goto(`/?open=${encodeURIComponent(doc)}`);
   await expect(page.locator('[data-region="p"] .draw-failed')).toContainText("This can't be drawn");
   await expect(page.locator('[data-region="r"]')).toContainText("2");
+});
+
+test("numbers show as money, percentages and dates, and cells take colours", async ({ page }) => {
+  await openDoc(page, {
+    rows: [
+      ["Item", "Cost"],
+      ["Steel", "1234.5"],
+      ["Tax", "0.125"],
+      ["Start", "25/12/2026"],
+      ["End", ""],
+    ],
+    header: { row: true },
+  });
+  const inspector = page.locator(".inspector");
+  const format = inspector.getByLabel("Number Format");
+  const css = (r: number, c: number, prop: string) =>
+    cell(page, r, c).evaluate((td, p) => getComputedStyle(td).getPropertyValue(p), prop);
+  await page.getByRole("button", { name: "Inspector" }).click();
+  await cell(page, 1, 1).dblclick();
+  await choose(page, format, { label: "Currency: $1,234.50" });
+  await expect(cell(page, 1, 1)).toHaveText(/\$1,234\.50$/);
+  await expect.poll(() => css(1, 1, "text-align")).toBe("right");
+  // the decimals are the cell's own, over the pattern's
+  await inspector.locator(".insp-sub").getByLabel("Decimals").first().fill("0");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 1, 1)).toHaveText(/\$1,235$/);
+
+  await cell(page, 2, 1).click();
+  await choose(page, format, { label: "Percentage: 12.5%" });
+  await expect(cell(page, 2, 1)).toHaveText(/12\.5%$/);
+
+  // a date typed in a cell that shows dates counts in days
+  await cell(page, 3, 1).click();
+  await choose(page, format, { label: "Date: 25/12/2026" });
+  await cell(page, 4, 1).click();
+  await page.keyboard.type("=B4+30");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 4, 1)).toHaveText(/46411$/);
+  await cell(page, 4, 1).click();
+  await choose(page, format, { label: "Custom…" });
+  await inspector.getByLabel("Pattern").fill("d.m.yyyy");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 4, 1)).toHaveText(/24\.1\.2027$/);
+  // DATE shows a day from the start, as the other dates of the table are written
+  await choose(page, format, { label: "Automatic" });
+  await cell(page, 4, 1).click();
+  await page.keyboard.type("=DATE(2026, 2, 1)");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 4, 1)).toHaveText(/01\/02\/2026$/);
+
+  // colours: a cell being edited shows its own, and a pass keeps the colour that says so
+  await cell(page, 0, 0).click();
+  await inspector.getByRole("radiogroup", { name: "Fill" }).getByRole("radio", { name: "Yellow" }).click();
+  await inspector.getByRole("radiogroup", { name: "Text Colour" }).getByRole("radio", { name: "Red" }).click();
+  await expect.poll(() => css(0, 0, "background-color")).toBe("rgb(255, 243, 191)");
+  await expect.poll(() => css(0, 0, "color")).toBe("rgb(209, 48, 42)");
+  await cell(page, 1, 0).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Fill", exact: true }).hover();
+  await page.getByRole("menuitemcheckbox", { name: "Green" }).click();
+  await expect.poll(() => css(1, 0, "background-color")).toBe("rgb(216, 245, 220)");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => css(0, 0, "background-color")).toBe("rgb(255, 243, 191)");
+  expect((await stored(page)).formats).toEqual({
+    A1: { fill: "#fff3bf", color: "#d1302a" },
+    A2: { fill: "#d8f5dc" },
+    B2: { number: "$#,##0.00", decimals: 0 },
+    B3: { number: "0.0%" },
+    B4: { number: "dd/mm/yyyy" },
+    B5: { number: "dd/mm/yyyy" },
+  });
 });

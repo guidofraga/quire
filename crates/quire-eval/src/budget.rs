@@ -313,12 +313,26 @@ mod tests {
         let n = quire_ast::MAX_DEPTH - 1;
         let bomb = 100_000;
         let nest = |open: &str, close: &str, n: usize| format!("={}1{}", open.repeat(n), close.repeat(n));
-        let out = table(vec![
+        let deep = vec![
             vec![nest("(", ")", n), nest("ABS(", ")", n), nest("-", "", n - 1), nest("1+", "", n)],
             vec![nest("(", ")", bomb), nest("ABS(", ")", bomb), nest("-", "", bomb), nest("1+", "", bomb)],
             vec![nest("2^", "", bomb), nest("", "%", bomb), format!("={}", "(".repeat(bomb)), "=1".into()],
-        ]);
+        ];
+        let out = table(deep.clone());
         assert_eq!(out[0], ["1", "1", "1", "200"]);
+        let inside = |open: &str, close: &str| format!("={}1{}", open.repeat(n), close.repeat(n));
+        let out = table(vec![vec![
+            inside("IFNA(", ",0)"),
+            inside("SWITCH(1,2,3,", ")"),
+            inside("SUM(", ")"),
+            inside("XLOOKUP(0,2,3,", ")"),
+            inside("SUMIFS(1,1,", ")"),
+            inside("AND(", ")"),
+            inside("TEXTJOIN(\"\",0,\"\",", ")"),
+            inside("LARGE(1,", ")"),
+        ]]);
+        assert_eq!(out[0], ["1", "1", "1", "1", "1", "\"TRUE\"", "\"1\"", "1"]);
+        let out = table(deep);
         for cell in out[1].iter().chain(&out[2][..3]) {
             assert!(cell.starts_with('!') && cell.contains("too deeply nested"), "{cell}");
         }

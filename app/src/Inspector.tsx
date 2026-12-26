@@ -27,17 +27,33 @@ import {
   setActiveChoice,
   styleCells,
   tableTextSize,
+  offeredFormats,
   VALIGNS,
   writeDraft,
 } from "./TableEditor";
 import type { Borders } from "./formats";
 import type { CellChoice } from "./cells";
-import { createComputed, createSignal, For, type JSX, Match, on, Show, Switch, onCleanup, onMount } from "solid-js";
+import {
+  createComputed,
+  createEffect,
+  createSignal,
+  createUniqueId,
+  For,
+  type JSX,
+  Match,
+  on,
+  Show,
+  Switch,
+  onCleanup,
+  onMount,
+} from "solid-js";
 import { DecimalsField, openDocumentSettings, openPageSetup, UnitsField } from "./DocumentDialog";
 import { checks, failing } from "./checks";
 import { arrowFocus } from "./a11y";
 import { setResultDisplay } from "./actions";
-import { allBordered, HIGHLIGHTS, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
+import { HIGHLIGHTS, INKS } from "./colors";
+import { formatLabel } from "./numberFormats";
+import { allBordered, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
 import {
   displayLabel,
   documentDisplay,
@@ -413,6 +429,16 @@ function CellFields() {
       {p.children}
     </button>
   );
+  // a pattern of one's own: asked for, or one that is none of those offered
+  const CUSTOM = "custom";
+  const [custom, setCustom] = createSignal(false);
+  createEffect(on(selectedName, () => setCustom(false), { defer: true }));
+  const numberChoice = () => {
+    const said = activeFormat().number;
+    const now = typeof said === "string" ? said : undefined;
+    const offered = !now || offeredFormats().some((g) => g.formats.some((f) => f.pattern === now));
+    return custom() || !offered ? CUSTOM : (now ?? "");
+  };
   return (
     <div class="insp-sub">
       <div class="insp-subtitle">{t("inspector.cell", { name: selectedName() })}</div>
@@ -502,8 +528,49 @@ function CellFields() {
           />
         </Field>
       </div>
+      <Swatches
+        label={t("table.fill")}
+        colors={[[null, "menu.noHighlight"], ...HIGHLIGHTS]}
+        value={activeFormat().fill ?? null}
+        inCell
+        onPick={(c) => styleCells("fill", c ?? undefined)}
+      />
+      <Swatches
+        label={t("table.textColour")}
+        colors={INKS}
+        value={activeFormat().color ?? INKS[0][0]}
+        inCell
+        onPick={(c) => styleCells("color", c === INKS[0][0] ? undefined : (c ?? undefined))}
+      />
       {/* a choice shows its options as they are written */}
       <Show when={!activeChoice()}>
+        <Field label={t("table.number")}>
+          <Select<string>
+            value={numberChoice()}
+            options={[
+              ["", t("inspector.automatic")],
+              ...offeredFormats().flatMap((g) =>
+                g.formats.map((f): [string, string] => [f.pattern, formatLabel(g, f)]),
+              ),
+              [CUSTOM, t("number.custom")],
+            ]}
+            onChange={(v) => {
+              setCustom(v === CUSTOM);
+              if (v !== CUSTOM) styleCells("number", v || undefined);
+            }}
+          />
+        </Field>
+        <Show when={numberChoice() === CUSTOM}>
+          <Field label={t("number.pattern")} hint={t("number.patternHint")}>
+            <Text
+              value={activeFormat().number}
+              mono
+              inCell
+              placeholder="0.00"
+              onCommit={(v) => styleCells("number", v.trim() || undefined)}
+            />
+          </Field>
+        </Show>
         <div class="insp-row">
           <Field label={t("inspector.unit")} hint={t("inspector.unitHint")}>
             <Text
@@ -726,47 +793,69 @@ function ResultDisplayField(props: { r: Region }) {
   );
 }
 
+/** A row of colours, one of them in use; `null` is none. */
+function Swatches(props: {
+  label: string;
+  colors: [string | null, Key][];
+  value: string | null | undefined;
+  /** In a cell being edited: the table keeps the focus. */
+  inCell?: boolean;
+  onPick: (color: string | null) => void;
+}) {
+  const id = createUniqueId();
+  let row!: HTMLDivElement;
+  return (
+    <div class="insp-field">
+      <span class="insp-label" id={id}>
+        {props.label}
+      </span>
+      <div
+        class="mark-swatches"
+        role="radiogroup"
+        aria-labelledby={id}
+        ref={row}
+        onKeyDown={(e) => {
+          const was = document.activeElement;
+          arrowFocus(e, [...row.querySelectorAll<HTMLElement>("button")], "horizontal");
+          // in a radio group the arrows choose, and not only move
+          if (document.activeElement !== was) (document.activeElement as HTMLElement).click();
+        }}
+      >
+        <For each={props.colors}>
+          {([color, name], i) => (
+            <button
+              type="button"
+              class="fb-swatch big"
+              classList={{ none: color === null }}
+              style={color ? { background: color } : undefined}
+              title={t(name)}
+              role="radio"
+              aria-label={t(name)}
+              aria-checked={props.value === color}
+              // one stop for Tab: the colour in use, or the first when it is none of these
+              tabIndex={props.value === color || (i() === 0 && !props.colors.some(([c]) => c === props.value)) ? 0 : -1}
+              onPointerDown={(e) => props.inCell && e.preventDefault()}
+              onMouseDown={(e) => props.inCell && e.preventDefault()}
+              onClick={() => props.onPick(color)}
+            />
+          )}
+        </For>
+      </div>
+    </div>
+  );
+}
+
 /** A highlight behind the regions and a box round them (highlight.ts). */
 function AppearanceFields(props: { ids: string[] }) {
   const current = () => sharedHighlight(props.ids);
-  const colors: [string | null, Key][] = [[null, "menu.noHighlight"], ...HIGHLIGHTS];
-  let row!: HTMLDivElement;
   return (
     <Section title={t("inspector.appearance")}>
-      <div class="insp-field">
-        <span class="insp-label" id="insp-highlight">
-          {t("menu.highlight")}
-        </span>
-        <div
-          class="mark-swatches"
-          role="radiogroup"
-          aria-labelledby="insp-highlight"
-          ref={row}
-          onKeyDown={(e) => {
-            const was = document.activeElement;
-            arrowFocus(e, [...row.querySelectorAll<HTMLElement>("button")], "horizontal");
-            // in a radio group the arrows choose, and not only move
-            if (document.activeElement !== was) (document.activeElement as HTMLElement).click();
-          }}
-        >
-          <For each={colors}>
-            {([color, name], i) => (
-              <button
-                class="fb-swatch big"
-                classList={{ none: color === null }}
-                style={color ? { background: color } : undefined}
-                title={t(name)}
-                role="radio"
-                aria-label={t(name)}
-                aria-checked={current() === color}
-                // one stop for Tab: the colour in use, or the first when it is none of these
-                tabIndex={current() === color || (i() === 0 && !colors.some(([c]) => c === current())) ? 0 : -1}
-                onClick={() => setHighlight(props.ids, color)}
-              />
-            )}
-          </For>
-        </div>
-      </div>
+      <Swatches
+        label={t("menu.highlight")}
+        colors={[[null, "menu.noHighlight"], ...HIGHLIGHTS]}
+        value={current()}
+        onPick={(c) => setHighlight(props.ids, c)}
+      />
       <Check checked={allBordered(props.ids)} label={t("menu.border")} onChange={(on) => setBorder(props.ids, on)} />
     </Section>
   );

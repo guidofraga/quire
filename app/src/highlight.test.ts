@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HIGHLIGHTS, highlightColor } from "./highlight";
+import { HIGHLIGHTS, highlightColor, inkColor, INKS } from "./colors";
 
 describe("a region's highlight", () => {
   it("draws the colours offered as they are", () => {
@@ -19,5 +19,11 @@ describe("a region's highlight", () => {
 
   it("draws nothing for what isn't a colour", () => {
     for (const c of [undefined, null, 3, "yellow", "#12", "url(x)", "#ggg"]) expect(highlightColor(c)).toBeUndefined();
+  });
+
+  it("draws a text's colour unless it is too light to read on paper", () => {
+    for (const [c] of INKS) expect(inkColor(c)).toBe(c);
+    expect(inkColor("#D13")).toBe("#dd1133");
+    for (const no of ["#ffffff", "#ffff00", "red", 5, undefined, "#12"]) expect(inkColor(no)).toBeUndefined();
   });
 });

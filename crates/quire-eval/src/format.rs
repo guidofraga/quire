@@ -211,12 +211,22 @@ impl Decimal {
         Decimal { digits, point }
     }
 
+    /// Times ten to the power `by`.
+    pub(crate) fn shifted(&self, by: i32) -> Decimal {
+        Decimal { digits: self.digits.clone(), point: self.point + by }
+    }
+
+    /// The power of ten of its first digit: 2 for 125.
+    pub(crate) fn exponent(&self) -> i32 {
+        self.point - 1
+    }
+
     pub(crate) fn is_zero(&self) -> bool {
         self.digits.iter().all(|&d| d == 0)
     }
 
     /// Fixed notation with exactly `places` decimals (the digits are already rounded to them).
-    fn fixed(&self, places: usize) -> String {
+    pub(crate) fn fixed(&self, places: usize) -> String {
         let digit = |i: i64| -> char {
             let d = usize::try_from(i).ok().and_then(|i| self.digits.get(i)).copied().unwrap_or(0);
             char::from(b'0' + d)
@@ -319,7 +329,7 @@ pub fn format_number(x: f64, decimals: u32, settings: &DisplaySettings) -> Strin
     format!("{neg}{}", text(&rounded, d))
 }
 
-fn join(num: String, unit: &str) -> String {
+pub(crate) fn join(num: String, unit: &str) -> String {
     if unit.is_empty() {
         num
     } else if let Some(rest) = unit.strip_prefix("1/") {
@@ -444,6 +454,30 @@ pub fn format_shown(
     format_value(v, spec, settings, units)
 }
 
+/// A quantity as a number and the unit it is in, in the unit asked for or the author's.
+pub(crate) fn in_unit(
+    q: Quantity,
+    spec: &DisplaySpec,
+    settings: &DisplaySettings,
+    units: &UnitRegistry,
+    vocab: &[WorkingUnit],
+) -> Result<(f64, String)> {
+    if let Some(u) = spec.unit.as_deref() {
+        let us = parse_unit_spec(u, units)?;
+        if us.dim != q.dim {
+            bail!("the display unit {u} doesn't fit this result, which is {}", describe_dim(q.dim));
+        }
+        return Ok(((q.v - us.offset) / us.factor, us.text));
+    }
+    if q.dim.is_dimensionless() {
+        return Ok((q.v, String::new()));
+    }
+    Ok(match settings.working_units.then(|| working_unit(q.dim, vocab)).flatten() {
+        Some((factor, text)) => (q.v / factor, text),
+        None => (q.v, si_unit(q.dim)),
+    })
+}
+
 fn format_quantity(
     q: Quantity,
     spec: &DisplaySpec,
@@ -452,23 +486,17 @@ fn format_quantity(
     vocab: &[WorkingUnit],
 ) -> Result<String> {
     let d = spec.decimals.unwrap_or(settings.decimals);
-    if let Some(u) = spec.unit.as_deref() {
-        let us = parse_unit_spec(u, units)?;
-        if us.dim != q.dim {
-            bail!("the display unit {u} doesn't fit this result, which is {}", describe_dim(q.dim));
-        }
+    if spec.unit.is_some() {
+        let (value, text) = in_unit(q, spec, settings, units, vocab)?;
         // the unit asked for is kept, and with prefixes on, so is a plain number
         let plain = DisplaySettings { notation: Notation::Auto, ..settings.clone() };
         let s = if settings.notation == Notation::Prefix { &plain } else { settings };
-        return Ok(join(format_number((q.v - us.offset) / us.factor, d, s), &us.text));
+        return Ok(join(format_number(value, d, s), &text));
     }
-    if q.dim.is_dimensionless() {
-        return Ok(format_number(q.v, d, settings));
+    let (value, text) = in_unit(q, spec, settings, units, vocab)?;
+    if text.is_empty() {
+        return Ok(format_number(value, d, settings));
     }
-    let (value, text) = match settings.working_units.then(|| working_unit(q.dim, vocab)).flatten() {
-        Some((factor, text)) => (q.v / factor, text),
-        None => (q.v, si_unit(q.dim)),
-    };
     // with a prefix chosen the number stays plain (2500 kg, not 2.5*10^3 kg); compound
     // units fall back to powers of ten in steps of three
     if settings.notation == Notation::Prefix

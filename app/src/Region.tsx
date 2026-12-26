@@ -60,7 +60,7 @@ import { regionDisplay } from "./resultDisplay";
 import { mathWords, nameMarks } from "./describe";
 import { spokenMath } from "./speech";
 import { closeMenu, type MenuItems, openRegionMenu, setMenu } from "./menu";
-import { highlightColor } from "./highlight";
+import { highlightColor } from "./colors";
 import { type Input, inputs } from "./inputs";
 import { createEditor, isLiteral, placeCaret, plainText, releaseEditor } from "./richtext";
 import { dragSelect, PartMirror, placeAtStart, registerEditor } from "./splitEdit";

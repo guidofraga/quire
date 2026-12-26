@@ -51,6 +51,7 @@ import {
 import { categoryTitle, STRUCTURES, symbolLabel, SYMBOLS, type Sym } from "./symbols";
 import { Chevron, Icon } from "./icons";
 import { fontStack, PRESETS, presetOf, SERIF_FONT } from "./typography";
+import { INKS } from "./colors";
 import { type Key, t } from "./i18n";
 import { unitName } from "./i18n/units";
 
@@ -297,30 +298,6 @@ const styleName = () => {
   const k = STYLES.find(([s]) => s === currentStyle())?.[1];
   return k ? t(k) : "";
 };
-const COLORS = [
-  "#1b1d22",
-  "#6b7280",
-  "#d1302a",
-  "#e8730c",
-  "#c79a00",
-  "#2e8b3a",
-  "#1d6fd1",
-  "#6a3fc8",
-  "#c2185b",
-  "#0f766e",
-];
-const COLOR_NAMES: Key[] = [
-  "format.colour.automatic",
-  "format.colour.grey",
-  "format.colour.red",
-  "format.colour.orange",
-  "format.colour.yellow",
-  "format.colour.green",
-  "format.colour.blue",
-  "format.colour.purple",
-  "format.colour.pink",
-  "format.colour.teal",
-];
 const SIZES = [7, 8, 9, 10, 11, 12, 14, 16, 18, 24, 32];
 const ALIGN_ICONS: Record<Align, string> = {
   left: "M2 3h12M2 6.5h8M2 10h12M2 13.5h8",
@@ -493,18 +470,18 @@ function TextMoreGroup() {
       >
         {(close) => (
           <div class="fb-swatches">
-            <For each={COLORS}>
-              {(c, i) => (
+            <For each={INKS}>
+              {([c, name]) => (
                 <button
                   class="fb-swatch big"
                   style={{ background: c }}
-                  title={t(COLOR_NAMES[i()])}
+                  title={t(name)}
                   role="menuitemradio"
-                  aria-label={t(COLOR_NAMES[i()])}
-                  aria-checked={((currentMarkAttr("color") as string | null) ?? COLORS[0]) === c}
+                  aria-label={t(name)}
+                  aria-checked={((currentMarkAttr("color") as string | null) ?? INKS[0][0]) === c}
                   onClick={() => {
                     close();
-                    void applyText(commands.color(c === COLORS[0] ? null : c));
+                    void applyText(commands.color(c === INKS[0][0] ? null : c));
                   }}
                 />
               )}

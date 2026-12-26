@@ -4174,14 +4174,25 @@ table.sheet.formatted td.left-thick {
   cursor: cell;
 }
 
+/* over a header's own fill, which some of the table's lines take off (hence the class twice) */
+table.sheet.formatted tbody td.filled.filled {
+  background: var(--fill);
+}
+
+/* text in a colour takes its units with it */
+.sheet td.inked .cell-unit {
+  color: inherit;
+}
+
+/* what is selected still shows its own fill */
 .sheet td.sel {
-  background: rgba(47, 111, 223, 0.1) !important;
+  background: linear-gradient(rgba(47, 111, 223, 0.1), rgba(47, 111, 223, 0.1)) var(--fill, transparent) !important;
 }
 
 .sheet td.active {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
-  background: #fff !important;
+  background: var(--fill, #fff) !important;
 }
 
 .sheet th {

@@ -254,10 +254,23 @@ pub(crate) struct PPr {
     pub mark: Option<RPr>,
 }
 
-/// The fill of a region's highlight: its `background` on white paper, made light enough to read
-/// on, as the page draws it (`highlightColor` in app/src/highlight.ts).
+/// The fill of a region's highlight: its `background`.
 fn highlight(r: &Region) -> Option<String> {
-    let hex = r.extra.get("background")?.as_str()?.strip_prefix('#')?;
+    fill_color(r.extra.get("background")?.as_str()?)
+}
+
+/// How light a colour is, from 0 to 1 (relative luminance).
+fn luminance(rgb: [f64; 3]) -> f64 {
+    let [r, g, b] = rgb.map(|v| {
+        let c = v / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// `#d1302a` on white paper.
+fn on_paper(color: &str) -> Option<[f64; 3]> {
+    let hex = color.strip_prefix('#')?;
     if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
@@ -268,16 +281,26 @@ fn highlight(r: &Region) -> Option<String> {
     };
     let at = |i: usize| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok()).map(f64::from);
     let alpha = if hex.len() == 8 { at(6)? / 255.0 } else { 1.0 };
-    let rgb = [at(0)?, at(2)?, at(4)?].map(|c| 255.0 + (c - 255.0) * alpha);
-    let linear = |v: f64| {
-        let c = v / 255.0;
-        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-    };
+    Some([at(0)?, at(2)?, at(4)?].map(|c| 255.0 + (c - 255.0) * alpha))
+}
+
+fn written_color([r, g, b]: [f64; 3]) -> String {
+    format!("{:02X}{:02X}{:02X}", r as u8, g as u8, b as u8)
+}
+
+/// A fill made light enough to read on, as the page draws it (`highlightColor` in app/src/highlight.ts).
+fn fill_color(color: &str) -> Option<String> {
+    let rgb = on_paper(color)?;
     (0..=10).find_map(|step| {
-        let [r, g, b] = rgb.map(|c| (c + (255.0 - c) * f64::from(step) / 10.0).round());
-        let light = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-        (light >= 0.7).then(|| format!("{:02X}{:02X}{:02X}", r as u8, g as u8, b as u8))
+        let rgb = rgb.map(|c| (c + (255.0 - c) * f64::from(step) / 10.0).round());
+        (luminance(rgb) >= 0.7).then(|| written_color(rgb))
     })
+}
+
+/// The colour of a text, unless it is too light to be read on paper (`inkColor` in app/src/highlight.ts).
+fn ink_color(color: &str) -> Option<String> {
+    let rgb = on_paper(color)?.map(f64::round);
+    (luminance(rgb) <= 0.5).then(|| written_color(rgb))
 }
 
 fn border_xml(side: &str, b: &Border, style: &str) -> String {
@@ -1422,8 +1445,9 @@ impl<'a> Writer<'a> {
                         "left" => Some("left"),
                         _ => None,
                     });
-                    let numeric =
-                        c.and_then(|c| c.result.as_ref()).is_some_and(|e| !matches!(e, Expr::Str(_)));
+                    let numeric = c.is_some_and(|c| {
+                        c.si.is_some() || c.result.as_ref().is_some_and(|e| !matches!(e, Expr::Str(_)))
+                    });
                     let align = align.or(if numeric { Some("right") } else { None });
                     let verdict = c.filter(|c| c.error.is_none()).and_then(|c| c.verdict);
                     // a header cell is bold; a pass or fail is bold in its colour, as on the page
@@ -1431,7 +1455,9 @@ impl<'a> Writer<'a> {
                         size: Some(formats.size(i, j).map_or(size, |pt| (pt * 2.0).round() as u32)),
                         bold: head || verdict.is_some() || formats.is(i, j, "bold"),
                         italic: formats.is(i, j, "italic"),
-                        color: verdict.map(|pass| if pass { PASS_COLOR } else { FAIL_COLOR }.to_string()),
+                        color: verdict
+                            .map(|pass| if pass { PASS_COLOR } else { FAIL_COLOR }.to_string())
+                            .or_else(|| formats.text(i, j, "color").and_then(ink_color)),
                         ..RPr::default()
                     };
                     let marked_up = cells::parts(text);
@@ -1540,7 +1566,12 @@ impl<'a> Writer<'a> {
                     }
                     let (content, align, verdict) = row.get(j).cloned().unwrap_or_default();
                     let head = header || (head_col && j == 0);
-                    let shade = if head && head_fill {
+                    // a merge is filled, and stands, as its first cell says
+                    let (top, left) = merge.map_or((i, j), |m| (m.rows.0, m.cols.0));
+                    let own = formats.text(top, left, "fill").filter(|_| sheet).and_then(fill_color);
+                    let shade = if own.is_some() {
+                        own.as_deref()
+                    } else if head && head_fill {
                         Some(HEAD_FILL)
                     } else {
                         match verdict {
@@ -1565,8 +1596,6 @@ impl<'a> Writer<'a> {
                     if let Some(f) = shade {
                         t.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{f}\"/>"));
                     }
-                    // a merge stands as its first cell says
-                    let (top, left) = merge.map_or((i, j), |m| (m.rows.0, m.cols.0));
                     t.push_str(&format!("<w:vAlign w:val=\"{}\"/></w:tcPr>", formats.valign(top, left)));
                     let jc = align.map(|a| format!("<w:jc w:val=\"{a}\"/>")).unwrap_or_default();
                     t.push_str(&format!("<w:p><w:pPr><w:spacing w:before=\"40\" w:after=\"40\"/>{jc}</w:pPr>{content}</w:p></w:tc>"));
@@ -2451,7 +2480,7 @@ fn cell_value(linear: &str, base: &RPr) -> String {
     let num_ok = |s: &str| s.trim_start_matches('-').chars().next().is_some_and(|c| c.is_ascii_digit());
     match split {
         Some(i) if num_ok(&pretty[..i]) => {
-            let unit = RPr { color: Some("1D5FA8".into()), ..base.clone() };
+            let unit = RPr { color: base.color.clone().or(Some("1D5FA8".into())), ..base.clone() };
             format!("{}{}", base.text(&format!("{} ", &pretty[..i])), unit.text(pretty[i..].trim()))
         }
         _ => base.text(&pretty),
