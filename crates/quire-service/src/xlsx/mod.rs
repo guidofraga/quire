@@ -677,11 +677,14 @@ fn typed_cell(c: &RawCell, look: &Look, book: &Book, manner: &Manner) -> (String
         Numbers::Day | Numbers::Time => {
             let minutes = (day.fract() * 1440.0).round();
             let time = format!("{:02}:{:02}", (minutes / 60.0).floor(), minutes % 60.0);
+            // a formula goes on being shown as its day, as in Excel, whatever the fraction
+            let shown = (c.formula.is_some() && look.numbers == Numbers::Day && day > 60.0)
+                .then(|| manner.day.to_string());
             match date(&manner.day, day) {
                 // a day with its hour is a text, as no pattern writes it
-                Some(d) if day > 60.0 && minutes < 1440.0 => (format!("{d} {time}"), None),
+                Some(d) if day > 60.0 && minutes < 1440.0 => (format!("{d} {time}"), shown),
                 _ if (0.0..1.0).contains(&day) && minutes < 1440.0 => (time, None),
-                _ => (typed(number), None),
+                _ => (typed(number), shown),
             }
         }
     }

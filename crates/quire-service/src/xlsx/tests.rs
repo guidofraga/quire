@@ -117,6 +117,18 @@ fn units_go_in_the_number_format() -> R {
     Ok(())
 }
 
+/// The middle of two dates may fall at noon: it is still shown as its day.
+#[test]
+fn a_formula_keeps_its_date_format_whatever_the_fraction() -> R {
+    let (bytes, _) = exported(json!({ "id": "t", "kind": "table", "at": [0, 0],
+        "rows": [["46000", "46001", "=(A1+B1)/2"]],
+        "formats": { "C1": { "number": "dd/mm/yyyy" } } }))?;
+    let back = read(&bytes, &brazilian())?;
+    assert_eq!(back[0].rows[0][2], "=(A1+B1)/2");
+    assert_eq!(back[0].formats["C1"], json!({ "number": "dd/mm/yyyy" }));
+    Ok(())
+}
+
 /// A workbook another program made, which no spreadsheet has calculated: the formulas and their
 /// formats come in all the same.
 #[test]
