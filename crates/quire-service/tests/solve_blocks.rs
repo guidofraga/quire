@@ -443,3 +443,28 @@ fn a_least_area_far_from_the_guess() -> TestResult {
     }
     Ok(())
 }
+
+/// What limits the answer passes as a check below the block, where nothing past the limit is let
+/// through: the answer used to stop a few digits past it, 14.00000003 MPa where 14 MPa is allowed.
+#[test]
+fn an_answer_on_its_limit_passes_below_the_block() -> TestResult {
+    let mut failed = Vec::new();
+    for k in 1..=40 {
+        let doc = document(
+            &[&format!("M := {} kN*m", 0.75 * f64::from(k)), "V := 15 kN", "fb := 14 MPa", "fv := 1.4 MPa"],
+            &["b := 100 mm", "h := 300 mm"],
+            &["M/(b*h^2/6) <= fb", "1.5*V/(b*h) <= fv", "h <= 3*b", "b > 0 mm", "h > 0 mm"],
+            "[b; h] := minimize(b*h, b, h)",
+            &["6*M/(b*h^2) <= fb", "3*V/(2*b*h) <= fv", "h/b <= 3"],
+        );
+        let r = report(&doc)?;
+        assert_eq!(error(&r, "solve1:f"), None, "{k}");
+        for id in ["m00320", "m00350", "m00380"] {
+            if holds(&r, id) != Some(true) {
+                failed.push((k, id));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+    Ok(())
+}

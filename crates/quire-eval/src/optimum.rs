@@ -621,6 +621,39 @@ pub(crate) fn meet(f: &mut Eval, x0: &[f64], equal: &[bool]) -> Result<Option<Ve
     Ok((miss(&f(&x)?, equal) < 0.5 * was).then_some(x))
 }
 
+/// `x` moved the last digits onto the constraints it stands on: the search stops a little to either
+/// side of them, and a check of the answer below the block, `σ <= f.d`, allows no such margin.
+fn exactly(f: &mut Eval, x: Vec<f64>, equal: &[bool]) -> Result<Vec<f64>> {
+    let mut x = x;
+    for _ in 0..=equal.len() {
+        let v = f(&x)?;
+        let off = miss(&v, equal);
+        if off <= 1e-14 {
+            break;
+        }
+        let near = |margin: f64| -> Vec<usize> {
+            let stands =
+                |(i, eq): (usize, &bool)| (*eq || v.get(i + 1).is_some_and(|c| *c >= -margin)).then_some(i);
+            equal.iter().enumerate().filter_map(stands).collect()
+        };
+        // all it stands on, or only what it is past when they are more than can be held at once
+        let mut nearer = None;
+        for held in [near(1e-7), near(0.0)] {
+            if let Some(p) = settle(f, &x, &held, 1e-5)
+                && let Ok(w) = f(&p)
+                && miss(&w, equal) < 0.5 * off
+                && matches!((w.first(), v.first()), (Some(a), Some(b)) if a - b <= 1e-5)
+            {
+                nearer = Some(p);
+                break;
+            }
+        }
+        let Some(p) = nearer else { break };
+        x = p;
+    }
+    Ok(x)
+}
+
 /// `x` with the unknowns that are all but a short number (0, 2.5) as that number, where it is no worse.
 fn tidied(f: &mut Eval, x: Vec<f64>, equal: &[bool]) -> Result<Vec<f64>> {
     let mut x = x;
@@ -633,7 +666,7 @@ fn tidied(f: &mut Eval, x: Vec<f64>, equal: &[bool]) -> Result<Vec<f64>> {
         let p: Vec<f64> = x.iter().enumerate().map(|(i, b)| if i == j { short } else { *b }).collect();
         let (Ok(v), was) = (f(&p), f(&x)?) else { continue };
         let no_worse = matches!((v.first(), was.first()), (Some(a), Some(b)) if a - b <= 1e-8);
-        if no_worse && miss(&v, equal) <= miss(&was, equal).max(1e-12) {
+        if no_worse && miss(&v, equal) <= miss(&was, equal).max(1e-13) {
             x = p;
         }
     }
@@ -693,6 +726,7 @@ pub(crate) fn minimum(f: &mut Eval, x0: &[f64], equal: &[bool]) -> Result<End> {
                     return Ok(End::Endless);
                 }
                 if smooth || still {
+                    let x = exactly(f, x, equal)?;
                     return Ok(End::Found(tidied(f, x, equal)?));
                 }
             }
