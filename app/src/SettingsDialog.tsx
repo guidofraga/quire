@@ -3,7 +3,7 @@ import { onCleanup, onMount, Show } from "solid-js";
 import { useModal } from "./a11y";
 import { directPdf } from "./api";
 import { Check, Field, Select } from "./controls";
-import { FontPicker, LANGS, Num, Section } from "./Inspector";
+import { FontPicker, LANGS, Num, Section, Text } from "./Inspector";
 import { presetOf } from "./typography";
 import {
   type CanvasPattern,
@@ -173,6 +173,14 @@ function Dialog() {
                   value={prefs.decimals}
                   onCommit={(v) => setPref("decimals", v === undefined ? 4 : Math.max(0, Math.min(15, v)))}
                 />
+              </Field>
+            </div>
+            <div class="insp-row">
+              <Field label={t("settings.author")}>
+                <Text value={prefs.author} onCommit={(v) => setPref("author", v.trim())} />
+              </Field>
+              <Field label={t("settings.company")}>
+                <Text value={prefs.company} onCommit={(v) => setPref("company", v.trim())} />
               </Field>
             </div>
             <Field label={t("settings.docLanguage")}>

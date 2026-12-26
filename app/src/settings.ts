@@ -46,6 +46,9 @@ export interface Prefs {
   paper: string;
   view: "pages" | "canvas";
   lang: string;
+  /** Who writes them: in a new document's authors, and the name offered to sign and comment with. */
+  author: string;
+  company: string;
   /** The interface's language (i18n/index.ts): "system", or a catalog's tag such as "pt-BR". */
   uiLang: string;
 }
@@ -71,6 +74,8 @@ const DEFAULTS: Prefs = {
   paper: "A4",
   view: "pages",
   lang: "",
+  author: "",
+  company: "",
   uiLang: "system",
 };
 
@@ -116,10 +121,11 @@ export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
   if (key === "theme") void applyTheme();
 }
 
+/** Every setting as Quire comes, but for your name and company: those are not choices. */
 export function resetPrefs() {
-  setPrefs({ ...DEFAULTS });
+  setPrefs({ ...DEFAULTS, author: prefs.author, company: prefs.company });
   try {
-    localStorage.removeItem(KEY);
+    localStorage.setItem(KEY, JSON.stringify({ author: prefs.author, company: prefs.company }));
   } catch {
     // nothing stored
   }
@@ -176,6 +182,8 @@ export function withDefaults(doc: Doc): Doc {
   };
   d.page = { ...(d.page ?? {}), paper: prefs.paper, view: prefs.view };
   if (prefs.lang) d.meta = { ...(d.meta ?? {}), lang: prefs.lang };
+  if (prefs.author.trim()) d.meta = { ...(d.meta ?? {}), authors: [prefs.author.trim()] };
+  if (prefs.company.trim()) d.meta = { ...(d.meta ?? {}), company: prefs.company.trim() };
   // the font preset (typography.ts): the default face is stored as nothing at all
   if ((prefs.font ?? "").trim()) d.styles = withTextStyle(d.styles, "body", "font", prefs.font);
   if (prefs.size > 0) d.styles = withTextStyle(d.styles, "body", "size", prefs.size);

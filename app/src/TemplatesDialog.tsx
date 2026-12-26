@@ -5,6 +5,7 @@ import { unwrap } from "solid-js/store";
 import { useModal } from "./a11y";
 import { api, confirmDeleteTemplate, isTauri, isWeb, TEMPLATE_CATEGORIES, type TemplateInfo } from "./api";
 import { flash, localized, state } from "./store";
+import { openTemplate } from "./openTemplate";
 import { TemplateThumb } from "./TemplateThumb";
 import type { Doc } from "./types";
 import { Icon } from "./icons";
@@ -88,7 +89,7 @@ function Chooser(props: Props & { close: () => void }) {
     if (busy()) return;
     setBusy(true);
     try {
-      const { doc, origin } = await api.openTemplate(t.id);
+      const { doc, origin } = await openTemplate(t);
       if (await props.onOpen(doc, origin)) props.close();
     } catch (e) {
       flash(tr("errors.openTemplate", { error: (e as Error).message }));

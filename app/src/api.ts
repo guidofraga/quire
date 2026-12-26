@@ -53,6 +53,7 @@ export function completeReport(report: Report): Report {
 export const api = {
   report: (doc: Doc) => call<Report>("report", { doc }).then(completeReport),
   openReleaseNotes: (version: string) => call<null>("open_release_notes", { version }),
+  openIssues: () => call<null>("open_issues"),
   /** A document, the stamp of its file as read and what was left out on the way (disk.ts). */
   open: (path: string) => call<Opened>("open_document", { path }),
   /**
@@ -94,7 +95,7 @@ export const api = {
   readAsset: (bundle: string, src: string) => call<string>("read_asset", { bundle, src }),
   newDocument: () => call<Doc>("new_document"),
   listTemplates: () => call<TemplateInfo[]>("list_templates"),
-  openTemplate: (id: string) => call<{ doc: Doc; origin: string | null }>("open_template", { id }),
+  openTemplate: (id: string, lang: string) => call<{ doc: Doc; origin: string | null }>("open_template", { id, lang }),
   saveTemplate: (name: string, description: string, doc: Doc, from: string | null) =>
     call<string>("save_template", { name, description, doc, from }),
   deleteTemplate: (id: string) => call<null>("delete_template", { id }),

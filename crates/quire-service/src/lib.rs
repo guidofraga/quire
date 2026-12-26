@@ -21,6 +21,7 @@ pub mod plain;
 mod rename;
 pub mod review;
 mod spreadsheets;
+mod template_lang;
 pub mod templates;
 #[cfg(not(target_arch = "wasm32"))]
 pub use spreadsheets::attach as attach_spreadsheets;

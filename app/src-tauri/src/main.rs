@@ -168,7 +168,17 @@ fn open_release_notes(version: String) -> CmdResult<()> {
     if !ok {
         return Err(format!("not a version: {version}"));
     }
-    let url = format!("https://github.com/guidofraga/quire/releases/tag/v{version}");
+    open_page(&format!("https://github.com/guidofraga/quire/releases/tag/v{version}"))
+}
+
+/// Where problems are reported, in the default browser.
+#[tauri::command]
+fn open_issues() -> CmdResult<()> {
+    open_page("https://github.com/guidofraga/quire/issues")
+}
+
+/// Opens one of Quire's own pages in the default browser.
+fn open_page(url: &str) -> CmdResult<()> {
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("open");
     #[cfg(target_os = "windows")]
@@ -179,7 +189,7 @@ fn open_release_notes(version: String) -> CmdResult<()> {
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let mut cmd = std::process::Command::new("xdg-open");
-    cmd.arg(&url).spawn().map(|_| ()).map_err(|e| format!("could not open {url}: {e}"))
+    cmd.arg(url).spawn().map(|_| ()).map_err(|e| format!("could not open {url}: {e}"))
 }
 
 #[tauri::command(async)]
@@ -353,8 +363,13 @@ fn list_templates(app: AppHandle) -> CmdResult<Vec<quire_service::templates::Tem
 }
 
 #[tauri::command]
-fn open_template(app: AppHandle, id: String) -> CmdResult<quire_service::templates::TemplateDocument> {
-    quire_service::templates::document(&templates_dir(&app)?, &id).map_err(err)
+fn open_template(
+    app: AppHandle,
+    id: String,
+    lang: Option<String>,
+) -> CmdResult<quire_service::templates::TemplateDocument> {
+    quire_service::templates::document_in(&templates_dir(&app)?, &id, lang.as_deref().unwrap_or_default())
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -663,6 +678,9 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let about = AboutMetadata {
         comments: Some(l.get("about_comments")),
         license: Some(l.get("about_license")),
+        // macOS reads these from the app's bundle; Windows and Linux show only what is given
+        name: Some("Quire".into()),
+        version: Some(app.package_info().version.to_string()),
         ..Default::default()
     };
     // macOS keeps Settings and Quit in the app menu; elsewhere they live in File
@@ -1138,6 +1156,7 @@ fn main() {
             take_recovery,
             clear_recovery,
             open_release_notes,
+            open_issues,
             set_menu_labels
         ])
         .build(context);
