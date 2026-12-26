@@ -1,4 +1,6 @@
 import { ChoiceBody, choiceHtml, openChoice } from "./Choice";
+import { showsField, Slider, ValueField } from "./Control";
+import { controlOf } from "./setting";
 import { MathEditor } from "./MathEditor";
 import { MathInPlace } from "./MathInPlace";
 import { MathInText } from "./MathInText";
@@ -431,6 +433,22 @@ function MathBody(props: { r: Region; noteWidth: () => number }) {
         )
       : null;
   };
+  const formula = () => (
+    <>
+      {/* screen readers get the formula in words; the MathML would be read symbol by symbol */}
+      <span class="sr-only">{mathWords(props.r.id, false)}</span>
+      <span
+        class="m"
+        ref={(el) => {
+          mathEl = el;
+          watchFormula(el, props.r.id);
+        }}
+        style={runWidth(props.r.id) ? { "min-width": `${runWidth(props.r.id)}px` } : undefined}
+        innerHTML={rendered()!}
+        aria-hidden="true"
+      />
+    </>
+  );
   // Settings ▸ Editing ▸ Math editor (in place): the formula itself is the editor (MathInPlace.tsx)
   const inPlace = createMemo(() => editing() && untrack(() => prefs.mathEditor === "inPlace"));
   // what the engine says about the line, for the in-place editor to draw. A report is merged into
@@ -472,18 +490,17 @@ function MathBody(props: { r: Region; noteWidth: () => number }) {
           when={inPlace()}
           fallback={
             <Show when={rendered()} fallback={<code class="raw">{props.r.expr || " "}</code>}>
-              {/* screen readers get the formula in words; the MathML would be read symbol by symbol */}
-              <span class="sr-only">{mathWords(props.r.id, false)}</span>
-              <span
-                class="m"
-                ref={(el) => {
-                  mathEl = el;
-                  watchFormula(el, props.r.id);
-                }}
-                style={runWidth(props.r.id) ? { "min-width": `${runWidth(props.r.id)}px` } : undefined}
-                innerHTML={rendered()!}
-                aria-hidden="true"
-              />
+              <Show when={controlOf(props.r)} fallback={formula()}>
+                {/* the formula and what changes it stay together, wherever the note is */}
+                <span class="math-set">
+                  <Show when={showsField(props.r) && !editing()} fallback={formula()}>
+                    <ValueField r={props.r} />
+                  </Show>
+                  <Show when={controlOf(props.r)?.type === "slider" && !editing()}>
+                    <Slider r={props.r} />
+                  </Show>
+                </span>
+              </Show>
             </Show>
           }
         >

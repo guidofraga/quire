@@ -176,3 +176,33 @@ test("Share hands the link to the phone's own share sheet", async ({ page }) => 
   expect(shared[0].title).toBe("Simply supported beam");
   expect(shared[0].url).toContain("#doc=");
 });
+
+test("a slider moves under a finger, and a field opens the sheet and holds its limits", async ({ page }) => {
+  const regions = [
+    {
+      id: "l",
+      kind: "math",
+      at: [36, 36],
+      expr: "L := 6 m",
+      control: { type: "slider", min: 2, max: 10, step: 1, unit: "m" },
+    },
+    { id: "q", kind: "math", at: [36, 90], expr: "q := 5 kN", control: { type: "field", max: 8, unit: "kN" } },
+    { id: "s", kind: "math", at: [36, 144], expr: "L*q", show: "value" },
+  ];
+  const link = deflateRawSync(JSON.stringify({ format: "quire/1", regions })).toString("base64url");
+  await page.goto(`/#doc=${link}`);
+  const slider = page.getByRole("slider", { name: "L" });
+  await expect(slider).toBeVisible();
+  const box = (await slider.boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width - 3, box.y + box.height / 2);
+  await expect(slider).toHaveValue("8");
+  await page.locator('[data-region="q"] .control-field').tap();
+  const sheet = page.getByRole("dialog", { name: "Change q" });
+  await sheet.getByRole("textbox", { name: "Value" }).fill("9 kN");
+  await sheet.getByRole("button", { name: "Update" }).tap();
+  await expect(sheet).toContainText("The most is 8 kN");
+  await sheet.getByRole("textbox", { name: "Value" }).fill("7");
+  await sheet.getByRole("button", { name: "Update" }).tap();
+  await expect(sheet).toBeHidden();
+  await expect(page.locator('[data-region="q"]')).toContainText("7 kN");
+});

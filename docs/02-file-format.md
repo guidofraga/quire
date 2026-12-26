@@ -261,6 +261,17 @@ Only math regions take a display. Inline math in text is drawn as typed: its wor
 
 **Earlier versions** keep `display.mode` and `settings.display.mode` as unknown keys and draw formula and result, as every version has; a file never shows less to an older reader. They ignore `hideInput` too.
 
+**A slider or a field** (`control`) on a line that is `name := number unit` lets whoever reads the page change the number:
+
+```jsonc
+{ "id": "l3k8qa", "kind": "math", "at": [36, 100], "expr": "L := 6 m",
+  "control": { "type": "slider", "min": 2, "max": 10, "step": 0.5, "unit": "m" } }
+```
+
+- `type` is `"slider"` or `"field"` (the value in a box to type in). `min`, `max` and `step` are plain numbers in `unit`, the unit the line had when they were set. A field needs none of them; a slider needs `min` and `max`, and without `step` takes one of about a hundredth of the way.
+- What is changed is `expr`, and only its number. The line means the same with or without its control, so the engine, the PDF, Word and earlier versions see an ordinary definition.
+- When the line is no longer one number, or is in another unit than `unit`, the slider stands still and says why. Nothing is converted.
+
 ### 4.3 Quire linear math syntax (summary)
 
 This table is a quick summary. The normative definition, with the full grammar, precedence, name resolution, built-in functions and canonical form, is [08 — Linear math syntax](08-math-syntax.md).
@@ -560,7 +571,7 @@ SMath's ComboBox region is not among the worksheets the importer has been tested
 Every writer (the app, the CLI, the importer) **must** produce byte-identical output for the same model:
 
 1. UTF-8 without BOM, `\n` line endings, 2-space indent, trailing newline.
-2. **Key order is fixed**: `format, meta, settings, units, styles, page, data, requires, …, regions` at the top (`TOP_ORDER` in `canonical.rs`), and `id, kind, at, size, width, height, style, keep, disabled, locked, collapsed, of, title, name, expr, guesses, given, find, show, mode, hideInput, display, note, notePosition, text, src, alt, format, inline, source, column, options, index, value, header, columns, rows, series, surface, parametric, xrange, yrange, range, urange, vrange, grid, axes, aspect, animate, extrema, legend, palette, render, camera, caption, legacy, color, background, border, …, regions` on a region (`REGION_ORDER`), with unknown keys sorted alphabetically before `regions`. Nested objects keep their insertion order, except that a result display's `mode` is always written last in its `display` object (a region's and `settings.display`).
+2. **Key order is fixed**: `format, meta, settings, units, styles, page, data, requires, …, regions` at the top (`TOP_ORDER` in `canonical.rs`), and `id, kind, at, size, width, height, style, keep, disabled, locked, collapsed, of, title, name, expr, guesses, given, find, show, mode, hideInput, control, display, note, notePosition, text, src, alt, format, inline, source, column, options, index, value, header, columns, rows, series, surface, parametric, xrange, yrange, range, urange, vrange, grid, axes, aspect, animate, extrema, legend, palette, render, camera, caption, legacy, color, background, border, …, regions` on a region (`REGION_ORDER`), with unknown keys sorted alphabetically before `regions`. Nested objects keep their insertion order, except that a result display's `mode` is always written last in its `display` object (a region's and `settings.display`).
 3. Top-level sections and **each region are always expanded**, one key per line. Any other value is written on one line if it fits in 100 columns, otherwise expanded. The result is that changing an expression, moving a region, or toggling `collapsed` changes **exactly one line**.
 4. **Defaults are omitted** (`color` black, `show` none, `keep` false, …).
 5. **No derived data**: no computed sizes, no results, no save counters, no timestamps, no undo history.

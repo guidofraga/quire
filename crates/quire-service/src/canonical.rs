@@ -30,6 +30,7 @@ const REGION_ORDER: &[&str] = &[
     "show",
     "mode",
     "hideInput",
+    "control",
     "display",
     "note",
     "notePosition",

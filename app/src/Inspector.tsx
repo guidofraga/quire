@@ -52,6 +52,8 @@ import { checks, failing } from "./checks";
 import { arrowFocus } from "./a11y";
 import { setResultDisplay } from "./actions";
 import { HIGHLIGHTS, INKS } from "./colors";
+import { setControl, setLimit } from "./Control";
+import { controlOf, sameUnit, settingOf, settingUnit, trackOf } from "./setting";
 import { formatLabel } from "./numberFormats";
 import { allBordered, markTargets, setBorder, setHighlight, sharedHighlight } from "./highlight";
 import {
@@ -67,7 +69,8 @@ import { renamed } from "./rename";
 import { DEFAULT_SIZE, PlotFields } from "./Plot";
 import { DEFAULT_SIZE_3D, Plot3DFields } from "./Plot3D";
 import { type Key, t } from "./i18n";
-import type { Region } from "./types";
+import { prettyValue } from "./math";
+import type { Control, Region } from "./types";
 import { Check, Field, Select } from "./controls";
 import { bodySize, type FontPreset, PRESETS, type PresetInfo, presetOf, SERIF_FONT } from "./typography";
 
@@ -366,6 +369,51 @@ function ChoiceRegionFields(props: { r: Region }) {
         label={t("inspector.exclude")}
         onChange={(on) => updateRegion(id(), { disabled: on || undefined })}
       />
+    </>
+  );
+}
+
+/** How the page lets a reader change the number a line gives, and between which limits. */
+function ControlFields(props: { r: Region }) {
+  const c = () => controlOf(props.r);
+  const s = () => settingOf(props.r.expr);
+  const unit = () => (s() ? settingUnit(s()!) : "");
+  // set in another unit, they say nothing in this one
+  const limits = () => (c() && s() && sameUnit(c()!, s()!) ? c() : null);
+  const label = (key: Key) => t(key) + (unit() ? ` (${prettyValue(unit())})` : "");
+  return (
+    <>
+      <Field label={t("control.control")} hint={t("control.hint")}>
+        <Select<"none" | Control["type"]>
+          value={c()?.type ?? "none"}
+          options={[
+            ["none", t("control.none")],
+            ["slider", t("control.slider")],
+            ["field", t("control.field")],
+          ]}
+          onChange={(v) => setControl(props.r.id, v === "none" ? null : v)}
+        />
+      </Field>
+      <Show when={c() && s()}>
+        <div class="insp-row">
+          <Field label={label("control.from")}>
+            <Num value={limits()?.min} step={limits()?.step} onCommit={(v) => setLimit(props.r.id, "min", v)} />
+          </Field>
+          <Field label={label("control.to")}>
+            <Num value={limits()?.max} step={limits()?.step} onCommit={(v) => setLimit(props.r.id, "max", v)} />
+          </Field>
+        </div>
+        <Show when={c()?.type === "slider"}>
+          <Field label={label("control.step")}>
+            <Num
+              value={limits()?.step}
+              step={0.1}
+              placeholder={limits() ? String(trackOf(limits()!)?.step ?? "") : ""}
+              onCommit={(v) => setLimit(props.r.id, "step", v && v > 0 ? v : undefined)}
+            />
+          </Field>
+        </Show>
+      </Show>
     </>
   );
 }
@@ -1051,6 +1099,9 @@ function RegionTab(props: { onErrors: OpenMenu; onChecks: OpenMenu }) {
                       onChange={(side) => setNotePosition(r().id, side)}
                     />
                   </Field>
+                </Show>
+                <Show when={controlOf(r()) || settingOf(r().expr)}>
+                  <ControlFields r={r()} />
                 </Show>
                 <DisplayFields r={r()} />
                 <Show when={r().show}>

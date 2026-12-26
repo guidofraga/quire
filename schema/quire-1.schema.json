@@ -358,6 +358,18 @@
               "mode": { "enum": ["numeric", "symbolic"] },
               "hideInput": { "type": "boolean", "description": "Earlier importers' Result Only; read when display.mode is absent" },
               "display": { "$ref": "#/$defs/display" },
+              "control": {
+                "type": "object",
+                "description": "On `name := number unit`: how the page lets a reader change the number",
+                "properties": {
+                  "type": { "enum": ["slider", "field"] },
+                  "min": { "type": "number" },
+                  "max": { "type": "number" },
+                  "step": { "type": "number", "exclusiveMinimum": 0 },
+                  "unit": { "type": "string", "description": "the unit the line had when the limits were set, and they are in" }
+                },
+                "required": ["type"]
+              },
               "note": { "type": "string" },
               "notePosition": { "enum": ["right", "below", "left", "above"] }
             }

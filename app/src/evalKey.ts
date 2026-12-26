@@ -8,7 +8,19 @@ type Json = unknown;
 type Obj = Record<string, Json>;
 
 /** Region keys that only say where it is drawn or how it looks; the position counts through the order. */
-const LAYOUT = new Set(["at", "size", "style", "keep", "color", "background", "border", "lines", "formats", "merged"]);
+const LAYOUT = new Set([
+  "at",
+  "size",
+  "style",
+  "keep",
+  "color",
+  "background",
+  "border",
+  "lines",
+  "formats",
+  "merged",
+  "control",
+]);
 /** What a cell's format says about its result; the rest of `formats` is its looks. */
 const CELL_RESULT = ["unit", "decimals", "display", "number"] as const;
 /** Keys of the document that only say how it is laid out and typeset. */

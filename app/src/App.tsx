@@ -52,6 +52,7 @@ import { importCsv, insertTable, isSheet, tableCommand, trackEvaluation, undoInC
 import { insertPlot } from "./Plot";
 import { insertSolveBlock } from "./SolveBlock";
 import { ChoiceList, insertChoice } from "./Choice";
+import { insertControl } from "./Control";
 import { insertPlot3d } from "./Plot3D";
 import { findStep, openFind } from "./find";
 import { FormatBar } from "./FormatBar";
@@ -706,6 +707,8 @@ function openInsertMenu(e: MouseEvent) {
       item("toolbar.insert.area", "insert_area"),
       item("toolbar.insert.solve", "insert_solve"),
       item("toolbar.insert.choice", "insert_choice"),
+      item("toolbar.insert.slider", "insert_slider"),
+      item("toolbar.insert.field", "insert_field"),
       item("toolbar.insert.comment", "insert_comment", "⌥⌘M"),
       item("toolbar.insert.pagebreak", "insert_pagebreak", "⌘↩"),
       {
@@ -1111,6 +1114,12 @@ function runCommand(id: string) {
       return insertSolveBlock();
     case "insert_choice":
       insertChoice();
+      return showInspector();
+    case "insert_slider":
+      insertControl("slider");
+      return showInspector();
+    case "insert_field":
+      insertControl("field");
       return showInspector();
     case "insert_area":
       return insertArea();

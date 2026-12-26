@@ -5998,6 +5998,101 @@ a.xref-missing {
   color: #6b7280;
 }
 
+/* a slider or a field on a definition (Control.tsx): beside it, also with a note above or below */
+.math-set {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.control-slider {
+  align-self: center;
+  width: 150px;
+  height: 18px;
+  margin: 0 4px 0 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.control-slider:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.control-field {
+  margin: 0 0 0 3px;
+  padding: 1px 8px 2px;
+  border: 1px solid #c8cdd6;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  line-height: inherit;
+  cursor: text;
+}
+
+.control-field:hover:enabled {
+  border-color: #98a3b5;
+}
+
+.region.selected .control-field,
+.control-input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.control-typing {
+  position: relative;
+}
+
+.control-input {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.95em;
+}
+
+.control-input[aria-invalid="true"] {
+  border-color: #b42318;
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.14);
+}
+
+/* under the field, over what follows it */
+.control-refused {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 5px);
+  left: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #b42318;
+  color: #fff;
+  font: 12px/1.4 var(--ui-font, system-ui);
+  white-space: nowrap;
+}
+
+.app.printing .control-slider {
+  display: none;
+}
+
+.app.printing .control-field {
+  padding-left: 0;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+
+@media print {
+  .control-slider {
+    display: none !important;
+  }
+
+  .control-field {
+    padding-left: 0 !important;
+    border-color: transparent !important;
+    background: none !important;
+    box-shadow: none !important;
+  }
+}
+
 .choice-text {
   font: 1.2em var(--math-font);
 }
