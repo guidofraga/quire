@@ -289,6 +289,9 @@ export function withColon(typed: string, known: (name: string) => boolean): stri
 export function mathBegun(typed: string, known: (name: string) => boolean): string | null {
   if (typed.includes("$") || isFormula(typed)) return null;
   if (/^\s*\p{L}[\p{L}\p{N}_.]*(?:\([^():]*\))?\s*:=/u.test(typed)) return typed.trim();
+  // `L:`, as on the page: the `:` of a symbol, or of a name the document has, is `:=`
+  const name = /^\s*(\p{L}[\p{L}\p{N}_.]*(?:\([^():]*\))?):$/u.exec(typed)?.[1];
+  if (name && !/^[A-Z]{1,3}\d+$/.test(name) && (SYMBOL.test(name) || known(name))) return `${name} :=`;
   // `L:6`: a symbol of a letter or two, or one with a subscript; `Item:3` waits for the whole cell
   if (/^\s*(?:\p{L}{1,2}|\p{L}+[._][\p{L}\p{N}]+):/u.test(typed)) {
     const as = withColon(typed, known);

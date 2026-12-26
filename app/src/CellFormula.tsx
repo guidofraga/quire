@@ -21,7 +21,7 @@ function CellFormula(props: { d: CellDraft }) {
     onErase: () => (d.empty(), true),
   };
   // the engine reads the cell once it is typed: until then a result is of what it held before
-  const same = createMemo(() => d.text() === before);
+  const same = createMemo(() => !d.typed && d.text() === before);
   const said = createMemo(() => {
     const v = state.views[d.view];
     if (same()) return { result: v?.result ?? null, units: v?.units ?? [], constants: v?.constants ?? [] };
@@ -35,6 +35,9 @@ function CellFormula(props: { d: CellDraft }) {
         said={said}
         inline={{
           start: d.start,
+          typed: d.typed,
+          prose: d.prose,
+          enter: d.enter,
           cancel: d.cancel,
           undone: d.toText,
           exit: (how) => {

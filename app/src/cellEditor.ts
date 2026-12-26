@@ -9,6 +9,8 @@ export interface CellDraft {
   view: string;
   start: "end" | [number, number];
   text: () => string;
+  /** Typed as text so far, to be typed in the formula. */
+  typed?: string;
   /** The names read as units while it is written. */
   units: () => string[];
   write(text: string): void;
@@ -18,6 +20,10 @@ export interface CellDraft {
   cancel(): void;
   empty(): void;
   toText(): void;
+  /** A space, with `rest` after it, right after `L:`: a label after all. */
+  prose(rest: string): boolean;
+  /** Enter right after `L:`: nothing to write a program for. */
+  enter(): boolean;
 }
 /** The editor of a cell's formula (CellFormula.tsx sets it: the math editors come after the tables). */
 export let cellEditor: { draw(d: CellDraft): JSX.Element; caretTo(x: number, y: number): void } | null = null;

@@ -4285,6 +4285,19 @@ table.sheet.formatted tbody td.filled.filled {
   pointer-events: none;
 }
 
+/* what is wrong in a cell, whole, under it */
+.sheet-tip.sheet-error {
+  z-index: 3;
+  border-color: rgba(209, 48, 42, 0.45);
+  color: var(--error);
+}
+
+/* the cells a formula being typed reads */
+.sheet td.read {
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -2px;
+}
+
 .sheet-bar {
   display: flex;
   gap: 10px;
@@ -4796,6 +4809,10 @@ table.sheet.formatted tbody td.filled.filled {
 
 .completion.names .k {
   color: var(--constant-chrome);
+}
+
+.completion.names .fn-name {
+  font: 12px var(--mono);
 }
 
 .completion-preview {
