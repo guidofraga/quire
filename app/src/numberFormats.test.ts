@@ -32,4 +32,25 @@ describe("a formula that gives a day", () => {
     for (const no of ["=DATE(2026,1,2)-A1", "=DAY(A1)", "DATE(1,2,3)", "=DATE(2026,1", "=DATE(1,2,3)+DATE(1,2,3)"])
       expect(givesDate(no), no).toBe(false);
   });
+
+  it("is a day and a number of days, and not the days between two", () => {
+    const isDay = (cell: string) => ["A2", "A3", "A4"].includes(cell);
+    for (const yes of ["=A2", "=A2+30", "= $a$2 - B1", "=30+A2+n.d", "=A3-A2+A4", "=MAX(A2:A4)", "=min($A$2:A4)"])
+      expect(givesDate(yes, isDay), yes).toBe(true);
+    for (const no of [
+      "=A3-A2",
+      "=A2*2",
+      "=30-A2",
+      "=B1+30",
+      "=A2+A3",
+      "=MAX(A2:B9)",
+      "=A2+30 kN",
+      "=A2>B1",
+      "=YEAR(A2)",
+      "A2+30",
+      "=A2+",
+      "=A2 + SUM(B1:B2)",
+    ])
+      expect(givesDate(no, isDay), no).toBe(false);
+  });
 });

@@ -570,9 +570,9 @@ export const docLang = () => languageTag(state.doc.meta?.lang);
 export const offeredFormats = () => numberFormats(docLang());
 
 /** How a table shows its dates already, else as the document's language writes them. */
-const dateHere = (t: Region) =>
-  Object.values(formatsOf(t)).find((f) => typeof f?.number === "string" && isDatePattern(f.number))?.number ??
-  dateFormat(docLang());
+const dateHere = (t: Region) => Object.values(formatsOf(t)).find((f) => showsDays(f))?.number ?? dateFormat(docLang());
+
+const showsDays = (f: CellFormat | undefined) => typeof f?.number === "string" && isDatePattern(f.number);
 
 /** What the active cell's format says. */
 export const activeFormat = (): CellFormat => {
@@ -848,7 +848,7 @@ export function writeDraft(): boolean {
   setCells(t.id, [r, c], [[next]], (reg) => {
     if (day && !shows) reg.formats = withStyle(formatsOf(reg), { r0: r, r1: r, c0: c, c1: c }, "number", day.pattern);
     // a day would read as 46381
-    if (givesDate(next) && !formatsOf(reg)[cellName(r, c)]?.number)
+    if (givesDate(next, (cell) => showsDays(formatsOf(reg)[cell])) && !formatsOf(reg)[cellName(r, c)]?.number)
       reg.formats = withStyle(formatsOf(reg), { r0: r, r1: r, c0: c, c1: c }, "number", dateHere(reg));
     if (shown) reg.formats = withStyle(formatsOf(reg), { r0: r, r1: r, c0: c, c1: c }, "unit", unit);
   });
