@@ -775,6 +775,9 @@ export default {
     // spreadsheet tables (TableEditor.tsx)
     "table.table": "Tabla",
     "table.named": "Tabla {name}",
+    "table.tip.empty":
+      "«L := 6 m» define, «M =» muestra el resultado, «M <= 60 kN*m» verifica, «=B2*2» calcula con las celdas",
+    "table.tip.text": "Esto queda como texto. Para que sea matemática, escribe {math}",
     "table.selectAll": "Seleccionar todo",
     "table.cell": "Celda {cell}",
     "table.resize": "Arrastra para cambiar el tamaño · doble clic para ajustar",

@@ -764,6 +764,8 @@ const messages = {
   // spreadsheet tables (TableEditor.tsx)
   "table.table": "Table",
   "table.named": "Table {name}",
+  "table.tip.empty": "“L := 6 m” defines, “M =” shows a result, “M <= 60 kN*m” checks, “=B2*2” calculates from cells",
+  "table.tip.text": "This stays as text. For math, write {math}",
   "table.selectAll": "Select all",
   "table.cell": "Cell {cell}",
   "table.resize": "Drag to resize · double-click to fit",

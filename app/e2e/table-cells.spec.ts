@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { idle } from "./idle";
+import { classicMath } from "./prefs";
 import { choose } from "./select";
 import { expect, type Page, test } from "./test";
 
@@ -40,6 +41,7 @@ const stored = (page: Page) =>
   });
 
 test("cells hold variables, symbols and bold, and the lines can be only across", async ({ page }) => {
+  await classicMath(page);
   await openDoc(page);
   await cell(page, 0, 0).dblclick();
   const lines = [
@@ -410,6 +412,7 @@ test("a cell holds a choice, inserted, picked and changed without leaving the ta
 });
 
 test("a cell's math takes a unit, decimals and a display of its own", async ({ page }) => {
+  await classicMath(page);
   const inspector = await openSteel(page);
   await cell(page, 0, 2).dblclick();
   await page.keyboard.type('mat := choice(Steels, "Hard")');
@@ -754,4 +757,116 @@ test("a comparison in a cell is a check, and a name with = shows its value", asy
   await page.locator(".checks-pill").click();
   await expect(page.locator(".context-menu .qmath, .context-menu math")).toHaveCount(2);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+});
+
+// ---- formulas in cells, written with the editor the page has ----
+
+test("a formula in a cell is drawn as it is typed, defines, checks and says what is wrong", async ({ page }) => {
+  await openDoc(page);
+  await cell(page, 0, 0).dblclick();
+  const editor = table(page).locator(".cell-formula");
+  // as on the page: `:` defines
+  await cell(page, 1, 0).click();
+  await page.keyboard.type("L:6");
+  await expect(editor.locator("math")).toBeVisible();
+  await page.keyboard.type(" m");
+  await page.keyboard.press("Escape"); // the list of units, if it is open
+  if (await editor.count()) await page.keyboard.press("Enter");
+  else {
+    await page.keyboard.type("L:6 m ");
+    await page.keyboard.press("Enter");
+  }
+  await expect.poll(async () => (await stored(page)).rows[1][0]).toBe("$`L := 6 m`");
+
+  // a fraction is a fraction while it is typed, and the unit of the result goes after the =
+  await cell(page, 2, 0).click();
+  await page.keyboard.type("M:=3 kN/m*L^2/8 = kN*m");
+  await expect(editor.locator("mfrac").first()).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 2, 0)).toContainText("13.5");
+  await cell(page, 3, 0).click();
+  await page.keyboard.type("M<=20 kN*m");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 3, 0).locator(".check-badge.pass")).toBeVisible();
+
+  // opened again: no result of before the change, and Escape leaves it as it was
+  await cell(page, 2, 0).dblclick();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Home");
+  await expect(editor).toContainText("13.5");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.type("x");
+  await expect(editor).not.toContainText("13.5");
+  await expect(async () => {
+    if (await editor.count()) await page.keyboard.press("Escape");
+    await expect(editor).toHaveCount(0, { timeout: 200 });
+  }).toPass();
+  await expect(cell(page, 2, 0)).toContainText("13.5");
+
+  // an error shows at once, with the table still open: never the number of before
+  await cell(page, 2, 0).click();
+  await page.keyboard.type("M:=3 kN/m*L^2/8 + 1 m =");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 2, 0)).not.toContainText("13.5");
+  await cell(page, 2, 0).click();
+  await expect(table(page).locator(".sheet-raw.error")).toBeVisible();
+});
+
+test("a click puts the caret in a cell's formula, and labels stay text", async ({ page }) => {
+  await openDoc(page, {
+    rows: [
+      ["$`a := 12`", ""],
+      ["", ""],
+      ["", ""],
+    ],
+  });
+  await cell(page, 1, 1).dblclick();
+  const box = (await cell(page, 0, 0).locator("mn").boundingBox())!;
+  await cell(page, 0, 0).click();
+  await page.mouse.dblclick(box.x + 1, box.y + box.height / 2);
+  await page.keyboard.type("9");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await stored(page)).rows[0][0]).toBe("$`a := 912`");
+
+  // the unit of its result, typed after the = of one that was there
+  await cell(page, 2, 0).click();
+  await page.keyboard.type("b:=3 kN =");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 2, 0)).toContainText("kN");
+  await cell(page, 2, 0).dblclick();
+  await page.keyboard.press("End");
+  await page.keyboard.type("N ");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 2, 0)).toContainText("3000");
+  expect((await stored(page)).formats).toMatchObject({ A3: { unit: "N" } });
+
+  // emptied with Backspace, the cell takes text again
+  await cell(page, 0, 0).dblclick();
+  await page.keyboard.press("Meta+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("Item:3");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("a = 2*3");
+  await expect(table(page).locator(".sheet-tip")).toContainText("a := 2*3");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await stored(page)).rows[0]).toEqual(["Item:3", "a = 2*3"]);
+
+  // taken for a formula: undo gives the text back, and it stays text
+  await cell(page, 1, 0).click();
+  await page.keyboard.type("H:1");
+  await expect(table(page).locator(".cell-formula")).toBeVisible();
+  await page.keyboard.press("Meta+z");
+  await page.keyboard.type("0");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await stored(page)).rows[1][0]).toBe("H:10");
+});
+
+test("an empty table says how math is written in it", async ({ page }) => {
+  await openDoc(page);
+  await cell(page, 0, 0).dblclick();
+  await expect(table(page).locator(".sheet-tip")).toContainText("L := 6 m");
+  await page.keyboard.type("Load");
+  await page.keyboard.press("Enter");
+  await expect(table(page).locator(".sheet-tip")).toHaveCount(0);
 });

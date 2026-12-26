@@ -1699,8 +1699,10 @@ export function showReport(report: Report, fresh = false) {
   const block = editingRegion?.kind === "solve";
   // a math line still empty isn't wrong yet, however long you pause before typing it (#151)
   const blank = editingRegion?.kind === "math" && !(editingRegion.expr ?? "").trim();
+  // a table takes its cells whole, once typed: held back, an error would leave the old number there
+  const cells = editingRegion?.kind === "table";
   const views = report.regions.map((v): RegionView => {
-    if (!editing || !v.error) return v;
+    if (!editing || !v.error || cells) return v;
     // a solve block's lines are reported as `<id>:c0` and so on
     if (v.id === editing || (block && v.id.startsWith(`${editing}:`))) {
       if (!typing && !blank) return keepColours(v);

@@ -1,6 +1,6 @@
 // Spreadsheet tables: cells hold text, values (12 kN) or formulas (=SUM(B2:B4)).
 // The engine evaluates them (crates/quire-eval/src/sheet/); this is the grid you edit.
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import { esc, prettyValue } from "./math";
 import { fillOnPage } from "./fields";
 import {
@@ -11,6 +11,8 @@ import {
   cellPartsHtml,
   cellPlain,
   fromTyped,
+  mathBegun,
+  meantAs,
   hasMark,
   isMarkedUp,
   type Mark,
@@ -20,11 +22,13 @@ import {
   SHOWS,
   splitTypedUnit,
   toTyped,
+  UNITS,
   withoutMark,
   withScript,
   withTypedUnit,
   writeChoice,
 } from "./cells";
+import { type CellDraft, cellEditor } from "./cellEditor";
 import { defined, renamed } from "./rename";
 import { shownUtilisation, utilisationLevel, utilisationText } from "./checks";
 import { docWord } from "./labels";
@@ -54,6 +58,7 @@ import { covered, expand, mergeAt, mergesOf, sameRange, shiftMerges, without, wr
 import { HIGHLIGHTS, INKS } from "./colors";
 import { dateFormat, formatLabel, givesDate, isDatePattern, numberFormats } from "./numberFormats";
 import { languageTag } from "./pages";
+import { prefs } from "./settings";
 import { escapeHtml, tableFromHtml } from "./clipboard";
 import { evaluationOrder } from "./evalKey";
 import {
@@ -100,6 +105,10 @@ const [sel, setSel] = createSignal<Sel>({ r: 0, c: 0, r2: 0, c2: 0 });
 const [draft, setDraft] = createSignal<string | null>(null);
 /** Typing over a cell (arrows commit and move) rather than editing it in place (F2, Enter). */
 let typedOver = false;
+/** The draft is a formula, written in the editor the page has, with the caret where it was opened. */
+const [formula, setFormula] = createSignal<{ start: "end" | [number, number]; from?: string } | null>(null);
+/** Taken back to text by an undo: it stays text. */
+let keptText = false;
 
 // The cell being typed into has its own undo, as the math editor does: the browser keeps one
 // history for the whole page, which a hidden field or another input can leave empty.
@@ -373,13 +382,36 @@ const typedText = (t: Region, r: number, c: number): string => {
   return withTypedUnit(toTyped(raw), raw, formatsOf(t)[cellName(r, c)]?.unit);
 };
 
-function beginEdit(text: string | null, typed: boolean) {
+/** The math of a cell that is a formula and nothing else, with its unit; a choice has its list. */
+function formulaText(t: Region, r: number, c: number): string | null {
+  const raw = rowsOf(t)[r]?.[c] ?? "";
+  const math = onlyMath(raw);
+  if (prefs.mathEditor !== "inPlace" || math === null || raw.trim() !== `$\`${math}\`` || readChoice(math)) return null;
+  return withTypedUnit(math, raw, formatsOf(t)[cellName(r, c)]?.unit);
+}
+
+/** What is typed in the cell; once it is a formula, it goes on as one, drawn as it is typed. */
+function typeDraft(text: string, atEnd: boolean) {
+  const as = !keptText && atEnd && prefs.mathEditor === "inPlace" ? mathBegun(text, hasValue) : null;
+  if (as === null) return setDraft(text);
+  batch(() => {
+    setFormula({ start: "end", from: text });
+    setDraft(as);
+  });
+}
+
+function beginEdit(text: string | null, typed: boolean, at?: [number, number]) {
   const t = editingTable();
   if (!t) return;
   const { r, c } = sel();
   typedOver = typed;
-  setDraft(text ?? typedText(t, r, c));
-  setSel((s) => ({ ...s, r2: s.r, c2: s.c }));
+  keptText = false;
+  const math = text === null ? formulaText(t, r, c) : null;
+  batch(() => {
+    setFormula(math === null ? null : { start: at ?? "end" });
+    setDraft(math ?? text ?? typedText(t, r, c));
+    setSel((s) => ({ ...s, r2: s.r, c2: s.c }));
+  });
   queueMicrotask(focusInput);
 }
 
@@ -746,13 +778,17 @@ export function writeDraft(): boolean {
   const text = draft();
   if (!t || text === null) return false;
   const { r, c } = sel();
+  const written = formula();
+  const asText = keptText;
   setDraft(null);
   const was = rowsOf(t)[r]?.[c] ?? "";
   // left as it was: a cell from before math in cells is not read as typed now
-  if (text === was || text === typedText(t, r, c)) return true;
+  if (text === was || text === (written ? formulaText(t, r, c) : typedText(t, r, c))) return true;
   // a unit after `=` (`N := q*L = kN`) is the one the result is shown in; without it, automatic again
-  const { typed, unit } = splitTypedUnit(text);
-  const next = fromTyped(typed, namedWithUnderscore, hasValue);
+  const { typed, unit } = asText
+    ? { typed: text, unit: undefined }
+    : splitTypedUnit(written && text.trim() ? `$${text.trim()}$` : text, hasValue);
+  const next = asText ? text : fromTyped(typed, namedWithUnderscore, hasValue);
   const math = onlyMath(next);
   // one that shows no result (`N := 5 kN`) has no unit to type, and keeps the one it was given
   const shown = math !== null ? !!unit || SHOWS.test(math) : onlyMath(was) !== null;
@@ -783,6 +819,44 @@ function commitDraft(dr = 0, dc = 0) {
 function cancelDraft() {
   setDraft(null);
   focusGrid();
+}
+
+function cellDraft(table: string, view: string): CellDraft {
+  const opened = untrack(formula)!;
+  const asTyped = (text: string) => {
+    batch(() => {
+      setFormula(null);
+      setDraft(text);
+    });
+    queueMicrotask(focusInput);
+  };
+  const units = createMemo(
+    () => {
+      const own = /^\s*(\p{L}[\p{L}\p{N}_.]*)/u.exec(draft() ?? "")?.[1];
+      return [...UNITS].filter((u) => u !== own && !hasValue(u));
+    },
+    undefined,
+    { equals: (a, b) => a.length === b.length && a.every((u, i) => u === b[i]) },
+  );
+  return {
+    table,
+    view,
+    start: opened.start,
+    text: () => draft() ?? "",
+    // until the engine reads it: `m` is the metre unless the document, or this very cell, defines it
+    units,
+    write: (text) => setDraft(text),
+    move: commitDraft,
+    leave: (dr, dc) => typedOver && commitDraft(dr, dc),
+    cancel: cancelDraft,
+    empty: () => asTyped(""),
+    // back to what was typed before it became a formula, which stays text
+    toText: () => {
+      if (opened.from === undefined) return;
+      keptText = true;
+      asTyped(opened.from);
+    },
+  };
 }
 
 function clearSelection() {
@@ -1475,6 +1549,12 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       });
       return;
     }
+    // beside the formula being written, in its cell: the caret goes to the nearest place
+    if (d !== null && formula() && active(i, j)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return cellEditor?.caretTo(e.clientX, e.clientY);
+    }
     if (d !== null) commitDraft();
     e.preventDefault();
     select(i, j, e.shiftKey);
@@ -1712,6 +1792,21 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
 
   const page = () => layout().byId.get(r().id)?.page ?? 0;
   const numbered = createMemo(() => cellNumbers(rowsOf(r())));
+  /** The engine's view of a cell that is a formula; a new one has none yet. */
+  const mathView = (i: number, j: number) =>
+    `${r().id}:m${onlyMath(String(raw(i, j))) === null ? "new" : (numbered()[i]?.[j]?.math ?? "new")}`;
+  /** What is wrong in a cell, in its formula too. */
+  const errorAt = (i: number, j: number) => view(i, j)?.error ?? state.views[mathView(i, j)]?.error;
+  /** Under the table: how math is written in one still empty, or in the cell being typed. */
+  const tip = () => {
+    if (!editing() || later || state.printing) return null;
+    const text = draft();
+    if (text !== null) {
+      const as = formula() || keptText ? null : meantAs(text);
+      return as && fromTyped(text, namedWithUnderscore, hasValue) === text ? tr("table.tip.text", { math: as }) : null;
+    }
+    return rowsOf(r()).every((row) => row.every((c) => !String(c).trim())) ? tr("table.tip.empty") : null;
+  };
   /** The parts of a cell that holds more than plain text. */
   const markup = (i: number, j: number) => {
     const parts = cellParts(String(raw(i, j)));
@@ -1751,7 +1846,11 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     onCleanup(() => setDraft(null));
     createEffect(() => trackDraft(draft()));
     // a finished draft takes its way of typing with it
-    createEffect(() => draft() === null && (typedOver = false));
+    createEffect(() => {
+      if (draft() !== null) return;
+      typedOver = keptText = false;
+      setFormula(null);
+    });
   }
   const ghost = (i: number) => props.ghostFrom !== undefined && i >= props.ghostFrom;
   const shownRows = createMemo(() => {
@@ -1822,8 +1921,9 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
       <Show when={editing() && !later}>
         <div class="sheet-bar" aria-hidden="true" onPointerDown={(e) => e.stopPropagation()}>
           <span class="sheet-ref">{selectedName()}</span>
-          <span class="sheet-raw" classList={{ error: !!view(sel().r, sel().c)?.error }}>
-            {engineText(view(sel().r, sel().c)?.error) ?? (typedText(r(), sel().r, sel().c) || " ")}
+          <span class="sheet-raw" classList={{ error: !!errorAt(sel().r, sel().c) }}>
+            {engineText(errorAt(sel().r, sel().c)) ??
+              ((formulaText(r(), sel().r, sel().c) ?? typedText(r(), sel().r, sel().c)) || " ")}
           </span>
         </div>
       </Show>
@@ -1953,8 +2053,9 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                             if ((e.target as Element).closest("[data-choice]")) return e.stopPropagation();
                             if (!editing()) return;
                             e.stopPropagation();
+                            if (formula() && active(i, j)) return;
                             select(i, j);
-                            beginEdit(null, false);
+                            beginEdit(null, false, [e.clientX, e.clientY]);
                           }}
                           onContextMenu={() => {
                             if (!editing() || inSel(i, j)) return;
@@ -1970,23 +2071,28 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                             when={active(i, j) && draft() !== null}
                             fallback={<span class="cell" innerHTML={cellContent(i, j)} />}
                           >
-                            <input
-                              ref={keepFocus}
-                              class="cell-input"
-                              aria-label={tr("table.cell", { cell: cellName(i, j) })}
-                              value={draft() ?? ""}
-                              spellcheck={false}
-                              autocomplete="off"
-                              onInput={(e) => setDraft(e.currentTarget.value)}
-                              onBeforeInput={(e) => {
-                                // the edit menu and the context menu undo through here
-                                if (e.inputType !== "historyUndo" && e.inputType !== "historyRedo") return;
-                                e.preventDefault();
-                                undoInCell(e.inputType === "historyRedo");
-                              }}
-                              onKeyDown={onInputKey}
-                              onPointerDown={(e) => e.stopPropagation()}
-                            />
+                            <Show when={!formula()} fallback={<FormulaCell table={r().id} view={mathView(i, j)} />}>
+                              <input
+                                ref={keepFocus}
+                                class="cell-input"
+                                aria-label={tr("table.cell", { cell: cellName(i, j) })}
+                                value={draft() ?? ""}
+                                spellcheck={false}
+                                autocomplete="off"
+                                onInput={(e) => {
+                                  const at = e.currentTarget;
+                                  typeDraft(at.value, at.selectionStart === at.value.length);
+                                }}
+                                onBeforeInput={(e) => {
+                                  // the edit menu and the context menu undo through here
+                                  if (e.inputType !== "historyUndo" && e.inputType !== "historyRedo") return;
+                                  e.preventDefault();
+                                  undoInCell(e.inputType === "historyRedo");
+                                }}
+                                onKeyDown={onInputKey}
+                                onPointerDown={(e) => e.stopPropagation()}
+                              />
+                            </Show>
                           </Show>
                         </td>
                       </Show>
@@ -1998,6 +2104,11 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
           </For>
         </tbody>
       </table>
+      <Show when={tip()}>
+        <div class="sheet-tip" role="status">
+          {tip()}
+        </div>
+      </Show>
       {/* outside editing: drag a column's edge to resize it, double-click to fit its contents */}
       <Show when={!editing() && !state.printing && !later}>
         <For each={edges()}>
@@ -2018,6 +2129,10 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
     </div>
   );
 }
+
+/** The formula of the cell being written: made once, when it is opened. */
+const FormulaCell = (props: { table: string; view: string }) =>
+  untrack(() => cellEditor?.draw(cellDraft(props.table, props.view)));
 
 /** The cell a double-click on a table landed on, for the edit it starts. */
 let pendingCell: [number, number] | null = null;
