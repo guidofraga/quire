@@ -48,6 +48,7 @@ const syntax = (): Row[] => [
   ["1..10, range(0, 1, 0.1)", t("help.math.ranges")],
   ["a == b, a <= b", t("help.math.comparisons")],
   ['if(σ <= f, "OK", "NO")', t("help.math.choice")],
+  [t("help.math.control.keys"), t("help.math.control")],
 ];
 
 const units = (): Row[] => [
@@ -98,6 +99,7 @@ const tables = (): Row[] => [
   ["SUMIF, COUNTIF, VLOOKUP, INDEX, MATCH", t("help.tables.more")],
   ["=σ, =B2 + 5 kN", t("help.tables.variables")],
   [t("help.tables.name.keys"), t("help.tables.name")],
+  [t("help.tables.excel.keys"), t("help.tables.excel")],
 ];
 
 const keys = (): Row[] => [

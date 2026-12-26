@@ -425,6 +425,9 @@ export default {
     "help.math.ranges": "rangos",
     "help.math.comparisons": "comparaciones (1 es verdadero, 0 falso)",
     "help.math.choice": "una lista de opciones",
+    "help.math.control.keys": "Insertar ▸ Control deslizante, Campo numérico",
+    "help.math.control":
+      "definición que el lector cambia arrastrando (slider) o escribiendo; también con clic derecho ▸ Control",
     "help.units.noMarker": "las unidades no necesitan marca; un nombre es tu variable si la definiste antes",
     "help.units.variable.keys": "m := 25 kg, luego 10 m",
     "help.units.variable": "250 kg, tu variable m; escribe 10 'm para metros",
@@ -448,7 +451,7 @@ export default {
     "help.functions.root": "una raíz en un intervalo, o cerca de x",
     "help.functions.systems": "sistemas a partir de los valores actuales, o de un valor inicial",
     "help.functions.blocks":
-      "última línea de un bloque de resolución (Insertar ▸ Bloque de resolución): el menor, el mayor o los valores que cumplen",
+      "minimizar, maximizar o hallar valores: la última línea de un bloque de resolución (Insertar ▸ Bloque de resolución)",
     "help.functions.linear": "sistemas lineales, interpolación de tablas",
     "help.functions.odes": "EDO y′ = D(t, y): tabla [t, y] en n + 1 puntos",
     "help.functions.lineFit": "ajuste de recta, con unidades (kN/m)",
@@ -469,6 +472,8 @@ export default {
     "help.tables.variables": "las variables de arriba y las unidades funcionan en las fórmulas",
     "help.tables.name.keys": "Inspector ▸ Nombre: cargas",
     "help.tables.name": "las fórmulas de abajo usan cargas[4, 4]; las tablas usan cargas!B2",
+    "help.tables.excel.keys": "Insertar ▸ Tabla desde Excel o CSV…",
+    "help.tables.excel": "trae una hoja; haz clic derecho en una tabla para exportarla a Excel",
     "help.keys.palette": "paleta de comandos: comandos, variables, símbolos",
     "help.keys.tab": "región siguiente / anterior (al editar: una vez rellenos los huecos ?)",
     "help.keys.select.keys": "{keys}Flechas",

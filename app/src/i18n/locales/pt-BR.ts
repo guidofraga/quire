@@ -414,6 +414,9 @@ export default {
     "help.math.ranges": "intervalos",
     "help.math.comparisons": "comparações (1 é verdadeiro, 0 é falso)",
     "help.math.choice": "uma lista de opções",
+    "help.math.control.keys": "Inserir ▸ Controle deslizante, Campo numérico",
+    "help.math.control":
+      "definição que o leitor muda arrastando (slider) ou digitando; também no botão direito ▸ Controle",
     "help.units.noMarker": "unidades dispensam marcador; um nome é a sua variável se ela foi definida acima",
     "help.units.variable.keys": "m := 25 kg, depois 10 m",
     "help.units.variable": "250 kg, a sua variável m; escreva 10 'm para metros",
@@ -437,7 +440,7 @@ export default {
     "help.functions.root": "uma raiz em um intervalo, ou perto de x",
     "help.functions.systems": "sistemas a partir dos valores atuais, ou de um ponto inicial",
     "help.functions.blocks":
-      "última linha de um bloco de solução (Inserir ▸ Bloco de solução): o menor, o maior ou os valores que atendem",
+      "minimizar, maximizar ou achar valores: a última linha de um bloco de solução (Inserir ▸ Bloco de solução)",
     "help.functions.linear": "sistemas lineares, interpolação em tabela",
     "help.functions.odes": "EDOs y′ = D(t, y): tabela [t, y] em n + 1 pontos",
     "help.functions.lineFit": "ajuste linear, com unidades (kN/m)",
@@ -458,6 +461,8 @@ export default {
     "help.tables.variables": "variáveis acima e unidades funcionam nas fórmulas",
     "help.tables.name.keys": "Inspetor ▸ Nome: loads",
     "help.tables.name": "fórmulas abaixo usam loads[4, 4]; tabelas usam loads!B2",
+    "help.tables.excel.keys": "Inserir ▸ Tabela do Excel ou de um CSV…",
+    "help.tables.excel": "traz uma planilha; clique com o botão direito numa tabela para exportar para o Excel",
     "help.keys.palette": "paleta de comandos: comandos, variáveis, símbolos",
     "help.keys.tab": "região seguinte / anterior (editando: depois de preencher os campos ?)",
     "help.keys.select.keys": "{keys}Setas",
