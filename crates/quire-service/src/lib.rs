@@ -254,10 +254,7 @@ fn table_input(doc: &Document, r: &quire_doc::Region) -> TableInput {
         rows,
         columns,
         display: display_of(r),
-        math: cells::text_cells(r)
-            .filter(|(_, _, s)| s.contains("$`"))
-            .filter_map(|(i, j, s)| Some(((i, j), cells::value_expr(doc, s)?)))
-            .collect(),
+        math: cells::math_cells(doc, r),
         cells: cells::Formats::of(r).specs(),
     }
 }
@@ -977,6 +974,9 @@ pub struct CellView {
     pub text: Option<String>,
     pub error: Option<String>,
     pub formula: bool,
+    /// The number of the value in SI units, to sort by (`900 mm` before `1 m`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub si: Option<f64>,
     /// A cell that reads as pass or fail (`OK`, `FAIL`, `if(…, "OK", "FAIL")`): whether it passes.
     /// `None` for any other cell, and for one with an error.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1505,6 +1505,10 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                             text: c.shown.clone(),
                             error: c.error.clone(),
                             formula: c.formula,
+                            si: match &c.value {
+                                Some(quire_eval::Value::Num(q)) if c.error.is_none() => Some(q.v),
+                                _ => None,
+                            },
                             verdict: if c.error.is_some() {
                                 None
                             } else {
@@ -2884,6 +2888,35 @@ mod tests {
         for n in [0, 4, 5] {
             assert_eq!(by_id(&format!("bbbbbb:m{n}"))?.error, None);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_cell_is_worth_what_it_shows_when_its_name_is_given_another_value_below()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let doc = serde_json::json!({
+            "format": "quire/1",
+            "regions": [
+                { "id": "w", "kind": "table", "at": [0, 0], "name": "W", "rows": [["a", "5"], ["b", "7"]] },
+                { "id": "t", "kind": "table", "at": [0, 90], "name": "T", "rows": [
+                    ["$`q := 1`", "=A2"],
+                    ["$`2*q =`", "=A1"],
+                    ["$`q := 10`", "=SUM(A1:A3)"],
+                    ["$`s := choice(W, \"5\", 2)`", "=A4"],
+                    ["$`s := choice(W, \"7\", 2)`", "=A5"]
+                ] },
+                { "id": "m", "kind": "math", "at": [0, 400], "expr": "T[2, 1]", "show": "value" },
+                { "id": "q", "kind": "math", "at": [0, 440], "expr": "q", "show": "value" }
+            ]
+        });
+        let r = report(&doc)?;
+        let by_id = |id: &str| r.regions.iter().find(|v| v.id == id).ok_or_else(|| format!("no region {id}"));
+        assert_eq!(by_id("t:m1")?.result_text.as_deref(), Some("2"));
+        let cells = by_id("t")?.cells.as_ref().ok_or("no cells")?;
+        let second: Vec<_> = cells.iter().map(|row| row[1].text.as_deref()).collect();
+        assert_eq!(second, [Some("2"), Some("1"), Some("13"), Some("5"), Some("7")]);
+        assert_eq!(by_id("m")?.result_text.as_deref(), Some("2"));
+        assert_eq!(by_id("q")?.result_text.as_deref(), Some("10"));
         Ok(())
     }
 

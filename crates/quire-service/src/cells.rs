@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use quire_ast::Expr;
 use quire_doc::{Document, Region};
-use quire_eval::{ChoiceInput, ChoiceSource, DisplaySpec, Outcome};
+use quire_eval::{CellMath, ChoiceInput, ChoiceSource, DisplaySpec, Outcome};
 use serde_json::Value as Json;
 
 use crate::ResultDisplay;
@@ -195,9 +195,10 @@ pub(crate) fn plain(src: &str) -> String {
 }
 
 /// What a cell is worth to the formulas that read it when it holds one piece of math and nothing
-/// else: the variable it defines (`q := 5 kN/m`) or the result it shows (`2*q =`). A symbol alone
-/// (`q`) is a label, so it is text. A choice from a table is worth the option picked, not its row.
-pub(crate) fn value_expr(doc: &Document, src: &str) -> Option<String> {
+/// else: the variable it defines (`q := 5 kN/m`) or the result it shows (`2*q =`), as the math
+/// `id` works it out. A symbol alone (`q`) is a label, so it is text. A choice from a table is
+/// worth the option picked, not its row.
+fn cell_math(doc: &Document, id: String, src: &str) -> Option<CellMath> {
     let mut math = None;
     for p in parts(src) {
         match p {
@@ -208,19 +209,36 @@ pub(crate) fn value_expr(doc: &Document, src: &str) -> Option<String> {
     }
     let math = math?;
     if let Some(c) = choice(doc, math) {
-        if let ChoiceSource::Table { name, column, .. } = &c.source
-            && table_named(doc, name).is_some_and(|t| text_rows(t).any(|row| row.len() > 1))
-        {
-            return Some(format!("{}[{column}]", c.name));
-        }
-        return Some(c.name);
+        let column = match &c.source {
+            ChoiceSource::Table { name, column, .. } => table_named(doc, name)
+                .is_some_and(|t| text_rows(t).any(|row| row.len() > 1))
+                .then_some(*column),
+            ChoiceSource::List(_) => None,
+        };
+        return Some(CellMath { id, expr: c.name, column });
     }
     let core = crate::names::inline_core(math);
-    if let Some((name, _)) = core.split_once(":=") {
+    let expr = match core.split_once(":=") {
         // a function (`f(x) := …`) has no value of its own
-        return (!name.contains('(')).then(|| name.trim().to_string());
+        Some((name, _)) if name.contains('(') => return None,
+        Some((name, _)) => name.trim(),
+        None if crate::inline_show(math) == Some("value") => core.trim(),
+        None => return None,
+    };
+    Some(CellMath { id, expr: expr.to_string(), column: None })
+}
+
+/// The cells of a table worth what their math is (see [`cell_math`]), by row and column.
+pub(crate) fn math_cells(doc: &Document, r: &Region) -> BTreeMap<(usize, usize), CellMath> {
+    let mut out = BTreeMap::new();
+    let mut n = 0;
+    for (i, j, s) in text_cells(r).filter(|(_, _, s)| s.contains("$`")) {
+        if let Some(m) = cell_math(doc, format!("{}:m{n}", r.id), s) {
+            out.insert((i, j), m);
+        }
+        n += parts(s).iter().filter(|p| matches!(p, Part::Math(_))).count();
     }
-    (crate::inline_show(math) == Some("value")).then(|| core.trim().to_string())
+    out
 }
 
 /// The text of a table's cells, row by row, as `(row, column, text)`.
@@ -269,8 +287,10 @@ pub(crate) fn choice(doc: &Document, math: &str) -> Option<ChoiceInput> {
         Some(table) => {
             let name = quire_ast::print(table);
             let column = match args.get(2) {
-                Some(Expr::Num(n)) => n.parse().unwrap_or(1).max(1),
-                _ => 1,
+                None => 1,
+                // 0 for what is no column: the choice says so
+                Some(Expr::Num(n)) => n.parse().unwrap_or(0),
+                Some(_) => 0,
             };
             let header = crate::has_header(doc, &name);
             ChoiceSource::Table { name, column, header }
@@ -315,18 +335,19 @@ pub(crate) fn row_labels(r: &Region) -> Vec<(String, Option<String>)> {
         text.chars().any(char::is_alphabetic).then(|| text.to_string())
     };
     let mut out = Vec::new();
-    for (i, j, s) in text_cells(r).filter(|(_, _, s)| s.contains("$`")) {
-        let count = parts(s).iter().filter(|p| matches!(p, Part::Math(_))).count();
-        if count == 0 {
-            continue;
-        }
-        let label = words(s).or_else(|| {
-            text_cells(r)
-                .filter(|(row, col, _)| *row == i && *col != j)
-                .find_map(|(_, _, other)| words(other))
-        });
-        for _ in 0..count {
-            out.push((format!("{}:m{}", r.id, out.len()), label.clone()));
+    for row in text_rows(r) {
+        let cells = || row.iter().filter_map(Json::as_str);
+        // the first words of the row: another cell's, for a cell without any of its own
+        let mut beside = None;
+        for s in cells().filter(|s| s.contains("$`")) {
+            let count = parts(s).iter().filter(|p| matches!(p, Part::Math(_))).count();
+            if count == 0 {
+                continue;
+            }
+            let label = words(s).or_else(|| beside.get_or_insert_with(|| cells().find_map(words)).clone());
+            for _ in 0..count {
+                out.push((format!("{}:m{}", r.id, out.len()), label.clone()));
+            }
         }
     }
     out
@@ -467,10 +488,18 @@ impl Merge {
         (self.rows.0..=self.rows.1).contains(&row) && (self.cols.0..=self.cols.1).contains(&col)
     }
 
+    fn size(self) -> usize {
+        (self.rows.1 - self.rows.0 + 1).saturating_mul(self.cols.1 - self.cols.0 + 1)
+    }
+
     fn cells(self) -> impl Iterator<Item = (usize, usize)> {
         (self.rows.0..=self.rows.1).flat_map(move |r| (self.cols.0..=self.cols.1).map(move |c| (r, c)))
     }
 }
+
+/// The cells looked at for the merges of a table, all together. Merges drawn are apart from one
+/// another, so only a file made to take forever has more.
+const MAX_MERGED: usize = 1_000_000;
 
 /// The merges a table draws (`merged: ["A1:C1"]`), as `app/src/merges.ts` reads them: inside it,
 /// apart from one another, and with nothing in their other cells, so that no number is hidden.
@@ -491,6 +520,8 @@ pub(crate) fn merges(r: &Region) -> Vec<Merge> {
             .and_then(|r| r.get(col))
             .is_some_and(|v| v.as_str().is_none_or(|s| !s.trim().is_empty()))
     };
+    let mut taken: HashSet<(usize, usize)> = HashSet::new();
+    let mut left = MAX_MERGED;
     for name in names {
         let read = || {
             let (a, b) = name.as_str()?.split_once(':')?;
@@ -501,10 +532,12 @@ pub(crate) fn merges(r: &Region) -> Vec<Merge> {
             continue;
         }
         let m = Merge { rows: (r0, r1.min(rows.len() - 1)), cols: (c0, c1.min(width - 1)) };
-        if m.cells().count() > 1
-            && !m.cells().skip(1).any(filled)
-            && !m.cells().any(|(r, c)| out.iter().any(|o| o.has(r, c)))
-        {
+        if m.size() < 2 || m.size() > left {
+            continue;
+        }
+        left -= m.size();
+        if !m.cells().skip(1).any(filled) && !m.cells().any(|at| taken.contains(&at)) {
+            taken.extend(m.cells());
             out.push(m);
         }
     }
@@ -589,13 +622,14 @@ mod tests {
         assert_eq!(plain("{^12^}"), "12");
         let doc = Document::from_json(serde_json::json!({ "format": "quire/1", "regions": [{
             "id": "w", "kind": "table", "at": [0, 0], "name": "W", "rows": [["a", "1"]] }] }))?;
-        assert_eq!(value_expr(&doc, "$`s := choice(W, \"a\")`").as_deref(), Some("s[1]"));
-        assert_eq!(value_expr(&doc, "$`d := choice([1; 2])`").as_deref(), Some("d"));
-        assert_eq!(value_expr(&doc, "$`q.d := 5 kN/m`").as_deref(), Some("q.d"));
-        assert_eq!(value_expr(&doc, " $`2*q =` ").as_deref(), Some("2*q"));
-        assert_eq!(value_expr(&doc, "$`q`"), None);
-        assert_eq!(value_expr(&doc, "$`f(x) := x^2`"), None);
-        assert_eq!(value_expr(&doc, "about $`q =`"), None);
+        let worth = |src: &str| cell_math(&doc, "t:m0".into(), src).map(|m| (m.expr, m.column));
+        assert_eq!(worth("$`s := choice(W, \"a\")`"), Some(("s".into(), Some(1))));
+        assert_eq!(worth("$`d := choice([1; 2])`"), Some(("d".into(), None)));
+        assert_eq!(worth("$`q.d := 5 kN/m`"), Some(("q.d".into(), None)));
+        assert_eq!(worth(" $`2*q =` "), Some(("2*q".into(), None)));
+        assert_eq!(worth("$`q`"), None);
+        assert_eq!(worth("$`f(x) := x^2`"), None);
+        assert_eq!(worth("about $`q =`"), None);
         Ok(())
     }
 
@@ -648,6 +682,35 @@ mod tests {
             serde_json::json!(["C3:F9", "D1:E1", "B2:B2", "C1:A1", "x", 3, "A1:ZZZ99999999999999999999"]);
         assert_eq!(read(odd, &[])?, ["C3:C4"]);
         assert!(read(serde_json::json!("A1:C1"), &[])?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn merges_said_over_and_over_take_no_time() -> Result<(), Box<dyn std::error::Error>> {
+        let doc = Document::from_json(serde_json::json!({ "format": "quire/1", "regions": [{
+            "id": "t", "kind": "table", "at": [0, 0],
+            "rows": vec![vec![""; 100]; 100], "merged": vec!["A1:J100"; 100_000]
+        }] }))?;
+        let start = std::time::Instant::now();
+        assert_eq!(merges(&doc.regions[0]).len(), 1);
+        assert!(start.elapsed().as_secs() < 20);
+        Ok(())
+    }
+
+    #[test]
+    fn each_row_names_its_math() -> Result<(), Box<dyn std::error::Error>> {
+        let doc = Document::from_json(serde_json::json!({ "format": "quire/1", "regions": [{
+            "id": "t", "kind": "table", "at": [0, 0], "rows": [
+                ["$`a := 1`", "Dead load:", "Live $`b := 2` $`c := 3`"],
+                ["$`d := 4`", "5"]
+            ]
+        }] }))?;
+        let labels = row_labels(&doc.regions[0]);
+        let read: Vec<_> = labels.iter().map(|(id, l)| (id.as_str(), l.as_deref())).collect();
+        assert_eq!(
+            read,
+            [("t:m0", Some("Dead load")), ("t:m1", Some("Live")), ("t:m2", Some("Live")), ("t:m3", None)]
+        );
         Ok(())
     }
 }

@@ -428,6 +428,8 @@ export default {
     "el cálculo se anida demasiado (más de {limit} niveles de llamadas y operadores)",
   "the column": "la columna",
   "the column number": "el número de columna",
+  "the column of a choice is a whole number, 1 for the first":
+    "la columna de una elección es un número entero, 1 para la primera",
   "the columns of sys": "las columnas de sys",
   "the constraints changed size while solving": "las restricciones cambiaron de tamaño durante la resolución",
   "the degree": "el grado",

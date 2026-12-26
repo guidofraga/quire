@@ -188,6 +188,28 @@ fn validate_finds_nothing_in_the_templates() {
     assert!(seen > 5);
 }
 
+/// What the app writes for the cells of a table is in the schema, and so are the values it takes.
+#[test]
+fn validate_knows_the_formats_of_cells() {
+    let doc = |format: Value| {
+        json!({ "format": "quire/1", "regions": [{
+            "id": "aaaaaa", "kind": "table", "at": [0, 0], "rows": [["$`N := 5 kN =`"]], "formats": { "A1": format }
+        }] })
+    };
+    let good = json!({ "bold": true, "align": "center", "valign": "top", "size": 12, "unit": "kN",
+        "decimals": 2, "display": "substituted", "top": "thick" });
+    assert_eq!(quire_cli::schema::check(&doc(good)).unwrap(), []);
+    for bad in [
+        json!({ "valign": "high" }),
+        json!({ "size": 0 }),
+        json!({ "unit": 5 }),
+        json!({ "decimals": -1 }),
+        json!({ "display": "all" }),
+    ] {
+        assert_eq!(quire_cli::schema::check(&doc(bad.clone())).unwrap().len(), 1, "{bad}");
+    }
+}
+
 #[test]
 fn functions_lists_what_a_line_can_use() {
     let (code, v) = quire_json(&["functions", "--json"]);

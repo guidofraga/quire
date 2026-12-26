@@ -325,6 +325,7 @@ export default [
   "the calculation nests too deeply (more than {limit} levels of calls and operators)",
   "the column",
   "the column number",
+  "the column of a choice is a whole number, 1 for the first",
   "the columns of sys",
   "the constraints changed size while solving",
   "the degree",

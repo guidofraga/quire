@@ -427,6 +427,8 @@ export default {
     "o cálculo tem aninhamento profundo demais (mais de {limit} níveis de chamadas e operadores)",
   "the column": "a coluna",
   "the column number": "o número da coluna",
+  "the column of a choice is a whole number, 1 for the first":
+    "a coluna de uma escolha é um número inteiro, 1 para a primeira",
   "the columns of sys": "as colunas de sys",
   "the constraints changed size while solving": "as restrições mudaram de tamanho durante a resolução",
   "the degree": "o grau",
