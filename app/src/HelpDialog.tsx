@@ -69,6 +69,7 @@ const functions = (): Row[] => [
   ["sum(e, i, 1, n), prod(…), int(f, x, a, b), diff(f, x)", t("help.functions.calculus")],
   ["solve(k*x == F, x, a, b), solve(e, x)", t("help.functions.root")],
   ["solve([e1; e2], [x; y]), solve(e, x, x0)", t("help.functions.systems")],
+  ["minimize(b*h, b, h), maximize(f, x), find(x, y)", t("help.functions.blocks")],
   ["lsolve(A, b), linterp(xs, ys, x)", t("help.functions.linear")],
   ["rkfixed(y0, t0, t1, n, D), Rkadapt(…)", t("help.functions.odes")],
   ["slope, intercept, line, corr (vx, vy)", t("help.functions.lineFit")],

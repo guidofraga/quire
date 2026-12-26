@@ -262,6 +262,11 @@ impl Walk<'_> {
                 self.visit(y);
                 self.function(f, 1);
             }
+            // `minimize(f, x, y)`: an expression, or a function of the unknowns
+            (name, [f, unknowns @ ..]) if crate::solveblock::is_optimum(name) => {
+                self.function(f, unknowns.len());
+                unknowns.iter().for_each(|x| self.visit(x));
+            }
             _ => args.iter().for_each(|a| self.visit(a)),
         }
     }
@@ -349,6 +354,9 @@ mod tests {
             // the function's own name and its parameter are the places 0 and 1
             ("f(x) := f(x - 1)", vec![2]),
             ("linfit(f, y, f)", vec![3]),
+            ("y := minimize(f, y)", vec![2]),
+            ("minimize(f(y), y)", vec![1]),
+            ("minimize(f, x, y)", vec![]),
         ] {
             let l = line(&parse(src)?, &Name::Function("f".into(), 1), &[]);
             assert_eq!(l.body.places, places, "{src}");

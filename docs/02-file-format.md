@@ -486,7 +486,7 @@ Reserved in the schema for defining a matrix variable `loads` from a CSV/TSV/JSO
 
 **Utilisation.** With `settings.checks.utilisation` true, a design check (a math line that is only a comparison) shows how much of its limit it uses after its ✓ or ✗: `a/b` for `a ≤ b` or `a < b`, `b/a` for `a ≥ b` or `a > b`, so 100% is the limit. It is a whole percentage, never 100% for a check under or over its limit, coloured green below 90%, amber from 90% and red over 100%, and the summary of checks shows it too. Checks whose sides aren't two numbers of one kind (a chain like `0 < x < 1`, `==`, a limit of 0, sides of opposite sign) and verdicts in table cells show none. The engine computes it (`utilisation` in a region's result); it is never stored. Readers that don't know the setting ignore it.
 
-### 4.10 `solve` (solve blocks: Given … find)
+### 4.10 `solve` (solve blocks: Given … find, minimize, maximize)
 
 A solve block is Mathcad's "Given … Find": guess values, then the constraints the unknowns must meet, then one line that finds them. It is one region, drawn as a framed block with a **Given** header, so its parts stay together and move, copy and print as one.
 
@@ -507,16 +507,20 @@ A solve block is Mathcad's "Given … Find": guess values, then the constraints 
 |---|---|
 | `guesses` | Lines above **Given**, each an ordinary math line, usually a guess value (`x := 1 m`). They run like math regions and stay defined below the block. An unknown may also take its guess from a definition anywhere above the block, so this list may be empty or absent. |
 | `given` | The constraints, one per line: an equation `a == b` or an inequality `a < b`, `a ≤ b`, `a > b`, `a ≥ b`; chains (`0 m < x ≤ L`) are one constraint per pair. The two sides may be vectors or matrices of the same size, one constraint per element. `<` and `≤` are treated alike, as in Mathcad. A lone `=` reads as `==`, and the editor writes `==` (drawn as a bold =). |
-| `find` | The last line: `find(x, y, …)` or `minerr(x, y, …)`, the unknowns as names. It may define the result: `[x; y] := find(x, y)` defines each unknown below the block, `s := find(x, y)` a vector (a number for one unknown), or it may only show it (`find(x, y)` with `show`). |
+| `find` | The last line: `find(x, y, …)`, `minerr(x, y, …)`, `minimize(f, x, y, …)` or `maximize(f, x, y, …)`, the unknowns as names; `f` is an expression (`b*h`) or the name of a function of the unknowns. It may define the result: `[x; y] := find(x, y)` defines each unknown below the block, `s := find(x, y)` a vector (a number for one unknown), or it may only show it (`find(x, y)` with `show`). |
 | `show`, `display` | As on a math region (§4.2), for the `find` line: `"value"` shows the result after it, in `display.unit` or with `display.decimals`. |
 
 **Evaluation.** The block runs where it sits in reading order. Its guess lines run first, as math lines; then the unknowns start from their current values (each a number with units, which fix the unknown's units), and the constraints are evaluated with the unknowns set to trial values. `find` returns values at which every constraint holds (each equation to a relative 10⁻⁷ of the size of its terms, each inequality to the same margin); when it can't reach one, the `find` line is an error that names the constraint left unmet and by how much, and the names it would define are errors below it. `minerr` never fails for want of a solution: it returns the values that come closest, with the equations' differences squared and summed in SI units and the inequalities kept. Constraints and unknowns are all numbers with units; every constraint must compare like with like (a length with a length).
+
+`minimize` and `maximize` return, of the values that meet every constraint, those that make `f` least or greatest near the guesses: another valley further off may go lower. `given` may be empty for them. A limit on one unknown keeps the search on its side, so a size is best given one (`b > 0 m`): without it, a negative width may be what makes the area least. Values that meet no constraint are the error `find` gives, and an `f` that goes on falling (or growing) without end is an error that asks for a constraint. When several values are equally good, one of them is returned. Versions up to 0.18 show these lines as an error.
 
 The editor shows, at the values found, whether each constraint holds (✓ or ✗).
 
 The solver is Levenberg–Marquardt with a numerical Jacobian (`crates/quire-eval/src/solveblock.rs`); an inequality is a penalty that grows until it is met, and one still unmet becomes an equation (its bound). It finds a solution near the guesses, not every solution: other guesses can give another one.
 
-`find` and `minerr` outside a solve block are an error that says so. SMath has no solve blocks (it writes `solve` and `roots` calls, which Quire reads as functions), so the importer writes none.
+For `minimize` and `maximize` it is an augmented Lagrangian with BFGS (`optimum.rs`), whose result is then tried against the points around it. Everything is scaled by the guess values; when the answer is far from them, the search starts again from it with its scale.
+
+`find`, `minerr`, `minimize` and `maximize` outside a solve block are an error that says so. SMath has no solve blocks (it writes `solve` and `roots` calls, which Quire reads as functions), so the importer writes none.
 
 ### 4.11 `area`, `pagebreak`, `legacy`
 

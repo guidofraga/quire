@@ -327,3 +327,119 @@ fn an_unmet_plain_constraint_is_off_by_a_plain_number() -> TestResult {
     assert!(e.contains("is off by ") && e.contains(" cm"), "{e}");
     Ok(())
 }
+
+/// The lightest rectangular beam: area least with the bending stress and the slenderness h ≤ 3b
+/// limited. In closed form the slenderness governs, so b³ = 2M/(3σ).
+#[test]
+fn the_least_area_of_a_beam() -> TestResult {
+    let doc = document(
+        &["M := 20 kN*m", "fb := 10 MPa"],
+        &["b := 100 mm", "h := 100 mm"],
+        &["M/(b*h^2/6) <= fb", "h <= 3*b"],
+        "[b; h] := minimize(b*h, b, h)",
+        &["b", "h"],
+    );
+    let r = report(&doc)?;
+    assert_eq!(error(&r, "solve1:f"), None);
+    let near = |got: &[f64], want: f64| got.len() == 1 && (got[0] - want).abs() <= 1e-8;
+    let b = (2.0 * 20e3 / (3.0 * 10e6_f64)).cbrt();
+    let (got, _) = numbers(&shown(&r, "m00260").ok_or("no b")?);
+    assert!(near(&got, b), "{got:?}, not {b}");
+    let (got, _) = numbers(&shown(&r, "m00290").ok_or("no h")?);
+    assert!(near(&got, 3.0 * b), "{got:?}, not {}", 3.0 * b);
+    assert_eq!((holds(&r, "solve1:c0"), holds(&r, "solve1:c1")), (Some(true), Some(true)));
+    Ok(())
+}
+
+/// The box of the greatest volume from a square sheet has its corners cut at a/6; and a function
+/// may be named by itself.
+#[test]
+fn the_greatest_volume_of_a_box() -> TestResult {
+    for aim in ["(a - 2*x)^2*x", "V", "V(x)"] {
+        let doc = document(
+            &["a := 60 cm", "V(x) := (a - 2*x)^2*x"],
+            &["x := 1 cm"],
+            &["0 cm < x < a/2"],
+            &format!("x := maximize({aim}, x)"),
+            &["x"],
+        );
+        let r = report(&doc)?;
+        assert_eq!(error(&r, "solve1:f"), None);
+        let (got, unit) = numbers(&shown(&r, "m00260").ok_or("no x")?);
+        assert!((got[0] - 0.1).abs() < 1e-8 && unit.contains('m'), "{got:?} {unit}");
+    }
+    Ok(())
+}
+
+#[test]
+fn what_can_not_be_minimized_says_why() -> TestResult {
+    let said = |given: &[&str], find: &str| -> Result<String, Box<dyn std::error::Error>> {
+        let r = report(&document(&["v := [1; 2]"], &["x := 1 m", "y := 1 m"], given, find, &[]))?;
+        Ok(error(&r, "solve1:f").unwrap_or_default())
+    };
+    assert_eq!(said(&[], "minimize((x - 2 m)^2 + y^2, x, y)")?, "");
+    assert!(said(&[], "minimize(x + y, x, y)")?.starts_with("It has no least value here"));
+    assert!(said(&["x > 0 m"], "maximize(x*y, x, y)")?.starts_with("It has no greatest value here"));
+    assert!(said(&["x > 3 m", "x < 2 m"], "minimize(x + y^2/m, x, y)")?.starts_with("No solution near"));
+    assert_eq!(said(&[], "minimize(x^2, x, y)")?, "nothing depends on y, so nothing decides its value");
+    assert_eq!(
+        said(&[], "minimize(x)")?,
+        "minimize needs what it works on and the unknowns: minimize(x*y, x, y)"
+    );
+    assert!(said(&[], "minimize(x := 2 m, x)")?.contains("definitions (:=) go above Given"));
+    assert!(said(&[], "minimize(v*x*y, x, y)")?.starts_with("the last line works on a number"));
+    assert!(
+        said(&[], "minimize(x + 1 kN*y, x, y)")?.contains("kN")
+            || !said(&[], "minimize(x + 1 kN*y, x, y)")?.is_empty()
+    );
+    Ok(())
+}
+
+/// A pole a little past a bound is out of reach: this went through 0 and said nothing limits it.
+#[test]
+fn a_pole_past_a_bound_is_out_of_reach() -> TestResult {
+    let doc = document(
+        &[],
+        &["a := 1.748666", "b := 1.578113", "c := 1.563822", "d := 0.653034"],
+        &["a > 0.01", "b > 0.01", "c > 0.01", "d > 0.01"],
+        "[a; b; c; d] := maximize(-(1.47*a + 2.18*b + 4.31*c + 0.31*d + 8.08/(a*b*c*d)), a, b, c, d)",
+        &["1.47*a", "2.18*b", "4.31*c", "0.31*d"],
+    );
+    let r = report(&doc)?;
+    assert_eq!(error(&r, "solve1:f"), None);
+    // at the greatest every term is the same, t: t^5 = 8.08*1.47*2.18*4.31*0.31
+    let t = (8.08 * 1.47 * 2.18 * 4.31 * 0.31_f64).powf(0.2);
+    for id in ["m00200", "m00230", "m00260", "m00290"] {
+        let (got, _) = numbers(&shown(&r, id).ok_or("nothing shown")?);
+        assert!(got.len() == 1 && (got[0] / t - 1.0).abs() < 1e-6, "{id}: {got:?}, not {t}");
+    }
+    Ok(())
+}
+
+/// The guess values may be far from the answer, and the search must not cross 0, where the stress
+/// has no value and past which it "holds".
+#[test]
+fn a_least_area_far_from_the_guess() -> TestResult {
+    for moment in [1e-3, 1.0, 20.0, 1e4, 1e6, 1e9] {
+        for above in [["b > 0 m", "h > 0 m"], ["0 mm < b", "0 mm < h"]] {
+            let doc = document(
+                &[&format!("M := {moment} kN*m"), "fb := 10 MPa"],
+                &["b := 100 mm", "h := 100 mm"],
+                &["M/(b*h^2/6) <= fb", "h <= 3*b", above[0], above[1]],
+                "[b; h] := minimize(b*h, b, h)",
+                &["b", "h"],
+            );
+            let r = report(&doc)?;
+            assert_eq!(error(&r, "solve1:f"), None, "{moment}");
+            let b = (2.0 * moment * 1e3 / (3.0 * 10e6_f64)).cbrt();
+            for (id, want) in [("m00260", b), ("m00290", 3.0 * b)] {
+                let (got, _) = numbers(&shown(&r, id).ok_or("nothing shown")?);
+                assert!(
+                    got.len() == 1 && (got[0] / want - 1.0).abs() < 1e-6,
+                    "{moment}: {got:?}, not {want}"
+                );
+            }
+        }
+    }
+    Ok(())
+}

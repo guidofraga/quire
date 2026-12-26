@@ -1,6 +1,7 @@
 //! Solve blocks (docs/02-file-format.md §4.10), Mathcad's "Given … Find": constraints on
 //! some unknowns, and a closing `find(x, y)` or `minerr(x, y)` that looks for values meeting
-//! them, starting from the unknowns' guess values.
+//! them, starting from the unknowns' guess values. `minimize(f, x, y)` and `maximize(f, x, y)`
+//! look among those for the ones that make `f` least or greatest ([`crate::optimum`]).
 //!
 //! Every constraint becomes residuals: `a == b` is `a − b`, `a ≤ b` is `max(0, a − b)`. They
 //! are driven to zero by Levenberg–Marquardt with a numerical Jacobian. An inequality is a
@@ -14,6 +15,7 @@ use crate::error::{EvalError, Result, bail};
 use crate::interp::{Interp, Scope};
 use crate::numeric;
 use crate::ops::same_dim;
+use crate::optimum::End;
 use crate::value::{Quantity, Value};
 
 /// How close a constraint must come to count as met: its two sides' difference against the
@@ -33,6 +35,10 @@ pub(crate) enum Mode {
     Find,
     /// The values that come closest, whether or not they meet every constraint.
     Minerr,
+    /// The values that meet every constraint and make the function least, or an error.
+    Minimize,
+    /// The same, for the greatest.
+    Maximize,
 }
 
 /// What the block's last line assigns.
@@ -50,6 +56,8 @@ pub(crate) enum Target {
 #[derive(Debug)]
 pub(crate) struct FindLine {
     pub mode: Mode,
+    /// What `minimize` and `maximize` make least or greatest.
+    pub aim: Option<Expr>,
     pub unknowns: Vec<String>,
     pub target: Target,
 }
@@ -61,12 +69,16 @@ fn strip(e: &Expr) -> &Expr {
     }
 }
 
-const FIND_FORM: &str =
-    "a solve block ends with find(x, y) or minerr(x, y), the unknowns as names: [x; y] := find(x, y)";
+const FIND_FORM: &str = "a solve block ends with find(x, y), minerr(x, y), minimize(f, x, y) or maximize(f, x, y), the unknowns as names: [x; y] := find(x, y)";
 
 /// Whether `name` is a solve block's closing function.
 pub(crate) fn is_find(name: &str) -> bool {
-    matches!(name, "find" | "Find" | "minerr" | "Minerr")
+    matches!(name, "find" | "Find" | "minerr" | "Minerr") || is_optimum(name)
+}
+
+/// Whether `name` is a closing function whose first argument is what it makes least or greatest.
+pub(crate) fn is_optimum(name: &str) -> bool {
+    matches!(name, "minimize" | "Minimize" | "minimise" | "maximize" | "Maximize" | "maximise")
 }
 
 pub(crate) fn find_line(e: &Expr) -> Result<FindLine> {
@@ -78,14 +90,31 @@ pub(crate) fn find_line(e: &Expr) -> Result<FindLine> {
     let mode = match name.as_str() {
         "find" | "Find" => Mode::Find,
         "minerr" | "Minerr" => Mode::Minerr,
+        "minimize" | "Minimize" | "minimise" => Mode::Minimize,
+        "maximize" | "Maximize" | "maximise" => Mode::Maximize,
         _ => bail!("{FIND_FORM}"),
     };
+    let (aim, args) = match (is_optimum(name), args.split_first()) {
+        (true, Some((f, rest))) if !rest.is_empty() => (Some(f), rest),
+        (true, _) => {
+            bail!("{name} needs what it works on and the unknowns: {name}(x*y, x, y)")
+        }
+        (false, _) => (None, args.as_slice()),
+    };
+    if aim.is_some_and(|a| matches!(strip(a), Expr::Define { .. })) {
+        bail!("{name} works on an expression, like x*y: definitions (:=) go above Given");
+    }
     if args.is_empty() {
         bail!("{name} needs the unknowns it looks for: {name}(x, y)");
     }
     let mut unknowns: Vec<String> = Vec::new();
     for a in args {
-        let Expr::Ident(n) = strip(a) else { bail!("{name} takes the unknowns as names, like {name}(x, y)") };
+        let Expr::Ident(n) = strip(a) else {
+            if aim.is_some() {
+                bail!("{name} takes the unknowns as names, after what it works on: {name}(x*y, x, y)");
+            }
+            bail!("{name} takes the unknowns as names, like {name}(x, y)")
+        };
         if unknowns.contains(n) {
             bail!("{n} appears twice among the unknowns");
         }
@@ -115,7 +144,8 @@ pub(crate) fn find_line(e: &Expr) -> Result<FindLine> {
         }
         Some(_) => bail!("the left side of := is a name, or names for each unknown, like [x; y]"),
     };
-    Ok(FindLine { mode, unknowns, target })
+    let aim = aim.cloned();
+    Ok(FindLine { mode, aim, unknowns, target })
 }
 
 /// One relation of a constraint: `lo == hi`, or `lo ≤ hi` (a strict `<` reads the same).
@@ -246,6 +276,18 @@ struct Problem<'a, 'i, 'e> {
 }
 
 impl Problem<'_, '_, '_> {
+    /// The value of what `minimize` or `maximize` works on, at `x`.
+    fn aim(&mut self, x: &[f64], aim: &Expr) -> Result<Quantity> {
+        for ((n, v), d) in self.names.iter().zip(x).zip(&self.dims) {
+            self.scope.bind(n, Value::Num(Quantity::new(*v, *d)));
+        }
+        match self.interp.eval(self.scope, aim)? {
+            Value::Num(q) if q.v.is_finite() => Ok(q),
+            Value::Num(_) => bail!("what the last line works on has no finite value at the guess values"),
+            v => bail!("the last line works on a number, and this is {}", v.kind()),
+        }
+    }
+
     /// Every relation's element pairs at `x`. An error names the constraint it comes from.
     fn pairs(&mut self, x: &[f64]) -> std::result::Result<Vec<Pair>, Failure> {
         for ((n, v), d) in self.names.iter().zip(x).zip(&self.dims) {
@@ -419,6 +461,208 @@ fn levenberg_marquardt(
     Ok(x)
 }
 
+/// The size of each constraint's terms at a point, with how much they change over the unknowns' own
+/// size: what its two sides' difference is measured against.
+fn sizes(pairs: &[Pair], jac: &[f64], typical: &[f64]) -> Vec<f64> {
+    let n = typical.len();
+    let of = |(i, q): (usize, &Pair)| {
+        let slope: f64 =
+            typical.iter().enumerate().map(|(j, t)| numeric::el(jac, n, i, j).unwrap_or(0.0).abs() * t).sum();
+        let s = q.lo.abs().max(q.hi.abs()).max(slope);
+        if s.is_finite() && s > 0.0 { s } else { 1.0 }
+    };
+    pairs.iter().enumerate().map(of).collect()
+}
+
+/// A constraint that only limits one unknown, as `b > 0` does.
+struct Bound {
+    /// Its place among the constraints.
+    place: usize,
+    unknown: usize,
+    at: f64,
+    upper: bool,
+}
+
+impl Bound {
+    fn crossed(&self, x: &[f64]) -> bool {
+        x.get(self.unknown).is_some_and(|v| if self.upper { *v > self.at } else { *v < self.at })
+    }
+}
+
+/// `x` with the unknowns that are past their bounds by more than `slack` that near them.
+fn kept_in(x: &[f64], bounds: &[Bound], slack: &[f64]) -> Vec<f64> {
+    let mut x = x.to_vec();
+    for b in bounds {
+        let s = slack.get(b.unknown).copied().unwrap_or(0.0);
+        let near = if b.upper { b.at + s } else { b.at - s };
+        if let Some(v) = x.get_mut(b.unknown) {
+            *v = if b.upper { v.min(near) } else { v.max(near) };
+        }
+    }
+    x
+}
+
+/// The values that make `aim` least or greatest, and the size of each constraint there.
+///
+/// Everything is scaled by the guess values. Where the answer is far from them the search starts
+/// again from it: what is small next to a poor guess may be all there is of a constraint.
+fn optimum(
+    p: &mut Problem,
+    aim: &Expr,
+    mode: Mode,
+    start: &[f64],
+    typical: &[f64],
+    equal: &[bool],
+) -> std::result::Result<(Vec<f64>, Vec<f64>), Failure> {
+    let fail = |e: EvalError| Failure { line: None, message: e.message };
+    let sign = if mode == Mode::Maximize { -1.0 } else { 1.0 };
+    // the function, and by how much each constraint is not met
+    let values = |p: &mut Problem, x: &[f64]| -> Result<Vec<f64>> {
+        let mut v = vec![sign * p.aim(x, aim)?.v];
+        if !p.relations.is_empty() {
+            let pairs = p.pairs(x).map_err(|f| EvalError::new(f.message))?;
+            v.extend(pairs.iter().map(|q| q.lo - q.hi));
+        }
+        Ok(v)
+    };
+    let limits =
+        |p: &mut Problem, x: &[f64]| if p.relations.is_empty() { Ok(Vec::new()) } else { p.pairs(x) };
+
+    let first = limits(p, start)?;
+    let unknown = |e: &Expr| match strip(e) {
+        Expr::Ident(n) => p.names.iter().position(|m| m == n),
+        _ => None,
+    };
+    let fixed = |e: &Expr| {
+        let reads =
+            |n: &String| crate::uses::line(e, &crate::uses::Name::Variable(n.clone()), &[]).body.outside;
+        !p.names.iter().any(reads)
+    };
+    let mut bounds = Vec::new();
+    for (i, q) in first.iter().enumerate() {
+        let Some(rel) = p.owner.get(i).and_then(|k| p.relations.get(*k)).filter(|r| !r.equal) else {
+            continue;
+        };
+        if let Some(unknown) = unknown(&rel.lo).filter(|_| fixed(&rel.hi)) {
+            bounds.push(Bound { place: i, unknown, at: q.hi, upper: true });
+        } else if let Some(unknown) = unknown(&rel.hi).filter(|_| fixed(&rel.lo)) {
+            bounds.push(Bound { place: i, unknown, at: q.lo, upper: false });
+        }
+    }
+
+    // Past a bound is another problem, which the search must not find its way into. Where something
+    // has no value on the bound itself, such as the 0 of `b > 0` in M/b, it is a wall; past any
+    // other, all but the bound stays as it is just past it, so no pole further off is in reach.
+    let walled = |p: &mut Problem, x: &[f64], typical: &[f64]| -> Result<Vec<f64>> {
+        if bounds.iter().all(|b| !b.crossed(x)) {
+            return values(p, x);
+        }
+        values(p, &kept_in(x, &bounds, &[]))?;
+        let slack: Vec<f64> = typical.iter().map(|t| 1e-3 * t).collect();
+        let mut v = values(p, &kept_in(x, &bounds, &slack))?;
+        for b in &bounds {
+            if let (Some(v), Some(x)) = (v.get_mut(b.place + 1), x.get(b.unknown)) {
+                *v = if b.upper { x - b.at } else { b.at - x };
+            }
+        }
+        Ok(v)
+    };
+    let mut x = start.to_vec();
+    if walled(p, &x, typical).is_err() {
+        // a guess on the wrong side of a wall: as far on the right one
+        for b in &bounds {
+            if b.crossed(&x)
+                && let Some(v) = x.get_mut(b.unknown)
+            {
+                *v = 2.0 * b.at - *v;
+            }
+        }
+    }
+    let mut typical = typical.to_vec();
+    let mut size = Vec::new();
+    let mut tries = 4;
+    for _ in 0..10 {
+        let here = walled(p, &x, &typical).map_err(fail)?;
+        let jac = jacobian(&mut |x| walled(p, x, &typical), &x, &here, &typical).map_err(fail)?;
+        let (slope, slopes) = jac.split_at_checked(x.len()).unwrap_or((&jac, &[]));
+        let pairs = limits(p, &x)?;
+        size = sizes(&pairs, slopes, &typical);
+        // the function against how much it changes over the unknowns' own size
+        let scale = slope.iter().zip(&typical).map(|(s, t)| (s * t).abs()).fold(0.0, f64::max);
+        let worth = here.first().copied().unwrap_or(0.0).abs();
+        let scale = [scale, worth].into_iter().find(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
+        let of = typical.clone();
+        let real = |z: &[f64]| -> Vec<f64> { z.iter().zip(&of).map(|(a, t)| a * t).collect() };
+        let mut all = |z: &[f64]| -> Result<Vec<f64>> {
+            let v = walled(p, &real(z), &of)?;
+            Ok(v.iter().zip([&scale].into_iter().chain(&size)).map(|(a, s)| a / s).collect())
+        };
+        let z: Vec<f64> = x.iter().zip(&typical).map(|(a, t)| a / t).collect();
+        let nothing = |message: &str| Err(Failure { line: None, message: message.into() });
+        // one side many times the other: first to where the constraints hold, and from there
+        let poor = |(q, eq): (&Pair, &bool)| {
+            let off = if *eq { (q.lo - q.hi).abs() } else { q.lo - q.hi };
+            off > 0.8 * q.lo.abs().max(q.hi.abs())
+        };
+        if tries > 0
+            && pairs.iter().zip(equal).any(poor)
+            && let Some(z) = crate::optimum::meet(&mut all, &z, equal).map_err(fail)?
+        {
+            tries -= 1;
+            x = real(&z);
+            for (t, a) in typical.iter_mut().zip(&z) {
+                *t *= if a.abs() > 1e-3 { a.abs() } else { 1.0 };
+            }
+            continue;
+        }
+        let found = match crate::optimum::minimum(&mut all, &z, equal).map_err(fail)? {
+            End::Unmet(unmet) => match crate::optimum::meet(&mut all, &z, equal).map_err(fail)? {
+                Some(z) if tries > 0 => {
+                    tries -= 1;
+                    x = real(&z);
+                    for (t, a) in typical.iter_mut().zip(&z) {
+                        *t *= if a.abs() > 1e-3 { a.abs() } else { 1.0 };
+                    }
+                    continue;
+                }
+                _ => unmet,
+            },
+            End::Found(z) => z,
+            End::Endless if mode == Mode::Minimize => {
+                return nothing(
+                    "It has no least value here: it goes on falling as the unknowns change. Add a constraint that limits them",
+                );
+            }
+            End::Endless => {
+                return nothing(
+                    "It has no greatest value here: it goes on growing as the unknowns change. Add a constraint that limits them",
+                );
+            }
+            End::Restless => {
+                return nothing(
+                    "The search did not come to rest near the guess values: try other guess values",
+                );
+            }
+        };
+        x = real(&found);
+        // on a bound is on it, not in the last digits past it
+        let inside = kept_in(&x, &bounds, &[]);
+        if values(p, &inside).is_ok() {
+            x = inside;
+        }
+        let far = |a: &f64| a.abs() > 5.0 || (a.abs() < 0.2 && a.abs() > 1e-7);
+        if !found.iter().any(far) {
+            break;
+        }
+        for (t, a) in typical.iter_mut().zip(&found) {
+            if far(a) {
+                *t *= a.abs().max(1e-3);
+            }
+        }
+    }
+    Ok((x, size))
+}
+
 /// Solve the block: `line` names the unknowns and `x0` are their guess values; `relations` are its
 /// constraints' relations (there are `lines` constraints). `fmt` writes an amount for a message.
 pub(crate) fn solve(
@@ -435,7 +679,7 @@ pub(crate) fn solve(
     let start: Vec<f64> = x0.iter().map(|q| q.v).collect();
     let typical: Vec<f64> = start.iter().map(|v| if *v != 0.0 { v.abs() } else { 1.0 }).collect();
     let mut p = Problem { interp, scope, names, dims: dims.clone(), relations, owner: Vec::new() };
-    let first = p.pairs(&start)?;
+    let first = if relations.is_empty() { Vec::new() } else { p.pairs(&start)? };
     let owner = p.owner.clone();
     let equal: Vec<bool> = owner.iter().map(|k| relations.get(*k).is_some_and(|r| r.equal)).collect();
     let line_of = |i: usize| owner.get(i).and_then(|k| relations.get(*k)).map_or(0, |r| r.line);
@@ -449,24 +693,12 @@ pub(crate) fn solve(
     let d0: Vec<f64> = first.iter().map(|q| q.lo - q.hi).collect();
     let jac0 = jacobian(&mut |x| raw(&mut p, x), &start, &d0, &typical).map_err(fail)?;
     let n = start.len();
-    let size: Vec<f64> = first
-        .iter()
-        .enumerate()
-        .map(|(i, q)| {
-            let slope: f64 = (0..n)
-                .map(|j| {
-                    numeric::el(&jac0, n, i, j).unwrap_or(0.0).abs() * typical.get(j).copied().unwrap_or(1.0)
-                })
-                .sum();
-            let s = q.lo.abs().max(q.hi.abs()).max(slope);
-            if s.is_finite() && s > 0.0 { s } else { 1.0 }
-        })
-        .collect();
+    let mut size = sizes(&first, &jac0, &typical);
     // minerr's best fit is the least sum of squares in SI; find only needs zero residuals,
     // and reaches them more surely when each is relative
     let weight: Vec<f64> = match mode {
-        Mode::Find => size.iter().map(|s| 1.0 / s).collect(),
         Mode::Minerr => vec![1.0; size.len()],
+        _ => size.iter().map(|s| 1.0 / s).collect(),
     };
     let mut active = vec![false; first.len()];
     let residuals = |p: &mut Problem, x: &[f64], mu: f64, active: &[bool]| -> Result<Vec<f64>> {
@@ -486,75 +718,89 @@ pub(crate) fn solve(
             })
             .collect())
     };
-    let met = |d: &[f64], i: usize| {
+    let met_by = |size: &[f64], d: &[f64], i: usize| {
         let v = d.get(i).copied().unwrap_or(0.0);
         let s = size.get(i).copied().unwrap_or(1.0);
         if equal.get(i).copied().unwrap_or(true) { v.abs() <= TOL * s } else { v <= TOL * s }
     };
 
-    // a guess where nothing changes the residuals gives the search no direction
-    let r0 = residuals(&mut p, &start, 1.0, &active).map_err(fail)?;
-    let j0 = jacobian(&mut |x| residuals(&mut p, x, 1.0, &active), &start, &r0, &typical).map_err(fail)?;
     let mut x = start.clone();
-    let mut stuck = flat(&j0, &r0, &typical).map_err(fail)?;
-    if stuck && mode == Mode::Find {
-        // the residuals have no slope at a guess such as w = 0 for w^2 == 2: look a little to
-        // either side, nearest first, for a point they do change at
-        'nudge: for scale in [1e-2, 1e-1, 1.0] {
-            for pass in 0..NUDGES.len() {
-                let trial: Vec<f64> = start
-                    .iter()
-                    .zip(&typical)
-                    .enumerate()
-                    .map(|(j, (v, t))| {
-                        v + t * scale * NUDGES.get((j + pass) % NUDGES.len()).copied().unwrap_or(1.0)
-                    })
-                    .collect();
-                let Ok(r) = residuals(&mut p, &trial, 1.0, &active) else { continue };
-                let Ok(jt) = jacobian(&mut |x| residuals(&mut p, x, 1.0, &active), &trial, &r, &typical)
-                else {
-                    continue;
-                };
-                if !flat(&jt, &r, &typical).unwrap_or(true) {
-                    x = trial;
-                    stuck = false;
-                    break 'nudge;
+    if let Some(aim) = &line.aim {
+        // f(x, y) named by itself, as Mathcad writes it
+        let aim = match strip(aim) {
+            Expr::Ident(f) if matches!(p.scope.get(&crate::interp::func_key(f, n)), Some(crate::interp::Binding::Func(g)) if g.params.len() == n) => {
+                Expr::Call(f.clone(), names.iter().map(|n| Expr::Ident(n.clone())).collect())
+            }
+            other => other.clone(),
+        };
+        (x, size) = optimum(&mut p, &aim, mode, &start, &typical, &equal)?;
+    } else {
+        // a guess where nothing changes the residuals gives the search no direction
+        let r0 = residuals(&mut p, &start, 1.0, &active).map_err(fail)?;
+        let j0 =
+            jacobian(&mut |x| residuals(&mut p, x, 1.0, &active), &start, &r0, &typical).map_err(fail)?;
+        let mut stuck = flat(&j0, &r0, &typical).map_err(fail)?;
+        if stuck && mode == Mode::Find {
+            // the residuals have no slope at a guess such as w = 0 for w^2 == 2: look a little to
+            // either side, nearest first, for a point they do change at
+            'nudge: for scale in [1e-2, 1e-1, 1.0] {
+                for pass in 0..NUDGES.len() {
+                    let trial: Vec<f64> = start
+                        .iter()
+                        .zip(&typical)
+                        .enumerate()
+                        .map(|(j, (v, t))| {
+                            v + t * scale * NUDGES.get((j + pass) % NUDGES.len()).copied().unwrap_or(1.0)
+                        })
+                        .collect();
+                    let Ok(r) = residuals(&mut p, &trial, 1.0, &active) else { continue };
+                    let Ok(jt) = jacobian(&mut |x| residuals(&mut p, x, 1.0, &active), &trial, &r, &typical)
+                    else {
+                        continue;
+                    };
+                    if !flat(&jt, &r, &typical).unwrap_or(true) {
+                        x = trial;
+                        stuck = false;
+                        break 'nudge;
+                    }
                 }
             }
         }
-    }
-    if stuck {
-        if mode == Mode::Find {
-            return Err(Failure {
+        if stuck {
+            if mode == Mode::Find {
+                return Err(Failure {
                 line: None,
                 message: "The constraints don't change near the guess values, so the search has no direction to go: try other guess values".into(),
             });
-        }
-    } else {
-        let inequalities = equal.iter().any(|e| !e);
-        let mut mu = 1.0;
-        for &m in if inequalities { PENALTIES } else { &PENALTIES[..1] } {
-            mu = m;
-            x = levenberg_marquardt(&mut |x| residuals(&mut p, x, mu, &active), x, &typical).map_err(fail)?;
-            let d = raw(&mut p, &x).map_err(fail)?;
-            if (0..d.len()).all(|i| equal.get(i).copied().unwrap_or(true) || met(&d, i)) {
-                break;
             }
-        }
-        // an inequality the penalty pushed against but couldn't quite meet: hold it to its bound
-        for _ in 0..active.len() {
-            let d = raw(&mut p, &x).map_err(fail)?;
-            let mut more = false;
-            for (i, v) in d.iter().enumerate() {
-                if !equal.get(i).copied().unwrap_or(true) && !active[i] && *v > 0.0 {
-                    active[i] = true;
-                    more = true;
+        } else {
+            let inequalities = equal.iter().any(|e| !e);
+            let mut mu = 1.0;
+            for &m in if inequalities { PENALTIES } else { &PENALTIES[..1] } {
+                mu = m;
+                x = levenberg_marquardt(&mut |x| residuals(&mut p, x, mu, &active), x, &typical)
+                    .map_err(fail)?;
+                let d = raw(&mut p, &x).map_err(fail)?;
+                if (0..d.len()).all(|i| equal.get(i).copied().unwrap_or(true) || met_by(&size, &d, i)) {
+                    break;
                 }
             }
-            if !more {
-                break;
+            // an inequality the penalty pushed against but couldn't quite meet: hold it to its bound
+            for _ in 0..active.len() {
+                let d = raw(&mut p, &x).map_err(fail)?;
+                let mut more = false;
+                for (i, v) in d.iter().enumerate() {
+                    if !equal.get(i).copied().unwrap_or(true) && !active[i] && *v > 0.0 {
+                        active[i] = true;
+                        more = true;
+                    }
+                }
+                if !more {
+                    break;
+                }
+                x = levenberg_marquardt(&mut |x| residuals(&mut p, x, mu, &active), x, &typical)
+                    .map_err(fail)?;
             }
-            x = levenberg_marquardt(&mut |x| residuals(&mut p, x, mu, &active), x, &typical).map_err(fail)?;
         }
     }
 
@@ -564,7 +810,7 @@ pub(crate) fn solve(
     let is_equal = |i: usize| equal.get(i).copied().unwrap_or(true);
     if mode == Mode::Find && equal.iter().any(|e| !e) && equal.iter().any(|e| *e) {
         let d = raw(&mut p, &x).map_err(fail)?;
-        if !(0..d.len()).all(|i| met(&d, i)) {
+        if !(0..d.len()).all(|i| met_by(&size, &d, i)) {
             let mut roots: Vec<Vec<f64>> = Vec::new();
             for _ in 0..MAX_ROOTS {
                 let deflated = |p: &mut Problem, x: &[f64]| -> Result<Vec<f64>> {
@@ -587,10 +833,10 @@ pub(crate) fn solve(
                     break;
                 };
                 let Ok(d) = raw(&mut p, &y) else { break };
-                if !(0..d.len()).all(|i| !is_equal(i) || met(&d, i)) {
+                if !(0..d.len()).all(|i| !is_equal(i) || met_by(&size, &d, i)) {
                     break;
                 }
-                if (0..d.len()).all(|i| met(&d, i)) {
+                if (0..d.len()).all(|i| met_by(&size, &d, i)) {
                     x = y;
                     break;
                 }
@@ -599,20 +845,20 @@ pub(crate) fn solve(
         }
     }
 
-    let pairs = p.pairs(&x)?;
+    let pairs = if relations.is_empty() { Vec::new() } else { p.pairs(&x)? };
     let d: Vec<f64> = pairs.iter().map(|q| q.lo - q.hi).collect();
     let mut holds = vec![true; lines];
     for i in 0..d.len() {
-        if !met(&d, i)
+        if !met_by(&size, &d, i)
             && let Some(h) = holds.get_mut(line_of(i))
         {
             *h = false;
         }
     }
-    let error = if mode == Mode::Find && holds.iter().any(|h| !h) {
+    let error = if mode != Mode::Minerr && holds.iter().any(|h| !h) {
         // the constraint left furthest from holding, measured against its own terms
         let worst = (0..d.len())
-            .filter(|&i| !met(&d, i))
+            .filter(|&i| !met_by(&size, &d, i))
             .max_by(|&a, &b| {
                 let off = |i: usize| {
                     let v = d.get(i).copied().unwrap_or(0.0);

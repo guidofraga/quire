@@ -436,6 +436,8 @@ export default {
     "help.functions.calculus": "cálculo",
     "help.functions.root": "uma raiz em um intervalo, ou perto de x",
     "help.functions.systems": "sistemas a partir dos valores atuais, ou de um ponto inicial",
+    "help.functions.blocks":
+      "última linha de um bloco de solução (Inserir ▸ Bloco de solução): o menor, o maior ou os valores que atendem",
     "help.functions.linear": "sistemas lineares, interpolação em tabela",
     "help.functions.odes": "EDOs y′ = D(t, y): tabela [t, y] em n + 1 pontos",
     "help.functions.lineFit": "ajuste linear, com unidades (kN/m)",

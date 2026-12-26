@@ -153,8 +153,24 @@ export default {
   "a range, a row and optionally a column": "um intervalo, uma linha e, opcionalmente, uma coluna",
   "a second moment of area": "um momento de inércia",
   "a series is taken around a finite point": "uma série é tomada em torno de um ponto finito",
-  "a solve block ends with find(x, y) or minerr(x, y), the unknowns as names: [x; y] := find(x, y)":
-    "um bloco de solução termina com find(x, y) ou minerr(x, y), com as incógnitas como nomes: [x; y] := find(x, y)",
+  "a solve block ends with find(x, y), minerr(x, y), minimize(f, x, y) or maximize(f, x, y), the unknowns as names: [x; y] := find(x, y)":
+    "um bloco de solução termina com find(x, y), minerr(x, y), minimize(f, x, y) ou maximize(f, x, y), com as incógnitas como nomes: [x; y] := find(x, y)",
+  "{name} works on an expression, like x*y: definitions (:=) go above Given":
+    "{name} trabalha com uma expressão, como x*y: definições (:=) vão acima de Given",
+  "{name} needs what it works on and the unknowns: {name}(x*y, x, y)":
+    "{name} precisa do que vai calcular e das incógnitas: {name}(x*y, x, y)",
+  "what the last line works on has no finite value at the guess values":
+    "o que a última linha otimiza não tem valor finito nos valores iniciais",
+  "the last line works on a number, and this is {1}": "a última linha otimiza um número, e isto é {1}",
+  "{name} takes the unknowns as names, after what it works on: {name}(x*y, x, y)":
+    "{name} recebe as incógnitas como nomes, depois do que vai calcular: {name}(x*y, x, y)",
+  "nothing depends on {n}, so nothing decides its value": "nada depende de {n}, então nada define o valor",
+  "It has no least value here: it goes on falling as the unknowns change. Add a constraint that limits them":
+    "Não há valor mínimo aqui: ele continua caindo conforme as incógnitas mudam. Acrescente uma restrição que as limite",
+  "It has no greatest value here: it goes on growing as the unknowns change. Add a constraint that limits them":
+    "Não há valor máximo aqui: ele continua crescendo conforme as incógnitas mudam. Acrescente uma restrição que as limite",
+  "The search did not come to rest near the guess values: try other guess values":
+    "A busca não se estabilizou perto dos valores iniciais: tente outros valores iniciais",
   "a speed": "uma velocidade",
   "a string": "um texto",
   "a temperature": "uma temperatura",

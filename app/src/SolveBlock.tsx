@@ -1,5 +1,5 @@
 // Solve blocks (docs/02-file-format.md §4.10): guess values, Given, the constraints, and a
-// closing `find(x, y)` or `minerr(x, y)`, as one framed region. Each line is edited like a
+// closing `find(x, y)`, `minerr(x, y)` or `minimize(f, x, y)`, as one framed region. Each line is edited like a
 // math region; the engine reports each as `<id>:g<n>`, `<id>:c<n>` and `<id>:f`.
 import { bracketsOf, highlightPair, mathCaret } from "./brackets";
 import { createEffect, createMemo, createRoot, createSignal, Index, on, Show, untrack } from "solid-js";
@@ -342,7 +342,9 @@ export function SolveBody(props: { r: Region }) {
       setActive({ id: r().id, ...(picked ?? all.find((l) => l.key === "given") ?? all[0]) });
     }),
   );
-  const unknowns = () => /\(([^)]*)\)\s*$/.exec(String(r().find ?? ""))?.[1]?.trim() ?? "";
+  // the names at the end of the last line's call: `minimize(b*h, b, h)` has what it makes least first
+  const unknowns = () => /[(,]\s*((?:[\p{L}_][^\s(),]*\s*,\s*)*[\p{L}_][^\s(),]*)\s*\)\s*$/u.exec(named())?.[1] ?? "";
+  const named = () => String(r().find ?? "").replace(/(m(?:in|ax)imi[sz]e\()\s*[\p{L}_][^\s(),]*\s*,/iu, "$1");
   // said once the block is evaluated: the solution, or why there is none
   const status = () => (editing() ? "" : solveWords(r().id));
   return (
