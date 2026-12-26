@@ -16,6 +16,9 @@ import {
   withTypedUnit,
   withoutMark,
   writeChoice,
+  mathBegun,
+  meantAs,
+  withColon,
 } from "./cells";
 import { setState } from "./store";
 import type { RegionView } from "./types";
@@ -224,5 +227,66 @@ describe("subscript, superscript, units and choices in cells", () => {
       null,
     ]);
     expect(replaceMath(rows[0][1], 1, (m) => `${m}2`)).toBe("$`x` and $`y2`");
+  });
+});
+
+describe("math typed in a cell as on the page", () => {
+  const known = (n: string) => ["q", "L", "M", "f.ck", "V", "H"].includes(n);
+
+  it.each([
+    ["L:6 m", "L := 6 m"],
+    ["M:q*L^2/8", "M := q*L^2/8"],
+    ["M:q*L^2/8 =", "M := q*L^2/8 ="],
+    ["f_ck:25 MPa", "f_ck := 25 MPa"],
+    ["f(x):x^2+q", "f(x) := x^2+q"],
+    ["W:0.8*q*L", "W := 0.8*q*L"],
+    ["x:-3", "x := -3"],
+    ["Area:20 cm^2", "Area := 20 cm^2"],
+  ])("%s defines", (typed, as) => expect(withColon(typed, known)).toBe(as));
+
+  it.each([
+    "Item:3",
+    "Rev:01",
+    "Total: 5 kN",
+    "Fase:final",
+    "Fase:1 inicial",
+    "A1:B3",
+    "C20:25",
+    "8:30",
+    "Obs:ver 3",
+    "http://x.y",
+    "x:y",
+    "L:",
+    "L:6 m comprido",
+    "a:b:c",
+    "L:6 m, 8 m",
+    'n:"a"',
+  ])("%s stays a label", (typed) => {
+    expect(withColon(typed, known)).toBe(typed);
+    expect(fromTyped(typed, () => false, known)).toBe(typed);
+  });
+
+  it("a formula goes on as one as soon as it is one", () => {
+    expect(mathBegun("M:=", known)).toBe("M:=");
+    expect(mathBegun("M", known)).toBeNull();
+    expect(mathBegun("L:6", known)).toBe("L := 6");
+    expect(mathBegun("M<=6", known)).toBe("M<=6");
+    // these may go on as words
+    for (const t of ["Item:3", "L > 6", "N<=6", "=M<=6", "$M<=6", "Total ="]) expect(mathBegun(t, known), t).toBeNull();
+  });
+
+  it("the unit of a result of names the document has", () => {
+    expect(splitTypedUnit("M/2 = kN*m", known)).toEqual({ typed: "M/2 =", unit: "kN*m" });
+    expect(splitTypedUnit("M = kN*m", known)).toEqual({ typed: "M =", unit: "kN*m" });
+    // another value, words, or names it hasn't: as typed
+    for (const t of ["M = V", "M = 5 kN", "N = kN", "M = alto", "=M/2", "M := 5 kN"])
+      expect(splitTypedUnit(t, known), t).toEqual({ typed: t });
+  });
+
+  it("says how a formula left as text is written", () => {
+    expect(meantAs("M = q*L^2/8")).toBe("M := q*L^2/8");
+    expect(meantAs("L: 6 m")).toBe("L := 6 m");
+    for (const t of ["Total", "Total =", "Nota: ver item 3", "=B2*2", "x := 3", "5 kN"])
+      expect(meantAs(t), t).toBeNull();
   });
 });

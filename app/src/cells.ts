@@ -241,6 +241,71 @@ const subscripts = (math: string, kept: (name: string) => boolean) =>
 
 const DEFINITION = /^\s*\p{L}[\p{L}\p{N}_.]*\s*(?:\([^()]*\)\s*)?:=\s*\S/u;
 
+/** `L:6 m`, as a definition is typed on the page: the name with nothing between it, the `:` and what follows. */
+const COLON = /^\s*(\p{L}[\p{L}\p{N}_.]*(?:\([^():]*\))?):(?=[^\s:=/\\])([^:"'`$]+)$/u;
+
+const SYMBOL = /^(?:\p{L}{1,2}|\p{L}+[._][\p{L}\p{N}_.]+)(?:\(|$)/u;
+
+/** The units people write in tables; the document's own come with what it knows. */
+export const UNITS = new Set(
+  `m cm mm km um nm in ft yd mi N kN MN daN kgf tf tonf lbf kip Pa kPa MPa GPa bar psi ksi atm g kg mg t lb
+   s ms min h d Hz kHz rpm A mA V kV W kW MW J kJ MJ kWh Wh ohm F C K L mL l ml ha deg rad mol %`.split(/\s+/),
+);
+const onlyUnits = (text: string, known: (name: string) => boolean) =>
+  /^[^=<>:;,!?"$]+$/.test(text) &&
+  !/[\p{L}\p{N})]\s+[\p{L}\p{N}(]/u.test(text.trim()) &&
+  (text.match(/[\p{L}°%]+/gu) ?? []).every((u) => UNITS.has(u) && !known(u)) &&
+  /[\p{L}°%]/u.test(text);
+
+/** Whether an expression is all numbers with units and names the document defines. */
+function allKnown(math: string, known: (name: string) => boolean): boolean {
+  const bare = math.replace(AMOUNT, (a) =>
+    onlyUnits(a.replace(/^\d\s*'?/, ""), () => false) ? "0" : a.replace(/^\d/, "0 "),
+  );
+  if (/[\p{L}\p{N})]\s+[\p{L}\p{N}(]/u.test(bare) || /[=<>≤≥;,]\s*$|^\s*[*/^)]/.test(bare)) return false;
+  return [...bare.matchAll(/(?<name>\p{L}[\p{L}\p{N}_.]*)\s*(?<call>\()?/gu)].every(
+    ({ groups }) => groups!.call || known(groups!.name) || known(groups!.name.replace(/_(?=[\p{L}\p{N}])/gu, ".")),
+  );
+}
+
+/** `L:6 m` as `L := 6 m`, when what follows is math; labels (`Fase:final`, `Escala 1:50`) stay as typed. */
+export function withColon(typed: string, known: (name: string) => boolean): string {
+  const m = COLON.exec(typed);
+  // C20:25 and A1:B3 name a class or a range
+  if (!m || /^[A-Z]{1,3}\d+$/.test(m[1])) return typed;
+  const [head, tail] = [m[1], m[2].replace(SHOWS, "")];
+  // `Item:3` numbers something; `L:3` and `f.ck:25` have a symbol's name
+  if (!SYMBOL.test(head) && /^[\s\d.,]+$/.test(m[2])) return typed;
+  const params = /\(([^)]*)\)$/.exec(head)?.[1].split(/[,;]/) ?? [];
+  const has = (n: string) => known(n) || params.some((p) => p.trim() === n);
+  return tail.trim() &&
+    !/[,;]/.test(tail.replace(/\([^()]*\)|\[[^\]]*\]/g, "").replace(/\d,\d/g, "")) &&
+    allKnown(tail, has)
+    ? `${head} := ${m[2]}`
+    : typed;
+}
+
+/** Whether what is typed so far is math already, for the cell to go on as a formula: a definition begun, or a check. */
+export function mathBegun(typed: string, known: (name: string) => boolean): string | null {
+  if (typed.includes("$") || isFormula(typed)) return null;
+  if (/^\s*\p{L}[\p{L}\p{N}_.]*(?:\([^():]*\))?\s*:=/u.test(typed)) return typed.trim();
+  // `L:6`: a symbol of a letter or two, or one with a subscript; `Item:3` waits for the whole cell
+  if (/^\s*(?:\p{L}{1,2}|\p{L}+[._][\p{L}\p{N}]+):/u.test(typed)) {
+    const as = withColon(typed, known);
+    if (as !== typed) return as.trim();
+  }
+  // `<=` is math's; `L > 6 m` may go on as a label, and waits for the whole cell
+  return /<=|>=|[≤≥]/.test(typed) && asks(typed, known) ? typed.trim() : null;
+}
+
+/** A cell that stays text and may have been meant as math: how it would be written. */
+export function meantAs(typed: string): string | null {
+  const m = /^\s*(\p{L}[\p{L}\p{N}_.]*)\s*(?::\s*|=\s*)(?=.*\d|.*[*/^+])([^=:<>"$?!]+)$/u.exec(typed);
+  // two words side by side are a sentence
+  if (!m || /\p{L}\s+\p{L}|[\d)]\s+\d/u.test(m[2])) return null;
+  return `${m[1]} := ${m[2].trim()}`;
+}
+
 const COMPARES = /<=|>=|[<>≤≥]/;
 /** A number with its unit, `4.5 kN/m^2`. */
 const AMOUNT = /\d\s*'?[\p{L}°%‰]+(?:\^-?\d+)?(?:\s*[*·/]\s*'?[\p{L}°]+(?:\^-?\d+)?)*/gu;
@@ -275,6 +340,7 @@ export function fromTyped(
   known: (name: string) => boolean = () => false,
 ): string {
   if (isFormula(typed) || typed.includes("`")) return typed;
+  typed = withColon(typed, known);
   if ((DEFINITION.test(typed) && !typed.includes("$")) || asks(typed, known))
     return `$\`${subscripts(typed.trim(), kept)}\``;
   return typed.replace(/\$(?=[^\s$])([^$]*[^\s$])\$(?!\d)/g, (_, math: string) => `$\`${subscripts(math, kept)}\``);
@@ -333,7 +399,15 @@ export function withTypedUnit(typed: string, raw: string, unit: string | undefin
 }
 
 /** The unit typed after the `=` of a cell that is only math, and the cell without it. */
-export function splitTypedUnit(typed: string): { typed: string; unit?: string } {
+export function splitTypedUnit(
+  typed: string,
+  known: (name: string) => boolean = () => false,
+): { typed: string; unit?: string } {
+  // `M/2 = kN*m`, of names the document has
+  const shown = /^([^=$`]*[^=$`:<>!≠]=)\s*([^=$`]+)$/u.exec(typed);
+  if (shown && !isFormula(typed) && asks(shown[1], known) && onlyUnits(shown[2], known))
+    return { typed: shown[1], unit: shown[2].trim() };
+  typed = withColon(typed, known);
   const whole = /^\s*\$([^$]+)\$\s*$/.exec(typed);
   const math = whole ? whole[1] : DEFINITION.test(typed) && !typed.includes("$") ? typed : null;
   const m = math && /^([^"]*(?<![=:<>!≠])=)(?!=)\s*('?[\p{L}°%‰][\p{L}\p{N}°%‰'.*·/^()\s-]*)$/u.exec(math);

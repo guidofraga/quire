@@ -202,9 +202,14 @@ export interface InlineHost {
   then?: string;
   /** Out of the formula, into the text (`at`: where the caret was on screen, for ↑ ↓). */
   exit(how: Exit, at: Spot | null): void;
-  undo(redo: boolean): void;
+  /** The history it goes by; without it, one of its own. */
+  undo?(redo: boolean): void;
+  /** Undo, with nothing left to undo in a history of its own. */
+  undone?(): void;
+  /** Escape, when it isn't just out of the formula. */
+  cancel?(): void;
   /** The editor's handles for the text around it: its text changed there (an undo), the focus back. */
-  bind(api: { reload(text: string): void; focus(): void }): void;
+  bind?(api: { reload(text: string): void; focus(): void }): void;
 }
 
 export function MathInPlace(props: { r: Region; line?: MathLine; inline?: InlineHost; said: () => Said }) {
@@ -284,6 +289,8 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     const e = s.effect;
     if (!e) return;
     s = { ...s, effect: undefined };
+    // a cell of a table: Enter is its own, not a way out to one side
+    if (inline?.cancel && e.finish) return finish();
     if (inline) {
       const out = exitOf(e);
       if (out) return inline.exit(out, spot(s.caret));
@@ -352,9 +359,9 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
 
   const travel = (redo: boolean) => {
     // in text, one history for the text and its formulas
-    if (inline) return inline.undo(redo);
+    if (inline?.undo) return inline.undo(redo);
     const to = redo ? history.redo() : history.undo();
-    if (!to) return;
+    if (!to) return redo ? undefined : inline?.undone?.();
     s = to;
     changed({ record: false });
   };
@@ -1133,6 +1140,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
       case "Escape": {
         e.preventDefault();
         // in text: back to the text, right after the formula; Esc there ends the text's edit
+        if (inline?.cancel) return inline.cancel();
         if (inline) return inline.exit({ leave: "after" }, null);
         const at = layout().byId.get(owner)?.region.at;
         commitEditing();
@@ -1279,7 +1287,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     setInPlace(me);
     forgetMeanings(viewId);
     traceName();
-    inline?.bind({ reload, focus: () => sink.focus({ preventScroll: true }) });
+    inline?.bind?.({ reload, focus: () => sink.focus({ preventScroll: true }) });
     // Backspace into the formula from the text after it: its last character goes
     if (inline?.then) press(inline.then);
   });

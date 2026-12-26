@@ -760,6 +760,9 @@ export default {
 
     "table.table": "Tabela",
     "table.named": "Tabela {name}",
+    "table.tip.empty":
+      "“L := 6 m” define, “M =” mostra o resultado, “M <= 60 kN*m” verifica, “=B2*2” calcula com as células",
+    "table.tip.text": "Isto fica como texto. Para virar matemática, escreva {math}",
     "table.selectAll": "Selecionar tudo",
     "table.cell": "Célula {cell}",
     "table.resize": "Arraste para redimensionar · clique duas vezes para ajustar",

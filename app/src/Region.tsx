@@ -2,6 +2,7 @@ import { ChoiceBody, choiceHtml, openChoice } from "./Choice";
 import { showsField, Slider, ValueField } from "./Control";
 import { controlOf } from "./setting";
 import { MathEditor } from "./MathEditor";
+import "./CellFormula";
 import { MathInPlace } from "./MathInPlace";
 import { MathInText } from "./MathInText";
 import { prefs } from "./settings";

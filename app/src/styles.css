@@ -4254,6 +4254,37 @@ table.sheet.formatted tbody td.filled.filled {
   outline-offset: 1px;
 }
 
+/* the formula being written in its cell, as wide as the cell */
+.sheet .cell-formula {
+  position: relative;
+  z-index: 0;
+  display: block;
+  min-width: 80px;
+  cursor: text;
+}
+
+/* over the page under the table, taking no room of its own */
+.sheet-tip {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 8px);
+  left: 0;
+  width: max-content;
+  max-width: 420px;
+  white-space: normal;
+  padding: 4px 8px;
+  border: 1px solid #d3d7de;
+  border-radius: 6px;
+  background: #fff;
+  color: #57606a;
+  font:
+    11px/1.4 -apple-system,
+    system-ui,
+    sans-serif;
+  box-shadow: 0 2px 8px rgba(30, 50, 90, 0.14);
+  pointer-events: none;
+}
+
 .sheet-bar {
   display: flex;
   gap: 10px;
