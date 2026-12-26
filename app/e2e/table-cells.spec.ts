@@ -686,7 +686,7 @@ test("numbers show as money, percentages and dates, and cells take colours", asy
   await cell(page, 4, 1).click();
   await page.keyboard.type("=B4+30");
   await page.keyboard.press("Enter");
-  await expect(cell(page, 4, 1)).toHaveText(/46411$/);
+  await expect(cell(page, 4, 1)).toHaveText(/24\/01\/2027$/);
   await cell(page, 4, 1).click();
   await choose(page, format, { label: "Custom…" });
   await inspector.getByLabel("Pattern").fill("d.m.yyyy");
@@ -912,7 +912,11 @@ test("a date typed in a cell is a day, shown as the cell's format says", async (
   await page.keyboard.type("=A1+7");
   await page.keyboard.press("Enter");
   await expect(cell(page, 0, 0)).toContainText("26/12/2026");
-  await expect(cell(page, 1, 0)).toContainText("46389");
+  await expect(cell(page, 1, 0)).toContainText("02/01/2027");
+  // between two days there is a number of them
+  await page.keyboard.type("=A2-A1");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 2, 0).locator(".cell")).toHaveText("7");
   const inspector = page.locator(".inspector");
   if (!(await inspector.isVisible())) await page.keyboard.press("Meta+Alt+i");
   await cell(page, 0, 0).click();

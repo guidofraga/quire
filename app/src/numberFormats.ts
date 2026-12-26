@@ -61,8 +61,24 @@ export function numberFormats(lang: string | undefined): NumberFormats[] {
   ];
 }
 
-/** Whether a formula gives a day, which reads as a number (46381) until its cell shows dates. */
-export const givesDate = (formula: string) => /^=\s*(DATE|EDATE|EOMONTH)\s*\(/i.test(formula) && closesAtEnd(formula);
+/**
+ * Whether a formula gives a day, which reads as a number (46381) until its cell shows dates. A day and
+ * a number of days is a day (`=A2+30`); between two days (`=A3-A2`) there is a number of them.
+ */
+export function givesDate(formula: string, isDay: (cell: string) => boolean = () => false): boolean {
+  if (/^=\s*(DATE|EDATE|EOMONTH)\s*\(/i.test(formula) && closesAtEnd(formula)) return true;
+  const cell = (ref: string) => isDay(ref.replace(/\$/g, "").toUpperCase());
+  const ends = /^=\s*(?:MIN|MAX)\s*\(\s*(\$?[A-Z]{1,3}\$?\d+)\s*:\s*(\$?[A-Z]{1,3}\$?\d+)\s*\)\s*$/i.exec(formula);
+  if (ends) return cell(ends[1]) && cell(ends[2]);
+  if (!/^=[^+-]+(?:[+-][^+-]+)*$/.test(formula)) return false;
+  let days = 0;
+  for (const [, sign, term] of formula.slice(1).matchAll(/([+-]?)\s*([^+-]+)/g)) {
+    const t = term.trim();
+    if (/^\$?[A-Z]{1,3}\$?\d+$/i.test(t)) days += cell(t) ? (sign === "-" ? -1 : 1) : 0;
+    else if (!/^(?:\d+(?:\.\d+)?|\p{L}[\p{L}\p{N}_.]*)$/u.test(t)) return false;
+  }
+  return days === 1;
+}
 
 /** `=DATE(…)` and nothing after it: `=DATE(…)-A1` is a number of days. */
 function closesAtEnd(formula: string): boolean {
