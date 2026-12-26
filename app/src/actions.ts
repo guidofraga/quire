@@ -32,7 +32,7 @@ import {
   tableHtml,
   tsv,
 } from "./clipboard";
-import { cellName, outline, type Range } from "./formats";
+import { lookOf, outline, type Range } from "./formats";
 import { mergeAt, mergesOf } from "./merges";
 import { closeMenu, type MenuItems, setRegionMenuBuilder } from "./menu";
 import type { Background } from "./pages";
@@ -254,7 +254,7 @@ export function exportRegion(shown: Shown, r: Region): { html: string; text: str
         const m = mergeAt(merges, i, j);
         if (m && (m.r0 !== i || m.c0 !== j)) return null;
         return {
-          ...r.formats?.[cellName(i, j)],
+          ...lookOf(r.formats, i, j),
           edges: outline(r.formats ?? {}, m ?? { r0: i, r1: i, c0: j, c1: j }),
           rows: m ? m.r1 - m.r0 + 1 : 1,
           cols: m ? m.c1 - m.c0 + 1 : 1,

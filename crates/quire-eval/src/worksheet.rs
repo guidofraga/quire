@@ -401,10 +401,22 @@ pub struct Worksheet {
     compared: Option<(crate::value::Quantity, crate::value::Quantity)>,
     /// Each named table's cells as it shows them (`6600 'mm^2`), by name: a choice from it lists them so.
     table_cells: HashMap<String, Vec<Vec<Option<String>>>>,
+    /// What the math in cells of tables was worth where it stands, by its id.
+    cell_math: crate::sheet::MathValues,
     /// Spreadsheets carried in the document, read by `importData`.
     data: Rc<crate::data::DataFiles>,
     /// Steps the plots of this worksheet may still take, all together (see [`budget::MAX_PLOT_STEPS`]).
     plot_steps: u64,
+}
+
+/// The ids of the math that cells of tables hold.
+fn cell_math_ids(regions: &[MathInput]) -> HashSet<&str> {
+    regions
+        .iter()
+        .filter_map(|r| r.table.as_ref())
+        .flat_map(|t| t.math.values())
+        .map(|m| m.id.as_str())
+        .collect()
 }
 
 impl Worksheet {
@@ -419,6 +431,7 @@ impl Worksheet {
             definers: Default::default(),
             compared: None,
             table_cells: Default::default(),
+            cell_math: Default::default(),
             data: Rc::default(),
             plot_steps: budget::MAX_PLOT_STEPS,
         }
@@ -466,11 +479,13 @@ impl Worksheet {
     /// it worked out in order, as [`Worksheet::run`] does.
     pub fn scope_at(&mut self, regions: &[MathInput], index: usize) -> Rc<Env> {
         let parsed: Vec<_> = regions.iter().map(|r| parse(&r.expr)).collect();
+        let in_cells = cell_math_ids(regions);
         for (r, p) in regions.iter().zip(&parsed) {
             if let Ok(e @ Expr::Define { global: true, .. }) = p
                 && r.solve.is_none()
             {
-                self.step(r, e);
+                let o = self.step(r, e);
+                self.keep_cell_math(&in_cells, &o);
             }
         }
         for (i, (r, p)) in regions.iter().zip(&parsed).enumerate().take(index) {
@@ -481,26 +496,44 @@ impl Worksheet {
             } else if let Some(t) = &r.table {
                 self.step_table(r, t);
             } else if let Some(c) = &r.choice {
-                self.step_choice(r, c);
+                let o = self.step_choice(r, c);
+                self.keep_cell_math(&in_cells, &o);
             } else if r.plot.is_none()
                 && let Ok(e) = p
                 && !matches!(e, Expr::Define { global: true, .. })
             {
-                self.step(r, e);
+                let o = self.step(r, e);
+                self.keep_cell_math(&in_cells, &o);
             }
         }
         Rc::clone(&self.globals)
     }
 
+    /// Keeps what a piece of math in a cell was worth, for the formulas that read the cell.
+    fn keep_cell_math(&mut self, in_cells: &HashSet<&str>, o: &Outcome) {
+        if !in_cells.contains(o.id.as_str()) {
+            return;
+        }
+        let v = match (&o.error, &o.value) {
+            (Some(e), _) => Err(e.clone()),
+            (None, Some(v)) => Ok(v.clone()),
+            (None, None) => return,
+        };
+        self.cell_math.insert(o.id.clone(), v);
+    }
+
     /// Evaluate regions in order: `≡` definitions first, then everything top to bottom.
     pub fn run(&mut self, regions: &[MathInput]) -> Vec<Outcome> {
         let parsed: Vec<_> = regions.iter().map(|r| parse(&r.expr)).collect();
+        let in_cells = cell_math_ids(regions);
         let mut out: Vec<Option<Outcome>> = vec![None; regions.len()];
         for ((r, p), slot) in regions.iter().zip(&parsed).zip(out.iter_mut()) {
             if let Ok(e @ Expr::Define { global: true, .. }) = p
                 && r.solve.is_none()
             {
-                *slot = Some(self.step(r, e));
+                let o = self.step(r, e);
+                self.keep_cell_math(&in_cells, &o);
+                *slot = Some(o);
             }
         }
         for (i, (r, p)) in regions.iter().zip(&parsed).enumerate() {
@@ -531,6 +564,7 @@ impl Worksheet {
             } else {
                 continue;
             };
+            self.keep_cell_math(&in_cells, &outcome);
             if let Some(slot) = out.get_mut(i) {
                 *slot = Some(outcome);
             }
@@ -916,7 +950,8 @@ impl Worksheet {
             .with_marked_units(self.settings.marked_units)
             .with_data(Rc::clone(&self.data));
         let mut scope = Scope::new(&globals);
-        let (cells, value, written) = crate::sheet::evaluate(t, &mut interp, &mut scope, &self.settings);
+        let (cells, value, written) =
+            crate::sheet::evaluate(t, &self.cell_math, &mut interp, &mut scope, &self.settings);
         // in the order they are written: the first units in a table are its working units
         // (`4.5 kN/m` and `100 N` → kN/m, not N/m)
         let mut units = written;
@@ -984,6 +1019,9 @@ impl Worksheet {
                 let source = source.trim();
                 match self.globals.get(source) {
                     _ if source.is_empty() => Err("choose the table its options come from".to_string()),
+                    _ if *column == 0 => {
+                        Err("the column of a choice is a whole number, 1 for the first".to_string())
+                    }
                     Some(Binding::Val(Value::Matrix(m))) => {
                         let col = column.saturating_sub(1);
                         if col >= m.cols {

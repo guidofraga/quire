@@ -1,6 +1,7 @@
 import { createEffect, createRoot, on, onCleanup, onMount, Show } from "solid-js";
 import { esc, mathml } from "./math";
 import { phone } from "./phone";
+import { Guard } from "./Guard";
 import { ValueSheet } from "./ValueSheet";
 import { unwrap } from "solid-js/store";
 import {
@@ -1604,7 +1605,9 @@ export function App() {
             <FindBar />
           </div>
           {/* stays mounted so hiding and showing it can slide, like the notebook sidebar */}
-          <Inspector collapsed={!state.inspector} onErrors={openErrorsMenu} onChecks={openChecksMenu} />
+          <Guard>
+            <Inspector collapsed={!state.inspector} onErrors={openErrorsMenu} onChecks={openChecksMenu} />
+          </Guard>
         </div>
       </div>
       <ContextMenu />

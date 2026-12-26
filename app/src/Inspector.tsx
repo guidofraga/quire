@@ -1,4 +1,5 @@
 // Inspector: properties of the selected region, the document and its pages.
+import { evaluationOrder } from "./evalKey";
 import { NOTE_SIDES, type NoteSide, noteSide, setNotePosition } from "./notePosition";
 import {
   activeCell,
@@ -18,6 +19,7 @@ import {
   selectedName,
   setLineWeight,
   activeChoice,
+  renameActiveChoice,
   activeFormat,
   focusTable,
   mathSelected,
@@ -187,10 +189,16 @@ export function FontPicker(props: { value: string | undefined; onChange: (font: 
 }
 
 /** The named tables of the document, for a choice's source. */
-const namedTables = () =>
-  layout()
-    .list.filter((p) => isSheet(p.region) && String(p.region.name ?? "").trim())
-    .map((p) => String(p.region.name).trim());
+/** The named tables worked out before a view: those a choice there can pick from. */
+const namedTables = (view: string) => {
+  const order = evaluationOrder(state.doc.regions);
+  const id = view.replace(/:m\d+$/, "");
+  const at = order.findIndex((r) => r.id === id);
+  return order
+    .slice(0, Math.max(0, at))
+    .filter((r) => isSheet(r) && r.name?.trim())
+    .map((r) => r.name!.trim());
+};
 
 /**
  * A choice (Choice.tsx): its variable, where its options come from (a table, or a list written
@@ -208,7 +216,7 @@ function ChoiceFields(props: {
   const fromList = () => Array.isArray(props.c.options);
   const view = () => state.views[props.id]?.choice;
   const tables = () => {
-    const names = namedTables();
+    const names = namedTables(props.id);
     const source = String(props.c.source ?? "").trim();
     return source && !names.includes(source) ? [...names, source] : names;
   };
@@ -222,7 +230,7 @@ function ChoiceFields(props: {
   };
   const setSource = (kind: "table" | "list") => {
     if (kind === "table")
-      return props.set({ options: undefined, source: namedTables()[0], column: undefined, value: undefined });
+      return props.set({ options: undefined, source: namedTables(props.id)[0], column: undefined, value: undefined });
     const keys = view()?.options.map((o) => (o.label?.t === "Str" ? JSON.stringify(o.key) : o.key)) ?? [];
     const options = keys.length ? keys : ["1", "2", "3"];
     props.set({ options, source: undefined, column: undefined, value: undefined });
@@ -531,7 +539,7 @@ function CellFields() {
             c={c().choice}
             inCell
             set={setActiveChoice}
-            onName={(v) => /^\p{L}[\p{L}\p{N}_.]*$/u.test(v) && setActiveChoice({ name: v.replace(/_(?=.)/g, ".") })}
+            onName={(v) => /^\p{L}[\p{L}\p{N}_.]*$/u.test(v) && renameActiveChoice(v.replace(/_(?=.)/g, "."))}
           />
         )}
       </Show>

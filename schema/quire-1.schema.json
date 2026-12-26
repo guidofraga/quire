@@ -399,7 +399,12 @@
                     "right": { "enum": ["none", "thin", "thick"] },
                     "bottom": { "enum": ["none", "thin", "thick"] },
                     "left": { "enum": ["none", "thin", "thick"] },
-                    "align": { "enum": ["left", "center", "right"] }
+                    "align": { "enum": ["left", "center", "right"], "description": "over the column's" },
+                    "valign": { "enum": ["top", "middle", "bottom"], "description": "where the content stands in the cell's height: middle when absent" },
+                    "size": { "type": "number", "minimum": 1, "maximum": 200, "description": "of the text, in points" },
+                    "unit": { "type": "string", "description": "unit the cell's result is shown in, over the column's" },
+                    "decimals": { "type": "integer", "minimum": 0, "description": "of the cell's result, over the column's" },
+                    "display": { "$ref": "#/$defs/resultDisplay" }
                   }
                 }
               },

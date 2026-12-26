@@ -31,12 +31,26 @@ pub struct TableInput {
     /// Per-column display (unit, decimals); overrides `display`.
     pub columns: Vec<DisplaySpec>,
     pub display: DisplaySpec,
-    /// Cells holding one piece of math, evaluated on its own before the table: what the formulas
-    /// that read the cell get, by (row, column).
-    pub math: BTreeMap<(usize, usize), String>,
+    /// Cells holding one piece of math, worked out on its own before the table, by (row, column).
+    pub math: BTreeMap<(usize, usize), CellMath>,
     /// The display of single cells, by (row, column); overrides `columns`.
     pub cells: BTreeMap<(usize, usize), DisplaySpec>,
 }
+
+/// The math a cell holds. The formulas that read the cell get the value that math had where it
+/// stands, which is what the cell shows, even when a cell below gives one of its names another.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CellMath {
+    /// The [`crate::MathInput`] that works it out.
+    pub id: String,
+    /// What it reads or defines, for the units of the document.
+    pub expr: String,
+    /// The column of the row it gives that the cell is worth (1-based): a choice from a table.
+    pub column: Option<usize>,
+}
+
+/// What the math in cells was worth, by its id.
+pub(crate) type MathValues = std::collections::HashMap<String, std::result::Result<Value, String>>;
 
 /// What one cell shows.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -212,6 +226,8 @@ enum Cell {
     Blank,
     Text(String),
     Value(Expr),
+    /// The math of a cell, already worked out.
+    Math(std::result::Result<Value, String>),
     Formula(std::result::Result<F, String>),
 }
 
@@ -237,6 +253,7 @@ pub(crate) struct Sheet<'a, 'u, 's> {
 /// (in order, repeats included).
 pub(crate) fn evaluate(
     t: &TableInput,
+    math: &MathValues,
     interp: &mut Interp,
     scope: &mut Scope,
     settings: &DisplaySettings,
@@ -257,8 +274,8 @@ pub(crate) fn evaluate(
                             formula_units(f, &mut written);
                         }
                         Cell::Formula(parsed)
-                    } else if let Some(e) = t.math.get(&(r, c)).and_then(|m| parse(m).ok()) {
-                        Cell::Value(e)
+                    } else if let Some(v) = t.math.get(&(r, c)).and_then(|m| math_value(m, math)) {
+                        Cell::Math(v)
                     } else if trimmed.is_empty() {
                         Cell::Blank
                     } else if let Some(e) = literal(trimmed, interp.units, !interp.marked_units) {
@@ -349,6 +366,17 @@ pub(crate) fn evaluate(
     (outcomes, Value::Matrix(Matrix::new(nrows, ncols, data)), written)
 }
 
+/// What the math of a cell was worth where it stands; nothing when it has no value (it is text then).
+fn math_value(m: &CellMath, values: &MathValues) -> Option<std::result::Result<Value, String>> {
+    let v = values.get(&m.id)?;
+    let (Some(column), Ok(row)) = (m.column, v) else { return Some(v.clone()) };
+    match row {
+        // a column the table doesn't have is the choice's own error
+        Value::Matrix(row) => row.data.get(column.saturating_sub(1)).cloned().map(Ok),
+        one => Some(Ok(one.clone())),
+    }
+}
+
 /// The units cell (r, c) was typed in when it holds a value (`4.5 kN/m` → kN, m);
 /// `None` for formulas, text and blanks.
 fn typed_units(t: &TableInput, r: usize, c: usize, units: &UnitRegistry) -> Option<Vec<WorkingUnit>> {
@@ -426,7 +454,7 @@ pub(crate) fn reads(t: &TableInput, units: &UnitRegistry) -> Vec<String> {
         }
     }
     for m in t.math.values() {
-        out.extend(quire_ast::identifiers(m).into_iter().flatten().map(|(name, _)| name));
+        out.extend(quire_ast::identifiers(&m.expr).into_iter().flatten().map(|(name, _)| name));
     }
     out
 }
@@ -473,6 +501,7 @@ impl Sheet<'_, '_, '_> {
                 let e = e.clone();
                 self.interp.eval(self.scope, &e).map(CV::V).map_err(|e| e.message)
             }
+            Some(Cell::Math(v)) => v.clone().map(CV::V),
             Some(Cell::Formula(Err(e))) => Err(e.clone()),
             Some(Cell::Formula(Ok(f))) => {
                 let f = f.clone();
@@ -665,7 +694,7 @@ mod tests {
             ..Default::default()
         };
         let settings = DisplaySettings { working_units: true, ..Default::default() };
-        evaluate(&t, &mut interp, &mut scope, &settings).0
+        evaluate(&t, &MathValues::new(), &mut interp, &mut scope, &settings).0
     }
 
     fn shown(rows: &[&[&str]]) -> Vec<Vec<String>> {

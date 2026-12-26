@@ -780,6 +780,8 @@ export default {
     "table.mergeRead": "La fórmula en {cell} lee uno de estos textos: combinarlos podría cambiar su resultado",
     "table.positions": "La matemática lee {name} por posición: revisa dónde aparece {name}[…]",
     "table.sortMerged": "Separa las celdas combinadas entre filas antes de ordenar",
+    "table.sortSplit":
+      "Hay fórmulas que leen filas que el orden separó: revisa los rangos que toman solo parte de la tabla",
     "table.align.left": "Alinear a la izquierda",
     "table.align.center": "Centrar",
     "table.align.right": "Alinear a la derecha",
@@ -1383,6 +1385,7 @@ export default {
     "region.kindLegacy": "Región no convertida al importar",
     "region.kindUnreadable": "Una región que esta versión de Quire no puede leer, conservada tal cual",
     "region.pageBreak": "Salto de página",
+    "region.failed": "No se puede dibujar esto: el archivo tiene algo inesperado aquí",
     "region.plotThisBelow": "Graficar esta función debajo",
     "region.plotThis": "Graficar esta función",
     "region.plot": "Gráfico",

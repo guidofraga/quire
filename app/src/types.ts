@@ -204,6 +204,8 @@ export interface CellView {
   text: string | null;
   error: string | null;
   formula: boolean;
+  /** The number of the value in SI units, to sort by; absent for text. */
+  si?: number;
   /** Pass or fail, for a cell that reads as one (`OK`, `FAIL`); absent for any other. */
   verdict?: boolean;
 }

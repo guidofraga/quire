@@ -27,6 +27,21 @@ const at = (name: string): [number, number] | null => {
 
 export const formatsOf = (r: Region): Formats => r.formats ?? {};
 
+/** The look a cell says it has, without what this version can't read: a file may hold anything. */
+export function lookOf(formats: Formats | undefined, r: number, c: number): CellFormat {
+  const f = formats?.[cellName(r, c)];
+  if (!f) return {};
+  const one = <T>(v: unknown, of: readonly T[]) => (of.includes(v as T) ? (v as T) : undefined);
+  const size = typeof f.size === "number" && f.size >= 1 && f.size <= 200 ? f.size : undefined;
+  return {
+    bold: f.bold === true,
+    italic: f.italic === true,
+    align: one(f.align, ["left", "center", "right"] as const),
+    valign: one(f.valign, ["top", "middle", "bottom"] as const),
+    size,
+  };
+}
+
 /** The formats in reading order, without the empty ones; undefined when none is left. */
 export function tidy(formats: Formats): Formats | undefined {
   const kept = Object.entries(formats).filter(([, f]) => Object.values(f).some((v) => v !== undefined && v !== false));

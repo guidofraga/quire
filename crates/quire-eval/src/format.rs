@@ -269,7 +269,8 @@ pub fn format_number(x: f64, decimals: u32, settings: &DisplaySettings) -> Strin
     // significant figures: as many decimals as the magnitude leaves room for
     let decimals_for = |exp10: i32| match settings.sig_figs {
         Some(n) => (n.max(1) as i32 - 1 - exp10).clamp(0, 15) as u32,
-        None => decimals,
+        // more than a number of the engine holds says nothing, and a file may ask for a million
+        None => decimals.min(15),
     };
     let text = |d: &Decimal, places: usize| {
         let s = d.fixed(places);
@@ -290,7 +291,7 @@ pub fn format_number(x: f64, decimals: u32, settings: &DisplaySettings) -> Strin
         let t = text(&r, d as usize);
         return if e == 0 { format!("{neg}{t}") } else { format!("{neg}{t}*10^{e}") };
     }
-    let d = decimals_for(exp10).min(15) as usize;
+    let d = decimals_for(exp10) as usize;
     let rounded = dec.round_at(d as i64);
     // a whole number kept to 0 decimals is shown whole: as a mantissa it would round to a single
     // digit (152180 as "2*10^5"), which says less than the number does
@@ -558,6 +559,13 @@ mod tests {
         assert_eq!(format_number(0.0123456, 2, &sig), "0.0123");
         assert_eq!(format_number(146.875, 2, &sig), "147");
         let eng = DisplaySettings { notation: Notation::Engineering, ..s.clone() };
+        // a file may ask for any number of decimals
+        assert_eq!(format_number(1.5, u32::MAX, &eng), "1.5");
+        assert!(
+            format_number(1.0 / 3.0, u32::MAX, &DisplaySettings { trailing_zeros: true, ..eng.clone() })
+                .len()
+                < 40
+        );
         assert_eq!(format_number(12500.0, 2, &eng), "12.5*10^3");
         assert_eq!(format_number(0.00042, 2, &eng), "420*10^-6");
         assert_eq!(format_number(47.587, 2, &eng), "47.59");

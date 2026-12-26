@@ -17,6 +17,12 @@ describe("merged cells", () => {
     expect(names("A1:C1")).toBeUndefined();
   });
 
+  it("said over and over, or over numbers, are read all the same", () => {
+    const rows = Array.from({ length: 100 }, () => Array<string>(100).fill(""));
+    expect(mergesOf({ rows, merged: Array<string>(100_000).fill("A1:J100") })).toHaveLength(1);
+    expect(mergesOf({ rows: [["Title", 5]] as unknown as string[][], merged: ["A1:B1"] })).toEqual([]);
+  });
+
   it("a selection takes in the whole of each merge it touches", () => {
     const merges = mergesOf(table(["A1:B1", "B2:C2"]));
     expect(expand({ r0: 0, r1: 0, c0: 0, c1: 0 }, merges)).toEqual({ r0: 0, r1: 0, c0: 0, c1: 1 });

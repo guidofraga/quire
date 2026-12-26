@@ -21,6 +21,8 @@ export interface Offer {
   found: Rename | null;
   /** How many places, as last counted: it stays while the next name is looked at. */
   uses: number;
+  /** For the math of a table's cell: the name it gives a value to now. */
+  cell?: () => string | undefined;
   /** Why the name typed can't be used, from the engine. */
   error: string | null;
 }
@@ -31,7 +33,7 @@ export { offer };
 /** The undo step the edit of the definition made: accepting right after it is part of it. */
 let step: string | undefined;
 /** The last offer left without an answer: another change to the same definition starts from its name. */
-let passed: { id: string; from: string; load: number } | null = null;
+let passed: { key: string; from: string; load: number } | null = null;
 /** ↩ was pressed in the field before the engine had answered for the name in it. */
 let hurry = false;
 /** Grows with everything typed or pressed: an answer that comes after more of it is too late. */
@@ -74,22 +76,31 @@ async function ask(id: string, from: string, to: string, fresh: () => boolean): 
   }
 }
 
-/** Region `id` now calls `to` what it called `from`: offer to change what still says `from`. */
-export async function renamed(id: string, from: string | null | undefined, to: string | null | undefined) {
+/**
+ * Region `id` now calls `to` what it called `from`: offer to change what still says `from`. `cell`:
+ * it is the math of a table's cell that does, told apart by `key`; `name` reads what it says now.
+ */
+export async function renamed(
+  id: string,
+  from: string | null | undefined,
+  to: string | null | undefined,
+  cell?: { key: string; name: () => string | undefined },
+) {
   if (!from || !to || from === to) return;
   const now = went;
   const last = lastUndoStep();
-  const fresh = () => went === now && renamable(regionOf(id)) === to;
-  const again = passed?.id === id && passed.load === loadCount() ? passed.from : from;
+  const fresh = () => went === now && (cell ? cell.name() : renamable(regionOf(id))) === to;
+  const key = cell?.key ?? id;
+  const again = passed?.key === key && passed.load === loadCount() ? passed.from : from;
   const names = again !== from && again !== to ? [from, again] : [from];
   for (const name of names) {
     const found = await ask(id, name, to, fresh);
     if (!found || typeof found === "string") continue;
     if (!found.uses) continue;
     step = last;
-    passed = { id, from: name, load: loadCount() };
-    setOffer({ id, from: name, to, asking: false, found, uses: found.uses, error: null });
-    announce(offerText(offer()!) + (found.taken ? "" : ` (${t("rename.key")})`));
+    passed = { key, from: name, load: loadCount() };
+    setOffer({ id, from: name, to, asking: false, found, uses: found.uses, error: null, cell: cell?.name });
+    announce(offerText(offer()!) + (found.taken || cell ? "" : ` (${t("rename.key")})`));
     return;
   }
 }

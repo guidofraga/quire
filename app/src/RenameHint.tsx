@@ -25,7 +25,7 @@ export function RenameHint() {
     const p = o && layout().byId.get(o.id);
     if (!o || !p || p.hidden || state.printing) return null;
     // undone, or edited from somewhere else: the offer is about a line that is no longer so
-    if (renamable(p.region) !== (o.asking ? o.from : o.to)) return null;
+    if ((o.cell ? o.cell() : renamable(p.region)) !== (o.asking ? o.from : o.to)) return null;
     const [x, y] = layout().toScene(p.x, p.y);
     const [w, h] = [widths[o.id] ?? 0, heights[o.id] ?? 0];
     const [from, to] = [p.x + w, p.x + w + GAP + ROOM / state.view.zoom];
@@ -45,9 +45,9 @@ export function RenameHint() {
     if (!o || !place()) return wentOn();
     if (box?.contains(e.target as Node)) return;
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
-    // in a field of a panel or a dialog, Tab goes to the next field as always
+    // in a field of a panel or a dialog, Tab goes to the next field as always; in a table, to the next cell
     const page = (e.target as Element | null)?.closest?.(".viewport") || e.target === document.body;
-    if (plain && !e.shiftKey && e.key === "Tab" && page && !o.asking && canRename(o)) {
+    if (plain && !e.shiftKey && e.key === "Tab" && page && !o.asking && !o.cell && canRename(o)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       void acceptRename();
@@ -133,7 +133,9 @@ export function RenameHint() {
           >
             <button class="rename-accept" disabled={!canRename(offer()!)} onClick={accept}>
               {offer()!.asking ? t("rename.button", { count: offer()!.uses }) : offerText(offer()!)}
-              <kbd>{offer()!.asking ? "↩" : t("rename.key")}</kbd>
+              <Show when={!offer()!.cell}>
+                <kbd>{offer()!.asking ? "↩" : t("rename.key")}</kbd>
+              </Show>
             </button>
           </Show>
         </div>

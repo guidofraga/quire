@@ -16,9 +16,15 @@ const DEFAULTS: Record<string, Record<Kind, string>> = {
   it: { figure: "Figura {n} –", table: "Tabella {n} –", section: "Sezione {n}" },
 };
 
+/** The document's language; English when it says none, or something else than a language. */
+const docLang = (): string => {
+  const lang: unknown = state.doc.meta?.lang;
+  return typeof lang === "string" && lang ? lang : "en";
+};
+
 /** The language's default, e.g. "Figura {n} –" for a Portuguese document. */
 export function defaultLabel(kind: Kind): string {
-  const lang = (state.doc.meta?.lang as string | undefined) ?? "en";
+  const lang = docLang();
   return (DEFAULTS[lang] ?? DEFAULTS[lang.split("-")[0]] ?? DEFAULTS.en)[kind];
 }
 
@@ -61,7 +67,7 @@ const CONTINUED: Record<string, string> = {
  */
 export function continuedLabel(r: Region, n: string | undefined): string | undefined {
   if (r.kind !== "table" || !r.caption || !n) return undefined;
-  const lang = (state.doc.meta?.lang as string | undefined) ?? "en";
+  const lang = docLang();
   return `${refLabel("table", n)} ${CONTINUED[lang] ?? CONTINUED[lang.split("-")[0]] ?? CONTINUED.en}`;
 }
 
@@ -172,7 +178,7 @@ const DOC_WORDS: Record<string, DocWords> = {
 
 /** A printed word or phrase in the document's language (English where it has none). */
 export function docWord(key: keyof DocWords, params?: { n?: number; f?: number }): string {
-  const lang = (state.doc.meta?.lang as string | undefined) ?? "en";
+  const lang = docLang();
   const words = DOC_WORDS[lang] ?? DOC_WORDS[lang.split("-")[0]] ?? DOC_WORDS.en;
   return words[key].replace(/\{(n|f)\}/g, (_, k: "n" | "f") => String(params?.[k] ?? ""));
 }
@@ -181,7 +187,7 @@ export function docWord(key: keyof DocWords, params?: { n?: number; f?: number }
 export function writtenDate(iso: unknown): string {
   // a file may hold anything here
   if (typeof iso !== "string") return "";
-  const lang = ((state.doc.meta?.lang as string | undefined) ?? "en").split("-")[0];
+  const lang = docLang().split("-")[0];
   const [y, m, d, more] = iso.split("-");
   return d && more === undefined && (lang === "pt" || lang === "es") ? `${d}/${m}/${y}` : iso;
 }

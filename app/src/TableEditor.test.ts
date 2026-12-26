@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Region } from "./types";
-import { edgeJump, moveRefs, readersOf, readsCells, shiftRefs } from "./TableEditor";
+import { edgeJump, moveRefs, readersOf, readsCells, shiftRefs, sortRefs } from "./TableEditor";
 import { pastedLines } from "./pasteBelow";
 
 describe("Ctrl+Arrow in a table (U8)", () => {
@@ -89,5 +89,38 @@ describe("references when rows and columns come and go", () => {
 describe("pastedLines (U4)", () => {
   it("keeps non-empty lines, trimmed", () => {
     expect(pastedLines("a := 1\n\n  b := 2  \r\n")).toEqual(["a := 1", "b := 2"]);
+  });
+});
+
+describe("references when rows are sorted", () => {
+  // rows 2 to 4 of a table of 5: the second goes last
+  const to = new Map([
+    [1, 3],
+    [2, 1],
+    [3, 2],
+  ]);
+  const sorted = (f: string, table?: string) => {
+    const { formula, split } = sortRefs(f, to, table);
+    return split ? `${formula} (split)` : formula;
+  };
+
+  it("a cell is followed, and a range keeps its rows", () => {
+    expect(sorted("B2*$C$3+B1+B5")).toBe("B4*$C$2+B1+B5");
+    // the whole of what was sorted is still the whole of it: its ends don't trade places
+    expect(sorted("SUM(B2:B4)")).toBe("SUM(B2:B4)");
+    expect(sorted("SUM(B1:B900)+SUM(B4:B2)")).toBe("SUM(B1:B900)+SUM(B4:B2)");
+    expect(sorted("SUM(B3:$B$4)")).toBe("SUM(B2:$B$3)");
+    expect(sorted("SUM(B2:C2)")).toBe("SUM(B4:C4)");
+  });
+
+  it("a range whose rows were parted stays, and is told", () => {
+    expect(sorted("SUM(B2:B3)")).toBe("SUM(B2:B3) (split)");
+    expect(sorted("SUM(B1:B2)")).toBe("SUM(B1:B2) (split)");
+    expect(sorted("SUM(B4:B9)")).toBe("SUM(B4:B9) (split)");
+  });
+
+  it("in another table only that table's, and never in quoted text", () => {
+    expect(sorted('loads!B2+B2&"B2 loads!B2"', "loads")).toBe('loads!B4+B2&"B2 loads!B2"');
+    expect(sorted('loads!B2+B2&"B2"')).toBe('loads!B2+B4&"B2"');
   });
 });

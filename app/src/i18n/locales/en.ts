@@ -771,6 +771,8 @@ const messages = {
   "table.mergeRead": "The formula in {cell} reads one of these texts: merging them could change its result",
   "table.positions": "Math reads {name} by position: check the places that use {name}[…]",
   "table.sortMerged": "Unmerge the cells that take up more than one row before sorting",
+  "table.sortSplit":
+    "Some formulas read rows that the sorting parted: check the ranges that take in only part of the table",
   "table.align.left": "Align Left",
   "table.align.center": "Center",
   "table.align.right": "Align Right",
@@ -1362,6 +1364,7 @@ const messages = {
   "region.kindLegacy": "Region not converted on import",
   "region.kindUnreadable": "A region this version of Quire can't read, kept as it is",
   "region.pageBreak": "Page break",
+  "region.failed": "This can't be drawn: the file holds something unexpected here",
   "region.plotThisBelow": "Plot this function below it",
   "region.plotThis": "Plot this function",
   "region.plot": "Plot",
