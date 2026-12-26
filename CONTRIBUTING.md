@@ -46,7 +46,7 @@ Day to day:
 | Build the web version | `npm --prefix app run build:web` (into `app/dist-web`) |
 | Test the engine | `cargo test --workspace --exclude quire-app` |
 | Test the UI's logic | `npm --prefix app test` (Vitest; `run test:watch` while you work) |
-| Try the UI end to end | `npm --prefix app run e2e` (Playwright in WebKit; once: `npx --prefix app playwright install webkit`) |
+| Try the UI end to end | `npm --prefix app run e2e` (Playwright in WebKit and Chromium; once: `npx --prefix app playwright install webkit chromium`) |
 | Retake the README's and the product page's pictures | `npm --prefix app run screenshots` (writes `site/shots`), then `site/build-images.sh` (writes `docs/images` and `site/img`) |
 | Work on the product page | serve `site/` with any static server, e.g. `python3 -m http.server -d site` |
 | Test the desktop app, and check PDF export (macOS, Linux) | `npm --prefix app run build`, then `cargo test -p quire-app --features tauri/custom-protocol -- --include-ignored` |

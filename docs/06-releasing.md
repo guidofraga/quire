@@ -18,7 +18,12 @@ The web version is separate: `.github/workflows/pages.yml` publishes it to https
 ## 2. Steps
 
 1. **Main is green.** CI has passed on the commit you are releasing, and you have tried the app (`npm --prefix app run tauri dev`), including anything the tests can't reach: native dialogs, menus, printing and PDF (run the PDF test, see [05-testing.md](05-testing.md)).
-2. **Bump the version** in the three files, then refresh the lockfiles:
+2. **Try to break what is new.** List what was merged since the last release (`git log --first-parent v0.1.11..main`) and, for each change that people see, look for what goes wrong rather than for what works. Fix what turns up, with a test, before going on; only a report without a wrong number, lost work or a document that doesn't open may wait, as an issue.
+   - **With its neighbours:** undo and redo, copy and paste (in the same document, in another, in Word and Excel), sort, insert and delete, a collapsed area, page view and free canvas, the PDF and Word exports, a shared link.
+   - **With odd input:** empty, very long, another language, the same name defined twice, a value with an error, a file edited by hand. New fields are in `WHOLE` in `app/e2e/odd-files.spec.ts`.
+   - **With numbers:** work out one result by hand, and check that the page, a formula that reads it, the CSV, the PDF and the Word file all show it.
+   - **With the last version's documents:** open some, compare the results and the pages, save, and open them again.
+3. **Bump the version** in the three files, then refresh the lockfiles:
 
    ```bash
    npm --prefix app install --package-lock-only
@@ -28,7 +33,7 @@ The web version is separate: `.github/workflows/pages.yml` publishes it to https
    cargo check
    ```
 
-3. **Commit, tag and push:**
+4. **Commit, tag and push:**
 
    ```bash
    git commit -am "Version 0.1.12"
@@ -42,14 +47,14 @@ The web version is separate: `.github/workflows/pages.yml` publishes it to https
    git push origin main v0.1.12
    ```
 
-4. **Wait for both workflows.** If the version pull request was up to date with `main` when merged, Release goes straight on using that pull request's CI run; otherwise it waits for CI on the version commit. Then it builds the draft (about 10–20 minutes more). If CI fails, Release stops without building: fix it on `main` and release a new patch version (never move the tag). If the version check fails, the three files disagree or the tag has a typo: delete the unpublished tag (`git push origin :v0.1.12`), fix, and tag again.
-5. **Write the notes** (template below) and publish:
+5. **Wait for both workflows.** If the version pull request was up to date with `main` when merged, Release goes straight on using that pull request's CI run; otherwise it waits for CI on the version commit. Then it builds the draft (about 10–20 minutes more). If CI fails, Release stops without building: fix it on `main` and release a new patch version (never move the tag). If the version check fails, the three files disagree or the tag has a typo: delete the unpublished tag (`git push origin :v0.1.12`), fix, and tag again.
+6. **Write the notes** (template below) and publish:
 
    ```bash
    gh release edit v0.1.12 --notes-file notes.md --draft=false --latest
    ```
 
-6. **Check the updater sees it:**
+7. **Check the updater sees it:**
 
    ```bash
    curl -sL https://github.com/guidofraga/quire/releases/latest/download/latest.json | head -5

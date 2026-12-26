@@ -26,6 +26,19 @@ export default defineConfig({
   },
   projects: [
     { name: "webkit", use: { ...devices["Desktop Safari"] }, testIgnore: ["web.spec.ts", "phone.spec.ts"] },
+    // the same app in Chromium, the engine of the Windows app and of most browsers
+    // (as on a Mac, whose shortcuts the tests type)
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        userAgent: devices["Desktop Chrome"].userAgent.replace(
+          /\(Windows[^)]*\)/,
+          "(Macintosh; Intel Mac OS X 10_15_7)",
+        ),
+      },
+      testIgnore: ["web.spec.ts", "phone.spec.ts"],
+    },
     {
       name: "web",
       use: { ...devices["Desktop Safari"], baseURL: `http://localhost:${webPort}` },
