@@ -75,6 +75,7 @@ test("the second sheet is picked with the keyboard, with its date and its text o
   await expect(cell(page, 1, 0)).toContainText("007");
   await page.keyboard.press("Escape");
   await insertFile(page, BEAMS, 600);
+  await expect(page.getByRole("dialog", { name: "Which sheet?" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(tables(page)).toHaveCount(1);
