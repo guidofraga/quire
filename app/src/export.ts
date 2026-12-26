@@ -123,7 +123,7 @@ export function pdfMeta(doc: Doc, fallbackTitle: string): Omit<PdfInfo, "outline
     subject: localized(meta.subject as Localized | undefined, meta.lang),
     keywords: joined(meta.keywords),
     company: String(meta.company ?? ""),
-    lang: meta.lang ?? "",
+    lang: typeof meta.lang === "string" ? meta.lang : "",
     firstPage: typeof start === "number" ? start : 1,
   };
 }

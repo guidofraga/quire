@@ -29,6 +29,7 @@ import { Field } from "./controls";
 import { Text as InspText } from "./Inspector";
 import { DEFAULT_SIZE, editPlot, insertPlot, PlotBody } from "./Plot";
 import { DEFAULT_SIZE_3D, editPlot3d, Plot3DBody } from "./Plot3D";
+import { Guard } from "./Guard";
 import { columnWidths, editTableAt, isSheet, SheetGrid, lineClass } from "./TableEditor";
 import { mergesOf } from "./merges";
 import { SolveBody } from "./SolveBlock";
@@ -1618,59 +1619,64 @@ export function RegionBox(props: RegionProps) {
         openRegionMenu(e, r().id);
       }}
     >
-      <Switch
-        fallback={
-          <div
-            class="placeholder-box"
-            style={{ width: `${r().size?.[0] ?? 240}px`, height: `${r().size?.[1] ?? 60}px` }}
-          >
-            {KIND_LABEL[r().kind] ? t(KIND_LABEL[r().kind]) : r().kind}
-          </div>
-        }
-      >
-        <Match when={r().kind === "math"}>
-          <MathBody r={r()} noteWidth={() => noteRoom(placed(), layout().list, heights, availableWidth(placed().x))} />
-        </Match>
-        <Match when={r().kind === "text"}>
-          <TextBody p={placed()} />
-        </Match>
-        <Match when={r().kind === "image"}>
-          <ImageBody p={placed()} />
-        </Match>
-        <Match when={r().kind === "area"}>
-          <AreaBody p={placed()} />
-        </Match>
-        <Match when={r().kind === "table"}>
-          <TableBody p={placed()} />
-        </Match>
-        <Match when={r().kind === "solve"}>
-          <SolveBody r={r()} />
-        </Match>
-        <Match when={r().kind === "choice"}>
-          <ChoiceBody r={r()} />
-        </Match>
-        <Match when={r().kind === "toc" && r().of === "checks"}>
-          <ChecksBody p={placed()} />
-        </Match>
-        <Match when={r().kind === "toc" && r().of === "inputs"}>
-          <InputsBody p={placed()} />
-        </Match>
-        <Match when={r().kind === "toc" && r().of === "revisions"}>
-          <RevisionsBody p={placed()} />
-        </Match>
-        <Match when={r().kind === "toc"}>
-          <ContentsBody p={placed()} />
-        </Match>
-        <Match when={isPlot(r().kind)}>
-          <PlotFigure p={placed()} selected={selected()} />
-        </Match>
-        <Match when={r().kind === "pagebreak"}>
-          {/* a mark on screen only: what follows starts on the next page (store.ts computeLayout) */}
-          <div class="pagebreak-mark" style={{ width: `${availableWidth(placed().x)}px` }}>
-            <span>{t("region.pageBreak")}</span>
-          </div>
-        </Match>
-      </Switch>
+      <Guard>
+        <Switch
+          fallback={
+            <div
+              class="placeholder-box"
+              style={{ width: `${r().size?.[0] ?? 240}px`, height: `${r().size?.[1] ?? 60}px` }}
+            >
+              {KIND_LABEL[r().kind] ? t(KIND_LABEL[r().kind]) : r().kind}
+            </div>
+          }
+        >
+          <Match when={r().kind === "math"}>
+            <MathBody
+              r={r()}
+              noteWidth={() => noteRoom(placed(), layout().list, heights, availableWidth(placed().x))}
+            />
+          </Match>
+          <Match when={r().kind === "text"}>
+            <TextBody p={placed()} />
+          </Match>
+          <Match when={r().kind === "image"}>
+            <ImageBody p={placed()} />
+          </Match>
+          <Match when={r().kind === "area"}>
+            <AreaBody p={placed()} />
+          </Match>
+          <Match when={r().kind === "table"}>
+            <TableBody p={placed()} />
+          </Match>
+          <Match when={r().kind === "solve"}>
+            <SolveBody r={r()} />
+          </Match>
+          <Match when={r().kind === "choice"}>
+            <ChoiceBody r={r()} />
+          </Match>
+          <Match when={r().kind === "toc" && r().of === "checks"}>
+            <ChecksBody p={placed()} />
+          </Match>
+          <Match when={r().kind === "toc" && r().of === "inputs"}>
+            <InputsBody p={placed()} />
+          </Match>
+          <Match when={r().kind === "toc" && r().of === "revisions"}>
+            <RevisionsBody p={placed()} />
+          </Match>
+          <Match when={r().kind === "toc"}>
+            <ContentsBody p={placed()} />
+          </Match>
+          <Match when={isPlot(r().kind)}>
+            <PlotFigure p={placed()} selected={selected()} />
+          </Match>
+          <Match when={r().kind === "pagebreak"}>
+            {/* a mark on screen only: what follows starts on the next page (store.ts computeLayout) */}
+            <div class="pagebreak-mark" style={{ width: `${availableWidth(placed().x)}px` }}>
+              <span>{t("region.pageBreak")}</span>
+            </div>
+          </Match>
+        </Switch>
+      </Guard>
       <Show
         when={
           selected() &&

@@ -25,6 +25,7 @@ import {
   withTypedUnit,
   writeChoice,
 } from "./cells";
+import { defined, renamed } from "./rename";
 import { closeChoice, openChoice } from "./Choice";
 import { parseDisplay, type ResultDisplay } from "./resultDisplay";
 import { bodySize, typeset } from "./typography";
@@ -35,6 +36,7 @@ import {
   colName,
   formatsOf,
   linesOf,
+  lookOf,
   outline,
   pasteFormats,
   type Range,
@@ -212,6 +214,39 @@ export function shiftRefs(formula: string, axis: "row" | "col", at: number, delt
     const last = gone(hi) ? at - 1 : move(hi);
     return prefix + (of(a) <= of(b) ? put(a, first) + sep + put(b, last) : put(a, last) + sep + put(b, first));
   });
+}
+
+/**
+ * Rows put in another order (`to`: where each one went, 0-based): a reference to a cell follows it.
+ * A range keeps the rows it had when they are still together, in whatever order. When the sorting
+ * parted them no range has them, so it stays as written, and `split` says so.
+ */
+export function sortRefs(formula: string, to: ReadonlyMap<number, number>, table = "") {
+  let split = false;
+  const at = (r: number) => to.get(r) ?? r;
+  const last = Math.max(-1, ...to.keys(), ...to.values());
+  const out = mapRefs(formula, (text, read, a, b, sep) => {
+    if (read !== table) return text;
+    const prefix = table && `${table}!`;
+    if (!b) return prefix + writeRef(a, [at(a.r), a.c]);
+    const [lo, hi] = [Math.min(a.r, b.r), Math.max(a.r, b.r)];
+    let [first, end, count] = [Infinity, -1, 0];
+    // rows past the last one sorted stay where they are
+    for (let r = lo; r <= Math.min(hi, last); r++, count++) {
+      first = Math.min(first, at(r));
+      end = Math.max(end, at(r));
+    }
+    if (hi > last)
+      [first, end, count] = [Math.min(first, Math.max(lo, last + 1)), hi, count + hi - Math.max(lo - 1, last)];
+    if (first === lo && end === hi) return text;
+    if (end - first + 1 !== count) {
+      split = true;
+      return text;
+    }
+    const [top, bottom] = a.r <= b.r ? [first, end] : [end, first];
+    return `${prefix}${writeRef(a, [top, a.c])}${sep}${writeRef(b, [bottom, b.c])}`;
+  });
+  return { formula: out, split };
 }
 
 /** A formula copied dr rows down and dc columns right: relative references move with it. */
@@ -524,6 +559,24 @@ export function setActiveChoice(patch: Partial<CellChoice>) {
   setCells(t.id, [sel().r, sel().c], [[`$\`${writeChoice(next)}\``]]);
 }
 
+/** Give the choice in the active cell another name, and offer it to what reads it by the old one. */
+export function renameActiveChoice(name: string) {
+  const t = editingTable();
+  const now = activeChoice();
+  if (!t || !now || name === now.choice.name) return;
+  setActiveChoice({ name });
+  offerCellName(t.id, sel().r, sel().c, now.choice.name);
+}
+
+/** A cell now gives a value to another name than `was`: offer it to what reads the old one. */
+function offerCellName(id: string, r: number, c: number, was: string) {
+  const name = () => {
+    const table = layout().byId.get(id)?.region;
+    return defined((table && onlyMath(rowsOf(table)[r]?.[c] ?? "")) ?? undefined)?.name;
+  };
+  void renamed(id, was, name(), { key: `${id}:${cellName(r, c)}`, name });
+}
+
 /** Insert ▸ Choice with a table being edited: a list in the active cell, from a table above or written out. */
 export function insertCellChoice() {
   if (draft() !== null) commitDraft();
@@ -687,6 +740,8 @@ export function writeDraft(): boolean {
   setCells(t.id, [r, c], [[next]], (reg) => {
     if (shown) reg.formats = withStyle(formatsOf(reg), { r0: r, r1: r, c0: c, c1: c }, "unit", unit);
   });
+  const [had, has] = [was, next].map((s) => defined(onlyMath(s) ?? undefined));
+  if (had && has && had.params === has.params && had.name !== has.name) offerCellName(t.id, r, c, had.name);
   return true;
 }
 
@@ -759,12 +814,19 @@ function sortRows(descending: boolean) {
   const merges = mergesOf(t);
   if (merges.some((m) => m.r1 > m.r0 && m.r1 >= first)) return flash(tr("table.sortMerged"));
   const cells = state.views[t.id]?.cells ?? [];
-  const key = (i: number): number | string | null => {
-    const text = cells[i]?.[c]?.text ?? null;
-    if (!text) return null;
-    const n = parseFloat(text);
-    return Number.isFinite(n) && !text.startsWith('"') ? n : text.replace(/^"|"$/g, "").toLowerCase();
+  const shown = shownText(t);
+  const key = (i: number): number | string | null =>
+    cells[i]?.[c]?.si ?? (shown[i]?.[c]?.trim().toLocaleLowerCase() || null);
+  /** Where each row ends up. */
+  const to = new Map<number, number>();
+  let split = false;
+  const follow = (cell: string, table = "") => {
+    if (!cell.startsWith("=")) return cell;
+    const f = sortRefs(cell.slice(1), to, table);
+    split ||= f.split;
+    return `=${f.formula}`;
   };
+  const readers = readersOf(state.doc.regions, t);
   editRows(t.id, (rows, reg) => {
     const sums = (i: number) =>
       rows[i].some((cell) => cell.startsWith("=") && /[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+/i.test(cell));
@@ -773,31 +835,46 @@ function sortRows(descending: boolean) {
       const ka = key(a);
       const kb = key(b);
       if (ka === null || kb === null) return ka === kb ? 0 : ka === null ? 1 : -1;
+      // numbers come before text, as in a spreadsheet
+      const text = [ka, kb].map((k) => typeof k === "string");
       const cmp =
-        typeof ka === "number" && typeof kb === "number"
-          ? ka - kb
-          : String(ka).localeCompare(String(kb), undefined, { numeric: true });
+        text[0] !== text[1]
+          ? Number(text[0]) - Number(text[1])
+          : typeof ka === "number" && typeof kb === "number"
+            ? ka - kb
+            : String(ka).localeCompare(String(kb), undefined, { numeric: true });
       return descending ? -cmp : cmp;
     });
-    // where each row ends up (rows are 1-based in references)
-    const newRow = new Map<number, number>();
-    sorted.forEach((from, k) => newRow.set(from + 1, movable[k] + 1));
-    const follow = (formula: string) =>
-      formula.replace(
-        /(^|[^A-Za-z0-9_!.$])(\$?[A-Z]{1,3})(\$?)(\d+)(?![\w(])/g,
-        (m, pre: string, col: string, abs: string, row: string) => {
-          const to = newRow.get(Number(row));
-          return to ? `${pre}${col}${abs}${to}` : m;
-        },
-      );
-    const next = rows.map((row) => row.map((cell) => (cell.startsWith("=") ? `=${follow(cell.slice(1))}` : cell)));
+    sorted.forEach((from, k) => to.set(from, movable[k]));
+    const next = rows.map((row) => row.map((cell) => follow(cell)));
     const result = next.map((row) => [...row]);
     sorted.forEach((from, k) => (result[movable[k]] = next[from]));
     rows.splice(0, rows.length, ...result);
-    const to = new Map(sorted.map((from, k) => [from, movable[k]]));
     reg.formats = sortFormats(formatsOf(reg), to);
     reg.merged = writeMerges(merges.map((m) => ({ ...m, r0: to.get(m.r0) ?? m.r0, r1: to.get(m.r1) ?? m.r1 })));
   });
+  if (![...to].some(([from, k]) => from !== k)) return;
+  followIn(readers, (cell) => follow(cell, t.name));
+  if (split) flashWarning(tr("table.sortSplit"));
+  else if (readers.some((r) => readsByPosition(r, t.name!))) flashWarning(tr("table.positions", { name: t.name! }));
+}
+
+/** Write anew the cells of the other tables that read one that changed, in the same undo step. */
+function followIn(readers: Region[], write: (cell: string) => string) {
+  const ids = new Set(readers.filter(isSheet).map((r) => r.id));
+  if (!ids.size) return;
+  mutate((d) => {
+    const visit = (list: Region[]) => {
+      for (const r of list) {
+        if (r.regions) visit(r.regions);
+        if (!ids.has(r.id)) continue;
+        const rows = rowsOf(r);
+        const next = rows.map((row) => row.map(write));
+        if (next.some((row, i) => row.some((c, j) => c !== rows[i][j]))) r.rows = next;
+      }
+    };
+    visit(d.regions);
+  }, false);
 }
 
 /** Insert or delete whole rows/columns at the selection; formulas follow. */
@@ -867,22 +944,7 @@ export function structure(op: "row_above" | "row_below" | "col_left" | "col_righ
     }
   });
   // the formulas of other tables that read this one follow, in the same undo step
-  const ids = new Set(readers.filter(isSheet).map((r) => r.id));
-  if (ids.size)
-    mutate((d) => {
-      const visit = (list: Region[]) => {
-        for (const r of list) {
-          if (r.regions) visit(r.regions);
-          if (!ids.has(r.id)) continue;
-          const rows = rowsOf(r);
-          const next = rows.map((row) =>
-            row.map((c) => (c.startsWith("=") ? `=${shiftRefs(c.slice(1), axis, at, delta, t.name)}` : c)),
-          );
-          if (next.some((row, i) => row.some((c, j) => c !== rows[i][j]))) r.rows = next;
-        }
-      };
-      visit(d.regions);
-    }, false);
+  followIn(readers, (c) => (c.startsWith("=") ? `=${shiftRefs(c.slice(1), axis, at, delta, t.name)}` : c));
   // math reads a table by position, as any matrix: say so when the positions change
   if (at < (axis === "row" ? h : w) && readers.some((r) => readsByPosition(r, t.name!)))
     flashWarning(tr("table.positions", { name: t.name! }));
@@ -1266,9 +1328,9 @@ export const lineClass = (r: Region) => ({ "lines-rows": r.lines === "rows", "li
 /** The classes of a cell's own look: `b`, `i`, and `top-thick` for each side given a line. */
 function lookClasses(r: Region, i: number, j: number, m: Range = { r0: i, r1: i, c0: j, c1: j }): string {
   if (!r.formats) return "";
-  const f = r.formats[cellName(i, j)];
+  const f = lookOf(r.formats, i, j);
   const lines = outline(r.formats, m);
-  return [f?.bold && "b", f?.italic && "i", ...SIDES.map((s) => lines[s] && `${s}-${lines[s]}`)]
+  return [f.bold && "b", f.italic && "i", ...SIDES.map((s) => lines[s] && `${s}-${lines[s]}`)]
     .filter(Boolean)
     .join(" ");
 }
@@ -1589,17 +1651,17 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
 
   // math reads from the left, as text does; numbers line up on the right
   const align = (i: number, j: number) =>
-    formatsOf(r())[cellName(i, j)]?.align ??
+    lookOf(r().formats, i, j).align ??
     cols()[j]?.align ??
     (isNumeric(view(i, j)?.result) && !markup(i, j)?.some((p) => p.t === "math") ? "right" : "left");
 
   /** How a cell's content is set: its alignment both ways, and its size. */
   const cellStyle = (i: number, j: number) => {
-    const f = formatsOf(r())[cellName(i, j)];
+    const f = lookOf(r().formats, i, j);
     return {
       "text-align": align(i, j),
-      "vertical-align": f?.valign,
-      "font-size": f?.size ? `${f.size}pt` : undefined,
+      "vertical-align": f.valign,
+      "font-size": f.size ? `${f.size}pt` : undefined,
     };
   };
   const display = (i: number, j: number): ResultDisplay =>

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { edges, type Formats, pasteFormats, shiftFormats, sortFormats, withBorders, withStyle } from "./formats";
+import {
+  edges,
+  type Formats,
+  lookOf,
+  pasteFormats,
+  shiftFormats,
+  sortFormats,
+  withBorders,
+  withStyle,
+} from "./formats";
 
 const b2 = { r0: 1, r1: 1, c0: 1, c1: 1 };
 const block = { r0: 0, r1: 1, c0: 0, c1: 1 };
@@ -83,5 +92,14 @@ describe("the formats of a table's cells", () => {
     expect(pasteFormats({ B2: { bold: true } }, [1, 1], [1, 2], (_, j) => (j ? { italic: true } : undefined))).toEqual({
       C2: { italic: true },
     });
+  });
+});
+
+describe("what a cell says it looks like", () => {
+  it("is read only where it makes sense, as Word reads it", () => {
+    const odd = { A1: { bold: "true", size: 1e9, valign: 'top"><b', align: 3 }, B1: { italic: true, size: 14 } };
+    expect(lookOf(odd as unknown as Formats, 0, 0)).toEqual({ bold: false, italic: false });
+    expect(lookOf(odd as unknown as Formats, 0, 1)).toEqual({ bold: false, italic: true, size: 14 });
+    expect(lookOf(undefined, 0, 0)).toEqual({});
   });
 });

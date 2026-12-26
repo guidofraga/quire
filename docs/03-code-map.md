@@ -149,6 +149,8 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `cells.ts` | A spreadsheet table's text cells: their parts (as `cells.rs` reads them), how they are drawn, copied as plain text, and what typing `$M_Sd =$` or `q := 5 kN/m` is kept as. |
 | `formats.ts` | How single cells of a table look (`formats`: bold, italic, lines on each side), and how that follows inserting, deleting, sorting and pasting. `cells.rs` reads the same for Word. |
 | `merges.ts` | Merged cells of a table (`merged`): which are drawn, the selection they widen, and how they follow rows and columns. |
+| `mendTables.ts` | Makes a table's cells, formats and columns of the right kind as a document opens, as the engine reads them. |
+| `Guard.tsx` | Draws a notice in place of a region or panel that fails to draw, so the rest of the window goes on. |
 | `Region.tsx` | One region on the page; dispatches on `kind` (`math`, `text`, `image`, `table`, `toc`, `plot2d`, `plot3d`, `solve`, `choice`, `area`, `pagebreak`). A region split across pages is its own element, clipped to the first part, plus a `RegionPart` on each later page (a table's rows under its header row, or a window onto the lines of text); `measureCuts` finds where it may be cut. |
 | `MathEditor.tsx` | Typing math: linear editing, Greek, LaTeX shortcuts, prose detection, ambiguity notes. |
 | `richtext.ts` | Text regions: ProseMirror in the editor, Djot in the document (`toDjot`). Unchanged blocks are written back as their source; what the editor can't represent is kept as uneditable blocks. `richtext.cases.json` holds round-trip cases shared with the Rust tests in `text.rs`. |

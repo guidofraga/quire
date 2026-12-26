@@ -227,7 +227,7 @@ test("cells merge without hiding a number, and follow rows", async ({ page }) =>
   await cell(page, 0, 0).click();
   await cell(page, 0, 1).click({ modifiers: ["Shift"] });
   await merge();
-  await expect(page.getByText("The formula in B2 reads one of these texts")).toBeVisible();
+  await expect(page.locator(".toast")).toContainText("The formula in B2 reads one of these texts");
   expect((await stored(page)).rows[0].slice(0, 2)).toEqual(["Forces", "kN"]);
 });
 
@@ -504,4 +504,120 @@ test("cells stand at the top or bottom, in other sizes, with raised and lowered 
   await cell(page, 2, 2).click();
   await page.keyboard.press("Meta+Period");
   await expect.poll(async () => (await stored(page)).rows[2][2]).toBe("$`A.g := 20 cm^2`");
+});
+
+test("sorting keeps what every formula reads: totals, other tables, and says when math reads by position", async ({
+  page,
+}) => {
+  const doc = join(dir, "Sort.quire");
+  mkdirSync(doc, { recursive: true });
+  const rows = [
+    ["Load", "kN"],
+    ["c", "30"],
+    ["a", "10"],
+    ["b", "20"],
+    ["Total", "=SUM(B2:B4)"],
+  ];
+  const regions = [
+    { id: "t", kind: "table", at: [36, 36], name: "loads", header: { row: true }, rows },
+    { id: "u", kind: "table", at: [36, 252], rows: [["=loads!B2", "=SUM(loads!B2:B4)"]] },
+    { id: "r", kind: "math", at: [36, 340], expr: "loads[2, 2]", show: "value" },
+  ];
+  writeFileSync(join(doc, "document.json"), JSON.stringify({ format: "quire/1", page: { view: "canvas" }, regions }));
+  await page.goto(`/?open=${encodeURIComponent(doc)}`);
+  const other = page.locator('[data-region="u"] td');
+  await expect(other.first()).toHaveText("30");
+  await cell(page, 1, 0).dblclick();
+  await cell(page, 1, 0).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Sort Ascending by This Column" }).click();
+  await expect.poll(async () => (await stored(page)).rows.map((r) => r[0])).toEqual(["Load", "a", "b", "c", "Total"]);
+  await expect(cell(page, 4, 1)).toContainText(/(^|\s)60$/);
+  await expect(other.nth(0)).toHaveText("30");
+  await expect(other.nth(1)).toHaveText("60");
+  await expect(page.locator(".toast")).toContainText("Math reads loads by position");
+  await page.keyboard.press("Meta+z");
+  await expect.poll(async () => (await stored(page)).rows).toEqual(rows);
+  await expect(other.nth(0)).toHaveText("30");
+});
+
+test("sorting goes by the size of a quantity, whatever its unit, and by the letters of text", async ({ page }) => {
+  await openDoc(page, { rows: [["1 m"], ["900 mm"], ["steel"], ["2.5*10^6 mm"], [""], ["Bolt"], ["=20 cm"]] });
+  const sort = async (how: string) => {
+    await cell(page, 0, 0).click({ button: "right" });
+    await page.getByRole("menuitem", { name: `Sort ${how} by This Column` }).click();
+  };
+  const now = async () => (await stored(page)).rows.map((r) => r[0]);
+  await cell(page, 0, 0).dblclick();
+  await sort("Ascending");
+  await expect.poll(now).toEqual(["=20 cm", "900 mm", "1 m", "2.5*10^6 mm", "Bolt", "steel", ""]);
+  await sort("Descending");
+  await expect.poll(now).toEqual(["steel", "Bolt", "2.5*10^6 mm", "1 m", "900 mm", "=20 cm", ""]);
+});
+
+test("a choice in a cell given another name is offered to what reads it", async ({ page }) => {
+  await openDoc(page, {
+    rows: [
+      ["Bar", '$`d := choice([10 mm; 12 mm], "12 mm")`'],
+      ["Twice", "$`2*d =`"],
+    ],
+  });
+  await cell(page, 0, 0).dblclick();
+  await cell(page, 0, 1).click();
+  const inspector = page.locator(".inspector");
+  if (!(await inspector.isVisible())) await page.keyboard.press("Meta+Alt+i");
+  const name = inspector.getByLabel("Name").last();
+  await name.fill("d.b");
+  await name.press("Enter");
+  await expect.poll(async () => (await stored(page)).rows[0][1]).toContain("d.b := choice");
+  await page.locator(".rename-accept").click();
+  await expect.poll(async () => (await stored(page)).rows[1][1]).toBe("$`2*d.b =`");
+  await expect(cell(page, 1, 1)).toContainText(/24\s*mm/);
+});
+
+test("a table with odd values where text should be opens, and the rest of the document with it", async ({ page }) => {
+  const doc = join(dir, "Odd.quire");
+  mkdirSync(doc, { recursive: true });
+  const regions = [
+    {
+      id: "t",
+      kind: "table",
+      at: [36, 36],
+      name: 5,
+      rows: [
+        ["Title", 5],
+        [null, "x"],
+      ],
+      merged: ["A1:B1", 3],
+      columns: [null],
+      formats: { A1: null, B2: { size: 1e9, valign: 7, bold: "yes" } },
+    },
+    { id: "r", kind: "math", at: [36, 252], expr: "1 + 1", show: "value" },
+  ];
+  const meta = { lang: 5, title: { en: 123 } };
+  writeFileSync(
+    join(doc, "document.json"),
+    JSON.stringify({ format: "quire/1", meta, page: { view: "pages" }, regions }),
+  );
+  await page.goto(`/?open=${encodeURIComponent(doc)}`);
+  await expect(cell(page, 0, 1)).toHaveText("5");
+  await expect(cell(page, 1, 1)).toHaveText("x");
+  await expect(page.locator('[data-region="r"]')).toContainText("2");
+  // and it can be worked on
+  await cell(page, 0, 0).dblclick();
+  await page.keyboard.press("Meta+b");
+  await expect.poll(async () => (await stored(page)).formats).toMatchObject({ A1: { bold: true } });
+  await expect(page.locator(".draw-failed")).toHaveCount(0);
+});
+
+test("what can't be drawn says so in its place, and the rest of the document goes on", async ({ page }) => {
+  const doc = join(dir, "Failing.quire");
+  mkdirSync(doc, { recursive: true });
+  const regions = [
+    { id: "p", kind: "plot2d", at: [36, 36], series: [null] },
+    { id: "r", kind: "math", at: [36, 400], expr: "1 + 1", show: "value" },
+  ];
+  writeFileSync(join(doc, "document.json"), JSON.stringify({ format: "quire/1", page: { view: "canvas" }, regions }));
+  await page.goto(`/?open=${encodeURIComponent(doc)}`);
+  await expect(page.locator('[data-region="p"] .draw-failed')).toContainText("This can't be drawn");
+  await expect(page.locator('[data-region="r"]')).toContainText("2");
 });

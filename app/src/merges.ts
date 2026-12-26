@@ -18,19 +18,31 @@ const within = (a: Range, b: Range) => a.r0 >= b.r0 && a.r1 <= b.r1 && a.c0 >= b
 const single = (a: Range) => a.r0 === a.r1 && a.c0 === a.c1;
 export const sameRange = (a: Range, b: Range) => within(a, b) && within(b, a);
 
+/** Cells looked at for the merges of a table, all together: only a file made to take forever has more. */
+const MAX_MERGED = 1_000_000;
+
 /** The merges a table draws: inside it, apart from one another, their other cells empty. */
 export function mergesOf(r: Pick<Region, "rows" | "merged">): Range[] {
   if (!Array.isArray(r.merged) || !r.merged.length) return [];
   const rows: Rows = r.rows ?? [];
   const width = Math.max(0, ...rows.map((x) => x.length));
   const out: Range[] = [];
+  const taken = new Set<number>();
+  let left = MAX_MERGED;
   for (const name of r.merged) {
     const m = parse(name);
     if (!m) continue;
     m.r1 = Math.min(m.r1, rows.length - 1);
     m.c1 = Math.min(m.c1, width - 1);
-    if (m.r1 < m.r0 || m.c1 < m.c0 || single(m) || out.some((o) => meet(o, m))) continue;
-    if (covered(m).every(([i, j]) => !(rows[i]?.[j] ?? "").trim())) out.push(m);
+    if (m.r1 < m.r0 || m.c1 < m.c0 || single(m)) continue;
+    const size = (m.r1 - m.r0 + 1) * (m.c1 - m.c0 + 1);
+    if (size > left) continue;
+    left -= size;
+    const under = covered(m);
+    const at = [m.r0 * width + m.c0, ...under.map(([i, j]) => i * width + j)];
+    if (under.some(([i, j]) => String(rows[i]?.[j] ?? "").trim()) || at.some((k) => taken.has(k))) continue;
+    for (const k of at) taken.add(k);
+    out.push(m);
   }
   return out;
 }

@@ -1,5 +1,6 @@
 // Editor state: the document (as the JSON it is on disk), evaluation results,
 // selection/editing, viewport, and undo history.
+import { mendTables } from "./mendTables";
 import { createEffect, createMemo, createRoot, createSignal } from "solid-js";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import { pageGeom, type PageGeom, SHEET_GAP } from "./pages";
@@ -314,6 +315,7 @@ export function startOpen(): () => boolean {
 
 /** `origin`: where images come from until the first save (a template's file). */
 export function loadDoc(doc: Doc, path: string | null, origin: string | null = null) {
+  mendTables(doc.regions);
   importSettle = null;
   loads++;
   setDocumentShown(loads);
@@ -427,14 +429,16 @@ export const [cuts, setCuts] = createStore<Record<string, Cuts | undefined>>({})
  */
 export function langKey(v: Record<string, string>, lang?: string): string | undefined {
   const keys = Object.keys(v);
-  return keys.find((k) => lang?.startsWith(k)) ?? keys.find((k) => k === "en") ?? keys[0];
+  return keys.find((k) => typeof lang === "string" && lang.startsWith(k)) ?? keys.find((k) => k === "en") ?? keys[0];
 }
 
 export function localized(v: Localized | undefined, lang?: string): string {
-  if (v === undefined) return "";
   if (typeof v === "string") return v;
+  // a file may hold anything here
+  if (typeof v !== "object" || v === null) return "";
   const key = langKey(v, lang);
-  return key ? v[key] : "";
+  const text: unknown = key && v[key];
+  return typeof text === "string" ? text : "";
 }
 
 /** `v` with the shown translation replaced by `text`; the other translations are kept. */
