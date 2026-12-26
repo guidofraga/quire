@@ -386,10 +386,60 @@ fn what_can_not_be_minimized_says_why() -> TestResult {
         said(&[], "minimize(x)")?,
         "minimize needs what it works on and the unknowns: minimize(x*y, x, y)"
     );
+    assert!(said(&[], "minimize(x := 2 m, x)")?.contains("definitions (:=) go above Given"));
     assert!(said(&[], "minimize(v*x*y, x, y)")?.starts_with("the last line works on a number"));
     assert!(
         said(&[], "minimize(x + 1 kN*y, x, y)")?.contains("kN")
             || !said(&[], "minimize(x + 1 kN*y, x, y)")?.is_empty()
     );
+    Ok(())
+}
+
+/// A pole a little past a bound is out of reach: this went through 0 and said nothing limits it.
+#[test]
+fn a_pole_past_a_bound_is_out_of_reach() -> TestResult {
+    let doc = document(
+        &[],
+        &["a := 1.748666", "b := 1.578113", "c := 1.563822", "d := 0.653034"],
+        &["a > 0.01", "b > 0.01", "c > 0.01", "d > 0.01"],
+        "[a; b; c; d] := maximize(-(1.47*a + 2.18*b + 4.31*c + 0.31*d + 8.08/(a*b*c*d)), a, b, c, d)",
+        &["1.47*a", "2.18*b", "4.31*c", "0.31*d"],
+    );
+    let r = report(&doc)?;
+    assert_eq!(error(&r, "solve1:f"), None);
+    // at the greatest every term is the same, t: t^5 = 8.08*1.47*2.18*4.31*0.31
+    let t = (8.08 * 1.47 * 2.18 * 4.31 * 0.31_f64).powf(0.2);
+    for id in ["m00200", "m00230", "m00260", "m00290"] {
+        let (got, _) = numbers(&shown(&r, id).ok_or("nothing shown")?);
+        assert!(got.len() == 1 && (got[0] / t - 1.0).abs() < 1e-6, "{id}: {got:?}, not {t}");
+    }
+    Ok(())
+}
+
+/// The guess values may be far from the answer, and the search must not cross 0, where the stress
+/// has no value and past which it "holds".
+#[test]
+fn a_least_area_far_from_the_guess() -> TestResult {
+    for moment in [1e-3, 1.0, 20.0, 1e4, 1e6, 1e9] {
+        for above in [["b > 0 m", "h > 0 m"], ["0 mm < b", "0 mm < h"]] {
+            let doc = document(
+                &[&format!("M := {moment} kN*m"), "fb := 10 MPa"],
+                &["b := 100 mm", "h := 100 mm"],
+                &["M/(b*h^2/6) <= fb", "h <= 3*b", above[0], above[1]],
+                "[b; h] := minimize(b*h, b, h)",
+                &["b", "h"],
+            );
+            let r = report(&doc)?;
+            assert_eq!(error(&r, "solve1:f"), None, "{moment}");
+            let b = (2.0 * moment * 1e3 / (3.0 * 10e6_f64)).cbrt();
+            for (id, want) in [("m00260", b), ("m00290", 3.0 * b)] {
+                let (got, _) = numbers(&shown(&r, id).ok_or("nothing shown")?);
+                assert!(
+                    got.len() == 1 && (got[0] / want - 1.0).abs() < 1e-6,
+                    "{moment}: {got:?}, not {want}"
+                );
+            }
+        }
+    }
     Ok(())
 }

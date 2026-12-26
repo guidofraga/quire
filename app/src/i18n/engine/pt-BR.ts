@@ -155,6 +155,8 @@ export default {
   "a series is taken around a finite point": "uma série é tomada em torno de um ponto finito",
   "a solve block ends with find(x, y), minerr(x, y), minimize(f, x, y) or maximize(f, x, y), the unknowns as names: [x; y] := find(x, y)":
     "um bloco de solução termina com find(x, y), minerr(x, y), minimize(f, x, y) ou maximize(f, x, y), com as incógnitas como nomes: [x; y] := find(x, y)",
+  "{name} works on an expression, like x*y: definitions (:=) go above Given":
+    "{name} trabalha com uma expressão, como x*y: definições (:=) vão acima de Given",
   "{name} needs what it works on and the unknowns: {name}(x*y, x, y)":
     "{name} precisa do que vai calcular e das incógnitas: {name}(x*y, x, y)",
   "what the last line works on has no finite value at the guess values":

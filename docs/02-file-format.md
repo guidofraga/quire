@@ -512,13 +512,13 @@ A solve block is Mathcad's "Given … Find": guess values, then the constraints 
 
 **Evaluation.** The block runs where it sits in reading order. Its guess lines run first, as math lines; then the unknowns start from their current values (each a number with units, which fix the unknown's units), and the constraints are evaluated with the unknowns set to trial values. `find` returns values at which every constraint holds (each equation to a relative 10⁻⁷ of the size of its terms, each inequality to the same margin); when it can't reach one, the `find` line is an error that names the constraint left unmet and by how much, and the names it would define are errors below it. `minerr` never fails for want of a solution: it returns the values that come closest, with the equations' differences squared and summed in SI units and the inequalities kept. Constraints and unknowns are all numbers with units; every constraint must compare like with like (a length with a length).
 
-`minimize` and `maximize` return, of the values that meet every constraint, those that make `f` least or greatest near the guesses: another valley further off may go lower. `given` may be empty for them. Values that meet no constraint are the error `find` gives, and an `f` that goes on falling (or growing) without end is an error that asks for a constraint. When several values are equally good, one of them is returned. Versions up to 0.18 show these lines as an error.
+`minimize` and `maximize` return, of the values that meet every constraint, those that make `f` least or greatest near the guesses: another valley further off may go lower. `given` may be empty for them. A limit on one unknown keeps the search on its side, so a size is best given one (`b > 0 m`): without it, a negative width may be what makes the area least. Values that meet no constraint are the error `find` gives, and an `f` that goes on falling (or growing) without end is an error that asks for a constraint. When several values are equally good, one of them is returned. Versions up to 0.18 show these lines as an error.
 
 The editor shows, at the values found, whether each constraint holds (✓ or ✗).
 
 The solver is Levenberg–Marquardt with a numerical Jacobian (`crates/quire-eval/src/solveblock.rs`); an inequality is a penalty that grows until it is met, and one still unmet becomes an equation (its bound). It finds a solution near the guesses, not every solution: other guesses can give another one.
 
-For `minimize` and `maximize` it is an augmented Lagrangian with BFGS (`optimum.rs`), whose result is then tried against the points around it.
+For `minimize` and `maximize` it is an augmented Lagrangian with BFGS (`optimum.rs`), whose result is then tried against the points around it. Everything is scaled by the guess values; when the answer is far from them, the search starts again from it with its scale.
 
 `find`, `minerr`, `minimize` and `maximize` outside a solve block are an error that says so. SMath has no solve blocks (it writes `solve` and `roots` calls, which Quire reads as functions), so the importer writes none.
 

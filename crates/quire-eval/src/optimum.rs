@@ -594,6 +594,33 @@ fn falls_into(f: &mut Eval, x: &[f64]) -> bool {
     })
 }
 
+/// Whether `x` is all but at a point where something grows without end, as `1/x` does near 0: the
+/// search crossed over to where the constraints hold for no good reason.
+fn at_a_pole(f: &mut Eval, x: &[f64]) -> bool {
+    let Ok(here) = f(x) else { return false };
+    here.iter().any(|v| v.abs() > 1e6)
+        && (0..x.len()).any(|j| {
+            let near = |a: f64| (a * 1e5).round() / 1e5;
+            let p: Vec<f64> = x.iter().enumerate().map(|(i, a)| if i == j { near(*a) } else { *a }).collect();
+            p.iter().zip(x).all(|(a, b)| (a - b).abs() <= 1e-8) && f(&p).is_err()
+        })
+}
+
+/// A point nearer to where the constraints hold, whatever the function is there: where a poor guess
+/// breaks them by far, the function pulls harder than they do. Nothing when there is none.
+pub(crate) fn meet(f: &mut Eval, x0: &[f64], equal: &[bool]) -> Result<Option<Vec<f64>>> {
+    let was = miss(&f(x0)?, equal);
+    let mut only = |x: &[f64]| -> Result<Vec<f64>> {
+        let mut v = f(x)?;
+        if let Some(a) = v.first_mut() {
+            *a = 0.0;
+        }
+        Ok(v)
+    };
+    let Some((x, _)) = search_with(&mut only, x0, equal, 10.0, 1.0)? else { return Ok(None) };
+    Ok((miss(&f(&x)?, equal) < 0.5 * was).then_some(x))
+}
+
 /// `x` with the unknowns that are all but a short number (0, 2.5) as that number, where it is no worse.
 fn tidied(f: &mut Eval, x: Vec<f64>, equal: &[bool]) -> Result<Vec<f64>> {
     let mut x = x;
@@ -648,7 +675,9 @@ pub(crate) fn minimum(f: &mut Eval, x0: &[f64], equal: &[bool]) -> Result<End> {
                 }
             }
             if norm(&p) > FAR {
-                return Ok(End::Endless);
+                // running away from the constraints says nothing of where they hold
+                let holds = miss(&f(&p)?, equal) <= 1e-7;
+                return Ok(if holds { End::Endless } else { End::Restless });
             }
             x = p;
         }
@@ -660,7 +689,7 @@ pub(crate) fn minimum(f: &mut Eval, x0: &[f64], equal: &[bool]) -> Result<End> {
                     return Ok(End::Unmet(x));
                 }
                 let still = from.iter().zip(&x).all(|(a, b)| (a - b).abs() <= 1e-6 * (1.0 + b.abs()));
-                if !smooth && falls_into(f, &x) {
+                if at_a_pole(f, &x) || (!smooth && falls_into(f, &x)) {
                     return Ok(End::Endless);
                 }
                 if smooth || still {

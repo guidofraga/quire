@@ -112,6 +112,7 @@ export default [
   "a second moment of area",
   "a series is taken around a finite point",
   "a solve block ends with find(x, y), minerr(x, y), minimize(f, x, y) or maximize(f, x, y), the unknowns as names: [x; y] := find(x, y)",
+  "{name} works on an expression, like x*y: definitions (:=) go above Given",
   "{name} needs what it works on and the unknowns: {name}(x*y, x, y)",
   "what the last line works on has no finite value at the guess values",
   "the last line works on a number, and this is {1}",
