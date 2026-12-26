@@ -1,6 +1,7 @@
 //! Solve blocks (docs/02-file-format.md §4.10), Mathcad's "Given … Find": constraints on
 //! some unknowns, and a closing `find(x, y)` or `minerr(x, y)` that looks for values meeting
-//! them, starting from the unknowns' guess values.
+//! them, starting from the unknowns' guess values. `minimize(f, x, y)` and `maximize(f, x, y)`
+//! look among those for the ones that make `f` least or greatest ([`crate::optimum`]).
 //!
 //! Every constraint becomes residuals: `a == b` is `a − b`, `a ≤ b` is `max(0, a − b)`. They
 //! are driven to zero by Levenberg–Marquardt with a numerical Jacobian. An inequality is a
@@ -14,6 +15,7 @@ use crate::error::{EvalError, Result, bail};
 use crate::interp::{Interp, Scope};
 use crate::numeric;
 use crate::ops::same_dim;
+use crate::optimum::End;
 use crate::value::{Quantity, Value};
 
 /// How close a constraint must come to count as met: its two sides' difference against the
@@ -33,6 +35,10 @@ pub(crate) enum Mode {
     Find,
     /// The values that come closest, whether or not they meet every constraint.
     Minerr,
+    /// The values that meet every constraint and make the function least, or an error.
+    Minimize,
+    /// The same, for the greatest.
+    Maximize,
 }
 
 /// What the block's last line assigns.
@@ -50,6 +56,8 @@ pub(crate) enum Target {
 #[derive(Debug)]
 pub(crate) struct FindLine {
     pub mode: Mode,
+    /// What `minimize` and `maximize` make least or greatest.
+    pub aim: Option<Expr>,
     pub unknowns: Vec<String>,
     pub target: Target,
 }
@@ -61,12 +69,16 @@ fn strip(e: &Expr) -> &Expr {
     }
 }
 
-const FIND_FORM: &str =
-    "a solve block ends with find(x, y) or minerr(x, y), the unknowns as names: [x; y] := find(x, y)";
+const FIND_FORM: &str = "a solve block ends with find(x, y), minerr(x, y), minimize(f, x, y) or maximize(f, x, y), the unknowns as names: [x; y] := find(x, y)";
 
 /// Whether `name` is a solve block's closing function.
 pub(crate) fn is_find(name: &str) -> bool {
-    matches!(name, "find" | "Find" | "minerr" | "Minerr")
+    matches!(name, "find" | "Find" | "minerr" | "Minerr") || is_optimum(name)
+}
+
+/// Whether `name` is a closing function whose first argument is what it makes least or greatest.
+pub(crate) fn is_optimum(name: &str) -> bool {
+    matches!(name, "minimize" | "Minimize" | "minimise" | "maximize" | "Maximize" | "maximise")
 }
 
 pub(crate) fn find_line(e: &Expr) -> Result<FindLine> {
@@ -78,14 +90,28 @@ pub(crate) fn find_line(e: &Expr) -> Result<FindLine> {
     let mode = match name.as_str() {
         "find" | "Find" => Mode::Find,
         "minerr" | "Minerr" => Mode::Minerr,
+        "minimize" | "Minimize" | "minimise" => Mode::Minimize,
+        "maximize" | "Maximize" | "maximise" => Mode::Maximize,
         _ => bail!("{FIND_FORM}"),
+    };
+    let (aim, args) = match (is_optimum(name), args.split_first()) {
+        (true, Some((f, rest))) if !rest.is_empty() => (Some(f), rest),
+        (true, _) => {
+            bail!("{name} needs what it works on and the unknowns: {name}(x*y, x, y)")
+        }
+        (false, _) => (None, args.as_slice()),
     };
     if args.is_empty() {
         bail!("{name} needs the unknowns it looks for: {name}(x, y)");
     }
     let mut unknowns: Vec<String> = Vec::new();
     for a in args {
-        let Expr::Ident(n) = strip(a) else { bail!("{name} takes the unknowns as names, like {name}(x, y)") };
+        let Expr::Ident(n) = strip(a) else {
+            if aim.is_some() {
+                bail!("{name} takes the unknowns as names, after what it works on: {name}(x*y, x, y)");
+            }
+            bail!("{name} takes the unknowns as names, like {name}(x, y)")
+        };
         if unknowns.contains(n) {
             bail!("{n} appears twice among the unknowns");
         }
@@ -115,7 +141,8 @@ pub(crate) fn find_line(e: &Expr) -> Result<FindLine> {
         }
         Some(_) => bail!("the left side of := is a name, or names for each unknown, like [x; y]"),
     };
-    Ok(FindLine { mode, unknowns, target })
+    let aim = aim.cloned();
+    Ok(FindLine { mode, aim, unknowns, target })
 }
 
 /// One relation of a constraint: `lo == hi`, or `lo ≤ hi` (a strict `<` reads the same).
@@ -246,6 +273,18 @@ struct Problem<'a, 'i, 'e> {
 }
 
 impl Problem<'_, '_, '_> {
+    /// The value of what `minimize` or `maximize` works on, at `x`.
+    fn aim(&mut self, x: &[f64], aim: &Expr) -> Result<Quantity> {
+        for ((n, v), d) in self.names.iter().zip(x).zip(&self.dims) {
+            self.scope.bind(n, Value::Num(Quantity::new(*v, *d)));
+        }
+        match self.interp.eval(self.scope, aim)? {
+            Value::Num(q) if q.v.is_finite() => Ok(q),
+            Value::Num(_) => bail!("what the last line works on has no finite value at the guess values"),
+            v => bail!("the last line works on a number, and this is {}", v.kind()),
+        }
+    }
+
     /// Every relation's element pairs at `x`. An error names the constraint it comes from.
     fn pairs(&mut self, x: &[f64]) -> std::result::Result<Vec<Pair>, Failure> {
         for ((n, v), d) in self.names.iter().zip(x).zip(&self.dims) {
@@ -435,7 +474,7 @@ pub(crate) fn solve(
     let start: Vec<f64> = x0.iter().map(|q| q.v).collect();
     let typical: Vec<f64> = start.iter().map(|v| if *v != 0.0 { v.abs() } else { 1.0 }).collect();
     let mut p = Problem { interp, scope, names, dims: dims.clone(), relations, owner: Vec::new() };
-    let first = p.pairs(&start)?;
+    let first = if relations.is_empty() { Vec::new() } else { p.pairs(&start)? };
     let owner = p.owner.clone();
     let equal: Vec<bool> = owner.iter().map(|k| relations.get(*k).is_some_and(|r| r.equal)).collect();
     let line_of = |i: usize| owner.get(i).and_then(|k| relations.get(*k)).map_or(0, |r| r.line);
@@ -465,8 +504,8 @@ pub(crate) fn solve(
     // minerr's best fit is the least sum of squares in SI; find only needs zero residuals,
     // and reaches them more surely when each is relative
     let weight: Vec<f64> = match mode {
-        Mode::Find => size.iter().map(|s| 1.0 / s).collect(),
         Mode::Minerr => vec![1.0; size.len()],
+        _ => size.iter().map(|s| 1.0 / s).collect(),
     };
     let mut active = vec![false; first.len()];
     let residuals = |p: &mut Problem, x: &[f64], mu: f64, active: &[bool]| -> Result<Vec<f64>> {
@@ -492,69 +531,120 @@ pub(crate) fn solve(
         if equal.get(i).copied().unwrap_or(true) { v.abs() <= TOL * s } else { v <= TOL * s }
     };
 
-    // a guess where nothing changes the residuals gives the search no direction
-    let r0 = residuals(&mut p, &start, 1.0, &active).map_err(fail)?;
-    let j0 = jacobian(&mut |x| residuals(&mut p, x, 1.0, &active), &start, &r0, &typical).map_err(fail)?;
     let mut x = start.clone();
-    let mut stuck = flat(&j0, &r0, &typical).map_err(fail)?;
-    if stuck && mode == Mode::Find {
-        // the residuals have no slope at a guess such as w = 0 for w^2 == 2: look a little to
-        // either side, nearest first, for a point they do change at
-        'nudge: for scale in [1e-2, 1e-1, 1.0] {
-            for pass in 0..NUDGES.len() {
-                let trial: Vec<f64> = start
-                    .iter()
-                    .zip(&typical)
-                    .enumerate()
-                    .map(|(j, (v, t))| {
-                        v + t * scale * NUDGES.get((j + pass) % NUDGES.len()).copied().unwrap_or(1.0)
-                    })
-                    .collect();
-                let Ok(r) = residuals(&mut p, &trial, 1.0, &active) else { continue };
-                let Ok(jt) = jacobian(&mut |x| residuals(&mut p, x, 1.0, &active), &trial, &r, &typical)
-                else {
-                    continue;
-                };
-                if !flat(&jt, &r, &typical).unwrap_or(true) {
-                    x = trial;
-                    stuck = false;
-                    break 'nudge;
+    if let Some(aim) = &line.aim {
+        // f(x, y) named by itself, as Mathcad writes it
+        let aim = match strip(aim) {
+            Expr::Ident(f) if matches!(p.scope.get(&crate::interp::func_key(f, n)), Some(crate::interp::Binding::Func(g)) if g.params.len() == n) => {
+                Expr::Call(f.clone(), names.iter().map(|n| Expr::Ident(n.clone())).collect())
+            }
+            other => other.clone(),
+        };
+        let sign = if mode == Mode::Maximize { -1.0 } else { 1.0 };
+        let worth = p.aim(&start, &aim).map_err(fail)?;
+        let slope =
+            jacobian(&mut |x| Ok(vec![p.aim(x, &aim)?.v]), &start, &[worth.v], &typical).map_err(fail)?;
+        // the function against how much it changes over the guess' own size
+        let scale = slope.iter().zip(&typical).map(|(s, t)| (s * t).abs()).fold(0.0, f64::max);
+        let scale = [scale, worth.v.abs()].into_iter().find(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
+        let real = |z: &[f64]| -> Vec<f64> { z.iter().zip(&typical).map(|(a, t)| a * t).collect() };
+        let mut all = |z: &[f64]| -> Result<Vec<f64>> {
+            let x = real(z);
+            let mut v = vec![sign * p.aim(&x, &aim)?.v / scale];
+            if !relations.is_empty() {
+                v.extend(raw(&mut p, &x)?.iter().zip(&weight).map(|(d, w)| d * w));
+            }
+            Ok(v)
+        };
+        let z: Vec<f64> = start.iter().zip(&typical).map(|(a, t)| a / t).collect();
+        let end = crate::optimum::minimum(&mut all, &z, &equal).map_err(fail)?;
+        let least = mode == Mode::Minimize;
+        let nothing = |message: &str| Err(Failure { line: None, message: message.into() });
+        x = match end {
+            End::Found(z) | End::Unmet(z) => real(&z),
+            End::Endless if least => {
+                return nothing(
+                    "It has no least value here: it goes on falling as the unknowns change. Add a constraint that limits them",
+                );
+            }
+            End::Endless => {
+                return nothing(
+                    "It has no greatest value here: it goes on growing as the unknowns change. Add a constraint that limits them",
+                );
+            }
+            End::Restless => {
+                return nothing(
+                    "The search did not come to rest near the guess values: try other guess values",
+                );
+            }
+        };
+    } else {
+        // a guess where nothing changes the residuals gives the search no direction
+        let r0 = residuals(&mut p, &start, 1.0, &active).map_err(fail)?;
+        let j0 =
+            jacobian(&mut |x| residuals(&mut p, x, 1.0, &active), &start, &r0, &typical).map_err(fail)?;
+        let mut stuck = flat(&j0, &r0, &typical).map_err(fail)?;
+        if stuck && mode == Mode::Find {
+            // the residuals have no slope at a guess such as w = 0 for w^2 == 2: look a little to
+            // either side, nearest first, for a point they do change at
+            'nudge: for scale in [1e-2, 1e-1, 1.0] {
+                for pass in 0..NUDGES.len() {
+                    let trial: Vec<f64> = start
+                        .iter()
+                        .zip(&typical)
+                        .enumerate()
+                        .map(|(j, (v, t))| {
+                            v + t * scale * NUDGES.get((j + pass) % NUDGES.len()).copied().unwrap_or(1.0)
+                        })
+                        .collect();
+                    let Ok(r) = residuals(&mut p, &trial, 1.0, &active) else { continue };
+                    let Ok(jt) = jacobian(&mut |x| residuals(&mut p, x, 1.0, &active), &trial, &r, &typical)
+                    else {
+                        continue;
+                    };
+                    if !flat(&jt, &r, &typical).unwrap_or(true) {
+                        x = trial;
+                        stuck = false;
+                        break 'nudge;
+                    }
                 }
             }
         }
-    }
-    if stuck {
-        if mode == Mode::Find {
-            return Err(Failure {
+        if stuck {
+            if mode == Mode::Find {
+                return Err(Failure {
                 line: None,
                 message: "The constraints don't change near the guess values, so the search has no direction to go: try other guess values".into(),
             });
-        }
-    } else {
-        let inequalities = equal.iter().any(|e| !e);
-        let mut mu = 1.0;
-        for &m in if inequalities { PENALTIES } else { &PENALTIES[..1] } {
-            mu = m;
-            x = levenberg_marquardt(&mut |x| residuals(&mut p, x, mu, &active), x, &typical).map_err(fail)?;
-            let d = raw(&mut p, &x).map_err(fail)?;
-            if (0..d.len()).all(|i| equal.get(i).copied().unwrap_or(true) || met(&d, i)) {
-                break;
             }
-        }
-        // an inequality the penalty pushed against but couldn't quite meet: hold it to its bound
-        for _ in 0..active.len() {
-            let d = raw(&mut p, &x).map_err(fail)?;
-            let mut more = false;
-            for (i, v) in d.iter().enumerate() {
-                if !equal.get(i).copied().unwrap_or(true) && !active[i] && *v > 0.0 {
-                    active[i] = true;
-                    more = true;
+        } else {
+            let inequalities = equal.iter().any(|e| !e);
+            let mut mu = 1.0;
+            for &m in if inequalities { PENALTIES } else { &PENALTIES[..1] } {
+                mu = m;
+                x = levenberg_marquardt(&mut |x| residuals(&mut p, x, mu, &active), x, &typical)
+                    .map_err(fail)?;
+                let d = raw(&mut p, &x).map_err(fail)?;
+                if (0..d.len()).all(|i| equal.get(i).copied().unwrap_or(true) || met(&d, i)) {
+                    break;
                 }
             }
-            if !more {
-                break;
+            // an inequality the penalty pushed against but couldn't quite meet: hold it to its bound
+            for _ in 0..active.len() {
+                let d = raw(&mut p, &x).map_err(fail)?;
+                let mut more = false;
+                for (i, v) in d.iter().enumerate() {
+                    if !equal.get(i).copied().unwrap_or(true) && !active[i] && *v > 0.0 {
+                        active[i] = true;
+                        more = true;
+                    }
+                }
+                if !more {
+                    break;
+                }
+                x = levenberg_marquardt(&mut |x| residuals(&mut p, x, mu, &active), x, &typical)
+                    .map_err(fail)?;
             }
-            x = levenberg_marquardt(&mut |x| residuals(&mut p, x, mu, &active), x, &typical).map_err(fail)?;
         }
     }
 
@@ -599,7 +689,7 @@ pub(crate) fn solve(
         }
     }
 
-    let pairs = p.pairs(&x)?;
+    let pairs = if relations.is_empty() { Vec::new() } else { p.pairs(&x)? };
     let d: Vec<f64> = pairs.iter().map(|q| q.lo - q.hi).collect();
     let mut holds = vec![true; lines];
     for i in 0..d.len() {
@@ -609,7 +699,7 @@ pub(crate) fn solve(
             *h = false;
         }
     }
-    let error = if mode == Mode::Find && holds.iter().any(|h| !h) {
+    let error = if mode != Mode::Minerr && holds.iter().any(|h| !h) {
         // the constraint left furthest from holding, measured against its own terms
         let worst = (0..d.len())
             .filter(|&i| !met(&d, i))

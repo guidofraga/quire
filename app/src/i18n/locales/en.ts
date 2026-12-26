@@ -440,6 +440,8 @@ const messages = {
   "help.functions.calculus": "calculus",
   "help.functions.root": "a root in a range, or near x",
   "help.functions.systems": "systems from the current values, or from a start",
+  "help.functions.blocks":
+    "the last line of a solve block (Insert ▸ Solve Block): the least, the greatest or the values that meet it",
   "help.functions.linear": "linear systems, table interpolation",
   "help.functions.odes": "ODEs y′ = D(t, y): table [t, y] at n + 1 points",
   "help.functions.lineFit": "straight-line fit, with units (kN/m)",

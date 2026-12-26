@@ -342,7 +342,9 @@ export function SolveBody(props: { r: Region }) {
       setActive({ id: r().id, ...(picked ?? all.find((l) => l.key === "given") ?? all[0]) });
     }),
   );
-  const unknowns = () => /\(([^)]*)\)\s*$/.exec(String(r().find ?? ""))?.[1]?.trim() ?? "";
+  // the names at the end of the last line's call: `minimize(b*h, b, h)` has what it makes least first
+  const unknowns = () => /[(,]\s*((?:[\p{L}_][^\s(),]*\s*,\s*)*[\p{L}_][^\s(),]*)\s*\)\s*$/u.exec(named())?.[1] ?? "";
+  const named = () => String(r().find ?? "").replace(/(m(?:in|ax)imi[sz]e\()\s*[\p{L}_][^\s(),]*\s*,/iu, "$1");
   // said once the block is evaluated: the solution, or why there is none
   const status = () => (editing() ? "" : solveWords(r().id));
   return (

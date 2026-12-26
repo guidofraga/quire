@@ -20,6 +20,7 @@ mod linalg;
 pub mod names;
 mod numeric;
 mod ops;
+mod optimum;
 mod plot;
 mod plot3d;
 mod sheet;

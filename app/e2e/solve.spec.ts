@@ -68,3 +68,32 @@ test("a block with no solution says so in plain words and marks what fails", asy
   // a screen reader hears the block and its error when it is selected from the keyboard
   await expect(block.locator("[aria-live]")).toContainText("Error: No solution");
 });
+
+test("a block makes something least within its constraints, and says when nothing stops it", async ({ page }) => {
+  await classicMath(page);
+  const block = await insertBlock(page);
+  const find = block.locator('[data-line$=":f"]');
+  const input = block.locator("input.math-input");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("x*y >= 4");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("x > 0");
+  await page.keyboard.press("Tab");
+  await expect(input).toHaveValue("[x; y] := find(x, y) =");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("[x; y] := minimize(x + 4*y, x, y) =");
+  await page.keyboard.press("Escape");
+  // x = 4y and x·y = 4: x = 4, y = 1
+  await expect(find.locator(".res")).toContainText("4");
+  await expect(find.locator(".res")).toContainText("1");
+  await expect(block.locator(".solve-check.pass")).toHaveCount(2);
+  await expect(page.getByRole("group", { name: "Solve block for x, y" })).toBeVisible();
+
+  await find.dblclick();
+  await expect(input).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("[x; y] := maximize(x + 4*y, x, y) =");
+  await page.keyboard.press("Escape");
+  await expect(find.locator(".err")).toContainText("It has no greatest value here");
+});

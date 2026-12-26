@@ -1448,7 +1448,7 @@ impl Worksheet {
         if let Some(k) = first_bad {
             return Err((None, format!("constraint {} has an error", k + 1)));
         }
-        if lines == 0 {
+        if lines == 0 && line.aim.is_none() {
             return Err((None, "write the constraints under Given, like x + y = 2".into()));
         }
         let mut guesses = Vec::new();
@@ -1468,6 +1468,16 @@ impl Worksheet {
         for r in relations {
             names(&r.lo, &mut seen);
             names(&r.hi, &mut seen);
+        }
+        if let Some(aim) = &line.aim {
+            names(aim, &mut seen);
+            // a function named by itself is one of all the unknowns
+            if matches!(aim, Expr::Ident(f) if !line.unknowns.contains(f)) {
+                seen.extend(line.unknowns.iter().cloned());
+            }
+            if let Some(n) = line.unknowns.iter().find(|n| !seen.contains(n)) {
+                return Err((None, format!("nothing depends on {n}, so nothing decides its value")));
+            }
         }
         if let Some(n) = line.unknowns.iter().find(|n| !seen.contains(n)) {
             return Err((

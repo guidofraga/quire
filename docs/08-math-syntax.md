@@ -607,6 +607,7 @@ Sums, calculus and solving:
 | `root`, `solve` † | 4: `(f, x, a, b)` | a root of f (or an equation) with x between a and b |
 | `solve` † | 2 or 3: `(f, x[, x0])` | a root near x's value or x0; with a vector of unknowns, a system of equations |
 | `find`, `Find`, `minerr`, `Minerr` | n ≥ 1 names | a solve block's last line only (§4.10 of the file format) |
+| `minimize`, `Minimize`, `minimise`, `maximize`, `Maximize`, `maximise` | an expression or function, then n ≥ 1 names | a solve block's last line only |
 | `rkfixed`, `Rkadapt` † | 5: `(y0, t0, t1, n, D)` | ODE solution in n steps: fixed-step Runge–Kutta, adaptive |
 
 Programs:
