@@ -227,6 +227,24 @@ function select(view: EditorView, anchor: number, head: number) {
   view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head)));
 }
 
+/** Where the page's own selection starts, in the editor. */
+function pageAnchor(view: EditorView): number | null {
+  const dom = document.getSelection();
+  return dom?.anchorNode && view.dom.contains(dom.anchorNode) ? view.posAtDOM(dom.anchorNode, dom.anchorOffset) : null;
+}
+
+/** Puts the page's own selection where the editor's is: in Chromium the editor leaves it be during a press. */
+function showSelection(view: EditorView) {
+  const dom = document.getSelection();
+  if (!dom || !view.hasFocus()) return;
+  const { anchor, head } = view.state.selection;
+  const [a, h] = [view.domAtPos(anchor), view.domAtPos(head)];
+  const at = (node: Node | null, offset: number) =>
+    node && view.dom.contains(node) ? view.posAtDOM(node, offset) : undefined;
+  if (at(dom.anchorNode, dom.anchorOffset) === anchor && at(dom.focusNode, dom.focusOffset) === head) return;
+  dom.setBaseAndExtent(a.node, a.offset, h.node, h.offset);
+}
+
 /**
  * A click on a copy of split text being edited (`PartMirror`): the caret goes to the same spot in
  * the editor (with Shift, the selection reaches there). False when the point is not on a copy.
@@ -261,6 +279,7 @@ export function dragSelect(id: string, e: PointerEvent, fromCopy: boolean) {
   let anchor: number | null = null;
   let head: number | null = null;
   let onCopy = false;
+  let released = false;
   if (fromCopy) {
     const pos = posInMirror(id, e.clientX, e.clientY);
     if (pos === null) return;
@@ -272,8 +291,8 @@ export function dragSelect(id: string, e: PointerEvent, fromCopy: boolean) {
   const move = (ev: PointerEvent) => {
     // the text was closed mid-drag
     if (view.isDestroyed) return up();
-    // the editor's own press has put its anchor down by now
-    anchor ??= view.state.selection.anchor;
+    // the press has put its anchor down by now: on the page, which Chromium tells the editor later
+    anchor ??= pageAnchor(view) ?? view.state.selection.anchor;
     const over = posInMirror(id, ev.clientX, ev.clientY);
     onCopy = over !== null;
     // on the first page, a press that began there is the editor's own
@@ -286,13 +305,16 @@ export function dragSelect(id: string, e: PointerEvent, fromCopy: boolean) {
   // editor's own lines running on, hidden, under the pointer; it is put back where the copy says
   const kept = () => {
     if (view.isDestroyed) return document.removeEventListener("selectionchange", kept);
-    if (onCopy && !fromCopy && anchor !== null && head !== null) select(view, anchor, head);
+    if (!onCopy || fromCopy || anchor === null || head === null) return;
+    select(view, anchor, head);
+    if (released) showSelection(view);
   };
   const up = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", up);
     // the browser's last move of the selection comes after the release
+    released = true;
     kept();
     setTimeout(() => document.removeEventListener("selectionchange", kept), 100);
   };
