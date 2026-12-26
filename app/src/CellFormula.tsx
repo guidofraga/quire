@@ -37,6 +37,7 @@ function CellFormula(props: { d: CellDraft }) {
           start: d.start,
           typed: d.typed,
           prose: d.prose,
+          raw: d.raw,
           enter: d.enter,
           cancel: d.cancel,
           undone: d.toText,

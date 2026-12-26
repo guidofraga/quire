@@ -2,6 +2,7 @@
 // The engine evaluates them (crates/quire-eval/src/sheet/); this is the grid you edit.
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import { esc, nameHtml, prettyValue } from "./math";
+import { completions, hasUnknownSymbol, isTemplate, withSymbols } from "./symbols";
 import { fillOnPage } from "./fields";
 import {
   askingResult,
@@ -113,6 +114,8 @@ let typedOver = false;
 const [formula, setFormula] = createSignal<{ start: "end" | [number, number]; from?: string } | null>(null);
 /** Taken back to text by an undo: it stays text. */
 let keptText = false;
+/** The formula being written as it was typed, while nothing else was done to it. */
+let typedRaw: string | null = null;
 
 // The cell being typed into has its own undo, as the math editor does: the browser keeps one
 // history for the whole page, which a hidden field or another input can leave empty.
@@ -415,12 +418,18 @@ function beginEdit(text: string | null, typed: boolean, at?: [number, number]) {
   const { r, c } = sel();
   typedOver = typed;
   keptText = false;
+  typedRaw = null;
   const math = text === null ? formulaText(t, r, c) : null;
   batch(() => {
     setFormula(math === null ? null : { start: at ?? "end" });
     setDraft(math ?? text ?? typedText(t, r, c));
     setSel((s) => ({ ...s, r2: s.r, c2: s.c }));
   });
+  // a `\\` is math from the first key
+  if (typed && text) {
+    setDraft("");
+    typeDraft(text, true);
+  }
   queueMicrotask(focusInput);
 }
 
@@ -793,6 +802,8 @@ function markDraft(input: HTMLInputElement, mark: Mark) {
   queueMicrotask(() => input.setSelectionRange(a + 2, b + 2));
 }
 
+const SYMBOL_BEFORE = /\\([A-Za-z]*)$/;
+
 /** `N :=`, with nothing given to it. */
 const DEFINES_NOTHING = /:=\s*\??\s*$/;
 
@@ -804,11 +815,22 @@ export function writeDraft(): boolean {
   const { r, c } = sel();
   const written = formula();
   // `N:` and nothing after it is a label
-  const label = written?.from?.endsWith(":") && DEFINES_NOTHING.test(text) ? written.from : null;
+  // `C:\Reports` was no math: what was typed is kept, not what math made of it
+  const noMath = written && typedRaw && hasUnknownSymbol(typedRaw) ? typedRaw : null;
+  // `x:\beta`, left with the name still open
+  const open = written && noMath === null ? /\\[A-Za-z]+$/.exec(typedRaw ?? "") : null;
+  if (open && text.split("?").length === 2) text = text.replace("?", () => withSymbols(open[0], true));
+  const label = noMath ?? (written?.from?.endsWith(":") && DEFINES_NOTHING.test(text) ? written.from : null);
   const asText = keptText || label !== null;
   if (label !== null) text = label;
   setDraft(null);
   const was = rowsOf(t)[r]?.[c] ?? "";
+  // `\\alpha:=1` left as it was typed; `C:\\beta` is no formula, and stays
+  if (!asText && !written && text.includes("\\")) {
+    const read = withSymbols(text, true);
+    if (read.trimStart().startsWith("=") || onlyMath(fromTyped(read, namedWithUnderscore, hasValue)) !== null)
+      text = read;
+  }
   // left as it was: a cell from before math in cells is not read as typed now
   if (text === was || text === (written ? formulaText(t, r, c) : typedText(t, r, c))) return true;
   // a unit after `=` (`N := q*L = kN`) is the one the result is shown in; without it, automatic again
@@ -889,8 +911,9 @@ function cellDraft(table: string, view: string): CellDraft {
       keptText = true;
       asTyped(opened.from);
     },
-    enter: () => DEFINES_NOTHING.test(draft() ?? "") && (commitDraft(1, 0), true),
+    enter: () => DEFINES_NOTHING.test(draft() ?? "") && !typedRaw?.includes("\\") && (commitDraft(1, 0), true),
     // `N: axial force` is a label, as `Phase: final` is
+    raw: (text) => (typedRaw = text),
     prose: (rest) => {
       if (!opened.from?.endsWith(":") || !DEFINES_NOTHING.test(draft() ?? "")) return false;
       asTyped(`${opened.from} ${rest}`);
@@ -1604,9 +1627,30 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
   });
   const isRead = (i: number, j: number) => reads().some((b) => i >= b.r0 && i <= b.r1 && j >= b.c0 && j <= b.c1);
 
+  /** The symbols `\\name` may be, in a formula with `=`. */
+  const offerSymbols = (input: HTMLInputElement, prefix: string) => {
+    const items = completions(prefix, 12).filter((x) => !isTemplate(x) && !x.textOnly);
+    if (!items.length) return hideCompletions();
+    const box = input.getBoundingClientRect();
+    const pick = (item: Item) => {
+      const now = formulaInput();
+      const d = draft();
+      if (!now || d === null) return;
+      const end = now.selectionStart ?? d.length;
+      const before = d.slice(0, end).replace(SYMBOL_BEFORE, "") + item.insert;
+      setDraft(before + d.slice(end));
+      now.value = draft()!;
+      now.focus();
+      now.setSelectionRange(before.length, before.length);
+    };
+    showCompletions(box.left, box.bottom + 6, items, pick, false, "symbols", box.top - 6);
+  };
+
   /** The functions and variables the name at the caret may be. */
   const offerNames = (input: HTMLInputElement) => {
     const at = input.selectionStart ?? 0;
+    const symbol = input.selectionEnd === at ? SYMBOL_BEFORE.exec(input.value.slice(0, at)) : null;
+    if (symbol && input.value.trimStart().startsWith("=")) return offerSymbols(input, symbol[1]);
     const prefix = input.selectionEnd === at ? nameTyped(input.value.slice(0, at)) : null;
     if (!prefix) return hideCompletions();
     const functions: Item[] = functionsFor(prefix).map((x) => ({
@@ -2230,6 +2274,13 @@ export function SheetGrid(props: { p: Placed; ghostFrom?: number; rows?: [number
                                   pointing = null;
                                   // a composed character counts once it is whole
                                   if (e.isComposing) return setDraft(at.value);
+                                  // `=\\alpha*`: the name ended, it is the symbol
+                                  if (at.value.trimStart().startsWith("=") && at.value.includes("\\")) {
+                                    const end = at.selectionStart ?? at.value.length;
+                                    const before = withSymbols(at.value.slice(0, end), false);
+                                    at.value = before + at.value.slice(end);
+                                    at.setSelectionRange(before.length, before.length);
+                                  }
                                   typeDraft(at.value, at.selectionStart === at.value.length);
                                   if (draft() !== null && !formula()) offerNames(at);
                                 }}

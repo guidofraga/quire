@@ -22,6 +22,8 @@ export interface CellDraft {
   toText(): void;
   /** A space, with `rest` after it, right after `L:`: a label after all. */
   prose(rest: string): boolean;
+  /** What was typed so far, for a cell that turns out not to be math (`C:\\Reports`). */
+  raw(text: string | null): void;
   /** Enter right after `L:`: nothing to write a program for. */
   enter(): boolean;
 }

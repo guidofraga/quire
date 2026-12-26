@@ -204,6 +204,8 @@ export interface InlineHost {
   typed?: string;
   /** A space with `rest` after it: true when it makes the formula text again. */
   prose?(rest: string): boolean;
+  /** Everything typed since it was begun, as it was typed; null once anything else was done. */
+  raw?(text: string | null): void;
   /** Enter: true when it ends the edit whatever the caret is in. */
   enter?(): boolean;
   /** Out of the formula, into the text (`at`: where the caret was on screen, for ↑ ↓). */
@@ -236,6 +238,9 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
   // ---- the edit tree ----
 
   const begin = (): EditState => {
+    // the first key on the page: a `\\` begins a symbol's name, which goes on with the next
+    if (!inline && !props.line && untrack(() => state.editingFresh) && initialText.startsWith("\\"))
+      return [...initialText].reduce((t, ch) => key(t, ch), fromLinear("", { equation }));
     const v = untrack(() => state.views[viewId]);
     const { show, unit } = splitShow(initialText);
     // the tree of what the engine read, when it read this very text; else as typing it builds it
@@ -254,8 +259,13 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
   /** The tree last seen with each text, for an undo of the text around it to come back to. */
   const byText = new Map<string, EditState>([[initialText, s]]);
 
+  /** What was typed since the formula was begun, while it is only that: null once anything else was done. */
+  let raw: string | null = inline?.typed === undefined ? null : "";
+  let keeps = false;
+
   /** The formula changed (or the caret moved): draw it, write it, update the lists, and say where the caret went. */
   const changed = (opts: { record?: boolean; typing?: boolean; deleted?: Deleted } = {}) => {
+    if (!keeps && raw !== null) inline?.raw?.((raw = null));
     s = settleSlots(s);
     if (opts.record !== false) history.record(s);
     draw();
@@ -344,6 +354,16 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
   };
 
   const type = (text: string) => {
+    if (raw !== null) inline?.raw?.((raw += text));
+    keeps = true;
+    try {
+      typeAll(text);
+    } finally {
+      keeps = false;
+    }
+  };
+
+  const typeAll = (text: string) => {
     const chars = [...text.replace(/\r\n?/g, "\n")];
     for (const [k, ch] of chars.entries()) {
       if (ch === " " && inline?.prose?.(chars.slice(k + 1).join(""))) return;
@@ -1143,7 +1163,11 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
         // in a program Enter adds a line (docs/07-math-editing.md); ⌘Enter ends the edit from anywhere
         if ((e.metaKey || e.ctrlKey) && inline) inline.exit({ finish: true }, null);
         else if (e.metaKey || e.ctrlKey) finish();
-        else press("Enter");
+        else {
+          keeps = true;
+          press("Enter");
+          keeps = false;
+        }
         return;
       case "Escape": {
         e.preventDefault();
@@ -1158,7 +1182,9 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
       }
       case "Tab":
         e.preventDefault();
+        keeps = true;
         press("Tab", { shift: e.shiftKey });
+        keeps = false;
         return;
       case "ArrowLeft":
       case "ArrowRight":
@@ -1181,7 +1207,11 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
         e.preventDefault();
         const erase = props.line && erases(e, toLinear(s));
         if (erase && props.line!.onErase?.(erase)) return hideCompletions();
+        // a letter off the `\\name` being typed
+        keeps = !!raw && k === "Backspace" && !!cmdHere() && !e.altKey && !e.metaKey && !e.ctrlKey;
+        if (keeps) inline?.raw?.((raw = raw!.slice(0, -1)));
         press(k, { shift: e.shiftKey });
+        keeps = false;
         return;
       }
     }
@@ -1296,6 +1326,7 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     forgetMeanings(viewId);
     traceName();
     inline?.bind?.({ reload, focus: () => sink.focus({ preventScroll: true }) });
+    if (cmdHere()) updateLists(true);
     if (inline?.typed) {
       type(inline.typed);
       // one step: undone, it is the text it was

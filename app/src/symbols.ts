@@ -332,6 +332,17 @@ export function exact(name: string, where?: Where): Sym | undefined {
   return found && localized(found);
 }
 
+/** Whether a text has a `\name` that is no symbol, as `C:\Reports` has. */
+export const hasUnknownSymbol = (text: string): boolean =>
+  [...text.matchAll(/\\([A-Za-z]*)/g)].some(([, name]) => !exact(name, "math"));
+
+/** `\sigma*2` as `σ*2`. A name at the very end may still be going on (`\e` of `\eta`), unless `ended`. */
+export const withSymbols = (text: string, ended: boolean): string =>
+  text.replace(ended ? /\\([A-Za-z]+)/g : /\\([A-Za-z]+)(?=[^A-Za-z])/g, (all, name: string) => {
+    const x = BY_NAME.get(name);
+    return x && !isTemplate(x) && !x.textOnly ? x.insert : all;
+  });
+
 /** Symbols (and, with `where`, commands) starting with `prefix`; exact match first, then shorter names. */
 export function completions(prefix: string, limit = 8, where?: Where): Sym[] {
   const lower = prefix.toLowerCase();

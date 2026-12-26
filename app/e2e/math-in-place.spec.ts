@@ -257,3 +257,14 @@ test("Settings ▸ Editing ▸ Math editor ▸ Text line gives the classic edito
   await page.keyboard.type("b:=2");
   await expect(editing(page)).toHaveCount(1);
 });
+
+test("a Greek letter by its name begins a formula", async ({ page }) => {
+  await blank(page);
+  await page.keyboard.type("\\");
+  await expect(page.locator(".completion")).toBeVisible();
+  await page.keyboard.type("alpha:=1");
+  await page.keyboard.press("Enter");
+  await line(page, "\\sigma:2 MPa");
+  await line(page, "\\sqrt9");
+  await expect.poll(() => stored(page)).toEqual(["α := 1", "σ := 2 MPa", "sqrt(9)"]);
+});

@@ -997,3 +997,37 @@ test("an error in a cell is said whole, with its units as they are read", async 
   const fits = await said.evaluate((e) => e.scrollWidth <= e.clientWidth + 1);
   expect(fits).toBe(true);
 });
+
+test("Greek letters are written by name in a cell, as on the page", async ({ page }) => {
+  await openDoc(page);
+  await cell(page, 0, 0).dblclick();
+  const put = async (r: number, c: number, text: string) => {
+    await cell(page, r, c).click();
+    await page.keyboard.type(text);
+    await page.keyboard.press("Enter");
+  };
+  await cell(page, 0, 0).click();
+  await page.keyboard.type("\\");
+  await expect(page.locator(".completion")).toBeVisible();
+  await page.keyboard.type("alpha:=1");
+  await page.keyboard.press("Enter");
+  await put(1, 0, "\\sigma:2 MPa");
+  await put(2, 0, "f_\\tau:3 MPa");
+  await put(0, 1, "=\\sigma*2");
+  await put(1, 1, "C:\\Reports\\beams");
+  await cell(page, 2, 1).click();
+  await page.keyboard.type("=\\sig");
+  await expect(page.locator(".completion")).toContainText("σ");
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".cell-input")).toHaveValue("=σ");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () => (await stored(page)).rows.slice(0, 3))
+    .toEqual([
+      ["$`α := 1`", "=σ*2"],
+      ["$`σ := 2 MPa`", "C:\\Reports\\beams"],
+      ["$`f.τ := 3 MPa`", "=σ"],
+    ]);
+  await expect(cell(page, 0, 1)).toContainText("4");
+  await expect(cell(page, 2, 1)).toContainText("2");
+});
