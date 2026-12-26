@@ -1612,6 +1612,11 @@ export function onEditEnded(fn: (id: string, before: string | undefined) => void
 /** Where the click that started editing landed, so the caret can go there. */
 export let editClickPoint: [number, number] | null = null;
 
+/** The next line opened in the region being edited was clicked there, or not clicked (null). */
+export function setEditClickPoint(at: [number, number] | null) {
+  editClickPoint = at;
+}
+
 export function startEditing(id: string, at?: [number, number]) {
   editClickPoint = at ?? null;
   const p = layout().byId.get(id);

@@ -1500,6 +1500,8 @@ const messages = {
   "solve.blockFor": "Solve block for {unknowns}",
   "solve.addGuess": "+ Guess value",
   "solve.addConstraint": "+ Constraint",
+  "solve.lineBelow": "New Line Below",
+  "solve.deleteLine": "Delete Line",
   "solve.holds": "Holds at the values found",
   "solve.doesNotHold": "Does not hold at the values found",
 

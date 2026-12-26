@@ -35,7 +35,7 @@ import {
 } from "./clipboard";
 import { lookOf, outline, type Range } from "./formats";
 import { mergeAt, mergesOf } from "./merges";
-import { closeMenu, type MenuItems, setRegionMenuBuilder } from "./menu";
+import { closeMenu, lineItems, type MenuItems, setRegionMenuBuilder } from "./menu";
 import type { Background } from "./pages";
 import {
   displayLabel,
@@ -893,6 +893,7 @@ export function installContextMenus(run: (command: string) => void) {
         { label: t("menu.insertResultField"), run: go("insert_result_field") },
         null,
       );
+    if (!many && r?.kind === "solve") items.push(...lineItems(id));
     if (!many && r && isSheet(r) && state.editing === id)
       items.push(...tableMenuItems((fn) => () => (closeMenu(), fn())));
     else if (!many && r?.kind === "plot2d")

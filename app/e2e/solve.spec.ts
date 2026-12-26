@@ -1,6 +1,7 @@
 // End to end: Insert ▸ Solve Block, edit a constraint, the values it finds used below it, an
 // error in plain words, and undo.
 import { expect, type Page, test } from "./test";
+import { idle } from "./idle";
 import { classicMath } from "./prefs";
 
 async function insertBlock(page: Page) {
@@ -97,3 +98,137 @@ test("a block makes something least within its constraints, and says when nothin
   await page.keyboard.press("Escape");
   await expect(find.locator(".err")).toContainText("It has no greatest value here");
 });
+
+// ---- by hand: the mouse and the plain keys, in either math editor ----
+
+const given = (page: Page) =>
+  page.evaluate(() => {
+    type R = { kind: string; guesses?: string[]; given?: string[]; find?: string };
+    const rs = (window as unknown as { __quire: { state: { doc: { regions: R[] } } } }).__quire.state.doc.regions;
+    const r = rs.find((x) => x.kind === "solve")!;
+    return { guesses: r.guesses ?? [], given: r.given ?? [], find: r.find };
+  });
+
+for (const editor of ["in place", "classic"]) {
+  test(`the mouse goes to the line and the place clicked, ${editor}`, async ({ page }) => {
+    if (editor === "classic") await classicMath(page);
+    const block = await insertBlock(page);
+    await page.keyboard.press("Escape");
+    const line = (id: string) => block.locator(`[data-line$=":${id}"]`);
+    const open = block.locator(".solve-line.editing");
+    const place = async (id: string, x: number) => {
+      await idle(page);
+      const m = (await line(id).locator(".math-line > *:not(.sr-only)").first().boundingBox())!;
+      return [m.x + m.width * x, m.y + m.height / 2] as const;
+    };
+    const blank = async (id: string) => {
+      await idle(page);
+      const [frame, l] = [(await block.boundingBox())!, (await line(id).boundingBox())!];
+      return [frame.x + frame.width - 6, l.y + l.height / 2] as const;
+    };
+
+    // opening it doesn't move the line under the pointer
+    const before = (await line("c1").boundingBox())!.y;
+    await page.mouse.dblclick(...(await place("c1", 0.02)));
+    await expect(line("c1")).toHaveClass(/editing/);
+    if (editor === "in place") expect((await line("c1").boundingBox())!.y).toBeCloseTo(before, 0);
+    await page.keyboard.type("3*");
+    await expect.poll(async () => (await given(page)).given[1].replace(/\s/g, "")).toBe("3*y==2*x");
+
+    // one click on another line, at its start; and beside a line, at its end, still in the block
+    await page.mouse.click(...(await place("g0", 0.02)));
+    await expect(line("g0")).toHaveClass(/editing/);
+    await page.mouse.click(...(await blank("g0")));
+    await page.keyboard.type("5");
+    await expect.poll(async () => (await given(page)).guesses[0]).toBe("x := 15");
+    await page.mouse.click(...(await blank("c1")));
+    await page.keyboard.type("+1");
+    await expect.poll(async () => (await given(page)).given[1].replace(/\s/g, "")).toBe("3*y==2*x+1");
+    await expect(open).toHaveCount(1);
+
+    // beside a line of a block that isn't open yet: that line, not the first constraint
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(600);
+    await page.mouse.dblclick(...(await blank("g1")));
+    await expect(line("g1")).toHaveClass(/editing/);
+  });
+
+  test(`a least section is written from the example, ${editor}`, async ({ page }) => {
+    if (editor === "classic") await classicMath(page);
+    await insertBlock(page);
+    const block = page.locator(".solve-block"); // its name follows what it finds
+    const over = async (text: string) => {
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type(text);
+    };
+    await block.locator('[data-line$=":g0"]').click();
+    await over("b:100 mm");
+    await page.keyboard.press("Escape"); // a list of units, or the edit
+    await block.locator('[data-line$=":g1"]').dblclick();
+    await over("h:300 mm ");
+    await page.keyboard.press("Tab");
+    await over("20 kN*m/(b*h^2/6)<=14 MPa ");
+    await page.keyboard.press("Tab");
+    await over("h<=3*b");
+    for (const line of ["b>0 mm ", "h>0 mm "]) {
+      await page.keyboard.press("Enter");
+      await page.keyboard.type(line);
+    }
+    await page.keyboard.press("Tab");
+    // over the line and the result it shows
+    await over("[b;h]:minimize(b*h,b,h)=");
+    await expect.poll(async () => (await given(page)).find?.replace(/\s/g, "")).toBe("[b;h]:=minimize(b*h,b,h)");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(block.locator(".solve-check.pass")).toHaveCount(4);
+    // b³ = 2M/(3σ), h = 3b
+    await expect(block.locator('[data-line$=":f"] .res')).toContainText("98.3868");
+    expect((await given(page)).guesses.map((g) => g.replace(/\s/g, ""))).toEqual(["b:=100mm", "h:=300mm"]);
+  });
+
+  test(`lines are added and taken out by hand, ${editor}`, async ({ page }) => {
+    if (editor === "classic") await classicMath(page);
+    const block = await insertBlock(page);
+    const line = (id: string) => block.locator(`[data-line$=":${id}"]`);
+    await page.keyboard.press("Escape");
+    // the block is selected: its buttons are there
+    await block.getByRole("button", { name: "+ Constraint" }).click();
+    await expect(line("c2")).toHaveClass(/editing/);
+    await page.keyboard.type("x > 0");
+    await expect.poll(async () => (await given(page)).given).toEqual(["x^2 + y^2 == 4", "y == 2*x", "x > 0"]);
+
+    // Backspace in an empty line takes it out and goes on in the one before
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Backspace");
+    await expect(line("c1")).toHaveClass(/editing/);
+    expect((await given(page)).given).toEqual(["x^2 + y^2 == 4", "y == 2*x"]);
+
+    // the first line of all: the one after takes its place, with its own text
+    await line("g0").click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("End");
+    await page.keyboard.type("5");
+    await expect.poll(async () => (await given(page)).guesses).toEqual(["y := 15"]);
+    await page.keyboard.press("Escape");
+
+    // the right-click menu works on the line under the pointer, and undo puts it back
+    await line("c0").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete Line" }).click();
+    await expect.poll(async () => (await given(page)).given).toEqual(["y == 2*x"]);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(async () => (await given(page)).given).toEqual(["x^2 + y^2 == 4", "y == 2*x"]);
+    await line("c0").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New Line Below" }).click();
+    await expect(line("c1")).toHaveClass(/editing/);
+    await page.keyboard.type("x < 3");
+    await expect.poll(async () => (await given(page)).given).toEqual(["x^2 + y^2 == 4", "x < 3", "y == 2*x"]);
+    // the last line has nothing to delete
+    await page.keyboard.press("Escape");
+    await line("f").click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: /^Edit/ })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Delete Line" })).toHaveCount(0);
+  });
+}

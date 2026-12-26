@@ -97,6 +97,8 @@ export interface InPlace {
   type(text: string): void;
   insert(template: string): void;
   undo(redo: boolean): void;
+  /** The caret goes to the place nearest a point of the window. */
+  caretTo(x: number, y: number): void;
 }
 let inPlace: InPlace | null = null;
 
@@ -260,6 +262,27 @@ export interface MathLine {
   onEnter: () => void;
   /** Tab or ⇧Tab: false when there is no line that way (on to the next region). */
   onTab: (by: 1 | -1) => boolean;
+  /** Backspace or Delete with nothing in the line: true when the line went. */
+  onErase?: (by: 1 | -1) => boolean;
+}
+
+/** Backspace or Delete, pressed and not held down, in a line with nothing in it. */
+export const erases = (e: KeyboardEvent, text: string): 1 | -1 | null =>
+  e.repeat || text.trim() || e.metaKey || e.ctrlKey || e.altKey
+    ? null
+    : e.key === "Backspace"
+      ? -1
+      : e.key === "Delete"
+        ? 1
+        : null;
+
+/** The caret of the math being edited goes to the place nearest a point of the window. */
+export function mathCaretTo(x: number, y: number) {
+  if (inPlace) return inPlace.caretTo(x, y);
+  if (!activeMathInput) return;
+  const at = offsetAt(activeMathInput, x);
+  activeMathInput.focus();
+  activeMathInput.setSelectionRange(at, at);
 }
 
 /** What each opening bracket or quote is closed by, for typing them in pairs. */
@@ -621,6 +644,8 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
       e.preventDefault();
       return;
     }
+    const erase = props.line && erases(e, input.value);
+    if (erase && props.line!.onErase?.(erase)) return e.preventDefault();
     // `\Delta` followed by a space or an operator becomes Δ (Word's equation autocorrect)
     if (e.key.length === 1 && !/[A-Za-z\\]/.test(e.key) && !e.metaKey && !e.ctrlKey) {
       const m = latexBefore();
