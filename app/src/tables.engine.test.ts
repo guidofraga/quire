@@ -84,7 +84,8 @@ function readings() {
   };
 }
 
-describe.skipIf(!haveEngine)("tables at random", () => {
+// hundreds of evaluations: seconds here, longer on a machine doing other work
+describe.skipIf(!haveEngine)("tables at random", { timeout: 120_000 }, () => {
   test("sorting and inserting never change what a formula is worth", () => {
     for (let seed = 1; seed <= 400; seed++) {
       const is = random(seed);

@@ -559,8 +559,11 @@ impl Sheet<'_, '_, '_> {
         let b = b.unwrap_or(a);
         let rows: Vec<Vec<CV>> = match clip(a, b, (m.rows, m.cols)) {
             Some((rows, cols)) => rows.map(|r| cols.clone().map(|c| at(r, c)).collect()).collect(),
-            // a single cell outside the table reads as blank, as inside it
-            None if a == b => vec![vec![CV::Blank]],
+            // one cell that isn't there is a mistake (a row was deleted, a name mistyped), not a zero
+            None if a == b => {
+                let (cell, last) = (crate::cell_name(a), crate::cell_name((m.rows - 1, m.cols - 1)));
+                bail!("{table} has no cell {cell}: its last one is {last}")
+            }
             None => Vec::new(),
         };
         Ok(F::Lit(rows))

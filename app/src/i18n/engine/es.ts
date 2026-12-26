@@ -428,6 +428,11 @@ export default {
     "el cálculo se anida demasiado (más de {limit} niveles de llamadas y operadores)",
   "the column": "la columna",
   "the column number": "el número de columna",
+  "{table} has no cell {cell}: its last one is {last}": "{table} no tiene la celda {cell}: la última es {last}",
+  'a choice from a list takes the list and the option picked: choice([10; 12], "12")':
+    'una elección de una lista lleva la lista y la opción elegida: choice([10; 12], "12")',
+  'a choice from a table takes the table, the option picked and a column: choice(W, "W8", 2)':
+    'una elección de una tabla lleva la tabla, la opción elegida y una columna: choice(W, "W8", 2)',
   "the column of a choice is a whole number, 1 for the first":
     "la columna de una elección es un número entero, 1 para la primera",
   "the columns of sys": "las columnas de sys",

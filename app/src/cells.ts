@@ -204,10 +204,11 @@ export function cellPlain(parts: Part[], table: string, first: First, views = st
       if (p.t === "text") return p.sup || p.sub ? scriptText(p.text, p.sup, i > 0) : p.text;
       const v = views[p.t === "math" ? `${table}:m${math++}` : `${table}:v${field++}`];
       const value = v?.resultText && !v.error ? prettyValue(v.resultText) : null;
-      if (p.t === "field") return value ?? p.src;
+      if (p.t === "field") return value ?? (v?.error ? "#ERROR" : p.src);
       if (v?.choice) return `${definedIn(v)} := ${pickedOption(v)?.key ?? "?"}`;
       const core = p.src.replace(/\s*(?:→|->|(?<![=:<>!≠])=)\s*$/, "").trim();
       const shown = prettyValue(core);
+      if (v?.error) return `${shown} #ERROR`;
       return value && core !== p.src.trim() ? `${shown} = ${value}` : shown;
     })
     .join("");
@@ -290,7 +291,7 @@ export function onlyMath(raw: string): string | null {
   return parts.length === 1 && parts[0].t === "math" ? parts[0].src : null;
 }
 
-const SHOWS = /(?<![=:<>!≠])=\s*$/;
+export const SHOWS = /(?<![=:<>!≠])=\s*$/;
 
 /** A cell as typed with the unit its result is shown in: `N := q*L = kN`. */
 export function withTypedUnit(typed: string, raw: string, unit: string | undefined): string {

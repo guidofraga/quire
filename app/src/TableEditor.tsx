@@ -18,6 +18,7 @@ import {
   MARK_CHARS,
   onlyMath,
   readChoice,
+  SHOWS,
   splitTypedUnit,
   toTyped,
   withoutMark,
@@ -485,7 +486,8 @@ export function styleCells<K extends keyof ReturnType<typeof styleOf>>(style: K,
   const t = editingTable();
   if (!t) return;
   const box = selected(t);
-  const asks = value !== undefined && (style === "unit" || (style === "display" && value !== "formula"));
+  const asks =
+    value !== undefined && (style === "unit" || style === "decimals" || (style === "display" && value !== "formula"));
   editRows(t.id, (rows, r) => {
     r.formats = withStyle(formatsOf(r), box, style as "size", value as number | undefined);
     if (!asks) return;
@@ -736,7 +738,9 @@ export function writeDraft(): boolean {
   // a unit after `=` (`N := q*L = kN`) is the one the result is shown in; without it, automatic again
   const { typed, unit } = splitTypedUnit(text);
   const next = fromTyped(typed, namedWithUnderscore);
-  const shown = onlyMath(was) !== null || onlyMath(next) !== null;
+  const math = onlyMath(next);
+  // one that shows no result (`N := 5 kN`) has no unit to type, and keeps the one it was given
+  const shown = math !== null ? !!unit || SHOWS.test(math) : onlyMath(was) !== null;
   setCells(t.id, [r, c], [[next]], (reg) => {
     if (shown) reg.formats = withStyle(formatsOf(reg), { r0: r, r1: r, c0: c, c1: c }, "unit", unit);
   });
@@ -1036,6 +1040,9 @@ function pasteCells(e: ClipboardEvent) {
   e.stopPropagation();
   if (!text && !html) return;
   const block = (html?.rows ?? parseTsv(text!)).map((row) => [...row]);
+  // Excel says which cells are merged only in its HTML, of the same cells
+  const beside = text && !html ? tableFromHtml(e.clipboardData?.getData("text/html")) : null;
+  const same = beside?.rows.length === block.length && beside.rows[0].length === block[0].length;
   const { r, c } = sel();
   // copied in Quire: relative references move by the distance the block moved, as a fill does
   let clip: CellsClip | null = null;
@@ -1054,7 +1061,7 @@ function pasteCells(e: ClipboardEvent) {
   }
   const own = clip && clip.text === text ? clip : undefined;
   const looks = own?.formats;
-  const merged = own?.merged ?? html?.merged ?? [];
+  const merged = own ? (own.merged ?? []) : (html?.merged ?? (same ? beside!.merged : []));
   setCells(t.id, [r, c], block, (reg) => {
     const box = { r0: r, r1: r + block.length - 1, c0: c, c1: c + Math.max(...block.map((b) => b.length)) - 1 };
     // one cell goes into a merge; a block takes the place of those it touches

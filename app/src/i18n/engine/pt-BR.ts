@@ -427,6 +427,11 @@ export default {
     "o cálculo tem aninhamento profundo demais (mais de {limit} níveis de chamadas e operadores)",
   "the column": "a coluna",
   "the column number": "o número da coluna",
+  "{table} has no cell {cell}: its last one is {last}": "{table} não tem a célula {cell}: a última é {last}",
+  'a choice from a list takes the list and the option picked: choice([10; 12], "12")':
+    'uma escolha de uma lista leva a lista e a opção escolhida: choice([10; 12], "12")',
+  'a choice from a table takes the table, the option picked and a column: choice(W, "W8", 2)':
+    'uma escolha de uma tabela leva a tabela, a opção escolhida e uma coluna: choice(W, "W8", 2)',
   "the column of a choice is a whole number, 1 for the first":
     "a coluna de uma escolha é um número inteiro, 1 para a primeira",
   "the columns of sys": "as colunas de sys",

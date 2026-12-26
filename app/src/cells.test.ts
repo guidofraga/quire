@@ -110,6 +110,13 @@ describe("a cell as plain text", () => {
     expect(text("{= L}")).toBe("2 m");
     expect(cellLabel("{*Moment*} x")).toBe("Moment x");
   });
+
+  it("says where a value is wrong, for other apps too", () => {
+    setState("views", { "t:m0": view(null, "no"), "t:v0": view(null, "no") });
+    const text = (s: string) => cellPlain(cellParts(s), "t", { math: 0, field: 0 });
+    expect(text("$`q*L =`")).toMatch(/#ERROR$/);
+    expect(text("{= L}")).toBe("#ERROR");
+  });
 });
 
 describe("subscript, superscript, units and choices in cells", () => {

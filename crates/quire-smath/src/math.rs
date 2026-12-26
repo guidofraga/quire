@@ -401,6 +401,13 @@ fn call_to_linear(n: &Node, units_bare: bool) -> Result<String> {
     {
         let r = matrix_dim(&rows_node.value)?;
         let c = matrix_dim(&cols_node.value)?;
+        if r.checked_mul(c) != Some(cell_args.len()) {
+            // cells left out, or in the wrong places, would be another matrix
+            return Err(ImportError::Math(format!(
+                "a matrix of {r} × {c} is given {} values",
+                cell_args.len()
+            )));
+        }
         let cells = cell_args.iter().map(|a| to_linear(a, units_bare)).collect::<Result<Vec<_>>>()?;
         let rows: Vec<String> = (0..r)
             .map(|i| {
@@ -522,6 +529,18 @@ mod tests {
 
     fn render(tokens: &[Token]) -> Result<String> {
         to_linear(&rpn_to_ast(tokens)?, false)
+    }
+
+    #[test]
+    fn a_matrix_with_the_wrong_number_of_cells_is_not_guessed() {
+        let cells = |n: usize| {
+            let mut t: Vec<Token> = (0..n).map(|i| operand(&i.to_string())).collect();
+            t.extend([operand("2"), operand("2"), func("mat", n + 2)]);
+            render(&t)
+        };
+        assert_eq!(cells(4).unwrap_or_default(), "[0, 1; 2, 3]");
+        assert!(cells(3).is_err());
+        assert!(cells(5).is_err());
     }
 
     #[test]

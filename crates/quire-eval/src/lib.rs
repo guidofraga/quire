@@ -35,7 +35,7 @@ mod value;
 mod worksheet;
 
 pub use budget::assume_large_stack;
-pub use choice::{ChoiceInput, ChoiceOption, ChoiceOutcome, ChoiceSource};
+pub use choice::{ChoiceInput, ChoiceOption, ChoiceOutcome, ChoiceSource, LIST_TAKES, TABLE_TAKES};
 pub use constants::{CONSTANTS, Constant, constant};
 pub use data::{Block, Cell, DataFiles, cell_name, file_key, range_ref};
 pub use error::{EvalError, Result};

@@ -427,7 +427,7 @@ pub fn math_inputs(doc: &Document, tables: bool) -> Vec<MathInput> {
                 let formats = cells::Formats::of(r);
                 for (n, (row, col, m)) in cells::table_math(r).into_iter().enumerate() {
                     let input = inline_input(&r.id, n, m);
-                    out.push(match cells::choice(doc, m) {
+                    out.push(match cells::choice(doc, m, &r.id) {
                         Some(c) => MathInput { expr: String::new(), choice: Some(c), ..input },
                         None => {
                             let spec = formats.spec(row, col);
@@ -511,7 +511,7 @@ fn choice_input(doc: &Document, r: &quire_doc::Region) -> ChoiceInput {
         ),
         None => {
             let name = text("source").unwrap_or_default();
-            let header = has_header(doc, &name);
+            let header = has_header(doc, &name, &r.id);
             let column = r.extra.get("column").and_then(Json::as_u64).unwrap_or(1).max(1) as usize;
             ChoiceSource::Table { name, column, header }
         }
@@ -527,13 +527,11 @@ fn choice_input(doc: &Document, r: &quire_doc::Region) -> ChoiceInput {
     }
 }
 
-/// Whether the table `name` has a header row: it titles the columns, and is not an option.
-fn has_header(doc: &Document, name: &str) -> bool {
-    doc.flatten().iter().any(|p| {
-        p.region.kind == "table"
-            && p.region.extra.get("name").and_then(Json::as_str).map(str::trim) == Some(name.trim())
-            && p.region.extra.get("header").and_then(|h| h.get("row")).and_then(Json::as_bool) == Some(true)
-    })
+/// Whether the table that the region `at` reads as `name` has a header row: it titles the columns, and is not an option.
+fn has_header(doc: &Document, name: &str, at: &str) -> bool {
+    cells::table_above(doc, name, at)
+        .and_then(|r| r.extra.get("header")?.get("row")?.as_bool())
+        .unwrap_or_default()
 }
 
 /// The lines of a solve block's list (`guesses`, `given`), as written.

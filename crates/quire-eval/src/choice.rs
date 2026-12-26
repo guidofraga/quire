@@ -13,6 +13,13 @@ use crate::format::{DisplaySettings, DisplaySpec, format_value};
 use crate::value::{Matrix, Value};
 use quire_units::UnitRegistry;
 
+/// What a choice from a list takes, for one written with more.
+pub const LIST_TAKES: &str =
+    "a choice from a list takes the list and the option picked: choice([10; 12], \"12\")";
+/// What a choice from a table takes.
+pub const TABLE_TAKES: &str =
+    "a choice from a table takes the table, the option picked and a column: choice(W, \"W8\", 2)";
+
 /// Where the options come from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChoiceSource {
@@ -21,6 +28,8 @@ pub enum ChoiceSource {
     /// The rows of the matrix `name` (a named table, or any matrix above); the list shows column
     /// `column` (1-based). `header`: its first row holds column titles, not an option.
     Table { name: String, column: usize, header: bool },
+    /// Nowhere: it is written with more than a choice takes, and this says what it does.
+    Wrong(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq)]
