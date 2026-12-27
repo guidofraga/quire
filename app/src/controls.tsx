@@ -63,6 +63,9 @@ export function Select<T extends string>(props: {
   options: [T, string][];
   onChange: (v: T) => void;
   class?: string;
+  /** Its name, where no `Field` around it gives one. */
+  label?: string;
+  tabIndex?: number;
   /** Style of an option (a font's name drawn in that font). */
   optionStyle?: (v: T) => JSX.CSSProperties | undefined;
 }) {
@@ -243,7 +246,9 @@ export function Select<T extends string>(props: {
         aria-expanded={open()}
         aria-controls={open() ? `${uid}-list` : undefined}
         aria-activedescendant={open() ? `${uid}-o${active()}` : undefined}
-        aria-labelledby={labelId}
+        aria-labelledby={props.label ? undefined : labelId}
+        aria-label={props.label ? `${props.label}: ${current()}` : undefined}
+        tabIndex={props.tabIndex}
         data-value={props.value}
         onClick={() => (open() ? close() : show())}
         onKeyDown={onKeyDown}

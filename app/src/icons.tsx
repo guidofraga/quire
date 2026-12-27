@@ -60,6 +60,8 @@ const PATHS = {
   format: "M3 13.5h10M5 10.5L8 2.5l3 8M6 8.3h4",
   align: "M2 3h12M2 6.5h8M2 10h12M2 13.5h8",
   arrange: "M2 2v12M4 4h8M4 8h5M4 12h9",
+  heading: "M4 3v10M12 3v10M4 8h8",
+  variables: "M2.5 5.2l4 5.6M6.5 5.2l-4 5.6M9.5 6.7h4M9.5 9.3h4",
   variable: "M3 6h.01M3 10h.01M6 6h7M6 10h7",
   command: "M6 4l4 4-4 4",
   // menus: what is done to a thing

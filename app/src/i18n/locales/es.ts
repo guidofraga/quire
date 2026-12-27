@@ -1307,6 +1307,8 @@ export default {
     "sidebar.newSectionTitle": "Nueva sección ({shortcut})",
     "sidebar.newSectionLower": "Nueva sección",
     "sidebar.resize": "Cambiar el tamaño de la barra lateral",
+    "sidebar.inThisNote": "En esta nota",
+    "sidebar.resizeLists": "Cambiar el tamaño de las listas de esta nota",
 
     // the sidebar's dialogs (SidebarDialogs.tsx)
     "sidebar.dialog.emptySection": "sección vacía",
@@ -1373,10 +1375,21 @@ export default {
     "outline.noHeadings": "Aún no hay títulos. Empieza una línea de texto con # para crear uno.",
     "outline.noFigures": "Aún no hay figuras ni tablas con leyenda.",
     "outline.noChecks": "Aún no hay comprobaciones. Escribe una comparación, como σ ≤ f.y.",
+    "outline.variables": "Variables",
+    "outline.noVariables": "Aún no hay variables. Escriba L := 6 m en la página y aparecerá aquí.",
+
+    // the list of variables (VariableList.tsx)
+    "variables.search": "Buscar variables",
+    "variables.noHits": "Ninguna variable coincide con «{query}».",
+    "variables.given": "Datos",
+    "variables.worked": "Calculadas",
+    "variables.nth": "{n} de {of}",
+    "variables.none": "sin valor",
+
     "outline.passes": "Cumple: ",
     "outline.fails": "No cumple: ",
     "outline.nothing":
-      "Aún no hay nada que esquematizar. Los títulos, las figuras y tablas con leyenda y las comprobaciones aparecen aquí a medida que escribes.",
+      "Aún no hay nada que mostrar. Los títulos, las figuras y tablas con leyenda, las comprobaciones y las variables aparecen aquí a medida que escribe.",
     "outline.outline": "Esquema",
     "outline.newNotebook": "Nuevo cuaderno…",
     "outline.openNotebook": "Abrir cuaderno…",
@@ -1651,6 +1664,7 @@ export default {
     "command.toggle_page_guides": "Mostrar u ocultar guías de página",
     "command.region_properties": "Propiedades de la región",
     "command.toggle_sidebar": "Mostrar u ocultar barra lateral",
+    "command.show_variables": "Mostrar variables",
     "command.welcome": "Pantalla de bienvenida",
     "command.fmt_align_left": "Alinear texto a la izquierda",
     "command.fmt_align_center": "Centrar texto",

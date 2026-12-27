@@ -1,11 +1,23 @@
 // The notebook sidebar: switch notebooks, search every note, and arrange sections and
 // notes by dragging, as in OneNote, Notion and Obsidian.
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+  untrack,
+} from "solid-js";
 import { Portal } from "solid-js/web";
 import { announce } from "./a11y";
 import { api, confirmDiscard, DOC_EXT, isMac, pickNewNotebookPath, pickNotebookFolder } from "./api";
-import { Chevron } from "./icons";
-import { DocumentOutline } from "./Outline";
+import { Chevron, Icon } from "./icons";
+import { DocumentLists, DocumentOutline } from "./Outline";
 import { closeMenu, type MenuItems, setMenu } from "./menu";
 import {
   childrenOf,
@@ -18,8 +30,11 @@ import {
   type Hit,
   lastMove,
   moveItems,
+  LISTS_LEAST,
   nb,
   type NbNode,
+  noteListsHeight,
+  noteListsOpen,
   newNote,
   newSection,
   newSectionWith,
@@ -33,6 +48,8 @@ import {
   setExpanded,
   setLastMove,
   setNb,
+  setNoteListsHeight,
+  setNoteListsOpen,
   setQuery,
   setSidebarOpen,
   setSidebarWidth,
@@ -927,6 +944,83 @@ export function focusNotebookSearch() {
   });
 }
 
+/** Room the notes keep above the open note's lists: the notebook's name, the search and some rows. */
+const NOTES_LEAST = 220;
+
+/**
+ * Under the notes, the lists of the open note: its headings, figures, checks and variables. Closed
+ * until asked for; the line above it is dragged to share the height.
+ */
+function NoteLists() {
+  let part!: HTMLElement;
+  const [room, setRoom] = createSignal(Number.POSITIVE_INFINITY);
+  // a window made shorter takes from this part first, and gives back what it had
+  onMount(() => {
+    const seen = new ResizeObserver(() => setRoom(part.parentElement!.clientHeight - NOTES_LEAST));
+    seen.observe(part.parentElement!);
+    onCleanup(() => seen.disconnect());
+  });
+  const most = () => Math.max(LISTS_LEAST, room());
+  const height = () => Math.min(noteListsHeight(), most());
+  const onDrag = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const [start, from] = [e.clientY, height()];
+    const move = (m: PointerEvent) => setNoteListsHeight(from + start - m.clientY, most());
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      document.body.classList.remove("resizing-lists");
+    };
+    document.body.classList.add("resizing-lists");
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+  onCleanup(() => document.body.classList.remove("resizing-lists"));
+  return (
+    <section
+      ref={part}
+      class="note-lists"
+      aria-label={t("sidebar.inThisNote")}
+      style={noteListsOpen() ? { height: `${height()}px` } : undefined}
+    >
+      <Show when={noteListsOpen()}>
+        <div
+          class="note-lists-resize"
+          role="separator"
+          tabindex="0"
+          aria-orientation="horizontal"
+          aria-label={t("sidebar.resizeLists")}
+          aria-valuenow={height()}
+          aria-valuemin={LISTS_LEAST}
+          aria-valuemax={Number.isFinite(most()) ? most() : undefined}
+          onPointerDown={onDrag}
+          onKeyDown={(e) => {
+            const by = e.key === "ArrowUp" ? 16 : e.key === "ArrowDown" ? -16 : 0;
+            if (!by || e.metaKey || e.ctrlKey || e.altKey) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setNoteListsHeight(height() + by, most());
+          }}
+        />
+      </Show>
+      <button
+        class="note-lists-head"
+        aria-expanded={noteListsOpen()}
+        onClick={() => setNoteListsOpen(!noteListsOpen())}
+      >
+        <Icon name={noteListsOpen() ? "chevronDown" : "chevronRight"} size={12} />
+        {t("sidebar.inThisNote")}
+      </button>
+      <Show when={noteListsOpen()}>
+        <DocumentLists />
+      </Show>
+    </section>
+  );
+}
+
 export function Sidebar(props: { collapsed?: boolean }) {
   let tree: HTMLUListElement | undefined;
   const searching = () => nb.query.trim().length > 0;
@@ -1136,6 +1230,9 @@ export function Sidebar(props: { collapsed?: boolean }) {
                 </svg>
               </button>
             </div>
+            <Show when={nb.current}>
+              <NoteLists />
+            </Show>
           </>
         )}
       </Show>

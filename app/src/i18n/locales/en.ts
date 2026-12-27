@@ -1282,6 +1282,8 @@ const messages = {
   "sidebar.newSectionTitle": "New section ({shortcut})",
   "sidebar.newSectionLower": "New section",
   "sidebar.resize": "Resize the sidebar",
+  "sidebar.inThisNote": "In this note",
+  "sidebar.resizeLists": "Resize the lists of this note",
 
   // the sidebar's dialogs (SidebarDialogs.tsx)
   "sidebar.dialog.emptySection": "empty section",
@@ -1348,10 +1350,21 @@ const messages = {
   "outline.noHeadings": "No headings yet. Start a line of text with # to make one.",
   "outline.noFigures": "No figures or tables with a caption yet.",
   "outline.noChecks": "No checks yet. Write a comparison, like σ ≤ f.y.",
+  "outline.variables": "Variables",
+  "outline.noVariables": "No variables yet. Write L := 6 m on the page and it appears here.",
+
+  // the list of variables (VariableList.tsx)
+  "variables.search": "Search variables",
+  "variables.noHits": "No variable matches “{query}”.",
+  "variables.given": "Given",
+  "variables.worked": "Calculated",
+  "variables.nth": "{n} of {of}",
+  "variables.none": "no value",
+
   "outline.passes": "Passes: ",
   "outline.fails": "Fails: ",
   "outline.nothing":
-    "Nothing to outline yet. Headings, captioned figures and tables, and checks appear here as you write.",
+    "Nothing to list yet. Headings, captioned figures and tables, checks and variables appear here as you write.",
   "outline.outline": "Outline",
   "outline.newNotebook": "New Notebook…",
   "outline.openNotebook": "Open Notebook…",
@@ -1626,6 +1639,7 @@ const messages = {
   "command.toggle_page_guides": "Show or Hide Page Guides",
   "command.region_properties": "Region Properties",
   "command.toggle_sidebar": "Show or Hide Sidebar",
+  "command.show_variables": "Show Variables",
   "command.welcome": "Welcome Screen",
   "command.fmt_align_left": "Align Text Left",
   "command.fmt_align_center": "Center Text",

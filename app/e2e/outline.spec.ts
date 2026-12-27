@@ -94,7 +94,7 @@ test("an empty document says what the outline will hold, and a heading appears a
   await page.goto("/");
   await page.getByRole("button", { name: /Blank document/ }).click();
   await showSidebar(page);
-  await expect(outline(page)).toContainText("Nothing to outline yet");
+  await expect(outline(page)).toContainText("Nothing to list yet");
   await expect(items(page)).toHaveCount(0);
   // another Quire window's copy, pasted: a heading
   const clip = { quire: 1, regions: [{ id: "t1", kind: "text", at: [0, 0], text: "# Loads" }] };

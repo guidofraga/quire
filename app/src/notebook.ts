@@ -223,6 +223,37 @@ export function setSidebarWidth(px: number) {
   write("quire.sidebar.width", w);
 }
 
+/** The list of the open document the sidebar shows (Outline.tsx), as last chosen. */
+export const LISTS = ["headings", "figures", "checks", "variables"] as const;
+export type List = (typeof LISTS)[number];
+const listRead = read<unknown>("quire.sidebar.list", "headings");
+const [list, setListSignal] = createSignal<List>(LISTS.find((l) => l === listRead) ?? "headings");
+export { list };
+export function setList(l: List) {
+  setListSignal(l);
+  write("quire.sidebar.list", l);
+}
+
+/** In a notebook, the lists of the open note are under the notes: whether they are open, and how tall. */
+const [noteListsOpen, setNoteListsSignal] = createSignal(read<unknown>("quire.sidebar.note", false) === true);
+export { noteListsOpen };
+export function setNoteListsOpen(open: boolean) {
+  setNoteListsSignal(open);
+  write("quire.sidebar.note", open);
+}
+export const LISTS_LEAST = 140;
+const heightRead = Number(read<unknown>("quire.sidebar.noteHeight", 300));
+const [noteListsHeight, setNoteListsHeightSignal] = createSignal(
+  Number.isFinite(heightRead) ? Math.max(LISTS_LEAST, heightRead) : 300,
+);
+export { noteListsHeight };
+/** `most`: what the sidebar has room for, with some of the notes still in sight. */
+export function setNoteListsHeight(px: number, most: number) {
+  const h = Math.round(Math.max(LISTS_LEAST, Math.min(px, most)));
+  setNoteListsHeightSignal(h);
+  write("quire.sidebar.noteHeight", h);
+}
+
 export function setExpanded(rel: string, open: boolean) {
   setNb("expanded", rel, open);
   if (nb.book) write(expandedKey(nb.book.path), unwrap(nb.expanded));

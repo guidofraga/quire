@@ -60,6 +60,7 @@ import { insertControl } from "./Control";
 import { insertPlot3d } from "./Plot3D";
 import { findStep, openFind } from "./find";
 import { applyText, FormatBar, selectedText } from "./FormatBar";
+import { focusVariables } from "./VariableList";
 import { Inspector } from "./Inspector";
 import { takeChangeMessage } from "./changes";
 import { DocumentDialog, openDocumentSettings, openPageSetup, PageSetupDialog } from "./DocumentDialog";
@@ -95,6 +96,9 @@ import {
   newSection,
   recentNotebooks,
   sidebarShown,
+  setList,
+  setNoteListsOpen,
+  setSidebarOpen,
   toggleSidebar,
 } from "./notebook";
 import {
@@ -1094,6 +1098,11 @@ function runCommand(id: string) {
       return openNotebookDialog();
     case "toggle_sidebar":
       return toggleSidebar();
+    case "show_variables":
+      setSidebarOpen(true);
+      if (nb.book) setNoteListsOpen(true);
+      setList("variables");
+      return focusVariables();
     case "search_notebook":
       return nb.book ? focusNotebookSearch() : openNotebookDialog();
     case "open":

@@ -1,4 +1,5 @@
-// The left sidebar outside a notebook (#160): the open document's outline, in reading order.
+// The lists of the open document in the left sidebar (#160): all of it outside a notebook, and its
+// part under the notes in one. In reading order: its variables (VariableList.tsx), and its outline.
 // Headings (numbered as the document numbers them), captioned figures and tables, and checks;
 // a click or Enter reveals and selects the region, and the entry for the part in view is marked.
 import "./outline.css";
@@ -9,8 +10,10 @@ import { spokenExpr } from "./speech";
 import { captionPrefix, headingOf, textOf } from "./Region";
 import { layout, revealRegion, state } from "./store";
 import { type Key, t } from "./i18n";
-
-type Tab = "headings" | "figures" | "checks";
+import { Icon, type IconName } from "./icons";
+import { type List, list, LISTS, setList } from "./notebook";
+import { VariableList } from "./VariableList";
+import { variables } from "./variables";
 
 interface Entry {
   id: string;
@@ -52,8 +55,6 @@ function words(key: string, html: string | undefined, read: (html: string | unde
   }
   return t;
 }
-
-const [tab, setTab] = createSignal<Tab>("headings");
 
 const headings = createRoot(() =>
   createMemo(
@@ -134,7 +135,10 @@ const checkEntries = createRoot(() =>
   ),
 );
 
-const entriesOf = (t: Tab) => (t === "headings" ? headings() : t === "figures" ? figures() : checkEntries());
+const NONE: Entry[] = [];
+/** What a list has to go to; the variables have a list of their own (VariableList.tsx). */
+const entriesOf = (l: List): Entry[] =>
+  l === "headings" ? headings() : l === "figures" ? figures() : l === "checks" ? checkEntries() : NONE;
 
 /** The row for the part in view: the last one at or above where Go to puts a region (a third down). */
 const current = createRoot(() =>
@@ -143,7 +147,7 @@ const current = createRoot(() =>
     const z = state.view.zoom;
     const h = document.querySelector<HTMLElement>(".viewport")?.clientHeight ?? 600;
     let found: string | null = null;
-    for (const e of entriesOf(tab())) {
+    for (const e of entriesOf(list())) {
       const p = l.byId.get(e.id);
       if (!p) continue;
       if (l.toScene(p.x, p.y)[1] * z + state.view.y > h / 3 + 4) break;
@@ -153,27 +157,30 @@ const current = createRoot(() =>
   }),
 );
 
-const TABS: [Tab, Key][] = [
-  ["headings", "outline.headings"],
-  ["figures", "outline.figures"],
-  ["checks", "outline.checks"],
+const TABS: [List, Key, IconName][] = [
+  ["headings", "outline.headings", "heading"],
+  ["figures", "outline.figures", "image"],
+  ["checks", "outline.checks", "check"],
+  ["variables", "outline.variables", "variables"],
 ];
 
-const countOf = (t: Tab) => entriesOf(t).length;
+const countOf = (l: List) => (l === "variables" ? variables() : entriesOf(l)).length;
 
-function EmptyHint(props: { tab: Tab }) {
+function EmptyHint(props: { tab: List }) {
   return (
     <p class="ol-hint">
       {props.tab === "headings"
         ? t("outline.noHeadings")
         : props.tab === "figures"
           ? t("outline.noFigures")
-          : t("outline.noChecks")}
+          : props.tab === "checks"
+            ? t("outline.noChecks")
+            : t("outline.noVariables")}
     </p>
   );
 }
 
-function Tree(props: { tab: Tab }) {
+function Tree(props: { tab: List }) {
   let root: HTMLUListElement | undefined;
   const [focused, setFocused] = createSignal<string | null>(null);
   // one stop in the tab order: the row last used, else the one in view, else the first
@@ -248,6 +255,52 @@ function Tree(props: { tab: Tab }) {
   );
 }
 
+/** The lists of the open document, one at a time: the whole sidebar, or its part under a notebook's notes. */
+export function DocumentLists() {
+  const empty = () => LISTS.every((l) => !countOf(l));
+  const onTabKeys = (e: KeyboardEvent) => {
+    const to = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!to) return;
+    e.preventDefault();
+    const next = LISTS[(LISTS.indexOf(list()) + to + LISTS.length) % LISTS.length];
+    setList(next);
+    queueMicrotask(() => document.getElementById(`ol-tab-${next}`)?.focus());
+  };
+  return (
+    <div class="ol">
+      <Show when={!empty()} fallback={<p class="ol-hint">{t("outline.nothing")}</p>}>
+        <div class="ol-tabs" role="tablist" aria-label={t("outline.outline")} onKeyDown={onTabKeys}>
+          {TABS.map(([id, name, icon]) => (
+            <button
+              id={`ol-tab-${id}`}
+              class="ol-tab"
+              role="tab"
+              aria-selected={list() === id}
+              aria-controls="ol-panel"
+              tabindex={list() === id ? 0 : -1}
+              title={t(name)}
+              onClick={() => setList(id)}
+            >
+              <Icon name={icon} />
+              <span class="ol-tab-name">{t(name)}</span>
+              <span class="ol-count" classList={{ fail: id === "checks" && failing().length > 0 }}>
+                {id === "checks" && failing().length ? `✗ ${failing().length}` : countOf(id)}
+              </span>
+            </button>
+          ))}
+        </div>
+        <div id="ol-panel" class="ol-panel" role="tabpanel" aria-labelledby={`ol-tab-${list()}`}>
+          <Show when={countOf(list())} fallback={<EmptyHint tab={list()} />}>
+            <Show when={list() !== "variables"} fallback={<VariableList />}>
+              <Tree tab={list()} />
+            </Show>
+          </Show>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 /** What the sidebar shows when no notebook is open, with the notebook actions as its footer. */
 export function DocumentOutline(props: {
   onNew: () => void;
@@ -255,47 +308,9 @@ export function DocumentOutline(props: {
   recent: { path: string; name: string }[];
   onRecent: (path: string) => void;
 }) {
-  const empty = () => !countOf("headings") && !countOf("figures") && !countOf("checks");
-  const onTabKeys = (e: KeyboardEvent) => {
-    const to = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (!to) return;
-    e.preventDefault();
-    const at = TABS.findIndex(([t]) => t === tab());
-    const next = TABS[(at + to + TABS.length) % TABS.length][0];
-    setTab(next);
-    queueMicrotask(() => document.getElementById(`ol-tab-${next}`)?.focus());
-  };
   return (
     <>
-      <div class="ol">
-        <Show when={!empty()} fallback={<p class="ol-hint">{t("outline.nothing")}</p>}>
-          <div class="ol-tabs" role="tablist" aria-label={t("outline.outline")} onKeyDown={onTabKeys}>
-            {TABS.map(([id, name]) => (
-              <button
-                id={`ol-tab-${id}`}
-                class="ol-tab"
-                role="tab"
-                aria-selected={tab() === id}
-                aria-controls="ol-panel"
-                tabindex={tab() === id ? 0 : -1}
-                onClick={() => setTab(id)}
-              >
-                <span class="ol-tab-name" title={t(name)}>
-                  {t(name)}
-                </span>
-                <span class="ol-count" classList={{ fail: id === "checks" && failing().length > 0 }}>
-                  {id === "checks" && failing().length ? `✗ ${failing().length}` : countOf(id)}
-                </span>
-              </button>
-            ))}
-          </div>
-          <div id="ol-panel" class="ol-panel" role="tabpanel" aria-labelledby={`ol-tab-${tab()}`}>
-            <Show when={countOf(tab())} fallback={<EmptyHint tab={tab()} />}>
-              <Tree tab={tab()} />
-            </Show>
-          </div>
-        </Show>
-      </div>
+      <DocumentLists />
       <div class="sidebar-foot ol-foot">
         <button class="nb-new" onClick={props.onNew}>
           {t("outline.newNotebook")}

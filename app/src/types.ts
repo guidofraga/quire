@@ -30,6 +30,8 @@ export interface RegionView {
   preview?: Expr | null;
   result: Expr | null;
   resultText: string | null;
+  /** What the variable a line defines is worth, when the line shows no result (variables.ts). */
+  worth?: Expr;
   /** Pass or fail of a line that is only a comparison, with or without `=`. */
   check?: boolean;
   /** Other regions `error` is about: the definition further down, the function called (#239). */

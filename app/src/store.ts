@@ -1825,7 +1825,17 @@ export function onCommitEditing(write: () => void) {
   drafts.add(write);
 }
 
+/** Fields outside the page (the sidebar's list of variables) with something typed and not yet put in. */
+const fields = new Set<() => void>();
+
+/** `write` puts it in the document, as Save, Export and Print do first; returns how to stop. */
+export function holdField(write: () => void): () => void {
+  fields.add(write);
+  return () => void fields.delete(write);
+}
+
 export function commitEditing() {
+  for (const write of [...fields]) write();
   const id = state.editing;
   if (!id) return;
   // Save, export or a click elsewhere end the edit: what is half typed goes in, not away
