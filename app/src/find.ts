@@ -3,7 +3,7 @@
 import { createMemo, createRoot, createSignal } from "solid-js";
 import { pickedOption } from "./cells";
 import { prettyValue } from "./math";
-import { escapeText } from "./richtext";
+import { escapeText } from "./djotText";
 import { findDraft, layout, localized, mutate, revealRegion, state } from "./store";
 import type { Localized, Region } from "./types";
 

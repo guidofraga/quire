@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Keys, shortcutCommand, shortcutLabel } from "./shortcuts";
+import { type Keys, shortcutCommand, shortcutLabel, textShortcut } from "./shortcuts";
 import menu from "../src-tauri/src/main.rs?raw";
 
 // The native menu's shortcuts, read from the desktop app's source so the two can't drift. An item
@@ -226,5 +226,30 @@ describe("shortcutLabel", () => {
 
   it("leaves keys without a modifier as they are", () => {
     expect(shortcutLabel("F3", false)).toBe("F3");
+  });
+});
+
+describe("textShortcut", () => {
+  const press = (key: string, code: string, mods: Partial<Keys> = {}): Keys => ({
+    key,
+    code,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    ...mods,
+  });
+
+  it("knows a selected text box's shortcuts on each system", () => {
+    expect(textShortcut(press("¡", "Digit1", { metaKey: true, altKey: true }), true)).toBe("fmt_h1");
+    expect(textShortcut(press("1", "Digit1", { ctrlKey: true, altKey: true }), false)).toBe("fmt_h1");
+    expect(textShortcut(press("b", "KeyB", { metaKey: true }), true)).toBe("fmt_bold");
+    expect(textShortcut(press("&", "Digit7", { ctrlKey: true, shiftKey: true }), false)).toBe("fmt_numbers");
+  });
+
+  it("leaves AltGr, other keys and the other system's key alone", () => {
+    expect(textShortcut(press("}", "Digit0", { ctrlKey: true, altKey: true }), false)).toBe("");
+    expect(textShortcut(press("0", "Digit0", { metaKey: true }), true)).toBe("");
+    expect(textShortcut(press("b", "KeyB", { ctrlKey: true }), true)).toBe("");
   });
 });

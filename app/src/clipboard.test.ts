@@ -171,6 +171,8 @@ describe("pasting text", () => {
     expect(classifyLine("x", isProse).kind).toBe("math");
     expect(classifyLine("A medida da viga", isProse).kind).toBe("text");
     expect(classifyLine("The value of \\alpha is small", isProse).kind).toBe("text");
+    expect(classifyLine("1. Introdução", isProse).kind).toBe("text");
+    expect(classifyLine("12.5 kN", isProse).kind).toBe("math");
   });
 
   it("converts LaTeX lines and display blocks", () => {

@@ -281,10 +281,12 @@ function RichTextEditor(props: { p: Placed; style: Record<string, string | undef
   onMount(async () => {
     const src = untrack(() => editText(props.p.region));
     // plain text (e.g. just switched from math) opens instantly; markup goes through the parser
-    const plain = !/[\\*_[\]{}`~^$<>#|-]|^\s*\d+\./.test(src) && isLiteral(src);
+    // a title's number just typed (`1. `): its words are being typed already, so it opens at once too
+    const number = /^([\d.]*\d)\\?(\. )$/.exec(src);
+    const plain = !!number || (!/[\\*_[\]{}`~^$<>#|-]|^\s*\d+\./.test(src) && isLiteral(src));
     const html = plain ? null : await api.djotHtml(src).catch(() => "");
     if (state.editing !== id) return;
-    view = createEditor(host, html ?? { text: src }, {
+    view = createEditor(host, html ?? { text: number ? number[1] + number[2] : src }, {
       region: id,
       // Settings ▸ Editing ▸ Math editor (in place): inline math typed into as it is drawn
       formula:

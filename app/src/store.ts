@@ -3,6 +3,7 @@
 import { mendDoc } from "./mend";
 import { createEffect, createMemo, createRoot, createSignal } from "solid-js";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
+import { literalText } from "./djotText";
 import { pageGeom, type PageGeom, SHEET_GAP } from "./pages";
 import type { Doc, Localized, Region, Report, RegionView } from "./types";
 import { forgetChanges, noteReport } from "./changes";
@@ -2011,7 +2012,7 @@ export function convertEditing(kind: "math" | "text", text: string) {
       delete r.show;
       if (kind === "text") {
         delete r.expr;
-        r.text = text;
+        r.text = literalText(text);
       } else {
         delete r.text;
         const { expr, show } = splitShow(text);
@@ -2041,7 +2042,7 @@ export function convertRegion(id: string, kind: "math" | "text") {
     if (kind === "text") {
       delete d.expr;
       delete d.display;
-      d.text = text;
+      d.text = literalText(text);
     } else {
       delete d.text;
       const { expr, show } = splitShow(text.trim());

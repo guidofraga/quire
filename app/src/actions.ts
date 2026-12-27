@@ -9,6 +9,7 @@ import { latex } from "./latex";
 import { shownText, columnsOf, insertTable, isSheet, parseTsv, tableMenuItems } from "./TableEditor";
 import { exportCsv, exportXlsx } from "./TableFiles";
 import { mathml, prettyValue } from "./math";
+import { literalText } from "./djotText";
 import { looksLikeProse } from "./MathEditor";
 import { setPasteBelowHandler } from "./pasteBelow";
 import { selectInView, viewportTopLeft } from "./Canvas";
@@ -430,7 +431,8 @@ function pasteLines(text: string, below?: { at: [number, number]; area?: string 
   const [x, y] = below?.at ?? state.caret ?? [36, snap(contentBottom() + LINE)];
   const made: Region[] = pieces.map((p, i): Region => {
     const at: [number, number] = [x, y + i * 3 * GRID];
-    if (p.kind === "text") return { id: newId(), kind: "text", at, text: escapeDjot(p.text) };
+    if (p.kind === "text")
+      return { id: newId(), kind: "text", at, text: /^\d/.test(p.text) ? literalText(p.text) : escapeDjot(p.text) };
     const { expr, show, unit } = splitShow(p.text);
     return { id: newId(), kind: "math", at, expr, ...(show ? { show } : {}), ...(unit ? { display: { unit } } : {}) };
   });

@@ -155,6 +155,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `Guard.tsx` | Draws a notice in place of a region or panel that fails to draw, so the rest of the window goes on. |
 | `Region.tsx` | One region on the page; dispatches on `kind` (`math`, `text`, `image`, `table`, `toc`, `plot2d`, `plot3d`, `solve`, `choice`, `area`, `pagebreak`). A region split across pages is its own element, clipped to the first part, plus a `RegionPart` on each later page (a table's rows under its header row, or a window onto the lines of text); `measureCuts` finds where it may be cut. |
 | `MathEditor.tsx` | Typing math: linear editing, Greek, LaTeX shortcuts, prose detection, ambiguity notes. |
+| `djotText.ts` | Plain text written as Djot that reads as the same words (`literalText`), and the number that starts a title. |
 | `richtext.ts` | Text regions: ProseMirror in the editor, Djot in the document (`toDjot`). Unchanged blocks are written back as their source; what the editor can't represent is kept as uneditable blocks. `richtext.cases.json` holds round-trip cases shared with the Rust tests in `text.rs`. |
 | `TableEditor.tsx` | The spreadsheet grid. Evaluation is in `quire-eval/src/sheet`. |
 | `CellFormula.tsx`, `cellEditor.ts` | A cell's formula while it is written: `MathInPlace` with the keys of a cell, and what the grid and it know of each other. |
