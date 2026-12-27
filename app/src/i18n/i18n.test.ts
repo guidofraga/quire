@@ -64,6 +64,15 @@ describe("catalogs", () => {
   });
 });
 
+describe("the Mac app", () => {
+  test("declares every language, so macOS writes its own dialogs in it", () => {
+    const plist = fs.readFileSync(`${ROOT}app/src-tauri/Info.plist`, "utf8");
+    const list = plist.slice(plist.indexOf("CFBundleLocalizations"));
+    const declared = [...list.slice(0, list.indexOf("</array>")).matchAll(/<string>(.+?)<\/string>/g)].map((m) => m[1]);
+    expect(declared.sort()).toEqual(Object.keys(catalogs).sort());
+  });
+});
+
 describe("the native menu", () => {
   const rust = fs.readFileSync(`${ROOT}app/src-tauri/src/labels.rs`, "utf8");
   const table = rust.slice(rust.indexOf("pub const ENGLISH"), rust.indexOf("];", rust.indexOf("pub const ENGLISH")));

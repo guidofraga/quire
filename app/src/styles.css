@@ -748,6 +748,13 @@ body {
   text-decoration-skip-ink: none;
 }
 
+/* V′: a letter with primes, which MathML sets upright for being more than one character. The text
+   face's italic has the same letters as the math's. */
+mi[mathvariant="italic"] {
+  font-family: "Quire Text", var(--math-font);
+  font-style: italic;
+}
+
 math {
   font-family: var(--math-font);
   font-size: 1.2em;
@@ -1862,7 +1869,9 @@ ms.str {
 
   .toolbar,
   .toast,
-  .marquee {
+  .marquee,
+  .modal-backdrop,
+  .welcome-backdrop {
     display: none !important;
   }
 

@@ -32,7 +32,10 @@ const greek = (s: string) =>
     .map((ch) => (GREEK.has(ch) ? `\\${GREEK.get(ch)} ` : ch))
     .join("")
     .trim();
-const word = (s: string, upright = false) => {
+const word = (s: string, upright = false): string => {
+  // V′ is V'
+  const primes = /^(.+?)([′″‴]+)$/u.exec(s);
+  if (primes) return word(primes[1], upright) + [...primes[2]].map((p) => "'".repeat("′″‴".indexOf(p) + 1)).join("");
   const g = greek(s);
   if (g !== s) return g;
   if (upright) return `\\mathrm{${s}}`;

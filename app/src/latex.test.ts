@@ -25,6 +25,14 @@ describe("latex", () => {
     expect(latex(id("span"), null)).toBe("\\mathit{span}");
   });
 
+  it("writes primes as LaTeX does", () => {
+    expect(latex(id("V′"), null)).toBe("V'");
+    expect(latex(id("σ″"), null)).toBe("\\sigma''");
+    expect(latex(id("f′.c"), null)).toBe("f'_{c}");
+    expect(latex(id("fy′"), null)).toBe("\\mathit{fy}'");
+    expect(latex(bin("Pow", id("V′"), num("2")), null)).toBe("{V'}^{2}");
+  });
+
   it("sets units upright with a thin space", () => {
     expect(latex(id("M"), bin("Mul", num("54"), bin("Mul", unit("kN"), unit("m"))))).toBe(
       "M = 54 \\cdot \\mathrm{kN}\\,\\mathrm{m}",

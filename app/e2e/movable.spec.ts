@@ -82,3 +82,9 @@ test("it opens in the middle again, and its buttons and fields don't move it", a
   await page.mouse.up();
   expect(await at(page)).toEqual(home);
 });
+
+test("an open dialog isn't printed over the page", async ({ page }) => {
+  await page.emulateMedia({ media: "print" });
+  await expect(dialog(page)).toBeHidden();
+  await expect(page.locator("div.sheet").first()).toBeVisible();
+});

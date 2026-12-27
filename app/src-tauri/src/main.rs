@@ -555,7 +555,10 @@ fn new_document() -> Json {
 
 #[tauri::command]
 async fn print_document(window: WebviewWindow, paper: print::Paper, title: String) -> CmdResult<()> {
-    print::print(&window, paper, title)
+    // on a thread of its own: on macOS it lasts as long as the dialog is open
+    tauri::async_runtime::spawn_blocking(move || print::print(&window, paper, title))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

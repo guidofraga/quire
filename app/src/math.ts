@@ -94,8 +94,11 @@ function identParts(name: string): [string, string | null] {
   return dot > 0 && dot < name.length - 1 ? [name.slice(0, dot), name.slice(dot + 1)] : [name, null];
 }
 
+/** One letter with primes (`V′`): italic, as the letter alone is, though it's more than one character. */
+const primed = (text: string) => (/^\p{L}[′″‴]+$/u.test(text) ? ' mathvariant="italic"' : "");
+
 function mi(text: string, upright = false) {
-  return upright ? `<mi mathvariant="normal">${esc(text)}</mi>` : `<mi>${esc(text)}</mi>`;
+  return upright ? `<mi mathvariant="normal">${esc(text)}</mi>` : `<mi${primed(text)}>${esc(text)}</mi>`;
 }
 
 /** Names that resolved to units / constants in the region being rendered. */
@@ -134,7 +137,9 @@ function ident(name: string): string {
   // data-v: the name, for tracing where a variable is defined and used
   const [base, sub] = identParts(name);
   const v = ` data-v="${esc(name)}"`;
-  return sub === null ? `<mi${v}>${esc(base)}</mi>` : `<msub${v}>${mi(base)}${mi(sub, sub.length === 1)}</msub>`;
+  return sub === null
+    ? `<mi${v}${primed(base)}>${esc(base)}</mi>`
+    : `<msub${v}>${mi(base)}${mi(sub, sub.length === 1)}</msub>`;
 }
 
 const unit = (name: string) => `<mi class="u" mathvariant="normal">${esc(name)}</mi>`;
@@ -441,7 +446,9 @@ function definedName(lhs: Expr): string {
   const attrs = ` data-v="${esc(lhs.c)}"${markAttrs("redef", mark.title)}`;
   return tagged(
     lhs,
-    sub === null ? `<mi${attrs}>${esc(base)}</mi>` : `<msub${attrs}>${mi(base)}${mi(sub, sub.length === 1)}</msub>`,
+    sub === null
+      ? `<mi${attrs}${primed(base)}>${esc(base)}</mi>`
+      : `<msub${attrs}>${mi(base)}${mi(sub, sub.length === 1)}</msub>`,
   );
 }
 
@@ -600,7 +607,7 @@ export function nameHtml(name: string, kind: "variable" | "function" | "unit" | 
   if (kind === "unit") return `<math>${unit(name)}</math>`;
   if (kind === "constant") return `<math>${constant(name).replace(/ data-k="[^"]*"/, "")}</math>`;
   const [base, sub] = identParts(name);
-  const token = sub === null ? `<mi>${esc(base)}</mi>` : `<msub>${mi(base)}${mi(sub, sub.length === 1)}</msub>`;
+  const token = sub === null ? mi(base) : `<msub>${mi(base)}${mi(sub, sub.length === 1)}</msub>`;
   return `<math>${token}</math>`;
 }
 
