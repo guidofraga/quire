@@ -1869,7 +1869,9 @@ ms.str {
 
   .toolbar,
   .toast,
-  .marquee {
+  .marquee,
+  .modal-backdrop,
+  .welcome-backdrop {
     display: none !important;
   }
 
