@@ -10,6 +10,13 @@ const call = (name: string, ...args: Expr[]): Expr => ({ t: "Call", c: [name, ar
 const define = (lhs: string, rhs: Expr): Expr => ({ t: "Define", c: { lhs: id(lhs), rhs, global: false } });
 const rowsOf = (html: string) => (html.match(/<mtr>/g) ?? []).length;
 
+describe("names with primes", () => {
+  it("draws a letter with primes in italics, as the letter alone", () => {
+    for (const name of ["V′", "σ″", "f′.c"]) expect(mathml(id(name)), name).toContain('mathvariant="italic"');
+    for (const name of ["V", "Vk′", "span", "f.c"]) expect(mathml(id(name)), name).not.toContain("italic");
+  });
+});
+
 describe("programs as rows", () => {
   it("draws a block as a left-aligned column with a rule", () => {
     const html = mathml(call("block", define("x", num("1")), define("y", num("2"))));

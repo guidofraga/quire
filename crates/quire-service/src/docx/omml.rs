@@ -98,8 +98,10 @@ impl Ctx<'_> {
     }
 
     /// A name drawn as MathML draws an `<mi>`: one letter italic, several upright.
+    /// Primes don't count: V′ is italic, as on the page.
     fn mi(&self, text: &str) -> String {
-        let face = if text.chars().count() == 1 { Face::Math } else { Face::Upright };
+        let letters = text.trim_end_matches(['′', '″', '‴']);
+        let face = if letters.chars().count() == 1 { Face::Math } else { Face::Upright };
         self.run(text, face, None)
     }
 
@@ -668,6 +670,14 @@ mod tests {
         assert!(x.contains("<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>"), "{x}");
         let y = omml("root(x, 3)", &[]);
         assert!(y.contains("<m:rad><m:deg>") && text(&y) == "3x", "{y}");
+    }
+
+    #[test]
+    fn a_letter_with_primes_is_italic() {
+        for src in ["V′", "V″"] {
+            assert!(!omml(src, &[]).contains("m:sty"), "{src}");
+        }
+        assert!(omml("Vk′", &[]).contains("<m:sty m:val=\"p\"/>"));
     }
 
     #[test]
