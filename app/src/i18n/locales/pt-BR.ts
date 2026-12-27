@@ -409,6 +409,7 @@ export default {
     "help.math.pickUnit.keys": "clique na unidade de um resultado",
     "help.math.pickUnit": "escolha outra unidade, ou Automática",
     "help.math.subscripts": "índices nos nomes",
+    "help.math.primes": "linha: ' logo depois de um nome define V′; antes de uma unidade, marca a unidade (V'm)",
     "help.math.function": "função; f(5) = dá 25",
     "help.math.matrix": "matriz (; inicia uma linha); v[2], M[1, 2] acessam elementos",
     "help.math.ranges": "intervalos",

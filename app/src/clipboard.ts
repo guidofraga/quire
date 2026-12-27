@@ -4,6 +4,7 @@
 // What other apps paste in becomes regions: lines of text, LaTeX as linear math, HTML tables.
 import type { CarriedComment } from "./comments";
 import type { Range } from "./formats";
+import { primesIn, withPrime } from "./primes";
 import { exact } from "./symbols";
 import type { Region } from "./types";
 
@@ -327,7 +328,7 @@ export function tableFromHtml(
 
 export type Piece = { kind: "math"; text: string } | { kind: "text"; text: string };
 
-const DEFINITION = /^[\p{L}][\p{L}\p{N}_.']*(\([^()]*\))?\s*(:=|≔|≡|::=|=|←)/u;
+const DEFINITION = /^[\p{L}][\p{L}\p{N}_.'′″‴]*(\([^()]*\))?\s*(:=|≔|≡|::=|=|←)/u;
 const FIRST_WORD = /^([\p{L}][\p{L}\p{N}_.]*)\s/u;
 const MATHY = /(:=|=|[+\-*/^<>≤≥≠→]|\d)/;
 
@@ -337,14 +338,14 @@ const MATHY = /(:=|=|[+\-*/^<>≤≥≠→]|\d)/;
  */
 export function classifyLine(line: string, isProse: (s: string) => boolean): Piece {
   const t = line.trim();
-  const math = (): Piece => ({ kind: "math", text: (latexToLinear(t) ?? t).split("\n")[0] });
+  const math = (): Piece => ({ kind: "math", text: (latexToLinear(t) ?? primesIn(t)).split("\n")[0] });
   if (/^(\$.*\$|\\\[.*\\\]|\\\(.*\\\))$/s.test(t) || DEFINITION.test(t)) return math();
   const first = FIRST_WORD.exec(t);
   if (first && isProse(first[1])) return { kind: "text", text: t };
   if (isProse(t)) return { kind: "text", text: t };
   if (isLatex(t)) return math();
   const words = t.split(/\s+/).length;
-  if (words === 1 || (MATHY.test(t) && words <= 6)) return { kind: "math", text: t };
+  if (words === 1 || (MATHY.test(t) && words <= 6)) return { kind: "math", text: primesIn(t) };
   return { kind: "text", text: t };
 }
 
@@ -550,7 +551,8 @@ class LatexParser {
       }
       if (t.k === "ch" && t.v === "'" && out.length && out[out.length - 1].op === undefined) {
         this.i++;
-        (out[out.length - 1] as Operand).s += "'";
+        const last = out[out.length - 1] as Operand;
+        last.s = last.kind === "ident" ? withPrime(last.s) : `${last.s}'`;
         continue;
       }
       if (t.k === "ch" && t.v === "!" && out.length && out[out.length - 1].op === undefined) {
@@ -619,6 +621,8 @@ class LatexParser {
 
   power(base: Operand, exp: Operand): Operand {
     if (base.kind === "big") return { ...base, big: { ...base.big!, upper: exp.s } };
+    // `V^\prime`, `V^{\prime\prime}`: more of the name
+    if (base.kind === "ident" && /^[′″‴]+$/.test(exp.s)) return { ...base, s: base.s + exp.s };
     if (exp.s === "°" || exp.s === "circ") return { s: `${base.s} °`, p: 2, kind: "group" };
     const e = exp.p < 3 || exp.s.startsWith("-") ? `(${exp.s})` : exp.s;
     return { s: `${wrap(base, 3)}^${e}`, p: 3, kind: base.kind === "fn" ? "fn" : "group", big: base.big };
@@ -1017,7 +1021,7 @@ export function latexToLinear(src: string): string | null {
     .filter(Boolean)
     .map((l) => {
       // `F = m a` in a paper defines F; `= …` only evaluates when nothing follows it
-      const m = /^([\p{L}][\p{L}\p{N}_.']*(?:\([^()]*\))?) = (?!.* = )(.+)$/u.exec(l);
+      const m = /^([\p{L}][\p{L}\p{N}_.'′″‴]*(?:\([^()]*\))?) = (?!.* = )(.+)$/u.exec(l);
       return m && !l.includes(":=") ? `${m[1]} := ${m[2]}` : l;
     })
     .join("\n");

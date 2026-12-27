@@ -55,7 +55,7 @@ name-char  = letter | digit | "_" | "′" | "″" | "‴" ;
 
 - A name is a variable, a function, a unit or a constant; which one is decided when it is worked out (§8), not by the lexer.
 - A `.` followed by a name character continues the name. This is the **literal subscript**: `A.net` is drawn A with subscript net, `L.f.2m` has two levels. A `.` not followed by a name character is not part of the name, and is then an error (`A.` alone).
-- The primes `′` (U+2032), `″` (U+2033) and `‴` (U+2034) are name characters (`σ′`, `f″`, `τ′.xy`). They cannot start a name. The ASCII apostrophe is not a prime: it starts a quoted unit (§3.5).
+- The primes `′` (U+2032), `″` (U+2033) and `‴` (U+2034) are name characters (`σ′`, `f″`, `τ′.xy`). They cannot start a name. The ASCII apostrophe is not a prime: it starts a quoted unit (§3.5). That is the stored text; the editors write the prime for an apostrophe typed or pasted right after a name, unless a character that can start a unit's name follows (a unit character that is not a digit). So `V':` gives `V′ :=` and `V''` gives `V″`, while `V'm` stays V in metres.
 - `°` starts a name, so a temperature or an angle is written as it is printed: `20 °C`, `30°`.
 - `∞` and `…` are names of their own: `∞` is the constant infinity; `…` is SMath's ellipsis, as in a matrix written `[a, …; …, b]`.
 - Digits include all Unicode `Numeric` characters, so `x²` and `x₁` are names, not `x^2` or an index.
@@ -72,7 +72,7 @@ UNIT      = "'" , unit-char , { unit-char | "." , unit-char } ;
 unit-char = letter | digit | "_" | "°" | "%" | "‰" | "¤" ;
 ```
 
-An apostrophe directly followed by a unit name always means the unit of that name (§9): `'kN`, `'m`, `'Δ°C`, `'%`, `'g.e`, `'lb.m`. The token's value is the name without the apostrophe. A run of unit characters is one name, so `'%m` is the unit `%m` (an unknown unit, reported as such), and `'m2` is the unit `m2`. Operators are not unit characters: `'m^2` is the unit `m` to the power 2, and `5 'm % 3` is a remainder. An apostrophe followed by anything else, whitespace included, is an error.
+An apostrophe directly followed by a unit name always means the unit of that name (§9): `'kN`, `'m`, `'Δ°C`, `'%`, `'g.e`, `'lb.m`. The token's value is the name without the apostrophe. A run of unit characters is one name, so `'%m` is the unit `%m` (an unknown unit, reported as such), and `'m2` is the unit `m2`. Operators are not unit characters: `'m^2` is the unit `m` to the power 2, and `5 'm % 3` is a remainder. An apostrophe followed by anything else, whitespace included, is an error: `V' := 5 kN` is not valid stored text, `V′ := 5 kN` is (§3.3).
 
 ### 3.6 Marked constants
 

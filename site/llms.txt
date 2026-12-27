@@ -45,7 +45,7 @@ One line is one step. Names are defined above the lines that use them, as on pap
 | `[1, 2; 3, 4]` | A matrix: `,` between columns, `;` between rows. `v[1]` is the first element |
 | `expand((x + 1)^2) ->` | The formula worked out in symbols |
 
-- A dot starts a subscript: `f.yd`, `W.pl.y`. Greek letters are written as they are: `γ.M0`, `σ`, `φ`.
+- A dot starts a subscript: `f.yd`, `W.pl.y`. Greek letters are written as they are: `γ.M0`, `σ`, `φ`. So is a prime, `V′` (U+2032): an apostrophe marks a unit.
 - Units are calculated with: `kN`, `MPa`, `mm^2`, `kN/m`, `°C`, `deg`, `kgf`, `L`, `h`. SI prefixes work. Adding a length to a force is an error.
 - `sqrt`, `abs`, `min`, `max`, `sin`, `cos`, `tan`, `atan2`, `exp`, `ln`, `log10`, `round`, `ceil`, `floor`, `transpose`, `det`, `inverse`, `lsolve` and many more: `quire functions` lists them all. Angles are in radians, or carry a unit: `sin(30 deg)`.
 - `π`, `e` and `g` (standard gravity) are constants until a variable takes the name.

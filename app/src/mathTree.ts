@@ -25,6 +25,7 @@ import {
   rowLinear,
   rowText,
 } from "./mathLinear";
+import { endsInName, lessPrime, nextPrime, startsUnit } from "./primes";
 import { exact } from "./symbols";
 
 // ---------------------------------------------------------------------------
@@ -129,6 +130,8 @@ export interface EditState {
   space?: boolean;
   /** `:` just typed `:=`: an `=` right after it is swallowed, a `:` makes `≡`. */
   assign?: boolean;
+  /** `'` just typed a prime (`V′`): a unit's letter right after it makes it the unit mark (`V 'm`). */
+  prime?: boolean;
   /** The line before an `=` showed the result: a second `=` makes `==` there instead. */
   beforeShow?: { line: Line; caret: Pos };
   /** A solve block's constraint: `=` types the equation sign `==`. */
@@ -490,7 +493,7 @@ const endOf = (line: Line): Pos =>
 function settle(s: EditState): EditState {
   const line = copyLine(s.line);
   forEachRow(line, (r) => delete r.born);
-  return { ...s, line, space: false, assign: false, beforeShow: undefined };
+  return { ...s, line, space: false, assign: false, prime: undefined, beforeShow: undefined };
 }
 const clean = (s: EditState): EditState => ({ ...s, line: copyLine(s.line) });
 
@@ -608,6 +611,7 @@ class Ed {
   anchor: Pos | null;
   space: boolean;
   assign: boolean;
+  prime: boolean;
   beforeShow?: { line: Line; caret: Pos };
   equation: boolean;
   effect?: Effect;
@@ -620,6 +624,7 @@ class Ed {
     this.anchor = s.anchor ? { ...s.anchor } : null;
     this.space = !!s.space;
     this.assign = !!s.assign;
+    this.prime = !!s.prime;
     this.beforeShow = s.beforeShow;
     this.equation = !!s.equation;
     this.before = s.line;
@@ -645,6 +650,7 @@ class Ed {
         this.anchor && (this.anchor.row !== this.caret.row || this.anchor.i !== this.caret.i) ? this.anchor : null,
       space: this.space || undefined,
       assign: this.assign || undefined,
+      prime: this.prime || undefined,
       beforeShow: this.beforeShow,
       equation: s.equation,
       version: s.version + (changed ? 1 : 0),
@@ -703,6 +709,7 @@ class Ed {
   endModes() {
     this.space = false;
     this.assign = false;
+    this.prime = false;
     this.beforeShow = undefined;
   }
 
@@ -743,6 +750,8 @@ class Ed {
     ch = ({ "·": "*", "⋅": "*", "×": "*", "−": "-", "÷": "/", "≔": ":" } as Record<string, string>)[ch] ?? ch;
     const assign = this.assign;
     this.assign = false;
+    const prime = this.prime;
+    this.prime = false;
     const beforeShow = this.beforeShow;
     this.beforeShow = undefined;
     this.effect = undefined;
@@ -772,6 +781,8 @@ class Ed {
       this.resolve(owner);
       if (ch === " ") return;
     }
+    if (ch === "'" && !this.space && this.addPrime()) return;
+    if (prime && startsUnit(ch)) this.primeToUnit();
     if (ch === "." && this.dotEndsName()) return;
     this.leaveFor(ch);
     const space = this.space;
@@ -876,7 +887,8 @@ class Ed {
         const tail = row.atoms.splice(i);
         const place = this.placeOf(owner)!;
         place.row.atoms.splice(place.at + 1, 0, ...tail);
-        if (!row.atoms.length) {
+        // a `'` with no unit stays, for the engine to say what is missing (`10' + 2` is not 12)
+        if (!row.atoms.length && owner.k !== "unit") {
           place.row.atoms.splice(place.at, 1);
           this.re();
           this.set(place.row, place.at);
@@ -1296,6 +1308,46 @@ class Ed {
     const n = mkNode(k, [inside], k === "str" ? { ghost: true } : {});
     this.put(n);
     this.set(inside, 0);
+  }
+
+  /**
+   * `'` right after a name is a prime (`V'` is V′, a second one V″), in its subscript when it ends
+   * in one. False where it marks a unit: after anything else, or with a unit's name after it.
+   */
+  addPrime(): boolean {
+    if (startsUnit(glyph(this.next()))) return false;
+    const prev = this.prev();
+    const sub = prev?.k === "sub" ? prev.slots[0] : this.here.owner?.k === "sub" ? this.row : null;
+    if (sub) {
+      const last = glyph(sub.atoms[prev?.k === "sub" ? sub.atoms.length - 1 : this.i - 1]);
+      if (!isNameCont(last)) return false;
+      if (prev?.k === "sub") this.set(sub, sub.atoms.length);
+    } else {
+      const owner = this.here.owner?.k;
+      if (owner === "unit" || owner === "const" || !isWordChar(prev)) return false;
+      let start = this.i;
+      while (start > 0 && isWordChar(this.row.atoms[start - 1])) start--;
+      const word = this.row.atoms.slice(start, this.i).map((a) => glyph(a));
+      // `1.5e3'`: the digits after the point are the number's
+      if (!endsInName(`${glyph(this.row.atoms[start - 1]) === "." ? "0." : ""}${word.join("")}`)) return false;
+    }
+    const more = nextPrime(glyph(this.prev()));
+    if (more) this.row.atoms.splice(this.i - 1, 1, gl(more));
+    else this.put(gl("′"));
+    this.re();
+    this.prime = true;
+    return true;
+  }
+
+  /** A unit's letter typed right after `V'`: the apostrophe marked a unit, `V 'm`. */
+  primeToUnit() {
+    const less = lessPrime(glyph(this.prev()) ?? "");
+    this.row.atoms.splice(this.i - 1, 1, ...(less ? [gl(less)] : []));
+    if (!less) this.caret.i--;
+    this.re();
+    this.leaveFor("'");
+    this.keyword();
+    this.quote("unit");
   }
 
   /** A `\name` shortcut ends: its symbol or template goes in its place, or its letters stay. */
@@ -2421,7 +2473,7 @@ export function typeText(s: EditState, text: string, literal = false): EditState
 /** Pastes linear text at the caret (over the selection), as one step; `a/b + c` is (a/b) + c. */
 export function paste(s: EditState, text: string): EditState {
   const typed = typeText(s, text.replace(/\s+/g, " ").trim(), true);
-  return { ...typed, space: undefined };
+  return { ...typed, space: undefined, prime: undefined };
 }
 
 /** Inserts a gallery template (`sqrt(?)`, `[?, ?; ?, ?]`) and puts the caret in its first slot. */
@@ -2727,7 +2779,15 @@ export function settleSlots(s: EditState): EditState {
   for (const r of rows.reverse()) if (!inside.has(r.id)) e.absorb(r);
   e.re();
   const out = e.done(s);
-  return { ...out, version: s.version, effect: s.effect, space: s.space, assign: s.assign, beforeShow: s.beforeShow };
+  return {
+    ...out,
+    version: s.version,
+    effect: s.effect,
+    space: s.space,
+    assign: s.assign,
+    prime: s.prime,
+    beforeShow: s.beforeShow,
+  };
 }
 
 /** Every position the caret can be at, as ← → walk them. */

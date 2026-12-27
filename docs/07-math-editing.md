@@ -17,6 +17,7 @@ What every key does when a formula is edited in place, typeset (#165): the rules
 - `/` takes what a linear `/` would divide: the whole product before the caret (`q*L^2/` → (q·L²)/□), its sign included (`-a/` → (−a)/□), the group after `)`, a selection, or nothing (□/□).
 - An exponent is left by any operator it can't hold (`+ - * / , = )`…), by Space, or by →; it keeps `^` (to the right), `!`, digits, a name, `(`, `[`. The same for a denominator, which also keeps a unit after a number (`a/2 m`). Fractions and exponents follow one rule: the text's.
 - A subscript (`A.net`), a quoted unit (`'kN`) and a constant (`#G`) hold only a name's characters: anything else ends them.
+- `'` right after a name is a prime (`V'` is V′, `V''` V″), in the subscript when the name ends in one. A unit's letter typed right after it makes it the unit mark instead: `V'm` is V in metres, as in the text. After a number, a space or brackets it is always the unit mark, and one left with no unit stays, as an error.
 - Every other structure (brackets, radicals, matrices, indices, sums) is left with its closer (`)` or `]`) or →.
 - Backspace deletes the last thing drawn before the caret; at the start of a slot it takes the structure apart (`a/|b` → `a|b`). Delete is its mirror.
 - Brackets are the #173 pairs: `(` types a faint `)`, typing `)` over it steps past, an empty pair goes together, Backspace after `)` turns it faint again.
@@ -310,6 +311,12 @@ Everything the linear editor does keeps working, by the same keys.
 | `5'm^2` | `5'{m}^{2‸}` | `5 'm^2` |  |
 | `T␣'°C` | `T'{°C‸}` | `T '°C` |  |
 | `'{⌫}` | `‸` | `` |  |
+| `V':5␣kN` | `V′≔5kN‸` | `V′ := 5 kN` | `'` right after a name is a prime. |
+| `V''` | `V″‸` | `V″` |  |
+| `V.Ed'` | `V_{Ed′‸}` | `V.Ed′` |  |
+| `V'm` | `V'{m‸}` | `V 'm` | A unit's name after it: the unit mark, as in the text. |
+| `V'2` | `V′2‸` | `V′2` | No unit starts with a digit. |
+| `10'+2` | `10'{□}+2‸` | `10 ' + 2` | A `'` with no unit stays, and is an error. |
 | `#G` | `#{G‸}` | `#G` | `#` starts a built-in constant. |
 | `2␣#G` | `2#{G‸}` | `2 #G` |  |
 | `#k.B*T` | `#{k_{B}}·T‸` | `#k.B*T` | A constant's name takes a subscript like any name. |

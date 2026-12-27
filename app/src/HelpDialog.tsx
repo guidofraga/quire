@@ -43,6 +43,7 @@ const syntax = (): Row[] => [
   ["series(f, x, x0, n) →, lim(f, x, a) →", t("help.math.series")],
   [t("help.math.pickUnit.keys"), t("help.math.pickUnit")],
   ["A_net, L.span", t("help.math.subscripts")],
+  ["V':5 kN", t("help.math.primes")],
   ["f(x) := x^2", t("help.math.function")],
   ["[1, 2; 3, 4]", t("help.math.matrix")],
   ["1..10, range(0, 1, 0.1)", t("help.math.ranges")],

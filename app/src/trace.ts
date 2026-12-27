@@ -144,7 +144,7 @@ export function definitionFor(name: string, from: string): string | null {
   );
 }
 
-const IDENT = /[\p{L}\p{N}_.]/u;
+const IDENT = /[\p{L}\p{N}_.′″‴]/u;
 
 /** The name the caret is on in linear math (`L.span` in `M := q*L.span^2/8`), if any. */
 export function nameAt(text: string, at: number): string | null {

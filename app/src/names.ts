@@ -17,7 +17,7 @@ export interface NameSpan {
 }
 
 // `°` starts a name too: `20 °C`
-const NAME_CHAR = /[\p{L}\p{N}_.°]/u;
+const NAME_CHAR = /[\p{L}\p{N}_.°′″‴]/u;
 
 /** The name the caret is in or right after (`T` in `2T|`, `L.span` in `q*L.sp|an`), if any. */
 export function nameSpan(text: string, caret: number): NameSpan | null {

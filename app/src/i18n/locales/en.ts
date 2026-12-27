@@ -413,6 +413,7 @@ const messages = {
   "help.math.pickUnit.keys": "click a result's unit",
   "help.math.pickUnit": "pick another unit, or Automatic",
   "help.math.subscripts": "subscripts in names",
+  "help.math.primes": "a prime: ' right after a name defines V′; before a unit it marks the unit (V'm)",
   "help.math.function": "function; f(5) = gives 25",
   "help.math.matrix": "matrix (; starts a row); v[2], M[1, 2] index",
   "help.math.ranges": "ranges",

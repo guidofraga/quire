@@ -142,6 +142,61 @@ describe("trees from text and from the engine's trees", () => {
     expect(toLinear(s)).toBe("0 m and i");
   });
 
+  test("an apostrophe right after a name is a prime, unless a unit's name follows", () => {
+    const typed = (keys: string) => toLinear(run(keys));
+    expect(typed("V':5 kN")).toBe("V′ := 5 kN");
+    expect(typed("V':=5 kN")).toBe("V′ := 5 kN");
+    expect(typed("V'")).toBe("V′");
+    expect(typed("V'=")).toBe("V′ =");
+    expect(typed("M:V'*2 m")).toBe("M := V′*2 m");
+    expect(typed("V'+V''")).toBe("V′ + V″");
+    expect(typed("V''':1 kN")).toBe("V‴ := 1 kN");
+    expect(typed("f'(x):x^2")).toBe("f′(x) := x^2");
+    expect(typed("(V')/2")).toBe(typed("(V′)/2"));
+    expect(typed("f(V',M')")).toBe("f(V′, M′)");
+    expect(typed("V'^2")).toBe("V′^2");
+    expect(typed("a/V'+1 m")).toBe("a/V′ + 1 m");
+    expect(typed("2V'")).toBe("2 V′");
+    expect(typed("V'2:1 kN")).toBe("V′2 := 1 kN");
+    // in the subscript, before it, and with the caret already past it
+    expect(typed("V.Ed':5 kN")).toBe("V.Ed′ := 5 kN");
+    expect(typed("V'.Ed:5 kN")).toBe("V′.Ed := 5 kN");
+    expect(typed("V.Ed{→}':5 kN")).toBe("V.Ed′ := 5 kN");
+    // added to a name already defined
+    expect(typed("V:5 kN{Home}{→}'")).toBe("V′ := 5 kN");
+    expect(typed("\\sigma':5 MPa")).toBe("σ′ := 5 MPa");
+  });
+
+  test("an apostrophe with a unit's name after it, or after no name, marks the unit", () => {
+    const typed = (keys: string) => toLinear(run(keys));
+    // as the engine reads `V'm` in a stored formula
+    expect(typed("V'm")).toBe("V 'm");
+    expect(typed("V.Ed'kN")).toBe("V.Ed 'kN");
+    expect(typed("V''m")).toBe("V′ 'm");
+    expect(typed("x^n'm")).toBe(typed("x^n{→}'m"));
+    expect(typed("a/V'm")).toBe(typed("a/V␣'m"));
+    expect(typed("V␣'kN")).toBe("V 'kN");
+    expect(typed("10␣'m")).toBe("10 'm");
+    expect(typed("10'm")).toBe("10 'm");
+    expect(typed("1.5e3'm")).toBe("1.5e3 'm");
+    expect(typed("Vm{←}'")).toBe("V 'm");
+    // the caret has moved since: the letter goes on with the name
+    expect(typed("V'{←}{→}m")).toBe("V′m");
+    // opened and pasted text is read the same way
+    expect(toLinear(fromLinear("V'm"))).toBe("V 'm");
+    for (const text of ["V 'm", "10 'm", "9.81 'm/'s^2"]) expect(toLinear(fromLinear(text))).toBe(text);
+    expect(toLinear(fromLinear("V':=5 kN"))).toBe("V′ := 5 kN");
+    expect(toLinear(paste(empty(), "V' := 5 kN"))).toBe("V′ := 5 kN");
+  });
+
+  test("an apostrophe is never dropped: with no unit it stays, for the engine to refuse", () => {
+    const typed = (keys: string) => toLinear(run(keys));
+    expect(typed("10'+2")).toBe("10 ' + 2");
+    expect(typed("V␣':5 kN")).toBe("V ' := 5kN");
+    expect(typed("(a+b)'*2")).toBe("(a + b) '*2");
+    expect(typed("10'{⌫}+2")).toBe("10 + 2");
+  });
+
   test("fromExpr builds the tree the parser's tree describes", () => {
     const pow = { t: "Binary", c: ["Pow", { t: "Ident", c: "L" }, { t: "Num", c: "2" }] } as const;
     const num = { t: "Binary", c: ["Mul", { t: "Ident", c: "q" }, pow] } as const;
