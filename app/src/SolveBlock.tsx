@@ -195,11 +195,14 @@ setLineItems((id): MenuItems => {
     (menuLine?.id === id ? menuLine : active()?.id === id ? active() : null) ?? all.find((x) => x.key !== "guesses")!;
   menuLine = null;
   const { key, index } = l;
-  const items: MenuItems = [{ label: t("menu.edit"), shortcut: "↩", run: () => (closeMenu(), editLine(id, l)) }];
+  const items: MenuItems = [
+    { label: t("menu.edit"), icon: "edit", shortcut: "↩", run: () => (closeMenu(), editLine(id, l)) },
+  ];
   if (key !== "find")
     items.push(
       {
         label: t("solve.lineBelow"),
+        icon: "plus",
         run: () => {
           closeMenu();
           if (state.editing !== id) editLine(id, l);
@@ -208,6 +211,7 @@ setLineItems((id): MenuItems => {
       },
       {
         label: t("solve.deleteLine"),
+        icon: "trash",
         run: () => {
           closeMenu();
           if (state.editing === id) commitEditing();

@@ -22,7 +22,7 @@ test("a page seen whole stays whole when panels open beside it, and goes back af
   await openBeam(page);
   await expect(zoom(page)).toHaveText("100%");
   await inspector(page).click();
-  await page.getByRole("button", { name: "Show the sidebar" }).click();
+  await page.getByRole("button", { name: "Sidebar", exact: true }).click();
   await expect
     .poll(() =>
       page.evaluate(() => {

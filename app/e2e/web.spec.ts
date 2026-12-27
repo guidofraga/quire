@@ -25,7 +25,7 @@ test("evaluates in the browser, with nothing that needs files on disk offered", 
   await expect(page.getByRole("link", { name: "Get the desktop app" })).toBeVisible();
   await expect(page.getByRole("button", { name: /New notebook/ })).toHaveCount(0);
   await page.getByRole("button", { name: /Blank document/ }).click();
-  await expect(page.getByRole("button", { name: "Show the sidebar" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sidebar", exact: true })).toHaveCount(0);
   await page.mouse.click(700, 250);
   await typeLines(page, "q:=12 kN/m", "L:=6 m", "M:=q*L^2/8=");
   await expect(regions(page).nth(2)).toContainText(/=54\s*kN\W?m$/);

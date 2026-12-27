@@ -28,6 +28,8 @@ import {
   insertImage,
   insertImageBlob,
   insertImagePath,
+  commandItem,
+  insertItems,
   installContextMenus,
   isImagePath,
   onCopy,
@@ -68,6 +70,7 @@ import { HelpDialog, setHelpOpen } from "./HelpDialog";
 import { Palette, setPaletteOpen } from "./Palette";
 import { RefPicker, setRefPickerOpen } from "./RefPicker";
 import { openResultPicker, ResultPicker } from "./ResultPicker";
+import { ENDS_FOCUS, focusMode, setFocusMode } from "./focusMode";
 import { Chevron, Icon } from "./icons";
 import type { Doc, RegionView, Report } from "./types";
 import { evaluationKey } from "./evalKey";
@@ -102,7 +105,6 @@ import {
   openNotebookDialog,
   openNotebookAt,
   Sidebar,
-  SidebarToggle,
 } from "./Sidebar";
 import { busyWhile, idle } from "./idle";
 import { downloadBlob } from "./downloadBlob";
@@ -130,7 +132,7 @@ import {
 } from "./share";
 import { addRecent, clearRecent, forgetRecent, recentList, syncRecent } from "./recent";
 import { applyTheme, prefs, setPref, setSettingsOpen, withDefaults } from "./settings";
-import { EDITOR_KEYS, shortcutCommand } from "./shortcuts";
+import { EDITOR_KEYS, shortcutCommand, shortcutLabel } from "./shortcuts";
 import { type Align, activeView, commands, LINK_EVENT, run as runText, setStyle } from "./richtext";
 import {
   type AlignMode,
@@ -686,48 +688,43 @@ function openFileMenu(e: MouseEvent) {
 /** Insert ▾ in the toolbar: everything but math and text, which have their own buttons. */
 function openInsertMenu(e: MouseEvent) {
   const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  const item = (label: Key, id: string, shortcut?: string) => ({
-    label: t(label),
-    shortcut,
-    run: () => (closeMenu(), runCommand(id)),
-  });
+  const item = commandItem(runCommand);
+  const insert = insertItems(runCommand);
+  // the same groups as the desktop app's Insert menu (app/src-tauri/src/main.rs)
   setMenu({
     x: box.left,
     y: box.bottom + 4,
     items: [
-      item("toolbar.insert.image", "insert_image"),
-      item("toolbar.insert.table", "insert_table", "⌥⌘T"),
-      item("toolbar.insert.csv", "import_csv"),
-      item("toolbar.insert.plot", "insert_plot", "⌥⌘P"),
-      item("toolbar.insert.plot3d", "insert_plot3d"),
-      item("toolbar.insert.area", "insert_area"),
-      item("toolbar.insert.solve", "insert_solve"),
-      item("toolbar.insert.choice", "insert_choice"),
-      item("toolbar.insert.slider", "insert_slider"),
-      item("toolbar.insert.field", "insert_field"),
-      item("toolbar.insert.comment", "insert_comment", "⌥⌘M"),
-      item("toolbar.insert.pagebreak", "insert_pagebreak", "⌘↩"),
+      ...insert.objects,
+      null,
+      ...insert.calculation,
+      item("toolbar.insert.resultField", "insert_result_field", "variable"),
+      null,
+      item("toolbar.insert.comment", "insert_comment", "comment", "⌥⌘M"),
+      ...insert.layout,
       {
         label: t("toolbar.insert.cover"),
+        icon: "page",
         submenu: COVERS.map((kind) => item(`cover.${kind}`, coverCommand(kind))),
       },
-      null,
-      item("toolbar.insert.toc", "insert_toc"),
-      item("toolbar.insert.figures", "insert_figures"),
-      item("toolbar.insert.tables", "insert_tables"),
-      item("toolbar.insert.checks", "insert_checks"),
-      item("toolbar.insert.inputs", "insert_inputs"),
-      item("toolbar.insert.revisions", "insert_revisions"),
-      null,
-      item("toolbar.insert.resultField", "insert_result_field"),
+      insert.lists,
     ],
   });
 }
 
+/** Focus mode on or off: the page takes the keyboard either way, as what had it may be hidden. */
+function toggleFocusMode() {
+  const on = !focusMode();
+  setFocusMode(on);
+  if (on) flash(t("focus.entered", { keys: shortcutLabel("⌥⌘\\", isMac) }));
+  const at = document.activeElement;
+  if (!at || at === document.body || at.closest(".toolbar, .sidebar, .inspector, .focus-bar")) focusCanvas();
+}
+
 /** The toast's distance from the window's bottom edge (styles.css `.toast`). */
-const TOAST_BOTTOM = 20;
+const TOAST_BOTTOM = 24;
 /** The page's pills ("Page 2 of 5", "Back to your document") from the page's bottom edge (`.view-pill`). */
-const PILL_BOTTOM = 18;
+const PILL_BOTTOM = 16;
 
 /**
  * While a message shows, the page's pills sit above it rather than under it: both are centred
@@ -801,6 +798,17 @@ function openZoomMenu(e: MouseEvent) {
       null,
       { label: t("zoom.in"), shortcut: "⌘=", run: () => (closeMenu(), zoomCenter(1.2)) },
       { label: t("zoom.out"), shortcut: "⌘-", run: () => (closeMenu(), zoomCenter(1 / 1.2)) },
+      ...(phone()
+        ? []
+        : [
+            null,
+            {
+              label: t("zoom.focus"),
+              checked: focusMode(),
+              shortcut: "⌥⌘\\",
+              run: () => (closeMenu(), toggleFocusMode()),
+            },
+          ]),
     ],
   });
 }
@@ -951,6 +959,12 @@ function showInspector() {
 }
 
 function runCommand(id: string) {
+  if (focusMode() && ENDS_FOCUS.has(id)) {
+    setFocusMode(false);
+    // hidden by focus mode, not closed: asked for, it comes back as it was
+    if (id === "toggle_sidebar" && sidebarShown()) return;
+    if (id === "toggle_inspector" && state.inspector) return;
+  }
   if (tableCommand(id)) {
     if (id === "insert_choice") showInspector();
     return;
@@ -1044,6 +1058,8 @@ function runCommand(id: string) {
       return insertContents("revisions");
     case "toggle_inspector":
       return setState({ inspector: !state.inspector });
+    case "focus_mode":
+      return toggleFocusMode();
     case "region_properties":
       return showInspector();
     case "document_settings":
@@ -1437,18 +1453,33 @@ export function App() {
   return (
     <div
       class="app"
-      classList={{ tauri: isTauri, printing: state.printing, "with-sidebar": sidebarShown(), phone: phone() }}
+      classList={{
+        tauri: isTauri,
+        "mac-window": isTauri && isMac,
+        printing: state.printing,
+        "focus-mode": focusMode(),
+        phone: phone(),
+      }}
     >
-      {/* with a notebook the sidebar stays mounted, so hiding and showing it can slide */}
-      <Show when={nb.book || sidebarShown()}>
-        <Sidebar collapsed={!sidebarShown()} />
-      </Show>
       <div class="main">
+        {/* the toolbar's other job in the desktop app: the window is moved by its top */}
+        <Show when={focusMode() && isTauri}>
+          <div class="focus-drag" data-tauri-drag-region />
+        </Show>
         <header class="toolbar" data-tauri-drag-region>
-          {/* the first column of the toolbar's grid: the sidebar button (when the sidebar is hidden) and the title */}
+          {/* the first column of the toolbar's grid: the sidebar's button, always in the same place, and the title */}
           <div class="toolbar-lead" data-tauri-drag-region>
-            <Show when={!sidebarShown() && !isWeb}>
-              <SidebarToggle />
+            <Show when={!isWeb}>
+              <button
+                class="icon-btn"
+                classList={{ on: sidebarShown() }}
+                onClick={() => runCommand("toggle_sidebar")}
+                title={`${t("toolbar.sidebar")} (${shortcutLabel("⌘\\", isMac)})`}
+                aria-label={t("toolbar.sidebar")}
+                aria-pressed={sidebarShown()}
+              >
+                <Icon name="sidebar" />
+              </button>
             </Show>
             <Show when={!isTauri}>
               <button
@@ -1486,7 +1517,7 @@ export function App() {
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => runCommand("insert_math")}
-              title={`${t("toolbar.math")} (⇧⌘M)`}
+              title={`${t("toolbar.math")} (${shortcutLabel("⇧⌘M", isMac)})`}
               aria-label={t("toolbar.math")}
             >
               <Icon name="math" class="glyph" />
@@ -1496,7 +1527,7 @@ export function App() {
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => runCommand("insert_text")}
-              title={`${t("toolbar.text")} (⇧⌘T)`}
+              title={`${t("toolbar.text")} (${shortcutLabel("⇧⌘T", isMac)})`}
               aria-label={t("toolbar.text")}
             >
               <Icon name="text" class="glyph" />
@@ -1524,7 +1555,7 @@ export function App() {
               <button
                 class="errors"
                 onClick={openErrorsMenu}
-                title={t("status.errorsTitle", { keys: "⌘'" })}
+                title={t("status.errorsTitle", { keys: shortcutLabel("⌘'", isMac) })}
                 aria-haspopup="menu"
               >
                 {t("status.errors", { count: state.report!.errorCount })}
@@ -1568,30 +1599,6 @@ export function App() {
                 </span>
               </button>
             </Show>
-            <button class="share-btn" onClick={() => runCommand("share_link")} title={t("toolbar.shareTitle")}>
-              {t("toolbar.share")}
-            </button>
-            <button
-              class="icon-btn inspector-btn"
-              classList={{ on: state.inspector }}
-              onClick={() => runCommand("toggle_inspector")}
-              title={`${t("toolbar.inspector")} (⌥⌘I)`}
-              aria-label={t("toolbar.inspector")}
-              aria-pressed={state.inspector}
-            >
-              <svg
-                aria-hidden="true"
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.3"
-              >
-                <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-                <path d="M10 2.5v11" />
-              </svg>
-            </button>
             <button
               class="zoom"
               onClick={(e) => openZoomMenu(e)}
@@ -1616,19 +1623,63 @@ export function App() {
                 <Icon name="help" />
               </button>
             </Show>
+            <button
+              class="share-btn"
+              onClick={() => runCommand("share_link")}
+              title={t("toolbar.shareTitle")}
+              aria-label={t("toolbar.share")}
+            >
+              <Icon name="export" class="share-icon" />
+              <span class="share-label">{t("toolbar.share")}</span>
+            </button>
+            {/* at the window's edge, over the panel it opens */}
+            <button
+              class="icon-btn inspector-btn"
+              classList={{ on: state.inspector }}
+              onClick={() => runCommand("toggle_inspector")}
+              title={`${t("toolbar.inspector")} (${shortcutLabel("⌥⌘I", isMac)})`}
+              aria-label={t("toolbar.inspector")}
+              aria-pressed={state.inspector}
+            >
+              <Icon name="inspector" />
+            </button>
           </div>
         </header>
         <div class="workspace">
-          <div class="canvas-pane">
-            <Canvas />
-            {/* floats over the top of the page, so it never moves it */}
-            <FormatBar />
-            <FindBar />
+          {/* with a notebook the sidebar stays mounted, so hiding and showing it can slide */}
+          <Show when={nb.book || sidebarShown()}>
+            <Sidebar collapsed={!sidebarShown()} />
+          </Show>
+          <div class="beside-sidebar">
+            <div class="canvas-pane">
+              <Canvas />
+              {/* floats over the top of the page, so it never moves it */}
+              <FormatBar />
+              <FindBar />
+              <Show when={focusMode()}>
+                <div class="focus-bar" role="toolbar" aria-label={t("focus.bar")}>
+                  {/* a wrong number is news in any mode */}
+                  <Show when={(state.report?.errorCount ?? 0) > 0}>
+                    <button class="btn focus-errors" onClick={openErrorsMenu} aria-haspopup="menu">
+                      {t("status.errors", { count: state.report!.errorCount })}
+                    </button>
+                  </Show>
+                  <button
+                    class="btn"
+                    onClick={toggleFocusMode}
+                    title={`${t("focus.exit")} (${shortcutLabel("⌥⌘\\", isMac)})`}
+                    aria-label={t("focus.exit")}
+                  >
+                    <Icon name="close" />
+                  </button>
+                </div>
+              </Show>
+            </div>
+            {/* stays mounted so hiding and showing it can slide, like the notebook sidebar */}
+            <Guard>
+              <Inspector collapsed={!state.inspector} onErrors={openErrorsMenu} onChecks={openChecksMenu} />
+            </Guard>
           </div>
-          {/* stays mounted so hiding and showing it can slide, like the notebook sidebar */}
-          <Guard>
-            <Inspector collapsed={!state.inspector} onErrors={openErrorsMenu} onChecks={openChecksMenu} />
-          </Guard>
         </div>
       </div>
       <ContextMenu />

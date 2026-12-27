@@ -5,6 +5,7 @@ import { choose } from "./select";
 import { classicMath } from "./prefs";
 import { showView, viewButton } from "./view";
 import { idle } from "./idle";
+import { pane } from "./pane";
 
 async function blank(page: Page) {
   await page.goto("/");
@@ -63,6 +64,7 @@ async function chooseTheme(page: Page, theme: "Light" | "Dark" | "Match system")
   await page.keyboard.press("Meta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
+  await pane(dialog, "Appearance");
   await choose(page, dialog.getByRole("combobox", { name: "Theme" }), { label: theme });
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

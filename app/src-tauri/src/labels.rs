@@ -26,6 +26,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("menu_help", "Help"),
     ("menu_result_display", "Result Display"),
     ("menu_cover", "Cover Page"),
+    ("menu_lists", "Contents and Lists"),
     // the app menu (macOS) and Help
     ("about", "About Quire"),
     ("about_comments", "Free-form math notebook"),
@@ -140,6 +141,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("page_view", "Page View"),
     ("toggle_page_guides", "Show Page Guides"),
     ("toggle_inspector", "Show Inspector"),
+    ("focus_mode", "Focus Mode"),
     ("zoom_in", "Zoom In"),
     ("zoom_out", "Zoom Out"),
     ("zoom_reset", "Actual Size"),

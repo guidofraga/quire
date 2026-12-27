@@ -98,6 +98,7 @@ const COMMANDS: Command[] = [
     ["page_view", "command.page_view", `${shift}${mod}P`, "page"],
     ["toggle_page_guides", "command.toggle_page_guides", "", "guides"],
     ["toggle_inspector", "native.toggle_inspector", `${alt}${mod}I`, "inspector"],
+    ["focus_mode", "native.focus_mode", `${alt}${mod}\\`, "expand"],
     ["region_properties", "command.region_properties", "", "inspector"],
     ["zoom_in", "native.zoom_in", `${mod}=`, "zoomIn"],
     ["zoom_out", "native.zoom_out", `${mod}-`, "zoomOut"],

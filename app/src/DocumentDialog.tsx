@@ -1,5 +1,5 @@
 // Document settings and Page setup: the document-wide fields, in dialogs of their own.
-import { createSignal, For, type JSX, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { useModal } from "./a11y";
 import { addBackground, pickAsset, setDocumentDisplay } from "./actions";
 import { documentDisplay, type ResultDisplay } from "./resultDisplay";
@@ -7,9 +7,10 @@ import { joined } from "./fields";
 import { defaultLabel } from "./labels";
 import { defaultBodySize, typeset, withTextStyle } from "./typography";
 import { Check, Field, Select } from "./controls";
-import { FontPicker, displayOptions, LANGS, Num, Section, Text } from "./Inspector";
+import { FontPicker, displayOptions, LANGS, Num, Text } from "./Inspector";
 import { editHeaderFooterInView } from "./HeaderFooterBand";
 import { Icon } from "./icons";
+import { type Pane, Panes } from "./Panes";
 import { type Key, t } from "./i18n";
 import {
   type Background,
@@ -78,148 +79,175 @@ export function DecimalsField() {
   );
 }
 
-export function DocumentTab() {
+/** What Document settings holds, by category. */
+function documentPanes(): Pane[] {
   const meta = () => state.doc.meta ?? {};
   const display = docDisplay;
   const units = () => (state.doc.settings as { units?: Record<string, unknown> } | undefined)?.units ?? {};
   const checks = () => (state.doc.settings as { checks?: Record<string, unknown> } | undefined)?.checks ?? {};
   const numbering = () => state.doc.styles?.numbering ?? {};
-  return (
-    <>
-      <Section title={t("inspector.properties")}>
-        <Field label={t("inspector.title")}>
-          <Text value={localized(meta().title, lang())} onCommit={setDocTitle} />
-        </Field>
-        <Field label={t("inspector.authors")} hint={t("inspector.authorsHint")}>
-          <Text
-            value={joined(meta().authors)}
-            onCommit={(v) =>
-              set(["meta", "authors"])(
-                v
-                  ? v
-                      .split(",")
-                      .map((a) => a.trim())
-                      .filter(Boolean)
-                  : undefined,
-              )
-            }
-          />
-        </Field>
-        <Field label={t("inspector.company")}>
-          <Text value={meta().company as string | undefined} onCommit={set(["meta", "company"])} />
-        </Field>
-        <Field label={t("inspector.language")} hint={t("inspector.languageHint")}>
-          <Select value={(meta().lang as string) ?? "en-US"} options={LANGS} onChange={set(["meta", "lang"])} />
-        </Field>
-      </Section>
-      <Section title={t("inspector.typography")}>
-        <FontPicker
-          value={state.doc.styles?.body?.font}
-          plain={typeset(state.doc) ? undefined : t("inspector.defaultSans")}
-          onChange={(font) => updateDoc((d) => setStyles(d, withTextStyle(d.styles, "body", "font", font)))}
-        />
-        <Field label={t("inspector.sizePt")}>
-          <Num
-            value={state.doc.styles?.body?.size}
-            placeholder={String(defaultBodySize(state.doc))}
-            step={0.5}
-            onCommit={(v) =>
-              updateDoc((d) => setStyles(d, withTextStyle(d.styles, "body", "size", v && v > 0 ? v : undefined)))
-            }
-          />
-        </Field>
-      </Section>
-      <Section title={t("inspector.results")}>
-        <Field label={t("inspector.display")} hint={t("inspector.documentDisplayHint")}>
-          <Select<ResultDisplay>
-            value={documentDisplay(state.doc)}
-            options={displayOptions()}
-            onChange={setDocumentDisplay}
-          />
-        </Field>
-        <UnitsField />
-        <div class="insp-row">
-          <DecimalsField />
-          <Field label={t("inspector.scientificFrom")}>
-            <Num
-              value={display().exponentialThreshold as number | undefined}
-              placeholder="5"
-              onCommit={set(["settings", "display", "exponentialThreshold"])}
+  return [
+    {
+      id: "properties",
+      title: () => t("inspector.properties"),
+      icon: "doc",
+      body: () => (
+        <>
+          <Field label={t("inspector.title")}>
+            <Text value={localized(meta().title, lang())} onCommit={setDocTitle} />
+          </Field>
+          <Field label={t("inspector.authors")} hint={t("inspector.authorsHint")}>
+            <Text
+              value={joined(meta().authors)}
+              onCommit={(v) =>
+                set(["meta", "authors"])(
+                  v
+                    ? v
+                        .split(",")
+                        .map((a) => a.trim())
+                        .filter(Boolean)
+                    : undefined,
+                )
+              }
             />
           </Field>
-        </div>
-        <Field label={t("inspector.notation")}>
-          <Select
-            value={(display().notation as string | undefined) ?? "auto"}
-            options={[
-              ["auto", t("inspector.notationAuto")],
-              ["engineering", t("inspector.notationEngineering")],
-              ["prefix", t("inspector.notationPrefix")],
-            ]}
-            onChange={(v) => set(["settings", "display", "notation"])(v === "auto" ? undefined : v)}
+          <Field label={t("inspector.company")}>
+            <Text value={meta().company as string | undefined} onCommit={set(["meta", "company"])} />
+          </Field>
+          <Field label={t("inspector.language")} hint={t("inspector.languageHint")}>
+            <Select value={(meta().lang as string) ?? "en-US"} options={LANGS} onChange={set(["meta", "lang"])} />
+          </Field>
+        </>
+      ),
+    },
+    {
+      id: "typography",
+      title: () => t("inspector.typography"),
+      icon: "text",
+      body: () => (
+        <>
+          <FontPicker
+            value={state.doc.styles?.body?.font}
+            plain={typeset(state.doc) ? undefined : t("inspector.defaultSans")}
+            onChange={(font) => updateDoc((d) => setStyles(d, withTextStyle(d.styles, "body", "font", font)))}
           />
-        </Field>
-        <Field label={t("inspector.sigFigs")} hint={t("inspector.sigFigsHint")}>
-          <Num
-            value={display().sigFigs as number | undefined}
-            placeholder={t("inspector.off")}
-            onCommit={(v) => set(["settings", "display", "sigFigs"])(v && v > 0 ? v : undefined)}
-          />
-        </Field>
-        <Check
-          checked={!!display().trailingZeros}
-          label={t("inspector.trailingZeros")}
-          onChange={(on) => set(["settings", "display", "trailingZeros"])(on || undefined)}
-        />
-        <Check
-          checked={!!display().groupDigits}
-          label={t("inspector.groupDigits")}
-          onChange={(on) => set(["settings", "display", "groupDigits"])(on || undefined)}
-        />
-        <Check
-          checked={!!checks().utilisation}
-          label={t("inspector.showUtilisation")}
-          onChange={(on) => set(["settings", "checks", "utilisation"])(on || undefined)}
-        />
-        {/* documents imported from SMath write every unit quoted; a bare name is a variable */}
-        <Show when={units().marked !== undefined}>
+          <Field label={t("inspector.sizePt")}>
+            <Num
+              value={state.doc.styles?.body?.size}
+              placeholder={String(defaultBodySize(state.doc))}
+              step={0.5}
+              onCommit={(v) =>
+                updateDoc((d) => setStyles(d, withTextStyle(d.styles, "body", "size", v && v > 0 ? v : undefined)))
+              }
+            />
+          </Field>
+        </>
+      ),
+    },
+    {
+      id: "results",
+      title: () => t("inspector.results"),
+      icon: "math",
+      body: () => (
+        <>
+          <Field label={t("inspector.display")} hint={t("inspector.documentDisplayHint")}>
+            <Select<ResultDisplay>
+              value={documentDisplay(state.doc)}
+              options={displayOptions()}
+              onChange={setDocumentDisplay}
+            />
+          </Field>
+          <UnitsField />
+          <div class="insp-row">
+            <DecimalsField />
+            <Field label={t("inspector.scientificFrom")}>
+              <Num
+                value={display().exponentialThreshold as number | undefined}
+                placeholder="5"
+                onCommit={set(["settings", "display", "exponentialThreshold"])}
+              />
+            </Field>
+          </div>
+          <Field label={t("inspector.notation")}>
+            <Select
+              value={(display().notation as string | undefined) ?? "auto"}
+              options={[
+                ["auto", t("inspector.notationAuto")],
+                ["engineering", t("inspector.notationEngineering")],
+                ["prefix", t("inspector.notationPrefix")],
+              ]}
+              onChange={(v) => set(["settings", "display", "notation"])(v === "auto" ? undefined : v)}
+            />
+          </Field>
+          <Field label={t("inspector.sigFigs")} hint={t("inspector.sigFigsHint")}>
+            <Num
+              value={display().sigFigs as number | undefined}
+              placeholder={t("inspector.off")}
+              onCommit={(v) => set(["settings", "display", "sigFigs"])(v && v > 0 ? v : undefined)}
+            />
+          </Field>
           <Check
-            checked={units().marked === true}
-            label={t("inspector.smathNames")}
-            onChange={(on) => set(["settings", "units", "marked"])(on)}
+            checked={!!display().trailingZeros}
+            label={t("inspector.trailingZeros")}
+            onChange={(on) => set(["settings", "display", "trailingZeros"])(on || undefined)}
           />
-        </Show>
-      </Section>
-      <Section title={t("inspector.numbering")}>
-        <Check
-          checked={numbering().headings !== ""}
-          label={t("inspector.numberHeadings")}
-          onChange={(on) => set(["styles", "numbering", "headings"])(on ? "1.1" : "")}
-        />
-        <Field label={t("inspector.figureCaptions")} hint={t("inspector.figureCaptionsHint")}>
-          <Text
-            value={numbering().figures ?? undefined}
-            placeholder={defaultLabel("figure")}
-            onCommit={(v) => set(["styles", "numbering", "figures"])(v || undefined)}
+          <Check
+            checked={!!display().groupDigits}
+            label={t("inspector.groupDigits")}
+            onChange={(on) => set(["settings", "display", "groupDigits"])(on || undefined)}
           />
-        </Field>
-        <Field label={t("inspector.tableCaptions")}>
-          <Text
-            value={numbering().tables ?? undefined}
-            placeholder={defaultLabel("table")}
-            onCommit={(v) => set(["styles", "numbering", "tables"])(v || undefined)}
+          <Check
+            checked={!!checks().utilisation}
+            label={t("inspector.showUtilisation")}
+            onChange={(on) => set(["settings", "checks", "utilisation"])(on || undefined)}
           />
-        </Field>
-        <Field label={t("inspector.headingRefs")} hint={t("inspector.headingRefsHint")}>
-          <Text
-            value={numbering().sections ?? undefined}
-            placeholder={defaultLabel("section")}
-            onCommit={(v) => set(["styles", "numbering", "sections"])(v || undefined)}
+          {/* documents imported from SMath write every unit quoted; a bare name is a variable */}
+          <Show when={units().marked !== undefined}>
+            <Check
+              checked={units().marked === true}
+              label={t("inspector.smathNames")}
+              onChange={(on) => set(["settings", "units", "marked"])(on)}
+            />
+          </Show>
+        </>
+      ),
+    },
+    {
+      id: "numbering",
+      title: () => t("inspector.numbering"),
+      icon: "list",
+      body: () => (
+        <>
+          <Check
+            checked={numbering().headings !== ""}
+            label={t("inspector.numberHeadings")}
+            onChange={(on) => set(["styles", "numbering", "headings"])(on ? "1.1" : "")}
           />
-        </Field>
-      </Section>
-    </>
-  );
+          <Field label={t("inspector.figureCaptions")} hint={t("inspector.figureCaptionsHint")}>
+            <Text
+              value={numbering().figures ?? undefined}
+              placeholder={defaultLabel("figure")}
+              onCommit={(v) => set(["styles", "numbering", "figures"])(v || undefined)}
+            />
+          </Field>
+          <Field label={t("inspector.tableCaptions")}>
+            <Text
+              value={numbering().tables ?? undefined}
+              placeholder={defaultLabel("table")}
+              onCommit={(v) => set(["styles", "numbering", "tables"])(v || undefined)}
+            />
+          </Field>
+          <Field label={t("inspector.headingRefs")} hint={t("inspector.headingRefsHint")}>
+            <Text
+              value={numbering().sections ?? undefined}
+              placeholder={defaultLabel("section")}
+              onCommit={(v) => set(["styles", "numbering", "sections"])(v || undefined)}
+            />
+          </Field>
+        </>
+      ),
+    },
+  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -401,99 +429,132 @@ function HeaderFooterFields(props: { which: "header" | "footer" }) {
   );
 }
 
-export function PageTab() {
+/** What Page setup holds; `onPage` leaves for the header or footer on the page itself. */
+function pagePanes(onPage: (band: "header" | "footer") => void): Pane[] {
   const page = () => state.doc.page ?? {};
   const margins = () => (page().margins ?? {}) as Record<string, string | number>;
   const backgrounds = () => (page().backgrounds as Background[] | undefined) ?? [];
-  return (
-    <>
-      <Section title={t("inspector.paper")}>
-        <div class="insp-row">
-          <Field label={t("inspector.size")}>
-            <Select
-              value={typeof page().paper === "string" ? (page().paper as string) : "A4"}
-              options={["A4", "A3", "A5", "Letter", "Legal"].map((p) => [p, p] as [string, string])}
-              onChange={set(["page", "paper"])}
-            />
-          </Field>
-          <Field label={t("inspector.orientation")}>
-            <Select
-              value={(page().orientation as string) ?? "portrait"}
-              options={[
-                ["portrait", t("inspector.portrait")],
-                ["landscape", t("inspector.landscape")],
-              ]}
-              onChange={(v) => set(["page", "orientation"])(v === "portrait" ? undefined : v)}
-            />
-          </Field>
-        </div>
-        <div class="insp-row four">
-          <For each={["top", "bottom", "left", "right"] as const}>
-            {(side) => (
-              <Field label={t(`inspector.margin.${side}`)}>
-                <Num
-                  value={mm(margins()[side], 20)}
-                  step={0.5}
-                  onCommit={(v) => set(["page", "margins", side])(v === undefined ? undefined : `${v}mm`)}
-                />
-              </Field>
-            )}
-          </For>
-        </div>
-      </Section>
-      <Section title={t("inspector.header")}>
-        <HeaderFooterFields which="header" />
-      </Section>
-      <Section title={t("inspector.footer")}>
-        <HeaderFooterFields which="footer" />
-      </Section>
-      <Section title={t("inspector.pageNumbers")}>
-        <Field label={t("inspector.firstPageNumber")}>
-          <Num
-            value={(page().pageNumber as { start?: number } | undefined)?.start}
-            placeholder="1"
-            onCommit={set(["page", "pageNumber", "start"])}
-          />
-        </Field>
-      </Section>
-      <Section title={t("inspector.backgrounds")}>
-        <For each={backgrounds()}>
-          {(b, i) => (
-            <div class="insp-bg">
-              <Show when={state.assets[b.src]}>
-                <img src={state.assets[b.src]} alt="" />
-              </Show>
-              <div class="insp-bg-fields">
-                <Field label={t("inspector.pages")} hint={t("inspector.pagesHint")}>
-                  <Text
-                    value={b.pages ?? "all"}
-                    onCommit={(v) => updateDoc((d) => ((d.page!.backgrounds as Background[])[i()].pages = v || "all"))}
+  return [
+    {
+      id: "paper",
+      title: () => t("inspector.paper"),
+      icon: "page",
+      body: () => (
+        <>
+          <div class="insp-row">
+            <Field label={t("inspector.size")}>
+              <Select
+                value={typeof page().paper === "string" ? (page().paper as string) : "A4"}
+                options={["A4", "A3", "A5", "Letter", "Legal"].map((p) => [p, p] as [string, string])}
+                onChange={set(["page", "paper"])}
+              />
+            </Field>
+            <Field label={t("inspector.orientation")}>
+              <Select
+                value={(page().orientation as string) ?? "portrait"}
+                options={[
+                  ["portrait", t("inspector.portrait")],
+                  ["landscape", t("inspector.landscape")],
+                ]}
+                onChange={(v) => set(["page", "orientation"])(v === "portrait" ? undefined : v)}
+              />
+            </Field>
+          </div>
+          <div class="insp-row four">
+            <For each={["top", "bottom", "left", "right"] as const}>
+              {(side) => (
+                <Field label={t(`inspector.margin.${side}`)}>
+                  <Num
+                    value={mm(margins()[side], 20)}
+                    step={0.5}
+                    onCommit={(v) => set(["page", "margins", side])(v === undefined ? undefined : `${v}mm`)}
                   />
                 </Field>
-                <Select
-                  value={b.fit ?? "margins"}
-                  options={[
-                    ["margins", t("inspector.fitMargins")],
-                    ["page", t("inspector.fillPage")],
-                  ]}
-                  onChange={(v) => updateDoc((d) => ((d.page!.backgrounds as Background[])[i()].fit = v))}
-                />
-                <button
-                  class="insp-link"
-                  onClick={() => updateDoc((d) => (d.page!.backgrounds as Background[]).splice(i(), 1))}
-                >
-                  {t("inspector.remove")}
-                </button>
+              )}
+            </For>
+          </div>
+          <Field label={t("inspector.firstPageNumber")}>
+            <Num
+              value={(page().pageNumber as { start?: number } | undefined)?.start}
+              placeholder="1"
+              onCommit={set(["page", "pageNumber", "start"])}
+            />
+          </Field>
+        </>
+      ),
+    },
+    {
+      id: "header",
+      title: () => t("inspector.header"),
+      icon: "header",
+      body: () => (
+        <>
+          <button class="insp-button setup-first" onClick={() => onPage("header")}>
+            {t("setup.editHeaderFooter")}
+          </button>
+          <HeaderFooterFields which="header" />
+        </>
+      ),
+    },
+    {
+      id: "footer",
+      title: () => t("inspector.footer"),
+      icon: "footer",
+      body: () => (
+        <>
+          <button class="insp-button setup-first" onClick={() => onPage("footer")}>
+            {t("setup.editHeaderFooter")}
+          </button>
+          <HeaderFooterFields which="footer" />
+        </>
+      ),
+    },
+    {
+      id: "backgrounds",
+      title: () => t("inspector.backgrounds"),
+      icon: "image",
+      body: () => (
+        <>
+          <For each={backgrounds()}>
+            {(b, i) => (
+              <div class="insp-bg">
+                <Show when={state.assets[b.src]}>
+                  <img src={state.assets[b.src]} alt="" />
+                </Show>
+                <div class="insp-bg-fields">
+                  <Field label={t("inspector.pages")} hint={t("inspector.pagesHint")}>
+                    <Text
+                      value={b.pages ?? "all"}
+                      onCommit={(v) =>
+                        updateDoc((d) => ((d.page!.backgrounds as Background[])[i()].pages = v || "all"))
+                      }
+                    />
+                  </Field>
+                  <Select
+                    value={b.fit ?? "margins"}
+                    options={[
+                      ["margins", t("inspector.fitMargins")],
+                      ["page", t("inspector.fillPage")],
+                    ]}
+                    onChange={(v) => updateDoc((d) => ((d.page!.backgrounds as Background[])[i()].fit = v))}
+                  />
+                  <button
+                    class="insp-link"
+                    onClick={() => updateDoc((d) => (d.page!.backgrounds as Background[]).splice(i(), 1))}
+                  >
+                    {t("inspector.remove")}
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
-        </For>
-        <button class="insp-button" onClick={() => addBackground().catch((e) => flash(String(e)))}>
-          {t("inspector.addBackground")}
-        </button>
-      </Section>
-    </>
-  );
+            )}
+          </For>
+          <button class="insp-button" onClick={() => addBackground().catch((e) => flash(String(e)))}>
+            {t("inspector.addBackground")}
+          </button>
+        </>
+      ),
+    },
+  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -514,7 +575,7 @@ export function openPageSetup() {
 }
 
 /** Edits apply as they are made, so the only button is Close. */
-function SetupDialog(props: { id: string; title: string; close: () => void; children: JSX.Element }) {
+function SetupDialog(props: { id: string; title: string; close: () => void; panes: Pane[] }) {
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -528,14 +589,14 @@ function SetupDialog(props: { id: string; title: string; close: () => void; chil
   useModal(() => el);
   return (
     <div class="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && props.close()}>
-      <div class="settings" role="dialog" aria-modal="true" aria-labelledby={props.id} ref={el}>
+      <div class="settings with-panes" role="dialog" aria-modal="true" aria-labelledby={props.id} ref={el}>
         <header role="none">
           <h2 id={props.id}>{props.title}</h2>
           <button class="settings-close" onClick={props.close} aria-label={t("setup.close")}>
             <Icon name="close" />
           </button>
         </header>
-        <div class="settings-body insp-body">{props.children}</div>
+        <Panes name={props.id} label={props.title} panes={props.panes} />
       </div>
     </div>
   );
@@ -544,30 +605,26 @@ function SetupDialog(props: { id: string; title: string; close: () => void; chil
 export function DocumentDialog() {
   return (
     <Show when={documentDialogOpen()}>
-      <SetupDialog id="document-title" title={t("setup.documentTitle")} close={() => setDocumentDialogOpen(false)}>
-        <DocumentTab />
-      </SetupDialog>
+      <SetupDialog
+        id="document-title"
+        title={t("setup.documentTitle")}
+        close={() => setDocumentDialogOpen(false)}
+        panes={documentPanes()}
+      />
     </Show>
   );
 }
 
 export function PageSetupDialog() {
   const close = () => setPageDialogOpen(false);
+  const onPage = (band: "header" | "footer") => {
+    close();
+    // once the dialog has given the page back
+    setTimeout(() => editHeaderFooterInView(band));
+  };
   return (
     <Show when={pageDialogOpen()}>
-      <SetupDialog id="page-setup-title" title={t("setup.pageTitle")} close={close}>
-        <button
-          class="insp-button setup-first"
-          onClick={() => {
-            close();
-            // once the dialog has given the page back
-            setTimeout(() => editHeaderFooterInView("header"));
-          }}
-        >
-          {t("setup.editHeaderFooter")}
-        </button>
-        <PageTab />
-      </SetupDialog>
+      <SetupDialog id="page-setup-title" title={t("setup.pageTitle")} close={close} panes={pagePanes(onPage)} />
     </Show>
   );
 }

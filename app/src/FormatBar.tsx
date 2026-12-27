@@ -3,6 +3,7 @@
 // selected, Equation (the galleries) for math, Arrange for several regions; with nothing
 // selected it is hidden. It takes no room, so the page never moves, and it moves to the foot
 // of the page area when the caret would be under it. Every control is also in the menus and ⌘K.
+import { shortcutLabel } from "./shortcuts";
 import { AllSelection, type Command } from "prosemirror-state";
 import {
   createEffect,
@@ -650,17 +651,9 @@ function FontMenu() {
   );
 }
 
-/** Modifier symbols as written for Windows and Linux, in the order they are pressed. */
-const KEY_WORDS: [string, string][] = [
-  ["⌘", "Ctrl+"], // i18n-ignore
-  ["⌥", "Alt+"], // i18n-ignore
-  ["⇧", "Shift+"], // i18n-ignore
-];
-
 /** A tooltip with its shortcut, written for the keyboard in use (⇧⌘ on a Mac, Ctrl+Shift+ elsewhere). */
 function hint(name: string, keys: string): string {
-  const words = KEY_WORDS.map(([sym, word]) => (keys.includes(sym) ? word : "")).join("");
-  return `${name}  ${isMac ? keys : words + keys.replace(/[⌘⌥⇧]/g, "")}`;
+  return `${name}  ${shortcutLabel(keys, isMac)}`;
 }
 
 /** Add, change or remove the link at the selection. */

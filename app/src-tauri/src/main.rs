@@ -796,20 +796,25 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &[
             &item(app, &l, "insert_math", Some("CmdOrCtrl+Shift+M"))?,
             &item(app, &l, "insert_text", Some("CmdOrCtrl+Shift+T"))?,
+            &sep()?,
+            // the same groups as the toolbar's Insert menu (app/src/App.tsx)
             &item(app, &l, "insert_image", Some("CmdOrCtrl+Shift+I"))?,
             &item(app, &l, "insert_table", Some("CmdOrCtrl+Alt+T"))?,
             &item(app, &l, "import_csv", None)?,
             &item(app, &l, "insert_plot", Some("CmdOrCtrl+Alt+P"))?,
             &item(app, &l, "insert_plot3d", None)?,
-            &item(app, &l, "insert_area", None)?,
+            &sep()?,
             &item(app, &l, "insert_solve", None)?,
             &item(app, &l, "insert_choice", None)?,
             &item(app, &l, "insert_slider", None)?,
             &item(app, &l, "insert_field", None)?,
+            &item(app, &l, "insert_result_field", None)?,
+            &sep()?,
             // ⌘↩ (on the page only, Canvas.tsx): as a menu accelerator it would take ⌘↩ from text
             // AltGr+M types µ on a German keyboard, and Windows and Linux see it as Ctrl+Alt+M:
             // there the page reads the key itself (shortcuts.ts)
             &item(app, &l, "insert_comment", mac.then_some("Cmd+Alt+M"))?,
+            &item(app, &l, "insert_area", None)?,
             &item(app, &l, "insert_pagebreak", None)?,
             // a first page to fill in (app/src/covers.ts)
             &Submenu::with_items(
@@ -822,16 +827,21 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                     &item(app, &l, "insert_cover_simple", None)?,
                 ],
             )?,
-            &sep()?,
-            &item(app, &l, "insert_toc", None)?,
-            &item(app, &l, "insert_figures", None)?,
-            &item(app, &l, "insert_tables", None)?,
-            &item(app, &l, "insert_checks", None)?,
-            &item(app, &l, "insert_inputs", None)?,
-            &item(app, &l, "insert_revisions", None)?,
+            &Submenu::with_items(
+                app,
+                l.get("menu_lists"),
+                true,
+                &[
+                    &item(app, &l, "insert_toc", None)?,
+                    &item(app, &l, "insert_figures", None)?,
+                    &item(app, &l, "insert_tables", None)?,
+                    &item(app, &l, "insert_checks", None)?,
+                    &item(app, &l, "insert_inputs", None)?,
+                    &item(app, &l, "insert_revisions", None)?,
+                ],
+            )?,
             &sep()?,
             &item(app, &l, "insert_ref", Some("CmdOrCtrl+Shift+R"))?,
-            &item(app, &l, "insert_result_field", None)?,
         ],
     )?;
     let format = Submenu::with_items(
@@ -903,6 +913,9 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             // the printable column and page breaks on the free canvas (an app setting, the UI keeps it)
             &item(app, &l, "toggle_page_guides", None)?,
             &item(app, &l, "toggle_inspector", Some("CmdOrCtrl+Alt+I"))?,
+            // a Mac's only, as Comment's: a Spanish keyboard types \ with AltGr on this key, which
+            // Windows sees as Ctrl+Alt; there the page reads the key itself (shortcuts.ts)
+            &item(app, &l, "focus_mode", mac.then_some("Cmd+Alt+Backslash"))?,
             &sep()?,
             &item(app, &l, "zoom_in", Some("CmdOrCtrl+="))?,
             &item(app, &l, "zoom_out", Some("CmdOrCtrl+-"))?,

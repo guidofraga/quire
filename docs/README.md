@@ -15,5 +15,6 @@ For people working on Quire. Start with [CONTRIBUTING.md](../CONTRIBUTING.md) to
 | [08 — Linear math syntax](08-math-syntax.md) | You read or write the math in `expr` fields: the grammar, precedence, name resolution, built-in functions and canonical form |
 | [09 — Command line](09-command-line.md) | You run Quire from a script or another program: exit codes, the `--json` output, changing a document by its regions, and `quire mcp` for AI assistants |
 | [10 — Documents from plain text](10-plain-text.md) | You write documents from a script or a text editor with `quire new` |
+| [11 — Design system](11-design-system.md) | You change how the window looks or is laid out: spacing, type, controls, colour, responsive rules, and where they come from |
 
 Keep these pages true: a change that moves code, adds a convention or changes a process updates the page that describes it in the same commit.

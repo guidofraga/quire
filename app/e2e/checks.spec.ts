@@ -1,5 +1,6 @@
 // End to end: a comparison is a check by itself, no `=` needed.
 import { expect, type Page, test } from "./test";
+import { pane } from "./pane";
 
 const regions = (page: Page) => page.locator(".region");
 
@@ -24,6 +25,7 @@ test("a comparison without = shows pass or fail, counts, and is listed in the su
   await expect(page.getByRole("button", { name: "✗ 1 of 2 failing" })).toBeVisible();
 
   await page.getByRole("button", { name: "Insert" }).click();
+  await page.getByRole("menuitem", { name: "Contents and Lists" }).click();
   await page.getByRole("menuitem", { name: "Summary of Checks" }).click();
   const summary = page.locator(".checks-summary");
   await expect(summary.locator(".contents-row")).toHaveCount(2);
@@ -54,6 +56,7 @@ test("Document Settings can show how much of its limit each check uses, next to 
   await expect(utilisation).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+Alt+,");
   const box = page.getByRole("checkbox", { name: /Show how much of its limit each check uses/ });
+  await pane(page, "Results");
   await box.check();
   await page.keyboard.press("Escape");
   // 50/60 passes at 83%, 50/40 fails at 125%

@@ -31,6 +31,7 @@ test("the list has every value given, and follows an edit", async ({ page }) => 
   await openDoc(page, REGIONS);
   await expect(page.locator('[data-region="b"]')).toContainText("12");
   await page.getByRole("button", { name: "Insert", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Contents and Lists" }).click();
   await page.getByRole("menuitem", { name: "Summary of Inputs" }).click();
   await expect(rows(page)).toHaveCount(2);
   await expect.poll(() => read(page)).toEqual(["L≔6mClearspan", "grade≔S355"]);

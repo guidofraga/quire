@@ -5,6 +5,7 @@
 import { expect, type Locator, type Page, test } from "./test";
 import { choose } from "./select";
 import { audit } from "./axe";
+import { pane } from "./pane";
 
 async function blank(page: Page) {
   await page.goto("/");
@@ -239,6 +240,7 @@ test("Settings ▸ Editing ▸ Math editor ▸ Text line gives the classic edito
   await page.goto("/");
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
+  await pane(dialog, "Editing");
   await expect(dialog.getByLabel("Math editor")).toHaveAttribute("data-value", "inPlace");
   await choose(page, dialog.getByLabel("Math editor"), "linear");
   await page.keyboard.press("Escape");
@@ -250,6 +252,7 @@ test("Settings ▸ Editing ▸ Math editor ▸ Text line gives the classic edito
   // and back
   await page.keyboard.press("Escape");
   await page.keyboard.press("ControlOrMeta+,");
+  await pane(dialog, "Editing");
   await choose(page, dialog.getByLabel("Math editor"), "inPlace");
   await page.keyboard.press("Escape");
   await page.reload();

@@ -48,5 +48,11 @@ export default defineConfig(({ mode }) => ({
   },
   build: { target: "safari15", outDir: mode === "web" ? "dist-web" : "dist" },
   // `npm test`: unit tests next to the modules they cover, in a simulated DOM
-  test: { environment: "jsdom", include: ["src/**/*.test.ts"], setupFiles: ["src/test-setup.ts"] },
+  test: {
+    environment: "jsdom",
+    include: ["src/**/*.test.ts"],
+    setupFiles: ["src/test-setup.ts"],
+    // Vitest hands stylesheets over empty unless told: chrome.test.ts reads these two
+    css: { include: [/src\/(styles|outline)\.css/] },
+  },
 }));

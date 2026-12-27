@@ -30,7 +30,7 @@ test.describe("canvas menu", () => {
     await blank(page);
     await page.mouse.click(700, 300, { button: "right" });
     const main = menus(page).first();
-    await expect(main.locator(":scope > .cm-item")).toHaveCount(9); // 8 outside Page View
+    await expect(main.locator(":scope > .cm-item")).toHaveCount(10); // 9 outside Page View
     await expect(insertRow(page)).toHaveAttribute("aria-haspopup", "menu");
     await expect(insertRow(page)).toHaveAttribute("aria-expanded", "false");
     await insertRow(page).hover();
@@ -38,10 +38,10 @@ test.describe("canvas menu", () => {
     const sub = menus(page).nth(1);
     await expect(sub).toHaveAccessibleName("Insert");
     const names = await sub.getByRole("menuitem").allTextContents();
-    expect(names.map((n) => n.replace(/[▸⌘↩]/g, "").trim())).toEqual([
+    expect(names.map((n) => n.replace(/[⌥⌘↩]+[A-Z]?|(Ctrl|Alt)\+.*$/g, "").trim())).toEqual([
+      "Image…",
       "Table",
       "Table from Excel or CSV…",
-      "Image…",
       "Plot",
       "3D Plot",
       "Solve Block",
@@ -50,7 +50,14 @@ test.describe("canvas menu", () => {
       "Number Field",
       "Area",
       "Page Break",
-      "Table of Contents",
+    ]);
+    // every one has its picture, as in the toolbar's Insert menu
+    await expect(sub.locator(".cm-item:not(:has(.cm-icon))")).toHaveCount(0);
+    // the lists are beside it, not a third menu deep
+    await page.getByRole("menuitem", { name: "Contents and Lists" }).hover();
+    await expect(sub).toHaveAccessibleName("Contents and Lists");
+    expect(await sub.getByRole("menuitem").allTextContents()).toEqual([
+      "Contents",
       "List of Figures",
       "List of Tables",
       "Summary of Checks",
@@ -65,9 +72,9 @@ test.describe("canvas menu", () => {
     await arrowTo(page, insertRow(page));
     await page.keyboard.press("ArrowRight");
     const sub = menus(page).nth(1);
-    await expect(sub.getByRole("menuitem", { name: "Table", exact: true })).toBeFocused();
+    await expect(sub.getByRole("menuitem", { name: "Image…" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
-    await expect(sub.getByRole("menuitem", { name: "Table from Excel or CSV…" })).toBeFocused();
+    await expect(sub.getByRole("menuitem", { name: /^Table\b(?! from)/ })).toBeFocused();
     await page.keyboard.press("ArrowLeft");
     await expect(insertRow(page)).toBeFocused();
     await expect(menus(page)).toHaveCount(1);
@@ -75,6 +82,7 @@ test.describe("canvas menu", () => {
     await page.keyboard.press("Escape");
     await expect(insertRow(page)).toBeFocused();
     await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(menus(page)).toHaveCount(0);
     await expect(page.locator(".region.table")).toHaveCount(1);
@@ -170,6 +178,22 @@ test.describe("section menu", () => {
     await page.getByRole("treeitem", { name: "Mechanics, section", exact: true }).click({ button: "right" });
     await expect(dot("Pink")).toHaveAttribute("aria-checked", "true");
   });
+});
+
+test("a formula's menu is short enough to scan, and its labels line up", async ({ page }) => {
+  await blank(page);
+  await page.mouse.click(700, 250);
+  await page.keyboard.type("x:=2 m=");
+  await page.keyboard.press("Escape");
+  await page.locator(".region").first().click({ button: "right" });
+  const main = menus(page).first();
+  expect(await main.locator(":scope > .cm-item").count()).toBeLessThanOrEqual(18);
+  const lefts = await main.locator(".cm-label").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left));
+  expect(Math.max(...lefts) - Math.min(...lefts)).toBeLessThan(0.5);
+  // decimals are about how the result shows
+  await page.getByRole("menuitem", { name: "Display" }).hover();
+  await page.getByRole("menuitem", { name: /^More Decimals/ }).click();
+  await expect(menus(page)).toHaveCount(0);
 });
 
 test("a menu with checks keeps its ✓ column", async ({ page }) => {

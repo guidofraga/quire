@@ -200,6 +200,8 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `Welcome.tsx`, `thumbnail.ts` | The Welcome screen; each template's first page in miniature, drawn from the template's JSON alone (no evaluation or rendering, so it is cheap and works offline and on the web). |
 | `openTemplate.ts` | Opens a template in your language, with your name and company in place of the stand-ins. |
 | `TemplatesDialog.tsx`, `SettingsDialog.tsx`, `HelpDialog.tsx`, `RefPicker.tsx`, `ResultPicker.tsx`, `Updates.tsx` | Dialogs and banners (`ResultPicker.tsx`: Insert ▸ Result of a Variable…). |
+| `Panes.tsx` | The categories at the side of Settings, Document settings and Page setup, one shown at a time. |
+| `focusMode.ts` | Focus mode (⌥⌘\): the page without the toolbar, the sidebar and the Inspector; which commands end it. |
 | `icons.tsx` | The chrome's 16 px line icons, inline SVG (the palette, the Welcome screen). |
 | `ContextMenu.tsx`, `menu.ts`, `Popover.tsx`, `Tooltip.tsx`, `Completion.tsx`, `FindBar.tsx` | Small floating UI. |
 | `symbols.ts`, `insert.ts` | The symbol and structure catalogue behind the galleries and `\name` shortcuts. |
@@ -221,7 +223,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 
 | File | What lives there |
 |---|---|
-| `a11y.ts` | `useModal` (focus traps), `arrowFocus`, F6 between panes, `announce` for the live region. |
+| `a11y.ts` | `useModal` (focus traps, and dialogs moved by their header: `movable`), `arrowFocus`, F6 between panes, `announce` for the live region. |
 | `speech.ts`, `describe.ts` | Math in words; a region in a sentence. Both in the interface's language (`speech.*`, `describe.*` in `i18n/locales`). |
 
 **Styling.** Everything is in `styles.css`, except the outline (`outline.css`) and the dark page (`dark-page.css`, a setting: a colour on the page that isn't a token needs its dark value there): design tokens on `:root` with dark values under `prefers-color-scheme: dark` (blocks add their own dark overrides where needed), then one block per part of the window (toolbar, canvas, regions, format bar, inspector, sidebar…), the accessibility block (high contrast) and the motion block at the end. Section headers (`/* ==== notebook sidebar */`) make it searchable.

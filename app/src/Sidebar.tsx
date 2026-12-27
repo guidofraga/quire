@@ -151,27 +151,32 @@ function itemMenu(node: NbNode | null, x: number, y: number) {
   const many = node ? actOn(node.rel) : [];
   if (!node) {
     items = [
-      { label: t("sidebar.newNote"), shortcut: `${mod}N`, run: go(() => void newNote("")) },
-      { label: t("sidebar.newSection"), shortcut: `⌥${mod}N`, run: go(() => void newSection("")) },
+      { label: t("sidebar.newNote"), icon: "newDoc", shortcut: `${mod}N`, run: go(() => void newNote("")) },
+      { label: t("sidebar.newSection"), icon: "newFolder", shortcut: `⌥${mod}N`, run: go(() => void newSection("")) },
     ];
   } else if (many.length > 1) {
     items = [
-      { label: t("sidebar.moveManyTo", { count: many.length }), run: go(() => askMove(many)) },
-      { label: t("sidebar.newSectionWith", { count: many.length }), run: go(() => void newSectionWith(many)) },
+      { label: t("sidebar.moveManyTo", { count: many.length }), icon: "folder", run: go(() => askMove(many)) },
+      {
+        label: t("sidebar.newSectionWith", { count: many.length }),
+        icon: "newFolder",
+        run: go(() => void newSectionWith(many)),
+      },
       null,
       {
         label: t("sidebar.moveManyToTrash", { count: many.length }),
+        icon: "trash",
         shortcut: trashKey,
         run: go(() => askTrash(many)),
       },
     ];
   } else if (node.kind === "section") {
     items = [
-      { label: t("sidebar.newNoteInSection"), run: go(() => void newNote(node.rel)) },
-      { label: t("sidebar.newSectionInside"), run: go(() => void newSection(node.rel)) },
+      { label: t("sidebar.newNoteInSection"), icon: "newDoc", run: go(() => void newNote(node.rel)) },
+      { label: t("sidebar.newSectionInside"), icon: "newFolder", run: go(() => void newSection(node.rel)) },
       null,
-      { label: t("sidebar.rename"), shortcut: "F2", run: go(() => setNb("renaming", node.rel)) },
-      { label: t("sidebar.moveTo"), run: go(() => askMove([node.rel])) },
+      { label: t("sidebar.rename"), icon: "edit", shortcut: "F2", run: go(() => setNb("renaming", node.rel)) },
+      { label: t("sidebar.moveTo"), icon: "folder", run: go(() => askMove([node.rel])) },
       null,
       {
         label: t("sidebar.colour"),
@@ -191,16 +196,16 @@ function itemMenu(node: NbNode | null, x: number, y: number) {
         ],
       },
       null,
-      { label: t("sidebar.moveToTrash"), shortcut: trashKey, run: go(() => askTrash([node.rel])) },
+      { label: t("sidebar.moveToTrash"), icon: "trash", shortcut: trashKey, run: go(() => askTrash([node.rel])) },
     ];
   } else {
     items = [
-      { label: t("sidebar.open"), run: go(() => void openNote(node.rel)) },
-      { label: t("sidebar.rename"), shortcut: "F2", run: go(() => setNb("renaming", node.rel)) },
-      { label: t("sidebar.duplicate"), run: go(() => void duplicate(node.rel)) },
-      { label: t("sidebar.moveTo"), run: go(() => askMove([node.rel])) },
+      { label: t("sidebar.open"), icon: "note", run: go(() => void openNote(node.rel)) },
+      { label: t("sidebar.rename"), icon: "edit", shortcut: "F2", run: go(() => setNb("renaming", node.rel)) },
+      { label: t("sidebar.duplicate"), icon: "duplicate", run: go(() => void duplicate(node.rel)) },
+      { label: t("sidebar.moveTo"), icon: "folder", run: go(() => askMove([node.rel])) },
       null,
-      { label: t("sidebar.moveToTrash"), shortcut: trashKey, run: go(() => askTrash([node.rel])) },
+      { label: t("sidebar.moveToTrash"), icon: "trash", shortcut: trashKey, run: go(() => askTrash([node.rel])) },
     ];
   }
   setMenu({ x, y, items });
@@ -974,48 +979,6 @@ export function Sidebar(props: { collapsed?: boolean }) {
       inert={props.collapsed || undefined}
       style={{ width: `${sidebarWidth()}px`, "--sb-width": `${sidebarWidth()}px` }}
     >
-      <div class="sidebar-top" data-tauri-drag-region>
-        <button
-          class="sb-icon"
-          onClick={() => setSidebarOpen(false)}
-          title={t("sidebar.hideTitle", { shortcut: `${mod}\\` })}
-          aria-label={t("sidebar.hide")}
-        >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.3"
-            aria-hidden="true"
-          >
-            <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-            <path d="M6 2.5v11" />
-          </svg>
-        </button>
-        <Show when={nb.book}>
-          <button
-            class="sb-icon"
-            onClick={() => void newNote()}
-            title={t("sidebar.newNoteTitle", { shortcut: `${mod}N` })}
-            aria-label={t("sidebar.newNoteLower")}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.3"
-              aria-hidden="true"
-            >
-              <path d="M9.5 2.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-6" stroke-linecap="round" />
-              <path d="M12.2 1.8l2 2L8.6 9.4l-2.6.6.6-2.6z" stroke-linejoin="round" />
-            </svg>
-          </button>
-        </Show>
-      </div>
       <Show
         when={nb.book}
         fallback={
@@ -1140,7 +1103,11 @@ export function Sidebar(props: { collapsed?: boolean }) {
             </div>
             <UndoBar />
             <div class="sidebar-foot">
-              <button class="nb-new" onClick={() => void newNote()}>
+              <button
+                class="nb-new"
+                onClick={() => void newNote()}
+                title={t("sidebar.newNoteTitle", { shortcut: `${mod}N` })}
+              >
                 <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                   <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
                 </svg>
@@ -1182,31 +1149,6 @@ export function Sidebar(props: { collapsed?: boolean }) {
         onPointerDown={onResize}
       />
     </nav>
-  );
-}
-
-/** Show the sidebar again (⌘\, or the button where it was). */
-export function SidebarToggle() {
-  return (
-    <button
-      class="icon-btn sb-show"
-      onClick={() => setSidebarOpen(true)}
-      title={t("sidebar.showTitle", { shortcut: `${mod}\\` })}
-      aria-label={t("sidebar.show")}
-    >
-      <svg
-        aria-hidden="true"
-        width="16"
-        height="16"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.3"
-      >
-        <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-        <path d="M6 2.5v11" />
-      </svg>
-    </button>
   );
 }
 

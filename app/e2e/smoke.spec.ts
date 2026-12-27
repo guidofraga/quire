@@ -225,7 +225,8 @@ test("the Insert menu adds tables, plots and contents, from the mouse or the key
   await page.getByRole("button", { name: "Insert" }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menuitem").first()).toBeFocused();
-  await page.getByRole("menuitem", { name: "Contents" }).click();
+  await page.getByRole("menuitem", { name: "Contents and Lists" }).click();
+  await page.getByRole("menuitem", { name: "Contents", exact: true }).click();
   await expect(page.locator(".region.toc")).toHaveCount(1);
 });
 
@@ -234,7 +235,8 @@ test("contents and checks lists keep their rows through an edit elsewhere", asyn
   await page.getByRole("button", { name: /Simply supported beam/ }).click();
   for (const item of ["Contents", "Summary of Checks"]) {
     await page.getByRole("button", { name: "Insert" }).click();
-    await page.getByRole("menuitem", { name: item }).click();
+    await page.getByRole("menuitem", { name: "Contents and Lists" }).click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
   }
   const rows = page.locator(".region.toc .contents-row");
   await expect(rows.filter({ hasText: "Internal forces" })).toHaveCount(1);

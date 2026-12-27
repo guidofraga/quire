@@ -3,6 +3,7 @@
 // is pinned to en-US (playwright.config.ts), so "System" is English here.
 import { expect, type Page, test } from "./test";
 import { choose } from "./select";
+import { pane } from "./pane";
 
 async function blank(page: Page) {
   await page.goto("/");
@@ -15,7 +16,8 @@ async function chooseLanguage(page: Page, settings: string, language: string) {
   await page.keyboard.press("Meta+,");
   const dialog = page.getByRole("dialog", { name: settings });
   await expect(dialog).toBeVisible();
-  // General ▸ Language comes first; New documents ▸ Language is the documents' own
+  // General, the first category: New documents ▸ Language is the documents' own
+  await dialog.getByRole("tab").first().click();
   await choose(page, dialog.getByRole("combobox").first(), language);
   return dialog;
 }
@@ -29,7 +31,7 @@ test("the interface switches to Portuguese and back without a reload", async ({ 
   await chooseLanguage(page, "Settings", "pt-BR");
   const dialog = page.getByRole("dialog", { name: "Configurações" });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("heading", { name: "Geral" })).toBeVisible();
+  await expect(dialog.getByRole("tab", { name: "Geral" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("html")).toHaveAttribute("lang", "pt-BR");
 
@@ -45,8 +47,9 @@ test("the interface switches to Portuguese and back without a reload", async ({ 
   await insert.hover();
   const sub = page.getByRole("menu").nth(1);
   await expect(sub).toHaveAccessibleName("Inserir");
-  await expect(sub.getByRole("menuitem", { name: /^Tabela$/ })).toBeVisible();
-  await expect(sub.getByRole("menuitem", { name: /Sumário/ })).toBeVisible();
+  await expect(sub.getByRole("menuitem", { name: /^Tabela\b(?! do)/ })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Sumário e listas" }).hover();
+  await expect(sub.getByRole("menuitem", { name: "Sumário", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
@@ -68,8 +71,9 @@ test("the interface switches to Portuguese and back without a reload", async ({ 
   await page.keyboard.press("Alt+Meta+,");
   const docDialog = page.getByRole("dialog", { name: "Configurações do documento", exact: true });
   await expect(docDialog).toBeVisible();
-  await expect(docDialog.getByRole("heading", { name: "Propriedades", exact: true })).toBeVisible();
-  await expect(docDialog.getByRole("heading", { name: "Resultados", exact: true })).toBeVisible();
+  await expect(docDialog.getByRole("tab", { name: "Propriedades", exact: true })).toBeVisible();
+  await pane(docDialog, "Resultados");
+  await expect(docDialog.getByRole("tabpanel", { name: "Resultados" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(docDialog).toHaveCount(0);
 
@@ -82,7 +86,7 @@ test("the interface switches to Portuguese and back without a reload", async ({ 
   await page.keyboard.press("Alt+Meta+,");
   const docEn = page.getByRole("dialog", { name: "Document settings", exact: true });
   await expect(docEn).toBeVisible();
-  await expect(docEn.getByRole("heading", { name: "Results", exact: true })).toBeVisible();
+  await expect(docEn.getByRole("tabpanel", { name: "Results" })).toBeVisible();
 });
 
 test("the choice is kept across a reload, and System follows the browser's language", async ({ page }) => {
