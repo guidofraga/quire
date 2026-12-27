@@ -494,7 +494,7 @@ export async function openNote(rel: string, region?: string | null) {
     reportOpened(path, opened);
     fadeInPage();
     // show the file's name as its title in headers, without counting it as an edit
-    setState("doc", "meta", "title", titleOf(rel));
+    setTitle(titleOf(rel));
     setNb("current", rel);
     // rows picked while the note was being read (⇧-click right after a click) stay picked
     if (unwrap(nb.selected) === picked) select([rel]);
@@ -516,13 +516,16 @@ export async function reloadNote() {
     if (!current() || nb.current !== rel) return;
     loadDoc(opened.doc, path);
     reportOpened(path, opened);
-    setState("doc", "meta", "title", titleOf(rel));
+    setTitle(titleOf(rel));
     suspended.delete(path);
     flash(t("disk.reloaded", { name: titleOf(rel) }));
   } catch (e) {
     flash(t("notebook.couldNotOpen", { name: titleOf(rel), error: (e as Error).message }));
   }
 }
+
+/** The open note's title is its file's name; its file may have no `meta` yet. */
+const setTitle = (title: string) => setState("doc", "meta", (m) => ({ ...(m ?? {}), title }));
 
 /** Switching notes cross-fades the page instead of cutting to it. */
 function fadeInPage() {
@@ -604,7 +607,7 @@ function follow(from: string, to: string) {
   setNb("current", moved(cur));
   if (state.path) moveStamp(state.path, absPath(moved(cur)));
   setState("path", absPath(moved(cur)));
-  setState("doc", "meta", "title", titleOf(moved(cur)));
+  setTitle(titleOf(moved(cur)));
   write(lastNoteKey(), moved(cur));
 }
 
