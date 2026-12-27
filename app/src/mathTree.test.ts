@@ -174,9 +174,6 @@ describe("trees from text and from the engine's trees", () => {
     expect(plainWords(run("Area"))).toBe("Area");
     expect(plainWords(run("A␣medida"))).toBe("A*medida".replace("*", " "));
     expect(plainWords(run("a+b"))).toBeNull();
-    // the number of a title
-    expect(plainWords(run("1."))).toBe("1.");
-    expect(plainWords(run("2.1."))).toBe("2.1.");
   });
 });
 

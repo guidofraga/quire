@@ -2,7 +2,6 @@
 // (a sentence becomes text), and the meanings of a name: Ctrl+Space lists them, a list opens by
 // itself after two letters (after one where a unit goes, `20 C`, searching the units by symbol,
 // name and quantity), and ⌥Enter cycles the name at the caret through them.
-import { TYPED_NUMBER } from "./djotText";
 import { setMathCaret } from "./brackets";
 import { nameAt, setCaretName } from "./trace";
 import { paletteOpen } from "./Palette";
@@ -163,10 +162,9 @@ const KEYWORDS = new Set(["and", "or", "not", "mod"]);
 /**
  * Is what was typed at the start of a new region prose? A single word that is not a
  * variable (`Area`), or words ending in a real word that is not a variable, unit or
- * keyword (`A medida`); `x y` and `F kN` stay math. So is the number of a title (`1.`, `2.1.`).
+ * keyword (`A medida`); `x y` and `F kN` stay math.
  */
 export function looksLikeProse(value: string, id: string): boolean {
-  if (TYPED_NUMBER.test(value)) return true;
   const names = definedNames();
   if (WORD.test(value)) return !names.has(value);
   const m = WORDS.exec(value);

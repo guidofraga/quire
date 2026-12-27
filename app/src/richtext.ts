@@ -17,14 +17,14 @@ import {
   Schema,
 } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
-import { AllSelection, type Command, EditorState, TextSelection, type Transaction } from "prosemirror-state";
+import { AllSelection, type Command, EditorState, TextSelection } from "prosemirror-state";
 import { EditorView, type NodeView } from "prosemirror-view";
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { type RefStyle, refStyleOf, refText } from "./xref";
 import { prefs } from "./settings";
-import { escapeText, LINE, literalStart } from "./djotText";
+import { fieldSpans } from "./fields";
 import { fontStack } from "./typography";
-import { runAppCommand, state as appState } from "./store";
+import { runAppCommand } from "./store";
 import { completionKey, hideCompletions, showCompletions } from "./Completion";
 import { commandsFor, completions, exact, isTemplate, type Sym } from "./symbols";
 import { t } from "./i18n";
@@ -282,6 +282,19 @@ const M = schema.marks;
 // ProseMirror → Djot
 // ---------------------------------------------------------------------------
 
+const DJOT_SPECIAL = /[\\*_[\]{}`~^$<>#|"]/g;
+
+export function escapeText(t: string): string {
+  // result fields (`{= M_Ed}`) are kept as typed: the engine finds them before Djot reads the text
+  let out = "";
+  let at = 0;
+  for (const [a, b] of fieldSpans(t)) {
+    out += t.slice(at, a).replace(DJOT_SPECIAL, "\\$&") + t.slice(a, b);
+    at = b;
+  }
+  return out + t.slice(at).replace(DJOT_SPECIAL, "\\$&");
+}
+
 const MARK_ORDER = [
   "strong",
   "em",
@@ -370,6 +383,32 @@ function inlineNode(child: PMNode): string {
   }
   if (child.type === N.xref) return `[](#ref:${child.attrs.id})${child.attrs.style ? `{.${child.attrs.style}}` : ""}`;
   return child.isText ? wrapMarks(child.text ?? "", child) : "";
+}
+
+/** Marks where a line of a paragraph starts, for `literalStart`. */
+const LINE = "\u0001";
+
+/**
+ * Make literal what Djot would read as the start of another block (a list, a div, a rule) at
+ * the start of each line: `text` is `LINE`-marked where a line begins, outside any link. Spaces
+ * before the marker don't matter to Djot, so they are skipped. (`#`, `>`, `|`, `[`, `{`, `` ` ``,
+ * `~`, `^` and `*` are always escaped, which covers headings, quotes, tables, footnotes and
+ * fences.)
+ */
+function literalStart(text: string): string {
+  return text
+    .split(LINE)
+    .map((line) =>
+      line
+        .replace(
+          /^(\s*)(\(?)(\d+|[a-zA-Z]|[ivxlcdmIVXLCDM]+)([.)])(?=\s|$)/,
+          (_, sp, open, n, delim) => `${sp}${open ? "\\(" : ""}${n}\\${delim}`,
+        )
+        .replace(/^(\s*)([-+])(?=\s|$)/, "$1\\$2")
+        .replace(/^(\s*):(?=:*(\s|$))/, "$1\\:")
+        .replace(/^(\s*)-(?=(\s*-){2,}\s*(\n|$))/, "$1\\-"),
+    )
+    .join("");
 }
 
 function inline(node: PMNode): string {
@@ -610,60 +649,16 @@ function keepAttrs(state: EditorState) {
   return { align: node.attrs.align ?? null, size: node.attrs.size ?? null, font: node.attrs.font ?? null };
 }
 
-/** The number typed before a heading's words (`1. Loads`), which a numbered document writes itself. */
-const HEADING_NUMBER = /^\d+(?:\.\d+)*[.)]\s+(?=\S)/;
-
-/**
- * Take the selected paragraphs out of their lists: an item starts with a paragraph, so a
- * heading in one was refused without a word. The other items stay as they are.
- */
-function leaveLists(state: EditorState): Transaction {
-  const tr = state.tr;
-  const { from, to } = state.selection;
-  for (;;) {
-    let at = -1;
-    tr.doc.nodesBetween(tr.mapping.map(from, -1), tr.mapping.map(to), (node, pos, parent) => {
-      if (at < 0 && node.isTextblock && parent?.type === N.list_item) at = pos + 1;
-      return at < 0;
-    });
-    if (at < 0) return tr;
-    const inItem = EditorState.create({ doc: tr.doc, selection: TextSelection.create(tr.doc, at) });
-    const steps = tr.steps.length;
-    liftListItem(N.list_item)(inItem, (lift) => lift.steps.forEach((step) => tr.step(step)));
-    if (tr.steps.length === steps) return tr;
-  }
-}
-
-/** Make the selected paragraphs headings, out of any list and without a number typed by hand. */
-function setHeading(attrs: Attrs): Command {
-  return (state, dispatch) => {
-    const tr = leaveLists(state);
-    const from = tr.mapping.map(state.selection.from, -1);
-    const to = tr.mapping.map(state.selection.to);
-    tr.setBlockType(from, to, N.heading, attrs);
-    if (!attrs.title && appState.doc.styles?.numbering?.headings !== "") {
-      const typed: [number, number][] = [];
-      tr.doc.nodesBetween(from, to, (node, pos) => {
-        const number =
-          node.type === N.heading && HEADING_NUMBER.exec(node.textBetween(0, node.content.size, "", "\ufffc"));
-        if (number) typed.unshift([pos + 1, pos + 1 + number[0].length]);
-        return !node.isTextblock;
-      });
-      for (const [a, b] of typed) tr.delete(a, b);
-    }
-    if (!tr.docChanged) return false;
-    dispatch?.(tr.scrollIntoView());
-    return true;
-  };
-}
-
 export function setStyle(style: BlockStyle): Command {
   return (state, dispatch) => {
     const keep = keepAttrs(state);
     if (style === "body") return setBlockType(N.paragraph, keep)(state, dispatch);
     if (style === "title")
-      return setHeading({ ...keep, level: 1, title: true, align: keep.align ?? "center" })(state, dispatch);
-    return setHeading({ ...keep, level: Number(style[1]), title: false })(state, dispatch);
+      return setBlockType(N.heading, { ...keep, level: 1, title: true, align: keep.align ?? "center" })(
+        state,
+        dispatch,
+      );
+    return setBlockType(N.heading, { ...keep, level: Number(style[1]), title: false })(state, dispatch);
   };
 }
 

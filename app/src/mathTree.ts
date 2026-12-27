@@ -539,7 +539,7 @@ export function plainWords(s: EditState): string | null {
   if (s.line.show || !atoms.length) return null;
   let out = "";
   for (const a of atoms) {
-    if (a.k === "g" && (isNameCont(a.s) || isNameStart(a.s) || " .".includes(a.s) || KW.has(a.s)))
+    if (a.k === "g" && (isNameCont(a.s) || isNameStart(a.s) || a.s === " " || KW.has(a.s)))
       out += KW.has(a.s) ? ` ${a.s} ` : a.s;
     else if (a.k === "sub") out += `.${rowText(a.slots[0])}`;
     else return null;

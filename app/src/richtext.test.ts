@@ -4,8 +4,7 @@ import { history, undo } from "prosemirror-history";
 import { AllSelection, EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
 import cases from "./richtext.cases.json?raw";
-import { escapeText, literalText } from "./djotText";
-import { commands, fromHtml, isLiteral, linkAt, normalizeHref, parseEditable, toDjot } from "./richtext";
+import { commands, escapeText, fromHtml, isLiteral, linkAt, normalizeHref, parseEditable, toDjot } from "./richtext";
 
 // [Djot, what `quire_service::render_djot_editable` returns for it, what the editor writes
 // when it rewrites it]. The Rust tests in `text.rs` check the HTML, and that the rewrite reads
@@ -223,55 +222,5 @@ describe("escapeText", () => {
     expect(escapeText('a*b_c [d] {e} `f` ~g^ $h <i> #j |k "l" \\')).toBe(
       'a\\*b\\_c \\[d\\] \\{e\\} \\`f\\` \\~g\\^ \\$h \\<i\\> \\#j \\|k \\"l\\" \\\\',
     );
-  });
-});
-
-describe("heading styles", () => {
-  const styled = (html: string, word: string, style: "h1" | "h2" | "title" | "body") => {
-    let s = EditorState.create({ doc: fromHtml(html) });
-    s = s.apply(s.tr.setSelection(word ? TextSelection.create(s.doc, after(s, word)) : new AllSelection(s.doc)));
-    let steps = 0;
-    commands.style(style)(s, (tr) => ((s = s.apply(tr)), steps++));
-    expect(steps).toBeLessThan(2); // one undo
-    return toDjot(s.doc);
-  };
-  const LIST = "<ol><li><p>Loads</p></li><li><p>Beam</p></li><li><p>Checks</p></li></ol>";
-
-  it("takes a list item out of its list", () => {
-    expect(styled("<ol><li><p>Loads</p></li></ol>", "Loads", "h1")).toBe("# Loads");
-    expect(styled("<ol><li><p>Loads</p></li></ol>", "", "h2")).toBe("## Loads");
-    expect(styled("<ul><li><p>a</p><ul><li><p>deep</p></li></ul></li></ul>", "deep", "h1")).toMatch(/^# deep$/m);
-  });
-
-  it("leaves the other items in the list", () => {
-    const out = styled(LIST, "Beam", "h1");
-    expect(out).toMatch(/^1\. Loads$/m);
-    expect(out).toMatch(/^# Beam$/m);
-    expect(out).toMatch(/^\d\. Checks$/m);
-  });
-
-  it("makes every item a heading when the whole box is selected", () => {
-    expect(styled(LIST, "", "h1")).toBe("# Loads\n\n# Beam\n\n# Checks");
-    expect(styled(`<p>Before</p>${LIST}`, "", "h1").match(/^# /gm)).toHaveLength(4);
-  });
-
-  it("drops a number typed by hand, which the document writes itself", () => {
-    expect(styled("<p>1. Loads</p>", "Loads", "h1")).toBe("# Loads");
-    expect(styled("<p>2.1. Loads</p>", "Loads", "h2")).toBe("## Loads");
-    // a quantity is not a number of the heading
-    expect(styled("<p>3 beams</p>", "beams", "h1")).toBe("# 3 beams");
-    expect(styled("<p>1. Loads</p>", "Loads", "title")).toContain("1\\. Loads");
-  });
-
-  it("keeps a list as it is in the body style", () => {
-    expect(styled(LIST, "Beam", "body")).toMatch(/^2\. Beam$/m);
-  });
-});
-
-describe("literalText", () => {
-  it("reads as the same words", () => {
-    expect(literalText("1. Introdução")).toBe("1\\. Introdução");
-    expect(literalText("- a_b")).toBe("\\- a\\_b");
-    expect(literalText("The span ")).toBe("The span ");
   });
 });

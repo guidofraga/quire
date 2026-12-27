@@ -308,7 +308,7 @@ const ALIGN_ICONS: Record<Align, string> = {
 };
 
 /** The text region that formatting applies to when no text is being edited. */
-export const selectedText = () =>
+const selectedText = () =>
   state.selection.length === 1 && !state.editing
     ? layout().byId.get(state.selection[0])?.region.kind === "text"
       ? state.selection[0]
@@ -349,7 +349,7 @@ async function applyMath(text: string, template = false) {
 }
 
 /** Run a text command; with a text box selected (not being edited), apply it to the whole box. */
-export async function applyText(cmd: Command) {
+async function applyText(cmd: Command) {
   if (activeView()) return run(cmd);
   const id = selectedText();
   if (!id) return;

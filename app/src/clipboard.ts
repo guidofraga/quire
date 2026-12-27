@@ -2,7 +2,6 @@
 // as a custom type and inside the HTML (the async clipboard API and some systems keep only
 // the standard types). Other apps get HTML (formatted text, MathML, tables) and plain text.
 // What other apps paste in becomes regions: lines of text, LaTeX as linear math, HTML tables.
-import { TYPED_NUMBER } from "./djotText";
 import type { CarriedComment } from "./comments";
 import type { Range } from "./formats";
 import { exact } from "./symbols";
@@ -340,8 +339,6 @@ export function classifyLine(line: string, isProse: (s: string) => boolean): Pie
   const t = line.trim();
   const math = (): Piece => ({ kind: "math", text: (latexToLinear(t) ?? t).split("\n")[0] });
   if (/^(\$.*\$|\\\[.*\\\]|\\\(.*\\\))$/s.test(t) || DEFINITION.test(t)) return math();
-  const [number, word = ""] = t.split(/\s+/);
-  if (TYPED_NUMBER.test(number) && /^\p{L}{3,}/u.test(word)) return { kind: "text", text: t };
   const first = FIRST_WORD.exec(t);
   if (first && isProse(first[1])) return { kind: "text", text: t };
   if (isProse(t)) return { kind: "text", text: t };

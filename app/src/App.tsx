@@ -59,7 +59,7 @@ import { ChoiceList, insertChoice } from "./Choice";
 import { insertControl } from "./Control";
 import { insertPlot3d } from "./Plot3D";
 import { findStep, openFind } from "./find";
-import { applyText, FormatBar, selectedText } from "./FormatBar";
+import { FormatBar } from "./FormatBar";
 import { Inspector } from "./Inspector";
 import { takeChangeMessage } from "./changes";
 import { DocumentDialog, openDocumentSettings, openPageSetup, PageSetupDialog } from "./DocumentDialog";
@@ -132,7 +132,7 @@ import {
 } from "./share";
 import { addRecent, clearRecent, forgetRecent, recentList, syncRecent } from "./recent";
 import { applyTheme, prefs, setPref, setSettingsOpen, withDefaults } from "./settings";
-import { EDITOR_KEYS, shortcutCommand, shortcutLabel, textShortcut } from "./shortcuts";
+import { EDITOR_KEYS, shortcutCommand, shortcutLabel } from "./shortcuts";
 import { type Align, activeView, commands, LINK_EVENT, run as runText, setStyle } from "./richtext";
 import {
   type AlignMode,
@@ -939,19 +939,19 @@ function nextError() {
 }
 
 const TEXT_FORMAT: Record<string, () => void> = {
-  fmt_bold: () => void applyText(commands.bold),
-  fmt_italic: () => void applyText(commands.italic),
-  fmt_underline: () => void applyText(commands.underline),
-  fmt_strike: () => void applyText(commands.strike),
-  fmt_bullets: () => void applyText(commands.bulletList),
-  fmt_numbers: () => void applyText(commands.orderedList),
-  fmt_sup: () => void applyText(commands.sup),
-  fmt_sub: () => void applyText(commands.sub),
+  fmt_bold: () => runText(commands.bold),
+  fmt_italic: () => runText(commands.italic),
+  fmt_underline: () => runText(commands.underline),
+  fmt_strike: () => runText(commands.strike),
+  fmt_bullets: () => runText(commands.bulletList),
+  fmt_numbers: () => runText(commands.orderedList),
+  fmt_sup: () => runText(commands.sup),
+  fmt_sub: () => runText(commands.sub),
   fmt_link: () => void window.dispatchEvent(new Event(LINK_EVENT)),
-  fmt_h1: () => void applyText(setStyle("h1")),
-  fmt_h2: () => void applyText(setStyle("h2")),
-  fmt_h3: () => void applyText(setStyle("h3")),
-  fmt_body: () => void applyText(setStyle("body")),
+  fmt_h1: () => runText(setStyle("h1")),
+  fmt_h2: () => runText(setStyle("h2")),
+  fmt_h3: () => runText(setStyle("h3")),
+  fmt_body: () => runText(setStyle("body")),
 };
 
 function showInspector() {
@@ -976,9 +976,8 @@ function runCommand(id: string) {
     isSheet(state.editing ? layout().byId.get(state.editing)?.region : undefined) &&
     !(document.activeElement instanceof HTMLInputElement);
   const editingField = !!state.editing && !inTable;
-  // the text being edited, or the whole of a selected text box; a link needs words to go on
-  if (TEXT_FORMAT[id]) return activeView() || (selectedText() && id !== "fmt_link") ? TEXT_FORMAT[id]() : undefined;
-  if (id.startsWith("fmt_align_")) return void applyText(commands.align(id.slice(10) as Align));
+  if (TEXT_FORMAT[id]) return activeView() ? TEXT_FORMAT[id]() : undefined;
+  if (id.startsWith("fmt_align_")) return activeView() && runText(commands.align(id.slice(10) as Align));
   if (id.startsWith("arrange_")) return alignRegions(state.selection, id.slice(8) as AlignMode);
   if (id.startsWith("recent:")) {
     const path = recentList()[Number(id.slice(7))];
@@ -1161,16 +1160,6 @@ function runCommand(id: string) {
     case "print":
       return printDocument().catch((e) => flash(t("errors.print", { error: e.message ?? e })));
   }
-}
-
-/** A text box selected but not edited takes the text shortcuts too (⌥⌘1, ⌘B), for the whole of it. */
-function selectedTextShortcuts(e: KeyboardEvent) {
-  if (!selectedText() || activeView() || focusedTextField() || document.querySelector('[aria-modal="true"]')) return;
-  const id = textShortcut(e, isMac);
-  if (!id) return;
-  e.preventDefault();
-  e.stopImmediatePropagation();
-  runOnce(id, "page");
 }
 
 /**
@@ -1377,7 +1366,6 @@ export function App() {
     setDiskHandlers({ reload: reloadDocument, saveCopy: () => save(true) });
     // a file that Dropbox, iCloud or Git changed while the window was away
     window.addEventListener("focus", () => void checkOutside());
-    window.addEventListener("keydown", selectedTextShortcuts, { capture: true });
     if (isTauri) window.addEventListener("keydown", desktopShortcuts, { capture: true });
     else {
       window.addEventListener("keydown", editingShortcuts, { capture: true });
