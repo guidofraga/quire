@@ -43,12 +43,14 @@ import {
 } from "./names";
 import type { Completion, UnitChoice } from "./types";
 import { latexToLinear } from "./clipboard";
+import { definedPrime, endsInName, knownPrimes, lessPrime, nextPrime, primesIn, startsUnit } from "./primes";
 import { commandsFor, completions, exact, isTemplate, type Sym } from "./symbols";
 import {
   commitBelow,
   commitEditing,
   convertEditing,
   definedNames,
+  isDefined,
   editClickPoint,
   editText,
   layout,
@@ -125,9 +127,17 @@ export function forwardTyping(text: string): boolean {
   const input = activeMathInput;
   if (!input) return false;
   input.focus();
+  typeInto(input, text);
+  return true;
+}
+
+/** Text typed into the line editor without its keys: `:` and `'` do what they do there. */
+function typeInto(input: HTMLInputElement, text: string) {
   for (const ch of text) {
-    if (ch === ":") {
-      document.execCommand("insertText", false, ":=");
+    if (typePrime(input, ch)) {
+      assignJustTyped = false;
+    } else if (ch === ":") {
+      typeAssign(input, ":=");
       assignJustTyped = true;
     } else if (ch === "=" && assignJustTyped) {
       assignJustTyped = false;
@@ -136,6 +146,39 @@ export function forwardTyping(text: string): boolean {
       document.execCommand("insertText", false, ch);
     }
   }
+}
+
+/** `:=` or `≡` typed; `f'c` in front of it, where no unit can be, is the name f′.c. */
+function typeAssign(input: HTMLInputElement, sign: string) {
+  const left = definedPrime(input.value.slice(0, input.selectionStart ?? 0));
+  if (left) input.setSelectionRange(0, input.selectionEnd);
+  document.execCommand("insertText", false, (left ?? "") + sign);
+}
+
+/** The line just after `'` was typed as a prime, and where: a unit's letter typed there makes it `'` again. */
+let primeJustTyped: { value: string; at: number } | null = null;
+
+/**
+ * `'` right after a name types a prime (`V'` is V′, a second one V″); a unit's letter right after
+ * it makes it the unit mark (`V'm` is V in metres). True when `ch` was typed here.
+ */
+function typePrime(input: HTMLInputElement, ch: string): boolean {
+  const value = input.value;
+  const from = input.selectionStart ?? value.length;
+  const to = input.selectionEnd ?? from;
+  const just = primeJustTyped;
+  primeJustTyped = null;
+  const put = (text: string) => document.execCommand("insertText", false, text);
+  if (just && just.value === value && just.at === from && from === to && startsUnit(ch)) {
+    input.setSelectionRange(from - 1, from);
+    put(`${lessPrime(value[from - 1])}'${ch}`);
+    return true;
+  }
+  if (ch !== "'" || startsUnit(value[to]) || !endsInName(value.slice(0, from))) return false;
+  const more = nextPrime(value[from - 1]);
+  if (more) input.setSelectionRange(from - 1, to);
+  put(more ?? "′");
+  primeJustTyped = { value: input.value, at: input.selectionStart ?? 0 };
   return true;
 }
 
@@ -294,8 +337,12 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
   // the id of its results and meanings, and the region being edited
   const viewId = untrack(() => props.line?.view ?? props.r.id);
   const owner = untrack(() => props.line?.owner ?? props.r.id);
-  const live = (text: string) => (props.line ? props.line.onInput(text) : setLive(props.r.id, text));
   const initial = untrack(() => props.line?.text ?? editText(props.r));
+  const live = (typed: string) => {
+    const text = knownPrimes(typed, isDefined, initial);
+    if (props.line) props.line.onInput(text);
+    else setLive(props.r.id, text);
+  };
   assignJustTyped = initial.endsWith(":=");
   createEffect(() => {
     input.focus();
@@ -618,6 +665,8 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
   const onKeyDown = (e: KeyboardEvent) => {
     // keys that compose a character (an IME, a dead key) are the input method's
     if (e.isComposing || e.keyCode === 229) return;
+    // a key that moves or deletes ends what `'` began (Shift, on the way to a capital, doesn't)
+    if (e.key.length > 1 && !e.getModifierState(e.key) && e.key !== "Shift") primeJustTyped = null;
     // only the key right after `:` may be the `=` of `:=`; any other key ends that
     const typedAssign = assignJustTyped;
     assignJustTyped = false;
@@ -681,6 +730,7 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
     }
     if (e.metaKey || e.altKey) return;
     if (!e.ctrlKey && !e.isComposing && pairKey(e)) return;
+    if (e.key.length === 1 && !e.ctrlKey && typePrime(input, e.key)) return e.preventDefault();
     if (e.key === "=" && props.line?.equation && !e.ctrlKey && !typedAssign) {
       // in a constraint `=` is the equation sign (a bold =, stored as `==`); `<=`, `>=`, `!=` as typed
       const before = input.value.slice(0, input.selectionStart ?? 0);
@@ -692,14 +742,14 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
     }
     if (e.key === ":" && !e.ctrlKey) {
       e.preventDefault();
-      document.execCommand("insertText", false, ":=");
+      typeAssign(input, ":=");
       assignJustTyped = true;
     } else if (e.key === "=" && typedAssign) {
       e.preventDefault();
     } else if (e.key === "~") {
       // SMath's key for a global definition
       e.preventDefault();
-      document.execCommand("insertText", false, " ≡ ");
+      typeAssign(input, " ≡ ");
     } else if (
       e.key === " " &&
       !props.line &&
@@ -759,13 +809,22 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
         } else updateCompletion(e.inputType === "insertText" && /[\p{L}°]$/u.test(e.data ?? ""));
         traceCaret();
       }}
+      onCompositionEnd={(e) => {
+        // a `'` from a dead key comes with no key of its own: typed again as one
+        const caret = input.selectionStart ?? 0;
+        if (!e.data?.includes("'") || input.value.slice(caret - e.data.length, caret) !== e.data) return;
+        input.setSelectionRange(caret - e.data.length, caret);
+        typeInto(input, e.data);
+      }}
       onSelect={traceCaret}
       onPaste={(e) => {
         // LaTeX from a paper or Overleaf goes in as linear math (`\frac{a}{b}` → `a/b`)
         const raw = e.clipboardData?.getData("text/plain").trim() ?? "";
         const linear = latexToLinear(raw);
-        const lines = pastedLines(linear ?? raw);
-        if (lines.length < 2 && linear === null) return;
+        // `V' = 5 kN` from elsewhere defines V′; plain text is otherwise the browser's to paste
+        const plain = primesIn(raw);
+        const lines = pastedLines(linear ?? plain);
+        if (lines.length < 2 && linear === null && plain === raw) return;
         e.preventDefault();
         if (!lines.length) return;
         if (lines.length === 1) return void document.execCommand("insertText", false, lines[0]);

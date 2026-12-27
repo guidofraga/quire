@@ -426,6 +426,8 @@ export default {
     "help.math.pickUnit.keys": "haz clic en la unidad de un resultado",
     "help.math.pickUnit": "elige otra unidad, o Automática",
     "help.math.subscripts": "subíndices en los nombres",
+    "help.math.primes":
+      "prima: ' justo después de un nombre define V′, o f′ con el subíndice c; antes de una unidad, marca la unidad (V'm)",
     "help.math.function": "función; f(5) = da 25",
     "help.math.matrix": "matriz (; inicia una fila); v[2], M[1, 2] indexan",
     "help.math.ranges": "rangos",

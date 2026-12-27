@@ -148,15 +148,10 @@ function lex(atoms: Atom[], base = 0): Tok[] {
     if (a.k !== "g") {
       if (a.k === "sup") push({ t: "sup", n: a }, i, i + 1);
       else if (a.k === "index") push({ t: "index", n: a }, i, i + 1);
-      // a subscript with no name before it, a `\command` not finished, a `'` or `#` with
-      // no name yet: nothing yet, as the forgiving lexer reads them (but drawn, when drawing)
-      else if (
-        spans ||
-        (a.k !== "sub" &&
-          a.k !== "cmd" &&
-          !(a.k === "unit" && !unitName(a.slots[0])) &&
-          !(a.k === "const" && !constName(a.slots[0])))
-      )
+      // a subscript with no name before it, a `\command` not finished, a `#` with no name yet:
+      // nothing yet, as the forgiving lexer reads them (but drawn, when drawing). Not a `'` with
+      // no unit: left out of the text, `10'` would be 10 without a word
+      else if (spans || (a.k !== "sub" && a.k !== "cmd" && !(a.k === "const" && !constName(a.slots[0]))))
         push({ t: "node", n: a }, i, i + 1);
       i++;
       continue;
@@ -589,6 +584,7 @@ class Parser {
       case "str":
         return at({ t: "Str", c: rowText(s[0]) }, { row: s[0].id, from: 0, to: s[0].atoms.length });
       case "unit":
+        if (!spans && !unitName(s[0])) throw new Unreadable();
         return at({ t: "Unit", c: unitName(s[0]) }, { row: s[0].id, from: 0, to: s[0].atoms.length });
       case "const": {
         const sub = s[0].atoms.find((a): a is Node => a.k === "sub");

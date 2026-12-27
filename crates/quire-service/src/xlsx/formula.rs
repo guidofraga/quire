@@ -48,7 +48,7 @@ pub(super) fn tokens(src: &str) -> Vec<Tok<'_>> {
     let mut rest = src;
     while let Some(c) = rest.chars().next() {
         let run = |f: &dyn Fn(char) -> bool| rest.find(|c| !f(c)).unwrap_or(rest.len());
-        let name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '\\');
+        let name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '\\' | '′' | '″' | '‴');
         let n = match c {
             '"' | '\'' => {
                 // to the closing quote; one doubled is part of the text

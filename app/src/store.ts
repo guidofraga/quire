@@ -1779,7 +1779,7 @@ function typed() {
 /** Write `to` in place of the name `from` in a math region (an error's fix). */
 export function renameIn(id: string, from: string, to: string) {
   const name = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?<![\\p{L}\\p{N}_.'])${name}(?![\\p{L}\\p{N}_.])`, "gu");
+  const re = new RegExp(`(?<![\\p{L}\\p{N}_.'])${name}(?![\\p{L}\\p{N}_.′″‴])`, "gu");
   mutate((d) => {
     const r = findDraft(d, id);
     if (r?.kind === "math" && r.expr) r.expr = r.expr.replace(re, to);
@@ -2059,6 +2059,17 @@ export function definedNames(): Set<string> {
   for (const v of state.report?.regions ?? [])
     for (const name of v.defines?.split(", ") ?? []) names.add(name.replace(/\(.*$/, ""));
   return names;
+}
+
+/** Whether the document defines this name: as last evaluated, or as its lines are written by now. */
+export function isDefined(name: string): boolean {
+  if (definedNames().has(name)) return true;
+  const written = (rs: Region[]): boolean =>
+    rs.some((r) => {
+      const left = r.kind === "math" ? /^\s*([^\s(:≡]+)\s*(?:\([^()]*\))?\s*(?::=|≡)/u.exec(r.expr ?? "") : null;
+      return left?.[1] === name || (Array.isArray(r.regions) && written(r.regions));
+    });
+  return written(state.doc.regions);
 }
 
 // ---------------------------------------------------------------------------

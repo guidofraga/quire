@@ -67,7 +67,9 @@ import { languageTag } from "./pages";
 import { prefs } from "./settings";
 import { escapeHtml, tableFromHtml } from "./clipboard";
 import { evaluationOrder } from "./evalKey";
+import { knownPrimes, primesIn } from "./primes";
 import {
+  isDefined,
   commitEditing,
   contentBottom,
   cuts,
@@ -167,7 +169,7 @@ const CELL = String.raw`(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)`;
 // a reference (B2) or a range (B2:B4), not inside a name (M.B2) and not a function (LOG10();
 // another table's (loads!B2:B4) is found whole, so that its last cell isn't taken for one of this table
 const REF = new RegExp(
-  String.raw`([\p{L}\p{N}_.]+\s*!\s*)?(?<![\p{L}\p{N}_.$])${CELL}(?:(\s*:\s*)${CELL})?(?![\p{L}\p{N}_(])`,
+  String.raw`([\p{L}\p{N}_.]+\s*!\s*)?(?<![\p{L}\p{N}_.$])${CELL}(?:(\s*:\s*)${CELL})?(?![\p{L}\p{N}_(′″‴])`,
   "gu",
 );
 
@@ -723,7 +725,7 @@ function readsByPosition(r: Region, name: string): boolean {
   const { regions: _, ...own } = r;
   const text = JSON.stringify(own);
   for (let i = text.indexOf(`${name}[`); i >= 0; i = text.indexOf(`${name}[`, i + 1))
-    if (i === 0 || !/[\p{L}\p{N}_.]/u.test(text[i - 1])) return true;
+    if (i === 0 || !/[\p{L}\p{N}_.′″‴]/u.test(text[i - 1])) return true;
   return false;
 }
 
@@ -832,6 +834,8 @@ export function writeDraft(): boolean {
     if (read.trimStart().startsWith("=") || onlyMath(fromTyped(read, namedWithUnderscore, hasValue)) !== null)
       text = read;
   }
+  // `=V'*2`: V′, as in a formula on the page
+  if (!asText && !written && /^\s*=|=\s*$/.test(text)) text = primesIn(knownPrimes(text, isDefined, was));
   // left as it was: a cell from before math in cells is not read as typed now
   if (text === was || text === (written ? formulaText(t, r, c) : typedText(t, r, c))) return true;
   // a unit after `=` (`N := q*L = kN`) is the one the result is shown in; without it, automatic again
@@ -887,7 +891,7 @@ function cellDraft(table: string, view: string): CellDraft {
   };
   const units = createMemo(
     () => {
-      const own = /^\s*(\p{L}[\p{L}\p{N}_.]*)/u.exec(draft() ?? "")?.[1];
+      const own = /^\s*(\p{L}[\p{L}\p{N}_.′″‴]*)/u.exec(draft() ?? "")?.[1];
       return [...UNITS].filter((u) => u !== own && !hasValue(u));
     },
     undefined,

@@ -47,6 +47,7 @@ import {
   symbolic,
   toFirstHole,
   toLinear,
+  knownPrimes,
   type Atom,
   type Deleted,
   type EditState,
@@ -75,6 +76,7 @@ import type { Completion, Region, UnitChoice } from "./types";
 import { latexToLinear } from "./clipboard";
 import { commandsFor, completions, exact, type Sym } from "./symbols";
 import {
+  isDefined,
   commitBelow,
   commitEditing,
   convertEditing,
@@ -266,10 +268,10 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
   /** The formula changed (or the caret moved): draw it, write it, update the lists, and say where the caret went. */
   const changed = (opts: { record?: boolean; typing?: boolean; deleted?: Deleted } = {}) => {
     if (!keeps && raw !== null) inline?.raw?.((raw = null));
-    s = settleSlots(s);
+    s = knownPrimes(settleSlots(s), isDefined);
     if (opts.record !== false) history.record(s);
     draw();
-    const text = toLinear(s);
+    const text = toLinear(knownPrimes(s, isDefined, true));
     // a formula changed back to what it was keeps the text it was stored with
     const out = text === initialTree ? initialText : text;
     byText.set(out, s);

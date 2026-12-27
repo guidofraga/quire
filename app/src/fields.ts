@@ -118,7 +118,7 @@ export function resultFieldHtml(id: string, src: string): string {
   const name = fieldName(src);
   const message = engineText(v.error) ?? "no value";
   // `M_Ed` typed in text is drawn as the subscripted name it stands for, as the math draws it
-  const shown = /^[\p{L}][\p{L}\p{N}_.]*$/u.test(name) ? nameHtml(name.replace("_", "."), "variable") : esc(src);
+  const shown = /^[\p{L}][\p{L}\p{N}_.′″‴]*$/u.test(name) ? nameHtml(name.replace("_", "."), "variable") : esc(src);
   return `<span class="qfield field-error" data-field="${esc(id)}" data-src="${esc(src)}" title="${esc(message)}" role="img" aria-label="${esc(`${name || src}: ${message}`)}">${shown}</span>`;
 }
 

@@ -8,6 +8,7 @@ import { unwrap } from "solid-js/store";
 import { announce } from "./a11y";
 import { api } from "./api";
 import { t } from "./i18n";
+import { definedPrime, primesIn } from "./primes";
 import { commitEditing, findDraft, lastUndoStep, layout, loadCount, mutate, onEditEnded, state } from "./store";
 import type { Region, Rename } from "./types";
 
@@ -125,6 +126,8 @@ export async function typeName(to: string) {
   const o = offer();
   if (!o?.asking) return;
   to = to.trim();
+  // `V'` and `f'c`, as they are typed in a formula
+  to = definedPrime(to) ?? primesIn(to);
   hurry = false;
   setOffer({ ...o, to, found: null, error: null });
   if (!to) return;
