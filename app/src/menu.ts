@@ -1,9 +1,13 @@
 // A lightweight, keyboard-dismissable context menu (right-click on regions and the canvas).
 import { createSignal } from "solid-js";
+import type { IconName } from "./icons";
 
 export interface MenuItem {
   label: string;
+  /** As on a Mac ("⌥⌘T"): the menu says it in the words of the keyboard in use. */
   shortcut?: string;
+  /** Drawn before the label, in a menu long enough to be scanned by its pictures. */
+  icon?: IconName;
   disabled?: boolean;
   checked?: boolean;
   /** With `checked`: one of a set of which one is picked (Canvas or Pages), read as a radio item. */

@@ -35,7 +35,8 @@ import {
 } from "./clipboard";
 import { lookOf, outline, type Range } from "./formats";
 import { mergeAt, mergesOf } from "./merges";
-import { closeMenu, lineItems, type MenuItems, setRegionMenuBuilder } from "./menu";
+import type { IconName } from "./icons";
+import { closeMenu, lineItems, type MenuItem, type MenuItems, setRegionMenuBuilder } from "./menu";
 import type { Background } from "./pages";
 import {
   displayLabel,
@@ -702,13 +703,14 @@ function controlItems(id: string, r: Region): MenuItems {
   return [
     {
       label: t("control.control"),
+      icon: "slider",
       submenu: [item("control.none", null), item("control.slider", "slider"), item("control.field", "field")],
     },
   ];
 }
 
 function noteItems(id: string, r: Region, addNote: () => void): MenuItems {
-  if (!r.note) return [{ label: t("menu.addNote"), run: addNote }, null];
+  if (!r.note) return [{ label: t("menu.addNote"), icon: "note", run: addNote }, null];
   const side = noteSide(r.notePosition);
   const words = {
     right: "menu.noteRight",
@@ -717,11 +719,15 @@ function noteItems(id: string, r: Region, addNote: () => void): MenuItems {
     below: "menu.noteBelow",
   } as const;
   return [
-    ...NOTE_SIDES.map(([s]) => ({
-      label: t(words[s]),
-      checked: side === s,
-      run: () => (closeMenu(), setNotePosition(id, s)),
-    })),
+    {
+      label: t("menu.notePosition"),
+      icon: "note" as const,
+      submenu: NOTE_SIDES.map(([s]) => ({
+        label: t(words[s]),
+        checked: side === s,
+        run: () => (closeMenu(), setNotePosition(id, s)),
+      })),
+    },
     null,
   ];
 }
@@ -835,6 +841,55 @@ function decimalsItems(id: string, r: Region): MenuItems {
   ];
 }
 
+/** A menu item that runs a command: its label, its picture and its keys. */
+export const commandItem =
+  (run: (command: string) => void) =>
+  (label: Key, command: string, icon?: IconName, shortcut?: string): MenuItem => ({
+    label: t(label),
+    icon,
+    shortcut,
+    run: () => (closeMenu(), run(command)),
+  });
+
+/** What can be inserted, by group: the toolbar's Insert menu and the page's right-click menu show the same. */
+export function insertItems(run: (command: string) => void) {
+  const item = commandItem(run);
+  return {
+    // what is shown
+    objects: [
+      item("toolbar.insert.image", "insert_image", "image"),
+      item("toolbar.insert.table", "insert_table", "table", "⌥⌘T"),
+      item("toolbar.insert.csv", "import_csv", "table"),
+      item("toolbar.insert.plot", "insert_plot", "plot", "⌥⌘P"),
+      item("toolbar.insert.plot3d", "insert_plot3d", "plot3d"),
+    ],
+    // what calculates
+    calculation: [
+      item("toolbar.insert.solve", "insert_solve", "solve"),
+      item("toolbar.insert.choice", "insert_choice", "choice"),
+      item("toolbar.insert.slider", "insert_slider", "slider"),
+      item("toolbar.insert.field", "insert_field", "field"),
+    ],
+    // what arranges the document
+    layout: [
+      item("toolbar.insert.area", "insert_area", "area"),
+      item("toolbar.insert.pagebreak", "insert_pagebreak", "pageBreak", "⌘↩"),
+    ],
+    lists: {
+      label: t("toolbar.insert.lists"),
+      icon: "list",
+      submenu: [
+        item("toolbar.insert.toc", "insert_toc"),
+        item("toolbar.insert.figures", "insert_figures"),
+        item("toolbar.insert.tables", "insert_tables"),
+        item("toolbar.insert.checks", "insert_checks"),
+        item("toolbar.insert.inputs", "insert_inputs"),
+        item("toolbar.insert.revisions", "insert_revisions"),
+      ],
+    } satisfies MenuItem,
+  };
+}
+
 export function installContextMenus(run: (command: string) => void) {
   setRegionMenuBuilder((id): MenuItems => {
     const go = (cmd: string) => () => {
@@ -842,45 +897,29 @@ export function installContextMenus(run: (command: string) => void) {
       run(cmd);
     };
     if (!id) {
+      const insert = insertItems(run);
       return [
-        { label: t("menu.paste"), shortcut: "⌘V", run: () => void pasteFromMenu() },
+        { label: t("menu.paste"), icon: "paste", shortcut: "⌘V", run: () => void pasteFromMenu() },
         null,
-        { label: t("menu.insertMath"), run: go("insert_math") },
-        { label: t("menu.insertText"), run: go("insert_text") },
+        { label: t("menu.insertMath"), icon: "math", shortcut: "⇧⌘M", run: go("insert_math") },
+        { label: t("menu.insertText"), icon: "text", shortcut: "⇧⌘T", run: go("insert_text") },
         {
           label: t("menu.insert"),
-          submenu: [
-            { label: t("menu.insertTable"), run: go("insert_table") },
-            { label: t("menu.insertCsv"), run: go("import_csv") },
-            { label: t("menu.insertImage"), run: go("insert_image") },
-            { label: t("menu.insertPlot"), run: go("insert_plot") },
-            { label: t("menu.insertPlot3d"), run: go("insert_plot3d") },
-            { label: t("menu.insertSolve"), run: go("insert_solve") },
-            { label: t("menu.insertChoice"), run: go("insert_choice") },
-            { label: t("menu.insertSlider"), run: go("insert_slider") },
-            { label: t("menu.insertField"), run: go("insert_field") },
-            { label: t("menu.insertArea"), run: go("insert_area") },
-            { label: t("menu.insertPageBreak"), shortcut: "⌘↩", run: go("insert_pagebreak") },
-            null,
-            { label: t("menu.insertToc"), run: go("insert_toc") },
-            { label: t("menu.insertFigures"), run: go("insert_figures") },
-            { label: t("menu.insertTables"), run: go("insert_tables") },
-            { label: t("menu.insertChecks"), run: go("insert_checks") },
-            { label: t("menu.insertInputs"), run: go("insert_inputs") },
-            { label: t("menu.insertRevisions"), run: go("insert_revisions") },
-          ],
+          icon: "plus",
+          submenu: [...insert.objects, null, ...insert.calculation, null, ...insert.layout],
         },
+        insert.lists,
         null,
-        { label: t("menu.pageView"), checked: layout().pageView, run: go("page_view") },
+        { label: t("menu.pageView"), shortcut: "⇧⌘P", checked: layout().pageView, run: go("page_view") },
         ...(layout().pageView
           ? [
-              { label: t("menu.editHeader"), run: go("edit_header") },
-              { label: t("menu.editFooter"), run: go("edit_footer") },
+              { label: t("menu.editHeader"), icon: "header" as const, run: go("edit_header") },
+              { label: t("menu.editFooter"), icon: "footer" as const, run: go("edit_footer") },
             ]
           : [{ label: t("menu.pageGuides"), checked: prefs.pageBreaks, run: go("toggle_page_guides") }]),
         null,
-        { label: t("menu.documentSettings"), run: go("document_settings") },
-        { label: t("menu.pageSetup"), run: go("page_setup") },
+        { label: t("menu.documentSettings"), icon: "settings", run: go("document_settings") },
+        { label: t("menu.pageSetup"), icon: "page", run: go("page_setup") },
       ];
     }
     const r = layout().byId.get(id)?.region;
@@ -888,67 +927,82 @@ export function installContextMenus(run: (command: string) => void) {
     const items: MenuItems = [];
     if (!many && r?.kind === "text" && state.editing === id)
       items.push(
-        { label: t("menu.insertMath"), shortcut: "⇧⌘M", run: go("insert_math") },
-        { label: t("menu.insertRef"), shortcut: "⇧⌘R", run: go("insert_ref") },
-        { label: t("menu.insertResultField"), run: go("insert_result_field") },
+        { label: t("menu.insertMath"), icon: "math", shortcut: "⇧⌘M", run: go("insert_math") },
+        { label: t("menu.insertRef"), icon: "ref", shortcut: "⇧⌘R", run: go("insert_ref") },
+        { label: t("menu.insertResultField"), icon: "variable", run: go("insert_result_field") },
         null,
       );
     if (!many && r?.kind === "solve") items.push(...lineItems(id));
     if (!many && r && isSheet(r) && state.editing === id)
       items.push(...tableMenuItems((fn) => () => (closeMenu(), fn())));
     else if (!many && r?.kind === "plot2d")
-      items.push({ label: t("menu.editPlot"), shortcut: "↩", run: () => (closeMenu(), editPlot(id)) });
+      items.push({ label: t("menu.editPlot"), icon: "edit", shortcut: "↩", run: () => (closeMenu(), editPlot(id)) });
     else if (!many && r?.kind === "plot3d")
-      items.push({ label: t("menu.editPlot"), run: () => (closeMenu(), editPlot3d(id)) });
+      items.push({ label: t("menu.editPlot"), icon: "edit", run: () => (closeMenu(), editPlot3d(id)) });
     else if (!many && r && state.editing !== id && (r.kind === "math" || r.kind === "text" || isSheet(r)))
       items.push({
         label: isSheet(r) ? t("menu.editTable") : t("menu.edit"),
+        icon: "edit",
         shortcut: "↩",
         run: () => (closeMenu(), startEditing(id)),
       });
     if (!many && r && isSheet(r))
       items.push(
-        { label: t("menu.exportXlsx"), run: () => (closeMenu(), void exportXlsx(id)) },
-        { label: t("menu.exportCsv"), run: () => (closeMenu(), void exportCsv(id)) },
+        { label: t("menu.exportXlsx"), icon: "export", run: () => (closeMenu(), void exportXlsx(id)) },
+        { label: t("menu.exportCsv"), icon: "export", run: () => (closeMenu(), void exportCsv(id)) },
         null,
       );
     items.push(
       {
         label: t("menu.cut"),
+        icon: "cut",
         shortcut: "⌘X",
         run: () => (closeMenu(), copyToInternal(), document.execCommand("cut") || deleteRegions(state.selection)),
       },
       {
         label: t("menu.copy"),
+        icon: "copy",
         shortcut: "⌘C",
         run: () => (closeMenu(), copyToInternal(), document.execCommand("copy")),
       },
-      { label: t("menu.paste"), shortcut: "⌘V", run: () => void pasteFromMenu() },
-      { label: t("menu.duplicate"), shortcut: "⌘D", run: go("duplicate") },
-      { label: t("menu.delete"), shortcut: "⌫", run: () => (closeMenu(), deleteRegions(state.selection)) },
+      { label: t("menu.paste"), icon: "paste", shortcut: "⌘V", run: () => void pasteFromMenu() },
+      { label: t("menu.duplicate"), icon: "duplicate", shortcut: "⌘D", run: go("duplicate") },
+      {
+        label: t("menu.delete"),
+        icon: "trash",
+        shortcut: "⌫",
+        run: () => (closeMenu(), deleteRegions(state.selection)),
+      },
       null,
     );
     if (many) {
-      items.push(
-        { label: t("menu.alignLeft"), run: go("arrange_left") },
-        { label: t("menu.alignCentres"), run: go("arrange_hcenter") },
-        { label: t("menu.alignTops"), run: go("arrange_top") },
-        { label: t("menu.distributeX"), disabled: state.selection.length < 3, run: go("distribute_x") },
-        { label: t("menu.distributeY"), disabled: state.selection.length < 3, run: go("distribute_y") },
-        null,
-      );
+      items.push({
+        label: t("native.menu_arrange"),
+        icon: "arrange",
+        submenu: [
+          { label: t("menu.alignLeft"), run: go("arrange_left") },
+          { label: t("menu.alignCentres"), run: go("arrange_hcenter") },
+          { label: t("menu.alignTops"), run: go("arrange_top") },
+          null,
+          { label: t("menu.distributeX"), disabled: state.selection.length < 3, run: go("distribute_x") },
+          { label: t("menu.distributeY"), disabled: state.selection.length < 3, run: go("distribute_y") },
+        ],
+      });
       const math = displayTargets();
-      if (math.length) items.push({ label: t("menu.display"), submenu: displayItems(math) }, null);
+      if (math.length) items.push({ label: t("menu.display"), icon: "format", submenu: displayItems(math) });
+      items.push(null);
     } else if (r?.kind === "math") {
       const view = state.views[id];
       items.push(
         {
           label: t("menu.copyResult"),
+          icon: "copy",
           disabled: !view?.resultText || !!view.error,
           run: () => (closeMenu(), copyText(prettyValue(view!.resultText!), t("actions.copiedResult"))),
         },
         {
           label: t("menu.copyLatex"),
+          icon: "math",
           disabled: !view?.input,
           run: () => (
             closeMenu(),
@@ -962,15 +1016,22 @@ export function installContextMenus(run: (command: string) => void) {
           run: () => (closeMenu(), updateRegion(id, { show: r.show ? undefined : "value" })),
         },
         // how the result shows: only for a line that shows one
-        ...(r.show ? [{ label: t("menu.display"), submenu: displayItems([id]) }] : []),
-        ...(r.show === "value" ? decimalsItems(id, r) : []),
+        ...(r.show
+          ? [
+              {
+                label: t("menu.display"),
+                icon: "format" as const,
+                submenu: [...displayItems([id]), ...(r.show === "value" ? [null, ...decimalsItems(id, r)] : [])],
+              },
+            ]
+          : []),
         ...controlItems(id, r),
         {
           label: t("menu.exclude"),
           checked: !!r.disabled,
           run: () => (closeMenu(), updateRegion(id, { disabled: r.disabled ? undefined : true })),
         },
-        { label: t("menu.toText"), run: () => (closeMenu(), commitEditing(), convertRegion(id, "text")) },
+        { label: t("menu.toText"), icon: "text", run: () => (closeMenu(), commitEditing(), convertRegion(id, "text")) },
         null,
         ...noteItems(id, r, () => {
           closeMenu();
@@ -980,15 +1041,16 @@ export function installContextMenus(run: (command: string) => void) {
         }),
       );
     } else if (!many && r?.kind === "text" && state.editing !== id) {
-      items.push({ label: t("menu.toMath"), run: () => (closeMenu(), convertRegion(id, "math")) }, null);
+      items.push({ label: t("menu.toMath"), icon: "math", run: () => (closeMenu(), convertRegion(id, "math")) }, null);
     } else if (r && ["image", "table", "plot2d", "plot3d"].includes(r.kind)) {
       if (r.kind === "plot2d")
-        items.push({ label: t("menu.copyImage"), run: () => (closeMenu(), void copyPlotImage(id)) });
+        items.push({ label: t("menu.copyImage"), icon: "image", run: () => (closeMenu(), void copyPlotImage(id)) });
       if (r.kind === "plot3d")
-        items.push({ label: t("menu.copyImage"), run: () => (closeMenu(), void copyPlot3dImage(id)) });
+        items.push({ label: t("menu.copyImage"), icon: "image", run: () => (closeMenu(), void copyPlot3dImage(id)) });
       items.push(
         {
           label: r.caption ? t("menu.removeCaption") : t("menu.addCaption"),
+          icon: "text",
           run: () => {
             closeMenu();
             // r is live: read whether it had a caption before changing it
@@ -1008,11 +1070,13 @@ export function installContextMenus(run: (command: string) => void) {
     if (!many && marked.length)
       items.push({
         label: t(conversationOn(id) ? "menu.comments" : "menu.comment"),
+        icon: "comment",
         shortcut: "⌥⌘M",
         run: () => (closeMenu(), openComments(id)),
       });
-    if (!many && renamable(r)) items.push({ label: t("menu.rename"), run: () => (closeMenu(), askRename(id)) });
-    items.push({ label: t("menu.properties"), run: go("region_properties") });
+    if (!many && renamable(r))
+      items.push({ label: t("menu.rename"), icon: "variable", run: () => (closeMenu(), askRename(id)) });
+    items.push({ label: t("menu.properties"), icon: "inspector", run: go("region_properties") });
     return items;
   });
 }

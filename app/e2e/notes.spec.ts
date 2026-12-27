@@ -95,6 +95,7 @@ test("the right-click menu and the Inspector put the note on a side", async ({ p
   const formula = await box(region.locator(".math-line > .m"));
 
   await region.locator(".math-line > .m").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Note Position" }).hover();
   await expect(page.getByRole("menuitemcheckbox", { name: "Note on the Right" })).toHaveAttribute(
     "aria-checked",
     "true",

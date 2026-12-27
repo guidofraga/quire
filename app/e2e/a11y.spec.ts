@@ -99,7 +99,7 @@ test.describe("keyboard", () => {
     await page.keyboard.type("a:=1");
     // F6 from the page: the toolbar (its first control is the sidebar button), then the format bar
     await page.keyboard.press("F6");
-    await expect(page.getByRole("button", { name: "Show the sidebar" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Sidebar", exact: true })).toBeFocused();
     await page.keyboard.press("F6");
     const symbols = page.getByRole("button", { name: "Symbols" });
     await symbols.focus();

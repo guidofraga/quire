@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "./test";
 import { audit } from "./axe";
+import { pane } from "./pane";
 
 const sheet = (page: Page, k: number) => page.locator(".sheet").nth(k);
 const band = (page: Page, k: number, which: "header" | "footer") =>
@@ -190,6 +191,7 @@ test("Page setup shows what is typed on the page, and hands over to the header e
   await page.evaluate(() =>
     (window as unknown as { __quire: { runCommand: (id: string) => void } }).__quire.runCommand("page_setup"),
   );
+  await pane(setup, "Header");
   await expect(setup.getByLabel("Header left")).toHaveValue("{title}");
   await setup.getByRole("button", { name: "Edit header and footer" }).click();
   await expect(setup).toHaveCount(0);
@@ -346,9 +348,11 @@ test("distance from the edge moves the band's text, apart from the margins", asy
     (window as unknown as { __quire: { runCommand: (id: string) => void } }).__quire.runCommand("page_setup"),
   );
   const setup = page.getByRole("dialog", { name: "Page setup" });
+  await pane(setup, "Header");
   await setup.getByLabel("From top (mm)").fill("5");
   await page.keyboard.press("Enter");
   await expect.poll(fromTop).toBeCloseTo((5 * 96) / 25.4, 0);
+  await pane(setup, "Footer");
   await setup.getByLabel("From bottom (mm)").fill("8");
   await page.keyboard.press("Enter");
   await expect.poll(fromBottom).toBeCloseTo((8 * 96) / 25.4, 0);

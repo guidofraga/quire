@@ -45,9 +45,10 @@ Quire is a calculation notebook: you write maths with units the way you would on
 
 - One stylesheet, `app/src/styles.css`, in blocks with searchable headers. Add a block for a new part of the window, or extend the block it belongs to.
 - **Colours come from tokens** (`--ink`, `--muted`, `--accent`, `--chrome`, `--sidebar`…) defined on `:root`. A new colour needs a dark value under `@media (prefers-color-scheme: dark)` and, if it carries meaning, a high-contrast one in the accessibility block.
-- Layout that depends on the space available uses the `main` container (`@container main (max-width: …)`), not the window width, because the sidebar takes part of the window.
+- Layout that depends on the space available uses a container, not the window width: `main` for the toolbar, and `beside` (`@container beside (max-width: …)`) for the page and the Inspector, because the sidebar takes part of the window.
 - **Motion** is short (120–240 ms) and eased with `var(--ease-out)`. It shows where something comes from (the sidebar slides, a section unfolds) and never delays work. The `prefers-reduced-motion` rule in the accessibility block turns it off; animations made in script check the same preference (`fadeInPage` in `notebook.ts`).
-- Positions on the page snap to the 9 px grid (`GRID` in `store.ts`). In the chrome, match the sizes of the controls next to yours rather than inventing new ones.
+- Positions on the page snap to the 9 px grid (`GRID` in `store.ts`).
+- **The window's spaces, type, corners and control sizes are tokens** (`--space-2`, `--text-body`, `--radius-m`, `--control-m`…), from one scale each: [11-design-system.md](11-design-system.md). `chrome.test.ts` fails on any other value. The page's own rules (regions, tables, print) are not the window's: changing them moves people's documents.
 
 ## 3. Words
 

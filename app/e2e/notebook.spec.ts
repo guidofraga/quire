@@ -337,3 +337,18 @@ test("Backspace on a toolbar button is kept from the browser, and still deletes 
   await page.keyboard.press("Backspace");
   await expect(search).toHaveValue("ab");
 });
+
+test("a narrow window keeps the name of a note, not of the sections it is in", async ({ page }) => {
+  await openBook(page);
+  await name(page, "Newton");
+  await page.getByRole("button", { name: "New section" }).click();
+  await name(page, "Mechanics");
+  await row(page, "Newton").dragTo(row(page, "Mechanics, section"));
+  await expect(page.locator(".note-title")).toContainText("Mechanics");
+  await page.setViewportSize({ width: 480, height: 700 });
+  await expect(page.locator(".note-title .crumb")).toBeHidden();
+  const note = page.locator(".crumb-note");
+  // its few pixels of padding are cut, its letters are not
+  await expect(note).toBeInViewport({ ratio: 0.85 });
+  expect(await note.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+});

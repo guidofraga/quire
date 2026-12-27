@@ -1,5 +1,6 @@
 // Spreadsheet tables: cells hold text, values (12 kN) or formulas (=SUM(B2:B4)).
 // The engine evaluates them (crates/quire-eval/src/sheet/); this is the grid you edit.
+import type { MenuItems } from "./menu";
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import { esc, nameHtml, prettyValue } from "./math";
 import { completions, hasUnknownSymbol, isTemplate, withSymbols } from "./symbols";
@@ -1294,7 +1295,7 @@ const colourItems = (colours: [string, Key][], now: string | undefined, pick: (c
     run: () => pick(color || undefined),
   }));
 
-export function tableMenuItems(run: (fn: () => void) => () => void) {
+export function tableMenuItems(run: (fn: () => void) => () => void): MenuItems {
   const units = activeUnits();
   const unit = activeFormat().unit;
   const valign = activeFormat().valign ?? "middle";
@@ -1317,16 +1318,16 @@ export function tableMenuItems(run: (fn: () => void) => () => void) {
           null,
         ]
       : []),
-    { label: tr("table.menu.rowAbove"), run: run(() => structure("row_above")) },
-    { label: tr("table.menu.rowBelow"), run: run(() => structure("row_below")) },
-    { label: tr("table.menu.colLeft"), run: run(() => structure("col_left")) },
-    { label: tr("table.menu.colRight"), run: run(() => structure("col_right")) },
+    { label: tr("table.menu.rowAbove"), icon: "rowAbove", run: run(() => structure("row_above")) },
+    { label: tr("table.menu.rowBelow"), icon: "rowBelow", run: run(() => structure("row_below")) },
+    { label: tr("table.menu.colLeft"), icon: "colLeft", run: run(() => structure("col_left")) },
+    { label: tr("table.menu.colRight"), icon: "colRight", run: run(() => structure("col_right")) },
     null,
-    { label: tr("table.menu.deleteRows"), run: run(() => structure("delete_rows")) },
-    { label: tr("table.menu.deleteCols"), run: run(() => structure("delete_cols")) },
+    { label: tr("table.menu.deleteRows"), icon: "rowDelete", run: run(() => structure("delete_rows")) },
+    { label: tr("table.menu.deleteCols"), icon: "colDelete", run: run(() => structure("delete_cols")) },
     null,
-    { label: tr("table.menu.sortAsc"), run: run(() => void sortWhenReady(false)) },
-    { label: tr("table.menu.sortDesc"), run: run(() => void sortWhenReady(true)) },
+    { label: tr("table.menu.sortAsc"), icon: "sortAsc", run: run(() => void sortWhenReady(false)) },
+    { label: tr("table.menu.sortDesc"), icon: "sortDesc", run: run(() => void sortWhenReady(true)) },
     null,
     {
       label: tr("table.format"),

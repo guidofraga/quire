@@ -68,7 +68,7 @@ export function shortcutCommand(e: Keys, mac: boolean, either = false): string {
     case "n":
       return alt ? "new_section" : shift ? "new_from_template" : "new";
     case "\\":
-      return "toggle_sidebar";
+      return shift ? "" : alt ? "focus_mode" : "toggle_sidebar";
     case "z":
       return alt ? "" : shift ? "redo" : "undo";
     // Ctrl+Y, as on Windows and Linux; on a Mac ⌘Y is not Redo
@@ -110,6 +110,40 @@ export function shortcutCommand(e: Keys, mac: boolean, either = false): string {
     default:
       return "";
   }
+}
+
+/**
+ * The text command a key press is the shortcut for, or "": for a text box that is selected. While
+ * its text is edited, the editor has the same keys (`TEXT_SHORTCUTS` in richtext.ts).
+ */
+export function textShortcut(e: Keys, mac: boolean): string {
+  if (isAltGr(e) || !(mac ? e.metaKey : e.ctrlKey)) return "";
+  const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : "";
+  const key = letter || (e.code === "Period" ? "." : e.code.startsWith("Digit") ? e.code.slice(5) : "");
+  return TEXT_KEYS[(e.altKey ? "alt+" : "") + (e.shiftKey ? "shift+" : "") + key] ?? "";
+}
+
+const TEXT_KEYS: Record<string, string> = {
+  b: "fmt_bold",
+  i: "fmt_italic",
+  u: "fmt_underline",
+  "shift+x": "fmt_strike",
+  "shift+7": "fmt_numbers",
+  "shift+8": "fmt_bullets",
+  ".": "fmt_sup",
+  "alt+.": "fmt_sub",
+  "alt+1": "fmt_h1",
+  "alt+2": "fmt_h2",
+  "alt+3": "fmt_h3",
+  "alt+0": "fmt_body",
+};
+
+/** A shortcut written as a Mac's ("⌥⌘T"), in the words of the keyboard in use ("Ctrl+Alt+T"). */
+export function shortcutLabel(keys: string, mac: boolean): string {
+  if (mac || !/[⌘⌥⇧↩]/.test(keys)) return keys;
+  const has = (k: string, name: string) => (keys.includes(k) ? `${name}+` : "");
+  const key = keys.replace(/[⌘⌥⇧]/g, "").replace("↩", "Enter");
+  return has("⌘", "Ctrl") + has("⌥", "Alt") + has("⇧", "Shift") + key;
 }
 
 /** Punctuation keys by position, so Shift or ⌥ don't change which one was pressed. */

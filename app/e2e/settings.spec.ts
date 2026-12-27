@@ -4,6 +4,7 @@ import { expect, type Page, test } from "./test";
 import { idle } from "./idle";
 import { classicMath } from "./prefs";
 import { choose } from "./select";
+import { pane } from "./pane";
 
 async function blank(page: Page) {
   await page.goto("/");
@@ -29,6 +30,7 @@ test("Canvas background changes the pattern behind the page, and is kept", async
   }
   await expect(canvas).toHaveClass(/pattern-dots/);
   const dialog = await settings(page);
+  await pane(dialog, "Appearance");
   await choose(page, dialog.getByRole("combobox", { name: "Canvas background" }), { label: "Ruled lines" });
   await expect(canvas).toHaveClass(/pattern-lines/);
   await close(page);
@@ -50,6 +52,7 @@ test("Inline units draws a quantity's per-unit on one line, or as a fraction", a
   const line = page.locator(".region.math").first();
   await expect(line.locator("mfrac")).toHaveCount(0);
   const dialog = await settings(page);
+  await pane(dialog, "Appearance");
   await dialog.getByRole("checkbox", { name: "Inline units (km/h)" }).uncheck();
   await close(page);
   await expect(line.locator("mfrac")).toHaveCount(1);
@@ -67,6 +70,7 @@ test("Unit and constant tooltips explain a unit on hover, and stay quiet when of
   await page.mouse.move(5, 5);
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   const dialog = await settings(page);
+  await pane(dialog, "Editing");
   await dialog.getByRole("checkbox", { name: "Unit and constant tooltips" }).uncheck();
   await close(page);
   await unit.hover();
@@ -95,6 +99,7 @@ test("Return and Delete push content down: Enter on empty space opens a line, un
   await idle(page);
   const y1 = await top();
   const dialog = await settings(page);
+  await pane(dialog, "Editing");
   await dialog.getByRole("checkbox", { name: "Return and Delete push content down" }).uncheck();
   await close(page);
   await page.mouse.click(600, 300);
@@ -110,6 +115,7 @@ test("PDF export's image resolution is chosen and kept; Compress photos belongs 
 }) => {
   await blank(page);
   const dialog = await settings(page);
+  await pane(dialog, "PDF export");
   // a browser prints through the system dialog, so there is no photo compression to choose
   await expect(dialog.getByRole("checkbox", { name: "Compress photos" })).toHaveCount(0);
   await choose(page, dialog.getByRole("combobox", { name: "Image resolution" }), { label: "150 dpi (smaller)" });
@@ -119,5 +125,6 @@ test("PDF export's image resolution is chosen and kept; Compress photos belongs 
   await page.reload();
   await page.getByRole("button", { name: /Blank document/ }).click();
   const again = await settings(page);
+  await pane(again, "PDF export");
   await expect(again.getByRole("combobox", { name: "Image resolution" })).toContainText("150 dpi");
 });

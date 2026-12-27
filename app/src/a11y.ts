@@ -51,13 +51,70 @@ export function focusables(root: ParentNode): HTMLElement[] {
   );
 }
 
+/** Where a dialog is taken hold of: its header, or the words of one without a header. */
+const HANDLE = ".settings > header, .welcome-head, .nb-dialog-body";
+/** What keeps its own press: a drag never starts on it. */
+const PRESSED = "button, a, input, select, textarea, [role=button], ul, [contenteditable=true]";
+
 /**
- * A modal dialog: focus moves into it, Tab and ⇧Tab stay inside, and when it closes
- * focus goes back to where it was. Call while the dialog's component is set up.
+ * Let a dialog be moved by its header, to see the page behind it; a double-click puts it back in
+ * the middle. Its header can't leave the window. It opens in its own place every time.
  */
+export function movable(el: HTMLElement): () => void {
+  let x = 0;
+  let y = 0;
+  const place = (toX: number, toY: number) => {
+    // moved with left and top: a transform would become the frame of the fixed things inside
+    const r = el.getBoundingClientRect();
+    const homeX = r.left - x;
+    const homeY = r.top - y;
+    const seen = Math.min(120, r.width);
+    const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+    x = Math.round(clamp(homeX + toX, seen - r.width, window.innerWidth - seen) - homeX);
+    y = Math.round(clamp(homeY + toY, 0, Math.max(0, window.innerHeight - 48)) - homeY);
+    el.style.position = "relative";
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+  };
+  const onHandle = (e: MouseEvent) => {
+    const at = e.target as Element;
+    return !!at.closest(HANDLE) && !at.closest(PRESSED);
+  };
+  let from: { id: number; x: number; y: number } | null = null;
+  const down = (e: PointerEvent) => {
+    if (e.button !== 0 || from || !onHandle(e)) return;
+    from = { id: e.pointerId, x: e.clientX - x, y: e.clientY - y };
+  };
+  const move = (e: PointerEvent) => {
+    if (from?.id !== e.pointerId) return;
+    // let go outside the window, before there was anything to capture
+    if (!e.buttons) return void (from = null);
+    // captured once it moves, not on the press: a double-click is still the header's
+    if (!el.hasPointerCapture(e.pointerId)) el.setPointerCapture(e.pointerId);
+    place(e.clientX - from.x, e.clientY - from.y);
+  };
+  const up = (e: PointerEvent) => {
+    if (from?.id === e.pointerId) from = null;
+  };
+  const home = (e: MouseEvent) => onHandle(e) && place(0, 0);
+  // a smaller window brings it back in
+  const resized = () => (x || y) && place(x, y);
+  el.addEventListener("pointerdown", down);
+  el.addEventListener("pointermove", move);
+  el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", up);
+  el.addEventListener("dblclick", home);
+  window.addEventListener("resize", resized);
+  return () => window.removeEventListener("resize", resized);
+}
+
 /** How many modal dialogs are open: one that opens by itself (the Welcome screen) waits for them. */
 export const [modalsOpen, setModalsOpen] = createSignal(0);
 
+/**
+ * A modal dialog: focus moves into it, Tab and ⇧Tab stay inside, and when it closes
+ * focus goes back to where it was; it can be moved by its header. Call while the dialog's component is set up.
+ */
 export function useModal(root: () => HTMLElement | undefined) {
   setModalsOpen((n) => n + 1);
   onCleanup(() => setModalsOpen((n) => n - 1));
@@ -80,9 +137,11 @@ export function useModal(root: () => HTMLElement | undefined) {
   // everything around the dialog is out of reach while it is open (aria-modal alone isn't
   // honoured everywhere); live regions stay, so messages are still spoken
   const hidden: HTMLElement[] = [];
+  let still: (() => void) | undefined;
   onMount(() => {
     window.addEventListener("keydown", onKey, true);
     const el = root();
+    if (el) still = movable(el);
     for (let node = el; node && node !== document.body; node = node.parentElement ?? undefined) {
       for (const sib of node.parentElement?.children ?? []) {
         if (
@@ -108,6 +167,7 @@ export function useModal(root: () => HTMLElement | undefined) {
   });
   onCleanup(() => {
     window.removeEventListener("keydown", onKey, true);
+    still?.();
     for (const sib of hidden) {
       sib.inert = false;
       sib.removeAttribute("aria-hidden");
@@ -193,15 +253,16 @@ export function toolbarKeys(e: KeyboardEvent, escape: () => void) {
 }
 
 // ---------------------------------------------------------------------------
-// F6: between the sidebar, the toolbar, the format bar, the page and the inspector
+// F6: between the toolbar, the sidebar, the format bar, the page and the inspector
 // ---------------------------------------------------------------------------
 
 const PANES = [
-  ".sidebar:not(.collapsed)",
   ".toolbar",
+  ".sidebar:not(.collapsed)",
   ".formatbar",
   ".viewport",
   ".findbar",
+  ".focus-bar",
   ".inspector:not(.collapsed)",
 ];
 
