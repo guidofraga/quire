@@ -222,7 +222,9 @@ jobs:
           # only used as the "notes" in latest.json
           releaseBody: Installers for Windows (.msi / .exe), Linux (.AppImage / .deb / .rpm) and macOS (.dmg). These builds are not code-signed yet.
           # latest.json: what the app checks for updates (only published releases count)
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
+          # the signatures are inside latest.json, which is where the app reads them
+          uploadUpdaterSignatures: false
           args: ${{ matrix.args }}
 
   # The `quire` command alone, for scripts and AI assistants (tools/package-cli.sh). Apart from
@@ -299,3 +301,7 @@ jobs:
               exit 1
             fi
           done
+          if ! jq -e '[.platforms[] | (.signature // "") != "" and (.url // "") != ""] | all' latest.json > /dev/null; then
+            echo "::error::latest.json has an entry with no signature or no address: the app would refuse that update"
+            exit 1
+          fi
