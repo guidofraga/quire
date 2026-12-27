@@ -48,7 +48,7 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>> {
             let start = i;
             while i < chars.len() {
                 let Some(&d) = chars.get(i) else { break };
-                if d.is_alphanumeric() || d == '_' || d == '$' || d == '°' {
+                if d.is_alphanumeric() || matches!(d, '_' | '$' | '°' | '′' | '″' | '‴') {
                     i += 1;
                 } else if d == '.' && chars.get(i + 1).is_some_and(|n| n.is_alphanumeric() || *n == '_') {
                     i += 2; // literal subscript: M.max

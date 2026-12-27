@@ -1091,6 +1091,17 @@ mod tests {
     }
 
     #[test]
+    fn a_prime_is_part_of_a_name() {
+        let units = UnitRegistry::new();
+        let names = |src: &str| -> Vec<String> {
+            formula_names(src, (3, 3), &units).unwrap_or_default().into_iter().map(|n| n.name).collect()
+        };
+        assert_eq!(names("V′*2 + f′.c + M″"), ["V′", "f′.c", "M″"]);
+        // not the cell A1
+        assert_eq!(names("A1′ + A1"), ["A1′"]);
+    }
+
+    #[test]
     fn errors() {
         let r = shown(&[&["=A1+1", "=B1", "=A2+1"], &["=SUM(", "=1+\"x\"", "=nosuch(1)"]]);
         assert_eq!(r[0][0], "!circular reference through A1");

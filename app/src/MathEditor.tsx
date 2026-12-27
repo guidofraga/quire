@@ -43,13 +43,14 @@ import {
 } from "./names";
 import type { Completion, UnitChoice } from "./types";
 import { latexToLinear } from "./clipboard";
-import { endsInName, lessPrime, nextPrime, primesIn, startsUnit } from "./primes";
+import { definedPrime, endsInName, knownPrimes, lessPrime, nextPrime, primesIn, startsUnit } from "./primes";
 import { commandsFor, completions, exact, isTemplate, type Sym } from "./symbols";
 import {
   commitBelow,
   commitEditing,
   convertEditing,
   definedNames,
+  isDefined,
   editClickPoint,
   editText,
   layout,
@@ -136,7 +137,7 @@ function typeInto(input: HTMLInputElement, text: string) {
     if (typePrime(input, ch)) {
       assignJustTyped = false;
     } else if (ch === ":") {
-      document.execCommand("insertText", false, ":=");
+      typeAssign(input, ":=");
       assignJustTyped = true;
     } else if (ch === "=" && assignJustTyped) {
       assignJustTyped = false;
@@ -145,6 +146,13 @@ function typeInto(input: HTMLInputElement, text: string) {
       document.execCommand("insertText", false, ch);
     }
   }
+}
+
+/** `:=` or `≡` typed; `f'c` in front of it, where no unit can be, is the name f′.c. */
+function typeAssign(input: HTMLInputElement, sign: string) {
+  const left = definedPrime(input.value.slice(0, input.selectionStart ?? 0));
+  if (left) input.setSelectionRange(0, input.selectionEnd);
+  document.execCommand("insertText", false, (left ?? "") + sign);
 }
 
 /** The line just after `'` was typed as a prime, and where: a unit's letter typed there makes it `'` again. */
@@ -329,8 +337,12 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
   // the id of its results and meanings, and the region being edited
   const viewId = untrack(() => props.line?.view ?? props.r.id);
   const owner = untrack(() => props.line?.owner ?? props.r.id);
-  const live = (text: string) => (props.line ? props.line.onInput(text) : setLive(props.r.id, text));
   const initial = untrack(() => props.line?.text ?? editText(props.r));
+  const live = (typed: string) => {
+    const text = knownPrimes(typed, isDefined, initial);
+    if (props.line) props.line.onInput(text);
+    else setLive(props.r.id, text);
+  };
   assignJustTyped = initial.endsWith(":=");
   createEffect(() => {
     input.focus();
@@ -730,14 +742,14 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
     }
     if (e.key === ":" && !e.ctrlKey) {
       e.preventDefault();
-      document.execCommand("insertText", false, ":=");
+      typeAssign(input, ":=");
       assignJustTyped = true;
     } else if (e.key === "=" && typedAssign) {
       e.preventDefault();
     } else if (e.key === "~") {
       // SMath's key for a global definition
       e.preventDefault();
-      document.execCommand("insertText", false, " ≡ ");
+      typeAssign(input, " ≡ ");
     } else if (
       e.key === " " &&
       !props.line &&

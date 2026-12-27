@@ -15,7 +15,7 @@ export const [replacement, setReplacement] = createSignal("");
 export const [matchCase, setMatchCase] = createSignal(true);
 export const [wholeWord, setWholeWord] = createSignal(false);
 
-const WORD = "[\\p{L}\\p{N}_]";
+const WORD = "[\\p{L}\\p{N}_′″‴]";
 
 function pattern(): RegExp | null {
   const q = query();

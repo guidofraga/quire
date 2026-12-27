@@ -25,7 +25,7 @@ import {
   rowLinear,
   rowText,
 } from "./mathLinear";
-import { endsInName, lessPrime, nextPrime, startsUnit } from "./primes";
+import { endsInName, lessPrime, nameAtEnd, nextPrime, primedName, startsUnit } from "./primes";
 import { exact } from "./symbols";
 
 // ---------------------------------------------------------------------------
@@ -89,6 +89,8 @@ export interface Node {
   ghost?: boolean;
   cols?: number;
   name?: string;
+  /** A unit whose `'` came right after a name (`f'c`): f′.c where the document defines that. */
+  primed?: boolean;
 }
 
 export type Atom = Glyph | Node;
@@ -825,10 +827,14 @@ class Ed {
       case ":":
         // `::=` is `≡`
         if (assign && glyph(this.prev()) === ":=") this.row.atoms.splice(this.i - 1, 1, gl("≡"));
-        else this.put(gl(":="));
+        else {
+          this.definePrime();
+          this.put(gl(":="));
+        }
         this.assign = true;
         return;
       case "~":
+        this.definePrime();
         return this.put(gl("≡"));
       case "=":
         return this.equals(assign, literal, beforeShow);
@@ -1348,6 +1354,23 @@ class Ed {
     this.leaveFor("'");
     this.keyword();
     this.quote("unit");
+    const unit = this.here.owner;
+    if (unit) unit.primed = true;
+  }
+
+  /** `f'c` in front of `:=`, where no unit can be, is the name f′.c. */
+  definePrime() {
+    const row = this.row;
+    const at = row.atoms.findIndex((a) => !isWordChar(a));
+    // after a unit a bracket was a product: `f'c(x)`
+    const rest = row.atoms.slice(at + 1, this.i).filter((a, k) => k > 0 || glyph(a) !== "*");
+    if (row !== this.line.main || at < 1 || rest.length > 1 || (rest[0] && rest[0].k !== "paren")) return;
+    const after = row.atoms.slice(this.i);
+    if (!asPrimed(row, at)) return;
+    const sub = row.atoms.findIndex((a) => a.k === "sub");
+    row.atoms.splice(sub + 1, Infinity, ...rest, ...after);
+    this.re();
+    this.set(row, sub + 1 + rest.length);
   }
 
   /** A `\name` shortcut ends: its symbol or template goes in its place, or its letters stay. */
@@ -2468,6 +2491,46 @@ export function typeText(s: EditState, text: string, literal = false): EditState
     e.type(ch, literal);
   }
   return e.done(s);
+}
+
+/** The unit at `at` as the subscript of the name before it, with a prime (`f'c` is f′.c), if `ok` says so. */
+function asPrimed(row: Row, at: number, ok: (name: string) => boolean = () => true): boolean {
+  const unit = row.atoms[at];
+  if (unit?.k !== "unit") return false;
+  let start = at;
+  while (start > 0 && isWordChar(row.atoms[start - 1])) start--;
+  const name = nameAtEnd(row.atoms.slice(start, at).map(glyph).join(""));
+  const inside = unit.slots[0].atoms;
+  if (!name || !inside.length || !inside.every(isWordChar) || !startsUnit(glyph(inside[0]))) return false;
+  if (!ok(primedName(name, inside.map(glyph).join("")))) return false;
+  const more = nextPrime(glyph(row.atoms[at - 1]));
+  row.atoms.splice(more ? at - 1 : at, more ? 2 : 1, gl(more ?? "′"), mkNode("sub", [mkRow([...inside])]));
+  return true;
+}
+
+/**
+ * Each `f'c` typed as the name f′.c, where the document defines it: `V'm` is V in metres only while
+ * there is no V′.m. One the caret is still in waits, unless `all`.
+ */
+export function knownPrimes(s: EditState, defined: (name: string) => boolean, all = false): EditState {
+  let found = false;
+  const primed = (a: Atom) => a.k === "unit" && !!a.primed;
+  forEachRow(s.line, (r) => (found ||= r.atoms.some(primed)));
+  if (!found) return s;
+  const line = copyLine(s.line);
+  const caret = { ...s.caret };
+  let changed = false;
+  forEachRow(line, (row) => {
+    for (let i = row.atoms.length - 1; i > 0; i--) {
+      const a = row.atoms[i];
+      if (a.k !== "unit" || !a.primed || (!all && a.slots[0].id === caret.row)) continue;
+      const length = row.atoms.length;
+      if (!asPrimed(row, i, defined)) continue;
+      changed = true;
+      if (caret.row === row.id && caret.i > i) caret.i += row.atoms.length - length;
+    }
+  });
+  return changed ? { ...s, line, caret, version: s.version + 1 } : s;
 }
 
 /** Pastes linear text at the caret (over the selection), as one step; `a/b + c` is (a/b) + c. */

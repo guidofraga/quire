@@ -328,7 +328,7 @@ export function tableFromHtml(
 
 export type Piece = { kind: "math"; text: string } | { kind: "text"; text: string };
 
-const DEFINITION = /^[\p{L}][\p{L}\p{N}_.'′″‴]*(\([^()]*\))?\s*(:=|≔|≡|::=|=|←)/u;
+const DEFINITION = /^[\p{L}][\p{L}\p{N}_.'’′″‴]*(\([^()]*\))?\s*(:=|≔|≡|::=|=|←)/u;
 const FIRST_WORD = /^([\p{L}][\p{L}\p{N}_.]*)\s/u;
 const MATHY = /(:=|=|[+\-*/^<>≤≥≠→]|\d)/;
 
@@ -370,7 +370,7 @@ export function piecesFromText(text: string, isProse: (s: string) => boolean): P
 // LaTeX → linear syntax
 // ---------------------------------------------------------------------------
 
-const LATEX_HINT = /\\[A-Za-z]+|\\[,;:!]|[_^]\{|^\s*\$.*\$\s*$|^\s*\\[[(]/s;
+const LATEX_HINT = /\\[A-Za-z]+|\\[,;:!]|[_^]\{|'_|^\s*\$.*\$\s*$|^\s*\\[[(]/s;
 
 /** Is this LaTeX (rather than linear math, which also has `^` and `_`)? */
 export const isLatex = (s: string) => LATEX_HINT.test(s);

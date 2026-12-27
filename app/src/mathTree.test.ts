@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  knownPrimes,
   cutSelection,
   empty,
   fromExpr,
@@ -187,6 +188,31 @@ describe("trees from text and from the engine's trees", () => {
     for (const text of ["V 'm", "10 'm", "9.81 'm/'s^2"]) expect(toLinear(fromLinear(text))).toBe(text);
     expect(toLinear(fromLinear("V':=5 kN"))).toBe("V′ := 5 kN");
     expect(toLinear(paste(empty(), "V' := 5 kN"))).toBe("V′ := 5 kN");
+  });
+
+  test("f'c in front of := is the name f′.c, and after it where that is defined", () => {
+    const typed = (keys: string) => toLinear(run(keys));
+    expect(typed("f'c:30 MPa")).toBe("f′.c := 30 MPa");
+    expect(typed("f'c:=30 MPa")).toBe("f′.c := 30 MPa");
+    expect(typed("A's:3 cm^2")).toBe("A′.s := 3 cm^2");
+    expect(typed("f''c28~1")).toBe("f″.c28 ≡ 1");
+    expect(typed("f'c(x):x")).toBe("f′.c(x) := x");
+    // no names a unit could be in: as before
+    expect(typed("10'm")).toBe("10 'm");
+    const known = (keys: string, all = false) => toLinear(knownPrimes(run(keys), (n) => n === "f′.c", all));
+    expect(known("s:0.85*f'c*b")).toBe("s := 0.85*f′.c*b");
+    expect(known("2f'c+1 MPa")).toBe("2 f′.c + 1 MPa");
+    expect(known("a/f'c+1")).toBe("a/f′.c + 1");
+    // the caret still in it: it may go on (`f'cm`), and the text has it as it is now
+    expect(known("s:f'c")).toBe("s := f 'c");
+    expect(known("s:f'c", true)).toBe("s := f′.c");
+    expect(known("s:f'cm+1")).toBe("s := f 'cm + 1");
+    // a space, or a number, keeps the unit
+    expect(known("f␣'c+1")).toBe("f 'c + 1");
+    expect(known("10'c+1")).toBe("10 'c + 1");
+    // typing goes on where it was
+    const s = knownPrimes(run("s:0.85*f'c*"), () => true);
+    expect(toLinear(key(s, "b"))).toBe("s := 0.85*f′.c*b");
   });
 
   test("an apostrophe is never dropped: with no unit it stays, for the engine to refuse", () => {
