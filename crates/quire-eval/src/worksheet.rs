@@ -55,6 +55,9 @@ pub struct Outcome {
     pub value: Option<Value>,
     /// The displayed result, when the region shows one.
     pub shown: Option<String>,
+    /// What a variable is worth on a line that shows no result (`M := q*L^2/8`), as the line
+    /// would show it with `=`. For lists of variables; nothing on the page reads it.
+    pub worth: Option<String>,
     /// Whether a line that is only a comparison holds, with or without `=` (a design check).
     /// SMath shows nothing for such a line, so documents in its marked mode never have one.
     pub check: Option<bool>,
@@ -109,6 +112,7 @@ impl Outcome {
             defines: None,
             value: None,
             shown: None,
+            worth: None,
             check: None,
             utilisation: None,
             error: None,
@@ -126,6 +130,20 @@ impl Outcome {
             captured: Vec::new(),
             choice: None,
         }
+    }
+}
+
+/// The most elements of a matrix written out for a list of variables.
+const MAX_WORTH: usize = 100;
+
+/// Whether a line gives one variable a value that can be written in a list: not a function, an
+/// element (`v[2]`) or a matrix too large to read.
+fn names_a_value(o: &Outcome) -> bool {
+    let one = o.defines.as_deref().is_some_and(|n| !n.contains(['(', '[', ',']));
+    one && match &o.value {
+        Some(Value::Matrix(m)) => m.data.len() <= MAX_WORTH,
+        Some(_) => true,
+        None => false,
     }
 }
 
@@ -386,6 +404,8 @@ struct UnitUse {
     own: Vec<Vec<String>>,
     reads: Vec<Vec<String>>,
     counts: Vec<(String, usize)>,
+    /// How many different units `vocab` can list, those results are shown in included.
+    all: usize,
 }
 
 pub struct Worksheet {
@@ -718,64 +738,80 @@ impl Worksheet {
             }
         }
         counts.sort_by_key(|c| std::cmp::Reverse(c.1));
-        UnitUse { own, reads, counts }
+        let names = counts.iter().map(|(n, _)| n.as_str());
+        let all = names.chain(regions.iter().filter_map(|r| r.display.unit.as_deref()));
+        let all = all.filter(|n| self.usable(n).is_some()).collect::<HashSet<_>>().len();
+        UnitUse { own, reads, counts, all }
+    }
+
+    /// The unit `name`, when a result can be written in it.
+    fn usable(&self, name: &str) -> Option<quire_units::Unit> {
+        self.units.lookup(name).filter(|u| u.offset == 0.0 && !u.dim.is_dimensionless())
     }
 
     /// The units region `i`'s result may be shown in, best first: those it is written with, then
     /// those of the definitions it reads (nearest first, a definition's result unit before the
     /// units it is written with), then the document's. `defined`: the region that defines each
-    /// name, as far as `i`.
-    fn vocab(
+    /// name, as far as `i`. `dim`: the list is for one quantity of this kind, and ends at the first
+    /// unit of it, which `working_unit` takes before any that follow.
+    fn vocab<'a>(
         &self,
-        use_: &UnitUse,
-        regions: &[MathInput],
+        use_: &'a UnitUse,
+        regions: &'a [MathInput],
         i: usize,
         defined: &HashMap<String, usize>,
+        dim: Option<quire_units::Dim>,
     ) -> Vec<WorkingUnit> {
-        let usable =
-            |name: &str| self.units.lookup(name).filter(|u| u.offset == 0.0 && !u.dim.is_dimensionless());
         let (own, reads) = (&use_.own, &use_.reads);
-        let no_names: Vec<String> = Vec::new();
         // breadth-first through the definitions this result reads; a unit a definition
         // is shown in (`σ` in MPa) comes before the units it is written with
-        let mut order: Vec<&str> = own.get(i).unwrap_or(&no_names).iter().map(String::as_str).collect();
-        let mut seen = vec![i];
+        let mut vocab: Vec<WorkingUnit> = Vec::new();
+        let mut named: HashSet<&str> = HashSet::new();
+        // a long chain of definitions is followed only as far as it can still say something
+        let mut settled = false;
+        let mut add = |name: &'a str| {
+            if !settled
+                && named.insert(name)
+                && let Some(unit) = self.usable(name)
+            {
+                settled = dim == Some(unit.dim);
+                vocab.push(WorkingUnit { name: name.to_string(), unit });
+            }
+            settled |= vocab.len() == use_.all;
+            settled
+        };
+        if own.get(i).into_iter().flatten().any(|n| add(n)) {
+            return vocab;
+        }
+        let mut seen = HashSet::from([i]);
         let mut frontier: Vec<usize> = Vec::new();
         for n in reads.get(i).into_iter().flatten() {
             if let Some(&d) = defined.get(n.as_str())
-                && !seen.contains(&d)
+                && seen.insert(d)
             {
-                seen.push(d);
                 frontier.push(d);
             }
         }
         while !frontier.is_empty() {
             let mut next = Vec::new();
             for d in frontier {
-                order.extend(regions.get(d).and_then(|r| r.display.unit.as_deref()));
-                order.extend(own.get(d).into_iter().flatten().map(String::as_str));
+                let shown_in = regions.get(d).and_then(|r| r.display.unit.as_deref());
+                let written_in = own.get(d).into_iter().flatten().map(String::as_str);
+                if shown_in.into_iter().chain(written_in).any(&mut add) {
+                    return vocab;
+                }
                 for n in reads.get(d).into_iter().flatten() {
                     if let Some(&e) = defined.get(n.as_str())
-                        && !seen.contains(&e)
                         && e < d
+                        && seen.insert(e)
                     {
-                        seen.push(e);
                         next.push(e);
                     }
                 }
             }
             frontier = next;
         }
-        order.extend(use_.counts.iter().map(|(n, _)| n.as_str()));
-        let mut vocab: Vec<WorkingUnit> = Vec::new();
-        for name in order {
-            if vocab.iter().any(|w| w.name == name) {
-                continue;
-            }
-            if let Some(unit) = usable(name) {
-                vocab.push(WorkingUnit { name: name.to_string(), unit });
-            }
-        }
+        use_.counts.iter().any(|(n, _)| add(n));
         vocab
     }
 
@@ -796,13 +832,29 @@ impl Worksheet {
                 defined.insert(key.to_string(), i);
             }
             let table = r.table.as_ref();
-            if table.is_none()
-                && r.plot.is_none()
-                && (!r.show || r.display.unit.is_some() || o.error.is_some() || o.value.is_none())
+            // what a line shows, or what its variable is worth when it shows nothing
+            let unshown = o.worth.is_some();
+            // without a unit there is none to choose
+            if unshown
+                && matches!(&o.value, Some(Value::Str(_)))
+                    | matches!(&o.value, Some(Value::Num(q)) if q.dim.is_dimensionless())
             {
                 continue;
             }
-            let vocab = self.vocab(&use_, regions, i, &defined);
+            if table.is_none()
+                && r.plot.is_none()
+                && ((!r.show && !unshown)
+                    || r.display.unit.is_some()
+                    || o.error.is_some()
+                    || o.value.is_none())
+            {
+                continue;
+            }
+            let dim = match &o.value {
+                Some(Value::Num(q)) if table.is_none() && r.plot.is_none() => Some(q.dim),
+                _ => None,
+            };
+            let vocab = self.vocab(&use_, regions, i, &defined, dim);
             if let Some(p) = &r.plot {
                 let pick = |dim: quire_units::Dim| {
                     crate::format::working_unit(dim, &vocab).map(|(_, text)| text.replace('\'', ""))
@@ -825,7 +877,7 @@ impl Worksheet {
             } else if let Some(v) = &o.value
                 && let Ok(text) = format_value_in(v, &r.display, &self.settings, &self.units, &vocab)
             {
-                o.shown = Some(text);
+                *(if unshown { &mut o.worth } else { &mut o.shown }) = Some(text);
             }
         }
     }
@@ -858,7 +910,7 @@ impl Worksheet {
                 defined.insert(key.to_string(), i);
             }
             if wanted.contains(&i) {
-                vocab_at.insert(i, self.vocab(&use_, regions, i, &defined));
+                vocab_at.insert(i, self.vocab(&use_, regions, i, &defined, None));
             }
         }
         let shows: Vec<bool> = out.iter().zip(regions).map(|(o, r)| r.show && o.shown.is_some()).collect();
@@ -1597,6 +1649,11 @@ impl Worksheet {
                     out.utilisation = self.utilisation(*op);
                 }
                 out.value = Some(v);
+                if !r.show && out.error.is_none() && names_a_value(&out) {
+                    out.worth = out.value.as_ref().and_then(|v| {
+                        crate::format::format_shown(v, &r.display, &self.settings, &self.units).ok()
+                    });
+                }
                 if let (Some(name), Expr::Define { lhs, .. }) = (&out.defines, e)
                     && matches!(**lhs, Expr::Ident(_) | Expr::Index(..))
                 {
