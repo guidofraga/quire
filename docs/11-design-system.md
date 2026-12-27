@@ -102,7 +102,7 @@ On a Mac the window's buttons are in the middle of the toolbar's height (`traffi
 |---|---|
 | over 840 px | Everything, with names |
 | 840 px or less | Math, Text and Insert keep their icons and lose their names |
-| 640 px or less | Zoom and Help leave the toolbar (they have keys and a menu); Share is an icon. When `beside` is this narrow, the Inspector lies over the page instead of squeezing it |
+| 640 px or less | Zoom and Help leave the toolbar (they have keys and a menu); Share is an icon; a note's name loses the sections before it. When `beside` is this narrow, the Inspector lies over the page instead of squeezing it |
 | 480 px or less | Checks are a count |
 
 Errors and failing checks never leave the toolbar, and the document's name is cut only when the buttons have already lost theirs. A dialog is at most 640 px wide, unless it compares things side by side, and at 640 px its categories move on top.

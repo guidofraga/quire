@@ -2860,7 +2860,7 @@ input[type="checkbox"]:disabled {
   display: flex;
   justify-content: space-between;
   gap: var(--space-3);
-  width: calc(100% + 12px);
+  width: calc(100% + 2 * var(--space-2));
   margin: 0 calc(-1 * var(--space-2));
   padding: var(--space-1) var(--space-2);
   border: 0;
@@ -2986,7 +2986,6 @@ button.insp-stat:hover {
 }
 
 .cm-item.open .cm-shortcut {
-  margin-left: var(--space-6);
   color: rgba(255, 255, 255, 0.8);
 }
 
@@ -4886,6 +4885,12 @@ table.sheet.formatted tbody td.filled.filled {
   .status .zoom,
   .status .help-btn,
   .share-label {
+    display: none;
+  }
+
+  /* the note's own name, not the sections it is in: the sidebar shows those */
+  .crumb,
+  .crumb-sep {
     display: none;
   }
 
