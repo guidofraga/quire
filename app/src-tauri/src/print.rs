@@ -160,6 +160,51 @@ unsafe fn borderless(info: &objc2_app_kit::NSPrintInfo, paper: Paper) -> Result<
     Ok(())
 }
 
+/// Tells `run` that the print dialog has closed and its job is done.
+#[cfg(target_os = "macos")]
+mod ended {
+    use std::ffi::c_void;
+    use std::sync::mpsc::Sender;
+
+    use objc2::rc::Retained;
+    use objc2::runtime::Bool;
+    use objc2::{MainThreadOnly, define_class, msg_send};
+    use objc2_app_kit::NSPrintOperation;
+    use objc2_foundation::{MainThreadMarker, NSObject};
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements, and this class implements no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "QuirePrintEnded"]
+        pub struct PrintEnded;
+
+        impl PrintEnded {
+            #[unsafe(method(printOperationDidRun:success:contextInfo:))]
+            fn did_run(&self, _op: &NSPrintOperation, _success: Bool, context: *mut c_void) {
+                if !context.is_null() {
+                    // SAFETY: the box `start` handed over with this delegate; AppKit calls this once.
+                    let done = unsafe { Box::from_raw(context.cast::<Sender<()>>()) };
+                    let _ = done.send(());
+                }
+            }
+        }
+    );
+
+    thread_local! {
+        /// AppKit doesn't keep the delegate alive, so there is one for as long as the app runs.
+        static DELEGATE: std::cell::OnceCell<Retained<PrintEnded>> = const { std::cell::OnceCell::new() };
+    }
+
+    pub fn delegate(mtm: MainThreadMarker) -> Retained<PrintEnded> {
+        DELEGATE.with(|d| {
+            // SAFETY: NSObject's plain initializer.
+            d.get_or_init(|| unsafe { msg_send![PrintEnded::alloc(mtm), init] }).clone()
+        })
+    }
+}
+
+/// Start the print operation. `done` hears when a dialog has closed, printed or cancelled.
 #[cfg(target_os = "macos")]
 unsafe fn start(
     webview: *mut std::ffi::c_void,
@@ -167,13 +212,14 @@ unsafe fn start(
     paper: Paper,
     save_to: Option<&Path>,
     title: &str,
+    done: Option<std::sync::mpsc::Sender<()>>,
 ) -> Result<(), String> {
     use objc2::runtime::AnyObject;
     use objc2_app_kit::{
         NSPrintInfo, NSPrintJobDisposition, NSPrintJobSavingURL, NSPrintSaveJob, NSPrintingPaginationMode,
         NSWindow,
     };
-    use objc2_foundation::{NSCopying, NSPoint, NSRect, NSSize, NSString, NSURL};
+    use objc2_foundation::{MainThreadMarker, NSCopying, NSPoint, NSRect, NSSize, NSString, NSURL};
     use objc2_web_kit::WKWebView;
 
     // SAFETY: Tauri hands us the live WKWebView and its NSWindow on the main thread.
@@ -230,29 +276,47 @@ unsafe fn start(
             eprintln!("quire: print kept the printer's paper: {e}");
         }
     }
-    // SAFETY: no delegate and no context pointer.
+    let delegate = match done {
+        Some(done) => {
+            let mtm = MainThreadMarker::new().ok_or("printing must start on the main thread")?;
+            Some((ended::delegate(mtm), Box::into_raw(Box::new(done))))
+        }
+        None => None,
+    };
+    // SAFETY: the delegate lives as long as the app and has the method named, which takes the
+    // boxed sender back; without one there is no context pointer either.
     unsafe {
         op.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
             window,
-            None,
-            None,
-            std::ptr::null_mut(),
+            delegate.as_ref().map(|(d, _)| (**d).as_ref()),
+            delegate.as_ref().map(|_| objc2::sel!(printOperationDidRun:success:contextInfo:)),
+            delegate.as_ref().map_or(std::ptr::null_mut(), |(_, done)| done.cast()),
         );
     }
     Ok(())
 }
 
+/// Print, or save as PDF. With a dialog it returns once that has closed: WebKit draws its preview
+/// and its pages from the page as it is by then, so the print layout has to stay up until the end.
+/// A PDF's file is waited for by the caller.
 #[cfg(target_os = "macos")]
 fn run(window: &WebviewWindow, paper: Paper, save_to: Option<PathBuf>, title: String) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let (done, closed) = std::sync::mpsc::channel();
+    let dialog = save_to.is_none();
     window
         .with_webview(move |wv| {
+            let done = dialog.then_some(done);
             // SAFETY: with_webview runs on the main thread with valid native handles.
-            let r = unsafe { start(wv.inner(), wv.ns_window(), paper, save_to.as_deref(), &title) };
+            let r = unsafe { start(wv.inner(), wv.ns_window(), paper, save_to.as_deref(), &title, done) };
             let _ = tx.send(r);
         })
         .map_err(|e| e.to_string())?;
-    rx.recv().map_err(|e| e.to_string())?
+    rx.recv().map_err(|e| e.to_string())??;
+    if dialog {
+        closed.recv().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// The macOS print job finishes asynchronously; wait until the file exists and stops growing.

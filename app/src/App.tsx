@@ -620,13 +620,22 @@ async function exportWord() {
   }
 }
 
+/** The print dialog is open: ⌘P again doesn't queue a second one behind it. */
+let printDialog = false;
+
 async function printDocument() {
-  await withPrintLayout(async () => {
-    // Print stays a dialog everywhere; only macOS hands the job to the native print engine
-    if (isTauri && isMac) await api.print(paperPoints(layout().geom), docTitle());
-    // blocks until the dialog closes, so the print layout stays up while it previews
-    else window.print();
-  });
+  if (printDialog) return;
+  printDialog = true;
+  try {
+    await withPrintLayout(async () => {
+      // Print stays a dialog everywhere; only macOS hands the job to the native print engine.
+      // Both end when the dialog closes, so the print layout stays up while it previews and prints
+      if (isTauri && isMac) await api.print(paperPoints(layout().geom), docTitle());
+      else window.print();
+    });
+  } finally {
+    printDialog = false;
+  }
 }
 
 async function runExportJob(job: { open: string; pdf: string }) {
