@@ -360,6 +360,13 @@
   border-color: var(--accent);
 }
 
+/* what overflows at the side is hidden, and the foot of a "g" is not */
+.var-math,
+.var-worth {
+  padding-block: var(--space-1);
+  margin-block: calc(-1 * var(--space-1));
+}
+
 .var-worth {
   min-width: 0;
   overflow: hidden;
