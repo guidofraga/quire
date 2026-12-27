@@ -8,7 +8,7 @@ import {
   resultFieldHtml,
   joined,
 } from "./fields";
-import { escapeText } from "./richtext";
+import { escapeText } from "./djotText";
 import { loadDoc, setState } from "./store";
 import type { Doc, Expr, RegionView } from "./types";
 

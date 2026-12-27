@@ -1,8 +1,13 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { isMac } from "./api";
 import { arrowFocus, fromKeyboard } from "./a11y";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { closeMenu, type MenuItem, type MenuItems, menu } from "./menu";
+import { shortcutLabel } from "./shortcuts";
+
+/** An item's icon gives way to its ✓ or verdict. */
+const drawsIcon = (i: MenuItem) => !!i.icon && !i.checked && i.status === undefined;
 
 /** One row of a menu: its check or verdict, label and shortcut, or a › for a submenu. */
 function Row(props: { item: MenuItem; gutter: boolean; open?: boolean; onClick: () => void; onEnter?: () => void }) {
@@ -20,7 +25,7 @@ function Row(props: { item: MenuItem; gutter: boolean; open?: boolean; onClick: 
       onClick={() => props.onClick()}
       onPointerEnter={() => props.onEnter?.()}
     >
-      <Show when={props.gutter}>
+      <Show when={props.gutter && !drawsIcon(item())}>
         <span
           class="cm-check"
           classList={{ pass: item().status === true, fail: item().status === false }}
@@ -29,6 +34,7 @@ function Row(props: { item: MenuItem; gutter: boolean; open?: boolean; onClick: 
           {item().status !== undefined ? (item().status ? "✓" : "✗") : item().checked ? "✓" : ""}
         </span>
       </Show>
+      <Show when={drawsIcon(item()) && item().icon}>{(name) => <Icon name={name()} class="cm-icon" />}</Show>
       <span class="cm-label">
         <Show when={item().status !== undefined}>
           <span class="sr-only">{item().status ? t("menu.passes") : t("menu.fails")}</span>
@@ -39,7 +45,11 @@ function Row(props: { item: MenuItem; gutter: boolean; open?: boolean; onClick: 
         </Show>
       </span>
       <span class="cm-shortcut" aria-hidden={item().submenu ? "true" : undefined}>
-        {item().submenu ? <Icon name="chevronRight" size={12} class="cm-sub" /> : (item().shortcut ?? "")}
+        {item().submenu ? (
+          <Icon name="chevronRight" size={12} class="cm-sub" />
+        ) : (
+          shortcutLabel(item().shortcut ?? "", isMac)
+        )}
       </span>
     </button>
   );
@@ -68,8 +78,10 @@ function Dots(props: { item: MenuItem; onEnter?: () => void }) {
   );
 }
 
-/** Only menus with a checkable item (or a check's verdict) reserve the ✓ column. */
+/** Only menus with a checkable item (or a check's verdict) have room for a ✓. */
 const hasChecks = (items: MenuItems) => items.some((i) => !!i && (i.checked !== undefined || i.status !== undefined));
+/** A ✓ and an icon share one column, so every label starts at the same place. */
+const hasLead = (items: MenuItems) => hasChecks(items) || items.some((i) => !!i?.icon);
 
 /** The rows of a menu level, in the order the menu draws them. */
 const ROWS = ":scope > .cm-item, :scope > .cm-sep, :scope > .cm-dots";
@@ -153,7 +165,7 @@ export function ContextMenu() {
         if (!subEl) return;
         const w = subEl.getBoundingClientRect().width;
         const right = s.box.right + w < window.innerWidth;
-        fit(subEl, right ? s.box.right - 2 : s.box.left - w + 2, s.box.top - 6);
+        fit(subEl, right ? s.box.right - 2 : s.box.left - w + 2, s.box.top - 5);
       });
     }),
   );
@@ -216,7 +228,7 @@ export function ContextMenu() {
           <div
             ref={el}
             class="context-menu"
-            classList={{ "has-checks": hasChecks(m().items) }}
+            classList={{ "has-checks": hasChecks(m().items), "has-lead": hasLead(m().items) }}
             role="menu"
             style={{ left: `${m().x}px`, top: `${m().y}px` }}
             onContextMenu={(e) => e.preventDefault()}
@@ -230,7 +242,7 @@ export function ContextMenu() {
                 ) : (
                   <Row
                     item={item}
-                    gutter={hasChecks(m().items)}
+                    gutter={hasLead(m().items)}
                     open={sub()?.at === i()}
                     onClick={() => (item.submenu ? openSub(i(), true) : item.run?.())}
                     onEnter={() => (item.submenu ? openSub(i(), false) : setSub(null))}
@@ -244,7 +256,7 @@ export function ContextMenu() {
               <div
                 ref={subEl}
                 class="context-menu"
-                classList={{ "has-checks": hasChecks(s().items) }}
+                classList={{ "has-checks": hasChecks(s().items), "has-lead": hasLead(s().items) }}
                 role="menu"
                 aria-label={m().items[s().at]?.label}
                 style={{ left: `${s().box.right}px`, top: `${s().box.top}px` }}
@@ -257,7 +269,7 @@ export function ContextMenu() {
                     ) : item.dots ? (
                       <Dots item={item} />
                     ) : (
-                      <Row item={item} gutter={hasChecks(s().items)} onClick={() => item.run?.()} />
+                      <Row item={item} gutter={hasLead(s().items)} onClick={() => item.run?.()} />
                     )
                   }
                 </For>

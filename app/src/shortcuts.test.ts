@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Keys, shortcutCommand } from "./shortcuts";
+import { type Keys, shortcutCommand, shortcutLabel, textShortcut } from "./shortcuts";
 import menu from "../src-tauri/src/main.rs?raw";
 
 // The native menu's shortcuts, read from the desktop app's source so the two can't drift. An item
@@ -165,6 +165,13 @@ describe("shortcutCommand", () => {
       expect(shortcutCommand(altGr("m", "KeyM"), false)).toBe("insert_comment");
       expect(shortcutCommand(altGr("µ", "KeyM"), false)).toBe("");
     });
+    it("types a backslash wherever AltGr has it, and Ctrl+Alt+\\ is focus mode where the key is its own", () => {
+      // Spanish: AltGr+º; Swiss: AltGr+<; and by its state on a key that could be either
+      expect(shortcutCommand(altGr("\\", "Backquote"), false, true)).toBe("");
+      expect(shortcutCommand(altGr("\\", "IntlBackslash"), false, true)).toBe("");
+      expect(shortcutCommand(altGr("\\", "Backslash", true), false, true)).toBe("");
+      expect(shortcutCommand(altGr("\\", "Backslash"), false)).toBe("focus_mode");
+    });
     it("keeps Ctrl+Alt+letter on a German keyboard (letters are not AltGr there)", () => {
       expect(shortcutCommand(altGr("t", "KeyT"), false)).toBe("insert_table");
     });
@@ -202,5 +209,47 @@ describe("text formatting keys (U8, U9)", () => {
     // Ctrl+Alt+digit and Ctrl+Alt+. with an AltGr-typed character are typing, the rest are not commands
     expect(text.map((e) => shortcutCommand(e, false))).toEqual(text.map(() => ""));
     expect(text.map((e) => shortcutCommand({ ...e, ctrlKey: false, metaKey: true }, true))).toEqual(text.map(() => ""));
+  });
+});
+
+describe("shortcutLabel", () => {
+  it("shows a shortcut as the Mac draws it", () => {
+    expect(shortcutLabel("⌥⌘\\", true)).toBe("⌥⌘\\");
+  });
+
+  it("names the keys everywhere else, Ctrl first", () => {
+    expect(shortcutLabel("⌘S", false)).toBe("Ctrl+S");
+    expect(shortcutLabel("⌥⌘\\", false)).toBe("Ctrl+Alt+\\");
+    expect(shortcutLabel("⇧⌘Z", false)).toBe("Ctrl+Shift+Z");
+    expect(shortcutLabel("⌘↩", false)).toBe("Ctrl+Enter");
+  });
+
+  it("leaves keys without a modifier as they are", () => {
+    expect(shortcutLabel("F3", false)).toBe("F3");
+  });
+});
+
+describe("textShortcut", () => {
+  const press = (key: string, code: string, mods: Partial<Keys> = {}): Keys => ({
+    key,
+    code,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    ...mods,
+  });
+
+  it("knows a selected text box's shortcuts on each system", () => {
+    expect(textShortcut(press("¡", "Digit1", { metaKey: true, altKey: true }), true)).toBe("fmt_h1");
+    expect(textShortcut(press("1", "Digit1", { ctrlKey: true, altKey: true }), false)).toBe("fmt_h1");
+    expect(textShortcut(press("b", "KeyB", { metaKey: true }), true)).toBe("fmt_bold");
+    expect(textShortcut(press("&", "Digit7", { ctrlKey: true, shiftKey: true }), false)).toBe("fmt_numbers");
+  });
+
+  it("leaves AltGr, other keys and the other system's key alone", () => {
+    expect(textShortcut(press("}", "Digit0", { ctrlKey: true, altKey: true }), false)).toBe("");
+    expect(textShortcut(press("0", "Digit0", { metaKey: true }), true)).toBe("");
+    expect(textShortcut(press("b", "KeyB", { ctrlKey: true }), true)).toBe("");
   });
 });

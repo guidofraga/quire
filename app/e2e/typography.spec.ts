@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "./test";
 import { choose } from "./select";
+import { pane } from "./pane";
 
 const REGIONS = [
   { id: "ttl", kind: "text", at: [0, 0], text: "{.title}\n# Beam design" },
@@ -164,6 +165,7 @@ test("Document Settings switches the whole page to the sans, and the page lays o
   const sheet = (await page.locator(".sheet").first().boundingBox())!;
   await page.mouse.click(sheet.x + sheet.width / 2, sheet.y + sheet.height - 150, { button: "right" });
   await page.getByRole("menuitem", { name: "Document Settings…" }).click();
+  await pane(page, "Typography");
   const font = page.getByRole("combobox", { name: "Font", exact: true });
   await expect(font).toHaveAttribute("data-value", "serif");
   await choose(page, font, "sans");
@@ -212,6 +214,7 @@ test("a custom font is typed by name, and the bundled faces stand in where it is
   await page.evaluate(() =>
     (window as unknown as { __quire: { runCommand: (id: string) => void } }).__quire.runCommand("document_settings"),
   );
+  await pane(page, "Typography");
   await choose(page, page.getByRole("combobox", { name: "Font", exact: true }), "custom");
   const family = page.getByRole("textbox", { name: "Font family" });
   await expect(family).toHaveValue("");

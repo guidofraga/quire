@@ -253,10 +253,7 @@ test("a .quire folder zipped by mail opens as a copy, and Save makes one .quirez
 test("a new note in a notebook of .quire folders (kept in Git) is a folder too", async ({ page }) => {
   const book = notebookWith("One");
   await page.goto(`/?notebook=${encodeURIComponent(book)}`);
-  await page
-    .locator(".sb-icon", { hasText: "" })
-    .and(page.getByRole("button", { name: "New note", exact: true }))
-    .click();
+  await page.getByRole("button", { name: "New note", exact: true }).click();
   const field = page.getByRole("textbox", { name: "Name" });
   await expect(field).toBeFocused();
   await field.fill("Two");

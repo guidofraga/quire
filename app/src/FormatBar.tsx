@@ -3,6 +3,7 @@
 // selected, Equation (the galleries) for math, Arrange for several regions; with nothing
 // selected it is hidden. It takes no room, so the page never moves, and it moves to the foot
 // of the page area when the caret would be under it. Every control is also in the menus and ⌘K.
+import { shortcutLabel } from "./shortcuts";
 import { AllSelection, type Command } from "prosemirror-state";
 import {
   createEffect,
@@ -307,7 +308,7 @@ const ALIGN_ICONS: Record<Align, string> = {
 };
 
 /** The text region that formatting applies to when no text is being edited. */
-const selectedText = () =>
+export const selectedText = () =>
   state.selection.length === 1 && !state.editing
     ? layout().byId.get(state.selection[0])?.region.kind === "text"
       ? state.selection[0]
@@ -348,7 +349,7 @@ async function applyMath(text: string, template = false) {
 }
 
 /** Run a text command; with a text box selected (not being edited), apply it to the whole box. */
-async function applyText(cmd: Command) {
+export async function applyText(cmd: Command) {
   if (activeView()) return run(cmd);
   const id = selectedText();
   if (!id) return;
@@ -650,17 +651,9 @@ function FontMenu() {
   );
 }
 
-/** Modifier symbols as written for Windows and Linux, in the order they are pressed. */
-const KEY_WORDS: [string, string][] = [
-  ["⌘", "Ctrl+"], // i18n-ignore
-  ["⌥", "Alt+"], // i18n-ignore
-  ["⇧", "Shift+"], // i18n-ignore
-];
-
 /** A tooltip with its shortcut, written for the keyboard in use (⇧⌘ on a Mac, Ctrl+Shift+ elsewhere). */
 function hint(name: string, keys: string): string {
-  const words = KEY_WORDS.map(([sym, word]) => (keys.includes(sym) ? word : "")).join("");
-  return `${name}  ${isMac ? keys : words + keys.replace(/[⌘⌥⇧]/g, "")}`;
+  return `${name}  ${shortcutLabel(keys, isMac)}`;
 }
 
 /** Add, change or remove the link at the selection. */

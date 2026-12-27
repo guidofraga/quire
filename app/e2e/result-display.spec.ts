@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "./test";
 import { choose } from "./select";
 import { idle } from "./idle";
+import { pane } from "./pane";
 
 let dir = "";
 test.beforeEach(() => {
@@ -114,7 +115,9 @@ test("the Inspector sets the display, and follows the document's default", async
   await page.evaluate(() =>
     (window as unknown as { __quire: { runCommand: (id: string) => void } }).__quire.runCommand("document_settings"),
   );
-  const docSelect = page.getByRole("dialog", { name: "Document settings" }).getByRole("combobox", { name: "Display" });
+  const settings = page.getByRole("dialog", { name: "Document settings" });
+  await pane(settings, "Results");
+  const docSelect = settings.getByRole("combobox", { name: "Display" });
   await expect(docSelect).toHaveAttribute("data-value", "formula-result");
   await choose(page, docSelect, "substituted");
   await expectDrawn(page, "Show All with Values");
@@ -240,6 +243,7 @@ test("a display changes how lines are drawn, never where regions are or the orde
   const before = await places();
   const errors = page.getByRole("button", { name: /\d+ errors?/ });
   await page.keyboard.press("Meta+Alt+,");
+  await pane(page, "Results");
   const docSelect = page.getByRole("combobox", { name: "Display" });
   for (const mode of ["substituted", "result", "name-result", "formula", "substituted"]) {
     await choose(page, docSelect, mode);

@@ -2,6 +2,7 @@
 // menu and the empty Inspector; edits apply as they are made.
 import { expect, type Page, test } from "./test";
 import { choose } from "./select";
+import { pane } from "./pane";
 
 async function blank(page: Page) {
   await page.goto("/");
@@ -39,7 +40,9 @@ test("Page setup from the right-click menu changes the orientation", async ({ pa
   await page.getByRole("menuitem", { name: "Page Setup…" }).click();
   const dialog = page.getByRole("dialog", { name: "Page setup" });
   await expect(dialog).toBeVisible();
+  await pane(dialog, "Header");
   await expect(dialog.getByRole("button", { name: "Edit header and footer" })).toBeVisible();
+  await pane(dialog, "Paper");
   await choose(page, dialog.getByRole("combobox", { name: "Orientation" }), "landscape");
   await expect.poll(async () => (await doc(page)).page?.orientation).toBe("landscape");
   await page.keyboard.press("Escape");

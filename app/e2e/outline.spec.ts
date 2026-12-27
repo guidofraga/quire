@@ -10,7 +10,7 @@ const outline = (page: Page) => page.getByRole("navigation", { name: "Document o
 const items = (page: Page) => outline(page).getByRole("treeitem");
 
 async function showSidebar(page: Page) {
-  await page.getByRole("button", { name: "Show the sidebar" }).click();
+  await page.getByRole("button", { name: "Sidebar", exact: true }).click();
   await expect(outline(page)).toBeVisible();
 }
 

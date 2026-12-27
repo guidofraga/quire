@@ -155,6 +155,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `Guard.tsx` | Draws a notice in place of a region or panel that fails to draw, so the rest of the window goes on. |
 | `Region.tsx` | One region on the page; dispatches on `kind` (`math`, `text`, `image`, `table`, `toc`, `plot2d`, `plot3d`, `solve`, `choice`, `area`, `pagebreak`). A region split across pages is its own element, clipped to the first part, plus a `RegionPart` on each later page (a table's rows under its header row, or a window onto the lines of text); `measureCuts` finds where it may be cut. |
 | `MathEditor.tsx` | Typing math: linear editing, Greek, LaTeX shortcuts, prose detection, ambiguity notes. |
+| `djotText.ts` | Plain text written as Djot that reads as the same words (`literalText`). |
 | `richtext.ts` | Text regions: ProseMirror in the editor, Djot in the document (`toDjot`). Unchanged blocks are written back as their source; what the editor can't represent is kept as uneditable blocks. `richtext.cases.json` holds round-trip cases shared with the Rust tests in `text.rs`. |
 | `TableEditor.tsx` | The spreadsheet grid. Evaluation is in `quire-eval/src/sheet`. |
 | `CellFormula.tsx`, `cellEditor.ts` | A cell's formula while it is written: `MathInPlace` with the keys of a cell, and what the grid and it know of each other. |
@@ -200,6 +201,8 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `Welcome.tsx`, `thumbnail.ts` | The Welcome screen; each template's first page in miniature, drawn from the template's JSON alone (no evaluation or rendering, so it is cheap and works offline and on the web). |
 | `openTemplate.ts` | Opens a template in your language, with your name and company in place of the stand-ins. |
 | `TemplatesDialog.tsx`, `SettingsDialog.tsx`, `HelpDialog.tsx`, `RefPicker.tsx`, `ResultPicker.tsx`, `Updates.tsx` | Dialogs and banners (`ResultPicker.tsx`: Insert ▸ Result of a Variable…). |
+| `Panes.tsx` | The categories at the side of Settings, Document settings and Page setup, one shown at a time. |
+| `focusMode.ts` | Focus mode (⌥⌘\): the page without the toolbar, the sidebar and the Inspector; which commands end it. |
 | `icons.tsx` | The chrome's 16 px line icons, inline SVG (the palette, the Welcome screen). |
 | `ContextMenu.tsx`, `menu.ts`, `Popover.tsx`, `Tooltip.tsx`, `Completion.tsx`, `FindBar.tsx` | Small floating UI. |
 | `symbols.ts`, `insert.ts` | The symbol and structure catalogue behind the galleries and `\name` shortcuts. |
@@ -221,7 +224,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 
 | File | What lives there |
 |---|---|
-| `a11y.ts` | `useModal` (focus traps), `arrowFocus`, F6 between panes, `announce` for the live region. |
+| `a11y.ts` | `useModal` (focus traps, and dialogs moved by their header: `movable`), `arrowFocus`, F6 between panes, `announce` for the live region. |
 | `speech.ts`, `describe.ts` | Math in words; a region in a sentence. Both in the interface's language (`speech.*`, `describe.*` in `i18n/locales`). |
 
 **Styling.** Everything is in `styles.css`, except the outline (`outline.css`) and the dark page (`dark-page.css`, a setting: a colour on the page that isn't a token needs its dark value there): design tokens on `:root` with dark values under `prefers-color-scheme: dark` (blocks add their own dark overrides where needed), then one block per part of the window (toolbar, canvas, regions, format bar, inspector, sidebar…), the accessibility block (high contrast) and the motion block at the end. Section headers (`/* ==== notebook sidebar */`) make it searchable.
