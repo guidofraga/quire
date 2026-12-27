@@ -99,6 +99,8 @@ test.describe("canvas menu", () => {
 
   test("the submenu flips to the left near the right edge and menus stay inside the window", async ({ page }) => {
     await blank(page);
+    // letters as wide as some systems' (Linux): the menus are wider than the least they can be
+    await page.addStyleTag({ content: ".context-menu * { letter-spacing: 0.6px }" });
     const size = page.viewportSize()!;
     await page.mouse.click(size.width - 30, size.height - 6, { button: "right" });
     await insertRow(page).hover();

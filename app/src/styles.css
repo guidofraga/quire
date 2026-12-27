@@ -2942,7 +2942,10 @@ button.insp-stat:hover {
 .context-menu {
   position: fixed;
   z-index: 100;
+  /* its own width even against the window's edge, where it is measured before it is placed */
+  width: max-content;
   min-width: 220px;
+  max-width: calc(100vw - 8px);
   max-height: calc(100vh - 8px);
   overflow-y: auto;
   padding: var(--space-1);
