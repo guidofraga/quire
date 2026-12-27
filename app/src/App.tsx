@@ -310,6 +310,8 @@ export async function openPath(path: string) {
     await flushBeforeLeaving();
     if (!current()) return;
     reportOpened(path, opened);
+    // a file opened from the Finder, or by any other way, shows: not the Welcome screen over it
+    setWelcomeOpen(false);
     if (isSmathPath(path)) return openImported(doc, path);
     if (isZipPath(path)) return openCopy(doc, path);
     loadDoc(doc, path);
