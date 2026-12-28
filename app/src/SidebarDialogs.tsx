@@ -56,10 +56,14 @@ function useEscape(close: () => void) {
   onCleanup(() => window.removeEventListener("keydown", onKey, true));
 }
 
-/** Focus goes back to the tree's row for the item once a dialog closes. */
+/** Focus goes back to the tree's row for the item once a dialog closes, unless a Tab has moved on by then. */
 function refocus(rel: string | undefined) {
   if (!rel) return;
-  setTimeout(() => document.querySelector<HTMLElement>(`.nb-tree [data-rel="${CSS.escape(rel)}"]`)?.focus());
+  setTimeout(() => {
+    const now = document.activeElement;
+    if (now && now !== document.body && !now.closest(".nb-tree, [role=alertdialog], [role=dialog], .key-sink")) return;
+    document.querySelector<HTMLElement>(`.nb-tree [data-rel="${CSS.escape(rel)}"]`)?.focus();
+  });
 }
 
 export function SidebarDialogs() {

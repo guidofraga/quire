@@ -3,6 +3,7 @@
 // selected, Equation (the galleries) for math, Arrange for several regions; with nothing
 // selected it is hidden. It takes no room, so the page never moves, and it moves to the foot
 // of the page area when the caret would be under it. Every control is also in the menus and ⌘K.
+import { keysOf } from "./hotkeys";
 import { shortcutLabel } from "./shortcuts";
 import { AllSelection, type Command } from "prosemirror-state";
 import {
@@ -447,7 +448,7 @@ function TextMoreGroup() {
       <LinkButton />
       {/* the two features that make a report's prose live, otherwise only a shortcut away (#154) */}
       <Btn
-        title={hint(t("format.inlineMath"), "⇧⌘M")}
+        title={hint(t("format.inlineMath"), keysOf("insert_math"))}
         disabled={!editing()}
         hiddenLabel
         onClick={() => runAppCommand("insert_math")}
@@ -457,7 +458,7 @@ function TextMoreGroup() {
         </span>
       </Btn>
       <Btn
-        title={hint(t("format.crossReference"), "⇧⌘R")}
+        title={hint(t("format.crossReference"), keysOf("insert_ref"))}
         disabled={!editing()}
         onClick={() => runAppCommand("insert_ref")}
       >
@@ -653,7 +654,7 @@ function FontMenu() {
 
 /** A tooltip with its shortcut, written for the keyboard in use (⇧⌘ on a Mac, Ctrl+Shift+ elsewhere). */
 function hint(name: string, keys: string): string {
-  return `${name}  ${shortcutLabel(keys, isMac)}`;
+  return keys ? `${name}  ${shortcutLabel(keys, isMac)}` : name;
 }
 
 /** Add, change or remove the link at the selection. */

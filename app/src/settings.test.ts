@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePrefs, resetPrefs, setPref, withDefaults } from "./settings";
+import { parsePrefs, prefs, resetPrefs, setPref, withDefaults } from "./settings";
 import type { Doc } from "./types";
 
 describe("math editor preference", () => {
@@ -50,5 +50,26 @@ describe("new documents' font", () => {
     expect(withDefaults(blank).styles).toEqual({ typography: 2 });
     resetPrefs();
     expect(withDefaults(blank).styles).toEqual({ typography: 2 });
+  });
+});
+
+describe("shortcuts chosen in Settings ▸ Keyboard", () => {
+  it("are kept, without what isn't a shortcut", () => {
+    const keys = { insert_plot: "⌘D", duplicate: "", save: "S", open: 3, help: "F5" };
+    expect(parsePrefs(JSON.stringify({ keys })).keys).toEqual({ insert_plot: "⌘D", duplicate: "", help: "F5" });
+    for (const bad of [null, "x", 4, ["⌘D", 2]]) expect(() => parsePrefs(JSON.stringify({ keys: bad }))).not.toThrow();
+    expect(parsePrefs(JSON.stringify({ keys: null, theme: "dark" }))).toMatchObject({ keys: {}, theme: "dark" });
+  });
+
+  it("are replaced whole, one put back to the default included, and go with all defaults", () => {
+    setPref("keys", { insert_plot: "⌘D", duplicate: "" });
+    setPref("keys", { duplicate: "" });
+    expect({ ...prefs.keys }).toEqual({ duplicate: "" });
+    resetPrefs();
+    expect({ ...prefs.keys }).toEqual({});
+    // and the defaults were not changed by it
+    setPref("keys", { open: "F5" });
+    expect(parsePrefs(null).keys).toEqual({});
+    resetPrefs();
   });
 });

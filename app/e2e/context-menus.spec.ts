@@ -38,7 +38,7 @@ test.describe("canvas menu", () => {
     const sub = menus(page).nth(1);
     await expect(sub).toHaveAccessibleName("Insert");
     const names = await sub.getByRole("menuitem").allTextContents();
-    expect(names.map((n) => n.replace(/[⌥⌘↩]+[A-Z]?|(Ctrl|Alt)\+.*$/g, "").trim())).toEqual([
+    expect(names.map((n) => n.replace(/[⌥⇧⌘↩]+[A-Z]?|(Ctrl|Alt)\+.*$/g, "").trim())).toEqual([
       "Image…",
       "Table",
       "Table from Excel or CSV…",

@@ -12,8 +12,6 @@ export interface Command {
   id: string;
   /** Its words in the catalogs, shown in the interface's language. */
   label: Key;
-  /** Its shortcut, shown on the right. */
-  keys: string;
   area: Area;
   icon: IconName;
 }

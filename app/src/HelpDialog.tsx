@@ -1,8 +1,9 @@
 // Help ▸ Quire Help: a one-page quick reference.
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { useModal } from "./a11y";
-import { api, isMac, isTauri, isWeb } from "./api";
+import { api, isMac, isTauri } from "./api";
 import { fold } from "./fold";
+import { keyLabel } from "./hotkeys";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { flash } from "./store";
@@ -15,22 +16,34 @@ const alt = isMac ? "⌥" : "Alt+";
 
 type Row = [string, string];
 
+/** The keys of these commands now ("⌘F / ⌥⌘F"), without those that have none. */
+const keysFor = (...ids: string[]) => ids.map(keyLabel).filter(Boolean).join(" / ");
+/** A command's keys in words ("{keys} in text"), or "". */
+const inText = (words: "help.keys.ref.keys" | "help.writing.toText.keys", id: string) =>
+  keyLabel(id) && t(words, { keys: keyLabel(id) });
+/** Without the rows of commands left with no keys. */
+const withAny = (rows: Row[]) => rows.filter(([keys]) => keys);
+
 // tables of rows built where they are shown, so they follow the interface's language
-const writing = (): Row[] => [
-  [t("help.writing.click.keys"), t("help.writing.click")],
-  [t("help.writing.word.keys"), t("help.writing.word")],
-  ['"', t("help.writing.quote")],
-  [t("help.writing.inline.keys", { keys: `${shift}${mod}M` }), t("help.writing.inline")],
-  ["Return", t("help.writing.return")],
-  ["Tab / ⇧Tab", t("help.writing.tab")],
-  ["Ctrl+G", t("help.writing.greek")],
-  ["\\alpha, \\sqrt, \\int…", t("help.writing.latex")],
-  ["\\text, \\plot, \\table", t("help.writing.mathCommands")],
-  ["\\choice, \\slider, \\field", t("help.writing.lineCommands")],
-  ["\\math, \\ref", t("help.writing.textCommands")],
-  [t("help.writing.toText.keys", { keys: `${shift}${mod}T` }), t("help.writing.toText")],
-  [t("help.writing.cellMath.keys"), t("help.writing.cellMath")],
-];
+const writing = (): Row[] =>
+  withAny([
+    [t("help.writing.click.keys"), t("help.writing.click")],
+    [t("help.writing.word.keys"), t("help.writing.word")],
+    ['"', t("help.writing.quote")],
+    [
+      keyLabel("insert_math") ? t("help.writing.inline.keys", { keys: keyLabel("insert_math") }) : "$",
+      t("help.writing.inline"),
+    ],
+    ["Return", t("help.writing.return")],
+    ["Tab / ⇧Tab", t("help.writing.tab")],
+    ["Ctrl+G", t("help.writing.greek")],
+    ["\\alpha, \\sqrt, \\int…", t("help.writing.latex")],
+    ["\\text, \\plot, \\table", t("help.writing.mathCommands")],
+    ["\\choice, \\slider, \\field", t("help.writing.lineCommands")],
+    ["\\math, \\ref", t("help.writing.textCommands")],
+    [inText("help.writing.toText.keys", "insert_text"), t("help.writing.toText")],
+    [t("help.writing.cellMath.keys"), t("help.writing.cellMath")],
+  ]);
 
 const syntax = (): Row[] => [
   ["L : 6 m", t("help.math.define")],
@@ -104,39 +117,39 @@ const tables = (): Row[] => [
   [t("help.tables.excel.keys"), t("help.tables.excel")],
 ];
 
-const keys = (): Row[] => [
-  [`${mod}K`, t("help.keys.palette")],
-  ["Tab / ⇧Tab", t("help.keys.tab")],
-  [t("help.keys.select.keys", { keys: alt }), t("help.keys.select")],
-  ["F2", t("help.keys.f2")],
-  ["F6 / ⇧F6", t("help.keys.panes")],
-  [isMac ? "⇧F10" : "Shift+F10", t("help.keys.contextMenu")],
-  [t("help.keys.definition.keys", { keys: mod }), t("help.keys.definition")],
-  [`${mod}F / ${alt}${mod}F`, t("help.keys.find")],
-  [isMac ? "⌘G / ⇧⌘G" : "F3 / Shift+F3", t("help.keys.findNext")],
-  [`${mod}'`, t("help.keys.nextError")],
-  [`${alt}${mod}R`, t("help.keys.display")],
-  [`${mod}D`, t("help.keys.duplicate")],
-  [`${alt}${mod}T`, t("help.keys.table")],
-  [`${alt}${mod}P`, t("help.keys.plot")],
-  [t("help.keys.ref.keys", { keys: `${shift}${mod}R` }), t("help.keys.ref")],
-  ["Enter / F2, Esc", t("help.keys.cell")],
-  // a browser keeps ⇧⌘N, ⇧⌘T and ⇧⌘P for itself: on the web only what reaches the page is listed
-  ...(isWeb ? [] : ([[`${shift}${mod}N`, t("help.keys.template")]] as Row[])),
-  [isWeb ? `${shift}${mod}M` : `${shift}${mod}M / ${shift}${mod}T`, t("help.keys.insert")],
-  ...(isWeb ? [] : ([[`${shift}${mod}P`, t("help.keys.view")]] as Row[])),
-  [t("help.keys.text.keys", { mod, shift, alt }), t("help.keys.text")],
-  [t("help.keys.grid.keys", { mod }), t("help.keys.grid")],
-  [`${alt}${mod}I`, t("help.keys.inspector")],
-  [`${mod}E`, t("help.keys.pdf")],
-  [`${shift}${mod}I`, t("help.keys.image")],
-  [`${mod}P`, t("help.keys.print")],
-  [t("help.keys.move.keys"), t("help.keys.move")],
-  [t("help.keys.resize.keys", { mod, shift }), t("help.keys.resize")],
-  [t("help.keys.plot3d.keys"), t("help.keys.plot3d")],
-  [t("help.keys.pan.keys"), t("help.keys.pan", { mod })],
-  [t("help.keys.free.keys", { mod }), t("help.keys.free")],
-];
+const keys = (): Row[] =>
+  withAny([
+    [`${mod}K`, t("help.keys.palette")],
+    ["Tab / ⇧Tab", t("help.keys.tab")],
+    [t("help.keys.select.keys", { keys: alt }), t("help.keys.select")],
+    ["F2", t("help.keys.f2")],
+    ["F6 / ⇧F6", t("help.keys.panes")],
+    [isMac ? "⇧F10" : "Shift+F10", t("help.keys.contextMenu")],
+    [t("help.keys.definition.keys", { keys: mod }), t("help.keys.definition")],
+    [keysFor("find", "find_replace"), t("help.keys.find")],
+    [keysFor("find_next", "find_prev"), t("help.keys.findNext")],
+    [keysFor("next_error"), t("help.keys.nextError")],
+    [keysFor("display_next"), t("help.keys.display")],
+    [keysFor("duplicate"), t("help.keys.duplicate")],
+    [keysFor("insert_table"), t("help.keys.table")],
+    [keysFor("insert_plot"), t("help.keys.plot")],
+    [inText("help.keys.ref.keys", "insert_ref"), t("help.keys.ref")],
+    ["Enter / F2, Esc", t("help.keys.cell")],
+    [keysFor("new_from_template"), t("help.keys.template")],
+    [keysFor("insert_math", "insert_text"), t("help.keys.insert")],
+    [keysFor("page_view"), t("help.keys.view")],
+    [t("help.keys.text.keys", { mod, shift, alt }), t("help.keys.text")],
+    [t("help.keys.grid.keys", { mod }), t("help.keys.grid")],
+    [keysFor("toggle_inspector"), t("help.keys.inspector")],
+    [keysFor("export_pdf"), t("help.keys.pdf")],
+    [keysFor("insert_image"), t("help.keys.image")],
+    [keysFor("print"), t("help.keys.print")],
+    [t("help.keys.move.keys"), t("help.keys.move")],
+    [t("help.keys.resize.keys", { mod, shift }), t("help.keys.resize")],
+    [t("help.keys.plot3d.keys"), t("help.keys.plot3d")],
+    [t("help.keys.pan.keys"), t("help.keys.pan", { mod })],
+    [t("help.keys.free.keys", { mod }), t("help.keys.free")],
+  ]);
 
 const notebook = (): Row[] => [
   [t("help.notebook.drag.keys"), t("help.notebook.drag")],
