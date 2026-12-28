@@ -409,6 +409,8 @@ export default {
     "help.writing.greek": "convierte la letra anterior al cursor en griega (a → α)",
     "help.writing.latex": "los nombres LaTeX se convierten al pulsar espacio",
     "help.writing.mathCommands": "en una fórmula: cambiar a texto, graficar esta función, insertar una tabla",
+    "help.writing.lineCommands":
+      "en una línea de fórmula: pasa a ser lista de opciones, control deslizante o campo numérico",
     "help.writing.textCommands": "en texto: fórmula en vivo, referencia cruzada",
     "help.writing.toText.keys": "{keys} al escribir una fórmula",
     "help.writing.toText": "convierte la línea en texto; el clic derecho convierte cualquier región",
@@ -485,7 +487,7 @@ export default {
     "help.keys.palette": "paleta de comandos: comandos, variables, símbolos",
     "help.keys.tab": "región siguiente / anterior (al editar: una vez rellenos los huecos ?)",
     "help.keys.select.keys": "{keys}Flechas",
-    "help.keys.select": "selecciona la región más cercana en esa dirección; Intro edita, Esc sale",
+    "help.keys.select": "selecciona la región más cercana en esa dirección; Intro edita, Esc sigue debajo de ella",
     "help.keys.panes":
       "entre la barra de herramientas, la barra de formato, la página y el inspector; Esc vuelve a la página",
     "help.keys.contextMenu": "el menú de clic derecho de la selección",

@@ -37,10 +37,21 @@ export function stepRegion(from: string | null, by: 1 | -1): string | null {
   return list[at + by]?.id ?? null;
 }
 
-/** The nearest region in a direction from `from`, favouring ones straight ahead. */
-export function nearestRegion(from: string, dx: number, dy: number): string | null {
+/** The region of a selection that ends lowest on the page: what "below the selection" is below. */
+export function lowest(ids: string[]): string | null {
+  const own = boxes().filter((b) => ids.includes(b.id));
+  return own.sort((a, b) => b.y + b.h - (a.y + a.h))[0]?.id ?? null;
+}
+
+/** The nearest region in a direction from `from` (a region, or the insertion point), favouring ones straight ahead. */
+export function nearestRegion(from: string | [number, number], dx: number, dy: number): string | null {
   const all = boxes();
-  const a = all.find((b) => b.id === from);
+  let a: Box | undefined;
+  if (typeof from === "string") a = all.find((b) => b.id === from);
+  else {
+    const [x, y] = layout().toScene(...from);
+    a = { id: "", x, y, w: 4, h: 4 };
+  }
   if (!a) return null;
   const cx = a.x + a.w / 2;
   const cy = a.y + a.h / 2;
@@ -56,10 +67,12 @@ export function nearestRegion(from: string, dx: number, dy: number): string | nu
         ? b.y - (a.y + a.h)
         : a.y - (b.y + b.h);
     const along = dx ? (b.x + b.w / 2 - cx) * dx : (b.y + b.h / 2 - cy) * dy;
-    if (along <= 0 || ahead < -Math.min(a.w, a.h, 8)) continue;
     const across = dx
       ? Math.max(0, b.y - (a.y + a.h), a.y - (b.y + b.h))
       : Math.max(0, b.x - (a.x + a.w), a.x - (b.x + b.w));
+    // one that lies partly over this one, in the same column, is still the next above or below it
+    const over = dy !== 0 && across === 0 && (b.y - a.y) * dy > 8;
+    if (along <= 0 || (ahead < -Math.min(a.w, a.h, 8) && !over)) continue;
     const cost = Math.max(0, ahead) + across * 3;
     if (!best || cost < best[0]) best = [cost, b.id];
   }

@@ -1973,16 +1973,17 @@ export function commitBelow(id: string) {
 }
 
 /** The insertion point under a region, in line with it, as after Enter on its last line. */
-export function underRegion(id: string) {
+export function underRegion(id: string): boolean {
   const el = document.querySelector<HTMLElement>(`[data-region="${CSS.escape(id)}"]`);
   const p = layout().byId.get(id);
-  if (!p || !el) return;
+  if (!p || !el) return false;
   // the rendering that replaced the editor, error line included: not a fixed line height
   const h = el.offsetHeight;
   // on the paper in page view, as placeAt keeps a click; the page breaks below by itself
   const caret: [number, number] = [Math.min(p.x, maxContentX()), Math.ceil((p.y + h) / GRID) * GRID + GRID];
   leftBox = { id, caret };
   setState({ caret, selection: [] });
+  return true;
 }
 
 /** ↑ right after leaving a box: edit it again, caret at the end. */

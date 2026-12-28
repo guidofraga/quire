@@ -68,7 +68,9 @@ export function readOptions(text: string, defined: Set<string> = new Set()): str
     .map((o) => o.trim())
     .filter(Boolean)
     .map((o) => {
-      if (/^[-+−]?\d+,\d+(?![\d.,])/.test(o) && !/[(\[]/.test(o)) return o.replace(",", ".");
+      // `1,500` may be one and a half or fifteen hundred: left as typed, the engine asks for a point
+      const thousands = /^[-+−]?[1-9]\d{0,2},\d{3}(?!\d)/.test(o);
+      if (/^[-+−]?\d+,\d+(?![\d.,])/.test(o) && !thousands && !/[(\[]/.test(o)) return o.replace(",", ".");
       const names = o.match(/[\p{L}_][\p{L}\p{N}_.′″‴]*/gu) ?? [];
       const word = /^[\p{L}_]/u.test(o) && !/["([]/.test(o) && !names.some((n) => defined.has(n) || /^(pi|π)$/.test(n));
       return word ? JSON.stringify(o) : o;

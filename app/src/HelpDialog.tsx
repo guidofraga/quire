@@ -26,6 +26,7 @@ const writing = (): Row[] => [
   ["Ctrl+G", t("help.writing.greek")],
   ["\\alpha, \\sqrt, \\int…", t("help.writing.latex")],
   ["\\text, \\plot, \\table", t("help.writing.mathCommands")],
+  ["\\choice, \\slider, \\field", t("help.writing.lineCommands")],
   ["\\math, \\ref", t("help.writing.textCommands")],
   [t("help.writing.toText.keys", { keys: `${shift}${mod}T` }), t("help.writing.toText")],
   [t("help.writing.cellMath.keys"), t("help.writing.cellMath")],

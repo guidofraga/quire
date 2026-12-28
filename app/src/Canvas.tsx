@@ -13,7 +13,7 @@ import { forwardTypingToTable } from "./TableEditor";
 import { RegionBox, resizable, resizeBy } from "./Region";
 import { announce } from "./a11y";
 import { isMac } from "./api";
-import { nearestRegion, stepRegion } from "./nav";
+import { lowest, nearestRegion, stepRegion } from "./nav";
 import { editPlot } from "./Plot";
 import { focusPlot3d } from "./Plot3D";
 import { Sheet } from "./Sheet";
@@ -55,6 +55,7 @@ import {
   touch,
   placeAt,
   snap,
+  underRegion,
   startEditing,
   state,
   toggleArea,
@@ -717,30 +718,34 @@ export function Canvas() {
     return !target.closest("input, textarea, button, select, [role=dialog], [role=menu]");
   }
 
+  /** Off the selection, with the insertion point under it: what is typed next goes there. */
+  function leaveSelection() {
+    const last = lowest(state.selection);
+    // in a collapsed area it has no place on the page
+    if (!last || !underRegion(last)) setState({ selection: [], caret: [36, snap(contentBottom() + LINE)] });
+    focusCanvas();
+  }
+
   function onKeyDown(e: KeyboardEvent) {
     // a header or footer being edited keeps its keys (HeaderFooterBand.tsx)
     if (state.editing || state.hfEditing || !aimedAtPage(e.target)) return;
     const sel = state.selection;
-    // a choice selected: Enter, Space or ⌥↓ opens its list (Choice.tsx)
+    // a choice selected: Enter or Space opens its list (Choice.tsx); ⌥↓ goes on to the next region
     if (
       sel.length === 1 &&
       layout().byId.get(sel[0])?.region.kind === "choice" &&
       !e.metaKey &&
       !e.ctrlKey &&
-      (((e.key === "Enter" || e.key === " ") && !e.altKey && !e.shiftKey) || (e.key === "ArrowDown" && e.altKey))
+      !e.altKey &&
+      !e.shiftKey &&
+      (e.key === "Enter" || e.key === " ")
     ) {
       e.preventDefault();
       openChoice(sel[0]);
       return;
     }
-    // a slider or a field on the selected line: Space or ⌥↓ takes the keyboard to it (Control.tsx)
-    if (
-      sel.length === 1 &&
-      !e.metaKey &&
-      !e.ctrlKey &&
-      ((e.key === " " && !e.altKey) || (e.key === "ArrowDown" && e.altKey)) &&
-      focusControl(sel[0])
-    ) {
+    // a slider or a field on the selected line: Space takes the keyboard to it (Control.tsx)
+    if (sel.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === " " && focusControl(sel[0])) {
       e.preventDefault();
       return;
     }
@@ -770,8 +775,11 @@ export function Canvas() {
     };
     if (e.altKey && !e.metaKey && !e.ctrlKey && way[e.key]) {
       e.preventDefault();
-      const next = sel.length ? nearestRegion(sel[sel.length - 1], ...way[e.key]) : stepRegion(null, 1);
+      const from = sel.length ? sel[sel.length - 1] : state.caret;
+      const next = from ? nearestRegion(from, ...way[e.key]) : stepRegion(null, 1);
       if (next) selectInView(next);
+      // past the last one: under it, to go on writing
+      else if (sel.length && e.key === "ArrowDown") leaveSelection();
       return;
     }
     // ⌘↩ on the page: a page break (not a menu accelerator: in text, ⌘↩ continues below the box)
@@ -793,8 +801,11 @@ export function Canvas() {
       return;
     }
     if (e.key === "Escape") {
-      setState({ selection: [], caret: null });
-      // leaving the page's selection: Tab starts again from the top
+      e.preventDefault();
+      // the insertion point stays, so typing always lands somewhere
+      if (sel.length) leaveSelection();
+      else focusCanvas();
+      // Tab starts again from the top
       tabFrom = null;
       return;
     }

@@ -564,7 +564,7 @@ A choice defines a variable the reader picks from a list on the page, drawn `sec
 
 **Evaluation.** The choice runs where it sits in reading order, like any definition: the math below it sees the variable, the math above it doesn't, and picking another option works out everything below again. `value` is matched against the options by its text, then, for a quantity, by its value (`0.407 m` finds `407 mm`). A `value` no longer in the list (a row deleted or renamed) is an error on the choice, and the variable is an error below it: the choice never moves to another option by itself. A `source` not defined above, not a matrix, or with fewer columns than `column` is an error that says so.
 
-**On the page and in exports.** The page draws `name ≔` and the option picked in a field with a ▾; the list opens with a click, or with Enter, Space or ⌥↓ when the choice is selected. Printed, in the PDF and in Word, the choice is its definition as text, `sec ≔ W310×52`, with no field. A string is drawn without quotes.
+**On the page and in exports.** The page draws `name ≔` and the option picked in a field with a ▾; the list opens with a click, or with Enter or Space when the choice is selected. Printed, in the PDF and in Word, the choice is its definition as text, `sec ≔ W310×52`, with no field. A string is drawn without quotes.
 
 **Earlier versions** don't know `choice`: they show it as a placeholder box, evaluate nothing for it (so the math below that uses its variable says it is not defined), and save it back unchanged (§7).
 

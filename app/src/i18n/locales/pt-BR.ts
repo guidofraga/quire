@@ -398,6 +398,7 @@ export default {
     "help.writing.greek": "converte a letra antes do cursor em letra grega (a → α)",
     "help.writing.latex": "nomes LaTeX são convertidos ao digitar espaço",
     "help.writing.mathCommands": "em fórmulas: mudar para texto, plotar esta função, inserir uma tabela",
+    "help.writing.lineCommands": "numa linha de fórmula: vira lista de opções, controle deslizante ou campo numérico",
     "help.writing.textCommands": "no texto: fórmula viva, referência cruzada",
     "help.writing.toText.keys": "{keys} ao digitar uma fórmula",
     "help.writing.toText": "transforma a linha em texto; o clique direito converte qualquer região",
@@ -474,7 +475,7 @@ export default {
     "help.keys.palette": "paleta de comandos: comandos, variáveis, símbolos",
     "help.keys.tab": "região seguinte / anterior (editando: depois de preencher os campos ?)",
     "help.keys.select.keys": "{keys}Setas",
-    "help.keys.select": "seleciona a região mais próxima nessa direção; Enter edita, Esc sai",
+    "help.keys.select": "seleciona a região mais próxima nessa direção; Enter edita, Esc continua abaixo dela",
     "help.keys.panes":
       "alterna entre a barra de ferramentas, a barra de formatação, a página e o inspetor; Esc volta à página",
     "help.keys.contextMenu": "o menu de contexto da seleção",
