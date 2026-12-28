@@ -3796,6 +3796,182 @@ button.insp-stat:hover {
   border-top: 1px solid var(--chrome-border);
 }
 
+/* Settings ▸ Keyboard: the search stays at the top while the list goes under it */
+.key-head {
+  position: sticky;
+  /* over the pane's own padding, so that no row shows above it */
+  top: calc(-1 * var(--space-4));
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: calc(-1 * var(--space-4));
+  padding: var(--space-4) 0 var(--space-3);
+  background: var(--chrome);
+}
+
+.key-search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-l);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-l);
+  background: var(--field);
+}
+
+.key-search:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid var(--focus-ring);
+}
+
+.key-search svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.key-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--field-ink);
+  font: var(--text-body) / var(--line-body) var(--font-ui);
+}
+
+.key-reset-all {
+  flex: none;
+  height: var(--control-l);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--accent-text);
+  font: var(--text-small) / var(--line-small) var(--font-ui);
+}
+
+.key-list h4 {
+  margin: var(--space-4) 0 var(--space-1);
+  padding-left: var(--space-2);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: var(--line-caption);
+  color: var(--muted);
+}
+
+.key-list section:first-child h4 {
+  margin-top: 0;
+}
+
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-l);
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border-radius: var(--radius-m);
+}
+
+.key-row:hover,
+.key-row:focus-within {
+  background: var(--button);
+}
+
+.key-row.choosing {
+  background: var(--accent-soft);
+}
+
+.key-row > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.key-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.key-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-width: var(--control-l);
+  height: var(--control-m);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--muted);
+  font: var(--text-small) / var(--line-small) var(--font-ui);
+}
+
+.key-row:not(.choosing) .key-button:hover {
+  background: var(--button-hover);
+}
+
+.key-row.choosing .key-button {
+  color: var(--accent-text);
+}
+
+/* a key: a light face with the edge of its side under it */
+.key-button kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--chrome-border);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-s);
+  background: var(--field);
+  color: var(--chrome-ink);
+  font: var(--text-small) / var(--line-small) var(--font-ui);
+}
+
+.key-reset {
+  display: inline-flex;
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--muted);
+}
+
+.key-reset:hover,
+.key-reset-all:hover {
+  background: var(--button-hover);
+}
+
+.key-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-1) var(--space-2) calc(var(--space-8) + var(--space-1));
+  font-size: var(--text-small);
+  line-height: var(--line-small);
+  color: var(--muted);
+}
+
+.key-note[role="alert"] {
+  color: var(--chrome-ink);
+}
+
+.key-none {
+  margin: var(--space-8) 0;
+  color: var(--muted);
+  text-align: center;
+}
+
 .history-foot .settings-note {
   margin: 0;
 }

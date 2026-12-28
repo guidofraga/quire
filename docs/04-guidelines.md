@@ -127,8 +127,8 @@ Units go in the table in `quire-units/src/db.rs`, constants in `quire-eval/src/c
 
 1. Handle its id in `runCommand` in `App.tsx`.
 2. Add it to the native menu in `app/src-tauri/src/main.rs` (`menu()`), with an accelerator if it has one.
-3. Add it to `COMMANDS` in `Palette.tsx`, in its area and with an icon from `icons.tsx`, so ⌘K finds it.
-4. If it has a shortcut, map it in `browserShortcuts` in `App.tsx` too, so the browser setup and the e2e tests can use it.
+3. Add it to `COMMANDS` in `commandList.ts`, in its area and with an icon from `icons.tsx`, so ⌘K finds it and Settings ▸ Keyboard can give it a shortcut.
+4. Most commands need no shortcut of their own: people can choose one. If it has one, add it to `DEFAULTS` in `shortcuts.ts` too (a test checks it is the menu's). Where a shortcut is shown, ask `hotkeys.ts` for it (`keysOf`, `keyLabel`), never write it out: it may have been changed.
 
 ### Add a backend call
 

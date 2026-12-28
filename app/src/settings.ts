@@ -1,6 +1,7 @@
 // App-wide preferences (Quire ▸ Settings…), kept on this machine, not in documents.
 import { createSignal } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createStore, reconcile } from "solid-js/store";
+import { type CustomKeys, isShortcut } from "./shortcuts";
 import type { Doc } from "./types";
 import { withTextStyle } from "./typography";
 
@@ -51,6 +52,8 @@ export interface Prefs {
   company: string;
   /** The interface's language (i18n/index.ts): "system", or a catalog's tag such as "pt-BR". */
   uiLang: string;
+  /** Shortcuts chosen in Settings ▸ Keyboard, by command ("" for none); the others are Quire's (hotkeys.ts). */
+  keys: CustomKeys;
 }
 
 const DEFAULTS: Prefs = {
@@ -77,6 +80,7 @@ const DEFAULTS: Prefs = {
   author: "",
   company: "",
   uiLang: "system",
+  keys: {},
 };
 
 const KEY = "quire.prefs";
@@ -94,9 +98,11 @@ export function parsePrefs(raw: string | null): Prefs {
     // 10 pt was the default before documents were typeset, stored with every other preference:
     // it meant "the default", not a choice
     if (stored.size === 10) stored.size = 0;
+    const keys = stored.keys && typeof stored.keys === "object" ? Object.entries(stored.keys) : [];
+    stored.keys = Object.fromEntries(keys.filter(([, k]) => k === "" || (typeof k === "string" && isShortcut(k))));
     return stored;
   } catch {
-    return { ...DEFAULTS };
+    return { ...DEFAULTS, keys: {} };
   }
 }
 
@@ -104,7 +110,7 @@ function load(): Prefs {
   try {
     return parsePrefs(localStorage.getItem(KEY));
   } catch {
-    return { ...DEFAULTS };
+    return { ...DEFAULTS, keys: {} };
   }
 }
 
@@ -112,7 +118,8 @@ const [prefs, setPrefs] = createStore<Prefs>(load());
 export { prefs };
 
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
-  setPrefs(key, value);
+  // an object is replaced, not merged with the one before
+  setPrefs(key, (typeof value === "object" ? reconcile(value) : value) as Prefs[K]);
   try {
     localStorage.setItem(KEY, JSON.stringify(prefs));
   } catch {
@@ -123,7 +130,8 @@ export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
 
 /** Every setting as Quire comes, but for your name and company: those are not choices. */
 export function resetPrefs() {
-  setPrefs({ ...DEFAULTS, author: prefs.author, company: prefs.company });
+  setPrefs("keys", reconcile({}));
+  setPrefs({ ...DEFAULTS, keys: {}, author: prefs.author, company: prefs.company });
   try {
     localStorage.setItem(KEY, JSON.stringify({ author: prefs.author, company: prefs.company }));
   } catch {

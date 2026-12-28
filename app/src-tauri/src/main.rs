@@ -618,8 +618,39 @@ fn export_job() -> Option<(PathBuf, PathBuf)> {
     Some((input, output))
 }
 
+/// A command in the menu, with the shortcut the user chose (Settings ▸ Keyboard) or `accel`, its
+/// own. One the system can't read leaves the item without a shortcut, never the app without a menu.
 fn item(app: &AppHandle, l: &Labels, id: &str, accel: Option<&str>) -> tauri::Result<MenuItem<Wry>> {
-    MenuItem::with_id(app, id, l.get(id), true, accel)
+    let chosen = app
+        .try_state::<MenuKeys>()
+        .and_then(|keys| keys.lock().unwrap_or_else(PoisonError::into_inner).get(id).cloned());
+    match chosen {
+        Some(keys) if keys.is_empty() => MenuItem::with_id(app, id, l.get(id), true, None::<&str>),
+        Some(keys) => MenuItem::with_id(app, id, l.get(id), true, Some(&keys))
+            .or_else(|_| MenuItem::with_id(app, id, l.get(id), true, None::<&str>)),
+        None => MenuItem::with_id(app, id, l.get(id), true, accel),
+    }
+}
+
+/// The shortcuts chosen in Settings ▸ Keyboard, by command; "" for none.
+type MenuKeys = Mutex<HashMap<String, String>>;
+
+/// The UI started, or a shortcut was chosen: the menu shows and answers to the keys in use.
+#[tauri::command]
+fn set_menu_keys(
+    app: AppHandle,
+    chosen: State<'_, MenuKeys>,
+    keys: HashMap<String, String>,
+) -> CmdResult<()> {
+    {
+        let mut now = chosen.lock().unwrap_or_else(PoisonError::into_inner);
+        if *now == keys {
+            return Ok(());
+        }
+        *now = keys;
+    }
+    app.set_menu(menu(&app).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// File ▸ Open Recent, refilled whenever the UI's list changes, and the paths it lists (kept
@@ -1096,6 +1127,7 @@ fn main() {
         .manage::<Requests>(Mutex::new(OpenRequests { ready: false, pending }))
         .manage::<Chosen>(Mutex::new(chosen))
         .manage::<MenuLabels>(MenuLabels::default())
+        .manage::<MenuKeys>(MenuKeys::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -1203,7 +1235,8 @@ fn main() {
             clear_recovery,
             open_release_notes,
             open_issues,
-            set_menu_labels
+            set_menu_labels,
+            set_menu_keys
         ])
         .build(context);
     let app = match built {

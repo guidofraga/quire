@@ -25,6 +25,7 @@ import { Select } from "./controls";
 import { prefs, setPref, type Prefs } from "./settings";
 import { flash } from "./store";
 import { phone } from "./phone";
+import { keyLabel } from "./hotkeys";
 import { t as tr } from "./i18n";
 import type { Doc } from "./types";
 
@@ -67,7 +68,6 @@ const folderOf = (path: string) => {
 };
 
 const mod = isMac ? "⌘" : "Ctrl+";
-const shift = isMac ? "⇧" : "Shift+";
 
 /** A row's square icon. */
 const tile = (name: IconName) => (
@@ -78,9 +78,11 @@ const tile = (name: IconName) => (
 
 /** A shortcut on the right of a row, as a menu shows it; the button's name leaves it out. */
 const key = (keys: string): JSX.Element => (
-  <kbd class="welcome-key" aria-hidden="true">
-    {keys}
-  </kbd>
+  <Show when={keys}>
+    <kbd class="welcome-key" aria-hidden="true">
+      {keys}
+    </kbd>
+  </Show>
 );
 
 export function Welcome(props: Props) {
@@ -176,7 +178,7 @@ function Screen(props: Props) {
                 <span>
                   <b>{tr("welcome.blank")}</b>
                 </span>
-                {key(`${mod}N`)}
+                {key(keyLabel("new"))}
               </button>
             </Show>
             <Show when={!isWeb}>
@@ -193,7 +195,7 @@ function Screen(props: Props) {
                 <b>{tr("welcome.open")}</b>
                 <small>{tr("welcome.openKinds")}</small>
               </span>
-              {key(`${mod}O`)}
+              {key(keyLabel("open"))}
             </button>
             <Show when={!isWeb}>
               <button class="welcome-item" onClick={() => void run(openNotebookDialog)}>
@@ -201,7 +203,7 @@ function Screen(props: Props) {
                 <span>
                   <b>{tr("welcome.openNotebook")}</b>
                 </span>
-                {key(`${shift}${mod}O`)}
+                {key(keyLabel("open_notebook"))}
               </button>
               <h3>{tr("welcome.recent")}</h3>
               <Show when={recent.length} fallback={<p class="welcome-empty">{tr("welcome.noRecent")}</p>}>
@@ -275,7 +277,7 @@ function Screen(props: Props) {
             </label>
           </Show>
           <span class="welcome-hint welcome-keys">
-            {mod}K {tr("welcome.commands")} · {isMac ? "⌘?" : "F1"} {tr("welcome.help")}
+            {mod}K {tr("welcome.commands")} {keyLabel("help") && `· ${keyLabel("help")} ${tr("welcome.help")}`}
           </span>
         </div>
       </div>

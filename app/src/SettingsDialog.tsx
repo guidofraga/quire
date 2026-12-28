@@ -4,6 +4,7 @@ import { useModal } from "./a11y";
 import { directPdf } from "./api";
 import { Check, Field, Select } from "./controls";
 import { FontPicker, LANGS, Num, Text } from "./Inspector";
+import { KeyboardPane } from "./KeyboardPane";
 import { type Pane, Panes } from "./Panes";
 import { presetOf } from "./typography";
 import {
@@ -135,6 +136,7 @@ function Dialog() {
         </>
       ),
     },
+    { id: "keyboard", title: () => t("settings.keyboard"), icon: "keyboard", body: () => <KeyboardPane /> },
     {
       id: "pdfExport",
       title: () => t("settings.pdfExport"),

@@ -1,4 +1,5 @@
 // Document actions that span the UI: clipboard, images, duplicate, context menus.
+import { keysOf } from "./hotkeys";
 import { NOTE_SIDES, noteSide, setNotePosition } from "./notePosition";
 import { copyPlotImage, editPlot } from "./Plot";
 import { copyPlot3dImage, editPlot3d } from "./Plot3D";
@@ -844,10 +845,10 @@ function decimalsItems(id: string, r: Region): MenuItems {
 /** A menu item that runs a command: its label, its picture and its keys. */
 export const commandItem =
   (run: (command: string) => void) =>
-  (label: Key, command: string, icon?: IconName, shortcut?: string): MenuItem => ({
+  (label: Key, command: string, icon?: IconName): MenuItem => ({
     label: t(label),
     icon,
-    shortcut,
+    shortcut: keysOf(command),
     run: () => (closeMenu(), run(command)),
   });
 
@@ -858,9 +859,9 @@ export function insertItems(run: (command: string) => void) {
     // what is shown
     objects: [
       item("toolbar.insert.image", "insert_image", "image"),
-      item("toolbar.insert.table", "insert_table", "table", "⌥⌘T"),
+      item("toolbar.insert.table", "insert_table", "table"),
       item("toolbar.insert.csv", "import_csv", "table"),
-      item("toolbar.insert.plot", "insert_plot", "plot", "⌥⌘P"),
+      item("toolbar.insert.plot", "insert_plot", "plot"),
       item("toolbar.insert.plot3d", "insert_plot3d", "plot3d"),
     ],
     // what calculates
@@ -873,7 +874,7 @@ export function insertItems(run: (command: string) => void) {
     // what arranges the document
     layout: [
       item("toolbar.insert.area", "insert_area", "area"),
-      item("toolbar.insert.pagebreak", "insert_pagebreak", "pageBreak", "⌘↩"),
+      item("toolbar.insert.pagebreak", "insert_pagebreak", "pageBreak"),
     ],
     lists: {
       label: t("toolbar.insert.lists"),
@@ -901,8 +902,8 @@ export function installContextMenus(run: (command: string) => void) {
       return [
         { label: t("menu.paste"), icon: "paste", shortcut: "⌘V", run: () => void pasteFromMenu() },
         null,
-        { label: t("menu.insertMath"), icon: "math", shortcut: "⇧⌘M", run: go("insert_math") },
-        { label: t("menu.insertText"), icon: "text", shortcut: "⇧⌘T", run: go("insert_text") },
+        { label: t("menu.insertMath"), icon: "math", shortcut: keysOf("insert_math"), run: go("insert_math") },
+        { label: t("menu.insertText"), icon: "text", shortcut: keysOf("insert_text"), run: go("insert_text") },
         {
           label: t("menu.insert"),
           icon: "plus",
@@ -910,7 +911,7 @@ export function installContextMenus(run: (command: string) => void) {
         },
         insert.lists,
         null,
-        { label: t("menu.pageView"), shortcut: "⇧⌘P", checked: layout().pageView, run: go("page_view") },
+        { label: t("menu.pageView"), shortcut: keysOf("page_view"), checked: layout().pageView, run: go("page_view") },
         ...(layout().pageView
           ? [
               { label: t("menu.editHeader"), icon: "header" as const, run: go("edit_header") },
@@ -927,8 +928,8 @@ export function installContextMenus(run: (command: string) => void) {
     const items: MenuItems = [];
     if (!many && r?.kind === "text" && state.editing === id)
       items.push(
-        { label: t("menu.insertMath"), icon: "math", shortcut: "⇧⌘M", run: go("insert_math") },
-        { label: t("menu.insertRef"), icon: "ref", shortcut: "⇧⌘R", run: go("insert_ref") },
+        { label: t("menu.insertMath"), icon: "math", shortcut: keysOf("insert_math"), run: go("insert_math") },
+        { label: t("menu.insertRef"), icon: "ref", shortcut: keysOf("insert_ref"), run: go("insert_ref") },
         { label: t("menu.insertResultField"), icon: "variable", run: go("insert_result_field") },
         null,
       );
@@ -966,7 +967,7 @@ export function installContextMenus(run: (command: string) => void) {
         run: () => (closeMenu(), copyToInternal(), document.execCommand("copy")),
       },
       { label: t("menu.paste"), icon: "paste", shortcut: "⌘V", run: () => void pasteFromMenu() },
-      { label: t("menu.duplicate"), icon: "duplicate", shortcut: "⌘D", run: go("duplicate") },
+      { label: t("menu.duplicate"), icon: "duplicate", shortcut: keysOf("duplicate"), run: go("duplicate") },
       {
         label: t("menu.delete"),
         icon: "trash",
@@ -1071,7 +1072,7 @@ export function installContextMenus(run: (command: string) => void) {
       items.push({
         label: t(conversationOn(id) ? "menu.comments" : "menu.comment"),
         icon: "comment",
-        shortcut: "⌥⌘M",
+        shortcut: keysOf("insert_comment"),
         run: () => (closeMenu(), openComments(id)),
       });
     if (!many && renamable(r))

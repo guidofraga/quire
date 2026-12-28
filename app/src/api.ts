@@ -141,6 +141,9 @@ export const api = {
   /** The native menu's and file dialogs' words in the interface's language (`native.*`). */
   setMenuLabels: (labels: Record<string, string>) =>
     isTauri ? call<null>("set_menu_labels", { labels }) : Promise.resolve(null),
+  /** The native menu's shortcuts chosen by the user: accelerators by command, "" for none. */
+  setMenuKeys: (keys: Record<string, string>) =>
+    isTauri ? call<null>("set_menu_keys", { keys }) : Promise.resolve(null),
   setRecent: (paths: string[]) => (isTauri ? call<string[]>("set_recent", { paths }) : Promise.resolve(paths)),
   /** Hand the recent lists of versions that kept them only here to the desktop app (once). */
   adoptRecent: (documents: string[], notebooks: string[]) =>

@@ -66,6 +66,7 @@ import {
 } from "./notebook";
 import { askMove, askTrash, SidebarDialogs } from "./SidebarDialogs";
 import { flash, state } from "./store";
+import { keyLabel, keysOf } from "./hotkeys";
 import { type Key, t } from "./i18n";
 
 const mod = isMac ? "⌘" : "Ctrl+";
@@ -143,7 +144,11 @@ function openSwitcher(e: MouseEvent) {
     ...others.map((p) => ({ label: folderName(p), run: () => (closeMenu(), void openRecentNotebook(p)) })),
     ...(others.length ? [null] : []),
     { label: t("sidebar.newNotebook"), run: () => (closeMenu(), void newNotebookDialog()) },
-    { label: t("sidebar.openNotebook"), shortcut: `⇧${mod}O`, run: () => (closeMenu(), void openNotebookDialog()) },
+    {
+      label: t("sidebar.openNotebook"),
+      shortcut: keysOf("open_notebook"),
+      run: () => (closeMenu(), void openNotebookDialog()),
+    },
   ];
   if (nb.book) items.push(null, { label: t("sidebar.closeNotebook"), run: () => (closeMenu(), void closeNotebook()) });
   setMenu({ x: box.left, y: box.bottom + 4, items });
@@ -168,8 +173,13 @@ function itemMenu(node: NbNode | null, x: number, y: number) {
   const many = node ? actOn(node.rel) : [];
   if (!node) {
     items = [
-      { label: t("sidebar.newNote"), icon: "newDoc", shortcut: `${mod}N`, run: go(() => void newNote("")) },
-      { label: t("sidebar.newSection"), icon: "newFolder", shortcut: `⌥${mod}N`, run: go(() => void newSection("")) },
+      { label: t("sidebar.newNote"), icon: "newDoc", shortcut: keysOf("new"), run: go(() => void newNote("")) },
+      {
+        label: t("sidebar.newSection"),
+        icon: "newFolder",
+        shortcut: keysOf("new_section"),
+        run: go(() => void newSection("")),
+      },
     ];
   } else if (many.length > 1) {
     items = [
@@ -1145,9 +1155,9 @@ export function Sidebar(props: { collapsed?: boolean }) {
                   }
                 }}
               />
-              <Show when={!nb.query}>
+              <Show when={!nb.query && keysOf("search_notebook")}>
                 <kbd class="nb-kbd" aria-hidden="true">
-                  ⇧{mod}F
+                  {keyLabel("search_notebook")}
                 </kbd>
               </Show>
             </div>
@@ -1200,7 +1210,9 @@ export function Sidebar(props: { collapsed?: boolean }) {
               <button
                 class="nb-new"
                 onClick={() => void newNote()}
-                title={t("sidebar.newNoteTitle", { shortcut: `${mod}N` })}
+                title={
+                  keysOf("new") ? t("sidebar.newNoteTitle", { shortcut: keyLabel("new") }) : t("sidebar.newNoteLower")
+                }
               >
                 <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                   <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -1210,7 +1222,11 @@ export function Sidebar(props: { collapsed?: boolean }) {
               <button
                 class="sb-icon"
                 onClick={() => void newSection()}
-                title={t("sidebar.newSectionTitle", { shortcut: `⌥${mod}N` })}
+                title={
+                  keysOf("new_section")
+                    ? t("sidebar.newSectionTitle", { shortcut: keyLabel("new_section") })
+                    : t("sidebar.newSectionLower")
+                }
                 aria-label={t("sidebar.newSectionLower")}
               >
                 <svg

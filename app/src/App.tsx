@@ -137,6 +137,7 @@ import {
 } from "./share";
 import { addRecent, clearRecent, forgetRecent, recentList, syncRecent } from "./recent";
 import { applyTheme, prefs, setPref, setSettingsOpen, withDefaults } from "./settings";
+import { isCustom, keyLabel, keysOf, menuKeys, menuPressed, withKeys } from "./hotkeys";
 import { EDITOR_KEYS, shortcutCommand, shortcutLabel, textShortcut } from "./shortcuts";
 import { type Align, activeView, commands, LINK_EVENT, run as runText, setStyle } from "./richtext";
 import {
@@ -669,10 +670,9 @@ async function runExportJob(job: { open: string; pdf: string }) {
  */
 function openFileMenu(e: MouseEvent) {
   const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  const k = isMac ? "⌘" : "Ctrl+";
-  const item = (label: Key, id: string, shortcut?: string) => ({
+  const item = (label: Key, id: string) => ({
     label: t(label),
-    shortcut,
+    shortcut: id === "command_palette" ? "⌘K" : keysOf(id),
     run: () => (closeMenu(), runCommand(id)),
   });
   setMenu({
@@ -680,10 +680,10 @@ function openFileMenu(e: MouseEvent) {
     y: box.bottom + 4,
     items: [
       // a phone reads documents: nothing to write a blank one with, no keyboard for the palette
-      ...(phone() ? [] : [item("toolbar.file.new", "new", `${k}N`)]),
+      ...(phone() ? [] : [item("toolbar.file.new", "new")]),
       item("toolbar.file.newFromTemplate", "new_from_template"),
-      item("toolbar.file.open", "open", `${k}O`),
-      item(isWeb ? "toolbar.file.saveDownload" : "toolbar.file.save", "save", `${k}S`),
+      item("toolbar.file.open", "open"),
+      item(isWeb ? "toolbar.file.saveDownload" : "toolbar.file.save", "save"),
       ...(isWeb
         ? []
         : [item("toolbar.file.saveTemplate", "save_template"), item("toolbar.file.versionHistory", "version_history")]),
@@ -691,12 +691,12 @@ function openFileMenu(e: MouseEvent) {
       null,
       item("toolbar.file.shareLink", "share_link"),
       item("toolbar.file.exportWord", "export_docx"),
-      item("toolbar.file.exportPdf", "export_pdf", `${k}E`),
-      item("toolbar.file.print", "print", `${k}P`),
+      item("toolbar.file.exportPdf", "export_pdf"),
+      item("toolbar.file.print", "print"),
       null,
-      ...(phone() ? [] : [item("toolbar.file.palette", "command_palette", `${k}K`)]),
-      item("toolbar.file.settings", "settings", `${k},`),
-      item("toolbar.file.help", "help", `${k}?`),
+      ...(phone() ? [] : [item("toolbar.file.palette", "command_palette")]),
+      item("toolbar.file.settings", "settings"),
+      item("toolbar.file.help", "help"),
     ],
   });
 }
@@ -716,7 +716,7 @@ function openInsertMenu(e: MouseEvent) {
       ...insert.calculation,
       item("toolbar.insert.resultField", "insert_result_field", "variable"),
       null,
-      item("toolbar.insert.comment", "insert_comment", "comment", "⌥⌘M"),
+      item("toolbar.insert.comment", "insert_comment", "comment"),
       ...insert.layout,
       {
         label: t("toolbar.insert.cover"),
@@ -732,7 +732,7 @@ function openInsertMenu(e: MouseEvent) {
 function toggleFocusMode() {
   const on = !focusMode();
   setFocusMode(on);
-  if (on) flash(t("focus.entered", { keys: shortcutLabel("⌥⌘\\", isMac) }));
+  if (on) flash(t("focus.entered", { keys: keyLabel("focus_mode") || shortcutLabel("⌘K", isMac) }));
   const at = document.activeElement;
   if (!at || at === document.body || at.closest(".toolbar, .sidebar, .inspector, .focus-bar")) focusCanvas();
 }
@@ -781,7 +781,6 @@ function openZoomMenu(e: MouseEvent) {
   const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
   const to = (z: number) => () => (closeMenu(), zoomCenter(z / state.view.zoom));
   const pages = layout().pageView;
-  const k = isMac ? "⇧⌘P" : "Ctrl+Shift+P";
   setMenu({
     x: box.right - 180,
     y: box.bottom + 4,
@@ -791,7 +790,7 @@ function openZoomMenu(e: MouseEvent) {
         label: t("zoom.pages"),
         radio: true,
         checked: pages,
-        shortcut: k,
+        shortcut: keysOf("page_view"),
         run: () => (closeMenu(), pages || togglePageView()),
       },
       // the canvas's view options sit with its view (the web version has no View menu)
@@ -812,8 +811,8 @@ function openZoomMenu(e: MouseEvent) {
       },
       ...(pages ? [{ label: t("zoom.fitWholePage"), run: () => (closeMenu(), zoomToFit("page")) }] : []),
       null,
-      { label: t("zoom.in"), shortcut: "⌘=", run: () => (closeMenu(), zoomCenter(1.2)) },
-      { label: t("zoom.out"), shortcut: "⌘-", run: () => (closeMenu(), zoomCenter(1 / 1.2)) },
+      { label: t("zoom.in"), shortcut: keysOf("zoom_in"), run: () => (closeMenu(), zoomCenter(1.2)) },
+      { label: t("zoom.out"), shortcut: keysOf("zoom_out"), run: () => (closeMenu(), zoomCenter(1 / 1.2)) },
       ...(phone()
         ? []
         : [
@@ -821,7 +820,7 @@ function openZoomMenu(e: MouseEvent) {
             {
               label: t("zoom.focus"),
               checked: focusMode(),
-              shortcut: "⌥⌘\\",
+              shortcut: keysOf("focus_mode"),
               run: () => (closeMenu(), toggleFocusMode()),
             },
           ]),
@@ -1215,12 +1214,13 @@ function selectedTextShortcuts(e: KeyboardEvent) {
  * text box that holds the page's focus, and Ctrl+Shift+M, T, I and P were lost too (#168). So
  * there the page runs every menu shortcut, listening before the editors so a formula being
  * typed can't swallow Ctrl+Shift+T. On a Mac the menu gets them; the page runs only the ones
- * the hidden text box would otherwise keep. The editors and text fields keep their own Undo,
+ * the hidden text box would otherwise keep, and those of the user's own (Settings ▸ Keyboard),
+ * as a command may not be in the menu. The editors and text fields keep their own Undo,
  * Redo and Select All; a header or footer being edited gets the app's.
  */
 function desktopShortcuts(e: KeyboardEvent) {
-  const id = shortcutCommand(e, isMac);
-  if (!id || (isMac && !EDITOR_KEYS.has(id))) return;
+  const id = shortcutCommand(e, isMac, false, prefs.keys);
+  if (!id || (isMac && !EDITOR_KEYS.has(id) && !isCustom(id))) return;
   // a header or footer being edited has no undo of its own: runCommand does it
   if (EDITOR_KEYS.has(id) && (state.editing || focusedTextField())) return;
   e.preventDefault();
@@ -1241,7 +1241,7 @@ function runOnce(id: string, from: "page" | "menu") {
 /** In a plain browser there is no native menu: the page runs the same shortcuts. */
 function browserShortcuts(e: KeyboardEvent) {
   if (e === ranWhileEditing) return;
-  const id = shortcutCommand(e, isMac, true);
+  const id = shortcutCommand(e, isMac, true, prefs.keys);
   if (!id) return;
   // a header or footer being edited has no undo of its own: runCommand does it
   if (EDITOR_KEYS.has(id) && (state.editing || focusedTextField())) return;
@@ -1256,9 +1256,9 @@ let ranWhileEditing: KeyboardEvent | null = null;
  * and not the document. Only with the system's own key: Ctrl+E in a field on a Mac is the end of the line.
  */
 function editingShortcuts(e: KeyboardEvent) {
-  if (!state.editing || !(isMac ? e.metaKey : e.ctrlKey)) return;
-  const id = shortcutCommand(e, isMac);
-  if (!id || EDITOR_KEYS.has(id)) return;
+  if (!state.editing) return;
+  const id = shortcutCommand(e, isMac, false, prefs.keys);
+  if (!id || EDITOR_KEYS.has(id) || !((isMac ? e.metaKey : e.ctrlKey) || isCustom(id))) return;
   ranWhileEditing = e;
   e.preventDefault();
   runCommand(id);
@@ -1405,9 +1405,11 @@ export function App() {
     const lastBook = lastNotebook();
     await syncRecent(lastBook ? [lastBook, ...recentNotebooks().filter((p) => p !== lastBook)] : recentNotebooks());
     // the page may already have run a menu shortcut (desktopShortcuts): once per key press
-    await onMenu((id) => runOnce(id, "menu"));
+    await onMenu((id) => menuPressed(id) || runOnce(id, "menu"));
     // the native menu and file dialogs in the interface's language, now and when it changes
     if (isTauri) createRoot(() => createEffect(() => void api.setMenuLabels(nativeLabels()).catch(() => {})));
+    // and with the shortcuts chosen in Settings ▸ Keyboard
+    if (isTauri) createRoot(() => createEffect(() => void api.setMenuKeys(menuKeys()).catch(() => {})));
     await guardClose(() => state.dirty && !nb.current, api.clearRecovery, flushSave);
     installAutosave();
     setDiskHandlers({ reload: reloadDocument, saveCopy: () => save(true) });
@@ -1523,7 +1525,7 @@ export function App() {
                 class="icon-btn"
                 classList={{ on: sidebarShown() }}
                 onClick={() => runCommand("toggle_sidebar")}
-                title={`${t("toolbar.sidebar")} (${shortcutLabel("⌘\\", isMac)})`}
+                title={withKeys(t("toolbar.sidebar"), "toggle_sidebar")}
                 aria-label={t("toolbar.sidebar")}
                 aria-pressed={sidebarShown()}
               >
@@ -1566,7 +1568,7 @@ export function App() {
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => runCommand("insert_math")}
-              title={`${t("toolbar.math")} (${shortcutLabel("⇧⌘M", isMac)})`}
+              title={withKeys(t("toolbar.math"), "insert_math")}
               aria-label={t("toolbar.math")}
             >
               <Icon name="math" class="glyph" />
@@ -1576,7 +1578,7 @@ export function App() {
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => runCommand("insert_text")}
-              title={`${t("toolbar.text")} (${shortcutLabel("⇧⌘T", isMac)})`}
+              title={withKeys(t("toolbar.text"), "insert_text")}
               aria-label={t("toolbar.text")}
             >
               <Icon name="text" class="glyph" />
@@ -1604,7 +1606,11 @@ export function App() {
               <button
                 class="errors"
                 onClick={openErrorsMenu}
-                title={t("status.errorsTitle", { keys: shortcutLabel("⌘'", isMac) })}
+                title={
+                  keysOf("next_error")
+                    ? t("status.errorsTitle", { keys: keyLabel("next_error") })
+                    : t("status.errors", { count: state.report!.errorCount })
+                }
                 aria-haspopup="menu"
               >
                 {t("status.errors", { count: state.report!.errorCount })}
@@ -1686,7 +1692,7 @@ export function App() {
               class="icon-btn inspector-btn"
               classList={{ on: state.inspector }}
               onClick={() => runCommand("toggle_inspector")}
-              title={`${t("toolbar.inspector")} (${shortcutLabel("⌥⌘I", isMac)})`}
+              title={withKeys(t("toolbar.inspector"), "toggle_inspector")}
               aria-label={t("toolbar.inspector")}
               aria-pressed={state.inspector}
             >
@@ -1716,7 +1722,7 @@ export function App() {
                   <button
                     class="btn"
                     onClick={toggleFocusMode}
-                    title={`${t("focus.exit")} (${shortcutLabel("⌥⌘\\", isMac)})`}
+                    title={withKeys(t("focus.exit"), "focus_mode")}
                     aria-label={t("focus.exit")}
                   >
                     <Icon name="close" />
