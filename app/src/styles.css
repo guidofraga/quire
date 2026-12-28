@@ -4226,7 +4226,8 @@ table.sheet {
   outline: none;
 }
 
-.sheet {
+/* tables only: the page itself took this font, so what follows it was smaller there than on the canvas */
+:where(table).sheet {
   border-collapse: collapse;
   font:
     9pt -apple-system,
@@ -4345,18 +4346,18 @@ table.sheet.formatted td.left-thick {
 }
 
 /* a choice in a cell takes the cell's own height */
-.sheet .choice-line {
+table.sheet .choice-line {
   display: inline-flex;
   gap: 4px;
 }
 
-.sheet .choice-field {
+table.sheet .choice-field {
   gap: 6px;
   padding: 0 5px 1px 6px;
   border-radius: 5px;
 }
 
-.sheet .choice-line.inline-error .choice-field {
+table.sheet .choice-line.inline-error .choice-field {
   border-color: var(--error);
 }
 

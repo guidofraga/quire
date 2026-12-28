@@ -258,8 +258,12 @@ const zoomKeepsCoordinates = (() => {
 })();
 
 function sceneStyle(): Record<string, string> {
-  const { x, y, zoom } = state.view;
-  if (state.printing) return { transform: `translate(${x}px, ${y}px) scale(${zoom})` };
+  const { zoom } = state.view;
+  if (state.printing) return { transform: `translate(${state.view.x}px, ${state.view.y}px) scale(${zoom})` };
+  // on a whole pixel of the screen: a page centred between two was blurred (Region.tsx `wholePixel`)
+  const dpr = window.devicePixelRatio || 1;
+  const x = Math.round(state.view.x * dpr) / dpr;
+  const y = Math.round(state.view.y * dpr) / dpr;
   if (zoomKeepsCoordinates && zoom >= 1)
     return { transform: `translate(${x / zoom}px, ${y / zoom}px)`, zoom: String(zoom), "will-change": "transform" };
   return { transform: `translate(${x}px, ${y}px) scale(${zoom})`, "will-change": "transform" };

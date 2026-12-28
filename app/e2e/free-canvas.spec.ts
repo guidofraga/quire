@@ -358,6 +358,61 @@ test("every kind of region is as wide on the canvas as on the page", async ({ pa
   }
 });
 
+test("everything is drawn on the page as on the canvas: same letters, same size, on whole pixels", async ({ page }) => {
+  // an odd width: the page is centred between two pixels
+  await page.setViewportSize({ width: 1301, height: 901 });
+  const dir = await openDoc(page, "canvas", [
+    { id: "h", kind: "text", at: [36, 36], text: "## Heading" },
+    { id: "t", kind: "text", at: [36, 72], text: "Some **bold** words\n\n- a list" },
+    { id: "m", kind: "math", at: [36, 144], expr: "M := 12 kN/m * (6 m)^2 / 8", show: "value", note: "a note" },
+    { id: "bad", kind: "math", at: [36, 216], expr: "q := zz + 1" },
+    { id: "c", kind: "choice", at: [36, 270], name: "d", options: ["10 mm", "12 mm"] },
+    { id: "s", kind: "math", at: [36, 306], expr: "L := 6 m", control: { type: "slider", min: 0, max: 9, step: 1 } },
+    {
+      id: "tb",
+      kind: "table",
+      at: [36, 342],
+      rows: [
+        ["Steel", "f"],
+        ["S235", "235 MPa"],
+      ],
+      caption: "Steels",
+    },
+    { id: "sv", kind: "solve", at: [36, 450], guesses: ["y := 1"], constraints: ["y^2 == 4"], find: ["y"] },
+    { id: "far", kind: "math", at: [36, 1500], expr: "z := 1/2" },
+  ]);
+  const drawn = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>(".scene .region[data-region]")].map((r) => {
+        const box = r.getBoundingClientRect();
+        const looks = [r, ...r.querySelectorAll("*")].map((e) => {
+          const c = getComputedStyle(e);
+          const b = e.getBoundingClientRect();
+          return [e.tagName, c.fontFamily, c.fontSize, c.color, b.width.toFixed(1), b.height.toFixed(1)].join(" ");
+        });
+        const off = Math.max(...[box.x, box.y].map((v) => Math.abs(v - Math.round(v))));
+        return { id: r.dataset.region!, looks, off };
+      }),
+    );
+  try {
+    await expect(region(page, "m")).toContainText("54");
+    await expect(region(page, "sv")).toBeVisible();
+    await page.waitForTimeout(300);
+    const canvas = await drawn();
+    await page.keyboard.press("ControlOrMeta+Shift+p");
+    await expect(page.locator("div.sheet").first()).toBeVisible();
+    await page.waitForTimeout(300);
+    const pages = await drawn();
+    for (const c of canvas) {
+      const p = pages.find((r) => r.id === c.id)!;
+      expect(p.looks, c.id).toEqual(c.looks);
+      expect(p.off, `${c.id} is between pixels`).toBeLessThan(0.05);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 /** Whether two boxes on screen overlap. */
 const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
