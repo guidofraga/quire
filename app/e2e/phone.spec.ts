@@ -45,6 +45,7 @@ test("a document fits the screen's width, with a reading toolbar", async ({ page
   await noSidewaysScroll(page);
   // the menu, the title, the checks and Share; no insert tools, zoom or Inspector
   await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sidebar", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Share", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "✗ 1 of 8 failing", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Math" })).toBeHidden();

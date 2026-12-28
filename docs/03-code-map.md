@@ -233,7 +233,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 
 ## 6. The web version
 
-`npm --prefix app run build:web` builds the same UI with `--mode web` (`app/.env.web` sets `VITE_QUIRE_WEB`), into `app/dist-web`, with the engine from `crates/quire-web` beside it. `isWeb` in `api.ts` switches what needs a file system: Open picks a file, Save downloads a `.quirez`, and notebooks, recent documents and your own templates are hidden. The document lives in the address bar (`keepLinkCurrent` in `App.tsx`), so a reload keeps it. In the desktop app and the browser setup, the same links open too: `#doc=` is read in every mode.
+`npm --prefix app run build:web` builds the same UI with `--mode web` (`app/.env.web` sets `VITE_QUIRE_WEB`), into `app/dist-web`, with the engine from `crates/quire-web` beside it. `isWeb` in `api.ts` switches what needs a file system: Open picks a file, Save downloads a `.quirez`, and notebooks, recent documents and your own templates are hidden. The sidebar shows the document's lists alone, and not on a phone. The document lives in the address bar (`keepLinkCurrent` in `App.tsx`), so a reload keeps it. In the desktop app and the browser setup, the same links open too: `#doc=` is read in every mode.
 
 ## 7. Everything else
 
