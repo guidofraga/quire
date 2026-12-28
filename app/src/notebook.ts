@@ -223,6 +223,37 @@ export function setSidebarWidth(px: number) {
   write("quire.sidebar.width", w);
 }
 
+/** The list of the open document the sidebar shows (Outline.tsx), as last chosen. */
+export const LISTS = ["headings", "figures", "checks", "variables"] as const;
+export type List = (typeof LISTS)[number];
+const listRead = read<unknown>("quire.sidebar.list", "headings");
+const [list, setListSignal] = createSignal<List>(LISTS.find((l) => l === listRead) ?? "headings");
+export { list };
+export function setList(l: List) {
+  setListSignal(l);
+  write("quire.sidebar.list", l);
+}
+
+/** In a notebook, the lists of the open note are under the notes: whether they are open, and how tall. */
+const [noteListsOpen, setNoteListsSignal] = createSignal(read<unknown>("quire.sidebar.note", false) === true);
+export { noteListsOpen };
+export function setNoteListsOpen(open: boolean) {
+  setNoteListsSignal(open);
+  write("quire.sidebar.note", open);
+}
+export const LISTS_LEAST = 140;
+const heightRead = Number(read<unknown>("quire.sidebar.noteHeight", 300));
+const [noteListsHeight, setNoteListsHeightSignal] = createSignal(
+  Number.isFinite(heightRead) ? Math.max(LISTS_LEAST, heightRead) : 300,
+);
+export { noteListsHeight };
+/** `most`: what the sidebar has room for, with some of the notes still in sight. */
+export function setNoteListsHeight(px: number, most: number) {
+  const h = Math.round(Math.max(LISTS_LEAST, Math.min(px, most)));
+  setNoteListsHeightSignal(h);
+  write("quire.sidebar.noteHeight", h);
+}
+
 export function setExpanded(rel: string, open: boolean) {
   setNb("expanded", rel, open);
   if (nb.book) write(expandedKey(nb.book.path), unwrap(nb.expanded));
@@ -494,7 +525,7 @@ export async function openNote(rel: string, region?: string | null) {
     reportOpened(path, opened);
     fadeInPage();
     // show the file's name as its title in headers, without counting it as an edit
-    setState("doc", "meta", "title", titleOf(rel));
+    setTitle(titleOf(rel));
     setNb("current", rel);
     // rows picked while the note was being read (⇧-click right after a click) stay picked
     if (unwrap(nb.selected) === picked) select([rel]);
@@ -516,13 +547,16 @@ export async function reloadNote() {
     if (!current() || nb.current !== rel) return;
     loadDoc(opened.doc, path);
     reportOpened(path, opened);
-    setState("doc", "meta", "title", titleOf(rel));
+    setTitle(titleOf(rel));
     suspended.delete(path);
     flash(t("disk.reloaded", { name: titleOf(rel) }));
   } catch (e) {
     flash(t("notebook.couldNotOpen", { name: titleOf(rel), error: (e as Error).message }));
   }
 }
+
+/** The open note's title is its file's name; its file may have no `meta` yet. */
+const setTitle = (title: string) => setState("doc", "meta", (m) => ({ ...(m ?? {}), title }));
 
 /** Switching notes cross-fades the page instead of cutting to it. */
 function fadeInPage() {
@@ -604,7 +638,7 @@ function follow(from: string, to: string) {
   setNb("current", moved(cur));
   if (state.path) moveStamp(state.path, absPath(moved(cur)));
   setState("path", absPath(moved(cur)));
-  setState("doc", "meta", "title", titleOf(moved(cur)));
+  setTitle(titleOf(moved(cur)));
   write(lastNoteKey(), moved(cur));
 }
 

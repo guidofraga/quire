@@ -187,13 +187,14 @@ for (const lang of ["en", "pt-BR", "es"])
   test(`the outline's tabs fit the sidebar in ${lang}`, async ({ page }) => {
     await beamWith(page, lang, 1024);
     await command(page, "toggle_sidebar");
-    await expect(page.locator(".ol-tab")).toHaveCount(3);
+    await expect(page.locator(".ol-tab")).toHaveCount(4);
     const cut = () =>
       page.evaluate(() => {
         const box = document.querySelector(".ol-tabs")!.getBoundingClientRect();
-        return [...document.querySelectorAll(".ol-tab-name, .ol-count")].filter(
-          (e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > box.right,
-        ).length;
+        // the names of the lists not shown are there for a screen reader alone
+        const seen = [...document.querySelectorAll(".ol-tab-name, .ol-count")].filter((e) => e.clientWidth > 1);
+        return seen.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > box.right)
+          .length;
       });
     await expect.poll(cut).toBe(0);
   });

@@ -23,6 +23,7 @@ import {
   commitEditing,
   contentBottom,
   definedNames,
+  holdField,
   insertRegion,
   layout,
   LINE,
@@ -174,6 +175,8 @@ export function ValueField(props: { r: Region }) {
   createEffect(() => {
     if (state.printing) close(false);
   });
+  // Save, Export and Print take what is typed so far
+  onCleanup(holdField(() => commit(false)));
   return (
     <>
       <span class="m" innerHTML={head()} aria-hidden="true" />

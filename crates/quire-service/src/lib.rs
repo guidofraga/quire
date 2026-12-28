@@ -636,6 +636,10 @@ pub struct RegionView {
     pub preview: Option<Expr>,
     pub result: Option<Expr>,
     pub result_text: Option<String>,
+    /// What the variable a line defines is worth, when the line shows no result: for the list of
+    /// variables beside the page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worth: Option<Expr>,
     /// Pass or fail of a line that is only a comparison, shown with or without `=`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<bool>,
@@ -1423,6 +1427,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                 preview: None,
                 result: None,
                 result_text: None,
+                worth: None,
                 check: None,
                 given: false,
                 row_label: None,
@@ -1462,6 +1467,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                 preview: None,
                 result: None,
                 result_text: None,
+                worth: None,
                 check: None,
                 given: false,
                 row_label: None,
@@ -1533,6 +1539,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
                 preview: None,
                 result: None,
                 result_text: None,
+                worth: None,
                 check: None,
                 given: false,
                 row_label: None,
@@ -1568,6 +1575,7 @@ fn report_of(doc_json: &Json) -> Result<Report> {
             preview,
             result: o.shown.as_deref().and_then(|s| parse(s).ok()),
             result_text: o.shown.clone(),
+            worth: o.worth.as_deref().and_then(|s| parse(s).ok()),
             check: o.check,
             given: false,
             row_label: None,
@@ -2543,6 +2551,47 @@ mod tests {
         assert_eq!(sub("f"), None, "a symbolic line keeps its names");
         assert_eq!(sub("t:m0"), None, "inline math is drawn as typed");
         assert_eq!(sub("s:f"), None, "a solve block's find line names its unknowns");
+        Ok(())
+    }
+
+    #[test]
+    fn a_variable_whose_line_shows_no_result_says_what_it_is_worth()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let doc = serde_json::json!({
+            "format": "quire/1",
+            "settings": { "display": { "resultUnits": "working" } },
+            "regions": [
+                { "id": "l", "kind": "math", "at": [0, 0], "expr": "L := 6 m" },
+                { "id": "q", "kind": "math", "at": [0, 30], "expr": "q := 12 kN/m" },
+                { "id": "m", "kind": "math", "at": [0, 60], "expr": "M := q*L^2/8" },
+                { "id": "u", "kind": "math", "at": [0, 90], "expr": "U := q*L^2/8", "display": { "unit": "N*m", "decimals": 1 } },
+                { "id": "s", "kind": "math", "at": [0, 120], "expr": "S := M", "show": "value" },
+                { "id": "f", "kind": "math", "at": [0, 150], "expr": "f(x) := x^2" },
+                { "id": "e", "kind": "math", "at": [0, 180], "expr": "R := zz + 1" },
+                { "id": "p", "kind": "math", "at": [0, 210], "expr": "2*L" },
+                { "id": "b", "kind": "math", "at": [0, 240], "expr": "B := identity(20)" },
+                { "id": "t", "kind": "table", "at": [0, 270], "rows": [["Area", "$`A := L*(2 m)`"]] },
+                { "id": "x", "kind": "text", "at": [0, 330], "text": "so $`W := 2*M`" }
+            ]
+        });
+        let r = report(&doc)?;
+        let mut si = doc.clone();
+        si["settings"] = Json::Null;
+        let si = report(&si)?;
+        let m = si.regions.iter().find(|v| v.id == "m").and_then(|v| v.worth.as_ref());
+        assert_eq!(m.map(quire_ast::print).as_deref(), Some("54000 'J"), "a document in SI");
+        let of = |id: &str| r.regions.iter().find(|v| v.id == id);
+        let worth = |id: &str| of(id).and_then(|v| v.worth.as_ref()).map(quire_ast::print);
+        assert_eq!(worth("m").as_deref(), Some("54 'kN*'m"), "in the units it is worked out in");
+        assert_eq!(worth("m"), of("s").and_then(|v| v.result.as_ref()).map(quire_ast::print), "as with `=`");
+        assert_eq!(worth("u").as_deref(), Some("54000 'N*'m"), "in the unit asked for");
+        assert_eq!(worth("s"), None, "its line shows it");
+        assert_eq!(worth("f"), None, "a function has no value");
+        assert_eq!(worth("e"), None, "nor does an error");
+        assert_eq!(worth("p"), None, "it defines nothing");
+        assert_eq!(worth("b"), None, "too large to read in a list");
+        assert_eq!(worth("t:m0").as_deref(), Some("12 'm^2"), "in a table's cell");
+        assert_eq!(worth("x:m0").as_deref(), Some("108 'kN*'m"), "in a text");
         Ok(())
     }
 

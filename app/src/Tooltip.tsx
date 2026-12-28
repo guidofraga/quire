@@ -15,7 +15,8 @@ export function NameTooltip() {
     const mark = target.closest?.(".redef, .asunit");
     const el = mark ?? target.closest?.("[data-k]");
     clearTimeout(timer);
-    if (!el || state.editing || !prefs.tooltips) return setTip(null);
+    // the list of variables says a unit beside the value it would cover
+    if (!el || el.closest(".vars") || state.editing || !prefs.tooltips) return setTip(null);
     if (mark) {
       const rect = mark.getBoundingClientRect();
       const name = mark.getAttribute("data-v") ?? mark.textContent ?? "";

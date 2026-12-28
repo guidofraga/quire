@@ -9,7 +9,7 @@ import styles from "./styles.css?raw";
 
 /** The first class of a selector that belongs to the window. Everything else is the page's. */
 const CHROME =
-  /^\.(toolbar|tools|tool-label|status|muted|title|sb-|crumb|note-title|workspace|canvas-pane|formatbar|fb-|caret-down|chevron|gallery|row-|insp-|inspector|select-|context-menu|has-checks|has-lead|beside-sidebar|cm-|completion|kind-glyph|name-tooltip|tip-|modal-|settings|panes|pane-|history|review-|diff-|share-|find-|findbar|help-|link-button|template|btn|palette|page-popover|ref-style|result-unit|mark-swatches|comment-list|comment-head|comment-resolve|comments|toast|update-|disk-|view-pill|welcome|sidebar|nb-|value-sheet|ol|icon-btn|focus-|choice-(list|search|options|option|row|head|check|key|cell|none)\b)/;
+  /^\.(toolbar|tools|tool-label|status|muted|title|sb-|crumb|note-title|workspace|canvas-pane|formatbar|fb-|caret-down|chevron|gallery|row-|insp-|inspector|select-|context-menu|has-checks|has-lead|beside-sidebar|cm-|completion|kind-glyph|name-tooltip|tip-|modal-|settings|panes|pane-|history|review-|diff-|share-|find-|findbar|help-|link-button|template|btn|palette|page-popover|ref-style|result-unit|mark-swatches|comment-list|comment-head|comment-resolve|comments|toast|update-|disk-|view-pill|welcome|sidebar|nb-|value-sheet|ol|vars|var-|note-lists|icon-btn|focus-|choice-(list|search|options|option|row|head|check|key|cell|none)\b)/;
 
 /** Whether every selector of a rule draws the window. `.app.tauri .toolbar` is the toolbar's. */
 function isChrome(selectors: string[]): boolean {

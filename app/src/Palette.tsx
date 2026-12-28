@@ -97,6 +97,7 @@ const COMMANDS: Command[] = [
   ...area("View", [
     ["page_view", "command.page_view", `${shift}${mod}P`, "page"],
     ["toggle_page_guides", "command.toggle_page_guides", "", "guides"],
+    ["show_variables", "command.show_variables", "", "variables"],
     ["toggle_inspector", "native.toggle_inspector", `${alt}${mod}I`, "inspector"],
     ["focus_mode", "native.focus_mode", `${alt}${mod}\\`, "expand"],
     ["region_properties", "command.region_properties", "", "inspector"],
@@ -135,6 +136,7 @@ const WEB_HIDDEN = new Set([
   "open_notebook",
   "search_notebook",
   "toggle_sidebar",
+  "show_variables",
   "save_template",
   "version_history",
 ]);

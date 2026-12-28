@@ -1270,6 +1270,8 @@ export default {
     "sidebar.newSectionTitle": "Nova seção ({shortcut})",
     "sidebar.newSectionLower": "Nova seção",
     "sidebar.resize": "Redimensionar a barra lateral",
+    "sidebar.inThisNote": "Nesta nota",
+    "sidebar.resizeLists": "Redimensionar as listas desta nota",
 
     "sidebar.dialog.emptySection": "seção vazia",
     "sidebar.dialog.sectionWithNotes": { one: "seção com {count} nota", other: "seção com {count} notas" },
@@ -1331,10 +1333,21 @@ export default {
     "outline.noHeadings": "Nenhum título ainda. Comece uma linha de texto com # para criar um.",
     "outline.noFigures": "Nenhuma figura ou tabela com legenda ainda.",
     "outline.noChecks": "Nenhuma verificação ainda. Escreva uma comparação, como σ ≤ f.y.",
+    "outline.variables": "Variáveis",
+    "outline.noVariables": "Nenhuma variável ainda. Escreva L := 6 m na página e ela aparece aqui.",
+
+    // the list of variables (VariableList.tsx)
+    "variables.search": "Buscar variáveis",
+    "variables.noHits": "Nenhuma variável corresponde a “{query}”.",
+    "variables.given": "Dados",
+    "variables.worked": "Calculadas",
+    "variables.nth": "{n} de {of}",
+    "variables.none": "sem valor",
+
     "outline.passes": "Atende: ",
     "outline.fails": "Não atende: ",
     "outline.nothing":
-      "Nada para estruturar ainda. Títulos, figuras e tabelas com legenda e verificações aparecem aqui à medida que você escreve.",
+      "Nada para listar ainda. Títulos, figuras e tabelas com legenda, verificações e variáveis aparecem aqui à medida que você escreve.",
     "outline.outline": "Estrutura",
     "outline.newNotebook": "Novo caderno…",
     "outline.openNotebook": "Abrir caderno…",
@@ -1600,6 +1613,7 @@ export default {
     "command.toggle_page_guides": "Mostrar ou ocultar guias de página",
     "command.region_properties": "Propriedades da região",
     "command.toggle_sidebar": "Mostrar ou ocultar barra lateral",
+    "command.show_variables": "Mostrar variáveis",
     "command.welcome": "Tela de boas-vindas",
     "command.fmt_align_left": "Alinhar texto à esquerda",
     "command.fmt_align_center": "Centralizar texto",

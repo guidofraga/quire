@@ -19,6 +19,7 @@
 }
 
 .ol-tab {
+  position: relative;
   flex: 1 1 auto;
   display: flex;
   align-items: center;
@@ -52,16 +53,27 @@
   white-space: nowrap;
 }
 
-/* longer words (Verificações) in a narrow sidebar: the other tabs' counts go first */
-@container (max-width: 270px) {
-  .ol-tab {
-    gap: var(--space-1);
-    padding: 0 var(--space-05);
-    font-size: var(--text-caption);
-  }
+.ol-tab svg {
+  flex: none;
+}
 
-  .ol-tab[aria-selected="false"] .ol-count:not(.fail) {
-    display: none;
+/* four names don't fit: the list shown has its name, and the others their icon (and their name to
+   a screen reader and on hover) until the sidebar is wide */
+.ol-tab[aria-selected="true"] {
+  flex-shrink: 0;
+}
+
+.ol-tab[aria-selected="true"] svg {
+  display: none;
+}
+
+@container (max-width: 400px) {
+  .ol-tab[aria-selected="false"] :is(.ol-tab-name, .ol-count:not(.fail)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -194,4 +206,264 @@
   font-size: var(--text-body);
   font-weight: 600;
   color: var(--chrome-ink);
+}
+
+/* ---------------------------------------------------------------- the variables */
+
+/* the units' blue is for paper: on the window it has its own */
+.vars {
+  --unit: var(--unit-chrome);
+}
+
+.vars-search {
+  margin: 0 0 var(--space-2);
+}
+
+.vars-search input,
+.var-input {
+  width: 100%;
+  height: var(--control-m);
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-m);
+  background: var(--nb-hover);
+  color: var(--chrome-ink);
+  font: inherit;
+  outline: none;
+}
+
+.vars-search input::placeholder {
+  color: var(--muted);
+}
+
+.vars-search input:focus,
+.var-input:focus {
+  background: var(--field);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.vars-head {
+  margin: var(--space-2) var(--space-2) var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: var(--line-caption);
+  color: var(--muted);
+}
+
+.vars-list {
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+/* a value is never cut to fit: beside a name it leaves no room for, it goes on a line of its own */
+.var-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-05);
+  min-height: var(--nb-row);
+  border-radius: var(--radius-m);
+}
+
+.var-row:hover {
+  background: var(--nb-hover);
+}
+
+.var-row.selected {
+  background: var(--nb-selected);
+}
+
+.var-name,
+.var-value {
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.var-name {
+  flex: 1 1 5em;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-05) var(--space-2);
+}
+
+.var-label {
+  flex: 1 1 5em;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.var-math,
+.var-nth {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.var-nth,
+.var-note {
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.var-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* a value that can be changed looks like a field; one worked out is only text */
+.var-value,
+.var-choice,
+.var-typing {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.var-value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  margin-block: var(--space-05);
+  margin-right: var(--space-05);
+  padding: 0 var(--space-2);
+  min-height: var(--control-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.var-value:not(.plain) {
+  border: 1px solid var(--field-border);
+  background: var(--field);
+}
+
+.var-value.plain {
+  margin-block: 0;
+  margin-right: 0;
+  padding: 0;
+}
+
+.var-value:not(.plain):hover {
+  border-color: var(--accent);
+}
+
+/* what overflows at the side is hidden, and the foot of a "g" is not */
+.var-math,
+.var-worth {
+  padding-block: var(--space-1);
+  margin-block: calc(-1 * var(--space-1));
+}
+
+.var-worth {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.var-error {
+  flex: none;
+  font-weight: 600;
+  color: var(--error-ink);
+}
+
+.var-choice {
+  display: flex;
+  align-items: center;
+  margin-block: var(--space-05);
+  margin-right: var(--space-05);
+}
+
+.var-choice .var-select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.var-typing {
+  flex: 1 0 60%;
+  padding: var(--space-05);
+}
+
+.var-input {
+  height: var(--control-s);
+  text-align: right;
+}
+
+.var-refused {
+  display: block;
+  padding: var(--space-05) var(--space-1) var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--error-ink);
+}
+
+.var-name:focus-visible,
+.var-value:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* ---------------------------------------------------------------- under a notebook's notes */
+
+.note-lists {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--sidebar-border);
+}
+
+.note-lists-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-m);
+  margin: var(--space-1) var(--space-2);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--chrome-ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+
+.note-lists-head:hover {
+  background: var(--nb-hover);
+}
+
+.note-lists-resize {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  height: 8px;
+  cursor: row-resize;
+  z-index: 5;
+}
+
+.note-lists-resize:hover,
+.note-lists-resize:focus-visible,
+body.resizing-lists .note-lists-resize {
+  outline: none;
+  background: linear-gradient(to bottom, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
+}
+
+body.resizing-lists {
+  cursor: row-resize;
+  user-select: none;
 }

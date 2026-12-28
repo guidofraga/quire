@@ -23,6 +23,8 @@ const splitValue = (value: string): Omit<Setting, "name"> | null => {
   // with its powers set aside, a unit has no sign and no number of its own
   const plain = m[4].replace(/\^\s*(?:\(\s*-?\s*\d+(?:\.\d+)?(?:\s*\/\s*\d+)?\s*\)|-?\s*\d+(?:\.\d+)?)/g, "");
   if (/[-^]|[*/\s(]\s*\d/.test(plain)) return null;
+  // nor two units with nothing between them: `300 mm cm`
+  if (/[\p{L}\p{N}%°‰_.)]\s+['(\p{L}%°‰]/u.test(plain)) return null;
   const digits = (m[1] === "−" ? "-" : m[1] === "+" ? "" : m[1]) + m[2] + (m[3] ?? "");
   const number = Number(digits);
   return Number.isFinite(number) ? { digits, number, rest: m[4].trimEnd() } : null;
