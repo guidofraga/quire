@@ -74,7 +74,7 @@ test("fixed keys and plain letters are refused, Esc cancels, Backspace leaves no
   await expect(note(page, "insert_plot")).toContainText("⌘C is always Copy");
   await plot.click();
   await page.keyboard.press("j");
-  await expect(note(page, "insert_plot")).toContainText("Use ⌘ with a letter or a number");
+  await expect(note(page, "insert_plot")).toContainText("Use ⌘ or ⌥ with a letter or a number");
   await plot.click();
   await page.keyboard.press("Escape");
   await expect(plot).toHaveText("⌥⌘P");
@@ -121,6 +121,56 @@ test("the search finds commands by their words and by their keys, and stays in v
     await expect(keys(page, "duplicate")).toBeVisible();
     await expect(keys(page, "insert_solve")).toHaveCount(0);
   }
+  await search.fill("");
+  // a row cut by the bottom of the list: what is said under it is seen
+  await page.locator(".pane-body").evaluate((el) => {
+    const bottom = el.getBoundingClientRect().bottom;
+    const row = [...el.querySelectorAll(".key-row")].filter((r) => r.getBoundingClientRect().bottom < bottom).at(-1)!;
+    (row.querySelector(".key-name") as HTMLElement).click();
+  });
+  await expect(page.locator(".key-note")).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
   await search.fill("nothing like this");
   await expect(dialog.getByText("No command found")).toBeVisible();
+});
+
+test("back to the default of none, after another command was left with none", async ({ page }) => {
+  await keyboard(page);
+  await keys(page, "insert_solve").click();
+  await page.keyboard.press("Meta+d");
+  await note(page, "insert_solve").getByRole("button").click();
+  await expect(keys(page, "insert_solve")).toHaveText("⌘D");
+  await page.locator('[data-command="insert_solve"] .key-reset').click();
+  await expect(keys(page, "insert_solve")).toHaveAccessibleName(/: Add$/);
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveCount(0);
+});
+
+test("⌥ with a letter, chosen from the row, works on the page and while math and text are typed", async ({ page }) => {
+  await keyboard(page);
+  // anywhere on the row
+  await page.locator('[data-command="toggle_inspector"] .key-name').click();
+  await page.keyboard.press("Shift+s");
+  await expect(note(page, "toggle_inspector")).toContainText("⇧ with a letter writes a capital");
+  await page.locator('[data-command="toggle_inspector"] .key-name').click();
+  await page.keyboard.press("Alt+s");
+  await expect(keys(page, "toggle_inspector")).toHaveText("⌥S");
+  await page.keyboard.press("Escape");
+  const button = page.getByRole("button", { name: "Inspector", exact: true });
+  let on = (await button.getAttribute("aria-pressed")) === "true";
+  const press = async () => {
+    await page.keyboard.press("Alt+s");
+    on = !on;
+    await expect(button).toHaveAttribute("aria-pressed", String(on));
+  };
+  await press();
+  await page.locator(".viewport").click({ position: { x: 300, y: 300 } });
+  await page.keyboard.type("a:=2");
+  await press();
+  await page.keyboard.type("5");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".region.math").first()).toContainText("25");
+  await expect(page.locator(".region.math").first()).not.toContainText("ß");
+  await page.keyboard.type('"some words');
+  await press();
+  await expect(page.locator(".region.text")).toHaveText("some words");
 });

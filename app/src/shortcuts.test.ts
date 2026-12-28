@@ -313,6 +313,15 @@ describe("shortcuts of the user's own (Settings ▸ Keyboard)", () => {
     expect(shortcutCommand(press("j", "KeyJ"), true, false, custom)).toBe("");
   });
 
+  it("with ⌥ alone run only when chosen, and ⌃⌥ and AltGr are not ⌥", () => {
+    const s = press("ß", "KeyS", { ctrlKey: false, altKey: true });
+    expect(shortcutCommand(s, true)).toBe("");
+    expect(shortcutCommand(s, true, false, { insert_solve: "⌥S" })).toBe("insert_solve");
+    expect(shortcutCommand({ ...s, ctrlKey: true }, true, false, { insert_solve: "⌥S" })).toBe("");
+    const altGr = { ...s, getModifierState: (k: string) => k === "AltGraph" };
+    expect(shortcutCommand(altGr, false, false, { insert_solve: "⌥S" })).toBe("");
+  });
+
   it("are read from a press, or refused with the reason", () => {
     expect(chosenKeys(press("j", "KeyJ"), false)).toEqual({ keys: "⌘J" });
     expect(chosenKeys(press("J", "KeyJ", { shiftKey: true, altKey: true }), false)).toEqual({ keys: "⌥⇧⌘J" });
@@ -320,7 +329,6 @@ describe("shortcuts of the user's own (Settings ▸ Keyboard)", () => {
     expect(chosenKeys(press("@", "KeyQ", { altKey: true }), false)).toEqual({ no: "typed" });
     for (const e of [
       press("j", "KeyJ", { ctrlKey: false }),
-      press("j", "KeyJ", { ctrlKey: false, altKey: true }),
       press("Enter", "Enter"),
       press("ArrowUp", "ArrowUp"),
       // a Brazilian keyboard's ; is where a US one has /
@@ -328,6 +336,14 @@ describe("shortcuts of the user's own (Settings ▸ Keyboard)", () => {
       press("ç", "Semicolon"),
     ])
       expect(chosenKeys(e, false), e.key).toEqual({ no: "form" });
+    // ⌥ alone, read from the key's place as it types something else on a Mac; never ⇧ alone
+    const mac = (key: string, code: string, mods: Partial<Keys> = {}) =>
+      chosenKeys(press(key, code, { ctrlKey: false, ...mods }), true);
+    expect(mac("ß", "KeyS", { altKey: true })).toEqual({ keys: "⌥S" });
+    expect(mac("Í", "KeyS", { altKey: true, shiftKey: true })).toEqual({ keys: "⌥⇧S" });
+    expect(mac("S", "KeyS", { shiftKey: true })).toEqual({ no: "shift" });
+    expect(mac("Dead", "KeyE", { altKey: true })).toEqual({ no: "typed" });
+    expect(chosenKeys(press("s", "KeyS", { ctrlKey: false, altKey: true }), false)).toEqual({ keys: "⌥S" });
     // ⌃⌘ on a Mac is the system's
     expect(chosenKeys(press("f", "KeyF", { metaKey: true }), true)).toEqual({ no: "form" });
   });

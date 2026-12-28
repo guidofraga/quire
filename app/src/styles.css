@@ -3902,7 +3902,7 @@ button.insp-stat:hover {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);
-  min-width: var(--control-l);
+  min-width: var(--control-m);
   height: var(--control-m);
   padding: 0 var(--space-1);
   border: 0;
@@ -3910,6 +3910,16 @@ button.insp-stat:hover {
   background: none;
   color: var(--muted);
   font: var(--text-small) / var(--line-small) var(--font-ui);
+}
+
+/* the + stands under the middle of the last key of the rows that have one */
+.key-button.none {
+  justify-content: center;
+  padding: 0;
+}
+
+.key-row.choosing .key-button {
+  padding: 0 var(--space-1);
 }
 
 .key-row:not(.choosing) .key-button:hover {

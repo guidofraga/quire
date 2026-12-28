@@ -1181,7 +1181,10 @@ export default {
     "keyboard.taken": "{keys} ya es {command}.",
     "keyboard.take": "Usar aquí",
     "keyboard.typed": "Esa tecla escribe un carácter en este teclado. Elige otras teclas.",
-    "keyboard.form": "Usa {mod} con una letra o un número, o una tecla de F1 a F12.",
+    "keyboard.form": "Usa {mod} o {alt} con una letra o un número, con {shift} si quieres, o una tecla de F1 a F12.",
+    "keyboard.shift": "{shift} con una letra escribe mayúscula. Añade {mod} o {alt}.",
+    "keyboard.browserNote":
+      "El navegador se queda con algunas teclas con {mod}: {alt} con una letra suele llegar a Quire.",
     "keyboard.resetAll": "Restablecer todo",
     "keyboard.fixed.edit": "Editar",
     "keyboard.fixed.panes": "Cambiar de panel",

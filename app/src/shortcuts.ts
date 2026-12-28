@@ -130,14 +130,16 @@ const BUILT_IN = { mac: builtIn(true), other: builtIn(false) };
 export type CustomKeys = Record<string, string>;
 
 /**
- * A key press as a shortcut is written ("⌥⇧⌘K"), or "" when it can't be one: ⌘ (Ctrl), alone or
- * with others, and a key; or a function key. `either` takes Ctrl or ⌘ on any system.
+ * A key press as a shortcut is written ("⌥⇧⌘K"), or "" when it can't be one: ⌘ (Ctrl) or ⌥ (Alt),
+ * alone or with others, and a key; or a function key. `either` takes Ctrl or ⌘ on any system.
  */
 export function pressedKeys(e: Keys, mac: boolean, either = false): string {
   const main = either ? e.metaKey || e.ctrlKey : mac ? e.metaKey : e.ctrlKey;
   const mods = (e.altKey ? "⌥" : "") + (e.shiftKey ? "⇧" : "") + (main ? "⌘" : "");
   if (/^F([1-9]|1[0-2])$/.test(e.key)) return mods + e.key;
-  if (!main || isAltGr(e)) return "";
+  if (isAltGr(e)) return "";
+  // ⌥ with no other: only the user's own shortcuts have it, as on a Mac it types characters (⌥S is ß)
+  if (!main && (!e.altKey || e.ctrlKey || e.metaKey || e.getModifierState?.("AltGraph"))) return "";
   // the letter the key types, so shortcuts follow the keyboard's layout (Ctrl+S is the S key
   // on AZERTY and Dvorak too); only when ⌥ or Shift changes what it types (⌥⌘F gives ƒ,
   // Ctrl+Shift+- gives _) is the key read from its position
@@ -164,18 +166,21 @@ export function shortcutCommand(e: Keys, mac: boolean, either = false, custom: C
 
 /** The command `keys` run, or "". A command given other keys leaves all of its own. */
 export function commandFor(keys: string, mac: boolean, custom: CustomKeys = {}): string {
+  if (!keys) return "";
   for (const id in custom) if (custom[id] === keys) return id;
   const id = BUILT_IN[mac ? "mac" : "other"].get(keys) ?? "";
   return Object.hasOwn(custom, id) ? "" : id;
 }
 
 /** Whether `keys` are written as a shortcut someone can choose. */
-export const isShortcut = (keys: string) => /^(⌥?⇧?⌘[A-Z0-9]|⌘[\\=\-',/]|⌥?⇧?⌘?F([1-9]|1[0-2]))$/.test(keys);
+export const isShortcut = (keys: string) => /^((⌥?⇧?⌘|⌥⇧?)[A-Z0-9]|⌘[\\=\-',/]|⌥?⇧?⌘?F([1-9]|1[0-2]))$/.test(keys);
 
-/** A key press while a shortcut is being chosen: the keys, or why they can't be ("typed": it writes a character). */
-export function chosenKeys(e: Keys, mac: boolean): { keys: string } | { no: "typed" | "form" } {
-  if (isAltGr(e)) return { no: "typed" };
+/** A key press while a shortcut is being chosen: the keys, or why they can't be ("typed": it writes a
+ *  character or an accent; "shift": ⇧ alone writes a capital). */
+export function chosenKeys(e: Keys, mac: boolean): { keys: string } | { no: "typed" | "shift" | "form" } {
+  if (isAltGr(e) || (e.key === "Dead" && !e.metaKey)) return { no: "typed" };
   if (mac && e.ctrlKey) return { no: "form" };
+  if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && [...e.key].length === 1) return { no: "shift" };
   const keys = pressedKeys(e, mac);
   // a sign is known by its place on a US keyboard: elsewhere the key would be shown as another
   const sign = keys && !/[A-Z0-9]$/.test(keys);

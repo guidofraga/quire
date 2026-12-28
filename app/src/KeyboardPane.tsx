@@ -1,6 +1,6 @@
 // Settings ▸ Keyboard: every command with its keys, to find, change, take away and put back.
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { isMac } from "./api";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { isMac, isTauri } from "./api";
 import { KEYED_COMMANDS } from "./commandList";
 import { AREAS, type Command } from "./commands";
 import { fold } from "./fold";
@@ -49,6 +49,13 @@ const NAMES: [string, string][] = [
 const typedKeys = (id: string) =>
   `${keyLabel(id)} ${NAMES.reduce((k, [sign, words]) => k.replace(sign, words), keysOf(id))}`;
 
+/** Whether a press was on one of the row's buttons: by its path, as what was pressed may be drawn anew by then. */
+const onButton = (e: Event) => e.composedPath().some((n) => n instanceof HTMLButtonElement);
+const why = (no: "typed" | "shift" | "form") => {
+  const names = { mod: isMac ? "⌘" : "Ctrl", alt: isMac ? "⌥" : "Alt", shift: isMac ? "⇧" : "Shift" };
+  return no === "typed" ? t("keyboard.typed") : no === "shift" ? t("keyboard.shift", names) : t("keyboard.form", names);
+};
+
 export function KeyboardPane() {
   const [query, setQuery] = createSignal("");
   /** What the last press came to: why it can't be, or the command that has the keys. */
@@ -69,6 +76,12 @@ export function KeyboardPane() {
 
   /** Give `id` the keys, or say why not. */
   const give = (id: string, keys: string) => {
+    // back to a default of no keys: there is nothing another command could have
+    if (!keys) {
+      setKeys(id, "");
+      setNote(null);
+      return focusRow(id);
+    }
     const shown = shortcutLabel(keys, isMac);
     const fixed = keys === defaultKeys(id, isMac) ? null : fixedKeys(keys);
     if (fixed) setNote({ id, text: t("keyboard.fixed", { keys: shown, use: t(fixed).replace(/…$/, "") }) });
@@ -91,12 +104,17 @@ export function KeyboardPane() {
       else if (typeof p === "object")
         setNote({
           id,
-          text: p.no === "typed" ? t("keyboard.typed") : t("keyboard.form", { mod: isMac ? "⌘" : "Ctrl" }),
+          text: why(p.no),
         });
       focusRow(id);
     });
   };
   onCleanup(() => setChoosing(null));
+  // what is said under a row at the bottom of the list comes into view
+  createEffect(() => {
+    const id = choosing() ?? note()?.id;
+    if (id) queueMicrotask(() => list?.querySelector(`[data-command="${id}"]`)?.scrollIntoView({ block: "nearest" }));
+  });
 
   return (
     <div class="keyboard">
@@ -133,7 +151,19 @@ export function KeyboardPane() {
               <For each={g.rows}>
                 {(c) => (
                   <div class="key-item" data-command={c.id}>
-                    <div class="key-row" classList={{ choosing: choosing() === c.id }}>
+                    <div
+                      class="key-row"
+                      classList={{ choosing: choosing() === c.id }}
+                      onPointerDown={(e) => {
+                        // the whole row is the button's: a press on its words doesn't take the focus from it
+                        if (!onButton(e)) e.preventDefault();
+                      }}
+                      onClick={(e) => {
+                        if (onButton(e)) return;
+                        choose(c.id);
+                        focusRow(c.id);
+                      }}
+                    >
                       <Icon name={c.icon} />
                       <span class="key-name">{label(c)}</span>
                       <Show when={isCustom(c.id)}>
@@ -151,6 +181,7 @@ export function KeyboardPane() {
                       </Show>
                       <button
                         class="key-button"
+                        classList={{ none: !keysOf(c.id) }}
                         title={choosing() === c.id ? undefined : t("keyboard.change")}
                         aria-label={t("keyboard.keysOf", {
                           command: label(c),
@@ -167,7 +198,11 @@ export function KeyboardPane() {
                       </button>
                     </div>
                     <Show when={choosing() === c.id}>
-                      <p class="key-note">{t("keyboard.note")}</p>
+                      <p class="key-note">
+                        {t("keyboard.note")}
+                        {!isTauri &&
+                          ` ${t("keyboard.browserNote", { mod: isMac ? "⌘" : "Ctrl", alt: isMac ? "⌥" : "Alt" })}`}
+                      </p>
                     </Show>
                     <Show when={note()?.id === c.id && note()}>
                       {(n) => (
