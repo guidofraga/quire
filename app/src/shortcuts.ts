@@ -2,6 +2,7 @@
 // same ones (app/src-tauri/src/main.rs; shortcuts.test.ts checks they agree), but a browser has
 // no menu, and on Windows and Linux the web view can keep a key press from ever reaching the
 // menu (#168), so the page runs the command itself.
+import { fold } from "./fold";
 import type { Key } from "./i18n";
 
 /** ⌘↩: Canvas.tsx reads it, on the page only. */
@@ -185,6 +186,55 @@ export function chosenKeys(e: Keys, mac: boolean): { keys: string } | { no: "typ
   // a sign is known by its place on a US keyboard: elsewhere the key would be shown as another
   const sign = keys && !/[A-Z0-9]$/.test(keys);
   return isShortcut(keys) && !(sign && !keys.endsWith(e.key)) ? { keys } : { no: "form" };
+}
+
+/** The words for the keys held down, in the languages of the app, without accents. */
+const HELD = new Map(
+  Object.entries({
+    ...{ "⌘": "⌘", cmd: "⌘", command: "⌘", comando: "⌘" },
+    ...{ "⌥": "⌥", alt: "⌥", opt: "⌥", option: "⌥", opcao: "⌥", opcion: "⌥" },
+    ...{ "⇧": "⇧", shift: "⇧", mayus: "⇧" },
+  }),
+);
+
+/** A shortcut written by hand ("cmd r", "Ctrl+Shift+R", "⌥⌘R", "f3") as the lists have it, or "". */
+export function writtenKeys(text: string, mac: boolean): string {
+  const words = fold(text)
+    .replace(/[⌘⌥⇧]/g, " $& ")
+    .split(/[\s+]+/)
+    .filter(Boolean);
+  const last = words.pop() ?? "";
+  const held = words.map((w) => (!mac && (w === "ctrl" || w === "control") ? "⌘" : (HELD.get(w) ?? "")));
+  const key = /^(enter|return|↩)$/.test(last) ? "↩" : last.toUpperCase();
+  if (held.includes("") || HELD.has(last)) return "";
+  if (!/^F([1-9]|1[0-2])$/.test(key) && !(held.length && [...key].length === 1)) return "";
+  return ["⌥", "⇧", "⌘"].filter((k) => held.includes(k)).join("") + key;
+}
+
+/** Whether `keys` have those of `part`, alone or with others held too: ⌥⌘R has ⌘R, and ⌘ alone. */
+export function hasKeys(keys: string, part: string): boolean {
+  const key = (k: string) => k.replace(/[⌘⌥⇧]/g, "");
+  return (
+    !!keys &&
+    (!key(part) || key(keys) === key(part)) &&
+    ["⌘", "⌥", "⇧"].every((k) => !part.includes(k) || keys.includes(k))
+  );
+}
+
+/** The keys held for a shortcut, before its last one: "⌥⌘", or "" while only ⇧ is, which types capitals. */
+export function heldKeys(e: Keys, mac: boolean): string {
+  const main = mac ? e.metaKey : e.ctrlKey;
+  if (isAltGr(e) || e.getModifierState?.("AltGraph") || !(main || e.altKey)) return "";
+  return (e.altKey ? "⌥" : "") + (e.shiftKey ? "⇧" : "") + (main ? "⌘" : "");
+}
+
+/** A press in the search for a shortcut: the keys to look for, or "" for one that only types, or that
+ *  closes or hides the window. */
+export function searchedKeys(e: Keys, mac: boolean): string {
+  if (isAltGr(e) || (e.key === "Dead" && !e.metaKey)) return "";
+  const keys = pressedKeys(e, mac).replace("Enter", "↩");
+  if (mac ? Object.hasOwn(FIXED_MAC, keys) : keys === "⌥F4") return "";
+  return writtenKeys(keys, mac);
 }
 
 /** Keys that always do the same (the clipboard, the editors' and the system's own), and the words for it. */

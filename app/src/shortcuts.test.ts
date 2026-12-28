@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   accelerator,
+  hasKeys,
+  heldKeys,
+  searchedKeys,
+  writtenKeys,
   chosenKeys,
   commandFor,
   defaultKeys,
@@ -382,5 +386,55 @@ describe("shortcuts of the user's own (Settings ▸ Keyboard)", () => {
         expect(commandFor(defaultKeys(id, mac), mac)).toBe(id);
       }
     }
+  });
+});
+
+describe("a search for a shortcut", () => {
+  it("reads one written by hand, in signs or words", () => {
+    for (const text of ["⌘R", "cmd r", "Command R", "command + r", "comando r"])
+      expect(writtenKeys(text, true)).toBe("⌘R");
+    for (const text of ["⌥⌘R", "command option r", "opção comando R"]) expect(writtenKeys(text, true)).toBe("⌥⌘R");
+    expect(writtenKeys("Ctrl+Shift+R", false)).toBe("⇧⌘R");
+    expect(writtenKeys("ctrl r", true)).toBe("");
+    expect(writtenKeys("f3", true)).toBe("F3");
+    expect(writtenKeys("shift f3", true)).toBe("⇧F3");
+    for (const words of ["", "r", "cmd", "⌥⌘", "cmd dupl", "constructor r", "save as"])
+      expect(writtenKeys(words, true)).toBe("");
+  });
+
+  it("finds the shortcuts with those keys, alone or with more held", () => {
+    for (const keys of ["⌘R", "⌥⌘R", "⇧⌘R", "⌥⇧⌘R"]) expect(hasKeys(keys, "⌘R")).toBe(true);
+    for (const keys of ["", "⌥R", "⌘E", "F1"]) expect(hasKeys(keys, "⌘R")).toBe(false);
+    expect(hasKeys("⌘R", "⌥⌘R")).toBe(false);
+    expect(hasKeys("F12", "F1")).toBe(false);
+    expect(hasKeys("⌥⌘R", "⌘")).toBe(true);
+    expect(hasKeys("⌘R", "⌥⌘")).toBe(false);
+  });
+
+  it("takes a press, but not one that types or is the system's", () => {
+    const press = (key: string, code: string, mods: Partial<Keys> = {}): Keys =>
+      ({ key, code, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, ...mods }) as Keys;
+    const mac = (key: string, code: string, mods: Partial<Keys> = { metaKey: true }) =>
+      searchedKeys(press(key, code, { ctrlKey: false, ...mods }), true);
+    expect(mac("r", "KeyR")).toBe("⌘R");
+    expect(mac("®", "KeyR", { metaKey: true, altKey: true })).toBe("⌥⌘R");
+    expect(mac("Enter", "Enter")).toBe("⌘↩");
+    expect(mac("F5", "F5", {})).toBe("F5");
+    expect(mac("r", "KeyR", {})).toBe("");
+    expect(mac("Dead", "KeyE", { altKey: true })).toBe("");
+    expect(mac("ArrowLeft", "ArrowLeft")).toBe("");
+    expect(mac("Backspace", "Backspace")).toBe("");
+    for (const k of ["q", "w", "h", "m"]) expect(mac(k, `Key${k.toUpperCase()}`)).toBe("");
+    for (const k of ["a", "c", "x", "v", "z"]) expect(mac(k, `Key${k.toUpperCase()}`)).toBe(`⌘${k.toUpperCase()}`);
+    // the keys held before the last one; ⇧ alone types capitals
+    const held = (mods: Partial<Keys>, on: boolean) => heldKeys(press("Alt", "", { ctrlKey: false, ...mods }), on);
+    expect(held({ metaKey: true }, true)).toBe("⌘");
+    expect(held({ metaKey: true, altKey: true, shiftKey: true }, true)).toBe("⌥⇧⌘");
+    expect(held({ shiftKey: true }, true)).toBe("");
+    expect(held({ ctrlKey: true }, false)).toBe("⌘");
+    expect(held({ altKey: true, getModifierState: (k) => k === "AltGraph" }, false)).toBe("");
+    // AltGr types
+    expect(searchedKeys(press("@", "KeyQ", { altKey: true }), false)).toBe("");
+    expect(searchedKeys(press("r", "KeyR"), false)).toBe("⌘R");
   });
 });

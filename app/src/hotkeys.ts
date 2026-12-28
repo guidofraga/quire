@@ -12,6 +12,8 @@ import {
   type Keys,
   shortcutLabel,
   textKeys,
+  heldKeys,
+  searchedKeys,
 } from "./shortcuts";
 
 /** Shortcuts a browser keeps for itself (new window, private window, print, reopen tab): they never reach the page. */
@@ -84,18 +86,42 @@ function press(p: Pressed) {
   onPressed(id, p);
 }
 
+/** Takes the shortcuts pressed while the search of Settings ▸ Keyboard has the focus: they are looked
+ *  for, and run nothing. `how` is "whole" for a shortcut, and "down" or "up" when the keys held before its last one change. */
+let seek: ((keys: string, how: "whole" | "down" | "up") => void) | null = null;
+export const seekKeys = (found: typeof seek) => (seek = found);
+
 /** On a Mac the menu may see a press before the page does: it is then the keys of that item. */
 export function menuPressed(id: string): boolean {
-  if (choosing() === null) return false;
+  if (choosing() === null) {
+    if (!seek || !keysOf(id)) return false;
+    seek(keysOf(id), "whole");
+    return true;
+  }
   press({ keys: keysOf(id) });
   return true;
 }
+
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]);
 
 // listening from the start, so before anything else that reads the keys
 globalThis.window?.addEventListener(
   "keydown",
   (e) => {
-    if (choosing() === null || ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(e.key)) return;
+    if (MODIFIERS.has(e.key)) {
+      if (choosing() !== null || !seek) return;
+      // off a Mac, Alt alone would take the focus to the browser's menu
+      if (e.key === "Alt" && !isMac) e.preventDefault();
+      return seek(heldKeys(e as Keys, isMac), "down");
+    }
+    if (choosing() === null) {
+      const keys = seek && searchedKeys(e as Keys, isMac);
+      if (!seek) return;
+      if (!keys) return seek("", "down");
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      return seek(keys, "whole");
+    }
     e.stopImmediatePropagation();
     const bare = !e.metaKey && !e.ctrlKey && !e.altKey;
     if (bare && e.key === "Tab") return press("cancel");
@@ -103,6 +129,13 @@ globalThis.window?.addEventListener(
     if (bare && e.key === "Escape") return press("cancel");
     if (bare && (e.key === "Backspace" || e.key === "Delete")) return press("clear");
     press(chosenKeys(e as Keys, isMac));
+  },
+  true,
+);
+globalThis.window?.addEventListener(
+  "keyup",
+  (e) => {
+    if (seek && choosing() === null && MODIFIERS.has(e.key)) seek(heldKeys(e as Keys, isMac), "up");
   },
   true,
 );

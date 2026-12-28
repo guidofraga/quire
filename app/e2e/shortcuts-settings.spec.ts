@@ -20,7 +20,7 @@ test.beforeEach(async ({ page }) => {
 
 test("a command without a shortcut gets one, by keyboard, and keeps it", async ({ page }) => {
   const dialog = await keyboard(page);
-  await dialog.getByRole("searchbox", { name: "Search commands or keys" }).fill("solve");
+  await dialog.getByRole("searchbox", { name: "Search, or press a shortcut" }).fill("solve");
   await expect(page.locator("[data-command]")).toHaveCount(1);
   await expect(keys(page, "insert_solve")).toHaveAccessibleName(/: Add$/);
   await keys(page, "insert_solve").focus();
@@ -113,7 +113,7 @@ test("the search finds commands by their words and by their keys, and stays in v
   // and no row shows over it
   const over = await page.locator(".pane-body").evaluate((el) => {
     const r = el.getBoundingClientRect();
-    return !!document.elementFromPoint(r.left + r.width / 2, r.top + 3)?.closest(".key-head");
+    return !!document.elementFromPoint(r.left + r.width / 2, r.top + 3)?.closest(".pane-title, .key-head");
   });
   expect(over).toBe(true);
   for (const typed of ["⌘D", "cmd d dupl"]) {
@@ -128,7 +128,7 @@ test("the search finds commands by their words and by their keys, and stays in v
     const row = [...el.querySelectorAll(".key-row")].filter((r) => r.getBoundingClientRect().bottom < bottom).at(-1)!;
     (row.querySelector(".key-name") as HTMLElement).click();
   });
-  await expect(page.locator(".key-note")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".key-note").last()).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("Escape");
   await search.fill("nothing like this");
   await expect(dialog.getByText("No command found")).toBeVisible();
@@ -173,4 +173,85 @@ test("⌥ with a letter, chosen from the row, works on the page and while math a
   await page.keyboard.type('"some words');
   await press();
   await expect(page.locator(".region.text")).toHaveText("some words");
+});
+
+test("a shortcut pressed in the search finds what has it, alone or with more keys, and runs nothing", async ({
+  page,
+}) => {
+  const dialog = await keyboard(page);
+  const search = dialog.getByRole("searchbox");
+  await search.fill("");
+  await search.press("Meta+r");
+  await expect(search).toHaveValue("⌘R");
+  // ⇧⌘R and ⌥⌘R; not every command with an r
+  await expect(page.locator(".key-item")).toHaveCount(2);
+  await expect(keys(page, "insert_ref")).toHaveText("⇧⌘R");
+  await expect(keys(page, "display_next")).toHaveText("⌥⌘R");
+  // the next press looks for others, and the next words start a new search
+  await search.press("Meta+Alt+r");
+  await expect(page.locator(".key-item")).toHaveCount(1);
+  await search.press("Meta+s");
+  await expect(keys(page, "save")).toBeVisible();
+  await expect(keys(page, "save_as")).toBeVisible();
+  await search.press("Meta+k");
+  await expect(dialog.getByText("⌘K is always Command Palette.")).toBeVisible();
+  await search.press("Meta+j");
+  await expect(dialog.getByText("No command has ⌘J.")).toBeVisible();
+  await page.keyboard.type("command option r");
+  await expect(search).toHaveValue("command option r");
+  await expect(page.locator(".key-item")).toHaveCount(1);
+  // so do the keys that edit text everywhere else; what was found is selected, so Backspace clears it
+  await search.press("Meta+a");
+  await expect(search).toHaveValue("⌘A");
+  await expect(dialog.getByText("⌘A is always Select All.")).toBeVisible();
+  await search.press("Backspace");
+  await expect(search).toHaveValue("");
+  // off the search, a shortcut is one again
+  await search.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("Alt+Meta+i");
+  await expect(page.getByRole("button", { name: "Inspector", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    /true|false/,
+  );
+});
+
+test("the keys held in the search narrow the list one by one, and it is back when they are let go", async ({
+  page,
+}) => {
+  const dialog = await keyboard(page);
+  const search = dialog.getByRole("searchbox");
+  await search.fill("table");
+  const rows = page.locator(".key-item");
+  const before = await rows.count();
+  const live = page.locator(".key-held kbd");
+  await page.keyboard.down("Meta");
+  await expect(live).toHaveText(["⌘"]);
+  await expect(keys(page, "save")).toBeVisible();
+  await expect(keys(page, "insert_solve")).toHaveCount(0);
+  await page.keyboard.down("Alt");
+  await expect(live).toHaveText(["⌥", "⌘"]);
+  await expect(keys(page, "save")).toHaveCount(0);
+  await expect(keys(page, "insert_table")).toBeVisible();
+  // let go without a last key: the words typed before
+  await page.keyboard.up("Alt");
+  await expect(keys(page, "save")).toBeVisible();
+  await page.keyboard.up("Meta");
+  await expect(live).toHaveCount(0);
+  await expect(search).toHaveValue("table");
+  await expect(rows).toHaveCount(before);
+  // with one: it stays, in whatever order the keys are let go
+  await page.keyboard.down("Alt");
+  await page.keyboard.down("Meta");
+  await page.keyboard.down("r");
+  await expect(search).toHaveValue("⌥⌘R");
+  await page.keyboard.up("Meta");
+  await page.keyboard.up("r");
+  await page.keyboard.up("Alt");
+  await expect(rows).toHaveCount(1);
+  await expect(live).toHaveCount(0);
+  // capitals are only typed
+  await page.keyboard.down("Shift");
+  await expect(live).toHaveCount(0);
+  await page.keyboard.up("Shift");
 });
