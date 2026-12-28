@@ -123,7 +123,7 @@ test("an empty line asks for the name, and a table without one is given one", as
   await page.keyboard.type("2x");
   await page.keyboard.press("Enter");
   await expect(panel(page).getByRole("alert")).toBeVisible();
-  await page.keyboard.press("Meta+a");
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Backspace");
   await page.keyboard.type("s");
   await page.keyboard.press("Enter");
   await expect(panel(page)).toContainText("Table without a name");
