@@ -390,7 +390,9 @@ test("everything is drawn on the page as on the canvas: same letters, same size,
           const b = e.getBoundingClientRect();
           return [e.tagName, c.fontFamily, c.fontSize, c.color, b.width.toFixed(1), b.height.toFixed(1)].join(" ");
         });
-        const off = Math.max(...[box.x, box.y].map((v) => Math.abs(v - Math.round(v))));
+        // the screen's own pixels: two to each of the page's on a Retina screen
+        const at = [box.x, box.y].map((v) => v * devicePixelRatio);
+        const off = Math.max(...at.map((v) => Math.abs(v - Math.round(v))));
         return { id: r.dataset.region!, looks, off };
       }),
     );
