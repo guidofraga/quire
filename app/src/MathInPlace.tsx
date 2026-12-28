@@ -876,7 +876,8 @@ export function MathInPlace(props: { r: Region; line?: MathLine; inline?: Inline
     const cmd = cmdHere();
     if (!cmd || !prefs.latex) return hideCompletions();
     const typed = rowText(cmd.slots[0]);
-    const items = typed ? completions(typed, 8, "math") : [...commandsFor("math"), ...POPULAR];
+    const own = !inline && !props.line;
+    const items = typed ? completions(typed, 8, "math", own) : [...commandsFor("math", own), ...POPULAR];
     const [x, y, top] = listPoint();
     showCompletions(
       x,

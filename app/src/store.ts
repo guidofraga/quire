@@ -242,6 +242,7 @@ function restore(json: string) {
     editSnapshot = null;
     editShift = null;
     typedUnit = null;
+    roomMade = null;
     setState({ editing: null });
   }
   // regions the step made or removed: the selection holds only those that exist
@@ -1863,9 +1864,11 @@ export function commitEditing() {
         if (loc) loc.list.splice(loc.index, 1);
       }),
     );
+    giveRoomBack();
     touch();
     setState({ selection: [] });
   }
+  roomMade = null;
   if (editSnapshot !== null && editSnapshot !== snapshot()) {
     record(editSnapshot);
     if (editShift) addShift(shifted, editSnapshot, editShift);
@@ -1956,7 +1959,8 @@ function settleGrowth() {
     }, false);
   if (caret && state.caret) {
     const old = state.caret;
-    if (leftBox && leftBox.caret[0] === old[0] && leftBox.caret[1] === old[1]) leftBox.caret = caret;
+    if (leftBox && samePlace(leftBox.caret, old)) leftBox.caret = caret;
+    if (samePlace(typingPlace, old)) typingPlace = caret;
     setState({ caret });
   }
 }
@@ -1969,14 +1973,38 @@ export function commitBelow(id: string) {
   const el = document.querySelector<HTMLElement>(`[data-region="${CSS.escape(id)}"]`);
   const p = layout().byId.get(id);
   commitEditing();
-  if (!p || !el || !layout().byId.has(id)) return;
+  if (p && el) underRegion(id);
+}
+
+/** The insertion point under a region, in line with it, as after Enter on its last line. */
+export function underRegion(id: string): boolean {
+  const el = document.querySelector<HTMLElement>(`[data-region="${CSS.escape(id)}"]`);
+  const p = layout().byId.get(id);
+  if (!p || !el) return false;
   // the rendering that replaced the editor, error line included: not a fixed line height
   const h = el.offsetHeight;
   // on the paper in page view, as placeAt keeps a click; the page breaks below by itself
   const caret: [number, number] = [Math.min(p.x, maxContentX()), Math.ceil((p.y + h) / GRID) * GRID + GRID];
   leftBox = { id, caret };
+  typingPlace = caret;
   setState({ caret, selection: [] });
+  return true;
 }
+
+/** An insertion point the keyboard placed (under a box, or where one was): typing there opens a line. */
+let typingPlace: [number, number] | null = null;
+const samePlace = (a: [number, number] | null, b: [number, number] | null) =>
+  !!a && !!b && a[0] === b[0] && a[1] === b[1];
+
+/** The insertion point where something was, as after deleting it. */
+export function caretAt([x, y]: [number, number]) {
+  typingPlace = [Math.min(x, maxContentX()), snap(y)];
+  setState({ caret: typingPlace, selection: [] });
+}
+
+/** What `makeRoom` moved down for a line just begun, to put back if nothing is written in it. */
+type Spot = { at: [number, number]; height?: number };
+let roomMade: Map<string, Spot & { now?: Spot }> | null = null;
 
 /** ↑ right after leaving a box: edit it again, caret at the end. */
 export function returnToLeftBox(): boolean {
@@ -1985,7 +2013,68 @@ export function returnToLeftBox(): boolean {
   if (!back || !state.caret || state.caret[0] !== back.caret[0] || state.caret[1] !== back.caret[1]) return false;
   if (!layout().byId.has(back.id)) return false;
   startEditing(back.id);
+  // a choice, a plot or an image has no text to edit: it is selected, ready for its own keys
+  if (state.editing !== back.id) setState({ selection: [back.id], caret: null });
   return true;
+}
+
+/** How far right of the insertion point something counts as in the way of a line begun there. */
+const IN_THE_WAY = 120;
+
+/**
+ * Move down what stands where a line is about to be typed, and all below it, so the new line goes
+ * between what is above and below instead of over it. Part of the edit's undo step.
+ */
+function makeRoom(x: number, y: number) {
+  const l = layout();
+  const inWay = l.list.filter((p) => {
+    // from just above: the insertion point is up to two grid steps under what it follows
+    if (p.hidden || p.region.id === leftBox?.id || p.y < y - 2 * GRID || p.y >= y + DEFAULT_HEIGHT) return false;
+    return p.x < x + IN_THE_WAY && p.x + (widths[p.region.id] ?? 0) > x;
+  });
+  if (!inWay.length) return;
+  const first = inWay.reduce((a, b) => (b.y < a.y ? b : a));
+  const dy = Math.ceil((y + DEFAULT_HEIGHT + GRID - first.y) / GRID) * GRID;
+  const was: NonNullable<typeof roomMade> = new Map();
+  const moved: NonNullable<typeof roomMade> = new Map();
+  mutate((d) => {
+    // in its area, then the area grows and what is under it follows, out to the page
+    let from = first.region.at[1];
+    for (let at: Placed | undefined = first; at;) {
+      const parent: Region | null = at.parent;
+      const siblings = parent ? (findDraft(d, parent.id)?.regions ?? []) : d.regions;
+      for (const r of siblings) {
+        if (r.at[1] < from) continue;
+        was.set(r.id, { at: [r.at[0], r.at[1]] });
+        r.at = [r.at[0], r.at[1] + dy];
+        moved.set(r.id, { at: [r.at[0], r.at[1]] });
+      }
+      if (!parent) break;
+      const area = findDraft(d, parent.id)!;
+      if (area.height !== undefined) {
+        was.set(area.id, { at: [area.at[0], area.at[1]], height: area.height });
+        from = area.at[1] + area.height;
+        area.height += dy;
+        moved.set(area.id, { at: [area.at[0], area.at[1]], height: area.height });
+      } else from = Infinity;
+      at = l.byId.get(parent.id);
+    }
+  }, false);
+  roomMade = new Map([...was].map(([id, w]) => [id, { ...w, now: moved.get(id)! }]));
+}
+
+/** Nothing was written in the line `makeRoom` made room for: what it moved goes back. */
+function giveRoomBack() {
+  if (!roomMade) return;
+  const back = roomMade;
+  mutate((d) => {
+    for (const [id, w] of back) {
+      const r = findDraft(d, id);
+      if (!r || r.at[0] !== w.now!.at[0] || r.at[1] !== w.now!.at[1]) continue;
+      r.at = w.at;
+      if (w.height !== undefined && r.height === w.now!.height) r.height = w.height;
+    }
+  }, false);
 }
 
 /** Create a region at the caret and start editing it. */
@@ -1996,6 +2085,7 @@ export function insertAtCaret(kind: "math" | "text", initial = "") {
   const id = newId();
   editSnapshot = snapshot();
   editedExpr = undefined;
+  if (samePlace(typingPlace, [x, y])) makeRoom(x, y);
   let region: Region;
   if (kind === "math") {
     const { expr, show } = splitShow(initial);

@@ -159,6 +159,7 @@ SolidJS with fine-grained signals and stores, plain CSS, no component library. F
 | `richtext.ts` | Text regions: ProseMirror in the editor, Djot in the document (`toDjot`). Unchanged blocks are written back as their source; what the editor can't represent is kept as uneditable blocks. `richtext.cases.json` holds round-trip cases shared with the Rust tests in `text.rs`. |
 | `TableEditor.tsx` | The spreadsheet grid. Evaluation is in `quire-eval/src/sheet`. |
 | `CellFormula.tsx`, `cellEditor.ts` | A cell's formula while it is written: `MathInPlace` with the keys of a cell, and what the grid and it know of each other. |
+| `ChoiceSource.tsx` | `\choice` on a line of math: the panel under the line that asks for the name, the table or the options, before `Choice.tsx` opens the list. |
 | `Control.tsx`, `setting.ts` | A slider or a field on a definition (`control`): how they are drawn and used, and the rules for reading `name := number unit`, its limits and its steps. The engine knows nothing of them. |
 | `Choice.tsx` | Choices (#166): `name ≔` and the option picked in a field on the page, the list that opens from it (type-ahead, the table's columns, keyboard), Insert ▸ Choice. Evaluation is in `quire-eval/src/choice.rs`; the Inspector's fields are `ChoiceFields` in `Inspector.tsx`. |
 | `SolveBlock.tsx`, `solveFind.ts` | Solve blocks (Given … find): the framed block, its lines edited with `MathEditor` (a `MathLine`), Insert ▸ Solve Block. Solving is in `quire-eval/src/solveblock.rs`. |

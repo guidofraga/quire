@@ -1,6 +1,6 @@
 import { headerRoom } from "./HeaderFooterBand";
 import { goToRelated } from "./related";
-import { openChoice } from "./Choice";
+import { openChoice, nameChoice } from "./Choice";
 import { focusControl } from "./Control";
 import { t } from "./i18n";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from "solid-js";
@@ -13,7 +13,7 @@ import { forwardTypingToTable } from "./TableEditor";
 import { RegionBox, resizable, resizeBy } from "./Region";
 import { announce } from "./a11y";
 import { isMac } from "./api";
-import { nearestRegion, stepRegion } from "./nav";
+import { lowest, nearestRegion, stepRegion } from "./nav";
 import { editPlot } from "./Plot";
 import { focusPlot3d } from "./Plot3D";
 import { Sheet } from "./Sheet";
@@ -55,6 +55,9 @@ import {
   touch,
   placeAt,
   snap,
+  underRegion,
+  caretAt,
+  loadCount,
   startEditing,
   state,
   toggleArea,
@@ -496,6 +499,26 @@ export function Canvas() {
     if (at) tabFrom = at;
   });
 
+  // What was selected or edited can go without a word on where to go on from: deleted, cut, undone,
+  // or a line left empty. The insertion point then takes its place, so typing is never lost.
+  let place: { at: [number, number]; load: number } | null = null;
+  createEffect(() => {
+    const ids = state.editing ? [state.editing] : state.selection;
+    const there = ids.map((id) => layout().byId.get(id)).filter((p) => p && !p.hidden);
+    if (!there.length) return;
+    const top = there.reduce((a, b) => (b!.y < a!.y ? b : a))!;
+    place = { at: [top.x, top.y], load: loadCount() };
+  });
+  const nowhere = () =>
+    !state.caret && !state.selection.length && !state.editing && !state.hfEditing && !state.printing && !phone();
+  createEffect(() => {
+    if (!nowhere()) return;
+    // once whatever is going on has said where it goes on
+    queueMicrotask(() => {
+      if (nowhere() && place && place.load === loadCount()) caretAt(place.at);
+    });
+  });
+
   /** The click that opened a selected region for editing. */
   let openedBy: { id: string; x: number; y: number; when: number } | null = null;
   const DOUBLE_CLICK = 500;
@@ -635,6 +658,8 @@ export function Canvas() {
         startEditing(id, [ev.clientX, ev.clientY]);
         openedBy = { id, x: ev.clientX, y: ev.clientY, when: performance.now() };
       }
+      // and one on the name of a selected choice renames it
+      else if (!moved && wasOnlySelection && (ev.target as Element | null)?.closest?.(".choice-name")) nameChoice(id);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -717,30 +742,45 @@ export function Canvas() {
     return !target.closest("input, textarea, button, select, [role=dialog], [role=menu]");
   }
 
+  /** Off the selection, with the insertion point under it: what is typed next goes there. */
+  function leaveSelection() {
+    const last = lowest(state.selection);
+    // in a collapsed area it has no place on the page
+    if (!last || !underRegion(last)) setState({ selection: [], caret: [36, snap(contentBottom() + LINE)] });
+    focusCanvas();
+  }
+
+  function editRegion(id: string) {
+    const kind = layout().byId.get(id)?.region.kind;
+    if (kind === "choice") nameChoice(id);
+    else if (kind === "plot2d") editPlot(id);
+    else if (kind === "plot3d") focusPlot3d(id);
+    else startEditing(id);
+  }
+
+  /** Delete or Backspace is still down from deleting the selection. */
+  let deleting = false;
+
   function onKeyDown(e: KeyboardEvent) {
     // a header or footer being edited keeps its keys (HeaderFooterBand.tsx)
     if (state.editing || state.hfEditing || !aimedAtPage(e.target)) return;
     const sel = state.selection;
-    // a choice selected: Enter, Space or ⌥↓ opens its list (Choice.tsx)
+    // a choice selected: Enter or Space opens its list (Choice.tsx); ⌥↓ goes on to the next region
     if (
       sel.length === 1 &&
       layout().byId.get(sel[0])?.region.kind === "choice" &&
       !e.metaKey &&
       !e.ctrlKey &&
-      (((e.key === "Enter" || e.key === " ") && !e.altKey && !e.shiftKey) || (e.key === "ArrowDown" && e.altKey))
+      !e.altKey &&
+      !e.shiftKey &&
+      (e.key === "Enter" || e.key === " ")
     ) {
       e.preventDefault();
       openChoice(sel[0]);
       return;
     }
-    // a slider or a field on the selected line: Space or ⌥↓ takes the keyboard to it (Control.tsx)
-    if (
-      sel.length === 1 &&
-      !e.metaKey &&
-      !e.ctrlKey &&
-      ((e.key === " " && !e.altKey) || (e.key === "ArrowDown" && e.altKey)) &&
-      focusControl(sel[0])
-    ) {
+    // a slider or a field on the selected line: Space takes the keyboard to it (Control.tsx)
+    if (sel.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === " " && focusControl(sel[0])) {
       e.preventDefault();
       return;
     }
@@ -753,6 +793,16 @@ export function Canvas() {
     if ((e.key === "Backspace" || e.key === "Delete") && sel.length) {
       e.preventDefault();
       deleteRegions(sel);
+      deleting = true;
+      return;
+    }
+    // the same press, held: it was for what is gone, not to close up the empty space there
+    if ((e.key === "Backspace" || e.key === "Delete") && e.repeat && deleting) return e.preventDefault();
+    deleting = false;
+    // F2 edits what is selected, as in a spreadsheet: of a choice, its name (Enter opens its list)
+    if (e.key === "F2" && sel.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      editRegion(sel[0]);
       return;
     }
     // Tab / ⇧Tab: the next region in reading order; ⌥ + arrow: the nearest one that way
@@ -770,8 +820,11 @@ export function Canvas() {
     };
     if (e.altKey && !e.metaKey && !e.ctrlKey && way[e.key]) {
       e.preventDefault();
-      const next = sel.length ? nearestRegion(sel[sel.length - 1], ...way[e.key]) : stepRegion(null, 1);
+      const from = sel.length ? sel[sel.length - 1] : state.caret;
+      const next = from ? nearestRegion(from, ...way[e.key]) : stepRegion(null, 1);
       if (next) selectInView(next);
+      // past the last one: under it, to go on writing
+      else if (sel.length && e.key === "ArrowDown") leaveSelection();
       return;
     }
     // ⌘↩ on the page: a page break (not a menu accelerator: in text, ⌘↩ continues below the box)
@@ -787,14 +840,15 @@ export function Canvas() {
     }
     if (e.key === "Enter" && sel.length === 1) {
       e.preventDefault();
-      if (layout().byId.get(sel[0])?.region.kind === "plot2d") editPlot(sel[0]);
-      else if (layout().byId.get(sel[0])?.region.kind === "plot3d") focusPlot3d(sel[0]);
-      else startEditing(sel[0]);
+      editRegion(sel[0]);
       return;
     }
     if (e.key === "Escape") {
-      setState({ selection: [], caret: null });
-      // leaving the page's selection: Tab starts again from the top
+      e.preventDefault();
+      // the insertion point stays, so typing always lands somewhere
+      if (sel.length) leaveSelection();
+      else focusCanvas();
+      // Tab starts again from the top
       tabFrom = null;
       return;
     }

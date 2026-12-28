@@ -89,16 +89,13 @@ test("the keyboard opens the list, moves through it, picks, and Esc leaves it as
   await page.keyboard.press("Enter");
   await expect(list(page)).toHaveCount(0);
   await expect(area(page)).toContainText("8100");
-  // Space and ⌥↓ open it too; Esc closes it without a change
+  // Space opens it too; Esc closes it without a change
   await page.keyboard.press(" ");
   await expect(list(page)).toBeVisible();
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Escape");
   await expect(list(page)).toHaveCount(0);
   await expect(area(page)).toContainText("8100");
-  await page.keyboard.press("Alt+ArrowDown");
-  await expect(list(page)).toBeVisible();
-  await page.keyboard.press("Escape");
   // a screen reader hears the choice when it is selected
   await expect(page.locator('[data-region="choose"] .sr-only')).toContainText("Choice sec: W360×64, 4 of 5");
 });

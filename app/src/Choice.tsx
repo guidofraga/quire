@@ -10,7 +10,20 @@ import { definedIn, mathCell, optionHtml, readChoice, replaceMath, writeChoice }
 import { choiceWords } from "./describe";
 import { focusCanvas } from "./Canvas";
 import { esc, nameHtml, prettyValue } from "./math";
-import { contentBottom, layout, LINE, snap, state, setState, updateRegion, insertRegion, commitEditing } from "./store";
+import {
+  contentBottom,
+  layout,
+  LINE,
+  snap,
+  state,
+  setState,
+  updateRegion,
+  insertRegion,
+  commitEditing,
+  underRegion,
+} from "./store";
+import { phone } from "./phone";
+import { askRename, renamable } from "./rename";
 import type { ChoiceOptionView, Expr, Region } from "./types";
 import { t } from "./i18n";
 import { engineText } from "./i18n/engine";
@@ -18,6 +31,22 @@ import { engineText } from "./i18n/engine";
 /** The choice whose list is open: its region's id, or `<table>:m<n>` for one in a table's cell. */
 const [openId, setOpenId] = createSignal<string | null>(null);
 export const choiceOpen = openId;
+
+/** A choice just made on the line being typed (ChoiceSource.tsx): its first pick is part of making it. */
+let fresh: { id: string; back: () => void } | null = null;
+export const setFresh = (f: typeof fresh) => (fresh = f);
+
+/** Opens the panel that says where the options come from (ChoiceSource.tsx, which imports this file). */
+let changeSource: (id: string) => void = () => {};
+export const setSourceChanger = (open: typeof changeSource) => (changeSource = open);
+
+/** Another name for choice `id`, everywhere it is used (F2, or a click on its name); one without a name is asked for it. */
+export function nameChoice(id: string) {
+  closeChoice(false);
+  setState({ selection: [id], caret: null });
+  if (renamable(holderOf(id))) askRename(id);
+  else changeSource(id);
+}
 
 /** The most columns of a table the list shows beside each option. */
 const MAX_COLUMNS = 6;
@@ -47,6 +76,7 @@ export function openChoice(id: string) {
 export function closeChoice(refocus = true) {
   if (!openId()) return;
   setOpenId(null);
+  fresh = null;
   if (!refocus) return;
   const table = document.querySelector<HTMLElement>(".region.editing .sheet-wrap");
   if (table) table.focus({ preventScroll: true });
@@ -59,7 +89,7 @@ export function pickChoice(id: string, key: string) {
   if (!r) return;
   const name = choiceName(id);
   if (r.kind === "choice") {
-    if (r.value !== key) updateRegion(id, { value: key });
+    if (r.value !== key) updateRegion(id, { value: key }, fresh?.id === id ? null : undefined);
   } else {
     const rows = r.rows as string[][];
     const at = mathCell(rows, Number(id.split(":m")[1]));
@@ -146,12 +176,12 @@ export function ChoiceBody(props: { r: Region }) {
         <Show
           when={head()}
           fallback={
-            <span class="choice-unnamed" aria-hidden="true">
+            <span class="choice-name choice-unnamed" title={t("choice.rename")} aria-hidden="true">
               ?
             </span>
           }
         >
-          <span class="m" innerHTML={head()} aria-hidden="true" />
+          <span class="m choice-name" title={t("choice.rename")} innerHTML={head()} aria-hidden="true" />
         </Show>
         <button
           type="button"
@@ -235,9 +265,28 @@ function ListPanel(props: { id: string }) {
   const close = () => closeChoice();
   const pick = (i: number | undefined) => {
     const o = i === undefined ? undefined : options()[i];
+    const made = fresh?.id === props.id;
     if (o) pickChoice(props.id, o.key);
     close();
+    // the line is done: on to the next, as after Enter
+    if (o && made) underRegion(props.id);
   };
+
+  /** The row after the options, for another table or list: not in a cell, a new choice or on a phone. */
+  const more = !props.id.includes(":") && fresh?.id !== props.id && !phone();
+  const toSource = () => {
+    closeChoice(false);
+    changeSource(props.id);
+  };
+  /** The rows past the options, reached with ↓ after the last one. */
+  const extras = more
+    ? [
+        { id: "choice-rename", label: t("choice.rename"), key: "F2", run: () => nameChoice(props.id) },
+        { id: "choice-more", label: t("choice.changeSource"), key: "", run: toSource },
+      ]
+    : [];
+  /** The extra row the keyboard is on, if any. */
+  const extra = () => (shown().length || !query() ? extras[active() - shown().length] : undefined);
 
   // place it under the field, or above it when there's no room below; keep it in the window
   const place = () => {
@@ -254,7 +303,7 @@ function ListPanel(props: { id: string }) {
 
   createEffect(() => {
     void shown();
-    setActive((a) => Math.min(a, Math.max(0, shown().length - 1)));
+    setActive((a) => Math.min(a, Math.max(0, shown().length - (more ? 0 : 1))));
     queueMicrotask(place);
   });
   createEffect(() => {
@@ -278,8 +327,49 @@ function ListPanel(props: { id: string }) {
     onCleanup(() => mark(false));
   });
 
+  /** The choice itself can't list its options (told from the error of the line it was a moment ago). */
+  const failed = () => !!view()?.error && !!view()?.choice;
+
+  // a choice just made: its options come a moment later, and keys pressed meanwhile wait for them
+  let waiting: string[] = [];
+  createEffect(() => {
+    if (!options().length || !waiting.length) return;
+    const keys = waiting;
+    waiting = [];
+    queueMicrotask(() => {
+      let at = active();
+      for (const k of keys) {
+        if (k === "Enter") return pick(shown()[at]);
+        at = Math.max(0, Math.min(shown().length - 1, at + (k === "ArrowDown" ? 1 : -1)));
+        setActive(at);
+      }
+    });
+  });
+
   const onKey = (e: KeyboardEvent) => {
+    // (until then the view is still the unfinished line's, with its error)
+    if (fresh?.id === props.id && !options().length && !failed() && /^(Enter|ArrowDown|ArrowUp)$/.test(e.key)) {
+      e.preventDefault();
+      waiting.push(e.key);
+      return;
+    }
     const n = shown().length;
+    if (e.key === "F2" && extras.length) {
+      e.preventDefault();
+      return nameChoice(props.id);
+    }
+    if (e.key === "ArrowDown" && !e.altKey && extras.length && active() >= n - 1) {
+      e.preventDefault();
+      return void setActive(Math.min(n + extras.length - 1, active() + 1));
+    }
+    if (e.key === "ArrowUp" && !e.altKey && active() > n) {
+      e.preventDefault();
+      return void setActive(active() - 1);
+    }
+    if (e.key === "Enter" && extra()) {
+      e.preventDefault();
+      return extra()!.run();
+    }
     const move = (to: number) => {
       e.preventDefault();
       if (n) setActive(Math.max(0, Math.min(n - 1, to)));
@@ -311,6 +401,11 @@ function ListPanel(props: { id: string }) {
       case "Escape":
         e.preventDefault();
         e.stopPropagation();
+        if (fresh?.id === props.id) {
+          const { back } = fresh;
+          closeChoice(false);
+          return back();
+        }
         return close();
       case "Tab":
         e.preventDefault();
@@ -369,7 +464,7 @@ function ListPanel(props: { id: string }) {
             aria-expanded="true"
             aria-autocomplete="list"
             aria-controls={`choice-list-${props.id}`}
-            aria-activedescendant={shown().length ? optionId(shown()[active()]) : undefined}
+            aria-activedescendant={active() < shown().length ? optionId(shown()[active()]) : extra()?.id}
             placeholder={
               options().length > 8 ? t("choice.filterOptions", { count: options().length }) : t("choice.filter")
             }
@@ -432,6 +527,28 @@ function ListPanel(props: { id: string }) {
             }}
           </For>
         </div>
+        <Show when={extras.length}>
+          <div class="choice-extras">
+            <For each={extras}>
+              {(x, k) => (
+                <button
+                  type="button"
+                  id={x.id}
+                  class="choice-row choice-option choice-more"
+                  classList={{ on: extra() === x }}
+                  tabIndex={-1}
+                  onPointerMove={() => setActive(shown().length + k())}
+                  onClick={x.run}
+                >
+                  {x.label}
+                  <Show when={x.key}>
+                    <kbd>{x.key}</kbd>
+                  </Show>
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
       </div>
     </Portal>
   );

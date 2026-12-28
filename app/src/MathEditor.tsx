@@ -410,7 +410,7 @@ export function MathEditor(props: { r: Region; line?: MathLine }) {
     const m = latexBefore();
     if (!m) return inShownUnit() ? unitSuggestions() : nameSuggestions(typing);
     const caret = input.selectionStart ?? 0;
-    const items = m[1] ? completions(m[1], 8, "math") : [...commandsFor("math"), ...POPULAR];
+    const items = m[1] ? completions(m[1], 8, "math", !props.line) : [...commandsFor("math", !props.line), ...POPULAR];
     const [x, y, top] = caretPoint(input);
     const pick = (sym: Item) => applySymbol(input, sym, caret - m[0].length, caret);
     showCompletions(x, y, items, pick, false, "symbols", top, lists);

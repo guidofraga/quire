@@ -1075,7 +1075,12 @@ export function installContextMenus(run: (command: string) => void) {
         run: () => (closeMenu(), openComments(id)),
       });
     if (!many && renamable(r))
-      items.push({ label: t("menu.rename"), icon: "variable", run: () => (closeMenu(), askRename(id)) });
+      items.push({
+        label: t("menu.rename"),
+        icon: "variable",
+        ...(r?.kind === "choice" ? { shortcut: "F2" } : {}),
+        run: () => (closeMenu(), askRename(id)),
+      });
     items.push({ label: t("menu.properties"), icon: "inspector", run: go("region_properties") });
     return items;
   });

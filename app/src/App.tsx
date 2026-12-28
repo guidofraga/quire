@@ -56,7 +56,8 @@ import { insertTable, isSheet, tableCommand, trackEvaluation, undoInCell } from 
 import { insertPlot } from "./Plot";
 import { insertSolveBlock } from "./SolveBlock";
 import { ChoiceList, insertChoice } from "./Choice";
-import { insertControl } from "./Control";
+import { ChoiceSource, choiceHere } from "./ChoiceSource";
+import { controlHere, insertControl } from "./Control";
 import { insertPlot3d } from "./Plot3D";
 import { findStep, openFind } from "./find";
 import { applyText, FormatBar, selectedText } from "./FormatBar";
@@ -973,7 +974,22 @@ function showInspector() {
   setState({ inspector: true });
 }
 
+/** Whether what is being typed is a line of math of its own, not one in a text, a cell or a solve block. */
+const lineOfMath = () => state.editing !== null && layout().byId.get(state.editing)?.region.kind === "math";
+
+/** `\choice`, `\slider`, `\field` on a line of math; anywhere else, what Insert does. */
+const ON_LINE: Record<string, [run: () => void, insert: string]> = {
+  choice_here: [choiceHere, "insert_choice"],
+  slider_here: [() => controlHere("slider"), "insert_slider"],
+  field_here: [() => controlHere("field"), "insert_field"],
+};
+
 function runCommand(id: string) {
+  const onLine = ON_LINE[id];
+  if (onLine) {
+    if (lineOfMath()) return onLine[0]();
+    id = onLine[1];
+  }
   if (focusMode() && ENDS_FOCUS.has(id)) {
     setFocusMode(false);
     // hidden by focus mode, not closed: asked for, it comes back as it was
@@ -1731,6 +1747,7 @@ export function App() {
       <PagePopover />
       <PlotPopover />
       <ChoiceList />
+      <ChoiceSource />
       <HeaderFooterToolbar />
       <UpdateBanner beforeRestart={guardUnsaved} />
       <Welcome

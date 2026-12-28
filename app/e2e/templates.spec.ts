@@ -129,9 +129,14 @@ test("your name and company go into a template, and its words can be found witho
   const help = page.getByRole("dialog", { name: "Ajuda do Quire" });
   await help.getByRole("searchbox").fill("funcoes ajuste unidades");
   await expect(help.locator("tr")).toHaveCount(1);
-  for (const word of ["minimizar", "slider", "exportar excel"]) {
+  // a slider is told twice: \slider as it is typed, and the Insert menu
+  for (const [word, rows] of [
+    ["minimizar", 1],
+    ["slider", 2],
+    ["exportar excel", 1],
+  ] as const) {
     await help.getByRole("searchbox").fill(word);
-    await expect(help.locator("tr"), word).toHaveCount(1);
+    await expect(help.locator("tr"), word).toHaveCount(rows);
   }
   await expect(help.getByRole("link", { name: "Relatar um problema" })).toBeVisible();
   await expect(help).toContainText(/Quire \d+\.\d+\.\d+/);

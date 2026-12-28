@@ -1,7 +1,7 @@
 // LaTeX-named symbols and equation structures, for `\name` shortcuts and the galleries. Their names
 // are written here in English, which the command palette also searches; `symbolLabel`,
 // `categoryTitle` and the lists below give them in the interface's language.
-import { type Key, t } from "./i18n";
+import { type Key, locale, t } from "./i18n";
 import en from "./i18n/locales/en";
 
 export interface Sym {
@@ -17,6 +17,10 @@ export interface Sym {
   note?: string;
   /** A `\` command (`\text`, `\ref`) instead of something to insert: the app command it runs. */
   command?: string;
+  /** What else it is called: `\lista` is `\choice` in every language. */
+  also?: Partial<Record<string, string>>;
+  /** Only on a line of math of its own, and listed after the symbols, so `\d` is still δ first. */
+  line?: boolean;
 }
 
 /** Where the `\` menu is open: in math being typed, or in text. */
@@ -28,6 +32,33 @@ const COMMANDS: (Sym & { where: Where })[] = [
   { name: "plot", insert: "", label: "∿", command: "insert_plot", where: "math" },
   { name: "table", insert: "", label: "▦", command: "insert_table", where: "math" },
   {
+    name: "choice",
+    insert: "",
+    label: "▾",
+    command: "choice_here",
+    where: "math",
+    line: true,
+    also: { "pt-BR": "lista", es: "lista" },
+  },
+  {
+    name: "slider",
+    insert: "",
+    label: "⊶",
+    command: "slider_here",
+    where: "math",
+    line: true,
+    also: { "pt-BR": "deslizante", es: "deslizante" },
+  },
+  {
+    name: "field",
+    insert: "",
+    label: "▭",
+    command: "field_here",
+    where: "math",
+    line: true,
+    also: { "pt-BR": "campo", es: "campo" },
+  },
+  {
     name: "math",
     insert: "",
     label: "x²",
@@ -37,11 +68,17 @@ const COMMANDS: (Sym & { where: Where })[] = [
   { name: "ref", insert: "", label: "§", command: "insert_ref", where: "text" },
 ];
 
-export const commandsFor = (where: Where) =>
-  COMMANDS.filter((c) => c.where === where).map((c) => ({
-    ...c,
-    note: `\\${c.name}  ${t(`symbols.cmd.${c.name}` as Key)}`,
-  }));
+/** The names a command answers to, in any language. */
+const namesOf = (c: Sym) => [...new Set([c.name, ...Object.values(c.also ?? {})])] as string[];
+
+/** The `\` commands there; with `line`, also those that turn the whole line into something else. */
+export const commandsFor = (where: Where, line = false, typed = "") =>
+  COMMANDS.filter((c) => c.where === where && (line || !c.line)).map((c) => {
+    const own = c.also?.[locale()] ?? c.name;
+    // the name being typed, in whichever language it is
+    const shown = [own, ...namesOf(c)].find((n) => n.startsWith(typed)) ?? own;
+    return { ...c, note: `\\${shown}  ${t(`symbols.cmd.${c.name}` as Key)}` };
+  });
 
 export interface Category {
   /** Its title is `symbols.cat.<id>` in the catalogs. */
@@ -328,13 +365,16 @@ const hasKey = (key: string): key is Key => key in en.messages;
 const localized = (x: Sym): Sym => (x.label ? { ...x, label: symbolLabel(x) } : x);
 
 export function exact(name: string, where?: Where): Sym | undefined {
-  const found = (where && commandsFor(where).find((c) => c.name === name)) || BY_NAME.get(name);
+  const found = (where && commandsFor(where, true).find((c) => namesOf(c).includes(name))) || BY_NAME.get(name);
   return found && localized(found);
 }
 
 /** Whether a text has a `\name` that is no symbol, as `C:\Reports` has. */
 export const hasUnknownSymbol = (text: string): boolean =>
-  [...text.matchAll(/\\([A-Za-z]*)/g)].some(([, name]) => !exact(name, "math"));
+  [...text.matchAll(/\\([A-Za-z]*)/g)].some(([, name]) => {
+    const x = exact(name, "math");
+    return !x || x.line;
+  });
 
 /** `\sigma*2` as `σ*2`. A name at the very end may still be going on (`\e` of `\eta`), unless `ended`. */
 export const withSymbols = (text: string, ended: boolean): string =>
@@ -344,13 +384,19 @@ export const withSymbols = (text: string, ended: boolean): string =>
   });
 
 /** Symbols (and, with `where`, commands) starting with `prefix`; exact match first, then shorter names. */
-export function completions(prefix: string, limit = 8, where?: Where): Sym[] {
+export function completions(prefix: string, limit = 8, where?: Where, line = false): Sym[] {
   const lower = prefix.toLowerCase();
-  const commands = where ? commandsFor(where).filter((c) => c.name.startsWith(lower)) : [];
+  const matching = where
+    ? commandsFor(where, line, lower).filter((c) => namesOf(c).some((n) => n.startsWith(lower)))
+    : [];
+  const commands = matching.filter((c) => !c.line);
   const starts = ALL.filter((x) => x.name.startsWith(prefix));
   const loose = ALL.filter((x) => !x.name.startsWith(prefix) && x.name.toLowerCase().startsWith(lower));
   const symbols = [...starts, ...loose].sort(
     (a, b) => Number(b.name === prefix) - Number(a.name === prefix) || a.name.length - b.name.length,
   );
-  return [...commands, ...symbols.map(localized)].slice(0, limit + commands.length);
+  return [
+    ...[...commands, ...symbols.map(localized)].slice(0, limit + commands.length),
+    ...matching.filter((c) => c.line),
+  ];
 }

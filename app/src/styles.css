@@ -6227,6 +6227,16 @@ a.xref-missing {
   gap: 6px;
 }
 
+/* a click on the name of a selected choice renames it */
+.region.selected .choice-name {
+  border-radius: 3px;
+  cursor: text;
+}
+
+.region.selected .choice-name:hover {
+  background: var(--accent-soft);
+}
+
 .choice-unnamed {
   color: var(--error);
   font: 1.2em var(--math-font);
@@ -6558,6 +6568,63 @@ a.xref-missing {
 .choice-none {
   padding: var(--space-2) var(--space-3);
   color: var(--muted);
+}
+
+/* where the options of a new choice come from (ChoiceSource.tsx) */
+.choice-source {
+  min-width: 300px;
+  max-width: min(460px, calc(100vw - 16px));
+}
+
+.choosing-source .region.selected .err {
+  visibility: hidden;
+}
+
+.choice-source-title {
+  padding: var(--space-2) var(--space-3) 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
+.choice-source-name {
+  flex: none;
+  font-weight: 500;
+}
+
+.choice-source-about {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+}
+
+.choice-option.on .choice-source-about {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.choice-wrong {
+  color: var(--error-ink);
+}
+
+.choice-extras {
+  padding: var(--space-1);
+  border-top: 1px solid var(--chrome-border);
+}
+
+.choice-more {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.choice-more kbd {
+  margin-left: auto;
+  font: inherit;
+  opacity: 0.65;
 }
 
 .choice-hint {
