@@ -184,3 +184,71 @@ test("letters that began a symbol still do: the new commands come after them", a
     await page.keyboard.press("Backspace");
   }
 });
+
+test.describe("the name of a choice", () => {
+  const named = [
+    { id: "ch", kind: "choice", at: [36, 36], name: "d", options: ["10 mm", "12 mm"], value: "10 mm" },
+    { id: "use", kind: "math", at: [36, 90], expr: "w := 2*d", show: "value" },
+    { id: "z", kind: "math", at: [36, 140], expr: "z := 1" },
+  ];
+  const open = async (page: Page) => {
+    const doc = join(dir, "Name.quire");
+    mkdirSync(doc, { recursive: true });
+    writeFileSync(join(doc, "document.json"), JSON.stringify({ format: "quire/1", regions: named }));
+    await page.goto(`/?open=${encodeURIComponent(doc)}`);
+    await expect(page.locator('[data-region="use"]')).toContainText("0.02");
+  };
+  const ways: Record<string, (page: Page) => Promise<void>> = {
+    "F2 on it": async (page) => {
+      await page.locator('[data-region="z"]').click();
+      await page.keyboard.press("Alt+ArrowUp");
+      await page.keyboard.press("Alt+ArrowUp");
+      await page.keyboard.press("F2");
+    },
+    "F2 in its list": async (page) => {
+      await page.locator('[data-region="ch"] .choice-field').click();
+      await page.keyboard.press("F2");
+    },
+    "the list's own row": async (page) => {
+      await page.locator('[data-region="ch"] .choice-field').click();
+      await expect(page.getByRole("listbox")).toBeVisible();
+      for (let i = 0; i < 2; i++) await page.keyboard.press("ArrowDown");
+      await expect(page.locator("#choice-rename")).toHaveClass(/on/);
+      await page.keyboard.press("Enter");
+    },
+    "a double-click on it": async (page) => page.locator('[data-region="ch"] .choice-name').dblclick(),
+    "a click on it, selected": async (page) => {
+      await page.locator('[data-region="ch"] .choice-name').click();
+      await expect(page.locator(".rename-input")).toHaveCount(0);
+      await page.locator('[data-region="ch"] .choice-name').click();
+    },
+  };
+  for (const [way, go] of Object.entries(ways))
+    test(`${way}: another name, everywhere it is used`, async ({ page }) => {
+      await open(page);
+      await go(page);
+      await expect(page.locator(".rename-input")).toBeFocused();
+      await expect(page.getByRole("listbox")).toHaveCount(0);
+      await page.keyboard.type("bar");
+      await page.keyboard.press("Enter");
+      await expect(page.locator(".rename-input")).toHaveCount(0);
+      await expect(page.locator('[data-region="ch"] .choice-name')).toContainText("bar");
+      await expect(page.locator('[data-region="use"]')).toContainText("0.02");
+      // still selected: Enter opens the list, Esc goes on under it
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("listbox")).toBeVisible();
+    });
+
+  test("one used nowhere is renamed too, and Esc leaves the name as it was", async ({ page }) => {
+    named.splice(1, 1, { id: "use", kind: "math", at: [36, 90], expr: "w := 0.02", show: "value" });
+    await open(page);
+    await page.locator('[data-region="ch"] .choice-name').dblclick();
+    await page.keyboard.type("bar");
+    await page.keyboard.press("Escape");
+    await expect(page.locator('[data-region="ch"] .choice-name')).toContainText("d");
+    await page.keyboard.press("F2");
+    await page.keyboard.type("bar");
+    await page.keyboard.press("Enter");
+    await expect(page.locator('[data-region="ch"] .choice-name')).toContainText("bar");
+  });
+});

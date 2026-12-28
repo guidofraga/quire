@@ -23,6 +23,7 @@ import {
   underRegion,
 } from "./store";
 import { phone } from "./phone";
+import { askRename, renamable } from "./rename";
 import type { ChoiceOptionView, Expr, Region } from "./types";
 import { t } from "./i18n";
 import { engineText } from "./i18n/engine";
@@ -38,6 +39,14 @@ export const setFresh = (f: typeof fresh) => (fresh = f);
 /** Opens the panel that says where the options come from (ChoiceSource.tsx, which imports this file). */
 let changeSource: (id: string) => void = () => {};
 export const setSourceChanger = (open: typeof changeSource) => (changeSource = open);
+
+/** Another name for choice `id`, everywhere it is used (F2, or a click on its name); one without a name is asked for it. */
+export function nameChoice(id: string) {
+  closeChoice(false);
+  setState({ selection: [id], caret: null });
+  if (renamable(holderOf(id))) askRename(id);
+  else changeSource(id);
+}
 
 /** The most columns of a table the list shows beside each option. */
 const MAX_COLUMNS = 6;
@@ -167,12 +176,12 @@ export function ChoiceBody(props: { r: Region }) {
         <Show
           when={head()}
           fallback={
-            <span class="choice-unnamed" aria-hidden="true">
+            <span class="choice-name choice-unnamed" title={t("choice.rename")} aria-hidden="true">
               ?
             </span>
           }
         >
-          <span class="m" innerHTML={head()} aria-hidden="true" />
+          <span class="m choice-name" title={t("choice.rename")} innerHTML={head()} aria-hidden="true" />
         </Show>
         <button
           type="button"
@@ -269,6 +278,15 @@ function ListPanel(props: { id: string }) {
     closeChoice(false);
     changeSource(props.id);
   };
+  /** The rows past the options, reached with ↓ after the last one. */
+  const extras = more
+    ? [
+        { id: "choice-rename", label: t("choice.rename"), key: "F2", run: () => nameChoice(props.id) },
+        { id: "choice-more", label: t("choice.changeSource"), key: "", run: toSource },
+      ]
+    : [];
+  /** The extra row the keyboard is on, if any. */
+  const extra = () => (shown().length || !query() ? extras[active() - shown().length] : undefined);
 
   // place it under the field, or above it when there's no room below; keep it in the window
   const place = () => {
@@ -332,13 +350,21 @@ function ListPanel(props: { id: string }) {
       return;
     }
     const n = shown().length;
-    if (e.key === "ArrowDown" && !e.altKey && more && active() >= n - 1) {
+    if (e.key === "F2" && extras.length) {
       e.preventDefault();
-      return void setActive(n);
+      return nameChoice(props.id);
     }
-    if (e.key === "Enter" && more && active() === n && (n || !query())) {
+    if (e.key === "ArrowDown" && !e.altKey && extras.length && active() >= n - 1) {
       e.preventDefault();
-      return toSource();
+      return void setActive(Math.min(n + extras.length - 1, active() + 1));
+    }
+    if (e.key === "ArrowUp" && !e.altKey && active() > n) {
+      e.preventDefault();
+      return void setActive(active() - 1);
+    }
+    if (e.key === "Enter" && extra()) {
+      e.preventDefault();
+      return extra()!.run();
     }
     const move = (to: number) => {
       e.preventDefault();
@@ -434,9 +460,7 @@ function ListPanel(props: { id: string }) {
             aria-expanded="true"
             aria-autocomplete="list"
             aria-controls={`choice-list-${props.id}`}
-            aria-activedescendant={
-              active() < shown().length ? optionId(shown()[active()]) : more ? "choice-more" : undefined
-            }
+            aria-activedescendant={active() < shown().length ? optionId(shown()[active()]) : extra()?.id}
             placeholder={
               options().length > 8 ? t("choice.filterOptions", { count: options().length }) : t("choice.filter")
             }
@@ -499,18 +523,27 @@ function ListPanel(props: { id: string }) {
             }}
           </For>
         </div>
-        <Show when={more}>
-          <button
-            type="button"
-            id="choice-more"
-            class="choice-row choice-option choice-more"
-            classList={{ on: active() === shown().length && (shown().length > 0 || !query()) }}
-            tabIndex={-1}
-            onPointerMove={() => setActive(shown().length)}
-            onClick={toSource}
-          >
-            {t("choice.changeSource")}
-          </button>
+        <Show when={extras.length}>
+          <div class="choice-extras">
+            <For each={extras}>
+              {(x, k) => (
+                <button
+                  type="button"
+                  id={x.id}
+                  class="choice-row choice-option choice-more"
+                  classList={{ on: extra() === x }}
+                  tabIndex={-1}
+                  onPointerMove={() => setActive(shown().length + k())}
+                  onClick={x.run}
+                >
+                  {x.label}
+                  <Show when={x.key}>
+                    <kbd>{x.key}</kbd>
+                  </Show>
+                </button>
+              )}
+            </For>
+          </div>
         </Show>
       </div>
     </Portal>

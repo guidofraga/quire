@@ -1628,7 +1628,8 @@ export function RegionBox(props: RegionProps) {
       }}
       onDblClick={(e) =>
         r().kind === "choice"
-          ? openChoice(r().id)
+          ? // on its name, the second click has opened the field for another (Canvas.tsx)
+            (e.target as Element).closest(".choice-name") || openChoice(r().id)
           : r().kind === "table"
             ? editTableAt(r().id, [e.clientX, e.clientY])
             : r().kind === "plot2d"

@@ -476,6 +476,7 @@ export default {
     "help.keys.tab": "região seguinte / anterior (editando: depois de preencher os campos ?)",
     "help.keys.select.keys": "{keys}Setas",
     "help.keys.select": "seleciona a região mais próxima nessa direção; Enter edita, Esc continua abaixo dela",
+    "help.keys.f2": "edita a região selecionada; numa lista de opções, o nome",
     "help.keys.panes":
       "alterna entre a barra de ferramentas, a barra de formatação, a página e o inspetor; Esc volta à página",
     "help.keys.contextMenu": "o menu de contexto da seleção",
@@ -1545,6 +1546,7 @@ export default {
     "choice.noneWritten": "Escreva pelo menos uma opção",
     "choice.made": "{name} é uma lista de {count} opções",
     "choice.needsName": "Escreva o nome antes: k := \\lista",
+    "choice.rename": "Renomear…",
     "choice.changeSource": "Mudar a origem das opções…",
     "choice.choice": "Lista de opções",
     "choice.nothingChosen": "nada escolhido",

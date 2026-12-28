@@ -6227,6 +6227,16 @@ a.xref-missing {
   gap: 6px;
 }
 
+/* a click on the name of a selected choice renames it */
+.region.selected .choice-name {
+  border-radius: 3px;
+  cursor: text;
+}
+
+.region.selected .choice-name:hover {
+  background: var(--accent-soft);
+}
+
 .choice-unnamed {
   color: var(--error);
   font: 1.2em var(--math-font);
@@ -6596,11 +6606,25 @@ a.xref-missing {
   color: var(--error-ink);
 }
 
-.choice-more {
+.choice-extras {
+  padding: var(--space-1);
   border-top: 1px solid var(--chrome-border);
+}
+
+.choice-more {
+  width: 100%;
   margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border-radius: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.choice-more kbd {
+  margin-left: auto;
+  font: inherit;
+  opacity: 0.65;
 }
 
 .choice-hint {

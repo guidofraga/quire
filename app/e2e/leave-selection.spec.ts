@@ -107,3 +107,98 @@ test("Esc from several selected goes under the lowest of them", async ({ page })
   const it = await box(page, "it");
   expect((await page.locator(".region.math").last().boundingBox())!.y).toBeGreaterThanOrEqual(it.y + it.height - 1);
 });
+
+const lines = (n: number) =>
+  [...Array(n).keys()].map((i) => ({ id: `r${i}`, kind: "math", at: [36, 36 + 36 * i], expr: `v${i} := ${i}` }));
+const top = async (page: Page, id: string) => (await box(page, id)).y;
+/** The line with `text`, which nothing else on the page may lie over. */
+async function alone(page: Page, text: string) {
+  const all = await page.locator(".region.math").evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { text: el.textContent ?? "", top: r.top, bottom: r.bottom };
+    }),
+  );
+  const it = all.find((r) => r.text.includes(text))!;
+  for (const r of all)
+    if (r !== it) expect(r.bottom <= it.top + 1 || r.top >= it.bottom - 1, `${text} over ${r.text}`).toBe(true);
+  return it;
+}
+const openLines = async (page: Page, regions: object[]) => {
+  await open(page, [...regions, { ...first, at: [500, 700] }]);
+};
+
+for (const key of ["Delete", "Backspace", "ControlOrMeta+x"])
+  test(`${key} leaves the insertion point where the line was, and typing goes there`, async ({ page }) => {
+    await openLines(page, lines(4));
+    const [was, below] = [await top(page, "r1"), await top(page, "r2")];
+    await page.locator('[data-region="r1"]').click();
+    await page.keyboard.press(key);
+    await expect(page.locator('[data-region="r1"]')).toHaveCount(0);
+    await page.keyboard.type("w:=77");
+    await page.keyboard.press("Enter");
+    const typed = await alone(page, "77");
+    expect(Math.abs(typed.top - was)).toBeLessThan(12);
+    expect(await top(page, "r2")).toBeGreaterThan(typed.top);
+    // one undo takes the line and the room made for it, another brings back the deleted one
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(page.locator('[data-region="r1"]')).toBeVisible();
+    expect(await top(page, "r2")).toBeCloseTo(below, 0);
+  });
+
+test("Esc in the middle of a page opens a line there, and an empty one leaves all as it was", async ({ page }) => {
+  await openLines(page, lines(4));
+  const was = await top(page, "r2");
+  await page.locator('[data-region="r1"]').click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("w");
+  await expect.poll(() => top(page, "r2")).toBeGreaterThan(was + 5);
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => top(page, "r2")).toBeCloseTo(was, 0);
+  // the insertion point is still there
+  await page.keyboard.type("w:=77");
+  await page.keyboard.press("Enter");
+  await alone(page, "77");
+  expect(await top(page, "r2")).toBeGreaterThan(was + 5);
+});
+
+test("typing in the middle of an open area keeps to it", async ({ page }) => {
+  const inside = lines(3).map((r) => ({ ...r, at: [18, r.at[1]] }));
+  await openLines(page, [
+    { id: "ar", kind: "area", at: [18, 36], height: 160, title: "Area", regions: inside },
+    { id: "after", kind: "math", at: [36, 216], expr: "z := 9" },
+  ]);
+  const after = await top(page, "after");
+  await page.locator('[data-region="r0"]').click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("w:=77");
+  await page.keyboard.press("Enter");
+  await alone(page, "77");
+  expect(await top(page, "after")).toBeGreaterThan(after);
+});
+
+test("undoing what was just inserted leaves the insertion point", async ({ page }) => {
+  await openLines(page, lines(1));
+  await page.locator('[data-region="r0"]').click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+Alt+t");
+  await expect(page.locator(".region.table")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator(".region.table")).toHaveCount(0);
+  await page.keyboard.type("w:=77");
+  await page.keyboard.press("Enter");
+  await alone(page, "77");
+});
+
+test("holding Delete takes only what was selected", async ({ page }) => {
+  await openLines(page, lines(4));
+  await page.locator('[data-region="r1"]').click();
+  await page.keyboard.down("Delete");
+  const was = await top(page, "r2");
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Delete");
+  await page.keyboard.up("Delete");
+  expect(await top(page, "r2")).toBe(was);
+});

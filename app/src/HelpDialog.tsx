@@ -108,6 +108,7 @@ const keys = (): Row[] => [
   [`${mod}K`, t("help.keys.palette")],
   ["Tab / ⇧Tab", t("help.keys.tab")],
   [t("help.keys.select.keys", { keys: alt }), t("help.keys.select")],
+  ["F2", t("help.keys.f2")],
   ["F6 / ⇧F6", t("help.keys.panes")],
   [isMac ? "⇧F10" : "Shift+F10", t("help.keys.contextMenu")],
   [t("help.keys.definition.keys", { keys: mod }), t("help.keys.definition")],

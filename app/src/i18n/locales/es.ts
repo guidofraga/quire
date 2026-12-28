@@ -488,6 +488,7 @@ export default {
     "help.keys.tab": "región siguiente / anterior (al editar: una vez rellenos los huecos ?)",
     "help.keys.select.keys": "{keys}Flechas",
     "help.keys.select": "selecciona la región más cercana en esa dirección; Intro edita, Esc sigue debajo de ella",
+    "help.keys.f2": "edita la región seleccionada; en una lista de opciones, su nombre",
     "help.keys.panes":
       "entre la barra de herramientas, la barra de formato, la página y el inspector; Esc vuelve a la página",
     "help.keys.contextMenu": "el menú de clic derecho de la selección",
@@ -1593,6 +1594,7 @@ export default {
     "choice.noneWritten": "Escribe al menos una opción",
     "choice.made": "{name} es una lista de {count} opciones",
     "choice.needsName": "Escribe antes el nombre: k := \\lista",
+    "choice.rename": "Cambiar nombre…",
     "choice.changeSource": "Cambiar el origen de las opciones…",
     "choice.choice": "Lista de opciones",
     "choice.nothingChosen": "nada elegido",

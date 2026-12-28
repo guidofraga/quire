@@ -1,6 +1,6 @@
 import { headerRoom } from "./HeaderFooterBand";
 import { goToRelated } from "./related";
-import { openChoice } from "./Choice";
+import { openChoice, nameChoice } from "./Choice";
 import { focusControl } from "./Control";
 import { t } from "./i18n";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from "solid-js";
@@ -56,6 +56,8 @@ import {
   placeAt,
   snap,
   underRegion,
+  caretAt,
+  loadCount,
   startEditing,
   state,
   toggleArea,
@@ -497,6 +499,26 @@ export function Canvas() {
     if (at) tabFrom = at;
   });
 
+  // What was selected or edited can go without a word on where to go on from: deleted, cut, undone,
+  // or a line left empty. The insertion point then takes its place, so typing is never lost.
+  let place: { at: [number, number]; load: number } | null = null;
+  createEffect(() => {
+    const ids = state.editing ? [state.editing] : state.selection;
+    const there = ids.map((id) => layout().byId.get(id)).filter((p) => p && !p.hidden);
+    if (!there.length) return;
+    const top = there.reduce((a, b) => (b!.y < a!.y ? b : a))!;
+    place = { at: [top.x, top.y], load: loadCount() };
+  });
+  const nowhere = () =>
+    !state.caret && !state.selection.length && !state.editing && !state.hfEditing && !state.printing && !phone();
+  createEffect(() => {
+    if (!nowhere()) return;
+    // once whatever is going on has said where it goes on
+    queueMicrotask(() => {
+      if (nowhere() && place && place.load === loadCount()) caretAt(place.at);
+    });
+  });
+
   /** The click that opened a selected region for editing. */
   let openedBy: { id: string; x: number; y: number; when: number } | null = null;
   const DOUBLE_CLICK = 500;
@@ -636,6 +658,8 @@ export function Canvas() {
         startEditing(id, [ev.clientX, ev.clientY]);
         openedBy = { id, x: ev.clientX, y: ev.clientY, when: performance.now() };
       }
+      // and one on the name of a selected choice renames it
+      else if (!moved && wasOnlySelection && (ev.target as Element | null)?.closest?.(".choice-name")) nameChoice(id);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -726,6 +750,17 @@ export function Canvas() {
     focusCanvas();
   }
 
+  function editRegion(id: string) {
+    const kind = layout().byId.get(id)?.region.kind;
+    if (kind === "choice") nameChoice(id);
+    else if (kind === "plot2d") editPlot(id);
+    else if (kind === "plot3d") focusPlot3d(id);
+    else startEditing(id);
+  }
+
+  /** Delete or Backspace is still down from deleting the selection. */
+  let deleting = false;
+
   function onKeyDown(e: KeyboardEvent) {
     // a header or footer being edited keeps its keys (HeaderFooterBand.tsx)
     if (state.editing || state.hfEditing || !aimedAtPage(e.target)) return;
@@ -758,6 +793,16 @@ export function Canvas() {
     if ((e.key === "Backspace" || e.key === "Delete") && sel.length) {
       e.preventDefault();
       deleteRegions(sel);
+      deleting = true;
+      return;
+    }
+    // the same press, held: it was for what is gone, not to close up the empty space there
+    if ((e.key === "Backspace" || e.key === "Delete") && e.repeat && deleting) return e.preventDefault();
+    deleting = false;
+    // F2 edits what is selected, as in a spreadsheet: of a choice, its name (Enter opens its list)
+    if (e.key === "F2" && sel.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      editRegion(sel[0]);
       return;
     }
     // Tab / ⇧Tab: the next region in reading order; ⌥ + arrow: the nearest one that way
@@ -795,9 +840,7 @@ export function Canvas() {
     }
     if (e.key === "Enter" && sel.length === 1) {
       e.preventDefault();
-      if (layout().byId.get(sel[0])?.region.kind === "plot2d") editPlot(sel[0]);
-      else if (layout().byId.get(sel[0])?.region.kind === "plot3d") focusPlot3d(sel[0]);
-      else startEditing(sel[0]);
+      editRegion(sel[0]);
       return;
     }
     if (e.key === "Escape") {
