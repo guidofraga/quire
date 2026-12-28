@@ -2013,6 +2013,8 @@ export function returnToLeftBox(): boolean {
   if (!back || !state.caret || state.caret[0] !== back.caret[0] || state.caret[1] !== back.caret[1]) return false;
   if (!layout().byId.has(back.id)) return false;
   startEditing(back.id);
+  // a choice, a plot or an image has no text to edit: it is selected, ready for its own keys
+  if (state.editing !== back.id) setState({ selection: [back.id], caret: null });
   return true;
 }
 

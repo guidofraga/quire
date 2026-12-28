@@ -227,7 +227,10 @@ function Panel(props: { m: Making }) {
       openChoice(id);
     } else {
       announce(t("choice.made", { name: name(), count: from.options.length }));
-      underRegion(id);
+      if (from.options.length < 2) return void underRegion(id);
+      // Esc keeps the options just written, with the first of them chosen, and goes on below
+      if (!m.change) setFresh({ id, back: () => underRegion(id!) });
+      openChoice(id);
     }
   };
 

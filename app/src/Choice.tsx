@@ -327,6 +327,9 @@ function ListPanel(props: { id: string }) {
     onCleanup(() => mark(false));
   });
 
+  /** The choice itself can't list its options (told from the error of the line it was a moment ago). */
+  const failed = () => !!view()?.error && !!view()?.choice;
+
   // a choice just made: its options come a moment later, and keys pressed meanwhile wait for them
   let waiting: string[] = [];
   createEffect(() => {
@@ -344,7 +347,8 @@ function ListPanel(props: { id: string }) {
   });
 
   const onKey = (e: KeyboardEvent) => {
-    if (fresh?.id === props.id && !options().length && !view()?.error && /^(Enter|ArrowDown|ArrowUp)$/.test(e.key)) {
+    // (until then the view is still the unfinished line's, with its error)
+    if (fresh?.id === props.id && !options().length && !failed() && /^(Enter|ArrowDown|ArrowUp)$/.test(e.key)) {
       e.preventDefault();
       waiting.push(e.key);
       return;

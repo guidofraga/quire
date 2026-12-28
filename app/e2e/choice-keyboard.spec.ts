@@ -75,14 +75,29 @@ test("options typed there, a decimal comma and words among them", async ({ page 
   await expect(panel(page)).toContainText("12.5 mm · 16 mm");
   await audit(page, "the source of a choice", ".choice-source");
   await page.keyboard.press("Enter");
-  await expect(choice(page)).toContainText("12.5");
+  // the list opens to pick one, as from a table
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(choice(page)).toContainText("16");
   await page.keyboard.type("y:=2*d=");
   await page.keyboard.press("Enter");
-  await expect(lines(page).last()).toContainText("25");
+  await expect(lines(page).last()).toContainText("0.032");
   await page.keyboard.type("g:=\\choice ");
   await page.keyboard.type("S235; S355");
   await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox")).toBeVisible();
+  // Esc keeps them, with the first, and goes on below
+  await page.keyboard.press("Escape");
   await expect(choice(page).last()).toContainText("S235");
+  // ↑ goes back to it, and Enter opens its list again
+  await page.keyboard.press("ArrowUp");
+  await expect(choice(page).last()).toHaveClass(/selected/);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(choice(page).last()).toContainText("S355");
   await expect(choice(page).locator(".err")).toHaveCount(0);
 });
 
