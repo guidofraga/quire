@@ -1,3 +1,4 @@
+import { SHEET_GAP } from "./pages";
 import { ChoiceBody, choiceHtml, openChoice } from "./Choice";
 import { showsField, Slider, ValueField } from "./Control";
 import { controlOf } from "./setting";
@@ -1307,6 +1308,19 @@ function sameCuts(a: Cuts | undefined, b: Cuts | undefined): boolean {
  * under its header row, or a window onto the lines of text that fall on this page. The first
  * part is the region's own element (`RegionBox`), clipped.
  */
+/**
+ * Where a region is drawn on screen, on a whole pixel of the scene. A page's margins and height are
+ * not whole pixels (25 mm is 94.49), and text, table lines and fraction bars drawn between two came
+ * out grey and blurred in the page view, and sharp on the canvas. Only as drawn: the layout keeps
+ * the exact place, and so do print and PDF. `page`: `n` is a top on that sheet.
+ */
+function wholePixel(n: number, page = 0): number {
+  const l = layout();
+  if (!l.pageView || state.printing) return n;
+  const above = page * (l.geom.paperH + SHEET_GAP);
+  return Math.round(above + n) - above;
+}
+
 /** Whether a region is set apart, by a highlight or a box (styles.css `.region.marked`). */
 const marked = (r: Region) => r.kind !== "pagebreak" && (!!r.border || !!highlightColor(r.background));
 
@@ -1334,8 +1348,8 @@ export function RegionPart(props: { id: string; part: number; onDragStart: (id: 
             data-part-of={r().id}
             style={{
               "--highlight": highlightColor(r().background),
-              left: `${p().left}px`,
-              top: `${part()!.top}px`,
+              left: `${wholePixel(p().left)}px`,
+              top: `${wholePixel(part()!.top, part()!.page)}px`,
             }}
             onPointerDown={(e) => {
               if (!editing()) return props.onDragStart(r().id, e);
@@ -1594,8 +1608,8 @@ export function RegionBox(props: RegionProps) {
       }}
       data-region={r().id}
       style={{
-        left: `${placed().left}px`,
-        top: `${placed().top}px`,
+        left: `${wholePixel(placed().left)}px`,
+        top: `${wholePixel(placed().top, placed().page)}px`,
         display: placed().hidden ? "none" : undefined,
         "font-size":
           r().kind === "math" || r().kind === "choice" ? pt(r().style?.size, mathSize(state.doc)) : undefined,
