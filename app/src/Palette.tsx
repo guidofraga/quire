@@ -135,8 +135,6 @@ const WEB_HIDDEN = new Set([
   "new_notebook",
   "open_notebook",
   "search_notebook",
-  "toggle_sidebar",
-  "show_variables",
   "save_template",
   "version_history",
 ]);

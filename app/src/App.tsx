@@ -1501,7 +1501,8 @@ export function App() {
         <header class="toolbar" data-tauri-drag-region>
           {/* the first column of the toolbar's grid: the sidebar's button, always in the same place, and the title */}
           <div class="toolbar-lead" data-tauri-drag-region>
-            <Show when={!isWeb}>
+            {/* a phone's screen has no room beside the page */}
+            <Show when={!phone()}>
               <button
                 class="icon-btn"
                 classList={{ on: sidebarShown() }}
@@ -1679,7 +1680,7 @@ export function App() {
         </header>
         <div class="workspace">
           {/* with a notebook the sidebar stays mounted, so hiding and showing it can slide */}
-          <Show when={nb.book || sidebarShown()}>
+          <Show when={!phone() && (nb.book || sidebarShown())}>
             <Sidebar collapsed={!sidebarShown()} />
           </Show>
           <div class="beside-sidebar">

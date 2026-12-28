@@ -9,6 +9,7 @@ import { mathml } from "./math";
 import { spokenExpr } from "./speech";
 import { captionPrefix, headingOf, textOf } from "./Region";
 import { layout, revealRegion, state } from "./store";
+import { isWeb } from "./api";
 import { type Key, t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { type List, list, LISTS, setList } from "./notebook";
@@ -311,24 +312,27 @@ export function DocumentOutline(props: {
   return (
     <>
       <DocumentLists />
-      <div class="sidebar-foot ol-foot">
-        <button class="nb-new" onClick={props.onNew}>
-          {t("outline.newNotebook")}
-        </button>
-        <button class="nb-new" onClick={props.onOpen}>
-          {t("outline.openNotebook")}
-        </button>
-        <Show when={props.recent.length}>
-          <p class="ol-recent-head">{t("outline.recent")}</p>
-          <For each={props.recent}>
-            {(r) => (
-              <button class="nb-new" title={r.path} onClick={() => props.onRecent(r.path)}>
-                {r.name}
-              </button>
-            )}
-          </For>
-        </Show>
-      </div>
+      {/* a notebook is a folder, which a page on the web can't open */}
+      <Show when={!isWeb}>
+        <div class="sidebar-foot ol-foot">
+          <button class="nb-new" onClick={props.onNew}>
+            {t("outline.newNotebook")}
+          </button>
+          <button class="nb-new" onClick={props.onOpen}>
+            {t("outline.openNotebook")}
+          </button>
+          <Show when={props.recent.length}>
+            <p class="ol-recent-head">{t("outline.recent")}</p>
+            <For each={props.recent}>
+              {(r) => (
+                <button class="nb-new" title={r.path} onClick={() => props.onRecent(r.path)}>
+                  {r.name}
+                </button>
+              )}
+            </For>
+          </Show>
+        </div>
+      </Show>
     </>
   );
 }
