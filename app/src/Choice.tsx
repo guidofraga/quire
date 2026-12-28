@@ -10,7 +10,19 @@ import { definedIn, mathCell, optionHtml, readChoice, replaceMath, writeChoice }
 import { choiceWords } from "./describe";
 import { focusCanvas } from "./Canvas";
 import { esc, nameHtml, prettyValue } from "./math";
-import { contentBottom, layout, LINE, snap, state, setState, updateRegion, insertRegion, commitEditing } from "./store";
+import {
+  contentBottom,
+  layout,
+  LINE,
+  snap,
+  state,
+  setState,
+  updateRegion,
+  insertRegion,
+  commitEditing,
+  underRegion,
+} from "./store";
+import { phone } from "./phone";
 import type { ChoiceOptionView, Expr, Region } from "./types";
 import { t } from "./i18n";
 import { engineText } from "./i18n/engine";
@@ -18,6 +30,14 @@ import { engineText } from "./i18n/engine";
 /** The choice whose list is open: its region's id, or `<table>:m<n>` for one in a table's cell. */
 const [openId, setOpenId] = createSignal<string | null>(null);
 export const choiceOpen = openId;
+
+/** A choice just made on the line being typed (ChoiceSource.tsx): its first pick is part of making it. */
+let fresh: { id: string; back: () => void } | null = null;
+export const setFresh = (f: typeof fresh) => (fresh = f);
+
+/** Opens the panel that says where the options come from (ChoiceSource.tsx, which imports this file). */
+let changeSource: (id: string) => void = () => {};
+export const setSourceChanger = (open: typeof changeSource) => (changeSource = open);
 
 /** The most columns of a table the list shows beside each option. */
 const MAX_COLUMNS = 6;
@@ -47,6 +67,7 @@ export function openChoice(id: string) {
 export function closeChoice(refocus = true) {
   if (!openId()) return;
   setOpenId(null);
+  fresh = null;
   if (!refocus) return;
   const table = document.querySelector<HTMLElement>(".region.editing .sheet-wrap");
   if (table) table.focus({ preventScroll: true });
@@ -59,7 +80,7 @@ export function pickChoice(id: string, key: string) {
   if (!r) return;
   const name = choiceName(id);
   if (r.kind === "choice") {
-    if (r.value !== key) updateRegion(id, { value: key });
+    if (r.value !== key) updateRegion(id, { value: key }, fresh?.id === id ? null : undefined);
   } else {
     const rows = r.rows as string[][];
     const at = mathCell(rows, Number(id.split(":m")[1]));
@@ -235,8 +256,18 @@ function ListPanel(props: { id: string }) {
   const close = () => closeChoice();
   const pick = (i: number | undefined) => {
     const o = i === undefined ? undefined : options()[i];
+    const made = fresh?.id === props.id;
     if (o) pickChoice(props.id, o.key);
     close();
+    // the line is done: on to the next, as after Enter
+    if (o && made) underRegion(props.id);
+  };
+
+  /** The row after the options, for another table or list: not in a cell, a new choice or on a phone. */
+  const more = !props.id.includes(":") && fresh?.id !== props.id && !phone();
+  const toSource = () => {
+    closeChoice(false);
+    changeSource(props.id);
   };
 
   // place it under the field, or above it when there's no room below; keep it in the window
@@ -254,7 +285,7 @@ function ListPanel(props: { id: string }) {
 
   createEffect(() => {
     void shown();
-    setActive((a) => Math.min(a, Math.max(0, shown().length - 1)));
+    setActive((a) => Math.min(a, Math.max(0, shown().length - (more ? 0 : 1))));
     queueMicrotask(place);
   });
   createEffect(() => {
@@ -278,8 +309,37 @@ function ListPanel(props: { id: string }) {
     onCleanup(() => mark(false));
   });
 
+  // a choice just made: its options come a moment later, and keys pressed meanwhile wait for them
+  let waiting: string[] = [];
+  createEffect(() => {
+    if (!options().length || !waiting.length) return;
+    const keys = waiting;
+    waiting = [];
+    queueMicrotask(() => {
+      let at = active();
+      for (const k of keys) {
+        if (k === "Enter") return pick(shown()[at]);
+        at = Math.max(0, Math.min(shown().length - 1, at + (k === "ArrowDown" ? 1 : -1)));
+        setActive(at);
+      }
+    });
+  });
+
   const onKey = (e: KeyboardEvent) => {
+    if (fresh?.id === props.id && !options().length && !view()?.error && /^(Enter|ArrowDown|ArrowUp)$/.test(e.key)) {
+      e.preventDefault();
+      waiting.push(e.key);
+      return;
+    }
     const n = shown().length;
+    if (e.key === "ArrowDown" && !e.altKey && more && active() >= n - 1) {
+      e.preventDefault();
+      return void setActive(n);
+    }
+    if (e.key === "Enter" && more && active() === n && (n || !query())) {
+      e.preventDefault();
+      return toSource();
+    }
     const move = (to: number) => {
       e.preventDefault();
       if (n) setActive(Math.max(0, Math.min(n - 1, to)));
@@ -311,6 +371,11 @@ function ListPanel(props: { id: string }) {
       case "Escape":
         e.preventDefault();
         e.stopPropagation();
+        if (fresh?.id === props.id) {
+          const { back } = fresh;
+          closeChoice(false);
+          return back();
+        }
         return close();
       case "Tab":
         e.preventDefault();
@@ -369,7 +434,9 @@ function ListPanel(props: { id: string }) {
             aria-expanded="true"
             aria-autocomplete="list"
             aria-controls={`choice-list-${props.id}`}
-            aria-activedescendant={shown().length ? optionId(shown()[active()]) : undefined}
+            aria-activedescendant={
+              active() < shown().length ? optionId(shown()[active()]) : more ? "choice-more" : undefined
+            }
             placeholder={
               options().length > 8 ? t("choice.filterOptions", { count: options().length }) : t("choice.filter")
             }
@@ -432,6 +499,19 @@ function ListPanel(props: { id: string }) {
             }}
           </For>
         </div>
+        <Show when={more}>
+          <button
+            type="button"
+            id="choice-more"
+            class="choice-row choice-option choice-more"
+            classList={{ on: active() === shown().length && (shown().length > 0 || !query()) }}
+            tabIndex={-1}
+            onPointerMove={() => setActive(shown().length)}
+            onClick={toSource}
+          >
+            {t("choice.changeSource")}
+          </button>
+        </Show>
       </div>
     </Portal>
   );

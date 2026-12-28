@@ -32,6 +32,9 @@ import {
   state,
   undoSession,
   updateRegion,
+  commitBelow,
+  flash,
+  lastUndoStep,
 } from "./store";
 import type { Control, Region } from "./types";
 import { phone } from "./phone";
@@ -244,19 +247,23 @@ export function ValueField(props: { r: Region }) {
 }
 
 /** Give a line a slider or a field, or take it off. */
-export function setControl(id: string, type: Control["type"] | null) {
-  updateRegion(id, (r) => {
-    const s = settingOf(r.expr);
-    if (!type) delete r.control;
-    else if (r.control && typeof r.control === "object") r.control = { ...r.control, type };
-    else if (type === "field" || !s) r.control = { type };
-    else r.control = firstLimits(s);
-    // a slider made from a field that had no limits begins with some
-    const c = controlOf(r);
-    if (c?.type === "slider" && s && !trackOf(c)) r.control = { ...r.control, ...firstLimits(s) };
-    const own = r.control as Record<string, unknown> | undefined;
-    for (const k of Object.keys(own ?? {})) if (own![k] === undefined) delete own![k];
-  });
+export function setControl(id: string, type: Control["type"] | null, joinKind?: null) {
+  updateRegion(
+    id,
+    (r) => {
+      const s = settingOf(r.expr);
+      if (!type) delete r.control;
+      else if (r.control && typeof r.control === "object") r.control = { ...r.control, type };
+      else if (type === "field" || !s) r.control = { type };
+      else r.control = firstLimits(s);
+      // a slider made from a field that had no limits begins with some
+      const c = controlOf(r);
+      if (c?.type === "slider" && s && !trackOf(c)) r.control = { ...r.control, ...firstLimits(s) };
+      const own = r.control as Record<string, unknown> | undefined;
+      for (const k of Object.keys(own ?? {})) if (own![k] === undefined) delete own![k];
+    },
+    joinKind,
+  );
 }
 
 /** Change a limit; they are all in the unit the line has now. */
@@ -274,6 +281,18 @@ export function setLimit(id: string, key: "min" | "max" | "step", value: number 
 }
 
 const NAMES = ["a", "b", "c", "k", "n", "p", "q", "r", "s", "t", "u", "v", "w"];
+
+/** `L := 6 m \slider`: the line being typed gets one, in the same undo step, and the next line begins. */
+export function controlHere(type: Control["type"]) {
+  const r = state.editing ? layout().byId.get(state.editing)?.region : undefined;
+  if (r?.kind !== "math") return;
+  const s = settingOf(r.expr);
+  if (!s) return flash(t("control.needsNumber"));
+  const before = lastUndoStep();
+  commitBelow(r.id);
+  setControl(r.id, type, before !== lastUndoStep() ? null : undefined);
+  announce(t(type === "slider" ? "control.sliderInserted" : "control.fieldInserted", { name: s.name }));
+}
 
 /** Insert ▸ Slider or Field: on the selected definition, or a new one with a name nothing has yet. */
 export function insertControl(type: Control["type"]) {

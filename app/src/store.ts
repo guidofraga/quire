@@ -1969,7 +1969,14 @@ export function commitBelow(id: string) {
   const el = document.querySelector<HTMLElement>(`[data-region="${CSS.escape(id)}"]`);
   const p = layout().byId.get(id);
   commitEditing();
-  if (!p || !el || !layout().byId.has(id)) return;
+  if (p && el) underRegion(id);
+}
+
+/** The insertion point under a region, in line with it, as after Enter on its last line. */
+export function underRegion(id: string) {
+  const el = document.querySelector<HTMLElement>(`[data-region="${CSS.escape(id)}"]`);
+  const p = layout().byId.get(id);
+  if (!p || !el) return;
   // the rendering that replaced the editor, error line included: not a fixed line height
   const h = el.offsetHeight;
   // on the paper in page view, as placeAt keeps a click; the page breaks below by itself
