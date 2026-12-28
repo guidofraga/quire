@@ -178,7 +178,7 @@ function Screen(props: Props) {
                 <span>
                   <b>{tr("welcome.blank")}</b>
                 </span>
-                {key(keyLabel("new"))}
+                {key(keyLabel("new_document") || keyLabel("new"))}
               </button>
             </Show>
             <Show when={!isWeb}>
