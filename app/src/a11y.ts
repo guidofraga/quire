@@ -44,7 +44,8 @@ if (typeof window !== "undefined")
   window.addEventListener(
     "pointermove",
     (e) => {
-      const at = `${e.screenX},${e.screenY}`;
+      // in the window: some systems (WebKit on Linux) don't say where on the screen it is
+      const at = `${e.clientX},${e.clientY}`;
       moved = at !== resting;
       resting = at;
     },
